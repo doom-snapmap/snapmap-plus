@@ -924,6 +924,7 @@ static int mc_cause_rank(int cause)
     case SH_CACHE_ABSENT_NOT_IN_STORE: return 5;
     case SH_CACHE_ABSENT_REMOVED: return 6;
     case SH_CACHE_ABSENT_BROKEN: return 7;
+    case SH_CACHE_ABSENT_STALE: return 7;
     case SH_CACHE_ABSENT_LOCAL: return 8;
     case SH_CACHE_ABSENT_LACKED: return 9;
     case SH_CACHE_ABSENT_REFUSED: return 10;
@@ -1014,6 +1015,10 @@ static char *mc_notice_sentence(const char *subject, int cause, int plural)
         break;
     case SH_CACHE_ABSENT_BROKEN:
         out = sh_textf("This map is playing without %s: your folder of it cannot be used. The Mods tab says why.", subject);
+        break;
+    case SH_CACHE_ABSENT_STALE:
+        out = sh_textf("The local mod files for %s have changed. Reopen the map after the mod finishes building. "
+                       "You can rebuild it with Refresh in the Mods tab.", subject);
         break;
     case SH_CACHE_ABSENT_LACKED:
         out = sh_textf("This map is playing without %s, which your folder of the mod no longer has.", subject);
@@ -1939,6 +1944,7 @@ record:
                     r->absent[r->nabsent].object = mc_object_label(&snapshot, snapshot.placed[i], 0);
                     r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
                     r->absent[r->nabsent].cause = snapshot.broken == SH_MODMANIFEST_LOCAL_REFUSED ? SH_CACHE_ABSENT_REFUSED :
+                                                  snapshot.broken == SH_MODMANIFEST_LOCAL_STALE ? SH_CACHE_ABSENT_STALE :
                                                   snapshot.broken == SH_MODMANIFEST_LOCAL_LACKS ? SH_CACHE_ABSENT_LACKED
                                                   : snapshot.broken ? SH_CACHE_ABSENT_BROKEN : SH_CACHE_ABSENT_LOCAL;
                     r->nabsent++;

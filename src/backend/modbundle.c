@@ -1817,12 +1817,15 @@ static mb_tok mb_next_tok(const unsigned char *t, size_t len, size_t *pos)
     case ',': k.kind = TK_COMMA; i++; break;
     case '(': {
         int depth = 0;
+        size_t start = i + 1;
         while (i < len) {
             if (t[i] == '(') depth++;
             else if (t[i] == ')' && --depth == 0) { i++; break; }
             i++;
         }
         k.kind = TK_GROUP;
+        k.p = (const char *)t + start;
+        k.n = i > start ? i - start - 1 : 0;
         break;
     }
     default: {
@@ -1862,6 +1865,21 @@ static int mb_in_block(const mb_scan *sc, const char *name)
     for (i = 0; i < sc->depth && i < MB_SCAN_DEPTH; i++)
         if (sc->block[i] && mb_ieq_n(sc->block[i], sc->block_n[i], name)) return 1;
     return 0;
+}
+
+static void mb_scan_af_shape(mb_scan *sc, const unsigned char *text, size_t len, size_t pos)
+{
+    mb_tok args = mb_next_tok(text, len, &pos), model;
+    char *name, *request;
+    size_t first = 0;
+    if (args.kind != TK_GROUP) return;
+    model = mb_next_tok((const unsigned char *)args.p, args.n, &first);
+    if (model.kind != TK_STR || !model.n) return;
+    name = sh_textn(model.p, model.n);
+    request = name ? mb_binary_name("generated", "cm", name, "bcm") : NULL;
+    if (request) sc->fn(sc->ctx, "cm", request, strlen(request));
+    free(request);
+    free(name);
 }
 
 typedef struct mb_ref_field {
@@ -2162,6 +2180,9 @@ static void mb_scan_refs(const char *decl_type, const unsigned char *text, size_
                 if (type) { mb_breakable_need(&sc, type, &t); break; }
             }
             if (state == AFTER_KEY && key.p) {
+                if (!strcmp(sc.decl_type, "articulatedFigure") && mb_ieq_n(key.p, key.n, "model") &&
+                    mb_ieq_n(t.p, t.n, "custom") && mb_in_block(&sc, "body"))
+                    mb_scan_af_shape(&sc, text, len, pos);
                 mb_scan_value(&sc, &key, &t);
                 state = AFTER_VALUE;
             } else {

@@ -1,0 +1,16 @@
+hlsl_fp_header {
+    float4 rb_flipbook( float4 uv, float4 frame, float4 grid, float4 motion ) {
+        float index = floor( frame.x * 255.0 + 0.5 );
+        float weight = ( floor( frame.y * 255.0 + 0.5 ) * 256.0 + floor( frame.z * 255.0 + 0.5 ) ) / 65535.0;
+        float2 tile = float2( index - grid.x * floor( index / grid.x ), floor( index / grid.x ) );
+        float next = index + 1.0;
+        if ( next >= grid.x * grid.y ) next = 0.0;
+        float2 nextTile = float2( next - grid.x * floor( next / grid.x ), floor( next / grid.x ) );
+        float2 localUV = float2( uv.x, abs( uv.z ) > 0.0000001 ? uv.y / uv.z : 0.0 ) * grid.xy - tile;
+#include "flipbook_sample.rpi"
+        return raw;
+    }
+}
+call {
+    float4 final = rb_flipbook( fragment.texcoord0, fragment.texcoord1, $tiling, $distortionScale );
+}

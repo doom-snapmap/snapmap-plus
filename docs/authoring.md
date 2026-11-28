@@ -28,6 +28,9 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `decls/<kind>/` | other declarations in a folder named for their type, such as `decls/damage/` or `decls/breakable/` | |
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
 
+An articulated figure can name a custom collision shape with `model custom( "collision/<path>.lwo", ... )`.
+Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.
+
 Snapmap+ keeps the permanent ID in `mod.json` and writes build information to `.build/manifest.json`.
 You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod’s files.
 

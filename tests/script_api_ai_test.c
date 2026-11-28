@@ -3,6 +3,7 @@
  * 13954591 registry (tests/fixtures/scripts/event_registry_13954591.txt, given on the command line), what each call
  * sends and each query answers, the engine's fire control calls, the Tyrant's brain calls, and every refusal sentence. */
 #include "heap_out.h"
+#include "script/script_flight_line.h"
 #include <windows.h>
 #include <math.h>
 #include <stdint.h>
@@ -70,7 +71,7 @@ typedef struct fent {
     float origin[3], yaw;
     int   enemy;           /* spawn id of the enemy, 0 none */
     int   awareness;
-    int   move_status;
+    int   move_status, flies, flight_enabled, flight_traversal;
     int   action_entity, refuse_entity_move;
     int   trigger;
     int   visible;         /* isEntityVisible answer */
@@ -492,6 +493,14 @@ static int f_wound_effect(void *ent, const char *wound, const char *condition)
     return !strcmp(condition, "FX_UNKNOWN") ? -3 : 1;
 }
 
+static int f_wound_disables_hit_group(void *ent, const char *wound, const char *group)
+{
+    char line[240];
+    snprintf(line, sizeof line, "disable_hit_group %d %s %s\n", idx_of(ent), wound, group);
+    ev_cat(line);
+    return strstr(wound, "/missing") ? -2 : 1;
+}
+
 static const sh_script_ai_engine g_fake;
 static int f_anim_valid(void *ai, const char *node, unsigned tests, int side, unsigned seed, int *index)
 {
@@ -575,6 +584,47 @@ static int f_body_status(void *ai, enum sh_ai_body_query query)
     return query == SH_AI_BODY_PATH && g_no_path_state ? -1 : g_native_body_busy;
 }
 
+static int f_flies(void *ai) { return ((fent *)ai)->flies; }
+static int f_flight_enabled(void *ai, int set)
+{
+    fent *e = ai;
+    if (!e->flies) return -1;
+    if (set >= 0) e->flight_enabled = set;
+    return e->flight_enabled;
+}
+static int f_flight_traversal(void *ai) { return ((fent *)ai)->flies ? ((fent *)ai)->flight_traversal : -1; }
+static int f_flight_traversals_ahead(void *ai) { return ((fent *)ai)->flies ? 0 : -1; }
+static int f_charge_destination(void *ai, float out[3])
+{
+    if (!((fent *)ai)->flies) return 0;
+    out[0] = 11; out[1] = 12; out[2] = 13;
+    return 1;
+}
+static int f_level_flight(void *ai) { return ((fent *)ai)->flies; }
+static int f_flight_bank(void *ai, float *bank)
+{
+    if (!((fent *)ai)->flies) return 0;
+    *bank = -0.5f;
+    return 1;
+}
+static int f_configure_charge(void *ai, const float v[8])
+{
+    return ((fent *)ai)->flies && v[0] == 1800 && v[1] == 2000 && v[2] == 50 && v[3] == 100 &&
+           v[4] == .8f && v[5] == .05f && v[6] == .1f && v[7] == 5;
+}
+static int f_detonate(void *ai) { return ((fent *)ai)->flies; }
+static int f_flight_anim_line(void *ai, const float from[3], const float delta[3])
+{
+    return ((fent *)ai)->flies && from[2] == 300 && delta[1] > 0;
+}
+static int f_flight_area(void *ai, const float pos[3], float out[3])
+{
+    if (!((fent *)ai)->flies) return 0;
+    memcpy(out, pos, 3 * sizeof *pos);
+    if (out[0] > 10) out[0] = 10;
+    return 1;
+}
+
 static const sh_script_ai_engine g_fake = {
     f_entity, f_handle_of, f_is_ai, f_origin, f_yaw, f_event, f_park, f_enemy, f_awareness,
     f_move_status, f_trigger, f_path, f_frame,
@@ -586,7 +636,9 @@ static const sh_script_ai_engine g_fake = {
     f_step_state, f_step_interrupt, f_gore_init, f_wound_hides, f_held, f_posed_legs, f_fk_reference_pose,
     f_interrupt_blend, f_destructible, f_weapon_use, f_wound_damage_counts, f_snapmap_order,
     f_release, f_anim_variable, f_relations, f_off_limits, f_world_clear, f_world_ground, f_request_pain, f_wound_effect,
-    f_body_status, f_reset_motion_correction, f_on_ground, f_replace_action_entity
+    f_body_status, f_reset_motion_correction, f_on_ground, f_replace_action_entity, f_flies,
+    f_flight_enabled, f_flight_traversal, f_level_flight, f_flight_area, f_flight_traversals_ahead, f_charge_destination,
+    f_configure_charge, f_detonate, f_flight_bank, f_flight_anim_line, f_wound_disables_hit_group
 };
 
 /* The entity side of the engine the AI calls also use: the node playing
@@ -922,6 +974,92 @@ static void test_commands(void)
                            "1:ae_setLaserState(noanim,0,main_beam)\n") != NULL);
     CHECK(strstr(g_events, "1:ae_setOverrideFocusTagName(noanim,0,focus_aim_idle)\n1:ae_clearOverrideFocusTag(noanim,0)\n") != NULL);
     CHECK(strstr(g_events, "1:ssaction_Idle(0,1)\n") != NULL);
+    sh_script_map_end();
+}
+
+static void test_vertical_point_arrival(void)
+{
+    int flies;
+    for (flies = 0; flies <= 1; ++flies) {
+        CHECK(start("api = 1\nlocal first=true\non.think('ai/brute',function(e)\n"
+                    " if first then e:move_to({x=0,y=0,z=128},16);first=false end\n"
+                    " print(tostring(e:move_done()))\nend)\n"));
+        g_ent[1].flies = flies;
+        g_ent[1].move_status = 2;
+        tick();
+        g_ent[1].origin[2] = 120;
+        tick();
+        CHECK(strstr(log_of("aaaaaaaa"), flies ? "false\ntrue\n" : "true\ntrue\n") != NULL);
+        sh_script_map_end();
+    }
+}
+
+static void test_flight_controller(void)
+{
+    sh_ai_flight_node nodes[4] = {0};
+    nodes[0].traversal = nodes[1].traversal = nodes[3].traversal = -1;
+    CHECK(sh_ai_route_has_traversal(nodes, 4, 0));
+    CHECK(sh_ai_route_has_traversal(nodes, 4, 3));
+    CHECK(!sh_ai_route_has_traversal(nodes, 4, 4));
+    CHECK(!sh_ai_route_has_traversal(nodes, 0, 0));
+    CHECK(start("api = 1\non.think('ai/brute',function(e)\n"
+                "local aim=e:charge_destination()\n"
+                "print('bank',tostring(e:flight_bank()))\n"
+                "print('charge',e:configure_charge({maxSpeed=1800,acceleration=2000,arrivalRadius=50,explosionRadius=100,"
+                "trackingDuration=.8,facingBasedTrackingDelay=.05,maxStuckTime=.1,trackingAngle=5}),e:detonate())\n"
+                "print(tostring(e:flight_enabled()),tostring(e:flight_enabled(false)),tostring(e:flight_traversal()),tostring(e:level_flight()),tostring(e:flight_traversals_ahead()),tostring(aim and aim.z))\n"
+                "end)\n"));
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "nil\tnil\tnil\tfalse\tnil\tnil") != NULL);
+    CHECK(strstr(log_of("aaaaaaaa"), "charge\tfalse\tfalse") != NULL);
+    CHECK(strstr(log_of("aaaaaaaa"), "bank\tnil") != NULL);
+    g_ent[1].flies = g_ent[1].flight_enabled = g_ent[1].flight_traversal = 1;
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "true\tfalse\ttrue\ttrue\tfalse\t13") != NULL);
+    CHECK(strstr(log_of("aaaaaaaa"), "charge\ttrue\ttrue") != NULL);
+    CHECK(strstr(log_of("aaaaaaaa"), "bank\t-0.5") != NULL);
+    CHECK(!g_ent[1].flight_enabled);
+    sh_script_map_end();
+}
+
+static void test_flight_area(void)
+{
+    sh_flight_cell halves[2] = {0};
+    sh_flight_parent parents[2] = {0};
+    float from[3] = {0, 0, 300}, end[3] = {0, 200, 300};
+    for (int i=0; i<2; ++i) {
+        halves[i].center[1] = (float)(50 + i*100);
+        halves[i].center[2] = 300;
+        halves[i].half[0] = halves[i].half[1] = halves[i].half[2] = 50;
+        parents[i].cell = halves[i];
+        parents[i].cell.monster = i ? 4 : 2;
+    }
+    CHECK(sh_flight_line(parents, 2, 6, from, end));
+    CHECK(!sh_flight_line(parents, 2, 2, from, end));
+    CHECK(sh_flight_line(parents, 2, 2, from, from));
+    parents[0].cell.monster = 1;
+    parents[0].cell.center[1] = parents[0].cell.half[1] = 100;
+    parents[0].children = halves; parents[0].count = parents[0].capacity = 2;
+    CHECK(sh_flight_line(parents, 1, 16, from, end));
+    halves[1].half[1] -= 0.125f;
+    CHECK(!sh_flight_line(parents, 1, 16, from, end));
+    CHECK(!sh_flight_line(NULL, 0, 16, from, end));
+    CHECK(start("api = 1\non.think('ai/brute',function(e)\n"
+                "local p=e:flight_area({10,2,3})\n"
+                "if not p then print('no volume'); return end\n"
+                "assert(p.x==10 and p.y==2 and p.z==3)\n"
+                "assert(e:flight_area({x=14,y=2,z=3})==nil)\n"
+                "assert(e:flight_area({14,2,3},4)==nil)\n"
+                "p=e:flight_area({14,2,3},4.01)\n"
+                "assert(p.x==10 and p.y==2 and p.z==3)\n"
+                "assert(not pcall(function() e:flight_area({0,0,0},-1) end))\n"
+                "assert(not pcall(function() e:flight_area({0,0},1) end))\n"
+                "print('projected')\nend)\n"));
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "no volume") != NULL);
+    g_ent[1].flies = 1;
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "projected") != NULL);
     sh_script_map_end();
 }
 
@@ -1274,6 +1412,12 @@ static void test_compositions(void)
     g_ent[2].origin[0] = 600; g_ent[2].origin[1] = 0;
     g_ent[2].yaw = 180;                                   /* the enemy looks back at the demon */
     /* animation_fits: both side steps fit an open floor; the first one is the answer */
+    g_ent[1].flies = 1; g_ent[1].origin[2] = 300;
+    CHECK(sh_ai_anim_valid_run(&g_fake,&g_ent[1],"evade/side",SH_AI_TF_FLIGHT_LINE,0,0,0,&idx)==1);
+    CHECK(sh_ai_anim_valid_run(&g_fake,&g_ent[1],"evade/side",SH_AI_TF_FLIGHT_LINE,1,0,0,&idx)==0);
+    CHECK(sh_ai_anim_valid_run(&g_fake,&g_ent[1],"evade/side",0,1,0,0,&idx)==1);
+    CHECK(sh_ai_anim_valid_run(&g_fake,&g_ent[1],"evade/still",0,0,0,0,&idx)==0);
+    g_ent[1].flies = 0; g_ent[1].origin[2] = 0;
     CHECK(sh_ai_anim_valid_run(&g_fake, &g_ent[1], "evade/side", SH_AI_TF_ANIM_DELTA, -1, 0, 0, &idx) == 1 && idx == 0);
     CHECK(sh_ai_anim_valid_run(&g_fake, &g_ent[1], "evade/side", SH_AI_TF_ANIM_DELTA, 1, 0, 0, &idx) == 1 && idx == 1);
     /* with a seed every animation is still tried, in an order the seed shuffles: both steps come first by turns */
@@ -1917,7 +2061,26 @@ static void test_enemy_weapon_sdk(void)
     sh_script_map_end();
 }
 
-/* A demon's own lasers and rear footsteps: the engine is asked by tag and by the mod's whole decl names. */
+static int allow_wound_observer(void) { return 1; }
+
+static void test_wound_callback(void)
+{
+    int slot;
+    sh_script_handle actor;
+    sh_script_set_wound_observer(allow_wound_observer);
+    CHECK(start("api = 1\non.wound('ai/brute', function(self, node) print('opened ' .. node) end)\n"));
+    tick();
+    slot = sh_script_wound_recipient(1, &actor);
+    CHECK(slot >= 0 && actor);
+    CHECK(sh_script_queue_post(slot, SH_SCRIPT_EV_WOUND, actor, 0, 0, 0, "Chest_Left", NULL) == 1);
+    tick();
+    CHECK(strstr(log_of("aaaaaaaa"), "opened Chest_Left\n") != NULL);
+    sh_script_map_end();
+    CHECK(sh_script_wound_recipient(1, &actor) == -1 && !actor);
+    sh_script_set_wound_observer(NULL);
+}
+
+/* Lasers and rear footsteps use the mod's own joint tags and declaration names. */
 static void test_lasers_and_rear_feet(void)
 {
     const char *log;
@@ -1949,6 +2112,9 @@ static void test_lasers_and_rear_feet(void)
         "  print('hides ' .. tostring(self:wound_hides('wounds/brute/chest', { 'body$2@chest', 'body$3@chest' })))\n"
         "  print('none ' .. tostring(self:wound_hides('wounds/brute/armor', {})))\n"
         "  assert(self:wound_effect('wounds/brute/chest', 'FX_CINEMATIC_4'))\n"
+        "  assert(self:wound_disables_hit_group('wounds/brute/chest', 'armor'))\n"
+        "  local ok, why = self:wound_disables_hit_group('wounds/missing', 'armor')\n"
+        "  assert(not ok and why == 'the wound is not a loaded gorewounds declaration')\n"
         "  local ok, why = self:wound_effect('wounds/brute/armor', 'FX_UNKNOWN')\n"
         "  assert(not ok and why == 'the effect condition is unavailable')\n"
         "  local names = {}\n"
@@ -1960,6 +2126,7 @@ static void test_lasers_and_rear_feet(void)
     CHECK(strstr(log, "hides true\nnone true\nall true\n") != NULL);
     CHECK(strstr(g_events, " m46 m47 m48\n") != NULL);
     CHECK(strstr(g_events, "wound_effect 1 mods/aaaaaaaa/wounds/brute/chest FX_CINEMATIC_4\n") != NULL);
+    CHECK(strstr(g_events, "disable_hit_group 1 mods/aaaaaaaa/wounds/brute/chest armor\n") != NULL);
     CHECK(strstr(g_events, "wound_hides mods/aaaaaaaa/wounds/brute/chest: body$2@chest body$3@chest\n"
                            "wound_hides mods/aaaaaaaa/wounds/brute/armor:\n") != NULL);
     sh_script_map_end();
@@ -3175,7 +3342,7 @@ int main(int argc, char **argv)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ai_anim", t_ai_anim);
-    CHECK(sh_script_ai_register() == 66);
+    CHECK(sh_script_ai_register() == 76);
     sh_script_ai_set_engine(&g_fake);
     sh_script_api_set_engine(&g_common);
     sh_script_api_register();
@@ -3190,6 +3357,9 @@ int main(int argc, char **argv)
     test_geometry();
     test_commands();
     test_move_done_and_follow();
+    test_vertical_point_arrival();
+    test_flight_controller();
+    test_flight_area();
     test_entity_pursuit_waits_for_native_completion();
     test_pursuit_action_context();
     test_queries();
@@ -3214,6 +3384,7 @@ int main(int argc, char **argv)
     test_brain_refusals();
     test_fire_calls();
     test_fire_refusals();
+    test_wound_callback();
     test_lasers_and_rear_feet();
     test_enemy_weapon_sdk();
     test_anim_force_via();

@@ -395,6 +395,17 @@ int main(void)
         put(child, SH_MOTION_SYSTEM_EMISSION, 998.0f);          /* the parent is two stages before */
         CHECK(sh_family_role(parent) == 1 && sh_family_role(child) == 2);
         CHECK(sh_family_parent(child) == parent);
+        {
+            const float origin[3] = {5, 6, 7}, at[3] = {15, 16, 27}, vel[3] = {20, -80, 4};
+            float p0[3] = {4, 8, 10}, v0[3] = {1, 2, 3};
+            put(child, SH_MOTION_PHYSICS_MASS, 1.0f);
+            sh_family_birth(child, origin, at, vel, p0, v0);
+            CHECK(p0[0] == 14 && p0[1] == 18 && p0[2] == 30 && v0[0] == 1 && v0[2] == 3);
+            child[SH_MOTION_PHYSICS_COLLISION] = 1;
+            put(child, SH_MOTION_PHYSICS_MASS, 0.35f);
+            sh_family_birth(child, at, at, vel, p0, v0);
+            CHECK(v0[0] == 8 && v0[1] == -26 && fabsf(v0[2] - 4.4f) < 1e-5f);
+        }
         put(stages[1], SH_MOTION_SYSTEM_EMISSION, 1000.0f);      /* a link to itself is none */
         CHECK(sh_family_parent(stages[1]) == NULL);
         /* a burst of 7 parents (INSTANT: no spawn window); 700 children over 1 s after a delay of 0.25 s */

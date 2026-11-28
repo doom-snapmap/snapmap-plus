@@ -99,6 +99,31 @@ static void cross(const double a[3], const double b[3], double out[3])
     out[2] = a[0] * b[1] - a[1] * b[0];
 }
 
+static int push_trace(lua_State *L, const sh_script_engine *e, const sh_script_trace *hit)
+{
+    lua_createtable(L, 0, 4);
+    sh_script_api_push_vec(L, hit->end);    lua_setfield(L, -2, "position");
+    sh_script_api_push_vec(L, hit->normal); lua_setfield(L, -2, "normal");
+    lua_pushnumber(L, hit->fraction);       lua_setfield(L, -2, "fraction");
+    if (hit->fraction < 1 && hit->hit_spawn_id != SH_SCRIPT_SPAWN_ID_NONE &&
+        hit->hit_spawn_id != SH_SCRIPT_SPAWN_ID_WORLD && e->resolve) {
+        sh_script_api_push_engine_entity(L, e->resolve(hit->hit_spawn_id));
+        lua_setfield(L, -2, "entity");
+    }
+    return 1;
+}
+
+static int l_sweep_body(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *ai = sh_script_api_entity(L, 1, "sweep_body", NULL);
+    float to[3];
+    sh_script_trace hit = {0};
+    if (!sh_script_api_check_point(L, 2, "sweep_body", "where the actor would finish", to) ||
+        !ai || !e || !e->sweep_body || !e->sweep_body(ai, to, &hit)) { lua_pushnil(L); return 1; }
+    return push_trace(L, e, &hit);
+}
+
 static int l_trace(lua_State *L)
 {
     const sh_script_engine *e = sh_script_api_engine();
@@ -156,15 +181,7 @@ static int l_trace(lua_State *L)
         }
     }
     if (!have || !(best.fraction < 1.0f)) { lua_pushnil(L); return 1; }
-    lua_createtable(L, 0, 4);
-    sh_script_api_push_vec(L, best.end);   lua_setfield(L, -2, "position");
-    sh_script_api_push_vec(L, best.normal); lua_setfield(L, -2, "normal");
-    lua_pushnumber(L, best.fraction);       lua_setfield(L, -2, "fraction");
-    if (best.hit_spawn_id != SH_SCRIPT_SPAWN_ID_NONE && best.hit_spawn_id != SH_SCRIPT_SPAWN_ID_WORLD && e->resolve) {
-        sh_script_api_push_engine_entity(L, e->resolve(best.hit_spawn_id));
-        lua_setfield(L, -2, "entity");
-    }
-    return 1;
+    return push_trace(L, e, &best);
 }
 
 /* ground_below(pos) -> the point on the ground under pos, or nil */
@@ -226,6 +243,7 @@ void sh_script_api_world_register(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "entities_near", l_entities_near);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "trace", l_trace);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "sweep_body", l_sweep_body);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ground_below", l_nav_ground);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "difficulty", l_difficulty);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "noting", l_noting);

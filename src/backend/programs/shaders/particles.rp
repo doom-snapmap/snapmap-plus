@@ -166,10 +166,34 @@ hlsl_fp_header {
 	        float o = curve * ca;
 	        a = lerp( sqrt( o ), o, gp3 ) * ca;
 	    } else {
-	        rgb = R * c * ( 1.0 + 200.0 * gp0 ) * emissiveMul * ca * ca;
+#ifdef PARTICLE_COLOUR_RAMP
+	        float2 axes = saturate( lerp( cur.rg, nxt.rg, fb ) );
+#endif
+#ifdef PARTICLE_RAMP_EROSION
+	        axes.y = alpha;
+#endif
+#ifdef PARTICLE_COLOUR_RAMP
+	        float2 rampUV = ( axes * 7.0 + 0.5 ) / 8.0;
+	        float4 ramp = tex2Dlod( $particleEmissiveMap, float4( rampUV, 0.0, 0.0 ) );
+	        // An sRGB ramp interpolates its stored colours before the unlit shading transfer.
+	        if ( U[9].x > 0.0 ) ramp.rgb = float3( ep_lin( ramp.r ), ep_lin( ramp.g ), ep_lin( ramp.b ) );
+        rgb = ramp.rgb * c * ( 1.0 + 200.0 * gp0 ) * emissiveMul;
+	        a = ramp.a * curve * ca * ( 1.0 + 10.0 * gp1 );
+#else
+        rgb = R * c * ( 1.0 + 200.0 * gp0 ) * emissiveMul;
 	        a = curve * ca * ( 1.0 + 10.0 * gp1 );
-	    }
-	    a = saturate( a * soft );
+#endif
+        if ( U[9].y > 0.0 ) {
+            float coverage = G;
+#ifdef PARTICLE_COLOUR_RAMP
+            coverage = axes.y * ramp.a;
+#endif
+            a = lerp( sqrt( coverage ), coverage, U[9].z ) * ca * U[9].y;
+        } else {
+            rgb *= ca * ca;
+        }
+    }
+    a = saturate( a * soft );
 
 	    // 2016's fog (the stock program's, from its fog interpolator)
 	    float3 heightFog = lerp( U[2].xyz * U[3].x, U[4].xyz, V[5].z );

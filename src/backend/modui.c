@@ -3343,6 +3343,8 @@ static int mu_saved_maps_using(const char *salt)
  * that editor is gone). */
 static volatile LONG g_scope_owed;
 static volatile LONG g_scope_editor;
+static volatile LONG g_scope_has_local;
+static volatile LONG g_scope_rescan_owed;
 static volatile LONG g_placed_reset = 1;
 
 /* A hub launch's listing and what the product has seen of its Play, so an idle poll between the gate and the level
@@ -3421,6 +3423,10 @@ static int mu_listing_set(const sh_modmanifest_list *rows, const char *const *na
     }
     for (i = 0; i < n; i++) list[i] = hashes[i];
     changed = sh_modserve_scope_set(list, n, map_open);
+    int local = 0;
+    for (size_t i = 0; rows && i < rows->count && !local; ++i)
+        local = !rows->rows[i].pinned && strcmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT);
+    InterlockedExchange(&g_scope_has_local, local);
 #ifndef SH_MODUI_PURE
     int sound_changed = 0;
     if (map_open && name_count && (!rows || !rows->count)) {
@@ -3534,6 +3540,7 @@ static void mu_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     int changed;
     /* A map is opened: an open Mods tab gets a fresh document (the window's pushed refresh). */
     if (when == SH_MODSERVE_AT_LOAD) {
+        InterlockedExchange(&g_scope_rescan_owed, 0);
         (void)sh_modserve_prefab_files(NULL, 0);
         InterlockedIncrement(&g_gen);
         InterlockedExchange(&g_placed_reset, 1);
@@ -3552,6 +3559,15 @@ static void mu_scope_hook(const sh_modmanifest_list *rows, const char *const *na
 static int mu_scope_source(int when)
 {
     if (!sh_modserve_scope_enabled() || !mu_on_main()) return 0;
+    if (when == SH_MODSERVE_AT_RESCAN) {
+        if (!sh_modserve_scope_map_open() || !InterlockedCompareExchange(&g_scope_has_local, 0, 0)) return 0;
+        if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR || sh_modui_editor_shows_map() != 1) {
+            InterlockedExchange(&g_scope_rescan_owed, 1);
+            return 0;
+        }
+        InterlockedExchange(&g_scope_rescan_owed, 0);
+        return mu_listing_live();
+    }
     if (when == SH_MODSERVE_AT_PLAY) mu_launch_play_begin();
     if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
     return mu_listing_live();
@@ -3716,7 +3732,9 @@ static void mu_scope_tick(int editor_map)
     /* Back in the editor (after Play): undeclared bundles offer their names again. */
     if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR && sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR))
         (void)mu_scope_apply("editor");
-    if (!sh_modserve_scope_map_open() && sh_modserve_scope_relevant()) {
+    if (InterlockedExchange(&g_scope_rescan_owed, 0) && sh_modserve_scope_map_open()) {
+        if (mu_listing_live()) mu_scope_activate("folder rebuild");
+    } else if (!sh_modserve_scope_map_open() && sh_modserve_scope_relevant()) {
         if (mu_listing_live()) mu_scope_activate("editor");
     } else if (InterlockedCompareExchange(&g_scope_owed, 0, 0)) (void)mu_scope_apply("save");
 }

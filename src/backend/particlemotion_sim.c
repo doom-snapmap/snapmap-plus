@@ -148,6 +148,17 @@ float sh_family_life(const uint8_t *parent)
     return rd(parent, SH_MOTION_STAGE_MAXLIFE);
 }
 
+void sh_family_birth(const uint8_t *child, const float origin[3], const float at[3], const float vel[3],
+                     float p0[3], float v0[3])
+{
+    float share = child[SH_MOTION_PHYSICS_COLLISION] ? rd(child, SH_MOTION_PHYSICS_MASS) : 0.0f;
+    int i;
+    for (i = 0; i < 3; i++) {
+        p0[i] = at[i] + (p0[i] - origin[i]);
+        v0[i] += share * vel[i];
+    }
+}
+
 uint32_t sh_family_seed(uint32_t salt, int p)
 {
     uint32_t x = (uint32_t)p * 0x9E3779B9u ^ salt ^ 0x5BD1E995u;

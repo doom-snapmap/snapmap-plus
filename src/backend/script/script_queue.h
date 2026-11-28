@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 
-/* What happened. Spawn and removal are not queued; the handle table finds them each tick (script_handles.h). */
+/* The handle sweep finds spawns and removals. A removal follows earlier events for that actor. */
 typedef enum sh_script_event_kind {
     SH_SCRIPT_EV_NONE = 0,
     SH_SCRIPT_EV_DAMAGE,    /* self took `amount`; other attacker, third inflictor; text decl, text2 location, vec dir */
@@ -22,11 +22,14 @@ typedef enum sh_script_event_kind {
     SH_SCRIPT_EV_PROJECTILE,/* self launched projectile other; text = decl, vec = origin then direction */
     SH_SCRIPT_EV_SIGNAL,    /* self fired the SnapMap event `text` (lower case, without SNAP_EVENT_); other = activator */
     SH_SCRIPT_EV_HIT,       /* self dealt damage to other; the remaining fields have the damage record's meaning */
+    SH_SCRIPT_EV_WOUND,     /* self opened the gore node named by text */
+    SH_SCRIPT_EV_REMOVED,
     SH_SCRIPT_EV_KINDS
 } sh_script_event_kind;
 
 /* sh_script_event.flags */
 #define SH_SCRIPT_EVF_VEC 0x0001u   /* vec holds a position (and, for a projectile, a direction) */
+#define SH_SCRIPT_EVF_DEATH_ORIGIN 0x0002u
 
 typedef struct sh_script_event {
     uint32_t seq;                       /* order of arrival in this mod's queue, from 1 per map */
@@ -34,7 +37,7 @@ typedef struct sh_script_event {
     uint16_t flags;                     /* hook-defined, 0 by default */
     sh_script_handle self, other, third;
     float amount;
-    float vec[6];                       /* damage: direction; projectile: origin, direction */
+    float vec[6];                       /* damage: direction; death: origin at +3; projectile: origin, direction */
     /* The two strings: a hook pushes its own (NULL is ""); the queue keeps a copy that a drained record owns until
      * sh_script_event_release. Never NULL in a drained record. */
     const char *text;
@@ -73,6 +76,7 @@ int  sh_script_queue_drain(int mod, sh_script_event *out, int cap);
 
 /* Records waiting in mod's queue (any thread; a snapshot). */
 int  sh_script_queue_pending(int mod);
+int  sh_script_queue_has_death(int mod, sh_script_handle actor);
 
 /* The records dropped since the last call, for the tick's one line per map.
  * Returns the count and clears it; *first_time is set to 1 only the first

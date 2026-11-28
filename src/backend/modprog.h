@@ -15,6 +15,8 @@
 #define SH_MODPROG_EP_PREFIX "snapmapplus/particles/"
 #define SH_MODPROG_EP_EXT_PREFIX "snapmapplus/particles-volume/"
 #define SH_MODPROG_EP_EROSION_PREFIX "snapmapplus/particles-erosion/"
+#define SH_MODPROG_EP_COLOURRAMP_PREFIX "snapmapplus/particles-colourramp/"
+#define SH_MODPROG_EP_RAMP_EROSION_PREFIX "snapmapplus/particles-colourramp-erosion/"
 #define SH_MODPROG_HR_PREFIX "snapmapplus/hair/"
 
 #define SH_MODPROG_OLD_PREFIX "snapmapplus/multilayer/"
@@ -44,8 +46,7 @@ void sh_modprog_set_reader(sh_modprog_reader reader);
 /* Forget every derived file (tests). */
 void sh_modprog_reset(void);
 
-/* The i-th vector render parm the product's programs declare, or NULL past the last: the parms that keep their parm
- * state slots (parmslots.h). The programs declare none, so this is NULL for every index. */
+/* Product-owned vector declarations reserve their own slots. NULL ends the list. */
 const char *sh_modprog_vector_parm(unsigned i);
 
 /* A DOOM 2016 .bimage of format RGBA16F, `width` x `height`, one mip: texel i (row-major, 4 floats) as four halves,
@@ -142,6 +143,14 @@ extern const unsigned SH_MODPROG_EP_EROSION_SPIRV_WORDS;
 extern const unsigned SH_MODPROG_EP_EROSION_SPIRV[];
 extern const char SH_MODPROG_EP_EROSION_GLSL[];
 extern const char SH_MODPROG_EP_EROSION_HEADER[];
+extern const unsigned SH_MODPROG_EP_COLOURRAMP_SPIRV_WORDS;
+extern const unsigned SH_MODPROG_EP_COLOURRAMP_SPIRV[];
+extern const char SH_MODPROG_EP_COLOURRAMP_GLSL[];
+extern const char SH_MODPROG_EP_COLOURRAMP_HEADER[];
+extern const unsigned SH_MODPROG_EP_RAMP_EROSION_SPIRV_WORDS;
+extern const unsigned SH_MODPROG_EP_RAMP_EROSION_SPIRV[];
+extern const char SH_MODPROG_EP_RAMP_EROSION_GLSL[];
+extern const char SH_MODPROG_EP_RAMP_EROSION_HEADER[];
 extern const char *const SH_MODPROG_EP_TEXTURES[];
 extern const unsigned SH_MODPROG_EP_TEXTURE_COUNT;
 
@@ -151,6 +160,14 @@ extern const unsigned SH_MODPROG_HR_SPIRV[];
 extern const char SH_MODPROG_HR_GLSL[];
 extern const char SH_MODPROG_HR_HEADER[];
 extern const char SH_MODPROG_HR_CALL[];
+extern const unsigned SH_MODPROG_RF_SPIRV_WORDS, SH_MODPROG_RF_SPIRV[];
+extern const char SH_MODPROG_RF_GLSL[], SH_MODPROG_RF_HEADER[], SH_MODPROG_RF_CALL[];
+extern const unsigned SH_MODPROG_RB_SPIRV_WORDS, SH_MODPROG_RB_SPIRV[];
+extern const char SH_MODPROG_RB_GLSL[], SH_MODPROG_RB_HEADER[], SH_MODPROG_RB_CALL[];
+extern const unsigned SH_MODPROG_SD_SPIRV_WORDS, SH_MODPROG_SD_SPIRV[];
+extern const char SH_MODPROG_SD_GLSL[], SH_MODPROG_SD_HEADER[], SH_MODPROG_SD_CALL[];
+extern const unsigned SH_MODPROG_MF_SPIRV_WORDS, SH_MODPROG_MF_SPIRV[];
+extern const char SH_MODPROG_MF_GLSL[], SH_MODPROG_MF_HEADER[], SH_MODPROG_MF_CALL[];
 extern const char *const SH_MODPROG_HR_TEXTURES[];
 extern const unsigned SH_MODPROG_HR_TEXTURE_COUNT;
 

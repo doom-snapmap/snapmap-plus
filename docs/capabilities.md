@@ -984,7 +984,7 @@ and animation, move, turn, push, heal, animate and remove any entity of the map,
 `entities()` and `entities_near`, and `trace` lines through the world. Beyond the purpose-built
 calls it reaches the whole game by name: `e:get`, `e:set` and `e:fields` read and write any field
 the game describes on any entity (a placed demon's team, spawn behaviour and health modifier among
-them), `e:bounds` gives an entity's collision box around its origin (two corners; nil when it has none), `e:run_event` and `e:queue_event` run any engine event, `e:signal` fires and `on.signal` hears
+them), `e:bounds()` gives the current body collision box around an entity's origin, including a player's crouching stance (two corners, or nil when it has none). `e:run_event` and `e:queue_event` run any engine event, `e:signal` fires and `on.signal` hears
 SnapMap's own events on any object, `console_variable` reads and sets cvars and `decl` opens any decl; what a
 script sets in a cvar or a decl is put back when the map ends, unless someone else (the player, the console, a mod's requirement) changed it since, and a cvar a quit or crash mid-map left in the game's saved settings is put back at the next start (`%LOCALAPPDATA%\snapmap-plus\script-cvars.json`). It drives demons (`move_to`, `move_done`, `face`, `turn_done`, `set_enemy`, `can_see`, `awareness`,
 `path_length`, `path_points`, `find_position`, `firing_position`, `trigger`, `weapon_ready`,
@@ -998,12 +998,14 @@ toward its focus), gives a demon lasers of its own on the game's laser targeter 
 `laser_remove`) and a footstep table of their own to its rear feet (`rear_footsteps`), hides
 named meshes of its model when the game shows one of its gore wounds (`wound_hides`, on a demon or
 on any entity with a gore component, such as a mod's `idGoreEntity` body), starts an owned entity's
-effect when a specific wound opens (`wound_effect(wound, condition)`), opens each
+effect when a specific wound opens (`wound_effect(wound, condition)`), removes one of the demon's
+named hit-test groups on a wound (`wound_disables_hit_group(wound, group)`), opens each
 of a demon's gore wounds on the damage that landed inside that wound's own hit spheres as DOOM
 Eternal does, where the game counts the health the wound's whole damage group has lost so two
 wounds on one group open together (`wound_damage_counts`), scales a demon's additive hit
 reactions by damage amount or damage name (`twitch_response`), reads which sync an entity is
-bound in and its target, instigator and sync entity (`entity:sync_partner()`), which gore wounds are open
+bound in and its target, instigator and sync entity (`entity:sync_partner()`), scales the articulated
+figure's gravity on activation (`entity:ragdoll_gravity(factor)`), reads which gore wounds are open
 on an entity (`entity:wounds_open()`, the node names `ae_goreEnableByName` takes, so a body can show the
 wounds its demon had), and removes one named constraint of an entity's articulated figure with the
 game's own removal (`entity:break_constraint(name)`; the impulse argument is accepted and not applied); each
@@ -1041,6 +1043,25 @@ syntax error, compiled Lua, a `require` of a file the mod does not carry or a na
 refuses the build with the file and line (scripts have no count or size limit)
 on the mod's row. Scripts travel with the mod everywhere it goes (publish, download, rawmap and
 prefab exports, installs); a Play runs the scripts as they were built at the last Refresh.
+`owner:summon("ai/soul", "mouth", true)` creates one of the mod’s AI actors at a model
+tag or joint on the owner’s team. It returns a child you can use immediately, or
+`nil` and the reason the summon failed. The child receives its usual spawn callbacks. Set the third
+argument to `true` to carry the child on the joint until `child:release_summon()`, or
+`false` to spawn it freely. The child faces along the tag unless the fourth argument is
+`false`, which uses the owner’s facing. The child inherits the owner’s faction
+and social group even when SnapMap leaves their team unassigned.
+
+An owned demon's death animation can start its ragdoll early when another hit lands.
+At the beginning of that window, emit `ae_aFBeginSync` followed by an `ae_notify`
+with the string `snapmap+:ragdoll_on_damage`. The next hit accepted by the host
+starts that actor's ragdoll once. Immediately before the clip's usual `ae_startRagdoll`,
+emit `ae_notify` with `snapmap+:cancel_ragdoll_on_damage` to close the window.
+Doomforge emits these rows for source death clips that request them.
+
+Doomforge can give one imported actor several animated models. The primary actor owns the ragdoll.
+Its other models follow shared physical joints, and all models use the same simulated hair pose.
+The generated bindings travel with the mod. A map author places the actor once.
+
 `sh_scripts` reports each mod's scripts; see [Mod scripts](architecture.md#mod-scripts).
 In the Mods tab a mod with scripts reads "runs scripts" on its row and has a Scripts section in
 plain words (the objects its scripts drive and on which events, the Script nodes they answer and

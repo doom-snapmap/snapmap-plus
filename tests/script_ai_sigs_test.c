@@ -96,6 +96,13 @@ static void check_image(const char *path)
     }
 
     /* The detour window. */
+    if (rva[SH_AI_SIG_SPHERE_CONTACT]) {
+        const uint8_t *code = base + rva[SH_AI_SIG_SPHERE_CONTACT];
+        unsigned flags = 0;
+        CHECK(sh_x64_stolen_boundary(code, 64, 14, 48, &flags) == SH_AI_SPHERE_STOLEN);
+        CHECK(!(flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)));
+        CHECK(!memcmp(code, k_ai_sphere_prologue, sizeof k_ai_sphere_prologue));
+    }
     if (rva[SH_AI_SIG_IS_RUNNING_SCRIPT]) {
         unsigned flags = 0;
         size_t b = sh_x64_stolen_boundary(base + rva[SH_AI_SIG_IS_RUNNING_SCRIPT], 64, 14, 48, &flags);

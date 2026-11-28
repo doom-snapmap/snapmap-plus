@@ -1,0 +1,17 @@
+        if ( grid.w > 0.5 ) localUV = float2( 1.0 - localUV.y, localUV.x );
+        float2 curUV = ( tile + localUV ) / grid.xy;
+        float2 nextUV = ( nextTile + localUV ) / grid.xy;
+        if ( motion.x != 0.0 || motion.y != 0.0 ) {
+            float2 from = tex2D( $ribbonMotionMap, curUV ).rg * 2.0 - 1.0;
+            float2 to = tex2D( $ribbonMotionMap, nextUV ).rg * 2.0 - 1.0;
+            curUV -= from * weight * motion.xy;
+            nextUV += to * ( 1.0 - weight ) * motion.xy;
+        }
+        float4 cur = tex2D( $transMap, curUV );
+        float4 nxt = tex2D( $transMap, nextUV );
+        float4 raw = lerp( cur, nxt, weight );
+        if ( grid.z > 0.5 ) {
+            float4 ramp = tex2D( $ribbonMask, ( raw.rg * 7.0 + 0.5 ) / 8.0 );
+            float3 c = ramp.rgb;
+            return float4( c * ( c * ( c * 0.305306011 + 0.682171111 ) + 0.012522878 ), raw.g * ramp.a );
+        }

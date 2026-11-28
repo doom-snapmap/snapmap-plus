@@ -58,6 +58,12 @@ local function dist2d(a, b)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+local function reached(pos, goal, flies)
+  local dx, dy = pos.x - goal.x, pos.y - goal.y
+  local dz = flies and (pos.z - goal.z) or 0
+  return dx * dx + dy * dy + dz * dz <= P.ORDER_ARRIVE * P.ORDER_ARRIVE
+end
+
 --- The placed object that spawned demon e, or nil (spawned by a script or a Spawn Encounter node).
 function P.placeable(e)
   local list = rawget(_G, "entities")
@@ -79,6 +85,7 @@ function P.of(e)
   if s and (s.placeable or s.settled or t < s.look_at) then return s end
   if not s then
     s = { behavior = "default", home = e:position(), health_mod = 1, damage_mod = 1, first = t, look_at = 0 }
+    s.flies = field(e, "aiConstants.movement.defaultMovementMode") == "AIMOVEMODE_AIR"
     records[e] = s
   end
   local p = P.placeable(e)
@@ -152,7 +159,7 @@ function P.think(A, e)
     if o then s.order = o end
   end
   local goal = P.order_goal(A, e)
-  if goal and pos and s.order.kind ~= "entity" and dist2d(pos, goal) <= P.ORDER_ARRIVE then s.order = nil end
+  if goal and pos and s.order.kind ~= "entity" and reached(pos, goal, s.flies) then s.order = nil end
   return P.acquire(A, e)
 end
 

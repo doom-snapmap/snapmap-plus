@@ -3302,6 +3302,7 @@ static void test_surfaces_never_parsed(void)
 #define PD_TAB  "generated/decls/table/snapmapplus_sdk_fedcba9876543210.decl"
 #define PD_MAT  "generated/decls/material/mods/pdmod000/skin.decl"
 #define PD_PROG "generated/decls/renderprog/snapmapplus/layered/skinvmtr.decl"
+#define PD_BIN  "generated/renderprogs/spirv/snapmapplus/layered/skinvmtr.spv"
 #define PD_SURF "generated/decls/material/models/monsters/pd/body.decl"
 #define PD_ROW  "generated/decls/snapeditorentitydef/mods/pdmod000/skin.decl"
 static int g_pd_derived, g_pd_compiles;
@@ -3311,6 +3312,7 @@ static int pd_read(void *c, const char *source, const char *sha, unsigned char *
     (void)c; (void)sha;
     if (!_stricmp(source, PD_EMIT)) body = "{ inherit = \"func/fx\"; edit = { fxEffect = \"mods/pdmod000/blast\"; } }";
     else if (!_stricmp(source, PD_PROG)) body = "renderProg skinvmtr";
+    else if (!_stricmp(source, PD_BIN)) body = "program bytes";
     else if (!_stricmp(source, PD_SURF)) body = "{ diffusemap models/monsters/pd/body }";
     else if (!_stricmp(source, PD_PRT) && g_pd_derived) body = "{ stages { } }";
     else if (!_stricmp(source, PD_TAB) && g_pd_derived) body = "{ { 0, 1 } }";
@@ -3394,7 +3396,7 @@ static void test_product_hashed_served(void)
 
 static void test_product_decls_planned(void)
 {
-    static const char *const restores[] = { PD_EMIT, PD_PRT, PD_TAB, PD_PROG, PD_SURF, NULL };
+    static const char *const restores[] = { PD_EMIT, PD_PRT, PD_TAB, PD_PROG, PD_BIN, PD_SURF, NULL };
     static const fx_file pd[] = {
         { PD_FX, "{ type effect }", -1, "fx", "mods/pdmod000/blast",
           "[{\"type\":\"entityDef\",\"name\":\"snapmapplus/effect/mods/pdmod000/blast\"},"
@@ -3407,6 +3409,7 @@ static void test_product_decls_planned(void)
         { PD_MAT, "{ ambientprogram snapmapplus/layered/skinvmtr }", -1, "material", "mods/pdmod000/skin",
           "[{\"type\":\"renderProg\",\"name\":\"snapmapplus/layered/skinvmtr\"}]", '5' },
         { PD_PROG, NULL, -1, "renderProg", "snapmapplus/layered/skinvmtr", NULL, '6' },
+        { PD_BIN, NULL, -1, "raw", "snapmapplus/layered/skinvmtr.spv", NULL, '9' },
         { PD_SURF, NULL, -1, "material", "models/monsters/pd/body", NULL, '7' },
         { PD_ROW, "{ edit = { model = \"mods/pdmod000/skin\"; } }", -1, "snapEditorEntityDef", "mods/pdmod000/skin",
           "[{\"type\":\"material\",\"name\":\"mods/pdmod000/skin\"}]", '8' },
@@ -3429,6 +3432,7 @@ static void test_product_decls_planned(void)
     memset(&ops, 0, sizeof ops);
     ops.read = pd_read;
     sh_mb_set_stock_ops(&ops);
+    sh_modserve_set_product_owner(ph_owns);
     sh_modserve_set_material_filter(pd_filter);
     g_fx_restores = restores;
     make_bundle(root, "pdmod000", "pdmod000", 'd', NULL, pd, (int)(sizeof pd / sizeof pd[0]), NULL);
@@ -3475,6 +3479,30 @@ static void test_product_decls_planned(void)
     CHECK(sh_modserve_plan_run(&ed, &g_pd_ops, "editor") == ed.count && strstr(g_calls, "P:renderProg:snapmapplus/layered/skinvmtr;"));
     sh_modserve_plan_free(&ed);
 
+    /* While a same-salt slice is open, local Toybox rows still need their program and compiled shader. */
+    char pinned[65], content[MAX_PATH];
+    const char *slice[] = { hash64('a', pinned) };
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
+    make_bundle(content, pinned, "pdmod000", 'a', NULL, pd, 1, NULL);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 2);
+    (void)sh_modserve_scope_set(slice, 1, 1);
+    sh_modserve_test_reset_registration();
+    CHECK(sh_modserve_plan_editor(&ed) == 3 && !ed.blocked);
+    CHECK(sh_modserve_lookup("decltree/renderprog/snapmapplus/layered/skinvmtr.decl", NULL));
+    CHECK(sh_modserve_lookup(PD_BIN, NULL) && !sh_modserve_lookup(PD_SURF, NULL));
+    g_calls[0] = 0;
+    CHECK(sh_modserve_plan_run(&ed, &g_pd_ops, "editor") == ed.count && !strstr(g_calls, "UNREAD"));
+    sh_modserve_plan_free(&ed);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!sh_modserve_lookup(PD_PROG, NULL) && !sh_modserve_lookup(PD_BIN, NULL));
+    CHECK(sh_modserve_plan_editor(&ed) == 0);
+    sh_modserve_plan_free(&ed);
+    CHECK(sh_modserve_plan_bundles(hashes, 1, &map, NULL) == 1 && map.blocked == 1);
+    sh_modserve_plan_free(&map);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    sh_modserve_set_product_owner(NULL);
     sh_modserve_set_material_filter(NULL);
     sh_mb_set_stock_ops(NULL);
     sh_modserve_test_reset_registration();

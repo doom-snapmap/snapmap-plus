@@ -11,6 +11,7 @@ typedef struct ml_slot {
     volatile LONG ver;         /* odd while the fields below change */
     uint32_t hash;
     char *request;
+    struct ml_slot *next_skeleton;
     sh_modledger_ident id;
     void *obj;
     LONG serves;
@@ -22,6 +23,8 @@ typedef struct ml_slot {
  * takes inserts, under g_insert, which also guards g_newest_used. */
 static ml_slot *volatile g_levels[SH_MODLEDGER_LEVELS];
 static volatile LONG g_nlevels;
+static ml_slot *volatile g_skeletons;
+static volatile LONG g_skeleton_revision;
 static uint32_t g_newest_used;   /* records in the newest level */
 static SRWLOCK g_insert = SRWLOCK_INIT;
 static volatile LONG g_records, g_serves, g_overflow, g_seq;
@@ -46,6 +49,13 @@ static int ml_equal(const char *a, const char *b)
 {
     for (; *a && *b; ++a, ++b) if (ml_fold(*a) != ml_fold(*b)) return 0;
     return !*a && !*b;
+}
+
+static int ml_skeleton_path(const char *request)
+{
+    for (const char *p = "generated/skeleton/"; *p; ++p, ++request)
+        if (*p != ml_fold(*request)) return 0;
+    return 1;
 }
 
 static int ml_count(void) { return (int)InterlockedCompareExchange(&g_nlevels, 0, 0); }
@@ -181,6 +191,11 @@ static int ml_insert(const char *request, uint32_t h, const sh_modledger_ident *
             s->seq = InterlockedIncrement(&g_seq);
             g_newest_used++;
             InterlockedIncrement(&g_records);
+            if (ml_skeleton_path(request)) {
+                s->next_skeleton = g_skeletons;
+                InterlockedExchangePointer((PVOID volatile *)&g_skeletons, s);
+                InterlockedIncrement(&g_skeleton_revision);
+            }
             InterlockedExchange(&s->state, 1);
             r = 1;
         }
@@ -202,6 +217,7 @@ int sh_modledger_record(const char *request, const sh_modledger_ident *id)
         if (r > 0) { InterlockedIncrement(&g_serves); return 1; }
     }
     ml_write_begin(s);
+    if (!sh_modledger_same(&s->id, id) && ml_skeleton_path(request)) InterlockedIncrement(&g_skeleton_revision);
     s->id = *id;
     s->serves++;
     s->seq = InterlockedIncrement(&g_seq);
@@ -273,6 +289,19 @@ int sh_modledger_each(sh_modledger_fn fn, void *context)
     return n;
 }
 
+const char *sh_modledger_conflicting_skeleton(sh_modledger_conflict_fn conflict, void *context)
+{
+    ml_slot *s = (ml_slot *)InterlockedCompareExchangePointer((PVOID volatile *)&g_skeletons, NULL, NULL);
+    for (; s; s = s->next_skeleton) {
+        sh_modledger_rec r;
+        ml_copy(s, &r);
+        if (conflict(context, &r)) return r.request;
+    }
+    return NULL;
+}
+
+long sh_modledger_skeleton_revision(void) { return InterlockedCompareExchange(&g_skeleton_revision, 0, 0); }
+
 void sh_modledger_get_stats(sh_modledger_stats *out)
 {
     int k, levels = ml_count();
@@ -312,6 +341,8 @@ void sh_modledger_reset(void)
         g_levels[k] = NULL;
     }
     g_nlevels = 0;
+    g_skeletons = NULL;
+    InterlockedIncrement(&g_skeleton_revision);
     g_newest_used = 0;
     g_records = g_serves = g_overflow = g_seq = 0;
     g_complete = 1;

@@ -1,0 +1,13 @@
+hlsl_fp_header {
+    float4 sd_surface( float4 rgba, float4 pixel, float4 view, float4 projection, float4 distance ) {
+        float2 uv = pixel.xy * view.zw + view.xy;
+        float sampleZ = tex2Dlod( $viewDepthMap, float4( uv, 0.0, 0.0 ) ).x;
+        float scene = projection.w / ( sampleZ + projection.z );
+        float surface = projection.w / ( pixel.z + projection.z );
+        rgba.a *= saturate( abs( scene - surface ) / distance.x );
+        return rgba;
+    }
+}
+call {
+    result.color = sd_surface( result.color, fragment.position, $renderPositionToViewTexture, $projectionMatrixZ, $depthFalloff );
+}

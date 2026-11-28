@@ -60,6 +60,7 @@
 #include "navmesh.h"
 #include "nav_bake.h"
 #include "nav_menu.h"
+#include "cursor_pick.h"
 #include "nav_play.h"
 #include "direct_actor_iter.h"
 #include "commands.h"
@@ -381,6 +382,9 @@ static void install_features(const sig_result *results, size_t db)
                                 sh_apply_engine_entity_transform, NULL);
     sh_nav_bake_set_snapshot(sh_apply_engine_nav_regions, NULL);
     need(sh_nav_menu_install(results, db), "the Start menu cannot be extended", SH_FEATURE_NAVIGATION, NULL, NULL);
+    backend_log(sh_cursor_pick_install(results, db, g_doom_base)
+        ? "Input: world cursor picks run when a world-space menu needs them"
+        : "Input: native eager world cursor picks retained");
 
     /* Read marks at entry to edit-to-build conversion, on the engine main thread.
      * Later bake callbacks can see entities with incomplete defsub state and

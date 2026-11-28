@@ -1938,7 +1938,9 @@ void sh_modmanifest_prepare_load(const char *json, size_t length)
     unsigned rejected = 0;
     sh_carrier_view_read(json, length, &view);
     sh_modmanifest_read_member(json, &view.mods, &rows, &rejected);
-    sh_modmanifest_load_rows(json, length, view.mods.present ? &rows : NULL, rejected);
+    if (!sh_modmanifest_load_rows(json, length, view.mods.present ? &rows : NULL, rejected))
+        sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
+    sh_modmanifest_list_free(&rows);
 }
 
 void sh_modmanifest_load_refuse(const char *sentence)
@@ -2051,7 +2053,7 @@ void sh_modmanifest_content_for(const char *json, size_t length, const sh_modman
     sh_modmanifest_list_free(&rows_here);
 }
 
-void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *list, unsigned rejected)
+int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *list, unsigned rejected)
 {
     int active, before;
     char *line, *names;
@@ -2062,14 +2064,13 @@ void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_li
         mm_subst_load(NULL, NULL, 0);
         mm_choices_load(NULL);
         mm_scope_load(json, length, NULL);
-        (void)mm_activate_load(NULL);
+        if (mm_activate_load(NULL) == SH_MODSERVE_RESTART_REQUIRED) return 0;
         if (g_actor_rows) g_actor_rows(json, length);
-        return;
+        return 1;
     }
     /* Pinned rows: the content cache composes what it can before the rows resolve (modcache.h). */
     sh_modmanifest_content_for(json, length, list);
 
-    names = mm_describe(list);
     /* The map scope first: the bundles' shadows and requirements are live
      * before their gameplay decls register; the registry choices before the
      * listing that computes the registries. */
@@ -2078,7 +2079,7 @@ void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_li
     mm_choices_load(list);
     mm_scope_load(json, length, list);
     active = mm_activate_load(list);
-    if (sh_modserve_refusal_version() != before) {
+    if (active != SH_MODSERVE_RESTART_REQUIRED && sh_modserve_refusal_version() != before) {
         /* A local entity can lose its definition during its first native parse. Give it its stand-in before validation. */
         for (size_t i = 0; i < list->count; ++i) {
             if (!mm_local_lacks(&list->rows[i])) continue;
@@ -2088,6 +2089,8 @@ void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_li
             break;
         }
     }
+    if (active == SH_MODSERVE_RESTART_REQUIRED) return 0;
+    names = mm_describe(list);
     if (g_actor_rows) g_actor_rows(json, length);
     /* `active` counts the registration steps the activation found ready (new
      * names; a bundle of shadows and requirements has none), not bundles. */
@@ -2108,6 +2111,7 @@ void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_li
         backend_log(note);
     }
     mm_set_current(list);
+    return 1;
 }
 
 typedef struct mm_save_ctx { sh_modmanifest_list list; int failed; } mm_save_ctx;

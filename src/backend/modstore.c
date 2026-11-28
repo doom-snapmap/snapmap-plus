@@ -13,6 +13,7 @@
 
 #include "modstore.h"
 #include "modauthor.h"
+#include "renderprog_path.h"
 #include "config_json.h"
 #include "mp_json.h"
 #include "backend_log.h"
@@ -2944,7 +2945,21 @@ typedef struct ms_sf {
     int  current;               /* built, under these rules, from this very tree */
 } ms_sf;
 
-/* The root folders, each with its block read (no file under assets\ is read). */
+static int ms_programs_current(const sh_mb_bundle *bundle)
+{
+    if (bundle->units_of_count || !bundle->stock_count || !sh_mb_stock_available()) return 1;
+    for (size_t i = 0; i < bundle->file_count; ++i) {
+        const sh_mb_file *file = &bundle->files[i];
+        if (!file->stock || !file->stock_source) continue;
+        const char *name = sh_renderprog_name(file->stock_source);
+        if (!name || _strnicmp(name, SH_MB_PRODUCT_ROOT "/", sizeof SH_MB_PRODUCT_ROOT)) continue;
+        int r = sh_mb_stock_verify(file->stock_source, file->blob, NULL, file->request, NULL);
+        if (r == SH_MB_STOCK_MISMATCH || r == SH_MB_STOCK_ABSENT) return 0;
+    }
+    return 1;
+}
+
+/* An SDK update can change a program even when the author's tree is identical. */
 static size_t ms_sync_scan(const wchar_t *root, ms_sf **out)
 {
     ms_found_list found;
@@ -2968,7 +2983,8 @@ static size_t ms_sync_scan(const wchar_t *root, ms_sf **out)
             int loaded = sh_mb_load_folder(f->folder, &b);
             if (sh_salt_valid(b.id, strlen(b.id))) strcpy_s(f->salt, sizeof f->salt, b.id);
             f->built = b.built;
-            f->current = loaded && b.rules == SH_MB_RULES && b.tree[0] && sh_mb_tree_hash(f->folder, tree) && !strcmp(tree, b.tree);
+            f->current = loaded && b.rules == SH_MB_RULES && b.tree[0] && sh_mb_tree_hash(f->folder, tree) &&
+                         !strcmp(tree, b.tree) && ms_programs_current(&b);
             sh_mb_free(&b);
         }
         n++;

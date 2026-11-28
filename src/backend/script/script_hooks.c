@@ -690,23 +690,28 @@ int sh_script_hooks_reload(void)
     return n;
 }
 
+sh_script_handle sh_script_hooks_record_live(void *entity, uint32_t spawn_id, int *full)
+{
+    const char *names[CHAIN_MAX];
+    int count = sh_companions_def_chain(entity, names, CHAIN_MAX);
+    return sh_script_record_actor(entity, spawn_id, names, count, sh_script_ai_behavior, full);
+}
+
 int sh_script_hooks_walk_live(void)
 {
     void *gm = sh_entity_gamemgr();
     int num, added = 0;
     if (!g_open || !gm || !vtable_ok()) return 0;
     for (num = 0; num < SH_SCRIPT_ENT_NUMBER_WORLD; num++) {
-        const char *names[CHAIN_MAX];
         uint32_t id;
         void *ent;
-        int n, mod, full = 0;
+        int mod, full = 0;
         id = *(const uint32_t *)((const uint8_t *)gm + SH_SCRIPT_GAME_SPAWN_IDS + (size_t)num * 4);
         if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
         if (sh_script_handles_find(id, &mod) && mod >= 0) continue;
         ent = resolve_spawn_id(id);
         if (!ent) continue;
-        n = sh_companions_def_chain(ent, names, CHAIN_MAX);
-        if (sh_script_record_actor(ent, id, names, n, sh_script_ai_behavior, &full)) added++;
+        if (sh_script_hooks_record_live(ent, id, &full)) added++;
         else if (full) break;
     }
     return added;
@@ -805,8 +810,26 @@ typedef struct combat_hook {
     void       *tramp;
 } combat_hook;
 
-enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_COUNT };
+enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_AF_START, CH_COUNT };
 static combat_hook g_ch[CH_COUNT];
+static void (*g_ai_self_event)(void *ai, void *receiver, void *event_def);
+static void *g_start_ragdoll;
+
+static void af_start_detour(void *figure)
+{
+    ((void (*)(void *))g_ch[CH_AF_START].tramp)(figure);
+    sh_script_body_af_started(figure);
+}
+
+static int af_gravity(void *physics, float v[3], int write)
+{
+    __try {
+        void **methods=*(void ***)physics;
+        if (write) ((void (*)(void *, const float *))methods[0xc0 / sizeof(void *)])(physics,v);
+        else memcpy(v,((const float *(*)(void *))methods[0xc8 / sizeof(void *)])(physics),3*sizeof(float));
+    } __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
 static int         g_ch_committed;
 static DWORD       g_damage_tls = TLS_OUT_OF_INDEXES;
 static __declspec(thread) sh_script_player_hit *t_player_hit;
@@ -905,6 +928,13 @@ static void damage_apply_detour(void *ai, void *record)
 {
     damage_ctx ctx;
     int tls = g_damage_tls != TLS_OUT_OF_INDEXES;
+    if (g_routing && g_ai_self_event && sh_script_combat_ragdolls_pending()) {
+        int mod = -1;
+        sh_script_handle owner = sh_script_hooks_handle_of(ai, &mod);
+        int result = *(const int *)((const uint8_t *)record + SH_COMBAT_REC_RESULT);
+        if (mod >= 0 && sh_script_combat_ragdoll_hit(owner, result, is_client() == 0))
+            g_ai_self_event(ai, ai, g_start_ragdoll);
+    }
     ctx.ai = ai;
     ctx.record = (const uint8_t *)record;
     ctx.outer = tls ? (damage_ctx *)TlsGetValue(g_damage_tls) : NULL;
@@ -987,12 +1017,14 @@ static void killed_detour(void *ai, void *inflictor, void *attacker, void *parms
     sh_script_handle self = sh_script_hooks_handle_of(ai, &mod);
     memset(&ev, 0, sizeof ev);
     if (self && mod >= 0) {
+        const sh_script_engine *engine = sh_script_api_engine();
         ev.kind = SH_SCRIPT_EV_DEATH;
         ev.self = self;
         ev.other = handle_for(attacker);
         ev.third = handle_for(inflictor);
         name = decl_name(read_ptr(parms, SH_COMBAT_PARMS_DECL));
         ev.text = relative_name(mod, name);
+        if (engine && engine->origin && engine->origin(ai, ev.vec + 3)) ev.flags |= SH_SCRIPT_EVF_DEATH_ORIGIN;
     }
     ((killed_fn)g_ch[CH_KILLED].tramp)(ai, inflictor, attacker, parms, a5, a6, a7, a8);
     if (self && mod >= 0 && sh_script_combat_first_death(self)) sh_script_queue_push(mod, &ev);
@@ -1030,7 +1062,15 @@ static void anim_notify_detour(void *entity, const char *message)
     self = sh_script_hooks_handle_of(entity, &mod);
     if (!self || mod < 0 || !message) return;
     text = engine_dup(message);   /* the row's whole text */
-    if (text && text[0]) sh_script_queue_post(mod, SH_SCRIPT_EV_ANIM, self, 0, 0, 0.0f, text, NULL);
+    if (text && text[0]) {
+        if (g_ai_self_event && !strcmp(text, "snapmap+:ragdoll_on_damage") &&
+            sh_script_api_kind(entity) == SH_SCRIPT_KIND_AI)
+            sh_script_combat_ragdoll_armed(self, 1);
+        else if (!strcmp(text, "snapmap+:cancel_ragdoll_on_damage"))
+            sh_script_combat_ragdoll_armed(self, 0);
+        else
+            sh_script_queue_post(mod, SH_SCRIPT_EV_ANIM, self, 0, 0, 0.0f, text, NULL);
+    }
     free(text);
 }
 
@@ -1121,6 +1161,7 @@ static void commit_combat_hooks(void)
             failed = 1;
             goto note;
         }
+        if (i == CH_AF_START) sh_script_api_body_set_gravity(af_gravity);
         continue;
 note:
         {
@@ -1143,6 +1184,24 @@ note:
 static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base)
 {
     sig_result s;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_RAGDOLL_EVENT], &s) == SIG_OK) {
+        const uint8_t *site = (const uint8_t *)s.addr;
+        int32_t def_offset, call_offset;
+        memcpy(&def_offset, site + 3, sizeof def_offset);
+        memcpy(&call_offset, site + 11, sizeof call_offset);
+        g_start_ragdoll = (void *)(site + 7 + def_offset);
+        /* This actor event route uses the game's locked AI queue when processing worker jobs. */
+        g_ai_self_event = (void (*)(void *, void *, void *))(site + 15 + call_offset);
+    } else {
+        hooks_log("Mod scripts: the actor's next-damage ragdoll event is unavailable on this build");
+    }
+    static const sig_entry af_start = {
+        "ScriptAfStart", "40 57 48 83 EC 20 80 B9 59 01 00 00 00 48 8B F9 0F 84 34 02 00 00 "
+        "48 8B 81 A8 00 00 00 48 85 C0 74 0A 80 78 30 00", 0x165ABE0u, 0x165B7A0u
+    };
+    combat_hook_set(CH_AF_START,"ragdoll gravity",
+                    sig_resolve_one(module_base,&af_start,&s)==SIG_OK ? s.addr : 0,
+                    (void *)af_start_detour,16);
     if (g_damage_tls == TLS_OUT_OF_INDEXES) g_damage_tls = TlsAlloc();
     combat_hook_set(CH_ON_DAMAGE, "damage", (uintptr_t)own(r, SH_SCRIPT_SIG_ON_DAMAGE), (void *)on_damage_detour,
                     SH_SCRIPT_ON_DAMAGE_STOLEN);

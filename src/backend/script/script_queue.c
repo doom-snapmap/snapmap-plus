@@ -201,6 +201,20 @@ int sh_script_queue_drain(int mod, sh_script_event *out, int cap)
     return n;
 }
 
+int sh_script_queue_has_death(int mod, sh_script_handle actor)
+{
+    queue *q = q_at(mod);
+    int found = 0;
+    if (!q) return 0;
+    q_lock(q);
+    for (uint32_t i = 0; i < q->count; ++i) {
+        const sh_script_event *ev = &q->ring[(q->head + i) % q->cap];
+        if (ev->kind == SH_SCRIPT_EV_DEATH && ev->self == actor) { found = 1; break; }
+    }
+    q_unlock(q);
+    return found;
+}
+
 int sh_script_queue_pending(int mod)
 {
     queue *q = q_at(mod);

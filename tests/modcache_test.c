@@ -1630,6 +1630,11 @@ static void test_local_standins(const char *top)
     CHECK(t && !strcmp(t, "This map is playing without 2 objects from Crates and barrels (the Crate and the Barrel): your folder "
                           "of it cannot be used. The Mods tab says why."));
     free(t);
+    row.local_broken = SH_MODMANIFEST_LOCAL_STALE;
+    load_rows(&row, 1, placed2, 2);
+    t = sh_cache_take_notice();
+    CHECK(t && strstr(t, "local mod files for 2 objects from Crates and barrels") && strstr(t, "Reopen the map"));
+    free(t);
     /* A row with no name is "a mod" in the sentence, never its salt. */
     {
         sh_modmanifest_row nameless;

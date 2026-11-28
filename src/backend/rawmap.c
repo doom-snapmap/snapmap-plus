@@ -26,6 +26,7 @@
 #include "backend_log.h"
 #include "map_carrier.h"
 #include "modmanifest.h"
+#include "modserve.h"
 #include "modcache.h"
 #include "modexport.h"   /* a .zip rawmap is an export that carries its mods */
 #include "plain_reason.h"
@@ -397,11 +398,13 @@ static int unread_rows_refused(const char *json, const sh_carrier_span *mods, sh
 }
 
 /* Apply the rows already checked for this parse. */
-static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows)
+static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest_list *rows, int editor)
 {
     __try {
-        sh_modmanifest_load_rows(json, len, rows, 0);
-        return 1;
+        if (sh_modmanifest_load_rows(json, len, rows, 0)) return 1;
+        if (editor) (void)sh_modui_scope_launch_refused("map open");
+        sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
+        return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("MODS: map manifest read FAULTED; the map is refused");
         sh_modmanifest_load_refuse(RAWMAP_CHECK_FAULTED);
@@ -674,7 +677,7 @@ static char *prepare_map_buffer(const char *json, int *refused, char **published
     carrier_describe_guarded(&view);
     sh_navmesh_build_from_map(json, len, &view.nav);
     sh_nav_bake_set_map(json, len);
-    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL)) {
+    if (!manifest_prepare_guarded(json, len, view.mods.present ? &rows : NULL, g_parse_kind == SH_MODPUB_PARSE_OTHER)) {
         sh_modmanifest_list_free(&rows);
         *refused = 1;
         return NULL;

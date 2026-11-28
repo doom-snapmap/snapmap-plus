@@ -56,6 +56,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "script_handles.h"
+#include "../ribbon_strip.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -101,6 +102,9 @@ typedef struct sh_script_combat_engine {
     /* Replace the centre line drawn by the mod's ribbon emitter for this frame. */
     int   (*draw_ribbon)(void *emitter, int time_ms, const float (*points)[3], size_t count, const float rgba[4]);
     float *(*twitch_weight)(void *ai);
+    int (*draw_ribbon_strip)(void *emitter, int time_ms, const sh_ribbon_knot *knots,
+                             size_t count, const float v[2]);
+    int (*view_position)(const float *point, float *position);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);
@@ -130,6 +134,8 @@ int  sh_fx_hard_ends(int type, int screen_particle, int waiting);
 /* 1 when a request of an item of this type is not passed to the game: a sound item whose action's `flags` say
  * requested and started, and `restart_before_end` (the item's byte at +0x26) is 0. 0: the game's own request. */
 int  sh_fx_sound_held(int type, unsigned flags, int restart_before_end);
+void *sh_fx_model_birth(const void *manager, int index, uint32_t previous_random);
+float sh_fx_model_seed(uint32_t random, uint32_t birth);
 /* Name a decl, or every decl under a prefix that ends in '/'. 1 named (or
  * already named), 0 refused (empty, too many, no memory). Any thread. */
 int  sh_fx_hard_add(const char *name);
@@ -162,6 +168,10 @@ int  sh_script_combat_launches(void);
 /* The last hit `victim` took: its damage decl and attacker (0 for none), as the pain hook reports them.
  * *decl gets a malloc'd copy of the whole name (the caller frees it). Any thread. */
 void sh_script_combat_note_hit(sh_script_handle victim, const char *decl, sh_script_handle attacker, float damage);
+int sh_script_combat_ragdolls_pending(void);
+/* Arm or consume an owned actor's next-damage transition. Returns one only on a change. */
+int sh_script_combat_ragdoll_armed(sh_script_handle owner, int arm);
+int sh_script_combat_ragdoll_hit(sh_script_handle owner, int result, int on_host);
 int  sh_script_combat_last_hit(sh_script_handle victim, char **decl, sh_script_handle *attacker);
 
 /* The owner effect route shared by play_effect and a native wound opening. */
@@ -193,6 +203,8 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_FX_ACTION_STOP,    /* idFXManager's stop of one action (manager, index, time, immediate, recycle): detoured */
     SH_COMBAT_SIG_FX_ACTION_REQUEST, /* idFXManager's request of one action (manager, index, six more): detoured */
     SH_COMBAT_SIG_AI_DAMAGE,         /* idAI2's Damage (slot SH_COMBAT_DAMAGE_VSLOT, calls the idAI2 body): compared */
+    SH_COMBAT_SIG_AI_RAGDOLL_EVENT,  /* idAI2's own startRagdoll event call */
+    SH_COMBAT_SIG_MODEL_VECTOR,      /* set a vec4 parameter on a private render model */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -213,12 +225,16 @@ static const unsigned char k_combat_fx_stop_prologue[SH_COMBAT_FX_STOP_STOLEN] =
 /* What that function reads (both renderers; the test compares the bytes): the manager's decl and actions, the
  * decl's items, and the item and action fields its fade branch tests. */
 #define SH_FX_MGR_DECL            0x18u    /* idFXManager: its idDeclFX* */
+#define SH_FX_MGR_RANDOM          0x48u    /* RNG advanced only on an accepted request */
 #define SH_FX_MGR_ACTIONS         0x58u    /*              idFXActionData array, one per item */
 #define SH_FX_DECL_ITEMS          0x80u    /* idDeclFX: idFXSingleAction array */
 #define SH_FX_DECL_COUNT          0x88u    /*           and its count */
 #define SH_FX_ITEM_SIZE           0x570u
 #define SH_FX_ITEM_TYPE           0x14u    /* idFXSingleAction: fxActionType_t */
 #define SH_FX_ITEM_SCREEN_PRT     0x20Eu   /*                   particleParms.isScreenPrt */
+#define SH_FX_ITEM_CUSTOM_PARM    0x1A8u
+#define SH_FX_ITEM_CUSTOM_TABLE2  0x1B8u
+#define SH_FX_ACTION_MODEL        0xA0u    /* private rModel for FX_MODEL */
 #define SH_FX_ACTION_SIZE         0x128u
 #define SH_FX_ACTION_FLAGS        0x00u    /* idFXActionData: bit 1 requested, bit 4 fading */
 #define SH_FX_ACTION_DELAY        0x04u    /*                 the delay drawn at the request, ms */
@@ -247,6 +263,7 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_REC_HITS        0x648u   /*                int hits */
 #define SH_COMBAT_REC_ZONE        0x1920u  /*                damage zone record* per hit (zone name char* at +0) */
 #define SH_COMBAT_REC_AMOUNT      0x1A30u  /*                float amount Damage_Calculate settled on */
+#define SH_COMBAT_REC_RESULT      0x1A20u  /*                Damage_Apply rejects results below three */
 #define SH_COMBAT_REC_ZONES_MAX   32
 #define SH_COMBAT_PARMS_DECL      0x618u   /* idDamageParms: its idDeclDamage* */
 #define SH_COMBAT_DECL_PARMS      0x070u   /* idDeclDamage: its idDamageParms */

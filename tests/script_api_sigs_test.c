@@ -36,7 +36,7 @@ static const char *rtti_name(const uint8_t *base, uint64_t image_base, uint32_t 
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
-    uint32_t size = 0, rva[9];
+    uint32_t size = 0, rva[10];
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
     IMAGE_NT_HEADERS *nt;
@@ -64,7 +64,7 @@ static void check_image(const char *path)
         rva[n] = r.rva;
         printf("  %-24s rva=0x%X\n", e->name, r.rva);
     }
-    CHECK(n == 9);
+    CHECK(n == 10);
 
     /* class vtables */
     {

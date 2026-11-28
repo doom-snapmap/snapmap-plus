@@ -47,6 +47,7 @@ typedef struct sh_modmanifest_row {
 
 #define SH_MODMANIFEST_LOCAL_LACKS 2
 #define SH_MODMANIFEST_LOCAL_REFUSED 3
+#define SH_MODMANIFEST_LOCAL_STALE 4
 
 /* The name the author sees for the object the map places as `placed` (the row's "labels"; malloc'd), or NULL. */
 char *sh_modmanifest_row_label(const sh_modmanifest_row *row, const char *placed);
@@ -153,8 +154,8 @@ int sh_modmanifest_activate(const sh_modmanifest_list *rows);
 /* Freeze old local rows at the published read boundary. 1 changed, 0 already pinned, -1 on failure. */
 int sh_modmanifest_freeze_local_rows(sh_modmanifest_list *rows, const char *json, size_t len);
 void sh_modmanifest_prepare_load(const char *json, size_t length);
-/* The load path already read and checked these rows. Takes their ownership; NULL clears the active scope. */
-void sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected);
+/* Takes the checked rows on success. On refusal the caller keeps the rows and skips the native parse. */
+int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_list *rows, unsigned rejected);
 size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods, sh_modmanifest_list *out,
                                   unsigned *rejected);
 

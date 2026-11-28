@@ -49,5 +49,9 @@ const sig_entry SH_SCRIPT_API_SIGNATURES[] = {
       "48 89 5C 24 10 57 48 83 EC 20 48 8B F9 33 DB 8B 89 18 01 00 00 85 C9 7E 1D 4C 8B 0A 4C 8B 87 10 01 00 00 "
       "49 8B 00 4C 39 48 10 74 0A FF C3 49 83 C0 08",
       0x1643050u, 0x1643B60u },
+    { "ScriptSetFactionName",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B FA 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 75 10 "
+      "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 53",
+      0x74F0D0u, 0x74E9E0u },
     { NULL, NULL, 0, 0 }
 };

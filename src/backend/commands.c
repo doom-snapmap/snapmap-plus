@@ -38,6 +38,7 @@
 #include "prefab_mods.h"
 #include "script/script_console.h"
 #include "particlemotion.h"
+#include "ribbonmotion.h"
 #include "../fault_shield/static_model_guard.h"
 
 /* AddCommand(self,name,handler,help,argComp,flags). flags=2 becomes stored flags=6, exposing commands in the
@@ -1507,7 +1508,8 @@ static void h_sh_particles(idCmdArgs *a)
     if (sub && !_stricmp(sub, "trace")) {
         long n = cmd_argc(a) > 2 ? strtol(cmd_argv(a, 2), NULL, 10) : 64;
         sh_particlemotion_trace(n);
-        sh_printf("the next %ld simulated particles go to the backend log (PARTICLES: trace)\n", n < 0 ? 0 : n);
+        n = n < 0 ? 0 : (n > 4096 ? 4096 : n);
+        sh_printf("tracing up to %ld simulated particles and timing up to %ld mesh flipbooks\n", n, n);
         return;
     }
     _snprintf_s(line, sizeof line, _TRUNCATE,
@@ -1515,9 +1517,21 @@ static void h_sh_particles(idCmdArgs *a)
                 sh_particlemotion_moved(), sh_particlemotion_collided(), sh_particlemotion_killed(),
                 sh_particlemotion_children());
     sh_printf("%s\n", line);
+    long meshes, limited, fallback, samples;
+    double mean_us;
+    sh_particlemesh_uv_stats(&meshes, &limited, &fallback, &samples, &mean_us);
+    sh_printf("mesh flipbooks %ld, outside the UV range %ld, native fallbacks %ld\n", meshes, limited, fallback);
+    if (samples) sh_printf("mesh flipbook correction %.2f us per particle across %ld draws\n", mean_us, samples);
+    long draws, tables, view;
+    sh_ribbon_path_stats(&draws,&tables,&view);
+    sh_printf("view ribbon draws %ld, missing path tables %ld, missing camera %ld\n",draws,tables,view);
     {   /* The counts also go to the backend log. */
         char logged[300];
         _snprintf_s(logged, sizeof logged, _TRUNCATE, "PARTICLES: counts: %s", line);
+        backend_log(logged);
+        _snprintf_s(logged, sizeof logged, _TRUNCATE,
+                    "PARTICLES: mesh flipbooks %ld, UV range exceeded %ld, native fallbacks %ld, %.2f us per draw across %ld samples",
+                    meshes, limited, fallback, mean_us, samples);
         backend_log(logged);
     }
 }

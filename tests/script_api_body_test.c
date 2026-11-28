@@ -25,8 +25,8 @@ typedef struct node { void *vt; const char *name; int v; } node;                
 typedef struct wound { node *woundNode; char rest[16]; } wound;
 typedef struct gorecomp { list activeWounds; list pendingWounds; } gorecomp;
 typedef struct afc { void *vt; const char *name; int kind; } afc;                       /* idAFConstraint */
-typedef struct phys { int pad; list constraints; } phys;
-typedef struct animaf { int pad; phys physicsObj; } animaf;
+typedef struct phys { int pad; list constraints; float gravity[3]; } phys;
+typedef struct animaf { int pad; phys physicsObj; unsigned char isRunningPhysics, isSyncing; } animaf;
 typedef struct ent { void *vt; int pad; } ent;
 typedef struct goreent { ent base; gorecomp goreComponent; animaf afProperties; } goreent;
 typedef struct aient { ent base; gorecomp goreComponent; } aient;
@@ -40,7 +40,8 @@ static const sh_rf_field k_gore[] = { F(gorecomp, activeWounds, "idList < woundD
                                       F(gorecomp, pendingWounds, "idList < woundData_t , TAG_IDLIST , false >", "") };
 static const sh_rf_field k_afc[] = { F(afc, name, "idAtomicString", "") };
 static const sh_rf_field k_phys[] = { F(phys, constraints, "idList < idAFConstraint * , TAG_AF , false >", "") };
-static const sh_rf_field k_animaf[] = { F(animaf, physicsObj, "idPhysics_AF", "") };
+static const sh_rf_field k_animaf[] = { F(animaf, physicsObj, "idPhysics_AF", ""),
+    F(animaf, isRunningPhysics, "bool", ""), F(animaf, isSyncing, "bool", "") };
 static const sh_rf_field k_goreent[] = { F(goreent, goreComponent, "idGoreComponent", ""),
                                          F(goreent, afProperties, "idAnimator_AF", "") };
 static const sh_rf_field k_aient[] = { F(aient, goreComponent, "idGoreComponent", "") };
@@ -126,9 +127,11 @@ static afc g_c[3];
 static afc *g_cl[3];
 static sp g_types[3];
 static asp g_parts[3];
+static int g_body_removed;
 
 static void *f_resolve(uint32_t id)
 {
+    if (id == ID_BODY && g_body_removed) return NULL;
     return id == ID_BODY ? (void *)&g_body : id == ID_DEMON ? (void *)&g_demon : id == ID_PLAYER ? (void *)&g_player
          : id == ID_SYNC ? (void *)&g_sync : id == ID_STOCK ? (void *)&g_stock : NULL;
 }
@@ -156,6 +159,16 @@ static const sh_script_reflect_ops k_ops = { NULL, o_class, NULL, NULL, NULL, o_
 /* the game's removal, faked: the constraint whose name field is given leaves the list */
 static char g_deleted[256];
 static int g_delete_runs;
+static int g_gravity_writes;
+static int fake_gravity(void *physics, float value[3], int write)
+{
+    phys *p = physics;
+    if (write) {
+        memcpy(p->gravity, value, sizeof p->gravity);
+        ++g_gravity_writes;
+    } else memcpy(value, p->gravity, sizeof p->gravity);
+    return 1;
+}
 static int fake_delete(void *physics, void *name_field)
 {
     phys *p = (phys *)physics;
@@ -188,6 +201,9 @@ static void world(int in_sync)
     g_c[2].name = "csleglowerrt_leg_lower_rt";
     for (i = 0; i < 3; i++) g_cl[i] = &g_c[i];
     g_body.afProperties.physicsObj.constraints.ptr = g_cl; g_body.afProperties.physicsObj.constraints.num = 3;
+    g_body.afProperties.physicsObj.gravity[0] = 2;
+    g_body.afProperties.physicsObj.gravity[2] = -750;
+    g_gravity_writes = 0;
     g_types[0].type = 0; g_types[1].type = 1; g_types[2].type = 2;
     g_parts[0].instance.spawn_id = (int)ID_PLAYER; g_parts[0].data = &g_types[0];
     g_parts[1].instance.spawn_id = (int)ID_DEMON; g_parts[1].data = &g_types[1];
@@ -339,6 +355,41 @@ static void test_has_gore(void)
     CHECK(!sh_script_body_has_gore(&g_stock));
 }
 
+static void test_ragdoll_gravity(void)
+{
+    animaf *af = &g_body.afProperties;
+    float *g = af->physicsObj.gravity;
+    run("api = 1\nprint('configured', ent(0):ragdoll_gravity(1.5))\n"
+        "print('stock', ent(4):ragdoll_gravity(2))\n", 0);
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    CHECK(has(log_now(), "configured\ttrue") && has(g_log, "stock\tfalse"));
+    sh_script_body_af_started(af);
+    CHECK(!g_gravity_writes && g[2] == -750);
+    af->isRunningPhysics = 1;
+    sh_script_body_af_started(&g_demon);
+    g_body_removed = 1;
+    sh_script_body_af_started(af);
+    g_body_removed = 0;
+    CHECK(!g_gravity_writes);
+    sh_script_body_af_started(af);
+    sh_script_body_af_started(af);
+    CHECK(g_gravity_writes == 1 && g[0] == 3 && g[2] == -1125);
+    af->isSyncing = 1;
+    g[0] = 0;
+    g[2] = -750;
+    sh_script_body_af_started(af);
+    CHECK(g_gravity_writes == 1 && g[2] == -750);
+    af->isSyncing = 0;
+    sh_script_body_af_started(af);
+    CHECK(g_gravity_writes == 2 && g[0] == 0 && g[2] == -1125);
+    sh_script_map_end();
+    CHECK(g[2] == -750);
+    run("api = 1\nlocal b=ent(0)\nb:ragdoll_gravity(1.5)\nb:ragdoll_gravity(1.8)\n", 0);
+    af->isRunningPhysics = 1;
+    sh_script_body_af_started(af);
+    CHECK(g[2] == -1350);
+}
+
 static void *h_resolve(uint32_t id) { return f_resolve(id); }
 
 int main(void)
@@ -355,6 +406,7 @@ int main(void)
     sh_script_api_reflect_set(&k_host, &k_ops);
     sh_script_api_body_register();
     sh_script_api_body_set_delete(fake_delete);
+    sh_script_api_body_set_gravity(fake_gravity);
     sh_script_handles_set_resolver(h_resolve);
 
     test_sync_partner();
@@ -362,6 +414,7 @@ int main(void)
     test_break_constraint();
     test_no_types();
     test_has_gore();
+    test_ragdoll_gravity();
     sh_script_map_end();
     CHECK(sh_script_bytes_in_use() == 0);
     printf(g_fail ? "script_api_body_test: FAILED\n" : "script_api_body_test: ok\n");

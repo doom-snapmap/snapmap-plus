@@ -463,7 +463,9 @@ static void test_anim_kind(const char *top)
     CHECK(sh_modledger_decide(NULL, &now, 0, sh_modledger_complete()) == SH_MODLEDGER_GAME);
 
     /* The same listing again: nothing is marked. */
+    long selected = sh_modserve_skeleton_revision();
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
+    CHECK(sh_modserve_skeleton_revision() == selected);
     memset(&s, 0, sizeof s);
     sh_modserve_each_refresh(on_refresh, &s);
     CHECK(s.walk == 0 && s.idle == 0 && s.skel == 0 && s.other == 0);
@@ -494,6 +496,20 @@ static void test_anim_kind(const char *top)
     memset(&s, 0, sizeof s);
     sh_modserve_each_refresh(on_refresh, &s);
     CHECK(s.walk == 1 && s.kinds_ok == 1 && s.skel == 0 && s.idle == 0);
+    sh_modserve_scope_enable(1);
+    list[0] = h1;
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 1 && serve(AN_SKEL));
+    CHECK(sh_modledger_find(AN_SKEL, &rec) && now_ident(AN_SKEL, &now) && sh_modledger_same(&rec.id, &now));
+    selected = sh_modserve_skeleton_revision();
+    char updated[65];
+    hash64('c', updated);
+    list[0] = updated;
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 1 && sh_modserve_skeleton_revision() != selected);
+    CHECK(now_ident(AN_SKEL, &now) && !sh_modledger_same(&rec.id, &now));
+    list[0] = h1;
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 1 && now_ident(AN_SKEL, &now) && sh_modledger_same(&rec.id, &now));
+    sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
     sh_modserve_set_serve_listener(NULL);
 }
 

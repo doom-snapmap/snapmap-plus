@@ -55,6 +55,7 @@ typedef struct site {
 } site;
 
 static const site SITES[] = {
+    { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },
     { "apply_engine.c",       "PrefabGrabFrame",            SITE_SIG, 0, 19, REPLAYS, 0 },
@@ -179,10 +180,11 @@ static int g_fail = 0;
 
 /* Walk instructions up to at least `stolen` bytes. Returns the first boundary
  * at or past stolen (0 if undecodable) and lists flagged instruction offsets. */
-static size_t walk(const uint8_t *code, size_t stolen, char *notes, size_t cap,
+static size_t walk(const uint8_t *code, size_t stolen, int replaced, char *notes, size_t cap,
                    size_t *bad_offsets, unsigned *bad_flags, size_t *nbad)
 {
     size_t at = 0;
+    uint64_t branch_entries = 0;
     *nbad = 0;
     notes[0] = '\0';
     while (at < stolen) {
@@ -195,7 +197,13 @@ static size_t walk(const uint8_t *code, size_t stolen, char *notes, size_t cap,
                         (f & SH_X64_RIP_RELATIVE) ? "rip" : "rel", (unsigned)at);
             if (*nbad < 8) { bad_offsets[*nbad] = at; bad_flags[*nbad] = f; (*nbad)++; }
         }
-        if ((f & SH_X64_LEAVES) && at + n < stolen) return 0;
+        if (replaced && n == 2 && code[at] >= 0x70 && code[at] <= 0x7f && code[at+1] < 0x80) {
+            size_t target = at + n + code[at+1];
+            if (target < stolen) branch_entries |= UINT64_C(1) << target;
+        }
+        /* A completely replaced leaf may have an early ret followed by the other arm of a checked branch. */
+        if ((f & SH_X64_LEAVES) && at + n < stolen &&
+            !(code[at] == 0xc3 && (branch_entries & (UINT64_C(1) << (at+n))))) return 0;
         at += n;
     }
     return at;
@@ -239,7 +247,7 @@ static void audit_bytes(const char *label, const site *s, const uint8_t *code, u
                ok ? "stub + int3 padding, trampoline never runs" : "STUB layout changed", ok);
         return;
     }
-    boundary = walk(code, fixed, notes, sizeof notes, bad_offsets, bad_flags, &nbad);
+    boundary = walk(code, fixed, s->policy == NEVER_REPLAYED, notes, sizeof notes, bad_offsets, bad_flags, &nbad);
     if (!boundary) { verdict = "UNDECODABLE window"; ok = 0; }
     else if (boundary != fixed) { verdict = "MID-INSTRUCTION cut"; ok = 0; }
     else if (nbad) {
@@ -450,7 +458,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
     { "backend\\grid_room_editor.c", 5 }, { "backend\\grid_room_native.c", 4 },
     { "backend\\grid_room_snap.c", 4 }, { "backend\\hook.c", 5 },
-    { "backend\\nav_menu.c", 4 }, { "backend\\saved_views.c", 1 },
+    { "backend\\nav_menu.c", 4 }, { "backend\\saved_views.c", 1 }, { "backend\\cursor_pick.c", 1 },
     { "backend\\nav_play.c", 2 }, { "backend\\nav_preview.c", 2 },
     { "backend\\patch.c", 2 }, { "backend\\rawmap.c", 3 },
     { "backend\\smoke.c", 1 }, { "backend\\strids.c", 1 }, { "backend\\swf_textedit.c", 1 },

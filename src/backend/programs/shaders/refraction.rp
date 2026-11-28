@@ -1,0 +1,18 @@
+hlsl_fp_header {
+    float4 rf_warp( float4 map, float4 vertexColour, float2 uv, float depth,
+                    float coverage, float4 screen, float4 settings ) {
+        float background = tex2Dlod( $viewDepthMap, float4( uv, 0.0, 0.0 ) ).x;
+        float gap = saturate( 1.0 - ( 1.0 - background ) / max( 1.0 - depth, 1e-7 ) );
+        float gain = gap * settings.x;
+        float alpha = saturate( vertexColour.a * coverage * map.a );
+        float2 direction = ( map.rg * ( 255.0 / 127.0 ) - ( 128.0 / 127.0 ) ) * gain;
+        float2 shift = direction * alpha * 0.1 * float2( abs( screen.z / screen.w ), 1.0 );
+        float shifted = tex2Dlod( $viewDepthMap, float4( uv + shift, 0.0, 0.0 ) ).x;
+        if ( min( background, shifted ) < depth ) alpha = 0.0;
+        float blur = saturate( map.b * 8.0 * gain );
+        return float4( saturate( direction * alpha * 0.5 + 0.5 ), blur * alpha * 0.5 + 0.5, 1.0 );
+    }
+}
+call {
+    result.color = rf_warp( dMap, fragment.color, tc, interpolatedDepth, scale, $positionToViewTexture, $distortionScale );
+}

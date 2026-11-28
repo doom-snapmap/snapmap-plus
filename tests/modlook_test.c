@@ -438,8 +438,75 @@ static void test_ribbon_age(void)
     release(&x);
 }
 
+static void test_ribbon_flipbook(void)
+{
+    const char *fields[] = { "type softsurface", "type ribbon", "type ribbon\n flipbook {4,8}", "type ribbon\n lifefade {0.1,0.2}" };
+    const char *bases[] = { "basicblendtwoside", "ribbonblend", "snapmapplus/flipbook/ribbonblend", "snapmapplus/ribbons/ribbonblend" };
+    for (unsigned i = 0; i < 4; ++i) {
+        char input[192], program[128];
+        snprintf(input, sizeof input, "{\n %s\n softdistance 52.5\n transmap flame.tga\n}\n", fields[i]);
+        snprintf(program, sizeof program, "snapmapplus/soft/%s", bases[i]);
+        res soft = compile("fade.decl", input);
+        CHECK(soft.out && !strcmp(unq(value(soft.out, "stageprogram", 0)), program));
+        CHECK(soft.out && has(value(soft.out, "depthfalloff", 0), "52.5") && !strstr(soft.out, "softdistance"));
+        release(&soft);
+    }
+    res invalid = compile("fade.decl", "{\n type softsurface\n softdistance 0\n}\n");
+    CHECK(invalid.r == SH_LOOK_MISTAKE);
+    release(&invalid);
+    res mesh = compile("mesh.decl", "{\n type softsurface\n softdistance 52.4934\n flipbook {4,8}\n colourramp ramp.tga\n transmap raw.tga\n}\n");
+    CHECK(mesh.out && has(value(mesh.out, "stageprogram", 0), "snapmapplus/frames/snapmapplus/soft/basicblendtwoside"));
+    CHECK(mesh.out && has(value(mesh.out, "depthfalloff", 0), "52.4934") && has(value(mesh.out, "ribbonmask", 0), "ramp.tga"));
+    release(&mesh);
+    mesh = compile("mesh.decl", "{\n type softsurface\n softdistance 1\n flipbook {32,32}\n}\n");
+    CHECK(mesh.r == SH_LOOK_CHANGED);
+    release(&mesh);
+    const char *hard[] = { "", "softdistance 0" };
+    for (unsigned i = 0; i < _countof(hard); ++i) {
+        char desc[128];
+        snprintf(desc, sizeof desc, "{\n type softsurface\n flipbook {8, 8}\n %s\n}\n", hard[i]);
+        mesh = compile("mesh.decl", desc);
+        CHECK(mesh.out && strstr(mesh.out, "\"snapmapplus/flatframes/snapmapplus/soft/basicblendtwoside\""));
+        release(&mesh);
+    }
+    res x = compile("flipbook.decl", "{\n type ribbon\n flipbook {4, 8, 90}\n colourramp ramp.tga\n transmap sparks.tga\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && has(value(x.out, "stageprogram", 0), "snapmapplus/flipbook/ribbonblend"));
+    CHECK(x.out && has(value(x.out, "ribbonmask", 0), "ramp.tga") && has(value(x.out, "transmap", 0), "sparks.tga"));
+    release(&x);
+    x = compile("motion.decl", "{\n type ribbon\n flipbook {8, 8}\n motionmap vel.tga\n motionscale {0.0025, -0.005}\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && has(value(x.out, "ribbonmotionmap", 0), "vel.tga"));
+    CHECK(x.out && has(value(x.out, "distortionscale", 0), "-0.005"));
+    release(&x);
+    x = compile("motion.decl", "{\n type ribbon\n flipbook {8, 8}\n motionscale {0.0025, 0.005}\n}\n");
+    CHECK(x.r == SH_LOOK_MISTAKE); release(&x);
+    x = compile("flipbook.decl", "{\n type ribbon\n flipbook {4, 4}\n lengthfade {0.1, 0.5}\n}\n");
+    CHECK(x.r == SH_LOOK_MISTAKE); release(&x);
+    x = compile("flipbook.decl", "{\n type ribbon\n flipbook {3, 512}\n}\n");
+    CHECK(x.r == SH_LOOK_MISTAKE); release(&x);
+}
+
 static void test_particle_fields(void)
 {
+    res ramp = compile("ramp.decl", "{\ntype particle\ncolourramp \"images/fx/ramp.tga\"\nfarfade { 20, 40 }\n}\n");
+    CHECK(ramp.out && !strcmp(unq(value(ramp.out, "stageprogram", 0)), "snapmapplus/particles-colourramp/uberparticles"));
+    CHECK(ramp.out && !strcmp(unq(value(ramp.out, "particleemissivemap", 0)), "images/fx/ramp.tga"));
+    CHECK(ramp.out && vec_is(ramp.out, "particleuberparms1", 0, 0, 0, 0));
+    CHECK(ramp.out && vec_is(ramp.out, "smokebrightness", 0, 20, 40, 0));
+    CHECK(ramp.out && vec_is(ramp.out, "particleuberparms3", 0, 0, 0, 1));
+    release(&ramp);
+    res encoded = compile("encoded-ramp.decl", "{\ntype particle\ncolourramp ramp.tga\ncolourrampspace srgb\n}\n");
+    CHECK(encoded.out && vec_is(encoded.out, "particleuberparms3", 1, 0, 0, 1));
+    release(&encoded);
+    res coverage = compile("coverage.decl", "{\ntype particle\ncolourramp ramp.tga\ncolourrampspace srgb\ncoverage { 1.5, 0.25 }\n}\n");
+    CHECK(coverage.out && vec_is(coverage.out, "particleuberparms3", 1, 1.5f, .25f, 1));
+    release(&coverage);
+    res extrapolated = compile("detailed-glow.decl", "{\ntype particle\ncoverage { 1, 1.29999995 }\n}\n");
+    CHECK(extrapolated.out && vec_is(extrapolated.out, "particleuberparms3", 0, 1, 1.3f, 1));
+    release(&extrapolated);
+    res combined = compile("eroded-ramp.decl", "{\ntype particle\ncolourramp ramp.tga\ncolourrampspace srgb\nerosion yes\n}\n");
+    CHECK(combined.out && !strcmp(unq(value(combined.out, "stageprogram", 0)), "snapmapplus/particles-colourramp-erosion/uberparticles"));
+    CHECK(combined.out && vec_is(combined.out, "particleuberparms3", 1, 0, 0, 1));
+    release(&combined);
     res plain = compile("plain.decl", "{\ntype particle\nerosion no\n}\n");
     res eroded = compile("eroded.decl", "{\ntype particle\nerosion yes\n}\n");
     res lit_mask = compile("lit.decl", "{\ntype particle\nlighting lit\nerosion yes\nglowmask mask.tga\n}\n");
@@ -514,6 +581,16 @@ static void mistake(const char *text, const char *want)
 
 static void test_mistakes(void)
 {
+    mistake("{\ntype particle\ncolourramp ramp.tga\nlighting lit\n}\n",
+            "body.decl line 3: 'colourramp' needs unlit particles.");
+    mistake("{\ntype particle\ncolourrampspace srgb\n}\n",
+            "body.decl line 3: 'colourrampspace' needs a colourramp image.");
+    mistake("{\ntype particle\ncolourramp ramp.tga\ncolourrampspace unknown\n}\n",
+            "body.decl line 4: 'colourrampspace' is 'unknown'; write linear or srgb.");
+    mistake("{\ntype particle\nglowmask mask.tga\ncolourramp ramp.tga\n}\n",
+            "body.decl line 4: choose either 'colourramp' or a glow mask for this particle.");
+    mistake("{\ntype particle\ncolourramp ramp.tga\nparticleemissivemap mask.tga\n}\n",
+            "body.decl line 3: choose either 'colourramp' or a glow mask for this particle.");
     /* the guide's three */
     mistake("{\n\ttype layered\n\twounds yes\n\n\tlayermask m.tga\n\tlayer1 a.tga\n\tlayer1repeat 2\n\tlayer5 b.tga\n}\n",
             "body.decl line 8: 'layer5' is not a field of a layered material; a surface has layers 1 to 4.");
@@ -565,7 +642,7 @@ static void test_mistakes(void)
         }
     }
     mistake("{\n\tdiffusemap d.tga\n\ttype layered\n}\n", "body.decl line 3: 'type' must be the first key of the material; move it to the top.");
-    mistake("{\n\ttype glossy\n}\n", "body.decl line 2: 'type' is 'glossy'; write layered, particle, ribbon, recolourable or sky.");
+    mistake("{\n\ttype glossy\n}\n", "body.decl line 2: 'type' is 'glossy'; write layered, particle, distortion, ribbon, softsurface, recolourable or sky.");
     /* the first mistake is the one reported, by its line; a comment or a quoted value does not hide a field */
     mistake("{\n\ttype layered\n\t// layer5 is not here\n\tlayer1repeat 2 // fine\n\tlayer9 a.tga\n\tlayer1scroll 2\n}\n",
             "body.decl line 5: 'layer9' is not a field of a layered material; a surface has layers 1 to 4.");
@@ -708,6 +785,19 @@ static void test_sky(void)
     mistake("{\ntype sky\nimage a\nimage b\n}\n", "body.decl line 4: write 'image' once in this material.");
 }
 
+static void test_distortion(void)
+{
+    res x = compile("heat.decl", "{\n type distortion\n strength 0.25\n transmap mask.tga\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && x.out);
+    if (x.out) {
+        CHECK(has(value(x.out, "stageprogram", 0), "snapmapplus/refraction/particle/distortion"));
+        CHECK(has(value(x.out, "distortionscale", 0), "0.25"));
+        CHECK(has(value(x.out, "transmap", 0), "mask.tga"));
+    }
+    release(&x);
+    mistake("{\ntype distortion\nstrength -1\n}\n", "body.decl line 3: write 'strength' once with a nonnegative number.");
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -722,8 +812,10 @@ int main(int argc, char **argv)
     test_stock_routes();
     test_particle_fields();
     test_ribbon_length_fade();
+    test_ribbon_flipbook();
     test_recolourable();
     test_sky();
+    test_distortion();
     test_ribbon_age();
     test_mistakes();
     test_not_looks();

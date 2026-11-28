@@ -200,9 +200,9 @@ function layeredSpec() {
   };
 }
 
-function particlesSpec(extended = true, erosion = false) {
+function particlesSpec(name) {
   return {
-    file: 'particles.rp', name: erosion ? 'EP_EROSION' : (extended ? 'EP' : 'EP_BASE'), extended, erosion,
+    file: 'particles.rp', name,
     // the shading's samplers and the material textures they are (the first three the program's own)
     samplers: [['ep_trans', 'transmap'], ['ep_depth', 'viewdepthmap'], ['ep_atlas', 'particleslightatlasmap'],
       ['ep_emissive', 'particleemissivemap']],
@@ -226,9 +226,12 @@ function hairSpec() {
 // What one program's source gives: { header, call (the OpenGL texts), glsl (the stage text), spirvSource }.
 function buildProgram(spec) {
   let text = fs.readFileSync(path.join(edir, spec.file), 'utf8').replace(/\r\n/g, '\n');
+  text = text.replace(/^#include "(\w+\.rpi)"$/gm, (_, name) => fs.readFileSync(path.join(edir, name), 'utf8').replace(/\r\n/g, '\n').trimEnd());
   if (spec.file === 'particles.rp') {
     // Earlier published units pin the base program's exact bytes.
-    const features = { PARTICLE_DISTANCE_MASK: spec.extended, PARTICLE_EROSION: spec.erosion };
+    const rampErosion = spec.name === 'EP_RAMP_EROSION';
+    const features = { PARTICLE_DISTANCE_MASK: spec.name !== 'EP_BASE', PARTICLE_EROSION: spec.name === 'EP_EROSION' || rampErosion,
+      PARTICLE_COLOUR_RAMP: spec.name === 'EP_COLOURRAMP' || rampErosion, PARTICLE_RAMP_EROSION: rampErosion };
     text = text.replace(/^#ifdef (\w+)\n([\s\S]*?)^#endif\n/gm, (_, name, body) => {
       if (!(name in features)) throw new Error(`unknown particle feature ${name}`);
       const [extended, base = ''] = body.split(/^#else\n/m);
@@ -252,8 +255,22 @@ function buildProgram(spec) {
 }
 
 function buildPrograms() {
-  return { layered: buildProgram(layeredSpec()), particles: buildProgram(particlesSpec()),
-    particlesBase: buildProgram(particlesSpec(false)), particlesErosion: buildProgram(particlesSpec(true, true)), hair: buildProgram(hairSpec()) };
+  return { layered: buildProgram(layeredSpec()), particles: buildProgram(particlesSpec('EP')),
+    particlesBase: buildProgram(particlesSpec('EP_BASE')), particlesErosion: buildProgram(particlesSpec('EP_EROSION')),
+    particlesColourRamp: buildProgram(particlesSpec('EP_COLOURRAMP')), particlesRampErosion: buildProgram(particlesSpec('EP_RAMP_EROSION')),
+    hair: buildProgram(hairSpec()),
+    ribbon: buildProgram({ file: 'ribbon.rp', name: 'RB', samplers: [['rb_trans', 'transmap'], ['rb_ramp', 'ribbonmask'], ['rb_flow', 'ribbonmotionmap']],
+      stubHead: 'layout(location = 0) in vec4 rb_in;\nlayout(location = 0) out vec4 rb_out;\n',
+      stubTail: 'void main() { rb_out = rb_flipbook(rb_in, rb_in, rb_in, rb_in); }\n' }),
+    modelFrames: buildProgram({ file: 'modelframes.rp', name: 'MF', samplers: [['mf_trans', 'transmap'], ['mf_ramp','ribbonmask'], ['mf_flow','ribbonmotionmap']],
+      stubHead: 'layout(location = 0) in vec4 mf_in;\nlayout(location = 0) out vec4 mf_out;\n',
+      stubTail: 'void main() { mf_out = mf_sample(mf_in, mf_in, mf_in, mf_in, mf_in); }\n' }),
+    soft: buildProgram({ file: 'softsurface.rp', name: 'SD', samplers: [['sd_depth', 'viewdepthmap']],
+      stubHead: 'layout(location = 0) in vec4 sd_in;\nlayout(location = 0) out vec4 sd_out;\n',
+      stubTail: 'void main() { sd_out = sd_surface(sd_in, gl_FragCoord, sd_in, sd_in, sd_in); }\n' }),
+    refraction: buildProgram({ file: 'refraction.rp', name: 'RF', samplers: [['rf_depth', 'viewdepthmap']],
+      stubHead: 'layout(location = 0) in vec4 rf_in;\nlayout(location = 0) out vec4 rf_out;\n',
+      stubTail: 'void main() { rf_out = rf_warp(rf_in, rf_in, rf_in.xy, rf_in.z, rf_in.w, rf_in, rf_in); }\n' }) };
 }
 
 function compile(text) {
@@ -324,10 +341,19 @@ function outputs() {
   return [
     [out, [[progs.layered.spirvSource, 'SH_MODPROG_ML_SPIRV']], (w) => renderProgram(progs.layered, { file: 'layered.c', desc: 'The layered surface', words: w })],
     [epOut, [[progs.particles.spirvSource, 'SH_MODPROG_EP_SPIRV'], [progs.particlesBase.spirvSource, 'SH_MODPROG_EP_BASE_SPIRV'],
-      [progs.particlesErosion.spirvSource, 'SH_MODPROG_EP_EROSION_SPIRV']],
-      (extended, base, erosion) => renderProgram(progs.particles, { file: 'particles.c', desc: 'The particle shading', words: extended }) +
+      [progs.particlesErosion.spirvSource, 'SH_MODPROG_EP_EROSION_SPIRV'], [progs.particlesColourRamp.spirvSource, 'SH_MODPROG_EP_COLOURRAMP_SPIRV'],
+      [progs.particlesRampErosion.spirvSource, 'SH_MODPROG_EP_RAMP_EROSION_SPIRV'], [progs.refraction.spirvSource, 'SH_MODPROG_RF_SPIRV'],
+      [progs.ribbon.spirvSource, 'SH_MODPROG_RB_SPIRV'], [progs.soft.spirvSource, 'SH_MODPROG_SD_SPIRV'],
+      [progs.modelFrames.spirvSource, 'SH_MODPROG_MF_SPIRV']],
+      (extended, base, erosion, ramp, both, warp, ribbon, soft, frames) => renderProgram(progs.particles, { file: 'particles.c', desc: 'The particle shading', words: extended }) +
         '\n' + renderProgram(progs.particlesBase, { file: 'particles.c', desc: 'The base particle shading', words: base }) +
-        '\n' + renderProgram(progs.particlesErosion, { file: 'particles.c', desc: 'The erosion particle shading', words: erosion })],
+        '\n' + renderProgram(progs.particlesErosion, { file: 'particles.c', desc: 'The erosion particle shading', words: erosion }) +
+        '\n' + renderProgram(progs.particlesColourRamp, { file: 'particles.c', desc: 'The colour ramp particle shading', words: ramp }) +
+        '\n' + renderProgram(progs.particlesRampErosion, { file: 'particles.c', desc: 'The colour ramp and erosion particle shading', words: both }) +
+        '\n' + renderProgram(progs.refraction, { file: 'particles.c', desc: 'The depth-dependent particle refraction', words: warp }) +
+        '\n' + renderProgram(progs.ribbon, { file: 'particles.c', desc: 'Ribbon frame interpolation', words: ribbon }) +
+        '\n' + renderProgram(progs.soft, { file: 'particles.c', desc: 'Scene-depth intersection fade', words: soft }) +
+        '\n' + renderProgram(progs.modelFrames, { file: 'particles.c', desc: 'Model atlas frame interpolation', words: frames })],
     [hrOut, [[progs.hair.spirvSource, 'SH_MODPROG_HR_SPIRV']], (w) => renderProgram(progs.hair, { file: 'hair.c', desc: 'The hair programs\' death fade', words: w })],
     [fixtureOut, [[fixture, 'MODPROG_FIXTURE_SPIRV'], [epFixture, 'MODPROG_FIXTURE_EP_SPIRV'], [hrFixture, 'MODPROG_FIXTURE_HR_SPIRV']],
       (w, e, h) => renderFixture(fixture, epFixture, hrFixture, w, e, h)],

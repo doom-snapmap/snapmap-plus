@@ -10,7 +10,7 @@ what to write instead.
 The SDK has these parts:
 
 - **Material types in data** use `type` as the first key. Use `layered` for tiled surfaces, `particle` for particle
-  shading, `ribbon` for trails and `recolourable` for a model whose colours can change in Play.
+  shading, `distortion` for heat haze, `ribbon` for trails and `recolourable` for a model whose colours can change in Play.
 - **Effects in data**: an effect (`effects/x.decl`) whose first key is `type effect` names what plays in plain
   items: a light, a decal, a shake, a flash, a screen image, a blur, a focus change, a flare, a trail, a model, a
   sound, a glow, an environment change, wind and particles ([Effects](#effects), [Particles](#particles)). The
@@ -117,6 +117,8 @@ itself (its image, colours, fades, flipbook and motion) stays in the particle de
 |---|---|---|---|
 | `lighting` | `unlit`, `lit`, `explosion` | `unlit` | `lit` takes the level's light; `explosion` lights the smoke and makes the fire glow along the glow mask |
 | `glow` | value | 1 | how bright the particle is |
+| `colourramp` | 8 × 8 RGBA image | none | maps the unlit texture's red channel across the image and green down it. The lookup supplies RGB and its alpha multiplies the particle's coverage |
+| `colourrampspace` | `linear`, `srgb` | `linear` | use `srgb` for a ramp whose RGB values store display colours. The shader blends the stored colours before converting RGB to linear light. Alpha always controls coverage directly |
 | `glowmask` | image (a sheet like the particle's image) | none | where the particle glows on its own |
 | `glowmaskcolour` | `{ r, g, b }` | `{ 1, 1, 1 }` | the glow's colour (`lit`) |
 | `glowmaskcolour2` | `{ r, g, b }` | none | for lit particles, the second colour of the glow mask. Its red channel blends from the first colour to this one and controls glow strength |
@@ -127,11 +129,20 @@ itself (its image, colours, fades, flipbook and motion) stays in the particle de
 | `softdistance` | value | none | fades the particle where it meets a surface, over this many units |
 | `erosion` | `yes` or `no` | `no` | uses the texture's green channel as an erosion mask. Set the stage's generic parameter 1 from zero (gone) to one (full mask). |
 | `depthoffset` | value | 0 | pushes the soft edge into thin parts of the image |
+| `coverage` | `{ scale, response }` | optional | For unlit particles with independent brightness and coverage. Zero response uses the square root of texture and ramp alpha, one uses linear alpha, and other values interpolate or extrapolate. Particle alpha and the positive scale multiply the result before clamping. |
 | `litscale` | value | 1 | scales the light a `lit` particle takes |
 
 Simple lit and unlit particles use the game's stock shading. Their `glow` sets the material's own brightness.
-Explosion shading, erosion, a glow mask, a gradient, either camera fade, soft distance and depth offset use the
+Explosion shading, erosion, a glow mask, a colour ramp, a gradient, either camera fade, soft distance and depth offset use the
 Snapmap+ particle program. Lit particles also use it when `litscale` differs from 1 or `glowmaskstrength` differs from 0.
+
+For example, `colourramp images/fx/flame_ramp.tga` uses the red and green of the blended flipbook sample
+to blend between lookup texels. The particle retains its stage tint, glow and fades. With `erosion yes`, the
+eroded green channel selects the lookup row and controls coverage. The ramp uses the glow-mask slot of the unlit shader.
+
+## Heat distortion
+
+A particle material with `type distortion` bends the background. Use a `transmap` image with red and green for direction, blue for blur and alpha for coverage. A red or green value of 128 leaves that axis centered. The optional `strength` is a nonnegative number and defaults to 1. Close surfaces bend less, and pixels whose refracted ray crosses a foreground object keep their original position.
 
 ## Effects
 
@@ -239,6 +250,10 @@ a native GPU particle in `particles/`, include `edit.bounds` around the full emi
 
 Doomforge preserves an imported emitter's directional spray, including the variation in its horizontal
 and vertical opening angles. Turning the emitter turns its spray.
+
+Animated static particle meshes use the imported image grid and each particle's own starting frame.
+The material samples the current and next cells across the authored mesh UVs. `sh_particles` reports
+corrected draws, native fallbacks, and draws with coordinates outside the packed vertex range.
 
 ```
 particles {
@@ -370,6 +385,29 @@ Use `pattern` for a tiling image and `patterncolours { r, g, b, r, g, b }` for i
 ## Ribbon materials
 
 A script can draw a path through moving joints or positions with `emitter:draw_ribbon(points, rgba)`.
+For a strip with explicit edges, use `emitter:draw_ribbon_strip(knots, {vLeft, vRight})`. Each
+knot has the form `{leftPosition, rightPosition, u, rgba}`. Positions use world coordinates.
+The optional colour defaults to white. The material samples U along the strip and V across its width.
+Supply between two and 128 knots. Adjacent strips can share edge positions to form a tube or an open surface.
+
+To move the whole strip along the viewing direction, pass `{origin = particlePosition, distance = units}` as
+the fourth argument. Positive distances move it away from the camera and negative distances bring it closer.
+Pass `nil` for the third argument when the strip has no flipbook.
+
+For an animated sheet, put `flipbook {columns, rows}` in a ribbon material and supply
+`{cell, fraction}` as the third argument to `draw_ribbon_strip`. Cells run left to right from
+zero, up to 256 cells per sheet. Supply UVs in the current cell. The material blends it into
+the next cell and wraps at the end of the sheet. An optional third material value of `90`
+turns the image clockwise inside each cell. A `colourramp` image uses the blended red and green
+channels to sample an eight-by-eight sRGB palette and takes coverage from green times palette
+alpha. Use the per-knot colours for fading when drawing a flipbook. To move pixels between
+frames, supply a two-channel velocity image with `motionmap` and set `motionscale {x, y}`
+in whole-sheet UV units. A channel value of 0.5 means zero motion. The shader samples
+the two frames along their motion vectors and follows the strip's changing width.
+When a procedural strip's edges cross, set the optional `width` field on its knots to
+the signed width used to build them. Otherwise the renderer measures each pair of edges.
+
+`entity:tag_frame(name)` returns a model tag's world position and its X, Y and Z directions, or nil if it is absent.
 Define an entity that inherits `func/ribbonemitter`. Set its `edit.declRibbon` to your ribbon declaration
 and `edit.startOff` to `false` so the engine initializes its renderer at spawn. For example, spawn
 `entities/effects/trail.decl` with `spawn("effects/trail", points[1])`. Pass 2 to 128 world positions in path order. The optional colour has four
@@ -383,6 +421,20 @@ active camera when the source specifies near and far spacing. Both follow the ef
 A material with `type ribbon` draws with the game's ribbon program. Set `lengthfade { 0.1, 0.2 }` to fade in
 across the first tenth of the trail and fade out across its last fifth. The ribbon declaration supplies the
 length coordinate with `textureTangentStretch = true;`. Its main texture can tile and scroll independently.
+
+Add `softdistance 24` to a ribbon material to fade it across the last 24 game units of view depth where it
+intersects opaque geometry. The same field works with animated ribbon textures and lifetime masks. For a
+two-sided translucent effect mesh, use `type softsurface`, a `transmap`, and a positive `softdistance`.
+The mesh reads the texture's RGB as sRGB and its alpha as linear coverage.
+
+An effect mesh can also use `flipbook { columns, rows }`, `colourramp`, and the
+same optional `motionmap` and `motionscale` as a ribbon. The renderer samples
+adjacent cells before applying the colour ramp. On a flipbook mesh, omitting
+`softdistance` or setting it to zero keeps the texture visible up to the depth-test edge.
+For native model effect actions, `gpuParticleTexAnimParms0.x` is the continuous
+cell index. Its Y component sets the number of random starting cells (zero for
+a fixed start) and `gpuParticleTexAnimParms1.x` supplies the instance's birth
+seed in [0, 1). The last cell blends into the first.
 
 For a colour change over a node's life, give the material a `colour` and a `deathcolour`. Each takes four
 linear RGBA channels from 0 to 1. `lifefade { 0.1, 0.3 }` fades the first tenth and last three tenths of the

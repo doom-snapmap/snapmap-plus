@@ -71,6 +71,11 @@ typedef void (*sh_modledger_fn)(void *context, const sh_modledger_rec *rec);
 /* Visit every record (a consistent copy each), level by level in table order. Returns the count. */
 int sh_modledger_each(sh_modledger_fn fn, void *context);
 
+typedef int (*sh_modledger_conflict_fn)(void *context, const sh_modledger_rec *rec);
+/* Check just the skeletons the provider actually served. Returns the first conflicting request. */
+const char *sh_modledger_conflicting_skeleton(sh_modledger_conflict_fn conflict, void *context);
+long sh_modledger_skeleton_revision(void);
+
 void sh_modledger_get_stats(sh_modledger_stats *out);
 
 /* The refresh decision for one held name: `rec` its record, `now` the identity the open map serves (either may be

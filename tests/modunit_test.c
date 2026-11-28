@@ -506,6 +506,35 @@ static void test_registry_edits(const char *top)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_af_contacts(const char *top)
+{
+    char folder[MAX_PATH * 2];
+    sh_mb_bundle b;
+    sh_unit u;
+    const char *roots[] = {"crate", "crate_row", "barrel"};
+    size_t i;
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\af_contacts", top);
+    write_pack(folder);
+    mt_write(folder, "entities\\crate.decl", "{ edit = { afProperties = { "
+             "articulatedFigure = \"decls/articulatedfigure/rig\"; } } }");
+    mt_write(folder, "decls\\articulatedfigure\\rig.decl", "{ body \"jaw\" { "
+             "model custom( \"collision/rig/contact.lwo\", (0,0,0), (0,0,0) ) } }");
+    put_binary(folder, "collision\\rig\\contact.bcm", NULL, 100, 1);
+    put_binary(folder, "collision\\spare\\contact.bcm", NULL, 100, 2);
+    if (!build(folder, &b)) return;
+    for (i = 0; i < sizeof roots/sizeof *roots; i++) {
+        char root[128];
+        _snprintf_s(root, sizeof root, _TRUNCATE, "mods/" SALT "/%s", roots[i]);
+        if (unit(&b, folder, root, &u)) {
+            CHECK(kept(&b, &u, "decls/articulatedfigure/rig.decl") == (i < 2));
+            CHECK(kept(&b, &u, "collision/rig/contact.bcm") == (i < 2));
+            CHECK(kept(&b, &u, "collision/spare/contact.bcm") == 0);
+            sh_unit_free(&u);
+        }
+    }
+    sh_mb_free(&b);
+}
+
 static void test_boards(const char *top)
 {
     char folder[MAX_PATH * 2];
@@ -827,6 +856,7 @@ int main(void)
     test_registry_edits(top);
     test_surface(top);
     test_boards(top);
+    test_af_contacts(top);
     test_scripts(top);
     test_asked(top);
     test_mod_share(top);

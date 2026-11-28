@@ -36,6 +36,8 @@
 extern "C" {
 #endif
 
+struct sh_animation_sample;
+
 /* What an entity is, for the calls whose engine path depends on it. */
 #define SH_SCRIPT_KIND_GONE   0
 #define SH_SCRIPT_KIND_OTHER  1
@@ -71,6 +73,12 @@ typedef struct sh_script_trace {
     float    normal[3];
     uint32_t hit_spawn_id;  /* SH_SCRIPT_SPAWN_ID_NONE when the world (or nothing) was hit */
 } sh_script_trace;
+
+typedef struct sh_script_affiliation {
+    int team;
+    void *faction_decl;
+    const void *graph_name;     /* idAtomicString's interned character pointer */
+} sh_script_affiliation;
 
 /* The engine operations. Each returns 0 (or NULL) when the engine could not
  * answer, and never raises. Entities are engine pointers resolved this
@@ -114,6 +122,18 @@ typedef struct sh_script_engine {
     int      (*hud_text)(void *player, const char *name, int slot, const char *text, const float rgba[4]);
     int      (*bounds_center)(void *ent, float out[3]);  /* center used by ae_launchProjectileAtTarget */
     int      (*body_axis)(void *ent, float out[9]);      /* the axis SetAxis changes on this entity */
+    int      (*spawn_ids)(uint32_t *out, int count);     /* one snapshot of the existing entity slots */
+    int      (*affiliation)(void *ai, sh_script_affiliation *out);
+    int      (*tag_pose)(void *ai, const char *name, float pos[3], float axis[9], int *parent_joint);
+    void    *(*entity_def)(void *ent);
+    /* Available joint event records for a verified same-frame pose source. */
+    int      (*synchronous_joint_event_room)(void *ent);
+    sh_script_handle (*record_spawn)(void *ent, uint32_t spawn_id, int *full);
+    int      (*set_faction_name)(void *ai, const void *graph_name);
+    /* Final model-space matrices and the time carried by their completed animation job. */
+    int      (*joint_snapshot)(void *ent, const int *joints, size_t count, float *matrices, int *ticks);
+    int      (*sweep_body)(void *ai, const float to[3], sh_script_trace *out);
+    size_t   (*animation_sample)(void *ent, struct sh_animation_sample *out, size_t capacity);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for

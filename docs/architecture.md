@@ -363,6 +363,10 @@ request is distinct from completed engine work.
 
 ## Threads and edit results
 
+Flat menus calculate hover from screen coordinates. When a world-space menu needs the mouse hit,
+the backend runs the engine's pending cursor trace against the current render world. Other menus
+using the same cursor position share that result until the mouse moves again.
+
 The WebView host owns its window and browser callbacks. Its worker polls the
 backend through a manual think loop at about 30 Hz. UI callbacks stage requests;
 the worker drains them and posts result messages. A UI mutex protects its shared
@@ -1578,6 +1582,12 @@ and the derivation refuses a program that would bind more. A base program that i
 derivation knows makes the build fail with one sentence naming the program and
 pointing at the game's files.
 
+#### RGB emission on skinned materials
+
+The installed `skinvmtr` and `skinvmtrwounds` programs store one intensity per texel and one bloom colour per draw. The derived `snapmapplus/emissive/skinvmtr` and `snapmapplus/emissive/skinvmtrwounds` programs sample an ordinary linear RGB texture at the model UV and apply the material's bloom colour and strength once. `rgbemissiveuv` maps packed draw UVs back to the emission image. Both programs retain the installed vertex shader, wound operations, world decals, lighting and death fade. The OpenGL declaration and the base and AMD Vulkan permutations use the same expression. Doomforge selects this path when the source image needs multiple hues.
+
+The `snapmapplus/emissive/eye` variant samples the same kind of RGB texture at the eye shader's refracted iris coordinates. It adds the result at the lighting composite with the material's bloom colour and strength. A moving camera therefore moves the pupil and its glow together.
+
 #### The particle program
 
 `snapmapplus/particles/uberparticles` (`modprog.c`, the same derivation) is the
@@ -1736,18 +1746,17 @@ image buffers. A parm whose range is full is a fatal engine error, and under
 the fault shield a parm that never loads, so every program naming it draws the
 engine's default program. The vector range is the tight one: the game's own
 decls and its 128 expression temporaries (`temp1`..`temp128`, of which only 80
-have a decl file) hold 973, which leaves 51 for everything else. The product's
-programs declare none of them: the layered program reads its numbers from an
-image and the particle program from keys the game's own program holds
-(`docs/graphics-sdk.md`).
+have a decl file) hold 973, leaving 51 vector slots. RGB emission uses one
+for `rgbemissiveuv`. The layered program reads its numbers from an image,
+and the particle and ribbon programs use stock vector parameters.
 
 `parmslots.c` detours `AllocParmState` on both renderers and decides first
 (`parmslots_rule.c`, pure):
 
 - A parm whose name already holds a slot, or whose range has room, is placed
-  by the engine as before. The reservation for the vector parms of the
-  product's own programs (`sh_modprog_vector_parm`) is empty, because the
-  programs declare none: nothing is held back from a mod's own parms.
+  by the engine as before. The allocator reserves a distinct slot for each
+  product-owned vector listed by `sh_modprog_vector_parm`, even when mods
+  register their own parameters first.
 - A vector parm that finds no slot of its own shares one. The last vector
   slot handed to a parm that is not the product's becomes the shared slot, and
   every later such parm is given it. Parms that share a slot read each other's
@@ -1758,9 +1767,9 @@ image and the particle program from keys the game's own program holds
 
 Nothing is shown to the author or the player. The backend log has one `PARMS:`
 line when the guard is installed, one when the shared slot is made, and one
-for each of the first 32 parms that share a slot. With today's contents the
-product's programs take no vector slot, so a mod gets the 51 free ones and
-the shared one after them.
+for each of the first 32 parms that share a slot. With the current stock set
+and RGB emission loaded, 50 slots remain for other vectors. The last of those
+is shared when additional names arrive.
 
 #### Simulated particle motion
 
@@ -2837,6 +2846,10 @@ is touched, and a removed demon answers nil.
   `wound_effect(wound, condition)` registers one of an owned entity's effects for a wound.
   The visual handler starts it on the owner only when called by a successful native wound opening.
   A repeated registration replaces that owner's previous condition for the same wound.
+  `wound_disables_hit_group(wound, group)` removes a named MD6 hit-test group from subsequent
+  ray and swept-sphere contacts on that demon when the game accepts the wound. Register each
+  group during spawn. The collision query borrows a private copy for its native selection, so
+  remaining contacts keep their original joint and damage routing.
   The mesh method also takes any entity with a gore component (a mod's `idGoreEntity`):
   its model and the component's owner sit where a demon's do.
   `script_api_body.c` adds three entity methods on the same type walk as
@@ -3104,6 +3117,40 @@ is touched, and a removed demon answers nil.
   if the demon or its animation controller is gone.
   `ai:on_ground()` reads ground contact from the demon's current AI physics. It returns
   true on support, false in the air, and nil while a different body controls the entity.
+  `ai:flight_enabled()` reads the native flight controller. Pass a boolean to enable or
+  suspend its movement updates. `ai:flight_traversal()` reports whether the controller
+  is flying a traversal. Both return nil for actors without a flight controller.
+  `ai:flight_traversals_ahead()` checks the current leg and the remaining smoothed
+  route for a traversal. It returns false on an empty route and nil when the
+  controller or its route is unavailable.
+  `ai:charge_destination()` returns the native Lost Soul component's verified
+  charge point, including its configured destination offset. A blocked path,
+  an enemy outside its charge range or a missing component returns nil.
+  `ai:configure_charge(settings)` sets the actor's native Lost Soul charge parameters.
+  Supply `maxSpeed`, `acceleration`, `arrivalRadius` and `explosionRadius` in game units,
+  `trackingDuration`, `facingBasedTrackingDelay` and `maxStuckTime` in seconds, and
+  `trackingAngle` in degrees. It returns true when the actor owns the matching native state.
+  `ai:detonate()` requests the Lost Soul
+  component's configured self-destruction and returns whether it accepted the request.
+  `ai:animation_fits(node, "TF_FLIGHT_LINE", variant)` rotates the clip's root motion by the
+  actor's body orientation and checks the entire segment against its compatible flight cells,
+  including cuts made by blocking volumes. An empty test string checks that the clip exists.
+  `ai:sweep_body(destination)` sweeps the actor's current primary collision shape with its
+  own orientation and movement mask. It returns `fraction`, `position`, `normal` and any
+  hit `entity`. A clear sweep has fraction 1. A missing or replaced AI physics body gives nil.
+  `ai:flight_area(pos[, max_dist])` returns the world position `{x, y, z}` when
+  it lies within a flight volume available to this demon. A positive distance
+  also accepts a point strictly closer than that many game units and returns
+  its projection onto the volume. The engine uses the demon's monster type
+  and the map's current cut volumes. It returns nil when no volume qualifies,
+  the map is unavailable or the demon has no flight controller.
+  `ai:flight_bank()` returns the current flight roll divided by the active flight
+  profile's maximum roll angle. Positive values bank left, negative values bank
+  right, and a profile with a zero roll limit returns zero. It returns `nil` when
+  the flight controller is unavailable.
+  `ai:level_flight()` runs one native pitch and roll leveling step using the actor's
+  flight settings. Call it once per think during a leveling interval. It returns
+  true when the flight controller ran the step.
   `path_points(pos, true)` returns the waypoints and measured length together when the
   pending navigation query completes. `path_points(pos)` returns the waypoints alone.
   Repeated reads of the same query share its answer for that game frame. Each
@@ -3370,6 +3417,46 @@ damage comes from the world entity, as a trigger's does.
   `p:position` answer nil and `p:alive` false, as every call on a removed entity
   does, and the mod runs on. `ai:fire` parks the demon first
   (`sh_script_ai_park`), as a move does.
+- **Summoned actors.** `owner:summon(relativeDef, tag, bind[, useTagAxis])` runs the
+  native `dropEntity` event with the owner's team. It identifies the new actor by
+  its spawn generation and declaration, then checks its mod ownership and team.
+  A child from another faction receives the owner's faction declaration through
+  `swapFaction` and its social group through the actor's native faction-name
+  setter. Both values are checked before returning the child. If the spawn observer missed this generation,
+  the SDK records the one new actor through the usual declaration and behavior
+  lookup. Its handle works immediately and its spawn handlers run on the next
+  sweep. `dropEntity` takes an offset from the owner's
+  bounds center. The SDK sets the full tag pose and collision owner, and, when
+  requested, binds the actor to the parent joint. `child:release_summon()` frees
+  this binding once. It preserves an attachment made later by another owner.
+  A literal child definition in the parent's script joins the placed parent's
+  map slice with its own scripts and assets.
+- **Multipart poses.** Doomforge creates one `pose_program(cloth, names, physical, roles)` per
+  imported rig. The physical joint indices and each model's list of joints use the same
+  one-based name table. A nil cloth program binds the physical pose alone. The generated
+  script calls `actor:bind_pose(program, otherModels)` once after spawning its owned models.
+  The solver uses metres, the cooked simulation mesh and one state per actor. On build
+  13954591 this binding reports that synchronized physics is unavailable. The game can
+  put the actor to sleep before a visible model requests the current pose. Ordinary
+  model-role animation continues independently.
+  `entity:joint_snapshot({"joint1", "joint2"})` reads one completed native animation frame.
+  It returns model-space matrices in the requested order and the animation clock tick that
+  produced them. Each matrix contains three rows of four numbers, with translation in
+  game units. A sleeping entity can return the same tick. An unavailable pose or joint
+  returns nil and a reason.
+  A bound pose reads all its owner joints in one snapshot. It waits for the first
+  published frame and advances cloth on presentation time while the owner holds a pose.
+  `entity:animation_snapshot()` reads the actor's most recently submitted animation.
+  It returns `tick`, `delta_ticks` and an ordered `commands` list, or nil before a
+  submission or after removal. A `leaf` has a weight and, when the asset supplies
+  them, a clip name, fractional frame, frame count and frame rate. A `blend`
+  combines the preceding two results with its operation, filter, origin mode and
+  weight. While the actor sleeps its submitted tick stays the same. The optional
+  `completed_tick` identifies its latest completed CPU pose. The separate
+  `current_uses_completed` and `history_uses_completed` fields say whether the
+  renderer's current and previous pose slots refer to that completion at the time
+  of the read. A retired clip that the model no longer holds makes the call return
+  nil. A returned table keeps its values after the engine reuses its buffers.
 - **Credited hits.** Register `on.hit(name, fn(self, victim, hit))` or the Enemy SDK's
   `brain.hit(self, victim, hit)` to hear damage the engine credits to this actor,
   including against a stock player or another mod's actor. The callback receives
@@ -3377,10 +3464,14 @@ damage comes from the world entity, as a trigger's does.
   callback. Player hits use the health and armor actually lost in that damage
   call and carry its inflictor, damage declaration, and direction when supplied.
   The actor is `hit.attacker`. A victim reference retains its normal ownership.
-- **Events.** `on.damage(name, fn(self, hit))` with `hit.amount` (what the
+- **Events.** `on.wound(name, fn(self, node))` fires when the engine displays
+  a wound on the actor. The node name matches an entry in `self:wounds_open()`.
+  `on.damage(name, fn(self, hit))` supplies `hit.amount` (what the
   engine applied), `hit.attacker`, `hit.inflictor`, `hit.damage` (the decl),
   `hit.location` (the damage zone of the first hit) and `hit.direction`;
-  `on.death(name, fn(self, hit))` once per entity; `on.pain(name, fn(self,
+  `on.death(name, fn(self, hit))` runs once per entity. Its `hit.origin` is the
+  victim's world position at death when available, including for actors already removed at delivery.
+  `on.pain(name, fn(self,
   reaction, damage, attacker))` when the engine starts a pain reaction
   (`PAIN_FALTER`, `PAIN_STAGGER`, ...), with the decl and attacker of the
   entity's last hit; `on.animation(name, notify, fn(self))` for an md6 row
@@ -5805,6 +5896,9 @@ The closure follows these rules:
   a literal that is a name `require` takes reaches `scripts\lib\<name>.lua` (a
   module required by a name the script passes on). Comments are not read
   (`sh_mb_script_literals`, `sh_mb_script_module_name`).
+  A mod-relative script name keeps its directory. For example, `warehouse/crate`
+  reaches that nested object. The walker also recognizes a declaration type
+  such as `material/` as a prefix when that type occurs in the build.
 - Boards: a virtual texture is cut at the square. A material's `landpagefile`
   and `virtualmapping` decide which `_sq<N>.mega2` squares are kept.
 - Pointers: DOOM and product files a kept file reaches, with their SHA-256 and

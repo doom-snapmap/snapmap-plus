@@ -63,7 +63,7 @@ typedef struct ms_file {
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
     int is_restore;                       /* a stock pointer restoring installed content under its own name */
-    int product;                          /* such a pointer to a decl the product derives (ms_product_request) */
+    int product;                          /* a pointer to an SDK-generated asset */
     int need_first, need_count;
     int served;
     const unsigned char *body;            /* composed bytes served instead of the disk file (arena), or NULL */
@@ -146,6 +146,7 @@ typedef struct ms_bundle {
     const char *place;                    /* SH_MODSERVE_CONTENT for a composition; NULL at the root */
     const char *unit;                     /* a composition (block "units_of"): its first unit's hash, NULL for a mod */
     int admitted, first_file, file_count;
+    int stale_files;
     uint64_t total;                       /* sum of file sizes (the manifest row's size) */
     const char *req_text;                 /* canonical requirements (sh_mb_requirements_canonical), or NULL */
     ms_req_cvar *req_cvars; int req_ncvars;
@@ -251,6 +252,7 @@ static int ms_prepare_holds(ms_index *x);
 
 static ms_index *volatile g_index;
 static volatile LONG g_row_revision;
+static volatile LONG g_skeleton_revision;
 static LONG g_palette_pass = 1;
 /* What holds a table besides the main thread's own calls
  * (sh_modserve_index_retire): provider calls in flight on any thread, and
@@ -828,7 +830,7 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, ms_json *c, char **shadows,
     f->pname = pname;
     /* a file the product names by its bytes' hash (a look's image, an SDK decl) is one by its shape alone: it is not
      * derived yet while the index is built, and ms_open derives it when first asked */
-    f->product = f->is_restore && (sh_mb_product_hashed(request) || (f->is_decl && ms_product_request(request)));
+    f->product = f->is_restore && (sh_mb_product_hashed(request) || ms_product_request(request));
     /* Namespace: new names live under mods/<salt>/ (sh_mb_salt_paths_check); raw files and skins decls may sit
      * deeper, below a folder of their own. */
     if (!f->is_shadow && !f->is_restore) {
@@ -1223,6 +1225,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         if (f->stock) continue;   /* resolved against the installed game at install, read when served */
         got = ms_file_size(f->disk);
         if (got == (long long)f->size) continue;
+        b->stale_files = 1;
         if (got < 0)
             ms_fail(b, "%s is missing from the folder. Put it back, or press Refresh to build the mod without it.",
                     f->path ? f->path : f->request);
@@ -3144,6 +3147,8 @@ static int ms_prefab_build(const ms_bundle *b)
 /* The file class a bundle's serve flags admit. */
 static int ms_sv_class(const ms_file *f)
 {
+    /* Editor-only names need their SDK programs and textures even when a pinned slice owns the salt. */
+    if (f->product) return MS_SV_NEW;
     if (f->is_restore) return MS_SV_RESTORE;
     if (f->is_shadow) return ms_editor_time(f->request) ? MS_SV_EDITOR : MS_SV_SHADOW;
     return MS_SV_NEW;
@@ -4134,6 +4139,8 @@ static int ms_scope_compute(ms_index *x, int mark)
         if (was >= 0 && was < x->nfiles && was != best)
             (void)InterlockedExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL);
         (void)InterlockedExchange(&f->scope_alt, best);
+        if (mark && was != best && f->ptype && !_stricmp(f->ptype, "skeleton"))
+            InterlockedIncrement(&g_skeleton_revision);
         f->scope_why = why;
         if (!mark) {
             if (best >= 0) (void)InterlockedExchange(&f->scope_last, best);
@@ -4233,7 +4240,7 @@ static void ms_scope_log(const ms_index *x, const ms_index *old)
 void sh_modserve_scope_enable(int on)
 {
     ms_index *x;
-    InterlockedExchange(&g_scope_on, on ? 1 : 0);
+    if (InterlockedExchange(&g_scope_on, on ? 1 : 0) != !!on) InterlockedIncrement(&g_skeleton_revision);
     AcquireSRWLockExclusive(&g_build_lock);
     x = (ms_index *)g_index;
     AcquireSRWLockShared(&g_scope_lock);
@@ -5380,6 +5387,7 @@ int sh_modserve_index_build(const char *mods_root)
     /* Publish the complete table; the old one stays while a reader may hold
      * it, and sh_modserve_index_retire frees it two tables later. */
     InterlockedExchangePointer((void *volatile *)&g_index, x);
+    InterlockedIncrement(&g_skeleton_revision);
     if (!old || x->diff.added_rows || x->diff.changed_rows || x->diff.gone_rows)
         InterlockedIncrement(&g_row_revision);
     ReleaseSRWLockExclusive(&g_build_lock);
@@ -5502,6 +5510,7 @@ static int ms_lookup_hit(const char *request, sh_modserve_hit *out, int scoped)
         out->size = ms_body_of(f, &blen) ? (uint64_t)blen : f->size;
         out->bundle_id = x->bundles[f->bundle].id;
         out->bundle_hash = x->bundles[f->bundle].hash;
+        out->file_hash = f->blob;
         out->is_decl = f->is_decl;
         out->is_shadow = f->is_shadow;
         out->is_stock = f->stock != NULL;
@@ -6535,7 +6544,7 @@ static int ms_plan_from(const ms_index *x, const unsigned char *root_mark, int p
     queue = (int *)malloc(sizeof(int) * ((size_t)nf + 1));
     if (!nodes || !queue) goto oom;
     for (i = 0; i < nf; ++i)
-        if (root_mark[i]) { nodes[i].state = 1; queue[nq++] = i; }
+        if (root_mark[i] && ms_scoped(x, i) >= 0) { nodes[i].state = 1; queue[nq++] = i; }
     /* Every step's needs are those of the build that serves its path for the
      * open map (ms_serving_file); a step is still named by the path's winner. */
     while (qh < nq) {
@@ -6547,8 +6556,9 @@ static int ms_plan_from(const ms_index *x, const unsigned char *root_mark, int p
         for (k = 0; k < f->need_count; ++k) {
             ms_need *nd = &x->needs[f->need_first + k];
             int p = nd->file;
-            if (p < 0) {
-                if (ms_need_blocks(nd->name) && !nodes[at].blocked) nodes[at].blocked = ms_need_reason(nd);
+            if (p < 0 || ms_scoped(x, p) < 0) {
+                if (!nodes[at].blocked && (ms_need_blocks(nd->name) || (p >= 0 && x->files[p].product)))
+                    nodes[at].blocked = ms_need_reason(nd);
                 continue;
             }
             if (!nodes[p].state && (ms_plannable(x, &x->files[p]) ||
@@ -6695,6 +6705,8 @@ LONG sh_modserve_row_revision(void)
 {
     return InterlockedCompareExchange(&g_row_revision, 0, 0);
 }
+
+long sh_modserve_skeleton_revision(void) { return InterlockedCompareExchange(&g_skeleton_revision, 0, 0); }
 
 void sh_modserve_palette_rebuilt(void)
 {
@@ -9503,7 +9515,8 @@ int sh_modserve_salt_installed(const char *salt)
     int i;
     if (!x || !salt || !salt[0]) return 0;
     for (i = 0; i < x->nbundles; ++i)
-        if (!x->bundles[i].place && x->bundles[i].id && !_stricmp(x->bundles[i].id, salt)) return 1;
+        if (!x->bundles[i].place && x->bundles[i].id && !_stricmp(x->bundles[i].id, salt))
+            return x->bundles[i].stale_files ? SH_MODMANIFEST_LOCAL_STALE : 1;
     return 0;
 }
 

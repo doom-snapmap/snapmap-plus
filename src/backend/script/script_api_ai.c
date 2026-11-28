@@ -33,6 +33,7 @@
 #include <string.h>
 #include "../../common/text.h"
 #include "script_api_ai.h"
+#include "script_wound_spheres.h"
 #include "script_sdk.h"
 #include "script_runtime.h"
 #include "script_api_common.h"
@@ -436,6 +437,7 @@ typedef struct ai_rec {
     sh_ai_move move;
     sh_script_handle pursuit_entity;  /* only the action reference this script supplied */
     int        has_dest;
+    int        move_dimensions;
     float      dest[3];
     float      tolerance;
     int        facing;           /* a face order is standing: 1 an entity, 2 a position */
@@ -662,6 +664,7 @@ void sh_script_ai_reset(void)
     wound_meshes_remove(SH_SCRIPT_SPAWN_ID_NONE);
 #endif
     sh_ai_remove_wound_effects(SH_SCRIPT_SPAWN_ID_NONE);
+    sh_wound_spheres_close();
     force_via_reset();
     sh_ai_pain_records_reset();
     sh_wound_count_reset();
@@ -922,6 +925,15 @@ static move_flags check_flags(lua_State *L, int idx, const char *call)
 
 /* ------------------------------------------------- a step of the engine's */
 
+int sh_ai_route_has_traversal(const sh_ai_flight_node *nodes, int count, int next)
+{
+    int i;
+    if (!nodes || next < 0 || next > count) return 0;
+    for (i = next > 0 ? next - 1 : 0; i < count; ++i)
+        if (nodes[i].traversal >= 0) return 1;
+    return 0;
+}
+
 int sh_ai_step_in_flight(const sh_ai_step_state *s)
 {
     return s && s->moving && s->waiting &&
@@ -1022,7 +1034,10 @@ static int issue_move(void *ai, ai_rec *r, sh_ai_arg goal, float tol, move_flags
     sh_ai_move_issue(&r->move, g_engine->frame());
     /* The entity event tracks its own destination and reached distance. */
     r->has_dest = point;
-    if (point) memcpy(r->dest, goal.v, sizeof r->dest);
+    if (point) {
+        memcpy(r->dest, goal.v, sizeof r->dest);
+        if (!r->move_dimensions) r->move_dimensions = g_engine->flies && g_engine->flies(ai) ? 3 : 2;
+    }
     r->tolerance = tol;
     return 1;
 }
@@ -1125,7 +1140,9 @@ static int l_move_done(lua_State *L)
         float at[3];
         if (g_engine->origin(ai, at)) {
             double dx = at[0] - r->dest[0], dy = at[1] - r->dest[1];
-            if (dx * dx + dy * dy <= (double)r->tolerance * r->tolerance) st = r->move.state = SH_AI_MOVE_ARRIVED;
+            double dz = r->move_dimensions == 3 ? at[2] - r->dest[2] : 0;
+            if (dx * dx + dy * dy + dz * dz <= (double)r->tolerance * r->tolerance)
+                st = r->move.state = SH_AI_MOVE_ARRIVED;
         }
     }
     if (st != SH_AI_MOVE_RUNNING) end_pursuit(ai, r);
@@ -1789,6 +1806,7 @@ static const struct { const char *word; unsigned bits; } k_tests[] = {
     { "TF_TRANSLATION_TO_ENEMY_FORCE", SH_AI_TF_TO_ENEMY_FORCE },
     { "TF_AVOID_ENEMY_FOV", SH_AI_TF_AVOID_ENEMY_FOV },
     { "VALIDATE_ANIM_DELTA", SH_AI_TF_ANIM_DELTA },
+    { "TF_FLIGHT_LINE", SH_AI_TF_FLIGHT_LINE },
 };
 
 unsigned sh_ai_tests_parse(const char *words, char *bad, size_t cap)
@@ -2126,7 +2144,10 @@ static void actor_gone(sh_script_handle h, uint32_t spawn_id)
     if (spawn_id != SH_SCRIPT_SPAWN_ID_NONE) wound_meshes_remove(spawn_id);
 #endif
     sh_wound_count_gone(spawn_id);
-    if (spawn_id != SH_SCRIPT_SPAWN_ID_NONE) sh_ai_remove_wound_effects(spawn_id);
+    if (spawn_id != SH_SCRIPT_SPAWN_ID_NONE) {
+        sh_ai_remove_wound_effects(spawn_id);
+        sh_wound_sphere_remove(spawn_id);
+    }
 }
 
 /* --------------------------------------------- compositions over primitives */
@@ -2372,6 +2393,8 @@ int sh_ai_anim_valid_run(const sh_script_ai_engine *e, void *ai, const char *nod
         }
         if (ok && (tests & SH_AI_TF_NAV_LINE))
             ok = nav_line(e, ai, at, end);
+        if (ok && (tests & SH_AI_TF_FLIGHT_LINE))
+            ok = e->flight_anim_line && e->flight_anim_line(ai, at, d);
         if (ok && (tests & (SH_AI_TF_EYE_VISIBILITY | SH_AI_TF_MUZZLE_VISIBILITY))) {
             if (!enemy) ok = 0;
             else {
@@ -2956,6 +2979,24 @@ static int l_wound_effect(lua_State *L)
     return 2;
 }
 
+static int l_wound_disables_hit_group(lua_State *L)
+{
+    const char *call = "wound_disables_hit_group";
+    void *actor = sh_script_api_owned(L, 1, call, "register wound hit groups on", NULL);
+    const char *group = sh_script_api_check_text(L, 3, call, "a hit group name", SH_SCRIPT_TEXT_ANY);
+    const char *wound = sh_script_check_name(L, 2, call, 1, NULL);
+    int result;
+    NEED_OP(L, wound_disables_hit_group, "wound_disables_hit_group");
+    if (!g_engine || !actor || !g_engine->is_ai(actor))
+        return sh_script_refuse(L, "wound_disables_hit_group needs an owned demon");
+    result = g_engine->wound_disables_hit_group(actor, wound, group);
+    lua_pushboolean(L, result == 1);
+    if (result == 1) return 1;
+    lua_pushstring(L, result == -2 ? "the wound is not a loaded gorewounds declaration" :
+                                    "the game's animated hit test could not be registered");
+    return 2;
+}
+
 static const char *check_node(lua_State *L, int idx, const char *call, const char *what)
 {
     size_t n = 0, i;
@@ -2994,7 +3035,7 @@ static int l_anim_valid(lua_State *L)
     if (!tests && bad[0])
         sh_script_refuse(L, "\"animation_fits\" does not know the test \"%s\"; use TF_NAV_DIRECT, TF_NAV_ENDPOINT, "
                          "TF_CLAMP_TO_GROUND, TF_BOUNDS, TF_EYE_VISIBILITY, TF_MUZZLE_VISIBILITY, "
-                         "TF_TRANSLATION_TO_ENEMY_FORCE, TF_AVOID_ENEMY_FOV or VALIDATE_ANIM_DELTA", bad);
+                         "TF_TRANSLATION_TO_ENEMY_FORCE, TF_AVOID_ENEMY_FOV, TF_FLIGHT_LINE or VALIDATE_ANIM_DELTA", bad);
     if (!lua_isnoneornil(L, 4)) {
         if (!lua_isinteger(L, 4) || lua_tointeger(L, 4) < 0 || lua_tointeger(L, 4) > 63)
             sh_script_refuse(L, "\"animation_fits\" needs the animation to try as a whole number from 0 to 63");
@@ -3091,6 +3132,111 @@ static int l_on_ground(lua_State *L)
     int value = ai && g_engine->on_ground ? g_engine->on_ground(ai) : -1;
     if (value < 0) lua_pushnil(L);
     else lua_pushboolean(L, value);
+    return 1;
+}
+
+static int l_flight_enabled(lua_State *L)
+{
+    void *ai = self_ai(L, "flight_enabled", NULL);
+    int set = -1, value;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TBOOLEAN);
+        set = lua_toboolean(L, 2);
+    }
+    value = ai && g_engine->flight_enabled ? g_engine->flight_enabled(ai, set) : -1;
+    if (value < 0) lua_pushnil(L);
+    else lua_pushboolean(L, value);
+    return 1;
+}
+
+static int l_flight_traversal(lua_State *L)
+{
+    void *ai = self_ai(L, "flight_traversal", NULL);
+    int value = ai && g_engine->flight_traversal ? g_engine->flight_traversal(ai) : -1;
+    if (value < 0) lua_pushnil(L);
+    else lua_pushboolean(L, value);
+    return 1;
+}
+
+static int l_flight_bank(lua_State *L)
+{
+    void *ai = self_ai(L, "flight_bank", NULL);
+    float bank;
+    if (ai && g_engine->flight_bank && g_engine->flight_bank(ai, &bank)) lua_pushnumber(L, bank);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_level_flight(lua_State *L)
+{
+    void *ai = self_ai(L, "level_flight", NULL);
+    lua_pushboolean(L, ai && g_engine->level_flight && g_engine->level_flight(ai));
+    return 1;
+}
+
+static int l_flight_traversals_ahead(lua_State *L)
+{
+    void *ai = self_ai(L, "flight_traversals_ahead", NULL);
+    int value = ai && g_engine->flight_traversals_ahead ? g_engine->flight_traversals_ahead(ai) : -1;
+    if (value < 0) lua_pushnil(L);
+    else lua_pushboolean(L, value);
+    return 1;
+}
+
+static int l_charge_destination(lua_State *L)
+{
+    void *ai = self_ai(L, "charge_destination", NULL);
+    float pos[3];
+    if (ai && g_engine->charge_destination && g_engine->charge_destination(ai, pos)) push_vec(L, pos);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static const char *const charge_fields[] = {
+    "maxSpeed", "acceleration", "arrivalRadius", "explosionRadius", "trackingDuration",
+    "facingBasedTrackingDelay", "maxStuckTime", "trackingAngle"
+};
+
+static int l_configure_charge(lua_State *L)
+{
+    float values[8];
+    void *ai = self_ai(L, "configure_charge", NULL);
+    if (!lua_istable(L, 2)) return sh_script_refuse(L, "configure_charge needs a settings table");
+    for (int i = 0; i < 8; ++i) {
+        values[i] = opt_num_field(L, 2, charge_fields[i], -1, "configure_charge", 0, i == 7 ? 180 : AI_ANY);
+        if (values[i] < 0) return sh_script_refuse(L, "configure_charge needs %s", charge_fields[i]);
+    }
+    lua_pushboolean(L, ai && g_engine->configure_charge && g_engine->configure_charge(ai, values));
+    return 1;
+}
+
+static int l_detonate(lua_State *L)
+{
+    void *ai = self_ai(L, "detonate", NULL);
+    lua_pushboolean(L, ai && g_engine->detonate && g_engine->detonate(ai));
+    return 1;
+}
+
+static int l_flight_area(lua_State *L)
+{
+    float pos[3], nearest[3], dx, dy, dz, limit, squared;
+    double radius = 0;
+    void *ai = self_ai(L, "flight_area", NULL);
+    check_vec(L, 2, "flight_area", pos);
+    if (sh_script_api_opt_number(L, 3, "flight_area", "the maximum distance", &radius) && radius < 0)
+        return sh_script_refuse(L, "\"flight_area\" needs a maximum distance of zero or more");
+    if (ai && g_engine->flight_area && g_engine->flight_area(ai, pos, nearest)) {
+        dx = pos[0] - nearest[0];
+        dy = pos[1] - nearest[1];
+        dz = pos[2] - nearest[2];
+        squared = dx*dx + dy*dy + dz*dz;
+        limit = (float)radius;
+        if (squared == 0 || squared < limit*limit) {
+            push_vec(L, nearest);
+            return 1;
+        }
+    }
+    lua_pushnil(L);
     return 1;
 }
 
@@ -4097,6 +4243,13 @@ static const struct { const char *name; lua_CFunction fn; } k_calls[] = {
     { "clear_walk_line", l_clear_walk_line },
     { "reset_motion_correction", l_reset_motion_correction },
     { "on_ground", l_on_ground },
+    { "flight_enabled", l_flight_enabled }, { "flight_traversal", l_flight_traversal }, { "level_flight", l_level_flight },
+    { "flight_bank", l_flight_bank },
+    { "flight_traversals_ahead", l_flight_traversals_ahead },
+    { "charge_destination", l_charge_destination },
+    { "configure_charge", l_configure_charge },
+    { "detonate", l_detonate },
+    { "flight_area", l_flight_area },
     { "monster_type", l_monster_type }, { "pain_string", l_pain_string },
     { "block_pain", l_block_pain }, { "request_pain", l_request_pain },
     { "fire_mode", l_fire_mode },       { "pull_trigger", l_pull_trigger },
@@ -4107,6 +4260,7 @@ static const struct { const char *name; lua_CFunction fn; } k_calls[] = {
     { "rear_footsteps", l_rear_footsteps },
     { "wound_hides", l_wound_hides },
     { "wound_effect", l_wound_effect },
+    { "wound_disables_hit_group", l_wound_disables_hit_group },
     { "held", l_held },
     { "posed_legs", l_posed_legs },
     { "fk_reference_pose", l_fk_reference_pose }, { "eternal_interrupts", l_eternal_interrupts },
@@ -4132,6 +4286,7 @@ int sh_script_ai_register(void)
     sh_script_api_on_frame(force_via_step);
     sh_script_api_on_frame(anim_wait_step);
     sh_script_api_add_closer(end_pursuits);
+    sh_script_api_add_closer(sh_wound_spheres_close);
     sh_script_handles_on_gone(actor_gone);
     for (i = 0; i < (int)(sizeof k_calls / sizeof k_calls[0]); i++)
         n += sh_script_api_add(SH_SCRIPT_API_METHOD, k_calls[i].name, k_calls[i].fn);
@@ -5981,15 +6136,19 @@ static ai_wound_row *wound_meshes_find(void *owner, uint32_t id, void *wound)
 /* The owner of the gore component whose ShowWound runs on this thread: the
  * breakables the wound spawns are thrown in its frame (destructible). */
 static __declspec(thread) void *t_wound_owner;
+static __declspec(thread) void *t_wound_node;
 
 static void show_wound_detour(void *gore, void **row)
 {
-    void *wound = NULL, *owner = NULL, *was = t_wound_owner;
+    void *wound = NULL, *owner = NULL, *was = t_wound_owner, *previous_node = t_wound_node;
     ai_wound_row *meshes = NULL;
-    __try { t_wound_owner = gore ? *(void * const *)((const uint8_t *)gore + SH_AI_GORE_OWNER) : NULL; }
-    __except (av_only(GetExceptionCode())) { t_wound_owner = NULL; }
+    __try {
+        t_wound_owner = gore ? *(void * const *)((const uint8_t *)gore + SH_AI_GORE_OWNER) : NULL;
+        t_wound_node = row ? *row : NULL;
+    } __except (av_only(GetExceptionCode())) { t_wound_owner = NULL; t_wound_node = NULL; }
     g_wound_orig(gore, row);
     t_wound_owner = was;
+    t_wound_node = previous_node;
     __try {
         if (gore && row && *row) {
             /* the row's first word is its gore node (woundData_t.woundNode), not the wound: the wound is the
@@ -6006,6 +6165,12 @@ static void show_wound_detour(void *gore, void **row)
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { }
     wound_meshes_release(meshes);
+}
+
+static int ensure_wound_display(void)
+{
+    return g_wound_target && commit_hook((void *)g_wound_target, (void *)show_wound_detour,
+        k_ai_wound_prologue, SH_AI_WOUND_STOLEN, (void **)&g_wound_orig, &g_wound_failed, "wound display");
 }
 
 static int e_wound_hides(void *ai, const char *wound, const char *const *meshes, int n)
@@ -6033,8 +6198,7 @@ static int e_wound_hides(void *ai, const char *wound, const char *const *meshes,
         __except (EXCEPTION_EXECUTE_HANDLER) { row->index[i] = -1; }
         if (row->index[i] < 0) { free(row); return -3; }
     }
-    if (!commit_hook((void *)g_wound_target, (void *)show_wound_detour, k_ai_wound_prologue, SH_AI_WOUND_STOLEN,
-                     (void **)&g_wound_orig, &g_wound_failed, "wound_hides")) {
+    if (!ensure_wound_display()) {
         free(row);
         return -1;
     }
@@ -6064,8 +6228,16 @@ static uintptr_t wound_visuals_detour(void *gore, void *wound, unsigned char sho
     __try {
         owner = *(void * const *)((const uint8_t *)gore + SH_AI_GORE_OWNER);
         if (owner) {
-            effect = sh_ai_wound_effect_at(owner, spawn_id_of(owner), wound, show, site, g_wound_visual_return);
+            uint32_t id = spawn_id_of(owner);
+            sh_script_handle actor;
+            int recipient;
+            sh_wound_sphere_accept(owner, id, wound);
+            effect = sh_ai_wound_effect_at(owner, id, wound, show, site, g_wound_visual_return);
             if (effect >= 0) sh_script_combat_start_owner_fx(owner, effect);
+            if (t_wound_node && t_wound_owner == owner && (recipient = sh_script_wound_recipient(id, &actor)) >= 0) {
+                const char *name = sh_script_reflect_name_of(t_wound_node);
+                if (name && *name) sh_script_queue_post(recipient, SH_SCRIPT_EV_WOUND, actor, 0, 0, 0.0f, name, NULL);
+            }
         }
     } __except (av_only(GetExceptionCode())) { }
     return result;
@@ -6100,6 +6272,11 @@ static int install_wound_effect(void)
     return 0;
 }
 
+static int enable_wound_observer(void)
+{
+    return ensure_wound_display() && install_wound_effect();
+}
+
 static int e_wound_effect(void *ent, const char *name, const char *condition)
 {
     void *wound = sh_script_combat_decl("gorewounds", name);
@@ -6109,6 +6286,34 @@ static int e_wound_effect(void *ent, const char *name, const char *condition)
     if (effect < 0) return -3;
     if (id == SH_SCRIPT_SPAWN_ID_NONE || !install_wound_effect()) return -1;
     return sh_ai_set_wound_effect(ent, id, wound, effect) ? 1 : -1;
+}
+
+typedef void (*sphere_contact_fn)(void *, const void *, const void *, const void *, float, const void *,
+                                  const void *, const void *, const void *, uint32_t, int, int, int, int, int);
+static sphere_contact_fn g_sphere_target, g_sphere_contact;
+static int g_sphere_failed;
+
+static void sphere_contact(void *hit, const void *shape, const void *from, const void *to, float radius,
+                           const void *trace_axis, const void *joints, const void *origin, const void *axis,
+                           uint32_t spawn_id, int physics_id, int body_id, int self_id, int mask, int override)
+{
+    sh_wound_sphere_lease lease;
+    const void *view = sh_wound_sphere_borrow(spawn_id, shape, &lease);
+    __try {
+        g_sphere_contact(hit, view, from, to, radius, trace_axis, joints, origin, axis,
+                         spawn_id, physics_id, body_id, self_id, mask, override);
+    } __finally { sh_wound_sphere_return(&lease); }
+}
+
+static int e_wound_disables_hit_group(void *actor, const char *name, const char *group)
+{
+    void *wound = sh_script_combat_decl("gorewounds", name);
+    uint32_t id = spawn_id_of(actor);
+    if (!wound) return -2;
+    if (!g_sphere_target || id == SH_SCRIPT_SPAWN_ID_NONE || !install_wound_effect() ||
+        !commit_hook((void *)g_sphere_target, sphere_contact, k_ai_sphere_prologue, SH_AI_SPHERE_STOLEN,
+                     (void **)&g_sphere_contact, &g_sphere_failed, "animated hit groups")) return -1;
+    return sh_wound_sphere_rule(actor, id, wound, group) ? 1 : -1;
 }
 
 /* ---- posed legs: the rig's targets and poles from the clips' own legs */
@@ -6576,6 +6781,284 @@ static int e_spline_clear(void *ai, const sh_ai_spline_query *q, float (*out)[3]
     return sh_ai_spline_run(&k_engine, ai, q, out, cap, n);
 }
 
+static int e_flies(void *ai)
+{
+    const sh_rf_host *h = sh_script_reflect_host();
+    sh_rf_loc loc = {0};
+    long long air;
+    int value, flies = 0;
+    char why[128];
+    if (h && h->read && h->enum_value &&
+        sh_rf_resolve(h, ai, "idAI2", "aiConstants.movement.defaultMovementMode", &loc, why, sizeof why)) {
+        flies = loc.kind == SH_RF_ENUM && loc.size == sizeof value &&
+                h->enum_value(h->ctx, loc.type, "AIMOVEMODE_AIR", &air) &&
+                h->read(h->ctx, loc.addr, &value, sizeof value) && value == air;
+        sh_rf_loc_free(&loc);
+    }
+    return flies;
+}
+
+typedef struct {
+    const sh_rf_host *host;
+    uint32_t slot, owner;
+} ai_component_slot;
+
+static void *ai_component(void *ai, const char *name, ai_component_slot *cached)
+{
+    const sh_rf_host *h = sh_script_reflect_host();
+    void *component, *owner;
+    if (!ai || !h || !h->read || !h->enum_value) return NULL;
+    if (cached->host != h) {
+        sh_rf_field array, owner_field;
+        long long slot;
+        if (!h->enum_value(h->ctx, "aiComponentId_t", name, &slot) ||
+            !sh_rf_find_field(h, "idAI2", "aiComponents", &array) ||
+            slot < 0 || (uint64_t)slot >= array.size / sizeof component ||
+            !sh_rf_find_field(h, "idAI2Component", "owner", &owner_field) || owner_field.size != sizeof ai) return NULL;
+        cached->slot = array.offset + (uint32_t)slot * (uint32_t)sizeof component;
+        cached->owner = owner_field.offset;
+        cached->host = h;
+    }
+    if (!h->read(h->ctx, (char *)ai + cached->slot, &component, sizeof component) || !component ||
+        !h->read(h->ctx, (char *)component + cached->owner, &owner, sizeof owner) || owner != ai) return NULL;
+    return component;
+}
+
+typedef struct {
+    const sh_rf_host *host;
+    uint32_t enabled, traversal;
+} ai_flight_fields;
+
+static void *flight_controller(void *ai, ai_flight_fields **fields)
+{
+    static ai_component_slot slot;
+    static ai_flight_fields cached;
+    const sh_rf_host *h = sh_script_reflect_host();
+    void *flight = ai_component(ai, "AICOMPONENT_FLIGHT", &slot);
+    if (!flight) return NULL;
+    if (cached.host != h) {
+        sh_rf_field enabled, traversal;
+        if (!sh_rf_find_field(h, "idAI2Component_Flight", "enabled", &enabled) || enabled.size != 1 ||
+            !sh_rf_find_field(h, "idAI2Component_Flight", "currentTraversalIndex", &traversal) ||
+            traversal.size != sizeof(int)) return NULL;
+        cached.enabled = enabled.offset;
+        cached.traversal = traversal.offset;
+        cached.host = h;
+    }
+    *fields = &cached;
+    return flight;
+}
+
+static int e_flight_enabled(void *ai, int set)
+{
+    ai_flight_fields *f;
+    unsigned char enabled;
+    char *flight = flight_controller(ai, &f);
+    if (!flight) return -1;
+    __try {
+        if (set >= 0) flight[f->enabled] = (char)(set != 0);
+        enabled = (unsigned char)flight[f->enabled];
+    } __except (av_only(GetExceptionCode())) { return -1; }
+    return enabled != 0;
+}
+
+static int e_flight_traversal(void *ai)
+{
+    ai_flight_fields *f;
+    int index;
+    char *flight = flight_controller(ai, &f);
+    if (!flight || !f->host->read(f->host->ctx, flight + f->traversal, &index, sizeof index)) return -1;
+    return index >= 0;
+}
+
+static int e_flight_bank(void *ai, float *bank)
+{
+    typedef void *(*params_fn)(void *);
+    static const sh_rf_host *cached_host;
+    static sh_rf_field roll, maximum;
+    ai_flight_fields *fields;
+    char *flight = flight_controller(ai, &fields), *params;
+    uint32_t rva = SH_RVA(0x3D5E90u, 0x3D53A0u);
+    float angle, limit;
+    if (!flight || !g_base || !rva) return 0;
+    if (cached_host != fields->host) {
+        if (!sh_rf_find_field(fields->host, "idAI2Component_Flight", "currentRoll", &roll) ||
+            !sh_rf_find_field(fields->host, "idDeclAIComponent_Flight::flightParams_t", "maxRollAngle", &maximum) ||
+            roll.size != sizeof angle || maximum.size != sizeof limit) return 0;
+        cached_host = fields->host;
+    }
+    /* The controller's own selector chooses ordinary or fast flight parameters. */
+    __try { params = ((params_fn)(g_base + rva))(ai); }
+    __except (av_only(GetExceptionCode())) { return 0; }
+    if (!params || !cached_host->read(cached_host->ctx, flight + roll.offset, &angle, sizeof angle) ||
+        !cached_host->read(cached_host->ctx, params + maximum.offset, &limit, sizeof limit) ||
+        !isfinite(angle) || !isfinite(limit) || limit < 0.0f) return 0;
+    *bank = limit > 0.0f ? angle / limit : 0.0f;
+    return isfinite(*bank);
+}
+
+static int e_level_flight(void *ai)
+{
+    ai_flight_fields *fields;
+    void *flight = flight_controller(ai, &fields);
+    uint32_t rva = SH_RVA(0x547E50u, 0x5471D0u);
+    if (!flight || !g_base || !rva) return 0;
+    __try {
+        ((void (*)(void *))(g_base + rva))(flight);
+    } __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
+
+static int e_charge_destination(void *ai, float out[3])
+{
+    static ai_component_slot slot;
+    static const sh_rf_host *cached_host;
+    static sh_rf_field open, destination, definition, offset;
+    const sh_rf_host *h = sh_script_reflect_host();
+    void *decl = NULL;
+    float adjustment[3];
+    unsigned char ready;
+    char *soul = ai_component(ai, "AICOMPONENT_LOSTSOUL", &slot);
+    if (!soul) return 0;
+    if (cached_host != h) {
+        if (!sh_rf_find_field(h, "idAI2Component_LostSoul", "chargePathOpen", &open) || open.size != 1 ||
+            !sh_rf_find_field(h, "idAI2Component_LostSoul", "chargeDestination", &destination) || destination.size != sizeof adjustment ||
+            !sh_rf_find_field(h, "idAI2Component", "componentDecl", &definition) || definition.size != sizeof decl ||
+            !sh_rf_find_field(h, "idDeclAIComponent_LostSoul", "chargeDestinationOffset", &offset) || offset.size != sizeof adjustment) return 0;
+        cached_host = h;
+    }
+    if (!h->read(h->ctx, soul + open.offset, &ready, sizeof ready) || !ready ||
+        !h->read(h->ctx, soul + destination.offset, out, sizeof adjustment) ||
+        !h->read(h->ctx, soul + definition.offset, &decl, sizeof decl) || !decl ||
+        !h->read(h->ctx, (char *)decl + offset.offset, adjustment, sizeof adjustment)) return 0;
+    for (int i = 0; i < 3; ++i) out[i] += adjustment[i];
+    return 1;
+}
+
+static int e_flight_traversals_ahead(void *ai)
+{
+    typedef struct { void *data; int count, capacity; uint64_t flags; } flight_list;
+    typedef struct { void *vtable; flight_list times, values; } flight_curve;
+    typedef struct { flight_list smoothed, raw; flight_curve curve; } flight_path;
+    typedef float *(*nearest_fn)(void *, float *, const float *);
+    typedef int (*index_fn)(void *, float);
+    uint32_t nearest = SH_RVA(0x5CE0A0u, 0x5CD2F0u);
+    uint32_t index = SH_RVA(0x425900u, 0x4249C0u);
+    ai_flight_fields *fields;
+    uint8_t *flight = flight_controller(ai, &fields);
+    if (!flight || !g_base || !nearest || !index) return -1;
+    __try {
+        /* Both flight controllers locate newOrigin on flightPath's smoothed curve. */
+        flight_path *path = (flight_path *)(flight + 0x18);
+        const sh_ai_flight_node *nodes = path->smoothed.data;
+        int count = path->smoothed.count, next;
+        float time;
+        if (!count) return 0;
+        if (!nodes || count < 0 || count > path->smoothed.capacity) return -1;
+        if (!sh_ai_route_has_traversal(nodes, count, 0)) return 0;
+        if (count == 1) return 1;
+        if (path->curve.times.count != count || path->curve.values.count != count ||
+            !path->curve.times.data || !path->curve.values.data) return -1;
+        ((nearest_fn)(g_base + nearest))(path, &time, (const float *)(flight + 0xE4));
+        next = ((index_fn)(g_base + index))(&path->curve, time);
+        return sh_ai_route_has_traversal(nodes, count, next);
+    } __except (av_only(GetExceptionCode())) { return -1; }
+}
+
+static int e_configure_charge(void *ai, const float values[8])
+{
+    typedef const uint8_t *(*find_fn)(void *, const char *);
+    const char *cls = "idLostSoulCombat_ChargeAttackMoveV2";
+    const sh_rf_host *h = sh_script_reflect_host();
+    const uint8_t *alert = alert_fsm_of(ai);
+    sh_rf_field manager, fields[8];
+    sh_ai_path_fields path = {0};
+    if (!h || !alert || !fsm_rf_ready() ||
+        !sh_rf_find_field(h, "idFiniteStateMachine", "manager", &manager) || manager.size != sizeof(void *)) return 0;
+    for (int i = 0; i < 8; ++i)
+        if (!sh_rf_find_field(h, cls, charge_fields[i], &fields[i]) || fields[i].size != sizeof(float)) return 0;
+    path.data = g_fsm_o_data;
+    path.name = g_fsm_o_state;
+    __try {
+        void *owner = *(void *const *)(alert + manager.offset);
+        find_fn find = (find_fn)vfn(owner, SH_AI_FSM_FIND_CHILD_SLOT);
+        const uint8_t *graph = find ? find(owner, "lostsoul_combatcharge") : NULL;
+        if (!graph || *(void *const *)(graph + manager.offset) != owner) return 0;
+        uint8_t *state = (uint8_t *)named_fsm_state(graph, "lsCombatCharge_Move", &path);
+        if (!state_is(state, cls)) return 0;
+        /* These belong to this actor's state. Its shared transition data and active motion stay intact. */
+        for (int i = 0; i < 8; ++i)
+            memcpy(state + fields[i].offset, &values[i], sizeof(float));
+    }
+    __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
+
+static int e_detonate(void *ai)
+{
+    static ai_component_slot slot;
+    uint32_t rva = SH_RVA(0x556EC0u, 0x555F50u);
+    const sh_rf_host *h = sh_script_reflect_host();
+    uint8_t *soul = ai_component(ai, "AICOMPONENT_LOSTSOUL", &slot);
+    static const sh_rf_host *cached;
+    static sh_rf_field definition, suicide;
+    void *decl, *damage;
+    if (!soul || !g_base || !rva) return 0;
+    if (cached != h) {
+        if (!sh_rf_find_field(h, "idAI2Component", "componentDecl", &definition) ||
+            !sh_rf_find_field(h, "idDeclAIComponent_LostSoul", "suicideDecl", &suicide) ||
+            definition.size != sizeof decl || suicide.size != sizeof damage) return 0;
+        cached = h;
+    }
+    if (!h->read(h->ctx, soul + definition.offset, &decl, sizeof decl) || !decl ||
+        !h->read(h->ctx, (uint8_t *)decl + suicide.offset, &damage, sizeof damage) || !damage) return 0;
+    /* This component handles deferred AI damage, death reactions and ownership. */
+    __try { ((void (*)(void *))(g_base + rva))(soul); }
+    __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
+
+static int e_flight_area(void *ai, const float pos[3], float out[3])
+{
+    typedef float *(*project_fn)(void *map, float out[3], uint32_t monster, const float pos[3], int id[2]);
+    uint32_t rva = SH_RVA(0x5CDFE0u, 0x5CD230u);
+    uint8_t *game = sh_entity_gamemgr();
+    ai_flight_fields *fields;
+    double monster;
+    int id[2] = { -1, -1 };
+    if (!game || !g_base || !rva || !flight_controller(ai, &fields) ||
+        !e_event(ai, SH_AI_EV_GET_MONSTER_TYPE, NULL, 0, &monster)) return 0;
+    __try {
+        /* Shared_ShouldInvalidSuicide queries idAIManager::flightMap on both renderers. */
+        uint8_t *map = game + 0x324C90;
+        if (map[0x168])
+            ((project_fn)(g_base + rva))(map, out, (uint32_t)(int32_t)monster, pos, id);
+    } __except (av_only(GetExceptionCode())) { return 0; }
+    return id[0] >= 0;
+}
+
+#include "script_flight_line.h"
+typedef char sh_flight_map_layout_check[(sizeof(sh_flight_parent) == 0xa8 && sizeof(sh_flight_cell) == 0x78) ? 1 : -1];
+
+static int e_flight_anim_line(void *ai, const float from[3], const float delta[3])
+{
+    const sh_script_engine *common = sh_script_api_engine();
+    const uint8_t *game = sh_entity_gamemgr();
+    ai_flight_fields *fields;
+    float axis[9], to[3];
+    double monster;
+    if (!game || !flight_controller(ai, &fields) || !common || !common->body_axis ||
+        !common->body_axis(ai, axis) || !e_event(ai, SH_AI_EV_GET_MONSTER_TYPE, NULL, 0, &monster)) return 0;
+    for (int i = 0; i < 3; ++i)
+        to[i] = from[i] + delta[0] * axis[i] + delta[1] * axis[3+i] + delta[2] * axis[6+i];
+    __try {
+        const uint8_t *map = game + 0x324C90;
+        int count = *(const int *)(map + 8);
+        return map[0x168] && count > 0 && count <= *(const int *)(map + 12) &&
+               sh_flight_line(*(const sh_flight_parent *const *)map, count, (uint32_t)(int32_t)monster, from, to);
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
 static const sh_script_ai_engine k_engine = {
     e_entity, e_handle_of, e_is_ai, e_origin, e_yaw, e_event, e_park, e_enemy, e_awareness,
     e_move_status, e_trigger_state, e_path, e_frame,
@@ -6587,7 +7070,9 @@ static const sh_script_ai_engine k_engine = {
     e_step_state, e_step_interrupt, e_gore_init, e_wound_hides, e_held, e_posed_legs, e_fk_reference_pose,
     e_interrupt_blend, e_destructible, e_weapon_use, e_wound_damage_counts, e_snapmap_order,
     e_release, e_anim_variable, e_relations, e_off_limits, e_world_clear, e_world_ground, e_request_pain, e_wound_effect,
-    e_body_status, e_reset_motion_correction, e_on_ground, e_replace_action_entity
+    e_body_status, e_reset_motion_correction, e_on_ground, e_replace_action_entity, e_flies,
+    e_flight_enabled, e_flight_traversal, e_level_flight, e_flight_area, e_flight_traversals_ahead, e_charge_destination,
+    e_configure_charge, e_detonate, e_flight_bank, e_flight_anim_line, e_wound_disables_hit_group
 };
 /* The table the calls use: k_engine less the calls whose game parts this executable lacks (they then refuse). */
 static sh_script_ai_engine g_live;
@@ -6719,6 +7204,9 @@ int sh_script_ai_install(const uint8_t *module_base)
         g_gore_init = (ai_gore_init_fn)(site + SH_AI_GORE_SITE_CALL + 5 + rel32_at(site + SH_AI_GORE_SITE_CALL + 1));
     } else g_live.gore_init = NULL;
     g_wound_target = (ai_show_wound_fn)r[SH_AI_SIG_SHOW_WOUND].addr;
+    g_sphere_target = (sphere_contact_fn)r[SH_AI_SIG_SPHERE_CONTACT].addr;
+    if (!g_wound_target || !g_sphere_target) g_live.wound_disables_hit_group = NULL;
+    sh_script_set_wound_observer(g_wound_target ? enable_wound_observer : NULL);
     if (!g_wound_target) g_live.wound_effect = NULL;
     if (g_wound_target && (site = (const uint8_t *)r[SH_AI_SIG_MESH_HIDE_SITE].addr) != NULL) {
         g_mesh_index = (ai_mesh_index_fn)(site + SH_AI_MESH_SITE_INDEX + 5 + rel32_at(site + SH_AI_MESH_SITE_INDEX + 1));

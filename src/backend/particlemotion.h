@@ -56,6 +56,8 @@ typedef struct sh_motion_frame {
 #define SH_MOTION_COLOR_FADE         0x5D0
 #define SH_MOTION_PHYSICS_RESTITUTION 0x66C
 #define SH_MOTION_PHYSICS_ELASTICITY 0x670
+#define SH_MOTION_PHYSICS_COLLISION  0x668
+#define SH_MOTION_PHYSICS_MASS       0x674
 #define SH_MOTION_STAGE_ORIENTATION  0x12C    /* prtOrientationType_t; 3 = POR_AIMED */
 #define SH_MOTION_SYSTEM_BOUNDS      0x59C
 #define SH_MOTION_GEOMETRY_SIZEVAR   0x61C
@@ -153,6 +155,9 @@ int sh_family_role(const uint8_t *stage);
 const uint8_t *sh_family_parent(const uint8_t *child);
 /* Child particle k: its parent's index and the parent's age at the child's birth (s). 0 when a count is 0. */
 int sh_family_link(const uint8_t *child, const uint8_t *parent, int k, int *p, float *delta);
+/* Add the moving parent's birth position and its authored share of velocity to the child's own launch. */
+void sh_family_birth(const uint8_t *child, const float origin[3], const float at[3], const float vel[3],
+                     float p0[3], float v0[3]);
 /* The life a parent is retraced with: the stage's longest. */
 float sh_family_life(const uint8_t *parent);
 /* The seed a family's particle p takes, and the place's salt (0 for a stage built in its model's axes). */
@@ -163,6 +168,7 @@ uint32_t sh_family_salt(const float origin[3], const uint8_t *stage);
 void sh_particlemotion_trace(long n);
 /* Particles moved since the start. */
 long sh_particlemotion_moved(void);
+void sh_particlemesh_uv_stats(long *draws, long *limited, long *fallback, long *samples, double *mean_us);
 /* Particles moved against the scene's planes, and particles that died on them, since the start. */
 long sh_particlemotion_collided(void);
 long sh_particlemotion_killed(void);

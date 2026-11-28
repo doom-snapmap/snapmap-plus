@@ -196,7 +196,7 @@ static void dump_needs(const sh_mb_bundle *b, const char *request)
 /* A need that the product owns: its name is under one of the product's derived places. */
 static int is_product_need(const char *name)
 {
-    return has(name, "snapmapplus/layered/") || has(name, "snapmapplus/particles/") || has(name, "snapmapplus/look/") ||
+    return has(name, "snapmapplus/layered/") || has(name, "snapmapplus/particles/") || has(name, "snapmapplus/particles-") || has(name, "snapmapplus/look/") ||
            has(name, "snapmapplus/multilayer/") || has(name, "snapmapplus/eternal/");
 }
 
@@ -248,6 +248,9 @@ static void test_build(const char *tmp)
         CHECK(has_need(embers, "image", "mods/" GOOD_SALT "/fx/embers_mask.tga"));
     }
     if (spark) CHECK(has_need(spark, "image", "mods/" GOOD_SALT "/fx/spark.tga"));
+    const sh_mb_file *ramp = find_file(&b, MAT_DIR "ramp.decl");
+    CHECK(ramp && has_need(ramp, "image", "mods/" GOOD_SALT "/fx/spark.tga"));
+    CHECK(ramp && has_need(ramp, "image", "mods/" GOOD_SALT "/fx/embers_mask.tga"));
     if (plain) CHECK(has_need(plain, "image", "mods/" GOOD_SALT "/plain.tga"));
     /* a look's own keys are never needs; the compiled text's are (the layer images, the base image) */
     if (body) CHECK(!has_need(body, "image", "look") && !has_need(body, "image", "layered"));
@@ -328,7 +331,7 @@ static void test_serve(const char *tmp)
 {
     char root[MAX_PATH], folder[MAX_PATH], src[MAX_PATH], path[MAX_PATH], *cause = NULL;
     sh_mb_bundle b;
-    static const char *const LOOKS[] = { "body", "embers", "spark", "crowded" };
+    static const char *const LOOKS[] = { "body", "embers", "spark", "crowded", "ramp" };
     unsigned char *served = NULL, *file;
     size_t sn = 0, fn = 0, i;
     char req[300];
@@ -416,6 +419,9 @@ static void test_serve(const char *tmp)
                 if (!strcmp(LOOKS[i], "body")) CHECK(has(prog, "skinvmtrwounds"));
                 CHECK(parms[0] != 0);
                 if (g_verbose) printf("    %s: program %s layerparms %s\n", LOOKS[i], prog, parms);
+            } else if (!strcmp(LOOKS[i], "ramp")) {
+                CHECK(has(value((const char *)served, "stageprogram"), SH_MODPROG_EP_COLOURRAMP_PREFIX));
+                CHECK(has(value((const char *)served, "particleemissivemap"), "mods/" GOOD_SALT "/fx/embers_mask.tga"));
             } else if (!strcmp(LOOKS[i], "embers")) {
                 CHECK(has(value((const char *)served, "stageprogram"), "snapmapplus/particles/uberparticles"));
                 CHECK(value((const char *)served, "particleuberparms1")[0] != 0);

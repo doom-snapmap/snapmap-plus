@@ -12,6 +12,7 @@
 
 #include "script/script_hooks.h"
 #include "script/script_api_common.h"
+#include "script/animation_sample.h"
 #include "script/script_api_ai.h"
 #include "script/script_api_tint.h"   /* glow's default strength */
 
@@ -62,6 +63,25 @@ typedef struct fent {
 static fent g_ents[ENTS];
 static int g_nents;
 static int g_ms;
+static int pose_sets, pose_clears;
+static int pose_room;
+static int pose_tick = 35, snapshot_calls;
+static int f_pose_room(void *ent) { (void)ent; return pose_room; }
+static int f_joint_snapshot(void *ent, const int *joints, size_t count, float *out, int *ticks)
+{
+    static const float pose[12] = {0,-1,0,3, 1,0,0,4, 0,0,1,5};
+    snapshot_calls++;
+    if (!ent || !count || count > 2 || joints[0] != 7 ||
+        (count == 2 && joints[1] != 8) || pose_tick < 0) return 0;
+    memcpy(out, pose, sizeof pose);
+    if (count == 2) {
+        memcpy(out + 12, pose, sizeof pose);
+        out[15] += 5.f;
+    }
+    *ticks = pose_tick;
+    return 1;
+}
+static float pose_xyz[3], pose_angles[3];
 static char g_events[8192];       /* "name(args);" of every event, in order */
 static float g_wall_x = 100.0f;   /* the trace's world: a wall at x = 100 */
 static uint32_t g_wall_id;         /* the entity standing in the wall, or NONE for the world */
@@ -140,6 +160,28 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
     strcat_s(line, sizeof line, ");");
     strcat_s(g_events, sizeof g_events, line);
     if (ret) memset(ret, 0, sizeof *ret);
+    if (!strcmp(name, "getJointHandle") && ret) {
+        ret->type='i';
+        ret->i=!strcmp(a[0].s,"body") ? 7 : !strcmp(a[0].s,"jaw") ? 8 : -1;
+    } else if (!strcmp(name, "getJointPos") && ret) {
+        ret->type='v'; ret->v[0]=8.f; ret->v[1]=11.f; ret->v[2]=15.f;
+    } else if (!strcmp(name, "getJointAngle") && ret) {
+        ret->type='v'; ret->v[0]=20.f; ret->v[1]=95.f; ret->v[2]=-15.f;
+    } else if (!strcmp(name, "setJointPos") || !strcmp(name, "setJointAngle")) {
+        CHECK(a[0].i==7 || a[0].i==8);
+        if (a[1].i==0) pose_clears++;
+        else {
+            CHECK(a[1].i==4);
+            pose_sets++;
+            if (!strcmp(name,"setJointPos")) {
+                CHECK(a[2].type=='v');
+                memcpy(pose_xyz,a[2].v,sizeof pose_xyz);
+            } else {
+                CHECK(a[2].type=='a');
+                memcpy(pose_angles,a[2].v,sizeof pose_angles);
+            }
+        }
+    }
     if (!strcmp(name, "getLinearVelocity") && ret) { ret->type = 'v'; memcpy(ret->v, e->vel, 12); }
     else if (!strcmp(name, "setLinearVelocity")) memcpy(e->vel, a[0].v, 12);
     else if (!strcmp(name, "getPlayerHealth") && ret && e->kind == SH_SCRIPT_KIND_PLAYER) { ret->type = 'f'; ret->f = e->cur; }
@@ -723,15 +765,24 @@ static int f_trace_demon(const float a[3], const float b[3], uint32_t ignore, sh
     return 1;
 }
 
+static int f_sweep_body(void *ent, const float to[3], sh_script_trace *hit)
+{
+    if (f_kind(ent) != SH_SCRIPT_KIND_AI) return 0;
+    return f_trace(((fent *)ent)->pos, to, f_spawn_id(ent), hit);
+}
+
 static void test_trace_as_demon(void)
 {
     sh_script_engine with = k_engine;
     with.trace_as_demon = f_trace_demon;
+    with.sweep_body = f_sweep_body;
     sh_script_api_set_engine(&with);
     run("api = 1\n"
         "on.spawn('ai/brute', function(self)\n"
         "  local a, b = {x = 0, y = 0, z = 10}, {x = 200, y = 0, z = 10}\n"
         "  print('shot', trace(a, b).position.x)\n"
+        "  assert(self:sweep_body(a).fraction == 1)\n"
+        "  local body=self:sweep_body(b); assert(body.fraction < 1 and body.normal.x == -1)\n"
         "  print('demon', trace(a, b, nil, nil, 'demon').position.x, trace(a, b, 0, nil, 'demon').normal.x)\n"
         "end)\n");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
@@ -823,6 +874,212 @@ static void test_tint(void)
     CHECK(has(log_now(), "no decls\tnil"));
 }
 
+static uint8_t sample_fields[0x1a8], sample_job[0xc0], sample_outputs[0xb60], sample_commands[4 * 0x68];
+static uint8_t sample_clip[0x20];
+
+static int sample_asset_live = 1;
+
+static int fake_live_asset(void *context, const uint8_t *clip, const char *name)
+{
+    (void)context; (void)name;
+    return sample_asset_live && clip == sample_clip;
+}
+
+static size_t fake_animation_sample(void *ent, sh_animation_sample *out, size_t capacity)
+{
+    if (ent != &g_ents[E_AI]) return 0;
+    return sh_animation_from_animator(sample_fields, out, capacity, fake_live_asset, NULL);
+}
+
+static void test_animation_sample(void)
+{
+    static const char first[] = "elemental/bank", second[] = "elemental/turn";
+    uint8_t *left = sample_commands, *right = left + 0x68, *blend = right + 0x68;
+    *(const void **)sample_fields = sample_commands;
+    *(const void **)(sample_fields + 0x18) = sample_job;
+    *(const void **)(sample_fields + 0x40) = sample_outputs;
+    *(const void **)(sample_job + 0x18) = sample_commands;
+    *(const void **)(sample_job + 0xb8) = sample_outputs;
+    *(int *)(sample_job + 0x7c) = 4;
+    *(uint16_t *)(sample_clip + 0x10) = 241;
+    *(uint16_t *)(sample_clip + 0x12) = 30;
+    *(int *)left = *(int *)right = SH_MD6_LEAF;
+    *(const void **)(left + 8) = *(const void **)(right + 8) = sample_clip;
+    *(const char **)(left + 0x60) = first;
+    *(const char **)(right + 0x60) = second;
+    *(int16_t *)(left + 0x2a) = 80;
+    *(float *)(left + 0x2c) = .25f;
+    *(float *)(left + 0x48) = .75f;
+    *(int16_t *)(right + 0x2a) = 61;
+    *(float *)(right + 0x48) = .25f;
+    *(int *)blend = SH_MD6_BLEND;
+    blend[0x50] = 1;
+    *(float *)(blend + 0x54) = .25f;
+    *(int *)(blend + 0x68) = SH_MD6_END;
+    *(int *)(sample_outputs + 0xb58) = 3000;
+    *(int *)(sample_outputs + 0xb5c) = 16;
+    CHECK(!fake_animation_sample(&g_ents[E_AI], NULL, 0));
+    sample_fields[0x1a5] = 1;
+    size_t size = fake_animation_sample(&g_ents[E_AI], NULL, 0);
+    CHECK(size > sizeof(sh_animation_sample));
+    sh_animation_sample *saved = malloc(size);
+    CHECK(saved && !fake_animation_sample(&g_ents[E_AI], saved, size - 1));
+    CHECK(saved && fake_animation_sample(&g_ents[E_AI], saved, size) == size);
+    CHECK(saved && saved->completed_tick == -1);
+    *(const void **)(sample_fields + 0x48) = sample_outputs;
+    *(const void **)(sample_fields + 0x40) = NULL;
+    sample_fields[0x1a5] = 0;
+    sample_outputs[0xb54] = 1;
+    *(int *)(sample_fields + 0x194) = 2;
+    *(int *)(sample_fields + 0x198) = *(int *)(sample_fields + 0x19c) = 3;
+    CHECK(fake_animation_sample(&g_ents[E_AI], NULL, 0) == size);
+    sample_asset_live = 0;
+    CHECK(!fake_animation_sample(&g_ents[E_AI], NULL, 0));
+    sample_asset_live = 1;
+    sh_script_engine test_engine = k_engine;
+    test_engine.animation_sample = fake_animation_sample;
+    sh_script_api_set_engine(&test_engine);
+    run("api=1\non.spawn('ai/brute',function(self)\n"
+        " local s=self:animation_snapshot(); local a,b,c=table.unpack(s.commands)\n"
+        " assert(s.tick==3000 and s.completed_tick==3000 and s.delta_ticks==16 and #s.commands==3)\n"
+        " assert(s.current_uses_completed and not s.history_uses_completed)\n"
+        " assert(a.kind=='leaf' and a.clip=='elemental/bank' and a.frame==80.25 and a.frames==241 and a.fps==30)\n"
+        " assert(b.clip=='elemental/turn' and b.weight==.25 and c.kind=='blend' and c.operation==1)\n"
+        " after(.01,function() assert(self:animation_snapshot().tick==s.tick); print('held clock') end)\n"
+        " after(.03,function() assert(self:animation_snapshot()==nil and s.commands[1].frame==80.25); "
+        "print('retired source') end)\n print('sample delivered')\nend)\n");
+    CHECK(has(log_now(), "sample delivered"));
+    frame(16);
+    CHECK(has(log_now(), "held clock"));
+    g_ents[E_AI].alive = 0;
+    frame(16);
+    CHECK(has(log_now(), "retired source"));
+    *(int *)(sample_outputs + 0xb58) = 3016;
+    *(const char **)(left + 0x60) = second;
+    CHECK(saved && saved->tick == 3000 && !strcmp((char *)saved + saved->commands[0].name, first));
+    *(int *)right = SH_MD6_BLEND;
+    CHECK(!fake_animation_sample(&g_ents[E_AI], NULL, 0));
+    *(const void **)(sample_job + 0x18) = NULL;
+    CHECK(!fake_animation_sample(&g_ents[E_AI], NULL, 0));
+    free(saved);
+    sh_script_api_set_engine(&k_engine);
+}
+
+static void test_shared_pose(void)
+{
+    sh_script_engine test_engine = k_engine;
+    const char *source =
+        "api = 1\n"
+        "local rig=pose_program(nil,{'body'},{1},{{1},{1}})\n"
+        "on.spawn('ai/brute',function(self)\n"
+        "  local denied,why=self:bind_pose(rig,{ent(1)})\n"
+        "  print('foreign',denied,why)\n"
+        "  local child=spawn('props/crate',{7,8,9},90)\n"
+        "  local ok,why=self:bind_pose(rig,{child})\n"
+        "  print('bound',ok,why)\n"
+        "  print('same',self:bind_pose(rig,{child}))\n"
+        "end)\n";
+    test_engine.joint_snapshot = f_joint_snapshot;
+    sh_script_api_set_engine(&test_engine);
+    run("api = 1\non.spawn('ai/brute',function(self)\n"
+        " local a,t=self:joint_snapshot({'body'}); print('snapshot',t,#a,#a[1],a[1][2],a[1][4])\n"
+        " print('missing',self:joint_snapshot({'body','missing'}))\n"
+        " print('unpublished',self:joint_snapshot({'body','body'}))\n"
+        "end)\n");
+    CHECK(has(log_now(), "snapshot\t35\t1\t12\t-1.0\t3.0"));
+    CHECK(has(log_now(), "missing\tnil\tthe model has no joint"));
+    CHECK(has(log_now(), "unpublished\tnil\tthe entity has no published"));
+    pose_sets=pose_clears=0;
+    run(source);
+    CHECK(has(log_now(),"bound\tnil\tsame-frame joint pose publication is unavailable"));
+    CHECK(strstr(g_events,"getJointHandle")==NULL);
+    frame(16);
+    CHECK(!pose_sets && !pose_clears);
+    test_engine.synchronous_joint_event_room=f_pose_room;
+    sh_script_api_set_engine(&test_engine);
+    pose_room=128;
+    run("api = 1\n"
+        "local n,i={},{}; for j=1,65 do n[j]='j'..j; i[j]=j end\n"
+        "local dup=pcall(pose_program,nil,n,{},{{1},{2,2}})\n"
+        "local long={}; for j=1,257 do long[j]=1 end\n"
+        "local wide=pcall(pose_program,nil,n,{},{{1},long})\n"
+        "local rig=pose_program(nil,n,i,{i,i})\n"
+        "on.spawn('ai/brute',function(self)\n"
+        "  print('invalid roles',dup,wide)\n"
+        "  print('large',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
+        "end)\n");
+    CHECK(has(log_now(),"large\tnil\tpose model 2 needs 130 joint events per frame (engine limit 128)"));
+    CHECK(has(log_now(),"invalid roles\tfalse\tfalse"));
+    CHECK(strstr(g_events,"getJointHandle")==NULL);
+    CHECK(!pose_sets && !pose_clears);
+    pose_room=1;
+    run(source);
+    CHECK(has(log_now(),"bound\tnil\tthe model has too few free joint events"));
+    CHECK(strstr(g_events,"getJointHandle")==NULL);
+    pose_room=2;
+    run(source);
+    CHECK(has(log_now(),"foreign\tnil\tevery render entity must belong to this mod"));
+    CHECK(has(log_now(),"bound\ttrue"));
+    CHECK(has(log_now(),"same\ttrue"));
+    frame(16);
+    CHECK(pose_sets==2);
+    CHECK(fabsf(pose_xyz[0]+4.f)<1e-4f && fabsf(pose_xyz[1]-4.f)<1e-4f && fabsf(pose_xyz[2]+4.f)<1e-4f);
+    CHECK(fabsf(pose_angles[0])<1e-4f && fabsf(pose_angles[1])<1e-4f && fabsf(pose_angles[2])<1e-4f);
+    sh_script_map_end();
+    CHECK(pose_clears==2);
+    frame(16);
+    CHECK(pose_sets==2);
+    run(source);
+    g_ents[g_nents-1].alive=0;
+    frame(16);
+    frame(16);
+    CHECK(pose_sets==2);
+    run(source);
+    pose_room=1;
+    frame(16);
+    CHECK(pose_sets==2 && pose_clears==2);
+    pose_room=2;
+    run(source);
+    frame(16);
+    CHECK(pose_sets==4);
+    g_ents[E_AI].alive=0;
+    frame(16);
+    CHECK(pose_clears==4);
+    frame(16);
+    CHECK(pose_sets==4 && pose_clears==4);
+    run(source);
+    pose_sets=pose_clears=snapshot_calls=0;
+    pose_tick=-1;
+    frame(16);
+    CHECK(snapshot_calls==1 && !pose_sets && !pose_clears);
+    pose_tick=40;
+    frame(16);
+    CHECK(snapshot_calls==2 && pose_sets==2);
+    yaw_axis(90,g_ents[E_AI].ax);
+    g_ents[E_AI].pos[0]=2;
+    g_ents[E_AI].pos[1]=3;
+    frame(16);
+    CHECK(snapshot_calls==3 && pose_sets==4);
+    CHECK(fabsf(pose_xyz[0]+2.f)<1e-4f && fabsf(pose_xyz[1]-9.f)<1e-4f && fabsf(pose_xyz[2]+4.f)<1e-4f);
+    CHECK(fabsf(pose_angles[1]-90.f)<1e-4f && !strstr(g_events,"getJointPos") && !strstr(g_events,"getJointAngle"));
+    pose_tick=56;
+    frame(16);
+    CHECK(snapshot_calls==4 && pose_sets==6);
+    pose_tick=35;
+    frame(16);
+    frame(16);
+    CHECK(snapshot_calls==5 && pose_sets==6 && pose_clears==2);
+    pose_room=4;
+    run("api = 1\nlocal p=pose_program(nil,{'body','jaw'},{1,2},{{1,2},{1,2}})\n"
+        "on.spawn('ai/brute',function(self) print('both',self:bind_pose(p,{spawn('props/crate',{0,0,0})})) end)\n");
+    CHECK(has(log_now(),"both\ttrue"));
+    snapshot_calls=pose_sets=0;
+    frame(16);
+    CHECK(snapshot_calls==1 && pose_sets==4 && fabsf(pose_xyz[0]-8.f)<1e-4f);
+    sh_script_map_end();
+    sh_script_api_set_engine(&k_engine);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -850,6 +1107,8 @@ int main(void)
     test_trace_as_demon();
     test_animation();
     test_view_angle();
+    test_shared_pose();
+    test_animation_sample();
     test_tint();
     sh_script_map_end();
     CHECK(sh_script_bytes_in_use() == 0);

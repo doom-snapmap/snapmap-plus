@@ -57,8 +57,17 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 { (void)results; (void)count; (void)module_base; return 0; }
 int sh_script_combat_install(const sig_result *results, size_t count, const uint8_t *module_base)
 { (void)results; (void)count; (void)module_base; return 0; }
+void sh_script_api_body_set_gravity(sh_body_gravity_fn fn) { (void)fn; }
+void sh_script_body_af_started(void *figure) { (void)figure; }
 void sh_script_api_frame(void) {}
 int sh_script_api_now_ms(int *ms) { if (ms) *ms = 0; return 0; }
+const sh_script_engine *sh_script_api_engine(void) { return NULL; }
+int sh_script_api_kind(void *entity) { (void)entity; return SH_SCRIPT_KIND_GONE; }
+int sh_script_combat_ragdolls_pending(void) { return 0; }
+int sh_script_combat_ragdoll_armed(sh_script_handle owner, int arm)
+{ (void)owner; (void)arm; return 0; }
+int sh_script_combat_ragdoll_hit(sh_script_handle owner, int result, int on_host)
+{ (void)owner; (void)result; (void)on_host; return 0; }
 const char *sh_script_combat_pain_name(int reaction) { (void)reaction; return ""; }
 sh_script_handle sh_script_combat_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod)
 { (void)projectile_spawn_id; (void)owner; (void)mod; return 0; }

@@ -138,6 +138,8 @@ void sh_script_hooks_gate(int gate);
 /* Before the first frame of a Play: record every live entity of a scripted mod that the spawn chain did not.
  * Returns how many it newly recorded. Main thread. */
 int  sh_script_hooks_walk_live(void);
+/* Read a resolved actor's own declaration chain and register its normal script ownership. */
+sh_script_handle sh_script_hooks_record_live(void *entity, uint32_t spawn_id, int *full);
 
 /* Reload this map's scripts (console sh_scripts reload, main thread, outside the frame): end them with their
  * end handlers, prepare them again from the files and record the live entities. Returns the mods prepared, 0

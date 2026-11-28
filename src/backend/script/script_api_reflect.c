@@ -9,11 +9,13 @@
 #include "script_api_reflect.h"
 
 static sh_rf_host g_host;
+static sh_rf_bounds_layout g_bounds;
 static sh_script_reflect_ops g_ops;
 static int g_bound;
 
 void sh_script_api_reflect_set(const sh_rf_host *host, const sh_script_reflect_ops *ops)
 {
+    memset(&g_bounds, 0, sizeof g_bounds);
     if (host && ops) { g_host = *host; g_ops = *ops; g_bound = 1; }
     else { memset(&g_host, 0, sizeof g_host); memset(&g_ops, 0, sizeof g_ops); g_bound = 0; }
 }
@@ -701,15 +703,11 @@ static int l_class(lua_State *L)
     return 1;
 }
 
-/* e:bounds() -> mins, maxs: the entity's collision box around its origin (two vectors), or nil when it has none
- * (sh_rf_bounds: the first clip model of its physics, by the game's type tables). */
 static int l_bounds(lua_State *L)
 {
-    const char *cls = NULL;
     float mins[3], maxs[3];
-    char err[200];
-    void *ent = subject(L, "bounds", &cls);
-    if (!ent || !sh_rf_bounds(&g_host, ent, cls, mins, maxs, err, sizeof err)) { lua_pushnil(L); return 1; }
+    void *ent = sh_script_api_entity(L, 1, "bounds", NULL);
+    if (!sh_rf_bounds(&g_host, &g_bounds, ent, mins, maxs)) { lua_pushnil(L); return 1; }
     sh_script_api_push_vec(L, mins);
     sh_script_api_push_vec(L, maxs);
     return 2;
@@ -808,6 +806,19 @@ static int e_read(void *c, const void *addr, void *out, size_t n)
     __try { memcpy(out, addr, n); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     return 1;
 }
+
+/* Empty static bodies can return the world's fallback clip. GetBounds(0) identifies the actual body. */
+static const void *e_body_clip(void *ctx, const void *physics, uint32_t bounds_offset)
+{
+    (void)ctx;
+    __try {
+        void *const *methods = *(void *const *const *)physics;
+        const void *(*clip)(const void *, int) = (const void *(*)(const void *, int))methods[0x10 / sizeof(void *)];
+        const void *(*bounds)(const void *, int) = (const void *(*)(const void *, int))methods[0x50 / sizeof(void *)];
+        const uint8_t *body = clip ? (const uint8_t *)clip(physics, 0) : NULL;
+        return body && bounds && bounds(physics, 0) == body + bounds_offset ? body : NULL;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
+}
 static int e_write(void *c, void *addr, const void *in, size_t n)
 {
     (void)c;
@@ -894,7 +905,7 @@ static void *e_to_entity(lua_State *L, void *c, int idx)
 int sh_script_api_reflect_install(void)
 {
     static const sh_rf_host host = { NULL, e_class_size, e_class_super, e_class_field, e_enum_value, e_enum_name, e_read,
-                                     e_follow_ref, e_object_class };
+                                     e_follow_ref, e_object_class, e_body_clip };
     static const sh_script_reflect_ops ops = { NULL, e_entity_class, e_write, e_str_read, e_str_assign, e_resource_name,
                                                e_resource_find, e_push_entity, e_to_entity, e_enum_member };
     sh_script_api_reflect_register();

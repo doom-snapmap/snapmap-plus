@@ -220,6 +220,19 @@ static void uw_reach_name(uw *w, const char *name, size_t n)
     if (k) { uw_reach_spelled(w, k); free(k); }
 }
 
+/* A registry's entityDef field cannot also name a codex or material with the same path. */
+static int uw_registry_def(const unsigned char *text, size_t pos)
+{
+    size_t end;
+    if (!pos || text[--pos] != '"') return 0;
+    while (pos && isspace(text[pos - 1])) pos--;
+    if (!pos || text[--pos] != '=') return 0;
+    while (pos && isspace(text[pos - 1])) pos--;
+    end = pos;
+    while (pos && (isalnum(text[pos - 1]) || text[pos - 1] == '_')) pos--;
+    return end - pos == 9 && !_strnicmp((const char *)text + pos, "entityDef", 9);
+}
+
 /* Every name the bytes spell under mods/<ns>/, read as the build's own. */
 static int uw_scan(uw *w, const unsigned char *t, size_t n, const char *ns)
 {
@@ -229,6 +242,7 @@ static int uw_scan(uw *w, const unsigned char *t, size_t n, const char *ns)
         char *k;
         if (uw_lower(t[i]) != 'm' || !uw_ns_at((const char *)t + i, n - i, ns, nl)) continue;
         found = 1;
+        if (w->registry && uw_registry_def(t, i)) continue;
         k = uw_key_run((const char *)t + i, n - i, nl, w->salt);
         if (k) { uw_reach_spelled(w, k); free(k); }
         i += 4 + nl;
@@ -370,7 +384,8 @@ static void uw_needs(uw *w, const sh_mb_file *f)
         char *req[SH_MB_NEED_REQUESTS];
         int n = sh_mb_need_requests(f->needs[k].type, f->needs[k].name, req, SH_MB_NEED_REQUESTS), r, inside = 0;
         for (r = 0; r < n; r++) inside |= uw_reach_request(w, req[r]);
-        uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
+        if (!w->registry || _stricmp(f->needs[k].type, "entityDef"))
+            uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
         if (!inside) uw_need_outside(w, &f->needs[k], req, n);
         sh_mb_requests_free(req, n);
     }
@@ -622,6 +637,18 @@ static void uw_board(uw *w, const char *engine)
     free(key);
 }
 
+static int uw_decl_folder(uw *w, const char *name, size_t len)
+{
+    char *prefix = sh_textf("generated/decls/%.*s/", (int)len, name);
+    size_t at;
+    int found;
+    if (!prefix) { w->oom = 1; return 0; }
+    at = uw_lower_bound(w->reqs, w->nreqs, prefix);
+    found = at < w->nreqs && !strncmp(w->reqs[at].key, prefix, strlen(prefix));
+    free(prefix);
+    return found;
+}
+
 /* The engine names a script's literal may stand for (each malloc'd, NULL where none): in the author's spelling, in
  * the engine's, mod-relative, and after a decl type's folder. Returns the count; *prefix 1 when the literal ends in
  * a character a name continues after. */
@@ -646,7 +673,8 @@ static size_t uw_literal_names(uw *w, const char *s, size_t n, char *cand[4], in
     else {
         const char *slash = strchr(lit, '/');
         cand[m++] = sh_textf("mods/%s/%s", w->salt, lit);
-        if (slash && slash[1]) cand[m++] = sh_textf("mods/%s/%s", w->salt, slash + 1);
+        if (slash && slash[1] && uw_decl_folder(w, lit, (size_t)(slash - lit)))
+            cand[m++] = sh_textf("mods/%s/%s", w->salt, slash + 1);
     }
     free(lit);
     return m;

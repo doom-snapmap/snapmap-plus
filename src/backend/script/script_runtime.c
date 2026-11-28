@@ -522,6 +522,10 @@ static int ent_tostring(lua_State *L)
 }
 
 static volatile LONG g_hit_subscribers;
+static volatile LONG g_wound_subscribers;
+static int (*g_enable_wound_observer)(void);
+
+void sh_script_set_wound_observer(int (*enable)(void)) { g_enable_wound_observer = enable; }
 
 /* The runtime mod whose hooks slot is `hook`, any status. */
 static shs_mod *mod_by_hook(int hook)
@@ -532,20 +536,30 @@ static shs_mod *mod_by_hook(int hook)
     return NULL;
 }
 
-int sh_script_hit_recipient(uint32_t spawn_id, sh_script_handle *attacker)
+static int subscribed_recipient(uint32_t spawn_id, sh_script_handle *entity, unsigned kind, volatile LONG *subscribers)
 {
     int slot = -1;
     shs_mod *m;
     sh_script_handle h;
-    *attacker = 0;
-    if (!InterlockedCompareExchange(&g_hit_subscribers, 0, 0)) return -1;
+    *entity = 0;
+    if (!InterlockedCompareExchange(subscribers, 0, 0)) return -1;
     h = sh_script_handles_find(spawn_id, &slot);
     if (!h || slot < 0) return -1;
     AcquireSRWLockShared(&g_lock);
     m = mod_by_hook(slot);
-    if (m && m->wants_hits && m->status == SH_SCRIPT_RUNNING) *attacker = h;
+    if (m && (m->routed_events & kind) && m->status == SH_SCRIPT_RUNNING) *entity = h;
     ReleaseSRWLockShared(&g_lock);
-    return *attacker ? slot : -1;
+    return *entity ? slot : -1;
+}
+
+int sh_script_hit_recipient(uint32_t spawn_id, sh_script_handle *attacker)
+{
+    return subscribed_recipient(spawn_id, attacker, SH_SCRIPT_BIND_HIT, &g_hit_subscribers);
+}
+
+int sh_script_wound_recipient(uint32_t spawn_id, sh_script_handle *owner)
+{
+    return subscribed_recipient(spawn_id, owner, SH_SCRIPT_BIND_WOUND, &g_wound_subscribers);
 }
 
 /* Ownership is the handle table's: an entity recorded under the mod's slot
@@ -673,11 +687,12 @@ const char *sh_script_check_sound_name(lua_State *L, int arg, const char *call, 
 /* --------------------------------------------------------- registration */
 
 static const char *const k_kinds[] = { "spawn", "think", "remove", "damage", "death", "animation", "pain", "projectile",
-                                       "frame_event", "hit" };
+                                       "frame_event", "hit", "wound" };
 static const unsigned k_bits[] = { SH_SCRIPT_BIND_SPAWN, SH_SCRIPT_BIND_THINK, SH_SCRIPT_BIND_REMOVE,
                                    SH_SCRIPT_BIND_DAMAGE, SH_SCRIPT_BIND_DEATH, SH_SCRIPT_BIND_ANIM,
-                                   SH_SCRIPT_BIND_PAIN, SH_SCRIPT_BIND_PROJECTILE, SH_SCRIPT_BIND_FRAME, SH_SCRIPT_BIND_HIT };
-#define SHS_KINDS      10
+                                   SH_SCRIPT_BIND_PAIN, SH_SCRIPT_BIND_PROJECTILE, SH_SCRIPT_BIND_FRAME, SH_SCRIPT_BIND_HIT,
+                                   SH_SCRIPT_BIND_WOUND };
+#define SHS_KINDS      ((int)(sizeof k_kinds / sizeof k_kinds[0]))
 #define SHS_KIND_ANIM  5
 #define SHS_KIND_FRAME 8
 /* The kinds whose second value names what in the animation they wait for. */
@@ -711,9 +726,9 @@ static int add_binding(shs_mod *m, const char *full, unsigned bit, char *behavio
     }
     if (ok) {
         m->binds[i].kinds |= bit;
-        if ((bit & SH_SCRIPT_BIND_HIT) && !m->wants_hits) {
-            m->wants_hits = 1;
-            InterlockedIncrement(&g_hit_subscribers);
+        if ((bit == SH_SCRIPT_BIND_HIT || bit == SH_SCRIPT_BIND_WOUND) && !(m->routed_events & bit)) {
+            m->routed_events |= bit;
+            InterlockedIncrement(bit == SH_SCRIPT_BIND_HIT ? &g_hit_subscribers : &g_wound_subscribers);
         }
     }
     ReleaseSRWLockExclusive(&g_lock);
@@ -798,6 +813,8 @@ static int on_entity(lua_State *L)
     if (lua_type(L, fn) != LUA_TFUNCTION)
         sh_script_refuse(L, "\"%s\" needs a function as its %s value, got %s", call, fn == 3 ? "third" : "second",
                          lua_isnoneornil(L, fn) ? "nothing" : luaL_typename(L, fn));
+    if (k_bits[kind] == SH_SCRIPT_BIND_WOUND && (!g_enable_wound_observer || !g_enable_wound_observer()))
+        return sh_script_refuse(L, "The game's wound display is unavailable in this session");
     lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLERS);
     lua_getfield(L, -1, k_kinds[kind]);
     append_handler(L, lua_gettop(L), full, notify, fn);
@@ -1377,10 +1394,9 @@ static void close_mod(shs_mod *m, int status)
     AcquireSRWLockExclusive(&g_lock);
     m->status = status;
     m->prepared = 0;
-    if (m->wants_hits) {
-        m->wants_hits = 0;
-        InterlockedDecrement(&g_hit_subscribers);
-    }
+    if (m->routed_events & SH_SCRIPT_BIND_HIT) InterlockedDecrement(&g_hit_subscribers);
+    if (m->routed_events & SH_SCRIPT_BIND_WOUND) InterlockedDecrement(&g_wound_subscribers);
+    m->routed_events = 0;
     {
         int k;
         for (k = 0; k < m->nbinds; k++) {
@@ -1747,7 +1763,7 @@ static void push_vec3(lua_State *L, const float *v)
 
 static void push_hit(lua_State *L, const sh_script_event *ev, sh_script_handle attacker)
 {
-    lua_createtable(L, 0, 6);
+    lua_createtable(L, 0, 7);
     sh_script_push_entity(L, attacker);
     lua_setfield(L, -2, "attacker");
     sh_script_push_entity(L, ev->third);
@@ -1761,6 +1777,10 @@ static void push_hit(lua_State *L, const sh_script_event *ev, sh_script_handle a
     if (ev->flags & SH_SCRIPT_EVF_VEC) {
         push_vec3(L, ev->vec);
         lua_setfield(L, -2, "direction");
+    }
+    if (ev->flags & SH_SCRIPT_EVF_DEATH_ORIGIN) {
+        push_vec3(L, ev->vec + 3);
+        lua_setfield(L, -2, "origin");
     }
 }
 
@@ -1890,6 +1910,9 @@ static int job_event(lua_State *L)
                 push_frame_args(L, ev->text);
                 call_chain_keyed(L, "frame_event", chain, command, self_at, 2);
             }
+        } else if (ev->kind == SH_SCRIPT_EV_WOUND) {
+            lua_pushstring(L, ev->text);
+            call_chain(L, "wound", chain, at, 2);
         } else if (ev->kind == SH_SCRIPT_EV_PAIN) {
             lua_pushstring(L, ev->text);
             if (ev->text2 && ev->text2[0]) lua_pushstring(L, ev->text2); else lua_pushnil(L);
@@ -1995,12 +2018,12 @@ static void remove_one(shs_mod *m, sh_script_handle h)
 
 /* A handle the handle table released (a removed entity, or a gone player, attacker or projectile): every state
  * drops its object for it. A script still holding the object keeps it, and its calls answer nil. */
-static void forget_object(sh_script_handle h)
+static void forget_object(sh_script_handle h, const shs_mod *keep)
 {
     int i;
     for (i = 0; i < g_nmods; i++) {
         lua_State *L = g_modv[i]->L;
-        if (!g_modv[i]->in_map || g_modv[i]->status != SH_SCRIPT_RUNNING || !L) continue;
+        if (g_modv[i] == keep || !g_modv[i]->in_map || g_modv[i]->status != SH_SCRIPT_RUNNING || !L) continue;
         lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_ENTS);
         lua_pushnil(L);
         lua_rawseti(L, -2, (lua_Integer)h);
@@ -2044,10 +2067,16 @@ static void deliver_changes(void)
                     spawned(ch[i].handle);
                     spawn_one(m, ch[i].handle);
                 }
+                else if (sh_script_queue_has_death(m->hook, ch[i].handle) &&
+                         sh_script_queue_post(m->hook, SH_SCRIPT_EV_REMOVED, ch[i].handle, 0, 0, 0, NULL, NULL) == 1) {
+                    /* Keep the owning mod's bindings and userdata until its preceding events have run. */
+                    forget_object(ch[i].handle, m);
+                    continue;
+                }
                 else remove_one(m, ch[i].handle);
                 if (g_end_pending) return;
             }
-            if (ch[i].kind != SH_SCRIPT_HANDLE_SPAWNED) forget_object(ch[i].handle);
+            if (ch[i].kind != SH_SCRIPT_HANDLE_SPAWNED) forget_object(ch[i].handle, NULL);
         }
     } while (n == BATCH);
 }
@@ -2060,7 +2089,11 @@ static int drain(shs_mod *m)
     for (k = 0; k < n; k++) {
         int ran;
         if (sh_script_queue_drain(m->hook, &ev, 1) != 1) break;
-        ran = run_job(m, job_event, &ev);
+        if (ev.kind == SH_SCRIPT_EV_REMOVED) {
+            remove_one(m, ev.self);
+            forget_object(ev.self, NULL);
+            ran = m->status == SH_SCRIPT_RUNNING;
+        } else ran = run_job(m, job_event, &ev);
         sh_script_event_release(&ev);
         if (!ran || g_end_pending) return 0;
     }

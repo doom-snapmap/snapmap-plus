@@ -221,7 +221,7 @@ static void lk_parse(const char *s, size_t n, lk_val *o)
     o->sn = n;
 }
 
-enum { T_NUM, T_IMG, T_IMGNUM, T_IMGC3, T_V2, T_V3, T_V4, T_V5, T_V6, T_YESNO, T_LIGHT };
+enum { T_NUM, T_IMG, T_IMGNUM, T_IMGC3, T_V2, T_V3, T_V4, T_V5, T_V6, T_YESNO, T_LIGHT, T_COLOURSPACE };
 
 typedef struct lk_field { const char *name; int type; const char *example; } lk_field;
 
@@ -248,14 +248,15 @@ static const lk_field LK_L[L_COUNT] = {
 
 /* Particle. */
 enum { P_LIGHTING, P_GLOW, P_GLOWMASK, P_GLOWMASKCOLOUR, P_GLOWMASKSTRENGTH, P_GRADIENT, P_NEARFADE, P_SOFTDISTANCE,
-       P_DEPTHOFFSET, P_LITSCALE, P_FARFADE, P_GLOWMASKCOLOUR2, P_EROSION, P_COUNT };
+       P_DEPTHOFFSET, P_LITSCALE, P_FARFADE, P_GLOWMASKCOLOUR2, P_EROSION, P_COLOURRAMP, P_RAMPSPACE, P_COVERAGE, P_COUNT };
 static const lk_field LK_P[P_COUNT] = {
     { "lighting", T_LIGHT, "lit" }, { "glow", T_NUM, "4" }, { "glowmask", T_IMG, "mods/abcdefgh/fx/embers_mask.tga" },
     { "glowmaskcolour", T_V3, "{ 1, 0.4, 0.1 }" }, { "glowmaskstrength", T_NUM, "1" },
     { "gradient", T_V6, "{ 1, 0.5, 0, 1, 0.1, 0 }" }, { "nearfade", T_V2, "{ 40, 8 }" }, { "softdistance", T_NUM, "5" },
     { "depthoffset", T_NUM, "1" }, { "litscale", T_NUM, "1" },
     { "farfade", T_V2, "{ 128, 256 }" }, { "glowmaskcolour2", T_V3, "{ 1, 0.8, 0.3 }" },
-    { "erosion", T_YESNO, "yes" },
+    { "erosion", T_YESNO, "yes" }, { "colourramp", T_IMG, "images/fx/colour_ramp.tga" },
+    { "colourrampspace", T_COLOURSPACE, "srgb" }, { "coverage", T_V2, "{ 1, 1 }" },
 };
 
 /* Both looks' own field names, for telling a field of the other look. */
@@ -390,7 +391,7 @@ static void lk_nearest(const char *k, size_t n, int layered, int layer, char *ou
 static int lk_close(const char *k, size_t n, int layered)
 {
     static const char *const lay[] = { "layerm", "basehe", "basetil", "basescr", "baseglo", "burn" };
-    static const char *const par[] = { "glowmas", "nearfa", "softdis", "depthoff", "litsc", "gradi", "lightin" };
+    static const char *const par[] = { "glowmas", "nearfa", "softdis", "depthoff", "litsc", "gradi", "lightin", "colourra" };
     /* the game's own keys that open with a stem */
     static const char *const stock[] = { "depthoffield", "lightingmodel" };
     const char *const *pre = layered ? lay : par;
@@ -480,6 +481,12 @@ static int lk_read(lk_ctx *c, lk_doc *d, size_t first, int layered, lk_set *g, l
                 lk_fail(c, i, "'%s' is '%s'; write yes or no.", name, word);
                 return 0;
             }
+        } else if (f->type == T_COLOURSPACE) {
+            lk_word(x, word, sizeof word);
+            if (!lk_ieq(word, strlen(word), "linear") && !lk_ieq(word, strlen(word), "srgb")) {
+                lk_fail(c, i, "'%s' is '%s'; write linear or srgb.", name, word);
+                return 0;
+            }
         } else if (f->type == T_LIGHT) {
             lk_word(x, word, sizeof word);
             if (!lk_ieq(word, strlen(word), "unlit") && !lk_ieq(word, strlen(word), "lit") &&
@@ -508,6 +515,10 @@ static char *lk_image_name(const char *path)
 
 static void lk_key(lk_buf *b, const char *eol, const char *key, const char *value)
 {
+    if (!strcmp(key, "stageprogram") && strpbrk(value, "/.-") && *value != '"') {
+        lk_printf(b, "%s\t\"%s\"%s", key, value, eol);
+        return;
+    }
     lk_printf(b, "%s\t%s%s", key, value, eol);
 }
 static void lk_key_q(lk_buf *b, const char *eol, const char *key, const char *s, size_t n)
@@ -756,9 +767,28 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
         mode = lk_ieq(word, strlen(word), "lit") ? 1 : lk_ieq(word, strlen(word), "explosion") ? 4 : 0;
     }
     if (p[P_GLOW].has) glow = p[P_GLOW].v.v[0];
+    if (p[P_COVERAGE].has && (mode != 0 || p[P_COVERAGE].v.v[0] <= 0)) {
+        lk_fail(c, p[P_COVERAGE].line, "'coverage' needs unlit particles and a positive scale.");
+        return SH_LOOK_MISTAKE;
+    }
     if (p[P_EROSION].has) {
         lk_word(&d->l[p[P_EROSION].line], word, sizeof word);
         erosion = lk_ieq(word, strlen(word), "yes");
+    }
+    if (p[P_RAMPSPACE].has && !p[P_COLOURRAMP].has) {
+        lk_fail(c, p[P_RAMPSPACE].line, "'colourrampspace' needs a colourramp image.");
+        return SH_LOOK_MISTAKE;
+    }
+    if (p[P_COLOURRAMP].has) {
+        if (mode != 0) {
+            lk_fail(c, p[P_COLOURRAMP].line, "'colourramp' needs unlit particles.");
+            return SH_LOOK_MISTAKE;
+        }
+        if (p[P_GLOWMASK].has || p[P_GLOWMASKCOLOUR].has || p[P_GLOWMASKCOLOUR2].has ||
+            p[P_GLOWMASKSTRENGTH].has || lk_has_key(d, "particleemissivemap")) {
+            lk_fail(c, p[P_COLOURRAMP].line, "choose either 'colourramp' or a glow mask for this particle.");
+            return SH_LOOK_MISTAKE;
+        }
     }
     if (p[P_GLOWMASKSTRENGTH].has) strength = p[P_GLOWMASKSTRENGTH].v.v[0];
     if (p[P_LITSCALE].has) lit = p[P_LITSCALE].v.v[0];
@@ -767,7 +797,7 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
     if (p[P_NEARFADE].has) { begin = p[P_NEARFADE].v.v[0]; end = p[P_NEARFADE].v.v[1]; }
     if (p[P_GLOWMASKCOLOUR].has) memcpy(colour, p[P_GLOWMASKCOLOUR].v.v, sizeof colour);
     if (p[P_GRADIENT].has) memcpy(grad, p[P_GRADIENT].v.v, sizeof grad);
-    platform = erosion || mode == 4 || p[P_GLOWMASK].has || p[P_GRADIENT].has || p[P_NEARFADE].has || p[P_SOFTDISTANCE].has ||
+    platform = erosion || mode == 4 || p[P_COVERAGE].has || p[P_COLOURRAMP].has || p[P_GLOWMASK].has || p[P_GRADIENT].has || p[P_NEARFADE].has || p[P_SOFTDISTANCE].has ||
                p[P_DEPTHOFFSET].has || p[P_FARFADE].has || (mode == 1 && (strength != 0.0f || lit != 1.0f));
     if (!platform) {
         /* the game's own shading: its program, and the brightness in the material's own key */
@@ -802,7 +832,15 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
             }
         }
         u2[3] = begin;
+        if (p[P_RAMPSPACE].has) {
+            lk_word(&d->l[p[P_RAMPSPACE].line], word, sizeof word);
+            u3[0] = lk_ieq(word, strlen(word), "srgb") ? 1.0f : 0.0f;
+        }
         u3[3] = glow;
+        if (p[P_COVERAGE].has) {
+            u3[1] = p[P_COVERAGE].v.v[0];
+            u3[2] = p[P_COVERAGE].v.v[1];
+        }
         em[0] = own; em[1] = end; em[2] = soft; em[3] = lit;
         sb[0] = strength;
         if (p[P_FARFADE].has) {
@@ -812,13 +850,16 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
         const char *program = "\"" SH_MODPROG_EP_PREFIX "uberparticles\"";
         if (p[P_FARFADE].has || sb[3] != 0) program = "\"" SH_MODPROG_EP_EXT_PREFIX "uberparticles\"";
         if (erosion) program = "\"" SH_MODPROG_EP_EROSION_PREFIX "uberparticles\"";
+        if (p[P_COLOURRAMP].has) program = erosion ? "\"" SH_MODPROG_EP_RAMP_EROSION_PREFIX "uberparticles\"" :
+                                                     "\"" SH_MODPROG_EP_COLOURRAMP_PREFIX "uberparticles\"";
         lk_key(&gen, eol, "stageprogram", program);
         lk_key_vec(&gen, eol, "particleuberparms1", u1);
         lk_key_vec(&gen, eol, "particleuberparms2", u2);
         lk_key_vec(&gen, eol, "particleuberparms3", u3);
         lk_key_vec(&gen, eol, "emissive", em);
         lk_key_vec(&gen, eol, "smokebrightness", sb);
-        if (p[P_GLOWMASK].has) lk_key_q(&gen, eol, "particleemissivemap", p[P_GLOWMASK].v.s, p[P_GLOWMASK].v.sn);
+        const lk_set *sheet = p[P_COLOURRAMP].has ? &p[P_COLOURRAMP] : &p[P_GLOWMASK];
+        if (sheet->has) lk_key_q(&gen, eol, "particleemissivemap", sheet->v.s, sheet->v.sn);
     }
     /* the game allocates a lit particle's light atlas tile from this key; unlit stock materials carry none */
     if ((mode == 1 || mode == 4) && !lk_has_key(d, "particlelightatlasprogram"))
@@ -831,6 +872,125 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
     return SH_LOOK_CHANGED;
 }
 
+static int lk_soft_distance(lk_ctx *c, lk_doc *d, size_t first, lk_buf *gen, int *present, int optional)
+{
+    *present = 0;
+    int seen = 0;
+    for (size_t i = first + 1; i < d->n; ++i) {
+        lk_ln *line = &d->l[i];
+        if (!line->key || !lk_ieq(line->a + line->ks, line->kn, "softdistance")) continue;
+        lk_val v;
+        lk_parse(line->a + line->v0, line->vn, &v);
+        if (seen++ || v.kind != K_NUM || v.v[0] < 0 || (!optional && !v.v[0]) || !isfinite(v.v[0]) || lk_has_key(d, "depthfalloff")) {
+            lk_fail(c, i, "softdistance takes one %s distance in game units and sets depthfalloff.", optional ? "nonnegative" : "positive");
+            return 0;
+        }
+        float distance[4] = { v.v[0], 0, 0, 0 };
+        if (v.v[0] > 0) { lk_key_vec(gen, d->eol, "depthfalloff", distance); *present = 1; }
+        line->skip = 1;
+    }
+    return 1;
+}
+
+typedef struct lk_atlas { lk_val grid, ramp, motion, scale; } lk_atlas;
+
+static int lk_read_atlas(lk_ctx *c, lk_doc *d, size_t first, lk_atlas *f, int ribbon)
+{
+    for (size_t i = first + 1; i < d->n; i++) {
+        lk_ln *line = &d->l[i];
+        if (!line->key) continue;
+        if (lk_ieq(line->a + line->ks, line->kn, "flipbook")) {
+            lk_val v;
+            lk_parse(line->a + line->v0, line->vn, &v);
+            if (f->grid.kind || v.kind != K_VEC || (v.n != 2 && v.n != 3) ||
+                v.v[0] < 1 || v.v[1] < 1 || floorf(v.v[0]) != v.v[0] || floorf(v.v[1]) != v.v[1] ||
+                (v.n == 3 && v.v[2] != 0 && v.v[2] != 90)) {
+                lk_fail(c, i, "flipbook takes positive whole columns and rows and optional clockwise rotation in degrees (0 or 90).");
+                return 0;
+            }
+            /* Ribbon nodes store one frame byte. Model samples index cells in a float. */
+            if ((double)v.v[0] * v.v[1] > (ribbon ? 256 : 16777216)) {
+                lk_fail(c, i, "This flipbook exceeds the %u addressable cells.", ribbon ? 256u : 16777216u);
+                return 0;
+            }
+            f->grid = v;
+            line->skip = 1;
+        } else if (lk_ieq(line->a + line->ks, line->kn, "colourramp")) {
+            lk_val v;
+            lk_parse(line->a + line->v0, line->vn, &v);
+            if (f->ramp.kind || v.kind != K_IMG) {
+                lk_fail(c, i, "colourramp takes one image.");
+                return 0;
+            }
+            f->ramp = v;
+            line->skip = 1;
+        } else if (lk_ieq(line->a + line->ks, line->kn, "motionmap") || lk_ieq(line->a + line->ks, line->kn, "motionscale")) {
+            int image = lk_ieq(line->a + line->ks, line->kn, "motionmap");
+            lk_val v, *field = image ? &f->motion : &f->scale;
+            lk_parse(line->a + line->v0, line->vn, &v);
+            if (field->kind || (image ? v.kind != K_IMG : v.kind != K_VEC || v.n != 2)) {
+                lk_fail(c, i, "motionmap takes one image and motionscale takes two UV offsets.");
+                return 0;
+            }
+            *field = v;
+            line->skip = 1;
+        }
+    }
+    if (!f->grid.kind && (f->ramp.kind || f->motion.kind || f->scale.kind)) {
+        lk_fail(c, first, "colourramp, motionmap and motionscale require a flipbook.");
+        return 0;
+    }
+    return 1;
+}
+
+static int lk_write_atlas(lk_ctx *c, lk_doc *d, size_t first, const lk_atlas *f, lk_buf *gen,
+                          int occupied, const char *program)
+{
+    if ((f->motion.kind != 0) != (f->scale.kind != 0)) {
+        lk_fail(c, first, "Set both motionmap and motionscale for a flipbook.");
+        return 0;
+    }
+    if (occupied || lk_has_key(d, "ribbonmask") || lk_has_key(d, "tiling") || lk_has_key(d, "distortionscale") ||
+        lk_has_key(d, "ribbonmotionmap")) {
+        lk_fail(c, first, "flipbook sets ribbonmask and tiling and requires exclusive atlas inputs.");
+        return 0;
+    }
+    float tiling[4] = { f->grid.v[0], f->grid.v[1], f->ramp.kind ? 1.f : 0.f, f->grid.n == 3 && f->grid.v[2] == 90 ? 1.f : 0.f };
+    lk_key(gen, d->eol, "stageprogram", program);
+    lk_key_vec(gen, d->eol, "tiling", tiling);
+    if (f->ramp.kind) lk_key_q(gen, d->eol, "ribbonmask", f->ramp.s, f->ramp.sn);
+    else lk_key(gen, d->eol, "ribbonmask", "_white");
+    if (f->motion.kind) lk_key_q(gen, d->eol, "ribbonmotionmap", f->motion.s, f->motion.sn);
+    float offset[4] = { f->scale.v[0], f->scale.v[1], 0, 0 };
+    lk_key_vec(gen, d->eol, "distortionscale", offset);
+    return 1;
+}
+
+static int lk_soft_surface(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out_len)
+{
+    static const char *const drop[] = { "stageprogram" };
+    lk_buf gen = { 0 };
+    lk_atlas atlas = { 0 };
+    int soft = 0;
+    if (!lk_read_atlas(c, d, first, &atlas, 0)) return SH_LOOK_MISTAKE;
+    if (!lk_soft_distance(c, d, first, &gen, &soft, atlas.grid.kind != 0) || (!soft && !atlas.grid.kind)) {
+        if (!c->mistake) lk_fail(c, first, "softsurface requires a positive softdistance in game units.");
+        free(gen.p);
+        return SH_LOOK_MISTAKE;
+    }
+    if (atlas.grid.kind) {
+        const char *program = soft ? "snapmapplus/frames/snapmapplus/soft/basicblendtwoside" :
+                                     "snapmapplus/flatframes/snapmapplus/soft/basicblendtwoside";
+        if (!lk_write_atlas(c, d, first, &atlas, &gen, 0, program)) {
+            free(gen.p);
+            return SH_LOOK_MISTAKE;
+        }
+    } else lk_key(&gen, d->eol, "stageprogram", "snapmapplus/soft/basicblendtwoside");
+    if (!gen.oom) *out = lk_assemble(d, first, gen.p, drop, 1, out_len);
+    free(gen.p);
+    return *out ? SH_LOOK_CHANGED : SH_LOOK_OOM;
+}
+
 static int lk_ribbon(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out_len)
 {
     static const char *const drop[] = { "stageprogram" };
@@ -839,7 +999,9 @@ static int lk_ribbon(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out
     float length[2] = { 0 }, life[2] = { 0 }, colours[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
     float *dest[] = { length, life, colours, colours + 4 };
     unsigned seen = 0;
-    for (size_t i = first + 1; i < d->n; i++) {
+    lk_atlas atlas = { 0 };
+    if (!lk_read_atlas(c, d, first, &atlas, 1)) return SH_LOOK_MISTAKE;
+    for (size_t i = first + 1; i < d->n; ++i) {
         lk_ln *line = &d->l[i];
         if (!line->key) continue;
         for (unsigned k = 0; k < 4; k++) {
@@ -863,8 +1025,18 @@ static int lk_ribbon(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out
         }
     }
     int age = (seen & ~1u) != 0;
-    lk_key(&gen, d->eol, "stageprogram", age ? "snapmapplus/ribbons/ribbonblend" : "ribbonblend");
-    if (seen) {
+    int soft = 0;
+    if (!lk_soft_distance(c, d, first, &gen, &soft, 0)) { free(gen.p); return SH_LOOK_MISTAKE; }
+    if (atlas.grid.kind) {
+        const char *program = soft ? "snapmapplus/soft/snapmapplus/flipbook/ribbonblend" : "snapmapplus/flipbook/ribbonblend";
+        if (!lk_write_atlas(c, d, first, &atlas, &gen, seen, program)) { free(gen.p); return SH_LOOK_MISTAKE; }
+    } else {
+        const char *program = age ? "snapmapplus/ribbons/ribbonblend" : "ribbonblend";
+        char name[64];
+        snprintf(name, sizeof name, "%s%s", soft ? "snapmapplus/soft/" : "", program);
+        lk_key(&gen, d->eol, "stageprogram", name);
+    }
+    if (!atlas.grid.kind && seen) {
         if (!(seen & (1u << 3))) memcpy(colours + 4, colours, 4 * sizeof(float));
         const char *path = age ? sh_modprog_register_ribbon_age(length, life, colours)
                                : sh_modprog_register_ribbon_mask(length[0], length[1]);
@@ -874,6 +1046,33 @@ static int lk_ribbon(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out
         free(image);
     }
     if (!gen.oom) *out = lk_assemble(d, first, gen.p, drop, 1, out_len);
+    free(gen.p);
+    return *out ? SH_LOOK_CHANGED : SH_LOOK_OOM;
+}
+
+static int lk_distortion(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *out_len)
+{
+    static const char *const drop[] = { "stageprogram", "distortionscale", "distortionexponent" };
+    lk_buf gen = { 0 };
+    float gain[4] = { 1, 0, 0, 0 };
+    int seen = 0;
+    for (size_t i = first + 1; i < d->n; i++) {
+        lk_ln *line = &d->l[i];
+        if (!line->key || !lk_ieq(line->a + line->ks, line->kn, "strength")) continue;
+        lk_val v;
+        lk_parse(line->a + line->v0, line->vn, &v);
+        if (seen || v.kind != K_NUM || v.v[0] < 0) {
+            lk_fail(c, i, "write 'strength' once with a nonnegative number.");
+            return SH_LOOK_MISTAKE;
+        }
+        gain[0] = v.v[0];
+        seen = 1;
+        line->skip = 1;
+    }
+    lk_key(&gen, d->eol, "stageprogram", "snapmapplus/refraction/particle/distortion");
+    lk_key_vec(&gen, d->eol, "distortionscale", gain);
+    lk_key(&gen, d->eol, "distortionexponent", "1");
+    if (!gen.oom) *out = lk_assemble(d, first, gen.p, drop, sizeof drop / sizeof drop[0], out_len);
     free(gen.p);
     return *out ? SH_LOOK_CHANGED : SH_LOOK_OOM;
 }
@@ -997,7 +1196,7 @@ int sh_look_compile_notes(const char *path, const char *text, size_t len, char *
     lk_ctx c;
     lk_doc d;
     size_t i, first = (size_t)-1;
-    int r, layered, ribbon, recolourable, sky;
+    int r, layered, ribbon, recolourable, sky, distortion, softsurface;
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
     if (notes) *notes = NULL;
@@ -1024,15 +1223,19 @@ int sh_look_compile_notes(const char *path, const char *text, size_t len, char *
         lk_word(&d.l[first], word, sizeof word);
         layered = lk_ieq(word, strlen(word), "layered");
         ribbon = lk_ieq(word, strlen(word), "ribbon");
+        softsurface = lk_ieq(word, strlen(word), "softsurface");
         recolourable = lk_ieq(word, strlen(word), "recolourable");
         sky = lk_ieq(word, strlen(word), "sky");
-        if (!layered && !ribbon && !recolourable && !sky && !lk_ieq(word, strlen(word), "particle")) {
-            lk_fail(&c, first, "'type' is '%s'; write layered, particle, ribbon, recolourable or sky.", word);
+        distortion = lk_ieq(word, strlen(word), "distortion");
+        if (!layered && !ribbon && !recolourable && !sky && !distortion && !softsurface && !lk_ieq(word, strlen(word), "particle")) {
+            lk_fail(&c, first, "'type' is '%s'; write layered, particle, distortion, ribbon, softsurface, recolourable or sky.", word);
             lk_doc_free(&d);
             return SH_LOOK_MISTAKE;
         }
     }
     if (sky) r = lk_sky(&c, &d, first, out, out_len);
+    else if (softsurface) r = lk_soft_surface(&c, &d, first, out, out_len);
+    else if (distortion) r = lk_distortion(&c, &d, first, out, out_len);
     else if (ribbon) r = lk_ribbon(&c, &d, first, out, out_len);
     else if (recolourable) r = lk_recolourable(&c, &d, first, out, out_len);
     else if (layered) r = lk_layered(&c, &d, first, out, out_len);

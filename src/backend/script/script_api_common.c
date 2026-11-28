@@ -9,7 +9,9 @@
 #include <string.h>
 #include "../../common/text.h"
 #include "script_api_common.h"
+#include "animation_sample.h"
 #include "script_hooks.h"
+#include "script_pose.h"
 
 static sh_script_engine g_engine;
 static int g_have_engine;
@@ -28,6 +30,12 @@ void sh_script_api_set_engine(const sh_script_engine *engine)
 const sh_script_engine *sh_script_api_engine(void)
 {
     return g_have_engine ? &g_engine : NULL;
+}
+
+/* The same registered declaration lookup is available to native presentation on clients. */
+void *sh_script_registered_table(const char *name)
+{
+    return g_have_engine && g_engine.decl ? g_engine.decl("table", name) : NULL;
 }
 
 #define ENG(fn) (g_have_engine && g_engine.fn)
@@ -64,6 +72,7 @@ void sh_script_api_register(void)
     done = 1;
     sh_script_api_entity_register();
     sh_script_api_world_register();
+    sh_script_pose_register();
 }
 
 static void *resolve_handle(sh_script_handle h)
@@ -518,6 +527,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 
 #else /* the engine side */
 
+#include "script_api_reflect.h"
+#include "script_api_ai.h"
 #include "../backend_log.h"
 #include "../entity.h"
 #include "../engine_build.h"
@@ -527,7 +538,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 
 /* The first API_SIG_COUNT are required; the difficulty is optional. */
 enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRACE, API_SIG_COUNT,
-       API_SIG_DIFFICULTY = API_SIG_COUNT, API_SIG_TAG_FIND, API_SIG_TAG_WORLD, API_SIG_ALL };
+       API_SIG_DIFFICULTY = API_SIG_COUNT, API_SIG_TAG_FIND, API_SIG_TAG_WORLD, API_SIG_AF_DELETE,
+       API_SIG_FACTION_NAME, API_SIG_ALL };
 
 /* idGameLocal */
 #define GAME_TIME_SLOT      0x220u
@@ -732,6 +744,42 @@ static int e_slots(void)
     return ENTITY_SLOTS;
 }
 
+static int e_spawn_ids(uint32_t *out, int count)
+{
+    const uint8_t *gm = (const uint8_t *)sh_entity_gamemgr();
+    if (!gm || count != ENTITY_SLOTS) return 0;
+    __try { memcpy(out, gm + SH_SCRIPT_GAME_SPAWN_IDS, (size_t)count * sizeof *out); }
+    __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
+
+static void (*g_set_faction_name)(void *actor, const void *const *name);
+
+static int e_set_faction_name(void *actor, const void *name)
+{
+    if (!actor || !name || !g_set_faction_name) return 0;
+    __try { g_set_faction_name(actor, &name); }
+    __except (av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
+
+static int e_affiliation(void *ai, sh_script_affiliation *out)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    sh_rf_field team, faction, decl, name;
+    const uint8_t *actor = (const uint8_t *)ai;
+    if (!ai || !host || !host->read ||
+        !sh_rf_find_field(host, "idAI2", "team", &team) || strcmp(team.type, "gameTeam_t") || team.size != sizeof out->team ||
+        !sh_rf_find_field(host, "idActor", "faction", &faction) || strcmp(faction.type, "idFaction") ||
+        !sh_rf_find_field(host, "idFaction", "myFaction", &decl) || strcmp(decl.type, "idDeclFaction") ||
+        !decl.ops || strcmp(decl.ops, "*") || decl.size != sizeof out->faction_decl ||
+        !sh_rf_find_field(host, "idActor", "factionName", &name) || strcmp(name.type, "idAtomicString") ||
+        name.size != sizeof out->graph_name) return 0;
+    return host->read(host->ctx, actor + team.offset, &out->team, sizeof out->team) &&
+           host->read(host->ctx, actor + faction.offset + decl.offset, &out->faction_decl, sizeof out->faction_decl) &&
+           host->read(host->ctx, actor + name.offset, &out->graph_name, sizeof out->graph_name) && out->graph_name != NULL;
+}
+
 static int e_kind(void *ent)
 {
     uintptr_t vt = (uintptr_t)read_ptr(ent, 0);
@@ -815,7 +863,7 @@ typedef uint64_t (*tag_world_fn)(void *animator, int mode, const void *row, floa
 static tag_find_fn  g_tag_find;
 static tag_world_fn g_tag_world;
 
-static int e_tag(void *ent, const char *name, float pos[3], float axis[9])
+static int e_tag_pose(void *ent, const char *name, float pos[3], float axis[9], int *parent_joint)
 {
     float p[3], m[9];
     int ok = -1;
@@ -826,7 +874,10 @@ static int e_tag(void *ent, const char *name, float pos[3], float axis[9])
         const uint8_t *model = animator ? *(const uint8_t * const *)(animator + ANIMATOR_MODEL) : NULL;
         const uint8_t *row = model ? g_tag_find(model + MODEL_PROPS, "_info", name) : NULL;
         if (!row || *(const int16_t *)(row + TAG_ROW_JOINT) == -1) ok = 0;
-        else ok = (g_tag_world(animator, 1, row, p, m) & 0xFF) ? 1 : -1;
+        else {
+            ok = (g_tag_world(animator, 1, row, p, m) & 0xFF) ? 1 : -1;
+            if (ok == 1 && parent_joint) *parent_joint = *(const int16_t *)(row + TAG_ROW_JOINT);
+        }
     } __except (av_only(GetExceptionCode())) { ok = -1; }
     if (ok == 1) {
         memcpy(pos, p, sizeof p);
@@ -835,9 +886,86 @@ static int e_tag(void *ent, const char *name, float pos[3], float axis[9])
     return ok;
 }
 
+static int e_tag(void *ent, const char *name, float pos[3], float axis[9])
+{
+    return e_tag_pose(ent, name, pos, axis, NULL);
+}
+
+static int e_joint_snapshot(void *ent, const int *joints, size_t count, float *out, int *ticks)
+{
+    const char *cls = sh_script_reflect_class_of(ent);
+    const size_t final_offset = SH_RVA(0x430, 0x2f0);
+    const size_t outputs_offset = SH_RVA(0x450, 0x310);
+    if (!final_offset || !outputs_offset || !cls || !sh_script_reflect_is_a(cls, "idAnimatedEntity")) return 0;
+    __try {
+        const uint8_t *tree = read_ptr(ent, ENT_ANIMATOR);
+        const uint8_t *anim = read_ptr(tree, ANIMATOR_MODEL + sizeof(void *));
+        const uint8_t *model = read_ptr(read_ptr(anim, 0), 0x60);
+        const uint8_t *skeleton = read_ptr(read_ptr(model, 0x138), 0x40);
+        const float *final = read_ptr(anim, final_offset);
+        const uint8_t *published = read_ptr(anim, outputs_offset);
+        if (!final || !skeleton || !published || !published[0xb54] || !count || count > 256) return 0;
+        const int frame = *(const int *)(published + 0xb58);
+        const unsigned joint_count = *(const uint16_t *)(skeleton + 2);
+        if (frame < 0 || !joint_count || joint_count > 256) return 0;
+        /* FinishFrame swaps finalPose and blendOutputs together on the game thread. */
+        for (size_t i = 0; i < count; i++) {
+            if ((unsigned)joints[i] >= joint_count) return 0;
+            memcpy(out + i * 12, final + (size_t)joints[i] * 12, 12 * sizeof(float));
+            for (int k = 0; k < 12; k++) if (!isfinite(out[i * 12 + k])) return 0;
+        }
+        if (read_ptr(anim, final_offset) != final || read_ptr(anim, outputs_offset) != published ||
+            *(const int *)(published + 0xb58) != frame) return 0;
+        *ticks = frame;
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int web_holds_animation(void *context, const uint8_t *clip, const char *name)
+{
+    const uint8_t *web = context;
+    if (!web) return 0;
+    const uint8_t *states = read_ptr(web, 0x348);
+    int roles = *(const int *)(web + 0x350);
+    for (int role = 0; states && role < roles; role++) {
+        const uint8_t *state = states + (size_t)role * 128;
+        const uint8_t *const *trees = read_ptr(state, 0x18);
+        int cached = *(const int *)(state + 0x20);
+        if (cached < 0 || cached > 8) return 0;
+        for (int j = 0; trees && j < cached; j++) {
+            const uint8_t *tree = trees[j];
+            if (!tree || read_ptr(tree, 0x10) != web) continue;
+            const uint8_t *const *leaves = read_ptr(tree, 0x30);
+            int n = *(const int *)(tree + 0x38);
+            for (int i = 0; leaves && i < n; i++) {
+                const uint8_t *anim = read_ptr(leaves[i], 0x10);
+                if (anim && read_ptr(anim, 0x58) == clip && (!name || read_ptr(anim, 8) == name)) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static size_t e_animation_sample(void *ent, sh_animation_sample *out, size_t capacity)
+{
+    const char *cls = sh_script_reflect_class_of(ent);
+    const size_t command_offset = SH_RVA(0x408, 0x2c8);
+    if (!command_offset || !cls || !sh_script_reflect_is_a(cls, "idAnimatedEntity")) return 0;
+    __try {
+        const uint8_t *tree = read_ptr(ent, ENT_ANIMATOR);
+        const uint8_t *anim = read_ptr(tree, ANIMATOR_MODEL + sizeof(void *));
+        void *master = ent;
+        if (e_kind(ent) != SH_SCRIPT_KIND_AI) master = e_resolve(*(const uint32_t *)((const uint8_t *)ent + 0x3d10));
+        void *web = e_kind(master) == SH_SCRIPT_KIND_AI ? (uint8_t *)master + 0x222b8 : NULL;
+        return anim ? sh_animation_from_animator(anim + command_offset, out, capacity, web_holds_animation, web) : 0;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static void *e_entity_def(void *ent) { return read_ptr(ent, ENT_DECL); }
+
 static int e_def_name(void *ent, char *out, size_t cap)
 {
-    void *decl = read_ptr(ent, ENT_DECL);
+    void *decl = e_entity_def(ent);
     return decl && read_cstr((const char *)read_ptr(decl, DECL_NAME), out, cap) && out[0];
 }
 
@@ -1147,8 +1275,8 @@ static void *e_spawn(const char *def, const float origin[3], float yaw, const ch
     return obj;
 }
 
-static int e_trace_contents(const float from[3], const float to[3], uint32_t ignore, sh_script_trace *out,
-                            uint32_t contents)
+static int e_trace_shape(const float from[3], const float to[3], void *clip, const float axis[9],
+                         uint32_t ignore, sh_script_trace *out, uint32_t contents)
 {
     void *gm = sh_entity_gamemgr();
     uint8_t result[TRACE_RESULT_SIZE];
@@ -1157,7 +1285,7 @@ static int e_trace_contents(const float from[3], const float to[3], uint32_t ign
     if (!gm || !g_trace) return 0;
     memset(result, 0, sizeof result);
     __try {
-        g_trace((uint8_t *)gm + GAME_TRACES, &handle, result, from, to, NULL, k_identity, contents, ignore, 0,
+        g_trace((uint8_t *)gm + GAME_TRACES, &handle, result, from, to, clip, axis, contents, ignore, 0,
                 "script trace", SH_SCRIPT_SPAWN_ID_NONE);
         ok = 1;
     } __except (av_only(GetExceptionCode())) { ok = 0; }
@@ -1171,12 +1299,39 @@ static int e_trace_contents(const float from[3], const float to[3], uint32_t ign
 
 static int e_trace(const float from[3], const float to[3], uint32_t ignore, sh_script_trace *out)
 {
-    return e_trace_contents(from, to, ignore, out, TRACE_CONTENTS);
+    return e_trace_shape(from, to, NULL, k_identity, ignore, out, TRACE_CONTENTS);
 }
 
 static int e_trace_as_demon(const float from[3], const float to[3], uint32_t ignore, sh_script_trace *out)
 {
-    return e_trace_contents(from, to, ignore, out, TRACE_CONTENTS | TRACE_BLOCKS_DEMONS);
+    return e_trace_shape(from, to, NULL, k_identity, ignore, out, TRACE_CONTENTS | TRACE_BLOCKS_DEMONS);
+}
+
+static int e_sweep_body(void *ai, const float to[3], sh_script_trace *out)
+{
+    static const sh_rf_host *cached;
+    static sh_rf_field bounds, masks, origin, axis;
+    const sh_rf_host *h = sh_script_reflect_host();
+    void *phys = read_ptr(ai, ENT_PHYSICS);
+    float start[3], end[3], actor[3], axes[9];
+    uint32_t mask;
+    if (!ai || e_kind(ai) != SH_SCRIPT_KIND_AI || phys != (const uint8_t *)ai + SH_AI_PHYSICS_OBJECT ||
+        !h || !h->read || !h->body_clip || !e_origin(ai, actor)) return 0;
+    if (cached != h) {
+        if (!sh_rf_find_field(h,"idClipModel","bounds",&bounds) || bounds.size != 6*sizeof(float) ||
+            !sh_rf_find_field(h,"idClipModel","origin",&origin) || origin.size != sizeof start ||
+            !sh_rf_find_field(h,"idClipModel","axis",&axis) || axis.size != sizeof axes ||
+            !sh_rf_find_field(h,"idPhysics_Actor","clipMasks",&masks) || masks.size != 2*sizeof mask) return 0;
+        cached = h;
+    }
+    const uint8_t *clip = h->body_clip(h->ctx, phys, bounds.offset);
+    if (!clip || !h->read(h->ctx, (const uint8_t *)phys + masks.offset, &mask, sizeof mask) ||
+        !h->read(h->ctx, clip + origin.offset, start, sizeof start) ||
+        !h->read(h->ctx, clip + axis.offset, axes, sizeof axes)) return 0;
+    for (int k=0; k<3; ++k) end[k] = start[k] + (to[k] - actor[k]);
+    if (!e_trace_shape(start, end, (void *)clip, axes, e_spawn_id(ai), out, mask)) return 0;
+    for (int k=0; k<3; ++k) out->end[k] = actor[k] + (to[k] - actor[k]) * out->fraction;
+    return 1;
 }
 
 static int e_game_time_ms(int *ms)
@@ -1235,12 +1390,17 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         e_resolve, e_spawn_id, e_slots, e_slot_spawn_id, e_kind, e_origin, e_axis, e_place, e_def_name, e_event,
         e_ai_health, e_ai_heal, e_ai_set_health, e_anim_node, e_spawn, e_trace, e_game_time_ms, e_ground,
         e_difficulty, e_tag, e_event_format, e_trace_as_demon, e_event_flags, e_decl, sh_script_hud_text, e_bounds_center,
-        e_body_axis
+        e_body_axis, e_spawn_ids, e_affiliation, e_tag_pose, e_entity_def,
+        NULL, /* Native joint events enqueue changes for a later animation frame. */
+        sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;
     if (!module_base) return 0;
     g_base = module_base;
+    g_set_faction_name = sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_FACTION_NAME],
+                                          &own[API_SIG_FACTION_NAME]) == SIG_OK
+                       ? (void (*)(void *, const void *const *))own[API_SIG_FACTION_NAME].addr : NULL;
     for (i = 0; i < API_SIG_COUNT; i++) {
         if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[i], &own[i]) != SIG_OK) {
             api_log("Mod scripts: the game function %s was not found in this executable, so the script calls on "

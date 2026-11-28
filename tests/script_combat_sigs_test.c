@@ -107,6 +107,13 @@ static void check_image(const char *path)
         printf("  %-22s rva=0x%X\n", e->name, r.rva);
     }
     CHECK(n == SH_COMBAT_SIG_COUNT);
+    if (rva[SH_COMBAT_SIG_AI_RAGDOLL_EVENT]) {
+        uint32_t site = rva[SH_COMBAT_SIG_AI_RAGDOLL_EVENT];
+        int32_t rel;
+        memcpy(&rel, base + site + 3, sizeof rel);
+        CHECK(site + 7 + rel == (vk ? 0x5cb4980u : 0x45ba000u));
+        CHECK(call_in(base, site + 10, 5, vk ? 0x412660u : 0x411a40u) == site + 10);
+    }
 
     /* detour windows */
     for (i = 0; i < (int)(sizeof windows / sizeof *windows); i++) {
@@ -185,6 +192,10 @@ static void check_image(const char *path)
         CHECK(!memcmp(f + 0x57, "\x48\x03\xB8\x80\x00\x00\x00", 7) && SH_FX_DECL_ITEMS == 0x80);   /* add rdi, [rax+0x80] */
         CHECK(!memcmp(f + 0x5E, "\x48\x03\x59\x58", 4) && SH_FX_MGR_ACTIONS == 0x58);        /* add rbx, [rcx+0x58] */
         CHECK(!memcmp(f + 0x6C, head, sizeof head));
+        CHECK(!memcmp(f + 0x1EB, "\x69\x46\x48\x0D\x66\x19\x00", 7) && SH_FX_MGR_RANDOM == 0x48);
+        CHECK(!memcmp(f + 0xF18, "\x48\x89\x83\xA0\x00\x00\x00", 7) && SH_FX_ACTION_MODEL == 0xa0);
+        CHECK(call_in(base, rva[SH_COMBAT_SIG_FX_ACTION_REQUEST] + 0xf7c, 5, rva[SH_COMBAT_SIG_MODEL_VECTOR])
+              == rva[SH_COMBAT_SIG_FX_ACTION_REQUEST] + 0xf7c);
         CHECK(SH_FX_ACTION_REQUESTED == 0x02 && SH_FX_ITEM_LOOPING == 0x25 && SH_FX_ITEM_RESTART == 0x26
               && SH_FX_ACTION_FADING == 0x10);
         memcpy(&rel, f + 0x82, 4);   /* the head's return: the cookie check and the epilogue */

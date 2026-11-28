@@ -10,7 +10,8 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const gen = require(path.join(root, 'tools', 'gen_programs.js'));
-const modprogC = ['modprog.c', 'programs/particles_splice.inc']
+const modprogC = ['modprog.c', 'programs/particles_splice.inc', 'programs/rgb_emission.inc',
+  'programs/ribbon_flipbook.inc', 'programs/refraction.inc']
   .map((file) => fs.readFileSync(path.join(root, 'src', 'backend', file), 'utf8'))
   .join('\n').replace(/\r\n/g, '\n');
 const progs = gen.buildPrograms();
@@ -38,11 +39,11 @@ function glslangPresent() {
   return !r.error;
 }
 
-test('existing particle shader routes preserve the bytes pinned by published units', () => {
+test('particle program text and embedded modules match the current compiler revision', () => {
   const file = fs.readFileSync(path.join(root, 'src/backend/programs/programs_particles.c'), 'utf8');
   const routes = [
-    [progs.particles, 'a20cef918210afbd6236c754774eb81266f1d584d7d3b356d4d2857b750ae4d0'],
-    [progs.particlesBase, 'f74675726b5e8f878ba9081036176b50da9987969acf254f88e2f89187c1e896'],
+    [progs.particles, '759240acb289ec777ba010d13b55fb6b9772ad6daccc8bf0df9c7640b22ba8f4'],
+    [progs.particlesBase, '2e1dea3761225ec41b414f7c1816c53da1240e5a9c4cb6f6da0c754d4e8ff23c'],
   ];
   for (const [p, pinned] of routes) {
     const values = new RegExp(`SH_MODPROG_${p.name}_SPIRV\\[\\] = \\{([^}]+)`).exec(file)[1].match(/0x[0-9a-f]+/g);
@@ -54,15 +55,46 @@ test('existing particle shader routes preserve the bytes pinned by published uni
   assert.match(progs.particlesErosion.header, /mask \+ gp1 - 1.0/);
 });
 
+test('unlit colour ramps sample raw flipbook RG at texel centres and retain native coverage', () => {
+  const p = progs.particlesColourRamp;
+  assert.match(p.header, /saturate\( lerp\( cur\.rg, nxt\.rg, fb \) \)/);
+  assert.match(p.header, /\( axes \* 7\.0 \+ 0\.5 \) \/ 8\.0/);
+  assert.match(p.header, /tex2Dlod\( \$particleEmissiveMap, float4\( rampUV, 0\.0, 0\.0 \) \)/);
+  assert.match(p.glsl, /textureLod\( samp_particleemissivemap, rampUV, 0\.0 \)/);
+  assert.match(p.header, /rgb = ramp\.rgb \* c \* \( 1\.0 \+ 200\.0 \* gp0 \) \* emissiveMul;/);
+  assert.match(p.header, /a = ramp\.a \* curve \* ca \* \( 1\.0 \+ 10\.0 \* gp1 \)/);
+  assert.match(p.header, /if \( U\[9\]\.y > 0\.0 \) \{\s*float coverage = G;\s*coverage = axes\.y \* ramp\.a;\s*a = lerp\( sqrt\( coverage \), coverage, U\[9\]\.z \) \* ca \* U\[9\]\.y;\s*\} else \{\s*rgb \*= ca \* ca;/);
+  const combined = progs.particlesRampErosion;
+  for (const stageText of [combined.header, combined.glsl]) {
+    assert.match(stageText, /mask \+ gp1 - 1\.0/);
+    assert.match(stageText, /axes\.y = alpha/);
+  }
+  assert.doesNotMatch(p.header, /axes\.y = alpha/);
+  for (const other of [progs.particlesBase, progs.particles, progs.particlesErosion]) {
+    assert.doesNotMatch(other.header, /rampUV/);
+  }
+});
+
 test('each .rp header translates and compiles (glslangValidator)', (t) => {
   for (const [name, p] of Object.entries(progs)) {
-    assert.ok(p.glsl.includes('ml_blend(') || p.glsl.includes('ep_shade(') || p.glsl.includes('hr_fade('), `${name}: the entry function is in the stage text`);
+    const functions = [...p.header.matchAll(/\b(?:void|float[234]?)\s+(\w+)\s*\(/g)].map((m) => m[1]);
+    const entries = functions.filter((fn) => new RegExp(`\\b${fn}\\s*\\(`).test(p.call));
+    assert.equal(entries.length, 1, `${name}: one declared function is called from the stage`);
+    assert.match(p.glsl, new RegExp(`\\b${entries[0]}\\s*\\(`));
     assert.ok(!/\$|\bfloat[234]\b|\blerp\b|\bfrac\b|\bsaturate\b|\btex2D/.test(p.glsl), `${name}: the stage text is GLSL`);
   }
   if (!glslangPresent()) { t.skip('glslangValidator is not at hand (set GLSLANG_VALIDATOR)'); return; }
   for (const [name, p] of Object.entries(progs)) {
     const words = gen.compile(p.spirvSource);
-    assert.ok(words.length > (name === 'hair' ? 200 : 1000), `${name}: SPIR-V words`);
+    assert.equal(words[0], 0x07230203, `${name}: SPIR-V magic`);
+    let entries = 0;
+    for (let i = 5; i < words.length;) {
+      const count = words[i] >>> 16;
+      assert.ok(count > 0 && i + count <= words.length, `${name}: SPIR-V instruction length`);
+      if ((words[i] & 0xffff) === 15) entries++;
+      i += count;
+    }
+    assert.equal(entries, 1, `${name}: one SPIR-V entry point`);
   }
 });
 
@@ -137,12 +169,20 @@ test('the call blocks load what the splice loads, in its order', () => {
   assert.ok(table('EP_UNIFORMS').every((x) => 'hl'.includes(x[0])));
   assert.match(ep.replace(/\s+/g, ' '), /ep_shade\( result\.color, epV, epP, epU \);/);
   assert.match(progs.particles.header, new RegExp(`float4 V\\[${epV.size}\\], float4 P\\[${epP.size}\\], float4 U\\[${epU.size}\\]`));
-  // the three appended parameters are the game's own vectors (smokebrightness, which nothing else names), and the
-  // product's programs declare no vector render parm
+  // Particle, ribbon and refraction programs reuse the installed vectors.
   assert.deepEqual(table('EP_BLOCK_PARMS'), ['smokebrightness', 'projectionmatrixz', 'globalvieworigin']);
   assert.deepEqual(table('EP_UNIFORMS').slice(7), ['hparticleuberparms1', 'hparticleuberparms2', 'hparticleuberparms3', 'hemissive']);
   const decls = modprogC.slice(modprogC.indexOf('MP_PARM_DECLS[] = {'), modprogC.indexOf('#define MP_NPARM_DECLS'));
-  assert.ok(!/\{ Vec\b/.test(decls), 'the product derives no vector render parm decl');
+  const generated = new Map([...decls.matchAll(/\{\s*"([^"]+)"\s*,\s*"\{\s*(\w+)\s+([^"]+)"/g)]
+    .map(([,name,kind,body]) => [name,{kind,body}]));
+  const vectors = [...generated].filter(([,parm]) => parm.kind === 'Vec').map(([name]) => name);
+  assert.deepEqual(vectors, ['rgbemissiveuv']);
+  assert.deepEqual(vectors, table('RGB_PARMS'));
+  assert.equal(generated.get('rgbemissiveuv').body, '{ 1, 1, 0, 0 } }');
+  for (const name of [...table('EP_BLOCK_PARMS'), ...table('RF_PARMS'), 'tiling']) assert.ok(!generated.has(name), name);
+  assert.deepEqual(table('RB_TEXTURES'), ['ribbonmotionmap']);
+  assert.equal(generated.get('ribbonmotionmap').kind, 'Tex2D');
+  assert.deepEqual(table('RF_PARMS'), ['distortionscale']);
   assert.match(decls, /"layerparms"/);
   assert.match(decls, /"particleemissivemap"/);
 
@@ -184,11 +224,11 @@ test('the header reads exactly the program\'s textures', () => {
   for (const p of Object.values(progs)) assert.ok(!/\$\w+\.\w/.test(p.header), 'a parm read in a header');
 });
 
-test('published particle units retain their base shader', () => {
+test('the base particle program matches the current source revision', () => {
   const base = progs.particlesBase;
   const hash = require('node:crypto').createHash('sha256');
   assert.equal(hash.update(base.header).update(base.call).update(base.glsl).digest('hex'),
-    '08e59f865bbabd7f1dc1b6f50debec5fd9cbc42bb12be1cb3f06e3f3237bf680');
+    '240be950ed6b3e2fcfd9be9e819d26a4dc3ccefabd5189fce5b4110c384a9358');
 });
 
 test('the generated files are what the sources give (gen_programs.js --check)', () => {

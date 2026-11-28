@@ -3,7 +3,7 @@
 # Backend translation units are listed in Sources below. Keep this script ASCII for PS 5.1.
 param(
     [string[]]$Sources = @("dllmain.c", "host_image.c", "signatures.c", "feature_health.c", "engine_globals.c", "hook.c", "smoke.c",
-                           "rawmap.c", "local_map_copy.c", "modmanifest.c", "user_dirs.c", "editor_frame.c", "grid_room.c", "grid_room_resources.c", "grid_room_decl.c", "map_shards.c", "sha256.c", "map_carrier.c", "map_payload.c", "navmesh.c", "nav_regions.c", "nav_entitydef.c", "nav_bake.c", "nav_menu.c", "nav_play.c", "nav_snapshot.c", "nav_traversal.c", "aas_edit.c", "aas_augment.c", "nav_geometry.c", "nav_overlay.c", "nav_preview.c", "engine_dialog.c", "strids.c",
+                           "rawmap.c", "local_map_copy.c", "modmanifest.c", "user_dirs.c", "editor_frame.c", "grid_room.c", "grid_room_resources.c", "grid_room_decl.c", "map_shards.c", "sha256.c", "map_carrier.c", "map_payload.c", "navmesh.c", "nav_regions.c", "nav_entitydef.c", "nav_bake.c", "nav_menu.c", "cursor_pick.c", "nav_play.c", "nav_snapshot.c", "nav_traversal.c", "aas_edit.c", "aas_augment.c", "nav_geometry.c", "nav_overlay.c", "nav_preview.c", "engine_dialog.c", "strids.c",
                            "overrides.c", "grid_room_editor.c", "map_render.c", "map_render_native.c", "map_render_editor.c", "grid_room_asset.c", "grid_room_nav.c", "grid_room_native.c", "grid_room_areas.c", "world_area_cell.c", "object_entry.c", "place_anywhere.c", "grid_room_snap.c", "grid_room_edit.c", "raw_deflate.c", "saved_maps.c", "map_uses.c", "decl_text.c", "decl_tree.c",
                            "cvars.c", "commands.c", "commands_decode.c", "cmd_lists.c", "clipboard.c",
                            "config.c", "config_json.c",
@@ -35,7 +35,7 @@ param(
                            "boot_pacing.c", "saved_views.c",
                            "ribbonmotion.c", "ribbonmotion_math.c",
                            # Mod bundles, the local mods store, the sh_mods command and the Mods tab.
-                           "modbundle.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemotion_sim.c", "particlemotion_planes.c", "particlemotion_sigs.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "cachewrites_sigs.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "clip_events_sigs.c", "attach_tags.c", "attach_tags_rule.c", "attach_tags_sigs.c", "level_templates.c", "level_templates_rule.c", "level_templates_sigs.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "kill_score_sigs.c", "sync_clock.c", "sync_clock_rule.c", "sync_clock_sigs.c", "modstore.c", "modcmd.c", "modui.c", "modmap.c",
+                           "modbundle.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemesh_uv.c", "particlemotion_sim.c", "particlemotion_planes.c", "particlemotion_sigs.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "cachewrites_sigs.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "clip_events_sigs.c", "attach_tags.c", "attach_tags_rule.c", "attach_tags_sigs.c", "level_templates.c", "level_templates_rule.c", "level_templates_sigs.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "kill_score_sigs.c", "sync_clock.c", "sync_clock_rule.c", "sync_clock_sigs.c", "modstore.c", "modcmd.c", "modui.c", "modmap.c",
                            # The mod store client (WinHTTP), upload/download, the rawmap ZIP export and the ZIP form.
                            "modnet.c", "modexport.c", "modzip.c",
                            # Mod virtual-texture families, and the sh_vt diagnostic.
@@ -54,11 +54,12 @@ param(
                            # Mod scripts: the entity, animation, world and time calls and their engine side.
                            "script/script_api_common.c", "script/script_api_sigs.c", "script/script_api_entity.c", "script/script_hud_text.c", "script/script_api_world.c",
                            # Mod scripts: the Script node (its row, the Relay hook, node():fire and vars).
+                           "script/script_pose.c", "script/cloth/cloth.c",
                            "script/script_node.c", "script/script_node_row.c",
                            # Mod scripts' AI calls and the demon park.
-                           "script/script_api_ai.c", "script/script_ai_sigs.c",
+                           "script/script_api_ai.c", "script/script_ai_sigs.c", "script/script_wound_spheres.c",
                            # Mod scripts: the combat calls (damage, projectiles, effects, sounds, joints, pain).
-                           "script/script_api_combat.c", "script/script_combat_sigs.c",
+                           "script/script_api_combat.c", "script/script_summon.c", "script/script_combat_sigs.c",
                            # Mod scripts: any field of any entity by name (get, set, fields, enum).
                            "script/script_reflect.c", "script/script_api_reflect.c",
                            # Mod scripts: an entity's sync, its open wounds and its articulated figure.

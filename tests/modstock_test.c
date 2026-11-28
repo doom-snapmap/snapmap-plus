@@ -1584,6 +1584,56 @@ static void test_shader_closure(const char *tmp)
     sh_mb_free(&b);
 }
 
+/* Change only a composed shader's permutation vertex, with both mod trees left intact. */
+static void test_program_sync(const char *tmp)
+{
+    const char *program = "snapmapplus/testframes";
+    char store[MAX_PATH], flame[MAX_PATH], plain[MAX_PATH], archive[MAX_PATH], names[8][256];
+    snprintf(store, sizeof store, "%s\\prog-store", tmp);
+    snprintf(flame, sizeof flame, "%s\\flame", store);
+    snprintf(plain, sizeof plain, "%s\\plain", store);
+    mt_write(flame, "mod.json", "{\"name\":\"Flame\"}");
+    mt_write(flame, "materials\\flame.decl", "{\n stageprogram \"snapmapplus/testframes\"\n}");
+    mt_write(plain, "mod.json", "{\"name\":\"Plain\"}");
+    mt_write(plain, "entities\\simple.decl", "{\n class = \"idEntity\";\n}");
+    CHECK(sh_ms_set_root(store));
+    const char *patterns[] = {
+        "generated/decls/renderprog/%s.decl", "generated/renderprogs/%s_pc_vulkan.bin",
+        "generated/spirv/%s.vspv", "generated/spirv/%s.fspv", "generated/renderprogs/permutations/%s_0000000000000001.decl",
+        "generated/renderprogs/permutations/%s_0000000000000001_pc_vulkan.bin",
+        "generated/spirv/generated/renderprogs/permutations/%s_0000000000000001.vspv",
+        "generated/spirv/generated/renderprogs/permutations/%s_0000000000000001.fspv"
+    };
+    for (unsigned k = 0; k < 8; ++k) snprintf(names[k], sizeof names[k], patterns[k], program);
+    R7N = 0;
+    const r7_blob *bin = r7_bin(R7_DECL), *pbin = r7_bin(R7_PERM), *vs = r7_spv(R7_VS_TEXT), *fs = r7_spv(R7_FS_TEXT);
+    r7_blob pvs = *vs;
+    entry game[] = { R7_T(names[0], R7_DECL), R7_B(names[1], bin), R7_B(names[2], vs), R7_B(names[3], fs),
+                     R7_T(names[4], R7_PERM), R7_B(names[5], pbin), R7_B(names[6], (&pvs)), R7_B(names[7], fs) };
+    entry snap[] = { R7_T(R7_SNAP_DEF, R7_DEF) };
+    for (int revision = 0; revision < 2; ++revision) {
+        sh_ms_sync_stats stats;
+        snprintf(archive, sizeof archive, "%s\\prog%d", tmp, revision);
+        pvs.p[8] = (unsigned char)revision;
+        write_container(archive, "gameresources", game, 8);
+        write_container(archive, "snap_gameresources", snap, 1);
+        sh_modstock_set_install(archive);
+        CHECK(sh_ms_sync_pending() == (revision ? 1 : 2));
+        g_log_n = 0;
+        CHECK(sh_ms_sync(&RESOLVER, &stats) && stats.rebuilt == (revision ? 1u : 2u) && !stats.failed);
+        if (stats.failed) fprintf(stderr, "shader sync: %s\n", g_log);
+        CHECK(sh_ms_sync_pending() == 0);
+        sh_mb_bundle bundle;
+        char hash[65];
+        sh_mb_sha256_hex(pvs.p, pvs.n, hash);
+        CHECK(sh_mb_load_folder(flame, &bundle));
+        const sh_mb_file *file = find(&bundle, names[6]);
+        CHECK(file && file->stock && !strcmp(file->blob, hash));
+        sh_mb_free(&bundle);
+    }
+    sh_ms_set_root(NULL);
+}
+
 int main(void)
 {
     char tmp[MAX_PATH], d1[MAX_PATH * 2], d2[MAX_PATH * 2], data[MAX_PATH * 2], doom[MAX_PATH * 2];
@@ -1603,6 +1653,7 @@ int main(void)
     test_closure_store_path(tmp);
     test_text_identity(tmp);
     test_shader_closure(tmp);
+    test_program_sync(tmp);
     test_campaign_actor_unit(tmp);
     sh_modstock_set_install(d1);
     test_store(tmp, d1, d2);

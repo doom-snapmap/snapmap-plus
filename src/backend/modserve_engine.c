@@ -434,7 +434,9 @@ static int me_decl_held(const char *type, const char *name, int folded, void **o
     if (state) *state = 0;
     if (lifetime) *lifetime = 0;
     if (!type || !name || !g_bound) return -1;
-    __try { m = (unsigned char *)me_manager(type); } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    __try {
+        m = !_stricmp(type, "skeleton") ? sh_modserve_resource_list(g_res_head, type) : me_manager(type);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     if (!m) return -1;
     cs = me_lock();
     __try {
@@ -471,6 +473,57 @@ static int op_held(void *context, const char *type, const char *name, unsigned *
 {
     (void)context;
     return me_decl_held(type, name, 0, NULL, state, lifetime);
+}
+
+typedef struct me_rig_scope {
+    const char *const *hashes;
+    int count;
+    int rescan;
+    int changed;
+} me_rig_scope;
+
+static int me_rig_changed(void *context, const sh_modledger_rec *rec)
+{
+    me_rig_scope *scope = (me_rig_scope *)context;
+    sh_modserve_hit hit;
+    sh_modledger_ident candidate;
+    char type[SH_MB_TYPE_CAP], *name = NULL;
+    unsigned state = 0;
+    int held;
+    /* Rescan can also change a Toybox model before its mod is used by an open map. */
+    if (!sh_modserve_lookup(rec->request, &hit) &&
+        !(scope->rescan && sh_modserve_lookup_indexed(rec->request, &hit))) return 0;
+    if (scope->hashes) {
+        int i;
+        for (i = 0; i < scope->count; ++i) if (!_stricmp(hit.bundle_hash, scope->hashes[i])) break;
+        if (i == scope->count) return 0;
+    }
+    if (!sh_modledger_ident_of(hit.bundle_hash, hit.file_hash, NULL, (size_t)hit.size, &candidate) ||
+        sh_modledger_same(&rec->id, &candidate)) return 0;
+    scope->changed = 1;
+    if (!sh_mb_logical_name(hit.request, type, &name)) return 0;
+    held = me_decl_held(type, name, 1, NULL, &state, NULL);
+    free(name);
+    return held < 0 || (held && !(state & 2));
+}
+
+static const char *me_rig_conflict(const char *const *hashes, int count, int rescan)
+{
+    /* Main-thread consumers cache only unchanged bytes. An unloaded skeleton can become resident between checks. */
+    static struct { long served, selected; } clean[2] = { {-1, -1}, {-1, -1} };
+    long served = sh_modledger_skeleton_revision(), selected = sh_modserve_skeleton_revision();
+    me_rig_scope scope = { NULL, 0, rescan, 0 };
+    const char *conflict;
+    if (!g_bound || me_on_main() != 1 || (clean[rescan].served == served && clean[rescan].selected == selected)) return NULL;
+    conflict = sh_modledger_conflicting_skeleton(me_rig_changed, &scope);
+    if (!scope.changed) {
+        clean[rescan].served = served;
+        clean[rescan].selected = selected;
+    }
+    if (!conflict || !hashes) return conflict;
+    scope.hashes = hashes;
+    scope.count = count;
+    return sh_modledger_conflicting_skeleton(me_rig_changed, &scope);
 }
 
 int sh_modserve_engine_on_main(void)
@@ -1442,7 +1495,7 @@ static void me_reparse_early(const char *phase, int in_heap)
     sh_process_heap_scope heap = { 0 };
     double t0 = me_now_ms();
     int offered = 0, i;
-    if (!g_bound || me_on_main() != 1) return;
+    if (!g_bound || me_on_main() != 1 || me_rig_conflict(NULL, 0, 0)) return;
     memset(&r, 0, sizeof r);
     if (!in_heap && !sh_process_heap_enter(&g_heap, &heap)) {
         me_log("%s: early decls not re-parsed (process heap scope unavailable)", phase);
@@ -1683,6 +1736,7 @@ static void me_reload_ungated(const char *phase, int in_heap)
     if (!g_bound || !g_res_head || !sh_modserve_active() || me_on_main() != 1) return;
     memset(&r, 0, sizeof r);
     (void)sh_modserve_each_ungated_raw(me_raw_collect, &r);
+    if (r.n && me_rig_conflict(NULL, 0, 0)) { free(r.names); return; }
     if (r.dropped) me_log("%s: out of memory: %d gated model(s) and image(s) not reloaded", phase, r.dropped);
     if (!r.n) { free(r.names); return; }
     if (!in_heap && !sh_process_heap_enter(&g_heap, &heap)) {
@@ -1877,6 +1931,7 @@ static void me_refresh_apply_part(const char *phase, int in_heap, sh_modserve_re
  * a watermark, the part it covers. */
 static void me_refresh_apply(const char *phase, int in_heap, sh_modserve_refresh *out)
 {
+    if (me_rig_conflict(NULL, 0, 0)) return;
     if (g_mark_depth) { me_refresh_apply_part(phase, in_heap, out, g_refresh_part); return; }
     if (g_bound && me_on_main() == 1 && sh_modserve_refresh_editor_pending() > 0) {
         me_closure c;
@@ -1909,6 +1964,7 @@ static volatile LONG g_refresh_watch;
  * map's activation would, and changed editor rows rebuild the live palette (the 'sh_mods palette rebuild' path).
  * With no palette yet, the first editor entry builds it with every row. */
 static volatile LONG g_palette_wanted;
+static volatile LONG g_refresh_listing;
 static volatile LONG g_palette_revision;
 static __declspec(thread) LONG g_building_revision;
 
@@ -1919,6 +1975,13 @@ static int me_palette_pending(void)
 }
 
 static void me_keep_rows(const char *phase);
+
+/* A local map follows its author folders when a rebuild publishes their new hashes. */
+static void me_refresh_listing(const char *phase)
+{
+    if (InterlockedExchange(&g_refresh_listing, 0) && sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) > 0)
+        (void)sh_modserve_scope_apply(phase);
+}
 
 static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
 {
@@ -1958,6 +2021,8 @@ static int me_refresh_main(void *context)
     sh_modserve_diff d;
     (void)context;
     if (me_on_main() != 1 || me_in_play() == 1 || sh_timeline_tile_rebuild_busy()) return 0;
+    me_refresh_listing("return to the editor");
+    if (me_rig_conflict(NULL, 0, 1)) return 1;
     (void)sh_companions_ensure("return to the editor");
     sh_modserve_last_diff(&d);
     memset(&r, 0, sizeof r);
@@ -2022,6 +2087,8 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
     int play, main = me_on_main(), rows, later;
     const char *why = NULL;
     memset(&r, 0, sizeof r);
+    InterlockedExchange(&g_refresh_listing, 1);
+    if (main == 1 && me_in_play() != 1) me_refresh_listing("rescan");
     if (main == 1) (void)sh_modserve_refresh_expand();
     if (main == 1) (void)sh_companions_ensure("rescan");
     /* Requirements follow the new table at once: a mod uninstalled or dropped
@@ -2033,6 +2100,15 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
     }
     sh_modserve_last_diff(&d);
     rows = d.added_rows + d.changed_rows + d.gone_rows;
+    if (main == 1 && me_rig_conflict(NULL, 0, 1)) {
+        r.state = 2;
+        r.needs_restart = 1;
+        r.pending = d.pending;
+        strcpy_s(r.note, sizeof r.note, SH_MODSERVE_RIG_RESTART);
+        me_rlog("refresh: %s", r.note);
+        if (out) *out = r;
+        return r.state;
+    }
     if (main == 1 && me_in_play() != 1 && (d.changed || d.gone || d.added_decls) && me_refresh_direct_actors())
         InterlockedExchange(&g_palette_wanted, 1);
     later = d.added_decls - d.added_rows - d.added_active;   /* new names of mods no map has used yet */
@@ -2127,10 +2203,11 @@ int sh_modserve_scope_apply(const char *phase)
         return -1;
     }
     memset(&r, 0, sizeof r);
-    if (sh_modserve_scope_map_open() && me_in_play() != 1) me_rebuild_actor_rows(me_refresh_direct_actors());
     memset(&g, 0, sizeof g);
     held = sh_modserve_requirements_held();
     if (held) (void)sh_modserve_requirements_apply(me_gate_ops(), phase, &g);
+    if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;
+    if (sh_modserve_scope_map_open() && me_in_play() != 1) me_rebuild_actor_rows(me_refresh_direct_actors());
     (void)sh_modsound_apply_rows();
     /* The stock banks the declared bundles' borrowed sound events need: a mod
      * added to the open map (Use in this map) has its sounds at the next Play
@@ -2300,6 +2377,7 @@ static int me_editor_rows(const char *phase, int first, int *todo)
     double t0;
     int ready, i, rows_ok = 0, rows_failed = 0, count, editor = !strcmp(phase, "editor");
     if (todo) *todo = 0;
+    if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;
     t0 = me_now_ms();
     if (sh_modserve_plan_editor(&plan) < 0) { me_log("%s rows: plan refused (out of memory)", phase); return -1; }
     if (!plan.count) {
@@ -2392,7 +2470,9 @@ void sh_modserve_palette_before_build(void)
     if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY && me_in_play() != 1 && me_on_main() == 1 &&
         sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0)
         (void)sh_modserve_scope_apply("editor");
-    if (me_editor_rows("editor", first, &todo) < 0) g_building_revision = 0;
+    int ready = me_editor_rows("editor", first, &todo);
+    if (ready < 0) g_building_revision = 0;
+    if (ready == SH_MODSERVE_RESTART_REQUIRED) return;
     (void)me_refresh_direct_actors();
 }
 
@@ -2420,6 +2500,7 @@ int sh_modserve_launch_preload(const char *why)
         (void)sh_modserve_scope_apply(phase);
     /* 1. The editor rows and their closure, as an editor entry registers
      * them; otherwise the level load's palette pass is the first to. */
+    if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;
     InterlockedExchange(&g_editor_pass_done, 1);
     (void)me_editor_rows(phase, 0, &rows_todo);
     /* 2. The launched map's declared builds (the listing its parse made):
@@ -2875,7 +2956,7 @@ static void me_ledger_sweep(const char *phase)
     sh_process_heap_scope heap = { 0 };
     int i, restart = 0;
     char restart_first[300] = "";
-    if (!g_bound || me_on_main() != 1 || !g_res_head) return;
+    if (!g_bound || me_on_main() != 1 || !g_res_head || me_rig_conflict(NULL, 0, 0)) return;
     s = (me_sweep *)calloc(1, sizeof *s);
     if (!s) return;
     (void)sh_modledger_each(me_sweep_collect, s);
@@ -2962,6 +3043,11 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     sh_modserve_plan plan;
     int unknown = 0, ready;
     double t0;
+    const char *rig = me_rig_conflict(bundle_hashes, n, 0);
+    if (rig) {
+        me_log("%s: loaded skeleton changed: %s. %s", phase, rig, SH_MODSERVE_RIG_RESTART);
+        return SH_MODSERVE_RESTART_REQUIRED;
+    }
     sh_modvt_before_pass(phase);
     sh_modsound_before_pass(phase);
     /* Stock banks the declared bundles' borrowed sound events need (modsound.h). */

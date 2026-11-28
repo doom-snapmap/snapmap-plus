@@ -40,6 +40,7 @@ void backend_log(const char *line)
 int sh_modserve_active(void) { return 1; }
 
 static int g_activate_calls;
+static int g_restart_on_activation;
 static size_t g_activate_count;
 static char g_activated[8][SH_MOD_HASH_CHARS + 1];
 int modserve_activate_bundles(const char *const *bundle_hashes, int count)
@@ -48,7 +49,7 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int count)
     g_activate_calls++;
     g_activate_count = (size_t)(count > 0 ? count : 0);
     for (i = 0; i < count && i < 8; i++) strcpy_s(g_activated[i], sizeof g_activated[i], bundle_hashes[i]);
-    return count;
+    return count && g_restart_on_activation ? SH_MODSERVE_RESTART_REQUIRED : count;
 }
 
 /* `place`: where the build serves from (modserve.h sh_modserve_bundle_ref): NULL or "" a local root folder, else the
@@ -750,6 +751,15 @@ static void load_step(void)
     if (engine) HeapFree(GetProcessHeap(), 0, engine);
 
     /* A map without rows: the engine's bytes, activation with nothing, the manifest forgotten. */
+    g_restart_on_activation = 1;
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, &rows, 0) == 0);
+    sh_modmanifest_prepare_load(written, wlen);
+    char *reason = NULL;
+    CHECK(sh_modmanifest_load_refusal(&reason) && reason && !strcmp(reason, SH_MODSERVE_RIG_RESTART));
+    free(reason);
+    sh_modmanifest_load_notes_flush(0);
+    CHECK(sh_modmanifest_load_rows(MAP, sizeof MAP - 1, NULL, 0) == 1);
+    g_restart_on_activation = 0;
     g_activate_calls = 0;
     sh_modmanifest_prepare_load(MAP, sizeof MAP - 1);
     CHECK(g_activate_calls == 1 && g_activate_count == 0);

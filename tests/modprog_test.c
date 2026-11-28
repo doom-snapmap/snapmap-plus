@@ -10,6 +10,7 @@
 #include "heap_out.h"
 #include <windows.h>
 #include <stdint.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #include "modprog.h"
 #include "modbundle.h"
 #include "modstock.h"
+#include "parmslots.h"
 
 extern const unsigned MODPROG_FIXTURE_SPIRV_WORDS;
 extern const unsigned MODPROG_FIXTURE_SPIRV[];
@@ -425,14 +427,14 @@ static void test_derivation(void)
     alias_same("generated/renderprogs/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtrwounds_pc_vulkan.bin");
     alias_same("generated/spirv/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtr.fspv");
     alias_same("generated/renderprogs/permutations/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtr_0000000000000001.decl");
-    /* the render parms the program reads that are textures are product decls; no vector render parm is the product's */
+    /* The layered shader keeps its vectors in the parameter texture. */
     for (i = 0; i < (int)SH_MODPROG_ML_PARM_COUNT; i++) {
         char *r = sh_textf("generated/decls/renderparm/%s.decl", SH_MODPROG_ML_PARMS[i]);
         CHECK(!sh_modprog_owns(r));
         CHECK(sh_modprog_read(r, &p, &pn) == SH_MB_STOCK_ABSENT);
         free(r);
     }
-    CHECK(sh_modprog_vector_parm(0) == NULL && sh_modprog_vector_parm(27) == NULL && sh_modprog_vector_parm(999) == NULL);
+    CHECK(sh_modprog_vector_parm(1) == NULL && sh_modprog_vector_parm(999) == NULL);
     CHECK(SH_MODPROG_ML_PARM_COUNT == 28 && SH_MODPROG_ML_TEXTURE_COUNT == 20);
     for (i = 0; i < (int)SH_MODPROG_ML_TEXTURE_COUNT; i++) {
         char *r = sh_textf("generated/decls/renderparm/%s.decl", SH_MODPROG_ML_TEXTURES[i]);
@@ -805,6 +807,52 @@ static void test_real_recolourable(void)
     }
 }
 
+static void test_real_rgb_emission(void)
+{
+    const char *bases[] = { "skinvmtr", "skinvmtrwounds", "eye" };
+    for (unsigned j = 0; j < sizeof bases / sizeof *bases; j++) for (unsigned perm = 0; perm < 2; perm++) {
+        const char *base = bases[j], *prefix = "snapmapplus/emissive/";
+        char *decl = perm ? sh_textf("generated/renderprogs/permutations/%s%s_0000000000000001.decl", prefix, base)
+                          : sh_textf("generated/decls/renderprog/%s%s.decl", prefix, base);
+        char *bin = perm ? sh_textf("generated/renderprogs/permutations/%s%s_0000000000000001_pc_vulkan.bin", prefix, base)
+                         : sh_textf("generated/renderprogs/%s%s_pc_vulkan.bin", prefix, base);
+        char *frag = perm ? sh_mb_spirv_request(decl, ".fspv") : sh_textf("generated/spirv/%s%s.fspv", prefix, base);
+        unsigned char *d = NULL, *b = NULL, *f = NULL;
+        size_t dn = 0, bn = 0, fn = 0, off[3], len[3];
+        CHECK(sh_modprog_read(decl, &d, &dn) == SH_MB_STOCK_OK && d);
+        CHECK(sh_modprog_read(bin, &b, &bn) == SH_MB_STOCK_OK && b);
+        CHECK(sh_modprog_read(frag, &f, &fn) == SH_MB_STOCK_OK && f);
+        if (d && b && f && fn > 16 && sh_mb_rp_stages(b, bn, off, len) == 1) {
+            CHECK(strstr((char *)d, "tex2D( $rgbEmissiveMap") != NULL);
+            CHECK(strstr((char *)d, "inputs.emissive = _float3( 0.0 )") != NULL);
+            if (j == 1) CHECK(strstr((char *)d, "APPLY_GORE_WOUND(") != NULL);
+            if (j == 2) {
+                CHECK(strstr((char *)d, "$rgbEmissiveMap, tc_parallax") != NULL);
+                CHECK(strstr((char *)b + off[1], "samp_rgbemissivemap, tc_parallax") != NULL);
+                CHECK(strstr((char *)d, "inputs.specular_lighting += innerLayer.emissive") != NULL);
+            }
+            CHECK(strstr((char *)b + off[1], "texture( samp_rgbemissivemap") != NULL);
+            CHECK(rd_be32(f + 4) == sh_mb_md5fold(b + off[1], len[1]));
+            if (g_dump) {
+                char path[MAX_PATH];
+                snprintf(path, sizeof path, "%s/emission-%s-%u.spv", g_dump, base, perm);
+                FILE *file = fopen(path, "wb");
+                if (file) { fwrite(f + 16, 1, fn - 16, file); fclose(file); }
+                snprintf(path, sizeof path, "%s/emission-%s-%u.frag", g_dump, base, perm);
+                file = fopen(path, "wb");
+                if (file) { fwrite(b + off[1], 1, len[1], file); fclose(file); }
+                snprintf(path, sizeof path, "%s/emission-%s-%u.decl", g_dump, base, perm);
+                file = fopen(path, "wb");
+                if (file) { fwrite(d, 1, dn, file); fclose(file); }
+            }
+        }
+        if (d) HeapFree(GetProcessHeap(), 0, d);
+        if (b) HeapFree(GetProcessHeap(), 0, b);
+        if (f) HeapFree(GetProcessHeap(), 0, f);
+        free(decl); free(bin); free(frag);
+    }
+}
+
 static void test_real_ribbon(void)
 {
     const char *paths[] = {
@@ -840,6 +888,190 @@ static void test_real_ribbon(void)
     }
     for (unsigned i = 0; i < 4; i++) if (files[i]) HeapFree(GetProcessHeap(), 0, files[i]);
     if (stock) HeapFree(GetProcessHeap(), 0, stock);
+}
+
+static int vector_slot_holder(void *context, int slot, const char **name, int *kind)
+{
+    const char *const *last = context;
+    *name = slot < 1022 ? "stock" : last[slot - 1022];
+    *kind = SH_PARMSLOTS_VECTOR;
+    return *name != NULL;
+}
+
+static void test_owned_vector_slot(void)
+{
+    const char *owned = sh_modprog_vector_parm(0), *last[2] = {NULL, NULL};
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    int spill = 0;
+    CHECK(owned && !strcmp(owned, "rgbemissiveuv") && !sh_modprog_vector_parm(1));
+    CHECK(sh_modprog_read("generated/decls/renderparm/rgbemissiveuv.decl", &bytes, &len) == SH_MB_STOCK_OK);
+    const char *identity = "{ Vec { 1, 1, 0, 0 } }";
+    CHECK(bytes && len == strlen(identity) && !memcmp(bytes, identity, len));
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    CHECK(!sh_modprog_owns("generated/decls/renderparm/distortionscale.decl"));
+    if (!owned) return;
+    CHECK(sh_parmslots_decide(0, "mod_a", vector_slot_holder, last, &owned, 1, -1, &spill) == SH_PARMSLOTS_ENGINE && spill);
+    last[0] = "mod_a";
+    CHECK(sh_parmslots_decide(0, "mod_b", vector_slot_holder, last, &owned, 1, 1022, NULL) == 1022);
+    CHECK(sh_parmslots_decide(0, owned, vector_slot_holder, last, &owned, 1, 1022, NULL) == SH_PARMSLOTS_ENGINE);
+    last[1] = owned;
+    CHECK(sh_parmslots_decide(0, "mod_c", vector_slot_holder, last, &owned, 1, 1022, NULL) == 1022);
+}
+
+static void test_real_ribbon_flipbook(void)
+{
+    const char *base = "snapmapplus/flipbook/ribbonblend";
+    const char *scale = "generated/decls/renderparm/distortionscale.decl";
+    const char *emission = "generated/decls/renderparm/rgbemissiveuv.decl";
+    char hash[SH_MB_HASH_HEX + 1];
+    unsigned long long stock_size;
+    unsigned char *stock = NULL;
+    size_t stock_len = 0;
+    CHECK(sh_modstock_identify(scale, hash, &stock_size) == SH_MB_STOCK_OK);
+    CHECK(sh_modstock_read(scale, hash, &stock, &stock_len) == SH_MB_STOCK_OK && stock && stock_len == stock_size);
+    CHECK(stock && stock_len >= 5 && memcmp(stock, "{ Vec", 5) == 0);
+    if (stock) HeapFree(GetProcessHeap(), 0, stock);
+    char container[64];
+    CHECK(sh_modstock_container(emission, NULL, container, sizeof container) == SH_MB_STOCK_OK &&
+          !strcmp(container, SH_MODPROG_CONTAINER));
+    unsigned char *d = NULL, *b = NULL, *f = NULL;
+    size_t dn = 0, bn = 0, fn = 0, off[3], len[3];
+    char *decl = sh_textf("generated/decls/renderprog/%s.decl", base);
+    char *bin = sh_textf("generated/renderprogs/%s_pc_vulkan.bin", base);
+    char *frag = sh_mb_spirv_request(base, ".fspv");
+    char *vert = sh_mb_spirv_request(base, ".vspv");
+    unsigned char *v = NULL;
+    size_t vn = 0;
+    CHECK(sh_modprog_read(decl, &d, &dn) == SH_MB_STOCK_OK && d);
+    CHECK(sh_modprog_read(bin, &b, &bn) == SH_MB_STOCK_OK && b);
+    CHECK(sh_modprog_read(frag, &f, &fn) == SH_MB_STOCK_OK && f);
+    CHECK(sh_modprog_read(vert, &v, &vn) == SH_MB_STOCK_OK && v);
+    if (d && b && f && fn > 16 && sh_mb_rp_stages(b, bn, off, len) == 1) {
+        CHECK(strstr((char *)d, "final = rb_flipbook( fragment.texcoord0") != NULL);
+        CHECK(strstr((char *)b + off[1], "final = rb_flipbook( vofi_TexCoord0") != NULL);
+        CHECK(!strstr((char *)d, "final *= tex2D( $ribbonMask"));
+        CHECK(rd_be32(f + 4) == sh_mb_md5fold(b + off[1], len[1]));
+        CHECK(v && vn > 16 && rd_be32(v + 4) == sh_mb_md5fold(b + off[0], len[0]));
+        CHECK(strstr((char *)d, "result.texcoord0.y *= result.texcoord0.z;") != NULL);
+        if (g_dump) {
+            char path[MAX_PATH];
+            snprintf(path, sizeof path, "%s/ribbon-flipbook.spv", g_dump);
+            FILE *file = fopen(path, "wb");
+            if (file) { fwrite(f + 16, 1, fn - 16, file); fclose(file); }
+            snprintf(path, sizeof path, "%s/ribbon-flipbook-vertex.spv", g_dump);
+            file = fopen(path, "wb");
+            if (file) {
+                if (v && vn > 16) fwrite(v + 16, 1, vn - 16, file);
+                fclose(file);
+            }
+            for (int stage = 0; stage < 2; ++stage) {
+                snprintf(path, sizeof path, "%s/ribbon-flipbook.%s", g_dump, stage ? "frag" : "vert");
+                file = fopen(path, "wb");
+                if (file) { fwrite(b + off[stage], 1, len[stage], file); fclose(file); }
+            }
+        }
+    }
+    if (d) HeapFree(GetProcessHeap(), 0, d);
+    if (b) HeapFree(GetProcessHeap(), 0, b);
+    if (f) HeapFree(GetProcessHeap(), 0, f);
+    if (v) HeapFree(GetProcessHeap(), 0, v);
+    free(decl); free(bin); free(frag); free(vert);
+}
+
+static void test_soft_surfaces(void)
+{
+    const char *parents[] = { "basicblendtwoside", "ribbonblend", "snapmapplus/ribbons/ribbonblend", "snapmapplus/flipbook/ribbonblend", "basicblendtwoside", "basicblendtwoside" };
+    for (unsigned i = 0; i < _countof(parents); ++i) for (unsigned perm = 0; perm < 2; ++perm) {
+        char base[100];
+        const char *prefix = i == 4 ? "snapmapplus/frames/" : i == 5 ? "snapmapplus/flatframes/" : "";
+        snprintf(base, sizeof base, "%ssnapmapplus/soft/%s", prefix, parents[i]);
+        char *d = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001.decl", base) : sh_textf("generated/decls/renderprog/%s.decl", base);
+        char *b = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001_pc_vulkan.bin", base) : sh_textf("generated/renderprogs/%s_pc_vulkan.bin", base);
+        char *f = sh_mb_spirv_request(perm ? d : base, ".fspv"), *v = sh_mb_spirv_request(perm ? d : base, ".vspv");
+        unsigned char *decl = NULL, *bin = NULL, *frag = NULL, *vert = NULL;
+        size_t dn = 0, bn = 0, fn = 0, vn = 0, off[3], len[3];
+        int got = sh_modprog_read(d, &decl, &dn) == SH_MB_STOCK_OK;
+        if (!got) fprintf(stderr, "%s: %s\n", base, sh_modprog_cause());
+        CHECK(got && sh_modprog_read(b, &bin, &bn) == SH_MB_STOCK_OK && sh_modprog_read(f, &frag, &fn) == SH_MB_STOCK_OK &&
+              sh_modprog_read(v, &vert, &vn) == SH_MB_STOCK_OK);
+        if (decl && bin && frag && vert && sh_mb_rp_stages(bin, bn, off, len)) {
+            CHECK(!memchr(decl, 0, dn));
+            size_t begin = 0, end = dn;
+            while (begin < end && isspace(decl[begin])) ++begin;
+            while (end > begin && isspace(decl[end-1])) --end;
+            CHECK(end > begin && decl[begin] == '{' && decl[end-1] == '}');
+            CHECK(rd_be32(bin+4) == sh_mb_md5fold(decl, end));
+            if (i >= 4) {
+                CHECK(strstr((char *)bin+off[1], "gpuparticletexanimparms1") != NULL);
+                CHECK(strstr((char *)decl, "mf_sample( fragment.texcoord0") != NULL);
+                CHECK((strstr((char *)bin+off[1], "out_FragColor0 = sd_surface(") != NULL) == (i == 4));
+            }
+            CHECK(strstr((const char *)decl, "$viewDepthMap") != NULL);
+            CHECK(strstr((const char *)bin + off[1], "samp_viewdepthmap") != NULL);
+            CHECK(rd_be32(frag+4) == sh_mb_md5fold(bin+off[1], len[1]));
+            CHECK(rd_be32(vert+4) == sh_mb_md5fold(bin+off[0], len[0]));
+            if (g_dump && i == 3) {
+                const unsigned char *all[] = { decl, bin, frag, vert };
+                const size_t sizes[] = { dn, bn, fn, vn };
+                const char *suffixes[] = { "decl", "bin", "fspv", "vspv" };
+                for (unsigned k = 0; k < 4; ++k) {
+                    char path[MAX_PATH];
+                    snprintf(path, sizeof path, "%s/soft-composed-%u.%s", g_dump, perm, suffixes[k]);
+                    FILE *file = fopen(path, "wb");
+                    if (file) { fwrite(all[k], 1, sizes[k], file); fclose(file); }
+                }
+            }
+            if (g_dump && !perm) {
+                const char *suffixes[] = { "vert", "frag", "vert.spv", "frag.spv" };
+                const unsigned char *bytes[] = { bin+off[0], bin+off[1], vert+16, frag+16 };
+                size_t bytes_n[] = { len[0], len[1], vn-16, fn-16 };
+                for (unsigned k = 0; k < 4; ++k) {
+                    char path[MAX_PATH];
+                    snprintf(path, sizeof path, "%s/soft-%u.%s", g_dump, i, suffixes[k]);
+                    FILE *file = fopen(path, "wb");
+                    if (file) { fwrite(bytes[k], 1, bytes_n[k], file); fclose(file); }
+                }
+            }
+        }
+        if (decl) HeapFree(GetProcessHeap(), 0, decl);
+        if (bin) HeapFree(GetProcessHeap(), 0, bin);
+        if (frag) HeapFree(GetProcessHeap(), 0, frag);
+        if (vert) HeapFree(GetProcessHeap(), 0, vert);
+        free(d); free(b); free(f); free(v);
+    }
+}
+
+static void test_real_refraction(void)
+{
+    const char *name = "snapmapplus/refraction/particle/distortion";
+    for (unsigned perm = 0; perm < 2; perm++) {
+        char *decl = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001.decl", name)
+                          : sh_textf("generated/decls/renderprog/%s.decl", name);
+        char *bin = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001_pc_vulkan.bin", name)
+                         : sh_textf("generated/renderprogs/%s_pc_vulkan.bin", name);
+        char *frag = perm ? sh_mb_spirv_request(decl, ".fspv") : sh_mb_spirv_request(name, ".fspv");
+        unsigned char *d = NULL, *b = NULL, *f = NULL;
+        size_t dn = 0, bn = 0, fn = 0, off[3], len[3];
+        CHECK(sh_modprog_read(decl, &d, &dn) == SH_MB_STOCK_OK && d);
+        CHECK(sh_modprog_read(bin, &b, &bn) == SH_MB_STOCK_OK && b);
+        CHECK(sh_modprog_read(frag, &f, &fn) == SH_MB_STOCK_OK && f);
+        if (d && b && f && fn > 16 && sh_mb_rp_stages(b, bn, off, len) == 1) {
+            CHECK(strstr((char *)d, "rf_warp( dMap, fragment.color") != NULL);
+            CHECK(strstr((char *)b + off[1], "rf_warp( dMap, vofi_Color") != NULL);
+            CHECK(rd_be32(f + 4) == sh_mb_md5fold(b + off[1], len[1]));
+            if (g_dump) {
+                char path[MAX_PATH];
+                snprintf(path, sizeof path, "%s/refraction-%u.spv", g_dump, perm);
+                FILE *file = fopen(path, "wb");
+                if (file) { fwrite(f + 16, 1, fn - 16, file); fclose(file); }
+            }
+        }
+        if (d) HeapFree(GetProcessHeap(), 0, d);
+        if (b) HeapFree(GetProcessHeap(), 0, b);
+        if (f) HeapFree(GetProcessHeap(), 0, f);
+        free(decl); free(bin); free(frag);
+    }
 }
 
 /* The particle program derived from the installed uberparticles and its permutation. */
@@ -1404,10 +1636,16 @@ static void test_real(const char *doom)
     sh_modstock_list("generated/renderprogs/permutations/" SH_MODPROG_PREFIX, count, &s);
     CHECK(s.files == 4);      /* each base's permutation decl and cooked program */
     test_real_ribbon();
+    test_real_ribbon_flipbook();
+    test_soft_surfaces();
     test_real_recolourable();
+    test_real_rgb_emission();
+    test_real_refraction();
     test_real_ep(SH_MODPROG_EP_PREFIX);
     test_real_ep(SH_MODPROG_EP_EXT_PREFIX);
     test_real_ep(SH_MODPROG_EP_EROSION_PREFIX);
+    test_real_ep(SH_MODPROG_EP_COLOURRAMP_PREFIX);
+    test_real_ep(SH_MODPROG_EP_RAMP_EROSION_PREFIX);
     s.files = 0;
     sh_modstock_list("generated/renderprogs/permutations/" SH_MODPROG_EP_PREFIX, count, &s);
     CHECK(s.files == 2);
@@ -1431,6 +1669,7 @@ int main(int argc, char **argv)
     test_glsl();
     test_splice();
     test_derivation();
+    test_owned_vector_slot();
     test_ep_texts();
     test_ep_splice();
     test_hr_texts();

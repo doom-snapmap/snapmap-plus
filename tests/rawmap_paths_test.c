@@ -32,6 +32,7 @@ void backend_log(const char *line)
     if (line && !strncmp(line, "CARRIER: map refused: ", 22)) log_refused++;
 }
 static int render_loaded_calls;
+int sh_modui_scope_launch_refused(const char *why) { (void)why; return 0; }
 void sh_cache_published_probe(int on) { (void)on; }
 void sh_map_render_loaded(void *map) { (void)map; render_loaded_calls++; }
 void shield_note_refused_load(void) {}

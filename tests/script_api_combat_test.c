@@ -55,6 +55,10 @@ typedef struct fent {
     float    twitch;
     int      pain;
     char     def[128];
+    int      team;
+    const void *faction, *definition;
+    void *faction_decl;
+    uint32_t master, owner;
 } fent;
 
 typedef struct fdecl { char type[16]; char name[128]; } fdecl;
@@ -117,6 +121,12 @@ static fent *by_name(const char *name)
 }
 
 static int g_launch_from;   /* launches the hook started on a tag */
+static fdecl g_soul = {"entityDef", "mods/" SALT "/ai/soul"};
+static int g_family_fault, g_friendly, g_hostile;
+static fdecl g_ally_faction = {"faction", "faction/ally"}, g_enemy_faction = {"faction", "faction/enemy"};
+static int g_decl_changes, g_name_changes;
+static int g_summon_registrations;
+static int g_owner_team = 2;
 static void *f_resolve(uint32_t id) { return by_id(id); }
 static uint32_t f_spawn_id(void *ent) { return ent ? ((fent *)ent)->id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_slots(void) { return g_nents; }
@@ -168,6 +178,39 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
     strcat_s(line, sizeof line, ");");
     ev_cat(line);
     if (ret) memset(ret, 0, sizeof *ret);
+    if (!strcmp(name, "dropEntity")) {
+        int count = g_family_fault == 2 ? 2 : 1;
+        if (g_family_fault == 4) return 1;
+        if (g_family_fault == 5) add_ent(SH_SCRIPT_KIND_AI, "ai/demon/imp", 0, 0, 0);
+        while (count-- > 0) {
+            const char *defs[] = {g_soul.name};
+            fent *child = add_ent(SH_SCRIPT_KIND_AI, g_soul.name, 0, 0, 0);
+            CHECK(a[0].p == &g_soul && a[1].type == 'E' && !a[1].p && a[3].i == -1 && a[4].i == 0);
+            child->team = g_family_fault == 3 ? 1 : a[5].i;
+            child->faction = (g_family_fault == 1 || g_family_fault == 9 || g_family_fault == 11) ? &g_hostile : &g_friendly;
+            child->faction_decl = (g_family_fault == 9 || g_family_fault == 10 || g_family_fault == 12) ? &g_enemy_faction : &g_ally_faction;
+            child->definition = g_family_fault == 5 ? NULL : &g_soul;
+            if (g_family_fault == 6) continue; /* The spawn observer missed this child. */
+            if (g_family_fault == 7) sh_script_handles_ref(child->id);
+            else if (g_family_fault == 8) sh_script_handles_add_named(17, child->id, g_soul.name, NULL);
+            else sh_script_hooks_record(child->id, defs, 1, NULL);
+        }
+        return 1;
+    }
+    if (!strcmp(name, "setOwner")) { e->owner = ((fent *)a[0].p)->id; return 1; }
+    if (!strcmp(name, "swapFaction")) {
+        CHECK(n == 1 && a[0].type == 'd' && a[0].p == &g_ally_faction);
+        ++g_decl_changes;
+        if (g_family_fault != 12) e->faction_decl = a[0].p;
+        return 1;
+    }
+    if (!strcmp(name, "bindToJointFlags")) {
+        CHECK(a[1].i == 3 && a[2].i == 1);
+        e->master = ((fent *)a[0].p)->id;
+        return 1;
+    }
+    if (!strcmp(name, "getBindMaster") && ret) { ret->type = 'e'; ret->i = e->master; return 1; }
+    if (!strcmp(name, "unbind")) { e->master = 0; return 1; }
     if (!strcmp(name, "getLinearVelocity") && ret) { ret->type = 'v'; memcpy(ret->v, e->vel, 12); }
     else if (!strcmp(name, "setLinearVelocity")) memcpy(e->vel, a[0].v, 12);
     else if (!strcmp(name, "remove")) e->alive = 0;
@@ -247,12 +290,43 @@ static fdecl g_parms[8];
 static void *f_decl(const char *type, const char *name)
 {
     int i;
+    if (!strcmp(type, "entityDef") && !strcmp(name, g_soul.name)) return &g_soul;
     if (strcmp(type, "renderParm")) return NULL;
     for (i = 0; i < 8; i++) {
         if (!g_parms[i].name[0]) { strcpy_s(g_parms[i].type, sizeof g_parms[i].type, type); strcpy_s(g_parms[i].name, sizeof g_parms[i].name, name); }
         if (!strcmp(g_parms[i].name, name)) return &g_parms[i];
     }
     return NULL;
+}
+static int f_slot_capacity(void) { return ENTS; }
+static int f_snapshot(uint32_t *out, int capacity)
+{
+    int i;
+    for (i = 0; i < capacity; ++i) out[i] = f_slot_spawn_id(i);
+    return 1;
+}
+static int f_affiliation(void *ent, sh_script_affiliation *out)
+{
+    fent *e = (fent *)ent;
+    out->team = e->definition ? e->team : g_owner_team;
+    out->graph_name = e->faction ? e->faction : &g_friendly;
+    out->faction_decl = e->faction_decl ? e->faction_decl : &g_ally_faction;
+    return 1;
+}
+static int f_set_faction_name(void *ent, const void *name)
+{
+    CHECK(name == &g_friendly);
+    ++g_name_changes;
+    if (g_family_fault != 1) ((fent *)ent)->faction = name;
+    return 1;
+}
+static void *f_entity_def(void *ent) { return (void *)((fent *)ent)->definition; }
+static sh_script_handle f_record_spawn(void *ent, uint32_t id, int *full)
+{
+    const char *names[] = {((fent *)ent)->def, "mods/" SALT "/ai/soul_base"};
+    CHECK(ent == by_id(id));
+    ++g_summon_registrations;
+    return sh_script_record_actor(ent, id, names, 2, NULL, full);
 }
 static const sh_script_engine k_engine = {
     f_resolve, f_spawn_id, f_slots, f_slot_spawn_id, f_kind, f_origin, f_axis, f_place, f_def_name, f_event,
@@ -325,9 +399,27 @@ static int c_draw_ribbon(void *ent, int ms, const float (*pts)[3], size_t n, con
     return 1;
 }
 
+static int strip_view_queries;
+static int c_strip_view(const float *pivot,float *position)
+{
+    CHECK(pivot[0]==10 && pivot[1]==20 && pivot[2]==30);
+    memcpy(position,pivot,3*sizeof(float)); position[0]+=100;
+    ++strip_view_queries;
+    return 1;
+}
+
+static int c_draw_strip(void *ent, int ms, const sh_ribbon_knot *p, size_t n, const float v[2])
+{
+    CHECK(ent && ms >= 0 && n == 2 && p[0].left[1] == 2 && p[1].right[2] == 8);
+    CHECK(p[0].left[0]==(strip_view_queries ? 5 : 1) && p[1].right[0]==(strip_view_queries ? 10 : 6));
+    CHECK(p[0].u == .25f && p[1].u == .5f && p[0].rgba[0] == 1 && p[1].rgba[3] == .75f);
+    CHECK(v[0] == .3f && v[1] == .4f);
+    return 1;
+}
+
 static const sh_script_combat_engine k_combat = { c_decl, c_radius, c_explode, c_pain, c_name, c_fx, c_world,
                                                  c_start_fx, c_stop_fx, NULL, c_fx_hard_stops, c_is_projectile, c_draw_ribbon,
-                                                 c_twitch_weight };
+                                                 c_twitch_weight, c_draw_strip, c_strip_view };
 
 static void *h_resolve(uint32_t id) { return by_id(id); }
 
@@ -475,6 +567,17 @@ static void test_damage(void)
 
 static void test_draw_ribbon(void)
 {
+    run("api = 1\non.spawn('ai/brute',function(e) local p,x,y,z=e:tag_frame('laser_source_1');"
+        "print('axes',p~=nil,x.z,y.y,z.x,e:tag_frame('missing')) end)");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "axes\ttrue"));
+    run("api = 1\non.spawn('ai/brute',function(e) print('strip',e:draw_ribbon_strip("
+        "{{{1,2,3},{4,5,6},.25},{{2,3,4},{6,7,8},.5,{1,1,1,.75}}},{.3,.4})) end)");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "strip\ttrue"));
+    run("api = 1\non.spawn('ai/brute',function(e) print('strip',e:draw_ribbon_strip("
+        "{{{1,2,3},{4,5,6},.25},{{2,3,4},{6,7,8},.5,{1,1,1,.75}}},{.3,.4},nil,{origin={10,20,30},distance=-4})) end)");
+    CHECK(strip_view_queries==1 && has(log_now(), "strip\ttrue"));
+    strip_view_queries=0;
+    refused("api = 1\non.spawn('ai/brute', function(e) e:draw_ribbon_strip({},{0,1}) end)", "2", "2 and 128");
     run("api = 1\non.spawn('ai/brute', function(e) print('drawn', e:draw_ribbon({{1,2,3},{x=4,y=5,z=6},{7,8,9}},{1,1,1,.5})) end)");
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "drawn\ttrue"));
     refused("api = 1\non.spawn('ai/brute', function(e) e:draw_ribbon({{0,0,0}}) end)", "2", "2 and 128");
@@ -720,6 +823,39 @@ static void test_sdk_calls(void)
 
 /* The hard stop rule: which stops end an action at once, which sound requests are held, which decls are named,
  * and the call. */
+static void test_fx_model_birth(void)
+{
+    unsigned char manager[0xc0] = {0}, decl[0x98] = {0}, clock[0x20] = {0};
+    unsigned char items[SH_FX_ITEM_SIZE * 2] = {0}, actions[SH_FX_ACTION_SIZE * 2] = {0};
+    void *model = actions;
+    float first, second;
+    uint32_t seen = 0, i;
+    *(void **)(manager + SH_FX_MGR_DECL) = decl;
+    *(void **)(manager + SH_FX_MGR_ACTIONS) = actions;
+    *(void **)(decl + SH_FX_DECL_ITEMS) = items;
+    *(int *)(decl + SH_FX_DECL_COUNT) = 2;
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "mods/test/actor";
+    *(const char **)(clock + SH_COMBAT_DECL_NAME) = "gpuparticletexanimparms0";
+    *(int *)(items + SH_FX_ITEM_SIZE + SH_FX_ITEM_TYPE) = SH_FX_TYPE_MODEL;
+    *(void **)(items + SH_FX_ITEM_SIZE + SH_FX_ITEM_CUSTOM_PARM) = clock;
+    *(void **)(items + SH_FX_ITEM_SIZE + SH_FX_ITEM_CUSTOM_TABLE2) = clock;
+    *(void **)(actions + SH_FX_ACTION_SIZE + SH_FX_ACTION_MODEL) = model;
+    *(uint32_t *)(manager + SH_FX_MGR_RANDOM) = 17;
+    CHECK(sh_fx_model_birth(manager, 1, 17) == NULL); /* ignored request */
+    CHECK(sh_fx_model_birth(manager, 0, 10) == NULL && sh_fx_model_birth(manager, 2, 10) == NULL);
+    CHECK(sh_fx_model_birth(manager, 1, 10) == model);
+    first = sh_fx_model_seed(17, 100);
+    second = sh_fx_model_seed(17, 101); /* same tick or recycled model */
+    CHECK(first >= 0 && first < 1 && second >= 0 && second < 1 && first != second);
+    for (i = 0; i < 1024; ++i) seen |= 1u << (unsigned)(sh_fx_model_seed(17, i) * 32.f);
+    CHECK(seen == 0xffffffffu);
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "effects/stock";
+    CHECK(sh_fx_model_birth(manager, 1, 10) == NULL);
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "mods/test/actor";
+    *(void **)(items + SH_FX_ITEM_SIZE + SH_FX_ITEM_CUSTOM_TABLE2) = NULL;
+    CHECK(sh_fx_model_birth(manager, 1, 10) == NULL); /* authored fixed start */
+}
+
 static void test_fx_hard_stops(void)
 {
     int type;
@@ -831,6 +967,79 @@ static void test_tag_pain_sight(void)
     g_ents[E_STOCK_AI].pain = 9;
     frame();
     CHECK(has(log_now(), "painnow\tPAIN_FALTER\tPAIN_STAGGER"));
+}
+
+static void test_summons(void)
+{
+    sh_script_engine engine = k_engine;
+    int i;
+    engine.slots = f_slot_capacity;
+    engine.spawn_ids = f_snapshot;
+    engine.affiliation = f_affiliation;
+    engine.set_faction_name = f_set_faction_name;
+    engine.entity_def = f_entity_def;
+    engine.record_spawn = f_record_spawn;
+    sh_script_api_set_engine(&engine);
+    run("api = 1\non.spawn('ai/brute', function(e)\n"
+        " local souls={}; for i=1,5 do local c,why=e:summon('ai/soul','muzzle',true);assert(c,why);souls[i]=c end\n"
+        " for _,c in ipairs(souls) do assert(c:release_summon()); assert(not c:release_summon()) end\n"
+        " local c,why=e:summon('ai/soul','muzzle',false,false);assert(c,why);assert(not c:release_summon())\n"
+        " assert(not e:summon('ai/soul','no_joint',true)); "
+        "assert(not ent(1):summon('ai/soul','muzzle',true)); print('summons complete')\nend)\n");
+    CHECK(has(log_now(), "summons complete"));
+    for (i = g_nents - 6; i < g_nents; ++i) {
+        CHECK(g_ents[i].alive && g_ents[i].definition == &g_soul && g_ents[i].team == 2 &&
+              g_ents[i].master == 0 && g_ents[i].owner == g_ents[0].id);
+        CHECK(i == g_nents - 1 ? fabsf(g_ents[i].ax[0] - g_ents[0].ax[0]) < 0.001f : fabsf(g_ents[i].ax[1] - 1) < 0.001f);
+    }
+    run("api = 1\non.spawn('ai/brute',function(e) assert(e:summon('ai/soul','muzzle',true)) end)\n"
+        "on.think('ai/soul',function(child) print('released',child:release_summon()) end)\n");
+    CHECK(g_ents[g_nents - 1].master == g_ents[0].id);
+    g_ents[g_nents - 1].master = g_ents[1].id;
+    frame();
+    CHECK(has(log_now(), "released\tfalse") && g_ents[g_nents - 1].master == g_ents[1].id);
+    g_ents[g_nents - 1].master = g_ents[0].id;
+    g_ents[0].alive = 0;
+    frame();
+    CHECK(has(log_now(), "released\ttrue"));
+    g_owner_team = 4;
+    static const char *reasons[] = { "", "different social faction", "more than one", "different team", "did not create" };
+    for (g_family_fault = 1; g_family_fault <= 4; ++g_family_fault) {
+        run("api = 1\non.spawn('ai/brute', function(e)\n"
+            " local c,why=e:summon('ai/soul','muzzle',true);assert(not c and why);print(why)\nend)\n");
+        CHECK(has(log_now(), reasons[g_family_fault]));
+        for (i = 0; i < g_nents; ++i) CHECK(g_ents[i].definition != &g_soul || !g_ents[i].alive);
+    }
+    g_family_fault = 5;
+    run("api = 1\non.spawn('ai/brute', function(e) assert(e:summon('ai/soul','muzzle',true));print('found child') end)\n");
+    CHECK(has(log_now(), "found child") && g_ents[g_nents - 2].alive && g_ents[g_nents - 1].master == g_ents[0].id);
+    CHECK(g_summon_registrations == 0);
+    for (g_family_fault = 6; g_family_fault <= 7; ++g_family_fault) {
+        run("api = 1\non.spawn('ai/brute',function(e)\n"
+            " local child,why=e:summon('ai/soul','muzzle',true);assert(child,why);assert(child:release_summon());print('owned now') end)\n"
+            "on.spawn('ai/soul_base',function(c) print('base spawned') end)\n");
+        CHECK(has(log_now(), "owned now"));
+        frame();
+        CHECK(has(log_now(), "base spawned"));
+    }
+    g_family_fault = 8;
+    run("api = 1\non.spawn('ai/brute',function(e) local c,why=e:summon('ai/soul','muzzle',true);assert(not c);print(why) end)\n");
+    CHECK(has(log_now(), "another mod") && g_summon_registrations == 2);
+    for (g_family_fault = 9; g_family_fault <= 11; ++g_family_fault) {
+        g_owner_team = g_family_fault == 9 ? -1 : 2;
+        g_decl_changes = g_name_changes = 0;
+        run("api = 1\non.spawn('ai/brute', function(e) local c,why=e:summon('ai/soul','muzzle');assert(c,why);print('inherited') end)\n");
+        CHECK(has(log_now(), "inherited"));
+        CHECK(g_ents[g_nents-1].team == g_owner_team && g_ents[g_nents-1].faction == &g_friendly &&
+              g_ents[g_nents-1].faction_decl == &g_ally_faction);
+        CHECK(g_decl_changes == (g_family_fault != 11) && g_name_changes == (g_family_fault != 10));
+    }
+    g_family_fault = 12;
+    run("api = 1\non.spawn('ai/brute',function(e) local c,why=e:summon('ai/soul','muzzle');assert(not c);print(why) end)\n");
+    CHECK(has(log_now(), "different faction declaration") && !g_ents[g_nents-1].alive);
+    g_family_fault = 0;
+    g_owner_team = 2;
+    sh_script_api_set_engine(&k_engine);
 }
 
 /* A tag is its own point and axis; every call that takes a joint takes one. */
@@ -1026,6 +1235,32 @@ static void test_refusals(void)
 }
 
 /* The hooks' records, posted as the detours post them, reach the handlers. */
+static void test_death_before_removal(void)
+{
+    sh_script_event death = {0};
+    sh_script_handle self;
+    int mod;
+    run("api = 1\nlocal seen={}\n"
+        "on.spawn('ai/brute',function(e) seen[e]='spawn' end)\n"
+        "on.damage('ai/brute',function(e) assert(seen[e]=='spawn'); seen[e]='damage' end)\n"
+        "on.death('ai/brute',function(e,hit) assert(seen[e]=='damage' and hit.attacker==e); "
+        "assert(hit.origin.x==2 and hit.origin.y==-3 and hit.origin.z==7 and hit.direction==nil); seen[e]='death' end)\n"
+        "on.remove('ai/brute',function(e) assert(seen[e]=='death'); print('complete death') end)\n");
+    self = handle_of(E_AI);
+    mod = sh_script_hooks_mod_find(SALT);
+    CHECK(sh_script_queue_post(mod, SH_SCRIPT_EV_DAMAGE, self, self, 0, 100, "suicide", NULL) == 1);
+    death.kind = SH_SCRIPT_EV_DEATH;
+    death.self = death.other = self;
+    death.text = "suicide";
+    death.flags = SH_SCRIPT_EVF_DEATH_ORIGIN;
+    death.vec[3] = 2; death.vec[4] = -3; death.vec[5] = 7;
+    CHECK(sh_script_queue_push(mod, &death) == 1);
+    g_ents[E_AI].alive = 0;
+    frame();
+    CHECK(has(log_now(), "complete death"));
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+}
+
 static void test_hook_records(void)
 {
     sh_script_event ev;
@@ -1211,6 +1446,31 @@ static void test_projectiles_held(void)
     CHECK(sh_script_combat_launches() == 5000);
 }
 
+static void test_ragdoll_on_next_damage(void)
+{
+    sh_script_handle h, other;
+    sh_script_handle_change released[4];
+    run("api = 1\n");
+    h = handle_of(E_AI);
+    other = sh_script_handles_add_named(0, add_ent(SH_SCRIPT_KIND_AI, g_ents[E_AI].def, 10, 0, 0)->id,
+                                        g_ents[E_AI].def, NULL);
+    CHECK(h && other && h != other);
+    CHECK(!sh_script_combat_ragdolls_pending());
+    CHECK(sh_script_combat_ragdoll_armed(h, 1) && !sh_script_combat_ragdoll_armed(h, 1));
+    CHECK(!sh_script_combat_ragdoll_hit(other, 7, 1));
+    CHECK(!sh_script_combat_ragdoll_hit(h, 0, 1) && !sh_script_combat_ragdoll_hit(h, 2, 1));
+    CHECK(!sh_script_combat_ragdoll_hit(h, 7, 0) && sh_script_combat_ragdolls_pending());
+    CHECK(sh_script_combat_ragdoll_hit(h, 7, 1) && !sh_script_combat_ragdoll_hit(h, 7, 1));
+    CHECK(sh_script_combat_ragdoll_armed(h, 1) && sh_script_combat_ragdoll_armed(h, 0));
+    CHECK(!sh_script_combat_ragdoll_hit(h, 3, 1));
+    CHECK(sh_script_combat_ragdoll_armed(h, 1) && sh_script_combat_ragdoll_armed(other, 1));
+    g_ents[E_AI].alive = 0;
+    while (sh_script_handles_sweep(released, 4)) {}
+    CHECK(!sh_script_combat_ragdoll_hit(h, 7, 1) && sh_script_combat_ragdolls_pending());
+    sh_script_combat_reset();
+    CHECK(!sh_script_combat_ragdolls_pending() && !sh_script_combat_ragdoll_hit(other, 7, 1));
+}
+
 static void test_twitch_response(void)
 {
     sh_script_handle h;
@@ -1305,16 +1565,20 @@ int main(void)
     test_effects_sound();
     test_sdk_calls();
     test_fx_hard_stops();
+    test_fx_model_birth();
     test_draw_ribbon();
     test_twitch_response();
+    test_ragdoll_on_next_damage();
     test_tag_pain_sight();
     test_tags();
+    test_summons();
     test_fire();
     test_launch();
     test_gravity();
     test_incoming();
     test_refusals();
     test_hook_records();
+    test_death_before_removal();
     test_credited_hit();
     test_projectiles_held();
     test_records();

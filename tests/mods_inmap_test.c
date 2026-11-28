@@ -485,6 +485,67 @@ static char *read_all(const char *path, size_t *len)
     return buf;
 }
 
+static void test_boot_rebuild_scope(void)
+{
+    sh_modmanifest_row local = {0};
+    sh_modmanifest_list rows = {0};
+    sh_modserve_bundle_ref ref = {0};
+    sh_ms_sync_stats stats = {0};
+    char dir[MAX_PATH * 2], none[65], selected[1][65];
+    size_t length;
+    g_map_on = 1;
+    g_ents[0] = (fake_ent){ 0, "mods/cratebox/crate", 1 };
+    g_ent_n = 1;
+    g_module = NULL;
+    const char *map = map_text(&length);
+    strcpy_s(local.salt, sizeof local.salt, "cratebox");
+    strcpy_s(local.build, sizeof local.build, SH_MODMANIFEST_LOCAL_BUILD);
+    CHECK(sh_modmanifest_row_add_name(&local, g_ents[0].inherit));
+    CHECK(sh_modmanifest_list_add(&rows, &local));
+    CHECK(sh_modmanifest_composition_hash(local.salt, NULL, 0, none));
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\crates", g_root);
+    mt_write(dir, "entities\\crate.decl", "{ inherit = \"prop/prop_base\"; }\n");
+    sh_modserve_scope_enable(1);
+    CHECK(fake_rescan() >= 0 && sh_modserve_salt_installed(local.salt) == SH_MODMANIFEST_LOCAL_STALE);
+    sh_cache_set_rescan(fake_rescan);
+    sh_modmanifest_set_content(sh_cache_on_load);
+    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0));
+    CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], none));
+    CHECK(sh_ms_sync(&g_resolver, &stats) && stats.rebuilt && fake_rescan() >= 0);
+    CHECK(sh_modserve_row_build(&local, &ref) && ref.place && !ref.place[0]);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) > 0);
+    CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], ref.hash));
+    CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) == 0);
+
+    /* A build published before the editor reports the map recovers on the first editor tick. */
+    sh_modserve_bundle_ref_free(&ref);
+    mt_write(dir, "entities\\crate.decl", "{ inherit = \"prop/prop_base\"; }\n\n");
+    CHECK(sh_ms_sync(&g_resolver, &stats) && stats.rebuilt && fake_rescan() >= 0);
+    CHECK(sh_modserve_row_build(&local, &ref));
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) == 0);
+    (void)sh_modui_poll_main(NULL);
+    CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], ref.hash));
+
+    local.pinned = 1;
+    strcpy_s(local.build, sizeof local.build, none);
+    CHECK(sh_modmanifest_list_add(&rows, &local));
+    CHECK(sh_modmanifest_load_rows(map, length, &rows, 0));
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_scope_source(SH_MODSERVE_AT_RESCAN) == 0);
+    CHECK(sh_modserve_scope_hashes(selected, 1) == 1 && !strcmp(selected[0], none));
+    free(sh_cache_take_notice());
+    sh_modserve_bundle_ref_free(&ref);
+    sh_modmanifest_row_free(&local);
+    sh_modmanifest_list_free(&rows);
+    sh_modmanifest_set_content(NULL);
+    sh_cache_set_rescan(NULL);
+    sh_modmanifest_current_close();
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+}
+
 int main(int argc, char **argv)
 {
     char fixture[MAX_PATH], cases_path[MAX_PATH], out_path[MAX_PATH], tmp[MAX_PATH], dir[MAX_PATH * 2], src[MAX_PATH * 2];
@@ -706,6 +767,7 @@ int main(int argc, char **argv)
         free(out);
     }
     mpj_free(g_cases);
+    test_boot_rebuild_scope();
     sh_saved_maps_set_root(NULL);
     mt_remove_tree(tmp);
     printf("mods_inmap_test: %d check(s), %d failure(s)\n", checks, failures);

@@ -1,0 +1,20 @@
+hlsl_fp_header {
+    float4 mf_sample( float4 uv, float4 phase, float4 seed, float4 grid, float4 motion ) {
+        float start = min( floor( saturate( seed.x ) * phase.y ), max( phase.y - 1.0, 0.0 ) );
+        float cell = phase.x + max( start, 0.0 );
+        float count = grid.x * grid.y;
+        float index = floor( cell ) - count * floor( floor( cell ) / count );
+        float weight = frac( cell );
+        float next = index + 1.0;
+        if ( next >= count ) next = 0.0;
+        float2 tile = float2( index - grid.x * floor( index / grid.x ), floor( index / grid.x ) );
+        float2 nextTile = float2( next - grid.x * floor( next / grid.x ), floor( next / grid.x ) );
+        float2 localUV = uv.xy;
+#include "flipbook_sample.rpi"
+        float3 c = raw.rgb;
+        return float4( c * ( c * ( c * 0.305306011 + 0.682171111 ) + 0.012522878 ), raw.a );
+    }
+}
+call {
+    float4 sampleColor = mf_sample( fragment.texcoord0, $gpuParticleTexAnimParms0, $gpuParticleTexAnimParms1, $tiling, $distortionScale );
+}

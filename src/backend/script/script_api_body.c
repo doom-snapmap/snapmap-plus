@@ -1,5 +1,4 @@
-/* script_api_body.c -- sync_partner, wounds_open and break_constraint (script_api_body.h). The first half reads through
- * the game's type information, so the pure test runs it over fake types; the second half resolves the one engine call. */
+/* Script access to an entity's sync partners, wounds and articulated figure. */
 /* Build 13954591 layout read through reflection: idSyncEntity.activeParticipants (idActiveSyncParticipant: instance,
  * data = participant type, INSTIGATOR 0, TARGET 1, HELPER 2); goreComponent.activeWounds and .pendingWounds (woundData_t,
  * woundNode the gore node named at +8); an idAnimator_AF field's physicsObj.constraints (name idAtomicString at +0x10).
@@ -9,14 +8,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
+#include <float.h>
+#include <windows.h>
 #include "script_api_common.h"
 #include "script_api_reflect.h"
 #include "script_api_body.h"
 
 
 static sh_body_delete_fn g_delete;
+static sh_body_gravity_fn g_gravity;
 
 void sh_script_api_body_set_delete(sh_body_delete_fn fn) { g_delete = fn; }
+void sh_script_api_body_set_gravity(sh_body_gravity_fn fn) { g_gravity = fn; }
 
 /* ---- the walk ---- */
 
@@ -247,6 +251,159 @@ static int figure_physics(const sh_rf_host *h, void *ent, const char *cls, sh_rf
     return 0;
 }
 
+typedef struct af_scale {
+    struct af_scale *next;
+    lua_State *state;
+    int ref;
+    sh_script_handle owner;
+    void *figure, *physics, *entity;
+    const uint8_t *active, *syncing;
+    float factor, base[3], applied[3];
+    int changed;
+} af_scale;
+
+static af_scale *g_scales;
+static SRWLOCK g_scale_lock = SRWLOCK_INIT;
+
+static void scale_gravity(af_scale *s)
+{
+    float current[3], value[3];
+    int i;
+    if (!*s->active || *s->syncing || !g_gravity || !g_gravity(s->physics, current, 0)) return;
+    if (!s->changed || memcmp(s->applied, current, sizeof current))
+        memcpy(s->base, current, sizeof current);
+    for (i = 0; i < 3; ++i) {
+        value[i] = s->base[i] * s->factor;
+        if (!isfinite(value[i])) return;
+    }
+    if (memcmp(value, current, sizeof value) && !g_gravity(s->physics, value, 1)) return;
+    memcpy(s->applied, value, sizeof value);
+    s->changed = 1;
+}
+
+void sh_script_body_af_started(void *figure)
+{
+    af_scale *s;
+    AcquireSRWLockExclusive(&g_scale_lock);
+    for (s = g_scales; s; s = s->next) {
+        if (s->figure == figure && sh_script_handle_entity(s->owner) == s->entity) {
+            scale_gravity(s);
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_scale_lock);
+}
+
+static int unlink_scale(af_scale *s)
+{
+    af_scale **link = &g_scales;
+    while (*link && *link != s) link = &(*link)->next;
+    if (!*link) return 0;
+    *link = s->next;
+    return 1;
+}
+
+static int gravity_gc(lua_State *L)
+{
+    af_scale *s = lua_touserdata(L, 1);
+    AcquireSRWLockExclusive(&g_scale_lock);
+    if (unlink_scale(s) && s->changed && sh_script_handle_entity(s->owner) == s->entity) {
+        s->factor = 1;
+        scale_gravity(s);
+    }
+    ReleaseSRWLockExclusive(&g_scale_lock);
+    return 0;
+}
+
+static void gravity_gone(sh_script_handle handle, uint32_t spawn_id)
+{
+    af_scale *s;
+    (void)spawn_id;
+    AcquireSRWLockExclusive(&g_scale_lock);
+    for (s = g_scales; s; s = s->next) {
+        if (s->owner == handle) { unlink_scale(s); break; }
+    }
+    ReleaseSRWLockExclusive(&g_scale_lock);
+    if (s) luaL_unref(s->state, LUA_REGISTRYINDEX, s->ref);
+}
+
+static af_scale *find_scale(sh_script_handle owner)
+{
+    af_scale *s;
+    for (s = g_scales; s; s = s->next) if (s->owner == owner) break;
+    return s;
+}
+
+static int l_ragdoll_gravity(lua_State *L)
+{
+    const char *call = "ragdoll_gravity";
+    const sh_rf_host *h = sh_script_reflect_host();
+    sh_script_handle owner;
+    void *entity = sh_script_api_entity(L, 1, call, &owner);
+    double factor = sh_script_api_check_number(L, 2, call, "the gravity multiplier");
+    sh_rf_loc physics;
+    sh_rf_field offset, active, syncing;
+    lua_State *state;
+    af_scale *s, *previous;
+    void *figure;
+    if (!(factor >= 0 && factor <= FLT_MAX))
+        return sh_script_refuse(L, "ragdoll_gravity needs a finite nonnegative multiplier");
+    if (!entity || !h || !g_gravity || !figure_physics(h, entity, sh_script_reflect_class_of(entity), &physics)) {
+        lua_pushboolean(L, 0); lua_pushliteral(L, "the entity has no available articulated figure"); return 2;
+    }
+    if (!sh_rf_find_field(h, "idAnimator_AF", "physicsObj", &offset) ||
+        !sh_rf_find_field(h, "idAnimator_AF", "isRunningPhysics", &active) ||
+        !sh_rf_find_field(h, "idAnimator_AF", "isSyncing", &syncing)) {
+        sh_rf_loc_free(&physics);
+        lua_pushboolean(L, 0); lua_pushliteral(L, "the game's articulated figure fields could not be read"); return 2;
+    }
+    figure = (uint8_t *)physics.addr - offset.offset;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    state = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    AcquireSRWLockExclusive(&g_scale_lock);
+    s = find_scale(owner);
+    if (s && s->state == state) {
+        s->factor = (float)factor;
+        scale_gravity(s);
+        ReleaseSRWLockExclusive(&g_scale_lock);
+    } else {
+        ReleaseSRWLockExclusive(&g_scale_lock);
+        s = lua_newuserdatauv(L, sizeof *s, 0);
+        memset(s, 0, sizeof *s);
+        if (luaL_newmetatable(L, "snapmapplus.afgravity")) {
+            lua_pushcfunction(L, gravity_gc);
+            lua_setfield(L, -2, "__gc");
+        }
+        lua_setmetatable(L, -2);
+        s->ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        s->state = state;
+        s->owner = owner;
+        s->entity = entity;
+        s->figure = figure;
+        s->physics = (void *)physics.addr;
+        s->active = (const uint8_t *)figure + active.offset;
+        s->syncing = (const uint8_t *)figure + syncing.offset;
+        s->factor = (float)factor;
+        AcquireSRWLockExclusive(&g_scale_lock);
+        previous = find_scale(owner);
+        if (previous) {
+            unlink_scale(previous);
+            s->changed = previous->changed;
+            memcpy(s->base, previous->base, sizeof s->base);
+            memcpy(s->applied, previous->applied, sizeof s->applied);
+        }
+        s->next = g_scales;
+        g_scales = s;
+        scale_gravity(s);
+        ReleaseSRWLockExclusive(&g_scale_lock);
+        if (previous) luaL_unref(previous->state, LUA_REGISTRYINDEX, previous->ref);
+    }
+    sh_rf_loc_free(&physics);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 /* e:break_constraint(name, [impulse]) -> true | false, why */
 static int l_break_constraint(lua_State *L)
 {
@@ -331,6 +488,8 @@ void sh_script_api_body_register(void)
     sh_script_api_add(SH_SCRIPT_API_METHOD, "sync_partner", l_sync_partner);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "wounds_open", l_wounds_open);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "break_constraint", l_break_constraint);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "ragdoll_gravity", l_ragdoll_gravity);
+    sh_script_handles_on_gone(gravity_gone);
 }
 
 #ifndef SH_SCRIPT_PURE

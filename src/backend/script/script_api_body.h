@@ -1,6 +1,4 @@
-/* script_api_body.h -- script calls on an entity's body: e:sync_partner(), e:wounds_open() and
- * e:break_constraint(name, [impulse]), each answering nil or false with a plain reason when the entity lacks the part.
- * The reads go through the game's type information; the one engine call is idPhysics_AF::DeleteConstraint. */
+/* Script access to an entity's sync partners, wounds and articulated figure. */
 #ifndef SH_SCRIPT_API_BODY_H
 #define SH_SCRIPT_API_BODY_H
 
@@ -13,7 +11,12 @@ extern "C" {
 typedef int (*sh_body_delete_fn)(void *physics, void *name_field);
 void sh_script_api_body_set_delete(sh_body_delete_fn fn);
 
-/* Register the three calls (once). */
+/* Read or set gravity on the articulated figure's dedicated physics object. */
+typedef int (*sh_body_gravity_fn)(void *physics, float vector[3], int write);
+void sh_script_api_body_set_gravity(sh_body_gravity_fn fn);
+void sh_script_body_af_started(void *figure);
+
+/* Register the body methods. */
 void sh_script_api_body_register(void);
 
 /* 1 when the entity has a gore component the game's types describe. */

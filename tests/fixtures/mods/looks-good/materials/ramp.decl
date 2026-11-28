@@ -1,0 +1,5 @@
+{
+	type		particle
+	transmap	images/fx/spark.tga
+	colourramp	images/fx/embers_mask.tga
+}

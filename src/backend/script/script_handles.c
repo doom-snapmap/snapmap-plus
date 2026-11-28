@@ -275,6 +275,20 @@ int sh_script_handle_names(sh_script_handle h, char *out, size_t cap)
     return n;
 }
 
+int sh_script_handle_has_def(sh_script_handle h, const char *name)
+{
+    int i, matches = 0;
+    size_t len = strlen(name);
+    AcquireSRWLockShared(&g_lock);
+    i = index_of(h);
+    if (i >= 0 && g_e[i].names) {
+        const char *chain = g_e[i].names;
+        matches = strcspn(chain, "\n") == len && !strncmp(chain, name, len);
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return matches;
+}
+
 int sh_script_handle_known(sh_script_handle h)
 {
     int known;

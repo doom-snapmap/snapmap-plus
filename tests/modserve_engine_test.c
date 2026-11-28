@@ -466,6 +466,67 @@ static void test_reparse_drops_type_info(void)
     CHECK(r.reparsed == 1 && def->loads == 1 && g_typeinfo_dropped == 1);
 }
 
+static void test_loaded_skeleton_generation(void)
+{
+    const char *path = "generated/skeleton/md6/mods/abcdefgh/test.bmd6skl";
+    const char *other = "0000000000000000111111111111111122222222222222223333333333333333";
+    char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
+    sh_mb_bundle bundle;
+    sh_modserve_refresh refresh;
+    sh_modledger_ident served;
+    fe_res *rig;
+    const char *hash;
+    void *head = g_manager;
+    fe_reset();
+    g_res_head = &head;
+    *(const char **)(g_manager + ME_LIST_TYPE) = "skeleton";
+    *(const char **)(g_manager + ME_LIST_CLASS) = "idMD6Skel";
+    CHECK(mt_temp_dir("rigrefresh", root, sizeof root));
+    snprintf(mod, sizeof mod, "%s\\pack", root);
+    mt_write(mod, "mod.json", "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"abcdefgh\"}}");
+    mt_write(mod, "meshes\\test.bmd6skl", "test rig");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle));
+    CHECK(sh_mb_write(&bundle, mod, &why));
+    CHECK(sh_modserve_index_build(root) == 1);
+    hash = bundle.hash;
+    sh_modserve_scope_enable(1);
+    sh_modserve_scope_set(&hash, 1, 1);
+    CHECK(me_now_ident(path, &served));
+    rig = fe_add("md6/mods/abcdefgh/test.md6skl", 1, 0);
+    CHECK(sh_modledger_record("GENERATED\\skeleton\\md6\\mods\\abcdefgh\\test.bmd6skl", &served));
+    CHECK(!me_rig_conflict(&hash, 1, 0));
+    sh_mb_free(&bundle);
+    mt_write(mod, "entities\\unrelated.decl", "{ edit = {} }");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle) && sh_mb_write(&bundle, mod, &why));
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_scope_set(&hash, 1, 1);
+    CHECK(!me_rig_conflict(&hash, 1, 0));
+    sh_mb_free(&bundle);
+    mt_write(mod, "meshes\\test.bmd6skl", "new rig");
+    CHECK(sh_mb_build(mod, NULL, NULL, &bundle) && sh_mb_write(&bundle, mod, &why));
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_scope_set(&hash, 1, 1);
+    CHECK(me_rig_conflict(&hash, 1, 0) && me_rig_conflict(NULL, 0, 1));
+    CHECK(!me_rig_conflict(&other, 1, 0));
+    CHECK(sh_modserve_refresh_after_rescan(&refresh) == 2 && refresh.needs_restart == 1);
+    CHECK(!strcmp(refresh.note, SH_MODSERVE_RIG_RESTART));
+    CHECK(sh_modserve_scope_apply("map load") == SH_MODSERVE_RESTART_REQUIRED);
+    CHECK(modserve_activate_bundles(&hash, 1) == SH_MODSERVE_RESTART_REQUIRED);
+    CHECK(modserve_activate_bundles(NULL, 0) == 0);
+    CHECK(!rig->loads);
+    rig->state = 2;
+    CHECK(!me_rig_conflict(&hash, 1, 0) && !me_rig_conflict(NULL, 0, 1));
+    sh_modledger_reset();
+    g_res_head = NULL;
+    sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    sh_mb_free(&bundle);
+    free(why);
+    mt_remove_tree(mod);
+    CHECK(sh_modserve_index_build(root) == 0);
+    mt_remove_tree(root);
+}
+
 static void test_refresh_looks_up_only_held_decls(void)
 {
     const char *request = "generated/decls/entitydef/props/test.decl";
@@ -657,6 +718,7 @@ int main(void)
     test_op_load_levels();
     test_reparse_drops_type_info();
     test_refresh_looks_up_only_held_decls();
+    test_loaded_skeleton_generation();
     test_palette_repairs_early_default_without_mods();
     test_keep_ref_map_heap();
     test_held_model_kept();

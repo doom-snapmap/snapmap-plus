@@ -7,6 +7,7 @@
 #include <string.h>
 #include "../../common/text.h"
 #include "script_api_combat.h"
+#include "script_summon.h"
 #include "script_api_common.h"
 #include "script_hooks.h"
 #include "script_api_ai.h"   /* ai:fire parks the demon it fires from */
@@ -54,6 +55,36 @@ int sh_fx_sound_held(int type, unsigned flags, int restart_before_end)
 {
     const unsigned playing = SH_FX_ACTION_REQUESTED | SH_FX_ACTION_STARTED;
     return type == SH_FX_TYPE_SOUND && (flags & playing) == playing && !restart_before_end;
+}
+
+void *sh_fx_model_birth(const void *manager, int index, uint32_t previous_random)
+{
+    const uint8_t *mgr = (const uint8_t *)manager;
+    const uint8_t *decl, *item, *actions, *clock;
+    const char *name;
+    if (!mgr || index < 0 || *(const uint32_t *)(mgr + SH_FX_MGR_RANDOM) == previous_random) return NULL;
+    decl = *(const uint8_t * const *)(mgr + SH_FX_MGR_DECL);
+    if (!decl || index >= *(const int *)(decl + SH_FX_DECL_COUNT)) return NULL;
+    item = *(const uint8_t * const *)(decl + SH_FX_DECL_ITEMS);
+    if (!item) return NULL;
+    item += (size_t)index * SH_FX_ITEM_SIZE;
+    if (*(const int *)(item + SH_FX_ITEM_TYPE) != SH_FX_TYPE_MODEL || !*(void * const *)(item + SH_FX_ITEM_CUSTOM_TABLE2)) return NULL;
+    clock = *(const uint8_t * const *)(item + SH_FX_ITEM_CUSTOM_PARM);
+    if (!clock || !(name = *(const char * const *)(clock + SH_COMBAT_DECL_NAME)) || _stricmp(name, "gpuparticletexanimparms0")) return NULL;
+    name = *(const char * const *)(decl + SH_COMBAT_DECL_NAME);
+    if (!name || _strnicmp(name, "mods/", 5)) return NULL;
+    actions = *(const uint8_t * const *)(mgr + SH_FX_MGR_ACTIONS);
+    return actions ? *(void * const *)(actions + (size_t)index * SH_FX_ACTION_SIZE + SH_FX_ACTION_MODEL) : NULL;
+}
+
+float sh_fx_model_seed(uint32_t random, uint32_t birth)
+{
+    uint32_t bits = random + birth * 0x9e3779b9u;
+    bits ^= bits >> 16;
+    bits *= 0x85ebca6bu;
+    bits ^= bits >> 13;
+    bits *= 0xc2b2ae35u;
+    return (float)((bits ^ (bits >> 16)) >> 8) / 16777216.0f;
 }
 
 static int fx_hard_matches(const char *entry, const char *name)
@@ -122,11 +153,12 @@ typedef struct twitch_profile {
     size_t count;
     twitch_row rows[];
 } twitch_profile;
-typedef struct hit_val { sh_script_handle attacker; char *decl; twitch_profile *twitch; } hit_val;
+typedef struct hit_val { sh_script_handle attacker; char *decl; twitch_profile *twitch; int ragdoll_armed; } hit_val;
 
 static SRWLOCK g_rec_lock = SRWLOCK_INIT;
 static rec_map g_launch = { NULL, NULL, sizeof(launch_val), 0, 0 };
 static rec_map g_hits = { NULL, NULL, sizeof(hit_val), 0, 0 };
+static volatile LONG g_armed_ragdolls;
 static rec_map g_dead = { NULL, NULL, 1, 0, 0 };
 static sh_script_handle g_fire_owner;    /* ai:fire waiting for its own launch, 0 none */
 static uint32_t g_fire_id = SH_SCRIPT_SPAWN_ID_NONE;
@@ -224,7 +256,11 @@ static void rec_free(rec_map *m)
 static void hit_forget(sh_script_handle h)
 {
     hit_val *v = (hit_val *)rec_get(&g_hits, h);
-    if (v) { free(v->decl); free(v->twitch); }
+    if (v) {
+        if (v->ragdoll_armed) InterlockedDecrement(&g_armed_ragdolls);
+        free(v->decl);
+        free(v->twitch);
+    }
     rec_del(&g_hits, h);
 }
 
@@ -239,6 +275,33 @@ static void hits_free(void)
         free(v->decl);
     }
     rec_free(&g_hits);
+    InterlockedExchange(&g_armed_ragdolls, 0);
+}
+
+int sh_script_combat_ragdolls_pending(void)
+{
+    return ReadAcquire(&g_armed_ragdolls) != 0;
+}
+
+int sh_script_combat_ragdoll_armed(sh_script_handle owner, int arm)
+{
+    hit_val *v;
+    int changed = 0;
+    if (!owner) return 0;
+    AcquireSRWLockExclusive(&g_rec_lock);
+    v = (hit_val *)(arm ? rec_put(&g_hits, owner) : rec_get(&g_hits, owner));
+    if (v && v->ragdoll_armed != arm) {
+        v->ragdoll_armed = arm;
+        InterlockedExchangeAdd(&g_armed_ragdolls, arm ? 1 : -1);
+        changed = 1;
+    }
+    ReleaseSRWLockExclusive(&g_rec_lock);
+    return changed;
+}
+
+int sh_script_combat_ragdoll_hit(sh_script_handle owner, int result, int on_host)
+{
+    return on_host && result >= 3 && sh_script_combat_ragdoll_armed(owner, 0);
 }
 
 /* The handle table released an entity: its records go. */
@@ -969,6 +1032,18 @@ static int l_tag(lua_State *L)
     return 2;
 }
 
+static int l_tag_frame(lua_State *L)
+{
+    float origin[3], axes[9];
+    const sh_script_engine *engine = eng();
+    void *ent = sh_script_api_entity(L, 1, "tag_frame", NULL);
+    const char *name = sh_script_api_check_text(L, 2, "tag_frame", "the model tag name", SH_SCRIPT_TEXT_ANY);
+    if (!ent || !engine || !engine->tag || engine->tag(ent, name, origin, axes) != 1) return nil1(L);
+    sh_script_api_push_vec(L, origin);
+    for (int i = 0; i < 3; ++i) sh_script_api_push_vec(L, axes + i*3);
+    return 4;
+}
+
 /* The entity must belong to this mod. Its ribbon declaration supplies width and material. */
 static int l_draw_ribbon(lua_State *L)
 {
@@ -999,6 +1074,92 @@ static int l_draw_ribbon(lua_State *L)
     }
     lua_pushboolean(L, emitter && CE(draw_ribbon) && engine && engine->game_time_ms && engine->game_time_ms(&now)
                     && g_ce.draw_ribbon(emitter, now, points, n, rgba));
+    return 1;
+}
+
+static float strip_number(lua_State *L, int table, int index)
+{
+    lua_rawgeti(L, table, index);
+    float v = (float)luaL_checknumber(L, -1);
+    lua_pop(L, 1);
+    if (!isfinite(v)) luaL_error(L, "draw_ribbon_strip needs finite coordinates");
+    return v;
+}
+
+static int l_draw_ribbon_strip(lua_State *L)
+{
+    const sh_script_engine *engine = eng();
+    void *emitter = sh_script_api_owned(L, 1, "draw_ribbon_strip", "draw with", NULL);
+    sh_ribbon_knot knots[128];
+    int now;
+    luaL_checktype(L, 2, LUA_TTABLE);
+    size_t count = lua_rawlen(L, 2);
+    if (count < 2 || count > 128) return sh_script_refuse(L, "draw_ribbon_strip needs between 2 and 128 knots");
+    luaL_checktype(L, 3, LUA_TTABLE);
+    float v[2] = {strip_number(L, 3, 1), strip_number(L, 3, 2)};
+    float shift[3] = {0};
+    uint32_t frame = 0;
+    if (!lua_isnoneornil(L, 4)) {
+        luaL_checktype(L, 4, LUA_TTABLE);
+        float cell = strip_number(L, 4, 1), weight = strip_number(L, 4, 2);
+        if (cell < 0 || cell > 255 || cell != floorf(cell) || weight < 0 || weight > 1)
+            return sh_script_refuse(L, "draw_ribbon_strip needs a flipbook cell from 0 to 255 and blend from 0 to 1");
+        frame = sh_ribbon_frame((unsigned)cell, weight);
+    }
+    if (!lua_isnoneornil(L, 5)) {
+        float pivot[3], eye[3];
+        luaL_checktype(L, 5, LUA_TTABLE);
+        lua_getfield(L, 5, "origin");
+        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a particle origin", pivot);
+        lua_pop(L, 1);
+        lua_getfield(L, 5, "distance");
+        float distance=(float)luaL_checknumber(L, -1);
+        lua_pop(L, 1);
+        if (!isfinite(distance) || !isfinite(pivot[0]) || !isfinite(pivot[1]) || !isfinite(pivot[2]))
+            return sh_script_refuse(L, "draw_ribbon_strip needs a finite view offset");
+        if (distance && CE(view_position) && g_ce.view_position(pivot,eye))
+            sh_ribbon_view_shift(pivot,eye,distance,shift);
+    }
+    for (size_t i = 0; i < count; ++i) {
+        knots[i].flipbook = frame;
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        int row = lua_gettop(L);
+        lua_rawgeti(L, row, 1);
+        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a left edge", knots[i].left);
+        lua_pop(L, 1);
+        lua_rawgeti(L, row, 2);
+        sh_script_api_check_vec(L, -1, "draw_ribbon_strip", "a right edge", knots[i].right);
+        lua_pop(L, 1);
+        for (int n = 0; n < 3; ++n) {
+            knots[i].left[n]+=shift[n];
+            knots[i].right[n]+=shift[n];
+            if (!isfinite(knots[i].left[n]) || !isfinite(knots[i].right[n]))
+                return sh_script_refuse(L, "draw_ribbon_strip needs finite coordinates");
+        }
+        if (frame) {
+            lua_getfield(L, row, "width");
+            if (lua_isnil(L, -1)) {
+                const float *a=knots[i].left, *b=knots[i].right;
+                knots[i].width=hypotf(hypotf(a[0]-b[0],a[1]-b[1]),a[2]-b[2]);
+            } else {
+                knots[i].width=(float)luaL_checknumber(L, -1);
+            }
+            lua_pop(L, 1);
+            if (!isfinite(knots[i].width)) return sh_script_refuse(L, "draw_ribbon_strip needs a finite width");
+        }
+        knots[i].u = strip_number(L, row, 3);
+        lua_rawgeti(L, row, 4);
+        if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TTABLE);
+        for (int n = 0; n < 4; ++n) {
+            float value = lua_isnil(L, -1) ? 1.f : strip_number(L, lua_gettop(L), n + 1);
+            if (value < 0 || value > 1) return sh_script_refuse(L, "draw_ribbon_strip colour must be between zero and one");
+            knots[i].rgba[n] = value;
+        }
+        lua_pop(L, 2);
+    }
+    lua_pushboolean(L, emitter && CE(draw_ribbon_strip) && engine && engine->game_time_ms && engine->game_time_ms(&now)
+                    && g_ce.draw_ribbon_strip(emitter, now, knots, count, v));
     return 1;
 }
 
@@ -1417,7 +1578,9 @@ void sh_script_combat_register(void)
         { SH_SCRIPT_API_GLOBAL, "sound", l_sound },
         { SH_SCRIPT_API_METHOD, "damage", l_damage },
         { SH_SCRIPT_API_METHOD, "tag", l_tag },
+        { SH_SCRIPT_API_METHOD, "tag_frame", l_tag_frame },
         { SH_SCRIPT_API_METHOD, "draw_ribbon", l_draw_ribbon },
+        { SH_SCRIPT_API_METHOD, "draw_ribbon_strip", l_draw_ribbon_strip },
         { SH_SCRIPT_API_METHOD, "pain", l_pain },
         { SH_SCRIPT_API_METHOD, "twitch_response", l_twitch_response },
         { SH_SCRIPT_API_METHOD, "can_see_from", l_can_see_from },
@@ -1431,6 +1594,7 @@ void sh_script_combat_register(void)
     int i;
     if (done) return;
     done = 1;
+    sh_script_summon_register();
     for (i = 0; i < (int)(sizeof calls / sizeof calls[0]); i++) sh_script_api_add(calls[i].kind, calls[i].name, calls[i].fn);
 }
 
@@ -1616,31 +1780,54 @@ static int c_is_projectile(void *ent)
     return cls && sh_script_reflect_is_a(cls, "idProjectile");
 }
 
-static int c_draw_ribbon(void *ent, int time_ms, const float (*points)[3], size_t count, const float rgba[4])
+static int draw_ribbon(void *ent, int time_ms, const float (*points)[3], const sh_ribbon_knot *strip,
+                       size_t count, const float rgba[4], const float v[2])
 {
     typedef void (*release_fn)(void *);
     typedef void (*begin_fn)(void *, int, const float *);
     typedef void (*add_fn)(void *, int, const float *, const float *, const float *, const float *);
+    typedef void (*edges_fn)(void *, int, const float *, const float *, const float *, const float *, const float *);
     typedef void (*build_fn)(void *, int, const float *);
     static const float identity[9] = {1,0,0, 0,1,0, 0,0,1}, zero[3] = {0,0,0};
     const char *cls = sh_script_reflect_class_of(ent);
     uint32_t release = SH_RVA(0x1717c30, 0x1718690);
     uint32_t begin = SH_RVA(0x1717bd0, 0x1718630);
     uint32_t add = SH_RVA(0x1717c70, 0x17186d0);
+    uint32_t edges = SH_RVA(0x1816e00, 0x1817bd0);
     uint32_t build = SH_RVA(0x1717c40, 0x17186a0);
     unsigned char *manager;
     size_t i;
     if (!g_base || !release || !begin || !add || !build || !cls || strcmp(cls, "idRibbonEmitter")) return 0;
     manager = (unsigned char *)ent + 0x1140;
-    if (!read_ptr(manager, 8) || !read_ptr(manager, 16) || !read_ptr(manager, 24)) return 0;
+    void *model = read_ptr(manager, 16);
+    if (!read_ptr(manager, 8) || !model || !read_ptr(manager, 24) || (strip && !edges)) return 0;
     /* The stock laser rebuilds its current centre line this way on both supported renderers. */
     ((release_fn)(g_base + release))(manager);
-    ((begin_fn)(g_base + begin))(manager, time_ms, points[0]);
-    if (!read_ptr(manager, 0)) return 0;
-    for (i = 0; i < count; i++)
-        ((add_fn)(g_base + add))(manager, time_ms, points[i], identity, zero, rgba);
+    ((begin_fn)(g_base + begin))(manager, time_ms, strip ? strip[count-1].left : points[0]);
+    void *instance = read_ptr(manager, 0);
+    if (!instance) return 0;
+    int before = strip ? sh_ribbon_beam_count(model) : 0;
+    if (before < 0 || before >= 64) return 0;
+    if (strip) {
+        /* The draw walks the newest knot first. */
+        for (i = count; i-- > 0;)
+            ((edges_fn)(g_base + edges))(instance, time_ms, strip[i].left, strip[i].right, identity, zero, strip[i].rgba);
+    } else {
+        for (i = 0; i < count; i++)
+            ((add_fn)(g_base + add))(manager, time_ms, points[i], identity, zero, rgba);
+    }
     ((build_fn)(g_base + build))(manager, time_ms, identity);
-    return 1;
+    return !strip || sh_ribbon_strip_uv(model, before, strip, count, v);
+}
+
+static int c_draw_ribbon(void *ent, int ms, const float (*points)[3], size_t count, const float rgba[4])
+{
+    return draw_ribbon(ent, ms, points, NULL, count, rgba, NULL);
+}
+
+static int c_draw_ribbon_strip(void *ent, int ms, const sh_ribbon_knot *knots, size_t count, const float v[2])
+{
+    return draw_ribbon(ent, ms, NULL, knots, count, NULL, v);
 }
 
 static int c_pain_reaction(void *ai)
@@ -1736,18 +1923,19 @@ static void fx_action_stop_detour(void *mgr, int index, int now, unsigned char i
     g_fx_stop_orig(mgr, index, now, immediate, recycle);
 }
 
-/* The FX manager's request of one action, eight arguments forwarded unchanged. A request of a sound item of a
- * decl named with end_effects_at_once whose sound is playing is not passed on (sh_fx_sound_held): the game would
- * start a second sound over the first and never stop it. */
+/* A held sound keeps its voice. An accepted model birth gets one seed on its private render model. */
 typedef void (*fx_action_request_fn)(void *mgr, intptr_t index, void *a3, void *a4, intptr_t a5, intptr_t a6,
                                      void *a7, intptr_t a8);
 static fx_action_request_fn g_fx_request_target, g_fx_request_orig;
 static int g_fx_request_failed;
+static void (*g_fx_model_vector)(void *, void *, const float *);
+static volatile LONG g_fx_model_births;
 
 static void fx_action_request_detour(void *mgr, intptr_t index, void *a3, void *a4, intptr_t a5, intptr_t a6,
                                      void *a7, intptr_t a8)
 {
     int i = (int)index;
+    uint32_t random_before = mgr && g_fx_model_vector ? *(const uint32_t *)((const uint8_t *)mgr + SH_FX_MGR_RANDOM) : 0;
     if (g_fx_hard_n && mgr && i >= 0) {
         int held = 0;
         __try {
@@ -1765,6 +1953,17 @@ static void fx_action_request_detour(void *mgr, intptr_t index, void *a3, void *
         if (held) return;
     }
     g_fx_request_orig(mgr, index, a3, a4, a5, a6, a7, a8);
+    if (g_fx_model_vector) {
+        void *model = sh_fx_model_birth(mgr, i, random_before);
+        if (model) {
+            void *parm = c_decl("renderParm", "gpuparticletexanimparms1");
+            if (parm) {
+                uint32_t random = *(const uint32_t *)((const uint8_t *)mgr + SH_FX_MGR_RANDOM);
+                float value[4] = { sh_fx_model_seed(random, (uint32_t)InterlockedIncrement(&g_fx_model_births)), 0, 0, 0 };
+                g_fx_model_vector(model, parm, value);
+            }
+        }
+    }
 }
 
 /* The request hook, once per session; a failure leaves the stop hook as it is. */
@@ -1775,32 +1974,28 @@ static int fx_request_hook(void)
     if (g_fx_request_failed) return 0;
     if (!g_fx_request_target) {
         g_fx_request_failed = 1;
-        combat_log("Mod scripts: end_effects_at_once leaves sound requests to the game in this session: the game function "
-                   "it needs was not found in this executable.");
+        combat_log("Effects: the game's action request function was not found.");
         return 0;
     }
     if (memcmp((const void *)g_fx_request_target, k_combat_fx_request_prologue, SH_COMBAT_FX_REQUEST_STOLEN)) {
         g_fx_request_failed = 1;
-        combat_log("Mod scripts: end_effects_at_once leaves sound requests to the game in this session: the game function "
-                   "it needs is not the expected one (another tool may have changed it).");
+        combat_log("Effects: the game's action request function has an unexpected entry point.");
         return 0;
     }
     tramp = hook_prepare((void *)g_fx_request_target, (void *)fx_action_request_detour, SH_COMBAT_FX_REQUEST_STOLEN);
     if (!tramp) {
         g_fx_request_failed = 1;
-        combat_log("Mod scripts: end_effects_at_once leaves sound requests to the game in this session; the hook could not "
-                   "be prepared (%s).", hook_last_failure());
+        combat_log("Effects: could not prepare action requests (%s).", hook_last_failure());
         return 0;
     }
     g_fx_request_orig = (fx_action_request_fn)tramp;
     if (hook_commit(tramp) != B2_PATCH_OK) {
         if (hook_unpatch(tramp)) g_fx_request_orig = NULL;
         g_fx_request_failed = 1;
-        combat_log("Mod scripts: end_effects_at_once leaves sound requests to the game in this session; the hook could not "
-                   "be installed.");
+        combat_log("Effects: could not install action requests.");
         return 0;
     }
-    combat_log("SCRIPTS: end_effects_at_once request hook installed at %p", (void *)g_fx_request_target);
+    combat_log("Effects: action requests ready.");
     return 1;
 }
 
@@ -1861,7 +2056,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
 {
     static const sh_script_combat_engine engine = {
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
-        c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight
+        c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight,
+        c_draw_ribbon_strip, sh_ribbon_view_position
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -1900,6 +2096,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_fx_stop_target = (fx_action_stop_fn)r.addr;   /* without it and the request end_effects_at_once answers false */
     if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FX_ACTION_REQUEST], &r) == SIG_OK)
         g_fx_request_target = (fx_action_request_fn)r.addr;   /* without it sound requests stay the game's */
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_MODEL_VECTOR], &r) == SIG_OK)
+        g_fx_model_vector = (void (*)(void *, void *, const float *))r.addr;
     g_decl_anchor = (const uint8_t *)clean(results, count, "DeclRegistryAnchor");
     g_decl_register = clean(results, count, "DeclRegisterFile");
     g_decl_type = (type_fn)clean(results, count, "DeclTypeByName");
@@ -1926,6 +2124,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
                    "every condition");
     }
     sh_script_combat_set_engine(&engine);
+    if (!g_fx_model_vector || !fx_request_hook())
+        sh_feature_off("model particle random start frames", "the game's model effect calls were unavailable");
     sh_script_combat_register();
     backend_log("SCRIPTS: combat calls resolved");
     return 1;

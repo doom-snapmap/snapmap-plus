@@ -44,6 +44,7 @@ typedef struct sh_rf_host {
     int (*follow_ref)(void *ctx, const void *addr, const char *declared, const void **object, const char **cls);
     /* The own class of the object a pointer of declared type `declared` points at; NULL keeps the declared one. */
     const char *(*object_class)(void *ctx, const void *object, const char *declared);
+    const void *(*body_clip)(void *ctx, const void *physics, uint32_t bounds_offset);
 } sh_rf_host;
 
 enum {
@@ -89,11 +90,13 @@ int sh_rf_element(const sh_rf_host *h, const sh_rf_loc *list, uint32_t index, sh
 /* How many elements a LIST or ARRAY holds; -1 when unreadable. */
 long long sh_rf_count(const sh_rf_host *h, const sh_rf_loc *list);
 
-/* The collision box of an entity: the bounds of the first clip model of its physics (`aiVolatile.physics.object`,
- * else `defaultPhysicsObj`; `clipModels` first set pointer, or `clipModel`), in the entity's own frame. All names
- * come from the game's type tables. 1 with the box; 0 with err. */
-int sh_rf_bounds(const sh_rf_host *h, const void *object, const char *cls, float mins[3], float maxs[3],
-                 char *err, size_t err_cap);
+typedef struct sh_rf_bounds_layout {
+    uint32_t physics, bounds;
+    int ready;
+} sh_rf_bounds_layout;
+
+/* The active primary collision model's local box. The layout belongs to this type table. */
+int sh_rf_bounds(const sh_rf_host *h, sh_rf_bounds_layout *layout, const void *entity, float mins[3], float maxs[3]);
 
 /* idList / idStaticList header and idManagedClassPtr layout (both renderers). */
 #define SH_RF_LIST_PTR     0x00u

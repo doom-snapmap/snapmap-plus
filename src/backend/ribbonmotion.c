@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <string.h>
 #include "ribbonmotion.h"
+#include "ribbon_strip.h"
+#include "ribbon_path.h"
 #include "patch.h"
 #include "entity.h"
 
@@ -11,13 +13,21 @@ static birth_fn original_birth;
 typedef void (*draw_fn)(void *, int, void *, const float *, const float *);
 static draw_fn original_draw;
 static double (*view_distance)(const float *);
+static volatile LONG path_draws, path_missing_tables, path_missing_view;
+
+void sh_ribbon_path_stats(long *draws, long *missing_tables, long *missing_view)
+{
+    *draws=InterlockedCompareExchange(&path_draws,0,0);
+    *missing_tables=InterlockedCompareExchange(&path_missing_tables,0,0);
+    *missing_view=InterlockedCompareExchange(&path_missing_view,0,0);
+}
 
 typedef struct { void **callbacks; int count, capacity; } fx_views;
 typedef unsigned char (*game_ready_fn)(void *);
 typedef const fx_views *(*game_views_fn)(void *);
 typedef void (*view_pose_fn)(void *, float *, float *);
 
-static double distance_to_views(void *game, const float *point)
+static double nearest_view(void *game, const float *point, float *position)
 {
     if (!game) return 0;
     void **methods = *(void ***)game;
@@ -36,12 +46,29 @@ static double distance_to_views(void *game, const float *point)
         pose(view, origin, axis);
         double x = (double)origin[0] - point[0], y = (double)origin[1] - point[1], z = (double)origin[2] - point[2];
         double squared = x*x + y*y + z*z;
-        if (squared < nearest) nearest = squared;
+        if (squared < nearest) {
+            nearest = squared;
+            if (position) memcpy(position, origin, sizeof origin);
+        }
     }
     return isfinite(nearest) ? sqrt(nearest) : 0;
 }
 
+static double distance_to_views(void *game, const float *point) { return nearest_view(game, point, NULL); }
+
 #ifndef SH_RIBBON_MOTION_TEST
+extern void *sh_script_registered_table(const char *name);
+
+int sh_ribbon_view_position(const float *point, float *position)
+{
+    position[0] = NAN;
+    __try { nearest_view(sh_entity_gamemgr(), point, position); }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return 0;
+    }
+    return isfinite(position[0]) && isfinite(position[1]) && isfinite(position[2]);
+}
+
 static double active_view_distance(const float *point)
 {
     /* World FX use the nearest active view. Its callback supplies the final camera including view offsets. */
@@ -140,6 +167,41 @@ typedef struct {
 } beam_segment;
 C_ASSERT(sizeof(beam_segment) == 0x74);
 
+int sh_ribbon_beam_count(const void *model)
+{
+    const render_list *beams = model ? (const render_list *)((const char *)model + 0xe90) : NULL;
+    if (!beams || beams->count < 0 || beams->count > beams->capacity || beams->count > 64) return -1;
+    return beams->count;
+}
+
+int sh_ribbon_strip_uv(void *model, int before, const sh_ribbon_knot *knots, size_t count, const float v[2])
+{
+    if (before < 0 || before >= 64 || count < 2 || count > 128 || sh_ribbon_beam_count(model) != before + 1) return 0;
+    render_list *beams = (render_list *)((char *)model + 0xe90);
+    if (!beams->data) return 0;
+    render_list *strip = (render_list *)(beams->data + (size_t)before * 0x3a28);
+    if (!strip->data || strip->count != (int)count - 1 || strip->count > strip->capacity) return 0;
+    beam_segment *faces = (beam_segment *)strip->data;
+    for (int i = 0; i < strip->count; ++i) {
+        faces[i].u[0] = knots[i].u;
+        faces[i].u[1] = knots[i+1].u;
+        memcpy(faces[i].v, v, sizeof faces[i].v);
+        uint32_t frame = knots[i].flipbook;
+        if (frame) {
+            float a = knots[i].width, b = knots[i+1].width, scale = fmaxf(fabsf(a),fabsf(b));
+            uint8_t start = scale > 0 ? (uint8_t)(128 + lroundf(127.f*(a/scale))) : 128;
+            uint8_t end = scale > 0 ? (uint8_t)(128 + lroundf(127.f*(b/scale))) : 128;
+            for (unsigned j = 0; j < 4; ++j) {
+                faces[i].tangent[j][0] = (uint8_t)(frame >> 16);
+                faces[i].tangent[j][1] = (uint8_t)(frame >> 8);
+                faces[i].tangent[j][2] = (uint8_t)frame;
+                faces[i].tangent[j][3] = j<2 ? start : end;
+            }
+        }
+    }
+    return 1;
+}
+
 static float mix(float a, float b, float t)
 {
     return a + t * (b - a);
@@ -200,6 +262,19 @@ static void ribbon_draw(void *ribbon, int time, void *model, const float *axis, 
     int subdivisions = 1;
     int mask_alpha = -1;
     float factor = 1;
+    if (model && decl && *(const float *)(decl+0xd4)==SH_RIBBON_LOCAL_PATH && sh_ribbon_motion_owned(*(const char *const *)(decl+8))) {
+        const rb_path *path=rb_profile(decl);
+        if (!path) return;
+        int previous = sh_ribbon_beam_count(model);
+        original_draw(ribbon, time, model, axis, origin);
+        if (previous >= 0 && sh_ribbon_beam_count(model) == previous + 1) {
+            sh_ribbon_knot knots[RB_PATH_KNOTS];
+            float v[2];
+            rb_uv(path,rb_seed(ribbon,path),time-*(const int *)(instance+0x10),knots,v);
+            if (sh_ribbon_strip_uv(model,previous,knots+path->skip,(size_t)path->visible,v)) InterlockedIncrement(&path_draws);
+        }
+        return;
+    }
     if (model && params && params->marker == SH_RIBBON_WIDTH_ENVELOPE &&
         sh_ribbon_motion_owned(*(const char *const *)(decl + 8))) {
         const float *v = params->magic;
@@ -291,6 +366,46 @@ static void ribbon_birth(void *ribbon, int time, const float *a, const float *b,
                          const float *axis, const float *velocity, const float *colour)
 {
     const char *decl = *(const char *const *)((const char *)ribbon + 0x48);
+    if (a==b && a && axis && decl && *(const float *)(decl+0xd4)==SH_RIBBON_LOCAL_PATH && sh_ribbon_motion_owned(*(const char *const *)(decl+8))) {
+        const rb_path *path=rb_profile(decl);
+        if (!path) { InterlockedIncrement(&path_missing_tables); return; }
+        float eye[3];
+        if (!path_view || !path_view(a,eye)) { InterlockedIncrement(&path_missing_view); return; }
+        sh_ribbon_knot knots[RB_PATH_KNOTS];
+        int age=time-*(const int *)((const char *)ribbon+0x10);
+        rb_knots(path,rb_seed(ribbon,path),time,age,a,axis,eye,knots);
+        float tint[4];
+        if (path->finite && colour) {
+            float gain=rb_track(path,2,age), alpha=rb_track(path,3,age);
+            for (int j=0;j<3;j++) {
+                float brightness=gain;
+                if (path->radiance[3] != 0) {
+                    float ratio=(1+path->radiance[j]*gain)/(1+path->radiance[j]);
+                    brightness=alpha*ratio*(path->radiance[3] == 2.f ? ratio : 1.f);
+                }
+                tint[j]=colour[j]*brightness;
+            }
+            tint[3]=colour[3]*alpha;
+            colour=tint;
+        }
+        /* Each tick supplies the complete moving strip. Its ordinary FX action owns start, stop and fade. */
+        char *instance = (char *)ribbon;
+        *(int *)(instance+0x1c)=0;
+        *(int *)(instance+0x20)=-1;
+        *(int *)(instance+0x2c)=-1;
+        for (int i=path->skip+path->visible; i-- > path->skip;) {
+            const float *node_colour=colour;
+            float faded[4];
+            if ((path->view_angle_fade < 1.f || path->knot_opacity) && colour) {
+                float angle=path->view_angle_fade < 1.f ? knots[i].facing : 1.f;
+                float intensity=angle*(path->knot_opacity ? path->value[5][i] : 1.f);
+                for (int j=0;j<4;j++) faded[j]=colour[j]*intensity;
+                node_colour=faded;
+            }
+            original_birth(ribbon,time,knots[i].left,knots[i].right,axis,velocity,node_colour);
+        }
+        return;
+    }
     if (a == b && decl && sampled_birth((char *)ribbon, decl, time, a, axis, velocity, colour)) return;
     ribbon_node(ribbon, time, a, b, axis, velocity, colour);
 }
@@ -299,6 +414,8 @@ static void ribbon_birth(void *ribbon, int time, const float *a, const float *b,
 int sh_ribbon_motion_install(const sig_result *results, size_t count)
 {
     view_distance = active_view_distance;
+    path_view = sh_ribbon_view_position;
+    path_table = sh_script_registered_table;
     const sig_result *site = sig_lookup(results, count, "RibbonNodeBirth");
     const sig_result *draw = sig_lookup(results, count, "RibbonDrawBeam");
     if (!original_birth) {

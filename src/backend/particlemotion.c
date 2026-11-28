@@ -9,6 +9,7 @@
 #include <math.h>
 
 #include "particlemotion.h"
+#include "particlemesh_uv.h"
 #include "script/script_api_common.h"
 #include "backend_log.h"
 #include "hook.h"
@@ -55,6 +56,9 @@ static void context_detour(void *job, char sorted, const float *origin, const fl
     } __except (EXCEPTION_EXECUTE_HANDLER) { t_model_context = NULL; }
 }
 static volatile LONG g_moved, g_collided, g_killed, g_children;
+static volatile LONG g_mesh_uv, g_mesh_limited, g_mesh_fallback;
+static volatile LONG g_mesh_trace, g_mesh_samples;
+static volatile LONG64 g_mesh_ticks;
 static volatile LONG g_said_local, g_say_local, g_said_planes;
 static volatile LONG g_trace;            /* particles still to be written to the log (sh_particles trace N) */
 static volatile LONG g_trace_ctx;        /* contexts still to be dumped with them (the first few of a trace) */
@@ -126,7 +130,7 @@ typedef struct pm_start {
  * child born at its parent's place), then the stage's simulated motion against the scene's planes. Returns 1 when
  * it died on a surface; *have says whether planes were used. */
 static int flight(void **context, const uint8_t *stage, const uint32_t *born, float age, float life,
-                  const float *from, float p[3], float v[3], int *have, pm_start *start)
+                  const float *from, const float *parent_vel, float p[3], float v[3], int *have, pm_start *start)
 {
     sh_motion m;
     sh_motion_frame fr;
@@ -144,7 +148,7 @@ static int flight(void **context, const uint8_t *stage, const uint32_t *born, fl
     for (i = 0; i < 3; i++) v0[i] = (p1[i] - p0[i]) / (model ? span : span * scale);
     if (model) for (i = 0; i < 3; i++) p0[i] = fr.origin[i] + (p0[i] - fr.origin[i]) * scale;
     sh_motion_launch(&m, born[5], v0, &fr);
-    if (from) for (i = 0; i < 3; i++) p0[i] = from[i] + (p0[i] - fr.origin[i]);
+    if (from) sh_family_birth(stage, fr.origin, from, parent_vel, p0, v0);
     if (start) {
         memcpy(start->p0, p0, sizeof start->p0);
         memcpy(start->v0, v0, sizeof start->v0);
@@ -238,13 +242,13 @@ static void fold(float *verts)          /* a particle that is not there: its qua
 
 /* Finds where a child particle's parent was when the child was born (particlemotion.h). Returns 1 with the place,
  * 0 when the parent did not yet exist (the child is not drawn), -1 for a non-family. */
-static int parent_place(void **context, const uint8_t *child, const uint32_t *born, float at[3])
+static int parent_place(void **context, const uint8_t *child, const uint32_t *born, float at[3], float vel[3])
 {
     const uint8_t *parent = sh_family_parent(child);
     uint8_t pctx[CTX_COPY];
     uint32_t prec[8];
     sh_motion_frame fr;
-    float delta, plife, x, vel[3];
+    float delta, plife, x;
     int p, have;
     if (!parent || sh_family_role(parent) != 1) return -1;          /* not a family: drawn as its own */
     if (!sh_family_link(child, parent, (int)born[0], &p, &delta)) return -1;
@@ -262,7 +266,7 @@ static int parent_place(void **context, const uint8_t *child, const uint32_t *bo
     memcpy(&prec[3], &x, sizeof x);
     memcpy(&prec[4], &x, sizeof x);
     prec[5] = prec[6] = sh_family_seed(sh_family_salt(fr.origin, parent), p);
-    p = flight((void **)pctx, parent, prec, delta, plife, NULL, at, vel, &have, NULL) ? 0 : 1;
+    p = flight((void **)pctx, parent, prec, delta, plife, NULL, NULL, at, vel, &have, NULL) ? 0 : 1;
     if (t_model_context == (void *)pctx) t_model_context = context;
     return p;
 }
@@ -272,19 +276,19 @@ static void move_quad(void **context, const uint8_t *stage, const uint32_t *born
     sh_motion m;
     sh_motion_frame fr;
     pm_start start;
-    float age, life, pe[3], p[3], v[3], eye[3], from[3];
+    float age, life, pe[3], p[3], v[3], eye[3], from[3], parent_vel[3];
     int dead, have, role = sh_family_role(stage), parent = -1;
     memcpy(&age, &born[1], sizeof age);
     memcpy(&life, &born[2], sizeof life);
     if (!(age > 0.0f) || !(life > 0.0f)) return;
     if (role == 2) {
-        parent = parent_place(context, stage, born, from);
+        parent = parent_place(context, stage, born, from, parent_vel);
         if (parent == 0) { fold(verts); return; }
     }
     sh_motion_read(stage, &m);
     read_frame(context, &fr, eye, NULL);
     origin_at(context, born, age, life, pe);
-    dead = flight(context, stage, born, age, life, parent == 1 ? from : NULL, p, v, &have, &start);
+    dead = flight(context, stage, born, age, life, parent == 1 ? from : NULL, parent_vel, p, v, &have, &start);
     if (g_trace > 0 && InterlockedDecrement(&g_trace) >= 0) {
         trace_line(stage, born, age, life, &start, pe, p, v, dead);
         if (g_trace_ctx > 0 && InterlockedDecrement(&g_trace_ctx) >= 0) trace_context(context);
@@ -300,14 +304,37 @@ static void move_quad(void **context, const uint8_t *stage, const uint32_t *born
     InterlockedIncrement(&g_moved);
 }
 
+static int mesh_uv(void **context, const uint8_t *stage, const uint32_t *born, uint8_t *verts, int count)
+{
+    __declspec(align(16)) uint8_t quad_stage[1760], quad[4 * SH_MESH_UV_VERTEX_BYTES];
+    void *quad_context[CTX_COPY / sizeof(void *)], *cursor[2] = {quad, NULL};
+    uint32_t generation[8] = {0};
+    const uint16_t *texture_size;
+    if (count != *(const int *)(stage + 8) || !context[2] || !context[3]) return 0;
+    texture_size = (const uint16_t *)((const uint8_t *)context[2] + 0x3c);
+    memcpy(quad_stage, stage, sizeof quad_stage);
+    memcpy(quad_context, context, sizeof quad_context);
+    memcpy(generation, born, GEN_BYTES);
+    quad_context[0] = quad_stage;
+    *(void **)quad_stage = NULL;
+    *(int *)(quad_stage + 8) = 0;
+    *(void **)(quad_stage + 0x50) = NULL;
+    *(int *)(quad_stage + SH_MOTION_STAGE_ORIENTATION) = 7;
+    quad_stage[SH_MOTION_STAGE_FLAGS] &= (uint8_t)~4;
+    /* Only the job's real mesh is submitted. The local quad supplies the native frame and UV orientation. */
+    if (g_write(quad_context, generation, cursor) != 4) return 0;
+    return sh_mesh_uv_apply(stage, context[3], verts, count, quad, texture_size);
+}
+
 static uint64_t write_detour(void **context, void *generation, void **cursor)
 {
     const uint8_t *stage = context ? (const uint8_t *)context[0] : NULL;
     uint32_t born[8];
     float *verts;
     uint64_t n;
-    if (!sh_motion_asked(stage) || !generation || !cursor) return g_write(context, generation, cursor);
-    if (sh_family_role(stage) == 1) {
+    int mesh = sh_mesh_uv_asked(stage), motion = sh_motion_asked(stage);
+    if ((!mesh && !motion) || !generation || !cursor) return g_write(context, generation, cursor);
+    if (motion && sh_family_role(stage) == 1) {
         /* a parent: its seed is derived from its place, so its children can retrace it */
         __try {
             sh_motion_frame fr;
@@ -321,7 +348,23 @@ static uint64_t write_detour(void **context, void *generation, void **cursor)
     memcpy(born, generation, GEN_BYTES);
     verts = (float *)cursor[0];
     n = g_write(context, generation, cursor);
-    if ((int)n == 4 && verts) {
+    if (mesh && n && verts) {
+        int status;
+        LARGE_INTEGER begin, end;
+        int timed = g_mesh_trace > 0 && InterlockedDecrement(&g_mesh_trace) >= 0;
+        if (timed) QueryPerformanceCounter(&begin);
+        __try { status = mesh_uv(context, stage, born, (uint8_t *)verts, (int)n); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { status = 0; }
+        if (timed) {
+            QueryPerformanceCounter(&end);
+            InterlockedAdd64(&g_mesh_ticks, end.QuadPart - begin.QuadPart);
+            InterlockedIncrement(&g_mesh_samples);
+        }
+        if (status) InterlockedIncrement(&g_mesh_uv);
+        if (status == 2) InterlockedIncrement(&g_mesh_limited);
+        if (!status) InterlockedIncrement(&g_mesh_fallback);
+    }
+    if (motion && (int)n == 4 && verts) {
         __try { move_quad(context, stage, born, verts); }
         __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
@@ -332,6 +375,21 @@ void sh_particlemotion_trace(long n)
 {
     InterlockedExchange(&g_trace, n < 0 ? 0 : (n > 4096 ? 4096 : n));
     InterlockedExchange(&g_trace_ctx, n > 0 ? 4 : 0);
+    InterlockedExchange(&g_mesh_trace, 0);
+    InterlockedExchange64(&g_mesh_ticks, 0);
+    InterlockedExchange(&g_mesh_samples, 0);
+    InterlockedExchange(&g_mesh_trace, n < 0 ? 0 : (n > 4096 ? 4096 : n));
+}
+
+void sh_particlemesh_uv_stats(long *draws, long *limited, long *fallback, long *samples, double *mean_us)
+{
+    LARGE_INTEGER frequency;
+    *draws = InterlockedCompareExchange(&g_mesh_uv, 0, 0);
+    *limited = InterlockedCompareExchange(&g_mesh_limited, 0, 0);
+    *fallback = InterlockedCompareExchange(&g_mesh_fallback, 0, 0);
+    *samples = InterlockedCompareExchange(&g_mesh_samples, 0, 0);
+    QueryPerformanceFrequency(&frequency);
+    *mean_us = *samples ? 1e6 * InterlockedCompareExchange64(&g_mesh_ticks, 0, 0) / frequency.QuadPart / *samples : 0;
 }
 
 long sh_particlemotion_moved(void)

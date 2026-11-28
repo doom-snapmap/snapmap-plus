@@ -3,21 +3,9 @@
 static const char *const RC_TEXTURES[] = { "recolourmask" };
 static const unsigned RC_TEXTURE_COUNT = 1;
 
-static char *rc_replace(const char *text, size_t len, const char *from, const char *to, size_t *n)
-{
-    const char *at = mp_find(text, len, from), *end = text + len;
-    mp_buf b = { 0 };
-    if (!at || mp_find(at + 1, (size_t)(end - at - 1), from)) return NULL;
-    mp_put(&b, text, (size_t)(at - text));
-    mp_puts(&b, to);
-    at += strlen(from);
-    mp_put(&b, at, (size_t)(end - at));
-    return mp_take(&b, n);
-}
-
 static char *rc_decl(const char *text, size_t len, size_t *n)
 {
-    return rc_replace(text, len, "CUSTOMIZATION_EFFECT_CHARACTER( inputs, output_color );",
+    return mp_replace_once(text, len, "CUSTOMIZATION_EFFECT_CHARACTER( inputs, output_color );",
                       "inputs.colorMask.xyz = tex2D( $recolourMask, fragment.texcoord0.xy ).xyz;\n"
                       "\t\t\tCUSTOMIZATION_EFFECT_CHARACTER( inputs, output_color );", n);
 }
@@ -29,10 +17,10 @@ static char *rc_glsl(const char *text, size_t len, unsigned tex_end, unsigned sh
     size_t n;
     if (!(shifted = mp_glsl_bindings(text, len, tex_end, shift, &n))) return NULL;
     snprintf(sampler, sizeof sampler, "%s\nlayout( binding = %u ) uniform sampler2D samp_recolourmask;", end_sampler, tex_end);
-    declared = rc_replace(shifted, n, end_sampler, sampler, &n);
+    declared = mp_replace_once(shifted, n, end_sampler, sampler, &n);
     free(shifted);
     if (!declared) return NULL;
-    out = rc_replace(declared, n, "inputs.colorMask.xyz= sampleColorMask.xyz;",
+    out = mp_replace_once(declared, n, "inputs.colorMask.xyz= sampleColorMask.xyz;",
                      "inputs.colorMask.xyz = texture( samp_recolourmask, vofi_TexCoord0.xy ).xyz;", out_len);
     free(declared);
     return out;

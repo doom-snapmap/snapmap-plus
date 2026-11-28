@@ -62,6 +62,8 @@ sh_script_handle sh_script_handles_ref(uint32_t spawn_id);
 /* The entityDef chain recorded with `h` into out ("" when none). Returns its
  * length, or -1 when h is not a handle of this map. Any thread. */
 int sh_script_handle_names(sh_script_handle h, char *out, size_t cap);
+/* Compare the actor's own recorded declaration, ahead of the declarations it inherits. */
+int sh_script_handle_has_def(sh_script_handle h, const char *name);
 
 /* 1 while h is recorded and not yet reported gone (waiting for its first
  * sweep, or live), else 0. Any thread. */

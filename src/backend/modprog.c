@@ -30,12 +30,19 @@ typedef struct mp_family {
     mp_splice_fn splice;
     const char *decl_needs;        /* why a decl is refused */
     int vertex;
+    mp_glsl_fn vertex_glsl;
+    mp_splice_fn vertex_splice;
+    int allow_new_material_block;
 } mp_family;
 typedef struct mp_base { const char *name; int family; } mp_base;
 static const mp_base MP_BASES[] = {
     { "skinvmtr", 0 }, { "skinvmtrwounds", 0 }, { "uberparticles", 1 },
     { "hairprez", 2 }, { "hairshadow", 2 }, { "hairblending", 2 }, { "uberparticles", 3 }, { "ribbonblend", 4 },
-    { "skinvmtr_custom", 5 }, { "uberparticles", 6 },
+    { "skinvmtr_custom", 5 }, { "uberparticles", 6 }, { "uberparticles", 7 }, { "uberparticles", 8 },
+    { "skinvmtr", 9 }, { "skinvmtrwounds", 9 }, { "eye", 9 }, { "particle/distortion", 10 }, { "ribbonblend", 11 },
+    { "ribbonblend", 12 }, { "snapmapplus/ribbons/ribbonblend", 12 }, { "snapmapplus/flipbook/ribbonblend", 12 },
+    { "basicblendtwoside", 12 },
+    { "snapmapplus/soft/basicblendtwoside", 13 }, { "snapmapplus/soft/basicblendtwoside", 14 },
 };
 #define MP_NBASES (sizeof MP_BASES / sizeof MP_BASES[0])
 
@@ -100,10 +107,13 @@ static const char *const HR_SAMPLERS[] = { "hr_noise" };
 static const char *const HR_VARYINGS[] = { "vofi_TexCoord0" };
 #define HR_NVARYINGS (sizeof HR_VARYINGS / sizeof HR_VARYINGS[0])
 
-/* The render parm decls the product derives (textures only): the defaults a texture a material does not set gives. */
+/* Defaults for render parameters introduced by the product. */
 typedef struct mp_parm { const char *name, *text; } mp_parm;
 static const mp_parm MP_PARM_DECLS[] = {
+    { "ribbonmotionmap",           "{ Tex2D textures/system/flat_normal_noalpha }" },
     { "recolourmask",              "{ Tex2D textures/system/constant_color/black }" },
+    { "rgbemissivemap",            "{ Tex2D textures/system/constant_color/black }" },
+    { "rgbemissiveuv",             "{ Vec { 1, 1, 0, 0 } }" },
     /* No mask, no layer: what an image key the material does not set gives. */
     { "layerblendmask",            "{ Tex2D textures/system/constant_color/black }" },
     { "layerparms",                "{ Tex2D textures/system/constant_color/black }" },
@@ -130,10 +140,21 @@ static const mp_parm MP_PARM_DECLS[] = {
 };
 #define MP_NPARM_DECLS (sizeof MP_PARM_DECLS / sizeof MP_PARM_DECLS[0])
 
+static int mp_vector_text(const char *text, size_t len)
+{
+    size_t i = 0;
+    while (i < len && (text[i] == '{' || text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n')) i++;
+    return i + 3 <= len && !_strnicmp(text + i, "Vec", 3) &&
+           (i + 3 == len || !((text[i + 3] | 32) >= 'a' && (text[i + 3] | 32) <= 'z'));
+}
+
 const char *sh_modprog_vector_parm(unsigned i)
 {
-    (void)i;
-    return NULL;   /* the product's programs declare no vector render parm */
+    for (size_t n = 0; n < MP_NPARM_DECLS; ++n) {
+        const mp_parm *parm = &MP_PARM_DECLS[n];
+        if (mp_vector_text(parm->text, strlen(parm->text)) && i-- == 0) return parm->name;
+    }
+    return NULL;
 }
 
 typedef struct mp_buf { char *p; size_t n, cap; int oom; } mp_buf;
@@ -180,6 +201,18 @@ static const char *mp_find(const char *s, size_t n, const char *needle)
     if (k > n) return NULL;
     for (i = 0; i + k <= n; i++) if (s[i] == needle[0] && !memcmp(s + i, needle, k)) return s + i;
     return NULL;
+}
+
+static char *mp_replace_once(const char *text, size_t len, const char *from, const char *to, size_t *n)
+{
+    const char *at = mp_find(text, len, from), *end = text + len;
+    mp_buf b = { 0 };
+    if (!at || mp_find(at + 1, (size_t)(end - at - 1), from)) return NULL;
+    mp_put(&b, text, (size_t)(at - text));
+    mp_puts(&b, to);
+    at += strlen(from);
+    mp_put(&b, at, (size_t)(end - at));
+    return mp_take(&b, n);
 }
 
 static uint32_t mp_be32(const unsigned char *p)
@@ -1300,7 +1333,12 @@ done:
 
 #include "programs/particles_splice.inc"
 #include "programs/ribbon_splice.inc"
+#include "programs/ribbon_flipbook.inc"
+#include "programs/softsurface.inc"
+#include "programs/model_frames.inc"
 #include "programs/recolour_mask.inc"
+#include "programs/rgb_emission.inc"
+#include "programs/refraction.inc"
 
 uint32_t *sh_modprog_hr_splice(const uint32_t *stock, size_t stock_words, unsigned tex_end, unsigned shift,
                                size_t *out_words, const char **why)
@@ -1386,6 +1424,25 @@ static const mp_family MP_FAMILIES[] = {
     { SH_MODPROG_EP_EROSION_PREFIX, "particle erosion version", EP_BLOCK_PARMS, &EP_BIN_PARM_COUNT, SH_MODPROG_EP_TEXTURES,
       &SH_MODPROG_EP_TEXTURE_COUNT, ep_erosion_patch_decl, ep_erosion_patch_glsl, ep_erosion_splice,
       "its fragment stage has no particle shading input" },
+    { SH_MODPROG_EP_COLOURRAMP_PREFIX, "particle colour ramp version", EP_BLOCK_PARMS, &EP_BIN_PARM_COUNT, SH_MODPROG_EP_TEXTURES,
+      &SH_MODPROG_EP_TEXTURE_COUNT, ep_colourramp_patch_decl, ep_colourramp_patch_glsl, ep_colourramp_splice,
+      "its fragment stage has no particle shading input" },
+    { SH_MODPROG_EP_RAMP_EROSION_PREFIX, "particle colour ramp with erosion", EP_BLOCK_PARMS, &EP_BIN_PARM_COUNT, SH_MODPROG_EP_TEXTURES,
+      &SH_MODPROG_EP_TEXTURE_COUNT, ep_ramp_erosion_patch_decl, ep_ramp_erosion_patch_glsl, ep_ramp_erosion_splice,
+      "its fragment stage has no particle shading input" },
+    { "snapmapplus/emissive/", "RGB emission version", RGB_PARMS, &RGB_COUNT, RGB_TEXTURES, &RGB_COUNT,
+      rgb_decl, rgb_glsl, rgb_splice, "its skin material lacks the expected emission composite" },
+    { "snapmapplus/refraction/", "depth-relative refraction", RF_PARMS, &RF_COUNT, NULL, &ML_NBLOCK_PARMS,
+      rf_decl, rf_glsl, rf_splice, "its particle program lacks distortion inputs" },
+    { "snapmapplus/flipbook/", "ribbon flipbook", RF_PARMS, &RF_COUNT, RB_TEXTURES, &RB_TEXTURE_COUNT,
+      rb_flip_decl, rb_flip_glsl, rb_flip_splice, "its ribbon program lacks the native sheet and mask",
+      0, rb_width_glsl, rb_width_splice },
+    { "snapmapplus/soft/", "soft intersection", SD_PARMS, &SD_PARM_COUNT, SD_TEXTURES, &SD_TEXTURE_COUNT,
+      sd_decl, sd_glsl, sd_splice, "its transparent surface has no supported colour write", 0, sd_vertex_glsl, sd_vertex_splice, 1 },
+    { "snapmapplus/frames/", "animated model atlas", MF_PARMS, &MF_PARM_COUNT, MF_TEXTURES, &MF_TEXTURE_COUNT,
+      mf_decl, mf_glsl, mf_splice, "its model material lacks an atlas sample" },
+    { "snapmapplus/flatframes/", "animated model atlas with hard intersections", MF_PARMS, &MF_PARM_COUNT, MF_TEXTURES, &MF_TEXTURE_COUNT,
+      mf_flat_decl, mf_flat_glsl, mf_flat_splice, "its model material lacks an atlas sample" },
 };
 #define MP_NFAMILIES (sizeof MP_FAMILIES / sizeof MP_FAMILIES[0])
 
@@ -1596,6 +1653,18 @@ static int mp_default_read(const char *path, unsigned char **bytes, size_t *len)
 
 static int mp_read(const char *path, unsigned char **bytes, size_t *len)
 {
+    if (strstr(path, "/snapmapplus/")) {
+        for (size_t k = 0; k < g_nfiles; ++k) {
+            mp_file *file = &g_files[k];
+            if (_stricmp(file->path, path)) continue;
+            *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, file->len + 1);
+            if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+            memcpy(*bytes, file->bytes, file->len);
+            (*bytes)[file->len] = 0;
+            *len = file->len;
+            return SH_MB_STOCK_OK;
+        }
+    }
     sh_modprog_reader r = g_reader ? g_reader : mp_default_read;
     return r(path, bytes, len);
 }
@@ -1606,16 +1675,14 @@ static void mp_heap_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 static int mp_parm_is_vec(const char *parm)
 {
     unsigned char *t = NULL;
-    size_t n = 0, i = 0;
+    size_t n = 0;
     char *path = sh_textf("generated/decls/renderparm/%s.decl", parm);
     int r;
     if (!path) return -1;
     r = mp_read(path, &t, &n);
     free(path);
     if (r != SH_MB_STOCK_OK) return -1;
-    while (i < n && (t[i] == '{' || t[i] == ' ' || t[i] == '\t' || t[i] == '\r' || t[i] == '\n')) i++;
-    r = i + 3 <= n && (t[i] | 32) == 'v' && (t[i + 1] | 32) == 'e' && (t[i + 2] | 32) == 'c' &&
-        (i + 3 == n || !((t[i + 3] | 32) >= 'a' && (t[i + 3] | 32) <= 'z'));
+    r = mp_vector_text((const char *)t, n);
     mp_heap_free(t);
     return r;
 }
@@ -1646,6 +1713,18 @@ static void mp_fail(const mp_family *f, const char *base, const char *why)
                        "game's files in Steam)", f->what, base, why);
 }
 
+static char *mp_stage_module(const unsigned char *input, const char *text, size_t text_n,
+                             const uint32_t *module, size_t words, size_t *size)
+{
+    mp_buf out = { 0 };
+    mp_put(&out, input, 4);
+    mp_put_be32(&out, sh_mb_md5fold(text, text_n));
+    mp_put(&out, input + 8, 4);
+    mp_put_be32(&out, (uint32_t)(words * 4));
+    mp_put(&out, module, words * 4);
+    return mp_take(&out, size);
+}
+
 /* One unit (the program, or one of its permutations) of a base: its four files. Caller holds the lock. */
 static int mp_unit(const mp_family *fam, const char *base, const char *mask)
 {
@@ -1654,6 +1733,8 @@ static int mp_unit(const mp_family *fam, const char *base, const char *mask)
     unsigned char *d = NULL, *b = NULL, *v = NULL, *f = NULL;
     size_t dn = 0, bn = 0, vn = 0, fn = 0, decl_n = 0, glsl_n = 0, bin_n = 0, mod_n = 0;
     uint32_t *mod = NULL;
+    char *companion = NULL;
+    size_t companion_size = 0;
     mp_bin x;
     const unsigned stage = fam->vertex ? 0 : 1;
     const unsigned char *input;
@@ -1695,6 +1776,17 @@ static int mp_unit(const mp_family *fam, const char *base, const char *mask)
     {
         /* Each stage owns seven binding starts and seven binding counts. */
         uint32_t *a = x.block + 6 + 7 * stage, *cn = x.block + 27 + 7 * stage;
+        if (fam->allow_new_material_block && !cn[0]) {
+            if (a[4] == 0xffffffffu || cn[4] != 1 || cn[1] || cn[2] || cn[3]) {
+                why = "its surface lacks a simple fragment texture table";
+                goto out;
+            }
+            a[0] = a[4];
+            cn[0] = 1;
+            for (unsigned group = 1; group < 7; ++group)
+                if (a[group] != 0xffffffffu) ++a[group];
+            ++x.block[5];
+        }
         unsigned tex_end = a[4] + cn[4], shift = *fam->ntextures, k;
         if ((shift && a[4] == 0xffffffffu) || x.counts[stage][2] != cn[4] || x.counts[stage][3] != cn[4]) {
             why = "its fragment textures do not match its binding table";
@@ -1731,25 +1823,34 @@ static int mp_unit(const mp_family *fam, const char *base, const char *mask)
     x.text[stage] = glsl;
     x.text_n[stage] = glsl_n;
     glsl = NULL;
+    if (fam->vertex_splice) {
+        char *vertex_text = fam->vertex_glsl(x.text[0], x.text_n[0], 0, 0, &glsl_n);
+        if (!vertex_text) { why = "its vertex lacks the ribbon texture coordinates"; goto out; }
+        free(x.text[0]);
+        x.text[0] = vertex_text;
+        x.text_n[0] = glsl_n;
+        size_t words = 0;
+        uint32_t *vertex = fam->vertex_splice((const uint32_t *)(v + 16), (vn - 16) / 4, 0, 0, &words, &why);
+        if (!vertex) goto out;
+        companion = mp_stage_module(v, vertex_text, glsl_n, vertex, words, &companion_size);
+        free(vertex);
+    } else {
+        companion_size = fam->vertex ? fn : vn;
+        companion = (char *)malloc(companion_size);
+        if (companion) memcpy(companion, fam->vertex ? f : v, companion_size);
+    }
+    if (!companion) { why = "out of memory"; goto out; }
     if (!(bin_out = mp_bin_encode(&x, mp_decl_checksum(decl, decl_n), &bin_n))) { why = "out of memory"; goto out; }
     {
-        mp_buf o = { 0 };
-        const unsigned char *other = fam->vertex ? f : v;
-        size_t other_size = fam->vertex ? fn : vn, result_size = 0;
-        char *result, *unchanged = (char *)malloc(other_size);
-        mp_put(&o, input, 4);
-        mp_put_be32(&o, sh_mb_md5fold(x.text[stage], x.text_n[stage]));
-        mp_put(&o, input + 8, 4);
-        mp_put_be32(&o, (uint32_t)(mod_n * 4));
-        mp_put(&o, mod, mod_n * 4);
-        result = mp_take(&o, &result_size);
-        if (!result || !unchanged) { free(result); free(unchanged); why = "out of memory"; goto out; }
-        memcpy(unchanged, other, other_size);
+        size_t result_size = 0;
+        char *result = mp_stage_module(input, x.text[stage], x.text_n[stage], mod, mod_n, &result_size);
+        if (!result) { why = "out of memory"; goto out; }
         ok = mp_keep(vd, decl, decl_n);
         decl = NULL;
         ok = mp_keep(vb, bin_out, bin_n) && ok;
         bin_out = NULL;
-        ok = mp_keep(fam->vertex ? vf : vv, unchanged, other_size) && ok;
+        ok = mp_keep(fam->vertex ? vf : vv, companion, companion_size) && ok;
+        companion = NULL;
         ok = mp_keep(fam->vertex ? vv : vf, result, result_size) && ok;
         if (!ok) why = "out of memory";
     }
@@ -1757,7 +1858,7 @@ out:
     if (!ok && why) mp_fail(fam, base, why);
     mp_bin_free(&x);
     free(sd); free(sb); free(sv); free(sf); free(vd); free(vb); free(vv); free(vf); free(var);
-    free(decl); free(glsl); free(bin_out); free(mod);
+    free(decl); free(glsl); free(bin_out); free(mod); free(companion);
     mp_heap_free(d); mp_heap_free(b); mp_heap_free(v); mp_heap_free(f);
     return ok;
 }
@@ -1773,6 +1874,15 @@ static int mp_derive(size_t base)
     const mp_family *fam = &MP_FAMILIES[MP_BASES[base].family];
     const char *name = MP_BASES[base].name;
     if (g_done[base]) return g_done[base] > 0;
+    if (!_strnicmp(name, "snapmapplus/", 12)) {
+        size_t parent;
+        for (parent = 0; parent < base; ++parent) {
+            const char *prefix = MP_FAMILIES[MP_BASES[parent].family].prefix;
+            size_t n = strlen(prefix);
+            if (!_strnicmp(name, prefix, n) && !_stricmp(name + n, MP_BASES[parent].name)) break;
+        }
+        if (parent == base || !mp_derive(parent)) return 0;
+    }
     sb = sh_textf("generated/renderprogs/%s_pc_vulkan.bin", name);
     memset(&x, 0, sizeof x);
     ok = sb && mp_read(sb, &b, &bn) == SH_MB_STOCK_OK && mp_bin_parse(&x, b, bn, mp_parm_is_vec);
@@ -2124,23 +2234,17 @@ static int mp_parm_of(const char *path)
 }
 
 /* The base a product program path belongs to, or -1. */
-static const char *const MP_HEADS[] = {
-    "generated/decls/renderprog/", "generated/renderprogs/", "generated/spirv/", "generated/renderprogs/permutations/",
-    "generated/spirv/generated/renderprogs/permutations/",
-};
-#define MP_NHEADS (sizeof MP_HEADS / sizeof MP_HEADS[0])
+#include "renderprog_path.h"
 static int mp_base_of(const char *path)
 {
-    size_t h, b;
-    for (h = 0; h < MP_NHEADS; h++) {
-        size_t hn = strlen(MP_HEADS[h]);
-        if (_strnicmp(path, MP_HEADS[h], hn)) continue;
-        for (b = 0; b < MP_NBASES; b++) {
+    const char *name = sh_renderprog_name(path);
+    if (name) {
+        for (size_t b = 0; b < MP_NBASES; b++) {
             const char *pre = MP_FAMILIES[MP_BASES[b].family].prefix;
             size_t pn = strlen(pre), bn = strlen(MP_BASES[b].name);
             char c;
-            if (_strnicmp(path + hn, pre, pn) || _strnicmp(path + hn + pn, MP_BASES[b].name, bn)) continue;
-            c = path[hn + pn + bn];
+            if (_strnicmp(name, pre, pn) || _strnicmp(name + pn, MP_BASES[b].name, bn)) continue;
+            c = name[pn + bn];
             if (c == '.' || c == '_' || c == '/') return (int)b;
         }
     }
@@ -2151,12 +2255,10 @@ static int mp_base_of(const char *path)
 
 static char *mp_reprefix(const char *path, const char *old, const char *current)
 {
-    size_t h, n = strlen(old);
-    for (h = 0; h < MP_NHEADS; h++) {
-        size_t head = strlen(MP_HEADS[h]);
-        if (!_strnicmp(path, MP_HEADS[h], head) && !_strnicmp(path + head, old, n))
-            return sh_textf("%.*s%s%s", (int)head, path, current, path + head + n);
-    }
+    const char *name = sh_renderprog_name(path);
+    size_t n = strlen(old);
+    if (name && !_strnicmp(name, old, n))
+        return sh_textf("%.*s%s%s", (int)(name-path), path, current, name+n);
     return NULL;
 }
 

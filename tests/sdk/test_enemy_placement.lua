@@ -88,6 +88,22 @@ do
   check("a demon no placeable spawned is default with modifiers of 1", l.behavior == "default" and l.health_mod == 1 and l.placeable == nil)
 end
 
+-- Point orders on the ground use a horizontal radius. Flyers must also reach the height.
+do
+  for _, mode in ipairs({ "AIMOVEMODE_AIR", "AIMOVEMODE_GROUND" }) do
+    local P, A = fresh(), adapter()
+    local d = ent({ class = "idAI2", demon = true, pos = { x = 0, y = 0, z = 0 },
+                    fields = { ["aiConstants.movement.defaultMovementMode"] = mode } })
+    local s = P.of(d)
+    s.order = { kind = "position", pos = { x = 0, y = 0, z = 128 } }
+    P.think(A, d)
+    check(mode .. " order at the same horizontal position", (s.order ~= nil) == (mode == "AIMOVEMODE_AIR"))
+    d.t.pos.z = 110
+    P.think(A, d)
+    check(mode .. " order inside arrival radius completes", s.order == nil)
+  end
+end
+
 -- The engine links the placed object after the spawn.
 do
   local P = fresh()

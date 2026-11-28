@@ -72,6 +72,7 @@ void sh_modserve_restore_direct_actors(void);
 #define SH_MODSERVE_AT_LOAD 1
 #define SH_MODSERVE_AT_SAVE 2
 #define SH_MODSERVE_AT_PLAY 3
+#define SH_MODSERVE_AT_RESCAN 4
 
 /* One lookup result. Pointers stay valid while their table lives
  * (sh_modserve_index_retire). */
@@ -86,6 +87,7 @@ typedef struct sh_modserve_hit {
     int         is_stock;    /* a stock pointer, served from the installed game (size 0) */
     const char *stock_source;/* its installed source, or NULL */
     const char *author_path; /* the source file's path within its mod */
+    const char *file_hash;   /* indexed SHA-256 of the payload, when present */
 } sh_modserve_hit;
 
 /* Bank stems of their own : every
@@ -434,6 +436,7 @@ typedef struct sh_modserve_rows_sync {
 int sh_modserve_map_rows_sync(const char *const *bundle_hashes, int n, const sh_modserve_palette_ops *ops,
                               sh_modserve_rows_sync *out);
 long sh_modserve_row_revision(void);
+long sh_modserve_skeleton_revision(void);
 void sh_modserve_palette_rebuilt(void);
 int sh_modserve_boot_finished(int rebuilt);
 
@@ -653,9 +656,7 @@ int  sh_modserve_scope_source(int when);
  * first cause, malloc'd, in *cause when cause is not NULL). */
 int sh_modserve_bundle_state(const char *bundle_hash, char **cause);
 
-/* 1 when a root folder of `salt` is installed, admitted or skipped (its build failed): a local row of that salt whose
- * folder serves nothing is then a folder that cannot be used, not one absent from this computer. Lock-free; any
- * thread. */
+/* A local folder is absent (0), present (1), or its files no longer match its build (SH_MODMANIFEST_LOCAL_STALE). */
 int sh_modserve_salt_installed(const char *salt);
 /* 1 when the root folder of `salt` is here and does not carry `name` (a placed name a local row lists): the row then
  * stands in beside the folder (the content cache's stand-in composition of the salt serves only what the folder
@@ -1011,6 +1012,8 @@ int sh_modserve_is_mod_sedef(const char *name);
 /* Make the named prefab objects available for native paste. Every requested entity must own a live palette row. */
 int sh_modserve_prefab_rows(const char *const *inherits, size_t count, const char **missing);
 int modserve_activate_bundles(const char *const *bundle_hashes, int n);
+#define SH_MODSERVE_RESTART_REQUIRED (-2)
+#define SH_MODSERVE_RIG_RESTART "A mod changed a loaded skeleton. Restart DOOM to use the updated mod."
 /* The listing's declared builds (the last sh_modserve_scope_set), in row order: up to cap copied into out (NULL to
  * count). Returns the count. */
 int sh_modserve_scope_hashes(char (*out)[SH_MODSERVE_HASH_HEX + 1], int cap);

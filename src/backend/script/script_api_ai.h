@@ -281,6 +281,7 @@ float sh_ai_position_score(float dist_to_target, float ideal, float path_len, fl
  * AI to where the clip ends, which no player or demon blocks and which a clip with no root motion passes. The port
  * composes it as: the end stands on the world's floor and the line to it at knee and chest height is clear of the world. */
 #define SH_AI_TF_NAV_LINE          0x100u
+#define SH_AI_TF_FLIGHT_LINE       0x200u   /* the complete clip displacement stays in flyable space */
 #define SH_AI_TF_ANIM_DELTA        SH_AI_TF_NAV_LINE                          /* VALIDATE_ANIM_DELTA */
 #define SH_AI_FOV_CENTRE_DEG       20.0f    /* TF_AVOID_ENEMY_FOV: the cone left out around the enemy's aim */
 /* The bits of a space-separated word list; 0 with the first word it does
@@ -415,6 +416,11 @@ typedef struct sh_ai_step_state {
 #define SH_AI_STAGE_ARRIVAL_SOFT  8    /* STAGE_ARRIVAL_SOFT */
 /* 1 when the state says a step animation is in flight. */
 int sh_ai_step_in_flight(const sh_ai_step_state *s);
+typedef struct {
+    float position[3];
+    int volume[2], node_id, traversal;
+} sh_ai_flight_node;
+int sh_ai_route_has_traversal(const sh_ai_flight_node *nodes, int count, int next);
 
 enum sh_ai_body_query { SH_AI_BODY_BUSY, SH_AI_BODY_PATH, SH_AI_BODY_SCRIPT_READY };
 
@@ -569,6 +575,19 @@ typedef struct sh_script_ai_engine {
     int (*on_ground)(void *ai);  /* 1 grounded, 0 airborne, -1 when a different physics body is active */
     /* Exchange the scripted action's entity if it still belongs to this order: 1 changed, 0 another owner, -1 unavailable. */
     int (*replace_action_entity)(void *ai, void *expected, void *next);
+    int (*flies)(void *ai);
+    int (*flight_enabled)(void *ai, int set); /* -1 reads, 0/1 writes; a missing controller answers -1 */
+    int (*flight_traversal)(void *ai);
+    int (*level_flight)(void *ai);
+    /* Project a world point onto the current flight map for this demon. */
+    int (*flight_area)(void *ai, const float pos[3], float out[3]);
+    int (*flight_traversals_ahead)(void *ai);
+    int (*charge_destination)(void *ai, float out[3]);
+    int (*configure_charge)(void *ai, const float settings[8]);
+    int (*detonate)(void *ai);
+    int (*flight_bank)(void *ai, float *bank);
+    int (*flight_anim_line)(void *ai, const float from[3], const float delta[3]);
+    int (*wound_disables_hit_group)(void *actor, const char *wound, const char *group);
 } sh_script_ai_engine;
 
 int sh_ai_set_wound_effect(void *owner, uint32_t id, void *wound, int condition);
@@ -839,7 +858,12 @@ enum sh_ai_sig {
     SH_AI_SIG_FSM_MOVE,            /* the entrance move of an AI FSM into a named state (the pain and death park) */
     SH_AI_SIG_GAME_TIME,           /* the game's time record an FSM request is given */
     SH_AI_SIG_RESET_CORRECTION,    /* reset the active animFSM's root-motion correction */
+    SH_AI_SIG_SPHERE_CONTACT,
     SH_AI_SIG_COUNT
+};
+#define SH_AI_SPHERE_STOLEN 15
+static const uint8_t k_ai_sphere_prologue[SH_AI_SPHERE_STOLEN] = {
+    0x4c,0x89,0x4c,0x24,0x20, 0x4c,0x89,0x44,0x24,0x18, 0x48,0x89,0x54,0x24,0x10
 };
 extern const sig_entry SH_AI_SIGNATURES[];   /* enum order, NULL-terminated */
 

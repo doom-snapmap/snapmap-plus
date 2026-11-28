@@ -306,6 +306,15 @@ static void test_scan(void)
         CHECK(!strcmp(got, want));
         if (strcmp(got, want)) fprintf(stderr, "  animWeb scan gave %s\n", got);
     }
+    {
+        const char *af = "{ settings { model \"mods/a/body.md6\" } "
+                         "body \"a\" { model custom( \"md6/mods/a/contact.lwo\", (0,0,0), (0,0,0) ) } "
+                         "body \"b\" { model box( (0,0,0), (1,1,1) ) } "
+                         "other { model custom( \"unused.lwo\", (0,0,0), (0,0,0) ) } }";
+        got[0] = 0;
+        sh_mb_scan_needs("articulatedFigure", (const unsigned char *)af, strlen(af), collect, got);
+        CHECK(!strcmp(got, "md6Def=mods/a/body.md6;cm=generated/cm/md6/mods/a/contact.bcm;"));
+    }
     /* An effect names its particles and ribbons (and light and decal
      * materials); a particle or ribbon names its materials; an entityDef
      * names its movies. */
