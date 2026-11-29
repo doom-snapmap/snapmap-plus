@@ -153,7 +153,7 @@ hlsl_fp_header {
 	        rgb = R * c * ( L + 200.0 * gp0 ) * litScale;
 #ifdef PARTICLE_DISTANCE_MASK
 	        if ( maskMul != 0.0 ) {
-	            float3 tint = P[0].w > 0.0 ? lerp( maskColour, gradient3, m ) : maskColour * m;
+	            float3 tint = P[0].w > 0.5 ? lerp( maskColour, gradient3, m ) : maskColour * m;
 	            rgb += tint * maskMul * m;
 	        }
 #else
@@ -193,6 +193,18 @@ hlsl_fp_header {
             rgb *= ca * ca;
         }
     }
+#ifdef PARTICLE_DISTANCE_MASK
+	    float viewScale = P[0].w < -0.5 ? -P[0].w : ( P[0].w > 1.5 ? P[0].w - 1.0 : 0.0 );
+	    if ( viewScale > 0.0 ) {
+	        float3 vn = cross( ddx( V[3].xyz ), ddy( V[3].xyz ) );
+	        float vn2 = dot( vn, vn );
+	        float3 ve = P[2].xyz - V[3].xyz;
+	        float ve2 = dot( ve, ve );
+	        float facing = ( vn2 > 1e-20 && ve2 > 1e-12 ) ? saturate( abs( dot( vn, ve ) ) * rsqrt( vn2 * ve2 ) * viewScale ) : 0.0;
+	        rgb *= facing;
+	        a *= facing;
+	    }
+#endif
     a = saturate( a * soft );
 
 	    // 2016's fog (the stock program's, from its fog interpolator)

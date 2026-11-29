@@ -565,6 +565,31 @@ static void test_particle_fields(void)
     x = compile("l.decl", "{\n\ttype particle\n\tlighting lit\n\tlitscale 2\n}\n");
     CHECK(x.r == SH_LOOK_CHANGED && x.out && count_key(x.out, "particleuberparms1") == 1);
     release(&x);
+    /* viewanglefade packs 1 / (1 - threshold) into smokebrightness.w without changing EP_BASE */
+    x = compile("vaf0.decl", "{\n\ttype particle\n\tviewanglefade 0\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && x.out);
+    if (x.out) {
+        CHECK(!strcmp(unq(value(x.out, "stageprogram", 0)), "snapmapplus/particles-volume/uberparticles"));
+        CHECK(vec_is(x.out, "smokebrightness", 0, 0, 0, -1));
+    }
+    release(&x);
+    x = compile("vaf_ramp.decl", "{\n\ttype particle\n\tcolourramp ramp.tga\n\tviewanglefade 0.5\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && x.out);
+    if (x.out) {
+        CHECK(!strcmp(unq(value(x.out, "stageprogram", 0)), "snapmapplus/particles-colourramp/uberparticles"));
+        CHECK(vec_is(x.out, "smokebrightness", 0, 0, 0, -2));
+    }
+    release(&x);
+    x = compile("vaf_lit2.decl", "{\n\ttype particle\n\tlighting lit\n\tglowmaskcolour2 { 0.2, 0.5, 0.8 }\n\tviewanglefade 0.5\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && x.out);
+    if (x.out) {
+        CHECK(!strcmp(unq(value(x.out, "stageprogram", 0)), "snapmapplus/particles-volume/uberparticles"));
+        CHECK(vec_is(x.out, "smokebrightness", 0, 0, 0, 3));
+    }
+    release(&x);
+    x = compile("vaf1.decl", "{\n\ttype particle\n\tviewanglefade 1\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && x.out && !strstr(x.out, "snapmapplus/particle"));
+    release(&x);
 }
 
 /* ------------------------------------------------------------------------------------------ mistakes ---- */
@@ -591,6 +616,10 @@ static void test_mistakes(void)
             "body.decl line 4: choose either 'colourramp' or a glow mask for this particle.");
     mistake("{\ntype particle\ncolourramp ramp.tga\nparticleemissivemap mask.tga\n}\n",
             "body.decl line 3: choose either 'colourramp' or a glow mask for this particle.");
+    mistake("{\ntype particle\nviewanglefade -0.1\n}\n",
+            "body.decl line 3: 'viewanglefade' needs a threshold from 0 to 1.");
+    mistake("{\ntype particle\nviewanglefade 1.5\n}\n",
+            "body.decl line 3: 'viewanglefade' needs a threshold from 0 to 1.");
     /* the guide's three */
     mistake("{\n\ttype layered\n\twounds yes\n\n\tlayermask m.tga\n\tlayer1 a.tga\n\tlayer1repeat 2\n\tlayer5 b.tga\n}\n",
             "body.decl line 8: 'layer5' is not a field of a layered material; a surface has layers 1 to 4.");

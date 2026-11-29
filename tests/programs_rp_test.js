@@ -42,7 +42,7 @@ function glslangPresent() {
 test('particle program text and embedded modules match the current compiler revision', () => {
   const file = fs.readFileSync(path.join(root, 'src/backend/programs/programs_particles.c'), 'utf8');
   const routes = [
-    [progs.particles, '759240acb289ec777ba010d13b55fb6b9772ad6daccc8bf0df9c7640b22ba8f4'],
+    [progs.particles, 'a824196350237588ec0e4d6d142b5380b0af12c90f8723eb782afe93ed5acc06'],
     [progs.particlesBase, '2e1dea3761225ec41b414f7c1816c53da1240e5a9c4cb6f6da0c754d4e8ff23c'],
   ];
   for (const [p, pinned] of routes) {
@@ -53,6 +53,8 @@ test('particle program text and embedded modules match the current compiler revi
     assert.equal(hash.digest('hex'), pinned);
   }
   assert.match(progs.particlesErosion.header, /mask \+ gp1 - 1.0/);
+  assert.match(progs.particles.header, /viewScale/);
+  assert.doesNotMatch(progs.particlesBase.header, /viewScale/);
 });
 
 test('unlit colour ramps sample raw flipbook RG at texel centres and retain native coverage', () => {

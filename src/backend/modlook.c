@@ -248,7 +248,8 @@ static const lk_field LK_L[L_COUNT] = {
 
 /* Particle. */
 enum { P_LIGHTING, P_GLOW, P_GLOWMASK, P_GLOWMASKCOLOUR, P_GLOWMASKSTRENGTH, P_GRADIENT, P_NEARFADE, P_SOFTDISTANCE,
-       P_DEPTHOFFSET, P_LITSCALE, P_FARFADE, P_GLOWMASKCOLOUR2, P_EROSION, P_COLOURRAMP, P_RAMPSPACE, P_COVERAGE, P_COUNT };
+       P_DEPTHOFFSET, P_LITSCALE, P_FARFADE, P_GLOWMASKCOLOUR2, P_EROSION, P_COLOURRAMP, P_RAMPSPACE, P_COVERAGE,
+       P_VIEWANGLEFADE, P_COUNT };
 static const lk_field LK_P[P_COUNT] = {
     { "lighting", T_LIGHT, "lit" }, { "glow", T_NUM, "4" }, { "glowmask", T_IMG, "mods/abcdefgh/fx/embers_mask.tga" },
     { "glowmaskcolour", T_V3, "{ 1, 0.4, 0.1 }" }, { "glowmaskstrength", T_NUM, "1" },
@@ -257,6 +258,7 @@ static const lk_field LK_P[P_COUNT] = {
     { "farfade", T_V2, "{ 128, 256 }" }, { "glowmaskcolour2", T_V3, "{ 1, 0.8, 0.3 }" },
     { "erosion", T_YESNO, "yes" }, { "colourramp", T_IMG, "images/fx/colour_ramp.tga" },
     { "colourrampspace", T_COLOURSPACE, "srgb" }, { "coverage", T_V2, "{ 1, 1 }" },
+    { "viewanglefade", T_NUM, "0" },
 };
 
 /* Both looks' own field names, for telling a field of the other look. */
@@ -790,6 +792,11 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
             return SH_LOOK_MISTAKE;
         }
     }
+    if (p[P_VIEWANGLEFADE].has && (p[P_VIEWANGLEFADE].v.v[0] < 0.0f || p[P_VIEWANGLEFADE].v.v[0] > 1.0f)) {
+        lk_fail(c, p[P_VIEWANGLEFADE].line, "'viewanglefade' needs a threshold from 0 to 1.");
+        return SH_LOOK_MISTAKE;
+    }
+    int view_fade = p[P_VIEWANGLEFADE].has && p[P_VIEWANGLEFADE].v.v[0] < 1.0f;
     if (p[P_GLOWMASKSTRENGTH].has) strength = p[P_GLOWMASKSTRENGTH].v.v[0];
     if (p[P_LITSCALE].has) lit = p[P_LITSCALE].v.v[0];
     if (p[P_DEPTHOFFSET].has) depth = p[P_DEPTHOFFSET].v.v[0];
@@ -797,7 +804,7 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
     if (p[P_NEARFADE].has) { begin = p[P_NEARFADE].v.v[0]; end = p[P_NEARFADE].v.v[1]; }
     if (p[P_GLOWMASKCOLOUR].has) memcpy(colour, p[P_GLOWMASKCOLOUR].v.v, sizeof colour);
     if (p[P_GRADIENT].has) memcpy(grad, p[P_GRADIENT].v.v, sizeof grad);
-    platform = erosion || mode == 4 || p[P_COVERAGE].has || p[P_COLOURRAMP].has || p[P_GLOWMASK].has || p[P_GRADIENT].has || p[P_NEARFADE].has || p[P_SOFTDISTANCE].has ||
+    platform = erosion || mode == 4 || view_fade || p[P_COVERAGE].has || p[P_COLOURRAMP].has || p[P_GLOWMASK].has || p[P_GRADIENT].has || p[P_NEARFADE].has || p[P_SOFTDISTANCE].has ||
                p[P_DEPTHOFFSET].has || p[P_FARFADE].has || (mode == 1 && (strength != 0.0f || lit != 1.0f));
     if (!platform) {
         /* the game's own shading: its program, and the brightness in the material's own key */
@@ -846,6 +853,10 @@ static int lk_particle(lk_ctx *c, lk_doc *d, size_t first, char **out, size_t *o
         if (p[P_FARFADE].has) {
             sb[1] = p[P_FARFADE].v.v[0];
             sb[2] = p[P_FARFADE].v.v[1];
+        }
+        if (view_fade) {
+            float scale = 1.0f / (1.0f - p[P_VIEWANGLEFADE].v.v[0]);
+            sb[3] = sb[3] > 0.5f ? (1.0f + scale) : -scale;
         }
         const char *program = "\"" SH_MODPROG_EP_PREFIX "uberparticles\"";
         if (p[P_FARFADE].has || sb[3] != 0) program = "\"" SH_MODPROG_EP_EXT_PREFIX "uberparticles\"";
