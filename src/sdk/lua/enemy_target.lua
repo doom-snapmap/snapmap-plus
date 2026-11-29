@@ -131,4 +131,122 @@ function T.holds(A, e, t, p)
   return false
 end
 
+local function entity_forward(A, t)
+  if A and A.forward then
+    local ok, f = pcall(A.forward, t)
+    if ok and f then return f end
+  end
+  if type(t) == "table" or type(t) == "userdata" then
+    local ok, ax = pcall(function() return t:axis() end)
+    if ok and ax and ax.forward then return ax.forward end
+  end
+  return nil
+end
+
+local function entity_center(A, e)
+  local ok, pos = pcall(A and A.position or function(x) return x:position() end, e)
+  if not ok or not pos then return nil end
+  local bok, mins, maxs = pcall(function() return e:bounds() end)
+  if bok and mins and maxs then
+    return {
+      x = pos.x + (mins.x + maxs.x) * 0.5,
+      y = pos.y + (mins.y + maxs.y) * 0.5,
+      z = pos.z + (mins.z + maxs.z) * 0.5,
+    }
+  end
+  return pos
+end
+
+--- true and angle in degrees when `target` is aiming within `cone_deg` (default 15) of `e`.
+function T.aimed_at(A, e, target, cone_deg)
+  if not e or not target then return false, nil end
+  local f = entity_forward(A, target)
+  local tp = entity_center(A, target)
+  local ep = entity_center(A, e)
+  if not f or not tp or not ep then return false, nil end
+  local dx, dy, dz = ep.x - tp.x, ep.y - tp.y, ep.z - tp.z
+  local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+  local fl = math.sqrt(f.x * f.x + f.y * f.y + f.z * f.z)
+  if d < 1e-4 or fl < 1e-4 then return false, nil end
+  local cos_a = math.max(-1, math.min(1, (dx * f.x + dy * f.y + dz * f.z) / (d * fl)))
+  local deg = math.deg(math.acos(cos_a))
+  return deg <= (cone_deg or 15), deg
+end
+
+local aim_watch = setmetatable({}, { __mode = "k" })
+
+--- Continuous seconds that `target` has been aiming within `cone_deg` (default 15) of `e`.
+function T.aimed_duration(A, e, target, now, cone_deg)
+  if not e or not target or type(now) ~= "number" then return 0 end
+  local aimed = T.aimed_at(A, e, target, cone_deg)
+  local st = aim_watch[e]
+  if not aimed then
+    if st then st.target = nil; st.since = nil end
+    return 0
+  end
+  if not st or st.target ~= target or not st.since or now < st.since then
+    aim_watch[e] = { target = target, since = now }
+    return 0
+  end
+  return now - st.since
+end
+
+local WEAPON_CAPABILITIES = {
+  { match = "chainsaw",      tags = "RANGE_SHORT MELEE" },
+  { match = "fists",         tags = "RANGE_SHORT MELEE" },
+  { match = "double_barrel", tags = "RANGE_SHORT DPS_HIGH HIGH_SPREAD" },
+  { match = "shotgun",       tags = "RANGE_SHORT DPS_HIGH HIGH_SPREAD" },
+  { match = "pistol",        tags = "RANGE_MID DPS_LOW" },
+  { match = "heavy_ar",      tags = "RANGE_MID RANGE_LONG DPS_MID" },
+  { match = "assault",       tags = "RANGE_MID RANGE_LONG DPS_MID" },
+  { match = "plasma",        tags = "RANGE_MID RANGE_LONG DPS_MID" },
+  { match = "chaingun",      tags = "RANGE_MID RANGE_LONG DPS_HIGH" },
+  { match = "rocket",        tags = "RANGE_MID RANGE_LONG DPS_HIGH SLOW EXPLOSIVE" },
+  { match = "gauss",         tags = "RANGE_LONG DPS_HIGH" },
+  { match = "bfg",           tags = "RANGE_LONG DPS_HIGH SLOW EXPLOSIVE" },
+  { match = "lightning",     tags = "RANGE_SHORT RANGE_MID DPS_MID" },
+  { match = "vortex",        tags = "RANGE_LONG DPS_HIGH" },
+  { match = "static_rifle",  tags = "RANGE_LONG DPS_HIGH" },
+  { match = "hellshot",      tags = "RANGE_MID RANGE_LONG DPS_MID" },
+}
+
+local function read_weapon_name(target)
+  if not target then return nil end
+  local ok, w = pcall(function() return target:get("inventory.currentWeapon") end)
+  if ok and type(w) == "string" and w ~= "" then return w:lower() end
+  if ok and w ~= nil then
+    local dok, def = pcall(function() return w:definition() end)
+    if dok and type(def) == "string" and def ~= "" then return def:lower() end
+  end
+  return nil
+end
+
+--- Space-delimited tactical threat tags for `target`'s currently equipped weapon, or nil if unknown.
+function T.weapon_tags(target)
+  local name = read_weapon_name(target)
+  if not name then return nil end
+  for _, row in ipairs(WEAPON_CAPABILITIES) do
+    if name:find(row.match, 1, true) then return row.tags end
+  end
+  return "RANGE_MID DPS_MID"
+end
+
+--- True when `target`'s equipped weapon satisfies all `require_str` tags and none of `exclude_str`.
+function T.has_offensive_capabilities(target, require_str, exclude_str)
+  local tags = T.weapon_tags(target)
+  local padded = tags and (" " .. tags .. " ") or ""
+  if require_str and require_str ~= "" then
+    if not tags then return false end
+    for token in require_str:gmatch("%S+") do
+      if not padded:find(" " .. token .. " ", 1, true) then return false end
+    end
+  end
+  if exclude_str and exclude_str ~= "" and tags then
+    for token in exclude_str:gmatch("%S+") do
+      if padded:find(" " .. token .. " ", 1, true) then return false end
+    end
+  end
+  return true
+end
+
 return T
