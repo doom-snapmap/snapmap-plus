@@ -39,6 +39,8 @@
 #include "clip_events.h"            /* clip events' Play gate */
 #include "attach_tags.h"            /* attachment tags' Play gate */
 #include "sync_clock.h"             /* the sync clock's Play gate */
+#include "phase_sync.h"             /* the phase-sync bounds guard's Play gate */
+#include "pose_driver.h"            /* native MD6 pose-driver injection and phase sync */
 #include "../fault_shield/static_model_guard.h"   /* static models reloaded in place rebuild their render models */
 
 /* Offsets (build 13954591): idResource +0x28 lifetime, +0x2c state (bit 0 failed/default, bit 1 unloaded);
@@ -1099,6 +1101,8 @@ void sh_modserve_play_begin(void)
     if (on_main == 1) sh_attach_tags_play_begin();
     /* The sync clock: a mod demon's syncs on the player's animation clock in a Play that serves mods (sync_clock.h). */
     if (on_main == 1) sh_sync_clock_play_begin();
+    if (on_main == 1) sh_phase_sync_play_begin();
+    if (on_main == 1) sh_pose_driver_play_begin();
     /* Keep editor dependencies and forget edges to resources this level load will purge. */
     if (on_main == 1 && g_bound) {
         if (sh_modserve_active()) me_keep_resources("play", 1);
@@ -3029,6 +3033,8 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     if (main == 1) sh_clip_events_map_end();
     if (main == 1) sh_attach_tags_map_end();
     if (main == 1) sh_sync_clock_map_end();
+    if (main == 1) sh_phase_sync_map_end();
+    if (main == 1) sh_pose_driver_map_end();
     /* Companions follow the index at every map load, a map with no rows included. */
     if (main == 1) (void)sh_companions_ensure("map");
     /* A map without manifest rows: nothing to do, nothing logged. */

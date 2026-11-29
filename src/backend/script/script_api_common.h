@@ -37,6 +37,7 @@ extern "C" {
 #endif
 
 struct sh_animation_sample;
+struct sh_pose_driver;
 
 /* What an entity is, for the calls whose engine path depends on it. */
 #define SH_SCRIPT_KIND_GONE   0
@@ -134,6 +135,10 @@ typedef struct sh_script_engine {
     int      (*joint_snapshot)(void *ent, const int *joints, size_t count, float *matrices, int *ticks);
     int      (*sweep_body)(void *ai, const float to[3], sh_script_trace *out);
     size_t   (*animation_sample)(void *ent, struct sh_animation_sample *out, size_t capacity);
+    /* Native MD6 pose-driver injection and phase sync (no 128-event cap). */
+    void    *(*pose_bind)(void *const *entities, size_t nroles);
+    int      (*pose_publish)(void *group, size_t role_idx, const struct sh_pose_driver *drivers, size_t count);
+    void     (*pose_unbind)(void *group);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for
@@ -145,6 +150,11 @@ typedef struct sh_script_engine {
 int sh_script_api_ground_trace(int (*trace)(const float from[3], const float to[3], uint32_t ignore_spawn_id,
                                             sh_script_trace *out),
                                const float pos[3], float out[3]);
+
+/* Map a global joint-pool handle (as stored at +0x1C in an md6Def tag row) to
+ * the skeleton's local joint index, matching idMD6Skel::GetJointHandle
+ * (VK 0x1416CFCA0, GL 0x1416D0960). Returns -1 if absent or invalid. */
+int sh_script_skel_joint_index(const uint8_t *skeleton, int16_t global_handle);
 
 void sh_script_api_set_engine(const sh_script_engine *engine);
 const sh_script_engine *sh_script_api_engine(void);

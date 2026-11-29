@@ -66,17 +66,33 @@ static int g_ms;
 static int pose_sets, pose_clears;
 static int pose_room;
 static int pose_tick = 35, snapshot_calls;
+static int native_binds, native_publishes, native_unbinds;
+static size_t native_last_role_count[4];
+static void *f_pose_bind(void *const *ents, size_t nroles) {
+    (void)ents; (void)nroles;
+    native_binds++;
+    return (void *)(uintptr_t)0x505E;
+}
+static int f_pose_publish(void *group, size_t role_idx, const struct sh_pose_driver *drivers, size_t count) {
+    (void)drivers;
+    if (group != (void *)(uintptr_t)0x505E || role_idx >= 4) return 0;
+    native_publishes++;
+    native_last_role_count[role_idx] = count;
+    return 1;
+}
+static void f_pose_unbind(void *group) {
+    if (group == (void *)(uintptr_t)0x505E) native_unbinds++;
+}
 static int f_pose_room(void *ent) { (void)ent; return pose_room; }
 static int f_joint_snapshot(void *ent, const int *joints, size_t count, float *out, int *ticks)
 {
     static const float pose[12] = {0,-1,0,3, 1,0,0,4, 0,0,1,5};
     snapshot_calls++;
-    if (!ent || !count || count > 2 || joints[0] != 7 ||
-        (count == 2 && joints[1] != 8) || pose_tick < 0) return 0;
-    memcpy(out, pose, sizeof pose);
-    if (count == 2) {
-        memcpy(out + 12, pose, sizeof pose);
-        out[15] += 5.f;
+    if (!ent || !count || pose_tick < 0) return 0;
+    if (count <= 2 && (joints[0] != 7 || (count == 2 && joints[1] != 8))) return 0;
+    for (size_t i = 0; i < count; i++) {
+        memcpy(out + i * 12, pose, sizeof pose);
+        if (i == 1) out[i * 12 + 3] += 5.f;
     }
     *ticks = pose_tick;
     return 1;
@@ -162,7 +178,10 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
     if (ret) memset(ret, 0, sizeof *ret);
     if (!strcmp(name, "getJointHandle") && ret) {
         ret->type='i';
-        ret->i=!strcmp(a[0].s,"body") ? 7 : !strcmp(a[0].s,"jaw") ? 8 : -1;
+        if (!strcmp(a[0].s,"body")) ret->i=7;
+        else if (!strcmp(a[0].s,"jaw")) ret->i=8;
+        else if (a[0].s[0]=='j' && atoi(a[0].s+1) >= 1 && atoi(a[0].s+1) <= 200) ret->i = atoi(a[0].s+1);
+        else ret->i=-1;
     } else if (!strcmp(name, "getJointPos") && ret) {
         ret->type='v'; ret->v[0]=8.f; ret->v[1]=11.f; ret->v[2]=15.f;
     } else if (!strcmp(name, "getJointAngle") && ret) {
@@ -1077,7 +1096,55 @@ static void test_shared_pose(void)
     frame(16);
     CHECK(snapshot_calls==1 && pose_sets==4 && fabsf(pose_xyz[0]-8.f)<1e-4f);
     sh_script_map_end();
+    /* Native pose_driver path lifts the 128-event limit cleanly (e.g. 137 joints > 64). */
+    test_engine.synchronous_joint_event_room = NULL;
+    test_engine.pose_bind = f_pose_bind;
+    test_engine.pose_publish = f_pose_publish;
+    test_engine.pose_unbind = f_pose_unbind;
+    sh_script_api_set_engine(&test_engine);
+    native_binds = native_publishes = native_unbinds = 0;
+    memset(native_last_role_count, 0, sizeof native_last_role_count);
+    pose_tick = 60;
+    run("api = 1\n"
+        "local n,i={},{}; for j=1,137 do n[j]='j'..j; i[j]=j end\n"
+        "local rig=pose_program(nil,n,i,{i,i})\n"
+        "on.spawn('ai/brute',function(self)\n"
+        "  print('native137',self:bind_pose(rig,{spawn('props/crate',{1,2,3})}))\n"
+        "end)\n");
+    CHECK(has(log_now(), "native137\ttrue"));
+    CHECK(native_binds == 1 && native_publishes >= 2 && native_last_role_count[1] == 137);
+    pose_tick = 76;
+    g_ents[E_AI].pos[0] += 500.f; /* teleport > 150 units re-anchors cleanly */
+    frame(16);
+    CHECK(native_last_role_count[1] == 137);
+    sh_script_map_end();
+    CHECK(native_unbinds == 1);
     sh_script_api_set_engine(&k_engine);
+}
+
+static void test_skel_joint_index(void)
+{
+    /* Layout matches idMD6Skel data: +2 uint16 count, +0xE uint16 table offset,
+     * followed by count int16 global joint-pool handles. */
+    uint8_t skel[64];
+    int16_t *handles;
+    memset(skel, 0, sizeof skel);
+    *(uint16_t *)(skel + 2) = 4;
+    *(uint16_t *)(skel + 0xE) = 16;
+    handles = (int16_t *)(skel + 16);
+    handles[0] = 0;
+    handles[1] = 42;
+    handles[2] = 0x0AD3; /* 2771: global handle, local index 2 */
+    handles[3] = 512;
+    CHECK(sh_script_skel_joint_index(skel, 0) == 0);
+    CHECK(sh_script_skel_joint_index(skel, 42) == 1);
+    CHECK(sh_script_skel_joint_index(skel, 0x0AD3) == 2);
+    CHECK(sh_script_skel_joint_index(skel, 512) == 3);
+    CHECK(sh_script_skel_joint_index(skel, 999) == -1);
+    CHECK(sh_script_skel_joint_index(skel, -1) == -1);
+    CHECK(sh_script_skel_joint_index(NULL, 0) == -1);
+    *(uint16_t *)(skel + 2) = 0;
+    CHECK(sh_script_skel_joint_index(skel, 0) == -1);
 }
 
 int main(void)
@@ -1108,6 +1175,7 @@ int main(void)
     test_animation();
     test_view_angle();
     test_shared_pose();
+    test_skel_joint_index();
     test_animation_sample();
     test_tint();
     sh_script_map_end();

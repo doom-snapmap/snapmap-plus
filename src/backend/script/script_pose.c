@@ -38,10 +38,13 @@ typedef struct instance {
     int program_ref;
     program *spec;
     df_cloth_state *cloth;
+    void *native_group;
     sh_script_handle *roles;
     void **entities;
     float *frames, *pose, *published;
     float anchor[3];
+    float last_origin[3];
+    int have_origin;
     unsigned int *input_sources;
     int *input_joints;
     role *models;
@@ -341,9 +344,13 @@ static int has_room(const program *p, void *const *entities, const sh_script_eng
 static void dispose(instance *s, int unref) {
     size_t i;
     const sh_script_engine *engine=sh_script_api_engine();
+    if (s->native_group && engine && engine->pose_unbind) {
+        engine->pose_unbind(s->native_group);
+        s->native_group = NULL;
+    }
     if (s->models) for (i=0; i<s->nroles; i++) {
         role *r=&s->models[i];
-        if (s->applied && engine && engine->synchronous_joint_event_room && r->layer.capacity) {
+        if (!s->native_group && s->applied && engine && engine->synchronous_joint_event_room && r->layer.capacity) {
             void *entity=resolve(s->roles[i]);
             if (entity && engine->synchronous_joint_event_room(entity)>=(int)(r->layer.capacity*2))
                 for (size_t j=0; j<r->joints; j++)
@@ -377,17 +384,69 @@ static int gc_context(lua_State *L) {
     return 0;
 }
 
+static int reset_cloth_at_owner(instance *s) {
+    float rest[12];
+    size_t i, r;
+    for (i = 0; i < 3; i++) {
+        s->anchor[i] = s->frames[i * 4 + 3];
+        for (r = 0; r < 3; r++) rest[4 * i + r] = s->frames[4 * r + i];
+        rest[4 * i + 3] = 0.f;
+    }
+    if (!s->spec->cloth) return 1;
+    df_cloth_destroy(s->cloth);
+    s->cloth = df_cloth_create(s->spec->cloth, rest);
+    return s->cloth != NULL;
+}
+
+static int publish_pose(instance *s, const sh_script_engine *e, int now) {
+    size_t i;
+    sh_pose_sample sample = {0};
+    sample.owner = s->roles[0];
+    sample.tick = now;
+    sample.count = s->spec->joints;
+    sample.matrix = s->pose;
+    memcpy(sample.anchor, s->anchor, sizeof sample.anchor);
+    for (i = 0; i < s->nroles; i++) {
+        role *r = &s->models[i];
+        if (r->joints && !sh_pose_layer_build(&r->layer, &sample, s->roles[0], s->roles[i], now,
+                                              r->sources, r->joints, s->frames + 12 * i)) return 0;
+    }
+    s->applied = 1;
+    for (i = 0; i < s->nroles; i++) {
+        size_t count;
+        const sh_pose_driver *drivers = sh_pose_layer_read(&s->models[i].layer, s->roles[0], s->roles[i], now, &count);
+        if (s->native_group) {
+            if (!e->pose_publish(s->native_group, i, drivers, count)) return 0;
+        } else {
+            for (size_t j = 0; j < count; j++) if (!set_joint(s->entities[i], drivers[j].joint, drivers + j)) return 0;
+        }
+    }
+    return 1;
+}
+
 static int step(instance *s, int now) {
     const sh_script_engine *e = sh_script_api_engine();
     size_t i;
     float dt;
-    sh_pose_sample sample={0};
     for (i=0; i<s->nroles; i++) {
         s->entities[i]=resolve(s->roles[i]);
         if (!s->entities[i] || !receiver_frame(e,s->entities[i],s->frames+12*i)) return 0;
     }
+    if (s->have_origin) {
+        float dx = s->frames[3] - s->last_origin[0];
+        float dy = s->frames[7] - s->last_origin[1];
+        float dz = s->frames[11] - s->last_origin[2];
+        /* Teleport threshold (~2.85 m in a single tick): re-anchor cloth cleanly so hair never stretches. */
+        if (dx*dx + dy*dy + dz*dz > 150.f * 150.f) {
+            if (!reset_cloth_at_owner(s)) return 0;
+        }
+    }
+    s->last_origin[0] = s->frames[3];
+    s->last_origin[1] = s->frames[7];
+    s->last_origin[2] = s->frames[11];
+    s->have_origin = 1;
     if (now <= s->last_ms) { s->last_ms=now; return 1; }
-    if (!has_room(s->spec,s->entities,e)) return 0;
+    if (!s->native_group && !has_room(s->spec,s->entities,e)) return 0;
     dt=(float)((double)now-s->last_ms)*.001f;
     s->last_ms=now;
     int input_state = read_inputs(s, e);
@@ -395,23 +454,7 @@ static int step(instance *s, int now) {
     if (s->cloth) {
         if (!df_cloth_step(s->cloth,dt,s->pose,NULL,NULL,NULL,NULL)) return 0;
     }
-    sample.owner=s->roles[0];
-    sample.tick=now;
-    sample.count=s->spec->joints;
-    sample.matrix=s->pose;
-    memcpy(sample.anchor,s->anchor,sizeof sample.anchor);
-    for (i=0; i<s->nroles; i++) {
-        role *r=&s->models[i];
-        if (r->joints && !sh_pose_layer_build(&r->layer,&sample,s->roles[0],s->roles[i],now,
-                                              r->sources,r->joints,s->frames+12*i)) return 0;
-    }
-    s->applied=1;
-    for (i=0; i<s->nroles; i++) {
-        size_t count;
-        const sh_pose_driver *drivers=sh_pose_layer_read(&s->models[i].layer,s->roles[0],s->roles[i],now,&count);
-        for (size_t j=0; j<count; j++) if (!set_joint(s->entities[i],drivers[j].joint,drivers+j)) return 0;
-    }
-    return 1;
+    return publish_pose(s, e, now);
 }
 
 static void frame(void) {
@@ -445,10 +488,9 @@ static void open_pose(lua_State *L) {
     lua_setfield(L,LUA_REGISTRYINDEX,POSE_CONTEXT ".instance");
 }
 
-static int prepare(instance *s, const sh_script_engine *e) {
+static int prepare(instance *s, const sh_script_engine *e, int use_native) {
     program *p=s->spec;
     size_t i,r;
-    float rest[12];
     s->input_joints=calloc(p->joints,sizeof *s->input_joints);
     s->input_sources=calloc(p->joints,sizeof *s->input_sources);
     s->models=calloc(p->roles,sizeof(role));
@@ -466,11 +508,10 @@ static int prepare(instance *s, const sh_script_engine *e) {
         }
         if (!receiver_frame(e,s->entities[r],s->frames+12*r)) return 0;
     }
-    for (i=0; i<3; i++) {
-        s->anchor[i]=s->frames[i*4+3];
-        for (r=0; r<3; r++) rest[4*i+r]=s->frames[4*r+i];
-        rest[4*i+3]=0.f;
-    }
+    s->last_origin[0]=s->frames[3];
+    s->last_origin[1]=s->frames[7];
+    s->last_origin[2]=s->frames[11];
+    s->have_origin=1;
     for (i=0; i<p->joints; i++) {
         size_t member;
         unsigned int flags=p->usage[i];
@@ -498,9 +539,16 @@ static int prepare(instance *s, const sh_script_engine *e) {
         if (!s->published) return 0;
     }
     if (!sh_script_api_now_ms(&s->last_ms)) return 0;
-    if (p->cloth) {
-        s->cloth=df_cloth_create(p->cloth,rest);
-        if (!s->cloth) return 0;
+    if (!reset_cloth_at_owner(s)) return 0;
+    if (use_native) {
+        s->native_group = e->pose_bind(s->entities, s->nroles);
+        if (!s->native_group) return 0;
+        /* Seed the initial pose immediately if the owner already has a published frame. */
+        if (read_inputs(s, e) > 0) {
+            if (!s->cloth || df_cloth_step(s->cloth, 0.001f, s->pose, NULL, NULL, NULL, NULL)) {
+                (void)publish_pose(s, e, s->last_ms);
+            }
+        }
     }
     return 1;
 }
@@ -513,6 +561,7 @@ static int l_bind(lua_State *L) {
     size_t i,j;
     instance *s,*old;
     lua_State *main_state;
+    int use_native;
     luaL_checktype(L,3,LUA_TTABLE);
     if (lua_rawlen(L,3)+1!=p->roles) return fail(L,"the render entities do not match the program's role list");
     handles=lua_newuserdatauv(L,p->roles*sizeof *handles,0);
@@ -524,17 +573,20 @@ static int l_bind(lua_State *L) {
         if (!entities[i] || !sh_script_api_owns(L,handles[i])) return fail(L,"every render entity must belong to this mod");
         for (j=0; j<i; j++) if (handles[j]==handles[i]) return fail(L,"a render entity occurs twice in this pose");
     }
-    for (i=0; i<p->roles; i++) {
-        if (p->events_per_role[i]>JOINT_EVENT_CAPACITY) {
-            lua_pushnil(L);
-            lua_pushfstring(L,"pose model %d needs %d joint events per frame (engine limit %d)",
-                            (int)i+1,(int)p->events_per_role[i],JOINT_EVENT_CAPACITY);
-            return 2;
+    use_native = (e && e->pose_bind && e->pose_publish && e->pose_unbind) ? 1 : 0;
+    if (!use_native) {
+        for (i=0; i<p->roles; i++) {
+            if (p->events_per_role[i]>JOINT_EVENT_CAPACITY) {
+                lua_pushnil(L);
+                lua_pushfstring(L,"pose model %d needs %d joint events per frame (engine limit %d)",
+                                (int)i+1,(int)p->events_per_role[i],JOINT_EVENT_CAPACITY);
+                return 2;
+            }
         }
+        if (!e || !e->synchronous_joint_event_room)
+            return fail(L,"same-frame joint pose publication is unavailable on this engine");
     }
-    if (!e || !e->synchronous_joint_event_room)
-        return fail(L,"same-frame joint pose publication is unavailable on this engine");
-    if (!e->joint_snapshot)
+    if (!e || !e->joint_snapshot)
         return fail(L,"published skeletal pose input is unavailable on this engine");
     for (old=active; old; old=old->next) {
         if (old->spec==p && old->nroles==p->roles && !memcmp(old->roles,handles,p->roles*sizeof *handles)) {
@@ -544,7 +596,7 @@ static int l_bind(lua_State *L) {
         for (i=0; i<old->nroles; i++) for (j=0; j<p->roles; j++)
             if (old->roles[i]==handles[j]) return fail(L,"a render entity is already in a bound pose");
     }
-    if (!has_room(p,entities,e)) return fail(L,"the model has too few free joint events for this pose");
+    if (!use_native && !has_room(p,entities,e)) return fail(L,"the model has too few free joint events for this pose");
     lua_rawgeti(L,LUA_REGISTRYINDEX,LUA_RIDX_MAINTHREAD);
     main_state=lua_tothread(L,-1);
     lua_pop(L,1);
@@ -563,7 +615,7 @@ static int l_bind(lua_State *L) {
     if (s->roles && s->entities) {
         memcpy(s->roles,handles,p->roles*sizeof *handles);
         memcpy(s->entities,entities,p->roles*sizeof *entities);
-        if (prepare(s,sh_script_api_engine())) {
+        if (prepare(s,sh_script_api_engine(),use_native)) {
             s->next=active;
             active=s;
             lua_pushboolean(L,1);

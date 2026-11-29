@@ -10,6 +10,7 @@
 #include "../../common/text.h"
 #include "script_api_common.h"
 #include "animation_sample.h"
+#include "../pose_driver.h"
 #include "script_hooks.h"
 #include "script_pose.h"
 
@@ -63,6 +64,22 @@ int sh_script_api_ground_trace(int (*trace)(const float from[3], const float to[
     out[1] = t.end[1];
     out[2] = t.end[2];
     return 1;
+}
+
+int sh_script_skel_joint_index(const uint8_t *skeleton, int16_t global_handle)
+{
+    unsigned count, i;
+    uint16_t table_offset;
+    const int16_t *handles;
+    if (!skeleton || global_handle < 0) return -1;
+    count = *(const uint16_t *)(skeleton + 2);
+    if (!count || count > 256) return -1;
+    table_offset = *(const uint16_t *)(skeleton + 0xE);
+    handles = (const int16_t *)(skeleton + table_offset);
+    for (i = 0; i < count; i++) {
+        if (handles[i] == global_handle) return (int)i;
+    }
+    return -1;
 }
 
 void sh_script_api_register(void)
@@ -853,7 +870,9 @@ static int e_place(void *ent, const float *origin, const float *axis)
 
 /* md6Def tags: the demon's animator (+0x3DB0), its model decl (+0xE90) and
  * that decl's prop list (+0x210), whose "_info" prop holds the tags; the
- * row's parent joint is a short at +0x1C (-1: no such tag). Both renderers. */
+ * row's +0x1C short is a global joint-pool handle (-1: no such tag) that
+ * idMD6Skel::GetJointHandle maps to the skeleton's local joint index via
+ * model(+0x60)->skel(+0x138)->data(+0x40). Both renderers. */
 #define ENT_ANIMATOR    0x3DB0u
 #define ANIMATOR_MODEL  0xE90u
 #define MODEL_PROPS     0x210u
@@ -876,7 +895,14 @@ static int e_tag_pose(void *ent, const char *name, float pos[3], float axis[9], 
         if (!row || *(const int16_t *)(row + TAG_ROW_JOINT) == -1) ok = 0;
         else {
             ok = (g_tag_world(animator, 1, row, p, m) & 0xFF) ? 1 : -1;
-            if (ok == 1 && parent_joint) *parent_joint = *(const int16_t *)(row + TAG_ROW_JOINT);
+            if (ok == 1 && parent_joint) {
+                const uint8_t *md6 = read_ptr(model, 0x60);
+                const uint8_t *skel_decl = read_ptr(md6, 0x138);
+                const uint8_t *skeleton = read_ptr(skel_decl, 0x40);
+                int idx = sh_script_skel_joint_index(skeleton, *(const int16_t *)(row + TAG_ROW_JOINT));
+                if (idx < 0) ok = -1;
+                else *parent_joint = idx;
+            }
         }
     } __except (av_only(GetExceptionCode())) { ok = -1; }
     if (ok == 1) {
@@ -959,6 +985,44 @@ static size_t e_animation_sample(void *ent, sh_animation_sample *out, size_t cap
         void *web = e_kind(master) == SH_SCRIPT_KIND_AI ? (uint8_t *)master + 0x222b8 : NULL;
         return anim ? sh_animation_from_animator(anim + command_offset, out, capacity, web_holds_animation, web) : 0;
     } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static void *e_pose_bind(void *const *entities, size_t nroles)
+{
+    sh_pose_role_keys keys[16];
+    const size_t command_offset = SH_RVA(0x408, 0x2c8);
+    const size_t job_offset = SH_RVA(0x420, 0x2e0);
+    size_t i;
+    if (!sh_pose_driver_ready() || !entities || !nroles || nroles > 16 || !command_offset || !job_offset) return NULL;
+    for (i = 0; i < nroles; i++) {
+        const char *cls = sh_script_reflect_class_of(entities[i]);
+        void *commands = NULL, *job = NULL;
+        if (!cls || !sh_script_reflect_is_a(cls, "idAnimatedEntity")) return NULL;
+        __try {
+            const uint8_t *tree = read_ptr(entities[i], ENT_ANIMATOR);
+            const uint8_t *anim = read_ptr(tree, ANIMATOR_MODEL + sizeof(void *));
+            if (anim) {
+                commands = read_ptr(anim, command_offset);
+                job = read_ptr(anim, job_offset);
+            }
+        } __except (av_only(GetExceptionCode())) {
+            return NULL;
+        }
+        if (!commands || !job) return NULL;
+        keys[i].job = job;
+        keys[i].commands = commands;
+    }
+    return sh_pose_driver_bind(keys, nroles);
+}
+
+static int e_pose_publish(void *group, size_t role_idx, const struct sh_pose_driver *drivers, size_t count)
+{
+    return sh_pose_driver_publish((sh_pose_group *)group, role_idx, drivers, count);
+}
+
+static void e_pose_unbind(void *group)
+{
+    sh_pose_driver_unbind((sh_pose_group *)group);
 }
 
 static void *e_entity_def(void *ent) { return read_ptr(ent, ENT_DECL); }
@@ -1392,7 +1456,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         e_difficulty, e_tag, e_event_format, e_trace_as_demon, e_event_flags, e_decl, sh_script_hud_text, e_bounds_center,
         e_body_axis, e_spawn_ids, e_affiliation, e_tag_pose, e_entity_def,
         NULL, /* Native joint events enqueue changes for a later animation frame. */
-        sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample
+        sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
+        e_pose_bind, e_pose_publish, e_pose_unbind
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;

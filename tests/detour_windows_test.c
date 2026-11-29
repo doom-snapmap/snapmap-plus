@@ -17,6 +17,8 @@
 #include "clip_events.h"
 #include "attach_tags.h"
 #include "sync_clock.h"
+#include "phase_sync.h"
+#include "pose_driver.h"
 #include "level_templates.h"
 #include "kill_score.h"
 #include "../src/fault_shield/engine_layout.h"
@@ -35,6 +37,8 @@ enum site_kind { SITE_SIG, SITE_CALL_IN_SIG, SITE_FRAME_RVA, SITE_SLOT, SITE_ISB
                  SITE_CACHE /* a private signature of cachewrites_sigs.c */,
                  SITE_ATTACH /* a private signature of attach_tags_sigs.c */,
                  SITE_SYNC /* a private signature of sync_clock_sigs.c */,
+                 SITE_PHASE_SYNC /* a private signature of phase_sync_sigs.c */,
+                 SITE_POSE_DRIVER /* private signatures of pose_driver_sigs.c */,
                  SITE_LEVEL /* the call in a private signature of level_templates_sigs.c */,
                  SITE_KILL /* the private signature of kill_score_sigs.c */ };
 enum site_policy {
@@ -144,6 +148,10 @@ static const site SITES[] = {
     { "attach_tags.c",        "TagInfoLookup",              SITE_ATTACH, 0, 15, REPLAYS, 0 },
     { "level_templates.c",    "SnapshotTemplateWalk",       SITE_LEVEL, SH_LT_WALK_CALL, SH_LT_STOLEN, REPLAYS, 0 },
     { "sync_clock.c",         "AnimReanchor",               SITE_SYNC, 0, 15, RELOCATES_AT, 3 },
+    { "phase_sync.c",         "AnimAddSyncLeaf",            SITE_PHASE_SYNC, 0, SH_PS_STOLEN, REPLAYS, 0 },
+    { "pose_driver.c",        "EvaluateJob",                SITE_POSE_DRIVER, 0, SH_POSE_DRIVER_EVALUATE_STOLEN, REPLAYS, 0 },
+    { "pose_driver.c",        "FinalizePose",               SITE_POSE_DRIVER, 0, SH_POSE_DRIVER_FINALIZE_STOLEN, REPLAYS, 0 },
+    { "pose_driver.c",        "CompileAnimGraph",           SITE_POSE_DRIVER, 0, SH_POSE_DRIVER_COMPILE_STOLEN, REPLAYS, 0 },
     { "ribbonmotion.c",       "RibbonNodeBirth",            SITE_SIG, 0, 21, REPLAYS, 0 },
     { "ribbonmotion.c",       "RibbonDrawBeam",             SITE_SIG, 0, 17, REPLAYS, 0 },
     { "encounter_spawn.c",    "SnapEncounterSpawnMembers",  SITE_SIG, 0, 19, REPLAYS, 0 },
@@ -390,6 +398,27 @@ static void check_image(const char *path)
             }
             code = (const uint8_t *)own.addr + s->offset;
         }
+        if (s->kind == SITE_PHASE_SYNC) {
+            sig_result own;
+            if (strcmp(SH_PHASE_SYNC_SIGNATURES[0].name, s->name) || s->stolen != SH_PS_STOLEN ||
+                sig_resolve_one(base, &SH_PHASE_SYNC_SIGNATURES[0], &own) != SIG_OK || !own.addr) {
+                report(label, s->owner, s->name, 0, s->stolen, 0, "", "SIGNATURE unresolved", 0);
+                continue;
+            }
+            code = (const uint8_t *)own.addr + s->offset;
+        }
+        if (s->kind == SITE_POSE_DRIVER) {
+            const sig_entry *e = NULL;
+            sig_result own;
+            for (size_t k = 0; SH_POSE_DRIVER_SIGNATURES[k].name; k++) {
+                if (!strcmp(SH_POSE_DRIVER_SIGNATURES[k].name, s->name)) { e = &SH_POSE_DRIVER_SIGNATURES[k]; break; }
+            }
+            if (!e || sig_resolve_one(base, e, &own) != SIG_OK || !own.addr) {
+                report(label, s->owner, s->name, 0, s->stolen, 0, "", "SIGNATURE unresolved", 0);
+                continue;
+            }
+            code = (const uint8_t *)own.addr + s->offset;
+        }
         if (s->kind == SITE_KILL) {
             sig_result own;
             const sig_entry *ks = !strcmp(SH_KILL_SCORE_SIGNATURES[SH_KS_LOOKUP].name, s->name)
@@ -471,7 +500,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "fault_shield\\recovery.c", 1 }, { "backend\\settings_tab.c", 3 },
     { "fault_shield\\load_screen_stop.c", 1 }, { "fault_shield\\saved_map_guard.c", 1 },
     { "backend\\parmslots.c", 1 }, { "backend\\clip_events.c", 1 },
-    { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 }, { "backend\\encounter_spawn.c", 2 },
+    { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 }, { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },
 };
 

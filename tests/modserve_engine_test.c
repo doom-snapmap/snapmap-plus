@@ -163,6 +163,10 @@ void sh_attach_tags_play_begin(void) {}
 void sh_attach_tags_map_end(void) {}
 void sh_sync_clock_play_begin(void) {}
 void sh_sync_clock_map_end(void) {}
+void sh_phase_sync_play_begin(void) {}
+void sh_phase_sync_map_end(void) {}
+void sh_pose_driver_play_begin(void) {}
+void sh_pose_driver_map_end(void) {}
 
 /* ------------------------------------------------------------------ the faked engine */
 

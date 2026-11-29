@@ -78,6 +78,8 @@
 #include "ribbonmotion.h"
 #include "kill_score.h"
 #include "sync_clock.h"
+#include "phase_sync.h"
+#include "pose_driver.h"
 #include "typeinfo.h"
 #include "megapreview.h"
 #include "modvt.h"
@@ -470,6 +472,10 @@ static void install_features(const sig_result *results, size_t db)
      * participant of a mod demon's sync re-anchors as the player does. */
     if (overrides_installed) (void)sh_sync_clock_install(g_doom_base);
     else sh_feature_off(SH_FEATURE_SYNC_CLOCK, "mods are not served");
+    /* Phase-sync bounds guard (phase_sync.h): stops UpdateSyncGroups reading syncData[-1] on companion models. */
+    if (overrides_installed) (void)sh_phase_sync_install(g_doom_base);
+    /* Native MD6 pose-driver injection and projected-role phase sync (pose_driver.h). */
+    if (overrides_installed) (void)sh_pose_driver_install(g_doom_base);
 
     /* Mod scripts (script/script_hooks.h): the frame hook (committed only at a Play whose mods carry
      * scripts), the CallSpawn-chain spawn subscriber and the map-end subscriber. A failed install records

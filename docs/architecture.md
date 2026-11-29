@@ -1611,7 +1611,9 @@ fade's begin in w, `particleuberparms3` the explosion's third colour in xyz and
 the emissive multiplier in w, `emissive` the near fade's end in y, the soft
 distance in z and a lit stage's scale in w (x stays the material's own), and
 `smokebrightness`, a vector no engine code, program or fx names, the emissive
-mask's multiplier in x. The shading loads the first four from the program's own
+mask's multiplier in x and, on extended particle programs, the optional
+`viewanglefade` scale (`1 / (1 - threshold)`) packed into w (`-scale` alone, or
+`1 + scale` when the second glow mask colour is also present). The shading loads the first four from the program's own
 material uniforms; `smokebrightness`, `projectionmatrixz` and `globalvieworigin`
 are appended to the fragment stage's material uniforms, and the emissive sheet is
 the texture `particleemissivemap`, added after the program's own. (The engine
@@ -3030,7 +3032,9 @@ is touched, and a removed demon answers nil.
   combat band (behavior_shared's: EMOTION_DESTROY_AT_ALL_COSTS to
   EMOTION_DISLIKE at AIAWARE_CONFIRMED) that pick, and a source game's brain
   evaluates its own conditions with it; nothing in the SDK reads a team or lists
-  players.
+  players. `enemy_target` also provides `aimed_at`, `aimed_duration`,
+  `weapon_tags` and `has_offensive_capabilities` so ported combat graphs can
+  test player gaze and equipped-weapon state through the same target helper.
 - **The Enemy SDK's weapon library.** `enemy_weapon` (with `enemy_sdk`,
   `enemy_snapmap`, `enemy_target`, `enemy_locomotion` and `enemy_probe`, required by name
   from the DLL) is the interface a demon's behaviour layer uses for weapons:
@@ -3436,9 +3440,14 @@ damage comes from the world entity, as a trigger's does.
   one-based name table. A nil cloth program binds the physical pose alone. The generated
   script calls `actor:bind_pose(program, otherModels)` once after spawning its owned models.
   The solver uses metres, the cooked simulation mesh and one state per actor. On build
-  13954591 this binding reports that synchronized physics is unavailable. The game can
-  put the actor to sleep before a visible model requests the current pose. Ordinary
-  model-role animation continues independently.
+  13954591, `pose_driver` hooks `EvaluateJob`, `FinalizePose` and `CompileAnimGraph` on both
+  renderers: when `bind_pose` binds a group, each frame's solved transforms are published to
+  the driver and applied directly inside the animation job via `ApplyJointMods` (bypassing
+  the 128-joint-event-per-frame queue limit), while follower animation leaves are phase-locked
+  to the owner through `SetNormalizedPhase`. A companion guard (`phase_sync`) bounds-checks
+  `syncDataIndex` in `idAnimStack::UpdateSyncGroups` so secondary role sync groups never
+  index past the allocated sync table. When `bind_pose` is unavailable, ordinary model-role
+  animation continues independently.
   `entity:joint_snapshot({"joint1", "joint2"})` reads one completed native animation frame.
   It returns model-space matrices in the requested order and the animation clock tick that
   produced them. Each matrix contains three rows of four numbers, with translation in
