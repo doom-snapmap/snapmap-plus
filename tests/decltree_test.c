@@ -389,6 +389,18 @@ static void test_scripted_enemy_route(void)
         CHECK(!sh_dt_scripted_enemy_route(1, modded, sizeof modded - 1, NULL));
         free(out);
     }
+    {
+        static const char combat[] = "{ edit = { subGraphs = { subGraph = { object = { object = { name = \"behaviors_combat\"; } } "
+            "nodes = { node = { object = { object = { name = \"combat_default\"; } } } } "
+            "links = { combat_default = { link = { object = { object = { name = \"combat_last\"; orderIndex = 17; } } } } } } } } }";
+        out = sh_dt_scripted_enemy_route(2, combat, sizeof combat - 1, &len);
+        CHECK(out && strstr(out, "\"combat_last\"") && strstr(out, "orderIndex = 18;"));
+        CHECK(out && strstr(out, "name = \"smp_scripted_combat\";") && strstr(out, "className = \"idShared_IdleStage\";"));
+        CHECK(out && strstr(out, "endNode = \"smp_scripted_combat\";") && strstr(out, "keyName = \"smp_scripted_combat\";"));
+        CHECK(out && !sh_dt_scripted_enemy_route(2, out, len, NULL));
+        CHECK(!sh_dt_scripted_enemy_route(2, modded, sizeof modded - 1, NULL));
+        free(out);
+    }
 }
 
 static void test_enemy_wake_from_game(void)
@@ -459,6 +471,24 @@ static void test_enemy_fallback_from_game(void)
         CHECK(active == 1);
     } else CHECK(0);
     sh_dt_free(tree);
+    out = stock ? sh_dt_scripted_enemy_route(2, stock, len, &changed_len) : NULL;
+    tree = out ? sh_dt_parse(out, changed_len, NULL, 0) : NULL;
+    CHECK(out && strstr(out, "orderIndex = 18;") && strstr(out, "smp_hold_scripted_combat"));
+    CHECK(out && !sh_dt_scripted_enemy_route(2, out, changed_len, NULL));
+    if (tree && dt_named_member(sh_dt_at(tree->root, "edit/subGraphs"), "subGraph", "behaviors_combat", &combat) && combat) {
+        sh_dt_node *nodes = sh_dt_child(combat, "nodes"), *links = sh_dt_child(combat, "links");
+        sh_dt_node *from = sh_dt_child(links, "combat_default");
+        char *original;
+        size_t n;
+        sh_dt_remove_child(nodes, nodes->nkids - 1);
+        sh_dt_remove_child(from, from->nkids - 1);
+        sh_dt_remove_child(links, links->nkids - 1);
+        original = sh_dt_text(tree, &n);
+        CHECK(original && texts_equal(stock, len, original, n));
+        free(original);
+    } else CHECK(0);
+    sh_dt_free(tree);
+    free(out);
     free(stock);
 }
 

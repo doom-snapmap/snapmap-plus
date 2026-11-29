@@ -292,7 +292,8 @@ static int read_inputs(instance *s, const sh_script_engine *engine) {
 static int receiver_frame(const sh_script_engine *engine, void *entity, float *m) {
     float axis[9], origin[3];
     int i,j;
-    if (!engine || !engine->origin || !engine->axis || !engine->origin(entity,origin) || !engine->axis(entity,axis)) return 0;
+    int (*read_axis)(void *, float *) = engine ? (engine->body_axis ? engine->body_axis : engine->axis) : NULL;
+    if (!engine || !engine->origin || !read_axis || !engine->origin(entity,origin) || !read_axis(entity,axis)) return 0;
     for (i=0; i<3; i++) {
         for (j=0; j<3; j++) m[4*i+j]=axis[3*i+j];
         m[4*i+3]=origin[i];

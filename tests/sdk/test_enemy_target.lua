@@ -33,6 +33,8 @@ do
   check("bands are read by name", b[3] == 4 and b[4] == 7 and b[5] == 2 and b[2] == 3)
   b = T.band({ maxEmotion = "EMOTION_ONLY_IN_ANOTHER_GAME" })
   check("a name this game lacks leaves the bound at its default", b[4] == 14)
+  b = T.band({ minEmotion = "EMOTION_DESTROY_AT_ALL_COSTS", maxEmotion = "EMOTION_DESTROY_PRIORITY" })
+  check("destroy_priority stays in the destroy hostility band instead of admitting friendlies", b[3] == 4 and b[4] == 5)
 end
 
 do

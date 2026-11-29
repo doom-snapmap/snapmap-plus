@@ -106,11 +106,33 @@ function P.of(e)
   return s
 end
 
---- Give demon e 2016's enemy when it holds none in 2016's combat band (the engine gives a script-driven demon none:
--- its state machines pick, and a scripted demon runs none of them). An enemy it has lost sight of is kept.
+--- Give demon e 2016's enemy when it holds none in 2016's combat band, or switch focus when another confirmed
+-- hostile has higher hostility, or equal hostility and is either clearly closer (> 128 units) or confirmed while
+-- the held target is out of sight.
 function P.acquire(A, e)
   local t = A.enemy(e)
-  if target.holds(A, e, t, target.COMBAT) then return t end
+  if target.holds(A, e, t, target.COMBAT) then
+    local list, pick = target.available(A, e, target.COMBAT)
+    if pick ~= nil and pick ~= t then
+      local cur, best
+      for _, r in ipairs(target.relations(A, e, { minEmotion = target.COMBAT.minEmotion,
+                                                  maxEmotion = target.COMBAT.maxEmotion })) do
+        if r.entity == t then cur = r; break end
+      end
+      for _, r in ipairs(list) do
+        if r.entity == pick then best = r; break end
+      end
+      if cur and best and (best.emotion < cur.emotion
+          or (best.emotion == cur.emotion
+              and (cur.awareness < target.AWARE.confirmed
+                   or (target.measurable(best.distance) and target.measurable(cur.distance)
+                       and best.distance + 128 < cur.distance)))) then
+        A.set_enemy(e, pick)
+        return pick
+      end
+    end
+    return t
+  end
   local _, pick = target.available(A, e, target.FIND)
   if pick ~= nil and pick ~= t then A.set_enemy(e, pick) end
   return pick

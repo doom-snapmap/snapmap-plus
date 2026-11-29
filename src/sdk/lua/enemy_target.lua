@@ -9,11 +9,12 @@ local T = {}
 
 T.RANGE = 10000          -- GetRelations' distance, units (Eternal's class: 190.48 m, the same)
 
--- 2016's enums (enumvals: socialRespect_t, socialEmotion_t, aiAwareness_t), by the words ai:relations() answers
+-- 2016's enums (enumvals: socialRespect_t, socialEmotion_t, aiAwareness_t), by the words ai:relations() answers.
+-- destroy_priority (a newer idTech emotion) shares destroy's combat hostility rank rather than falling through to max.
 T.RESPECT = { min = 0, peon = 1, minion = 2, peer = 3, leader = 4, worship = 5, max = 6 }
-T.EMOTION = { min = 0, terrified = 1, fear = 2, wary = 3, destroy_at_all_costs = 4, destroy = 5, hate = 6,
-              anger = 7, dislike = 8, annoyed = 9, neutral = 10, friendly = 11, squadmate = 12, partner = 13,
-              max = 14 }
+T.EMOTION = { min = 0, terrified = 1, fear = 2, wary = 3, destroy_at_all_costs = 4, destroy = 5,
+              destroy_priority = 5, hate = 6, anger = 7, dislike = 8, annoyed = 9, neutral = 10,
+              friendly = 11, squadmate = 12, partner = 13, max = 14 }
 T.AWARE = { unaware = 0, lost = 1, suspected = 2, confirmed = 3, max = 4 }
 
 -- The band a demon fights in: 2016's own entry into combat (behavior_shared, shared_combat_check1: any respect,

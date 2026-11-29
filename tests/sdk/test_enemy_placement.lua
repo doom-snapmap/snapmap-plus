@@ -209,6 +209,31 @@ do
 end
 
 do
+  -- Target focus switching: switch to higher hostility, clearly closer equal hostility, or confirmed over lost.
+  local P = fresh()
+  local A = adapter()
+  local d = placed(P, "DEFAULT", "TEAM_ONE")
+  local far_enemy = ent({ class = "idAI2", demon = true, pos = { x = 800, y = 0, z = 0 } })
+  local near_enemy = ent({ class = "idAI2", demon = true, pos = { x = 300, y = 0, z = 0 } })
+  local close_tie = ent({ class = "idAI2", demon = true, pos = { x = 250, y = 0, z = 0 } })
+  rel[d] = { row(far_enemy, "destroy", "confirmed") }
+  P.acquire(A, d)
+  check("starts on the available enemy", enemy[d] == far_enemy)
+  rel[d] = { row(far_enemy, "destroy", "confirmed"), row(near_enemy, "destroy", "confirmed") }
+  P.acquire(A, d)
+  check("switches focus to a clearly closer enemy of the same hostility", enemy[d] == near_enemy)
+  rel[d] = { row(near_enemy, "destroy", "confirmed"), row(close_tie, "destroy", "confirmed") }
+  P.acquire(A, d)
+  check("hysteresis holds focus when another enemy is only slightly closer", enemy[d] == near_enemy)
+  rel[d] = { row(near_enemy, "destroy", "confirmed"), row(far_enemy, "destroy_at_all_costs", "confirmed") }
+  P.acquire(A, d)
+  check("switches focus to a strictly more hostile confirmed enemy", enemy[d] == far_enemy)
+  rel[d] = { row(far_enemy, "destroy", "lost"), row(near_enemy, "destroy", "confirmed") }
+  P.acquire(A, d)
+  check("switches focus from a lost target to a confirmed target of equal hostility", enemy[d] == near_enemy)
+end
+
+do
   local P, A, d, near, far = scene("DEFEND")
   P.install(A)
   A.move_to(d, { x = 2000, y = 0, z = 5 })

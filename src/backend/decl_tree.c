@@ -1224,7 +1224,7 @@ static int dt_named_member(sh_dt_node *parent, const char *key, const char *name
     "object = { requiredConditions = { num = 1; item[0] = { className = \"idAICondition_Shared_HasTempMemoryKey\"; " \
     "object = { keyName = \"" SH_SCRIPTED_COMBAT_KEY "\"; keyValue = 1; acceptGreaterThan = false; } } } } "
 
-char *sh_dt_scripted_enemy_route(int wake_body, const char *text, size_t len, size_t *out_len)
+char *sh_dt_scripted_enemy_route(int route_kind, const char *text, size_t len, size_t *out_len)
 {
     static const char search[] =
         "{ node = { object = { className = \"idAIFSMGraphState\"; object = { name = \"smp_scripted_behaviors\"; "
@@ -1239,26 +1239,38 @@ char *sh_dt_scripted_enemy_route(int wake_body, const char *text, size_t len, si
         "transitionType = { className = \"Shared_ExecutingScript\"; " DT_SCRIPTED_ENEMY_CONDITION
         "} transCode = \"TRANSCODE_NONE\"; transGroup = \"TRANSGROUP_STATE\"; orderIndex = 0; } } "
         "startNode = \"behaviors\"; endNode = \"ac_default\"; } }";
+    static const char hold_combat[] =
+        "{ node = { object = { className = \"idAIFSMGraphState\"; object = { name = \"smp_scripted_combat\"; "
+        "stateType = { className = \"idShared_IdleStage\"; } childFSMName = \"\"; isDefault = false; } } "
+        "layers = { layer = \"common\"; } } "
+        "link = { object = { className = \"idAIFSMGraphTransition\"; object = { name = \"smp_hold_scripted_combat\"; "
+        "transitionType = { className = \"Shared_DefaultUse\"; " DT_SCRIPTED_ENEMY_CONDITION
+        "} transCode = \"TRANSCODE_NONE\"; transGroup = \"TRANSGROUP_STATE\"; "
+        "orderIndex = 0; } } startNode = \"combat_default\"; endNode = \"smp_scripted_combat\"; } }";
     sh_dt *tree = sh_dt_parse(text, len, NULL, 0), *patch = NULL;
     sh_dt_node *graph, *nodes, *links, *from, *start, *end, *existing_edge, *node, *link;
-    const char *origin, *dest, *edge, *additions;
+    const char *graph_name, *origin, *dest, *edge, *additions;
     long last = -1;
     char order[32], *out = NULL;
-    int i;
+    int i, require_dest = 0;
     if (out_len) *out_len = 0;
-    if (!tree || !dt_named_member(sh_dt_at(tree->root, "edit/subGraphs"), "subGraph",
-                                  wake_body ? "FSM_alertCycle" : "fsm_behaviors", &graph) || !graph) goto done;
-    if (!wake_body) {
-        origin = "behaviors_default"; dest = "smp_scripted_behaviors"; edge = "smp_enter_scripted_behaviors"; additions = search;
-    } else {
-        origin = "behaviors"; dest = "ac_default"; edge = "smp_reclaim_scripted_body"; additions = wake;
-    }
+    if (route_kind == 0) {
+        graph_name = "fsm_behaviors"; origin = "behaviors_default"; dest = "smp_scripted_behaviors";
+        edge = "smp_enter_scripted_behaviors"; additions = search;
+    } else if (route_kind == 1) {
+        graph_name = "FSM_alertCycle"; origin = "behaviors"; dest = "ac_default";
+        edge = "smp_reclaim_scripted_body"; additions = wake; require_dest = 1;
+    } else if (route_kind == 2) {
+        graph_name = "behaviors_combat"; origin = "combat_default"; dest = "smp_scripted_combat";
+        edge = "smp_hold_scripted_combat"; additions = hold_combat;
+    } else goto done;
+    if (!tree || !dt_named_member(sh_dt_at(tree->root, "edit/subGraphs"), "subGraph", graph_name, &graph) || !graph) goto done;
     nodes = sh_dt_child(graph, "nodes");
     links = sh_dt_child(graph, "links");
     from = sh_dt_child(links, origin);
     if (!from || !dt_named_member(nodes, "node", origin, &start) || !start ||
         !dt_named_member(nodes, "node", dest, &end) || !dt_named_member(from, "link", edge, &existing_edge)) goto done;
-    if (wake_body && !end) goto done;
+    if (require_dest && !end) goto done;
     for (i = 0; i < from->nkids; ++i) {
         sh_dt_node *slot = from->kids[i], *priority;
         long value;

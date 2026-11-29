@@ -395,11 +395,12 @@ static const char *const g_ov_product_decls[] = { "snapeditorentitydef/custom/" 
 static volatile LONG g_default_settled[OV_DEFAULT_COUNT];
 static struct {
     const char *request;
-    int wake_body;
+    int route_kind;
     volatile LONG settled;
 } g_scripted_graphs[] = {
     { "generated/decls/aifsmmanager/states/behaviors.decl", 0 },
     { "generated/decls/aifsmmanager/states/alertcycle.decl", 1 },
+    { "generated/decls/aifsmmanager/states/behaviors_combat.decl", 2 },
 };
 
 static int scripted_graph_index(const char *name)
@@ -627,7 +628,7 @@ static ov_stream *scripted_graph_stream(const char *name, int graph)
     if (sh_modserve_active()) sh_modserve_open(name, &bytes, &length);
     if (!bytes) bytes = read_installed_resource(name, &length);
     if (!bytes) return NULL;
-    changed = sh_dt_scripted_enemy_route(g_scripted_graphs[graph].wake_body, (const char *)bytes, length, &changed_len);
+    changed = sh_dt_scripted_enemy_route(g_scripted_graphs[graph].route_kind, (const char *)bytes, length, &changed_len);
     if (changed) {
         copy = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, changed_len);
         if (copy) {
