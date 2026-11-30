@@ -1,14 +1,14 @@
 /* modcmd.h -- the sh_mods console command.
  *
  *   sh_mods [status]               what the serving index holds and serves (modserve_engine.c)
- *   sh_mods rescan | refresh       build every mod folder whose files changed (modstore.h, the
+ *   sh_mods rescan | refresh       build every mod folder whose files changed (modlibrary.h, the
  *                                  rebuild rule), then reread the mods folder into the serving index
  *   sh_mods palette rebuild        add Toybox rows of mods indexed after the first palette build
  *   sh_mods build "<folder>"       build a mod from its author files
  *   sh_mods install "<folder>"     build, copy into the mods folder under its own name, verify, rescan
  *   sh_mods list                   the mod folders and their state (a folder that does not build:
  *                                  its cause; it serves nothing until fixed)
- *   sh_mods new "<name>"           a new mod's folder, named after the mod (modstore.h)
+ *   sh_mods new "<name>"           a new mod's folder, named after the mod (modlibrary.h)
  *   sh_mods verify "<folder>"      rehash an installed mod and record the result
  *   sh_mods doctor [verify]        what the Mods tab does not show: every folder's state and
  *                                  cause, per path the layer that serves it and why, the

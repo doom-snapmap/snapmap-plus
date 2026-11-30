@@ -806,7 +806,7 @@ These backend files share the work:
   materials, the gauss_beam transparency atlas and the `switch2_up` and
   `automap_hell` movies with their atlases (11 names, the ones fidelity87
   added by hand); the other four gain none.
-- `modstore.c` owns the store: the mod folders, install, verification and the
+- `modlibrary.c` owns the store: the mod folders, install, verification and the
   rebuild rule. Files are hashed at install and on `sh_mods doctor verify`,
   never at boot.
 - `modstock.c` is the read-only installed-resource bridge behind stock
@@ -4813,8 +4813,8 @@ map's choices).
   is. A folder built before derived edits is in an earlier shape and serves
   nothing; the serving index reads no partials.
 
-Every writer of the store serialises on one recursive lock, `modstore_lock`
-(`modstore.c`): the mods folder's
+Every writer of the store serialises on one recursive lock, `modlibrary_lock`
+(`modlibrary.c`): the mods folder's
 named mutex (`src/common/store_lock.h`, `Local\snapmap-plus-mods-<16 hex>`), which the record lock
 (`sh_mb_record_lock`) shares, so a second game waits instead of overwriting. The scan
 records each root salt's folder in the record's `salts` section.

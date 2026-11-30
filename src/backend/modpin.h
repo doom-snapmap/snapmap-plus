@@ -11,7 +11,7 @@ struct sh_modmanifest_row;
 struct sh_modmanifest_list;
 
 /* The built folder serving a local row on this machine (absolute path, malloc'd), or NULL when none does. The default
- * asks the serving index (modserve.h sh_modserve_row_build) and the mods root (modstore.h sh_ms_root). */
+ * asks the serving index (modserve.h sh_modserve_row_build) and the mods root (modlibrary.h sh_ms_root). */
 typedef char *(*sh_modpin_folder_fn)(void *context, const struct sh_modmanifest_row *row);
 /* A placed module's decl text (malloc'd, its length in *len), or NULL: the default reads what the serving index
  * serves for the request. */

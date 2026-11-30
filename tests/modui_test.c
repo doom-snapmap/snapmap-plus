@@ -14,7 +14,7 @@
 #include "snapmap_plus_iface.h"
 #include "modui.h"
 #include "saved_maps.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modserve.h"
 #include "modmanifest.h"
 #include "modregistry.h"

@@ -18,7 +18,7 @@ extern "C" {
  * previous table stays published); a missing folder is an empty index. */
 int sh_modserve_index_build(const char *mods_root);
 
-/* The same for the store's root (sh_ms_root, modstore.h). Called once by the
+/* The same for the store's root (sh_ms_root, modlibrary.h). Called once by the
  * bootstrap before the provider hook is installed. */
 int sh_modserve_index_boot(void);
 

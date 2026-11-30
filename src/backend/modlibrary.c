@@ -1,4 +1,4 @@
-/* modstore.c -- see modstore.h. The mods\ folders, the
+/* modlibrary.c -- see modlibrary.h. The mods\ folders, the
  * salt, install, verification and the scan. */
 #include <windows.h>
 #include <shlobj.h>
@@ -11,7 +11,7 @@
 #include <ctype.h>
 #include <stdint.h>
 
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modauthor.h"
 #include "renderprog_path.h"
 #include "config_json.h"
@@ -49,7 +49,7 @@ static volatile LONG    g_ms_lock_gen;     /* outermost holds released so far */
 static __declspec(thread) HANDLE t_ms_held;   /* the mutex this thread holds */
 static __declspec(thread) LONG   t_ms_depth;  /* this thread's nested holds */
 
-void modstore_lock(void)
+void modlibrary_lock(void)
 {
     const char *root;
     HANDLE h;
@@ -67,7 +67,7 @@ void modstore_lock(void)
     InterlockedIncrement(&g_ms_lock_depth);
 }
 
-void modstore_unlock(void)
+void modlibrary_unlock(void)
 {
     if (t_ms_depth <= 0) return;
     if (InterlockedDecrement(&g_ms_lock_depth) == 0) InterlockedIncrement(&g_ms_lock_gen);
@@ -78,13 +78,13 @@ void modstore_unlock(void)
     }
 }
 
-int modstore_lock_busy(unsigned *generation)
+int modlibrary_lock_busy(unsigned *generation)
 {
     if (generation) *generation = (unsigned)InterlockedCompareExchange(&g_ms_lock_gen, 0, 0);
     return InterlockedCompareExchange(&g_ms_lock_depth, 0, 0) > 0;
 }
 
-unsigned modstore_lock_waits(void)
+unsigned modlibrary_lock_waits(void)
 {
     return sh_mb_store_waits();
 }
@@ -98,12 +98,12 @@ static int ms_lock_yield(void)
     if (sh_mb_store_waiting() <= 0 ||
         InterlockedCompareExchange(&g_ms_lock_depth, 0, 0) != 1)
         return 0;
-    modstore_unlock();
+    modlibrary_unlock();
     /* The waiter leaves the count once it holds the lock; until then this
      * thread stays off it, so the mutex's unfair hand-over cannot give it
      * straight back. */
     for (i = 0; i < 2000 && sh_mb_store_waiting() > 0; i++) Sleep(1);
-    modstore_lock();
+    modlibrary_lock();
     return 1;
 }
 
@@ -404,7 +404,7 @@ static BOOL ms_move_folder(const wchar_t *from, const wchar_t *to)
 }
 
 
-#if defined(SH_MODSTORE_TESTING) || defined(SH_MODUI_TESTING)
+#if defined(SH_MODLIBRARY_TESTING) || defined(SH_MODUI_TESTING)
 static volatile LONG g_ms_recycle_refused;
 void sh_ms_recycle_refuse_for_test(int refuse) { InterlockedExchange(&g_ms_recycle_refused, refuse ? 1 : 0); }
 #endif
@@ -420,7 +420,7 @@ static int ms_recycle(const wchar_t *path, char **why)
     SHFILEOPSTRUCTW op;
     size_t n;
     int rc;
-#if defined(SH_MODSTORE_TESTING) || defined(SH_MODUI_TESTING)
+#if defined(SH_MODLIBRARY_TESTING) || defined(SH_MODUI_TESTING)
     if (g_ms_recycle_refused) { ms_cause(why, "the shell refused it (test)"); return 0; }
 #endif
     if (!wcsncmp(path, L"\\\\?\\UNC\\", 8)) { ms_cause(why, "a network folder has no Recycle Bin"); return 0; }
@@ -473,7 +473,7 @@ int sh_ms_remove_folder(const char *folder)
     wchar_t *root, *w;
     char *why = NULL;
     int r = 0;
-    modstore_lock();
+    modlibrary_lock();
     root = ms_wroot();
     w = folder ? sh_mb_wpath(folder) : NULL;
     if (root && w) r = ms_retire(w, root, &why);
@@ -481,7 +481,7 @@ int sh_ms_remove_folder(const char *folder)
     free(root);
     free(w);
     free(why);
-    modstore_unlock();
+    modlibrary_unlock();
     return r;
 }
 
@@ -491,7 +491,7 @@ int sh_ms_delete_mod_folder(const char *folder, char **cause)
     char *why = NULL;
     int r = 0;
     if (!folder || !folder[0]) { ms_cause(cause, "no folder named"); return 0; }
-    modstore_lock();
+    modlibrary_lock();
     root = ms_wroot();
     w = sh_mb_wpath(folder);
     if (!root || !w) ms_cause(cause, "the store folder cannot be resolved");
@@ -504,7 +504,7 @@ int sh_ms_delete_mod_folder(const char *folder, char **cause)
     free(root);
     free(w);
     free(why);
-    modstore_unlock();
+    modlibrary_unlock();
     return r;
 }
 /* -------------------------------------------------------- file utils ---- */
@@ -610,7 +610,7 @@ static void ms_note_cause(const char *folder, const char *cause)
     size_t i;
     folder = ms_plain(folder);
     if (!folder) return;
-    modstore_lock();
+    modlibrary_lock();
     for (i = 0; i < g_bcause_count; i++)
         if (!_stricmp(g_bcause[i].folder, folder)) {
             char *copy = cause && cause[0] ? _strdup(cause) : NULL;
@@ -622,14 +622,14 @@ static void ms_note_cause(const char *folder, const char *cause)
                 free(g_bcause[i].cause);
                 g_bcause[i] = g_bcause[--g_bcause_count];
             }
-            modstore_unlock();
+            modlibrary_unlock();
             return;
         }
     if (cause && cause[0]) {
         if (g_bcause_count == g_bcause_cap) {
             size_t cap = g_bcause_cap ? g_bcause_cap * 2 : 16;
             ms_bcause *grown = (ms_bcause *)realloc(g_bcause, sizeof *grown * cap);
-            if (!grown) { modstore_unlock(); return; }
+            if (!grown) { modlibrary_unlock(); return; }
             g_bcause = grown;
             g_bcause_cap = cap;
         }
@@ -641,7 +641,7 @@ static void ms_note_cause(const char *folder, const char *cause)
             free(g_bcause[g_bcause_count].cause);
         }
     }
-    modstore_unlock();
+    modlibrary_unlock();
 }
 
 void sh_ms_note_build_failure(const char *folder, const char *cause)
@@ -655,10 +655,10 @@ char *sh_ms_build_cause(const char *folder)
     char *out = NULL;
     if (!folder) return NULL;
     folder = ms_plain(folder);
-    modstore_lock();
+    modlibrary_lock();
     for (i = 0; i < g_bcause_count; i++)
         if (!_stricmp(g_bcause[i].folder, folder)) { out = _strdup(g_bcause[i].cause); break; }
-    modstore_unlock();
+    modlibrary_unlock();
     return out;
 }
 
@@ -1893,7 +1893,7 @@ int sh_ms_assign_salt(const char *folder, const char *from, char salt_out[SH_SAL
     int state, r;
     if (salt_out) salt_out[0] = 0;
     if (!folder || !folder[0] || !from || !from[0]) return ms_cause(cause, "no folder named") - 1;
-    modstore_lock();
+    modlibrary_lock();
     state = sh_mb_descriptor_state_why(folder, &why);
     if (state == SH_MB_DESC_BUILT) {
         if (salt_out) {
@@ -1913,7 +1913,7 @@ int sh_ms_assign_salt(const char *folder, const char *from, char salt_out[SH_SAL
     }
     if (r < 0) ms_note_cause(folder, cause && *cause ? *cause : "the folder could not be set up as a mod");
     else if (r > 0) ms_note_cause(folder, NULL);
-    modstore_unlock();
+    modlibrary_unlock();
     free(why);
     return r;
 }
@@ -1933,7 +1933,7 @@ int sh_ms_add_copy(const char *staged, const char *modjson, size_t modjson_len, 
     if (!(root = ms_wroot())) return ms_cause(cause, "the store folder cannot be resolved");
     seg = sh_ms_title_segment(name);
     if (!seg) seg = _strdup("mod");
-    modstore_lock();
+    modlibrary_lock();
     if (seg && ms_mkdirs(root) && (leaf = ms_free_root_name(root, seg)) != NULL) {
         wchar_t *w = ms_wjoin_utf8(root, leaf);
         char *du = w ? sh_mb_utf8(w) : NULL;
@@ -1943,7 +1943,7 @@ int sh_ms_add_copy(const char *staged, const char *modjson, size_t modjson_len, 
     }
     if (!dest) ms_cause(cause, "out of memory");
     else r = ms_assign_to(staged, modjson, modjson_len, salt, 0, NULL, dest, got, cause);
-    modstore_unlock();
+    modlibrary_unlock();
     if (r > 0) ms_log("MODS: store: mods\\%s is a copy of %s (salt %s), a new mod of salt %s", leaf, name, salt, got);
     if (r > 0 && name_out) { *name_out = leaf; leaf = NULL; }
     free(seg);
@@ -2254,7 +2254,7 @@ static int ms_new_mod(const char *name, int example, char salt_out[SH_MB_ID_MAX 
     /* "maps" at the top of mods\ is never read (SH_MS_RETIRED_PLACES), so never a mod's. */
     if (seg && !_stricmp(seg, SH_MS_RETIRED_PLACES)) { free(seg); seg = _strdup(SH_MS_RETIRED_PLACES " mod"); }
     if (!seg) { free(esc); free(root); return ms_cause(cause, "out of memory"); }
-    modstore_lock();
+    modlibrary_lock();
     /* A free folder name: the mod's, else numbered, as many numbers as it takes. */
     for (round = 1; !dir; round++) {
         free(leaf);
@@ -2288,7 +2288,7 @@ static int ms_new_mod(const char *name, int example, char salt_out[SH_MB_ID_MAX 
     ms_log("MODS: store: new mod \"%s\" created as mods\\%s, salt %s", name, leaf, salt);
     ok = 1;
 done:
-    modstore_unlock();
+    modlibrary_unlock();
     free(root);
     free(dir);
     free(assets);
@@ -2424,8 +2424,8 @@ int sh_ms_verify(const char *spec, sh_ms_verify_stats *st, char **cause)
     char *first = NULL;
     if (st) memset(st, 0, sizeof *st);
     if (!spec || !spec[0]) return ms_cause(cause, "Name the mod: its folder name under mods, or its ID");
-    modstore_lock();
-    if (!sh_ms_enumerate(&l)) { modstore_unlock(); return ms_cause(cause, "the store cannot be listed"); }
+    modlibrary_lock();
+    if (!sh_ms_enumerate(&l)) { modlibrary_unlock(); return ms_cause(cause, "the store cannot be listed"); }
     for (i = 0; i < l.count; i++) {
         sh_ms_entry *e = &l.items[i];
         wchar_t *folder;
@@ -2453,7 +2453,7 @@ int sh_ms_verify(const char *spec, sh_ms_verify_stats *st, char **cause)
         free(why);
     }
     sh_ms_list_free(&l);
-    modstore_unlock();
+    modlibrary_unlock();
     if (!matched) ok = ms_cause(cause, "no installed mod is named %s", spec);
     else if (!ok) ms_cause(cause, "%s", first ? first : "out of memory");
     free(first);
@@ -2912,9 +2912,9 @@ int sh_ms_install_from_folder(const char *folder, const sh_mb_resolver *resolver
 {
     sh_ms_install_stats local;
     int ok;
-    modstore_lock();
+    modlibrary_lock();
     ok = ms_install_locked(folder, 0, resolver, name_out, stats ? stats : &local, bundle_out, cause);
-    modstore_unlock();
+    modlibrary_unlock();
     return ok;
 }
 
@@ -2923,15 +2923,15 @@ int sh_ms_install_to_root(const char *folder, const sh_mb_resolver *resolver, ch
 {
     sh_ms_install_stats local;
     int ok;
-    modstore_lock();
+    modlibrary_lock();
     ok = ms_install_locked(folder, 1, resolver, name_out, stats ? stats : &local, bundle_out, cause);
-    modstore_unlock();
+    modlibrary_unlock();
     return ok;
 }
 
 /* ------------------------------------------------------------- sync ---- */
 
-#ifdef SH_MODSTORE_TESTING
+#ifdef SH_MODLIBRARY_TESTING
 void (*sh_ms_test_between_folders)(unsigned built);
 #endif
 
@@ -3031,7 +3031,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
     root = ms_wroot();
     if (!root) return 0;
     if (!ms_exists(root)) { free(root); return 1; }
-    modstore_lock();
+    modlibrary_lock();
     n = ms_sync_scan(root, &v);
     st->folders = (unsigned)n;
     /* 1. A new mod gets its salt; its folder keeps its name. */
@@ -3109,7 +3109,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
             continue;
         }
         if (v[i].current) { ms_note_cause(v[i].folder, NULL); continue; }
-#ifdef SH_MODSTORE_TESTING
+#ifdef SH_MODLIBRARY_TESTING
         if (yield && st->rebuilt + st->failed && sh_ms_test_between_folders) sh_ms_test_between_folders(st->rebuilt);
 #endif
         if (yield && st->rebuilt + st->failed) ms_lock_yield();
@@ -3130,7 +3130,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
         sh_mb_free(&b);
     }
     ms_sf_free(v, n);
-    modstore_unlock();
+    modlibrary_unlock();
     free(root);
     st->ms = GetTickCount64() - t0;
     return 1;
@@ -3148,7 +3148,7 @@ int sh_ms_sync_pending(void)
     root = ms_wroot();
     if (!root) return -1;
     if (!ms_exists(root)) { free(root); return 0; }
-    modstore_lock();
+    modlibrary_lock();
     n = ms_sync_scan(root, &v);
     rec = ms_salts_record();
     for (i = 0; i < n; i++) {
@@ -3157,7 +3157,7 @@ int sh_ms_sync_pending(void)
     }
     mpj_free(rec);
     ms_sf_free(v, n);
-    modstore_unlock();
+    modlibrary_unlock();
     free(root);
     return pending;
 }
@@ -3193,7 +3193,7 @@ void sh_ms_boot_release(void)
 
 int sh_ms_boot_released(void) { return InterlockedCompareExchange(&g_boot_released, 0, 0) != 0; }
 
-#ifdef SH_MODSTORE_TESTING
+#ifdef SH_MODLIBRARY_TESTING
 void sh_ms_test_boot_rearm(void)
 {
     HANDLE h = ms_boot_release_event();
@@ -3359,7 +3359,7 @@ int sh_ms_recover_work(void)
     int put_back = 0;
     if (!root) return -1;
     if (!ms_exists(root)) { free(root); return 0; }
-    modstore_lock();
+    modlibrary_lock();
     {
         /* Organizing folders at any depth: the ones still to look into wait on the heap. */
         ms_found_list pending = { NULL, 0, 0 };
@@ -3372,7 +3372,7 @@ int sh_ms_recover_work(void)
         }
         free(pending.items);
     }
-    modstore_unlock();
+    modlibrary_unlock();
     free(root);
     return put_back;
 }

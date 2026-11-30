@@ -17,7 +17,7 @@
 #include "modclaim.h"
 #include "modpin.h"
 #include "modcache.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modserve.h"
 #include "mp_json.h"
 #include "map_carrier.h"

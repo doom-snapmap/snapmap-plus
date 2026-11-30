@@ -14,7 +14,7 @@
 
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modexport.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modmanifest.h"
 #include "../src/backend/modui.h"

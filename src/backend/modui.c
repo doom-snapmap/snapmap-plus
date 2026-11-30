@@ -15,7 +15,7 @@
 #include "modpin.h"     /* sh_modpin_row_differs: Update only when the installed version changes what a map serves */
 #include "feature_health.h"
 #include "modbundle.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modserve.h"
 #include "map_carrier.h"
 #include "modmanifest.h"
@@ -642,7 +642,7 @@ static char *mu_plain_cause(const sh_ms_entry *e, const char *cause)
     }
     if (!strcmp(c, "cannot read mod.json"))
         return sh_text("Its mod.json could not be read; close any program that has it open and press Refresh.");
-    /* The store's checks of the built files (modstore.c). */
+    /* The store's checks of the built files (modlibrary.c). */
     if (mu_ends(c, " is missing") || mu_ends(c, " is not the size mod.json records") || mu_ends(c, " is missing or unreadable") ||
         mu_ends(c, " does not match mod.json (damaged or edited)")) {
         const char *cut = strstr(c, " is ");
@@ -3106,7 +3106,7 @@ static void mu_remove_marked(const mu_model *m, unsigned char *removing, mu_remo
 {
     size_t n = m->list.count, i;
     memset(out, 0, sizeof *out);
-    modstore_lock();
+    modlibrary_lock();
     for (i = 0; i < n; i++) {
         const sh_ms_entry *e = &m->list.items[i];
         char *cause = NULL;
@@ -3139,7 +3139,7 @@ static void mu_remove_marked(const mu_model *m, unsigned char *removing, mu_remo
         if (mu_rescan(&rf, why, sizeof why) < 0) mu_log("uninstall: %s", why);
         sh_cache_sweep_async();   /* a mod uninstalled: the content cache is swept */
     }
-    modstore_unlock();
+    modlibrary_unlock();
 }
 
 /* ---- the open map: removal of one mod, and uninstall */
@@ -5430,7 +5430,7 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
         return mu_owned(mu_read_scripts, (void *)(call->arg ? call->arg : ""), &call->out);
     case SH_MODS_STORE: {
         unsigned gen = 0;
-        call->busy = modstore_lock_busy(&gen) ? 1 : 0;
+        call->busy = modlibrary_lock_busy(&gen) ? 1 : 0;
         call->generation = gen;
         return 1;
     }

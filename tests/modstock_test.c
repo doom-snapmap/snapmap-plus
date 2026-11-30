@@ -5,7 +5,7 @@
 #include "../src/backend/config_json.h"
 #include "../src/backend/modauthor.h"
 #include "../src/backend/modnet.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modstock.h"
 #include "../src/backend/modunit.h"

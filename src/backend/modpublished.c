@@ -1880,7 +1880,7 @@ const char *sh_modpub_test_notice(void) { return g_notice ? g_notice : ""; }
 #include "engine_dialog.h"
 #include "../fault_shield/recovery.h"   /* shield_note_refused_load: a map the editor cannot open is sound */
 #include "modserve.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modui.h"      /* sh_modui_scope_launch: a hub launch's listing */
 #include "process_heap_scope.h"
 #include "rawmap.h"     /* sh_rawmap_reopen_after_mods: a rawmap hold's resume */

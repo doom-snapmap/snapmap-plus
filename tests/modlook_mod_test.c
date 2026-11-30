@@ -27,7 +27,7 @@
 #include "modunit.h"
 #include "mod_test_util.h"
 #include "store_lock.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "overrides.h"
 #include "../src/backend/script/script_compile.h"
 #include "../src/backend/script/script_runtime.h"

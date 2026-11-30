@@ -107,7 +107,7 @@ function standIn(initial, folders, kept) {
     if (has(disk, b.key)) return disk[b.key];
     return {files: [fileEntry('mod.json', 400, 'descriptor')], texts: {}};
   }
-  /* New mod's example, as the backend writes it (modstore.c ms_write_example). */
+  /* New mod's example, as the backend writes it (modlibrary.c ms_write_example). */
   function exampleFolder(key, name) {
     var def = 'assets/generated/decls/entitydef/mods/' + key + '/example_crate.decl';
     var row = 'assets/generated/decls/snapeditorentitydef/mods/' + key + '/example_crate.decl';

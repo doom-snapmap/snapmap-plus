@@ -39,7 +39,7 @@ char *sh_cache_root(void);
 /* Tests and tools resolve the cache and local mods from this root. NULL restores the product's root. */
 void  sh_cache_set_mods_root(const char *mods_root);
 
-/* Bound at install (dllmain.c): the mods root (modstore.h sh_ms_root), the builder's resolver a composition builds
+/* Bound at install (dllmain.c): the mods root (modlibrary.h sh_ms_root), the builder's resolver a composition builds
  * with (the store's own), and the index rescan run after a load composed something. */
 void  sh_cache_set_store_root(const char *(*fn)(void));
 void  sh_cache_set_resolver(const sh_mb_resolver *resolver);
@@ -202,7 +202,7 @@ int   sh_cache_report(sh_cache_line_fn fn, void *context);
 /* Add to my mods from a row of a map on this computer: the pinned row whose composition hash is `row`, found in
  * the kept and played maps' texts, made a mod folder from its units' files and their mod shares merged, named
  * "<the row's name> (my copy)", at a staging folder of the content cache (copies, never links). The caller
- * salts it into the store (modstore.h sh_ms_add_copy) and frees the stage (sh_cache_copy_free). A unit whose
+ * salts it into the store (modlibrary.h sh_ms_add_copy) and frees the stage (sh_cache_copy_free). A unit whose
  * binaries spell its namespace copies as any other, serving mapping it to the copy's salt. 1 staged; 0 with the
  * player's sentence in *why (malloc'd); any thread. */
 typedef struct sh_cache_copy {

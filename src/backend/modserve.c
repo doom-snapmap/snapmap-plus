@@ -22,7 +22,7 @@
 #include "modsalt.h"
 #include "modauthor.h"   /* the mod folder an author writes and the engine names it stands for */
 #include "strkeys.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modregistry.h"
 #include "decl_tree.h"
 #include "editor_ids.h"
@@ -1434,7 +1434,7 @@ static void ms_script_node_row(ms_index *x, ms_bundle *b)
     sh_script_node_row_free(&row);
 }
 
-/* "<name>.staging-<pid>" or "<name>.old-<pid>", the suffix last (modstore.c's
+/* "<name>.staging-<pid>" or "<name>.old-<pid>", the suffix last (modlibrary.c's
  * work folders); a mod named "doom.old-school" is not one. */
 static int ms_work_suffix(const char *name, const char *tag)
 {
@@ -1464,7 +1464,7 @@ static char *ms_walk_child(const WIN32_FIND_DATAW *fd, const char *rel)
     return name;
 }
 
-/* The serving side of the store's walk (modstore.c): every folder under the store root holding mod.json (or a
+/* The serving side of the store's walk (modlibrary.c): every folder under the store root holding mod.json (or a
  * refused package.json), at any depth; a folder without one is entered, a mod folder is not. The scan only
  * reads, salting and building are the store's (ms_sync). */
 typedef struct ms_scan_item {
@@ -5423,7 +5423,7 @@ void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_
 
 int sh_modserve_index_boot(void)
 {
-    /* The store's own root (modstore.c), in UTF-8 as the store writes it:
+    /* The store's own root (modlibrary.c), in UTF-8 as the store writes it:
      * the ANSI code page cannot spell every profile path. */
     const char *root = sh_ms_root();
     if (!root) {

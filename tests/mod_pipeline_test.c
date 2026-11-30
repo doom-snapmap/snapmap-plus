@@ -12,7 +12,7 @@
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modmanifest.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "mod_test_util.h"
 
 static int g_failed, g_checks;

@@ -16,7 +16,7 @@
 
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modserve.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modstock.h"
 
 static int g_failed, g_checks;

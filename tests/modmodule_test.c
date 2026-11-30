@@ -7,7 +7,7 @@
 #include "heap_out.h"
 #include "../src/backend/modauthor.h"
 #include "../src/backend/modbundle.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modstock.h"
 #include "../src/backend/module_prefab_map.h"

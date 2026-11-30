@@ -14,7 +14,7 @@
 #include "../common/text.h"
 
 #ifndef SH_MODCLAIM_PURE
-#include "modstore.h"
+#include "modlibrary.h"
 #endif
 
 static SRWLOCK g_lock = SRWLOCK_INIT;      /* the records and the key */

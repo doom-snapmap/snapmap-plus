@@ -15,7 +15,7 @@
 #include "modui.h"
 #include "modserve.h"
 #include "modsalt.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "module_prefab_map.h"
 #include "mp_json.h"
 #include "config_json.h"
@@ -1748,7 +1748,7 @@ static char *pm_default_root(void) { return NULL; }
 #include "apply_engine.h"
 #include "editor_frame.h"
 #include "ui_bridge.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modcache.h"
 
 static int eng_row_state(const sh_modmanifest_row *row, char **cause)

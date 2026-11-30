@@ -17,7 +17,7 @@
 
 #ifndef SH_MODPIN_PURE
 #include "modserve.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #endif
 
 static sh_modpin_folder_fn g_folder;

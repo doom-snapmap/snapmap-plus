@@ -1,8 +1,8 @@
 /* Local mod folders hold their assets and mod.json. Snapmap+ writes build results in each
  * mod's .build directory and keeps folder identities and publishing records in snapmap-plus.json.
  * Store writes share a cross-process lock; boot, Refresh and install rescan changed mods. */
-#ifndef SNAPMAP_PLUS_MODSTORE_H
-#define SNAPMAP_PLUS_MODSTORE_H
+#ifndef SNAPMAP_PLUS_MODLIBRARY_H
+#define SNAPMAP_PLUS_MODLIBRARY_H
 
 #include <stddef.h>
 #include "modbundle.h"
@@ -12,14 +12,14 @@
  * process on the folder. A thread that finds it held logs one "MODS: store: waiting" line and waits; the counts
  * below are this process's. */
 
-void modstore_lock(void);
-void modstore_unlock(void);
+void modlibrary_lock(void);
+void modlibrary_unlock(void);
 /* How many lock calls had to wait so far (tests, diagnostics). */
-unsigned modstore_lock_waits(void);
+unsigned modlibrary_lock_waits(void);
 /* Any thread: 1 while some thread holds the lock (a store write may be in
  * progress), else 0. *generation (when non-NULL) counts the outermost holds
  * released so far, so a change tells that a hold ended since the last look. */
-int      modstore_lock_busy(unsigned *generation);
+int      modlibrary_lock_busy(unsigned *generation);
 
 /* Paths under mods\ have no length or depth limit of the product's, only what Windows' long-path form (32,767
  * characters, wide_path.h) leaves room for. */
@@ -206,7 +206,7 @@ int  sh_ms_recover_work(void);
  * sh_ms_boot_released: 1 once called. */
 void sh_ms_boot_release(void);
 int  sh_ms_boot_released(void);
-#ifdef SH_MODSTORE_TESTING
+#ifdef SH_MODLIBRARY_TESTING
 void sh_ms_test_boot_rearm(void);                            /* the next boot build waits for a release again */
 extern void (*sh_ms_test_between_folders)(unsigned built);   /* the boot build, between two folders */
 #endif
@@ -280,10 +280,10 @@ int  sh_ms_delete_mod_folder(const char *folder, char **cause);
 int sh_ms_test_enumerations(void);
 #endif
 
-#if defined(SH_MODSTORE_TESTING) || defined(SH_MODUI_TESTING)
+#if defined(SH_MODLIBRARY_TESTING) || defined(SH_MODUI_TESTING)
 /* Test seam: nonzero makes every removal take the outright-delete fallback,
  * as when the shell refuses. */
 void sh_ms_recycle_refuse_for_test(int refuse);
 #endif
 
-#endif /* SNAPMAP_PLUS_MODSTORE_H */
+#endif /* SNAPMAP_PLUS_MODLIBRARY_H */

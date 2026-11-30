@@ -9,7 +9,7 @@
 #include "../src/backend/modnet.h"
 #include "../src/backend/modcache.h"
 #include "../src/backend/modpin.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/mp_json.h"
 #include "../src/backend/config.h"

@@ -20,7 +20,7 @@
 #include "modmanifest.h"
 #include "modbundle.h"
 #include "store_lock.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "stream_fixture.h"
 
 void sh_modserve_test_cache(int enabled);
