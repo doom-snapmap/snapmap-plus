@@ -1178,6 +1178,39 @@ function audio.set_position(source, position, forward, up) end
 ---@return boolean # True when the game's audio-input callbacks can be reached.
 function audio.pcm_available() end
 
+---Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space.
+---Realm: client. Leaves behind: audio.
+---@param path string Mod-relative path to a .wav file inside this mod's served assets.
+---@param opts? table Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist.
+---@return integer # A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed.
+function audio.play_wav(path, opts) end
+
+---Stops one software-mixed voice, with an optional fade-out.
+---Realm: client. Leaves behind: audio.
+---@param voice_id integer A voice id returned by audio.play_wav.
+---@param fade_ms? integer Milliseconds to fade out over; 0 when left out.
+---@return boolean # True when an active voice was stopped.
+function audio.stop_voice(voice_id, fade_ms) end
+
+---Stops every active software-mixed voice.
+---Realm: client. Leaves behind: audio.
+---@param fade_ms? integer Milliseconds to fade out over; 0 when left out.
+---@return boolean # True once every active voice has been stopped or started fading.
+function audio.stop_all_voices(fade_ms) end
+
+---Changes the volume of a playing software-mixed voice.
+---Realm: client. Leaves behind: audio.
+---@param voice_id integer A voice id returned by audio.play_wav.
+---@param volume number Linear volume multiplier (0 silent, 1 unity).
+---@return boolean # True when the voice's volume was updated.
+function audio.set_voice_volume(voice_id, volume) end
+
+---Reports whether a software-mixed voice is currently playing.
+---Realm: client. Leaves behind: none.
+---@param voice_id integer A voice id returned by audio.play_wav.
+---@return boolean # True while the voice is still active in the mixer.
+function audio.is_voice_playing(voice_id) end
+
 ---A handle for work scheduled by after, every or run; keep it to cancel the work.
 ---@class Timer
 local Timer = {}

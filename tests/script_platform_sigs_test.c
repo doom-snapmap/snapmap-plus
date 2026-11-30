@@ -194,6 +194,27 @@ static void check_image(const char *path)
         CHECK(target_rva == (vk ? 0x7277150u : 0x5B86680u));
     }
 
+    /* AkLoadBankSync: +0x1E (48 8B 0D) -> g_pBankMgr, +0x41 (48 8B 05) -> g_pDefaultBankCallback */
+    if (r_audio[SH_AUDIO_SIG_LOAD_BANK_SYNC]) {
+        uint32_t fn_rva = r_audio[SH_AUDIO_SIG_LOAD_BANK_SYNC];
+        const uint8_t *fn = base + fn_rva;
+        int32_t disp = 0;
+        uint32_t target_rva;
+        CHECK(fn[SH_AUDIO_LOADBANK_MGR_OFF] == 0x48 &&
+              fn[SH_AUDIO_LOADBANK_MGR_OFF + 1] == 0x8B &&
+              fn[SH_AUDIO_LOADBANK_MGR_OFF + 2] == 0x0D);
+        memcpy(&disp, fn + SH_AUDIO_LOADBANK_MGR_OFF + 3, 4);
+        target_rva = (uint32_t)(fn_rva + SH_AUDIO_LOADBANK_MGR_OFF + 7 + disp);
+        CHECK(target_rva == (vk ? 0x7277340u : 0x5B86870u));
+
+        CHECK(fn[SH_AUDIO_LOADBANK_CB_OFF] == 0x48 &&
+              fn[SH_AUDIO_LOADBANK_CB_OFF + 1] == 0x8B &&
+              fn[SH_AUDIO_LOADBANK_CB_OFF + 2] == 0x05);
+        memcpy(&disp, fn + SH_AUDIO_LOADBANK_CB_OFF + 3, 4);
+        target_rva = (uint32_t)(fn_rva + SH_AUDIO_LOADBANK_CB_OFF + 7 + disp);
+        CHECK(target_rva == (vk ? 0x7277318u : 0x5B86848u));
+    }
+
     /* K3: idClip::ClipModelsTouchingBounds and ResolveBaseDamageDecl on both VK and GL */
     {
         const sig_entry *clip_sig = NULL;

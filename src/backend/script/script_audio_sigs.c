@@ -39,5 +39,13 @@ const sig_entry SH_AUDIO_SIGNATURES[] = {
     { "AkAudioInputExecCall",
       "48 8B D3 FF 15 ?? ?? ?? ?? 44 8B 46 38 41 8B C0 44 0F B7 53 12 25 00 00 03",
       0x1CDE9E9u, 0x1CF8D29u },
+    /* AK::SoundEngine::LoadBank(const char*, AkMemPoolId, AkBankID&) sync wrapper:
+     * +0x1E (48 8B 0D) resolves g_pBankMgr (CAkBankMgr**), +0x41 (48 8B 05) resolves
+     * g_pDefaultBankCallback, enabling in-memory LoadBank (eLoadSource = 2) on both renderers. */
+    { "AkLoadBankSync",
+      "48 89 5C 24 08 57 48 81 EC B0 00 00 00 49 8B D8 8B FA E8 ?? ?? ?? ?? 89 03 "
+      "48 8D 54 24 58 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 50 20 83 F8 01 0F 85 8E 00 00 00 "
+      "8B 03 48 8D 54 24 70 33 C9 89 44 24 40 48 8B 05 ?? ?? ?? ??",
+      0x1D28980u, 0x1D42F00u },
     { NULL, NULL, 0, 0 }
 };
