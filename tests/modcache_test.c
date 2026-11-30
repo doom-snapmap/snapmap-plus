@@ -3,6 +3,7 @@
  *
  *   modcache_test.exe
  */
+#include "mod_store_stub.h"   /* Winsock before windows.h */
 #include "cache_paths.h"
 #include <windows.h>
 #include <stdio.h>
@@ -20,6 +21,8 @@
 #include "modkey.h"
 #include "saved_map_fixture.h"
 #include "mod_test_util.h"
+#include "modzip.h"
+#include "modnet.h"
 
 #define SALT  "pk7salt1"
 #define SALT2 "qw3erty1"
@@ -50,6 +53,9 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     if (out) { memset(out, 0, sizeof *out); if (g_refused_placed || g_refuse_on_parse) out->place = ""; }
     return g_refused_placed != NULL || g_refuse_on_parse != NULL;
 }
+size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
+{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
 { (void)names; (void)count; (void)visit; (void)context; return 0; }
 int sh_modserve_scope_set_choices(const char *const *slots, const char *const *keys, int n, int recompute)
@@ -337,35 +343,59 @@ static void test_composition_hash(void)
     CHECK(strcmp(x, z) != 0);       /* the namespace does */
 }
 
-static void test_rows_format2(void)
+static void test_rows(void)
 {
-    const char *roots[] = { "entities/crate", "*" };
+    const char *roots[] = { "entities/crate", "asset/materials/rock", SH_UNIT_ROOT_MAP };
     const char *units[] = { "1111111111111111111111111111111111111111111111111111111111111111",
-                            "2222222222222222222222222222222222222222222222222222222222222222" };
+                            "2222222222222222222222222222222222222222222222222222222222222222",
+                            "4444444444444444444444444444444444444444444444444444444444444444" };
     sh_modmanifest_row r, back, local;
     char *v, err[128];
     size_t len = 0;
     memset(&r, 0, sizeof r);
     strcpy_s(r.salt, sizeof r.salt, SALT);
-    CHECK(sh_modmanifest_row_pin(&r, roots, units, 2));
+    CHECK(sh_modmanifest_row_pin(&r, roots, units, 3));
     CHECK(sh_modmanifest_row_set_name(&r, "Eternal Demons"));
     r.size = 42;
     v = sh_modmanifest_format_value(&r, &len);
-    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"objects\":{\"entities/crate\":\""
-                          "1111111111111111111111111111111111111111111111111111111111111111\"},\"whole\":\""
-                          "2222222222222222222222222222222222222222222222222222222222222222\"}"));
+    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"units\":{\"entities/crate\":\""
+                          "1111111111111111111111111111111111111111111111111111111111111111\",\"asset/materials/rock\":\""
+                          "2222222222222222222222222222222222222222222222222222222222222222\",\"map\":\""
+                          "4444444444444444444444444444444444444444444444444444444444444444\"}}"));
     CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err));
-    CHECK(back.pinned && back.unit_count == 2 && !strcmp(back.build, r.build) && back.attached);
+    /* It places an object: the mod's map unit came with the pin, and the map did not choose the mod map-wide. */
+    CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map);
     free(v);
     sh_modmanifest_row_free(&back);
+    /* A map that did choose it says so beside the units, and reads back the same. */
+    r.uses_map = 1;
+    v = sh_modmanifest_format_value(&r, &len);
+    CHECK(v && strstr(v, "4444444444444444444444444444444444444444444444444444444444444444\"},\"roots\":[\"map\"]}"));
+    CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && back.pinned && back.uses_map &&
+          back.unit_count == 3 && back.name_count == 0 && !strcmp(back.build, r.build));
+    free(v);
+    sh_modmanifest_row_free(&back);
+    r.uses_map = 0;
+    /* The row format 2 wrote of the same units ("objects", and "whole" for the mod's own): the same roots under
+     * the map root, so the same composition in the content cache. */
+    {
+        const char *two = "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"objects\":{\"entities/crate\":\""
+                          "1111111111111111111111111111111111111111111111111111111111111111\",\"asset/materials/rock\":\""
+                          "2222222222222222222222222222222222222222222222222222222222222222\"},\"whole\":\""
+                          "4444444444444444444444444444444444444444444444444444444444444444\"}";
+        CHECK(sh_modmanifest_parse_value(two, strlen(two), &back, err, sizeof err));
+        CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map &&
+              !strcmp(back.roots[2], SH_UNIT_ROOT_MAP) && !strcmp(back.units[2], units[2]));
+        sh_modmanifest_row_free(&back);
+    }
     /* A local row names no unit. */
     memset(&local, 0, sizeof local);
     strcpy_s(local.salt, sizeof local.salt, SALT);
     strcpy_s(local.build, sizeof local.build, "3333333333333333333333333333333333333333333333333333333333333333");
     CHECK(sh_modmanifest_row_add_name(&local, "mods/" SALT "/crate"));
     v = sh_modmanifest_format_value(&local, &len);
-    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"\",\"size\":0,\"local\":true,\"names\":[\"mods/" SALT "/crate\"]}"));
-    CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && !back.pinned &&
+    CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"\",\"size\":0,\"local\":true,\"roots\":[\"mods/" SALT "/crate\"]}"));
+    CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && !back.pinned && !back.uses_map &&
           !strcmp(back.build, SH_MODMANIFEST_LOCAL_BUILD));
     free(v);
     sh_modmanifest_row_free(&back);
@@ -419,8 +449,12 @@ static void test_notices(void)
     t = sh_cache_object_name("entities/ai/demon/hell_guard");
     CHECK(t && !strcmp(t, "Hell Guard"));
     free(t);
-    /* A whole-mod row (root "*") is named by the mod itself, alone and in a list. */
-    t = sh_cache_object_name("*");
+    /* An asset is named by its file. */
+    t = sh_cache_object_name("asset/materials/rock_wall");
+    CHECK(t && !strcmp(t, "Rock Wall"));
+    free(t);
+    /* The map root (what a mod gives the whole map) is named by the mod itself, alone and in a list. */
+    t = sh_cache_object_name(SH_UNIT_ROOT_MAP);
     CHECK(t && !t[0]);
     free(t);
     {
@@ -1254,7 +1288,7 @@ static void test_cache(const char *top)
                 {
                     const char *f1 = "{\"entities\":[],\"snapmap-plus\":{\"format\":1,\"mods\":[{\"mod\":\"abcdefgh@"
                                      "f34fd3eba67a6817553afe4bbde142f87c58716dfdf67de5a5ca230f9fb47fb7\",\"name\":\"Old\","
-                                     "\"size\":3,\"names\":[]}]}}";
+                                     "\"size\":3,\"roots\":[]}]}}";
                     FILE *g = NULL;
                     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\ffff_f1f1_map.decl", saved);
                     if (!fopen_s(&g, path, "wb") && g) { fwrite(f1, 1, strlen(f1), g); fclose(g); }
@@ -1263,7 +1297,7 @@ static void test_cache(const char *top)
                 }
                 /* A member that does not read leaves what the map uses unknown: the sweep removes nothing. */
                 {
-                    const char *bad = "{\"entities\":[],\"snapmap-plus\":{\"format\":2,\"mods\":7}}";
+                    const char *bad = "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":7}}";
                     FILE *g = NULL;
                     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\ffff_bad0_map.decl", saved);
                     if (!fopen_s(&g, path, "wb") && g) { fwrite(bad, 1, strlen(bad), g); fclose(g); }
@@ -1478,8 +1512,8 @@ static void test_local_standins(const char *top)
     const char *placed1[] = { "mods/" SALT "/crate" };
     static const char map[] =
         "{\"entities\":[{\"entityDef\":{\"className\":\"idInteractable\",\"inherit\":\"mods/" SALT "/crate\"},\"uniqueId\":0}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT "\",\"name\":\"Crates and barrels\",\"size\":10,"
-        "\"local\":true,\"names\":[\"mods/" SALT "/crate\"]}]}}";
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT "\",\"name\":\"Crates and barrels\",\"size\":10,"
+        "\"local\":true,\"roots\":[\"mods/" SALT "/crate\"]}]}}";
     sh_modmanifest_row row;
     sh_modmanifest_list list;
     int complete = 1;
@@ -1547,8 +1581,8 @@ static void test_local_standins(const char *top)
         static const char affected[] = "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\","
             "\"inherit\":\"mods/" SALT "/arachnotron\"},\"uniqueId\":0},{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\","
             "\"inherit\":\"mods/" SALT "/tyrant\"},\"uniqueId\":1}],\"references\":{\"entityEntRefs\":{\"keyValues\":[0,2,2],"
-            "\"values\":[1,1]}},\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\","
-            "\"local\":true,\"size\":0,\"names\":[\"mods/" SALT "/arachnotron\",\"mods/" SALT "/tyrant\"]}]}}";
+            "\"values\":[1,1]}},\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\","
+            "\"local\":true,\"size\":0,\"roots\":[\"mods/" SALT "/arachnotron\",\"mods/" SALT "/tyrant\"]}]}}";
         g_refused_placed = "mods/" SALT "/arachnotron";
         memset(&list, 0, sizeof list);
         CHECK(sh_modmanifest_read(affected, sizeof affected - 1, &list, NULL) == 1);
@@ -1568,8 +1602,8 @@ static void test_local_standins(const char *top)
         free(t);
         static const char direct[] = "{\"entities\":[{\"uniqueId\":5,\"entityDef\":{\"className\":\"idAI2\","
             "\"inherit\":\"mods/" SALT "/arachnotron\"}},{\"uniqueId\":6,\"entityDef\":{\"className\":\"idAI2\","
-            "\"inherit\":\"mods/" SALT "/tyrant\"}}],\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT "\","
-            "\"name\":\"Eternal Demons\",\"local\":true,\"size\":0,\"names\":[\"mods/" SALT "/arachnotron\",\"mods/" SALT "/tyrant\"]}]}}";
+            "\"inherit\":\"mods/" SALT "/tyrant\"}}],\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT "\","
+            "\"name\":\"Eternal Demons\",\"local\":true,\"size\":0,\"roots\":[\"mods/" SALT "/arachnotron\",\"mods/" SALT "/tyrant\"]}]}}";
         g_refuse_on_parse = "mods/" SALT "/arachnotron";
         sh_modmanifest_set_content(sh_cache_on_load);
         sh_modmanifest_prepare_load(direct, sizeof direct - 1);
@@ -1895,6 +1929,317 @@ static void test_local_content_report(const char *top)
 }
 
 
+/* ---- a mod store that answers: each unit's state, and a held unit's archive (unit.json, then its files) */
+typedef struct store_unit { char hash[SH_MB_HASH_HEX + 1]; const char *state; char zip[MAX_PATH * 2]; } store_unit;
+static store_unit g_store[4];
+static int g_store_n, g_store_asked, g_store_archives;
+static char g_store_log[1024];
+
+static void store_note(const char *method, const char *path)
+{
+    /* the route without the unit's hash: what a row asks of the store, whoever asks it */
+    char shape[128];
+    const char *unit = strstr(path, "/mods/unit/");
+    if (unit) _snprintf_s(shape, sizeof shape, _TRUNCATE, "%s /mods/unit/<hash>%s;", method, unit + 11 + SH_MB_HASH_HEX);
+    else _snprintf_s(shape, sizeof shape, _TRUNCATE, "%s %s;", method, path);
+    strcat_s(g_store_log, sizeof g_store_log, shape);
+}
+
+static int store_route(SOCKET s, const char *method, const char *path, const char *body, size_t body_len)
+{
+    char out[1024] = "{";
+    size_t i;
+    int k, n = 0;
+    if (strcmp(method, "POST") || strcmp(path, "/mods/units")) return 0;
+    store_note(method, path);
+    g_store_asked++;
+    for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
+        const char *state = "missing";
+        char hash[SH_MB_HASH_HEX + 1];
+        if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
+        memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
+        hash[SH_MB_HASH_HEX] = 0;
+        for (k = 0; k < g_store_n; k++) if (!strcmp(g_store[k].hash, hash)) state = g_store[k].state;
+        _snprintf_s(out + strlen(out), sizeof out - strlen(out), _TRUNCATE, "%s\"%s\":\"%s\"", n++ ? "," : "", hash, state);
+        i += SH_MB_HASH_HEX + 1;
+    }
+    strcat_s(out, sizeof out, "}");
+    stub_json(s, 200, out);
+    return 1;
+}
+
+static void store_stream(SOCKET s, const char *head)
+{
+    char method[8] = "", path[200] = "";
+    int k;
+    sscanf_s(head, "%7s %199s", method, (unsigned)sizeof method, path, (unsigned)sizeof path);
+    store_note(method, path);
+    for (k = 0; k < g_store_n; k++) {
+        size_t len = 0;
+        unsigned char *zip;
+        if (strncmp(path, "/mods/unit/", 11) || strncmp(path + 11, g_store[k].hash, SH_MB_HASH_HEX) || strcmp(g_store[k].state, "held")) continue;
+        zip = sh_mb_read_file(g_store[k].zip, 1u << 26, &len);
+        if (!zip) break;
+        g_store_archives++;
+        stub_send_ex(s, 200, "application/zip", zip, len, 0);   /* the whole archive, whatever range was asked */
+        free(zip);
+        return;
+    }
+    stub_json(s, 404, "{\"error\":\"not found\"}");
+}
+
+/* Put `u` in the store as `state`: when held, its archive is written from the author's folder. */
+static void store_put(const char *top, const sh_unit *u, const sh_mb_bundle *b, const char *folder, const char *state)
+{
+    store_unit *su = &g_store[g_store_n];
+    sh_zip_writer w;
+    wchar_t *wide;
+    size_t i;
+    int ok;
+    CHECK(g_store_n < 4);
+    if (g_store_n >= 4) return;
+    strcpy_s(su->hash, sizeof su->hash, u->hash);
+    su->state = state;
+    _snprintf_s(su->zip, sizeof su->zip, _TRUNCATE, "%s\\store-%.16s.zip", top, u->hash);
+    wide = sh_mb_wpath(su->zip);
+    memset(&w, 0, sizeof w);
+    ok = wide && sh_zip_writer_open(&w, wide) && sh_zip_writer_add(&w, "unit.json", u->manifest, u->manifest_len);
+    for (i = 0; ok && i < b->file_count; i++) {
+        char from[MAX_PATH * 2], *p;
+        unsigned char *bytes;
+        size_t len = 0;
+        if (!u->keep[i] || b->files[i].stock || b->files[i].absent) continue;
+        _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\%s", folder, b->files[i].path);
+        for (p = from; *p; p++) if (*p == '/') *p = '\\';
+        bytes = sh_mb_read_file(from, 1u << 26, &len);
+        ok = bytes && sh_zip_writer_add(&w, b->files[i].path, bytes, len);
+        free(bytes);
+    }
+    ok = ok && sh_zip_writer_finish(&w);
+    sh_zip_writer_free(&w);
+    free(wide);
+    CHECK(ok);
+    g_store_n++;
+}
+
+/* One resolver for every pinned row, whatever carries it: a unit this computer lacks is taken from the Mod Store by
+ * its hash, through the same requests, for a map's row (sh_cache_prepare) and a prefab's (sh_cache_prepare_prefab).
+ * What the store cannot give leaves a map with a stand-in and its one sentence, and a prefab refused with the cause. */
+static void test_store_fetch(const char *top)
+{
+    char pack[MAX_PATH * 2], mods[MAX_PATH * 2], path[MAX_PATH * 2], url[64], map_log[sizeof g_store_log], *why = NULL, *t;
+    const char *placed_crate[] = { "mods/" SALT "/crate" }, *placed_barrel[] = { "mods/" SALT "/barrel" };
+    const sh_unit *one[1];
+    sh_mb_bundle b;
+    sh_unit crate, barrel, lever;
+    sh_modmanifest_row prefab_row, map_row, gone_row;
+    sh_modmanifest_list list;
+    modnet_io io;
+    int complete = 0;
+
+    printf("-- one resolver: a pinned row's absent unit comes from the Mod Store by hash, for a map and for a prefab alike\n");
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\fetch\\author", top);
+    write_pack(pack);
+    add_object(pack, "lever", 500, 21);
+    if (!build(pack, &b)) return;
+    if (!unit(&b, pack, "mods/" SALT "/crate", &crate) || !unit(&b, pack, "mods/" SALT "/barrel", &barrel) ||
+        !unit(&b, pack, "mods/" SALT "/lever", &lever)) { sh_mb_free(&b); return; }
+    g_store_n = 0;
+    store_put(top, &crate, &b, pack, "held");
+    store_put(top, &barrel, &b, pack, "held");
+    store_put(top, &lever, &b, pack, "removed");
+    CHECK(stub_start() > 0);
+    g_stub.route = store_route;
+    g_stub.stream = store_stream;
+    stub_url(url, sizeof url);
+    CHECK(modnet_set_base_url(url));
+    memset(&io, 0, sizeof io);
+
+    /* A prefab's pinned row on a computer with nothing of the mod: fetched, verified, composed whole. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\fetch\\prefab\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    one[0] = &crate;
+    row_of(&prefab_row, SALT, one, 1);
+    CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == -1);
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &prefab_row));
+    sh_cache_note_rows(&list, (char *const *)placed_crate, 1);
+    g_store_log[0] = 0;
+    g_store_asked = g_store_archives = 0;
+    CHECK(sh_cache_prepare_prefab(&list, &io, &why) == 1 && !why);
+    if (why) fprintf(stderr, "  prefab: %s\n", why);
+    free(why);
+    why = NULL;
+    CHECK(g_store_asked == 1 && g_store_archives == 1);
+    CHECK(!strcmp(g_store_log, "POST /mods/units;GET /mods/unit/<hash>/archive;"));
+    CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_composed(prefab_row.build, &complete) && complete);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\images\\crate_d.bimage", mt_composition(mods, prefab_row.build));
+    CHECK(mt_exists(path));
+    /* It is here now: placing it again asks the store nothing. */
+    CHECK(sh_cache_prepare_prefab(&list, &io, &why) == 1 && g_store_asked == 1 && g_store_archives == 1);
+    free(why);
+    why = NULL;
+    sh_modmanifest_list_free(&list);
+
+    /* A map's pinned row on another computer: the same requests, the same result. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\fetch\\map\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    one[0] = &barrel;
+    row_of(&map_row, SALT, one, 1);
+    CHECK(sh_cache_unit_state(barrel.hash, NULL, NULL, NULL) == -1);
+    load_rows(&map_row, 1, placed_barrel, 1);
+    (void)sh_cache_take_notice();
+    CHECK(sh_cache_composed(map_row.build, &complete) && !complete);   /* a load asks nothing: the object stands in */
+    strcpy_s(map_log, sizeof map_log, g_store_log);
+    g_store_log[0] = 0;
+    g_store_asked = g_store_archives = 0;
+    CHECK(sh_cache_prepare(map_row.build, &io) == 0);
+    CHECK(g_store_asked == 1 && g_store_archives == 1 && !strcmp(g_store_log, map_log));
+    CHECK(sh_cache_unit_state(barrel.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_composed(map_row.build, &complete) && complete);
+    CHECK(!sh_cache_take_notice());
+    /* The prefab's row of that same unit on this computer is whole at once, with nothing asked: one cache. */
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &map_row));
+    CHECK(sh_cache_prepare_prefab(&list, &io, &why) == 1 && g_store_asked == 1 && g_store_archives == 1);
+    free(why);
+    why = NULL;
+    sh_modmanifest_list_free(&list);
+
+    /* A unit the store removed: the map plays without it and says so; the prefab is refused with the same cause. */
+    one[0] = &lever;
+    row_of(&gone_row, SALT, one, 1);
+    {
+        const char *placed_lever[] = { "mods/" SALT "/lever" };
+        load_rows(&gone_row, 1, placed_lever, 1);
+        (void)sh_cache_take_notice();
+        g_store_archives = 0;
+        CHECK(sh_cache_prepare(gone_row.build, &io) == 0 && g_store_archives == 0);
+        CHECK(sh_cache_composed(gone_row.build, &complete) && !complete);
+        t = sh_cache_take_notice();
+        CHECK(t && strstr(t, "which was removed from the mod store"));
+        free(t);
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &gone_row));
+        CHECK(!sh_cache_prepare_prefab(&list, &io, &why) && why && strstr(why, "was removed from the mod store"));
+        if (why) printf("  prefab refused: %s\n", why);
+        free(why);
+        why = NULL;
+        sh_modmanifest_list_free(&list);
+    }
+
+    /* A store that cannot be reached: each says so in its own way, and neither invents content. */
+    stub_stop();
+    CHECK(modnet_set_base_url("http://127.0.0.1:9/"));
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\fetch\\away\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &prefab_row));
+    sh_cache_note_rows(&list, (char *const *)placed_crate, 1);
+    CHECK(!sh_cache_prepare_prefab(&list, &io, &why) && why && strstr(why, "the mod store could not be reached"));
+    free(why);
+    sh_modmanifest_list_free(&list);
+    CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == -1);
+    load_rows(&prefab_row, 1, placed_crate, 1);
+    (void)sh_cache_take_notice();
+    CHECK(sh_cache_prepare(prefab_row.build, &io) == 0 && sh_cache_composed(prefab_row.build, &complete) && !complete);
+    t = sh_cache_take_notice();
+    CHECK(t && strstr(t, "the mod store could not be reached"));
+    free(t);
+    CHECK(modnet_set_base_url(NULL));
+
+    sh_modmanifest_row_free(&prefab_row);
+    sh_modmanifest_row_free(&map_row);
+    sh_modmanifest_row_free(&gone_row);
+    sh_unit_free(&crate);
+    sh_unit_free(&barrel);
+    sh_unit_free(&lever);
+    sh_mb_free(&b);
+}
+
+/* A unit an earlier version published (unit format 1, rooted at the whole mod, "*") is content as valid as it was:
+ * the row format 2 wrote of it reads as the unit of the map root, and it composes whole. */
+static void test_legacy_whole_unit(const char *top)
+{
+    char pack[MAX_PATH * 2], mods[MAX_PATH * 2], path[MAX_PATH * 2], hash[SH_MB_HASH_HEX + 1], row_text[512], err[128];
+    const char *placed[] = { "mods/" SALT "/crate" };
+    sh_mb_bundle b;
+    sh_unit crate, legacy;
+    sh_modmanifest_row row;
+    char *text, *at;
+    static const char now_root[] = "\"root\":{\"kind\":\"entity\",\"name\":\"entities/crate\"}";
+    static const char old_root[] = "\"root\":{\"kind\":\"mod\",\"name\":\"*\"}";
+    int complete = 0;
+
+    printf("-- a unit of the earlier format rooted at the whole mod still composes, named by the row format 2 wrote\n");
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\legacy\\author", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\legacy\\player\\mods", top);
+    write_pack(pack);
+    if (!build(pack, &b)) return;
+    if (!unit(&b, pack, "mods/" SALT "/crate", &crate)) { sh_mb_free(&b); return; }
+    /* The same files under the manifest an earlier version wrote: its format and its root. */
+    text = (char *)malloc(crate.manifest_len + 64);
+    CHECK(text != NULL);
+    if (!text) { sh_unit_free(&crate); sh_mb_free(&b); return; }
+    memcpy(text, crate.manifest, crate.manifest_len + 1);
+    at = strstr(text, "\"format\":2");
+    CHECK(at != NULL);
+    if (at) at[9] = '1';
+    at = strstr(text, now_root);
+    CHECK(at != NULL);
+    if (at) {
+        memmove(at + sizeof old_root - 1, at + sizeof now_root - 1, strlen(at + sizeof now_root - 1) + 1);
+        memcpy(at, old_root, sizeof old_root - 1);
+    }
+    legacy = crate;
+    legacy.manifest = text;
+    legacy.manifest_len = strlen(text);
+    sh_mb_sha256_hex(text, legacy.manifest_len, hash);
+    strcpy_s(legacy.hash, sizeof legacy.hash, hash);
+
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    download(&legacy, &b, pack, 1);
+    CHECK(sh_cache_unit_state(hash, NULL, NULL, NULL) == 1);
+    _snprintf_s(row_text, sizeof row_text, _TRUNCATE,
+                "{\"mod\":\"" SALT "\",\"name\":\"Crates and barrels\",\"size\":9,\"objects\":{},\"whole\":\"%s\",\"attached\":true}", hash);
+    CHECK(sh_modmanifest_parse_value(row_text, strlen(row_text), &row, err, sizeof err));
+    CHECK(row.pinned && row.unit_count == 1 && !strcmp(row.roots[0], SH_UNIT_ROOT_MAP) && !strcmp(row.units[0], hash) && row.uses_map);
+    load_rows(&row, 1, placed, 1);
+    CHECK(sh_cache_composed(row.build, &complete) && complete);
+    CHECK(!sh_cache_take_notice());
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", mt_composition(mods, row.build));
+    CHECK(mt_exists(path));
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\images\\crate_d.bimage", mt_composition(mods, row.build));
+    CHECK(mt_exists(path));
+    /* a unit of a format later than this version writes is not read as content */
+    {
+        char later_hash[SH_MB_HASH_HEX + 1], *later = (char *)malloc(crate.manifest_len + 1);
+        CHECK(later != NULL);
+        if (later) {
+            memcpy(later, crate.manifest, crate.manifest_len + 1);
+            at = strstr(later, "\"format\":2");
+            if (at) at[9] = '9';
+            sh_mb_sha256_hex(later, strlen(later), later_hash);
+            CHECK(sh_cache_put_manifest(later_hash, later, strlen(later)));
+            CHECK(sh_cache_unit_state(later_hash, NULL, NULL, NULL) != 1);
+            free(later);
+        }
+    }
+    sh_modmanifest_row_free(&row);
+    free(text);
+    sh_unit_free(&crate);
+    sh_mb_free(&b);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -1905,8 +2250,8 @@ int main(void)
     test_pointer_sources();
     test_net_retry();
     test_composition_hash();
-    printf("-- format 2 rows\n");
-    test_rows_format2();
+    printf("-- row values: units by root, and the row format 2 wrote\n");
+    test_rows();
     printf("-- notices\n");
     test_notices();
     printf("-- the cache: compose, one copy, determinism, stand-ins, local mods, sweep\n");
@@ -1916,6 +2261,8 @@ int main(void)
     test_sweep_held(top);
     printf("-- a local row whose mod is not here stands in (Q8)\n");
     test_local_standins(top);
+    test_store_fetch(top);
+    test_legacy_whole_unit(top);
     printf("-- the publishing key\n");
     test_key(top);
     (void)g_current_rows;

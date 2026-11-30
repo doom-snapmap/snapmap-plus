@@ -15,7 +15,7 @@
 #include "modui.h"
 #include "modserve.h"
 #include "modsalt.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "module_prefab_map.h"
 #include "mp_json.h"
 #include "config_json.h"
@@ -156,7 +156,7 @@ int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *ou
     count = sh_modmanifest_placed_names(engine, elen, &names, &failed);
     free(engine);
     if (failed) return -1;
-    if (count) modserve_bundles_for_names_visit((const char *const *)names, count, pm_visit, &c);
+    if (count) modserve_roots_for_names_visit((const char *const *)names, count, pm_visit, &c);
     sh_modmanifest_names_free(names, count);
     if (c.failed) { sh_modmanifest_list_free(&c.list); return -1; }
     pm_names(&c.list);
@@ -335,14 +335,12 @@ static int pm_installed(const sh_modmanifest_row *row)
     return pm_row_state(row, NULL) == SH_MODPUB_ROW_SERVED;
 }
 
-/* The placement worker verifies every carried file. The caller can refuse a missing manifest immediately. */
+/* Whether placing can go on with the row. A local row must be served here. A pinned row's units must be here too,
+ * unless the placement worker will prepare it: the worker takes what is absent from the Mod Store by hash and
+ * verifies every file, as a map's load does. */
 static int pm_place_available(const sh_modmanifest_row *row, int worker)
 {
     if (!worker || !row->pinned) return pm_installed(row);
-    int complete = 0;
-    if (sh_cache_composed(row->build, &complete) && complete) return 1;
-    for (size_t k = 0; k < row->unit_count; k++)
-        if (!sh_cache_manifest_exists(row->units[k])) return 0;
     return row->unit_count > 0;
 }
 
@@ -478,6 +476,32 @@ static mpj *pm_rows_array(const sh_modmanifest_list *rows)
     return arr;
 }
 
+/* The rows of a view as the block carries them: each one a row reads is written in the current shape, so a block an
+ * earlier version wrote (its rows in the shape of format 2) is current after any write of it; an entry that does not
+ * read as a row is kept as it stands. NULL when out of memory. */
+static mpj *pm_rows_current(const mpj *mods)
+{
+    mpj *out = mpj_new(MPJ_ARR);
+    int i;
+    for (i = 0; out && i < mods->n; i++) {
+        sh_modmanifest_row row;
+        size_t dl = 0, vl = 0;
+        char *dump = mods->items[i] ? mpj_dump(mods->items[i], &dl) : NULL, *value = NULL;
+        mpj *node = NULL;
+        memset(&row, 0, sizeof row);
+        if (dump && sh_modmanifest_parse_value(dump, dl, &row, NULL, 0)) {
+            value = sh_modmanifest_format_value(&row, &vl);
+            node = value ? mpj_parse(value, vl) : NULL;
+            sh_modmanifest_row_free(&row);
+        }
+        if (!node && mods->items[i]) node = mpj_clone(mods->items[i]);
+        free(dump);
+        free(value);
+        if (!node || !mpj_push(out, node)) { mpj_free(out); out = NULL; }
+    }
+    return out;
+}
+
 char *sh_prefab_mods_block_compose(const char *view, size_t len, const sh_modmanifest_list *rows, size_t *out_len)
 {
     mpj *v = (view && len) ? mpj_parse(view, len) : NULL, *b, *summary, *node;
@@ -492,7 +516,7 @@ char *sh_prefab_mods_block_compose(const char *view, size_t len, const sh_modman
     ok = mpj_set(b, "format", mpj_new_int(SH_PREFAB_BLOCK_FORMAT));
     m = v ? mpj_get(v, "desc") : NULL;
     node = (m && m->type == MPJ_STR) ? mpj_clone(m) : mpj_new_str("");
-    ok = ok && node && mpj_set(b, "description", node);
+    ok = ok && node && mpj_set(b, SH_PREFAB_BLOCK_PART, node);   /* always written: it marks the block a prefab's */
     m = v ? mpj_get(v, "tags") : NULL;
     if (m && m->type == MPJ_ARR) {
         /* Tags are strings; anything else in a hand-edited view is left out. */
@@ -504,7 +528,7 @@ char *sh_prefab_mods_block_compose(const char *view, size_t len, const sh_modman
     if (rows) node = pm_rows_array(rows);
     else {
         m = v ? mpj_get(v, SH_PREFAB_MODS_KEY) : NULL;
-        node = (m && m->type == MPJ_ARR) ? mpj_clone(m) : mpj_new(MPJ_ARR);
+        node = (m && m->type == MPJ_ARR) ? pm_rows_current(m) : mpj_new(MPJ_ARR);
     }
     ok = ok && node && mpj_set(b, SH_PREFAB_MODS_KEY, node);
     for (i = 0; ok && v && i < v->n; i++) {
@@ -731,9 +755,9 @@ static int pm_known(void *ctx, const char *name)
     return k->known ? k->known(name) : -1;
 }
 
-/* Activate the rows' bundles for the open map. A mod whose objects the prefab places enters the map as placed
- * objects do (the save writes its row, a publish pins those units); only a mod the prefab uses without placing
- * anything of it is attached as a map-level row, which pins the whole mod. Main thread. */
+/* Activate the rows' bundles for the open map. A mod whose objects the prefab places, or whose files those objects
+ * need, enters the map as placed objects do (the save writes its row from what the map places). A mod the prefab
+ * uses map-wide (its row names the map root) is used map-wide by the open map too. Main thread. */
 static void pm_prepare(const sh_modmanifest_list *rows, const char *name)
 {
     const sh_prefab_mods_ops *o = pm_ops();
@@ -746,10 +770,10 @@ static void pm_prepare(const sh_modmanifest_list *rows, const char *name)
         const char *label = sh_prefab_mods_label(r);
         char *note = NULL, *line;
         int a;
-        if (r->name_count && !r->attached) continue;   /* its placed objects carry it */
+        if (!r->uses_map) continue;   /* what the map places carries it */
         if (o->listed && o->listed(r) > 0) continue;
-        if (!o->attach) continue;
-        a = o->attach(r, &note);
+        if (!o->use_map) continue;
+        a = o->use_map(r, &note);
         /* Added: the Mods tab shows the map's new row; nothing to say. */
         if (a > 0) pm_logf("PREFABS: prefab %s: %s added to the map's mods", name && name[0] ? name : "prefab", label);
         else if (a < 0) {
@@ -778,7 +802,7 @@ static int g_ready_editor;
 static DWORD WINAPI pm_prepare_files(void *context)
 {
     pm_preparation *job = (pm_preparation *)context;
-    if (!sh_cache_prepare_prefab(&job->rows, &job->why)) return 0;
+    if (!sh_cache_prepare_prefab(&job->rows, NULL, &job->why)) return 0;
     for (size_t i = 0; i < job->rows.count; i++) {
         if (sh_modserve_row_build(&job->rows.rows[i], NULL)) continue;
         (void)sh_modserve_row_served_for(&job->rows.rows[i], "prefab", &job->why);
@@ -855,9 +879,9 @@ static int pm_poll(int seq, char **msg)
 
 int sh_prefab_mods_poll(int seq) { return pm_poll(seq, NULL); }
 
-/* The refusal of a prefab whose content is not here: console line, toast, the tab's message. Nothing is fetched;
- * a prefab carries its units in its .zip export. */
-static void pm_refuse_unasked(const char *name, const sh_modmanifest_list *rows, int worker, char **msg)
+/* The refusal of a prefab whose content is not here and will not be prepared (a local row's mod is not installed,
+ * or nothing can fetch a pinned row's units): console line, toast, the tab's message. */
+static void pm_refuse_absent(const char *name, const sh_modmanifest_list *rows, int worker, char **msg)
 {
     const sh_prefab_mods_ops *o = pm_ops();
     pm_buf b = { 0 };
@@ -953,6 +977,7 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
     }
     if (r > 0 && use.count) {
         int cold = 0;
+        /* Not composed yet, or composed with stand-ins for units that were absent: the worker prepares it. */
         for (i = 0; i < use.count && !cold; i++) {
             int complete = 0;
             cold = !sh_cache_composed(use.rows[i].build, &complete) || !complete || !sh_modserve_row_build(&use.rows[i], NULL);
@@ -1024,16 +1049,15 @@ static int pm_resolve_in_map(const char *text, size_t len, const sh_modmanifest_
         }
         free(engine);
     }
-    /* Every row is a local folder here, or units the prefab's import put in the content cache. */
+    /* Every local row is a folder here; a pinned row's units are here or the worker prepares them. */
     int worker = seq && !o->use_pinned;
     for (i = 0; i < rows->count; i++) if (!pm_place_available(&rows->rows[i], worker)) missing++;
     if (missing) {
-        pm_refuse_unasked(name, rows, worker, msg);
+        pm_refuse_absent(name, rows, worker, msg);
         return SH_PREFAB_MODS_REFUSED;
     }
     {
-        /* The pinned rows (an imported prefab's units) join the open map composed; the local rows are activated
-         * and attached. */
+        /* The pinned rows join the open map composed; the local rows are activated. */
         sh_modmanifest_list pinned, local;
         char *why = NULL;
         memset(&pinned, 0, sizeof pinned);
@@ -1724,7 +1748,7 @@ static char *pm_default_root(void) { return NULL; }
 #include "apply_engine.h"
 #include "editor_frame.h"
 #include "ui_bridge.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modcache.h"
 
 static int eng_row_state(const sh_modmanifest_row *row, char **cause)
@@ -1757,7 +1781,7 @@ static int eng_listed(const sh_modmanifest_row *row)
 
 /* The Mods tab's Use in this map, for the build that serves the prefab's row; the tab names a mod by its
  * folder (below the store root) or its salt. */
-static int eng_attach(const sh_modmanifest_row *row, char **note)
+static int eng_use_map(const sh_modmanifest_row *row, char **note)
 {
     sh_modserve_bundle_ref ref;
     const char *key = row->salt;
@@ -1802,7 +1826,7 @@ static void pm_bind_defaults(void)
     memset(&o, 0, sizeof o);
     o.row_state = eng_row_state;
     o.listed = eng_listed;
-    o.attach = eng_attach;
+    o.use_map = eng_use_map;
     o.activate = eng_activate;
     o.module_known = eng_module_known;
     o.print = eng_print;

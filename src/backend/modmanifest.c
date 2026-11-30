@@ -11,6 +11,7 @@
 #include "modregistry.h"   /* SH_MR_PIN: a ported demon's pinned type */
 #include "sha256.h"
 #include "modserve.h"
+#include "modunit.h"     /* SH_UNIT_ROOT_MAP: the root naming a mod's map unit */
 #include "modsalt.h"
 #include "map_carrier.h"
 #include "config_json.h"
@@ -186,6 +187,7 @@ int sh_modmanifest_row_add_missing(sh_modmanifest_row *row, const char *name)
 int sh_modmanifest_freeze_local(sh_modmanifest_row *row)
 {
     if (row->pinned) return 1;
+    if (row->uses_map && !sh_modmanifest_row_add_missing(row, SH_UNIT_ROOT_MAP)) return 0;
     for (size_t i = 0; i < row->name_count; i++)
         if (!sh_modmanifest_row_add_missing(row, row->names[i])) return 0;
     row->unavailable = 1;
@@ -549,6 +551,15 @@ static int mm_earlier_row(const char *json, size_t length)
     return earlier;
 }
 
+/* 1 when a pinned row's roots place nothing: each is the map root, with or without a unit. */
+static int mm_places_nothing(const sh_modmanifest_row *row)
+{
+    size_t k;
+    for (k = 0; k < row->unit_count; k++) if (strcmp(row->roots[k], SH_UNIT_ROOT_MAP)) return 0;
+    for (k = 0; k < row->missing_count; k++) if (strcmp(row->missing[k], SH_UNIT_ROOT_MAP)) return 0;
+    return row->unit_count + row->missing_count > 0;
+}
+
 int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_row *out,
                                char *err, size_t err_cap)
 {
@@ -586,9 +597,11 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
             goto done;
         }
         if (ml == SH_MODMANIFEST_SALT_LEN) {
-            /* Format 2: a pinned row names its objects' units (and "whole"); a local row says "local": true. */
-            const char *local = sh_json_object_get(&object, "local"), *objects = sh_json_object_get(&object, "objects"),
+            /* A pinned row names its roots' units; a local row says "local": true. Format 2 wrote the objects' units
+             * as "objects" and the whole mod's as "whole", which is read as the unit of the map root. */
+            const char *local = sh_json_object_get(&object, "local"), *objects = sh_json_object_get(&object, "units"),
                        *whole = sh_json_object_get(&object, "whole");
+            if (!objects) objects = sh_json_object_get(&object, "objects");
             if (!(local && !strcmp(local, "true"))) {
                 sh_json_object oo = {0};
                 const char **roots = NULL, **units = NULL;
@@ -618,7 +631,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                     owned[2 * n] = NULL;
                     owned[2 * n + 1] = unit;
                     if (!unit || !sh_modmanifest_valid_hash(unit, strlen(unit))) good = 0;
-                    else { roots[n] = "*"; units[n] = unit; n++; }
+                    else { roots[n] = SH_UNIT_ROOT_MAP; units[n] = unit; n++; }
                 }
                 const char *missing = sh_json_object_get(&object, "unavailable");
                 if (good && missing) {
@@ -628,7 +641,8 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                     out->unavailable = 1;
                     while ((next = mm_array_next(&cursor, end, &elem, &len)) == 1) {
                         char *name = *elem == '"' ? mm_decode(elem, len) : NULL;
-                        good = name && sh_modmanifest_row_add_missing(out, name);
+                        /* format 2 named the whole mod "*" */
+                        good = name && sh_modmanifest_row_add_missing(out, strcmp(name, "*") ? name : SH_UNIT_ROOT_MAP);
                         free(name);
                         if (!good) break;
                     }
@@ -655,11 +669,10 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
         MM_ERR("row '%s' has no valid size", out->salt); goto done;
     }
     {
+        /* Format 2 said "attached" where a row now names the map root. */
         const char *attached = sh_json_object_get(&object, "attached");
-        out->attached = attached && !strcmp(attached, "true");
-        /* A pinned row that names "whole" is map-level. */
-        for (size_t u = 0; out->pinned && u < out->unit_count; u++)
-            if (!strcmp(out->roots[u], "*")) out->attached = 1;
+        if (attached && !strcmp(attached, "true")) out->uses_map = 1;
+        if (out->pinned && mm_places_nothing(out)) out->uses_map = 1;
     }
     {
         /* Registry choices: entries that do not read are skipped (the row stays). */
@@ -694,7 +707,8 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
             sh_json_object_free(&lo);
         }
     }
-    names = sh_json_object_get(&object, "names");
+    names = sh_json_object_get(&object, "roots");
+    if (!names) names = sh_json_object_get(&object, "names");   /* format 2 */
     if (names) {
         const char *cursor = names, *end = names + strlen(names), *elem;
         size_t elem_len;
@@ -703,10 +717,11 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
             char *name;
             if (*elem != '"') continue;
             name = mm_decode(elem, elem_len);
-            if (name) sh_modmanifest_row_add_name(out, name);
+            if (name && !strcmp(name, SH_UNIT_ROOT_MAP)) out->uses_map = 1;
+            else if (name) sh_modmanifest_row_add_name(out, name);
             free(name);
         }
-        if (r < 0) { MM_ERR("row '%s' has a malformed names list", out->salt); goto done; }
+        if (r < 0) { MM_ERR("row '%s' has a malformed roots list", out->salt); goto done; }
     }
     ok = 1;
 done:
@@ -725,7 +740,7 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
     if (!row) return NULL;
     if (!mm_salt_ok(row->salt) || !sh_modmanifest_valid_hash(row->build, strlen(row->build)))
         return NULL;
-    /* The namespace, then a pinned row's units or a local row's placed names. */
+    /* The namespace, then a pinned row's units or a local row's roots. */
     mm_put(&t, "{\"mod\":\"", 8);
     mm_put(&t, row->salt, strlen(row->salt));
     mm_put(&t, "\",\"name\":", 9);
@@ -733,12 +748,9 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
     _snprintf_s(number, sizeof number, _TRUNCATE, ",\"size\":%llu", row->size);
     mm_put(&t, number, strlen(number));
     if (row->pinned) {
-        size_t objects = 0;
-        const char *whole = NULL;
-        mm_put(&t, ",\"objects\":{", 12);
+        mm_put(&t, ",\"units\":{", 10);
         for (i = 0; i < row->unit_count; i++) {
-            if (!strcmp(row->roots[i], "*")) { whole = row->units[i]; continue; }
-            if (objects++) mm_put(&t, ",", 1);
+            if (i) mm_put(&t, ",", 1);
             mm_put_quoted(&t, row->roots[i]);
             mm_put(&t, ":", 1);
             mm_put_quoted(&t, row->units[i]);
@@ -751,18 +763,19 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
                 mm_put_quoted(&t, row->missing[i]);
             }
             mm_put(&t, "]", 1);
-            if (row->attached && !whole) mm_put(&t, ",\"attached\":true", 16);
         }
-        if (whole) { mm_put(&t, ",\"whole\":", 9); mm_put_quoted(&t, whole); }
+        /* A pin gives every row of a mod its map unit, so the unit alone does not say the map chose the mod
+         * map-wide: a row that also places something says so. */
+        if (row->uses_map && !mm_places_nothing(row)) mm_put(&t, ",\"roots\":[\"map\"]", 16);
     } else {
         mm_put(&t, ",\"local\":true", 13);
-        mm_put(&t, ",\"names\":[", 10);
+        mm_put(&t, ",\"roots\":[", 10);
+        if (row->uses_map) mm_put_quoted(&t, SH_UNIT_ROOT_MAP);
         for (i = 0; i < row->name_count; i++) {
-            if (i) mm_put(&t, ",", 1);
+            if (i || row->uses_map) mm_put(&t, ",", 1);
             mm_put_quoted(&t, row->names[i]);
         }
         mm_put(&t, "]", 1);
-        if (row->attached) mm_put(&t, ",\"attached\":true", 16);
     }
     if (row->modules && row->modules[0] == '[') { mm_put(&t, ",\"modules\":", 11); mm_put(&t, row->modules, strlen(row->modules)); }
     if (mm_choice_count(row->choices)) {
@@ -804,7 +817,7 @@ static int mm_merge_row(sh_modmanifest_list *out, sh_modmanifest_row *row)
     int ok = 1;
     if (existing) {
         size_t i;
-        if (row->attached) existing->attached = 1;
+        if (row->uses_map) existing->uses_map = 1;
         for (i = 0; i < row->name_count; i++) sh_modmanifest_row_add_name(existing, row->names[i]);
     } else ok = sh_modmanifest_list_add(out, row);
     sh_modmanifest_row_free(row);
@@ -1427,7 +1440,7 @@ size_t sh_modmanifest_current_remove(const char *bundle)
     return dropped;
 }
 
-int sh_modmanifest_current_attach(const sh_modmanifest_row *row)
+int sh_modmanifest_current_use_map(const sh_modmanifest_row *row)
 {
     sh_modmanifest_row fresh;
     sh_modmanifest_row *have;
@@ -1436,13 +1449,13 @@ int sh_modmanifest_current_attach(const sh_modmanifest_row *row)
     AcquireSRWLockExclusive(&g_current_lock);
     have = mm_list_find(&g_current, row->salt, row->build);
     if (have) {
-        r = have->attached ? 0 : 1;
-        have->attached = 1;
+        r = have->uses_map ? 0 : 1;
+        have->uses_map = 1;
     } else {
         fresh = *row;
         fresh.names = NULL;
         fresh.name_count = 0;
-        fresh.attached = 1;
+        fresh.uses_map = 1;
         r = sh_modmanifest_list_add(&g_current, &fresh) ? 1 : -1;
     }
     ReleaseSRWLockExclusive(&g_current_lock);
@@ -1483,7 +1496,7 @@ int sh_modmanifest_current_make_local(const char *salt, const char *build, const
         row->modules = NULL;
         row->unit_count = 0;
         for (k = 0; k < row->missing_count; k++)
-            if (strcmp(row->missing[k], "*") && !sh_modmanifest_row_add_name(row, row->missing[k])) r = -1;
+            if (strcmp(row->missing[k], SH_UNIT_ROOT_MAP) && !sh_modmanifest_row_add_name(row, row->missing[k])) r = -1;
         sh_modmanifest_names_free(row->missing, row->missing_count);
         row->missing = NULL;
         row->missing_count = 0;
@@ -1499,19 +1512,19 @@ int sh_modmanifest_current_make_local(const char *salt, const char *build, const
     return r;
 }
 
-size_t sh_modmanifest_current_attached(sh_modmanifest_list *out)
+size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out)
 {
     size_t i;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     AcquireSRWLockShared(&g_current_lock);
     for (i = 0; i < g_current.count; i++)
-        if (g_current.rows[i].attached && !sh_modmanifest_list_add(out, &g_current.rows[i])) break;
+        if (g_current.rows[i].uses_map && !sh_modmanifest_list_add(out, &g_current.rows[i])) break;
     ReleaseSRWLockShared(&g_current_lock);
     return out->count;
 }
 
-/* A save renamed a map-level row to the build that serves it: the current
+/* A save renamed a row that uses its mod map-wide to the build that serves it: the current
  * manifest follows, so the Mods tab and the next save name that build. */
 static void mm_current_rename(const char *from, const sh_modmanifest_row *to)
 {
@@ -2207,17 +2220,15 @@ static void mm_save_names(mm_save_ctx *ctx)
     }
 }
 
-/* Add the map-level rows to the save's rows: a build the placed closure
- * already names gets its row marked, any other is added, renamed to the build
- * that serves it when the resolver knows one. */
-static int mm_save_attached(mm_save_ctx *ctx, const sh_modmanifest_list *attached)
+/* Add the rows that use their mod map-wide to the save's rows: a build the placed closure already names gets the
+ * map root, any other is added, renamed to the build that serves it when the resolver knows one. */
+static int mm_save_map_rows(mm_save_ctx *ctx, const sh_modmanifest_list *map_rows)
 {
     sh_modmanifest_resolve_fn resolve = g_resolve;
     size_t i;
-    for (i = 0; i < attached->count; i++) {
-        /* A view of the attached row (its strings borrowed, not owned):
-         * sh_modmanifest_list_add copies what it keeps. */
-        sh_modmanifest_row row = attached->rows[i], served;
+    for (i = 0; i < map_rows->count; i++) {
+        /* A view of the row (its strings borrowed, not owned): sh_modmanifest_list_add copies what it keeps. */
+        sh_modmanifest_row row = map_rows->rows[i], served;
         sh_modmanifest_row *have;
         int ok = 1;
         memset(&served, 0, sizeof served);
@@ -2230,9 +2241,9 @@ static int mm_save_attached(mm_save_ctx *ctx, const sh_modmanifest_list *attache
             strcpy_s(row.build, sizeof row.build, served.build);
             row.size = served.size;
         }
-        row.attached = 1;
+        row.uses_map = 1;
         have = mm_list_find(&ctx->list, row.salt, row.build);
-        if (have) have->attached = 1;
+        if (have) have->uses_map = 1;
         else ok = sh_modmanifest_list_add(&ctx->list, &row);
         sh_modmanifest_row_free(&served);
         if (!ok) return 0;
@@ -2318,7 +2329,7 @@ static int mm_save_version(mm_save_ctx *ctx, int say)
             size_t moved;
             for (k = 0; k < p->name_count; k++)
                 if (!sh_modmanifest_row_add_name(l, p->names[k])) return 0;
-            if (p->attached) l->attached = 1;
+            if (p->uses_map) l->uses_map = 1;
             if (!sh_modmanifest_row_name(l)[0] && p->name && !sh_modmanifest_row_set_name(l, p->name)) return 0;
             moved = l->name_count;
             if (say)
@@ -2372,7 +2383,7 @@ static int mm_save_pins(mm_save_ctx *ctx)
             /* The module records travel with the units: a save keeps them as the load read them. */
             if (ok && c->modules && !r->modules) ok = (r->modules = sh_text(c->modules)) != NULL;
             if (ok && c->size) r->size = c->size;
-            if (ok && c->attached) r->attached = 1;
+            if (ok && c->uses_map) r->uses_map = 1;
             break;
         }
     }
@@ -2484,7 +2495,7 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
     size_t count, i, written = 0;
     int failed = 0, stale;
     mm_save_ctx ctx;
-    sh_modmanifest_list attached;
+    sh_modmanifest_list map_rows;
     sh_modmanifest_scope_fn scope = g_scope;
     sh_modmanifest_uses_fn uses_fn = g_uses;
     char *out = NULL;
@@ -2494,39 +2505,39 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
     if (!json || !length) return NULL;
     memset(&ctx, 0, sizeof ctx);
     stale = mm_carries_rows(json, length);
-    /* No installed bundle serves anything, the map carries no rows and no
-     * map-level mod, and nothing asks what it uses of the product: the save is
+    /* No installed bundle serves anything, the map carries no rows and uses no
+     * mod map-wide, and nothing asks what it uses of the product: the save is
      * the engine's own bytes, without walking the map. */
-    (void)sh_modmanifest_current_attached(&attached);
-    if (!stale && !attached.count && !sh_modserve_active() && !uses_fn && !g_uses_actors) {
+    (void)sh_modmanifest_current_map_rows(&map_rows);
+    if (!stale && !map_rows.count && !sh_modserve_active() && !uses_fn && !g_uses_actors) {
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
         return NULL;
     }
     count = sh_modmanifest_placed_names(json, length, &names, &failed);
     if (failed) {
-        sh_modmanifest_list_free(&attached);
+        sh_modmanifest_list_free(&map_rows);
         return mm_save_fallback(json, length, out_length, 0, "the saved map's JSON did not read cleanly");
     }
     /* What the map uses of Snapmap+ itself (a resized module, its own navigation) flags it as modded: a game without
      * Snapmap+ cannot load it. */
     ctx.list.uses = uses_fn ? uses_fn(json, length, (const char *const *)names, count) : 0;
     if (g_uses_actors && g_uses_actors(json, length)) ctx.list.uses |= SH_MODMANIFEST_USES_DIRECT_ACTORS;
-    if (!stale && !attached.count && !sh_modserve_active() && !ctx.list.uses) {
+    if (!stale && !map_rows.count && !sh_modserve_active() && !ctx.list.uses) {
         sh_modmanifest_names_free(names, count);
-        sh_modmanifest_list_free(&attached);
+        sh_modmanifest_list_free(&map_rows);
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
         return NULL;
     }
-    if (count) modserve_bundles_for_names_visit((const char *const *)names, count, mm_save_visit, &ctx);
+    if (count) modserve_roots_for_names_visit((const char *const *)names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
-    if (!ctx.failed && attached.count && !mm_save_attached(&ctx, &attached)) ctx.failed = 1;
+    if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_keep_unserved(&ctx, names, count)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_pins(&ctx)) ctx.failed = 1;
     if (!ctx.failed) mm_save_keep_absent(&ctx);
     if (!ctx.failed && !mm_save_version(&ctx, 1)) ctx.failed = 1;
     if (!ctx.failed) mm_save_labels(&ctx, names, count);
     sh_modmanifest_names_free(names, count);
-    sh_modmanifest_list_free(&attached);
+    sh_modmanifest_list_free(&map_rows);
     if (ctx.failed) {
         unsigned uses = ctx.list.uses;
         sh_modmanifest_list_free(&ctx.list);
@@ -2581,20 +2592,20 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
 int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out)
 {
     mm_save_ctx ctx;
-    sh_modmanifest_list attached;
+    sh_modmanifest_list map_rows;
     size_t i;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
     memset(&ctx, 0, sizeof ctx);
-    (void)sh_modmanifest_current_attached(&attached);
-    if (count) modserve_bundles_for_names_visit(names, count, mm_save_visit, &ctx);
+    (void)sh_modmanifest_current_map_rows(&map_rows);
+    if (count) modserve_roots_for_names_visit(names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
-    if (!ctx.failed && attached.count && !mm_save_attached(&ctx, &attached)) ctx.failed = 1;
+    if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_keep_unserved(&ctx, (char **)names, count)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_pins(&ctx)) ctx.failed = 1;
     if (!ctx.failed) mm_save_keep_absent(&ctx);
     if (!ctx.failed && !mm_save_version(&ctx, 0)) ctx.failed = 1;
-    sh_modmanifest_list_free(&attached);
+    sh_modmanifest_list_free(&map_rows);
     if (ctx.failed) { sh_modmanifest_list_free(&ctx.list); return -1; }
     for (i = 0; i < ctx.list.count; i++)
         if (ctx.list.rows[i].name_count > 1)
@@ -2616,7 +2627,7 @@ int sh_modmanifest_version_rule(const char *const *names, size_t count)
     (void)sh_modmanifest_current(&cur);
     for (i = 0, k = 0; i < cur.count && !k; i++) k = cur.rows[i].pinned;
     if (!k) { sh_modmanifest_list_free(&cur); return 0; }   /* nothing pinned: nothing to move */
-    modserve_bundles_for_names_visit(names, count, mm_save_visit, &ctx);
+    modserve_roots_for_names_visit(names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
     if (!ctx.failed && !mm_save_pins(&ctx)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_version(&ctx, 1)) ctx.failed = 1;

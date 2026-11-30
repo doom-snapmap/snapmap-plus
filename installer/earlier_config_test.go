@@ -106,7 +106,7 @@ func TestUnpairedConfigProtectsLooseFilesWhileMigratingMap(t *testing.T) {
 		}
 		info, err := os.Stat(config)
 		if err != nil || !info.ModTime().Equal(before.ModTime()) || readF(t, config) != body ||
-			readF(t, loose) != "held by existing settings" || !strings.Contains(readF(t, room), `"format":2`) {
+			readF(t, loose) != "held by existing settings" || !strings.Contains(readF(t, room), `"format":3`) {
 			t.Fatal("invalid config or its loose file changed, or the neighboring map was skipped")
 		}
 	}

@@ -4,7 +4,9 @@
  *   unit_cli mod=<mod folder> out=<folder> doom=<install root> names=<name>[,<name>...] [compose=1]
  *   (names=@objects lists every object of the mod, one "object <name>\t<type>" line each before its unit line)
  *
- * Each name gets one line "unit <name>\t<hash>\t<kind>\t<files>\t<bytes>\t<pointers>" on stdout and its manifest at
+ * A name is one a map places, an author path, or a root as a row names it ("map" for what the mod gives every map
+ * that uses it, "asset/<path>"). Each gets one line "unit <name>\t<hash>\t<kind>\t<files>\t<bytes>\t<pointers>\t<root>"
+ * on stdout, with a last column "empty" for a map unit that carries nothing, and its manifest at
  * <out>\units\<hash>.json; compose=1 composes the unit at <out>\<n>-unit for served_cli. Exit 0, 1 when a unit or a
  * composition failed, 2 on a usage error. load=1 uses the folder's existing build without writing it. */
 #define WIN32_LEAN_AND_MEAN
@@ -181,7 +183,7 @@ static int write_unit(const char *out, const sh_mb_bundle *bundle, const sh_unit
 static int run_cli(int argc, char **argv)
 {
     const char *mod = NULL, *out = NULL, *doom = NULL, *names = NULL;
-    int compose = 0, loaded = 0, fallback = 0, bad = 0, k, n = 0;
+    int compose = 0, loaded = 0, bad = 0, k, n = 0;
     const char *stock_sha = NULL, *stock_source = NULL, *separator = ",";
     char *list, *ctxp = NULL, *name, *cause = NULL;
     sh_mb_bundle b;
@@ -199,7 +201,6 @@ static int run_cli(int argc, char **argv)
         else if (!strncmp(argv[k], "doom=", 5)) doom = argv[k] + 5;
         else if (!strncmp(argv[k], "names=", 6)) names = argv[k] + 6;
         else if (!strcmp(argv[k], "load=1")) loaded = 1;
-        else if (!strcmp(argv[k], "fallback=1")) fallback = 1;
         else if (!strncmp(argv[k], "stock=", 6)) stock_sha = argv[k] + 6;
         else if (!strncmp(argv[k], "source=", 7)) stock_source = argv[k] + 7;
         else if (!strcmp(argv[k], "compose=1")) compose = 1;
@@ -279,7 +280,6 @@ static int run_cli(int argc, char **argv)
     for (name = strtok_s(list, separator, &ctxp); name; name = strtok_s(NULL, separator, &ctxp), n++) {
         sh_unit u;
         char *why = NULL;
-        if (fallback && !bad && !strcmp(name, SH_UNIT_WHOLE)) continue;
         if (!sh_unit_of(&b, mod, name, &env, &u, &why)) {
             printf("unit %s\tFAILED\t%s\n", name, why ? why : "?");
             free(why);
@@ -292,7 +292,8 @@ static int run_cli(int argc, char **argv)
             bad = 1;
             break;
         }
-        printf("unit %s\t%s\t%d\t%zu\t%llu\t%zu\t%s\n", name, u.hash, u.kind, u.files, u.bytes, u.pointers, u.root);
+        printf("unit %s\t%s\t%d\t%zu\t%llu\t%zu\t%s%s\n", name, u.hash, u.kind, u.files, u.bytes, u.pointers, u.root,
+               u.empty ? "\tempty" : "");
         if (compose) {
             const char *m[1];
             size_t len[1];

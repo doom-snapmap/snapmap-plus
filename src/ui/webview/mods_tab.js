@@ -29,8 +29,8 @@ var modsTab = (function () {
   /* An action whose files landed while the game did not take its part (the host's applyPending). */
   var APPLY_PENDING_TEXT = 'The game has not taken the change yet; press Refresh to bring it in.';
   var EMPTY_TEXT = 'No mods yet. Make your own with New mod, or add a mod folder or ZIP you have with Install.';
-  /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod attaches
-     the selected mod to the open map as a map-level row and removes nothing, so it has none. */
+  /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod has the
+     whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
   var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod', 'addToMine',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
                  'modFiles', 'modFileText', 'newMod', 'content', 'mapUpdate'];
@@ -96,7 +96,7 @@ var modsTab = (function () {
   var NEEDS_NOTE = 'Every player needs Snapmap+ to play a map that uses this mod.';
   /* A folder of editor tweaks only (facts.editorOnly): a map never records it. */
   var EDITOR_ONLY_NOTE = "Changes only this computer's editor; maps made with it need nothing.";
-  var USE_TITLE = 'Use this mod in the whole open map; the map carries all of it when you save';
+  var USE_TITLE = 'Use this mod in the whole open map; the map carries what the mod changes in it when you save';
   /* A downloaded map's mod: the short view, its map, Add to my mods and Remove. */
   var ADD_MINE_TITLE = "Copy this map's objects of the mod into your own mods, so your own maps can use them";
   /* Editor tweaks always apply in this computer's editor, a downloaded map included; a map never
@@ -371,7 +371,7 @@ var modsTab = (function () {
     var names = normNames(m.placedEntities);
     return {key: str(m.key), salt: str(m.salt), name: str(m.name), state: str(m.state) || 'missing',
             placedEntities: names, placedCount: Math.max(num(m.placedCount), names.length),
-            references: normRefs(m.references), size: num(m.size), attached: bool(m.attached),
+            references: normRefs(m.references), size: num(m.size), usesMap: bool(m.usesMap),
             nothingPlaced: bool(m.nothingPlaced), update: str(m.update),
             /* the objects of it the map places, as the Toybox names them; placed modules; written with units */
             objects: normNames(m.objects), placedModules: num(m.placedModules), pinned: bool(m.pinned),
@@ -390,9 +390,6 @@ var modsTab = (function () {
     var pub = obj(m.published), up = obj(m.uploaded);
     return {open: open, name: str(m.name), saved: num(m.saved), entities: num(m.entities),
             published: pub ? {state: str(pub.state), at: num(pub.at)} : null,
-            /* what players of the published map asked for and did not get */
-            asked: arr(m.asked).map(function (a) { a = obj(a) || {}; return {mod: str(a.mod), request: str(a.request), by: str(a.by)}; })
-              .filter(function (a) { return a.request; }),
             uploaded: up ? {claimed: bool(up.claimed), at: num(up.at)} : null,
             mods: Array.isArray(m.mods) ? m.mods.map(normMapMod) : null,
             vanilla: typeof m.vanilla === 'boolean' ? m.vanilla : null,
@@ -405,7 +402,7 @@ var modsTab = (function () {
     var mp = obj(v.map), ins = obj(v.install), names = mp ? normNames(mp.entities) : [];
     return {action: str(v.action), key: str(v.key), name: str(v.name),
             map: mp ? {name: str(mp.name), entities: names, entityCount: Math.max(num(mp.entityCount), names.length),
-                       references: normRefs(mp.references), manifestRow: bool(mp.manifestRow), attached: bool(mp.attached),
+                       references: normRefs(mp.references), manifestRow: bool(mp.manifestRow), usesMap: bool(mp.usesMap),
                        tagRemoved: bool(mp.tagRemoved), vanillaAfter: bool(mp.vanillaAfter), published: bool(mp.published)} : null,
             /* Uninstall moves the folder to the Recycle Bin; savedMaps is -1 when the saves could not be read. */
             install: ins ? {folder: str(ins.folder), disposition: 'recycle',
@@ -437,7 +434,7 @@ var modsTab = (function () {
     whole: 'It has nothing to place, so a map uses it as a whole.',
     editorOnly: "It changes only this computer's editor; a map never carries it.",
     carriesObjects: "The map carries these objects' pieces.",
-    carriesWhole: 'The map carries all of it.',
+    carriesMap: 'The map carries what the mod changes in the whole map.',
     carriesNeeded: 'The map carries the pieces those objects need; it goes when they go.',
     published: 'The map holds its own published copy of this mod.'
   };
@@ -464,7 +461,7 @@ var modsTab = (function () {
   function placedObjects(e) { return e.objects.length || e.placedCount || e.placedModules; }
   /* What the map uses of the mod, as a phrase after "In this map: " (and, capitalised, in the This map window). */
   function usesText(e) {
-    if (e.attached) return placedObjects(e) ? 'the whole mod, and ' + objectsText(e) : 'the whole mod';
+    if (e.usesMap) return placedObjects(e) ? 'the whole map uses it, and ' + objectsText(e) : 'the whole map uses it';
     if (placedObjects(e)) return objectsText(e);
     return 'needed by other objects in the map';
   }
@@ -484,11 +481,11 @@ var modsTab = (function () {
       else { out.line = MAP_LINES.whole; out.action = 'use'; }
       return out;
     }
-    return {state: e.attached ? 'whole' : placedObjects(e) ? 'objects' : 'needed', head: MAP_STATE.inPrefix + usesText(e),
-            line: e.attached ? MAP_LINES.carriesWhole : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.carriesNeeded,
-            action: e.attached || placedObjects(e) ? 'remove' : '', entry: e};
+    return {state: e.usesMap ? 'map' : placedObjects(e) ? 'objects' : 'needed', head: MAP_STATE.inPrefix + usesText(e),
+            line: e.usesMap ? MAP_LINES.carriesMap : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.carriesNeeded,
+            action: e.usesMap || placedObjects(e) ? 'remove' : '', entry: e};
   }
-  function inMapState(s) { return s.state === 'whole' || s.state === 'objects' || s.state === 'needed'; }
+  function inMapState(s) { return s.state === 'map' || s.state === 'objects' || s.state === 'needed'; }
   function refText(r) { return REF_KINDS[r.kind] + ': ' + r.name; }
   /* The content answer: the storage line and one row per kept map's mod ({text, token}); "rows" runs parallel to
      "lines", "" naming the storage line, a token the map mod Add to my mods copies. */
@@ -511,7 +508,7 @@ var modsTab = (function () {
       if (m.entityCount > 0) out.push({text: 'Deletes ' + plural(m.entityCount, 'placed entity', 'placed entities') + where + '.', list: m.entities});
       if (m.references.length) out.push({text: 'Severs ' + plural(m.references.length, 'wire or timeline reference') + ' to those entities.',
                                          list: m.references.map(refText)});
-      if (m.manifestRow) out.push({text: m.attached ? "Removes the mod from the map's list of mods; the whole map used it."
+      if (m.manifestRow) out.push({text: m.usesMap ? "Removes the mod from the map's list of mods; the whole map used it."
                                                     : "Removes the mod's row from the map's list of mods."});
       if (m.vanillaAfter) out.push({text: 'The map then needs no mods and plays without Snapmap+.'});
       if (m.published) out.push({text: "The map's content in the mod store is unaffected until you publish the map again."});
@@ -1177,7 +1174,7 @@ var modsTab = (function () {
       card.appendChild(el('div', 'mods-howto-head', 'How mods work'));
       card.appendChild(el('p', '', 'A mod is a folder in your mods folder holding mod.json and folders for what its files are: materials\\, meshes\\, scripts\\ and the rest.'));
       card.appendChild(el('p', '', folderRuleText('')));
-      card.appendChild(el('p', '', 'A map carries the mods it uses: the pieces of the objects you place, or the whole of a mod used in the whole map. A player who opens the map gets them with it.'));
+      card.appendChild(el('p', '', 'A map carries the mods it uses: the pieces of the objects you place, and what a mod used in the whole map changes in it. A player who opens the map gets them with it.'));
       card.appendChild(el('p', '', REFRESH_TEXT));
       card.appendChild(el('p', '', empty ? 'To add a mod, make one with New mod, or add a mod folder or ZIP with Install.'
                                          : 'Select a mod to see what it adds.'));
@@ -1524,9 +1521,9 @@ var modsTab = (function () {
       var text = el('div', 'mods-row-text');
       text.appendChild(el('div', 'mods-row-name', modName(r.key, r.name)));
       text.appendChild(el('div', 'mods-row-sub', formatSize(r.size)));
-      text.appendChild(el('div', 'mods-map-uses' + (r.attached ? ' mods-map-level' : ''),
+      text.appendChild(el('div', 'mods-map-uses' + (r.usesMap ? ' mods-map-level' : ''),
                           capital(usesText(r)) + (installed ? '' : '; ' + info.cause)));
-      if (r.attached) row.setAttribute('data-attached', 'true');
+      if (r.usesMap) row.setAttribute('data-uses-map', 'true');
       if (r.references.length) text.appendChild(el('div', 'mods-map-uses', 'Also used by ' + r.references.map(refText).join(', ')));
       if (r.pinned) text.appendChild(el('div', 'mods-map-uses', MAP_LINES.published));
       if (r.update) text.appendChild(el('div', 'mods-map-uses', r.update));
@@ -1535,7 +1532,7 @@ var modsTab = (function () {
       if (r.update) row.appendChild(modalButton('Update', '', function () { act('mapUpdate', r.salt); },
         'Use the version of ' + name + ' you have installed for every object of it in this map'));
       /* Remove from map where the block offers it: a mod the map uses as a whole, or whose objects it places. */
-      if (r.attached || placedObjects(r)) row.appendChild(modalButton(REMOVE_TEXT, 'danger', function () {
+      if (r.usesMap || placedObjects(r)) row.appendChild(modalButton(REMOVE_TEXT, 'danger', function () {
         modal.from = 'map';
         act('mapRemoveModPreview', r.key || r.salt);
       }, 'Remove ' + name + ' and everything that uses it from this map'));

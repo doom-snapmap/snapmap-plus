@@ -351,7 +351,7 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 		if err != nil {
 			return nil, err
 		}
-		if row["whole"] != nil {
+		if row["unavailable"] != nil {
 			return nil, fmt.Errorf("could not resolve the exact placed entity in %s", o.Folder)
 		}
 		rows = append(rows, row)
@@ -360,20 +360,23 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	member, format := "snapmap-plus", 2
-	if kind == "idSnapEntityPrefab" {
-		member, format = "snapmapPlus", 1
-	}
 	var root earlierObject
 	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(next, []byte{0xef, 0xbb, 0xbf})), &root) != nil {
 		return nil, fmt.Errorf("invalid earlier placement document")
 	}
-	block := earlierObject{"format": pinJSON(format)}
-	if r := root[member]; r != nil {
-		if err = json.Unmarshal(r, &block); err != nil {
-			return nil, err
+	// A map and a prefab carry the same member; a prefab's earlier "snapmapPlus" block is moved into it.
+	prefab := kind == "idSnapEntityPrefab" || isPrefabRoot(root)
+	block := earlierObject{}
+	r := root[carrierKey]
+	if r == nil {
+		r = root[carrierKeyEarlier]
+	}
+	if r != nil {
+		if err = json.Unmarshal(r, &block); err != nil || block == nil {
+			return nil, fmt.Errorf("invalid earlier placement document")
 		}
 	}
+	block["format"] = pinJSON(carrierFormat)
 	var existing []earlierObject
 	if r := block["mods"]; r != nil {
 		if err = json.Unmarshal(r, &existing); err != nil {
@@ -389,7 +392,18 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 		existing = append(existing, row)
 	}
 	block["mods"] = pinJSON(existing)
-	return earlierSetMember(next, member, pinJSON(block))
+	if err = currentBlockRows(block); err != nil {
+		return nil, err
+	}
+	if prefab {
+		prefabParts(block)
+	}
+	if root[carrierKeyEarlier] != nil {
+		if next, err = earlierDeleteMember(next, carrierKeyEarlier); err != nil {
+			return nil, err
+		}
+	}
+	return earlierSetMember(next, carrierKey, pinJSON(block))
 }
 
 // A dropped export can precede the full profile update. Stage only installed owners named by its placements.

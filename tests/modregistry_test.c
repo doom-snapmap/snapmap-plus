@@ -503,7 +503,7 @@ static void test_generation(void)
         strcpy_s(rb.salt, sizeof rb.salt, "krival00");
         strcpy_s(rb.build, sizeof rb.build, hr);
         ra.size = rb.size = 10;
-        CHECK(sh_modmanifest_current_attach(&ra) >= 0 && sh_modmanifest_current_attach(&rb) >= 0);
+        CHECK(sh_modmanifest_current_use_map(&ra) >= 0 && sh_modmanifest_current_use_map(&rb) >= 0);
         CHECK(HO(line, sh_modregistry_choose_command("entitydef/player/coop/edit/handsModelMPUseDoomHands", "krival00", HO_P(0))) >= 1 &&
               strstr(line, "Save the map to keep the choice."));
         saved = sh_modmanifest_on_save(MAPJ, sizeof MAPJ - 1, &slen);
@@ -970,7 +970,7 @@ static void attach_local(const char *salt, char digit)
     strcpy_s(row.salt, sizeof row.salt, salt);
     strcpy_s(row.build, sizeof row.build, hash_of(digit, h));
     row.size = 185964430;
-    CHECK(sh_modmanifest_current_attach(&row) >= 0);
+    CHECK(sh_modmanifest_current_use_map(&row) >= 0);
 }
 
 static int member_type(const char *request, const char *bit)

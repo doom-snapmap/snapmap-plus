@@ -5,7 +5,7 @@
 #include "../src/backend/config_json.h"
 #include "../src/backend/modauthor.h"
 #include "../src/backend/modnet.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modstock.h"
 #include "../src/backend/modunit.h"
@@ -1478,8 +1478,16 @@ static void test_campaign_actor_unit(const char *tmp)
     f = find(&b,"generated/decls/entitydef/mods/tident07/second.decl");
     CHECK(f && !has_need(f,"entityDef","ai/ordinary"));
     CHECK(!find(&b,"generated/decls/entitydef/ai/ordinary.decl"));
-    if (sh_unit_of(&b,folder,"mods/tident07/first",&env,&u,&cause)) {
+    /* What the mod requires of the game is the mod's as a whole: its map unit carries it, and that unit goes with
+     * every row of the mod (modpin.h), so no object's unit repeats it. */
+    if (sh_unit_of(&b,folder,SH_UNIT_ROOT_MAP,&env,&u,&cause)) {
         CHECK(u.manifest && strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}}"));
+        CHECK(u.manifest && !strstr(u.manifest, "\"campaign_cvars\"") && !u.empty && u.files == 0);
+        sh_unit_free(&u);
+    } else { fprintf(stderr,"map: %s\n",cause ? cause : "?"); CHECK(0); }
+    free(cause); cause = NULL;
+    if (sh_unit_of(&b,folder,"mods/tident07/first",&env,&u,&cause)) {
+        CHECK(u.manifest && !strstr(u.manifest, "\"requirements\""));
         CHECK(u.manifest && !strstr(u.manifest, "\"campaign_cvars\""));
         CHECK(u.manifest && strstr(u.manifest,"ai/campaign_actor.decl") && strstr(u.manifest,"fixture/skin.decl"));
         for (i=0; i<sizeof family/sizeof *family; i++) CHECK(strstr(u.manifest,family[i]));

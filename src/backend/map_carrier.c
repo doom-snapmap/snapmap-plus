@@ -213,9 +213,9 @@ int sh_carrier_view_read(const char *json, size_t len, sh_carrier_view *view)
             v.state = SH_CARRIER_MALFORMED;
             v.format = 0;
             strcpy_s(v.why, sizeof v.why, "a part has the wrong type or appears twice");
-        } else if (v.format != SH_CARRIER_FORMAT[0] - '0') {
+        } else if (v.format < SH_CARRIER_FORMAT_OLDEST_READ || v.format > SH_CARRIER_FORMAT[0] - '0') {
             v.state = SH_CARRIER_MALFORMED;
-            strcpy_s(v.why, sizeof v.why, "its format is not " SH_CARRIER_FORMAT);
+            strcpy_s(v.why, sizeof v.why, "its format is not one this Snapmap+ reads");
         }
     }
     if (v.state == SH_CARRIER_MALFORMED) {
@@ -576,7 +576,7 @@ int sh_map_old_shape_view(const char *json, size_t len, const sh_carrier_view *v
     size_t n, en;
     if (!json || !len || !view) return SH_MAP_OLD_NONE;
     if (cr_old_variables(json,len)) return SH_MAP_OLD_VARIABLES;
-    if (view->members!=1 || (view->format!=1 && view->format!=2)) return SH_MAP_OLD_NONE;
+    if (view->members!=1 || view->format<1 || view->format>SH_CARRIER_FORMAT[0]-'0') return SH_MAP_OLD_NONE;
     block=json+view->value_from;
     end=json+view->value_to;
     if (view->format==1) {

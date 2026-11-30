@@ -197,13 +197,24 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			}
 		}
 	}
-	if knownPrefabSide(side) || root["snapmapPlus"] != nil {
+	// A prefab carries the map's member. One saved before format 3 has its block under "snapmapPlus", which is read
+	// as it is and moved into the member when anything in it is rewritten.
+	earlierKey := root[carrierKeyEarlier] != nil && root[carrierKey] == nil
+	if knownPrefabSide(side) || earlierKey {
+		member := carrierKey
+		if earlierKey {
+			member = carrierKeyEarlier
+		}
+		// The map branch above has already brought a current member's rows up to date in out.
 		var block earlierObject
-		if raw := root["snapmapPlus"]; raw != nil {
-			if err := json.Unmarshal(raw, &block); err != nil || block == nil {
+		if raw, err := earlierMemberValue(out, member); err != nil {
+			return nil, false, err
+		} else if raw != nil {
+			if err = json.Unmarshal(raw, &block); err != nil || block == nil {
 				return nil, false, fmt.Errorf("unreadable prefab block")
 			}
 		}
+		rewrite := false
 		if knownPrefabSide(side) {
 			var kind string
 			_ = json.Unmarshal(root["~type"], &kind)
@@ -221,36 +232,33 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			if _, err = earlierRows(expected, resolve, check); err != nil {
 				return nil, false, err
 			}
-			if block != nil {
-				// An interrupted update can leave both copies. Retire the sidecar only when they agree.
-				left, _ := json.Marshal(block)
-				right, _ := json.Marshal(expected)
-				if !bytes.Equal(left, right) {
-					return nil, false, fmt.Errorf("inline and sidecar prefab metadata differ")
-				}
+			if block == nil {
+				block, rewrite = expected, true
 			} else {
-				block = expected
-				encoded, err := json.Marshal(block)
-				if err != nil {
-					return nil, false, err
-				}
-				out, err = earlierSetMember(out, "snapmapPlus", encoded)
-				if err != nil {
+				// An interrupted update can leave both copies. Retire the sidecar only when they agree.
+				if rewrite, err = mergePrefabBlock(block, expected); err != nil {
 					return nil, false, err
 				}
 			}
 		}
-		old, err := earlierRows(block, resolve, check)
-		if err != nil {
-			return nil, false, err
-		}
-		if old {
-			encoded, err := json.Marshal(block)
+		if earlierKey {
+			old, err := earlierRows(block, resolve, check)
 			if err != nil {
 				return nil, false, err
 			}
-			out, err = earlierSetMember(out, "snapmapPlus", encoded)
-			if err != nil {
+			rewrite = rewrite || old
+		}
+		if rewrite {
+			block["format"] = pinJSON(carrierFormat)
+			prefabParts(block)
+			if err := currentBlockRows(block); err != nil {
+				return nil, false, err
+			}
+			var err error
+			if out, err = earlierDeleteMember(out, carrierKeyEarlier); err != nil {
+				return nil, false, err
+			}
+			if out, err = earlierSetMember(out, carrierKey, pinJSON(block)); err != nil {
 				return nil, false, err
 			}
 		}

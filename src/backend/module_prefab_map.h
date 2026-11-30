@@ -94,7 +94,7 @@ int sh_mp_missing_status(const sh_mp_module_check *c, char *out, size_t cap);
  * malloc-owned text or NULL. */
 char *sh_mp_check_json(const sh_mp_module_check *c);
 
-/* The summary view the save composes into the prefab's snapmapPlus block (prefab_mods.h); desc and tags are
+/* The summary view the save composes into the prefab's snapmap-plus block (prefab_mods.h); desc and tags are
  * written empty. bounds (may be NULL) is one anchor-relative box per module (min xyz, max xyz), labels (may
  * be NULL) the display names. Returns malloc-owned text or NULL. */
 char *sh_mp_summary_view_json(const sh_mp_summary *s, const float (*bounds)[6], const char *const *labels);

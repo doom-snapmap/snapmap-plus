@@ -149,7 +149,7 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   that map with its `smpmod1.` row, and `SH_MODMODULE_SLOTS_FROM` names a map
   whose entities give the reference slot counts the merged entities must match
   (the map validator refuses a mismatch with result 4).
-- `modstore_test.c` installs the fixture into a temporary store: blobs, hard
+- `modlibrary_test.c` installs the fixture into a temporary store: blobs, hard
   links and the copy fallback, verification and corruption, in-place builds,
   need resolution across installed bundles, and the store lock (an installer
   waits for a holder instead of failing, two installers at once both succeed,

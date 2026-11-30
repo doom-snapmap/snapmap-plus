@@ -107,7 +107,7 @@ function standIn(initial, folders, kept) {
     if (has(disk, b.key)) return disk[b.key];
     return {files: [fileEntry('mod.json', 400, 'descriptor')], texts: {}};
   }
-  /* New mod's example, as the backend writes it (modstore.c ms_write_example). */
+  /* New mod's example, as the backend writes it (modlibrary.c ms_write_example). */
   function exampleFolder(key, name) {
     var def = 'assets/generated/decls/entitydef/mods/' + key + '/example_crate.decl';
     var row = 'assets/generated/decls/snapeditorentitydef/mods/' + key + '/example_crate.decl';
@@ -146,7 +146,7 @@ function standIn(initial, folders, kept) {
   function mapPart(r) {
     var left = mapMods().length - 1;
     return {name: str(docu.map && docu.map.name), entities: arr(r.placedEntities).slice(), entityCount: num(r.placedCount),
-            references: arr(r.references).slice(), manifestRow: true, attached: !!r.attached,
+            references: arr(r.references).slice(), manifestRow: true, usesMap: !!r.usesMap,
             tagRemoved: left === 0,
             vanillaAfter: left === 0, published: !!(docu.map.published && docu.map.published.state === 'published')};
   }
@@ -242,12 +242,12 @@ function standIn(initial, folders, kept) {
     } else if (a === 'mapAddMod') {
       if (!docu.map || docu.map.entities === -1 || !Array.isArray(docu.map.mods)) { ok = false; msg = 'No map is open in the editor.'; }
       else if (!b) { ok = false; msg = key + ' is not installed.'; }
-      else if (r && r.attached) msg = nameOf(key) + ' is already used by the whole of ' + docu.map.name + '.';
+      else if (r && r.usesMap) msg = nameOf(key) + ' is already used by the whole of ' + docu.map.name + '.';
       else {
-        if (r) r.attached = true;
+        if (r) r.usesMap = true;
         else docu.map.mods.push({key: key, salt: str(b.salt), name: str(b.name), state: 'installed',
                                  placedEntities: [], placedCount: 0, placedModules: 0, references: [], size: num(b.size),
-                                 inManifest: true, viaNeeds: false, attached: true, nothingPlaced: true, pinned: false, objects: [], build: ''});
+                                 inManifest: true, viaNeeds: false, usesMap: true, nothingPlaced: true, pinned: false, objects: [], build: ''});
         msg = nameOf(key) + ' is now used by the whole of ' + docu.map.name + '; save the map to keep it.';
       }
     } else if (a === 'chooseRegistry') {
@@ -360,10 +360,10 @@ function answer(h, data) {
 function shown(h, data) { h.ui.show(); if (!h.ui.state().loaded) answer(h, data || v4); }
 function live(data, kept) { const h = harness({store: standIn(data || v4, null, kept)}); h.ui.show(); return h; }
 /* One entry of the open map's mods as the backend writes it: by default a mod the map needs for other objects only
-   (nothing placed, not the whole mod). */
+   (nothing placed, not used by the whole map). */
 function mapRow(o) {
   return Object.assign({key: '', salt: '', name: '', state: 'installed', placedEntities: [], placedCount: 0, placedModules: 0,
-                        references: [], size: 1000, inManifest: true, viaNeeds: true, attached: false, nothingPlaced: false,
+                        references: [], size: 1000, inManifest: true, viaNeeds: true, usesMap: false, nothingPlaced: false,
                         pinned: false, objects: [], build: '', update: ''}, o);
 }
 /* The fixture with the open map's mods replaced. */
@@ -405,8 +405,8 @@ test('normalize: the v4 fixture', () => {
   /* every map entry says whether the published copy is the map's and which objects it places */
   assert.ok(v4.map.mods.every(r => typeof r.pinned === 'boolean' && Array.isArray(r.objects)));
   assert.deepEqual(m.map.mods[1].objects, ['Blast door', 'Lift door']);
-  assert.equal(m.map.mods[1].attached, false);
-  assert.deepEqual([m.map.mods[3].key, m.map.mods[3].salt, m.map.mods[3].attached, m.map.mods[3].nothingPlaced, m.map.mods[3].objects],
+  assert.equal(m.map.mods[1].usesMap, false);
+  assert.deepEqual([m.map.mods[3].key, m.map.mods[3].salt, m.map.mods[3].usesMap, m.map.mods[3].nothingPlaced, m.map.mods[3].objects],
                    ['bare-hands', 'barehand', true, true, []], 'the open map uses Bare Hands as a whole');
   assert.equal(m.map.mods[0].pinned, false);
 });
@@ -501,7 +501,7 @@ test('the vocabulary holds in every state of a mod and the open map, in the list
     }
     texts.push(h.nodes.modsList.textContent, h.nodes.menuScriptedMapsLabel.textContent, h.nodes.menuScriptedMapsNote.textContent);
   }
-  assert.deepEqual(Object.keys(states).sort(), ['editorOnly', 'needed', 'noMap', 'objects', 'out', 'whole']);
+  assert.deepEqual(Object.keys(states).sort(), ['editorOnly', 'map', 'needed', 'noMap', 'objects', 'out']);
   texts.forEach(t => assert.ok(!BANNED.test(t), (t.match(BANNED) || [''])[0]));
   v4.mods.forEach(b => texts.forEach(t => assert.ok(t.indexOf(b.salt) < 0, 'the salt ' + b.salt)));
 });
@@ -559,7 +559,7 @@ test('the list: Your mods with its folders, and no group per downloaded map', ()
   assert.equal(iconOf(rowOf(h, 'Arena Gates')), 'ok', 'a mod the map does not use');
   /* the title names the state: the cause, then the state's head */
   assert.equal(rowOf(h, 'alex.r2-imp').title, 'Ready to use. In this map: 1 object placed (Imp (R2)).');
-  assert.equal(rowOf(h, 'bare-hands').title, 'Ready to use. In this map: the whole mod.');
+  assert.equal(rowOf(h, 'bare-hands').title, 'Ready to use. In this map: the whole map uses it.');
   assert.equal(rowOf(h, 'campaign-interactables\\doors').title, 'Ready to use. In this map: 2 objects placed (Blast door and Lift door).');
   assert.equal(rowOf(h, 'Arena Gates').title, modsTab.READY_TEXT, 'no state words for a mod outside the map');
   assert.equal(rowOf(h, 'alex.r2-imp').getAttribute('data-in-map'), 'true');
@@ -626,7 +626,7 @@ test('empty: say how to start and that Refresh picks up edits; New mod in the ca
   /* the details pane's How mods work says it too, and how a map carries the mods it uses */
   assert.ok(h.nodes.modsDetail.textContent.indexOf(modsTab.REFRESH_TEXT) >= 0);
   const paras = h.nodes.modsDetail.all('mods-howto')[0].tags('p').map(n => n.textContent);
-  assert.equal(paras[2], 'A map carries the mods it uses: the pieces of the objects you place, or the whole of a mod used in the whole map. A player who opens the map gets them with it.');
+  assert.equal(paras[2], 'A map carries the mods it uses: the pieces of the objects you place, and what a mod used in the whole map changes in it. A player who opens the map gets them with it.');
   assert.ok(!/Came with the map|Hell Guard/.test(h.nodes.modsDetail.textContent), 'no word of the places that were retired');
 });
 
@@ -752,14 +752,14 @@ test('In this map: Use in this map only for a mod with nothing to place; it send
   assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['It has nothing to place, so a map uses it as a whole.']);
   assert.deepEqual(im.buttons.map(b => b.textContent), ['Use in this map']);
   assert.equal(im.buttons[0].disabled, false);
-  assert.equal(im.buttons[0].title, 'Use this mod in the whole open map; the map carries all of it when you save');
+  assert.equal(im.buttons[0].title, 'Use this mod in the whole open map; the map carries what the mod changes in it when you save');
   assert.equal(im.buttons[0].className, 'btn');
   im.buttons[0].click();
   assert.deepEqual(h.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0], {cmd: 'modsAction', action: 'mapAddMod', arg: 'bare-hands'});
   assert.equal(h.toasts.pop().text, 'Bare Hands is now used by the whole of Hell Guard Arena; save the map to keep it.');
   const after = inMap(h);
-  assert.equal(after.state, 'whole', 'the document drives it');
-  assert.equal(after.head, 'In this map: the whole mod');
+  assert.equal(after.state, 'map', 'the document drives it');
+  assert.equal(after.head, 'In this map: the whole map uses it');
   assert.deepEqual(after.buttons.map(b => b.textContent), ['Remove from map']);
   assert.equal(iconOf(rowOf(h, 'bare-hands')), 'map');
   const busy = harness();
@@ -774,10 +774,10 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   const h = live();
   h.ui.select('bare-hands');
   let im = inMap(h);
-  assert.equal(im.state, 'whole');
-  assert.equal(im.head, IN_MAP + 'the whole mod');
+  assert.equal(im.state, 'map');
+  assert.equal(im.head, IN_MAP + 'the whole map uses it');
   assert.equal(iconOf(im.box.all('mods-inmap-state')[0]), 'map', 'the map glyph in full');
-  assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['The map carries all of it.']);
+  assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['The map carries what the mod changes in the whole map.']);
   assert.deepEqual(im.buttons.map(b => b.textContent), ['Remove from map']);
   assert.equal(im.buttons[0].className, 'btn danger');
   assert.equal(im.buttons[0].title, 'Remove Bare Hands and everything that uses it from this map');
@@ -807,11 +807,11 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   h.ui.select('campaign-interactables\\doors');
   assert.equal(inMap(h).head, IN_MAP + '2 objects placed (Blast door and Lift door)');
   /* a mod used as a whole that also has objects placed says both */
-  const both = withMapMods(v4.map.mods.map(r => r.salt === 'doorsx8q' ? Object.assign({}, r, {attached: true}) : r));
+  const both = withMapMods(v4.map.mods.map(r => r.salt === 'doorsx8q' ? Object.assign({}, r, {usesMap: true}) : r));
   const g = live(both);
   g.ui.select('campaign-interactables\\doors');
-  assert.equal(inMap(g).state, 'whole');
-  assert.equal(inMap(g).head, IN_MAP + 'the whole mod, and 2 objects placed (Blast door and Lift door)');
+  assert.equal(inMap(g).state, 'map');
+  assert.equal(inMap(g).head, IN_MAP + 'the whole map uses it, and 2 objects placed (Blast door and Lift door)');
 });
 test('In this map: a mod only other objects need has no action, and goes when they go', () => {
   const d = clone(v4);
@@ -835,7 +835,7 @@ test('In this map: a mod only other objects need has no action, and goes when th
 });
 test('In this map: an editor tweak is never in a map, whatever the map lists', () => {
   const d = clone(v4);
-  d.map.mods.push(mapRow({key: 'Editor Grid', salt: 'edgrid4t', name: 'Editor Grid', attached: true}));
+  d.map.mods.push(mapRow({key: 'Editor Grid', salt: 'edgrid4t', name: 'Editor Grid', usesMap: true}));
   for (const data of [v4, d]) {
     const h = live(data);
     h.ui.select('Editor Grid');
@@ -874,15 +874,15 @@ test('In this map: a mod is matched to the map by its salt without case, then by
     assert.deepEqual(inMap(h).buttons.map(b => b.textContent), ['Remove from map']);
   }
   /* the folder fallback: an entry without a salt names the mod's folder */
-  const byKey = withMapMods([mapRow({key: 'Arena Gates', salt: '', name: 'Arena Gates', attached: true})]);
+  const byKey = withMapMods([mapRow({key: 'Arena Gates', salt: '', name: 'Arena Gates', usesMap: true})]);
   const k = live(byKey);
   k.ui.select('Arena Gates');
-  assert.equal(inMap(k).state, 'whole');
+  assert.equal(inMap(k).state, 'map');
   /* the tab's one question for the Prefabs tab: a state by namespace, without case */
   const ui = h.ui;
   assert.equal(ui.mapStateOf('alexrimp').state, 'objects');
   assert.equal(ui.mapStateOf('ALEXRIMP').state, 'objects');
-  assert.equal(ui.mapStateOf('barehand').state, 'whole');
+  assert.equal(ui.mapStateOf('barehand').state, 'map');
   assert.equal(ui.mapStateOf('gatesk2m').state, 'out');
   assert.equal(ui.mapStateOf('edgrid4t').state, 'editorOnly');
   assert.equal(ui.mapStateOf('joguards').state, 'objects', 'a mod the map lists and the player has not installed');
@@ -1085,8 +1085,8 @@ test('the map modal: the open map\'s details and mods, in plain words', () => {
   assert.equal(iconOf(mr[2]), 'warn');
   assert.match(mr[2].textContent, /^Spiked Walls 51 KB 1 object placed \(Spiked wall\); not installed on this computer Remove from map$/);
   assert.equal(iconOf(mr[3]), 'map');
-  assert.equal(mr[3].getAttribute('data-attached'), 'true');
-  assert.match(mr[3].textContent, /^Bare Hands 4\.1 KB The whole mod Remove from map$/);
+  assert.equal(mr[3].getAttribute('data-uses-map'), 'true');
+  assert.match(mr[3].textContent, /^Bare Hands 4\.1 KB The whole map uses it Remove from map$/);
   assert.equal(mr[0].title, 'In this map: 1 object placed (Imp (R2)).');
   assert.equal(mr[2].title, 'not installed on this computer');
   /* a choice between mods names the mods, never their ids */
@@ -1114,7 +1114,7 @@ test('the map modal: what a map uses of a mod, the published copy, and the Mods 
   /* a row only other objects need has no Remove from map; a mod used as a whole and with objects says both */
   const d = withMapMods([
     mapRow({key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates', size: 412000}),
-    mapRow({key: 'bare-hands', salt: 'barehand', name: 'Bare Hands', size: 4210, attached: true, objects: ['Gloves'], placedCount: 1, viaNeeds: false}),
+    mapRow({key: 'bare-hands', salt: 'barehand', name: 'Bare Hands', size: 4210, usesMap: true, objects: ['Gloves'], placedCount: 1, viaNeeds: false}),
     mapRow({key: 'alex.r2-imp', salt: 'alexrimp', name: 'R2 Imp copy', size: 1843230, placedModules: 3, viaNeeds: false, pinned: true})]);
   const h = live(d);
   h.nodes.modsMapBtn.click();
@@ -1122,7 +1122,7 @@ test('the map modal: what a map uses of a mod, the published copy, and the Mods 
   assert.equal(mr.length, 3);
   assert.match(mr[0].textContent, /^Arena Gates 402 KB Needed by other objects in the map$/);
   assert.equal(mr[0].tags('button').length, 0, 'nothing of it to remove from the map by itself');
-  assert.match(mr[1].textContent, /^Bare Hands 4\.1 KB The whole mod, and 1 object placed \(Gloves\) Remove from map$/);
+  assert.match(mr[1].textContent, /^Bare Hands 4\.1 KB The whole map uses it, and 1 object placed \(Gloves\) Remove from map$/);
   assert.match(mr[2].textContent, /^R2 Imp copy 1\.8 MB 3 objects placed The map holds its own published copy of this mod\. Remove from map$/);
   assert.ok(!/MAP_LEVEL|Used by the whole map, nothing placed/.test(modalText(h)));
   /* Mods: "for a player to download" only when every row is a published copy */
@@ -1151,14 +1151,6 @@ test('the map modal: what a map uses of a mod, the published copy, and the Mods 
   n.nodes.modsMapBtn.click();
   assert.match(modalText(n), /Mods 0 mods(?!,)/);
   assert.match(modalText(n), /This map uses no mods now; it plays without Snapmap\+\./);
-  /* the files players lacked are not a section of the window any more, with or without the data */
-  const asked = clone(v4);
-  asked.map.asked = [{mod: 'R2 Imp copy', request: 'generated/image/mods/alexrimp/glow.bimage', by: ''}];
-  const a = live(asked);
-  a.nodes.modsMapBtn.click();
-  assert.equal(section(a, 'asked', a.nodes.modsMapHost), undefined);
-  assert.ok(modalText(a).indexOf('Missing for players') < 0 && modalText(a).indexOf('glow.bimage') < 0);
-  assert.ok(!/Missing for players/.test(source));
 });
 test('Remove from map: the dry run drives the confirmation; the document drives the result', () => {
   const h = live();
@@ -1688,8 +1680,8 @@ test('page contract', () => {
   assert.match(standin, /if \(a === 'content'\)[\s\S]*?rows: \['', '[^']+'/, 'the preview answers content with rows');
   for (const k of ['"salt"', '"borrows"', '"sameFilesAs"', '"cause"', '"editorRowNames"', '"facts"',
                    '"requirements"', '"publishedMaps"', '"warnings"', 'mapRemoveModPreview', 'uninstallPreview', 'mapAddMod',
-                   '"placedEntities"', '"references"', '"vanilla"', '"savedMaps"', '"undoCleared"', '"attached"', 'addToMine', 'openFile',
-                   '"scripts"', '"scriptRun"', '"restartBanks"', 'modsScripts', 'mods.scripted_maps', '"asked"'])
+                   '"placedEntities"', '"references"', '"vanilla"', '"savedMaps"', '"undoCleared"', '"usesMap"', 'addToMine', 'openFile',
+                   '"scripts"', '"scriptRun"', '"restartBanks"', 'modsScripts', 'mods.scripted_maps'])
     assert.ok(docs.indexOf(k) >= 0, 'docs/webview-ui.md documents ' + k);
 });
 /* ---- Maps on this computer: the list's last group, from the content answer ------------------------- */

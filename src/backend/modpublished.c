@@ -12,6 +12,7 @@
 
 #include "modpublished.h"
 #include "modcache.h"
+#include "modunit.h"     /* sh_unit_root_is_object: which of a row's roots the map places */
 #include "modui.h"
 #include "plain_reason.h"
 #include "modmanifest.h"
@@ -166,16 +167,16 @@ static int pub_row_served(const sh_modmanifest_row *row)
     return pub_row_state(row, NULL, NULL) == SH_MODPUB_ROW_SERVED;
 }
 
-/* 1 when the map places something of the row: a local row's placed names, a pinned row's object units (a root other
- * than "*", the whole mod) or a placed module's record. A row that places nothing is a mod used map-wide. */
+/* 1 when the map places something of the row: a local row's placed names, a pinned row's object roots (with or
+ * without a unit) or a placed module's record. A row that places nothing is a mod used map-wide. */
 static int pub_row_places(const sh_modmanifest_row *row)
 {
     size_t k;
     if (!row) return 0;
     if (!row->pinned) return row->name_count > 0;
-    for (k = 0; k < row->missing_count; k++) if (strcmp(row->missing[k], "*")) return 1;
+    for (k = 0; k < row->missing_count; k++) if (sh_unit_root_is_object(row->missing[k])) return 1;
     if (row->modules && row->modules[0] && strcmp(row->modules, "[]")) return 1;
-    for (k = 0; k < row->unit_count; k++) if (row->roots && row->roots[k] && strcmp(row->roots[k], "*")) return 1;
+    for (k = 0; k < row->unit_count; k++) if (row->roots && sh_unit_root_is_object(row->roots[k])) return 1;
     return 0;
 }
 
@@ -1879,7 +1880,7 @@ const char *sh_modpub_test_notice(void) { return g_notice ? g_notice : ""; }
 #include "engine_dialog.h"
 #include "../fault_shield/recovery.h"   /* shield_note_refused_load: a map the editor cannot open is sound */
 #include "modserve.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modui.h"      /* sh_modui_scope_launch: a hub launch's listing */
 #include "process_heap_scope.h"
 #include "rawmap.h"     /* sh_rawmap_reopen_after_mods: a rawmap hold's resume */

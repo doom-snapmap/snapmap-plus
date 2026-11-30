@@ -39,7 +39,7 @@ char *sh_cache_root(void);
 /* Tests and tools resolve the cache and local mods from this root. NULL restores the product's root. */
 void  sh_cache_set_mods_root(const char *mods_root);
 
-/* Bound at install (dllmain.c): the mods root (modstore.h sh_ms_root), the builder's resolver a composition builds
+/* Bound at install (dllmain.c): the mods root (modlibrary.h sh_ms_root), the builder's resolver a composition builds
  * with (the store's own), and the index rescan run after a load composed something. */
 void  sh_cache_set_store_root(const char *(*fn)(void));
 void  sh_cache_set_resolver(const sh_mb_resolver *resolver);
@@ -112,13 +112,16 @@ int   sh_cache_absent_causes(const char *chash, unsigned *mask);
  * composition is on disk; 0 with *why (malloc'd). Main thread or worker. */
 int   sh_cache_compose_now(const char *chash, int cause, char **why);
 
-/* Build and index the noted rows from a carried prefab off the game thread. Only complete units can be placed. */
-int   sh_cache_prepare_prefab(const struct sh_modmanifest_list *rows, char **why);
-
-/* The gate's fetch (a worker thread): for the noted row `chash`, ask the store about the units that are not here,
- * download the ones it holds (each blob checked, a broken-off file resumed), then compose (with stand-ins for what
- * stayed absent). Returns 0 when a composition is on disk (the map loads), else a MODNET_E_ code. */
+/* One resolver for a map's rows, a rawmap's and a prefab's: a noted pinned row's units that are not on this
+ * computer are asked of the store by their hashes and the ones it holds downloaded (each blob checked, a broken-off
+ * file resumed); then the row is composed. The two differ only in what an absent unit means. Worker threads.
+ *
+ * A map's row (the gate's fetch) composes with stand-ins for what stayed absent. Returns 0 when a composition is on
+ * disk (the map loads), else a MODNET_E_ code. */
 int   sh_cache_prepare(const char *chash, const modnet_io *io);
+/* A prefab's rows are placed whole or not at all: each is composed only when every unit is here, then indexed. `io`
+ * (NULL: none) carries the caller's cancel and progress. 1 ready; 0 with the refusal's clause in *why (malloc'd). */
+int   sh_cache_prepare_prefab(const struct sh_modmanifest_list *rows, const modnet_io *io, char **why);
 
 /* The notice of the objects the last compositions stood in for, once (malloc'd), or NULL: the first fitting
  * line naming every absent object. */
@@ -137,8 +140,8 @@ char *sh_cache_notice_text(const sh_cache_absent *absent, size_t n);
 /* The objects a sentence names (malloc'd): "the Tyrant from Eternal Demons", or "3 objects from 2 mods (the Tyrant, the
  * Marauder and the Hell Guard)", at most three names then "and N more". */
 char *sh_cache_objects_subject(const sh_cache_absent *absent, size_t n);
-/* An object's name for a sentence from its root (entities/ai/demon/tyrant -> "Tyrant"), malloc'd. A whole-mod row's root
- * ("*") gives "": the sentence names the mod itself ("without Eternal Demons"). */
+/* An object's name for a sentence from its root (entities/ai/demon/tyrant -> "Tyrant"), malloc'd. The map root gives
+ * "": the sentence names the mod itself ("without Eternal Demons"). */
 char *sh_cache_object_name(const char *root);
 
 /* Stand-ins, malloc'd decl texts. The entityDef: snapmaps/unknown with `cls`, the class the map saved for the
@@ -199,7 +202,7 @@ int   sh_cache_report(sh_cache_line_fn fn, void *context);
 /* Add to my mods from a row of a map on this computer: the pinned row whose composition hash is `row`, found in
  * the kept and played maps' texts, made a mod folder from its units' files and their mod shares merged, named
  * "<the row's name> (my copy)", at a staging folder of the content cache (copies, never links). The caller
- * salts it into the store (modstore.h sh_ms_add_copy) and frees the stage (sh_cache_copy_free). A unit whose
+ * salts it into the store (modlibrary.h sh_ms_add_copy) and frees the stage (sh_cache_copy_free). A unit whose
  * binaries spell its namespace copies as any other, serving mapping it to the copy's salt. 1 staged; 0 with the
  * player's sentence in *why (malloc'd); any thread. */
 typedef struct sh_cache_copy {
@@ -208,7 +211,7 @@ typedef struct sh_cache_copy {
     size_t modjson_len;
     char salt[SH_MB_ID_MAX + 1];  /* the namespace its files are under */
     char *name;                 /* "<the row's name> (my copy)" */
-    size_t objects;             /* the placed objects it carries (the row's units but the whole-mod one) */
+    size_t objects;             /* the placed objects it carries (the row's object roots) */
 } sh_cache_copy;
 int   sh_cache_stage_copy(const char *row, sh_cache_copy *out, char **why);
 void  sh_cache_copy_free(sh_cache_copy *copy);

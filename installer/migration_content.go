@@ -81,7 +81,7 @@ func documentEvidence(body, metadata []byte) bool {
 	json.Unmarshal(root["snapmap-plus"], &block)
 	var version int
 	json.Unmarshal(block["format"], &version)
-	if version == 1 || version == 2 {
+	if version == 1 || currentCarrierFormat(version) {
 		if historicalRows(block["mods"]) {
 			return true
 		}
@@ -131,7 +131,7 @@ func documentEvidence(body, metadata []byte) bool {
 		}
 	}
 	var prefab earlierObject
-	if json.Unmarshal(root["snapmapPlus"], &prefab) == nil && historicalRows(prefab["mods"]) {
+	if json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && historicalRows(prefab["mods"]) {
 		return true
 	}
 	if kind := pinString(root, "~type"); kind == "idSnapMap" || kind == "idSnapEntityPrefab" {
@@ -146,7 +146,7 @@ func documentEvidence(body, metadata []byte) bool {
 func exportStage(body, side []byte) string {
 	var root earlierObject
 	json.Unmarshal(earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})), &root)
-	if knownPrefabSide(side) || pinString(root, "~type") == "idSnapEntityPrefab" || root["snapmapPlus"] != nil {
+	if knownPrefabSide(side) || isPrefabRoot(root) {
 		return "Prefabs"
 	}
 	return "Maps"

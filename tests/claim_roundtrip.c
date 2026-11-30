@@ -1,5 +1,5 @@
 /* claim_roundtrip.c -- the publisher's side of the mod store (modclaim.c) driven as a publish drives it: key creation
- * and reuse, upload planning, claims, republishes, stale-rev recovery, queued claims, asked-path reads and releases.
+ * and reuse, upload planning, claims, republishes, stale-rev recovery, queued claims and releases.
  * Read-only against the pack; every byte it writes is under <work>. Run it against the Worker under Miniflare
  * (snapmap-web tests/contract/record_server.js) or the staging store:
  *   claim_roundtrip store=<url> work=<folder> mod=<built pack folder> doom=<install root> names=<placed A>,<placed B> */
@@ -142,15 +142,6 @@ static void on_progress(void *ctx, unsigned long long done, unsigned long long t
     p->last_total = total;
 }
 
-typedef struct asked_seen { const char *unit; const char *path; int hit; } asked_seen;
-static void on_asked(void *ctx, const char *unit, const char *root, const char *path)
-{
-    asked_seen *a = (asked_seen *)ctx;
-    (void)root;
-    printf("  asked: %.16s %s\n", unit, path);
-    if (!strcmp(unit, a->unit) && !strcmp(path, a->path)) a->hit = 1;
-}
-
 int main(int argc, char **argv)
 {
     const char *store = NULL, *work = NULL, *mod = NULL, *doom = NULL, *names = NULL;
@@ -279,16 +270,7 @@ int main(int argc, char **argv)
         }
     }
 
-    /* 4. A player's game reports a path the unit lacks; this computer reads it for its claim. */
-    {
-        asked_seen a = { ua.hash, "materials/claim-roundtrip/asked", 0 };
-        code = modnet_unit_asked(ua.hash, a.path, &io, &r);
-        step(code == MODNET_OK, "a player reports an asked path", r.message);
-        code = modclaim_asked(on_asked, &a, &io, &why);
-        step(code == MODNET_OK && a.hit, "asked: the path read back for this computer's claim", why);
-    }
-
-    /* 5. A player's clean cache gets a row of both units at once (four at a time) and composes it. */
+    /* 4. A player's clean cache gets a row of both units at once (four at a time) and composes it. */
     {
         char proot[MAX_PATH], pdir[MAX_PATH];
         const char *roots[2] = { ua.root, ub.root }, *units[2] = { ua.hash, ub.hash };
@@ -327,7 +309,7 @@ int main(int argc, char **argv)
         sh_cache_set_local(pack_file, NULL);
     }
 
-    /* 6. Releases: the items, then one already released. */
+    /* 5. Releases: the items, then one already released. */
     code = modclaim_release(ref1, &io, &why);
     step(code == MODNET_OK && !modclaim_known(ref1), "release: map 1", why);
     code = modclaim_release(ref2, &io, &why);

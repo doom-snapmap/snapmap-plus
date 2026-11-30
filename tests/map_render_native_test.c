@@ -65,7 +65,7 @@ static void parse_map(const char *value,int broken)
         "{\"variables\":{\"allocCount\":[0,0,0,0,1],\"string\":["
         "{\"info\":{\"name\":\"author\",\"~type\":\"snapVarInfo_t\"},\"initialValue\":\"x\",\"~type\":\"snapVarString_t\"}"
         "],\"~type\":\"idSnapVariables\"}%s%s%s}",
-        value?(broken?",\"snapmap-plus\":{\"format\":2,\"settings\":[\"":",\"snapmap-plus\":{\"format\":2,\"settings\":{\"render\":\""):"",
+        value?(broken?",\"snapmap-plus\":{\"format\":3,\"settings\":[\"":",\"snapmap-plus\":{\"format\":3,\"settings\":{\"render\":\""):"",
         value?value:"",value?(broken?"\"]}":"\"}}"):"");
     prepare_map_settings(json,strlen(json));
     sh_map_settings_loaded(1);

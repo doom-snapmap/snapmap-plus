@@ -1,9 +1,13 @@
-/* map_carrier.h -- the one place a saved map carries Snapmap+'s data: one compact root member the engine does
- * not declare, appended last at the root, never in the author's variable table:
- *   "snapmap-plus":{"format":2,"mods":[<row>,...],"settings":{"render":"<text>","bounds":"<text>"},
+/* map_carrier.h -- the one place a file carries Snapmap+'s data: one compact root member the engine does not
+ * declare, appended last at the root, never in the author's variable table. A saved map, a rawmap and a prefab
+ * carry the same member, at one format, with one row shape in "mods" (modmanifest.h):
+ *   "snapmap-plus":{"format":3,"mods":[<row>,...],"settings":{"render":"<text>","bounds":"<text>"},
  *       "nav":[{"module":"<category>/<module>","class":"<class>","digest":"<16 hex>","geom":"<16 hex>",
  *               "data":["<base64 chunk>",...]},...]}
- * Every part is optional and unknown parts are ignored; a map with nothing to carry has no member. */
+ * A prefab's member has "mods" and, in place of the map's parts, "description", "tags" and "summary"; a prefab
+ * the engine serialized has comments, so prefab_block.h finds the member there. Every part is optional and
+ * unknown parts are ignored; a file with nothing to carry has no member. Format 2, the same member with an
+ * earlier row shape, is read; every write is format 3. */
 #ifndef SNAPMAP_PLUS_MAP_CARRIER_H
 #define SNAPMAP_PLUS_MAP_CARRIER_H
 
@@ -11,7 +15,8 @@
 
 #define SH_CARRIER_KEY      "snapmap-plus"
 #define SH_CARRIER_KEY_LEN  12
-#define SH_CARRIER_FORMAT   "2"
+#define SH_CARRIER_FORMAT   "3"   /* what a write gives the member */
+#define SH_CARRIER_FORMAT_OLDEST_READ 2
 
 enum {
     SH_CARRIER_ABSENT    = 0,
@@ -35,7 +40,7 @@ typedef struct sh_carrier_view {
 } sh_carrier_view;
 
 /* Reads the root of `json`: 1 when it is one JSON object (view filled, ABSENT when it has no member), 0 when
- * not. Two members with the key, a format other than 2, or a part of the wrong type are MALFORMED. */
+ * not. Two members with the key, a format that is not read, or a part of the wrong type are MALFORMED. */
 int sh_carrier_view_read(const char *json, size_t len, sh_carrier_view *view);
 
 /* The part's value span, from a fresh read: 1 present, 0 absent, -1 when the member is malformed. */

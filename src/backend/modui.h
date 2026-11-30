@@ -137,7 +137,7 @@ int  sh_modui_run(int action, const char *arg);
 
 /* The console verbs sharing the tab's dry runs and actions (argv[0] is the verb; lines start "MODS: "):
  *   map                         the open map: details, then each mod it uses
- *   map add "<mod>"             attach the mod to the open map (a map-level row)
+ *   map add "<mod>"             use the mod in the whole open map (its row names the map root)
  *   map remove "<mod>" [--yes]  the dry run; with --yes it is performed
  *   uninstall "<mod>" [--yes]   the dry run; with --yes it is performed
  * <mod> is a mod's folder (its path under mods\, or a nested folder's own name). Returns 1 when the verb was

@@ -74,7 +74,7 @@ func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	if err := os.MkdirAll(out, 0755); err != nil {
 		t.Fatal(err)
 	}
-	const pin = "b3572a296c0f48da68fae29d3f95dc452bbfc06bdd713201212ebfa156d4939d"
+	const pin = "2d568f5efd7266e7808f8b227ac012af4461add0a46a5a1f1904ca544604b048"
 	args := []string{"mod=.", "out=" + out, "names=mods/k03sc6ny/a", "compose=1"}
 	result, err := p.run(src, args...)
 	if err != nil || !strings.Contains(result, "\t"+pin+"\t") {
@@ -100,7 +100,7 @@ func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 	}
 }
 
-func TestEarlierPinExactObjectAndFallback(t *testing.T) {
+func TestEarlierPinExactObjectAndMapUnit(t *testing.T) {
 	data := t.TempDir()
 	builds := filepath.Join(data, "mods", ".builds")
 	if err := os.MkdirAll(builds, 0755); err != nil {
@@ -110,35 +110,72 @@ func TestEarlierPinExactObjectAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := tinyResolver(t, data, nil)
+	units := func(row earlierObject) map[string]string {
+		t.Helper()
+		var u map[string]string
+		if row["objects"] != nil || row["whole"] != nil || row["names"] != nil || row["attached"] != nil || json.Unmarshal(row["units"], &u) != nil {
+			t.Fatalf("not a format 3 pinned row: %s", pinJSON(row))
+		}
+		for root, h := range u {
+			if !isRegular(filepath.Join(data, "cache", "content", "units", h+".json")) {
+				t.Fatalf("unit of %s not stored: %s", root, h)
+			}
+		}
+		return u
+	}
+	// The tiny mod gives a map nothing of its own: a row placing an object carries only that object's unit.
 	row, e := p.row(tinyPin("mods/alex.tiny/a"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	var objects map[string]string
-	_ = json.Unmarshal(row["objects"], &objects)
-	if len(objects) != 1 || row["whole"] != nil || string(row["size"]) != "17" || row["choices"] == nil {
+	if u := units(row); len(u) != 1 || u["entities/a"] == "" || row["unavailable"] != nil || row["roots"] != nil || string(row["size"]) != "17" || row["choices"] == nil {
 		t.Fatalf("wrong object row: %s", pinJSON(row))
 	}
-	for _, h := range objects {
-		if !isRegular(filepath.Join(data, "cache", "content", "units", h+".json")) {
-			t.Fatal(h)
-		}
-	}
+	// A row used in the map ("attached") carries the map unit even when it is empty, and says the choice in "roots"
+	// since it also places an object.
 	req := tinyPin("mods/alex.tiny/a")
 	req["attached"] = pinJSON(true)
 	row, e = p.row(req)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if row["whole"] == nil || string(row["size"]) != "34" {
+	if u := units(row); len(u) != 2 || u["entities/a"] == "" || u["map"] == "" || string(row["roots"]) != `["map"]` || string(row["size"]) != "17" {
 		t.Fatalf("wrong attached row: %s", pinJSON(row))
+	}
+	// A name the build does not have is unavailable; nothing stands in for it.
+	row, e = p.row(tinyPin("mods/alex.tiny/a", "mods/alex.tiny/absent"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var missing []string
+	_ = json.Unmarshal(row["unavailable"], &missing)
+	if u := units(row); len(u) != 1 || u["entities/a"] == "" || len(missing) != 1 || missing[0] != "mods/"+earlierSalt("alex.tiny")+"/absent" {
+		t.Fatalf("wrong unavailable name: %s", pinJSON(row))
 	}
 	row, e = p.row(tinyPin("mods/alex.tiny/absent"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	if row["whole"] == nil || string(row["objects"]) != "{}" {
-		t.Fatalf("wrong fallback: %s", pinJSON(row))
+	if u := units(row); len(u) != 0 || string(row["unavailable"]) != `["mods/`+earlierSalt("alex.tiny")+`/absent"]` || string(row["size"]) != "0" {
+		t.Fatalf("wrong row of only an unavailable name: %s", pinJSON(row))
+	}
+	// A row that names nothing still carries the map unit, so it names something.
+	row, e = p.row(tinyPin())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if u := units(row); len(u) != 1 || u["map"] == "" || row["unavailable"] != nil || row["roots"] != nil {
+		t.Fatalf("wrong row of no names: %s", pinJSON(row))
+	}
+	// Attached with no names: the map root alone, no "roots".
+	req = tinyPin()
+	req["attached"] = pinJSON(true)
+	row, e = p.row(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if u := units(row); len(u) != 1 || u["map"] == "" || row["roots"] != nil {
+		t.Fatalf("wrong attached row of no names: %s", pinJSON(row))
 	}
 }
 func TestEarlierPinNeedsOriginalAndVerifiedFiles(t *testing.T) {
@@ -263,7 +300,7 @@ func TestEarlierSaltedPins(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The native builder records the exact canonical hash in this test folder's sidecar.
-			out, e := p.run(dir, "mod=.", "out=.test-output", "names=*")
+			out, e := p.run(dir, "mod=.", "out=.test-output", "names=map")
 			if e != nil {
 				t.Fatalf("build: %v %s", e, out)
 			}
@@ -280,7 +317,7 @@ func TestEarlierSaltedPins(t *testing.T) {
 		if e != nil {
 			t.Fatalf("assets=%v: %v", assets, e)
 		}
-		if next["whole"] != nil || string(next["size"]) != "17" {
+		if next["unavailable"] != nil || !strings.Contains(string(next["units"]), `"entities/a"`) || string(next["size"]) != "17" {
 			t.Fatalf("%v: %s", assets, pinJSON(next))
 		}
 		if assets {
@@ -328,7 +365,7 @@ func TestEarlierPreSaltAuthorBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(next["size"]) != "17" || !strings.Contains(string(next["objects"]), "/b") {
+	if string(next["size"]) != "17" || !strings.Contains(string(next["units"]), "/b") {
 		t.Fatalf("incorrect row %s", pinJSON(next))
 	}
 }

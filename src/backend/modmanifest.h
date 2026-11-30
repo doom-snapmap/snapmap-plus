@@ -1,5 +1,6 @@
-/* The map manifest: one row per mod build a map needs, carried in the "mods" part of the map's "snapmap-plus"
- * member (map_carrier.h). A load reads the rows and activates the builds that serve them; a save writes one row per build. */
+/* The map manifest: one row per mod build a map, rawmap or prefab needs, carried in the "mods" part of its
+ * "snapmap-plus" member (map_carrier.h). A load reads the rows and activates the builds that serve them; a save
+ * writes one row per build. */
 #ifndef SNAPMAP_PLUS_MODMANIFEST_H
 #define SNAPMAP_PLUS_MODMANIFEST_H
 
@@ -12,31 +13,42 @@
 #define SH_MODMANIFEST_SALT_CAP   (SH_MODMANIFEST_SALT_LEN + 1)
 #define SH_MODMANIFEST_HASH_CAP   (SH_MOD_HASH_CHARS + 1)
 
-/* A row is compact JSON: pinned {"mod":"<salt>","name","size","objects":{"<root>":"<unit>"},"whole"?,"modules"?,"choices"?}
- * or local {"mod":"<salt>","name","size","local":true,"names":[...],"attached"?,"choices"?}. A row with an "id" or "bundle"
- * member, or a "<salt>@<build>" mod, is an earlier shape and is refused. All its text is heap strings of their own length. */
+/* A row is compact JSON, one shape in a map, a rawmap and a prefab:
+ *   pinned {"mod":"<salt>","name","size","units":{"<root>":"<unit>"},"unavailable"?,"roots":["map"]?,"modules"?,
+ *           "choices"?,"labels"?}
+ *   local  {"mod":"<salt>","name","size","local":true,"roots":["<root>",...],"choices"?,"labels"?}
+ * A root is what the map asks of the mod (modunit.h): a name the map spells (an object it places, an asset an
+ * entity's edit names, a file another mod's object needs), or "map", the mod's map unit. A local row lists its
+ * roots; a pinned row names each root's unit, and "roots":["map"] beside them only when the map chose the mod
+ * map-wide and also places something of it (uses_map). The reader also takes the row shape of format 2: "objects"
+ * and "whole" for "units" (the whole mod read as the unit of the map root), "names" and "attached" for "roots".
+ * A row with an "id" or "bundle" member, or a "<salt>@<build>" mod, is an earlier shape and is refused. All its
+ * text is heap strings of their own length. */
 typedef struct sh_modmanifest_row {
     char salt[SH_MODMANIFEST_SALT_CAP];          /* the mod */
     char build[SH_MODMANIFEST_HASH_CAP];         /* its canonical manifest's SHA-256 */
     char *name;            /* display only: malloc'd, NULL for none (sh_modmanifest_row_name) */
     unsigned long long size;
-    char **names;          /* malloc'd strings; owned by the row */
+    char **names;          /* the placed names among its roots; malloc'd strings, owned by the row */
     size_t name_count;
-    int attached;          /* a map-level row ("attached": true) */
+    /* The map uses the mod map-wide by the player's choice (Use in this map): "map" is among a local row's roots; a
+     * pinned row's roots place nothing, or it says "roots":["map"]. Such a row stays when the map places nothing of
+     * the mod. A pin gives every row of a mod its map unit, chosen or not, when the mod changes something for the
+     * whole map; that unit alone does not set this. */
+    int uses_map;
     char *choices;         /* its "choices": "<slot>\t<salt>\n" per entry, in text order; malloc'd, NULL for none */
     /* "labels": "<placed name>\t<label>\n" per entry, each placed object's name as its Toybox row shows it; malloc'd,
      * NULL for none. Display only: a notice names an object by it. */
     char *labels;
-    /* Format 2: a pinned row names the units of the objects it places ("objects", and "whole" for a map-level row) and
-     * its `build` is their composition hash; a local row ("local": true) follows its salt's local folder and names no
-     * unit until a publish or an export pins it. */
+    /* A pinned row names the unit of each of its roots and its `build` is their composition hash; a local row
+     * ("local": true) follows its salt's local folder and names no unit until a publish or an export pins it. */
     int pinned;
-    int unavailable;       /* publication froze selected names without a unit, or a missing map-level attachment */
+    int unavailable;       /* publication froze roots without a unit: `missing` lists them */
     char **missing;
     size_t missing_count;
     size_t unit_count;
-    char (*units)[SH_MOD_HASH_CHARS + 1];   /* malloc'd: the objects' units in root order, then "whole" */
-    char **roots;          /* malloc'd, parallel to units: the author root name, "*" for whole */
+    char (*units)[SH_MOD_HASH_CHARS + 1];   /* malloc'd: the roots' units */
+    char **roots;          /* malloc'd, parallel to units: the unit's root (modunit.h sh_unit.root) */
     /* A pinned row's "modules": a JSON array with one record per placed mod module, {"name", "bounds":
      * [x0,y0,z0,x1,y1,z1], "portals": [{"bounds": [...6], "dir": "PORTAL_DIR_..."}]}, for a stand-in. Malloc'd, NULL for none. */
     char *modules;
@@ -91,8 +103,7 @@ void sh_modmanifest_list_free(sh_modmanifest_list *list);
 int  sh_modmanifest_list_add(sh_modmanifest_list *list, const sh_modmanifest_row *row);
 /* Add `name` to the row's list unless an equal name (case-insensitive) is there. */
 int  sh_modmanifest_row_add_name(sh_modmanifest_row *row, const char *name);
-/* Make `row` a pinned row of `n` units (roots[i] -> units[i]; root "*" is the whole), and its build their
- * composition hash. 1 on success. */
+/* Make `row` a pinned row of `n` units (roots[i] -> units[i]), and its build their composition hash. 1 on success. */
 int  sh_modmanifest_row_pin(sh_modmanifest_row *row, const char *const *roots, const char *const *units, size_t n);
 /* The composition hash of `units` under `salt` (modcache.h): SHA-256 of "snapmap-plus/composition/1\n1\n", the salt
  * and "\n", then each distinct unit hash in byte order followed by "\n". 1 on success. */
@@ -159,8 +170,9 @@ int sh_modmanifest_load_rows(const char *json, size_t length, sh_modmanifest_lis
 size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods, sh_modmanifest_list *out,
                                   unsigned *rejected);
 
-/* The SerializeToJson step: compute the placed names, ask modserve_bundles_for_names for their bundles, add the
- * current manifest's map-level rows, and return the text with one row per bundle. NULL when no change is needed or on
+/* The SerializeToJson step: compute the placed names, ask modserve_roots_for_names_visit for their bundles and each
+ * one's roots, keep the current manifest's rows that use their mod map-wide, and return the text with one row per
+ * bundle. NULL when no change is needed or on
  * failure (logged); the engine's bytes are then saved unchanged. */
 char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length);
 
@@ -212,15 +224,15 @@ size_t sh_modmanifest_current(sh_modmanifest_list *out);
 /* Drop the current manifest's rows naming `build` (exact hash), as the Mods tab does when it removes that mod from
  * the open map. Returns the number of rows dropped. */
 size_t sh_modmanifest_current_remove(const char *build);
-/* Attach a mod to the open map: mark the current row of `row->salt` at `row->build` map-level, or add `row` as a
- * map-level row (names dropped); the next save writes it. Returns 1 attached now, 0 already attached, -1 invalid or
- * out of memory. */
-int    sh_modmanifest_current_attach(const sh_modmanifest_row *row);
+/* Use a mod in the whole open map: give the current row of `row->salt` at `row->build` the map root, or add `row`
+ * with that root alone (names dropped); the next save writes it. Returns 1 now used, 0 already, -1 invalid or out of
+ * memory. */
+int    sh_modmanifest_current_use_map(const sh_modmanifest_row *row);
 /* Add `row` (its names kept) to the current manifest, or merge its names into the row of the same salt and build.
  * 1 added or merged, -1 invalid or out of memory. The next save writes it (a placed prefab's pinned row). */
 int    sh_modmanifest_current_add_row(const sh_modmanifest_row *row);
-/* A copy of the current manifest's map-level rows. Returns the row count. */
-size_t sh_modmanifest_current_attached(sh_modmanifest_list *out);
+/* A copy of the current manifest's rows that use their mod map-wide (uses_map). Returns the row count. */
+size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out);
 /* The open map's pinned row of `salt` becomes a local row of the installed build `build` naming `names` (the Mods tab's
  * Update). 1 changed, 0 no pinned row of that salt, -1 bad arguments or no memory. */
 int sh_modmanifest_current_make_local(const char *salt, const char *build, const char *const *names, size_t n);
@@ -249,8 +261,8 @@ size_t sh_modmanifest_current_choices(char **out);
  * (malloc'd, NULL for none). Returns their count. */
 size_t sh_modmanifest_rows_choices(const sh_modmanifest_list *rows, char **out);
 
-/* The rows a save of a map placing `names` would write (the placed names' closure, the map-level rows, the pinned
- * rows kept), without a map text. Returns the count, -1 on failure; free *out. */
+/* The rows a save of a map placing `names` would write (the placed names' closure, the rows that use their mod
+ * map-wide, the pinned rows kept), without a map text. Returns the count, -1 on failure; free *out. */
 int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out);
 
 /* The publish's pin step (modpin.h), bound while a publish is armed: the save calls it with a copy of the rows it

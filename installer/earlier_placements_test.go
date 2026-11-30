@@ -86,7 +86,7 @@ func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
 		}
 		var objects map[string]string
 		r := b.Mods[0]
-		if err := json.Unmarshal(r["objects"], &objects); err != nil || len(objects) != 1 || !pinHash(objects["entities/"+leaf]) || pinString(r, "mod") != earlierSalt(id) || r["whole"] != nil {
+		if err := json.Unmarshal(r["units"], &objects); err != nil || !pinHash(objects["entities/"+leaf]) || len(objects) > 2 || len(objects) == 2 && !pinHash(objects["map"]) || pinString(r, "mod") != earlierSalt(id) || r["unavailable"] != nil || b.Format != 3 {
 			t.Fatalf("unexpected pin: %s", pinJSON(r))
 		}
 		if !strings.Contains(text, "\"inherit\":\"mods/"+earlierSalt(id)+"/"+leaf+"\"") || !strings.Contains(text, "\"displayName\":\"boss\"") {
@@ -94,7 +94,13 @@ func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
 		}
 	}
 	check(readF(t, raw), "snapmap-plus", "old-boss", "boss")
-	check(readF(t, prefab), "snapmapPlus", "my-overrides", "member/loose")
+	check(readF(t, prefab), "snapmap-plus", "my-overrides", "member/loose")
+	if text := readF(t, prefab); strings.Contains(text, "snapmapPlus") || !strings.Contains(text, `"description":`) || !strings.Contains(text, `"tags":`) {
+		t.Fatalf("the prefab's member is not a prefab block: %s", text)
+	}
+	if text := readF(t, raw); strings.Contains(text, `"description":`) {
+		t.Fatalf("a map's member got a prefab part: %s", text)
+	}
 	check(readF(t, filepath.Join(r.data, "rawmaps", "Updated saves", "Map 321.json")), "snapmap-plus", "old-boss", "boss")
 	if exists(filepath.Join(r.data, "rawmaps", "Updated saves", "Early.json")) {
 		t.Fatal("imported a published service-cache file")
@@ -163,11 +169,7 @@ func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				member := "snapmap-plus"
-				if kind == "idSnapEntityPrefab" {
-					member = "snapmapPlus"
-				}
-				check(string(v), member, "old-boss", "boss")
+				check(string(v), "snapmap-plus", "old-boss", "boss")
 				found = true
 			}
 			if strings.HasPrefix(entry.Name, "units/") || strings.HasPrefix(entry.Name, "files/") {
@@ -274,7 +276,7 @@ func TestMissingExactBuildMakesMapsVanilla(t *testing.T) {
 	if err = plan.commit(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(readF(t, neighbor), "\"format\":2") || !exists(filepath.Join(r.data, "rawmaps", "Updated saves", "Map bbb.json")) {
+	if !strings.Contains(readF(t, neighbor), "\"format\":3") || !exists(filepath.Join(r.data, "rawmaps", "Updated saves", "Map bbb.json")) {
 		t.Fatal("healthy neighbors blocked")
 	}
 	for f, old := range before {

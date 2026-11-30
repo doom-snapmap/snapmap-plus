@@ -74,7 +74,7 @@ func TestNativeSaveCopies(t *testing.T) {
 		t.Fatalf("saved %v: %v", out, err)
 	}
 	var current map[string]json.RawMessage
-	if err = json.Unmarshal([]byte(readF(t, out[0])), &current); err != nil || !bytes.Contains(current["snapmap-plus"], []byte(`"format":2`)) {
+	if err = json.Unmarshal([]byte(readF(t, out[0])), &current); err != nil || !bytes.Contains(current["snapmap-plus"], []byte(`"format":3`)) {
 		t.Fatalf("converted contents %s: %v", current, err)
 	}
 	if readF(t, src) != string(original) || readF(t, filepath.Join(slot, "game.details")) != details || readF(t, src+".verify") != "native integrity record" {

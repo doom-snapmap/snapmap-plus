@@ -392,7 +392,7 @@ static void looks_like_rawmap_tells_them_apart(void)
         size_t n = 0;
         n += (size_t)sprintf_s(big + n, sizeof big - n,
                                "{\"entities\":[],\"version\":111,\"~type\":\"idSnapMap\",\"~version\":111,"
-                               "\"snapmap-plus\":{\"format\":2,\"nav\":[{\"module\":\"m\",\"class\":\"c\",\"data\":[\"");
+                               "\"snapmap-plus\":{\"format\":3,\"nav\":[{\"module\":\"m\",\"class\":\"c\",\"data\":[\"");
         memset(big + n, 'A', 12000);
         n += 12000;
         n += (size_t)sprintf_s(big + n, sizeof big - n, "\"]}]}}");
@@ -404,7 +404,7 @@ static void looks_like_rawmap_tells_them_apart(void)
         n = 0;
         n += (size_t)sprintf_s(big + n, sizeof big - n,
                                "{\"entities\":[],\"~type\":\"idSnapEntityPrefab\",\"~version\":111,"
-                               "\"snapmap-plus\":{\"format\":2,\"nav\":[{\"module\":\"m\",\"class\":\"c\",\"data\":[\"");
+                               "\"snapmap-plus\":{\"format\":3,\"nav\":[{\"module\":\"m\",\"class\":\"c\",\"data\":[\"");
         memset(big + n, 'A', 12000);
         n += 12000;
         n += (size_t)sprintf_s(big + n, sizeof big - n, "\"]}]}}");
@@ -714,7 +714,7 @@ static void earlier_shape_maps_are_refused(void)
     {
         static const char id_rows[] = "{\"~type\":\"idSnapMap\",\"entities\":[],\"snapmap-plus\":{\"format\":1,"
             "\"mods\":[{\"id\":\"alex.pink-imp\",\"version\":\"1\",\"bundle\":\"" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "\",\"size\":1,\"names\":[]}]}}";
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "\",\"size\":1,\"roots\":[]}]}}";
         parses = g_parses; refusals = log_refused;
         CHECK(sh_deser_detour(id_rows, (void *)1) == 0);
         refused_plainly(parses, refusals);
@@ -846,17 +846,17 @@ static void saves_carry_no_package_payload(void)
     "{\"info\":{\"name\":\"" name "\",\"~type\":\"snapVarInfo_t\"},\"initialValue\":\"" value "\"," \
     "\"~type\":\"snapVarString_t\"}"
 #define MROW(salt, name, size) \
-    "{\"mod\":\"" salt "\",\"name\":\"" name "\",\"size\":" size ",\"local\":true,\"names\":[]}"
+    "{\"mod\":\"" salt "\",\"name\":\"" name "\",\"size\":" size ",\"local\":true,\"roots\":[]}"
 static const char MOD_MAP[] =
     "{\"~type\":\"idSnapMap\",\"entities\":[],\"variables\":{\"allocCount\":[0,0,0,0,1],\"string\":["
     MVAR("door_label", "RAWMAP_MARK") "]},"
-    "\"snapmap-plus\":{\"format\":2,\"mods\":[" MROW("testalph", "test.alpha", "1048576") "]}}";
+    "\"snapmap-plus\":{\"format\":3,\"mods\":[" MROW("testalph", "test.alpha", "1048576") "]}}";
 /* The same map with a pinned row: its content downloads with no question. */
 static const char PIN_MAP[] =
     "{\"~type\":\"idSnapMap\",\"entities\":[],\"variables\":{\"allocCount\":[0,0,0,0,1],\"string\":["
     MVAR("door_label", "RAWMAP_MARK") "]},"
-    "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"testalph\",\"name\":\"test.alpha\",\"size\":1048576,"
-    "\"objects\":{\"entities/alpha\":\"" HASH_A "\"}}]}}";
+    "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"testalph\",\"name\":\"test.alpha\",\"size\":1048576,"
+    "\"units\":{\"entities/alpha\":\"" HASH_A "\"}}]}}";
 static const char ENGINE_MAP[] = "{\"~type\":\"idSnapMap\",\"entities\":[],\"name\":\"ENGINE_MARK\"}";
 
 extern unsigned long long g_mod_stub_export_result;
@@ -1571,7 +1571,7 @@ static int vanilla_trial(const char *root)
          "{\"version\":1,\"instances\":[],\"entities\":[],\"instanceEntities\":{}}", 1},
         {"{\"version\":1,\"instances\":[],\"entities\":[]" PREVIOUS "}", "{\"version\":1,\"instances\":[],\"entities\":[]}", 0},
         {"{\"~type\":\"idSnapMap\",\"entities\":[{\"name\":\"Stock\"}]}", "{\"~type\":\"idSnapMap\",\"entities\":[]}", 0},
-        {"{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":2,\"mods\":[]}}", "{\"~type\":\"idSnapMap\"}", 0},
+        {"{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":3,\"mods\":[]}}", "{\"~type\":\"idSnapMap\"}", 0},
         {old, "{\"~type\":\"idSnapEntityPrefab\"}", 0}, {old, "{\"~type\":\"idSnapMap\",\"snapmap-plus\":{}}", 0},
         {old, "{\"~type\":\"idSnapMap\",\"~type\":\"idSnapMap\"}", 0}, {old, "{\"~type\":\"idSnapMap\"}/*", 0},
         {old, "{\"~type\":\"idSnapMap\",\"entities\":[{\"name\":\"foreign\"}]}", 0},

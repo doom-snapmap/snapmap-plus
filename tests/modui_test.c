@@ -14,9 +14,7 @@
 #include "snapmap_plus_iface.h"
 #include "modui.h"
 #include "saved_maps.h"
-/* Any build hash: the asked list names the build a player lacked a file of. */
-#define HASH1_FOR_ASKED "1111111111111111111111111111111111111111111111111111111111111111"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modserve.h"
 #include "modmanifest.h"
 #include "modregistry.h"
@@ -505,7 +503,7 @@ static int load_rows(const char *const *salts, const char *const *builds, const 
         strcpy_s(row.build, sizeof row.build, builds[i]);
         sh_modmanifest_row_set_name(&row, names[i]);
         row.size = 10;
-        row.attached = 1;
+        row.uses_map = 1;
         if (!sh_modmanifest_list_add(&rows, &row)) return 0;
     }
     map = map_text(&len);
@@ -1536,7 +1534,7 @@ int main(int argc, char **argv)
                 saved = sh_modmanifest_on_save(MAP, sizeof MAP - 1, &sl);
                 sh_modmanifest_set_pin(NULL);
                 CHECK(saved != NULL && g_pins == 1);
-                CHECK(saved && strstr(saved, "\"local\":true") && !strstr(saved, "\"objects\""));
+                CHECK(saved && strstr(saved, "\"local\":true") && !strstr(saved, "\"units\""));
                 memset(&now, 0, sizeof now);
                 CHECK(sh_modmanifest_current(&now) == 1 && !now.rows[0].pinned);
                 sh_modmanifest_list_free(&now);
@@ -1590,19 +1588,6 @@ int main(int argc, char **argv)
     doc = list_doc();
     CHECK(has(doc, "\"name\":\"Imp Arena\",\"saved\":"));
     CHECK(has(doc, "\"published\":{\"state\":\"published\",\"at\":1793164563},\"uploaded\":{\"claimed\":true,"));
-    CHECK(has(doc, "\"asked\":[]"));   /* nothing a player lacked */
-    free(doc);
-    /* A file of the mod the published map did not carry, which a player's game asked for:
-     * listed beside the published map, the mod named by its name. */
-    CHECK(sh_mb_record_put(g_root, "asked", "{\"item123\":[{\"salt\":\"alexrimp\",\"build\":\"" HASH1_FOR_ASKED "\","
-                                            "\"request\":\"generated/image/mods/alexrimp/glow.bimage\",\"by\":\"mods/alexrimp/imp\"}],"
-                                            "\"other-item\":[{\"salt\":\"alexrimp\",\"build\":\"" HASH1_FOR_ASKED "\","
-                                            "\"request\":\"generated/image/mods/alexrimp/elsewhere.bimage\",\"by\":\"\"}]}"));
-    doc = list_doc();
-    CHECK(has(doc, "\"asked\":[{\"mod\":\"R2 Imp copy\",\"request\":\"generated/image/mods/alexrimp/glow.bimage\","
-                   "\"by\":\"mods/alexrimp/imp\"}]"));
-    CHECK(!has(doc, "elsewhere.bimage"));   /* another published map's */
-    CHECK(sh_mb_record_put(g_root, "asked", NULL));
     CHECK(bundle_has(doc, "alex.r2-imp", "\"state\":\"ready\"") && row_has(doc, "alex.r2-imp", "\"publishedMaps\":1"));
     CHECK(has(doc, "\"mods\":[{\"key\":\"alex.r2-imp\",\"salt\":\"alexrimp\",\"name\":\"R2 Imp copy\","
                    "\"state\":\"installed\",\"placedEntities\":["));
@@ -1621,7 +1606,7 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A is already used by the whole of Imp Arena.\""));
     free(doc);
     doc = list_doc();
-    CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"attached\":true,\"nothingPlaced\":true"));
+    CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"usesMap\":true,\"nothingPlaced\":true"));
     union_add(doc);
     free(doc);
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "twin_a");

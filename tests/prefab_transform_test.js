@@ -99,10 +99,14 @@ const commented='{/*camera yaw*/\n   "cameraYaw" : 90.0,/*entities*/\n   "entiti
 check(tx.parseScene(commented).entities[0].displayName==='a /*not a comment*/ " b',
       'scene comments are dropped outside strings and kept inside them');
 check(tx.countNavigationBoxes(commented)===1,'a serializer-commented scene still counts its navigation boxes');
-const withBlock=commented.slice(0,-1)+',\n"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[],"summary":{"entities":[1]}}}';
+const withBlock=commented.slice(0,-1)+',\n"snapmap-plus":{"format":3,"description":"d","tags":[],"mods":[],"summary":{"entities":[1]}}}';
 const parsedBlock=tx.parseScene(withBlock);
-check(!('snapmapPlus' in parsedBlock) && parsedBlock.entities.length===1 && tx.countNavigationBoxes(withBlock)===1,
+check(!('snapmap-plus' in parsedBlock) && parsedBlock.entities.length===1 && tx.countNavigationBoxes(withBlock)===1,
       'the product block is skipped: the scene reads as the engine wrote it');
+const withEarlierBlock=commented.slice(0,-1)+',\n"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[],"summary":{"entities":[1]}}}';
+const parsedEarlier=tx.parseScene(withEarlierBlock);
+check(!('snapmapPlus' in parsedEarlier) && parsedEarlier.entities.length===1 && tx.countNavigationBoxes(withEarlierBlock)===1,
+      'the block an earlier version wrote under its own key is skipped the same way');
 let threw=false; try { tx.parseScene('{/* open'); } catch (e) { threw=true; }
 check(threw,'an unterminated comment is a parse error');
 check(tx.navigationFlags('','snapmaps/volume/blocking',{blockDemons:true}).blockDemons===true &&

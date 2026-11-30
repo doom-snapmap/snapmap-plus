@@ -19,7 +19,7 @@ function helper(name, args, status) {
 }
 
 function unit(folder, extra = [], status = 0) {
-  return helper('unit_cli', ['mod=mods/lamp', 'out=' + folder, 'names=*', ...extra], status);
+  return helper('unit_cli', ['mod=mods/lamp', 'out=' + folder, 'names=effects/lamp', ...extra], status);
 }
 
 function output(folder) {

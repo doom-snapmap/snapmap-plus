@@ -152,11 +152,6 @@ int  modnet_map_claim(const char *ref, const char *const *units, size_t n, const
  * the stored rev in *rev_out). */
 int  modnet_map_release(const char *ref, const char *secret, long long rev, const modnet_signer *signer, long long *rev_out,
                         const modnet_io *io, modnet_result *r);
-/* POST /mods/unit/<hash>/asked {path}: a path a player's game asked the unit for that it lacks (anonymous). */
-int  modnet_unit_asked(const char *hash, const char *path, const modnet_io *io, modnet_result *r);
-/* POST /mods/asked {claims: [{ref, secret}]} (signed): the answer's text in *json (malloc'd). */
-int  modnet_asked_units(const char *const *refs, const char *const *secrets, size_t n, const modnet_signer *signer,
-                        char **json, const modnet_io *io, modnet_result *r);
 
 /* A job body: runs on the worker thread with the io the helper owns (its
  * cancel flag and the progress callback given to modnet_job_start). Returns

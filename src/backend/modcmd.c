@@ -7,7 +7,7 @@
 
 #include "modcmd.h"
 #include "modbundle.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modserve.h"
 #include "overrides.h"
 #include "backend_log.h"
@@ -315,7 +315,7 @@ static void mc_install(const char *folder)
     if (done) mc_rescan("install");
 }
 
-/* The rebuild rule (modstore.h): every folder whose tree changed since its
+/* The rebuild rule (modlibrary.h): every folder whose tree changed since its
  * last build is built again, with the game's resource reader. */
 static void mc_sync(void)
 {
@@ -698,10 +698,10 @@ void h_sh_mods(idCmdArgs *a)
     } else {
         /* Every verb writes the store: it waits for a store write, an import or a
          * download in progress. */
-        modstore_lock();
+        modlibrary_lock();
         if (!_stricmp(verb, "build")) mc_build(folder);
         else mc_install(folder);
-        modstore_unlock();
+        modlibrary_unlock();
     }
     free(arg);
     free(folder);

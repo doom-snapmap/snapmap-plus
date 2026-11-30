@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -26,19 +27,15 @@ func (p *earlierPins) unitFiles(rows []earlierObject) (map[string]string, error)
 		return "", fmt.Errorf("missing %s", rel)
 	}
 	for _, row := range rows {
-		var roots map[string]string
-		if raw := row["objects"]; raw != nil {
-			if err := json.Unmarshal(raw, &roots); err != nil {
-				return nil, err
-			}
+		roots, err := rowUnits(row)
+		if err != nil {
+			return nil, err
 		}
 		hashes := []string{}
 		for _, h := range roots {
 			hashes = append(hashes, h)
 		}
-		if h := pinString(row, "whole"); h != "" {
-			hashes = append(hashes, h)
-		}
+		slices.Sort(hashes)
 		for _, h := range hashes {
 			if !pinHash(h) {
 				return nil, fmt.Errorf("invalid pinned unit %q", h)
@@ -87,7 +84,7 @@ func currentRows(body []byte) ([]earlierObject, error) {
 	if err := json.Unmarshal(earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})), &root); err != nil {
 		return nil, err
 	}
-	for _, k := range []string{"snapmap-plus", "snapmapPlus"} {
+	for _, k := range []string{carrierKey, carrierKeyEarlier} {
 		if raw := root[k]; raw != nil {
 			var block struct{ Mods []earlierObject }
 			if err := json.Unmarshal(raw, &block); err != nil {
@@ -236,7 +233,7 @@ func (p *migrationPlan) knownNativeCopy(slot, sourceSHA string) (bool, error) {
 		return false, nil
 	}
 	for _, row := range rows {
-		if pinString(row, "whole") != "" || (row["objects"] != nil && string(row["objects"]) != "{}" && string(row["objects"]) != "null") {
+		if units, err := rowUnits(row); err != nil || len(units) > 0 {
 			return false, nil
 		}
 	}

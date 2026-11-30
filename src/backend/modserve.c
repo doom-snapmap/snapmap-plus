@@ -22,7 +22,7 @@
 #include "modsalt.h"
 #include "modauthor.h"   /* the mod folder an author writes and the engine names it stands for */
 #include "strkeys.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modregistry.h"
 #include "decl_tree.h"
 #include "editor_ids.h"
@@ -1434,7 +1434,7 @@ static void ms_script_node_row(ms_index *x, ms_bundle *b)
     sh_script_node_row_free(&row);
 }
 
-/* "<name>.staging-<pid>" or "<name>.old-<pid>", the suffix last (modstore.c's
+/* "<name>.staging-<pid>" or "<name>.old-<pid>", the suffix last (modlibrary.c's
  * work folders); a mod named "doom.old-school" is not one. */
 static int ms_work_suffix(const char *name, const char *tag)
 {
@@ -1464,7 +1464,7 @@ static char *ms_walk_child(const WIN32_FIND_DATAW *fd, const char *rel)
     return name;
 }
 
-/* The serving side of the store's walk (modstore.c): every folder under the store root holding mod.json (or a
+/* The serving side of the store's walk (modlibrary.c): every folder under the store root holding mod.json (or a
  * refused package.json), at any depth; a folder without one is entered, a mod folder is not. The scan only
  * reads, salting and building are the store's (ms_sync). */
 typedef struct ms_scan_item {
@@ -5423,7 +5423,7 @@ void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_
 
 int sh_modserve_index_boot(void)
 {
-    /* The store's own root (modstore.c), in UTF-8 as the store writes it:
+    /* The store's own root (modlibrary.c), in UTF-8 as the store writes it:
      * the ANSI code page cannot spell every profile path. */
     const char *root = sh_ms_root();
     if (!root) {
@@ -7547,12 +7547,9 @@ int sh_modserve_attrib_keep(void *resource)
 static void *g_nest[SH_MODSERVE_NEST_MAX];
 static int g_nest_depth;
 
-static volatile DWORD g_nest_thread;   /* the thread whose loads g_nest holds */
-
 int sh_modserve_attrib_enter(void *resource, int heap, int *kept)
 {
     int depth = g_nest_depth, k = 0;
-    if (!depth) g_nest_thread = GetCurrentThreadId();
     if (heap > 0) { if (ms_aset_add(&g_mapheap, (uintptr_t)resource, MS_KEPT_MAX) < 0) g_attrib_full = 1; }
     else if (heap == 0) ms_aset_del(&g_mapheap, (uintptr_t)resource);
     if (depth > 0 && depth <= SH_MODSERVE_NEST_MAX) k = sh_modserve_attrib_note(g_nest[depth - 1], resource);
@@ -7593,15 +7590,7 @@ void sh_modserve_attrib_reset(void)
     g_attrib_raised_at_load = 0;
 }
 
-/* ------------------------------------------------------------------ misses */
-
-typedef struct ms_miss { char hash[SH_MODSERVE_HASH_HEX + 1]; char *label, *request; } ms_miss;
-static SRWLOCK g_miss_lock = SRWLOCK_INIT;
-static ms_miss *g_miss;
-static int g_nmiss, g_cmiss;
-static sh_modserve_miss_fn volatile g_miss_fn;
-
-void sh_modserve_set_miss_reporter(sh_modserve_miss_fn fn) { g_miss_fn = fn; }
+/* ------------------------------------------------------------------ request names */
 
 /* The salt of the first mods/<salt>/ segment of `request`, or 0. */
 static int ms_request_salt(const char *request, char salt[SH_MODSERVE_HASH_HEX + 1])
@@ -7621,26 +7610,6 @@ static int ms_request_salt(const char *request, char salt[SH_MODSERVE_HASH_HEX +
     return 0;
 }
 
-/* The name of the load that opened the one asking now, when this thread's
- * loads are the ones the detour reports (malloc'd), else NULL. */
-static char *ms_asker(void)
-{
-    int depth = g_nest_depth;
-    char *out = NULL;
-    if (depth < 2 || depth > SH_MODSERVE_NEST_MAX || g_nest_thread != GetCurrentThreadId()) return NULL;
-#ifndef SH_MODSERVE_PURE
-    __try {
-#endif
-        const char *name = *(const char *const *)((const unsigned char *)g_nest[depth - 2] + MS_RES_NAME);
-        if (name) out = _strdup(name);
-#ifndef SH_MODSERVE_PURE
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out = NULL;
-    }
-#endif
-    return out;
-}
-
 int sh_modserve_standin_name(const char *name)
 {
     static const char dir[] = SH_MODSERVE_STANDIN_DIR;
@@ -7651,161 +7620,6 @@ int sh_modserve_standin_name(const char *name)
             return 1;
     }
     return 0;
-}
-
-/* The name key of a request, as the unit walk keys a build's files (modunit.h sh_unit_key): from its first mods/<x>/
- * on, lower case, '\' as '/', cut at '$', the last segment's extensions cut. malloc'd, or NULL. */
-static char *ms_miss_key(const char *request)
-{
-    const char *p, *at = NULL;
-    char *k, *slash, *dot;
-    size_t i;
-    for (p = request; p && *p && !at; p++)
-        if ((p == request || p[-1] == '/' || p[-1] == '\\') && !_strnicmp(p, "mods/", 5)) at = p;
-    if (!at || !(k = _strdup(at))) return NULL;
-    for (i = 0; k[i]; i++) {
-        if (k[i] == '\\') k[i] = '/';
-        else if (k[i] == '$') { k[i] = 0; break; }
-        else k[i] = (char)tolower((unsigned char)k[i]);
-    }
-    slash = strrchr(k, '/');
-    if ((dot = strchr(slash ? slash + 1 : k, '.')) != NULL) *dot = 0;
-    return k;
-}
-
-/* The decl type folder of a decl request (generated/decls/<type>/...): its length, with *at its start; 0 for none. */
-static size_t ms_decl_type(const char *request, const char **at)
-{
-    static const char head[] = "generated/decls/";
-    const char *t, *end;
-    if (!request || _strnicmp(request, head, sizeof head - 1)) return 0;
-    t = request + sizeof head - 1;
-    if (!(end = strchr(t, '/')) || end == t) return 0;
-    *at = t;
-    return (size_t)(end - t);
-}
-
-static int ms_ends_with(const char *s, const char *tail)
-{
-    size_t n = s ? strlen(s) : 0, m = strlen(tail);
-    return n >= m && !_stricmp(s + n - m, tail);
-}
-
-/* 1 when `b` carries a file of name key `key` that is, with `decl_type` (length `decl_len`), a decl of another type;
- * with `decl_type` NULL, a skeleton. Under the index's readers. */
-static int ms_bundle_carries_key(const ms_index *x, const ms_bundle *b, const char *key, const char *decl_type,
-                                 size_t decl_len)
-{
-    int i, hit = 0;
-    for (i = b->first_file; !hit && i < b->first_file + b->file_count && i < x->nfiles; ++i) {
-        const char *request = x->files[i].request, *type = NULL;
-        size_t tl;
-        char *own;
-        if (!request) continue;
-        if (decl_type) {
-            if (!(tl = ms_decl_type(request, &type)) || (tl == decl_len && !_strnicmp(type, decl_type, tl))) continue;
-        } else if (!ms_ends_with(request, ".bmd6skl") && !ms_ends_with(request, ".md6skl")) continue;
-        own = ms_miss_key(request);
-        hit = own && !strcmp(own, key);
-        free(own);
-    }
-    return hit;
-}
-
-/* 1 when the engine's request is a probe of a name the mod's build never carried, read from what the composition
- * carries. The unit walk keeps every decl of a name a kept text spells, whatever its type (modunit.c
- * uw_reach_spelled), and a model whole (modbundle.c mb_model_needs), so two requests are the engine's lookups,
- * never a file a unit lost: a decl request whose name the composition carries as a decl of another type (a field
- * typed idDeclEntityDef names a sound decl), and the default clip of a carried skeleton (<cooked|generated>/anim/
- * <skeleton>.md6skl/_default.bmd6anim, probed for every model). Any other file of a carried name is still a miss. */
-static int ms_miss_is_probe(const ms_index *x, const ms_bundle *b, const char *request)
-{
-    char *key = ms_miss_key(request), *tail;
-    const char *type = NULL;
-    size_t tl;
-    int probe = 0;
-    if (!key) return 0;
-    if ((tl = ms_decl_type(request, &type)) != 0) probe = ms_bundle_carries_key(x, b, key, type, tl);
-    else if ((tail = strrchr(key, '/')) != NULL && !strcmp(tail, "/_default") && strstr(request, "/anim/")) {
-        char *dot;
-        *tail = 0;
-        tail = strrchr(key, '/');
-        if ((dot = strchr(tail ? tail + 1 : key, '.')) != NULL) *dot = 0;
-        probe = ms_bundle_carries_key(x, b, key, NULL, 0);
-    }
-    free(key);
-    return probe;
-}
-
-int sh_modserve_note_miss(const char *request)
-{
-    const ms_index *x;
-    const ms_bundle *part = NULL;
-    char salt[SH_MODSERVE_HASH_HEX + 1], hash[SH_MODSERVE_HASH_HEX + 1], *lower, *label = NULL, *by;
-    const char *shown = NULL;
-    sh_modserve_miss_fn fn = g_miss_fn;
-    int i, b, fresh = 1;
-    if (!request || !ms_request_salt(request, salt)) return 0;
-    /* A stand-in's own name is the product's, never a file a unit lost. */
-    if (sh_modserve_standin_name(request)) return 0;
-    /* A board's squares a unit leaves out are left out on purpose (the engine draws a family with absent
-     * squares), and no build carries its level-1 quarters (_q<N>). A request of a kind no build can carry is
-     * the engine's probe, never a file a unit lost. */
-    {
-        size_t n = strlen(request);
-        if (n > 6 && !_stricmp(request + n - 6, ".mega2")) return 0;
-    }
-    if (sh_mb_vt_member(request, NULL, NULL) || !sh_mb_extension_allowed(request)) return 0;
-    InterlockedIncrement(&g_readers);
-    x = g_index;
-    for (b = 0; x && b < x->nbundles && !part; ++b) {
-        const ms_bundle *bd = &x->bundles[b];
-        if (bd->admitted && bd->unit && bd->id && !strcmp(bd->id, salt) && bd->rank >= 0) part = bd;
-    }
-    if (part && ms_miss_is_probe(x, part, request)) part = NULL;   /* the engine's lookup: nothing to note */
-    if (part) {
-        strcpy_s(hash, sizeof hash, part->unit);
-        label = _strdup(ms_label(part));
-    }
-    InterlockedDecrement(&g_readers);
-    if (!part) return 0;
-    if (!label || !(lower = _strdup(request))) { free(label); return 0; }
-    ms_lower(lower);
-    AcquireSRWLockExclusive(&g_miss_lock);
-    for (i = 0; i < g_nmiss && fresh; i++) fresh = strcmp(g_miss[i].hash, hash) || strcmp(g_miss[i].request, lower);
-    if (fresh && ms_grow((void **)&g_miss, &g_cmiss, g_nmiss + 1, sizeof *g_miss)) {
-        strcpy_s(g_miss[g_nmiss].hash, sizeof g_miss[g_nmiss].hash, hash);
-        g_miss[g_nmiss].label = label;
-        g_miss[g_nmiss].request = lower;
-        g_nmiss++;
-        shown = label;   /* kept until the process ends */
-        label = lower = NULL;
-    } else fresh = 0;
-    ReleaseSRWLockExclusive(&g_miss_lock);
-    if (fresh) {
-        by = ms_asker();
-        if (by) ms_log("%s came with this map without %s, which %s asked for; the map goes on without it", shown,
-                          request, by);
-        else ms_log("%s came with this map without %s; the map goes on without it", shown, request);
-        if (fn) fn(salt, hash, request, by ? by : "");
-        free(by);
-    }
-    free(label);
-    free(lower);
-    return fresh;
-}
-
-int sh_modserve_misses_report(sh_modserve_line_fn fn, void *context)
-{
-    int i, n = 0;
-    AcquireSRWLockShared(&g_miss_lock);
-    for (i = 0; i < g_nmiss; i++, n++) {
-        char *line = sh_textf("missing from a map's mods: %s: %s", g_miss[i].label, g_miss[i].request);
-        if (fn && line) fn(context, line);
-        free(line);
-    }
-    ReleaseSRWLockShared(&g_miss_lock);
-    return n;
 }
 
 static int ms_pair_parent_cmp(const void *a, const void *b)
@@ -9826,23 +9640,19 @@ int sh_modserve_root_carries(const char *salt, const char *name)
 {
     const ms_index *x = g_index;
     char *lower;
-    int f, k, hit = 0;
+    int b, hit = 0;
     if (!x || !salt || !name) return -1;
     if (!(lower = _strdup(name))) return -1;
     ms_lower(lower);
-    f = ms_name_file(x, lower);
+    for (b = 0; b < x->nbundles && !hit; ++b)
+        hit = x->bundles[b].admitted && x->bundles[b].root_build && x->bundles[b].id && !strcmp(x->bundles[b].id, salt) &&
+              ms_bundle_carries(x, b, lower);
     free(lower);
-    if (f < 0) return 0;
-    for (k = -1; k < x->files[f].alt_count && !hit; ++k) {
-        int g = k < 0 ? f : x->alts[x->files[f].alt_first + k];
-        const ms_bundle *b = &x->bundles[x->files[g].bundle];
-        hit = b->admitted && b->root_build && !strcmp(b->id, salt);
-    }
     return hit;
 }
 
 static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context,
-                             char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap)
+                             char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap, int needed_roots)
 {
     const ms_index *x = g_index;
     unsigned char *seen_file, *seen_bundle;
@@ -9867,7 +9677,9 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
         if (visit) visit(context, b->id, b->hash, (unsigned long long)b->total, names[i]);
         if (!seen_file[f]) { seen_file[f] = 1; queue[nq++] = f; }
     }
-    /* Bundles the closure of their needs reaches, reported without a name. */
+    /* Bundles the closure of their needs reaches. With `needed_roots`, a need that leaves its file's mod is
+     * reported as a root of the mod it reaches: that mod's row names the needed file as the row of the first names
+     * what the map places, so each row asks its mod for exactly what the map uses of it. */
     roots = nq;
     while (qh < nq) {
         const ms_file *f = &x->files[queue[qh++]];
@@ -9880,7 +9692,12 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
         }
         for (k = 0; k < f->need_count; ++k) {
             int p = ms_placed_need(x, x->needs[f->need_first + k].file, f->bundle);
-            if (p >= 0 && !seen_file[p] && !ms_doom_shadow(&x->files[p])) { seen_file[p] = 1; queue[nq++] = p; }
+            if (p < 0 || ms_doom_shadow(&x->files[p])) continue;
+            if (visit && needed_roots && x->files[p].bundle != f->bundle && x->files[p].pname && x->files[p].pname[0]) {
+                const ms_bundle *b = &x->bundles[x->files[p].bundle];
+                visit(context, b->id, b->hash, (unsigned long long)b->total, x->files[p].pname);
+            }
+            if (!seen_file[p]) { seen_file[p] = 1; queue[nq++] = p; }
         }
     }
     free(seen_file); free(seen_bundle); free(queue);
@@ -9890,13 +9707,20 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
 int modserve_bundles_for_names(const char *const *names, int count,
                               char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap)
 {
-    return count > 0 ? ms_placed_bundles(names, (size_t)count, NULL, NULL, hashes, cap) : 0;
+    return count > 0 ? ms_placed_bundles(names, (size_t)count, NULL, NULL, hashes, cap, 0) : 0;
 }
 
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                        sh_modserve_closure_fn visit, void *context)
 {
-    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0) : 0;
+    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0, 0) : 0;
+    return n > 0 ? (size_t)n : 0;
+}
+
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count,
+                                      sh_modserve_closure_fn visit, void *context)
+{
+    int n = visit ? ms_placed_bundles(names, count, visit, context, NULL, 0, 1) : 0;
     return n > 0 ? (size_t)n : 0;
 }
 

@@ -8274,7 +8274,7 @@ int sh_mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1])
 /* ---------------------------------------------------- product record ---- */
 
 /* The mods folder's named lock (store_lock.h), shared by every process that writes the folder or its record.
- * One mutex per folder serves both the store lock (modstore_lock) and the record lock below; it is recursive
+ * One mutex per folder serves both the store lock (modlibrary_lock) and the record lock below; it is recursive
  * within a thread, so a store step that writes the record holds it once more. Handles are opened once per
  * folder and kept. */
 static SRWLOCK g_lock_open = SRWLOCK_INIT;
@@ -8309,7 +8309,7 @@ void sh_mb_store_wait(void *h)
     DWORD w = WaitForSingleObject(h, 0);
     if (w == WAIT_TIMEOUT) {
         /* The waiting count is raised before the wait count, so a holder that
-         * sees a new wait always finds the waiter (modstore.c's yield). */
+         * sees a new wait always finds the waiter (modlibrary.c's yield). */
         InterlockedIncrement(&g_lock_waiting);
         InterlockedIncrement(&g_lock_waits);
         backend_log("MODS: store: waiting for another store operation to finish (an install, a download or a build)");

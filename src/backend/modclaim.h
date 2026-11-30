@@ -92,8 +92,4 @@ char *modclaim_key_action(const char *arg);
 /* The secret of the claim of `ref` as the next claim or release sends it, and the id of the key it came from (tests). */
 int  modclaim_secret_for(const char *ref, char out[MODNET_HASH_HEX + 1], char key_id[17]);
 
-/* The paths players asked of the units this computer's claims name: fn(unit, root, path) per entry. MODNET_OK. */
-typedef void (*modclaim_asked_fn)(void *context, const char *unit, const char *root, const char *path);
-int  modclaim_asked(modclaim_asked_fn fn, void *context, const modnet_io *io, char **why);
-
 #endif /* SNAPMAP_PLUS_MODCLAIM_H */

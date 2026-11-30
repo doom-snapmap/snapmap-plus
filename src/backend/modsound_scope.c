@@ -17,7 +17,7 @@ static int same_rows(const sh_modmanifest_list *a, const sh_modmanifest_list *b)
     if (a->count != b->count) return 0;
     for (i = 0; i < a->count; i++) {
         const sh_modmanifest_row *x = &a->rows[i], *y = &b->rows[i];
-        if (strcmp(x->salt, y->salt) || strcmp(x->build, y->build) || x->attached != y->attached ||
+        if (strcmp(x->salt, y->salt) || strcmp(x->build, y->build) || x->uses_map != y->uses_map ||
             x->pinned != y->pinned || x->name_count != y->name_count) return 0;
         for (j = 0; j < x->name_count; j++) if (strcmp(x->names[j], y->names[j])) return 0;
     }
@@ -49,8 +49,8 @@ int sh_modsound_note_rows(const sh_modmanifest_list *rows)
     return changed;
 }
 
-/* A published composition already contains exactly the row's files. For an installed author's placed
- * objects use the same object units as export, including the whole-mod fallback for dynamic dependencies. */
+/* A published composition already contains exactly the row's files. An installed author's row loads the banks its
+ * units carry, the same units an export would pin; every bank of the build when one of them does not prove. */
 typedef struct bank_selection {
     sh_modsound_table *table;
     const char *build;
@@ -69,28 +69,27 @@ static void select_row(sh_modsound_table *t, sh_modmanifest_row *r)
 {
     sh_modserve_bundle_ref ref;
     bank_selection s;
-    int i, whole;
+    int i, every;
     for (i = 0; i < t->count; i++) if (!strcmp(t->banks[i].bundle, r->salt)) break;
     if (i == t->count || !sh_modserve_row_build(r, &ref)) return;
-    whole = r->pinned || r->attached || !r->name_count;
     s.table = t; s.build = ref.hash;
-    if (!whole && !sh_modpin_object_banks(r, ref.hash, select_path, &s)) whole = 1;
-    if (whole) for (i = 0; i < t->count; i++) if (!strcmp(t->banks[i].build, ref.hash)) t->banks[i].wanted = 1;
+    every = r->pinned || !sh_modpin_row_banks(r, ref.hash, select_path, &s);
+    if (every) for (i = 0; i < t->count; i++) if (!strcmp(t->banks[i].build, ref.hash)) t->banks[i].wanted = 1;
     sh_modserve_bundle_ref_free(&ref);
 }
 
 void sh_modsound_select_banks(sh_modsound_table *t)
 {
     static const sh_modsound_table *last;
-    static LONG last_revision, last_asked;
+    static LONG last_revision;
     static int last_open;
     sh_modmanifest_list copy = {0};
     int open = sh_modserve_scope_map_open(), ok;
     size_t i;
-    LONG revision, asked = sh_modpin_asked_revision();
+    LONG revision;
     AcquireSRWLockShared(&g_lock);
     revision = g_revision;
-    if (t == last && revision == last_revision && asked == last_asked && open == last_open) {
+    if (t == last && revision == last_revision && open == last_open) {
         ReleaseSRWLockShared(&g_lock);
         return;
     }
@@ -101,7 +100,6 @@ void sh_modsound_select_banks(sh_modsound_table *t)
         for (i = 0; i < copy.count; i++) select_row(t, &copy.rows[i]);
         last = t;
         last_revision = revision;
-        last_asked = asked;
         last_open = open;
     }
     sh_modmanifest_list_free(&copy);

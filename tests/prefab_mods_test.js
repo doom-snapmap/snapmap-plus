@@ -67,7 +67,7 @@ check(b && b.title === 'test.door (in this map)\nghost.mod (missing content)', '
 check(api.detail(api.parse({mods: [ghost, ghost]})).note === importHelp, 'one action for several missing mods');
 check(api.detail(api.parse({mods: [door]})).note === 'All mod content this prefab needs is available.', 'cache-only content is ready');
 const incomplete = Object.assign({}, ghost, {state: 'incomplete', cause: 'The folder is missing an object.'});
-d = api.detail(api.parse({mods: [incomplete]}), () => ({state: 'whole'}));
+d = api.detail(api.parse({mods: [incomplete]}), () => ({state: 'map'}));
 check(d.rows[0].state === 'Content incomplete' && d.rows[0].missing && !d.rows[0].inMap && d.note === importHelp,
       'a mod in the map may still lack an object this prefab needs');
 check(api.detail(api.parse('')).rows.length === 0 && api.detail(api.parse('')).note === '', 'no mods, no section');

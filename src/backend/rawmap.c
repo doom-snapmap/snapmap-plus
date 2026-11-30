@@ -2098,7 +2098,7 @@ static void settings_on_save(void *out_idstr)
 }
 
 /* Put the map manifest into the map's member: one row per bundle that
- * provides a placed name, plus the map-level rows (modmanifest.h). */
+ * provides a placed name, plus the rows that use their mod map-wide (modmanifest.h). */
 static void manifest_on_save(void *out_idstr)
 {
     const char *data = NULL;

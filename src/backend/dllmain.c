@@ -34,7 +34,7 @@
 #include "modhud.h"
 #include "modhud_scene.h"
 #include "modscene_place.h"
-#include "modstore.h"
+#include "modlibrary.h"
 #include "modcache.h"
 #include "modmanifest.h"
 #include "map_uses.h"
@@ -123,7 +123,7 @@ static int bundle_module_served(const char *request, int module)
     return module ? sh_modserve_module_served(request) : sh_modserve_lookup(request, NULL);
 }
 
-/* The boot build's stock check (modstore.h sh_ms_boot_sync): the install's indexes. */
+/* The boot build's stock check (modlibrary.h sh_ms_boot_sync): the install's indexes. */
 static int boot_stock_exists(void *context, const char *request)
 {
     (void)context;

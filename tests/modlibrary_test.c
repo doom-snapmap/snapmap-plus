@@ -1,7 +1,7 @@
-/* modstore_test.c -- the mods\ store: install, enumeration, verification, the salt, add to my mods, New mod,
+/* modlibrary_test.c -- the mods\ store: install, enumeration, verification, the salt, add to my mods, New mod,
  * the store lock, the boot scan, crash leftovers, nested folders and removal through the Recycle Bin.
  *
- *   modstore_test.exe <tests\fixtures\mods\alex.r2-imp>
+ *   modlibrary_test.exe <tests\fixtures\mods\alex.r2-imp>
  */
 #include "heap_out.h"
 #include <windows.h>
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "modstore.h"
+#include "modlibrary.h"
 #include "mod_test_util.h"
 #include "store_lock.h"
 
@@ -914,13 +914,13 @@ static DWORD WINAPI hold_thread(void *p)
 {
     hold_job *h = (hold_job *)p;
     int i;
-    modstore_lock();
-    modstore_lock();   /* recursive */
+    modlibrary_lock();
+    modlibrary_lock();   /* recursive */
     InterlockedExchange(&h->held, 1);
-    for (i = 0; i < 60000 && modstore_lock_waits() == h->waits; i++) Sleep(1);
+    for (i = 0; i < 60000 && modlibrary_lock_waits() == h->waits; i++) Sleep(1);
     h->released_at = GetTickCount64();
-    modstore_unlock();
-    modstore_unlock();
+    modlibrary_unlock();
+    modlibrary_unlock();
     return 0;
 }
 
@@ -942,7 +942,7 @@ static DWORD WINAPI named_holder(void *p)
     if (!h || WaitForSingleObject(h, 10000) != WAIT_OBJECT_0) { InterlockedExchange(&j->held, -1); return 0; }
     InterlockedExchange(&j->held, 1);
     if (j->ms) Sleep(j->ms);
-    else for (i = 0; i < 60000 && modstore_lock_waits() == j->waits; i++) Sleep(1);
+    else for (i = 0; i < 60000 && modlibrary_lock_waits() == j->waits; i++) Sleep(1);
     j->released_at = GetTickCount64();
     ReleaseMutex(h);
     CloseHandle(h);
@@ -965,24 +965,24 @@ static void test_named_locks(const char *tmp)
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\named\\mods", tmp);
     CHECK(sh_ms_set_root(root));
     MultiByteToWideChar(CP_UTF8, 0, root, -1, wroot, MAX_PATH);
-    /* The store lock held through another handle: modstore_lock waits for it. */
+    /* The store lock held through another handle: modlibrary_lock waits for it. */
     memset(&j, 0, sizeof j);
     CHECK(sh_store_lock_name(wroot, j.name, 64));
-    j.waits = modstore_lock_waits();
+    j.waits = modlibrary_lock_waits();
     th = CreateThread(NULL, 0, named_holder, &j, 0, NULL);
     CHECK(th != NULL);
     while (th && !InterlockedCompareExchange(&j.held, 0, 0)) Sleep(1);
     CHECK(j.held == 1);
-    modstore_lock();
+    modlibrary_lock();
     got = GetTickCount64();
-    modstore_unlock();
-    CHECK(modstore_lock_waits() > j.waits && got >= j.released_at);
+    modlibrary_unlock();
+    CHECK(modlibrary_lock_waits() > j.waits && got >= j.released_at);
     if (th) { WaitForSingleObject(th, 60000); CloseHandle(th); }
     /* The record waits for the same lock: a section is read only after the
      * holder let go. */
     memset(&j, 0, sizeof j);
     CHECK(sh_store_lock_name(wroot, j.name, 64));
-    j.waits = modstore_lock_waits();
+    j.waits = modlibrary_lock_waits();
     th = CreateThread(NULL, 0, named_holder, &j, 0, NULL);
     CHECK(th != NULL);
     while (th && !InterlockedCompareExchange(&j.held, 0, 0)) Sleep(1);
@@ -1001,7 +1001,7 @@ static void test_lock(const char *tmp)
     lock_job a, c;
     HANDLE th, ti[2];
     sh_ms_verify_stats vs;
-    unsigned waits = modstore_lock_waits();
+    unsigned waits = modlibrary_lock_waits();
     h.waits = waits;
     printf("-- lock: a second installer waits for the holder; two at once both succeed\n");
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\lock\\mods", tmp);
@@ -1036,9 +1036,9 @@ static void test_lock(const char *tmp)
     if (ti[0]) CloseHandle(ti[0]);
     if (ti[1]) CloseHandle(ti[1]);
     CHECK(HO(cause, sh_ms_verify("lockone", &vs, HO_P(0))) && HO(cause, sh_ms_verify("locktwo", &vs, HO_P(0))));
-    modstore_lock();
+    modlibrary_lock();
     CHECK(HO(cause, sh_ms_verify("lockthree", &vs, HO_P(0))));
-    modstore_unlock();
+    modlibrary_unlock();
     /* The store itself is not a mod, nor a folder inside a mod. */
     {
         char name[HO_TEXT + 1], path[MAX_PATH * 2];
@@ -1111,12 +1111,12 @@ static HANDLE g_between_seen;
 static volatile LONG g_between_calls;
 static void boot_between(unsigned built)
 {
-    unsigned waits = modstore_lock_waits();
+    unsigned waits = modlibrary_lock_waits();
     int i;
     (void)built;
     if (InterlockedIncrement(&g_between_calls) != 1) return;
     SetEvent(g_between_seen);
-    for (i = 0; i < 60000 && modstore_lock_waits() == waits; i++) Sleep(1);
+    for (i = 0; i < 60000 && modlibrary_lock_waits() == waits; i++) Sleep(1);
 }
 
 static void test_boot_release(const char *tmp)
@@ -1134,9 +1134,9 @@ static void test_boot_release(const char *tmp)
     sh_ms_test_boot_rearm();
     rescans = InterlockedCompareExchange(&g_boot_rescans, 0, 0);
     CHECK(sh_ms_boot_sync(&RESOLVER, boot_rescan, 1) == 1);
-    waits = modstore_lock_waits();
-    for (i = 0; i < 20; i++) { modstore_lock(); Sleep(10); modstore_unlock(); }
-    CHECK(modstore_lock_waits() == waits);
+    waits = modlibrary_lock_waits();
+    for (i = 0; i < 20; i++) { modlibrary_lock(); Sleep(10); modlibrary_unlock(); }
+    CHECK(modlibrary_lock_waits() == waits);
     CHECK(sh_ms_sync_pending() == 2 && g_boot_rescans == rescans);   /* nothing built before the release */
     CHECK(!sh_ms_boot_released());
     g_between_seen = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -1146,10 +1146,10 @@ static void test_boot_release(const char *tmp)
     sh_ms_boot_release();
     CHECK(sh_ms_boot_released());
     CHECK(WaitForSingleObject(g_between_seen, 20000) == WAIT_OBJECT_0);
-    modstore_lock();   /* the build holds the store: this waits until its hand-over */
+    modlibrary_lock();   /* the build holds the store: this waits until its hand-over */
     at_lock = InterlockedCompareExchange(&g_boot_rescans, 0, 0);
     built_at_lock = log_count(" built: ");
-    modstore_unlock();
+    modlibrary_unlock();
     /* The waiting thread got the store between the two folders: one built,
      * not yet indexed; the build then resumed and finished. */
     CHECK(at_lock == rescans && built_at_lock == 1);
@@ -1520,13 +1520,13 @@ int main(int argc, char **argv)
         return _snprintf_s(got, sizeof got, _TRUNCATE, "%s\\mods", base) < 0 || strcmp(got, root);
     }
     if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) return 2;
-    CHECK(_wspawnl(_P_WAIT, exe, L"modstore_test", L"--profile-probe", L"normal", NULL) == 0);
-    CHECK(_wspawnl(_P_WAIT, exe, L"modstore_test", L"--profile-probe", L"normal", L"-snapmap-plus-bench-extra", NULL) == 0);
-    CHECK(_wspawnl(_P_WAIT, exe, L"modstore_test", L"--profile-probe", L"bench", L"-snapmap-plus-bench", L"\"C:\\private bench\"", NULL) == 0);
-    CHECK(_wspawnl(_P_WAIT, exe, L"modstore_test", L"--profile-probe", L"invalid", L"-snapmap-plus-bench", NULL) == 0);
-    CHECK(_wspawnl(_P_WAIT, exe, L"modstore_test", L"--profile-probe", L"invalid", L"-snapmap-plus-bench", L"relative", NULL) == 0);
+    CHECK(_wspawnl(_P_WAIT, exe, L"modlibrary_test", L"--profile-probe", L"normal", NULL) == 0);
+    CHECK(_wspawnl(_P_WAIT, exe, L"modlibrary_test", L"--profile-probe", L"normal", L"-snapmap-plus-bench-extra", NULL) == 0);
+    CHECK(_wspawnl(_P_WAIT, exe, L"modlibrary_test", L"--profile-probe", L"bench", L"-snapmap-plus-bench", L"\"C:\\private bench\"", NULL) == 0);
+    CHECK(_wspawnl(_P_WAIT, exe, L"modlibrary_test", L"--profile-probe", L"invalid", L"-snapmap-plus-bench", NULL) == 0);
+    CHECK(_wspawnl(_P_WAIT, exe, L"modlibrary_test", L"--profile-probe", L"invalid", L"-snapmap-plus-bench", L"relative", NULL) == 0);
     if (!GetFullPathNameA(argc > 1 ? argv[1] : "fixtures\\mods\\alex.r2-imp", sizeof fixture, fixture, NULL)) return 2;
-    if (!mt_temp_dir("modstore", tmp, sizeof tmp)) { fprintf(stderr, "no temp dir\n"); return 2; }
+    if (!mt_temp_dir("modlibrary", tmp, sizeof tmp)) { fprintf(stderr, "no temp dir\n"); return 2; }
     CHECK(sh_ms_set_root(NULL) && sh_ms_root() && strcpy_s(got, sizeof got, sh_ms_root()) == 0 && strstr(got, "\\snapmap-plus\\mods"));
     test_install(fixture, tmp);
     test_fresh_folder_salted(tmp);
@@ -1551,8 +1551,8 @@ int main(int argc, char **argv)
     test_boot_release(tmp);
     sh_ms_set_root(NULL);
     mt_remove_tree(tmp);
-    if (failures) { fprintf(stderr, "modstore_test: %d failure(s)\n", failures); return 1; }
-    printf("modstore_test: install, salt, copies, earlier shapes, mods\\maps retired, add to my mods, new mod, lock, removal, leftovers, nested "
+    if (failures) { fprintf(stderr, "modlibrary_test: %d failure(s)\n", failures); return 1; }
+    printf("modlibrary_test: install, salt, copies, earlier shapes, mods\\maps retired, add to my mods, new mod, lock, removal, leftovers, nested "
            "and the boot scan pass\n");
     return 0;
 }

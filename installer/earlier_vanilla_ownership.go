@@ -35,8 +35,8 @@ func (o *vanillaOwners) row(r earlierObject) error {
 	}
 	o.ids[strings.ToLower(id)] = true
 	o.ids[strings.ReplaceAll(strings.ToLower(id), "-", "_")] = true
-	var names []string
-	if raw := r["names"]; raw != nil && json.Unmarshal(raw, &names) != nil {
+	names, _, err := rowRoots(r)
+	if err != nil {
 		return fmt.Errorf("invalid earlier selected names")
 	}
 	for _, s := range names {
@@ -45,15 +45,16 @@ func (o *vanillaOwners) row(r earlierObject) error {
 		}
 		o.names[strings.ToLower(s)] = true
 	}
-	var objects map[string]string
-	if raw := r["objects"]; raw != nil {
-		if json.Unmarshal(raw, &objects) != nil {
-			return fmt.Errorf("invalid saved object units")
+	units, err := rowUnits(r)
+	if err != nil {
+		return fmt.Errorf("invalid saved object units")
+	}
+	for s, h := range units {
+		if !pinHash(h) {
+			return fmt.Errorf("invalid saved object hash")
 		}
-		for s, h := range objects {
-			if !pinHash(h) {
-				return fmt.Errorf("invalid saved object hash")
-			}
+		// The map root names no placed object.
+		if s != mapRoot {
 			o.names[strings.ToLower(s)] = true
 		}
 	}

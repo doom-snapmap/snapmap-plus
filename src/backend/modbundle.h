@@ -606,7 +606,7 @@ int  sh_mb_sha256_file(const char *path, unsigned long long *size,
 
 
 /* Wide long-path form of a UTF-8 path (\\?\ prefixed when absolute), malloc'd.
- * Exposed for modstore. */
+ * Exposed for modlibrary. */
 #ifdef _WIN32
 #include <wchar.h>
 wchar_t *sh_mb_wpath(const char *utf8);
@@ -616,7 +616,7 @@ unsigned char *sh_mb_read_file(const char *path, size_t max, size_t *out_len);
 #endif
 
 /* The product's user-data folder, %LOCALAPPDATA%\snapmap-plus, in UTF-8 (resolved through the wide API); every
- * store and prefab root derives from it, modstore.h sh_ms_root being its mods\ folder. Resolved once; NULL when
+ * store and prefab root derives from it, modlibrary.h sh_ms_root being its mods\ folder. Resolved once; NULL when
  * Windows does not answer. */
 const char *sh_mb_user_root(void);
 

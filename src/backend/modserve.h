@@ -18,7 +18,7 @@ extern "C" {
  * previous table stays published); a missing folder is an empty index. */
 int sh_modserve_index_build(const char *mods_root);
 
-/* The same for the store's root (sh_ms_root, modstore.h). Called once by the
+/* The same for the store's root (sh_ms_root, modlibrary.h). Called once by the
  * bootstrap before the provider hook is installed. */
 int sh_modserve_index_boot(void);
 
@@ -689,23 +689,13 @@ typedef struct sh_modserve_bundle_ref {
 /* Filled refs hold malloc'd text: release each with sh_modserve_bundle_ref_free. */
 int sh_modserve_row_build(const struct sh_modmanifest_row *row, sh_modserve_bundle_ref *out);
 
-/* A composition (modunit.h) carries only the files its closure found a map's object needs, so a file the game asks
- * for that it lacks is a closure defect: the map plays on and the name is recorded. The provider (overrides.c) calls
- * sh_modserve_note_miss with every request it found nowhere; one under mods/<salt>/ of a composition is logged once
- * per process and handed to the bound reporter (modpublish.c). Returns 1 when noted, 0 otherwise. Any thread. */
 /* The folder the content cache composes a row's stand-ins under (modcache.c): a palette row's stand-in is the
  * snapEditorEntityDef mods/<salt>/snapmapplus_standin/<placed name>. Its names are the product's, never a unit's. */
 #define SH_MODSERVE_STANDIN_DIR "snapmapplus_standin"
 #define SH_MODSERVE_STANDIN_CLASS(cls) "{\n\tinherit = \"snapmaps/unknown\";\n\tclass = \"" cls "\";\n}\n"
 /* 1 when `name` (an engine request, a decl name or an author path) lies under a stand-in folder: never a file a unit
- * lost, never asked of the store, never read again once the row's real composition serves. */
+ * lost, never read again once the row's real composition serves. */
 int sh_modserve_standin_name(const char *name);
-typedef void (*sh_modserve_miss_fn)(const char *salt, const char *unit, const char *request, const char *by);
-void sh_modserve_set_miss_reporter(sh_modserve_miss_fn fn);
-int  sh_modserve_note_miss(const char *request);
-/* The misses noted since the process started: one "<mod name>: <request>"
- * line each (sh_mods status). Returns the count. */
-int  sh_modserve_misses_report(sh_modserve_line_fn fn, void *context);
 void sh_modserve_bundle_ref_free(sh_modserve_bundle_ref *ref);
 
 /* Map placed logical names (entityDef inherit names, or any decl name a bundle provides) to the installed bundles
@@ -714,20 +704,25 @@ void sh_modserve_bundle_ref_free(sh_modserve_bundle_ref *ref);
 int modserve_bundles_for_names(const char *const *names, int n_names,
                                   char (*out_hashes)[SH_MODSERVE_HASH_HEX + 1], int cap);
 
-/* 1 when the root folder's build of `salt` (the local mod) provides the placed name `name` (whether a map's placed
- * object of that mod is in the installed version), 0 when it does not, -1 without an index. */
+/* 1 when the root folder's build of `salt` (the local mod) provides the name `name`, a root a map's row names
+ * (whether what the map uses of that mod is in the installed version), 0 when it does not, -1 without an index. */
 int sh_modserve_root_carries(const char *salt, const char *name);
 
 /* Copy the published index's English captions for placed entities. Missing rows keep the map's saved label. */
 void sh_modserve_placed_labels(const char *const *names, size_t count, char **titles);
 
-/* The save-time closure in the form the map manifest consumes: `names` are the logical names a map places, matched
- * case-insensitively. `visit` is called once per (bundle, placed name) match, then once with name NULL for each
- * further bundle the needs closure reaches. Returns the distinct bundles reported; stock names match nothing. */
+/* The closure of what a map places: `names` are the logical names a map places, matched case-insensitively. `visit`
+ * is called once per (bundle, placed name) match, then once with name NULL for each further bundle the needs
+ * closure reaches. Returns the distinct bundles reported; stock names match nothing. */
 typedef void (*sh_modserve_closure_fn)(void *context, const char *bundle_id, const char *bundle_hash,
                                        unsigned long long size, const char *name);
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context);
+/* The same closure as the roots a save writes into each mod's row (modmanifest.h): a bundle the needs closure
+ * reaches from another mod's file is also visited with the name of each of its files so needed, which that mod's
+ * row names as its roots beside what the map places of it. */
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count,
+                                      sh_modserve_closure_fn visit, void *context);
 
 /* A path several admitted bundles of different salts provide with different bytes. With map scope on, the map scope
  * rules above pick the provider per map; the static winner, which serves with map scope off, has the fewest needs no
@@ -1070,7 +1065,7 @@ int sh_modserve_engine_decl_held(const char *type, const char *name, void **out,
                                  unsigned *lifetime);
 
 /* A scope change (sh_modserve_scope_set) brought into the running game, at a map load, the map exit, the Play entry
- * and in the editor after a save or a map-level change: the requirements pass first, then the pending re-parses and
+ * and in the editor after a save or a Use in this map change: the requirements pass first, then the pending re-parses and
  * reloads (me_refresh_apply) and the gated reloads. Main thread. Logs one "MODS: scope: <phase>: ..." line. Returns 1
  * applied, 0 nothing pending, -1 refused (off the main thread). */
 int sh_modserve_scope_apply(const char *phase);

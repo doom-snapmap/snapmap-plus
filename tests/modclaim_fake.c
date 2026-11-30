@@ -195,11 +195,5 @@ size_t modclaim_held(char (**out)[MODNET_HASH_HEX + 1])
     return 0;
 }
 
-int modclaim_asked(modclaim_asked_fn fn, void *context, const modnet_io *io, char **why)
-{
-    (void)fn; (void)context; (void)io; (void)why;
-    return MODNET_OK;
-}
-
 void modclaim_set_account_name(const char *name) { (void)name; }
 void modclaim_key_offer(int pending) { (void)pending; }

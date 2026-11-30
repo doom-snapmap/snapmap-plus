@@ -9,8 +9,9 @@
 #include "../src/backend/modnet.h"
 #include "../src/backend/modcache.h"
 #include "../src/backend/modpin.h"
-#include "../src/backend/modstore.h"
+#include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
+#include "../src/backend/mp_json.h"
 #include "../src/backend/config.h"
 #include "../src/backend/nav_bake.h"
 #include "../src/backend/script/script_runtime.h"
@@ -222,11 +223,11 @@ static void rows_pinned(int with_marauder)
     sh_modmanifest_row_free(&row);
 }
 
-/* A pinned row of a whole mod (root "*"): the mod itself is what the map uses. */
+/* A pinned row of a mod's map unit alone (the map root): the mod itself is what the map uses. */
 static void rows_whole(void)
 {
     sh_modmanifest_row row;
-    const char *roots[1] = { "*" };
+    const char *roots[1] = { "map" };
     const char *units[1] = { UNIT_T };
     sh_modmanifest_list_free(&g_rows);
     memset(&row, 0, sizeof row);
@@ -596,7 +597,7 @@ int main(int argc, char **argv)
         fc_set_unit(UNIT_T, MODCLAIM_HELD, 0);
     }
 
-    printf("-- a whole mod neither here nor in the store is named by the mod itself\n");
+    printf("-- a mod's map unit neither here nor in the store is named by the mod itself\n");
     {
         int starts = F.starts;
         rows_whole();
@@ -640,7 +641,7 @@ int main(int argc, char **argv)
             CHECK(engine_save() == 1);
             CHECK(strstr(g_log + mark, "the published copy carries 1 pinned row(s)") != NULL);
             CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"unavailable\""));
-            CHECK(!strstr(g_uploaded, "\"local\":true") && strstr(g_uploaded, "\"objects\":{}"));
+            CHECK(!strstr(g_uploaded, "\"local\":true") && strstr(g_uploaded, "\"units\":{}"));
             CHECK(strstr(g_uploaded, "\"unavailable\":[\"mods/hellguar/entities/ai/hellguard\"]"));
         }
         sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev1");
@@ -904,8 +905,8 @@ int main(int argc, char **argv)
         }
         CHECK(F.starts == starts + 1);
         CHECK(engine_save() == 1);
-        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"objects\""));
-        CHECK(strstr(g_uploaded, "\"objects\"") && !strstr(g_uploaded, "\"local\":true"));
+        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"units\""));
+        CHECK(strstr(g_uploaded, "\"units\"") && !strstr(g_uploaded, "\"local\":true"));
         {
             size_t ul = 0;
             char *other;
@@ -978,7 +979,7 @@ int main(int argc, char **argv)
         strcpy_s(now, sizeof now, g_fc.claim_units[0]);
         CHECK(first[0] && now[0] && strcmp(first, now));
         CHECK(g_fc.releases == releases_before);
-        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"objects\""));
+        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"units\""));
 
         /* a build whose cloud-save read is not hooked: a map with mods is not published (players would get
          * stand-ins), with no hold and nothing asked of the store */
@@ -1066,8 +1067,8 @@ int main(int argc, char **argv)
     printf("-- PublishAfterSave refuses a text over the service bound and an unreadable mod list\n");
     {
         static const char BAD[] = "{\"name\":\"t\",\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
-            "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"NOT A SALT\",\"name\":\"Hell Guards\",\"size\":1,"
-            "\"names\":[]}]}}";
+            "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"NOT A SALT\",\"name\":\"Hell Guards\",\"size\":1,"
+            "\"roots\":[]}]}}";
         size_t len = 0, big_len = (size_t)SH_MODPUBLISH_TEXT_BOUND + 4096;
         char *text = rows_text(&g_rows, &len), *big = malloc(big_len + 1);
         int fails = F.fails;
@@ -1090,7 +1091,7 @@ int main(int argc, char **argv)
         /* the bound counts the snapmap-plus member: a map with navigation and no mods */
         {
             static const char head[] = "{\"name\":\"t\",\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
-                                       "\"snapmap-plus\":{\"format\":2,\"nav\":[{\"data\":[\"";
+                                       "\"snapmap-plus\":{\"format\":3,\"nav\":[{\"data\":[\"";
             static const char tail[] = "\"]}]}}";
             size_t n2 = (size_t)SH_MODPUBLISH_TEXT_BOUND + 100;
             char *nav = malloc(n2 + 1);
@@ -1170,22 +1171,57 @@ int main(int argc, char **argv)
         sh_modpublish_poll();
         CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 0);
         CHECK(strstr(g_log, "published less than 60 minute(s) ago") != NULL);
+        /* the young link keeps the delete's mark in the record, to be asked about at a later delete */
+        CHECK(section_contains(store, "links", "\"deleted\":\"cloud-g\""));
+        sh_modpublish_deleted("local-x", "cloud-x");
+        CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 0);   /* still too young */
         sh_modpublish_test_set_link_min_age(0);
 
-        sh_modpublish_deleted("local-x", "cloud-x");
-        CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 0);
-        sh_modpublish_deleted("local-h", "");
-        CHECK(F.queries == queries && strstr(g_log, "no cloud-saved id") != NULL);
+        printf("-- a link too young at its delete is asked about at each later delete until an answer settles it\n");
+        {
+            size_t mark = g_log_n;
+            sh_modpublish_deleted("local-x", "cloud-x");
+            CHECK(sh_modpublish_test_delete_checks() == 1 &&
+                  strstr(g_log + mark, "1 claimed item(s) of maps deleted earlier are asked about again") != NULL);
+            sh_modpublish_deleted("local-x", "cloud-x");
+            CHECK(sh_modpublish_test_delete_checks() == 1);   /* an item in flight is not asked about twice */
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-g"));
+            sh_modpublish_published_result(F.query_ticket, 0, NULL, 0);
+            sh_modpublish_poll();
+            /* no answer settles nothing: the mark stays */
+            CHECK(sh_modpublish_test_delete_checks() == 0 && section_contains(store, "links", "\"deleted\":\"cloud-g\""));
+            sh_modpublish_deleted("local-x", "cloud-x");
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 2 && !strcmp(F.query_cloud, "cloud-g"));
+            sh_modpublish_published_result(F.query_ticket, 1, still, 2);
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(modclaim_known("ggggggggggggggggggggggg7") && !section_contains(store, "links", "\"deleted\""));
+            sh_modpublish_deleted("local-x", "cloud-x");
+            CHECK(sh_modpublish_test_delete_checks() == 0);   /* settled: not asked about again */
+            queries = F.queries;
+        }
 
-        sh_modpublish_deleted("local-g", "cloud-g");
-        CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 1);
-        sh_modpublish_poll();
-        CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-g"));
-        sh_modpublish_published_result(F.query_ticket, 1, still, 2);
-        sh_modpublish_poll();
-        PUMP_UNTIL(idle_all());
-        CHECK(sh_modpublish_test_delete_checks() == 0 && modclaim_known("ggggggggggggggggggggggg7"));
-        CHECK(strstr(g_log, "0 claim(s) released, 1 kept (still published)") != NULL);
+        {
+            size_t mark = g_log_n;
+            sh_modpublish_deleted("local-h", "");
+            CHECK(F.queries == queries && strstr(g_log + mark, "no cloud-saved id") != NULL);
+            CHECK(!section_contains(store, "links", "\"deleted\""));   /* nothing to ask about: no mark */
+        }
+
+        {
+            size_t mark = g_log_n;
+            sh_modpublish_deleted("local-g", "cloud-g");
+            CHECK(F.queries == queries && sh_modpublish_test_delete_checks() == 1);
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-g"));
+            sh_modpublish_published_result(F.query_ticket, 1, still, 2);
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(sh_modpublish_test_delete_checks() == 0 && modclaim_known("ggggggggggggggggggggggg7"));
+            CHECK(strstr(g_log + mark, "0 claim(s) released, 1 kept (still published)") != NULL);
+        }
         {
             const char *page[30];
             for (int i = 0; i < 30; i++) page[i] = "zzzzzzzzzzzzzzzzzzzzzzz9";
@@ -1194,12 +1230,16 @@ int main(int argc, char **argv)
             sh_modpublish_published_result(F.query_ticket, 1, page, 30);
             sh_modpublish_poll();
             CHECK(strstr(g_log, "answered a full page of 30 published item(s); 1 claim(s) kept") != NULL);
+            CHECK(section_contains(store, "links", "\"deleted\":\"cloud-g\""));   /* a full page judges nothing */
         }
-        sh_modpublish_deleted("", "cloud-g");
-        sh_modpublish_poll();
-        sh_modpublish_published_result(F.query_ticket, 0, NULL, 0);
-        sh_modpublish_poll();
-        CHECK(sh_modpublish_test_delete_checks() == 0 && strstr(g_log, "check for 'cloud-g' failed") != NULL);
+        {
+            size_t mark = g_log_n;
+            sh_modpublish_deleted("", "cloud-g");
+            sh_modpublish_poll();
+            sh_modpublish_published_result(F.query_ticket, 0, NULL, 0);
+            sh_modpublish_poll();
+            CHECK(sh_modpublish_test_delete_checks() == 0 && strstr(g_log + mark, "check for 'cloud-g' failed") != NULL);
+        }
         sh_modpublish_deleted("", "cloud-g");
         sh_modpublish_poll();
         sh_modpublish_test_age_delete_checks(SH_MODPUBLISH_DELETE_CHECK_MS + 1000);
@@ -1214,12 +1254,15 @@ int main(int argc, char **argv)
         CHECK(modclaim_known("ggggggggggggggggggggggg7"));
 
         releases = g_fc.releases;
-        sh_modpublish_deleted("local-g", "cloud-g");
-        sh_modpublish_poll();
-        sh_modpublish_published_result(F.query_ticket, 1, other, 1);
-        PUMP_UNTIL(idle_all() && !modclaim_known("ggggggggggggggggggggggg7"));
-        CHECK(!modclaim_known("ggggggggggggggggggggggg7") && g_fc.releases == releases + 1);
-        CHECK(strstr(g_log, "1 claim(s) released, 0 kept") != NULL);
+        {
+            size_t mark = g_log_n;
+            sh_modpublish_deleted("local-g", "cloud-g");
+            sh_modpublish_poll();
+            sh_modpublish_published_result(F.query_ticket, 1, other, 1);
+            PUMP_UNTIL(idle_all() && !modclaim_known("ggggggggggggggggggggggg7"));
+            CHECK(!modclaim_known("ggggggggggggggggggggggg7") && g_fc.releases == releases + 1);
+            CHECK(strstr(g_log + mark, "1 claim(s) released, 0 kept") != NULL);
+        }
         CHECK(!section_contains(store, "links", "ggggggggggggggggggggggg7") &&
               section_contains(store, "links", "hhhhhhhhhhhhhhhhhhhhhhh8"));
         queries = F.queries;
@@ -1228,6 +1271,46 @@ int main(int argc, char **argv)
         sh_modpublish_unpublished("hhhhhhhhhhhhhhhhhhhhhhh8");
         PUMP_UNTIL(idle_all());
         CHECK(!section_contains(store, "links", "hhhhhhhhhhhhhhhhhhhhhhh8"));
+    }
+
+    printf("-- a delete asks about every claimed item its map links, however many\n");
+    {
+        enum { MANY = 20 };
+        char refs[MANY][32];
+        const char *published[1];
+        char *text = NULL;
+        mpj *links = NULL;
+        size_t len = 0;
+        int releases = g_fc.releases, queries = F.queries;
+        size_t mark = g_log_n;
+        CHECK(sh_mb_record_get(store, "links", &text) == 1 && text && (links = mpj_parse(text, strlen(text))) != NULL);
+        free(text);
+        CHECK(g_fc.nknown + MANY <= FC_MAX);
+        for (int i = 0; links && i < MANY && g_fc.nknown < FC_MAX; i++) {
+            mpj *link = mpj_new(MPJ_OBJ);
+            _snprintf_s(refs[i], sizeof refs[i], _TRUNCATE, "mmmmmmmmmmmmmmmmmmmmmm%02d", i);
+            CHECK(link && mpj_set(link, "at", mpj_new_int(1)) && mpj_set(link, "cloud", mpj_new_str("cloud-m")) &&
+                  mpj_set(link, "local", mpj_new_str("local-m")) && mpj_set(links, refs[i], link));
+            strcpy_s(g_fc.known[g_fc.nknown++], sizeof g_fc.known[0], refs[i]);
+        }
+        text = links ? mpj_dump(links, &len) : NULL;
+        CHECK(text && sh_mb_record_put(store, "links", text));
+        free(text);
+        mpj_free(links);
+        published[0] = refs[0];
+        sh_modpublish_deleted("local-m", "cloud-m");
+        CHECK(sh_modpublish_test_delete_checks() == 1);
+        sh_modpublish_poll();
+        CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-m"));
+        CHECK(strstr(g_log + mark, "checking whether the 20 claimed item(s) published from 'cloud-m'") != NULL);
+        sh_modpublish_published_result(F.query_ticket, 1, published, 1);
+        sh_modpublish_poll();
+        PUMP_UNTIL(idle_all() && g_fc.releases == releases + MANY - 1);
+        CHECK(g_fc.releases == releases + MANY - 1 && modclaim_known(refs[0]) && !modclaim_known(refs[MANY - 1]));
+        CHECK(strstr(g_log + mark, "19 claim(s) released, 1 kept (still published)") != NULL);
+        sh_modpublish_unpublished(refs[0]);
+        PUMP_UNTIL(idle_all());
+        CHECK(!section_contains(store, "links", "mmmmmmmmmmmmmmmmmmmmmm"));
     }
 
     printf("-- every local save makes the search tag match it: present with rows, absent without\n");
@@ -1243,7 +1326,7 @@ int main(int argc, char **argv)
         CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 2 && F.untag_calls == untags + 1 && !F.tags_present);
         CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 0 && F.untag_calls == untags + 2);
         {
-            static const char RESIZED[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":2,\"mods\":["
+            static const char RESIZED[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":["
                                           "{\"mod\":\"snapmap-plus\",\"name\":\"Snapmap+\",\"uses\":[\"module-sizes\"]}]}}";
             sh_modpublish_save_seen(RESIZED, sizeof RESIZED - 1);
             CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 1 && F.tags_present);
@@ -1298,8 +1381,8 @@ int main(int argc, char **argv)
             "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\",\"inherit\":\"mods/pk7salt1/tyrant\","
             "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
             "\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-            ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"pk7salt1\",\"name\":\"Eternal Demons\",\"size\":42,"
-            "\"objects\":{\"entities/tyrant\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}}";
+            ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"pk7salt1\",\"name\":\"Eternal Demons\",\"size\":42,"
+            "\"units\":{\"entities/tyrant\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}}";
         static const char VANILLA_TEXT[] =
             "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}}";
         char mods[MAX_PATH * 2];

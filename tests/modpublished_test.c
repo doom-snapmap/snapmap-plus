@@ -37,8 +37,8 @@ static int g_failed, g_checks;
     "\"name\":\"" name "\",\"~type\":\"snapVarInfo_t\"},\"initialValue\":\"" value "\",\"~type\":\"snapVarString_t\"}"
 /* A local row (format 2): a mod this computer's folder serves, with no unit to fetch. */
 #define ROW(salt, name) \
-    "{\"mod\":\"" salt "\",\"name\":\"" name "\",\"size\":42,\"local\":true,\"names\":[]}"
-#define MEMBER(rows) ",\"snapmap-plus\":{\"format\":2,\"mods\":[" rows "]}"
+    "{\"mod\":\"" salt "\",\"name\":\"" name "\",\"size\":42,\"local\":true,\"roots\":[]}"
+#define MEMBER(rows) ",\"snapmap-plus\":{\"format\":3,\"mods\":[" rows "]}"
 
 static const char VANILLA[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,1],\"string\":["
@@ -50,7 +50,7 @@ static const char ONE_MOD[] =
 static const char ONE_PLACED[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
     MEMBER("{\"mod\":\"" SALT_A "\",\"name\":\"alex.pink-imp\",\"size\":42,\"local\":true,"
-           "\"names\":[\"mods/" SALT_A "/imp\"]}") "}";
+           "\"roots\":[\"mods/" SALT_A "/imp\"]}") "}";
 static const char TWO_MODS[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
     MEMBER(ROW(SALT_A, "alex.pink-imp") "," ROW(SALT_B, "bob.room")) "}";
@@ -156,6 +156,9 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     }
     return 1;
 }
+size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
+{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context)
 {
@@ -482,24 +485,24 @@ static const char PINNED_MAP[] =
     "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\",\"inherit\":\"mods/" SALT_A "/tyrant\","
     "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
     "\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-    ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
-    "\"objects\":{\"entities/tyrant\":\"" HASH_A "\"}}]}}";
+    ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
+    "\"units\":{\"entities/tyrant\":\"" HASH_A "\"}}]}}";
 static const char PINNED_LONG[] =
     "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\",\"inherit\":\"mods/" SALT_A "/tyrant\","
     "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
     "\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-    ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"The Very Long Named Collection of Demons\",\"size\":42,"
-    "\"objects\":{\"entities/tyrant\":\"" HASH_A "\"}}]}}";
+    ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"The Very Long Named Collection of Demons\",\"size\":42,"
+    "\"units\":{\"entities/tyrant\":\"" HASH_A "\"}}]}}";
 static const char PINNED_TWO[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-    ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
-    "\"objects\":{\"entities/tyrant\":\"" HASH_A "\"}},{\"mod\":\"" SALT_B "\",\"name\":\"Bob Room\",\"size\":42,"
-    "\"objects\":{\"entities/crate\":\"" HASH_B "\"}}]}}";
+    ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
+    "\"units\":{\"entities/tyrant\":\"" HASH_A "\"}},{\"mod\":\"" SALT_B "\",\"name\":\"Bob Room\",\"size\":42,"
+    "\"units\":{\"entities/crate\":\"" HASH_B "\"}}]}}";
 /* One pinned row and one local row (format 2 "local": a folder this computer does not have, no unit to fetch). */
 static const char PINNED_AND_LOCAL[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-    ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
-    "\"objects\":{\"entities/tyrant\":\"" HASH_A "\"}},{\"mod\":\"" SALT_B "\",\"name\":\"Bob Room\",\"size\":42,"
+    ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
+    "\"units\":{\"entities/tyrant\":\"" HASH_A "\"}},{\"mod\":\"" SALT_B "\",\"name\":\"Bob Room\",\"size\":42,"
     "\"local\":true}]}}";
 
 /* No guard stops a map from loading: a local row that places nothing and whose mod is not here (a mod used map-wide
@@ -1484,8 +1487,8 @@ static void rawmap_pinned_rows_reach_the_content_step(void)
         "{\"entities\":[{\"entityDef\":{\"className\":\"idProp_Coop\",\"inherit\":\"mods/" SALT_A "/crate\","
         "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
         "\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-        ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Pink\",\"size\":42,"
-        "\"objects\":{\"entities/crate\":\"" HASH_A "\"}}]}}";
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Pink\",\"size\":42,"
+        "\"units\":{\"entities/crate\":\"" HASH_A "\"}}]}}";
     sh_modmanifest_list rows;
     printf("-- a rawmap's pinned rows reach the content step before its hold\n");
     reset();

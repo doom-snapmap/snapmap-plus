@@ -30,7 +30,7 @@ void backend_log(const char *s) { (void)s; logs++; }
     "\"boolean\":[],\"string\":[" strings "],\"~type\":\"idSnapVariables\"},\"version\":111" member "}"
 #define MAP(alloc, strings) MAPM(alloc, strings, "")
 /* The member as a save writes it (map_carrier.h). */
-#define SET(body) ",\"snapmap-plus\":{\"format\":2,\"settings\":{" body "}}"
+#define SET(body) ",\"snapmap-plus\":{\"format\":3,\"settings\":{" body "}}"
 #define BOTH SET("\"render\":\"4;0\",\"bounds\":\"1;32671\"")
 
 static void on_both(sh_map_settings *s)
@@ -102,9 +102,9 @@ int main(void)
     {
         read_settings(MAPM("0", "", SET("\"render\":\"garbage\",\"bounds\":\"1;20000\"")), &s, &r);
         assert(r.member && r.refused == 2 && !sh_map_render_unlocked(&s.render) && s.bounds.limit == 0);
-        read_settings(MAPM("0", "", ",\"snapmap-plus\":{\"format\":2,\"mods\":[]}"), &s, &r);
+        read_settings(MAPM("0", "", ",\"snapmap-plus\":{\"format\":3,\"mods\":[]}"), &s, &r);
         assert(!r.member && !sh_map_render_unlocked(&s.render) && !sh_map_bounds_overrides(&s.bounds));
-        read_settings(MAPM("0", "", ",\"snapmap-plus\":{\"format\":2,\"settings\":[]}"), &s, &r);
+        read_settings(MAPM("0", "", ",\"snapmap-plus\":{\"format\":3,\"settings\":[]}"), &s, &r);
         assert(!r.member && !sh_map_render_unlocked(&s.render));
         /* A variable named like a setting is the author's text here: nothing reads it. */
         s = on;
@@ -125,7 +125,7 @@ int main(void)
         HeapFree(GetProcessHeap(), 0, b);
         /* A root with no member at all gains one without a leading comma. */
         b = put("{}", &on, &r);
-        assert(b && !strcmp(b, "{\"snapmap-plus\":{\"format\":2,\"settings\":{\"render\":\"4;0\",\"bounds\":\"1;32671\"}}}"));
+        assert(b && !strcmp(b, "{\"snapmap-plus\":{\"format\":3,\"settings\":{\"render\":\"4;0\",\"bounds\":\"1;32671\"}}}"));
         HeapFree(GetProcessHeap(), 0, b);
     }
 
@@ -141,7 +141,7 @@ int main(void)
         assert(b && !strcmp(b,
             "{\n  \"variables\": {\n    \"allocCount\": [0, 0, 0, 0, 1],\n    \"string\": [\n"
             "      {\"info\": {\"name\": \"String 1\", \"~type\": \"snapVarInfo_t\"}, \"initialValue\": \"x\"}\n"
-            "    ]\n  },\"snapmap-plus\":{\"format\":2,\"settings\":{\"render\":\"4;0\"}}\n}\n"));
+            "    ]\n  },\"snapmap-plus\":{\"format\":3,\"settings\":{\"render\":\"4;0\"}}\n}\n"));
         read_settings(b, &s, &r);
         assert(r.member && sh_map_render_unlocked(&s.render));
         HeapFree(GetProcessHeap(), 0, b);

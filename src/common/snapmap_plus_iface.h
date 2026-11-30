@@ -251,13 +251,13 @@ typedef struct sh_prefab_grab_info {
 } sh_prefab_grab_info;
 typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_info *out); /* +0x358 (ext 30) */
 /* Module prefabs: Blueprint modules saved with their entities and placed in another map's Blueprint mode
- * (backend/module_prefab.c, prefab_mods.c). Details and the mods a prefab needs live in the prefab file's "snapmapPlus"
+ * (backend/module_prefab.c, prefab_mods.c). Details and the mods a prefab needs live in the prefab file's "snapmap-plus"
  * block (backend/prefab_block.h), with earlier prefabs refused, and cross as a
  * flat view {"desc","tags",...summary...,"mods"}. SAVE, CHECK, MODS_RESOLVE, EXPORT and IMPORT marshal to the game
  * thread and wait, so never call them from it; the other ops run on any thread. */
 /* Fills blueprint (Blueprint state 1) and entity_mode (Object Mode, state 2); 1, or 0 when no editor is open. */
 #define SH_MODULE_PREFAB_STATE  1
-/* Cut the selected modules out of the open map and write them to path with a snapmapPlus block; out is the view.
+/* Cut the selected modules out of the open map and write them to path with a snapmap-plus block; out is the view.
  * 1 saved, -1 failed, -2 not in Blueprint, -3 no module selected. */
 #define SH_MODULE_PREFAB_SAVE   2
 /* Validate text (a module prefab file) against the editor's module palette, Grid Room sizes and served mod modules,
@@ -268,7 +268,7 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
 #define SH_MODULE_PREFAB_STATUS 4
 /* The PLACE module check for text without placing; out is {"checked":true,"count":N,"missing":[...],"status":"..."}
  * or {"checked":false}. Returns the missing count, -1 when it could not check; a module provided by a row of text's
- * snapmapPlus block is not missing. */
+ * snapmap-plus block is not missing. */
 #define SH_MODULE_PREFAB_CHECK  5
 /* text: the prefab the engine just serialized; path: its file. Writes a fresh block of mod rows (the map manifest's
  * save-time closure over the prefab) into the file; out is the view. Returns the row count, -1 failed (file unchanged). */
@@ -361,7 +361,7 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call); /* +0x
 #define SH_MODS_ACT_UNINSTALL_PREVIEW  11    /* arg: a folder: what UNINSTALL would do; changes nothing */
 #define SH_MODS_ACT_MAP_REMOVE         12    /* arg: a folder (or the salt of a row not installed): remove it from the open map */
 #define SH_MODS_ACT_MAP_REMOVE_PREVIEW 13    /* arg: as MAP_REMOVE: what it would do; changes nothing */
-#define SH_MODS_ACT_MAP_ADD            16    /* arg: a folder: attach the mod to the open map (a map-level row) */
+#define SH_MODS_ACT_MAP_ADD            16    /* arg: a folder: use the mod in the whole open map (its row names the map root) */
 #define SH_MODS_ACT_CHOOSE             18    /* arg: "<slot>\t<salt>": the open map's registry choice (an empty salt clears) */
 #define SH_MODS_ACT_FILES              20    /* arg: a folder: its files (read-only; no fresh list follows) */
 #define SH_MODS_ACT_FILE_TEXT          21    /* arg: "<folder>\t<path below the folder>": one text file (read-only; no list) */
