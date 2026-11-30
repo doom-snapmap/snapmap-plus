@@ -146,13 +146,18 @@ typedef struct sh_mb_resolver {
 #define SH_MB_STOCK_OK          1
 #define SH_MB_STOCK_MISMATCH    2      /* the entry exists with other bytes */
 
+/* How many of a file's first bytes a build hands the stock reader with its hash (the whole file when shorter). */
+#define SH_MB_STOCK_HEAD 256
+
 typedef struct sh_mb_stock_ops {
     void *context;
     /* An installed entry whose bytes are `size` bytes hashing to `sha256`,
      * preferring `request` itself: SH_MB_STOCK_OK with its path in `source`,
-     * ABSENT or UNAVAILABLE. */
+     * ABSENT or UNAVAILABLE. `head` is the file's first `head_len` bytes
+     * (min(size, SH_MB_STOCK_HEAD)), or NULL: with it the reader rules out a
+     * same-size entry by its first bytes and hashes only the ones that agree. */
     int (*match)(void *context, const char *request, unsigned long long size, const char *sha256,
-                 char **source);
+                 const unsigned char *head, size_t head_len, char **source);
     /* Hash the installed entry `source`: OK with sha256 and size, ABSENT or UNAVAILABLE. */
     int (*identify)(void *context, const char *source, char sha256[SH_MB_HASH_HEX + 1],
                     unsigned long long *size);
@@ -169,6 +174,9 @@ typedef struct sh_mb_stock_ops {
     /* Every installed archive path starting with `prefix` (lower case), passed to `fn` (a path several rows
      * hold may come more than once): OK or UNAVAILABLE. May be NULL. */
     int (*list)(void *context, const char *prefix, void (*fn)(void *fn_context, const char *path), void *fn_context);
+    /* The files a build is about to match, by request path and size: the reader may fetch what it needs to answer
+     * them together. Changes no answer. May be NULL. */
+    void (*expect)(void *context, const char *const *requests, const unsigned long long *sizes, size_t count);
 } sh_mb_stock_ops;
 
 /* Register the installed-content reader (copied; NULL clears). Without one the builder emits no pointers, and

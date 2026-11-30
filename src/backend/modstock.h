@@ -3,7 +3,8 @@
  * sync-flush DEFLATE, raw_deflate.h) and loose files under <doom>\base\ and <doom>\. Both indexes load once, on
  * the first question, into one immutable table (about 160,000 rows, 23 MB), so reads are thread-safe. Matching is
  * by size first, then the file's own path, its path without the mods/<salt>/ segment, then same-size entries of
- * the same extension, so a build hashes only the bytes that become pointers. */
+ * the same extension whose first bytes are the file's, so a build hashes only the entries that can become
+ * pointers. */
 #ifndef SNAPMAP_PLUS_MODSTOCK_H
 #define SNAPMAP_PLUS_MODSTOCK_H
 
@@ -21,7 +22,11 @@ void sh_modstock_set_install(const char *doom_root);
 void sh_modstock_register(void);
 
 /* The operations themselves (modbundle.h sh_mb_stock_ops semantics). */
-int sh_modstock_match(const char *request, unsigned long long size, const char *sha256, char **source);
+int sh_modstock_match(const char *request, unsigned long long size, const char *sha256, const unsigned char *head,
+                      size_t head_len, char **source);
+/* Before a build matches these files: read, together, the first bytes of every installed entry one of them could be
+ * a renamed copy of, so the matches that follow read nothing more to rule those entries out. */
+void sh_modstock_expect(const char *const *requests, const unsigned long long *sizes, size_t count);
 int sh_modstock_identify(const char *source, char sha256[SH_MB_HASH_HEX + 1], unsigned long long *size);
 int sh_modstock_verify(const char *source, const char *sha256, unsigned long long *size);
 int sh_modstock_read(const char *source, const char *sha256, unsigned char **bytes, size_t *len);
@@ -44,6 +49,7 @@ typedef struct sh_modstock_stats {
     unsigned long long table_bytes; /* memory the table holds */
     double load_ms;
     unsigned slices_hashed;         /* distinct archive slices hashed */
+    unsigned heads_read;            /* distinct archive rows whose first bytes were read to rule them in or out */
     unsigned long long bytes_hashed;/* decoded bytes hashed (slices and loose files) */
     unsigned reads;                 /* successful reads */
     char *cause;                    /* why the table is unavailable (malloc'd, "" when it is) */

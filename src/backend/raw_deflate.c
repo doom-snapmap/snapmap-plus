@@ -184,11 +184,14 @@ static const unsigned short DEXT[30] = {
     0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13
 };
 
-/* The decoder body, shared by both entry points: with `exact` the output length must equal `dst_len`, otherwise it
+/* The decoder body, shared by the entry points: with `exact` the output length must equal `dst_len`, otherwise it
  * is only a capacity (a saved map's `map.decl` is zlib(rawmap JSON) with no length recorded). Stream validation is
- * identical in both: complete BFINAL or Z_SYNC_FLUSH form, zero padding, no trailing or concatenated bytes. */
+ * identical in both: complete BFINAL or Z_SYNC_FLUSH form, zero padding, no trailing or concatenated bytes.
+ * With `head` nothing is validated: decoding stops when `dst_len` bytes are out, the input ends or it stops reading
+ * as DEFLATE, and the bytes decoded so far are the answer. */
+#define INF_STOP return head ? out : 0
 static size_t inflate_body(const unsigned char *src, size_t src_len,
-                           unsigned char *dst, size_t dst_len, int exact, int *valid)
+                           unsigned char *dst, size_t dst_len, int exact, int head, int *valid)
 {
     inf_t s;
     size_t out = 0;
@@ -203,23 +206,30 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
         unsigned final, type;
         final = inf_bits(&s, 1);
         type = inf_bits(&s, 2);
-        if (s.exhausted) return 0;
+        if (s.exhausted) INF_STOP;
         if (type == 0) {
             unsigned len, nlen;
-            if (!inf_align_zero(&s)) return 0;
-            if (s.len - s.pos < 4u) return 0;
+            if (!inf_align_zero(&s)) INF_STOP;
+            if (s.len - s.pos < 4u) INF_STOP;
             len = (unsigned)s.src[s.pos] | ((unsigned)s.src[s.pos + 1] << 8);
             nlen = (unsigned)s.src[s.pos + 2] | ((unsigned)s.src[s.pos + 3] << 8);
             s.pos += 4;
-            if ((len ^ 0xffffu) != nlen || len > s.len - s.pos || len > dst_len - out)
-                return 0;
+            if ((len ^ 0xffffu) != nlen) INF_STOP;
+            if (len > s.len - s.pos || len > dst_len - out) {
+                size_t take = len;
+                if (!head) return 0;
+                if (take > s.len - s.pos) take = s.len - s.pos;
+                if (take > dst_len - out) take = dst_len - out;
+                memcpy(dst + out, s.src + s.pos, take);
+                return out + take;
+            }
             memcpy(dst + out, s.src + s.pos, len);
             s.pos += len;
             out += len;
             if (!final && !len && nlen == 0xffffu) {
                 /* Doom's gameresources slices are zlib Z_SYNC_FLUSH fragments ending right after this non-final
                  * empty stored block; no second stream or trailing byte is tolerated. */
-                if ((exact && out != dst_len) || s.pos != s.len) return 0;
+                if ((exact && out != dst_len) || s.pos != s.len) INF_STOP;
                 if (valid) *valid = 1;
                 return out;
             }
@@ -233,7 +243,7 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
                 for (; i < 288; ++i) l[i] = 8;
                 for (i = 0; i < 30; ++i) d[i] = 5;
                 if (!huff_build(&lit, l, 288, HUFF_LITERAL_LENGTH) ||
-                    !huff_build(&dist, d, 30, HUFF_FIXED_DISTANCE)) return 0;
+                    !huff_build(&dist, d, 30, HUFF_FIXED_DISTANCE)) INF_STOP;
             } else {
                 static const unsigned char ord[19] = {
                     16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15
@@ -245,23 +255,23 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
                 huff_t clh;
                 unsigned i;
                 if (s.exhausted || nlen > 286u || ndist > 30u || nlen + ndist > 320u)
-                    return 0;
+                    INF_STOP;
                 memset(cl, 0, sizeof(cl));
                 for (i = 0; i < ncode; ++i) cl[ord[i]] = (unsigned char)inf_bits(&s, 3);
-                if (s.exhausted || !huff_build(&clh, cl, 19, HUFF_CODE_LENGTH)) return 0;
+                if (s.exhausted || !huff_build(&clh, cl, 19, HUFF_CODE_LENGTH)) INF_STOP;
                 memset(lens, 0, sizeof(lens));
                 i = 0;
                 while (i < nlen + ndist) {
                     int sym = huff_decode(&s, &clh);
                     unsigned repeat;
                     unsigned char value;
-                    if (sym < 0) return 0;
+                    if (sym < 0) INF_STOP;
                     if (sym < 16) {
                         lens[i++] = (unsigned char)sym;
                         continue;
                     }
                     if (sym == 16) {
-                        if (!i) return 0;
+                        if (!i) INF_STOP;
                         value = lens[i - 1];
                         repeat = 3u + inf_bits(&s, 2);
                     } else if (sym == 17) {
@@ -270,8 +280,8 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
                     } else if (sym == 18) {
                         value = 0;
                         repeat = 11u + inf_bits(&s, 7);
-                    } else return 0;
-                    if (s.exhausted || repeat > nlen + ndist - i) return 0;
+                    } else INF_STOP;
+                    if (s.exhausted || repeat > nlen + ndist - i) INF_STOP;
                     while (repeat--) lens[i++] = value;
                 }
                 /* Symbol 256 is the mandatory end-of-block code. A tree that
@@ -279,14 +289,16 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
                  * its canonical code space is otherwise valid. */
                 if (!lens[256] ||
                     !huff_build(&lit, lens, nlen, HUFF_LITERAL_LENGTH) ||
-                    !huff_build(&dist, lens + nlen, ndist, HUFF_DISTANCE)) return 0;
+                    !huff_build(&dist, lens + nlen, ndist, HUFF_DISTANCE)) INF_STOP;
             }
 
             for (;;) {
-                int sym = huff_decode(&s, &lit);
-                if (sym < 0) return 0;
+                int sym;
+                if (head && out == dst_len) return out;
+                sym = huff_decode(&s, &lit);
+                if (sym < 0) INF_STOP;
                 if (sym < 256) {
-                    if (out >= dst_len) return 0;
+                    if (out >= dst_len) INF_STOP;
                     dst[out++] = (unsigned char)sym;
                 } else if (sym == 256) {
                     break;
@@ -294,42 +306,52 @@ static size_t inflate_body(const unsigned char *src, size_t src_len,
                     unsigned len, distance;
                     int ds;
                     sym -= 257;
-                    if (sym < 0 || sym >= 29) return 0;
+                    if (sym < 0 || sym >= 29) INF_STOP;
                     len = LBASE[sym] + inf_bits(&s, LEXT[sym]);
                     ds = huff_decode(&s, &dist);
-                    if (s.exhausted || ds < 0 || ds >= 30) return 0;
+                    if (s.exhausted || ds < 0 || ds >= 30) INF_STOP;
                     distance = DBASE[ds] + inf_bits(&s, DEXT[ds]);
-                    if (s.exhausted || distance > out || len > dst_len - out) return 0;
+                    if (s.exhausted || distance > out) INF_STOP;
+                    if (len > dst_len - out) {
+                        if (!head) return 0;
+                        len = (unsigned)(dst_len - out);
+                    }
                     while (len--) {
                         dst[out] = dst[out - distance];
                         out++;
                     }
                 }
             }
-        } else return 0;
+        } else INF_STOP;
         if (final) {
-            if ((exact && out != dst_len) || !inf_at_exact_end(&s)) return 0;
+            if ((exact && out != dst_len) || !inf_at_exact_end(&s)) INF_STOP;
             if (valid) *valid = 1;
             return out;
         }
     }
 }
+#undef INF_STOP
 
 size_t sh_inflate_raw(const unsigned char *src, size_t src_len,
                       unsigned char *dst, size_t dst_len)
 {
-    return inflate_body(src, src_len, dst, dst_len, 1, NULL);
+    return inflate_body(src, src_len, dst, dst_len, 1, 0, NULL);
 }
 
 size_t sh_inflate_raw_upto(const unsigned char *src, size_t src_len,
                            unsigned char *dst, size_t dst_cap)
 {
-    return inflate_body(src, src_len, dst, dst_cap, 0, NULL);
+    return inflate_body(src, src_len, dst, dst_cap, 0, 0, NULL);
+}
+
+size_t sh_inflate_raw_head(const unsigned char *src, size_t src_len, unsigned char *dst, size_t want)
+{
+    return inflate_body(src, src_len, dst, want, 0, 1, NULL);
 }
 
 int sh_inflate_raw_exact(const unsigned char *src, size_t src_len, unsigned char *dst, size_t dst_len)
 {
     int valid = 0;
-    inflate_body(src, src_len, dst, dst_len, 1, &valid);
+    inflate_body(src, src_len, dst, dst_len, 1, 0, &valid);
     return valid;
 }

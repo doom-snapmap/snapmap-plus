@@ -18,5 +18,10 @@ int sh_inflate_raw_exact(const unsigned char *src, size_t src_len,
 size_t sh_inflate_raw_upto(const unsigned char *src, size_t src_len,
                            unsigned char *dst, size_t dst_cap);
 
+/* The first bytes a slice decodes to, from its first `src_len` stored bytes: up to `want`, fewer when the input ends
+ * or stops reading as DEFLATE first. Validates nothing; the bytes returned are the ones a full decode starts with. */
+size_t sh_inflate_raw_head(const unsigned char *src, size_t src_len,
+                           unsigned char *dst, size_t want);
+
 
 #endif /* BACKEND_RAW_DEFLATE_H */

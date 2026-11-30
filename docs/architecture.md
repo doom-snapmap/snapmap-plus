@@ -1278,9 +1278,15 @@ segment cut (either spelling of the key; where a copy moved under a key came
 from), each time every row of the name in both archives (they hold different
 bytes under some names, and the one whose bytes match is named), then entries
 of the same size and extension elsewhere (a renamed copy, in size, extension,
-archive and name order until one matches; no count or byte budget: each
-slice is hashed at most once per process, so the game's own rows bound the
-work); measured on the
+archive and name order until one matches; no count or byte budget). A
+same-size entry is ruled out by its first 256 bytes (`SH_MB_STOCK_HEAD`,
+decoded from the first 2 KB of a compressed slice by `sh_inflate_raw_head`),
+which the builder hands over beside each file's hash; only an entry that
+starts as the file does is decoded whole and hashed, each slice at most once
+per process. Before it matches, a build names its files and sizes
+(`sh_mb_stock_ops.expect`) and the reader fetches the heads of every entry
+one of them could copy on 16 threads, so a first build after launch reads
+the archives no slower than the disk answers together. Measured on the
 owner's packs, a build hashes about the bytes that become pointers, never the
 archives. Installing a downloaded bundle resolves every pointer first, and a
 game that lacks the entry or holds other bytes (a different revision) refuses

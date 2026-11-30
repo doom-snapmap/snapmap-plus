@@ -1159,10 +1159,13 @@ static int k_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1],
     *size = strlen(t);
     return SH_MB_STOCK_OK;
 }
-static int k_match(void *c, const char *request, unsigned long long size, const char *sha256, char **source)
+static int k_match(void *c, const char *request, unsigned long long size, const char *sha256, const unsigned char *head,
+                   size_t head_len, char **source)
 {
     char sha[SH_MB_HASH_HEX + 1];
     unsigned long long n = 0;
+    (void)head;
+    (void)head_len;
     (void)c;
     if (k_identify(NULL, request, sha, &n) != SH_MB_STOCK_OK || n != size || strcmp(sha, sha256)) return SH_MB_STOCK_ABSENT;
     *source = _strdup(request);

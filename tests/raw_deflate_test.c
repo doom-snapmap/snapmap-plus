@@ -16,6 +16,16 @@ static int check_stream(const unsigned char *stream, size_t n, const unsigned ch
     CHECK(!sh_inflate_raw_exact(trailing, n + 1, out, size));
     CHECK(!sh_inflate_raw_exact(stream, n, out, size + 1));
     if (size) CHECK(!sh_inflate_raw_exact(stream, n, out, size - 1));
+    /* A head: the whole stream gives the first `want` bytes, and any cut of it gives no more than that and never a
+     * byte the whole stream would not. */
+    for (size_t want = 0; want <= size + 1; want += want < 8 || want + 8 > size ? 1 : 97) {
+        size_t full = want < size ? want : size;
+        CHECK(sh_inflate_raw_head(stream, n, out, want) == full && memcmp(out, plain, full) == 0);
+        for (size_t i = 0; i < n; ++i) {
+            size_t got = i ? sh_inflate_raw_head(stream, i, out, want) : 0;
+            CHECK(got <= full && memcmp(out, plain, got) == 0);
+        }
+    }
     return 0;
 }
 

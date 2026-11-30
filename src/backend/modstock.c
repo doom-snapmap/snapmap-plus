@@ -19,6 +19,9 @@
 #define MST_MAX_PINDEX     (64u << 20)
 #define MST_MAX_ROWS       1000000u
 #define MST_MAX_FIELD      4096u
+#define MST_HEAD_STORED    2048u   /* stored bytes read first to decode a compressed row's head */
+#define MST_FETCH_THREADS  16      /* readers of a build's candidate heads; a disk answers them together */
+#define MST_FETCH_MIN      64u     /* fewer unread heads than this are left to the match itself */
 
 /* Container order: SnapMap's own archive first, so a path both hold is named
  * by what SnapMap mounts; content found in either is accepted by its hash. */
@@ -49,10 +52,12 @@ static HANDLE g_files[MST_CONTAINERS][2];
 static double g_load_ms;
 static char *g_cause;                           /* why the table is unavailable (malloc'd), or NULL */
 
-static SRWLOCK g_memo_lock = SRWLOCK_INIT;      /* the per-row SHA-256 memo */
+static SRWLOCK g_memo_lock = SRWLOCK_INIT;      /* the per-row SHA-256 and head memos */
 static unsigned char (*g_sha)[32];
 static unsigned char *g_sha_done;
-static volatile LONG g_slices_hashed, g_reads;
+static uint64_t *g_head;                        /* FNV-1a 64 of a row's first min(size, SH_MB_STOCK_HEAD) bytes */
+static unsigned char *g_head_done;              /* 1 known, 2 the head could not be read */
+static volatile LONG g_slices_hashed, g_heads_read, g_reads;
 static volatile LONG64 g_bytes_hashed;
 
 static __inline char mst_fold(char c)
@@ -219,6 +224,8 @@ static void mst_free_table(void)
     AcquireSRWLockExclusive(&g_memo_lock);
     free(g_sha); g_sha = NULL;
     free(g_sha_done); g_sha_done = NULL;
+    free(g_head); g_head = NULL;
+    free(g_head_done); g_head_done = NULL;
     ReleaseSRWLockExclusive(&g_memo_lock);
 }
 
@@ -504,6 +511,175 @@ static int mst_row_sha(uint32_t index, unsigned char out[32])
     return 1;
 }
 
+static uint64_t mst_head_hash(const unsigned char *p, size_t n)
+{
+    uint64_t h = 1469598103934665603ull;
+    size_t i;
+    for (i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+/* The hash of a row's head (its first min(size, SH_MB_STOCK_HEAD) decoded bytes), read through `h` from as little
+ * of the archive as decodes them: 1, or 0 when they cannot be read. */
+static int mst_read_head(HANDLE h, const mst_row *r, uint64_t *hash)
+{
+    unsigned char out[SH_MB_STOCK_HEAD];
+    uint32_t want = r->size < SH_MB_STOCK_HEAD ? r->size : SH_MB_STOCK_HEAD, take;
+    if (r->size > SH_MODSTOCK_MAX_SLICE || r->zsize > SH_MODSTOCK_MAX_SLICE || !r->zsize) return 0;
+    if (!h || h == INVALID_HANDLE_VALUE) return 0;
+    if (r->zsize == r->size) {
+        if (!mst_pread(h, r->offset, out, want)) return 0;
+        *hash = mst_head_hash(out, want);
+        return 1;
+    }
+    for (take = r->zsize < MST_HEAD_STORED ? r->zsize : MST_HEAD_STORED;; take = r->zsize) {
+        unsigned char *stored = (unsigned char *)malloc(take);
+        size_t got = stored && mst_pread(h, r->offset, stored, take) ? sh_inflate_raw_head(stored, take, out, want) : 0;
+        free(stored);
+        if (got == want) { *hash = mst_head_hash(out, want); return 1; }
+        if (take == r->zsize) return 0;
+    }
+}
+
+/* Remember rows' heads: `state` 1 with the hash, 2 for a head that could not be read. */
+static void mst_head_put(const uint32_t *rows, const uint64_t *hash, const unsigned char *state, uint32_t count)
+{
+    uint32_t i;
+    AcquireSRWLockExclusive(&g_memo_lock);
+    if (!g_head) {
+        g_head = (uint64_t *)malloc((size_t)(g_nrows ? g_nrows : 1) * sizeof *g_head);
+        g_head_done = (unsigned char *)calloc(g_nrows ? g_nrows : 1, 1);
+        if (!g_head || !g_head_done) { free(g_head); free(g_head_done); g_head = NULL; g_head_done = NULL; }
+    }
+    for (i = 0; g_head && i < count; i++)
+        if (state[i] && !g_head_done[rows[i]]) { g_head[rows[i]] = hash[i]; g_head_done[rows[i]] = state[i]; }
+    ReleaseSRWLockExclusive(&g_memo_lock);
+}
+
+/* Whether a row can hold a file whose first bytes hash to `head`: 0 only when the row's own first bytes are known
+ * and differ. Each row's head is read once per process. */
+static int mst_head_agrees(uint32_t index, uint64_t head)
+{
+    uint64_t mine = 0;
+    unsigned char state;
+    AcquireSRWLockShared(&g_memo_lock);
+    state = g_head_done ? g_head_done[index] : 0;
+    if (state == 1) mine = g_head[index];
+    ReleaseSRWLockShared(&g_memo_lock);
+    if (!state) {
+        state = mst_read_head(mst_archive(&g_rows[index]), &g_rows[index], &mine) ? 1 : 2;
+        InterlockedIncrement(&g_heads_read);
+        mst_head_put(&index, &mine, &state, 1);
+    }
+    return state != 1 || mine == head;
+}
+
+/* The first index in g_by_size at or after (size, ext). */
+static uint32_t mst_size_first(unsigned long long size, uint32_t ext)
+{
+    uint32_t lo = 0, hi = g_nrows;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        const mst_row *m = &g_rows[g_by_size[mid]];
+        if (m->size < size || (m->size == size && m->ext < ext)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* One reader of a build's candidate heads: its own archive handles, so the readers' reads overlap on the disk. */
+typedef struct mst_fetch {
+    const uint32_t *rows;
+    uint64_t *hash;
+    unsigned char *state;
+    uint32_t count;
+    volatile LONG next;
+} mst_fetch;
+
+static DWORD WINAPI mst_fetch_run(LPVOID param)
+{
+    mst_fetch *f = (mst_fetch *)param;
+    HANDLE files[MST_CONTAINERS][2] = { { NULL, NULL }, { NULL, NULL } };
+    int c, s;
+    for (;;) {
+        LONG i = InterlockedIncrement(&f->next) - 1;
+        const mst_row *r;
+        if (i < 0 || (uint32_t)i >= f->count) break;
+        r = &g_rows[f->rows[i]];
+        if (!files[r->container][r->selector]) {
+            char *path = mst_base_path(MST_CONTAINER[r->container], r->selector ? "patch" : "resources");
+            files[r->container][r->selector] = path ? mst_open_read(path, 1) : INVALID_HANDLE_VALUE;
+            free(path);
+        }
+        f->state[i] = mst_read_head(files[r->container][r->selector], r, &f->hash[i]) ? 1 : 2;
+    }
+    for (c = 0; c < MST_CONTAINERS; c++)
+        for (s = 0; s < 2; s++)
+            if (files[c][s] && files[c][s] != INVALID_HANDLE_VALUE) CloseHandle(files[c][s]);
+    return 0;
+}
+
+static int __cdecl mst_offset_order(const void *a, const void *b)
+{
+    const mst_row *x = &g_rows[*(const uint32_t *)a], *y = &g_rows[*(const uint32_t *)b];
+    if (x->container != y->container) return x->container < y->container ? -1 : 1;
+    if (x->selector != y->selector) return x->selector < y->selector ? -1 : 1;
+    if (x->offset != y->offset) return x->offset < y->offset ? -1 : 1;
+    return 0;
+}
+
+void sh_modstock_expect(const char *const *requests, const unsigned long long *sizes, size_t count)
+{
+    mst_fetch f;
+    HANDLE threads[MST_FETCH_THREADS];
+    unsigned char *seen;
+    uint32_t *rows;
+    uint32_t n = 0, i;
+    size_t k;
+    int t, started = 0;
+    if (!requests || !sizes || !count || !mst_ready()) return;
+    /* Every row a renamed copy of one of the files could be (sh_modstock_match's last step) whose head is not known. */
+    seen = (unsigned char *)calloc(g_nrows ? g_nrows : 1, 1);
+    rows = (uint32_t *)malloc(sizeof *rows * (g_nrows ? g_nrows : 1));
+    if (!seen || !rows) { free(seen); free(rows); return; }
+    AcquireSRWLockShared(&g_memo_lock);
+    for (k = 0; k < count; k++) {
+        uint32_t ext;
+        if (!requests[k] || !sizes[k] || sizes[k] > 0xffffffffull) continue;
+        ext = mst_ext_hash(requests[k], strlen(requests[k]));
+        for (i = mst_size_first(sizes[k], ext); i < g_nrows; i++) {
+            uint32_t r = g_by_size[i];
+            if (g_rows[r].size != sizes[k] || g_rows[r].ext != ext) break;
+            if (seen[r]) break;                      /* an earlier file of this size and extension listed them */
+            seen[r] = 1;
+            if (!g_slice_dup[r] && !(g_head_done && g_head_done[r])) rows[n++] = r;
+        }
+    }
+    ReleaseSRWLockShared(&g_memo_lock);
+    free(seen);
+    if (n < MST_FETCH_MIN) { free(rows); return; }
+    qsort(rows, n, sizeof *rows, mst_offset_order);
+    memset(&f, 0, sizeof f);
+    f.rows = rows;
+    f.count = n;
+    f.hash = (uint64_t *)malloc(sizeof *f.hash * n);
+    f.state = (unsigned char *)calloc(n, 1);
+    if (f.hash && f.state) {
+        for (t = 0; t < MST_FETCH_THREADS; t++) {
+            threads[started] = CreateThread(NULL, 0, mst_fetch_run, &f, 0, NULL);
+            if (threads[started]) started++;
+        }
+        if (started) WaitForMultipleObjects((DWORD)started, threads, TRUE, INFINITE);
+        for (t = 0; t < started; t++) CloseHandle(threads[t]);
+        /* A head no reader reached (no thread started) stays unknown; the match reads it. */
+        for (i = 0; i < n; i++) if (f.state[i]) InterlockedIncrement(&g_heads_read);
+        mst_head_put(rows, f.hash, f.state, n);
+    }
+    free(f.hash);
+    free(f.state);
+    free(rows);
+}
+
 /* The first index in g_by_name whose row has this name's hash, and the count. */
 static uint32_t mst_name_range(const char *name, uint32_t *count)
 {
@@ -585,14 +761,20 @@ static int mst_match_at(const char *name, unsigned long long size, const unsigne
     return 0;
 }
 
-int sh_modstock_match(const char *request, unsigned long long size, const char *sha256, char **source)
+int sh_modstock_match(const char *request, unsigned long long size, const char *sha256, const unsigned char *head,
+                      size_t head_len, char **source)
 {
     unsigned char want[32], got[32];
     uint32_t i;
     char *stripped;
     uint32_t ext;
+    uint64_t head_hash = 0;
+    int filter;
     if (source) *source = NULL;
     if (!request || !sha256 || !source || !mst_unhex(sha256, want) || !size) return SH_MB_STOCK_ABSENT;
+    /* The file's first bytes rule out a same-size row without decoding it; fewer than a row's head rule out nothing. */
+    filter = head && head_len == (size < SH_MB_STOCK_HEAD ? (size_t)size : SH_MB_STOCK_HEAD);
+    if (filter) head_hash = mst_head_hash(head, head_len);
     if (!mst_ready()) return SH_MB_STOCK_UNAVAILABLE;
     /* The file's own path. */
     if (mst_match_at(request, size, want, sha256, source)) return SH_MB_STOCK_OK;
@@ -603,26 +785,19 @@ int sh_modstock_match(const char *request, unsigned long long size, const char *
         free(stripped);
         if (hit) return SH_MB_STOCK_OK;
     }
-    /* A renamed copy: rows of the same decoded size and extension, hashed lazily in (size, extension, archive,
-     * name) order until one matches; each slice is hashed once per process, so the game's rows bound the work. */
+    /* A renamed copy: rows of the same decoded size and extension, in (size, extension, archive, name) order until
+     * one matches. A row whose first bytes differ from the file's is passed over undecoded; the others are hashed,
+     * each slice once per process. */
     if (size > 0xffffffffull) return SH_MB_STOCK_ABSENT;
     ext = mst_ext_hash(request, strlen(request));
-    {
-        uint32_t lo = 0, hi = g_nrows;
-        while (lo < hi) {
-            uint32_t mid = lo + (hi - lo) / 2;
-            const mst_row *m = &g_rows[g_by_size[mid]];
-            if (m->size < size || (m->size == size && m->ext < ext)) lo = mid + 1;
-            else hi = mid;
-        }
-        for (i = lo; i < g_nrows; i++) {
-            const mst_row *m = &g_rows[g_by_size[i]];
-            if (m->size != size || m->ext != ext) break;
-            /* One slice can be named by several rows; hash it once. */
-            if (g_slice_dup[g_by_size[i]]) continue;
-            if (mst_row_sha(g_by_size[i], got) && !memcmp(got, want, 32) && mst_copy_source(g_names + m->name, source))
-                return SH_MB_STOCK_OK;
-        }
+    for (i = mst_size_first(size, ext); i < g_nrows; i++) {
+        const mst_row *m = &g_rows[g_by_size[i]];
+        if (m->size != size || m->ext != ext) break;
+        /* One slice can be named by several rows; hash it once. */
+        if (g_slice_dup[g_by_size[i]]) continue;
+        if (filter && !mst_head_agrees(g_by_size[i], head_hash)) continue;
+        if (mst_row_sha(g_by_size[i], got) && !memcmp(got, want, 32) && mst_copy_source(g_names + m->name, source))
+            return SH_MB_STOCK_OK;
     }
     return SH_MB_STOCK_ABSENT;
 }
@@ -895,8 +1070,11 @@ int sh_modstock_list(const char *prefix, void (*fn)(void *context, const char *p
     return SH_MB_STOCK_OK;
 }
 
-static int op_match(void *c, const char *request, unsigned long long size, const char *sha, char **src)
-{ (void)c; return sh_modstock_match(request, size, sha, src); }
+static int op_match(void *c, const char *request, unsigned long long size, const char *sha, const unsigned char *head,
+                    size_t head_len, char **src)
+{ (void)c; return sh_modstock_match(request, size, sha, head, head_len, src); }
+static void op_expect(void *c, const char *const *requests, const unsigned long long *sizes, size_t count)
+{ (void)c; sh_modstock_expect(requests, sizes, count); }
 static int op_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
 { (void)c; return sh_modstock_identify(source, sha, size); }
 static int op_verify(void *c, const char *source, const char *sha, unsigned long long *size)
@@ -913,6 +1091,7 @@ void sh_modstock_register(void)
     sh_mb_stock_ops ops;
     ops.context = NULL;
     ops.match = op_match;
+    ops.expect = op_expect;
     ops.identify = op_identify;
     ops.verify = op_verify;
     ops.read = op_read;
@@ -946,6 +1125,7 @@ void sh_modstock_get_stats(sh_modstock_stats *out)
         out->load_ms = g_load_ms;
     }
     out->slices_hashed = (unsigned)InterlockedCompareExchange(&g_slices_hashed, 0, 0);
+    out->heads_read = (unsigned)InterlockedCompareExchange(&g_heads_read, 0, 0);
     out->bytes_hashed = (unsigned long long)InterlockedCompareExchange64(&g_bytes_hashed, 0, 0);
     out->reads = (unsigned)InterlockedCompareExchange(&g_reads, 0, 0);
     out->cause = sh_text(g_cause ? g_cause : "");
@@ -962,6 +1142,7 @@ void sh_modstock_reset(void)
 {
     sh_modstock_set_install(NULL);
     InterlockedExchange(&g_slices_hashed, 0);
+    InterlockedExchange(&g_heads_read, 0);
     InterlockedExchange(&g_reads, 0);
     InterlockedExchange64(&g_bytes_hashed, 0);
 }
