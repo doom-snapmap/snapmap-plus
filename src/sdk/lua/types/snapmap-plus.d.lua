@@ -567,6 +567,55 @@ function Player:give_weapon(weapon) end
 ---@return boolean # True when the player accepted the selection.
 function Player:select_weapon(weapon) end
 
+---Triggers a first-person idHands action, custom animation or animWeb state transition on the player.
+---Realm: client. Leaves behind: entity.
+---@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.
+---@param opts? table Optional settings: subweb, flags, blend_frames, custom_anim, custom_weapon_anim, or clear.
+---@return boolean # True when the 1P hands accepted the action or animWeb transition.
+function Player:hands_play_action(action, opts) end
+
+---Returns the player's current first-person hands state, pending action, animWeb node and active weapon.
+---Realm: shared. Leaves behind: none.
+---@return table|nil # A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable.
+function Player:hands_state() end
+
+---Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore.
+---Realm: client. Leaves behind: entity.
+---@param mesh_name string The named submesh on the equipped 1P weapon or hands skinned model.
+---@param visible boolean True to show the submesh; false to hide it.
+---@param slot? string Which 1P model slot to target: "right" (default), "left", "head" or "hands".
+---@return boolean # True when the named submesh was found and updated.
+function Player:weapon_set_submesh(mesh_name, visible, slot) end
+
+---Reads clip or reserve ammo on the player's equipped weapon or inventory.
+---Realm: server. Leaves behind: none.
+---@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, reads the equipped weapon's active ammo.
+---@return integer|nil count # The current ammo count, or nil when unavailable.
+---@return integer|nil max_count # The maximum capacity of that ammo item, or nil when unavailable.
+---@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
+function Player:weapon_ammo(ammo_name) end
+
+---Writes clip or reserve ammo on the player's equipped weapon or inventory.
+---Realm: server. Leaves behind: entity.
+---@param amount integer The new non-negative ammo count.
+---@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, writes the equipped weapon's active ammo.
+---@return boolean # True when the ammo count was updated.
+function Player:set_weapon_ammo(amount, ammo_name) end
+
+---Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The variant or mod weapon decl to equip: a name from this mod, or native("name") for one of DOOM's own.
+---@param opts? table Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes.
+---@return boolean # True when the weapon variant swap succeeded.
+function Player:swap_weapon_variant(weapon, opts) end
+
+---Returns the world-space muzzle position and forward direction of the player's active first-person weapon.
+---Realm: shared. Leaves behind: none.
+---@param slot? string Optional 1P item slot: "right" (default), "left" or "head".
+---@return Vec3|nil pos # World-space muzzle position (or view origin fallback); nil when unreadable.
+---@return Vec3|nil forward # World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable.
+function Player:weapon_muzzle_pos(slot) end
+
 ---A demon or any other AI actor.
 ---@class AI : Entity
 local AI = {}

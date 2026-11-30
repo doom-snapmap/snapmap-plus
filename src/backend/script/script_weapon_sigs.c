@@ -1,5 +1,6 @@
 /* script_weapon_sigs.c -- build 13954591 dual-renderer signatures for
- * scripted weapons (SelectWeapon, UpdateWeapon, ResolveFire). */
+ * scripted weapons, 1P idHands action/state/submesh/muzzle seams, and
+ * inventory/ammo lookup (verified unique on DOOMx64vk.exe and DOOMx64.exe). */
 #include <stddef.h>
 #include "script_api_weapon.h"
 
@@ -13,5 +14,38 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "WeaponResolveFire",
       "40 53 55 56 57 41 56 41 57 48 81 EC D8 09 00 00",
       0xF21560u, 0xF209D0u },
+    { "HandsSetPendingAction",
+      "48 89 5C 24 10 44 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 60 41 8B D9 45 8B F8 4C 8B E2 48 8B F1 44 3B 89 E0 02 01 00 0F 85",
+      0xD69660u, 0xD68D60u },
+    { "HandsPlayCustomAnim",
+      "48 83 EC 38 44 89 44 24 20 44 8B CA 41 B8 23 34 00 00 48 8D 15 ?? ?? ?? 01 E8 F2 35 00 00 48 83 C4 38 C3",
+      0xD650D0u, 0xD647D0u },
+    { "HandsClearPendingAction",
+      "40 53 55 56 48 83 EC 40 83 3D ?? ?? ?? ?? 00 41 8B F0 48 8B EA 48 8B D9 0F 84 FA 00 00 00 83 B9 E0 02 01 00 00 0F 84 ED 00 00 00 0F B7 81 AC 36",
+      0xD5BF60u, 0xD5B660u },
+    { "HandsGetState",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 0F B7 81 AC 36 00 00 0F B6 F2 48 8B F9 66 83 F8 FF 75 15 B8 12 00 00 00",
+      0xD60C70u, 0xD60380u },
+    { "HandsSelectWeapon",
+      "48 8B C4 57 48 81 EC 90 00 00 00 48 C7 40 98 FE FF FF FF 48 89 58 08 48 89 68 10 48 89 70 20 41 0F B6 E9 49 8B F8 48 8B D9 4D 85 C0 75 07 32 C0",
+      0xD677B0u, 0xD66EB0u },
+    { "HandsShowHideItemMesh",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 F1 49 8B F8 83 EA 01 74 20 83 EA 01 74 12 83 FA 01 74 04 33 C9 EB 19 48 81 C1 78 C6 00 00",
+      0xD6AB00u, 0xD6A200u },
+    { "ModelGetMeshIndex",
+      "48 89 6C 24 18 56 48 83 EC 20 48 8B 81 90 0E 00 00 48 8B EA 48 8B 70 60 48 85 F6 75 0E 83 C8 FF 48 8B 6C 24 40 48 83 C4 20 5E C3",
+      0x15EDF50u, 0x15EF150u },
+    { "HandsItemGetMuzzlePos",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 8B 41 30 4C 8B F2 48 8D 51 34 49 8B F9 49 8B E8 48 8B F1 3B 02 75",
+      0xD8A510u, 0xD89C10u },
+    { "HandsWebChangeState",
+      "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 30 48 8B D9 41 8B F1 48 8B 89 10 03 00 00 49 8B F8 48 8B EA 48 85 C9 74 38 48 8D 54 24",
+      0x16FEE30u, 0x16FF8A0u },
+    { "InventoryFindByDecl",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 33 FF 48 8B EA 4C 8B F1 39 79 08 7E 57 8B F7 0F 1F 80 00 00 00 00",
+      0xEECFB0u, 0xEEC560u },
+    { "WeaponGetAmmoItem",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 8B 41 08 33 FF 48 8B EA 4C 8B F9 85 C0 7E 7B 33 F6 45 33 F6 0F 1F 40 00",
+      0xEED760u, 0xEECD10u },
     { NULL, NULL, 0, 0 }
 };

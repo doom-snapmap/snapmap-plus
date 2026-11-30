@@ -262,6 +262,36 @@ static void check_image(const char *path)
         }
     }
 
+    /* P2: 1P idHands offsets & submesh visibility struct layout on VK & GL */
+    if (r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION];
+        uint32_t off = 0;
+        memcpy(&off, fn + 0x28, 4);
+        CHECK(off == SH_HANDS_PENDING_ACTION_OFF);
+    }
+    if (r_weap[SH_WEAP_SIG_HANDS_GET_STATE]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_GET_STATE];
+        uint32_t off = 0;
+        memcpy(&off, fn + 0x12, 4);
+        CHECK(off == SH_HANDS_WEB_NODE_OFF);
+    }
+    if (r_weap[SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH];
+        uint32_t head_off = 0, right_off = 0, left_off = 0;
+        memcpy(&head_off, fn + 0x2C, 4);
+        memcpy(&right_off, fn + 0x35, 4);
+        memcpy(&left_off, fn + 0x3E, 4);
+        CHECK(head_off == SH_HANDS_HEAD_ITEM_OFF);
+        CHECK(right_off == SH_HANDS_RIGHT_ITEM_OFF);
+        CHECK(left_off == SH_HANDS_LEFT_ITEM_OFF);
+    }
+    if (r_weap[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE];
+        uint32_t web_off = 0;
+        memcpy(&web_off, fn + 0x1D, 4);
+        CHECK(SH_HANDS_WEB_OFF + web_off == SH_HANDS_WEB_DECL_OFF);
+    }
+
     free(base);
 }
 

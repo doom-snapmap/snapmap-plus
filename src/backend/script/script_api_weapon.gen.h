@@ -4,5 +4,12 @@ static const sh_script_api_row k_api_weapon[] = {
     { "active_weapon", l_active_weapon, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "give_weapon", l_give_weapon, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
     { "select_weapon", l_select_weapon, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "hands_play_action", l_hands_play_action, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_CLIENT, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "hands_state", l_hands_state, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "weapon_set_submesh", l_weapon_set_submesh, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_CLIENT, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "weapon_ammo", l_weapon_ammo, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "set_weapon_ammo", l_set_weapon_ammo, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "swap_weapon_variant", l_swap_weapon_variant, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "weapon_muzzle_pos", l_weapon_muzzle_pos, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
 };
 #define K_API_WEAPON_COUNT (sizeof k_api_weapon / sizeof k_api_weapon[0])
