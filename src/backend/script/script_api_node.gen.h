@@ -5,5 +5,8 @@ static const sh_script_api_row k_api_node[] = {
     { "get", sh_script_node_lua_vars_get, SH_SCRIPT_API_FIELD, SH_API_NS_VARS, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "set", sh_script_node_lua_vars_set, SH_SCRIPT_API_FIELD, SH_API_NS_VARS, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
     { "fire", node_fire, SH_SCRIPT_API_FIELD, SH_API_NS_NODE, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "node_input", l_on_node_input, SH_SCRIPT_API_FIELD, SH_API_NS_ON, SH_API_REALM_SERVER, SH_API_TEARDOWN_HOOKS, 1, SH_API_NO_UPVALUE },
+    { "fire_output", l_fire_output, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "node_props", l_node_props, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
 };
 #define K_API_NODE_COUNT (sizeof k_api_node / sizeof k_api_node[0])

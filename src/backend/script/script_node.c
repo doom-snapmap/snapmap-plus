@@ -33,23 +33,372 @@ static void copyz(char *dst, size_t cap, const char *src)
 static char fold(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : (c == '\\' ? '/' : c); }
 
 typedef struct node_name { int uid; char *name; } node_name;
+typedef struct custom_node_info {
+    int              uid;
+    char            *display_name;
+    char            *node_type;
+    sh_node_prop_bag props;
+} custom_node_info;
 typedef struct var_name { int type; int index; char *name; } var_name;
 
-static SRWLOCK    g_map_lock = SRWLOCK_INIT;
-static node_name *g_nodes;
-static int        g_nnodes;
-static var_name  *g_vars;
-static int        g_nvars;
+static SRWLOCK           g_map_lock = SRWLOCK_INIT;
+static node_name        *g_nodes;
+static int               g_nnodes;
+static custom_node_info *g_custom_nodes;
+static int               g_ncustom_nodes;
+static var_name         *g_vars;
+static int               g_nvars;
+
+/* ---- typed sh_props bag & parsers --------------------------------------- */
+
+void sh_node_prop_bag_free(sh_node_prop_bag *bag)
+{
+    size_t i;
+    if (!bag) return;
+    for (i = 0; i < bag->count; i++) free(bag->items[i].s);
+    free(bag->items);
+    bag->items = NULL;
+    bag->count = bag->cap = 0;
+}
+
+static sh_node_prop_entry *bag_slot(sh_node_prop_bag *bag, const char *name)
+{
+    size_t i;
+    sh_node_prop_entry *grown;
+    if (!bag || !name || !name[0]) return NULL;
+    for (i = 0; i < bag->count; i++) {
+        if (!_stricmp(bag->items[i].name, name)) {
+            free(bag->items[i].s);
+            bag->items[i].s = NULL;
+            return &bag->items[i];
+        }
+    }
+    if (bag->count == bag->cap) {
+        size_t nc = bag->cap ? bag->cap * 2 : 8;
+        grown = (sh_node_prop_entry *)realloc(bag->items, nc * sizeof *grown);
+        if (!grown) return NULL;
+        bag->items = grown;
+        bag->cap = nc;
+    }
+    i = bag->count++;
+    memset(&bag->items[i], 0, sizeof bag->items[i]);
+    copyz(bag->items[i].name, sizeof bag->items[i].name, name);
+    return &bag->items[i];
+}
+
+static int bag_copy_into(sh_node_prop_bag *dst, const sh_node_prop_bag *src)
+{
+    size_t i;
+    if (!dst || !src) return 0;
+    for (i = 0; i < src->count; i++) {
+        const sh_node_prop_entry *s = &src->items[i];
+        sh_node_prop_entry *d = bag_slot(dst, s->name);
+        if (!d) return 0;
+        d->kind = s->kind;
+        d->i = s->i;
+        d->n = s->n;
+        d->b = s->b;
+        memcpy(d->v, s->v, sizeof d->v);
+        if (s->s) {
+            d->s = _strdup(s->s);
+            if (!d->s) return 0;
+        }
+    }
+    return 1;
+}
+
+static int decl_ident_ch(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+static void skip_decl_ws(const char *s, size_t len, size_t *pos)
+{
+    while (*pos < len) {
+        char c = s[*pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { (*pos)++; continue; }
+        if (c == '/' && *pos + 1 < len && s[*pos + 1] == '/') {
+            *pos += 2;
+            while (*pos < len && s[*pos] != '\n') (*pos)++;
+            continue;
+        }
+        if (c == '/' && *pos + 1 < len && s[*pos + 1] == '*') {
+            *pos += 2;
+            while (*pos + 1 < len && !(s[*pos] == '*' && s[*pos + 1] == '/')) (*pos)++;
+            *pos = (*pos + 2 <= len) ? *pos + 2 : len;
+            continue;
+        }
+        break;
+    }
+}
+
+static int read_decl_quoted(const char *s, size_t len, size_t *pos, char **out)
+{
+    size_t cap = 64, n = 0;
+    char *buf;
+    if (*pos >= len || s[*pos] != '"') return 0;
+    (*pos)++;
+    buf = (char *)malloc(cap);
+    if (!buf) return 0;
+    while (*pos < len && s[*pos] != '"') {
+        char c = s[(*pos)++];
+        if (c == '\\' && *pos < len) {
+            char e = s[(*pos)++];
+            if (e == 'n') c = '\n';
+            else if (e == 'r') c = '\r';
+            else if (e == 't') c = '\t';
+            else c = e;
+        }
+        if (n + 2 >= cap) {
+            char *nb = (char *)realloc(buf, cap * 2);
+            if (!nb) { free(buf); return 0; }
+            buf = nb; cap *= 2;
+        }
+        buf[n++] = c;
+    }
+    if (*pos < len && s[*pos] == '"') (*pos)++;
+    buf[n] = 0;
+    *out = buf;
+    return 1;
+}
+
+static void skip_decl_block(const char *s, size_t len, size_t *pos)
+{
+    int depth = 1;
+    while (*pos < len && depth > 0) {
+        skip_decl_ws(s, len, pos);
+        if (*pos >= len) break;
+        if (s[*pos] == '"') {
+            char *tmp = NULL;
+            if (read_decl_quoted(s, len, pos, &tmp)) free(tmp);
+            continue;
+        }
+        if (s[*pos] == '{') depth++;
+        else if (s[*pos] == '}') depth--;
+        (*pos)++;
+    }
+}
+
+/* Parse a nested `{ x = ..; y = ..; z = ..; }` or `{ r = ..; g = ..; b = ..; a = ..; }` block.
+ * `*pos` starts right after '{'. Returns 1 with vec3/color filled, 0 if unrecognized (still consumes to '}'). */
+static int parse_decl_nested_vec(const char *s, size_t len, size_t *pos, sh_node_prop_kind *kind, double out[4])
+{
+    int has_x = 0, has_y = 0, has_z = 0, has_r = 0, has_g = 0, has_b = 0, has_a = 0;
+    out[0] = out[1] = out[2] = 0.0;
+    out[3] = 1.0;
+    while (*pos < len) {
+        char k[32], num[64];
+        size_t ks, kn = 0, ns;
+        double v;
+        char *end = NULL;
+        skip_decl_ws(s, len, pos);
+        if (*pos >= len) break;
+        if (s[*pos] == '}') { (*pos)++; break; }
+        if (s[*pos] == ';') { (*pos)++; continue; }
+        if (!decl_ident_ch(s[*pos])) { (*pos)++; continue; }
+        ks = *pos;
+        while (*pos < len && decl_ident_ch(s[*pos])) (*pos)++;
+        kn = *pos - ks;
+        if (kn >= sizeof k) kn = sizeof k - 1;
+        memcpy(k, s + ks, kn); k[kn] = 0;
+        skip_decl_ws(s, len, pos);
+        if (*pos < len && s[*pos] == '=') { (*pos)++; skip_decl_ws(s, len, pos); }
+        if (*pos < len && s[*pos] == '{') { (*pos)++; skip_decl_block(s, len, pos); continue; }
+        ns = *pos;
+        while (*pos < len && s[*pos] != ';' && s[*pos] != '}' && s[*pos] != '\n' && s[*pos] != ' ' && s[*pos] != '\t') (*pos)++;
+        if (*pos - ns < sizeof num && *pos > ns) {
+            memcpy(num, s + ns, *pos - ns);
+            num[*pos - ns] = 0;
+            v = strtod(num, &end);
+            if (end && end != num && *end == 0) {
+                if (!_stricmp(k, "x")) { out[0] = v; has_x = 1; }
+                else if (!_stricmp(k, "y")) { out[1] = v; has_y = 1; }
+                else if (!_stricmp(k, "z")) { out[2] = v; has_z = 1; }
+                else if (!_stricmp(k, "r")) { out[0] = v; has_r = 1; }
+                else if (!_stricmp(k, "g")) { out[1] = v; has_g = 1; }
+                else if (!_stricmp(k, "b")) { out[2] = v; has_b = 1; }
+                else if (!_stricmp(k, "a")) { out[3] = v; has_a = 1; }
+            }
+        }
+        if (*pos < len && s[*pos] == ';') (*pos)++;
+    }
+    if (has_x && has_y && has_z) { *kind = SH_NODE_PROP_VEC3; return 1; }
+    if (has_r && has_g && has_b) { (void)has_a; *kind = SH_NODE_PROP_COLOR; return 1; }
+    return 0;
+}
+
+int sh_script_node_parse_props_decl(const char *decl_text, size_t len, sh_node_prop_bag *bag)
+{
+    size_t i = 0;
+    int parsed = 0;
+    if (!decl_text || !bag) return 0;
+    if (!len) len = strlen(decl_text);
+
+    while (i < len) {
+        skip_decl_ws(decl_text, len, &i);
+        if (i >= len) break;
+        if (decl_text[i] == '"') {
+            char *tmp = NULL;
+            if (read_decl_quoted(decl_text, len, &i, &tmp)) free(tmp);
+            continue;
+        }
+        if (decl_ident_ch(decl_text[i])) {
+            size_t s = i;
+            while (i < len && decl_ident_ch(decl_text[i])) i++;
+            if (i - s == 8 && !_strnicmp(decl_text + s, "sh_props", 8)) {
+                size_t j = i;
+                skip_decl_ws(decl_text, len, &j);
+                if (j < len && decl_text[j] == '=') { j++; skip_decl_ws(decl_text, len, &j); }
+                if (j < len && decl_text[j] == '{') {
+                    j++;
+                    while (j < len) {
+                        char key[64];
+                        size_t ks, kn;
+                        skip_decl_ws(decl_text, len, &j);
+                        if (j >= len) break;
+                        if (decl_text[j] == '}') { j++; break; }
+                        if (decl_text[j] == ';') { j++; continue; }
+                        if (!decl_ident_ch(decl_text[j])) { j++; continue; }
+                        ks = j;
+                        while (j < len && decl_ident_ch(decl_text[j])) j++;
+                        kn = j - ks;
+                        if (kn >= sizeof key) kn = sizeof key - 1;
+                        memcpy(key, decl_text + ks, kn); key[kn] = 0;
+                        skip_decl_ws(decl_text, len, &j);
+                        if (j < len && decl_text[j] == '=') { j++; skip_decl_ws(decl_text, len, &j); }
+                        if (j >= len) break;
+                        if (decl_text[j] == '"') {
+                            char *sv = NULL;
+                            if (read_decl_quoted(decl_text, len, &j, &sv)) {
+                                sh_node_prop_entry *e = bag_slot(bag, key);
+                                if (e) { e->kind = SH_NODE_PROP_STRING; e->s = sv; parsed++; }
+                                else free(sv);
+                            }
+                        } else if (decl_text[j] == '{') {
+                            sh_node_prop_kind vk = SH_NODE_PROP_VEC3;
+                            double vv[4];
+                            j++;
+                            if (parse_decl_nested_vec(decl_text, len, &j, &vk, vv)) {
+                                sh_node_prop_entry *e = bag_slot(bag, key);
+                                if (e) { e->kind = vk; memcpy(e->v, vv, sizeof vv); parsed++; }
+                            }
+                        } else {
+                            size_t vs = j;
+                            char tok[64];
+                            while (j < len && decl_text[j] != ';' && decl_text[j] != '}' &&
+                                   decl_text[j] != '\n' && decl_text[j] != '\r' &&
+                                   decl_text[j] != ' ' && decl_text[j] != '\t') j++;
+                            if (j > vs && j - vs < sizeof tok) {
+                                memcpy(tok, decl_text + vs, j - vs);
+                                tok[j - vs] = 0;
+                                if (!_stricmp(tok, "true") || !_stricmp(tok, "false")) {
+                                    sh_node_prop_entry *e = bag_slot(bag, key);
+                                    if (e) { e->kind = SH_NODE_PROP_BOOL; e->b = !_stricmp(tok, "true"); parsed++; }
+                                } else {
+                                    char *end = NULL;
+                                    double dv = strtod(tok, &end);
+                                    if (end && end != tok && *end == 0) {
+                                        sh_node_prop_entry *e = bag_slot(bag, key);
+                                        if (e) {
+                                            if (strchr(tok, '.') || strchr(tok, 'e') || strchr(tok, 'E')) {
+                                                e->kind = SH_NODE_PROP_FLOAT;
+                                                e->n = dv;
+                                            } else {
+                                                e->kind = SH_NODE_PROP_INT;
+                                                e->i = _strtoi64(tok, NULL, 10);
+                                                e->n = dv;
+                                            }
+                                            parsed++;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        skip_decl_ws(decl_text, len, &j);
+                        if (j < len && decl_text[j] == ';') j++;
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            continue;
+        }
+        i++;
+    }
+    return parsed;
+}
+
+static int parse_props_json(const mpj *obj, sh_node_prop_bag *bag)
+{
+    int i, parsed = 0;
+    if (!obj || obj->type != MPJ_OBJ || !bag) return 0;
+    for (i = 0; i < obj->n; i++) {
+        const char *k = obj->keys[i];
+        const mpj *v = obj->items[i];
+        sh_node_prop_entry *e;
+        if (!k || !v) continue;
+        if (v->type == MPJ_BOOL) {
+            e = bag_slot(bag, k);
+            if (e) { e->kind = SH_NODE_PROP_BOOL; e->b = v->b != 0; parsed++; }
+        } else if (v->type == MPJ_NUM && v->text) {
+            e = bag_slot(bag, k);
+            if (e) {
+                if (strchr(v->text, '.') || strchr(v->text, 'e') || strchr(v->text, 'E')) {
+                    e->kind = SH_NODE_PROP_FLOAT;
+                    e->n = mpj_num(v);
+                } else {
+                    e->kind = SH_NODE_PROP_INT;
+                    e->i = mpj_int(v);
+                    e->n = (double)e->i;
+                }
+                parsed++;
+            }
+        } else if (v->type == MPJ_STR && v->text) {
+            char *sv = sh_mm_decode(v->text);
+            if (sv) {
+                e = bag_slot(bag, k);
+                if (e) { e->kind = SH_NODE_PROP_STRING; e->s = sv; parsed++; }
+                else free(sv);
+            }
+        } else if (v->type == MPJ_OBJ) {
+            const mpj *vx = mpj_get(v, "x"), *vy = mpj_get(v, "y"), *vz = mpj_get(v, "z");
+            const mpj *vr = mpj_get(v, "r"), *vg = mpj_get(v, "g"), *vb = mpj_get(v, "b"), *va = mpj_get(v, "a");
+            if (vx && vy && vz && mpj_is_num(vx) && mpj_is_num(vy) && mpj_is_num(vz)) {
+                e = bag_slot(bag, k);
+                if (e) {
+                    e->kind = SH_NODE_PROP_VEC3;
+                    e->v[0] = mpj_num(vx); e->v[1] = mpj_num(vy); e->v[2] = mpj_num(vz);
+                    parsed++;
+                }
+            } else if (vr && vg && vb && mpj_is_num(vr) && mpj_is_num(vg) && mpj_is_num(vb)) {
+                e = bag_slot(bag, k);
+                if (e) {
+                    e->kind = SH_NODE_PROP_COLOR;
+                    e->v[0] = mpj_num(vr); e->v[1] = mpj_num(vg); e->v[2] = mpj_num(vb);
+                    e->v[3] = (va && mpj_is_num(va)) ? mpj_num(va) : 1.0;
+                    parsed++;
+                }
+            }
+        }
+    }
+    return parsed;
+}
 
 static void map_clear_locked(void)
 {
     int i;
     for (i = 0; i < g_nnodes; i++) free(g_nodes[i].name);
+    for (i = 0; i < g_ncustom_nodes; i++) {
+        free(g_custom_nodes[i].display_name);
+        free(g_custom_nodes[i].node_type);
+        sh_node_prop_bag_free(&g_custom_nodes[i].props);
+    }
     for (i = 0; i < g_nvars; i++) free(g_vars[i].name);
     free(g_nodes);
+    free(g_custom_nodes);
     free(g_vars);
-    g_nodes = NULL; g_vars = NULL;
-    g_nnodes = g_nvars = 0;
+    g_nodes = NULL; g_custom_nodes = NULL; g_vars = NULL;
+    g_nnodes = g_ncustom_nodes = g_nvars = 0;
 }
 
 void sh_script_node_map_clear(void)
@@ -74,8 +423,9 @@ int sh_script_node_map_load(const char *json, size_t len, char *err, size_t err_
     };
     mpj *root, *ents, *vars;
     node_name *nodes = NULL;
+    custom_node_info *cnodes = NULL;
     var_name *vlist = NULL;
-    int nn = 0, nv = 0, cv = 0, i, k, ok = 0;
+    int nn = 0, nc = 0, cc = 0, nv = 0, cv = 0, i, k, ok = 0;
 
     set_err(err, err_cap, "");
     sh_script_node_map_clear();
@@ -88,7 +438,7 @@ int sh_script_node_map_load(const char *json, size_t len, char *err, size_t err_
         if (!nodes) goto oom;
     }
     for (i = 0; i < ents->n; i++) {
-        const mpj *e = ents->items[i], *def;
+        const mpj *e = ents->items[i], *def, *state, *edit, *jprops, *jtype;
         char *inherit;
         long long uid;
         int is_node;
@@ -98,13 +448,42 @@ int sh_script_node_map_load(const char *json, size_t len, char *err, size_t err_
         if (uid < 0 || uid > 0x7FFFFFFF || !def) continue;
         inherit = str_of(mpj_get(def, "inherit"));
         is_node = inherit && sh_script_node_is_def(inherit, NULL, 0);
+        if (is_node) {
+            nodes[nn].uid = (int)uid;
+            nodes[nn].name = str_of(mpj_get(e, "displayName"));
+            if (!nodes[nn].name) nodes[nn].name = _strdup("");
+            if (!nodes[nn].name) { free(inherit); goto oom; }
+            nn++;
+        }
+        state = mpj_get(def, "state");
+        edit = (state && state->type == MPJ_OBJ) ? mpj_get(state, "edit") : NULL;
+        jprops = (edit && edit->type == MPJ_OBJ) ? mpj_get(edit, "sh_props") : NULL;
+        jtype = (edit && edit->type == MPJ_OBJ) ? mpj_get(edit, "sh_node_type") : NULL;
+        if (jprops || jtype) {
+            if (nc == cc) {
+                int cap = cc ? cc * 2 : 16;
+                custom_node_info *p = (custom_node_info *)realloc(cnodes, (size_t)cap * sizeof *p);
+                if (!p) { free(inherit); goto oom; }
+                cnodes = p;
+                cc = cap;
+            }
+            memset(&cnodes[nc], 0, sizeof cnodes[nc]);
+            cnodes[nc].uid = (int)uid;
+            cnodes[nc].display_name = str_of(mpj_get(e, "displayName"));
+            if (!cnodes[nc].display_name) cnodes[nc].display_name = _strdup("");
+            cnodes[nc].node_type = str_of(jtype);
+            if (!cnodes[nc].node_type) cnodes[nc].node_type = _strdup(inherit ? inherit : "");
+            if (!cnodes[nc].display_name || !cnodes[nc].node_type) {
+                free(cnodes[nc].display_name);
+                free(cnodes[nc].node_type);
+                free(inherit);
+                goto oom;
+            }
+            if (jprops && jprops->type == MPJ_OBJ)
+                parse_props_json(jprops, &cnodes[nc].props);
+            nc++;
+        }
         free(inherit);
-        if (!is_node) continue;
-        nodes[nn].uid = (int)uid;
-        nodes[nn].name = str_of(mpj_get(e, "displayName"));
-        if (!nodes[nn].name) nodes[nn].name = _strdup("");
-        if (!nodes[nn].name) goto oom;
-        nn++;
     }
     vars = mpj_get(root, "variables");
     for (k = 0; vars && vars->type == MPJ_OBJ && k < (int)(sizeof kinds / sizeof kinds[0]); k++) {
@@ -130,20 +509,47 @@ int sh_script_node_map_load(const char *json, size_t len, char *err, size_t err_
     AcquireSRWLockExclusive(&g_map_lock);
     map_clear_locked();
     g_nodes = nodes; g_nnodes = nn;
+    g_custom_nodes = cnodes; g_ncustom_nodes = nc;
     g_vars = vlist; g_nvars = nv;
     ReleaseSRWLockExclusive(&g_map_lock);
-    nodes = NULL; vlist = NULL; nn = nv = 0;
+    nodes = NULL; cnodes = NULL; vlist = NULL; nn = nc = nv = 0;
     ok = 1;
     goto done;
 oom:
     set_err(err, err_cap, "there was not enough memory to read the map");
 done:
     for (i = 0; i < nn; i++) free(nodes[i].name);
+    for (i = 0; i < nc; i++) {
+        free(cnodes[i].display_name);
+        free(cnodes[i].node_type);
+        sh_node_prop_bag_free(&cnodes[i].props);
+    }
     for (i = 0; i < nv; i++) free(vlist[i].name);
     free(nodes);
+    free(cnodes);
     free(vlist);
     mpj_free(root);
     return ok;
+}
+
+static int custom_node_lookup_uid(int uid, char *type_out, size_t tc, char *disp_out, size_t dc,
+                                  sh_node_prop_bag *props_out)
+{
+    int i, found = 0;
+    if (type_out && tc) type_out[0] = 0;
+    if (disp_out && dc) disp_out[0] = 0;
+    if (uid < 0) return 0;
+    AcquireSRWLockShared(&g_map_lock);
+    for (i = 0; i < g_ncustom_nodes; i++) {
+        if (g_custom_nodes[i].uid != uid) continue;
+        if (type_out && tc) copyz(type_out, tc, g_custom_nodes[i].node_type);
+        if (disp_out && dc) copyz(disp_out, dc, g_custom_nodes[i].display_name);
+        if (props_out) bag_copy_into(props_out, &g_custom_nodes[i].props);
+        found = 1;
+        break;
+    }
+    ReleaseSRWLockShared(&g_map_lock);
+    return found;
 }
 
 char *sh_script_node_name_dup(int uid)
@@ -476,6 +882,369 @@ int sh_script_node_lua_vars_set(lua_State *L)
     return 1;
 }
 
+/* ---- custom multi-pin logic node APIs & dispatch ------------------------ */
+
+#define REG_NODE_INPUT_FNS "snapmap-plus.node_input_fns"
+#define REG_NODE_INPUT_GC  "snapmap-plus.node_input_gc"
+#define MT_NODE_INPUT_GC   "snapmap-plus.node_input_gc_mt"
+
+typedef struct node_input_listener {
+    uint32_t   id;
+    char      *target;
+    char      *pin;
+    lua_State *L;
+} node_input_listener;
+
+typedef struct cached_prop_entry {
+    sh_script_handle handle;
+    sh_node_prop_bag bag;
+} cached_prop_entry;
+
+static sh_script_logic_node_ops g_ln_ops;
+static node_input_listener     *g_in_listeners;
+static int                      g_nin_listeners;
+static int                      g_cin_listeners;
+static uint32_t                 g_next_in_id = 1;
+static cached_prop_entry       *g_prop_cache;
+static int                      g_nprop_cache;
+static int                      g_cprop_cache;
+
+void sh_script_logic_node_set_ops(const sh_script_logic_node_ops *ops)
+{
+    if (ops) g_ln_ops = *ops;
+    else memset(&g_ln_ops, 0, sizeof g_ln_ops);
+}
+
+static void prop_cache_clear(void)
+{
+    int i;
+    for (i = 0; i < g_nprop_cache; i++) sh_node_prop_bag_free(&g_prop_cache[i].bag);
+    free(g_prop_cache);
+    g_prop_cache = NULL;
+    g_nprop_cache = g_cprop_cache = 0;
+}
+
+static void remove_listeners_for_state(lua_State *L)
+{
+    int i, w = 0;
+    if (!L) return;
+    for (i = 0; i < g_nin_listeners; i++) {
+        if (g_in_listeners[i].L == L) {
+            free(g_in_listeners[i].target);
+            free(g_in_listeners[i].pin);
+        } else {
+            if (w != i) g_in_listeners[w] = g_in_listeners[i];
+            w++;
+        }
+    }
+    g_nin_listeners = w;
+}
+
+static int node_input_state_gc(lua_State *L)
+{
+    remove_listeners_for_state(L);
+    return 0;
+}
+
+static void ensure_node_input_gc(lua_State *L)
+{
+    if (lua_getfield(L, LUA_REGISTRYINDEX, REG_NODE_INPUT_GC) != LUA_TNIL) {
+        lua_pop(L, 1);
+        return;
+    }
+    lua_pop(L, 1);
+    lua_newuserdatauv(L, 1, 0);
+    if (luaL_newmetatable(L, MT_NODE_INPUT_GC)) {
+        lua_pushcfunction(L, node_input_state_gc);
+        lua_setfield(L, -2, "__gc");
+    }
+    lua_setmetatable(L, -2);
+    lua_setfield(L, LUA_REGISTRYINDEX, REG_NODE_INPUT_GC);
+}
+
+void sh_script_node_reset(void)
+{
+    int i;
+    for (i = 0; i < g_nin_listeners; i++) {
+        free(g_in_listeners[i].target);
+        free(g_in_listeners[i].pin);
+    }
+    free(g_in_listeners);
+    g_in_listeners = NULL;
+    g_nin_listeners = g_cin_listeners = 0;
+    g_next_in_id = 1;
+    prop_cache_clear();
+}
+
+int sh_script_node_input_listener_count(void)
+{
+    return g_nin_listeners;
+}
+
+static void push_prop_bag(lua_State *L, const sh_node_prop_bag *bag)
+{
+    size_t i;
+    lua_newtable(L);
+    if (!bag) return;
+    for (i = 0; i < bag->count; i++) {
+        const sh_node_prop_entry *e = &bag->items[i];
+        switch (e->kind) {
+        case SH_NODE_PROP_INT:
+            lua_pushinteger(L, (lua_Integer)e->i);
+            break;
+        case SH_NODE_PROP_FLOAT:
+            lua_pushnumber(L, (lua_Number)e->n);
+            break;
+        case SH_NODE_PROP_BOOL:
+            lua_pushboolean(L, e->b != 0);
+            break;
+        case SH_NODE_PROP_STRING:
+            lua_pushstring(L, e->s ? e->s : "");
+            break;
+        case SH_NODE_PROP_VEC3:
+            lua_newtable(L);
+            lua_pushnumber(L, (lua_Number)e->v[0]); lua_setfield(L, -2, "x");
+            lua_pushnumber(L, (lua_Number)e->v[1]); lua_setfield(L, -2, "y");
+            lua_pushnumber(L, (lua_Number)e->v[2]); lua_setfield(L, -2, "z");
+            break;
+        case SH_NODE_PROP_COLOR:
+            lua_newtable(L);
+            lua_pushnumber(L, (lua_Number)e->v[0]); lua_setfield(L, -2, "r");
+            lua_pushnumber(L, (lua_Number)e->v[1]); lua_setfield(L, -2, "g");
+            lua_pushnumber(L, (lua_Number)e->v[2]); lua_setfield(L, -2, "b");
+            lua_pushnumber(L, (lua_Number)e->v[3]); lua_setfield(L, -2, "a");
+            lua_pushnumber(L, (lua_Number)e->v[0]); lua_rawseti(L, -2, 1);
+            lua_pushnumber(L, (lua_Number)e->v[1]); lua_rawseti(L, -2, 2);
+            lua_pushnumber(L, (lua_Number)e->v[2]); lua_rawseti(L, -2, 3);
+            lua_pushnumber(L, (lua_Number)e->v[3]); lua_rawseti(L, -2, 4);
+            break;
+        default:
+            lua_pushnil(L);
+            break;
+        }
+        lua_setfield(L, -2, e->name);
+    }
+}
+
+static const sh_node_prop_bag *get_or_build_props(sh_script_handle h,
+                                                  const char *parent_decl, size_t parent_len,
+                                                  const char *inst_decl, size_t inst_len,
+                                                  int uid)
+{
+    int i;
+    cached_prop_entry *slot;
+    for (i = 0; i < g_nprop_cache; i++) {
+        if (g_prop_cache[i].handle == h) return &g_prop_cache[i].bag;
+    }
+    if (g_nprop_cache == g_cprop_cache) {
+        int nc = g_cprop_cache ? g_cprop_cache * 2 : 16;
+        cached_prop_entry *grown = (cached_prop_entry *)realloc(g_prop_cache, (size_t)nc * sizeof *grown);
+        if (!grown) return NULL;
+        g_prop_cache = grown;
+        g_cprop_cache = nc;
+    }
+    slot = &g_prop_cache[g_nprop_cache++];
+    memset(slot, 0, sizeof *slot);
+    slot->handle = h;
+    if (parent_decl && parent_decl[0])
+        sh_script_node_parse_props_decl(parent_decl, parent_len, &slot->bag);
+    if (inst_decl && inst_decl[0])
+        sh_script_node_parse_props_decl(inst_decl, inst_len, &slot->bag);
+    if (uid >= 0)
+        custom_node_lookup_uid(uid, NULL, 0, NULL, 0, &slot->bag);
+    return &slot->bag;
+}
+
+static int l_on_node_input(lua_State *L)
+{
+    size_t tn = 0, pn = 0;
+    const char *target = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &tn) : NULL;
+    const char *pin    = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &pn) : NULL;
+    char *tdup, *pdup;
+    uint32_t id;
+    if (!target || !tn)
+        return sh_script_refuse(L, "\"on.node_input\" needs a node type or name as its first argument, got %s",
+                                lua_isnoneornil(L, 1) ? "nothing" : (target ? "an empty name" : luaL_typename(L, 1)));
+    if (!pin || !pn)
+        return sh_script_refuse(L, "\"on.node_input\" needs an input pin name as its second argument, got %s",
+                                lua_isnoneornil(L, 2) ? "nothing" : (pin ? "an empty name" : luaL_typename(L, 2)));
+    if (lua_type(L, 3) != LUA_TFUNCTION)
+        return sh_script_refuse(L, "\"on.node_input\" needs a handler function as its third argument, got %s",
+                                lua_isnoneornil(L, 3) ? "nothing" : luaL_typename(L, 3));
+
+    if (g_nin_listeners == g_cin_listeners) {
+        int nc = g_cin_listeners ? g_cin_listeners * 2 : 16;
+        node_input_listener *grown = (node_input_listener *)realloc(g_in_listeners, (size_t)nc * sizeof *grown);
+        if (!grown) return luaL_error(L, "not enough memory");
+        g_in_listeners = grown;
+        g_cin_listeners = nc;
+    }
+    tdup = _strdup(target);
+    pdup = _strdup(pin);
+    if (!tdup || !pdup) { free(tdup); free(pdup); return luaL_error(L, "not enough memory"); }
+
+    ensure_node_input_gc(L);
+    id = g_next_in_id++;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, REG_NODE_INPUT_FNS) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, REG_NODE_INPUT_FNS);
+    }
+    lua_pushvalue(L, 3);
+    lua_rawseti(L, -2, (lua_Integer)id);
+    lua_pop(L, 1);
+
+    g_in_listeners[g_nin_listeners].id = id;
+    g_in_listeners[g_nin_listeners].target = tdup;
+    g_in_listeners[g_nin_listeners].pin = pdup;
+    g_in_listeners[g_nin_listeners].L = L;
+    g_nin_listeners++;
+
+    if (g_ln_ops.want_input_hook) g_ln_ops.want_input_hook(g_ln_ops.context);
+    return 0;
+}
+
+static int l_fire_output(lua_State *L)
+{
+    sh_script_handle node = (sh_script_handle)sh_script_check_entity(L, 1, "fire_output");
+    size_t pn = 0;
+    const char *pin = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &pn) : NULL;
+    sh_script_handle act = 0;
+    int fired = 0;
+    if (!pin || !pn)
+        return sh_script_refuse(L, "\"fire_output\" needs an output pin name, got %s",
+                                lua_isnoneornil(L, 2) ? "nothing" : (pin ? "an empty name" : luaL_typename(L, 2)));
+    if (!lua_isnoneornil(L, 3))
+        act = (sh_script_handle)sh_script_check_entity(L, 3, "fire_output");
+    if (node && g_ln_ops.fire_output)
+        fired = g_ln_ops.fire_output(g_ln_ops.context, node, pin, act);
+    lua_pushboolean(L, fired != 0);
+    return 1;
+}
+
+static int l_node_props(lua_State *L)
+{
+    sh_script_handle node = (sh_script_handle)sh_script_check_entity(L, 1, "node_props");
+    const char *pdecl = NULL, *idecl = NULL;
+    size_t plen = 0, ilen = 0;
+    int uid = -1;
+    const sh_node_prop_bag *bag = NULL;
+    if (node) {
+        if (g_ln_ops.read_decls) {
+            if (g_ln_ops.read_decls(g_ln_ops.context, node, &pdecl, &plen, &idecl, &ilen, &uid))
+                bag = get_or_build_props(node, pdecl, plen, idecl, ilen, uid);
+        } else {
+            uid = g_ops.node_uid ? g_ops.node_uid(g_ops.context, node) : -1;
+            bag = get_or_build_props(node, NULL, 0, NULL, 0, uid);
+        }
+    }
+    push_prop_bag(L, bag);
+    return 1;
+}
+
+static int target_matches(const char *pattern, const char *node_type, const char *display_name)
+{
+    if (!pattern || !pattern[0]) return 0;
+    if (!strcmp(pattern, "*")) return 1;
+    if (display_name && display_name[0] && !_stricmp(pattern, display_name)) return 1;
+    if (node_type && node_type[0]) {
+        const char *slash;
+        if (!_stricmp(pattern, node_type)) return 1;
+        /* Match mod-relative path after "mods/<salt>/" */
+        if (!_strnicmp(node_type, "mods/", 5)) {
+            slash = strchr(node_type + 5, '/');
+            if (slash && slash[1] && !_stricmp(pattern, slash + 1)) return 1;
+        }
+        /* Match leaf name after last '/' */
+        slash = strrchr(node_type, '/');
+        if (slash && slash[1] && !_stricmp(pattern, slash + 1)) return 1;
+    }
+    return 0;
+}
+
+typedef struct node_input_call_ctx {
+    uint32_t                id;
+    sh_script_handle        node;
+    sh_script_handle        activator;
+    const sh_node_prop_bag *bag;
+} node_input_call_ctx;
+
+static int node_input_job(lua_State *L)
+{
+    node_input_call_ctx *c = (node_input_call_ctx *)lua_touserdata(L, 1);
+    if (!c) return 0;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, REG_NODE_INPUT_FNS) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    lua_rawgeti(L, -1, (lua_Integer)c->id);
+    lua_remove(L, -2);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    sh_script_push_entity(L, c->node);
+    if (c->activator) sh_script_push_entity(L, c->activator);
+    else lua_pushnil(L);
+    push_prop_bag(L, c->bag);
+    lua_call(L, 3, 0);
+    return 0;
+}
+
+int sh_script_node_dispatch_input(sh_script_handle node, sh_script_handle activator,
+                                  const char *node_type, const char *display_name, const char *input_pin,
+                                  const char *parent_decl, size_t parent_len,
+                                  const char *inst_decl, size_t inst_len)
+{
+    typedef struct pending_call { uint32_t id; lua_State *L; } pending_call;
+    pending_call stack_calls[32];
+    pending_call *calls = stack_calls;
+    int ncalls = 0, cap = 32, i, invoked = 0;
+    int uid = -1;
+    const sh_node_prop_bag *bag;
+    char nt_buf[160] = { 0 }, disp_buf[160] = { 0 };
+
+    if (!node || !input_pin || !input_pin[0] || !g_nin_listeners) return 0;
+
+    if (g_ops.node_uid) uid = g_ops.node_uid(g_ops.context, node);
+    if (uid >= 0) custom_node_lookup_uid(uid, nt_buf, sizeof nt_buf, disp_buf, sizeof disp_buf, NULL);
+    if ((!node_type || !node_type[0]) && nt_buf[0]) node_type = nt_buf;
+    if ((!display_name || !display_name[0]) && disp_buf[0]) display_name = disp_buf;
+
+    bag = get_or_build_props(node, parent_decl, parent_len, inst_decl, inst_len, uid);
+
+    for (i = 0; i < g_nin_listeners; i++) {
+        if (_stricmp(g_in_listeners[i].pin, input_pin)) continue;
+        if (!target_matches(g_in_listeners[i].target, node_type, display_name)) continue;
+        if (ncalls == cap) {
+            int ncap = cap * 2;
+            pending_call *grown = (calls == stack_calls)
+                ? (pending_call *)malloc((size_t)ncap * sizeof *grown)
+                : (pending_call *)realloc(calls, (size_t)ncap * sizeof *grown);
+            if (!grown) break;
+            if (calls == stack_calls) memcpy(grown, stack_calls, (size_t)ncalls * sizeof *grown);
+            calls = grown;
+            cap = ncap;
+        }
+        calls[ncalls].id = g_in_listeners[i].id;
+        calls[ncalls].L = g_in_listeners[i].L;
+        ncalls++;
+    }
+
+    for (i = 0; i < ncalls; i++) {
+        node_input_call_ctx ctx;
+        ctx.id = calls[i].id;
+        ctx.node = node;
+        ctx.activator = activator;
+        ctx.bag = bag;
+        if (sh_script_call_on_state(calls[i].L, node_input_job, &ctx))
+            invoked++;
+    }
+    if (calls != stack_calls) free(calls);
+    return invoked;
+}
+
 #include "script_api_node.gen.h"
 
 int sh_script_node_api_register(void)
@@ -483,6 +1252,7 @@ int sh_script_node_api_register(void)
     static int done;
     if (done) return 1;
     if (!sh_script_api_add_rows(k_api_node, K_API_NODE_COUNT)) return 0;
+    sh_script_api_add_closer(sh_script_node_reset);
     done = 1;
     return 1;
 }
@@ -513,8 +1283,17 @@ const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN] = {
 #include "../entity.h"
 #include "../hook.h"
 #include "../companion_engine.h"
+#include "../sdk_logic_node.h"
+#include "script_api_snapmap.h"
 
 #define ENT_NAME_DATA_OFF     0x388u      /* idEntity: name idStr +0x378, its char data */
+#define ENT_TARGETS_DATA_OFF  0x3F0u      /* idEntity: targets idList<idManagedClassPtr<idEntity>> */
+#define ENT_TARGETS_COUNT_OFF 0x3F8u
+#define ENT_TARGET_STRIDE     0x20u
+#define ENT_DECL_OFF          0x6D0u      /* idEntity: idDeclEntityDef* entityDef */
+#define DECL_TEXT_OFF         0x38u       /* idDecl: char* textSource */
+#define DECL_TEXT_LEN_OFF     0x40u       /* idDecl: int textLength */
+#define DECL_INHERIT_OFF      0x58u       /* idDeclEntityDef: idAtomicString inherit */
 #define GAME_VARS_SLOT        0x720u      /* idGameLocal vtable: the idSnapGameVariables block */
 #define GAME_LOGIC_OFF        0x298128u   /* idGameLocal -> SnapMap game; +0x48 the logic manager */
 #define LOGIC_MANAGER_OFF     0x48u
@@ -532,17 +1311,27 @@ const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN] = {
 
 typedef void  (*relay_fn)(void *self, void *activator);
 typedef void  (*fire_fn)(void *entity, int event, void *activator);
+typedef void  (*listener_fire_fn)(void *listener, void *activator);
 typedef void  (*var_changed_fn)(void *logic, int type, int index);
 typedef void *(*vars_fn)(void *game);
 typedef void  (*idstr_assign_fn)(void *str, const char *text);
+typedef void *(*decl_type_fn)(void *reg, const char *name);
+typedef void *(*decl_find_fn)(void *mgr, const char *name, unsigned char make_default);
 
 static void           *g_relay_target;
 static relay_fn        g_orig_relay;
+static void           *g_logic_fire_target;
+static relay_fn        g_orig_logic_fire;
+static listener_fire_fn g_listener_fire;
 static fire_fn         g_fire;
 static var_changed_fn  g_var_changed;
 static idstr_assign_fn g_idstr_assign;
+static const uint8_t  *g_decl_anchor;
+static decl_type_fn    g_decl_type;
+static decl_find_fn    g_decl_find;
 static int             g_resolved;
 static int             g_commit_failed;
+static int             g_lf_commit_failed;
 static volatile LONG   g_unrun_logged;   /* a Script node fired while its scripts were not running */
 static volatile LONG   g_fault_logged;
 
@@ -840,6 +1629,224 @@ static const sh_script_node_ops k_engine_ops = {
     NULL, op_nodes, op_node_uid, op_fire, op_var_count, op_var_get, op_var_set
 };
 
+/* ---- engine-side custom multi-pin logic nodes --------------------------- */
+
+static void *find_entitydef_decl(const char *name)
+{
+    int32_t disp = 0;
+    void *reg = NULL, *mgr = NULL, *decl = NULL;
+    if (!name || !name[0] || !g_decl_anchor || !g_decl_type || !g_decl_find) return NULL;
+    __try {
+        if (memcmp(g_decl_anchor + 0x10, "\x48\x8b\x0d", 3)) return NULL;
+        memcpy(&disp, g_decl_anchor + 0x13, 4);
+        reg = *(void **)(g_decl_anchor + 0x17 + disp);
+        if (!reg) return NULL;
+        mgr = g_decl_type(reg, "entityDef");
+        if (!mgr) return NULL;
+        decl = g_decl_find(mgr, name, 0);
+    } __except (av_only(GetExceptionCode())) { decl = NULL; }
+    return decl;
+}
+
+static void read_decl_text_safe(const void *decl, const char **out_text, size_t *out_len)
+{
+    void *txt = NULL;
+    uint32_t n = 0;
+    if (out_text) *out_text = NULL;
+    if (out_len) *out_len = 0;
+    if (!decl) return;
+    if (!rd_ptr((const uint8_t *)decl + DECL_TEXT_OFF, &txt) || !txt) return;
+    (void)rd_u32((const uint8_t *)decl + DECL_TEXT_LEN_OFF, &n);
+    if (out_text) *out_text = (const char *)txt;
+    if (out_len) *out_len = (n > 0 && n < 262144u) ? (size_t)n : 0;
+}
+
+static void read_entity_decls(void *ent, const char **out_parent, size_t *out_plen,
+                              const char **out_inst, size_t *out_ilen)
+{
+    void *decl = NULL, *inh = NULL, *pdecl = NULL;
+    if (out_parent) *out_parent = NULL;
+    if (out_plen) *out_plen = 0;
+    if (out_inst) *out_inst = NULL;
+    if (out_ilen) *out_ilen = 0;
+    if (!ent || !rd_ptr((const uint8_t *)ent + ENT_DECL_OFF, &decl) || !decl) return;
+    read_decl_text_safe(decl, out_inst, out_ilen);
+    if (rd_ptr((const uint8_t *)decl + DECL_INHERIT_OFF, &inh) && inh) {
+        pdecl = find_entitydef_decl((const char *)inh);
+        if (pdecl) read_decl_text_safe(pdecl, out_parent, out_plen);
+    }
+}
+
+static int identify_pin_entity(void *ent, int want_output, char *node_type_out, size_t nt_cap,
+                               char *pin_out, size_t pn_cap)
+{
+    const char *names[9];
+    int n, i;
+    const char *pdecl = NULL, *idecl = NULL;
+    size_t plen = 0, ilen = 0;
+    if (node_type_out && nt_cap) node_type_out[0] = 0;
+    if (pin_out && pn_cap) pin_out[0] = 0;
+    if (!ent) return 0;
+
+    n = sh_companions_def_chain(ent, names, 9);
+    for (i = 0; i < n; i++) {
+        int is_out = 0;
+        if (!names[i]) continue;
+        if (want_output ? sh_sdk_logic_node_find_output_pin(names[i], node_type_out, nt_cap, pin_out, pn_cap)
+                        : sh_sdk_logic_node_find_input_pin(names[i], node_type_out, nt_cap, pin_out, pn_cap))
+            return 1;
+        if (sh_script_node_parse_pin_path(names[i], node_type_out, nt_cap, pin_out, pn_cap, &is_out) &&
+            is_out == want_output)
+            return 1;
+    }
+
+    read_entity_decls(ent, &pdecl, &plen, &idecl, &ilen);
+    for (i = 0; i < 2; i++) {
+        const char *txt = (i == 0) ? idecl : pdecl;
+        size_t tlen = (i == 0) ? ilen : plen;
+        char dir[16] = { 0 }, pn[64] = { 0 }, nt[160] = { 0 };
+        if (!txt || !txt[0]) continue;
+        if (sh_script_node_decl_key(txt, tlen, "sh_pin_name", pn, sizeof pn) && pn[0]) {
+            int is_out = 0;
+            if (sh_script_node_decl_key(txt, tlen, "sh_pin_dir", dir, sizeof dir))
+                is_out = !_stricmp(dir, "out");
+            if (is_out == want_output) {
+                (void)sh_script_node_decl_key(txt, tlen, "sh_node_type", nt, sizeof nt);
+                copyz(node_type_out, nt_cap, nt);
+                copyz(pin_out, pn_cap, pn);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void *resolve_target_ref(const uint8_t *ref)
+{
+    void *ptr = NULL;
+    uint32_t sid = SH_SCRIPT_SPAWN_ID_NONE;
+    if (!ref) return NULL;
+    if (rd_ptr(ref + 8u, &ptr) && ptr) return ptr;
+    if (rd_u32(ref, &sid) && sid != SH_SCRIPT_SPAWN_ID_NONE) {
+        sh_script_handle h = sh_script_handles_find(sid, NULL);
+        if (!h) h = sh_script_handles_ref(sid);
+        if (h) return entity_of(h);
+    }
+    return NULL;
+}
+
+static void logic_fire_detour(void *pin_ent, void *activator)
+{
+    char node_type[160] = { 0 }, pin_name[64] = { 0 };
+    if (pin_ent && identify_pin_entity(pin_ent, 0, node_type, sizeof node_type, pin_name, sizeof pin_name)) {
+        void *tdata = NULL;
+        uint32_t tcount = 0, i;
+        sh_script_handle act_h = 0;
+        if (activator) {
+            uint32_t sid = spawn_id_of(activator);
+            act_h = sh_script_handles_find(sid, NULL);
+            if (!act_h && sid != SH_SCRIPT_SPAWN_ID_NONE) act_h = sh_script_handles_ref(sid);
+        }
+        if (rd_ptr((const uint8_t *)pin_ent + ENT_TARGETS_DATA_OFF, &tdata) && tdata &&
+            rd_u32((const uint8_t *)pin_ent + ENT_TARGETS_COUNT_OFF, &tcount) && tcount > 0 && tcount < 4096) {
+            for (i = 0; i < tcount; i++) {
+                void *owner = resolve_target_ref((const uint8_t *)tdata + (size_t)i * ENT_TARGET_STRIDE);
+                uint32_t osid;
+                sh_script_handle owner_h;
+                const char *pdecl = NULL, *idecl = NULL;
+                size_t plen = 0, ilen = 0;
+                char owner_nt[160] = { 0 };
+                if (!owner) continue;
+                osid = spawn_id_of(owner);
+                owner_h = sh_script_handles_find(osid, NULL);
+                if (!owner_h && osid != SH_SCRIPT_SPAWN_ID_NONE) owner_h = sh_script_handles_ref(osid);
+                if (!owner_h) continue;
+                read_entity_decls(owner, &pdecl, &plen, &idecl, &ilen);
+                if (idecl) (void)sh_script_node_decl_key(idecl, ilen, "sh_node_type", owner_nt, sizeof owner_nt);
+                if (!owner_nt[0] && pdecl) (void)sh_script_node_decl_key(pdecl, plen, "sh_node_type", owner_nt, sizeof owner_nt);
+                (void)sh_script_node_dispatch_input(owner_h, act_h,
+                                                    owner_nt[0] ? owner_nt : node_type,
+                                                    NULL, pin_name,
+                                                    pdecl, plen, idecl, ilen);
+            }
+        }
+        return;
+    }
+    if (g_orig_logic_fire) g_orig_logic_fire(pin_ent, activator);
+}
+
+static int eng_ln_fire_output(void *ctx, sh_script_handle node_h, const char *output_pin, sh_script_handle act_h)
+{
+    void *ent = entity_of(node_h), *act = act_h ? entity_of(act_h) : NULL;
+    void *tdata = NULL;
+    uint32_t tcount = 0, i;
+    int fired = 0;
+    (void)ctx;
+    if (!ent || !output_pin || !output_pin[0] || !g_listener_fire) return 0;
+    if (!rd_ptr((const uint8_t *)ent + ENT_TARGETS_DATA_OFF, &tdata) || !tdata ||
+        !rd_u32((const uint8_t *)ent + ENT_TARGETS_COUNT_OFF, &tcount) || tcount == 0 || tcount >= 4096)
+        return 0;
+    for (i = 0; i < tcount; i++) {
+        void *tgt = resolve_target_ref((const uint8_t *)tdata + (size_t)i * ENT_TARGET_STRIDE);
+        char nt[160] = { 0 }, pn[64] = { 0 };
+        if (!tgt) continue;
+        if (!identify_pin_entity(tgt, 1, nt, sizeof nt, pn, sizeof pn)) continue;
+        if (_stricmp(pn, output_pin)) continue;
+        __try {
+            g_listener_fire(tgt, act);
+            fired++;
+        } __except (av_only(GetExceptionCode())) {
+            if (!InterlockedExchange(&g_fault_logged, 1))
+                node_log("SCRIPTS: firing a custom logic node's output pin faulted");
+        }
+    }
+    return fired > 0;
+}
+
+static int eng_ln_read_decls(void *ctx, sh_script_handle node_h,
+                             const char **out_parent, size_t *out_plen,
+                             const char **out_inst, size_t *out_ilen, int *out_uid)
+{
+    void *ent = entity_of(node_h);
+    (void)ctx;
+    if (!ent) return 0;
+    read_entity_decls(ent, out_parent, out_plen, out_inst, out_ilen);
+    if (out_uid) *out_uid = entity_uid(ent);
+    return 1;
+}
+
+static int commit_logic_fire(void)
+{
+    void *tramp;
+    if (g_orig_logic_fire && hook_is_installed((void *)g_orig_logic_fire)) return 1;
+    if (g_lf_commit_failed || !g_logic_fire_target) return 0;
+    tramp = hook_prepare(g_logic_fire_target, (void *)logic_fire_detour, SH_SM_LOGIC_FIRE_STOLEN);
+    if (!tramp) {
+        node_log("SCRIPTS: Logic_Fire::DoAction hook could not be prepared (%s).", hook_last_failure());
+        g_lf_commit_failed = 1;
+        return 0;
+    }
+    g_orig_logic_fire = (relay_fn)tramp;
+    if (hook_commit(tramp) != B2_PATCH_OK) {
+        if (hook_unpatch(tramp)) g_orig_logic_fire = NULL;
+        node_log("SCRIPTS: Logic_Fire::DoAction hook could not be installed.");
+        g_lf_commit_failed = 1;
+        return 0;
+    }
+    node_log("SCRIPTS: Logic_Fire::DoAction multi-pin hook installed at %p", g_logic_fire_target);
+    return 1;
+}
+
+static void eng_ln_want_input_hook(void *ctx)
+{
+    (void)ctx;
+    (void)commit_logic_fire();
+}
+
+static const sh_script_logic_node_ops k_engine_ln_ops = {
+    NULL, eng_ln_fire_output, eng_ln_read_decls, eng_ln_want_input_hook
+};
+
 static int relay_prologue_ok(void)
 {
     __try { return g_relay_target && !memcmp(g_relay_target, SH_SCRIPT_NODE_RELAY_PROLOGUE, sizeof SH_SCRIPT_NODE_RELAY_PROLOGUE); }
@@ -886,6 +1893,7 @@ void sh_script_node_play_begin(const char *json, size_t len)
         node_log("SCRIPTS: the played map's Script nodes and variables could not be read: %s.", err);
     }
     (void)commit_relay();
+    (void)commit_logic_fire();
 }
 
 int sh_script_node_fire_output(void *ent, int event, void *activator)
@@ -930,6 +1938,13 @@ int sh_script_node_install(const sig_result *results, size_t count, const uint8_
         if (i == SH_SCRIPT_NODE_SIG_FIRE_OUTPUT) g_fire = (fire_fn)r.addr;
         else g_var_changed = (var_changed_fn)r.addr;
     }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LOGIC_FIRE_DOACTION], &r) == SIG_OK)
+        g_logic_fire_target = (void *)r.addr;
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LISTENER_FIRE], &r) == SIG_OK)
+        g_listener_fire = (listener_fire_fn)r.addr;
+    g_decl_anchor = (const uint8_t *)sig_pointer(results, count, "DeclRegistryAnchor");
+    g_decl_type   = (decl_type_fn)sig_pointer(results, count, "DeclTypeByName");
+    g_decl_find   = (decl_find_fn)sig_pointer(results, count, "DeclFind");
     g_idstr_assign = (idstr_assign_fn)sig_addr_by_name(results, count, "IdStrAssignCStr");
     if (!relay_prologue_ok()) {
         node_log("Script nodes are unavailable in this session: the game's Relay function is not the expected one "
@@ -941,6 +1956,7 @@ int sh_script_node_install(const sig_result *results, size_t count, const uint8_
         return 0;
     }
     sh_script_node_set_ops(&k_engine_ops);
+    sh_script_logic_node_set_ops(&k_engine_ln_ops);
     g_resolved = 1;
     backend_log(g_idstr_assign ? "SCRIPTS: Script nodes resolved; the Relay hook is installed at the first Play with scripts"
                                : "SCRIPTS: Script nodes resolved; String variables cannot be written in this session");

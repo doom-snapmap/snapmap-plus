@@ -157,6 +157,205 @@ const unsigned char *sh_timeline_tile_admit_target(const unsigned char *build)
     } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
 }
 
+/* ---- Dynamic player1..player8 Timeline track target resolution (pure) --- */
+
+int sh_tl_parse_player_target(const char *name)
+{
+    if (!name) return -1;
+    if (_strnicmp(name, "player", 6) != 0) return -1;
+    if (name[6] >= '1' && name[6] <= '8' && name[7] == '\0')
+        return (int)(name[6] - '1');
+    return -1;
+}
+
+static int tl_ident_ch(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+static void tl_skip_ws(const char *s, size_t len, size_t *pos)
+{
+    while (*pos < len) {
+        char c = s[*pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { (*pos)++; continue; }
+        if (c == '/' && *pos + 1 < len && s[*pos + 1] == '/') {
+            *pos += 2;
+            while (*pos < len && s[*pos] != '\n') (*pos)++;
+            continue;
+        }
+        if (c == '/' && *pos + 1 < len && s[*pos + 1] == '*') {
+            *pos += 2;
+            while (*pos + 1 < len && !(s[*pos] == '*' && s[*pos + 1] == '/')) (*pos)++;
+            *pos = (*pos + 2 <= len) ? *pos + 2 : len;
+            continue;
+        }
+        break;
+    }
+}
+
+static int tl_read_quoted(const char *s, size_t len, size_t *pos, char *out, size_t cap)
+{
+    size_t o = 0;
+    if (out && cap) out[0] = 0;
+    if (*pos >= len || s[*pos] != '"') return 0;
+    (*pos)++;
+    while (*pos < len && s[*pos] != '"') {
+        char c = s[(*pos)++];
+        if (c == '\\' && *pos < len) c = s[(*pos)++];
+        if (out && cap && o + 1 < cap) out[o++] = c;
+    }
+    if (*pos < len && s[*pos] == '"') (*pos)++;
+    if (out && cap) out[o] = 0;
+    return 1;
+}
+
+static void tl_skip_braces(const char *s, size_t len, size_t *pos)
+{
+    int depth = 1;
+    while (*pos < len && depth > 0) {
+        tl_skip_ws(s, len, pos);
+        if (*pos >= len) break;
+        if (s[*pos] == '"') {
+            (void)tl_read_quoted(s, len, pos, NULL, 0);
+            continue;
+        }
+        if (s[*pos] == '{') depth++;
+        else if (s[*pos] == '}') depth--;
+        (*pos)++;
+    }
+}
+
+static int tl_read_key(const char *s, size_t len, size_t *pos, char *out, size_t cap)
+{
+    size_t o = 0;
+    if (out && cap) out[0] = 0;
+    tl_skip_ws(s, len, pos);
+    if (*pos >= len) return 0;
+    if (s[*pos] == '"') return tl_read_quoted(s, len, pos, out, cap);
+    if (!tl_ident_ch(s[*pos])) return 0;
+    while (*pos < len && (tl_ident_ch(s[*pos]) || s[*pos] == '[' || s[*pos] == ']')) {
+        if (out && cap && o + 1 < cap) out[o++] = s[*pos];
+        (*pos)++;
+    }
+    if (out && cap) out[o] = 0;
+    return o > 0;
+}
+
+static int tl_parse_item_index(const char *key)
+{
+    const char *p;
+    int idx = 0;
+    if (!key || _strnicmp(key, "item[", 5) != 0) return -1;
+    p = key + 5;
+    if (*p < '0' || *p > '9') return -1;
+    while (*p >= '0' && *p <= '9') {
+        idx = idx * 10 + (*p - '0');
+        if (idx > 10000) return -1;
+        p++;
+    }
+    return (*p == ']' && p[1] == '\0') ? idx : -1;
+}
+
+int sh_tl_extract_dynamic_tracks(const char *decl_text, size_t len, int *out_player_idx, int max_tracks)
+{
+    size_t i = 0;
+    int dyn_count = 0, k;
+    if (!out_player_idx || max_tracks <= 0) return 0;
+    for (k = 0; k < max_tracks; k++) out_player_idx[k] = -1;
+    if (!decl_text) return 0;
+    if (!len) len = strlen(decl_text);
+
+    while (i < len) {
+        char key[64];
+        tl_skip_ws(decl_text, len, &i);
+        if (i >= len) break;
+        if (!tl_read_key(decl_text, len, &i, key, sizeof key)) { i++; continue; }
+        if (_stricmp(key, "entityEvents") != 0) continue;
+        tl_skip_ws(decl_text, len, &i);
+        if (i < len && (decl_text[i] == '=' || decl_text[i] == ':')) { i++; tl_skip_ws(decl_text, len, &i); }
+        if (i >= len || decl_text[i] != '{') continue;
+        i++;
+        while (i < len) {
+            char tk[64];
+            int idx;
+            tl_skip_ws(decl_text, len, &i);
+            if (i >= len) break;
+            if (decl_text[i] == '}') { i++; break; }
+            if (decl_text[i] == ';' || decl_text[i] == ',') { i++; continue; }
+            if (!tl_read_key(decl_text, len, &i, tk, sizeof tk)) { i++; continue; }
+            tl_skip_ws(decl_text, len, &i);
+            if (i < len && (decl_text[i] == '=' || decl_text[i] == ':')) { i++; tl_skip_ws(decl_text, len, &i); }
+            idx = tl_parse_item_index(tk);
+            if (idx >= 0 && i < len && decl_text[i] == '{') {
+                i++;
+                while (i < len) {
+                    char fk[64], fv[128];
+                    tl_skip_ws(decl_text, len, &i);
+                    if (i >= len) break;
+                    if (decl_text[i] == '}') { i++; break; }
+                    if (decl_text[i] == ';' || decl_text[i] == ',') { i++; continue; }
+                    if (!tl_read_key(decl_text, len, &i, fk, sizeof fk)) { i++; continue; }
+                    tl_skip_ws(decl_text, len, &i);
+                    if (i < len && (decl_text[i] == '=' || decl_text[i] == ':')) { i++; tl_skip_ws(decl_text, len, &i); }
+                    if (i >= len) break;
+                    if (decl_text[i] == '{') {
+                        i++;
+                        tl_skip_braces(decl_text, len, &i);
+                    } else if (decl_text[i] == '"') {
+                        if (tl_read_quoted(decl_text, len, &i, fv, sizeof fv) && !_stricmp(fk, "entity") && idx < max_tracks) {
+                            int p = sh_tl_parse_player_target(fv);
+                            if (p >= 0 && out_player_idx[idx] < 0) dyn_count++;
+                            out_player_idx[idx] = p;
+                        }
+                    } else {
+                        while (i < len && decl_text[i] != ';' && decl_text[i] != ',' && decl_text[i] != '}' && decl_text[i] != '\n') i++;
+                    }
+                }
+            } else if (i < len && decl_text[i] == '{') {
+                i++;
+                tl_skip_braces(decl_text, len, &i);
+            } else if (i < len && decl_text[i] == '"') {
+                (void)tl_read_quoted(decl_text, len, &i, NULL, 0);
+            } else {
+                while (i < len && decl_text[i] != ';' && decl_text[i] != ',' && decl_text[i] != '}' && decl_text[i] != '\n') i++;
+            }
+        }
+        break;
+    }
+    return dyn_count;
+}
+
+int sh_tl_resolve_dynamic_targets(void *tl_comp, const int *track_player_idx, int ntracks,
+                                  const sh_tl_player_resolver *resolver)
+{
+    uint8_t *comp = (uint8_t *)tl_comp;
+    uint8_t *tracks;
+    int32_t comp_tracks;
+    int i, bound = 0;
+
+    if (!comp || !track_player_idx || ntracks <= 0 || !resolver || !resolver->player_spawn_id)
+        return 0;
+
+    tracks = *(uint8_t **)(comp + 0x10u);
+    comp_tracks = *(int32_t *)(comp + 0x18u);
+    if (!tracks || comp_tracks <= 0 || comp_tracks > 4096) return 0;
+    if (ntracks > comp_tracks) ntracks = comp_tracks;
+
+    for (i = 0; i < ntracks; i++) {
+        uint8_t *tr;
+        uint32_t sid;
+        if (track_player_idx[i] < 0) continue;
+        tr = tracks + (size_t)i * 0x70u;
+        if (*(void **)(tr + 0x08u) != NULL) continue;
+        sid = resolver->player_spawn_id(resolver->ctx, track_player_idx[i]);
+        if (sid == SH_TL_SPAWN_ID_NONE) continue;
+        *(uint32_t *)(tr + 0x00u) = sid;
+        *(uint32_t *)(tr + 0x04u) = sid;
+        bound++;
+    }
+    return bound;
+}
+
 #ifndef SH_TIMELINE_TILE_PURE
 #include "apply_engine.h"
 #include "backend_log.h"
