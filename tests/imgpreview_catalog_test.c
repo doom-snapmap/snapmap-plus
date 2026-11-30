@@ -320,6 +320,35 @@ int main(void)
         CHECK(strcmp(seen, "aaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbb\nc\n") == 0);
     }
 
+    /* Multi-source (SnapMap + Campaign) source-filter listing and graceful degradation. */
+    {
+        char out[256];
+        set_records(4);
+        if (g_rec) {
+            g_rec[0].name = "models/snap/crate.lwo";   g_rec[0].kind = SH_ASSET_MODEL; g_rec[0].box = 0; g_rec[0].hidden = 0;
+            g_rec[1].name = "models/camp/boss.md6";    g_rec[1].kind = SH_ASSET_MODEL; g_rec[1].box = 1; g_rec[1].hidden = 0;
+            g_rec[2].name = "models/snap/crate.lwo";   g_rec[2].kind = SH_ASSET_MODEL; g_rec[2].box = 1; g_rec[2].hidden = 1;
+            g_rec[3].name = "anim/camp/roar.md6anim";  g_rec[3].kind = SH_ASSET_ANIMATION; g_rec[3].box = 1; g_rec[3].hidden = 0;
+            imgpreview_index_names();
+        }
+        /* Merged default listing includes both unhidden SnapMap and Campaign-exclusive records. */
+        CHECK(list_into(SH_ASSET_MODEL, out, sizeof out) == 2);
+        CHECK(strstr(out, "models/snap/crate.lwo\n") != NULL && strstr(out, "models/camp/boss.md6\n") != NULL);
+        /* SnapMap-only listing returns only box 0. */
+        CHECK(list_into(SH_ASSET_MODEL | SH_ASSET_FLAG_SNAPMAP, out, sizeof out) == 1);
+        CHECK(strcmp(out, "models/snap/crate.lwo\n") == 0);
+        /* Campaign-only listing returns only unhidden box 1. */
+        CHECK(list_into(SH_ASSET_MODEL | SH_ASSET_FLAG_CAMPAIGN, out, sizeof out) == 1);
+        CHECK(strcmp(out, "models/camp/boss.md6\n") == 0);
+        /* Animation kind lists campaign-only animations and degrades cleanly to empty for SnapMap. */
+        CHECK(list_into(SH_ASSET_ANIMATION | SH_ASSET_FLAG_CAMPAIGN, out, sizeof out) == 1);
+        CHECK(strcmp(out, "anim/camp/roar.md6anim\n") == 0);
+        CHECK(list_into(SH_ASSET_ANIMATION | SH_ASSET_FLAG_SNAPMAP, out, sizeof out) == 0);
+        CHECK(strcmp(out, "") == 0);
+        /* Invalid flag bits are refused. */
+        CHECK(sh_imgpreview_list(SH_ASSET_MODEL | 0x400) == NULL);
+    }
+
     free(g_vt); g_vt = NULL; g_vtCount = 0;
     free(g_sb); g_sb = NULL; g_sbCount = 0;
     free(g_ev); g_ev = NULL; g_evCount = 0;

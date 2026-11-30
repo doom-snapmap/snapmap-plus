@@ -11,6 +11,7 @@
 #include "modprog.h"
 #include "modwound.h"
 #include "modenemy.h"
+#include "sdk_archetypes.h"
 #include "sdkvalues.h"
 
 /* The offset of the type folder after "generated/decls/" in `path`, or -1. */
@@ -85,7 +86,11 @@ static int sdk_compile(const char *path, const char *text, size_t len, char **ou
     if (!strcmp(type, "fx")) return sh_effect_compile(path, text, len, out, out_len, why, why_len, notes, needs);
     if (!strcmp(type, "env")) return sh_env_compile(path, text, len, out, out_len, why, why_len, needs, notes);
     if (!strcmp(type, "gorewounds")) return sh_wound_compile(path, text, len, out, out_len, why, why_len);
-    if (!strcmp(type, "entitydef")) return sh_archetype_compile(path, text, len, out, out_len, why, why_len, needs);
+    if (!strcmp(type, "entitydef")) {
+        int ar = sh_sdk_archetypes_compile(path, text, len, out, out_len, why, why_len, needs);
+        if (ar != SH_LOOK_SAME) return ar;
+        return sh_archetype_compile(path, text, len, out, out_len, why, why_len, needs);
+    }
     {
         /* a material: its values that change over time, then its type */
         char *v = NULL, *l = NULL, *ln = NULL;

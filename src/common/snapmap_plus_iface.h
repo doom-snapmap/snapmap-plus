@@ -162,7 +162,17 @@ typedef int           (*sh_request_preview_fn)(struct sh_iface *self, const char
 /* WEAPON: the `weapon` decl type, reference-only like PROJECTILE. It is the id idTarget_FireWeapon and
  * idTarget_DummyFire take: they fire a WEAPON decl, which names the projectile/ammo it launches. */
 #define SH_ASSET_WEAPON       18
-#define SH_ASSET_COUNT       19
+/* ANIMATION: `anim` and `animWeb` records from both SnapMap and campaign archives (reference-only). */
+#define SH_ASSET_ANIMATION    19
+#define SH_ASSET_COUNT        20
+
+/* Optional source-filter flags OR'd into `kind` for list_assets / sh_imgpreview_list:
+ * 0 (default) returns the merged catalog (SnapMap + non-duplicate Campaign);
+ * SH_ASSET_FLAG_SNAPMAP returns only SnapMap (snap_gameresources) records;
+ * SH_ASSET_FLAG_CAMPAIGN returns only Campaign (gameresources) records not already in SnapMap. */
+#define SH_ASSET_KIND_MASK     0xFF
+#define SH_ASSET_FLAG_SNAPMAP  0x100
+#define SH_ASSET_FLAG_CAMPAIGN 0x200
 
 /* Every name of an asset kind, one per line, owned; NULL when the catalog is
  * unavailable. */
