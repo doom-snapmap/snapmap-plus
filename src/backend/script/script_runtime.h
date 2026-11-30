@@ -231,6 +231,16 @@ typedef int (*sh_script_hook_result_fn)(lua_State *L, int first_ret, int nret, v
 int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx);
 
+/* Thread ID of the main game thread that owns the active Play script session, or 0 when inactive. Any thread. */
+uint32_t sh_script_owner_thread(void);
+
+/* Run a protected C job on one specific live mod state on the owning script thread (handling both top-level and
+ * nested re-entrant calls cleanly without deadlocking g_run). Returns 1 if the job ran without error, 0 otherwise. */
+int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud);
+
+/* Optional unhook callback for on.event handles passed to on.unhook(handle) or on.unhook("event", handle). */
+void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx));
+
 /* A function run at every map end, after every state closed (a module undoes
  * what its calls changed in the game for the map). Adding one twice adds it
  * once. */

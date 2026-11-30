@@ -1,0 +1,42 @@
+{
+  "module": "event_bus",
+  "source": "script_event_bus.c",
+  "doc": "Universal engine event receive bus (idClass::ProcessEventArgPtr) with O(1) per-event filtering and suppression.",
+  "namespaces": [
+    {
+      "name": "event_hook", "global": false, "call": ":", "lua": "EventHook",
+      "doc": "A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener."
+    }
+  ],
+  "api": [
+    {
+      "name": "event", "form": "hook", "bus": "none", "c": "l_on_event",
+      "args": [
+        { "name": "target", "type": "entity|string|nil", "doc": "nil matches any receiver, an entity matches only that entity, and a string matches entities of that engine class (or subclass) or entityDef name." },
+        { "name": "event_name", "type": "string", "doc": "The engine idEventDef name (such as \"activate\", \"damage\" or \"setColor\"); an unknown name raises an error." }
+      ],
+      "returns": [
+        { "type": "event_hook", "doc": "A handle whose :remove() method (or on.unhook(handle)) unregisters this listener." }
+      ],
+      "handler": {
+        "args": [
+          { "name": "entity", "type": "entity|nil", "doc": "The entity receiving the event, or nil when the receiver is a non-entity engine object." },
+          { "name": "args", "type": "table", "doc": "1-based list of decoded event arguments (numbers, booleans, strings, vec3, angles, colors, entities or decl names)." },
+          { "name": "event_name", "type": "string", "doc": "The canonical idEventDef name." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false suppresses the engine event and stops later handlers; nil or true lets it proceed." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution."
+    },
+    {
+      "name": "event_hook.remove", "form": "field", "c": "l_event_hook_remove",
+      "args": [],
+      "returns": [],
+      "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Unregisters this on.event listener; removing twice does nothing."
+    }
+  ]
+}

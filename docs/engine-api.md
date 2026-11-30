@@ -327,6 +327,20 @@ The calls on any entity: its position, facing, velocity, health, animation and l
 | `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
 | `env_area:remove()` | `boolean` | server | environment | Ends the area so the level's own lighting returns inside its box. |
 
+### event_bus
+
+Universal engine event receive bus (idClass::ProcessEventArgPtr) with O(1) per-event filtering and suppression.
+
+`event_hook`: A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `event_hook:remove()` |  | server | hooks | Unregisters this on.event listener; removing twice does nothing. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.event(target, event_name, fn(entity, args, event_name))` | `boolean\|nil` false suppresses the engine event and stops later handlers; nil or true lets it proceed. | filter | server | Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution. |
+
 ### game
 
 Calls that reach the whole game: engine and SnapMap events, console variables, map settings, decls and the entity list.
@@ -456,7 +470,7 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 |---|---|---|---|---|
 | `on.enemy(entitydef)` | `on` | server | hooks | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
 | `on.add(hook, key [, handler])` |  | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
-| `on.unhook(hook, key)` |  | server | hooks | Removes the handler registered on a named hook under a key. |
+| `on.unhook(hook [, key])` |  | server | hooks | Removes the handler registered on a named hook under a key, or an event_hook from on.event. |
 | `fsm.condition(name, fn)` |  | server | hooks | Registers a condition class that a demon's state machine can test. |
 | `fsm.snippet(name, fn)` |  | server | hooks | Registers a snippet class, a piece of code a demon's state machine runs. |
 | `fsm.transition(name, fn)` |  | server | hooks | Registers a transition class that decides whether a demon's state machine moves on and by which link. |

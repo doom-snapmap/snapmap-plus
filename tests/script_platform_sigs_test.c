@@ -16,6 +16,7 @@
 #include "script/script_api_hud.h"
 #include "script/script_api_audio.h"
 #include "script/script_api_snapmap.h"
+#include "script/script_event_bus.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
@@ -82,6 +83,7 @@ static void check_image(const char *path)
     uint32_t r_hud[SH_HUD_SIG_COUNT];
     uint32_t r_audio[SH_AUDIO_SIG_COUNT];
     uint32_t r_sm[SH_SM_SIG_COUNT];
+    uint32_t r_evbus[SH_EVBUS_SIG_COUNT];
     int vk;
 
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -97,6 +99,7 @@ static void check_image(const char *path)
     check_table(base, vk, "hud",     SH_HUD_SIGNATURES,     SH_HUD_SIG_COUNT,    r_hud);
     check_table(base, vk, "audio",   SH_AUDIO_SIGNATURES,   SH_AUDIO_SIG_COUNT,  r_audio);
     check_table(base, vk, "snapmap", SH_SNAPMAP_SIGNATURES, SH_SM_SIG_COUNT,     r_sm);
+    check_table(base, vk, "evbus",   SH_EVENT_BUS_SIGNATURES, SH_EVBUS_SIG_COUNT, r_evbus);
 
     /* Detour prologue boundary checks */
     check_clean_detour(base, r_player[SH_PLAYER_SIG_FILTER_USERCMD],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
@@ -107,6 +110,7 @@ static void check_image(const char *path)
     check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_RESOLVE_FIRE],         SH_WEAP_RESOLVE_FIRE_STOLEN, "WeaponResolveFire");
     check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
+    check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
 
     /* RenderOverlays + 0x12A must be mov rax, [rip+disp32] loading g_debugHUD */
     if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {
