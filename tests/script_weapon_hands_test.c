@@ -1,0 +1,733 @@
+/* script_weapon_hands_test.c -- offline pure-C unit tests for Phase 4 Lane P2:
+ *   - 1P idHands action/anim triggers (ply:hands_play_action) & state reflection (ply:hands_state)
+ *   - Named submesh show/hide (ply:weapon_set_submesh) across slots + automatic map_end restore
+ *   - Clip/reserve/named ammo reflection (ply:weapon_ammo / ply:set_weapon_ammo)
+ *   - Weapon variant/mod swap (ply:swap_weapon_variant) with ammo preservation, submeshes & action
+ *   - World-space muzzle pose (ply:weapon_muzzle_pos)
+ *   - Typed-handle wrong-kind refusal (all 7 player methods raise on idAI2 handle)
+ *   - Mandatory map_end teardown (sh_script_weapon_reset clears hands & restores submeshes)
+ *   - Upgraded require("weapon") Benchmark B kit: multi-mod cycling, submesh toggling, variant
+ *     decl swapping, heat/overheat & charge meters, custom HUD reticle + automatic stock reticle
+ *     hide/restore on weapon switch, and K3 combat.damage_hit integration. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "script/script_runtime.h"
+#include "script/script_api_common.h"
+#include "script/script_api_player.h"
+#include "script/script_api_weapon.h"
+#include "script/script_api_hud.h"
+#include "script/script_api_combat.h"
+#include "script/script_handles.h"
+
+static int g_fail = 0;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
+
+typedef struct fake_submesh {
+    int  slot;
+    char name[64];
+    int  visible;
+} fake_submesh;
+
+typedef struct fake_ent {
+    uint32_t id;
+    int alive, kind;
+    const char *cls;
+    float pos[3];
+    /* Weapon & hands state */
+    char weapon[128];
+    char given[128];
+    int  hands_state_id;
+    int  hands_pending_action;
+    int  hands_clear_calls;
+    int  last_req_kind;
+    int  last_custom_anim;
+    int  last_custom_wep_anim;
+    char hands_subweb[64];
+    char hands_node[64];
+    int  last_web_flags;
+    int  last_web_blend;
+    int  swap_count;
+    int  last_swap_instant;
+    int  last_swap_give;
+    int  last_swap_take_old;
+    int  clip_ammo;
+    int  clip_max;
+    int  reserve_ammo;
+    int  reserve_max;
+    int  shells_ammo;
+    int  shells_max;
+    float muzzle_pos[3];
+    float muzzle_fwd[3];
+    fake_submesh meshes[8];
+    int nmeshes;
+} fake_ent;
+
+static fake_ent g_ents[3];
+static int g_game_ms = 1000;
+static int g_dmg_calls = 0;
+static float g_dmg_last_amount = 0.0f;
+static char g_dmg_last_decl[128];
+static char g_dmg_last_gore[128];
+static float g_dmg_last_dir[3];
+
+static void *f_resolve(uint32_t id)
+{
+    int i;
+    for (i = 0; i < 3; i++) if (g_ents[i].alive && g_ents[i].id == id) return &g_ents[i];
+    return NULL;
+}
+static uint32_t f_spawn_id(void *e) { return e ? ((fake_ent *)e)->id : SH_SCRIPT_SPAWN_ID_NONE; }
+static int f_kind(void *e) { return e ? ((fake_ent *)e)->kind : SH_SCRIPT_KIND_GONE; }
+static int f_is_class(void *e, const char *cls)
+{
+    const char *own = e ? ((fake_ent *)e)->cls : NULL;
+    if (!own) return -1;
+    if (!strcmp(own, cls) || !strcmp(cls, "idEntity")) return 1;
+    return 0;
+}
+static const char *f_class_name(void *e) { return e ? ((fake_ent *)e)->cls : NULL; }
+static int f_slots(void) { return 3; }
+static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 3 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
+static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
+static int f_game_time_ms(int *ms) { *ms = g_game_ms; return 1; }
+
+static int f_trace(const float from[3], const float to[3], uint32_t ignore_sid, sh_script_trace *out)
+{
+    (void)from; (void)to; (void)ignore_sid;
+    if (!out) return 0;
+    out->fraction = 0.5f;
+    out->end[0] = 200.0f; out->end[1] = 0.0f; out->end[2] = 54.0f;
+    out->normal[0] = -1.0f; out->normal[1] = 0.0f; out->normal[2] = 0.0f;
+    out->hit_spawn_id = g_ents[1].id; /* hit the imp */
+    return 1;
+}
+
+static void *c_decl(const char *type, const char *name)
+{
+    static char s_decl_bufs[8][128];
+    static int s_decl_idx = 0;
+    char *slot;
+    (void)type;
+    if (!name || !name[0]) return NULL;
+    slot = s_decl_bufs[s_decl_idx++ & 7];
+    strncpy_s(slot, 128, name, _TRUNCATE);
+    return slot;
+}
+
+static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *attacker,
+                             const float dir[3], const sh_script_damage_hit *hit)
+{
+    (void)victim; (void)inflictor; (void)attacker;
+    g_dmg_calls++;
+    g_dmg_last_amount = (hit && hit->has_amount) ? hit->amount : 0.0f;
+    strncpy_s(g_dmg_last_decl, sizeof g_dmg_last_decl, decl ? (const char *)decl : "", _TRUNCATE);
+    strncpy_s(g_dmg_last_gore, sizeof g_dmg_last_gore,
+              (hit && hit->has_gore && hit->gore_decl) ? (const char *)hit->gore_decl : "", _TRUNCATE);
+    if (dir) memcpy(g_dmg_last_dir, dir, 12);
+    return 1;
+}
+
+/* Weapon & idHands fake ops */
+static int w_active(void *e, char *o, size_t c)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !f->weapon[0]) return 0;
+    strncpy_s(o, c, f->weapon, _TRUNCATE);
+    return 1;
+}
+
+static int w_give(void *e, const char *d)
+{
+    fake_ent *f = (fake_ent *)e;
+    strncpy_s(f->given, sizeof f->given, d, _TRUNCATE);
+    return 1;
+}
+
+static int w_select(void *e, const char *d)
+{
+    fake_ent *f = (fake_ent *)e;
+    strncpy_s(f->weapon, sizeof f->weapon, d, _TRUNCATE);
+    return 1;
+}
+
+static int w_hands_play(void *e, const sh_hands_action_req *req)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !req) return 0;
+    f->last_req_kind = req->kind;
+    if (req->kind == SH_HANDS_REQ_PENDING_ACTION) {
+        f->hands_pending_action = req->action_id;
+        if (req->action_id == 6) f->hands_state_id = 1; /* reloading */
+        else if (req->action_id == 39) f->hands_state_id = 10; /* charge_idle */
+        else if (req->action_id == 11) f->hands_state_id = 18; /* transitioning */
+        return 1;
+    }
+    if (req->kind == SH_HANDS_REQ_CUSTOM_ANIM) {
+        f->hands_pending_action = 16; /* HANDSACTION_CUSTOM_ANIM */
+        f->last_custom_anim = req->custom_anim;
+        f->last_custom_wep_anim = req->custom_weapon_anim;
+        return 1;
+    }
+    if (req->kind == SH_HANDS_REQ_ANIMWEB_STATE) {
+        strncpy_s(f->hands_subweb, sizeof f->hands_subweb, req->subweb ? req->subweb : "", _TRUNCATE);
+        strncpy_s(f->hands_node, sizeof f->hands_node, req->state ? req->state : "", _TRUNCATE);
+        f->last_web_flags = req->flags;
+        f->last_web_blend = req->blend_frames;
+        return 1;
+    }
+    return 0;
+}
+
+static int w_hands_clear(void *e)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f) return 0;
+    f->hands_pending_action = 0;
+    f->hands_state_id = 0;
+    f->hands_clear_calls++;
+    return 1;
+}
+
+static int w_hands_state(void *e, sh_hands_state_info *out)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !out) return 0;
+    out->state_id = f->hands_state_id;
+    out->pending_action_id = f->hands_pending_action;
+    strncpy_s(out->weapon, sizeof out->weapon, f->weapon, _TRUNCATE);
+    strncpy_s(out->subweb, sizeof out->subweb, f->hands_subweb, _TRUNCATE);
+    strncpy_s(out->node, sizeof out->node, f->hands_node, _TRUNCATE);
+    return 1;
+}
+
+static int w_set_submesh(void *e, int slot, const char *mesh_name, int visible, int *out_prev)
+{
+    fake_ent *f = (fake_ent *)e;
+    int i;
+    if (!f || !mesh_name) return 0;
+    for (i = 0; i < f->nmeshes; i++) {
+        if (f->meshes[i].slot == slot && !_stricmp(f->meshes[i].name, mesh_name)) {
+            if (out_prev) *out_prev = f->meshes[i].visible;
+            f->meshes[i].visible = visible ? 1 : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int w_ammo(void *e, const char *ammo_name, sh_weapon_ammo_info *out)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !out) return 0;
+    if (!ammo_name || !ammo_name[0] || !_stricmp(ammo_name, "active") || !_stricmp(ammo_name, "clip")) {
+        out->count = f->clip_ammo;
+        out->max_count = f->clip_max;
+        out->reserve = f->reserve_ammo;
+        return 1;
+    }
+    if (!_stricmp(ammo_name, "reserve")) {
+        out->count = f->reserve_ammo;
+        out->max_count = f->reserve_max;
+        out->reserve = f->reserve_ammo;
+        return 1;
+    }
+    if (!_stricmp(ammo_name, "ammo/sharedammopool/shells")) {
+        out->count = f->shells_ammo;
+        out->max_count = f->shells_max;
+        out->reserve = f->shells_ammo;
+        return 1;
+    }
+    return 0;
+}
+
+static int w_set_ammo(void *e, const char *ammo_name, int amount)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || amount < 0) return 0;
+    if (!ammo_name || !ammo_name[0] || !_stricmp(ammo_name, "active") || !_stricmp(ammo_name, "clip")) {
+        f->clip_ammo = amount > f->clip_max ? f->clip_max : amount;
+        return 1;
+    }
+    if (!_stricmp(ammo_name, "reserve")) {
+        f->reserve_ammo = amount > f->reserve_max ? f->reserve_max : amount;
+        return 1;
+    }
+    if (!_stricmp(ammo_name, "ammo/sharedammopool/shells")) {
+        f->shells_ammo = amount > f->shells_max ? f->shells_max : amount;
+        return 1;
+    }
+    return 0;
+}
+
+static int w_swap_variant(void *e, const char *decl_name, int instant, int give, int take_old)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !decl_name || !decl_name[0]) return 0;
+    f->swap_count++;
+    f->last_swap_instant = instant;
+    f->last_swap_give = give;
+    f->last_swap_take_old = take_old;
+    if (give) strncpy_s(f->given, sizeof f->given, decl_name, _TRUNCATE);
+    strncpy_s(f->weapon, sizeof f->weapon, decl_name, _TRUNCATE);
+    /* Simulate engine resetting new weapon's clip to full unless caller restores it */
+    f->clip_ammo = f->clip_max;
+    return 1;
+}
+
+static int w_muzzle(void *e, int slot, float out_pos[3], float out_fwd[3])
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f) return 0;
+    memcpy(out_pos, f->muzzle_pos, 12);
+    if (slot == SH_HANDS_SLOT_LEFT) out_pos[1] += 10.0f;
+    memcpy(out_fwd, f->muzzle_fwd, 12);
+    return 1;
+}
+
+static const char *g_src;
+static int src_list(void *c, const char *s, sh_script_file_fn fn, void *fc) { (void)c; (void)s; fn(fc, "main.lua"); return 1; }
+static int src_read(void *c, const char *s, const char *r, char **out, size_t *len)
+{
+    (void)c; (void)s;
+    if (!r || strcmp(r, "main.lua")) return 0;
+    *out = _strdup(g_src); *len = strlen(g_src);
+    return 1;
+}
+static void src_rel(void *c, char *p) { (void)c; free(p); }
+
+static void init_fake_world(void)
+{
+    memset(g_ents, 0, sizeof g_ents);
+    g_game_ms = 1000;
+    g_dmg_calls = 0;
+    g_dmg_last_amount = 0.0f;
+    g_dmg_last_decl[0] = 0;
+    g_dmg_last_gore[0] = 0;
+
+    /* Entity 0: player */
+    g_ents[0].id = 1;
+    g_ents[0].alive = 1;
+    g_ents[0].kind = SH_SCRIPT_KIND_PLAYER;
+    g_ents[0].cls = "idPlayer";
+    g_ents[0].pos[0] = 0.0f; g_ents[0].pos[1] = 0.0f; g_ents[0].pos[2] = 0.0f;
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon");
+    g_ents[0].hands_state_id = 0;
+    g_ents[0].hands_pending_action = 0;
+    strcpy_s(g_ents[0].hands_subweb, sizeof g_ents[0].hands_subweb, "default");
+    strcpy_s(g_ents[0].hands_node, sizeof g_ents[0].hands_node, "idle");
+    g_ents[0].clip_ammo = 18;
+    g_ents[0].clip_max = 30;
+    g_ents[0].reserve_ammo = 90;
+    g_ents[0].reserve_max = 180;
+    g_ents[0].shells_ammo = 12;
+    g_ents[0].shells_max = 24;
+    g_ents[0].muzzle_pos[0] = 28.0f; g_ents[0].muzzle_pos[1] = -6.0f; g_ents[0].muzzle_pos[2] = 56.0f;
+    g_ents[0].muzzle_fwd[0] = 1.0f;  g_ents[0].muzzle_fwd[1] = 0.0f;  g_ents[0].muzzle_fwd[2] = 0.0f;
+
+    /* Named submeshes with known initial visibility for map_end restore verification */
+    g_ents[0].nmeshes = 4;
+    g_ents[0].meshes[0].slot = SH_HANDS_SLOT_RIGHT; strcpy_s(g_ents[0].meshes[0].name, 64, "mod_missiles"); g_ents[0].meshes[0].visible = 1;
+    g_ents[0].meshes[1].slot = SH_HANDS_SLOT_RIGHT; strcpy_s(g_ents[0].meshes[1].name, 64, "mod_scope");    g_ents[0].meshes[1].visible = 0;
+    g_ents[0].meshes[2].slot = SH_HANDS_SLOT_LEFT;  strcpy_s(g_ents[0].meshes[2].name, 64, "blade_left");   g_ents[0].meshes[2].visible = 1;
+    g_ents[0].meshes[3].slot = SH_HANDS_SLOT_HANDS; strcpy_s(g_ents[0].meshes[3].name, 64, "sleeve_armor"); g_ents[0].meshes[3].visible = 1;
+
+    /* Entity 1: idAI2 (for wrong-kind typed-handle refusal & combat hitscan target) */
+    g_ents[1].id = 2;
+    g_ents[1].alive = 1;
+    g_ents[1].kind = SH_SCRIPT_KIND_AI;
+    g_ents[1].cls = "idAI2";
+    g_ents[1].pos[0] = 200.0f; g_ents[1].pos[1] = 0.0f; g_ents[1].pos[2] = 0.0f;
+}
+
+/* Test 1: C API methods, argument checks, wrong-kind typed-handle refusal, and map_end reset */
+static const char *k_c_api_script =
+    "api = 1\n"
+    "local function assert_wrong_kind(fn, name)\n"
+    "    local ok, err = pcall(fn)\n"
+    "    assert(not ok, name .. ' should refuse idAI2')\n"
+    "    assert(tostring(err):find(name, 1, true), 'missing method name: ' .. tostring(err))\n"
+    "    assert(tostring(err):find('is a player call; this is an idAI2', 1, true), 'wrong sentence: ' .. tostring(err))\n"
+    "end\n"
+    "on.spawn('ai/imp', function(e)\n"
+    "    -- Every new weapon/hands method must refuse idAI2 with the typed-handle sentence\n"
+    "    assert_wrong_kind(function() e:hands_play_action('reload') end, 'hands_play_action')\n"
+    "    assert_wrong_kind(function() e:hands_state() end, 'hands_state')\n"
+    "    assert_wrong_kind(function() e:weapon_set_submesh('mod_scope', true) end, 'weapon_set_submesh')\n"
+    "    assert_wrong_kind(function() e:weapon_ammo() end, 'weapon_ammo')\n"
+    "    assert_wrong_kind(function() e:set_weapon_ammo(10) end, 'set_weapon_ammo')\n"
+    "    assert_wrong_kind(function() e:swap_weapon_variant(native('weapon/player/shotgun')) end, 'swap_weapon_variant')\n"
+    "    assert_wrong_kind(function() e:weapon_muzzle_pos() end, 'weapon_muzzle_pos')\n"
+    "end)\n"
+    "on.map_start(function()\n"
+    "    local ply = players()[1]\n"
+    "    assert(ply ~= nil)\n"
+    "    -- 1. Initial hands_state\n"
+    "    local st = ply:hands_state()\n"
+    "    assert(st and st.state == 'idle' and st.state_id == 0)\n"
+    "    assert(st.pending_action == 'none' and st.pending_action_id == 0)\n"
+    "    assert(st.weapon == 'weapon/player/heavy_cannon')\n"
+    "    assert(st.subweb == 'default' and st.node == 'idle')\n"
+    "\n"
+    "    -- 2. hands_play_action: named action, alias, raw int, custom_anim, animWeb path, clear\n"
+    "    assert(ply:hands_play_action('reload') == true)\n"
+    "    st = ply:hands_state()\n"
+    "    assert(st.state == 'reloading' and st.pending_action == 'reload' and st.pending_action_id == 6)\n"
+    "    assert(ply:hands_play_action('mod_swap') == true)\n"
+    "    st = ply:hands_state()\n"
+    "    assert(st.pending_action == 'bringup' and st.pending_action_id == 11)\n"
+    "    assert(ply:hands_play_action(39) == true)\n"
+    "    st = ply:hands_state()\n"
+    "    assert(st.state == 'charge_idle' and st.pending_action == 'charge')\n"
+    "    assert(ply:hands_play_action('custom_anim', { custom_anim = 4, custom_weapon_anim = 7 }) == true)\n"
+    "    assert(ply:hands_play_action('mods/equip_scope', { flags = 2, blend_frames = 5 }) == true)\n"
+    "    st = ply:hands_state()\n"
+    "    assert(st.subweb == 'mods' and st.node == 'equip_scope')\n"
+    "    -- Invalid action name raises cleanly\n"
+    "    assert(not pcall(function() ply:hands_play_action('nonexistent_xyz') end))\n"
+    "    -- Leave a dirty pending action so map_end reset can verify clearing it\n"
+    "    assert(ply:hands_play_action('charge') == true)\n"
+    "\n"
+    "    -- 3. weapon_set_submesh across slots (including double-toggle so map_end must restore ORIGINAL)\n"
+    "    assert(ply:weapon_set_submesh('mod_missiles', false) == true)\n"
+    "    assert(ply:weapon_set_submesh('mod_missiles', true) == true)\n"
+    "    assert(ply:weapon_set_submesh('mod_missiles', false) == true)\n"
+    "    assert(ply:weapon_set_submesh('mod_scope', true) == true)\n"
+    "    assert(ply:weapon_set_submesh('blade_left', false, 'left') == true)\n"
+    "    assert(ply:weapon_set_submesh('sleeve_armor', false, 'hands') == true)\n"
+    "    assert(ply:weapon_set_submesh('no_such_mesh', true) == false)\n"
+    "    assert(not pcall(function() ply:weapon_set_submesh('mod_scope', 'yes') end))\n"
+    "\n"
+    "    -- 4. weapon_ammo & set_weapon_ammo\n"
+    "    local cnt, mx, res = ply:weapon_ammo()\n"
+    "    assert(cnt == 18 and mx == 30 and res == 90)\n"
+    "    local rcnt, rmx = ply:weapon_ammo('reserve')\n"
+    "    assert(rcnt == 90 and rmx == 180)\n"
+    "    local scnt, smx = ply:weapon_ammo('ammo/sharedammopool/shells')\n"
+    "    assert(scnt == 12 and smx == 24)\n"
+    "    assert(ply:set_weapon_ammo(11) == true)\n"
+    "    assert(ply:set_weapon_ammo(77, 'reserve') == true)\n"
+    "    assert(ply:set_weapon_ammo(20, 'ammo/sharedammopool/shells') == true)\n"
+    "    cnt, mx, res = ply:weapon_ammo()\n"
+    "    assert(cnt == 11 and res == 77)\n"
+    "    assert(not pcall(function() ply:set_weapon_ammo(-5) end))\n"
+    "\n"
+    "    -- 5. swap_weapon_variant with preserve_ammo=true, instant=true, take_old=true, submeshes & action\n"
+    "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_pb'), {\n"
+    "        preserve_ammo = true,\n"
+    "        instant = true,\n"
+    "        take_old = true,\n"
+    "        submeshes = { mod_scope = true, mod_missiles = false },\n"
+    "        action = 'mod_swap',\n"
+    "    }) == true)\n"
+    "    assert(ply:active_weapon() == 'weapon/player/heavy_cannon_pb')\n"
+    "    cnt, mx, res = ply:weapon_ammo()\n"
+    "    assert(cnt == 11 and res == 77, 'preserve_ammo must keep clip=11 and reserve=77')\n"
+    "\n"
+    "    -- 6. weapon_muzzle_pos\n"
+    "    local mp, mf = ply:weapon_muzzle_pos()\n"
+    "    assert(mp and math.abs(mp.x - 28) < 0.01 and math.abs(mp.y + 6) < 0.01 and math.abs(mp.z - 56) < 0.01)\n"
+    "    assert(mf and math.abs(mf.x - 1) < 0.01 and math.abs(mf.y) < 0.01)\n"
+    "    local lmp = ply:weapon_muzzle_pos('left')\n"
+    "    assert(lmp and math.abs(lmp.y - 4) < 0.01)\n"
+    "end)\n";
+
+/* Test 2: require("weapon") Benchmark B multi-mod weapon + reticle + heat/charge + K3 combat */
+static const char *k_lua_kit_script =
+    "api = 1\n"
+    "local weapon = require('weapon')\n"
+    "local mod_changes = 0\n"
+    "local alt_log = {}\n"
+    "local overheated_count = 0\n"
+    "local primary_shots = 0\n"
+    "local ret_draws = 0\n"
+    "\n"
+    "local hc = weapon.register('weapon/player/heavy_cannon', {\n"
+    "    mod_swap_button = 'RELOAD',\n"
+    "    mod_swap_cooldown = 0.05,\n"
+    "    hide_stock_reticle = true,\n"
+    "    heat_per_shot = 0.4,\n"
+    "    heat_decay = 0.2,\n"
+    "    overheat_threshold = 1.0,\n"
+    "    overheat_cooldown = 0.5,\n"
+    "    charge_rate = 1.0,\n"
+    "    on_overheat = function(ply, self)\n"
+    "        overheated_count = overheated_count + 1\n"
+    "    end,\n"
+    "    on_mod_change = function(ply, new_mod, old_mod, self)\n"
+    "        mod_changes = mod_changes + 1\n"
+    "    end,\n"
+    "    mods = {\n"
+    "        {\n"
+    "            name = 'micro_missiles',\n"
+    "            decl = 'weapon/player/heavy_cannon',\n"
+    "            submeshes = { mod_missiles = true, mod_scope = false },\n"
+    "            hands_action = 'mod_swap',\n"
+    "            archetype = 'rocket',\n"
+    "            gore = 'rocket',\n"
+    "            primary_fire = function(ply, name, info, self)\n"
+    "                primary_shots = primary_shots + 1\n"
+    "                return false\n"
+    "            end,\n"
+    "            alt_fire = function(ply, name, cmd, self)\n"
+    "                alt_log[#alt_log + 1] = 'mm'\n"
+    "            end,\n"
+    "            reticle = { gap = 8, length = 10, arc_radius = 20, dot_radius = 2 },\n"
+    "        },\n"
+    "        {\n"
+    "            name = 'precision_bolt',\n"
+    "            decl = native('weapon/player/heavy_cannon_pb'),\n"
+    "            submeshes = { mod_missiles = false, mod_scope = true },\n"
+    "            hands_action = 'mod_swap',\n"
+    "            archetype = 'gauss',\n"
+    "            gore = 'gauss',\n"
+    "            primary_fire = function(ply, name, info, self)\n"
+    "                primary_shots = primary_shots + 1\n"
+    "                local tr = self:hitscan(ply, { amount = 120, range = 2048 })\n"
+    "                assert(tr and tr.landed == true)\n"
+    "                return false\n"
+    "            end,\n"
+    "            alt_fire = function(ply, name, cmd, self)\n"
+    "                alt_log[#alt_log + 1] = 'pb'\n"
+    "            end,\n"
+    "            reticle = function(h, ply, ctx, self)\n"
+    "                ret_draws = ret_draws + 1\n"
+    "                h.circle(h.width * 0.5, h.height * 0.5, 16, {1, 0.2, 0.2, 1}, false, 2, 24)\n"
+    "            end,\n"
+    "        },\n"
+    "    },\n"
+    "})\n"
+    "\n"
+    "assert(hc:mod_name() == 'micro_missiles' and hc:mod_index() == 1)\n"
+    "hc:set_charge(0.6)\n"
+    "assert(math.abs(hc:charge() - 0.6) < 0.001)\n"
+    "hc:update_meters(0.5, false)\n"
+    "assert(hc:charge() < 0.6)\n"
+    "\n"
+    "on.hud_paint('check_state', function(h)\n"
+    "    h.text(10, 10, string.format('mod=%s changes=%d shots=%d alts=%s oh=%d rd=%d',\n"
+    "        tostring(hc:mod_name()), mod_changes, primary_shots,\n"
+    "        table.concat(alt_log, ','), overheated_count, ret_draws), {1,1,1,1}, 1, false)\n"
+    "    if overheated_count > 0 then\n"
+    "        hc:set_heat(0)\n"
+    "    end\n"
+    "end)\n";
+
+static int find_hud_text(const char *substr)
+{
+    sh_hud_op ops[64];
+    int i, n = sh_script_hud_copy_ops(ops, 64);
+    for (i = 0; i < n; i++) {
+        if (ops[i].kind == SH_HUD_OP_TEXT && strstr(ops[i].text, substr)) return 1;
+    }
+    return 0;
+}
+
+static void run_c_api_tests(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "weap_c", "Weapon C API Test" };
+    sh_script_handle h_ply;
+
+    init_fake_world();
+    g_src = k_c_api_script;
+
+    CHECK(sh_script_map_start(&mod, 1, src, 100, 0.0) == 1);
+    CHECK(sh_script_handles_add_named(0, 2, "mods/weap_c/ai/imp", NULL) != 0);
+    sh_script_tick(1.0, 0.016);
+
+    if (sh_script_status("weap_c") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_c");
+        printf("FAIL weap_c stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+        g_fail = 1;
+    }
+    CHECK(sh_script_status("weap_c") == SH_SCRIPT_RUNNING);
+
+    /* Verify C state before map_end */
+    CHECK(g_ents[0].last_custom_anim == 4 && g_ents[0].last_custom_wep_anim == 7);
+    CHECK(g_ents[0].last_web_flags == 2 && g_ents[0].last_web_blend == 5);
+    CHECK(g_ents[0].swap_count == 1 && g_ents[0].last_swap_instant == 1 && g_ents[0].last_swap_take_old == 1);
+    CHECK(strcmp(g_ents[0].weapon, "weapon/player/heavy_cannon_pb") == 0);
+    CHECK(g_ents[0].clip_ammo == 11 && g_ents[0].reserve_ammo == 77 && g_ents[0].shells_ammo == 20);
+    /* Submeshes currently overridden */
+    CHECK(g_ents[0].meshes[0].visible == 0); /* mod_missiles: originally 1 */
+    CHECK(g_ents[0].meshes[1].visible == 1); /* mod_scope:    originally 0 */
+    CHECK(g_ents[0].meshes[2].visible == 0); /* blade_left:   originally 1 */
+    CHECK(g_ents[0].meshes[3].visible == 0); /* sleeve_armor: originally 1 */
+    CHECK(g_ents[0].hands_pending_action != 0);
+    CHECK(g_ents[0].hands_clear_calls == 0);
+
+    h_ply = sh_script_handles_find(1, NULL);
+    CHECK(h_ply != 0);
+
+    /* Mandatory map_end teardown: must restore ALL submeshes to original visibility & clear hands action */
+    sh_script_map_end();
+    CHECK(g_ents[0].meshes[0].visible == 1); /* restored to 1 despite triple toggle */
+    CHECK(g_ents[0].meshes[1].visible == 0); /* restored to 0 */
+    CHECK(g_ents[0].meshes[2].visible == 1); /* restored to 1 */
+    CHECK(g_ents[0].meshes[3].visible == 1); /* restored to 1 */
+    CHECK(g_ents[0].hands_pending_action == 0);
+    CHECK(g_ents[0].hands_clear_calls == 1);
+}
+
+static void run_lua_kit_tests(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "weap_kit", "Weapon Lua Kit Test" };
+    sh_script_handle h_ply;
+    uint32_t mh = 0, ms = 0, sph = 0, sps = 0;
+    int fwd = 0, right = 0, up = 0, inh = 0;
+    uint32_t btns = 0;
+
+    init_fake_world();
+    g_src = k_lua_kit_script;
+
+    CHECK(sh_script_map_start(&mod, 1, src, 200, 0.0) == 1);
+    CHECK(sh_script_handles_add_named(0, 2, "mods/weap_kit/ai/imp", NULL) != 0);
+
+    /* Tick 1: heavy_cannon equipped -> custom reticle drawn + stock reticle hidden (bit 8) */
+    sh_script_tick(1.0, 0.016);
+    if (sh_script_status("weap_kit") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_kit");
+        printf("FAIL weap_kit stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+        g_fail = 1;
+    }
+    CHECK(sh_script_status("weap_kit") == SH_SCRIPT_RUNNING);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0x08u); /* RETICLE hidden while custom weapon equipped */
+    CHECK(find_hud_text("mod=micro_missiles changes=0 shots=0"));
+
+    /* Fire 3 primary shots in micro_missiles: 0.4 + 0.4 + 0.4 -> overheats on 3rd shot */
+    h_ply = sh_script_handles_find(1, NULL);
+    CHECK(h_ply != 0);
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/heavy_cannon") == 0);
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/heavy_cannon") == 0);
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/heavy_cannon") == 0);
+    /* 4th shot blocked while overheated (primary_shots stays 3) */
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/heavy_cannon") == 0);
+
+    /* Alt fire in micro_missiles */
+    btns = sh_script_player_button_bit("ALTFIRE");
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+
+    /* Tick 2 clears overheat via on.tick hook */
+    sh_script_tick(2.0, 0.016);
+    CHECK(find_hud_text("mod=micro_missiles changes=0 shots=3 alts=mm oh=1 rd=0"));
+
+    /* Press RELOAD (mod_swap_button): swaps to precision_bolt, suppresses RELOAD bit,
+     * calls swap_weapon_variant(heavy_cannon_pb), toggles submeshes & plays mod_swap action */
+    btns = sh_script_player_button_bit("RELOAD");
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+    CHECK((btns & sh_script_player_button_bit("RELOAD")) == 0);
+    CHECK(strcmp(g_ents[0].weapon, "weapon/player/heavy_cannon_pb") == 0);
+    CHECK(g_ents[0].meshes[0].visible == 0); /* mod_missiles hidden */
+    CHECK(g_ents[0].meshes[1].visible == 1); /* mod_scope shown */
+    CHECK(g_ents[0].hands_pending_action == 11); /* HANDSACTION_BRINGUP ("mod_swap") */
+
+    /* Holding RELOAD on next frame must NOT strobe back to micro_missiles (rising edge only) */
+    btns = sh_script_player_button_bit("RELOAD");
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+    CHECK(strcmp(g_ents[0].weapon, "weapon/player/heavy_cannon_pb") == 0);
+
+    /* Fire primary in precision_bolt -> executes handle:hitscan -> K3 combat.damage_hit with gauss archetype/gore */
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/heavy_cannon_pb") == 0);
+    CHECK(g_dmg_calls == 1);
+    CHECK(fabsf(g_dmg_last_amount - 120.0f) < 0.01f);
+    CHECK(strstr(g_dmg_last_decl, "gauss") != NULL);
+    CHECK(strstr(g_dmg_last_gore, "gauss") != NULL);
+    CHECK(fabsf(g_dmg_last_dir[0] - 1.0f) < 0.01f);
+
+    /* Alt fire in precision_bolt */
+    btns = sh_script_player_button_bit("ALTFIRE");
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+
+    /* Tick 3: precision_bolt variant still keeps stock reticle hidden and runs precision_bolt reticle fn */
+    sh_script_tick(3.0, 0.016);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0x08u);
+    CHECK(find_hud_text("mod=precision_bolt changes=1 shots=4 alts=mm,pb oh=1 rd=1"));
+
+    /* Switch to a stock weapon -> stock reticle MUST automatically restore (bit 8 cleared) */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/shotgun");
+    sh_script_tick(4.0, 0.016);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0u);
+
+    /* Switch back to custom weapon -> stock reticle hides again */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon_pb");
+    sh_script_tick(5.0, 0.016);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0x08u);
+
+    /* map_end restores submeshes, clears hands action, and resets stock HUD masks */
+    sh_script_map_end();
+    CHECK(g_ents[0].meshes[0].visible == 1);
+    CHECK(g_ents[0].meshes[1].visible == 0);
+    CHECK(g_ents[0].hands_pending_action == 0);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK(mh == 0u && ms == 0u);
+}
+
+int main(void)
+{
+    sh_script_engine eng = {0};
+    sh_script_weapon_engine weng = {0};
+    sh_script_combat_engine ceng = {0};
+    sh_script_source src = { NULL, src_list, src_read, src_rel };
+
+    /* Pure enum parser checks */
+    CHECK(sh_hands_parse_action("reload") == 6);
+    CHECK(sh_hands_parse_action("HANDSACTION_MELEE") == 7);
+    CHECK(sh_hands_parse_action("mod_swap") == 11);
+    CHECK(sh_hands_parse_action("charge") == 39);
+    CHECK(sh_hands_parse_action("bogus") == -1);
+    CHECK(strcmp(sh_hands_action_name(11), "bringup") == 0);
+    CHECK(strcmp(sh_hands_state_name(0), "idle") == 0);
+    CHECK(strcmp(sh_hands_state_name(18), "transitioning") == 0);
+    CHECK(strcmp(sh_hands_state_name(-1), "none") == 0);
+
+    eng.resolve = f_resolve;
+    eng.spawn_id = f_spawn_id;
+    eng.kind = f_kind;
+    eng.is_class = f_is_class;
+    eng.class_name = f_class_name;
+    eng.slots = f_slots;
+    eng.slot_spawn_id = f_slot_sid;
+    eng.origin = f_origin;
+    eng.game_time_ms = f_game_time_ms;
+    eng.trace = f_trace;
+
+    weng.active_weapon = w_active;
+    weng.give_weapon = w_give;
+    weng.select_weapon = w_select;
+    weng.hands_play_action = w_hands_play;
+    weng.hands_clear_action = w_hands_clear;
+    weng.hands_state = w_hands_state;
+    weng.weapon_set_submesh = w_set_submesh;
+    weng.weapon_ammo = w_ammo;
+    weng.set_weapon_ammo = w_set_ammo;
+    weng.swap_weapon_variant = w_swap_variant;
+    weng.weapon_muzzle_pos = w_muzzle;
+
+    ceng.decl = c_decl;
+    ceng.actor_damage_ex = c_actor_damage_ex;
+
+    sh_script_api_set_engine(&eng);
+    sh_script_handles_set_resolver(f_resolve);
+    sh_script_weapon_set_engine(&weng);
+    sh_script_combat_set_engine(&ceng);
+
+    sh_script_api_register();
+    sh_script_player_register();
+    sh_script_weapon_register();
+    sh_script_hud_register();
+    sh_script_combat_register();
+
+    run_c_api_tests(&src);
+    run_lua_kit_tests(&src);
+
+    if (g_fail) return 1;
+    printf("script_weapon_hands_test: ok\n");
+    return 0;
+}

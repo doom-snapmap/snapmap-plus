@@ -589,13 +589,20 @@ Summoning a mod's demon from another demon on its side.
 
 ### weapon
 
-A player's weapons: which one is active, giving and selecting weapons, and hooks around deploying, holstering and firing.
+A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `ply:active_weapon()` | `string\|nil` | server | none | Returns the name of the weapon the player has equipped. |
 | `ply:give_weapon(weapon)` | `boolean` | server | entity | Adds a weapon to the player's inventory. |
 | `ply:select_weapon(weapon)` | `boolean` | server | entity | Makes the player switch to a weapon. |
+| `ply:hands_play_action(action [, opts])` | `boolean` | client | entity | Triggers a first-person idHands action, custom animation or animWeb state transition on the player. |
+| `ply:hands_state()` | `table\|nil` | shared | none | Returns the player's current first-person hands state, pending action, animWeb node and active weapon. |
+| `ply:weapon_set_submesh(mesh_name, visible [, slot])` | `boolean` | client | entity | Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore. |
+| `ply:weapon_ammo([ammo_name])` | `integer\|nil, integer\|nil, integer\|nil` | server | none | Reads clip or reserve ammo on the player's equipped weapon or inventory. |
+| `ply:set_weapon_ammo(amount [, ammo_name])` | `boolean` | server | entity | Writes clip or reserve ammo on the player's equipped weapon or inventory. |
+| `ply:swap_weapon_variant(weapon [, opts])` | `boolean` | server | entity | Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action. |
+| `ply:weapon_muzzle_pos([slot])` | `vec3\|nil, vec3\|nil` | shared | none | Returns the world-space muzzle position and forward direction of the player's active first-person weapon. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

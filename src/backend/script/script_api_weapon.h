@@ -1,5 +1,6 @@
-/* script_api_weapon.h -- Scripted Weapons (SWEP) hooks and player inventory
- * methods for the DOOM 2016 Engine API (build 13954591, Vulkan and OpenGL).
+/* script_api_weapon.h -- Scripted Weapons (SWEP) hooks, 1P idHands action/anim
+ * hooks, ammo reflection, named submesh show/hide, muzzle pose, and weapon
+ * variant/mod swap for the DOOM 2016 Engine API (build 13954591, VK & GL).
  *
  * Hooks (0% overhead on stock weapons when no mod registers a hook):
  *   on.weapon_deploy(key, fn(player, weapon_decl))
@@ -7,9 +8,16 @@
  *   on.weapon_fire(key, fn(player, weapon_decl, info)) -> false suppresses stock shot
  *
  * Player methods:
- *   ply:active_weapon()               -> string | nil
- *   ply:give_weapon(def)              -> bool
- *   ply:select_weapon(def)            -> bool
+ *   ply:active_weapon()                           -> string | nil
+ *   ply:give_weapon(def)                          -> bool
+ *   ply:select_weapon(def)                        -> bool
+ *   ply:hands_play_action(action_or_anim [,opts]) -> bool
+ *   ply:hands_state()                             -> table | nil
+ *   ply:weapon_set_submesh(mesh, vis [, slot])    -> bool
+ *   ply:weapon_ammo([ammo_name])                  -> count, max_count, reserve
+ *   ply:set_weapon_ammo(amount [, ammo_name])     -> bool
+ *   ply:swap_weapon_variant(weapon_decl [, opts]) -> bool
+ *   ply:weapon_muzzle_pos([slot])                 -> pos, forward
  */
 #ifndef SH_SCRIPT_API_WEAPON_H
 #define SH_SCRIPT_API_WEAPON_H
@@ -22,14 +30,71 @@
 extern "C" {
 #endif
 
+/* 1P model slots matching idHands::ShowHideItemMesh (1=left, 2=right, 3=head)
+ * plus 0 for the arms model (idHands::handsRenderModel at +0x2B8). */
+#define SH_HANDS_SLOT_HANDS  0
+#define SH_HANDS_SLOT_LEFT   1
+#define SH_HANDS_SLOT_RIGHT  2
+#define SH_HANDS_SLOT_HEAD   3
+
+/* Action request kinds for hands_play_action(). */
+#define SH_HANDS_REQ_PENDING_ACTION  0
+#define SH_HANDS_REQ_CUSTOM_ANIM     1
+#define SH_HANDS_REQ_ANIMWEB_STATE   2
+#define SH_HANDS_REQ_CLEAR           3
+
+typedef struct sh_hands_action_req {
+    int         kind;               /* SH_HANDS_REQ_* */
+    int         action_id;          /* idHands::handsAction_t (0..56) */
+    int         custom_anim;        /* idHands::PlayCustomAnim arg 1 */
+    int         custom_weapon_anim; /* idHands::PlayCustomAnim arg 2 */
+    const char *subweb;             /* idAnimator_AnimWeb::ChangeState subweb */
+    const char *state;              /* idAnimator_AnimWeb::ChangeState state */
+    int         flags;              /* ChangeState flags (default 0) */
+    int         blend_frames;       /* ChangeState blend frames (default -1) */
+} sh_hands_action_req;
+
+typedef struct sh_hands_state_info {
+    int  state_id;          /* idHands::handsState_t (-1..18) */
+    int  pending_action_id; /* idHands::handsAction_t (0..56) */
+    char weapon[256];       /* active weapon decl name, or "" */
+    char subweb[128];       /* idAnimWebHands active subweb name, or "" */
+    char node[128];         /* idAnimWebHands active state name, or "" */
+} sh_hands_state_info;
+
+typedef struct sh_weapon_ammo_info {
+    int count;     /* current ammo count */
+    int max_count; /* max capacity of that ammo item */
+    int reserve;   /* reserve pool count (or same as count when single-pool) */
+} sh_weapon_ammo_info;
+
 typedef struct sh_script_weapon_engine {
     int (*active_weapon)(void *player, char *out, size_t cap);
     int (*give_weapon)(void *player, const char *decl_name);
     int (*select_weapon)(void *player, const char *decl_name);
+    /* Phase 4 Lane P2: 1P idHands, submesh, ammo, variant swap, muzzle pose. */
+    int (*hands_play_action)(void *player, const sh_hands_action_req *req);
+    int (*hands_clear_action)(void *player);
+    int (*hands_state)(void *player, sh_hands_state_info *out);
+    int (*weapon_set_submesh)(void *player, int slot, const char *mesh_name, int visible, int *out_prev);
+    int (*weapon_ammo)(void *player, const char *ammo_name, sh_weapon_ammo_info *out);
+    int (*set_weapon_ammo)(void *player, const char *ammo_name, int amount);
+    int (*swap_weapon_variant)(void *player, const char *decl_name, int instant, int give, int take_old);
+    int (*weapon_muzzle_pos)(void *player, int slot, float out_pos[3], float out_fwd[3]);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
 void sh_script_weapon_register(void);
+
+/* Mandatory map-end teardown: restores every script-toggled 1P submesh override
+ * and clears any script-triggered idHands pending action so Vanilla Play never
+ * sees missing weapon submeshes or stuck 1P hands. */
+void sh_script_weapon_reset(void);
+
+/* Pure idHands::handsAction_t / handsState_t enum helpers. */
+int         sh_hands_parse_action(const char *name);
+const char *sh_hands_action_name(int action_id);
+const char *sh_hands_state_name(int state_id);
 
 /* Pure dispatch helper for on.weapon_fire(ply, weapon_decl, info): returns 1 to
  * allow stock firing, 0 if a handler returned false to suppress stock firing. */
@@ -43,6 +108,17 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_SELECT_WEAPON,
     SH_WEAP_SIG_UPDATE_WEAPON,
     SH_WEAP_SIG_RESOLVE_FIRE,
+    SH_WEAP_SIG_HANDS_SET_PENDING_ACTION,
+    SH_WEAP_SIG_HANDS_PLAY_CUSTOM_ANIM,
+    SH_WEAP_SIG_HANDS_CLEAR_PENDING_ACTION,
+    SH_WEAP_SIG_HANDS_GET_STATE,
+    SH_WEAP_SIG_HANDS_SELECT_WEAPON,
+    SH_WEAP_SIG_HANDS_SHOW_HIDE_ITEM_MESH,
+    SH_WEAP_SIG_MODEL_GET_MESH_INDEX,
+    SH_WEAP_SIG_HANDS_ITEM_GET_MUZZLE_POS,
+    SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE,
+    SH_WEAP_SIG_INVENTORY_FIND_BY_DECL,
+    SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -51,6 +127,22 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 #define SH_WEAP_SELECT_STOLEN       14
 #define SH_WEAP_UPDATE_STOLEN       19
 #define SH_WEAP_RESOLVE_FIRE_STOLEN 16
+
+/* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
+#define SH_PLAYER_HANDS_OFF          0x17078u
+#define SH_HANDS_OWNER_OFF           0x02B0u
+#define SH_HANDS_MODEL_OFF           0x02B8u
+#define SH_HANDS_WEB_OFF             0x3248u
+#define SH_HANDS_WEB_DECL_OFF        0x3558u
+#define SH_HANDS_WEB_NODE_OFF        0x36ACu
+#define SH_HANDS_DEST_STATE_OFF      0x3B28u
+#define SH_HANDS_RIGHT_ITEM_OFF      0x5ED8u
+#define SH_HANDS_LEFT_ITEM_OFF       0x92A8u
+#define SH_HANDS_HEAD_ITEM_OFF       0xC678u
+#define SH_HANDS_PENDING_ACTION_OFF  0x102E0u
+#define SH_HANDS_ITEM_MODEL_OFF      0x0070u
+#define SH_MODEL_VISIBLE_MASK_OFF    0x0EE8u
+#define SH_WEAPON_FIRE_MODE_OFF      0x08D4u
 
 #ifdef __cplusplus
 }

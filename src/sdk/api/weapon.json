@@ -1,7 +1,7 @@
 {
   "module": "weapon",
   "source": "script_api_weapon.c",
-  "doc": "A player's weapons: which one is active, giving and selecting weapons, and hooks around deploying, holstering and firing.",
+  "doc": "A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.",
   "api": [
     {
       "name": "active_weapon", "form": "method", "on": "player", "c": "l_active_weapon",
@@ -33,6 +33,89 @@
       ],
       "realm": "server", "teardown": "entity", "since": 1,
       "doc": "Makes the player switch to a weapon."
+    },
+    {
+      "name": "hands_play_action", "form": "method", "on": "player", "c": "l_hands_play_action",
+      "args": [
+        { "name": "action", "type": "string|integer", "doc": "An idHands action name (such as \"reload\", \"melee\", \"bringup\", \"bringdown\", \"charge\", \"mod_swap\", \"custom_anim\"), raw handsAction_t integer, or \"subweb/state\" animWeb path." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: subweb, flags, blend_frames, custom_anim, custom_weapon_anim, or clear." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the 1P hands accepted the action or animWeb transition." }
+      ],
+      "realm": "client", "teardown": "entity", "since": 1,
+      "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition on the player."
+    },
+    {
+      "name": "hands_state", "form": "method", "on": "player", "c": "l_hands_state",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "A table with state, state_id, pending_action, pending_action_id, weapon, subweb and node; nil when unavailable." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the player's current first-person hands state, pending action, animWeb node and active weapon."
+    },
+    {
+      "name": "weapon_set_submesh", "form": "method", "on": "player", "c": "l_weapon_set_submesh",
+      "args": [
+        { "name": "mesh_name", "type": "string", "doc": "The named submesh on the equipped 1P weapon or hands skinned model." },
+        { "name": "visible", "type": "boolean", "doc": "True to show the submesh; false to hide it." },
+        { "name": "slot", "type": "string", "optional": true, "doc": "Which 1P model slot to target: \"right\" (default), \"left\", \"head\" or \"hands\"." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the named submesh was found and updated." }
+      ],
+      "realm": "client", "teardown": "entity", "since": 1,
+      "doc": "Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore."
+    },
+    {
+      "name": "weapon_ammo", "form": "method", "on": "player", "c": "l_weapon_ammo",
+      "args": [
+        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"clip\", \"reserve\", or an ammo decl name; when left out, reads the equipped weapon's active ammo." }
+      ],
+      "returns": [
+        { "name": "count", "type": "integer|nil", "doc": "The current ammo count, or nil when unavailable." },
+        { "name": "max_count", "type": "integer|nil", "doc": "The maximum capacity of that ammo item, or nil when unavailable." },
+        { "name": "reserve", "type": "integer|nil", "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory."
+    },
+    {
+      "name": "set_weapon_ammo", "form": "method", "on": "player", "c": "l_set_weapon_ammo",
+      "args": [
+        { "name": "amount", "type": "integer", "doc": "The new non-negative ammo count." },
+        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"clip\", \"reserve\", or an ammo decl name; when left out, writes the equipped weapon's active ammo." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the ammo count was updated." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory."
+    },
+    {
+      "name": "swap_weapon_variant", "form": "method", "on": "player", "c": "l_swap_weapon_variant",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "The variant or mod weapon decl to equip: a name from this mod, or native(\"name\") for one of DOOM's own." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: preserve_ammo (default true), instant (default false), take_old (default false), give (default true), action, and submeshes." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the weapon variant swap succeeded." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action."
+    },
+    {
+      "name": "weapon_muzzle_pos", "form": "method", "on": "player", "c": "l_weapon_muzzle_pos",
+      "args": [
+        { "name": "slot", "type": "string", "optional": true, "doc": "Optional 1P item slot: \"right\" (default), \"left\" or \"head\"." }
+      ],
+      "returns": [
+        { "name": "pos", "type": "vec3|nil", "doc": "World-space muzzle position (or view origin fallback); nil when unreadable." },
+        { "name": "forward", "type": "vec3|nil", "doc": "World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the world-space muzzle position and forward direction of the player's active first-person weapon."
     },
     {
       "name": "weapon_deploy", "form": "hook", "bus": "engine",
