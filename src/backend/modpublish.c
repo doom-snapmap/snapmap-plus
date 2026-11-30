@@ -1255,7 +1255,8 @@ void sh_modpublish_unpublished(const char *item_id)
     (void)mp_queue_release(item_id, "the map was unpublished");
 }
 
-/* The "links" section of mods\snapmap-plus.json, {"<item>":{"cloud":"..","local":"..","at":..}}, edited as the document
+/* The "links" section of mods\snapmap-plus.json, {"<item>":{"cloud":"..","local":"..","at":..[,"deleted":".."]}}
+ * (MP_LINK_DELETED: a deleted map's item whose claim is still to be judged), edited as the document
  * {"format":1,"links":{...}}. Main thread only; ids are kept only when plain (letters, digits, '-', '_', '.', ':'), so no
  * escaping is needed. */
 
@@ -1328,33 +1329,46 @@ static void mp_link_record(const char *item, const char *cloud, const char *loca
     mpj_free(doc);
 }
 
+/* Remove member `key` of the object `obj`: 1 when it was there. */
+static int mp_obj_drop(mpj *obj, const char *key)
+{
+    for (int i = 0; obj && obj->type == MPJ_OBJ && i < obj->n; i++) {
+        if (!obj->keys[i] || strcmp(obj->keys[i], key)) continue;
+        mpj_free(obj->items[i]);
+        free(obj->keys[i]);
+        memmove(&obj->items[i], &obj->items[i + 1], (size_t)(obj->n - i - 1) * sizeof(*obj->items));
+        memmove(&obj->keys[i], &obj->keys[i + 1], (size_t)(obj->n - i - 1) * sizeof(*obj->keys));
+        obj->n--;
+        return 1;
+    }
+    return 0;
+}
+
 static void mp_link_forget(const char *item)
 {
-    mpj *doc, *links;
-    int found = -1;
+    mpj *doc;
     if (!mp_link_id(item) || !(doc = mp_links_load())) return;
-    links = mpj_get(doc, "links");
-    for (int i = 0; i < links->n && found < 0; i++) if (links->keys[i] && !strcmp(links->keys[i], item)) found = i;
-    if (found >= 0) {
-        mpj_free(links->items[found]);
-        free(links->keys[found]);
-        memmove(&links->items[found], &links->items[found + 1], (size_t)(links->n - found - 1) * sizeof(*links->items));
-        memmove(&links->keys[found], &links->keys[found + 1], (size_t)(links->n - found - 1) * sizeof(*links->keys));
-        links->n--;
-        (void)mp_links_save(doc);
-    }
+    if (mp_obj_drop(mpj_get(doc, "links"), item)) (void)mp_links_save(doc);
     mpj_free(doc);
 }
 
-#define MP_DELETE_ITEMS 16
 #define MP_ANSWER_ITEMS 256
 /* The search answers in pages of 30 (200 for the first query of a session);
- * an answer this long may be a first page, so it proves nothing missing. */
+ * an answer this long may be a first page, so it proves nothing missing. The
+ * page is the engine's only bound on a check: a deleted map may link any
+ * number of items, and every one that holds a claim is asked about. */
 #define MP_ANSWER_PAGE  30
 
-/* A link younger than this is never released at delete: a fresh item may not
- * be in the search yet. */
+/* A link younger than this is not judged at delete: a fresh item may not be
+ * in the search yet. */
 static long long g_link_min_age = 3600;
+
+/* The member a delete writes into each claimed link of the deleted map (the
+ * links record, mods\snapmap-plus.json): the cloud-saved id to ask about.
+ * It stays until an answer settles the item (a released item's link is
+ * forgotten with it), so a link too young at its delete, or whose check got
+ * no answer, is asked about again at every later delete. */
+#define MP_LINK_DELETED "deleted"
 
 typedef struct mp_check {
     struct mp_check *next;
@@ -1362,8 +1376,8 @@ typedef struct mp_check {
     int started;
     ULONGLONG at;
     char cloud[MP_ID_CAP];
-    int count;
-    char items[MP_DELETE_ITEMS][MP_ID_CAP];
+    int count, cap;
+    char (*items)[MP_ID_CAP];
 } mp_check;
 
 typedef struct mp_answer {
@@ -1399,11 +1413,66 @@ void sh_modpublish_published_result(unsigned ticket, int ok, const char *const *
     ReleaseSRWLockExclusive(&g_answer_lock);
 }
 
-void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
+static void mp_check_free(mp_check *check)
+{
+    if (!check) return;
+    free(check->items);
+    free(check);
+}
+
+/* The check of `cloud` in `list`, made when there is none; NULL without memory. */
+static mp_check *mp_check_of(mp_check **list, const char *cloud)
 {
     mp_check *check;
+    for (check = *list; check; check = check->next) if (!strcmp(check->cloud, cloud)) return check;
+    if (!(check = calloc(1, sizeof(*check)))) return NULL;
+    strcpy_s(check->cloud, sizeof check->cloud, cloud);
+    check->next = *list;
+    *list = check;
+    return check;
+}
+
+static int mp_check_add(mp_check *check, const char *item)
+{
+    if (check->count == check->cap) {
+        int cap = check->cap ? check->cap * 2 : 8;
+        char (*grown)[MP_ID_CAP] = realloc(check->items, (size_t)cap * sizeof(*grown));
+        if (!grown) return 0;
+        check->items = grown;
+        check->cap = cap;
+    }
+    strcpy_s(check->items[check->count++], MP_ID_CAP, item);
+    return 1;
+}
+
+/* 1 when a check in flight already asks about `item`. */
+static int mp_check_pending(const char *item)
+{
+    for (const mp_check *check = g_checks; check; check = check->next)
+        for (int i = 0; i < check->count; i++) if (!strcmp(check->items[i], item)) return 1;
+    return 0;
+}
+
+/* An answer settled the check's items: their links lose the delete mark. */
+static void mp_links_settled(const mp_check *check)
+{
+    mpj *doc = mp_links_load(), *links;
+    int changed = 0;
+    if (!doc) return;
+    links = mpj_get(doc, "links");
+    for (int i = 0; i < check->count; i++) changed |= mp_obj_drop(mpj_get(links, check->items[i]), MP_LINK_DELETED);
+    if (changed && !mp_links_save(doc))
+        mp_logf("MODS: delete: the settled check for '%s' could not be written; it is asked again at the next delete",
+                check->cloud);
+    mpj_free(doc);
+}
+
+void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
+{
+    mp_check *checks = NULL, *check;
     mpj *doc, *links;
-    int found = 0, young = 0;
+    char cloud[MP_ID_CAP] = "";
+    int found = 0, claimed = 0, young = 0, again = 0, marked = 0, oom = 0;
     long long now = (long long)time(NULL);
     if (!g_ops_set) return;
     if (!mp_on_main()) {
@@ -1419,44 +1488,69 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
         free(text);
         if (!has) return;
     }
-    if (!(check = calloc(1, sizeof(*check)))) return;
-    if (mp_link_id(cloud_id)) strcpy_s(check->cloud, sizeof check->cloud, cloud_id);
-    if (!(doc = mp_links_load())) { free(check); return; }
+    if (mp_link_id(cloud_id)) strcpy_s(cloud, sizeof cloud, cloud_id);
+    if (!(doc = mp_links_load())) return;
     links = mpj_get(doc, "links");
-    for (int i = 0; i < links->n && check->count < MP_DELETE_ITEMS; i++) {
-        const mpj *link = links->items[i];
-        const mpj *cloud = link ? mpj_get(link, "cloud") : NULL, *local = link ? mpj_get(link, "local") : NULL;
-        const char *item = links->keys[i];
-        int same = (check->cloud[0] && mpj_str_is(cloud, check->cloud)) ||
-                   (mp_link_id(local_id) && mpj_str_is(local, local_id));
-        const mpj *at = link ? mpj_get(link, "at") : NULL;
-        if (!same || !item || !modnet_valid_ref(item)) continue;
-        found++;
-        if (!modclaim_known(item)) continue;   /* released already */
-        if (!at || !mpj_is_num(at) || now - mpj_int(at) < g_link_min_age) { young++; continue; }
-        strcpy_s(check->items[check->count++], MP_ID_CAP, item);
+    /* The deleted map's links, and the marked links of maps deleted before whose claims are still to be judged. */
+    for (int i = 0; i < links->n && !oom; i++) {
+        mpj *link = links->items[i];
+        const char *item = links->keys[i], *ask;
+        const mpj *at, *mark;
+        int same;
+        if (!link || link->type != MPJ_OBJ || !item || !modnet_valid_ref(item)) continue;
+        same = (cloud[0] && mpj_str_is(mpj_get(link, "cloud"), cloud)) ||
+               (mp_link_id(local_id) && mpj_str_is(mpj_get(link, "local"), local_id));
+        mark = mpj_get(link, MP_LINK_DELETED);
+        if (!same && !(mark && mark->type == MPJ_STR && mp_link_id(mark->text))) continue;
+        if (same) found++;
+        if (!modclaim_known(item)) {   /* released already */
+            marked |= mp_obj_drop(link, MP_LINK_DELETED);
+            continue;
+        }
+        if (same) {
+            claimed++;
+            if (!cloud[0]) continue;   /* nothing to ask about (said below) */
+            if (!mpj_str_is(mark, cloud)) {
+                if (!mpj_set(link, MP_LINK_DELETED, mpj_new_str(cloud))) { oom = 1; break; }
+                marked = 1;
+            }
+            ask = cloud;
+        } else ask = mark->text;
+        at = mpj_get(link, "at");
+        if (!at || !mpj_is_num(at) || now - mpj_int(at) < g_link_min_age) {
+            if (same) young++;
+            continue;
+        }
+        if (mp_check_pending(item)) continue;
+        if (!(check = mp_check_of(&checks, ask)) || !mp_check_add(check, item)) { oom = 1; break; }
+        if (!same) again++;
     }
+    if (marked && !oom && !mp_links_save(doc))
+        mp_log("MODS: delete: the deleted map's links could not be written; its unjudged claims are not asked about "
+               "again");
     mpj_free(doc);
+    if (oom) {
+        mp_log("MODS: delete: no memory to check the deleted map's items; their claims are kept");
+        while ((check = checks) != NULL) { checks = check->next; mp_check_free(check); }
+        return;
+    }
     if (young)
         mp_logf("MODS: delete: %d claimed item(s) of the deleted map were published less than %lld minute(s) ago; "
-                "their claims are kept", young, g_link_min_age / 60);
-    if (!check->count) {
-        if (found && !young)
-            mp_logf("MODS: delete: the deleted map's %d published item(s) hold no claim; nothing to release", found);
-        free(check);
-        return;
-    }
-    if (!check->cloud[0]) {
+                "their claims are kept and asked about again at a later delete", young, g_link_min_age / 60);
+    if (again) mp_logf("MODS: delete: %d claimed item(s) of maps deleted earlier are asked about again", again);
+    if (claimed && !cloud[0])
         mp_logf("MODS: delete: the deleted map has no cloud-saved id, so whether its %d claimed item(s) are still "
-                "published cannot be checked; the claims are kept", check->count);
-        free(check);
-        return;
+                "published cannot be checked; the claims are kept", claimed);
+    else if (found && !claimed)
+        mp_logf("MODS: delete: the deleted map's %d published item(s) hold no claim; nothing to release", found);
+    /* The queries start on the next main tick, outside the engine's completion. */
+    while ((check = checks) != NULL) {
+        checks = check->next;
+        check->ticket = (unsigned)InterlockedIncrement(&g_ticket);
+        check->at = GetTickCount64();
+        check->next = g_checks;
+        g_checks = check;
     }
-    /* The query starts on the next main tick, outside the engine's completion. */
-    check->ticket = (unsigned)InterlockedIncrement(&g_ticket);
-    check->at = GetTickCount64();
-    check->next = g_checks;
-    g_checks = check;
 }
 
 static void mp_start_checks(void)
@@ -1466,10 +1560,10 @@ static void mp_start_checks(void)
         mp_check *check = *link;
         if (check->started) { link = &check->next; continue; }
         if (!g_ops.published_query || !g_ops.published_query(g_ops.context, check->cloud, check->ticket)) {
-            mp_logf("MODS: delete: the published-items check for '%s' could not start; %d claim(s) kept",
-                    check->cloud, check->count);
+            mp_logf("MODS: delete: the published-items check for '%s' could not start; %d claim(s) kept until a "
+                    "later delete", check->cloud, check->count);
             *link = check->next;
-            free(check);
+            mp_check_free(check);
             continue;
         }
         check->started = 1;
@@ -1496,11 +1590,11 @@ static void mp_poll_checks(void)
         for (link = &g_checks; *link; link = &(*link)->next)
             if ((*link)->ticket == a->ticket) { check = *link; *link = check->next; break; }
         if (check && !a->ok) {
-            mp_logf("MODS: delete: the published-items check for '%s' failed; %d claim(s) kept", check->cloud,
-                    check->count);
+            mp_logf("MODS: delete: the published-items check for '%s' failed; %d claim(s) kept until a later delete",
+                    check->cloud, check->count);
         } else if (check && a->count >= MP_ANSWER_PAGE) {
-            mp_logf("MODS: delete: '%s' answered a full page of %d published item(s); %d claim(s) kept",
-                    check->cloud, a->count, check->count);
+            mp_logf("MODS: delete: '%s' answered a full page of %d published item(s); %d claim(s) kept until a "
+                    "later delete", check->cloud, a->count, check->count);
         } else if (check) {
             int released = 0, kept = 0;
             for (int i = 0; i < check->count; i++) {
@@ -1511,8 +1605,9 @@ static void mp_poll_checks(void)
             }
             mp_logf("MODS: delete: '%s' has %d published item(s) now; %d claim(s) released, %d kept (still published)",
                     check->cloud, a->count, released, kept);
+            mp_links_settled(check);
         }
-        free(check);
+        mp_check_free(check);
         free(a->items);
         free(a);
     }
@@ -1520,9 +1615,9 @@ static void mp_poll_checks(void)
         mp_check *check = *link;
         if (GetTickCount64() - check->at <= SH_MODPUBLISH_DELETE_CHECK_MS) { link = &check->next; continue; }
         *link = check->next;
-        mp_logf("MODS: delete: no published-items answer for '%s' within %llu s; %d claim(s) kept", check->cloud,
-                SH_MODPUBLISH_DELETE_CHECK_MS / 1000ull, check->count);
-        free(check);
+        mp_logf("MODS: delete: no published-items answer for '%s' within %llu s; %d claim(s) kept until a later "
+                "delete", check->cloud, SH_MODPUBLISH_DELETE_CHECK_MS / 1000ull, check->count);
+        mp_check_free(check);
     }
 }
 
@@ -1926,7 +2021,7 @@ void sh_modpublish_test_reset(void)
     memset(&g_tag, 0, sizeof g_tag);
     sh_modmanifest_list_free(&g_pin.rows);
     memset(&g_pin, 0, sizeof g_pin);
-    while (g_checks) { mp_check *c = g_checks; g_checks = c->next; free(c); }
+    while (g_checks) { mp_check *c = g_checks; g_checks = c->next; mp_check_free(c); }
     AcquireSRWLockExclusive(&g_answer_lock);
     while (g_answers) { mp_answer *a = g_answers; g_answers = a->next; free(a->items); free(a); }
     ReleaseSRWLockExclusive(&g_answer_lock);

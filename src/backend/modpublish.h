@@ -78,7 +78,9 @@ void sh_modpublish_unpublished(const char *item_id);
 
 /* The My Maps delete completion with the deleted slot's local id and
  * cloud-saved item id (either may be ""). Starts the published-items check
- * for linked items that hold a claim; does nothing otherwise. */
+ * for linked items that hold a claim, and asks again about the items of maps
+ * deleted before whose check did not settle (too young at their delete, or no
+ * answer); does nothing otherwise. */
 void sh_modpublish_deleted(const char *local_id, const char *cloud_id);
 
 /* The engine's answer to a published-items query started through

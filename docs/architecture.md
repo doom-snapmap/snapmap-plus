@@ -5737,11 +5737,15 @@ At delete, the linked items that still hold a claim are checked with the
 engine's own `maps_pub_prev_pub` search (`PublishedPrevQuery`, by parent
 cloud-saved item and owner), issued on the main tick with two callback objects
 the engine's request context invokes and destroys; only an item missing from a
-successful answer is released. No link, no stored claim, no cloud-saved id, a
-link younger than an hour (a fresh item may not be searchable yet), an answer
-as long as a search page (30 items, it may be partial), a failed answer or
-none within 60 seconds keeps every claim. A release the store took
-forgets the link. A copy to My Maps of a published map whose
+successful answer is released. Every linked item that holds a claim is
+checked; the search page (30 items) bounds only the answer, and an answer that
+long may be partial. No link, no stored claim, no cloud-saved id, a link
+younger than an hour (a fresh item may not be searchable yet), a full page, a
+failed answer or none within 60 seconds keeps every claim. The delete marks
+each claimed link of the deleted map with the cloud-saved id to ask about
+(`deleted` in the link), and every later delete asks again about the marked
+links old enough, grouped by that id; an answer that settles an item clears its
+mark, and a release the store took forgets the link. A copy to My Maps of a published map whose
 cached text (`%LOCALAPPDATA%\id Software\DOOM\base\doomsnapmaps\published-maps\<id>_<rev>_map.decl`)
 is over the bound is refused at the MapInfo and browser entries, before the
 engine creates the saved item, with a one-button notice. A copy that is allowed
