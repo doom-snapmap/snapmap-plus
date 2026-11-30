@@ -215,8 +215,8 @@ int main(int argc, char **argv)
     CHECK(strcmp(g_rec[2].name, "swf/ui/panel.swf") == 0);
     free(g_namePool); g_namePool = NULL; g_namePoolBytes = 0;
 
-    /* The broader box keeps only routes this browser can use. The same fixture parsed as box 1
-     * therefore retains its material record but not its model, brush-model, or SWF records. */
+    /* Campaign gameresources (box 1) now mounts all browser kinds (models, bmodels, SWF, materials,
+     * animations, particles, FX, etc.) except SnapMap's own editor palette defs (snapEditorEntityDef). */
     {
         unsigned char *base = (unsigned char *)malloc(valid_len);
         CHECK(base != NULL);
@@ -224,13 +224,39 @@ int main(int argc, char **argv)
             memcpy(base, original, valid_len);
             reset_records();
             CHECK(imgpreview_parse_box_index(1, base, valid_len) == 1);
-            CHECK(g_recCount == 1);
-            if (g_recCount == 1) {
-                CHECK(g_rec[0].kind == SH_ASSET_MATERIAL);
-                CHECK(g_rec[0].box == 1);
-                CHECK(strcmp(g_rec[0].name, "materials/final") == 0);
+            CHECK(g_recCount == 4);
+            if (g_recCount == 4) {
+                CHECK(g_rec[0].kind == SH_ASSET_MODEL && g_rec[0].box == 1);
+                CHECK(g_rec[1].kind == SH_ASSET_BMODEL && g_rec[1].box == 1);
+                CHECK(g_rec[2].kind == SH_ASSET_SWF && g_rec[2].box == 1);
+                CHECK(g_rec[3].kind == SH_ASSET_MATERIAL && g_rec[3].box == 1);
+                CHECK(strcmp(g_rec[3].name, "materials/final") == 0);
             }
             free(base);
+        }
+    }
+
+    /* Campaign box parses anim & animWeb into SH_ASSET_ANIMATION and skips snapEditorEntityDef. */
+    {
+        unsigned char camp[512] = {0};
+        camp[0] = 0x05; memcpy(camp + 1, "SER", 3);
+        put_be32(camp + 0x20, 3);
+        size_t o = 0x28;
+        put_record(camp, &o, "anim", "anim/monsters/cyberdemon/roar.md6anim", 1, 10, 10);
+        put_record(camp, &o, "animWeb", "animweb/monsters/cyberdemon", 11, 20, 20);
+        put_terminal_record(camp, &o, "snapEditorEntityDef", "prop/ignored", 31, 30, 30);
+        unsigned char *owned = (unsigned char *)malloc(o);
+        CHECK(owned != NULL);
+        if (owned) {
+            memcpy(owned, camp, o);
+            reset_records();
+            CHECK(imgpreview_parse_box_index(1, owned, o) == 1);
+            CHECK(g_recCount == 2);
+            if (g_recCount == 2) {
+                CHECK(g_rec[0].kind == SH_ASSET_ANIMATION && g_rec[0].box == 1);
+                CHECK(g_rec[1].kind == SH_ASSET_ANIMATION && g_rec[1].box == 1);
+            }
+            free(owned);
         }
     }
 

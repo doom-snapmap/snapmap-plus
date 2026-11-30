@@ -122,6 +122,16 @@
   /* Pinned rows expose their flag without hover. */
   .ab-row .ab-pin.on { opacity: 1; color: var(--accent); }
   .ab-row .ab-pin.on .ui-icon { fill: currentColor; }
+  /* Source filter pills (All / SnapMap / Campaign) and Campaign row badge. */
+  .ab-sourcebar { display: flex; gap: 4px; margin-top: 5px; }
+  .ab-src { flex: 1; padding: 3px 6px; font-size: 11px; border: 1px solid var(--border2); border-radius: 4px;
+            background: var(--panel); color: var(--muted); cursor: pointer; font-family: inherit; }
+  .ab-src:hover { border-color: var(--accent); color: var(--text); }
+  .ab-src.on { background: var(--sel); border-color: var(--accent); color: var(--selText); font-weight: 600; }
+  .ab-src-badge { margin-left: auto; padding: 1px 5px; font-size: 9px; border-radius: 3px;
+                  border: 1px solid var(--border2); color: var(--muted); flex-shrink: 0;
+                  text-transform: uppercase; letter-spacing: 0.04em; }
+  .ab-src-badge + .cp { margin-left: 4px; }
 
   .ab-insp .panel-body { padding: 10px; display: flex; flex-direction: column; gap: 9px; }
   /* Checkerboard: many assets are white-on-transparent (GUI icons, decals, POI markers). On a flat

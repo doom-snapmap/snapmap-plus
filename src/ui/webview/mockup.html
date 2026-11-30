@@ -4262,7 +4262,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     {id:'perk',      kind:14, label:'Perks',      ref:true},
     {id:'swf',       kind:15, label:'SWF / Flash', ref:true},
     {id:'projectile',kind:17, label:'Projectiles', ref:true},
-    {id:'weapon',    kind:18, label:'Weapons',     ref:true}
+    {id:'weapon',    kind:18, label:'Weapons',     ref:true},
+    {id:'animation', kind:19, label:'Animations',  ref:true}
   ];
 
 
@@ -4665,9 +4666,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    * (each mount keeps its own view state, and the Assets tab and the modal are two mounts). */
   function abSyncXplat(m) {
     var wrap = m.el('xplatwrap'), box = m.el('xplat');
-    if (!wrap || !box) return;
-    wrap.style.display = (m.type === 'material') ? 'flex' : 'none';
-    box.checked = !!m.xplat;
+    if (wrap && box) {
+      wrap.style.display = (m.type === 'material') ? 'flex' : 'none';
+      box.checked = !!m.xplat;
+    }
+    abSyncSourceBar(m);
+  }
+  function abSyncSourceBar(m) {
+    var bar = m.el ? m.el('srcbar') : null;
+    if (!bar) return;
+    var hide = (m.type === 'pinned') || (m.type === 'material' && m.xplat) || (m.type === 'snapDef') || (m.type === 'module');
+    bar.style.display = hide ? 'none' : 'flex';
+    var cur = m.source || 'all';
+    var btns = bar.querySelectorAll('[data-src]');
+    for (var i = 0; i < btns.length; i++)
+      btns[i].classList.toggle('on', btns[i].getAttribute('data-src') === cur);
   }
 
   var abNames = {};                   /* type -> sorted name array (undefined = never fetched) */
@@ -4680,6 +4693,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   var abTrees = {};                   /* type -> folder tree built from abNames[type] */
   var abCounts = {};                  /* scalar counts survive catalog eviction for the rail */
+  var abSources = {};                 /* type -> { lowercasedName: 'snapmap' | 'campaign' } */
   var abCatalogLru = [];
   var AB_CATALOG_CACHE_LIMIT = 2;      /* one current type for each of the two browser mounts */
   var abMounts = [];                  /* every mounted browser */
@@ -4694,12 +4708,62 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     while (abCatalogLru.length > AB_CATALOG_CACHE_LIMIT) {
       var old = abCatalogLru.shift();
       delete abNames[old];
+      delete abSources[old];
       delete abTrees[old];
+      delete abTrees[old + '@snapmap'];
+      delete abTrees[old + '@campaign'];
     }
   }
   function abCatalogResident(type) {
     for (var i = 0; i < abCatalogLru.length; i++) if (abCatalogLru[i] === type) return true;
     return false;
+  }
+
+  /* Format an installed asset path for mod decls and scripts: native("..."). */
+  function abNativePath(path) {
+    return 'native("' + String(path || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '")';
+  }
+  /* Source pack for a catalog item ('snapmap' or 'campaign'). Defaults to 'snapmap'. */
+  function abSourceOf(type, name) {
+    var map = abSources[type];
+    if (!map || !name) return 'snapmap';
+    return map[String(name).toLowerCase()] || 'snapmap';
+  }
+  /* Merge newline-separated SnapMap and Campaign listings, deduplicating case-insensitively
+   * so SnapMap wins overlaps and Campaign-exclusive assets keep source 'campaign'. */
+  function abMergeAssetSources(snapText, campaignText) {
+    var sources = {}, names = [], snapCount = 0, campaignCount = 0;
+    var sLines = (snapText || '').split('\n');
+    for (var i = 0; i < sLines.length; i++) {
+      var s = sLines[i];
+      if (!s) continue;
+      var k = s.toLowerCase();
+      if (sources[k]) continue;
+      sources[k] = 'snapmap';
+      names.push(s);
+      snapCount++;
+    }
+    var cLines = (campaignText || '').split('\n');
+    for (var j = 0; j < cLines.length; j++) {
+      var c = cLines[j];
+      if (!c) continue;
+      var ck = c.toLowerCase();
+      if (sources[ck]) continue;
+      sources[ck] = 'campaign';
+      names.push(c);
+      campaignCount++;
+    }
+    names.sort();
+    return {names: names, sources: sources, snapCount: snapCount, campaignCount: campaignCount};
+  }
+  /* Filter a catalog's name list by source ('all', 'snapmap', or 'campaign'). */
+  function abFilterBySource(type, names, source) {
+    if (!names || !source || source === 'all' || type === 'pinned' || type === 'material@xplat')
+      return names || [];
+    var out = [];
+    for (var i = 0; i < names.length; i++)
+      if (abSourceOf(type, names[i]) === source) out.push(names[i]);
+    return out;
   }
 
   /* Build folders from placement paths, which may add soundbank grouping. Keep
@@ -4732,20 +4796,23 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     root.files.sort(function(a,b){ return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
     return root;
   }
-  function abTree(type) {
+  function abTree(type, source) {
     if (type === 'pinned') {
       if (!abTrees['pinned']) abTrees['pinned'] = abBuildFlat(abNames['pinned'] || []);
       return abTrees['pinned'];
     }
+    var src = (source && source !== 'all' && type !== 'material@xplat') ? source : 'all';
+    var key = (src === 'all') ? type : (type + '@' + src);
+    var list = (src === 'all') ? (abNames[type] || []) : abFilterBySource(type, abNames[type] || [], src);
     /* Not cached while the bank map is still in flight: the tree built without it would be flat and
      * would stick. onAssetList drops it again when the map lands, for the other order. */
-    if (type === 'sound' && !abSndBank) return abBuildTree(abNames['sound'] || []);
-    if (!abTrees[type])
-      abTrees[type] = abBuildTree(abNames[type] || [], type === 'sound' ? abBankPlace : null);
-    return abTrees[type];
+    if (type === 'sound' && !abSndBank) return abBuildTree(list);
+    if (!abTrees[key])
+      abTrees[key] = abBuildTree(list, type === 'sound' ? abBankPlace : null);
+    return abTrees[key];
   }
-  function abNodeAt(type, dir) {
-    var n = abTree(type);
+  function abNodeAt(type, dir, source) {
+    var n = abTree(type, source);
     if (!dir) return n;
     var parts = dir.split('/');
     for (var i = 0; i < parts.length; i++) { if (!n.dirs[parts[i]]) return null; n = n.dirs[parts[i]]; }
@@ -4830,13 +4897,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (type === 'decal')    return [{id:'d', label:'Reference only', ok:false,
                                       why:'A decal atlas is the sheet many decal materials are baked into. '
                                         + 'You apply one of those materials, not the atlas.'}];
+    if (type === 'animation')return [{id:'an', label:'Reference only', ok:false,
+                                      why:'Animation and animWeb decls are referenced by name in mod decls '
+                                        + 'and scripts. Copy the native("...") path to use one.'}];
     return [{id:'n', label:'Reference only', ok:false,
              why:'Browse and copy the name -- there is nothing to apply an image to directly.'}];
   }
 
   /* A mount: `mode` is 'tab' (open browsing) or 'modal' (scoped to the Entities-tab selection). */
   function abMount(host, mode) {
-    var m = {host:host, mode:mode, type:'material', dir:'', q:'', sel:null, carrier:'cm',
+    var m = {host:host, mode:mode, type:'material', source:'all', dir:'', q:'', sel:null, carrier:'cm',
              pvTimer:null, pvTries:0, kbSelectTimer:null};
     host.innerHTML =
         '<div class="panel ab-rail"><div class="panel-head"><span class="panel-title">Asset type</span></div>'
@@ -4847,6 +4917,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        * by selecting its rail row; re-fetching cannot reload the resource indexes. */
       +     '</div>'
       +   '<div class="panel-toolbar"><input type="text" data-ab="q" placeholder="Filter every folder...">'
+      +     '<div class="ab-sourcebar" data-ab="srcbar" role="group" aria-label="Asset source">'
+      +       '<button type="button" class="ab-src on" data-src="all" title="Show SnapMap and Campaign assets">All</button>'
+      +       '<button type="button" class="ab-src" data-src="snapmap" title="Show SnapMap assets">SnapMap</button>'
+      +       '<button type="button" class="ab-src" data-src="campaign" title="Show DOOM 2016 Campaign assets">Campaign</button>'
+      +     '</div>'
       /* Materials only, and hidden for every other type rather than shown disabled -- it is
        * meaningless outside the megatexture atlas. */
       +     '<label class="ab-xplat" data-ab="xplatwrap" style="display:none;align-items:center;gap:5px;'
@@ -4864,9 +4939,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     m.el = function(n){ return host.querySelector('[data-ab="' + n + '"]'); };
 
     m.el('q').addEventListener('input', function(){ m.q = this.value; abRenderTree(m); });
+    m.el('srcbar').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-src]') : null;
+      if (!b) return;
+      m.source = b.getAttribute('data-src') || 'all'; m.dir = ''; abForgetPreview(m);
+      abSyncSourceBar(m);
+      abRenderTree(m); abRenderInsp(m);
+    });
     /* Switching catalog sets invalidates the current folder and selection. */
     m.el('xplat').addEventListener('change', function(){
       m.xplat = this.checked; m.dir = ''; abForgetPreview(m);
+      abSyncSourceBar(m);
       abRenderTree(m); abRenderInsp(m);
     });
     m.el('rail').addEventListener('click', function(e){
@@ -5127,12 +5210,15 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abRenderTree(m) {
     var el = m.el('tree'), crumbs = m.el('crumbs'), cnt = m.el('cnt');
     var lt = abListType(m);
-    var names = abNames[lt];
-    if (!names) {
+    var rawNames = abNames[lt];
+    if (!rawNames) {
       el.innerHTML = '<div class="list-empty">Loading the catalog...</div>';
       crumbs.innerHTML = ''; cnt.textContent = '...';
       return;
     }
+    var src = (lt === 'pinned' || lt === 'material@xplat' || lt === 'snapDef' || lt === 'module')
+      ? 'all' : (m.source || 'all');
+    var names = abFilterBySource(lt, rawNames, src);
     var q = m.q.trim().toLowerCase();
     if (q) {
       var hits = [];
@@ -5151,7 +5237,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       cb += ' / <span class="cb" data-dir="' + abEsc(parts.slice(0, c + 1).join('/')) + '">' + abEsc(parts[c]) + '</span>';
     crumbs.innerHTML = cb;
 
-    var node = abNodeAt(abListType(m), m.dir);
+    var node = abNodeAt(lt, m.dir, src);
     if (!node) { el.innerHTML = '<div class="list-empty">That folder is gone.</div>'; return; }
     var out = '';
     if (m.dir) out += '<div class="entity-item" data-up="1"><div class="ab-row">'
@@ -5166,7 +5252,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
      * pinned anything yet is exactly the one who needs telling what the star does. */
     el.innerHTML = out || ('<div class="list-empty">' + (m.type === 'pinned'
       ? 'Nothing pinned yet. Click the star beside any asset to keep it here.'
-      : 'Empty folder.') + '</div>');
+      : (src === 'campaign' ? 'No Campaign-only assets in this category.' : 'Empty folder.')) + '</div>');
     cnt.textContent = node.n.toLocaleString();
   }
   /* Mirror the backend's single audition slot. A new sound replaces the previous
@@ -5327,10 +5413,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       + ' data-pintype="' + abEsc(ptype) + '"'
       + ' title="' + (pinned ? 'Unpin this asset' : 'Pin this asset to the Pinned list') + '"'
       + ' aria-label="' + (pinned ? 'Unpin this asset' : 'Pin this asset') + '">' + iconSvg('star') + '</button>';
+    var srcBadge = (!isDir && abSourceOf(ptype, path) === 'campaign')
+      ? '<span class="ab-src-badge" title="From DOOM 2016 Campaign files">Campaign</span>' : '';
     return '<div class="entity-item' + sel + '" data-path="' + abEsc(path) + '"' + (isDir ? ' data-dir="1"' : '')
          + '><div class="ab-row"><span class="tw">' + (isDir ? iconSvg('chevron-right') : '') + '</span>'
          + pinBtn
          + '<span class="nm' + (isDir ? '' : ' leaf') + '">' + abEsc(label) + '</span>'
+         + srcBadge
          + (isDir ? '<span class="cnt">' + count.toLocaleString() + '</span>'
                   : '<button type="button" class="cp icon-button" data-copy="' + abEsc(path) + '" title="Copy the full path" aria-label="Copy the full path">' + iconSvg('copy') + '</button>')
          + '</div></div>';
@@ -5387,13 +5476,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       h = '<img class="ab-thumb" data-ab="img" alt="" style="display:none">'
         + '<div class="ab-nothumb" data-ab="nothumb">Loading a preview...</div>';
     }
+    var assetSrc = abSourceOf(abSelType(m), path);
     h += '<div><b>' + abEsc(leaf) + '</b></div>'
           + '<div class="ab-pathrow"><input type="text" readonly value="' + abEsc(path) + '">'
           +   (abSelType(m) === 'snapDef'
                 ? '<button class="btn" data-copy="' + abEsc(path) + '" title="Use this ID in editor layout files">Copy editor ID</button>'
-                : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy the full path">Copy</button>') + '</div>'
+                : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy the full path">Copy</button>'
+                + '<button class="btn" data-copy="' + abEsc(abNativePath(path)) + '" title="Copy as native(&quot;...&quot;) for mod decls and scripts">native()</button>') + '</div>'
           + (abSelType(m) === 'snapDef' ? abEditorBindings(m, path) : '')
-          + '<dl class="ab-meta"><dt>Folder</dt><dd title="' + abEsc(folder) + '">' + abEsc(folder) + '</dd>'
+          + '<dl class="ab-meta"><dt>Source</dt><dd>' + (assetSrc === 'campaign' ? 'Campaign' : 'SnapMap') + '</dd>'
+          +   '<dt>Folder</dt><dd title="' + abEsc(folder) + '">' + abEsc(folder) + '</dd>'
           +   '<dt>Preview</dt><dd data-ab="dims">' + (audible ? 'audio' : '-') + '</dd></dl>'
           + '<div class="ab-sect"><div class="panel-title">Apply to selection as</div>';
     for (var k = 0; k < opts.length; k++)
@@ -5622,6 +5714,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abSndBank = map;
       /* Rebuild the sound tree when bank grouping arrives and reset stale flat-tree folders. */
       abTrees['sound'] = null;
+      abTrees['sound@snapmap'] = null;
+      abTrees['sound@campaign'] = null;
       for (var mb = 0; mb < abMounts.length; mb++)
         if (abMounts[mb].type === 'sound') { abMounts[mb].dir = ''; abRenderTree(abMounts[mb]); }
       return;
@@ -5639,8 +5733,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var t = null;
     for (var i = 0; i < AB_TYPES.length; i++) if (AB_TYPES[i].kind === d.assetKind) t = AB_TYPES[i];
     if (!t) return;
-    var names = (d.names || '').split('\n').filter(function(s){ return s.length > 0; });
-    names.sort();
+    var merged = abMergeAssetSources(d.names || '', d.campaignNames || '');
+    var names = merged.names;
     abCounts[t.id] = names.length;
     /* A response can arrive after very rapid rail changes pushed its type out of the two-slot
      * cache. Keep its scalar count but do not resurrect the discarded catalog. */
@@ -5649,7 +5743,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       return;
     }
     abNames[t.id] = names;
+    abSources[t.id] = merged.sources;
     abTrees[t.id] = null;
+    abTrees[t.id + '@snapmap'] = null;
+    abTrees[t.id + '@campaign'] = null;
     for (var j = 0; j < abMounts.length; j++) {
       abRenderRail(abMounts[j]);
       if (abMounts[j].type === t.id) abRenderTree(abMounts[j]);

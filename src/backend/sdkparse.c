@@ -426,7 +426,7 @@ int sdk_first_type(const char *text, size_t len, char *kind, size_t cap)
     if (!(i + n < len && !_strnicmp(text + i, SDK_W(TYPE), n) && (text[i + n] == ' ' || text[i + n] == '\t'))) return 0;
     i += n;
     while (i < len && (text[i] == ' ' || text[i] == '\t')) i++;
-    while (i < len && isalnum((unsigned char)text[i]) && k + 1 < cap) kind[k++] = (char)tolower((unsigned char)text[i++]);
+    while (i < len && (isalnum((unsigned char)text[i]) || text[i] == '_') && k + 1 < cap) kind[k++] = (char)tolower((unsigned char)text[i++]);
     if (cap) kind[k] = 0;
     return 1;
 }

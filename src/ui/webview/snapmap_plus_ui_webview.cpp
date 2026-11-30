@@ -2191,15 +2191,22 @@ static void ui_cancel_preview()
         g_iface->vtbl->request_preview(g_iface, "");
 }
 
-/* One kind's whole catalog in one response for the page's cache. */
+/* One kind's whole catalog in one response for the page's cache (SnapMap + Campaign sources). */
 static void ui_send_asset_list(int kind)
 {
     if (!g_webview) return;
-    std::string all;
+    std::string all, campaign;
     int total = 0;
     if (g_iface && g_iface->vtbl && g_iface->vtbl->list_assets) {
-        all = ui_take(g_iface->vtbl->list_assets(g_iface, kind));   /* newline-separated */
+        int base_kind = kind & SH_ASSET_KIND_MASK;
+        if (base_kind == SH_ASSET_VTONLY || base_kind == SH_ASSET_SNDBANK) {
+            all = ui_take(g_iface->vtbl->list_assets(g_iface, kind));
+        } else {
+            all = ui_take(g_iface->vtbl->list_assets(g_iface, base_kind | SH_ASSET_FLAG_SNAPMAP));
+            campaign = ui_take(g_iface->vtbl->list_assets(g_iface, base_kind | SH_ASSET_FLAG_CAMPAIGN));
+        }
         for (char c : all) total += c == '\n';
+        for (char c : campaign) total += c == '\n';
     }
     std::wstring json = L"{\"kind\":\"assetList\",\"assetKind\":";
     json += std::to_wstring(kind);
@@ -2207,6 +2214,10 @@ static void ui_send_asset_list(int kind)
     json += std::to_wstring(total);
     json += L",\"names\":\"";
     json += sh_webview_json::escape_wide(all.c_str());
+    if (!campaign.empty()) {
+        json += L"\",\"campaignNames\":\"";
+        json += sh_webview_json::escape_wide(campaign.c_str());
+    }
     json += L"\"}";
     g_webview->PostWebMessageAsJson(json.c_str());
 }

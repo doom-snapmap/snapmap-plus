@@ -44,6 +44,9 @@ static const struct { const char *type; unsigned len; unsigned char kind; const 
     { "perks",               5, SH_ASSET_PERK,       NULL,   0 },
     { "projectile",         10, SH_ASSET_PROJECTILE, NULL,   0 },
     { "weapon",              6, SH_ASSET_WEAPON,     NULL,   0 },
+    /* Animations and animWebs from both SnapMap and campaign gameresources. */
+    { "anim",                4, SH_ASSET_ANIMATION,  NULL,   0 },
+    { "animWeb",             7, SH_ASSET_ANIMATION,  NULL,   0 },
     /* Only .bswf records from the mixed file type enter the browser, under their .swf names. */
     { "file",                4, SH_ASSET_SWF,        ".bswf", 5 },
     /* Cooked MD6 geometry. An md6Def is the public logical model and names one of these rows through
@@ -166,11 +169,9 @@ static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
         }
         if (kind < 0) continue;
 
-        /* The base-game index contributes material, image and sound records.
-         * Other browser kinds come from the SnapMap index.
-         */
-        if (b == 1 && kind != SH_ASSET_MATERIAL && kind != SH_ASSET_IMAGE &&
-            kind != SH_ASSET_SOUND && kind != SH_IMGPREVIEW_BASEMODEL_KIND)
+        /* Campaign gameresources (box 1) mounts all browser asset kinds except SnapMap's own
+         * editor palette definitions (snapEditorEntityDef). */
+        if (b == 1 && kind == SH_ASSET_SNAPDEF)
             continue;
 
         if ((g_recCount & 1023) == 0) {
@@ -788,7 +789,8 @@ static int imgpreview_load(void)
     /* Promote the SnapMap palette's module bmodels (.../palettes/mega_blessed/) into Modules. */
     int modules = 0;
     for (int i = 0; i < g_recCount; ++i)
-        if (g_rec[i].kind == SH_ASSET_BMODEL && strstr(g_rec[i].name, "/palettes/mega_blessed/")) {
+        if (g_rec[i].box == 0 && g_rec[i].kind == SH_ASSET_BMODEL &&
+            strstr(g_rec[i].name, "/palettes/mega_blessed/")) {
             g_rec[i].kind = SH_ASSET_MODULE;
             modules++;
         }
@@ -834,35 +836,49 @@ static int imgpreview_load(void)
         }
     }
 
-    /* SnapMap records win duplicate names; also expose base-game sound records. */
-    const char **snapSounds = (const char **)malloc((size_t)g_recCount * sizeof *snapSounds);
-    int snapSoundCount = 0;
-    if (snapSounds) {
+    /* Cross-box deduplication across all kinds: SnapMap (box 0) wins duplicate names;
+     * Campaign-exclusive (box 1) records stay visible with box=1 so the Asset Browser can
+     * tag and filter them by source ("snapmap" vs "campaign"). */
+    int *snapOrd = g_recCount ? (int *)malloc((size_t)g_recCount * sizeof *snapOrd) : NULL;
+    int snapCount = 0;
+    if (snapOrd) {
         for (int i = 0; i < g_recCount; ++i)
-            if (g_rec[i].box == 0 && g_rec[i].kind == SH_ASSET_SOUND && !g_rec[i].hidden)
-                snapSounds[snapSoundCount++] = g_rec[i].name;
-        qsort(snapSounds, (size_t)snapSoundCount, sizeof *snapSounds, cmp_ci);
+            if (g_rec[i].box == 0 && !g_rec[i].hidden)
+                snapOrd[snapCount++] = i;
+        g_sortRec = g_rec;
+        qsort(snapOrd, (size_t)snapCount, sizeof *snapOrd, cmp_rec_lookup);
     }
 
     int dup = 0, extra = 0;
     for (int i = 0; i < g_recCount; ++i) {
-        if (g_rec[i].box == 0) continue;
-        if (g_rec[i].kind != SH_ASSET_SOUND) { g_rec[i].hidden = 1; continue; }
-        if (g_rec[i].hidden) continue;
+        if (g_rec[i].box == 0 || g_rec[i].hidden) continue;
+        if (g_rec[i].kind == SH_IMGPREVIEW_BASEMODEL_KIND) { g_rec[i].hidden = 1; continue; }
 
-        const char *key = g_rec[i].name;
-        int twin = snapSounds &&
-            bsearch(&key, snapSounds, (size_t)snapSoundCount, sizeof *snapSounds, cmp_ci) != NULL;
-        if (!snapSounds) {
+        int twin = 0;
+        if (snapOrd && snapCount > 0) {
+            int lo = 0, hi = snapCount;
+            while (lo < hi) {
+                int mid = lo + (hi - lo) / 2;
+                const rec_t *m = &g_rec[snapOrd[mid]];
+                int c = (int)m->kind - (int)g_rec[i].kind;
+                if (!c) c = _stricmp(m->name, g_rec[i].name);
+                if (c < 0) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo < snapCount) {
+                const rec_t *m = &g_rec[snapOrd[lo]];
+                if (m->kind == g_rec[i].kind && _stricmp(m->name, g_rec[i].name) == 0) twin = 1;
+            }
+        } else if (!snapOrd) {
             for (int j = 0; j < g_recCount && !twin; ++j)
-                if (g_rec[j].box == 0 && g_rec[j].kind == SH_ASSET_SOUND &&
-                    !g_rec[j].hidden && _stricmp(g_rec[j].name, key) == 0)
+                if (g_rec[j].box == 0 && g_rec[j].kind == g_rec[i].kind &&
+                    !g_rec[j].hidden && _stricmp(g_rec[j].name, g_rec[i].name) == 0)
                     twin = 1;
         }
         if (twin) { g_rec[i].hidden = 1; dup++; }
         else extra++;
     }
-    free(snapSounds);
+    free(snapOrd);
 
     g_rec = (rec_t *)imgpreview_shrink_array(g_rec, (size_t)g_recCount, sizeof *g_rec);
     imgpreview_index_names();
@@ -873,7 +889,7 @@ static int imgpreview_load(void)
         "%d light material(s) also listed under Lights; "
         "%d record(s) collapsed as a repeat of a name in the same box; "
         "index metadata %llu raw bytes -> %llu retained bytes (%s); "
-        "base-game sounds offered: %d (%d duplicates of SnapMap sounds dropped); "
+        "campaign-exclusive records offered: %d (%d duplicates of SnapMap records dropped); "
         "optional sound and .vmtr catalogs remain unloaded; base catalog ready in %llu ms",
         g_recCount, a ? "ok" : "MISSING", b ? "ok" : "missing", modules, lights, boxdup,
         (unsigned long long)indexBytes, (unsigned long long)retainedIndexBytes, indexMode,
@@ -1233,25 +1249,37 @@ static void list_emit(list_page *p, const char *name, const char *bank)
 
 char *sh_imgpreview_list(int kind)
 {
-    /* Validate the public SH_ASSET_* range before indexing category state. */
-    if (kind < 0 || kind >= SH_ASSET_COUNT) return NULL;
+    int flags = kind & ~SH_ASSET_KIND_MASK;
+    int base_kind = kind & SH_ASSET_KIND_MASK;
+    int want_snap, want_camp;
+    /* Validate the public SH_ASSET_* range and optional source-filter flags. */
+    if (base_kind < 0 || base_kind >= SH_ASSET_COUNT) return NULL;
+    if ((flags & ~(SH_ASSET_FLAG_SNAPMAP | SH_ASSET_FLAG_CAMPAIGN)) != 0) return NULL;
+    want_snap = (flags == 0) || ((flags & SH_ASSET_FLAG_SNAPMAP) != 0);
+    want_camp = (flags == 0) || ((flags & SH_ASSET_FLAG_CAMPAIGN) != 0);
+
     AcquireSRWLockExclusive(&g_lock);
     list_page p = { NULL, 0, 0, 0 };
     int loaded = imgpreview_load();
     if (loaded) {
-        imgpreview_prepare_list_kind(kind);
-        /* `hidden` is decided once at load: everything in box 1 except sounds, and box-1 sounds
-         * that duplicate a SnapMap one. See imgpreview_load. */
-        for (int i = 0; i < g_recCount; ++i)
-            if (g_rec[i].kind == kind && !g_rec[i].hidden) list_emit(&p, g_rec[i].name, NULL);
-        if (kind == SH_ASSET_SOUND)
+        imgpreview_prepare_list_kind(base_kind);
+        /* `hidden` is decided once at load: duplicate names across boxes yield to SnapMap (box 0).
+         * Campaign-exclusive records keep box == 1 and can be queried independently via
+         * SH_ASSET_FLAG_CAMPAIGN. See imgpreview_load. */
+        for (int i = 0; i < g_recCount; ++i) {
+            if (g_rec[i].kind != base_kind || g_rec[i].hidden) continue;
+            if (g_rec[i].box == 0 && !want_snap) continue;
+            if (g_rec[i].box == 1 && !want_camp) continue;
+            list_emit(&p, g_rec[i].name, NULL);
+        }
+        if (base_kind == SH_ASSET_SOUND && want_snap)
             for (int e = 0; e < g_evCount; ++e) list_emit(&p, g_ev[e], NULL);
         /* Publish event|bank lines on a separate pseudo-kind. The sound-name list is applied
          * verbatim and must contain only names. */
-        if (kind == SH_ASSET_SNDBANK)
+        if (base_kind == SH_ASSET_SNDBANK && want_snap)
             for (int b = 0; b < g_sbCount; ++b) list_emit(&p, g_sb[b].name, g_sb[b].bank);
         /* Atlas-only materials remain selectable through their VMTR rectangle. */
-        if (kind == SH_ASSET_MATERIAL || kind == SH_ASSET_VTONLY)
+        if ((base_kind == SH_ASSET_MATERIAL || base_kind == SH_ASSET_VTONLY) && want_snap)
             for (int v = 0; v < g_vtCount; ++v) list_emit(&p, g_vt[v], NULL);
     }
     ReleaseSRWLockExclusive(&g_lock);

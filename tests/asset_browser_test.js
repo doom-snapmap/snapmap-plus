@@ -26,6 +26,10 @@ const buildFlat = grab(/function abBuildFlat\(names\)/, "\n  }");
 const assetKinds = grab(/var AB_KIND_VTONLY =/, "\n  ];");
 const catalogCache = grab(/var abCounts = \{\};/, "\n  }") + '\n' +
                      grab(/function abCatalogResident\(type\)/, "\n  }");
+const sourceHelpers = grab(/function abNativePath\(path\)/, "\n  }") + '\n' +
+                      grab(/function abSourceOf\(type, name\)/, "\n  }") + '\n' +
+                      grab(/function abMergeAssetSources\(snapText, campaignText\)/, "\n  }") + '\n' +
+                      grab(/function abFilterBySource\(type, names, source\)/, "\n  }");
 const requestKind = grab(/var abPendingKinds = \{\};/, "\n  }");
 const fetchOne = grab(/function abFetch\(m\)/, "\n  }");
 const openCatalog = grab(/function abOpenCatalog\(m\)/, "\n  }");
@@ -77,6 +81,7 @@ new Function('exports', `
   ${assetKinds}
   var abNames = {}, abTrees = {}, abMounts = [];
   ${catalogCache}
+  ${sourceHelpers}
   var abVtOnly = null, abSndBank = null, abPinsFetched = 0;
   var sent = [];
   function post(message) { sent.push(message); }
@@ -93,7 +98,12 @@ new Function('exports', `
   exports.open = abOpenCatalog;
   exports.receive = onAssetList;
   exports.drain = function () { var out = sent; sent = []; return out; };
-  exports.cache = function () { return {names:abNames, counts:abCounts, lru:abCatalogLru.slice()}; };
+  exports.cache = function () { return {names:abNames, counts:abCounts, sources:abSources, lru:abCatalogLru.slice()}; };
+  exports.abNativePath = abNativePath;
+  exports.abSourceOf = abSourceOf;
+  exports.abMergeAssetSources = abMergeAssetSources;
+  exports.abFilterBySource = abFilterBySource;
+  exports.abType = abType;
 `)(fetchSandbox);
 
 const previewSandbox = {};
@@ -265,6 +275,61 @@ check(bindingButtons.includes('data-copy="native/displayName"') && bindingButton
   'the asset browser must expose the stable sheet and property IDs');
 check(!editorIds({sel:'weapons/chainsaw_mp_base'}, editorReply).includes('blockDemons'),
   'a late property lookup must not replace the selected tile');
+
+/* Multi-source (SnapMap + Campaign) indexing, deduplication, filtering, and native("...") formatting. */
+check(fetchSandbox.abType('animation') && fetchSandbox.abType('animation').kind === 19,
+  'Animations catalog (SH_ASSET_ANIMATION = 19) is not registered in AB_TYPES');
+check(fetchSandbox.abNativePath('models/monsters/cyberdemon/cyberdemon.md6') ===
+      'native("models/monsters/cyberdemon/cyberdemon.md6")',
+  'abNativePath did not wrap the asset path in native("...")');
+check(fetchSandbox.abNativePath('weird\\"path') === 'native("weird\\\\\\"path")',
+  'abNativePath did not escape backslashes and quotes');
+
+const merged = fetchSandbox.abMergeAssetSources(
+  'models/snap/crate.lwo\nmodels/shared/Door.lwo\nmodels/snap/crate.lwo\n',
+  'models/shared/door.lwo\nmodels/campaign/boss_altar.lwo\nmodels/campaign/Boss_Altar.lwo\n'
+);
+check(merged.names.length === 3, 'multi-source merge did not deduplicate across and within sources');
+check(merged.snapCount === 2 && merged.campaignCount === 1,
+  'multi-source merge did not count SnapMap vs Campaign-exclusive entries accurately');
+check(merged.sources['models/shared/door.lwo'] === 'snapmap',
+  'SnapMap did not win case-insensitive overlap with Campaign');
+check(merged.sources['models/campaign/boss_altar.lwo'] === 'campaign',
+  'Campaign-exclusive entry did not receive source "campaign"');
+
+fetchMount.type = 'model';
+fetchSandbox.open(fetchMount);
+fetchSandbox.drain();
+fetchSandbox.receive({
+  assetKind: 2,
+  names: 'models/snap/barrel.lwo\nmodels/shared/pillar.lwo\n',
+  campaignNames: 'MODELS/SHARED/PILLAR.LWO\nmodels/campaign/titan_skull.lwo\n'
+});
+cache = fetchSandbox.cache();
+check(cache.counts.model === 3 && cache.names.model.length === 3,
+  'onAssetList did not merge SnapMap and Campaign model catalogs');
+check(fetchSandbox.abSourceOf('model', 'models/snap/barrel.lwo') === 'snapmap',
+  'SnapMap model was not tagged "snapmap"');
+check(fetchSandbox.abSourceOf('model', 'models/shared/pillar.lwo') === 'snapmap',
+  'overlapping model did not keep "snapmap" priority');
+check(fetchSandbox.abSourceOf('model', 'models/campaign/titan_skull.lwo') === 'campaign',
+  'Campaign-only model was not tagged "campaign"');
+check(fetchSandbox.abFilterBySource('model', cache.names.model, 'all').length === 3,
+  'source filter "all" did not return all models');
+check(fetchSandbox.abFilterBySource('model', cache.names.model, 'snapmap').length === 2,
+  'source filter "snapmap" did not return only SnapMap models');
+const campOnly = fetchSandbox.abFilterBySource('model', cache.names.model, 'campaign');
+check(campOnly.length === 1 && campOnly[0] === 'models/campaign/titan_skull.lwo',
+  'source filter "campaign" did not return only Campaign models');
+
+/* Graceful degradation when campaignNames is absent (no campaign .index present). */
+fetchMount.type = 'fx';
+fetchSandbox.open(fetchMount);
+fetchSandbox.drain();
+fetchSandbox.receive({assetKind: 4, names: 'fx/snap/explosion\n'});
+cache = fetchSandbox.cache();
+check(cache.counts.fx === 1 && fetchSandbox.abFilterBySource('fx', cache.names.fx, 'campaign').length === 0,
+  'missing campaignNames did not degrade gracefully to empty campaign filter');
 
 if (failures) process.exit(1);
 console.log('asset browser tests passed');
