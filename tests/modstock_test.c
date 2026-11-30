@@ -93,28 +93,28 @@ static void test_bridge(const char *d1)
 
     sh_modstock_set_install(d1);
     hex_of(IMG_B, sizeof IMG_B, h);
-    CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B, h, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_IMAGE));
+    CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_IMAGE));
     /* A renamed copy: same size and extension elsewhere. */
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/b_copy.bimage", sizeof IMG_B, h, HO_P(0))) == SH_MB_STOCK_OK &&
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/b_copy.bimage", sizeof IMG_B, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK &&
           !strcmp(src, P_IMAGE));
     /* The other container's bytes at the same path. */
     hex_of(IMG_B2, sizeof IMG_B2, h);
-    CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B2, h, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_IMAGE));
+    CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B2, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_IMAGE));
     /* The .patch store, inflated. */
     hex_of(ANIM_C, sizeof ANIM_C, h);
-    CHECK(HO(src, sh_modstock_match(P_ANIM, sizeof ANIM_C, h, HO_P(0))) == SH_MB_STOCK_OK);
+    CHECK(HO(src, sh_modstock_match(P_ANIM, sizeof ANIM_C, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK);
     CHECK(sh_modstock_read(P_ANIM, h, &bytes, &len) == SH_MB_STOCK_OK && len == sizeof ANIM_C && !memcmp(bytes, ANIM_C, len));
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     /* Loose files under base\ and the install root. */
     hex_of(LOOSE_L, sizeof LOOSE_L, h);
-    CHECK(HO(src, sh_modstock_match(P_LOOSE, sizeof LOOSE_L, h, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_LOOSE));
+    CHECK(HO(src, sh_modstock_match(P_LOOSE, sizeof LOOSE_L, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, P_LOOSE));
     hex_of(PAGES_P, sizeof PAGES_P, h);
     CHECK(sh_modstock_verify(P_PAGES, h, &size) == SH_MB_STOCK_OK && size == sizeof PAGES_P);
     CHECK(sh_modstock_read(P_PAGES, h, &bytes, &len) == SH_MB_STOCK_OK && len == sizeof PAGES_P);
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     /* Content no entry holds. */
     hex_of(OWN, sizeof OWN, h);
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/own.bimage", sizeof OWN, h, HO_P(0))) == SH_MB_STOCK_ABSENT);
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/own.bimage", sizeof OWN, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_ABSENT);
     /* identify takes SnapMap's own container first. */
     CHECK(sh_modstock_identify(P_IMAGE, got, &size) == SH_MB_STOCK_OK && size == sizeof IMG_B2);
     hex_of(IMG_B2, sizeof IMG_B2, h);
@@ -148,7 +148,7 @@ static void test_bridge(const char *d1)
         char empty[MAX_PATH * 2];
         _snprintf_s(empty, sizeof empty, _TRUNCATE, "%s\\..\\nothing-here", d1);
         sh_modstock_set_install(empty);
-        CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B, h, HO_P(0))) == SH_MB_STOCK_UNAVAILABLE);
+        CHECK(HO(src, sh_modstock_match(P_IMAGE, sizeof IMG_B, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_UNAVAILABLE);
         CHECK(sh_modstock_exists(P_IMAGE) == -1);
         sh_modstock_get_stats(&ss);
         CHECK(ss.loaded == -1 && ss.cause[0]);
@@ -329,22 +329,22 @@ static void test_renamed_names_dead(const char *tmp)
     sh_modstock_set_install(d3);
     /* A renamed copy past 64 same-size candidates is found (budget only). */
     hex_of(LATE_B, sizeof LATE_B, h);
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/q/elsewhere.bimage", 300, h, HO_P(0))) == SH_MB_STOCK_OK &&
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/q/elsewhere.bimage", 300, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK &&
           !strcmp(src, D3_LATE));
     /* The de-namespaced path is tried first, under either key spelling. */
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/z/late.bimage", 300, h, HO_P(0))) == SH_MB_STOCK_OK &&
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/z/late.bimage", 300, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK &&
           !strcmp(src, D3_LATE));
     /* A name both archives hold with other bytes: the variant whose bytes the
      * copy has is the one named, whichever archive holds it. */
     hex_of(TWO_CAMP, sizeof TWO_CAMP, h);
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/two/v.bimage", 300, h, HO_P(0))) == SH_MB_STOCK_OK &&
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/two/v.bimage", 300, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK &&
           !strcmp(src, D3_TWO) && sh_modstock_verify(src, h, &size) == SH_MB_STOCK_OK && size == 300);
     hex_of(TWO_SNAP, sizeof TWO_SNAP, h);
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/two/v.bimage", 300, h, HO_P(0))) == SH_MB_STOCK_OK &&
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/two/v.bimage", 300, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK &&
           !strcmp(src, D3_TWO));
     /* Bytes no row holds stay absent, and the source is left empty. */
     hex_of(D3_IMG[0], 299, h);
-    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/a/000.bimage", 300, h, HO_P(0))) == SH_MB_STOCK_ABSENT && !src[0]);
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tl1c0000/a/000.bimage", 300, h, NULL, 0, HO_P(0))) == SH_MB_STOCK_ABSENT && !src[0]);
 
     /* An md6 collision model name resolves to generated/model/, as the game ships it. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\l1c1", tmp);
@@ -1194,7 +1194,7 @@ static void measure(const char *data, const char *doom)
             char src[HO_TEXT + 1];
             if (f->stock) { ptr++; continue; }
             bytes += f->size;
-            if (HO(src, sh_modstock_match(f->request, f->size, f->blob, HO_P(0))) == SH_MB_STOCK_OK) {
+            if (HO(src, sh_modstock_match(f->request, f->size, f->blob, NULL, 0, HO_P(0))) == SH_MB_STOCK_OK) {
                 ptr++;
                 kept += f->size;
                 if (!strcmp(src, f->request)) same++;
@@ -1634,6 +1634,80 @@ static void test_program_sync(const char *tmp)
     sh_ms_set_root(NULL);
 }
 
+/* A file's first bytes rule a same-size entry out before it is decoded: only an entry that starts as the file does
+ * is hashed, the answer is the one hashing every entry gives, and a build's files can have the heads read together. */
+static void test_head_filter(const char *tmp, const char *d1)
+{
+    char d3[MAX_PATH * 2], src[HO_TEXT + 1], h[65];
+    unsigned char near_late[300];
+    const char *copy = "generated/image/mods/tl1c0000/q/elsewhere.bimage";
+    unsigned long long size = 300;
+    sh_modstock_stats ss;
+
+    _snprintf_s(d3, sizeof d3, _TRUNCATE, "%s\\d3", tmp);
+    sh_modstock_reset();
+    sh_modstock_set_install(d3);
+    /* 103 rows hold 300-byte images (SnapMap's two/v, a/000..a/099, the campaign's two/v, z/late): each head is read,
+     * and the one row that starts as the file does is the only one hashed. */
+    hex_of(LATE_B, sizeof LATE_B, h);
+    CHECK(HO(src, sh_modstock_match(copy, 300, h, LATE_B, SH_MB_STOCK_HEAD, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, D3_LATE));
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 1 && ss.heads_read == 103);
+    sh_modstock_stats_free(&ss);
+    /* The same head over other bytes: the row is considered, its hash decides, and nothing is read again. */
+    memcpy(near_late, LATE_B, sizeof near_late);
+    near_late[299] ^= 0xff;
+    hex_of(near_late, sizeof near_late, h);
+    CHECK(HO(src, sh_modstock_match(copy, 300, h, near_late, SH_MB_STOCK_HEAD, HO_P(0))) == SH_MB_STOCK_ABSENT && !src[0]);
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 1 && ss.heads_read == 103);
+    sh_modstock_stats_free(&ss);
+    /* Fewer first bytes than a row's head rule nothing out: every row up to the match is hashed, as with none. */
+    hex_of(D3_IMG[50], 300, h);
+    CHECK(HO(src, sh_modstock_match(copy, 300, h, D3_IMG[50], 10, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, D3_NAMES[50]));
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 53 && ss.heads_read == 103);
+    sh_modstock_stats_free(&ss);
+
+    /* A build names its files first: the heads of every row one of them could copy are read then, and the match
+     * that follows reads none. A size no row has, an empty file and a NULL name ask for nothing. */
+    sh_modstock_reset();
+    sh_modstock_set_install(d3);
+    {
+        const char *requests[4] = { copy, "generated/image/mods/tl1c0000/q/other.bimage", NULL, "generated/image/mods/tl1c0000/q/none.bimage" };
+        unsigned long long sizes[4] = { 300, 300, 300, 0 };
+        sh_modstock_expect(requests, sizes, 4);
+        sh_modstock_expect(requests, &size, 0);
+        sh_modstock_expect(NULL, sizes, 4);
+    }
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 0 && ss.heads_read == 103);
+    sh_modstock_stats_free(&ss);
+    hex_of(LATE_B, sizeof LATE_B, h);
+    CHECK(HO(src, sh_modstock_match(copy, 300, h, LATE_B, SH_MB_STOCK_HEAD, HO_P(0))) == SH_MB_STOCK_OK && !strcmp(src, D3_LATE));
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 1 && ss.heads_read == 103);
+    sh_modstock_stats_free(&ss);
+
+    /* A compressed row's head is decoded from its first stored bytes: SnapMap's b.bimage (other bytes, stored plain)
+     * is ruled out, the campaign's deflated one is hashed and matches. A file shorter than a head is its own head. */
+    sh_modstock_reset();
+    sh_modstock_set_install(d1);
+    hex_of(IMG_B, sizeof IMG_B, h);
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/b_copy.bimage", sizeof IMG_B, h, IMG_B, SH_MB_STOCK_HEAD, HO_P(0))) ==
+          SH_MB_STOCK_OK && !strcmp(src, P_IMAGE));
+    sh_modstock_get_stats(&ss);
+    CHECK(ss.slices_hashed == 1 && ss.heads_read == 2);
+    sh_modstock_stats_free(&ss);
+    hex_of(ANIM_C, sizeof ANIM_C, h);
+    CHECK(HO(src, sh_modstock_match("cooked/anim/mods/tstock00/c_copy.bmd6anim", sizeof ANIM_C, h, ANIM_C, sizeof ANIM_C, HO_P(0))) ==
+          SH_MB_STOCK_OK && !strcmp(src, P_ANIM));
+    hex_of(OWN, sizeof OWN, h);
+    CHECK(HO(src, sh_modstock_match("generated/image/mods/tstock00/own.bimage", sizeof OWN, h, OWN, sizeof OWN, HO_P(0))) ==
+          SH_MB_STOCK_ABSENT);
+    sh_modstock_reset();
+}
+
 int main(void)
 {
     char tmp[MAX_PATH], d1[MAX_PATH * 2], d2[MAX_PATH * 2], data[MAX_PATH * 2], doom[MAX_PATH * 2];
@@ -1646,6 +1720,7 @@ int main(void)
     test_bridge(d1);
     test_builder(tmp);
     test_renamed_names_dead(tmp);
+    test_head_filter(tmp, d1);
     test_campaign_closure(tmp);
     test_closure_recomputed(tmp);
     test_closure_effects(tmp);

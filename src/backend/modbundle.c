@@ -343,14 +343,27 @@ static void mb_spell_feed(mb_spell *sp, const unsigned char *buf, size_t got)
     }
 }
 
-static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1], mb_spell *sp);
+/* A file's first bytes, kept beside its hash for the stock match (SH_MB_STOCK_HEAD). */
+typedef struct mb_head { unsigned char bytes[SH_MB_STOCK_HEAD]; size_t len; } mb_head;
+
+static void mb_head_feed(mb_head *hd, const unsigned char *p, size_t n)
+{
+    size_t room = sizeof hd->bytes - hd->len;
+    if (n > room) n = room;
+    memcpy(hd->bytes + hd->len, p, n);
+    hd->len += n;
+}
+
+static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1], mb_spell *sp,
+                               mb_head *hd);
 
 static int mb_hash_wfile(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1])
 {
-    return mb_hash_wfile_spell(path, size, out, NULL);
+    return mb_hash_wfile_spell(path, size, out, NULL, NULL);
 }
 
-static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1], mb_spell *sp)
+static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1], mb_spell *sp,
+                               mb_head *hd)
 {
     HANDLE h;
     unsigned char *buf;
@@ -369,6 +382,7 @@ static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, ch
         if (got == 0) break;
         sh_sha256_update(&s, buf, got);
         if (sp) mb_spell_feed(sp, buf, got);
+        if (hd) mb_head_feed(hd, buf, got);
         total += got;
     }
     free(buf);
@@ -5906,12 +5920,26 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
         if (strcmp(own.req[i - 1], own.req[i]) == 0) mb_error(b, "two files of this mod land on one game path, %s (they differ only in letter case); delete one",
                                                           own.req[i]);
 
+    if (stock && stock->match && stock->expect && b->file_count) {
+        const char **requests = (const char **)malloc(sizeof *requests * b->file_count);
+        unsigned long long *sizes = (unsigned long long *)malloc(sizeof *sizes * b->file_count);
+        if (requests && sizes) {
+            for (i = 0; i < b->file_count; i++) { requests[i] = b->files[i].request; sizes[i] = b->files[i].size; }
+            stock->expect(stock->context, requests, sizes, b->file_count);
+        }
+        free((void *)requests);
+        free(sizes);
+    }
+
     for (i = 0; i < b->file_count; i++) {
         sh_mb_file *f = &b->files[i];
         char type[SH_MB_TYPE_CAP], *name = NULL;
         wchar_t *full;
         unsigned long long got = 0;
+        mb_head head;
         const char *forbidden = mb_rp_forbidden(f->request);
+
+        head.len = 0;
 
         if (forbidden) {
             mb_error(b, "%s may not ship: %s", f->path, forbidden);
@@ -5938,6 +5966,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
             sh_mb_sha256_hex(text, len, f->blob);
             got = len;
+            mb_head_feed(&head, text, len);
             mb_spelled_text(b, f, text, len, &spell);
             /* read as the engine will: the mod's names as the engine names them */
             if (!(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
@@ -6015,6 +6044,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             if (!bytes) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
             sh_mb_sha256_hex(bytes, len, f->blob);
             got = len;
+            mb_head_feed(&head, bytes, len);
             if (sh_mb_bank_stem(f->request, stem, sizeof stem) && !sh_mb_bank_header_ok(bytes, len, stem, &cause))
                 mb_error(b, "%s: %s", f->path, cause);
             free(cause);
@@ -6026,12 +6056,13 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
             sh_mb_sha256_hex(text, len, f->blob);
             got = len;
+            mb_head_feed(&head, text, len);
             mb_spelled_text(b, f, text, len, &spell);
             scripts.files++;
             scripts.bytes += len;
             if (got == f->size) mb_script_file(b, i, text, len, &scripts);
             free(text);
-        } else if (!mb_hash_wfile_spell(full, &got, f->blob, &spell)) {
+        } else if (!mb_hash_wfile_spell(full, &got, f->blob, &spell, &head)) {
             mb_error(b, "cannot read %s", f->path);
             free(full);
             continue;
@@ -6043,7 +6074,8 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
          * matched by size and hash (path first, then renamed copies). */
         if (stock && stock->match) {
             char *source = NULL;
-            if (stock->match(stock->context, f->request, f->size, f->blob, &source) == SH_MB_STOCK_OK && source &&
+            if (stock->match(stock->context, f->request, f->size, f->blob, head.bytes, head.len, &source) == SH_MB_STOCK_OK &&
+                source &&
                 sh_mb_check_source(source, NULL)) {
                 f->stock = 1;
                 f->stock_source = source;

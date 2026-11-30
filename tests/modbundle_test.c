@@ -1710,10 +1710,13 @@ static int fake_same(const fake_entry *e, unsigned long long size, const char *s
     sh_mb_sha256_hex(e->text, strlen(e->text), h);
     return strlen(e->text) == size && !strcmp(h, sha);
 }
-static int fake_match(void *ctx, const char *request, unsigned long long size, const char *sha, char **source)
+static int fake_match(void *ctx, const char *request, unsigned long long size, const char *sha, const unsigned char *head,
+                      size_t head_len, char **source)
 {
     const fake_entry *own = fake_find(request);
     int i;
+    (void)head;
+    (void)head_len;
     (void)ctx;
     if (own && fake_same(own, size, sha)) { ho_set(source, own->source); return SH_MB_STOCK_OK; }
     for (i = 0; FAKE[i].source; i++)
