@@ -60,10 +60,15 @@ enum sh_snapmap_sig {
     SH_SM_SIG_TL_ELAPSED,
     SH_SM_SIG_BECOME_ACTIVE,
     SH_SM_SIG_BECOME_INACTIVE,
+    SH_SM_SIG_LOGIC_FIRE_DOACTION,
+    SH_SM_SIG_LISTENER_FIRE,
+    SH_SM_SIG_TL_UPDATE,
     SH_SM_SIG_COUNT
 };
 
-#define SH_SM_RUN_ACTION_STOLEN 15u
+#define SH_SM_RUN_ACTION_STOLEN  15u
+#define SH_SM_LOGIC_FIRE_STOLEN  16u
+#define SH_SM_TL_UPDATE_STOLEN   15u
 
 /* idTarget_Timeline layout on build 13954591 (VK & GL identical). */
 #define SH_TL_COMP_OFF         0xC88u

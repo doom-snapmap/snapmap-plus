@@ -134,6 +134,8 @@ static void check_image(const char *path)
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
     check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
+    check_clean_detour(base, r_sm[SH_SM_SIG_LOGIC_FIRE_DOACTION],      SH_SM_LOGIC_FIRE_STOLEN,     "LogicFireDoAction");
+    check_clean_detour(base, r_sm[SH_SM_SIG_TL_UPDATE],                SH_SM_TL_UPDATE_STOLEN,      "TimelineUpdate");
     check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
     check_clean_detour(base, r_net[SH_NET_SIG_LOBBY_HANDLE_RELIABLE],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
 

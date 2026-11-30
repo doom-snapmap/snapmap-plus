@@ -90,4 +90,29 @@ void sh_timeline_tile_sorts(int *sorts, int *unscoped, int *guarded);
 
 #endif
 
+/* Dynamic `player1..player8` Timeline track target resolution (pure, usable on host Play and in tests).
+ * Stock DOOM resolves Timeline track targets at map spawn before players exist, leaving entity.spawnId = 0x1FFFFFE
+ * and entity.ptr = NULL. These helpers extract dynamic player track indices from a Timeline entityDef's decl text
+ * and populate unresolved track slots with live player spawnIds right before idComponentTimeLine::Update runs. */
+#define SH_TL_MAX_DYNAMIC_TRACKS 64
+#define SH_TL_SPAWN_ID_NONE      0x1FFFFFEu
+
+/* Returns 0..7 for "player1".."player8" (ASCII case-insensitive exact match), else -1. */
+int sh_tl_parse_player_target(const char *name);
+
+/* Parse `componentTimeLine -> entityEvents -> item[k] -> entity` from DOOM decl text or JSON.
+ * Fills out_player_idx[0..max_tracks-1] with 0..7 or -1. Returns the count of dynamic player tracks found. */
+int sh_tl_extract_dynamic_tracks(const char *decl_text, size_t len, int *out_player_idx, int max_tracks);
+
+typedef struct sh_tl_player_resolver {
+    void *ctx;
+    uint32_t (*player_spawn_id)(void *ctx, int player_idx); /* 0..7 -> live spawnId or SH_TL_SPAWN_ID_NONE */
+} sh_tl_player_resolver;
+
+/* Resolve any unresolved (ptr == NULL) dynamic player track in `tl_comp` (`idComponentTimeLine*`).
+ * Writes spawnId + serializedSpawnId so idComponentTimeLine::Update's own managed-pointer path binds the live
+ * idPlayer cleanly. Returns how many tracks were newly bound. */
+int sh_tl_resolve_dynamic_targets(void *tl_comp, const int *track_player_idx, int ntracks,
+                                  const sh_tl_player_resolver *resolver);
+
 #endif

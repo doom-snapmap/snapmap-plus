@@ -12,6 +12,8 @@
 #include "modwound.h"
 #include "modenemy.h"
 #include "sdk_archetypes.h"
+#include "sdk_logic_node.h"
+#include "sdkparse.h"
 #include "sdkvalues.h"
 
 /* The offset of the type folder after "generated/decls/" in `path`, or -1. */
@@ -87,8 +89,13 @@ static int sdk_compile(const char *path, const char *text, size_t len, char **ou
     if (!strcmp(type, "env")) return sh_env_compile(path, text, len, out, out_len, why, why_len, needs, notes);
     if (!strcmp(type, "gorewounds")) return sh_wound_compile(path, text, len, out, out_len, why, why_len);
     if (!strcmp(type, "entitydef")) {
-        int ar = sh_sdk_archetypes_compile(path, text, len, out, out_len, why, why_len, needs);
-        if (ar != SH_LOOK_SAME) return ar;
+        char kind[32];
+        if (sdk_first_type(text, len, kind, sizeof kind) && !strcmp(kind, "logic_node"))
+            return sh_sdk_logic_node_compile(path, text, len, out, out_len, why, why_len, needs);
+        {
+            int ar = sh_sdk_archetypes_compile(path, text, len, out, out_len, why, why_len, needs);
+            if (ar != SH_LOOK_SAME) return ar;
+        }
         return sh_archetype_compile(path, text, len, out, out_len, why, why_len, needs);
     }
     {

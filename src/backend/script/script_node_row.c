@@ -263,3 +263,109 @@ int sh_script_node_row_make(const char *salt, const char *mod_name, const char *
     }
     return 1;
 }
+
+int sh_script_node_parse_pin_path(const char *def_name, char *node_type_out, size_t nt_cap,
+                                  char *pin_out, size_t pn_cap, int *is_output)
+{
+    char norm[256];
+    size_t i, n;
+    const char *marker = NULL, *p;
+    int out_dir = 0;
+
+    if (node_type_out && nt_cap) node_type_out[0] = 0;
+    if (pin_out && pn_cap) pin_out[0] = 0;
+    if (is_output) *is_output = 0;
+    if (!def_name || !def_name[0]) return 0;
+
+    n = strlen(def_name);
+    if (n >= sizeof norm) n = sizeof norm - 1;
+    for (i = 0; i < n; i++) norm[i] = fold(def_name[i]);
+    norm[n] = 0;
+
+    for (p = norm; *p; p++) {
+        if (!strncmp(p, "/in/", 4) && p > norm && p[4] && !strchr(p + 4, '/')) {
+            marker = p;
+            out_dir = 0;
+        } else if (!strncmp(p, "/out/", 5) && p > norm && p[5] && !strchr(p + 5, '/')) {
+            marker = p;
+            out_dir = 1;
+        }
+    }
+    if (!marker) return 0;
+
+    if (node_type_out && nt_cap) {
+        size_t nt = (size_t)(marker - norm);
+        if (nt >= nt_cap) nt = nt_cap - 1;
+        memcpy(node_type_out, norm, nt);
+        node_type_out[nt] = 0;
+    }
+    if (pin_out && pn_cap) {
+        copyz(pin_out, pn_cap, marker + (out_dir ? 5 : 4));
+    }
+    if (is_output) *is_output = out_dir;
+    return 1;
+}
+
+int sh_script_node_decl_key(const char *decl_text, size_t len, const char *key, char *out, size_t cap)
+{
+    size_t i = 0, klen;
+    if (out && cap) out[0] = 0;
+    if (!decl_text || !key || !key[0]) return 0;
+    if (!len) len = strlen(decl_text);
+    klen = strlen(key);
+
+    while (i < len) {
+        char c = decl_text[i];
+        if (c == '/' && i + 1 < len && decl_text[i + 1] == '/') {
+            while (i < len && decl_text[i] != '\n') i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && decl_text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(decl_text[i] == '*' && decl_text[i + 1] == '/')) i++;
+            i = (i + 2 <= len) ? i + 2 : len;
+            continue;
+        }
+        if (c == '"') {
+            i++;
+            while (i < len && decl_text[i] != '"') {
+                if (decl_text[i] == '\\' && i + 1 < len) i++;
+                i++;
+            }
+            if (i < len) i++;
+            continue;
+        }
+        if (ident_char(c)) {
+            size_t s = i;
+            while (i < len && ident_char(decl_text[i])) i++;
+            if (i - s == klen && !_strnicmp(decl_text + s, key, klen)) {
+                size_t j = i;
+                while (j < len && (decl_text[j] == ' ' || decl_text[j] == '\t' || decl_text[j] == '\r' || decl_text[j] == '\n')) j++;
+                if (j < len && decl_text[j] == '=') {
+                    j++;
+                    while (j < len && (decl_text[j] == ' ' || decl_text[j] == '\t' || decl_text[j] == '\r' || decl_text[j] == '\n')) j++;
+                    if (j < len && decl_text[j] == '"') {
+                        size_t o = 0;
+                        j++;
+                        while (j < len && decl_text[j] != '"') {
+                            char ch = decl_text[j++];
+                            if (ch == '\\' && j < len) {
+                                char esc = decl_text[j++];
+                                if (esc == 'n') ch = '\n';
+                                else if (esc == 'r') ch = '\r';
+                                else if (esc == 't') ch = '\t';
+                                else ch = esc;
+                            }
+                            if (out && cap && o + 1 < cap) out[o++] = ch;
+                        }
+                        if (out && cap) out[o] = 0;
+                        return 1;
+                    }
+                }
+            }
+            continue;
+        }
+        i++;
+    }
+    return 0;
+}

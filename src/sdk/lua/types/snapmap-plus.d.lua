@@ -365,6 +365,18 @@ function Entity:queue_event(name, ...) end
 ---@return boolean|nil # true when it fired; nil when the entity is gone
 function Entity:signal(event, activator) end
 
+---Fires a named output pin on a custom logic node entity so downstream wires activate.
+---Realm: server. Leaves behind: entity.
+---@param output_pin string The name of the output pin to fire on this logic node.
+---@param activator? Entity The entity the output treats as having triggered it.
+---@return boolean # True when at least one matching output pin listener fired.
+function Entity:fire_output(output_pin, activator) end
+
+---Reads the typed sh_props table stored on a placed custom logic node entity.
+---Realm: server. Leaves behind: none.
+---@return table # A table of the entity's typed sh_props values; empty when none are declared.
+function Entity:node_props() end
+
 ---Reads the final skeletal pose of named joints of an entity.
 ---Realm: server. Leaves behind: none.
 ---@param joints string[] 1 to 256 joint names of the entity's model
@@ -1881,6 +1893,13 @@ function on.event(target, event_name, handler) end
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(hud: Hud)
 function on.hud_paint(key, handler) end
+
+---Calls the handler when a custom logic node's named input pin is triggered.
+---Realm: server. Handlers combine: notify.
+---@param node_type string The custom logic node's type name, leaf name, display name or "*".
+---@param input_pin string The name of the input pin on the custom logic node.
+---@param handler fun(node_ent: Entity, activator: Entity|nil, props: table)
+function on.node_input(node_type, input_pin, handler) end
 
 ---Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it.
 ---Realm: server. Handlers combine: filter.

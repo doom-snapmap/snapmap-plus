@@ -60,6 +60,45 @@
       ],
       "realm": "server", "teardown": "entity", "since": 1,
       "doc": "Fires every Script node of this mod in the map that has this name, running whatever the map connects to it."
+    },
+    {
+      "name": "node_input", "form": "hook", "bus": "none", "c": "l_on_node_input",
+      "args": [
+        { "name": "node_type", "type": "string", "doc": "The custom logic node's type name, leaf name, display name or \"*\"." },
+        { "name": "input_pin", "type": "string", "doc": "The name of the input pin on the custom logic node." }
+      ],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "node_ent", "type": "entity", "doc": "The placed logic node entity whose input pin was triggered." },
+          { "name": "activator", "type": "entity|nil", "doc": "The entity that triggered the wire, if any." },
+          { "name": "props", "type": "table", "doc": "The placed node's decoded sh_props table." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler when a custom logic node's named input pin is triggered."
+    },
+    {
+      "name": "fire_output", "form": "method", "on": "entity", "c": "l_fire_output",
+      "args": [
+        { "name": "output_pin", "type": "string", "doc": "The name of the output pin to fire on this logic node." },
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the output treats as having triggered it." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when at least one matching output pin listener fired." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Fires a named output pin on a custom logic node entity so downstream wires activate."
+    },
+    {
+      "name": "node_props", "form": "method", "on": "entity", "c": "l_node_props",
+      "args": [],
+      "returns": [
+        { "type": "table", "doc": "A table of the entity's typed sh_props values; empty when none are declared." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads the typed sh_props table stored on a placed custom logic node entity."
     }
   ]
 }

@@ -462,6 +462,12 @@ Script nodes placed in the map and the map's own variables, so a script and the 
 | `vars.get(name)` | `integer\|number\|boolean\|string\|nil` | server | none | Reads a map variable. |
 | `vars.set(name, value)` | `integer\|number\|boolean\|string\|nil` | server | entity | Writes a map variable, which the map's own logic sees at once. |
 | `node:fire([activator])` | `integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
+| `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires a named output pin on a custom logic node entity so downstream wires activate. |
+| `e:node_props()` | `table` | server | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.node_input(node_type, input_pin, fn(node_ent, activator, props))` |  | notify | server | Calls the handler when a custom logic node's named input pin is triggered. |
 
 ### player
 

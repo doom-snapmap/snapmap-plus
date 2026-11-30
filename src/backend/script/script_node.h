@@ -83,6 +83,69 @@ int  sh_script_node_var_find(const char *name, int *type, int *index, int *other
 /* The uniqueId at the end of an entity's game name ("..._61" -> 61), or -1. */
 int  sh_script_node_uid_from_name(const char *game_name);
 
+/* Pure pin-path & decl-text helpers (script_node_row.c):
+ *   parse_pin_path: matches "<node_type>/in/<pin>" or "<node_type>/out/<pin>" (either slash, case-insensitive).
+ *   decl_key: extracts the unescaped string value of `key = "..."` inside an entityDef decl's `edit` block. */
+int  sh_script_node_parse_pin_path(const char *def_name, char *node_type_out, size_t nt_cap,
+                                   char *pin_out, size_t pn_cap, int *is_output);
+int  sh_script_node_decl_key(const char *decl_text, size_t len, const char *key, char *out, size_t cap);
+
+/* Typed per-instance `sh_props` values (script_node.c). */
+typedef enum sh_node_prop_kind {
+    SH_NODE_PROP_INT = 0,
+    SH_NODE_PROP_FLOAT,
+    SH_NODE_PROP_BOOL,
+    SH_NODE_PROP_STRING,
+    SH_NODE_PROP_VEC3,
+    SH_NODE_PROP_COLOR
+} sh_node_prop_kind;
+
+typedef struct sh_node_prop_entry {
+    char              name[64];
+    sh_node_prop_kind kind;
+    long long         i;
+    double            n;
+    int               b;
+    double            v[4];
+    char             *s;
+} sh_node_prop_entry;
+
+typedef struct sh_node_prop_bag {
+    sh_node_prop_entry *items;
+    size_t              count;
+    size_t              cap;
+} sh_node_prop_bag;
+
+void sh_node_prop_bag_free(sh_node_prop_bag *bag);
+/* Parse/overlay `sh_props = { ... }` from DOOM decl text into `bag`. Returns count parsed (>= 0). */
+int  sh_script_node_parse_props_decl(const char *decl_text, size_t len, sh_node_prop_bag *bag);
+
+/* Engine operations for custom multi-pin logic nodes (tests supply fakes). */
+typedef struct sh_script_logic_node_ops {
+    void *context;
+    /* Fire output pin `output_pin` on `node` with optional `activator` (0 = none). Returns 1 if >=1 listener fired. */
+    int (*fire_output)(void *context, sh_script_handle node, const char *output_pin, sh_script_handle activator);
+    /* Read parent & instance decl texts (borrowed or static; set *out_parent / *out_inst, optional *out_uid).
+     * Returns 1 if entity is live. */
+    int (*read_decls)(void *context, sh_script_handle node, const char **out_parent, size_t *out_parent_len,
+                      const char **out_inst, size_t *out_inst_len, int *out_uid);
+    /* Optional lazy hook installer invoked when the first on.node_input listener registers. */
+    void (*want_input_hook)(void *context);
+} sh_script_logic_node_ops;
+
+void sh_script_logic_node_set_ops(const sh_script_logic_node_ops *ops);
+
+/* Dispatch a named input pin trigger to all matching on.node_input listeners (notify compose).
+ * Returns the number of matching handlers invoked. */
+int  sh_script_node_dispatch_input(sh_script_handle node, sh_script_handle activator,
+                                   const char *node_type, const char *display_name, const char *input_pin,
+                                   const char *parent_decl, size_t parent_len,
+                                   const char *inst_decl, size_t inst_len);
+
+/* Mandatory map_end teardown: clears all on.node_input listeners and cached node_props tables. */
+void sh_script_node_reset(void);
+int  sh_script_node_input_listener_count(void);
+
 /* A variable value; s is a String variable's text, malloc'd (caller frees) in var_get's output and var_set's
  * stored value, the script's own text in var_set's input. */
 typedef struct sh_script_node_value {

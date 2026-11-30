@@ -10,15 +10,29 @@
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../hook.h"
+#include "../timeline_tile.h"
 #include "script_api_reflect.h"
 #endif
 
 #define PAUSED_TL_MAX 64
+#define TL_DYN_CACHE_MAX 64
 
 typedef struct paused_tl {
     void *ent;
     int   elapsed_ms;
 } paused_tl;
+
+#ifndef SH_SCRIPT_PURE
+typedef struct tl_dyn_entry {
+    void   *comp;
+    void   *tracks;
+    int32_t ntracks;
+    int     has_dynamic;
+    int     player_idx[SH_TL_MAX_DYNAMIC_TRACKS];
+} tl_dyn_entry;
+static tl_dyn_entry g_tl_dyn_cache[TL_DYN_CACHE_MAX];
+static int          g_ntl_dyn_cache;
+#endif
 
 static const sh_script_snapmap_engine *g_sme;
 static int       g_sm_registered;
@@ -30,6 +44,9 @@ void sh_script_snapmap_set_engine(const sh_script_snapmap_engine *engine) { g_sm
 void sh_script_snapmap_reset(void)
 {
     g_npaused = 0;
+#ifndef SH_SCRIPT_PURE
+    g_ntl_dyn_cache = 0;
+#endif
 }
 
 static void paused_set(void *ent, int elapsed_ms)
@@ -384,6 +401,125 @@ static void want_run_action_hook(void)
     }
 }
 
+/* ---- Timeline dynamic player1..player8 target resolution hook ----------- */
+
+typedef void (*tl_update_fn)(void *tl_comp);
+static tl_update_fn g_fn_tl_update;
+static void        *g_tramp_tl_update;
+static int          g_tl_update_hooked;
+
+static uint32_t live_player_spawn_id(void *ctx, int player_idx)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int slot, max_slots;
+    (void)ctx;
+    if (!e || !e->slot_spawn_id || !e->resolve || !e->kind || player_idx < 0 || player_idx >= 8)
+        return SH_TL_SPAWN_ID_NONE;
+
+    /* Fast path: DOOM 2016 allocates player1..player8 at entity slots 0..7. */
+    {
+        uint32_t sid = e->slot_spawn_id(player_idx);
+        if (sid != SH_SCRIPT_SPAWN_ID_NONE) {
+            void *ent = e->resolve(sid);
+            if (ent && e->kind(ent) == SH_SCRIPT_KIND_PLAYER)
+                return sid;
+        }
+    }
+
+    /* Fallback: match entity name ("player1".."player8") across player slots. */
+    max_slots = e->slots ? e->slots() : 16;
+    if (max_slots > 32) max_slots = 32;
+    for (slot = 0; slot < max_slots; slot++) {
+        uint32_t sid = e->slot_spawn_id(slot);
+        void *ent;
+        const char *name = NULL;
+        if (sid == SH_SCRIPT_SPAWN_ID_NONE) continue;
+        ent = e->resolve(sid);
+        if (!ent || e->kind(ent) != SH_SCRIPT_KIND_PLAYER) continue;
+        __try {
+            name = *(const char *const *)((const uint8_t *)ent + 0x388u);
+            if (name && sh_tl_parse_player_target(name) == player_idx)
+                return sid;
+        } __except (av_only(GetExceptionCode())) {}
+    }
+    return SH_TL_SPAWN_ID_NONE;
+}
+
+static const sh_tl_player_resolver k_live_player_resolver = { NULL, live_player_spawn_id };
+
+static tl_dyn_entry *tl_dyn_lookup_or_parse(void *comp, uint8_t *tracks, int32_t ntracks)
+{
+    int i, any_null = 0;
+    tl_dyn_entry *slot = NULL;
+    for (i = 0; i < g_ntl_dyn_cache; i++) {
+        if (g_tl_dyn_cache[i].comp == comp) {
+            if (g_tl_dyn_cache[i].tracks == tracks && g_tl_dyn_cache[i].ntracks == ntracks)
+                return &g_tl_dyn_cache[i];
+            slot = &g_tl_dyn_cache[i];
+            break;
+        }
+    }
+    if (!slot) {
+        if (g_ntl_dyn_cache < TL_DYN_CACHE_MAX)
+            slot = &g_tl_dyn_cache[g_ntl_dyn_cache++];
+        else
+            slot = &g_tl_dyn_cache[0];
+    }
+    memset(slot, 0, sizeof *slot);
+    slot->comp = comp;
+    slot->tracks = tracks;
+    slot->ntracks = ntracks;
+    for (i = 0; i < SH_TL_MAX_DYNAMIC_TRACKS; i++) slot->player_idx[i] = -1;
+
+    /* Fast path for Vanilla Play: if every track already has a bound target pointer, skip decl parsing. */
+    for (i = 0; i < ntracks && i < SH_TL_MAX_DYNAMIC_TRACKS; i++) {
+        if (*(void **)(tracks + (size_t)i * SH_TL_TRACK_STRIDE + 8u) == NULL) {
+            any_null = 1;
+            break;
+        }
+    }
+    if (!any_null) return slot;
+
+    /* Recover owning idTarget_Timeline entity (comp - 0xC88) -> entityDef (+0x6D0) -> textSource (+0x38). */
+    __try {
+        uint8_t *ent = (uint8_t *)comp - SH_TL_COMP_OFF;
+        uint8_t *decl = *(uint8_t **)(ent + 0x6D0u);
+        if (decl) {
+            const char *txt = *(const char *const *)(decl + 0x38u);
+            int32_t tlen = *(const int32_t *)(decl + 0x40u);
+            if (txt && tlen > 0 && tlen < 262144) {
+                int cap = ntracks < SH_TL_MAX_DYNAMIC_TRACKS ? ntracks : SH_TL_MAX_DYNAMIC_TRACKS;
+                slot->has_dynamic = sh_tl_extract_dynamic_tracks(txt, (size_t)tlen, slot->player_idx, cap) > 0;
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        slot->has_dynamic = 0;
+    }
+    return slot;
+}
+
+static void detour_tl_update(void *comp)
+{
+    tl_update_fn orig = (tl_update_fn)g_tramp_tl_update;
+    if (comp) {
+        __try {
+            int32_t start_time = *(const int32_t *)((const uint8_t *)comp + SH_TL_START_TIME_OFF);
+            if (start_time != -1) {
+                uint8_t *tracks = *(uint8_t **)((uint8_t *)comp + SH_TL_TRACKS_DATA_OFF);
+                int32_t ntracks = *(const int32_t *)((const uint8_t *)comp + SH_TL_TRACKS_COUNT_OFF);
+                if (tracks && ntracks > 0 && ntracks <= 4096) {
+                    tl_dyn_entry *e = tl_dyn_lookup_or_parse(comp, tracks, ntracks);
+                    if (e && e->has_dynamic) {
+                        int cap = ntracks < SH_TL_MAX_DYNAMIC_TRACKS ? ntracks : SH_TL_MAX_DYNAMIC_TRACKS;
+                        (void)sh_tl_resolve_dynamic_targets(comp, e->player_idx, cap, &k_live_player_resolver);
+                    }
+                }
+            }
+        } __except (av_only(GetExceptionCode())) {}
+    }
+    if (orig) orig(comp);
+}
+
 int sh_script_snapmap_install(const uint8_t *module_base)
 {
     sig_result r;
@@ -409,6 +545,16 @@ int sh_script_snapmap_install(const uint8_t *module_base)
     }
     if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_BECOME_INACTIVE], &r) == SIG_OK) {
         g_fn_become_inactive = (ent_active_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_UPDATE], &r) == SIG_OK) {
+        g_fn_tl_update = (tl_update_fn)r.addr;
+        if (!g_tl_update_hooked) {
+            g_tramp_tl_update = hook_prepare((void *)g_fn_tl_update, (void *)detour_tl_update, SH_SM_TL_UPDATE_STOLEN);
+            if (g_tramp_tl_update && hook_commit(g_tramp_tl_update) == B2_PATCH_OK) {
+                g_tl_update_hooked = 1;
+                backend_log("SCRIPTS: Timeline dynamic player1..player8 target hook installed");
+            }
+        }
     }
     sh_script_snapmap_set_engine(&k_sm_engine);
     sh_script_snapmap_register();
