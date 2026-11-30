@@ -999,7 +999,7 @@ int sh_sdk_logic_node_build(const char *path, const char *text, size_t len, int 
         char w[64];
         if (!it->count) continue;
         sdk_text(&it->atoms[0], w, sizeof w);
-        if (sdk_is(&it->atoms[0], "label")) {
+        if (sdk_is(&it->atoms[0], "label") || sdk_is(&it->atoms[0], "name")) {
             if (it->count != 2 || !parse_text_atom(&it->atoms[1], out->label, sizeof out->label)) {
                 sdk_say(why, why_len, &d, it->line, "'label' needs one string.");
                 goto mistake;

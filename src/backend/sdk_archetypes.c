@@ -733,7 +733,11 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
         }
 
         for (k = 0; k < arch->field_count; k++) {
-            if (sdk_is(&it->atoms[0], arch->fields[k].name)) { f = &arch->fields[k]; break; }
+            if (sdk_is(&it->atoms[0], arch->fields[k].name) ||
+                ((arch->fields[k].flags & SH_ARCH_FF_META_TITLE) && sdk_is(&it->atoms[0], "label"))) {
+                f = &arch->fields[k];
+                break;
+            }
         }
         if (!f) {
             const char *cand[64];
