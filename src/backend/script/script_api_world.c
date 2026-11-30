@@ -33,15 +33,420 @@
 #include "../diag_status.h"
 #endif
 
-#define TRACE_RIM       8          /* rays around the centre line of a thick trace */
-#define PI              3.14159265358979323846
+#define TRACE_RIM           8          /* rays around the centre line of a thick trace */
+#define PI                  3.14159265358979323846
+#define OVERLAP_RAW_MAX     1024       /* max clip models fetched from idClip::ClipModelsTouchingBounds */
+#define OVERLAP_DEFAULT_MAX 256        /* default max entities returned when opts.max_results is omitted */
+#define OVERLAP_IGNORE_MAX  64         /* max ignored entities in opts.ignore */
+#define OVERLAP_ALL_MASK    0xFFFFFFFFu
 
 typedef struct near_hit { void *ent; double d2; } near_hit;
+
+typedef struct query_opts {
+    uint32_t content_mask;
+    int      max_results;
+    uint32_t ignore[OVERLAP_IGNORE_MAX];
+    int      nignore;
+} query_opts;
+
+typedef struct sphere_hit {
+    uint32_t spawn_id;
+    void    *ent;
+    double   d2;
+} sphere_hit;
+
+typedef struct capsule_hit {
+    uint32_t spawn_id;
+    void    *ent;
+    double   fraction;
+    double   d2;
+    float    point[3];
+} capsule_hit;
 
 static int near_cmp(const void *a, const void *b)
 {
     double x = ((const near_hit *)a)->d2, y = ((const near_hit *)b)->d2;
     return x < y ? -1 : x > y ? 1 : 0;
+}
+
+static int sphere_cmp(const void *a, const void *b)
+{
+    const sphere_hit *x = (const sphere_hit *)a, *y = (const sphere_hit *)b;
+    return x->d2 < y->d2 ? -1 : x->d2 > y->d2 ? 1 : 0;
+}
+
+static int capsule_cmp(const void *a, const void *b)
+{
+    const capsule_hit *x = (const capsule_hit *)a, *y = (const capsule_hit *)b;
+    if (x->fraction < y->fraction) return -1;
+    if (x->fraction > y->fraction) return 1;
+    return x->d2 < y->d2 ? -1 : x->d2 > y->d2 ? 1 : 0;
+}
+
+static int ignored_id(const query_opts *o, uint32_t sid)
+{
+    int i;
+    for (i = 0; i < o->nignore; i++) if (o->ignore[i] == sid) return 1;
+    return 0;
+}
+
+static void parse_query_opts(lua_State *L, int idx, const char *call, const sh_script_engine *e, query_opts *out)
+{
+    out->content_mask = OVERLAP_ALL_MASK;
+    out->max_results = OVERLAP_DEFAULT_MAX;
+    out->nignore = 0;
+    if (lua_isnoneornil(L, idx)) return;
+    idx = lua_absindex(L, idx);
+    if (lua_type(L, idx) != LUA_TTABLE)
+        sh_script_refuse(L, "\"%s\" needs options as a table, got %s", call, luaL_typename(L, idx));
+    lua_getfield(L, idx, "content_mask");
+    if (!lua_isnil(L, -1)) {
+        double v = sh_script_api_check_number(L, -1, call, "content_mask");
+        if (!(v >= 0.0 && v <= 4294967295.0))
+            sh_script_refuse(L, "\"%s\" needs content_mask between 0 and 0xFFFFFFFF, got %g", call, v);
+        out->content_mask = (uint32_t)v;
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, idx, "max_results");
+    if (!lua_isnil(L, -1)) {
+        double v = sh_script_api_check_number(L, -1, call, "max_results");
+        if (!(v >= 1.0))
+            sh_script_refuse(L, "\"%s\" needs max_results of at least 1, got %g", call, v);
+        out->max_results = v > (double)OVERLAP_RAW_MAX ? OVERLAP_RAW_MAX : (int)v;
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, idx, "ignore");
+    if (!lua_isnil(L, -1)) {
+        if (luaL_testudata(L, -1, "entity")) {
+            void *ent = sh_script_api_entity(L, -1, call, NULL);
+            if (ent && e && e->spawn_id) {
+                uint32_t sid = e->spawn_id(ent);
+                if (sid != SH_SCRIPT_SPAWN_ID_NONE && sid != SH_SCRIPT_SPAWN_ID_WORLD)
+                    out->ignore[out->nignore++] = sid;
+            }
+        } else if (lua_type(L, -1) == LUA_TTABLE) {
+            size_t len = lua_rawlen(L, -1), i;
+            for (i = 1; i <= len; i++) {
+                void *ent;
+                lua_rawgeti(L, -1, (lua_Integer)i);
+                if (!luaL_testudata(L, -1, "entity"))
+                    sh_script_refuse(L, "\"%s\" needs ignore to hold entities, got %s at index %u",
+                                     call, luaL_typename(L, -1), (unsigned)i);
+                ent = sh_script_api_entity(L, -1, call, NULL);
+                lua_pop(L, 1);
+                if (ent && e && e->spawn_id && out->nignore < OVERLAP_IGNORE_MAX) {
+                    uint32_t sid = e->spawn_id(ent);
+                    if (sid != SH_SCRIPT_SPAWN_ID_NONE && sid != SH_SCRIPT_SPAWN_ID_WORLD && !ignored_id(out, sid))
+                        out->ignore[out->nignore++] = sid;
+                }
+            }
+        } else {
+            sh_script_refuse(L, "\"%s\" needs ignore as an entity or a list of entities, got %s",
+                             call, luaL_typename(L, -1));
+        }
+    }
+    lua_pop(L, 1);
+}
+
+static int bounds_valid(const float bmin[3], const float bmax[3])
+{
+    int k;
+    for (k = 0; k < 3; k++) {
+        if (!isfinite(bmin[k]) || !isfinite(bmax[k]) || bmin[k] > bmax[k]) return 0;
+    }
+    return 1;
+}
+
+static double point_aabb_dist2(const float p[3], const float bmin[3], const float bmax[3], float closest[3])
+{
+    double d2 = 0.0;
+    int k;
+    for (k = 0; k < 3; k++) {
+        double v = p[k], lo = bmin[k], hi = bmax[k];
+        double c = v < lo ? lo : (v > hi ? hi : v);
+        double d = v - c;
+        if (closest) closest[k] = (float)c;
+        d2 += d * d;
+    }
+    return d2;
+}
+
+/* Exact minimum squared distance and earliest projection fraction t in [0, 1] between segment [a, b] and AABB. */
+static double segment_aabb_dist2(const float a[3], const float b[3], const float bmin[3], const float bmax[3],
+                                 double *out_t, float out_point[3])
+{
+    double d[3], dlen2, t0 = 0.0, t1 = 1.0;
+    double pts[8];
+    int m = 0, k, i, j;
+    double best_d2, best_t;
+    float best_pt[3];
+
+    for (k = 0; k < 3; k++) d[k] = (double)b[k] - (double)a[k];
+    dlen2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (dlen2 <= 1e-12) {
+        *out_t = 0.0;
+        return point_aabb_dist2(a, bmin, bmax, out_point);
+    }
+
+    /* Fast exact slab intersection test: if segment enters AABB, earliest contact has distance 0. */
+    for (k = 0; k < 3; k++) {
+        if (fabs(d[k]) <= 1e-12) {
+            if (a[k] < bmin[k] || a[k] > bmax[k]) { t0 = 2.0; t1 = -1.0; break; }
+        } else {
+            double s0 = ((double)bmin[k] - a[k]) / d[k];
+            double s1 = ((double)bmax[k] - a[k]) / d[k];
+            if (s0 > s1) { double tmp = s0; s0 = s1; s1 = tmp; }
+            if (s0 > t0) t0 = s0;
+            if (s1 < t1) t1 = s1;
+        }
+    }
+    if (t0 <= t1 && t1 >= 0.0 && t0 <= 1.0) {
+        double t = t0 < 0.0 ? 0.0 : (t0 > 1.0 ? 1.0 : t0);
+        *out_t = t;
+        for (k = 0; k < 3; k++) out_point[k] = (float)(a[k] + t * d[k]);
+        return 0.0;
+    }
+
+    /* Piecewise-quadratic convex minimization over slab breakpoints in [0, 1]. */
+    pts[m++] = 0.0;
+    pts[m++] = 1.0;
+    for (k = 0; k < 3; k++) {
+        if (fabs(d[k]) > 1e-12) {
+            double s0 = ((double)bmin[k] - a[k]) / d[k];
+            double s1 = ((double)bmax[k] - a[k]) / d[k];
+            if (s0 > 0.0 && s0 < 1.0) pts[m++] = s0;
+            if (s1 > 0.0 && s1 < 1.0) pts[m++] = s1;
+        }
+    }
+    for (i = 1; i < m; i++) {
+        double v = pts[i];
+        for (j = i; j > 0 && pts[j - 1] > v; j--) pts[j] = pts[j - 1];
+        pts[j] = v;
+    }
+
+    best_t = 0.0;
+    best_d2 = point_aabb_dist2(a, bmin, bmax, best_pt);
+
+    for (i = 0; i + 1 < m; i++) {
+        double lo = pts[i], hi = pts[i + 1], mid, num = 0.0, den = 0.0;
+        float p_cand[3], c_cand[3];
+        double cand_d2;
+        if (hi - lo > 1e-12) {
+            mid = 0.5 * (lo + hi);
+            for (k = 0; k < 3; k++) {
+                double pk = a[k] + mid * d[k];
+                if (pk < bmin[k]) {
+                    num += ((double)bmin[k] - a[k]) * d[k];
+                    den += d[k] * d[k];
+                } else if (pk > bmax[k]) {
+                    num += ((double)bmax[k] - a[k]) * d[k];
+                    den += d[k] * d[k];
+                }
+            }
+            if (den > 1e-18) {
+                double t_star = num / den;
+                if (t_star < lo) t_star = lo;
+                if (t_star > hi) t_star = hi;
+                for (k = 0; k < 3; k++) p_cand[k] = (float)(a[k] + t_star * d[k]);
+                cand_d2 = point_aabb_dist2(p_cand, bmin, bmax, c_cand);
+                if (cand_d2 + 1e-9 < best_d2 || (fabs(cand_d2 - best_d2) <= 1e-9 && t_star < best_t)) {
+                    best_d2 = cand_d2; best_t = t_star; memcpy(best_pt, c_cand, sizeof best_pt);
+                }
+            }
+        }
+        for (k = 0; k < 3; k++) p_cand[k] = (float)(a[k] + hi * d[k]);
+        cand_d2 = point_aabb_dist2(p_cand, bmin, bmax, c_cand);
+        if (cand_d2 + 1e-9 < best_d2 || (fabs(cand_d2 - best_d2) <= 1e-9 && hi < best_t)) {
+            best_d2 = cand_d2; best_t = hi; memcpy(best_pt, c_cand, sizeof best_pt);
+        }
+    }
+
+    *out_t = best_t;
+    memcpy(out_point, best_pt, sizeof best_pt);
+    return best_d2;
+}
+
+static int l_overlap_box(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    float center[3], half[3], mins[3], maxs[3];
+    query_opts opts;
+    sh_script_bounds_hit *raw;
+    uint32_t *seen;
+    int have, nraw, nseen = 0, out_n = 0, i, j;
+    have = sh_script_api_check_point(L, 1, "overlap_box", "the center", center);
+    sh_script_api_check_vec(L, 2, "overlap_box", "the half extents", half);
+    if (!(half[0] >= 0.0f && half[1] >= 0.0f && half[2] >= 0.0f))
+        sh_script_refuse(L, "\"overlap_box\" needs half extents of 0 or more on x, y and z");
+    parse_query_opts(L, 3, "overlap_box", e, &opts);
+    lua_newtable(L);
+    if (!have || !e || !e->touching_bounds || !e->resolve) return 1;
+    for (i = 0; i < 3; i++) {
+        mins[i] = center[i] - half[i];
+        maxs[i] = center[i] + half[i];
+    }
+    raw = (sh_script_bounds_hit *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *raw, 0);
+    seen = (uint32_t *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *seen, 0);
+    nraw = e->touching_bounds(mins, maxs, opts.content_mask, raw, OVERLAP_RAW_MAX);
+    for (i = 0; i < nraw && out_n < opts.max_results; i++) {
+        uint32_t sid = raw[i].spawn_id;
+        void *ent;
+        sh_script_handle h;
+        int dup = 0;
+        if (sid == SH_SCRIPT_SPAWN_ID_NONE || sid == SH_SCRIPT_SPAWN_ID_WORLD || ignored_id(&opts, sid)) continue;
+        for (j = 0; j < nseen; j++) if (seen[j] == sid) { dup = 1; break; }
+        if (dup) continue;
+        seen[nseen++] = sid;
+        ent = e->resolve(sid);
+        if (!ent) continue;
+        h = sh_script_api_handle_of(ent);
+        if (!h) continue;
+        sh_script_push_entity(L, h);
+        lua_rawseti(L, -4, ++out_n);
+    }
+    lua_pop(L, 2);
+    return 1;
+}
+
+static int l_overlap_sphere(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    float center[3], mins[3], maxs[3];
+    double radius, r2;
+    query_opts opts;
+    sh_script_bounds_hit *raw;
+    sphere_hit *hits;
+    int have, nraw, nhits = 0, out_n = 0, i, j;
+    have = sh_script_api_check_point(L, 1, "overlap_sphere", "the center", center);
+    radius = sh_script_api_check_number(L, 2, "overlap_sphere", "the radius");
+    if (!(radius >= 0.0))
+        sh_script_refuse(L, "\"overlap_sphere\" needs a radius of 0 or more, got %g", radius);
+    parse_query_opts(L, 3, "overlap_sphere", e, &opts);
+    lua_newtable(L);
+    if (!have || !e || !e->touching_bounds || !e->resolve) return 1;
+    r2 = radius * radius;
+    for (i = 0; i < 3; i++) {
+        mins[i] = center[i] - (float)radius;
+        maxs[i] = center[i] + (float)radius;
+    }
+    raw = (sh_script_bounds_hit *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *raw, 0);
+    hits = (sphere_hit *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *hits, 0);
+    nraw = e->touching_bounds(mins, maxs, opts.content_mask, raw, OVERLAP_RAW_MAX);
+    for (i = 0; i < nraw; i++) {
+        uint32_t sid = raw[i].spawn_id;
+        void *ent;
+        double d2;
+        float o[3];
+        if (sid == SH_SCRIPT_SPAWN_ID_NONE || sid == SH_SCRIPT_SPAWN_ID_WORLD || ignored_id(&opts, sid)) continue;
+        ent = e->resolve(sid);
+        if (!ent) continue;
+        if (bounds_valid(raw[i].mins, raw[i].maxs)) {
+            d2 = point_aabb_dist2(center, raw[i].mins, raw[i].maxs, NULL);
+        } else if (e->origin && e->origin(ent, o)) {
+            d2 = point_aabb_dist2(center, o, o, NULL);
+        } else {
+            continue;
+        }
+        if (d2 > r2 + 1e-6) continue;
+        for (j = 0; j < nhits; j++) {
+            if (hits[j].spawn_id == sid) {
+                if (d2 < hits[j].d2) hits[j].d2 = d2;
+                break;
+            }
+        }
+        if (j == nhits) {
+            hits[nhits].spawn_id = sid;
+            hits[nhits].ent = ent;
+            hits[nhits].d2 = d2;
+            nhits++;
+        }
+    }
+    if (nhits > 1) qsort(hits, (size_t)nhits, sizeof hits[0], sphere_cmp);
+    for (i = 0; i < nhits && out_n < opts.max_results; i++) {
+        sh_script_handle h = sh_script_api_handle_of(hits[i].ent);
+        if (!h) continue;
+        sh_script_push_entity(L, h);
+        lua_rawseti(L, -4, ++out_n);
+    }
+    lua_pop(L, 2);
+    return 1;
+}
+
+static int l_sweep_capsule(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    float start_pos[3], end_pos[3], mins[3], maxs[3];
+    double radius, r2;
+    query_opts opts;
+    sh_script_bounds_hit *raw;
+    capsule_hit *hits;
+    int have_start, have_end, nraw, nhits = 0, out_n = 0, i, j;
+    have_start = sh_script_api_check_point(L, 1, "sweep_capsule", "where the sweep starts", start_pos);
+    have_end = sh_script_api_check_point(L, 2, "sweep_capsule", "where the sweep ends", end_pos);
+    radius = sh_script_api_check_number(L, 3, "sweep_capsule", "the radius");
+    if (!(radius >= 0.0))
+        sh_script_refuse(L, "\"sweep_capsule\" needs a radius of 0 or more, got %g", radius);
+    parse_query_opts(L, 4, "sweep_capsule", e, &opts);
+    lua_newtable(L);
+    if (!have_start || !have_end || !e || !e->touching_bounds || !e->resolve) return 1;
+    r2 = radius * radius;
+    for (i = 0; i < 3; i++) {
+        float lo = start_pos[i] < end_pos[i] ? start_pos[i] : end_pos[i];
+        float hi = start_pos[i] > end_pos[i] ? start_pos[i] : end_pos[i];
+        mins[i] = lo - (float)radius;
+        maxs[i] = hi + (float)radius;
+    }
+    raw = (sh_script_bounds_hit *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *raw, 0);
+    hits = (capsule_hit *)lua_newuserdatauv(L, (size_t)OVERLAP_RAW_MAX * sizeof *hits, 0);
+    nraw = e->touching_bounds(mins, maxs, opts.content_mask, raw, OVERLAP_RAW_MAX);
+    for (i = 0; i < nraw; i++) {
+        uint32_t sid = raw[i].spawn_id;
+        void *ent;
+        double t = 0.0, d2;
+        float pt[3], o[3];
+        if (sid == SH_SCRIPT_SPAWN_ID_NONE || sid == SH_SCRIPT_SPAWN_ID_WORLD || ignored_id(&opts, sid)) continue;
+        ent = e->resolve(sid);
+        if (!ent) continue;
+        if (bounds_valid(raw[i].mins, raw[i].maxs)) {
+            d2 = segment_aabb_dist2(start_pos, end_pos, raw[i].mins, raw[i].maxs, &t, pt);
+        } else if (e->origin && e->origin(ent, o)) {
+            d2 = segment_aabb_dist2(start_pos, end_pos, o, o, &t, pt);
+        } else {
+            continue;
+        }
+        if (d2 > r2 + 1e-6) continue;
+        for (j = 0; j < nhits; j++) {
+            if (hits[j].spawn_id == sid) {
+                if (t < hits[j].fraction - 1e-9 || (fabs(t - hits[j].fraction) <= 1e-9 && d2 < hits[j].d2)) {
+                    hits[j].fraction = t;
+                    hits[j].d2 = d2;
+                    memcpy(hits[j].point, pt, sizeof pt);
+                }
+                break;
+            }
+        }
+        if (j == nhits) {
+            hits[nhits].spawn_id = sid;
+            hits[nhits].ent = ent;
+            hits[nhits].fraction = t;
+            hits[nhits].d2 = d2;
+            memcpy(hits[nhits].point, pt, sizeof pt);
+            nhits++;
+        }
+    }
+    if (nhits > 1) qsort(hits, (size_t)nhits, sizeof hits[0], capsule_cmp);
+    for (i = 0; i < nhits && out_n < opts.max_results; i++) {
+        sh_script_handle h = sh_script_api_handle_of(hits[i].ent);
+        if (!h) continue;
+        lua_createtable(L, 0, 4);
+        sh_script_push_entity(L, h);              lua_setfield(L, -2, "entity");
+        lua_pushnumber(L, hits[i].fraction);      lua_setfield(L, -2, "fraction");
+        sh_script_api_push_vec(L, hits[i].point); lua_setfield(L, -2, "point");
+        lua_pushnumber(L, sqrt(hits[i].d2));      lua_setfield(L, -2, "distance");
+        lua_rawseti(L, -4, ++out_n);
+    }
+    lua_pop(L, 2);
+    return 1;
 }
 
 static int l_entities_near(lua_State *L)

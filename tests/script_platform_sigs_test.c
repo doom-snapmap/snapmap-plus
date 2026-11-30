@@ -16,6 +16,8 @@
 #include "script/script_api_hud.h"
 #include "script/script_api_audio.h"
 #include "script/script_api_snapmap.h"
+#include "script/script_api_common.h"
+#include "script/script_api_combat.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
@@ -123,6 +125,32 @@ static void check_image(const char *path)
         memcpy(&disp, site + 2, 4);
         target_rva = (uint32_t)((r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE] + 3 + 6) + disp);
         CHECK(target_rva == (vk ? 0x7277150u : 0x5B86680u));
+    }
+
+    /* K3: idClip::ClipModelsTouchingBounds and ResolveBaseDamageDecl on both VK and GL */
+    {
+        const sig_entry *clip_sig = NULL;
+        sig_result r_clip, r_base;
+        int i;
+        for (i = 0; SH_SCRIPT_API_SIGNATURES[i].name; i++) {
+            if (!strcmp(SH_SCRIPT_API_SIGNATURES[i].name, "ScriptClipTouchingBounds")) {
+                clip_sig = &SH_SCRIPT_API_SIGNATURES[i];
+                break;
+            }
+        }
+        CHECK(clip_sig != NULL);
+        if (clip_sig) {
+            CHECK(sig_resolve_one(base, clip_sig, &r_clip) == SIG_OK && r_clip.addr != 0);
+            CHECK(r_clip.rva == (vk ? clip_sig->rva_vk : clip_sig->rva_gl));
+            printf("  [%-7s] %-26s rva=0x%X\n", "world", clip_sig->name, r_clip.rva);
+        }
+        CHECK(sig_resolve_one(base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE], &r_base) == SIG_OK
+              && r_base.addr != 0);
+        CHECK(r_base.rva == (vk ? SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].rva_vk
+                                : SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].rva_gl));
+        CHECK(!memcmp(base + r_base.rva + 5, "\x48\x8B\x82\x70\x06\x00\x00", 7));
+        printf("  [%-7s] %-26s rva=0x%X\n", "combat",
+               SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].name, r_base.rva);
     }
 
     free(base);

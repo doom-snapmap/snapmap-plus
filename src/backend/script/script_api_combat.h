@@ -71,6 +71,27 @@ const char *sh_script_combat_pain_name(int reaction);
 /* soundChannel_t values a script names. */
 int sh_script_combat_channel(const char *name);   /* -1 when unknown */
 
+/* Stock SnapMap damage archetype preset -> stock idDeclDamage path (NULL when unknown). */
+const char *sh_script_combat_archetype_decl(const char *preset);
+/* Stock gore preset -> stock idDeclGoreBehavior path ("" for "none", NULL when unknown). */
+const char *sh_script_combat_gore_decl(const char *preset);
+
+/* Per-hit temporary idDamageParms overrides applied on a stack copy inside actor_damage_ex (zero decl mutation). */
+typedef struct sh_script_damage_hit {
+    int   has_amount;
+    float amount;
+    float scale;
+    int   has_gore;          /* 1: override declGoreBehavior (gore_decl may be NULL to suppress gore) */
+    void *gore_decl;         /* idDeclGoreBehavior* */
+    int   has_impulse;
+    float impulse;
+    int   has_falter;        /* 1: override causesPain / aiStimulusScale */
+    float falter_scale;      /* 0: disable pain/falter; >0: enable with this aiStimulusScale */
+    int   has_force_gib;
+    int   force_gib;
+    void *threat_base_decl;  /* optional idDeclDamage* override for parms.baseDamageDecl (+0x618) */
+} sh_script_damage_hit;
+
 typedef struct sh_script_combat_engine {
     /* the loaded decl `name` of decl type `type` ("damage", "projectile", "sound"), or NULL */
     void *(*decl)(const char *type, const char *name);
@@ -105,6 +126,9 @@ typedef struct sh_script_combat_engine {
     int (*draw_ribbon_strip)(void *emitter, int time_ms, const sh_ribbon_knot *knots,
                              size_t count, const float v[2]);
     int (*view_position)(const float *point, float *position);
+    /* Extended actor damage with per-hit temporary idDamageParms overrides (zero stock decl mutation). */
+    int (*actor_damage_ex)(void *victim, void *decl, void *inflictor, void *attacker,
+                           const float dir[3], const sh_script_damage_hit *hit);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);
@@ -206,6 +230,7 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_AI_RAGDOLL_EVENT,  /* idAI2's own startRagdoll event call */
     SH_COMBAT_SIG_MODEL_VECTOR,      /* set a vec4 parameter on a private render model */
     SH_COMBAT_SIG_AI_DAMAGE_BODY,    /* idAI2::Damage body (pre-calculate entry): detoured */
+    SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE, /* ResolveBaseDamageDecl (SnapMap/MP aiThreatOverrideDamageDecl +0x670) */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -268,6 +293,16 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_REC_RESULT      0x1A20u  /*                Damage_Apply rejects results below three */
 #define SH_COMBAT_REC_ZONES_MAX   32
 #define SH_COMBAT_PARMS_DECL      0x618u   /* idDamageParms: its idDeclDamage* */
+#define SH_COMBAT_PARMS_SIZE      0x620u   /* sizeof(idDamageParms) */
+#define SH_COMBAT_PARMS_MIN_DMG   0x0CCu   /* float minDamage (decl + 0x13C) */
+#define SH_COMBAT_PARMS_MAX_DMG   0x0D0u   /* float maxDamage (decl + 0x140) */
+#define SH_COMBAT_PARMS_STIMULUS  0x100u   /* float aiStimulusScale */
+#define SH_COMBAT_PARMS_PAIN      0x18Eu   /* uint8_t causesPain */
+#define SH_COMBAT_PARMS_KNOCKBACK 0x1DCu   /* int32_t knockBack */
+#define SH_COMBAT_PARMS_RAGDOLL   0x238u   /* float ragdollImpulseMag */
+#define SH_COMBAT_PARMS_GORE      0x540u   /* idDeclGoreBehavior* declGoreBehavior */
+#define SH_COMBAT_PARMS_FORCE_GIB 0x564u   /* uint8_t forceFullBodyGib */
+#define SH_COMBAT_PARMS_THREAT    0x600u   /* idDeclDamage* aiThreatOverrideDamageDecl (decl + 0x670) */
 #define SH_COMBAT_DECL_PARMS      0x070u   /* idDeclDamage: its idDamageParms */
 #define SH_COMBAT_AI_PAIN         0x5060u  /* idAI2: current painType_t */
 #define SH_COMBAT_PROJ_DECL       0x4640u  /* idProjectile: its idDeclProjectile* */

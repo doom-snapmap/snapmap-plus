@@ -75,6 +75,13 @@ typedef struct sh_script_trace {
     uint32_t hit_spawn_id;  /* SH_SCRIPT_SPAWN_ID_NONE when the world (or nothing) was hit */
 } sh_script_trace;
 
+/* One clip-model hit returned by a synchronous KD-tree bounds query (idClip::ClipModelsTouchingBounds). */
+typedef struct sh_script_bounds_hit {
+    uint32_t spawn_id;
+    float    mins[3];
+    float    maxs[3];
+} sh_script_bounds_hit;
+
 typedef struct sh_script_affiliation {
     int team;
     void *faction_decl;
@@ -143,6 +150,11 @@ typedef struct sh_script_engine {
      * when its class cannot be read; and that class's name (NULL when unreadable). */
     int      (*is_class)(void *ent, const char *class_name);
     const char *(*class_name)(void *ent);
+    /* Synchronous KD-tree bounds query (idClip::ClipModelsTouchingBounds, VK 0x14162BA30 / GL 0x14162CAD0).
+     * Writes clip-model hits (spawn_id + world-space absBounds); caller deduplicates multi-clip entities.
+     * Returns hit count (0..max_hits), or -1 when unavailable. */
+    int      (*touching_bounds)(const float mins[3], const float maxs[3], uint32_t content_mask,
+                                sh_script_bounds_hit *out, int max_hits);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for

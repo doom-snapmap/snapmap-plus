@@ -53,5 +53,10 @@ const sig_entry SH_SCRIPT_API_SIGNATURES[] = {
       "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B FA 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 75 10 "
       "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 74 53",
       0x74F0D0u, 0x74E9E0u },
+    { "ScriptClipTouchingBounds",
+      "40 55 57 48 81 EC D8 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 "
+      "F3 0F 10 02 49 8B F9 0F 2F 42 0C 41 8B E8 4C 8B D9 0F 87 F5 01 00 00 F3 0F 10 42 04 "
+      "0F 2F 42 10 0F 87 E6 01",
+      0x162BA30u, 0x162CAD0u },
     { NULL, NULL, 0, 0 }
 };

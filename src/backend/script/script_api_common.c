@@ -603,10 +603,10 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 #include "../modscene_decl.h"
 #include "script_hud_text.h"
 
-/* The first API_SIG_COUNT are required; the difficulty is optional. */
+/* The first API_SIG_COUNT are required; the rest are optional. */
 enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRACE, API_SIG_COUNT,
        API_SIG_DIFFICULTY = API_SIG_COUNT, API_SIG_TAG_FIND, API_SIG_TAG_WORLD, API_SIG_AF_DELETE,
-       API_SIG_FACTION_NAME, API_SIG_ALL };
+       API_SIG_FACTION_NAME, API_SIG_CLIP_TOUCHING, API_SIG_ALL };
 
 /* idGameLocal */
 #define GAME_TIME_SLOT      0x220u
@@ -655,6 +655,9 @@ enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRA
 #define TRACE_END           0x04u
 #define TRACE_NORMAL        0x44u
 #define TRACE_HIT_ID        0x6Cu
+#define CLIP_MODEL_ABS_BOUNDS 0x18u     /* idClipModel::absBounds (idBounds: mins[3], maxs[3]) */
+#define CLIP_MODEL_SPAWN_ID   0x48u     /* idClipModel::spawnId (uint32_t, resolved via game vtable +0x7F8) */
+#define CLIP_TOUCHING_CAP     1024
 #define ENTITY_SLOTS        0x3FFE
 
 typedef struct { char type; char pad[7]; uint64_t value; uint64_t extra; } eng_arg;
@@ -666,6 +669,8 @@ typedef void *(*arg_entity_fn)(void *arg, void *ent);
 typedef void *(*trace_fn)(void *traces, uint64_t *handle, void *result, const float *start, const float *end,
                           void *clip, const float *axis, uint32_t contents, uint32_t pass, unsigned char keep,
                           const char *name, uint32_t pass2);
+typedef int   (*clip_touching_fn)(void *clip, const float bounds[6], uint32_t content_mask,
+                                  void **clip_models, int max_count);
 typedef void *(*lookup_fn)(void *gm, const uint32_t *spawn_id);
 typedef int   (*time_fn)(void *gm, int group);
 typedef int   (*difficulty_fn)(void *gm);
@@ -687,6 +692,7 @@ static post_fn       g_post;
 static clear_fn      g_clear;
 static arg_entity_fn g_arg_entity;
 static trace_fn      g_trace;
+static clip_touching_fn g_clip_touching;
 static void         *g_lookup;          /* idGameLocal vtable +0x7F0, checked against the live vtable */
 static int           g_lookup_checked;  /* 1 verified, -1 refused */
 static create_fn     g_create;
@@ -1498,6 +1504,48 @@ static int e_difficulty(int *level)
     return 1;
 }
 
+/* Synchronous KD-tree bounds query via idClip::ClipModelsTouchingBounds (VK 0x14162BA30 / GL 0x14162CAD0).
+ * Reads spawnId (+0x48) and world absBounds (+0x18) from each returned idClipModel. Caller deduplicates. */
+static int e_touching_bounds(const float mins[3], const float maxs[3], uint32_t content_mask,
+                             sh_script_bounds_hit *out, int max_hits)
+{
+    void *gm = sh_entity_gamemgr();
+    void *cms[CLIP_TOUCHING_CAP];
+    float bounds[6];
+    int cap, count = -1, written = 0, i;
+    if (!gm || !g_clip_touching || !mins || !maxs || !out || max_hits <= 0) return -1;
+    cap = max_hits < CLIP_TOUCHING_CAP ? max_hits : CLIP_TOUCHING_CAP;
+    bounds[0] = mins[0]; bounds[1] = mins[1]; bounds[2] = mins[2];
+    bounds[3] = maxs[0]; bounds[4] = maxs[1]; bounds[5] = maxs[2];
+    __try {
+        count = g_clip_touching((uint8_t *)gm + GAME_TRACES, bounds, content_mask, cms, cap);
+    } __except (av_only(GetExceptionCode())) {
+        return -1;
+    }
+    if (count < 0) return 0;
+    if (count > cap) count = cap;
+    for (i = 0; i < count; i++) {
+        const uint8_t *cm = (const uint8_t *)cms[i];
+        uint32_t sid = SH_SCRIPT_SPAWN_ID_NONE;
+        float ab[6];
+        int ok = 0;
+        if (!cm) continue;
+        __try {
+            sid = *(const uint32_t *)(cm + CLIP_MODEL_SPAWN_ID);
+            memcpy(ab, cm + CLIP_MODEL_ABS_BOUNDS, sizeof ab);
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) {
+            ok = 0;
+        }
+        if (!ok || sid == SH_SCRIPT_SPAWN_ID_NONE || sid == SH_SCRIPT_SPAWN_ID_WORLD) continue;
+        out[written].spawn_id = sid;
+        memcpy(out[written].mins, ab, 3 * sizeof(float));
+        memcpy(out[written].maxs, ab + 3, 3 * sizeof(float));
+        written++;
+    }
+    return written;
+}
+
 /* The entity's class is `name` or descends from it, by the game's own type information. */
 static int e_is_class(void *ent, const char *name)
 {
@@ -1515,7 +1563,7 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         e_body_axis, e_spawn_ids, e_affiliation, e_tag_pose, e_entity_def,
         NULL, /* Native joint events enqueue changes for a later animation frame. */
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
-        e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of
+        e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;
@@ -1560,6 +1608,11 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     } else
         api_log("Mod scripts: the game's md6Def tag lookup was not found in this executable, so calls that take a "
                 "tag name find joints only.");
+    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_CLIP_TOUCHING], &own[API_SIG_CLIP_TOUCHING]) == SIG_OK)
+        g_clip_touching = (clip_touching_fn)own[API_SIG_CLIP_TOUCHING].addr;
+    else
+        api_log("Mod scripts: the game's bounds overlap query was not found in this executable, so overlap_box, "
+                "overlap_sphere and sweep_capsule answer empty.");
     g_lookup = (void *)lookup.addr;
     /* spawning: the idTarget_Spawn create and finish calls and the decl registry */
     g_decl_anchor = (const uint8_t *)sig_pointer(results, count, "DeclRegistryAnchor");

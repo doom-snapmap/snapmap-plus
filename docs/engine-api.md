@@ -262,6 +262,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `hitscan(from, direction, damage [, range [, attacker]])` | `table\|nil` | server | none | Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended. |
 | `radius_damage(center, damage [, attacker])` | `boolean` | server | none | Deals area damage around a point as the damage decl describes, credited to the attacker. |
 | `damage(target, damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to one entity, credited to the attacker. |
+| `damage_hit(target, options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl. |
 | `explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
 | `play_effect(target, where [, direction_or_joint [, options]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. |
 | `move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
@@ -269,6 +270,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
 | `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
 | `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
+| `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
 | `e:tag_frame(name)` | `vec3\|nil, vec3, vec3, vec3` | server | none | Answers the world position and the full forward, left and up axes of a demon's model tag. |
 | `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through a list of points this frame using the emitter entity's ribbon decl for width and material. |
@@ -530,6 +532,9 @@ Queries of the world around the script: nearby entities, line traces, the ground
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `entities_near(center, radius)` | `entity[]` | server | none | Returns the entities within a radius of a point, nearest first. |
+| `overlap_box(center, half_extents [, options])` | `entity[]` | server | none | Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box. |
+| `overlap_sphere(center, radius [, options])` | `entity[]` | server | none | Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first. |
+| `sweep_capsule(start_pos, end_pos, radius [, options])` | `table[]` | server | none | Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order. |
 | `trace(from, to [, radius [, ignore [, as]]])` | `table\|nil` | server | none | Traces a line, or a thick line, through the world and returns what it first hits. |
 | `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
 | `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |

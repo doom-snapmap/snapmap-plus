@@ -281,6 +281,11 @@ static void check_image(const char *path)
         /* SetPainReaction: mov [rdi+0x5060], esi */
         if (rva[SH_COMBAT_SIG_SET_PAIN])
             CHECK(!memcmp(base + rva[SH_COMBAT_SIG_SET_PAIN] + 0x126, "\x89\xB7\x60\x50\x00\x00", 6));
+        /* ResolveBaseDamageDecl: reads aiThreatOverrideDamageDecl at decl + 0x670 (parms + 0x600) */
+        if (rva[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE]) {
+            CHECK(SH_COMBAT_DECL_PARMS + SH_COMBAT_PARMS_THREAT == 0x670u);
+            CHECK(!memcmp(base + rva[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE] + 5, "\x48\x8B\x82\x70\x06\x00\x00", 7));
+        }
     }
 
     /* idProjectile::Explode at vtable +0xAA0 */

@@ -16,6 +16,46 @@
       "doc": "Returns the entities within a radius of a point, nearest first."
     },
     {
+      "name": "overlap_box", "form": "global", "c": "l_overlap_box",
+      "args": [
+        { "name": "center", "type": "vec3|entity", "doc": "Center of the axis-aligned box." },
+        { "name": "half_extents", "type": "vec3", "doc": "Half-size along x, y and z in game units, each 0 or more." },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ content_mask = integer, ignore = entity|entity[], max_results = integer }." }
+      ],
+      "returns": [
+        { "type": "entity[]", "doc": "distinct entities whose clip models touch the box" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box."
+    },
+    {
+      "name": "overlap_sphere", "form": "global", "c": "l_overlap_sphere",
+      "args": [
+        { "name": "center", "type": "vec3|entity", "doc": "Center of the sphere." },
+        { "name": "radius", "type": "number", "doc": "Game units, 0 or more." },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ content_mask = integer, ignore = entity|entity[], max_results = integer }." }
+      ],
+      "returns": [
+        { "type": "entity[]", "doc": "distinct entities touching the sphere, sorted nearest first" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first."
+    },
+    {
+      "name": "sweep_capsule", "form": "global", "c": "l_sweep_capsule",
+      "args": [
+        { "name": "start_pos", "type": "vec3|entity", "doc": "Where the capsule sweep starts." },
+        { "name": "end_pos", "type": "vec3|entity", "doc": "Where the capsule sweep ends." },
+        { "name": "radius", "type": "number", "doc": "Capsule radius in game units, 0 or more." },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ content_mask = integer, ignore = entity|entity[], max_results = integer }." }
+      ],
+      "returns": [
+        { "type": "table[]", "doc": "array of { entity = entity, fraction = number (0 to 1 along the sweep), point = vec3, distance = number }, ordered by fraction" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order."
+    },
+    {
       "name": "trace", "form": "global", "c": "l_trace",
       "args": [
         { "name": "from", "type": "vec3|entity", "doc": "Where the line starts." },
