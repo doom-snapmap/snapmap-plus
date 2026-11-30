@@ -36,7 +36,7 @@ static const char *rtti_name(const uint8_t *base, uint64_t image_base, uint32_t 
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
-    uint32_t size = 0, rva[11];
+    uint32_t size = 0, rva[16];
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
     IMAGE_NT_HEADERS *nt;
@@ -64,7 +64,7 @@ static void check_image(const char *path)
         rva[n] = r.rva;
         printf("  %-24s rva=0x%X\n", e->name, r.rva);
     }
-    CHECK(n == 11);
+    CHECK(n == 16);
 
     /* class vtables */
     {
@@ -150,6 +150,20 @@ static void check_image(const char *path)
             if (!memcmp(base + k, "\x48\x81\xC1\x78\x08\x0E\x00", 7)) clip_off = 1;
         }
         CHECK(called && clip_off);
+    }
+
+    /* K1: idGameLocal::GetTimeManager (+0x1F0 -> game + 0x49D210) and idGameTimeManagerLocal vtable slots */
+    {
+        uint32_t game_vt = vk ? 0x201E3D8u : 0x20381A8u;
+        uint32_t time_vt = vk ? 0x2014CF8u : 0x202EAC8u;
+        uint64_t get_tm = qword_at(base, game_vt + 0x1F0) - image_base;
+        CHECK(get_tm < size && !memcmp(base + get_tm, "\x48\x8D\x81\x10\xD2\x49\x00\xC3", 8));
+        CHECK(!strcmp(rtti_name(base, image_base, time_vt, size), ".?AVidGameTimeManagerLocal@@"));
+        CHECK(rva[11] && qword_at(base, time_vt + 0x008) == image_base + rva[11]); /* Reset */
+        CHECK(rva[12] && qword_at(base, time_vt + 0x050) == image_base + rva[12]); /* SetTimeScale */
+        CHECK(rva[13] && qword_at(base, time_vt + 0x130) == image_base + rva[13]); /* GetTimeScale */
+        CHECK(rva[14] && qword_at(base, time_vt + 0x178) == image_base + rva[14]); /* StartSlowMotion */
+        CHECK(rva[15] && qword_at(base, time_vt + 0x180) == image_base + rva[15]); /* ExitSlowMotion */
     }
 }
 

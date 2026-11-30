@@ -220,6 +220,48 @@ static void check_image(const char *path)
                SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].name, r_base.rva);
     }
 
+    /* K1: idGameTimeManagerLocal (Reset, SetTimeScale, GetTimeScale, StartSlowMotion, ExitSlowMotion)
+     * plus idGameLocal::GetTimeManager (+0x1F0 -> game + 0x49D210) and vtable slot verification on VK & GL */
+    {
+        static const struct { const char *name; uint32_t vslot; } k_time_checks[] = {
+            { "ScriptTimeReset",           0x008u },
+            { "ScriptTimeSetScale",        0x050u },
+            { "ScriptTimeGetScale",        0x130u },
+            { "ScriptTimeStartSlowMotion", 0x178u },
+            { "ScriptTimeExitSlowMotion",  0x180u },
+        };
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+        uint64_t image_base = nt->OptionalHeader.ImageBase;
+        uint32_t game_vt = vk ? 0x201E3D8u : 0x20381A8u;
+        uint32_t time_vt = vk ? 0x2014CF8u : 0x202EAC8u;
+        uint64_t get_tm_va = 0, get_tm_rva = 0;
+        size_t ti;
+
+        memcpy(&get_tm_va, base + game_vt + 0x1F0u, 8);
+        get_tm_rva = get_tm_va - image_base;
+        CHECK(get_tm_rva < size && !memcmp(base + get_tm_rva, "\x48\x8D\x81\x10\xD2\x49\x00\xC3", 8));
+
+        for (ti = 0; ti < sizeof(k_time_checks) / sizeof(k_time_checks[0]); ti++) {
+            const sig_entry *sig = NULL;
+            sig_result r;
+            uint64_t vt_va = 0;
+            int j;
+            for (j = 0; SH_SCRIPT_API_SIGNATURES[j].name; j++) {
+                if (!strcmp(SH_SCRIPT_API_SIGNATURES[j].name, k_time_checks[ti].name)) {
+                    sig = &SH_SCRIPT_API_SIGNATURES[j];
+                    break;
+                }
+            }
+            CHECK(sig != NULL);
+            if (!sig) continue;
+            CHECK(sig_resolve_one(base, sig, &r) == SIG_OK && r.addr != 0);
+            CHECK(r.rva == (vk ? sig->rva_vk : sig->rva_gl));
+            memcpy(&vt_va, base + time_vt + k_time_checks[ti].vslot, 8);
+            CHECK(vt_va == image_base + r.rva);
+            printf("  [%-7s] %-26s rva=0x%X (vt+0x%03X)\n", "time", sig->name, r.rva, k_time_checks[ti].vslot);
+        }
+    }
+
     free(base);
 }
 

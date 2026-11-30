@@ -573,6 +573,9 @@ Queries of the world around the script: nearby entities, line traces, the ground
 | `e:sweep_body(to)` | `table\|nil` | server | none | Sweeps a demon's body from where it stands to a point and returns what would stop it. |
 | `ground_below(position)` | `vec3\|nil` | server | none | Returns the point on the ground below a position, found by tracing straight down. |
 | `difficulty()` | `integer\|nil` | server | none | Returns the game's difficulty. |
+| `time_scale([scale])` | `number\|boolean\|nil` | server | time | Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends. |
+| `start_slow_motion(scale [, options])` | `boolean` | server | time | Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends. |
+| `stop_slow_motion([immediate])` | `boolean` | server | time | Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0. |
 | `noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
 | `note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
 

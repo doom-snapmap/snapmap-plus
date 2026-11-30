@@ -102,6 +102,40 @@
       "doc": "Returns the game's difficulty."
     },
     {
+      "name": "time_scale", "form": "global", "c": "l_time_scale",
+      "args": [
+        { "name": "scale", "type": "number", "optional": true, "doc": "When given (0.01 to 10), sets gameplay time scale immediately; when absent, reads the current time scale." }
+      ],
+      "returns": [
+        { "type": "number|boolean|nil", "doc": "the current time scale when reading (nil when unavailable), or true/false when setting" }
+      ],
+      "realm": "server", "teardown": "time", "since": 1,
+      "doc": "Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends."
+    },
+    {
+      "name": "start_slow_motion", "form": "global", "c": "l_start_slow_motion",
+      "args": [
+        { "name": "scale", "type": "number", "doc": "Target gameplay time scale between 0.01 and 10 (e.g. 0.25 for quarter speed)." },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ ease_in = number (seconds, default 0), duration = number (seconds, default 0 = hold until stopped), ease_out = number (seconds, default 0) }." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when slow-motion started, false when unavailable" }
+      ],
+      "realm": "server", "teardown": "time", "since": 1,
+      "doc": "Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends."
+    },
+    {
+      "name": "stop_slow_motion", "form": "global", "c": "l_stop_slow_motion",
+      "args": [
+        { "name": "immediate", "type": "boolean", "optional": true, "doc": "true snaps gameplay time scale back to 1.0 immediately; false or absent ramps out over ease_out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when slow-motion was stopped or reset" }
+      ],
+      "realm": "server", "teardown": "time", "since": 1,
+      "doc": "Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0."
+    },
+    {
       "name": "noting", "form": "global", "c": "l_noting",
       "args": [],
       "returns": [

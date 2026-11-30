@@ -155,6 +155,17 @@ typedef struct sh_script_engine {
      * Returns hit count (0..max_hits), or -1 when unavailable. */
     int      (*touching_bounds)(const float mins[3], const float maxs[3], uint32_t content_mask,
                                 sh_script_bounds_hit *out, int max_hits);
+    /* Native game time-scaling / slow-motion (idGameTimeManagerLocal at game + 0x49D210):
+     *   time_get_scale:    vtable +0x130 (group 1) -> 1 with scale in *out_scale
+     *   time_set_scale:    vtable +0x050 (scale, group 1) -> 1 when applied
+     *   time_start_slowmo: vtable +0x178 (ease_in_s, duration_s, ease_out_s, scale) -> 1 when started
+     *   time_exit_slowmo:  vtable +0x180 () -> 1 when exited
+     *   time_reset:        exits slow-motion and snaps gameplay time groups 1 & 2 to 1.0f immediately */
+    int      (*time_get_scale)(float *out_scale);
+    int      (*time_set_scale)(float scale);
+    int      (*time_start_slowmo)(float scale, float ease_in_sec, float duration_sec, float ease_out_sec);
+    int      (*time_exit_slowmo)(void);
+    int      (*time_reset)(void);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for
@@ -205,6 +216,9 @@ extern const sig_entry SH_SCRIPT_API_SIGNATURES[];
 void sh_script_api_register(void);
 void sh_script_api_entity_register(void);
 void sh_script_api_world_register(void);
+
+/* Mandatory map-end teardown for slow-motion / time scale so time scaling never leaks into Editor or Vanilla Play. */
+void sh_script_time_reset(void);
 
 /* Once per host game frame of a Play, before sh_script_tick: observe the
  * animation of every entity whose script asked for one (animation_event,
