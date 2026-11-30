@@ -1,7 +1,10 @@
-/* script_net_test.c -- offline pure-C + Lua VM unit tests for Phase 2 Lane M1:
- * Host-driven stock SnapMap co-op presentation messages (0x18, 0x7D-0x85) and
- * session/peer inspection. */
+/* script_net_test.c -- offline pure-C + Lua VM unit tests for:
+ *   - Phase 2 Lane M1: Host-driven stock SnapMap presentation messages (0x18, 0x7D-0x85)
+ *   - Phase 6 Lane M2: Client presentation realm enforcement (net.realm, net.is_client)
+ *   - Phase 6 Lane M3: Rate-capped custom 0x32 messaging (net.send, net.on) and
+ *     replicated variables (net.set_var, net.get_var, net.on_var) with mod-salt isolation. */
 #include <windows.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,15 +39,31 @@ typedef struct recorded_send {
     uint16_t peer_mask;
 } recorded_send;
 
-static recorded_send g_sends[32];
-static int           g_nsends = 0;
-static int           g_fake_is_host = 1;
-static int           g_fake_is_mp = 0;
-static int           g_fake_peer_count = 1;
-static int           g_fake_local_peer = -1;
-static uint64_t      g_fake_now_ms = 1000;
+typedef struct recorded_custom {
+    uint8_t  pkt[SH_NET_CUSTOM_MAX_PACKET];
+    size_t   len;
+    int      to_host;
+    uint16_t peer_mask;
+} recorded_custom;
 
-static void clear_sends(void) { g_nsends = 0; memset(g_sends, 0, sizeof g_sends); }
+static recorded_send   g_sends[32];
+static int             g_nsends = 0;
+static recorded_custom g_customs[32];
+static int             g_ncustoms = 0;
+static int             g_ensure_hook_calls = 0;
+static int             g_fake_is_host = 1;
+static int             g_fake_is_mp = 0;
+static int             g_fake_peer_count = 1;
+static int             g_fake_local_peer = -1;
+static uint64_t        g_fake_now_ms = 1000;
+
+static void clear_sends(void)
+{
+    g_nsends = 0;
+    memset(g_sends, 0, sizeof g_sends);
+    g_ncustoms = 0;
+    memset(g_customs, 0, sizeof g_customs);
+}
 
 static void *f_resolve(uint32_t id)
 {
@@ -64,6 +83,20 @@ static int f_is_class(void *ent, const char *cls)
     if (!strcmp(cls, "idEntity")) return 1;
     return e->cls && !strcmp(e->cls, cls);
 }
+
+static int f_origin(void *ent, float out[3])
+{
+    (void)ent;
+    out[0] = 10.0f; out[1] = 20.0f; out[2] = 30.0f;
+    return 1;
+}
+static int f_slots(void) { return 2; }
+static uint32_t f_slot_spawn_id(int idx)
+{
+    if (idx >= 0 && idx < 4 && g_ents[idx].alive) return g_ents[idx].id;
+    return SH_SCRIPT_SPAWN_ID_NONE;
+}
+static int f_difficulty(int *level) { if (level) *level = 2; return 1; }
 
 static sh_script_engine g_fake_script_eng;
 
@@ -99,6 +132,24 @@ static int f_net_send_reliable(int msg_id, const uint8_t *payload, size_t len, i
     return 1;
 }
 
+static int f_net_send_custom(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
+{
+    if (g_ncustoms < 32 && len <= SH_NET_CUSTOM_MAX_PACKET) {
+        recorded_custom *c = &g_customs[g_ncustoms++];
+        memcpy(c->pkt, pkt, len);
+        c->len = len;
+        c->to_host = to_host;
+        c->peer_mask = peer_mask;
+    }
+    return 1;
+}
+
+static int f_net_ensure_recv_hook(void)
+{
+    g_ensure_hook_calls++;
+    return 1;
+}
+
 static const sh_script_net_engine g_fake_net_eng = {
     f_net_is_host,
     f_net_is_mp,
@@ -106,7 +157,9 @@ static const sh_script_net_engine g_fake_net_eng = {
     f_net_local_peer,
     f_net_player_target,
     f_net_send_reliable,
-    f_net_now_ms
+    f_net_now_ms,
+    f_net_send_custom,
+    f_net_ensure_recv_hook
 };
 
 /* Test-only Lua helper to push a fake entity handle by index. */
@@ -118,24 +171,46 @@ static int l_test_ent(lua_State *L)
     return 1;
 }
 
+/* Test-only Lua helper to record observed strings from multi-mod / callback tests. */
+static char g_trace_buf[4096];
+static int l_test_trace(lua_State *L)
+{
+    const char *s = luaL_checkstring(L, 1);
+    if (strlen(g_trace_buf) + strlen(s) + 2 < sizeof g_trace_buf) {
+        strcat_s(g_trace_buf, sizeof g_trace_buf, s);
+        strcat_s(g_trace_buf, sizeof g_trace_buf, "|");
+    }
+    return 0;
+}
+
 static const sh_script_api_row k_test_rows[] = {
-    { "test_ent", l_test_ent, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE }
+    { "test_ent",   l_test_ent,   SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "test_trace", l_test_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE }
 };
 
-/* Minimal in-memory script source */
+/* Minimal multi-mod in-memory script source */
 static const char *g_src_text = NULL;
+static const char *g_src_mod_a = NULL;
+static const char *g_src_mod_b = NULL;
 static int src_list(void *c, const char *salt, sh_script_file_fn fn, void *fc)
 {
     (void)c;
-    if (!strcmp(salt, "nettest") && g_src_text) { fn(fc, "main.lua"); return 1; }
+    if (!strcmp(salt, "nettest") && g_src_text)  { fn(fc, "main.lua"); return 1; }
+    if (!strcmp(salt, "moda1111") && g_src_mod_a) { fn(fc, "main.lua"); return 1; }
+    if (!strcmp(salt, "modb2222") && g_src_mod_b) { fn(fc, "main.lua"); return 1; }
     return 0;
 }
 static int src_read(void *c, const char *salt, const char *rel, char **out, size_t *len)
 {
+    const char *txt = NULL;
     (void)c;
-    if (strcmp(salt, "nettest") || strcmp(rel, "main.lua") || !g_src_text) return 0;
-    *len = strlen(g_src_text);
-    *out = _strdup(g_src_text);
+    if (strcmp(rel, "main.lua")) return 0;
+    if (!strcmp(salt, "nettest")) txt = g_src_text;
+    else if (!strcmp(salt, "moda1111")) txt = g_src_mod_a;
+    else if (!strcmp(salt, "modb2222")) txt = g_src_mod_b;
+    if (!txt) return 0;
+    *len = strlen(txt);
+    *out = _strdup(txt);
     return 1;
 }
 static void src_rel(void *c, char *p) { (void)c; free(p); }
@@ -337,15 +412,20 @@ static void setup_fake_env(void)
     memset(&g_fake_script_eng, 0, sizeof g_fake_script_eng);
     g_fake_script_eng.resolve = f_resolve;
     g_fake_script_eng.spawn_id = f_spawn_id;
+    g_fake_script_eng.slots = f_slots;
+    g_fake_script_eng.slot_spawn_id = f_slot_spawn_id;
     g_fake_script_eng.kind = f_kind;
+    g_fake_script_eng.origin = f_origin;
+    g_fake_script_eng.difficulty = f_difficulty;
     g_fake_script_eng.class_name = f_class_name;
     g_fake_script_eng.is_class = f_is_class;
 
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_set_engine(&g_fake_script_eng);
+    sh_script_api_register();
     sh_script_net_set_engine(&g_fake_net_eng);
     sh_script_net_register();
-    sh_script_api_add_rows(k_test_rows, 1);
+    sh_script_api_add_rows(k_test_rows, sizeof k_test_rows / sizeof k_test_rows[0]);
 }
 
 static void test_solo_and_coop_routing(void)
@@ -502,6 +582,411 @@ static void test_rate_limit_and_reset(void)
     CHECK(sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0) == 1);
 }
 
+/* ---- 6. M3: 0x32 custom binary codec roundtrip, limits & malformed rejection ---- */
+
+static void test_custom_packet_codec(void)
+{
+    lua_State *L = luaL_newstate();
+    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET + 32];
+    size_t len = 0;
+    char err[128];
+    sh_net_custom_hdr hdr;
+    CHECK(L != NULL);
+    if (!L) return;
+
+    /* 6a. Scalars: nil, false, true, double, string, vec3 */
+    lua_pushnil(L);
+    CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "AbCd1234", "chan/nil", pkt, sizeof pkt, &len, err, sizeof err));
+    CHECK(pkt[0] == 'S' && pkt[1] == 'H' && pkt[2] == 1 && pkt[3] == SH_NET_SUBOP_MSG);
+    CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr));
+    CHECK(!strcmp(hdr.salt, "abcd1234") && !strcmp(hdr.channel, "chan/nil") && lua_isnil(L, -1));
+    lua_settop(L, 0);
+
+    lua_pushboolean(L, 1);
+    CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "b", pkt, sizeof pkt, &len, err, sizeof err));
+    CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr) && lua_isboolean(L, -1) && lua_toboolean(L, -1) == 1);
+    lua_settop(L, 0);
+
+    lua_pushnumber(L, -12345.625);
+    CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "num", pkt, sizeof pkt, &len, err, sizeof err));
+    CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr) && lua_type(L, -1) == LUA_TNUMBER && lua_tonumber(L, -1) == -12345.625);
+    lua_settop(L, 0);
+
+    /* Exact 512-byte string allowed; 513-byte string refused */
+    {
+        char s512[513], s513[514];
+        memset(s512, 'Z', 512); s512[512] = 0;
+        memset(s513, 'Q', 513); s513[513] = 0;
+        lua_pushlstring(L, s512, 512);
+        CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "str", pkt, sizeof pkt, &len, err, sizeof err));
+        CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr) && lua_type(L, -1) == LUA_TSTRING && lua_rawlen(L, -1) == 512);
+        lua_settop(L, 0);
+
+        lua_pushlstring(L, s513, 513);
+        CHECK(!sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "str", pkt, sizeof pkt, &len, err, sizeof err));
+        lua_settop(L, 0);
+    }
+
+    /* vec3 compact encoding (SH_NET_TAG_VEC3) */
+    lua_newtable(L);
+    lua_pushnumber(L, 1.5);   lua_setfield(L, -2, "x");
+    lua_pushnumber(L, -2.25); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, 3.75);  lua_setfield(L, -2, "z");
+    CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "pos", pkt, sizeof pkt, &len, err, sizeof err));
+    CHECK(sh_net_custom_parse_header(pkt, len, &hdr));
+    CHECK(pkt[hdr.payload_off] == SH_NET_TAG_VEC3);
+    CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr) && lua_istable(L, -1));
+    lua_getfield(L, -1, "x"); CHECK(lua_tonumber(L, -1) == 1.5);   lua_pop(L, 1);
+    lua_getfield(L, -1, "y"); CHECK(lua_tonumber(L, -1) == -2.25); lua_pop(L, 1);
+    lua_getfield(L, -1, "z"); CHECK(lua_tonumber(L, -1) == 3.75);  lua_pop(L, 1);
+    lua_settop(L, 0);
+
+    /* 6b. Nested table depth 4 allowed; depth 5 refused */
+    lua_newtable(L); /* d1 */
+    lua_newtable(L); /* d2 */
+    lua_newtable(L); /* d3 */
+    lua_newtable(L); /* d4 */
+    lua_pushinteger(L, 99); lua_setfield(L, -2, "leaf");
+    lua_setfield(L, -2, "d4");
+    lua_setfield(L, -2, "d3");
+    lua_setfield(L, -2, "d2");
+    CHECK(sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "nested4", pkt, sizeof pkt, &len, err, sizeof err));
+    CHECK(sh_net_custom_decode_lua(L, pkt, len, &hdr) && lua_istable(L, -1));
+    lua_getfield(L, -1, "d2"); lua_getfield(L, -1, "d3"); lua_getfield(L, -1, "d4"); lua_getfield(L, -1, "leaf");
+    CHECK(lua_tointeger(L, -1) == 99);
+    lua_settop(L, 0);
+
+    lua_newtable(L); /* d1 */
+    lua_newtable(L); /* d2 */
+    lua_newtable(L); /* d3 */
+    lua_newtable(L); /* d4 */
+    lua_newtable(L); /* d5 -> refused! */
+    lua_setfield(L, -2, "d5");
+    lua_setfield(L, -2, "d4");
+    lua_setfield(L, -2, "d3");
+    lua_setfield(L, -2, "d2");
+    CHECK(!sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "nested5", pkt, sizeof pkt, &len, err, sizeof err));
+    lua_settop(L, 0);
+
+    /* 6c. >1024-byte total packet refused cleanly */
+    {
+        char chunk[400];
+        memset(chunk, 'M', sizeof chunk - 1);
+        chunk[sizeof chunk - 1] = 0;
+        lua_newtable(L);
+        lua_pushstring(L, chunk); lua_rawseti(L, -2, 1);
+        lua_pushstring(L, chunk); lua_rawseti(L, -2, 2);
+        lua_pushstring(L, chunk); lua_rawseti(L, -2, 3);
+        CHECK(!sh_net_custom_encode_lua(L, -1, SH_NET_SUBOP_MSG, "abcd1234", "big", pkt, sizeof pkt, &len, err, sizeof err));
+        lua_settop(L, 0);
+    }
+
+    /* 6d. Malformed & truncated packets rejected safely without crash */
+    {
+        static const uint8_t bad_magic[]  = { 'X', 'H', 1, 1, 1, 'a', 1, 'c', SH_NET_TAG_NIL };
+        static const uint8_t bad_ver[]    = { 'S', 'H', 2, 1, 1, 'a', 1, 'c', SH_NET_TAG_NIL };
+        static const uint8_t bad_subop[]  = { 'S', 'H', 1, 9, 1, 'a', 1, 'c', SH_NET_TAG_NIL };
+        static const uint8_t zero_salt[]  = { 'S', 'H', 1, 1, 0, 1, 'c', SH_NET_TAG_NIL };
+        static const uint8_t zero_chan[]  = { 'S', 'H', 1, 1, 1, 'a', 0, SH_NET_TAG_NIL };
+        static const uint8_t trunc_num[]  = { 'S', 'H', 1, 1, 1, 'a', 1, 'c', SH_NET_TAG_NUMBER, 1, 2, 3 };
+        static const uint8_t trunc_str[]  = { 'S', 'H', 1, 1, 1, 'a', 1, 'c', SH_NET_TAG_STRING, 10, 0, 'A', 'B' };
+        static const uint8_t bad_tag[]    = { 'S', 'H', 1, 1, 1, 'a', 1, 'c', 0x7F };
+        static const uint8_t trailing[]   = { 'S', 'H', 1, 1, 1, 'a', 1, 'c', SH_NET_TAG_NIL, 0xFF };
+        CHECK(!sh_net_custom_decode_lua(L, bad_magic, sizeof bad_magic, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, bad_ver, sizeof bad_ver, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, bad_subop, sizeof bad_subop, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, zero_salt, sizeof zero_salt, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, zero_chan, sizeof zero_chan, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, trunc_num, sizeof trunc_num, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, trunc_str, sizeof trunc_str, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, bad_tag, sizeof bad_tag, &hdr));
+        CHECK(!sh_net_custom_decode_lua(L, trailing, sizeof trailing, &hdr));
+        CHECK(!sh_script_net_receive_raw(1, trunc_str, sizeof trunc_str));
+        CHECK(!sh_script_net_receive_raw(1, trailing, sizeof trailing));
+        CHECK(lua_gettop(L) == 0);
+    }
+
+    lua_close(L);
+}
+
+/* ---- 7. M3: net.send + HandleReliableMsg(0x32) -> net.on + :remove() + mod-salt isolation ---- */
+
+static void test_custom_send_on_and_isolation(void)
+{
+    sh_script_mod_desc mods[2] = {
+        { "moda1111", "Mod A" },
+        { "modb2222", "Mod B" }
+    };
+    uint8_t wire[SH_NET_CUSTOM_MAX_PACKET + 1];
+    sh_net_bitmsg bmsg;
+
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
+    g_fake_now_ms = 10000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+
+    g_src_mod_a =
+        "api = 1\n"
+        "local h\n"
+        "h = net.on('ping', function(peer, payload, ch)\n"
+        "    test_trace('A:' .. tostring(peer) .. ':' .. ch .. ':' .. tostring(payload.msg) .. ':' .. tostring(payload.pos.x))\n"
+        "    if payload.once then h:remove() end\n"
+        "end)\n"
+        "assert(net.send(1, 'ping', { msg = 'hello_peer1', pos = { x = 3, y = 4, z = 5 }, once = true }) == true)\n"
+        "assert(net.send('local', 'ping', { msg = 'loop', pos = { x = 7, y = 8, z = 9 } }) == true)\n";
+
+    g_src_mod_b =
+        "api = 1\n"
+        "net.on('ping', function(peer, payload, ch)\n"
+        "    test_trace('B:' .. tostring(peer) .. ':' .. ch .. ':' .. tostring(payload))\n"
+        "end)\n";
+
+    CHECK(sh_script_map_start(mods, 2, &g_src, 1, 0.0) == 2);
+    /* Mod A sent 1 wire packet to peer 1 and 1 local loopback (delivered to A only, NEVER B!). */
+    CHECK(g_ncustoms == 1);
+    CHECK(g_customs[0].to_host == 0 && g_customs[0].peer_mask == (1u << 1));
+    CHECK(!strcmp(g_trace_buf, "A:-1:ping:loop:7.0|"));
+
+    /* Simulate HandleReliableMsg(0x32) receiving Mod A's wire packet from peer 1:
+     * must fire Mod A's handler (which calls h:remove()), and MUST NOT reach Mod B! */
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, g_customs[0].pkt, g_customs[0].len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire;
+    bmsg.cur_size = (int32_t)(g_customs[0].len + 1u);
+    bmsg.max_size = SH_NET_ENGINE_MAX_MSG;
+
+    g_trace_buf[0] = 0;
+    CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 1);
+    CHECK(bmsg.read_count == bmsg.cur_size);
+    CHECK(!strcmp(g_trace_buf, "A:1:ping:hello_peer1:3.0|"));
+
+    /* Delivering the same packet again after h:remove() must NOT fire Mod A or Mod B. */
+    bmsg.read_count = 0;
+    g_trace_buf[0] = 0;
+    CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 1);
+    CHECK(g_trace_buf[0] == '\0');
+
+    /* Non-0x32 wire byte (e.g. 0x05 lobby msg) must return 0 and leave read_count untouched. */
+    {
+        uint8_t other[8] = { 0x05, 'S', 'H', 1, 1, 'a', 1, 'c' };
+        memset(&bmsg, 0, sizeof bmsg);
+        bmsg.read_data = other;
+        bmsg.cur_size = sizeof other;
+        CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 0);
+        CHECK(bmsg.read_count == 0);
+    }
+
+    sh_script_map_end();
+    g_src_mod_a = g_src_mod_b = NULL;
+}
+
+/* ---- 8. M3: net.set_var -> VAR_SET -> client net.get_var + net.on_var + VAR_SYNC ---- */
+
+static void test_replicated_vars_and_sync(void)
+{
+    uint8_t captured_var_set[SH_NET_CUSTOM_MAX_PACKET];
+    size_t  captured_var_set_len = 0;
+    uint8_t captured_var_nil[SH_NET_CUSTOM_MAX_PACKET];
+    size_t  captured_var_nil_len = 0;
+    uint8_t captured_sync[SH_NET_CUSTOM_MAX_PACKET];
+    size_t  captured_sync_len = 0;
+    uint8_t wire[SH_NET_CUSTOM_MAX_PACKET + 1];
+    sh_net_bitmsg bmsg;
+
+    /* 8a. Host calls net.set_var: caches locally, fires host net.on_var, broadcasts VAR_SET. */
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = -1;
+    g_fake_now_ms = 20000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "local vh = net.on_var('wave', function(val, k)\n"
+        "    test_trace('H:' .. k .. '=' .. tostring(val and val.num or 'nil'))\n"
+        "end)\n"
+        "assert(net.get_var('wave') == nil)\n"
+        "assert(net.set_var('wave', { num = 3, boss = true }) == true)\n"
+        "assert(net.get_var('wave').num == 3)\n"
+        "assert(net.get_var('wave').boss == true)\n"
+        "assert(net.set_var('score', 420) == true)\n"
+        "assert(net.set_var('wave', nil) == true)\n"
+        "assert(net.get_var('wave') == nil)\n"
+        "vh:remove()\n"
+    ));
+    CHECK(g_ncustoms == 3);
+    CHECK(g_customs[0].pkt[3] == SH_NET_SUBOP_VAR_SET);
+    CHECK(g_customs[2].pkt[3] == SH_NET_SUBOP_VAR_SET);
+    CHECK(!strcmp(g_trace_buf, "H:wave=3|H:wave=nil|"));
+    captured_var_set_len = g_customs[0].len;
+    memcpy(captured_var_set, g_customs[0].pkt, captured_var_set_len);
+    captured_var_nil_len = g_customs[2].len;
+    memcpy(captured_var_nil, g_customs[2].pkt, captured_var_nil_len);
+
+    /* Pack VAR_SYNC for joiner (should contain 'score' = 420 since 'wave' was cleared). */
+    clear_sends();
+    CHECK(sh_script_net_sync_vars("nettest", (uint16_t)(1u << 1)) == 1);
+    CHECK(g_ncustoms == 1 && g_customs[0].pkt[3] == SH_NET_SUBOP_VAR_SYNC);
+    captured_sync_len = g_customs[0].len;
+    memcpy(captured_sync, g_customs[0].pkt, captured_sync_len);
+    sh_script_map_end();
+
+    /* 8b. Fresh client receives VAR_SET, VAR_SYNC, and VAR_SET(nil) via HandleReliableMsg(0x32). */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = 1;
+    g_fake_now_ms = 21000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "assert(net.realm() == 'client')\n"
+        "assert(net.is_client() == true)\n"
+        "net.on_var('wave', function(val, k)\n"
+        "    test_trace('C:' .. k .. '=' .. tostring(val and val.num or 'nil') .. ':' .. tostring(net.get_var('wave') and net.get_var('wave').boss or 'nil'))\n"
+        "end)\n"
+        "net.on_var('score', function(val, k)\n"
+        "    test_trace('C:' .. k .. '=' .. tostring(val) .. ':' .. tostring(net.get_var('score')))\n"
+        "end)\n"
+    ));
+
+    /* Deliver VAR_SET(wave = {num=3, boss=true}) */
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, captured_var_set, captured_var_set_len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(captured_var_set_len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(0, &bmsg) == 1);
+
+    /* Deliver VAR_SYNC(score = 420) */
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, captured_sync, captured_sync_len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(captured_sync_len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(0, &bmsg) == 1);
+
+    /* Deliver VAR_SET(wave = nil) */
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, captured_var_nil, captured_var_nil_len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(captured_var_nil_len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(0, &bmsg) == 1);
+
+    CHECK(!strcmp(g_trace_buf, "C:wave=3:true|C:score=420:420|C:wave=nil:nil|"));
+
+    /* Verify map_end teardown wipes var cache completely. */
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1;
+    CHECK(run_lua("api = 1\nassert(net.get_var('score') == nil)\nassert(net.get_var('wave') == nil)\n"));
+    sh_script_map_end();
+}
+
+/* ---- 9. M2: Client presentation realm enforcement ---- */
+
+static void test_m2_client_realm_enforcement(void)
+{
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = 1;
+    g_fake_now_ms = 30000;
+    sh_script_net_reset();
+    clear_sends();
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "assert(net.realm() == 'client')\n"
+        "assert(net.is_client() == true)\n"
+        "assert(net.is_host() == false)\n"
+        "-- Allowed on client: client hooks, shared hooks, net.on/send/get_var/on_var, read-only queries\n"
+        "on.map_start(function() end)\n"
+        "on.map_end(function() end)\n"
+        "on.camera('c', function() end)\n"
+        "on.hud_paint('h', function() end)\n"
+        "on.player_anim('a', function() end)\n"
+        "on.player_input('i', function() end)\n"
+        "on.add('hud_paint', 'h2', function() end)\n"
+        "on.unhook('hud_paint', 'h2')\n"
+        "local h = net.on('hud_sync', function() end)\n"
+        "h:remove()\n"
+        "assert(net.send(nil, 'client_ready', { ok = true }) == true)\n"
+        "assert(net.send('host', 'client_ping', 123) == true)\n"
+        "assert(net.get_var('missing') == nil)\n"
+        "local ps = players()\n"
+        "assert(#ps == 2)\n"
+        "local pos = ps[1]:position()\n"
+        "assert(pos.x == 10 and pos.y == 20 and pos.z == 30)\n"
+        "assert(difficulty() == 2)\n"
+        "-- Client net.send rejects peer indices (must target host)\n"
+        "assert(not pcall(net.send, 1, 'bad', 1))\n"
+        "-- Server mutations MUST fail with exact one-sentence realm error\n"
+        "local function expect_host_only(name, fn)\n"
+        "    local ok, err = pcall(fn)\n"
+        "    assert(not ok, 'expected failure for ' .. name)\n"
+        "    local want = '\"' .. name .. '\" runs on the host; this peer is a client'\n"
+        "    assert(string.find(tostring(err), want, 1, true), 'bad error for ' .. name .. ': ' .. tostring(err))\n"
+        "end\n"
+        "expect_host_only('net.show_message', function() net.show_message('all', 'nope') end)\n"
+        "expect_host_only('net.set_var', function() net.set_var('k', 1) end)\n"
+        "expect_host_only('spawn', function() spawn('ai/imp', {x=0,y=0,z=0}) end)\n"
+        "expect_host_only('set_position', function() ps[1]:set_position({x=1,y=2,z=3}) end)\n"
+        "expect_host_only('time_scale', function() time_scale(0.5) end)\n"
+        "expect_host_only('on.spawn', function() on.spawn('ai/imp', function() end) end)\n"
+        "expect_host_only('on.before_damage', function() on.before_damage('bd', function() end) end)\n"
+        "expect_host_only('on.player_move', function() on.player_move('pm', function() end) end)\n"
+        "expect_host_only('on.before_damage', function() on.add('before_damage', 'bd2', function() end) end)\n"
+        "expect_host_only('on.input', function() on.input('node', function() end) end)\n"
+        "expect_host_only('on.signal', function() on.signal('ai_killed', function() end) end)\n"
+        "expect_host_only('fsm.condition', function() fsm.condition('C', function() return true end) end)\n"
+    ));
+    /* Client sent 2 custom 0x32 packets directly to host. */
+    CHECK(g_ncustoms == 2);
+    CHECK(g_customs[0].to_host == 1 && g_customs[1].to_host == 1);
+
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
+/* ---- 10. M3: Per-peer rate-limit isolation & map_end teardown ---- */
+
+static void test_per_peer_rate_limit_and_teardown(void)
+{
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
+    g_fake_now_ms = 40000;
+    sh_script_net_reset();
+    clear_sends();
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "local big = string.rep('A', 480)\n"
+        "-- Saturate peer 1 (~500B per msg -> 8 messages fit in 4096B window, 9th blocked)\n"
+        "local sent1 = 0\n"
+        "for i = 1, 12 do\n"
+        "    if net.send(1, 'bulk', big) then sent1 = sent1 + 1 end\n"
+        "end\n"
+        "assert(sent1 == 8, 'expected 8 sends to peer 1, got ' .. tostring(sent1))\n"
+        "-- Peer 2 has its own independent bucket and MUST still succeed!\n"
+        "assert(net.send(2, 'bulk', big) == true)\n"
+        "-- Broadcast (nil) touches peer 1 too, so it is safely refused while peer 1 is saturated\n"
+        "assert(net.send(nil, 'bulk', big) == false)\n"
+    ));
+
+    /* Advance past 250ms window -> peer 1 budget reopens cleanly. */
+    g_fake_now_ms += SH_NET_RATE_WINDOW_MS;
+    CHECK(run_lua(
+        "api = 1\n"
+        "assert(net.send(1, 'bulk', string.rep('B', 480)) == true)\n"
+    ));
+
+    /* Map end clears listeners, vars, rx queue, and rate budgets completely. */
+    sh_script_map_end();
+    CHECK(sh_script_bytes_in_use() == 0);
+}
+
 int main(void)
 {
     test_bitmsg_layout();
@@ -509,6 +994,11 @@ int main(void)
     test_bounds_and_truncation();
     test_solo_and_coop_routing();
     test_rate_limit_and_reset();
+    test_custom_packet_codec();
+    test_custom_send_on_and_isolation();
+    test_replicated_vars_and_sync();
+    test_m2_client_realm_enforcement();
+    test_per_peer_rate_limit_and_teardown();
     if (g_fail) return 1;
     printf("script_net_test: ok\n");
     return 0;

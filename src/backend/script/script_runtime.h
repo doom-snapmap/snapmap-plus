@@ -102,6 +102,11 @@ int sh_script_active(void);
 /* 1 once the prepared mods of this map have started (the first tick). */
 int sh_script_started(void);
 
+/* Active execution realm for mod scripts: SH_API_REALM_SERVER (default, solo or co-op host)
+ * or SH_API_REALM_CLIENT (co-op remote peer presentation realm). */
+void sh_script_set_realm(int realm);
+int  sh_script_realm(void);
+
 /* ---------------------------------------------------------------- events */
 
 /* Records arrive through the mod's queue (script_queue.h), posted by the engine hooks with handle-table handles:

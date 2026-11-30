@@ -34,5 +34,11 @@ const sig_entry SH_NET_SIGNATURES[] = {
     { "NetGameReceiveReliable",
       "40 55 53 56 57 41 56 41 57 48 8D 6C 24 D1 48 81 EC 98 00 00 00 48 C7 45 D7 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 17 45 8B F9",
       0x0B367E0u, 0x0B35EB0u },
+    /* idLobby::HandleReliableMsg: handles 0x00..0x31 and >0x32 (game_id = wire - 0x33);
+     * wire byte 0x32 is unhandled and silently ignored by vanilla DOOM 2016 peers.
+     * First 20 bytes are clean position-independent pushes + lea rbp,[rsp-0x8080]. */
+    { "NetLobbyHandleReliable",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 80 7F FF FF B8 80 81 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 48 FE FF FF FF 48 89 9C 24 D8 81 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 70 80 00 00 4D 8B F8 4C 63 E2 48 8B F9 49 69 DC B8 04 00 00 48 8B B1 28 B7 00 00",
+      0x1803B20u, 0x1804720u },
     { NULL, NULL, 0, 0 }
 };

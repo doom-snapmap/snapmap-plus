@@ -1,14 +1,36 @@
 {
   "module": "net",
   "source": "script_api_net.c",
-  "doc": "Inspects co-op lobby state and sends stock SnapMap presentation messages from the host to players, working identically in solo and co-op.",
+  "doc": "Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and rate-capped mod-scoped custom messaging and replicated variables over vanilla-safe wire byte 0x32.",
   "namespaces": [
     {
       "name": "net", "global": true, "call": ".", "lua": "Net",
-      "doc": "Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show)."
+      "doc": "Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32."
+    },
+    {
+      "name": "net_hook", "global": false, "call": ":", "lua": "NetHook",
+      "doc": "A handle returned by net.on or net.on_var; call h:remove() to unregister the listener."
     }
   ],
   "api": [
+    {
+      "name": "net.realm", "form": "field", "c": "l_net_realm",
+      "args": [],
+      "returns": [
+        { "type": "string", "doc": "\"server\" on solo play or the co-op host; \"client\" on a co-op remote peer." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns this peer's active script realm (\"server\" or \"client\")."
+    },
+    {
+      "name": "net.is_client", "form": "field", "c": "l_net_is_client",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True on a co-op remote peer; false on solo play or the co-op host." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Reports whether this machine is running as a co-op remote client."
+    },
     {
       "name": "net.is_host", "form": "field", "c": "l_net_is_host",
       "args": [],
@@ -180,6 +202,73 @@
       ],
       "realm": "server", "teardown": "net", "since": 1,
       "doc": "Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers."
+    },
+    {
+      "name": "net.send", "form": "field", "c": "l_net_send",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "On the host: nil or \"remote\" for all remote peers, \"all\" for remote peers plus local loopback, \"local\" or -1 for local loopback, a player handle, or a peer index (0..15). On a client: nil or \"host\" to send to the host." },
+        { "name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes)." },
+        { "name": "payload", "type": "any", "optional": true, "doc": "Optional payload (nil, boolean, number, string up to 512 bytes, vec3, or table up to depth 4; total packet at most 1024 bytes)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered or queued within the 4096 B / 250 ms per-peer rate budget; false when rate-limited or undeliverable." }
+      ],
+      "realm": "shared", "teardown": "net", "since": 1,
+      "doc": "Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, \"all\" and \"local\" loop back locally and remote targets succeed without wire traffic)."
+    },
+    {
+      "name": "net.on", "form": "field", "c": "l_net_on",
+      "args": [
+        { "name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes) to listen on." },
+        { "name": "handler", "type": "function", "doc": "Called as fn(sender_peer, payload, channel) when a matching 0x32 message arrives for this mod." }
+      ],
+      "returns": [
+        { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this channel listener." }
+      ],
+      "realm": "shared", "teardown": "net", "since": 1,
+      "doc": "Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32."
+    },
+    {
+      "name": "net.set_var", "form": "field", "c": "l_net_set_var",
+      "args": [
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." },
+        { "name": "value", "type": "any", "optional": true, "doc": "Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, and tables up to depth 4 are supported)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when stored locally and queued to remote peers within the rate budget; false when rate-limited or not on the host." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners."
+    },
+    {
+      "name": "net.get_var", "form": "field", "c": "l_net_get_var",
+      "args": [
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "The latest replicated value for this mod's key, or nil when unset." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Reads the latest cached value of a mod-scoped replicated network variable."
+    },
+    {
+      "name": "net.on_var", "form": "field", "c": "l_net_on_var",
+      "args": [
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes) to watch." },
+        { "name": "handler", "type": "function", "doc": "Called as fn(value, key) whenever this mod's replicated variable changes." }
+      ],
+      "returns": [
+        { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this variable listener." }
+      ],
+      "realm": "shared", "teardown": "net", "since": 1,
+      "doc": "Registers a handler invoked whenever a mod-scoped replicated network variable is updated."
+    },
+    {
+      "name": "net_hook.remove", "form": "field", "c": "l_net_hook_remove",
+      "args": [],
+      "returns": [],
+      "realm": "shared", "teardown": "net", "since": 1,
+      "doc": "Unregisters this net.on or net.on_var listener; removing twice does nothing."
     }
   ]
 }

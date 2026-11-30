@@ -1487,9 +1487,19 @@ function draw3d.sphere(center, radius, color, segments, depth_test) end
 ---@param depth_test? boolean true (the default) hides the arrow behind solid geometry; false draws it over everything.
 function draw3d.arrow(from, to, color, depth_test) end
 
----Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show).
+---Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
 ---@class Net
 net = {}
+
+---Returns this peer's active script realm ("server" or "client").
+---Realm: shared. Leaves behind: none.
+---@return string # "server" on solo play or the co-op host; "client" on a co-op remote peer.
+function net.realm() end
+
+---Reports whether this machine is running as a co-op remote client.
+---Realm: shared. Leaves behind: none.
+---@return boolean # True on a co-op remote peer; false on solo play or the co-op host.
+function net.is_client() end
 
 ---Reports whether this machine is the host (including solo play).
 ---Realm: shared. Leaves behind: none.
@@ -1591,6 +1601,49 @@ function net.deactivate_camera(target, camera) end
 ---@param show_ids? integer[]|nil Array of integer SnapMap ids to show on the target client.
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.client_hide_show(target, hide_ids, show_ids) end
+
+---Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic).
+---Realm: shared. Leaves behind: net.
+---@param target Player|integer|string|nil On the host: nil or "remote" for all remote peers, "all" for remote peers plus local loopback, "local" or -1 for local loopback, a player handle, or a peer index (0..15). On a client: nil or "host" to send to the host.
+---@param channel string Mod-scoped channel name (1..64 bytes).
+---@param payload? any Optional payload (nil, boolean, number, string up to 512 bytes, vec3, or table up to depth 4; total packet at most 1024 bytes).
+---@return boolean # True when delivered or queued within the 4096 B / 250 ms per-peer rate budget; false when rate-limited or undeliverable.
+function net.send(target, channel, payload) end
+
+---Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32.
+---Realm: shared. Leaves behind: net.
+---@param channel string Mod-scoped channel name (1..64 bytes) to listen on.
+---@param handler function Called as fn(sender_peer, payload, channel) when a matching 0x32 message arrives for this mod.
+---@return NetHook # A handle whose :remove() method unregisters this channel listener.
+function net.on(channel, handler) end
+
+---Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners.
+---Realm: server. Leaves behind: net.
+---@param key string Mod-scoped variable name (1..64 bytes).
+---@param value? any Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, and tables up to depth 4 are supported).
+---@return boolean # True when stored locally and queued to remote peers within the rate budget; false when rate-limited or not on the host.
+function net.set_var(key, value) end
+
+---Reads the latest cached value of a mod-scoped replicated network variable.
+---Realm: shared. Leaves behind: none.
+---@param key string Mod-scoped variable name (1..64 bytes).
+---@return any # The latest replicated value for this mod's key, or nil when unset.
+function net.get_var(key) end
+
+---Registers a handler invoked whenever a mod-scoped replicated network variable is updated.
+---Realm: shared. Leaves behind: net.
+---@param key string Mod-scoped variable name (1..64 bytes) to watch.
+---@param handler function Called as fn(value, key) whenever this mod's replicated variable changes.
+---@return NetHook # A handle whose :remove() method unregisters this variable listener.
+function net.on_var(key, handler) end
+
+---A handle returned by net.on or net.on_var; call h:remove() to unregister the listener.
+---@class NetHook
+local NetHook = {}
+
+---Unregisters this net.on or net.on_var listener; removing twice does nothing.
+---Realm: shared. Leaves behind: net.
+function NetHook:remove() end
 
 ---The map's Integer, Number, Boolean and String variables, by name.
 ---@class Vars

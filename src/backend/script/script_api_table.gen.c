@@ -20,6 +20,7 @@ const sh_api_namespace_info SH_API_NAMESPACES[SH_API_NS_COUNT] = {
     { "ui", 1, NULL },
     { "draw3d", 1, NULL },
     { "net", 1, NULL },
+    { "net_hook", 0, NULL },
     { "vars", 1, "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed" },
     { "node", 0, NULL },
     { "cmd", 0, NULL },

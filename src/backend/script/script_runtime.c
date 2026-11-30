@@ -35,6 +35,7 @@ static int       g_end_pending;
 static int       g_end_handlers;             /* the deferred map end runs end handlers */
 static int       g_active;
 static int       g_started;                  /* the prepared mods have had their first tick */
+static volatile LONG g_realm = SH_API_REALM_SERVER; /* active execution realm (server or client) */
 static volatile LONG g_enemy_bindings;
 static char *(*g_enemy_behavior)(const char *, const char *);
 static void (*g_scan_entities)(void);
@@ -60,6 +61,17 @@ static long long g_qpf;
 
 const sh_script_limits *shs_limits(void) { return &g_limits; }
 double shs_now(void) { return g_now; }
+
+void sh_script_set_realm(int realm)
+{
+    int r = (realm == SH_API_REALM_CLIENT) ? SH_API_REALM_CLIENT : SH_API_REALM_SERVER;
+    InterlockedExchange(&g_realm, (LONG)r);
+}
+
+int sh_script_realm(void)
+{
+    return (int)InterlockedCompareExchange(&g_realm, 0, 0);
+}
 
 void sh_script_limits_set(const sh_script_limits *limits) { if (limits) g_limits = *limits; }
 void sh_script_limits_reset(void) { g_limits = k_limits; }
@@ -538,6 +550,8 @@ static int ent_index(lua_State *L)
     return 1;
 }
 
+static int realm_refuse_client(lua_State *L);
+
 /* A method called on a handle of a kind that does not have it (upvalues: the method's name, the kinds that do,
  * the list of method tables). A script may have read the function from one entity and called it on another whose
  * kind has the method: that entity's own function then runs in this call's place. */
@@ -552,7 +566,11 @@ static int ent_wrong_kind(lua_State *L)
     lua_getfield(L, -1, name);
     own = lua_tocfunction(L, -1);
     lua_pop(L, 2);
-    if (own && own != ent_wrong_kind) return own(L);
+    if (own && own != ent_wrong_kind) {
+        if (own == realm_refuse_client)
+            return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name);
+        return own(L);
+    }
     cls = !e->dead && g_class_of ? g_class_of(e->handle) : NULL;
     if (!cls || !cls[0]) cls = SH_API_KINDS[e->kind ? e->kind - 1 : SH_API_KIND_ENTITY].engine_class;
     return sh_script_refuse(L, "\"%s\" is %s call; this is %s %s", name, lua_tostring(L, lua_upvalueindex(2)),
@@ -847,6 +865,8 @@ static int on_entity(lua_State *L)
     int fn = SHS_KEYED(kind) ? 3 : 2;
     _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_API_ENTITY_HOOKS[kind].name);
     call[sizeof call - 1] = 0;
+    if (sh_script_realm() == SH_API_REALM_CLIENT)
+        return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", call);
     full = sh_script_check_name(L, 1, call, 0, NULL);
     if (alias && strcmp(alias + 1, full))
         return sh_script_refuse(L, "This enemy binding belongs to a different entityDef");
@@ -1251,11 +1271,21 @@ static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char 
     return 0;
 }
 
+static int hook_allowed_in_client(int kind)
+{
+    if (kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT) return 0;
+    if (SH_SCRIPT_HOOKS[kind].realm != SH_API_REALM_SERVER) return 1;
+    if (kind == SH_SCRIPT_HOOK_PLAYER_INPUT) return 1;
+    return 0;
+}
+
 static int on_hook_typed(lua_State *L)
 {
     int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
     char call[48];
     _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_SCRIPT_HOOKS[kind].name);
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
+        return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", call);
     return hook_set(L, kind, 1, 2, call);
 }
 
@@ -1265,6 +1295,8 @@ static int on_hook_add(lua_State *L)
     int kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
+        return sh_script_refuse(L, "\"on.%s\" runs on the host; this peer is a client", SH_SCRIPT_HOOKS[kind].name);
     return hook_set(L, kind, 2, 3, "on.add");
 }
 
@@ -1281,6 +1313,8 @@ static int on_hook_unhook(lua_State *L)
         return 0;
     ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
     if (g_event_unhook && ev && _stricmp(ev, "event") == 0) {
+        if (sh_script_realm() == SH_API_REALM_CLIENT)
+            return sh_script_refuse(L, "\"on.event\" runs on the host; this peer is a client");
         if (!g_event_unhook(L, 2))
             sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the handle returned by on.event");
         return 0;
@@ -1288,6 +1322,8 @@ static int on_hook_unhook(lua_State *L)
     kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.unhook\" does not know a hook named \"%s\"", ev ? ev : "");
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
+        return sh_script_refuse(L, "\"on.%s\" runs on the host; this peer is a client", SH_SCRIPT_HOOKS[kind].name);
     lua_pushnil(L);
     return hook_set(L, kind, 2, lua_gettop(L), "on.unhook");
 }
@@ -1526,10 +1562,55 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
     return api_put(&row);
 }
 
+/* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
+ * allow client and shared rows plus read-only server queries (teardown == none, excluding
+ * instantaneous combat damage mutations); refuse server mutations with one clear sentence. */
+static int is_server_mutation_without_teardown(const sh_script_api_row *row)
+{
+    if (row->form == SH_SCRIPT_API_GLOBAL) {
+        return !strcmp(row->name, "hitscan") ||
+               !strcmp(row->name, "radius_damage") ||
+               !strcmp(row->name, "damage") ||
+               !strcmp(row->name, "damage_hit");
+    }
+    if (row->form == SH_SCRIPT_API_METHOD) {
+        return !strcmp(row->name, "damage") ||
+               !strcmp(row->name, "damage_hit") ||
+               !strcmp(row->name, "explode");
+    }
+    return 0;
+}
+
+static int row_allowed_in_client(const sh_script_api_row *row)
+{
+    if (!row) return 0;
+    if (row->realm != SH_API_REALM_SERVER) return 1;
+    if (row->form == SH_SCRIPT_API_FIELD && row->where == SH_API_NS_ON &&
+        (!strcmp(row->name, "add") || !strcmp(row->name, "unhook")))
+        return 1;
+    if (row->teardown == SH_API_TEARDOWN_NONE && !is_server_mutation_without_teardown(row))
+        return 1;
+    return 0;
+}
+
+static int realm_refuse_client(lua_State *L)
+{
+    const char *name = lua_tostring(L, lua_upvalueindex(1));
+    return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", name ? name : "?");
+}
+
 /* Push a row's function. A method is always a plain function (the generator gives an upvalue to no method), so
  * ent_wrong_kind can run one in its own place. */
 static void push_row_fn(lua_State *L, const sh_script_api_row *row)
 {
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !row_allowed_in_client(row)) {
+        if (row->form == SH_SCRIPT_API_FIELD && row->where < SH_API_NS_COUNT)
+            lua_pushfstring(L, "%s.%s", SH_API_NAMESPACES[row->where].name, row->name);
+        else
+            lua_pushstring(L, row->name);
+        lua_pushcclosure(L, realm_refuse_client, 1);
+        return;
+    }
     if (row->upvalue == SH_API_NO_UPVALUE) { lua_pushcfunction(L, row->fn); return; }
     lua_pushinteger(L, row->upvalue);
     lua_pushcclosure(L, row->fn, 1);
@@ -2086,7 +2167,7 @@ static void start_all(void)
             for (j = 0; j < m->nbinds; j++)
                 if (m->binds[j].behavior && m->binds[j].kinds) { InterlockedExchange(&g_enemy_bindings, 1); break; }
         }
-        if (g_scan_entities) g_scan_entities();
+        if (sh_script_realm() != SH_API_REALM_CLIENT && g_scan_entities) g_scan_entities();
     }
 }
 

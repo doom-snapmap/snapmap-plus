@@ -512,6 +512,7 @@ static void map_close(int run_end_handlers)
     if (!g_open) return;
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(run_end_handlers);
+    sh_script_set_realm(SH_API_REALM_SERVER);
     mods_clear();
     sh_script_combat_reset();
     sh_script_handles_reset();
@@ -569,6 +570,7 @@ static void run_tick(void)
     switch (d) {
     case SH_SCRIPT_TICK_RUN: {
         double dt;
+        sh_script_set_realm(SH_API_REALM_SERVER);
         g_in_tick = 1;
         g_started = 1;
         g_frame++;
@@ -592,11 +594,40 @@ static void run_tick(void)
     case SH_SCRIPT_TICK_LEFT:
         map_close(0);
         break;
-    case SH_SCRIPT_TICK_CLIENT:
-        hooks_log("Mod scripts: this machine joined as a client, so the host runs the map's scripts and this "
-                  "machine runs none.");
-        map_close(0);
+    case SH_SCRIPT_TICK_CLIENT: {
+        /* M2 Client Presentation Realm: allow co-op clients to run presentation scripts
+         * (camera, hud, ui, player_input, player_anim, audio, draw3d, net, read-only queries)
+         * once the level has finished loading and is in Play, refusing server mutations. */
+        double dt;
+        if (s.loading == 1) {
+            if (s.started) map_close(0);
+            break;
+        }
+        if (s.loading != 0) break;
+        if (s.in_play == 0) {
+            if (s.started) map_close(1);
+            break;
+        }
+        if (s.in_play != 1) break;
+        if (!g_started)
+            hooks_log("SCRIPTS: running mod scripts in client presentation realm");
+        sh_script_set_realm(SH_API_REALM_CLIENT);
+        g_in_tick = 1;
+        g_started = 1;
+        g_frame++;
+        dt = frame_seconds();
+        __try {
+            sh_script_tick(g_time, dt);
+        } __except (av_only(GetExceptionCode())) {
+            hooks_log("Mod scripts stopped for this map after an internal fault in Snapmap+; the game goes on. "
+                      "Please report it with this log.");
+            g_close_pending = 1;
+            g_close_pending_handlers = 0;
+        }
+        g_in_tick = 0;
+        if (g_close_pending) map_close(g_close_pending_handlers);
         break;
+    }
     default:
         break;
     }
