@@ -416,12 +416,16 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 
 ### net
 
-Inspects co-op lobby state and sends stock SnapMap presentation messages from the host to players, working identically in solo and co-op.
+Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and rate-capped mod-scoped custom messaging and replicated variables over vanilla-safe wire byte 0x32.
 
-`net`: Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show).
+`net`: Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
+
+`net_hook`: A handle returned by net.on or net.on_var; call h:remove() to unregister the listener.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
+| `net.realm()` | `string` | shared | none | Returns this peer's active script realm ("server" or "client"). |
+| `net.is_client()` | `boolean` | shared | none | Reports whether this machine is running as a co-op remote client. |
 | `net.is_host()` | `boolean` | shared | none | Reports whether this machine is the host (including solo play). |
 | `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
 | `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
@@ -437,6 +441,12 @@ Inspects co-op lobby state and sends stock SnapMap presentation messages from th
 | `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
 | `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
 | `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
+| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
+| `net.on(channel, handler)` | `net_hook` | shared | net | Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32. |
+| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners. |
+| `net.get_var(key)` | `any` | shared | none | Reads the latest cached value of a mod-scoped replicated network variable. |
+| `net.on_var(key, handler)` | `net_hook` | shared | net | Registers a handler invoked whenever a mod-scoped replicated network variable is updated. |
+| `net_hook:remove()` |  | shared | net | Unregisters this net.on or net.on_var listener; removing twice does nothing. |
 
 ### node
 

@@ -135,6 +135,7 @@ static void check_image(const char *path)
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
     check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
     check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
+    check_clean_detour(base, r_net[SH_NET_SIG_LOBBY_HANDLE_RELIABLE],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
 
     /* RenderOverlays + 0x12A must be mov rax, [rip+disp32] loading g_debugHUD */
     if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {
@@ -331,6 +332,16 @@ static void check_image(const char *path)
         memcpy(&disp, sp + SH_NET_SENDPEERS_COMMON_OFF + 3, 4);
         tgt = (uint32_t)(sp_rva + SH_NET_SENDPEERS_COMMON_OFF + 7 + disp);
         CHECK(tgt == (vk ? 0x35EB618u : 0x3633430u));
+
+        /* M3: Verify idLobby::SendToHost reads hostPeer from lobby + 0x1E90 (mov edx, [rcx+0x1E90]) */
+        {
+            uint32_t sth_rva = vk ? 0x180CEA0u : 0x180DC90u;
+            const uint8_t *sth = base + sth_rva;
+            uint32_t off = 0;
+            CHECK(sth[0x21] == 0x8B && sth[0x22] == 0x91);
+            memcpy(&off, sth + 0x23, 4);
+            CHECK(off == SH_NET_LOBBY_HOST_PEER_OFF);
+        }
     }
 
     free(base);

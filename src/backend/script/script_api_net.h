@@ -16,6 +16,38 @@
 extern "C" {
 #endif
 
+struct lua_State;
+
+/* Vanilla-safe custom Snapmap+ wire byte inside idLobby::HandleReliableMsg
+ * (VK 0x141803B20 / GL 0x141804720): stock peers silently ignore 0x32 with zero drop/crash. */
+#define SH_NET_WIRE_CUSTOM           0x32u
+#define SH_NET_CUSTOM_MAGIC_0        0x53u  /* 'S' */
+#define SH_NET_CUSTOM_MAGIC_1        0x48u  /* 'H' */
+#define SH_NET_CUSTOM_VERSION        1u
+
+#define SH_NET_SUBOP_MSG             0x01u  /* net.send -> net.on */
+#define SH_NET_SUBOP_VAR_SET         0x02u  /* net.set_var -> cache + net.on_var */
+#define SH_NET_SUBOP_VAR_SYNC        0x03u  /* host -> peer replicated var sync batch */
+
+#define SH_NET_MAX_CHANNEL_LEN       64u    /* channel / var key max length */
+#define SH_NET_MAX_SALT_LEN          16u    /* mod salt scope max length */
+#define SH_NET_MAX_STRING_LEN        512u   /* payload string max length */
+#define SH_NET_MAX_TABLE_DEPTH       4      /* max nested table depth */
+#define SH_NET_MAX_TABLE_ENTRIES     128    /* safety cap per table */
+#define SH_NET_CUSTOM_MAX_PACKET     1024u  /* strict <= 1024 byte total packet cap */
+#define SH_NET_MAX_PEERS             16
+
+enum sh_net_val_tag {
+    SH_NET_TAG_NIL    = 0x00,
+    SH_NET_TAG_FALSE  = 0x01,
+    SH_NET_TAG_TRUE   = 0x02,
+    SH_NET_TAG_NUMBER = 0x03, /* IEEE-754 little-endian double (8 bytes) */
+    SH_NET_TAG_STRING = 0x04, /* u16 LE length (0..512) + UTF-8/ASCII bytes */
+    SH_NET_TAG_VEC3   = 0x05, /* 3 x IEEE-754 little-endian float (12 bytes) */
+    SH_NET_TAG_TABLE  = 0x06, /* u16 LE count (0..128) + count * (key, val) */
+    SH_NET_TAG_INT    = 0x07  /* 64-bit signed little-endian integer (8 bytes) */
+};
+
 /* Stock SnapMap reliable game message IDs (wire type = game_id + SH_NET_WIRE_BASE). */
 #define SH_NET_WIRE_BASE             0x33u
 #define SH_NET_MSG_HIDE_SHOW         0x18  /* idClientGameMsg_UpdateSnapClientHideShow */
@@ -89,6 +121,23 @@ int sh_net_encode_play_music(uint8_t *buf, size_t cap, int32_t music_id, int32_t
 int sh_net_encode_hide_show(uint8_t *buf, size_t cap, const int32_t *hide_ids, int hide_count,
                             const int32_t *show_ids, int show_count, size_t *out_len);
 
+/* Custom wire byte 0x32 packet framing (magic 'S','H', version 1, subop, mod salt, channel, typed payload). */
+typedef struct sh_net_custom_hdr {
+    uint8_t version;
+    uint8_t subop;
+    char    salt[SH_NET_MAX_SALT_LEN + 1];
+    char    channel[SH_NET_MAX_CHANNEL_LEN + 1];
+    size_t  payload_off;
+} sh_net_custom_hdr;
+
+int sh_net_custom_parse_header(const uint8_t *pkt, size_t len, sh_net_custom_hdr *out);
+int sh_net_custom_encode_lua(struct lua_State *L, int val_idx, uint8_t subop,
+                             const char *salt, const char *channel,
+                             uint8_t *out_buf, size_t out_cap, size_t *out_len,
+                             char *err_out, size_t err_cap);
+int sh_net_custom_decode_lua(struct lua_State *L, const uint8_t *pkt, size_t len,
+                             sh_net_custom_hdr *out_hdr);
+
 /* Engine seam (fake injected in SH_SCRIPT_PURE tests; real engine adapter in DLL). */
 typedef struct sh_script_net_engine {
     int       (*is_host)(void);
@@ -103,11 +152,25 @@ typedef struct sh_script_net_engine {
     int       (*send_reliable)(int msg_id, const uint8_t *payload, size_t len, int also_local, uint16_t peer_mask);
     /* Monotonic clock in milliseconds for rate-limit windowing (optional; defaults to GetTickCount64). */
     uint64_t  (*now_ms)(void);
+    /* Sends a custom wire byte 0x32 packet to host (to_host=1) or remote peers in peer_mask (to_host=0). */
+    int       (*send_custom)(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
+    /* Lazily installs the idLobby::HandleReliableMsg detour (optional). */
+    int       (*ensure_recv_hook)(void);
 } sh_script_net_engine;
 
 void sh_script_net_set_engine(const sh_script_net_engine *engine);
 void sh_script_net_register(void);
 void sh_script_net_reset(void);
+
+/* Incoming wire byte 0x32 intercept (called by idLobby::HandleReliableMsg detour & pure tests).
+ * Returns 1 when msg carried wire byte 0x32 with 'SH' magic and was consumed, 0 to forward to orig. */
+int  sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg);
+/* Direct raw custom packet receive (bytes after wire byte 0x32). Returns 1 if valid & accepted. */
+int  sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len);
+/* Drains any queued incoming 0x32 packets on the owning script thread (registered as a per-frame ticker). */
+void sh_script_net_pump(void);
+/* Packs and sends cached replicated variables for `salt` as VAR_SYNC (0x03) packets to `peer_mask`. */
+int  sh_script_net_sync_vars(const char *salt, uint16_t peer_mask);
 
 /* Clean C host-broadcast helpers usable from other backend subsystems and future Phase 6 lanes. */
 int sh_script_net_broadcast_message(uint16_t peer_mask, int also_local, const char *text, int32_t style);
@@ -127,9 +190,11 @@ int sh_script_net_install(const uint8_t *module_base);
 #endif
 
 /* Verified instruction offsets inside NetPlayerPeerMask and NetLobbySendToPeers (VK & GL identical). */
-#define SH_NET_PEERMASK_SESSION_OFF 0x0Du  /* 48 8B 0D <disp32> -> publication_session_slot */
-#define SH_NET_PEERMASK_GAME_OFF    0x26u  /* 48 8B 0D <disp32> -> game_manager_slot */
-#define SH_NET_SENDPEERS_COMMON_OFF 0x1Bu  /* 48 8B 0D <disp32> -> validator_manager (idCommonLocal*) */
+#define SH_NET_PEERMASK_SESSION_OFF    0x0Du   /* 48 8B 0D <disp32> -> publication_session_slot */
+#define SH_NET_PEERMASK_GAME_OFF       0x26u   /* 48 8B 0D <disp32> -> game_manager_slot */
+#define SH_NET_SENDPEERS_COMMON_OFF    0x1Bu   /* 48 8B 0D <disp32> -> validator_manager (idCommonLocal*) */
+#define SH_NET_HANDLE_RELIABLE_STOLEN  20u     /* Clean PI prologue of idLobby::HandleReliableMsg (VK & GL) */
+#define SH_NET_LOBBY_HOST_PEER_OFF     0x1E90u /* idLobby::hostPeer (int) verified in SendToHost (VK & GL) */
 
 enum sh_net_sig {
     SH_NET_SIG_LOBBY_SEND_TO_PEERS,
@@ -139,6 +204,7 @@ enum sh_net_sig {
     SH_NET_SIG_GAME_IS_SERVER,
     SH_NET_SIG_GAME_SEND_RELIABLE,
     SH_NET_SIG_GAME_RECEIVE_RELIABLE,
+    SH_NET_SIG_LOBBY_HANDLE_RELIABLE,
     SH_NET_SIG_COUNT
 };
 

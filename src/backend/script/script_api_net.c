@@ -1,8 +1,12 @@
-/* script_api_net.c -- Host-driven stock SnapMap co-op presentation messages
- * (opcodes 0x18 and 0x7D-0x85) and session/peer inspection (Phase 2 Lane M1).
+/* script_api_net.c -- Co-op presentation messages (Phase 2 Lane M1), client
+ * presentation realm inspection (Phase 6 Lane M2), and rate-capped mod-scoped
+ * custom messaging & replicated variables over vanilla-safe wire byte 0x32
+ * (Phase 6 Lane M3).
  *
  * Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_net.h"
@@ -11,22 +15,103 @@
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../engine_globals.h"
+#include "../hook.h"
 #endif
 
 /* Verify exact 48-byte DOOM 2016 idBitMsg binary layout at compile time. */
 typedef char sh_net_check_bitmsg_size[sizeof(sh_net_bitmsg) == 48 ? 1 : -1];
 
+#define SHS_REG_NET_CBS  "snapmap-plus.net_cbs"
+#define SHS_REG_NET_GC   "snapmap-plus.net_gc"
+#define SHS_MT_NET_HOOK  "net_hook"
+#define SHS_MT_NET_GC    "snapmap-plus.net_gc_mt"
+
+#define NET_MAX_RX_QUEUE     256
+#define NET_MAX_VARS         512
+#define NET_MAX_SYNC_PAIRS   64
+#define NET_MAX_DISPATCH_DEP 4
+
+typedef struct net_rate_bucket {
+    uint64_t start_ms;
+    uint32_t bytes;
+} net_rate_bucket;
+
+typedef struct net_listener {
+    uint32_t   id;
+    int        is_var;
+    char       salt[SH_NET_MAX_SALT_LEN + 1];
+    char       key[SH_NET_MAX_CHANNEL_LEN + 1];
+    lua_State *L;
+} net_listener;
+
+typedef struct net_hook_ud {
+    uint32_t id;
+} net_hook_ud;
+
+typedef struct net_var_entry {
+    int     used;
+    char    salt[SH_NET_MAX_SALT_LEN + 1];
+    char    key[SH_NET_MAX_CHANNEL_LEN + 1];
+    uint8_t val[SH_NET_CUSTOM_MAX_PACKET];
+    size_t  val_len;
+} net_var_entry;
+
+typedef struct net_rx_pkt {
+    int     sender_peer;
+    size_t  len;
+    uint8_t data[SH_NET_CUSTOM_MAX_PACKET];
+} net_rx_pkt;
+
 static const sh_script_net_engine *g_ne;
-static int      g_net_registered;
-static uint64_t g_rate_window_start_ms;
-static uint32_t g_rate_window_bytes;
+static int             g_net_registered;
+static SRWLOCK         g_net_lock = SRWLOCK_INIT;
+
+/* Per-peer rate-limit buckets (4096 B / 250 ms) for host->peers and client->host. */
+static net_rate_bucket g_peer_rate[SH_NET_MAX_PEERS];
+static net_rate_bucket g_host_rate;
+
+/* Mod-scoped net.on / net.on_var listeners. */
+static net_listener   *g_listeners = NULL;
+static int             g_nlisteners = 0;
+static int             g_clisteners = 0;
+static uint32_t        g_next_listener_id = 1;
+
+/* Mod-scoped replicated variable cache (raw encoded typed values). */
+static net_var_entry  *g_vars = NULL;
+static int             g_nvars = 0;
+static int             g_cvars = 0;
+
+/* Bounded FIFO queue of incoming validated 0x32 packets. */
+static net_rx_pkt     *g_rx_queue = NULL;
+static int             g_rx_head = 0;
+static int             g_rx_count = 0;
+
+static __declspec(thread) int t_net_dispatch_depth = 0;
 
 void sh_script_net_set_engine(const sh_script_net_engine *engine) { g_ne = engine; }
 
 void sh_script_net_reset(void)
 {
-    g_rate_window_start_ms = 0;
-    g_rate_window_bytes = 0;
+    AcquireSRWLockExclusive(&g_net_lock);
+    memset(g_peer_rate, 0, sizeof g_peer_rate);
+    memset(&g_host_rate, 0, sizeof g_host_rate);
+
+    free(g_listeners);
+    g_listeners = NULL;
+    g_nlisteners = 0;
+    g_clisteners = 0;
+    g_next_listener_id = 1;
+
+    free(g_vars);
+    g_vars = NULL;
+    g_nvars = 0;
+    g_cvars = 0;
+
+    free(g_rx_queue);
+    g_rx_queue = NULL;
+    g_rx_head = 0;
+    g_rx_count = 0;
+    ReleaseSRWLockExclusive(&g_net_lock);
 }
 
 /* ============================================================ pure idBitMsg codec */
@@ -285,12 +370,58 @@ static uint64_t net_now_ms(void)
     return GetTickCount64();
 }
 
+static void rate_refresh(net_rate_bucket *b, uint64_t now)
+{
+    if (b->start_ms == 0 || now < b->start_ms ||
+        (now - b->start_ms) >= (uint64_t)SH_NET_RATE_WINDOW_MS) {
+        b->start_ms = now;
+        b->bytes = 0;
+    }
+}
+
+/* Enforces 4096 B / 250 ms per targeted peer (or host bucket on client->host sends). */
+static int rate_check_and_charge(uint16_t peer_mask, int to_host, uint32_t wire_cost)
+{
+    uint64_t now = net_now_ms();
+    int p;
+    if (wire_cost > SH_NET_RATE_BUDGET_BYTES) return 0;
+    AcquireSRWLockExclusive(&g_net_lock);
+    if (to_host) {
+        rate_refresh(&g_host_rate, now);
+        if (g_host_rate.bytes + wire_cost > SH_NET_RATE_BUDGET_BYTES) {
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return 0;
+        }
+        g_host_rate.bytes += wire_cost;
+        ReleaseSRWLockExclusive(&g_net_lock);
+        return 1;
+    }
+    if (peer_mask == 0) {
+        ReleaseSRWLockExclusive(&g_net_lock);
+        return 1;
+    }
+    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
+        if ((peer_mask & (uint16_t)(1u << (unsigned)p)) == 0) continue;
+        rate_refresh(&g_peer_rate[p], now);
+        if (g_peer_rate[p].bytes + wire_cost > SH_NET_RATE_BUDGET_BYTES) {
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return 0;
+        }
+    }
+    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
+        if ((peer_mask & (uint16_t)(1u << (unsigned)p)) == 0) continue;
+        g_peer_rate[p].bytes += wire_cost;
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    return 1;
+}
+
 static int net_send_verified(int msg_id, const uint8_t *payload, size_t len, int also_local, uint16_t peer_mask)
 {
     int mp;
     if (!valid_stock_opcode(msg_id) || !payload || len == 0 || len > SH_NET_MAX_PAYLOAD) return 0;
     if (!g_ne || !g_ne->send_reliable) return 0;
-    if (g_ne->is_host && !g_ne->is_host()) return 0;
+    if (sh_script_realm() == SH_API_REALM_CLIENT || (g_ne->is_host && !g_ne->is_host())) return 0;
 
     mp = (g_ne->is_multiplayer && g_ne->is_multiplayer()) ? 1 : 0;
     if (!mp) {
@@ -300,15 +431,7 @@ static int net_send_verified(int msg_id, const uint8_t *payload, size_t len, int
     }
 
     if (peer_mask != 0) {
-        uint64_t now = net_now_ms();
-        uint32_t wire_cost = (uint32_t)(len + 1u);
-        if (g_rate_window_start_ms == 0 || now < g_rate_window_start_ms ||
-            (now - g_rate_window_start_ms) >= (uint64_t)SH_NET_RATE_WINDOW_MS) {
-            g_rate_window_start_ms = now;
-            g_rate_window_bytes = 0;
-        }
-        if (g_rate_window_bytes + wire_cost > SH_NET_RATE_BUDGET_BYTES) return 0;
-        g_rate_window_bytes += wire_cost;
+        if (!rate_check_and_charge(peer_mask, 0, (uint32_t)(len + 1u))) return 0;
     }
 
     if (!also_local && peer_mask == 0) return 1;
@@ -498,12 +621,907 @@ static int parse_int_list(lua_State *L, int idx, const char *call, const char *a
     return 1;
 }
 
+/* ============================================================ custom 0x32 binary codec */
+
+typedef struct net_buf_w {
+    uint8_t *buf;
+    size_t   cap;
+    size_t   pos;
+    int      overflow;
+} net_buf_w;
+
+typedef struct net_buf_r {
+    const uint8_t *buf;
+    size_t         len;
+    size_t         pos;
+    int            err;
+} net_buf_r;
+
+static void net_err(char *err, size_t cap, const char *msg)
+{
+    if (err && cap > 0 && !err[0])
+        _snprintf_s(err, cap, _TRUNCATE, "%s", msg ? msg : "invalid payload");
+}
+
+static int nbw_u8(net_buf_w *w, uint8_t v)
+{
+    if (w->overflow || w->pos + 1u > w->cap) { w->overflow = 1; return 0; }
+    w->buf[w->pos++] = v;
+    return 1;
+}
+
+static int nbw_u16(net_buf_w *w, uint16_t v)
+{
+    if (w->overflow || w->pos + 2u > w->cap) { w->overflow = 1; return 0; }
+    w->buf[w->pos++] = (uint8_t)(v & 0xFFu);
+    w->buf[w->pos++] = (uint8_t)((v >> 8) & 0xFFu);
+    return 1;
+}
+
+static int nbw_bytes(net_buf_w *w, const void *src, size_t n)
+{
+    if (w->overflow || n > w->cap - w->pos) { w->overflow = 1; return 0; }
+    if (n > 0) memcpy(w->buf + w->pos, src, n);
+    w->pos += n;
+    return 1;
+}
+
+static int nbr_u8(net_buf_r *r, uint8_t *out)
+{
+    if (r->err || r->pos + 1u > r->len) { r->err = 1; return 0; }
+    *out = r->buf[r->pos++];
+    return 1;
+}
+
+static int nbr_u16(net_buf_r *r, uint16_t *out)
+{
+    if (r->err || r->pos + 2u > r->len) { r->err = 1; return 0; }
+    *out = (uint16_t)((uint16_t)r->buf[r->pos] | ((uint16_t)r->buf[r->pos + 1u] << 8));
+    r->pos += 2u;
+    return 1;
+}
+
+static int nbr_bytes(net_buf_r *r, void *dst, size_t n)
+{
+    if (r->err || n > r->len - r->pos) { r->err = 1; return 0; }
+    if (n > 0 && dst) memcpy(dst, r->buf + r->pos, n);
+    r->pos += n;
+    return 1;
+}
+
+static int is_vec3_table(lua_State *L, int idx, float out[3])
+{
+    int have_x = 0, have_y = 0, have_z = 0;
+    int count = 0;
+    double x = 0, y = 0, z = 0;
+    idx = lua_absindex(L, idx);
+    lua_pushnil(L);
+    while (lua_next(L, idx) != 0) {
+        if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TNUMBER) {
+            lua_pop(L, 2);
+            return 0;
+        }
+        {
+            const char *k = lua_tostring(L, -2);
+            double v = (double)lua_tonumber(L, -1);
+            if (!isfinite(v)) { lua_pop(L, 2); return 0; }
+            if (k && k[0] == 'x' && k[1] == '\0') { have_x = 1; x = v; }
+            else if (k && k[0] == 'y' && k[1] == '\0') { have_y = 1; y = v; }
+            else if (k && k[0] == 'z' && k[1] == '\0') { have_z = 1; z = v; }
+            else { lua_pop(L, 2); return 0; }
+        }
+        count++;
+        lua_pop(L, 1);
+    }
+    if (count == 3 && have_x && have_y && have_z) {
+        out[0] = (float)x;
+        out[1] = (float)y;
+        out[2] = (float)z;
+        return 1;
+    }
+    return 0;
+}
+
+static int encode_lua_val(lua_State *L, int idx, net_buf_w *w, int depth, char *err, size_t err_cap)
+{
+    int t;
+    idx = lua_absindex(L, idx);
+    t = lua_type(L, idx);
+    if (!lua_checkstack(L, 6)) {
+        net_err(err, err_cap, "Lua stack overflow while encoding payload");
+        return 0;
+    }
+    switch (t) {
+    case LUA_TNONE:
+    case LUA_TNIL:
+        if (!nbw_u8(w, SH_NET_TAG_NIL)) goto overflow;
+        return 1;
+    case LUA_TBOOLEAN:
+        if (!nbw_u8(w, lua_toboolean(L, idx) ? SH_NET_TAG_TRUE : SH_NET_TAG_FALSE)) goto overflow;
+        return 1;
+    case LUA_TNUMBER: {
+        if (lua_isinteger(L, idx)) {
+            int64_t iv = (int64_t)lua_tointeger(L, idx);
+            if (!nbw_u8(w, SH_NET_TAG_INT) || !nbw_bytes(w, &iv, sizeof iv)) goto overflow;
+        } else {
+            double d = (double)lua_tonumber(L, idx);
+            if (!nbw_u8(w, SH_NET_TAG_NUMBER) || !nbw_bytes(w, &d, sizeof d)) goto overflow;
+        }
+        return 1;
+    }
+    case LUA_TSTRING: {
+        size_t slen = 0;
+        const char *s = lua_tolstring(L, idx, &slen);
+        if (slen > SH_NET_MAX_STRING_LEN) {
+            net_err(err, err_cap, "payload string exceeds maximum 512 bytes");
+            return 0;
+        }
+        if (!nbw_u8(w, SH_NET_TAG_STRING) || !nbw_u16(w, (uint16_t)slen) || !nbw_bytes(w, s, slen))
+            goto overflow;
+        return 1;
+    }
+    case LUA_TTABLE: {
+        float vec[3];
+        size_t count = 0;
+        if (is_vec3_table(L, idx, vec)) {
+            if (!nbw_u8(w, SH_NET_TAG_VEC3) || !nbw_bytes(w, vec, sizeof vec)) goto overflow;
+            return 1;
+        }
+        if (depth + 1 > SH_NET_MAX_TABLE_DEPTH) {
+            net_err(err, err_cap, "payload table exceeds maximum nesting depth of 4");
+            return 0;
+        }
+        /* Count entries first so the wire framing is self-delimited. */
+        lua_pushnil(L);
+        while (lua_next(L, idx) != 0) {
+            int kt = lua_type(L, -2);
+            if (kt != LUA_TNUMBER && kt != LUA_TSTRING && kt != LUA_TBOOLEAN) {
+                lua_pop(L, 2);
+                net_err(err, err_cap, "payload table keys must be numbers, strings, or booleans");
+                return 0;
+            }
+            count++;
+            lua_pop(L, 1);
+            if (count > SH_NET_MAX_TABLE_ENTRIES) {
+                lua_pop(L, 1);
+                net_err(err, err_cap, "payload table exceeds maximum 128 entries");
+                return 0;
+            }
+        }
+        if (!nbw_u8(w, SH_NET_TAG_TABLE) || !nbw_u16(w, (uint16_t)count)) goto overflow;
+        lua_pushnil(L);
+        while (lua_next(L, idx) != 0) {
+            if (!encode_lua_val(L, -2, w, depth + 1, err, err_cap) ||
+                !encode_lua_val(L, -1, w, depth + 1, err, err_cap)) {
+                lua_pop(L, 2);
+                return 0;
+            }
+            lua_pop(L, 1);
+        }
+        return 1;
+    }
+    default:
+        if (err && err_cap > 0 && !err[0])
+            _snprintf_s(err, err_cap, _TRUNCATE, "payload contains unsupported type %s", lua_typename(L, t));
+        return 0;
+    }
+overflow:
+    net_err(err, err_cap, "payload exceeds maximum 1024-byte packet size");
+    return 0;
+}
+
+static int validate_typed_val(net_buf_r *r, int depth)
+{
+    uint8_t tag = 0;
+    if (!nbr_u8(r, &tag)) return 0;
+    switch (tag) {
+    case SH_NET_TAG_NIL:
+    case SH_NET_TAG_FALSE:
+    case SH_NET_TAG_TRUE:
+        return 1;
+    case SH_NET_TAG_NUMBER:
+    case SH_NET_TAG_INT:
+        return nbr_bytes(r, NULL, sizeof(double));
+    case SH_NET_TAG_STRING: {
+        uint16_t slen = 0;
+        if (!nbr_u16(r, &slen) || slen > SH_NET_MAX_STRING_LEN) { r->err = 1; return 0; }
+        return nbr_bytes(r, NULL, slen);
+    }
+    case SH_NET_TAG_VEC3:
+        return nbr_bytes(r, NULL, 3u * sizeof(float));
+    case SH_NET_TAG_TABLE: {
+        uint16_t count = 0, i;
+        if (depth + 1 > SH_NET_MAX_TABLE_DEPTH) { r->err = 1; return 0; }
+        if (!nbr_u16(r, &count) || count > SH_NET_MAX_TABLE_ENTRIES) { r->err = 1; return 0; }
+        for (i = 0; i < count; i++) {
+            uint8_t ktag;
+            if (r->pos >= r->len) { r->err = 1; return 0; }
+            ktag = r->buf[r->pos];
+            if (ktag != SH_NET_TAG_FALSE && ktag != SH_NET_TAG_TRUE &&
+                ktag != SH_NET_TAG_NUMBER && ktag != SH_NET_TAG_INT && ktag != SH_NET_TAG_STRING) {
+                r->err = 1;
+                return 0;
+            }
+            if (!validate_typed_val(r, depth + 1)) return 0;
+            if (!validate_typed_val(r, depth + 1)) return 0;
+        }
+        return 1;
+    }
+    default:
+        r->err = 1;
+        return 0;
+    }
+}
+
+static int decode_lua_val(lua_State *L, net_buf_r *r, int depth)
+{
+    uint8_t tag = 0;
+    if (!lua_checkstack(L, 8)) return 0;
+    if (!nbr_u8(r, &tag)) return 0;
+    switch (tag) {
+    case SH_NET_TAG_NIL:
+        lua_pushnil(L);
+        return 1;
+    case SH_NET_TAG_FALSE:
+        lua_pushboolean(L, 0);
+        return 1;
+    case SH_NET_TAG_TRUE:
+        lua_pushboolean(L, 1);
+        return 1;
+    case SH_NET_TAG_NUMBER: {
+        double d = 0.0;
+        if (!nbr_bytes(r, &d, sizeof d)) return 0;
+        lua_pushnumber(L, (lua_Number)d);
+        return 1;
+    }
+    case SH_NET_TAG_INT: {
+        int64_t iv = 0;
+        if (!nbr_bytes(r, &iv, sizeof iv)) return 0;
+        lua_pushinteger(L, (lua_Integer)iv);
+        return 1;
+    }
+    case SH_NET_TAG_STRING: {
+        uint16_t slen = 0;
+        const char *ptr;
+        if (!nbr_u16(r, &slen) || slen > SH_NET_MAX_STRING_LEN || slen > r->len - r->pos) {
+            r->err = 1;
+            return 0;
+        }
+        ptr = (const char *)(r->buf + r->pos);
+        r->pos += slen;
+        lua_pushlstring(L, ptr, slen);
+        return 1;
+    }
+    case SH_NET_TAG_VEC3: {
+        float vec[3] = { 0, 0, 0 };
+        if (!nbr_bytes(r, vec, sizeof vec)) return 0;
+        sh_script_api_push_vec(L, vec);
+        return 1;
+    }
+    case SH_NET_TAG_TABLE: {
+        uint16_t count = 0, i;
+        int base = lua_gettop(L);
+        if (depth + 1 > SH_NET_MAX_TABLE_DEPTH) { r->err = 1; return 0; }
+        if (!nbr_u16(r, &count) || count > SH_NET_MAX_TABLE_ENTRIES) { r->err = 1; return 0; }
+        lua_createtable(L, 0, (int)count);
+        for (i = 0; i < count; i++) {
+            int kt;
+            if (!decode_lua_val(L, r, depth + 1)) { lua_settop(L, base); return 0; }
+            kt = lua_type(L, -1);
+            if (kt != LUA_TNUMBER && kt != LUA_TSTRING && kt != LUA_TBOOLEAN) {
+                lua_settop(L, base);
+                r->err = 1;
+                return 0;
+            }
+            if (kt == LUA_TNUMBER) {
+                double kd = (double)lua_tonumber(L, -1);
+                if (kd != kd) { lua_settop(L, base); r->err = 1; return 0; }
+            }
+            if (!decode_lua_val(L, r, depth + 1)) { lua_settop(L, base); return 0; }
+            lua_rawset(L, -3);
+        }
+        return 1;
+    }
+    default:
+        r->err = 1;
+        return 0;
+    }
+}
+
+int sh_net_custom_parse_header(const uint8_t *pkt, size_t len, sh_net_custom_hdr *out)
+{
+    net_buf_r r;
+    uint8_t m0 = 0, m1 = 0, ver = 0, subop = 0, salt_len = 0, chan_len = 0;
+    size_t i;
+    if (out) memset(out, 0, sizeof *out);
+    if (!pkt || len < 6u || len > SH_NET_CUSTOM_MAX_PACKET) return 0;
+    r.buf = pkt;
+    r.len = len;
+    r.pos = 0;
+    r.err = 0;
+
+    if (!nbr_u8(&r, &m0) || !nbr_u8(&r, &m1) || !nbr_u8(&r, &ver) || !nbr_u8(&r, &subop)) return 0;
+    if (m0 != SH_NET_CUSTOM_MAGIC_0 || m1 != SH_NET_CUSTOM_MAGIC_1 || ver != SH_NET_CUSTOM_VERSION) return 0;
+    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET && subop != SH_NET_SUBOP_VAR_SYNC) return 0;
+
+    if (!nbr_u8(&r, &salt_len) || salt_len == 0 || salt_len > SH_NET_MAX_SALT_LEN) return 0;
+    if (r.pos + salt_len > r.len) return 0;
+    if (out) {
+        out->version = ver;
+        out->subop = subop;
+        for (i = 0; i < salt_len; i++) {
+            char c = (char)r.buf[r.pos + i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            out->salt[i] = c;
+        }
+        out->salt[salt_len] = '\0';
+    }
+    r.pos += salt_len;
+
+    if (subop == SH_NET_SUBOP_MSG || subop == SH_NET_SUBOP_VAR_SET) {
+        if (!nbr_u8(&r, &chan_len) || chan_len == 0 || chan_len > SH_NET_MAX_CHANNEL_LEN) return 0;
+        if (r.pos + chan_len >= r.len) return 0; /* must have >= 1 byte typed payload */
+        if (out) {
+            memcpy(out->channel, r.buf + r.pos, chan_len);
+            out->channel[chan_len] = '\0';
+        }
+        r.pos += chan_len;
+    } else {
+        if (r.pos >= r.len) return 0; /* must have pair_count byte */
+    }
+    if (out) out->payload_off = r.pos;
+    return 1;
+}
+
+int sh_net_custom_encode_lua(lua_State *L, int val_idx, uint8_t subop,
+                             const char *salt, const char *channel,
+                             uint8_t *out_buf, size_t out_cap, size_t *out_len,
+                             char *err_out, size_t err_cap)
+{
+    net_buf_w w;
+    size_t salt_len, chan_len, i;
+    char low_salt[SH_NET_MAX_SALT_LEN + 1];
+    if (out_len) *out_len = 0;
+    if (err_out && err_cap > 0) err_out[0] = '\0';
+    if (!L || !out_buf || !salt || !channel) { net_err(err_out, err_cap, "invalid arguments"); return 0; }
+    if (subop != SH_NET_SUBOP_MSG && subop != SH_NET_SUBOP_VAR_SET) { net_err(err_out, err_cap, "invalid sub-opcode"); return 0; }
+
+    salt_len = strlen(salt);
+    chan_len = strlen(channel);
+    if (salt_len == 0 || salt_len > SH_NET_MAX_SALT_LEN) { net_err(err_out, err_cap, "invalid mod salt"); return 0; }
+    if (chan_len == 0 || chan_len > SH_NET_MAX_CHANNEL_LEN) { net_err(err_out, err_cap, "channel name must be 1..64 bytes"); return 0; }
+    for (i = 0; i < salt_len; i++) {
+        char c = salt[i];
+        low_salt[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    low_salt[salt_len] = '\0';
+
+    if (out_cap > SH_NET_CUSTOM_MAX_PACKET) out_cap = SH_NET_CUSTOM_MAX_PACKET;
+    w.buf = out_buf;
+    w.cap = out_cap;
+    w.pos = 0;
+    w.overflow = 0;
+
+    if (!nbw_u8(&w, SH_NET_CUSTOM_MAGIC_0) ||
+        !nbw_u8(&w, SH_NET_CUSTOM_MAGIC_1) ||
+        !nbw_u8(&w, SH_NET_CUSTOM_VERSION) ||
+        !nbw_u8(&w, subop) ||
+        !nbw_u8(&w, (uint8_t)salt_len) ||
+        !nbw_bytes(&w, low_salt, salt_len) ||
+        !nbw_u8(&w, (uint8_t)chan_len) ||
+        !nbw_bytes(&w, channel, chan_len)) {
+        net_err(err_out, err_cap, "packet header exceeds buffer capacity");
+        return 0;
+    }
+    if (!encode_lua_val(L, val_idx, &w, 0, err_out, err_cap)) return 0;
+    if (w.overflow || w.pos > SH_NET_CUSTOM_MAX_PACKET) {
+        net_err(err_out, err_cap, "payload exceeds maximum 1024-byte packet size");
+        return 0;
+    }
+    if (out_len) *out_len = w.pos;
+    return 1;
+}
+
+int sh_net_custom_decode_lua(lua_State *L, const uint8_t *pkt, size_t len, sh_net_custom_hdr *out_hdr)
+{
+    sh_net_custom_hdr hdr;
+    net_buf_r r;
+    int base;
+    if (!L || !sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
+    if (hdr.subop != SH_NET_SUBOP_MSG && hdr.subop != SH_NET_SUBOP_VAR_SET) return 0;
+    r.buf = pkt;
+    r.len = len;
+    r.pos = hdr.payload_off;
+    r.err = 0;
+    base = lua_gettop(L);
+    if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
+        lua_settop(L, base);
+        return 0;
+    }
+    if (out_hdr) *out_hdr = hdr;
+    return 1;
+}
+
+/* ============================================================ mod-scoped var store & listeners */
+
+static void net_var_store_set(const char *salt, const char *key, const uint8_t *val, size_t val_len)
+{
+    int i, free_slot = -1;
+    int clear = (!val || val_len == 0 || (val_len == 1u && val[0] == SH_NET_TAG_NIL));
+    if (!salt || !salt[0] || !key || !key[0] || val_len > SH_NET_CUSTOM_MAX_PACKET) return;
+
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nvars; i++) {
+        if (!g_vars[i].used) {
+            if (free_slot < 0) free_slot = i;
+            continue;
+        }
+        if (!_stricmp(g_vars[i].salt, salt) && !strcmp(g_vars[i].key, key)) {
+            if (clear) {
+                g_vars[i].used = 0;
+                g_vars[i].val_len = 0;
+            } else {
+                memcpy(g_vars[i].val, val, val_len);
+                g_vars[i].val_len = val_len;
+            }
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return;
+        }
+    }
+    if (clear) {
+        ReleaseSRWLockExclusive(&g_net_lock);
+        return;
+    }
+    if (free_slot < 0) {
+        if (g_nvars >= NET_MAX_VARS) {
+            ReleaseSRWLockExclusive(&g_net_lock);
+            return;
+        }
+        if (g_nvars == g_cvars) {
+            int cap = g_cvars ? g_cvars * 2 : 32;
+            net_var_entry *grown;
+            if (cap > NET_MAX_VARS) cap = NET_MAX_VARS;
+            grown = (net_var_entry *)realloc(g_vars, (size_t)cap * sizeof *grown);
+            if (!grown) { ReleaseSRWLockExclusive(&g_net_lock); return; }
+            g_vars = grown;
+            g_cvars = cap;
+        }
+        free_slot = g_nvars++;
+    }
+    memset(&g_vars[free_slot], 0, sizeof g_vars[free_slot]);
+    g_vars[free_slot].used = 1;
+    _snprintf_s(g_vars[free_slot].salt, sizeof g_vars[free_slot].salt, _TRUNCATE, "%s", salt);
+    _snprintf_s(g_vars[free_slot].key, sizeof g_vars[free_slot].key, _TRUNCATE, "%s", key);
+    memcpy(g_vars[free_slot].val, val, val_len);
+    g_vars[free_slot].val_len = val_len;
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+static int net_var_store_get(const char *salt, const char *key, uint8_t *out, size_t cap, size_t *out_len)
+{
+    int i, found = 0;
+    if (out_len) *out_len = 0;
+    if (!salt || !key || !out) return 0;
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < g_nvars; i++) {
+        if (g_vars[i].used && !_stricmp(g_vars[i].salt, salt) && !strcmp(g_vars[i].key, key)) {
+            if (g_vars[i].val_len <= cap) {
+                memcpy(out, g_vars[i].val, g_vars[i].val_len);
+                if (out_len) *out_len = g_vars[i].val_len;
+                found = 1;
+            }
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_net_lock);
+    return found;
+}
+
+static void listener_remove_by_id(uint32_t id, lua_State *clear_L)
+{
+    int i;
+    if (!id) return;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nlisteners; i++) {
+        if (g_listeners[i].id == id) {
+            if (!clear_L) clear_L = g_listeners[i].L;
+            memset(&g_listeners[i], 0, sizeof g_listeners[i]);
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+    if (clear_L) {
+        if (lua_getfield(clear_L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS) == LUA_TTABLE) {
+            lua_pushnil(clear_L);
+            lua_rawseti(clear_L, -2, (lua_Integer)id);
+        }
+        lua_pop(clear_L, 1);
+    }
+}
+
+static void listener_remove_all_for_state(lua_State *L)
+{
+    int i;
+    if (!L) return;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nlisteners; i++) {
+        if (g_listeners[i].id && g_listeners[i].L == L)
+            memset(&g_listeners[i], 0, sizeof g_listeners[i]);
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+static uint32_t listener_add(lua_State *L, int is_var, const char *salt, const char *key, int fn_idx)
+{
+    int i, slot = -1;
+    uint32_t id;
+    AcquireSRWLockExclusive(&g_net_lock);
+    for (i = 0; i < g_nlisteners; i++) {
+        if (!g_listeners[i].id) { slot = i; break; }
+    }
+    if (slot < 0) {
+        if (g_nlisteners == g_clisteners) {
+            int cap = g_clisteners ? g_clisteners * 2 : 32;
+            net_listener *grown = (net_listener *)realloc(g_listeners, (size_t)cap * sizeof *grown);
+            if (!grown) { ReleaseSRWLockExclusive(&g_net_lock); return 0; }
+            g_listeners = grown;
+            g_clisteners = cap;
+        }
+        slot = g_nlisteners++;
+    }
+    id = g_next_listener_id++;
+    if (!id) id = g_next_listener_id++;
+    memset(&g_listeners[slot], 0, sizeof g_listeners[slot]);
+    g_listeners[slot].id = id;
+    g_listeners[slot].is_var = is_var ? 1 : 0;
+    _snprintf_s(g_listeners[slot].salt, sizeof g_listeners[slot].salt, _TRUNCATE, "%s", salt);
+    _snprintf_s(g_listeners[slot].key, sizeof g_listeners[slot].key, _TRUNCATE, "%s", key);
+    g_listeners[slot].L = L;
+    ReleaseSRWLockExclusive(&g_net_lock);
+
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS);
+    }
+    lua_pushvalue(L, fn_idx);
+    lua_rawseti(L, -2, (lua_Integer)id);
+    lua_pop(L, 1);
+    return id;
+}
+
+typedef struct net_dispatch_ctx {
+    uint32_t       listener_id;
+    int            is_var;
+    int            sender_peer;
+    const char    *channel;
+    const uint8_t *val_bytes;
+    size_t         val_len;
+} net_dispatch_ctx;
+
+static int net_dispatch_job(lua_State *L)
+{
+    const net_dispatch_ctx *ctx = (const net_dispatch_ctx *)lua_touserdata(L, 1);
+    net_buf_r r;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    if (lua_rawgeti(L, -1, (lua_Integer)ctx->listener_id) != LUA_TFUNCTION) {
+        lua_pop(L, 2);
+        return 0;
+    }
+    lua_remove(L, -2); /* drop registry table, keep callback fn */
+
+    r.buf = ctx->val_bytes;
+    r.len = ctx->val_len;
+    r.pos = 0;
+    r.err = 0;
+    if (ctx->is_var) {
+        /* fn(value, key) */
+        if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        lua_pushstring(L, ctx->channel);
+        lua_call(L, 2, 0);
+    } else {
+        /* fn(sender_peer, payload, channel) */
+        lua_pushinteger(L, (lua_Integer)ctx->sender_peer);
+        if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
+            lua_pop(L, 2);
+            return 0;
+        }
+        lua_pushstring(L, ctx->channel);
+        lua_call(L, 3, 0);
+    }
+    return 0;
+}
+
+static void dispatch_listeners(int is_var, int sender_peer, const char *salt, const char *key,
+                               const uint8_t *val_bytes, size_t val_len)
+{
+    uint32_t ids[64];
+    lua_State *states[64];
+    int n = 0, i;
+    if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < g_nlisteners && n < 64; i++) {
+        if (g_listeners[i].id &&
+            g_listeners[i].is_var == is_var &&
+            !_stricmp(g_listeners[i].salt, salt) &&
+            !strcmp(g_listeners[i].key, key)) {
+            ids[n] = g_listeners[i].id;
+            states[n] = g_listeners[i].L;
+            n++;
+        }
+    }
+    ReleaseSRWLockShared(&g_net_lock);
+
+    t_net_dispatch_depth++;
+    for (i = 0; i < n; i++) {
+        net_dispatch_ctx ctx;
+        /* Verify listener was not removed by an earlier handler. */
+        int still_live = 0, j;
+        AcquireSRWLockShared(&g_net_lock);
+        for (j = 0; j < g_nlisteners; j++) {
+            if (g_listeners[j].id == ids[i] && g_listeners[j].L == states[i]) {
+                still_live = 1;
+                break;
+            }
+        }
+        ReleaseSRWLockShared(&g_net_lock);
+        if (!still_live) continue;
+
+        ctx.listener_id = ids[i];
+        ctx.is_var = is_var;
+        ctx.sender_peer = sender_peer;
+        ctx.channel = key;
+        ctx.val_bytes = val_bytes;
+        ctx.val_len = val_len;
+        (void)sh_script_call_on_state(states[i], net_dispatch_job, &ctx);
+    }
+    t_net_dispatch_depth--;
+}
+
+static int validate_and_apply_var_sync(const char *salt, const uint8_t *pkt, size_t len, size_t off, int apply)
+{
+    net_buf_r r;
+    uint8_t pair_count = 0, i;
+    r.buf = pkt;
+    r.len = len;
+    r.pos = off;
+    r.err = 0;
+    if (!nbr_u8(&r, &pair_count) || pair_count > NET_MAX_SYNC_PAIRS) return 0;
+    for (i = 0; i < pair_count; i++) {
+        uint8_t klen = 0;
+        char key[SH_NET_MAX_CHANNEL_LEN + 1];
+        size_t val_start;
+        if (!nbr_u8(&r, &klen) || klen == 0 || klen > SH_NET_MAX_CHANNEL_LEN) return 0;
+        if (!nbr_bytes(&r, key, klen)) return 0;
+        key[klen] = '\0';
+        val_start = r.pos;
+        if (!validate_typed_val(&r, 0)) return 0;
+        if (apply) net_var_store_set(salt, key, r.buf + val_start, r.pos - val_start);
+    }
+    return !r.err && r.pos == r.len;
+}
+
+static void dispatch_rx_packet(const net_rx_pkt *pkt)
+{
+    sh_net_custom_hdr hdr;
+    if (!sh_net_custom_parse_header(pkt->data, pkt->len, &hdr)) return;
+    if (hdr.subop == SH_NET_SUBOP_MSG) {
+        dispatch_listeners(0, pkt->sender_peer, hdr.salt, hdr.channel,
+                           pkt->data + hdr.payload_off, pkt->len - hdr.payload_off);
+    } else if (hdr.subop == SH_NET_SUBOP_VAR_SET) {
+        dispatch_listeners(1, pkt->sender_peer, hdr.salt, hdr.channel,
+                           pkt->data + hdr.payload_off, pkt->len - hdr.payload_off);
+    } else if (hdr.subop == SH_NET_SUBOP_VAR_SYNC) {
+        net_buf_r r;
+        uint8_t pair_count = 0, i;
+        r.buf = pkt->data;
+        r.len = pkt->len;
+        r.pos = hdr.payload_off;
+        r.err = 0;
+        if (!nbr_u8(&r, &pair_count) || pair_count > NET_MAX_SYNC_PAIRS) return;
+        for (i = 0; i < pair_count; i++) {
+            uint8_t klen = 0;
+            char key[SH_NET_MAX_CHANNEL_LEN + 1];
+            size_t val_start;
+            if (!nbr_u8(&r, &klen) || klen == 0 || klen > SH_NET_MAX_CHANNEL_LEN) return;
+            if (!nbr_bytes(&r, key, klen)) return;
+            key[klen] = '\0';
+            val_start = r.pos;
+            if (!validate_typed_val(&r, 0)) return;
+            dispatch_listeners(1, pkt->sender_peer, hdr.salt, key, r.buf + val_start, r.pos - val_start);
+        }
+    }
+}
+
+void sh_script_net_pump(void)
+{
+    uint32_t owner_tid;
+    if (!sh_script_active() || !sh_script_started()) return;
+    owner_tid = sh_script_owner_thread();
+    if (!owner_tid || GetCurrentThreadId() != owner_tid) return;
+    if (t_net_dispatch_depth >= NET_MAX_DISPATCH_DEP) return;
+
+    for (;;) {
+        net_rx_pkt item;
+        int have = 0;
+        AcquireSRWLockExclusive(&g_net_lock);
+        if (g_rx_queue && g_rx_count > 0) {
+            item = g_rx_queue[g_rx_head];
+            g_rx_head = (g_rx_head + 1) % NET_MAX_RX_QUEUE;
+            g_rx_count--;
+            have = 1;
+        }
+        ReleaseSRWLockExclusive(&g_net_lock);
+        if (!have) break;
+        dispatch_rx_packet(&item);
+    }
+}
+
+int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
+{
+    sh_net_custom_hdr hdr;
+    if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
+
+    if (hdr.subop == SH_NET_SUBOP_MSG || hdr.subop == SH_NET_SUBOP_VAR_SET) {
+        net_buf_r r;
+        r.buf = pkt;
+        r.len = len;
+        r.pos = hdr.payload_off;
+        r.err = 0;
+        if (!validate_typed_val(&r, 0) || r.err || r.pos != r.len) return 0;
+        if (hdr.subop == SH_NET_SUBOP_VAR_SET) {
+            net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, len - hdr.payload_off);
+        }
+    } else if (hdr.subop == SH_NET_SUBOP_VAR_SYNC) {
+        if (!validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 0)) return 0;
+        (void)validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 1);
+    } else {
+        return 0;
+    }
+
+    AcquireSRWLockExclusive(&g_net_lock);
+    if (!g_rx_queue) {
+        g_rx_queue = (net_rx_pkt *)calloc(NET_MAX_RX_QUEUE, sizeof *g_rx_queue);
+    }
+    if (g_rx_queue && g_rx_count < NET_MAX_RX_QUEUE) {
+        int tail = (g_rx_head + g_rx_count) % NET_MAX_RX_QUEUE;
+        g_rx_queue[tail].sender_peer = sender_peer;
+        g_rx_queue[tail].len = len;
+        memcpy(g_rx_queue[tail].data, pkt, len);
+        g_rx_count++;
+    }
+    ReleaseSRWLockExclusive(&g_net_lock);
+
+    if (sh_script_active() && sh_script_started() &&
+        GetCurrentThreadId() == sh_script_owner_thread() &&
+        t_net_dispatch_depth < NET_MAX_DISPATCH_DEP) {
+        sh_script_net_pump();
+    }
+    return 1;
+}
+
+int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
+{
+    const uint8_t *raw;
+    size_t rem;
+    if (!msg || !msg->read_data || msg->read_bit != 0) return 0;
+    if (msg->read_count < 0 || msg->read_count >= msg->cur_size) return 0;
+    if (msg->read_data[msg->read_count] != SH_NET_WIRE_CUSTOM) return 0;
+
+    raw = msg->read_data + msg->read_count + 1;
+    rem = (size_t)(msg->cur_size - msg->read_count - 1);
+    if (rem < 6u || rem > SH_NET_CUSTOM_MAX_PACKET) return 0;
+    if (raw[0] != SH_NET_CUSTOM_MAGIC_0 || raw[1] != SH_NET_CUSTOM_MAGIC_1) return 0;
+
+    (void)sh_script_net_receive_raw(sender_peer, raw, rem);
+    msg->read_count = msg->cur_size;
+    return 1;
+}
+
+static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
+{
+    int mp;
+    if (!pkt || len < 6u || len > SH_NET_CUSTOM_MAX_PACKET) return 0;
+    mp = (g_ne && g_ne->is_multiplayer && g_ne->is_multiplayer()) ? 1 : 0;
+    if (!to_host && !mp) {
+        /* Solo host: no remote peers on the wire. */
+        return 1;
+    }
+    if (!g_ne || !g_ne->send_custom) return 0;
+    if (!rate_check_and_charge(peer_mask, to_host, (uint32_t)(len + 1u))) return 0;
+    return g_ne->send_custom(pkt, len, to_host ? 1 : 0, peer_mask);
+}
+
+int sh_script_net_sync_vars(const char *salt, uint16_t peer_mask)
+{
+    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
+    net_buf_w w;
+    size_t salt_len, count_pos;
+    uint8_t pair_count = 0;
+    int i, sent_any = 1;
+    char low_salt[SH_NET_MAX_SALT_LEN + 1];
+    if (!salt || !salt[0] || peer_mask == 0) return 0;
+    salt_len = strlen(salt);
+    if (salt_len > SH_NET_MAX_SALT_LEN) return 0;
+    for (i = 0; i < (int)salt_len; i++) {
+        char c = salt[i];
+        low_salt[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    low_salt[salt_len] = '\0';
+
+    /* Snapshot matching var entries under lock, then pack into <=1024 B VAR_SYNC packets. */
+    w.buf = pkt; w.cap = sizeof pkt; w.pos = 0; w.overflow = 0;
+    nbw_u8(&w, SH_NET_CUSTOM_MAGIC_0);
+    nbw_u8(&w, SH_NET_CUSTOM_MAGIC_1);
+    nbw_u8(&w, SH_NET_CUSTOM_VERSION);
+    nbw_u8(&w, SH_NET_SUBOP_VAR_SYNC);
+    nbw_u8(&w, (uint8_t)salt_len);
+    nbw_bytes(&w, low_salt, salt_len);
+    count_pos = w.pos;
+    nbw_u8(&w, 0);
+
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < g_nvars; i++) {
+        size_t klen, need;
+        if (!g_vars[i].used || _stricmp(g_vars[i].salt, low_salt) != 0) continue;
+        klen = strlen(g_vars[i].key);
+        need = 1u + klen + g_vars[i].val_len;
+        if (pair_count > 0 && (w.pos + need > SH_NET_CUSTOM_MAX_PACKET || pair_count >= NET_MAX_SYNC_PAIRS)) {
+            pkt[count_pos] = pair_count;
+            ReleaseSRWLockShared(&g_net_lock);
+            if (!net_send_custom_wire(pkt, w.pos, 0, peer_mask)) sent_any = 0;
+            AcquireSRWLockShared(&g_net_lock);
+            w.pos = count_pos + 1u;
+            w.overflow = 0;
+            pair_count = 0;
+        }
+        if (w.pos + need <= SH_NET_CUSTOM_MAX_PACKET && i < g_nvars && g_vars[i].used) {
+            nbw_u8(&w, (uint8_t)klen);
+            nbw_bytes(&w, g_vars[i].key, klen);
+            nbw_bytes(&w, g_vars[i].val, g_vars[i].val_len);
+            pair_count++;
+        }
+    }
+    ReleaseSRWLockShared(&g_net_lock);
+
+    if (pair_count > 0) {
+        pkt[count_pos] = pair_count;
+        if (!net_send_custom_wire(pkt, w.pos, 0, peer_mask)) sent_any = 0;
+    }
+    return sent_any;
+}
+
+static int net_is_client_now(void)
+{
+    if (sh_script_realm() == SH_API_REALM_CLIENT) return 1;
+    if (g_ne && g_ne->is_host && !g_ne->is_host()) return 1;
+    return 0;
+}
+
 /* ============================================================ Lua bindings */
+
+static int l_net_realm(lua_State *L)
+{
+    lua_pushstring(L, net_is_client_now() ? "client" : "server");
+    return 1;
+}
+
+static int l_net_is_client(lua_State *L)
+{
+    lua_pushboolean(L, net_is_client_now());
+    return 1;
+}
 
 static int l_net_is_host(lua_State *L)
 {
-    int host = (g_ne && g_ne->is_host) ? (g_ne->is_host() != 0) : 1;
-    lua_pushboolean(L, host);
+    lua_pushboolean(L, !net_is_client_now());
     return 1;
 }
 
@@ -703,6 +1721,243 @@ static int l_net_client_hide_show(lua_State *L)
     return 1;
 }
 
+static const char *check_channel_arg(lua_State *L, int idx, const char *call, const char *what)
+{
+    size_t len = 0;
+    const char *s;
+    if (lua_type(L, idx) != LUA_TSTRING)
+        sh_script_refuse(L, "\"%s\" needs a %s string, got %s", call, what,
+                         lua_isnoneornil(L, idx) ? "nothing" : luaL_typename(L, idx));
+    s = lua_tolstring(L, idx, &len);
+    if (!s || len == 0 || len > SH_NET_MAX_CHANNEL_LEN)
+        sh_script_refuse(L, "\"%s\" %s must be 1..%u bytes", call, what, (unsigned)SH_NET_MAX_CHANNEL_LEN);
+    return s;
+}
+
+static void net_ensure_recv_hook(void)
+{
+    if (g_ne && g_ne->ensure_recv_hook) (void)g_ne->ensure_recv_hook();
+}
+
+static int net_state_gc(lua_State *L)
+{
+    listener_remove_all_for_state(L);
+    return 0;
+}
+
+static int net_hook_tostring(lua_State *L)
+{
+    net_hook_ud *u = (net_hook_ud *)luaL_testudata(L, 1, SHS_MT_NET_HOOK);
+    int alive = 0, i;
+    if (u && u->id) {
+        AcquireSRWLockShared(&g_net_lock);
+        for (i = 0; i < g_nlisteners; i++) {
+            if (g_listeners[i].id == u->id) { alive = 1; break; }
+        }
+        ReleaseSRWLockShared(&g_net_lock);
+    }
+    if (alive) lua_pushfstring(L, "net_hook(%u)", (unsigned)u->id);
+    else lua_pushstring(L, "net_hook (removed)");
+    return 1;
+}
+
+static int l_net_hook_remove(lua_State *L)
+{
+    net_hook_ud *u = (net_hook_ud *)luaL_testudata(L, 1, SHS_MT_NET_HOOK);
+    if (!u) sh_script_refuse(L, "\"remove\" is a call on a net_hook returned by net.on or net.on_var");
+    if (u->id) {
+        listener_remove_by_id(u->id, L);
+        u->id = 0;
+    }
+    return 0;
+}
+
+static int l_net_send(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *channel;
+    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
+    size_t pkt_len = 0;
+    char err[160] = { 0 };
+    int is_client = net_is_client_now();
+    int to_host = 0, also_local = 0;
+    uint16_t mask = 0;
+    int ok = 1;
+
+    if (is_client) {
+        int t = lua_type(L, 1);
+        if (t == LUA_TNONE || t == LUA_TNIL) {
+            to_host = 1;
+        } else if (t == LUA_TSTRING) {
+            const char *s = lua_tostring(L, 1);
+            if (!strcmp(s, "host") || !strcmp(s, "server")) to_host = 1;
+            else if (!strcmp(s, "local")) also_local = 1;
+            else sh_script_refuse(L, "\"net.send\" on a client sends to the host (pass nil or \"host\")");
+        } else {
+            sh_script_refuse(L, "\"net.send\" on a client sends to the host (pass nil or \"host\")");
+        }
+    } else {
+        int t = lua_type(L, 1);
+        if (t == LUA_TNONE || t == LUA_TNIL) {
+            /* On host: nil targets all remote peers (consistent with M3 spec). */
+            mask = 0xFFFFu;
+            also_local = 0;
+        } else if (!parse_target(L, 1, "net.send", &mask, &also_local)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
+
+    channel = check_channel_arg(L, 2, "net.send", "channel");
+    if (!sh_net_custom_encode_lua(L, 3, SH_NET_SUBOP_MSG, salt, channel,
+                                  pkt, sizeof pkt, &pkt_len, err, sizeof err)) {
+        sh_script_refuse(L, "\"net.send\" %s", err[0] ? err : "could not encode payload");
+    }
+
+    net_ensure_recv_hook();
+
+    if (to_host || mask != 0) {
+        ok = net_send_custom_wire(pkt, pkt_len, to_host, mask);
+        if (!ok) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
+    if (also_local) {
+        sh_net_custom_hdr hdr;
+        int local_peer = (g_ne && g_ne->local_peer) ? g_ne->local_peer() : -1;
+        if (sh_net_custom_parse_header(pkt, pkt_len, &hdr)) {
+            dispatch_listeners(0, local_peer, hdr.salt, hdr.channel,
+                               pkt + hdr.payload_off, pkt_len - hdr.payload_off);
+        }
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_net_on(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *channel = check_channel_arg(L, 1, "net.on", "channel");
+    uint32_t id;
+    net_hook_ud *u;
+    if (lua_type(L, 2) != LUA_TFUNCTION)
+        sh_script_refuse(L, "\"net.on\" needs a handler function as its second value, got %s",
+                         lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
+    net_ensure_recv_hook();
+    id = listener_add(L, 0, salt, channel, 2);
+    if (!id) return luaL_error(L, "not enough memory");
+    u = (net_hook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
+    u->id = id;
+    luaL_setmetatable(L, SHS_MT_NET_HOOK);
+    return 1;
+}
+
+static int l_net_set_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key = check_channel_arg(L, 1, "net.set_var", "key");
+    uint8_t pkt[SH_NET_CUSTOM_MAX_PACKET];
+    size_t pkt_len = 0;
+    char err[160] = { 0 };
+    sh_net_custom_hdr hdr;
+    int mp;
+
+    if (net_is_client_now()) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (!sh_net_custom_encode_lua(L, 2, SH_NET_SUBOP_VAR_SET, salt, key,
+                                  pkt, sizeof pkt, &pkt_len, err, sizeof err)) {
+        sh_script_refuse(L, "\"net.set_var\" %s", err[0] ? err : "could not encode value");
+    }
+    if (!sh_net_custom_parse_header(pkt, pkt_len, &hdr)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    net_ensure_recv_hook();
+    mp = (g_ne && g_ne->is_multiplayer && g_ne->is_multiplayer()) ? 1 : 0;
+    if (mp) {
+        if (!net_send_custom_wire(pkt, pkt_len, 0, 0xFFFFu)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
+
+    net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, pkt_len - hdr.payload_off);
+    dispatch_listeners(1, -1, hdr.salt, hdr.channel, pkt + hdr.payload_off, pkt_len - hdr.payload_off);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_net_get_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key = check_channel_arg(L, 1, "net.get_var", "key");
+    uint8_t val[SH_NET_CUSTOM_MAX_PACKET];
+    size_t val_len = 0;
+    net_buf_r r;
+
+    net_ensure_recv_hook();
+    if (!net_var_store_get(salt, key, val, sizeof val, &val_len)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    r.buf = val;
+    r.len = val_len;
+    r.pos = 0;
+    r.err = 0;
+    if (!decode_lua_val(L, &r, 0) || r.err || r.pos != r.len) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return 1;
+}
+
+static int l_net_on_var(lua_State *L)
+{
+    const char *salt = sh_script_salt(L);
+    const char *key = check_channel_arg(L, 1, "net.on_var", "key");
+    uint32_t id;
+    net_hook_ud *u;
+    if (lua_type(L, 2) != LUA_TFUNCTION)
+        sh_script_refuse(L, "\"net.on_var\" needs a handler function as its second value, got %s",
+                         lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
+    net_ensure_recv_hook();
+    id = listener_add(L, 1, salt, key, 2);
+    if (!id) return luaL_error(L, "not enough memory");
+    u = (net_hook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
+    u->id = id;
+    luaL_setmetatable(L, SHS_MT_NET_HOOK);
+    return 1;
+}
+
+static void open_net(lua_State *L)
+{
+    luaL_newmetatable(L, SHS_MT_NET_HOOK);
+    lua_newtable(L);
+    sh_script_api_fill(L, SH_API_NS_NET_HOOK);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, net_hook_tostring);
+    lua_setfield(L, -2, "__tostring");
+    lua_pushstring(L, SHS_MT_NET_HOOK);
+    lua_setfield(L, -2, "__metatable");
+    lua_pop(L, 1);
+
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_CBS);
+
+    luaL_newmetatable(L, SHS_MT_NET_GC);
+    lua_pushcfunction(L, net_state_gc);
+    lua_setfield(L, -2, "__gc");
+    lua_pop(L, 1);
+
+    (void)lua_newuserdatauv(L, sizeof(int), 0);
+    luaL_setmetatable(L, SHS_MT_NET_GC);
+    lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_NET_GC);
+}
+
 #include "script_api_net.gen.h"
 
 void sh_script_net_register(void)
@@ -710,7 +1965,9 @@ void sh_script_net_register(void)
     if (g_net_registered) return;
     g_net_registered = 1;
     sh_script_api_add_rows(k_api_net, K_API_NET_COUNT);
+    sh_script_api_add_opener(open_net);
     sh_script_api_add_closer(sh_script_net_reset);
+    sh_script_api_add_ticker(sh_script_net_pump);
 }
 
 /* ============================================================ engine side */
@@ -728,6 +1985,9 @@ void sh_script_net_register(void)
 
 typedef void     (*net_send_to_peers_fn)(void *lobby, int game_msg_id, const sh_net_bitmsg *msg,
                                          uint8_t also_local, uint16_t peer_mask);
+typedef void     (*net_queue_reliable_fn)(void *lobby, int peer, uint8_t wire_type,
+                                          const uint8_t *data, int len, uint8_t replace_existing);
+typedef void     (*net_handle_reliable_fn)(void *lobby, int peer, sh_net_bitmsg *msg);
 typedef uint16_t (*net_player_peer_mask_fn)(void *player);
 typedef uint8_t  (*net_game_is_server_fn)(void *game);
 typedef void    *(*net_acting_lobby_fn)(void *session);
@@ -737,8 +1997,14 @@ typedef void     (*net_common_reliable_fn)(void *common, int game_msg_id, const 
 typedef uint8_t  (*net_player_local_fn)(void *player);
 
 static net_send_to_peers_fn    g_fn_send_to_peers;
+static net_queue_reliable_fn   g_fn_queue_reliable;
 static net_player_peer_mask_fn g_fn_player_peer_mask;
 static net_game_is_server_fn   g_fn_game_is_server;
+static void                   *g_target_handle_reliable;
+static uint8_t                 g_handle_reliable_bytes[SH_NET_HANDLE_RELIABLE_STOLEN];
+static net_handle_reliable_fn  g_orig_handle_reliable;
+static int                     g_handle_reliable_hooked;
+static int                     g_handle_reliable_failed;
 static void                  **g_session_slot;
 static void                  **g_game_slot;
 static void                  **g_common_slot;
@@ -899,6 +2165,129 @@ static int eng_send_reliable(int msg_id, const uint8_t *payload, size_t len, int
     return ok;
 }
 
+static int eng_peer_connected(void *lobby, int peer)
+{
+    int connected = 0;
+    if (!lobby || peer < 0) return 0;
+    __try {
+        const uint8_t *lb = (const uint8_t *)lobby;
+        const uint8_t *peers = *(const uint8_t *const *)(lb + NET_LOBBY_PEERS_OFF);
+        int count = *(const int *)(lb + NET_LOBBY_PEER_COUNT_OFF);
+        if (peers && peer < count && count <= 64) {
+            const int *state = (const int *)(peers + (size_t)peer * NET_LOBBY_PEER_STRIDE);
+            if (*state == 2) connected = 1;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        connected = 0;
+    }
+    return connected;
+}
+
+static void handle_reliable_detour(void *lobby, int peer, sh_net_bitmsg *msg)
+{
+    int consumed = 0;
+    if (sh_script_active() && lobby && msg) {
+        __try {
+            if (msg->read_data && msg->read_bit == 0 &&
+                msg->read_count >= 0 && msg->read_count < msg->cur_size &&
+                msg->read_data[msg->read_count] == SH_NET_WIRE_CUSTOM &&
+                eng_peer_connected(lobby, peer)) {
+                consumed = sh_script_net_handle_reliable_msg(peer, msg);
+            }
+        } __except (av_only(GetExceptionCode())) {
+            consumed = 0;
+        }
+    }
+    if (!consumed && g_orig_handle_reliable) {
+        g_orig_handle_reliable(lobby, peer, msg);
+    }
+}
+
+static int eng_ensure_recv_hook(void)
+{
+    int same = 0;
+    void *tramp;
+    if (g_handle_reliable_hooked) return 1;
+    if (g_handle_reliable_failed || !g_target_handle_reliable) return 0;
+    __try {
+        same = !memcmp(g_target_handle_reliable, g_handle_reliable_bytes, SH_NET_HANDLE_RELIABLE_STOLEN);
+    } __except (av_only(GetExceptionCode())) {
+        same = 0;
+    }
+    if (!same) {
+        g_handle_reliable_failed = 1;
+        backend_log("SCRIPTS: idLobby::HandleReliableMsg prologue mismatch; custom 0x32 receive unavailable");
+        return 0;
+    }
+    tramp = hook_prepare(g_target_handle_reliable, (void *)handle_reliable_detour, SH_NET_HANDLE_RELIABLE_STOLEN);
+    if (!tramp) {
+        char msg[192];
+        g_handle_reliable_failed = 1;
+        _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                    "SCRIPTS: idLobby::HandleReliableMsg detour prepare failed (%s)", hook_last_failure());
+        backend_log(msg);
+        return 0;
+    }
+    g_orig_handle_reliable = (net_handle_reliable_fn)tramp;
+    if (hook_commit(tramp) != B2_PATCH_OK) {
+        if (hook_unpatch(tramp)) g_orig_handle_reliable = NULL;
+        g_handle_reliable_failed = 1;
+        backend_log("SCRIPTS: idLobby::HandleReliableMsg detour commit failed");
+        return 0;
+    }
+    g_handle_reliable_hooked = 1;
+    {
+        char msg[160];
+        _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                    "SCRIPTS: co-op custom 0x32 reliable receive hook installed at %p", g_target_handle_reliable);
+        backend_log(msg);
+    }
+    return 1;
+}
+
+static int eng_send_custom(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
+{
+    void *lobby;
+    int sent = 0;
+    if (!pkt || len == 0 || len > SH_NET_CUSTOM_MAX_PACKET || !g_fn_queue_reliable) return 0;
+    lobby = eng_acting_lobby();
+    if (!lobby) return 0;
+
+    __try {
+        const uint8_t *lb = (const uint8_t *)lobby;
+        const uint8_t *peers = *(const uint8_t *const *)(lb + NET_LOBBY_PEERS_OFF);
+        int count = *(const int *)(lb + NET_LOBBY_PEER_COUNT_OFF);
+        if (!peers || count <= 0 || count > 64) return 0;
+
+        if (to_host) {
+            int host_peer = *(const int *)(lb + SH_NET_LOBBY_HOST_PEER_OFF);
+            if (host_peer >= 0 && host_peer < count) {
+                const int *state = (const int *)(peers + (size_t)host_peer * NET_LOBBY_PEER_STRIDE);
+                if (*state == 2) {
+                    g_fn_queue_reliable(lobby, host_peer, SH_NET_WIRE_CUSTOM, pkt, (int)len, 0);
+                    sent = 1;
+                }
+            }
+        } else {
+            int limit = count < SH_NET_MAX_PEERS ? count : SH_NET_MAX_PEERS;
+            int p;
+            for (p = 0; p < limit; p++) {
+                const int *state;
+                if ((peer_mask & (uint16_t)(1u << (unsigned)p)) == 0) continue;
+                state = (const int *)(peers + (size_t)p * NET_LOBBY_PEER_STRIDE);
+                if (*state == 2) {
+                    g_fn_queue_reliable(lobby, p, SH_NET_WIRE_CUSTOM, pkt, (int)len, 0);
+                    sent++;
+                }
+            }
+            if (sent == 0 && peer_mask == 0xFFFFu) sent = 1;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        sent = 0;
+    }
+    return sent > 0 ? 1 : 0;
+}
+
 static const sh_script_net_engine k_net_engine = {
     eng_is_host,
     eng_is_multiplayer,
@@ -906,7 +2295,9 @@ static const sh_script_net_engine k_net_engine = {
     eng_local_peer,
     eng_player_target,
     eng_send_reliable,
-    NULL
+    NULL,
+    eng_send_custom,
+    eng_ensure_recv_hook
 };
 
 static void **decode_rip_slot(const uint8_t *site)
@@ -921,6 +2312,7 @@ int sh_script_net_install(const uint8_t *module_base)
 {
     sig_result r;
     int ok = 0;
+    int custom_ok = 0;
     if (!module_base) return 0;
 
     if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_SEND_TO_PEERS], &r) == SIG_OK) {
@@ -938,6 +2330,15 @@ int sh_script_net_install(const uint8_t *module_base)
         g_fn_game_is_server = (net_game_is_server_fn)r.addr;
         ok++;
     }
+    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_QUEUE_RELIABLE], &r) == SIG_OK) {
+        g_fn_queue_reliable = (net_queue_reliable_fn)r.addr;
+        custom_ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_HANDLE_RELIABLE], &r) == SIG_OK) {
+        g_target_handle_reliable = (void *)r.addr;
+        memcpy(g_handle_reliable_bytes, (const void *)r.addr, SH_NET_HANDLE_RELIABLE_STOLEN);
+        custom_ok++;
+    }
     if (!g_common_slot) {
         g_common_slot = (void **)glb_resolve(module_base, "validator_manager", NULL);
     }
@@ -948,7 +2349,9 @@ int sh_script_net_install(const uint8_t *module_base)
     sh_script_net_set_engine(&k_net_engine);
     sh_script_net_register();
     if (ok >= 3 && g_session_slot && g_game_slot && g_common_slot) {
-        backend_log("SCRIPTS: host co-op reliable presentation transport (0x18, 0x7D-0x85) resolved");
+        backend_log(custom_ok >= 2
+            ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 lazy recv)"
+            : "SCRIPTS: host co-op reliable presentation transport (0x18, 0x7D-0x85) resolved");
         return 1;
     }
     backend_log("SCRIPTS: host co-op transport partially resolved; solo-only fallback active");
