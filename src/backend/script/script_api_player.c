@@ -3,6 +3,7 @@
  * API. Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_player.h"
@@ -16,6 +17,103 @@
 
 static const sh_script_player_engine *g_pe;
 static int g_player_registered;
+
+#define SH_PLAYER_3P_MAX_SLOTS 16
+#define SH_PI 3.14159265358979323846
+
+typedef struct player_3p_slot {
+    int      in_use;
+    uint32_t spawn_id;
+    void    *last_player;
+    int      playing;
+    int      root_motion;
+    int      has_yaw;
+    int      explicit_yaw;
+    int      loop;
+    float    yaw_deg;
+    int      start_ms;
+    int      duration_ms;
+    uint32_t extra_flags;
+    char     anim[128];
+    int      has_saved_body;
+    uint32_t saved_flags;
+    uint8_t  saved_enabled;
+} player_3p_slot;
+
+static player_3p_slot g_3p_slots[SH_PLAYER_3P_MAX_SLOTS];
+static volatile int   g_3p_active_count;
+
+int sh_script_player_blend_frames(double blend_sec)
+{
+    double frames;
+    if (!isfinite(blend_sec) || blend_sec <= 0.0) return 0;
+    frames = floor(blend_sec * 60.0 + 0.5);
+    if (frames > 32767.0) frames = 32767.0;
+    return (int)frames;
+}
+
+void sh_script_player_yaw_axis(float yaw_deg, float axis_out[9])
+{
+    double rad = (double)yaw_deg * (SH_PI / 180.0);
+    double cy = cos(rad), sy = sin(rad);
+    if (!axis_out) return;
+    axis_out[0] = (float)cy;   axis_out[1] = (float)sy;  axis_out[2] = 0.0f;
+    axis_out[3] = (float)(-sy); axis_out[4] = (float)cy; axis_out[5] = 0.0f;
+    axis_out[6] = 0.0f;        axis_out[7] = 0.0f;       axis_out[8] = 1.0f;
+}
+
+void sh_script_player_yaw_quat(float yaw_deg, float quat_out[4])
+{
+    double half = (double)yaw_deg * (SH_PI / 360.0);
+    if (!quat_out) return;
+    quat_out[0] = 0.0f;
+    quat_out[1] = 0.0f;
+    quat_out[2] = (float)sin(half);
+    quat_out[3] = (float)cos(half);
+}
+
+static void recompute_3p_active(void)
+{
+    int i, n = 0;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        if (g_3p_slots[i].in_use && (g_3p_slots[i].playing || g_3p_slots[i].has_yaw)) n++;
+    }
+    g_3p_active_count = n;
+}
+
+static uint32_t spawn_id_of_player(void *player)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    if (!player || !e || !e->spawn_id) return SH_SCRIPT_SPAWN_ID_NONE;
+    return e->spawn_id(player);
+}
+
+static player_3p_slot *find_3p_slot(void *player, int create)
+{
+    uint32_t sid = spawn_id_of_player(player);
+    int i, free_idx = -1;
+    if (!player) return NULL;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        if (g_3p_slots[i].in_use) {
+            if (sid != SH_SCRIPT_SPAWN_ID_NONE && g_3p_slots[i].spawn_id == sid) {
+                g_3p_slots[i].last_player = player;
+                return &g_3p_slots[i];
+            }
+            if (sid == SH_SCRIPT_SPAWN_ID_NONE && g_3p_slots[i].last_player == player) {
+                return &g_3p_slots[i];
+            }
+        } else if (free_idx < 0) {
+            free_idx = i;
+        }
+    }
+    if (!create || free_idx < 0) return NULL;
+    memset(&g_3p_slots[free_idx], 0, sizeof g_3p_slots[free_idx]);
+    g_3p_slots[free_idx].in_use = 1;
+    g_3p_slots[free_idx].spawn_id = sid;
+    g_3p_slots[free_idx].last_player = player;
+    g_3p_slots[free_idx].duration_ms = -1;
+    return &g_3p_slots[free_idx];
+}
 
 void sh_script_player_set_engine(const sh_script_player_engine *engine)
 {
@@ -222,6 +320,277 @@ static int l_set_view_angles(lua_State *L)
     return 1;
 }
 
+static int l_play_third_person_anim(lua_State *L)
+{
+    void *ply = check_player(L, 1, "play_third_person_anim");
+    sh_player_3p_anim_opts opts;
+    int ok = 0;
+    int now_ms = 0;
+    player_3p_slot *slot;
+
+    memset(&opts, 0, sizeof opts);
+    opts.alias_id    = 0xFFFFu;
+    opts.blend_in    = 4.0f / 60.0f;
+    opts.rate        = 1.0f;
+    opts.duration_ms = -1;
+
+    if (lua_type(L, 2) == LUA_TNUMBER) {
+        double v = sh_script_api_check_number(L, 2, "play_third_person_anim", "animation alias");
+        if (v < 0.0 || v > 65534.0 || floor(v) != v)
+            sh_script_refuse(L, "\"play_third_person_anim\" needs an alias index between 0 and 65534");
+        opts.has_alias_id = 1;
+        opts.alias_id = (uint16_t)v;
+    } else {
+        opts.anim = sh_script_api_check_text(L, 2, "play_third_person_anim", "an animation alias", SH_SCRIPT_TEXT_ANY);
+        if (!opts.anim[0])
+            sh_script_refuse(L, "\"play_third_person_anim\" needs a non-empty animation alias");
+    }
+
+    if (!lua_isnoneornil(L, 3)) {
+        if (lua_type(L, 3) != LUA_TTABLE)
+            sh_script_refuse(L, "\"play_third_person_anim\" needs an options table, got %s", luaL_typename(L, 3));
+
+        lua_getfield(L, 3, "blend_in");
+        if (!lua_isnil(L, -1)) {
+            double b = sh_script_api_check_number(L, -1, "play_third_person_anim", "blend_in");
+            if (b < 0.0) sh_script_refuse(L, "\"play_third_person_anim\" needs a non-negative blend_in");
+            opts.blend_in = (float)b;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "rate");
+        if (!lua_isnil(L, -1)) {
+            double r = sh_script_api_check_number(L, -1, "play_third_person_anim", "rate");
+            if (r <= 0.0) sh_script_refuse(L, "\"play_third_person_anim\" needs a positive rate");
+            opts.rate = (float)r;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "loop");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                sh_script_refuse(L, "\"play_third_person_anim\" needs loop as a boolean");
+            opts.loop = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "duration");
+        if (!lua_isnil(L, -1)) {
+            double d = sh_script_api_check_number(L, -1, "play_third_person_anim", "duration");
+            if (d < 0.0) sh_script_refuse(L, "\"play_third_person_anim\" needs a non-negative duration");
+            opts.duration_ms = (int)floor(d * 1000.0 + 0.5);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "root_motion");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                sh_script_refuse(L, "\"play_third_person_anim\" needs root_motion as a boolean");
+            opts.root_motion = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "yaw");
+        if (!lua_isnil(L, -1)) {
+            double y = sh_script_api_check_number(L, -1, "play_third_person_anim", "yaw");
+            opts.has_yaw = 1;
+            opts.yaw_deg = (float)y;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "flags");
+        if (!lua_isnil(L, -1)) {
+            double fl = sh_script_api_check_number(L, -1, "play_third_person_anim", "flags");
+            if (fl < 0.0 || floor(fl) != fl)
+                sh_script_refuse(L, "\"play_third_person_anim\" needs flags as a non-negative integer");
+            opts.flags = (uint32_t)fl;
+        }
+        lua_pop(L, 1);
+    }
+
+    if (!ply || !g_pe || !g_pe->play_3p_anim) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    slot = find_3p_slot(ply, 1);
+    if (slot) {
+        if (!opts.has_yaw && slot->has_yaw) {
+            opts.has_yaw = 1;
+            opts.yaw_deg = slot->yaw_deg;
+        }
+    }
+
+    ok = g_pe->play_3p_anim(ply, &opts);
+    if (ok && slot) {
+        sh_script_api_now_ms(&now_ms);
+        slot->playing     = 1;
+        slot->root_motion = opts.root_motion ? 1 : 0;
+        slot->loop        = opts.loop ? 1 : 0;
+        slot->start_ms    = now_ms;
+        slot->duration_ms = opts.duration_ms;
+        slot->extra_flags = opts.flags;
+        if (opts.has_yaw) {
+            slot->has_yaw = 1;
+            slot->yaw_deg = opts.yaw_deg;
+        }
+        if (opts.anim) {
+            strncpy_s(slot->anim, sizeof slot->anim, opts.anim, _TRUNCATE);
+        } else {
+            snprintf(slot->anim, sizeof slot->anim, "#%u", (unsigned)opts.alias_id);
+        }
+        recompute_3p_active();
+    } else if (slot && !slot->playing && !slot->has_yaw) {
+        slot->in_use = 0;
+        recompute_3p_active();
+    }
+
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
+static int l_stop_third_person_anim(lua_State *L)
+{
+    void *ply = check_player(L, 1, "stop_third_person_anim");
+    double blend_out = 0.0;
+    int ok = 0;
+    player_3p_slot *slot;
+
+    if (!lua_isnoneornil(L, 2)) {
+        blend_out = sh_script_api_check_number(L, 2, "stop_third_person_anim", "blend_out");
+        if (blend_out < 0.0)
+            sh_script_refuse(L, "\"stop_third_person_anim\" needs a non-negative blend_out");
+    }
+
+    if (!ply) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    slot = find_3p_slot(ply, 0);
+    if (g_pe && g_pe->stop_3p_anim)
+        ok = g_pe->stop_3p_anim(ply, (float)blend_out);
+    if (slot) {
+        slot->playing     = 0;
+        slot->root_motion = 0;
+        slot->loop        = 0;
+        slot->duration_ms = -1;
+        slot->extra_flags = 0;
+        slot->anim[0]     = '\0';
+        if (!slot->explicit_yaw) {
+            slot->has_yaw = 0;
+            slot->yaw_deg = 0.0f;
+        }
+        if (!slot->has_yaw) slot->in_use = 0;
+        recompute_3p_active();
+    }
+
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
+static int l_third_person_anim_state(lua_State *L)
+{
+    void *ply = check_player(L, 1, "third_person_anim_state");
+    sh_player_3p_anim_state st;
+    player_3p_slot *slot;
+    int now_ms = 0;
+
+    if (!ply) {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    memset(&st, 0, sizeof st);
+    slot = find_3p_slot(ply, 0);
+    if (slot) {
+        st.playing     = slot->playing;
+        st.root_motion = slot->root_motion;
+        st.has_yaw     = slot->has_yaw;
+        st.yaw_deg     = slot->yaw_deg;
+        if (slot->anim[0]) strncpy_s(st.anim, sizeof st.anim, slot->anim, _TRUNCATE);
+        if (slot->playing && sh_script_api_now_ms(&now_ms)) {
+            int dt = now_ms - slot->start_ms;
+            st.elapsed = dt > 0 ? (double)dt * 0.001 : 0.0;
+        }
+        if (slot->duration_ms > 0) st.duration = (double)slot->duration_ms * 0.001;
+    }
+    if (!st.has_yaw && g_pe && g_pe->get_view_angles) {
+        float ang[3] = { 0, 0, 0 };
+        if (g_pe->get_view_angles(ply, ang)) st.yaw_deg = ang[1];
+    }
+    if (g_pe && g_pe->get_3p_anim_state) {
+        g_pe->get_3p_anim_state(ply, &st);
+    }
+
+    lua_newtable(L);
+    lua_pushboolean(L, st.playing != 0);     lua_setfield(L, -2, "playing");
+    lua_pushnumber(L, st.elapsed);           lua_setfield(L, -2, "elapsed");
+    lua_pushnumber(L, st.duration);          lua_setfield(L, -2, "duration");
+    lua_pushboolean(L, st.root_motion != 0); lua_setfield(L, -2, "root_motion");
+    lua_pushnumber(L, st.yaw_deg);           lua_setfield(L, -2, "yaw");
+    lua_pushboolean(L, st.has_yaw != 0);     lua_setfield(L, -2, "has_yaw");
+    if (st.anim[0]) {
+        lua_pushstring(L, st.anim);
+        lua_setfield(L, -2, "anim");
+    }
+    return 1;
+}
+
+static int l_set_body_yaw(lua_State *L)
+{
+    void *ply = check_player(L, 1, "set_body_yaw");
+    double yaw = sh_script_api_check_number(L, 2, "set_body_yaw", "yaw");
+    player_3p_slot *slot;
+    int ok = 0;
+
+    if (!ply || !g_pe || !g_pe->set_body_yaw) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    slot = find_3p_slot(ply, 1);
+    ok = g_pe->set_body_yaw(ply, (float)yaw);
+    if (ok && slot) {
+        slot->has_yaw      = 1;
+        slot->explicit_yaw = 1;
+        slot->yaw_deg      = (float)yaw;
+        recompute_3p_active();
+    } else if (slot && !slot->playing && !slot->has_yaw) {
+        slot->in_use = 0;
+        recompute_3p_active();
+    }
+
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
+static int l_clear_body_yaw(lua_State *L)
+{
+    void *ply = check_player(L, 1, "clear_body_yaw");
+    player_3p_slot *slot;
+    int ok = 0;
+
+    if (!ply) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+
+    slot = find_3p_slot(ply, 0);
+    if (g_pe && g_pe->clear_body_yaw)
+        ok = g_pe->clear_body_yaw(ply);
+    if (slot) {
+        slot->has_yaw      = 0;
+        slot->explicit_yaw = 0;
+        slot->yaw_deg      = 0.0f;
+        if (!slot->playing) slot->in_use = 0;
+        recompute_3p_active();
+    }
+
+    lua_pushboolean(L, ok != 0);
+    return 1;
+}
+
 /* ---- cmd helper methods for on.player_input(ply, cmd) ---- */
 
 static uint32_t check_btn_arg(lua_State *L, int idx, const char *call)
@@ -337,9 +706,34 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
     if (inhibited) *inhibited = ctx.inhibited;
 }
 
+void sh_script_player_3p_reset(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int i;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        player_3p_slot *slot = &g_3p_slots[i];
+        void *ply = NULL;
+        if (!slot->in_use) continue;
+        if (e && e->resolve && slot->spawn_id != SH_SCRIPT_SPAWN_ID_NONE)
+            ply = e->resolve(slot->spawn_id);
+        if (ply && g_pe) {
+            if (slot->playing && g_pe->stop_3p_anim)
+                g_pe->stop_3p_anim(ply, 0.0f);
+            if (slot->has_yaw && g_pe->clear_body_yaw)
+                g_pe->clear_body_yaw(ply);
+        }
+    }
+    memset(g_3p_slots, 0, sizeof g_3p_slots);
+    g_3p_active_count = 0;
+    if (g_pe && g_pe->reset_3p)
+        g_pe->reset_3p();
+}
+
 void sh_script_player_reset(void)
 {
-    /* No cross-map player overrides persist past map end. */
+    /* Clear all scripted 3P clip, root-motion, and decoupled body-yaw overrides
+     * unconditionally on map end / script stop so Vanilla Play never inherits them. */
+    sh_script_player_3p_reset();
 }
 
 #include "script_api_player.gen.h"
@@ -360,19 +754,44 @@ typedef unsigned char (*phys_eval_fn)(void *phys, int dt_ms, int end_ms);
 typedef void (*set_lin_vel_fn)(void *phys, const float vel[3], int id);
 typedef void (*set_gravity_fn)(void *phys, const float g[3]);
 typedef void (*apply_impulse_fn)(void *phys, int id, const float point[3], const float impulse[3]);
+typedef uint8_t (*play_3p_anim_fn)(void *player, void *body, const uint16_t *alias, uint8_t loop,
+                                   int duration_ms, const void *blend_parms, float rate_scale);
+typedef void (*handle_3p_anim_fn)(void *mgr);
+typedef void (*apply_3p_deltas_fn)(void *player, void *body, uint32_t flags);
+typedef void (*set_3p_delta_flags_fn)(void *body, uint32_t flags);
+typedef void (*aligned_align_fn)(void *body, const float origin[3], const float axis[9], int use_align_node);
+typedef void (*aligned_stop_anim_fn)(void *body);
+typedef uint16_t *(*md6_lookup_alias_fn)(void *md6_def, uint16_t *out_alias, const char *name);
 
-static filter_ucmd_fn   g_fn_filter;
-static phys_eval_fn     g_fn_eval;
-static set_lin_vel_fn   g_fn_set_vel;
-static set_gravity_fn   g_fn_set_grav;
-static apply_impulse_fn g_fn_impulse;
+static filter_ucmd_fn        g_fn_filter;
+static phys_eval_fn          g_fn_eval;
+static set_lin_vel_fn        g_fn_set_vel;
+static set_gravity_fn        g_fn_set_grav;
+static apply_impulse_fn      g_fn_impulse;
+static play_3p_anim_fn       g_fn_play_3p;
+static handle_3p_anim_fn     g_fn_handle_3p;
+static apply_3p_deltas_fn    g_fn_apply_3p_deltas;
+static set_3p_delta_flags_fn g_fn_set_3p_flags;
+static aligned_align_fn      g_fn_aligned_align;
+static aligned_stop_anim_fn  g_fn_aligned_stop;
+static md6_lookup_alias_fn   g_fn_md6_lookup;
 
 static void *g_tramp_filter;
 static void *g_tramp_eval;
+static void *g_tramp_handle_3p;
+static void *g_tramp_apply_3p_deltas;
 static int   g_filter_hooked;
 static int   g_eval_hooked;
+static int   g_3p_hooked;
 static uint32_t g_phys_off;
 static int      g_phys_off_tried;
+
+static uint32_t g_3p_body_off;
+static uint32_t g_3p_cached_anim_off;
+static uint32_t g_3p_base_anim_off;
+static uint32_t g_3p_flags_off;
+static uint32_t g_3p_enabled_off;
+static int      g_3p_layout_tried;
 
 static int av_only(unsigned long code)
 {
@@ -389,6 +808,45 @@ static uint32_t player_phys_offset(void)
         else g_phys_off = 0x14E58u; /* verified build 13954591 fallback */
     }
     return g_phys_off;
+}
+
+static void resolve_3p_layout(void)
+{
+    const sh_rf_host *h;
+    sh_rf_field f;
+    if (g_3p_layout_tried) return;
+    g_3p_layout_tried = 1;
+    h = sh_script_reflect_host();
+    if (h && sh_rf_find_field(h, "idPlayer", "thirdPersonBody", &f))
+        g_3p_body_off = f.offset + 8u;
+    else
+        g_3p_body_off = SH_PLAYER_3P_BODY_OFF;
+    if (h && sh_rf_find_field(h, "idAlignedEntity", "cachedAnimator", &f))
+        g_3p_cached_anim_off = f.offset;
+    else
+        g_3p_cached_anim_off = SH_ALIGNED_CACHED_ANIM_OFF;
+    if (h && sh_rf_find_field(h, "idAlignedEntity", "baseAnimInfo", &f))
+        g_3p_base_anim_off = f.offset;
+    else
+        g_3p_base_anim_off = SH_ALIGNED_BASE_ANIM_OFF;
+    if (h && sh_rf_find_field(h, "idAlignedEntity", "thirdPersonFlags", &f))
+        g_3p_flags_off = f.offset;
+    else
+        g_3p_flags_off = SH_ALIGNED_3P_FLAGS_OFF;
+    if (h && sh_rf_find_field(h, "idAlignedEntity", "enabled", &f))
+        g_3p_enabled_off = f.offset;
+    else
+        g_3p_enabled_off = SH_ALIGNED_ENABLED_OFF;
+}
+
+static void *body_of(void *player)
+{
+    void *body = NULL;
+    resolve_3p_layout();
+    if (!player || !g_3p_body_off) return NULL;
+    __try { body = *(void *const *)((const uint8_t *)player + g_3p_body_off); }
+    __except (av_only(GetExceptionCode())) { body = NULL; }
+    return body;
 }
 
 static uint8_t *phys_of(void *player)
@@ -528,6 +986,376 @@ static int pe_set_view_angles(void *player, const float ang[3])
     __except (av_only(GetExceptionCode())) { return 0; }
 }
 
+/* ---- Native 3P clip playback, root motion, and decoupled body yaw ---- */
+
+static void want_3p_hooks(void);
+
+static player_3p_slot *find_3p_slot_by_ptr(void *player)
+{
+    int i;
+    if (!player) return NULL;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        if (g_3p_slots[i].in_use && g_3p_slots[i].last_player == player)
+            return &g_3p_slots[i];
+    }
+    return NULL;
+}
+
+static void init_blend_parms(uint8_t bp[40], float blend_sec)
+{
+    int frames = sh_script_player_blend_frames((double)blend_sec);
+    uint64_t *q = (uint64_t *)bp;
+    q[0] = 0;
+    q[1] = 0;
+    q[2] = 0;
+    q[3] = 0x7FFF0000ULL;
+    q[4] = 0;
+    *(int16_t *)(bp + 0x1Eu) = (int16_t)frames;
+}
+
+static void save_body_state(player_3p_slot *slot, void *body)
+{
+    if (!slot || !body || slot->has_saved_body) return;
+    resolve_3p_layout();
+    __try {
+        slot->saved_flags    = *(const uint32_t *)((const uint8_t *)body + g_3p_flags_off);
+        slot->saved_enabled  = *(const uint8_t *)((const uint8_t *)body + g_3p_enabled_off);
+        slot->has_saved_body = 1;
+    } __except (av_only(GetExceptionCode())) { /* ignore */ }
+}
+
+static void apply_decoupled_yaw_to_bodies(void *player, void *body, float yaw_deg, int keep_root_origin)
+{
+    float axis[9], quat[4], origin[3];
+    uint8_t *phys = phys_of(player);
+    sh_script_player_yaw_axis(yaw_deg, axis);
+    sh_script_player_yaw_quat(yaw_deg, quat);
+
+    /* Co-op peer MP body orientation quaternions (idPlayer +0x45A60 / +0x45A70). */
+    if (player) {
+        __try {
+            memcpy((uint8_t *)player + SH_PLAYER_MP_PREV_QUAT_OFF, quat, sizeof quat);
+            memcpy((uint8_t *)player + SH_PLAYER_MP_CUR_QUAT_OFF,  quat, sizeof quat);
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+
+    /* Local 3P aligned body (idAlignedEntity): keep origin on player when root motion is not driving it. */
+    if (body && g_fn_aligned_align && !keep_root_origin && phys) {
+        __try {
+            memcpy(origin, phys + SH_PHYS_ORIGIN_OFF, sizeof origin);
+            g_fn_aligned_align(body, origin, axis, 0);
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+}
+
+static int pe_play_3p_anim(void *player, const sh_player_3p_anim_opts *opts)
+{
+    void *body;
+    uint8_t *phys;
+    uint16_t alias = 0xFFFFu;
+    uint8_t bp[40];
+    uint8_t started = 0;
+    float yaw_deg = 0.0f;
+    float origin[3] = { 0, 0, 0 };
+    float axis[9];
+    player_3p_slot *slot;
+
+    if (!player || !opts || !g_fn_play_3p) return 0;
+    want_3p_hooks();
+    resolve_3p_layout();
+    body = body_of(player);
+    if (!body) return 0;
+
+    slot = find_3p_slot(player, 1);
+    save_body_state(slot, body);
+
+    if (opts->has_yaw) {
+        yaw_deg = opts->yaw_deg;
+    } else {
+        float ang[3] = { 0, 0, 0 };
+        if (pe_get_view_angles(player, ang)) yaw_deg = ang[1];
+    }
+
+    __try {
+        *(uint8_t *)((uint8_t *)body + g_3p_enabled_off) = 1;
+        if (opts->has_alias_id) {
+            alias = opts->alias_id;
+        } else if (g_fn_md6_lookup && opts->anim && opts->anim[0]) {
+            void *cached = *(void *const *)((const uint8_t *)body + g_3p_cached_anim_off);
+            void *md6_def = cached ? *(void *const *)((const uint8_t *)cached + SH_ALIGNED_MODEL_DEF_OFF) : NULL;
+            if (md6_def) g_fn_md6_lookup(md6_def, &alias, opts->anim);
+        }
+        if (alias == 0xFFFFu) return 0;
+
+        phys = phys_of(player);
+        if (phys && g_fn_aligned_align) {
+            memcpy(origin, phys + SH_PHYS_ORIGIN_OFF, sizeof origin);
+            sh_script_player_yaw_axis(yaw_deg, axis);
+            g_fn_aligned_align(body, origin, axis, 0);
+        }
+
+        init_blend_parms(bp, opts->blend_in);
+        started = g_fn_play_3p(player, body, &alias, opts->loop ? 1 : 0,
+                               opts->duration_ms, bp, opts->rate);
+        if (started) {
+            uint32_t *flags_ptr = (uint32_t *)((uint8_t *)body + g_3p_flags_off);
+            if (opts->root_motion) {
+                uint32_t delta_flags = SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE | opts->flags;
+                *flags_ptr &= ~SH_3P_FLAG_ALIGN_TO_PLAYER;
+                if (g_fn_set_3p_flags) g_fn_set_3p_flags(body, delta_flags);
+                else *flags_ptr |= delta_flags;
+            } else if (opts->has_yaw) {
+                *flags_ptr = (*flags_ptr & ~(SH_3P_FLAG_ALIGN_TO_PLAYER | SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE))
+                             | opts->flags;
+            } else if (opts->flags) {
+                *flags_ptr |= opts->flags;
+            }
+            if (opts->has_yaw) {
+                apply_decoupled_yaw_to_bodies(player, body, yaw_deg, opts->root_motion);
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+    return started != 0;
+}
+
+static int pe_stop_3p_anim(void *player, float blend_out_sec)
+{
+    void *body;
+    player_3p_slot *slot;
+    (void)blend_out_sec;
+    if (!player) return 0;
+    resolve_3p_layout();
+    body = body_of(player);
+    slot = find_3p_slot(player, 0);
+    if (!body) return 0;
+    __try {
+        if (g_fn_aligned_stop) g_fn_aligned_stop(body);
+        if (slot && slot->has_saved_body) {
+            uint32_t restore_flags = slot->saved_flags & ~(SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE);
+            if (slot->explicit_yaw) restore_flags &= ~SH_3P_FLAG_ALIGN_TO_PLAYER;
+            *(uint32_t *)((uint8_t *)body + g_3p_flags_off) = restore_flags;
+            *(uint8_t *)((uint8_t *)body + g_3p_enabled_off) = slot->saved_enabled;
+            if (!slot->explicit_yaw) slot->has_saved_body = 0;
+        } else {
+            uint32_t *flags_ptr = (uint32_t *)((uint8_t *)body + g_3p_flags_off);
+            *flags_ptr &= ~(SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE);
+        }
+        return 1;
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+}
+
+static int pe_get_3p_anim_state(void *player, sh_player_3p_anim_state *out)
+{
+    void *body;
+    int now_ms = 0;
+    if (!player || !out) return 0;
+    resolve_3p_layout();
+    body = body_of(player);
+    if (!body) return 0;
+    __try {
+        const uint8_t *base_info = (const uint8_t *)body + g_3p_base_anim_off;
+        int16_t cur_alias = *(const int16_t *)(base_info);
+        int32_t dur_ms    = *(const int32_t *)(base_info + SH_ALIGNED_BASE_DURATION_REL);
+        int32_t start_ms  = *(const int32_t *)(base_info + SH_ALIGNED_BASE_START_TIME_REL);
+        uint32_t flags    = *(const uint32_t *)((const uint8_t *)body + g_3p_flags_off);
+        if (cur_alias != -1) {
+            out->playing = 1;
+            if (sh_script_api_now_ms(&now_ms) && start_ms > 0) {
+                int dt = now_ms - start_ms;
+                out->elapsed = dt > 0 ? (double)dt * 0.001 : 0.0;
+            }
+            if (dur_ms > 0) out->duration = (double)dur_ms * 0.001;
+            if ((flags & SH_3P_FLAG_APPLY_DELTAS) != 0) out->root_motion = 1;
+        } else if (out->playing) {
+            /* Engine animator cleared curAliasHandle; mark finished. */
+            out->playing = 0;
+            out->root_motion = 0;
+        }
+        return 1;
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+}
+
+static int pe_set_body_yaw(void *player, float yaw_deg)
+{
+    void *body;
+    player_3p_slot *slot;
+    if (!player) return 0;
+    want_3p_hooks();
+    resolve_3p_layout();
+    body = body_of(player);
+    slot = find_3p_slot(player, 1);
+    if (body) {
+        save_body_state(slot, body);
+        __try {
+            *(uint32_t *)((uint8_t *)body + g_3p_flags_off) &= ~SH_3P_FLAG_ALIGN_TO_PLAYER;
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+    apply_decoupled_yaw_to_bodies(player, body, yaw_deg, (slot && slot->playing && slot->root_motion));
+    return 1;
+}
+
+static int pe_clear_body_yaw(void *player)
+{
+    void *body;
+    player_3p_slot *slot;
+    if (!player) return 0;
+    resolve_3p_layout();
+    body = body_of(player);
+    slot = find_3p_slot(player, 0);
+    if (body) {
+        __try {
+            uint32_t *flags_ptr = (uint32_t *)((uint8_t *)body + g_3p_flags_off);
+            if (slot && slot->has_saved_body && !slot->playing) {
+                *flags_ptr = slot->saved_flags;
+                *(uint8_t *)((uint8_t *)body + g_3p_enabled_off) = slot->saved_enabled;
+                slot->has_saved_body = 0;
+            } else if (!(slot && slot->playing && slot->root_motion)) {
+                *flags_ptr |= SH_3P_FLAG_ALIGN_TO_PLAYER;
+            }
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+    return 1;
+}
+
+static void pe_reset_3p(void)
+{
+    /* Active slots were already stopped/cleared by sh_script_player_3p_reset();
+     * detours now see g_3p_active_count == 0 and pass straight through. */
+}
+
+/* ---- HandleThirdPersonAnim & ApplyThirdPersonAnimDeltas detours ---- */
+
+static void detour_handle_3p_anim(void *mgr)
+{
+    handle_3p_anim_fn orig = (handle_3p_anim_fn)g_tramp_handle_3p;
+    void *player = NULL;
+    void *body = NULL;
+    player_3p_slot *slot;
+
+    if (!mgr || !g_3p_active_count) {
+        orig(mgr);
+        return;
+    }
+
+    __try { player = *(void *const *)((const uint8_t *)mgr + 0x28u); }
+    __except (av_only(GetExceptionCode())) { player = NULL; }
+
+    slot = find_3p_slot_by_ptr(player);
+    if (!slot || (!slot->playing && !slot->has_yaw)) {
+        orig(mgr);
+        return;
+    }
+
+    body = body_of(player);
+    if (body) {
+        __try {
+            uint32_t *flags_ptr = (uint32_t *)((uint8_t *)body + g_3p_flags_off);
+            if (slot->has_yaw || (slot->playing && slot->root_motion)) {
+                *flags_ptr &= ~SH_3P_FLAG_ALIGN_TO_PLAYER;
+            }
+            if (slot->playing && slot->root_motion) {
+                *flags_ptr |= (SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE | slot->extra_flags);
+            }
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+
+    orig(mgr);
+
+    if (slot->has_yaw) {
+        apply_decoupled_yaw_to_bodies(player, body, slot->yaw_deg, slot->playing && slot->root_motion);
+    }
+
+    if (slot->playing && body) {
+        __try {
+            int16_t cur_alias = *(const int16_t *)((const uint8_t *)body + g_3p_base_anim_off);
+            if (cur_alias == -1) {
+                slot->playing     = 0;
+                slot->root_motion = 0;
+                slot->anim[0]     = '\0';
+                slot->extra_flags = 0;
+                if (!slot->explicit_yaw) {
+                    slot->has_yaw = 0;
+                    slot->yaw_deg = 0.0f;
+                }
+                if (slot->has_saved_body) {
+                    uint32_t restore_flags = slot->saved_flags & ~(SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE);
+                    if (slot->explicit_yaw) restore_flags &= ~SH_3P_FLAG_ALIGN_TO_PLAYER;
+                    *(uint32_t *)((uint8_t *)body + g_3p_flags_off) = restore_flags;
+                    *(uint8_t *)((uint8_t *)body + g_3p_enabled_off) = slot->saved_enabled;
+                    if (!slot->explicit_yaw) slot->has_saved_body = 0;
+                }
+                if (!slot->has_yaw) slot->in_use = 0;
+                recompute_3p_active();
+            }
+        } __except (av_only(GetExceptionCode())) { /* ignore */ }
+    }
+}
+
+static void detour_apply_3p_deltas(void *player, void *body, uint32_t flags)
+{
+    apply_3p_deltas_fn orig = (apply_3p_deltas_fn)g_tramp_apply_3p_deltas;
+    player_3p_slot *slot;
+    float saved_ang[3] = { 0, 0, 0 };
+    int keep_view = 0;
+
+    if (!player || !body || !g_3p_active_count) {
+        orig(player, body, flags);
+        return;
+    }
+
+    slot = find_3p_slot_by_ptr(player);
+    if (slot && slot->playing && slot->root_motion) {
+        /* Guarantee player physics sweep + wall/floor/step collision clip trace. */
+        flags |= (SH_3P_FLAG_APPLY_DELTAS | SH_3P_FLAG_CLIP_TRACE | slot->extra_flags);
+        /* When body yaw is decoupled (e.g. Dark Souls omni-roll), preserve the player's
+         * free camera view angles across ApplyThirdPersonAnimDeltas so clip root rotation
+         * never yanks the third-person camera. */
+        if (slot->has_yaw && pe_get_view_angles(player, saved_ang)) {
+            keep_view = 1;
+        }
+    }
+
+    orig(player, body, flags);
+
+    if (keep_view) {
+        pe_set_view_angles(player, saved_ang);
+    }
+}
+
+static void want_3p_hooks(void)
+{
+    if (g_3p_hooked) return;
+    g_3p_hooked = 1;
+    if (g_fn_handle_3p) {
+        g_tramp_handle_3p = hook_prepare((void *)g_fn_handle_3p, (void *)detour_handle_3p_anim,
+                                         SH_PLAYER_HANDLE_3P_STOLEN);
+        if (g_tramp_handle_3p && hook_commit(g_tramp_handle_3p) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: player 3P hook (HandleThirdPersonAnim) installed");
+        } else if (g_tramp_handle_3p) {
+            hook_unpatch(g_tramp_handle_3p);
+            g_tramp_handle_3p = NULL;
+        }
+    }
+    if (g_fn_apply_3p_deltas) {
+        g_tramp_apply_3p_deltas = hook_prepare_rip_load((void *)g_fn_apply_3p_deltas,
+                                                        (void *)detour_apply_3p_deltas,
+                                                        SH_PLAYER_APPLY_3P_DELTAS_STOLEN,
+                                                        SH_PLAYER_APPLY_3P_DELTAS_RIP_LOAD);
+        if (g_tramp_apply_3p_deltas && hook_commit(g_tramp_apply_3p_deltas) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: player 3P root-motion hook (ApplyThirdPersonAnimDeltas) installed");
+        } else if (g_tramp_apply_3p_deltas) {
+            hook_unpatch(g_tramp_apply_3p_deltas);
+            g_tramp_apply_3p_deltas = NULL;
+        }
+    }
+}
+
 /* ---- FilterUserCmd detour -> on.player_input(player, cmd) ---- */
 
 static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
@@ -640,7 +1468,9 @@ static const sh_script_player_engine k_player_engine = {
     pe_get_water_level, pe_set_water_level,
     pe_get_move_type, pe_set_move_type,
     pe_is_crouching, pe_is_on_ground,
-    pe_get_view_angles, pe_set_view_angles
+    pe_get_view_angles, pe_set_view_angles,
+    pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
+    pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p
 };
 
 int sh_script_player_install(const uint8_t *module_base)
@@ -657,6 +1487,20 @@ int sh_script_player_install(const uint8_t *module_base)
         g_fn_set_grav = (set_gravity_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_APPLY_IMPULSE], &r) == SIG_OK)
         g_fn_impulse = (apply_impulse_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_PLAY_3P_ANIM], &r) == SIG_OK)
+        g_fn_play_3p = (play_3p_anim_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_HANDLE_3P_ANIM], &r) == SIG_OK)
+        g_fn_handle_3p = (handle_3p_anim_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_APPLY_3P_DELTAS], &r) == SIG_OK)
+        g_fn_apply_3p_deltas = (apply_3p_deltas_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_SET_3P_DELTA_FLAGS], &r) == SIG_OK)
+        g_fn_set_3p_flags = (set_3p_delta_flags_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_ALIGNED_ALIGN], &r) == SIG_OK)
+        g_fn_aligned_align = (aligned_align_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_ALIGNED_STOP_ANIM], &r) == SIG_OK)
+        g_fn_aligned_stop = (aligned_stop_anim_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_MD6_LOOKUP_ALIAS], &r) == SIG_OK)
+        g_fn_md6_lookup = (md6_lookup_alias_fn)r.addr;
     sh_script_player_set_engine(&k_player_engine);
     sh_script_player_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_INPUT, want_input_hook);
