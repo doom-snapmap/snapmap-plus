@@ -1,0 +1,144 @@
+{
+  "module": "audio",
+  "source": "script_api_audio.c",
+  "doc": "Plays and controls the game's sound through its Wwise audio engine; every sound a script starts is stopped when the map ends.",
+  "namespaces": [
+    {
+      "name": "audio", "global": true, "call": ".", "lua": "Audio",
+      "doc": "Wwise sound events, parameters, states, switches and sound sources. A source is an entity or a numeric game object id; leaving it out means the global source."
+    }
+  ],
+  "api": [
+    {
+      "name": "audio.id", "form": "field", "c": "l_audio_id",
+      "args": [
+        { "name": "name", "type": "string", "doc": "A Wwise event, state, switch or group name." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "The Wwise id of the name; 0 when it cannot be looked up." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Looks up the Wwise id of a name."
+    },
+    {
+      "name": "audio.post_event", "form": "field", "c": "l_audio_post_event",
+      "args": [
+        { "name": "event", "type": "string|integer", "doc": "A Wwise event name or its id." },
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, the sound comes from; the global source when left out." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "The playing id to pass to audio.stop_playing; 0 when nothing started." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Starts a Wwise sound event and returns its playing id."
+    },
+    {
+      "name": "audio.stop_playing", "form": "field", "c": "l_audio_stop_playing",
+      "args": [
+        { "name": "playing_id", "type": "integer", "doc": "A playing id from audio.post_event." },
+        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the sound was stopped." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Stops one playing sound, with an optional fade-out."
+    },
+    {
+      "name": "audio.stop_all", "form": "field", "c": "l_audio_stop_all",
+      "args": [
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, to silence; the global source when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the sounds were stopped." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Stops every sound playing on a source."
+    },
+    {
+      "name": "audio.set_rtpc", "form": "field", "c": "l_audio_set_rtpc",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of the Wwise real-time parameter." },
+        { "name": "value", "type": "number" },
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, to set it on; the global source when left out." },
+        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to move to the value over; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the value was set." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Sets a Wwise real-time parameter, optionally for one source and with a fade."
+    },
+    {
+      "name": "audio.set_state", "form": "field", "c": "l_audio_set_state",
+      "args": [
+        { "name": "group", "type": "string|integer", "doc": "The Wwise state group name or its id." },
+        { "name": "state", "type": "string|integer", "doc": "The state's name or its id." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the state was set; false when a name has no id." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Sets a Wwise state group to a state."
+    },
+    {
+      "name": "audio.set_switch", "form": "field", "c": "l_audio_set_switch",
+      "args": [
+        { "name": "group", "type": "string", "doc": "The Wwise switch group name." },
+        { "name": "state", "type": "string", "doc": "The switch's name." },
+        { "name": "source", "type": "entity|integer", "optional": true, "doc": "The entity, or numeric game object id, to set it on; the global source when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the switch was set." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Sets a Wwise switch group to a switch for a source."
+    },
+    {
+      "name": "audio.register_obj", "form": "field", "c": "l_audio_register_obj",
+      "args": [
+        { "name": "id", "type": "integer", "doc": "The numeric game object id to create." },
+        { "name": "flags", "type": "integer", "optional": true, "doc": "Wwise game object flags; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the object was registered." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Creates a custom sound source with a numeric id; it is removed when the map ends."
+    },
+    {
+      "name": "audio.unregister_obj", "form": "field", "c": "l_audio_unregister_obj",
+      "args": [
+        { "name": "id", "type": "integer", "doc": "The id given to audio.register_obj." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the object was removed." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Removes a custom sound source."
+    },
+    {
+      "name": "audio.set_position", "form": "field", "c": "l_audio_set_position",
+      "args": [
+        { "name": "source", "type": "entity|integer|nil", "doc": "The entity, or numeric game object id, to move; pass nil for the global source." },
+        { "name": "position", "type": "vec3", "doc": "World position; the game's own axes are converted for the audio engine." },
+        { "name": "forward", "type": "vec3", "optional": true, "doc": "The direction the source faces; 1, 0, 0 when left out." },
+        { "name": "up", "type": "vec3", "optional": true, "doc": "The source's up direction; 0, 0, 1 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the position was set." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Places a sound source at a world position and orientation."
+    },
+    {
+      "name": "audio.pcm_available", "form": "field", "c": "l_audio_pcm_available",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the game's audio-input callbacks can be reached." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Reports whether the game's audio-input (PCM) seam is available."
+    }
+  ]
+}

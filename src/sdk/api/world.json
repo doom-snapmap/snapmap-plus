@@ -1,0 +1,83 @@
+{
+  "module": "world",
+  "source": "script_api_world.c",
+  "doc": "Queries of the world around the script: nearby entities, line traces, the ground, the difficulty and development notes.",
+  "api": [
+    {
+      "name": "entities_near", "form": "global", "c": "l_entities_near",
+      "args": [
+        { "name": "center", "type": "vec3|entity", "doc": "A position or an entity." },
+        { "name": "radius", "type": "number", "doc": "Game units, 0 or more." }
+      ],
+      "returns": [
+        { "type": "entity[]", "doc": "every entity within the radius, nearest first" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entities within a radius of a point, nearest first."
+    },
+    {
+      "name": "trace", "form": "global", "c": "l_trace",
+      "args": [
+        { "name": "from", "type": "vec3|entity", "doc": "Where the line starts." },
+        { "name": "to", "type": "vec3|entity", "doc": "Where the line ends." },
+        { "name": "radius", "type": "number", "optional": true, "doc": "Makes the line thick by this many game units; 0 by default." },
+        { "name": "ignore", "type": "entity", "optional": true, "doc": "An entity the line passes through; when absent and from is an entity, that entity." },
+        { "name": "as", "type": "string", "optional": true, "doc": "\"demon\" also stops the line at blocking volumes that block demons." }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "{ position = vec3, normal = vec3, fraction = number (0 to 1 along the line), entity = the entity hit (absent for the world) }; nil when nothing is hit" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Traces a line, or a thick line, through the world and returns what it first hits."
+    },
+    {
+      "name": "sweep_body", "form": "method", "on": "entity", "c": "l_sweep_body",
+      "args": [
+        { "name": "to", "type": "vec3|entity", "doc": "Where the actor would finish." }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "The same { position, normal, fraction, entity } table as trace; nil when the path is clear or cannot be tested" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Sweeps a demon's body from where it stands to a point and returns what would stop it."
+    },
+    {
+      "name": "ground_below", "form": "global", "c": "l_nav_ground",
+      "args": [
+        { "name": "position", "type": "vec3|entity", "doc": "A position or an entity." }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "doc": "nil when there is no ground under it" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the point on the ground below a position, found by tracing straight down."
+    },
+    {
+      "name": "difficulty", "form": "global", "c": "l_difficulty",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil", "doc": "0 easy, 1 medium, 2 hard, 3 ultra-violent, 4 nightmare; nil when it cannot be read" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the game's difficulty."
+    },
+    {
+      "name": "noting", "form": "global", "c": "l_noting",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Tells whether a development tool is listening for notes."
+    },
+    {
+      "name": "note", "form": "global", "c": "l_note",
+      "args": [
+        { "name": "text", "type": "string", "doc": "Up to 4096 bytes." }
+      ],
+      "returns": [],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Hands one line of text to the development tool listening for notes, and does nothing when none listens."
+    }
+  ]
+}

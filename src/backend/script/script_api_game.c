@@ -134,12 +134,9 @@ static int l_decl(lua_State *L)
 
 static void open_decl(lua_State *L)
 {
-    static const luaL_Reg methods[] = {
-        { "get", d_get }, { "set", d_set }, { "fields", d_fields }, { "name", d_name }, { "type", d_type }, { NULL, NULL }
-    };
     luaL_newmetatable(L, "decl");
     lua_newtable(L);
-    luaL_setfuncs(L, methods, 0);
+    sh_script_api_fill(L, SH_API_NS_DECL);
     lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, d_eq);
     lua_setfield(L, -2, "__eq");
@@ -546,19 +543,14 @@ static int l_map_setting(lua_State *L)
     return 1;
 }
 
+#include "script_api_game.gen.h"
+
 void sh_script_api_game_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "run_event", l_event);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "queue_event", l_post);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "signal", l_signal);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "event_arguments", l_event_args);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "console_variable", l_cvar);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "map_setting", l_map_setting);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "decl", l_decl);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "entities", l_entities);
+    sh_script_api_add_rows(k_api_game, K_API_GAME_COUNT);
     sh_script_api_add_opener(open_decl);
     sh_script_api_add_closer(map_ended);
     sh_script_set_signal_ops(signal_known, signals_wanted);

@@ -1,0 +1,332 @@
+{
+  "module": "entity",
+  "source": "script_api_entity.c",
+  "doc": "The calls on any entity: its position, facing, velocity, health, animation and look, plus spawning, players, the map's environment and on-screen text.",
+  "namespaces": [
+    {
+      "name": "env_area", "global": false, "call": ":", "lua": "EnvironmentArea",
+      "doc": "A box of the world lit by one of this mod's environments, as environment_area returns it."
+    }
+  ],
+  "api": [
+    {
+      "name": "recolour", "form": "method", "on": "entity", "c": "l_recolour",
+      "args": [
+        { "name": "colours", "type": "table", "doc": "Regions primary, secondary, scratches, dirt and glow each take { r, g, b } with channels 0 to 1; pattern takes two such colours; seconds (0 to 3600) is the fade time." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when every colour parm was sent, false when the engine refused one, nil when the entity is gone or the game cannot be reached" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Changes the entity's customization colour regions (primary, secondary, pattern, scratches, dirt, glow), optionally fading over a number of seconds."
+    },
+    {
+      "name": "set_environment", "form": "global", "c": "l_set_environment",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments (environments/<name>.decl)." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when the environment is set, nil when it could not be (no room for another entity)" }
+      ],
+      "realm": "server", "teardown": "environment", "since": 1,
+      "doc": "Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment."
+    },
+    {
+      "name": "environment_area", "form": "global", "c": "l_environment_area",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of one of this mod's environments." },
+        { "name": "corner_a", "type": "vec3", "doc": "One corner of the box." },
+        { "name": "corner_b", "type": "vec3", "doc": "The opposite corner of the box." }
+      ],
+      "returns": [
+        { "type": "env_area|nil", "doc": "The area, or nil when the environment could not be applied." }
+      ],
+      "realm": "server", "teardown": "environment", "since": 1,
+      "doc": "Applies one of this mod's environments inside a box in the world and returns the area, whose remove() ends it."
+    },
+    {
+      "name": "clear_environment", "form": "global", "c": "l_clear_environment",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "always true" }
+      ],
+      "realm": "server", "teardown": "environment", "since": 1,
+      "doc": "Removes the environment set with set_environment, blending the level's own lighting back."
+    },
+    {
+      "name": "show_text", "form": "global", "c": "l_show_text",
+      "args": [
+        { "name": "player", "type": "player", "doc": "The player whose screen shows the text." },
+        { "name": "place", "type": "string", "doc": "\"top left\", \"top right\" or \"bottom\"." },
+        { "name": "text", "type": "string", "doc": "The text to show; an empty string removes the text in that place." },
+        { "name": "colour", "type": "table", "optional": true, "doc": "The text colour as { r, g, b } or { r, g, b, a }, each 0 to 1; white by default." },
+        { "name": "seconds", "type": "number", "optional": true, "doc": "How long to show the text, 0 to 1000000000; 0 or absent keeps it until replaced or removed." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the text was shown or removed, false when the player is gone or the game refused it" }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Shows a line of text in one of three places on a player's screen, optionally for a number of seconds."
+    },
+    {
+      "name": "spawn", "form": "global", "c": "l_spawn",
+      "args": [
+        { "name": "definition", "type": "string", "doc": "The name of one of this mod's entity definitions, or a game definition written native(name)." },
+        { "name": "position", "type": "vec3", "doc": "Where to spawn it." },
+        { "name": "yaw", "type": "number", "optional": true, "doc": "Facing in degrees; 0 by default." }
+      ],
+      "returns": [
+        { "type": "entity|nil", "doc": "The new entity, or nil when the game could not spawn it" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Spawns an entity from a definition at a position and facing, and returns it."
+    },
+    {
+      "name": "players", "form": "global", "c": "l_players",
+      "args": [],
+      "returns": [
+        { "type": "player[]", "doc": "every player in the map" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns a list of the players currently in the map."
+    },
+    {
+      "name": "position", "form": "method", "on": "entity", "c": "l_pos",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil", "doc": "nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entity's position in game units."
+    },
+    {
+      "name": "set_position", "form": "method", "on": "entity", "c": "l_set_pos",
+      "args": [
+        { "name": "position", "type": "vec3", "doc": "The new position in game units." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Moves the entity to a position, keeping its facing."
+    },
+    {
+      "name": "yaw", "form": "method", "on": "entity", "c": "l_yaw",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "degrees; nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the direction the entity faces, in degrees around the vertical axis."
+    },
+    {
+      "name": "set_yaw", "form": "method", "on": "entity", "c": "l_set_yaw",
+      "args": [
+        { "name": "yaw", "type": "number", "doc": "The new facing in degrees." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Turns the entity to face a direction in degrees around the vertical axis, keeping its position."
+    },
+    {
+      "name": "face_body", "form": "method", "on": "entity", "c": "l_face_body",
+      "args": [
+        { "name": "target", "type": "vec3|entity", "doc": "A position or an entity to turn toward." },
+        { "name": "blend", "type": "number", "optional": true, "doc": "How much of the way to turn this call, 0 to 1; 0.1 by default." },
+        { "name": "min_angle", "type": "number", "optional": true, "doc": "Degrees; no turn happens while the target is already within this angle of the facing; 0 by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the entity was turned" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around."
+    },
+    {
+      "name": "axis", "form": "method", "on": "entity", "c": "l_axis",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "{ forward, left, up }, each a vec3; nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entity's orientation as its forward, left and up direction vectors."
+    },
+    {
+      "name": "velocity", "form": "method", "on": "entity", "c": "l_velocity",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil", "doc": "game units per second; nil when it cannot be read" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entity's velocity."
+    },
+    {
+      "name": "set_velocity", "form": "method", "on": "entity", "c": "l_set_velocity",
+      "args": [
+        { "name": "velocity", "type": "vec3", "doc": "The new velocity in game units per second." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the entity's velocity."
+    },
+    {
+      "name": "health", "form": "method", "on": "entity", "c": "l_health",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entity's current health."
+    },
+    {
+      "name": "set_health", "form": "method", "on": "entity", "c": "l_set_health",
+      "args": [
+        { "name": "health", "type": "number", "doc": "The new health, 0 or more." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill."
+    },
+    {
+      "name": "alive", "form": "method", "on": "entity", "c": "l_alive",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "false when the entity is gone or its health is 0 or less" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the entity still exists and, for a demon or player, has health left."
+    },
+    {
+      "name": "definition", "form": "method", "on": "entity", "c": "l_def",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the name of the entity definition the entity was made from, as a script writes it."
+    },
+    {
+      "name": "distance", "form": "method", "on": "entity", "c": "l_distance",
+      "args": [
+        { "name": "to", "type": "vec3|entity", "doc": "A position or an entity." }
+      ],
+      "returns": [
+        { "type": "number|nil", "doc": "game units; nil when either end is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the straight-line distance from the entity to a position or another entity."
+    },
+    {
+      "name": "is_player", "form": "method", "on": "entity", "c": "l_is_player",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the entity is a player."
+    },
+    {
+      "name": "remove", "form": "method", "on": "entity", "c": "l_remove",
+      "args": [],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Removes the entity from the map."
+    },
+    {
+      "name": "view_angle_to", "form": "method", "on": "entity", "c": "l_view_angle_to",
+      "args": [
+        { "name": "target", "type": "vec3|entity", "doc": "A position or an entity." },
+        { "name": "from_eye", "type": "boolean", "optional": true, "doc": "For a player, measure from the eye instead of the body's position." }
+      ],
+      "returns": [
+        { "type": "number|nil", "doc": "degrees from 0 to 180; nil when it cannot be worked out" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target."
+    },
+    {
+      "name": "animation_state", "form": "method", "on": "entity", "c": "l_anim_state",
+      "args": [
+        { "name": "node", "type": "string", "doc": "An animWeb node, \"subweb/state\" or the state alone in the demon's current subweb." },
+        { "name": "via", "type": "string", "optional": true, "doc": "A node to pass through on the way." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Asks the entity to change to an animWeb animation node, optionally passing through another node first."
+    },
+    {
+      "name": "force_animation", "form": "method", "on": "entity", "c": "l_anim_force",
+      "args": [
+        { "name": "node", "type": "string", "doc": "An animWeb node, \"subweb/state\" or the state alone in the demon's current subweb." },
+        { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; 0 by default." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Forces the entity into an animWeb animation node, blending over a number of seconds."
+    },
+    {
+      "name": "animation_finished", "form": "method", "on": "entity", "c": "l_anim_finished",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when the entity is gone or the game cannot answer" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the animation last requested with animation_state or force_animation has finished."
+    },
+    {
+      "name": "current_animation", "form": "method", "on": "entity", "c": "l_anim_current",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "\"subweb/state\"; nil when the demon has none" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the animWeb node a demon is currently playing, or nil for any other entity."
+    },
+    {
+      "name": "animation_event", "form": "method", "on": "entity", "c": "l_anim_event",
+      "args": [
+        { "name": "event", "type": "string", "doc": "DEST_BLEND_START, DEST_REACHED, VIA_BLEND_IN_START, VIA_BLEND_OUT_START or FINISHED (an AWCMD_EVENT_ prefix is allowed)." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when that event has happened for the requested animation" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether a stage of a demon's requested animation has been reached; nil for any other entity."
+    },
+    {
+      "name": "tint", "form": "method", "on": "entity", "c": "l_tint",
+      "args": [
+        { "name": "red", "type": "number", "doc": "Channel from 0 to 16." },
+        { "name": "green", "type": "number", "doc": "Channel from 0 to 16." },
+        { "name": "blue", "type": "number", "doc": "Channel from 0 to 16." },
+        { "name": "seconds", "type": "number", "optional": true, "doc": "Fade time, 0 to 3600; 0 by default." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when the engine took the change, false when it did not, nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Tints the entity's colour, fading over a number of seconds."
+    },
+    {
+      "name": "glow", "form": "method", "on": "entity", "c": "l_glow",
+      "args": [
+        { "name": "red", "type": "number", "doc": "Channel from 0 to 64." },
+        { "name": "green", "type": "number", "doc": "Channel from 0 to 64." },
+        { "name": "blue", "type": "number", "doc": "Channel from 0 to 64." },
+        { "name": "seconds", "type": "number", "optional": true, "doc": "Fade time, 0 to 3600; 0 by default." },
+        { "name": "strength", "type": "number", "optional": true, "doc": "0 to 16; a soft 0.08 by default." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when the engine took the change, false when it did not, nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the entity glow in a colour, fading over a number of seconds."
+    },
+    {
+      "name": "env_area.remove", "form": "field", "c": "env_area_remove",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "environment", "since": 1,
+      "doc": "Ends the area so the level's own lighting returns inside its box."
+    }
+  ]
+}

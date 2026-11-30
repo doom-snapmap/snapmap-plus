@@ -645,12 +645,10 @@ static int l_unbind(lua_State *L) {
     return 1;
 }
 
+#include "script_api_pose.gen.h"
+
 void sh_script_pose_register(void) {
-    sh_script_api_add(SH_SCRIPT_API_METHOD,"joint_snapshot",l_joint_snapshot);
-    sh_script_api_add(SH_SCRIPT_API_METHOD,"animation_snapshot",l_animation_snapshot);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL,"pose_program",l_program);
-    sh_script_api_add(SH_SCRIPT_API_METHOD,"bind_pose",l_bind);
-    sh_script_api_add(SH_SCRIPT_API_METHOD,"unbind_pose",l_unbind);
+    sh_script_api_add_rows(k_api_pose, K_API_POSE_COUNT);
     sh_script_api_add_opener(open_pose);
     sh_script_api_on_frame(frame);
 }

@@ -503,6 +503,12 @@ out of date.
 `src/backend/script/script_sdk_lua.c` is generated from `src/sdk/lua/*.lua`: edit the Lua file and run
 `node tools/gen_script_sdk.js` (`--check` exits 1 when the generated file is stale).
 
+Every call a mod script can make is a row of the script API table, `src/sdk/api/*.json`
+([how to add one](../src/sdk/api/README.md)). `node tools/gen_script_api.js` generates from it
+`src/backend/script/script_api_*.gen.h` and `script_api_table.gen.[ch]`, the reference between the markers in
+[engine-api.md](engine-api.md) and the editor stubs in `src/sdk/lua/types/snapmap-plus.d.lua`: edit the row,
+run the generator and commit both. The backend build and the JavaScript tests stop on a stale file (`--check`).
+
 ## 11. Reporting security issues
 
 This tool injects into DOOM, so a vulnerability here is a supply-chain risk for everyone who installs a
@@ -520,7 +526,7 @@ release. **Do not open a public issue for a security problem.** Use GitHub's **p
 
 | `installer/` | `snapmap-plus.exe` — the Go install / update / uninstall CLI |
 | `tests/` | the native unit tests + `run-tests.ps1` |
-| `tools/` | the changelog parser (`changelog.py`), the release-notes drafter (`draft_changelog.py`), the published-release sync (`sync_release_notes.py`) and their tests, the package check (`bundle_guard.ps1`), the table generators (`gen_programs.js`, `gen_script_sdk.js`) and the signature tools; see [tools/README.md](../tools/README.md) |
+| `tools/` | the changelog parser (`changelog.py`), the release-notes drafter (`draft_changelog.py`), the published-release sync (`sync_release_notes.py`) and their tests, the package check (`bundle_guard.ps1`), the table generators (`gen_programs.js`, `gen_script_sdk.js`, `gen_script_api.js`) and the signature tools; see [tools/README.md](../tools/README.md) |
 | `CHANGELOG.md` | the user-facing release notes -- the single source every consumer reads |
 | `docs/` | contributor guides and cross-component contracts, indexed in [README.md](README.md) |
 | `build.ps1` | compile the DLLs → `build/` (backend + frontend; `-BackendOnly` for backend alone) |

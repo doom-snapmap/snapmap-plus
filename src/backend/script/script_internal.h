@@ -14,7 +14,6 @@
 #define SHS_REG_TIMERS   "snapmap-plus.timers"     /* timer id -> function or coroutine */
 #define SHS_REG_RUNS     "snapmap-plus.runs"       /* coroutine -> true, weak keys */
 #define SHS_REG_LOADED   "snapmap-plus.loaded"     /* require name -> value */
-#define SHS_REG_METHODS  "snapmap-plus.methods"    /* entity method name -> function */
 #define SHS_REG_NAMES    "snapmap-plus.names"      /* the last names sh_script_check_name resolved */
 #define SHS_NAME_SLOTS   8
 
@@ -123,6 +122,8 @@ void shs_log(shs_mod *m, const char *line);
 
 /* Open the sandboxed libraries into a new state (script_lib_base.c). */
 void shs_open_libs(lua_State *L, uint64_t seed);
+/* Add the rows of src/sdk/api/base.json (the clock, timers and native) to the API table (script_lib_base.c). */
+void shs_api_register_base(void);
 /* Load scripts/<relpath> of the mod as a text chunk and push the function;
  * on failure push the error message and return the Lua status. */
 int  shs_load_file(lua_State *L, shs_mod *m, const char *relpath);

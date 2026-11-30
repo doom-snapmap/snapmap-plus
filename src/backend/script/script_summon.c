@@ -224,8 +224,9 @@ static int l_release(lua_State *L)
     return 1;
 }
 
+#include "script_api_summon.gen.h"
+
 void sh_script_summon_register(void)
 {
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "summon", l_summon);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "release_summon", l_release);
+    sh_script_api_add_rows(k_api_summon, K_API_SUMMON_COUNT);
 }

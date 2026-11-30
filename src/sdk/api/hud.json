@@ -1,0 +1,153 @@
+{
+  "module": "hud",
+  "source": "script_api_hud.c",
+  "doc": "Drawing over the player's view: 2D shapes, images and text in on.hud_paint, and 3D debug lines in the world through draw3d.",
+  "namespaces": [
+    {
+      "name": "hud", "global": false, "call": ".", "lua": "Hud",
+      "doc": "The drawing surface on.hud_paint passes to its handler; what a handler draws lasts for one frame.",
+      "fields": [
+        { "name": "width", "type": "number", "doc": "The view's width in pixels." },
+        { "name": "height", "type": "number", "doc": "The view's height in pixels." }
+      ]
+    },
+    {
+      "name": "draw3d", "global": true, "call": ".", "lua": "Draw3d",
+      "doc": "Draws lines in the world during a Play; call it from any handler that runs each frame."
+    }
+  ],
+  "api": [
+    {
+      "name": "hud.rect", "form": "field", "c": "l_hud_rect",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge in pixels." },
+        { "name": "w", "type": "number", "doc": "Width in pixels." },
+        { "name": "h", "type": "number", "doc": "Height in pixels." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Fills a rectangle of the view with a colour."
+    },
+    {
+      "name": "hud.outline", "form": "field", "c": "l_hud_outline",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge in pixels." },
+        { "name": "w", "type": "number", "doc": "Width in pixels." },
+        { "name": "h", "type": "number", "doc": "Height in pixels." },
+        { "name": "thickness", "type": "number", "optional": true, "doc": "Line width in pixels; 2 when left out, and at least 1." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws the border of a rectangle."
+    },
+    {
+      "name": "hud.bar", "form": "field", "c": "l_hud_bar",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge in pixels." },
+        { "name": "w", "type": "number", "doc": "Full width of the bar in pixels." },
+        { "name": "h", "type": "number", "doc": "Height in pixels." },
+        { "name": "fraction", "type": "number", "doc": "How much of the bar is filled, 0 to 1; values outside are clamped." },
+        { "name": "fill", "type": "color", "optional": true, "doc": "The fill colour; opaque white when left out." },
+        { "name": "background", "type": "color", "optional": true, "doc": "The colour behind the fill; translucent black when left out." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a progress bar that is filled from the left by a fraction of its width."
+    },
+    {
+      "name": "hud.image", "form": "field", "c": "l_hud_image",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge in pixels." },
+        { "name": "w", "type": "number", "doc": "Width in pixels." },
+        { "name": "h", "type": "number", "doc": "Height in pixels." },
+        { "name": "material", "type": "string", "doc": "The name of the material to draw; nothing is drawn when it is empty." },
+        { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
+        { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a material as an image in a rectangle of the view."
+    },
+    {
+      "name": "hud.text", "form": "field", "c": "l_hud_text",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge of the text in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge of the text in pixels." },
+        { "name": "text", "type": "string", "doc": "What to write; nothing is drawn when it is empty." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Writes text on the view."
+    },
+    {
+      "name": "draw3d.line", "form": "field", "c": "l_draw3d_line",
+      "args": [
+        { "name": "from", "type": "vec3" },
+        { "name": "to", "type": "vec3" },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the line behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a line between two world positions for one frame."
+    },
+    {
+      "name": "draw3d.box", "form": "field", "c": "l_draw3d_box",
+      "args": [
+        { "name": "center", "type": "vec3" },
+        { "name": "half_extents", "type": "vec3", "doc": "Half the box's size along x, y and z." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the box behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws the edges of an axis-aligned box in the world for one frame."
+    },
+    {
+      "name": "draw3d.sphere", "form": "field", "c": "l_draw3d_sphere",
+      "args": [
+        { "name": "center", "type": "vec3" },
+        { "name": "radius", "type": "number", "doc": "In world units; nothing is drawn when it is 0 or less." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "segments", "type": "integer", "optional": true, "doc": "Lines per ring, 16 by default; clamped to 6..48." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the sphere behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a wireframe sphere of three rings in the world for one frame."
+    },
+    {
+      "name": "draw3d.arrow", "form": "field", "c": "l_draw3d_arrow",
+      "args": [
+        { "name": "from", "type": "vec3" },
+        { "name": "to", "type": "vec3", "doc": "Where the arrow points." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "depth_test", "type": "boolean", "optional": true, "doc": "true (the default) hides the arrow behind solid geometry; false draws it over everything." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a line with an arrowhead at its end in the world for one frame."
+    },
+    {
+      "name": "hud_paint", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "hud", "type": "hud" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "client", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler every frame with a drawing surface for shapes, images and text over the view."
+    }
+  ]
+}

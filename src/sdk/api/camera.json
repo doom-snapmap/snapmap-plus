@@ -1,0 +1,108 @@
+{
+  "module": "camera",
+  "source": "script_api_camera.c",
+  "doc": "The player's view: camera override, third-person body and animation, first-person hands, cinematic cameras, fades and letterbox.",
+  "api": [
+    {
+      "name": "third_person_body", "form": "method", "on": "player", "c": "l_third_person_body",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil", "doc": "The player's third-person body; nil when it has none." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Returns the entity that is the player's third-person body."
+    },
+    {
+      "name": "set_fp_hands", "form": "method", "on": "player", "c": "l_set_fp_hands",
+      "args": [
+        { "name": "enable", "type": "boolean", "doc": "true shows the first-person hands and weapon, false hides them." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the change was made." }
+      ],
+      "realm": "client", "teardown": "camera", "since": 1,
+      "doc": "Shows or hides the player's first-person hands."
+    },
+    {
+      "name": "set_camera", "form": "method", "on": "player", "c": "l_set_camera",
+      "args": [
+        { "name": "camera", "type": "entity", "optional": true, "doc": "A camera entity; nil or left out returns the view to the player." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the view was changed." }
+      ],
+      "realm": "client", "teardown": "camera", "since": 1,
+      "doc": "Makes the player's view come from a camera entity, or back from the player's own eyes when given none."
+    },
+    {
+      "name": "release_camera", "form": "method", "on": "player", "c": "l_release_camera",
+      "args": [
+        { "name": "camera", "type": "entity", "optional": true, "doc": "The camera to release; nil or left out returns the view to the player whatever camera is active." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the view was changed." }
+      ],
+      "realm": "client", "teardown": "camera", "since": 1,
+      "doc": "Releases a camera entity so the player's view comes from the player again."
+    },
+    {
+      "name": "fade_screen", "form": "method", "on": "player", "c": "l_fade_screen",
+      "args": [
+        { "name": "duration", "type": "number", "doc": "Seconds the fade takes." },
+        { "name": "from", "type": "color", "optional": true, "doc": "The colour the fade starts from; opaque black when left out." },
+        { "name": "to", "type": "color", "optional": true, "doc": "The colour the fade ends at; opaque black when left out." },
+        { "name": "hold", "type": "number", "optional": true, "doc": "Seconds the end colour is held; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the fade was started." }
+      ],
+      "realm": "client", "teardown": "camera", "since": 1,
+      "doc": "Fades the player's screen from one colour to another over a number of seconds."
+    },
+    {
+      "name": "fade_letterbox", "form": "method", "on": "player", "c": "l_fade_letterbox",
+      "args": [
+        { "name": "duration", "type": "number", "doc": "Seconds the fade takes." },
+        { "name": "from_ratio", "type": "number", "doc": "The letterbox size the fade starts from." },
+        { "name": "to_ratio", "type": "number", "doc": "The letterbox size the fade ends at." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the fade was started." }
+      ],
+      "realm": "client", "teardown": "camera", "since": 1,
+      "doc": "Fades the cinematic letterbox bars from one size to another over a number of seconds."
+    },
+    {
+      "name": "camera", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "view", "type": "table", "doc": "The frame's view: origin (vec3), angles (angles), fov (degrees across the screen) and drawviewer (true when the player's own body is drawn)." }
+        ],
+        "returns": [
+          { "type": "table|nil", "doc": "A table with any of origin, angles, fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler." }
+        ]
+      },
+      "compose": "exclusive", "realm": "client", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing."
+    },
+    {
+      "name": "player_anim", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "body", "type": "entity|nil", "doc": "The player's third-person body, or nil when it has none." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run." }
+        ]
+      },
+      "compose": "exclusive", "realm": "client", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler before the game updates the player's third-person animation; returning false takes over that animation."
+    }
+  ]
+}

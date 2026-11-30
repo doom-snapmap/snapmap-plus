@@ -1,0 +1,825 @@
+{
+  "module": "ai",
+  "source": "script_api_ai.c",
+  "doc": "Calls that give a script control of a demon: movement orders, aim, weapons, animation, pain, flight and wound display.",
+  "api": [
+    {
+      "name": "destructible", "form": "global", "c": "l_destructible",
+      "args": [
+        { "name": "entitydef", "type": "string", "doc": "This mod's entityDef name, as the mod names its own defs." },
+        { "name": "spec", "type": "table", "doc": "{ ignore_external = boolean, max_speed = number, max_spin = number, pieces = { { preset = 0 to 5, min, max, spin_min, spin_max, pitch, yaw, bottom, random = boolean, owner = boolean (default true), dir = vec3, speed, spin }, ... } }; pieces needs at least one entry." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the destructible was registered." },
+        { "type": "string|nil", "doc": "Why it was not registered, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Registers how each piece of the named entityDef is thrown when it breaks; the registration is dropped when the map ends."
+    },
+    {
+      "name": "move_to", "form": "method", "on": "ai", "c": "l_move_to",
+      "args": [
+        { "name": "pos", "type": "vec3" },
+        { "name": "tolerance", "type": "number", "optional": true, "doc": "Arrival distance in game units (inches), 0 to 4096; default 0." },
+        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }; strafe and aim_while_moving both keep aiming at the enemy while moving." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the order was given." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Orders the demon to walk or run to a position and takes it under script control."
+    },
+    {
+      "name": "move_to_entity", "form": "method", "on": "ai", "c": "l_move_to_entity",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "tolerance", "type": "number", "optional": true, "doc": "Arrival distance in game units (inches), 0 to 4096; default 0." },
+        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the order was given or is already standing." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Orders the demon to move to where an entity stands now, reissuing the order only when the entity has moved a fair distance since the last one."
+    },
+    {
+      "name": "pursue", "form": "method", "on": "ai", "c": "l_pursue",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "radius", "type": "number", "optional": true, "doc": "Distance in game units (inches) at which it counts as arrived, 0 to 4096." },
+        { "name": "flags", "type": "table", "optional": true, "doc": "{ run = boolean, strafe = boolean, aim_while_moving = boolean }." },
+        { "name": "stop_at_target", "type": "boolean", "optional": true, "doc": "True to stop on arrival; default false, which keeps following." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the order was given." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Orders the demon to follow a moving entity using the game's own pursuit of an entity goal."
+    },
+    {
+      "name": "stop", "form": "method", "on": "ai", "c": "l_stop",
+      "args": [],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Cancels the demon's current move and makes it stand idle."
+    },
+    {
+      "name": "move_done", "form": "method", "on": "ai", "c": "l_move_done",
+      "args": [],
+      "returns": [
+        { "name": "done", "type": "boolean|nil", "doc": "True when no move is running; nil when the demon is gone." },
+        { "name": "failed", "type": "boolean|nil", "doc": "True when the move ended without arriving." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reports whether the demon's last move order has finished and whether it failed."
+    },
+    {
+      "name": "face", "form": "method", "on": "ai", "c": "l_face",
+      "args": [
+        { "name": "target", "type": "entity|vec3", "doc": "An entity to face (its position with travel), or a position to turn toward." },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ travel = game units (inches), 0 or more }: how far the turn animation may step from where it starts." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Turns the demon to face an entity or a position, using a turn animation when it needs one."
+    },
+    {
+      "name": "aim_at", "form": "method", "on": "ai", "c": "l_aim_at",
+      "args": [
+        { "name": "target", "type": "entity|nil", "optional": true, "doc": "The entity to aim at; nil or absent stops aiming." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Aims the demon's weapon at an entity, or stops aiming when given nil."
+    },
+    {
+      "name": "set_enemy", "form": "method", "on": "ai", "c": "l_set_enemy",
+      "args": [
+        { "name": "enemy", "type": "entity|nil", "optional": true, "doc": "The new enemy; absent selects the closest player." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the demon's enemy to an entity, or to the closest player when none is given."
+    },
+    {
+      "name": "enemy", "form": "method", "on": "ai", "c": "l_enemy",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the demon's current enemy, or nil when it has none."
+    },
+    {
+      "name": "can_see", "form": "method", "on": "ai", "c": "l_can_see",
+      "args": [
+        { "name": "target", "type": "entity" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when the game cannot answer." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view."
+    },
+    {
+      "name": "angle_to", "form": "method", "on": "ai", "c": "l_angle_to",
+      "args": [
+        { "name": "target", "type": "entity|vec3" }
+      ],
+      "returns": [
+        { "type": "number|nil", "doc": "Degrees from the demon's facing, -180 to 180, positive to its left." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the angle in degrees between the demon's facing and an entity or position."
+    },
+    {
+      "name": "aware", "form": "method", "on": "ai", "c": "l_aware",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the demon is aware of its enemy."
+    },
+    {
+      "name": "awareness", "form": "method", "on": "ai", "c": "l_awareness",
+      "args": [
+        { "name": "target", "type": "entity|nil", "optional": true, "doc": "The entity to ask about; absent means the demon's enemy." }
+      ],
+      "returns": [
+        { "type": "string|nil", "doc": "\"unaware\", \"lost\", \"suspected\" or \"confirmed\"; nil when there is no one to be aware of." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns how aware the demon is of an entity, or of its enemy when none is named."
+    },
+    {
+      "name": "path_length", "form": "method", "on": "ai", "c": "l_path_length",
+      "args": [
+        { "name": "target", "type": "entity|vec3" }
+      ],
+      "returns": [
+        { "type": "number|nil", "doc": "Length along the route in game units (inches); nil with a reason when unknown." },
+        { "type": "string|nil", "doc": "\"searching\", \"no path\" or \"unavailable\" when the length is nil." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns how far the demon would walk to reach an entity or position, asking the game's navigation."
+    },
+    {
+      "name": "can_reach", "form": "method", "on": "ai", "c": "l_can_reach",
+      "args": [
+        { "name": "target", "type": "entity|vec3" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil while the game is still searching." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the game's navigation finds a path from the demon to an entity or position."
+    },
+    {
+      "name": "find_position", "form": "method", "on": "ai", "c": "l_find_position",
+      "args": [
+        { "name": "settings", "type": "table", "optional": true, "doc": "{ target = entity or vec3 (default the demon's enemy), min, max, ideal = distances in game units (inches), count = candidate points (default 8), path_weight = number, max_path = longest walk in game units (0 no limit), visible = boolean (default true) }." }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "doc": "The best position found." },
+        { "type": "string|nil", "doc": "\"searching\" or \"none\" when no position is returned." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to."
+    },
+    {
+      "name": "trigger", "form": "method", "on": "ai", "c": "l_trigger",
+      "args": [
+        { "name": "on", "type": "boolean", "doc": "True pulls the trigger, false releases it." },
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Pulls or releases the trigger of the weapon in one of the demon's hands."
+    },
+    {
+      "name": "trigger_pulled", "form": "method", "on": "ai", "c": "l_trigger_pulled",
+      "args": [
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the trigger of the weapon in a hand is held, as during a burst."
+    },
+    {
+      "name": "equip", "form": "method", "on": "ai", "c": "l_equip",
+      "args": [
+        { "name": "item", "type": "string|integer", "doc": "The item's decl name as the demon's startingInventory names it, or its inventory index starting at 0." }
+      ],
+      "returns": [
+        { "type": "string|nil", "doc": "\"left\" or \"right\", the hand the item went to; nil when unknown." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Puts an item from the demon's inventory in its hand."
+    },
+    {
+      "name": "laser", "form": "method", "on": "ai", "c": "l_laser",
+      "args": [
+        { "name": "tag", "type": "string", "doc": "A model tag name (letters, digits, _ / and . only)." },
+        { "name": "on", "type": "boolean" }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Shows or hides the demon's laser targeter lasers at a model tag."
+    },
+    {
+      "name": "laser_sweep", "form": "method", "on": "ai", "c": "l_laser_sweep",
+      "args": [
+        { "name": "name", "type": "string", "doc": "A sweep name of the demon's laser targeter decl." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Starts a named sweep of the demon's laser targeter."
+    },
+    {
+      "name": "focus_tag", "form": "method", "on": "ai", "c": "l_focus_tag",
+      "args": [
+        { "name": "tag", "type": "string|nil", "optional": true, "doc": "A tag of the demon's model; nil or absent returns to the default." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the demon aim from a named model tag, or back from the default when given nil."
+    },
+    {
+      "name": "turn_done", "form": "method", "on": "ai", "c": "l_turn_done",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when facing the last face target or when no face order stands; nil while the target is gone." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the demon now faces the target of its last face order."
+    },
+    {
+      "name": "laser_state", "form": "method", "on": "ai", "c": "l_laser_state",
+      "args": [
+        { "name": "tag", "type": "string", "doc": "A model tag name." },
+        { "name": "on", "type": "boolean" }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Shows or hides the lasers at a tag as an attack animation's own frame command does."
+    },
+    {
+      "name": "recoil", "form": "method", "on": "ai", "c": "l_recoil",
+      "args": [
+        { "name": "weight", "type": "number", "doc": "0 for no recoil to 1 for full recoil." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets how strongly the demon's weapon recoil animation plays."
+    },
+    {
+      "name": "weapon_ready", "form": "method", "on": "ai", "c": "l_weapon_ready",
+      "args": [
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the weapon in a hand may fire again after its wait between bursts."
+    },
+    {
+      "name": "weapon_use", "form": "method", "on": "ai", "c": "l_weapon_use",
+      "args": [
+        { "name": "name", "type": "string", "doc": "An entry name of the behaviour decl's weaponUseBehaviorList." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "False when the list has no such entry." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Selects a named weapon use behavior from the demon's behavior decl."
+    },
+    {
+      "name": "aim_point", "form": "method", "on": "ai", "c": "l_aim_point",
+      "args": [
+        { "name": "pos", "type": "vec3|nil", "optional": true, "doc": "The position to aim at; nil or absent stops aiming." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Aims the demon's weapon at a fixed position, or stops aiming when given nil."
+    },
+    {
+      "name": "animation_fits", "form": "method", "on": "ai", "c": "l_anim_valid",
+      "args": [
+        { "name": "node", "type": "string", "doc": "An animWeb node as \"subweb/state\"." },
+        { "name": "tests", "type": "string", "optional": true, "doc": "Space-separated test words such as \"TF_BOUNDS TF_NAV_ENDPOINT\"; default VALIDATE_ANIM_DELTA." },
+        { "name": "side", "type": "integer", "optional": true, "doc": "One animation of the node to test, 0 to 63; absent tries them all." },
+        { "name": "seed", "type": "integer", "optional": true, "doc": "A shuffle seed from 1 for the order the animations are tried." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when an animation fits; false when none does; nil when unknown." },
+        { "type": "integer|string|nil", "doc": "The index of the animation that fits, or \"searching\" or \"no such node\" when the first value is nil." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands."
+    },
+    {
+      "name": "force_animation_via", "form": "method", "on": "ai", "c": "l_anim_force_via",
+      "args": [
+        { "name": "dest", "type": "string", "doc": "The animWeb node to end in, as \"subweb/state\"." },
+        { "name": "via", "type": "string", "doc": "The animWeb node to play first, as \"subweb/state\"." },
+        { "name": "blend", "type": "number", "optional": true, "doc": "Blend time in seconds, 0 or more; default 0." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Plays one animation node at once whatever the web is doing, then continues to a destination node."
+    },
+    {
+      "name": "firing_position", "form": "method", "on": "ai", "c": "l_firing_position",
+      "args": [
+        { "name": "settings", "type": "table", "doc": "{ target = entity or vec3 (default the demon's enemy), kind = \"any\", \"new\", \"superior\" or \"reposition\", min, max, ideal = distances in game units (inches), visible = boolean (default true), count = candidate points, path_weight = number, parms }." }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "doc": "The position found." },
+        { "type": "string|nil", "doc": "\"searching\", \"none\" or \"unavailable\" when no position is returned." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Asks the game's own position search for a place from which the demon can fire at a target."
+    },
+    {
+      "name": "path_points", "form": "method", "on": "ai", "c": "l_path_points",
+      "args": [
+        { "name": "target", "type": "entity|vec3" },
+        { "name": "with_length", "type": "boolean", "optional": true, "doc": "True to return the path length as a second value." }
+      ],
+      "returns": [
+        { "type": "vec3[]|nil", "doc": "The points of the walking route; nil when unavailable." },
+        { "type": "number|string|nil", "doc": "The route length in game units (inches) when with_length is set; else \"searching\", \"no path\" or \"unavailable\" when the points are nil." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the points of the route the demon would walk to an entity or position."
+    },
+    {
+      "name": "spline_clear", "form": "method", "on": "ai", "c": "l_spline_clear",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "spline", "type": "table", "doc": "{ times = {0..1 rising}, values = {numbers}, roll = degrees from -360 to 360 (default 90, left) }, or knots { { t =, v = }, ... }." },
+        { "name": "seconds", "type": "number", "doc": "How many seconds ahead to predict the target's position; 0 or more." },
+        { "name": "flags", "type": "string", "optional": true, "doc": "Only \"TF_NAV_GROUND\":   every point must stand on the ground." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when the curve is clear; false when blocked; nil when unknown." },
+        { "type": "vec3[]", "doc": "The curve's points, returned only when the first value is true." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tests whether a curved path from the demon to where a target will be is free of world geometry."
+    },
+    {
+      "name": "clear_walk_line", "form": "method", "on": "ai", "c": "l_clear_walk_line",
+      "args": [
+        { "name": "target", "type": "entity|vec3" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when the demon or target cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry."
+    },
+    {
+      "name": "reset_motion_correction", "form": "method", "on": "ai", "c": "l_reset_motion_correction",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Clears the game's correction of the demon's animated motion."
+    },
+    {
+      "name": "on_ground", "form": "method", "on": "ai", "c": "l_on_ground",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when grounded, false when airborne, nil when a different physics body is active." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the demon is standing on the ground."
+    },
+    {
+      "name": "flight_enabled", "form": "method", "on": "ai", "c": "l_flight_enabled",
+      "args": [
+        { "name": "enabled", "type": "boolean", "optional": true, "doc": "True or false to switch flight; absent only reads it." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "The flight switch; nil when the demon has no flight controller." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Reads or sets whether a flying demon's flight controller is on."
+    },
+    {
+      "name": "flight_traversal", "form": "method", "on": "ai", "c": "l_flight_traversal",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether a flying demon is in the middle of a flight traversal."
+    },
+    {
+      "name": "level_flight", "form": "method", "on": "ai", "c": "l_level_flight",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether a flying demon is flying level."
+    },
+    {
+      "name": "flight_bank", "form": "method", "on": "ai", "c": "l_flight_bank",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "The bank the game reports; nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns how far a flying demon is banked."
+    },
+    {
+      "name": "flight_traversals_ahead", "form": "method", "on": "ai", "c": "l_flight_traversals_ahead",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether a flying demon's route still has a traversal ahead."
+    },
+    {
+      "name": "charge_destination", "form": "method", "on": "ai", "c": "l_charge_destination",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil", "doc": "The charge's destination; nil when the demon is not charging." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the point a charging demon is heading for."
+    },
+    {
+      "name": "configure_charge", "form": "method", "on": "ai", "c": "l_configure_charge",
+      "args": [
+        { "name": "settings", "type": "table", "doc": "All eight numbers are required: { maxSpeed, acceleration, arrivalRadius, explosionRadius, trackingDuration, facingBasedTrackingDelay, maxStuckTime, trackingAngle }; trackingAngle is degrees, 0 to 180." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the settings were applied." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the parameters of a charging demon's charge attack."
+    },
+    {
+      "name": "detonate", "form": "method", "on": "ai", "c": "l_detonate",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the demon detonated." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes a charging demon explode at once."
+    },
+    {
+      "name": "flight_area", "form": "method", "on": "ai", "c": "l_flight_area",
+      "args": [
+        { "name": "pos", "type": "vec3" },
+        { "name": "max_distance", "type": "number", "optional": true, "doc": "Largest accepted distance from pos in game units (inches), 0 or more; default 0, which accepts only a point already inside the area." }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "doc": "The nearest point of the demon's flight map; nil when none is within max_distance." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Finds the point of a flying demon's flight map nearest to a position."
+    },
+    {
+      "name": "monster_type", "form": "method", "on": "entity", "c": "l_monster_type",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "The game's monster type name such as \"AI_MONSTER_BARON\"; nil for an entity that is not a demon." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the game's monster type of a demon, or nil for any other entity."
+    },
+    {
+      "name": "pain_string", "form": "method", "on": "ai", "c": "l_pain_string",
+      "args": [
+        { "name": "text", "type": "string|nil", "optional": true, "doc": "A pain graph string (letters, digits, _ and . only); nil or empty gives the choice back to the game." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the demon pick its pain animations among those tagged with a pain graph string."
+    },
+    {
+      "name": "block_pain", "form": "method", "on": "ai", "c": "l_block_pain",
+      "args": [
+        { "name": "reaction", "type": "string", "doc": "A pain reaction name such as \"PAIN_FALTER\" (the PAIN_ prefix may be left off)." },
+        { "name": "seconds", "type": "number", "doc": "How long to block it, 0 to 600." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Stops the game's damage table from choosing a pain reaction for the demon for a number of seconds."
+    },
+    {
+      "name": "request_pain", "form": "method", "on": "ai", "c": "l_request_pain",
+      "args": [
+        { "name": "reaction", "type": "string", "doc": "A pain reaction name such as \"PAIN_FALTER\" (the PAIN_ prefix may be left off)." },
+        { "name": "damage", "type": "number", "optional": true, "doc": "The damage the pain answers, 0 to 1e9; sets its intensity." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the demon took the pain." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked."
+    },
+    {
+      "name": "fire_mode", "form": "method", "on": "ai", "c": "l_fire_mode",
+      "args": [
+        { "name": "mode", "type": "string|integer", "optional": true, "doc": "A fire mode name (HOLDFIRE, WEAPON_EXPLICIT_RELEASE, WEAPON, FIREWHENREADY, SPRAYWHENREADY, with or without AIFIREMODE_) or its number 0 to 4; absent reads the current modes." }
+      ],
+      "returns": [
+        { "type": "string|boolean|nil", "doc": "With a mode: true when it ran. Without: the mode the script set, as a name." },
+        { "type": "string|nil", "doc": "Without a mode: the mode an animation set, as a name." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument."
+    },
+    {
+      "name": "pull_trigger", "form": "method", "on": "ai", "c": "l_pull_trigger",
+      "args": [
+        { "name": "check", "type": "boolean", "optional": true, "doc": "True to run the game's fire check first." },
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when the trigger is now held; nil when there is no weapon." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Pulls a weapon's trigger through the demon's fire control."
+    },
+    {
+      "name": "release_trigger", "form": "method", "on": "ai", "c": "l_release_trigger",
+      "args": [
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Releases the trigger of the weapon in a hand."
+    },
+    {
+      "name": "muzzle_on_target", "form": "method", "on": "ai", "c": "l_muzzle_on_target",
+      "args": [
+        { "name": "test", "type": "string", "optional": true, "doc": "\"pull\" (default), \"firing\" or \"plain\":   which radius weight the game's muzzle test uses." },
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when the muzzle points at the aim focus; nil when the test cannot run." },
+        { "type": "table", "doc": "{ focus_valid = boolean, point = vec3, radius = number, precision = string, require_muzzle = boolean (when known), tracking = boolean, body_rotation = boolean }: the focus state the test read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read."
+    },
+    {
+      "name": "focus", "form": "method", "on": "ai", "c": "l_focus",
+      "args": [
+        { "name": "target", "type": "entity|vec3|nil", "optional": true, "doc": "An entity to track, a position to aim at, or nil or absent to clear the focus." },
+        { "name": "aim_point", "type": "string", "optional": true, "doc": "Where on an entity to aim, an aimPoint name such as \"BEST\" (the AIMPOINT_ prefix may be left off); default CENTER." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "False when the entity is not a usable focus (the focus is cleared); nothing when the demon or target is gone." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the aim focus the demon's fire control needs, so its muzzle test can pass."
+    },
+    {
+      "name": "hold", "form": "method", "on": "ai", "c": "l_hold",
+      "args": [
+        { "name": "turn", "type": "string", "optional": true, "doc": "\"RELAXED\", \"COMBAT\" (default) or \"INCOVER\":   the turn type of the idle." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "True when the demon will turn in place toward its aim focus; nil when it could not be taken over." },
+        { "type": "string|nil", "doc": "The reason it will not turn, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Ends the demon's move and holds it idle so its body turns toward the aim focus."
+    },
+    {
+      "name": "tracking", "form": "method", "on": "ai", "c": "l_tracking",
+      "args": [
+        { "name": "enabled", "type": "boolean", "optional": true, "doc": "The new state; absent reads it." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "The head and aim tracking switch, or whether the change ran; nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Reads or sets the demon's head and aim tracking, which the aim point needs to be valid."
+    },
+    {
+      "name": "body_rotation", "form": "method", "on": "ai", "c": "l_body_rotation",
+      "args": [
+        { "name": "enabled", "type": "boolean", "optional": true, "doc": "The new state; absent reads it." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "The body rotation switch, or whether the change ran; nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Reads or sets whether the demon's body may turn in place."
+    },
+    {
+      "name": "laser_add", "form": "method", "on": "ai", "c": "l_laser_add",
+      "args": [
+        { "name": "tag", "type": "string", "doc": "A model tag name." },
+        { "name": "ribbon", "type": "string", "optional": true, "doc": "A ribbon decl name; default the targeter decl's own ribbon." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the laser was added (starting off)." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Gives the demon's laser targeter a laser at a model tag, drawn as a ribbon from the tag to what it hits."
+    },
+    {
+      "name": "laser_remove", "form": "method", "on": "ai", "c": "l_laser_remove",
+      "args": [
+        { "name": "tag", "type": "string", "doc": "A model tag name." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when a laser was removed." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Removes the laser at a model tag from the demon's laser targeter."
+    },
+    {
+      "name": "rear_footsteps", "form": "method", "on": "ai", "c": "l_rear_footsteps",
+      "args": [
+        { "name": "front", "type": "string", "doc": "The projectileImpactEffect footstep table the gait normally uses." },
+        { "name": "rear", "type": "string", "doc": "The projectileImpactEffect footstep table to play for the rear feet instead." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the swap was set." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Plays a different footstep table for the demon's rear feet than for its front feet."
+    },
+    {
+      "name": "wound_hides", "form": "method", "on": "entity", "c": "l_wound_hides",
+      "args": [
+        { "name": "wound", "type": "string", "doc": "A gorewounds decl name." },
+        { "name": "meshes", "type": "string[]", "doc": "Names of the model meshes to hide." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the hide list was set." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Hides the named meshes of a demon or gore entity when the game shows a gore wound."
+    },
+    {
+      "name": "wound_effect", "form": "method", "on": "entity", "c": "l_wound_effect",
+      "args": [
+        { "name": "wound", "type": "string", "doc": "A gorewounds decl name." },
+        { "name": "condition", "type": "string", "doc": "The name of the effect condition to start when the wound opens." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the effect was registered." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Registers an effect that starts when a gore wound actually opens on a demon or gore entity."
+    },
+    {
+      "name": "wound_disables_hit_group", "form": "method", "on": "ai", "c": "l_wound_disables_hit_group",
+      "args": [
+        { "name": "wound", "type": "string", "doc": "A gorewounds decl name." },
+        { "name": "group", "type": "string", "doc": "A hit group name of the demon." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the registration was made." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes a hit group stop taking hits once a gore wound opens on the demon."
+    },
+    {
+      "name": "held", "form": "method", "on": "ai", "c": "l_held",
+      "args": [
+        { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
+      ],
+      "returns": [
+        { "type": "string|nil", "doc": "The held item's decl name as equip takes it; nil when the hand is empty." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the item the demon holds in a hand."
+    },
+    {
+      "name": "posed_legs", "form": "method", "on": "ai", "c": "l_posed_legs",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the leg rig took over." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Lets a demon whose clips pose their own legs drive its leg rig from the blended clips, so added layers carry through; call once after spawn."
+    },
+    {
+      "name": "fk_reference_pose", "form": "method", "on": "ai", "c": "l_fk_reference_pose",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the reference pose is in use." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the demon's fk effectors take their reference pose from their fkGraph's reference animation; call once after spawn."
+    },
+    {
+      "name": "eternal_interrupts", "form": "method", "on": "ai", "c": "l_eternal_interrupts",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when set." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the demon's animation orders blend over a running blend the way DOOM Eternal's do, instead of waiting; call once after spawn."
+    },
+    {
+      "name": "wound_damage_counts", "form": "method", "on": "ai", "c": "l_wound_damage_counts",
+      "args": [
+        { "name": "enabled", "type": "boolean", "doc": "True counts each wound's own damage; false keeps the game's rule." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when set." },
+        { "type": "string|nil", "doc": "Why not, when the first value is false." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes each gore wound open on the damage that landed in its own spheres instead of on the whole damage group's lost health."
+    },
+    {
+      "name": "snapmap_order", "form": "method", "on": "ai", "c": "l_snapmap_order",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "{ kind = \"path\" | \"entity\" | \"position\", target = entity (path: first node), pos = vec3 (position) }; nil when no order waits." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Takes the order SnapMap's Follow action gave the demon, removing it from the demon's memory so the game's own behavior never sees it."
+    },
+    {
+      "name": "native_follow_path", "form": "method", "on": "ai", "c": "l_native_follow_path",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True while the game's own behavior is following the path." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Leaves a SnapMap Follow Path order for the game's own behavior to run and reports whether it still holds the demon."
+    },
+    {
+      "name": "release", "form": "method", "on": "ai", "c": "l_release",
+      "args": [
+        { "name": "scripted_combat", "type": "boolean", "optional": true, "doc": "True when the script keeps control of combat." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the demon was handed back." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Hands the demon back to its own behavior and drops any held order, forced animation, facing or move, until the script next commands it."
+    },
+    {
+      "name": "reclaim", "form": "method", "on": "ai", "c": "l_reclaim",
+      "args": [
+        { "name": "scripted_combat", "type": "boolean", "optional": true, "doc": "True when the script takes control of combat too." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the script now owns the demon's body." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Takes script control of the demon's body back from its own behavior and reports whether the body is ready."
+    },
+    {
+      "name": "anim_variable", "form": "method", "on": "ai", "c": "l_anim_variable",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The animWeb variable name, such as \"hangoutIndex\" (letters, digits and _ only)." },
+        { "name": "value", "type": "number", "doc": "The value, from -1e9 to 1e9." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "False when the web has no such variable." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets a variable of the demon's animation web by name."
+    },
+    {
+      "name": "relations", "form": "method", "on": "ai", "c": "l_relations",
+      "args": [],
+      "returns": [
+        { "type": "table[]|nil", "doc": "A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the demon's relations to the entities it senses, with how aware it is of each."
+    },
+    {
+      "name": "off_limits", "form": "method", "on": "entity", "c": "l_off_limits",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "doc": "nil when the entity is not an actor or is gone." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is."
+    }
+  ]
+}

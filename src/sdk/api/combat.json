@@ -1,0 +1,308 @@
+{
+  "module": "combat",
+  "source": "script_api_combat.c",
+  "doc": "Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a demon is in.",
+  "api": [
+    {
+      "name": "hitscan", "form": "global", "c": "l_hitscan",
+      "args": [
+        { "name": "from", "type": "vec3|entity", "doc": "where the shot starts" },
+        { "name": "direction", "type": "vec3", "doc": "need not be unit length, must not be zero" },
+        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
+        { "name": "range", "type": "number", "optional": true, "doc": "game units, at least 1; default 8192" },
+        { "name": "attacker", "type": "entity", "optional": true, "doc": "one of the mod's entities; default the world" }
+      ],
+      "returns": [
+        { "type": "table|nil", "name": "hit", "doc": "nil when nothing is hit; else { position = vec3, normal = vec3, entity = entity (only when an entity was hit) }" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Fires an instant ray from a point along a direction, damages the entity it hits, and answers where the ray ended."
+    },
+    {
+      "name": "radius_damage", "form": "global", "c": "l_radius_damage",
+      "args": [
+        { "name": "center", "type": "vec3|entity" },
+        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
+        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok", "doc": "false when the damage could not be queued" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Deals area damage around a point as the damage decl describes, credited to the attacker."
+    },
+    {
+      "name": "damage", "form": "global", "c": "l_damage",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
+        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" },
+        { "name": "from", "type": "vec3|entity", "optional": true, "doc": "where the damage comes from, which sets its direction; default the attacker, or just above the target" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "landed", "doc": "true when the target's health fell (or, for an entity without health, when the damage ran)" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Deals damage from a damage decl to one entity, credited to the attacker."
+    },
+    {
+      "name": "explode", "form": "global", "c": "l_explode",
+      "args": [
+        { "name": "position", "type": "vec3|entity" },
+        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
+        { "name": "effect", "type": "string", "optional": true, "doc": "name of one of this mod's entityDefs, spawned at the position" },
+        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" }
+      ],
+      "returns": [
+        { "type": "entity|nil", "name": "effect", "doc": "the spawned effect entity, or nil when no effect was given or it could not be made" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Deals area damage at a point and optionally spawns an effect entity there."
+    },
+    {
+      "name": "play_effect", "form": "global", "c": "l_fx",
+      "args": [
+        { "name": "target", "type": "entity|string", "doc": "an entity (start one of its own effects) or the name of one of this mod's effect entities (spawn it)" },
+        { "name": "where", "type": "string|vec3|entity", "doc": "with an entity target: the FX_ condition name; with an effect name: the position, or an entity to attach the effect to" },
+        { "name": "direction_or_joint", "type": "vec3|string|table", "optional": true, "doc": "with an effect name: the direction the effect faces, a joint name when attached to an entity, or the options table" },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ colour = { red, green, blue } } tints this play of an effect" }
+      ],
+      "returns": [
+        { "type": "boolean|entity|nil", "name": "result", "doc": "boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity."
+    },
+    {
+      "name": "move_effect", "form": "global", "c": "l_fx_move",
+      "args": [
+        { "name": "effect", "type": "entity", "doc": "an effect made by play_effect with a position" },
+        { "name": "position", "type": "vec3" },
+        { "name": "direction", "type": "vec3", "optional": true, "doc": "the direction the effect faces" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Moves, and optionally turns, an effect entity that play_effect spawned at a position."
+    },
+    {
+      "name": "stop_effect", "form": "global", "c": "l_fx_stop",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "condition", "type": "string", "optional": true, "doc": "the FX_ condition it was started with; omit to remove an effect spawned at a position" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Stops an effect condition on an entity, or removes an effect entity spawned at a position."
+    },
+    {
+      "name": "end_effects_at_once", "form": "global", "c": "l_fx_hard_stops",
+      "args": [
+        { "name": "effect", "type": "string", "optional": true, "doc": "name of one of this mod's fx decls; default all of the mod's fx decls" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok", "doc": "true when the rule is in place" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes stopped effects of this mod end at once instead of fading out."
+    },
+    {
+      "name": "sound", "form": "global", "c": "l_sound",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "sound", "type": "string", "doc": "name of a sound decl" },
+        { "name": "channel", "type": "string", "optional": true, "doc": "any, voice, body, weapon or item; default any" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "started" }
+      ],
+      "realm": "server", "teardown": "audio", "since": 1,
+      "doc": "Plays a sound decl from an entity on one of its sound channels."
+    },
+    {
+      "name": "damage", "form": "method", "on": "entity", "c": "l_damage",
+      "args": [
+        { "name": "damage", "type": "string", "doc": "name of a damage decl" },
+        { "name": "attacker", "type": "entity", "optional": true, "doc": "default the world" },
+        { "name": "from", "type": "vec3|entity", "optional": true, "doc": "where the damage comes from, which sets its direction; default the attacker, or just above the target" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "landed", "doc": "true when the entity's health fell (or, for an entity without health, when the damage ran)" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Deals damage from a damage decl to this entity, credited to the attacker."
+    },
+    {
+      "name": "tag", "form": "method", "on": "entity", "c": "l_tag",
+      "args": [
+        { "name": "name", "type": "string", "doc": "a tag of a demon's model, else a joint name" }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "name": "position", "doc": "world position; nil when the entity has no such tag or joint" },
+        { "type": "vec3|nil", "name": "forward", "doc": "the direction the tag or joint faces" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Answers the world position and facing of a model tag or joint of this entity."
+    },
+    {
+      "name": "tag_frame", "form": "method", "on": "entity", "c": "l_tag_frame",
+      "args": [
+        { "name": "name", "type": "string", "doc": "a model tag name" }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "name": "origin", "doc": "nil when the entity has no such tag" },
+        { "type": "vec3", "name": "forward" },
+        { "type": "vec3", "name": "left" },
+        { "type": "vec3", "name": "up" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Answers the world position and the full forward, left and up axes of a demon's model tag."
+    },
+    {
+      "name": "draw_ribbon", "form": "method", "on": "entity", "c": "l_draw_ribbon",
+      "args": [
+        { "name": "points", "type": "vec3[]", "doc": "2 to 128 points along the ribbon" },
+        { "name": "color", "type": "color", "optional": true, "doc": "default white; four channels each 0 to 1" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "drawn" }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a ribbon through a list of points this frame using the emitter entity's ribbon decl for width and material."
+    },
+    {
+      "name": "draw_ribbon_strip", "form": "method", "on": "entity", "c": "l_draw_ribbon_strip",
+      "args": [
+        { "name": "knots", "type": "table", "doc": "2 to 128 knots, each { left_vec3, right_vec3, u, [color] } with u the texture coordinate along the strip" },
+        { "name": "v", "type": "table", "doc": "{ v_start, v_end }, the texture coordinate across the strip" },
+        { "name": "flipbook", "type": "table", "optional": true, "doc": "{ cell, blend }: a flipbook cell 0 to 255 and a blend 0 to 1; a knot may then give width as a named field" },
+        { "name": "view_offset", "type": "table", "optional": true, "doc": "{ origin = vec3, distance = number }: shifts the strip toward the viewer by distance game units" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "drawn" }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl."
+    },
+    {
+      "name": "pain", "form": "method", "on": "entity", "c": "l_pain",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "name": "reaction", "doc": "the pain reaction name such as PAIN_FALTER, or nil when none is playing" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Answers the pain reaction a demon is playing now."
+    },
+    {
+      "name": "twitch_response", "form": "method", "on": "ai", "c": "l_twitch_response",
+      "args": [
+        { "name": "rows", "type": "table", "doc": "rows { limit_or_name, multiplier }: a damage name or an increasing upper damage limit, and the nonnegative multiplier for the hit-reaction animation weight; an empty table removes the profile" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage."
+    },
+    {
+      "name": "can_see_from", "form": "method", "on": "entity", "c": "l_can_see_from",
+      "args": [
+        { "name": "other", "type": "entity", "doc": "the entity to look at; the sight line aims about 40 game units above its origin" },
+        { "name": "tag", "type": "string", "doc": "a model tag or joint of this entity to look from" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "name": "visible", "doc": "nil when either entity is gone or the tag is not found" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Tells whether a clear line runs from a tag or joint of this entity to another entity."
+    },
+    {
+      "name": "fire", "form": "method", "on": "ai", "c": "l_fire",
+      "args": [
+        { "name": "projectile", "type": "string", "doc": "name of a projectile decl" },
+        { "name": "origin", "type": "string|vec3", "doc": "a tag or joint of the demon, or a world position" },
+        { "name": "target", "type": "entity|vec3", "doc": "an entity to aim at or a position to fly toward" }
+      ],
+      "returns": [
+        { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Launches a projectile from a demon toward an entity or a position at the projectile's own speed."
+    },
+    {
+      "name": "launch", "form": "method", "on": "ai", "c": "l_launch",
+      "args": [
+        { "name": "projectile", "type": "string", "doc": "name of a projectile decl" },
+        { "name": "origin", "type": "string|vec3", "doc": "a tag or joint of the demon, or a world position" },
+        { "name": "velocity", "type": "vec3", "doc": "game units per second, not zero" }
+      ],
+      "returns": [
+        { "type": "projectile|nil", "name": "projectile", "doc": "nil when it could not be launched" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved."
+    },
+    {
+      "name": "incoming_projectiles", "form": "method", "on": "entity", "c": "l_incoming",
+      "args": [
+        { "name": "size", "type": "vec3", "doc": "the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it" }
+      ],
+      "returns": [
+        { "type": "table", "name": "hits", "doc": "an array, soonest first, of { projectile = projectile, seconds = number }" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive."
+    },
+    {
+      "name": "steer", "form": "method", "on": "projectile", "c": "l_steer",
+      "args": [
+        { "name": "target", "type": "vec3|entity", "doc": "an entity or a position to fly toward" },
+        { "name": "speed", "type": "number", "optional": true, "doc": "game units per second, above 0; default the current speed" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Turns a projectile this mod launched to fly toward a target."
+    },
+    {
+      "name": "explode", "form": "method", "on": "projectile", "c": "l_p_explode",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "name": "ok", "doc": "nil when the projectile is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Detonates a projectile this mod launched at once."
+    },
+    {
+      "name": "gravity", "form": "method", "on": "projectile", "c": "l_p_gravity",
+      "args": [
+        { "name": "gravity", "type": "number", "optional": true, "doc": "game units per second squared, 0 or more; omit to read" }
+      ],
+      "returns": [
+        { "type": "number|boolean|nil", "name": "result", "doc": "when reading, the gravity last set (nil when none was set); when setting, true when applied" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Reads or sets how fast a projectile this mod launched falls, whatever the map's gravity."
+    },
+    {
+      "name": "before_damage", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "victim", "type": "entity" },
+          { "name": "hit", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string (damage decl name), scale = number (damage multiplier), direction = vec3 (only when known) }" }
+        ],
+        "returns": [
+          { "type": "boolean|number|table|nil", "name": "verdict", "doc": "nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those" }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
+    }
+  ]
+}

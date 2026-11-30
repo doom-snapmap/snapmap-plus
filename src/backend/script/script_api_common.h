@@ -139,6 +139,10 @@ typedef struct sh_script_engine {
     void    *(*pose_bind)(void *const *entities, size_t nroles);
     int      (*pose_publish)(void *group, size_t role_idx, const struct sh_pose_driver *drivers, size_t count);
     void     (*pose_unbind)(void *group);
+    /* Typed handles: 1 when the entity's engine class is `class_name` or descends from it, 0 when it is not, -1
+     * when its class cannot be read; and that class's name (NULL when unreadable). */
+    int      (*is_class)(void *ent, const char *class_name);
+    const char *(*class_name)(void *ent);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for
@@ -264,11 +268,14 @@ sh_script_handle sh_script_api_handle_of(void *ent);
 /* The entity's kind (SH_SCRIPT_KIND_*). */
 int sh_script_api_kind(void *ent);
 
-/* Shared dispatch hooks keeping script_api_entity, script_api_combat, and
- * script_api_player decoupled in pure tests while avoiding method collisions:
- *   gravity          dispatches idPlayer to player gravity and other entities to projectile gravity
- *   player velocity  routes idPlayer velocity()/set_velocity() to idPhysics_Player */
-void sh_script_api_register_gravity(int is_player, lua_CFunction fn);
+/* The handle kind (SH_API_KIND_*) of an entity: the most derived kind of the API table whose engine class the
+ * entity's class is or descends from. -1 when the engine cannot say (no type information, or an unreadable
+ * entity); the handle then stays untyped and each call's own check decides. */
+int sh_script_api_handle_kind(void *ent);
+
+/* The player's velocity goes through idPhysics_Player: script_api_player supplies the route and
+ * script_api_entity's velocity()/set_velocity() take it for a player, so the two modules stay apart in the pure
+ * tests. */
 typedef int (*sh_script_player_vel_get_fn)(void *player, float out[3]);
 typedef int (*sh_script_player_vel_set_fn)(void *player, const float vel[3]);
 void sh_script_api_set_player_velocity(sh_script_player_vel_get_fn get_fn, sh_script_player_vel_set_fn set_fn);

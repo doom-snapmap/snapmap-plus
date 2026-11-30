@@ -953,8 +953,7 @@ static int l_environment_area(lua_State *L)
         lua_pushcfunction(L, env_area_close);
         lua_setfield(L, -2, "__gc");
         lua_newtable(L);
-        lua_pushcfunction(L, env_area_remove);
-        lua_setfield(L, -2, "remove");
+        sh_script_api_fill(L, SH_API_NS_ENV_AREA);
         lua_setfield(L, -2, "__index");
     }
     lua_pop(L, 1);
@@ -1013,41 +1012,9 @@ static int l_clear_environment(lua_State *L)
 static int l_tint(lua_State *L) { return tint_call(L, "tint", 0); }
 static int l_glow(lua_State *L) { return tint_call(L, "glow", 1); }
 
+#include "script_api_entity.gen.h"
+
 void sh_script_api_entity_register(void)
 {
-    static const struct { int kind; const char *name; lua_CFunction fn; } calls[] = {
-        { SH_SCRIPT_API_GLOBAL, "spawn", l_spawn },
-        { SH_SCRIPT_API_GLOBAL, "players", l_players },
-        { SH_SCRIPT_API_METHOD, "position", l_pos },
-        { SH_SCRIPT_API_METHOD, "set_position", l_set_pos },
-        { SH_SCRIPT_API_METHOD, "yaw", l_yaw },
-        { SH_SCRIPT_API_METHOD, "set_yaw", l_set_yaw },
-        { SH_SCRIPT_API_METHOD, "face_body", l_face_body },
-        { SH_SCRIPT_API_METHOD, "axis", l_axis },
-        { SH_SCRIPT_API_METHOD, "velocity", l_velocity },
-        { SH_SCRIPT_API_METHOD, "set_velocity", l_set_velocity },
-        { SH_SCRIPT_API_METHOD, "health", l_health },
-        { SH_SCRIPT_API_METHOD, "set_health", l_set_health },
-        { SH_SCRIPT_API_METHOD, "alive", l_alive },
-        { SH_SCRIPT_API_METHOD, "definition", l_def },
-        { SH_SCRIPT_API_METHOD, "distance", l_distance },
-        { SH_SCRIPT_API_METHOD, "is_player", l_is_player },
-        { SH_SCRIPT_API_METHOD, "remove", l_remove },
-        { SH_SCRIPT_API_METHOD, "view_angle_to", l_view_angle_to },
-        { SH_SCRIPT_API_METHOD, "animation_state", l_anim_state },
-        { SH_SCRIPT_API_METHOD, "force_animation", l_anim_force },
-        { SH_SCRIPT_API_METHOD, "animation_finished", l_anim_finished },
-        { SH_SCRIPT_API_METHOD, "current_animation", l_anim_current },
-        { SH_SCRIPT_API_METHOD, "animation_event", l_anim_event },
-        { SH_SCRIPT_API_METHOD, "tint", l_tint },
-        { SH_SCRIPT_API_METHOD, "glow", l_glow },
-    };
-    size_t i;
-    for (i = 0; i < sizeof calls / sizeof calls[0]; i++) sh_script_api_add(calls[i].kind, calls[i].name, calls[i].fn);
-    /* the Graphics SDK's calls, named from its words table (sdkwords.h) */
-    sh_script_api_add(SH_SCRIPT_API_METHOD, SDK_W(C_RECOLOUR), l_recolour);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, SDK_W(C_SET_ENVIRONMENT), l_set_environment);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, SDK_W(C_ENVIRONMENT_AREA), l_environment_area);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, SDK_W(C_CLEAR_ENVIRONMENT), l_clear_environment);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, SDK_W(C_SHOW_TEXT), l_show_text);
+    sh_script_api_add_rows(k_api_entity, K_API_ENTITY_COUNT);
 }

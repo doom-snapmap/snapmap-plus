@@ -381,6 +381,8 @@ foreach ($test in $tests) {
         $test.src += ' ..\src\backend\script\script_pose.c ..\src\backend\script\cloth\cloth.c'
     }
     if ($test.src -match '\\script_api_ai\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_wound_spheres.c' }
+    # The runtime registers what the script API table generates (tools\gen_script_api.js).
+    if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c' }
 }
 
 if ($Skip.Count) {
@@ -496,7 +498,7 @@ foreach ($t in @($tests | Where-Object { -not $_.skip -and -not $_.buildOnly }))
     $runJobs += @{ dir = $cwd; cmd = "`"$exe`" $argText"; log = (Join-Path $obj ($t.name + ".run.log")); name = $t.name; serial = $t.serial }
 }
 $nativeCount = $runJobs.Count
-$jsTests = @("author_example_test.js", "package_sdk_test.js", "decl_overlay_test.js", "decl_index_order_test.js", "decl_enum_values_test.js", "decl_language_test.js", "ui_assets_test.js", "asset_browser_test.js", "entity_list_test.js", "prefab_transform_test.js", "prefab_viewport_contract_test.js", "window_chrome_contract_test.js", "feedback_channel_test.js", "feedback_renderer_test.js", "feedback_game_test.js", "issues_retest_test.js", "worker_body_test.js", "rawmap_menu_test.js", "delete_result_test.js", "prefab_tree_test.js", "timeline_tree_test.js", "timeline_eventcall_test.js", "prefab_budget_test.js", "mods_tab_test.js", "mods_inmap_test.js", "publishing_key_test.js", "prefab_mods_test.js", "prefab_details_test.js", "prefab_rename_test.js", "timeline_target_test.js", "page_keys_test.js", "page_messages_test.js", "multilayer_gen_test.js", "programs_rp_test.js", "script_sdk_lua_test.js", "player_words_test.js")
+$jsTests = @("script_api_table_test.js", "author_example_test.js", "package_sdk_test.js", "decl_overlay_test.js", "decl_index_order_test.js", "decl_enum_values_test.js", "decl_language_test.js", "ui_assets_test.js", "asset_browser_test.js", "entity_list_test.js", "prefab_transform_test.js", "prefab_viewport_contract_test.js", "window_chrome_contract_test.js", "feedback_channel_test.js", "feedback_renderer_test.js", "feedback_game_test.js", "issues_retest_test.js", "worker_body_test.js", "rawmap_menu_test.js", "delete_result_test.js", "prefab_tree_test.js", "timeline_tree_test.js", "timeline_eventcall_test.js", "prefab_budget_test.js", "mods_tab_test.js", "mods_inmap_test.js", "publishing_key_test.js", "prefab_mods_test.js", "prefab_details_test.js", "prefab_rename_test.js", "timeline_target_test.js", "page_keys_test.js", "page_messages_test.js", "multilayer_gen_test.js", "programs_rp_test.js", "script_sdk_lua_test.js", "player_words_test.js")
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $Only.Count -and $node) {
     foreach ($jsTest in $jsTests) {

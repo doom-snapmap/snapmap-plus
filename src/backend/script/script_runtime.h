@@ -29,6 +29,7 @@
 #include "../../third_party/lua/lua.h"
 #include "script_queue.h"     /* the records hooks post: SH_SCRIPT_EV_*, sh_script_queue_post */
 #include "script_handles.h"   /* entity handles: sh_script_handle */
+#include "script_api_table.gen.h"   /* the API table's handle kinds, namespaces and hooks */
 
 #ifdef __cplusplus
 extern "C" {
@@ -160,15 +161,46 @@ void sh_script_set_console(sh_script_line_fn fn, void *context);
 
 /* ------------------------------------------------------------- API seam */
 
-/* Functions other modules add to every state opened after the call: a global (spawn, players) or an entity
- * method (e:position()). Call before sh_script_map_start, from one thread; 0 when the table is full or the name is
- * unusable. */
-#define SH_SCRIPT_API_GLOBAL 1
-#define SH_SCRIPT_API_METHOD 2
-int sh_script_api_add(int kind, const char *name, lua_CFunction fn);
+/* The script API table: one row per call a script can make, from src/sdk/api/<module>.json. tools/gen_script_api.js
+ * writes each module's rows into script_api_<module>.gen.h over that module's own static functions, and the handle
+ * kinds, namespaces and hooks into script_api_table.gen.h. Nothing else registers a call. */
+#define SH_SCRIPT_API_GLOBAL 1   /* a global function */
+#define SH_SCRIPT_API_METHOD 2   /* a call on an entity handle of the kind `where`, or of a kind descending from it */
+#define SH_SCRIPT_API_FIELD  3   /* a function of the namespace `where` */
+#define SH_API_NO_UPVALUE    (-1)
+typedef struct sh_script_api_row {
+    const char   *name;
+    lua_CFunction fn;
+    unsigned char form;         /* SH_SCRIPT_API_GLOBAL, _METHOD or _FIELD */
+    unsigned char where;        /* SH_API_KIND_* of a method, SH_API_NS_* of a field */
+    unsigned char realm;        /* SH_API_REALM_* */
+    unsigned char teardown;     /* SH_API_TEARDOWN_* */
+    short         since;        /* the api version that introduced it */
+    short         upvalue;      /* the whole number the function closes over, or SH_API_NO_UPVALUE */
+} sh_script_api_row;
 
-/* A function that adds a module's own globals to every state opened after the call; it runs inside the state's
- * protected open, after the added functions and before "on". Same rules as sh_script_api_add; once per function. */
+/* Add a module's rows to every state opened afterwards. Call before sh_script_map_start, from one thread; the rows
+ * must outlive the runtime, and a table added twice is added once. 0 when out of memory. */
+int sh_script_api_add_rows(const sh_script_api_row *rows, size_t count);
+
+/* One call outside the table, for a test or a host: a global, or a method every handle has. A name added twice
+ * keeps the later function. 0 when the name is unusable or memory ran out. */
+int sh_script_api_add(int form, const char *name, lua_CFunction fn);
+
+/* Set every function of the namespace `ns` (SH_API_NS_*) on the table at the top of the stack: how a module
+ * builds the object it hands a script (the drawing surface of on.hud_paint, a decl's methods). */
+void sh_script_api_fill(lua_State *L, int ns);
+
+/* Typed handles. An entity object looks a method up in its handle's kind: `kind_of` answers the SH_API_KIND_* of
+ * a handle's entity, or -1 while the game cannot say (the entity is gone, or has no readable class); the kind is
+ * then asked again at the next call and the object meanwhile has every method, each with its own check.
+ * `class_of` names the entity's engine class for the sentence a call on the wrong kind raises (NULL when
+ * unreadable). Unset (a test without an engine), no handle is typed. */
+void sh_script_set_kind_ops(int (*kind_of)(uint64_t handle), const char *(*class_of)(uint64_t handle));
+
+/* A function that sets up what a module keeps in every state opened after the call (the metatable of an object it
+ * hands out); it runs inside the state's protected open, after the table's global functions and before its
+ * namespaces. Same rules as sh_script_api_add_rows; once per function. */
 typedef void (*sh_script_opener_fn)(lua_State *L);
 int sh_script_api_add_opener(sh_script_opener_fn fn);
 
@@ -179,22 +211,10 @@ void sh_script_set_signal_ops(int (*known)(const char *event), void (*wanted)(vo
  * mods it reached. Any thread. */
 int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_handle activator);
 
-/* Engine-wide named/entity-keyed hooks (short-circuit override bus).
+/* Engine-wide named/entity-keyed hooks (short-circuit override bus): enum sh_script_hook_kind, one
+ * SH_SCRIPT_HOOK_<NAME> per hook row on the engine bus (script_api_table.gen.h).
  * Each hook kind keeps an atomic subscriber count so engine detours bypass with zero cost
  * when no active mod in this map registered it; counts reset automatically on mod stop / map end. */
-enum sh_script_hook_kind {
-    SH_SCRIPT_HOOK_BEFORE_DAMAGE,   /* on.before_damage(key, fn(victim, hit)) */
-    SH_SCRIPT_HOOK_PLAYER_INPUT,    /* on.player_input(key, fn(player, cmd)) */
-    SH_SCRIPT_HOOK_PLAYER_MOVE,     /* on.player_move(key, fn(player, move)) */
-    SH_SCRIPT_HOOK_CAMERA,          /* on.camera(key, fn(player, view)) */
-    SH_SCRIPT_HOOK_PLAYER_ANIM,     /* on.player_anim(key, fn(player)) */
-    SH_SCRIPT_HOOK_HUD_PAINT,       /* on.hud_paint(key, fn(hud)) */
-    SH_SCRIPT_HOOK_WEAPON_DEPLOY,   /* on.weapon_deploy(key, fn(player, weapon)) */
-    SH_SCRIPT_HOOK_WEAPON_HOLSTER,  /* on.weapon_holster(key, fn(player, weapon, next)) */
-    SH_SCRIPT_HOOK_WEAPON_FIRE,     /* on.weapon_fire(key, fn(player, weapon, info)) */
-    SH_SCRIPT_HOOK_SNAPMAP_ACTION,  /* on.snapmap_action(key, fn(node, activator, info)) */
-    SH_SCRIPT_HOOK_COUNT
-};
 
 /* 1 when at least one running mod in the current map has a handler for `kind`. Any thread. */
 int sh_script_hook_active(int kind);

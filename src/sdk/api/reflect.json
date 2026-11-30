@@ -1,0 +1,71 @@
+{
+  "module": "reflect",
+  "source": "script_api_reflect.c",
+  "doc": "Reading and writing the game's own fields by name, and its enumerations.",
+  "api": [
+    {
+      "name": "get", "form": "method", "on": "entity", "c": "l_get",
+      "args": [
+        { "name": "path", "type": "string", "optional": true, "doc": "A field name or dotted path such as \"team\"; empty or absent reads the whole object." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "The field's value: a number, boolean, string, entity or table, as its type describes" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads one of the entity's engine fields by name."
+    },
+    {
+      "name": "set", "form": "method", "on": "entity", "c": "l_set",
+      "args": [
+        { "name": "path", "type": "string", "doc": "A field name or dotted path such as \"team\"." },
+        { "name": "value", "type": "any", "doc": "The new value, of the kind the field holds." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when written, false when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "decl", "since": 1,
+      "doc": "Writes one of the entity's engine fields by name."
+    },
+    {
+      "name": "fields", "form": "method", "on": "entity", "c": "l_fields",
+      "args": [
+        { "name": "path", "type": "string", "optional": true, "doc": "A field name or dotted path; empty or absent lists the entity itself." }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "A list of { name, type, kind } records, one per field; nil when the entity is gone. For a path that is a single value, one { kind, type } record" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Lists the engine fields the entity (or the object at a path in it) has."
+    },
+    {
+      "name": "class", "form": "method", "on": "entity", "c": "l_class",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "the engine class name, such as \"idAI2\"; nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the name of the entity's engine class."
+    },
+    {
+      "name": "bounds", "form": "method", "on": "entity", "c": "l_bounds",
+      "args": [],
+      "returns": [
+        { "type": "vec3|nil", "name": "mins", "doc": "the box's lowest corner" },
+        { "type": "vec3|nil", "name": "maxs", "doc": "the box's highest corner" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the corners of the entity's bounding box, or nil when it cannot be read."
+    },
+    {
+      "name": "enum", "form": "global", "c": "l_enum",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The engine enumeration's name." }
+      ],
+      "returns": [
+        { "type": "table", "doc": "A table mapping each member's name to its number" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns a game enumeration as a table from member name to number."
+    }
+  ]
+}

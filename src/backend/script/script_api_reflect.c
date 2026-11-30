@@ -730,17 +730,14 @@ static int l_enum(lua_State *L)
     return 1;
 }
 
+#include "script_api_reflect.gen.h"
+
 void sh_script_api_reflect_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "get", l_get);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set", l_set);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "fields", l_fields);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "class", l_class);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "bounds", l_bounds);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "enum", l_enum);
+    sh_script_api_add_rows(k_api_reflect, K_API_REFLECT_COUNT);
     sh_script_api_add_closer(sh_script_reflect_restore);
 }
 

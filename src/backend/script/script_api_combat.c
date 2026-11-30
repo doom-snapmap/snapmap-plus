@@ -1591,39 +1591,15 @@ static int l_incoming(lua_State *L)
     return 1;
 }
 
+#include "script_api_combat.gen.h"
+
 void sh_script_combat_register(void)
 {
     static int done;
-    static const struct { int kind; const char *name; lua_CFunction fn; } calls[] = {
-        { SH_SCRIPT_API_GLOBAL, "hitscan", l_hitscan },
-        { SH_SCRIPT_API_GLOBAL, "radius_damage", l_radius_damage },
-        { SH_SCRIPT_API_GLOBAL, "damage", l_damage },
-        { SH_SCRIPT_API_GLOBAL, "explode", l_explode },
-        { SH_SCRIPT_API_GLOBAL, "play_effect", l_fx },
-        { SH_SCRIPT_API_GLOBAL, "move_effect", l_fx_move },
-        { SH_SCRIPT_API_GLOBAL, "stop_effect", l_fx_stop },
-        { SH_SCRIPT_API_GLOBAL, "end_effects_at_once", l_fx_hard_stops },
-        { SH_SCRIPT_API_GLOBAL, "sound", l_sound },
-        { SH_SCRIPT_API_METHOD, "damage", l_damage },
-        { SH_SCRIPT_API_METHOD, "tag", l_tag },
-        { SH_SCRIPT_API_METHOD, "tag_frame", l_tag_frame },
-        { SH_SCRIPT_API_METHOD, "draw_ribbon", l_draw_ribbon },
-        { SH_SCRIPT_API_METHOD, "draw_ribbon_strip", l_draw_ribbon_strip },
-        { SH_SCRIPT_API_METHOD, "pain", l_pain },
-        { SH_SCRIPT_API_METHOD, "twitch_response", l_twitch_response },
-        { SH_SCRIPT_API_METHOD, "can_see_from", l_can_see_from },
-        { SH_SCRIPT_API_METHOD, "fire", l_fire },
-        { SH_SCRIPT_API_METHOD, "launch", l_launch },
-        { SH_SCRIPT_API_METHOD, "incoming_projectiles", l_incoming },
-        { SH_SCRIPT_API_METHOD, "steer", l_steer },
-        { SH_SCRIPT_API_METHOD, "explode", l_p_explode },
-    };
-    int i;
     if (done) return;
     done = 1;
     sh_script_summon_register();
-    for (i = 0; i < (int)(sizeof calls / sizeof calls[0]); i++) sh_script_api_add(calls[i].kind, calls[i].name, calls[i].fn);
-    sh_script_api_register_gravity(0, l_p_gravity);
+    sh_script_api_add_rows(k_api_combat, K_API_COMBAT_COUNT);
 }
 
 #ifndef SH_SCRIPT_PURE /* the engine side */

@@ -255,11 +255,7 @@ static int push_hud_ctx(lua_State *L, void *ctx)
     lua_newtable(L);
     lua_pushnumber(L, sw); lua_setfield(L, -2, "width");
     lua_pushnumber(L, sh); lua_setfield(L, -2, "height");
-    lua_pushcfunction(L, l_hud_rect);    lua_setfield(L, -2, "rect");
-    lua_pushcfunction(L, l_hud_outline); lua_setfield(L, -2, "outline");
-    lua_pushcfunction(L, l_hud_bar);     lua_setfield(L, -2, "bar");
-    lua_pushcfunction(L, l_hud_image);   lua_setfield(L, -2, "image");
-    lua_pushcfunction(L, l_hud_text);    lua_setfield(L, -2, "text");
+    sh_script_api_fill(L, SH_API_NS_HUD);
     return 1;
 }
 
@@ -374,16 +370,6 @@ static int l_draw3d_arrow(lua_State *L)
     return 0;
 }
 
-static void open_draw3d_global(lua_State *L)
-{
-    lua_newtable(L);
-    lua_pushcfunction(L, l_draw3d_line);   lua_setfield(L, -2, "line");
-    lua_pushcfunction(L, l_draw3d_box);    lua_setfield(L, -2, "box");
-    lua_pushcfunction(L, l_draw3d_sphere); lua_setfield(L, -2, "sphere");
-    lua_pushcfunction(L, l_draw3d_arrow);  lua_setfield(L, -2, "arrow");
-    lua_setglobal(L, "draw3d");
-}
-
 void sh_script_hud_tick(void)
 {
     if (sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT)) {
@@ -434,11 +420,13 @@ void sh_script_hud_tick(void)
 #endif
 }
 
+#include "script_api_hud.gen.h"
+
 void sh_script_hud_register(void)
 {
     if (g_hud_registered) return;
     g_hud_registered = 1;
-    sh_script_api_add_opener(open_draw3d_global);
+    sh_script_api_add_rows(k_api_hud, K_API_HUD_COUNT);
     sh_script_api_add_closer(sh_script_hud_reset);
     sh_script_api_add_ticker(sh_script_hud_tick);
 }

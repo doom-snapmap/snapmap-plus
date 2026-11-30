@@ -296,12 +296,7 @@ static int push_ucmd(lua_State *L, void *raw)
     lua_pushinteger(L, c->up);        lua_setfield(L, -2, "up");
     lua_pushinteger(L, (lua_Integer)c->buttons); lua_setfield(L, -2, "buttons");
     lua_pushboolean(L, c->inhibited); lua_setfield(L, -2, "inhibited");
-    lua_pushcfunction(L, cmd_held);         lua_setfield(L, -2, "held");
-    lua_pushcfunction(L, cmd_set_button);   lua_setfield(L, -2, "set_button");
-    lua_pushcfunction(L, cmd_set_button);   lua_setfield(L, -2, "set");
-    lua_pushcfunction(L, cmd_clear_button); lua_setfield(L, -2, "clear_button");
-    lua_pushcfunction(L, cmd_clear_button); lua_setfield(L, -2, "clear");
-    lua_pushcfunction(L, cmd_clear_move);   lua_setfield(L, -2, "clear_move");
+    sh_script_api_fill(L, SH_API_NS_CMD);
     /* Keep reference in registry slot so consume_ucmd reads mutations back even if handler returns nil */
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd");
@@ -347,21 +342,13 @@ void sh_script_player_reset(void)
     /* No cross-map player overrides persist past map end. */
 }
 
+#include "script_api_player.gen.h"
+
 void sh_script_player_register(void)
 {
     if (g_player_registered) return;
     g_player_registered = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "add_impulse", l_add_impulse);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_gravity", l_set_gravity);
-    sh_script_api_register_gravity(1, l_gravity);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "water_level", l_water_level);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_water_level", l_set_water_level);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "move_type", l_move_type);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_move_type", l_set_move_type);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "is_crouching", l_is_crouching);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "is_on_ground", l_is_on_ground);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "view_angles", l_view_angles);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_view_angles", l_set_view_angles);
+    sh_script_api_add_rows(k_api_player, K_API_PLAYER_COUNT);
     sh_script_api_add_closer(sh_script_player_reset);
 }
 

@@ -10,7 +10,7 @@ Explains how to develop and ship Snapmap+, and how its major components work tog
 |---|---|
 | [contributing.md](contributing.md) | Setup, builds, tests, review and releases. |
 | [authoring.md](authoring.md) | The mod folder, how a mod names its files, and a worked example. |
-| [engine-api.md](engine-api.md) | The 10-pillar DOOM 2016 Engine API, Archetype Compilers and Lua Domain Kits. |
+| [engine-api.md](engine-api.md) | The script API reference (generated from `src/sdk/api/`), Archetype Compilers and Lua Domain Kits. |
 | [graphics-sdk.md](graphics-sdk.md) | Material types and effects a mod describes in plain terms. |
 | [architecture.md](architecture.md) | Component boundaries, threading, ownership and the DLL interface. |
 | [webview-ui.md](webview-ui.md) | Frontend modules, messages, embedding and preview. |

@@ -1,0 +1,156 @@
+{
+  "module": "game",
+  "source": "script_api_game.c",
+  "doc": "Calls that reach the whole game: engine and SnapMap events, console variables, map settings, decls and the entity list.",
+  "namespaces": [
+    {
+      "name": "decl", "global": false, "call": ":", "lua": "Decl",
+      "doc": "The object decl(type, name) returns, with calls to read and write one decl."
+    }
+  ],
+  "api": [
+    {
+      "name": "run_event", "form": "method", "on": "entity", "c": "l_event",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The engine event's name." },
+        { "name": "...", "type": "any", "optional": true, "doc": "The event's own values, as many as it takes (see event_arguments)." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "What the event answers, if it answers: a number, boolean, string, vec3, angles, entity or decl name" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Runs a named engine event on the entity at once and returns its answer."
+    },
+    {
+      "name": "queue_event", "form": "method", "on": "entity", "c": "l_post",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The engine event's name." },
+        { "name": "...", "type": "any", "optional": true, "doc": "The event's own values, as many as it takes (see event_arguments)." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when the event was queued; nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Queues a named engine event on the entity to run later."
+    },
+    {
+      "name": "signal", "form": "method", "on": "entity", "c": "l_signal",
+      "args": [
+        { "name": "event", "type": "string", "doc": "The SnapMap event's name, such as \"ai_killed\"." },
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity credited as the one that triggered it." }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "doc": "true when it fired; nil when the entity is gone" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Fires a SnapMap event from the entity, so the nodes wired to it run."
+    },
+    {
+      "name": "event_arguments", "form": "global", "c": "l_event_args",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The engine event's name." }
+      ],
+      "returns": [
+        { "type": "string[]|nil", "doc": "a word per value, such as \"entity\" or \"number\"; nil when the game has no such event" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Lists the kinds of value an engine event takes."
+    },
+    {
+      "name": "console_variable", "form": "global", "c": "l_cvar",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The cvar's name." },
+        { "name": "value", "type": "number|string|boolean", "optional": true, "doc": "The new value; absent reads the cvar." }
+      ],
+      "returns": [
+        { "type": "number|string|boolean", "doc": "the current value when reading; true when set" }
+      ],
+      "realm": "server", "teardown": "cvar", "since": 1,
+      "doc": "Reads a console variable, or sets it for the rest of the map."
+    },
+    {
+      "name": "map_setting", "form": "global", "c": "l_map_setting",
+      "args": [
+        { "name": "id", "type": "string", "doc": "The setting's ID." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "the setting's value for this map; false when unknown" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads one of this mod's true-or-false map settings."
+    },
+    {
+      "name": "decl", "form": "global", "c": "l_decl",
+      "args": [
+        { "name": "type", "type": "string", "doc": "The decl's type, such as \"damage\"." },
+        { "name": "name", "type": "string|game_name", "doc": "The decl's name in this mod, or a game decl written native(name)." }
+      ],
+      "returns": [
+        { "type": "decl" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Looks up a decl by type and name and returns an object to read and write it."
+    },
+    {
+      "name": "entities", "form": "global", "c": "l_entities",
+      "args": [],
+      "returns": [
+        { "type": "entity[]", "doc": "every entity of the map, players first" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns every entity in the map."
+    },
+    {
+      "name": "decl.get", "form": "field", "c": "d_get",
+      "args": [
+        { "name": "path", "type": "string", "optional": true, "doc": "A field name or dotted path; empty or absent reads the whole decl." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "The field's value" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads one of the decl's fields by name."
+    },
+    {
+      "name": "decl.set", "form": "field", "c": "d_set",
+      "args": [
+        { "name": "path", "type": "string", "doc": "A field name or dotted path." },
+        { "name": "value", "type": "any", "doc": "The new value, of the kind the field holds." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when written" }
+      ],
+      "realm": "server", "teardown": "decl", "since": 1,
+      "doc": "Writes one of the decl's fields by name; the change is put back when the map ends."
+    },
+    {
+      "name": "decl.fields", "form": "field", "c": "d_fields",
+      "args": [
+        { "name": "path", "type": "string", "optional": true, "doc": "A field name or dotted path; empty or absent lists the decl itself." }
+      ],
+      "returns": [
+        { "type": "table", "doc": "A list of { name, type, kind } records, one per field" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Lists the fields the decl (or the object at a path in it) has."
+    },
+    {
+      "name": "decl.name", "form": "field", "c": "d_name",
+      "args": [],
+      "returns": [
+        { "type": "string|nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the decl's name."
+    },
+    {
+      "name": "decl.type", "form": "field", "c": "d_type",
+      "args": [],
+      "returns": [
+        { "type": "string" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the decl's type, as it was named in the call that made it."
+    }
+  ]
+}

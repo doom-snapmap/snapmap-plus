@@ -1,0 +1,31 @@
+{
+  "module": "summon",
+  "source": "script_summon.c",
+  "doc": "Summoning a mod's demon from another demon on its side.",
+  "api": [
+    {
+      "name": "summon", "form": "method", "on": "entity", "c": "l_summon",
+      "args": [
+        { "name": "definition", "type": "string", "doc": "name of an entityDef of this mod" },
+        { "name": "tag", "type": "string", "doc": "a tag or joint of the summoner where the summoned demon appears" },
+        { "name": "bind", "type": "boolean", "optional": true, "doc": "bind it to the joint; default false" },
+        { "name": "use_tag_axis", "type": "boolean", "optional": true, "doc": "face as the tag does; default true, false faces as the summoner" }
+      ],
+      "returns": [
+        { "type": "entity|nil", "name": "demon", "doc": "the summoned demon, nil when it could not be made" },
+        { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Spawns one of the mod's demons at a tag of this demon on its team and faction, optionally bound to the joint."
+    },
+    {
+      "name": "release_summon", "form": "method", "on": "entity", "c": "l_release",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "name": "released", "doc": "true when the demon is free of its binding" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Unbinds a demon that summon bound to its summoner so it moves on its own."
+    }
+  ]
+}

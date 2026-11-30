@@ -322,9 +322,9 @@ static int node_index(lua_State *L)
 {
     node_ud *self = (node_ud *)luaL_checkudata(L, 1, MT_NODE);
     const char *key = lua_tostring(L, 2);
-    if (key && !strcmp(key, "fire")) { lua_pushcfunction(L, node_fire); return 1; }
     if (key && !strcmp(key, "name")) { lua_pushstring(L, self->name); return 1; }
-    lua_pushnil(L);
+    lua_pushvalue(L, 2);
+    lua_rawget(L, lua_upvalueindex(1));                /* the node's own calls (the API table's node namespace) */
     return 1;
 }
 
@@ -340,7 +340,9 @@ int sh_script_node_lua_node(lua_State *L)
     node_ud *ud = (node_ud *)lua_newuserdatauv(L, sizeof *ud + n, 0);
     memcpy(ud->name, name, n + 1);
     if (luaL_newmetatable(L, MT_NODE)) {
-        lua_pushcfunction(L, node_index); lua_setfield(L, -2, "__index");
+        lua_newtable(L);
+        sh_script_api_fill(L, SH_API_NS_NODE);
+        lua_pushcclosure(L, node_index, 1); lua_setfield(L, -2, "__index");
         lua_pushcfunction(L, node_newindex); lua_setfield(L, -2, "__newindex");
         lua_pushcfunction(L, node_tostring); lua_setfield(L, -2, "__tostring");
         lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
@@ -474,35 +476,13 @@ int sh_script_node_lua_vars_set(lua_State *L)
     return 1;
 }
 
-static int vars_newindex(lua_State *L)
-{
-    return sh_script_refuse(L, "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed");
-}
-
-void sh_script_node_open_vars(lua_State *L)
-{
-    lua_newtable(L);                                   /* the functions */
-    lua_pushcfunction(L, sh_script_node_lua_vars_get); lua_setfield(L, -2, "get");
-    lua_pushcfunction(L, sh_script_node_lua_vars_set); lua_setfield(L, -2, "set");
-    lua_newtable(L);                                   /* a read-only proxy */
-    lua_newtable(L);
-    lua_pushvalue(L, -3);
-    lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, vars_newindex);
-    lua_setfield(L, -2, "__newindex");
-    lua_pushboolean(L, 0);
-    lua_setfield(L, -2, "__metatable");
-    lua_setmetatable(L, -2);
-    lua_setglobal(L, "vars");
-    lua_pop(L, 1);
-}
+#include "script_api_node.gen.h"
 
 int sh_script_node_api_register(void)
 {
     static int done;
     if (done) return 1;
-    if (!sh_script_api_add(SH_SCRIPT_API_GLOBAL, "node", sh_script_node_lua_node)) return 0;
-    if (!sh_script_api_add_opener(sh_script_node_open_vars)) return 0;
+    if (!sh_script_api_add_rows(k_api_node, K_API_NODE_COUNT)) return 0;
     done = 1;
     return 1;
 }

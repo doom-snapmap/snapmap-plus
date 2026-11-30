@@ -239,13 +239,9 @@ static int l_note(lua_State *L)
     return 0;
 }
 
+#include "script_api_world.gen.h"
+
 void sh_script_api_world_register(void)
 {
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "entities_near", l_entities_near);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "trace", l_trace);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "sweep_body", l_sweep_body);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ground_below", l_nav_ground);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "difficulty", l_difficulty);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "noting", l_noting);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "note", l_note);
+    sh_script_api_add_rows(k_api_world, K_API_WORLD_COUNT);
 }

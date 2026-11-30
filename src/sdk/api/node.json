@@ -1,0 +1,65 @@
+{
+  "module": "node",
+  "source": "script_node.c",
+  "doc": "Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.",
+  "namespaces": [
+    {
+      "name": "vars", "global": true, "call": ".", "lua": "Vars", "readonly": "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed",
+      "doc": "The map's Integer, Number, Boolean and String variables, by name."
+    },
+    {
+      "name": "node", "global": false, "call": ":", "lua": "Node",
+      "doc": "A Script node of the map, as returned by node(name); it only holds the name, so it can be made before the node exists.",
+      "fields": [
+        { "name": "name", "type": "string", "doc": "The name the node was asked for, as written." }
+      ]
+    }
+  ],
+  "api": [
+    {
+      "name": "node", "form": "global", "c": "sh_script_node_lua_node",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name given to a Script node in the editor; case does not matter." }
+      ],
+      "returns": [
+        { "type": "node" }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns a handle for the Script nodes of the map that have this name, so the script can fire them."
+    },
+    {
+      "name": "vars.get", "form": "field", "c": "sh_script_node_lua_vars_get",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The variable's name in the map; case does not matter." }
+      ],
+      "returns": [
+        { "type": "integer|number|boolean|string|nil", "doc": "The variable's value, of the variable's own type; nil when the map's values cannot be read yet." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads a map variable."
+    },
+    {
+      "name": "vars.set", "form": "field", "c": "sh_script_node_lua_vars_set",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The variable's name in the map; case does not matter." },
+        { "name": "value", "type": "integer|number|boolean|string", "doc": "Must match the variable's type: a whole number for an Integer (32-bit), a number for a Number, true or false for a Boolean, text for a String." }
+      ],
+      "returns": [
+        { "type": "integer|number|boolean|string|nil", "doc": "The value the map now holds; nil when the map's values cannot be written yet." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Writes a map variable, which the map's own logic sees at once."
+    },
+    {
+      "name": "node.fire", "form": "field", "c": "node_fire",
+      "args": [
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the node treats as having triggered it." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "How many Script nodes with that name fired; 0 when the map has none." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Fires every Script node of this mod in the map that has this name, running whatever the map connects to it."
+    }
+  ]
+}

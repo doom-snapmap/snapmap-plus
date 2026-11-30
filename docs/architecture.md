@@ -2403,10 +2403,26 @@ feature.
   inside it, each returning a handle with `cancel()`; game time (the game
   clock, so paused time does not count), per mod, dropped at map end. A
   coroutine resume is one call.
-- **API seam.** Other modules add globals and entity methods to every new
-  state with `sh_script_api_add` (one implementation per name), whole objects
-  with `sh_script_api_add_opener` (a function run in each new state's
-  protected open: `vars` is opened this way), push entity objects with
+- **API seam.** Every call a script can make is a row of the API table
+  (`src/sdk/api/<module>.json`): `tools/gen_script_api.js` writes each
+  module's rows into `script_api_<module>.gen.h` and the module adds them with
+  `sh_script_api_add_rows`. Nothing registers a call by hand, and the
+  generator refuses a second row of one form, kind and name. A row is a
+  global, a method of a handle kind, a function of a namespace (a global
+  table such as `audio`, or an object a module fills with
+  `sh_script_api_fill`) or a hook. The same table generates the reference in
+  `engine-api.md`, the editor stubs and `build/script_api.json`, which
+  carries each row's realm and what it leaves behind for the leak gate.
+- **Typed handles.** Handle kinds form a chain rooted at `entity`
+  (`schema.json`: player, demon, projectile, Timeline). A handle's kind is
+  the most derived kind whose engine class its entity descends from, read
+  once through the game's type information and kept on the entity object.
+  An entity object looks a method up in its kind's table, which holds the
+  kind's own rows and its ancestors', so `gravity` is a player row and a
+  projectile row with no dispatch between them. A method only other kinds
+  have raises one sentence (`"gravity" is a player and projectile call; this
+  is an idAI2`). While the game cannot name an entity's class the handle is
+  untyped and each call's own check decides. Modules push entity objects with
   `sh_script_push_entity` (one object per handle per map, with its own
   `e.state` table), check them with `sh_script_check_entity` and
   `sh_script_owns_entity`, and refuse a call with `sh_script_refuse` (one
@@ -3576,7 +3592,7 @@ damage comes from the world entity, as a trigger's does.
   `FireOutput(node, 8, activator)` (SNAP_EVENT_LOGIC_FIRED, what the stock Relay
   calls) on every Script node of the calling mod with that name and returns how
   many fired; a name no node carries writes one warning per map.
-- **Variables.** `vars` is opened in every new state (`sh_script_api_add_opener`).
+- **Variables.** `vars` is a read-only namespace of the API table, so every new state has it.
   `vars.get(name)` and `vars.set(name, value)` read and write the
   game's values (idGameLocal vtable `+0x720`: Integer `+0x138` with bounds
   `+0x150`, Number `+0x168` with bounds `+0x180`, String `+0x198`, Boolean

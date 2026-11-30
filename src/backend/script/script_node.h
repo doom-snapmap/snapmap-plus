@@ -111,15 +111,11 @@ void sh_script_node_set_ops(const sh_script_node_ops *ops);
  * by `activator` (0 for none); uid is its uniqueId (-1 unknown). Returns sh_script_queue_post's result. Any thread. */
 int  sh_script_node_post_input(int mod, sh_script_handle node, sh_script_handle activator, int uid);
 
-/* Add node(name) and vars to every state opened later (sh_script_api_add, sh_script_api_add_opener). Returns 1;
- * call once, before the first map. */
+/* Add node(name), a node's calls and the read-only vars to every state opened later (the rows of
+ * src/sdk/api/node.json). Returns 1; call once, before the first map. */
 int  sh_script_node_api_register(void);
 
-/* Set the read-only global `vars` (get and set) in a state being opened; the runtime calls it through
- * sh_script_api_add_opener. */
-void sh_script_node_open_vars(lua_State *L);
-
-/* The C functions behind them, for the opener and the tests. */
+/* The C functions behind them, for the tests. */
 int  sh_script_node_lua_node(lua_State *L);
 int  sh_script_node_lua_vars_get(lua_State *L);
 int  sh_script_node_lua_vars_set(lua_State *L);

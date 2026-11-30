@@ -1,0 +1,65 @@
+{
+  "module": "pose",
+  "source": "script_pose.c",
+  "doc": "Sharing one demon's skeletal pose and cloth with extra render entities.",
+  "api": [
+    {
+      "name": "joint_snapshot", "form": "method", "on": "entity", "c": "l_joint_snapshot",
+      "args": [
+        { "name": "joints", "type": "string[]", "doc": "1 to 256 joint names of the entity's model" }
+      ],
+      "returns": [
+        { "type": "table|nil", "name": "matrices", "doc": "one 12-number joint matrix (3 rows of 4) per name, in model space; nil on failure" },
+        { "type": "integer|string", "name": "ticks", "doc": "the animation tick of the pose when it succeeded; the reason as text when the first value is nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads the final skeletal pose of named joints of an entity."
+    },
+    {
+      "name": "animation_snapshot", "form": "method", "on": "entity", "c": "l_animation_snapshot",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "name": "sample", "doc": "{ tick, delta_ticks, completed_tick?, current_uses_completed?, history_uses_completed?, commands = { { kind = \"blend\" or \"leaf\", weight, ... } } }; nil when none is available" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf."
+    },
+    {
+      "name": "pose_program", "form": "global", "c": "l_program",
+      "args": [
+        { "name": "cloth", "type": "string|nil", "doc": "cloth data, or nil for none" },
+        { "name": "joint_names", "type": "string[]", "doc": "the source skeleton's joint names" },
+        { "name": "physical_joints", "type": "integer[]", "doc": "1-based indices of source joints that are simulated" },
+        { "name": "roles", "type": "table", "doc": "one list per render entity of 1-based source joint indices (1 to 256 each)" }
+      ],
+      "returns": [
+        { "type": "pose_program" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Compiles which source joints and cloth each render entity takes so bind_pose can drive them."
+    },
+    {
+      "name": "bind_pose", "form": "method", "on": "entity", "c": "l_bind",
+      "args": [
+        { "name": "program", "type": "pose_program", "doc": "a program from pose_program" },
+        { "name": "roles", "type": "entity[]", "doc": "the other render entities, in role order after this one; all must belong to this mod" }
+      ],
+      "returns": [
+        { "type": "boolean|nil", "name": "ok", "doc": "true when bound" },
+        { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame."
+    },
+    {
+      "name": "unbind_pose", "form": "method", "on": "entity", "c": "l_unbind",
+      "args": [],
+      "returns": [
+        { "type": "boolean|nil", "name": "ok" },
+        { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Ends the shared pose this entity owns and releases its render entities."
+    }
+  ]
+}

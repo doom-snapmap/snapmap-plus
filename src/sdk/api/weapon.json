@@ -1,0 +1,86 @@
+{
+  "module": "weapon",
+  "source": "script_api_weapon.c",
+  "doc": "A player's weapons: which one is active, giving and selecting weapons, and hooks around deploying, holstering and firing.",
+  "api": [
+    {
+      "name": "active_weapon", "form": "method", "on": "player", "c": "l_active_weapon",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "The full name of the weapon's decl; nil when the player holds none or it cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the name of the weapon the player has equipped."
+    },
+    {
+      "name": "give_weapon", "form": "method", "on": "player", "c": "l_give_weapon",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "The weapon's entityDef or weapon decl: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the weapon was given." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Adds a weapon to the player's inventory."
+    },
+    {
+      "name": "select_weapon", "form": "method", "on": "player", "c": "l_select_weapon",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "The weapon to equip: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the player accepted the selection." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes the player switch to a weapon."
+    },
+    {
+      "name": "weapon_deploy", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "weapon", "type": "string", "doc": "The full name of the weapon being deployed." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler after the player has switched to a weapon."
+    },
+    {
+      "name": "weapon_holster", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "weapon", "type": "string", "doc": "The full name of the weapon being put away." },
+          { "name": "next", "type": "string", "doc": "The full name of the weapon being switched to; empty when there is none." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false blocks the weapon switch and stops later handlers; anything else lets it go ahead." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler before the player switches away from a weapon; returning false blocks the switch."
+    },
+    {
+      "name": "weapon_fire", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "weapon", "type": "string", "doc": "The full name of the weapon firing." },
+          { "name": "info", "type": "table", "doc": "A table with weapon, the same name as the second argument." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false stops the weapon's own firing and later handlers; anything else lets it fire." }
+        ]
+      },
+      "compose": "exclusive", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler each time a player's weapon fires; returning false replaces the stock shot with your own."
+    }
+  ]
+}

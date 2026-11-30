@@ -1,0 +1,84 @@
+{
+  "module": "base",
+  "source": "script_lib_base.c",
+  "doc": "The game clock, references to DOOM's own decls, and timers and coroutines that run a script's code later.",
+  "namespaces": [
+    {
+      "name": "timer", "global": false, "call": ":", "lua": "Timer",
+      "doc": "A handle for work scheduled by after, every or run; keep it to cancel the work."
+    }
+  ],
+  "api": [
+    {
+      "name": "now", "form": "global", "c": "sb_now",
+      "args": [],
+      "returns": [
+        { "type": "number", "doc": "Game time in seconds, 0 at the start of the map." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the game time in seconds since the map started."
+    },
+    {
+      "name": "native", "form": "global", "c": "sb_native",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The name of one of DOOM's own decls, such as \"fx/impacts/rocket\"; only letters, digits, _ - . and / are allowed." }
+      ],
+      "returns": [
+        { "type": "game_name", "doc": "A reference the calls that take a name accept in its place." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Refers to one of DOOM's own decls by name, as opposed to a name from this mod."
+    },
+    {
+      "name": "after", "form": "global", "c": "sb_after",
+      "args": [
+        { "name": "seconds", "type": "number", "doc": "Game seconds to wait; 0 or more." },
+        { "name": "fn", "type": "function", "doc": "Called with no arguments once the time has passed." }
+      ],
+      "returns": [
+        { "type": "timer" }
+      ],
+      "realm": "shared", "teardown": "time", "since": 1,
+      "doc": "Calls a function once, after a number of game seconds."
+    },
+    {
+      "name": "every", "form": "global", "c": "sb_every",
+      "args": [
+        { "name": "seconds", "type": "number", "doc": "Game seconds between calls; 0 or more." },
+        { "name": "fn", "type": "function", "doc": "Called with no arguments each time." }
+      ],
+      "returns": [
+        { "type": "timer" }
+      ],
+      "realm": "shared", "teardown": "time", "since": 1,
+      "doc": "Calls a function again and again, every number of game seconds, until the timer is cancelled."
+    },
+    {
+      "name": "run", "form": "global", "c": "sb_run",
+      "args": [
+        { "name": "fn", "type": "function", "doc": "Runs at once as a coroutine and may call wait to pause." }
+      ],
+      "returns": [
+        { "type": "timer", "doc": "A timer that cancels the rest of the function; it does nothing when the function has already finished." }
+      ],
+      "realm": "shared", "teardown": "time", "since": 1,
+      "doc": "Starts a function that can pause itself with wait and carry on later."
+    },
+    {
+      "name": "wait", "form": "global", "c": "sb_wait",
+      "args": [
+        { "name": "seconds", "type": "number", "optional": true, "doc": "Game seconds to pause; 0 or left out waits for the next frame." }
+      ],
+      "returns": [],
+      "realm": "shared", "teardown": "time", "since": 1,
+      "doc": "Pauses the function started by run for a number of game seconds; calling it anywhere else raises an error."
+    },
+    {
+      "name": "timer.cancel", "form": "field", "c": "timer_cancel",
+      "args": [],
+      "returns": [],
+      "realm": "shared", "teardown": "time", "since": 1,
+      "doc": "Cancels the work a timer is waiting to do; cancelling twice does nothing."
+    }
+  ]
+}

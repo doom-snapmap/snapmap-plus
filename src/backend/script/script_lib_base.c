@@ -621,12 +621,6 @@ void shs_open_libs(lua_State *L, uint64_t seed)
     lua_pushcfunction(L, sb_print); lua_setfield(L, -2, "print");
     lua_pushcfunction(L, sb_warn); lua_setfield(L, -2, "warn");
     lua_pushcfunction(L, sb_require); lua_setfield(L, -2, "require");
-    lua_pushcfunction(L, sb_now); lua_setfield(L, -2, "now");
-    lua_pushcfunction(L, sb_native); lua_setfield(L, -2, "native");
-    lua_pushcfunction(L, sb_after); lua_setfield(L, -2, "after");
-    lua_pushcfunction(L, sb_every); lua_setfield(L, -2, "every");
-    lua_pushcfunction(L, sb_run); lua_setfield(L, -2, "run");
-    lua_pushcfunction(L, sb_wait); lua_setfield(L, -2, "wait");
     lua_pop(L, 1);
 
     /* string: no dump; the pattern functions bounded; the string metatable locked */
@@ -672,8 +666,7 @@ void shs_open_libs(lua_State *L, uint64_t seed)
     /* the runtime's own objects and tables */
     luaL_newmetatable(L, SHS_MT_TIMER);
     lua_newtable(L);
-    lua_pushcfunction(L, timer_cancel);
-    lua_setfield(L, -2, "cancel");
+    sh_script_api_fill(L, SH_API_NS_TIMER);
     lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, timer_tostring); lua_setfield(L, -2, "__tostring");
     lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable");
@@ -690,4 +683,11 @@ void shs_open_libs(lua_State *L, uint64_t seed)
     lua_setfield(L, -2, "__mode");
     lua_setmetatable(L, -2);
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_RUNS);
+}
+
+#include "script_api_base.gen.h"
+
+void shs_api_register_base(void)
+{
+    sh_script_api_add_rows(k_api_base, K_API_BASE_COUNT);
 }

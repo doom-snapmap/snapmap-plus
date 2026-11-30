@@ -1,0 +1,53 @@
+{
+  "module": "body",
+  "source": "script_api_body.c",
+  "doc": "An entity's sync partners, open wounds and ragdoll constraints and gravity.",
+  "api": [
+    {
+      "name": "sync_partner", "form": "method", "on": "entity", "c": "l_sync_partner",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil", "name": "target", "doc": "the entity acted on in the sync; nil when this entity is in no sync" },
+        { "type": "entity|string|nil", "name": "instigator", "doc": "the entity that started the sync; when the first value is nil, the reason as text" },
+        { "type": "entity|nil", "name": "sync", "doc": "the sync entity" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill."
+    },
+    {
+      "name": "wounds_open", "form": "method", "on": "entity", "c": "l_wounds_open",
+      "args": [],
+      "returns": [
+        { "type": "string[]|nil", "name": "nodes", "doc": "names of the gore nodes with an open wound, those about to show last" },
+        { "type": "string|nil", "name": "why", "doc": "the reason when the first value is nil" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Lists the gore nodes where a demon has an open or pending wound."
+    },
+    {
+      "name": "break_constraint", "form": "method", "on": "entity", "c": "l_break_constraint",
+      "args": [
+        { "name": "name", "type": "string", "doc": "the constraint's name in the ragdoll, compared without case" },
+        { "name": "impulse", "type": "vec3", "optional": true, "doc": "accepted and checked but not applied" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "broken" },
+        { "type": "string|nil", "name": "why", "doc": "the reason when the first value is false" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Removes one named constraint from an entity's ragdoll so the body comes apart there."
+    },
+    {
+      "name": "ragdoll_gravity", "form": "method", "on": "entity", "c": "l_ragdoll_gravity",
+      "args": [
+        { "name": "factor", "type": "number", "doc": "a multiplier of 0 or more on the ragdoll's own gravity" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" },
+        { "type": "string|nil", "name": "why", "doc": "the reason when the first value is false" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Scales the gravity on an entity's ragdoll by a factor for as long as the ragdoll runs."
+    }
+  ]
+}

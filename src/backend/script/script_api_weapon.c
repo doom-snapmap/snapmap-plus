@@ -98,13 +98,13 @@ int sh_script_weapon_fire_check(uint64_t ply_h, const char *weapon_decl)
     return 1;
 }
 
+#include "script_api_weapon.gen.h"
+
 void sh_script_weapon_register(void)
 {
     if (g_weap_registered) return;
     g_weap_registered = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "active_weapon", l_active_weapon);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "give_weapon", l_give_weapon);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "select_weapon", l_select_weapon);
+    sh_script_api_add_rows(k_api_weapon, K_API_WEAPON_COUNT);
 }
 
 /* ============================================================ engine side */

@@ -337,19 +337,13 @@ static void on_bind_entity_gone(sh_script_handle h, uint32_t spawn_id)
         sh_script_bind_mirror_set(spawn_id, SH_SCRIPT_SPAWN_ID_NONE, NULL, 0);
 }
 
+#include "script_api_bind.gen.h"
+
 void sh_script_bind_register(void)
 {
     if (g_bind_registered) return;
     g_bind_registered = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "bind", l_bind);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "bind_to_joint", l_bind_to_joint);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "bind_to_tag", l_bind_to_tag);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "unbind", l_unbind);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "parent", l_parent);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "children", l_children);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_opacity", l_set_opacity);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_render_parm", l_set_render_parm);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "mirror_parent_looks", l_mirror_parent_looks);
+    sh_script_api_add_rows(k_api_bind, K_API_BIND_COUNT);
     sh_script_api_add_closer(sh_script_bind_reset);
     sh_script_handles_on_gone(on_bind_entity_gone);
 }

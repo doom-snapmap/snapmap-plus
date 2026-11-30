@@ -1,0 +1,57 @@
+{
+  "kinds": [
+    { "name": "entity", "class": "idEntity", "label": "entity", "lua": "Entity", "var": "e",
+      "doc": "Any entity of the map. Every other handle kind is an entity too and has all of its calls." },
+    { "name": "player", "parent": "entity", "class": "idPlayer", "label": "player", "lua": "Player", "var": "ply",
+      "doc": "A player." },
+    { "name": "ai", "parent": "entity", "class": "idAI2", "label": "demon", "lua": "AI", "var": "ai",
+      "doc": "A demon or any other AI actor." },
+    { "name": "projectile", "parent": "entity", "class": "idProjectile", "label": "projectile", "lua": "Projectile", "var": "p",
+      "doc": "A projectile in flight." },
+    { "name": "timeline", "parent": "entity", "class": "idTarget_Timeline", "label": "Timeline", "lua": "Timeline", "var": "tl",
+      "doc": "A SnapMap Timeline." }
+  ],
+  "realms": [
+    { "name": "server", "doc": "Reads or changes the game's own state. In co-op it runs on the host." },
+    { "name": "client", "doc": "Presentation on one machine: what its player sees and hears." },
+    { "name": "shared", "doc": "Touches no game state, or works the same on every machine." }
+  ],
+  "teardown": [
+    { "name": "none", "doc": "Leaves nothing behind once it returns." },
+    { "name": "entity", "doc": "What it changes is part of the running map (an entity, something on one, or the map's own logic) and goes with it." },
+    { "name": "cvar", "doc": "Changes a console variable." },
+    { "name": "decl", "doc": "Writes a decl or another game object that outlives the map's entities." },
+    { "name": "audio", "doc": "Starts a sound, registers a sound object or changes a mixer value." },
+    { "name": "hud", "doc": "Queues something drawn over the view or in the world." },
+    { "name": "camera", "doc": "Changes the view: a camera, a fade, the letterbox or the first-person hands." },
+    { "name": "time", "doc": "Schedules work for later or changes how time runs." },
+    { "name": "hooks", "doc": "Registers a function the game calls back." },
+    { "name": "environment", "doc": "Changes the map's lighting environment." },
+    { "name": "net", "doc": "Sends to or registers with another machine." }
+  ],
+  "compose": [
+    { "name": "notify", "doc": "Every handler runs; what a handler returns is ignored." },
+    { "name": "filter", "doc": "Handlers run in order and each may change or cancel what the next one sees." },
+    { "name": "exclusive", "doc": "One handler supplies the answer; the first that answers wins." }
+  ],
+  "types": [
+    { "name": "nil", "lua": "nil" },
+    { "name": "boolean", "lua": "boolean" },
+    { "name": "number", "lua": "number" },
+    { "name": "integer", "lua": "integer" },
+    { "name": "string", "lua": "string" },
+    { "name": "table", "lua": "table" },
+    { "name": "function", "lua": "function" },
+    { "name": "any", "lua": "any" },
+    { "name": "vec3", "lua": "Vec3", "shape": "{ x: number, y: number, z: number }",
+      "doc": "A position, direction or velocity: a table with x, y and z." },
+    { "name": "angles", "lua": "Angles", "shape": "{ pitch: number, yaw: number, roll: number }",
+      "doc": "A rotation in degrees: a table with pitch, yaw and roll." },
+    { "name": "color", "lua": "Color", "shape": "number[]",
+      "doc": "A colour: { red, green, blue, alpha }, each from 0 to 1." },
+    { "name": "game_name", "lua": "GameName", "opaque": true,
+      "doc": "One of DOOM's own names, as native() makes it; a call that takes a name accepts it in place of this mod's." },
+    { "name": "pose_program", "lua": "PoseProgram", "opaque": true,
+      "doc": "A compiled plan of which joints and cloth each render entity takes, as pose_program makes it." }
+  ]
+}

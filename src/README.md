@@ -9,7 +9,7 @@ Builds the backend and frontend DLLs installed into DOOM 2016.
 - [backend/](backend/) owns engine hooks, entity edits, media previews, navigation and installed mods.
 - [common/](common/) owns the shared DLL interface and logging helper.
 - [fault_shield/](fault_shield/) handles selected engine faults and crash evidence.
-- [sdk/](sdk/) holds the Lua libraries (`sdk/lua/*.lua`) that `tools/gen_script_sdk.js` embeds in the backend for mod scripts.
+- [sdk/](sdk/) holds the Lua libraries (`sdk/lua/*.lua`) that `tools/gen_script_sdk.js` embeds in the backend for mod scripts, the script API table ([sdk/api/](sdk/api/README.md)) every script call is generated from, and the editor stubs generated from it (`sdk/lua/types/`).
 - [third_party/](third_party/) holds vendored Lua.
 - [ui/](ui/) builds the WebView2 companion window.
 - [workers/](workers/) holds the request-body reader (`request_body.js`) the feedback relay imports.

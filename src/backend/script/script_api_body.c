@@ -480,15 +480,14 @@ static int l_break_constraint(lua_State *L)
     return 2;
 }
 
+#include "script_api_body.gen.h"
+
 void sh_script_api_body_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "sync_partner", l_sync_partner);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "wounds_open", l_wounds_open);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "break_constraint", l_break_constraint);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "ragdoll_gravity", l_ragdoll_gravity);
+    sh_script_api_add_rows(k_api_body, K_API_BODY_COUNT);
     sh_script_handles_on_gone(gravity_gone);
 }
 

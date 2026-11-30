@@ -373,14 +373,6 @@ static sh_script_handle record_node(uint32_t spawn_id, const char *def, int uid)
     return h;
 }
 
-/* A test-only global that opens `vars` in the running state, as the
- * runtime's opener will at state open. */
-static int test_open_vars(lua_State *L)
-{
-    sh_script_node_open_vars(L);
-    return 0;
-}
-
 /* A test-only global: the mod has n Script nodes (0: the recorded ones). */
 static int test_many(lua_State *L)
 {
@@ -479,21 +471,21 @@ static void test_api(void)
     sh_script_handle n1;
     int mod;
     static const struct { const char *salt, *text, *want; } refusals[] = {
-        { "refuse01", "api = 1\ntest_open_vars()\nvars.get(\"nope\")\n",
+        { "refuse01", "api = 1\n\nvars.get(\"nope\")\n",
           "scripts\\main.lua line 3: \"vars.get\": this map has no Integer, Number, Boolean or String variable named \"nope\"" },
-        { "refuse02", "api = 1\ntest_open_vars()\nvars.set(\"Score\", 2.5)\n",
+        { "refuse02", "api = 1\n\nvars.set(\"Score\", 2.5)\n",
           "scripts\\main.lua line 3: \"vars.set\": \"Score\" is an Integer variable, so it needs a whole number, got 2.5" },
-        { "refuse03", "api = 1\ntest_open_vars()\nvars.get(\"dup\")\n",
+        { "refuse03", "api = 1\n\nvars.get(\"dup\")\n",
           "\"vars.get\": this map has more than one variable named \"dup\" (a Boolean and a String variable); rename one of them in the editor" },
-        { "refuse04", "api = 1\ntest_open_vars()\nvars.set(\"Door Open\", 1)\n",
+        { "refuse04", "api = 1\n\nvars.set(\"Door Open\", 1)\n",
           "\"Door Open\" is a Boolean variable, so it needs true or false, got number" },
-        { "refuse05", "api = 1\ntest_open_vars()\nvars.set(\"speed\", \"fast\")\n",
+        { "refuse05", "api = 1\n\nvars.set(\"speed\", \"fast\")\n",
           "\"speed\" is a Number variable, so it needs a number, got string" },
         { "refuse06", "api = 1\nnode()\n", "\"node\" needs the name of a Script node, got nothing" },
         { "refuse07", "api = 1\nnode(\"x\").fire()\n", "\"fire\" is called on a Script node, as node(\"name\"):fire(); it was called on nothing" },
         { "refuse08", "api = 1\nnode(\"x\"):fire(5)\n", "\"fire\" needs an entity here, got number" },
-        { "refuse09", "api = 1\ntest_open_vars()\nvars.get = nil\n", "it cannot be changed" },
-        { "refuse10", "api = 1\ntest_open_vars()\nvars.set(\"Score\", 2^40)\n", "is too large for it" },
+        { "refuse09", "api = 1\n\nvars.get = nil\n", "it cannot be changed" },
+        { "refuse10", "api = 1\n\nvars.set(\"Score\", 2^40)\n", "is too large for it" },
     };
     int i;
 
@@ -502,7 +494,7 @@ static void test_api(void)
     g_mem[g_nmem].salt = "varsmod1"; g_mem[g_nmem].name = "Vars Mod"; g_mem[g_nmem].file = "main.lua";
     g_mem[g_nmem].text =
         "api = 1\n"
-        "test_open_vars()\n"
+        "\n"
         "on.map_start(function()\n"
         "  print('score', vars.get('Score'), math.type(vars.get('Score')))\n"
         "  print('set score', vars.set('score', 150))\n"           /* clamped to 100 */
@@ -558,7 +550,7 @@ static void test_api(void)
     g_vars_ready = 0;
     g_nmem = 0;
     g_mem[0].salt = "varsoff1"; g_mem[0].name = "Vars Off"; g_mem[0].file = "main.lua";
-    g_mem[0].text = "api = 1\ntest_open_vars()\nprint('off', vars.get('Score'), vars.set('Score', 1), vars.get('Score'))\n";
+    g_mem[0].text = "api = 1\n\nprint('off', vars.get('Score'), vars.set('Score', 1), vars.get('Score'))\n";
     g_nmem = 1;
     CHECK(sh_script_map_open() == 1);
     sh_script_tick(0.0, 0.0);
@@ -700,7 +692,6 @@ int main(int argc, char **argv)
     sh_script_set_map_provider(provider, NULL);
     sh_script_node_set_ops(&k_fake);
     CHECK(sh_script_node_api_register());
-    CHECK(sh_script_api_add(SH_SCRIPT_API_GLOBAL, "test_open_vars", test_open_vars));
     CHECK(sh_script_api_add(SH_SCRIPT_API_GLOBAL, "test_many", test_many));
 
     test_registers_input();

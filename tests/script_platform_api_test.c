@@ -8,6 +8,8 @@
  *               + automatic map-end teardown of tracked playing IDs & game objects
  *   - Pillar 10: on.snapmap_action cancel, timeline play/pause/resume/seek/elapsed,
  *               link_encounter
+ *   - Typed handles: a method lives on its handle kind (player and projectile gravity side by side), a call
+ *               on another kind raises one sentence, and a handle's kind is read once
  *   - Domain Kits: require("weapon"), require("player"), require("enemy")
  *   - Strict Map Isolation: zero bleed after sh_script_map_end(). */
 #include <stdio.h>
@@ -37,6 +39,7 @@ typedef struct fake_ent {
     void *linked_enc;
     void *cam_ent;
     float fade_rgba[4], fade_dur;
+    const char *cls;            /* its engine class, which decides its handle's kind */
 } fake_ent;
 
 static fake_ent g_ents[6];
@@ -59,6 +62,17 @@ static void *f_resolve(uint32_t id)
 }
 static uint32_t f_spawn_id(void *e) { return e ? ((fake_ent *)e)->id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_kind(void *e) { return e ? ((fake_ent *)e)->kind : SH_SCRIPT_KIND_GONE; }
+/* Typed handles: the fake's class, with idProjectile_Rocket descending from idProjectile and all from idEntity. */
+static int g_class_reads;
+static int f_is_class(void *e, const char *cls)
+{
+    const char *own = ((fake_ent *)e)->cls;
+    g_class_reads++;
+    if (!own) return -1;
+    if (!strcmp(own, cls) || !strcmp(cls, "idEntity")) return 1;
+    return !strcmp(own, "idProjectile_Rocket") && !strcmp(cls, "idProjectile");
+}
+static const char *f_class_name(void *e) { return ((fake_ent *)e)->cls; }
 static int f_slots(void) { return 6; }
 static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 6 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
@@ -200,11 +214,32 @@ static const char *k_script =
     "on.spawn('proj/test_rocket', function(p)\n"
     "    assert(p:gravity(800) == true)\n"
     "    assert(p:gravity() == 800)\n"
+    "    for i = 1, 50 do assert(p:gravity() == 800) end\n"
+    "    local ok, why = pcall(function() return p:set_water_level(1) end)\n"
+    "    assert(not ok and why:find('\"set_water_level\" is a player call; this is an idProjectile_Rocket', 1, true), why)\n"
+    "end)\n"
+    "on.spawn('ai/test_imp', function(ai)\n"
+    "    assert(ai:position() ~= nil)\n"
+    "    local ok, why = pcall(function() return ai:gravity() end)\n"
+    "    assert(not ok and why:find('\"gravity\" is a player and projectile call; this is an idAI2', 1, true), why)\n"
+    "    ok, why = pcall(function() return ai:timeline_play() end)\n"
+    "    assert(not ok and why:find('\"timeline_play\" is a Timeline call; this is an idAI2', 1, true), why)\n"
+    "    assert(type(ai.gravity(players()[1])) == 'table')\n"     /* read from a demon, called on a player: the player's runs */
+    "    ok, why = pcall(ai.gravity, 5)\n"
+    "    assert(not ok and why:find('\"gravity\" needs an entity here, got number', 1, true), why)\n"
+    "end)\n"
+    "on.spawn('logic/test_timeline', function(tl)\n"
+    "    assert(tl:timeline_play() == true)\n"
+    "    assert(tl:timeline_elapsed() == 0)\n"
+    "    local ok, why = pcall(function() return tl:fire('proj/test_rocket', 'muzzle', tl) end)\n"
+    "    assert(not ok and why:find('\"fire\" is a demon call; this is an idTarget_Timeline', 1, true), why)\n"
     "end)\n"
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
     "    assert(ply ~= nil)\n"
     "    assert(ply:is_on_ground() == true)\n"
+    "    local ok, why = pcall(function() return ply:timeline_play() end)\n"
+    "    assert(not ok and why:find('\"timeline_play\" is a Timeline call; this is an idPlayer', 1, true), why)\n"
     "    ply:set_velocity({10, 20, 30})\n"
     "    local v = ply:velocity()\n"
     "    assert(v.x == 10 and v.y == 20 and v.z == 30)\n"
@@ -257,6 +292,7 @@ int main(void)
     eng.resolve = f_resolve; eng.spawn_id = f_spawn_id; eng.kind = f_kind;
     eng.slots = f_slots; eng.slot_spawn_id = f_slot_sid; eng.origin = f_origin;
     eng.game_time_ms = f_game_time_ms; eng.event = f_event;
+    eng.is_class = f_is_class; eng.class_name = f_class_name;
 
     memset(&peng, 0, sizeof peng);
     peng.get_velocity = p_get_vel; peng.set_velocity = p_set_vel; peng.add_impulse = p_add_imp;
@@ -289,12 +325,14 @@ int main(void)
     g_ents[3].id = 4; g_ents[3].alive = 1; g_ents[3].kind = SH_SCRIPT_KIND_OTHER; /* timeline */
     g_ents[4].id = 5; g_ents[4].alive = 1; g_ents[4].kind = SH_SCRIPT_KIND_OTHER; /* encounter */
     g_ents[5].id = 6; g_ents[5].alive = 1; g_ents[5].kind = SH_SCRIPT_KIND_OTHER; /* projectile */
+    g_ents[0].cls = "idPlayer";           g_ents[1].cls = "idAI2";
+    g_ents[2].cls = "idAnimatedEntity";   g_ents[3].cls = "idTarget_Timeline";
+    g_ents[4].cls = "idEncounterManager"; g_ents[5].cls = "idProjectile_Rocket";
 
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
-    sh_script_api_entity_register();
-    sh_script_api_world_register();
-    /* Register combat BEFORE player (matching script_hooks.c) to prove gravity never collides */
+    sh_script_api_register();
+    /* Combat's projectile gravity and the player's are two rows of one name, each on its own handle kind. */
     sh_script_combat_register();
     sh_script_player_set_engine(&peng);  sh_script_player_register();
     sh_script_camera_set_engine(&ceng);  sh_script_camera_register();
@@ -344,7 +382,13 @@ int main(void)
     sh_script_combat_reset();
     h_proj = sh_script_handles_add_named(0, 6, "mods/plat1/proj/test_rocket", NULL);
     sh_script_combat_note_launch(6, h_proj, 0);
+    CHECK(sh_script_handles_add_named(0, 2, "mods/plat1/ai/test_imp", NULL) != 0);
+    CHECK(sh_script_handles_add_named(0, 4, "mods/plat1/logic/test_timeline", NULL) != 0);
     sh_script_tick(1.0, 0.016);
+    /* Typed handles: every spawn handler ran to its end, and a handle's kind was read once (at most one question
+     * per kind for each of the four entities the script touched), not once per call. */
+    CHECK(g_ents[3].tl_playing == 1);
+    CHECK(g_class_reads > 0 && g_class_reads <= 4 * SH_API_KIND_COUNT);
 
     /* Verify script stayed running cleanly (zero stop lines!) */
     CHECK(sh_script_status("plat1") == SH_SCRIPT_RUNNING);

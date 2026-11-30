@@ -140,16 +140,13 @@ static int l_fade_letterbox(lua_State *L)
     return 1;
 }
 
+#include "script_api_camera.gen.h"
+
 void sh_script_camera_register(void)
 {
     if (g_cam_registered) return;
     g_cam_registered = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "third_person_body", l_third_person_body);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_fp_hands", l_set_fp_hands);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_camera", l_set_camera);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "release_camera", l_release_camera);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "fade_screen", l_fade_screen);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "fade_letterbox", l_fade_letterbox);
+    sh_script_api_add_rows(k_api_camera, K_API_CAMERA_COUNT);
     sh_script_api_add_closer(sh_script_camera_reset);
 }
 

@@ -1,0 +1,109 @@
+{
+  "module": "bind",
+  "source": "script_api_bind.c",
+  "doc": "Attaching one entity to another, reading the attachments, and the render look of an entity.",
+  "api": [
+    {
+      "name": "bind", "form": "method", "on": "entity", "c": "l_bind",
+      "args": [
+        { "name": "master", "type": "entity", "doc": "The entity to attach to." },
+        { "name": "oriented", "type": "boolean", "optional": true, "doc": "Also follow the master's rotation; true by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when attached" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Attaches this entity to another so it follows it."
+    },
+    {
+      "name": "bind_to_joint", "form": "method", "on": "entity", "c": "l_bind_to_joint",
+      "args": [
+        { "name": "master", "type": "entity", "doc": "The entity to attach to." },
+        { "name": "joint", "type": "string|integer", "doc": "A joint name or index on the master." },
+        { "name": "oriented", "type": "boolean", "optional": true, "doc": "Also follow the joint's rotation; true by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when attached" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Attaches this entity to a joint of another entity."
+    },
+    {
+      "name": "bind_to_tag", "form": "method", "on": "entity", "c": "l_bind_to_tag",
+      "args": [
+        { "name": "master", "type": "entity", "doc": "The entity to attach to." },
+        { "name": "tag", "type": "string", "doc": "A tag name on the master." },
+        { "name": "oriented", "type": "boolean", "optional": true, "doc": "Also follow the tag's rotation; true by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when attached" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Attaches this entity to a named tag of another entity."
+    },
+    {
+      "name": "unbind", "form": "method", "on": "entity", "c": "l_unbind",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "true when detached" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Detaches this entity from whatever it is attached to."
+    },
+    {
+      "name": "parent", "form": "method", "on": "entity", "c": "l_parent",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil", "doc": "nil when it is not attached" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entity this one is attached to."
+    },
+    {
+      "name": "children", "form": "method", "on": "entity", "c": "l_children",
+      "args": [],
+      "returns": [
+        { "type": "entity[]", "doc": "at most 64 entities" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the entities attached to this one."
+    },
+    {
+      "name": "set_opacity", "form": "method", "on": "entity", "c": "l_set_opacity",
+      "args": [
+        { "name": "opacity", "type": "number", "doc": "0 invisible to 1 solid; values outside are clamped." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when applied" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets how see-through the entity is."
+    },
+    {
+      "name": "set_render_parm", "form": "method", "on": "entity", "c": "l_set_render_parm",
+      "args": [
+        { "name": "name", "type": "string", "doc": "The render parm's name." },
+        { "name": "x", "type": "number|table", "doc": "A { x, y, z, w } table, or the first number." },
+        { "name": "y", "type": "number", "optional": true, "doc": "Second number; defaults to x." },
+        { "name": "z", "type": "number", "optional": true, "doc": "Third number; defaults to x." },
+        { "name": "w", "type": "number", "optional": true, "doc": "Fourth number; 1 by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when applied" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets a shader parameter on the entity's render model."
+    },
+    {
+      "name": "mirror_parent_looks", "form": "method", "on": "entity", "c": "l_mirror_parent_looks",
+      "args": [
+        { "name": "enable", "type": "boolean", "doc": "true to start mirroring, false to stop." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the mirroring was set or cleared" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights."
+    }
+  ]
+}

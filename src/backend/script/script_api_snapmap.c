@@ -175,17 +175,13 @@ static int l_tl_elapsed(lua_State *L)
     return 1;
 }
 
+#include "script_api_snapmap.gen.h"
+
 void sh_script_snapmap_register(void)
 {
     if (g_sm_registered) return;
     g_sm_registered = 1;
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "link_encounter",  l_link_encounter);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_play",   l_tl_play);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_stop",   l_tl_stop);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_pause",  l_tl_pause);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_resume", l_tl_resume);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_seek",   l_tl_seek);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_elapsed", l_tl_elapsed);
+    sh_script_api_add_rows(k_api_snapmap, K_API_SNAPMAP_COUNT);
     sh_script_api_add_closer(sh_script_snapmap_reset);
 }
 
@@ -221,9 +217,17 @@ static int eng_link_encounter(void *ai, void *enc)
     __except (av_only(GetExceptionCode())) { return 0; }
 }
 
+/* Only a Timeline has the component these calls reach into; any other entity is refused before its memory is
+ * read as one. */
+static int is_timeline(void *ent)
+{
+    const char *cls = ent ? sh_script_reflect_class_of(ent) : NULL;
+    return cls && sh_script_reflect_is_a(cls, SH_API_KINDS[SH_API_KIND_TIMELINE].engine_class);
+}
+
 static int eng_tl_play(void *ent, void *activator)
 {
-    if (!g_fn_tl_start || !ent) return 0;
+    if (!g_fn_tl_start || !is_timeline(ent)) return 0;
     __try {
         paused_take(ent, NULL);
         g_fn_tl_start((uint8_t *)ent + SH_TL_COMP_OFF, activator);
@@ -234,7 +238,7 @@ static int eng_tl_play(void *ent, void *activator)
 
 static int eng_tl_stop(void *ent)
 {
-    if (!g_fn_tl_reset || !ent) return 0;
+    if (!g_fn_tl_reset || !is_timeline(ent)) return 0;
     __try {
         paused_take(ent, NULL);
         g_fn_tl_reset((uint8_t *)ent + SH_TL_COMP_OFF);
@@ -246,7 +250,7 @@ static int eng_tl_stop(void *ent)
 static int eng_tl_elapsed(void *ent)
 {
     int32_t ms = -1;
-    if (!g_fn_tl_elapsed || !ent) return -1;
+    if (!g_fn_tl_elapsed || !is_timeline(ent)) return -1;
     __try { ms = g_fn_tl_elapsed((uint8_t *)ent + SH_TL_COMP_OFF); }
     __except (av_only(GetExceptionCode())) { ms = -1; }
     return (int)ms;
@@ -269,7 +273,7 @@ static int eng_tl_seek(void *ent, int target_ms)
 {
     const sh_script_engine *e = sh_script_api_engine();
     int now_ms = 0;
-    if (!ent || !e || !e->game_time_ms || !e->game_time_ms(&now_ms)) return 0;
+    if (!is_timeline(ent) || !e || !e->game_time_ms || !e->game_time_ms(&now_ms)) return 0;
     __try {
         uint8_t *comp = (uint8_t *)ent + SH_TL_COMP_OFF;
         uint8_t *tracks = *(uint8_t **)(comp + SH_TL_TRACKS_DATA_OFF);

@@ -1,0 +1,218 @@
+{
+  "module": "player",
+  "source": "script_api_player.c",
+  "doc": "Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.",
+  "namespaces": [
+    {
+      "name": "cmd", "global": false, "call": ":", "lua": "UserCmd",
+      "doc": "The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input.",
+      "fields": [
+        { "name": "forward", "type": "integer", "doc": "Forward (positive) or backward (negative) movement, clamped to -127..127 when applied." },
+        { "name": "right", "type": "integer", "doc": "Strafe right (positive) or left (negative), clamped to -127..127 when applied." },
+        { "name": "up", "type": "integer", "doc": "Up (positive) or down (negative) movement, clamped to -127..127 when applied." },
+        { "name": "buttons", "type": "integer", "doc": "Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons." },
+        { "name": "inhibited", "type": "boolean", "doc": "True when the game is ignoring the player's input this frame." }
+      ]
+    }
+  ],
+  "api": [
+    {
+      "name": "add_impulse", "form": "method", "on": "player", "c": "l_add_impulse",
+      "args": [
+        { "name": "impulse", "type": "vec3" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the impulse was applied." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Pushes the player with a one-off impulse, changing its velocity."
+    },
+    {
+      "name": "set_gravity", "form": "method", "on": "player", "c": "l_set_gravity",
+      "args": [
+        { "name": "gravity", "type": "number|vec3", "doc": "A number scales the player's gravity; a vector replaces the gravity vector." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the gravity was changed." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the player's gravity, as a scale factor or as a vector."
+    },
+    {
+      "name": "water_level", "form": "method", "on": "player", "c": "l_water_level",
+      "args": [],
+      "returns": [
+        { "type": "number", "doc": "0 dry to 1 submerged; 0 when it cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns how deep the player is in water."
+    },
+    {
+      "name": "set_water_level", "form": "method", "on": "player", "c": "l_set_water_level",
+      "args": [
+        { "name": "level", "type": "number", "doc": "0 dry to 1 submerged; values outside that range are clamped." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the level was set." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives."
+    },
+    {
+      "name": "move_type", "form": "method", "on": "player", "c": "l_move_type",
+      "args": [],
+      "returns": [
+        { "type": "string|nil", "doc": "The movement mode name, such as \"normal\" or \"noclip\"; nil when it cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the player's movement mode."
+    },
+    {
+      "name": "set_move_type", "form": "method", "on": "player", "c": "l_set_move_type",
+      "args": [
+        { "name": "mode", "type": "string", "doc": "One of normal, dead, spectator, freeze, noclip, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush or photomode; case does not matter and a PM_ prefix is allowed." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the mode was set." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Sets the player's movement mode; an unknown mode name raises an error."
+    },
+    {
+      "name": "is_crouching", "form": "method", "on": "player", "c": "l_is_crouching",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true while the player is crouching."
+    },
+    {
+      "name": "is_on_ground", "form": "method", "on": "player", "c": "l_is_on_ground",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true while the player is standing on the ground."
+    },
+    {
+      "name": "view_angles", "form": "method", "on": "player", "c": "l_view_angles",
+      "args": [],
+      "returns": [
+        { "type": "angles|nil", "doc": "The view angles in degrees; nil when they cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the direction the player is looking, in degrees."
+    },
+    {
+      "name": "set_view_angles", "form": "method", "on": "player", "c": "l_set_view_angles",
+      "args": [
+        { "name": "pitch", "type": "number|angles", "doc": "Degrees; or pass one angles table with pitch, yaw and roll and leave out the other arguments." },
+        { "name": "yaw", "type": "number", "optional": true, "doc": "Degrees." },
+        { "name": "roll", "type": "number", "optional": true, "doc": "Degrees; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the angles were set." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Turns the player's view to the given angles, in degrees."
+    },
+    {
+      "name": "gravity", "form": "method", "on": "player", "c": "l_gravity",
+      "args": [
+        { "name": "gravity", "type": "number|vec3", "optional": true, "doc": "When given, sets the gravity exactly as set_gravity does." }
+      ],
+      "returns": [
+        { "type": "vec3|nil", "name": "vector", "doc": "The player's gravity vector (z -1066 by default); nil when it cannot be read or when a gravity was given." },
+        { "type": "number", "name": "scale", "doc": "The gravity scale; returned only when the vector is." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Reads the player's gravity vector and scale, or sets it when given an argument."
+    },
+    {
+      "name": "cmd.held", "form": "field", "c": "cmd_held",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, TAUNT_0 to TAUNT_2; case does not matter, BUTTON_ prefix allowed) or a bitmask." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when any of the button's bits is held." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true when the button is held in this frame's input."
+    },
+    {
+      "name": "cmd.set_button", "form": "field", "c": "cmd_set_button",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Presses the button in this frame's input."
+    },
+    {
+      "name": "cmd.set", "form": "field", "c": "cmd_set_button",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Presses the button in this frame's input; the short name of cmd:set_button."
+    },
+    {
+      "name": "cmd.clear_button", "form": "field", "c": "cmd_clear_button",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Releases the button in this frame's input."
+    },
+    {
+      "name": "cmd.clear", "form": "field", "c": "cmd_clear_button",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Releases the button in this frame's input; the short name of cmd:clear_button."
+    },
+    {
+      "name": "cmd.clear_move", "form": "field", "c": "cmd_clear_move",
+      "args": [],
+      "returns": [],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Zeroes the forward, right and up movement in this frame's input."
+    },
+    {
+      "name": "player_input", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "cmd", "type": "cmd", "doc": "This frame's input; change it in place." }
+        ],
+        "returns": []
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it."
+    },
+    {
+      "name": "player_move", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "player", "type": "player" },
+          { "name": "move", "type": "table", "doc": "A table with dt, the seconds this movement step covers." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "true skips the game's own movement for this step and stops later handlers; anything else lets it run." }
+        ]
+      },
+      "compose": "exclusive", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler before the game moves the player each step; returning true replaces that movement."
+    }
+  ]
+}

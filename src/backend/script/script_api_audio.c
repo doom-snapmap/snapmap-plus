@@ -262,28 +262,13 @@ static int l_audio_pcm_available(lua_State *L)
     return 1;
 }
 
-static void open_audio_global(lua_State *L)
-{
-    lua_newtable(L);
-    lua_pushcfunction(L, l_audio_id);             lua_setfield(L, -2, "id");
-    lua_pushcfunction(L, l_audio_post_event);     lua_setfield(L, -2, "post_event");
-    lua_pushcfunction(L, l_audio_stop_playing);   lua_setfield(L, -2, "stop_playing");
-    lua_pushcfunction(L, l_audio_stop_all);       lua_setfield(L, -2, "stop_all");
-    lua_pushcfunction(L, l_audio_set_rtpc);       lua_setfield(L, -2, "set_rtpc");
-    lua_pushcfunction(L, l_audio_set_state);      lua_setfield(L, -2, "set_state");
-    lua_pushcfunction(L, l_audio_set_switch);     lua_setfield(L, -2, "set_switch");
-    lua_pushcfunction(L, l_audio_register_obj);   lua_setfield(L, -2, "register_obj");
-    lua_pushcfunction(L, l_audio_unregister_obj); lua_setfield(L, -2, "unregister_obj");
-    lua_pushcfunction(L, l_audio_set_position);   lua_setfield(L, -2, "set_position");
-    lua_pushcfunction(L, l_audio_pcm_available);  lua_setfield(L, -2, "pcm_available");
-    lua_setglobal(L, "audio");
-}
+#include "script_api_audio.gen.h"
 
 void sh_script_audio_register(void)
 {
     if (g_audio_registered) return;
     g_audio_registered = 1;
-    sh_script_api_add_opener(open_audio_global);
+    sh_script_api_add_rows(k_api_audio, K_API_AUDIO_COUNT);
     sh_script_api_add_closer(sh_script_audio_reset);
 }
 

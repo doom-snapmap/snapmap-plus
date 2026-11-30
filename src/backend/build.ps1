@@ -44,7 +44,7 @@ param(
                            "companion.c", "companion_sigs.c", "companion_engine.c",
                            # Mod scripts: the sandboxed Lua runtime and the vendored Lua 5.4 core
                            # (lstrlib.c is compiled only through script_lstrlib.c).
-                           "script/script_runtime.c", "script/script_reason.c", "script/script_compile.c", "script/script_lib_base.c", "script/script_sdk_lua.c", "script/script_lstrlib.c",
+                           "script/script_runtime.c", "script/script_api_table.gen.c", "script/script_reason.c", "script/script_compile.c", "script/script_lib_base.c", "script/script_sdk_lua.c", "script/script_lstrlib.c",
                            # Mod scripts' engine side: the frame hook, map gates, entity handles and queues,
                            # the served folders' file source and the sh_scripts console command.
                            "script/script_hooks.c", "script/script_sigs.c", "script/script_queue.c", "script/script_handles.c",
@@ -96,6 +96,16 @@ if ($node) {
     if ($LASTEXITCODE -ne 0) { throw "script\script_sdk_lua.c does not match src\sdk\lua: run node tools\gen_script_sdk.js and commit the result" }
 } else {
     Write-Host "[build] node not found: script\script_sdk_lua.c was not checked against src\sdk\lua"
+}
+
+# The script API's tables, reference and stubs are generated from src\sdk\api; a stale one stops the build. The
+# same run writes the merged table beside the DLL for the leak gate (build\script_api.json).
+if ($node) {
+    $apiMerged = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) "build\script_api.json"
+    & $node.Source (Join-Path (Split-Path -Parent (Split-Path -Parent $here)) "tools\gen_script_api.js") --check --merged $apiMerged
+    if ($LASTEXITCODE -ne 0) { throw "the script API's generated files do not match src\sdk\api: run node tools\gen_script_api.js and commit the result" }
+} else {
+    Write-Host "[build] node not found: the script API's generated files were not checked against src\sdk\api"
 }
 
 # Accepts comma-separated source names as well as a PowerShell array.

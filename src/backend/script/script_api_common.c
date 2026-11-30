@@ -82,11 +82,15 @@ int sh_script_skel_joint_index(const uint8_t *skeleton, int16_t global_handle)
     return -1;
 }
 
+static int handle_kind(uint64_t handle);
+static const char *handle_class(uint64_t handle);
+
 void sh_script_api_register(void)
 {
     static int done;
     if (done) return;
     done = 1;
+    sh_script_set_kind_ops(handle_kind, handle_class);
     sh_script_api_entity_register();
     sh_script_api_world_register();
     sh_script_pose_register();
@@ -150,39 +154,34 @@ int sh_script_api_kind(void *ent)
     return ENG(kind) ? g_engine.kind(ent) : SH_SCRIPT_KIND_OTHER;
 }
 
-static lua_CFunction g_player_gravity_fn;
-static lua_CFunction g_projectile_gravity_fn;
-static int g_gravity_registered;
 static sh_script_player_vel_get_fn g_player_vel_get;
 static sh_script_player_vel_set_fn g_player_vel_set;
 
-static int l_gravity_dispatch(lua_State *L)
+int sh_script_api_handle_kind(void *ent)
 {
-    void *ent = sh_script_api_entity(L, 1, "gravity", NULL);
-    if (!ent) {
-        if (lua_isnoneornil(L, 2)) { lua_pushnil(L); return 1; }
-        if (g_projectile_gravity_fn) return g_projectile_gravity_fn(L);
-        lua_pushnil(L);
-        return 1;
+    int k, best = -1, depth = -1;
+    if (!ent || !ENG(is_class)) return -1;
+    for (k = 0; k < SH_API_KIND_COUNT; k++) {
+        int d = 0, p, is;
+        for (p = SH_API_KINDS[k].parent; p >= 0; p = SH_API_KINDS[p].parent) d++;
+        if (d <= depth) continue;
+        is = g_engine.is_class(ent, SH_API_KINDS[k].engine_class);
+        if (is < 0) return -1;
+        if (is) { best = k; depth = d; }
     }
-    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER && g_player_gravity_fn)
-        return g_player_gravity_fn(L);
-    if (g_projectile_gravity_fn)
-        return g_projectile_gravity_fn(L);
-    if (g_player_gravity_fn)
-        return g_player_gravity_fn(L);
-    lua_pushnil(L);
-    return 1;
+    return best;
 }
 
-void sh_script_api_register_gravity(int is_player, lua_CFunction fn)
+/* The runtime's typed-handle questions (sh_script_set_kind_ops), answered from the handle's entity. */
+static int handle_kind(uint64_t handle)
 {
-    if (is_player) g_player_gravity_fn = fn;
-    else g_projectile_gravity_fn = fn;
-    if (!g_gravity_registered) {
-        g_gravity_registered = 1;
-        sh_script_api_add(SH_SCRIPT_API_METHOD, "gravity", l_gravity_dispatch);
-    }
+    return handle && handle <= 0xFFFFFFFFull ? sh_script_api_handle_kind(resolve_handle((sh_script_handle)handle)) : -1;
+}
+
+static const char *handle_class(uint64_t handle)
+{
+    void *ent = handle && handle <= 0xFFFFFFFFull ? resolve_handle((sh_script_handle)handle) : NULL;
+    return ent && ENG(class_name) ? g_engine.class_name(ent) : NULL;
 }
 
 void sh_script_api_set_player_velocity(sh_script_player_vel_get_fn get_fn, sh_script_player_vel_set_fn set_fn)
@@ -1499,6 +1498,14 @@ static int e_difficulty(int *level)
     return 1;
 }
 
+/* The entity's class is `name` or descends from it, by the game's own type information. */
+static int e_is_class(void *ent, const char *name)
+{
+    const char *cls = sh_script_reflect_class_of(ent);
+    if (!cls) return -1;
+    return sh_script_reflect_is_a(cls, name) ? 1 : 0;
+}
+
 int sh_script_api_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
     static const sh_script_engine engine = {
@@ -1508,7 +1515,7 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         e_body_axis, e_spawn_ids, e_affiliation, e_tag_pose, e_entity_def,
         NULL, /* Native joint events enqueue changes for a later animation frame. */
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
-        e_pose_bind, e_pose_publish, e_pose_unbind
+        e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;

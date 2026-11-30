@@ -1,0 +1,93 @@
+{
+  "module": "snapmap",
+  "source": "script_api_snapmap.c",
+  "doc": "SnapMap's own logic: intercepting action nodes, controlling Timelines and linking demons to encounters.",
+  "api": [
+    {
+      "name": "link_encounter", "form": "method", "on": "ai", "c": "l_link_encounter",
+      "args": [
+        { "name": "encounter", "type": "entity", "doc": "The encounter entity the demon joins." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the demon was linked; false when it is not a demon or either entity is gone." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Links a demon to a SnapMap encounter so the encounter counts it."
+    },
+    {
+      "name": "timeline_play", "form": "method", "on": "timeline", "c": "l_tl_play",
+      "args": [
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the Timeline treats as having started it." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the Timeline started." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Starts a Timeline from its beginning."
+    },
+    {
+      "name": "timeline_stop", "form": "method", "on": "timeline", "c": "l_tl_stop",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the Timeline was stopped." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Stops a Timeline and resets it."
+    },
+    {
+      "name": "timeline_pause", "form": "method", "on": "timeline", "c": "l_tl_pause",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the Timeline was paused; false when it is not running." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Pauses a running Timeline where it is."
+    },
+    {
+      "name": "timeline_resume", "form": "method", "on": "timeline", "c": "l_tl_resume",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the Timeline resumed; false when it was not paused by timeline_pause." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Continues a Timeline that timeline_pause paused."
+    },
+    {
+      "name": "timeline_seek", "form": "method", "on": "timeline", "c": "l_tl_seek",
+      "args": [
+        { "name": "ms", "type": "integer", "doc": "Milliseconds from the Timeline's start; below 0 counts as 0." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the Timeline was moved." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Moves a Timeline to a point in time so playback continues from there."
+    },
+    {
+      "name": "timeline_elapsed", "form": "method", "on": "timeline", "c": "l_tl_elapsed",
+      "args": [],
+      "returns": [
+        { "type": "integer", "doc": "Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns how many milliseconds a Timeline has been playing."
+    },
+    {
+      "name": "snapmap_action", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "node", "type": "entity|nil", "doc": "The SnapMap action node that is about to run." },
+          { "name": "activator", "type": "entity|nil", "doc": "The entity that triggered it, if any." },
+          { "name": "info", "type": "table", "doc": "A table with def (the node's entityDef name), class (its engine class name) and text (its message text, empty when it has none)." }
+        ],
+        "returns": [
+          { "type": "boolean|nil", "doc": "false stops the node from running and stops later handlers; anything else lets it run." }
+        ]
+      },
+      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler before every SnapMap action node runs; returning false suppresses the node."
+    }
+  ]
+}

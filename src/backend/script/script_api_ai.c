@@ -4221,65 +4221,17 @@ static int l_off_limits(lua_State *L)
     return 1;
 }
 
-static const struct { const char *name; lua_CFunction fn; } k_calls[] = {
-    { "move_to", l_move_to },           { "move_to_entity", l_move_to_entity },
-    { "pursue", l_pursue },
-    { "stop", l_stop },                 { "move_done", l_move_done },
-    { "face", l_face },                 { "aim_at", l_aim_at },
-    { "set_enemy", l_set_enemy },       { "enemy", l_enemy },
-    { "can_see", l_can_see },
-    { "angle_to", l_angle_to },         { "aware", l_aware },
-    { "awareness", l_awareness },       { "path_length", l_path_length },
-    { "can_reach", l_can_reach },       { "find_position", l_find_position },
-    { "trigger", l_trigger },           { "trigger_pulled", l_trigger_pulled },
-    { "equip", l_equip },               { "laser", l_laser },
-    { "laser_sweep", l_laser_sweep },   { "focus_tag", l_focus_tag },
-    { "turn_done", l_turn_done },       { "laser_state", l_laser_state },
-    { "recoil", l_recoil },             { "weapon_ready", l_weapon_ready },
-    { "weapon_use", l_weapon_use },
-    { "aim_point", l_aim_point },       { "animation_fits", l_anim_valid },
-    { "force_animation_via", l_anim_force_via }, { "firing_position", l_firing_position },
-    { "path_points", l_path_points },   { "spline_clear", l_spline_clear },
-    { "clear_walk_line", l_clear_walk_line },
-    { "reset_motion_correction", l_reset_motion_correction },
-    { "on_ground", l_on_ground },
-    { "flight_enabled", l_flight_enabled }, { "flight_traversal", l_flight_traversal }, { "level_flight", l_level_flight },
-    { "flight_bank", l_flight_bank },
-    { "flight_traversals_ahead", l_flight_traversals_ahead },
-    { "charge_destination", l_charge_destination },
-    { "configure_charge", l_configure_charge },
-    { "detonate", l_detonate },
-    { "flight_area", l_flight_area },
-    { "monster_type", l_monster_type }, { "pain_string", l_pain_string },
-    { "block_pain", l_block_pain }, { "request_pain", l_request_pain },
-    { "fire_mode", l_fire_mode },       { "pull_trigger", l_pull_trigger },
-    { "release_trigger", l_release_trigger }, { "muzzle_on_target", l_muzzle_on_target },
-    { "focus", l_focus },               { "hold", l_hold },
-    { "tracking", l_tracking },         { "body_rotation", l_body_rotation },
-    { "laser_add", l_laser_add },       { "laser_remove", l_laser_remove },
-    { "rear_footsteps", l_rear_footsteps },
-    { "wound_hides", l_wound_hides },
-    { "wound_effect", l_wound_effect },
-    { "wound_disables_hit_group", l_wound_disables_hit_group },
-    { "held", l_held },
-    { "posed_legs", l_posed_legs },
-    { "fk_reference_pose", l_fk_reference_pose }, { "eternal_interrupts", l_eternal_interrupts },
-    { "wound_damage_counts", l_wound_damage_counts },
-    { "snapmap_order", l_snapmap_order }, { "native_follow_path", l_native_follow_path },
-    { "release", l_release },           { "reclaim", l_reclaim }, { "anim_variable", l_anim_variable },
-    { "relations", l_relations },       { "off_limits", l_off_limits },
-};
-
 void sh_script_ai_spawned(void *ent)
 {
     if (!ent || !g_engine || !g_engine->gore_init || !g_engine->is_ai || !g_engine->is_ai(ent)) return;
     (void)g_engine->gore_init(ent);
 }
 
+#include "script_api_ai.gen.h"
+
 int sh_script_ai_register(void)
 {
     static int done;
-    int i, n = 0;
     if (done) return 0;
     done = 1;
     sh_script_api_on_spawn(sh_script_ai_spawned);
@@ -4288,10 +4240,7 @@ int sh_script_ai_register(void)
     sh_script_api_add_closer(end_pursuits);
     sh_script_api_add_closer(sh_wound_spheres_close);
     sh_script_handles_on_gone(actor_gone);
-    for (i = 0; i < (int)(sizeof k_calls / sizeof k_calls[0]); i++)
-        n += sh_script_api_add(SH_SCRIPT_API_METHOD, k_calls[i].name, k_calls[i].fn);
-    n += sh_script_api_add(SH_SCRIPT_API_GLOBAL, "destructible", l_destructible);
-    return n;
+    return sh_script_api_add_rows(k_api_ai, K_API_AI_COUNT) ? (int)K_API_AI_COUNT : 0;
 }
 
 #ifndef SH_SCRIPT_PURE
