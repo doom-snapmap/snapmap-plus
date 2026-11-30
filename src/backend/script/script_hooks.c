@@ -351,6 +351,7 @@ int sh_script_hooks_reload(void)
 #include "script_api_audio.h"
 #include "script_api_snapmap.h"
 #include "script_event_bus.h"
+#include "script_api_net.h"
 #include "../modui.h"
 #include "../modserve.h"
 
@@ -1441,6 +1442,7 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     (void)sh_script_audio_install(module_base);
     (void)sh_script_snapmap_install(module_base);
     (void)sh_script_event_bus_install(module_base);
+    (void)sh_script_net_install(module_base);
     resolve_combat_hooks(r, module_base);
     /* Spawns during Play reach scripts through the companions' CallSpawn
      * detour, resolved and checked at their install (before this one). */

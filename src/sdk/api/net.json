@@ -1,0 +1,185 @@
+{
+  "module": "net",
+  "source": "script_api_net.c",
+  "doc": "Inspects co-op lobby state and sends stock SnapMap presentation messages from the host to players, working identically in solo and co-op.",
+  "namespaces": [
+    {
+      "name": "net", "global": true, "call": ".", "lua": "Net",
+      "doc": "Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show)."
+    }
+  ],
+  "api": [
+    {
+      "name": "net.is_host", "form": "field", "c": "l_net_is_host",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True on solo play or the co-op host; false on a remote client." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Reports whether this machine is the host (including solo play)."
+    },
+    {
+      "name": "net.is_multiplayer", "form": "field", "c": "l_net_is_multiplayer",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when remote peers or an active multiplayer lobby are present." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Reports whether a multiplayer session with peers is active."
+    },
+    {
+      "name": "net.peer_count", "form": "field", "c": "l_net_peer_count",
+      "args": [],
+      "returns": [
+        { "type": "integer", "doc": "Connected peer count including the host; 1 in solo." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the number of connected peers in the session (1 in solo)."
+    },
+    {
+      "name": "net.local_peer", "form": "field", "c": "l_net_local_peer",
+      "args": [],
+      "returns": [
+        { "type": "integer", "doc": "The local machine's peer index (-1 on the host, matching DOOM's lobby index)." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the local machine's lobby peer index."
+    },
+    {
+      "name": "net.player_peer", "form": "field", "c": "l_net_player_peer",
+      "args": [
+        { "name": "player", "type": "player", "doc": "The player handle to query." }
+      ],
+      "returns": [
+        { "type": "integer|nil", "doc": "Peer index (0..15) for a remote player, -1 for the local host player, or nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the lobby peer index of a player handle."
+    },
+    {
+      "name": "net.show_message", "form": "field", "c": "l_net_show_message",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index (0..15 or -1)." },
+        { "name": "text", "type": "string", "doc": "Message text to show on the stock SnapMap Coop HUD." },
+        { "name": "style", "type": "integer", "optional": true, "doc": "Stock SnapMap message style value; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers."
+    },
+    {
+      "name": "net.send_transmission", "form": "field", "c": "l_net_send_transmission",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "entity", "type": "entity|integer", "doc": "Networked SnapMap transmission entity handle or its spawn id." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity."
+    },
+    {
+      "name": "net.send_codex", "form": "field", "c": "l_net_send_codex",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "entity", "type": "entity|integer", "doc": "Networked SnapMap codex entity handle or its spawn id." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity."
+    },
+    {
+      "name": "net.play_sound", "form": "field", "c": "l_net_play_sound",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id (first argument of notice_PlaySnapSpeaker)." },
+        { "name": "sound_id", "type": "integer", "doc": "SnapMap sound id (second argument of notice_PlaySnapSpeaker)." },
+        { "name": "flags", "type": "integer", "optional": true, "doc": "Optional third integer argument of notice_PlaySnapSpeaker; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers."
+    },
+    {
+      "name": "net.stop_sound", "form": "field", "c": "l_net_stop_sound",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id to stop." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers."
+    },
+    {
+      "name": "net.play_music", "form": "field", "c": "l_net_play_music",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "music_id", "type": "integer", "doc": "SnapMap music id." },
+        { "name": "music_type", "type": "integer", "optional": true, "doc": "snapMusicType_t value (0..3); 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers."
+    },
+    {
+      "name": "net.stop_music", "form": "field", "c": "l_net_stop_music",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "music_id", "type": "integer", "doc": "SnapMap music id to stop." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers."
+    },
+    {
+      "name": "net.activate_camera", "form": "field", "c": "l_net_activate_camera",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers."
+    },
+    {
+      "name": "net.deactivate_camera", "form": "field", "c": "l_net_deactivate_camera",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers."
+    },
+    {
+      "name": "net.client_hide_show", "form": "field", "c": "l_net_client_hide_show",
+      "args": [
+        { "name": "target", "type": "player|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "hide_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to hide on the target client." },
+        { "name": "show_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to show on the target client." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
+      ],
+      "realm": "server", "teardown": "net", "since": 1,
+      "doc": "Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers."
+    }
+  ]
+}
