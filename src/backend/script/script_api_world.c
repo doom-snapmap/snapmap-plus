@@ -615,7 +615,111 @@ static int l_difficulty(lua_State *L)
     return 1;
 }
 
-#define NOTE_MAX 4096              /* bytes of one note */
+#define NOTE_MAX       4096        /* bytes of one note */
+#define TIME_SCALE_MIN 0.01
+#define TIME_SCALE_MAX 10.0
+
+static int g_time_dirty;
+
+void sh_script_time_reset(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    if (!g_time_dirty) return;
+    g_time_dirty = 0;
+    if (!e) return;
+    if (e->time_reset) {
+        (void)e->time_reset();
+    } else {
+        if (e->time_exit_slowmo) (void)e->time_exit_slowmo();
+        if (e->time_set_scale) (void)e->time_set_scale(1.0f);
+    }
+}
+
+static double check_time_scale(lua_State *L, int arg, const char *call)
+{
+    double s = sh_script_api_check_number(L, arg, call, "the time scale");
+    if (!(s >= TIME_SCALE_MIN && s <= TIME_SCALE_MAX))
+        sh_script_refuse(L, "\"%s\" needs a time scale between %g and %g, got %g",
+                         call, TIME_SCALE_MIN, TIME_SCALE_MAX, s);
+    return s;
+}
+
+static double opt_nonneg_field(lua_State *L, int tbl, const char *field, const char *call)
+{
+    double v = 0.0;
+    lua_getfield(L, tbl, field);
+    if (!lua_isnil(L, -1)) {
+        v = sh_script_api_check_number(L, -1, call, field);
+        if (!(v >= 0.0))
+            sh_script_refuse(L, "\"%s\" needs %s of 0 or more, got %g", call, field, v);
+    }
+    lua_pop(L, 1);
+    return v;
+}
+
+/* time_scale([scale]) -> reads current gameplay time scale, or sets it immediately */
+static int l_time_scale(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    if (lua_isnoneornil(L, 1)) {
+        float scale = 1.0f;
+        if (!e || !e->time_get_scale || !e->time_get_scale(&scale)) { lua_pushnil(L); return 1; }
+        lua_pushnumber(L, (lua_Number)scale);
+        return 1;
+    }
+    {
+        double scale = check_time_scale(L, 1, "time_scale");
+        int ok = e && e->time_set_scale && e->time_set_scale((float)scale);
+        if (ok) g_time_dirty = 1;
+        lua_pushboolean(L, ok);
+        return 1;
+    }
+}
+
+/* start_slow_motion(scale [, { ease_in, duration, ease_out }]) -> starts eased native slow-motion */
+static int l_start_slow_motion(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    double scale = check_time_scale(L, 1, "start_slow_motion");
+    double ease_in = 0.0, duration = 0.0, ease_out = 0.0;
+    int ok;
+    if (!lua_isnoneornil(L, 2)) {
+        if (lua_type(L, 2) != LUA_TTABLE)
+            sh_script_refuse(L, "\"start_slow_motion\" needs options as a table, got %s", luaL_typename(L, 2));
+        ease_in  = opt_nonneg_field(L, 2, "ease_in",  "start_slow_motion");
+        duration = opt_nonneg_field(L, 2, "duration", "start_slow_motion");
+        ease_out = opt_nonneg_field(L, 2, "ease_out", "start_slow_motion");
+    }
+    ok = e && e->time_start_slowmo &&
+         e->time_start_slowmo((float)scale, (float)ease_in, (float)duration, (float)ease_out);
+    if (ok) g_time_dirty = 1;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+/* stop_slow_motion([immediate]) -> exits slow-motion (smoothly over ease_out, or snapping to 1.0 if immediate) */
+static int l_stop_slow_motion(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int immediate = 0, ok = 0;
+    if (!lua_isnoneornil(L, 1)) {
+        if (lua_type(L, 1) != LUA_TBOOLEAN)
+            sh_script_refuse(L, "\"stop_slow_motion\" needs immediate as true or false, got %s", luaL_typename(L, 1));
+        immediate = lua_toboolean(L, 1);
+    }
+    if (immediate) {
+        if (e && e->time_reset) ok = e->time_reset();
+        else if (e && e->time_set_scale) {
+            if (e->time_exit_slowmo) (void)e->time_exit_slowmo();
+            ok = e->time_set_scale(1.0f);
+        }
+        if (ok) g_time_dirty = 0;
+    } else {
+        ok = e && e->time_exit_slowmo && e->time_exit_slowmo();
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
 
 /* noting() -> true while a development tool listens for notes */
 static int l_noting(lua_State *L)
@@ -649,4 +753,5 @@ static int l_note(lua_State *L)
 void sh_script_api_world_register(void)
 {
     sh_script_api_add_rows(k_api_world, K_API_WORLD_COUNT);
+    sh_script_api_add_closer(sh_script_time_reset);
 }

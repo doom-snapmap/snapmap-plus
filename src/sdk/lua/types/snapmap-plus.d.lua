@@ -2043,6 +2043,25 @@ function ground_below(position) end
 ---@return integer|nil # 0 easy, 1 medium, 2 hard, 3 ultra-violent, 4 nightmare; nil when it cannot be read
 function difficulty() end
 
+---Reads or immediately sets the game's simulation time scale via idGameTimeManagerLocal, automatically restored to 1.0 when the map ends.
+---Realm: server. Leaves behind: time.
+---@param scale? number When given (0.01 to 10), sets gameplay time scale immediately; when absent, reads the current time scale.
+---@return number|boolean|nil # the current time scale when reading (nil when unavailable), or true/false when setting
+function time_scale(scale) end
+
+---Starts native slow-motion with optional ease-in, duration and ease-out ramps via idGameTimeManagerLocal, automatically restored when the map ends.
+---Realm: server. Leaves behind: time.
+---@param scale number Target gameplay time scale between 0.01 and 10 (e.g. 0.25 for quarter speed).
+---@param options? table { ease_in = number (seconds, default 0), duration = number (seconds, default 0 = hold until stopped), ease_out = number (seconds, default 0) }.
+---@return boolean # true when slow-motion started, false when unavailable
+function start_slow_motion(scale, options) end
+
+---Exits active slow-motion cleanly or snaps gameplay time scale immediately back to 1.0.
+---Realm: server. Leaves behind: time.
+---@param immediate? boolean true snaps gameplay time scale back to 1.0 immediately; false or absent ramps out over ease_out.
+---@return boolean # true when slow-motion was stopped or reset
+function stop_slow_motion(immediate) end
+
 ---Tells whether a development tool is listening for notes.
 ---Realm: shared. Leaves behind: none.
 ---@return boolean

@@ -606,15 +606,26 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
 /* The first API_SIG_COUNT are required; the rest are optional. */
 enum { API_SIG_PROCESS, API_SIG_POST, API_SIG_CLEAR, API_SIG_ENTITY, API_SIG_TRACE, API_SIG_COUNT,
        API_SIG_DIFFICULTY = API_SIG_COUNT, API_SIG_TAG_FIND, API_SIG_TAG_WORLD, API_SIG_AF_DELETE,
-       API_SIG_FACTION_NAME, API_SIG_CLIP_TOUCHING, API_SIG_ALL };
+       API_SIG_FACTION_NAME, API_SIG_CLIP_TOUCHING, API_SIG_TIME_RESET, API_SIG_TIME_SET_SCALE,
+       API_SIG_TIME_GET_SCALE, API_SIG_TIME_START_SLOWMO, API_SIG_TIME_EXIT_SLOWMO, API_SIG_ALL };
 
 /* idGameLocal */
+#define GAME_TIME_MGR_SLOT  0x1F0u      /* idGameLocal::GetTimeManager() -> game + 0x49D210 */
 #define GAME_TIME_SLOT      0x220u
 #define GAME_DIFFICULTY_SLOT 0x670u
 #define GAME_CREATE_SLOT    0x448u
 #define GAME_FINISH_SLOT    0x458u
 #define GAME_LOOKUP_SLOT    0x7F0u      /* +0x7F8: the same, then the idEntity cast */
 #define GAME_TRACES         0xE0878u
+#define GAME_TIME_MGR_OFF   0x49D210u
+/* idGameTimeManagerLocal vtable slots (VK 0x142014CF8 / GL 0x14202EAC8) */
+#define TIME_MGR_RESET_SLOT       0x008u
+#define TIME_MGR_SET_SCALE_SLOT   0x050u
+#define TIME_MGR_GET_SCALE_SLOT   0x130u
+#define TIME_MGR_START_SLOW_SLOT  0x178u
+#define TIME_MGR_EXIT_SLOW_SLOT   0x180u
+#define TIME_GROUP_GAME           1
+#define TIME_GROUP_SYNC           2
 /* idEntity */
 #define ENT_NUMBER          0x08u
 #define ENT_DECL            0x6D0u
@@ -671,6 +682,18 @@ typedef void *(*trace_fn)(void *traces, uint64_t *handle, void *result, const fl
                           const char *name, uint32_t pass2);
 typedef int   (*clip_touching_fn)(void *clip, const float bounds[6], uint32_t content_mask,
                                   void **clip_models, int max_count);
+typedef struct {
+    float ease_in_sec;
+    float duration_sec;
+    float ease_out_sec;
+    float time_scale;
+    void *time_scale_table;
+} sh_slowmo_parms;
+typedef void  (*time_reset_fn)(void *mgr);
+typedef void  (*time_set_scale_fn)(void *mgr, float scale, int time_group);
+typedef float (*time_get_scale_fn)(void *mgr, int time_group);
+typedef void  (*time_start_slowmo_fn)(void *mgr, const sh_slowmo_parms *parms);
+typedef void  (*time_exit_slowmo_fn)(void *mgr);
 typedef void *(*lookup_fn)(void *gm, const uint32_t *spawn_id);
 typedef int   (*time_fn)(void *gm, int group);
 typedef int   (*difficulty_fn)(void *gm);
@@ -702,6 +725,11 @@ static void         *g_decl_register;
 static type_fn       g_decl_type;
 static find_decl_fn  g_decl_find;
 static difficulty_fn g_difficulty;
+static time_reset_fn        g_time_reset;
+static time_set_scale_fn    g_time_set_scale;
+static time_get_scale_fn    g_time_get_scale;
+static time_start_slowmo_fn g_time_start_slowmo;
+static time_exit_slowmo_fn  g_time_exit_slowmo;
 static uintptr_t     g_vt_ai, g_vt_player, g_vt_health;
 static char *g_log_last;   /* the last line logged, malloc'd */
 static const float   k_identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
@@ -1546,6 +1574,94 @@ static int e_touching_bounds(const float mins[3], const float maxs[3], uint32_t 
     return written;
 }
 
+/* Live idGameTimeManagerLocal pointer via idGameLocal::GetTimeManager (+0x1F0), verified against all resolved
+ * time-manager vtable slots so we never jump to an unexpected build layout. */
+static void *time_manager_verified(void)
+{
+    void *gm = sh_entity_gamemgr();
+    vfn0r_fn get_mgr;
+    void *mgr = NULL;
+    if (!gm || !g_time_reset || !g_time_set_scale || !g_time_get_scale || !g_time_start_slowmo || !g_time_exit_slowmo)
+        return NULL;
+    get_mgr = (vfn0r_fn)vfn(gm, GAME_TIME_MGR_SLOT);
+    if (!get_mgr) return NULL;
+    __try { mgr = get_mgr(gm); } __except (av_only(GetExceptionCode())) { mgr = NULL; }
+    if (!mgr) return NULL;
+    if (vfn(mgr, TIME_MGR_RESET_SLOT) != (void *)g_time_reset ||
+        vfn(mgr, TIME_MGR_SET_SCALE_SLOT) != (void *)g_time_set_scale ||
+        vfn(mgr, TIME_MGR_GET_SCALE_SLOT) != (void *)g_time_get_scale ||
+        vfn(mgr, TIME_MGR_START_SLOW_SLOT) != (void *)g_time_start_slowmo ||
+        vfn(mgr, TIME_MGR_EXIT_SLOW_SLOT) != (void *)g_time_exit_slowmo)
+        return NULL;
+    return mgr;
+}
+
+static int e_time_get_scale(float *out_scale)
+{
+    void *mgr = time_manager_verified();
+    float s = 1.0f;
+    int ok = 0;
+    if (!mgr || !out_scale) return 0;
+    __try { s = g_time_get_scale(mgr, TIME_GROUP_GAME); ok = isfinite(s); }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (ok) *out_scale = s;
+    return ok;
+}
+
+static int e_time_set_scale(float scale)
+{
+    void *mgr = time_manager_verified();
+    int ok = 0;
+    if (!mgr || !isfinite(scale) || !(scale > 0.0f)) return 0;
+    __try { g_time_set_scale(mgr, scale, TIME_GROUP_GAME); ok = 1; }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static int e_time_start_slowmo(float scale, float ease_in_sec, float duration_sec, float ease_out_sec)
+{
+    void *mgr = time_manager_verified();
+    sh_slowmo_parms p;
+    int ok = 0;
+    if (!mgr || !isfinite(scale) || !(scale > 0.0f)) return 0;
+    p.ease_in_sec = ease_in_sec > 0.0f ? ease_in_sec : 0.0f;
+    p.duration_sec = duration_sec > 0.0f ? duration_sec : 0.0f;
+    p.ease_out_sec = ease_out_sec > 0.0f ? ease_out_sec : 0.0f;
+    p.time_scale = scale;
+    p.time_scale_table = NULL;
+    __try { g_time_start_slowmo(mgr, &p); ok = 1; }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static int e_time_exit_slowmo(void)
+{
+    void *mgr = time_manager_verified();
+    int ok = 0;
+    if (!mgr) return 0;
+    __try { g_time_exit_slowmo(mgr); ok = 1; }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+/* Immediately cancels slow-motion, zeroes ease-out/duration ramps, and snaps gameplay time groups 1 and 2 back
+ * to 1.0f without resetting the live group-0 game clock. Safe at map_end, reload, and mid-map reset_time(). */
+static int e_time_reset(void)
+{
+    void *mgr = time_manager_verified();
+    sh_slowmo_parms instant = { 0.0f, 0.0f, 0.0f, 1.0f, NULL };
+    int ok = 0;
+    if (!mgr) return 0;
+    __try {
+        g_time_start_slowmo(mgr, &instant);
+        g_time_exit_slowmo(mgr);
+        g_time_set_scale(mgr, 1.0f, TIME_GROUP_GAME);
+        g_time_set_scale(mgr, 1.0f, TIME_GROUP_SYNC);
+        ok = 1;
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
 /* The entity's class is `name` or descends from it, by the game's own type information. */
 static int e_is_class(void *ent, const char *name)
 {
@@ -1563,7 +1679,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         e_body_axis, e_spawn_ids, e_affiliation, e_tag_pose, e_entity_def,
         NULL, /* Native joint events enqueue changes for a later animation frame. */
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
-        e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds
+        e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds,
+        e_time_get_scale, e_time_set_scale, e_time_start_slowmo, e_time_exit_slowmo, e_time_reset
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;
@@ -1613,6 +1730,19 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
     else
         api_log("Mod scripts: the game's bounds overlap query was not found in this executable, so overlap_box, "
                 "overlap_sphere and sweep_capsule answer empty.");
+    if (sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_RESET], &own[API_SIG_TIME_RESET]) == SIG_OK &&
+        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_SET_SCALE], &own[API_SIG_TIME_SET_SCALE]) == SIG_OK &&
+        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_GET_SCALE], &own[API_SIG_TIME_GET_SCALE]) == SIG_OK &&
+        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_START_SLOWMO], &own[API_SIG_TIME_START_SLOWMO]) == SIG_OK &&
+        sig_resolve_one(module_base, &SH_SCRIPT_API_SIGNATURES[API_SIG_TIME_EXIT_SLOWMO], &own[API_SIG_TIME_EXIT_SLOWMO]) == SIG_OK) {
+        g_time_reset = (time_reset_fn)own[API_SIG_TIME_RESET].addr;
+        g_time_set_scale = (time_set_scale_fn)own[API_SIG_TIME_SET_SCALE].addr;
+        g_time_get_scale = (time_get_scale_fn)own[API_SIG_TIME_GET_SCALE].addr;
+        g_time_start_slowmo = (time_start_slowmo_fn)own[API_SIG_TIME_START_SLOWMO].addr;
+        g_time_exit_slowmo = (time_exit_slowmo_fn)own[API_SIG_TIME_EXIT_SLOWMO].addr;
+    } else
+        api_log("Mod scripts: the game's time manager was not found in this executable, so time_scale, "
+                "start_slow_motion and stop_slow_motion are unavailable.");
     g_lookup = (void *)lookup.addr;
     /* spawning: the idTarget_Spawn create and finish calls and the decl registry */
     g_decl_anchor = (const uint8_t *)sig_pointer(results, count, "DeclRegistryAnchor");

@@ -9,6 +9,9 @@ static const sh_script_api_row k_api_world[] = {
     { "sweep_body", l_sweep_body, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "ground_below", l_nav_ground, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "difficulty", l_difficulty, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "time_scale", l_time_scale, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_TIME, 1, SH_API_NO_UPVALUE },
+    { "start_slow_motion", l_start_slow_motion, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_TIME, 1, SH_API_NO_UPVALUE },
+    { "stop_slow_motion", l_stop_slow_motion, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_TIME, 1, SH_API_NO_UPVALUE },
     { "noting", l_noting, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "note", l_note, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
 };
