@@ -17,12 +17,28 @@
 static const sh_script_camera_engine *g_ce_cam;
 static int g_cam_registered;
 static void *volatile g_drawviewer_player;
+static SRWLOCK g_cam_snap_lock = SRWLOCK_INIT;
+static sh_camera_snapshot g_cam_snap;
 
 void sh_script_camera_set_engine(const sh_script_camera_engine *engine) { g_ce_cam = engine; }
 
 void sh_script_camera_reset(void)
 {
     g_drawviewer_player = NULL;
+    AcquireSRWLockExclusive(&g_cam_snap_lock);
+    memset(&g_cam_snap, 0, sizeof g_cam_snap);
+    ReleaseSRWLockExclusive(&g_cam_snap_lock);
+}
+
+int sh_script_camera_snapshot(sh_camera_snapshot *out)
+{
+    int ok;
+    if (!out) return 0;
+    AcquireSRWLockShared(&g_cam_snap_lock);
+    *out = g_cam_snap;
+    ok = g_cam_snap.valid;
+    ReleaseSRWLockShared(&g_cam_snap_lock);
+    return ok;
 }
 
 static void *check_player_cam(lua_State *L, int arg, const char *call)
@@ -340,31 +356,66 @@ static int consume_cam(lua_State *L, int base, int nret, void *raw)
     return 1; /* first camera override wins */
 }
 
+static void capture_render_view(const void *rv)
+{
+    sh_camera_snapshot snap;
+    if (!rv) return;
+    memset(&snap, 0, sizeof snap);
+    __try {
+        memcpy(snap.origin, (const uint8_t *)rv + SH_RV_ORIGIN_OFF, sizeof snap.origin);
+        memcpy(snap.axis, (const uint8_t *)rv + SH_RV_AXIS_OFF, sizeof snap.axis);
+        snap.fov_x = *(const float *)((const uint8_t *)rv + SH_RV_FOV_X_OFF);
+        snap.fov_y = *(const float *)((const uint8_t *)rv + SH_RV_FOV_Y_OFF);
+        snap.valid = (snap.fov_x >= 10.0f && snap.fov_x <= 170.0f &&
+                      snap.fov_y >= 10.0f && snap.fov_y <= 170.0f);
+    } __except (av_only(GetExceptionCode())) {
+        snap.valid = 0;
+    }
+    if (snap.valid) {
+        AcquireSRWLockExclusive(&g_cam_snap_lock);
+        g_cam_snap = snap;
+        ReleaseSRWLockExclusive(&g_cam_snap_lock);
+    }
+}
+
 static void *detour_calc_rv(void *player)
 {
     void *rv = ((calc_rv_fn)g_tramp_calc_rv)(player);
-    if (!rv || !player || !sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
+    if (!rv || !player) return rv;
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
         if (g_drawviewer_player == player) g_drawviewer_player = NULL;
+        capture_render_view(rv);
         return rv;
     }
     {
         cam_hook_ctx ctx;
         memset(&ctx, 0, sizeof ctx);
         ctx.ply_h = handle_for_ply_cam(player);
-        if (!ctx.ply_h) return rv;
+        if (!ctx.ply_h) { capture_render_view(rv); return rv; }
         __try {
             memcpy(ctx.origin, (const uint8_t *)rv + SH_RV_ORIGIN_OFF, sizeof ctx.origin);
             memcpy(ctx.axis, (const uint8_t *)rv + SH_RV_AXIS_OFF, sizeof ctx.axis);
             axis_to_angles(ctx.axis, ctx.angles);
-            ctx.fov = 90.0f;
+            ctx.fov = *(const float *)((const uint8_t *)rv + SH_RV_FOV_X_OFF);
+            if (!(ctx.fov >= 10.0f && ctx.fov <= 170.0f)) ctx.fov = 90.0f;
             ctx.drawviewer = (*(const int *)((const uint8_t *)rv + SH_RV_VIEW_ID_OFF) == 0);
-        } __except (av_only(GetExceptionCode())) { return rv; }
+        } __except (av_only(GetExceptionCode())) { capture_render_view(rv); return rv; }
 
         if (sh_script_hook_dispatch(SH_SCRIPT_HOOK_CAMERA, push_cam, consume_cam, &ctx)) {
             __try {
                 if (ctx.has_origin) memcpy((uint8_t *)rv + SH_RV_ORIGIN_OFF, ctx.origin, sizeof ctx.origin);
                 if (ctx.has_axis)   memcpy((uint8_t *)rv + SH_RV_AXIS_OFF, ctx.axis, sizeof ctx.axis);
-                if (ctx.has_fov && g_fn_set_fov) g_fn_set_fov(rv, ctx.fov);
+                if (ctx.has_fov) {
+                    const float deg2half = 3.14159265358979323846f / 360.0f;
+                    float old_x = *(const float *)((const uint8_t *)rv + SH_RV_FOV_X_OFF);
+                    float old_y = *(const float *)((const uint8_t *)rv + SH_RV_FOV_Y_OFF);
+                    float ratio = (old_x > 1.0f && old_y > 1.0f)
+                                  ? (tanf(old_y * deg2half) / tanf(old_x * deg2half))
+                                  : (9.0f / 16.0f);
+                    float new_y = atanf(tanf(ctx.fov * deg2half) * ratio) / deg2half;
+                    *(float *)((uint8_t *)rv + SH_RV_FOV_X_OFF) = ctx.fov;
+                    *(float *)((uint8_t *)rv + SH_RV_FOV_Y_OFF) = new_y;
+                }
                 if (ctx.has_drawviewer) {
                     int ent_num = *(const int *)((const uint8_t *)player + 0x08u);
                     *(int *)((uint8_t *)rv + SH_RV_VIEW_ID_OFF) = ctx.drawviewer ? 0 : (ent_num + 1);
@@ -375,6 +426,7 @@ static void *detour_calc_rv(void *player)
             g_drawviewer_player = NULL;
         }
     }
+    capture_render_view(rv);
     return rv;
 }
 
@@ -447,6 +499,8 @@ static void want_cam_hooks(void)
     g_cam_hooked = 1;
     backend_log("SCRIPTS: camera (CalculateRenderView) and 3P body hooks installed");
 }
+
+void sh_script_camera_want_view(void) { want_cam_hooks(); }
 
 static void want_anim_hook(void)
 {

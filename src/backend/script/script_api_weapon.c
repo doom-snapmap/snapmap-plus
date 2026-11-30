@@ -109,9 +109,12 @@ static void *player_equipped_weapon(void *player)
     if (!player) return NULL;
     __try {
         void **vt = *(void ***)player;
-        typedef void *(*get_eq_fn)(void *);
-        get_eq_fn fn = (get_eq_fn)vt[0x678u / sizeof(void *)];
-        if (fn) wep = fn(player);
+        typedef int (*get_slot_fn)(void *);
+        typedef void *(*get_eq_fn)(void *, int);
+        get_slot_fn get_slot = (get_slot_fn)vt[0xB20u / sizeof(void *)];
+        get_eq_fn get_eq = (get_eq_fn)vt[0x678u / sizeof(void *)];
+        int slot = get_slot ? get_slot(player) : 0;
+        if (get_eq) wep = get_eq(player, slot);
     } __except (av_only(GetExceptionCode())) {
         wep = NULL;
     }

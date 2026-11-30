@@ -23,12 +23,22 @@ typedef struct sh_script_camera_engine {
     int   (*fade_letterbox)(void *player, float dur_sec, float from_ratio, float to_ratio);
 } sh_script_camera_engine;
 
+typedef struct sh_camera_snapshot {
+    float origin[3];
+    float axis[9];
+    float fov_x;
+    float fov_y;
+    int   valid;
+} sh_camera_snapshot;
+
 void sh_script_camera_set_engine(const sh_script_camera_engine *engine);
 void sh_script_camera_register(void);
 void sh_script_camera_reset(void);
+int  sh_script_camera_snapshot(sh_camera_snapshot *out);
 
 #ifndef SH_SCRIPT_PURE
-int sh_script_camera_install(const uint8_t *module_base);
+int  sh_script_camera_install(const uint8_t *module_base);
+void sh_script_camera_want_view(void);
 #endif
 
 enum sh_camera_sig {
@@ -55,6 +65,8 @@ extern const sig_entry SH_CAMERA_SIGNATURES[];
 
 /* Verified build 13954591 idRenderView offsets (both renderers). */
 #define SH_RV_VIEW_ID_OFF           0x64u
+#define SH_RV_FOV_X_OFF             0x70u
+#define SH_RV_FOV_Y_OFF             0x74u
 #define SH_RV_ORIGIN_OFF            0xC0u
 #define SH_RV_AXIS_OFF              0xCCu
 

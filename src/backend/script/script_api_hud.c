@@ -11,8 +11,7 @@
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
-#include "../engine_globals.h"
-#include "../nav_preview.h"
+#include "script_api_camera.h"
 #endif
 
 #define SH_DRAW3D_MAX 2048
@@ -30,13 +29,15 @@ static sh_hud_op      g_front[SH_HUD_OP_MAX];
 static int            g_nfront;
 static sh_draw3d_line g_d3d_stage[SH_DRAW3D_MAX];
 static int            g_nd3d_stage;
-static int            g_d3d_had_lines;
+static sh_draw3d_line g_d3d_front[SH_DRAW3D_MAX];
+static int            g_nd3d_front;
 static SRWLOCK        g_hud_lock = SRWLOCK_INIT;
 static float          g_screen_w = 1920.0f;
 static float          g_screen_h = 1080.0f;
 static int            g_hud_registered;
+
 #ifndef SH_SCRIPT_PURE
-static void         **g_render_world_slot;
+static void want_hud_hook(void);
 #endif
 
 void sh_script_hud_set_screen_size(float w, float h)
@@ -50,15 +51,8 @@ void sh_script_hud_reset(void)
     g_nd3d_stage = 0;
     AcquireSRWLockExclusive(&g_hud_lock);
     g_nfront = 0;
+    g_nd3d_front = 0;
     ReleaseSRWLockExclusive(&g_hud_lock);
-#ifndef SH_SCRIPT_PURE
-    if (g_d3d_had_lines) {
-        sh_nav_preview_clear();
-        g_d3d_had_lines = 0;
-    }
-#else
-    g_d3d_had_lines = 0;
-#endif
 }
 
 int sh_script_draw3d_line_count(void) { return g_nd3d_stage; }
@@ -360,23 +354,18 @@ void sh_script_hud_tick(void)
         ReleaseSRWLockExclusive(&g_hud_lock);
     }
 #ifndef SH_SCRIPT_PURE
-    if (g_nd3d_stage > 0 && g_render_world_slot) {
-        void *rw = NULL;
-        __try { rw = *g_render_world_slot; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { rw = NULL; }
-        if (rw) {
-            int i;
-            sh_nav_preview_begin(rw);
-            for (i = 0; i < g_nd3d_stage; i++)
-                sh_nav_preview_add_line_ex(g_d3d_stage[i].a, g_d3d_stage[i].b,
-                                           g_d3d_stage[i].rgba, g_d3d_stage[i].depth_test);
-            sh_nav_preview_publish();
-            g_d3d_had_lines = 1;
-        }
+    if (g_nd3d_stage > 0) {
+        want_hud_hook();
+        sh_script_camera_want_view();
+        AcquireSRWLockExclusive(&g_hud_lock);
+        g_nd3d_front = g_nd3d_stage;
+        memcpy(g_d3d_front, g_d3d_stage, (size_t)g_nd3d_front * sizeof(sh_draw3d_line));
+        ReleaseSRWLockExclusive(&g_hud_lock);
         g_nd3d_stage = 0;
-    } else if (g_d3d_had_lines) {
-        sh_nav_preview_clear();
-        g_d3d_had_lines = 0;
+    } else if (g_nd3d_front) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        g_nd3d_front = 0;
+        ReleaseSRWLockExclusive(&g_hud_lock);
     }
 #endif
 }
@@ -421,23 +410,118 @@ static uint32_t pack_rgba(const float c[4])
     return r | (g << 8) | (b << 16) | (a << 24);
 }
 
+static int clip_2d_segment(float *x0, float *y0, float *x1, float *y1, float w, float h)
+{
+    float dx = *x1 - *x0, dy = *y1 - *y0;
+    float p[4], q[4], u0 = 0.0f, u1 = 1.0f;
+    int i;
+    p[0] = -dx; q[0] = *x0;
+    p[1] =  dx; q[1] = w - *x0;
+    p[2] = -dy; q[2] = *y0;
+    p[3] =  dy; q[3] = h - *y0;
+    for (i = 0; i < 4; i++) {
+        if (fabsf(p[i]) < 1e-6f) {
+            if (q[i] < 0.0f) return 0;
+        } else {
+            float t = q[i] / p[i];
+            if (p[i] < 0.0f) { if (t > u0) u0 = t; }
+            else             { if (t < u1) u1 = t; }
+            if (u0 > u1) return 0;
+        }
+    }
+    *x1 = *x0 + u1 * dx; *y1 = *y0 + u1 * dy;
+    *x0 = *x0 + u0 * dx; *y0 = *y0 + u0 * dy;
+    return 1;
+}
+
+static void draw_projected_line(void *gui, void *white_mat, const sh_camera_snapshot *cam,
+                                float hx, float hy, const sh_draw3d_line *ln)
+{
+    const float near_z = 2.0f;
+    float a[3], b[3], ca[3], cb[3];
+    float sx0, sy0, sx1, sy1, dx, dy, span;
+    int i;
+    for (i = 0; i < 3; i++) { a[i] = ln->a[i] - cam->origin[i]; b[i] = ln->b[i] - cam->origin[i]; }
+    ca[2] = a[0]*cam->axis[0] + a[1]*cam->axis[1] + a[2]*cam->axis[2];
+    ca[0] = -(a[0]*cam->axis[3] + a[1]*cam->axis[4] + a[2]*cam->axis[5]);
+    ca[1] = a[0]*cam->axis[6] + a[1]*cam->axis[7] + a[2]*cam->axis[8];
+    cb[2] = b[0]*cam->axis[0] + b[1]*cam->axis[1] + b[2]*cam->axis[2];
+    cb[0] = -(b[0]*cam->axis[3] + b[1]*cam->axis[4] + b[2]*cam->axis[5]);
+    cb[1] = b[0]*cam->axis[6] + b[1]*cam->axis[7] + b[2]*cam->axis[8];
+    if (ca[2] < near_z && cb[2] < near_z) return;
+    if (ca[2] < near_z) {
+        float t = (near_z - ca[2]) / (cb[2] - ca[2]);
+        ca[0] += t * (cb[0] - ca[0]); ca[1] += t * (cb[1] - ca[1]); ca[2] = near_z;
+    } else if (cb[2] < near_z) {
+        float t = (near_z - cb[2]) / (ca[2] - cb[2]);
+        cb[0] += t * (ca[0] - cb[0]); cb[1] += t * (ca[1] - cb[1]); cb[2] = near_z;
+    }
+    sx0 = (0.5f + 0.5f * (ca[0] / (ca[2] * hx))) * g_screen_w;
+    sy0 = (0.5f - 0.5f * (ca[1] / (ca[2] * hy))) * g_screen_h;
+    sx1 = (0.5f + 0.5f * (cb[0] / (cb[2] * hx))) * g_screen_w;
+    sy1 = (0.5f - 0.5f * (cb[1] / (cb[2] * hy))) * g_screen_h;
+    if (!clip_2d_segment(&sx0, &sy0, &sx1, &sy1, g_screen_w, g_screen_h)) return;
+    *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(ln->rgba);
+    dx = sx1 - sx0; dy = sy1 - sy0;
+    if (fabsf(dx) < 1.5f) {
+        float y = sy0 < sy1 ? sy0 : sy1;
+        g_fn_stretch_pic(gui, sx0 - 1.25f, y, 0.0f, 2.5f, fabsf(dy) + 2.5f, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
+    } else if (fabsf(dy) < 1.5f) {
+        float x = sx0 < sx1 ? sx0 : sx1;
+        g_fn_stretch_pic(gui, x, sy0 - 1.25f, 0.0f, fabsf(dx) + 2.5f, 2.5f, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
+    } else {
+        int steps, k;
+        span = fabsf(dx) > fabsf(dy) ? fabsf(dx) : fabsf(dy);
+        steps = (int)(span / 2.5f) + 1;
+        if (steps < 2) steps = 2;
+        if (steps > 180) steps = 180;
+        for (k = 0; k <= steps; k++) {
+            float t = (float)k / (float)steps;
+            float px = sx0 + dx * t - 1.5f;
+            float py = sy0 + dy * t - 1.5f;
+            g_fn_stretch_pic(gui, px, py, 0.0f, 3.0f, 3.0f, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
+        }
+    }
+}
+
 static void detour_debug_hud_render(void *debug_hud, void *gui)
 {
+    int n_ops = 0, n_d3d = 0;
     if (g_orig_hud_render) g_orig_hud_render(debug_hud, gui);
     if (!gui || !g_fn_stretch_pic || !g_fn_small_str) return;
-    if (sh_script_hud_op_count() <= 0) return;
+    AcquireSRWLockShared(&g_hud_lock);
+    n_ops = g_nfront;
+    n_d3d = g_nd3d_front;
+    ReleaseSRWLockShared(&g_hud_lock);
+    if (n_ops <= 0 && n_d3d <= 0) return;
     {
         sh_hud_op ops[256];
-        int i, n;
+        sh_draw3d_line d3d[256];
+        int i;
         const sh_script_engine *e = sh_script_api_engine();
         void *white_mat = (e && e->decl) ? e->decl("material", "_white") : NULL;
         AcquireSRWLockShared(&g_hud_lock);
-        n = g_nfront;
-        if (n > 256) n = 256;
-        if (n > 0) memcpy(ops, g_front, (size_t)n * sizeof(sh_hud_op));
+        n_ops = g_nfront;
+        if (n_ops > 256) n_ops = 256;
+        if (n_ops > 0) memcpy(ops, g_front, (size_t)n_ops * sizeof(sh_hud_op));
+        n_d3d = g_nd3d_front;
+        if (n_d3d > 256) n_d3d = 256;
+        if (n_d3d > 0) memcpy(d3d, g_d3d_front, (size_t)n_d3d * sizeof(sh_draw3d_line));
         ReleaseSRWLockShared(&g_hud_lock);
         __try {
-            for (i = 0; i < n; i++) {
+            if (n_d3d > 0 && white_mat) {
+                sh_camera_snapshot cam;
+                if (sh_script_camera_snapshot(&cam)) {
+                    const float deg2half = 3.14159265358979323846f / 360.0f;
+                    float hx = tanf(cam.fov_x * deg2half);
+                    float hy = tanf(cam.fov_y * deg2half);
+                    if (hx > 1e-4f && hy > 1e-4f) {
+                        for (i = 0; i < n_d3d; i++)
+                            draw_projected_line(gui, white_mat, &cam, hx, hy, &d3d[i]);
+                    }
+                }
+            }
+            for (i = 0; i < n_ops; i++) {
                 const sh_hud_op *op = &ops[i];
                 if (op->kind == SH_HUD_OP_RECT && white_mat) {
                     *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(op->rgba);
@@ -499,7 +583,6 @@ int sh_script_hud_install(const uint8_t *module_base)
             g_expected_hud_render = (void *)r_dr.addr;
         }
     }
-    g_render_world_slot = (void **)glb_resolve(module_base, "render_world_slot", NULL);
     sh_script_hud_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_HUD_PAINT, want_hud_hook);
     return (g_fn_stretch_pic && g_fn_small_str && g_debug_hud_ptr_addr) ? 1 : 0;

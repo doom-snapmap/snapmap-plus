@@ -65,6 +65,7 @@ typedef struct sm_action_ctx {
     uint32_t    activator_sid;
     const char *def_name;
     const char *class_name;
+    const char *text;
     int         cancel;
 } sm_action_ctx;
 
@@ -80,6 +81,7 @@ static int push_sm_action(lua_State *L, void *ud)
     lua_newtable(L);
     lua_pushstring(L, c->def_name ? c->def_name : "");     lua_setfield(L, -2, "def");
     lua_pushstring(L, c->class_name ? c->class_name : ""); lua_setfield(L, -2, "class");
+    lua_pushstring(L, c->text ? c->text : "");             lua_setfield(L, -2, "text");
     return 3;
 }
 
@@ -94,7 +96,8 @@ static int consume_sm_action(lua_State *L, int base, int nret, void *ud)
 }
 
 int sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
-                                   const char *def_name, const char *class_name)
+                                   const char *def_name, const char *class_name,
+                                   const char *text)
 {
     sm_action_ctx c;
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION)) return 1;
@@ -102,6 +105,7 @@ int sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
     c.activator_sid = activator_sid;
     c.def_name = def_name;
     c.class_name = class_name;
+    c.text = text;
     c.cancel = 0;
     sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_sm_action, consume_sm_action, &c);
     return !c.cancel;
@@ -311,6 +315,42 @@ static const sh_script_snapmap_engine k_sm_engine = {
     eng_tl_elapsed
 };
 
+static void extract_action_text(void *action, const char *cls, char *out, size_t cap)
+{
+    static const char *const k_fields[] = {
+        "messageText", "message", "text", "voiceText", "displayText", "hudText", "stringParam", NULL
+    };
+    const sh_rf_host *h = sh_script_reflect_host();
+    int i;
+    out[0] = 0;
+    if (!action || !cls || !h) return;
+    for (i = 0; k_fields[i]; i++) {
+        sh_rf_loc loc;
+        char err[64];
+        memset(&loc, 0, sizeof loc);
+        if (!sh_rf_resolve(h, action, cls, k_fields[i], &loc, err, sizeof err) || !loc.addr) {
+            sh_rf_loc_free(&loc);
+            continue;
+        }
+        __try {
+            const uint8_t *p = (const uint8_t *)loc.addr;
+            /* snapStringParam_t embeds its literal idStr at +8; plain idStr has len at +8, data at +16 */
+            const uint8_t *idstr = (loc.type && strstr(loc.type, "snapStringParam")) ? (p + 8u) : p;
+            int32_t len = *(const int32_t *)(idstr + 8u);
+            const char *data = *(const char *const *)(idstr + 16u);
+            if (data && len > 0 && len < 4096) {
+                size_t copy = (size_t)len < cap - 1 ? (size_t)len : cap - 1;
+                memcpy(out, data, copy);
+                out[copy] = 0;
+            }
+        } __except (av_only(GetExceptionCode())) {
+            out[0] = 0;
+        }
+        sh_rf_loc_free(&loc);
+        if (out[0]) return;
+    }
+}
+
 static void detour_run_action(void *action, void *ret_arg, void *activator)
 {
     run_action_fn orig = (run_action_fn)g_tramp_run_action;
@@ -319,10 +359,12 @@ static void detour_run_action(void *action, void *ret_arg, void *activator)
         uint32_t asid = (e && e->spawn_id && action) ? e->spawn_id(action) : SH_SCRIPT_SPAWN_ID_NONE;
         uint32_t vsid = (e && e->spawn_id && activator) ? e->spawn_id(activator) : SH_SCRIPT_SPAWN_ID_NONE;
         char def[160] = { 0 };
+        char txt[512] = { 0 };
         const char *cls = NULL;
         if (e && e->def_name && action) e->def_name(action, def, sizeof def);
         cls = sh_script_reflect_class_of(action);
-        if (!sh_script_snapmap_action_check(asid, vsid, def, cls))
+        extract_action_text(action, cls, txt, sizeof txt);
+        if (!sh_script_snapmap_action_check(asid, vsid, def, cls, txt))
             return;
     }
     if (orig) orig(action, ret_arg, activator);

@@ -44,7 +44,8 @@ void sh_script_snapmap_reset(void);
 
 /* Pure dispatch helper (unit-testable): returns 0 if suppressed, 1 to run. */
 int  sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
-                                    const char *def_name, const char *class_name);
+                                    const char *def_name, const char *class_name,
+                                    const char *text);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_snapmap_install(const uint8_t *module_base);

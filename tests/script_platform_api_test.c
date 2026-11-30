@@ -277,8 +277,8 @@ int main(void)
     CHECK(strcmp(g_last_sw_g, "footstep") == 0 && strcmp(g_last_sw_s, "water") == 0);
 
     /* Pillar 10 check: on.snapmap_action cancels voice action and allows other actions */
-    CHECK(sh_script_snapmap_action_check(4, 1, "voice_node", "idSnapMapAction_Voice") == 0);
-    CHECK(sh_script_snapmap_action_check(4, 1, "other_node", "idSnapMapAction_Relay") == 1);
+    CHECK(sh_script_snapmap_action_check(4, 1, "voice_node", "idSnapMapAction_Voice", "Hello Marine") == 0);
+    CHECK(sh_script_snapmap_action_check(4, 1, "other_node", "idSnapMapAction_Relay", "") == 1);
 
     /* STRICT MAP ISOLATION: map_end must clear hooks, HUD ops, draw3d lines, and stop/unregister audio */
     sh_script_map_end();
