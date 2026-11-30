@@ -75,6 +75,13 @@ static fdecl g_decls[] = {
     { "projectile", "mods/" SALT "/rocket" },
     { "sound", "mods/" SALT "/brute/" SALT "_roar" },
     { "damage", "mods/othermod/damage/rock" },
+    { "damage", "damage/player/coop/loadout/fists" },
+    { "damage", "damage/player/coop/loadout/fists_berserk" },
+    { "damage", "damage/player/coop/loadout/combat_shotgun_mp_base" },
+    { "damage", "damage/player/coop/loadout/rocket_launcher_mp_base" },
+    { "damage", "damage/player/coop/loadout/chainsaw_sp_slash" },
+    { "gorebehavior", "gorebehavior/firearm/chainsaw" },
+    { "gorebehavior", "gorebehavior/fists_berserk" },
 };
 
 enum { E_AI = 0, E_STOCK_AI, E_PLAYER, E_PROP, E_WALL };
@@ -1545,6 +1552,195 @@ static void test_records(void)
     }
 }
 
+static struct {
+    int calls;
+    void *victim, *decl, *inflictor, *attacker;
+    float dir[3];
+    sh_script_damage_hit hit;
+} g_last_hit_ex;
+
+static int c_actor_damage_ex_rec(void *victim, void *decl, void *inflictor, void *attacker,
+                                 const float dir[3], const sh_script_damage_hit *hit)
+{
+    fent *v = (fent *)victim;
+    g_last_hit_ex.calls++;
+    g_last_hit_ex.victim = victim;
+    g_last_hit_ex.decl = decl;
+    g_last_hit_ex.inflictor = inflictor;
+    g_last_hit_ex.attacker = attacker;
+    memcpy(g_last_hit_ex.dir, dir, sizeof g_last_hit_ex.dir);
+    if (hit) g_last_hit_ex.hit = *hit;
+    else memset(&g_last_hit_ex.hit, 0, sizeof g_last_hit_ex.hit);
+    if (v->kind == SH_SCRIPT_KIND_AI || v->kind == SH_SCRIPT_KIND_PLAYER) {
+        float dmg = (hit && hit->has_amount) ? hit->amount : 25.0f;
+        if (hit && hit->scale >= 0.0f) dmg *= hit->scale;
+        v->cur -= dmg;
+        return 1;
+    }
+    return 0;
+}
+
+static int f_ai_health_combat(void *ai, float *cur, float *max)
+{
+    fent *e = (fent *)ai;
+    if (!e || e->kind != SH_SCRIPT_KIND_AI) return 0;
+    *cur = e->cur;
+    *max = 100.0f;
+    return 1;
+}
+
+static int f_touching_combat(const float mins[3], const float maxs[3], uint32_t content_mask,
+                             sh_script_bounds_hit *out, int max_hits)
+{
+    int i, n = 0;
+    (void)content_mask;
+    for (i = 0; i < g_nents && n < max_hits; i++) {
+        fent *e = &g_ents[i];
+        float bmin[3], bmax[3];
+        if (!e->alive || e == g_world_ent) continue;
+        bmin[0] = e->pos[0] - 12.0f; bmin[1] = e->pos[1] - 12.0f; bmin[2] = e->pos[2] - 12.0f;
+        bmax[0] = e->pos[0] + 12.0f; bmax[1] = e->pos[1] + 12.0f; bmax[2] = e->pos[2] + 12.0f;
+        if (mins[0] > bmax[0] || maxs[0] < bmin[0] ||
+            mins[1] > bmax[1] || maxs[1] < bmin[1] ||
+            mins[2] > bmax[2] || maxs[2] < bmin[2]) continue;
+        out[n].spawn_id = e->id;
+        memcpy(out[n].mins, bmin, 12);
+        memcpy(out[n].maxs, bmax, 12);
+        n++;
+    }
+    return n;
+}
+
+static void test_damage_hit_and_combat_sdk(void)
+{
+    sh_script_engine eng = k_engine;
+    sh_script_combat_engine ce = k_combat;
+
+    /* Pure C preset lookup table checks */
+    CHECK(!strcmp(sh_script_combat_archetype_decl("melee"), "damage/player/coop/loadout/fists"));
+    CHECK(!strcmp(sh_script_combat_archetype_decl("HEAVY_MELEE"), "damage/player/coop/loadout/fists_berserk"));
+    CHECK(!strcmp(sh_script_combat_archetype_decl("shotgun"), "damage/player/coop/loadout/combat_shotgun_mp_base"));
+    CHECK(!strcmp(sh_script_combat_archetype_decl("bfg"), "damage/player/coop/loadout/bfg_mp_base"));
+    CHECK(sh_script_combat_archetype_decl("nonexistent") == NULL);
+    CHECK(!strcmp(sh_script_combat_gore_decl("chainsaw"), "gorebehavior/firearm/chainsaw"));
+    CHECK(!strcmp(sh_script_combat_gore_decl("none"), ""));
+    CHECK(sh_script_combat_gore_decl("nonexistent") == NULL);
+
+    eng.ai_health = f_ai_health_combat;
+    eng.touching_bounds = f_touching_combat;
+    ce.actor_damage_ex = c_actor_damage_ex_rec;
+    sh_script_api_set_engine(&eng);
+    sh_script_combat_set_engine(&ce);
+
+    /* 1. Native damage_hit + method form + overrides */
+    memset(&g_last_hit_ex, 0, sizeof g_last_hit_ex);
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  local ply = ent(2)\n"
+        "  local ok = damage_hit(ai0, {\n"
+        "    amount = 55,\n"
+        "    archetype = 'heavy_melee',\n"
+        "    attacker = ply,\n"
+        "    dir = { 1, 0, 0 },\n"
+        "    gore = 'chainsaw',\n"
+        "    impulse = 600,\n"
+        "    falter = 2.5,\n"
+        "    force_gib = true,\n"
+        "  })\n"
+        "  assert(ok == true)\n"
+        "  print('hit1_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "hit1_ok"));
+    CHECK(g_last_hit_ex.calls == 1);
+    CHECK(g_last_hit_ex.victim == &g_ents[E_AI] && g_last_hit_ex.attacker == &g_ents[E_PLAYER]);
+    CHECK(!strcmp(((fdecl *)g_last_hit_ex.decl)->name, "damage/player/coop/loadout/fists_berserk"));
+    CHECK(g_last_hit_ex.hit.has_amount == 1 && fabsf(g_last_hit_ex.hit.amount - 55.0f) < 0.01f);
+    CHECK(g_last_hit_ex.hit.has_gore == 1 && g_last_hit_ex.hit.gore_decl &&
+          !strcmp(((fdecl *)g_last_hit_ex.hit.gore_decl)->name, "gorebehavior/firearm/chainsaw"));
+    CHECK(g_last_hit_ex.hit.has_impulse == 1 && fabsf(g_last_hit_ex.hit.impulse - 600.0f) < 0.01f);
+    CHECK(g_last_hit_ex.hit.has_falter == 1 && fabsf(g_last_hit_ex.hit.falter_scale - 2.5f) < 0.01f);
+    CHECK(g_last_hit_ex.hit.has_force_gib == 1 && g_last_hit_ex.hit.force_gib == 1);
+    CHECK(fabsf(g_ents[E_AI].cur - 45.0f) < 0.01f);
+
+    /* 2. Method form with gore=false & falter=false suppression + custom damage with archetype threat base */
+    memset(&g_last_hit_ex, 0, sizeof g_last_hit_ex);
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  assert(ai0:damage_hit({ amount = 20, archetype = 'shotgun', gore = false, falter = false }) == true)\n"
+        "  assert(ai0:damage_hit({ damage = 'damage/rock', archetype = 'rocket', amount = 30 }) == true)\n"
+        "  print('hit2_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "hit2_ok"));
+    CHECK(g_last_hit_ex.calls == 2);
+    CHECK(!strcmp(((fdecl *)g_last_hit_ex.decl)->name, "mods/" SALT "/damage/rock"));
+    CHECK(g_last_hit_ex.hit.threat_base_decl &&
+          !strcmp(((fdecl *)g_last_hit_ex.hit.threat_base_decl)->name, "damage/player/coop/loadout/rocket_launcher_mp_base"));
+    CHECK(fabsf(g_ents[E_AI].cur - 50.0f) < 0.01f);
+
+    /* 3. require('combat') Lua SDK: archetypes, resolve_archetype, resolve_gore, damage_hit, cone_hits, swing */
+    memset(&g_last_hit_ex, 0, sizeof g_last_hit_ex);
+    run("api = 1\n"
+        "local combat = require('combat')\n"
+        "assert(combat.archetypes.melee == 'damage/player/coop/loadout/fists')\n"
+        "assert(combat.resolve_archetype('SHOTGUN') == 'damage/player/coop/loadout/combat_shotgun_mp_base')\n"
+        "assert(combat.resolve_archetype('damage/custom/x') == 'damage/custom/x')\n"
+        "assert(combat.resolve_gore('none') == false)\n"
+        "assert(combat.resolve_gore('chainsaw') == 'gorebehavior/firearm/chainsaw')\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  local ai1 = ent(1)\n"
+        "  local ply = ent(2)\n"
+        "  put(ply, 0, 0, 0, 0, 0, 0)\n"
+        "  put(ai0, 50, 0, 0, 0, 0, 0)\n"
+        "  put(ai1, 90, 10, 0, 0, 0, 0)\n"
+        "  put(ent(3), -200, 0, 0, 0, 0, 0)\n"
+        "  put(ent(4), -300, 0, 0, 0, 0, 0)\n"
+        "  -- cone_hits from (0,0,0) facing +X should hit ai0 and ai1 (both within 45 deg), ignore ply\n"
+        "  local cone = combat.cone_hits({0,0,0}, {1,0,0}, 120, 45, { ignore = ply })\n"
+        "  assert(#cone == 2 and cone[1].entity == ai0 and cone[2].entity == ai1, 'cone_hits failed: ' .. #cone)\n"
+        "  -- cone facing -X should hit nothing in front\n"
+        "  local back = combat.cone_hits({0,0,0}, {-1,0,0}, 120, 45, { ignore = ply })\n"
+        "  assert(#back == 0)\n"
+        "  -- swing across [10,0,0]->[100,0,0] radius 25 hits ai0 then ai1, dedups with hit_set across frames\n"
+        "  local seen = {}\n"
+        "  local cb_count = 0\n"
+        "  local hits = combat.swing(ply, {\n"
+        "    start_pos = {10, 0, 0},\n"
+        "    end_pos   = {100, 0, 0},\n"
+        "    radius    = 25,\n"
+        "    dir       = {1, 0, 0},\n"
+        "    amount    = 35,\n"
+        "    archetype = 'chainsaw',\n"
+        "    gore      = 'chainsaw',\n"
+        "    hit_set   = seen,\n"
+        "    on_hit    = function(h, landed) if landed then cb_count = cb_count + 1 end end,\n"
+        "  })\n"
+        "  assert(#hits == 2 and hits[1].entity == ai0 and hits[2].entity == ai1, 'swing expected 2, got ' .. #hits)\n"
+        "  assert(cb_count == 2)\n"
+        "  -- Second frame of same swing with same hit_set hits 0 (deduplicated!)\n"
+        "  local hits2 = combat.swing(ply, {\n"
+        "    start_pos = {10, 0, 0},\n"
+        "    end_pos   = {100, 0, 0},\n"
+        "    radius    = 25,\n"
+        "    dir       = {1, 0, 0},\n"
+        "    amount    = 35,\n"
+        "    archetype = 'chainsaw',\n"
+        "    hit_set   = seen,\n"
+        "  })\n"
+        "  assert(#hits2 == 0, 'hit_set must suppress repeat hits')\n"
+        "  print('combat_sdk_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "combat_sdk_ok"));
+    CHECK(g_last_hit_ex.calls == 2);
+    CHECK(fabsf(g_ents[E_AI].cur - 65.0f) < 0.01f);
+    CHECK(fabsf(g_ents[E_STOCK_AI].cur - 65.0f) < 0.01f);
+
+    sh_script_api_set_engine(&k_engine);
+    sh_script_combat_set_engine(&k_combat);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -1561,6 +1757,7 @@ int main(void)
     test_damage();
     test_actor_damage();
     test_damage_landed();
+    test_damage_hit_and_combat_sdk();
     test_hitscan_radius();
     test_effects_sound();
     test_sdk_calls();

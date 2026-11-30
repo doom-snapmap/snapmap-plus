@@ -46,6 +46,18 @@
       "doc": "Deals damage from a damage decl to one entity, credited to the attacker."
     },
     {
+      "name": "damage_hit", "form": "global", "c": "l_damage_hit",
+      "args": [
+        { "name": "target", "type": "entity" },
+        { "name": "options", "type": "table", "doc": "{ amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "landed", "doc": "true when the target's health fell (or, for an entity without health, when the damage ran)" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl."
+    },
+    {
       "name": "explode", "form": "global", "c": "l_explode",
       "args": [
         { "name": "position", "type": "vec3|entity" },
@@ -134,6 +146,17 @@
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Deals damage from a damage decl to this entity, credited to the attacker."
+    },
+    {
+      "name": "damage_hit", "form": "method", "on": "entity", "c": "l_damage_hit",
+      "args": [
+        { "name": "options", "type": "table", "doc": "{ amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "landed", "doc": "true when the entity's health fell (or, for an entity without health, when the damage ran)" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl."
     },
     {
       "name": "tag", "form": "method", "on": "entity", "c": "l_tag",

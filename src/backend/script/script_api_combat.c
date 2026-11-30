@@ -649,6 +649,246 @@ static int l_damage(lua_State *L)
     return do_damage(L, 1, "damage");
 }
 
+static void *resolve_damage_spec(lua_State *L, int idx, const char *call, const char *what)
+{
+    idx = lua_absindex(L, idx);
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        const char *s = lua_tostring(L, idx);
+        const char *preset = sh_script_combat_archetype_decl(s);
+        if (preset) {
+            void *d;
+            if (!CE(decl)) return NULL;
+            d = g_ce.decl("damage", preset);
+            if (!d) {
+                if (!_stricmp(s, "melee")) d = g_ce.decl("damage", "damage/zion/player/sp/fists");
+                else if (!_stricmp(s, "heavy_melee")) d = g_ce.decl("damage", "damage/zion/player/sp/fists_berserk");
+                else if (!_stricmp(s, "explosive")) d = g_ce.decl("damage", "damage/mapobjects/explosive/propane_tank");
+                else if (!_stricmp(s, "fire")) d = g_ce.decl("damage", "damage/hazard/fire");
+                else if (!_stricmp(s, "chainsaw")) d = g_ce.decl("damage", "damage/chainsaw/slash");
+            }
+            if (!d)
+                sh_script_refuse(L, "\"%s\" found no stock damage decl \"%s\" for archetype \"%s\"", call, preset, s);
+            return d;
+        }
+        if (s && !_strnicmp(s, "damage/", 7)) {
+            void *d;
+            if (!CE(decl)) return NULL;
+            d = g_ce.decl("damage", s);
+            if (d) return d;
+        }
+    }
+    return check_decl(L, idx, call, "damage", what);
+}
+
+static void resolve_gore_spec(lua_State *L, int idx, const char *call, int *has_gore, void **gore_decl)
+{
+    idx = lua_absindex(L, idx);
+    if (lua_type(L, idx) == LUA_TBOOLEAN) {
+        if (!lua_toboolean(L, idx)) { *has_gore = 1; *gore_decl = NULL; }
+        return;
+    }
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        const char *s = lua_tostring(L, idx);
+        const char *preset = sh_script_combat_gore_decl(s);
+        if (preset) {
+            *has_gore = 1;
+            if (!preset[0]) { *gore_decl = NULL; return; }
+            if (!CE(decl)) { *gore_decl = NULL; return; }
+            *gore_decl = g_ce.decl("gorebehavior", preset);
+            if (!*gore_decl)
+                sh_script_refuse(L, "\"%s\" found no stock gorebehavior decl \"%s\" for gore preset \"%s\"",
+                                 call, preset, s);
+            return;
+        }
+        if (s && !_strnicmp(s, "gorebehavior/", 13)) {
+            void *d;
+            *has_gore = 1;
+            if (!CE(decl)) { *gore_decl = NULL; return; }
+            d = g_ce.decl("gorebehavior", s);
+            if (d) { *gore_decl = d; return; }
+        }
+    }
+    if (lua_type(L, idx) == LUA_TSTRING || lua_isuserdata(L, idx)) {
+        *has_gore = 1;
+        *gore_decl = check_decl(L, idx, call, "gorebehavior", "the gore behavior");
+        return;
+    }
+    sh_script_refuse(L, "\"%s\" needs gore as a preset name, gorebehavior decl name or false, got %s",
+                     call, luaL_typename(L, idx));
+}
+
+static int damage_event_scaled(void *victim, void *decl, const float dir[3], void *attacker, float scale)
+{
+    sh_script_earg a[6];
+    float ang[3];
+    dir_angles(dir, ang);
+    memset(a, 0, sizeof a);
+    a[0].type = 'd'; a[0].p = decl;
+    a[1].type = 'a'; memcpy(a[1].v, ang, 12);
+    a[2] = sh_script_earg_float(0.0f);
+    a[3] = sh_script_earg_float(scale);
+    a[4] = sh_script_earg_entity(attacker);
+    a[5] = sh_script_earg_int(0);
+    return sh_script_api_event(victim, "damage", a, 6, NULL);
+}
+
+/* damage_hit(target, options) and e:damage_hit(options) -> boolean
+ * Weapon-agnostic damage mapping: routes through a stock archetype decl (baseDamageDecl +0x670 / declGoreBehavior)
+ * with per-hit temporary idDamageParms overrides (amount, gore, impulse, falter, force_gib) and zero decl mutation. */
+static int l_damage_hit(lua_State *L)
+{
+    void *victim, *decl = NULL, *arch_decl = NULL, *attacker, *inflictor;
+    sh_script_damage_hit hit;
+    float dir[3] = { 0, 0, -1 }, from[3], pt[3], to[3];
+    int have_dir = 0, have_from = 0, have_point = 0, named_attacker = 0;
+    int measured, ok = 0;
+    float before = 0, after = 0, max = 0;
+
+    victim = sh_script_api_entity(L, 1, "damage_hit", NULL);
+    if (lua_type(L, 2) != LUA_TTABLE)
+        sh_script_refuse(L, "\"damage_hit\" needs an options table, got %s",
+                         lua_isnoneornil(L, 2) ? "nothing" : luaL_typename(L, 2));
+    memset(&hit, 0, sizeof hit);
+    hit.scale = 1.0f;
+
+    lua_getfield(L, 2, "damage");
+    if (!lua_isnil(L, -1)) decl = resolve_damage_spec(L, -1, "damage_hit", "the damage");
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "archetype");
+    if (!lua_isnil(L, -1)) {
+        arch_decl = resolve_damage_spec(L, -1, "damage_hit", "the damage archetype");
+    } else if (!decl) {
+        lua_pushliteral(L, "melee");
+        arch_decl = resolve_damage_spec(L, -1, "damage_hit", "the damage archetype");
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    if (!decl) decl = arch_decl;
+    else if (arch_decl && arch_decl != decl) hit.threat_base_decl = arch_decl;
+
+    lua_getfield(L, 2, "amount");
+    if (!lua_isnil(L, -1)) {
+        double v = sh_script_api_check_number(L, -1, "damage_hit", "amount");
+        if (!(v >= 0.0)) sh_script_refuse(L, "\"damage_hit\" needs amount of 0 or more, got %g", v);
+        hit.has_amount = 1;
+        hit.amount = (float)v;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "scale");
+    if (!lua_isnil(L, -1)) {
+        double v = sh_script_api_check_number(L, -1, "damage_hit", "scale");
+        if (!(v >= 0.0)) sh_script_refuse(L, "\"damage_hit\" needs scale of 0 or more, got %g", v);
+        hit.scale = (float)v;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "attacker");
+    if (!lua_isnil(L, -1)) {
+        named_attacker = 1;
+        attacker = opt_attacker(L, lua_gettop(L), "damage_hit");
+    } else {
+        attacker = CE(world) ? g_ce.world() : NULL;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "inflictor");
+    if (!lua_isnil(L, -1)) {
+        if (!luaL_testudata(L, -1, "entity"))
+            sh_script_refuse(L, "\"damage_hit\" needs inflictor as an entity, got %s", luaL_typename(L, -1));
+        inflictor = sh_script_api_entity(L, -1, "damage_hit", NULL);
+    } else {
+        inflictor = attacker;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "dir");
+    if (!lua_isnil(L, -1)) {
+        sh_script_api_check_vec(L, -1, "damage_hit", "dir", dir);
+        if (!normalize(dir)) sh_script_refuse(L, "\"damage_hit\" needs a non-zero dir vector");
+        have_dir = 1;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "from");
+    if (!lua_isnil(L, -1)) {
+        have_from = sh_script_api_check_point(L, -1, "damage_hit", "from", from);
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "point");
+    if (!lua_isnil(L, -1)) {
+        sh_script_api_check_vec(L, -1, "damage_hit", "point", pt);
+        have_point = 1;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "gore");
+    if (!lua_isnil(L, -1)) resolve_gore_spec(L, -1, "damage_hit", &hit.has_gore, &hit.gore_decl);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "impulse");
+    if (!lua_isnil(L, -1)) {
+        double v = sh_script_api_check_number(L, -1, "damage_hit", "impulse");
+        if (!(v >= 0.0)) sh_script_refuse(L, "\"damage_hit\" needs impulse of 0 or more, got %g", v);
+        hit.has_impulse = 1;
+        hit.impulse = (float)v;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "falter");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) == LUA_TBOOLEAN) {
+            hit.has_falter = 1;
+            hit.falter_scale = lua_toboolean(L, -1) ? 1.0f : 0.0f;
+        } else if (lua_type(L, -1) == LUA_TNUMBER) {
+            double v = sh_script_api_check_number(L, -1, "damage_hit", "falter");
+            if (!(v >= 0.0)) sh_script_refuse(L, "\"damage_hit\" needs falter of 0 or more, got %g", v);
+            hit.has_falter = 1;
+            hit.falter_scale = (float)v;
+        } else {
+            sh_script_refuse(L, "\"damage_hit\" needs falter as a boolean or number, got %s", luaL_typename(L, -1));
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "force_gib");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TBOOLEAN)
+            sh_script_refuse(L, "\"damage_hit\" needs force_gib as a boolean, got %s", luaL_typename(L, -1));
+        hit.has_force_gib = 1;
+        hit.force_gib = lua_toboolean(L, -1) ? 1 : 0;
+    }
+    lua_pop(L, 1);
+
+    if (!victim || !decl || !attacker || !inflictor) return bool1(L, 0);
+
+    if (!have_dir) {
+        origin_of(victim, to);
+        if (have_from) {
+            dir[0] = to[0] - from[0]; dir[1] = to[1] - from[1]; dir[2] = to[2] - from[2];
+        } else if (named_attacker) {
+            origin_of(attacker, from);
+            dir[0] = to[0] - from[0]; dir[1] = to[1] - from[1]; dir[2] = to[2] - from[2];
+        } else if (have_point) {
+            dir[0] = to[0] - pt[0]; dir[1] = to[1] - pt[1]; dir[2] = to[2] - pt[2];
+        } else {
+            dir[0] = 0; dir[1] = 0; dir[2] = -1;
+        }
+        if (!normalize(dir)) { dir[0] = 0; dir[1] = 0; dir[2] = -1; }
+    }
+
+    measured = sh_script_api_health(victim, &before, &max);
+    if (CE(actor_damage_ex)) ok = g_ce.actor_damage_ex(victim, decl, inflictor, attacker, dir, &hit);
+    if (!ok && named_attacker && CE(actor_damage)) ok = g_ce.actor_damage(victim, decl, inflictor, attacker, dir);
+    if (!ok) ok = damage_event_scaled(victim, decl, dir, attacker, hit.scale);
+    if (!ok) return bool1(L, 0);
+    if (!measured) return bool1(L, 1);
+    return bool1(L, sh_script_api_health(victim, &after, &max) && after < before);
+}
+
 /* hitscan(from, dir, damage, [range], [attacker]) */
 static int l_hitscan(lua_State *L)
 {
@@ -1784,6 +2024,58 @@ static int c_actor_damage(void *victim, void *decl, void *inflictor, void *attac
     return ok;
 }
 
+/* Extended actor damage: deep-copied by value inside idAI2::Damage (FUN_140373ae0) and idPlayer::Damage
+ * (FUN_140365ff0), so applying per-hit overrides to a stack copy of idDamageParms never mutates the live decl. */
+static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *attacker,
+                             const float dir[3], const sh_script_damage_hit *hit)
+{
+    const uint8_t *orig_parms = (const uint8_t *)decl + SH_COMBAT_DECL_PARMS;
+    uint8_t local_parms[SH_COMBAT_PARMS_SIZE];
+    void *slot = NULL;
+    actor_damage_fn fn;
+    float d[3], scale;
+    int ok = 0;
+    if (!hit) return c_actor_damage(victim, decl, inflictor, attacker, dir);
+    if ((!g_player_damage && !g_ai_damage) || !victim || !decl || !inflictor) return 0;
+    __try { slot = (*(void ***)victim)[SH_COMBAT_DAMAGE_VSLOT]; }
+    __except (av_only(GetExceptionCode())) { slot = NULL; }
+    if (!slot || (slot != (void *)g_player_damage && slot != (void *)g_ai_damage)) return 0;
+    fn = (actor_damage_fn)slot;
+    if (read_ptr(orig_parms, SH_COMBAT_PARMS_DECL) != decl) return 0;
+    __try { memcpy(local_parms, orig_parms, sizeof local_parms); ok = 1; }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (!ok) return 0;
+    if (hit->has_amount) {
+        memcpy(local_parms + SH_COMBAT_PARMS_MIN_DMG, &hit->amount, sizeof(float));
+        memcpy(local_parms + SH_COMBAT_PARMS_MAX_DMG, &hit->amount, sizeof(float));
+    }
+    if (hit->has_gore) {
+        memcpy(local_parms + SH_COMBAT_PARMS_GORE, &hit->gore_decl, sizeof(void *));
+    }
+    if (hit->has_impulse) {
+        int32_t kb = (int32_t)hit->impulse;
+        memcpy(local_parms + SH_COMBAT_PARMS_KNOCKBACK, &kb, sizeof kb);
+        memcpy(local_parms + SH_COMBAT_PARMS_RAGDOLL, &hit->impulse, sizeof(float));
+    }
+    if (hit->has_falter) {
+        uint8_t causes_pain = hit->falter_scale > 0.0f ? 1 : 0;
+        local_parms[SH_COMBAT_PARMS_PAIN] = causes_pain;
+        memcpy(local_parms + SH_COMBAT_PARMS_STIMULUS, &hit->falter_scale, sizeof(float));
+    }
+    if (hit->has_force_gib) {
+        local_parms[SH_COMBAT_PARMS_FORCE_GIB] = hit->force_gib ? 1 : 0;
+    }
+    if (hit->threat_base_decl) {
+        memcpy(local_parms + SH_COMBAT_PARMS_DECL, &hit->threat_base_decl, sizeof(void *));
+    }
+    memcpy(d, dir, sizeof d);
+    scale = attacker_damage_scale(attacker) * (hit->scale >= 0.0f ? hit->scale : 1.0f);
+    ok = 0;
+    __try { fn(victim, inflictor, attacker, (void *)local_parms, scale, d, NULL); ok = 1; }
+    __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
 static int c_radius_damage(const float pos[3], void *decl, void *inflictor, void *attacker)
 {
     void *gm = sh_entity_gamemgr();
@@ -2099,7 +2391,7 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     static const sh_script_combat_engine engine = {
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
         c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight,
-        c_draw_ribbon_strip, sh_ribbon_view_position
+        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;

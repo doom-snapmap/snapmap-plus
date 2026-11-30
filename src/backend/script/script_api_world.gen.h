@@ -2,6 +2,9 @@
  * The rows of script_api_world.c, which includes this above its register function. */
 static const sh_script_api_row k_api_world[] = {
     { "entities_near", l_entities_near, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "overlap_box", l_overlap_box, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "overlap_sphere", l_overlap_sphere, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "sweep_capsule", l_sweep_capsule, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "trace", l_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "sweep_body", l_sweep_body, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "ground_below", l_nav_ground, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },

@@ -150,6 +150,12 @@ function Entity:ragdoll_gravity(factor) end
 ---@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
 function Entity:damage(damage, attacker, from) end
 
+---Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl.
+---Realm: server. Leaves behind: none.
+---@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
+---@return boolean landed # true when the entity's health fell (or, for an entity without health, when the damage ran)
+function Entity:damage_hit(options) end
+
 ---Answers the world position and facing of a model tag or joint of this entity.
 ---Realm: server. Leaves behind: none.
 ---@param name string a tag of a demon's model, else a joint name
@@ -1836,6 +1842,13 @@ function radius_damage(center, damage, attacker) end
 ---@return boolean landed # true when the target's health fell (or, for an entity without health, when the damage ran)
 function damage(target, damage, attacker, from) end
 
+---Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides without mutating any decl.
+---Realm: server. Leaves behind: none.
+---@param target Entity
+---@param options table { amount = number, archetype = string, damage = string, attacker = entity, inflictor = entity, dir = vec3, from = vec3|entity, point = vec3, gore = string|boolean, impulse = number, falter = boolean|number, scale = number, force_gib = boolean }
+---@return boolean landed # true when the target's health fell (or, for an entity without health, when the damage ran)
+function damage_hit(target, options) end
+
 ---Deals area damage at a point and optionally spawns an effect entity there.
 ---Realm: server. Leaves behind: entity.
 ---@param position Vec3|Entity
@@ -1983,6 +1996,31 @@ function enum(name) end
 ---@param radius number Game units, 0 or more.
 ---@return Entity[] # every entity within the radius, nearest first
 function entities_near(center, radius) end
+
+---Runs a synchronous KD-tree bounds query and returns every distinct entity touching an axis-aligned box.
+---Realm: server. Leaves behind: none.
+---@param center Vec3|Entity Center of the axis-aligned box.
+---@param half_extents Vec3 Half-size along x, y and z in game units, each 0 or more.
+---@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@return Entity[] # distinct entities whose clip models touch the box
+function overlap_box(center, half_extents, options) end
+
+---Returns every distinct entity whose clip bounds intersect a sphere, sorted nearest first.
+---Realm: server. Leaves behind: none.
+---@param center Vec3|Entity Center of the sphere.
+---@param radius number Game units, 0 or more.
+---@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@return Entity[] # distinct entities touching the sphere, sorted nearest first
+function overlap_sphere(center, radius, options) end
+
+---Sweeps a capsule synchronously from start_pos to end_pos and returns every entity hit along the segment in sweep order.
+---Realm: server. Leaves behind: none.
+---@param start_pos Vec3|Entity Where the capsule sweep starts.
+---@param end_pos Vec3|Entity Where the capsule sweep ends.
+---@param radius number Capsule radius in game units, 0 or more.
+---@param options? table { content_mask = integer, ignore = entity|entity[], max_results = integer }.
+---@return table[] # array of { entity = entity, fraction = number (0 to 1 along the sweep), point = vec3, distance = number }, ordered by fraction
+function sweep_capsule(start_pos, end_pos, radius, options) end
 
 ---Traces a line, or a thick line, through the world and returns what it first hits.
 ---Realm: server. Leaves behind: none.

@@ -36,7 +36,7 @@ static const char *rtti_name(const uint8_t *base, uint64_t image_base, uint32_t 
 static void check_image(const char *path)
 {
     wchar_t wide[MAX_PATH];
-    uint32_t size = 0, rva[10];
+    uint32_t size = 0, rva[11];
     uint8_t *base = test_image_read32(path, &size);
     const sh_build_identity *identity;
     IMAGE_NT_HEADERS *nt;
@@ -64,7 +64,7 @@ static void check_image(const char *path)
         rva[n] = r.rva;
         printf("  %-24s rva=0x%X\n", e->name, r.rva);
     }
-    CHECK(n == 10);
+    CHECK(n == 11);
 
     /* class vtables */
     {
@@ -133,6 +133,23 @@ static void check_image(const char *path)
                 !memcmp(base + k + 7 + rel, "DeleteConstraint: no constriant found", 37)) named = 1;
         }
         CHECK(named);
+    }
+
+    /* idClip::ClipModelsTouchingBounds: called by idGameLocal::GetDamageableEntitiesTouchingBounds
+     * (VK 0x390D50 / GL 0x390620) with game + 0xE0878, which reads clipModel->spawnId at +0x48 */
+    if (rva[10]) {
+        uint32_t caller = vk ? 0x390D50u : 0x390620u;
+        uint32_t k;
+        int called = 0, clip_off = 0;
+        for (k = caller; k < caller + 0x120; k++) {
+            int32_t rel;
+            if (base[k] == 0xE8) {
+                memcpy(&rel, base + k + 1, 4);
+                if ((uint32_t)(k + 5 + rel) == rva[10]) called = 1;
+            }
+            if (!memcmp(base + k, "\x48\x81\xC1\x78\x08\x0E\x00", 7)) clip_off = 1;
+        }
+        CHECK(called && clip_off);
     }
 }
 

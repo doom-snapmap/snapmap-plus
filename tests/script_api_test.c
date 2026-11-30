@@ -1147,6 +1147,155 @@ static void test_skel_joint_index(void)
     CHECK(sh_script_skel_joint_index(skel, 0) == -1);
 }
 
+/* Fake idClip::ClipModelsTouchingBounds for K3 spatial query tests. */
+typedef struct fake_cm {
+    uint32_t spawn_id;
+    uint32_t contents;
+    float    mins[3];
+    float    maxs[3];
+} fake_cm;
+
+static fake_cm g_fake_cms[16];
+static int g_nfake_cms;
+static uint32_t g_last_query_mask;
+
+static int aabb_overlap(const float amin[3], const float amax[3], const float bmin[3], const float bmax[3])
+{
+    return amin[0] <= bmax[0] && amax[0] >= bmin[0] &&
+           amin[1] <= bmax[1] && amax[1] >= bmin[1] &&
+           amin[2] <= bmax[2] && amax[2] >= bmin[2];
+}
+
+static int f_touching_bounds(const float mins[3], const float maxs[3], uint32_t content_mask,
+                             sh_script_bounds_hit *out, int max_hits)
+{
+    int i, n = 0;
+    g_last_query_mask = content_mask;
+    for (i = 0; i < g_nfake_cms && n < max_hits; i++) {
+        if ((g_fake_cms[i].contents & content_mask) == 0) continue;
+        if (!aabb_overlap(mins, maxs, g_fake_cms[i].mins, g_fake_cms[i].maxs)) continue;
+        out[n].spawn_id = g_fake_cms[i].spawn_id;
+        memcpy(out[n].mins, g_fake_cms[i].mins, 12);
+        memcpy(out[n].maxs, g_fake_cms[i].maxs, 12);
+        n++;
+    }
+    return n;
+}
+
+static void add_fake_cm(uint32_t sid, uint32_t contents, float x0, float y0, float z0, float x1, float y1, float z1)
+{
+    fake_cm *c = &g_fake_cms[g_nfake_cms++];
+    c->spawn_id = sid;
+    c->contents = contents;
+    c->mins[0] = x0; c->mins[1] = y0; c->mins[2] = z0;
+    c->maxs[0] = x1; c->maxs[1] = y1; c->maxs[2] = z1;
+}
+
+static void test_spatial_queries(void)
+{
+    sh_script_engine test_engine = k_engine;
+    test_engine.touching_bounds = f_touching_bounds;
+    sh_script_api_set_engine(&test_engine);
+
+    /* Unavailable touching_bounds returns empty tables cleanly */
+    sh_script_api_set_engine(&k_engine);
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  assert(#overlap_box({0,0,0}, {100,100,100}) == 0)\n"
+        "  assert(#overlap_sphere({0,0,0}, 100) == 0)\n"
+        "  assert(#sweep_capsule({0,0,0}, {100,0,0}, 20) == 0)\n"
+        "  print('unavail_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "unavail_ok"));
+
+    sh_script_api_set_engine(&test_engine);
+    g_nfake_cms = 0;
+    g_last_query_mask = 0;
+
+    /* Run script to set up the standard world entities first, then populate fake clip models for them. */
+    run("api = 1\n"
+        "on.map_start(function() print('ready') end)\n");
+    /* E_AI owns TWO clip models (tests deduplication + min-distance/earliest-fraction selection):
+     *   cm0: body [40, 10, -10]..[60, 30, 10]   (side hit at t=0.4, dist=10 from X-axis)
+     *   cm1: arm  [30, 15, -10]..[45, 25, 10]   (side hit at t=0.3, dist=15 from X-axis)
+     * E_STOCK_AI: [10, -5, -10]..[20, 5, 10]    (direct slab hit at t=0.1, dist=0)
+     * E_PLAYER:   [115, -5, -10]..[125, 5, 10]  (end-cap hit at t=1.0, dist=15)
+     * E_PROP:     [50, 25, -10]..[60, 35, 10]   (dist=25 from X-axis -> outside radius 20)
+     * E_FAR:      [500, 0, 0]..[510, 10, 10]    (outside all local queries) */
+    add_fake_cm(g_ents[E_AI].id,       0x0400u, 40,  10, -10,  60,  30, 10);
+    add_fake_cm(g_ents[E_AI].id,       0x0400u, 30,  15, -10,  45,  25, 10);
+    add_fake_cm(g_ents[E_STOCK_AI].id, 0x0400u, 10,  -5, -10,  20,   5, 10);
+    add_fake_cm(g_ents[E_PLAYER].id,   0x8000u, 115, -5, -10, 125,   5, 10);
+    add_fake_cm(g_ents[E_PROP].id,     0x2000u, 50,  25, -10,  60,  35, 10);
+    add_fake_cm(g_ents[E_FAR].id,      0x0400u, 500,  0,   0, 510,  10, 10);
+
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  local ai1 = ent(1)\n"
+        "  local ply = ent(2)\n"
+        "  local prop = ent(3)\n"
+        "  -- 1. overlap_box: deduplicates ai0's 2 clip models, respects ignore & content_mask & max_results\n"
+        "  local box = overlap_box({50, 10, 0}, {50, 30, 20})\n"
+        "  assert(#box == 3, 'expected 3 distinct entities, got ' .. #box)\n"
+        "  local seen_ai0 = 0\n"
+        "  for i = 1, #box do if box[i] == ai0 then seen_ai0 = seen_ai0 + 1 end end\n"
+        "  assert(seen_ai0 == 1, 'ai0 must be deduplicated')\n"
+        "  local box_ign = overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = ai0 })\n"
+        "  assert(#box_ign == 2)\n"
+        "  local box_ign_list = overlap_box({50, 10, 0}, {50, 30, 20}, { ignore = { ai0, prop } })\n"
+        "  assert(#box_ign_list == 1 and box_ign_list[1] == ai1)\n"
+        "  local box_mask = overlap_box({50, 10, 0}, {50, 30, 20}, { content_mask = 0x0400 })\n"
+        "  assert(#box_mask == 2)\n"
+        "  local box_cap = overlap_box({50, 10, 0}, {50, 30, 20}, { max_results = 1 })\n"
+        "  assert(#box_cap == 1)\n"
+        "  local box_empty = overlap_box({-500, -500, 0}, {10, 10, 10})\n"
+        "  assert(#box_empty == 0)\n"
+        "  -- 2. overlap_sphere: exact AABB-to-sphere radius filtering + nearest-first order\n"
+        "  -- Center (0,0,0), radius 45:\n"
+        "  --   ai1 AABB [10,-5,-10]..[20,5,10] -> closest (10,0,0), dist = 10\n"
+        "  --   ai0 cm1 [30,15,-10]..[45,25,10] -> closest (30,15,0), dist = sqrt(1125) ~= 33.54\n"
+        "  --   ai0 cm0 [40,10,-10]..[60,30,10] -> closest (40,10,0), dist = sqrt(1700) ~= 41.23\n"
+        "  --   prop    [50,25,-10]..[60,35,10] -> closest (50,25,0), dist = sqrt(3125) ~= 55.90 (outside 45!)\n"
+        "  local sph = overlap_sphere({0, 0, 0}, 45)\n"
+        "  assert(#sph == 2, 'sphere expected 2, got ' .. #sph)\n"
+        "  assert(sph[1] == ai1 and sph[2] == ai0, 'sphere must be nearest-first')\n"
+        "  -- Sphere radius 35 includes ai1 (10) and ai0 via cm1 (33.54), excludes prop (55.90)\n"
+        "  local sph_tight = overlap_sphere({0, 0, 0}, 35)\n"
+        "  assert(#sph_tight == 2 and sph_tight[1] == ai1 and sph_tight[2] == ai0)\n"
+        "  -- 3. sweep_capsule: segment (0,0,0)->(100,0,0) radius 20\n"
+        "  --   ai1: slab hit at t=0.10, dist=0\n"
+        "  --   ai0: cm1 hit at t=0.30 (dist=15), cm0 hit at t=0.40 (dist=10) -> earliest fraction 0.30 wins!\n"
+        "  --   ply: end-cap hit at t=1.00, dist=15\n"
+        "  --   prop: dist=25 > 20 -> filtered out!\n"
+        "  local sw = sweep_capsule({0, 0, 0}, {100, 0, 0}, 20)\n"
+        "  assert(#sw == 3, 'sweep expected 3 hits, got ' .. #sw)\n"
+        "  assert(sw[1].entity == ai1 and math.abs(sw[1].fraction - 0.1) < 1e-4 and sw[1].distance < 1e-4)\n"
+        "  assert(sw[2].entity == ai0 and math.abs(sw[2].fraction - 0.3) < 1e-4 and math.abs(sw[2].distance - 15) < 1e-3)\n"
+        "  assert(sw[3].entity == ply and math.abs(sw[3].fraction - 1.0) < 1e-4 and math.abs(sw[3].distance - 15) < 1e-3)\n"
+        "  assert(math.abs(sw[3].point.x - 115) < 1e-3 and math.abs(sw[3].point.y) < 1e-3)\n"
+        "  local sw_ign = sweep_capsule({0, 0, 0}, {100, 0, 0}, 20, { ignore = { ai1, ply } })\n"
+        "  assert(#sw_ign == 1 and sw_ign[1].entity == ai0)\n"
+        "  print('spatial_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "spatial_ok"));
+    CHECK(g_last_query_mask == 0xFFFFFFFFu);
+
+    /* Refusals */
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  assert(not pcall(overlap_box, {0,0,0}, {-1, 1, 1}))\n"
+        "  assert(not pcall(overlap_sphere, {0,0,0}, -5))\n"
+        "  assert(not pcall(sweep_capsule, {0,0,0}, {10,0,0}, -1))\n"
+        "  assert(not pcall(overlap_box, {0,0,0}, {1,1,1}, 'bad'))\n"
+        "  assert(not pcall(overlap_box, {0,0,0}, {1,1,1}, { max_results = 0 }))\n"
+        "  print('spatial_refusals_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "spatial_refusals_ok"));
+
+    sh_script_api_set_engine(&k_engine);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -1170,6 +1319,7 @@ int main(void)
     test_refusals();
     test_spawn();
     test_world();
+    test_spatial_queries();
     test_ground_and_difficulty();
     test_trace_as_demon();
     test_animation();

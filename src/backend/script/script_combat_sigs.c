@@ -64,6 +64,9 @@ const sig_entry SH_COMBAT_SIGNATURES[] = {
     { "CombatAiDamageBody",
       "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 28 E6 FF FF",
       0x3F8C40u, 0x3F8120u },
+    { "CombatResolveBaseDamageDecl",
+      "48 85 D2 74 0C 48 8B 82 70 06 00 00 48 85 C0 75 03 48 8B C2 C3",
+      0x439840u, 0x4387B0u },
     { NULL, NULL, 0, 0 }
 };
 
@@ -92,6 +95,61 @@ int sh_script_combat_channel(const char *name)
     for (i = 0; i < (int)(sizeof k_channels / sizeof k_channels[0]); i++)
         if (!_stricmp(name, k_channels[i])) return i;
     return -1;
+}
+
+typedef struct preset_pair { const char *key; const char *decl; } preset_pair;
+
+/* Stock SnapMap damage archetypes (each carries aiThreatOverrideDamageDecl +0x670 and/or declGoreBehavior +0x540). */
+static const preset_pair k_archetypes[] = {
+    { "melee",         "damage/player/coop/loadout/fists" },
+    { "heavy_melee",   "damage/player/coop/loadout/fists_berserk" },
+    { "shotgun",       "damage/player/coop/loadout/combat_shotgun_mp_base" },
+    { "super_shotgun", "damage/player/coop/loadout/super_shotgun_mp_base" },
+    { "plasma",        "damage/player/coop/loadout/plasma_rifle_mp_base" },
+    { "plasma_stun",   "damage/player/coop/loadout/plasma_rifle_sp_stun" },
+    { "rocket",        "damage/player/coop/loadout/rocket_launcher_mp_base" },
+    { "gauss",         "damage/player/coop/loadout/gauss_rifle_mp_base" },
+    { "chainsaw",      "damage/player/coop/loadout/chainsaw_sp_slash" },
+    { "explosive",     "damage/mapobjects/explosive/coop_propane_tank" },
+    { "fire",          "damage/player/coop/loadout/flare_rifle_mp_burn" },
+    { "bfg",           "damage/player/coop/loadout/bfg_mp_base" },
+    { "rifle",         "damage/player/coop/loadout/heavy_assault_rifle_mp_base" },
+    { "har",           "damage/player/coop/loadout/heavy_assault_rifle_mp_base" },
+    { "chaingun",      "damage/player/coop/loadout/chaingun_mp_base" },
+    { "pistol",        "damage/player/coop/loadout/pistol_mp_base" },
+};
+
+const char *sh_script_combat_archetype_decl(const char *preset)
+{
+    size_t i;
+    if (!preset || !preset[0]) return NULL;
+    for (i = 0; i < sizeof k_archetypes / sizeof k_archetypes[0]; i++)
+        if (!_stricmp(preset, k_archetypes[i].key)) return k_archetypes[i].decl;
+    return NULL;
+}
+
+static const preset_pair k_gore_presets[] = {
+    { "none",          "" },
+    { "default",       "gorebehavior/default" },
+    { "melee",         "gorebehavior/ai/melee_default" },
+    { "heavy_melee",   "gorebehavior/fists_berserk" },
+    { "shotgun",       "gorebehavior/firearm/12_gauge" },
+    { "super_shotgun", "gorebehavior/firearm/12_gauge_mp" },
+    { "plasma",        "gorebehavior/mp/firearm/plasma_rifle" },
+    { "rocket",        "gorebehavior/firearm/rocket_launcher" },
+    { "gauss",         "gorebehavior/firearm/gauss_cannon" },
+    { "chainsaw",      "gorebehavior/firearm/chainsaw" },
+    { "explosive",     "gorebehavior/mapobjects/explosive/sp_barrel" },
+    { "bfg",           "gorebehavior/firearm/bfg" },
+};
+
+const char *sh_script_combat_gore_decl(const char *preset)
+{
+    size_t i;
+    if (!preset || !preset[0]) return NULL;
+    for (i = 0; i < sizeof k_gore_presets / sizeof k_gore_presets[0]; i++)
+        if (!_stricmp(preset, k_gore_presets[i].key)) return k_gore_presets[i].decl;
+    return NULL;
 }
 
 #define ENUM_STRIDE 0x18u
