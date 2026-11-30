@@ -409,6 +409,30 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 |---|---|---|---|---|
 | `on.hud_paint(key, fn(hud))` |  | notify | client | Calls the handler every frame with a drawing surface for shapes, images and text over the view. |
 
+### net
+
+Inspects co-op lobby state and sends stock SnapMap presentation messages from the host to players, working identically in solo and co-op.
+
+`net`: Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show).
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `net.is_host()` | `boolean` | shared | none | Reports whether this machine is the host (including solo play). |
+| `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
+| `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
+| `net.local_peer()` | `integer` | shared | none | Returns the local machine's lobby peer index. |
+| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the lobby peer index of a player handle. |
+| `net.show_message(target, text [, style])` | `boolean` | server | net | Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers. |
+| `net.send_transmission(target, entity)` | `boolean` | server | net | Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity. |
+| `net.send_codex(target, entity)` | `boolean` | server | net | Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity. |
+| `net.play_sound(target, speaker_id, sound_id [, flags])` | `boolean` | server | net | Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers. |
+| `net.stop_sound(target, speaker_id)` | `boolean` | server | net | Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers. |
+| `net.play_music(target, music_id [, music_type])` | `boolean` | server | net | Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers. |
+| `net.stop_music(target, music_id)` | `boolean` | server | net | Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers. |
+| `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
+| `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
+| `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
+
 ### node
 
 Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.

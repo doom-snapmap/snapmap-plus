@@ -18,6 +18,7 @@
 #include "script/script_api_audio.h"
 #include "script/script_api_snapmap.h"
 #include "script/script_event_bus.h"
+#include "script/script_api_net.h"
 #include "script/script_api_common.h"
 #include "script/script_api_combat.h"
 
@@ -87,6 +88,7 @@ static void check_image(const char *path)
     uint32_t r_audio[SH_AUDIO_SIG_COUNT];
     uint32_t r_sm[SH_SM_SIG_COUNT];
     uint32_t r_evbus[SH_EVBUS_SIG_COUNT];
+    uint32_t r_net[SH_NET_SIG_COUNT];
     int vk;
 
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -103,6 +105,7 @@ static void check_image(const char *path)
     check_table(base, vk, "audio",   SH_AUDIO_SIGNATURES,   SH_AUDIO_SIG_COUNT,  r_audio);
     check_table(base, vk, "snapmap", SH_SNAPMAP_SIGNATURES, SH_SM_SIG_COUNT,     r_sm);
     check_table(base, vk, "evbus",   SH_EVENT_BUS_SIGNATURES, SH_EVBUS_SIG_COUNT, r_evbus);
+    check_table(base, vk, "net",     SH_NET_SIGNATURES,     SH_NET_SIG_COUNT,    r_net);
 
     /* Detour prologue boundary checks */
     check_clean_detour(base, r_player[SH_PLAYER_SIG_FILTER_USERCMD],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
@@ -218,6 +221,38 @@ static void check_image(const char *path)
         CHECK(!memcmp(base + r_base.rva + 5, "\x48\x8B\x82\x70\x06\x00\x00", 7));
         printf("  [%-7s] %-26s rva=0x%X\n", "combat",
                SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE].name, r_base.rva);
+    }
+
+    /* M1: Host co-op transport RIP-relative globals (publication_session_slot, game_manager_slot,
+     * validator_manager) decoded from NetPlayerPeerMask and NetLobbySendToPeers on VK and GL. */
+    if (r_net[SH_NET_SIG_PLAYER_PEER_MASK] && r_net[SH_NET_SIG_LOBBY_SEND_TO_PEERS]) {
+        uint32_t pm_rva = r_net[SH_NET_SIG_PLAYER_PEER_MASK];
+        uint32_t sp_rva = r_net[SH_NET_SIG_LOBBY_SEND_TO_PEERS];
+        const uint8_t *pm = base + pm_rva;
+        const uint8_t *sp = base + sp_rva;
+        int32_t disp = 0;
+        uint32_t tgt;
+
+        CHECK(pm[SH_NET_PEERMASK_SESSION_OFF] == 0x48 &&
+              pm[SH_NET_PEERMASK_SESSION_OFF + 1] == 0x8B &&
+              pm[SH_NET_PEERMASK_SESSION_OFF + 2] == 0x0D);
+        memcpy(&disp, pm + SH_NET_PEERMASK_SESSION_OFF + 3, 4);
+        tgt = (uint32_t)(pm_rva + SH_NET_PEERMASK_SESSION_OFF + 7 + disp);
+        CHECK(tgt == (vk ? 0x5DA48D0u : 0x46A9E98u));
+
+        CHECK(pm[SH_NET_PEERMASK_GAME_OFF] == 0x48 &&
+              pm[SH_NET_PEERMASK_GAME_OFF + 1] == 0x8B &&
+              pm[SH_NET_PEERMASK_GAME_OFF + 2] == 0x0D);
+        memcpy(&disp, pm + SH_NET_PEERMASK_GAME_OFF + 3, 4);
+        tgt = (uint32_t)(pm_rva + SH_NET_PEERMASK_GAME_OFF + 7 + disp);
+        CHECK(tgt == (vk ? 0x5B0F6D0u : 0x4414D50u));
+
+        CHECK(sp[SH_NET_SENDPEERS_COMMON_OFF] == 0x48 &&
+              sp[SH_NET_SENDPEERS_COMMON_OFF + 1] == 0x8B &&
+              sp[SH_NET_SENDPEERS_COMMON_OFF + 2] == 0x0D);
+        memcpy(&disp, sp + SH_NET_SENDPEERS_COMMON_OFF + 3, 4);
+        tgt = (uint32_t)(sp_rva + SH_NET_SENDPEERS_COMMON_OFF + 7 + disp);
+        CHECK(tgt == (vk ? 0x35EB618u : 0x3633430u));
     }
 
     free(base);

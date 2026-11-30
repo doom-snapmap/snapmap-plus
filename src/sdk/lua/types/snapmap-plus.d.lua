@@ -1487,6 +1487,111 @@ function draw3d.sphere(center, radius, color, segments, depth_test) end
 ---@param depth_test? boolean true (the default) hides the arrow behind solid geometry; false draws it over everything.
 function draw3d.arrow(from, to, color, depth_test) end
 
+---Co-op session inspection and host-driven stock SnapMap presentation messages (HUD messages, transmissions, codex entries, speakers, music, cameras and client hide/show).
+---@class Net
+net = {}
+
+---Reports whether this machine is the host (including solo play).
+---Realm: shared. Leaves behind: none.
+---@return boolean # True on solo play or the co-op host; false on a remote client.
+function net.is_host() end
+
+---Reports whether a multiplayer session with peers is active.
+---Realm: shared. Leaves behind: none.
+---@return boolean # True when remote peers or an active multiplayer lobby are present.
+function net.is_multiplayer() end
+
+---Returns the number of connected peers in the session (1 in solo).
+---Realm: shared. Leaves behind: none.
+---@return integer # Connected peer count including the host; 1 in solo.
+function net.peer_count() end
+
+---Returns the local machine's lobby peer index.
+---Realm: shared. Leaves behind: none.
+---@return integer # The local machine's peer index (-1 on the host, matching DOOM's lobby index).
+function net.local_peer() end
+
+---Returns the lobby peer index of a player handle.
+---Realm: server. Leaves behind: none.
+---@param player Player The player handle to query.
+---@return integer|nil # Peer index (0..15) for a remote player, -1 for the local host player, or nil when unavailable.
+function net.player_peer(player) end
+
+---Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index (0..15 or -1).
+---@param text string Message text to show on the stock SnapMap Coop HUD.
+---@param style? integer Stock SnapMap message style value; 0 when left out.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.show_message(target, text, style) end
+
+---Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param entity Entity|integer Networked SnapMap transmission entity handle or its spawn id.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.send_transmission(target, entity) end
+
+---Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param entity Entity|integer Networked SnapMap codex entity handle or its spawn id.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.send_codex(target, entity) end
+
+---Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param speaker_id integer SnapMap speaker id (first argument of notice_PlaySnapSpeaker).
+---@param sound_id integer SnapMap sound id (second argument of notice_PlaySnapSpeaker).
+---@param flags? integer Optional third integer argument of notice_PlaySnapSpeaker; 0 when left out.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.play_sound(target, speaker_id, sound_id, flags) end
+
+---Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param speaker_id integer SnapMap speaker id to stop.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.stop_sound(target, speaker_id) end
+
+---Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param music_id integer SnapMap music id.
+---@param music_type? integer snapMusicType_t value (0..3); 0 when left out.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.play_music(target, music_id, music_type) end
+
+---Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param music_id integer SnapMap music id to stop.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.stop_music(target, music_id) end
+
+---Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param camera Entity|integer Networked SnapMap camera entity handle or its spawn id.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.activate_camera(target, camera) end
+
+---Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param camera Entity|integer Networked SnapMap camera entity handle or its spawn id.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.deactivate_camera(target, camera) end
+
+---Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers.
+---Realm: server. Leaves behind: net.
+---@param target Player|integer|string|nil Recipient: nil or "all" for everyone, "remote" for remote peers, "local" for the host, a player handle, or a peer index.
+---@param hide_ids? integer[]|nil Array of integer SnapMap ids to hide on the target client.
+---@param show_ids? integer[]|nil Array of integer SnapMap ids to show on the target client.
+---@return boolean # True when delivered locally or queued for target peers.
+function net.client_hide_show(target, hide_ids, show_ids) end
+
 ---The map's Integer, Number, Boolean and String variables, by name.
 ---@class Vars
 vars = {}
