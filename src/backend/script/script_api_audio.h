@@ -13,6 +13,11 @@
  *   audio.unregister_obj(id)                  -> bool
  *   audio.set_position(ent_or_id, pos, [fwd], [up]) -> bool
  *   audio.pcm_available()                     -> bool (compiled-in AkAudioInput seam)
+ *   audio.play_wav(path, [opts])              -> voice_id (0 on failure; 2D bus or 3D spatialized)
+ *   audio.stop_voice(voice_id, [fade_ms])     -> bool
+ *   audio.stop_all_voices([fade_ms])          -> bool
+ *   audio.set_voice_volume(voice_id, volume)  -> bool
+ *   audio.is_voice_playing(voice_id)          -> bool
  */
 #ifndef SH_SCRIPT_API_AUDIO_H
 #define SH_SCRIPT_API_AUDIO_H
@@ -30,6 +35,12 @@ extern "C" {
  * reserves AkGameObjectID == 0 as AK_INVALID_GAME_OBJECT. Well above MAX_GENTITIES (0x4000). */
 #define SH_AUDIO_GAMEOBJ_ENT0   0x10000ULL
 
+/* RIP-relative MOV offsets inside AudioBankLoad (VK 0x1D28980 / GL 0x1D42F00):
+ *   +0x1E: 48 8B 0D <disp32> -> g_pBankMgr (CAkBankMgr **)
+ *   +0x41: 48 8B 05 <disp32> -> g_pDefaultBankCallback (AkBankCallbackFunc *) */
+#define SH_AUDIO_LOADBANK_MGR_OFF 0x1Eu
+#define SH_AUDIO_LOADBANK_CB_OFF  0x41u
+
 typedef struct sh_script_audio_engine {
     uint32_t (*id_from_string)(const char *name);
     uint32_t (*post_event)(uint32_t event_id, uint64_t game_obj);
@@ -43,6 +54,13 @@ typedef struct sh_script_audio_engine {
     int      (*set_position)(uint64_t game_obj, const float pos[3], const float fwd[3], const float up[3]);
     uint64_t (*entity_game_obj)(void *ent);
     int      (*pcm_available)(void);
+    /* Optional Phase 5 PCM / WAV seams (zero-init safe when omitted in legacy tests):
+     *   load_bank_mem: loads a v113 .bnk from process-pinned memory via CAkBankMgr (1 = ok/already loaded)
+     *   read_asset:    sandboxed read of a mod-relative asset path ("sound/x.wav" -> mods/<salt>/...)
+     *   free_asset:    frees bytes returned by read_asset */
+    int      (*load_bank_mem)(const void *data, uint32_t size, uint32_t bank_id);
+    int      (*read_asset)(const char *salt, const char *rel_path, uint8_t **out_bytes, size_t *out_len);
+    void     (*free_asset)(uint8_t *bytes);
 } sh_script_audio_engine;
 
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
@@ -77,6 +95,7 @@ enum sh_audio_sig {
     SH_AUDIO_SIG_UNREGISTER_OBJ,
     SH_AUDIO_SIG_SET_POSITION,
     SH_AUDIO_SIG_PCM_EXEC_CALLSITE,
+    SH_AUDIO_SIG_LOAD_BANK_SYNC,
     SH_AUDIO_SIG_COUNT
 };
 

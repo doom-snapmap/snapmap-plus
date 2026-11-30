@@ -139,6 +139,64 @@
       ],
       "realm": "client", "teardown": "none", "since": 1,
       "doc": "Reports whether the game's audio-input (PCM) seam is available."
+    },
+    {
+      "name": "audio.play_wav", "form": "field", "c": "l_audio_play_wav",
+      "args": [
+        { "name": "path", "type": "string", "doc": "Mod-relative path to a .wav file inside this mod's served assets." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space."
+    },
+    {
+      "name": "audio.stop_voice", "form": "field", "c": "l_audio_stop_voice",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },
+        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when an active voice was stopped." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Stops one software-mixed voice, with an optional fade-out."
+    },
+    {
+      "name": "audio.stop_all_voices", "form": "field", "c": "l_audio_stop_all_voices",
+      "args": [
+        { "name": "fade_ms", "type": "integer", "optional": true, "doc": "Milliseconds to fade out over; 0 when left out." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True once every active voice has been stopped or started fading." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Stops every active software-mixed voice."
+    },
+    {
+      "name": "audio.set_voice_volume", "form": "field", "c": "l_audio_set_voice_volume",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },
+        { "name": "volume", "type": "number", "doc": "Linear volume multiplier (0 silent, 1 unity)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the voice's volume was updated." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Changes the volume of a playing software-mixed voice."
+    },
+    {
+      "name": "audio.is_voice_playing", "form": "field", "c": "l_audio_is_voice_playing",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True while the voice is still active in the mixer." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Reports whether a software-mixed voice is currently playing."
     }
   ]
 }

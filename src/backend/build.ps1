@@ -72,6 +72,7 @@ param(
                            "script/script_api_camera.c", "script/script_camera_sigs.c",
                            "script/script_api_weapon.c", "script/script_weapon_sigs.c",
                            "script/script_api_hud.c", "script/script_hud_sigs.c",
+                           "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
                            "script/script_api_audio.c", "script/script_audio_sigs.c",
                            "script/script_api_snapmap.c", "script/script_snapmap_sigs.c",
                            "script/script_event_bus.c", "script/script_event_bus_sigs.c",

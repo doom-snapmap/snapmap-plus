@@ -384,6 +384,7 @@ int main(void)
 
     weng.active_weapon = w_active; weng.give_weapon = w_give; weng.select_weapon = w_select;
 
+    memset(&aeng, 0, sizeof aeng);
     aeng.id_from_string = a_id; aeng.post_event = a_post; aeng.stop_playing = a_stop_pid;
     aeng.stop_all = a_stop_all; aeng.set_rtpc = a_rtpc; aeng.set_state = a_state;
     aeng.set_switch = a_switch; aeng.register_obj = a_reg; aeng.unregister_obj = a_unreg;

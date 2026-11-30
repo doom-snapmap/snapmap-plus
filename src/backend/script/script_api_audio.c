@@ -1,15 +1,20 @@
-/* script_api_audio.c -- Wwise Audio, Music & AkAudioInput PCM synthesis seam.
- * Strictly map-isolated: every playing ID and custom game object registered by
- * Lua is tracked and torn down on map_end (sh_script_audio_reset).
+/* script_api_audio.c -- Wwise Audio, Music, AkAudioInput PCM software mixer & WAV playback.
+ * Strictly map-isolated: every playing ID, software-mixed voice, and custom game object
+ * registered by Lua is tracked and torn down on map_end (sh_script_audio_reset).
  * Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_audio.h"
 #include "script_api_common.h"
+#include "../audio_decode.h"
+#include "../audio_mixer.h"
+#include "../audio_sysbank.h"
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
+#include "../modserve.h"
 #endif
 
 #define TRACKED_PLAYING_MAX 256
@@ -23,8 +28,30 @@ static uint64_t g_tracked_objs[TRACKED_OBJ_MAX];
 static int      g_ntracked_objs;
 static void   **g_pcm_cb_slots; /* [0]=Execute, [1]=GetFormat, [2]=GetGain */
 static int      g_pcm_cb_owned;
+static int      g_sysbank_loaded;
 
-void sh_script_audio_set_engine(const sh_script_audio_engine *engine) { g_ae = engine; }
+static int mixer_ensure_ready(void);
+static uint32_t mixer_post_event(uint32_t event_id, uint64_t game_obj);
+static int mixer_stop_playing(uint32_t playing_id, int fade_ms);
+static int mixer_register_obj(uint64_t game_obj, uint32_t flags);
+static int mixer_unregister_obj(uint64_t game_obj);
+static int mixer_set_position(uint64_t game_obj, const float pos[3], const float fwd[3], const float up[3]);
+
+static const sh_audio_mixer_backend k_mixer_backend = {
+    mixer_ensure_ready,
+    mixer_post_event,
+    mixer_stop_playing,
+    mixer_register_obj,
+    mixer_unregister_obj,
+    mixer_set_position
+};
+
+void sh_script_audio_set_engine(const sh_script_audio_engine *engine)
+{
+    g_ae = engine;
+    g_sysbank_loaded = 0;
+    sh_audio_mixer_set_backend(engine ? &k_mixer_backend : NULL);
+}
 
 static void track_playing(uint32_t pid)
 {
@@ -85,9 +112,75 @@ int sh_script_audio_set_pcm_callbacks(void *execute_fn, void *format_fn, void *g
     return 1;
 }
 
+static int load_sysbank_now(void)
+{
+    size_t bnk_size = 0;
+    const uint8_t *bnk = sh_audio_sysbank_bytes(&bnk_size);
+    if (!g_ae || !g_ae->load_bank_mem || !bnk || bnk_size == 0) return 0;
+    if (!g_ae->load_bank_mem(bnk, (uint32_t)bnk_size, SH_AUDIO_SYSBANK_ID))
+        return 0;
+    g_sysbank_loaded = 1;
+    return 1;
+}
+
+static int mixer_ensure_ready(void)
+{
+    int avail;
+    if (!g_ae) return 0;
+    avail = g_ae->pcm_available ? g_ae->pcm_available() : (g_pcm_cb_slots != NULL);
+    if (!avail) return 0;
+
+    if (!g_sysbank_loaded && g_ae->load_bank_mem) {
+        if (!load_sysbank_now()) return 0;
+    }
+
+    if (g_pcm_cb_slots) {
+        sh_script_audio_set_pcm_callbacks(
+            (void *)(uintptr_t)sh_audio_mixer_ak_execute,
+            (void *)(uintptr_t)sh_audio_mixer_ak_get_format,
+            (void *)(uintptr_t)sh_audio_mixer_ak_get_gain);
+    }
+    return 1;
+}
+
+static uint32_t mixer_post_event(uint32_t event_id, uint64_t game_obj)
+{
+    uint32_t pid;
+    if (!g_ae || !g_ae->post_event) return 0;
+    pid = g_ae->post_event(event_id, game_obj);
+    /* Recover cleanly if Wwise restarted (s_restart) and dropped our in-memory bank. */
+    if (!pid && g_sysbank_loaded && g_ae->load_bank_mem) {
+        if (load_sysbank_now())
+            pid = g_ae->post_event(event_id, game_obj);
+    }
+    return pid;
+}
+
+static int mixer_stop_playing(uint32_t playing_id, int fade_ms)
+{
+    return (g_ae && g_ae->stop_playing) ? g_ae->stop_playing(playing_id, fade_ms) : 0;
+}
+
+static int mixer_register_obj(uint64_t game_obj, uint32_t flags)
+{
+    return (g_ae && g_ae->register_obj) ? g_ae->register_obj(game_obj, flags) : 0;
+}
+
+static int mixer_unregister_obj(uint64_t game_obj)
+{
+    return (g_ae && g_ae->unregister_obj) ? g_ae->unregister_obj(game_obj) : 0;
+}
+
+static int mixer_set_position(uint64_t game_obj, const float pos[3], const float fwd[3], const float up[3])
+{
+    return (g_ae && g_ae->set_position) ? g_ae->set_position(game_obj, pos, fwd, up) : 0;
+}
+
 void sh_script_audio_reset(void)
 {
     int i;
+    /* Tear down all software-mixed voices, their Wwise playing IDs, and temp 3D game objects first. */
+    sh_audio_mixer_reset();
     if (g_ae && g_ae->stop_playing) {
         for (i = 0; i < g_ntracked_playing; i++)
             g_ae->stop_playing(g_tracked_playing[i], 100);
@@ -123,22 +216,24 @@ uint64_t sh_script_audio_entity_obj_id(int32_t ent_num)
     return (uint64_t)(uint32_t)ent_num;
 }
 
+static uint64_t resolve_entity_obj(void *ent)
+{
+    uint64_t id;
+    if (!ent || !g_ae || !g_ae->entity_game_obj) return SH_AUDIO_GAMEOBJ_GLOBAL;
+    id = g_ae->entity_game_obj(ent);
+    if (id == 0) id = SH_AUDIO_GAMEOBJ_ENT0;
+    if (id == SH_AUDIO_GAMEOBJ_ENT0 && !is_tracked_obj(id) && g_ae->register_obj) {
+        if (g_ae->register_obj(id, 1)) track_obj(id);
+    }
+    return id;
+}
+
 static uint64_t opt_game_obj(lua_State *L, int idx, const char *call)
 {
     int t = lua_type(L, idx);
     if (t == LUA_TNONE || t == LUA_TNIL) return SH_AUDIO_GAMEOBJ_GLOBAL;
     if (t == LUA_TNUMBER) return (uint64_t)lua_tointeger(L, idx);
-    {
-        void *ent = sh_script_api_entity(L, idx, call, NULL);
-        uint64_t id;
-        if (!ent || !g_ae || !g_ae->entity_game_obj) return SH_AUDIO_GAMEOBJ_GLOBAL;
-        id = g_ae->entity_game_obj(ent);
-        if (id == 0) id = SH_AUDIO_GAMEOBJ_ENT0;
-        if (id == SH_AUDIO_GAMEOBJ_ENT0 && !is_tracked_obj(id) && g_ae->register_obj) {
-            if (g_ae->register_obj(id, 1)) track_obj(id);
-        }
-        return id;
-    }
+    return resolve_entity_obj(sh_script_api_entity(L, idx, call, NULL));
 }
 
 static int l_audio_id(lua_State *L)
@@ -262,6 +357,136 @@ static int l_audio_pcm_available(lua_State *L)
     return 1;
 }
 
+static int l_audio_play_wav(lua_State *L)
+{
+    const char *path = sh_script_api_check_text(L, 1, "audio.play_wav", "path", 240);
+    const char *salt = sh_script_salt(L);
+    sh_audio_play_opts opts;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    sh_audio_pcm pcm;
+    int dec;
+    uint32_t voice_id = 0;
+
+    memset(&opts, 0, sizeof opts);
+    opts.volume = 1.0f;
+    opts.pitch = 1.0f;
+
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+
+        lua_getfield(L, 2, "volume");
+        if (!lua_isnil(L, -1))
+            opts.volume = (float)sh_script_api_check_number(L, -1, "audio.play_wav", "volume");
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "pitch");
+        if (!lua_isnil(L, -1))
+            opts.pitch = (float)sh_script_api_check_number(L, -1, "audio.play_wav", "pitch");
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "loop");
+        if (!lua_isnil(L, -1))
+            opts.loop = lua_toboolean(L, -1) ? 1 : 0;
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "min_dist");
+        if (!lua_isnil(L, -1))
+            opts.min_dist = (float)sh_script_api_check_number(L, -1, "audio.play_wav", "min_dist");
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "max_dist");
+        if (!lua_isnil(L, -1))
+            opts.max_dist = (float)sh_script_api_check_number(L, -1, "audio.play_wav", "max_dist");
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "position");
+        if (!lua_isnil(L, -1)) {
+            sh_script_api_check_vec(L, -1, "audio.play_wav", "position", opts.pos);
+            opts.is_3d = 1;
+            opts.has_pos = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "entity");
+        if (!lua_isnil(L, -1)) {
+            void *ent = sh_script_api_entity(L, -1, "audio.play_wav", NULL);
+            if (!ent) {
+                lua_pop(L, 1);
+                lua_pushinteger(L, 0);
+                return 1;
+            }
+            opts.is_3d = 1;
+            opts.game_obj = resolve_entity_obj(ent);
+            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
+                const sh_script_engine *se = sh_script_api_engine();
+                if (se && se->origin && se->origin(ent, opts.pos))
+                    opts.has_pos = 1;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    if (!g_ae || !g_ae->read_asset || !salt || !salt[0]) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    if (!g_ae->read_asset(salt, path, &bytes, &len) || !bytes || len == 0) {
+        if (bytes) {
+            if (g_ae->free_asset) g_ae->free_asset(bytes);
+            else free(bytes);
+        }
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    dec = sh_audio_decode(bytes, len, &pcm);
+    if (g_ae->free_asset) g_ae->free_asset(bytes);
+    else free(bytes);
+
+    if (dec != SH_AUDIO_DECODE_OK) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    lua_pushinteger(L, (lua_Integer)voice_id);
+    return 1;
+}
+
+static int l_audio_stop_voice(lua_State *L)
+{
+    uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
+    int fade_ms = (int)luaL_optinteger(L, 2, 0);
+    if (fade_ms < 0) fade_ms = 0;
+    lua_pushboolean(L, sh_audio_mixer_stop_voice(vid, fade_ms));
+    return 1;
+}
+
+static int l_audio_stop_all_voices(lua_State *L)
+{
+    int fade_ms = (int)luaL_optinteger(L, 1, 0);
+    if (fade_ms < 0) fade_ms = 0;
+    sh_audio_mixer_stop_all(fade_ms);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_audio_set_voice_volume(lua_State *L)
+{
+    uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
+    float vol = (float)sh_script_api_check_number(L, 2, "audio.set_voice_volume", "volume");
+    lua_pushboolean(L, sh_audio_mixer_set_volume(vid, vol));
+    return 1;
+}
+
+static int l_audio_is_voice_playing(lua_State *L)
+{
+    uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
+    lua_pushboolean(L, sh_audio_mixer_is_playing(vid));
+    return 1;
+}
+
 #include "script_api_audio.gen.h"
 
 void sh_script_audio_register(void)
@@ -270,6 +495,7 @@ void sh_script_audio_register(void)
     g_audio_registered = 1;
     sh_script_api_add_rows(k_api_audio, K_API_AUDIO_COUNT);
     sh_script_api_add_closer(sh_script_audio_reset);
+    sh_script_api_add_ticker(sh_audio_mixer_reclaim);
 }
 
 /* ============================================================ engine side */
@@ -287,6 +513,25 @@ typedef int      (*ak_reg_obj_fn)(uint64_t game_obj, uint32_t flags);
 typedef int      (*ak_unreg_obj_fn)(uint64_t game_obj);
 typedef int      (*ak_set_pos_fn)(uint64_t game_obj, const float *ak_sound_pos);
 
+/* CAkBankMgr virtual calls verified in AudioBankLoad (VK 0x141D28980 / GL 0x141D42F00) */
+typedef int      (*ak_bank_prep_sync_fn)(void *mgr, void *sync_cookie);
+typedef int      (*ak_bank_queue_cmd_fn)(void *mgr, const void *queue_item);
+typedef int      (*ak_bank_wait_sync_fn)(void *mgr, void *sync_cookie, int queue_res);
+
+typedef struct ak_bank_queue_item {
+    uint32_t    eType;              /* +0x00: 0 = AkBankQueueItemType_Load */
+    uint32_t    pad0;               /* +0x04 */
+    void       *pfnBankCallback;    /* +0x08: *g_ak_default_bank_cb_slot */
+    void       *pCookie;            /* +0x10: sync_cookie[24] */
+    uint32_t    eLoadSource;        /* +0x18: 2 = AkBankLoadFlag_InMemory */
+    uint32_t    pad1;               /* +0x1C */
+    uint32_t    bankID;             /* +0x20: FNV-1 bank ID */
+    int32_t     memPoolId;          /* +0x24: -1 (AK_DEFAULT_POOL_ID) */
+    const void *pInMemoryBankPtr;   /* +0x28: process-pinned .bnk bytes */
+    uint32_t    uInMemoryBankSize;  /* +0x30: byte length */
+    uint32_t    pad2;               /* +0x34 */
+} ak_bank_queue_item;
+
 static ak_get_id_fn       g_ak_get_id;
 static ak_post_event_fn   g_ak_post_event;
 static ak_stop_playing_fn g_ak_stop_playing;
@@ -297,6 +542,8 @@ static ak_set_switch_fn   g_ak_set_switch;
 static ak_reg_obj_fn      g_ak_reg_obj;
 static ak_unreg_obj_fn    g_ak_unreg_obj;
 static ak_set_pos_fn      g_ak_set_pos;
+static void             **g_ak_bank_mgr_slot;
+static void             **g_ak_default_bank_cb_slot;
 
 static int av_only(unsigned long code)
 {
@@ -405,7 +652,119 @@ static uint64_t eng_entity_game_obj(void *ent)
     return id;
 }
 
-static int eng_pcm_available(void) { return g_pcm_cb_slots != NULL; }
+static int eng_pcm_available(void)
+{
+    return g_pcm_cb_slots != NULL &&
+           g_ak_bank_mgr_slot != NULL &&
+           g_ak_default_bank_cb_slot != NULL &&
+           g_ak_post_event != NULL;
+}
+
+static int eng_load_bank_mem(const void *data, uint32_t size, uint32_t bank_id)
+{
+    int ok = 0;
+    if (!g_ak_bank_mgr_slot || !g_ak_default_bank_cb_slot || !data || size < 40 || !bank_id)
+        return 0;
+    __try {
+        void *mgr = *g_ak_bank_mgr_slot;
+        if (mgr) {
+            void **vtbl = *(void ***)mgr;
+            ak_bank_prep_sync_fn prep_sync = (ak_bank_prep_sync_fn)vtbl[0x20 / 8];
+            ak_bank_queue_cmd_fn queue_cmd = (ak_bank_queue_cmd_fn)vtbl[0x18 / 8];
+            ak_bank_wait_sync_fn wait_sync = (ak_bank_wait_sync_fn)vtbl[0x28 / 8];
+            uint8_t sync_cookie[32];
+            memset(sync_cookie, 0, sizeof sync_cookie);
+            if (prep_sync(mgr, sync_cookie) == 1) {
+                ak_bank_queue_item item;
+                int qr, wr;
+                memset(&item, 0, sizeof item);
+                item.eType = 0; /* Load */
+                item.pfnBankCallback = *g_ak_default_bank_cb_slot;
+                item.pCookie = sync_cookie;
+                item.eLoadSource = 2; /* AkBankLoadFlag_InMemory */
+                item.bankID = bank_id;
+                item.memPoolId = -1; /* AK_DEFAULT_POOL_ID */
+                item.pInMemoryBankPtr = data;
+                item.uInMemoryBankSize = size;
+                qr = queue_cmd(mgr, &item);
+                wr = wait_sync(mgr, sync_cookie, qr);
+                /* 1 = AK_Success, 0x45 (69) = AK_BankAlreadyLoaded */
+                ok = (wr == 1 || wr == 0x45) ? 1 : 0;
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        ok = 0;
+    }
+    return ok;
+}
+
+static int eng_read_asset(const char *salt, const char *rel_path, uint8_t **out_bytes, size_t *out_len)
+{
+    char norm[256];
+    char req[320];
+    char prefix[40];
+    size_t i, nlen;
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+
+    if (!out_bytes || !out_len) return 0;
+    *out_bytes = NULL;
+    *out_len = 0;
+    if (!salt || !salt[0] || !rel_path || !rel_path[0]) return 0;
+
+    nlen = strlen(rel_path);
+    if (nlen == 0 || nlen >= sizeof norm) return 0;
+    for (i = 0; i < nlen; i++) {
+        char c = rel_path[i];
+        if (c == '\\') c = '/';
+        if (c == ':') return 0;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+        norm[i] = c;
+    }
+    norm[nlen] = '\0';
+    if (norm[0] == '/' || strstr(norm, "..") != NULL) return 0;
+
+    _snprintf_s(prefix, sizeof prefix, _TRUNCATE, "mods/%s/", salt);
+    _strlwr_s(prefix, sizeof prefix);
+
+    if (strncmp(norm, "mods/", 5) == 0) {
+        /* Refuse cross-mod path escape. */
+        if (strncmp(norm, prefix, strlen(prefix)) != 0) return 0;
+        if (sh_modserve_open(norm, &bytes, &len) == 1) {
+            *out_bytes = (uint8_t *)bytes;
+            *out_len = len;
+            return 1;
+        }
+        return 0;
+    }
+
+    _snprintf_s(req, sizeof req, _TRUNCATE, "%s%s", prefix, norm);
+    if (sh_modserve_open(req, &bytes, &len) == 1) {
+        *out_bytes = (uint8_t *)bytes;
+        *out_len = len;
+        return 1;
+    }
+    if (strncmp(norm, "sound/", 6) != 0 && strncmp(norm, "audio/", 6) != 0) {
+        _snprintf_s(req, sizeof req, _TRUNCATE, "%ssound/%s", prefix, norm);
+        if (sh_modserve_open(req, &bytes, &len) == 1) {
+            *out_bytes = (uint8_t *)bytes;
+            *out_len = len;
+            return 1;
+        }
+        _snprintf_s(req, sizeof req, _TRUNCATE, "%saudio/%s", prefix, norm);
+        if (sh_modserve_open(req, &bytes, &len) == 1) {
+            *out_bytes = (uint8_t *)bytes;
+            *out_len = len;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void eng_free_asset(uint8_t *bytes)
+{
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+}
 
 static const sh_script_audio_engine k_audio_engine = {
     eng_id_from_string,
@@ -419,7 +778,10 @@ static const sh_script_audio_engine k_audio_engine = {
     eng_unregister_obj,
     eng_set_position,
     eng_entity_game_obj,
-    eng_pcm_available
+    eng_pcm_available,
+    eng_load_bank_mem,
+    eng_read_asset,
+    eng_free_asset
 };
 
 int sh_script_audio_install(const uint8_t *module_base)
@@ -466,10 +828,24 @@ int sh_script_audio_install(const uint8_t *module_base)
             ok++;
         }
     }
+    if (sig_resolve_one(module_base, &SH_AUDIO_SIGNATURES[SH_AUDIO_SIG_LOAD_BANK_SYNC], &r) == SIG_OK) {
+        const uint8_t *fn = (const uint8_t *)r.addr;
+        const uint8_t *mgr_site = fn + SH_AUDIO_LOADBANK_MGR_OFF;
+        const uint8_t *cb_site  = fn + SH_AUDIO_LOADBANK_CB_OFF;
+        if (mgr_site[0] == 0x48 && mgr_site[1] == 0x8B && mgr_site[2] == 0x0D &&
+            cb_site[0]  == 0x48 && cb_site[1]  == 0x8B && cb_site[2]  == 0x05) {
+            int32_t d_mgr = 0, d_cb = 0;
+            memcpy(&d_mgr, mgr_site + 3, 4);
+            memcpy(&d_cb,  cb_site  + 3, 4);
+            g_ak_bank_mgr_slot = (void **)(mgr_site + 7 + d_mgr);
+            g_ak_default_bank_cb_slot = (void **)(cb_site + 7 + d_cb);
+            ok++;
+        }
+    }
     sh_script_audio_set_engine(&k_audio_engine);
     sh_script_audio_register();
     if (ok >= 10)
-        backend_log("SCRIPTS: Wwise audio & AkAudioInput PCM seam resolved");
+        backend_log("SCRIPTS: Wwise audio, AkAudioInput mixer & in-memory sysbank seam resolved");
     return ok >= 10;
 }
 
