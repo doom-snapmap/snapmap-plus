@@ -132,17 +132,14 @@ static int opt_oriented(lua_State *L, int idx, const char *call)
 
 static int l_bind(lua_State *L)
 {
-    sh_script_handle ch = 0, mh = 0;
-    void *child = sh_script_api_entity(L, 1, "bind", &ch);
-    void *master = sh_script_api_entity(L, 2, "bind", &mh);
+    void *child = sh_script_api_entity(L, 1, "bind", NULL);
+    void *master = sh_script_api_entity(L, 2, "bind", NULL);
     int oriented = opt_oriented(L, 3, "bind");
     int ok = 0;
     if (!child || !master || child == master || !g_bind_eng || !g_bind_eng->bind) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, ch))
-        return sh_script_refuse(L, "\"bind\" can only bind an entity belonging to this mod");
     ok = g_bind_eng->bind(child, master, oriented);
     lua_pushboolean(L, ok != 0);
     return 1;
@@ -150,9 +147,8 @@ static int l_bind(lua_State *L)
 
 static int l_bind_to_joint(lua_State *L)
 {
-    sh_script_handle ch = 0, mh = 0;
-    void *child = sh_script_api_entity(L, 1, "bind_to_joint", &ch);
-    void *master = sh_script_api_entity(L, 2, "bind_to_joint", &mh);
+    void *child = sh_script_api_entity(L, 1, "bind_to_joint", NULL);
+    void *master = sh_script_api_entity(L, 2, "bind_to_joint", NULL);
     int joint = -1, oriented;
     int ok = 0;
     if (lua_type(L, 3) == LUA_TNUMBER) {
@@ -170,8 +166,6 @@ static int l_bind_to_joint(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, ch))
-        return sh_script_refuse(L, "\"bind_to_joint\" can only bind an entity belonging to this mod");
     ok = g_bind_eng->bind_to_joint(child, master, joint, oriented);
     lua_pushboolean(L, ok != 0);
     return 1;
@@ -179,9 +173,8 @@ static int l_bind_to_joint(lua_State *L)
 
 static int l_bind_to_tag(lua_State *L)
 {
-    sh_script_handle ch = 0, mh = 0;
-    void *child = sh_script_api_entity(L, 1, "bind_to_tag", &ch);
-    void *master = sh_script_api_entity(L, 2, "bind_to_tag", &mh);
+    void *child = sh_script_api_entity(L, 1, "bind_to_tag", NULL);
+    void *master = sh_script_api_entity(L, 2, "bind_to_tag", NULL);
     const char *tag = sh_script_api_check_text(L, 3, "bind_to_tag", "a tag name", SH_SCRIPT_TEXT_ANY);
     int oriented = opt_oriented(L, 4, "bind_to_tag");
     int ok = 0;
@@ -189,8 +182,6 @@ static int l_bind_to_tag(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, ch))
-        return sh_script_refuse(L, "\"bind_to_tag\" can only bind an entity belonging to this mod");
     ok = g_bind_eng->bind_to_tag(child, master, tag, oriented);
     lua_pushboolean(L, ok != 0);
     return 1;
@@ -198,16 +189,13 @@ static int l_bind_to_tag(lua_State *L)
 
 static int l_unbind(lua_State *L)
 {
-    sh_script_handle ch = 0;
-    void *child = sh_script_api_entity(L, 1, "unbind", &ch);
+    void *child = sh_script_api_entity(L, 1, "unbind", NULL);
     const sh_script_engine *e = sh_script_api_engine();
     int ok = 0;
     if (!child || !g_bind_eng || !g_bind_eng->unbind) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, ch))
-        return sh_script_refuse(L, "\"unbind\" can only unbind an entity belonging to this mod");
     if (e && e->spawn_id) sh_script_bind_mirror_set(e->spawn_id(child), SH_SCRIPT_SPAWN_ID_NONE, NULL, 0);
     ok = g_bind_eng->unbind(child);
     lua_pushboolean(L, ok != 0);
@@ -261,8 +249,7 @@ static int l_children(lua_State *L)
 
 static int l_set_opacity(lua_State *L)
 {
-    sh_script_handle h = 0;
-    void *ent = sh_script_api_entity(L, 1, "set_opacity", &h);
+    void *ent = sh_script_api_entity(L, 1, "set_opacity", NULL);
     double alpha = sh_script_api_check_number(L, 2, "set_opacity", "opacity");
     int ok = 0;
     if (alpha < 0.0) alpha = 0.0;
@@ -271,8 +258,6 @@ static int l_set_opacity(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, h))
-        return sh_script_refuse(L, "\"set_opacity\" can only change an entity belonging to this mod");
     ok = g_bind_eng->set_opacity(ent, (float)alpha);
     lua_pushboolean(L, ok != 0);
     return 1;
@@ -280,8 +265,7 @@ static int l_set_opacity(lua_State *L)
 
 static int l_set_render_parm(lua_State *L)
 {
-    sh_script_handle h = 0;
-    void *ent = sh_script_api_entity(L, 1, "set_render_parm", &h);
+    void *ent = sh_script_api_entity(L, 1, "set_render_parm", NULL);
     const char *parm = sh_script_api_check_text(L, 2, "set_render_parm", "a renderParm name", SH_SCRIPT_TEXT_ANY);
     float v[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
     int ok = 0;
@@ -307,8 +291,6 @@ static int l_set_render_parm(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, h))
-        return sh_script_refuse(L, "\"set_render_parm\" can only change an entity belonging to this mod");
     ok = g_bind_eng->set_render_parm(ent, parm, v);
     lua_pushboolean(L, ok != 0);
     return 1;
@@ -316,8 +298,7 @@ static int l_set_render_parm(lua_State *L)
 
 static int l_mirror_parent_looks(lua_State *L)
 {
-    sh_script_handle ch = 0;
-    void *child = sh_script_api_entity(L, 1, "mirror_parent_looks", &ch);
+    void *child = sh_script_api_entity(L, 1, "mirror_parent_looks", NULL);
     const sh_script_engine *e = sh_script_api_engine();
     int enable;
     uint32_t cid, pid = SH_SCRIPT_SPAWN_ID_NONE;
@@ -330,8 +311,6 @@ static int l_mirror_parent_looks(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (!sh_script_api_owns(L, ch))
-        return sh_script_refuse(L, "\"mirror_parent_looks\" can only be set on an entity belonging to this mod");
     cid = e->spawn_id(child);
     if (!enable) {
         ok = sh_script_bind_mirror_set(cid, SH_SCRIPT_SPAWN_ID_NONE, NULL, 0);

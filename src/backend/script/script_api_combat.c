@@ -144,7 +144,7 @@ typedef struct rec_map {
     uint32_t  cap, n;        /* cap: a power of two, or 0 */
 } rec_map;
 
-typedef struct launch_val { int mod; sh_script_handle owner; } launch_val;
+typedef struct launch_val { int mod; sh_script_handle owner; int has_gravity; float gravity; } launch_val;
 typedef struct twitch_row { const char *decl; float limit, scale; } twitch_row;
 typedef struct twitch_profile {
     void *owner;
@@ -1311,21 +1311,49 @@ static int l_steer(lua_State *L)
     return bool1(L, steer_to(p, point, speed));
 }
 
-/* p:gravity(units per second squared): the projectile falls at that rate whatever the map's gravity, so a script
- * that solved its arc under its source game's gravity throws it there. The setGravity event (13954591 event 245)
- * takes a vector straight down; 0 lets it fly unpulled. */
+/* p:gravity([units per second squared]): without an argument returns the gravity last set on this projectile
+ * (or nil); with a number, the projectile falls at that rate whatever the map's gravity, so a script that solved
+ * its arc under its source game's gravity throws it there. The setGravity event (13954591 event 245) takes a
+ * vector straight down; 0 lets it fly unpulled. */
 static int l_p_gravity(lua_State *L)
 {
-    double g = sh_script_api_check_number(L, 2, "gravity", "the gravity in units per second squared");
+    sh_script_handle h = 0;
+    double g;
     float down[3];
     sh_script_earg a;
     void *p;
+    int ok;
+    if (lua_isnoneornil(L, 2)) {
+        launch_val *v;
+        int has = 0;
+        float grav = 0.0f;
+        p = own_projectile(L, 1, "gravity");
+        if (!p) return nil1(L);
+        (void)sh_script_api_entity(L, 1, "gravity", &h);
+        AcquireSRWLockShared(&g_rec_lock);
+        v = (launch_val *)rec_get(&g_launch, sh_script_handle_spawn_id(h));
+        if (v && v->has_gravity) { has = 1; grav = v->gravity; }
+        ReleaseSRWLockShared(&g_rec_lock);
+        if (!has) return nil1(L);
+        lua_pushnumber(L, (lua_Number)grav);
+        return 1;
+    }
+    g = sh_script_api_check_number(L, 2, "gravity", "the gravity in units per second squared");
     if (!(g >= 0)) sh_script_refuse(L, "\"gravity\" needs a gravity of 0 or more, got %g", g);
     p = own_projectile(L, 1, "gravity");
     if (!p) return nil1(L);
     down[0] = 0; down[1] = 0; down[2] = (float)-g;
     a = sh_script_earg_vec(down);
-    return bool1(L, sh_script_api_event(p, "setGravity", &a, 1, NULL));
+    ok = sh_script_api_event(p, "setGravity", &a, 1, NULL);
+    if (ok) {
+        launch_val *v;
+        (void)sh_script_api_entity(L, 1, "gravity", &h);
+        AcquireSRWLockExclusive(&g_rec_lock);
+        v = (launch_val *)rec_get(&g_launch, sh_script_handle_spawn_id(h));
+        if (v) { v->has_gravity = 1; v->gravity = (float)g; }
+        ReleaseSRWLockExclusive(&g_rec_lock);
+    }
+    return bool1(L, ok);
 }
 
 /* p:explode() */
@@ -1588,7 +1616,6 @@ void sh_script_combat_register(void)
         { SH_SCRIPT_API_METHOD, "launch", l_launch },
         { SH_SCRIPT_API_METHOD, "incoming_projectiles", l_incoming },
         { SH_SCRIPT_API_METHOD, "steer", l_steer },
-        { SH_SCRIPT_API_METHOD, "gravity", l_p_gravity },
         { SH_SCRIPT_API_METHOD, "explode", l_p_explode },
     };
     int i;
@@ -1596,6 +1623,7 @@ void sh_script_combat_register(void)
     done = 1;
     sh_script_summon_register();
     for (i = 0; i < (int)(sizeof calls / sizeof calls[0]); i++) sh_script_api_add(calls[i].kind, calls[i].name, calls[i].fn);
+    sh_script_api_register_gravity(0, l_p_gravity);
 }
 
 #ifndef SH_SCRIPT_PURE /* the engine side */

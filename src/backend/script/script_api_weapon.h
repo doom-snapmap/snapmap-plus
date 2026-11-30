@@ -4,7 +4,7 @@
  * Hooks (0% overhead on stock weapons when no mod registers a hook):
  *   on.weapon_deploy(key, fn(player, weapon_decl))
  *   on.weapon_holster(key, fn(player, old_decl, new_decl)) -> false cancels switch
- *   on.weapon_fire(key, fn(player, weapon_decl)) -> true suppresses stock shot
+ *   on.weapon_fire(key, fn(player, weapon_decl, info)) -> false suppresses stock shot
  *
  * Player methods:
  *   ply:active_weapon()               -> string | nil
@@ -30,6 +30,10 @@ typedef struct sh_script_weapon_engine {
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
 void sh_script_weapon_register(void);
+
+/* Pure dispatch helper for on.weapon_fire(ply, weapon_decl, info): returns 1 to
+ * allow stock firing, 0 if a handler returned false to suppress stock firing. */
+int  sh_script_weapon_fire_check(uint64_t ply_h, const char *weapon_decl);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_weapon_install(const uint8_t *module_base);

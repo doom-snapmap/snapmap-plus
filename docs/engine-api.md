@@ -28,7 +28,7 @@ Mods only affect maps that list them. When Play ends or a map unloads (`sh_scrip
 Register named hooks with `on.<hook>(key, fn)` or `on.add(hook_name, key, fn)`. Passing `nil` as `fn` or calling `on.unhook(hook_name, key)` removes the hook. Passing an entity as `key` binds the hook's lifetime to that entity (it is auto-removed when the entity dies and receives `me` as its first argument).
 
 Supported hooks:
-`before_damage`, `player_input`, `player_move`, `camera`, `player_anim`, `hud_paint`, `weapon_deploy`, `weapon_holster`, `weapon_attack`, `weapon_fire`, `snapmap_action`.
+`before_damage`, `player_input`, `player_move`, `camera`, `player_anim`, `hud_paint`, `weapon_deploy`, `weapon_holster`, `weapon_fire`, `snapmap_action`.
 
 `on.before_damage(key, fn(victim, hit))` intercepts both `idAI2` and `idPlayer` damage before health, pain, stagger, gore, or Siphon run:
 
@@ -52,10 +52,10 @@ Scripted `e:damage(...)` and `radius_damage(...)` calls automatically apply the 
 
 ### Pillar 3 — Player Input, Physics & Native 3D Swimming (`WaterMove`)
 
-- `on.player_input(key, fn(ply, cmd))` — intercepts `idPlayer::FilterUserCmd` (`cmd.forward`, `cmd.right`, `cmd.buttons`, `cmd.inhibited`, `cmd:held(name)`, `cmd:set(name)`, `cmd:clear(name)`)
+- `on.player_input(key, fn(ply, cmd))` — intercepts `idPlayer::FilterUserCmd` (`cmd.forward`, `cmd.right`, `cmd.up`, `cmd.buttons`, `cmd.inhibited`, `cmd:held(name)`, `cmd:set(name)` / `cmd:set_button(name)`, `cmd:clear(name)` / `cmd:clear_button(name)`, `cmd:clear_move()`)
 - `on.player_move(key, fn(ply))` — runs inside `idPhysics_Player::Evaluate` before movement integration
 - `ply:velocity()`, `ply:set_velocity(vec)`, `ply:add_impulse(vec)`
-- `ply:gravity()`, `ply:set_gravity(vec_or_scale)`
+- `ply:gravity([vec_or_scale])`, `ply:set_gravity(vec_or_scale)` (on projectiles, `p:gravity([units_per_sec_sq])` reads or sets projectile gravity)
 - `ply:water_level()`, `ply:set_water_level(0..1)` — setting `> 0.425` activates DOOM 2016's compiled-in 3D swimming (`idPhysics_Player::WaterMove`); `> 0.74` enables full diving
 - `ply:move_type()`, `ply:set_move_type("normal" | "noclip" | "spectator" | "freeze" | "dead")`
 - `ply:is_crouching()`, `ply:is_on_ground()`
@@ -75,7 +75,7 @@ Scripted `e:damage(...)` and `radius_damage(...)` calls automatically apply the 
 
 - `on.weapon_deploy(key, fn(ply, weapon_decl))`
 - `on.weapon_holster(key, fn(ply, weapon_decl))` -> return `false` to block weapon switch
-- `on.weapon_fire(key, fn(ply, weapon_decl, info))` -> intercepts `idWeapon::ResolveFire`; return `false` to replace stock firing with custom Lua combat logic
+- `on.weapon_fire(key, fn(ply, weapon_decl, info))` -> intercepts `idWeapon::ResolveFire` (`info = { weapon = weapon_decl }`); return `false` to replace stock firing with custom Lua combat logic
 - `ply:active_weapon()` -> weapon decl name or `nil`
 - `ply:give_weapon(name)`, `ply:select_weapon(name)`
 
@@ -84,13 +84,13 @@ Scripted `e:damage(...)` and `radius_damage(...)` calls automatically apply the 
 Both surfaces work identically on Vulkan and OpenGL without `.bswf` Flash movies or swapchain hooks:
 
 - `on.hud_paint(key, fn(hud))` — drained inside `idDebugHUDLocal::Render` via `idRenderModelGui`:
-  - `hud.width`, `hud.height`
+  - `hud.width`, `hud.height` (live viewport dimensions read from the active `idRenderModelGui`)
   - `hud.rect(x, y, w, h, rgba)`
   - `hud.outline(x, y, w, h, thickness, rgba)`
   - `hud.bar(x, y, w, h, frac, fg_rgba, [bg_rgba])`
   - `hud.image(x, y, w, h, material_name, [rgba], [uv])`
   - `hud.text(x, y, text, [rgba], [scale])`
-- Play-mode 3D line drawing (global `draw3d`, drained on the Play `idRenderWorld`):
+- Play-mode 3D line drawing (global `draw3d`, drained on the Play `idRenderWorld` via native `NavRenderLines` with hardware depth testing per line when `depth_test` is true):
   - `draw3d.line(from, to, [rgba], [depth_test])`
   - `draw3d.box(center, half_extents, [rgba], [depth_test])`
   - `draw3d.sphere(center, radius, [rgba], [segments], [depth_test])`
@@ -112,7 +112,7 @@ Global `audio`:
 - `audio.set_state(group, state)`
 - `audio.set_switch(group, state, [ent_or_id])`
 - `audio.register_obj(id, [flags])`, `audio.unregister_obj(id)` (auto-unregistered on `map_end`)
-- `audio.set_position(ent_or_id, pos, [forward], [up])`
+- `audio.set_position(ent_or_id, pos, [forward], [up])` (accepts idTech Z-up vectors and converts to Wwise Y-up automatically; entity 0 maps to a dedicated non-zero Wwise game object cleaned up at `map_end`)
 - `audio.pcm_available()` -> whether the compiled-in `AkAudioInput` PCM callback table is bound
 
 ### Pillar 10 — SnapMap Action Interception, Timelines & Encounter Linking

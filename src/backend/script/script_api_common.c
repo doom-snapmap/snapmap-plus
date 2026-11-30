@@ -150,6 +150,57 @@ int sh_script_api_kind(void *ent)
     return ENG(kind) ? g_engine.kind(ent) : SH_SCRIPT_KIND_OTHER;
 }
 
+static lua_CFunction g_player_gravity_fn;
+static lua_CFunction g_projectile_gravity_fn;
+static int g_gravity_registered;
+static sh_script_player_vel_get_fn g_player_vel_get;
+static sh_script_player_vel_set_fn g_player_vel_set;
+
+static int l_gravity_dispatch(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "gravity", NULL);
+    if (!ent) {
+        if (lua_isnoneornil(L, 2)) { lua_pushnil(L); return 1; }
+        if (g_projectile_gravity_fn) return g_projectile_gravity_fn(L);
+        lua_pushnil(L);
+        return 1;
+    }
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER && g_player_gravity_fn)
+        return g_player_gravity_fn(L);
+    if (g_projectile_gravity_fn)
+        return g_projectile_gravity_fn(L);
+    if (g_player_gravity_fn)
+        return g_player_gravity_fn(L);
+    lua_pushnil(L);
+    return 1;
+}
+
+void sh_script_api_register_gravity(int is_player, lua_CFunction fn)
+{
+    if (is_player) g_player_gravity_fn = fn;
+    else g_projectile_gravity_fn = fn;
+    if (!g_gravity_registered) {
+        g_gravity_registered = 1;
+        sh_script_api_add(SH_SCRIPT_API_METHOD, "gravity", l_gravity_dispatch);
+    }
+}
+
+void sh_script_api_set_player_velocity(sh_script_player_vel_get_fn get_fn, sh_script_player_vel_set_fn set_fn)
+{
+    g_player_vel_get = get_fn;
+    g_player_vel_set = set_fn;
+}
+
+int sh_script_api_player_get_velocity(void *player, float out[3])
+{
+    return (player && out && g_player_vel_get) ? g_player_vel_get(player, out) : 0;
+}
+
+int sh_script_api_player_set_velocity(void *player, const float vel[3])
+{
+    return (player && vel && g_player_vel_set) ? g_player_vel_set(player, vel) : 0;
+}
+
 static const char *type_words(lua_State *L, int arg)
 {
     if (lua_isnoneornil(L, arg)) return "nothing";

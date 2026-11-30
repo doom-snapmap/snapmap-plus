@@ -42,6 +42,8 @@ static void *f_resolve(uint32_t id)
 }
 static uint32_t f_spawn_id(void *ent) { return ent ? ((fake_ent *)ent)->id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_kind(void *ent) { return ent ? ((fake_ent *)ent)->kind : SH_SCRIPT_KIND_GONE; }
+static int f_slots(void) { return 8; }
+static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 8 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_event(void *ent, const char *name, const sh_script_earg *args, int n, sh_script_earg *ret, int post)
 {
     (void)ent; (void)post;
@@ -143,17 +145,22 @@ int main(void)
     eng.resolve = f_resolve;
     eng.spawn_id = f_spawn_id;
     eng.kind = f_kind;
+    eng.slots = f_slots;
+    eng.slot_spawn_id = f_slot_sid;
     eng.event = f_event;
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
+    sh_script_api_entity_register();
     sh_script_bind_set_engine(&beng);
     sh_script_bind_register();
 
     memset(g_ents, 0, sizeof g_ents);
     g_ents[0].id = 101; g_ents[0].alive = 1; g_ents[0].kind = SH_SCRIPT_KIND_AI; g_ents[0].model = (void *)0x12340000;
     g_ents[1].id = 102; g_ents[1].alive = 1; g_ents[1].kind = SH_SCRIPT_KIND_OTHER; g_ents[1].model = (void *)0x56780000;
+    g_ents[2].id = 103; g_ents[2].alive = 1; g_ents[2].kind = SH_SCRIPT_KIND_PLAYER; g_ents[2].model = (void *)0x9ABC0000;
 
-    /* Test 1: Hook bus short-circuit, unhook, entity-key auto-GC, and bind/mirror APIs */
+    /* Test 1: Hook bus short-circuit, unhook, entity-key auto-GC, and bind/mirror APIs
+     * including on unowned map entities such as idPlayer. */
     g_test_src =
         "api = 1\n"
         "local parent_e, child_e\n"
@@ -166,6 +173,13 @@ int main(void)
         "  assert(self:set_opacity(0.4))\n"
         "  assert(self:set_render_parm('pulsecolor', {1, 0.2, 0.1, 1}))\n"
         "  assert(self:mirror_parent_looks(true))\n"
+        "  local ply = players()[1]\n"
+        "  assert(ply ~= nil)\n"
+        "  assert(ply:bind(parent_e, true))\n"
+        "  assert(ply:set_opacity(0.75))\n"
+        "  assert(ply:set_render_parm('color', {0.2, 0.5, 0.8, 1}))\n"
+        "  assert(ply:mirror_parent_looks(true))\n"
+        "  assert(ply:unbind())\n"
         "  on.before_damage(self, function(me, victim, hit)\n"
         "    if victim == parent_e then return 0.5 end\n"
         "  end)\n"
@@ -189,7 +203,10 @@ int main(void)
     CHECK(g_ents[1].opacity > 0.39f && g_ents[1].opacity < 0.41f);
     CHECK(strcmp(g_ents[1].last_parm, "pulsecolor") == 0);
     CHECK(g_ents[1].last_v[0] == 1.0f && g_ents[1].last_v[1] > 0.19f);
-    CHECK(g_mirror_hooks_called == 1);
+    CHECK(g_mirror_hooks_called == 2);
+    CHECK(g_ents[2].opacity > 0.74f && g_ents[2].opacity < 0.76f);
+    CHECK(strcmp(g_ents[2].last_parm, "color") == 0);
+    CHECK(g_ents[2].master == NULL);
     CHECK(sh_script_bind_mirror_count() == 1);
     CHECK(sh_script_bind_mirror_children_of_model(g_ents[0].model, kids, 4) == 1 && kids[0] == 102);
 

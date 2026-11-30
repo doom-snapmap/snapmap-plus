@@ -43,9 +43,14 @@ static preview_list g_lines;
 static preview_line *g_pending_lines;
 static int g_pending_count, g_pending_overflow;
 static const void *g_world, *g_pending_world;
+static preview_list g_play_lines;
+static preview_line *g_play_pending_lines;
+static int g_play_pending_count, g_play_pending_overflow;
+static const void *g_play_world, *g_play_pending_world;
 static preview_view g_views[PREVIEW_VIEWS];
 static unsigned g_next_view;
 static unsigned char *g_draw_world;
+static unsigned char *g_play_draw_world;
 static void *g_immediate;
 static size_t g_world_backend_offset;
 static render_stage_fn g_stage;
@@ -141,6 +146,62 @@ void sh_nav_preview_publish(void)
     ReleaseSRWLockExclusive(&g_preview_lock);
 }
 
+int sh_nav_preview_ready(void)
+{
+    return (g_ready && !g_faulted) ? 1 : 0;
+}
+
+void sh_nav_preview_play_clear(void)
+{
+    AcquireSRWLockExclusive(&g_preview_lock);
+    g_play_lines.count = 0;
+    g_play_world = NULL;
+    ReleaseSRWLockExclusive(&g_preview_lock);
+}
+
+void sh_nav_preview_play_begin(void *world)
+{
+    g_play_pending_count = 0;
+    g_play_pending_overflow = 0;
+    g_play_pending_world = NULL;
+    if (!g_ready || g_faulted || !world) return;
+    __try {
+        g_play_pending_world = *(void **)((unsigned char *)world + g_world_backend_offset);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_play_pending_world = NULL;
+    }
+}
+
+void sh_nav_preview_play_add_line(const float start[3], const float end[3], const float rgba[4], int depth_test)
+{
+    preview_line *line;
+    if (!g_ready || g_faulted || !g_play_pending_lines || !start || !end) return;
+    if (g_play_pending_count == PREVIEW_LINES) { g_play_pending_overflow = 1; return; }
+    line = &g_play_pending_lines[g_play_pending_count++];
+    memset(line, 0, sizeof *line);
+    if (rgba) memcpy(line->color, rgba, sizeof line->color);
+    else { line->color[0] = 1.0f; line->color[1] = 1.0f; line->color[2] = 1.0f; line->color[3] = 1.0f; }
+    memcpy(line->start, start, sizeof line->start);
+    memcpy(line->end, end, sizeof line->end);
+    line->depth_test = depth_test ? 1 : 0;
+}
+
+void sh_nav_preview_play_publish(void)
+{
+    preview_line *old;
+    if (!g_ready || g_faulted || !g_play_pending_lines || !g_play_lines.data || !g_play_pending_world) {
+        sh_nav_preview_play_clear();
+        return;
+    }
+    AcquireSRWLockExclusive(&g_preview_lock);
+    old = g_play_lines.data;
+    g_play_lines.data = g_play_pending_lines;
+    g_play_pending_lines = old;
+    g_play_lines.count = g_play_pending_overflow ? PREVIEW_LINES : g_play_pending_count;
+    g_play_world = g_play_pending_world;
+    ReleaseSRWLockExclusive(&g_preview_lock);
+}
+
 static void preview_stage(void *self, const unsigned char *frame,
                           unsigned char a, unsigned char b, void *c, void *d)
 {
@@ -162,21 +223,32 @@ static void preview_stage(void *self, const unsigned char *frame,
 static void preview_draw(void **job, void *target)
 {
     void *context[5], *command, *view;
+    unsigned char *draw_world = NULL;
     unsigned i;
     int begun = 0, rebound = 0;
     if (!g_ready || g_faulted || !TryAcquireSRWLockShared(&g_preview_lock)) return;
     __try {
-        if (!g_world || !g_lines.count) __leave;
+        if ((!g_world || !g_lines.count) && (!g_play_world || !g_play_lines.count)) __leave;
         view = job[5]; command = job[0];
-        for (i = 0; i < PREVIEW_VIEWS; i++)
-            if (g_views[i].view == view && g_views[i].world == g_world) break;
-        if (i == PREVIEW_VIEWS || !view || !command) __leave;
+        if (!view || !command) __leave;
+        for (i = 0; i < PREVIEW_VIEWS; i++) {
+            if (g_views[i].view != view) continue;
+            if (g_world && g_lines.count && g_views[i].world == g_world) {
+                draw_world = g_draw_world;
+                break;
+            }
+            if (g_play_world && g_play_lines.count && g_views[i].world == g_play_world) {
+                draw_world = g_play_draw_world;
+                break;
+            }
+        }
+        if (!draw_world) __leave;
         if (target) {
             rebound = 1;
             g_target(command, target, 0, 0);
         }
         context[0] = command; context[1] = view; context[2] = job[4];
-        context[3] = g_draw_world;
+        context[3] = draw_world;
         /* The consumer requests its matrix at +0xc84. Supply the actual
          * world-space MVP from this frame's view without copying stale camera
          * matrices or retaining the job after its renderer-owned lifetime. */
@@ -265,9 +337,15 @@ int sh_nav_preview_install(const sig_result *r, size_t n)
         if (!g_draw_world) g_draw_world = (unsigned char *)calloc(1,WORLD_DEBUG_OFFSET+sizeof(void *));
         if (!g_lines.data) g_lines.data = (preview_line *)calloc(PREVIEW_LINES,sizeof(preview_line));
         if (!g_pending_lines) g_pending_lines = (preview_line *)calloc(PREVIEW_LINES,sizeof(preview_line));
-        if (!g_draw_world || !g_lines.data || !g_pending_lines) __leave;
+        if (!g_play_draw_world) g_play_draw_world = (unsigned char *)calloc(1,WORLD_DEBUG_OFFSET+sizeof(void *));
+        if (!g_play_lines.data) g_play_lines.data = (preview_line *)calloc(PREVIEW_LINES,sizeof(preview_line));
+        if (!g_play_pending_lines) g_play_pending_lines = (preview_line *)calloc(PREVIEW_LINES,sizeof(preview_line));
+        if (!g_draw_world || !g_lines.data || !g_pending_lines ||
+            !g_play_draw_world || !g_play_lines.data || !g_play_pending_lines) __leave;
         *(preview_list **)(g_draw_world+WORLD_DEBUG_OFFSET) = &g_lines;
         g_lines.capacity = PREVIEW_LINES;
+        *(preview_list **)(g_play_draw_world+WORLD_DEBUG_OFFSET) = &g_play_lines;
+        g_play_lines.capacity = PREVIEW_LINES;
         g_stage = (render_stage_fn)hook_prepare((void *)stage,preview_stage,16);
         if (!g_stage) __leave;
         g_post = (render_post_fn)hook_prepare(post,preview_post,stolen);

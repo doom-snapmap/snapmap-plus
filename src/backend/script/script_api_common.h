@@ -264,6 +264,17 @@ sh_script_handle sh_script_api_handle_of(void *ent);
 /* The entity's kind (SH_SCRIPT_KIND_*). */
 int sh_script_api_kind(void *ent);
 
+/* Shared dispatch hooks keeping script_api_entity, script_api_combat, and
+ * script_api_player decoupled in pure tests while avoiding method collisions:
+ *   gravity          dispatches idPlayer to player gravity and other entities to projectile gravity
+ *   player velocity  routes idPlayer velocity()/set_velocity() to idPhysics_Player */
+void sh_script_api_register_gravity(int is_player, lua_CFunction fn);
+typedef int (*sh_script_player_vel_get_fn)(void *player, float out[3]);
+typedef int (*sh_script_player_vel_set_fn)(void *player, const float vel[3]);
+void sh_script_api_set_player_velocity(sh_script_player_vel_get_fn get_fn, sh_script_player_vel_set_fn set_fn);
+int  sh_script_api_player_get_velocity(void *player, float out[3]);
+int  sh_script_api_player_set_velocity(void *player, const float vel[3]);
+
 /* Run an event on an entity at once, with the result in *ret (may be NULL). 1 when the engine ran it (ret->type 0:
  * the receiver did not answer). */
 int sh_script_api_event(void *ent, const char *name, const sh_script_earg *args, int n, sh_script_earg *ret);

@@ -18,6 +18,15 @@ int  sh_nav_preview_published(const void *world);
  * sh_nav_preview_begin resets it to the walkable green. */
 void sh_nav_preview_colour(float r, float g, float b);
 
-/* Extended line helper with explicit RGBA and depth-test flag (for Play-mode draw3d.*). */
+/* Extended line helper with explicit RGBA and depth-test flag. */
 void sh_nav_preview_add_line_ex(const float start[3], const float end[3], const float rgba[4], int depth_test);
+
+/* Play-mode 3D line overlay (isolated from the editor nav preview list).
+ * Drained on the Play idRenderWorld through native NavRenderLines with true
+ * per-line hardware depth testing on Vulkan and OpenGL. */
+int  sh_nav_preview_ready(void);
+void sh_nav_preview_play_begin(void *render_world);
+void sh_nav_preview_play_add_line(const float start[3], const float end[3], const float rgba[4], int depth_test);
+void sh_nav_preview_play_publish(void);
+void sh_nav_preview_play_clear(void);
 #endif

@@ -56,6 +56,48 @@ static int l_select_weapon(lua_State *L)
     return 1;
 }
 
+typedef struct weap_hook_ctx {
+    sh_script_handle ply_h;
+    const char *wep1;
+    const char *wep2;
+    int suppress;
+} weap_hook_ctx;
+
+static int push_fire(lua_State *L, void *raw)
+{
+    weap_hook_ctx *c = (weap_hook_ctx *)raw;
+    const char *wname = c->wep1 ? c->wep1 : "";
+    sh_script_push_entity(L, c->ply_h);
+    lua_pushstring(L, wname);
+    lua_createtable(L, 0, 1);
+    lua_pushstring(L, wname);
+    lua_setfield(L, -2, "weapon");
+    return 3;
+}
+
+static int consume_fire(lua_State *L, int base, int nret, void *raw)
+{
+    if (nret > 0 && lua_type(L, base) == LUA_TBOOLEAN && !lua_toboolean(L, base)) {
+        ((weap_hook_ctx *)raw)->suppress = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int sh_script_weapon_fire_check(uint64_t ply_h, const char *weapon_decl)
+{
+    weap_hook_ctx ctx;
+    if (!ply_h || !weapon_decl || !weapon_decl[0]) return 1;
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE)) return 1;
+    ctx.ply_h = (sh_script_handle)ply_h;
+    ctx.wep1 = weapon_decl;
+    ctx.wep2 = NULL;
+    ctx.suppress = 0;
+    if (sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_FIRE, push_fire, consume_fire, &ctx) && ctx.suppress)
+        return 0;
+    return 1;
+}
+
 void sh_script_weapon_register(void)
 {
     if (g_weap_registered) return;
@@ -161,13 +203,6 @@ static sh_script_handle handle_for_weap_ply(void *player)
     return h ? h : sh_script_handles_ref(sid);
 }
 
-typedef struct weap_hook_ctx {
-    sh_script_handle ply_h;
-    const char *wep1;
-    const char *wep2;
-    int suppress;
-} weap_hook_ctx;
-
 static int push_holster(lua_State *L, void *raw)
 {
     weap_hook_ctx *c = (weap_hook_ctx *)raw;
@@ -186,21 +221,12 @@ static int consume_holster(lua_State *L, int base, int nret, void *raw)
     return 0;
 }
 
-static int push_deploy_or_fire(lua_State *L, void *raw)
+static int push_deploy(lua_State *L, void *raw)
 {
     weap_hook_ctx *c = (weap_hook_ctx *)raw;
     sh_script_push_entity(L, c->ply_h);
     lua_pushstring(L, c->wep1 ? c->wep1 : "");
     return 2;
-}
-
-static int consume_fire(lua_State *L, int base, int nret, void *raw)
-{
-    if (nret > 0 && lua_type(L, base) == LUA_TBOOLEAN && lua_toboolean(L, base)) {
-        ((weap_hook_ctx *)raw)->suppress = 1;
-        return 1;
-    }
-    return 0;
 }
 
 static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, unsigned char instant)
@@ -220,7 +246,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
     orig(player, cur_wep, new_wep, instant);
     if (want_deploy && new_name[0]) {
         weap_hook_ctx ctx = { handle_for_weap_ply(player), new_name, NULL, 0 };
-        if (ctx.ply_h) sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_deploy_or_fire, NULL, &ctx);
+        if (ctx.ply_h) sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_deploy, NULL, &ctx);
     }
 }
 
@@ -245,11 +271,8 @@ static void detour_resolve_fire(void *weapon, void *parms, void *a3, void *a4)
                     }
                 }
             }
-            if (owner) {
-                weap_hook_ctx ctx = { handle_for_weap_ply(owner), wname, NULL, 0 };
-                if (ctx.ply_h && sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_FIRE, push_deploy_or_fire, consume_fire, &ctx) && ctx.suppress)
-                    return;
-            }
+            if (owner && !sh_script_weapon_fire_check(handle_for_weap_ply(owner), wname))
+                return;
         }
     }
     orig(weapon, parms, a3, a4);

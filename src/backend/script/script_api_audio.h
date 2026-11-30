@@ -26,6 +26,9 @@ extern "C" {
 #endif
 
 #define SH_AUDIO_GAMEOBJ_GLOBAL 0xFFFFFFFFFFFFFFFFULL
+/* Non-zero Wwise game object ID used for entity 0 (player1), since Wwise
+ * reserves AkGameObjectID == 0 as AK_INVALID_GAME_OBJECT. Well above MAX_GENTITIES (0x4000). */
+#define SH_AUDIO_GAMEOBJ_ENT0   0x10000ULL
 
 typedef struct sh_script_audio_engine {
     uint32_t (*id_from_string)(const char *name);
@@ -45,6 +48,14 @@ typedef struct sh_script_audio_engine {
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
 void sh_script_audio_register(void);
 void sh_script_audio_reset(void);
+
+/* Pure coordinate & entity-ID helpers (testable under SH_SCRIPT_PURE):
+ *   sh_script_audio_to_wwise_pos: converts idTech Z-up (x, y, z) pos/fwd/up
+ *     into DOOM 2016's Wwise Y-up AkSoundPosition (x, z, y) layout.
+ *   sh_script_audio_entity_obj_id: maps engine entity numbers to non-zero
+ *     Wwise game object IDs (entity 0 -> SH_AUDIO_GAMEOBJ_ENT0; invalid/world -> GLOBAL). */
+void     sh_script_audio_to_wwise_pos(const float pos[3], const float fwd[3], const float up[3], float out_sp[9]);
+uint64_t sh_script_audio_entity_obj_id(int32_t ent_num);
 
 /* Native/C extension seam for compiled-in AkAudioInput PCM synthesis (e.g. TTS
  * or procedural audio bridges). Cleared automatically on map_end. */

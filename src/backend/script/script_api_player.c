@@ -17,7 +17,12 @@
 static const sh_script_player_engine *g_pe;
 static int g_player_registered;
 
-void sh_script_player_set_engine(const sh_script_player_engine *engine) { g_pe = engine; }
+void sh_script_player_set_engine(const sh_script_player_engine *engine)
+{
+    g_pe = engine;
+    sh_script_api_set_player_velocity(engine ? engine->get_velocity : NULL,
+                                      engine ? engine->set_velocity : NULL);
+}
 
 static const struct { const char *name; uint32_t bit; } k_buttons[] = {
     { "ATTACK1",       0x00000001u }, { "PRIMARY",       0x00000001u },
@@ -109,8 +114,10 @@ static int l_set_gravity(lua_State *L)
 
 static int l_gravity(lua_State *L)
 {
-    void *ply = check_player(L, 1, "gravity");
+    void *ply;
     float v[3] = { 0, 0, -1066.0f }, scale = 1.0f;
+    if (!lua_isnoneornil(L, 2)) return l_set_gravity(L);
+    ply = check_player(L, 1, "gravity");
     if (!ply || !g_pe || !g_pe->get_gravity || !g_pe->get_gravity(ply, v, &scale)) {
         lua_pushnil(L);
         return 1;
@@ -171,6 +178,15 @@ static int l_is_crouching(lua_State *L)
     int c = 0;
     if (ply && g_pe && g_pe->is_crouching) g_pe->is_crouching(ply, &c);
     lua_pushboolean(L, c != 0);
+    return 1;
+}
+
+static int l_is_on_ground(lua_State *L)
+{
+    void *ply = check_player(L, 1, "is_on_ground");
+    int g = 0;
+    if (ply && g_pe && g_pe->is_on_ground) g_pe->is_on_ground(ply, &g);
+    lua_pushboolean(L, g != 0);
     return 1;
 }
 
@@ -263,6 +279,69 @@ static int cmd_clear_move(lua_State *L)
     return 0;
 }
 
+typedef struct ucmd_hook_ctx {
+    sh_script_handle ply_h;
+    int forward, right, up;
+    uint32_t buttons;
+    int inhibited;
+} ucmd_hook_ctx;
+
+static int push_ucmd(lua_State *L, void *raw)
+{
+    ucmd_hook_ctx *c = (ucmd_hook_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    lua_newtable(L);
+    lua_pushinteger(L, c->forward);   lua_setfield(L, -2, "forward");
+    lua_pushinteger(L, c->right);     lua_setfield(L, -2, "right");
+    lua_pushinteger(L, c->up);        lua_setfield(L, -2, "up");
+    lua_pushinteger(L, (lua_Integer)c->buttons); lua_setfield(L, -2, "buttons");
+    lua_pushboolean(L, c->inhibited); lua_setfield(L, -2, "inhibited");
+    lua_pushcfunction(L, cmd_held);         lua_setfield(L, -2, "held");
+    lua_pushcfunction(L, cmd_set_button);   lua_setfield(L, -2, "set_button");
+    lua_pushcfunction(L, cmd_set_button);   lua_setfield(L, -2, "set");
+    lua_pushcfunction(L, cmd_clear_button); lua_setfield(L, -2, "clear_button");
+    lua_pushcfunction(L, cmd_clear_button); lua_setfield(L, -2, "clear");
+    lua_pushcfunction(L, cmd_clear_move);   lua_setfield(L, -2, "clear_move");
+    /* Keep reference in registry slot so consume_ucmd reads mutations back even if handler returns nil */
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd");
+    return 2;
+}
+
+static int consume_ucmd(lua_State *L, int base, int nret, void *raw)
+{
+    ucmd_hook_ctx *c = (ucmd_hook_ctx *)raw;
+    (void)base; (void)nret;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd") == LUA_TTABLE) {
+        lua_getfield(L, -1, "forward");   c->forward   = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "right");     c->right     = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "up");        c->up        = (int)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "buttons");   c->buttons   = (uint32_t)lua_tointeger(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "inhibited"); c->inhibited = lua_toboolean(L, -1); lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return 0; /* run all input hooks in chain */
+}
+
+void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, int *up,
+                                    uint32_t *buttons, int *inhibited)
+{
+    ucmd_hook_ctx ctx;
+    if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
+    ctx.ply_h     = (sh_script_handle)ply_h;
+    ctx.forward   = forward   ? *forward   : 0;
+    ctx.right     = right     ? *right     : 0;
+    ctx.up        = up        ? *up        : 0;
+    ctx.buttons   = buttons   ? *buttons   : 0;
+    ctx.inhibited = inhibited ? *inhibited : 0;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_INPUT, push_ucmd, consume_ucmd, &ctx);
+    if (forward)   *forward   = ctx.forward;
+    if (right)     *right     = ctx.right;
+    if (up)        *up        = ctx.up;
+    if (buttons)   *buttons   = ctx.buttons;
+    if (inhibited) *inhibited = ctx.inhibited;
+}
+
 void sh_script_player_reset(void)
 {
     /* No cross-map player overrides persist past map end. */
@@ -274,12 +353,13 @@ void sh_script_player_register(void)
     g_player_registered = 1;
     sh_script_api_add(SH_SCRIPT_API_METHOD, "add_impulse", l_add_impulse);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "set_gravity", l_set_gravity);
-    sh_script_api_add(SH_SCRIPT_API_METHOD, "gravity", l_gravity);
+    sh_script_api_register_gravity(1, l_gravity);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "water_level", l_water_level);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "set_water_level", l_set_water_level);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "move_type", l_move_type);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "set_move_type", l_set_move_type);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "is_crouching", l_is_crouching);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "is_on_ground", l_is_on_ground);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "view_angles", l_view_angles);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "set_view_angles", l_set_view_angles);
     sh_script_api_add_closer(sh_script_player_reset);
@@ -463,50 +543,6 @@ static int pe_set_view_angles(void *player, const float ang[3])
 
 /* ---- FilterUserCmd detour -> on.player_input(player, cmd) ---- */
 
-typedef struct ucmd_hook_ctx {
-    sh_script_handle ply_h;
-    int forward, right, up;
-    uint32_t buttons;
-    int inhibited;
-    int cmd_table_ref;
-    uint8_t *cmd_ptr;
-} ucmd_hook_ctx;
-
-static int push_ucmd(lua_State *L, void *raw)
-{
-    ucmd_hook_ctx *c = (ucmd_hook_ctx *)raw;
-    sh_script_push_entity(L, c->ply_h);
-    lua_newtable(L);
-    lua_pushinteger(L, c->forward);   lua_setfield(L, -2, "forward");
-    lua_pushinteger(L, c->right);     lua_setfield(L, -2, "right");
-    lua_pushinteger(L, c->up);        lua_setfield(L, -2, "up");
-    lua_pushinteger(L, (lua_Integer)c->buttons); lua_setfield(L, -2, "buttons");
-    lua_pushboolean(L, c->inhibited); lua_setfield(L, -2, "inhibited");
-    lua_pushcfunction(L, cmd_held);         lua_setfield(L, -2, "held");
-    lua_pushcfunction(L, cmd_set_button);   lua_setfield(L, -2, "set_button");
-    lua_pushcfunction(L, cmd_clear_button); lua_setfield(L, -2, "clear_button");
-    lua_pushcfunction(L, cmd_clear_move);   lua_setfield(L, -2, "clear_move");
-    /* Keep reference in registry slot so consume_ucmd reads mutations back even if handler returns nil */
-    lua_pushvalue(L, -1);
-    lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd");
-    return 2;
-}
-
-static int consume_ucmd(lua_State *L, int base, int nret, void *raw)
-{
-    ucmd_hook_ctx *c = (ucmd_hook_ctx *)raw;
-    (void)base; (void)nret;
-    if (lua_getfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd") == LUA_TTABLE) {
-        lua_getfield(L, -1, "forward");   c->forward   = (int)lua_tointeger(L, -1); lua_pop(L, 1);
-        lua_getfield(L, -1, "right");     c->right     = (int)lua_tointeger(L, -1); lua_pop(L, 1);
-        lua_getfield(L, -1, "up");        c->up        = (int)lua_tointeger(L, -1); lua_pop(L, 1);
-        lua_getfield(L, -1, "buttons");   c->buttons   = (uint32_t)lua_tointeger(L, -1); lua_pop(L, 1);
-        lua_getfield(L, -1, "inhibited"); c->inhibited = lua_toboolean(L, -1); lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return 0; /* run all input hooks in chain */
-}
-
 static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
 
 static void detour_filter_ucmd(void *player, uint8_t *cmd)
@@ -514,24 +550,24 @@ static void detour_filter_ucmd(void *player, uint8_t *cmd)
     ((filter_ucmd_fn)g_tramp_filter)(player, cmd);
     if (!cmd || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
     {
-        ucmd_hook_ctx ctx;
-        memset(&ctx, 0, sizeof ctx);
-        ctx.ply_h = handle_for_player(player);
-        if (!ctx.ply_h) return;
+        sh_script_handle ply_h = handle_for_player(player);
+        int forward = 0, right = 0, up = 0, inhibited = 0;
+        uint32_t buttons = 0;
+        if (!ply_h) return;
         __try {
-            ctx.forward   = (int)(int8_t)cmd[SH_UCMD_FORWARD_OFF];
-            ctx.right     = (int)(int8_t)cmd[SH_UCMD_RIGHT_OFF];
-            ctx.up        = (int)(int8_t)cmd[SH_UCMD_UP_OFF];
-            ctx.buttons   = *(const uint32_t *)(cmd + SH_UCMD_BUTTONS_OFF);
-            ctx.inhibited = cmd[SH_UCMD_INHIBITED_OFF] != 0;
+            forward   = (int)(int8_t)cmd[SH_UCMD_FORWARD_OFF];
+            right     = (int)(int8_t)cmd[SH_UCMD_RIGHT_OFF];
+            up        = (int)(int8_t)cmd[SH_UCMD_UP_OFF];
+            buttons   = *(const uint32_t *)(cmd + SH_UCMD_BUTTONS_OFF);
+            inhibited = cmd[SH_UCMD_INHIBITED_OFF] != 0;
         } __except (av_only(GetExceptionCode())) { return; }
-        sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_INPUT, push_ucmd, consume_ucmd, &ctx);
+        sh_script_player_dispatch_ucmd(ply_h, &forward, &right, &up, &buttons, &inhibited);
         __try {
-            cmd[SH_UCMD_FORWARD_OFF]   = (uint8_t)(int8_t)clamp_i8(ctx.forward);
-            cmd[SH_UCMD_RIGHT_OFF]     = (uint8_t)(int8_t)clamp_i8(ctx.right);
-            cmd[SH_UCMD_UP_OFF]        = (uint8_t)(int8_t)clamp_i8(ctx.up);
-            *(uint32_t *)(cmd + SH_UCMD_BUTTONS_OFF) = ctx.buttons;
-            cmd[SH_UCMD_INHIBITED_OFF] = (uint8_t)(ctx.inhibited ? 1 : 0);
+            cmd[SH_UCMD_FORWARD_OFF]   = (uint8_t)(int8_t)clamp_i8(forward);
+            cmd[SH_UCMD_RIGHT_OFF]     = (uint8_t)(int8_t)clamp_i8(right);
+            cmd[SH_UCMD_UP_OFF]        = (uint8_t)(int8_t)clamp_i8(up);
+            *(uint32_t *)(cmd + SH_UCMD_BUTTONS_OFF) = buttons;
+            cmd[SH_UCMD_INHIBITED_OFF] = (uint8_t)(inhibited ? 1 : 0);
         } __except (av_only(GetExceptionCode())) { /* ignore */ }
     }
 }

@@ -1106,7 +1106,7 @@ static int on_map(lua_State *L)
 
 static const char *const k_hook_names[SH_SCRIPT_HOOK_COUNT] = {
     "before_damage", "player_input", "player_move", "camera", "player_anim",
-    "hud_paint", "weapon_deploy", "weapon_holster", "weapon_attack",
+    "hud_paint", "weapon_deploy", "weapon_holster",
     "weapon_fire", "snapmap_action"
 };
 static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];

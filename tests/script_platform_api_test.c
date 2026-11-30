@@ -22,6 +22,7 @@
 #include "script/script_api_hud.h"
 #include "script/script_api_audio.h"
 #include "script/script_api_snapmap.h"
+#include "script/script_api_combat.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;
@@ -40,11 +41,15 @@ typedef struct fake_ent {
 
 static fake_ent g_ents[6];
 static int g_audio_stopped_ids[16], g_naudio_stopped;
+static uint64_t g_audio_reg_objs[16]; static int g_naudio_reg;
 static uint64_t g_audio_unreg_objs[16]; static int g_naudio_unreg;
+static uint64_t g_last_audio_obj;
 static char g_last_rtpc[32]; static float g_last_rtpc_val;
 static uint32_t g_last_state_g, g_last_state_s;
 static char g_last_sw_g[32], g_last_sw_s[32];
 static uint32_t g_next_pid = 100;
+static float g_proj_grav_z;
+static int g_ai_vel_event_called;
 
 static void *f_resolve(uint32_t id)
 {
@@ -58,6 +63,28 @@ static int f_slots(void) { return 6; }
 static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 6 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
 static int f_game_time_ms(int *ms) { *ms = 5000; return 1; }
+static int f_event(void *e, const char *name, const sh_script_earg *args, int n, sh_script_earg *ret, int post)
+{
+    fake_ent *f = (fake_ent *)e;
+    (void)post;
+    if (!f || !name) return 0;
+    if (!strcmp(name, "setGravity") && n == 1 && args[0].type == 'v') {
+        g_proj_grav_z = args[0].v[2];
+        return 1;
+    }
+    if (!strcmp(name, "getLinearVelocity") && ret) {
+        g_ai_vel_event_called++;
+        ret->type = 'v';
+        memcpy(ret->v, f->vel, 12);
+        return 1;
+    }
+    if (!strcmp(name, "setLinearVelocity") && n == 1 && args[0].type == 'v') {
+        g_ai_vel_event_called++;
+        memcpy(f->vel, args[0].v, 12);
+        return 1;
+    }
+    return 0;
+}
 
 /* Player fake ops */
 static int p_get_vel(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->vel, 12); return 1; }
@@ -100,16 +127,17 @@ static int w_select(void *e, const char *d) { strncpy_s(((fake_ent *)e)->weapon,
 
 /* Audio fake ops */
 static uint32_t a_id(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
-static uint32_t a_post(uint32_t ev, uint64_t obj) { (void)ev; (void)obj; return ++g_next_pid; }
+static uint32_t a_post(uint32_t ev, uint64_t obj) { (void)ev; g_last_audio_obj = obj; return ++g_next_pid; }
 static int a_stop_pid(uint32_t pid, int fade) { (void)fade; if (g_naudio_stopped < 16) g_audio_stopped_ids[g_naudio_stopped++] = (int)pid; return 1; }
-static int a_stop_all(uint64_t obj) { (void)obj; return 1; }
-static int a_rtpc(const char *n, float v, uint64_t o, int f) { (void)o; (void)f; strncpy_s(g_last_rtpc, 32, n, _TRUNCATE); g_last_rtpc_val = v; return 1; }
+static int a_stop_all(uint64_t obj) { g_last_audio_obj = obj; return 1; }
+static int a_rtpc(const char *n, float v, uint64_t o, int f) { (void)f; g_last_audio_obj = o; strncpy_s(g_last_rtpc, 32, n, _TRUNCATE); g_last_rtpc_val = v; return 1; }
 static int a_state(uint32_t g, uint32_t s) { g_last_state_g = g; g_last_state_s = s; return 1; }
-static int a_switch(const char *g, const char *s, uint64_t o) { (void)o; strncpy_s(g_last_sw_g, 32, g, _TRUNCATE); strncpy_s(g_last_sw_s, 32, s, _TRUNCATE); return 1; }
-static int a_reg(uint64_t o, uint32_t fl) { (void)o; (void)fl; return 1; }
+static int a_switch(const char *g, const char *s, uint64_t o) { g_last_audio_obj = o; strncpy_s(g_last_sw_g, 32, g, _TRUNCATE); strncpy_s(g_last_sw_s, 32, s, _TRUNCATE); return 1; }
+static int a_reg(uint64_t o, uint32_t fl) { (void)fl; if (g_naudio_reg < 16) g_audio_reg_objs[g_naudio_reg++] = o; return 1; }
 static int a_unreg(uint64_t o) { if (g_naudio_unreg < 16) g_audio_unreg_objs[g_naudio_unreg++] = o; return 1; }
-static int a_pos(uint64_t o, const float p[3], const float f[3], const float u[3]) { (void)o; (void)p; (void)f; (void)u; return 1; }
-static uint64_t a_ent_obj(void *e) { return ((fake_ent *)e)->id; }
+static int a_pos(uint64_t o, const float p[3], const float f[3], const float u[3]) { g_last_audio_obj = o; (void)p; (void)f; (void)u; return 1; }
+/* Simulate entity 0 (player1) returning 0 from entity_game_obj; opt_game_obj must remap to SH_AUDIO_GAMEOBJ_ENT0 */
+static uint64_t a_ent_obj(void *e) { fake_ent *f = (fake_ent *)e; return f == &g_ents[0] ? 0 : f->id; }
 static int a_pcm(void) { return 1; }
 
 /* SnapMap fake ops */
@@ -141,8 +169,27 @@ static const char *k_script =
     "assert(type(player.third_person_camera) == 'function')\n"
     "assert(type(player.water_volume) == 'function')\n"
     "assert(type(enemy.bind) == 'function')\n"
+    "assert(on.weapon_attack == nil)\n"
     "local ran = false\n"
+    "local alt_fired = 0\n"
+    "weapon.register('weapon/player/test_blade', {\n"
+    "    primary_fire = function(ply, name, info)\n"
+    "        assert(type(info) == 'table' and info.weapon == name)\n"
+    "        return false\n"
+    "    end,\n"
+    "    secondary_fire = function(ply, name)\n"
+    "        alt_fired = alt_fired + 1\n"
+    "        audio.set_rtpc('alt_fired', alt_fired)\n"
+    "    end,\n"
+    "})\n"
+    "on.player_input('test_cmd_aliases', function(ply, cmd)\n"
+    "    if cmd:held('PRIMARY') then\n"
+    "        cmd:clear('PRIMARY')\n"
+    "        cmd:set('ZOOM')\n"
+    "    end\n"
+    "end)\n"
     "on.hud_paint('test_hud', function(hud)\n"
+    "    assert(hud.width == 2560 and hud.height == 1440)\n"
     "    hud.rect(10, 20, 100, 30, {1, 0, 0, 0.8})\n"
     "    hud.bar(10, 60, 200, 14, 0.5, {0, 1, 0, 1})\n"
     "    hud.text(10, 90, 'SOULS HUD', {1, 1, 1, 1}, 1.5)\n"
@@ -150,11 +197,25 @@ static const char *k_script =
     "on.snapmap_action('gate_voice', function(act, inv, info)\n"
     "    if info.class == 'idSnapMapAction_Voice' then return false end\n"
     "end)\n"
+    "on.spawn('proj/test_rocket', function(p)\n"
+    "    assert(p:gravity(800) == true)\n"
+    "    assert(p:gravity() == 800)\n"
+    "end)\n"
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
     "    assert(ply ~= nil)\n"
+    "    assert(ply:is_on_ground() == true)\n"
+    "    ply:set_velocity({10, 20, 30})\n"
+    "    local v = ply:velocity()\n"
+    "    assert(v.x == 10 and v.y == 20 and v.z == 30)\n"
     "    ply:add_impulse({5, 0, 2})\n"
     "    ply:set_water_level(0.85)\n"
+    "    ply:set_gravity({0, 0, -400})\n"
+    "    local gv, gs = ply:gravity()\n"
+    "    assert(gv.z == -400 and gs == 1)\n"
+    "    assert(ply:gravity({0, 0, -600}) == true)\n"
+    "    local gv2 = ply:gravity()\n"
+    "    assert(gv2.z == -600)\n"
     "    ply:set_gravity({0, 0, -400})\n"
     "    ply:set_move_type('noclip')\n"
     "    ply:set_view_angles(15, 90, 0)\n"
@@ -164,10 +225,12 @@ static const char *k_script =
     "    ply:select_weapon(native('weapon/player/test_blade'))\n"
     "    assert(ply:active_weapon() == 'weapon/player/test_blade')\n"
     "    assert(ply:third_person_body() ~= nil)\n"
-    "    draw3d.line({0,0,0}, {1,2,3}, {1,0,0,1})\n"
+    "    draw3d.line({0,0,0}, {1,2,3}, {1,0,0,1}, true)\n"
+    "    draw3d.line({0,0,0}, {1,2,3}, {0,0,1,1}, false)\n"
     "    draw3d.box({0,0,0}, {1,1,1}, {0,1,0,1})\n"
     "    local pid = audio.post_event('play_test_sfx', ply)\n"
     "    assert(pid > 100)\n"
+    "    audio.set_position(ply, {1, 2, 3})\n"
     "    audio.set_rtpc('combat_intensity', 75.0)\n"
     "    audio.set_state('music_state', 'combat_heavy')\n"
     "    audio.set_switch('footstep', 'water', ply)\n"
@@ -188,11 +251,12 @@ int main(void)
     sh_script_mod_desc mod = { "plat1", "Platform Test" };
     sh_hud_op ops[16];
     int nops;
+    sh_script_handle h_ply, h_proj;
 
     memset(&eng, 0, sizeof eng);
     eng.resolve = f_resolve; eng.spawn_id = f_spawn_id; eng.kind = f_kind;
     eng.slots = f_slots; eng.slot_spawn_id = f_slot_sid; eng.origin = f_origin;
-    eng.game_time_ms = f_game_time_ms;
+    eng.game_time_ms = f_game_time_ms; eng.event = f_event;
 
     memset(&peng, 0, sizeof peng);
     peng.get_velocity = p_get_vel; peng.set_velocity = p_set_vel; peng.add_impulse = p_add_imp;
@@ -219,16 +283,19 @@ int main(void)
     smeng.timeline_seek = sm_seek; smeng.timeline_elapsed = sm_elapsed;
 
     memset(g_ents, 0, sizeof g_ents);
-    g_ents[0].id = 1; g_ents[0].alive = 1; g_ents[0].kind = SH_SCRIPT_KIND_PLAYER; g_ents[0].fp_hands = 1;
+    g_ents[0].id = 1; g_ents[0].alive = 1; g_ents[0].kind = SH_SCRIPT_KIND_PLAYER; g_ents[0].fp_hands = 1; g_ents[0].on_ground = 1;
     g_ents[1].id = 2; g_ents[1].alive = 1; g_ents[1].kind = SH_SCRIPT_KIND_AI;
     g_ents[2].id = 3; g_ents[2].alive = 1; g_ents[2].kind = SH_SCRIPT_KIND_OTHER; /* 3P body */
     g_ents[3].id = 4; g_ents[3].alive = 1; g_ents[3].kind = SH_SCRIPT_KIND_OTHER; /* timeline */
     g_ents[4].id = 5; g_ents[4].alive = 1; g_ents[4].kind = SH_SCRIPT_KIND_OTHER; /* encounter */
+    g_ents[5].id = 6; g_ents[5].alive = 1; g_ents[5].kind = SH_SCRIPT_KIND_OTHER; /* projectile */
 
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_entity_register();
     sh_script_api_world_register();
+    /* Register combat BEFORE player (matching script_hooks.c) to prove gravity never collides */
+    sh_script_combat_register();
     sh_script_player_set_engine(&peng);  sh_script_player_register();
     sh_script_camera_set_engine(&ceng);  sh_script_camera_register();
     sh_script_weapon_set_engine(&weng);  sh_script_weapon_register();
@@ -236,9 +303,47 @@ int main(void)
     sh_script_audio_set_engine(&aeng);   sh_script_audio_register();
     sh_script_snapmap_set_engine(&smeng); sh_script_snapmap_register();
 
+    /* Pure HUD gui viewport size reader checks (screenBounds + scaled virtual modes) */
+    {
+        uint8_t fake_gui[0x4F00];
+        float gw = 0.0f, gh = 0.0f;
+        int32_t bounds[4] = { 0, 0, 2560, 1440 };
+        float virt[2] = { 640.0f, 480.0f };
+        float scale[2] = { 0.5f, 0.5f };
+        memset(fake_gui, 0, sizeof fake_gui);
+        memcpy(fake_gui + SH_HUD_GUI_BOUNDS_OFF, bounds, sizeof bounds);
+        CHECK(sh_script_hud_read_gui_size(fake_gui, &gw, &gh) == 1);
+        CHECK(gw == 2560.0f && gh == 1440.0f);
+        fake_gui[SH_HUD_GUI_FLAGS_OFF] = 1;
+        memcpy(fake_gui + SH_HUD_GUI_VIRT_OFF, virt, sizeof virt);
+        memcpy(fake_gui + SH_HUD_GUI_SCALE_OFF, scale, sizeof scale);
+        CHECK(sh_script_hud_read_gui_size(fake_gui, &gw, &gh) == 1);
+        CHECK(gw == 1280.0f && gh == 960.0f);
+        sh_script_hud_set_screen_size(2560.0f, 1440.0f);
+    }
+
+    /* Pure Audio Wwise coordinate transform & entity 0 mapping checks */
+    {
+        float pos[3] = { 1.0f, 2.0f, 3.0f }, fwd[3] = { 4.0f, 5.0f, 6.0f }, up[3] = { 7.0f, 8.0f, 9.0f };
+        float sp[9];
+        sh_script_audio_to_wwise_pos(pos, fwd, up, sp);
+        CHECK(sp[0] == 1.0f && sp[1] == 3.0f && sp[2] == 2.0f);
+        CHECK(sp[3] == 4.0f && sp[4] == 6.0f && sp[5] == 5.0f);
+        CHECK(sp[6] == 7.0f && sp[7] == 9.0f && sp[8] == 8.0f);
+        CHECK(sh_script_audio_entity_obj_id(0) == SH_AUDIO_GAMEOBJ_ENT0);
+        CHECK(sh_script_audio_entity_obj_id(0) != 0);
+        CHECK(sh_script_audio_entity_obj_id(42) == 42u);
+        CHECK(sh_script_audio_entity_obj_id(0x3FFF) == SH_AUDIO_GAMEOBJ_GLOBAL);
+        CHECK(sh_script_audio_entity_obj_id(0x4000) == SH_AUDIO_GAMEOBJ_GLOBAL);
+        CHECK(sh_script_audio_entity_obj_id(-1) == SH_AUDIO_GAMEOBJ_GLOBAL);
+    }
+
     g_src = k_script;
 
     CHECK(sh_script_map_start(&mod, 1, &src, 42, 0.0) == 1);
+    sh_script_combat_reset();
+    h_proj = sh_script_handles_add_named(0, 6, "mods/plat1/proj/test_rocket", NULL);
+    sh_script_combat_note_launch(6, h_proj, 0);
     sh_script_tick(1.0, 0.016);
 
     /* Verify script stayed running cleanly (zero stop lines!) */
@@ -249,32 +354,59 @@ int main(void)
         free(sl);
     }
 
-    /* Pillar 3 checks */
-    CHECK(fabsf(g_ents[0].vel[0] - 5.0f) < 0.01f && fabsf(g_ents[0].vel[2] - 2.0f) < 0.01f);
+    /* Pillar 3 checks: player velocity routed to peng (not event), impulse, gravity, is_on_ground, cmd aliases */
+    CHECK(g_ai_vel_event_called == 0);
+    CHECK(fabsf(g_ents[0].vel[0] - 15.0f) < 0.01f && fabsf(g_ents[0].vel[1] - 20.0f) < 0.01f && fabsf(g_ents[0].vel[2] - 32.0f) < 0.01f);
     CHECK(fabsf(g_ents[0].water - 0.85f) < 0.01f);
     CHECK(fabsf(g_ents[0].grav[2] + 400.0f) < 0.01f);
+    CHECK(fabsf(g_proj_grav_z + 800.0f) < 0.01f);
     CHECK(g_ents[0].move_type == sh_script_player_move_type_id("noclip"));
     CHECK(fabsf(g_ents[0].ang[0] - 15.0f) < 0.01f && fabsf(g_ents[0].ang[1] - 90.0f) < 0.01f);
+
+    /* Pillar 9 checks before ucmd test modifies g_last_rtpc/g_last_audio_obj */
+    CHECK(g_last_audio_obj == SH_AUDIO_GAMEOBJ_ENT0);
+    CHECK(g_naudio_reg == 2 && g_audio_reg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_reg_objs[1] == 9001);
+    CHECK(strcmp(g_last_rtpc, "combat_intensity") == 0 && fabsf(g_last_rtpc_val - 75.0f) < 0.01f);
+    CHECK(g_last_state_g == a_id("music_state") && g_last_state_s == a_id("combat_heavy"));
+    CHECK(strcmp(g_last_sw_g, "footstep") == 0 && strcmp(g_last_sw_s, "water") == 0);
+
+    /* cmd:set / cmd:clear aliases & weapon.lua secondary_fire alt_mask == 4 (ALTFIRE, not MELEE) */
+    h_ply = sh_script_handles_find(1, NULL);
+    CHECK(h_ply != 0);
+    {
+        int fwd = 127, right = 0, up = 0, inh = 0;
+        uint32_t btns = sh_script_player_button_bit("PRIMARY");
+        sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+        CHECK((btns & sh_script_player_button_bit("PRIMARY")) == 0);
+        CHECK((btns & sh_script_player_button_bit("ZOOM")) != 0);
+        /* MELEE (bit 2) must NOT trigger weapon.lua secondary_fire */
+        btns = sh_script_player_button_bit("MELEE");
+        sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+        CHECK(strcmp(g_last_rtpc, "combat_intensity") == 0);
+        /* ALTFIRE (bit 4) MUST trigger weapon.lua secondary_fire */
+        btns = sh_script_player_button_bit("ALTFIRE");
+        sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+        CHECK(strcmp(g_last_rtpc, "alt_fired") == 0 && fabsf(g_last_rtpc_val - 1.0f) < 0.01f);
+    }
 
     /* Pillar 4 checks */
     CHECK(g_ents[0].fp_hands == 0);
     CHECK(fabsf(g_ents[0].fade_dur - 0.5f) < 0.01f);
 
-    /* Pillar 5 checks */
+    /* Pillar 5 checks: on.weapon_fire suppresses on return false, allows other weapons, passes info */
     CHECK(strcmp(g_ents[0].given, "weapon/player/test_blade") == 0);
     CHECK(strcmp(g_ents[0].weapon, "weapon/player/test_blade") == 0);
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/test_blade") == 0);
+    CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/shotgun") == 1);
 
-    /* Pillar 6 checks: 1 rect + 2 bar rects + 1 text = 4 HUD ops; 1 line + 12 box lines = 13 3D lines */
+    /* Pillar 6 checks: 1 rect + 2 bar rects + 1 text = 4 HUD ops; 2 lines + 12 box lines = 14 3D lines */
     CHECK(sh_script_hud_op_count() == 4);
     nops = sh_script_hud_copy_ops(ops, 16);
     CHECK(nops == 4 && ops[0].kind == SH_HUD_OP_RECT && ops[3].kind == SH_HUD_OP_TEXT);
     CHECK(strcmp(ops[3].text, "SOULS HUD") == 0);
-    CHECK(sh_script_draw3d_line_count() == 13);
-
-    /* Pillar 9 checks */
-    CHECK(strcmp(g_last_rtpc, "combat_intensity") == 0 && fabsf(g_last_rtpc_val - 75.0f) < 0.01f);
-    CHECK(g_last_state_g == a_id("music_state") && g_last_state_s == a_id("combat_heavy"));
-    CHECK(strcmp(g_last_sw_g, "footstep") == 0 && strcmp(g_last_sw_s, "water") == 0);
+    CHECK(sh_script_draw3d_line_count() == 14);
+    CHECK(sh_script_draw3d_line_depth(0) == 1);
+    CHECK(sh_script_draw3d_line_depth(1) == 0);
 
     /* Pillar 10 check: on.snapmap_action cancels voice action and allows other actions */
     CHECK(sh_script_snapmap_action_check(4, 1, "voice_node", "idSnapMapAction_Voice", "Hello Marine") == 0);
@@ -284,10 +416,11 @@ int main(void)
     sh_script_map_end();
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION));
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE));
     CHECK(sh_script_hud_op_count() == 0);
     CHECK(sh_script_draw3d_line_count() == 0);
     CHECK(g_naudio_stopped == 1 && g_audio_stopped_ids[0] == 101);
-    CHECK(g_naudio_unreg == 1 && g_audio_unreg_objs[0] == 9001);
+    CHECK(g_naudio_unreg == 2 && g_audio_unreg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_unreg_objs[1] == 9001);
 
     if (g_fail) return 1;
     printf("script_platform_api_test: ok\n");

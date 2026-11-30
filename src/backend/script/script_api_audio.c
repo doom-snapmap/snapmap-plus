@@ -51,10 +51,16 @@ static void untrack_playing(uint32_t pid)
     }
 }
 
-static void track_obj(uint64_t id)
+static int is_tracked_obj(uint64_t id)
 {
     int i;
-    for (i = 0; i < g_ntracked_objs; i++) if (g_tracked_objs[i] == id) return;
+    for (i = 0; i < g_ntracked_objs; i++) if (g_tracked_objs[i] == id) return 1;
+    return 0;
+}
+
+static void track_obj(uint64_t id)
+{
+    if (is_tracked_obj(id)) return;
     if (g_ntracked_objs < TRACKED_OBJ_MAX) g_tracked_objs[g_ntracked_objs++] = id;
 }
 
@@ -100,6 +106,23 @@ void sh_script_audio_reset(void)
     }
 }
 
+void sh_script_audio_to_wwise_pos(const float pos[3], const float fwd[3], const float up[3], float out_sp[9])
+{
+    /* DOOM 2016 maps idTech right-handed Z-up (x, y, z) to Wwise left-handed Y-up as (x, z, y)
+     * across position, forward, and top (verified in PlaceListener VK 0x14185EA20 and emitter
+     * SetPosition VK 0x141855BE0). */
+    out_sp[0] = pos[0]; out_sp[1] = pos[2]; out_sp[2] = pos[1];
+    out_sp[3] = fwd[0]; out_sp[4] = fwd[2]; out_sp[5] = fwd[1];
+    out_sp[6] = up[0];  out_sp[7] = up[2];  out_sp[8] = up[1];
+}
+
+uint64_t sh_script_audio_entity_obj_id(int32_t ent_num)
+{
+    if (ent_num < 0 || ent_num == 0x3FFF || ent_num == 0x4000) return SH_AUDIO_GAMEOBJ_GLOBAL;
+    if (ent_num == 0) return SH_AUDIO_GAMEOBJ_ENT0;
+    return (uint64_t)(uint32_t)ent_num;
+}
+
 static uint64_t opt_game_obj(lua_State *L, int idx, const char *call)
 {
     int t = lua_type(L, idx);
@@ -107,8 +130,14 @@ static uint64_t opt_game_obj(lua_State *L, int idx, const char *call)
     if (t == LUA_TNUMBER) return (uint64_t)lua_tointeger(L, idx);
     {
         void *ent = sh_script_api_entity(L, idx, call, NULL);
+        uint64_t id;
         if (!ent || !g_ae || !g_ae->entity_game_obj) return SH_AUDIO_GAMEOBJ_GLOBAL;
-        return g_ae->entity_game_obj(ent);
+        id = g_ae->entity_game_obj(ent);
+        if (id == 0) id = SH_AUDIO_GAMEOBJ_ENT0;
+        if (id == SH_AUDIO_GAMEOBJ_ENT0 && !is_tracked_obj(id) && g_ae->register_obj) {
+            if (g_ae->register_obj(id, 1)) track_obj(id);
+        }
+        return id;
     }
 }
 
@@ -368,13 +397,11 @@ static int eng_unregister_obj(uint64_t game_obj)
 
 static int eng_set_position(uint64_t game_obj, const float pos[3], const float fwd[3], const float up[3])
 {
-    /* AkSoundPosition in Wwise 2015: Position(3), OrientationFront(3), OrientationTop(3) */
+    /* AkSoundPosition in Wwise 2015: Position(3), OrientationFront(3), OrientationTop(3). */
     float sp[9];
     int r = 0;
-    if (!g_ak_set_pos || !pos || !fwd || !up) return 0;
-    sp[0] = pos[0]; sp[1] = pos[1]; sp[2] = pos[2];
-    sp[3] = fwd[0]; sp[4] = fwd[1]; sp[5] = fwd[2];
-    sp[6] = up[0];  sp[7] = up[1];  sp[8] = up[2];
+    if (!g_ak_set_pos || !game_obj || !pos || !fwd || !up) return 0;
+    sh_script_audio_to_wwise_pos(pos, fwd, up, sp);
     __try { r = (g_ak_set_pos(game_obj, sp) == 1); }
     __except (av_only(GetExceptionCode())) { r = 0; }
     return r;
@@ -386,7 +413,7 @@ static uint64_t eng_entity_game_obj(void *ent)
     if (!ent) return id;
     __try {
         int32_t ent_num = *(const int32_t *)((const uint8_t *)ent + 0x08u);
-        if (ent_num >= 0) id = (uint64_t)(int64_t)ent_num;
+        id = sh_script_audio_entity_obj_id(ent_num);
     } __except (av_only(GetExceptionCode())) {
         id = SH_AUDIO_GAMEOBJ_GLOBAL;
     }

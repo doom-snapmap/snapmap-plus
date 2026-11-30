@@ -50,7 +50,9 @@ void sh_script_hud_tick(void); /* runs on.hud_paint hooks on game thread and com
 int sh_script_hud_copy_ops(sh_hud_op *out, int cap);
 int sh_script_hud_op_count(void);
 void sh_script_hud_set_screen_size(float w, float h);
+int sh_script_hud_read_gui_size(const void *gui, float *out_w, float *out_h);
 int sh_script_draw3d_line_count(void);
+int sh_script_draw3d_line_depth(int index);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_hud_install(const uint8_t *module_base);
@@ -67,8 +69,15 @@ extern const sig_entry SH_HUD_SIGNATURES[];
 
 /* Offset in RenderOverlays of `mov rax, [rip+disp32]` loading g_debugHUD singleton. */
 #define SH_HUD_OVERLAYS_DEBUG_HUD_OFF 0x12Au
-/* Offset in idRenderModelGui of packed RGBA uint32 color. */
-#define SH_HUD_GUI_COLOR_OFF          0xE90u
+/* Verified build 13954591 idRenderModelGui offsets (identical on Vulkan and OpenGL;
+ * see SetScreenBounds VK 0x141590CE0 and GetScreenHeight VK 0x1415907B0 / GL 0x1415917E0). */
+#define SH_HUD_GUI_SCALE_OFF          0xF8u   /* float xScale (+0xF8), yScale (+0xFC) */
+#define SH_HUD_GUI_BOUNDS_OFF         0x198u  /* int32 screenBounds[4] (x0, y0, x1, y1) */
+#define SH_HUD_GUI_COLOR_OFF          0xE90u  /* uint32 packed RGBA */
+#define SH_HUD_GUI_FLAGS_OFF          0x4EC8u /* uint8 flags (bit 0 = virtual scaled bounds) */
+#define SH_HUD_GUI_VIRT_OFF           0x4ECCu /* float virtualW (+0x4ECC), virtualH (+0x4ED0) */
+/* Offset in idGameLocal of Play's idRenderWorldLocal* (identical VK & GL; sdk_runtime.c). */
+#define SH_HUD_GAME_RENDER_WORLD_OFF  0x285BF0u
 
 #ifdef __cplusplus
 }

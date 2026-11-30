@@ -10,12 +10,13 @@
  * Lua player methods:
  *   ply:add_impulse(vec)                 -> bool
  *   ply:set_gravity(vec | scale)         -> bool
- *   ply:gravity()                        -> vec, scale
+ *   ply:gravity([vec | scale])           -> vec, scale (or bool when setting)
  *   ply:water_level()                    -> number (0..1)
  *   ply:set_water_level(level)           -> bool (>0.425 triggers native WaterMove)
  *   ply:move_type()                      -> string
  *   ply:set_move_type(mode)              -> bool
  *   ply:is_crouching()                   -> bool
+ *   ply:is_on_ground()                   -> bool
  *   ply:view_angles()                    -> {pitch, yaw, roll}
  *   ply:set_view_angles(pitch, yaw, [roll]) -> bool
  */
@@ -55,6 +56,9 @@ void sh_script_player_reset(void);
 uint32_t sh_script_player_button_bit(const char *name);
 int      sh_script_player_move_type_id(const char *name);
 const char *sh_script_player_move_type_name(int id);
+/* Pure dispatch helper for on.player_input(player, cmd) (also used by FilterUserCmd detour). */
+void     sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, int *up,
+                                        uint32_t *buttons, int *inhibited);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_player_install(const uint8_t *module_base);

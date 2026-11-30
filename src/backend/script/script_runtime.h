@@ -191,8 +191,7 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_HUD_PAINT,       /* on.hud_paint(key, fn(hud)) */
     SH_SCRIPT_HOOK_WEAPON_DEPLOY,   /* on.weapon_deploy(key, fn(player, weapon)) */
     SH_SCRIPT_HOOK_WEAPON_HOLSTER,  /* on.weapon_holster(key, fn(player, weapon, next)) */
-    SH_SCRIPT_HOOK_WEAPON_ATTACK,   /* on.weapon_attack(key, fn(player, weapon, mode)) */
-    SH_SCRIPT_HOOK_WEAPON_FIRE,     /* on.weapon_fire(key, fn(player, weapon)) */
+    SH_SCRIPT_HOOK_WEAPON_FIRE,     /* on.weapon_fire(key, fn(player, weapon, info)) */
     SH_SCRIPT_HOOK_SNAPMAP_ACTION,  /* on.snapmap_action(key, fn(node, activator, info)) */
     SH_SCRIPT_HOOK_COUNT
 };

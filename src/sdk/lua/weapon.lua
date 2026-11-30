@@ -32,7 +32,7 @@ function M.register(def_name, spec)
     local last_secondary = -999
     local cooldown = tonumber(spec.cooldown) or 0
     local alt_cooldown = tonumber(spec.alt_cooldown) or cooldown
-    local alt_mask = tonumber(spec.alt_button) or 2 -- BUTTON_ALTFIRE / ZOOM
+    local alt_mask = tonumber(spec.alt_button) or 4 -- BUTTON_ALTFIRE / SECONDARY
 
     if spec.on_deploy then
         on.weapon_deploy(key, function(ply, name)

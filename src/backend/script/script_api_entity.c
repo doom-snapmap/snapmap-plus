@@ -175,7 +175,15 @@ static int l_velocity(lua_State *L)
 {
     sh_script_earg r;
     void *ent = sh_script_api_entity(L, 1, "velocity", NULL);
-    if (!ent || !sh_script_api_event(ent, "getLinearVelocity", NULL, 0, &r) || r.type != 'v') return nil1(L);
+    if (!ent) return nil1(L);
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) {
+        float v[3];
+        if (sh_script_api_player_get_velocity(ent, v)) {
+            sh_script_api_push_vec(L, v);
+            return 1;
+        }
+    }
+    if (!sh_script_api_event(ent, "getLinearVelocity", NULL, 0, &r) || r.type != 'v') return nil1(L);
     sh_script_api_push_vec(L, r.v);
     return 1;
 }
@@ -188,6 +196,10 @@ static int l_set_velocity(lua_State *L)
     sh_script_api_check_vec(L, 2, "set_velocity", "the new velocity", v);
     ent = sh_script_api_owned(L, 1, "set_velocity", "push", NULL);
     if (!ent) return 0;
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER &&
+        sh_script_api_player_set_velocity(ent, v)) {
+        return 0;
+    }
     a = sh_script_earg_vec(v);
     sh_script_api_event(ent, "setLinearVelocity", &a, 1, NULL);
     return 0;

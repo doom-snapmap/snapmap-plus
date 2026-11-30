@@ -11,6 +11,8 @@
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
+#include "../entity.h"
+#include "../nav_preview.h"
 #include "script_api_camera.h"
 #endif
 
@@ -38,11 +40,40 @@ static int            g_hud_registered;
 
 #ifndef SH_SCRIPT_PURE
 static void want_hud_hook(void);
+static void *play_render_world(void);
 #endif
 
 void sh_script_hud_set_screen_size(float w, float h)
 {
-    if (w > 1.0f && h > 1.0f) { g_screen_w = w; g_screen_h = h; }
+    if (!(w > 1.0f && w < 32768.0f && h > 1.0f && h < 32768.0f)) return;
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_screen_w = w;
+    g_screen_h = h;
+    ReleaseSRWLockExclusive(&g_hud_lock);
+}
+
+int sh_script_hud_read_gui_size(const void *gui, float *out_w, float *out_h)
+{
+    const uint8_t *g = (const uint8_t *)gui;
+    float w = 0.0f, h = 0.0f;
+    if (!g || !out_w || !out_h) return 0;
+    if ((g[SH_HUD_GUI_FLAGS_OFF] & 1u) != 0) {
+        float sx = *(const float *)(g + SH_HUD_GUI_SCALE_OFF);
+        float sy = *(const float *)(g + SH_HUD_GUI_SCALE_OFF + 4u);
+        if (sx > 1e-6f && sy > 1e-6f) {
+            w = *(const float *)(g + SH_HUD_GUI_VIRT_OFF) / sx;
+            h = *(const float *)(g + SH_HUD_GUI_VIRT_OFF + 4u) / sy;
+        }
+    }
+    if (!(w > 1.0f && w < 32768.0f && h > 1.0f && h < 32768.0f)) {
+        const int32_t *b = (const int32_t *)(g + SH_HUD_GUI_BOUNDS_OFF);
+        w = (float)(b[2] - b[0]);
+        h = (float)(b[3] - b[1]);
+    }
+    if (!(w > 1.0f && w < 32768.0f && h > 1.0f && h < 32768.0f)) return 0;
+    *out_w = w;
+    *out_h = h;
+    return 1;
 }
 
 void sh_script_hud_reset(void)
@@ -53,9 +84,18 @@ void sh_script_hud_reset(void)
     g_nfront = 0;
     g_nd3d_front = 0;
     ReleaseSRWLockExclusive(&g_hud_lock);
+#ifndef SH_SCRIPT_PURE
+    sh_nav_preview_play_clear();
+#endif
 }
 
 int sh_script_draw3d_line_count(void) { return g_nd3d_stage; }
+
+int sh_script_draw3d_line_depth(int index)
+{
+    if (index < 0 || index >= g_nd3d_stage) return -1;
+    return g_d3d_stage[index].depth_test;
+}
 
 int sh_script_hud_op_count(void)
 {
@@ -206,10 +246,15 @@ static int l_hud_text(lua_State *L)
 
 static int push_hud_ctx(lua_State *L, void *ctx)
 {
+    float sw, sh;
     (void)ctx;
+    AcquireSRWLockShared(&g_hud_lock);
+    sw = g_screen_w;
+    sh = g_screen_h;
+    ReleaseSRWLockShared(&g_hud_lock);
     lua_newtable(L);
-    lua_pushnumber(L, g_screen_w); lua_setfield(L, -2, "width");
-    lua_pushnumber(L, g_screen_h); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, sw); lua_setfield(L, -2, "width");
+    lua_pushnumber(L, sh); lua_setfield(L, -2, "height");
     lua_pushcfunction(L, l_hud_rect);    lua_setfield(L, -2, "rect");
     lua_pushcfunction(L, l_hud_outline); lua_setfield(L, -2, "outline");
     lua_pushcfunction(L, l_hud_bar);     lua_setfield(L, -2, "bar");
@@ -355,17 +400,36 @@ void sh_script_hud_tick(void)
     }
 #ifndef SH_SCRIPT_PURE
     if (g_nd3d_stage > 0) {
-        want_hud_hook();
-        sh_script_camera_want_view();
-        AcquireSRWLockExclusive(&g_hud_lock);
-        g_nd3d_front = g_nd3d_stage;
-        memcpy(g_d3d_front, g_d3d_stage, (size_t)g_nd3d_front * sizeof(sh_draw3d_line));
-        ReleaseSRWLockExclusive(&g_hud_lock);
+        void *pw = sh_nav_preview_ready() ? play_render_world() : NULL;
+        if (pw) {
+            int i;
+            sh_nav_preview_play_begin(pw);
+            for (i = 0; i < g_nd3d_stage; i++) {
+                sh_nav_preview_play_add_line(g_d3d_stage[i].a, g_d3d_stage[i].b,
+                                             g_d3d_stage[i].rgba, g_d3d_stage[i].depth_test);
+            }
+            sh_nav_preview_play_publish();
+            if (g_nd3d_front) {
+                AcquireSRWLockExclusive(&g_hud_lock);
+                g_nd3d_front = 0;
+                ReleaseSRWLockExclusive(&g_hud_lock);
+            }
+        } else {
+            want_hud_hook();
+            sh_script_camera_want_view();
+            AcquireSRWLockExclusive(&g_hud_lock);
+            g_nd3d_front = g_nd3d_stage;
+            memcpy(g_d3d_front, g_d3d_stage, (size_t)g_nd3d_front * sizeof(sh_draw3d_line));
+            ReleaseSRWLockExclusive(&g_hud_lock);
+        }
         g_nd3d_stage = 0;
-    } else if (g_nd3d_front) {
-        AcquireSRWLockExclusive(&g_hud_lock);
-        g_nd3d_front = 0;
-        ReleaseSRWLockExclusive(&g_hud_lock);
+    } else {
+        sh_nav_preview_play_clear();
+        if (g_nd3d_front) {
+            AcquireSRWLockExclusive(&g_hud_lock);
+            g_nd3d_front = 0;
+            ReleaseSRWLockExclusive(&g_hud_lock);
+        }
     }
 #endif
 }
@@ -398,6 +462,19 @@ static int                 g_hud_vtable_hooked;
 static int av_only(unsigned long code)
 {
     return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void *play_render_world(void)
+{
+    const uint8_t *game = (const uint8_t *)sh_entity_gamemgr();
+    void *rw = NULL;
+    if (!game) return NULL;
+    __try {
+        rw = *(void *const *)(game + SH_HUD_GAME_RENDER_WORLD_OFF);
+    } __except (av_only(GetExceptionCode())) {
+        rw = NULL;
+    }
+    return rw;
 }
 
 static uint32_t pack_rgba(const float c[4])
@@ -488,7 +565,15 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
 {
     int n_ops = 0, n_d3d = 0;
     if (g_orig_hud_render) g_orig_hud_render(debug_hud, gui);
-    if (!gui || !g_fn_stretch_pic || !g_fn_small_str) return;
+    if (!gui) return;
+    __try {
+        float gw = 0.0f, gh = 0.0f;
+        if (sh_script_hud_read_gui_size(gui, &gw, &gh) && (gw != g_screen_w || gh != g_screen_h))
+            sh_script_hud_set_screen_size(gw, gh);
+    } __except (av_only(GetExceptionCode())) {
+        /* keep previous viewport size */
+    }
+    if (!g_fn_stretch_pic || !g_fn_small_str) return;
     AcquireSRWLockShared(&g_hud_lock);
     n_ops = g_nfront;
     n_d3d = g_nd3d_front;
