@@ -607,7 +607,7 @@ static void mc_unit_load(mc_unit *u, const char *hash)
     strcpy_s(u->hash, sizeof u->hash, hash);
     if (!(u->bytes = sh_cache_manifest(hash, &u->len))) { u->state = -1; return; }
     if (!mc_unit_parse(u)) { u->state = -2; return; }
-    if (u->format != SH_UNIT_FORMAT) { u->state = -2; return; }
+    if (u->format < SH_UNIT_FORMAT_OLDEST || u->format > SH_UNIT_FORMAT) { u->state = -2; return; }
     u->state = 1;
     for (i = 0; i < u->nfiles; i++) {
         mc_file *f = &u->files[i];
@@ -879,7 +879,7 @@ char *sh_cache_object_name(const char *root)
     size_t i;
     int up = 1;
     leaf = leaf ? leaf + 1 : (root ? root : "");
-    if (!strcmp(leaf, "*")) return sh_text("");   /* a whole-mod row: the mod's own name stands for it */
+    if (!root || !strcmp(root, SH_UNIT_ROOT_MAP)) return sh_text("");   /* the mod's own name stands for its map unit */
     if (!(out = sh_text(leaf))) return NULL;
     for (i = 0; out[i]; i++) {
         if (out[i] == '_' || out[i] == '-' || out[i] == '.') { out[i] = ' '; up = 1; continue; }
@@ -897,7 +897,7 @@ static char *mc_object_label(const mc_row *r, const char *name, int root)
     sh_modmanifest_row probe;
     char *engine = NULL, *label;
     if (!name) return sh_text("");
-    if (!strcmp(name, "*")) return sh_text("");   /* a whole-mod row: the mod's own name stands for it */
+    if (!strcmp(name, SH_UNIT_ROOT_MAP)) return sh_text("");   /* the mod's own name stands for its map unit */
     memset(&probe, 0, sizeof probe);
     probe.labels = r->labels;
     if (root) engine = sh_ma_engine_name(r->salt, name, strlen(name));
@@ -936,8 +936,8 @@ static int mc_cause_rank(int cause)
 /* How many bytes the game's dialog holds of a notice, with the end (modpublished.c). */
 #define MC_NOTICE_MAX 250
 
-/* The subject of an absence sentence. fit 0: every object named; 1: counted, the mods named; 2: counted alone. A whole-mod
- * row's object is empty: the mod's own name stands for it. */
+/* The subject of an absence sentence. fit 0: every object named; 1: counted, the mods named; 2: counted alone. The
+ * map root's object is empty: the mod's own name stands for its map unit. */
 static char *mc_subject(const sh_cache_absent *a, size_t n, int fit)
 {
     char *subject = NULL;
@@ -1773,12 +1773,30 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     if (mode != MC_PREFAB) mc_module_marks(units, snapshot.n, snapshot.salt, snapshot.modules);
     if (here && had_complete) { complete = ok = 1; goto record; }
     if (mode == MC_PREFAB && !complete) {
+        /* A prefab is placed whole or not at all: no stand-ins. The cause is the fetch's (sh_cache_prepare_prefab). */
         for (i = 0; i < snapshot.n; i++) if (units[i].state != 1) {
-            reason = units[i].state == -2 ? sh_textf("%s needs a newer Snapmap+", mc_mod_label(snapshot.name, snapshot.salt))
-                                         : sh_textf("%s is incomplete on this computer. Import the prefab's .zip export again",
-                                                    mc_mod_label(snapshot.name, snapshot.salt));
+            const char *mod = mc_mod_label(snapshot.name, snapshot.salt);
+            switch (units[i].cause) {
+            case SH_CACHE_ABSENT_NEWER:
+                reason = sh_textf("%s needs a newer Snapmap+", mod);
+                break;
+            case SH_CACHE_ABSENT_REMOVED:
+                reason = sh_textf("%s was removed from the mod store", mod);
+                break;
+            case SH_CACHE_ABSENT_DISK:
+                reason = sh_textf("there is not enough free disk space for %s", mod);
+                break;
+            case SH_CACHE_ABSENT_OFFLINE: case SH_CACHE_ABSENT_UNREACHABLE:
+                reason = sh_textf("%s is not on this computer and the mod store could not be reached. Connect to the "
+                                  "internet, or import the prefab's .zip export", mod);
+                break;
+            default:
+                reason = sh_textf("%s is not on this computer or in the mod store. Import the prefab's .zip export", mod);
+                break;
+            }
             break;
         }
+        if (!reason) reason = sh_textf("%s has content this map cannot use", mc_mod_label(snapshot.name, snapshot.salt));
         goto done;
     }
     if (!complete) {
@@ -1926,7 +1944,7 @@ record:
                     r->nabsent++;
                 }
                 for (i = 0; r->absent && snapshot.unavailable && i < (snapshot.missing_count ? snapshot.missing_count : 1); i++) {
-                    const char *name = snapshot.missing_count ? snapshot.missing[i] : "*";
+                    const char *name = snapshot.missing_count ? snapshot.missing[i] : SH_UNIT_ROOT_MAP;
                     r->absent[r->nabsent].object = mc_object_label(&snapshot, name, 0);
                     r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
                     r->absent[r->nabsent].cause = SH_CACHE_ABSENT_UNPUBLISHED;
@@ -1992,13 +2010,31 @@ int sh_cache_compose_now(const char *chash, int cause, char **why)
     return mc_compose(chash, NULL, cause ? cause : SH_CACHE_ABSENT_OFFLINE, why, NULL, MC_LOAD);
 }
 
-int sh_cache_prepare_prefab(const sh_modmanifest_list *rows, char **why)
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes);
+static int mc_row_snapshot_units(const char *chash, mc_row *snapshot);
+
+int sh_cache_prepare_prefab(const sh_modmanifest_list *rows, const modnet_io *io, char **why)
 {
     int made = 0, ok = 1;
     if (why) *why = NULL;
     for (size_t i = 0; rows && i < rows->count && ok; i++) {
-        int built = 0;
-        ok = mc_compose(rows->rows[i].build, NULL, 0, why, &built, MC_PREFAB);
+        mc_row snapshot;
+        int built = 0, complete = 0, *causes = NULL;
+        if (!(sh_cache_composed(rows->rows[i].build, &complete) && complete) && mc_row_snapshot_units(rows->rows[i].build, &snapshot)) {
+            /* What is not here comes from the store by its hash, as for a map's row. */
+            int code = MODNET_E_NOMEM;
+            causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
+            if (!snapshot.n || causes) code = mc_fetch_row(&snapshot, io, causes);
+            free(snapshot.units);
+            if (code != MODNET_OK) {
+                if (why) *why = sh_text(code == MODNET_E_CANCELLED ? "its download was cancelled" : "Snapmap+ ran out of memory");
+                free(causes);
+                ok = 0;
+                break;
+            }
+        }
+        ok = mc_compose(rows->rows[i].build, causes, 0, why, &built, MC_PREFAB);
+        free(causes);
         made |= built;
     }
     if ((made || ok) && g_rescan && g_rescan() < 0 && ok) {
@@ -2330,94 +2366,121 @@ static DWORD WINAPI mc_fetch_worker(LPVOID context)
     return 0;
 }
 
-int sh_cache_prepare(const char *chash, const modnet_io *io)
+/* The units and identity of the noted row `chash` (snapshot->units malloc'd; the caller frees it). 0 when no map
+ * or prefab noted the row. */
+static int mc_row_snapshot_units(const char *chash, mc_row *snapshot)
 {
-    mc_row snapshot;
-    const char **want = NULL;
-    int *states = NULL, *causes = NULL;
-    size_t i, nwant = 0;
-    modnet_result r;
-    int code = MODNET_OK, ok, check_modules = 0;
-    char *why = NULL;
-
-    memset(&snapshot, 0, sizeof snapshot);
+    size_t i;
+    int known = 0;
+    memset(snapshot, 0, sizeof *snapshot);
     AcquireSRWLockShared(&g_lock);
     {
         const mc_row *row = mc_row_find_locked(chash);
         if (row) {
-            check_modules = row->modules && strcmp(row->modules, "[]");
-            snapshot.n = row->n;
-            snapshot.units = row->n ? calloc(row->n, sizeof *snapshot.units) : NULL;
-            for (i = 0; snapshot.units && i < row->n; i++) strcpy_s(snapshot.units[i], sizeof snapshot.units[i], row->units[i]);
-            strcpy_s(snapshot.chash, sizeof snapshot.chash, row->chash);
+            known = 1;
+            snapshot->n = row->n;
+            snapshot->units = row->n ? calloc(row->n, sizeof *snapshot->units) : NULL;
+            for (i = 0; snapshot->units && i < row->n; i++)
+                strcpy_s(snapshot->units[i], sizeof snapshot->units[i], row->units[i]);
+            strcpy_s(snapshot->chash, sizeof snapshot->chash, row->chash);
         }
     }
     ReleaseSRWLockShared(&g_lock);
-    if (!snapshot.chash[0]) return -1;
+    if (known && snapshot->n && !snapshot->units) { snapshot->n = 0; known = 0; }
+    return known;
+}
+
+/* The one fetch, for a map's row and a prefab's: ask the store about the row's units that are not here (held,
+ * missing, removed), then download the held ones, four at a time. causes[i] (one per unit, zeroed by the caller)
+ * gets the absence cause of each unit that stayed absent. MODNET_OK, or MODNET_E_CANCELLED or MODNET_E_NOMEM. */
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes)
+{
+    const char **want = NULL;
+    int *states = NULL, code = MODNET_OK, st;
+    size_t i, w = 0, nwant = 0, *todo = NULL, ntodo = 0;
+    modnet_result r;
+    if (!snapshot->n) return MODNET_OK;
+    want = (const char **)calloc(snapshot->n, sizeof *want);
+    states = (int *)calloc(snapshot->n, sizeof *states);
+    todo = (size_t *)calloc(snapshot->n, sizeof *todo);
+    if (!want || !states || !todo) { code = MODNET_E_NOMEM; goto done; }
+    for (i = 0; i < snapshot->n; i++)
+        if (sh_cache_unit_state(snapshot->units[i], NULL, NULL, NULL) != 1) want[nwant++] = snapshot->units[i];
+    if (!nwant) goto done;
+    st = modnet_unit_status(want, nwant, states, io, &r);
+    for (i = 0; i < snapshot->n; i++) {
+        int state;
+        if (w >= nwant || want[w] != snapshot->units[i]) continue;
+        state = states[w++];
+        if (st != MODNET_OK) {
+            causes[i] = st == MODNET_E_CANCELLED ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(st, &r);
+            mc_logf("MODS: content: the store's state of unit %.16s was not read (%s; HTTP %d)", snapshot->units[i],
+                    r.message ? r.message : modnet_code_text(st), r.status);
+            continue;
+        }
+        if (state == MODNET_UNIT_REMOVED) { causes[i] = SH_CACHE_ABSENT_REMOVED; continue; }
+        if (state == MODNET_UNIT_MISSING) {
+            /* Not in the store: what is here may still compose it (a local mod's files and the manifest). */
+            causes[i] = SH_CACHE_ABSENT_NOT_IN_STORE;
+            continue;
+        }
+        todo[ntodo++] = i;
+    }
+    if (ntodo) {
+        mc_fetch_pool pool;
+        HANDLE threads[MC_FETCH_AT_ONCE];
+        DWORD started = 0, t;
+        memset(&pool, 0, sizeof pool);
+        pool.units = (const char (*)[SH_MB_HASH_HEX + 1])snapshot->units;
+        pool.todo = todo;
+        pool.ntodo = ntodo;
+        pool.causes = causes;
+        pool.outer = io;
+        InitializeCriticalSection(&pool.lock);
+        for (t = 0; t < MC_FETCH_AT_ONCE && t < ntodo; t++) {
+            threads[started] = CreateThread(NULL, 0, mc_fetch_worker, &pool, 0, NULL);
+            if (threads[started]) started++;
+        }
+        if (!started) (void)mc_fetch_worker(&pool);   /* no thread could start: this one fetches them */
+        else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+        for (t = 0; t < started; t++) CloseHandle(threads[t]);
+        DeleteCriticalSection(&pool.lock);
+        if (pool.cancelled) code = MODNET_E_CANCELLED;
+    }
+done:
+    free((void *)want);
+    free(states);
+    free(todo);
+    return code;
+}
+
+int sh_cache_prepare(const char *chash, const modnet_io *io)
+{
+    mc_row snapshot;
+    int *causes = NULL;
+    int code = MODNET_OK, ok, check_modules = 0;
+    char *why = NULL;
+
+    if (!mc_row_snapshot_units(chash, &snapshot)) return -1;
+    AcquireSRWLockShared(&g_lock);
+    {
+        const mc_row *row = mc_row_find_locked(chash);
+        check_modules = row && row->modules && strcmp(row->modules, "[]");
+    }
+    ReleaseSRWLockShared(&g_lock);
     if (!check_modules && sh_cache_composed(chash, &ok) && ok) {
         ok = mc_compose(chash, NULL, SH_CACHE_ABSENT_OFFLINE, &why, NULL, MC_LOAD);
         code = ok ? MODNET_OK : -1;
         goto done;
     }
     causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
-    want = snapshot.n ? (const char **)calloc(snapshot.n, sizeof *want) : NULL;
-    states = snapshot.n ? (int *)calloc(snapshot.n, sizeof *states) : NULL;
-    if (snapshot.n && (!causes || !want || !states || !snapshot.units)) { code = MODNET_E_NOMEM; goto done; }
-    for (i = 0; i < snapshot.n; i++)
-        if (sh_cache_unit_state(snapshot.units[i], NULL, NULL, NULL) != 1) want[nwant++] = snapshot.units[i];
-    if (nwant) {
-        /* The store's state of each absent unit (held, missing, removed); then the held ones fetched, four at a time. */
-        int st = modnet_unit_status(want, nwant, states, io, &r);
-        size_t w = 0, *todo = (size_t *)calloc(snapshot.n ? snapshot.n : 1, sizeof *todo), ntodo = 0;
-        if (!todo) { code = MODNET_E_NOMEM; goto done; }
-        for (i = 0; i < snapshot.n; i++) {
-            if (w < nwant && want[w] == snapshot.units[i]) {
-                int state = states[w++];
-                if (st != MODNET_OK) {
-                    causes[i] = st == MODNET_E_CANCELLED ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(st, &r);
-                    mc_logf("MODS: content: the store's state of unit %.16s was not read (%s; HTTP %d)", snapshot.units[i],
-                            r.message ? r.message : modnet_code_text(st), r.status);
-                    continue;
-                }
-                if (state == MODNET_UNIT_REMOVED) { causes[i] = SH_CACHE_ABSENT_REMOVED; continue; }
-                if (state == MODNET_UNIT_MISSING) {
-                    /* Not in the store: what is here may still compose it (a local mod's files and the manifest). */
-                    causes[i] = SH_CACHE_ABSENT_NOT_IN_STORE;
-                    continue;
-                }
-                todo[ntodo++] = i;
-            }
-        }
-        if (ntodo) {
-            mc_fetch_pool pool;
-            HANDLE threads[MC_FETCH_AT_ONCE];
-            DWORD started = 0, t;
-            memset(&pool, 0, sizeof pool);
-            pool.units = (const char (*)[SH_MB_HASH_HEX + 1])snapshot.units;
-            pool.todo = todo;
-            pool.ntodo = ntodo;
-            pool.causes = causes;
-            pool.outer = io;
-            InitializeCriticalSection(&pool.lock);
-            for (t = 0; t < MC_FETCH_AT_ONCE && t < ntodo; t++) {
-                threads[started] = CreateThread(NULL, 0, mc_fetch_worker, &pool, 0, NULL);
-                if (threads[started]) started++;
-            }
-            if (!started) (void)mc_fetch_worker(&pool);   /* no thread could start: this one fetches them */
-            else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
-            for (t = 0; t < started; t++) CloseHandle(threads[t]);
-            DeleteCriticalSection(&pool.lock);
-            if (pool.cancelled) { free(todo); code = MODNET_E_CANCELLED; goto done; }
-        }
-        free(todo);
-    }
+    if (snapshot.n && !causes) { code = MODNET_E_NOMEM; goto done; }
+    if ((code = mc_fetch_row(&snapshot, io, causes)) != MODNET_OK) goto done;
     ok = mc_compose(chash, causes, SH_CACHE_ABSENT_UNREACHABLE, &why, NULL, MC_LOAD);
     if (!ok) { mc_logf("MODS: content: the map's row could not be composed: %s", why ? why : "?"); code = -1; }
 done:
     free(why);
     free(causes);
-    free((void *)want);
-    free(states);
     free(snapshot.units);
     return code;
 }
@@ -2837,7 +2900,7 @@ static void mc_report_add(mc_report *rep, const sh_modmanifest_row *row, const c
         if (!u || u->state < 0) continue;
         if (u->state == 1) {
             present++;
-            if (strcmp(row->roots[k], SH_UNIT_WHOLE)) r.objects++;
+            if (sh_unit_root_is_object(row->roots[k])) r.objects++;
             if (u->author_content) r.editable = 1;
         }
         for (f = 0; f < u->nfiles && !rep->failed; f++)
@@ -3080,7 +3143,7 @@ int sh_cache_stage_copy(const char *chash, sh_cache_copy *out, char **why)
         manifests[i] = units[i].bytes;
         lens[i] = units[i].len;
         if (units[i].author_content) editable = 1;
-        if (strcmp(row->roots[i], SH_UNIT_WHOLE)) out->objects++;
+        if (sh_unit_root_is_object(row->roots[i])) out->objects++;
     }
     if (!editable) { reason = sh_textf("%s has no editable content to copy.", title); goto done; }
     strcpy_s(out->salt, sizeof out->salt, row->salt);

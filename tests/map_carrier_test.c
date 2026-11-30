@@ -26,10 +26,10 @@ static int g_failed, g_checks;
     "\"~type\":\"snapVarString_t\"}],\"~type\":\"idSnapVariables\"},\"version\":111,\"~type\":\"idSnapMap\""
 static const char ENGINE[] = ENGINE_HEAD "}";
 
-#define MODS "[{\"mod\":\"aaaabbbb\",\"size\":1,\"names\":[]}]"
+#define MODS "[{\"mod\":\"aaaabbbb\",\"size\":1,\"roots\":[]}]"
 #define SETTINGS "{\"render\":\"4;0\",\"bounds\":\"1;32671\"}"
 #define NAV "[{\"module\":\"a/b\",\"class\":\"monster48\",\"digest\":\"0123456789abcdef\",\"geom\":\"fedcba9876543210\",\"data\":[\"QUJD\",\"RUZH\"]}]"
-#define MEMBER(parts) ",\"snapmap-plus\":{\"format\":2" parts "}"
+#define MEMBER(parts) ",\"snapmap-plus\":{\"format\":3" parts "}"
 
 static char *put(const char *json, const char *part, const char *value, size_t *n, char *err, size_t cap)
 {
@@ -55,13 +55,13 @@ static void vanilla(void)
     CHECK(put(ENGINE, "nav", NULL, &n, err, sizeof err) == NULL && !err[0]);
     /* A member nested below the root is not the carrier. */
     {
-        static const char nested[] = "{\"a\":{\"snapmap-plus\":{\"format\":2,\"mods\":[]}}}";
+        static const char nested[] = "{\"a\":{\"snapmap-plus\":{\"format\":3,\"mods\":[]}}}";
         CHECK(sh_carrier_view_read(nested, sizeof nested - 1, &v) == 1 && v.state == SH_CARRIER_ABSENT);
         CHECK(sh_carrier_strip(nested, sizeof nested - 1, &n) == NULL);
     }
     /* Text that is not one object does not read. */
     CHECK(sh_carrier_view_read("[1]", 3, &v) == 0);
-    CHECK(sh_carrier_view_read("{\"snapmap-plus\":{\"format\":2}", 28, &v) == 0);
+    CHECK(sh_carrier_view_read("{\"snapmap-plus\":{\"format\":3}", 28, &v) == 0);
     CHECK(put("not json", "mods", "[]", &n, err, sizeof err) == NULL && err[0]);
     CHECK(put(ENGINE, "other", "[]", &n, err, sizeof err) == NULL && err[0]);
 }
@@ -116,24 +116,24 @@ static void placement(void)
     printf("-- found anywhere at the root, rewritten last; whitespace and the first-member case\n");
     /* A member not last (written by hand) is moved to the end. */
     {
-        static const char first[] = "{\"snapmap-plus\":{\"format\":2,\"mods\":[]} , \"version\":111}";
+        static const char first[] = "{\"snapmap-plus\":{\"format\":3,\"mods\":[]} , \"version\":111}";
         CHECK(sh_carrier_view_read(first, sizeof first - 1, &v) == 1 && v.state == SH_CARRIER_PRESENT);
         out = sh_carrier_strip(first, sizeof first - 1, &n);
         CHECK(out && !strcmp(out, "{\"version\":111}"));
         if (out) HeapFree(GetProcessHeap(), 0, out);
         out = put(first, "settings", "{}", &n, err, sizeof err);
-        CHECK(out && !strcmp(out, "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"mods\":[],\"settings\":{}}}"));
+        CHECK(out && !strcmp(out, "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"mods\":[],\"settings\":{}}}"));
         if (out) HeapFree(GetProcessHeap(), 0, out);
     }
     {
-        static const char middle[] = "{\"a\":1,\"snapmap-plus\":{\"format\":2},\"b\":2}";
+        static const char middle[] = "{\"a\":1,\"snapmap-plus\":{\"format\":3},\"b\":2}";
         out = sh_carrier_strip(middle, sizeof middle - 1, &n);
         CHECK(out && !strcmp(out, "{\"a\":1,\"b\":2}"));
         if (out) HeapFree(GetProcessHeap(), 0, out);
     }
     /* The only member. */
     out = put("{}", "mods", "[]", &n, err, sizeof err);
-    CHECK(out && !strcmp(out, "{\"snapmap-plus\":{\"format\":2,\"mods\":[]}}"));
+    CHECK(out && !strcmp(out, "{\"snapmap-plus\":{\"format\":3,\"mods\":[]}}"));
     if (out) {
         char *back = sh_carrier_strip(out, n, &n);
         CHECK(back && !strcmp(back, "{}"));
@@ -156,7 +156,7 @@ static void placement(void)
         char *text = (char *)malloc(big + 128);
         CHECK(text != NULL);
         if (text) {
-            head = (size_t)sprintf_s(text, 128, "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"nav\":[\"");
+            head = (size_t)sprintf_s(text, 128, "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"nav\":[\"");
             memset(text + head, 'A', big);
             strcpy_s(text + head + big, 128 - 1, "\"]}}");
             CHECK(sh_carrier_part(text, strlen(text), "nav", NULL, NULL) == 1);
@@ -176,12 +176,13 @@ static void malformed(void)
     static const char *const bad[] = {
         "{\"version\":111,\"snapmap-plus\":[1,2]}",                                   /* not an object */
         "{\"version\":111,\"snapmap-plus\":{\"mods\":[]}}",                            /* no format */
-        "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"mods\":[]}}",               /* another format */
-        "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"mods\":\"garbage\"}}",      /* a part of the wrong type */
-        "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"settings\":[]}}",
-        "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"nav\":{}}}",
-        "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"mods\":[],\"mods\":[]}}",   /* a part twice */
-        "{\"version\":111,\"snapmap-plus\":{\"format\":2},\"snapmap-plus\":{\"format\":2}}",  /* the member twice */
+        "{\"version\":111,\"snapmap-plus\":{\"format\":4,\"mods\":[]}}",               /* a later format */
+        "{\"version\":111,\"snapmap-plus\":{\"format\":1,\"mods\":[]}}",               /* an earlier one than is read */
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"mods\":\"garbage\"}}",      /* a part of the wrong type */
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"settings\":[]}}",
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"nav\":{}}}",
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"mods\":[],\"mods\":[]}}",   /* a part twice */
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3},\"snapmap-plus\":{\"format\":3}}",  /* the member twice */
     };
     printf("-- a malformed member is refused (read as absent) and still removed; the map is kept\n");
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -193,7 +194,7 @@ static void malformed(void)
         if (out) HeapFree(GetProcessHeap(), 0, out);
         /* A save replaces it with a good one. */
         out = put(bad[i], "mods", "[]", &n, err, sizeof err);
-        CHECK(out && !strcmp(out, "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"mods\":[]}}"));
+        CHECK(out && !strcmp(out, "{\"version\":111,\"snapmap-plus\":{\"format\":3,\"mods\":[]}}"));
         if (out) HeapFree(GetProcessHeap(), 0, out);
         {
             char line[200];
@@ -203,10 +204,10 @@ static void malformed(void)
     }
     /* Unknown parts are ignored on read and not written back. */
     {
-        static const char future[] = "{\"snapmap-plus\":{\"format\":2,\"later\":{\"x\":[1]},\"mods\":[]}}";
+        static const char future[] = "{\"snapmap-plus\":{\"format\":3,\"later\":{\"x\":[1]},\"mods\":[]}}";
         CHECK(sh_carrier_view_read(future, sizeof future - 1, &v) == 1 && v.state == SH_CARRIER_PRESENT && v.mods.present);
         out = put(future, "nav", "[]", &n, err, sizeof err);
-        CHECK(out && !strcmp(out, "{\"snapmap-plus\":{\"format\":2,\"mods\":[],\"nav\":[]}}"));
+        CHECK(out && !strcmp(out, "{\"snapmap-plus\":{\"format\":3,\"mods\":[],\"nav\":[]}}"));
         if (out) HeapFree(GetProcessHeap(), 0, out);
     }
 }
@@ -283,20 +284,47 @@ static void old_shapes(void)
         static const char id_row[] = ENGINE_HEAD MEMBER(",\"mods\":[{\"id\":\"a.b\",\"version\":\"1\",\"size\":1}]") "}";
         static const char bundle_row[] = ENGINE_HEAD MEMBER(",\"mods\":[" "{\"mod\":\"aaaabbbb@x\",\"size\":1},"
                                                             "{\"bundle\":\"x\",\"size\":1}]") "}";
-        static const char names_only[] = ENGINE_HEAD MEMBER(",\"mods\":[{\"mod\":\"aaaabbbb\",\"names\":[\"id\",\"bundle\"]}]") "}";
-        /* A format 1 row names a mod "<salt>@<build hash>" (an earlier shape); a format 2 row names the salt. */
+        static const char names_only[] = ENGINE_HEAD MEMBER(",\"mods\":[{\"mod\":\"aaaabbbb\",\"roots\":[\"id\",\"bundle\"]}]") "}";
+        /* A format 1 row names a mod "<salt>@<build hash>" (an earlier shape); a later row names the salt. */
         static const char at_row[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":1,\"mods\":[{\"mod\":\"aaaabbbb@"
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":1,\"names\":[]}]}}";
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":1,\"roots\":[]}]}}";
+        static const char fmt3_row[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"aaaabbbb\","
+            "\"size\":1,\"roots\":[]}]}}";
         static const char fmt2_row[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"aaaabbbb\","
-            "\"size\":1,\"names\":[]}]}}";
+            "\"size\":1,\"names\":[],\"attached\":true}]}}";
         CHECK(sh_map_old_shape(now, sizeof now - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(id_row, sizeof id_row - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(bundle_row, sizeof bundle_row - 1) == SH_MAP_OLD_ROWS);
         CHECK(sh_map_old_shape(names_only, sizeof names_only - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(at_row, sizeof at_row - 1) == SH_MAP_OLD_FORMAT);
-        CHECK(sh_map_old_shape(fmt2_row, sizeof fmt2_row - 1) == SH_MAP_OLD_NONE);
+        CHECK(sh_map_old_shape(fmt3_row, sizeof fmt3_row - 1) == SH_MAP_OLD_NONE);
+        CHECK(sh_map_old_shape(fmt2_row, sizeof fmt2_row - 1) == SH_MAP_OLD_NONE);   /* read, and rewritten by a save */
     }
     CHECK(!strcmp(SH_MAP_OLD_REFUSAL, "This map was saved by an earlier Snapmap+; run the Snapmap+ installer to update it."));
+}
+
+/* The member format 2 wrote is read part for part as the current one; whatever writes a part writes the member in
+ * the current format, with every part it held. */
+static void test_format2(void)
+{
+    static const char two[] = ENGINE_HEAD ",\"snapmap-plus\":{\"format\":2,\"mods\":" MODS ",\"settings\":" SETTINGS ",\"nav\":" NAV "}}";
+    static const char ALL[] = ENGINE_HEAD MEMBER(",\"mods\":" MODS ",\"settings\":" SETTINGS ",\"nav\":" NAV) "}";
+    sh_carrier_view v;
+    size_t n = 0, from = 0, to = 0;
+    char err[128], *out;
+    printf("-- a member in format 2 is read, and rewritten in the current format by the next write\n");
+    CHECK(!strcmp(SH_CARRIER_FORMAT, "3") && SH_CARRIER_FORMAT_OLDEST_READ == 2);
+    CHECK(sh_carrier_view_read(two, sizeof two - 1, &v) == 1 && v.state == SH_CARRIER_PRESENT && v.format == 2);
+    CHECK(v.mods.present && v.settings.present && v.nav.present);
+    CHECK(sh_carrier_part(two, sizeof two - 1, "mods", &from, &to) == 1 && span_is(two, from, to, MODS));
+    CHECK(sh_carrier_part(two, sizeof two - 1, "settings", &from, &to) == 1 && span_is(two, from, to, SETTINGS));
+    CHECK(sh_carrier_part(two, sizeof two - 1, "nav", &from, &to) == 1 && span_is(two, from, to, NAV));
+    out = put(two, "settings", SETTINGS, &n, err, sizeof err);
+    CHECK(out && !strcmp(out, ALL));
+    if (out) HeapFree(GetProcessHeap(), 0, out);
+    out = sh_carrier_strip(two, sizeof two - 1, &n);
+    CHECK(out && !strcmp(out, ENGINE));
+    if (out) HeapFree(GetProcessHeap(), 0, out);
 }
 
 /* "place" is not a part: an unknown one is ignored on read and not written back. */
@@ -338,6 +366,7 @@ int main(void)
     readers();
     place_retired();
     old_shapes();
+    test_format2();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

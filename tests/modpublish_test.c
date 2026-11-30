@@ -222,11 +222,11 @@ static void rows_pinned(int with_marauder)
     sh_modmanifest_row_free(&row);
 }
 
-/* A pinned row of a whole mod (root "*"): the mod itself is what the map uses. */
+/* A pinned row of a mod's map unit alone (the map root): the mod itself is what the map uses. */
 static void rows_whole(void)
 {
     sh_modmanifest_row row;
-    const char *roots[1] = { "*" };
+    const char *roots[1] = { "map" };
     const char *units[1] = { UNIT_T };
     sh_modmanifest_list_free(&g_rows);
     memset(&row, 0, sizeof row);
@@ -596,7 +596,7 @@ int main(int argc, char **argv)
         fc_set_unit(UNIT_T, MODCLAIM_HELD, 0);
     }
 
-    printf("-- a whole mod neither here nor in the store is named by the mod itself\n");
+    printf("-- a mod's map unit neither here nor in the store is named by the mod itself\n");
     {
         int starts = F.starts;
         rows_whole();
@@ -640,7 +640,7 @@ int main(int argc, char **argv)
             CHECK(engine_save() == 1);
             CHECK(strstr(g_log + mark, "the published copy carries 1 pinned row(s)") != NULL);
             CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"unavailable\""));
-            CHECK(!strstr(g_uploaded, "\"local\":true") && strstr(g_uploaded, "\"objects\":{}"));
+            CHECK(!strstr(g_uploaded, "\"local\":true") && strstr(g_uploaded, "\"units\":{}"));
             CHECK(strstr(g_uploaded, "\"unavailable\":[\"mods/hellguar/entities/ai/hellguard\"]"));
         }
         sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc4", "rev1");
@@ -904,8 +904,8 @@ int main(int argc, char **argv)
         }
         CHECK(F.starts == starts + 1);
         CHECK(engine_save() == 1);
-        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"objects\""));
-        CHECK(strstr(g_uploaded, "\"objects\"") && !strstr(g_uploaded, "\"local\":true"));
+        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"units\""));
+        CHECK(strstr(g_uploaded, "\"units\"") && !strstr(g_uploaded, "\"local\":true"));
         {
             size_t ul = 0;
             char *other;
@@ -978,7 +978,7 @@ int main(int argc, char **argv)
         strcpy_s(now, sizeof now, g_fc.claim_units[0]);
         CHECK(first[0] && now[0] && strcmp(first, now));
         CHECK(g_fc.releases == releases_before);
-        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"objects\""));
+        CHECK(strstr(g_slot, "\"local\":true") && !strstr(g_slot, "\"units\""));
 
         /* a build whose cloud-save read is not hooked: a map with mods is not published (players would get
          * stand-ins), with no hold and nothing asked of the store */
@@ -1066,8 +1066,8 @@ int main(int argc, char **argv)
     printf("-- PublishAfterSave refuses a text over the service bound and an unreadable mod list\n");
     {
         static const char BAD[] = "{\"name\":\"t\",\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
-            "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"NOT A SALT\",\"name\":\"Hell Guards\",\"size\":1,"
-            "\"names\":[]}]}}";
+            "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"NOT A SALT\",\"name\":\"Hell Guards\",\"size\":1,"
+            "\"roots\":[]}]}}";
         size_t len = 0, big_len = (size_t)SH_MODPUBLISH_TEXT_BOUND + 4096;
         char *text = rows_text(&g_rows, &len), *big = malloc(big_len + 1);
         int fails = F.fails;
@@ -1090,7 +1090,7 @@ int main(int argc, char **argv)
         /* the bound counts the snapmap-plus member: a map with navigation and no mods */
         {
             static const char head[] = "{\"name\":\"t\",\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
-                                       "\"snapmap-plus\":{\"format\":2,\"nav\":[{\"data\":[\"";
+                                       "\"snapmap-plus\":{\"format\":3,\"nav\":[{\"data\":[\"";
             static const char tail[] = "\"]}]}}";
             size_t n2 = (size_t)SH_MODPUBLISH_TEXT_BOUND + 100;
             char *nav = malloc(n2 + 1);
@@ -1243,7 +1243,7 @@ int main(int argc, char **argv)
         CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 2 && F.untag_calls == untags + 1 && !F.tags_present);
         CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 0 && F.untag_calls == untags + 2);
         {
-            static const char RESIZED[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":2,\"mods\":["
+            static const char RESIZED[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":["
                                           "{\"mod\":\"snapmap-plus\",\"name\":\"Snapmap+\",\"uses\":[\"module-sizes\"]}]}}";
             sh_modpublish_save_seen(RESIZED, sizeof RESIZED - 1);
             CHECK(sh_modpublish_save_tag(LOCAL_ID, MODEL) == 1 && F.tags_present);
@@ -1298,8 +1298,8 @@ int main(int argc, char **argv)
             "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\",\"inherit\":\"mods/pk7salt1/tyrant\","
             "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
             "\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
-            ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"pk7salt1\",\"name\":\"Eternal Demons\",\"size\":42,"
-            "\"objects\":{\"entities/tyrant\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}}";
+            ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"pk7salt1\",\"name\":\"Eternal Demons\",\"size\":42,"
+            "\"units\":{\"entities/tyrant\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}}";
         static const char VANILLA_TEXT[] =
             "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}}";
         char mods[MAX_PATH * 2];

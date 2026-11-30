@@ -1,9 +1,11 @@
 /* prefab_mods.h -- a prefab's details and the mods it needs. A prefab is one file: its description, tags, a
  * module prefab's summary and the mods it needs (rows found as a map's save finds them, modmanifest.h) live in
- * the product's top-level "snapmapPlus" block after the engine's own members (prefab_block.h), which every
- * reader strips before the engine sees the text. Load and Place resolve the rows in the open map's context
- * and fetch nothing: a local row's folder is activated, a pinned row's units join the map, absent content is
- * refused. Export writes one ZIP (modexport.h), import reads it; paths are UTF-8, only console arguments are ANSI. */
+ * the product's top-level "snapmap-plus" block after the engine's own members (prefab_block.h), which every
+ * reader strips before the engine sees the text. Load and Place resolve the rows in the open map's context as a
+ * map's are: a local row's folder is activated, and a pinned row's units join the map, taken from the content
+ * cache, a local mod's files or, like a map's, the Mod Store by their hashes (modcache.h). A prefab whose content
+ * cannot be had is refused. Export writes one ZIP (modexport.h), import reads it; paths are UTF-8, only console
+ * arguments are ANSI. */
 #ifndef SH_PREFAB_MODS_H
 #define SH_PREFAB_MODS_H
 
@@ -138,7 +140,7 @@ typedef struct sh_prefab_mods_ops {
      * "prefab"): SH_MODPUB_ROW_*, the refusal sentence in `cause`. */
     int  (*row_state)(const sh_modmanifest_row *row, char **cause);   /* *cause malloc'd (cause may be NULL) */
     int  (*listed)(const sh_modmanifest_row *row);                 /* 1 the open map lists the build serving it */
-    int  (*attach)(const sh_modmanifest_row *row, char **note);   /* 1 attached, 0 already, -1 failed (*note malloc'd) */
+    int  (*use_map)(const sh_modmanifest_row *row, char **note);  /* the open map uses the row's mod map-wide: 1 now, 0 already, -1 failed (*note malloc'd) */
     int  (*activate)(const sh_modmanifest_list *rows);             /* register the rows' decls for the open map */
     int  (*module_known)(const char *module_name);                 /* the module guard: 1, 0, -1 */
     void (*print)(const char *line);                               /* one console line */

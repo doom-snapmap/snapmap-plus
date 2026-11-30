@@ -749,7 +749,7 @@ static size_t run_parity(const char *label, const char *author_root, const char 
             strcpy_s(row.salt, sizeof row.salt, A.builds[k].id);
             strcpy_s(row.build, sizeof row.build, A.builds[k].hash);
             row.size = A.builds[k].total_size;
-            CHECK(sh_modmanifest_current_attach(&row) == 1);
+            CHECK(sh_modmanifest_current_use_map(&row) == 1);
             say(&p, "  attached: %s", A.builds[k].id, NULL, NULL);
         }
     }
@@ -805,7 +805,7 @@ static size_t run_parity(const char *label, const char *author_root, const char 
         char units[64];
         _snprintf_s(units, sizeof units, _TRUNCATE, "%zu unit(s), %llu bytes", pr.rows[k].units, pr.rows[k].bytes);
         say(&p, "  pin: row %s: %s, %s", pr.rows[k].salt,
-            pr.rows[k].state == SH_MODPIN_PINNED ? "proved" : pr.rows[k].state == SH_MODPIN_WHOLE ? "WHOLE" : "ABSENT", units);
+            pr.rows[k].state == SH_MODPIN_PINNED ? "proved" : pr.rows[k].state == SH_MODPIN_UNPROVED ? "UNPROVED" : "ABSENT", units);
         if (pr.rows[k].state != SH_MODPIN_PINNED) say(&p, "  pin: row %s: %s", pr.rows[k].salt, pr.rows[k].why, NULL);
     }
     sh_cache_set_mods_root(author_root);

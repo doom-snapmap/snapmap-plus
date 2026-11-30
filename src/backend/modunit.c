@@ -812,15 +812,15 @@ static void uw_script_visit(uw *w, const unsigned char *t, size_t n)
     uw_lua_literals(w, (const char *)t, n, uw_literal_module, NULL);
 }
 
-/* A kept entityDef keeps the entry scripts attached to it, the entry scripts attached to none of the mod's defs
- * (one that binds a name only while it runs, or names none: kept with every object), and the enumerated decls
- * that name it. */
+/* A kept entityDef keeps the entry scripts that bind or name it and the enumerated decls that name it. A script
+ * that names none of the mod's defs, or binds a name only while it runs, belongs to no one object: the map unit
+ * carries it (uw_seed_map). */
 static void uw_def(uw *w, size_t i)
 {
     size_t s, k;
     for (s = 0; s < w->nscripts; s++) {
         uw_script *sc = &w->scripts[s];
-        int hit = !sc->ndefs || sc->dynamic;
+        int hit = 0;
         for (k = 0; k < sc->ndefs && !hit; k++) hit = sc->defs[k] == i;
         if (hit) uw_reach(w, sc->file);
     }
@@ -1084,17 +1084,6 @@ static char *uw_own_ns(const uw *w, const char *s)
     return out;
 }
 
-/* Whether a kept file is (or provides) `by`. */
-static int uw_holds(const uw *w, const char *by)
-{
-    size_t i;
-    for (i = 0; i < w->b->file_count; i++) {
-        const sh_mb_file *f = &w->b->files[i];
-        if (w->keep[i] && (!_stricmp(f->request, by) || (f->pname && !_stricmp(f->pname, by)))) return 1;
-    }
-    return 0;
-}
-
 static void uw_drain(uw *w)
 {
     for (;;) {
@@ -1275,11 +1264,7 @@ static void uw_setting_defaults(uw *w, mpj *share, const mpj *root)
     const mpj *settings = mpj_get(mpj_get(root, "editor"), "settings");
     const mpj *pinned = mpj_get(root, "mapSettingDefaults");
     mpj *map;
-    size_t i;
     if (!settings && !pinned) return;
-    for (i = 0; i < w->b->file_count; i++)
-        if (w->keep[i] && sh_mb_script_request(w->b->files[i].request, NULL, NULL) > 0) break;
-    if (i == w->b->file_count) return;
     map = mpj_new(MPJ_OBJ);
     if (!map) { w->oom = 1; return; }
     const mpj *source = settings ? settings : pinned;
@@ -1298,10 +1283,12 @@ static void uw_setting_defaults(uw *w, mpj *share, const mpj *root)
     else mpj_free(map);
 }
 
-/* The unit's share of the author's mod.json (modunit.h): only the keys the player's build and serving read
- * (requirements, strings, hud, companions, scenes, animation_events, attachment_tags), cut to the kept files where
- * entries name defs. Any other key changes nothing served, so it is left out and never moves the unit's hash. */
-static void uw_mod_share(uw *w, ub *o)
+/* The unit's share of the author's mod.json (modunit.h): only the keys the player's build and serving read. Every
+ * unit takes the strings its kept texts write and the hud, companions, scenes, animation_events and
+ * attachment_tags entries that name a kept file. The map unit also takes what is the mod's as a whole: its
+ * requirements and its map setting defaults. Any other key changes nothing served, so it is left out and never
+ * moves the unit's hash. *empty is 1 when the share holds nothing. */
+static void uw_mod_share(uw *w, ub *o, int map_unit, int *empty)
 {
     static const char *const presentation[] = { "name", "description", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
     char *text;
@@ -1314,7 +1301,7 @@ static void uw_mod_share(uw *w, ub *o)
     free(text);
     if (!root || root->type != MPJ_OBJ) { mpj_free(root); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
     share = mpj_new(MPJ_OBJ);
-    if (share) uw_setting_defaults(w, share, root);
+    if (share && map_unit) uw_setting_defaults(w, share, root);
     for (i = 0; share && i < root->n; i++) {
         const char *key = root->keys[i];
         mpj *v = root->items[i], *kept = NULL;
@@ -1354,8 +1341,8 @@ static void uw_mod_share(uw *w, ub *o)
                 if (v->items[k] && v->items[k]->type == MPJ_STR && uw_names_kept(w, v->items[k]->text) &&
                     !mpj_push(kept, mpj_clone(v->items[k])))
                     w->oom = 1;
-        } else if (!strcmp(key, "requirements")) {
-            kept = mpj_clone(v);   /* mod-wide: whole */
+        } else if (!strcmp(key, "requirements") && map_unit) {
+            kept = mpj_clone(v);   /* the mod's as a whole */
         } else {
             continue;   /* a key nothing serves ("version", a note): never part of the unit's identity */
         }
@@ -1365,6 +1352,7 @@ static void uw_mod_share(uw *w, ub *o)
     }
     if (!share) w->oom = 1;
     else ub_value(o, share);
+    *empty = share && !share->n;
     mpj_free(share);
     mpj_free(root);
 }
@@ -1378,14 +1366,15 @@ static int uw_ptr_cmp(const void *a, const void *b)
 
 static const char *uw_kind_word(int kind)
 {
-    return kind == SH_UNIT_TOYBOX ? "toybox" : kind == SH_UNIT_MODULE ? "module" : kind == SH_UNIT_MOD ? "mod" : "entity";
+    return kind == SH_UNIT_TOYBOX ? "toybox" : kind == SH_UNIT_MODULE ? "module" : kind == SH_UNIT_ASSET ? "asset" :
+           kind == SH_UNIT_MAP ? "map" : "entity";
 }
 
 static void uw_manifest(uw *w, sh_unit *u)
 {
     ub o = { 0 };
     size_t i;
-    int first = 1;
+    int first = 1, no_share = 0;
     /* the build's pointers the unit keeps, with where DOOM holds them */
     for (i = 0; i < w->b->file_count && !w->fail; i++) {
         const sh_mb_file *f = &w->b->files[i];
@@ -1421,7 +1410,7 @@ static void uw_manifest(uw *w, sh_unit *u)
         u->files++;
         u->bytes += f->size;
     }
-    ub_puts(&o, "],\"format\":1,\"game\":[");
+    ub_puts(&o, "],\"format\":2,\"game\":[");
     for (i = 0; i < w->nptrs; i++) {
         if (i) ub_put(&o, ",", 1);
         ub_put(&o, "{", 1);
@@ -1436,7 +1425,8 @@ static void uw_manifest(uw *w, sh_unit *u)
     }
     u->pointers = w->nptrs;
     ub_puts(&o, "],\"mod\":");
-    uw_mod_share(w, &o);
+    uw_mod_share(w, &o, u->kind == SH_UNIT_MAP, &no_share);
+    u->empty = u->kind == SH_UNIT_MAP && !u->files && !u->pointers && no_share;
     ub_puts(&o, ",\"root\":{\"kind\":");
     ub_cstr(&o, uw_kind_word(u->kind));
     ub_puts(&o, ",\"name\":");
@@ -1495,9 +1485,10 @@ void sh_unit_free(sh_unit *u)
     memset(u, 0, sizeof *u);
 }
 
-/* The root's file for a placed name: the mod's file that provides it (a module, a Toybox row or an entityDef,
- * in that order), by its engine name, its request, or its author name. */
-static long uw_root_file(const uw *w, const char *name, int *kind, int *absent)
+/* The root's file for a name a map spells: the mod's file that provides it as an object (a module, a Toybox row
+ * or an entityDef, in that order), by its engine name, its request, or its author name; *kind is its root kind.
+ * -1 when no object of the mod has the name. */
+static long uw_object_file(const uw *w, const char *name, int *kind)
 {
     static const struct { const char *type; int kind; } order[] = {
         { "snapModule", SH_UNIT_MODULE }, { "snapEditorEntityDef", SH_UNIT_TOYBOX }, { "entityDef", SH_UNIT_ENTITY } };
@@ -1505,15 +1496,12 @@ static long uw_root_file(const uw *w, const char *name, int *kind, int *absent)
     size_t i;
     int t;
     long hit = -1;
-    *absent = own && (engine || uw_ns_at(name, strlen(name), w->salt, w->sl));
     for (t = 0; t < 3 && hit < 0; t++)
         for (i = 0; i < w->b->file_count && hit < 0; i++) {
             const sh_mb_file *f = &w->b->files[i];
-            if (f->absent || f->cls == SH_MB_CLASS_EDITOR) continue;
+            if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !uw_is(f, order[t].type)) continue;
             if ((f->pname && ((own && !_stricmp(f->pname, own)) || (engine && !_stricmp(f->pname, engine)))) ||
                 (own && !_stricmp(f->request, own)) || !_stricmp(f->path, name)) {
-                *absent = 0;
-                if (!uw_is(f, order[t].type)) continue;
                 hit = (long)i;
                 *kind = order[t].kind;
             }
@@ -1523,70 +1511,173 @@ static long uw_root_file(const uw *w, const char *name, int *kind, int *absent)
     return hit;
 }
 
-int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
-               char **why)
+/* The author name of a file: its path without its extension. malloc'd. */
+static char *uw_author_name(const sh_mb_file *f)
 {
-    uw w;
-    size_t i, k;
-    int ok = 0, whole, absent = 0;
-    long root = -1;
-    if (why) *why = NULL;
-    if (out) memset(out, 0, sizeof *out);
-    if (!b || !folder || !name || !env || !env->game || !out || !sh_salt_valid(b->id, strlen(b->id))) {
-        if (why) *why = sh_text("no mod or no name was given");
-        return 0;
-    }
-    memset(&w, 0, sizeof w);
-    w.b = b;
-    w.folder = folder;
-    w.env = env;
-    w.salt = b->id;
-    w.sl = strlen(b->id);
-    w.spell = b->spelled[0] ? b->spelled : b->id;
-    w.current = -1;
-    w.keep = (unsigned char *)calloc(b->file_count + 1, 1);
-    w.queue = (size_t *)calloc(b->file_count + 1, sizeof *w.queue);
-    w.from = (long *)calloc(b->file_count + 1, sizeof *w.from);
-    if (!w.keep || !w.queue || !w.from || !uw_index(&w)) { w.oom = 1; goto done; }
-    if (w.fail) goto done;
+    char *name = sh_text(f->path), *dot;
+    if (name && (dot = strrchr(name, '.')) != NULL && !strchr(dot, '/')) *dot = 0;
+    return name;
+}
 
-    whole = !strcmp(name, SH_UNIT_WHOLE);
-    if (whole) {
-        out->kind = SH_UNIT_MOD;
-        out->root = sh_text(SH_UNIT_WHOLE);
-        for (i = 0; i < b->file_count; i++) if (b->files[i].cls != SH_MB_CLASS_EDITOR) uw_reach(&w, i);
-    } else {
-        char *rn, *dot;
-        if ((root = uw_root_file(&w, name, &out->kind, &absent)) < 0) {
-            if (absent) {
-                /* An inline asset, including a cooked image alias, can require the whole unit without being an object. */
-                uw_reach_name(&w, name, strlen(name));
-                for (i = 0; i < w.qtail; i++) {
-                    const sh_mb_file *f = &b->files[w.queue[i]];
-                    if (!f->absent && f->cls != SH_MB_CLASS_EDITOR) { absent = 0; break; }
-                }
-            }
-            w.fail = sh_textf("%s is none of this mod's objects", name);
-            goto done;
+/* The root's file for a name that is no object: the first file of the mod, in the build's order, whose name key
+ * is that of `name` (a name a map spells, in the engine's or the author's spelling, or an author path). Its key
+ * goes to *key (the caller frees it); a file the engine names outside the mod's namespace (a sound bank) is found
+ * by its author path alone and has no key. -1 when no file of the mod has the name. */
+static long uw_asset_file(const uw *w, const char *name, char **key)
+{
+    char *engine = sh_ma_engine_name(w->salt, name, strlen(name)), *own = uw_own_ns(w, name), *k = NULL;
+    long hit = -1;
+    size_t i, at;
+    *key = NULL;
+    if (own) k = sh_unit_key(own, strlen(own), w->salt, w->salt);
+    if (!k && engine) k = sh_unit_key(engine, strlen(engine), w->salt, w->salt);
+    free(engine);
+    free(own);
+    if (k) {
+        at = uw_lower_bound(w->keys, w->nkeys, k);
+        for (; at < w->nkeys && !strcmp(w->keys[at].key, k); at++) {
+            const sh_mb_file *f = &w->b->files[w->keys[at].file];
+            if (f->absent || f->cls == SH_MB_CLASS_EDITOR) continue;
+            if (hit < 0 || w->keys[at].file < (size_t)hit) hit = (long)w->keys[at].file;
         }
-        rn = sh_text(b->files[root].path);
-        if (rn && (dot = strrchr(rn, '.')) != NULL && !strchr(dot, '/')) *dot = 0;
-        out->root = rn;
-        uw_reach(&w, (size_t)root);
-        if (out->kind == SH_UNIT_ENTITY && w.owned[root]) uw_rows_of(&w, w.owned[root]);
+        if (hit >= 0) { *key = k; return hit; }
+        free(k);
     }
-    if (!out->root) { w.oom = 1; goto done; }
-    /* What travels wherever the mod is used: the DOOM files it changes, the DOOM files its folder holds unchanged
-     * (a surface, kept as a pointer), and the enumerated decls naming none of its defs; a surface derived from a
-     * need (no file in the folder) comes with what needs it. */
+    /* an author path, with or without its extension */
+    for (i = 0; hit < 0 && i < w->b->file_count; i++) {
+        const sh_mb_file *f = &w->b->files[i];
+        char *author = uw_author_name(f);
+        if (!f->absent && f->cls != SH_MB_CLASS_EDITOR && author && (!_stricmp(f->path, name) || !_stricmp(author, name))) {
+            hit = (long)i;
+            if (w->owned[i]) *key = sh_text(w->owned[i]);
+        }
+        free(author);
+    }
+    return hit;
+}
+
+/* Set a walker up over a build: its index, an empty kept set and queue. 0 with w->fail or w->oom set. */
+static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_unit_env *env)
+{
+    memset(w, 0, sizeof *w);
+    w->b = b;
+    w->folder = folder;
+    w->env = env;
+    w->salt = b->id;
+    w->sl = strlen(b->id);
+    w->spell = b->spelled[0] ? b->spelled : b->id;
+    w->current = -1;
+    w->keep = (unsigned char *)calloc(b->file_count + 1, 1);
+    w->queue = (size_t *)calloc(b->file_count + 1, sizeof *w->queue);
+    w->from = (long *)calloc(b->file_count + 1, sizeof *w->from);
+    if (!w->keep || !w->queue || !w->from || !uw_index(w)) { w->oom = 1; return 0; }
+    return !w->fail;
+}
+
+static void uw_close(uw *w)
+{
+    size_t i;
+    free(w->fail);
+    if (w->owned) for (i = 0; i < w->b->file_count; i++) free(w->owned[i]);
+    if (w->bank) for (i = 0; i < w->b->file_count; i++) free(w->bank[i].v);
+    if (w->scripts) for (i = 0; i < w->nscripts; i++) free(w->scripts[i].defs);
+    if (w->enums) for (i = 0; i < w->nenums; i++) free(w->enums[i].defs);
+    for (i = 0; i < w->nptrs; i++) { free(w->ptrs[i].at); free(w->ptrs[i].path); free(w->ptrs[i].source); }
+    free(w->ptrs);
+    free(w->owned);
+    free(w->bank);
+    free(w->scripts);
+    free(w->enums);
+    free(w->keys);
+    free(w->reqs);
+    free(w->fams);
+    free(w->keep);
+    free(w->from);
+    free(w->events);
+    free(w->queue);
+    uw_list_free(&w->looked);
+    uw_list_free(&w->strings);
+}
+
+/* What the mod's objects carry between them: per file of the build, 1 when the unit of some object a map can
+ * place (a module, a Toybox row or an entityDef the mod adds) keeps it. malloc'd; NULL with `of`'s fail or oom set. */
+static unsigned char *uw_objects_keep(uw *of)
+{
+    static const char *const types[] = { "snapModule", "snapEditorEntityDef", "entityDef" };
+    unsigned char *keep = NULL;
+    uw w;
+    size_t i;
+    int t;
+    if (uw_open(&w, of->b, of->folder, of->env)) {
+        for (t = 0; t < 3; t++)
+            for (i = 0; i < w.b->file_count && !w.fail; i++) {
+                const sh_mb_file *f = &w.b->files[i];
+                if (f->absent || f->cls != SH_MB_CLASS_ADD || !uw_is(f, types[t])) continue;
+                uw_reach(&w, i);
+                if (t == 2 && w.owned[i]) uw_rows_of(&w, w.owned[i]);
+            }
+        uw_drain(&w);
+    }
+    if (w.fail) { if (!of->fail) { of->fail = w.fail; w.fail = NULL; } }
+    else if (w.oom) of->oom = 1;
+    else { keep = w.keep; w.keep = NULL; }
+    uw_close(&w);
+    return keep;
+}
+
+/* Seed the files mod.json's hud, scenes and companions entries name that no object's unit keeps: an entry an object
+ * carries travels with that object, and one no object carries is the mod's as a whole. */
+static void uw_seed_unclaimed(uw *w)
+{
+    static const char *const maps[] = { "hud", "companions", "scenes", NULL };
+    unsigned char *claimed = NULL;
+    char *text;
+    size_t len = 0, i;
+    mpj *root;
+    int m, k;
+    text = sh_mb_read_unit_source(w->b, w->folder, &len);
+    if (!text) return;   /* uw_mod_share reports a mod.json that does not read */
+    root = mpj_parse(text, len);
+    free(text);
+    for (m = 0; root && root->type == MPJ_OBJ && maps[m] && !w->fail && !w->oom; m++) {
+        const mpj *v = mpj_get(root, maps[m]);
+        for (k = 0; v && v->type == MPJ_OBJ && k < v->n && !w->fail && !w->oom; k++) {
+            size_t n = 0;
+            char *raw = ub_unescape(v->keys[k], &n), *engine;
+            if (!raw) { w->oom = 1; break; }
+            engine = sh_ma_engine_name(w->salt, raw, n);
+            for (i = 0; i < w->b->file_count; i++) {
+                const sh_mb_file *f = &w->b->files[i];
+                if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !f->pname || _stricmp(f->pname, engine ? engine : raw)) continue;
+                if (!claimed && !(claimed = uw_objects_keep(w))) break;
+                if (!claimed[i]) uw_reach(w, i);
+            }
+            free(engine);
+            free(raw);
+        }
+    }
+    mpj_free(root);
+    free(claimed);
+}
+
+/* The map unit's seeds: what the mod gives every map that uses it, whatever the map places. The DOOM files it
+ * changes and the DOOM files its folder holds unchanged (a surface, kept as a pointer); the enumerated decls
+ * naming none of its defs (the game finds them by enumeration); the md6Defs mod.json gives DOOM's player body
+ * events and tags from; the entry scripts no one object owns: one that names none of the mod's defs, and one
+ * that binds a name only while it runs, which may drive any of them; and the files mod.json's hud, scenes and
+ * companions name that no object's unit carries. */
+static void uw_seed_map(uw *w)
+{
+    const sh_mb_bundle *b = w->b;
+    size_t i;
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         if (f->absent || f->cls == SH_MB_CLASS_EDITOR) continue;
-        if (f->cls == SH_MB_CLASS_REPLACE || f->cls == SH_MB_CLASS_SURFACE) uw_reach(&w, i);
+        if (f->cls == SH_MB_CLASS_REPLACE || f->cls == SH_MB_CLASS_SURFACE) uw_reach(w, i);
     }
-    for (i = 0; i < w.nenums; i++) if (!w.enums[i].ndefs) uw_reach(&w, w.enums[i].file);
-    /* The md6Defs mod.json gives DOOM's player body events and tags from (animation_events, attachment_tags):
-     * the product adds them to the player of every map that uses the mod. */
+    for (i = 0; i < w->nenums; i++) if (!w->enums[i].ndefs) uw_reach(w, w->enums[i].file);
+    for (i = 0; i < w->nscripts; i++)
+        if (!w->scripts[i].ndefs || w->scripts[i].dynamic) uw_reach(w, w->scripts[i].file);
     if (b->extra) {
         static const char *const lists[] = { "animation_events", "attachment_tags", NULL };
         mpj *extra = mpj_parse(b->extra, strlen(b->extra));
@@ -1596,30 +1687,63 @@ int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, cons
             for (e = 0; list && list->type == MPJ_ARR && e < list->n; e++)
                 for (i = 0; list->items[e]->type == MPJ_STR && i < b->file_count; i++)
                     if (uw_is(&b->files[i], "md6Def") && b->files[i].pname && !_stricmp(b->files[i].pname, list->items[e]->text))
-                        uw_reach(&w, i);
+                        uw_reach(w, i);
         }
         mpj_free(extra);
     }
-    uw_drain(&w);
-    /* What players asked for: with the unit that holds the decl that asked, until nothing more joins. */
-    for (;;) {
-        size_t before = w.qtail;
-        for (k = 0; k < env->asked_count && !w.fail && !w.oom; k++) {
-            char *req, *by = NULL;
-            if (!env->asked[k].request || !env->asked[k].request[0]) continue;
-            if (env->asked[k].by && env->asked[k].by[0]) {
-                if (!(by = uw_own_ns(&w, env->asked[k].by))) { w.oom = 1; break; }
-                if (!uw_holds(&w, by)) { free(by); continue; }
-                free(by);
-            }
-            if (!(req = uw_own_ns(&w, env->asked[k].request))) { w.oom = 1; break; }
-            uw_reach_request(&w, req);
-            if (!sh_mb_vt_member(req, NULL, NULL)) uw_reach_name(&w, req, strlen(req));
-            free(req);
-        }
-        uw_drain(&w);
-        if (w.qtail == before || w.fail || w.oom) break;
+    uw_seed_unclaimed(w);
+}
+
+/* Seed the walk from the root `name` names and set the unit's kind and root name. 0 with w->fail when no file of
+ * the mod has the name (*absent 1). */
+static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
+{
+    const size_t al = sizeof SH_UNIT_ROOT_ASSET - 1;
+    long root;
+    char *key = NULL, *author;
+    if (!strcmp(name, SH_UNIT_ROOT_MAP)) {
+        out->kind = SH_UNIT_MAP;
+        out->root = sh_text(SH_UNIT_ROOT_MAP);
+        uw_seed_map(w);
+        return 1;
     }
+    if (strncmp(name, SH_UNIT_ROOT_ASSET, al) && (root = uw_object_file(w, name, &out->kind)) >= 0) {
+        out->root = uw_author_name(&w->b->files[root]);
+        uw_reach(w, (size_t)root);
+        if (out->kind == SH_UNIT_ENTITY && w->owned[root]) uw_rows_of(w, w->owned[root]);
+        return 1;
+    }
+    /* An asset: the file of that name and what spelling the name reaches, as for a name in any text. */
+    if ((root = uw_asset_file(w, strncmp(name, SH_UNIT_ROOT_ASSET, al) ? name : name + al, &key)) < 0) {
+        *absent = 1;
+        w->fail = sh_textf("%s is not in this mod", name);
+        return 0;
+    }
+    out->kind = SH_UNIT_ASSET;
+    author = uw_author_name(&w->b->files[root]);
+    out->root = author ? sh_textf(SH_UNIT_ROOT_ASSET "%s", author) : NULL;
+    free(author);
+    if (key) uw_reach_spelled(w, key);
+    else uw_reach(w, (size_t)root);
+    free(key);
+    return 1;
+}
+
+int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
+               char **why)
+{
+    uw w;
+    int ok = 0, absent = 0;
+    if (why) *why = NULL;
+    if (out) memset(out, 0, sizeof *out);
+    if (!b || !folder || !name || !env || !env->game || !out || !sh_salt_valid(b->id, strlen(b->id))) {
+        if (why) *why = sh_text("no mod or no name was given");
+        return 0;
+    }
+    if (!uw_open(&w, b, folder, env)) goto done;
+    if (!uw_seed(&w, name, out, &absent)) goto done;
+    if (!out->root) { w.oom = 1; goto done; }
+    uw_drain(&w);
     if (w.fail || w.oom) goto done;
     uw_prove(&w);
     if (w.fail) goto done;
@@ -1638,26 +1762,7 @@ done:
         sh_unit_free(out);
         out->absent_root = absent;
     }
-    free(w.fail);
-    if (w.owned) for (i = 0; i < b->file_count; i++) free(w.owned[i]);
-    if (w.bank) for (i = 0; i < b->file_count; i++) free(w.bank[i].v);
-    if (w.scripts) for (i = 0; i < w.nscripts; i++) free(w.scripts[i].defs);
-    if (w.enums) for (i = 0; i < w.nenums; i++) free(w.enums[i].defs);
-    for (i = 0; i < w.nptrs; i++) { free(w.ptrs[i].at); free(w.ptrs[i].path); free(w.ptrs[i].source); }
-    free(w.ptrs);
-    free(w.owned);
-    free(w.bank);
-    free(w.scripts);
-    free(w.enums);
-    free(w.keys);
-    free(w.reqs);
-    free(w.fams);
-    free(w.keep);
-    free(w.from);
-    free(w.events);
-    free(w.queue);
-    uw_list_free(&w.looked);
-    uw_list_free(&w.strings);
+    uw_close(&w);
     return ok;
 }
 

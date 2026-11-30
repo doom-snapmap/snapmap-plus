@@ -2653,7 +2653,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function pfKindOf(folder, name) { return prefabKinds[(folder ? folder + '/' : '') + name] || 'objects'; }
   // --- prefab kind ---
   // The host classifies a prefab by its file's top-level ~type (idSnapMap: modules, with or without
-  // a snapmapPlus block; idSnapEntityPrefab: objects) and says so in prefabKind; the view's "kind"
+  // a snapmap-plus block; idSnapEntityPrefab: objects) and says so in prefabKind; the view's "kind"
   // is the fallback for a message that carries none.
   function pfKindOfDetail(d, meta) {
     if (d && (d.prefabKind === 'modules' || d.prefabKind === 'objects')) return d.prefabKind;
@@ -2833,7 +2833,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function pfModState(m, mapState) {
     if (m.installed !== true) return {text: m.state === 'incomplete' ? 'Content incomplete' : 'Missing content', missing: true, inMap: false};
     var s = mapState && m.salt ? mapState(m.salt) : null;
-    if (s && (s.state === 'whole' || s.state === 'objects' || s.state === 'needed')) return {text: 'In this map', missing: false, inMap: true};
+    if (s && (s.state === 'map' || s.state === 'objects' || s.state === 'needed')) return {text: 'In this map', missing: false, inMap: true};
     if (s && s.state === 'out') return {text: 'Not in this map', missing: false, inMap: false};
     return {text: 'Content ready', missing: false, inMap: false};
   }
@@ -2996,7 +2996,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     item.scrollIntoView({block: 'nearest'});
   }
 
-  // Prefab Details combines the selected file's scene/count with its details view: the file's snapmapPlus
+  // Prefab Details combines the selected file's scene/count with its details view: the file's snapmap-plus
   // block (description, tags, summary, mods), or the read-only sidecar of a prefab saved before the block.
   // The aggregate count is intentionally the only metadata summary and lives inside the preview overlay.
   function renderPrefabDetail(d) {
@@ -6674,7 +6674,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var name = document.getElementById('pcName').value; if (!name) return;
     showConfirm('Delete "' + name + '"? Its file goes to the Windows Recycle Bin.', function(){ post({cmd:'deletePrefab', name: name, folder: selectedPrefabFolder}); }, 'Delete prefab', 'Delete');
   });
-  // Description and tags live in the prefab file's own snapmapPlus block, which every reader strips
+  // Description and tags live in the prefab file's own snapmap-plus block, which every reader strips
   // before the engine sees the file. Save changed metadata on blur; clearing both fields clears them.
   var metaBaseline = null;   // desc+tags signature of the LOADED selection; null = nothing loaded
   function parseTagsInput(v) {

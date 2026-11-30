@@ -2,7 +2,7 @@
  * (tests/prefab_host_test.cpp): Create's precheck (PrefabPopulate refuses a hovered entity outside the selection
  * like an empty selection, so the host tells them apart) and the live Limits gate. A prefab's kind is its top-level
  * "~type" (idSnapMap = module, idSnapEntityPrefab = object); the list reads a file's tail, where the engine writes
- * "~type" second to last, so the last one before the snapmapPlus block is the top-level one. */
+ * "~type" second to last, so the last one before the snapmap-plus block is the top-level one. */
 #ifndef SNAPMAP_PLUS_PREFAB_HOST_H
 #define SNAPMAP_PLUS_PREFAB_HOST_H
 

@@ -27,23 +27,17 @@ static void *g_read_ctx;
 static sh_unit_game_fn g_game = sh_modpin_game_installed;
 static void *g_game_ctx;
 
-/* The units already computed, by build and placed name: a publish computes them before its save (modpublish.c) and
- * the save pins from here at once. Process-wide, under its lock; an entry stays valid while its build does (a build is
- * named by its hash). The asked requests change a unit, so a new set of them empties it. */
+/* The units already computed, by build and the name asked (a placed name or a root): a publish computes them before
+ * its save (modpublish.c) and the save pins from here at once. Process-wide, under its lock; an entry stays valid
+ * while its build does (a build is named by its hash). */
 typedef struct mpn_memo {
     char build[SH_MB_HASH_HEX + 1], unit[SH_MB_HASH_HEX + 1];
     char *name, *root, *banks; /* consecutive NUL-terminated author paths followed by an empty string */
+    int empty;                 /* sh_unit.empty */
 } mpn_memo;
 static mpn_memo *g_memo;
 static size_t g_nmemo, g_cmemo;
 static SRWLOCK g_memo_lock = SRWLOCK_INIT;
-typedef struct mpn_observations {
-    volatile LONG refs;
-    size_t count;
-    sh_unit_asked rows[];
-} mpn_observations;
-static mpn_observations *g_asked;
-static volatile LONG g_asked_revision;
 
 static mpn_memo *mpn_find(const char *build, const char *name)
 {
@@ -53,7 +47,7 @@ static mpn_memo *mpn_find(const char *build, const char *name)
     return NULL;
 }
 
-static int mpn_memo_find(const char *build, const char *name, char unit[SH_MB_HASH_HEX + 1], char **root)
+static int mpn_memo_find(const char *build, const char *name, char unit[SH_MB_HASH_HEX + 1], char **root, int *empty)
 {
     mpn_memo *m;
     int hit = 0;
@@ -62,6 +56,7 @@ static int mpn_memo_find(const char *build, const char *name, char unit[SH_MB_HA
     if (m) {
         strcpy_s(unit, SH_MB_HASH_HEX + 1, m->unit);
         *root = sh_text(m->root);
+        if (empty) *empty = m->empty;
         hit = *root != NULL;
     }
     ReleaseSRWLockShared(&g_memo_lock);
@@ -87,17 +82,18 @@ static char *mpn_bank_paths(const sh_mb_bundle *b, const sh_unit *u)
     return paths;
 }
 
-static void mpn_memo_put(const sh_mb_bundle *b, const char *name, const sh_unit *u, LONG revision)
+static void mpn_memo_put(const sh_mb_bundle *b, const char *name, const sh_unit *u)
 {
     mpn_memo m = {0};
     m.name = sh_text(name);
     m.root = sh_text(u->root);
     m.banks = mpn_bank_paths(b, u);
+    m.empty = u->empty;
     if (!m.name || !m.root || !m.banks) goto done;
     strcpy_s(m.build, sizeof m.build, b->hash);
     strcpy_s(m.unit, sizeof m.unit, u->hash);
     AcquireSRWLockExclusive(&g_memo_lock);
-    if (revision == g_asked_revision && !mpn_find(b->hash, name)) {
+    if (!mpn_find(b->hash, name)) {
         if (g_nmemo == g_cmemo) {
             size_t c = g_cmemo ? g_cmemo * 2 : 64;
             mpn_memo *g = (mpn_memo *)realloc(g_memo, c * sizeof *g);
@@ -113,63 +109,13 @@ done:
     free(m.name); free(m.root); free(m.banks);
 }
 
-static void mpn_release(mpn_observations *a)
-{
-    if (a && !InterlockedDecrement(&a->refs)) {
-        for (size_t i = 0; i < a->count; ++i) {
-            free((void *)a->rows[i].request);
-            free((void *)a->rows[i].by);
-        }
-        free(a);
-    }
-}
-
-void sh_modpin_set_asked(const sh_unit_asked *asked, size_t n)
-{
-    mpn_observations *next = NULL, *old;
-    if (n) {
-        if (!asked || n > (SIZE_MAX - sizeof *next) / sizeof *asked) return;
-        next = (mpn_observations *)calloc(1, sizeof *next + n * sizeof *asked);
-        if (!next) return;
-        next->refs = 1;
-        next->count = n;
-        for (size_t i = 0; i < n; ++i) {
-            if ((asked[i].request && !(next->rows[i].request = sh_text(asked[i].request))) ||
-                (asked[i].by && !(next->rows[i].by = sh_text(asked[i].by)))) {
-                mpn_release(next);
-                return;
-            }
-        }
-    }
-    AcquireSRWLockExclusive(&g_memo_lock);
-    old = g_asked;
-    g_asked = next;
-    for (size_t i = 0; i < g_nmemo; i++) { free(g_memo[i].name); free(g_memo[i].root); free(g_memo[i].banks); }
-    g_nmemo = 0;
-    InterlockedIncrement(&g_asked_revision);
-    ReleaseSRWLockExclusive(&g_memo_lock);
-    mpn_release(old);
-}
-
-long sh_modpin_asked_revision(void) { return InterlockedCompareExchange(&g_asked_revision, 0, 0); }
-
 static int mpn_compute(const sh_mb_bundle *b, const char *folder, const char *name, sh_unit *u, char **why)
 {
     sh_unit_env env;
-    mpn_observations *a;
-    LONG revision;
     int ok;
-    AcquireSRWLockShared(&g_memo_lock);
-    revision = g_asked_revision;
-    a = g_asked;
-    if (a) InterlockedIncrement(&a->refs);
-    ReleaseSRWLockShared(&g_memo_lock);
     env.game = g_game; env.game_context = g_game_ctx;
-    env.asked = a ? a->rows : NULL;
-    env.asked_count = a ? a->count : 0;
     ok = sh_unit_of(b, folder, name, &env, u, why);
-    mpn_release(a);
-    if (ok) mpn_memo_put(b, name, u, revision);
+    if (ok) mpn_memo_put(b, name, u);
     return ok;
 }
 
@@ -180,7 +126,7 @@ static int mpn_unit_of(const sh_mb_bundle *b, const char *folder, const char *na
 {
     char unit[SH_MB_HASH_HEX + 1], *root = NULL;
     memset(u, 0, sizeof *u);
-    if (mpn_memo_find(b->hash, name, unit, &root)) {
+    if (mpn_memo_find(b->hash, name, unit, &root, &u->empty)) {
         size_t len = 0;
         char *manifest = NULL;
         if (content_root) {
@@ -291,14 +237,15 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
     return found;
 }
 
-int sh_modpin_object_banks(const sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context)
+int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context)
 {
     sh_mb_bundle b = {0};
     char *folder = NULL;
     int ok = 1;
-    if (!row || !build || !visit || !row->names || !row->name_count) return 0;
-    for (size_t i = 0; i < row->name_count; ++i) {
-        const char *name = row->names[i];
+    if (!row || !build || !visit) return 0;
+    /* each placed root, then the mod's map unit, which every row of the mod carries */
+    for (size_t i = 0; i <= row->name_count && ok; ++i) {
+        const char *name = i < row->name_count ? row->names[i] : SH_UNIT_ROOT_MAP;
         sh_unit u = {0};
         char *why = NULL;
         if (!name || !name[0]) { ok = 0; break; }
@@ -313,7 +260,6 @@ int sh_modpin_object_banks(const sh_modmanifest_row *row, const char *build, sh_
         ok = mpn_compute(&b, folder, name, &u, &why) && mpn_visit_banks(build, name, visit, context);
         sh_unit_free(&u);
         free(why);
-        if (!ok) break;
     }
     free(folder);
     sh_mb_free(&b);
@@ -397,16 +343,19 @@ static void mpn_result(sh_modpin_row_result *out, const sh_modmanifest_row *row,
     out->why = why ? sh_text(why) : NULL;
 }
 
+/* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's map unit, which
+ * a row carries when it asks for it (uses_map) or when it holds anything. A root no file of the build has is
+ * frozen as unavailable. A root whose unit does not prove is frozen the same on a publish; an export stops there
+ * and the row stays local. */
 static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len, const char *content_root,
                        sh_modpin_row_result *out, int publish)
 {
     sh_mb_bundle b;
     sh_unit *units = NULL;
     const char **roots = NULL, **hashes = NULL;
-    char *folder = NULL, *why = NULL, *fail = NULL, *display = NULL;
+    char *folder = NULL, *why = NULL, *display = NULL;
     size_t n = 0, cap, i;
-    sh_modmanifest_row unproved = {0};
-    int state = -1, whole_only = 0;
+    int state = -1;
     if (!row) return -1;
     if (row->pinned || !_stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) {
         mpn_result(out, row, SH_MODPIN_PINNED, row->unit_count, row->size, NULL);
@@ -430,49 +379,30 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     roots = (const char **)calloc(cap, sizeof *roots);
     hashes = (const char **)calloc(cap, sizeof *hashes);
     if (!units || !roots || !hashes) goto done;
-    /* Each placed object's unit; a map-level row adds the whole build. */
-    for (i = 0; i < row->name_count; i++) {
+    for (i = 0; i <= row->name_count; i++) {
+        const char *name = i < row->name_count ? row->names[i] : SH_UNIT_ROOT_MAP;
         size_t k;
         int dup = 0;
-        if (!row->names[i] || !row->names[i][0]) continue;
-        if (!mpn_unit_of(&b, folder, row->names[i], &units[n], content_root, &why)) {
-            if (publish && units[n].absent_root) {
-                if (!sh_modmanifest_row_add_missing(row, row->names[i])) goto done;
-                free(why);
-                why = NULL;
-                continue;
+        if (!name || !name[0]) continue;
+        if (!mpn_unit_of(&b, folder, name, &units[n], content_root, &why)) {
+            if (!units[n].absent_root)
+                mpn_logf("MODS: pin: %s of %s did not make a unit (%s)", name, b.name ? b.name : row->salt, why ? why : "?");
+            if (!publish && !units[n].absent_root) {
+                mpn_result(out, row, SH_MODPIN_UNPROVED, 0, 0, why);
+                state = SH_MODPIN_UNPROVED;
+                goto done;
             }
-            if (!fail) fail = sh_textf("%s: %s", row->names[i], why ? why : "the unit did not prove");
+            if (!sh_modmanifest_row_add_missing(row, name)) goto done;
             free(why);
             why = NULL;
-            whole_only = 1;
-            if (!publish) break;
-            if (!sh_modmanifest_row_add_name(&unproved, row->names[i])) goto done;
             continue;
         }
+        /* A mod that gives a map nothing puts no map unit in a row that did not ask for one, unless the row would
+         * then name nothing at all. */
+        if (i == row->name_count && units[n].empty && !row->uses_map && (n || row->missing_count)) dup = 1;
         for (k = 0; k < n && !dup; k++) dup = !strcmp(units[k].hash, units[n].hash);
         if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
         n++;
-    }
-    if (whole_only || row->attached || (!n && !row->unavailable)) {
-        if (!mpn_unit_of(&b, folder, SH_UNIT_WHOLE, &units[n], content_root, &why)) {
-            mpn_logf("MODS: pin: %s could not be pinned as a whole (%s)", b.name ? b.name : row->salt, why ? why : "?");
-            if (!publish || !n) {
-                if (publish && !sh_modmanifest_freeze_local(row)) goto done;
-                mpn_result(out, row, SH_MODPIN_ABSENT, 0, 0, why);
-                state = SH_MODPIN_ABSENT;
-                goto done;
-            }
-            for (i = 0; i < unproved.name_count; i++)
-                if (!sh_modmanifest_row_add_missing(row, unproved.names[i])) goto done;
-            if (row->attached && !sh_modmanifest_row_add_missing(row, "*")) goto done;
-            whole_only = 0;
-        } else if (whole_only && n) {
-            for (i = 0; i < n; i++) sh_unit_free(&units[i]);
-            units[0] = units[n];
-            memset(&units[n], 0, sizeof units[n]);
-            n = 1;
-        } else n++;
     }
     for (i = 0; i < n; i++) {
         if (!mpn_store(&units[i], content_root)) goto done;
@@ -484,18 +414,14 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     if (display && display[0]) (void)sh_modmanifest_row_set_name(row, display);
     row->size = mpn_bytes(units, n);
     if (map_json && len) (void)sh_cache_row_record_modules(row, map_json, len, mpn_read, NULL);
-    state = whole_only ? SH_MODPIN_WHOLE : SH_MODPIN_PINNED;
-    if (whole_only) mpn_logf("MODS: pin: %s's object %s did not make a unit of its own; the row carries the whole mod",
-                             b.name ? b.name : row->salt, fail ? fail : "?");
-    mpn_result(out, row, state, n, row->size, whole_only ? fail : NULL);
+    state = SH_MODPIN_PINNED;
+    mpn_result(out, row, state, n, row->size, NULL);
 done:
     if (state < 0 && out) mpn_result(out, row, SH_MODPIN_ABSENT, 0, 0, "the content cache could not be written");
     for (i = 0; units && i < cap; i++) sh_unit_free(&units[i]);
     free(units);
     free((void *)roots);
     free((void *)hashes);
-    sh_modmanifest_row_free(&unproved);
-    free(fail);
     free(display);
     free(folder);
     free(why);
@@ -518,6 +444,90 @@ void sh_modpin_record_modules(sh_modmanifest_row *row, const char *map_json, siz
 {
     if (map_json && len && !row->modules)
         (void)sh_cache_row_record_modules(row, map_json, len, mpn_read, NULL);
+}
+
+/* What a set of units carries, whatever way they slice it: one "<path>\t<sha256>" line per file and per pointer. */
+typedef struct mpn_content { char **v; size_t n, cap; int bad; } mpn_content;
+
+static void mpn_content_free(mpn_content *c)
+{
+    for (size_t i = 0; i < c->n; i++) free(c->v[i]);
+    free(c->v);
+    memset(c, 0, sizeof *c);
+}
+
+static void mpn_content_add(mpn_content *c, const char *manifest, size_t len)
+{
+    static const char *const lists[] = { "files", "game" };
+    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
+    if (!m || m->type != MPJ_OBJ) { c->bad = 1; mpj_free(m); return; }
+    for (int l = 0; l < 2 && !c->bad; l++) {
+        const mpj *list = mpj_get(m, lists[l]);
+        for (int i = 0; list && list->type == MPJ_ARR && i < list->n && !c->bad; i++) {
+            const mpj *path = mpj_get(list->items[i], "path"), *sha = mpj_get(list->items[i], "sha256");
+            char *line;
+            if (!path || path->type != MPJ_STR || !sha || sha->type != MPJ_STR) { c->bad = 1; break; }
+            if (c->n == c->cap) {
+                size_t cap = c->cap ? c->cap * 2 : 64;
+                char **g = (char **)realloc(c->v, cap * sizeof *g);
+                if (!g) { c->bad = 1; break; }
+                c->v = g;
+                c->cap = cap;
+            }
+            if (!(line = sh_textf("%s\t%s", path->text, sha->text))) { c->bad = 1; break; }
+            c->v[c->n++] = line;
+        }
+    }
+    mpj_free(m);
+}
+
+static int mpn_line_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* Sort and drop repeats; the count left. */
+static size_t mpn_content_set(mpn_content *c)
+{
+    size_t out = 0;
+    if (c->n) qsort(c->v, c->n, sizeof *c->v, mpn_line_cmp);
+    for (size_t i = 0; i < c->n; i++) {
+        if (out && !strcmp(c->v[out - 1], c->v[i])) { free(c->v[i]); continue; }
+        c->v[out++] = c->v[i];
+    }
+    c->n = out;
+    return out;
+}
+
+/* 1 when the row's pinned units and the installed build's units of the same roots, with its map unit, carry the same
+ * files and pointers. A unit an earlier version made slices a mod another way (an object's unit also held what is
+ * now the map unit's), so its hash says nothing of whether the content changed. 0 when they differ or cannot be
+ * told (a pinned manifest is not on this computer, a root makes no unit). */
+static int mpn_same_content(const sh_modmanifest_row *row, const sh_mb_bundle *b, const char *folder)
+{
+    mpn_content pinned = {0}, here = {0};
+    int same = 0, has_map = 0;
+    for (size_t k = 0; k < row->unit_count && !pinned.bad; k++) {
+        size_t len = 0;
+        char *manifest = sh_cache_manifest(row->units[k], &len);
+        mpn_content_add(&pinned, manifest, len);
+        free(manifest);
+    }
+    for (size_t k = 0; k <= row->unit_count && !pinned.bad && !here.bad; k++) {
+        const char *name = k < row->unit_count ? row->roots[k] : SH_UNIT_ROOT_MAP;
+        sh_unit u = {0};
+        char *why = NULL;
+        if (k == row->unit_count && has_map) break;
+        if (!strcmp(name, SH_UNIT_ROOT_MAP)) has_map = 1;
+        if (!mpn_unit_of(b, folder, name, &u, NULL, &why)) here.bad = 1;
+        else mpn_content_add(&here, u.manifest, u.manifest_len);
+        sh_unit_free(&u);
+        free(why);
+    }
+    if (!pinned.bad && !here.bad && mpn_content_set(&pinned) == mpn_content_set(&here)) {
+        same = 1;
+        for (size_t i = 0; i < pinned.n && same; i++) same = !strcmp(pinned.v[i], here.v[i]);
+    }
+    mpn_content_free(&pinned);
+    mpn_content_free(&here);
+    return same;
 }
 
 int sh_modpin_row_differs(const sh_modmanifest_row *row)
@@ -544,15 +554,14 @@ int sh_modpin_row_differs(const sh_modmanifest_row *row)
     for (k = 0; k < row->missing_count && !differs; k++) {
         sh_unit u = {0};
         char *why = NULL;
-        differs = !strcmp(row->missing[k], SH_UNIT_WHOLE) ||
-                  mpn_unit_of(&b, folder, row->missing[k], &u, NULL, &why);
+        differs = mpn_unit_of(&b, folder, row->missing[k], &u, NULL, &why);
         sh_unit_free(&u);
         free(why);
     }
     for (k = 0; k < row->unit_count && !differs; k++) {
         char unit[SH_MB_HASH_HEX + 1], *root = NULL, *why = NULL;
-        const char *name = row->roots && row->roots[k] ? row->roots[k] : SH_UNIT_WHOLE;
-        if (mpn_memo_find(b.hash, name, unit, &root)) {
+        const char *name = row->roots[k];
+        if (mpn_memo_find(b.hash, name, unit, &root, NULL)) {
             free(root);
             differs = strcmp(unit, row->units[k]) != 0;
             continue;
@@ -568,6 +577,21 @@ int sh_modpin_row_differs(const sh_modmanifest_row *row)
             free(why);
         }
     }
+    if (!differs) {
+        /* A row pinned when the mod gave a map nothing carries no map unit: the installed version may give one. */
+        int has_map = 0;
+        for (k = 0; k < row->unit_count && !has_map; k++) has_map = !strcmp(row->roots[k], SH_UNIT_ROOT_MAP);
+        for (k = 0; k < row->missing_count && !has_map; k++) has_map = !strcmp(row->missing[k], SH_UNIT_ROOT_MAP);
+        if (!has_map) {
+            sh_unit u = {0};
+            char *why = NULL;
+            differs = !mpn_unit_of(&b, folder, SH_UNIT_ROOT_MAP, &u, NULL, &why) || !u.empty;
+            sh_unit_free(&u);
+            free(why);
+        }
+    }
+    /* Other units of the same content are no other version. */
+    if (differs == 1 && !row->unavailable && mpn_same_content(row, &b, folder)) differs = 0;
     sh_mb_free(&b);
     free(folder);
     return differs;
@@ -606,7 +630,7 @@ int sh_modpin_rows(sh_modmanifest_list *rows, const char *map_json, size_t len, 
             if (out) sh_modpin_result_free(out);
             return -1;
         }
-        if (s == SH_MODPIN_PINNED || s == SH_MODPIN_WHOLE) pinned++;
+        if (s == SH_MODPIN_PINNED) pinned++;
         if (out) out->rows[out->count++] = r;
         else free(r.why);
     }

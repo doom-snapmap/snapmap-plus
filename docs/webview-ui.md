@@ -168,7 +168,7 @@ status row is hidden while the list is open (`pc-legend-open` on the preview),
 because two columns of four reach it there.
 
 A prefab's kind is its file's top-level `~type`: `idSnapMap` is a module
-prefab, with or without a `snapmapPlus` block, and `idSnapEntityPrefab` an
+prefab, with or without a `snapmap-plus` block, and `idSnapEntityPrefab` an
 object prefab. The list (`kinds`), Prefab Details (`prefabKind`, always sent)
 and Load / Place decide it the same way; the list reads the type from the last
 256 KB of the file with the block left out, and only a file whose tail names no
@@ -242,7 +242,8 @@ rule (`prefabBudget.meters(add, usage, limits, held)`).
 
 A prefab is one file of plain JSON. Its description, tags, a module prefab's summary and the
 mods its entities and modules need live in the file's own top-level
-`snapmapPlus` block, after the engine's members (`backend/prefab_block.h`,
+`snapmap-plus` block (the member a map carries, at its format; the `snapmapPlus` block earlier versions
+wrote is read the same and replaced by the next write), after the engine's members (`backend/prefab_block.h`,
 `backend/prefab_mods.c`, see [architecture](architecture.md#prefabs-that-name-mods)).
 Create from Selection removes the comments the engine's serializer writes
 before each member (`sh_prefab_block_strip_comments`, the backend's function,
@@ -435,8 +436,8 @@ row's glyph, the This map window and the Prefabs tab (`mods_tab.js` `mapState`, 
 
 **What it reads.** The document's `map.mods` are exactly the rows the open map's save would write now
 (`modui.c` `mu_map_build` over `sh_modmanifest_rows_for` with the live placed names): each mod whose
-objects are placed, a mod reached only through another mod's objects' needs, a map-level row (Use in
-this map), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
+objects are placed, a mod reached only through another mod's objects' needs, a row that uses its mod
+map-wide (Use in this map: its roots hold `map`), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
 mod alongside under the D26 overlay, and a row kept for placed objects whose mod is not installed. A mod
 of editor tweaks only is never a row, and the Snapmap+ entry of a map that uses Snapmap+'s own features
 (D6b) is no mod. A mod is matched to its entry by its namespace (`salt`), then by its folder (`key`),
@@ -457,7 +458,7 @@ a downloaded map's content beside the installed folder of its mod, Remove from m
 | "Not used by maps" | a folder of editor tweaks only (`facts.editorOnly`) | "It changes only this computer's editor; a map never carries it." | none |
 | "Not in this map" | the save writes no row of it | "Place its objects from the Toybox; the map then carries their pieces." for a mod with Toybox rows, modules or demons it lists for encounters; else "It has nothing to place, so a map uses it as a whole." | Use in this map (`mapAddMod`) only for a mod with nothing to place; disabled, with the cause as its hover, while the mod needs attention |
 | "In this map: 2 objects placed (Tyrant and Arachnotron)" | its row names placed objects (`objects`, as the Toybox names them) | "The map carries these objects' pieces." | Remove from map |
-| "In this map: the whole mod" (", and 2 objects placed (...)" when some are placed too) | its row is map-level (`attached`) | "The map carries all of it." | Remove from map |
+| "In this map: the whole map uses it" (", and 2 objects placed (...)" when some are placed too) | its row names the map root (`usesMap`) | "The map carries what the mod changes in the whole map." | Remove from map |
 | "In this map: needed by other objects in the map" | only another mod's objects reach it | "The map carries the pieces those objects need; it goes when they go." | none |
 
 A pinned row adds "The map holds its own published copy of this mod."; a row whose installed version is
@@ -501,7 +502,7 @@ published, how many mods and their size, "for a player to download" when every r
 published copy, last save; for a published map whose content the store has not taken yet, "Snapmap+
 sends its mod content to the mod store the next time DOOM starts."; the search tag is kept in step by
 the product and not shown) and one row per mod the map uses, in the words of the In this map block: the
-map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R2))", "The whole mod",
+map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R2))", "The whole map uses it",
 "Needed by other objects in the map"), the wires and Timelines pointing at its entities, the published
 copy's line, the update line with Update, and Remove from map where the block offers it. A mod the map
 needs that is not installed shows the triangle and reads "...; not installed on this computer" (a map
@@ -603,11 +604,11 @@ Per entry of `mods`:
 | `"restartBanks"` | string[] | Its sound banks whose new bytes the game plays only after a restart. |
 
 `map` keeps `entities` (-1 when no map is open), `names`, `rows` (`{salt, name, build, size,
-state, cause, key, nameCount, names, attached}`: `state` active, incomplete, skipped or missing,
+state, cause, key, nameCount, names, usesMap}`: `state` active, incomplete, skipped or missing,
 `cause` the plain refusal) and `placed` (`{salt, build, size, key, viaNeeds, inManifest,
 nameCount, names}`), and while a map is open in the editor adds `name`, `saved`, `published`
-(`{state, at}`), `uploaded` (`{claimed, at}`), `"asked"` (an empty list now: nothing writes the record it reads, and the page does not show it), `mods` (one `{key, salt, name, state, "placedEntities",
-placedCount, placedModules, "references", size, inManifest, viaNeeds, "attached", nothingPlaced, pinned,
+(`{state, at}`), `uploaded` (`{claimed, at}`), `mods` (one `{key, salt, name, state, "placedEntities",
+placedCount, placedModules, "references", size, inManifest, viaNeeds, "usesMap", nothingPlaced, pinned,
 "objects", build, update}` per row the open map's save would write now; `key` the installed folder of
 the mod, also for a pinned row its composition serves; `objects` the placed objects as the Toybox names
 them; `pinned` a row the save writes with units), `"vanilla"` and `registryClashes`
@@ -628,7 +629,7 @@ offer answered.
 | `rescan` | Refresh: the scan (new folders get their salt, copies a salt of their own, changed folders are built), the serving index, and what changed brought into the running game. Its message is only the sentence a change still needs ("Some of the changes take effect only after you restart DOOM.", "... when you next open the map.", "... when you are back in the editor."), shown even though Refresh is otherwise quiet. |
 | `install` | Install mod ZIPs and mod folders (the host's one Open dialog; a picked `mod.json` stands for its folder); a ZIP is unpacked and every mod folder in it installed. File work off the game's thread. |
 | `openFolder` | The host's own: opens the mods folder, or with `arg` that folder under it. |
-| `mapAddMod` | Attach the mod to the open map without placing anything (a map-level row for the build of its folder at the root); the next save writes it, and a publish carries the mod's whole unit. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
+| `mapAddMod` | Use the mod in the whole open map without placing anything (the row for the build of its folder at the root names the map root); the next save writes it, and a publish carries the mod's map unit: what it changes for the whole map. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
 | `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of whose edit serves that slot. |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
 | `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. |
@@ -647,7 +648,7 @@ touches the busy state or the job, and is answered with `modsScripts` (above).
 
 `data.preview` is `{action, key, name, map, install}`, plus `editorRows` for `uninstallPreview`.
 `map` is null when the open map does not use the mod, else `{name, entities, entityCount,
-references: [{kind, name}], manifestRow, tagRemoved, vanillaAfter, published, attached?}`; `install`
+references: [{kind, name}], manifestRow, tagRemoved, vanillaAfter, published, usesMap?}`; `install`
 is null for `mapRemoveMod`, else `{folder, disposition: "recycle", "savedMaps", "undoCleared",
 keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message`.
 

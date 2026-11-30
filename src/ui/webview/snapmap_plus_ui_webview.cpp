@@ -32,7 +32,7 @@
 #include "log_rotate.h"     /* the UI log is append-only too; bound it like the backend's */
 #include "host_image.h"     /* sh_host_renderer_name -- which renderer the player is actually running */
 #include "prefab_grab.h"    /* SH_PREFAB_GRAB_*, and the saved-file check when the backend has no guard */
-#include "prefab_block.h"   /* a prefab file's snapmapPlus block: stripped before the engine sees the text */
+#include "prefab_block.h"   /* a prefab file's snapmap-plus block: stripped before the engine sees the text */
 #include "game_identity.h"  /* the backend-provided game identity (startup argv) */
 #include "../../common/profile_dir.h"
 #include "webview_profile.h" /* the WebView2 profile folder under cache\ */
@@ -1039,7 +1039,7 @@ static void ui_apply_create_prefab()
     }
     ui_log("create-prefab: WROTE file ok");
     g_create_result = 1;
-    /* One file: the backend writes the prefab's snapmapPlus block into it, with the mods
+    /* One file: the backend writes the prefab's snapmap-plus block into it, with the mods
      * its entities need, found as a map's save finds them. The engine never re-saves it. */
     {
         sh_module_prefab_call call;
@@ -2442,7 +2442,7 @@ static bool ui_read_prefab_scene(const char *path, std::string &body)
     if (!ok) body.clear();
     return ok;
 }
-/* A prefab's details as the view the page reads (SH_MODULE_PREFAB_META_READ), from the file's snapmapPlus
+/* A prefab's details as the view the page reads (SH_MODULE_PREFAB_META_READ), from the file's snapmap-plus
  * block. `text` is the whole file when already read; otherwise the file is read from the end
  * in doubling windows until the block is in it. Empty when there are none or the backend cannot answer. */
 static std::string ui_prefab_view(const char *path, const std::string *text, int *source, std::string *fileType)
@@ -2453,8 +2453,8 @@ static std::string ui_prefab_view(const char *path, const std::string *text, int
         FILE *fp = ui_open(path, L"rb");
         if (fp) {
             _fseeki64(fp, 0, SEEK_END); long long sz = _ftelli64(fp);
-            /* The block is the file's last member: read from the end until its key is in the
-             * window, so a block of any size is read whole without reading the scene before it. */
+            /* The block is the file's last member: read from the end until the window holds it
+             * whole, so a block of any size is read without reading the scene before it. */
             for (long long take = 1024 * 1024;; take *= 2) {
                 if (take > sz) take = sz;
                 tail.assign((size_t)(take > 0 ? take : 0), '\0');
@@ -2463,7 +2463,7 @@ static std::string ui_prefab_view(const char *path, const std::string *text, int
                     tail.resize(fread(&tail[0], 1, (size_t)take, fp));
                 }
                 is_tail = take < sz;
-                if (!is_tail || tail.find("\"snapmapPlus\"") != std::string::npos) break;
+                if (!is_tail || sh_prefab_block_find_tail(tail.data(), tail.size(), nullptr) == 1) break;
             }
             fclose(fp);
         }
@@ -3382,7 +3382,7 @@ static void ui_send_prefabs()
     ui_post_editor_mode(true, watch);
 }
 
-/* Write a prefab's description and tags into its file's snapmapPlus block (the backend keeps its summary and
+/* Write a prefab's description and tags into its file's snapmap-plus block (the backend keeps its summary and
  * mods). Runs in the message callback with file I/O only, no engine touch; posts savePrefabMetaResult, then a
  * fresh prefabs list. */
 static void ui_apply_save_prefab_meta(const std::string &name, const std::string &folder, const std::string &body)

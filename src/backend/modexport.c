@@ -431,17 +431,17 @@ static int me_retired(const sh_zip_reader *r)
     return 0;
 }
 
-/* What a carried .json is: a prefab (an idSnapEntityPrefab, or an idSnapMap with a block), a map (an idSnapMap or an
- * object without ~type, without a block), 0 not a JSON object, -1 an object of another type. */
+/* What a carried .json is: a prefab (an idSnapEntityPrefab, or an idSnapMap whose block is a prefab's), a map (an
+ * idSnapMap or an object without ~type, with a map's member or none), 0 not a JSON object, -1 an object of another
+ * type. */
 static int me_classify(const char *text, size_t len)
 {
-    sh_prefab_block_span span;
     char type[64];
     int t = sh_prefab_block_top_type(text, len, type, sizeof type);
     if (t < 0) return 0;
     if (t == 1 && strcmp(type, "idSnapEntityPrefab") && strcmp(type, "idSnapMap")) return -1;
     if (t == 1 && !strcmp(type, "idSnapEntityPrefab")) return ME_KIND_PREFAB;
-    return sh_prefab_block_find(text, len, &span) == 1 ? ME_KIND_PREFAB : ME_KIND_MAP;
+    return sh_prefab_block_is_prefab(text, len) == 1 ? ME_KIND_PREFAB : ME_KIND_MAP;
 }
 
 static const char *me_kind_word(int kind) { return kind == ME_KIND_PREFAB ? "prefab" : "map"; }

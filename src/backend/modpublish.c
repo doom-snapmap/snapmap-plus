@@ -16,7 +16,6 @@
 #include "modnet.h"
 #include "modclaim.h"
 #include "modpin.h"
-#include "modauthor.h"
 #include "modcache.h"
 #include "modstore.h"
 #include "modserve.h"
@@ -150,7 +149,7 @@ static char *mp_refused_name(const char *text, size_t length)
     if (sh_carrier_part(text, length, "mods", &from, &to) != 1) return NULL;
     cursor = text + from;
     while (sh_carrier_array_next(&cursor, text + to, &elem, &elem_len) == 1) {
-        static const char head[] = "{\"" SH_CARRIER_KEY "\":{\"format\":2,\"mods\":[";
+        static const char head[] = "{\"" SH_CARRIER_KEY "\":{\"format\":" SH_CARRIER_FORMAT ",\"mods\":[";
         sh_modmanifest_list one;
         unsigned refused = 0;
         char *alone = (char *)malloc(sizeof head + elem_len + 4);
@@ -497,28 +496,6 @@ static void mp_progress(void *context, unsigned long long done, unsigned long lo
     if (job) InterlockedExchange64((volatile LONG64 *)&job->done_bytes, (LONG64)done);
 }
 
-/* The asked paths of this computer's claims, as the unit walk seeds them. */
-typedef struct mp_asked { sh_unit_asked *v; size_t n, cap; } mp_asked;
-static void mp_asked_one(void *context, const char *unit, const char *root, const char *path)
-{
-    mp_asked *a = (mp_asked *)context;
-    char *request = NULL, *cause = NULL;
-    (void)unit; (void)root;
-    /* an author path names the engine's request under any namespace: the walk reads mods/<x>/ as the build's own */
-    if (!sh_ma_request("asked000", path, &request, &cause) || !request) { free(cause); return; }
-    free(cause);
-    if (a->n == a->cap) {
-        size_t c = a->cap ? a->cap * 2 : 16;
-        sh_unit_asked *g = (sh_unit_asked *)realloc(a->v, c * sizeof *g);
-        if (!g) { free(request); return; }
-        a->v = g;
-        a->cap = c;
-    }
-    a->v[a->n].request = request;
-    a->v[a->n].by = NULL;
-    a->n++;
-}
-
 /* The objects of the plan players will not get, named as the load notices name them: absent units first (the author's to
  * fix), then the objects of a local row no folder here serves (the publish proceeds; players see stand-ins). Removed
  * units are named last ("which was removed from the mod store"). */
@@ -541,9 +518,9 @@ static char *mp_missing_sentence(const mp_job *job, int planned)
         const sh_modmanifest_row *row = &job->rows.rows[r];
         const char *mod = sh_modmanifest_row_name(row)[0] ? sh_modmanifest_row_name(row) : "a mod";
         if (!row->unavailable) continue;
-        /* the row's placed objects; a map-level row with none is the mod itself ("without Tyrant") */
+        /* the row's roots that have no unit; the map root is the mod itself ("without Tyrant") */
         for (k = 0; k < (row->missing_count ? row->missing_count : 1); k++) {
-            const char *placed = row->missing_count ? row->missing[k] : "*";
+            const char *placed = row->missing_count ? row->missing[k] : SH_UNIT_ROOT_MAP;
             names[n] = sh_modmanifest_row_label(row, placed);
             if (!names[n]) names[n] = sh_cache_object_name(placed);
             a[n].object = names[n] ? names[n] : "object";
@@ -588,13 +565,6 @@ static int mp_prepare(mp_job *job, const modnet_io *io)
     modclaim_set_budget(MP_STORE_WAIT_MS);
     /* The key signs the claim; a publish with no unit to claim (every row on no computer) needs none. */
     signer = modclaim_signer(NULL, &job->made_key, &job->why);
-    if (signer) {
-        mp_asked asked;
-        memset(&asked, 0, sizeof asked);
-        if (modclaim_asked(mp_asked_one, &asked, io, NULL) == MODNET_OK && asked.n) sh_modpin_set_asked(asked.v, asked.n);
-        for (i = 0; i < asked.n; i++) free((void *)asked.v[i].request);
-        free(asked.v);
-    }
     for (i = 0; i < job->rows.count; i++) {
         sh_modmanifest_row *row = &job->rows.rows[i];
         sh_modpin_row_result r;
@@ -1072,7 +1042,7 @@ int sh_modpublish_pin_save(sh_modmanifest_list *rows, const char *json, size_t l
         ok = prepared->pinned && !strcmp(saved->salt, prepared->salt);
         if (ok && saved->pinned) ok = !strcmp(saved->build, prepared->build);
         if (ok && !saved->pinned) {
-            ok = saved->name_count == prepared->name_count && saved->attached == prepared->attached;
+            ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map;
             for (size_t j = 0; ok && j < saved->name_count; j++) {
                 size_t k = 0;
                 while (k < prepared->name_count && _stricmp(saved->names[j], prepared->names[k])) k++;
@@ -2240,39 +2210,6 @@ static void eng_editor_notice(void *c, void *editor, const char *text)
     }
 }
 
-/* A file a unit left out that a player's game asked for: told to the store (POST /mods/unit/<hash>/asked, its author
- * path) for the publishers of maps that claim the unit, whose next publish carries it. On a pool thread: one
- * small request; the game never waits for it. */
-typedef struct eng_asked { char hash[MODNET_HASH_HEX + 1]; char *path; } eng_asked;
-
-static DWORD WINAPI eng_asked_send(LPVOID p)
-{
-    eng_asked *a = (eng_asked *)p;
-    modnet_result r;
-    int code;
-    memset(&r, 0, sizeof r);
-    code = modnet_unit_asked(a->hash, a->path, NULL, &r);
-    if (code != MODNET_OK) mp_logf("MODS: the store was not told about %s: %s", a->path, r.message ? r.message : "");
-    free(a->path);
-    free(a);
-    return 0;
-}
-
-static void eng_report_asked(const char *salt, const char *unit, const char *request, const char *by)
-{
-    eng_asked *a;
-    (void)by;
-    /* A stand-in's own name is the product's: never asked of the store. */
-    if (!salt || !request || sh_modserve_standin_name(request) || !modnet_valid_hash(unit) ||
-        !(a = (eng_asked *)calloc(1, sizeof *a))) return;
-    strcpy_s(a->hash, sizeof a->hash, unit);
-    a->path = sh_ma_path(salt, request);
-    if (!a->path || !QueueUserWorkItem(eng_asked_send, a, WT_EXECUTEDEFAULT)) {
-        free(a->path);
-        free(a);
-    }
-}
-
 /* The search tag, appended to a saved-map model's tag list the way
  * PublishStart appends map:dev to the edit's: grow the list when it is full,
  * assign into list[num], num++. Main thread, inside the local save write. */
@@ -3028,7 +2965,6 @@ int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t
     sh_modmanifest_set_carries(sh_modserve_root_carries);
     sh_cache_set_held(modclaim_held);   /* the sweep keeps what this computer's published maps claim */
     sh_modui_set_key(modclaim_key_action, modclaim_key_status_json);   /* Settings: the key's backup and restore */
-   sh_modserve_set_miss_reporter(eng_report_asked);
     /* The upload question at FINISH, the only shape: the gate call is relayed now; without it no map with mods is
      * published */
     eng_bind_finish(results, count, module_base);

@@ -1,27 +1,47 @@
-/* modunit.h -- the unit: the closure of one placed object inside one mod build (docs/architecture.md, "Units").
+/* modunit.h -- the unit: one slice of a mod build, the closure of one root (docs/architecture.md, "Units").
  * A unit carries files by path, size and SHA-256, points to the DOOM and product files it uses, and holds its
  * share of mod.json; the SHA-256 of its canonical manifest (sorted keys, no whitespace) names it, so one unit
- * serves under any namespace. The closure grows from the root (an entityDef, Toybox row, module, or
- * SH_UNIT_WHOLE) through the build's needs, spelled names, script strings and whole-asset rules, with no size
- * rule. Every carried file is the build's own bytes and every need resolves inside the unit; pure file work, any thread. */
+ * serves under any namespace. Roots are derived, never declared by the author:
+ *   an object   the entityDef, Toybox row or module a map places; the unit is that object's own closure
+ *   an asset    a file of the mod an entity's edit names that is no object; the closure from that file
+ *   the map     the mod itself, once: what it gives every map that uses it, whatever the map places: the DOOM
+ *               files it changes or holds, the enumerated decls naming none of its defs, the md6Defs mod.json
+ *               lists for the player, the entry scripts no single object owns, the files mod.json's hud, scenes
+ *               and companions name that no object's unit carries, its requirements and its map setting defaults
+ * A closure grows through the build's needs, spelled names, script strings and whole-asset rules, with no size
+ * rule. Every carried file is the build's own bytes and every need resolves inside the unit, so an object's unit
+ * does not change when the mod changes something the object does not reach. A map that uses any of a mod composes
+ * the mod's map unit beside the units of what it places (modpin.h). Pure file work, any thread. */
 #ifndef SNAPMAP_PLUS_MODUNIT_H
 #define SNAPMAP_PLUS_MODUNIT_H
 
 #include <stddef.h>
+#include <string.h>
 #include "modbundle.h"
 
-#define SH_UNIT_FORMAT 1
-#define SH_UNIT_WHOLE  "*"
+/* The format sh_unit_of writes. A unit of format 1 (its closure also held what is now the map unit's, and "*"
+ * rooted the whole mod) composes as any other, so published maps keep loading. */
+#define SH_UNIT_FORMAT        2
+#define SH_UNIT_FORMAT_OLDEST 1
 
-/* Root kinds, as the manifest's root.kind spells them: "entity", "toybox", "module", "mod". */
+/* A root's name, as a map's row keys its unit: an object's is the author name of the file that provides it
+ * (entities/tyrant), an asset's is SH_UNIT_ROOT_ASSET and its file's author name (asset/materials/rust), and the
+ * map root is SH_UNIT_ROOT_MAP. No author folder is named "asset" or "map", so the three never collide. */
+#define SH_UNIT_ROOT_MAP   "map"
+#define SH_UNIT_ROOT_ASSET "asset/"
+
+/* 1 when a root's name is an object's: something a map places, which stands in when its unit is absent. */
+static __inline int sh_unit_root_is_object(const char *root)
+{
+    return root && strcmp(root, SH_UNIT_ROOT_MAP) && strncmp(root, SH_UNIT_ROOT_ASSET, sizeof SH_UNIT_ROOT_ASSET - 1);
+}
+
+/* Root kinds, as the manifest's root.kind spells them: "entity", "toybox", "module", "asset", "map". */
 #define SH_UNIT_ENTITY 1
 #define SH_UNIT_TOYBOX 2
 #define SH_UNIT_MODULE 3
-#define SH_UNIT_MOD    4
-
-/* A request players of a map asked for and did not get, and the decl whose load asked ("" or NULL when not
- * known); either may name the namespace it was served under (any mods/<x>/ is read as the build's own). */
-typedef struct sh_unit_asked { const char *request, *by; } sh_unit_asked;
+#define SH_UNIT_ASSET  4
+#define SH_UNIT_MAP    5
 
 /* 1 when DOOM or the product holds `request` (lower case), with its SHA-256 and its archive ("gameresources",
  * "snap_gameresources", "loose" or "product") in `source`; 0 when neither does; -1 when the game's files cannot be read. */
@@ -31,14 +51,13 @@ typedef int (*sh_unit_game_fn)(void *context, const char *request, char sha256[S
 typedef struct sh_unit_env {
     sh_unit_game_fn game;        /* required */
     void *game_context;
-    const sh_unit_asked *asked;  /* the mod's asked requests, or NULL */
-    size_t asked_count;
 } sh_unit_env;
 
 typedef struct sh_unit {
     int kind;                    /* SH_UNIT_* */
     int absent_root;             /* failed lookup: the built mod has no file providing the selected name */
-    char *root;                  /* the root's author name (entities/tyrant), SH_UNIT_WHOLE for the mod */
+    int empty;                   /* a map unit of a mod that gives a map nothing: no file, pointer or mod.json share */
+    char *root;                  /* the root's name (above) */
     char hash[SH_MB_HASH_HEX + 1];   /* SHA-256 of the manifest: the unit's identity */
     char *manifest;              /* the canonical bytes, NUL-terminated */
     size_t manifest_len;
@@ -49,9 +68,11 @@ typedef struct sh_unit {
     char spelled[SH_MB_ID_MAX + 1];
 } sh_unit;
 
-/* The unit of `name` (a placed name, an author name, or SH_UNIT_WHOLE) in `b`, whose files are in `folder`:
- * 1 with *out filled (sh_unit_free), or 0 with the reason in *why (malloc'd): not the mod's object, a file
- * changed since the build, a proof failed, unreadable game files, or out of memory. */
+/* The unit of `name` in `b`, whose files are in `folder`. `name` is a root's name, or a name a map spells: a
+ * placed name gives its object's unit, a name of another file of the mod that file's asset unit. 1 with *out
+ * filled (sh_unit_free), or 0 with the reason in *why (malloc'd): no file of the mod has the name (absent_root),
+ * a file changed since the build, a proof failed, unreadable game files, or out of memory. The map unit always
+ * exists; `empty` says it carries nothing. */
 int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
                 char **why);
 void sh_unit_free(sh_unit *u);

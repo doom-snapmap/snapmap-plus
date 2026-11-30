@@ -272,7 +272,8 @@ A Toybox encounter also controls when the demon spawns and which encounter event
 A published map that uses this named mod actor can carry its actor slice.
 
 An existing placement can also define its actor inline. Its `edit.aiEditable.behaviors.decl` must identify one
-registered brain in the owning mod for the Enemy SDK to run it. Inline references can require the whole mod on publish.
+registered brain in the owning mod for the Enemy SDK to run it. A published map carries the slice of each mod file an
+inline reference names.
 
 **For Each AI** visits both named and inline demons. Its iterated actor can receive **Set Point of Interest**,
 **Clear Point of Interest** or **Kill** through an **AI Proxy**.
@@ -282,9 +283,10 @@ registered brain in the owning mod for the Enemy SDK to run it. Inline reference
 Some mods change the game and give the author nothing to place: no Toybox row, no module. A player-side change is one
 (different hands, a console setting, a change to a DOOM file), and so is a set of scripts that run when the map starts.
 A map uses such a mod as a whole: in the Mods tab, select the mod with the map open in the editor and press **Use in
-this map** in its In this map block, which then reads "In this map: the whole mod". Save the map. In the editor's own
-Play the mod applies at once. When you publish the map, the whole mod goes with it, and a player who opens the map gets
-it with the map, in that map only. **Remove from map** in the same block takes it out again.
+this map** in its In this map block, which then reads "In this map: the whole map uses it". Save the map. In the
+editor's own Play the mod applies at once. When you publish the map, what the mod changes for the whole map goes with
+it (its changes to DOOM's files, its scripts that belong to no one object, its requirements and settings), and a player
+who opens the map gets it with the map, in that map only. **Remove from map** in the same block takes it out again.
 
 A mod that has something to place never needs the button: place its objects from the Toybox, and the map carries the
 pieces of the objects you placed and nothing else.

@@ -1,8 +1,10 @@
-/* mod_store_stub.h -- a minimal HTTP server on 127.0.0.1 for the store client test (modnet_test).
+/* mod_store_stub.h -- a minimal HTTP server on 127.0.0.1 for the tests of the store's client (modnet_test,
+ * modcache_test).
  *
  * A Winsock HTTP/1.1 server on a thread, one request per connection (Connection: close). It answers every route with a
  * 404 JSON error, which is enough to observe the client's request rules: the last GET path, the request count, and one
- * injected failure (a status for the next request whose "METHOD path" starts with a prefix).
+ * injected failure (a status for the next request whose "METHOD path" starts with a prefix). A test that needs
+ * answers sets `route` (any request, with its body; 1 when it answered) and `stream` (a blob or a unit's archive).
  *
  * Requires ws2_32.lib. */
 #ifndef SNAPMAP_PLUS_MOD_STORE_STUB_H
@@ -30,6 +32,7 @@ typedef struct stub_state {
     char fail_prefix[48];         /* the next request whose "METHOD path" starts with this ... */
     int fail_status;              /* ... gets this status and a JSON error */
     void (*stream)(SOCKET, const char *);
+    int (*route)(SOCKET, const char *method, const char *path, const char *body, size_t body_len);
 } stub_state;
 
 static stub_state g_stub;
@@ -81,6 +84,36 @@ static void stub_serve_one(SOCKET s)
     if (!end) { free(head); return; }
     *end = 0;
     sscanf_s(head, "%7s %199s", method, (unsigned)sizeof method, path, (unsigned)sizeof path);
+    {
+        /* The body: what came with the head, then the rest of Content-Length (a status request is small). */
+        const char *cl = head;
+        size_t want = 0, have = got - (size_t)(end + 4 - head);
+        char *body = end + 4;
+        while ((cl = strchr(cl, '\n')) != NULL) {
+            cl++;
+            if (!_strnicmp(cl, "Content-Length:", 15)) { want = (size_t)strtoul(cl + 15, NULL, 10); break; }
+        }
+        if (want > 16383 - (size_t)(body - head)) want = 16383 - (size_t)(body - head);
+        while (have < want) {
+            int r = recv(s, body + have, (int)(want - have), 0);
+            if (r <= 0) break;
+            have += (size_t)r;
+        }
+        body[have] = 0;
+        if (g_stub.route) {
+            int answered;
+            EnterCriticalSection(&g_stub.cs);
+            g_stub.requests++;
+            strcpy_s(g_stub.last_method, sizeof g_stub.last_method, method);
+            strncpy_s(g_stub.last_path, sizeof g_stub.last_path, path, _TRUNCATE);
+            answered = g_stub.route(s, method, path, body, have);
+            if (answered && (!strcmp(method, "GET") || !strcmp(method, "HEAD")))
+                strncpy_s(g_stub.last_get, sizeof g_stub.last_get, path, _TRUNCATE);
+            if (!answered) g_stub.requests--;
+            LeaveCriticalSection(&g_stub.cs);
+            if (answered) { free(head); return; }
+        }
+    }
     EnterCriticalSection(&g_stub.cs);
     g_stub.requests++;
     if (!strcmp(method, "GET") || !strcmp(method, "HEAD")) strncpy_s(g_stub.last_get, sizeof g_stub.last_get, path, _TRUNCATE);

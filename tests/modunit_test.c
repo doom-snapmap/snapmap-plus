@@ -1,5 +1,6 @@
-/* modunit_test.c -- the unit (modunit.h): the closure of one placed object inside one mod build, its identity
- * and proof, registry and enumerated decls, boards, scripts, composition and storing.
+/* modunit_test.c -- the unit (modunit.h): the closure of one root inside one mod build (a placed object, an asset a
+ * map names, or the map root: what the mod gives every map that uses it), its identity and proof, registry and
+ * enumerated decls, boards, scripts, composition and storing.
  *
  *   modunit_test.exe
  */
@@ -114,30 +115,23 @@ static int build(const char *folder, sh_mb_bundle *b)
     return 1;
 }
 
-static sh_unit_env make_env(const sh_unit_asked *asked, size_t n)
+static sh_unit_env make_env(void)
 {
     sh_unit_env e;
     memset(&e, 0, sizeof e);
     e.game = game_where;
-    e.asked = asked;
-    e.asked_count = n;
     return e;
 }
 
 /* The unit of `name`; prints the reason when it fails. */
-static int unit_with(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *u)
+static int unit(const sh_mb_bundle *b, const char *folder, const char *name, sh_unit *u)
 {
+    sh_unit_env env = make_env();
     char *why = NULL;
-    int ok = sh_unit_of(b, folder, name, env, u, &why);
+    int ok = sh_unit_of(b, folder, name, &env, u, &why);
     if (!ok) fprintf(stderr, "unit %s: %s\n", name, why ? why : "(no reason)");
     free(why);
     return ok;
-}
-
-static int unit(const sh_mb_bundle *b, const char *folder, const char *name, sh_unit *u)
-{
-    sh_unit_env env = make_env(NULL, 0);
-    return unit_with(b, folder, name, &env, u);
 }
 
 /* 1 kept, 0 not kept, -1 no such file (reported). `path` is the mod-relative path. */
@@ -266,7 +260,7 @@ static void test_closure(const char *top)
         if (u.manifest) {
             n = u.manifest_len;
             CHECK(!strncmp(u.manifest, "{\"files\":[", 10));
-            CHECK(strstr(u.manifest, "\"format\":1") != NULL);
+            CHECK(strstr(u.manifest, "\"format\":2") != NULL);
             CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"entity\",\"name\":\"entities/crate\"}") != NULL);
             /* the binaries spell the salt: it ends the manifest, and nowhere else is it written */
             CHECK(n > strlen(tail) && !strcmp(u.manifest + n - strlen(tail), tail));
@@ -276,6 +270,7 @@ static void test_closure(const char *top)
             CHECK(!strcmp(hex, u.hash));
         }
         CHECK(!strcmp(u.spelled, SALT));
+        CHECK(sh_unit_root_is_object(u.root) && !u.empty);
         sh_unit_free(&u);
     }
 
@@ -296,11 +291,7 @@ static void test_closure(const char *top)
     }
     {
         char *why = NULL;
-        CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/nothing", &(sh_unit_env){ game_where, NULL, NULL, 0 }, &u, &why) && why && u.absent_root);
-        free(why);
-        why = NULL;
-        CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/crate_d", &(sh_unit_env){ game_where, NULL, NULL, 0 }, &u, &why)
-              && why && !u.absent_root);
+        CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/nothing", &(sh_unit_env){ game_where, NULL }, &u, &why) && why && u.absent_root);
         free(why);
     }
     sh_mb_free(&b);
@@ -308,29 +299,32 @@ static void test_closure(const char *top)
 
 static void test_identity(const char *top)
 {
-    char folder[MAX_PATH * 2], crate1[SH_MB_HASH_HEX + 1], barrel1[SH_MB_HASH_HEX + 1], whole1[SH_MB_HASH_HEX + 1];
+    char folder[MAX_PATH * 2], crate1[SH_MB_HASH_HEX + 1], barrel1[SH_MB_HASH_HEX + 1], map1[SH_MB_HASH_HEX + 1];
     sh_mb_bundle b, b2, b3;
     sh_unit u;
 
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\identity", top);
     write_pack(folder);
     if (!build(folder, &b)) return;
-    crate1[0] = barrel1[0] = whole1[0] = 0;
+    crate1[0] = barrel1[0] = map1[0] = 0;
     if (unit(&b, folder, "mods/" SALT "/crate", &u)) { strcpy_s(crate1, sizeof crate1, u.hash); sh_unit_free(&u); }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) { strcpy_s(barrel1, sizeof barrel1, u.hash); sh_unit_free(&u); }
-    if (unit(&b, folder, SH_UNIT_WHOLE, &u)) {
-        CHECK(u.kind == SH_UNIT_MOD && !strcmp(u.root, "*"));
-        strcpy_s(whole1, sizeof whole1, u.hash);
+    /* The map root always makes a unit; this mod gives a map nothing but its objects, so the unit is empty. */
+    if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+        CHECK(u.kind == SH_UNIT_MAP && !strcmp(u.root, "map") && !sh_unit_root_is_object(u.root));
+        CHECK(u.empty && u.files == 0 && u.pointers == 0 && u.manifest &&
+              strstr(u.manifest, "\"root\":{\"kind\":\"map\",\"name\":\"map\"}"));
+        strcpy_s(map1, sizeof map1, u.hash);
         sh_unit_free(&u);
     }
-    CHECK(crate1[0] && barrel1[0] && whole1[0] && strcmp(crate1, barrel1));
+    CHECK(crate1[0] && barrel1[0] && map1[0] && strcmp(crate1, barrel1) && strcmp(crate1, map1));
 
-    /* another object's file changes: the crate's unit does not */
+    /* another object's file changes: the crate's unit does not, nor the map unit */
     put_binary(folder, "images\\barrel_d.bimage", NULL, 3500, 9);
     if (build(folder, &b2)) {
         if (unit(&b2, folder, "mods/" SALT "/crate", &u)) { CHECK(!strcmp(u.hash, crate1)); sh_unit_free(&u); }
         if (unit(&b2, folder, "mods/" SALT "/barrel", &u)) { CHECK(strcmp(u.hash, barrel1) != 0); sh_unit_free(&u); }
-        if (unit(&b2, folder, SH_UNIT_WHOLE, &u)) { CHECK(strcmp(u.hash, whole1) != 0); sh_unit_free(&u); }
+        if (unit(&b2, folder, SH_UNIT_ROOT_MAP, &u)) { CHECK(!strcmp(u.hash, map1)); sh_unit_free(&u); }
 
         /* an object is added: the crate's unit is still the same one */
         add_object(folder, "lever", 500, NULL);
@@ -358,7 +352,7 @@ static void test_proof(const char *top)
     char folder[MAX_PATH * 2], *why = NULL;
     sh_mb_bundle b;
     sh_unit u;
-    sh_unit_env env = make_env(NULL, 0);
+    sh_unit_env env = make_env();
 
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\proof", top);
     write_pack(folder);
@@ -400,7 +394,8 @@ static int cs_read(void *c, const char *source, const char *sha, unsigned char *
 static const sh_mb_stock_ops g_conductor_ops = { NULL, NULL, cs_identify, NULL, cs_read };
 
 /* 6b: a native/ copy of a DOOM material, unchanged (a surface: the mod serves DOOM's own bytes at DOOM's
- * name). One named only by a DOOM mesh the mod borrows is reached by no edge, so it travels in every unit as a pointer. */
+ * name). One named only by a DOOM mesh the mod borrows is reached by no edge, so it travels in the map unit, as a
+ * pointer, and in no object's. */
 #define SURFACE_MAT "generated/decls/material/models/mapobjects/rock_kit.decl"
 static const char g_surface_text[] = "{\ndiffusemap\t\"models/mapobjects/rock_kit\"\n}\n";
 static int sf_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
@@ -436,14 +431,18 @@ static void test_surface(const char *top)
     if (!build(folder, &b)) { sh_mb_set_stock_ops(NULL); return; }
     for (i = 0; i < b.file_count; i++)
         if (!_stricmp(b.files[i].path, "native/" SURFACE_MAT)) CHECK(b.files[i].cls == SH_MB_CLASS_SURFACE);
-    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
-        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 1);
+    if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 1 && !u.empty && u.files == 0 && u.pointers == 2);   /* the material and the image it names */
         CHECK(u.manifest && strstr(u.manifest, "\"at\":\"native/" SURFACE_MAT "\""));
         CHECK(u.manifest && !strstr(u.manifest, "{\"path\":\"native/"));   /* a pointer, never carried */
         sh_unit_free(&u);
     }
+    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
+        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 0 && u.manifest && !strstr(u.manifest, "native/"));
+        sh_unit_free(&u);
+    }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
-        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 1);
+        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 0);
         sh_unit_free(&u);
     }
     sh_mb_free(&b);
@@ -453,13 +452,259 @@ static void test_surface(const char *top)
 typedef struct src_ctx { const char *folder, *swap_path, *swap_file; } src_ctx;
 static char *source_of(void *context, const char *path);
 
+/* Both of DOOM's files above, for a mod that changes one and holds the other unchanged. */
+static int both_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    int r = cs_identify(c, source, sha, size);
+    return r == SH_MB_STOCK_OK ? r : sf_identify(c, source, sha, size);
+}
+static int both_read(void *c, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    int r = cs_read(c, source, sha, bytes, len);
+    return r == SH_MB_STOCK_OK ? r : sf_read(c, source, sha, bytes, len);
+}
+static const sh_mb_stock_ops g_both_ops = { NULL, NULL, both_identify, NULL, both_read };
+
+#define CONDUCTOR_NATIVE "native\\generated\\decls\\entitydef\\ai\\conductor\\coop\\snapmap_default.decl"
+/* The conductor's list with DOOM's entry and one for each of `defs` (NULL-terminated), typed from 524288 up. */
+static void write_conductor(const char *folder, const char *const *defs)
+{
+    char text[2048];
+    size_t at, n = 0, i;
+    while (defs[n]) n++;
+    at = (size_t)_snprintf_s(text, sizeof text, _TRUNCATE,
+                             "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\taiTypeList = {\n\t\t\tnum = %zu;\n"
+                             "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n", n + 1);
+    for (i = 0; i < n; i++)
+        at += (size_t)_snprintf_s(text + at, sizeof text - at, _TRUNCATE,
+                                  "\t\t\titem[%zu] = {\n\t\t\t\taiType = \"SPAWN_AI_TYPE_BARON %zu\";\n\t\t\t\tentityDef = \"mods/"
+                                  SALT "/%s\";\n\t\t\t}\n", i + 1, (size_t)524288 + i, defs[i]);
+    _snprintf_s(text + at, sizeof text - at, _TRUNCATE, "\t\t}\n\t}\n}\n");
+    mt_write(folder, CONDUCTOR_NATIVE, text);
+}
+
+/* An object's unit is its own closure: nothing the mod changes for the whole map moves its hash. Each change below
+ * touches only what the map unit carries, so the crate's and the barrel's units stay the ones first made and the
+ * map unit is another one each time. */
+static void test_object_stability(const char *top)
+{
+    static const char *const one[] = { "lever", NULL }, *const two[] = { "lever", "valve", NULL };
+    char folder[MAX_PATH * 2], crate[SH_MB_HASH_HEX + 1] = "", barrel[SH_MB_HASH_HEX + 1] = "", row[SH_MB_HASH_HEX + 1] = "";
+    char asset[SH_MB_HASH_HEX + 1] = "", map[8][SH_MB_HASH_HEX + 1];
+    sh_mb_bundle b;
+    sh_unit u;
+    size_t step, k;
+
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\stability", top);
+    write_pack(folder);
+    add_object(folder, "lever", 500, NULL);
+    add_object(folder, "valve", 600, NULL);
+    sh_mb_set_stock_ops(&g_both_ops);
+    memset(map, 0, sizeof map);
+    for (step = 0; step < 8; step++) {
+        switch (step) {
+        case 0: break;                                    /* the mod as it stands */
+        case 1: write_conductor(folder, one); break;      /* a DOOM decl the mod changes, naming another object */
+        case 2: write_conductor(folder, two); break;      /* the change itself changes */
+        case 3: mt_write(folder, "native\\generated\\decls\\material\\models\\mapobjects\\rock_kit.decl", g_surface_text); break;
+        case 4: mt_write(folder, "decls\\snapaiscore\\house_rules.decl", "{ edit = { aiType = \"77\"; } }"); break;
+        case 5: mt_write(folder, "scripts\\rules.lua", "api = 1\nlocal started = 0\n"); break;
+        case 6: mt_write(folder, "scripts\\rules.lua", "api = 1\nlocal started = 1\n"); break;
+        case 7:
+            mt_write(folder, "mod.json",
+                     "{\n  \"name\": \"Crates and barrels\",\n  \"requirements\": { \"cvars\": { \"g_infiniteAmmo\": \"1\" } },\n"
+                     "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\", \"lever_name\": \"Lever\" } }\n}\n");
+            break;
+        }
+        if (!build(folder, &b)) break;
+        if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
+            if (!step) strcpy_s(crate, sizeof crate, u.hash);
+            CHECK(!strcmp(u.hash, crate));
+            if (strcmp(u.hash, crate)) fprintf(stderr, "  step %zu moved the crate's unit\n", step);
+            CHECK(kept(&b, &u, "entities/crate.decl") == 1 && u.files == 5 && u.pointers == 0);
+            sh_unit_free(&u);
+        }
+        if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
+            if (!step) strcpy_s(barrel, sizeof barrel, u.hash);
+            CHECK(!strcmp(u.hash, barrel));
+            sh_unit_free(&u);
+        }
+        if (unit(&b, folder, "mods/" SALT "/crate_row", &u)) {
+            if (!step) strcpy_s(row, sizeof row, u.hash);
+            CHECK(!strcmp(u.hash, row));
+            sh_unit_free(&u);
+        }
+        if (unit(&b, folder, "mods/" SALT "/barrel_skin", &u)) {
+            if (!step) strcpy_s(asset, sizeof asset, u.hash);
+            CHECK(!strcmp(u.hash, asset));
+            sh_unit_free(&u);
+        }
+        if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+            strcpy_s(map[step], sizeof map[step], u.hash);
+            CHECK(u.empty == (step == 0));
+            for (k = 0; k < step; k++) CHECK(strcmp(map[k], map[step]) != 0);
+            sh_unit_free(&u);
+        }
+        sh_mb_free(&b);
+    }
+    CHECK(step == 8 && crate[0] && barrel[0] && row[0] && asset[0] && map[7][0]);
+    sh_mb_set_stock_ops(NULL);
+}
+
+/* The map root: one unit per mod of what it gives every map that uses it, and nothing an object carries. */
+static void test_map_root(const char *top)
+{
+    static const char *const defs[] = { "crate", "barrel", NULL };
+    char folder[MAX_PATH * 2], hex[SH_MB_HASH_HEX + 1];
+    sh_mb_bundle b;
+    sh_unit u, again;
+
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\maproot", top);
+    write_pack(folder);
+    mt_write(folder, "mod.json",
+             "{\n  \"name\": \"Crates and barrels\",\n  \"description\": \"Props.\",\n"
+             "  \"requirements\": { \"cvars\": { \"g_infiniteAmmo\": \"1\" } },\n"
+             "  \"hud\": { \"materials/overlay\": { \"layer\": 1 }, \"entities/crate\": { \"layer\": 2 },\n"
+             "           \"materials/crate_skin\": { \"layer\": 3 } }\n}\n");
+    mt_write(folder, "editor\\strings\\en.json", "{\"crate_name\":\"Crate\",\"barrel_name\":\"Barrel\",\"rules_name\":\"House rules\"}");
+    mt_write(folder, "editor\\settings.json", "{\"settings\":{\"night\":{\"scope\":\"map\",\"title\":\"night_title\",\"default\":true}}}");
+    write_conductor(folder, defs);
+    mt_write(folder, "native\\generated\\decls\\material\\models\\mapobjects\\rock_kit.decl", g_surface_text);
+    mt_write(folder, "decls\\snapaiscore\\crate_score.decl", "{ edit = { aiType = \"524288\"; } }");      /* the crate's type */
+    mt_write(folder, "decls\\snapaiscore\\house_rules.decl", "{ edit = { aiType = \"77\"; displayName = \"#str_rules_name\"; } }");
+    mt_write(folder, "scripts\\rules.lua", "api = 1\nlocal lib = require(\"rules_lib\")\n");                /* names no def */
+    mt_write(folder, "scripts\\lib\\rules_lib.lua", "return \"materials/rules_board\"\n");
+    mt_write(folder, "scripts\\crate.lua", "api = 1\nlocal def = \"entities/crate\"\n");                    /* the crate's own */
+    mt_write(folder, "materials\\rules_board.decl", "{\n}\n");
+    mt_write(folder, "materials\\overlay.decl", "{\ndiffusemap\t\"mods/" SALT "/overlay_d.tga\"\n}\n");     /* named by hud alone */
+    put_binary(folder, "images\\overlay_d.bimage", NULL, 90, 4);
+    mt_write(folder, "materials\\orphan.decl", "{\n}\n");                                                    /* named by nothing */
+    sh_mb_set_stock_ops(&g_both_ops);
+    if (!build(folder, &b)) { sh_mb_set_stock_ops(NULL); return; }
+    if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+        CHECK(u.kind == SH_UNIT_MAP && !strcmp(u.root, "map") && !u.empty);
+        CHECK(strstr(u.manifest, "\"format\":2") && strstr(u.manifest, "\"root\":{\"kind\":\"map\",\"name\":\"map\"}"));
+        sh_mb_sha256_hex(u.manifest, u.manifest_len, hex);
+        CHECK(!strcmp(hex, u.hash));
+        /* every DOOM file the mod changes or holds unchanged */
+        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 1 && kept(&b, &u, "native/" SURFACE_MAT) == 1);
+        CHECK(strstr(u.manifest, "\"at\":\"native/" SURFACE_MAT "\"") != NULL);
+        /* the enumerated decl naming none of the mod's defs, and not the one the list ties to the crate */
+        CHECK(kept(&b, &u, "decls/snapaiscore/house_rules.decl") == 1 && kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 0);
+        /* the entry script no object owns, with what it requires and names; not the crate's script */
+        CHECK(kept(&b, &u, "scripts/rules.lua") == 1 && kept(&b, &u, "scripts/lib/rules_lib.lua") == 1 &&
+              kept(&b, &u, "materials/rules_board.decl") == 1 && kept(&b, &u, "scripts/crate.lua") == 0);
+        /* what mod.json's hud names that no object carries, with its own closure */
+        CHECK(kept(&b, &u, "materials/overlay.decl") == 1 && kept(&b, &u, "images/overlay_d.bimage") == 1);
+        /* nothing of an object, and nothing no root reaches */
+        CHECK(kept(&b, &u, "entities/crate.decl") == 0 && kept(&b, &u, "entities/barrel.decl") == 0 &&
+              kept(&b, &u, "meshes/models/crate.bmodel") == 0 && kept(&b, &u, "materials/crate_skin.decl") == 0 &&
+              kept(&b, &u, "images/crate_d.bimage") == 0 && kept(&b, &u, "decls/snapeditorentitydef/crate_row.decl") == 0 &&
+              kept(&b, &u, "materials/orphan.decl") == 0);
+        /* mod.json: the mod's requirements and map setting defaults, the hud entry of the file it carries, the
+         * strings its texts write; no entry an object carries, no presentation key */
+        CHECK(strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"1\",") != NULL);   /* with the gates the build adds for DOOM files */
+        CHECK(strstr(u.manifest, "\"mapSettingDefaults\":{\"night\":true}") != NULL);
+        CHECK(strstr(u.manifest, "\"materials/overlay\":{\"layer\":1}") && !strstr(u.manifest, "\"layer\":2") &&
+              !strstr(u.manifest, "\"layer\":3"));
+        CHECK(strstr(u.manifest, "rules_name") && !strstr(u.manifest, "crate_name") && !strstr(u.manifest, "barrel_name"));
+        CHECK(!strstr(u.manifest, "Props.") && !strstr(u.manifest, "Crates and barrels"));
+        /* one per mod: asked again, it is the same unit */
+        CHECK(unit(&b, folder, SH_UNIT_ROOT_MAP, &again) && !strcmp(again.hash, u.hash));
+        sh_unit_free(&again);
+        sh_unit_free(&u);
+    }
+    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
+        /* The crate's unit: its own files, script, score and hud entries; nothing that is the mod's as a whole. */
+        CHECK(kept(&b, &u, "entities/crate.decl") == 1 && kept(&b, &u, "scripts/crate.lua") == 1 &&
+              kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 1);
+        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0 && kept(&b, &u, "native/" SURFACE_MAT) == 0 &&
+              kept(&b, &u, "decls/snapaiscore/house_rules.decl") == 0 && kept(&b, &u, "scripts/rules.lua") == 0 &&
+              kept(&b, &u, "materials/overlay.decl") == 0 && kept(&b, &u, "entities/barrel.decl") == 0);
+        CHECK(strstr(u.manifest, "\"entities/crate\":{\"layer\":2}") && strstr(u.manifest, "\"materials/crate_skin\":{\"layer\":3}") &&
+              !strstr(u.manifest, "\"layer\":1"));
+        CHECK(!strstr(u.manifest, "requirements") && !strstr(u.manifest, "mapSettingDefaults") && !strstr(u.manifest, "native/"));
+        sh_unit_free(&u);
+    }
+    if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
+        CHECK(kept(&b, &u, "scripts/crate.lua") == 0 && kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 0 &&
+              !strstr(u.manifest, "\"hud\"") && !strstr(u.manifest, "requirements"));
+        sh_unit_free(&u);
+    }
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+}
+
+/* An asset root: a file of the mod a map names that is no object (an entity's edit block naming one of the mod's
+ * materials). Its unit is that file's own closure, named "asset/<path>"; it is never the whole mod. */
+static void test_assets(const char *top)
+{
+    static const char *const defs[] = { "crate", NULL };
+    char folder[MAX_PATH * 2], skin[SH_MB_HASH_HEX + 1] = "", *why = NULL;
+    sh_mb_bundle b;
+    sh_unit u;
+    sh_unit_env env = make_env();
+
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\assets", top);
+    write_pack(folder);
+    write_conductor(folder, defs);
+    mt_write(folder, "native\\generated\\decls\\material\\models\\mapobjects\\rock_kit.decl", g_surface_text);
+    mt_write(folder, "scripts\\rules.lua", "api = 1\n");
+    sh_mb_set_stock_ops(&g_both_ops);
+    if (!build(folder, &b)) { sh_mb_set_stock_ops(NULL); return; }
+    /* a material, by the name a map spells */
+    if (unit(&b, folder, "mods/" SALT "/crate_skin", &u)) {
+        CHECK(u.kind == SH_UNIT_ASSET && !strcmp(u.root, "asset/materials/crate_skin") && !sh_unit_root_is_object(u.root));
+        CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"asset\",\"name\":\"asset/materials/crate_skin\"}") != NULL);
+        CHECK(kept(&b, &u, "materials/crate_skin.decl") == 1 && kept(&b, &u, "images/crate_d.bimage") == 1 && u.files == 2);
+        /* not the object that uses it, not another object, and nothing of the mod as a whole */
+        CHECK(kept(&b, &u, "entities/crate.decl") == 0 && kept(&b, &u, "meshes/models/crate.bmodel") == 0 &&
+              kept(&b, &u, "decls/snapeditorentitydef/crate_row.decl") == 0 && kept(&b, &u, "entities/barrel.decl") == 0 &&
+              kept(&b, &u, "materials/barrel_skin.decl") == 0);
+        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0 && kept(&b, &u, "native/" SURFACE_MAT) == 0 &&
+              kept(&b, &u, "scripts/rules.lua") == 0 && u.pointers == 0 && !u.empty);
+        strcpy_s(skin, sizeof skin, u.hash);
+        sh_unit_free(&u);
+    }
+    /* the same unit by its root, as a pinned row names it, and by its author path */
+    if (unit(&b, folder, "asset/materials/crate_skin", &u)) { CHECK(skin[0] && !strcmp(u.hash, skin)); sh_unit_free(&u); }
+    if (unit(&b, folder, "materials/crate_skin", &u)) { CHECK(skin[0] && !strcmp(u.hash, skin)); sh_unit_free(&u); }
+    if (unit(&b, folder, "materials/crate_skin.decl", &u)) { CHECK(skin[0] && !strcmp(u.hash, skin)); sh_unit_free(&u); }
+    /* an image: the file alone */
+    if (unit(&b, folder, "mods/" SALT "/crate_d", &u)) {
+        CHECK(u.kind == SH_UNIT_ASSET && !strcmp(u.root, "asset/images/crate_d") && u.files == 1 &&
+              kept(&b, &u, "images/crate_d.bimage") == 1 && kept(&b, &u, "materials/crate_skin.decl") == 0);
+        sh_unit_free(&u);
+    }
+    /* a model: what its bytes spell comes with it */
+    if (unit(&b, folder, "mods/" SALT "/models/crate.lwo", &u)) {
+        CHECK(u.kind == SH_UNIT_ASSET && !strcmp(u.root, "asset/meshes/models/crate") && u.files == 3 &&
+              kept(&b, &u, "meshes/models/crate.bmodel") == 1 && kept(&b, &u, "materials/crate_skin.decl") == 1 &&
+              kept(&b, &u, "images/crate_d.bimage") == 1 && kept(&b, &u, "entities/crate.decl") == 0);
+        sh_unit_free(&u);
+    }
+    /* an object's name is its object root, with or without the asset prefix's absence */
+    if (unit(&b, folder, "mods/" SALT "/crate", &u)) { CHECK(u.kind == SH_UNIT_ENTITY && !strcmp(u.root, "entities/crate")); sh_unit_free(&u); }
+    /* a name no file of the mod has makes no unit: there is nothing to fall back to */
+    CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/no_such_skin", &env, &u, &why) && why && u.absent_root);
+    free(why);
+    why = NULL;
+    CHECK(!sh_unit_of(&b, folder, "asset/materials/no_such_skin", &env, &u, &why) && why && u.absent_root);
+    free(why);
+    why = NULL;
+    CHECK(!sh_unit_of(&b, folder, "*", &env, &u, &why) && why && u.absent_root);
+    free(why);
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+}
+
 static void test_registry_edits(const char *top)
 {
     char folder[MAX_PATH * 2], dest[MAX_PATH * 2], *why = NULL;
     sh_mb_bundle b, out;
-    sh_unit u;
-    const char *manifests[1];
-    size_t lens[1];
+    sh_unit u, m;
+    const char *manifests[2];
+    size_t lens[2];
     src_ctx ctx;
 
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\registry", top);
@@ -479,23 +724,29 @@ static void test_registry_edits(const char *top)
     if (!b.edits) fprintf(stderr, "  pack edits: none (%s)\n", sh_mb_first_warning(&b) ? sh_mb_first_warning(&b) : "-");
     /* The pack carries both objects: both entries are its edits. */
     CHECK(b.edits && strstr(b.edits, "mods/" SALT "/crate") && strstr(b.edits, "mods/" SALT "/barrel"));
-    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
-        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 1);
-        CHECK(kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 1);
+    if (unit(&b, folder, "mods/" SALT "/crate", &u) && unit(&b, folder, SH_UNIT_ROOT_MAP, &m)) {
+        /* The changed DOOM decl is the map unit's; the crate keeps the decl the list ties to its own type. */
+        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0 && kept(&b, &m, "native/" CONDUCTOR) == 1);
+        CHECK(kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 1 && kept(&b, &m, "decls/snapaiscore/crate_score.decl") == 0);
         CHECK(kept(&b, &u, "decls/snapaiencounter/barrel_single.decl") == 0);
+        CHECK(kept(&b, &m, "entities/crate.decl") == 0 && kept(&b, &m, "entities/barrel.decl") == 0 && !m.empty);
+        /* A map that places the crate is given the crate's unit and the map unit: the list names the crate alone. */
         manifests[0] = u.manifest;
         lens[0] = u.manifest_len;
+        manifests[1] = m.manifest;
+        lens[1] = m.manifest_len;
         ctx.folder = folder;
         ctx.swap_path = NULL;
         ctx.swap_file = NULL;
         memset(&out, 0, sizeof out);
-        CHECK(sh_unit_compose(manifests, lens, 1, source_of, &ctx, SALT, "Composed", &g_game, dest, &out, &why));
+        CHECK(sh_unit_compose(manifests, lens, 2, source_of, &ctx, SALT, "Composed", &g_game, dest, &out, &why));
         if (why) { fprintf(stderr, "compose: %s\n", why); free(why); why = NULL; }
         CHECK(out.edits && strstr(out.edits, "mods/" SALT "/crate") && !strstr(out.edits, "mods/" SALT "/barrel"));
         CHECK(out.edits && strstr(out.edits, "\"counts\":{\"set\":0,\"remove\":0,\"list\":1,"));
         if (out.edits && strstr(out.edits, "barrel")) fprintf(stderr, "  composed edits: %s\n", out.edits);
         sh_mb_free(&out);
         sh_unit_free(&u);
+        sh_unit_free(&m);
     }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
         CHECK(kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 0);
@@ -577,7 +828,7 @@ static void test_boards(const char *top)
 
 static void test_scripts(const char *top)
 {
-    char folder[MAX_PATH * 2], script_hash[65] = "";
+    char folder[MAX_PATH * 2], script_hash[65] = "", map_hash[65] = "";
     sh_mb_bundle b;
     sh_unit u;
 
@@ -597,9 +848,16 @@ static void test_scripts(const char *top)
     mt_write(folder, "scripts\\lib\\crate_notes.lua", "return {}\n");
     mt_write(folder, "materials\\crate_extra.decl", "{\n}\n");
     if (!build(folder, &b)) return;
-    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
+    /* The mod's map setting defaults are the map unit's, whatever scripts it has. */
+    if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
         CHECK(strstr(u.manifest, "\"mapSettingDefaults\":{\"night\":true}") && !strstr(u.manifest, "personal") &&
-              !strstr(u.manifest, "night_title"));
+              !strstr(u.manifest, "night_title") && !u.empty && u.files == 0);
+        CHECK(kept(&b, &u, "scripts/crate.lua") == 0);   /* the script names the crate: it is the crate's */
+        memcpy(map_hash, u.hash, sizeof map_hash);
+        sh_unit_free(&u);
+    }
+    if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
+        CHECK(!strstr(u.manifest, "mapSettingDefaults") && !strstr(u.manifest, "personal") && !strstr(u.manifest, "night_title"));
         memcpy(script_hash, u.hash, sizeof script_hash);
         CHECK(kept(&b, &u, "scripts/crate.lua") == 1);
         CHECK(kept(&b, &u, "scripts/lib/crate_lib.lua") == 1);
@@ -623,35 +881,18 @@ static void test_scripts(const char *top)
     if (build(folder, &b)) {
         CHECK(unit(&b, folder, "mods/" SALT "/crate", &u) && !strcmp(script_hash, u.hash));
         sh_unit_free(&u);
-    }
-    sh_mb_free(&b);
-    mt_write(folder, "editor\\settings.json", "{\"settings\":{\"night\":{\"scope\":\"map\",\"title\":\"night_title\",\"default\":false}}}");
-    if (build(folder, &b)) {
-        CHECK(unit(&b, folder, "mods/" SALT "/crate", &u) && strcmp(script_hash, u.hash));
+        CHECK(unit(&b, folder, SH_UNIT_ROOT_MAP, &u) && !strcmp(map_hash, u.hash));
         sh_unit_free(&u);
     }
     sh_mb_free(&b);
-}
-
-static void test_asked(const char *top)
-{
-    char folder[MAX_PATH * 2];
-    sh_mb_bundle b;
-    sh_unit u;
-    sh_unit_asked any = { "generated/image/mods/othersal/spare.bimage", "" };
-    sh_unit_asked by_barrel = { "generated/image/mods/othersal/spare.bimage", "mods/" SALT "/barrel" };
-    sh_unit_env e_any, e_by;
-
-    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\asked", top);
-    write_pack(folder);
-    put_binary(folder, "images\\spare.bimage", NULL, 80, 4);
-    if (!build(folder, &b)) return;
-    e_any = make_env(&any, 1);
-    e_by = make_env(&by_barrel, 1);
-    if (unit(&b, folder, "mods/" SALT "/crate", &u)) { CHECK(kept(&b, &u, "images/spare.bimage") == 0); sh_unit_free(&u); }
-    if (unit_with(&b, folder, "mods/" SALT "/crate", &e_any, &u)) { CHECK(kept(&b, &u, "images/spare.bimage") == 1); sh_unit_free(&u); }
-    if (unit_with(&b, folder, "mods/" SALT "/crate", &e_by, &u)) { CHECK(kept(&b, &u, "images/spare.bimage") == 0); sh_unit_free(&u); }
-    if (unit_with(&b, folder, "mods/" SALT "/barrel", &e_by, &u)) { CHECK(kept(&b, &u, "images/spare.bimage") == 1); sh_unit_free(&u); }
+    /* A default changes: the map unit is another one, and the crate's is the same. */
+    mt_write(folder, "editor\\settings.json", "{\"settings\":{\"night\":{\"scope\":\"map\",\"title\":\"night_title\",\"default\":false}}}");
+    if (build(folder, &b)) {
+        CHECK(unit(&b, folder, "mods/" SALT "/crate", &u) && !strcmp(script_hash, u.hash));
+        sh_unit_free(&u);
+        CHECK(unit(&b, folder, SH_UNIT_ROOT_MAP, &u) && strcmp(map_hash, u.hash));
+        sh_unit_free(&u);
+    }
     sh_mb_free(&b);
 }
 
@@ -855,10 +1096,12 @@ int main(void)
     test_proof(top);
     test_registry_edits(top);
     test_surface(top);
+    test_object_stability(top);
+    test_map_root(top);
+    test_assets(top);
     test_boards(top);
     test_af_contacts(top);
     test_scripts(top);
-    test_asked(top);
     test_mod_share(top);
     test_compose(top);
     test_store(top);

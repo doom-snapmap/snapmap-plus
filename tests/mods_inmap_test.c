@@ -350,7 +350,7 @@ static void step(const char *name)
         for (i = 0; mm && mm->type == MPJ_ARR && i < (size_t)mm->n; i++) {
             const mpj *x = mm->items[i];
             mpj *o = mpj_new(MPJ_OBJ);
-            static const char *const keys[] = { "key", "salt", "name", "state", "placedCount", "placedModules", "attached",
+            static const char *const keys[] = { "key", "salt", "name", "state", "placedCount", "placedModules", "usesMap",
                                                 "nothingPlaced", "viaNeeds", "pinned", "objects", "update", NULL };
             int q;
             for (q = 0; keys[q]; q++) put(o, keys[q], copy_of(x, keys[q]));
@@ -365,7 +365,7 @@ static void step(const char *name)
         const sh_modmanifest_row *r = &rows.rows[i];
         mpj *o = mpj_new(MPJ_OBJ), *names = mpj_new(MPJ_ARR);
         put(o, "salt", str_of(r->salt));
-        put(o, "attached", bool_of(r->attached));
+        put(o, "usesMap", bool_of(r->uses_map));
         put(o, "pinned", bool_of(r->pinned));
         for (k = 0; k < r->name_count; k++) mpj_push(names, str_of(r->names[k]));
         put(o, "names", names);
@@ -392,7 +392,7 @@ static void step(const char *name)
         for (k = 0; k < rows.count; k++) {
             if (_stricmp(rows.rows[k].salt, sv(x, "salt"))) continue;
             CHECK(bv(x, "pinned") == (rows.rows[k].pinned != 0));
-            CHECK(bv(x, "attached") == (rows.rows[k].attached != 0));
+            CHECK(bv(x, "usesMap") == (rows.rows[k].uses_map != 0));
         }
     }
     if (saved) HeapFree(GetProcessHeap(), 0, saved);

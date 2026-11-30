@@ -763,7 +763,7 @@ static int mp_save(sh_module_prefab_call *call)
     side = sh_mp_summary_view_json(&sum, rel ? (const float (*)[6])rel : NULL, NULL);
     if (side) {
         /* One file: the summary and the mods its modules and entities need (as
-         * a map's save records them) go into its snapmapPlus block. */
+         * a map's save records them) go into its snapmap-plus block. */
         int mods = 0;
         size_t olen = 0;
         char *view = NULL, *file = sh_prefab_mods_module_file(frag, flen, side, &olen, &view, &mods);

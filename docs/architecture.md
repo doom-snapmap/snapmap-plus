@@ -129,9 +129,14 @@ only.
 Snapmap+'s per-map data (the mods a map declares, its two built-in settings and
 any navigation an earlier build baked into it) lives in the map's own file, in
 one root member the engine does not declare, `"snapmap-plus"`, never in the
-author's variable table. The grammar is described once, in
+author's variable table. A map, a rawmap and a prefab carry the same member at
+one format, 3, with one row shape in its `mods` part; a prefab's member also
+holds its description, tags and summary (see [Prefabs that name
+mods](#prefabs-that-name-mods)). The grammar is described once, in
 `src/backend/map_carrier.h`; `map_carrier.c` finds, reads, strips and writes it
-as text. The engine's typeinfo deserializer ignores an undeclared member with
+as text. A member in format 2 is read part for part as the current one, with
+the row shape format 2 wrote, and the next write of any part writes the member
+in format 3. The engine's typeinfo deserializer ignores an undeclared member with
 no log and its serializer cannot write one; every transport (cloud save,
 publish upload, download, Save to My Downloaded Maps, a lobby joiner's fetch)
 moves the saved bytes unchanged, and a vanilla editor save drops the member.
@@ -149,9 +154,9 @@ logged and the load's refusal note is "This map was saved by an earlier
 Snapmap+; run the Snapmap+ installer to update it." (`sh_modmanifest_load_refuse`), which the player hears
 as the other refusals are. Otherwise each family reads its part from the
 member. The member is stripped last, so the engine never sees it; a member that
-does not read (not an object, an unknown format, a part of the wrong type,
-two members) is logged as refused, read as absent and still removed, and the
-map loads. One `CARRIER: map read:` line names the parts a map carries.
+does not read (not an object, a format this version does not read, a part of
+the wrong type, two members) is logged as refused, read as absent and still
+removed, and the map loads. One `CARRIER: map read:` line names the parts a map carries.
 
 Save: after the engine serializes (`sh_ser_detour`, and the rawmap export), the
 settings, navigation and manifest steps each put their part with
@@ -859,14 +864,25 @@ These backend files share the work:
 - `modledger.c` is the served-bytes ledger: per request path, the bytes the
   provider gave the engine this session, read lock-free by the refresh
   decision and `sh_mods held` (the diagnostic build, `build.ps1 -Diag`).
-- `modmanifest.c` owns the manifest rows (a placed mod's row and a map-level
-  one, `"attached": true`), carried in the map member's `mods` part (The map
-  carrier). A pinned row is `{"mod":"<salt>","name","size","objects":{...},
-  "whole"?,"modules"?,"choices"?,"labels"?}`: the salt names the mod, the units name the
-  content, and the composition hash of the units is the row's build. A local row
-  is `{"mod":"<salt>","name","size","local":true,"names":[...],"attached"?,
-  "choices"?,"labels"?}` and carries no build. `name` is the author's, for display. A mod
-  has no version: no player or author sees or sets one. Every row may carry
+- `modmanifest.c` owns the manifest rows, carried in the member's `mods` part
+  (The map carrier). A row names what the map asks of one mod as roots (see
+  [Units](#units)): a name the map spells (an object it places, an asset an
+  entity's `edit` names, a file another mod's object needs), or `map`, the
+  mod's map unit. A pinned row is `{"mod":"<salt>","name","size",
+  "units":{"<root>":"<unit>",...},"unavailable"?,"roots":["map"]?,"modules"?,
+  "choices"?,"labels"?}`: the salt names the mod, the units name the content by
+  root, and the composition hash of the units is the row's build. A local row
+  is `{"mod":"<salt>","name","size","local":true,"roots":[...],"choices"?,
+  "labels"?}` and carries no build. **Use in this map** is the root `map` in a
+  local row's `roots`; a pinned row says it with nothing but the map root among
+  its units, or with `"roots":["map"]` beside them when it also places
+  something (a pin gives every row of a mod its map unit, so that unit alone
+  does not say the map chose the mod map-wide). The reader also takes the row
+  shape format 2 wrote (`"objects"` and `"whole"` for `"units"`, the whole
+  mod's unit read as the map root's; `"names"` and `"attached"` for `"roots"`;
+  `"*"` among `"unavailable"` for `map`), and every write is the current
+  shape. `name` is the author's, for display. A mod has no version: no player
+  or author sees or sets one. Every row may carry
   `"labels": {"<placed name>": "<the name the author sees>"}`, the Toybox row
   name of each placed object (display only, like `name`): a save writes it from
   the installed mods (`mm_save_labels`, the labeler `mu_labeler` in `modui.c`),
@@ -948,10 +964,11 @@ These backend files share the work:
   one-byte change of an ordinary and of a ZIP64 archive, writes 70,000
   entries, and (with `SH_ZIP_LARGE=1`) an archive past 4 GiB.
 - `prefab_mods.c` keeps a prefab's description, tags, summary and the mods it
-  needs in the prefab file's own `snapmapPlus` block (`prefab_block.c` finds,
-  inserts and strips it, and removes the serializer's comments so the file is
-  plain JSON), refuses an older prefab (a sidecar and no block), resolves
-  the mods before Load / Place, and writes and reads a prefab's ZIP, as in
+  needs in the prefab file's own `snapmap-plus` block (`prefab_block.c` finds,
+  inserts and strips it, reads the `snapmapPlus` block earlier versions wrote,
+  and removes the serializer's comments so the file is plain JSON), refuses an
+  older prefab (a sidecar and no block), resolves the mods before Load / Place
+  as a map's are resolved, and writes and reads a prefab's ZIP, as in
   [Prefabs that name mods](#prefabs-that-name-mods).
 - `modsound.c` delivers the Wwise sound banks bundles carry, and loads the
   stock banks SnapMap skips that a declared mod's sound events need, with
@@ -4141,10 +4158,14 @@ every row. A map without manifest rows never reaches it. On
 save it writes, into the member's `mods` part, one row per bundle that provides a placed name (a placed
 entity's def, module or a model its edit state names; never a shadow of
 editor-time content, see the asset rule) and each bundle their needs reach,
-and one per map-level row of the current manifest;
-with an empty table, no rows in the map and no map-level row
-it returns at once and the save is the engine's own bytes. A map-level row is
-written for the build that serves its mod (the row resolver modui.c binds,
+and one per row of the current manifest that uses its mod map-wide. A row's
+roots are the placed names its bundle provides and, for a bundle reached from
+another mod's file, the names of its files so needed
+(`modserve_roots_for_names_visit`), so each row asks its mod for exactly what
+the map uses of it;
+with an empty table, no rows in the map and no row using a mod map-wide
+it returns at once and the save is the engine's own bytes. A row that uses its
+mod map-wide is written for the build that serves its mod (the row resolver modui.c binds,
 `sh_modserve_row_build`), and the current manifest follows the rename; a
 row of a mod that is not installed is kept as it is.
 
@@ -4518,7 +4539,8 @@ at:
   mod's decls, materials, models and registries as its saved copy's load
   would (`map: N bundle(s) its entities place without a row were activated
   with its rows`);
-- a save: the hook gets the rows written (placed closure and map-level rows);
+- a save: the hook gets the rows written (placed closure and the rows that use
+  their mod map-wide);
   the change is applied on the next editor tick;
 - the Play entry: Play does not serialize the map, so `sh_modserve_play_begin`
   asks the scope source (`modui.c`) to read the current manifest and the live
@@ -4830,9 +4852,9 @@ built:
   run-length list) with exactly one end on them, or a Timeline
   (`idTarget_Timeline`) whose `entityEntRefs` row names one. The same edge model
   is what the module-prefab save walks when it cuts a selection.
-- A map-level mod is a row of the current manifest marked `attached`
-  (`sh_modmanifest_current_attach`, the tab's `mapAddMod` and `sh_mods map
-  add`): the map uses it without placing anything, so it is listed with no
+- A mod the whole map uses is a row of the current manifest whose roots hold
+  `map` (`sh_modmanifest_current_use_map`, the tab's `mapAddMod` and `sh_mods
+  map add`): the map uses it without placing anything, so it is listed with no
   entities and Remove from map deletes nothing and drops the row.
 - The map's details: its saved-map id and cloud-saved id from the editor's
   copy of the saved-map model (edit+0x7F8, +0x9B0), the search tag from that
@@ -4842,9 +4864,7 @@ built:
   and the published and uploaded state from the record's `links` and
   `map-claims` sections; the claim's `mods` list names the namespaces its
   units serve (`modclaim_set_mods`), which is what the tab's count of published
-  maps per mod reads (`mu_published_maps`). The map document's `asked` list
-  (`mu_put_asked`) reads the record's `asked` section, which nothing writes
-  now, so it is empty; the page does not show it. What none of these say is left out
+  maps per mod reads (`mu_published_maps`). What none of these say is left out
   of the document, never guessed.
 
 Remove from map deletes the mod's entities through `sh_editor_delete_batch`,
@@ -5281,10 +5301,10 @@ units/<hash>.json          each unit those rows name: its canonical manifest, wh
 files/<sha256>             each file those manifests carry, once, named by its SHA-256
 ```
 
-Every local row of the map is pinned to the units of the objects it places
-before the text is written (`sh_modpin_rows`, exactly as a publish pins it; a
-map-level row to its whole build), and a row no folder here serves refuses the
-export with the mod's name. Each unit's manifest comes from the content cache
+Every local row of the map is pinned to the units of its roots before the text
+is written (`sh_modpin_rows`, exactly as a publish pins it: the unit of each
+name, and the mod's map unit, see [Units](#units)), and a row no folder here
+serves refuses the export with the mod's name. Each unit's manifest comes from the content cache
 (where the pin wrote it) and each file from the cache, else a local mod's file
 of that SHA-256; a unit or file this computer lacks (a downloaded map whose
 content never fully came) refuses the export, so an export is complete offline.
@@ -5316,8 +5336,11 @@ A refused import reaches the player whole: the editor reload
 <the importer's cause>." (a `.json` that cannot be read gets Windows' reason
 through `plain_reason.h`), and the backend log line carries the same cause
 uncut (every cause is a heap string of its own length). The map importer tells a map from a prefab by
-the carried `.json`: an `idSnapMap` (or an object without `~type`) without a
-`snapmapPlus` block is a map; a prefab's export is refused with "this is a
+the carried `.json` (`sh_prefab_block_is_prefab`): an `idSnapEntityPrefab` is a
+prefab, and so is an `idSnapMap` whose `snapmap-plus` member holds a
+`description` part (every prefab's block has one, a map's member never does)
+or that has the earlier `snapmapPlus` block; any other `idSnapMap` (or an
+object without `~type`) is a map. A prefab's export is refused with "this is a
 prefab's export, not a map's". `sh_mods import "<path.zip>"` puts its content
 in the content cache and opens the map at once (`sh_rawmap_open_now`).
 
@@ -5329,20 +5352,26 @@ module, has nothing to resolve to.
 
 One file. A prefab is one file in the library: the engine's JSON (an
 `idSnapEntityPrefab`, or a module prefab's `idSnapMap`) with one product-owned
-top-level member, `snapmapPlus`, after the engine's own members
+top-level member after the engine's own members, the member a map carries
 (`prefab_block.h`):
 
 ```
-"snapmapPlus":{"format":1,"description":"","tags":[],
-               "mods":[{"mod":"<salt>","name","size","local":true,"names":[...]}...],
-               "summary":{...}}
+"snapmap-plus":{"format":3,"description":"","tags":[],
+                "mods":[{"mod":"<salt>","name","size","local":true,"roots":[...]}...],
+                "summary":{...}}
 ```
 
-`summary` is a module prefab's summary (module, entity, door-slot and variable
+`mods` holds a map's rows, in a map's row shape. `description` is always
+written, and is what tells a module prefab's file from a map's. `summary` is a
+module prefab's summary (module, entity, door-slot and variable
 counts, dropped wires and references, AI Navigation boxes, environments, the
 footprint and each module's box) and is absent for an object prefab. The block
-is inserted as `,\n"snapmapPlus":{...}` right after the last engine member, so
-removing that span gives back the engine's bytes exactly. The engine's
+is inserted as `,\n"snapmap-plus":{...}` right after the last engine member, so
+removing that span gives back the engine's bytes exactly. A prefab an earlier
+version saved holds the block as `"snapmapPlus"` at format 1 with rows in the
+shape format 2 wrote: it is found, read and stripped the same, and the next
+write of the block (a description or tag edit, a re-record of its mods)
+replaces it with the current one, its rows rewritten in the current shape. The engine's
 reflection parser skips an unknown top-level key (on 13954591 a map carrying
 the block loaded clean and the engine's re-save dropped it), but nothing depends
 on that: every reader strips the block first. Load / Place strips it before the
@@ -5366,9 +5395,10 @@ earlier builds have them; the engine's deserializer reads comment-free text
 Recording. Saving a prefab finds its mods exactly as a map's save does: the
 placed names of the prefab text (`sh_modmanifest_placed_names`: every
 `inherit`, `moduleName` and string inside an `edit` object) go through
-`modserve_bundles_for_names_visit`, which names every admitted build that
-provides one and the builds its needs reach. Each mod is one local
-row in the manifest's form (`<salt>`, its name from the build).
+`modserve_roots_for_names_visit`, which names every admitted build that
+provides one and the builds its needs reach, with the files so needed. Each
+mod is one local row in the manifest's form (`<salt>`, its name from the
+build, its roots).
 Create writes the file the engine
 serialized and then has the backend write a fresh block into it (`MODS_RECORD`:
 empty description and tags, the rows, `[]` when there are none); a module
@@ -5394,9 +5424,14 @@ a file's block; the Prefabs list reads at most the last 1 MB of each file,
 where the block is. `MODS_STATUS` names each row's mod by its name ("id",
 else "an unnamed mod": a player never sees a salt), with its salt and build.
 
-Load / Place reads the prefab's rows with `MODS_RESOLVE`. A complete composition can join the
-open map immediately. For a new composition, a worker builds and indexes the unit files that came
-with the prefab's ZIP. The tab resumes the placement automatically if the same map is still open.
+Load / Place reads the prefab's rows with `MODS_RESOLVE` and resolves them as a map's rows are
+resolved: one policy for every pinned row, whatever carries it. A complete composition can join the
+open map immediately. For a new composition, a worker prepares it (`sh_cache_prepare_prefab`): the
+units this computer lacks are taken from the Mod Store by their hashes through the fetch a map's
+load uses (`mc_fetch_row`: the units' states, then each held unit's archive, every file checked
+against its SHA-256), and the composition is built and indexed. A prefab's ZIP import puts the same
+units in the same cache, so an imported prefab asks the store nothing. The tab resumes the
+placement automatically if the same map is still open.
 The editor can then read the pending prefab's named files. Before native paste, each modded entity's
 inherit must match a live palette prototype. A missing row triggers one palette rebuild. Accepting
 the placement applies its map requirements, and cancelling releases the temporary file access.
@@ -5404,26 +5439,33 @@ the placement applies its map requirements, and cancelling releases the temporar
 - a module prefab naming a module no row provides and the palette lacks (DLC
   the player does not own) is refused with the module guard's toast and
   console line, below;
-- a row is here when it is a local row the open map serves (the root folder of
-  its salt, the asset rule) or a pinned row (an imported prefab's units) whose
-  every unit is in the content cache with all its files (`pm_pinned_here`). A
-  prefab with a row that is not here is not placed: "This prefab was not
-  placed: it needs <names>, which is not on this computer. Ask its author for
-  the prefab's .zip export." (one console line, a toast and the tab's
-  message);
+- a local row is here when the open map serves it (the root folder of its
+  salt, the asset rule). A prefab with a local row that is not here is not
+  placed: "This prefab needs content from <names>. Use Import in the Prefabs
+  tab to open the author's prefab ZIP." (one console line, a toast and the
+  tab's message);
+- a pinned row is placed whole or not at all: a map plays with a stand-in for
+  what it lacks, a prefab does not. When a unit cannot be had, the placement
+  is refused with the fetch's cause, "Prefab <name> was not placed: <mod> is
+  not on this computer and the mod store could not be reached. Connect to the
+  internet, or import the prefab's .zip export." (or that the mod was removed
+  from the mod store, is not in it, needs a newer Snapmap+, or that the disk
+  is full);
 - with every row here, a pinned row joins the open map as one of its own rows,
   composed from the content cache (`sh_cache_prepare_prefab`, `pm_join_pinned`); when
   the map already uses another version of that mod (one version per map, D23),
   the installed version serves the prefab's objects if it carries them all,
   else the placement is refused ("Prefab <name> was not placed: this map uses
   another version of <mod> than the one the prefab carries."). A local row is
-  activated through the build that serves it (`modserve_activate_bundles`) and,
-  when the open map does not list it (its scope listing, else its manifest
-  rows), is attached as a map-level row through the Mods tab's Use in this map
-  (`sh_modui_run(SH_MODS_ACT_MAP_ADD)`, given the folder of the build that
-  serves the row, else its salt); the Mods tab shows the new row, and a row that
-  could not be added gets one console line. Then the placement goes on
-  unchanged.
+  activated through the build that serves it (`modserve_activate_bundles`); what
+  the prefab places of it then enters the map's own row at the next save, as
+  any placed object does. A row whose roots hold `map` (the prefab's map used
+  the mod map-wide) is, when the open map does not list it (its scope listing,
+  else its manifest rows), given to the open map the same way through the Mods
+  tab's Use in this map (`sh_modui_run(SH_MODS_ACT_MAP_ADD)`, given the folder
+  of the build that serves the row, else its salt); the Mods tab shows the new
+  row, and a row that could not be added gets one console line. Then the
+  placement goes on unchanged.
 
 Export. `sh_prefab export "<name>" "<path.zip>"` and the tab's Export always
 write one ZIP, also for a prefab that uses no mods, in a map's layout
@@ -5435,9 +5477,8 @@ units/<hash>.json          each unit those rows name: its canonical manifest
 files/<sha256>             each file those manifests carry, once, named by its SHA-256
 ```
 
-Every local row of the block is pinned to the units of the objects the prefab
-places exactly as a publish pins it (`modexport_write_prefab`; a map-level row
-to its whole build); a row no folder here serves refuses the export with the
+Every local row of the block is pinned to the units of its roots exactly as a
+publish pins it (`modexport_write_prefab`); a row no folder here serves refuses the export with the
 mod's name, and a unit or file this computer lacks refuses it, so the export is
 complete offline. There is no `export.json`, no sidecar and no bundle manifest:
 the prefab's own block is the index. `<name>.json` is the file's bytes as they
@@ -5488,9 +5529,7 @@ Otherwise PUBLISH on FINISH is held with the screens up (the FINISH step,
 below; a second PUBLISH while one is held waits for it), and a job on the
 modnet worker prepares the content (`mp_prepare`) while the editor's pacifier
 reads "Preparing this map's mod content." The job makes this computer's publishing key when there is none
-(`modclaim_signer`; see [The map content cache](#the-map-content-cache)),
-reads the paths players asked of the units this computer's claims name
-(`modclaim_asked`, which seeds the unit walk, see [Units](#units)), computes
+(`modclaim_signer`; see [The map content cache](#the-map-content-cache)), computes
 the units each local row can supply from its folder (`sh_modpin_publish_row`),
 and asks the store which units it holds (`modclaim_plan_units`). A unit the
 store lacks and this computer has the files of is missing (its bytes are the
@@ -5731,38 +5770,70 @@ the Snapmap+ installer to update." (`modnet_newer_needed`), after the job.
 
 ### Units
 
-A unit is the closure of one placed object inside one mod build (`modunit.h`,
-whose header comment is the source of the rules): the files the object needs
-from the mod, the DOOM and product files it uses, and its share of the author's
+A unit is the closure of one root inside one mod build (`modunit.h`, whose
+header comment is the source of the rules): the files the root needs from the
+mod, the DOOM and product files it uses, and its share of the author's
 `mod.json`. It is named by the SHA-256 of its canonical manifest (keys sorted
-by their UTF-8 bytes, no whitespace), so it never changes, and the same object
+by their UTF-8 bytes, no whitespace), so it never changes, and the same root
 from two builds whose closure did not change is the same unit. Nothing in it
 names the mod's salt, name, author or description, so one unit serves under any
-namespace. Nothing enumerates a mod's objects ahead of time: `sh_unit_of`
-computes the unit of a name a map places (an entityDef the mod adds, a Toybox
-row, a module, or `*` for the whole mod) when the map leaves the machine. Pure
-file and text work, no engine calls, any thread.
+namespace. Roots are derived from what a map uses, never declared by the
+author, and there are three kinds:
+
+- An object: an entityDef the mod adds, a Toybox row or a module the map
+  places. Its root is the author name of the file that provides it
+  (`entities/tyrant`). The unit is that object's own closure and nothing else,
+  so it does not change when the mod changes something the object does not
+  reach.
+- An asset: a file of the mod a map names that is no object (a material an
+  entity's `edit` sets, a file another mod's object needs). Its root is
+  `asset/` and the file's author name (`asset/materials/rust`), and the unit
+  is the closure from that file.
+- The map root, `map`: one unit per mod of what it gives every map that uses
+  it, whatever the map places. It carries the DOOM files the mod changes or
+  holds unchanged under `native/`, the enumerated decls naming none of the
+  mod's entityDefs, the md6Defs `mod.json` lists under `animation_events` and
+  `attachment_tags`, the entry scripts no single object owns (one naming none
+  of the mod's entityDefs, or binding a name only while it runs) with what
+  they require, the files `mod.json`'s `hud`, `scenes` and `companions` name
+  that no object's unit carries, and from `mod.json` the mod's `requirements`
+  and its map setting defaults. The unit always exists; one of a mod that
+  gives a map nothing is empty.
+
+No author folder is named `asset` or `map`, so the three never collide.
+Nothing enumerates a mod's roots ahead of time: `sh_unit_of` computes the unit
+of a root, or of a name a map spells, when the map leaves the machine. Pure
+file and text work, no engine calls, any thread. A manifest says `"format":2`
+and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`); a unit of
+format 1, whose closure also held what is now the map unit's and which could
+be rooted at the whole mod (`*`), is content as valid as it was and composes
+as any other.
 
 The pin step (`modpin.c`) turns a map's local rows into pinned rows when the map
-leaves the machine: for each object a row places, the unit from the folder's
+leaves the machine: for each root a row names, the unit from the folder's
 current build, its manifest into the cache, and a module record per placed mod
-module. A unit that does not prove gives the row the whole build, with one log
+module; then the mod's map unit, when the row uses the map root, when that
+unit is not empty, or when the row would otherwise name nothing. There is no
+whole-mod unit to fall back to: a name no file of the mod has is listed under
+the row's `unavailable`; a unit that does not prove (a file changed since the
+mod was built) is unavailable in a publish and refuses an export, with one log
 line; a row whose folder is not here stays local. Publish calls it twice (the
 preparation computes the units to upload, `mp_prepare`, and the save's pin step
 writes them into the rows, `sh_modpublish_pin_save`; see [Publishing a map with
 mods](#publishing-a-map-with-mods)); an export pins every local row the same way (`modexport_write`). `sh_unit_store` writes a manifest
 at `cache\content\units\<hash>.json`. A unit's share of `mod.json` holds only
-the keys the player's build reads (requirements, strings, hud, companions,
-scenes, animation_events, attachment_tags), so a `version` or a note never
-moves its hash.
+the keys the player's build reads: the strings its kept texts write and the
+hud, companions, scenes, animation_events and attachment_tags entries that
+name a file it keeps, and for the map unit the mod's requirements and map
+setting defaults. A `version` or a note never moves a hash.
 
 ### The map content cache
 
-Format 2 rows (`modmanifest.h`, SPEC-distribution 2.7, D6a): a pinned row names
-the units of the objects it places (`"objects"`, and `"whole"` for a map-level
-row); a local row (`"local": true`) follows the local folder of its namespace
-and names no unit and no build until a publish or an export pins it. Format 1
-rows (`"mod":"<salt>@<build>"`) are an earlier shape and are refused. A save
+Rows (`modmanifest.h`, SPEC-distribution 2.7, D6a): a pinned row names the unit
+of each of its roots (`"units"`); a local row (`"local": true`) follows the
+local folder of its namespace and names no unit and no build until a publish
+or an export pins it. Format 1 rows (`"mod":"<salt>@<build>"`) are an earlier
+shape and are refused. A save
 computes no unit: a pinned row the open map serves through its composition
 keeps its units; a row a local folder serves is written as a local row.
 
@@ -5776,7 +5847,7 @@ objects." (S9, through `sh_modmanifest_set_notice`). When the installed version
 lacks an object the pinned row places (D23a), nothing moves yet and the notice
 names the object; the objects placed from the installed version then show in
 the editor only. The Mods tab's This map view offers the same move without a
-placement: a pinned row of a mod whose installed version would change a unit the row pins (`sh_modpin_row_differs`: an object's unit, or the whole-mod unit of a map-level row, computed from the installed build, differs from the pinned one, or the installed build lacks the object) says "This
+placement: a pinned row of a mod whose installed version would change a unit the row pins (`sh_modpin_row_differs`: the unit of one of its roots, computed from the installed build, differs from the pinned one, the installed build lacks the root, or it now has a map unit the row does not name) says "This
 map uses another version of Eternal Demons than the one you have." with
 **Update** (`mapUpdate`, `sh_modmanifest_current_make_local`), which refuses
 when the installed version lacks a placed object. The engine reports no
@@ -5899,20 +5970,27 @@ name the main menu's "Signed in as" shows, and the key's requests present it
 
 The closure follows these rules:
 
-- Seeds: the root's file; for an entityDef, the Toybox rows that place it;
-  every DOOM file the mod changes that is not an editor tweak, in every unit
-  (edits and replacements apply wherever the mod is used), and every DOOM file
-  its `native/` folder holds unchanged (a surface: DOOM's bytes at DOOM's name,
-  kept as a pointer, so a published map finds it wherever the editor did, even
-  when only a DOOM file names it, such as a campaign mesh's material), though they never
-  reach the mod's own entityDefs (a registry names every object); decls of a
-  type the game finds by enumeration (`sh_unit_enumerated_type`: the AI scores
-  and encounters, which the conductor numbers) travel with the def the
-  conductor's changed copy pairs their `aiType` with; `animation_events` and
-  `attachment_tags` md6Defs travel in every unit; and the requests players
-  asked for and did not get (`sh_unit_env.asked`, from the store), kept with
-  the unit that holds the decl that asked, or with every unit when none is
-  named.
+- Seeds of an object's unit: the root's file and, for an entityDef, the Toybox
+  rows that place it. Decls of a type the game finds by enumeration
+  (`sh_unit_enumerated_type`: the AI scores and encounters, which the conductor
+  numbers) travel with the def the conductor's changed copy pairs their
+  `aiType` with, and an entry script with the entityDef it names. Nothing the
+  mod holds for the whole map is a seed of an object's unit.
+- Seeds of an asset's unit: the file of that name and what spelling the name
+  reaches.
+- Seeds of the map unit: every DOOM file the mod changes that is not an editor
+  tweak (edits and replacements apply wherever the mod is used) and every DOOM
+  file its `native/` folder holds unchanged (a surface: DOOM's bytes at DOOM's
+  name, kept as a pointer, so a published map finds it wherever the editor
+  did, even when only a DOOM file names it, such as a campaign mesh's
+  material), though they never reach the mod's own entityDefs (a registry
+  names every object, and a composition's copy of the list keeps the entries
+  for what the composition carries); the enumerated decls no entityDef of the
+  mod is paired with; the `animation_events` and `attachment_tags` md6Defs;
+  the entry scripts naming none of the mod's entityDefs or binding a name only
+  while they run; and the files `mod.json`'s `hud`, `scenes` and `companions`
+  name that the unit of no object carries (`uw_objects_keep` walks every
+  object's closure to tell).
 - Edges: every need the build recorded for a kept file; every name a kept text
   spells, read as the engine reads it (`sh_unit_key`); every name a kept binary
   spells, under the namespace it was written with (the block's `spelled`). A
@@ -5946,11 +6024,7 @@ the builder's defect, and the caller ships the whole build for that row.
 A composition (`sh_unit_compose`) is a mod folder built from units: every
 carried file of every unit, each checked against its SHA-256 as it is copied,
 a `mod.json` of the merged shares under a salt and a display name, built
-against the game alone, with the block's `units_of` naming the units. The
-provider's miss report (`sh_modserve_note_miss`) fires only for a composition's
-namespace (an absent board square excepted), reported with the composition's
-first unit; the asked requests the store returns seed the units of the next
-publish.
+against the game alone, with the block's `units_of` naming the units.
 
 ### The mod store transport
 
@@ -5991,11 +6065,6 @@ User-Agent `snapmap-plus/<version>` ("dev" for a local build).
   claim's rev (409 with the stored rev when `rev` was stale, or without one when
   a unit is missing; 451 with the units moderation removed, the claim holding the
   rest), and `POST /mods/map/release {ref, secret, rev}`.
-- Asked paths: `POST /mods/unit/<hash>/asked {path}` (anonymous) tells the store
-  a player's game asked a unit for a file it lacks (`eng_report_asked`, on a
-  pool thread, never waited for), and `POST /mods/asked` with the claims' refs
-  and secrets (signed) lists them for the publisher (`modnet_asked_units`,
-  `modclaim_asked`), whose next publish seeds its unit walk with them.
 
 Answers the client acts on. A busy store (429, 5xx, a timeout, no answer)
 carries its Retry-After in the result (`retry_after_ms`), and the callers that
@@ -6019,7 +6088,7 @@ is why a file larger than one request goes in parts.
 ## Module prefabs
 
 `module_prefab.c` saves the selected Blueprint modules as an `idSnapMap` file,
-with the summary and mod rows in its `snapmapPlus` block (one file, see
+with the summary and mod rows in its `snapmap-plus` block (one file, see
 [Prefabs that name mods](#prefabs-that-name-mods)), and places one by stripping
 that block and merging the rest into a fresh serialization of the open map
 (`module_prefab_map.c`) and installing the result through the engine's Redo step

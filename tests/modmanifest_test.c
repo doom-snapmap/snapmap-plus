@@ -94,6 +94,9 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
     return 1;
 }
 
+size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
+{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count,
                                         sh_modserve_closure_fn visit, void *context)
 {
@@ -220,7 +223,7 @@ static void value_round_trip(void)
     CHECK(value && n == strlen(value));
     {
         static const char expect[] = "{\"mod\":\"alexpink\",\"name\":\"Pink Imp\","
-                                     "\"size\":11782,\"local\":true,\"names\":[\"mods/alexpink/imp\",";
+                                     "\"size\":11782,\"local\":true,\"roots\":[\"mods/alexpink/imp\",";
         CHECK(value && !strncmp(value, expect, sizeof expect - 1) && !strstr(value, "\"build\""));
     }
     CHECK(value && sh_modmanifest_parse_value(value, n, &back, err, sizeof err));
@@ -238,7 +241,7 @@ static void value_round_trip(void)
         static const char bad_salt[] = "{\"mod\":\"Alexpink@" HASH_A "\",\"size\":1}";
         static const char no_at[] = "{\"mod\":\"alexpink:" HASH_A "\",\"size\":1}";
         static const char no_size[] = "{\"mod\":\"alexpink\",\"local\":true}";
-        static const char bad_names[] = "{\"mod\":\"alexpink\",\"local\":true,\"size\":1,\"names\":[1,}";
+        static const char bad_names[] = "{\"mod\":\"alexpink\",\"local\":true,\"size\":1,\"roots\":[1,}";
         static const char extra[] = "{\"mod\":\"alexpink\",\"local\":true,\"size\":1,\"future\":true}";
         static const char with_build[] = "{\"mod\":\"alexpink\",\"local\":true,\"build\":\"" HASH_A "\",\"size\":1}";
         static const char format1[] = "{\"mod\":\"alexpink@" HASH_A "\",\"size\":1,\"names\":[]}";
@@ -317,9 +320,9 @@ static void text_round_trip_and_order(void)
     CHECK(string_rows(written) == 2 && alloc_string_count(written, &count) && count == 2);
     CHECK(!memcmp(written, MAP, sizeof MAP - 2));
     CHECK(!strcmp(written + sizeof MAP - 2,
-                  ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"alexpink\",\"name\":\"\","
-                  "\"size\":11782,\"local\":true,\"names\":[\"mods/alexpink/imp\"]},{\"mod\":\"bobroom1\","
-                  "\"name\":\"\",\"size\":4096,\"local\":true,\"names\":[]}]}}"));
+                  ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\",\"name\":\"\","
+                  "\"size\":11782,\"local\":true,\"roots\":[\"mods/alexpink/imp\"]},{\"mod\":\"bobroom1\","
+                  "\"name\":\"\",\"size\":4096,\"local\":true,\"roots\":[]}]}}"));
 
     CHECK(sh_modmanifest_read(written, wlen, &back, &rejected) == 2 && rejected == 0 && back.count == 2);
     CHECK(back.count == 2 && !strcmp(back.rows[0].salt, "alexpink") && !strcmp(back.rows[1].build, SH_MODMANIFEST_LOCAL_BUILD) &&
@@ -356,7 +359,7 @@ static void old_shape_rows(void)
     static const char OLD[] =
         "{\"entities\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
         "\"snapmap-plus\":{\"format\":1,\"mods\":[{\"id\":\"alex.pink-imp\",\"version\":\"1.0.0\",\"bundle\":\""
-        HASH_A "\",\"size\":11782,\"names\":[\"mods/alex.pink-imp/imp\"]}]}}";
+        HASH_A "\",\"size\":11782,\"roots\":[\"mods/alex.pink-imp/imp\"]}]}}";
     sh_modmanifest_list rows = {0};
     unsigned rejected = 0;
     char refusal[200];
@@ -391,7 +394,7 @@ static void all_parts(void)
     CHECK(saved != NULL);
     if (saved) {
         CHECK(!memcmp(saved, MAP, sizeof MAP - 2) && string_rows(saved) == 2);
-        CHECK(strstr(saved, ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"alexpink\"") != NULL && strstr(saved, "\"build\":") == NULL);
+        CHECK(strstr(saved, ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\"") != NULL && strstr(saved, "\"build\":") == NULL);
         CHECK(sh_carrier_part(saved, sn, "settings", &from, &to) == 1 && to - from == sizeof SETTINGS - 1 &&
               !memcmp(saved + from, SETTINGS, to - from));
         CHECK(sh_carrier_part(saved, sn, "nav", &from, &to) == 1 && to - from == sizeof NAV - 1);
@@ -577,7 +580,7 @@ static void save_closure(void)
         CHECK(sh_modmanifest_read(out, n, &back, NULL) == 1 && back.count == 1);
         CHECK(back.count == 1 && !strcmp(back.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD) && back.rows[0].name_count == 2 &&
               back.rows[0].size == 11782 && !strcmp(back.rows[0].salt, "alexpink"));
-        CHECK(string_rows(out) == 2 && strstr(out, ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"alexpink\""));
+        CHECK(string_rows(out) == 2 && strstr(out, ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\""));
         sh_modmanifest_list_free(&back);
 
         /* Saving the saved text again gives the same bytes. */
@@ -646,7 +649,7 @@ static void save_closure(void)
         unsigned count = 9;
         g_installed_count = 2;
         out = sh_modmanifest_on_save(room, sizeof room - 1, &n);
-        CHECK(out && strstr(out, "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"bobroom1\"") &&
+        CHECK(out && strstr(out, "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"bobroom1\"") &&
               string_rows(out) == 0 && alloc_string_count(out, &count) && count == 0);
         if (out) HeapFree(GetProcessHeap(), 0, out);
     }
@@ -768,9 +771,9 @@ static void load_step(void)
     /* Unreadable rows are dropped (a bad salt, a format 1 "<salt>@<build>" row), the readable one still activates. */
     {
         static const char mixed[] = "{\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},"
-            "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"Bad\"},"
+            "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"Bad\"},"
             "{\"mod\":\"alexpink@" HASH_A "\",\"size\":5,\"names\":[]},"
-            "{\"mod\":\"bobroom1\",\"size\":6,\"local\":true,\"names\":[]}]}}";
+            "{\"mod\":\"bobroom1\",\"size\":6,\"local\":true,\"roots\":[]}]}}";
         g_activate_calls = 0;
         sh_modmanifest_prepare_load(mixed, sizeof mixed - 1);
         CHECK(g_activate_count == 1 && !strcmp(g_activated[0], HASH_B));
@@ -873,7 +876,7 @@ static void fake_scope(const sh_modmanifest_list *rows, const char *const *names
     g_scope_rows = rows ? rows->count : 0;
     g_scope_names = names ? name_count : 0;
     g_scope_attached = 0;
-    for (i = 0; rows && i < rows->count; i++) g_scope_attached += rows->rows[i].attached ? 1u : 0u;
+    for (i = 0; rows && i < rows->count; i++) g_scope_attached += rows->rows[i].uses_map ? 1u : 0u;
 }
 static int fake_scope_armed(void) { return g_scope_armed_value; }
 
@@ -906,23 +909,47 @@ static void map_level(void)
     sh_modmanifest_list rows, current;
     char *value, *written, *engine, *saved, err[160];
     size_t vlen = 0, wlen = 0, elen = 0, slen = 0;
-    printf("-- map-level rows: the attached member, load, save, attach, remove\n");
-    /* The key round-trips and is written only for a map-level row. */
+    printf("-- a row that uses its mod map-wide: the map root, load, save, Use in this map, remove\n");
+    /* The map root is among a row's roots only when the map uses the mod map-wide; it is no placed name. */
     make_row(&row, "alexhand", "1.0.0", HASH_C, 512);
     value = sh_modmanifest_format_value(&row, &vlen);
-    CHECK(value && !strstr(value, "attached"));
+    CHECK(value && !strstr(value, "\"map\"") && !strstr(value, "attached"));
     free(value);
-    row.attached = 1;
+    row.uses_map = 1;
     value = sh_modmanifest_format_value(&row, &vlen);
     CHECK(value && !strcmp(value, "{\"mod\":\"alexhand\",\"name\":\"\","
-                                  "\"size\":512,\"local\":true,\"names\":[],\"attached\":true}"));
-    CHECK(value && sh_modmanifest_parse_value(value, vlen, &back, err, sizeof err) && back.attached == 1);
+                                  "\"size\":512,\"local\":true,\"roots\":[\"map\"]}"));
+    CHECK(value && sh_modmanifest_parse_value(value, vlen, &back, err, sizeof err) && back.uses_map == 1 && back.name_count == 0);
     sh_modmanifest_row_free(&back);
     free(value);
-    CHECK(sh_modmanifest_parse_value("{\"mod\":\"aaaabbbb\",\"size\":1,\"local\":true,\"attached\":false}",
-                                     strlen("{\"mod\":\"aaaabbbb\",\"size\":1,\"local\":true,\"attached\":false}"),
-                                     &back, err, sizeof err) && back.attached == 0);
-    sh_modmanifest_row_free(&back);
+    {
+        /* With placed names the map root is written first, and read back as the flag, not as a name. */
+        sh_modmanifest_row both;
+        make_row(&both, "alexhand", "1.0.0", HASH_C, 512);
+        both.uses_map = 1;
+        CHECK(sh_modmanifest_row_add_name(&both, "mods/alexhand/glove"));
+        value = sh_modmanifest_format_value(&both, &vlen);
+        CHECK(value && strstr(value, "\"local\":true,\"roots\":[\"map\",\"mods/alexhand/glove\"]"));
+        CHECK(value && sh_modmanifest_parse_value(value, vlen, &back, err, sizeof err) && back.uses_map == 1 &&
+              back.name_count == 1 && !strcmp(back.names[0], "mods/alexhand/glove"));
+        sh_modmanifest_row_free(&back);
+        free(value);
+        sh_modmanifest_row_free(&both);
+    }
+    {
+        /* The local row format 2 wrote: "names", and "attached" for the map root. Read, and written back current. */
+        static const char two[] = "{\"mod\":\"aaaabbbb\",\"name\":\"\",\"size\":1,\"local\":true,\"names\":[\"mods/aaaabbbb/x\"],\"attached\":true}";
+        static const char off[] = "{\"mod\":\"aaaabbbb\",\"size\":1,\"local\":true,\"names\":[],\"attached\":false}";
+        CHECK(sh_modmanifest_parse_value(two, sizeof two - 1, &back, err, sizeof err) && back.uses_map == 1 && !back.pinned &&
+              back.name_count == 1 && !strcmp(back.names[0], "mods/aaaabbbb/x"));
+        value = sh_modmanifest_format_value(&back, &vlen);
+        CHECK(value && !strcmp(value, "{\"mod\":\"aaaabbbb\",\"name\":\"\",\"size\":1,\"local\":true,"
+                                      "\"roots\":[\"map\",\"mods/aaaabbbb/x\"]}"));
+        free(value);
+        sh_modmanifest_row_free(&back);
+        CHECK(sh_modmanifest_parse_value(off, sizeof off - 1, &back, err, sizeof err) && back.uses_map == 0 && back.name_count == 0);
+        sh_modmanifest_row_free(&back);
+    }
 
     /* A map with a placed mod's row and a map-level row. */
     memset(&rows, 0, sizeof rows);
@@ -951,7 +978,7 @@ static void map_level(void)
     CHECK(g_scope_calls == 1 && g_scope_when == SH_MODSERVE_AT_LOAD && g_scope_rows == 2 && g_scope_attached == 1 &&
           g_scope_names > 0);
     CHECK(g_activate_count == 2);
-    CHECK(sh_modmanifest_current(&current) == 2 && sh_modmanifest_current_attached(&rows) == 1 &&
+    CHECK(sh_modmanifest_current(&current) == 2 && sh_modmanifest_current_map_rows(&rows) == 1 &&
           !strcmp(rows.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD));
     sh_modmanifest_list_free(&current);
     sh_modmanifest_list_free(&rows);
@@ -973,16 +1000,16 @@ static void map_level(void)
     saved = engine ? sh_modmanifest_on_save(engine, elen, &slen) : NULL;
     CHECK(saved && strstr(saved, "alexpink") && strstr(saved, "alexhand") && !strstr(saved, "\"build\":") &&
           strstr(saved, "\"name\":\"Bare Hands\"") && strstr(saved, "\"name\":\"Pink Imp\""));
-    CHECK(saved && strstr(saved, "\"attached\":true"));
+    CHECK(saved && strstr(saved, "\"roots\":[\"map\"]") && !strstr(saved, "attached") && strstr(saved, "\"snapmap-plus\":{\"format\":3,"));
     CHECK(g_scope_when == SH_MODSERVE_AT_SAVE && g_scope_rows == 2 && g_scope_attached == 1);
-    CHECK(sh_modmanifest_current_attached(&rows) == 1 && !strcmp(rows.rows[0].build, HASH_D));
+    CHECK(sh_modmanifest_current_map_rows(&rows) == 1 && !strcmp(rows.rows[0].build, HASH_D));
     sh_modmanifest_list_free(&rows);
     if (saved) {
         /* Reloaded, the row is map-level again. */
         sh_modmanifest_prepare_load(saved, slen);
         CHECK(sh_modmanifest_current(&rows) == 2 && !strcmp(rows.rows[0].salt, "alexpink"));
         sh_modmanifest_list_free(&rows);
-        CHECK(sh_modmanifest_current_attached(&rows) == 1 && rows.rows[0].attached);
+        CHECK(sh_modmanifest_current_map_rows(&rows) == 1 && rows.rows[0].uses_map);
         sh_modmanifest_list_free(&rows);
 
         HeapFree(GetProcessHeap(), 0, saved);
@@ -991,16 +1018,16 @@ static void map_level(void)
     /* Attach: a new row, then again (already attached), then a row of a mod
      * not installed, which a save keeps as it is. */
     make_row(&back, "bobroom1", "2", HASH_B, 4096);
-    CHECK(sh_modmanifest_current_attach(&back) == 1 && sh_modmanifest_current_attach(&back) == 0);
+    CHECK(sh_modmanifest_current_use_map(&back) == 1 && sh_modmanifest_current_use_map(&back) == 0);
     sh_modmanifest_row_free(&back);
     make_row(&back, "eringone", "3", HASH_E, 9);
     sh_modmanifest_row_add_name(&back, "x/y");
-    CHECK(sh_modmanifest_current_attach(&back) == 1);
+    CHECK(sh_modmanifest_current_use_map(&back) == 1);
     sh_modmanifest_row_free(&back);
     make_row(&back, "Bad", "3", HASH_E, 9);
-    CHECK(sh_modmanifest_current_attach(&back) == -1);
+    CHECK(sh_modmanifest_current_use_map(&back) == -1);
     sh_modmanifest_row_free(&back);
-    CHECK(sh_modmanifest_current_attached(&rows) == 3);
+    CHECK(sh_modmanifest_current_map_rows(&rows) == 3);
     sh_modmanifest_list_free(&rows);
     saved = engine ? sh_modmanifest_on_save(engine, elen, &slen) : NULL;
     CHECK(saved && strstr(saved, "bobroom1") && strstr(saved, "eringone") && !strstr(saved, "\"build\":"));
@@ -1019,7 +1046,7 @@ static void map_level(void)
      * which no build serves and is kept as written. */
     g_installed_count = 0;
     make_row(&back, "eringone", "3", HASH_E, 9);
-    CHECK(sh_modmanifest_current_attach(&back) == 1);
+    CHECK(sh_modmanifest_current_use_map(&back) == 1);
     sh_modmanifest_row_free(&back);
     saved = sh_modmanifest_on_save(MAP, sizeof MAP - 1, &slen);
     CHECK(saved && strstr(saved, "{\"mod\":\"eringone\"") && !strstr(saved, "\"build\":") && strstr(saved, "{\"mod\":\"alexpink\""));
@@ -1086,7 +1113,7 @@ static void choices(void)
     {
         static const char odd[] = "{\"mod\":\"aaaabbbb\",\"local\":true,\"size\":1,"
                                   "\"choices\":{\"player.hands\":\"Bad Id\",\"bad slot\":\"aaaabbbb\",\"player.body\":\"aaaabbbb\",\"x\":3},"
-                                  "\"names\":[]}";
+                                  "\"roots\":[]}";
         CHECK(sh_modmanifest_parse_value(odd, sizeof odd - 1, &back, err, sizeof err) && !strcmp(back.choices, "player.body\taaaabbbb\n"));
         sh_modmanifest_row_free(&back);
     }
@@ -1117,13 +1144,13 @@ static void choices(void)
      * first row naming a slot winning; no recompute (the listing follows). */
     memset(&rows, 0, sizeof rows);
     make_row(&row, "alexpink", "1.0.0", HASH_A, 11782);
-    row.attached = 1;
+    row.uses_map = 1;
     free(row.choices);
     row.choices = _strdup("player.hands\talexpink\n");
     CHECK(sh_modmanifest_list_add(&rows, &row));
     sh_modmanifest_row_free(&row);
     make_row(&row, "bobroom1", "2", HASH_B, 4096);
-    row.attached = 1;
+    row.uses_map = 1;
     free(row.choices);
     row.choices = _strdup("player.hands\tbobroom1\nplayer.body\tbobroom1\n");
     CHECK(sh_modmanifest_list_add(&rows, &row));
@@ -1214,8 +1241,8 @@ static void vr_notice(const char *text)
 #define VR_ENT(n) "{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/alexpink/" n "\"," \
                   "\"name\":\"\",\"state\":{}}}"
 #define VR_TAIL ",\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}" \
-                ",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"alexpink\",\"name\":\"Eternal Demons\"," \
-                "\"size\":42,\"objects\":{\"entities/imp\":\"" HASH_B "\"}}]}}"
+                ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\",\"name\":\"Eternal Demons\"," \
+                "\"size\":42,\"units\":{\"entities/imp\":\"" HASH_B "\"}}]}}"
 static const char VR_MAP2[] = "{\"entities\":[" VR_ENT("imp") "," VR_ENT("extra") "]" VR_TAIL;   /* two placed objects */
 static const char VR_MAP1[] = "{\"entities\":[" VR_ENT("imp") "]" VR_TAIL;                       /* one */
 
@@ -1260,10 +1287,10 @@ static void attached_pin_keeps_one_row(void)
     char *saved;
     vr_open(VR_MAP1, sizeof VR_MAP1 - 1, 0, 1);
     CHECK(sh_modmanifest_current(&cur) == 1);
-    CHECK(sh_modmanifest_current_attach(&cur.rows[0]) == 1);
+    CHECK(sh_modmanifest_current_use_map(&cur.rows[0]) == 1);
     sh_modmanifest_set_resolver(resolve_installed_root);
     CHECK(sh_modmanifest_rows_for(placed, 1, &rows) == 1);
-    CHECK(rows.count && rows.rows[0].pinned && rows.rows[0].attached && !strcmp(rows.rows[0].build, g_vr_comp));
+    CHECK(rows.count && rows.rows[0].pinned && rows.rows[0].uses_map && !strcmp(rows.rows[0].build, g_vr_comp));
     saved = sh_modmanifest_on_save(VR_MAP1, sizeof VR_MAP1 - 1, &length);
     if (saved) {
         const char *first = strstr(saved, "\"mod\":\"alexpink\"");
@@ -1378,8 +1405,8 @@ static int whole_stub(const char *build) { (void)build; return g_whole_answer; }
 static void standin_pins_pinned(void)
 {
     static const char PMAP[] = "{\"entities\":[" VR_ENT("imp") "],\"instances\":[],"
-        "\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"alexpink\","
-        "\"name\":\"Eternal Demons\",\"size\":42,\"objects\":{\"entities/imp\":\"" HASH_B "\"},"
+        "\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]},\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\","
+        "\"name\":\"Eternal Demons\",\"size\":42,\"units\":{\"entities/imp\":\"" HASH_B "\"},"
         "\"choices\":{\"spawnAIType_t/19/mods/alexpink/single_imp\":\"alexpink\"}}]}}";
     static installed comp[1];
     sh_modmanifest_list cur;
@@ -1399,11 +1426,11 @@ static void standin_pins_pinned(void)
     sh_modmanifest_set_whole(whole_stub);
     g_whole_answer = 0;
     saved = engine ? sh_modmanifest_on_save(engine, en, &slen) : NULL;
-    CHECK(saved && strstr(saved, PIN_IMP) && strstr(saved, "\"objects\""));
+    CHECK(saved && strstr(saved, PIN_IMP) && strstr(saved, "\"units\""));
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
     g_whole_answer = 1;
     saved = engine ? sh_modmanifest_on_save(engine, en, &slen) : NULL;
-    CHECK(saved && !strstr(saved, "spawnAIType_t/") && strstr(saved, "\"objects\""));
+    CHECK(saved && !strstr(saved, "spawnAIType_t/") && strstr(saved, "\"units\""));
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
     sh_modmanifest_set_whole(NULL);
     saved = engine ? sh_modmanifest_on_save(engine, en, &slen) : NULL;
@@ -1472,13 +1499,11 @@ static void standin_pins(void)
 }
 
 static int sound_open = 1, bank_queries;
-static long observed_revision;
 int sh_modserve_scope_map_open(void) { return sound_open; }
 
 static const char sound_a[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 static const char sound_b[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-long sh_modpin_asked_revision(void) { return observed_revision; }
-int sh_modpin_object_banks(const sh_modmanifest_row *r, const char *build, sh_modpin_bank_fn visit, void *context)
+int sh_modpin_row_banks(const sh_modmanifest_row *r, const char *build, sh_modpin_bank_fn visit, void *context)
 {
     bank_queries++;
     if (strcmp(build, sound_a)) return 0;
@@ -1522,18 +1547,19 @@ static void sound_scope(void)
     CHECK(!sh_modsound_note_rows(&wanted));
     sh_modsound_select_banks(&t);
     CHECK(bank_queries == 1);
-    ++observed_revision;
-    sh_modsound_select_banks(&t);
-    CHECK(bank_queries == 2 && !banks[2].wanted);
     row.name_count = 2;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted);
-    row.attached = 1;
+    /* Using the mod map-wide changes the row, and its banks are asked for by root as before: there is no row
+     * that takes every bank of its mod unasked. */
+    row.uses_map = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 3);
-    row.attached = 0; row.pinned = 1;
+    /* A pinned row is a composition: every bank it holds is one of its units'. */
+    row.uses_map = 0; row.pinned = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 3);
+    /* A root whose banks cannot be told: the build's banks all load, so nothing placed goes silent. */
     row.pinned = 0; row.name_count = 1; names[0] = "entities/missing";
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 4);
@@ -1543,10 +1569,85 @@ static void sound_scope(void)
     g_installed = NULL; g_installed_count = 0;
 }
 
+/* A map format 2 saved: its member and each row shape it wrote are read as the current ones, and the next write is
+ * format 3. A pinned row's units keep their hashes, so its composition in the content cache is the one it had. */
+static void format2_map(void)
+{
+    static const char member[] =
+        ",\"snapmap-plus\":{\"format\":2,\"mods\":["
+        "{\"mod\":\"alexpink\",\"name\":\"Pink Imp\",\"size\":7,\"objects\":{\"entities/imp\":\"" HASH_A "\"},\"whole\":\"" HASH_B "\"},"
+        "{\"mod\":\"bobroom1\",\"name\":\"Rooms\",\"size\":0,\"objects\":{},\"unavailable\":[\"*\",\"mods/bobroom1/room\"]},"
+        "{\"mod\":\"alexhand\",\"name\":\"Hands\",\"size\":3,\"objects\":{},\"whole\":\"" HASH_C "\",\"attached\":true},"
+        "{\"mod\":\"carolbro\",\"name\":\"Bros\",\"size\":5,\"local\":true,\"names\":[\"mods/carolbro/x\"],\"attached\":true},"
+        "{\"mod\":\"davex000\",\"name\":\"Dave\",\"size\":6,\"objects\":{\"entities/a\":\"" HASH_A "\",\"asset/materials/b\":\"" HASH_C "\"}},"
+        "{\"mod\":\"erinns00\",\"name\":\"Erin\",\"size\":8,\"objects\":{\"entities/e\":\"" HASH_A "\"},\"whole\":\"" HASH_B "\",\"attached\":true}]}}";
+    const char *both[] = { HASH_A, HASH_B };
+    char *two, *out, err[160], comp[SH_MODMANIFEST_HASH_CAP];
+    size_t tl, n = 0;
+    int rejected = 9;
+    sh_modmanifest_list rows;
+    printf("-- a map format 2 saved: every row shape is read, and written back in format 3\n");
+    tl = sizeof MAP - 2 + sizeof member - 1;
+    two = (char *)malloc(tl + 1);
+    if (!two) { CHECK(two != NULL); return; }
+    memcpy(two, MAP, sizeof MAP - 2);
+    memcpy(two + sizeof MAP - 2, member, sizeof member);
+    memset(&rows, 0, sizeof rows);
+    CHECK(sh_modmanifest_read(two, tl, &rows, &rejected) == 6 && rejected == 0 && rows.count == 6);
+    if (rows.count == 6) {
+        const sh_modmanifest_row *r = rows.rows;
+        /* "objects" and "whole": the objects' units and the map root's; the map did not choose the mod map-wide */
+        CHECK(r[0].pinned && r[0].unit_count == 2 && !strcmp(r[0].roots[0], "entities/imp") && !strcmp(r[0].units[0], HASH_A) &&
+              !strcmp(r[0].roots[1], "map") && !strcmp(r[0].units[1], HASH_B) && !r[0].uses_map && !r[0].unavailable);
+        CHECK(sh_modmanifest_composition_hash("alexpink", both, 2, comp) && !strcmp(r[0].build, comp));
+        /* "*" among the unavailable: the map root (the row places something and did not choose the mod map-wide) */
+        CHECK(r[1].pinned && r[1].unavailable && r[1].unit_count == 0 && r[1].missing_count == 2 &&
+              !strcmp(r[1].missing[0], "map") && !strcmp(r[1].missing[1], "mods/bobroom1/room") && !r[1].uses_map);
+        /* a whole mod and nothing placed */
+        CHECK(r[2].pinned && r[2].unit_count == 1 && !strcmp(r[2].roots[0], "map") && !strcmp(r[2].units[0], HASH_C) && r[2].uses_map);
+        /* a local row: "names", and "attached" for the map root */
+        CHECK(!r[3].pinned && r[3].uses_map && r[3].name_count == 1 && !strcmp(r[3].names[0], "mods/carolbro/x") &&
+              !strcmp(r[3].build, SH_MODMANIFEST_LOCAL_BUILD));
+        /* objects alone: nothing of the map root */
+        CHECK(r[4].pinned && r[4].unit_count == 2 && !r[4].uses_map && !strcmp(r[4].roots[1], "asset/materials/b"));
+        /* objects, the whole mod and "attached": the map chose the mod map-wide and places something of it too */
+        CHECK(r[5].pinned && r[5].unit_count == 2 && r[5].uses_map && !strcmp(r[5].roots[1], "map"));
+    }
+    out = sh_modmanifest_write(MAP, sizeof MAP - 1, &rows, &n, err, sizeof err);
+    CHECK(out != NULL);
+    if (out) {
+        CHECK(strstr(out, ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\"") != NULL);
+        CHECK(strstr(out, "\"units\":{\"entities/imp\":\"" HASH_A "\",\"map\":\"" HASH_B "\"}") != NULL);
+        CHECK(strstr(out, "\"units\":{},\"unavailable\":[\"map\",\"mods/bobroom1/room\"]") != NULL);
+        CHECK(strstr(out, "\"units\":{\"map\":\"" HASH_C "\"}") != NULL);
+        CHECK(strstr(out, "\"local\":true,\"roots\":[\"map\",\"mods/carolbro/x\"]") != NULL);
+        CHECK(strstr(out, "\"units\":{\"entities/a\":\"" HASH_A "\",\"asset/materials/b\":\"" HASH_C "\"}}") != NULL);
+        CHECK(strstr(out, "\"units\":{\"entities/e\":\"" HASH_A "\",\"map\":\"" HASH_B "\"},\"roots\":[\"map\"]}") != NULL);
+        CHECK(strstr(out, "\"units\":{\"entities/imp\":\"" HASH_A "\",\"map\":\"" HASH_B "\"}}") != NULL);
+        CHECK(!strstr(out, "\"objects\"") && !strstr(out, "\"whole\"") && !strstr(out, "\"names\"") && !strstr(out, "\"attached\"") &&
+              !strstr(out, "\"*\"") && !strstr(out, "\"format\":2"));
+        {
+            /* and what was written reads back the same rows */
+            sh_modmanifest_list again;
+            size_t k;
+            memset(&again, 0, sizeof again);
+            CHECK(sh_modmanifest_read(out, n, &again, &rejected) == 6 && rejected == 0);
+            for (k = 0; k < again.count && k < rows.count; k++)
+                CHECK(!strcmp(again.rows[k].build, rows.rows[k].build) && again.rows[k].uses_map == rows.rows[k].uses_map &&
+                      again.rows[k].unit_count == rows.rows[k].unit_count && again.rows[k].missing_count == rows.rows[k].missing_count &&
+                      again.rows[k].name_count == rows.rows[k].name_count);
+            sh_modmanifest_list_free(&again);
+        }
+        HeapFree(GetProcessHeap(), 0, out);
+    }
+    sh_modmanifest_list_free(&rows);
+    free(two);
+}
+
 static void unavailable_wire(void)
 {
-    const char *raw = "{\"mod\":\"abcd1234\",\"name\":\"Rooms\",\"size\":9,\"local\":true,\"attached\":true,"
-                      "\"names\":[\"mods/abcd1234/room\"],\"labels\":{\"mods/abcd1234/room\":\"South Hall\"},"
+    const char *raw = "{\"mod\":\"abcd1234\",\"name\":\"Rooms\",\"size\":9,\"local\":true,"
+                      "\"roots\":[\"map\",\"mods/abcd1234/room\"],\"labels\":{\"mods/abcd1234/room\":\"South Hall\"},"
                       "\"modules\":[{\"name\":\"maps/modules/mods/abcd1234/room\",\"bounds\":[0,0,0,2,1,1]}]}";
     sh_modmanifest_row row = {0}, back = {0};
     sh_modmanifest_list list = {0};
@@ -1554,13 +1655,14 @@ static void unavailable_wire(void)
     CHECK(sh_modmanifest_parse_value(raw, strlen(raw), &row, NULL, 0));
     CHECK(sh_modmanifest_list_add(&list, &row));
     CHECK(sh_modmanifest_freeze_local_rows(&list, NULL, 0) == 1 && sh_modmanifest_freeze_local_rows(&list, NULL, 0) == 0);
-    CHECK(row.attached && !row.pinned && row.modules && row.name_count == 1);
+    CHECK(row.uses_map && !row.pinned && row.modules && row.name_count == 1);
     wire = sh_modmanifest_format_value(&list.rows[0], NULL);
-    CHECK(wire && !strstr(wire, "\"local\":") && strstr(wire, "\"objects\":{}") &&
-          strstr(wire, "\"unavailable\":[\"mods/abcd1234/room\"]") && strstr(wire, "\"attached\":true"));
+    /* Frozen, the row names what it could not pin: the map root it used and the object it placed. */
+    CHECK(wire && !strstr(wire, "\"local\":") && strstr(wire, "\"units\":{}") &&
+          strstr(wire, "\"unavailable\":[\"map\",\"mods/abcd1234/room\"]") && !strstr(wire, "attached"));
     CHECK(wire && sh_modmanifest_parse_value(wire, strlen(wire), &back, NULL, 0));
-    CHECK(back.pinned && back.unavailable && back.unit_count == 0 && back.missing_count == 1 &&
-          back.attached && back.modules && !strcmp(back.modules, row.modules));
+    CHECK(back.pinned && back.unavailable && back.unit_count == 0 && back.missing_count == 2 &&
+          back.uses_map && back.modules && !strcmp(back.modules, row.modules));
     label = sh_modmanifest_row_label(&back, "mods/abcd1234/room");
     CHECK(label && !strcmp(label, "South Hall"));
     again = sh_modmanifest_format_value(&back, NULL);
@@ -1568,9 +1670,9 @@ static void unavailable_wire(void)
     free(again); free(label); free(wire);
     sh_modmanifest_row_free(&back);
     const char *bad[] = {
-        "{\"mod\":\"abcd1234\",\"size\":0,\"objects\":{}}",
-        "{\"mod\":\"abcd1234\",\"size\":0,\"objects\":{},\"unavailable\":false}",
-        "{\"mod\":\"abcd1234\",\"size\":0,\"objects\":{},\"unavailable\":[7]}"
+        "{\"mod\":\"abcd1234\",\"size\":0,\"units\":{}}",
+        "{\"mod\":\"abcd1234\",\"size\":0,\"units\":{},\"unavailable\":false}",
+        "{\"mod\":\"abcd1234\",\"size\":0,\"units\":{},\"unavailable\":[7]}"
     };
     for (size_t i = 0; i < 3; i++) CHECK(!sh_modmanifest_parse_value(bad[i], strlen(bad[i]), &back, NULL, 0));
     sh_modmanifest_row_free(&row);
@@ -1581,6 +1683,7 @@ int main(void)
 {
     sound_scope();
     unavailable_wire();
+    format2_map();
     printf("modmanifest_test\n");
     grammar();
     value_round_trip();

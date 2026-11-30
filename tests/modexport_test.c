@@ -361,7 +361,6 @@ static void count_bank(void *context, const char *path)
 static void placed_banks(const char *root)
 {
     const char *names[] = { "entities/box" };
-    sh_unit_asked asked = { "sound/soundbanks/pc/banktest_test.bnk", NULL };
     unsigned char header[16] = { 'B', 'K', 'H', 'D', 8, 0, 0, 0, SH_MB_BANK_VERSION };
     sh_modmanifest_row row;
     sh_mb_bundle b = {0};
@@ -382,14 +381,17 @@ static void placed_banks(const char *root)
     strcpy_s(g_serve[slot].folder, sizeof g_serve[slot].folder, folder);
     g_nserve++;
     local_row(&row, "banktest", "Bank test", names, 1);
-    CHECK(sh_modpin_object_banks(&row, b.hash, count_bank, &count) && count == 0);
-    sh_modpin_set_asked(&asked, 1);
-    CHECK(sh_modpin_object_banks(&row, b.hash, count_bank, &count) && count == 1);
+    /* The box reaches no bank, and the mod gives a map nothing of its own: no bank is the row's. */
+    CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 0);
+    /* A root that is the bank (a map naming it): it is that root's unit's, and visited once. */
+    CHECK(sh_modmanifest_row_add_name(&row, "sounds/test"));
+    CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 1);
     g_nserve = slot;
-    CHECK(sh_modpin_object_banks(&row, b.hash, count_bank, &count) && count == 2);
-    CHECK(!sh_modpin_object_banks(&row, SH_MODMANIFEST_LOCAL_BUILD, count_bank, &count));
-    sh_modpin_set_asked(NULL, 0);
-    CHECK(!sh_modpin_object_banks(&row, b.hash, count_bank, &count) && count == 2);
+    CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 2);   /* remembered: no folder read */
+    CHECK(!sh_modpin_row_banks(&row, SH_MODMANIFEST_LOCAL_BUILD, count_bank, &count));
+    /* A root whose unit was never made cannot be answered without its folder. */
+    CHECK(sh_modmanifest_row_add_name(&row, "entities/never_asked"));
+    CHECK(!sh_modpin_row_banks(&row, b.hash, count_bank, &count));
     CHECK(!row.pinned && cache_empty(root));
     sh_modmanifest_row_free(&row);
     sh_mb_free(&b);
@@ -453,7 +455,7 @@ static char *prefab_text_for(void *ctx, const sh_modmanifest_list *rows, int mov
     g_text_for_moved = moved;
     block = (char *)malloc(cap);
     if (!block) return NULL;
-    strcpy_s(block, cap, "{\"format\":1,\"description\":\"\",\"tags\":[],\"mods\":[");
+    strcpy_s(block, cap, "{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[");
     for (i = 0; i < rows->count; i++) {
         size_t vl = 0, need;
         char *v = sh_modmanifest_format_value(&rows->rows[i], &vl);
@@ -549,8 +551,14 @@ int main(int argc, char **argv)
     {
         zent *m = zset_find(&z, "Pink Arena.json");
         size_t pn = m ? rows_of_text(m ? (const char *)m->data : "", m ? m->len : 0, &pinned) : 0;
-        CHECK(pn == 2 && m && !strstr((const char *)m->data, "\"local\":true") && strstr((const char *)m->data, "\"objects\""));
+        CHECK(pn == 2 && m && !strstr((const char *)m->data, "\"local\":true") && strstr((const char *)m->data, "\"units\""));
         CHECK(m && strstr((const char *)m->data, "EXPORT_MARK") != NULL);   /* the map is carried unchanged */
+        /* the one member, at the current format: each row names its units by root, and nothing of the earlier shape */
+        CHECK(m && strstr((const char *)m->data, ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SA "\",\"name\":\"Crates\"") &&
+              strstr((const char *)m->data, "\"units\":{\"entities/crate\":\"") && strstr((const char *)m->data, "\"entities/barrel\":\"") &&
+              strstr((const char *)m->data, "\"units\":{\"entities/red\":\""));
+        CHECK(m && !strstr((const char *)m->data, "\"objects\"") && !strstr((const char *)m->data, "\"whole\"") &&
+              !strstr((const char *)m->data, "\"map\":\"") && !strstr((const char *)m->data, "\"*\""));
         /* every row is pinned to the units of its placed objects, and every unit is an entry of the ZIP */
         for (i = 0; i < pinned.count; i++) {
             const sh_modmanifest_row *r = &pinned.rows[i];
@@ -624,6 +632,75 @@ int main(int argc, char **argv)
         CHECK(zset_load(&a, zip) && zset_load(&b, zip2) && a.n == b.n && zset_find(&b, "again.json") != NULL);
         zset_free(&a);
         zset_free(&b);
+    }
+
+    printf("-- an asset a map names without placing its object is pinned as that asset's unit: never the whole mod\n");
+    {
+        /* An entity of the map sets its material to the lamp's skin: the row names the skin beside the crate. */
+        const char *named[2] = { "mods/" SA "/crate", "mods/" SA "/lamp_skin" };
+        sh_modmanifest_row ar;
+        sh_modmanifest_list ap;
+        char azip[MAX_PATH], *amap;
+        zset az;
+        zent *am;
+        _snprintf_s(azip, sizeof azip, _TRUNCATE, "%s\\asset.zip", tmp);
+        local_row(&ar, SA, "Crates", named, 2);
+        amap = map_with(&ar, 1, BASE_MAP);
+        CHECK(amap && strstr(amap, "\"local\":true,\"roots\":[\"mods/" SA "/crate\",\"mods/" SA "/lamp_skin\"]"));
+        CHECK(amap && HO(cause, modexport_write(amap, strlen(amap), azip, &st, HO_P(0))));
+        if (cause[0]) fprintf(stderr, "  asset export: %s\n", cause);
+        /* two units, the crate's and the skin's, each with its own files; the first export's three carried six */
+        CHECK(st.bundles == 1 && st.bundles_installed == 2 && st.files == 4);
+        CHECK(zset_load(&az, azip));
+        am = zset_find(&az, "asset.json");
+        memset(&ap, 0, sizeof ap);
+        CHECK(am && rows_of_text((const char *)am->data, am->len, &ap) == 1);
+        if (ap.count == 1) {
+            const sh_modmanifest_row *r = &ap.rows[0];
+            CHECK(r->pinned && !r->unavailable && r->unit_count == 2 && !r->uses_map);
+            CHECK(r->unit_count == 2 && !strcmp(r->roots[0], "entities/crate") && !strcmp(r->roots[1], "asset/materials/lamp_skin"));
+        }
+        CHECK(count_prefix(&az, "units/") == 2 && count_prefix(&az, "files/") == 4);
+        /* the skin's own files travel; the lamp that uses it, and the barrel, do not */
+        CHECK(find_holding(&az, "units/", "materials/lamp_skin.decl") && find_holding(&az, "units/", "images/lamp_d.bimage"));
+        CHECK(!find_holding(&az, "units/", "entities/lamp.decl") && !find_holding(&az, "units/", "meshes/models/lamp.bmodel") &&
+              !find_holding(&az, "units/", "barrel"));
+        sh_modmanifest_list_free(&ap);
+        zset_free(&az);
+        sh_modmanifest_row_free(&ar);
+        free(amap);
+    }
+
+    printf("-- a name no file of the mod has is no reason to carry the mod whole: the row says what it is without\n");
+    {
+        const char *named[2] = { "mods/" SA "/crate", "mods/" SA "/no_such_skin" };
+        sh_modmanifest_row ar;
+        sh_modmanifest_list ap;
+        char azip[MAX_PATH], *amap;
+        zset az;
+        zent *am;
+        _snprintf_s(azip, sizeof azip, _TRUNCATE, "%s\\absent.zip", tmp);
+        local_row(&ar, SA, "Crates", named, 2);
+        amap = map_with(&ar, 1, BASE_MAP);
+        CHECK(amap && HO(cause, modexport_write(amap, strlen(amap), azip, &st, HO_P(0))));
+        /* the crate's unit alone, with its own files: nothing of the barrel or the lamp */
+        CHECK(st.bundles == 1 && st.bundles_installed == 1 && st.files == 2);
+        CHECK(zset_load(&az, azip));
+        am = zset_find(&az, "absent.json");
+        memset(&ap, 0, sizeof ap);
+        CHECK(am && rows_of_text((const char *)am->data, am->len, &ap) == 1);
+        if (ap.count == 1) {
+            const sh_modmanifest_row *r = &ap.rows[0];
+            CHECK(r->pinned && r->unavailable && r->unit_count == 1 && !strcmp(r->roots[0], "entities/crate") &&
+                  r->missing_count == 1 && !strcmp(r->missing[0], "mods/" SA "/no_such_skin") && !r->uses_map);
+        }
+        CHECK(am && strstr((const char *)am->data, "\"unavailable\":[\"mods/" SA "/no_such_skin\"]"));
+        CHECK(count_prefix(&az, "units/") == 1 && count_prefix(&az, "files/") == 2 && !find_holding(&az, "units/", "barrel") &&
+              !find_holding(&az, "units/", "lamp"));
+        sh_modmanifest_list_free(&ap);
+        zset_free(&az);
+        sh_modmanifest_row_free(&ar);
+        free(amap);
     }
 
     printf("-- the rows of an export of a map without mods: one entry, nothing to pin\n");
@@ -988,7 +1065,10 @@ int main(int argc, char **argv)
         pj = zset_find(&zs, "Door Kit.json");
         CHECK(pj && count_prefix(&zs, "units/") == 2 && count_prefix(&zs, "files/") == 4 && count_prefix(&zs, "mods/") == 0 &&
               zs.n == 7 && entries_named_by_hash(&zs));
-        CHECK(pj && strstr((const char *)pj->data, "\"objects\"") && !strstr((const char *)pj->data, "\"local\":true"));
+        CHECK(pj && strstr((const char *)pj->data, "\"units\"") && !strstr((const char *)pj->data, "\"local\":true"));
+        /* a prefab's rows are a map's: the same member and format, each unit named by its root */
+        CHECK(pj && strstr((const char *)pj->data, ",\n\"snapmap-plus\":{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[{\"mod\":\"" SA "\"") &&
+              strstr((const char *)pj->data, "\"units\":{\"entities/crate\":\"") && !strstr((const char *)pj->data, "snapmapPlus"));
         /* the prefab text is the caller's with the pinned rows; the same bytes on a second write */
         {
             zset again;

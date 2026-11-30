@@ -39,6 +39,9 @@ int sh_modserve_root_lacks(const char *salt, const char *name) { (void)salt; (vo
 int sh_modserve_row_build(const struct sh_modmanifest_row *row, sh_modserve_bundle_ref *out)
 { (void)row; if (out) memset(out, 0, sizeof *out); return 0; }
 int sh_modserve_active(void) { return 0; }
+size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context);
+size_t modserve_roots_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
+{ return modserve_bundles_for_names_visit(names, count, visit, context); }
 size_t modserve_bundles_for_names_visit(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context)
 {
     (void)names; (void)count; (void)visit; (void)context;
@@ -170,7 +173,7 @@ int main(void)
         sh_modmanifest_row_set_name(&row, "Bare hands");
         memset(row.build, 'c', 64);
         row.size = 77;
-        row.attached = 1;
+        row.uses_map = 1;
         CHECK(sh_modmanifest_list_add(&rows, &row));
         text = sh_modmanifest_write(ONE, sizeof ONE - 1, &rows, &tl, err, sizeof err);
         CHECK(text != NULL);
@@ -178,7 +181,7 @@ int main(void)
             CHECK(sh_mm_parse(text, tl, &m, err, sizeof err) && m.ent_count == 1 && m.ents[0].uid == 3 &&
                   m.ents[0].name_count == 1 && !strcmp(m.ents[0].names[0], "snapmaps/logic/relay"));
             sh_mm_free(&m);
-            CHECK(sh_modmanifest_read(text, tl, &back, &rejected) == 1 && !rejected && back.rows[0].attached == 1);
+            CHECK(sh_modmanifest_read(text, tl, &back, &rejected) == 1 && !rejected && back.rows[0].uses_map == 1);
             HeapFree(GetProcessHeap(), 0, text);
         }
         sh_modmanifest_list_free(&back);

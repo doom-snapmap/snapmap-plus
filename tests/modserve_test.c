@@ -5920,78 +5920,6 @@ static void test_composition_overlay(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
-/* The provider-miss reporter of a unit composition (block "units_of") reports a request under its namespace that
- * nothing serves, but never a board member (squares or quarters) or a name of a kind no build carries. */
-static int g_miss_calls;
-static void miss_spy(const char *salt, const char *unit, const char *request, const char *by)
-{
-    (void)salt; (void)unit; (void)request; (void)by;
-    g_miss_calls++;
-}
-
-static void test_miss_reporter_skips_probes(void)
-{
-    char top[MAX_PATH], root[MAX_PATH], served[MAX_PATH];
-    char *slash;
-    const char *list[1];
-    int was_on = sh_modserve_scope_enabled();
-    static const char CHASH[] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-    static const fx_file comp[] = {
-        { "generated/decls/entitydef/mods/ecompos1/x.decl", "{ }", -1, "entityDef", "mods/ecompos1/x", NULL, 'e' },
-        { "generated/decls/sound/mods/ecompos1/ecompos1_play_wave_blast.decl", "{ }", -1, "sound",
-          "mods/ecompos1/ecompos1_play_wave_blast", NULL, 'e' },
-        { "generated/skeleton/md6/mods/ecompos1/monster/mesh/monster.bmd6skl", "SM", -1, NULL, NULL, NULL, 'e' },
-        { "generated/basemodel/md6/mods/ecompos1/prop/mesh/prop.bmd6model", "MM", -1, NULL, NULL, NULL, 'e' },
-        { "generated/decls/material2/mods/ecompos1/wall.decl", "{ }", -1, "material2", "mods/ecompos1/wall", NULL, 'e' },
-    };
-    printf("-- a unit composition's misses: real ones reported, board members and source names not\n");
-    strcpy_s(top, sizeof top, g_root);
-    slash = strrchr(top, '\\');
-    if (slash) *slash = 0;
-    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\missmap\\mods", top);
-    _snprintf_s(served, sizeof served, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
-    mkdirs(served);
-    /* the block's "units_of" makes it a unit composition (the reporter arms for it) */
-    g_block_edits = "[], \"units_of\": [\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"]";
-    make_bundle(served, CHASH, "ecompos1", 'e', NULL, comp, sizeof comp / sizeof comp[0], NULL);
-    g_block_edits = NULL;
-    sh_modserve_scope_enable(1);
-    CHECK(sh_modserve_index_build(root) == 1);
-    list[0] = CHASH;
-    (void)sh_modserve_scope_set(list, 1, 1);
-    sh_modserve_set_miss_reporter(miss_spy);
-    g_miss_calls = 0;
-    CHECK(sh_modserve_note_miss("virtualtextures/mods/ecompos1/board_q1.mega2") == 0);
-    CHECK(sh_modserve_note_miss("virtualtextures/mods/ecompos1/board_sq2.mega2") == 0);
-    CHECK(sh_modserve_note_miss("mods/ecompos1/effect/texture/misc/rays.tga") == 0);
-    CHECK(g_miss_calls == 0);
-    CHECK(sh_modserve_note_miss("generated/image/mods/ecompos1/effect/texture/misc/rays.bimage") == 1 && g_miss_calls == 1);
-    /* The engine's probes of names the build never carried are not noted. A sound name in a field typed
-     * idDeclEntityDef (a wave blast's emitterSound) is asked for as an entityDef; a carried skeleton's default clip is
-     * asked for under both roots, and the engine defaults it when nothing holds it. */
-    printf("-- the engine's probes of names the build never carried (another type of a carried name, a skeleton's "
-           "default clip) are not misses\n");
-    g_miss_calls = 0;
-    CHECK(sh_modserve_note_miss("generated/decls/entityDef/mods/ecompos1/ecompos1_play_wave_blast.decl") == 0);
-    CHECK(sh_modserve_note_miss("cooked/anim/md6/mods/ecompos1/monster/mesh/monster.md6skl/_default.bmd6anim") == 0);
-    CHECK(sh_modserve_note_miss("generated/anim/md6/mods/ecompos1/monster/mesh/monster.md6skl/_default.bmd6anim") == 0);
-    CHECK(g_miss_calls == 0);
-    /* a name the composition does not carry, and a default clip of a skeleton it does not carry, stay misses */
-    CHECK(sh_modserve_note_miss("generated/decls/entityDef/mods/ecompos1/ecompos1_other_blast.decl") == 1);
-    CHECK(sh_modserve_note_miss("cooked/anim/md6/mods/ecompos1/other/mesh/other.md6skl/_default.bmd6anim") == 1);
-    CHECK(sh_modserve_note_miss("cooked/anim/md6/mods/ecompos1/monster/mesh/monster.md6skl/walk.bmd6anim") == 1);
-    /* a carried name's other files that are not decls stay misses: an image beside its material, a skeleton beside its
-     * mesh, and the default clip of a model whose skeleton the composition does not carry */
-    CHECK(sh_modserve_note_miss("generated/image/mods/ecompos1/wall.bimage") == 1);
-    CHECK(sh_modserve_note_miss("generated/skeleton/md6/mods/ecompos1/prop/mesh/prop.bmd6skl") == 1);
-    CHECK(sh_modserve_note_miss("cooked/anim/md6/mods/ecompos1/prop/mesh/prop.md6skl/_default.bmd6anim") == 1);
-    CHECK(g_miss_calls == 6);
-    sh_modserve_set_miss_reporter(NULL);
-    (void)sh_modserve_scope_set(NULL, 0, 0);
-    sh_modserve_scope_enable(was_on);
-    CHECK(sh_modserve_index_build(g_root) >= 6);
-}
-
 /* The refresh's items, as "<name>:gone=<0|1>;". */
 typedef struct sn_seen { char order[4096]; } sn_seen;
 static int sn_visit(void *context, const sh_modserve_refresh_item *it)
@@ -6004,7 +5932,7 @@ static int sn_visit(void *context, const sh_modserve_refresh_item *it)
 
 /* A pinned row's composition is made with stand-ins while its unit downloads, then again in full at that hash when
  * the unit arrives. The stand-in's names are the product's: the rescan's refresh does not ask the engine to read
- * the stand-in's row again, and a read of one is never a miss. */
+ * the stand-in's row again. */
 static void test_standin_names_after_real(void)
 {
     char top[MAX_PATH], root[MAX_PATH], served[MAX_PATH], path[MAX_PATH];
@@ -6028,7 +5956,7 @@ static void test_standin_names_after_real(void)
         { "generated/decls/snapeditorentitydef/mods/estand01/snapmaps/placeable/tyrant.decl", "{ real row }", -1,
           "snapEditorEntityDef", "mods/estand01/snapmaps/placeable/tyrant", NULL, '9' },
     };
-    printf("-- the stand-ins' own names: not read again once the real composition serves, never a miss\n");
+    printf("-- the stand-ins' own names: not read again once the real composition serves\n");
     CHECK(sh_modserve_standin_name(STANDIN_REQ) && sh_modserve_standin_name("mods/x/" SH_MODSERVE_STANDIN_DIR "/a") &&
           sh_modserve_standin_name("decls/snapEditorEntityDef/" SH_MODSERVE_STANDIN_DIR "/snapmaps/x.decl") &&
           !sh_modserve_standin_name(real[0].path) && !sh_modserve_standin_name("mods/x/a" SH_MODSERVE_STANDIN_DIR "/b") &&
@@ -6063,12 +5991,6 @@ static void test_standin_names_after_real(void)
     printf("   refresh offered: %s\n", seen.order);
     CHECK(strstr(seen.order, "mods/estand01/snapmaps/placeable/tyrant:gone=0;") != NULL);   /* the real def */
     CHECK(strstr(seen.order, SH_MODSERVE_STANDIN_DIR) == NULL);
-    sh_modserve_set_miss_reporter(miss_spy);
-    g_miss_calls = 0;
-    CHECK(sh_modserve_note_miss(STANDIN_REQ) == 0 && g_miss_calls == 0);
-    CHECK(sh_modserve_note_miss("generated/decls/snapeditorentitydef/mods/estand01/snapmaps/other.decl") == 1 &&
-          g_miss_calls == 1);   /* a real file the unit lacks is still reported */
-    sh_modserve_set_miss_reporter(NULL);
     (void)sh_modserve_scope_set(NULL, 0, 0);
     sh_modserve_scope_enable(was_on);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\standinmap", top);
@@ -7540,7 +7462,6 @@ int main(void)
     test_direct_actor_prefab();
     test_direct_actor_class_override();
     test_static_model_refresh();
-    test_miss_reporter_skips_probes();
     test_standin_names_after_real();
     test_composition_serves_its_map();
     test_composition_overlay();

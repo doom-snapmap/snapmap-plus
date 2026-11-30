@@ -36,9 +36,9 @@ cases.forEach(c => {
     else if (!row) assert.equal(s.state, 'out', c.name + ': ' + b.name + ' is not in this map');
     else {
       /* Used by the whole map exactly when the save writes its row map-wide; the action is Remove from map. */
-      assert.equal(s.state === 'whole', !!row.attached, c.name + ': ' + b.name + ' whole');
+      assert.equal(s.state === 'map', !!row.usesMap, c.name + ': ' + b.name + ' uses the map root');
       assert.ok(s.head.indexOf(modsTab.MAP_STATE.inPrefix) === 0, c.name + ': ' + b.name + ' says In this map');
-      if (s.state === 'whole' || s.state === 'objects') assert.equal(s.action, 'remove', c.name + ': ' + b.name + ' can be removed');
+      if (s.state === 'map' || s.state === 'objects') assert.equal(s.action, 'remove', c.name + ': ' + b.name + ' can be removed');
     }
     /* The action that state allows: Use in this map only for a mod with nothing to place, while it is not in it. */
     if (s.action === 'use') assert.ok(!modsTab.placeable(b) && s.state === 'out', c.name + ': ' + b.name + ' use');

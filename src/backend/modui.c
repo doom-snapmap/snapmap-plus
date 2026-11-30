@@ -220,7 +220,7 @@ void sh_modui_bind(const sh_modui_engine *engine)
         if (engine->restart_banks) g_engine.restart_banks = engine->restart_banks;
     }
     g_engine_bound = 1;
-    /* The map scope: what the open map lists, and the build a map-level row names. */
+    /* The map scope: what the open map lists, and the build a row using its mod map-wide names. */
     sh_modmanifest_set_scope(mu_scope_hook, mu_scope_armed);
     sh_modmanifest_set_resolver(mu_resolve_row);
     sh_modmanifest_set_listed(mu_scope_listed);
@@ -1496,7 +1496,7 @@ typedef struct mu_mapmod {
     char id[SH_MB_ID_MAX + 1];
     unsigned long long size;
     int in_rows;              /* the current manifest has a row for it */
-    int attached;             /* that row is map-level: the map uses the mod without placing it */
+    int uses_map;             /* that row names the map root: the map uses the mod map-wide */
     int in_closure;           /* the placed names resolve to it now */
     int named;                /* reached by a placed name (not only through another mod's needs) */
     int *uids;                /* the entities that use it */
@@ -1573,6 +1573,18 @@ static void mu_mapmod_uid(mu_map *mp, int mod, int uid)
 }
 
 typedef struct mu_visit { mu_closure *closure; mu_map *mp; } mu_visit;
+
+/* Whether row root `name` of the map's mod `mod` is an object the map places. A row also names what another mod's
+ * objects need of its mod (modserve_roots_for_names_visit), which the map carries and does not place. A mod the
+ * placed names did not reach (it is not installed) cannot be asked: its row's roots all count. */
+static int mu_map_places(const mu_map *mp, int mod, const char *name)
+{
+    size_t h;
+    if (!mp->mods[mod].in_closure) return 1;
+    for (h = 0; h < mp->hit_count; h++)
+        if (mp->hits[h].mod == mod && !_stricmp(mp->hits[h].name, name)) return 1;
+    return 0;
+}
 
 static void mu_map_visit(void *context, const char *bundle_id, const char *bundle_hash, unsigned long long size,
                          const char *name)
@@ -1784,7 +1796,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             if (mod < 0) mod = mu_mapmod_add(mp, row->build, row->salt, row->size);
             if (mod >= 0) {
                 mp->mods[mod].in_rows = 1;
-                if (row->attached) mp->mods[mod].attached = 1;
+                if (row->uses_map) mp->mods[mod].uses_map = 1;
                 if (row->pinned) mp->mods[mod].pinned = 1;
                 if (!mp->mods[mod].row) mp->mods[mod].row = row;
                 if (sub_ok[0] && strcmp(row->build, mp->mods[mod].hash))
@@ -2096,40 +2108,6 @@ static void mu_put_entity_names(mu_buf *b, const mu_model *m, const mu_map *mp, 
     mu_putn(b, "]", 1);
 }
 
-/* "asked": what players of the published map asked of a mod and did not get because the map carried only part of it:
- * the record's "asked" section under the item, [{"mod","request","by"}], the mod named by its name. */
-static void mu_put_asked(mu_buf *b, const mu_model *m, const char *item)
-{
-    char *text = NULL;
-    mpj *x = m->root_ok && sh_mb_record_get(m->root, "asked", &text) == 1 && text ? mpj_parse(text, strlen(text)) : NULL;
-    const mpj *list = x && x->type == MPJ_OBJ && item ? mpj_get(x, item) : NULL;
-    size_t k;
-    int i, first = 1;
-    free(text);
-    mu_puts(b, ",\"asked\":[");
-    for (i = 0; list && list->type == MPJ_ARR && i < list->n; i++) {
-        char *salt = mu_copy_str(mpj_get(list->items[i], "salt")), *request = mu_copy_str(mpj_get(list->items[i], "request"));
-        char *by = mu_copy_str(mpj_get(list->items[i], "by")), *name = NULL;
-        for (k = 0; salt && k < m->list.count && !name; k++)
-            if (!_stricmp(m->list.items[k].salt, salt)) name = mu_folder_name(&m->list.items[k]);
-        if (salt && request && request[0]) {
-            if (!first) mu_putn(b, ",", 1);
-            first = 0;
-            mu_putn(b, "{", 1);
-            mu_kstr(b, "mod", name ? name : "", 1);
-            mu_kstr(b, "request", request, 0);
-            mu_kstr(b, "by", by ? by : "", 0);
-            mu_putn(b, "}", 1);
-        }
-        free(name);
-        free(salt);
-        free(request);
-        free(by);
-    }
-    mu_putn(b, "]", 1);
-    mpj_free(x);
-}
-
 /* The map entries the payload lists: every manifest row and every mod a
  * placed name reaches (one only another mod needs is listed too). */
 static size_t mu_map_mod_count(const mu_map *mp) { return mp->mod_count; }
@@ -2189,7 +2167,7 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_str(b, r->names[k]);
         }
         mu_putn(b, "]", 1);
-        mu_kbool(b, "attached", r->attached, 0);
+        mu_kbool(b, "usesMap", r->uses_map, 0);
         mu_putn(b, "}", 1);
     }
     mu_puts(b, "],\"placed\":[");
@@ -2230,7 +2208,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_kbool(b, "claimed", mp->claim != NULL, 1);
             mu_knum(b, "at", mp->claim && mp->claim->updated > 0 ? (unsigned long long)mp->claim->updated : 0, 0);
             mu_putn(b, "}", 1);
-            mu_put_asked(b, m, mp->link->item);
         }
         mu_puts(b, ",\"mods\":[");
         for (i = 0; i < mu_map_mod_count(mp); i++) {
@@ -2259,9 +2236,9 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_knum(b, "size", x->size, 0);
             mu_kbool(b, "inManifest", x->in_rows, 0);
             mu_kbool(b, "viaNeeds", x->in_closure && !x->named, 0);
-            mu_kbool(b, "attached", x->attached, 0);
-            /* A map-level row and nothing of it placed: "declared, nothing placed". */
-            mu_kbool(b, "nothingPlaced", x->attached && !x->uid_count && !x->modules, 0);
+            mu_kbool(b, "usesMap", x->uses_map, 0);
+            /* The map uses the mod map-wide and places nothing of it: "declared, nothing placed". */
+            mu_kbool(b, "nothingPlaced", x->uses_map && !x->uid_count && !x->modules, 0);
             mu_kbool(b, "pinned", x->pinned, 0);
             {
                 /* The objects of the mod the map places, once each, as the Toybox names them (else the name's last
@@ -2273,10 +2250,11 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
                 for (q = 0; x->row && q < x->row->name_count; q++) {
                     const char *pn = x->row->names[q], *show;
                     int dup = 0;
-                    if (!pn || !pn[0]) continue;
+                    if (!pn || !pn[0] || !mu_map_places(mp, (int)i, pn)) continue;
                     show = mu_placed_title(m, x->id, pn);
                     for (w = 0; w < q && !dup; w++)
-                        dup = x->row->names[w] && x->row->names[w][0] && !_stricmp(mu_placed_title(m, x->id, x->row->names[w]), show);
+                        dup = x->row->names[w] && x->row->names[w][0] && mu_map_places(mp, (int)i, x->row->names[w]) &&
+                              !_stricmp(mu_placed_title(m, x->id, x->row->names[w]), show);
                     if (dup) continue;
                     if (n++) mu_putn(b, ",", 1);
                     mu_str(b, show);
@@ -3443,7 +3421,7 @@ static int mu_listing_set(const sh_modmanifest_list *rows, const char *const *na
     return changed;
 }
 
-/* The editor uses the same attached, pinned and placed rows its next save would write. */
+/* The editor uses the same rows its next save would write. */
 static int mu_listing_placed(const mu_names *placed)
 {
     const char *const *names = (const char *const *)placed->items;
@@ -3841,7 +3819,7 @@ typedef struct mu_plan {
     sh_mm_ref *refs;
     size_t ref_count;
     int manifest_row, tag_removed, vanilla_after, published;
-    int attached;             /* its row is map-level */
+    int uses_map;             /* its row names the map root */
 } mu_plan;
 
 /* A map entry that only another mod's needs reach: it goes with that mod. */
@@ -3875,7 +3853,7 @@ static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, 
     }
     for (i = 0; i < mp->mod_count; i++) if ((int)i != p->mod && !mu_mapmod_follows(&mp->mods[i])) others++;
     p->manifest_row = x->in_rows;
-    p->attached = x->attached;
+    p->uses_map = x->uses_map;
     p->vanilla_after = others == 0;
     p->tag_removed = p->vanilla_after && mp->have_info && mp->info.tagged == 1;
     p->published = mp->link != NULL;
@@ -4046,7 +4024,7 @@ static void mu_put_plan(mu_buf *b, const mu_model *m, const mu_map *mp, const mu
     mu_kbool(b, "tagRemoved", p->tag_removed, 0);
     mu_kbool(b, "vanillaAfter", p->vanilla_after, 0);
     mu_kbool(b, "published", p->published, 0);
-    if (p->attached) mu_kbool(b, "attached", 1, 0);
+    if (p->uses_map) mu_kbool(b, "usesMap", 1, 0);
     mu_putn(b, "}", 1);
 }
 
@@ -4070,7 +4048,7 @@ static void mu_say_plan(const mu_out *o, const char *verb, const mu_model *m, co
         free(name);
     }
     if (p->manifest_row) mu_line(o, "%s: removes the mod's row from the map's list of mods%s", verb,
-                                 p->attached ? " (it is attached to the whole map)" : "");
+                                 p->uses_map ? " (the whole map uses it)" : "");
     if (p->tag_removed) mu_line(o, "%s: removes the search tag mods (the last mod the map uses)", verb);
     if (p->vanilla_after) mu_line(o, "%s: the map then needs no mods and plays without Snapmap+", verb);
     if (p->published) mu_line(o, "%s: the published map is unaffected until you publish the map again", verb);
@@ -4337,11 +4315,12 @@ static void mu_mark_modified(const char *label)
     if (r < 0) mu_log("%s: the open map could not be marked modified; save it from the editor's menu to keep the change", label);
 }
 
-/* ---- map add: a map-level row */
+/* ---- map add: Use in this map */
 
-/* Attach `key` (a folder as sh_ms_entry_matches reads it, or a salt) to the open map: the current manifest gets a
- * map-level row naming the build of the mod's root folder, applied at once and written by the next save. A folder a
- * downloaded map or prefab brought attaches the root folder of its salt, else the player is sent to Add to my mods. */
+/* Use `key` (a folder as sh_ms_entry_matches reads it, or a salt) in the whole open map: the current manifest's row
+ * for the build of the mod's root folder gets the map root (a row is added when the map has none), applied at once
+ * and written by the next save. A folder a downloaded map or prefab brought uses the root folder of its salt, else
+ * the player is sent to Add to my mods. */
 static int mu_map_add(const char *key, const mu_out *o)
 {
     const int action = SH_MODS_ACT_MAP_ADD;
@@ -4404,14 +4383,14 @@ static int mu_map_add(const char *key, const mu_out *o)
         if (!found) {
             strncpy_s(row.salt, sizeof row.salt, e->salt, _TRUNCATE);
             strncpy_s(row.build, sizeof row.build, e->bundle.hash, _TRUNCATE);
-            row.name = e->bundle.name;   /* borrowed: the attach copies it */
+            row.name = e->bundle.name;   /* borrowed: the row added copies it */
             row.size = e->bundle.total_size;
         }
         row.names = NULL;
         row.name_count = 0;
         row.choices = NULL;
         for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(&m, mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
-        r = sh_modmanifest_current_attach(&row);
+        r = sh_modmanifest_current_use_map(&row);
         if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
         else if (r == 0) {
             ok = 1;
@@ -4421,7 +4400,7 @@ static int mu_map_add(const char *key, const mu_out *o)
             (void)mu_scope_now_declared("map add");
             InterlockedIncrement(&g_gen);
             mu_mark_modified("Add Mod To Map");
-            mu_log("map add %s: %s (%.16s) attached to %s as a map-level row%s", key, row.salt, row.build,
+            mu_log("map add %s: %s (%.16s) the whole of %s uses it now%s", key, row.salt, row.build,
                    where, x && x->uid_count ? " (it also has placed entities)" : "");
             mu_msg(&msg, "%s is now used by the whole of %s; save the map to keep it.", title, where);
         }
@@ -4446,9 +4425,9 @@ static int mu_root_entry(const mu_model *m, const char *salt)
     return -1;
 }
 
-/* The name of a pinned map row of `salt` whose installed version would change what the map serves (an object's unit,
- * or the whole-mod unit of a map-level row, differs from the pinned one: sh_modpin_row_differs), or NULL. An author's
- * own unchanged published map is never told it uses another version. */
+/* The name of a pinned map row of `salt` whose installed version would change what the map serves (the unit of one
+ * of its roots differs from the pinned one: sh_modpin_row_differs), or NULL. An author's own unchanged published map
+ * is never told it uses another version. */
 static const char *mu_update_name(const mu_model *m, const mu_map *mp, const char *salt)
 {
     size_t k;
@@ -5168,7 +5147,7 @@ static void mu_say_map(const mu_out *o)
                     at >= 0 ? mu_entry_title(&m.list.items[at]) : row_name[0] ? row_name : "a mod",
                     at >= 0 ? "mods\\" : "", at >= 0 ? m.list.items[at].name : "not installed",
                     !strcmp(state, "installed") ? "ready" : state,
-                    x->attached ? "used by the whole map, " : "", x->uid_count,
+                    x->uses_map ? "used by the whole map, " : "", x->uid_count,
                     x->uid_count == 1 ? "y" : "ies", x->modules ? ", placed modules" : "", n,
                     x->in_rows ? "" : ", not listed yet (the next save lists it)", mu_mapmod_follows(x) ? ", needed by another mod" : "");
             if (x->declared[0]) mu_say_substituted(o, &m, "map:   ", x->id, x->declared, x->hash);
@@ -5302,7 +5281,6 @@ int sh_modui_doctor(int verify, sh_modui_line_fn line, void *context)
         }
     }
     (void)sh_modserve_requirements_report(mu_say_requirement, &o);
-    (void)sh_modserve_misses_report(mu_say_requirement, &o);   /* files a map's part of a mod left out */
     mu_print_shadows(&o, &m);
     if (verify) {
         sh_ms_verify_stats sum;

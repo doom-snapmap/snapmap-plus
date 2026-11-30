@@ -1,12 +1,12 @@
 /* modexport.h -- an export that carries its mod content: one ZIP file, a map's or a prefab's, with the same layout
  * for both.
  *
- *   <name>.json          the map text, or the prefab file (its "snapmapPlus" block, prefab_block.h), whose rows name
- *                        units (pinned rows: "objects" and "whole")
+ *   <name>.json          the map text, or the prefab file (its "snapmap-plus" block, prefab_block.h), whose rows name
+ *                        units (pinned rows: "units", each by its root)
  *   units/<hash>.json    each unit those rows name: its canonical manifest, whose SHA-256 is <hash> (modunit.h)
  *   files/<sha256>       each file those manifests carry, once, its SHA-256 its name
  *
- * Export pins every local row to the units of the objects it places (modpin.h); a missing unit or file refuses it,
+ * Export pins every local row to the units of its roots (modpin.h); a missing unit or file refuses it,
  * so it is complete offline. Import puts each unit and file into the content cache, checked against its name, and
  * installs nothing; an export of an earlier shape is refused (MODEXPORT_EARLIER). Entries are stored (method 0, the
  * reader also takes deflate, 8); ZIP64 where needed (modzip.h). File work only; paths are UTF-8, opened wide.

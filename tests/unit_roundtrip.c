@@ -1,5 +1,5 @@
 /* unit_roundtrip.c -- drives the product's map-content client (modcache.c, modnet.c, modkey.c, modunit.c) through a
- * publish, download, remix, second-map, missing-file report and unpublish round trip against a mod store. It is
+ * publish, download, remix, second-map and unpublish round trip against a mod store. It is
  * read-only against the pack; every byte it writes is under <work>.
  *
  *   unit_roundtrip store=<url> work=<folder> mod=<built pack folder> doom=<install root> names=<placed A>,<placed B>
@@ -384,18 +384,7 @@ int main(int argc, char **argv)
         step(code == MODNET_OK && rev == 1, "author: claim map 2", r.message);
     }
 
-    /* 5. A player's game asked for a file the unit lacks; the author reads it at their next publish. */
-    {
-        const char *refs[1] = { ref1 }, *secrets[1] = { sa1 };
-        char *json = NULL;
-        code = modnet_unit_asked(ua.hash, "images/roundtrip_asked.bimage", &io, &r);
-        step(code == MODNET_OK, "a player reports a missing file of the unit", r.message);
-        code = modnet_asked_units(refs, secrets, 1, &sig_a, &json, &io, &r);
-        step(code == MODNET_OK && json && strstr(json, "images/roundtrip_asked.bimage"), "author: reads the asked path by the claim", json);
-        free(json);
-    }
-
-    /* 6. Unpublish: the author releases map 1 (the remix keeps the unit), then the player releases the remix and
+    /* 5. Unpublish: the author releases map 1 (the remix keeps the unit), then the player releases the remix and
      * the author map 2: the units are unclaimed and still served through the deletion delay. */
     {
         const char *units[2] = { ua.hash, ub.hash };

@@ -729,54 +729,6 @@ int modclaim_launch(const modnet_io *io, modclaim_launch_stats *out)
 }
 
 
-int modclaim_asked(modclaim_asked_fn fn, void *context, const modnet_io *io, char **why)
-{
-    mpj *c, *answer;
-    const char **refs = NULL, **secrets = NULL;
-    char (*held)[MODNET_HASH_HEX + 1] = NULL;
-    char *json = NULL;
-    modnet_signer signer;
-    modnet_result r;
-    size_t n = 0;
-    int i, code;
-    AcquireSRWLockShared(&g_lock);
-    c = mc_section(MODCLAIM_CLAIMS_SECTION);
-    ReleaseSRWLockShared(&g_lock);
-    if (!c || !c->n) { mpj_free(c); return MODNET_OK; }
-    if (!modclaim_signer(&signer, NULL, why)) { mpj_free(c); return MODNET_E_KEY; }
-    refs = (const char **)calloc((size_t)c->n, sizeof *refs);
-    secrets = (const char **)calloc((size_t)c->n, sizeof *secrets);
-    held = calloc((size_t)c->n, sizeof *held);
-    if (!refs || !secrets || !held) { free((void *)refs); free((void *)secrets); free(held); mpj_free(c); return MODNET_E_NOMEM; }
-    for (i = 0; i < c->n; i++) {
-        if (!mc_secret(c->keys[i], held[n], NULL)) continue;
-        refs[n] = c->keys[i];
-        secrets[n] = held[n];
-        n++;
-    }
-    code = modnet_asked_units(refs, secrets, n, &signer, &json, io, &r);
-    SecureZeroMemory(held, (size_t)c->n * sizeof *held);
-    free(held);
-    free((void *)refs);
-    free((void *)secrets);
-    mpj_free(c);
-    if (code != MODNET_OK) { mc_why(why, "%s", r.message ? r.message : modnet_code_text(code)); free(json); return code; }
-    answer = json ? mpj_parse(json, strlen(json)) : NULL;
-    {
-        const mpj *list = answer ? mpj_get(answer, "asked") : NULL;
-        for (i = 0; list && list->type == MPJ_ARR && i < list->n; i++) {
-            const mpj *u = mpj_get(list->items[i], "unit"), *root = mpj_get(list->items[i], "root"),
-                      *path = mpj_get(list->items[i], "path");
-            if (u && u->type == MPJ_STR && path && path->type == MPJ_STR && fn)
-                fn(context, u->text, root && root->type == MPJ_STR ? root->text : "", path->text);
-        }
-    }
-    mpj_free(answer);
-    free(json);
-    return MODNET_OK;
-}
-
-
 void modclaim_set_account_name(const char *name)
 {
     char *folder = NULL;

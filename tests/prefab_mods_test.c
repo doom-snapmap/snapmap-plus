@@ -362,19 +362,19 @@ static void block(void)
     size_t pl = 0, al = 0, n;
     printf("-- the block: inserted after the engine's members, stripped back to the engine's bytes\n");
     CHECK(sh_prefab_block_find(WITH, sizeof WITH - 1, &span) == 0);
-    put = sh_prefab_block_put(WITH, sizeof WITH - 1, "{\"format\":1}", 12, &pl);
-    CHECK(put && !strcmp(put, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmapPlus\":{\"format\":1}}") && pl == strlen(put));
-    CHECK(put && sh_prefab_block_find(put, pl, &span) == 1 && span.value_len == 12 && !memcmp(put + span.value_at, "{\"format\":1}", 12));
+    put = sh_prefab_block_put(WITH, sizeof WITH - 1, "{\"format\":3}", 12, &pl);
+    CHECK(put && !strcmp(put, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmap-plus\":{\"format\":3}}") && pl == strlen(put));
+    CHECK(put && sh_prefab_block_find(put, pl, &span) == 1 && span.value_len == 12 && !memcmp(put + span.value_at, "{\"format\":3}", 12));
     CHECK(put && sh_prefab_block_top_type(put, pl, type, sizeof type) == 1 && !strcmp(type, "idSnapEntityPrefab"));
     /* Replacing it keeps one block. */
-    again = sh_prefab_block_put(put, pl, "{\"format\":1,\"x\":[]}", 19, &al);
-    CHECK(again && !strcmp(again, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmapPlus\":{\"format\":1,\"x\":[]}}"));
+    again = sh_prefab_block_put(put, pl, "{\"format\":3,\"x\":[]}", 19, &al);
+    CHECK(again && !strcmp(again, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmap-plus\":{\"format\":3,\"x\":[]}}"));
     n = again ? sh_prefab_block_strip(again, al) : 0;
     CHECK(again && n == sizeof WITH - 1 && !strcmp(again, WITH));
     free(put); free(again);
     /* The engine's own formatting, comments and a trailing NUL survive. */
     {
-        static const char PRETTY[] = "{\n\t\"a\": [1, {\"snapmapPlus\": 2}],\n\t/* c */ \"~type\": \"x\"\n}\n";
+        static const char PRETTY[] = "{\n\t\"a\": [1, {\"snapmap-plus\": 2, \"snapmapPlus\": 2}],\n\t/* c */ \"~type\": \"x\"\n}\n";
         char *p2 = sh_prefab_block_put(PRETTY, sizeof PRETTY - 1, "{}", 2, &pl);
         CHECK(p2 && sh_prefab_block_find(p2, pl, &span) == 1 && span.value_len == 2);
         n = p2 ? sh_prefab_block_strip(p2, pl) : 0;
@@ -384,20 +384,45 @@ static void block(void)
     }
     /* An empty object, a block as the first member, and text that is not an object. */
     put = sh_prefab_block_put("{}", 2, "{}", 2, &pl);
-    CHECK(put && !strcmp(put, "{\"snapmapPlus\":{}}"));
+    CHECK(put && !strcmp(put, "{\"snapmap-plus\":{}}"));
     n = put ? sh_prefab_block_strip(put, pl) : 0;
     CHECK(put && !strcmp(put, "{}") && n == 2);
     free(put);
     {
-        char first[] = "{\"snapmapPlus\":{\"format\":1}, \"a\":1}";
+        char first[] = "{\"snapmap-plus\":{\"format\":3}, \"a\":1}";
         n = sh_prefab_block_strip(first, sizeof first - 1);
         CHECK(!strcmp(first, "{\"a\":1}") && n == 7);
+    }
+    /* The block an earlier version wrote, under its own key: found and read, stripped, and replaced by a put, which
+     * writes the current key and leaves one block. */
+    {
+        static const char EARLIER[] = "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmapPlus\":{\"format\":1,\"mods\":[]}}";
+        static const char BOTH[] = "{\"a\":1,\"snapmapPlus\":{\"format\":1},\"snapmap-plus\":{\"format\":3},\"snapmapPlus\":{\"old\":2}}";
+        char copy[sizeof BOTH];
+        CHECK(sh_prefab_block_find(EARLIER, sizeof EARLIER - 1, &span) == 1 && span.value_len == 22 &&
+              !memcmp(EARLIER + span.value_at, "{\"format\":1,\"mods\":[]}", 22));
+        CHECK(sh_prefab_block_find_tail(EARLIER + 8, sizeof EARLIER - 9, &span) == 1 && span.value_len == 22);
+        put = sh_prefab_block_put(EARLIER, sizeof EARLIER - 1, "{\"format\":3}", 12, &pl);
+        CHECK(put && !strcmp(put, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmap-plus\":{\"format\":3}}"));
+        free(put);
+        memcpy(copy, EARLIER, sizeof EARLIER);
+        n = sh_prefab_block_strip(copy, sizeof EARLIER - 1);
+        CHECK(!strcmp(copy, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\"}") && n == strlen(copy));
+        /* Both keys in one file: the current one is the block, wherever the earlier ones stand; a strip takes all. */
+        CHECK(sh_prefab_block_find(BOTH, sizeof BOTH - 1, &span) == 1 && span.value_len == 12 &&
+              !memcmp(BOTH + span.value_at, "{\"format\":3}", 12));
+        memcpy(copy, BOTH, sizeof BOTH);
+        n = sh_prefab_block_strip(copy, sizeof BOTH - 1);
+        CHECK(!strcmp(copy, "{\"a\":1}") && n == 7);
+        put = sh_prefab_block_put(BOTH, sizeof BOTH - 1, "{}", 2, &pl);
+        CHECK(put && !strcmp(put, "{\"a\":1,\n\"snapmap-plus\":{}}"));
+        free(put);
     }
     CHECK(sh_prefab_block_find("[1]", 3, &span) == -1 && sh_prefab_block_find("{\"a\":", 5, &span) == -1);
     CHECK(sh_prefab_block_put("not json", 8, "{}", 2, &pl) == NULL);
     /* A tail: the last block that closes the object. */
     {
-        static const char TAIL[] = "1.5]},\"~type\":\"idSnapMap\",\n\"snapmapPlus\":{\"format\":1,\"d\":\"\\\"snapmapPlus\\\"\"}}\n";
+        static const char TAIL[] = "1.5]},\"~type\":\"idSnapMap\",\n\"snapmap-plus\":{\"format\":3,\"d\":\"\\\"snapmap-plus\\\"\"}}\n";
         CHECK(sh_prefab_block_find_tail(TAIL, sizeof TAIL - 1, &span) == 1 && TAIL[span.value_at] == '{' &&
               span.value_at + span.value_len == sizeof TAIL - 3);
         CHECK(sh_prefab_block_find_tail("1.5]},\"~type\":\"idSnapMap\"}", 26, &span) == 0);
@@ -405,16 +430,16 @@ static void block(void)
     /* Block and view: the view is flat, the summary goes under "summary". */
     {
         static const char VIEW[] = "{\"desc\":\"Hall\",\"tags\":[\"a\",3],\"kind\":\"modules\",\"moduleCount\":2,"
-                                   "\"mods\":[{\"mod\":\"xxyy0000@" GHOST "\",\"name\":\"x.y\",\"size\":1,\"names\":[]}]}";
+                                   "\"mods\":[{\"mod\":\"xxyy0000@" GHOST "\",\"name\":\"x.y\",\"size\":1,\"roots\":[]}]}";
         char *b = sh_prefab_mods_block_compose(VIEW, sizeof VIEW - 1, NULL, &pl), *v;
-        CHECK(b && !strcmp(b, "{\"format\":1,\"description\":\"Hall\",\"tags\":[\"a\"],\"mods\":[{\"mod\":\"xxyy0000@" GHOST "\","
-                              "\"name\":\"x.y\",\"size\":1,\"names\":[]}],\"summary\":{\"kind\":\"modules\",\"moduleCount\":2}}"));
+        CHECK(b && !strcmp(b, "{\"format\":3,\"description\":\"Hall\",\"tags\":[\"a\"],\"mods\":[{\"mod\":\"xxyy0000@" GHOST "\","
+                              "\"name\":\"x.y\",\"size\":1,\"roots\":[]}],\"summary\":{\"kind\":\"modules\",\"moduleCount\":2}}"));
         v = b ? sh_prefab_mods_block_view(b, pl, NULL) : NULL;
         CHECK(v && !strcmp(v, "{\"desc\":\"Hall\",\"tags\":[\"a\"],\"kind\":\"modules\",\"moduleCount\":2,\"mods\":[{\"mod\":\"xxyy0000@" GHOST "\","
-                              "\"name\":\"x.y\",\"size\":1,\"names\":[]}]}"));
+                              "\"name\":\"x.y\",\"size\":1,\"roots\":[]}]}"));
         free(b); free(v);
         b = sh_prefab_mods_block_compose(NULL, 0, NULL, NULL);
-        CHECK(b && !strcmp(b, "{\"format\":1,\"description\":\"\",\"tags\":[],\"mods\":[]}"));
+        CHECK(b && !strcmp(b, "{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[]}"));
         v = b ? sh_prefab_mods_block_view(b, strlen(b), NULL) : NULL;
         CHECK(v && !strcmp(v, "{\"desc\":\"\",\"tags\":[]}"));
         free(b); free(v);
@@ -491,7 +516,7 @@ static void comments(const char *lib)
 /* A local row is written without a build: it follows its folder. */
 #define LOCAL_ROW "\"local\":true"
 
-static const char BLOCK_HEAD[] = "{\"format\":1,\"description\":\"\",\"tags\":[],\"mods\":[{\"mod\":\"testdoor\"";
+static const char BLOCK_HEAD[] = "{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[{\"mod\":\"testdoor\"";
 
 static void recording(const char *lib, const sh_modmanifest_row *door)
 {
@@ -521,6 +546,9 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
     blk = block_of(text, len);
     CHECK(!strncmp(blk, BLOCK_HEAD, sizeof BLOCK_HEAD - 1) && strstr(blk, LOCAL_ROW) && !strstr(blk, door->build) &&
           !strstr(blk, "summary"));
+    /* the member a map carries, at its format, with the map's row shape */
+    CHECK(strstr(text, ",\n\"snapmap-plus\":{\"format\":3,") && !strstr(text, "snapmapPlus") &&
+          strstr(blk, "\"local\":true,\"roots\":[\"mods/testdoor/door\"]"));
     CHECK(sh_prefab_mods_rows_of(text, len, NULL, &rows) == 1 && !strcmp(rows.rows[0].build, SH_MODMANIFEST_LOCAL_BUILD) &&
           rows.rows[0].name_count == 1);
     sh_modmanifest_list_free(&rows);
@@ -557,7 +585,7 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         CHECK(put_file(p2, STOCK_PREFAB));
         CHECK(sh_prefab_mods_record(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, p2, NULL) == 0);
         text = slurp(p2, &len);
-        CHECK(!strcmp(block_of(text, len), "{\"format\":1,\"description\":\"\",\"tags\":[],\"mods\":[]}"));
+        CHECK(!strcmp(block_of(text, len), "{\"format\":3,\"description\":\"\",\"tags\":[],\"mods\":[]}"));
         CHECK(sh_prefab_mods_rows_of(text, len, NULL, &rows) == 0);
         free(text);
         /* A text that is not JSON is left as the engine wrote it. */
@@ -594,10 +622,64 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         free(file);
     }
 
+    printf("-- a prefab saved with the earlier block (\"snapmapPlus\", format 1, rows as format 2 wrote them) is read; its next write is current\n");
+    {
+        static const char OLD_BLOCK[] =
+            ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[\"old\"],\"mods\":["
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true},"
+            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"objects\":{\"entities/tyrant\":\"" GHOST "\"},"
+            "\"whole\":\"" HASH_UNIT "\",\"attached\":true}]}}";
+        static const char EDIT[] = "{\"desc\":\"New door\",\"tags\":[\"new\"],\"mods\":[]}";
+        char old_path[MAX_PATH * 2], *old_text, *now;
+        size_t ol = sizeof OBJECT_PREFAB - 2 + sizeof OLD_BLOCK - 1, nl = 0;
+        sh_modmanifest_list old_rows;
+        int old_source = 0;
+        _snprintf_s(old_path, sizeof old_path, _TRUNCATE, "%s\\OldBlock.json", lib);
+        old_text = (char *)malloc(ol + 1);
+        CHECK(old_text != NULL);
+        if (old_text) {
+            memcpy(old_text, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
+            memcpy(old_text + sizeof OBJECT_PREFAB - 2, OLD_BLOCK, sizeof OLD_BLOCK);
+            CHECK(put_file(old_path, old_text));
+            /* read: the details, and both rows as the current reader sees them */
+            view = sh_prefab_mods_view_of(old_text, ol, 0, old_path, &old_source, NULL);
+            CHECK(view && strstr(view, "\"desc\":\"Old door\"") && strstr(view, "\"tags\":[\"old\"]"));
+            free(view);
+            memset(&old_rows, 0, sizeof old_rows);
+            CHECK(sh_prefab_mods_rows_of(old_text, ol, NULL, &old_rows) == 2);
+            if (old_rows.count == 2) {
+                CHECK(!old_rows.rows[0].pinned && old_rows.rows[0].uses_map && old_rows.rows[0].name_count == 1 &&
+                      !strcmp(old_rows.rows[0].names[0], "mods/testdoor/door"));
+                CHECK(old_rows.rows[1].pinned && old_rows.rows[1].unit_count == 2 && old_rows.rows[1].uses_map &&
+                      !strcmp(old_rows.rows[1].roots[0], "entities/tyrant") && !strcmp(old_rows.rows[1].units[0], GHOST) &&
+                      !strcmp(old_rows.rows[1].roots[1], "map") && !strcmp(old_rows.rows[1].units[1], HASH_UNIT));
+            }
+            sh_modmanifest_list_free(&old_rows);
+            CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
+            /* any write of the block makes it the current one: one member, the current key and format, current rows */
+            CHECK(sh_prefab_mods_meta_write(EDIT, sizeof EDIT - 1, old_path) == 1);
+            now = slurp(old_path, &nl);
+            CHECK(now && !strstr(now, "snapmapPlus") && strstr(now, ",\n\"snapmap-plus\":{\"format\":3,\"description\":\"New door\",\"tags\":[\"new\"],"));
+            CHECK(now && strstr(now, "\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]"));
+            CHECK(now && strstr(now, "\"units\":{\"entities/tyrant\":\"" GHOST "\",\"map\":\"" HASH_UNIT "\"},\"roots\":[\"map\"]"));
+            CHECK(now && !strstr(now, "\"names\"") && !strstr(now, "\"objects\"") && !strstr(now, "\"whole\"") && !strstr(now, "\"attached\""));
+            CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
+            if (now) {
+                memset(&old_rows, 0, sizeof old_rows);
+                CHECK(sh_prefab_mods_rows_of(now, nl, NULL, &old_rows) == 2 && old_rows.rows[0].uses_map && old_rows.rows[1].uses_map &&
+                      old_rows.rows[1].unit_count == 2);
+                sh_modmanifest_list_free(&old_rows);
+            }
+            free(now);
+            free(old_text);
+        }
+        DeleteFileA(old_path);
+    }
+
     printf("-- a prefab an earlier version saved (a sidecar and no block) is not read, and an edit writes nothing\n");
     {
         static const char SIDE[] = "{\"desc\":\"Old hall\",\"tags\":[\"old\"],\"kind\":\"modules\",\"moduleCount\":3,"
-                                   "\"mods\":[{\"id\":\"test.door\",\"version\":\"1.0.0\",\"bundle\":\"%s\",\"size\":1,\"names\":[\"mods/testdoor/door\"]}]}";
+                                   "\"mods\":[{\"id\":\"test.door\",\"version\":\"1.0.0\",\"bundle\":\"%s\",\"size\":1,\"roots\":[\"mods/testdoor/door\"]}]}";
         char p3[MAX_PATH * 2], m3[MAX_PATH * 2], side[600], *disk;
         size_t dl = 0;
         _snprintf_s(p3, sizeof p3, _TRUNCATE, "%s\\Old hall.json", lib);
@@ -802,8 +884,8 @@ static void one_demon_of_a_pack(const char *tmp, const char *store)
     CHECK(r == SH_PREFAB_MODS_PLACE && F.activations == 1 && F.attaches == 0);
     sh_modmanifest_list_free(&rows);
 
-    /* The save writes that row from what is placed; a publish pins it: the Tyrant's unit, no whole-mod unit, and no
-     * file of the Marauder. */
+    /* The save writes that row from what is placed; a publish pins it: the Tyrant's unit and no file of the
+     * Marauder. The mod gives a map nothing of its own, so the row names no map unit. */
     memset(&res, 0, sizeof res);
     row.labels = _strdup("mods/twodemon/tyrant\tBig Tyrant\n");
     CHECK(sh_modpin_row(&row, NULL, 0, NULL, &res) == SH_MODPIN_PINNED && row.pinned && row.unit_count == 1);
@@ -814,11 +896,11 @@ static void one_demon_of_a_pack(const char *tmp, const char *store)
         CHECK(label && !strcmp(label, "Big Tyrant"));
         free(label);
         value = sh_modmanifest_format_value(&row, &vn);
-        CHECK(value && strstr(value, "\"labels\":{\"mods/twodemon/tyrant\":\"Big Tyrant\"}") && strstr(value, "\"objects\""));
+        CHECK(value && strstr(value, "\"labels\":{\"mods/twodemon/tyrant\":\"Big Tyrant\"}") && strstr(value, "\"units\""));
         free(value);
     }
-    for (k = 0; k < row.unit_count; k++) if (!strcmp(row.roots[k], "*")) whole = 1;
-    CHECK(!whole && row.unit_count && !strcmp(row.roots[0], "entities/tyrant"));
+    for (k = 0; k < row.unit_count; k++) if (!strcmp(row.roots[k], SH_UNIT_ROOT_MAP)) whole = 1;
+    CHECK(!whole && row.unit_count == 1 && !strcmp(row.roots[0], "entities/tyrant"));
     manifest = row.unit_count ? sh_cache_manifest(row.units[0], &len) : NULL;
     CHECK(manifest && strstr(manifest, "tyrant") && !strstr(manifest, "marauder"));
     free(manifest);
@@ -826,11 +908,12 @@ static void one_demon_of_a_pack(const char *tmp, const char *store)
     free(res.why);
     sh_modmanifest_row_free(&row);
 
-    /* The same mod used by the prefab as a whole (its map-level row): attached, and pinned whole. */
+    /* The same mod used by the prefab map-wide (its row names the map root): the open map uses it map-wide too,
+     * and the pin is the mod's map unit alone, with no file of either demon. */
     reset_fakes();
     row = pack;
     row.name = NULL;
-    row.attached = 1;
+    row.uses_map = 1;
     memset(&rows, 0, sizeof rows);
     CHECK(sh_modmanifest_row_set_name(&row, "Two Demons"));
     CHECK(sh_modmanifest_list_add(&rows, &row));
@@ -839,8 +922,11 @@ static void one_demon_of_a_pack(const char *tmp, const char *store)
     sh_modmanifest_list_free(&rows);
     memset(&res, 0, sizeof res);
     CHECK(sh_modpin_row(&row, NULL, 0, NULL, &res) == SH_MODPIN_PINNED && row.pinned);
-    for (whole = 0, k = 0; k < row.unit_count; k++) if (!strcmp(row.roots[k], "*")) whole = 1;
-    CHECK(whole);
+    for (whole = 0, k = 0; k < row.unit_count; k++) if (!strcmp(row.roots[k], SH_UNIT_ROOT_MAP)) whole = 1;
+    CHECK(whole && row.unit_count == 1 && row.uses_map);
+    manifest = row.unit_count ? sh_cache_manifest(row.units[0], &len) : NULL;
+    CHECK(manifest && !strstr(manifest, "tyrant") && !strstr(manifest, "marauder"));
+    free(manifest);
     free(res.why);
     sh_modmanifest_row_free(&row);
     sh_modmanifest_row_free(&pack);
@@ -853,8 +939,8 @@ static void absent_local_row_stands_in(void)
     static const char MAP_ABSENT[] =
         "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/absnt001/crate\","
         "\"name\":\"\",\"state\":{\"edit\":{\"skins\":[\"mods/absnt001/skin\"]}}},\"uniqueId\":0}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"absnt001\",\"name\":\"Absent Pack\",\"size\":10,"
-        "\"local\":true,\"names\":[\"mods/absnt001/crate\",\"mods/absnt001/skin\"]}]}}";
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"absnt001\",\"name\":\"Absent Pack\",\"size\":10,"
+        "\"local\":true,\"roots\":[\"mods/absnt001/crate\",\"mods/absnt001/skin\"]}]}}";
     sh_modmanifest_list cur, back;
     sh_modserve_bundle_ref ref;
     char *t, *cause = NULL, *saved;
@@ -885,7 +971,7 @@ static void absent_local_row_stands_in(void)
         if (!strcmp(back.rows[0].names[k], "mods/absnt001/skin")) skin = 1;
     }
     CHECK(crate && skin);
-    CHECK(saved && strstr(saved, "\"local\":true") && !strstr(saved, "\"objects\""));
+    CHECK(saved && strstr(saved, "\"local\":true") && !strstr(saved, "\"units\""));
     sh_modmanifest_list_free(&back);
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
     sh_modmanifest_set_content(NULL);
@@ -906,13 +992,13 @@ static void notices_name_objects_as_the_author_sees_them(void)
     static const char MAP_LABELED[] =
         "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/absnt001/crate\",\"name\":\"\"},"
         "\"uniqueId\":0}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"absnt001\",\"name\":\"Absent Pack\",\"size\":10,"
-        "\"local\":true,\"names\":[\"mods/absnt001/crate\"],\"labels\":{\"mods/absnt001/crate\":\"Wooden Crate\"}}]}}";
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"absnt001\",\"name\":\"Absent Pack\",\"size\":10,"
+        "\"local\":true,\"roots\":[\"mods/absnt001/crate\"],\"labels\":{\"mods/absnt001/crate\":\"Wooden Crate\"}}]}}";
     static const char MAP_DOOR[] =
         "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/testdoor/door\",\"name\":\"\"},"
         "\"uniqueId\":0}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":10,"
-        "\"local\":true,\"names\":[\"mods/testdoor/door\"]}]}}";
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":10,"
+        "\"local\":true,\"roots\":[\"mods/testdoor/door\"]}]}}";
     sh_modmanifest_list back;
     char *t, *saved, *label;
     size_t n = 0;
@@ -953,8 +1039,8 @@ static void pinned_label_names_the_absent_object(void)
     static const char MAP_PINNED[] =
         "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/goneunit/tyrant\",\"name\":\"\"},"
         "\"uniqueId\":0}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"goneunit\",\"name\":\"Far Demons\",\"size\":10,"
-        "\"objects\":{\"entities/tyrant\":\"00000000000000000000000000000000000000000000000000000000000000d1\"},"
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"goneunit\",\"name\":\"Far Demons\",\"size\":10,"
+        "\"units\":{\"entities/tyrant\":\"00000000000000000000000000000000000000000000000000000000000000d1\"},"
         "\"labels\":{\"mods/goneunit/tyrant\":\"Big Tyrant\"}}]}}";
     char *t;
     printf("-- a pinned row's absent object is named by its label\n");
@@ -979,8 +1065,8 @@ static void lacking_local_row_stands_in(void)
         "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/testdoor/door\",\"name\":\"\"},"
         "\"uniqueId\":0},{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/testdoor/gone\",\"name\":\"\"},"
         "\"uniqueId\":1}],"
-        "\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":10,"
-        "\"local\":true,\"names\":[\"mods/testdoor/door\",\"mods/testdoor/gone\"]}]}}";
+        "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":10,"
+        "\"local\":true,\"roots\":[\"mods/testdoor/door\",\"mods/testdoor/gone\"]}]}}";
     static const char *const placed[] = { "mods/testdoor/door", "mods/testdoor/gone" };
     sh_modmanifest_list cur;
     char (*listing)[SH_MODMANIFEST_HASH_CAP] = NULL;
@@ -1070,7 +1156,7 @@ static int publish_pin(sh_modmanifest_list *rows, const char *json, size_t lengt
         memset(&res, 0, sizeof res);
         st = sh_modpin_row(&rows->rows[i], json, length, NULL, &res);
         free(res.why);
-        if (st != SH_MODPIN_PINNED && st != SH_MODPIN_WHOLE) return 0;
+        if (st != SH_MODPIN_PINNED) return 0;
     }
     return 1;
 }
@@ -1150,7 +1236,7 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     sh_modmanifest_set_pin(publish_pin);
     saved = sh_modmanifest_on_save(text, ln, &n);
     sh_modmanifest_set_pin(NULL);
-    CHECK(saved && g_publish_pins == 1 && strstr(saved, "\"local\":true") && !strstr(saved, "\"objects\""));
+    CHECK(saved && g_publish_pins == 1 && strstr(saved, "\"local\":true") && !strstr(saved, "\"units\""));
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
     memset(&cur, 0, sizeof cur);
     CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].pinned);
@@ -1180,6 +1266,44 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     CHECK(cur.count && sh_modserve_row_build(&cur.rows[0], &ref) && ref.place && !strcmp(ref.place, SH_MODSERVE_CONTENT));
     sh_modserve_bundle_ref_free(&ref);
     CHECK(cur.count && sh_modpin_row_differs(&cur.rows[0]) == 0);
+
+    /* The same content pinned as an earlier version sliced it (another manifest of the same files, so another unit
+     * hash) is no other version of the mod; one file of it changed is. */
+    {
+        sh_modmanifest_row old_row;
+        size_t ml = 0;
+        char *manifest = sh_cache_manifest(row.units[0], &ml), *at, old_hash[SH_MB_HASH_HEX + 1];
+        const char *old_roots[1] = { "entities/tyrant" }, *old_units[1];
+        CHECK(manifest && row.unit_count == 1);
+        at = manifest ? strstr(manifest, "\"format\":2") : NULL;
+        CHECK(at != NULL);
+        if (at) {
+            at[9] = '1';
+            sh_mb_sha256_hex(manifest, ml, old_hash);
+            CHECK(strcmp(old_hash, row.units[0]) && sh_cache_put_manifest(old_hash, manifest, ml));
+            memset(&old_row, 0, sizeof old_row);
+            strcpy_s(old_row.salt, sizeof old_row.salt, row.salt);
+            old_units[0] = old_hash;
+            CHECK(sh_modmanifest_row_pin(&old_row, old_roots, old_units, 1));
+            CHECK(strcmp(old_row.build, row.build) && sh_modpin_row_differs(&old_row) == 0);
+            sh_modmanifest_row_free(&old_row);
+            /* the same manifest with one file's bytes other than the folder's */
+            at = strstr(manifest, "\"sha256\":\"");
+            CHECK(at != NULL);
+            if (at) {
+                at[10] = at[10] == 'f' ? 'e' : 'f';
+                sh_mb_sha256_hex(manifest, ml, old_hash);
+                CHECK(sh_cache_put_manifest(old_hash, manifest, ml));
+                memset(&old_row, 0, sizeof old_row);
+                strcpy_s(old_row.salt, sizeof old_row.salt, row.salt);
+                old_units[0] = old_hash;
+                CHECK(sh_modmanifest_row_pin(&old_row, old_roots, old_units, 1));
+                CHECK(sh_modpin_row_differs(&old_row) == 1);
+                sh_modmanifest_row_free(&old_row);
+            }
+        }
+        free(manifest);
+    }
 
     /* The Tyrant changes in the folder and Refresh builds it again: the open pinned map differs (Update), with no reload,
      * and is still served by its composition. */
@@ -1419,9 +1543,14 @@ static void resolving(const sh_modmanifest_row *door)
     char msg[600], unit[65], want[600];
     int seq = 0, r;
 
-    printf("-- every mod installed: activated, attached to the open map once, then placed\n");
+    printf("-- every mod installed: activated, and one the prefab uses map-wide is used so by the open map, once\n");
     reset_fakes();
     rows_of(&rows, door, 0);
+    /* A row that does not name the map root asks the open map for nothing but its folder. */
+    r = HO(msg, sh_prefab_mods_resolve_main(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, &rows, "Door", &seq, HO_P(0)));
+    CHECK(r == SH_PREFAB_MODS_PLACE && F.activations == 1 && F.attaches == 0);
+    reset_fakes();
+    rows.rows[0].uses_map = 1;
     r = HO(msg, sh_prefab_mods_resolve_main(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, &rows, "Door", &seq, HO_P(0)));
     CHECK(r == SH_PREFAB_MODS_PLACE && seq == 0 && F.activations == 1 && F.attaches == 1 && !strcmp(F.attached[0], door->build));
     CHECK(F.prints == 0 && F.pinned_calls == 0);   /* the Mods tab shows the new row: no console note */
@@ -1496,9 +1625,10 @@ static void resolving(const sh_modmanifest_row *door)
     CHECK(F.attaches == 0 && F.activations == 0 && F.prints == 0 && F.toasts == 0);   /* the pinned path is not the local one */
     sh_modmanifest_list_free(&rows);
 
-    printf("-- a local row and a pinned row together: the pinned one is used, the local one activated and attached\n");
+    printf("-- a local row and a pinned row together: the pinned one is used, the local one activated and used map-wide\n");
     reset_fakes();
     rows_of(&rows, door, 0);
+    rows.rows[0].uses_map = 1;
     pinned_row(&rows, "presentm", "present.mod", unit);
     r = HO(msg, sh_prefab_mods_resolve_main(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, &rows, "Door", &seq, HO_P(0)));
     CHECK(r == SH_PREFAB_MODS_PLACE && F.pinned_calls == 1 && F.pinned_rows == 1);
@@ -1784,7 +1914,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
     CHECK(zip_door && sh_prefab_mods_rows_of(zip_door, zip_door_len, NULL, &pinned) == 1 && pinned.rows[0].pinned &&
           pinned.rows[0].unit_count == 1 && !strcmp(pinned.rows[0].salt, "testdoor") &&
           !strcmp(pinned.rows[0].name, "test.door"));
-    CHECK(zip_door && !strstr(zip_door, "\"local\":true") && strstr(block_of(zip_door, zip_door_len), "\"objects\"") &&
+    CHECK(zip_door && !strstr(zip_door, "\"local\":true") && strstr(block_of(zip_door, zip_door_len), "\"units\"") &&
           strstr(block_of(zip_door, zip_door_len), "An airlock") && strcmp(pinned.rows[0].build, door->build) != 0);
     if (pinned.count == 1 && pinned.rows[0].unit_count == 1) {
         const char *units[1];
@@ -1816,7 +1946,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         free(strip);
         text = slurp(prefab, &len);
         CHECK(text && disk && len == dl && !memcmp(text, disk, len) && strstr(block_of(text, len), LOCAL_ROW) &&
-              !strstr(block_of(text, len), "\"objects\""));
+              !strstr(block_of(text, len), "\"units\""));
         free(text);
     }
     free(z);
@@ -1926,7 +2056,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Door.json", libB);
     text = slurp(path, &len);
     CHECK(text && zip_door && len == zip_door_len && !memcmp(text, zip_door, len));   /* the export's text, as it is */
-    CHECK(text && strstr(block_of(text, len), "An airlock") && strstr(block_of(text, len), "\"objects\""));
+    CHECK(text && strstr(block_of(text, len), "An airlock") && strstr(block_of(text, len), "\"units\""));
     {
         /* the library's prefab names units that are here: the status and the console say so, and placing it works */
         sh_modmanifest_list rows;
@@ -2084,7 +2214,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
             size_t wl = 0;
             _snprintf_s(lone, sizeof lone, _TRUNCATE, "%s\\Ghost door.json", tmp);
             side = "{\"desc\":\"\",\"tags\":[],\"mods\":[{\"mod\":\"ghostmod\",\"name\":\"ghost.mod\","
-                   "\"local\":true,\"size\":1,\"names\":[]}]}";
+                   "\"local\":true,\"size\":1,\"roots\":[]}]}";
             with = sh_prefab_mods_embed(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, side, strlen(side), NULL, &wl);
             CHECK(with && sh_prefab_mods_write_file(lone, with, wl));
             free(with);
@@ -2328,7 +2458,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         _snprintf_s(p3, sizeof p3, _TRUNCATE, "%s\\Ghost.json", libA);
         _snprintf_s(z3, sizeof z3, _TRUNCATE, "%s\\ghost.zip", tmp);
         side = "{\"desc\":\"\",\"tags\":[],\"mods\":[{\"mod\":\"ghostmod\",\"name\":\"ghost.mod\","
-               "\"local\":true,\"size\":1,\"names\":[]}]}";
+               "\"local\":true,\"size\":1,\"roots\":[]}]}";
         with = sh_prefab_mods_embed(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, side, strlen(side), NULL, &wl);
         CHECK(with && sh_prefab_mods_write_file(p3, with, wl));
         free(with);
@@ -2348,7 +2478,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         CHECK(HO(msg, sh_prefab_mods_export(p4, "Old door", z4, HO_P(0))) == 1 && strstr(msg, "with 1 mod"));
         z = slurp(z4, &zl);
         e = zip_entry(z, zl, "Old door.json", &el);
-        CHECK(e && strstr(block_of(e, el), "\"objects\"") && !strstr(block_of(e, el), door->build) && !strstr(block_of(e, el), "\"local\""));
+        CHECK(e && strstr(block_of(e, el), "\"units\"") && !strstr(block_of(e, el), door->build) && !strstr(block_of(e, el), "\"local\""));
         CHECK(zip_count(z4, "units/") == 1 && zip_count(z4, "files/") == 1);
         free(z);
         text = slurp(p4, &len);

@@ -114,7 +114,7 @@ var prefabTransform = (function () {
     var doc = JSON.parse(out + s.slice(start));
     // The product's own top-level block (description, tags, summary, mods) is not scene data;
     // the host strips it before sending, and the preview and Limits skip it all the same.
-    if (doc && typeof doc === 'object' && !Array.isArray(doc)) delete doc.snapmapPlus;
+    if (doc && typeof doc === 'object' && !Array.isArray(doc)) { delete doc['snapmap-plus']; delete doc.snapmapPlus; }
     return doc;
   }
 
