@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "signatures.h"
+#include "engine_globals.h"
 #include "host_image.h"
 #include "x64_len.h"
 #include "script/script_api_player.h"
@@ -109,6 +110,9 @@ static void check_image(const char *path)
     check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_RESOLVE_FIRE],         SH_WEAP_RESOLVE_FIRE_STOLEN, "WeaponResolveFire");
+    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
+    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
+    check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
     check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
     check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
 
@@ -116,6 +120,65 @@ static void check_image(const char *path)
     if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {
         const uint8_t *site = base + r_hud[SH_HUD_SIG_RENDER_OVERLAYS] + SH_HUD_OVERLAYS_DEBUG_HUD_OFF;
         CHECK(site[0] == 0x48 && site[1] == 0x8B && site[2] == 0x05);
+    }
+
+    /* GuiDrawSmallChar RIP-relative globals: g_default_font, SMALLCHAR_W, SMALLCHAR_H, g_font_scale */
+    if (r_hud[SH_HUD_SIG_DRAW_SMALL_CHAR]) {
+        uint32_t fn_rva = r_hud[SH_HUD_SIG_DRAW_SMALL_CHAR];
+        const uint8_t *sc = base + fn_rva;
+        int32_t disp = 0;
+        uint32_t tgt;
+        CHECK(sc[SH_HUD_SMALLCHAR_FONT_OFF] == 0x48 && sc[SH_HUD_SMALLCHAR_FONT_OFF + 1] == 0x8B &&
+              sc[SH_HUD_SMALLCHAR_FONT_OFF + 2] == 0x0D);
+        memcpy(&disp, sc + SH_HUD_SMALLCHAR_FONT_OFF + 3, 4);
+        tgt = (uint32_t)(fn_rva + SH_HUD_SMALLCHAR_FONT_OFF + 7 + disp);
+        CHECK(tgt == (vk ? 0x35EC978u : 0x3634798u));
+
+        CHECK(sc[SH_HUD_SMALLCHAR_W_OFF] == 0xF3 && sc[SH_HUD_SMALLCHAR_W_OFF + 1] == 0x0F &&
+              sc[SH_HUD_SMALLCHAR_W_OFF + 2] == 0x10 && sc[SH_HUD_SMALLCHAR_W_OFF + 3] == 0x0D);
+        memcpy(&disp, sc + SH_HUD_SMALLCHAR_W_OFF + 4, 4);
+        tgt = (uint32_t)(fn_rva + SH_HUD_SMALLCHAR_W_OFF + 8 + disp);
+        CHECK(tgt == (vk ? 0x5DA45A4u : 0x46A9BF4u));
+
+        CHECK(sc[SH_HUD_SMALLCHAR_H_OFF] == 0xF3 && sc[SH_HUD_SMALLCHAR_H_OFF + 1] == 0x44 &&
+              sc[SH_HUD_SMALLCHAR_H_OFF + 2] == 0x0F && sc[SH_HUD_SMALLCHAR_H_OFF + 3] == 0x58 &&
+              sc[SH_HUD_SMALLCHAR_H_OFF + 4] == 0x3D);
+        memcpy(&disp, sc + SH_HUD_SMALLCHAR_H_OFF + 5, 4);
+        tgt = (uint32_t)(fn_rva + SH_HUD_SMALLCHAR_H_OFF + 9 + disp);
+        CHECK(tgt == (vk ? 0x5DA45A8u : 0x46A9BF8u));
+
+        CHECK(sc[SH_HUD_SMALLCHAR_SCALE_OFF] == 0xF3 && sc[SH_HUD_SMALLCHAR_SCALE_OFF + 1] == 0x44 &&
+              sc[SH_HUD_SMALLCHAR_SCALE_OFF + 2] == 0x0F && sc[SH_HUD_SMALLCHAR_SCALE_OFF + 3] == 0x10 &&
+              sc[SH_HUD_SMALLCHAR_SCALE_OFF + 4] == 0x0D);
+        memcpy(&disp, sc + SH_HUD_SMALLCHAR_SCALE_OFF + 5, 4);
+        tgt = (uint32_t)(fn_rva + SH_HUD_SMALLCHAR_SCALE_OFF + 9 + disp);
+        CHECK(tgt == (vk ? 0x35EB8F4u : 0x3633710u));
+    }
+
+    /* idCommon singleton (validator_manager) for idCursor at common + 0x108D0 + 0x0C / +0x10.
+     * Resolve anchor directly (stateless) because glb_resolve caches across images in one process. */
+    {
+        const global_entry *ge;
+        uint32_t cursor_pe_rva = vk ? 0x17F3510u : 0x17F4110u;
+        const uint8_t *cpe = base + cursor_pe_rva;
+        for (ge = BACKEND_ENGINE_GLOBALS; ge->name; ge++)
+            if (strcmp(ge->name, "validator_manager") == 0) break;
+        CHECK(ge->name != NULL);
+        if (ge->name) {
+            sig_entry asig = { ge->name, ge->anchor, ge->site_vk, ge->site_gl };
+            sig_result ar;
+            int32_t disp = 0;
+            uint32_t resolved_rva = 0;
+            CHECK(sig_resolve_one(base, &asig, &ar) == SIG_OK && ar.addr != 0);
+            if (ar.addr) {
+                memcpy(&disp, (const uint8_t *)ar.addr + ge->disp_slot, 4);
+                resolved_rva = (uint32_t)(ar.rva + ge->disp_slot + 4 + ge->disp_tail + disp + ge->delta);
+                CHECK(resolved_rva == (vk ? 0x35EB618u : 0x3633430u));
+            }
+        }
+        /* Verify idCursor::ProcessEvent updates [rcx+0x0C] and [rcx+0x10] (add [rcx+0x0C], eax; add [rcx+0x10], eax) */
+        CHECK(cpe[0x11] == 0x01 && cpe[0x12] == 0x41 && cpe[0x13] == SH_HUD_CURSOR_X_OFF);
+        CHECK(cpe[0x17] == 0x01 && cpe[0x18] == 0x41 && cpe[0x19] == SH_HUD_CURSOR_Y_OFF);
     }
 
     /* AkAudioInputExecCall + 3 must be call qword ptr [rip+disp32] targeting the PCM Execute slot */

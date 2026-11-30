@@ -365,9 +365,11 @@ Calls that reach the whole game: engine and SnapMap events, console variables, m
 
 ### hud
 
-Drawing over the player's view: 2D shapes, images and text in on.hud_paint, and 3D debug lines in the world through draw3d.
+Drawing over the player's view: 2D shapes, rotated images, vector geometry, text metrics, world projection, stock HUD widget hide masks, Play-mode interactive cursor, and 3D lines in the world through draw3d.
 
 `hud`: The drawing surface on.hud_paint passes to its handler; what a handler draws lasts for one frame. It carries `hud.width` (number: The view's width in pixels), `hud.height` (number: The view's height in pixels).
+
+`ui`: Play-mode UI controls usable from any handler: stock HUD widget hide masks, interactive software cursor, world projection and text measurement.
 
 `draw3d`: Draws lines in the world during a Play; call it from any handler that runs each frame.
 
@@ -377,7 +379,25 @@ Drawing over the player's view: 2D shapes, images and text in on.hud_paint, and 
 | `hud.outline(x, y, w, h [, thickness [, color]])` |  | client | hud | Draws the border of a rectangle. |
 | `hud.bar(x, y, w, h, fraction [, fill [, background]])` |  | client | hud | Draws a progress bar that is filled from the left by a fraction of its width. |
 | `hud.image(x, y, w, h, material [, color [, uv]])` |  | client | hud | Draws a material as an image in a rectangle of the view. |
-| `hud.text(x, y, text [, color [, scale]])` |  | client | hud | Writes text on the view. |
+| `hud.image_rot(x, y, w, h, angle_deg, material [, color [, uv]])` |  | client | hud | Draws a material rotated around its center using a 4-corner quad. |
+| `hud.line(x1, y1, x2, y2 [, thickness [, color]])` |  | client | hud | Draws a 2D line segment tessellated directly into GUI triangles. |
+| `hud.circle(cx, cy, radius [, color [, filled [, thickness [, segments]]]])` |  | client | hud | Draws a filled or stroked 2D circle tessellated into GUI triangles. |
+| `hud.arc(cx, cy, radius, start_deg, end_deg [, thickness [, color [, segments]]])` |  | client | hud | Draws a circular arc or wedge tessellated into GUI triangles. |
+| `hud.text(x, y, text [, color [, scale [, proportional]]])` |  | client | hud | Writes text on the view. |
+| `hud.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
+| `hud.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
+| `hud.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
+| `hud.hide_widget(name [, hidden])` | `boolean` | client | hud | Hides or restores one named stock HUD widget until map end. |
+| `hud.stock_mask()` | `integer, integer, integer, integer` | client | none | Returns the active stock HUD hide and show bitmasks. |
+| `hud.set_cursor(enabled)` |  | client | hud | Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
+| `hud.cursor()` | `number, number, boolean` | client | none | Reads the live Play-mode software cursor position and active flag. |
+| `ui.measure_text(text [, scale [, proportional]])` | `number, number` | client | none | Measures the rendered width and height of a string in HUD pixels. |
+| `ui.world_to_screen(pos [, y [, z]])` | `number\|nil, number\|nil, boolean\|nil` | client | none | Projects a 3D world position onto the HUD view, returning nil when behind the camera. |
+| `ui.set_stock_mask([hide_mask [, show_mask [, special_hide [, special_show]]]])` |  | client | hud | Applies persistent hide and show bitmasks to the stock player HUD elements until map end. |
+| `ui.hide_widget(name [, hidden])` | `boolean` | client | hud | Hides or restores one named stock HUD widget until map end. |
+| `ui.stock_mask()` | `integer, integer, integer, integer` | client | none | Returns the active stock HUD hide and show bitmasks. |
+| `ui.set_cursor(enabled)` |  | client | hud | Enables or disables the Play-mode interactive cursor without mutating DirectInput state. |
+| `ui.cursor()` | `number, number, boolean` | client | none | Reads the live Play-mode software cursor position and active flag. |
 | `draw3d.line(from, to [, color [, depth_test]])` |  | client | hud | Draws a line between two world positions for one frame. |
 | `draw3d.box(center, half_extents [, color [, depth_test]])` |  | client | hud | Draws the edges of an axis-aligned box in the world for one frame. |
 | `draw3d.sphere(center, radius [, color [, segments [, depth_test]]])` |  | client | hud | Draws a wireframe sphere of three rings in the world for one frame. |

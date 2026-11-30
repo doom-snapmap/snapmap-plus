@@ -25,6 +25,7 @@ enum sh_api_namespace {
     SH_API_NS_EVENT_HOOK,
     SH_API_NS_DECL,
     SH_API_NS_HUD,
+    SH_API_NS_UI,
     SH_API_NS_DRAW3D,
     SH_API_NS_VARS,
     SH_API_NS_NODE,
