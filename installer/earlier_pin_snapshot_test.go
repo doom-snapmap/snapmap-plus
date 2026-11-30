@@ -104,7 +104,7 @@ func TestEarlierFrozenSnapshotPin(t *testing.T) {
 			}
 			p := tinyResolver(t, data, z)
 			next, err := p.row(tinyPin("mods/alex.tiny/b"))
-			if err != nil || string(next["size"]) != "17" || !strings.Contains(string(next["objects"]), "/b") {
+			if err != nil || string(next["size"]) != "17" || !strings.Contains(string(next["units"]), "/b") {
 				t.Fatalf("%v: %s", err, pinJSON(next))
 			}
 			if z != nil {

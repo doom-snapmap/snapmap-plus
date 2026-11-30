@@ -56,7 +56,7 @@ func TestCarriedGlobalPlacements(t *testing.T) {
 	}
 	row := doc.Block.Mods[0]
 	var objects map[string]string
-	if err = json.Unmarshal(row["objects"], &objects); err != nil || len(objects) != 1 || !pinHash(objects["entities/boss"]) || row["whole"] != nil {
+	if err = json.Unmarshal(row["units"], &objects); err != nil || !pinHash(objects["entities/boss"]) || len(objects) > 2 || len(objects) == 2 && !pinHash(objects["map"]) || row["unavailable"] != nil || row["objects"] != nil {
 		t.Fatalf("unexpected object pin %s", pinJSON(row))
 	}
 	unit := readF(t, filepath.Join(r.data, "cache/content/units", objects["entities/boss"]+".json"))

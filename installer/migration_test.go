@@ -55,7 +55,7 @@ func TestStageEarlierArchiveWhileItsSourceIsOpen(t *testing.T) {
 	for _, f := range updated.File {
 		if f.Name == "Room.json" {
 			b, err := earlierEntry(f)
-			if err != nil || !bytes.Contains(b, []byte(`"format":2`)) {
+			if err != nil || !bytes.Contains(b, []byte(`"format":3`)) {
 				t.Fatalf("staged map: %s, %v", b, err)
 			}
 			return
@@ -164,7 +164,7 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 		if exists(filepath.Join(r.data, "mods", "my-overrides")) {
 			t.Fatal("activated a disabled loose override")
 		}
-		if !strings.Contains(readF(t, mixed), "\"format\":2") {
+		if !strings.Contains(readF(t, mixed), "\"format\":3") {
 			t.Fatal("missed earlier map")
 		}
 		for _, n := range names {
@@ -281,7 +281,7 @@ func TestMigrationKeepsUnrecognizedConfigAndConvertsNeighbor(t *testing.T) {
 		if err := convertEarlierData("", data); err != nil {
 			t.Fatal(err)
 		}
-		if readF(t, loose) != "held by existing settings" || readF(t, file) != cfg || !strings.Contains(readF(t, mapfile), `"format":2`) {
+		if readF(t, loose) != "held by existing settings" || readF(t, file) != cfg || !strings.Contains(readF(t, mapfile), `"format":3`) {
 			t.Fatal("unknown preferences interfered with a valid modded map")
 		}
 	}

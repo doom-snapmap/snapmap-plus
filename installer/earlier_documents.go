@@ -227,6 +227,102 @@ func earlierSetMember(text []byte, name string, value json.RawMessage) ([]byte, 
 	return append(out, text[end:]...), nil
 }
 
+// Remove one root member and its separator, preserving every other byte. An absent member leaves the text as is.
+func earlierDeleteMember(text []byte, name string) ([]byte, error) {
+	start := len(text) - len(bytes.TrimPrefix(text, []byte{0xef, 0xbb, 0xbf}))
+	view := earlierJSONText(text[start:])
+	d := json.NewDecoder(bytes.NewReader(view))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return nil, fmt.Errorf("expected an object")
+	}
+	prevEnd := int(d.InputOffset())
+	first := true
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		var raw json.RawMessage
+		if err = d.Decode(&raw); err != nil {
+			return nil, err
+		}
+		end := int(d.InputOffset())
+		if k != name {
+			prevEnd, first = end, false
+			continue
+		}
+		from, to := prevEnd, end
+		if first {
+			// The first member: also remove the comma after it, when another member follows.
+			next := end
+			for next < len(view) && strings.ContainsRune(" \t\r\n", rune(view[next])) {
+				next++
+			}
+			if next < len(view) && view[next] == ',' {
+				to = next + 1
+			}
+		}
+		out := make([]byte, 0, len(text)-(to-from))
+		out = append(out, text[:start+from]...)
+		return append(out, text[start+to:]...), nil
+	}
+	return text, nil
+}
+
+// The value of one root member, nil when absent.
+func earlierMemberValue(text []byte, name string) (json.RawMessage, error) {
+	begin, end, _, err := earlierMemberSpan(text, name)
+	if err != nil || begin == end {
+		return nil, err
+	}
+	return json.RawMessage(earlierJSONText(text[begin:end])), nil
+}
+
+// Bring a prefab's sidecar metadata into the block it already carries: each prefab part the block lacks is added
+// (true when one was), and a part both have must agree, rows compared in the current shape.
+func mergePrefabBlock(block, expected earlierObject) (bool, error) {
+	canonical := func(key string, b earlierObject) (string, error) {
+		raw := b[key]
+		if key == "mods" {
+			copied := earlierObject{"mods": raw}
+			if err := currentBlockRows(copied); err != nil {
+				return "", err
+			}
+			raw = copied["mods"]
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return "", fmt.Errorf("unreadable prefab %s", key)
+		}
+		return string(pinJSON(v)), nil
+	}
+	added := false
+	for _, key := range []string{"description", "tags", "summary", "mods"} {
+		_, have := block[key]
+		_, want := expected[key]
+		switch {
+		case !have && !want:
+		case !have:
+			block[key], added = expected[key], true
+		case !want:
+			return false, fmt.Errorf("inline and sidecar prefab metadata differ")
+		default:
+			left, err := canonical(key, block)
+			if err != nil {
+				return false, err
+			}
+			right, err := canonical(key, expected)
+			if err != nil {
+				return false, err
+			}
+			if left != right {
+				return false, fmt.Errorf("inline and sidecar prefab metadata differ")
+			}
+		}
+	}
+	return added, nil
+}
+
 // A neighboring JSON file belongs to Snapmap+ only when it carries recognizable prefab data.
 func knownPrefabSide(raw []byte) bool {
 	var side earlierObject
@@ -237,7 +333,7 @@ func knownPrefabSide(raw []byte) bool {
 }
 
 func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
-	block := earlierObject{"format": json.RawMessage("1"), "description": json.RawMessage(`""`),
+	block := earlierObject{"format": pinJSON(carrierFormat), "description": json.RawMessage(`""`),
 		"tags": json.RawMessage("[]"), "mods": json.RawMessage("[]")}
 	summary := earlierObject{}
 	if raw, ok := side["summary"]; ok {
@@ -309,12 +405,17 @@ func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierR
 		}
 		row["mod"], _ = json.Marshal(salt)
 		row["local"] = json.RawMessage("true")
-		if row["names"] == nil {
-			row["names"] = json.RawMessage("[]")
+		next, err := currentRowShape(row)
+		if err != nil {
+			return false, err
 		}
-		if row["size"] == nil {
-			row["size"] = json.RawMessage("0")
+		if next["roots"] == nil {
+			next["roots"] = json.RawMessage("[]")
 		}
+		if next["size"] == nil {
+			next["size"] = json.RawMessage("0")
+		}
+		rows[i] = next
 		changed = true
 	}
 	if changed {
@@ -329,7 +430,7 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 		return nil, false, fmt.Errorf("unreadable Snapmap+ map member")
 	}
 	var format int
-	if err := json.Unmarshal(block["format"], &format); err != nil || (format != 1 && format != 2) {
+	if err := json.Unmarshal(block["format"], &format); err != nil || (format != 1 && !currentCarrierFormat(format)) {
 		return nil, false, nil
 	}
 	var nav []earlierNav
@@ -362,9 +463,6 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 		return nil, false, nil
 	}
 	changed := format == 1 || oldRows
-	if changed {
-		block["format"] = json.RawMessage("2")
-	}
 	if settings, ok := block["settings"]; ok {
 		var values earlierObject
 		if err := json.Unmarshal(settings, &values); err != nil || values == nil {
@@ -405,6 +503,11 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 	}
 	if !changed {
 		return nil, false, nil
+	}
+	// A block rewritten for any reason is written whole in the current shape.
+	block["format"] = pinJSON(carrierFormat)
+	if err := currentBlockRows(block); err != nil {
+		return nil, false, err
 	}
 	out, err := json.Marshal(block)
 	return out, true, err

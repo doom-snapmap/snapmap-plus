@@ -41,7 +41,7 @@ func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
 			Format int
 			Mods   []earlierObject
 		}
-		if json.Unmarshal(member, &block) != nil || (block.Format != 1 && block.Format != 2) {
+		if json.Unmarshal(member, &block) != nil || (block.Format != 1 && !currentCarrierFormat(block.Format)) {
 			return nil, fmt.Errorf("unsupported map mod metadata")
 		}
 		for _, r := range block.Mods {

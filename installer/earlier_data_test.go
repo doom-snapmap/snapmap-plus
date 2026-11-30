@@ -51,11 +51,11 @@ func TestInstallEarlierContentAndRealPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgraded := readF(t, doc)
-	if !strings.Contains(upgraded, `"objects":{`) || !strings.Contains(upgraded, "mods/"+earlierSalt("alex.tiny")+"/a") || strings.Contains(upgraded, tinyBuild) {
+	if !strings.Contains(upgraded, `"format":3`) || !strings.Contains(upgraded, `"units":{`) || strings.Contains(upgraded, `"objects"`) || !strings.Contains(upgraded, "mods/"+earlierSalt("alex.tiny")+"/a") || strings.Contains(upgraded, tinyBuild) {
 		t.Fatalf("map kept wrong build: %s", upgraded)
 	}
 	copies, _ := filepath.Glob(filepath.Join(r.data, "rawmaps", "Updated saves", "*.json"))
-	if len(copies) != 1 || strings.Contains(readF(t, copies[0]), "smpkg.") || !strings.Contains(readF(t, copies[0]), `"objects":{`) || readF(t, slotPath) != string(native) || readF(t, slotPath+".verify") != "test integrity" {
+	if len(copies) != 1 || strings.Contains(readF(t, copies[0]), "smpkg.") || !strings.Contains(readF(t, copies[0]), `"units":{`) || readF(t, slotPath) != string(native) || readF(t, slotPath+".verify") != "test integrity" {
 		t.Fatalf("native save copies: %v", copies)
 	}
 	before, _ := earlierTreeHash(filepath.Join(r.data, "backups"))
@@ -110,7 +110,7 @@ func TestEarlierVariableMap(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"allocCount":[0,0,0,0,2]`, `"initialValue":"bound by index"`, `"name":"String 0 (restored)"`, `"bounds":"1;32671"`, `"data":["QU","JD"]`, `"local":true`, `"format":2`} {
+	for _, want := range []string{`"allocCount":[0,0,0,0,2]`, `"initialValue":"bound by index"`, `"name":"String 0 (restored)"`, `"bounds":"1;32671"`, `"data":["QU","JD"]`, `"local":true`, `"roots":[]`, `"format":3`} {
 		if !bytes.Contains(next, []byte(want)) {
 			t.Errorf("missing %s in %s", want, next)
 		}
@@ -130,7 +130,7 @@ func TestEarlierVariableMap(t *testing.T) {
 	if err != nil || len(paths) != 1 {
 		t.Fatalf("map slot with variables only: %v, %v", paths, err)
 	}
-	if !strings.Contains(readF(t, paths[0]), `"format":2`) {
+	if !strings.Contains(readF(t, paths[0]), `"format":3`) {
 		t.Fatal("no converted member in native map copy")
 	}
 }
@@ -209,14 +209,15 @@ func TestEarlierMapAndPrefabFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := readF(t, rawmap)
-	for _, keep := range []string{engine, `"format":2`, `"render":"4;0"`, `"bounds":"1;32671"`, `"other":"kept"`, `"attached":true`, `"mod":"a1234567"`, `"local":true`, `"nav":[{"module":"room"}]`} {
+	for _, keep := range []string{engine, `"format":3`, `"render":"4;0"`, `"bounds":"1;32671"`, `"other":"kept"`, `"roots":["map","door"]`, `"mod":"a1234567"`, `"local":true`, `"nav":[{"module":"room"}]`} {
 		if !strings.Contains(out, keep) {
 			t.Errorf("missing %s in %s", keep, out)
 		}
 	}
 	got := readF(t, prefab)
 	if exists(meta) || !strings.Contains(got, `"description":"An author's room"`) || !strings.Contains(got, `"scripts":[{"content":"function onLoad() end"}]`) ||
-		!strings.Contains(got, `"thing":7`) || !strings.Contains(got, engine) {
+		!strings.Contains(got, `"thing":7`) || !strings.Contains(got, engine) || strings.Contains(got, "snapmapPlus") ||
+		!strings.Contains(got, `"snapmap-plus":{`) || !strings.Contains(got, `"format":3`) || !strings.Contains(got, `"roots":["map","door"]`) {
 		t.Fatalf("prefab %s", got)
 	}
 	if !strings.Contains(readF(t, filepath.Join(data, "maps", "empty.json")), `"format":1`) {
@@ -266,10 +267,90 @@ func TestEarlierSettings(t *testing.T) {
 			t.Errorf("%s %s -> %s, %v", c.key, c.old, value, err)
 		}
 	}
-	current := []byte(`{ "snapmap-plus": {"format":2,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}} }`)
+	for _, current := range [][]byte{
+		[]byte(`{ "snapmap-plus": {"format":2,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}} }`),
+		[]byte(`{ "snapmap-plus": {"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},{"mod":"b1234567","name":"B","objects":{"entities/b":"` + strings.Repeat("b", 64) + `"},"whole":"` + strings.Repeat("c", 64) + `","size":1}]} }`),
+		[]byte(`{ "snapmap-plus": {"format":3,"mods":[{"mod":"a1234567","local":true,"roots":["map","door"],"size":0},{"mod":"b1234567","name":"B","units":{"map":"` + strings.Repeat("c", 64) + `"},"unavailable":["entities/b"],"size":1}],"settings":{"bounds":"1;32671","render":"4;0"}} }`),
+	} {
+		out, changed, err := convertEarlierJSON(current, nil)
+		if err != nil || changed || !bytes.Equal(out, current) || !json.Valid(out) {
+			t.Fatalf("current %s: %v", current, err)
+		}
+	}
+}
+
+// A format 2 map rewritten for an earlier setting is written whole as format 3, its current rows reshaped.
+func TestEarlierSettingRewritesFormat2Rows(t *testing.T) {
+	h := strings.Repeat("b", 64)
+	src := []byte(`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},` +
+		`{"mod":"b1234567","name":"B","objects":{"entities/b":"` + h + `"},"whole":"` + h[:63] + `c","unavailable":["*","asset/x"],"size":1}],"settings":{"render":"3;10000;0;0;0;1;1;1"}}}`)
+	out, changed, err := convertEarlierJSON(src, nil)
+	if err != nil || !changed {
+		t.Fatalf("%s: %v", out, err)
+	}
+	var doc struct {
+		Block struct {
+			Format int
+			Mods   []earlierObject
+		} `json:"snapmap-plus"`
+	}
+	if err = json.Unmarshal(out, &doc); err != nil || doc.Block.Format != 3 || len(doc.Block.Mods) != 2 {
+		t.Fatalf("%s: %v", out, err)
+	}
+	local, pinned := doc.Block.Mods[0], doc.Block.Mods[1]
+	if string(local["roots"]) != `["map","door"]` || local["names"] != nil || local["attached"] != nil {
+		t.Fatalf("local row %s", pinJSON(local))
+	}
+	if string(pinned["units"]) != `{"entities/b":"`+h+`","map":"`+h[:63]+`c"}` || string(pinned["unavailable"]) != `["map","asset/x"]` || pinned["objects"] != nil || pinned["whole"] != nil {
+		t.Fatalf("pinned row %s", pinJSON(pinned))
+	}
+}
+
+// A format 1 map's local row becomes a format 3 row naming its roots, "map" first when it was attached.
+func TestEarlierLocalRowGetsRoots(t *testing.T) {
+	zero := strings.Repeat("0", 64)
+	for _, c := range []struct{ row, roots string }{
+		{`{"mod":"a1234567@` + zero + `","names":["door","lamp"],"attached":true}`, `["map","door","lamp"]`},
+		{`{"mod":"a1234567@` + zero + `","names":["door"]}`, `["door"]`},
+		{`{"mod":"a1234567@` + zero + `"}`, `[]`},
+	} {
+		out, changed, err := convertEarlierJSON([]byte(`{"snapmap-plus":{"format":1,"mods":[`+c.row+`]}}`), nil)
+		if err != nil || !changed {
+			t.Fatalf("%s: %v", c.row, err)
+		}
+		want := `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":` + c.roots + `}]}}`
+		if string(out) != want {
+			t.Fatalf("got %s, want %s", out, want)
+		}
+	}
+}
+
+// A prefab's earlier "snapmapPlus" block is read as it is, and moved into the "snapmap-plus" member at format 3
+// when its rows are rewritten.
+func TestEarlierPrefabBlockMovesToCarrier(t *testing.T) {
+	current := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[{"mod":"a1234567","local":true,"names":["door"],"size":0}]}}`)
 	out, changed, err := convertEarlierJSON(current, nil)
-	if err != nil || changed || !bytes.Equal(out, current) || !json.Valid(out) {
-		t.Fatal(err)
+	if err != nil || changed || !bytes.Equal(out, current) {
+		t.Fatalf("current earlier-key prefab changed: %s %v", out, err)
+	}
+	zero := strings.Repeat("0", 64)
+	old := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":["t"],"summary":{"n":1},"mods":[{"mod":"a1234567@` + zero + `","names":["door"],"attached":true}]}}`)
+	out, changed, err = convertEarlierJSON(old, nil)
+	if err != nil || !changed {
+		t.Fatalf("%s: %v", out, err)
+	}
+	want := `{"~type":"idSnapEntityPrefab","entities":[],"snapmap-plus":{"description":"d","format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["map","door"]}],"summary":{"n":1},"tags":["t"]}}`
+	if string(out) != want {
+		t.Fatalf("got %s, want %s", out, want)
+	}
+	if again, changed, err := convertEarlierJSON(out, nil); err != nil || changed || !bytes.Equal(again, out) {
+		t.Fatalf("converted prefab changed again: %s %v", again, err)
+	}
+	// The block first in the file: its separator goes with it.
+	first := []byte(`{"snapmapPlus":{"format":1,"mods":[{"mod":"a1234567@` + zero + `"}]},"~type":"idSnapEntityPrefab"}`)
+	out, _, err = convertEarlierJSON(first, nil)
+	if err != nil || string(out) != `{"~type":"idSnapEntityPrefab","snapmap-plus":{"description":"","format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":[]}],"tags":[]}}` {
+		t.Fatalf("first-member block: %s %v", out, err)
 	}
 }
 

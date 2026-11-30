@@ -82,17 +82,18 @@ func TestHistoryRetiresOnlyVerifiedSnapshotAndSelectedUnit(t *testing.T) {
 		t.Fatal("vanilla changed")
 	}
 	var block struct {
-		Mods []struct {
-			Objects map[string]string
-			Size    int
+		Format int
+		Mods   []struct {
+			Units map[string]string
+			Size  int
 		}
 	}
 	var root earlierObject
-	if json.Unmarshal([]byte(readF(t, selected)), &root) != nil || json.Unmarshal(root["snapmap-plus"], &block) != nil || len(block.Mods) != 1 || block.Mods[0].Size != 17 {
+	if json.Unmarshal([]byte(readF(t, selected)), &root) != nil || json.Unmarshal(root["snapmap-plus"], &block) != nil || block.Format != 3 || len(block.Mods) != 1 || len(block.Mods[0].Units) != 1 || block.Mods[0].Size != 17 {
 		t.Fatalf("unexpected selected row: %s", readF(t, selected))
 	}
 	var unit string
-	for _, h := range block.Mods[0].Objects {
+	for _, h := range block.Mods[0].Units {
 		unit = h
 	}
 	contents := archiveNames(t, companionPath(selected, 1))
@@ -152,6 +153,9 @@ func TestHistoryPartialPrefabRetainsOnlyItsAvailableUnits(t *testing.T) {
 	}
 	if readF(t, mapFile) == first || earlierPathExists(next) || earlierPathExists(retryDir) {
 		t.Fatal("resolved peer did not convert/release recovery")
+	}
+	if converted := readF(t, mapFile); strings.Contains(converted, "snapmapPlus") || !strings.Contains(converted, `"snapmap-plus":{`) || !strings.Contains(converted, `"format":3`) {
+		t.Fatalf("prefab block not moved to the current member: %s", converted)
 	}
 	rows, err := currentRows([]byte(readF(t, mapFile)))
 	if err != nil || len(rows) != 2 || !isRegular(filepath.Join(data, "cache", "content", "files", "09", "097992204f8099b0f29fbd9d4da5f343b563fec09de1c1052819be9caadc2d0f")) {

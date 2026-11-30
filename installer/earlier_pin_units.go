@@ -284,13 +284,8 @@ func (p *earlierPins) candidatesForRow(row earlierObject) (string, []*earlierBun
 		return "", nil, fmt.Errorf("invalid earlier build number")
 	}
 
-	var names []string
-	var attached bool
-	if raw := row["names"]; raw != nil && json.Unmarshal(raw, &names) != nil {
-		return "", nil, fmt.Errorf("invalid earlier object names")
-	}
-	if raw := row["attached"]; raw != nil && json.Unmarshal(raw, &attached) != nil {
-		return "", nil, fmt.Errorf("invalid earlier attachment")
+	if _, _, err := rowRoots(row); err != nil {
+		return "", nil, err
 	}
 	var found []*earlierBundle
 	for _, b := range p.candidates[hash] {
@@ -352,17 +347,9 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	var attached bool
-	if row["names"] != nil {
-		if e := json.Unmarshal(row["names"], &names); e != nil {
-			return nil, e
-		}
-	}
-	if row["attached"] != nil {
-		if e := json.Unmarshal(row["attached"], &attached); e != nil {
-			return nil, e
-		}
+	names, usesMap, err := rowRoots(row)
+	if err != nil {
+		return nil, err
 	}
 	var last error
 	for _, b := range candidates {
@@ -398,7 +385,7 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 				translated[i] = f.engine
 			}
 		}
-		next, err := p.slice(work, salt, display, translated, attached, b.built)
+		next, err := p.slice(work, salt, display, translated, usesMap, b.built)
 		if err != nil {
 			last = err
 			continue
@@ -502,10 +489,18 @@ func copyEarlierPinTree(src, dst string) error {
 		return copyFile(name, to)
 	})
 }
-func (p *earlierPins) slice(work, salt, display string, names []string, attached bool, expected string) (earlierObject, error) {
-	roots := []string{"*"}
-	seen := map[string]bool{"*": true}
+
+// Pin a built mod's units for the names a map places, the way the product pins a row: the unit of each name's object
+// or asset root, then the mod's map unit when the row uses the map root, when the mod gives every map something, or
+// when the row would otherwise name nothing. A name no unit has is recorded as unavailable.
+func (p *earlierPins) slice(work, salt, display string, names []string, usesMap bool, expected string) (earlierObject, error) {
+	var roots []string
+	seen := map[string]bool{mapRoot: true}
 	for _, name := range names {
+		if name == mapRoot {
+			usesMap = true
+			continue
+		}
 		if name == "" || seen[name] {
 			continue
 		}
@@ -515,18 +510,19 @@ func (p *earlierPins) slice(work, salt, display string, names []string, attached
 		seen[name] = true
 		roots = append(roots, name)
 	}
-	if err := os.WriteFile(filepath.Join(work, "roots.txt"), []byte(strings.Join(append(roots[1:], "*"), "\n")), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "roots.txt"), []byte(strings.Join(append(slices.Clone(roots), mapRoot), "\n")), 0600); err != nil {
 		return nil, err
 	}
 	args := []string{"mod=mod", "out=out", "names=@lines"}
-	if !attached && len(roots) > 1 {
-		args = append(args, "fallback=1")
-	}
 	if expected != "" {
 		args = append(args, "load=1")
 	}
 	output, runErr := p.run(work, args...)
-	found := map[string]string{}
+	type madeUnit struct {
+		hash, root string
+		empty      bool
+	}
+	found := map[string]madeUnit{}
 	built := false
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSuffix(line, "\r")
@@ -534,39 +530,48 @@ func (p *earlierPins) slice(work, salt, display string, names []string, attached
 		if strings.HasPrefix(line, "build ") && len(columns) >= 2 {
 			built = columns[0] == "build "+salt && pinHash(columns[1]) && (expected == "" || expected == columns[1])
 		}
-		if strings.HasPrefix(line, "unit ") && len(columns) == 7 && pinHash(columns[1]) {
-			found[strings.TrimPrefix(columns[0], "unit ")] = columns[1]
+		if !strings.HasPrefix(line, "unit ") || !(len(columns) == 7 || len(columns) == 8 && columns[7] == "empty") {
+			continue
+		}
+		if pinHash(columns[1]) && columns[6] != "" {
+			found[strings.TrimPrefix(columns[0], "unit ")] = madeUnit{columns[1], columns[6], len(columns) == 8}
 		}
 	}
 	if !built {
 		return nil, fmt.Errorf("the earlier build could not be verified and sliced: %s", strings.TrimSpace(output))
 	}
-	selected := []string{}
-	whole := attached || len(roots) == 1
-	for _, name := range roots[1:] {
-		h := found[name]
-		if h == "" {
-			selected = nil
-			whole = true
-			break
+	shared, ok := found[mapRoot]
+	if !ok || shared.root != mapRoot {
+		// Every build has a map unit, empty or not: without it the tool did not finish.
+		if runErr == nil {
+			runErr = fmt.Errorf("no map unit")
 		}
-		selected = append(selected, h)
+		return nil, fmt.Errorf("the earlier build cannot supply what it gives every map: %s (%w)", strings.TrimSpace(output), runErr)
 	}
-	if whole {
-		h := found["*"]
-		if h == "" {
-			return nil, fmt.Errorf("the earlier build cannot supply its whole mod: %s", strings.TrimSpace(output))
+	var selected []madeUnit
+	unavailable := []string{}
+	for _, name := range roots {
+		if u, ok := found[name]; ok {
+			selected = append(selected, u)
+		} else {
+			unavailable = append(unavailable, name)
 		}
-		selected = append(selected, h)
 	}
-	if runErr != nil && len(selected) == 0 {
-		return nil, runErr
+	if usesMap || !shared.empty || len(selected) == 0 && len(unavailable) == 0 {
+		selected = append(selected, shared)
 	}
 	row := earlierObject{"mod": pinJSON(salt), "name": pinJSON(display)}
-	objects := map[string]string{}
+	units := map[string]string{}
 	covered := map[string]bool{}
 	var size int64
-	for _, hash := range selected {
+	for _, made := range selected {
+		hash := made.hash
+		if prior, ok := units[made.root]; ok {
+			if prior != hash {
+				return nil, fmt.Errorf("two units for %s", made.root)
+			}
+			continue
+		}
 		manifest := filepath.Join(work, "out", "units", hash+".json")
 		raw, err := os.ReadFile(manifest)
 		if err != nil {
@@ -579,14 +584,10 @@ func (p *earlierPins) slice(work, salt, display string, names []string, attached
 			Files []earlierBlob
 			Root  struct{ Name string }
 		}
-		if err = json.Unmarshal(raw, &unit); err != nil || unit.Root.Name == "" {
+		if err = json.Unmarshal(raw, &unit); err != nil || unit.Root.Name != made.root {
 			return nil, fmt.Errorf("invalid generated unit %s", hash)
 		}
-		if unit.Root.Name == "*" {
-			row["whole"] = pinJSON(hash)
-		} else {
-			objects[unit.Root.Name] = hash
-		}
+		units[made.root] = hash
 		for _, f := range unit.Files {
 			if !pinHash(f.SHA256) || !pinRelative(f.Path) || f.Size < 0 {
 				return nil, fmt.Errorf("invalid generated file %s", f.Path)
@@ -604,7 +605,14 @@ func (p *earlierPins) slice(work, salt, display string, names []string, attached
 			return nil, err
 		}
 	}
-	row["objects"], row["size"] = pinJSON(objects), pinJSON(size)
+	row["units"], row["size"] = pinJSON(units), pinJSON(size)
+	if len(unavailable) > 0 {
+		row["unavailable"] = pinJSON(unavailable)
+	}
+	// The map unit alone does not say the map chose the mod map-wide; a row that also places something says so.
+	if usesMap && len(roots) > 0 {
+		row["roots"] = pinJSON([]string{mapRoot})
+	}
 	return row, nil
 }
 func (p *earlierPins) store(file, hash string, size int64, unit bool) error {

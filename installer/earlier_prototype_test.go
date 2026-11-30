@@ -102,7 +102,7 @@ func TestArchivedPrivatePlacementAndPackageReference(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if strings.Contains(readF(t, path), "smpbind.") || strings.Contains(readF(t, path), alias) || !strings.Contains(readF(t, good), `"format":2`) {
+	if strings.Contains(readF(t, path), "smpbind.") || strings.Contains(readF(t, path), alias) || !strings.Contains(readF(t, good), `"format":3`) {
 		t.Fatalf("wrong projected map or neighboring conversion in %s", r.data)
 	}
 }
