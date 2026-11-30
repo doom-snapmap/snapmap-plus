@@ -1,7 +1,7 @@
 {
   "module": "hud",
   "source": "script_api_hud.c",
-  "doc": "Drawing over the player's view: 2D shapes, images and text in on.hud_paint, and 3D debug lines in the world through draw3d.",
+  "doc": "Drawing over the player's view: 2D shapes, rotated images, vector geometry, text metrics, world projection, stock HUD widget hide masks, Play-mode interactive cursor, and 3D lines in the world through draw3d.",
   "namespaces": [
     {
       "name": "hud", "global": false, "call": ".", "lua": "Hud",
@@ -10,6 +10,10 @@
         { "name": "width", "type": "number", "doc": "The view's width in pixels." },
         { "name": "height", "type": "number", "doc": "The view's height in pixels." }
       ]
+    },
+    {
+      "name": "ui", "global": true, "call": ".", "lua": "Ui",
+      "doc": "Play-mode UI controls usable from any handler: stock HUD widget hide masks, interactive software cursor, world projection and text measurement."
     },
     {
       "name": "draw3d", "global": true, "call": ".", "lua": "Draw3d",
@@ -75,17 +79,249 @@
       "doc": "Draws a material as an image in a rectangle of the view."
     },
     {
+      "name": "hud.image_rot", "form": "field", "c": "l_hud_image_rot",
+      "args": [
+        { "name": "x", "type": "number", "doc": "Left edge of the unrotated box in pixels." },
+        { "name": "y", "type": "number", "doc": "Top edge of the unrotated box in pixels." },
+        { "name": "w", "type": "number", "doc": "Width in pixels." },
+        { "name": "h", "type": "number", "doc": "Height in pixels." },
+        { "name": "angle_deg", "type": "number", "doc": "Clockwise rotation in degrees around the box's center." },
+        { "name": "material", "type": "string", "doc": "The name of the material to draw; nothing is drawn when it is empty." },
+        { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
+        { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a material rotated around its center using a 4-corner quad."
+    },
+    {
+      "name": "hud.line", "form": "field", "c": "l_hud_line",
+      "args": [
+        { "name": "x1", "type": "number", "doc": "Start x in pixels." },
+        { "name": "y1", "type": "number", "doc": "Start y in pixels." },
+        { "name": "x2", "type": "number", "doc": "End x in pixels." },
+        { "name": "y2", "type": "number", "doc": "End y in pixels." },
+        { "name": "thickness", "type": "number", "optional": true, "doc": "Line width in pixels; 2 when left out, and at least 1." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out; each part is clamped to 0..1." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a 2D line segment tessellated directly into GUI triangles."
+    },
+    {
+      "name": "hud.circle", "form": "field", "c": "l_hud_circle",
+      "args": [
+        { "name": "cx", "type": "number", "doc": "Center x in pixels." },
+        { "name": "cy", "type": "number", "doc": "Center y in pixels." },
+        { "name": "radius", "type": "number", "doc": "Radius in pixels; nothing is drawn when 0 or less." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "filled", "type": "boolean", "optional": true, "doc": "true fills a solid disc; false (the default) strokes a ring." },
+        { "name": "thickness", "type": "number", "optional": true, "doc": "Ring stroke width in pixels when not filled; 2 by default, at least 1." },
+        { "name": "segments", "type": "integer", "optional": true, "doc": "Ring tessellation segments, 32 by default; clamped to 8..96." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a filled or stroked 2D circle tessellated into GUI triangles."
+    },
+    {
+      "name": "hud.arc", "form": "field", "c": "l_hud_arc",
+      "args": [
+        { "name": "cx", "type": "number", "doc": "Center x in pixels." },
+        { "name": "cy", "type": "number", "doc": "Center y in pixels." },
+        { "name": "radius", "type": "number", "doc": "Radius in pixels; nothing is drawn when 0 or less." },
+        { "name": "start_deg", "type": "number", "doc": "Starting angle in degrees (0 is right, increasing clockwise)." },
+        { "name": "end_deg", "type": "number", "doc": "Ending angle in degrees." },
+        { "name": "thickness", "type": "number", "optional": true, "doc": "Stroke width in pixels; 2 by default, fills a wedge when at least radius." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
+        { "name": "segments", "type": "integer", "optional": true, "doc": "Tessellation segments, 24 by default; clamped to 4..96." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a circular arc or wedge tessellated into GUI triangles."
+    },
+    {
       "name": "hud.text", "form": "field", "c": "l_hud_text",
       "args": [
         { "name": "x", "type": "number", "doc": "Left edge of the text in pixels." },
         { "name": "y", "type": "number", "doc": "Top edge of the text in pixels." },
-        { "name": "text", "type": "string", "doc": "What to write; nothing is drawn when it is empty." },
+        { "name": "text", "type": "string", "doc": "What to write; supports newlines and nothing is drawn when empty." },
         { "name": "color", "type": "color", "optional": true, "doc": "Opaque white when left out." },
-        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." }
+        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
+        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true uses idFont glyph advances; false (the default) uses fixed-width spacing." }
       ],
       "returns": [],
       "realm": "client", "teardown": "hud", "since": 1,
       "doc": "Writes text on the view."
+    },
+    {
+      "name": "hud.measure_text", "form": "field", "c": "l_hud_measure_text",
+      "args": [
+        { "name": "text", "type": "string", "doc": "The string to measure; skips colour escape codes and handles newlines." },
+        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
+        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing." }
+      ],
+      "returns": [
+        { "name": "width", "type": "number", "doc": "Rendered width in HUD pixels." },
+        { "name": "height", "type": "number", "doc": "Rendered height in HUD pixels." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Measures the rendered width and height of a string in HUD pixels."
+    },
+    {
+      "name": "hud.world_to_screen", "form": "field", "c": "l_hud_world_to_screen",
+      "args": [
+        { "name": "pos", "type": "vec3|number", "doc": "World position as a vec3 table, or the x coordinate when passing three numbers." },
+        { "name": "y", "type": "number", "optional": true, "doc": "World y coordinate when pos is a number." },
+        { "name": "z", "type": "number", "optional": true, "doc": "World z coordinate when pos is a number." }
+      ],
+      "returns": [
+        { "name": "x", "type": "number|nil", "doc": "Screen x in HUD pixels, or nil when behind the camera or no view is active." },
+        { "name": "y", "type": "number|nil", "doc": "Screen y in HUD pixels." },
+        { "name": "visible", "type": "boolean|nil", "doc": "true when inside the view bounds, false when off-screen in front of the camera." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
+    },
+    {
+      "name": "hud.set_stock_mask", "form": "field", "c": "l_hud_set_stock_mask",
+      "args": [
+        { "name": "hide_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives)." },
+        { "name": "show_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to force on." },
+        { "name": "special_hide", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic)." },
+        { "name": "special_show", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to force on." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Applies persistent hide and show bitmasks to the stock player HUD elements until map end."
+    },
+    {
+      "name": "hud.hide_widget", "form": "field", "c": "l_hud_hide_widget",
+      "args": [
+        { "name": "name", "type": "string", "doc": "Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod." },
+        { "name": "hidden", "type": "boolean", "optional": true, "doc": "true (the default) hides the widget; false restores it." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the widget name was recognized." }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Hides or restores one named stock HUD widget until map end."
+    },
+    {
+      "name": "hud.stock_mask", "form": "field", "c": "l_hud_stock_mask",
+      "args": [],
+      "returns": [
+        { "name": "hide_mask", "type": "integer" },
+        { "name": "show_mask", "type": "integer" },
+        { "name": "special_hide", "type": "integer" },
+        { "name": "special_show", "type": "integer" }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Returns the active stock HUD hide and show bitmasks."
+    },
+    {
+      "name": "hud.set_cursor", "form": "field", "c": "l_hud_set_cursor",
+      "args": [
+        { "name": "enabled", "type": "boolean", "doc": "true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Enables or disables the Play-mode interactive cursor without mutating DirectInput state."
+    },
+    {
+      "name": "hud.cursor", "form": "field", "c": "l_hud_cursor",
+      "args": [],
+      "returns": [
+        { "name": "x", "type": "number", "doc": "Cursor x in HUD pixels." },
+        { "name": "y", "type": "number", "doc": "Cursor y in HUD pixels." },
+        { "name": "active", "type": "boolean", "doc": "true when the Play-mode script cursor is enabled." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Reads the live Play-mode software cursor position and active flag."
+    },
+    {
+      "name": "ui.measure_text", "form": "field", "c": "l_hud_measure_text",
+      "args": [
+        { "name": "text", "type": "string", "doc": "The string to measure; skips colour escape codes and handles newlines." },
+        { "name": "scale", "type": "number", "optional": true, "doc": "Text size, 1 by default; clamped to 0.25..8." },
+        { "name": "proportional", "type": "boolean", "optional": true, "doc": "true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing." }
+      ],
+      "returns": [
+        { "name": "width", "type": "number", "doc": "Rendered width in HUD pixels." },
+        { "name": "height", "type": "number", "doc": "Rendered height in HUD pixels." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Measures the rendered width and height of a string in HUD pixels."
+    },
+    {
+      "name": "ui.world_to_screen", "form": "field", "c": "l_hud_world_to_screen",
+      "args": [
+        { "name": "pos", "type": "vec3|number", "doc": "World position as a vec3 table, or the x coordinate when passing three numbers." },
+        { "name": "y", "type": "number", "optional": true, "doc": "World y coordinate when pos is a number." },
+        { "name": "z", "type": "number", "optional": true, "doc": "World z coordinate when pos is a number." }
+      ],
+      "returns": [
+        { "name": "x", "type": "number|nil", "doc": "Screen x in HUD pixels, or nil when behind the camera or no view is active." },
+        { "name": "y", "type": "number|nil", "doc": "Screen y in HUD pixels." },
+        { "name": "visible", "type": "boolean|nil", "doc": "true when inside the view bounds, false when off-screen in front of the camera." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Projects a 3D world position onto the HUD view, returning nil when behind the camera."
+    },
+    {
+      "name": "ui.set_stock_mask", "form": "field", "c": "l_hud_set_stock_mask",
+      "args": [
+        { "name": "hide_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives)." },
+        { "name": "show_mask", "type": "integer", "optional": true, "doc": "Bitmask of idPlayerHud::hudElements bits to force on." },
+        { "name": "special_hide", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic)." },
+        { "name": "special_show", "type": "integer", "optional": true, "doc": "Bitmask of specialHudElements bits to force on." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Applies persistent hide and show bitmasks to the stock player HUD elements until map end."
+    },
+    {
+      "name": "ui.hide_widget", "form": "field", "c": "l_hud_hide_widget",
+      "args": [
+        { "name": "name", "type": "string", "doc": "Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod." },
+        { "name": "hidden", "type": "boolean", "optional": true, "doc": "true (the default) hides the widget; false restores it." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "true when the widget name was recognized." }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Hides or restores one named stock HUD widget until map end."
+    },
+    {
+      "name": "ui.stock_mask", "form": "field", "c": "l_hud_stock_mask",
+      "args": [],
+      "returns": [
+        { "name": "hide_mask", "type": "integer" },
+        { "name": "show_mask", "type": "integer" },
+        { "name": "special_hide", "type": "integer" },
+        { "name": "special_show", "type": "integer" }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Returns the active stock HUD hide and show bitmasks."
+    },
+    {
+      "name": "ui.set_cursor", "form": "field", "c": "l_hud_set_cursor",
+      "args": [
+        { "name": "enabled", "type": "boolean", "doc": "true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close." }
+      ],
+      "returns": [],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Enables or disables the Play-mode interactive cursor without mutating DirectInput state."
+    },
+    {
+      "name": "ui.cursor", "form": "field", "c": "l_hud_cursor",
+      "args": [],
+      "returns": [
+        { "name": "x", "type": "number", "doc": "Cursor x in HUD pixels." },
+        { "name": "y", "type": "number", "doc": "Cursor y in HUD pixels." },
+        { "name": "active", "type": "boolean", "doc": "true when the Play-mode script cursor is enabled." }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Reads the live Play-mode software cursor position and active flag."
     },
     {
       "name": "draw3d.line", "form": "field", "c": "l_draw3d_line",

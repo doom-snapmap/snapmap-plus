@@ -174,18 +174,45 @@ static int src_read(void *c, const char *s, const char *r, char **out, size_t *l
 }
 static void src_rel(void *c, char *p) { (void)c; free(p); }
 
+static float fake_glyph_adv(uint32_t ch)
+{
+    if (ch == 'I' || ch == 'i' || ch == ' ') return 4.0f;
+    if (ch == 'W' || ch == 'M') return 14.0f;
+    return 9.0f;
+}
+
 static const char *k_script =
     "api = 1\n"
     "local weapon = require('weapon')\n"
     "local player = require('player')\n"
     "local enemy = require('enemy')\n"
+    "local hud_kit = require('hud')\n"
     "assert(type(weapon.register) == 'function')\n"
     "assert(type(player.third_person_camera) == 'function')\n"
     "assert(type(player.water_volume) == 'function')\n"
     "assert(type(enemy.bind) == 'function')\n"
+    "assert(type(hud_kit.panel) == 'function' and type(hud_kit.bar) == 'function')\n"
+    "assert(type(hud_kit.reticle) == 'function' and hud_kit.crosshair == hud_kit.reticle)\n"
+    "assert(type(hud_kit.world_marker) == 'function' and type(hud_kit.cursor_hit_test) == 'function')\n"
+    "assert(hud_kit.WIDGETS.RETICLE == 8 and hud_kit.WIDGETS.HEALTH == 1)\n"
     "assert(on.weapon_attack == nil)\n"
     "local ran = false\n"
     "local alt_fired = 0\n"
+    "local stock_events = {}\n"
+    "local fake_ply = { run_event = function(self, ev, ...) stock_events[#stock_events + 1] = { ev, ... } end }\n"
+    "local se = hud_kit.stock_element(fake_ply, 'bench_e_tag', {\n"
+    "    x = 100, y = 200, w = 128, h = 32, color = {1, 0.5, 0, 1}, text = 'READY', text_scale = 1.25\n"
+    "})\n"
+    "se:show(false)\n"
+    "se:destroy()\n"
+    "assert(#stock_events == 7)\n"
+    "assert(stock_events[1][1] == 'createHUDElement' and stock_events[1][2] == 'bench_e_tag')\n"
+    "assert(stock_events[2][1] == 'setHUDElementPosition' and stock_events[2][3] == 100)\n"
+    "assert(stock_events[3][1] == 'setHUDElementColor' and stock_events[3][4] == 0.5)\n"
+    "assert(stock_events[4][1] == 'setHUDElementText' and stock_events[4][3] == 'READY')\n"
+    "assert(stock_events[5][1] == 'setHUDElementTextScale' and stock_events[5][3] == 1.25)\n"
+    "assert(stock_events[6][1] == 'showHUDElement' and stock_events[6][3] == false)\n"
+    "assert(stock_events[7][1] == 'destroyHUDElement' and stock_events[7][2] == 'bench_e_tag')\n"
     "weapon.register('weapon/player/test_blade', {\n"
     "    primary_fire = function(ply, name, info)\n"
     "        assert(type(info) == 'table' and info.weapon == name)\n"
@@ -202,11 +229,47 @@ static const char *k_script =
     "        cmd:set('ZOOM')\n"
     "    end\n"
     "end)\n"
+    "local kit_panel = hud_kit.panel({\n"
+    "    key = 'k2_panel', x = 50, y = 40, w = 220, h = 90, title = 'PANEL',\n"
+    "    border = {1, 1, 1, 1}\n"
+    "})\n"
+    "local kit_bar = hud_kit.bar({\n"
+    "    key = 'k2_bar', x = 50, y = 140, w = 180, h = 16, fraction = 0.75, label = '75%'\n"
+    "})\n"
+    "local kit_ret = hud_kit.reticle({\n"
+    "    key = 'k2_ret', gap = 6, length = 10, dot_radius = 2, ring_radius = 20,\n"
+    "    arc_radius = 24, arc_fraction = 0.5, material = 'hud/reticle', size = 32, angle_deg = 45,\n"
+    "    hide_stock = true\n"
+    "})\n"
+    "local kit_mark = hud_kit.world_marker({\n"
+    "    key = 'k2_mark', target = { x = 100, y = 0, z = 0 }, label = 'TARGET', bar_fraction = 0.6\n"
+    "})\n"
+    "assert(kit_panel:contains(100, 80) == true and kit_panel:contains(10, 10) == false)\n"
     "on.hud_paint('test_hud', function(hud)\n"
     "    assert(hud.width == 2560 and hud.height == 1440)\n"
     "    hud.rect(10, 20, 100, 30, {1, 0, 0, 0.8})\n"
     "    hud.bar(10, 60, 200, 14, 0.5, {0, 1, 0, 1})\n"
     "    hud.text(10, 90, 'SOULS HUD', {1, 1, 1, 1}, 1.5)\n"
+    "    hud.image_rot(100, 100, 64, 64, 90, 'hud/icon', {1, 1, 1, 1})\n"
+    "    hud.line(10, 10, 200, 100, 3, {1, 0.5, 0, 1})\n"
+    "    hud.circle(400, 300, 40, {0, 1, 1, 1}, false, 2, 24)\n"
+    "    hud.arc(400, 300, 50, -90, 90, 4, {1, 1, 0, 1}, 16)\n"
+    "    local mw, mh = hud.measure_text('^1AB\\nCD', 2.0, false)\n"
+    "    assert(math.abs(mw - 32) < 0.01 and math.abs(mh - 64) < 0.01)\n"
+    "    local pw, ph = hud.measure_text('IW', 1.0, true)\n"
+    "    assert(math.abs(pw - 18) < 0.01 and math.abs(ph - 16) < 0.01)\n"
+    "    local sx, sy, vis = hud.world_to_screen({ x = 100, y = 0, z = 0 })\n"
+    "    assert(vis == true and math.abs(sx - 1280) < 0.5 and math.abs(sy - 720) < 0.5)\n"
+    "    local sx2, sy2, vis2 = hud.world_to_screen(100, -100, 0)\n"
+    "    assert(vis2 == true and math.abs(sx2 - 2560) < 0.5 and math.abs(sy2 - 720) < 0.5)\n"
+    "    local bx = hud.world_to_screen({ x = -50, y = 0, z = 0 })\n"
+    "    assert(bx == nil)\n"
+    "    local cx, cy, cact = hud.cursor()\n"
+    "    assert(math.abs(cx - 120) < 0.01 and math.abs(cy - 85) < 0.01 and cact == true)\n"
+    "    local hit = hud_kit.cursor_hit_test(50, 40, 220, 90)\n"
+    "    assert(hit == true and kit_panel:hovered() == true)\n"
+    "    local hit_out = hud_kit.cursor_hit_test(500, 500, 20, 20)\n"
+    "    assert(hit_out == false)\n"
     "end)\n"
     "on.snapmap_action('gate_voice', function(act, inv, info)\n"
     "    if info.class == 'idSnapMapAction_Voice' then return false end\n"
@@ -271,6 +334,19 @@ static const char *k_script =
     "    audio.set_switch('footstep', 'water', ply)\n"
     "    audio.register_obj(9001)\n"
     "    assert(audio.pcm_available() == true)\n"
+    "    assert(ui.hide_widget('health', true) == true)\n"
+    "    assert(ui.hide_widget('ammo', true) == true)\n"
+    "    assert(ui.hide_widget('plasma_mod', true) == true)\n"
+    "    assert(ui.hide_widget('no_such_widget', true) == false)\n"
+    "    local mh, ms, sph, sps = ui.stock_mask()\n"
+    "    assert(mh == 3 and ms == 0 and sph == 16 and sps == 0)\n"
+    "    assert(ui.hide_widget('ammo', false) == true)\n"
+    "    mh, ms, sph, sps = ui.stock_mask()\n"
+    "    assert(mh == 1 and sph == 16)\n"
+    "    ui.set_stock_mask(0x09, 0x04, 0x10, 0x02)\n"
+    "    ui.set_cursor(true)\n"
+    "    local ux, uy, uact = ui.cursor()\n"
+    "    assert(uact == true and math.abs(ux - 120) < 0.01 and math.abs(uy - 85) < 0.01)\n"
     "    ran = true\n"
     "end)\n";
 
@@ -284,7 +360,6 @@ int main(void)
     sh_script_snapmap_engine smeng;
     sh_script_source src = { NULL, src_list, src_read, src_rel };
     sh_script_mod_desc mod = { "plat1", "Platform Test" };
-    sh_hud_op ops[16];
     int nops;
     sh_script_handle h_ply, h_proj;
 
@@ -358,6 +433,87 @@ int main(void)
         CHECK(sh_script_hud_read_gui_size(fake_gui, &gw, &gh) == 1);
         CHECK(gw == 1280.0f && gh == 960.0f);
         sh_script_hud_set_screen_size(2560.0f, 1440.0f);
+    }
+
+    /* Pure K2 geometry, projection, idFont metrics, stock mask & cursor tests */
+    {
+        float v0[4], v1[4], v2[4], v3[4];
+        sh_hud_draw_vert verts[200];
+        uint16_t indices[600];
+        int nv = 0, ni = 0;
+        sh_camera_snapshot cam;
+        float sx = 0.0f, sy = 0.0f, tw = 0.0f, th = 0.0f;
+        int vis = 0, is_sp = 0;
+        uint32_t bit = 0, el = 0x1D0337FFu, sp = 0x00000310u;
+
+        /* Rotated quad: 90 deg CW around center (100, 100) for a 40x20 box */
+        sh_script_hud_rotated_quad(80.0f, 90.0f, 40.0f, 20.0f, 90.0f, 0.0f, 0.0f, 1.0f, 1.0f, v0, v1, v2, v3);
+        CHECK(fabsf(v0[0] - 110.0f) < 0.01f && fabsf(v0[1] - 80.0f) < 0.01f);
+        CHECK(fabsf(v1[0] - 110.0f) < 0.01f && fabsf(v1[1] - 120.0f) < 0.01f);
+        CHECK(fabsf(v2[0] - 90.0f)  < 0.01f && fabsf(v2[1] - 120.0f) < 0.01f);
+        CHECK(fabsf(v3[0] - 90.0f)  < 0.01f && fabsf(v3[1] - 80.0f) < 0.01f);
+
+        /* Line tessellation */
+        CHECK(sh_script_hud_tessellate_line(0.0f, 0.0f, 100.0f, 0.0f, 4.0f, 0xFFFFFFFFu,
+                                            verts, 200, indices, 600, &nv, &ni) == 1);
+        CHECK(nv == 4 && ni == 6);
+        CHECK(fabsf(verts[0].xyz[1] - 2.0f) < 0.01f && fabsf(verts[3].xyz[1] + 2.0f) < 0.01f);
+        CHECK(sh_script_hud_tessellate_line(5.0f, 5.0f, 5.0f, 5.0f, 2.0f, 0xFFFFFFFFu,
+                                            verts, 200, indices, 600, &nv, &ni) == 0);
+
+        /* Circle tessellation (filled + stroked + clamping) */
+        CHECK(sh_script_hud_tessellate_circle(50.0f, 50.0f, 20.0f, 1, 2.0f, 16, 0xFF00FF00u,
+                                              verts, 200, indices, 600, &nv, &ni) == 1);
+        CHECK(nv == 17 && ni == 48 && verts[0].color == 0xFF00FF00u);
+        CHECK(sh_script_hud_tessellate_circle(50.0f, 50.0f, 20.0f, 0, 4.0f, 2, 0xFF00FF00u,
+                                              verts, 200, indices, 600, &nv, &ni) == 1);
+        CHECK(nv == 16 && ni == 48); /* segments clamped up to 8 */
+        CHECK(sh_script_hud_tessellate_circle(50.0f, 50.0f, 0.0f, 1, 2.0f, 16, 0xFFFFFFFFu,
+                                              verts, 200, indices, 600, &nv, &ni) == 0);
+
+        /* Arc tessellation (stroked + wedge + zero-sweep rejection) */
+        CHECK(sh_script_hud_tessellate_arc(50.0f, 50.0f, 30.0f, 0.0f, 90.0f, 4.0f, 10, 0xFFFF0000u,
+                                           verts, 200, indices, 600, &nv, &ni) == 1);
+        CHECK(nv == 22 && ni == 60);
+        CHECK(sh_script_hud_tessellate_arc(50.0f, 50.0f, 30.0f, 0.0f, 90.0f, 30.0f, 10, 0xFFFF0000u,
+                                           verts, 200, indices, 600, &nv, &ni) == 1);
+        CHECK(nv == 12 && ni == 30);
+        CHECK(sh_script_hud_tessellate_arc(50.0f, 50.0f, 30.0f, 45.0f, 45.0f, 4.0f, 10, 0xFFFF0000u,
+                                           verts, 200, indices, 600, &nv, &ni) == 0);
+
+        /* Camera projection (axis: forward=+X, left=+Y, up=+Z; fov_x=90, fov_y=90) */
+        memset(&cam, 0, sizeof cam);
+        cam.axis[0] = 1.0f; cam.axis[4] = 1.0f; cam.axis[8] = 1.0f;
+        cam.fov_x = 90.0f; cam.fov_y = 90.0f; cam.valid = 1;
+        {
+            float p_center[3] = { 100.0f, 0.0f, 0.0f };
+            float p_off[3]    = { 100.0f, -200.0f, 0.0f };
+            float p_back[3]   = { -10.0f, 0.0f, 0.0f };
+            CHECK(sh_script_hud_project_point(&cam, 2560.0f, 1440.0f, p_center, &sx, &sy, &vis) == 1);
+            CHECK(vis == 1 && fabsf(sx - 1280.0f) < 0.5f && fabsf(sy - 720.0f) < 0.5f);
+            CHECK(sh_script_hud_project_point(&cam, 2560.0f, 1440.0f, p_off, &sx, &sy, &vis) == 1);
+            CHECK(vis == 0 && sx > 2560.0f);
+            CHECK(sh_script_hud_project_point(&cam, 2560.0f, 1440.0f, p_back, &sx, &sy, &vis) == 0);
+        }
+
+        /* Text measurement (mono + color codes + newlines, and proportional glyph provider) */
+        sh_script_hud_set_glyph_provider(fake_glyph_adv, 16.0f);
+        sh_script_hud_measure_text("^2HELLO\n^7W", 1.0f, 0, &tw, &th);
+        CHECK(fabsf(tw - 40.0f) < 0.01f && fabsf(th - 32.0f) < 0.01f);
+        sh_script_hud_measure_text("IM", 2.0f, 1, &tw, &th);
+        CHECK(fabsf(tw - 36.0f) < 0.01f && fabsf(th - 32.0f) < 0.01f);
+
+        /* Widget bit lookup */
+        CHECK(sh_script_hud_widget_bit("reticle", &bit, &is_sp) == 1 && bit == 8u && is_sp == 0);
+        CHECK(sh_script_hud_widget_bit("crosshair", &bit, &is_sp) == 1 && bit == 8u && is_sp == 0);
+        CHECK(sh_script_hud_widget_bit("plasma_mod", &bit, &is_sp) == 1 && bit == 16u && is_sp == 1);
+        CHECK(sh_script_hud_widget_bit("unknown_xyz", &bit, &is_sp) == 0);
+
+        /* Seed test camera & cursor for Lua tests */
+        sh_script_hud_set_test_camera(&cam);
+        sh_script_hud_set_cursor_pos(120.0f, 85.0f);
+        sh_script_hud_apply_stock_masks(&el, &sp);
+        CHECK(el == 0x1D0337FFu && sp == 0x00000310u);
     }
 
     /* Pure Audio Wwise coordinate transform & entity 0 mapping checks */
@@ -443,11 +599,31 @@ int main(void)
     CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/test_blade") == 0);
     CHECK(sh_script_weapon_fire_check(h_ply, "weapon/player/shotgun") == 1);
 
-    /* Pillar 6 checks: 1 rect + 2 bar rects + 1 text = 4 HUD ops; 2 lines + 12 box lines = 14 3D lines */
-    CHECK(sh_script_hud_op_count() == 4);
-    nops = sh_script_hud_copy_ops(ops, 16);
-    CHECK(nops == 4 && ops[0].kind == SH_HUD_OP_RECT && ops[3].kind == SH_HUD_OP_TEXT);
-    CHECK(strcmp(ops[3].text, "SOULS HUD") == 0);
+    /* Pillar 6 + K2 checks: ops include RECT, IMAGE_ROT, LINE, CIRCLE, ARC, TEXT from both raw hud.* and hud.lua kit */
+    {
+        sh_hud_op k2_ops[64];
+        int has_rot = 0, has_line = 0, has_circle = 0, has_arc = 0, has_text = 0, i;
+        uint32_t el = 0x1D0337FFu, sp = 0x00000310u;
+        uint32_t mh = 0, ms = 0, sph = 0, sps = 0;
+        nops = sh_script_hud_copy_ops(k2_ops, 64);
+        CHECK(nops >= 20);
+        for (i = 0; i < nops; i++) {
+            if (k2_ops[i].kind == SH_HUD_OP_IMAGE_ROT) has_rot = 1;
+            if (k2_ops[i].kind == SH_HUD_OP_LINE)      has_line = 1;
+            if (k2_ops[i].kind == SH_HUD_OP_CIRCLE)    has_circle = 1;
+            if (k2_ops[i].kind == SH_HUD_OP_ARC)       has_arc = 1;
+            if (k2_ops[i].kind == SH_HUD_OP_TEXT && strcmp(k2_ops[i].text, "SOULS HUD") == 0) has_text = 1;
+        }
+        CHECK(has_rot && has_line && has_circle && has_arc && has_text);
+        /* Stock HUD mask active from ui.set_stock_mask(0x09, 0x04, 0x10, 0x02) + reticle hide_stock (bit 8 already set) */
+        sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+        CHECK((mh & 0x09u) == 0x09u && ms == 0x04u && sph == 0x10u && sps == 0x02u);
+        sh_script_hud_apply_stock_masks(&el, &sp);
+        CHECK((el & 0x09u) == 0u && (el & 0x04u) == 0x04u);
+        CHECK((sp & 0x10u) == 0u && (sp & 0x02u) == 0x02u);
+        /* Play-mode interactive cursor is active before map_end */
+        CHECK(sh_script_hud_cursor_enabled() == 1);
+    }
     CHECK(sh_script_draw3d_line_count() == 14);
     CHECK(sh_script_draw3d_line_depth(0) == 1);
     CHECK(sh_script_draw3d_line_depth(1) == 0);
@@ -456,12 +632,18 @@ int main(void)
     CHECK(sh_script_snapmap_action_check(4, 1, "voice_node", "idSnapMapAction_Voice", "Hello Marine") == 0);
     CHECK(sh_script_snapmap_action_check(4, 1, "other_node", "idSnapMapAction_Relay", "") == 1);
 
-    /* STRICT MAP ISOLATION: map_end must clear hooks, HUD ops, draw3d lines, and stop/unregister audio */
+    /* STRICT MAP ISOLATION: map_end must clear hooks, HUD ops, draw3d lines, stock masks, play cursor, and audio */
     sh_script_map_end();
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_FIRE));
     CHECK(sh_script_hud_op_count() == 0);
+    CHECK(sh_script_hud_cursor_enabled() == 0);
+    {
+        uint32_t mh = 1, ms = 1, sph = 1, sps = 1;
+        sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+        CHECK(mh == 0 && ms == 0 && sph == 0 && sps == 0);
+    }
     CHECK(sh_script_draw3d_line_count() == 0);
     CHECK(g_naudio_stopped == 1 && g_audio_stopped_ids[0] == 101);
     CHECK(g_naudio_unreg == 2 && g_audio_unreg_objs[0] == SH_AUDIO_GAMEOBJ_ENT0 && g_audio_unreg_objs[1] == 9001);

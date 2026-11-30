@@ -1269,14 +1269,172 @@ function Hud.bar(x, y, w, h, fraction, fill, background) end
 ---@param uv? number[] The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out.
 function Hud.image(x, y, w, h, material, color, uv) end
 
+---Draws a material rotated around its center using a 4-corner quad.
+---Realm: client. Leaves behind: hud.
+---@param x number Left edge of the unrotated box in pixels.
+---@param y number Top edge of the unrotated box in pixels.
+---@param w number Width in pixels.
+---@param h number Height in pixels.
+---@param angle_deg number Clockwise rotation in degrees around the box's center.
+---@param material string The name of the material to draw; nothing is drawn when it is empty.
+---@param color? Color A tint; opaque white when left out.
+---@param uv? number[] The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out.
+function Hud.image_rot(x, y, w, h, angle_deg, material, color, uv) end
+
+---Draws a 2D line segment tessellated directly into GUI triangles.
+---Realm: client. Leaves behind: hud.
+---@param x1 number Start x in pixels.
+---@param y1 number Start y in pixels.
+---@param x2 number End x in pixels.
+---@param y2 number End y in pixels.
+---@param thickness? number Line width in pixels; 2 when left out, and at least 1.
+---@param color? Color Opaque white when left out; each part is clamped to 0..1.
+function Hud.line(x1, y1, x2, y2, thickness, color) end
+
+---Draws a filled or stroked 2D circle tessellated into GUI triangles.
+---Realm: client. Leaves behind: hud.
+---@param cx number Center x in pixels.
+---@param cy number Center y in pixels.
+---@param radius number Radius in pixels; nothing is drawn when 0 or less.
+---@param color? Color Opaque white when left out.
+---@param filled? boolean true fills a solid disc; false (the default) strokes a ring.
+---@param thickness? number Ring stroke width in pixels when not filled; 2 by default, at least 1.
+---@param segments? integer Ring tessellation segments, 32 by default; clamped to 8..96.
+function Hud.circle(cx, cy, radius, color, filled, thickness, segments) end
+
+---Draws a circular arc or wedge tessellated into GUI triangles.
+---Realm: client. Leaves behind: hud.
+---@param cx number Center x in pixels.
+---@param cy number Center y in pixels.
+---@param radius number Radius in pixels; nothing is drawn when 0 or less.
+---@param start_deg number Starting angle in degrees (0 is right, increasing clockwise).
+---@param end_deg number Ending angle in degrees.
+---@param thickness? number Stroke width in pixels; 2 by default, fills a wedge when at least radius.
+---@param color? Color Opaque white when left out.
+---@param segments? integer Tessellation segments, 24 by default; clamped to 4..96.
+function Hud.arc(cx, cy, radius, start_deg, end_deg, thickness, color, segments) end
+
 ---Writes text on the view.
 ---Realm: client. Leaves behind: hud.
 ---@param x number Left edge of the text in pixels.
 ---@param y number Top edge of the text in pixels.
----@param text string What to write; nothing is drawn when it is empty.
+---@param text string What to write; supports newlines and nothing is drawn when empty.
 ---@param color? Color Opaque white when left out.
 ---@param scale? number Text size, 1 by default; clamped to 0.25..8.
-function Hud.text(x, y, text, color, scale) end
+---@param proportional? boolean true uses idFont glyph advances; false (the default) uses fixed-width spacing.
+function Hud.text(x, y, text, color, scale, proportional) end
+
+---Measures the rendered width and height of a string in HUD pixels.
+---Realm: client. Leaves behind: none.
+---@param text string The string to measure; skips colour escape codes and handles newlines.
+---@param scale? number Text size, 1 by default; clamped to 0.25..8.
+---@param proportional? boolean true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing.
+---@return number width # Rendered width in HUD pixels.
+---@return number height # Rendered height in HUD pixels.
+function Hud.measure_text(text, scale, proportional) end
+
+---Projects a 3D world position onto the HUD view, returning nil when behind the camera.
+---Realm: client. Leaves behind: none.
+---@param pos Vec3|number World position as a vec3 table, or the x coordinate when passing three numbers.
+---@param y? number World y coordinate when pos is a number.
+---@param z? number World z coordinate when pos is a number.
+---@return number|nil x # Screen x in HUD pixels, or nil when behind the camera or no view is active.
+---@return number|nil y # Screen y in HUD pixels.
+---@return boolean|nil visible # true when inside the view bounds, false when off-screen in front of the camera.
+function Hud.world_to_screen(pos, y, z) end
+
+---Applies persistent hide and show bitmasks to the stock player HUD elements until map end.
+---Realm: client. Leaves behind: hud.
+---@param hide_mask? integer Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives).
+---@param show_mask? integer Bitmask of idPlayerHud::hudElements bits to force on.
+---@param special_hide? integer Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic).
+---@param special_show? integer Bitmask of specialHudElements bits to force on.
+function Hud.set_stock_mask(hide_mask, show_mask, special_hide, special_show) end
+
+---Hides or restores one named stock HUD widget until map end.
+---Realm: client. Leaves behind: hud.
+---@param name string Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod.
+---@param hidden? boolean true (the default) hides the widget; false restores it.
+---@return boolean # true when the widget name was recognized.
+function Hud.hide_widget(name, hidden) end
+
+---Returns the active stock HUD hide and show bitmasks.
+---Realm: client. Leaves behind: none.
+---@return integer hide_mask
+---@return integer show_mask
+---@return integer special_hide
+---@return integer special_show
+function Hud.stock_mask() end
+
+---Enables or disables the Play-mode interactive cursor without mutating DirectInput state.
+---Realm: client. Leaves behind: hud.
+---@param enabled boolean true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close.
+function Hud.set_cursor(enabled) end
+
+---Reads the live Play-mode software cursor position and active flag.
+---Realm: client. Leaves behind: none.
+---@return number x # Cursor x in HUD pixels.
+---@return number y # Cursor y in HUD pixels.
+---@return boolean active # true when the Play-mode script cursor is enabled.
+function Hud.cursor() end
+
+---Play-mode UI controls usable from any handler: stock HUD widget hide masks, interactive software cursor, world projection and text measurement.
+---@class Ui
+ui = {}
+
+---Measures the rendered width and height of a string in HUD pixels.
+---Realm: client. Leaves behind: none.
+---@param text string The string to measure; skips colour escape codes and handles newlines.
+---@param scale? number Text size, 1 by default; clamped to 0.25..8.
+---@param proportional? boolean true measures proportional idFont glyph advances; false (the default) measures fixed-width spacing.
+---@return number width # Rendered width in HUD pixels.
+---@return number height # Rendered height in HUD pixels.
+function ui.measure_text(text, scale, proportional) end
+
+---Projects a 3D world position onto the HUD view, returning nil when behind the camera.
+---Realm: client. Leaves behind: none.
+---@param pos Vec3|number World position as a vec3 table, or the x coordinate when passing three numbers.
+---@param y? number World y coordinate when pos is a number.
+---@param z? number World z coordinate when pos is a number.
+---@return number|nil x # Screen x in HUD pixels, or nil when behind the camera or no view is active.
+---@return number|nil y # Screen y in HUD pixels.
+---@return boolean|nil visible # true when inside the view bounds, false when off-screen in front of the camera.
+function ui.world_to_screen(pos, y, z) end
+
+---Applies persistent hide and show bitmasks to the stock player HUD elements until map end.
+---Realm: client. Leaves behind: hud.
+---@param hide_mask? integer Bitmask of idPlayerHud::hudElements bits to clear (e.g. 1 health, 2 weaponinfo, 8 reticle, 0x80000 objectives).
+---@param show_mask? integer Bitmask of idPlayerHud::hudElements bits to force on.
+---@param special_hide? integer Bitmask of specialHudElements bits to clear (weapon mod displays, vega_vo, cinematic).
+---@param special_show? integer Bitmask of specialHudElements bits to force on.
+function ui.set_stock_mask(hide_mask, show_mask, special_hide, special_show) end
+
+---Hides or restores one named stock HUD widget until map end.
+---Realm: client. Leaves behind: hud.
+---@param name string Stock widget name such as health, weaponinfo, ammo, reticle, crosshair, objectives, poi, equipment, all, or plasma_mod.
+---@param hidden? boolean true (the default) hides the widget; false restores it.
+---@return boolean # true when the widget name was recognized.
+function ui.hide_widget(name, hidden) end
+
+---Returns the active stock HUD hide and show bitmasks.
+---Realm: client. Leaves behind: none.
+---@return integer hide_mask
+---@return integer show_mask
+---@return integer special_hide
+---@return integer special_show
+function ui.stock_mask() end
+
+---Enables or disables the Play-mode interactive cursor without mutating DirectInput state.
+---Realm: client. Leaves behind: hud.
+---@param enabled boolean true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close.
+function ui.set_cursor(enabled) end
+
+---Reads the live Play-mode software cursor position and active flag.
+---Realm: client. Leaves behind: none.
+---@return number x # Cursor x in HUD pixels.
+---@return number y # Cursor y in HUD pixels.
+---@return boolean active # true when the Play-mode script cursor is enabled.
+function ui.cursor() end
 
 ---Draws lines in the world during a Play; call it from any handler that runs each frame.
 ---@class Draw3d

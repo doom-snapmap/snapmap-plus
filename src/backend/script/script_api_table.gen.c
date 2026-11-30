@@ -16,6 +16,7 @@ const sh_api_namespace_info SH_API_NAMESPACES[SH_API_NS_COUNT] = {
     { "env_area", 0, NULL },
     { "decl", 0, NULL },
     { "hud", 0, NULL },
+    { "ui", 1, NULL },
     { "draw3d", 1, NULL },
     { "vars", 1, "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed" },
     { "node", 0, NULL },
