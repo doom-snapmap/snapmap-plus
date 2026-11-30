@@ -17,7 +17,7 @@ static eh_wound_row *eh_wounds;
 static const char *const eh_keys[] = {"spawn", "think", "damage", "ordinary"};
 static const char eh_observer[] =
     "api = 1\n"
-    "local sdk = require('enemy_sdk')\n"
+    "local sdk = require('enemy')\n"
     "local bind = sdk.bind\n"
     "sdk.bind = function(def, brain)\n"
     "  if probe_binding(def) then\n"

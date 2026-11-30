@@ -10,4 +10,4 @@ function brain.spawn(self) self.state.live = true end
 function brain.think(self) assert(self.state.live) end
 function brain.damage(self, hit) assert(hit.amount == 37) end
 function brain.remove(self) self.state.live = nil end
-require("enemy_sdk").bind("actors/placed", brain)
+require("enemy").bind("actors/placed", brain)

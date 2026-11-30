@@ -61,6 +61,9 @@ const sig_entry SH_COMBAT_SIGNATURES[] = {
       "48 83 C4 38 5E 5B C3 48 89 6C 24 58", 0x3dfb26u, 0x3df026u },
     { "CombatModelVector", "48 83 EC 48 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 30 41 0F 10 00 "
       "48 81 C1 B0 01 00 00 4C 8D 44 24 20 0F 11 44 24 20 E8", 0x15daeb0u, 0x15dbf60u },
+    { "CombatAiDamageBody",
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 28 E6 FF FF",
+      0x3F8C40u, 0x3F8120u },
     { NULL, NULL, 0, 0 }
 };
 

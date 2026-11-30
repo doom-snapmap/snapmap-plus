@@ -3000,7 +3000,7 @@ is touched, and a removed demon answers nil.
   items (an instance emissive tint and its fade, `FX_RENDERPARM`) reach the
   pieces; without a model 2016's FX_RENDERPARM update (VK 0x1416EA1D0) writes
   nothing. Only a manager without a model is given one.
-  `enemy_sdk.bind` calls the brain's `bind(def)` first, where the brain names its
+  `enemy.bind` calls the brain's `bind(def)` first, where the brain names its
   breakables. During map startup the SDK also reads the actor's effective
   `edit.aiEditable.behaviors.decl` from its served entityDef. A map-owned
   idAI2 using that same resolved AI behavior gets its own instance of the brain
@@ -3035,7 +3035,7 @@ is touched, and a removed demon answers nil.
   players. `enemy_target` also provides `aimed_at`, `aimed_duration`,
   `weapon_tags` and `has_offensive_capabilities` so ported combat graphs can
   test player gaze and equipped-weapon state through the same target helper.
-- **The Enemy SDK's weapon library.** `enemy_weapon` (with `enemy_sdk`,
+- **The Enemy Domain Kit's weapon library.** `enemy_weapon` (with `enemy`,
   `enemy_snapmap`, `enemy_target`, `enemy_locomotion` and `enemy_probe`, required by name
   from the DLL) is the interface a demon's behaviour layer uses for weapons:
   `equip`, `fire_mode`, `pull`, `release`, `trigger`, `pulled`, `ready`,

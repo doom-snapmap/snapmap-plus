@@ -2947,7 +2947,7 @@ static void test_stationary_enemy_native_path(void)
     const char *brain =
         "api = 1\n"
         "local n, handoffs = 0, 0\n"
-        "require('enemy_sdk').bind('ai/brute', {\n"
+        "require('enemy').bind('ai/brute', {\n"
         " suspend=function() handoffs=handoffs+1; print('handoff '..handoffs) end,\n"
         " spawn=function() end, remove=function() end, projectile=function() end,\n"
         " damage=function() end, death=function() print('died') end,\n"
@@ -3019,7 +3019,7 @@ static void test_stationary_enemy_native_path(void)
         sh_script_ai_set_engine(&g_fake);
     }
     sh_script_map_end();
-    CHECK(start("api = 1\nrequire('enemy_sdk').bind('ai/brute', {spawn=function() end, "
+    CHECK(start("api = 1\nrequire('enemy').bind('ai/brute', {spawn=function() end, "
                 "think=function() print('thinking') end})\n"));
     g_order.kind = SH_AI_ORDER_PATH;
     tick();

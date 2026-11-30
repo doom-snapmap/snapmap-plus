@@ -1,0 +1,502 @@
+/* script_api_camera.c -- Camera override (on.camera / CalcView), 3rd-person
+ * body visibility & animation control, 1P hands toggle, and cinematic camera
+ * switching + fades. Pure half builds standalone under SH_SCRIPT_PURE. */
+#include <windows.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "script_api_camera.h"
+#include "script_api_common.h"
+
+#ifndef SH_SCRIPT_PURE
+#include "../backend_log.h"
+#include "../hook.h"
+#include "script_api_reflect.h"
+#endif
+
+static const sh_script_camera_engine *g_ce_cam;
+static int g_cam_registered;
+static void *volatile g_drawviewer_player;
+
+void sh_script_camera_set_engine(const sh_script_camera_engine *engine) { g_ce_cam = engine; }
+
+void sh_script_camera_reset(void)
+{
+    g_drawviewer_player = NULL;
+}
+
+static void *check_player_cam(lua_State *L, int arg, const char *call)
+{
+    void *ent = sh_script_api_entity(L, arg, call, NULL);
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER) return NULL;
+    return ent;
+}
+
+static int l_third_person_body(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "third_person_body");
+    const sh_script_engine *e = sh_script_api_engine();
+    void *body;
+    uint32_t sid;
+    sh_script_handle h;
+    if (!ply || !g_ce_cam || !g_ce_cam->third_person_body || !e || !e->spawn_id) {
+        lua_pushnil(L);
+        return 1;
+    }
+    body = g_ce_cam->third_person_body(ply);
+    if (!body) { lua_pushnil(L); return 1; }
+    sid = e->spawn_id(body);
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) { lua_pushnil(L); return 1; }
+    h = sh_script_handles_find(sid, NULL);
+    if (!h) h = sh_script_handles_ref(sid);
+    sh_script_push_entity(L, h);
+    return 1;
+}
+
+static int l_set_fp_hands(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "set_fp_hands");
+    int enable;
+    if (!lua_isboolean(L, 2))
+        sh_script_refuse(L, "\"set_fp_hands\" needs true or false");
+    enable = lua_toboolean(L, 2);
+    lua_pushboolean(L, (ply && g_ce_cam && g_ce_cam->set_fp_hands) ? g_ce_cam->set_fp_hands(ply, enable) : 0);
+    return 1;
+}
+
+static int l_set_camera(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "set_camera");
+    void *cam = lua_isnoneornil(L, 2) ? NULL : sh_script_api_entity(L, 2, "set_camera", NULL);
+    if (!ply || !g_ce_cam) { lua_pushboolean(L, 0); return 1; }
+    if (!cam) {
+        lua_pushboolean(L, g_ce_cam->reset_camera ? g_ce_cam->reset_camera(ply) : 0);
+        return 1;
+    }
+    lua_pushboolean(L, g_ce_cam->set_camera ? g_ce_cam->set_camera(ply, cam) : 0);
+    return 1;
+}
+
+static int l_release_camera(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "release_camera");
+    void *cam = lua_isnoneornil(L, 2) ? NULL : sh_script_api_entity(L, 2, "release_camera", NULL);
+    if (!ply || !g_ce_cam) { lua_pushboolean(L, 0); return 1; }
+    if (!cam) lua_pushboolean(L, g_ce_cam->reset_camera ? g_ce_cam->reset_camera(ply) : 0);
+    else lua_pushboolean(L, g_ce_cam->release_camera ? g_ce_cam->release_camera(ply, cam) : 0);
+    return 1;
+}
+
+static void read_rgba(lua_State *L, int idx, float out[4])
+{
+    int i;
+    out[0] = out[1] = out[2] = 0.0f;
+    out[3] = 1.0f;
+    if (lua_type(L, idx) != LUA_TTABLE) return;
+    for (i = 0; i < 4; i++) {
+        lua_rawgeti(L, idx, i + 1);
+        if (lua_type(L, -1) == LUA_TNUMBER) out[i] = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+}
+
+static int l_fade_screen(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "fade_screen");
+    double dur = sh_script_api_check_number(L, 2, "fade_screen", "duration");
+    float from_c[4], to_c[4];
+    double hold = lua_isnoneornil(L, 5) ? 0.0 : sh_script_api_check_number(L, 5, "fade_screen", "hold");
+    read_rgba(L, 3, from_c);
+    read_rgba(L, 4, to_c);
+    lua_pushboolean(L, (ply && g_ce_cam && g_ce_cam->fade_screen)
+                    ? g_ce_cam->fade_screen(ply, (float)dur, from_c, to_c, (float)hold) : 0);
+    return 1;
+}
+
+static int l_fade_letterbox(lua_State *L)
+{
+    void *ply = check_player_cam(L, 1, "fade_letterbox");
+    double dur = sh_script_api_check_number(L, 2, "fade_letterbox", "duration");
+    double from_r = sh_script_api_check_number(L, 3, "fade_letterbox", "from ratio");
+    double to_r = sh_script_api_check_number(L, 4, "fade_letterbox", "to ratio");
+    lua_pushboolean(L, (ply && g_ce_cam && g_ce_cam->fade_letterbox)
+                    ? g_ce_cam->fade_letterbox(ply, (float)dur, (float)from_r, (float)to_r) : 0);
+    return 1;
+}
+
+void sh_script_camera_register(void)
+{
+    if (g_cam_registered) return;
+    g_cam_registered = 1;
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "third_person_body", l_third_person_body);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_fp_hands", l_set_fp_hands);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "set_camera", l_set_camera);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "release_camera", l_release_camera);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "fade_screen", l_fade_screen);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "fade_letterbox", l_fade_letterbox);
+    sh_script_api_add_closer(sh_script_camera_reset);
+}
+
+/* ============================================================ engine side */
+#ifndef SH_SCRIPT_PURE
+
+typedef void *(*calc_rv_fn)(void *player);
+typedef void  (*set_fov_fn)(void *rv, float fov);
+typedef void  (*present_3p_fn)(void *player);
+typedef void  (*anim_present_fn)(void *ent);
+typedef void  (*update_3p_anim_fn)(void *player);
+typedef void  (*enable_fp_hands_fn)(void *player, unsigned char enable, int hands_type, uint32_t mask);
+typedef void  (*set_ctrl_fn)(void *player, void *cam);
+typedef void  (*rel_ctrl_fn)(void *player, void *cam);
+typedef void  (*rst_ctrl_fn)(void *player);
+typedef void  (*fade_to_fn)(void *pv, float dur, const float from_rgba[4], const float to_rgba[4], int prio, float hold);
+typedef void  (*fade_lb_fn)(void *pv, float dur, float from_r, float to_r);
+
+static calc_rv_fn        g_fn_calc_rv;
+static set_fov_fn        g_fn_set_fov;
+static present_3p_fn     g_fn_present_3p;
+static anim_present_fn   g_fn_anim_present;
+static update_3p_anim_fn g_fn_update_3p;
+static enable_fp_hands_fn g_fn_enable_hands;
+static set_ctrl_fn       g_fn_set_ctrl;
+static rel_ctrl_fn       g_fn_rel_ctrl;
+static rst_ctrl_fn       g_fn_rst_ctrl;
+static fade_to_fn        g_fn_fade_to;
+static fade_lb_fn        g_fn_fade_lb;
+
+static void *g_tramp_calc_rv;
+static void *g_tramp_present_3p;
+static void *g_tramp_update_3p;
+static int   g_cam_hooked;
+static int   g_anim_hooked;
+
+static uint32_t g_body_off, g_pv_off;
+static int      g_cam_layout_tried;
+
+static int av_only(unsigned long code)
+{
+    return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void resolve_cam_layout(void)
+{
+    const sh_rf_host *h;
+    sh_rf_field f;
+    if (g_cam_layout_tried) return;
+    g_cam_layout_tried = 1;
+    h = sh_script_reflect_host();
+    if (h && sh_rf_find_field(h, "idPlayer", "thirdPersonBody", &f)) g_body_off = f.offset + 8u;
+    else g_body_off = 0xD180u; /* verified build 13954591 fallback */
+    if (h && sh_rf_find_field(h, "idPlayer", "playerView", &f)) g_pv_off = f.offset;
+}
+
+static void *ce_third_person_body(void *player)
+{
+    void *body = NULL;
+    resolve_cam_layout();
+    if (!player || !g_body_off) return NULL;
+    __try { body = *(void *const *)((const uint8_t *)player + g_body_off); }
+    __except (av_only(GetExceptionCode())) { body = NULL; }
+    return body;
+}
+
+static int ce_set_fp_hands(void *player, int enable)
+{
+    if (!player || !g_fn_enable_hands) return 0;
+    __try { g_fn_enable_hands(player, enable ? 1 : 0, 0, 1u); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int ce_set_camera(void *player, void *cam_ent)
+{
+    if (!player || !cam_ent || !g_fn_set_ctrl) return 0;
+    __try { g_fn_set_ctrl(player, cam_ent); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int ce_release_camera(void *player, void *cam_ent)
+{
+    if (!player || !cam_ent || !g_fn_rel_ctrl) return 0;
+    __try { g_fn_rel_ctrl(player, cam_ent); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int ce_reset_camera(void *player)
+{
+    if (!player || !g_fn_rst_ctrl) return 0;
+    __try { g_fn_rst_ctrl(player); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int ce_fade_screen(void *player, float dur, const float from_rgba[4], const float to_rgba[4], float hold)
+{
+    resolve_cam_layout();
+    if (!player || !g_pv_off || !g_fn_fade_to) return 0;
+    __try { g_fn_fade_to((uint8_t *)player + g_pv_off, dur, from_rgba, to_rgba, 0, hold); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int ce_fade_letterbox(void *player, float dur, float from_r, float to_r)
+{
+    resolve_cam_layout();
+    if (!player || !g_pv_off || !g_fn_fade_lb) return 0;
+    __try { g_fn_fade_lb((uint8_t *)player + g_pv_off, dur, from_r, to_r); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+/* ---- angles <-> 3x3 idMat3 (rows: forward, left, up) ---- */
+
+static void axis_to_angles(const float axis[9], float ang[3])
+{
+    const double rad2deg = 57.29577951308232;
+    double fx = axis[0], fy = axis[1], fz = axis[2];
+    double horiz = sqrt(fx * fx + fy * fy);
+    ang[0] = (float)(atan2(-fz, horiz) * rad2deg);
+    ang[1] = (float)(atan2(fy, fx) * rad2deg);
+    ang[2] = 0.0f;
+}
+
+static void angles_to_axis(const float ang[3], float axis[9])
+{
+    const double deg2rad = 0.017453292519943295;
+    double p = ang[0] * deg2rad, y = ang[1] * deg2rad, r = ang[2] * deg2rad;
+    double sp = sin(p), cp = cos(p), sy = sin(y), cy = cos(y), sr = sin(r), cr = cos(r);
+    axis[0] = (float)(cp * cy);                    axis[1] = (float)(cp * sy);                    axis[2] = (float)(-sp);
+    axis[3] = (float)(sr * sp * cy - cr * sy);     axis[4] = (float)(sr * sp * sy + cr * cy);     axis[5] = (float)(sr * cp);
+    axis[6] = (float)(cr * sp * cy + sr * sy);     axis[7] = (float)(cr * sp * sy - sr * cy);     axis[8] = (float)(cr * cp);
+}
+
+static sh_script_handle handle_for_ply_cam(void *player)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    uint32_t sid;
+    sh_script_handle h;
+    if (!player || !e || !e->spawn_id) return 0;
+    sid = e->spawn_id(player);
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return 0;
+    h = sh_script_handles_find(sid, NULL);
+    return h ? h : sh_script_handles_ref(sid);
+}
+
+typedef struct cam_hook_ctx {
+    sh_script_handle ply_h;
+    float origin[3];
+    float axis[9];
+    float angles[3];
+    float fov;
+    int drawviewer;
+    int has_origin, has_axis, has_fov, has_drawviewer;
+} cam_hook_ctx;
+
+static int push_cam(lua_State *L, void *raw)
+{
+    cam_hook_ctx *c = (cam_hook_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    lua_newtable(L);
+    sh_script_api_push_vec(L, c->origin); lua_setfield(L, -2, "origin");
+    lua_newtable(L);
+    lua_pushnumber(L, c->angles[0]); lua_setfield(L, -2, "pitch");
+    lua_pushnumber(L, c->angles[1]); lua_setfield(L, -2, "yaw");
+    lua_pushnumber(L, c->angles[2]); lua_setfield(L, -2, "roll");
+    lua_setfield(L, -2, "angles");
+    lua_pushnumber(L, c->fov); lua_setfield(L, -2, "fov");
+    lua_pushboolean(L, c->drawviewer); lua_setfield(L, -2, "drawviewer");
+    return 2;
+}
+
+static int consume_cam(lua_State *L, int base, int nret, void *raw)
+{
+    cam_hook_ctx *c = (cam_hook_ctx *)raw;
+    if (nret <= 0 || lua_type(L, base) != LUA_TTABLE) return 0;
+    lua_getfield(L, base, "origin");
+    if (lua_type(L, -1) == LUA_TTABLE) {
+        lua_getfield(L, -1, "x"); c->origin[0] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "y"); c->origin[1] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "z"); c->origin[2] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        c->has_origin = 1;
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, base, "angles");
+    if (lua_type(L, -1) == LUA_TTABLE) {
+        lua_getfield(L, -1, "pitch"); c->angles[0] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "yaw");   c->angles[1] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        lua_getfield(L, -1, "roll");  c->angles[2] = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+        angles_to_axis(c->angles, c->axis);
+        c->has_axis = 1;
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, base, "fov");
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        double f = lua_tonumber(L, -1);
+        if (f >= 10.0 && f <= 170.0) { c->fov = (float)f; c->has_fov = 1; }
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, base, "drawviewer");
+    if (lua_type(L, -1) == LUA_TBOOLEAN) {
+        c->drawviewer = lua_toboolean(L, -1);
+        c->has_drawviewer = 1;
+    }
+    lua_pop(L, 1);
+    return 1; /* first camera override wins */
+}
+
+static void *detour_calc_rv(void *player)
+{
+    void *rv = ((calc_rv_fn)g_tramp_calc_rv)(player);
+    if (!rv || !player || !sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
+        if (g_drawviewer_player == player) g_drawviewer_player = NULL;
+        return rv;
+    }
+    {
+        cam_hook_ctx ctx;
+        memset(&ctx, 0, sizeof ctx);
+        ctx.ply_h = handle_for_ply_cam(player);
+        if (!ctx.ply_h) return rv;
+        __try {
+            memcpy(ctx.origin, (const uint8_t *)rv + SH_RV_ORIGIN_OFF, sizeof ctx.origin);
+            memcpy(ctx.axis, (const uint8_t *)rv + SH_RV_AXIS_OFF, sizeof ctx.axis);
+            axis_to_angles(ctx.axis, ctx.angles);
+            ctx.fov = 90.0f;
+            ctx.drawviewer = (*(const int *)((const uint8_t *)rv + SH_RV_VIEW_ID_OFF) == 0);
+        } __except (av_only(GetExceptionCode())) { return rv; }
+
+        if (sh_script_hook_dispatch(SH_SCRIPT_HOOK_CAMERA, push_cam, consume_cam, &ctx)) {
+            __try {
+                if (ctx.has_origin) memcpy((uint8_t *)rv + SH_RV_ORIGIN_OFF, ctx.origin, sizeof ctx.origin);
+                if (ctx.has_axis)   memcpy((uint8_t *)rv + SH_RV_AXIS_OFF, ctx.axis, sizeof ctx.axis);
+                if (ctx.has_fov && g_fn_set_fov) g_fn_set_fov(rv, ctx.fov);
+                if (ctx.has_drawviewer) {
+                    int ent_num = *(const int *)((const uint8_t *)player + 0x08u);
+                    *(int *)((uint8_t *)rv + SH_RV_VIEW_ID_OFF) = ctx.drawviewer ? 0 : (ent_num + 1);
+                    g_drawviewer_player = ctx.drawviewer ? player : NULL;
+                }
+            } __except (av_only(GetExceptionCode())) { /* ignore */ }
+        } else if (g_drawviewer_player == player) {
+            g_drawviewer_player = NULL;
+        }
+    }
+    return rv;
+}
+
+static void detour_present_3p(void *player)
+{
+    ((present_3p_fn)g_tramp_present_3p)(player);
+    if (player && g_drawviewer_player == player && g_fn_anim_present) {
+        void *body = ce_third_person_body(player);
+        if (body) {
+            __try { g_fn_anim_present(body); }
+            __except (av_only(GetExceptionCode())) { /* ignore */ }
+        }
+    }
+}
+
+typedef struct anim_hook_ctx {
+    sh_script_handle ply_h;
+    sh_script_handle body_h;
+    int suppress;
+} anim_hook_ctx;
+
+static int push_anim(lua_State *L, void *raw)
+{
+    anim_hook_ctx *c = (anim_hook_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    if (c->body_h) sh_script_push_entity(L, c->body_h);
+    else lua_pushnil(L);
+    return 2;
+}
+
+static int consume_anim(lua_State *L, int base, int nret, void *raw)
+{
+    if (nret > 0 && lua_type(L, base) == LUA_TBOOLEAN && !lua_toboolean(L, base)) {
+        ((anim_hook_ctx *)raw)->suppress = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static void detour_update_3p_anim(void *player)
+{
+    if (player && sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_ANIM)) {
+        anim_hook_ctx ctx;
+        void *body = ce_third_person_body(player);
+        ctx.ply_h = handle_for_ply_cam(player);
+        ctx.body_h = body ? handle_for_ply_cam(body) : 0;
+        ctx.suppress = 0;
+        if (ctx.ply_h && sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_ANIM, push_anim, consume_anim, &ctx) && ctx.suppress)
+            return;
+    }
+    ((update_3p_anim_fn)g_tramp_update_3p)(player);
+}
+
+static void want_cam_hooks(void)
+{
+    if (g_cam_hooked || !g_fn_calc_rv) return;
+    g_tramp_calc_rv = hook_prepare_rip_load((void *)g_fn_calc_rv, (void *)detour_calc_rv,
+                                            SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD);
+    if (!g_tramp_calc_rv || hook_commit(g_tramp_calc_rv) != B2_PATCH_OK) {
+        if (g_tramp_calc_rv) { hook_unpatch(g_tramp_calc_rv); g_tramp_calc_rv = NULL; }
+        return;
+    }
+    if (g_fn_present_3p) {
+        g_tramp_present_3p = hook_prepare((void *)g_fn_present_3p, (void *)detour_present_3p, SH_CAM_PRESENT_3P_STOLEN);
+        if (g_tramp_present_3p && hook_commit(g_tramp_present_3p) != B2_PATCH_OK) {
+            hook_unpatch(g_tramp_present_3p);
+            g_tramp_present_3p = NULL;
+        }
+    }
+    g_cam_hooked = 1;
+    backend_log("SCRIPTS: camera (CalculateRenderView) and 3P body hooks installed");
+}
+
+static void want_anim_hook(void)
+{
+    if (g_anim_hooked || !g_fn_update_3p) return;
+    g_tramp_update_3p = hook_prepare((void *)g_fn_update_3p, (void *)detour_update_3p_anim, SH_CAM_UPDATE_3P_STOLEN);
+    if (g_tramp_update_3p && hook_commit(g_tramp_update_3p) == B2_PATCH_OK) {
+        g_anim_hooked = 1;
+        backend_log("SCRIPTS: player 3P animation hook (UpdateThirdPersonAnim) installed");
+    } else if (g_tramp_update_3p) {
+        hook_unpatch(g_tramp_update_3p);
+        g_tramp_update_3p = NULL;
+    }
+}
+
+static const sh_script_camera_engine k_cam_engine = {
+    ce_third_person_body, ce_set_fp_hands, ce_set_camera, ce_release_camera,
+    ce_reset_camera, ce_fade_screen, ce_fade_letterbox
+};
+
+int sh_script_camera_install(const uint8_t *module_base)
+{
+    sig_result r;
+    if (!module_base) return 0;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_CALC_RENDER_VIEW], &r) == SIG_OK)
+        g_fn_calc_rv = (calc_rv_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_SET_FOV], &r) == SIG_OK)
+        g_fn_set_fov = (set_fov_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_PRESENT_3P_BODY], &r) == SIG_OK)
+        g_fn_present_3p = (present_3p_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_ANIM_PRESENT], &r) == SIG_OK)
+        g_fn_anim_present = (anim_present_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_UPDATE_3P_ANIM], &r) == SIG_OK)
+        g_fn_update_3p = (update_3p_anim_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_ENABLE_FP_HANDS], &r) == SIG_OK)
+        g_fn_enable_hands = (enable_fp_hands_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_SET_CONTROL], &r) == SIG_OK)
+        g_fn_set_ctrl = (set_ctrl_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_RELEASE_CONTROL], &r) == SIG_OK)
+        g_fn_rel_ctrl = (rel_ctrl_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_RESET_CONTROL], &r) == SIG_OK)
+        g_fn_rst_ctrl = (rst_ctrl_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_FADE_TO], &r) == SIG_OK)
+        g_fn_fade_to = (fade_to_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_CAMERA_SIGNATURES[SH_CAM_SIG_FADE_LETTERBOX], &r) == SIG_OK)
+        g_fn_fade_lb = (fade_lb_fn)r.addr;
+    sh_script_camera_set_engine(&k_cam_engine);
+    sh_script_camera_register();
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_CAMERA, want_cam_hooks);
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_ANIM, want_anim_hook);
+    return (g_fn_calc_rv && g_fn_present_3p && g_fn_update_3p) ? 1 : 0;
+}
+
+#endif /* SH_SCRIPT_PURE */

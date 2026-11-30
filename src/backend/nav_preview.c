@@ -111,6 +111,20 @@ void sh_nav_preview_add_line(const float start[3], const float end[3], void *unu
     line->depth_test = 1;
 }
 
+void sh_nav_preview_add_line_ex(const float start[3], const float end[3], const float rgba[4], int depth_test)
+{
+    preview_line *line;
+    if (!g_ready || g_faulted || !g_pending_lines || !start || !end) return;
+    if (g_pending_count == PREVIEW_LINES) { g_pending_overflow = 1; return; }
+    line = &g_pending_lines[g_pending_count++];
+    memset(line, 0, sizeof *line);
+    if (rgba) memcpy(line->color, rgba, sizeof line->color);
+    else { line->color[0] = 1.0f; line->color[1] = 1.0f; line->color[2] = 1.0f; line->color[3] = 1.0f; }
+    memcpy(line->start, start, sizeof line->start);
+    memcpy(line->end, end, sizeof line->end);
+    line->depth_test = depth_test ? 1 : 0;
+}
+
 void sh_nav_preview_publish(void)
 {
     preview_line *old;

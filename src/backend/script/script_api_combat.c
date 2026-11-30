@@ -1724,12 +1724,47 @@ void *sh_script_combat_decl(const char *type, const char *name)
  * hit); idAI2's body copies hits only from a non-NULL hit (VK 0x1403F8C40), and Damage_Calculate (VK 0x1403FB1D0)
  * gives a NULL hit the engine's own no-location case. 1 when the call returned; whether it landed is the health
  * the caller measures (damage_landed). */
+static uint32_t g_ai_direct_dmg_off, g_ai_global_dmg_off;
+static int g_ai_dmg_layout_tried;
+
+static float attacker_damage_scale(void *attacker)
+{
+    const uint8_t *p = (const uint8_t *)attacker;
+    float s = 1.0f;
+    if (!attacker || sh_script_api_kind(attacker) != SH_SCRIPT_KIND_AI) return 1.0f;
+    if (!g_ai_dmg_layout_tried) {
+        const sh_rf_host *h = sh_script_reflect_host();
+        sh_rf_field av, di, ds, gs;
+        g_ai_dmg_layout_tried = 1;
+        if (h && sh_rf_find_field(h, "idAI2", "aiVolatile", &av) &&
+            sh_rf_find_field(h, av.type, "difficultyInfo", &di)) {
+            if (sh_rf_find_field(h, di.type, "directDamageScale", &ds) && !strcmp(ds.type, "float"))
+                g_ai_direct_dmg_off = av.offset + di.offset + ds.offset;
+            if (sh_rf_find_field(h, di.type, "globalDamageScale", &gs) && !strcmp(gs.type, "float"))
+                g_ai_global_dmg_off = av.offset + di.offset + gs.offset;
+        }
+    }
+    __try {
+        if (g_ai_direct_dmg_off) {
+            float d = *(const float *)(p + g_ai_direct_dmg_off);
+            if (d == d && d > 0.0f && d <= 100.0f) s *= d;
+        }
+        if (g_ai_global_dmg_off) {
+            float g = *(const float *)(p + g_ai_global_dmg_off);
+            if (g == g && g > 0.0f && g <= 100.0f) s *= g;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        s = 1.0f;
+    }
+    return s;
+}
+
 static int c_actor_damage(void *victim, void *decl, void *inflictor, void *attacker, const float dir[3])
 {
     const uint8_t *parms = (const uint8_t *)decl + SH_COMBAT_DECL_PARMS;
     void *slot = NULL;
     actor_damage_fn fn;
-    float d[3];
+    float d[3], scale;
     int ok = 0;
     if ((!g_player_damage && !g_ai_damage) || !victim || !decl || !inflictor) return 0;
     __try { slot = (*(void ***)victim)[SH_COMBAT_DAMAGE_VSLOT]; }
@@ -1739,7 +1774,8 @@ static int c_actor_damage(void *victim, void *decl, void *inflictor, void *attac
     /* the call takes the decl's parms, which name their own decl (as radius damage checks) */
     if (read_ptr(parms, SH_COMBAT_PARMS_DECL) != decl) return 0;
     memcpy(d, dir, sizeof d);
-    __try { fn(victim, inflictor, attacker, (void *)parms, 1.0f, d, NULL); ok = 1; }
+    scale = attacker_damage_scale(attacker);
+    __try { fn(victim, inflictor, attacker, (void *)parms, scale, d, NULL); ok = 1; }
     __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
 }
@@ -1748,6 +1784,7 @@ static int c_radius_damage(const float pos[3], void *decl, void *inflictor, void
 {
     void *gm = sh_entity_gamemgr();
     const uint8_t *parms = (const uint8_t *)decl + SH_COMBAT_DECL_PARMS;
+    float scale;
     int ok = 0;
     if (!gm || !g_radius || !decl) return 0;
     /* a damage decl's parms name their own decl (the copies the damage code
@@ -1757,7 +1794,8 @@ static int c_radius_damage(const float pos[3], void *decl, void *inflictor, void
                    "from scripts is not applied.");
         return 0;
     }
-    __try { g_radius(gm, pos, inflictor, attacker, parms, 1.0f, 1, NULL); ok = 1; }
+    scale = attacker_damage_scale(attacker);
+    __try { g_radius(gm, pos, inflictor, attacker, parms, scale, 1, NULL); ok = 1; }
     __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
 }

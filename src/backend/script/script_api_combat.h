@@ -205,6 +205,7 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_AI_DAMAGE,         /* idAI2's Damage (slot SH_COMBAT_DAMAGE_VSLOT, calls the idAI2 body): compared */
     SH_COMBAT_SIG_AI_RAGDOLL_EVENT,  /* idAI2's own startRagdoll event call */
     SH_COMBAT_SIG_MODEL_VECTOR,      /* set a vec4 parameter on a private render model */
+    SH_COMBAT_SIG_AI_DAMAGE_BODY,    /* idAI2::Damage body (pre-calculate entry): detoured */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -215,6 +216,7 @@ extern const sig_entry SH_COMBAT_SIGNATURES[];
 /* Detour windows (whole, position-independent instructions; the test proves them). */
 #define SH_COMBAT_DAMAGE_APPLY_STOLEN 14
 #define SH_COMBAT_PLAYER_DAMAGE_STOLEN 15
+#define SH_COMBAT_AI_DAMAGE_STOLEN    21
 #define SH_COMBAT_SET_PAIN_STOLEN     15
 #define SH_COMBAT_LAUNCH_STOLEN       15
 /* The FX manager's stop of one action: six pushes and sub rsp (whole, position-independent). */

@@ -343,6 +343,13 @@ int sh_script_hooks_reload(void)
 #include "script_api_reflect.h"
 #include "script_api_body.h"
 #include "script_api_game.h"
+#include "script_api_bind.h"
+#include "script_api_player.h"
+#include "script_api_camera.h"
+#include "script_api_weapon.h"
+#include "script_api_hud.h"
+#include "script_api_audio.h"
+#include "script_api_snapmap.h"
 #include "../modui.h"
 #include "../modserve.h"
 
@@ -810,7 +817,7 @@ typedef struct combat_hook {
     void       *tramp;
 } combat_hook;
 
-enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_AF_START, CH_COUNT };
+enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_AF_START, CH_COUNT };
 static combat_hook g_ch[CH_COUNT];
 static void (*g_ai_self_event)(void *ai, void *receiver, void *event_def);
 static void *g_start_ragdoll;
@@ -971,23 +978,157 @@ static int player_vitality(const void *player, float *total)
     return 1;
 }
 
-static void player_damage_detour(void *player, void *inflictor, void *attacker, void *parms, float scale,
-                                 const float *direction, void *hit)
+typedef struct before_damage_ctx {
+    sh_script_handle victim_h;
+    sh_script_handle attacker_h;
+    sh_script_handle inflictor_h;
+    const char *decl;
+    float scale;
+    int has_dir;
+    float dir[3];
+    int cancel;
+    void *redirect;
+} before_damage_ctx;
+
+static int push_before_damage(lua_State *L, void *raw)
 {
-    typedef void (*player_damage_fn)(void *, void *, void *, void *, float, const float *, void *);
+    before_damage_ctx *c = (before_damage_ctx *)raw;
+    sh_script_push_entity(L, c->victim_h);
+    lua_newtable(L);
+    sh_script_push_entity(L, c->attacker_h);
+    lua_setfield(L, -2, "attacker");
+    sh_script_push_entity(L, c->inflictor_h);
+    lua_setfield(L, -2, "inflictor");
+    lua_pushstring(L, c->decl ? c->decl : "");
+    lua_setfield(L, -2, "damage");
+    lua_pushnumber(L, (lua_Number)c->scale);
+    lua_setfield(L, -2, "scale");
+    if (c->has_dir) {
+        lua_newtable(L);
+        lua_pushnumber(L, c->dir[0]); lua_setfield(L, -2, "x");
+        lua_pushnumber(L, c->dir[1]); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, c->dir[2]); lua_setfield(L, -2, "z");
+        lua_setfield(L, -2, "direction");
+    }
+    return 2;
+}
+
+static int consume_before_damage(lua_State *L, int base, int nret, void *raw)
+{
+    before_damage_ctx *c = (before_damage_ctx *)raw;
+    int t;
+    if (nret <= 0) return 0;
+    t = lua_type(L, base);
+    if (t == LUA_TNIL) return 0;
+    if (t == LUA_TBOOLEAN) {
+        if (!lua_toboolean(L, base)) { c->cancel = 1; return 1; }
+        return 0;
+    }
+    if (t == LUA_TNUMBER) {
+        double mult = lua_tonumber(L, base);
+        if (mult != mult || mult <= 0.0) { c->cancel = 1; return 1; }
+        c->scale = (float)(c->scale * mult);
+        return 1;
+    }
+    if (t == LUA_TTABLE) {
+        lua_getfield(L, base, "cancel");
+        if (lua_toboolean(L, -1)) { lua_pop(L, 1); c->cancel = 1; return 1; }
+        lua_pop(L, 1);
+        lua_getfield(L, base, "scale");
+        if (lua_type(L, -1) == LUA_TNUMBER) {
+            double s = lua_tonumber(L, -1);
+            if (s != s || s <= 0.0) { lua_pop(L, 1); c->cancel = 1; return 1; }
+            c->scale = (float)s;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, base, "target");
+        if (lua_type(L, -1) == LUA_TUSERDATA) {
+            sh_script_handle th = (sh_script_handle)sh_script_check_entity(L, -1, "before_damage");
+            void *te = th ? sh_script_handle_entity(th) : NULL;
+            if (te) c->redirect = te;
+        }
+        lua_pop(L, 1);
+        return 1;
+    }
+    return 0;
+}
+
+static __declspec(thread) int t_before_damage_depth;
+
+/* Returns 1 to proceed (possibly with updated *scale / *redirect), 0 to cancel damage completely. */
+static int before_damage_check(void *victim, void *inflictor, void *attacker, void *parms,
+                               float *scale, const float *dir, void **redirect_out)
+{
+    before_damage_ctx ctx;
+    char *decl = NULL;
+    if (redirect_out) *redirect_out = NULL;
+    if (!g_routing || !sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE)) return 1;
+    if (!g_main_tid || GetCurrentThreadId() != *g_main_tid) return 1;
+    if (t_before_damage_depth >= 4) return 1;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.victim_h = handle_for(victim);
+    if (!ctx.victim_h) return 1;
+    ctx.attacker_h = handle_for(attacker);
+    ctx.inflictor_h = handle_for(inflictor);
+    decl = decl_name(read_ptr(parms, SH_COMBAT_PARMS_DECL));
+    ctx.decl = decl;
+    ctx.scale = *scale;
+    if (dir) {
+        __try { memcpy(ctx.dir, dir, sizeof ctx.dir); ctx.has_dir = 1; }
+        __except (av_only(GetExceptionCode())) { ctx.has_dir = 0; }
+    }
+    t_before_damage_depth++;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_DAMAGE, push_before_damage, consume_before_damage, &ctx);
+    t_before_damage_depth--;
+    free(decl);
+    if (ctx.cancel) return 0;
+    *scale = ctx.scale;
+    if (redirect_out && ctx.redirect && ctx.redirect != victim) *redirect_out = ctx.redirect;
+    return 1;
+}
+
+static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *parms, float scale,
+                              const float *direction, void *traces, int num_traces)
+{
+    typedef float (*ai_damage_fn)(void *, void *, void *, void *, float, const float *, void *, int);
+    ai_damage_fn apply = (ai_damage_fn)g_ch[CH_AI_DAMAGE].tramp;
+    void *redirect = NULL;
+    if (!before_damage_check(ai, inflictor, attacker, parms, &scale, direction, &redirect)) return 0.0f;
+    if (redirect) {
+        void *slot = NULL;
+        __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
+        __except (av_only(GetExceptionCode())) { slot = NULL; }
+        if (slot) {
+            return ((ai_damage_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, traces, num_traces);
+        }
+    }
+    return apply(ai, inflictor, attacker, parms, scale, direction, traces, num_traces);
+}
+
+static float player_damage_detour(void *player, void *inflictor, void *attacker, void *parms, float scale,
+                                  const float *direction, void *hit)
+{
+    typedef float (*player_damage_fn)(void *, void *, void *, void *, float, const float *, void *);
     player_damage_fn apply = (player_damage_fn)g_ch[CH_PLAYER_DAMAGE].tramp;
     sh_script_player_hit current = {player, 0, 0, t_player_hit};
     sh_script_event ev = {0};
-    float after;
+    float after, dealt = 0.0f;
     char *decl = NULL;
+    void *redirect = NULL;
     int source = -1, victim = -1;
+    if (!before_damage_check(player, inflictor, attacker, parms, &scale, direction, &redirect)) return 0.0f;
+    if (redirect) {
+        void *slot = NULL;
+        __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
+        __except (av_only(GetExceptionCode())) { slot = NULL; }
+        if (slot) return ((player_damage_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, hit);
+    }
     if (g_routing) {
         if (attacker) source = sh_script_hit_recipient(spawn_id_of(attacker), &ev.other);
         ev.self = sh_script_hooks_handle_of(player, &victim);
     }
     if ((source < 0 && victim < 0 && !current.outer) || !player_vitality(player, &current.before)) {
-        apply(player, inflictor, attacker, parms, scale, direction, hit);
-        return;
+        return apply(player, inflictor, attacker, parms, scale, direction, hit);
     }
     if (source >= 0 || victim >= 0) {
         if (!ev.self) ev.self = handle_for(player);
@@ -997,7 +1138,7 @@ static void player_damage_detour(void *player, void *inflictor, void *attacker, 
         if (direction) { memcpy(ev.vec, direction, 3 * sizeof(float)); ev.flags |= SH_SCRIPT_EVF_VEC; }
     }
     t_player_hit = &current;
-    __try { apply(player, inflictor, attacker, parms, scale, direction, hit); }
+    __try { dealt = apply(player, inflictor, attacker, parms, scale, direction, hit); }
     __finally {
         t_player_hit = current.outer;
         if (!AbnormalTermination() && player_vitality(player, &after)) {
@@ -1006,6 +1147,7 @@ static void player_damage_detour(void *player, void *inflictor, void *attacker, 
         }
         free(decl);
     }
+    return dealt;
 }
 
 static void killed_detour(void *ai, void *inflictor, void *attacker, void *parms, uint64_t a5, void *a6, void *a7,
@@ -1220,6 +1362,10 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
                     sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PLAYER_DAMAGE], &s) == SIG_OK ? s.addr : 0,
                     (void *)player_damage_detour, SH_COMBAT_PLAYER_DAMAGE_STOLEN);
     s.addr = 0;
+    combat_hook_set(CH_AI_DAMAGE, "AI pre-damage",
+                    sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_DAMAGE_BODY], &s) == SIG_OK ? s.addr : 0,
+                    (void *)ai_damage_detour, SH_COMBAT_AI_DAMAGE_STOLEN);
+    s.addr = 0;
     combat_hook_set(CH_SET_PAIN, "pain",
                     sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_SET_PAIN], &s) == SIG_OK ? s.addr : 0,
                     (void *)set_pain_detour, SH_COMBAT_SET_PAIN_STOLEN);
@@ -1286,6 +1432,13 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     (void)sh_script_api_reflect_install();
     (void)sh_script_api_body_install(module_base);   /* logs its own line when it cannot */
     (void)sh_script_api_game_install(results, count, module_base);
+    (void)sh_script_bind_install(module_base);
+    (void)sh_script_player_install(module_base);
+    (void)sh_script_camera_install(module_base);
+    (void)sh_script_weapon_install(module_base);
+    (void)sh_script_hud_install(module_base);
+    (void)sh_script_audio_install(module_base);
+    (void)sh_script_snapmap_install(module_base);
     resolve_combat_hooks(r, module_base);
     /* Spawns during Play reach scripts through the companions' CallSpawn
      * detour, resolved and checked at their install (before this one). */

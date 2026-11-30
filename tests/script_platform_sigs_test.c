@@ -1,0 +1,139 @@
+/* script_platform_sigs_test.c -- verifies EVERY build 13954591 dual-renderer
+ * signature, detour prologue boundary, RIP-load/callsite opcode, and layout
+ * assumption across Phases 3-5 (player, camera, weapon, hud, audio, snapmap)
+ * against both DOOMx64vk.exe and DOOMx64.exe. */
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "signatures.h"
+#include "host_image.h"
+#include "x64_len.h"
+#include "script/script_api_player.h"
+#include "script/script_api_camera.h"
+#include "script/script_api_weapon.h"
+#include "script/script_api_hud.h"
+#include "script/script_api_audio.h"
+#include "script/script_api_snapmap.h"
+
+static int g_fail = 0;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
+
+#include "image_map.h"
+
+static void check_table(const uint8_t *base, int vk, const char *group,
+                        const sig_entry *tbl, int expected_count, uint32_t *out_rva)
+{
+    int n;
+    for (n = 0; tbl[n].name; n++) {
+        sig_result r;
+        out_rva[n] = 0;
+        if (sig_resolve_one(base, &tbl[n], &r) != SIG_OK || !r.addr) {
+            printf("FAIL [%s] %s did not resolve uniquely\n", group, tbl[n].name);
+            g_fail = 1;
+            continue;
+        }
+        CHECK(r.rva == (vk ? tbl[n].rva_vk : tbl[n].rva_gl));
+        out_rva[n] = r.rva;
+        printf("  [%-7s] %-26s rva=0x%X\n", group, tbl[n].name, r.rva);
+    }
+    CHECK(n == expected_count);
+}
+
+static void check_clean_detour(const uint8_t *base, uint32_t rva, size_t expected_stolen, const char *name)
+{
+    unsigned flags = 0;
+    size_t got;
+    if (!rva) return;
+    got = sh_x64_stolen_boundary(base + rva, 64, 14, 48, &flags);
+    if (got != expected_stolen || (flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) != 0) {
+        printf("FAIL detour %s: got=%zu expected=%zu flags=0x%X\n", name, got, expected_stolen, flags);
+        g_fail = 1;
+    }
+}
+
+static void check_rip_load_detour(const uint8_t *base, uint32_t rva, size_t expected_stolen,
+                                  size_t rip_off, const char *name)
+{
+    unsigned flags = 0;
+    size_t got;
+    const uint8_t *p;
+    if (!rva) return;
+    p = base + rva;
+    got = sh_x64_stolen_boundary(p, 64, 14, 48, &flags);
+    if (got != expected_stolen || (flags & (SH_X64_BRANCH_REL | SH_X64_LEAVES)) != 0 ||
+        p[rip_off] != 0x48 || p[rip_off + 1] != 0x8B || (p[rip_off + 2] & 0xC7) != 0x05) {
+        printf("FAIL rip-load detour %s: got=%zu expected=%zu flags=0x%X op=%02X %02X %02X\n",
+               name, got, expected_stolen, flags, p[rip_off], p[rip_off + 1], p[rip_off + 2]);
+        g_fail = 1;
+    }
+}
+
+static void check_image(const char *path)
+{
+    wchar_t wide[MAX_PATH];
+    uint32_t size = 0;
+    uint8_t *base = test_image_read32(path, &size);
+    const sh_build_identity *identity;
+    uint32_t r_player[SH_PLAYER_SIG_COUNT];
+    uint32_t r_cam[SH_CAM_SIG_COUNT];
+    uint32_t r_weap[SH_WEAP_SIG_COUNT];
+    uint32_t r_hud[SH_HUD_SIG_COUNT];
+    uint32_t r_audio[SH_AUDIO_SIG_COUNT];
+    uint32_t r_sm[SH_SM_SIG_COUNT];
+    int vk;
+
+    if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
+    MultiByteToWideChar(CP_ACP, 0, path, -1, wide, MAX_PATH);
+    identity = sh_host_test_bind_image(base, wide);
+    if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; free(base); return; }
+    vk = identity->vulkan;
+    printf("image %s: %s\n", path, identity->label);
+
+    check_table(base, vk, "player",  SH_PLAYER_SIGNATURES,  SH_PLAYER_SIG_COUNT, r_player);
+    check_table(base, vk, "camera",  SH_CAMERA_SIGNATURES,  SH_CAM_SIG_COUNT,    r_cam);
+    check_table(base, vk, "weapon",  SH_WEAPON_SIGNATURES,  SH_WEAP_SIG_COUNT,   r_weap);
+    check_table(base, vk, "hud",     SH_HUD_SIGNATURES,     SH_HUD_SIG_COUNT,    r_hud);
+    check_table(base, vk, "audio",   SH_AUDIO_SIGNATURES,   SH_AUDIO_SIG_COUNT,  r_audio);
+    check_table(base, vk, "snapmap", SH_SNAPMAP_SIGNATURES, SH_SM_SIG_COUNT,     r_sm);
+
+    /* Detour prologue boundary checks */
+    check_clean_detour(base, r_player[SH_PLAYER_SIG_FILTER_USERCMD],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
+    check_rip_load_detour(base, r_player[SH_PLAYER_SIG_PHYSICS_EVALUATE], SH_PLAYER_EVAL_STOLEN, SH_PLAYER_EVAL_RIP_LOAD, "PlayerPhysEvaluate");
+    check_rip_load_detour(base, r_cam[SH_CAM_SIG_CALC_RENDER_VIEW],    SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD, "CalculateRenderView");
+    check_clean_detour(base, r_cam[SH_CAM_SIG_PRESENT_3P_BODY],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
+    check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_RESOLVE_FIRE],         SH_WEAP_RESOLVE_FIRE_STOLEN, "WeaponResolveFire");
+    check_clean_detour(base, r_sm[SH_SM_SIG_RUN_ACTION],               SH_SM_RUN_ACTION_STOLEN,     "SnapMapRunAction");
+
+    /* RenderOverlays + 0x12A must be mov rax, [rip+disp32] loading g_debugHUD */
+    if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {
+        const uint8_t *site = base + r_hud[SH_HUD_SIG_RENDER_OVERLAYS] + SH_HUD_OVERLAYS_DEBUG_HUD_OFF;
+        CHECK(site[0] == 0x48 && site[1] == 0x8B && site[2] == 0x05);
+    }
+
+    /* AkAudioInputExecCall + 3 must be call qword ptr [rip+disp32] targeting the PCM Execute slot */
+    if (r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE]) {
+        const uint8_t *site = base + r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE] + 3;
+        int32_t disp = 0;
+        uint32_t target_rva;
+        CHECK(site[0] == 0xFF && site[1] == 0x15);
+        memcpy(&disp, site + 2, 4);
+        target_rva = (uint32_t)((r_audio[SH_AUDIO_SIG_PCM_EXEC_CALLSITE] + 3 + 6) + disp);
+        CHECK(target_rva == (vk ? 0x7277150u : 0x5B86680u));
+    }
+
+    free(base);
+}
+
+int main(int argc, char **argv)
+{
+    int i;
+    if (argc < 2) { printf("usage: script_platform_sigs_test <doom.exe> [...]\n"); return 2; }
+    for (i = 1; i < argc; i++) check_image(argv[i]);
+    if (g_fail) return 1;
+    printf("script_platform_sigs_test: ok\n");
+    return 0;
+}

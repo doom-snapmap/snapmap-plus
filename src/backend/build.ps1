@@ -35,7 +35,7 @@ param(
                            "boot_pacing.c", "saved_views.c",
                            "ribbonmotion.c", "ribbonmotion_math.c",
                            # Mod bundles, the local mods store, the sh_mods command and the Mods tab.
-                           "modbundle.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemesh_uv.c", "particlemotion_sim.c", "particlemotion_planes.c", "particlemotion_sigs.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "cachewrites_sigs.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "clip_events_sigs.c", "attach_tags.c", "attach_tags_rule.c", "attach_tags_sigs.c", "level_templates.c", "level_templates_rule.c", "level_templates_sigs.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "kill_score_sigs.c", "sync_clock.c", "sync_clock_rule.c", "sync_clock_sigs.c", "phase_sync.c", "phase_sync_rule.c", "phase_sync_sigs.c", "pose_driver.c", "pose_driver_rule.c", "pose_driver_sigs.c", "modstore.c", "modcmd.c", "modui.c", "modmap.c",
+                           "modbundle.c", "modsalt.c", "modauthor.c", "strkeys.c", "modbankinfo.c", "modstock.c", "modprog.c", "modlook.c", "sdk.c", "sdkparse.c", "sdkvalues.c", "modeffect.c", "modenv.c", "modwound.c", "modenemy.c", "sdk_runtime.c", "programs/programs_layered.c", "programs/programs_particles.c", "programs/programs_hair.c", "parmslots.c", "parmslots_rule.c", "particlemotion.c", "particlemesh_uv.c", "particlemotion_sim.c", "particlemotion_planes.c", "particlemotion_sigs.c", "cachewrites.c", "cachewrites_rule.c", "cachewrites_wide.c", "cachewrites_sigs.c", "clip_events.c", "clip_events_rule.c", "md6_registry.c", "md6_registry_engine.c", "clip_events_sigs.c", "attach_tags.c", "attach_tags_rule.c", "attach_tags_sigs.c", "level_templates.c", "level_templates_rule.c", "level_templates_sigs.c", "encounter_spawn.c", "kill_score.c", "kill_score_rule.c", "kill_score_sigs.c", "sync_clock.c", "sync_clock_rule.c", "sync_clock_sigs.c", "phase_sync.c", "phase_sync_rule.c", "phase_sync_sigs.c", "pose_driver.c", "pose_driver_rule.c", "pose_driver_sigs.c", "modstore.c", "modcmd.c", "modui.c", "modmap.c",
                            # The mod store client (WinHTTP), upload/download, the rawmap ZIP export and the ZIP form.
                            "modnet.c", "modexport.c", "modzip.c",
                            # Mod virtual-texture families, and the sh_vt diagnostic.
@@ -66,6 +66,14 @@ param(
                            "script/script_api_body.c",
                            # Mod scripts: every engine event, SnapMap event, cvar and decl.
                            "script/script_api_game.c",
+                           # Mod scripts: entity binding, bone/tag parenting and multipart render-parm mirroring.
+                           "script/script_api_bind.c", "script/script_bind_sigs.c",
+                           "script/script_api_player.c", "script/script_player_sigs.c",
+                           "script/script_api_camera.c", "script/script_camera_sigs.c",
+                           "script/script_api_weapon.c", "script/script_weapon_sigs.c",
+                           "script/script_api_hud.c", "script/script_hud_sigs.c",
+                           "script/script_api_audio.c", "script/script_audio_sigs.c",
+                           "script/script_api_snapmap.c", "script/script_snapmap_sigs.c",
                            "../third_party/lua/lapi.c", "../third_party/lua/lauxlib.c", "../third_party/lua/lbaselib.c", "../third_party/lua/lcode.c", "../third_party/lua/lcorolib.c", "../third_party/lua/lctype.c", "../third_party/lua/ldebug.c", "../third_party/lua/ldo.c", "../third_party/lua/ldump.c", "../third_party/lua/lfunc.c", "../third_party/lua/lgc.c", "../third_party/lua/llex.c", "../third_party/lua/lmathlib.c", "../third_party/lua/lmem.c", "../third_party/lua/lobject.c", "../third_party/lua/lopcodes.c", "../third_party/lua/lparser.c", "../third_party/lua/lstate.c", "../third_party/lua/lstring.c", "../third_party/lua/ltable.c", "../third_party/lua/ltablib.c", "../third_party/lua/ltm.c", "../third_party/lua/lundump.c", "../third_party/lua/lutf8lib.c", "../third_party/lua/lvm.c", "../third_party/lua/lzio.c"),
     [string]$Out = "XINPUT1_4.dll",
     # Diag adds SH_DIAG and the crash/environment logger for troubleshooting.

@@ -8,6 +8,7 @@
 
 /* Registry keys of a state's own tables. */
 #define SHS_REG_HANDLERS "snapmap-plus.handlers"   /* kind -> name -> {fn...} */
+#define SHS_REG_HOOKS    "snapmap-plus.hooks"      /* kind_idx -> { order = {key...}, fns = {[key]=fn} } */
 #define SHS_REG_ENTS     "snapmap-plus.entities"   /* handle -> object, for the map */
 #define SHS_REG_LIVE     "snapmap-plus.live"       /* handle -> object, bound and alive */
 #define SHS_REG_TIMERS   "snapmap-plus.timers"     /* timer id -> function or coroutine */
@@ -83,6 +84,7 @@ typedef struct shs_mod {
     shs_bind *binds;         /* guarded by the runtime's lock */
     int       nbinds, cbinds;
     unsigned  routed_events;
+    int       hook_counts[SH_SCRIPT_HOOK_COUNT];
     shs_timer *timers;
     int       ntimers, ctimers, next_timer;
 

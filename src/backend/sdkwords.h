@@ -7,7 +7,15 @@
 
 #define SDK_WORDS(X)                                                                                               \
     /* the first key of every SDK file, and its kinds */                                                           \
-    X(TYPE, "type") X(KIND_EFFECT, "effect") X(KIND_ENVIRONMENT, "environment") X(KIND_WOUND, "wound")            \
+    X(TYPE, "type") X(KIND_EFFECT, "effect") X(KIND_ENVIRONMENT, "environment") X(KIND_WOUND, "wound")             \
+    X(KIND_ENEMY, "enemy") X(KIND_ENTITY, "entity") X(KIND_WEAPON, "weapon")                                       \
+    /* enemy / entity / weapon archetypes */                                                                       \
+    X(A_NAME, "name") X(A_STANDIN, "standin") X(A_HEALTH, "health") X(A_ANIMWEB, "animweb") X(A_FX, "fx")          \
+    X(A_GORE, "gore") X(A_DAMAGE, "damage") X(A_BEHAVIOR, "behavior") X(A_TARGETING, "targeting")                  \
+    X(A_FOV, "fov") X(A_CHAINSAW_FUEL, "chainsaw_fuel") X(A_DROPS, "drops") X(A_BURNAWAY, "burnaway")              \
+    X(A_TELEPORT_IN, "teleport_in") X(A_HEIGHT, "height") X(A_STAGGER, "stagger")                                  \
+    X(A_SCRIPTED_COMBAT, "scripted_combat") X(A_BASE, "base") X(A_SCALE, "scale")                                  \
+    X(A_VIEWMODEL, "viewmodel") X(A_WORLDMODEL, "worldmodel") X(A_AMMO, "ammo") X(A_SLOT, "slot")                  \
     /* a wound */                                                                                                  \
     X(W_KIND, "kind") X(W_PARTS, "parts") X(W_OPENS, "opens") X(W_INONEHIT, "inonehit") X(W_SHOWS, "shows")         \
     X(W_CUTS, "cuts") X(W_BLOOD, "blood") X(W_THROWS, "throws") X(W_WHILEALIVE, "whilealive") X(W_RAGDOLL, "ragdoll") \

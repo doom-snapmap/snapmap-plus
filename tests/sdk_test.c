@@ -578,6 +578,63 @@ static void test_emitter_served(void)
     }
 }
 
+static void test_archetypes(void)
+{
+    const char *EN = "generated/decls/entitydef/mods/abcdefgh/baron.decl";
+    const char *ET = "generated/decls/entitydef/mods/abcdefgh/door.decl";
+    const char *WP = "generated/decls/entitydef/mods/abcdefgh/gauntlet.decl";
+    res x;
+
+    /* type enemy: enforces all 2016 conventions (burn-away, teleport-in, co-op deltas, outline, targeting, fuel) */
+    x = compile(EN,
+        "{\n type enemy\n"
+        " name \"Cosmic Baron\"\n"
+        " standin baron\n"
+        " health 60000\n"
+        " model meshes/baron.md6\n"
+        " height 180\n"
+        "}\n");
+    CHECK(x.r == SH_LOOK_CHANGED);
+    CHECK(has(x.out, "inherit = \"ai/demon/baron_coop\";"));
+    CHECK(has(x.out, "npcName = \"Cosmic Baron\";"));
+    CHECK(has(x.out, "factionName = \"demon_baron\";"));
+    CHECK(has(x.out, "targetingDecl = \"ai/baron\";"));
+    CHECK(has(x.out, "horde_enemy_tracking"));
+    CHECK(has(x.out, "outlines/actoroutlines_coop"));
+    CHECK(has(x.out, "zion/coop/health_small_glorykill"));
+    CHECK(has(x.out, "attackPathBlockers = true;"));
+    CHECK(has(x.out, "smp_scripted_combat"));
+    CHECK(has(x.out, "monsterType = \"AI_MONSTER_BARON\";"));
+    CHECK(has(x.out, "fxDecl = \"snapmapplus/sdk/"));
+    CHECK(has(x.out, "spawnFXEntityDef = \"snapmapplus/sdk/"));
+    CHECK(x.needs && has(x.needs, "fx snapmapplus/sdk/") && has(x.needs, "entityDef snapmapplus/sdk/"));
+    release(&x);
+
+    /* Selective opt-outs: drops no, burnaway no, stagger no, chainsaw_fuel 3 */
+    x = compile(EN,
+        "{\n type enemy\n standin lostsoul\n drops no\n burnaway no\n teleport_in no\n stagger no\n chainsaw_fuel 3\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED);
+    CHECK(has(x.out, "maxDroppedItems = 0;") && has(x.out, "allowStagger = false;"));
+    CHECK(!has(x.out, "fxDecl =") && !has(x.out, "spawnFXEntityDef ="));
+    CHECK(has(x.out, "monsterType = \"AI_MONSTER_HELLKNIGHT\";"));
+    release(&x);
+
+    /* Typo diagnostic */
+    x = compile(EN, "{\n type enemy\n healt 100\n}\n");
+    CHECK(x.r == SH_LOOK_MISTAKE && has(x.why, "nearest is 'health'"));
+    release(&x);
+
+    /* type entity (Level 1 prop/door) */
+    x = compile(ET, "{\n type entity\n base prop/static\n model meshes/door.bmodel\n scale 1.5\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "model = \"meshes/door.bmodel\";") && has(x.out, "x = 1.5;"));
+    release(&x);
+
+    /* type weapon (SWEP archetype) */
+    x = compile(WP, "{\n type weapon\n name \"Gauntlet\"\n slot 4\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "displayName = \"Gauntlet\";") && has(x.out, "weaponSlot = 4;"));
+    release(&x);
+}
+
 int main(void)
 {
     test_parse();
@@ -594,6 +651,7 @@ int main(void)
     test_material_values();
     test_wound();
     test_emitter_served();
+    test_archetypes();
     printf("sdk_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -1,6 +1,6 @@
--- enemy_sdk.lua: binds a brain, a table of callbacks (spawn, think, damage, optional hit, death, remove, pain, projectile and
--- frame; an optional bind(def) runs first), to a demon's entityDef. Every demon placed or spawned from it gets its
--- own machine; pain, stagger and death clips stay the engine's.
+-- enemy.lua: Enemy Kit brain binder (spawn, think, damage, optional hit, death, remove, pain, projectile and
+-- frame; an optional bind(def) runs first), bound to a demon's entityDef. Every demon placed or spawned from it gets
+-- its own machine; pain, stagger and death clips stay the engine's.
 
 local S = {}
 local snapmap = require("enemy_snapmap")

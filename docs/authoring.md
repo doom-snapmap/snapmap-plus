@@ -16,9 +16,9 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `effects/` | effects (`.decl`): lights, decals, particles, shakes, ribbons, played together | fx |
 | `environments/` | environments (`.decl`): fog, bloom, colour and the rest of how the level looks, laid over the view ([Graphics SDK](graphics-sdk.md#environments)) | env |
 | `particles/` | particle systems (`.decl`) | particle |
-| `entities/` | entity definitions (`.decl`): a demon, a prop, a pickup | entityDef |
+| `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type enemy`, `type entity`, `type weapon`) | entityDef |
 | `sounds/` | sound definitions (`.decl`) and Wwise banks (`.bnk`, in `sounds/` itself) | sound |
-| `scripts/` | Lua scripts that run (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
+| `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
 | `movies/` | Flash movies (`.bswf`) and their atlases | swf |
 | `programs/` | render programs, for the rare mod that carries its own (`permutations/` and `spirv/` below it) | renderProg |
 | `map-modules/` | SnapMap modules and the files the game opens beside them | snapModule |

@@ -82,7 +82,8 @@ static void check_image(const char *path)
         {SH_COMBAT_SIG_DAMAGE_APPLY, SH_COMBAT_DAMAGE_APPLY_STOLEN},
         {SH_COMBAT_SIG_SET_PAIN, SH_COMBAT_SET_PAIN_STOLEN},
         {SH_COMBAT_SIG_PROJECTILE_LAUNCH, SH_COMBAT_LAUNCH_STOLEN},
-        {SH_COMBAT_SIG_PLAYER_DAMAGE, SH_COMBAT_PLAYER_DAMAGE_STOLEN}
+        {SH_COMBAT_SIG_PLAYER_DAMAGE, SH_COMBAT_PLAYER_DAMAGE_STOLEN},
+        {SH_COMBAT_SIG_AI_DAMAGE_BODY, SH_COMBAT_AI_DAMAGE_STOLEN}
     };
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
     MultiByteToWideChar(CP_ACP, 0, path, -1, wide, MAX_PATH);

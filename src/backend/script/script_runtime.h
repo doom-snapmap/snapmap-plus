@@ -179,11 +179,46 @@ void sh_script_set_signal_ops(int (*known)(const char *event), void (*wanted)(vo
  * mods it reached. Any thread. */
 int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_handle activator);
 
+/* Engine-wide named/entity-keyed hooks (short-circuit override bus).
+ * Each hook kind keeps an atomic subscriber count so engine detours bypass with zero cost
+ * when no active mod in this map registered it; counts reset automatically on mod stop / map end. */
+enum sh_script_hook_kind {
+    SH_SCRIPT_HOOK_BEFORE_DAMAGE,   /* on.before_damage(key, fn(victim, hit)) */
+    SH_SCRIPT_HOOK_PLAYER_INPUT,    /* on.player_input(key, fn(player, cmd)) */
+    SH_SCRIPT_HOOK_PLAYER_MOVE,     /* on.player_move(key, fn(player, move)) */
+    SH_SCRIPT_HOOK_CAMERA,          /* on.camera(key, fn(player, view)) */
+    SH_SCRIPT_HOOK_PLAYER_ANIM,     /* on.player_anim(key, fn(player)) */
+    SH_SCRIPT_HOOK_HUD_PAINT,       /* on.hud_paint(key, fn(hud)) */
+    SH_SCRIPT_HOOK_WEAPON_DEPLOY,   /* on.weapon_deploy(key, fn(player, weapon)) */
+    SH_SCRIPT_HOOK_WEAPON_HOLSTER,  /* on.weapon_holster(key, fn(player, weapon, next)) */
+    SH_SCRIPT_HOOK_WEAPON_ATTACK,   /* on.weapon_attack(key, fn(player, weapon, mode)) */
+    SH_SCRIPT_HOOK_WEAPON_FIRE,     /* on.weapon_fire(key, fn(player, weapon)) */
+    SH_SCRIPT_HOOK_SNAPMAP_ACTION,  /* on.snapmap_action(key, fn(node, activator, info)) */
+    SH_SCRIPT_HOOK_COUNT
+};
+
+/* 1 when at least one running mod in the current map has a handler for `kind`. Any thread. */
+int sh_script_hook_active(int kind);
+
+/* Register an optional lazy-install callback invoked the first time a script adds a hook of `kind`. */
+void sh_script_set_hook_wanted(int kind, void (*wanted)(void));
+
+/* Synchronously invoke every running mod's handlers for `kind` in deterministic registration order.
+ * `push_args(L, ctx)` pushes arguments and returns nargs.
+ * `consume_result(L, first_ret, nret, ctx)` inspects return values; returning non-zero short-circuits.
+ * Returns 1 if any handler short-circuited, 0 otherwise. Re-entrancy guarded (nested depth cap). */
+typedef int (*sh_script_hook_push_fn)(lua_State *L, void *ctx);
+typedef int (*sh_script_hook_result_fn)(lua_State *L, int first_ret, int nret, void *ctx);
+int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
+                            sh_script_hook_result_fn consume_result, void *ctx);
+
 /* A function run at every map end, after every state closed (a module undoes
  * what its calls changed in the game for the map). Adding one twice adds it
  * once. */
 typedef void (*sh_script_closer_fn)(void);
 int sh_script_api_add_closer(sh_script_closer_fn fn);
+/* Register a per-frame game-thread callback run after sh_script_tick (e.g. HUD/draw3d flush). */
+int sh_script_api_add_ticker(sh_script_closer_fn fn);
 /* Run fn for every spawned entity of a mod before its spawn handler, to give it what the game's spawn left out.
  * Up to 4; idempotent. */
 void sh_script_api_on_spawn(void (*fn)(void *ent));

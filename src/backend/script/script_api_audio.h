@@ -1,0 +1,78 @@
+/* script_api_audio.h -- Wwise Audio, Music & AkAudioInput PCM synthesis seam
+ * (Pillar 9 of the DOOM 2016 Engine API). Pure half builds under SH_SCRIPT_PURE.
+ *
+ * Lua global `audio`:
+ *   audio.id(name)                            -> uint32 Wwise ID (GetIDFromString)
+ *   audio.post_event(name_or_id, [ent])       -> playing_id (auto-stopped on map_end)
+ *   audio.stop_playing(playing_id, [fade_ms]) -> bool
+ *   audio.stop_all([ent])                     -> bool
+ *   audio.set_rtpc(name, val, [ent], [fade_ms]) -> bool
+ *   audio.set_state(group, state)             -> bool
+ *   audio.set_switch(group, state, [ent])     -> bool
+ *   audio.register_obj(id, [flags])           -> bool (auto-unregistered on map_end)
+ *   audio.unregister_obj(id)                  -> bool
+ *   audio.set_position(ent_or_id, pos, [fwd], [up]) -> bool
+ *   audio.pcm_available()                     -> bool (compiled-in AkAudioInput seam)
+ */
+#ifndef SH_SCRIPT_API_AUDIO_H
+#define SH_SCRIPT_API_AUDIO_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "../signatures.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SH_AUDIO_GAMEOBJ_GLOBAL 0xFFFFFFFFFFFFFFFFULL
+
+typedef struct sh_script_audio_engine {
+    uint32_t (*id_from_string)(const char *name);
+    uint32_t (*post_event)(uint32_t event_id, uint64_t game_obj);
+    int      (*stop_playing)(uint32_t playing_id, int fade_ms);
+    int      (*stop_all)(uint64_t game_obj);
+    int      (*set_rtpc)(const char *name, float val, uint64_t game_obj, int fade_ms);
+    int      (*set_state)(uint32_t group_id, uint32_t state_id);
+    int      (*set_switch)(const char *group, const char *state, uint64_t game_obj);
+    int      (*register_obj)(uint64_t game_obj, uint32_t flags);
+    int      (*unregister_obj)(uint64_t game_obj);
+    int      (*set_position)(uint64_t game_obj, const float pos[3], const float fwd[3], const float up[3]);
+    uint64_t (*entity_game_obj)(void *ent);
+    int      (*pcm_available)(void);
+} sh_script_audio_engine;
+
+void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
+void sh_script_audio_register(void);
+void sh_script_audio_reset(void);
+
+/* Native/C extension seam for compiled-in AkAudioInput PCM synthesis (e.g. TTS
+ * or procedural audio bridges). Cleared automatically on map_end. */
+int  sh_script_audio_set_pcm_callbacks(void *execute_fn, void *format_fn, void *gain_fn);
+
+#ifndef SH_SCRIPT_PURE
+int sh_script_audio_install(const uint8_t *module_base);
+#endif
+
+enum sh_audio_sig {
+    SH_AUDIO_SIG_GET_ID,
+    SH_AUDIO_SIG_POST_EVENT,
+    SH_AUDIO_SIG_STOP_PLAYING,
+    SH_AUDIO_SIG_STOP_ALL,
+    SH_AUDIO_SIG_SET_RTPC,
+    SH_AUDIO_SIG_SET_STATE,
+    SH_AUDIO_SIG_SET_SWITCH,
+    SH_AUDIO_SIG_REGISTER_OBJ,
+    SH_AUDIO_SIG_UNREGISTER_OBJ,
+    SH_AUDIO_SIG_SET_POSITION,
+    SH_AUDIO_SIG_PCM_EXEC_CALLSITE,
+    SH_AUDIO_SIG_COUNT
+};
+
+extern const sig_entry SH_AUDIO_SIGNATURES[];
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SH_SCRIPT_API_AUDIO_H */

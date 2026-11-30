@@ -17,4 +17,7 @@ int  sh_nav_preview_published(const void *world);
 /* Colour for every line added after this call, until the next one. Each
  * sh_nav_preview_begin resets it to the walkable green. */
 void sh_nav_preview_colour(float r, float g, float b);
+
+/* Extended line helper with explicit RGBA and depth-test flag (for Play-mode draw3d.*). */
+void sh_nav_preview_add_line_ex(const float start[3], const float end[3], const float rgba[4], int depth_test);
 #endif

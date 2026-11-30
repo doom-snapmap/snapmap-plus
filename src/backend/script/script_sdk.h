@@ -1,5 +1,5 @@
 /* The script SDK: the Lua libraries in src/sdk/lua (the enemy_* modules), embedded in the backend. A script's
- * require("enemy_sdk") finds the mod's own scripts\lib\enemy_sdk.lua first, then the library of that name
+ * require("enemy") finds the mod's own scripts\lib\enemy.lua first, then the library of that name
  * here, so a mod may replace any of them. */
 #ifndef SH_SCRIPT_SDK_H
 #define SH_SCRIPT_SDK_H

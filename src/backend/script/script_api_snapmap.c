@@ -1,0 +1,375 @@
+/* script_api_snapmap.c -- Universal SnapMap Action interception
+ * (on.snapmap_action), Timeline playback control, and Encounter linking.
+ * Pure half builds standalone under SH_SCRIPT_PURE. */
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
+#include "script_api_snapmap.h"
+#include "script_api_common.h"
+
+#ifndef SH_SCRIPT_PURE
+#include "../backend_log.h"
+#include "../hook.h"
+#include "script_api_reflect.h"
+#endif
+
+#define PAUSED_TL_MAX 64
+
+typedef struct paused_tl {
+    void *ent;
+    int   elapsed_ms;
+} paused_tl;
+
+static const sh_script_snapmap_engine *g_sme;
+static int       g_sm_registered;
+static paused_tl g_paused[PAUSED_TL_MAX];
+static int       g_npaused;
+
+void sh_script_snapmap_set_engine(const sh_script_snapmap_engine *engine) { g_sme = engine; }
+
+void sh_script_snapmap_reset(void)
+{
+    g_npaused = 0;
+}
+
+static void paused_set(void *ent, int elapsed_ms)
+{
+    int i;
+    for (i = 0; i < g_npaused; i++) {
+        if (g_paused[i].ent == ent) { g_paused[i].elapsed_ms = elapsed_ms; return; }
+    }
+    if (g_npaused < PAUSED_TL_MAX) {
+        g_paused[g_npaused].ent = ent;
+        g_paused[g_npaused].elapsed_ms = elapsed_ms;
+        g_npaused++;
+    }
+}
+
+static int paused_take(void *ent, int *out_elapsed)
+{
+    int i;
+    for (i = 0; i < g_npaused; i++) {
+        if (g_paused[i].ent == ent) {
+            if (out_elapsed) *out_elapsed = g_paused[i].elapsed_ms;
+            g_paused[i] = g_paused[--g_npaused];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ---- on.snapmap_action dispatch ---------------------------------------- */
+
+typedef struct sm_action_ctx {
+    uint32_t    action_sid;
+    uint32_t    activator_sid;
+    const char *def_name;
+    const char *class_name;
+    int         cancel;
+} sm_action_ctx;
+
+static int push_sm_action(lua_State *L, void *ud)
+{
+    sm_action_ctx *c = (sm_action_ctx *)ud;
+    sh_script_handle ha = c->action_sid != SH_SCRIPT_SPAWN_ID_NONE ? sh_script_handles_find(c->action_sid, NULL) : 0;
+    sh_script_handle hv = c->activator_sid != SH_SCRIPT_SPAWN_ID_NONE ? sh_script_handles_find(c->activator_sid, NULL) : 0;
+    if (!ha && c->action_sid != SH_SCRIPT_SPAWN_ID_NONE) ha = sh_script_handles_ref(c->action_sid);
+    if (!hv && c->activator_sid != SH_SCRIPT_SPAWN_ID_NONE) hv = sh_script_handles_ref(c->activator_sid);
+    if (ha) sh_script_push_entity(L, ha); else lua_pushnil(L);
+    if (hv) sh_script_push_entity(L, hv); else lua_pushnil(L);
+    lua_newtable(L);
+    lua_pushstring(L, c->def_name ? c->def_name : "");     lua_setfield(L, -2, "def");
+    lua_pushstring(L, c->class_name ? c->class_name : ""); lua_setfield(L, -2, "class");
+    return 3;
+}
+
+static int consume_sm_action(lua_State *L, int base, int nret, void *ud)
+{
+    sm_action_ctx *c = (sm_action_ctx *)ud;
+    if (nret > 0 && lua_type(L, base) == LUA_TBOOLEAN && !lua_toboolean(L, base)) {
+        c->cancel = 1;
+        return 1; /* short-circuit */
+    }
+    return 0;
+}
+
+int sh_script_snapmap_action_check(uint32_t action_sid, uint32_t activator_sid,
+                                   const char *def_name, const char *class_name)
+{
+    sm_action_ctx c;
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION)) return 1;
+    c.action_sid = action_sid;
+    c.activator_sid = activator_sid;
+    c.def_name = def_name;
+    c.class_name = class_name;
+    c.cancel = 0;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_sm_action, consume_sm_action, &c);
+    return !c.cancel;
+}
+
+/* ---- entity methods ---------------------------------------------------- */
+
+static int l_link_encounter(lua_State *L)
+{
+    void *ai  = sh_script_api_entity(L, 1, "link_encounter", NULL);
+    void *enc = sh_script_api_entity(L, 2, "link_encounter", NULL);
+    int ok = (ai && enc && sh_script_api_kind(ai) == SH_SCRIPT_KIND_AI && g_sme && g_sme->link_encounter)
+             ? g_sme->link_encounter(ai, enc) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_play(lua_State *L)
+{
+    void *tl  = sh_script_api_entity(L, 1, "timeline_play", NULL);
+    void *act = lua_isnoneornil(L, 2) ? NULL : sh_script_api_entity(L, 2, "timeline_play", NULL);
+    int ok = (tl && g_sme && g_sme->timeline_play) ? g_sme->timeline_play(tl, act) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_stop(lua_State *L)
+{
+    void *tl = sh_script_api_entity(L, 1, "timeline_stop", NULL);
+    int ok = (tl && g_sme && g_sme->timeline_stop) ? g_sme->timeline_stop(tl) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_pause(lua_State *L)
+{
+    void *tl = sh_script_api_entity(L, 1, "timeline_pause", NULL);
+    int ok = (tl && g_sme && g_sme->timeline_pause) ? g_sme->timeline_pause(tl) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_resume(lua_State *L)
+{
+    void *tl = sh_script_api_entity(L, 1, "timeline_resume", NULL);
+    int ok = (tl && g_sme && g_sme->timeline_resume) ? g_sme->timeline_resume(tl) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_seek(lua_State *L)
+{
+    void *tl = sh_script_api_entity(L, 1, "timeline_seek", NULL);
+    int ms = (int)luaL_checkinteger(L, 2);
+    int ok;
+    if (ms < 0) ms = 0;
+    ok = (tl && g_sme && g_sme->timeline_seek) ? g_sme->timeline_seek(tl, ms) : 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_tl_elapsed(lua_State *L)
+{
+    void *tl = sh_script_api_entity(L, 1, "timeline_elapsed", NULL);
+    int ms = (tl && g_sme && g_sme->timeline_elapsed) ? g_sme->timeline_elapsed(tl) : -1;
+    lua_pushinteger(L, ms);
+    return 1;
+}
+
+void sh_script_snapmap_register(void)
+{
+    if (g_sm_registered) return;
+    g_sm_registered = 1;
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "link_encounter",  l_link_encounter);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_play",   l_tl_play);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_stop",   l_tl_stop);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_pause",  l_tl_pause);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_resume", l_tl_resume);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_seek",   l_tl_seek);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "timeline_elapsed", l_tl_elapsed);
+    sh_script_api_add_closer(sh_script_snapmap_reset);
+}
+
+/* ============================================================ engine side */
+#ifndef SH_SCRIPT_PURE
+
+typedef void    (*link_enc_fn)(void *ai, void *enc);
+typedef void    (*run_action_fn)(void *action, void *ret_arg, void *activator);
+typedef void    (*tl_start_fn)(void *tl_comp, void *activator);
+typedef void    (*tl_reset_fn)(void *tl_comp);
+typedef int32_t (*tl_elapsed_fn)(void *tl_comp);
+typedef void    (*ent_active_fn)(void *ent, int flags);
+
+static link_enc_fn   g_fn_link_enc;
+static run_action_fn g_fn_run_action;
+static void         *g_tramp_run_action;
+static int           g_run_action_hooked;
+static tl_start_fn   g_fn_tl_start;
+static tl_reset_fn   g_fn_tl_reset;
+static tl_elapsed_fn g_fn_tl_elapsed;
+static ent_active_fn g_fn_become_active;
+static ent_active_fn g_fn_become_inactive;
+
+static int av_only(unsigned long code)
+{
+    return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static int eng_link_encounter(void *ai, void *enc)
+{
+    if (!g_fn_link_enc || !ai || !enc) return 0;
+    __try { g_fn_link_enc(ai, enc); return 1; }
+    __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int eng_tl_play(void *ent, void *activator)
+{
+    if (!g_fn_tl_start || !ent) return 0;
+    __try {
+        paused_take(ent, NULL);
+        g_fn_tl_start((uint8_t *)ent + SH_TL_COMP_OFF, activator);
+        if (g_fn_become_active) g_fn_become_active(ent, 2 /* TH_THINK */);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int eng_tl_stop(void *ent)
+{
+    if (!g_fn_tl_reset || !ent) return 0;
+    __try {
+        paused_take(ent, NULL);
+        g_fn_tl_reset((uint8_t *)ent + SH_TL_COMP_OFF);
+        if (g_fn_become_inactive) g_fn_become_inactive(ent, 2);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int eng_tl_elapsed(void *ent)
+{
+    int32_t ms = -1;
+    if (!g_fn_tl_elapsed || !ent) return -1;
+    __try { ms = g_fn_tl_elapsed((uint8_t *)ent + SH_TL_COMP_OFF); }
+    __except (av_only(GetExceptionCode())) { ms = -1; }
+    return (int)ms;
+}
+
+static int eng_tl_pause(void *ent)
+{
+    int elapsed;
+    if (!g_fn_become_inactive || !ent) return 0;
+    elapsed = eng_tl_elapsed(ent);
+    if (elapsed < 0) return 0;
+    __try {
+        paused_set(ent, elapsed);
+        g_fn_become_inactive(ent, 2);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int eng_tl_seek(void *ent, int target_ms)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int now_ms = 0;
+    if (!ent || !e || !e->game_time_ms || !e->game_time_ms(&now_ms)) return 0;
+    __try {
+        uint8_t *comp = (uint8_t *)ent + SH_TL_COMP_OFF;
+        uint8_t *tracks = *(uint8_t **)(comp + SH_TL_TRACKS_DATA_OFF);
+        int32_t  ntracks = *(int32_t *)(comp + SH_TL_TRACKS_COUNT_OFF);
+        int32_t *next_idx = *(int32_t **)(comp + SH_TL_NEXT_IDX_OFF);
+        int i;
+        *(int32_t *)(comp + SH_TL_START_TIME_OFF) = now_ms - target_ms;
+        if (tracks && next_idx && ntracks > 0 && ntracks < 4096) {
+            for (i = 0; i < ntracks; i++) {
+                uint8_t *tr = tracks + (size_t)i * SH_TL_TRACK_STRIDE;
+                uint8_t *evs = *(uint8_t **)(tr + SH_TL_TRACK_EVS_OFF);
+                int32_t  nevs = *(int32_t *)(tr + SH_TL_TRACK_EV_CNT_OFF);
+                int j = 0;
+                if (evs && nevs > 0 && nevs < 4096) {
+                    while (j < nevs && *(const int32_t *)(evs + (size_t)j * SH_TL_EVENT_STRIDE) < target_ms) j++;
+                }
+                next_idx[i] = j;
+            }
+        }
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static int eng_tl_resume(void *ent)
+{
+    int saved = 0;
+    if (!g_fn_become_active || !ent) return 0;
+    if (!paused_take(ent, &saved)) return 0;
+    if (!eng_tl_seek(ent, saved)) return 0;
+    __try {
+        g_fn_become_active(ent, 2);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static const sh_script_snapmap_engine k_sm_engine = {
+    eng_link_encounter,
+    eng_tl_play,
+    eng_tl_stop,
+    eng_tl_pause,
+    eng_tl_resume,
+    eng_tl_seek,
+    eng_tl_elapsed
+};
+
+static void detour_run_action(void *action, void *ret_arg, void *activator)
+{
+    run_action_fn orig = (run_action_fn)g_tramp_run_action;
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_SNAPMAP_ACTION)) {
+        const sh_script_engine *e = sh_script_api_engine();
+        uint32_t asid = (e && e->spawn_id && action) ? e->spawn_id(action) : SH_SCRIPT_SPAWN_ID_NONE;
+        uint32_t vsid = (e && e->spawn_id && activator) ? e->spawn_id(activator) : SH_SCRIPT_SPAWN_ID_NONE;
+        char def[160] = { 0 };
+        const char *cls = NULL;
+        if (e && e->def_name && action) e->def_name(action, def, sizeof def);
+        cls = sh_script_reflect_class_of(action);
+        if (!sh_script_snapmap_action_check(asid, vsid, def, cls))
+            return;
+    }
+    if (orig) orig(action, ret_arg, activator);
+}
+
+static void want_run_action_hook(void)
+{
+    if (g_run_action_hooked || !g_fn_run_action) return;
+    g_tramp_run_action = hook_prepare((void *)g_fn_run_action, (void *)detour_run_action, SH_SM_RUN_ACTION_STOLEN);
+    if (g_tramp_run_action && hook_commit(g_tramp_run_action) == B2_PATCH_OK) {
+        g_run_action_hooked = 1;
+        backend_log("SCRIPTS: SnapMap action hook (on.snapmap_action) installed");
+    }
+}
+
+int sh_script_snapmap_install(const uint8_t *module_base)
+{
+    sig_result r;
+    int ok = 0;
+    if (!module_base) return 0;
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_LINK_ENCOUNTER], &r) == SIG_OK) {
+        g_fn_link_enc = (link_enc_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_RUN_ACTION], &r) == SIG_OK) {
+        g_fn_run_action = (run_action_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_START], &r) == SIG_OK) {
+        g_fn_tl_start = (tl_start_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_RESET], &r) == SIG_OK) {
+        g_fn_tl_reset = (tl_reset_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_TL_ELAPSED], &r) == SIG_OK) {
+        g_fn_tl_elapsed = (tl_elapsed_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_BECOME_ACTIVE], &r) == SIG_OK) {
+        g_fn_become_active = (ent_active_fn)r.addr; ok++;
+    }
+    if (sig_resolve_one(module_base, &SH_SNAPMAP_SIGNATURES[SH_SM_SIG_BECOME_INACTIVE], &r) == SIG_OK) {
+        g_fn_become_inactive = (ent_active_fn)r.addr; ok++;
+    }
+    sh_script_snapmap_set_engine(&k_sm_engine);
+    sh_script_snapmap_register();
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_SNAPMAP_ACTION, want_run_action_hook);
+    if (ok >= 6)
+        backend_log("SCRIPTS: SnapMap action, timeline & encounter-link API resolved");
+    return ok >= 6;
+}
+
+#endif /* SH_SCRIPT_PURE */

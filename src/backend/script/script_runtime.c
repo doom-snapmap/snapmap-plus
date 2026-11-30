@@ -830,7 +830,7 @@ static int on_entity(lua_State *L)
 static int on_enemy(lua_State *L)
 {
     shs_mod *m = shs_mod_of(L);
-    const char *full = sh_script_check_name(L, 1, "enemy_sdk.bind", 0, NULL);
+    const char *full = sh_script_check_name(L, 1, "enemy.bind", 0, NULL);
     const char *alias = lua_pushfstring(L, "\1%s", full);
     char *behavior = !g_started && g_enemy_behavior ? g_enemy_behavior(m->salt, full) : NULL;
     size_t n = strlen(m->salt);
@@ -1055,6 +1055,8 @@ int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_ha
 
 static sh_script_closer_fn *g_closers;
 static int g_nclosers, g_cclosers;
+static sh_script_closer_fn *g_tickers;
+static int g_ntickers, g_ctickers;
 
 int sh_script_api_add_closer(sh_script_closer_fn fn)
 {
@@ -1072,6 +1074,22 @@ int sh_script_api_add_closer(sh_script_closer_fn fn)
     return 1;
 }
 
+int sh_script_api_add_ticker(sh_script_closer_fn fn)
+{
+    int i;
+    if (!fn) return 0;
+    for (i = 0; i < g_ntickers; i++) if (g_tickers[i] == fn) return 1;
+    if (g_ntickers == g_ctickers) {
+        int cap = g_ctickers ? g_ctickers * 2 : 8;
+        sh_script_closer_fn *grown = (sh_script_closer_fn *)realloc(g_tickers, (size_t)cap * sizeof *grown);
+        if (!grown) return 0;
+        g_tickers = grown;
+        g_ctickers = cap;
+    }
+    g_tickers[g_ntickers++] = fn;
+    return 1;
+}
+
 static int on_map(lua_State *L)
 {
     const char *kind = lua_tostring(L, lua_upvalueindex(1));
@@ -1082,6 +1100,263 @@ static int on_map(lua_State *L)
     list_append(L, lua_gettop(L), kind, 1);
     shs_mod_of(L)->handlers++;
     return 0;
+}
+
+/* ------------------------------------------- engine-wide hook bus */
+
+static const char *const k_hook_names[SH_SCRIPT_HOOK_COUNT] = {
+    "before_damage", "player_input", "player_move", "camera", "player_anim",
+    "hud_paint", "weapon_deploy", "weapon_holster", "weapon_attack",
+    "weapon_fire", "snapmap_action"
+};
+static volatile LONG g_hook_counts[SH_SCRIPT_HOOK_COUNT];
+static void (*g_hook_wanted[SH_SCRIPT_HOOK_COUNT])(void);
+
+int sh_script_hook_active(int kind)
+{
+    if (kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT) return 0;
+    return InterlockedCompareExchange(&g_hook_counts[kind], 0, 0) > 0;
+}
+
+void sh_script_set_hook_wanted(int kind, void (*wanted)(void))
+{
+    if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_wanted[kind] = wanted;
+}
+
+static int hook_kind_by_name(const char *name)
+{
+    int i;
+    if (!name || !name[0]) return -1;
+    for (i = 0; i < SH_SCRIPT_HOOK_COUNT; i++)
+        if (_stricmp(name, k_hook_names[i]) == 0) return i;
+    return -1;
+}
+
+/* Set or remove one named/entity-keyed hook in SHS_REG_HOOKS[kind]. */
+static int hook_set(lua_State *L, int kind, int key_idx, int fn_idx, const char *call)
+{
+    shs_mod *m = shs_mod_of(L);
+    shs_entity_ud *ent_key;
+    int removing, existed;
+    int t_bucket, t_fns, t_order;
+    if (lua_type(L, key_idx) == LUA_TSTRING) {
+        size_t n = 0;
+        const char *s = lua_tolstring(L, key_idx, &n);
+        if (!s || !n) sh_script_refuse(L, "\"%s\" needs a non-empty hook name or entity key", call);
+    } else if ((ent_key = (shs_entity_ud *)luaL_testudata(L, key_idx, SHS_MT_ENTITY)) != NULL) {
+        if (ent_key->dead || !ent_key->handle)
+            sh_script_refuse(L, "\"%s\" was given an entity that is no longer in the map", call);
+    } else {
+        sh_script_refuse(L, "\"%s\" needs a hook name or entity as its key, got %s", call,
+                         lua_isnoneornil(L, key_idx) ? "nothing" : luaL_typename(L, key_idx));
+    }
+    removing = lua_isnoneornil(L, fn_idx);
+    if (!removing && lua_type(L, fn_idx) != LUA_TFUNCTION)
+        sh_script_refuse(L, "\"%s\" needs a function (or nil to remove), got %s", call, luaL_typename(L, fn_idx));
+
+    lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS);
+    if (lua_rawgeti(L, -1, kind + 1) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_newtable(L); lua_setfield(L, -2, "order");
+        lua_newtable(L); lua_setfield(L, -2, "fns");
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, -3, kind + 1);
+    }
+    t_bucket = lua_gettop(L);
+    lua_getfield(L, t_bucket, "fns"); t_fns = lua_gettop(L);
+    lua_getfield(L, t_bucket, "order"); t_order = lua_gettop(L);
+
+    lua_pushvalue(L, key_idx);
+    existed = (lua_rawget(L, t_fns) == LUA_TFUNCTION);
+    lua_pop(L, 1);
+
+    if (removing) {
+        if (existed) {
+            lua_pushvalue(L, key_idx);
+            lua_pushnil(L);
+            lua_rawset(L, t_fns);
+            if (m->hook_counts[kind] > 0) {
+                m->hook_counts[kind]--;
+                InterlockedDecrement(&g_hook_counts[kind]);
+            }
+        }
+    } else {
+        lua_pushvalue(L, key_idx);
+        lua_pushvalue(L, fn_idx);
+        lua_rawset(L, t_fns);
+        if (!existed) {
+            lua_pushvalue(L, key_idx);
+            lua_rawseti(L, t_order, (lua_Integer)lua_rawlen(L, t_order) + 1);
+            m->hook_counts[kind]++;
+            m->handlers++;
+            InterlockedIncrement(&g_hook_counts[kind]);
+            if (g_hook_wanted[kind]) g_hook_wanted[kind]();
+        }
+    }
+    lua_pop(L, 4);
+    return 0;
+}
+
+static int on_hook_typed(lua_State *L)
+{
+    int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
+    char call[48];
+    _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", k_hook_names[kind]);
+    return hook_set(L, kind, 1, 2, call);
+}
+
+static int on_hook_add(lua_State *L)
+{
+    const char *ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
+    int kind = hook_kind_by_name(ev);
+    if (kind < 0)
+        sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
+    return hook_set(L, kind, 2, 3, "on.add");
+}
+
+static int on_hook_unhook(lua_State *L)
+{
+    const char *ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
+    int kind = hook_kind_by_name(ev);
+    if (kind < 0)
+        sh_script_refuse(L, "\"on.unhook\" does not know a hook named \"%s\"", ev ? ev : "");
+    lua_pushnil(L);
+    return hook_set(L, kind, 2, lua_gettop(L), "on.unhook");
+}
+
+typedef struct shs_hook_req {
+    int kind;
+    sh_script_hook_push_fn push_args;
+    sh_script_hook_result_fn consume_result;
+    void *ctx;
+    int handled;
+} shs_hook_req;
+
+static int hook_dispatch_job(lua_State *L)
+{
+    shs_hook_req *rq = (shs_hook_req *)lua_touserdata(L, 1);
+    shs_mod *m = shs_mod_of(L);
+    int base = lua_gettop(L);
+    int t_bucket, t_fns, t_order;
+    lua_Integer i, n, write_i = 0;
+
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS) != LUA_TTABLE) { lua_settop(L, base); return 0; }
+    if (lua_rawgeti(L, -1, rq->kind + 1) != LUA_TTABLE) { lua_settop(L, base); return 0; }
+    t_bucket = lua_gettop(L);
+    lua_getfield(L, t_bucket, "fns"); t_fns = lua_gettop(L);
+    lua_getfield(L, t_bucket, "order"); t_order = lua_gettop(L);
+    n = (lua_Integer)lua_rawlen(L, t_order);
+
+    for (i = 1; i <= n; i++) {
+        shs_entity_ud *ent_key;
+        int key_idx, fn_idx, is_ent = 0, nargs = 0, call_base, nret;
+        lua_rawgeti(L, t_order, i);
+        key_idx = lua_gettop(L);
+        lua_pushvalue(L, key_idx);
+        if (lua_rawget(L, t_fns) != LUA_TFUNCTION) {
+            lua_pop(L, 2);
+            continue; /* unhooked: compact out */
+        }
+        fn_idx = lua_gettop(L);
+        ent_key = (shs_entity_ud *)luaL_testudata(L, key_idx, SHS_MT_ENTITY);
+        if (ent_key) {
+            if (ent_key->dead || !ent_key->handle || !sh_script_handle_entity((sh_script_handle)ent_key->handle)) {
+                /* Auto-GC dead entity key */
+                lua_pushvalue(L, key_idx);
+                lua_pushnil(L);
+                lua_rawset(L, t_fns);
+                if (m->hook_counts[rq->kind] > 0) {
+                    m->hook_counts[rq->kind]--;
+                    InterlockedDecrement(&g_hook_counts[rq->kind]);
+                }
+                lua_pop(L, 2);
+                continue;
+            }
+            is_ent = 1;
+        }
+        /* Keep live key in compacted order */
+        write_i++;
+        if (write_i != i) {
+            lua_pushvalue(L, key_idx);
+            lua_rawseti(L, t_order, write_i);
+        }
+        call_base = lua_gettop(L);
+        lua_pushvalue(L, fn_idx);
+        if (is_ent) lua_pushvalue(L, key_idx);
+        if (rq->push_args) nargs = rq->push_args(L, rq->ctx);
+        shs_call_reset(m);
+        lua_call(L, is_ent + nargs, LUA_MULTRET);
+        nret = lua_gettop(L) - call_base;
+        if (rq->consume_result && rq->consume_result(L, call_base + 1, nret, rq->ctx)) {
+            rq->handled = 1;
+            /* Preserve remaining unvisited keys before breaking */
+            for (i = i + 1; i <= n; i++) {
+                write_i++;
+                if (write_i != i) {
+                    lua_rawgeti(L, t_order, i);
+                    lua_rawseti(L, t_order, write_i);
+                }
+            }
+            break;
+        }
+        lua_settop(L, key_idx - 1);
+    }
+    /* Clear any compacted tail slots */
+    for (i = write_i + 1; i <= n; i++) {
+        lua_pushnil(L);
+        lua_rawseti(L, t_order, i);
+    }
+    lua_settop(L, base);
+    return 0;
+}
+
+static __declspec(thread) int t_hook_depth;
+
+static int enter_run(void);
+static void leave_run(void);
+static int run_job(shs_mod *m, lua_CFunction job, void *ud);
+
+int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
+                            sh_script_hook_result_fn consume_result, void *ctx)
+{
+    shs_hook_req req;
+    int i, already_running;
+    if (!sh_script_hook_active(kind)) return 0;
+    if (t_hook_depth >= 4) return 0;
+    already_running = (g_run_tid == GetCurrentThreadId());
+    if (!already_running && !enter_run()) return 0;
+    t_hook_depth++;
+    req.kind = kind;
+    req.push_args = push_args;
+    req.consume_result = consume_result;
+    req.ctx = ctx;
+    req.handled = 0;
+    for (i = 0; i < g_nmods && !req.handled && !g_end_pending; i++) {
+        shs_mod *m = g_modv[i];
+        if (!m->in_map || m->status != SH_SCRIPT_RUNNING || !m->L || m->hook_counts[kind] <= 0) continue;
+        if (!already_running) {
+            (void)run_job(m, hook_dispatch_job, &req);
+        } else {
+            /* Nested hook inside an active Lua call (e.g. Lua calling e:damage() triggering before_damage).
+             * Run protected without closing m->L while the outer call is still on the stack. */
+            lua_State *L = m->L;
+            int top = lua_gettop(L);
+            int msgh;
+            lua_pushcfunction(L, shs_msgh);
+            msgh = lua_gettop(L);
+            lua_pushcfunction(L, hook_dispatch_job);
+            lua_pushlightuserdata(L, &req);
+            if (lua_pcall(L, 1, 0, msgh) != LUA_OK) {
+                const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : "nested hook error";
+                shs_log(m, msg);
+            }
+            lua_settop(L, top);
+        }
+    }
+    t_hook_depth--;
+    if (!already_running) leave_run();
+    return req.handled;
 }
 
 static int on_newindex(lua_State *L)
@@ -1144,6 +1419,8 @@ static int job_open(lua_State *L)
     lua_newtable(L); lua_setfield(L, -2, "map_end");
     lua_newtable(L); lua_setfield(L, -2, "missed");
     lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_HANDLERS);
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS);
     /* entity objects: one per handle while its entity lives, so e.state
      * lasts; each goes when the handle table releases its entity */
     lua_newtable(L);
@@ -1196,6 +1473,13 @@ static int job_open(lua_State *L)
     lua_pushcfunction(L, on_signal); lua_setfield(L, -2, "signal");
     lua_pushstring(L, "map_start"); lua_pushcclosure(L, on_map, 1); lua_setfield(L, -2, "map_start");
     lua_pushstring(L, "map_end"); lua_pushcclosure(L, on_map, 1); lua_setfield(L, -2, "map_end");
+    lua_pushcfunction(L, on_hook_add); lua_setfield(L, -2, "add");
+    lua_pushcfunction(L, on_hook_unhook); lua_setfield(L, -2, "unhook");
+    for (i = 0; i < SH_SCRIPT_HOOK_COUNT; i++) {
+        lua_pushinteger(L, i);
+        lua_pushcclosure(L, on_hook_typed, 1);
+        lua_setfield(L, -2, k_hook_names[i]);
+    }
     lua_newtable(L);                                 /* a proxy, so "on" itself cannot be edited */
     lua_newtable(L);
     lua_pushvalue(L, -3);
@@ -1397,6 +1681,15 @@ static void close_mod(shs_mod *m, int status)
     if (m->routed_events & SH_SCRIPT_BIND_HIT) InterlockedDecrement(&g_hit_subscribers);
     if (m->routed_events & SH_SCRIPT_BIND_WOUND) InterlockedDecrement(&g_wound_subscribers);
     m->routed_events = 0;
+    {
+        int hk;
+        for (hk = 0; hk < SH_SCRIPT_HOOK_COUNT; hk++) {
+            if (m->hook_counts[hk] > 0) {
+                InterlockedExchangeAdd(&g_hook_counts[hk], -m->hook_counts[hk]);
+                m->hook_counts[hk] = 0;
+            }
+        }
+    }
     {
         int k;
         for (k = 0; k < m->nbinds; k++) {
@@ -2151,6 +2444,9 @@ void sh_script_tick(double now, double dt)
     for (i = 0; i < g_nmods && !g_end_pending; i++)
         if ((*g_modv[i]).in_map && (*g_modv[i]).status == SH_SCRIPT_RUNNING && (*g_modv[i]).L) tick_mod(&(*g_modv[i]));
     leave_run();
+    if (!g_end_pending) {
+        for (i = 0; i < g_ntickers; i++) g_tickers[i]();
+    }
 }
 
 int sh_script_fsm_call(const char *salt, sh_script_fsm_request *rq)
