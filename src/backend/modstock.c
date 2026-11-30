@@ -698,12 +698,77 @@ static uint32_t mst_name_range(const char *name, uint32_t *count)
 
 /* The loose file of `source` under the game's folder (which 1) or its base
  * folder (which 0), malloc'd; NULL for a name that is not a stock source. */
+/* A build asks about every file of a mod, and each question looks for a loose file under the install that is
+ * nearly never there: four probes of the disk per file. Inside a build's scope (sh_modstock_scope) a folder of
+ * the install found missing or present is remembered, so a file below a missing folder costs no probe. A record
+ * answers only a thread whose build began no later than the record was made: what a build is told is what the
+ * install held while it ran. */
+#define MST_FOLDER_SLOTS 2048
+typedef struct mst_folder { char *path; size_t len; unsigned long long seq; int there; } mst_folder;
+static mst_folder g_folders[MST_FOLDER_SLOTS];
+static SRWLOCK g_folder_lock = SRWLOCK_INIT;
+static volatile LONG64 g_scope_seq;
+static __declspec(thread) unsigned long long t_scope;   /* the build this thread is in, or 0 */
+static __declspec(thread) unsigned t_scope_depth;
+
+void sh_modstock_scope(int begin)
+{
+    if (begin) {
+        if (!t_scope_depth++) t_scope = (unsigned long long)InterlockedIncrement64(&g_scope_seq);
+    } else if (t_scope_depth && !--t_scope_depth) t_scope = 0;
+}
+
+/* Whether the folder `path[0..len)` exists; the `floor` first bytes (the install's folder) are taken to. */
+static int mst_folder_there(const char *path, size_t len, size_t floor)
+{
+    uint32_t h = 2166136261u;
+    mst_folder *g;
+    size_t i, parent;
+    int there = 0, known = 0;
+    if (len <= floor) return 1;
+    for (i = 0; i < len; i++) h = (h ^ (unsigned char)tolower((unsigned char)path[i])) * 16777619u;
+    g = &g_folders[h % MST_FOLDER_SLOTS];
+    AcquireSRWLockShared(&g_folder_lock);
+    if (g->path && g->len == len && g->seq >= t_scope && !_strnicmp(g->path, path, len)) { there = g->there; known = 1; }
+    ReleaseSRWLockShared(&g_folder_lock);
+    if (known) return there;
+    for (parent = len; parent > floor && path[parent - 1] != '\\'; parent--) {}
+    there = mst_folder_there(path, parent > floor ? parent - 1 : floor, floor);
+    {
+        char *copy = (char *)malloc(len + 1);
+        wchar_t *w;
+        if (!copy) return 1;                         /* unknown: the file itself is looked for */
+        memcpy(copy, path, len);
+        copy[len] = 0;
+        if (there) {
+            DWORD a;
+            w = sh_mb_wpath(copy);
+            a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+            free(w);
+            there = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+        }
+        AcquireSRWLockExclusive(&g_folder_lock);
+        free(g->path);
+        g->path = copy;
+        g->len = len;
+        g->seq = t_scope;
+        g->there = there;
+        ReleaseSRWLockExclusive(&g_folder_lock);
+    }
+    return there;
+}
+
 static char *mst_loose_path(const char *source, int which)
 {
-    char *out, *p;
+    char *out, *p, *leaf;
     if (!sh_mb_check_source(source, NULL)) return NULL;
     if (!(out = sh_textf(which ? "%s\\%s" : "%s\\base\\%s", g_root ? g_root : "", source))) return NULL;
     for (p = out; *p; p++) if (*p == '/') *p = '\\';
+    if (t_scope && (leaf = strrchr(out, '\\')) != NULL &&
+        !mst_folder_there(out, (size_t)(leaf - out), g_root ? strlen(g_root) : 0)) {
+        free(out);
+        return NULL;
+    }
     return out;
 }
 
@@ -1085,11 +1150,12 @@ static int op_container(void *c, const char *source, const char *sha, char *out,
 { (void)c; return sh_modstock_container(source, sha, out, cap); }
 static int op_list(void *c, const char *prefix, void (*fn)(void *context, const char *path), void *context)
 { (void)c; return sh_modstock_list(prefix, fn, context); }
+static void op_scope(void *c, int begin) { (void)c; sh_modstock_scope(begin); }
 
 void sh_modstock_register(void)
 {
     sh_mb_stock_ops ops;
-    ops.context = NULL;
+    memset(&ops, 0, sizeof ops);
     ops.match = op_match;
     ops.expect = op_expect;
     ops.identify = op_identify;
@@ -1097,6 +1163,7 @@ void sh_modstock_register(void)
     ops.read = op_read;
     ops.container = op_container;
     ops.list = op_list;
+    ops.scope = op_scope;
     sh_mb_set_stock_ops(&ops);
 }
 

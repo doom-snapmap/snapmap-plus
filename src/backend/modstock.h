@@ -19,6 +19,10 @@ void sh_modstock_set_install(const char *doom_root);
 
 /* Register the bridge as the builder's and server's stock operations
  * (sh_mb_set_stock_ops). Loads nothing. */
+/* A build begins on the calling thread (1) and ends (0): between the two a folder of the install found missing
+ * is not looked for again by this thread (sh_mb_stock_ops.scope). Calls nest. */
+void sh_modstock_scope(int begin);
+
 void sh_modstock_register(void);
 
 /* The operations themselves (modbundle.h sh_mb_stock_ops semantics). */

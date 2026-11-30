@@ -122,7 +122,18 @@ typedef struct sh_mb_bundle {
      * when none: the block's "spelled". When it is not the mod's salt, the serving index maps it to the salt in
      * every file it serves, length for length. */
     char spelled[SH_MB_ID_MAX + 1];
+    /* builder: what this build learned of each file it read, for the next build of the folder (modbundle.c, "the
+     * file cache"). sh_mb_write and sh_mb_write_failed save it beside the build; sh_mb_free frees it. */
+    void *file_cache;
 } sh_mb_bundle;
+
+/* The file cache. A build of a mod folder keeps what it learned of each file it read (its hash, what it names,
+ * what the build said of it) in <folder>\.build\files.cache, keyed by the file's path, size and write time and by
+ * SH_MB_RULES, and the next build of the folder reads only the files that changed. A script, and a decl one of the
+ * SDK's compilers is given, is read by every build. The cache only ever saves reading: a build with it and a build
+ * without it are the same build. sh_mb_cache_stats says how many files a build answered from it (`hits`) and how
+ * many it read (`misses`); both 0 for a bundle that was loaded or composed. */
+void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses);
 
 /* Whether two decl texts are one text: CRLF and LF compare equal and the trailing run of line ends is ignored.
  * The builder compares a decl-grammar copy at a game name with the game's text this way; a binary keeps byte
@@ -177,6 +188,10 @@ typedef struct sh_mb_stock_ops {
     /* The files a build is about to match, by request path and size: the reader may fetch what it needs to answer
      * them together. Changes no answer. May be NULL. */
     void (*expect)(void *context, const char *const *requests, const unsigned long long *sizes, size_t count);
+    /* A build begins on this thread (1) and ends (0). Between the two the reader may answer this thread from what
+     * it has seen of the install since the build began (a loose folder found missing is not looked for again),
+     * so a build sees the install as it stood while it ran. May be NULL. */
+    void (*scope)(void *context, int begin);
 } sh_mb_stock_ops;
 
 /* Register the installed-content reader (copied; NULL clears). Without one the builder emits no pointers, and
