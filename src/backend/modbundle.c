@@ -919,6 +919,8 @@ int sh_mb_extension_allowed(const char *request)
     if (mb_ieq_n(dot, strlen(dot), ".bswf")) return _strnicmp(request, "generated/swf/", 14) == 0;
     /* A script only in the mod's scripts folder (sh_mb_script_request). */
     if (mb_ieq_n(dot, strlen(dot), ".lua")) return sh_mb_script_request(request, NULL, NULL) > 0;
+    /* Plain PCM audio assets served only under the mod's own mods/<salt>/ tree. */
+    if (mb_ieq_n(dot, strlen(dot), ".wav")) return _strnicmp(request, "mods/", 5) == 0;
     /* A virtual-texture family member only at a name the engine's loader builds. */
     if (mb_ieq_n(dot, strlen(dot), ".mega2")) return sh_mb_vt_member(request, NULL, NULL);
     /* .baas_<class>, for example .baas_monster48 */

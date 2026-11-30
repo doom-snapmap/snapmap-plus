@@ -211,6 +211,12 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         free(p);
         return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
     }
+    if ((ma_starts(p, "sounds/") || ma_starts(p, "audio/")) && ma_ends(p, n, ".wav")) {
+        rest = ma_starts(p, "sounds/") ? (p + 7) : (p + 6);
+        *request = sh_textf("mods/%s/%s/%s", salt, ma_starts(p, "sounds/") ? "sound" : "audio", rest);
+        free(p);
+        return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
+    }
     if (ma_starts(p, "map-modules/")) {
         /* a SnapMap module: its decl and the files the engine opens beside it, a palette's model under the palette,
          * its navigation under generated/ */
