@@ -14,6 +14,7 @@ const sh_api_namespace_info SH_API_NAMESPACES[SH_API_NS_COUNT] = {
     { "audio", 1, NULL },
     { "timer", 0, NULL },
     { "env_area", 0, NULL },
+    { "event_hook", 0, NULL },
     { "decl", 0, NULL },
     { "hud", 0, NULL },
     { "draw3d", 1, NULL },

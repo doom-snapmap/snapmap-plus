@@ -1189,6 +1189,14 @@ local EnvironmentArea = {}
 ---@return boolean
 function EnvironmentArea:remove() end
 
+---A handle returned by on.event; call h:remove() or on.unhook(h) to unregister the listener.
+---@class EventHook
+local EventHook = {}
+
+---Unregisters this on.event listener; removing twice does nothing.
+---Realm: server. Leaves behind: hooks.
+function EventHook:remove() end
+
 ---The object decl(type, name) returns, with calls to read and write one decl.
 ---@class Decl
 local Decl = {}
@@ -1399,10 +1407,10 @@ function on.enemy(entitydef) end
 ---@param handler? function The handler; nil removes the handler registered under this key.
 function on.add(hook, key, handler) end
 
----Removes the handler registered on a named hook under a key.
+---Removes the handler registered on a named hook under a key, or an event_hook from on.event.
 ---Realm: server. Leaves behind: hooks.
----@param hook string The hook's name, such as player_input or camera.
----@param key string|Entity The key the handler was registered under.
+---@param hook string|EventHook The hook's name (such as player_input, camera or event), or an event_hook handle from on.event.
+---@param key? string|Entity|EventHook The key or event_hook handle the handler was registered under; omitted when hook is an event_hook.
 function on.unhook(hook, key) end
 
 ---Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing.
@@ -1425,6 +1433,15 @@ function on.player_anim(key, handler) end
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(victim: Entity, hit: table): boolean|number|table|nil
 function on.before_damage(key, handler) end
+
+---Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution.
+---Realm: server. Handlers combine: filter.
+---The handler may return boolean|nil: false suppresses the engine event and stops later handlers; nil or true lets it proceed.
+---@param target Entity|string|nil nil matches any receiver, an entity matches only that entity, and a string matches entities of that engine class (or subclass) or entityDef name.
+---@param event_name string The engine idEventDef name (such as "activate", "damage" or "setColor"); an unknown name raises an error.
+---@param handler fun(entity: Entity|nil, args: table, event_name: string): boolean|nil
+---@return EventHook # A handle whose :remove() method (or on.unhook(handle)) unregisters this listener.
+function on.event(target, event_name, handler) end
 
 ---Calls the handler every frame with a drawing surface for shapes, images and text over the view.
 ---Realm: client. Handlers combine: notify.

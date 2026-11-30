@@ -131,7 +131,7 @@ function load(root) {
         checkValues(`${where}: handler`, r.handler.returns, 'returns', false);
         if (r.bus === 'engine' && r.args.length) fail(where, 'a hook on the engine bus takes a key and a function and has no "args"');
         if ((r.bus === 'none') !== (r.c !== undefined)) fail(where, r.bus === 'none' ? 'needs "c"' : `the ${r.bus} bus registers it and it has no "c"`);
-        if (r.returns && r.returns.length) fail(where, 'a hook registration returns nothing');
+        if (r.bus !== 'none' && r.returns && r.returns.length) fail(where, 'a hook registration returns nothing');
       } else {
         for (const key of ['bus', 'compose', 'handler']) if (r[key] !== undefined) fail(where, `only a hook has "${key}"`);
         if (r.c === undefined) fail(where, 'needs "c"');
@@ -424,7 +424,9 @@ function genStubs(t) {
       L.push(`---${r.doc}`, `---Realm: ${r.realm}. Handlers combine: ${r.compose}.`);
       for (const v of r.handler.returns) if (v.doc) L.push(`---The handler may return ${v.type}: ${v.doc}`);
       params(ps.slice(0, -1));
-      L.push(`---@param handler ${handler}`, `function on.${r.name}(${ps.map((a) => a.name).join(', ')}) end`, '');
+      L.push(`---@param handler ${handler}`);
+      returns(r.returns);
+      L.push(`function on.${r.name}(${ps.map((a) => a.name).join(', ')}) end`, '');
     }
   }
   for (const r of t.rows.filter((x) => x.form === 'global')) fn(r, r.name);

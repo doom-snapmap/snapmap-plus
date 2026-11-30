@@ -253,12 +253,12 @@
     {
       "name": "on.unhook", "form": "field", "c": "on_hook_unhook",
       "args": [
-        { "name": "hook", "type": "string", "doc": "The hook's name, such as player_input or camera." },
-        { "name": "key", "type": "string|entity", "doc": "The key the handler was registered under." }
+        { "name": "hook", "type": "string|event_hook", "doc": "The hook's name (such as player_input, camera or event), or an event_hook handle from on.event." },
+        { "name": "key", "type": "string|entity|event_hook", "optional": true, "doc": "The key or event_hook handle the handler was registered under; omitted when hook is an event_hook." }
       ],
       "returns": [],
       "realm": "server", "teardown": "hooks", "since": 1,
-      "doc": "Removes the handler registered on a named hook under a key."
+      "doc": "Removes the handler registered on a named hook under a key, or an event_hook from on.event."
     },
     {
       "name": "fsm.condition", "form": "field", "c": "fsm_register", "upvalue": 0,

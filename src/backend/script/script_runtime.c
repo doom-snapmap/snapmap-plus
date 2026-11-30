@@ -29,6 +29,8 @@ static int       g_nmods, g_cmods;
 static SRWLOCK   g_lock = SRWLOCK_INIT;      /* status, queues, bindings, owners, logs */
 static SRWLOCK   g_run = SRWLOCK_INIT;       /* one caller runs Lua at a time */
 static volatile DWORD g_run_tid;
+static volatile LONG  g_script_tid;          /* main thread owning the active Play script session, 0 when inactive */
+static int (*g_event_unhook)(lua_State *L, int idx);
 static int       g_end_pending;
 static int       g_end_handlers;             /* the deferred map end runs end handlers */
 static int       g_active;
@@ -1266,10 +1268,24 @@ static int on_hook_add(lua_State *L)
     return hook_set(L, kind, 2, 3, "on.add");
 }
 
+void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx))
+{
+    g_event_unhook = fn;
+}
+
 static int on_hook_unhook(lua_State *L)
 {
-    const char *ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
-    int kind = hook_kind_by_name(ev);
+    const char *ev;
+    int kind;
+    if (g_event_unhook && lua_type(L, 1) == LUA_TUSERDATA && g_event_unhook(L, 1))
+        return 0;
+    ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
+    if (g_event_unhook && ev && _stricmp(ev, "event") == 0) {
+        if (!g_event_unhook(L, 2))
+            sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the handle returned by on.event");
+        return 0;
+    }
+    kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.unhook\" does not know a hook named \"%s\"", ev ? ev : "");
     lua_pushnil(L);
@@ -1408,6 +1424,47 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
     t_hook_depth--;
     if (!already_running) leave_run();
     return req.handled;
+}
+
+uint32_t sh_script_owner_thread(void)
+{
+    return (uint32_t)InterlockedCompareExchange(&g_script_tid, 0, 0);
+}
+
+int sh_script_call_on_state(lua_State *L, lua_CFunction job, void *ud)
+{
+    shs_mod *m;
+    DWORD tid;
+    int already_running, ok = 0;
+    if (!L || !job || !g_active || g_end_pending) return 0;
+    tid = GetCurrentThreadId();
+    if (tid != (DWORD)InterlockedCompareExchange(&g_script_tid, 0, 0)) return 0;
+    already_running = (g_run_tid == tid);
+    if (!already_running && !enter_run()) return 0;
+    if (g_active && !g_end_pending) {
+        m = shs_mod_of(L);
+        if (m && m->in_map && m->status == SH_SCRIPT_RUNNING && m->L == L) {
+            if (!already_running) {
+                ok = run_job(m, job, ud);
+            } else {
+                int top = lua_gettop(L);
+                int msgh;
+                lua_pushcfunction(L, shs_msgh);
+                msgh = lua_gettop(L);
+                lua_pushcfunction(L, job);
+                lua_pushlightuserdata(L, ud);
+                if (lua_pcall(L, 1, 0, msgh) == LUA_OK) {
+                    ok = 1;
+                } else {
+                    const char *msg = lua_isstring(L, -1) ? lua_tostring(L, -1) : "nested event error";
+                    shs_log(m, msg);
+                }
+                lua_settop(L, top);
+            }
+        }
+    }
+    if (!already_running) leave_run();
+    return ok;
 }
 
 /* An assignment to a read-only namespace (upvalue: its sentence). */
@@ -2074,6 +2131,7 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
         if (prepare_mod(m)) prepared++;
     }
     g_active = 1;
+    InterlockedExchange(&g_script_tid, (LONG)GetCurrentThreadId());
     leave_run();
     return prepared;
 }
@@ -2148,6 +2206,7 @@ static void end_all(int run_end_handlers)
     }
     g_active = 0;
     g_started = 0;
+    InterlockedExchange(&g_script_tid, 0);
     for (i = 0; i < g_nclosers; i++) g_closers[i]();
 }
 
@@ -2622,6 +2681,7 @@ void sh_script_tick(double now, double dt)
 {
     int i;
     if (!enter_run()) return;
+    InterlockedExchange(&g_script_tid, (LONG)GetCurrentThreadId());
     sh_script_queue_set_drain_thread(GetCurrentThreadId());
     g_now = now;
     g_dt = dt;
