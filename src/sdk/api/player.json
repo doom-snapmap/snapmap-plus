@@ -131,6 +131,58 @@
       "doc": "Reads the player's gravity vector and scale, or sets it when given an argument."
     },
     {
+      "name": "play_third_person_anim", "form": "method", "on": "player", "c": "l_play_third_person_anim",
+      "args": [
+        { "name": "anim", "type": "string|integer", "doc": "An MD6 animation alias name on the player's third-person body, or a numeric alias handle." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when native third-person clip playback started." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision."
+    },
+    {
+      "name": "stop_third_person_anim", "form": "method", "on": "player", "c": "l_stop_third_person_anim",
+      "args": [
+        { "name": "blend_out", "type": "number", "optional": true, "doc": "Blend-out time in seconds; 0 by default." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when scripted third-person clip playback was stopped." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Stops scripted third-person body clip playback on the player and restores normal locomotion state."
+    },
+    {
+      "name": "third_person_anim_state", "form": "method", "on": "player", "c": "l_third_person_anim_state",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player."
+    },
+    {
+      "name": "set_body_yaw", "form": "method", "on": "player", "c": "l_set_body_yaw",
+      "args": [
+        { "name": "yaw", "type": "number", "doc": "Facing yaw in degrees around the vertical axis." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the decoupled body yaw was applied." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Decouples the player's third-person body facing yaw from the camera view direction."
+    },
+    {
+      "name": "clear_body_yaw", "form": "method", "on": "player", "c": "l_clear_body_yaw",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the body-yaw override was cleared." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Restores the player's third-person body facing yaw to follow the camera view direction."
+    },
+    {
       "name": "cmd.held", "form": "field", "c": "cmd_held",
       "args": [
         { "name": "button", "type": "string|integer", "doc": "A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, TAUNT_0 to TAUNT_2; case does not matter, BUTTON_ prefix allowed) or a bitmask." }

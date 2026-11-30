@@ -107,6 +107,21 @@ static void check_image(const char *path)
     /* Detour prologue boundary checks */
     check_clean_detour(base, r_player[SH_PLAYER_SIG_FILTER_USERCMD],   SH_PLAYER_FILTER_CMD_STOLEN, "FilterUserCmd");
     check_rip_load_detour(base, r_player[SH_PLAYER_SIG_PHYSICS_EVALUATE], SH_PLAYER_EVAL_STOLEN, SH_PLAYER_EVAL_RIP_LOAD, "PlayerPhysEvaluate");
+    check_clean_detour(base, r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM],   SH_PLAYER_HANDLE_3P_STOLEN,  "HandleThirdPersonAnim");
+    check_rip_load_detour(base, r_player[SH_PLAYER_SIG_APPLY_3P_DELTAS], SH_PLAYER_APPLY_3P_DELTAS_STOLEN, SH_PLAYER_APPLY_3P_DELTAS_RIP_LOAD, "ApplyThirdPersonAnimDeltas");
+
+    /* P1: verify HandleThirdPersonAnim reads body->thirdPersonFlags (+0x5484) into r8d before Apply3PAnimDeltas,
+     * and AlignedEntityStopAnim checks body->baseAnimInfo.curAliasHandle (+0x5038) */
+    if (r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM]) {
+        const uint8_t *h3p = base + r_player[SH_PLAYER_SIG_HANDLE_3P_ANIM];
+        CHECK(h3p[0x1A1] == 0x44 && h3p[0x1A2] == 0x8B && h3p[0x1A3] == 0x83 &&
+              *(const uint32_t *)(h3p + 0x1A4) == SH_ALIGNED_3P_FLAGS_OFF);
+    }
+    if (r_player[SH_PLAYER_SIG_ALIGNED_STOP_ANIM]) {
+        const uint8_t *st = base + r_player[SH_PLAYER_SIG_ALIGNED_STOP_ANIM];
+        CHECK(st[0x24] == 0x0F && st[0x25] == 0xB7 && st[0x26] == 0x81 &&
+              *(const uint32_t *)(st + 0x27) == SH_ALIGNED_BASE_ANIM_OFF);
+    }
     check_rip_load_detour(base, r_cam[SH_CAM_SIG_CALC_RENDER_VIEW],    SH_CAM_CALC_RV_STOLEN, SH_CAM_CALC_RV_RIP_LOAD, "CalculateRenderView");
     check_clean_detour(base, r_cam[SH_CAM_SIG_PRESENT_3P_BODY],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
     check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");

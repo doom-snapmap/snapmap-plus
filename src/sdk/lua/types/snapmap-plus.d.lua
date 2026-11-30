@@ -550,6 +550,35 @@ function Player:set_view_angles(pitch, yaw, roll) end
 ---@return number scale # The gravity scale; returned only when the vector is.
 function Player:gravity(gravity) end
 
+---Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision.
+---Realm: server. Leaves behind: entity.
+---@param anim string|integer An MD6 animation alias name on the player's third-person body, or a numeric alias handle.
+---@param opts? table Optional settings: blend_in (seconds), rate (speed scale), loop (boolean), duration (seconds), root_motion (boolean), yaw (degrees) and flags (integer).
+---@return boolean # True when native third-person clip playback started.
+function Player:play_third_person_anim(anim, opts) end
+
+---Stops scripted third-person body clip playback on the player and restores normal locomotion state.
+---Realm: server. Leaves behind: entity.
+---@param blend_out? number Blend-out time in seconds; 0 by default.
+---@return boolean # True when scripted third-person clip playback was stopped.
+function Player:stop_third_person_anim(blend_out) end
+
+---Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player.
+---Realm: server. Leaves behind: none.
+---@return table|nil # A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone.
+function Player:third_person_anim_state() end
+
+---Decouples the player's third-person body facing yaw from the camera view direction.
+---Realm: server. Leaves behind: entity.
+---@param yaw number Facing yaw in degrees around the vertical axis.
+---@return boolean # True when the decoupled body yaw was applied.
+function Player:set_body_yaw(yaw) end
+
+---Restores the player's third-person body facing yaw to follow the camera view direction.
+---Realm: server. Leaves behind: entity.
+---@return boolean # True when the body-yaw override was cleared.
+function Player:clear_body_yaw() end
+
 ---Returns the name of the weapon the player has equipped.
 ---Realm: server. Leaves behind: none.
 ---@return string|nil # The full name of the weapon's decl; nil when the player holds none or it cannot be read.

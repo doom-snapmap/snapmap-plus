@@ -443,6 +443,11 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
 | `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees. |
 | `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
+| `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
+| `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |
+| `ply:third_person_anim_state()` | `table\|nil` | server | none | Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player. |
+| `ply:set_body_yaw(yaw)` | `boolean` | server | entity | Decouples the player's third-person body facing yaw from the camera view direction. |
+| `ply:clear_body_yaw()` | `boolean` | server | entity | Restores the player's third-person body facing yaw to follow the camera view direction. |
 | `cmd:held(button)` | `boolean` | server | none | Returns true when the button is held in this frame's input. |
 | `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
 | `cmd:set(button)` |  | server | none | Presses the button in this frame's input; the short name of cmd:set_button. |
