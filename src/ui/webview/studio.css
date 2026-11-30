@@ -792,3 +792,53 @@
   .mf-file .problems .prob { cursor: default; }
   .btn.danger-solid { background: var(--danger); border-color: var(--danger); color: #ffffff; }
   .btn.danger-solid:hover:not(:disabled) { filter: brightness(1.12); }
+
+  /* Shared typed-property inspector (Entities tab sh_props + Settings tab). */
+  .ti-list { display: flex; flex-direction: column; gap: 6px; }
+  .ti-group-head { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 8px 0 2px; border-top: 1px solid var(--border); }
+  .ti-group-head:first-child { padding-top: 0; border-top: 0; }
+  .ti-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel2); }
+  .ti-row.ti-dirty { border-color: var(--accent); }
+  .ti-row.ti-invalid { border-color: var(--danger); }
+  .ti-row-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ti-label-wrap { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; }
+  .ti-dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; flex: none; transition: opacity 0.12s ease; }
+  .ti-row.ti-dirty .ti-dirty-dot { opacity: 1; }
+  .ti-label { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ti-desc { color: var(--muted); font-size: 10.5px; line-height: 1.35; }
+  .ti-reset-btn { flex: none; height: 20px; padding: 0 7px; font-size: 10px; }
+  .ti-control { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .ti-toggle { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+  .ti-toggle-input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+  .ti-toggle-track { position: relative; width: 30px; height: 16px; border-radius: 999px; background: var(--border2); transition: background 0.12s ease; flex: none; }
+  .ti-toggle-track::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #ffffff; transition: transform 0.12s ease; }
+  .ti-toggle-input:checked + .ti-toggle-track { background: var(--accent); }
+  .ti-toggle-input:checked + .ti-toggle-track::after { transform: translateX(14px); }
+  .ti-toggle-input:focus-visible + .ti-toggle-track { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .ti-toggle-text { color: var(--text); min-width: 24px; }
+  .ti-slider { flex: 1 1 120px; min-width: 80px; accent-color: var(--accent); }
+  .ti-num { width: 78px; flex: 0 0 auto; padding: 3px 6px; border: 1px solid var(--border2); border-radius: 4px; background: var(--field); color: var(--text); font: inherit; font-family: Consolas, "Courier New", monospace; }
+  .ti-text, .ti-select { flex: 1 1 160px; min-width: 0; padding: 4px 7px; border: 1px solid var(--border2); border-radius: 4px; background: var(--field); color: var(--text); font: inherit; }
+  .ti-text.ti-decl { font-family: Consolas, "Courier New", monospace; }
+  .ti-kind-badge { flex: none; padding: 2px 6px; border-radius: 3px; background: var(--sel); color: var(--selText); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .ti-vec3, .ti-rgba { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+  .ti-axis { display: inline-flex; align-items: center; gap: 4px; }
+  .ti-axis-lbl { font-size: 10px; font-weight: 600; color: var(--muted); min-width: 10px; text-align: center; }
+  .ti-axis-num { width: 64px; }
+  .ti-color-swatch { width: 28px; height: 24px; padding: 1px; border: 1px solid var(--border2); border-radius: 4px; background: var(--field); cursor: pointer; flex: none; }
+  .ti-error { color: var(--dangerText); font-size: 10.5px; line-height: 1.3; }
+  .ti-empty { color: var(--muted); font-style: italic; padding: 6px 2px; }
+
+  /* Entities tab sh_props Properties section. */
+  .entity-props { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  .entity-props[hidden] { display: none; }
+  .entity-props-body { max-height: 220px; overflow-y: auto; padding-right: 2px; }
+
+  /* Settings tab: Map Settings & Editor Settings powered by the shared inspector. */
+  .settings-page { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+  .settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+  .settings-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); min-width: 0; }
+  .settings-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .settings-card-title { font-size: 12px; font-weight: 600; color: var(--text); }
+  .settings-card-note { color: var(--muted); font-size: 10.5px; line-height: 1.4; }

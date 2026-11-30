@@ -140,6 +140,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <button type="button" class="tab" role="tab" id="tab-timelines" data-tab="timelines" aria-controls="panel-timelines" aria-selected="false" tabindex="-1">Timelines</button>
     <button type="button" class="tab" role="tab" id="tab-prefabs" data-tab="prefabs" aria-controls="panel-prefabs" aria-selected="false" tabindex="-1">Prefabs</button>
     <button type="button" class="tab" role="tab" id="tab-mods" data-tab="mods" aria-controls="panel-mods" aria-selected="false" tabindex="-1">Mods</button>
+    <button type="button" class="tab" role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
   </div>
 
   <div class="content" id="panel-entities" role="tabpanel" aria-labelledby="tab-entities">
@@ -193,6 +194,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="field grow"><label>Displayname</label><input type="text" id="fDisplayname" list="fScriptNames"><datalist id="fScriptNames"></datalist></div>
         </div>
         <div class="script-note" id="fScriptNote" role="note" hidden></div>
+        <div class="entity-props" id="entityPropsSection" hidden>
+          <div class="section-label"><span>Properties</span><span class="badge" id="entityPropsBadge">0</span></div>
+          <div class="entity-props-body" id="entityPropsHost"></div>
+        </div>
         <div class="section-label"><span>Declaration</span>
           <span class="prob-count" id="probCount"></span>
           <div class="focus-head" id="focusHead"></div>
@@ -343,6 +348,40 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <div class="tl-inner-body" id="tlBody"></div>
       </div>
     </div>
+    </div>
+  </div>
+
+  <div class="content" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" style="display:none;">
+    <div class="settings-page">
+      <div class="panel-head">
+        <span class="panel-title">Settings</span>
+        <div class="panel-actions">
+          <span class="hint" id="settingsDirtyNote"></span>
+          <button type="button" class="btn" id="settingsResetBtn" disabled title="Reset all settings to their defaults">Reset defaults</button>
+          <button type="button" class="btn" id="settingsRevertBtn" disabled>Revert</button>
+          <button type="button" class="btn primary" id="settingsApplyBtn" disabled title="Apply your setting changes">Apply</button>
+        </div>
+      </div>
+      <div class="settings-scroll">
+        <div class="settings-grid">
+          <section class="settings-card" aria-labelledby="mapSettingsTitle">
+            <div class="settings-card-head">
+              <span class="settings-card-title" id="mapSettingsTitle">Map Settings</span>
+              <span class="badge" id="mapSettingsBadge">0</span>
+            </div>
+            <div class="settings-card-note" id="mapSettingsNote">Settings saved with the open map.</div>
+            <div id="mapSettingsHost"></div>
+          </section>
+          <section class="settings-card" aria-labelledby="editorSettingsTitle">
+            <div class="settings-card-head">
+              <span class="settings-card-title" id="editorSettingsTitle">Editor Settings</span>
+              <span class="badge" id="editorSettingsBadge">0</span>
+            </div>
+            <div class="settings-card-note" id="editorSettingsNote">Preferences saved for this Snapmap+ editor.</div>
+            <div id="editorSettingsHost"></div>
+          </section>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -540,6 +579,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
      disk loads it; the DLL's page has none. -->
 <script src="schema_slice.js"></script>
 <script src="decl_language.js"></script>
+<script src="typed_inspector.js"></script>
 <script src="prefab_transform.js"></script>
 <script src="prefab_viewport.js"></script>
 <script src="prefab_budget.js"></script>
@@ -2115,6 +2155,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     loaded = { decl:decl, inherit:d.inherit||'', classname:d.classname||'', displayname:d.displayname||'' };
     scriptNoteRefresh();   // a Script node, or an object a mod's script drives, says so
     refreshDecl();   // programmatic .value writes fire no 'input' event -- re-tokenize/lint/paint explicitly
+    refreshEntityProps(true);
     updateDirty();
     if (!inheritsRequested) { inheritsRequested = true; post({cmd:'enumInherits'}); }  // full inherit list, once
     post({cmd:'enumClasses', inherit: d.inherit || ''});                                // classes valid for THIS inherit
@@ -2178,7 +2219,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
     post({ cmd:'save', eid:primaryEid, decl:c.decl, classname:c.classname, inherit:c.inherit, displayname:c.displayname });
   }
-  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; refreshDecl(); updateDirty(); } }
+  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; refreshDecl(); refreshEntityProps(true); updateDirty(); } }
 
 
   // Sliding toast for the outcome of an action (kind: '', 'ok', 'warn', 'err'). The host is a polite
@@ -2291,15 +2332,23 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       } else {
         receiveEntitySetting(d);
       }
+      settingsOnConfigValue(d);
     } else if (d.kind === 'configSetResult') {
       var knownSetting = d.key === 'theme' ||
         d.key === ENTITY_SHOW_HIDDEN_KEY ||
         d.key === ENTITY_SELECTION_MODE_KEY ||
         d.key === PREFAB_OPEN_FOLDERS_KEY ||
         d.key === TIMELINE_OPEN_FOLDERS_KEY ||
-        d.key === modsTab.SCRIPTED_MAPS_KEY;
+        d.key === modsTab.SCRIPTED_MAPS_KEY ||
+        d.key === 'navmesh.enabled' ||
+        d.key === 'navmesh.preview' ||
+        d.key === 'navmesh.embed_in_saved_maps';
       if (knownSetting && d.result !== 1)
         toast("Setting changed for this session, but couldn't be saved.", 'warn');
+    } else if (d.kind === 'settingsState') {
+      settingsReceiveState(d);
+    } else if (d.kind === 'settingsApplyResult') {
+      settingsReceiveApplyResult(d);
     } else if (d.kind === 'configStatus') {
       if (d.flags & 1)
         toast('Your settings file was damaged. Snapmap+ backed it up and restored defaults.', 'warn');
@@ -3436,6 +3485,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
   });
   ['declText','fDisplayname'].forEach(function(id){ document.getElementById(id).addEventListener('input', updateDirty); });
+  document.getElementById('declText').addEventListener('input', function(){ if (!entityPropsSyncing) refreshEntityProps(false); });
   // the decl checker's schema scope follows the Classname field -- re-lint on typing (a combo PICK sets
   // .value programmatically, no 'input' event, so the classCombo onPick below also calls refreshDecl)
   document.getElementById('fClassname').addEventListener('input', refreshDecl);
@@ -3935,7 +3985,347 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                       (prefabs && Object.keys(prefabMods).length > 0));
   }
 
-  // top-level tab switching (Entities / Prefabs / Timelines / Assets / Mods)
+  // ---- Shared Typed-Property Inspector: Entities sh_props + Map & Editor Settings ----
+  var entityPropsInspector = null;
+  var entityPropsSyncing = false;
+  var logicNodeSchemas = {};
+
+  function lookupLogicNodeSchema(inherit) {
+    if (!inherit) return null;
+    if (logicNodeSchemas[inherit]) return logicNodeSchemas[inherit];
+    var lower = String(inherit).toLowerCase();
+    for (var k in logicNodeSchemas) {
+      if (Object.prototype.hasOwnProperty.call(logicNodeSchemas, k) && k.toLowerCase() === lower) {
+        return logicNodeSchemas[k];
+      }
+    }
+    return null;
+  }
+
+  function refreshEntityProps(resetBase) {
+    var section = document.getElementById('entityPropsSection');
+    var host = document.getElementById('entityPropsHost');
+    var badge = document.getElementById('entityPropsBadge');
+    if (!section || !host || typeof SnapmapTypedInspector === 'undefined') return;
+    var declText = document.getElementById('declText').value;
+    var inherit = document.getElementById('fInherit').value;
+    var schema = lookupLogicNodeSchema(inherit);
+    var extracted = SnapmapTypedInspector.declProps.extractShProps(declText, schema);
+    if (!extracted.active) {
+      section.hidden = true;
+      if (badge) badge.textContent = '0';
+      if (entityPropsInspector) entityPropsInspector.setState([], {}, true);
+      return;
+    }
+    section.hidden = false;
+    if (badge) badge.textContent = String(extracted.fields.length);
+    if (!entityPropsInspector) {
+      entityPropsInspector = SnapmapTypedInspector.mount(host, {
+        document: document,
+        fields: extracted.fields,
+        values: extracted.values,
+        showGroups: false,
+        emptyText: 'No properties on this entity.',
+        onChange: function (key, value, model) {
+          entityPropsSyncing = true;
+          try {
+            var field = model.getField(key);
+            var ta = document.getElementById('declText');
+            ta.value = SnapmapTypedInspector.declProps.updateShPropKey(ta.value, key, value, field);
+            refreshDecl();
+            updateDirty();
+          } finally {
+            entityPropsSyncing = false;
+          }
+        }
+      });
+    } else {
+      var prevFields = entityPropsInspector.getModel().getFields();
+      var sameShape = !resetBase && prevFields.length === extracted.fields.length;
+      if (sameShape) {
+        for (var i = 0; i < prevFields.length; i++) {
+          if (prevFields[i].key !== extracted.fields[i].key || prevFields[i].type !== extracted.fields[i].type) {
+            sameShape = false;
+            break;
+          }
+        }
+      }
+      if (sameShape) entityPropsInspector.syncValues(extracted.values);
+      else entityPropsInspector.setState(extracted.fields, extracted.values, resetBase !== false);
+    }
+  }
+
+  var BUILTIN_EDITOR_SETTINGS = [
+    {
+      key: 'theme',
+      label: 'Appearance',
+      description: 'Color theme for the Snapmap+ window.',
+      group: 'Window',
+      type: 'enum',
+      options: [
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' }
+      ],
+      defaultValue: 'light'
+    },
+    {
+      key: ENTITY_SHOW_HIDDEN_KEY,
+      label: 'Show hidden entities',
+      description: 'Include hidden editor helper objects in the Entities list.',
+      group: 'Entities',
+      type: 'bool',
+      defaultValue: false
+    },
+    {
+      key: ENTITY_SELECTION_MODE_KEY,
+      label: '3D selection link',
+      description: 'How entity selection syncs between this window and the 3D view.',
+      group: 'Entities',
+      type: 'enum',
+      options: [
+        { value: 'off', label: 'Independent' },
+        { value: 'follow', label: 'Follow 3D selection' },
+        { value: 'select_in_3d', label: 'Select in 3D view' }
+      ],
+      defaultValue: 'off'
+    },
+    {
+      key: 'navmesh.enabled',
+      label: 'Custom navigation',
+      description: 'Serve custom navigation data saved with the map.',
+      group: 'Navigation',
+      type: 'bool',
+      defaultValue: true
+    },
+    {
+      key: 'navmesh.preview',
+      label: 'Navigation preview',
+      description: 'Draw custom navigation floors in the editor.',
+      group: 'Navigation',
+      type: 'bool',
+      defaultValue: true
+    },
+    {
+      key: 'navmesh.embed_in_saved_maps',
+      label: 'Keep navigation on save',
+      description: 'Store custom navigation data inside saved maps.',
+      group: 'Navigation',
+      type: 'bool',
+      defaultValue: true
+    },
+    {
+      key: modsTab.SCRIPTED_MAPS_KEY,
+      label: 'Allow scripted mods',
+      description: 'Allow playing maps whose mods include custom scripts.',
+      group: 'Playing',
+      type: 'bool',
+      defaultValue: true
+    }
+  ];
+  var BUILTIN_EDITOR_KEYS = {};
+  BUILTIN_EDITOR_SETTINGS.forEach(function (f) { BUILTIN_EDITOR_KEYS[f.key] = true; });
+
+  var settingsBuiltinValues = {
+    theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+    'entities.show_hidden': false,
+    'entities.selection_mode': 'off',
+    'navmesh.enabled': true,
+    'navmesh.preview': true,
+    'navmesh.embed_in_saved_maps': true,
+    'mods.scripted_maps': true
+  };
+  var settingsModMapFields = [];
+  var settingsModEditorFields = [];
+  var settingsMapOpen = false;
+  var settingsNavRequested = false;
+  var mapSettingsInspector = null;
+  var editorSettingsInspector = null;
+
+  function settingsUpdateButtons() {
+    var mapModel = mapSettingsInspector ? mapSettingsInspector.getModel() : null;
+    var edModel = editorSettingsInspector ? editorSettingsInspector.getModel() : null;
+    var dirty = (mapModel && mapModel.isDirty()) || (edModel && edModel.isDirty());
+    var hasErr = (mapModel && mapModel.hasErrors()) || (edModel && edModel.hasErrors());
+    var anyNotDefault = false;
+    [mapModel, edModel].forEach(function (m) {
+      if (!m) return;
+      m.getFields().forEach(function (f) {
+        if (!f.readOnly && !m.isFieldAtDefault(f.key)) anyNotDefault = true;
+      });
+    });
+    var applyBtn = document.getElementById('settingsApplyBtn');
+    var revertBtn = document.getElementById('settingsRevertBtn');
+    var resetBtn = document.getElementById('settingsResetBtn');
+    var dirtyNote = document.getElementById('settingsDirtyNote');
+    if (applyBtn) applyBtn.disabled = !dirty || hasErr;
+    if (revertBtn) revertBtn.disabled = !dirty;
+    if (resetBtn) resetBtn.disabled = !anyNotDefault;
+    if (dirtyNote) dirtyNote.textContent = hasErr ? 'fix invalid values' : (dirty ? 'unsaved changes' : '');
+  }
+
+  function settingsRebuildInspectors(resetBase) {
+    if (typeof SnapmapTypedInspector === 'undefined') return;
+    var mapHost = document.getElementById('mapSettingsHost');
+    var edHost = document.getElementById('editorSettingsHost');
+    var mapBadge = document.getElementById('mapSettingsBadge');
+    var edBadge = document.getElementById('editorSettingsBadge');
+    var mapNote = document.getElementById('mapSettingsNote');
+
+    var mapValues = {};
+    settingsModMapFields.forEach(function (f) {
+      if (f.value !== undefined) mapValues[f.key] = f.value;
+    });
+    var allEditorFields = BUILTIN_EDITOR_SETTINGS.concat(settingsModEditorFields);
+    var edValues = Object.assign({}, settingsBuiltinValues);
+    settingsModEditorFields.forEach(function (f) {
+      if (f.value !== undefined) edValues[f.key] = f.value;
+    });
+
+    if (mapBadge) mapBadge.textContent = String(settingsModMapFields.length);
+    if (edBadge) edBadge.textContent = String(allEditorFields.length);
+    if (mapNote) {
+      mapNote.textContent = settingsModMapFields.length
+        ? (settingsMapOpen ? 'Settings saved with the open map.' : 'Open a map to save map settings.')
+        : 'No custom map settings are declared by your active mods.';
+    }
+
+    if (mapHost) {
+      if (!mapSettingsInspector) {
+        mapSettingsInspector = SnapmapTypedInspector.mount(mapHost, {
+          document: document,
+          fields: settingsModMapFields,
+          values: mapValues,
+          showGroups: true,
+          emptyText: 'No custom map settings for this map.',
+          onChange: function () { settingsUpdateButtons(); },
+          onDirtyChange: function () { settingsUpdateButtons(); }
+        });
+      } else {
+        mapSettingsInspector.setState(settingsModMapFields, mapValues, resetBase !== false);
+      }
+    }
+    if (edHost) {
+      if (!editorSettingsInspector) {
+        editorSettingsInspector = SnapmapTypedInspector.mount(edHost, {
+          document: document,
+          fields: allEditorFields,
+          values: edValues,
+          showGroups: true,
+          emptyText: 'No editor settings available.',
+          onChange: function () { settingsUpdateButtons(); },
+          onDirtyChange: function () { settingsUpdateButtons(); }
+        });
+      } else {
+        editorSettingsInspector.setState(allEditorFields, edValues, resetBase !== false);
+      }
+    }
+    settingsUpdateButtons();
+  }
+
+  function settingsOnConfigValue(d) {
+    if (!d || d.result !== 1 || !BUILTIN_EDITOR_KEYS[d.key]) return;
+    try {
+      var parsed = JSON.parse(d.valueJson);
+      settingsBuiltinValues[d.key] = parsed;
+      if (editorSettingsInspector && !editorSettingsInspector.getModel().isFieldDirty(d.key)) {
+        var patch = {};
+        patch[d.key] = parsed;
+        editorSettingsInspector.syncValues(patch);
+        editorSettingsInspector.getModel().commit();
+        editorSettingsInspector.refreshAll();
+        settingsUpdateButtons();
+      }
+    } catch (e) {}
+  }
+
+  function settingsReceiveState(d) {
+    settingsMapOpen = !!d.mapOpen;
+    settingsModMapFields = Array.isArray(d.mapSettings) ? d.mapSettings : [];
+    settingsModEditorFields = Array.isArray(d.editorSettings) ? d.editorSettings : [];
+    if (d.logicNodeSchemas && typeof d.logicNodeSchemas === 'object') {
+      logicNodeSchemas = d.logicNodeSchemas;
+      if (loaded) refreshEntityProps(false);
+    }
+    settingsRebuildInspectors(true);
+  }
+
+  function settingsReceiveApplyResult(d) {
+    if (!d) return;
+    if (d.ok) {
+      toast('Settings saved.', 'ok');
+    } else {
+      toast(d.error || 'Settings could not be saved.', 'warn');
+    }
+  }
+
+  function refreshSettingsTab() {
+    if (!settingsNavRequested) {
+      settingsNavRequested = true;
+      configGet('navmesh.enabled');
+      configGet('navmesh.preview');
+      configGet('navmesh.embed_in_saved_maps');
+    }
+    settingsRebuildInspectors(false);
+    post({ cmd: 'settingsLoad' });
+  }
+
+  (function bindSettingsActions() {
+    var applyBtn = document.getElementById('settingsApplyBtn');
+    var revertBtn = document.getElementById('settingsRevertBtn');
+    var resetBtn = document.getElementById('settingsResetBtn');
+    if (applyBtn) applyBtn.addEventListener('click', function () {
+      var mapChanges = mapSettingsInspector ? mapSettingsInspector.getModel().getDirtyChanges() : {};
+      var edChanges = editorSettingsInspector ? editorSettingsInspector.getModel().getDirtyChanges() : {};
+      var modEditorChanges = {};
+      var builtinChanged = false;
+      for (var k in edChanges) {
+        if (!Object.prototype.hasOwnProperty.call(edChanges, k)) continue;
+        var v = edChanges[k];
+        if (BUILTIN_EDITOR_KEYS[k]) {
+          builtinChanged = true;
+          settingsBuiltinValues[k] = v;
+          if (k === 'theme') {
+            applyTheme(v === 'dark', true);
+          } else if (k === ENTITY_SHOW_HIDDEN_KEY) {
+            document.getElementById('showHidden').checked = !!v;
+            renderList();
+            configSet(k, !!v);
+          } else if (k === ENTITY_SELECTION_MODE_KEY) {
+            applyEntitySelectionMode(v, true);
+            configSet(k, v);
+          } else if (k === modsTab.SCRIPTED_MAPS_KEY) {
+            modsUi.setScriptedMaps(!!v);
+            configSet(k, !!v);
+          } else {
+            configSet(k, v);
+          }
+        } else {
+          modEditorChanges[k] = v;
+        }
+      }
+      var hasMapChanges = Object.keys(mapChanges).length > 0;
+      var hasModEdChanges = Object.keys(modEditorChanges).length > 0;
+      if (hasMapChanges) post({ cmd: 'settingsApply', scope: 'map', changes: mapChanges });
+      if (hasModEdChanges) post({ cmd: 'settingsApply', scope: 'editor', changes: modEditorChanges });
+      if (mapSettingsInspector) { mapSettingsInspector.getModel().commit(); mapSettingsInspector.refreshAll(); }
+      if (editorSettingsInspector) { editorSettingsInspector.getModel().commit(); editorSettingsInspector.refreshAll(); }
+      settingsUpdateButtons();
+      if (builtinChanged && !hasMapChanges && !hasModEdChanges) toast('Settings saved.', 'ok');
+    });
+    if (revertBtn) revertBtn.addEventListener('click', function () {
+      if (mapSettingsInspector) { mapSettingsInspector.getModel().revert(); mapSettingsInspector.refreshAll(); }
+      if (editorSettingsInspector) { editorSettingsInspector.getModel().revert(); editorSettingsInspector.refreshAll(); }
+      settingsUpdateButtons();
+    });
+    if (resetBtn) resetBtn.addEventListener('click', function () {
+      if (mapSettingsInspector) { mapSettingsInspector.getModel().resetAll(); mapSettingsInspector.refreshAll(); }
+      if (editorSettingsInspector) { editorSettingsInspector.getModel().resetAll(); editorSettingsInspector.refreshAll(); }
+      settingsUpdateButtons();
+    });
+    settingsRebuildInspectors(true);
+  }());
+
+  // top-level tab switching (Entities / Prefabs / Timelines / Assets / Mods / Settings)
   var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tabstrip .tab'));
   document.querySelector('.tabstrip').addEventListener('keydown', function(e){
     var next = pageKeys.tabKey(tabButtons, document.activeElement, e.key);
@@ -3954,10 +4344,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         t.setAttribute('tabindex', on ? '0' : '-1');
       });
       var which = this.getAttribute('data-tab');
-      ['entities','prefabs','timelines','assets','mods'].forEach(function(name){
+      ['entities','prefabs','timelines','assets','mods','settings'].forEach(function(name){
         document.getElementById('panel-' + name).style.display = (name === which) ? 'flex' : 'none';
       });
       queueSplitConstrain();
+      if (which === 'settings') refreshSettingsTab();
       if (which === 'prefabs') {
         post({cmd:'listPrefabs'});
         // The Limits table is asked for once; the host re-sends it after each palette rebuild.

@@ -23,6 +23,147 @@ static int synthetic_main(void)
     assert(sh_settings_tab_wrap(2,0,2)==0);
     assert(sh_settings_tab_wrap(INT_MAX,1,3)>=0&&sh_settings_tab_wrap(INT_MIN,-1,3)>=0);
     assert(sh_settings_tab_wrap(5,0,0)==0);
+
+    /* Typed setting types, validation, clamping, and JSON round-trip for all 8 types. */
+    {
+        sh_setting_type t;
+        sh_setting_value v, copy, parsed;
+        sh_setting_range r;
+        sh_setting_option *opts = NULL;
+        size_t opt_n = 0, json_len = 0;
+        char *json;
+
+        assert(sh_setting_type_parse("bool", &t) && t == SH_SETTING_BOOL && !strcmp(sh_setting_type_name(t), "bool"));
+        assert(sh_setting_type_parse("boolean", &t) && t == SH_SETTING_BOOL);
+        assert(sh_setting_type_parse("int", &t) && t == SH_SETTING_INT && !strcmp(sh_setting_type_name(t), "int"));
+        assert(sh_setting_type_parse("integer", &t) && t == SH_SETTING_INT);
+        assert(sh_setting_type_parse("float", &t) && t == SH_SETTING_FLOAT && !strcmp(sh_setting_type_name(t), "float"));
+        assert(sh_setting_type_parse("number", &t) && t == SH_SETTING_FLOAT);
+        assert(sh_setting_type_parse("string", &t) && t == SH_SETTING_STRING);
+        assert(sh_setting_type_parse("enum", &t) && t == SH_SETTING_ENUM);
+        assert(sh_setting_type_parse("vec3", &t) && t == SH_SETTING_VEC3);
+        assert(sh_setting_type_parse("color", &t) && t == SH_SETTING_COLOR);
+        assert(sh_setting_type_parse("decl", &t) && t == SH_SETTING_DECL);
+        assert(sh_setting_type_parse("asset", &t) && t == SH_SETTING_DECL);
+        assert(!sh_setting_type_parse("unknown", &t) && !sh_setting_type_parse("", &t));
+
+        /* bool */
+        sh_setting_value_init(&v, SH_SETTING_BOOL);
+        assert(sh_setting_value_parse_json(SH_SETTING_BOOL, "true", 4, NULL, NULL, 0, &v) && v.b == 1);
+        assert(!sh_setting_validate_json_value(SH_SETTING_BOOL, "1", 1, NULL, NULL, 0));
+        json = sh_setting_value_to_json(&v, &json_len);
+        assert(json && !strcmp(json, "true") && json_len == 4);
+        free(json);
+        sh_setting_value_free(&v);
+
+        /* int with range + clamp */
+        memset(&r, 0, sizeof r);
+        r.has_min = 1; r.min = 1; r.has_max = 1; r.max = 20; r.has_step = 1; r.step = 1;
+        sh_setting_value_init(&v, SH_SETTING_INT);
+        assert(sh_setting_value_parse_json(SH_SETTING_INT, "12", 2, &r, NULL, 0, &v) && v.i == 12);
+        assert(!sh_setting_validate_json_value(SH_SETTING_INT, "12.5", 4, &r, NULL, 0));
+        assert(!sh_setting_validate_json_value(SH_SETTING_INT, "25", 2, &r, NULL, 0));
+        v.i = 99;
+        assert(sh_setting_value_clamp(&v, &r) && v.i == 20);
+        v.i = -5;
+        assert(sh_setting_value_clamp(&v, &r) && v.i == 1);
+        json = sh_setting_value_to_json(&v, NULL);
+        assert(json && !strcmp(json, "1"));
+        free(json);
+        sh_setting_value_free(&v);
+
+        /* float with range + clamp */
+        r.min = 0.25; r.max = 4.0; r.step = 0.05;
+        sh_setting_value_init(&v, SH_SETTING_FLOAT);
+        assert(sh_setting_value_parse_json(SH_SETTING_FLOAT, "1.75", 4, &r, NULL, 0, &v) && fabs(v.f - 1.75) < 1e-9);
+        assert(!sh_setting_validate_json_value(SH_SETTING_FLOAT, "5.0", 3, &r, NULL, 0));
+        v.f = 10.0;
+        assert(sh_setting_value_clamp(&v, &r) && fabs(v.f - 4.0) < 1e-9);
+        json = sh_setting_value_to_json(&v, NULL);
+        assert(json && !strcmp(json, "4"));
+        free(json);
+        sh_setting_value_free(&v);
+
+        /* string with escapes */
+        {
+            static const char raw_str[] = "\"Hold \\\"Gate\\\"\"";
+            sh_setting_value_init(&v, SH_SETTING_STRING);
+            sh_setting_value_init(&copy, SH_SETTING_STRING);
+            sh_setting_value_init(&parsed, SH_SETTING_STRING);
+            assert(sh_setting_value_parse_json(SH_SETTING_STRING, raw_str, strlen(raw_str), NULL, NULL, 0, &v));
+            assert(v.s && !strcmp(v.s, "Hold \"Gate\""));
+            assert(sh_setting_value_copy(&copy, &v) && sh_setting_value_equal(&copy, &v));
+            json = sh_setting_value_to_json(&v, &json_len);
+            assert(json && sh_setting_value_parse_json(SH_SETTING_STRING, json, json_len, NULL, NULL, 0, &parsed));
+            assert(sh_setting_value_equal(&v, &parsed));
+            free(json);
+            sh_setting_value_free(&v);
+            sh_setting_value_free(&copy);
+            sh_setting_value_free(&parsed);
+        }
+
+        /* enum with labeled options and plain options */
+        {
+            static const char raw_opts[] = "[{\"value\":\"normal\",\"label\":\"Normal\"},{\"value\":\"hard\",\"label\":\"Hard\"}]";
+            assert(sh_setting_parse_options_json(raw_opts, strlen(raw_opts), &opts, &opt_n) && opt_n == 2);
+            assert(!strcmp(opts[0].value, "normal") && !strcmp(opts[1].label, "Hard"));
+            sh_setting_value_init(&v, SH_SETTING_ENUM);
+            assert(sh_setting_value_parse_json(SH_SETTING_ENUM, "\"hard\"", 6, NULL, opts, opt_n, &v));
+            assert(!sh_setting_validate_json_value(SH_SETTING_ENUM, "\"ultra\"", 7, NULL, opts, opt_n));
+            sh_setting_value_free(&v);
+            sh_setting_free_options(opts, opt_n);
+            opts = NULL; opt_n = 0;
+            /* duplicate enum options rejected */
+            assert(!sh_setting_parse_options_json("[\"a\",\"a\"]", 9, &opts, &opt_n));
+            assert(!sh_setting_parse_options_json("[]", 2, &opts, &opt_n));
+        }
+
+        /* vec3 */
+        {
+            static const char raw_v3[] = "{\"x\":1.5,\"y\":-2,\"z\":64}";
+            static const char bad_v3[] = "{\"x\":1,\"y\":2}";
+            sh_setting_value_init(&v, SH_SETTING_VEC3);
+            sh_setting_value_init(&parsed, SH_SETTING_VEC3);
+            assert(sh_setting_value_parse_json(SH_SETTING_VEC3, raw_v3, strlen(raw_v3), NULL, NULL, 0, &v));
+            assert(fabs(v.v3.x - 1.5) < 1e-9 && fabs(v.v3.y + 2.0) < 1e-9 && fabs(v.v3.z - 64.0) < 1e-9);
+            assert(!sh_setting_validate_json_value(SH_SETTING_VEC3, bad_v3, strlen(bad_v3), NULL, NULL, 0));
+            json = sh_setting_value_to_json(&v, &json_len);
+            assert(json && sh_setting_value_parse_json(SH_SETTING_VEC3, json, json_len, NULL, NULL, 0, &parsed));
+            assert(sh_setting_value_equal(&v, &parsed));
+            free(json);
+            sh_setting_value_free(&v);
+            sh_setting_value_free(&parsed);
+        }
+
+        /* color (optional alpha defaults to 1, out-of-range rejected, clamp works) */
+        {
+            static const char raw_col[] = "{\"r\":0.2,\"g\":0.5,\"b\":1}";
+            static const char bad_col[] = "{\"r\":1.5,\"g\":0,\"b\":0,\"a\":1}";
+            sh_setting_value_init(&v, SH_SETTING_COLOR);
+            sh_setting_value_init(&parsed, SH_SETTING_COLOR);
+            assert(sh_setting_value_parse_json(SH_SETTING_COLOR, raw_col, strlen(raw_col), NULL, NULL, 0, &v));
+            assert(fabs(v.col.a - 1.0) < 1e-9);
+            assert(!sh_setting_validate_json_value(SH_SETTING_COLOR, bad_col, strlen(bad_col), NULL, NULL, 0));
+            v.col.r = 2.0; v.col.b = -0.5;
+            assert(sh_setting_value_clamp(&v, NULL) && fabs(v.col.r - 1.0) < 1e-9 && fabs(v.col.b) < 1e-9);
+            json = sh_setting_value_to_json(&v, &json_len);
+            assert(json && sh_setting_value_parse_json(SH_SETTING_COLOR, json, json_len, NULL, NULL, 0, &parsed));
+            assert(sh_setting_value_equal(&v, &parsed));
+            free(json);
+            sh_setting_value_free(&v);
+            sh_setting_value_free(&parsed);
+        }
+
+        /* decl/asset */
+        {
+            static const char raw_decl[] = "\"textures/sky/mars\"";
+            sh_setting_value_init(&v, SH_SETTING_DECL);
+            assert(sh_setting_value_parse_json(SH_SETTING_DECL, raw_decl, strlen(raw_decl), NULL, NULL, 0, &v));
+            assert(v.s && !strcmp(v.s, "textures/sky/mars"));
+            sh_setting_value_free(&v);
+        }
+    }
+
     printf("settings_tab_test: all passed\n");
     return 0;
 }

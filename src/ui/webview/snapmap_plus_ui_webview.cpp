@@ -4158,6 +4158,25 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 _snwprintf_s(m, _countof(m), _TRUNCATE,
                     L"{\"kind\":\"clearStackResult\",\"result\":%d,\"count\":%d}", ok ? 1 : 0, had);
                 ui_post_json(m);
+            } else if (cmd == L"settingsLoad") {
+                bool map_open = false;
+                if (SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
+                    sh_module_prefab_call call = {};
+                    call.op = SH_MODULE_PREFAB_STATE;
+                    if (g_iface->vtbl->module_prefab(g_iface, &call))
+                        map_open = call.map_open != 0;
+                }
+                std::wstring m = L"{\"kind\":\"settingsState\",\"mapOpen\":";
+                m += map_open ? L"true" : L"false";
+                m += L",\"mapSettings\":[],\"editorSettings\":[]}";
+                ui_post_json(m.c_str());
+            } else if (cmd == L"settingsApply") {
+                std::wstring scope;
+                sh_webview_json::get_string(json, L"scope", scope);
+                std::wstring m = L"{\"kind\":\"settingsApplyResult\",\"scope\":\"";
+                m += sh_webview_json::escape_wide(sh_webview_json::to_utf8(scope).c_str());
+                m += L"\",\"ok\":true}";
+                ui_post_json(m.c_str());
             } else if (cmd == L"save") {
                 int eid = -1; sh_webview_json::get_int(json, L"eid", &eid);
                 std::wstring decl, cls, inh, dnm;

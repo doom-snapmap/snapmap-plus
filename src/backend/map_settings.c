@@ -215,18 +215,136 @@ int sh_map_settings_bool(const char *salt, const char *id, int default_value)
     return result;
 }
 
-int sh_map_settings_apply_bools(const sh_json_object *changes)
+int sh_map_settings_get_value(const char *salt, const char *id, sh_setting_type type,
+                              const sh_setting_range *range,
+                              const sh_setting_option *options, size_t option_count,
+                              const sh_setting_value *default_value, sh_setting_value *out)
+{
+    char *key;
+    const char *raw;
+    int authored = 0;
+    if (!out) return 0;
+    sh_setting_value_init(out, type);
+    if (default_value && default_value->type == type) (void)sh_setting_value_copy(out, default_value);
+    if (!salt || !id) return 0;
+    key = sh_textf("%s/%s", salt, id);
+    if (!key) return 0;
+    AcquireSRWLockShared(&g_lock);
+    raw = sh_json_object_get(&g_values, key);
+    if (raw) {
+        sh_setting_value parsed;
+        sh_setting_value_init(&parsed, type);
+        if (sh_setting_value_parse_json(type, raw, strlen(raw), range, options, option_count, &parsed)) {
+            sh_setting_value_free(out);
+            *out = parsed;
+            authored = 1;
+        } else {
+            sh_setting_value_free(&parsed);
+        }
+    }
+    ReleaseSRWLockShared(&g_lock);
+    free(key);
+    return authored;
+}
+
+long long sh_map_settings_int(const char *salt, const char *id, long long default_value)
+{
+    sh_setting_value def, out;
+    long long result;
+    sh_setting_value_init(&def, SH_SETTING_INT);
+    def.i = default_value;
+    sh_setting_value_init(&out, SH_SETTING_INT);
+    (void)sh_map_settings_get_value(salt, id, SH_SETTING_INT, NULL, NULL, 0, &def, &out);
+    result = out.i;
+    sh_setting_value_free(&out);
+    return result;
+}
+
+double sh_map_settings_float(const char *salt, const char *id, double default_value)
+{
+    sh_setting_value def, out;
+    double result;
+    sh_setting_value_init(&def, SH_SETTING_FLOAT);
+    def.f = default_value;
+    sh_setting_value_init(&out, SH_SETTING_FLOAT);
+    (void)sh_map_settings_get_value(salt, id, SH_SETTING_FLOAT, NULL, NULL, 0, &def, &out);
+    result = out.f;
+    sh_setting_value_free(&out);
+    return result;
+}
+
+char *sh_map_settings_string(const char *salt, const char *id, const char *default_value)
+{
+    sh_setting_value def, out;
+    char *result;
+    sh_setting_value_init(&def, SH_SETTING_STRING);
+    def.s = (char *)(default_value ? default_value : "");
+    sh_setting_value_init(&out, SH_SETTING_STRING);
+    (void)sh_map_settings_get_value(salt, id, SH_SETTING_STRING, NULL, NULL, 0, &def, &out);
+    result = out.s ? out.s : sh_text("");
+    return result;
+}
+
+int sh_map_settings_vec3(const char *salt, const char *id, sh_setting_vec3 default_value, sh_setting_vec3 *out)
+{
+    sh_setting_value def, val;
+    int authored;
+    if (!out) return 0;
+    sh_setting_value_init(&def, SH_SETTING_VEC3);
+    def.v3 = default_value;
+    sh_setting_value_init(&val, SH_SETTING_VEC3);
+    authored = sh_map_settings_get_value(salt, id, SH_SETTING_VEC3, NULL, NULL, 0, &def, &val);
+    *out = val.v3;
+    sh_setting_value_free(&val);
+    return authored;
+}
+
+int sh_map_settings_color(const char *salt, const char *id, sh_setting_color default_value, sh_setting_color *out)
+{
+    sh_setting_value def, val;
+    int authored;
+    if (!out) return 0;
+    sh_setting_value_init(&def, SH_SETTING_COLOR);
+    def.col = default_value;
+    sh_setting_value_init(&val, SH_SETTING_COLOR);
+    authored = sh_map_settings_get_value(salt, id, SH_SETTING_COLOR, NULL, NULL, 0, &def, &val);
+    *out = val.col;
+    sh_setting_value_free(&val);
+    return authored;
+}
+
+char *sh_map_settings_get_json(const char *salt, const char *id)
+{
+    char *key, *copy = NULL;
+    const char *raw;
+    if (!salt || !id) return NULL;
+    key = sh_textf("%s/%s", salt, id);
+    if (!key) return NULL;
+    AcquireSRWLockShared(&g_lock);
+    raw = sh_json_object_get(&g_values, key);
+    if (raw) copy = sh_text(raw);
+    ReleaseSRWLockShared(&g_lock);
+    free(key);
+    return copy;
+}
+
+int sh_map_settings_apply_values(const sh_json_object *changes)
 {
     sh_json_object next = {0};
-    size_t i, pass;
+    size_t i;
     int ok = 0;
+    if (!changes) return 0;
     AcquireSRWLockExclusive(&g_lock);
-    for (pass = 0; pass < 2; ++pass) {
-        const sh_json_object *src = pass ? changes : &g_values;
-        for (i = 0; i < src->count; ++i) {
-            const sh_json_member *m = &src->members[i];
-            if (!sh_json_object_set_n(&next, m->key, m->key_length, m->value_json, 8)) goto done;
-        }
+    for (i = 0; i < g_values.count; ++i) {
+        const sh_json_member *m = &g_values.members[i];
+        const char *override = sh_json_object_get(changes, m->key);
+        if (override && !strcmp(override, "null")) continue;
+        if (!sh_json_object_set_n(&next, m->key, m->key_length, m->value_json, 8)) goto done;
+    }
+    for (i = 0; i < changes->count; ++i) {
+        const sh_json_member *m = &changes->members[i];
+        if (!strcmp(m->value_json, "null")) continue;
+        if (!sh_json_object_set_n(&next, m->key, m->key_length, m->value_json, 8)) goto done;
     }
     sh_json_object_free(&g_values);
     g_values = next;
@@ -236,6 +354,24 @@ done:
     ReleaseSRWLockExclusive(&g_lock);
     sh_json_object_free(&next);
     return ok;
+}
+
+int sh_map_settings_apply_bools(const sh_json_object *changes)
+{
+    return sh_map_settings_apply_values(changes);
+}
+
+char *sh_map_settings_snapshot_json(size_t *out_len)
+{
+    char *out;
+    size_t n = 0;
+    if (out_len) *out_len = 0;
+    AcquireSRWLockShared(&g_lock);
+    if (g_values.count) out = sh_json_serialize_object(&g_values, 0, &n);
+    else { out = sh_text("{}"); n = out ? 2 : 0; }
+    ReleaseSRWLockShared(&g_lock);
+    if (out && out_len) *out_len = n;
+    return out;
 }
 
 void sh_map_settings_reset(void)

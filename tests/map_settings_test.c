@@ -233,6 +233,78 @@ int main(void)
         HeapFree(GetProcessHeap(), 0, b);
         HeapFree(GetProcessHeap(), 0, saved);
     }
+
+    /* Non-boolean typed map settings: all 8 types round-trip through save/load,
+     * typed getters, snapshot JSON, and null reset-to-default. */
+    {
+        const char bare[] = MAP("0", "");
+        sh_json_object changes = {0};
+        sh_setting_vec3 def_v3 = {1.0, 2.0, 3.0}, got_v3;
+        sh_setting_color def_col = {0.1, 0.2, 0.3, 1.0}, got_col;
+        char *saved, *str, *snap, *raw;
+        size_t len = 0, snap_len = 0;
+
+        sh_map_settings_reset();
+        assert(sh_json_object_set(&changes, "cccccccc/enabled", "true", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/waves", "12", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/damage", "1.75", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/banner", "\"Arena \\\"One\\\"\"", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/mode", "\"hard\"", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/wind", "{\"x\":10,\"y\":-5.5,\"z\":2}", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/tint", "{\"r\":0.8,\"g\":0.4,\"b\":0.2,\"a\":0.9}", 4));
+        assert(sh_json_object_set(&changes, "cccccccc/sky", "\"textures/sky/mars\"", 4));
+        assert(sh_map_settings_apply_values(&changes));
+        sh_json_object_free(&changes);
+
+        assert(sh_map_settings_bool("cccccccc", "enabled", 0) == 1);
+        assert(sh_map_settings_int("cccccccc", "waves", 3) == 12);
+        assert(sh_map_settings_float("cccccccc", "damage", 1.0) > 1.74 && sh_map_settings_float("cccccccc", "damage", 1.0) < 1.76);
+        str = sh_map_settings_string("cccccccc", "banner", "default");
+        assert(str && !strcmp(str, "Arena \"One\""));
+        free(str);
+        str = sh_map_settings_string("cccccccc", "mode", "normal");
+        assert(str && !strcmp(str, "hard"));
+        free(str);
+        str = sh_map_settings_string("cccccccc", "sky", "");
+        assert(str && !strcmp(str, "textures/sky/mars"));
+        free(str);
+        assert(sh_map_settings_vec3("cccccccc", "wind", def_v3, &got_v3) == 1);
+        assert(got_v3.x == 10.0 && got_v3.y == -5.5 && got_v3.z == 2.0);
+        assert(sh_map_settings_color("cccccccc", "tint", def_col, &got_col) == 1);
+        assert(got_col.r > 0.79 && got_col.g > 0.39 && got_col.b > 0.19 && got_col.a > 0.89);
+        /* Wrong type falls back cleanly to default. */
+        assert(sh_map_settings_int("cccccccc", "banner", 99) == 99);
+        assert(sh_map_settings_vec3("cccccccc", "missing", def_v3, &got_v3) == 0 && got_v3.z == 3.0);
+
+        snap = sh_map_settings_snapshot_json(&snap_len);
+        assert(snap && snap_len == strlen(snap) && strstr(snap, "cccccccc/wind") && strstr(snap, "cccccccc/tint"));
+        free(snap);
+
+        saved = sh_map_settings_on_save(bare, strlen(bare), &len);
+        assert(saved && valid(saved) && len == strlen(saved));
+        sh_map_settings_reset();
+        assert(sh_map_settings_int("cccccccc", "waves", 3) == 3);
+
+        prepare_map_settings(saved, len);
+        sh_map_settings_loaded(1);
+        assert(sh_map_settings_bool("cccccccc", "enabled", 0) == 1);
+        assert(sh_map_settings_int("cccccccc", "waves", 3) == 12);
+        assert(sh_map_settings_vec3("cccccccc", "wind", def_v3, &got_v3) == 1 && got_v3.y == -5.5);
+        assert(sh_map_settings_color("cccccccc", "tint", def_col, &got_col) == 1 && got_col.a > 0.89);
+        raw = sh_map_settings_get_json("cccccccc", "sky");
+        assert(raw && !strcmp(raw, "\"textures/sky/mars\""));
+        free(raw);
+
+        /* Null removes a key back to its default without disturbing siblings. */
+        assert(sh_json_object_set(&changes, "cccccccc/waves", "null", 4));
+        assert(sh_map_settings_apply_values(&changes));
+        sh_json_object_free(&changes);
+        assert(sh_map_settings_int("cccccccc", "waves", 3) == 3);
+        assert(sh_map_settings_bool("cccccccc", "enabled", 0) == 1);
+
+        HeapFree(GetProcessHeap(), 0, saved);
+        sh_map_settings_reset();
+    }
     puts("map_settings_test: passed");
     return 0;
 }
