@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "map_render.h"
 #include "map_bounds.h"
+#include "settings_tab.h"
 
 typedef struct sh_map_settings {
     sh_map_render render;
@@ -38,10 +39,28 @@ void sh_map_settings_loaded(int ok);
 void sh_map_settings_current(sh_map_settings *out);
 void sh_map_settings_set_render(const sh_map_render *render);
 void sh_map_settings_set_bounds(const sh_map_bounds *bounds);
-/* Authored values are read under the calling mod's salt. An untouched toggle uses its declared default. */
+/* Authored values are read under the calling mod's salt. An untouched setting uses its declared default. */
 int sh_map_settings_bool(const char *salt, const char *key, int default_value);
+long long sh_map_settings_int(const char *salt, const char *key, long long default_value);
+double sh_map_settings_float(const char *salt, const char *key, double default_value);
+/* Malloc'd UTF-8 string (free); covers string, enum, and decl/asset values. */
+char *sh_map_settings_string(const char *salt, const char *key, const char *default_value);
+/* Returns 1 when an authored value was read, 0 when default_value was used; always fills *out. */
+int sh_map_settings_vec3(const char *salt, const char *key, sh_setting_vec3 default_value, sh_setting_vec3 *out);
+int sh_map_settings_color(const char *salt, const char *key, sh_setting_color default_value, sh_setting_color *out);
+/* Unified typed getter covering all sh_setting_type kinds. Returns 1 if authored, 0 if default. */
+int sh_map_settings_get_value(const char *salt, const char *key, sh_setting_type type,
+                              const sh_setting_range *range,
+                              const sh_setting_option *options, size_t option_count,
+                              const sh_setting_value *default_value, sh_setting_value *out);
+/* Raw JSON fragment for "<salt>/<key>", malloc'd (free), or NULL when absent. */
+char *sh_map_settings_get_json(const char *salt, const char *key);
 struct sh_json_object;
 int sh_map_settings_apply_bools(const struct sh_json_object *changes);
+/* Merge typed JSON values into the open map's authored settings; a "null" value clears that key back to default. */
+int sh_map_settings_apply_values(const struct sh_json_object *changes);
+/* Serialized JSON object of all current authored map setting values, malloc'd (free). */
+char *sh_map_settings_snapshot_json(size_t *out_len);
 /* Back to both off (no map is open). */
 void sh_map_settings_reset(void);
 /* Restores the editor map's settings after a refused launch replaced them. Returns 1 restored, 0 nothing to restore. */

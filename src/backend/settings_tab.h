@@ -8,6 +8,69 @@
 
 #define SH_SETTINGS_TAB_TITLE     "SNAPMAP+ MOD SETTINGS"
 
+typedef enum sh_setting_type {
+    SH_SETTING_BOOL = 0,
+    SH_SETTING_INT,
+    SH_SETTING_FLOAT,
+    SH_SETTING_STRING,
+    SH_SETTING_ENUM,
+    SH_SETTING_VEC3,
+    SH_SETTING_COLOR,
+    SH_SETTING_DECL
+} sh_setting_type;
+
+typedef struct sh_setting_vec3 {
+    double x, y, z;
+} sh_setting_vec3;
+
+typedef struct sh_setting_color {
+    double r, g, b, a;
+} sh_setting_color;
+
+typedef struct sh_setting_option {
+    char *value;
+    char *label;
+} sh_setting_option;
+
+typedef struct sh_setting_range {
+    int has_min;
+    int has_max;
+    int has_step;
+    double min;
+    double max;
+    double step;
+} sh_setting_range;
+
+typedef struct sh_setting_value {
+    sh_setting_type type;
+    int b;
+    long long i;
+    double f;
+    char *s;
+    sh_setting_vec3 v3;
+    sh_setting_color col;
+} sh_setting_value;
+
+/* Pure typed-setting helpers shared by map_settings, editor_settings, and tests. */
+int sh_setting_type_parse(const char *name, sh_setting_type *out);
+const char *sh_setting_type_name(sh_setting_type type);
+void sh_setting_value_init(sh_setting_value *v, sh_setting_type type);
+void sh_setting_value_free(sh_setting_value *v);
+int sh_setting_value_copy(sh_setting_value *dst, const sh_setting_value *src);
+int sh_setting_value_equal(const sh_setting_value *a, const sh_setting_value *b);
+int sh_setting_value_clamp(sh_setting_value *v, const sh_setting_range *range);
+int sh_setting_value_parse_json(sh_setting_type type, const char *json, size_t len,
+                                const sh_setting_range *range,
+                                const sh_setting_option *options, size_t option_count,
+                                sh_setting_value *out);
+char *sh_setting_value_to_json(const sh_setting_value *v, size_t *out_len);
+int sh_setting_validate_json_value(sh_setting_type type, const char *json, size_t len,
+                                   const sh_setting_range *range,
+                                   const sh_setting_option *options, size_t option_count);
+int sh_setting_parse_options_json(const char *json, size_t len,
+                                  sh_setting_option **out_options, size_t *out_count);
+void sh_setting_free_options(sh_setting_option *options, size_t count);
+
 
 typedef enum sh_settings_tab_mode {
     SH_SETTINGS_TAB_OFF = 0,     /* panel hooks unavailable */

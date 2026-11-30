@@ -5,7 +5,529 @@
  * the whole profile controller (editor+0x204d8), so map-owned drafts are committed here. The panel has no label-only
  * row: native Populate adds one title (RenderAddTitle VK 0x12807b0, GL 0x127fd60) before the rows, so the tab adds one. */
 #include "settings_tab.h"
+#include "config_json.h"
+#include "../common/text.h"
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static int st_is_ws(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static void st_trim(const char *s, size_t len, const char **out_p, size_t *out_n)
+{
+    size_t a = 0, b = len;
+    while (a < b && st_is_ws(s[a])) ++a;
+    while (b > a && st_is_ws(s[b - 1])) --b;
+    *out_p = s + a;
+    *out_n = b - a;
+}
+
+static int st_parse_int64(const char *s, size_t n, long long *out)
+{
+    char buf[64], *end = NULL;
+    size_t i;
+    long long v;
+    if (!s || !n || n >= sizeof buf) return 0;
+    i = 0;
+    if (s[i] == '-') ++i;
+    if (i >= n) return 0;
+    for (; i < n; ++i) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+    }
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    errno = 0;
+    v = strtoll(buf, &end, 10);
+    if (errno == ERANGE || !end || *end != 0) return 0;
+    if (out) *out = v;
+    return 1;
+}
+
+static int st_parse_double(const char *s, size_t n, double *out)
+{
+    char buf[128], *end = NULL;
+    double v;
+    sh_json_kind kind;
+    if (!s || !n || n >= sizeof buf) return 0;
+    if (!sh_json_validate(s, n, 2, &kind) || kind != SH_JSON_NUMBER) return 0;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    errno = 0;
+    v = strtod(buf, &end);
+    if (errno == ERANGE || !end || *end != 0 || !isfinite(v)) return 0;
+    if (v == 0.0) v = 0.0;
+    if (out) *out = v;
+    return 1;
+}
+
+static char *st_decode_json_string(const char *s, size_t n)
+{
+    char *out;
+    size_t decoded = 0;
+    if (!s || n < 2 || s[0] != '"') return NULL;
+    out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    if (!sh_json_decode_string(s, n, out, n + 1, &decoded) || strlen(out) != decoded) {
+        free(out);
+        return NULL;
+    }
+    return out;
+}
+
+static void st_append_double(sh_text_buf *b, double v)
+{
+    char buf[64];
+    int len;
+    if (!isfinite(v)) v = 0.0;
+    if (v == 0.0) v = 0.0;
+    len = _snprintf_s(buf, sizeof buf, _TRUNCATE, "%.12g", v);
+    if (len < 0) { b->oom = 1; return; }
+    sh_text_append(b, buf, (size_t)len);
+}
+
+int sh_setting_type_parse(const char *name, sh_setting_type *out)
+{
+    sh_setting_type t;
+    if (!name || !*name) return 0;
+    if (!strcmp(name, "bool") || !strcmp(name, "boolean")) t = SH_SETTING_BOOL;
+    else if (!strcmp(name, "int") || !strcmp(name, "integer")) t = SH_SETTING_INT;
+    else if (!strcmp(name, "float") || !strcmp(name, "number")) t = SH_SETTING_FLOAT;
+    else if (!strcmp(name, "string")) t = SH_SETTING_STRING;
+    else if (!strcmp(name, "enum")) t = SH_SETTING_ENUM;
+    else if (!strcmp(name, "vec3")) t = SH_SETTING_VEC3;
+    else if (!strcmp(name, "color")) t = SH_SETTING_COLOR;
+    else if (!strcmp(name, "decl") || !strcmp(name, "asset")) t = SH_SETTING_DECL;
+    else return 0;
+    if (out) *out = t;
+    return 1;
+}
+
+const char *sh_setting_type_name(sh_setting_type type)
+{
+    switch (type) {
+    case SH_SETTING_BOOL:   return "bool";
+    case SH_SETTING_INT:    return "int";
+    case SH_SETTING_FLOAT:  return "float";
+    case SH_SETTING_STRING: return "string";
+    case SH_SETTING_ENUM:   return "enum";
+    case SH_SETTING_VEC3:   return "vec3";
+    case SH_SETTING_COLOR:  return "color";
+    case SH_SETTING_DECL:   return "decl";
+    default:                return "bool";
+    }
+}
+
+void sh_setting_value_init(sh_setting_value *v, sh_setting_type type)
+{
+    if (!v) return;
+    memset(v, 0, sizeof *v);
+    v->type = type;
+    if (type == SH_SETTING_COLOR) {
+        v->col.r = 1.0;
+        v->col.g = 1.0;
+        v->col.b = 1.0;
+        v->col.a = 1.0;
+    }
+}
+
+void sh_setting_value_free(sh_setting_value *v)
+{
+    if (!v) return;
+    free(v->s);
+    v->s = NULL;
+}
+
+int sh_setting_value_copy(sh_setting_value *dst, const sh_setting_value *src)
+{
+    if (!dst || !src) return 0;
+    sh_setting_value tmp = *src;
+    tmp.s = NULL;
+    if (src->s) {
+        tmp.s = sh_text(src->s);
+        if (!tmp.s) return 0;
+    }
+    sh_setting_value_free(dst);
+    *dst = tmp;
+    return 1;
+}
+
+int sh_setting_value_equal(const sh_setting_value *a, const sh_setting_value *b)
+{
+    if (!a || !b || a->type != b->type) return 0;
+    switch (a->type) {
+    case SH_SETTING_BOOL:
+        return (a->b != 0) == (b->b != 0);
+    case SH_SETTING_INT:
+        return a->i == b->i;
+    case SH_SETTING_FLOAT:
+        return fabs(a->f - b->f) <= 1e-9;
+    case SH_SETTING_STRING:
+    case SH_SETTING_ENUM:
+    case SH_SETTING_DECL: {
+        const char *sa = a->s ? a->s : "";
+        const char *sb = b->s ? b->s : "";
+        return strcmp(sa, sb) == 0;
+    }
+    case SH_SETTING_VEC3:
+        return fabs(a->v3.x - b->v3.x) <= 1e-9 &&
+               fabs(a->v3.y - b->v3.y) <= 1e-9 &&
+               fabs(a->v3.z - b->v3.z) <= 1e-9;
+    case SH_SETTING_COLOR:
+        return fabs(a->col.r - b->col.r) <= 1e-9 &&
+               fabs(a->col.g - b->col.g) <= 1e-9 &&
+               fabs(a->col.b - b->col.b) <= 1e-9 &&
+               fabs(a->col.a - b->col.a) <= 1e-9;
+    default:
+        return 0;
+    }
+}
+
+int sh_setting_value_clamp(sh_setting_value *v, const sh_setting_range *range)
+{
+    if (!v) return 0;
+    if (v->type == SH_SETTING_INT && range) {
+        if (range->has_min && isfinite(range->min)) {
+            long long lo = (long long)ceil(range->min);
+            if (v->i < lo) v->i = lo;
+        }
+        if (range->has_max && isfinite(range->max)) {
+            long long hi = (long long)floor(range->max);
+            if (v->i > hi) v->i = hi;
+        }
+        return 1;
+    }
+    if (v->type == SH_SETTING_FLOAT) {
+        if (!isfinite(v->f)) return 0;
+        if (range) {
+            if (range->has_min && isfinite(range->min) && v->f < range->min) v->f = range->min;
+            if (range->has_max && isfinite(range->max) && v->f > range->max) v->f = range->max;
+        }
+        if (v->f == 0.0) v->f = 0.0;
+        return 1;
+    }
+    if (v->type == SH_SETTING_VEC3) {
+        if (!isfinite(v->v3.x) || !isfinite(v->v3.y) || !isfinite(v->v3.z)) return 0;
+        return 1;
+    }
+    if (v->type == SH_SETTING_COLOR) {
+        double *ch[4] = {&v->col.r, &v->col.g, &v->col.b, &v->col.a};
+        int k;
+        for (k = 0; k < 4; ++k) {
+            if (!isfinite(*ch[k])) return 0;
+            if (*ch[k] < 0.0) *ch[k] = 0.0;
+            if (*ch[k] > 1.0) *ch[k] = 1.0;
+        }
+        return 1;
+    }
+    return 1;
+}
+
+static int st_option_matches(const char *s, const sh_setting_option *options, size_t count)
+{
+    size_t i;
+    if (!options || !count) return 1;
+    for (i = 0; i < count; ++i) {
+        if (options[i].value && strcmp(options[i].value, s) == 0) return 1;
+    }
+    return 0;
+}
+
+int sh_setting_value_parse_json(sh_setting_type type, const char *json, size_t len,
+                                const sh_setting_range *range,
+                                const sh_setting_option *options, size_t option_count,
+                                sh_setting_value *out)
+{
+    const char *p;
+    size_t n;
+    sh_setting_value v;
+    if (!json || !out) return 0;
+    st_trim(json, len, &p, &n);
+    if (!n) return 0;
+    sh_setting_value_init(&v, type);
+
+    switch (type) {
+    case SH_SETTING_BOOL:
+        if (n == 4 && !memcmp(p, "true", 4)) v.b = 1;
+        else if (n == 5 && !memcmp(p, "false", 5)) v.b = 0;
+        else return 0;
+        break;
+    case SH_SETTING_INT:
+        if (!st_parse_int64(p, n, &v.i)) return 0;
+        if (range) {
+            if (range->has_min && (double)v.i < range->min) return 0;
+            if (range->has_max && (double)v.i > range->max) return 0;
+        }
+        break;
+    case SH_SETTING_FLOAT:
+        if (!st_parse_double(p, n, &v.f)) return 0;
+        if (range) {
+            if (range->has_min && v.f < range->min) return 0;
+            if (range->has_max && v.f > range->max) return 0;
+        }
+        break;
+    case SH_SETTING_STRING:
+    case SH_SETTING_DECL:
+        v.s = st_decode_json_string(p, n);
+        if (!v.s) return 0;
+        break;
+    case SH_SETTING_ENUM:
+        v.s = st_decode_json_string(p, n);
+        if (!v.s) return 0;
+        if (!st_option_matches(v.s, options, option_count)) {
+            sh_setting_value_free(&v);
+            return 0;
+        }
+        break;
+    case SH_SETTING_VEC3: {
+        sh_json_object obj = {0};
+        const char *sx, *sy, *sz;
+        size_t i;
+        int ok = 0;
+        if (!sh_json_parse_object(p, n, 4, &obj)) return 0;
+        for (i = 0; i < obj.count; ++i) {
+            const char *k = obj.members[i].key;
+            if (strcmp(k, "x") && strcmp(k, "y") && strcmp(k, "z")) goto vec3_done;
+        }
+        sx = sh_json_object_get(&obj, "x");
+        sy = sh_json_object_get(&obj, "y");
+        sz = sh_json_object_get(&obj, "z");
+        if (!sx || !sy || !sz) goto vec3_done;
+        if (!st_parse_double(sx, strlen(sx), &v.v3.x) ||
+            !st_parse_double(sy, strlen(sy), &v.v3.y) ||
+            !st_parse_double(sz, strlen(sz), &v.v3.z)) goto vec3_done;
+        ok = 1;
+vec3_done:
+        sh_json_object_free(&obj);
+        if (!ok) return 0;
+        break;
+    }
+    case SH_SETTING_COLOR: {
+        sh_json_object obj = {0};
+        const char *sr, *sg, *sb, *sa;
+        size_t i;
+        int ok = 0;
+        if (!sh_json_parse_object(p, n, 4, &obj)) return 0;
+        for (i = 0; i < obj.count; ++i) {
+            const char *k = obj.members[i].key;
+            if (strcmp(k, "r") && strcmp(k, "g") && strcmp(k, "b") && strcmp(k, "a")) goto color_done;
+        }
+        sr = sh_json_object_get(&obj, "r");
+        sg = sh_json_object_get(&obj, "g");
+        sb = sh_json_object_get(&obj, "b");
+        sa = sh_json_object_get(&obj, "a");
+        if (!sr || !sg || !sb) goto color_done;
+        if (!st_parse_double(sr, strlen(sr), &v.col.r) ||
+            !st_parse_double(sg, strlen(sg), &v.col.g) ||
+            !st_parse_double(sb, strlen(sb), &v.col.b)) goto color_done;
+        if (sa) {
+            if (!st_parse_double(sa, strlen(sa), &v.col.a)) goto color_done;
+        } else {
+            v.col.a = 1.0;
+        }
+        if (v.col.r < 0.0 || v.col.r > 1.0 || v.col.g < 0.0 || v.col.g > 1.0 ||
+            v.col.b < 0.0 || v.col.b > 1.0 || v.col.a < 0.0 || v.col.a > 1.0) goto color_done;
+        ok = 1;
+color_done:
+        sh_json_object_free(&obj);
+        if (!ok) return 0;
+        break;
+    }
+    default:
+        return 0;
+    }
+
+    sh_setting_value_free(out);
+    *out = v;
+    return 1;
+}
+
+char *sh_setting_value_to_json(const sh_setting_value *v, size_t *out_len)
+{
+    sh_text_buf b = {0};
+    char num[64];
+    int len;
+    if (out_len) *out_len = 0;
+    if (!v) return NULL;
+    switch (v->type) {
+    case SH_SETTING_BOOL:
+        sh_text_append_str(&b, v->b ? "true" : "false");
+        break;
+    case SH_SETTING_INT:
+        len = _snprintf_s(num, sizeof num, _TRUNCATE, "%lld", v->i);
+        if (len < 0) { free(b.p); return NULL; }
+        sh_text_append(&b, num, (size_t)len);
+        break;
+    case SH_SETTING_FLOAT:
+        st_append_double(&b, v->f);
+        break;
+    case SH_SETTING_STRING:
+    case SH_SETTING_ENUM:
+    case SH_SETTING_DECL: {
+        const char *s = v->s ? v->s : "";
+        sh_json_append_quoted(&b, s, strlen(s));
+        break;
+    }
+    case SH_SETTING_VEC3:
+        sh_text_append_str(&b, "{\"x\":");
+        st_append_double(&b, v->v3.x);
+        sh_text_append_str(&b, ",\"y\":");
+        st_append_double(&b, v->v3.y);
+        sh_text_append_str(&b, ",\"z\":");
+        st_append_double(&b, v->v3.z);
+        sh_text_append_str(&b, "}");
+        break;
+    case SH_SETTING_COLOR:
+        sh_text_append_str(&b, "{\"r\":");
+        st_append_double(&b, v->col.r);
+        sh_text_append_str(&b, ",\"g\":");
+        st_append_double(&b, v->col.g);
+        sh_text_append_str(&b, ",\"b\":");
+        st_append_double(&b, v->col.b);
+        sh_text_append_str(&b, ",\"a\":");
+        st_append_double(&b, v->col.a);
+        sh_text_append_str(&b, "}");
+        break;
+    default:
+        free(b.p);
+        return NULL;
+    }
+    if (b.oom || !b.p) { free(b.p); return NULL; }
+    if (out_len) *out_len = b.n;
+    return b.p;
+}
+
+int sh_setting_validate_json_value(sh_setting_type type, const char *json, size_t len,
+                                   const sh_setting_range *range,
+                                   const sh_setting_option *options, size_t option_count)
+{
+    sh_setting_value v;
+    int ok;
+    sh_setting_value_init(&v, type);
+    ok = sh_setting_value_parse_json(type, json, len, range, options, option_count, &v);
+    sh_setting_value_free(&v);
+    return ok;
+}
+
+void sh_setting_free_options(sh_setting_option *options, size_t count)
+{
+    size_t i;
+    if (!options) return;
+    for (i = 0; i < count; ++i) {
+        free(options[i].value);
+        free(options[i].label);
+    }
+    free(options);
+}
+
+/* Parse a JSON array of enum options: either ["a","b"] or [{"value":"a","label":"Alpha"}]. */
+int sh_setting_parse_options_json(const char *json, size_t len,
+                                  sh_setting_option **out_options, size_t *out_count)
+{
+    const char *p, *end;
+    size_t n, count = 0, cap = 0;
+    sh_setting_option *list = NULL;
+    sh_json_kind kind;
+    if (out_options) *out_options = NULL;
+    if (out_count) *out_count = 0;
+    if (!json || !len) return 0;
+    st_trim(json, len, &p, &n);
+    if (!sh_json_validate(p, n, 8, &kind) || kind != SH_JSON_ARRAY) return 0;
+    if (n < 2 || p[0] != '[' || p[n - 1] != ']') return 0;
+    end = p + n - 1;
+    ++p;
+    while (p < end && st_is_ws(*p)) ++p;
+    if (p == end) return 0; /* empty option list is invalid for an enum */
+
+    for (;;) {
+        const char *item_start = p;
+        const char *item_end = NULL;
+        char *val = NULL, *lbl = NULL;
+        if (*p == '"') {
+            const char *q = p + 1;
+            while (q < end) {
+                if (*q == '\\') { q += 2; continue; }
+                if (*q == '"') { ++q; break; }
+                ++q;
+            }
+            item_end = q;
+            val = st_decode_json_string(item_start, (size_t)(item_end - item_start));
+            lbl = val ? sh_text(val) : NULL;
+        } else if (*p == '{') {
+            int depth = 0, in_str = 0;
+            const char *q = p;
+            sh_json_object obj = {0};
+            const char *rv, *rl;
+            while (q < end) {
+                if (in_str) {
+                    if (*q == '\\') { q += 2; continue; }
+                    if (*q == '"') in_str = 0;
+                } else {
+                    if (*q == '"') in_str = 1;
+                    else if (*q == '{') ++depth;
+                    else if (*q == '}' && --depth == 0) { ++q; break; }
+                }
+                ++q;
+            }
+            item_end = q;
+            if (!sh_json_parse_object(item_start, (size_t)(item_end - item_start), 4, &obj)) goto fail;
+            rv = sh_json_object_get(&obj, "value");
+            rl = sh_json_object_get(&obj, "label");
+            if (rv) val = st_decode_json_string(rv, strlen(rv));
+            if (rl) lbl = st_decode_json_string(rl, strlen(rl));
+            else if (val) lbl = sh_text(val);
+            sh_json_object_free(&obj);
+        } else {
+            goto fail;
+        }
+        if (!val || !lbl) {
+            free(val);
+            free(lbl);
+            goto fail;
+        }
+        /* Reject duplicate option values. */
+        {
+            size_t j;
+            for (j = 0; j < count; ++j) {
+                if (!strcmp(list[j].value, val)) {
+                    free(val);
+                    free(lbl);
+                    goto fail;
+                }
+            }
+        }
+        if (count == cap) {
+            size_t next_cap = cap ? cap * 2 : 8;
+            sh_setting_option *next = (sh_setting_option *)realloc(list, next_cap * sizeof *next);
+            if (!next) { free(val); free(lbl); goto fail; }
+            list = next;
+            cap = next_cap;
+        }
+        list[count].value = val;
+        list[count].label = lbl;
+        ++count;
+
+        p = item_end;
+        while (p < end && st_is_ws(*p)) ++p;
+        if (p == end) break;
+        if (*p != ',') goto fail;
+        ++p;
+        while (p < end && st_is_ws(*p)) ++p;
+        if (p == end) goto fail;
+    }
+
+    if (out_options) *out_options = list;
+    else sh_setting_free_options(list, count);
+    if (out_count) *out_count = count;
+    return 1;
+fail:
+    sh_setting_free_options(list, count);
+    return 0;
+}
 
 int sh_settings_tab_wrap(int category,int delta,int count)
 {

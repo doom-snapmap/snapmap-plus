@@ -56,6 +56,7 @@ var previewEnts = [
   {eid:63, id:'0_ind_totally_blank_room_4x/snapmaps/variable/integer', name:'', hidden:false},
   {eid:74, id:'0_ind_totally_blank_room_4x/snapmaps/ai/ai', name:'Heavy Gunner', hidden:false},
   {eid:78, id:'0_ind_totally_blank_room_4x/snapmaps/action/variable/integer/add', name:'Add (1)', hidden:false},
+  {eid:82, id:'0_ind_totally_blank_room_4x/snapmaps/logic/relay_82', name:'Door Controller', hidden:false},
   {eid:0,  id:'0_ind_totally_blank_room_4x/snapmaps/filter/user_filter_entity_0', name:'#str_prefilter_any_player', hidden:true},
   {eid:1,  id:'0_ind_totally_blank_room_4x/snapmaps/filter/user_filter_entity_1', name:'#str_prefilter_any_ai', hidden:true},
   {eid:49, id:'0_ind_totally_blank_room_4x/snapmaps/filter/droppable_49', name:'', hidden:true}
@@ -141,8 +142,22 @@ var previewDescs = {
 var previewStates = {
   65: {decl:'edit = {\n\trenderModelInfo = {\n\t\tmodel = "models/mapobjects/snapmaps/box_trigger.lwo";\n\t\tscale = { x = 16; y = 128; z = 64; }\n\t}\n\tblockDemons = false;\n\tisVisible = true;\n\tisNetworkStatic = true;\n}', classname:'idVolume_Blocking', inherit:'snapmaps/volume/blocking', displayname:'Block Box'},
   61: {decl:'edit = {\n\tteam = "coop";\n\tisVisible = true;\n}', classname:'idPlayerStart_Coop', inherit:'player/coop', displayname:'My Player Start'},
-  74: {decl:'edit = {\n\taiType = "heavy";\n\thealth = 300;\n}', classname:'idAI_Snapmap', inherit:'snapmaps/ai', displayname:'Heavy Gunner'}
+  74: {decl:'edit = {\n\taiType = "heavy";\n\thealth = 300;\n}', classname:'idAI_Snapmap', inherit:'snapmaps/ai', displayname:'Heavy Gunner'},
+  82: {decl:'edit = {\n\tonlyFireOnce = false;\n\tsh_props = {\n\t\tenabled = true;\n\t\twaveCount = 3;\n\t\tmoveSpeed = 1.5;\n\t\tlabel = "Airlock";\n\t\tmode = "auto";\n\t\toffset = {\n\t\t\tx = 0;\n\t\t\ty = 64;\n\t\t\tz = 12;\n\t\t}\n\t\tglowColor = {\n\t\t\tr = 0.2;\n\t\t\tg = 0.7;\n\t\t\tb = 1;\n\t\t\ta = 1;\n\t\t}\n\t\tsoundAsset = "sound/doors/airlock_open";\n\t}\n\tspawnPosition = {\n\t\tx = 128;\n\t\ty = 256;\n\t\tz = 64;\n\t}\n}', classname:'idSnapMapLogic_Relay', inherit:'snapmaps/logic/relay', displayname:'Door Controller'}
 };
+var previewMapSettings = [
+  { key: 'demo/night_mode', label: 'Night Lighting', description: 'Use darker ambient lighting across the map.', group: 'Atmosphere', type: 'bool', defaultValue: false, value: true },
+  { key: 'demo/wave_limit', label: 'Wave Limit', description: 'Maximum arena waves before victory.', group: 'Gameplay', type: 'int', min: 1, max: 20, step: 1, defaultValue: 5, value: 8 },
+  { key: 'demo/damage_scale', label: 'Damage Scale', description: 'Multiplier applied to enemy attacks.', group: 'Gameplay', type: 'float', min: 0.25, max: 4.0, step: 0.05, defaultValue: 1.0, value: 1.25 },
+  { key: 'demo/banner_text', label: 'Intro Banner', description: 'Text shown when the match starts.', group: 'Gameplay', type: 'string', defaultValue: 'Survive', value: 'Hold the Gate' },
+  { key: 'demo/difficulty', label: 'Preset', description: 'Combat pacing preset.', group: 'Gameplay', type: 'enum', options: [{ value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard' }, { value: 'nightmare', label: 'Nightmare' }], defaultValue: 'normal', value: 'hard' },
+  { key: 'demo/gravity_vec', label: 'Wind Vector', description: 'Directional push applied to particles.', group: 'Atmosphere', type: 'vec3', defaultValue: { x: 0, y: 0, z: 0 }, value: { x: 12, y: 0, z: -4 } },
+  { key: 'demo/fog_tint', label: 'Fog Tint', description: 'Color tint for arena fog.', group: 'Atmosphere', type: 'color', defaultValue: { r: 0.5, g: 0.6, b: 0.7, a: 1 }, value: { r: 0.8, g: 0.35, b: 0.2, a: 0.9 } },
+  { key: 'demo/sky_material', label: 'Sky Material', description: 'Override material path for the sky.', group: 'Atmosphere', type: 'decl', assetKind: 'material', defaultValue: '', value: 'textures/sky/mars_dusk' }
+];
+var previewModEditorSettings = [
+  { key: 'demo/grid_snap', label: 'Helper Grid Size', description: 'Snap interval for helper previews.', group: 'Authoring', type: 'int', min: 4, max: 128, step: 4, defaultValue: 16, value: 32 }
+];
 var previewTimelines = [
   {eid:101, id:'0_ind_totally_blank_room_4x/snapmaps/unknown_101', name:'Intro Sequence'},
   {eid:102, id:'0_ind_totally_blank_room_4x/snapmaps/unknown_102', name:'Wave 1 Spawns'},
@@ -861,6 +876,20 @@ function previewHandle(o) {
   else if (o.cmd === 'selectInEditor') { /* no 3D editor in browser preview */ }
   else if (o.cmd === 'camLock' || o.cmd === 'camSet') { /* no 3D editor in browser preview */ }
   else if (o.cmd === 'flyTo') { onMessage({kind:'flyToResult', result:1, eid:o.eid}); }
+  else if (o.cmd === 'settingsLoad') {
+    onMessage({ kind: 'settingsState', mapOpen: true, mapSettings: previewMapSettings, editorSettings: previewModEditorSettings });
+  }
+  else if (o.cmd === 'settingsApply') {
+    var list = o.scope === 'map' ? previewMapSettings : previewModEditorSettings;
+    if (o.changes && typeof o.changes === 'object') {
+      for (var si = 0; si < list.length; si++) {
+        if (Object.prototype.hasOwnProperty.call(o.changes, list[si].key)) {
+          list[si].value = o.changes[list[si].key];
+        }
+      }
+    }
+    onMessage({ kind: 'settingsApplyResult', scope: o.scope || 'editor', ok: true });
+  }
   else if (o.cmd === 'winState') { onMessage({kind:'windowState', maximized:windowMaximized}); }
   else if (o.cmd === 'winMax') { onMessage({kind:'windowState', maximized:!windowMaximized}); }
   else if (o.cmd === 'winMin' || o.cmd === 'winDrag' || o.cmd === 'winResize') { /* no native window in preview */ }
