@@ -93,8 +93,8 @@ typedef struct sh_sdk_archetype_row {
     char  def_name[192];
     char  row_request[256];
     char *row_text;
-    char  string_keys[2][96];
-    char *string_texts[2];
+    char  string_keys[3][96];
+    char *string_texts[3];
     int   nstrings;
 } sh_sdk_archetype_row;
 

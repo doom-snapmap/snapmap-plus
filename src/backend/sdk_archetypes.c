@@ -992,7 +992,7 @@ void sh_sdk_archetype_row_free(sh_sdk_archetype_row *row)
     int i;
     if (!row) return;
     free(row->row_text);
-    for (i = 0; i < 2; i++) free(row->string_texts[i]);
+    for (i = 0; i < 3; i++) free(row->string_texts[i]);
     memset(row, 0, sizeof *row);
 }
 
@@ -1006,8 +1006,8 @@ int sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t
     size_t n_edit_slices = 0, i, k;
     sdk_doc d;
     char why[128] = "";
-    char title[128] = "", cat_override[128] = "", icon_override[256] = "";
-    char title_tag[128] = "", cat_tag[128] = "";
+    char title[128] = "", desc[512] = "", cat_override[128] = "", icon_override[256] = "";
+    char title_tag[128] = "", desc_tag[128] = "", cat_tag[128] = "";
     int toybox_on = 0, r;
 
     if (!out) return 0;
@@ -1040,11 +1040,12 @@ int sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t
         if (f->flags & SH_ARCH_FF_META_TOYBOX) {
             int bv = 0;
             if (read_bool_atom(it, &bv, &d, why, sizeof why)) toybox_on = bv;
-        } else if ((f->flags & (SH_ARCH_FF_META_TITLE | SH_ARCH_FF_META_CATEGORY | SH_ARCH_FF_META_ICON)) &&
+        } else if ((f->flags & (SH_ARCH_FF_META_TITLE | SH_ARCH_FF_META_DESC | SH_ARCH_FF_META_CATEGORY | SH_ARCH_FF_META_ICON)) &&
                    it->count == 2 && (it->atoms[1].kind == SDK_A_WORD || it->atoms[1].kind == SDK_A_STRING)) {
-            char val[256];
+            char val[512];
             sdk_text(&it->atoms[1], val, sizeof val);
             if (f->flags & SH_ARCH_FF_META_TITLE)    snprintf(title, sizeof title, "%s", val);
+            if (f->flags & SH_ARCH_FF_META_DESC)     snprintf(desc, sizeof desc, "%s", val);
             if (f->flags & SH_ARCH_FF_META_CATEGORY) snprintf(cat_override, sizeof cat_override, "%s", val);
             if (f->flags & SH_ARCH_FF_META_ICON)     snprintf(icon_override, sizeof icon_override, "%s", val);
         }
@@ -1083,6 +1084,18 @@ int sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t
             out->nstrings++;
         }
 
+        if (desc[0]) {
+            if (!_strnicmp(desc, "#str_", 5)) {
+                snprintf(desc_tag, sizeof desc_tag, "%s", desc);
+            } else {
+                snprintf(out->string_keys[out->nstrings], sizeof out->string_keys[0], "sh_arch_%s_desc", hex8);
+                out->string_texts[out->nstrings] = _strdup(desc);
+                if (!out->string_texts[out->nstrings]) { free(def_name); sh_sdk_archetype_row_free(out); return 0; }
+                snprintf(desc_tag, sizeof desc_tag, "#str_%s", out->string_keys[out->nstrings]);
+                out->nstrings++;
+            }
+        }
+
         if (cat_override[0]) {
             if (!_strnicmp(cat_override, "#str_", 5)) {
                 snprintf(cat_tag, sizeof cat_tag, "%s", cat_override);
@@ -1096,7 +1109,8 @@ int sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t
         }
     }
 
-    if (!sh_sdk_archetype_emit_toybox(arch, def_name, title_tag, cat_tag[0] ? cat_tag : NULL,
+    if (!sh_sdk_archetype_emit_toybox(arch, def_name, title_tag, desc_tag[0] ? desc_tag : NULL,
+                                      cat_tag[0] ? cat_tag : NULL,
                                       icon_override[0] ? icon_override : NULL, &out->row_text, NULL)) {
         free(def_name);
         sh_sdk_archetype_row_free(out);
