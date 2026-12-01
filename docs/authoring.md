@@ -16,7 +16,7 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `effects/` | effects (`.decl`): lights, decals, particles, shakes, ribbons, played together | fx |
 | `environments/` | environments (`.decl`): fog, bloom, colour and the rest of how the level looks, laid over the view ([Graphics SDK](graphics-sdk.md#environments)) | env |
 | `particles/` | particle systems (`.decl`) | particle |
-| `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type enemy`, `type entity`, `type weapon`) | entityDef |
+| `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type prop`, `type light`, `type trigger`, `type volume`, `type weapon`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, and `type logic_node`) | entityDef |
 | `sounds/` | sound definitions (`.decl`), Wwise banks (`.bnk`, in `sounds/` itself) and plain sound files (`.wav`) | sound |
 | `audio/` | plain sound files (`.wav`) a script plays, and lines of speech (`.decl` beginning `type speech`), which Snapmap+ records as `audio/<name>.wav` when it builds the mod | |
 | `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
@@ -366,6 +366,33 @@ would then take it from `player/mp`, its starting inventory and weapon list incl
 in the game" lists what the build found ("entitydef/player/coop: 3 fields set"); a count of removed fields you did not
 mean is the sign of a partial copy. Your own names work inside a `native/` file too: `entities/player_tp_body_bare` is
 the mod's entity, whatever the mod's identity on this computer.
+
+## Zero-Lua objects, custom logic nodes, audio and kits
+
+You do not need Lua to add new world objects or wire them into SnapMap.
+
+- **Level 1 archetypes (`entities/*.decl`).** Write `type prop`, `type light`, `type trigger`, `type volume`
+  (including water), `type weapon`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, or `type entity`
+  with plain fields (`label`/`name`, `description`, `category`, `model`, `scale`, `color`, `radius`, `damage`,
+  `locked`, and optional `edit { ... }` overrides). Refresh emits both the entity definition and its Toybox tile.
+- **Custom logic nodes (`type logic_node`).** Declare named `inputs`, `outputs`, and typed `properties`
+  (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`). The Entities tab and Settings tab share one
+  typed inspector for those fields, Timeline tiles target live players dynamically (`player1`..`player8`), and scripts
+  handle pins with `on.node_input`, `node:node_props()`, and `node:fire_output()`.
+- **Plain `.wav` audio and baked speech (`sounds/` and `audio/`).** Drop a `.wav` in `sounds/` or `audio/` and play it
+  with `audio.play_wav("line.wav")`. Write a `type speech` decl (`text`, optional `voice`, `rate`, `pitch`, `volume`)
+  in `sounds/` or `audio/`; Refresh speaks it once into a cached PCM `.wav` shipped inside the map's slice, and
+  scripts play it with `audio.play_speech("name")`.
+- **Campaign Asset Browser.** The Studio Asset Browser mounts DOOM's campaign index beside SnapMap's (`All`,
+  `SnapMap`, `Campaign` filter) and copies ready-to-paste `native("...")` paths in one click.
+- **Lua Domain Kits (`require`).** For gameplay mechanics beyond decls, scripts load the bundled kits documented in
+  [engine-api.md](engine-api.md): `world`, `hud` (vector shapes, proportional text, `world_to_screen`, stock HUD hide
+  masks), `combat` (spatial overlaps/sweeps and weapon-agnostic `damage_hit`), `player` (third-person root-motion
+  clips, decoupled body yaw, omni-roll, lock-on, parry), `weapon` (first-person `idHands` actions, submesh toggles,
+  ammo, muzzle position), `enemy`, and `net` (realm-gated co-op messages and variables).
+- **Choices between mods.** When two mods in a map claim the same decl field, replaced game file, console setting, or
+  exclusive script hook (`camera`, `player_anim`, `player_move`, `weapon_fire`), **Mods -> This map -> Choices between
+  mods** lists every conflict with its kind badge so the map author pins the winner once.
 
 ## What the build checks
 
