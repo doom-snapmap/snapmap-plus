@@ -122,6 +122,10 @@ check(src.indexOf("d.kind === 'editorMode'") !== -1, 'the editor mode message is
 check(src.indexOf("cmd: npModuleMode ? 'createModulePrefab' : 'createPrefab'") !== -1, 'Blueprint creates a module prefab');
 check(src.indexOf("d.kind === 'createModulePrefabResult'") !== -1 && src.indexOf("d.prefabKind === 'modules'") !== -1, 'module create and place results are handled');
 check(src.indexOf('id="pcFootprint"') !== -1 && src.indexOf('id="pcKindPill"') !== -1, 'the footprint canvas and the kind pill exist');
+/* A module prefab is badged "Module" (Blueprint names the editor mode it places in, not the prefab). */
+check(src.indexOf('id="pcKindPill" style="display:none;">Module prefab</div>') !== -1, 'the details pill reads "Module prefab"');
+check(src.indexOf('<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>') !== -1, 'the list badge reads "Module"');
+check(!/>Blueprint( prefab)?</.test(src), 'no badge or pill still reads "Blueprint"');
 /* Rows of a folder exist only while it is open, so a click must re-render, and the saved
    open set must survive until the first list arrives (the setting is read before the list). */
 check(src.indexOf("pfSetFolderOpen(fname, !fel.classList.contains('pf-open'));\n        renderPrefabTree();") !== -1, 'a folder click re-renders the tree');

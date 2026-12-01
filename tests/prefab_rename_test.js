@@ -1,5 +1,5 @@
 /* The Prefabs tab's Rename on a list row, lifted from the shipped HTML and run against a minimal row stand-in:
-   the rename names the file, not the row's visible text, and keeps the "Mods:" and "Blueprint" pills. The answer
+   the rename names the file, not the row's visible text, and keeps the "Mods:" and "Module" pills. The answer
    is checked against the page's stand-in host rule for renamePrefab. */
 'use strict';
 const fs = require('fs');
@@ -59,7 +59,7 @@ function run(markup, folder, names, typed, key) {
 const plain = 'Door';
 const modded = 'Door<span class="pf-mods" title="test.door 1.0.0 (installed)">Mods: test.door</span>';
 const missing = 'Door<span class="pf-mods pf-mods-missing" title="ghost.mod 2.0 (not installed)">Needs mods: ghost.mod</span>';
-const blueprint = 'Hall<span class="pf-kind" title="Module prefab: places in Blueprint mode">Blueprint</span>' +
+const modulePrefab = 'Hall<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>' +
                '<span class="pf-mods" title="test.door 1.0.0 (installed)">Mods: test.door</span>';
 
 let r = run(plain, '', ['Door'], 'Gate');
@@ -72,8 +72,8 @@ check(r.accepted && r.posts[0].oldName === 'Door' && r.posts[0].newName === 'Gat
 r = run(missing, 'Doors', ['Door'], 'Gate');
 check(r.accepted && r.posts[0].oldName === 'Door' && r.posts[0].folder === 'Doors', 'a prefab missing its mods renames inside its folder: ' + JSON.stringify(r.posts));
 
-r = run(blueprint, '', ['Hall'], 'Atrium');
-check(r.shown === 'Hall' && r.accepted && r.posts[0].oldName === 'Hall', 'a Blueprint prefab with mods renames by its file name: ' + JSON.stringify(r.posts));
+r = run(modulePrefab, '', ['Hall'], 'Atrium');
+check(r.shown === 'Hall' && r.accepted && r.posts[0].oldName === 'Hall', 'a module prefab with mods renames by its file name: ' + JSON.stringify(r.posts));
 
 /* Unchanged, cancelled or colliding: nothing is posted and the row keeps its pills. */
 r = run(modded, '', ['Door'], 'Door');

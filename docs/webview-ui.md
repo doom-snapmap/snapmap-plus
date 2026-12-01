@@ -154,7 +154,7 @@ decoded or delivered; Blocking Boxes, triggers, glyphs and decals never count.
 Models skipped by the triangle budget are reported separately.
 
 The preview carries no orbit hints; dragging orbits, the wheel zooms and a
-double-click frames the prefab. Its top-left row holds the "Blueprint prefab"
+double-click frames the prefab. Its top-left row holds the "Module prefab"
 pill (module prefabs only) and the status in one flex row, so an object
 prefab's status starts at the corner. A key button at the bottom left opens the
 legend of entity colours upwards (`pfLegendSetOpen` and `pfLegendAction` in the
@@ -309,7 +309,7 @@ page renders it as any list and keeps its selection while that prefab exists;
 otherwise Prefab Details is cleared. The
 pure helpers sit between `// --- prefab mods (pure) ---` markers in
 `mockup.html` and are tested by `tests/prefab_mods_test.js`. A list row's
-leading text node is the prefab's file name and its Blueprint and Mods pills
+leading text node is the prefab's file name and its Module and Mods pills
 follow it, so Rename takes the name with `pfItemName` and restores the row's
 markup when the field closes (`tests/prefab_rename_test.js`).
 

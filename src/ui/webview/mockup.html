@@ -233,7 +233,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <canvas id="pcCanvas" aria-label="Interactive 3D prefab preview"></canvas>
           <canvas id="pcFootprint" aria-label="Top-down footprint of the module prefab" style="display:none;"></canvas>
           <div class="pc-preview-tag">
-            <div class="pc-kind-pill" id="pcKindPill" style="display:none;">Blueprint prefab</div>
+            <div class="pc-kind-pill" id="pcKindPill" style="display:none;">Module prefab</div>
             <div class="pc-preview-status" id="pcPreviewStatus">Preparing preview...</div>
           </div>
           <div class="pc-preview-count" id="pcEntityCount"></div>
@@ -3101,7 +3101,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
       if (!row.folder && openBody) { h += '</div></div>'; openBody = false; }
       h += '<div class="pf-item" draggable="true" data-folder="' + esc(row.folder) + '"><span class="tree-icon">' + iconSvg('package') + '</span><span class="pf-label">' + esc(row.name) + '</span>'
-         + (pfKindOf(row.folder, row.name) === 'modules' ? '<span class="pf-kind" title="Module prefab: places in Blueprint mode">Blueprint</span>' : '');
+         + (pfKindOf(row.folder, row.name) === 'modules' ? '<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>' : '');
       var mbadge = pfModsBadge(prefabMods[(row.folder ? row.folder + '/' : '') + row.name], modsUi.mapStateOf);
       if (mbadge) h += '<span class="' + mbadge.cls + '" title="' + esc(mbadge.title) + '">' + esc(mbadge.text) + '</span>';
       h += '</div>';
@@ -7453,7 +7453,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   document.getElementById('confirmCancel').addEventListener('click', confirmCancel);
   document.getElementById('confirmOk').addEventListener('click', function(){ dialogs.close(confirmModal); var cb=confirmCb; confirmCb=null; if (cb) cb(); });
   // Rename only on a changed, noncolliding name; the successful host refresh owns the final DOM.
-  // The row's text node is the file name; its Blueprint and Mods pills are not, and stay on revert.
+  // The row's text node is the file name; its Module and Mods pills are not, and stay on revert.
   function renamePrefabItem(item){
     var old = pfItemName(item), row = item.innerHTML;
     var folder = item.getAttribute('data-folder') || '';
