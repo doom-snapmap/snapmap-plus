@@ -24,8 +24,8 @@
   .app { --split-primary: 40%; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); color: var(--text); user-select: none; -webkit-user-select: none; }
   .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
   .ui-icon { width: 16px; height: 16px; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-  .icon-button { display: inline-grid; place-items: center; padding: 0; line-height: 1; text-align: center; }
-  .icon-button .ui-icon { margin: auto; }
+  .icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; line-height: 0; text-align: center; }
+  .icon-button .ui-icon { margin: 0; }
 
   .menubar { position: relative; z-index: 1800; display: flex; align-items: center; min-width: 0; height: 30px; background: var(--chrome); border-bottom: 1px solid var(--border); padding: 0 6px; gap: 8px; flex-shrink: 0; user-select: none; }
   .menubar .icon { width: 16px; height: 16px; border-radius: 3px; margin-left: 4px; display: block; flex-shrink: 0; }
@@ -255,7 +255,7 @@
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accentText); }
   .btn.primary:hover:not(:disabled) { filter: brightness(1.16); }
   .btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-  .btn.icon { width: 27px; height: 27px; padding: 0; display: inline-grid; place-items: center; }
+  .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
   .btn.icon .ui-icon { width: 14px; height: 14px; }
 
   .placeholder { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-style: italic; padding: 20px; }

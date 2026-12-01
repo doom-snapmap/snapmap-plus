@@ -155,8 +155,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <label><input type="checkbox" id="showHidden"> Show hidden</label>
           <label title="The list follows whatever you select in the SnapMap 3D editor"><input type="checkbox" id="syncEditor"> Follow selection</label>
           <label title="Selecting entities here selects them in the SnapMap 3D editor"><input type="checkbox" id="selectInEditor"> Select in 3D</label>
-          <!-- Keep the asset-browser launcher separate from commit controls. -->
-          <button class="btn" id="browseAssetsBtn" style="margin-left:auto" disabled title="Select an entity first">Browse assets...</button>
         </div>
       </div>
       <div class="panel-body list" id="entityList"><div class="list-empty">Waiting for the map...</div></div>
@@ -174,6 +172,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <span class="panel-title">Entity State</span>
         <div class="panel-actions" id="panelActions">
           <span class="hint" id="dirtyNote"></span>
+          <button type="button" class="btn" id="browseAssetsBtn" disabled title="Select an entity first">Apply asset...</button>
           <button type="button" class="btn" id="flyToBtn" disabled title="Switch to Object mode and put the cursor on this entity">Fly to</button>
           <button class="btn" id="revertBtn" disabled>Revert</button>
           <button class="btn primary" id="saveBtn" disabled title="Write these changes into the map">Save</button>
@@ -421,7 +420,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-head">
         <span class="panel-title">Mod Details</span>
         <div class="panel-actions">
-          <button type="button" class="btn icon icon-button" id="modsFilesBtn" disabled aria-haspopup="dialog" title="Files: browse this mod's files" aria-label="Files: browse this mod's files"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-folder-tree"></use></svg></button>
+          <button type="button" class="btn" id="modsFilesBtn" disabled aria-haspopup="dialog" title="Browse this mod's files">Browse files</button>
           <button type="button" class="btn danger" id="modsUninstallBtn" disabled title="Uninstall the selected mod; you see everything it changes before you decide">Uninstall</button>
         </div>
       </div>
@@ -515,7 +514,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <div class="ab-grid" id="abModalHost"></div>
     <div class="modal-foot">
       <span class="grow" id="amPath">Nothing selected.</span>
-      <button class="btn" id="amCancel">Close</button>
     </div>
   </div>
 </div>
@@ -6483,7 +6481,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   document.getElementById('browseAssetsBtn').addEventListener('click', abOpenModal);
   document.getElementById('amClose').addEventListener('click', abCloseModal);
-  document.getElementById('amCancel').addEventListener('click', abCloseModal);
   /* Copy remains available in the row and inspector. */
   amOverlay.addEventListener('mousedown', function(e){ if (e.target === amOverlay) abCloseModal(); });
   // Also refresh on regained focus/visibility, subject to the normal dirty/save gates.
