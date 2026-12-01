@@ -393,20 +393,21 @@
   .tl-wire-root { stroke: var(--muted); stroke-width: 1.5; opacity: 0.55; }
   .tl-wire-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
   .tl-wire-g:hover .tl-wire { opacity: 1; stroke-width: 2.5; }
+  .tl-wire-g.tl-wire-loose .tl-wire { stroke: var(--warnText); stroke-dasharray: 5 4; opacity: 0.7; }
   .tl-wire-g.selected .tl-wire { stroke: var(--accent); stroke-width: 3; opacity: 1; }
   .tl-wire-temp { stroke: var(--accent); stroke-dasharray: 5 4; opacity: 1; }
   .tl-marquee { position: absolute; display: none; border: 1px solid var(--accent); background: var(--sel); opacity: 0.55; pointer-events: none; }
   /* Fixed node sizes match timelineCanvas.SIZE; ports sit on the header line, PORT_Y below the top edge. */
   .tl-node { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px 10px 6px 12px; box-sizing: border-box;
              background: var(--panel); border: 1px solid var(--border2); border-left: 3px solid var(--lane, var(--accent)); border-radius: 6px;
-             box-shadow: 0 1px 3px rgba(0,0,0,0.12); color: var(--text); cursor: default; }
+             box-shadow: 0 1px 3px rgba(0,0,0,0.12); color: var(--text); cursor: pointer; }
   .tl-root { width: 200px; height: 60px; border-left-color: var(--accent); }
   .tl-entity { width: 220px; height: 60px; }
   .tl-event { width: 240px; height: 80px; }
-  .tl-event.tl-loose { border: 1px dashed var(--warnText); border-left: 3px dashed var(--warnText); }
+  .tl-event.tl-loose, .tl-entity.tl-loose { border: 1px dashed var(--warnText); border-left: 3px dashed var(--warnText); }
   .tl-node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 2px 8px rgba(0,0,0,0.18); }
   .tl-entity.selected, .tl-event.selected { border-left-color: var(--lane, var(--accent)); }
-  .tl-event.tl-loose.selected { border-left-color: var(--warnText); }
+  .tl-event.tl-loose.selected, .tl-entity.tl-loose.selected { border-left-color: var(--warnText); }
   .tl-node-head { display: flex; align-items: center; gap: 6px; min-width: 0; height: 16px; }
   .tl-node-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
   .tl-node-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10.5px; }

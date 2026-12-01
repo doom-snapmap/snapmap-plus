@@ -90,6 +90,7 @@ var timelineCanvas = (function () {
   function hasPos(o) { return !!o && typeof o.x === 'number' && typeof o.y === 'number' && isFinite(o.x) && isFinite(o.y); }
   function prepare(model) {
     if (!model.loose) model.loose = [];
+    if (!model.looseTabs) model.looseTabs = [];
     if (!model.root || typeof model.root !== 'object') model.root = {};
     for (var t = 0; t < model.tabs.length; t++) {
       var tab = model.tabs[t];
@@ -97,28 +98,46 @@ var timelineCanvas = (function () {
       if (!tab.events) tab.events = [];
       for (var j = 0; j < tab.events.length; j++) if (!tab.events[j].cid) tab.events[j].cid = newId('v');
     }
+    for (var lt = 0; lt < model.looseTabs.length; lt++) {
+      var ltab = model.looseTabs[lt];
+      if (!ltab.cid) ltab.cid = newId('e');
+      if (!ltab.events) ltab.events = [];
+      for (var lj = 0; lj < ltab.events.length; lj++) if (!ltab.events[lj].cid) ltab.events[lj].cid = newId('v');
+    }
     for (var k = 0; k < model.loose.length; k++) if (!model.loose[k].cid) model.loose[k].cid = newId('v');
     return model;
+  }
+  function eachTab(model, fn) {
+    for (var t = 0; t < model.tabs.length; t++) fn(model.tabs[t], t, false);
+    var lt = model.looseTabs || [];
+    for (var u = 0; u < lt.length; u++) fn(lt[u], u, true);
   }
   function eachEvent(model, fn) {
     for (var t = 0; t < model.tabs.length; t++) {
       var evs = model.tabs[t].events;
-      for (var j = 0; j < evs.length; j++) fn(evs[j], model.tabs[t], t, j);
+      for (var j = 0; j < evs.length; j++) fn(evs[j], model.tabs[t], t, j, false);
+    }
+    var lt = model.looseTabs || [];
+    for (var u = 0; u < lt.length; u++) {
+      var levs = lt[u].events || [];
+      for (var lj = 0; lj < levs.length; lj++) fn(levs[lj], lt[u], -1, lj, true);
     }
     var loose = model.loose || [];
-    for (var k = 0; k < loose.length; k++) fn(loose[k], null, -1, k);
+    for (var k = 0; k < loose.length; k++) fn(loose[k], null, -1, k, false);
   }
   function findEvent(model, cid) {
     var out = null;
     if (!model || !cid) return null;
-    eachEvent(model, function (ev, tab, ti, j) {
-      if (!out && ev.cid === cid) out = { ev: ev, tab: tab, tabIdx: ti, idx: j, loose: !tab };
+    eachEvent(model, function (ev, tab, ti, j, tabLoose) {
+      if (!out && ev.cid === cid) out = { ev: ev, tab: tab, tabIdx: ti, idx: j, loose: !tab, tabLoose: !!tabLoose };
     });
     return out;
   }
   function findTab(model, cid) {
     if (!model || !cid) return null;
-    for (var t = 0; t < model.tabs.length; t++) if (model.tabs[t].cid === cid) return { tab: model.tabs[t], idx: t };
+    for (var t = 0; t < model.tabs.length; t++) if (model.tabs[t].cid === cid) return { tab: model.tabs[t], idx: t, loose: false };
+    var lt = model.looseTabs || [];
+    for (var u = 0; u < lt.length; u++) if (lt[u].cid === cid) return { tab: lt[u], idx: u, loose: true };
     return null;
   }
   function nodeObj(model, cid) {
@@ -145,9 +164,28 @@ var timelineCanvas = (function () {
     model.loose.push(f.ev);
     return true;
   }
-  function addEntity(model, x, y) {
+  // Wire or unwire an entity card from the timeline root. Unwired entities stay on the canvas
+  // (with their own event calls intact) in model.looseTabs and are omitted on Save.
+  function connectEntity(model, tabCid) {
+    var t = findTab(model, tabCid);
+    if (!t || !t.loose) return false;
+    model.looseTabs.splice(t.idx, 1);
+    model.tabs.push(t.tab);
+    return true;
+  }
+  function disconnectEntity(model, tabCid) {
+    var t = findTab(model, tabCid);
+    if (!t || t.loose) return false;
+    if (!model.looseTabs) model.looseTabs = [];
+    model.tabs.splice(t.idx, 1);
+    model.looseTabs.push(t.tab);
+    if (model.active >= model.tabs.length) model.active = Math.max(0, model.tabs.length - 1);
+    return true;
+  }
+  function addEntity(model, x, y, loose) {
     var tab = { entity: '', events: [], cid: newId('e'), x: x, y: y };
-    model.tabs.push(tab);
+    if (loose) { if (!model.looseTabs) model.looseTabs = []; model.looseTabs.push(tab); }
+    else model.tabs.push(tab);
     return tab;
   }
   // A new call has no time (no eventTime is written) and no event yet, like the old Add event.
@@ -162,8 +200,10 @@ var timelineCanvas = (function () {
     var set = {}, n = 0;
     for (var i = 0; i < cids.length; i++) set[cids[i]] = true;
     model.tabs = model.tabs.filter(function (tab) { if (set[tab.cid]) { n++; return false; } return true; });
+    model.looseTabs = (model.looseTabs || []).filter(function (tab) { if (set[tab.cid]) { n++; return false; } return true; });
     function keep(ev) { if (set[ev.cid]) { n++; return false; } return true; }
     for (var t = 0; t < model.tabs.length; t++) model.tabs[t].events = model.tabs[t].events.filter(keep);
+    for (var u = 0; u < model.looseTabs.length; u++) model.looseTabs[u].events = model.looseTabs[u].events.filter(keep);
     model.loose = model.loose.filter(keep);
     if (model.active >= model.tabs.length) model.active = Math.max(0, model.tabs.length - 1);
     return n;
@@ -178,15 +218,19 @@ var timelineCanvas = (function () {
   function duplicateNodes(model, cids, dx, dy) {
     var set = {}, out = [], i;
     for (i = 0; i < cids.length; i++) set[cids[i]] = true;
-    var tabs = model.tabs.slice();
-    for (i = 0; i < tabs.length; i++) {
-      var tab = tabs[i];
-      if (!set[tab.cid]) continue;
-      var copy = { entity: tab.entity, events: [], cid: newId('e'), x: (tab.x || 0) + dx, y: (tab.y || 0) + dy };
-      for (var j = 0; j < tab.events.length; j++) copy.events.push(cloneEvent(tab.events[j], dx, dy));
-      model.tabs.push(copy);
-      out.push(copy.cid);
+    function dupTabs(list) {
+      var snap = list.slice();
+      for (var k = 0; k < snap.length; k++) {
+        var tab = snap[k];
+        if (!set[tab.cid]) continue;
+        var copy = { entity: tab.entity, events: [], cid: newId('e'), x: (tab.x || 0) + dx, y: (tab.y || 0) + dy };
+        for (var j = 0; j < tab.events.length; j++) copy.events.push(cloneEvent(tab.events[j], dx, dy));
+        list.push(copy);
+        out.push(copy.cid);
+      }
     }
+    dupTabs(model.tabs);
+    if (model.looseTabs) dupTabs(model.looseTabs);
     var copies = [];
     eachEvent(model, function (ev, owner) {
       if (set[ev.cid] && !(owner && set[owner.cid])) copies.push({ ev: ev, owner: owner });
@@ -267,6 +311,14 @@ var timelineCanvas = (function () {
     var mid = (L.y0 + lastEntityBottom) / 2;
     model.root.x = L.x0;
     model.root.y = Math.max(L.y0, snap(mid - SIZE.root.h / 2));
+    if (model.looseTabs && model.looseTabs.length) {
+      y = Math.max(y, model.root.y + SIZE.root.h + L.blockGap) + L.looseGap - L.blockGap;
+      for (var u = 0; u < model.looseTabs.length; u++) {
+        var ltab = model.looseTabs[u];
+        ltab.x = xEnt; ltab.y = y;
+        y += place(ltab.events || [], xEv, y) * L.rowStep + L.blockGap;
+      }
+    }
     if (model.loose && model.loose.length) {
       y = Math.max(y, model.root.y + SIZE.root.h + L.blockGap);
       place(model.loose, xEnt, y + L.looseGap - L.blockGap);
@@ -276,10 +328,9 @@ var timelineCanvas = (function () {
   // Every node with its box, root first.
   function nodeRects(model) {
     var out = [{ cid: 'root', kind: 'root', x: model.root.x, y: model.root.y, w: SIZE.root.w, h: SIZE.root.h }];
-    for (var t = 0; t < model.tabs.length; t++) {
-      var tab = model.tabs[t];
+    eachTab(model, function (tab) {
       out.push({ cid: tab.cid, kind: 'entity', x: tab.x, y: tab.y, w: SIZE.entity.w, h: SIZE.entity.h });
-    }
+    });
     eachEvent(model, function (ev) { out.push({ cid: ev.cid, kind: 'event', x: ev.x, y: ev.y, w: SIZE.event.w, h: SIZE.event.h }); });
     return out;
   }
@@ -306,10 +357,11 @@ var timelineCanvas = (function () {
         if (hasPos(le)) { tab.events[j].x = le.x; tab.events[j].y = le.y; } else missing = true;
       }
     }
-    if (model.loose.length) missing = true;
+    if (model.loose.length || (model.looseTabs && model.looseTabs.length)) missing = true;
     if (!missing) return model;
-    var ghost = JSON.parse(JSON.stringify({ tabs: model.tabs, loose: model.loose, root: {} }));
+    var ghost = JSON.parse(JSON.stringify({ tabs: model.tabs, looseTabs: model.looseTabs || [], loose: model.loose, root: {} }));
     ghost.tabs.forEach(function (tb) { delete tb.x; delete tb.y; });
+    ghost.looseTabs.forEach(function (tb) { delete tb.x; delete tb.y; });
     autoLayout(ghost);
     var pos = {};
     nodeRects(ghost).forEach(function (r) { pos[r.cid] = r; });
@@ -355,11 +407,62 @@ var timelineCanvas = (function () {
   }
   // A smooth wire from an output port to an input port. A long, nearly level wire bows upward so it
   // passes over the calls between its ends instead of hiding behind them.
-  function wirePath(x1, y1, x2, y2) {
+  function wireControls(x1, y1, x2, y2) {
     var dx = x2 - x1, c = Math.max(40, Math.abs(dx) * 0.4), bow = 0;
     if (dx > 300 && Math.abs(y2 - y1) < 60) bow = Math.min(80, (dx - 200) * 0.3);
+    return { x1: x1, y1: y1, cx1: x1 + c, cy1: y1 - bow, cx2: x2 - c, cy2: y2 - bow, x2: x2, y2: y2 };
+  }
+  function wirePath(x1, y1, x2, y2) {
+    var p = wireControls(x1, y1, x2, y2);
     function n(v) { return Math.round(v * 10) / 10; }
-    return 'M' + n(x1) + ' ' + n(y1) + ' C' + n(x1 + c) + ' ' + n(y1 - bow) + ' ' + n(x2 - c) + ' ' + n(y2 - bow) + ' ' + n(x2) + ' ' + n(y2);
+    return 'M' + n(p.x1) + ' ' + n(p.y1) + ' C' + n(p.cx1) + ' ' + n(p.cy1) + ' ' + n(p.cx2) + ' ' + n(p.cy2) + ' ' + n(p.x2) + ' ' + n(p.y2);
+  }
+  function segOverlapsRect(ax, ay, bx, by, r) {
+    var x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+    var t0 = 0, t1 = 1, dx = bx - ax, dy = by - ay;
+    function clip(p, q) {
+      if (p === 0) return q >= 0;
+      var t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+      return true;
+    }
+    return clip(-dx, ax - x0) && clip(dx, x1 - ax) && clip(-dy, ay - y0) && clip(dy, y1 - ay) && t0 <= t1;
+  }
+  function wireOverlapsRect(x1, y1, x2, y2, box) {
+    var p = wireControls(x1, y1, x2, y2), steps = 20, px = p.x1, py = p.y1;
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps, u = 1 - t;
+      var nx = u * u * u * p.x1 + 3 * u * u * t * p.cx1 + 3 * u * t * t * p.cx2 + t * t * t * p.x2;
+      var ny = u * u * u * p.y1 + 3 * u * u * t * p.cy1 + 3 * u * t * t * p.cy2 + t * t * t * p.y2;
+      if (segOverlapsRect(px, py, nx, ny, box)) return true;
+      px = nx; py = ny;
+    }
+    return false;
+  }
+  // Every wire whose cubic curve touches the given world rectangle (both Root->Entity and Entity->Event).
+  function wiresInBox(model, box) {
+    var out = [];
+    if (!model || !box) return out;
+    var ra = portPos(model, 'root', 'out');
+    for (var t = 0; t < model.tabs.length; t++) {
+      var tab = model.tabs[t], tb = portPos(model, tab.cid, 'in');
+      if (ra && tb && wireOverlapsRect(ra.x, ra.y, tb.x, tb.y, box)) out.push(tab.cid);
+      var o = portPos(model, tab.cid, 'out');
+      for (var j = 0; j < tab.events.length; j++) {
+        var ev = tab.events[j], eb = portPos(model, ev.cid, 'in');
+        if (o && eb && wireOverlapsRect(o.x, o.y, eb.x, eb.y, box)) out.push(ev.cid);
+      }
+    }
+    var lt = model.looseTabs || [];
+    for (var u = 0; u < lt.length; u++) {
+      var ltab = lt[u], lo = portPos(model, ltab.cid, 'out');
+      for (var lj = 0; lj < (ltab.events || []).length; lj++) {
+        var lev = ltab.events[lj], leb = portPos(model, lev.cid, 'in');
+        if (lo && leb && wireOverlapsRect(lo.x, lo.y, leb.x, leb.y, box)) out.push(lev.cid);
+      }
+    }
+    return out;
   }
   function portPos(model, cid, port) {
     var kind = nodeKind(cid), o = nodeObj(model, cid);
@@ -398,9 +501,13 @@ var timelineCanvas = (function () {
       }
     }
     var loose = (model.loose || []).length;
+    var looseEntities = (model.looseTabs || []).length;
     var text = calls ? (isFinite(minK) ? minT + ' \u2192 ' + maxT + ' ms \u00b7 ' : '') + calls + ' call' + (calls === 1 ? '' : 's') : 'No events';
-    if (loose) text += ' \u00b7 ' + loose + ' unconnected';
-    return { entities: model.tabs.length, calls: calls, loose: loose, min: minT, max: maxT, hasSpan: isFinite(minK), text: text };
+    var unconnParts = [];
+    if (looseEntities) unconnParts.push(looseEntities + ' ' + (looseEntities === 1 ? 'entity' : 'entities'));
+    if (loose) unconnParts.push(loose + ' ' + (loose === 1 ? 'call' : 'calls'));
+    if (unconnParts.length) text += ' \u00b7 ' + unconnParts.join(', ') + ' unconnected';
+    return { entities: model.tabs.length, calls: calls, loose: loose, looseEntities: looseEntities, min: minT, max: maxT, hasSpan: isFinite(minK), text: text };
   }
   // Firing order of every connected call (1-based); ties keep entity and list order.
   function chronoRank(model) {
@@ -418,7 +525,7 @@ var timelineCanvas = (function () {
     for (var i = 0; i < all.length; i++) { rank[all[i].ev.cid] = i + 1; list.push(all[i]); }
     return { rank: rank, list: list };
   }
-  // What Save would write, for the unsaved-changes test. Positions and unconnected calls are not in it.
+  // What Save would write, for the unsaved-changes test. Positions and unconnected items are not in it.
   function contentKey(model) {
     return JSON.stringify((model.tabs || []).map(function (tab) {
       return [String(tab.entity || ''), (tab.events || []).map(function (ev) { return [timeStr(ev.time), ev.eventDef || '', ev.args || []]; })];
@@ -426,10 +533,10 @@ var timelineCanvas = (function () {
   }
 
   // ---- undo ----
-  function snapshot(model) { return JSON.stringify({ tabs: model.tabs, loose: model.loose, root: model.root }); }
+  function snapshot(model) { return JSON.stringify({ tabs: model.tabs, looseTabs: model.looseTabs || [], loose: model.loose, root: model.root }); }
   function restore(model, s) {
     var o = JSON.parse(s);
-    model.tabs = o.tabs; model.loose = o.loose; model.root = o.root || {};
+    model.tabs = o.tabs; model.looseTabs = o.looseTabs || []; model.loose = o.loose; model.root = o.root || {};
     if (model.active >= model.tabs.length) model.active = Math.max(0, model.tabs.length - 1);
   }
   // checkpoint() records the state before an edit. Edits with the same key in a row (typing into one
@@ -502,14 +609,25 @@ var timelineCanvas = (function () {
     function laneOf(m, tab) { var i = m.tabs.indexOf(tab); return i < 0 ? 0 : i % LANES; }
     function wiresSvg(m) {
       var h = '';
+      var ra = portPos(m, 'root', 'out');
       for (var t = 0; t < m.tabs.length; t++) {
-        var tab = m.tabs[t], a = portPos(m, 'root', 'out'), b = portPos(m, tab.cid, 'in');
-        h += '<path class="tl-wire tl-wire-root" d="' + wirePath(a.x, a.y, b.x, b.y) + '"></path>';
+        var tab = m.tabs[t], b = portPos(m, tab.cid, 'in'), rd = wirePath(ra.x, ra.y, b.x, b.y);
+        h += '<g class="tl-wire-g tl-wire-root-g' + (sel.wires.indexOf(tab.cid) >= 0 ? ' selected' : '') + '" data-wire="' + esc(tab.cid) + '">'
+           + '<path class="tl-wire-hit" d="' + rd + '"></path><path class="tl-wire tl-wire-root" d="' + rd + '"></path></g>';
         var o = portPos(m, tab.cid, 'out');
         for (var j = 0; j < tab.events.length; j++) {
           var ev = tab.events[j], e = portPos(m, ev.cid, 'in'), d = wirePath(o.x, o.y, e.x, e.y);
           h += '<g class="tl-wire-g tl-lane-' + (t % LANES) + (sel.wires.indexOf(ev.cid) >= 0 ? ' selected' : '') + '" data-wire="' + esc(ev.cid) + '">'
              + '<path class="tl-wire-hit" d="' + d + '"></path><path class="tl-wire" d="' + d + '"></path></g>';
+        }
+      }
+      var lt = m.looseTabs || [];
+      for (var u = 0; u < lt.length; u++) {
+        var ltab = lt[u], lo = portPos(m, ltab.cid, 'out');
+        for (var lj = 0; lj < (ltab.events || []).length; lj++) {
+          var lev = ltab.events[lj], le = portPos(m, lev.cid, 'in'), ld = wirePath(lo.x, lo.y, le.x, le.y);
+          h += '<g class="tl-wire-g tl-wire-loose' + (sel.wires.indexOf(lev.cid) >= 0 ? ' selected' : '') + '" data-wire="' + esc(lev.cid) + '">'
+             + '<path class="tl-wire-hit" d="' + ld + '"></path><path class="tl-wire" d="' + ld + '"></path></g>';
         }
       }
       return h;
@@ -530,25 +648,29 @@ var timelineCanvas = (function () {
         + '<div class="tl-node-head"><span class="tl-node-title" title="' + esc(m.name || '') + '">' + esc(m.name || 'Timeline') + '</span>'
         + (m.isEncounter ? '<span class="tl-tag">encounter</span>' : '') + '</div>'
         + '<div class="tl-node-sub">' + esc(s.text) + '</div>'
-        + '<span class="tl-port tl-port-out" data-port="out" title="Add a target entity"></span></div>';
+        + '<span class="tl-port tl-port-out" data-port="out" title="Click to add an entity; drag onto an unconnected entity to wire it here"></span></div>';
     }
-    function entityHtml(m, tab, t) {
+    function entityHtml(m, tab, t, isLoose) {
       var n = tab.events.length, note = host.entityNote(tab);
-      return '<div class="tl-node tl-entity tl-lane-' + (t % LANES) + '" data-cid="' + esc(tab.cid) + '"' + nodeStyle(tab) + ' title="' + esc(host.entityTitle(tab)) + '">'
-        + '<div class="tl-node-head"><span class="tl-node-title">' + esc(host.entityLabel(tab)) + '</span></div>'
+      var cls = isLoose ? 'tl-loose' : ('tl-lane-' + (t % LANES));
+      var inTitle = isLoose ? 'Drag onto the timeline to wire this entity' : 'Drag to empty canvas to disconnect from the timeline';
+      return '<div class="tl-node tl-entity ' + cls + '" data-cid="' + esc(tab.cid) + '"' + nodeStyle(tab) + ' title="' + esc(host.entityTitle(tab)) + '">'
+        + '<div class="tl-node-head"><span class="tl-node-title">' + esc(host.entityLabel(tab)) + '</span>'
+        + (isLoose ? '<span class="tl-tag tl-tag-warn" title="Not saved until it is wired to the timeline">Unconnected</span>' : '') + '</div>'
         + '<div class="tl-node-sub">' + n + ' event call' + (n === 1 ? '' : 's')
         + (note ? ' <span class="tl-tag tl-tag-warn" title="' + esc(note) + '">never runs</span>' : '') + '</div>'
-        + '<span class="tl-port tl-port-in" data-port="in"></span>'
+        + '<span class="tl-port tl-port-in" data-port="in" title="' + esc(inTitle) + '"></span>'
         + '<span class="tl-port tl-port-out" data-port="out" title="Click to add an event call; drag onto an event call to wire it here"></span></div>';
     }
-    function eventHtml(m, ev, tab, rank) {
-      var lane = tab ? ' tl-lane-' + laneOf(m, tab) : ' tl-loose';
+    function eventHtml(m, ev, tab, rank, tabLoose) {
+      var lane = (tab && !tabLoose) ? ' tl-lane-' + laneOf(m, tab) : ' tl-loose';
       var bad = !timeSaves(ev.time), label = host.eventLabel(ev), params = argSummary(ev.args);
       var timeTitle = bad ? 'Save writes whole milliseconds only, so this time is left out and the call runs at 0. Click to edit.' : 'Event time. Click to edit.';
       return '<div class="tl-node tl-event' + lane + '" data-cid="' + esc(ev.cid) + '"' + nodeStyle(ev) + '>'
         + '<div class="tl-node-head"><span class="tl-time' + (bad ? ' tl-time-bad' : '') + (timeIsBlank(ev.time) ? ' tl-time-blank' : '') + '" title="' + esc(timeTitle) + '">' + esc(timeText(ev.time)) + '</span>'
-        + (tab && rank ? '<span class="tl-rank" title="Firing order in this timeline">#' + rank + '</span>' : '')
-        + (tab ? '' : '<span class="tl-tag tl-tag-warn" title="Not saved until it is wired to an entity">Unconnected</span>') + '</div>'
+        + (tab && !tabLoose && rank ? '<span class="tl-rank" title="Firing order in this timeline">#' + rank + '</span>' : '')
+        + (tab ? (tabLoose ? '<span class="tl-tag tl-tag-warn" title="Parent entity is not connected to the timeline">Unconnected</span>' : '')
+               : '<span class="tl-tag tl-tag-warn" title="Not saved until it is wired to an entity">Unconnected</span>') + '</div>'
         + '<div class="tl-node-title tl-ev-name' + (ev.eventDef ? '' : ' muted') + '" title="' + esc(label) + '">' + esc(label) + '</div>'
         + '<div class="tl-node-sub" title="' + esc(params) + '">' + esc(ev.args && ev.args.length ? params : 'no parameters') + '</div>'
         + '<span class="tl-port tl-port-in" data-port="in" title="Drag onto an entity to wire this call to it"></span></div>';
@@ -561,10 +683,15 @@ var timelineCanvas = (function () {
       var r = chronoRank(m).rank;
       var h = svgOpen(m) + wiresSvg(m) + '</svg>' + rootHtml(m);
       for (var t = 0; t < m.tabs.length; t++) {
-        h += entityHtml(m, m.tabs[t], t);
-        for (var j = 0; j < m.tabs[t].events.length; j++) h += eventHtml(m, m.tabs[t].events[j], m.tabs[t], r[m.tabs[t].events[j].cid]);
+        h += entityHtml(m, m.tabs[t], t, false);
+        for (var j = 0; j < m.tabs[t].events.length; j++) h += eventHtml(m, m.tabs[t].events[j], m.tabs[t], r[m.tabs[t].events[j].cid], false);
       }
-      for (var k = 0; k < m.loose.length; k++) h += eventHtml(m, m.loose[k], null, 0);
+      var lt = m.looseTabs || [];
+      for (var u = 0; u < lt.length; u++) {
+        h += entityHtml(m, lt[u], -1, true);
+        for (var lj = 0; lj < (lt[u].events || []).length; lj++) h += eventHtml(m, lt[u].events[lj], lt[u], 0, true);
+      }
+      for (var k = 0; k < m.loose.length; k++) h += eventHtml(m, m.loose[k], null, 0, false);
       els.tlWorld.innerHTML = h;
       paintSelection();
       applyView();
@@ -622,11 +749,16 @@ var timelineCanvas = (function () {
       for (var i = 0; i < arr.length; i++) if (arr[i] && out.indexOf(arr[i]) < 0) out.push(arr[i]);
       return out;
     }
+    function wireLive(m, c) {
+      if (nodeKind(c) === 'entity') { var ft = findTab(m, c); return !!(ft && !ft.loose); }
+      var fe = findEvent(m, c);
+      return !!(fe && fe.tab);
+    }
     function pruneSelection() {
       var m = model();
       if (!m) { sel = { nodes: [], wire: null, wires: [] }; return; }
       sel.nodes = sel.nodes.filter(function (c) { return exists(m, c); });
-      sel.wires = (sel.wires || []).filter(function (c) { var f = findEvent(m, c); return !!(f && f.tab); });
+      sel.wires = (sel.wires || []).filter(function (c) { return wireLive(m, c); });
       sel.wire = sel.wires.length ? sel.wires[0] : null;
     }
     function setSelection(nodes, wire, quiet) {
@@ -636,10 +768,10 @@ var timelineCanvas = (function () {
       paintSelection();
       if (!quiet && JSON.stringify(sel) !== before) host.selectionChanged();
     }
-    function toggleWire(evCid) {
-      var list = sel.wires.slice(), i = list.indexOf(evCid);
-      if (i >= 0) list.splice(i, 1); else list.push(evCid);
-      setSelection([], list);
+    function toggleWire(wCid) {
+      var list = sel.wires.slice(), i = list.indexOf(wCid);
+      if (i >= 0) list.splice(i, 1); else list.push(wCid);
+      setSelection(sel.nodes, list);
     }
     function isSelected(cid) { return sel.nodes.indexOf(cid) >= 0; }
     function selectOnly(cid, opts) {
@@ -650,47 +782,61 @@ var timelineCanvas = (function () {
     function toggle(cid) {
       var n = sel.nodes.slice(), i = n.indexOf(cid);
       if (i >= 0) n.splice(i, 1); else n.push(cid);
-      setSelection(n, null);
+      setSelection(n, sel.wires);
     }
     function selectedEvents() {
       var m = model();
       return sel.nodes.filter(function (c) { return nodeKind(c) === 'event' && findEvent(m, c); });
     }
+    function disconnectableFromSelection(m) {
+      var out = [];
+      function add(c) { if (wireLive(m, c) && out.indexOf(c) < 0) out.push(c); }
+      for (var wi = 0; wi < sel.wires.length; wi++) add(sel.wires[wi]);
+      for (var ni = 0; ni < sel.nodes.length; ni++) if (sel.nodes[ni] !== 'root') add(sel.nodes[ni]);
+      return out;
+    }
     // What the inspector shows: the timeline (nothing or the root selected), one entity, one call
-    // (or the call a selected wire leads to), or several nodes.
+    // (or the entity/call a selected wire leads to), several wires, or a multi/mixed selection.
     function inspect() {
       var m = model();
       if (!m) return { kind: 'none' };
       pruneSelection();
-      if (sel.wires.length > 1) {
-        var wList = [];
-        for (var wi = 0; wi < sel.wires.length; wi++) {
-          var wf = findEvent(m, sel.wires[wi]);
-          if (wf && wf.tab) wList.push({ ev: wf.ev, tab: wf.tab, tabIdx: wf.tabIdx });
-        }
-        if (wList.length > 1) return { kind: 'wires', wires: wList };
-        if (wList.length === 1) return { kind: 'event', ev: wList[0].ev, tab: wList[0].tab, tabIdx: wList[0].tabIdx, wire: true };
-      }
-      if (sel.wire) {
-        var w = findEvent(m, sel.wire);
-        if (w) return { kind: 'event', ev: w.ev, tab: w.tab, tabIdx: w.tabIdx, wire: true };
-      }
       var nodes = sel.nodes.filter(function (c) { return c !== 'root'; });
-      if (!nodes.length) return { kind: 'root' };
-      if (nodes.length === 1) {
-        var t = findTab(m, nodes[0]);
-        if (t) return { kind: 'entity', tab: t.tab, tabIdx: t.idx };
-        var f = findEvent(m, nodes[0]);
-        if (f) return { kind: 'event', ev: f.ev, tab: f.tab, tabIdx: f.tabIdx, wire: false };
+      var wList = [];
+      for (var wi = 0; wi < sel.wires.length; wi++) {
+        var wc = sel.wires[wi];
+        if (nodeKind(wc) === 'entity') {
+          var wt = findTab(m, wc);
+          if (wt && !wt.loose) wList.push({ cid: wc, kind: 'entity', tab: wt.tab, tabIdx: wt.idx, ev: null });
+        } else {
+          var wf = findEvent(m, wc);
+          if (wf && wf.tab) wList.push({ cid: wc, kind: 'event', ev: wf.ev, tab: wf.tab, tabIdx: wf.tabIdx });
+        }
       }
-      var evs = [], tabs = [], connected = 0;
+      if (!nodes.length) {
+        if (wList.length > 1) return { kind: 'wires', wires: wList };
+        if (wList.length === 1) {
+          var one = wList[0];
+          if (one.kind === 'entity') return { kind: 'entity', tab: one.tab, tabIdx: one.tabIdx, loose: false, wire: true };
+          return { kind: 'event', ev: one.ev, tab: one.tab, tabIdx: one.tabIdx, wire: true };
+        }
+        return { kind: 'root' };
+      }
+      if (nodes.length === 1 && !wList.length) {
+        var t = findTab(m, nodes[0]);
+        if (t) return { kind: 'entity', tab: t.tab, tabIdx: t.loose ? -1 : t.idx, loose: !!t.loose, wire: false };
+        var f = findEvent(m, nodes[0]);
+        if (f) return { kind: 'event', ev: f.ev, tab: f.tab, tabIdx: f.tabIdx, tabLoose: !!f.tabLoose, wire: false };
+      }
+      var evs = [], tabs = [];
       for (var i = 0; i < nodes.length; i++) {
         var ft = findTab(m, nodes[i]);
         if (ft) { tabs.push(ft.tab); continue; }
         var fe = findEvent(m, nodes[i]);
-        if (fe) { evs.push(fe.ev); if (fe.tab) connected++; }
+        if (fe) evs.push(fe.ev);
       }
-      return { kind: 'multi', events: evs, tabs: tabs, connected: connected };
+      var disc = disconnectableFromSelection(m);
+      return { kind: 'multi', events: evs, tabs: tabs, wires: wList, connected: disc.length, disconnectCids: disc };
     }
 
     // ---- edits ----
@@ -766,10 +912,13 @@ var timelineCanvas = (function () {
     }
     function disconnectAll(cids) {
       var m = model();
-      var live = (cids || []).filter(function (c) { var f = findEvent(m, c); return f && f.tab; });
+      var live = (cids || []).filter(function (c) { return wireLive(m, c); });
       if (!live.length) return 0;
       return commit(null, function (mm) {
-        for (var i = 0; i < live.length; i++) disconnect(mm, live[i]);
+        for (var i = 0; i < live.length; i++) {
+          if (nodeKind(live[i]) === 'entity') disconnectEntity(mm, live[i]);
+          else disconnect(mm, live[i]);
+        }
         sel = { nodes: live.slice(), wire: null, wires: [] };
         return live.length;
       });
@@ -778,6 +927,11 @@ var timelineCanvas = (function () {
       var m = model(), f = findEvent(m, evCid);
       if (!f || (f.tab && f.tab.cid === tabCid)) return false;
       return commit(null, function (mm) { var ok = connect(mm, evCid, tabCid); sel = { nodes: [evCid], wire: null, wires: [] }; return ok; });
+    }
+    function connectEntityTo(tabCid) {
+      var m = model(), t = findTab(m, tabCid);
+      if (!t || !t.loose) return false;
+      return commit(null, function (mm) { var ok = connectEntity(mm, tabCid); sel = { nodes: [tabCid], wire: null, wires: [] }; return ok; });
     }
     function shiftSelected(delta) {
       var cids = selectedEvents(), m = model();
@@ -802,8 +956,23 @@ var timelineCanvas = (function () {
       fit(true);
     }
     function deleteSelection() {
-      if (sel.wires.length) return disconnectAll(sel.wires) > 0;
-      return remove(sel.nodes) > 0;
+      var nodes = sel.nodes.filter(function (c) { return c !== 'root'; });
+      var wires = sel.wires.slice();
+      if (!nodes.length && wires.length) return disconnectAll(wires) > 0;
+      if (nodes.length && !wires.length) return remove(nodes) > 0;
+      if (!nodes.length && !wires.length) return false;
+      // Mixed selection: delete selected cards and disconnect any remaining selected wires in one undo step.
+      return commit(null, function (m) {
+        var n = removeNodes(m, nodes);
+        var d = 0;
+        for (var i = 0; i < wires.length; i++) {
+          if (!wireLive(m, wires[i])) continue;
+          if (nodeKind(wires[i]) === 'entity') { if (disconnectEntity(m, wires[i])) d++; }
+          else { if (disconnect(m, wires[i])) d++; }
+        }
+        sel = { nodes: [], wire: null, wires: [] };
+        return (n + d) > 0;
+      });
     }
 
     // ---- view ----
@@ -873,7 +1042,7 @@ var timelineCanvas = (function () {
         else setSelection([], wCid);
         return;
       }
-      if (e.shiftKey) { drag = { kind: 'marquee', a: p, b: p, base: sel.nodes.slice(), moved: false }; return; }
+      if (e.shiftKey) { drag = { kind: 'marquee', a: p, b: p, base: sel.nodes.slice(), baseWires: sel.wires.slice(), moved: false }; return; }
       drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: view.panX, py: view.panY, moved: false, clear: true };
     }
     function pressNode(cid, e) {
@@ -949,11 +1118,19 @@ var timelineCanvas = (function () {
       if (d.kind === 'marquee') {
         els.tlMarquee.style.display = 'none';
         if (!d.moved) return;
+        var m = model();
         var a = worldPt(d.a), b = worldPt(d.b);
         var box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
-        var picked = d.base.slice();
-        nodeRects(model()).forEach(function (r) { if (r.cid !== 'root' && rectsOverlap(r, box) && picked.indexOf(r.cid) < 0) picked.push(r.cid); });
-        setSelection(picked, null);
+        var hitNodes = [];
+        nodeRects(m).forEach(function (r) { if (r.cid !== 'root' && rectsOverlap(r, box)) hitNodes.push(r.cid); });
+        var pickedNodes = d.base.slice(), pickedWires = (d.baseWires || []).slice();
+        if (hitNodes.length) {
+          for (var hi = 0; hi < hitNodes.length; hi++) if (pickedNodes.indexOf(hitNodes[hi]) < 0) pickedNodes.push(hitNodes[hi]);
+        } else {
+          var hitWires = wiresInBox(m, box);
+          for (var wi = 0; wi < hitWires.length; wi++) if (pickedWires.indexOf(hitWires[wi]) < 0) pickedWires.push(hitWires[wi]);
+        }
+        setSelection(pickedNodes, pickedWires);
         return;
       }
       if (d.kind === 'wire') { if (els.tlOverlay) els.tlOverlay.innerHTML = ''; finishWire(d, e); }
@@ -963,8 +1140,9 @@ var timelineCanvas = (function () {
       var n = hit && hit.closest ? hit.closest('.tl-node') : null;
       return n && els.tlWorld.contains(n) ? n.getAttribute('data-cid') : null;
     }
-    // Port gestures. Root out: click or drag to empty canvas adds an entity. Entity out: click adds a
-    // call after its last one, drag to empty canvas adds one there, drag onto a call wires it here.
+    // Port gestures. Root out: click or drag to empty canvas adds an entity; drag onto an unconnected entity wires it.
+    // Entity in: drag onto root wires an unconnected entity; drag to empty canvas disconnects it from the timeline.
+    // Entity out: click adds a call after its last one, drag to empty canvas adds one there, drag onto a call wires it here.
     // Call in: drag onto an entity wires (or rewires) it there; drag to empty canvas disconnects it.
     function finishWire(d, e) {
       var m = model(), target = d.moved ? nodeAt(e) : null, tk = target ? nodeKind(target) : '';
@@ -973,7 +1151,14 @@ var timelineCanvas = (function () {
       var kind = nodeKind(d.from);
       if (kind === 'root' && d.port === 'out') {
         if (!d.moved) addEntityAt(null);
+        else if (tk === 'entity') connectEntityTo(target);
         else if (!target && inCanvas) addEntityAt({ x: wp.x, y: wp.y - PORT_Y });
+        return;
+      }
+      if (kind === 'entity' && d.port === 'in' && d.moved) {
+        var t = findTab(m, d.from);
+        if (tk === 'root' && t && t.loose) connectEntityTo(d.from);
+        else if (!target && inCanvas && t && !t.loose) disconnectAll([d.from]);
         return;
       }
       if (kind === 'entity' && d.port === 'out') {
@@ -1011,18 +1196,21 @@ var timelineCanvas = (function () {
         var cid = node.getAttribute('data-cid'), kind = nodeKind(cid);
         if (!isSelected(cid)) setSelection([cid], null);
         var many = sel.nodes.filter(function (c) { return c !== 'root'; });
-        if (many.length > 1) {
-          var conn = selectedEvents().filter(function (c) { var f = findEvent(m, c); return f && f.tab; });
+        if (many.length > 1 || (many.length >= 1 && sel.wires.length > 0)) {
+          var disc = disconnectableFromSelection(m);
           items.push({ label: 'Duplicate (' + many.length + ')', fn: function () { duplicate(many); } });
-          if (conn.length) items.push({ label: 'Disconnect Wires (' + conn.length + ')', fn: function () { disconnectAll(conn); } });
-          items.push({ label: 'Delete (' + many.length + ')', fn: function () { remove(many); } });
+          if (disc.length) items.push({ label: 'Disconnect Wires (' + disc.length + ')', fn: function () { disconnectAll(disc); } });
+          items.push({ label: 'Delete (' + many.length + ')', fn: function () { deleteSelection(); } });
         } else if (kind === 'root') {
           items.push({ label: 'Add Entity', fn: function () { addEntityAt(null); } });
           items.push({ label: 'Auto-Layout', fn: layoutAll });
           items.push({ label: 'Fit View', fn: fit });
         } else if (kind === 'entity') {
+          var tf = findTab(m, cid);
           items.push({ label: 'Add Event Call', fn: function () { addEventTo(cid, null); } });
           items.push({ label: 'Use Current Selection', fn: function () { var tt = findTab(model(), cid); if (tt) host.useSelection(tt.tab); } });
+          if (tf && !tf.loose) items.push({ label: 'Disconnect Wire', fn: function () { disconnectAll([cid]); } });
+          else if (tf && tf.loose) items.push({ label: 'Connect to Timeline', fn: function () { connectEntityTo(cid); } });
           items.push({ label: 'Duplicate', fn: function () { duplicate([cid]); } });
           items.push({ label: 'Delete', fn: function () { remove([cid]); } });
         } else {
@@ -1033,9 +1221,10 @@ var timelineCanvas = (function () {
         }
       } else if (wire) {
         var wcid = wire.getAttribute('data-wire');
-        if (sel.wires.length > 1 && sel.wires.indexOf(wcid) >= 0) {
-          var wAll = sel.wires.slice();
-          items.push({ label: 'Disconnect Wires (' + wAll.length + ')', fn: function () { disconnectAll(wAll); } });
+        if ((sel.wires.length > 1 || sel.nodes.length > 0) && sel.wires.indexOf(wcid) >= 0) {
+          var discW = disconnectableFromSelection(m);
+          if (discW.length) items.push({ label: 'Disconnect Wires (' + discW.length + ')', fn: function () { disconnectAll(discW); } });
+          if (sel.nodes.length) items.push({ label: 'Delete Selection', fn: function () { deleteSelection(); } });
         } else {
           setSelection([], wcid);
           items.push({ label: 'Disconnect', fn: function () { disconnectAll([wcid]); } });
@@ -1099,7 +1288,8 @@ var timelineCanvas = (function () {
       checkpoint: checkpoint, breakCoalesce: breakCoalesce, undo: undo, redo: redo,
       canUndo: function () { return history.canUndo(); }, canRedo: function () { return history.canRedo(); },
       addEntity: function () { return addEntityAt(null); }, addEventTo: addEventTo, addEventToMany: addEventToMany, remove: remove, duplicate: duplicate,
-      disconnect: disconnectAll, connect: connectTo, shiftSelected: shiftSelected, setSelectedTime: setSelectedTime, setEventTime: setEventTime,
+      disconnect: disconnectAll, connect: connectTo, connectEntity: connectEntityTo, deleteSelection: deleteSelection,
+      shiftSelected: shiftSelected, setSelectedTime: setSelectedTime, setEventTime: setEventTime,
       autoLayout: layoutAll, fit: fit, centerOn: centerOn, getView: getView, setView: setView,
       setInspector: setInspector, inspectorOpen: function () { return inspectorOpen; },
       snapEnabled: function () { return snapOn; }, setSnap: function (on) { snapOn = !!on; updateToolbar(); },
@@ -1110,12 +1300,14 @@ var timelineCanvas = (function () {
   return {
     GRID: GRID, SIZE: SIZE, PORT_Y: PORT_Y, LAYOUT: LAYOUT, ZOOM_MIN: ZOOM_MIN, ZOOM_MAX: ZOOM_MAX, LANES: LANES,
     snap: snap, timeStr: timeStr, timeIsBlank: timeIsBlank, timeKey: timeKey, timeText: timeText, timeSaves: timeSaves,
-    addTime: addTime, chronoOrder: chronoOrder, nodeKind: nodeKind, prepare: prepare, eachEvent: eachEvent,
+    addTime: addTime, chronoOrder: chronoOrder, nodeKind: nodeKind, prepare: prepare, eachTab: eachTab, eachEvent: eachEvent,
     findEvent: findEvent, findTab: findTab, nodeObj: nodeObj, connect: connect, disconnect: disconnect,
+    connectEntity: connectEntity, disconnectEntity: disconnectEntity,
     addEntity: addEntity, addEvent: addEvent, removeNodes: removeNodes, duplicateNodes: duplicateNodes,
     groupDrag: groupDrag, shiftTimes: shiftTimes, setTimes: setTimes, autoLayout: autoLayout, nodeRects: nodeRects,
     rectsOverlap: rectsOverlap, captureLayout: captureLayout, applyLayout: applyLayout, zoomAt: zoomAt,
-    fitView: fitView, openView: openView, wirePath: wirePath, portPos: portPos, argSummary: argSummary, summary: summary,
+    fitView: fitView, openView: openView, wireControls: wireControls, wirePath: wirePath,
+    wireOverlapsRect: wireOverlapsRect, wiresInBox: wiresInBox, portPos: portPos, argSummary: argSummary, summary: summary,
     chronoRank: chronoRank, contentKey: contentKey, snapshot: snapshot, restore: restore,
     createHistory: createHistory, createView: createView
   };

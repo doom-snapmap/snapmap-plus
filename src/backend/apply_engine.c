@@ -30,6 +30,9 @@
 #include "backend_log.h"
 #include "rawmap.h"
 #include "editor_frame.h"
+#ifndef SH_APPLY_ENGINE_TESTING
+#include "editor_undo.h"
+#endif
 #include "nav_bake.h"
 #include "nav_entitydef.h"
 #include "nav_snapshot.h"
@@ -1001,6 +1004,11 @@ static int ae_apply_one(int id, const char *patched_text)
     /* Logs once the thread and heap class of the rebuilt source; off-main or unknown identity means a caller
      * bypassed the main-thread dispatch. */
     if (applied) {
+#ifndef SH_APPLY_ENGINE_TESTING
+        /* Notify the native SnapMap editor that the open map now has unsaved edits so
+         * exiting the editor raises the native "Save Changes?" prompt. */
+        (void)sh_editor_mark_modified_no_undo();
+#endif
         static volatile LONG s_commit_probe_done = 0;
         if (InterlockedExchange(&s_commit_probe_done, 1) == 0) {
             void *blob = NULL;

@@ -129,6 +129,9 @@ const between = (begin, end) => page.between(html, begin, end);
   const render = lift('pfRenderLimits');
   check(render.includes('var held = pfBudgetIsHeld(pfBudgetHeld, pfBudgetSel);') &&
         render.includes('prefabBudget.meters(s.block, live.usage, live.limits, held)'), 'the rows use the held rule');
+  check(render.includes("f + ' breakdown: ' + s.parts.modules[i] + ' from '") &&
+        render.includes("s.parts.entities[i] + ' from '"),
+        'module prefab raw-field tooltip explains the module vs object breakdown clearly');
   check(lift('pfLimitsBar').includes('!v.held'), 'a held prefab draws no extra sliver past the bar');
   check(host.includes('ui_send_budget_usage(watch, false);') && host.includes('g_usage_gate.changed(body, sh_webview_json::to_utf8(held))'),
         'the host re-posts usage from the think loop only when it or the held prefab changed');

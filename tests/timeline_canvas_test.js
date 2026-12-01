@@ -344,15 +344,55 @@ function openOnCanvas(eid, json) {
         'setTimes accepts blank to clear to Immediate');
   check(!tc.setTimes(ms, cids, '-5').ok && !tc.setTimes(ms, cids, 'abc').ok,
         'setTimes refuses negative and non-numeric values');
+  check(/\.tl-node\s*\{[^}]*cursor:\s*pointer;/.test(css), 'hovering over any canvas card shows pointer cursor');
 }
 
-/* ---- the list's pending-changes icon ---- */
+/* ---- entity unlinking, wire marquee hit-testing, and mixed selection ---- */
+{
+  const m = model([{ entity: 'a', events: [ev('0', 'first'), ev('100', 'second')] }, { entity: 'b', events: [ev('50', 'third')] }]);
+  tc.prepare(m); tc.autoLayout(m);
+  const tabA = m.tabs[0], tabB = m.tabs[1], ev0 = tabA.events[0], ev1 = tabA.events[1], ev2 = tabB.events[0];
+  const fullKey = tc.contentKey(m);
+  // Marquee hit-testing picks both Root->Entity wires and Entity->Event wires cleanly.
+  const ra = tc.portPos(m, 'root', 'out'), tb = tc.portPos(m, tabA.cid, 'in');
+  const rootGap = { x: (ra.x + tb.x) / 2 - 15, y: Math.min(ra.y, tb.y) - 20, w: 30, h: Math.abs(tb.y - ra.y) + 200 };
+  const hitRootWires = tc.wiresInBox(m, rootGap);
+  check(hitRootWires.indexOf(tabA.cid) >= 0 && hitRootWires.indexOf(tabB.cid) >= 0, 'marquee across root gap hits both Root->Entity wires: ' + JSON.stringify(hitRootWires));
+  const ao = tc.portPos(m, tabA.cid, 'out'), e0i = tc.portPos(m, ev0.cid, 'in');
+  const evGap = { x: (ao.x + e0i.x) / 2 - 10, y: ao.y - 20, w: 20, h: 40 };
+  const hitEvWires = tc.wiresInBox(m, evGap);
+  check(hitEvWires.indexOf(ev0.cid) >= 0, 'marquee across entity->event gap hits event wire: ' + JSON.stringify(hitEvWires));
+
+  // Unlinking an entity keeps it and its event calls intact in looseTabs, omitted from contentKey, and undoable.
+  const view = tc.createView({ doc: {}, model: () => m, esc: String, entityLabel: t => t.entity, entityTitle: t => t.entity, entityNote: () => '',
+                               eventLabel: e => e.eventDef, changed() {}, selectionChanged() {}, contextMenu() {}, useSelection() {}, toast() {} });
+  view.load();
+  const aCid = m.tabs[0].cid, bCid = m.tabs[1].cid, ev0Cid = m.tabs[0].events[0].cid, ev2Cid = m.tabs[1].events[0].cid;
+  check(view.disconnect([aCid]) === 1 && m.tabs.length === 1 && m.looseTabs.length === 1 && m.looseTabs[0].events.length === 2,
+        'disconnecting an entity moves it to looseTabs while keeping its calls wired to it');
+  check(tc.contentKey(m) !== fullKey && tc.summary(m).looseEntities === 1, 'an unconnected entity is omitted from saved contentKey and counted in summary');
+  check(view.inspect().kind === 'entity' && view.inspect().loose === true, 'inspecting an unconnected entity reports loose: true');
+  check(view.connectEntity(aCid) && m.tabs.length === 2 && m.looseTabs.length === 0, 'reconnecting an entity restores it and its calls to tabs');
+
+  // Mixed selection: cards + wires together inspect as multi and deleteSelection removes cards + disconnects extra wires atomically.
+  view.setSelection([ev0Cid], [ev2Cid]);
+  const mix = view.inspect();
+  check(mix.kind === 'multi' && mix.events.length === 1 && mix.wires.length === 1 && mix.disconnectCids.length === 2,
+        'mixed node + wire selection inspects as multi with both disconnectable wires');
+  check(view.deleteSelection() === true && !tc.findEvent(m, ev0Cid) && tc.findEvent(m, ev2Cid).loose === true,
+        'Delete on mixed selection deletes selected card and disconnects selected wire');
+  check(view.undo() === true && !!tc.findEvent(m, ev0Cid) && !tc.findEvent(m, ev2Cid).loose,
+        'one Ctrl+Z restores both the deleted card and the disconnected wire');
+}
+
+/* ---- the list's pending-changes icon and Save/Revert disabled state ---- */
 {
   function el(id) {
     return { id: id, innerHTML: '', textContent: '', value: '', scrollTop: 0, disabled: false, attrs: {},
              classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, querySelectorAll() { return []; } };
   }
-  const els = { timelineList: el('timelineList'), timelineFilter: el('timelineFilter'), tlBadge: el('tlBadge'), createTimelineBtn: el('createTimelineBtn') };
+  const els = { timelineList: el('timelineList'), timelineFilter: el('timelineFilter'), tlBadge: el('tlBadge'), createTimelineBtn: el('createTimelineBtn'),
+                saveTimelineBtn: el('saveTimelineBtn'), revertTimelineBtn: el('revertTimelineBtn') };
   const listBegin = page.indexOf('  function tlSplitName(name)'), listEnd = page.indexOf('  function tlSelKey(r)', listBegin);
   const pureBegin = page.indexOf('  // --- prefab tree (pure) ---'), pureEnd = page.indexOf('  // --- prefab tree (pure) end ---', pureBegin);
   const keyBegin = page.indexOf('  function pfSelKey(r)'), keyEnd = page.indexOf('\n', keyBegin);
@@ -391,22 +431,30 @@ function openOnCanvas(eid, json) {
   els.timelineList.querySelectorAll = sel => (sel === '.tl-item' ? rows : []);
   L.paint();
   check(rows[0].cls.has('tl-dirty') && rows[0].icon.attrs.title === 'Unsaved changes' && !rows[1].cls.has('tl-dirty'), 'painting marks only the open timeline');
-  // Saved (the clean key catches up) or reverted: the icon returns to normal at once.
+  // Saved (the clean key catches up) or reverted: the icon returns to normal at once and Save/Revert gray out.
   L.set({ clean: tc.contentKey(m) });
   L.recompute();
   check(!L.dirty() && !rows[0].cls.has('tl-dirty') && rows[0].icon.attrs.title === undefined, 'after Save the icon is normal again');
+  check(els.saveTimelineBtn.disabled === true && els.revertTimelineBtn.disabled === true, 'Save and Revert are grayed out when clean');
   m.loose.push({ time: '', eventDef: '', args: [], cid: 'vx' });
   L.recompute();
-  check(L.dirty() && rows[0].cls.has('tl-dirty'), 'an unconnected call (not saved) keeps the timeline pending');
+  check(L.dirty() && rows[0].cls.has('tl-dirty') && els.saveTimelineBtn.disabled === false && els.revertTimelineBtn.disabled === false,
+        'an unconnected call keeps the timeline pending and enables Save and Revert');
   m.loose.length = 0; m.tabs[0].events[0].time = '5';
   L.recompute();
-  check(L.dirty(), 'a changed time is pending');
+  check(L.dirty() && els.saveTimelineBtn.disabled === false && els.revertTimelineBtn.disabled === false, 'a changed time enables Save and Revert');
   m.tabs[0].events[0].time = '0';
   L.recompute();
-  check(!L.dirty() && !rows[0].cls.has('tl-dirty'), 'undoing back to the saved content clears it');
+  check(!L.dirty() && !rows[0].cls.has('tl-dirty') && els.saveTimelineBtn.disabled === true && els.revertTimelineBtn.disabled === true,
+        'undoing back to the saved content clears dirty and grays out Save and Revert');
+  m.looseTabs = [{ entity: 'b', events: [], cid: 'e99' }];
+  L.recompute();
+  check(L.dirty() && els.saveTimelineBtn.disabled === false && els.revertTimelineBtn.disabled === false,
+        'an unconnected entity marks the timeline dirty and enables Save and Revert');
+  m.looseTabs = [];
   L.set({ model: null });
   L.recompute();
-  check(!L.dirty(), 'a closed timeline is never pending');
+  check(!L.dirty() && els.saveTimelineBtn.disabled === true && els.revertTimelineBtn.disabled === true, 'a closed timeline is never pending');
   check(/\.tl-item\.tl-dirty \.tree-icon, \.tl-item\.tl-dirty\.selected \.tree-icon \{ color: var\(--warnText\); \}/.test(css), 'the pending icon colour covers plain and selected rows');
 }
 

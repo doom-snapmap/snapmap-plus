@@ -79,6 +79,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></symbol>
   <symbol id="icon-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.751a.53.53 0 0 1 .294.904l-3.738 3.644a2.12 2.12 0 0 0-.609 1.878l.882 5.146a.53.53 0 0 1-.769.559l-4.62-2.428a2.12 2.12 0 0 0-1.973 0L6.393 21.01a.53.53 0 0 1-.769-.559l.882-5.146a2.12 2.12 0 0 0-.609-1.878L2.159 9.783a.53.53 0 0 1 .294-.904l5.166-.751a2.12 2.12 0 0 0 1.595-1.16z"></path></symbol>
   <symbol id="icon-trash-2" viewBox="0 0 24 24"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></symbol>
+  <symbol id="icon-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></symbol>
   <symbol id="icon-unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><line x1="8" x2="8" y1="2" y2="5"></line><line x1="2" x2="5" y1="8" y2="8"></line><line x1="16" x2="16" y1="19" y2="22"></line><line x1="19" x2="22" y1="16" y2="16"></line></symbol>
   <symbol id="icon-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect></symbol>
 </svg>
@@ -333,7 +334,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-head">
         <span class="panel-title">Timeline</span>
         <div class="panel-actions">
-          <button class="btn" id="revertTimelineBtn" disabled title="Discard local edits and re-fetch this timeline as it currently exists on the map">Revert</button>
+          <button class="btn" id="revertTimelineBtn" disabled title="Discard unsaved changes to this timeline">Revert</button>
           <button class="btn primary" id="saveTimelineBtn" disabled title="Write this timeline into the map">Save</button>
         </div>
       </div>
@@ -681,9 +682,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     tlSetDirty(true);
   }
   function tlSetDirty(on) { tlDirty = !!on; tlPaintDirty(); }
-  // Dirty when what Save would write differs from the map, or unconnected calls would be lost.
+  // Dirty when what Save would write differs from the map, or unconnected entities/calls would be lost.
   function tlRecomputeDirty() {
-    tlSetDirty(!!tlModel && (timelineCanvas.contentKey(tlModel) !== tlCleanKey || (tlModel.loose || []).length > 0));
+    tlSetDirty(!!tlModel && (timelineCanvas.contentKey(tlModel) !== tlCleanKey || (tlModel.loose || []).length > 0 || (tlModel.looseTabs || []).length > 0));
   }
   // Refresh only when a timeline is open, clean, and not saving.
   // Play and reload can change its engine state while the panel remains open.
@@ -1325,12 +1326,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     listEl.querySelectorAll('.tl-item, .pf-folder-head').forEach(function(el){ var r = tlRowOf(el); if (r && tlSelHas(r)) el.classList.add('selected'); });
     listEl.classList.toggle('pf-multi', tlSel.length > 1 || (tlSel.length === 1 && !tlSel[0].name));
   }
-  // The open timeline's clock icon takes the pending colour while it has unsaved changes.
+  // The open timeline's clock icon takes the pending colour while it has unsaved changes,
+  // and Save / Revert follow the same dirty state (matching Entities and Settings).
   function tlPaintDirty() {
+    var dirty = tlDirty && !!tlModel;
+    var saveBtn = document.getElementById('saveTimelineBtn');
+    var revertBtn = document.getElementById('revertTimelineBtn');
+    if (saveBtn) saveBtn.disabled = !dirty;
+    if (revertBtn) revertBtn.disabled = !dirty;
     var listEl = document.getElementById('timelineList'); if (!listEl) return;
     var rows = listEl.querySelectorAll('.tl-item');
     for (var i = 0; i < rows.length; i++) {
-      var on = tlDirty && !!tlModel && parseInt(rows[i].getAttribute('data-eid'), 10) === selectedTlEid;
+      var on = dirty && parseInt(rows[i].getAttribute('data-eid'), 10) === selectedTlEid;
       rows[i].classList.toggle('tl-dirty', on);
       var icon = rows[i].querySelector('.tree-icon');
       if (icon) { if (on) icon.setAttribute('title', 'Unsaved changes'); else icon.removeAttribute('title'); }
@@ -1796,9 +1803,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function doSaveTimeline() {
     if (!tlModel) return;
     var loose = (tlModel.loose || []).length;
-    if (loose) {
-      showConfirm((loose === 1 ? '1 event call is' : loose + ' event calls are') + ' not connected to an entity. Unconnected event calls are not saved into the map until each is wired to an entity; the connected ones save as usual.',
-                  tlSaveNow, 'Save timeline', 'Save anyway');
+    var looseTabs = (tlModel.looseTabs || []).length;
+    if (loose || looseTabs) {
+      var msg;
+      if (looseTabs && !loose) {
+        msg = (looseTabs === 1 ? '1 entity is' : looseTabs + ' entities are') + ' not connected to this timeline. Unconnected entities and their event calls are not saved into the map until wired to the timeline; the connected ones save as usual.';
+      } else if (loose && !looseTabs) {
+        msg = (loose === 1 ? '1 event call is' : loose + ' event calls are') + ' not connected to an entity. Unconnected event calls are not saved into the map until each is wired to an entity; the connected ones save as usual.';
+      } else {
+        msg = (looseTabs === 1 ? '1 entity' : looseTabs + ' entities') + ' and ' + (loose === 1 ? '1 event call' : loose + ' event calls') + ' are not connected. Unconnected items are not saved into the map until wired; the connected ones save as usual.';
+      }
+      showConfirm(msg, tlSaveNow, 'Save timeline', 'Save anyway');
       return;
     }
     tlSaveNow();
@@ -1987,9 +2002,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else {
       tlStashLayout();
       var kept = tlLayoutCache[d.eid] || null;
-      tlModel = { eid: d.eid, isEncounter: !!d.isEncounter, name: tlName, tabs: tabs, active: 0, loose: [], root: {} };
+      tlModel = { eid: d.eid, isEncounter: !!d.isEncounter, name: tlName, tabs: tabs, active: 0, loose: [], looseTabs: [], root: {} };
       tlCleanKey = timelineCanvas.contentKey(tlModel);
-      tlSetDirty(false);   // fresh load from the backend -- nothing unsaved yet (gates tlMaybeAutoRefresh, not Save/Revert below)
+      tlSetDirty(false);   // fresh load from the backend -- disables Save and Revert until an edit is made
       tlDescOpen = {};     // a different load's calls are new nodes -- start every EXPLAIN box closed
       tlUseSelectionTarget = null;
       tlCanvas.load(kept ? { layout: kept.layout, view: kept.view } : null);
@@ -1998,9 +2013,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!eventsRequested) { eventsRequested = true; post({cmd:'enumEvents'}); }   // full event catalog, once
     if (!eventDocsRequested) { eventDocsRequested = true; post({cmd:'enumEventDocs'}); }   // the EXPLAIN box's data, once
     if (!entityAssetsRequested) { entityAssetsRequested = true; post({cmd:'enumEntityAssets'}); }   // full per-entity-class asset table, once
-    // Save and Revert remain available for any open timeline; dirty state only gates silent refresh.
-    document.getElementById('saveTimelineBtn').disabled = false;
-    document.getElementById('revertTimelineBtn').disabled = false;
+    tlPaintDirty();
   }
   // An entity node is named by the entity it runs events on.
   function tlTabLabel(tab) {
@@ -2046,7 +2059,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var h = tlInspectorHead('Timeline', tlModel.isEncounter ? '<span class="tl-tag">encounter</span>' : '')
       + '<div class="tl-insp-name">' + esc(tlModel.name || 'Timeline') + '</div>'
       + '<dl class="tl-stats">'
-      +   '<dt>Entities</dt><dd>' + s.entities + '</dd>'
+      +   '<dt>Entities</dt><dd>' + s.entities + (s.looseEntities ? ' <span class="tl-tag tl-tag-warn">' + s.looseEntities + ' unconnected</span>' : '') + '</dd>'
       +   '<dt>Event calls</dt><dd>' + s.calls + (s.loose ? ' <span class="tl-tag tl-tag-warn">' + s.loose + ' unconnected</span>' : '') + '</dd>'
       +   '<dt>Time span</dt><dd>' + (s.calls && s.hasSpan ? esc(s.min) + ' &rarr; ' + esc(s.max) + ' ms' : 'No events') + '</dd>'
       + '</dl>';
@@ -2064,10 +2077,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   // Runs on shows ID and name. Use current selection requests a fresh backend read
   // and accepts exactly one entity.
-  function tlEntityInspectorHtml(tab, idx) {
+  function tlEntityInspectorHtml(tab, idx, loose) {
     // Use a placeholder for no entity; a literal value would incorrectly filter the dropdown.
     var entityText = tab.entity ? tlEntityLabel(tab.entity) : '';
-    var h = tlInspectorHead('Target entity', '<span class="tl-lane-dot tl-lane-' + (idx % timelineCanvas.LANES) + '" aria-hidden="true"></span>')
+    var badge = loose
+      ? '<span class="tl-tag tl-tag-warn">Unconnected</span>'
+      : '<span class="tl-lane-dot tl-lane-' + (idx % timelineCanvas.LANES) + '" aria-hidden="true"></span>';
+    var h = tlInspectorHead('Target entity', badge)
+       + (loose ? '<div class="tl-insp-warn">Not saved into the map until it is wired to the timeline. Drag from its left port onto the timeline, or click Connect below.</div>' : '')
        + '<div class="entity-picker">'
        + '<div class="combo grow"><input type="text" id="tlRunsOn" value="' + esc(entityText) + '" placeholder="(no entity)" autocomplete="off" aria-label="Runs on"><button type="button" class="combo-arrow icon-button" aria-label="Show entity options">' + iconSvg('chevron-down') + '</button><div class="combo-list"></div></div>'
        + '<div class="entity-picker-opts">'
@@ -2080,7 +2097,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!order.length) h += '<div class="muted tl-insp-empty">No event calls on this entity.</div>';
     else {
       h += '<div class="tl-chrono">';
-      for (var k = 0; k < order.length; k++) h += tlChronoRow(tab.events[order[k]], tab, idx, false);
+      for (var k = 0; k < order.length; k++) h += tlChronoRow(tab.events[order[k]], tab, loose ? 0 : idx, false);
       h += '</div>';
     }
     return h;
@@ -2118,11 +2135,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return h;
   }
   function tlMultiInspectorHtml(ins) {
-    var n = ins.events.length, e = ins.tabs.length, parts = [];
+    var n = ins.events.length, e = ins.tabs.length, w = (ins.wires || []).length, parts = [];
     if (n) parts.push(n + ' event call' + (n === 1 ? '' : 's'));
     if (e) parts.push(e + (e === 1 ? ' entity' : ' entities'));
-    var h = tlInspectorHead('Selection', '<span class="badge">' + (n + e) + '</span>')
-          + '<div class="tl-insp-name">' + esc(parts.join(' and ')) + ' selected</div>';
+    if (w) parts.push(w + ' wire' + (w === 1 ? '' : 's'));
+    var summaryText = parts.length > 2 ? (parts.slice(0, -1).join(', ') + ', and ' + parts[parts.length - 1]) : parts.join(' and ');
+    var h = tlInspectorHead('Selection', '<span class="badge">' + (n + e + w) + '</span>')
+          + '<div class="tl-insp-name">' + esc(summaryText) + ' selected</div>';
     if (n) {
       h += '<div class="tl-insp-section">Times</div>'
          + '<div class="ev-top"><label for="tlSetTime">Set</label><input type="text" id="tlSetTime" placeholder="e.g. 500 or blank" autocomplete="off" spellcheck="false" aria-label="Set all selected event times in milliseconds"><span class="muted">ms</span>'
@@ -2140,7 +2159,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           + '<div class="tl-insp-section">Connections</div>'
           + '<div class="tl-chrono">';
     for (var i = 0; i < wires.length; i++) {
-      h += tlChronoRow(wires[i].ev, wires[i].tab, wires[i].tabIdx, true);
+      if (wires[i].kind === 'entity') {
+        h += '<button type="button" class="tl-chrono-row tl-lane-' + (wires[i].tabIdx % timelineCanvas.LANES) + '" data-cid="' + esc(wires[i].tab.cid) + '">'
+           + '<span class="tl-chrono-time">Entity</span>'
+           + '<span class="tl-chrono-ev">' + esc(tlTabLabel(wires[i].tab)) + '</span></button>';
+      } else {
+        h += tlChronoRow(wires[i].ev, wires[i].tab, wires[i].tabIdx, true);
+      }
     }
     h += '</div>';
     return h;
@@ -2152,6 +2177,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (ins.kind === 'entity') {
       return tlIconBtn('tlRemoveEntity', 'trash-2', 'Remove this entity and the event calls it runs', 'danger')
            + '<span class="tl-foot-spacer"></span>'
+           + (ins.loose
+               ? tlIconBtn('tlConnectEntity', 'link', 'Connect entity to timeline')
+               : tlIconBtn('tlDisconnectEntity', 'unlink', 'Disconnect wire from timeline (keep entity and calls on canvas)'))
            + tlIconBtn('tlAddEventcall', 'plus', 'Add event call to this entity');
     }
     if (ins.kind === 'event') {
@@ -2161,7 +2189,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
            + tlIconBtn('tlDupEvent', 'copy', 'Duplicate event call');
     }
     if (ins.kind === 'wires') {
-      return tlIconBtn('tlDisconnectWires', 'unlink', 'Disconnect selected wires (keep calls on canvas)', 'danger');
+      return tlIconBtn('tlDisconnectWires', 'unlink', 'Disconnect selected wires (keep cards on canvas)', 'danger');
     }
     if (ins.kind === 'multi') {
       return tlIconBtn('tlDeleteSel', 'trash-2', 'Delete selected nodes', 'danger')
@@ -2180,7 +2208,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var ins = tlCanvas.inspect();
     if ((ins.kind === 'entity' || ins.kind === 'event') && ins.tabIdx >= 0) tlModel.active = ins.tabIdx;
     var h;
-    if (ins.kind === 'entity') h = tlEntityInspectorHtml(ins.tab, ins.tabIdx);
+    if (ins.kind === 'entity') h = tlEntityInspectorHtml(ins.tab, ins.tabIdx, !!ins.loose);
     else if (ins.kind === 'event') h = tlEventInspectorHtml(ins);
     else if (ins.kind === 'wires') h = tlWiresInspectorHtml(ins);
     else if (ins.kind === 'multi') h = tlMultiInspectorHtml(ins);
@@ -3179,12 +3207,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else if (d.kind === 'saveTimelineResult') {
       // Report Save refusal directly; a newly placed timeline does not need a reload workaround.
       if (d.result === 1) {
-        // The committed model is the new clean state; unconnected calls (and later edits) keep it dirty.
+        // The committed model is the new clean state; unconnected items (and later edits) keep it dirty.
         var savedLoose = tlModel ? (tlModel.loose || []).length : 0;
+        var savedLooseTabs = tlModel ? (tlModel.looseTabs || []).length : 0;
         if (tlModel && tlSavedPending && tlSavedPending.eid === tlModel.eid) tlCleanKey = tlSavedPending.key;
         tlSavedPending = null;
         tlRecomputeDirty();
-        toast(savedLoose ? 'Timeline saved. ' + savedLoose + ' unconnected event call' + (savedLoose === 1 ? ' was' : 's were') + ' left out.' : 'Timeline saved', 'ok');
+        var leftOut = [];
+        if (savedLooseTabs) leftOut.push(savedLooseTabs + ' unconnected ' + (savedLooseTabs === 1 ? 'entity' : 'entities'));
+        if (savedLoose) leftOut.push(savedLoose + ' unconnected event ' + (savedLoose === 1 ? 'call' : 'calls'));
+        toast(leftOut.length ? ('Timeline saved. ' + leftOut.join(' and ') + ((savedLoose + savedLooseTabs) === 1 ? ' was' : ' were') + ' left out.') : 'Timeline saved', 'ok');
       }
       else if (d.result === -2) toast('Save is still running. Wait for the engine result before saving again.', 'warn');
       else toast('The editor refused the timeline. Check that each entity it runs on is still in the map, then save again.', 'err');
@@ -3674,8 +3706,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       k.textContent = f; n.textContent = String(s.block[i]);
       // A module prefab's field splits into its modules' own share and its objects' (prefabBudget.sum's parts).
       if (pfBudgetSel.kind === 'modules' && s.parts)
-        item.title = s.parts.moduleCount + (s.parts.moduleCount === 1 ? ' module ' : ' modules ') + s.parts.modules[i] +
-                     ', ' + s.parts.entityCount + (s.parts.entityCount === 1 ? ' object ' : ' objects ') + s.parts.entities[i];
+        item.title = f + ' breakdown: ' + s.parts.modules[i] + ' from ' + s.parts.moduleCount + (s.parts.moduleCount === 1 ? ' module' : ' modules') +
+                     ', ' + s.parts.entities[i] + ' from ' + s.parts.entityCount + (s.parts.entityCount === 1 ? ' object' : ' objects');
       item.appendChild(k); item.appendChild(n); raw.appendChild(item);
     });
   }
@@ -7419,6 +7451,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (id === 'tlInspLayout') { tlCanvas.autoLayout(); return; }
       if (ins.kind === 'entity') {
         if (id === 'tlAddEventcall') tlCanvas.addEventTo(ins.tab.cid, null);   // blank time -> no eventTime committed (the editor's default)
+        else if (id === 'tlDisconnectEntity') tlCanvas.disconnect([ins.tab.cid]);
+        else if (id === 'tlConnectEntity') tlCanvas.connectEntity(ins.tab.cid);
         else if (id === 'tlRemoveEntity') tlCanvas.remove([ins.tab.cid]);
         return;
       }
@@ -7429,17 +7463,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         return;
       }
       if (ins.kind === 'wires') {
-        if (id === 'tlDisconnectWires') tlCanvas.disconnect(ins.wires.map(function(w){ return w.ev.cid; }));
+        if (id === 'tlDisconnectWires') tlCanvas.disconnect(ins.wires.map(function(w){ return w.cid; }));
         return;
       }
       if (ins.kind === 'multi') {
         var picked = tlCanvas.selection().nodes;
         if (id === 'tlSetApply') tlApplySetTime();
         else if (id === 'tlShiftApply') tlApplyShift();
-        else if (id === 'tlDisconnectSel') tlCanvas.disconnect(ins.events.map(function(ev){ return ev.cid; }));
+        else if (id === 'tlDisconnectSel') tlCanvas.disconnect(ins.disconnectCids || []);
         else if (id === 'tlDupSel') tlCanvas.duplicate(picked);
         else if (id === 'tlAddEventToSel') tlCanvas.addEventToMany(ins.tabs.map(function(t){ return t.cid; }));
-        else if (id === 'tlDeleteSel') tlCanvas.remove(picked);
+        else if (id === 'tlDeleteSel') tlCanvas.deleteSelection();
       }
     });
     bodyEl.addEventListener('keydown', function(e){
