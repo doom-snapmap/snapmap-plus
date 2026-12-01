@@ -37,6 +37,7 @@ static mixer_voice   g_voices[SH_AUDIO_MIXER_MAX_VOICES];
 static uint32_t      g_next_voice_id = 1;
 static uint32_t      g_bus_2d_playing_id = 0;
 static int           g_bus_2d_starting = 0;
+static int           g_bus_2d_obj_reg = 0;
 static uint32_t      g_temp_obj_seq = 0;
 
 static void mixer_lock(void)
@@ -239,7 +240,12 @@ uint32_t sh_audio_mixer_play_pcm_take(float *samples, uint32_t frame_count,
     }
 
     if (need_2d_bus) {
-        pid = be->post_event(SH_AUDIO_EVENT_PCM_2D, 0xFFFFFFFFFFFFFFFFULL);
+        int reg_ok = 1;
+        if (be->register_obj) {
+            reg_ok = be->register_obj(SH_AUDIO_MIXER_2D_OBJ, 1u);
+            if (reg_ok) g_bus_2d_obj_reg = 1;
+        }
+        pid = reg_ok ? be->post_event(SH_AUDIO_EVENT_PCM_2D, SH_AUDIO_MIXER_2D_OBJ) : 0;
         mixer_lock();
         g_bus_2d_starting = 0;
         if (pid != 0) {
@@ -321,7 +327,7 @@ void sh_audio_mixer_stop_all(int fade_ms)
 {
     const sh_audio_mixer_backend *be;
     uint32_t pids[SH_AUDIO_MIXER_MAX_VOICES + 1];
-    uint64_t objs[SH_AUDIO_MIXER_MAX_VOICES];
+    uint64_t objs[SH_AUDIO_MIXER_MAX_VOICES + 1];
     float *bufs[SH_AUDIO_MIXER_MAX_VOICES];
     int npids = 0, nobjs = 0, nbufs = 0, i;
 
@@ -345,6 +351,10 @@ void sh_audio_mixer_stop_all(int fade_ms)
     if (g_bus_2d_playing_id) {
         pids[npids++] = g_bus_2d_playing_id;
         g_bus_2d_playing_id = 0;
+    }
+    if (g_bus_2d_obj_reg) {
+        objs[nobjs++] = SH_AUDIO_MIXER_2D_OBJ;
+        g_bus_2d_obj_reg = 0;
     }
     g_bus_2d_starting = 0;
     for (i = 0; i < SH_AUDIO_MIXER_MAX_VOICES; i++) {

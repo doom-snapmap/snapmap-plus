@@ -22,8 +22,12 @@ extern "C" {
 #define SH_AUDIO_MIXER_RATE         48000u
 #define SH_AUDIO_MIXER_MAX_VOICES   32
 
-/* Reserved Wwise game object ID range for temporary world-positioned 3D PCM voices.
+/* Reserved Wwise game object IDs for the PCM mixer:
+ *   SH_AUDIO_MIXER_2D_OBJ:        dedicated registered object for the shared 2D stereo mix bus
+ *                                 (Wwise rejects AK_INVALID_GAME_OBJECT == ~0 on PostEvent).
+ *   SH_AUDIO_MIXER_TEMP_OBJ_BASE: range for temporary world-positioned 3D PCM voices.
  * Distinct from entity numbers (0..0x3FFF), SH_AUDIO_GAMEOBJ_ENT0 (0x10000), and GLOBAL (~0). */
+#define SH_AUDIO_MIXER_2D_OBJ        0x1FFFFULL
 #define SH_AUDIO_MIXER_TEMP_OBJ_BASE 0x20000ULL
 
 /* Wwise 2015.1 (v113) AKRESULT values used by AkAudioInput Execute. */

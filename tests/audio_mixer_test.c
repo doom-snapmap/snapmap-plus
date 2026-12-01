@@ -565,8 +565,8 @@ static void test_mixer_core(void)
     }
 
     /* 3d. playingID multiplexing across simultaneous 2D stereo bus & two 3D mono voices + map_end reset */
-    fake_be_reset();
     sh_audio_mixer_reset();
+    fake_be_reset();
     {
         float s2d[256], s3a[256], s3b[256];
         sh_audio_play_opts o2d, o3a, o3b;
@@ -589,7 +589,7 @@ static void test_mixer_core(void)
         v3b = sh_audio_mixer_play_pcm(s3b, 256, 48000, 1, &o3b);
 
         CHECK(g_fake_post_2d == 1 && g_fake_post_3d == 2);
-        CHECK(g_fake_reg_objs == 2);
+        CHECK(g_fake_reg_objs == 3); /* dedicated 2D bus obj + 2 temp 3D objs */
         p2d = sh_audio_mixer_voice_playing_id(v2d);
         p3a = sh_audio_mixer_voice_playing_id(v3a);
         p3b = sh_audio_mixer_voice_playing_id(v3b);
@@ -622,10 +622,10 @@ static void test_mixer_core(void)
         sh_audio_mixer_ak_execute(p3b, &ab);
         CHECK(ab.eState == SH_AK_DATA_READY && APPROX(buf_data[0], -0.75f, 1e-5));
 
-        /* map_end reset: zeroes remaining voices, stops Wwise playing IDs, unregisters remaining temp 3D obj */
+        /* map_end reset: zeroes remaining voices, stops Wwise playing IDs, unregisters remaining temp 3D obj + 2D bus obj */
         sh_audio_mixer_reset();
         CHECK(sh_audio_mixer_active_count() == 0);
-        CHECK(g_fake_unreg_objs == 2);
+        CHECK(g_fake_unreg_objs == 3);
         CHECK(g_fake_stops >= 2);
 
         /* Stray Execute call after reset cleanly returns AK_NoMoreData with 0 frames */
@@ -748,9 +748,9 @@ static void test_lua_audio_e2e(void)
     CHECK(sh_script_status("audiomod") == SH_SCRIPT_RUNNING);
     /* Lazy sysbank load occurred exactly once with SH_AUDIO_SYSBANK_ID */
     CHECK(g_lua_bank_loads == 1 && g_lua_bank_id == SH_AUDIO_SYSBANK_ID);
-    /* v4 (3D looping voice) is still active until map_end; v2 was unregistered by stop_all_voices */
+    /* v4 (3D looping voice) is still active until map_end; 2D bus + v2 were unregistered by stop_all_voices */
     CHECK(sh_audio_mixer_active_count() == 1);
-    CHECK(g_fake_reg_objs == 2 && g_fake_unreg_objs == 1);
+    CHECK(g_fake_reg_objs == 3 && g_fake_unreg_objs == 2);
     /* Check Wwise Y/Z swap on Lua position {100, 200, 300} -> (100, 300, 200) */
     CHECK(APPROX(g_fake_last_wwise_pos[0], 100.0f, 1e-5) &&
           APPROX(g_fake_last_wwise_pos[1], 300.0f, 1e-5) &&
@@ -759,7 +759,7 @@ static void test_lua_audio_e2e(void)
     /* map_end teardown MUST stop v4 and unregister its temporary 3D Wwise game object! */
     sh_script_map_end();
     CHECK(sh_audio_mixer_active_count() == 0);
-    CHECK(g_fake_unreg_objs == 2);
+    CHECK(g_fake_unreg_objs == 3);
     CHECK(g_fake_stops >= 2);
 
     free(g_fixture_wav);
