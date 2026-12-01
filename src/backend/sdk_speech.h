@@ -50,6 +50,15 @@ int sh_sdk_speech_parse(const char *path, const char *text, size_t len,
 /* Deterministic 64-hex-char SHA-256 cache key for a speech spec. */
 void sh_sdk_speech_cache_key(const sh_speech_spec *spec, char hex65[65]);
 
+/* Translate plain text with optional inline modulation tags into escaped, balanced SAPI 5 XML:
+ *   [pitch -10..10]...[/pitch]  (alias [tone ...])
+ *   [rate -10..10]...[/rate]    (alias [speed ...])
+ *   [volume 0..100]...[/volume]
+ *   [emph]...[/emph]
+ *   [pause 0..5000]             (milliseconds)
+ * Returns the written byte length (excluding NUL). */
+size_t sh_sdk_speech_format_xml(const char *utf8, int base_pitch, char *out, size_t cap);
+
 /* Custom synth backend hook (used by pure tests or offline overrides).
  * Writes malloc'd RIFF/WAVE bytes to `*out_wav`/`*out_len`; returns 1 on success, 0 on failure. */
 typedef int (*sh_speech_synth_fn)(const sh_speech_spec *spec, uint8_t **out_wav, size_t *out_len,

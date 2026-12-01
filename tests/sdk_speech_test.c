@@ -153,7 +153,9 @@ static const char k_lua_speech[] =
     "api = 1\n"
     "v_id = audio.play_speech('intro', { volume = 0.75 })\n"
     "v_playing = audio.is_voice_playing(v_id)\n"
-    "v_miss = audio.play_speech('does_not_exist')\n";
+    "v_miss = audio.play_speech('does_not_exist')\n"
+    "v_dyn = audio.speak('Alert [pause 200] [pitch +4]incoming[/pitch]!', { rate = 1, tone = -1, volume = 0.8 })\n"
+    "v_mod = audio.set_voice_pitch(v_dyn, 1.25)\n";
 
 static int mem_list(void *c, const char *salt, sh_script_file_fn fn, void *fc)
 {
@@ -199,7 +201,7 @@ static void test_lua_play_speech(void)
     src.release = mem_rel;
 
     CHECK(sh_script_map_start(&mod, 1, &src, 1, 0.0) == 1);
-    CHECK(sh_audio_mixer_active_count() == 1);
+    CHECK(sh_audio_mixer_active_count() == 2);
 
     sh_script_map_close(1);
     sh_audio_mixer_reset();
@@ -208,10 +210,24 @@ static void test_lua_play_speech(void)
     printf("[ok] lua_play_speech\n");
 }
 
+static void test_inline_modulation_xml(void)
+{
+    char xml[512];
+    sh_sdk_speech_format_xml(
+        "Hello [pause 300][rate -2][pitch +4]world & <friends>[/pitch][/rate] [emph]now!",
+        -1, xml, sizeof xml);
+    CHECK(strcmp(xml,
+        "<pitch absmiddle=\"-1\">Hello <silence msec=\"300\"/>"
+        "<rate absspeed=\"-2\"><pitch absmiddle=\"4\">world &amp; &lt;friends&gt;</pitch></rate> "
+        "<emph>now!</emph></pitch>") == 0);
+    printf("[ok] inline_modulation_xml\n");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     test_speech_parser();
+    test_inline_modulation_xml();
     test_sapi_bake_and_cache();
     test_lua_play_speech();
     if (g_fail) {

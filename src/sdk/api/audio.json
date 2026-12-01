@@ -165,6 +165,18 @@
       "doc": "Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS."
     },
     {
+      "name": "audio.speak", "form": "field", "c": "l_audio_speak",
+      "args": [
+        { "name": "text", "type": "string", "doc": "The words to speak; empty text plays nothing and returns 0." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: voice, rate (or speed, -10..10), tone (or pitch, -10..10), volume, loop, position (vec3), entity, min_dist, max_dist." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "A voice id for audio.stop_voice, audio.is_voice_playing and audio.set_voice_volume; 0 when speech could not be played." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space."
+    },
+    {
       "name": "audio.stop_voice", "form": "field", "c": "l_audio_stop_voice",
       "args": [
         { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },
@@ -190,7 +202,7 @@
     {
       "name": "audio.set_voice_volume", "form": "field", "c": "l_audio_set_voice_volume",
       "args": [
-        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },
+        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav, audio.play_speech or audio.speak." },
         { "name": "volume", "type": "number", "doc": "Linear volume multiplier (0 silent, 1 unity)." }
       ],
       "returns": [
@@ -198,6 +210,18 @@
       ],
       "realm": "client", "teardown": "audio", "since": 1,
       "doc": "Changes the volume of a playing software-mixed voice."
+    },
+    {
+      "name": "audio.set_voice_pitch", "form": "field", "c": "l_audio_set_voice_pitch",
+      "args": [
+        { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav, audio.play_speech or audio.speak." },
+        { "name": "pitch", "type": "number", "doc": "Live playback speed and pitch multiplier (0.1..4.0; 1.0 normal)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the voice's pitch was updated." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking."
     },
     {
       "name": "audio.is_voice_playing", "form": "field", "c": "l_audio_is_voice_playing",

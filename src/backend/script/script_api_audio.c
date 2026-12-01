@@ -563,6 +563,164 @@ static int l_audio_play_speech(lua_State *L)
     return 1;
 }
 
+static int l_audio_speak(lua_State *L)
+{
+    size_t tlen = 0;
+    const char *text = luaL_checklstring(L, 1, &tlen);
+    const char *salt = sh_script_salt(L);
+    sh_speech_spec spec;
+    sh_audio_play_opts opts;
+    char key[65];
+    char why[256];
+    char cache_dir[MAX_PATH];
+    const char *use_cache = NULL;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    int from_engine = 0;
+    sh_audio_pcm pcm;
+    int dec;
+    uint32_t voice_id = 0;
+
+    if (!text || tlen == 0) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    memset(&spec, 0, sizeof spec);
+    if (tlen >= sizeof spec.text) tlen = sizeof spec.text - 1;
+    memcpy(spec.text, text, tlen);
+    spec.text[tlen] = 0;
+    spec.rate = 0;
+    spec.pitch = 0;
+    spec.volume = 100;
+    spec.sample_rate = 24000;
+
+    memset(&opts, 0, sizeof opts);
+    opts.volume = 1.0f;
+    opts.pitch = 1.0f;
+
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "voice");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            const char *v = lua_tostring(L, -1);
+            if (v) _snprintf_s(spec.voice, sizeof spec.voice, _TRUNCATE, "%s", v);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "rate");
+        if (!lua_isnil(L, -1)) {
+            int r = (int)sh_script_api_check_number(L, -1, "audio.speak", "rate");
+            spec.rate = r < -10 ? -10 : (r > 10 ? 10 : r);
+        } else {
+            lua_pop(L, 1);
+            lua_getfield(L, 2, "speed");
+            if (!lua_isnil(L, -1)) {
+                int r = (int)sh_script_api_check_number(L, -1, "audio.speak", "speed");
+                spec.rate = r < -10 ? -10 : (r > 10 ? 10 : r);
+            }
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "tone");
+        if (!lua_isnil(L, -1)) {
+            int p = (int)sh_script_api_check_number(L, -1, "audio.speak", "tone");
+            spec.pitch = p < -10 ? -10 : (p > 10 ? 10 : p);
+        } else {
+            lua_pop(L, 1);
+            lua_getfield(L, 2, "pitch");
+            if (!lua_isnil(L, -1)) {
+                int p = (int)sh_script_api_check_number(L, -1, "audio.speak", "pitch");
+                spec.pitch = p < -10 ? -10 : (p > 10 ? 10 : p);
+            }
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "volume");
+        if (!lua_isnil(L, -1)) opts.volume = (float)sh_script_api_check_number(L, -1, "audio.speak", "volume");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "loop");
+        if (!lua_isnil(L, -1)) opts.loop = lua_toboolean(L, -1) ? 1 : 0;
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "min_dist");
+        if (!lua_isnil(L, -1)) opts.min_dist = (float)sh_script_api_check_number(L, -1, "audio.speak", "min_dist");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "max_dist");
+        if (!lua_isnil(L, -1)) opts.max_dist = (float)sh_script_api_check_number(L, -1, "audio.speak", "max_dist");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "position");
+        if (!lua_isnil(L, -1)) {
+            sh_script_api_check_vec(L, -1, "audio.speak", "position", opts.pos);
+            opts.is_3d = 1;
+            opts.has_pos = 1;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "entity");
+        if (!lua_isnil(L, -1)) {
+            void *ent = sh_script_api_entity(L, -1, "audio.speak", NULL);
+            if (!ent) {
+                lua_pop(L, 1);
+                lua_pushinteger(L, 0);
+                return 1;
+            }
+            opts.is_3d = 1;
+            opts.game_obj = resolve_entity_obj(ent);
+            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
+                const sh_script_engine *se = sh_script_api_engine();
+                if (se && se->origin && se->origin(ent, opts.pos))
+                    opts.has_pos = 1;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    sh_sdk_speech_cache_key(&spec, key);
+
+    /* First check pre-baked speech WAVs carried by the mod or map slice. */
+    if (salt && salt[0] && g_ae && g_ae->read_asset) {
+        char baked_rel[96];
+        _snprintf_s(baked_rel, sizeof baked_rel, _TRUNCATE, "speech/%s.wav", key);
+        if (g_ae->read_asset(salt, baked_rel, &bytes, &len) && bytes && len > 0) {
+            from_engine = 1;
+        } else if (bytes) {
+            if (g_ae->free_asset) g_ae->free_asset(bytes);
+            else free(bytes);
+            bytes = NULL;
+            len = 0;
+        }
+    }
+
+    if (!bytes) {
+#ifndef SH_SCRIPT_PURE
+        char local_app[MAX_PATH];
+        DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", local_app, sizeof local_app);
+        if (n > 0 && n < sizeof local_app - 32) {
+            _snprintf_s(cache_dir, sizeof cache_dir, _TRUNCATE, "%s\\snapmap-plus\\cache\\speech", local_app);
+            CreateDirectoryA(cache_dir, NULL);
+            use_cache = cache_dir;
+        }
+#else
+        (void)cache_dir;
+#endif
+        why[0] = 0;
+        if (!sh_sdk_speech_bake(&spec, use_cache, &bytes, &len, NULL, why, sizeof why) || !bytes || len == 0) {
+            free(bytes);
+            lua_pushinteger(L, 0);
+            return 1;
+        }
+    }
+
+    dec = sh_audio_decode(bytes, len, &pcm);
+    if (from_engine && g_ae && g_ae->free_asset) g_ae->free_asset(bytes);
+    else free(bytes);
+
+    if (dec != SH_AUDIO_DECODE_OK) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    lua_pushinteger(L, (lua_Integer)voice_id);
+    return 1;
+}
+
 static int l_audio_stop_voice(lua_State *L)
 {
     uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
@@ -586,6 +744,14 @@ static int l_audio_set_voice_volume(lua_State *L)
     uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
     float vol = (float)sh_script_api_check_number(L, 2, "audio.set_voice_volume", "volume");
     lua_pushboolean(L, sh_audio_mixer_set_volume(vid, vol));
+    return 1;
+}
+
+static int l_audio_set_voice_pitch(lua_State *L)
+{
+    uint32_t vid = (uint32_t)luaL_checkinteger(L, 1);
+    float pitch = (float)sh_script_api_check_number(L, 2, "audio.set_voice_pitch", "pitch");
+    lua_pushboolean(L, sh_audio_mixer_set_pitch(vid, pitch));
     return 1;
 }
 

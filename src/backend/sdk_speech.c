@@ -276,6 +276,166 @@ static int synth_fallback_wav(const sh_speech_spec *spec, uint8_t **out_wav, siz
     return 1;
 }
 
+/* ---------------- Inline voice-modulation tag -> SAPI 5 XML ---------------- */
+
+static int sp_parse_tag_int(const char *s, size_t n, int lo, int hi, int *out)
+{
+    char buf[32];
+    char *end = NULL;
+    long v;
+    while (n && (*s == ' ' || *s == '\t' || *s == '=')) { s++; n--; }
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+    if (!n || n >= sizeof buf) return 0;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    v = strtol(buf, &end, 10);
+    if (!end || *end != 0) return 0;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    *out = (int)v;
+    return 1;
+}
+
+static size_t sp_append(char *out, size_t cap, size_t o, const char *s, size_t n)
+{
+    if (!out || !cap || o + 1 >= cap) return o;
+    if (n > cap - 1 - o) n = cap - 1 - o;
+    memcpy(out + o, s, n);
+    return o + n;
+}
+
+static size_t sp_append_str(char *out, size_t cap, size_t o, const char *s)
+{
+    return sp_append(out, cap, o, s, strlen(s));
+}
+
+size_t sh_sdk_speech_format_xml(const char *utf8, int base_pitch, char *out, size_t cap)
+{
+    enum { TAG_PITCH = 1, TAG_RATE = 2, TAG_VOL = 3, TAG_EMPH = 4 };
+    int stack[16];
+    int sp = 0;
+    size_t len, o = 0, i;
+    char tmp[64];
+
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    if (!utf8) return 0;
+    len = strlen(utf8);
+
+    if (base_pitch != 0) {
+        if (base_pitch < -10) base_pitch = -10;
+        if (base_pitch > 10) base_pitch = 10;
+        snprintf(tmp, sizeof tmp, "<pitch absmiddle=\"%d\">", base_pitch);
+        o = sp_append_str(out, cap, o, tmp);
+    }
+
+    for (i = 0; i < len && o + 1 < cap; ) {
+        if (utf8[i] == '[') {
+            size_t j = i + 1;
+            while (j < len && utf8[j] != ']' && utf8[j] != '[' && j - i < 48) j++;
+            if (j < len && utf8[j] == ']') {
+                const char *tag = utf8 + i + 1;
+                size_t tlen = j - (i + 1);
+                int handled = 0, val = 0;
+
+                if (tlen > 1 && tag[0] == '/') {
+                    int want = 0;
+                    if ((tlen == 6 && !_strnicmp(tag + 1, "pitch", 5)) ||
+                        (tlen == 5 && !_strnicmp(tag + 1, "tone", 4))) want = TAG_PITCH;
+                    else if ((tlen == 5 && !_strnicmp(tag + 1, "rate", 4)) ||
+                             (tlen == 6 && !_strnicmp(tag + 1, "speed", 5))) want = TAG_RATE;
+                    else if (tlen == 7 && !_strnicmp(tag + 1, "volume", 6)) want = TAG_VOL;
+                    else if (tlen == 5 && !_strnicmp(tag + 1, "emph", 4)) want = TAG_EMPH;
+                    if (want) {
+                        int k, found = -1;
+                        for (k = sp - 1; k >= 0; k--) if (stack[k] == want) { found = k; break; }
+                        if (found >= 0) {
+                            while (sp > found) {
+                                int t = stack[--sp];
+                                o = sp_append_str(out, cap, o,
+                                    t == TAG_PITCH ? "</pitch>" :
+                                    t == TAG_RATE  ? "</rate>"  :
+                                    t == TAG_VOL   ? "</volume>" : "</emph>");
+                            }
+                        }
+                        handled = 1;
+                    }
+                } else if (tlen == 4 && !_strnicmp(tag, "emph", 4)) {
+                    if (sp < 16) {
+                        stack[sp++] = TAG_EMPH;
+                        o = sp_append_str(out, cap, o, "<emph>");
+                    }
+                    handled = 1;
+                } else if (tlen > 6 && !_strnicmp(tag, "pause", 5) && (tag[5] == ' ' || tag[5] == '=')) {
+                    if (sp_parse_tag_int(tag + 6, tlen - 6, 0, 5000, &val)) {
+                        snprintf(tmp, sizeof tmp, "<silence msec=\"%d\"/>", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                } else if (tlen > 6 && !_strnicmp(tag, "pitch", 5) && (tag[5] == ' ' || tag[5] == '=')) {
+                    if (sp < 16 && sp_parse_tag_int(tag + 6, tlen - 6, -10, 10, &val)) {
+                        stack[sp++] = TAG_PITCH;
+                        snprintf(tmp, sizeof tmp, "<pitch absmiddle=\"%d\">", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                } else if (tlen > 5 && !_strnicmp(tag, "tone", 4) && (tag[4] == ' ' || tag[4] == '=')) {
+                    if (sp < 16 && sp_parse_tag_int(tag + 5, tlen - 5, -10, 10, &val)) {
+                        stack[sp++] = TAG_PITCH;
+                        snprintf(tmp, sizeof tmp, "<pitch absmiddle=\"%d\">", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                } else if (tlen > 5 && !_strnicmp(tag, "rate", 4) && (tag[4] == ' ' || tag[4] == '=')) {
+                    if (sp < 16 && sp_parse_tag_int(tag + 5, tlen - 5, -10, 10, &val)) {
+                        stack[sp++] = TAG_RATE;
+                        snprintf(tmp, sizeof tmp, "<rate absspeed=\"%d\">", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                } else if (tlen > 6 && !_strnicmp(tag, "speed", 5) && (tag[5] == ' ' || tag[5] == '=')) {
+                    if (sp < 16 && sp_parse_tag_int(tag + 6, tlen - 6, -10, 10, &val)) {
+                        stack[sp++] = TAG_RATE;
+                        snprintf(tmp, sizeof tmp, "<rate absspeed=\"%d\">", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                } else if (tlen > 7 && !_strnicmp(tag, "volume", 6) && (tag[6] == ' ' || tag[6] == '=')) {
+                    if (sp < 16 && sp_parse_tag_int(tag + 7, tlen - 7, 0, 100, &val)) {
+                        stack[sp++] = TAG_VOL;
+                        snprintf(tmp, sizeof tmp, "<volume level=\"%d\">", val);
+                        o = sp_append_str(out, cap, o, tmp);
+                        handled = 1;
+                    }
+                }
+
+                if (handled) {
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+
+        if (utf8[i] == '&')      o = sp_append(out, cap, o, "&amp;", 5);
+        else if (utf8[i] == '<') o = sp_append(out, cap, o, "&lt;", 4);
+        else if (utf8[i] == '>') o = sp_append(out, cap, o, "&gt;", 4);
+        else                     o = sp_append(out, cap, o, &utf8[i], 1);
+        i++;
+    }
+
+    while (sp > 0) {
+        int t = stack[--sp];
+        o = sp_append_str(out, cap, o,
+            t == TAG_PITCH ? "</pitch>" :
+            t == TAG_RATE  ? "</rate>"  :
+            t == TAG_VOL   ? "</volume>" : "</emph>");
+    }
+    if (base_pitch != 0)
+        o = sp_append_str(out, cap, o, "</pitch>");
+    out[o] = 0;
+    return o;
+}
+
 /* ---------------- Windows SAPI 5 Refresh-time PCM baker ---------------- */
 
 #ifndef SH_SPEECH_PURE
@@ -339,24 +499,12 @@ static void select_sapi_voice_by_substring(ISpVoice *voice, const char *substr)
 static wchar_t *xml_escape_utf8_to_wide(const char *utf8, int pitch)
 {
     size_t len = strlen(utf8);
-    size_t cap = len * 6 + 128;
+    size_t cap = len * 8 + 512;
     char *xml = (char *)malloc(cap);
-    size_t o = 0, i;
     int wlen;
     wchar_t *wbuf;
     if (!xml) return NULL;
-    if (pitch != 0)
-        o += (size_t)snprintf(xml + o, cap - o, "<pitch absmiddle=\"%d\">", pitch);
-    for (i = 0; i < len && o + 8 < cap; i++) {
-        char c = utf8[i];
-        if (c == '&')      { memcpy(xml + o, "&amp;", 5);  o += 5; }
-        else if (c == '<') { memcpy(xml + o, "&lt;", 4);   o += 4; }
-        else if (c == '>') { memcpy(xml + o, "&gt;", 4);   o += 4; }
-        else               { xml[o++] = c; }
-    }
-    if (pitch != 0 && o + 12 < cap)
-        o += (size_t)snprintf(xml + o, cap - o, "</pitch>");
-    xml[o] = 0;
+    sh_sdk_speech_format_xml(utf8, pitch, xml, cap);
 
     wlen = MultiByteToWideChar(CP_UTF8, 0, xml, -1, NULL, 0);
     if (wlen <= 0) { free(xml); return NULL; }

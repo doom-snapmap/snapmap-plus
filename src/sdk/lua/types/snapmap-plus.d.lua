@@ -1282,6 +1282,13 @@ function audio.play_wav(path, opts) end
 ---@return integer # A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed.
 function audio.play_speech(name, opts) end
 
+---Speaks arbitrary text through the cached speech baker and software PCM mixer, in 2D or 3D space.
+---Realm: client. Leaves behind: audio.
+---@param text string The words to speak; empty text plays nothing and returns 0.
+---@param opts? table Optional settings: voice, rate (or speed, -10..10), tone (or pitch, -10..10), volume, loop, position (vec3), entity, min_dist, max_dist.
+---@return integer # A voice id for audio.stop_voice, audio.is_voice_playing and audio.set_voice_volume; 0 when speech could not be played.
+function audio.speak(text, opts) end
+
 ---Stops one software-mixed voice, with an optional fade-out.
 ---Realm: client. Leaves behind: audio.
 ---@param voice_id integer A voice id returned by audio.play_wav.
@@ -1297,10 +1304,17 @@ function audio.stop_all_voices(fade_ms) end
 
 ---Changes the volume of a playing software-mixed voice.
 ---Realm: client. Leaves behind: audio.
----@param voice_id integer A voice id returned by audio.play_wav.
+---@param voice_id integer A voice id returned by audio.play_wav, audio.play_speech or audio.speak.
 ---@param volume number Linear volume multiplier (0 silent, 1 unity).
 ---@return boolean # True when the voice's volume was updated.
 function audio.set_voice_volume(voice_id, volume) end
+
+---Adjusts the playback pitch and speed of a software-mixed voice live while it is speaking.
+---Realm: client. Leaves behind: audio.
+---@param voice_id integer A voice id returned by audio.play_wav, audio.play_speech or audio.speak.
+---@param pitch number Live playback speed and pitch multiplier (0.1..4.0; 1.0 normal).
+---@return boolean # True when the voice's pitch was updated.
+function audio.set_voice_pitch(voice_id, pitch) end
 
 ---Reports whether a software-mixed voice is currently playing.
 ---Realm: client. Leaves behind: none.
