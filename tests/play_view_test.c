@@ -351,6 +351,31 @@ int main(void)
         (void)sh_modserve_scope_set(hashes, 1, 1);
         (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
         CHECK(served(CRATE_REQUEST, ref.hash) && !served(BARREL_REQUEST, NULL) && !served(LOOSE_REQUEST, NULL));
+        {
+            /* the composition is a view: its files are read where the content cache or the local mod holds them,
+             * and nothing was copied or linked for it */
+            sh_modserve_hit hit;
+            char cache_files[MAX_PATH * 2], served_dir[MAX_PATH * 2], pattern[MAX_PATH * 2];
+            WIN32_FIND_DATAA fd;
+            HANDLE h;
+            int folders = 0;
+            memset(&hit, 0, sizeof hit);
+            _snprintf_s(cache_files, sizeof cache_files, _TRUNCATE, "%s\\content\\files\\", mt_cache_dir(g_root));
+            /* (the unit's files were found in the local mod: the cache keeps its own copy of each) */
+            CHECK(sh_modserve_lookup(CRATE_REQUEST, &hit) && hit.disk_path &&
+                  !_strnicmp(hit.disk_path, cache_files, strlen(cache_files)));
+            CHECK(opens(CRATE_REQUEST));
+            _snprintf_s(served_dir, sizeof served_dir, _TRUNCATE, "%s\\content\\served", mt_cache_dir(g_root));
+            CHECK(_strnicmp(hit.disk_path, served_dir, strlen(served_dir)) != 0);
+            _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\*", served_dir);
+            h = FindFirstFileA(pattern, &fd);
+            while (h != INVALID_HANDLE_VALUE) {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (strstr(fd.cFileName, ".g-") || strstr(fd.cFileName, ".tmp-"))) folders++;
+                if (!FindNextFileA(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
+            }
+            CHECK(folders == 0);
+            CHECK(mt_view(g_root, pin.rows[0].build)[0]);
+        }
         for (i = 0; i < b.file_count; i++) {
             in_pinned[i] = (unsigned char)served(b.files[i].request, NULL);
             if (in_pinned[i] != in_local[i]) {
@@ -359,6 +384,28 @@ int main(void)
             }
         }
         CHECK(differ == 0);
+        /* the author changes the mod's file: the pinned row still serves the bytes it was published with */
+        {
+            unsigned char *before = NULL, *after = NULL;
+            size_t nb = 0, na = 0;
+            char *own;
+            CHECK(sh_modserve_open(CRATE_REQUEST, &before, &nb) == 1 && nb > 0);
+            own = before ? (char *)calloc(nb + 1, 1) : NULL;
+            if (own) memcpy(own, before, nb);
+            mt_write(folder, "entities\\crate.decl", "{\n\tinherit = \"snapmaps/props/barrel\";\n}\n");
+            CHECK(sh_modserve_index_build(g_root) >= 0);
+            (void)sh_modserve_scope_set(hashes, 1, 1);
+            (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+            CHECK(sh_modserve_open(CRATE_REQUEST, &after, &na) == 1 && na == nb && before && after && !memcmp(before, after, nb));
+            if (before) HeapFree(GetProcessHeap(), 0, before);
+            if (after) HeapFree(GetProcessHeap(), 0, after);
+            /* (the folder as it was built, for what follows) */
+            if (own) mt_write(folder, "entities\\crate.decl", own);
+            free(own);
+            CHECK(sh_modserve_index_build(g_root) >= 0);
+            (void)sh_modserve_scope_set(hashes, 1, 1);
+            (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+        }
         /* outside its composition the pinned row has nothing to miss */
         g_log_n = 0;
         g_log[0] = 0;

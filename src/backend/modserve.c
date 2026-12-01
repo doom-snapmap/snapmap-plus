@@ -175,6 +175,9 @@ typedef struct ms_bundle {
     const char *edits;                    /* the product block's "edits" array (JSON, derived edits), or NULL */
     size_t edits_len;
     const char *spelled;                  /* the block's "spelled": the namespace its binaries spell, or NULL */
+    /* A virtual composition (composition_path.h), while it is parsed: its view, which holds the texts a folder
+     * would and says where each file is. */
+    const struct sh_composition_view *view;
 } ms_bundle;
 
 /* A mod as a line names it: the author's name, else its folder, else its salt. */
@@ -861,7 +864,9 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, ms_json *c, char **shadows,
         }
     }
     {
-        char *disk = b->place ? sh_textf("%s\\%s", b->dir, path) : sh_mb_payload_path(b->dir, path), *p;
+        /* a virtual composition's file is its blob in the content cache; any other is in the folder */
+        char *disk = b->view ? sh_composition_view_file(b->dir, blob)
+                   : b->place ? sh_textf("%s\\%s", b->dir, path) : sh_mb_payload_path(b->dir, path), *p;
         for (p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
         f->disk = disk ? ms_strdup(x, disk) : NULL;
         free(disk);
@@ -1018,6 +1023,12 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     double format = -1, manifest_format = -1, built = 0;
     ms_text extra = { NULL, 0, 0, 0 };
     if (!(path = sh_textf("%s\\mod.json", b->dir))) { ms_fail(b, "out of memory"); return; }
+    if (b->view) {
+        if ((text = (unsigned char *)malloc(b->view->mod_len + 1)) != NULL) {
+            memcpy(text, b->view->mod, b->view->mod_len);
+            text[len = b->view->mod_len] = 0;
+        }
+    } else
     text = b->place ? sh_mb_read_file(path, MS_ANY_SIZE, &len) : (unsigned char *)sh_mb_read_editor_source(b->dir, &len);
     if (!text) {
         char *pkg = sh_textf("%s\\package.json", b->dir);
@@ -1084,8 +1095,13 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
     }
-    if (format == SH_MB_FORMAT && salt && sh_salt_valid(salt, strlen(salt)))
-        manifest = sh_mb_read_manifest_file(b->dir, &manifest_len);
+    if (format == SH_MB_FORMAT && salt && sh_salt_valid(salt, strlen(salt))) {
+        if (!b->view) manifest = sh_mb_read_manifest_file(b->dir, &manifest_len);
+        else if ((manifest = (char *)malloc(b->view->build_len + 1)) != NULL) {
+            memcpy(manifest, b->view->build, b->view->build_len);
+            manifest[manifest_len = b->view->build_len] = 0;
+        }
+    }
     if (manifest) {
         ms_json o = { manifest, manifest + manifest_len };
         if (!sh_json_validate_ex(manifest, manifest_len, MS_JSON_DEPTH, &kind, &err) || kind != SH_JSON_OBJECT) {
@@ -1229,7 +1245,10 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         got = ms_file_size(f->disk);
         if (got == (long long)f->size) continue;
         b->stale_files = 1;
-        if (got < 0)
+        if (got < 0 && b->place)
+            ms_fail(b, "%s is missing from the content cache. Load the map again while online to fetch it.",
+                    f->path ? f->path : f->request);
+        else if (got < 0)
             ms_fail(b, "%s is missing from the folder. Put it back, or press Refresh to build the mod without it.",
                     f->path ? f->path : f->request);
         else ms_fail(b, "size mismatch: '%s' is %lld bytes, its build records %llu", f->request, got,
@@ -1539,6 +1558,9 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     char *probe;
     int is_mod, mark_files = x->nfiles, mark_needs = x->nneeds;
     ms_bundle *b;
+    sh_composition_view view;
+    int virtual_row = 0;
+    memset(&view, 0, sizeof view);
     if (at->place) {
         mpj *side;
         char *dir;
@@ -1546,6 +1568,15 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
         DWORD attrs;
         /* Only a map row can select a content folder. Never walk a prepared or retired generation. */
         side = sh_composition_side(at->dir);
+        if (sh_composition_virtual(side)) {
+            /* a virtual composition: no folder of files, its view instead */
+            char *vp = sh_composition_view_path(at->dir, side);
+            virtual_row = vp && sh_composition_view_read(vp, &view) && view.mod && view.build;
+            free(vp);
+            mpj_free(side);
+            if (!virtual_row) { sh_composition_view_free(&view); return; }   /* nothing of the row is here */
+            goto bundle;
+        }
         dir = sh_composition_dir(at->dir, side);
         mpj_free(side);
         w = dir ? sh_mb_wpath(dir) : NULL;
@@ -1571,15 +1602,22 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
         if (ms_scan_push(stack, at->dir, at->rel, at->place, MS_SCAN_FOLDER, 0)) at->dir = at->rel = NULL;
         return;
     }
-    if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) return;
+bundle:
+    if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
+        sh_composition_view_free(&view);
+        return;
+    }
     b = &x->bundles[x->nbundles++];
     memset(b, 0, sizeof *b);
     b->dir = ms_strdup(x, at->dir);
     b->folder = ms_strdup(x, at->rel);
     b->place = at->place;
     b->first_file = x->nfiles;
+    b->view = virtual_row ? &view : NULL;
     if (!b->dir || !b->folder) { ms_fail(b, "out of memory"); }
     else ms_parse_bundle(x, b);
+    b->view = NULL;
+    sh_composition_view_free(&view);
     if (!b->cause && b->place && !strcmp(b->place, SH_MODSERVE_CONTENT)) {
         /* A composition (modcache.h) is named by its composition hash, its folder's name: the hash a pinned map row
          * names. */

@@ -335,7 +335,11 @@ int main(int argc, char **argv)
         sh_modmanifest_list_free(&list);
         code = sh_cache_prepare(row1.build, &io);
         step(code == 0 && sh_cache_composed(row1.build, &complete_c) && !complete_c, "offline player: the map composes with a stand-in", NULL);
-        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\%s.decl", mt_composition(root_c, row1.build), placed_name);
+        {
+            char rel[MAX_PATH];
+            _snprintf_s(rel, sizeof rel, _TRUNCATE, "entities\\%s.decl", placed_name);
+            _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(root_c, row1.build, rel));
+        }
         {
             size_t len = 0;
             unsigned char *text = sh_mb_read_file(path, 1u << 20, &len);

@@ -833,9 +833,11 @@ static mpj *mc_composition_info(const char *chash)
 {
     char *base = mc_hex64(chash) ? mc_path("served\\%s", chash) : NULL;
     mpj *side = base ? sh_composition_side(base) : NULL;
-    char *dir = side ? sh_composition_dir(base, side) : NULL;
+    /* a view (composition_path.h), or the folder of files an earlier cache made */
+    char *dir = !side ? NULL : sh_composition_virtual(side) ? sh_composition_view_path(base, side) : sh_composition_dir(base, side);
     const mpj *c = side ? mpj_get(side, "complete") : NULL;
-    if (!dir || !mc_dir_exists(base) || !mc_dir_exists(dir) || !c || c->type != MPJ_BOOL) { mpj_free(side); side = NULL; }
+    int here = dir && mc_dir_exists(base) && (sh_composition_virtual(side) ? mc_exists(dir, NULL) : mc_dir_exists(dir));
+    if (!here || !c || c->type != MPJ_BOOL) { mpj_free(side); side = NULL; }
     free(base);
     free(dir);
     return side;
@@ -1547,7 +1549,7 @@ static void mc_module_marks(const mc_unit *units, size_t nunits, const char *sal
 
 /* The sidecar beside a composition: what it holds. */
 static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, int complete,
-                      const char *generation, const mpj *prior_shapes)
+                      const char *generation, const mpj *prior_shapes, int is_virtual)
 {
     sh_text_buf t = {0};
     char field[200];
@@ -1558,6 +1560,7 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
     if (generation) {
         snprintf(field, sizeof field, ",\"generation\":\"%s\"", generation);
         sh_text_append_str(&t, field);
+        if (is_virtual) sh_text_append_str(&t, ",\"virtual\":true");
     }
     sh_text_append_str(&t, ",\"units\":[");
     for (i = 0; i < r->n; i++) {
@@ -1680,6 +1683,162 @@ static void mc_side_causes(const char *chash, mc_unit *units, size_t n)
 static int mc_product_ok(const mc_unit *u);
 enum mc_compose_mode { MC_LOAD, MC_PREFAB, MC_PUBLISHED_PROBE };
 
+/* A new generation's name: 32 hex digits no other composition of this cache has. */
+static void mc_generation(char out[33])
+{
+    static volatile LONG serial;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    snprintf(out, 33, "%08lx%08lx%08lx%08lx", now.dwHighDateTime, now.dwLowDateTime, GetCurrentProcessId(),
+             (DWORD)InterlockedIncrement(&serial));
+}
+
+/* Write the view <chash>.v-<generation> (composition_path.h) of the composition whose folder of files is `folder`
+ * and whose build is `b` (both NULL: a row with nothing here). Every file is the blob of its hash: one that is no
+ * blob yet is copied into the blob store, from the local mod's file the unit was found in (`src`) or from `folder`
+ * (a stand-in's text, a file only the folder has). No file of `folder` or of a mod is moved or changed. 1 written;
+ * 0 with *why. */
+static int mc_view_write(const char *chash, const char *generation, const char *folder, const sh_mb_bundle *b,
+                         const mc_src *src, char **why)
+{
+    sh_text_buf t = {0};
+    char num[64], *path = NULL, *manifest = NULL;
+    unsigned char *modjson = NULL;
+    size_t ml = 0, bl = 0, i;
+    int ok = 0;
+    sh_text_append_str(&t, "snapmap-plus view 1\n");
+    if (folder && b) {
+        path = sh_textf("%s\\mod.json", folder);
+        modjson = path ? sh_mb_read_file(path, (size_t)1 << 28, &ml) : NULL;
+        free(path);
+        path = NULL;
+        manifest = sh_mb_read_manifest_file(folder, &bl);
+        if (!modjson || !manifest) { if (why && !*why) *why = sh_text("the composition's build could not be read"); goto done; }
+        snprintf(num, sizeof num, "M %zu\n", ml);
+        sh_text_append_str(&t, num);
+        sh_text_append(&t, (const char *)modjson, ml);
+        snprintf(num, sizeof num, "\nB %zu\n", bl);
+        sh_text_append_str(&t, num);
+        sh_text_append(&t, manifest, bl);
+        sh_text_append_str(&t, "\n");
+        for (i = 0; i < b->file_count; i++) {
+            const sh_mb_file *f = &b->files[i];
+            unsigned long long size = 0;
+            char *blob, *source;
+            int have;
+            if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
+            blob = mc_blob_path(f->blob, &size);
+            have = blob && size == f->size;
+            free(blob);
+            source = src ? mc_compose_source((void *)src, f->path) : NULL;
+            if (!have) {
+                /* A unit's file found in a local mod's folder, or a file only this folder has: a copy of its bytes
+                 * goes into the blob store, checked against the hash as it is stored. The file itself stays where
+                 * it is (a mod's file is its author's to change; a blob never changes). */
+                char *from = source ? sh_text(source) : sh_textf("%s\\%s", folder, f->path), *p;
+                char *part = mc_path("partial"), *tmp = mc_path("partial\\%s.copy-%lu", f->blob, GetCurrentThreadId());
+                wchar_t *wf, *wt;
+                int put = 0;
+                for (p = from; p && *p; p++) if (*p == '/') *p = '\\';
+                wf = from ? sh_mb_wpath(from) : NULL;
+                wt = tmp ? sh_mb_wpath(tmp) : NULL;
+                if (wf && wt && part && mc_mkdirs(part) && CopyFileW(wf, wt, FALSE)) {
+                    SetFileAttributesW(wt, FILE_ATTRIBUTE_NORMAL);
+                    put = sh_cache_put_blob(tmp, f->blob, f->size);
+                }
+                free(wf);
+                free(wt);
+                free(from);
+                free(part);
+                free(tmp);
+                if (!put) {
+                    if (why && !*why) *why = sh_textf("%s could not be kept in the content cache", f->path);
+                    free(source);
+                    goto done;
+                }
+            }
+            if (!source) {
+                /* no unit carries it: the view keeps its blob */
+                sh_text_append_str(&t, "T ");
+                sh_text_append_str(&t, f->blob);
+                sh_text_append_str(&t, "\n");
+            }
+            free(source);
+        }
+    }
+    path = mc_path("served\\%s.v-%s", chash, generation);
+    ok = !t.oom && path && mc_write(path, t.p, t.n);
+    if (!ok && why && !*why) *why = sh_text("the composition's view could not be written");
+done:
+    free(path);
+    free(modjson);
+    free(manifest);
+    free(t.p);
+    return ok;
+}
+
+static void mc_view_drop(const char *chash, const char *generation)
+{
+    char *path = mc_path("served\\%s.v-%s", chash, generation);
+    if (path) mc_delete(path);
+    free(path);
+}
+
+/* An earlier cache's composition of `chash` (a folder of files) becomes a view: each of its files is found in the
+ * blob store or put there, the view is written and the sidecar names it. The folder is left as it is, since a
+ * running game may be serving from it; a sweep removes it. g_disk held exclusively. 1 when the sidecar now names a
+ * view. */
+static int mc_virtualize_locked(const char *chash)
+{
+    char *base = mc_path("served\\%s", chash), *side_path = mc_path("served\\%s.json", chash), *dir = NULL, *text = NULL;
+    char generation[33];
+    mpj *side = base ? sh_composition_side(base) : NULL, *flag = NULL;
+    const mpj *list;
+    sh_mb_bundle b;
+    mc_unit *units = NULL;
+    mc_src src;
+    size_t n = 0, i;
+    int ok = 0, built;
+    memset(&b, 0, sizeof b);
+    memset(&src, 0, sizeof src);
+    if (!side || !side_path) goto done;
+    if (sh_composition_virtual(side)) { ok = 1; goto done; }
+    if (!(dir = sh_composition_dir(base, side)) || !mc_dir_exists(dir)) goto done;
+    list = mpj_get(side, "units");
+    n = list && list->type == MPJ_ARR ? (size_t)list->n : 0;
+    units = n ? (mc_unit *)calloc(n, sizeof *units) : NULL;
+    if (n && !units) goto done;
+    for (i = 0; i < n; i++) {
+        if (list->items[i]->type == MPJ_STR && mc_hex64(list->items[i]->text)) mc_unit_load(&units[i], list->items[i]->text);
+        else units[i].state = -1;
+    }
+    src.units = units;
+    src.n = n;
+    mc_generation(generation);
+    /* a folder with no build is a row with nothing here */
+    built = sh_mb_load_folder(dir, &b) && b.validated;
+    if (!mc_view_write(chash, generation, built ? dir : NULL, built ? &b : NULL, &src, NULL)) goto done;
+    flag = mpj_new(MPJ_BOOL);
+    if (flag) flag->b = 1;
+    if (!flag || !mpj_set(side, "virtual", flag) || !mpj_set(side, "generation", mpj_new_str(generation)) ||
+        !(text = mpj_dump(side, NULL)) || !mc_write(side_path, text, strlen(text))) {
+        mc_view_drop(chash, generation);
+        goto done;
+    }
+    mc_logf("MODS: content: the composition %.16s is served from the content cache's files now; its folder goes at a sweep", chash);
+    ok = 1;
+done:
+    for (i = 0; units && i < n; i++) mc_unit_free(&units[i]);
+    free(units);
+    sh_mb_free(&b);
+    mpj_free(side);
+    free(text);
+    free(base);
+    free(side_path);
+    free(dir);
+    return ok;
+}
+
 static int mc_compose_once(const char *chash, const int *causes, int cause, char **why, int *built,
                            enum mc_compose_mode mode, int *changed)
 {
@@ -1690,11 +1849,10 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     size_t *lens = NULL, nm = 0, i, k;
     char *dest = NULL, *staging = NULL, *side = NULL, *reason = NULL;
     char generation[33];
-    static volatile LONG serial;
     mpj *initial = NULL, *current = NULL;
     sh_mb_bundle out;
     sh_mb_resolver resolver, inner;
-    int ok = 0, complete = 1, had_complete = 0, here, modules = 0;
+    int ok = 0, complete = 1, had_complete = 0, here, modules = 0, viewed = 0, converted = 0;
     mc_src src;
 
     if (why) *why = NULL;
@@ -1741,6 +1899,17 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     if (snapshot.n && (!snapshot.units || !snapshot.roots)) { reason = sh_text("out of memory"); goto done; }
 
     initial = mc_composition_info(chash);
+    if (initial && !sh_composition_virtual(initial) && mode != MC_PUBLISHED_PROBE) {
+        /* an earlier cache's folder of files: the row is served from the cache's own files from here on */
+        AcquireSRWLockExclusive(&g_disk);
+        converted = mc_virtualize_locked(chash);
+        ReleaseSRWLockExclusive(&g_disk);
+        if (converted) {
+            mpj_free(initial);
+            initial = mc_composition_info(chash);
+            if (built) *built = 1;   /* the index reads the view */
+        }
+    }
     here = initial != NULL;
     had_complete = here && mpj_get(initial, "complete")->b;
     int check_modules = snapshot.modules && strcmp(snapshot.modules, "[]");
@@ -1814,7 +1983,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
             const mpj *gen = mpj_get(current, "generation");
             if (sp)
                 (void)mc_sidecar(sp, &snapshot, units, 0, gen && gen->type == MPJ_STR ? gen->text : NULL,
-                                 mpj_get(current, "placements"));
+                                 mpj_get(current, "placements"), sh_composition_virtual(current));
             free(sp);
         }
         ReleaseSRWLockExclusive(&g_disk);
@@ -1858,13 +2027,9 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
 
     dest = mc_path("served\\%s", chash);
     side = mc_path("served\\%s.json", chash);
-    {
-        FILETIME now;
-        GetSystemTimeAsFileTime(&now);
-        snprintf(generation, sizeof generation, "%08lx%08lx%08lx%08lx", now.dwHighDateTime, now.dwLowDateTime,
-                 GetCurrentProcessId(), (DWORD)InterlockedIncrement(&serial));
-        staging = dest ? sh_textf("%s.g-%s", dest, generation) : NULL;
-    }
+    mc_generation(generation);
+    /* where the row's files are laid out for its build to be made; it is gone before the composition is published */
+    staging = dest ? sh_textf("%s.tmp-%s", dest, generation) : NULL;
     if (!dest || !side || !staging) { reason = sh_text("out of memory"); goto done; }
     {
         char *served = mc_path("served");
@@ -1875,7 +2040,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     if (!nm && !extras.n) {
         /* Nothing of the row is here and nothing stands in (an absent module): the row serves nothing. */
         complete = 0;
-        if (!mc_mkdirs(staging)) { reason = sh_text("the content cache could not be written"); goto done; }
+        if (!(viewed = mc_view_write(chash, generation, NULL, NULL, NULL, &reason))) goto done;
         goto publish;
     }
     memset(&resolver, 0, sizeof resolver);
@@ -1892,15 +2057,20 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
                             snapshot.name, &resolver, staging, &out, &reason)) {
         goto done;
     }
+    /* The composition is its view: the build just made, over the cache's own files. The laid-out copy goes. */
+    viewed = mc_view_write(chash, generation, staging, &out, &src, &reason);
     sh_mb_free(&out);
+    mc_rmtree(staging);
+    if (!viewed) goto done;
 publish:
-    /* Windows can refuse to rename a directory while even one descendant is open. Only replace the row's sidecar. */
-    mc_logf("MODS: content: prepared %s.g-%s", chash, generation);
+    /* A view is never changed: the row's sidecar is replaced to name the new one. */
+    mc_logf("MODS: content: prepared %s.v-%s", chash, generation);
     AcquireSRWLockExclusive(&g_disk);
     current = mc_composition_info(chash);
     if (current && (mpj_get(current, "complete")->b || mode == MC_PUBLISHED_PROBE)) {
         ReleaseSRWLockExclusive(&g_disk);
-        mc_rmtree(staging);
+        mc_view_drop(chash, generation);
+        viewed = 0;
         ok = 1;
         if (mode == MC_PUBLISHED_PROBE) goto done;
         complete = 1;
@@ -1915,9 +2085,10 @@ publish:
             goto done;
         }
     }
-    ok = mc_mkdirs(dest) && mc_sidecar(side, &snapshot, units, complete, generation, NULL);
+    ok = mc_mkdirs(dest) && mc_sidecar(side, &snapshot, units, complete, generation, NULL, 1);
     ReleaseSRWLockExclusive(&g_disk);
     if (!ok) { reason = sh_text("the composition's sidecar could not be put in place"); goto done; }
+    viewed = 0;   /* published: the view is the row's now */
     mc_logf("MODS: content: %s composed from %zu unit(s)%s%s", snapshot.name, nm, complete ? "" : ", with stand-ins for ",
             complete ? "" : "the objects that are not here");
     if (built) *built = 1;
@@ -1974,7 +2145,8 @@ record:
     ReleaseSRWLockExclusive(&g_lock);
 
 done:
-    if (!ok && staging && mc_dir_exists(staging)) mc_rmtree(staging);
+    if (staging && mc_dir_exists(staging)) mc_rmtree(staging);
+    if (viewed) mc_view_drop(chash, generation);   /* a view no sidecar came to name */
     if (!ok && reason) mc_logf("MODS: content: %s could not be composed: %s", snapshot.name ? snapshot.name : snapshot.salt, reason);
     if (why) *why = reason;
     else free(reason);
@@ -2660,7 +2832,7 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
     mc_set blobs = { 0 };
     char *udir = mc_path("units"), *sdir = mc_path("served"), *fdir = mc_path("files"), *pdir = mc_path("partial");
     char **names;
-    size_t n, i;
+    size_t n, i, converted = 0;
     sh_cache_sweep_stats st;
     sh_modmanifest_list cur;
     memset(&st, 0, sizeof st);
@@ -2705,6 +2877,32 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
     }
 
     AcquireSRWLockExclusive(&g_disk);
+    /* A kept composition an earlier cache left as a folder of files becomes a view (composition_path.h); the files
+     * no unit carries that a kept view names (a stand-in's text) stay in the blob store. */
+    names = sdir ? mc_list(sdir, "*", 1, &n) : NULL;
+    for (i = 0; names && i < n; i++) {
+        char *base, *view_path;
+        mpj *side;
+        sh_composition_view view;
+        size_t k;
+        if (strlen(names[i]) != 64 || !mc_hex64(names[i]) || !mc_set_has(&kept.comps, names[i])) continue;
+        base = sh_textf("%s\\%s", sdir, names[i]);
+        side = base ? sh_composition_side(base) : NULL;
+        if (side && !sh_composition_virtual(side) && mc_virtualize_locked(names[i])) {
+            converted++;
+            mpj_free(side);
+            side = sh_composition_side(base);
+        }
+        view_path = side ? sh_composition_view_path(base, side) : NULL;
+        if (view_path && sh_composition_view_read(view_path, &view)) {
+            for (k = 0; k < view.ntexts; k++) mc_set_add(&blobs, view.texts[k]);
+            sh_composition_view_free(&view);
+        }
+        free(view_path);
+        mpj_free(side);
+        free(base);
+    }
+    mc_list_free(names, names ? n : 0);
     /* Manifests no reference names; the blobs every remaining manifest names. */
     names = udir ? mc_list(udir, "*.json", 0, &n) : NULL;
     for (i = 0; names && i < n; i++) {
@@ -2751,8 +2949,27 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
     for (i = 0; names && i < n; i++) {
         char hash[SH_CACHE_HASH_HEX + 1], *path = sh_textf("%s\\%s", sdir, names[i]);
         int stale = strlen(names[i]) != 64;
-        if (!stale) { memcpy(hash, names[i], 65); stale = !mc_hex64(hash) || !mc_set_has(&kept.comps, hash); }
-        else {
+        if (!stale) {
+            memcpy(hash, names[i], 65);
+            stale = !mc_hex64(hash) || !mc_set_has(&kept.comps, hash);
+            if (!stale && path) {
+                /* a kept composition that is a view now holds no file: what an earlier cache left in its folder
+                 * goes once nothing has touched it for an hour (a running game may still serve from it) */
+                char *side_path = sh_textf("%s.json", path);
+                mpj *current = sh_composition_side(path);
+                if (sh_composition_virtual(current) && side_path && mc_untouched_for(side_path, MC_PARTIAL_IDLE_S)) {
+                    size_t m = 0, j;
+                    char **inside = mc_list(path, "*", 1, &m);
+                    for (j = 0; inside && j < m; j++) { char *p = sh_textf("%s\\%s", path, inside[j]); if (p) mc_rmtree(p); free(p); }
+                    mc_list_free(inside, inside ? m : 0);
+                    inside = mc_list(path, "*", 0, &m);
+                    for (j = 0; inside && j < m; j++) { char *p = sh_textf("%s\\%s", path, inside[j]); if (p) mc_delete(p); free(p); }
+                    mc_list_free(inside, inside ? m : 0);
+                }
+                mpj_free(current);
+                free(side_path);
+            }
+        } else {
             stale = path && mc_untouched_for(path, MC_PARTIAL_IDLE_S);
             if (stale && strlen(names[i]) == 99 && !strncmp(names[i] + 64, ".g-", 3)) {
                 memcpy(hash, names[i], 64);
@@ -2761,7 +2978,8 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
                     char *base = sh_textf("%s\\%s", sdir, hash);
                     mpj *current = base ? sh_composition_side(base) : NULL;
                     const mpj *gen = current ? mpj_get(current, "generation") : NULL;
-                    if (mpj_str_is(gen, names[i] + 67)) stale = 0;
+                    /* the folder a sidecar of an earlier cache still names stays; a view's sidecar names none */
+                    if (mpj_str_is(gen, names[i] + 67) && !sh_composition_virtual(current)) stale = 0;
                     if (!current && base) {
                         char *side_path = sh_textf("%s.json", base);
                         if (!side_path || mc_exists(side_path, NULL)) stale = 0;
@@ -2781,6 +2999,30 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
         free(path);
     }
     mc_list_free(names, names ? n : 0);
+    /* Views: one whose composition went, and one no sidecar names that nothing wrote for an hour (a composition
+     * being made writes its view before its sidecar). */
+    names = sdir ? mc_list(sdir, "*.v-*", 0, &n) : NULL;
+    for (i = 0; names && i < n; i++) {
+        char hash[SH_CACHE_HASH_HEX + 1], *path, *base;
+        mpj *current;
+        const mpj *gen;
+        int stale;
+        if (strlen(names[i]) != 99 || strncmp(names[i] + 64, ".v-", 3)) continue;
+        memcpy(hash, names[i], 64);
+        hash[64] = 0;
+        if (!mc_hex64(hash)) continue;
+        path = sh_textf("%s\\%s", sdir, names[i]);
+        base = sh_textf("%s\\%s", sdir, hash);
+        current = base && mc_dir_exists(base) ? sh_composition_side(base) : NULL;
+        gen = current ? mpj_get(current, "generation") : NULL;
+        stale = !base || !mc_dir_exists(base) ||
+                (!(sh_composition_virtual(current) && mpj_str_is(gen, names[i] + 67)) && path && mc_untouched_for(path, MC_PARTIAL_IDLE_S));
+        if (path && stale) mc_delete(path);
+        mpj_free(current);
+        free(base);
+        free(path);
+    }
+    mc_list_free(names, names ? n : 0);
     /* A download cut short leaves its partial file, which the next download of the same file resumes. Once no kept map
      * names its unit or file and nothing has written it for an hour (a running download writes all the time), it goes
      * too. */
@@ -2797,6 +3039,8 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
     }
     mc_list_free(names, names ? n : 0);
     ReleaseSRWLockExclusive(&g_disk);
+    /* the index reads the views the sweep made instead of the folders they replace */
+    if (converted && g_rescan) (void)g_rescan();
     mc_logf("MODS: content: the sweep kept %zu unit(s) of %zu map(s) and removed %zu unit(s), %zu file(s) (%llu bytes), "
             "%zu composition(s) and %zu partial download(s)%s", st.units_kept, st.maps, st.units_removed, st.blobs_removed,
             st.bytes_removed, st.served_removed, st.partials_removed,
