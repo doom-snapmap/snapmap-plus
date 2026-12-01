@@ -59,6 +59,10 @@ static uint32_t       g_stock_hide_mask;
 static uint32_t       g_stock_show_mask;
 static uint32_t       g_stock_special_hide;
 static uint32_t       g_stock_special_show;
+static uint32_t       g_stock_saved_el;
+static uint32_t       g_stock_saved_sp;
+static uint32_t       g_stock_unhide_el;
+static uint32_t       g_stock_unhide_sp;
 static int            g_stock_ever_modified;
 static volatile LONG  g_stock_restore_pending;
 
@@ -138,6 +142,8 @@ void sh_script_hud_reset(void)
     g_nd3d_front = 0;
     if (g_stock_ever_modified || g_stock_hide_mask || g_stock_show_mask ||
         g_stock_special_hide || g_stock_special_show) {
+        g_stock_unhide_el |= g_stock_hide_mask;
+        g_stock_unhide_sp |= g_stock_special_hide;
         g_stock_hide_mask = 0;
         g_stock_show_mask = 0;
         g_stock_special_hide = 0;
@@ -854,6 +860,10 @@ static int l_hud_set_stock_mask(lua_State *L)
               ((g_stock_show_mask & ~show) != 0) ||
               ((g_stock_special_hide & ~sp_hide) != 0) ||
               ((g_stock_special_show & ~sp_show) != 0);
+    g_stock_unhide_el |= (g_stock_hide_mask & ~hide);
+    g_stock_unhide_sp |= (g_stock_special_hide & ~sp_hide);
+    g_stock_unhide_el &= ~hide;
+    g_stock_unhide_sp &= ~sp_hide;
     g_stock_hide_mask = hide;
     g_stock_show_mask = show;
     g_stock_special_hide = sp_hide;
@@ -883,18 +893,26 @@ static int l_hud_hide_widget(lua_State *L)
         if (hidden) {
             g_stock_special_hide |= mask;
             g_stock_special_show &= ~mask;
+            g_stock_unhide_sp &= ~mask;
             g_stock_ever_modified = 1;
         } else {
-            if ((g_stock_special_hide & mask) != 0) cleared = 1;
+            if ((g_stock_special_hide & mask) != 0) {
+                cleared = 1;
+                g_stock_unhide_sp |= mask;
+            }
             g_stock_special_hide &= ~mask;
         }
     } else {
         if (hidden) {
             g_stock_hide_mask |= mask;
             g_stock_show_mask &= ~mask;
+            g_stock_unhide_el &= ~mask;
             g_stock_ever_modified = 1;
         } else {
-            if ((g_stock_hide_mask & mask) != 0) cleared = 1;
+            if ((g_stock_hide_mask & mask) != 0) {
+                cleared = 1;
+                g_stock_unhide_el |= mask;
+            }
             g_stock_hide_mask &= ~mask;
         }
     }
@@ -1653,9 +1671,30 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
 
 static void detour_player_hud_internal_update(void *hud, void *render_state)
 {
+    uint32_t unhide_el = 0, unhide_sp = 0;
+    if (hud) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        unhide_el = g_stock_unhide_el;
+        unhide_sp = g_stock_unhide_sp;
+        g_stock_unhide_el = 0;
+        g_stock_unhide_sp = 0;
+        ReleaseSRWLockExclusive(&g_hud_lock);
+    }
     if (hud && g_fn_hud_restore_state && InterlockedExchange(&g_stock_restore_pending, 0) != 0) {
         __try {
             g_fn_hud_restore_state(hud);
+        } __except (av_only(GetExceptionCode())) {
+            /* ignore */
+        }
+    }
+    if (hud && (unhide_el || unhide_sp)) {
+        __try {
+            uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
+            uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
+            if (unhide_el) *el |= (unhide_el & g_stock_saved_el);
+            if (unhide_sp) *sp |= (unhide_sp & g_stock_saved_sp);
+            g_stock_saved_el &= ~unhide_el;
+            g_stock_saved_sp &= ~unhide_sp;
         } __except (av_only(GetExceptionCode())) {
             /* ignore */
         }
@@ -1668,6 +1707,8 @@ static void detour_player_hud_internal_update(void *hud, void *render_state)
             __try {
                 uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
                 uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
+                if (hide)    g_stock_saved_el |= (*el & hide);
+                if (sp_hide) g_stock_saved_sp |= (*sp & sp_hide);
                 if (hide || show)       *el = (*el & ~hide) | show;
                 if (sp_hide || sp_show) *sp = (*sp & ~sp_hide) | sp_show;
             } __except (av_only(GetExceptionCode())) {

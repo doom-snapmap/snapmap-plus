@@ -1271,6 +1271,7 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
     if (!call) {
         size_t e;
         if (wl == 5 && !memcmp(t + s, "audio", 5)) lib = 'a';
+        else if (wl == 3 && !memcmp(t + s, "hud", 3)) lib = 'h';
         for (k = 0; !lib && k < (size_t)st->naliases; k++)
             if (st->alias[k].len == wl && !memcmp(st->alias[k].name, t + s, wl)) lib = st->alias[k].lib;
         if (!lib) return;
@@ -1280,6 +1281,8 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
         for (e = j; e < n && mbs_ident(t[e]); e++) {}
         if (lib == 'e' && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
         else if (lib == 'w' && e - j == 8 && !memcmp(t + j, "register", 8)) call = "weapon.register";
+        else if (lib == 'h' && e - j == 5 && !memcmp(t + j, "image", 5)) call = "hud.image";
+        else if (lib == 'h' && e - j == 9 && !memcmp(t + j, "image_rot", 9)) call = "hud.image_rot";
         for (k = 0; lib == 'a' && k < sizeof audio / sizeof audio[0]; k++)
             if (strlen(audio[k]) == e - j && !memcmp(t + j, audio[k], e - j)) {
                 _snprintf_s(callee, sizeof callee, _TRUNCATE, "audio.%s", audio[k]);
@@ -1937,6 +1940,10 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
     tl = strlen(type);
     nl = strlen(name);
     if (name[0] == '_') { mb_put_req(out, &k, max, mb_own_name(name)); return k; }
+    if (mb_ieq_n(type, tl, "handsSubweb")) {
+        mb_put_req(out, &k, max, mb_own_name(name));
+        return k;
+    }
     if (mb_ieq_n(type, tl, "baseModel")) {
         mb_put_req(out, &k, max, mb_iends(name, nl, ".bmd6model") ? mb_own_name(name)
                                                                   : mb_binary_name("generated", "baseModel", name, "bmd6model"));
@@ -4636,6 +4643,69 @@ static int mb_hs_read(void *context, const char *author_path, char **text, size_
     return 0;
 }
 
+/* Link each weapon decl that names one of this mod's hands_subweb subWebs to that fragment file
+ * as a handsSubweb need so unit closures and Play views keep the fragment and its animations. */
+static void mb_link_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const char *hs_json)
+{
+    mbj *arr = mbj_parse(hs_json, strlen(hs_json), NULL);
+    typedef struct { const char *subweb; const char *req; } hs_pair;
+    hs_pair *pairs = NULL;
+    size_t np = 0, cp = 0, i, j, k;
+    if (!arr || arr->t != MBJ_ARR) { mbj_free(arr); return; }
+    for (i = 0; i < arr->count; i++) {
+        const mbj *ent = arr->items[i];
+        const mbj *req = ent && ent->t == MBJ_OBJ ? mbj_get(ent, "request") : NULL;
+        const mbj *sws = ent && ent->t == MBJ_OBJ ? mbj_get(ent, "subwebs") : NULL;
+        if (!req || req->t != MBJ_STR || !req->s || !req->s[0] || !sws || sws->t != MBJ_ARR) continue;
+        for (j = 0; j < sws->count; j++) {
+            const mbj *sw = sws->items[j];
+            if (!sw || sw->t != MBJ_STR || !sw->s || !sw->s[0]) continue;
+            if (np == cp) {
+                size_t nc = cp ? cp * 2 : 8;
+                hs_pair *g = (hs_pair *)realloc(pairs, nc * sizeof *g);
+                if (!g) { free(pairs); mbj_free(arr); mb_error(b, "out of memory"); return; }
+                pairs = g; cp = nc;
+            }
+            pairs[np].subweb = sw->s;
+            pairs[np].req = req->s;
+            np++;
+        }
+    }
+    if (!np) { free(pairs); mbj_free(arr); return; }
+    for (i = 0; i < b->file_count; i++) {
+        sh_mb_file *f = &b->files[i];
+        wchar_t *full;
+        size_t len = 0;
+        unsigned char *text;
+        int added = 0;
+        if (!f->is_decl || f->stock || !f->ptype || _stricmp(f->ptype, "weapon") != 0) continue;
+        full = sh_mb_payload_wpath(root, f->path);
+        if (!full) { mb_error(b, "out of memory"); break; }
+        text = mb_read_wfile(full, MB_ANY_SIZE, &len);
+        free(full);
+        if (!text) continue;
+        for (k = 0; k < np; k++) {
+            size_t sl = strlen(pairs[k].subweb);
+            const char *p = (const char *)text, *end = (const char *)text + len;
+            int found = 0;
+            while (p < end) {
+                const char *q = (const char *)memchr(p, '"', (size_t)(end - p));
+                if (!q || (size_t)(end - q) < sl + 2) break;
+                if (q[sl + 1] == '"' && _strnicmp(q + 1, pairs[k].subweb, sl) == 0) { found = 1; break; }
+                p = q + 1;
+            }
+            if (found) {
+                if (!mb_add_need(f, "handsSubweb", pairs[k].req, strlen(pairs[k].req))) mb_error(b, "out of memory");
+                else added = 1;
+            }
+        }
+        if (added) qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
+        free(text);
+    }
+    free(pairs);
+    mbj_free(arr);
+}
+
 /* registries "handsSubwebs": the author's "hands_subwebs" checked and recorded (hands_subweb.h). */
 static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const mbj *extra, mb_buf *o, int *first)
 {
@@ -4668,6 +4738,7 @@ static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, cons
     free((void *)paths);
     if (oom) { free(json); mb_error(b, "out of memory"); return; }
     if (!json) return;
+    mb_link_hands_subwebs(b, root, json);
     mb_puts(o, *first ? "\"" SH_HS_REGISTRY_KEY "\":" : ",\"" SH_HS_REGISTRY_KEY "\":");
     mb_puts(o, json);
     *first = 0;
@@ -6005,6 +6076,7 @@ static void mb_script_asset(sh_mb_bundle *b, sh_mb_file *f, const sh_mb_resolver
     else if (!strcmp(call, "audio.post_event")) event = 1;
     else if (!strcmp(call, "spawn") || !strcmp(call, "play_effect") || !strcmp(call, "enemy.bind")) type = "entityDef";
     else if (!strcmp(call, "weapon.register")) type = "weapon";
+    else if (!strcmp(call, "hud.image") || !strcmp(call, "hud.image_rot")) type = "material";
     else if (!strncmp(call, "decl ", 5)) { if (!(type = sh_mb_decl_type(call + 5, strlen(call + 5)))) return; }
     else if (!strcmp(call, "native") || !strcmp(call, "decl")) any = 1;
     else return;                                           /* audio.play_wav, audio.play_speech: the mod's own files */

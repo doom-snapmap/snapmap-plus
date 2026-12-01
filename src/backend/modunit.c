@@ -1036,6 +1036,7 @@ static void ur_asset(ur_scan *c, const char *call, const char *name, size_t len)
     } else if (!strcmp(call, "sound")) ur_asset_decl(c, "sound", low, 1);
     else if (!strcmp(call, "spawn") || !strcmp(call, "play_effect") || !strcmp(call, "enemy.bind")) ur_asset_decl(c, "entityDef", low, 0);
     else if (!strcmp(call, "weapon.register")) ur_asset_decl(c, "weapon", low, 0);
+    else if (!strcmp(call, "hud.image") || !strcmp(call, "hud.image_rot")) ur_asset_decl(c, "material", low, 0);
     else if (!strncmp(call, "decl ", 5)) {
         const char *type = sh_mb_decl_type(call + 5, strlen(call + 5));
         if (type) ur_asset_decl(c, type, low, 0);
