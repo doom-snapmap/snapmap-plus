@@ -2085,6 +2085,11 @@ function now() end
 ---@return GameName # A reference the calls that take a name accept in its place.
 function native(name) end
 
+---Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing.
+---Realm: shared. Leaves behind: none.
+---@param prefix string The start of a path in the mod's folder, such as "effects/boss_" or "sounds/"; write it out in quotes, because Snapmap+ reads it without running the script.
+function uses(prefix) end
+
 ---Calls a function once, after a number of game seconds.
 ---Realm: shared. Leaves behind: time.
 ---@param seconds number Game seconds to wait; 0 or more.

@@ -508,6 +508,37 @@ int sh_sdk_speech_bake(const sh_speech_spec *spec, const char *cache_dir,
     return 1;
 }
 
+int sh_sdk_speech_build(const char *salt, const char *name, const char *path, const char *text, size_t len,
+                        const char *cache_dir, unsigned char **wav, size_t *wav_len, char *why, size_t why_len)
+{
+    sh_speech_spec spec;
+    uint8_t *bytes = NULL;
+    size_t n = 0;
+    char said[300];
+    int r;
+    if (wav) *wav = NULL;
+    if (wav_len) *wav_len = 0;
+    if (why && why_len) why[0] = 0;
+    if (!name) {
+        if (salt) sh_sdk_speech_clear_mod(salt);
+        return SH_LOOK_SAME;
+    }
+    if (!salt || !text || !wav || !wav_len || !sh_sdk_speech_is_decl(text, len)) return SH_LOOK_SAME;
+    r = sh_sdk_speech_parse(path, text, len, &spec, why, why_len);
+    if (r != SH_LOOK_CHANGED) return r;
+    if (!sh_sdk_speech_bake(&spec, cache_dir, &bytes, &n, NULL, said, sizeof said) || !bytes || !n) {
+        free(bytes);
+        if (why && why_len)
+            snprintf(why, why_len, "%s: Windows could not speak this line (%s); check that Windows has a voice "
+                     "installed and press Refresh", path ? path : "", said[0] ? said : "no reason was given");
+        return SH_LOOK_MISTAKE;
+    }
+    (void)sh_sdk_speech_register(salt, name, bytes, n);
+    *wav = bytes;
+    *wav_len = n;
+    return SH_LOOK_CHANGED;
+}
+
 /* ---------------- In-memory baked speech registry ---------------- */
 
 typedef struct speech_entry {

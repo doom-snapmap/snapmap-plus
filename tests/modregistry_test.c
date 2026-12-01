@@ -150,6 +150,9 @@ static void test_text(void)
     CHECK(sh_modregistry_stock_bit(262144u) && sh_modregistry_stock_bit(1u << 30) && !sh_modregistry_stock_bit(524288u) &&
           !sh_modregistry_stock_bit(3u));
     /* Slots: "<game file>/<path>". */
+    /* the other things a map chooses between mods in: a DOOM file, a cvar, a hook */
+    CHECK(sh_modregistry_slot_valid("binary/x.bin") && sh_modregistry_slot_valid("cvar/com_showFPS") &&
+          sh_modregistry_slot_valid("hook/camera") && !sh_modregistry_slot_valid("other/x") && !sh_modregistry_slot_valid("cvar/"));
     CHECK(sh_modregistry_slot_valid("entitydef/player/coop/edit/handsModelMPUseDoomHands") &&
           sh_modregistry_slot_valid("aifsmmanager/states/spidermastermind/edit/subGraphs/spiderMastermind") &&
           !sh_modregistry_slot_valid("player.hands") && !sh_modregistry_slot_valid("a/b") &&

@@ -586,6 +586,68 @@ static void test_converter_salt(const char *tmp)
     CHECK(entry_of("Converted demon", salt, NULL, &usable) && usable && !strcmp(salt, "cvsalt00"));
 }
 
+/* The baker for a speech decl (modbundle.h sh_mb_set_speech_baker): the line is its name, spoken back. */
+static int spoken_baker(const char *salt, const char *name, const char *path, const char *text, size_t len,
+                        const char *cache_dir, unsigned char **wav, size_t *wav_len, char *why, size_t why_len)
+{
+    (void)salt; (void)path; (void)cache_dir; (void)why; (void)why_len;
+    if (!name || len < 13 || strncmp(text, "{ type speech", 13)) return 0;   /* SH_LOOK_SAME */
+    *wav_len = 5 + strlen(name);
+    if (!(*wav = (unsigned char *)malloc(*wav_len + 1))) return 3;           /* SH_LOOK_OOM */
+    memcpy(*wav, "RIFF-", 5);
+    memcpy(*wav + 5, name, strlen(name) + 1);
+    return 1;                                                                /* SH_LOOK_CHANGED */
+}
+
+static int bundle_holds(const sh_mb_bundle *b, const char *path)
+{
+    size_t i;
+    for (i = 0; i < b->file_count; i++) if (!strcmp(b->files[i].path, path)) return 1;
+    return 0;
+}
+
+/* A speech decl is a source of the mod's folder: the line it speaks is the mod's file. A new mod arrives whole and
+ * is built where it lands; a built mod from elsewhere arrives as the files of its build, so with the recorded line
+ * and without the decl, and speaks nothing. */
+static void test_install_spoken(const char *tmp)
+{
+    char root[MAX_PATH], src[MAX_PATH], built[MAX_PATH], from[MAX_PATH * 2], name[HO_TEXT + 1], cause[600] = "", *wav;
+    sh_ms_install_stats st;
+    sh_mb_bundle b;
+    printf("-- install: a line a speech decl spoke arrives as the recorded file\n");
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\spoken\\mods", tmp);
+    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\spoken\\authoring\\talker", tmp);
+    fb_make(src, "talker");
+    mt_write(src, "sounds\\hello.decl", "{ type speech\r\n  text \"Welcome.\"\r\n}\r\n");
+    CHECK(sh_ms_set_root(root));
+    sh_mb_set_speech_baker(spoken_baker);
+    memset(&b, 0, sizeof b);
+    CHECK(HO2(name, cause, sh_ms_install_from_folder(src, &RESOLVER, HO_P(0), &st, &b, HO_P(1))));
+    if (cause[0]) fprintf(stderr, "  install: %s\n", cause);
+    CHECK(bundle_holds(&b, "audio/hello.wav") && !bundle_holds(&b, "sounds/hello.decl"));
+    _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\%s", root, name);
+    CHECK(mt_has(from, "sounds\\hello.decl") && !mt_has(from, "audio\\hello.wav"));   /* the author's folder: the decl */
+    sh_mb_free(&b);
+    /* that built folder, taken elsewhere and installed into another store */
+    _snprintf_s(built, sizeof built, _TRUNCATE, "%s\\spoken\\elsewhere\\talker", tmp);
+    mt_mkdirs_for(built);
+    CHECK(mt_copy_tree(from, built));
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\spoken2\\mods", tmp);
+    CHECK(sh_ms_set_root(root));
+    memset(&b, 0, sizeof b);
+    cause[0] = 0;
+    CHECK(HO2(name, cause, sh_ms_install_from_folder(built, &RESOLVER, HO_P(0), &st, &b, HO_P(1))));
+    if (cause[0]) fprintf(stderr, "  install: %s\n", cause);
+    CHECK(bundle_holds(&b, "audio/hello.wav") && !bundle_holds(&b, "sounds/hello.decl"));
+    _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\%s", root, name);
+    CHECK(mt_has(from, "audio\\hello.wav") && !mt_has(from, "sounds\\hello.decl"));
+    wav = slurp(from, "audio\\hello.wav", NULL);
+    CHECK(wav && !strcmp(wav, "RIFF-hello"));
+    free(wav);
+    sh_mb_free(&b);
+    sh_mb_set_speech_baker(NULL);
+}
+
 static void test_copy_gets_new_salt(const char *tmp)
 {
     char root[MAX_PATH], a[MAX_PATH], b[MAX_PATH], c[MAX_PATH], sa[SH_SALT_LEN + 1], sb[SH_SALT_LEN + 1], sc[SH_SALT_LEN + 1];
@@ -1533,6 +1595,7 @@ int main(int argc, char **argv)
     test_fresh_folder_strings(tmp);
     test_fresh_folder_refusals(tmp);
     test_copy_gets_new_salt(tmp);
+    test_install_spoken(tmp);
     test_converter_salt(tmp);
     test_earlier_shapes(tmp);
     test_retired_places(fixture, tmp);

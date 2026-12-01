@@ -58,7 +58,7 @@ static const struct { const char *type; const char *folder; } MA_NAMED[] = {
 #define MA_NNAMED (sizeof MA_NAMED / sizeof MA_NAMED[0])
 
 static const char MA_FOLDERS_SENTENCE[] =
-    "materials, images, meshes, collision, animations, effects, environments, particles, entities, sounds, movies, "
+    "materials, images, meshes, collision, animations, effects, environments, particles, entities, sounds, audio, movies, "
     "scripts, map-modules, virtual-textures, atlases, programs, decls and native";
 
 static int ma_starts(const char *s, const char *p) { return _strnicmp(s, p, strlen(p)) == 0; }
@@ -89,7 +89,7 @@ static int ma_fail(char **cause, const char *fmt, const char *a, const char *b)
 int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
-                                       "entities", "sounds", "movies", "scripts", "map-modules", "virtual-textures",
+                                       "entities", "sounds", "audio", "movies", "scripts", "map-modules", "virtual-textures",
                                        "atlases", "programs", "decls", "native", NULL };
     size_t i;
     for (i = 0; top[i]; ++i)
@@ -105,7 +105,8 @@ int sh_ma_folder(const char *name, size_t n)
     "(collision/imp/collision/imp_chest.bmodel), animations/ for animation clips (animations/imp_walk.bmd6anim), "     \
     "effects/ for effects "                                                                                            \
     "(effects/imp_sparks.decl), particles/ for particle systems (particles/imp_smoke.decl), sounds/ for sounds and "   \
-    "their banks (sounds/imp.bnk), scripts/ for Lua scripts (scripts/imp.lua), movies/ for Flash movies "              \
+    "their banks (sounds/imp.bnk), audio/ for plain sound files and speech (audio/imp_line.wav), scripts/ for Lua "    \
+    "scripts (scripts/imp.lua), movies/ for Flash movies "                                                             \
     "(movies/imp_hud.bswf), programs/ for render programs (programs/imp_glow.decl), map-modules/ for SnapMap modules " \
     "(map-modules/imp_arena.decl), virtual-textures/ for a texture board (virtual-textures/imp.pages), environments/ " \
     "for environments (environments/imp_fog.decl), atlases/decals/ for decal atlases a converter writes "              \
@@ -152,14 +153,28 @@ char *sh_ma_kind_path(const char *request)
     return NULL;
 }
 
-/* `root` + "mods/<salt>/" + rest with "<salt>_" before its last part: a sound's engine name (a decl name or a request
- * path; rest is rn bytes, its directories kept). */
-static char *ma_sound_name(const char *root, const char *salt, const char *rest, size_t rn)
+/* `root` + "mods/<salt>/" + rest with "_<salt>" after its last part's name (before the `ext` bytes that end it): a
+ * sound's engine name (a decl name, or a request path with its ".decl"; rest is rn bytes, its directories kept).
+ * The game posts a sound decl as the Wwise event play_<last part>, so the namespace goes at the end, where the
+ * event's id is the bank's own id carried on by "_<salt>" (modbundle.h sh_mb_sound_event). SH_MA_SOUND_NAME is
+ * the same name for a script's short one. */
+static char *ma_sound_name(const char *root, const char *salt, const char *rest, size_t rn, size_t ext)
+{
+    if (ext > rn) ext = 0;
+    return sh_textf("%smods/%s/%.*s_%s%.*s", root, salt, (int)(rn - ext), rest, salt, (int)ext, rest + rn - ext);
+}
+
+/* 1 when the last part of `rest` (rn bytes, without an extension) ends in "_<salt>": one of the mod's own sounds,
+ * with *stem the length of `rest` before that ending. */
+static int ma_sound_own(const char *salt, const char *rest, size_t rn, size_t *stem)
 {
     const char *leaf = rest, *q;
+    size_t sl = strlen(salt), ll;
     for (q = rest; q < rest + rn; ++q) if (*q == '/') leaf = q + 1;
-    return sh_textf("%smods/%s/%.*s%s_%.*s", root, salt, (int)(leaf - rest), rest, salt, (int)(rn - (size_t)(leaf - rest)),
-                    leaf);
+    ll = rn - (size_t)(leaf - rest);
+    if (ll <= sl + 1 || leaf[ll - sl - 1] != '_' || _strnicmp(leaf + ll - sl, salt, sl)) return 0;
+    if (stem) *stem = rn - sl - 1;
+    return 1;
 }
 
 int sh_ma_request(const char *salt, const char *path, char **request, char **cause)
@@ -217,6 +232,12 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         free(p);
         return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
     }
+    if (ma_starts(p, "audio/") && ma_ends(p, n, ".decl") && n > 11) {
+        /* a speech decl: a source the build bakes to audio/<name>.wav (modbundle.h sh_mb_set_speech_baker) */
+        *request = sh_textf("mods/%s/%s", salt, p);
+        free(p);
+        return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
+    }
     if (ma_starts(p, "map-modules/")) {
         /* a SnapMap module: its decl and the files the engine opens beside it, a palette's model under the palette,
          * its navigation under generated/ */
@@ -243,10 +264,8 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         }
         *tslash = 0;
         if (!strcmp(type, "sound")) {
-            const char *leaf = strrchr(tslash + 1, '/');
-            size_t sl = strlen(salt);
-            leaf = leaf ? leaf + 1 : tslash + 1;
-            if (!_strnicmp(leaf, salt, sl) && leaf[sl] == '_') {
+            size_t rn = strlen(tslash + 1);
+            if (ma_ends(tslash + 1, rn, ".decl") && ma_sound_own(salt, tslash + 1, rn - 5, NULL)) {
                 free(p);
                 return ma_fail(cause, "%s: this mod's own sound event belongs in sounds/", path, NULL);
             }
@@ -268,8 +287,8 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
     }
     if (ma_starts(p, "sounds/") && ma_ends(p, n, ".decl") && n > 12) {
         /* a sound decl's name is its Wwise event (play_ + its last part), which every mod shares: the leaf
-         * carries the namespace (sounds/a/play_x.decl -> generated/decls/sound/mods/<salt>/a/<salt>_play_x.decl) */
-        *request = ma_sound_name("generated/decls/sound/", salt, p + 7, n - 7);
+         * carries the namespace (sounds/a/x.decl -> generated/decls/sound/mods/<salt>/a/x_<salt>.decl) */
+        *request = ma_sound_name("generated/decls/sound/", salt, p + 7, n - 7, 5);
         free(p);
         return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
     }
@@ -299,7 +318,7 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         return 0;
     }
     ma_fail(cause, "%s: '%s' is not one of a mod's folders; a mod's files go in materials, images, meshes, collision, "
-            "animations, effects, environments, particles, entities, sounds, movies, scripts, map-modules, "
+            "animations, effects, environments, particles, entities, sounds, audio, movies, scripts, map-modules, "
             "virtual-textures, atlases, programs, decls or native", path, p);
     free(p);
     return 0;
@@ -315,6 +334,8 @@ char *sh_ma_path(const char *salt, const char *request)
     _snprintf_s(own, sizeof own, _TRUNCATE, "mods/%s/", salt);
     ol = strlen(own);
     if (ma_starts(r, own) && ma_starts(r + ol, "scripts/")) return sh_text(r + ol);
+    if (ma_starts(r, own) && ma_starts(r + ol, "audio/")) return sh_text(r + ol);
+    if (ma_starts(r, own) && ma_starts(r + ol, "sound/") && ma_ends(r, strlen(r), ".wav")) return sh_textf("sounds/%s", r + ol + 6);
     if (ma_starts(r, "sound/soundbanks/pc/") && !_strnicmp(r + 20, salt, strlen(salt)) && r[20 + strlen(salt)] == '_' &&
         !strchr(r + 20, '/'))
         return sh_textf("sounds/%s", r + 21 + strlen(salt));
@@ -329,11 +350,10 @@ char *sh_ma_path(const char *salt, const char *request)
             size_t tl = (size_t)(ts - type);
             if (tl == 5 && !_strnicmp(type, "sound", 5)) {
                 /* A namespaced leaf plays a custom bank event. A bare leaf borrows that stock Wwise event. */
-                const char *rest = ts + 1 + ol, *leaf = strrchr(rest, '/');
-                size_t sl = strlen(salt);
-                leaf = leaf ? leaf + 1 : rest;
-                if (!_strnicmp(leaf, salt, sl) && leaf[sl] == '_' && leaf[sl + 1])
-                    return sh_textf("sounds/%.*s%s", (int)(leaf - rest), rest, leaf + sl + 1);
+                const char *rest = ts + 1 + ol;
+                size_t rn = strlen(rest), stem = 0;
+                if (ma_ends(rest, rn, ".decl") && ma_sound_own(salt, rest, rn - 5, &stem))
+                    return sh_textf("sounds/%.*s.decl", (int)stem, rest);
                 return sh_textf("decls/sound/%s", rest);
             }
             for (i = 0; i < MA_NNAMED; ++i)
@@ -382,7 +402,7 @@ char *sh_ma_engine_name(const char *salt, const char *name, size_t n)
             return sh_textf("md6/mods/%s/%.*s", salt, (int)rn, rest);
         return sh_textf("mods/%s/%.*s", salt, (int)rn, rest);
     }
-    if (n > 7 && !_strnicmp(name, "sounds/", 7)) return ma_sound_name("", salt, name + 7, n - 7);
+    if (n > 7 && !_strnicmp(name, "sounds/", 7)) return ma_sound_name("", salt, name + 7, n - 7, 0);
     if (n > 6 && !_strnicmp(name, "decls/", 6)) {
         const char *type = name + 6, *ts = memchr(type, '/', n - 6);
         if (!ts || ts == type || (size_t)(ts + 1 - name) >= n) return NULL;

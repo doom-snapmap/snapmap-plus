@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           20
+#define SH_MB_RULES           21
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 #define SH_MB_ID_MAX          64u
@@ -46,6 +46,10 @@ typedef struct sh_mb_file {
     int closure;           /* builder: campaign-only content a served decl needs, derived by this build ("closure": true) */
     char **events;         /* builder: DOOM's sound events the text names, for the stock-bank question (registries "banks") */
     size_t event_count;
+    /* builder: a sound bank's Event objects, each id with a digest of the object's body (the sound rules below) */
+    uint32_t *bank_ids, *bank_sums;
+    size_t bank_event_count;
+    int speech;            /* builder: a speech decl: a source the build bakes to audio/<name>.wav, never a served file */
 } sh_mb_file;
 
 /* Per-file classification, decided from the file's path and bytes. */
@@ -234,7 +238,8 @@ int  sh_mb_stock_container(const char *source, const char *sha256, char *out, si
 int  sh_mb_check_source(const char *source, char **cause);
 
 /* Build the bundle for `folder` (UTF-8 path): 1 when it has no errors, else 0 with out->first_cause and
- * out->errors. out is always initialised and released with sh_mb_free; nothing is written to disk. `salt` (NULL
+ * out->errors. out is always initialised and released with sh_mb_free; nothing is written to disk but the lines a
+ * speech decl speaks, under <folder>\.build\speech (sh_mb_set_speech_baker). `salt` (NULL
  * to read the block's) gives one to a folder whose block has none; a folder in an earlier shape or without a
  * salt is refused with SH_MB_EARLIER. A file outside the namespace that is not a surface must be a game name
  * (resolver->stock): an editor tweak, or a replacement whose derived edits are recorded (out->edits) and a
@@ -441,8 +446,9 @@ void sh_mb_set_script_check(sh_mb_script_check_fn fn);
 typedef int (*sh_mb_extra_check_fn)(const char *salt, const char *extra, size_t len, char **cause);
 void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 
-/* The static registration pass over one script's text, without running it (Lua comments and strings skipped): a
- * literal call of on.<event>("<name>", ...) is BIND, on.input("<node>", ...) INPUT, node("<node>") OUTPUT and
+/* The static pass over one script's text, without running it: Lua's own tokens are read (comments, strings and
+ * numbers stepped over), so a call is found where it is a call and never inside a string or a comment. A literal
+ * call of on.<event>("<name>", ...) is BIND, on.input("<node>", ...) INPUT, node("<node>") OUTPUT and
  * require("<module>") REQUIRE, with SH_MB_SCRIPT_DYNAMIC or'ed in (name NULL) when the argument is not a string
  * literal. `event` is the word after "on." ("input" for inputs, "" otherwise), `line` 1-based; on.map_start and
  * on.map_end are not reported. Pure. */
@@ -450,7 +456,20 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_INPUT    2
 #define SH_MB_SCRIPT_OUTPUT   3
 #define SH_MB_SCRIPT_REQUIRE  4
+/* A call that takes the name of an asset, by its argument that does: spawn(<name>), play_effect(<name>),
+ * sound(entity, <name>), decl("<type>", <name>), audio.post_event(<event>), audio.play_wav(<path>),
+ * audio.play_speech(<name>), and the SDK's enemy.bind(<name>) and weapon.register(<name>) through whatever local the
+ * script gave require("enemy") or require("weapon"). `event` is the call as written here ("spawn", "audio.play_wav",
+ * "enemy.bind"; for decl "decl <type>", or "decl" when the type is not a literal). SH_MB_SCRIPT_NATIVE is or'ed in
+ * when the argument is native("<name>"), one of DOOM's own, and a native("<name>") outside those calls is reported
+ * with event "native". SH_MB_SCRIPT_DYNAMIC as above: the argument is computed while the script runs. */
+#define SH_MB_SCRIPT_ASSET    5
+/* uses("<prefix>"): the script declares that it builds names beginning with the prefix (modunit.h). */
+#define SH_MB_SCRIPT_USES     6
+/* on.<hook>(...) for any other word after "on.": a hook on the engine's bus; `event` is the word, name NULL. */
+#define SH_MB_SCRIPT_HOOK     7
 #define SH_MB_SCRIPT_DYNAMIC  0x100
+#define SH_MB_SCRIPT_NATIVE   0x200
 typedef void (*sh_mb_script_call_fn)(void *context, int what, const char *event, const char *name, size_t name_len,
                                      int line);
 void sh_mb_script_scan(const char *text, size_t len, sh_mb_script_call_fn fn, void *context);
@@ -548,6 +567,25 @@ int  sh_mb_vt_member(const char *request, char **family, int *member);
 /* 32-bit FNV-1 (multiply, then xor) of the ASCII-lower-cased first n bytes:
  * Wwise's GetIDFromString. */
 uint32_t sh_mb_fnv1_lower(const char *s, size_t n);
+/* FNV-1 carried on from `h` over n more bytes (lower-cased): sh_mb_fnv1_lower(a b) is this from
+ * sh_mb_fnv1_lower(a) over b. */
+uint32_t sh_mb_fnv1_continue(uint32_t h, const char *s, size_t n);
+
+/* The sound rules. The game posts a sound decl as the Wwise event "play_" + the last part of its name, and a mod's
+ * own sound decl sounds/<dirs>/<leaf> is named mods/<salt>/<dirs>/<leaf>_<salt> (modauthor.h), so its event is
+ * play_<leaf>_<salt>. FNV-1 reads a name left to right, so that event's id is the id of play_<leaf>, the event the
+ * author's bank holds, carried on over "_<salt>": sh_mb_sound_event. A served bank has every Event id so carried
+ * (sh_mb_bank_salt_events), which makes its bytes a function of the bank and the salt alone: two mods never share
+ * an event id, and a bank needs none of its sound decls beside it. A build of a mod folder holds the rule's
+ * conditions and says each broken one in one sentence (modbundle.c mb_check_sounds): a leaf has no '.' (the game cuts a sound's name at its
+ * last '.') and only ASCII, the name fits the game's 255 characters and the leaf with the salt its 250, a sound
+ * decl's event is in one of the mod's banks, and an event two banks hold is the same event in both. */
+uint32_t sh_mb_sound_event(uint32_t bank_event, const char *salt);
+/* Every Event object of a bank's HIRC chunk: its id and a digest of the rest of the object. Returns the count. */
+typedef void (*sh_mb_bank_event_fn)(void *context, uint32_t id, uint32_t body_sum);
+size_t sh_mb_bank_event_ids(const unsigned char *bytes, size_t len, sh_mb_bank_event_fn fn, void *context);
+/* Rewrite every Event id of a bank in place as the served bank holds it for `salt`. Returns the count. */
+size_t sh_mb_bank_salt_events(unsigned char *bytes, size_t len, const char *salt);
 /* 1 and the stem when request is sound/soundbanks/pc/<stem>.bnk (one level). */
 int  sh_mb_bank_stem(const char *request, char *stem, size_t cap);
 /* The stem rules above for mod `id`; 0 with the cause. */
@@ -602,6 +640,19 @@ void sh_mb_set_look_compiler(sh_mb_look_fn fn);
 typedef int (*sh_mb_sdk_fn)(const char *path, const char *text, size_t len, char **out, size_t *out_len, char *why,
                             size_t why_len, char **notes, char **needs, int from_unit);
 void sh_mb_set_sdk_compiler(sh_mb_sdk_fn fn);
+
+/* The speech baker (sdk_speech.h sh_sdk_speech_build), set by the backend. A decl in sounds/ or audio/ that begins
+ * `type speech` is a source, not a file the game reads: the build hands its text to the baker, which returns
+ * SH_LOOK_SAME when the text is no speech decl, SH_LOOK_MISTAKE with the sentence in `why`, or SH_LOOK_CHANGED with
+ * the spoken line as a 16-bit PCM RIFF/WAVE file in *wav (malloc'd). `name` is the line's name: the decl's path below
+ * its folder without ".decl"; a build first calls the baker once with `name` NULL, to say that it begins. `cache_dir` is <folder>/.build/speech, where the baker keeps each line it has spoken
+ * by the SHA-256 of what it was asked, so a build that changes nothing speaks nothing. The build serves the bytes
+ * as the mod's file audio/<name>.wav (kept at <folder>/.build/speech/<SHA-256 of that path>.wav), and that file,
+ * never the decl, is what a unit carries: no player's computer speaks a line. Unset, a decl in sounds/ is read as
+ * the sound decl it always was and one in audio/ is refused. */
+typedef int (*sh_mb_speech_fn)(const char *salt, const char *name, const char *path, const char *text, size_t len,
+                               const char *cache_dir, unsigned char **wav, size_t *wav_len, char *why, size_t why_len);
+void sh_mb_set_speech_baker(sh_mb_speech_fn fn);
 
 /* Bare (unquoted) words that name a mod resource ("mods/...") and contain '-', which the engine's breakable and
  * material lexers split. The callback receives the 1-based line and the word (not NUL-terminated). Returns the

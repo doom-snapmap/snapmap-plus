@@ -1,7 +1,8 @@
 /* A row's composition in the content cache (modcache.h), under cache\content\served\:
  *   <chash>\               an empty folder: the row has a composition
- *   <chash>.json           the sidecar, replaced whole: what is here of the row ("complete", "units", "absent"), and
- *                          "generation" with "virtual": true naming the view in force
+ *   <chash>.json           the sidecar, replaced whole: what is here of the row ("complete", "units", "absent"),
+ *                          "generation" with "virtual": true naming the view in force, and "rules", the builder's
+ *                          rules number (SH_MB_RULES) the view's build manifest was written under
  *   <chash>.v-<generation> the view: the composition's mod.json and build manifest, and where its files are
  * A composition holds no file of its own. Each file the build manifest lists is the blob of its SHA-256
  * (cache\content\files\<2 hex>\<sha256>): a unit's file as it was downloaded, or copied there from the local mod
@@ -49,6 +50,17 @@ static __inline int sh_composition_virtual(const mpj *side)
 {
     const mpj *v = side ? mpj_get(side, "virtual") : NULL;
     return v && v->type == MPJ_BOOL && v->b;
+}
+
+/* 1 when the sidecar's composition can be served by this version: a view whose build manifest was written under
+ * this version's builder rules. A view of other rules names files as that version did (a sound decl, for one), so
+ * its row has nothing here until the cache composes it again from its units, at the row's next load. An earlier
+ * cache's folder is read as it is and judged once the cache has made it a view. */
+static __inline int sh_composition_current(const mpj *side)
+{
+    const mpj *r = side ? mpj_get(side, "rules") : NULL;
+    if (!sh_composition_virtual(side)) return side != NULL;
+    return r && mpj_is_num(r) && mpj_int(r) == SH_MB_RULES;
 }
 
 /* The view's file for a virtual sidecar (malloc'd), or NULL. */

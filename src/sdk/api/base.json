@@ -30,6 +30,15 @@
       "doc": "Refers to one of DOOM's own decls by name, as opposed to a name from this mod."
     },
     {
+      "name": "uses", "form": "global", "c": "sb_uses",
+      "args": [
+        { "name": "prefix", "type": "string", "doc": "The start of a path in the mod's folder, such as \"effects/boss_\" or \"sounds/\"; write it out in quotes, because Snapmap+ reads it without running the script." }
+      ],
+      "returns": [],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing."
+    },
+    {
       "name": "after", "form": "global", "c": "sb_after",
       "args": [
         { "name": "seconds", "type": "number", "doc": "Game seconds to wait; 0 or more." },

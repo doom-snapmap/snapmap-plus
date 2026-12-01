@@ -8,8 +8,12 @@
  *               files it changes or holds, the enumerated decls naming none of its defs, the md6Defs mod.json
  *               lists for the player, the entry scripts no single object owns, the files mod.json's hud, scenes
  *               and companions name that no object's unit carries, its requirements and its map setting defaults
- * A closure grows through the build's needs, spelled names, script strings and whole-asset rules, with no size
- * rule. Every carried file is the build's own bytes and every need resolves inside the unit, so an object's unit
+ * A closure grows through the build's needs, the names a file spells, a script's calls and strings, and
+ * whole-asset rules, with no size rule. A script reaches what it names: the asset of each call that takes one
+ * (modbundle.h SH_MB_SCRIPT_ASSET), the file of exactly the name any string literal spells, and, for the names it
+ * builds while it runs, every file under a prefix it declares with uses("<prefix>"), the prefix being a path in the
+ * mod's folder ("effects/boss_"). A sound bank comes with the kept files that post one of its events, and brings
+ * nothing else. Every carried file is the build's own bytes and every need resolves inside the unit, so an object's unit
  * does not change when the mod changes something the object does not reach. A map that uses any of a mod composes
  * the mod's map unit beside the units of what it places (modpin.h). Pure file work, any thread. */
 #ifndef SNAPMAP_PLUS_MODUNIT_H
@@ -85,6 +89,20 @@ void sh_unit_free(sh_unit *u);
  * no longer the build's. */
 int  sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
                   unsigned char **keep, char **why);
+
+/* Why each file of a build travels: for the Mods tab's "why is this file here". A root is an object a map can place
+ * (a module, a Toybox row, an entityDef the mod adds) or the map root, taken in that order; a file's reason is the
+ * first root whose unit keeps it and the files of the build from that root's own file down to the one that names
+ * it. A file no unit keeps has no root: a published map does not carry it. */
+typedef struct sh_unit_reason {
+    char *root;                  /* the first root that keeps the file (its name, modunit.h roots); NULL when none */
+    size_t *via, via_count;      /* files of the bundle, the root's first: each names the next, the last names this */
+    unsigned roots;              /* how many roots' units keep the file */
+} sh_unit_reason;
+/* 1 with *out (b->file_count reasons; sh_unit_reasons_free); 0 with *why (malloc'd). No unit is made and no file
+ * checked against the build. */
+int  sh_unit_reasons(const sh_mb_bundle *b, const char *folder, sh_unit_reason **out, char **why);
+void sh_unit_reasons_free(sh_unit_reason *r, size_t count);
 
 /* Closures are walked over a graph of the build: what each file's bytes say to a closure (its refs, kept beside
  * the build in <folder>\.build\refs.cache and read from a file once per content) and, per file, what a visit

@@ -2839,7 +2839,10 @@ static int ms_install_locked(const char *folder, int to_root,
         int copied;
         if (b.files[i].stock && b.files[i].absent) continue;
         from = sh_mb_payload_wpath(src, b.files[i].path);
-        to = from && !wcsncmp(from, src, wcslen(src)) ? ms_wjoin(staging, from + wcslen(src) + 1) : NULL;
+        /* A line a speech decl spoke (kept beside the source's build) goes in as the file it is: the decl is no
+         * file of the build, so the installed mod holds the recorded line and speaks nothing. */
+        if (from && wcsstr(from, L"\\.build\\speech\\")) to = ms_wjoin_utf8(staging, b.files[i].path);
+        else to = from && !wcsncmp(from, src, wcslen(src)) ? ms_wjoin(staging, from + wcslen(src) + 1) : NULL;
         copied = from && to && sh_ms_copy_file(from, to);
         free(from);
         free(to);

@@ -1,7 +1,7 @@
 /* closure_bench.c -- measures a Refresh (the build of a mod folder) and the closure of what a map uses of it, on
  * a real mod folder and a real DOOM install, with no game running.
  *
- *   closure_bench mod=<mod folder> doom=<install root> [runs=<n>] [write=1] [cold=1]
+ *   closure_bench mod=<mod folder> doom=<install root> [runs=<n>] [write=1] [cold=1] [list=<file>]
  *
  * The folder is read, and written only with write=1 (the build's own files under <mod folder>\.build, as a Refresh
  * writes them), so point it at a copy of a mod and never at a folder a game is serving. One line per measurement,
@@ -16,6 +16,10 @@
  *                do; run 3: the graph made again from the saved refs, as after a rebuild)
  *   view         the files a map placing them all is served in Play (sh_unit_view); run 1 has no graph in memory
  *   same         the view keeps exactly the files the units keep between them
+ *
+ * list=<file> writes what the build and that view say of the folder, to compare two versions of the builder on one
+ * mod: a line "W\t<warning>" per build warning, then per file of the build "K\t<path>" when a map placing every
+ * Toybox row is served it and "-\t<path>" when it is not.
  */
 #define WIN32_LEAN_AND_MEAN
 #include "heap_out.h"
@@ -101,7 +105,7 @@ static void line(const char *what, double ms, const char *fmt, ...)
 
 int main(int argc, char **argv)
 {
-    const char *mod = NULL, *doom = NULL;
+    const char *mod = NULL, *doom = NULL, *list = NULL;
     int runs = 3, write = 0, k, r, failed = 0;
     size_t i, nroots = 0;
     char **roots = NULL, *cause = NULL, first_hash[SH_MB_HASH_HEX + 1] = "";
@@ -114,6 +118,7 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[k], "doom=", 5)) doom = argv[k] + 5;
         else if (!strncmp(argv[k], "runs=", 5)) runs = atoi(argv[k] + 5);
         else if (!strcmp(argv[k], "write=1")) write = 1;
+        else if (!strncmp(argv[k], "list=", 5)) list = argv[k] + 5;
     }
     if (!mod || !doom || runs < 1) {
         fprintf(stderr, "usage: closure_bench mod=<folder> doom=<install root> [runs=<n>] [write=1]\n");
@@ -223,6 +228,15 @@ int main(int argc, char **argv)
         for (i = 0; i < b.file_count; i++) differ += (view_keep[i] != 0) != (union_keep[i] != 0);
         if (differ) { printf("FAILED the view and the units differ in %zu files\n", differ); failed = 2; }
         else printf("same\tthe view keeps exactly the files of the units\n");
+    }
+    if (list && view_keep) {
+        FILE *out = NULL;
+        if (fopen_s(&out, list, "wb") || !out) { printf("FAILED %s cannot be written\n", list); failed = 1; }
+        else {
+            for (i = 0; i < b.warning_list_count; i++) fprintf(out, "W\t%s\n", b.warning_list[i]);
+            for (i = 0; i < b.file_count; i++) fprintf(out, "%c\t%s\n", view_keep[i] ? 'K' : '-', b.files[i].path);
+            fclose(out);
+        }
     }
     free(view_keep);
     free(union_keep);

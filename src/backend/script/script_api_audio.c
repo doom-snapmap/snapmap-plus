@@ -16,6 +16,7 @@
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../modserve.h"
+#include "../modbundle.h"   /* sh_mb_sound_event: a mod's own event as its served bank holds it */
 #endif
 
 #define TRACKED_PLAYING_MAX 256
@@ -252,9 +253,17 @@ static int l_audio_post_event(lua_State *L)
     uint32_t pid = 0;
     if (lua_type(L, 1) == LUA_TNUMBER) {
         ev_id = (uint32_t)lua_tointeger(L, 1);
-    } else {
-        const char *name = luaL_checkstring(L, 1);
+    } else if (lua_isuserdata(L, 1)) {
+        /* native("<event>"): DOOM's own event of that name, whatever the mod's bank holds */
+        const char *name = luaL_tolstring(L, 1, NULL);
         if (g_ae && g_ae->id_from_string) ev_id = g_ae->id_from_string(name);
+        lua_pop(L, 1);
+    } else {
+        /* a name: the mod's own bank's event when it holds one of that name, else DOOM's */
+        const char *name = luaL_checkstring(L, 1), *salt = sh_script_salt(L);
+        uint32_t own;
+        if (g_ae && g_ae->id_from_string) ev_id = g_ae->id_from_string(name);
+        if (ev_id && salt && salt[0] && g_ae->own_event && (own = g_ae->own_event(salt, ev_id)) != 0) ev_id = own;
     }
     obj = opt_game_obj(L, 2, "audio.post_event");
     if (ev_id && g_ae && g_ae->post_event) {
@@ -866,6 +875,11 @@ static void eng_free_asset(uint8_t *bytes)
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
 }
 
+static uint32_t eng_own_event(const char *salt, uint32_t event_id)
+{
+    return sh_modserve_own_event(salt, event_id) ? sh_mb_sound_event(event_id, salt) : 0;
+}
+
 static const sh_script_audio_engine k_audio_engine = {
     eng_id_from_string,
     eng_post_event,
@@ -881,7 +895,8 @@ static const sh_script_audio_engine k_audio_engine = {
     eng_pcm_available,
     eng_load_bank_mem,
     eng_read_asset,
-    eng_free_asset
+    eng_free_asset,
+    eng_own_event
 };
 
 int sh_script_audio_install(const uint8_t *module_base)

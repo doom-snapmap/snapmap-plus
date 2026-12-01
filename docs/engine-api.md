@@ -87,7 +87,7 @@ The end of a map must undo every class, and the leak gate tests each one.
 |---|---|
 | `notify` | Every handler runs; what a handler returns is ignored. |
 | `filter` | Handlers run in order and each may change or cancel what the next one sees. |
-| `exclusive` | One handler supplies the answer; the first that answers wins. |
+| `exclusive` | One handler supplies the answer: the mod the map chose for the hook is asked first, then the map's mods in the order it lists them, and the first that answers wins. |
 
 ### ai
 
@@ -208,6 +208,7 @@ The game clock, references to DOOM's own decls, and timers and coroutines that r
 |---|---|---|---|---|
 | `now()` | `number` | shared | none | Returns the game time in seconds since the map started. |
 | `native(name)` | `game_name` | shared | none | Refers to one of DOOM's own decls by name, as opposed to a name from this mod. |
+| `uses(prefix)` |  | shared | none | Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing. |
 | `after(seconds, fn)` | `timer` | shared | time | Calls a function once, after a number of game seconds. |
 | `every(seconds, fn)` | `timer` | shared | time | Calls a function again and again, every number of game seconds, until the timer is cancelled. |
 | `run(fn)` | `timer` | shared | time | Starts a function that can pause itself with wait and carry on later. |

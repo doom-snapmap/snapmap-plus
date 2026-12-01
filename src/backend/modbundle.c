@@ -1171,11 +1171,162 @@ static int mbs_call_arg(const char *t, size_t n, size_t i, int bare_ok, const ch
     return -1;
 }
 
+/* One argument of a call, at i (after its "(" or ","): 1 with a string literal, 2 with the literal of
+ * native("<name>") (*native_at the word native), 0 for anything computed. *next is at the "," or ")" that ends the
+ * argument (n when the text ends first). */
+static int mbs_arg(const char *t, size_t n, size_t i, const char **s, size_t *len, size_t *native_at, size_t *next)
+{
+    int line = 0, depth = 0;
+    size_t end, j;
+    i = mbs_skip_space(t, n, i, &line);
+    if (mbs_literal(t, n, i, &line, s, len, &end)) {
+        j = mbs_skip_space(t, n, end, &line);
+        if (j >= n || t[j] == ',' || t[j] == ')') { *next = j; return 1; }
+    } else if (i + 6 < n && !memcmp(t + i, "native", 6) && !mbs_ident(t[i + 6]) && mbs_call_arg(t, n, i + 6, 1, s, len) == 1) {
+        const char *skip;
+        size_t skip_len;
+        j = mbs_skip_space(t, n, i + 6, &line);
+        if (t[j] == '(') {
+            j = mbs_skip_space(t, n, j + 1, &line);
+            (void)mbs_literal(t, n, j, &line, &skip, &skip_len, &end);
+            j = mbs_skip_space(t, n, end, &line) + 1;              /* past its ")" */
+        } else {
+            (void)mbs_literal(t, n, j, &line, &skip, &skip_len, &end);
+            j = end;
+        }
+        j = mbs_skip_space(t, n, j, &line);
+        if (j >= n || t[j] == ',' || t[j] == ')') { *native_at = i; *next = j; return 2; }
+    }
+    /* computed: to the "," or ")" that ends it, over brackets, blocks, strings and comments */
+    for (j = i; j < n;) {
+        size_t k = mbs_skip_space(t, n, j, &line);
+        char c;
+        if (k != j) { j = k; continue; }
+        c = t[j];
+        if (c == '"' || c == '\'') { j = mbs_skip_short(t, n, j, &line, NULL); continue; }
+        if (c == '[') {
+            int level = mbs_long_level(t, n, j);
+            if (level >= 0) { j = mbs_skip_long(t, n, j, level, &line); continue; }
+        }
+        if (mbs_ident_start(c)) {
+            size_t w = j;
+            while (j < n && mbs_ident(t[j])) j++;
+            if ((j - w == 8 && !memcmp(t + w, "function", 8)) || (j - w == 2 && (!memcmp(t + w, "do", 2) || !memcmp(t + w, "if", 2))) ||
+                (j - w == 6 && !memcmp(t + w, "repeat", 6)))
+                depth++;
+            else if (depth && ((j - w == 3 && !memcmp(t + w, "end", 3)) || (j - w == 5 && !memcmp(t + w, "until", 5)))) depth--;
+            continue;
+        }
+        if (c == '(' || c == '{' || c == '[') depth++;
+        else if (c == ')' || c == '}' || c == ']') { if (!depth) break; depth--; }
+        else if (c == ',' && !depth) break;
+        j++;
+    }
+    *next = j;
+    return 0;
+}
+
+/* The local a script gave an SDK library: `<name> = require("<lib>")`, for the calls made through it. */
+typedef struct mbs_alias { const char *name; size_t len; char lib; } mbs_alias;
+typedef struct mbs_scan {
+    mbs_alias alias[8];
+    int naliases;
+    size_t native_done;        /* a native(...) reported as its call's argument: not reported again by itself */
+} mbs_scan;
+
+/* require("<lib>") at `at` is assigned to a name: remember it for enemy and weapon. */
+static void mbs_note_alias(mbs_scan *st, const char *t, size_t at, const char *lib, size_t lib_len)
+{
+    size_t e = at, s;
+    char which = lib_len == 5 && !memcmp(lib, "enemy", 5) ? 'e' : lib_len == 6 && !memcmp(lib, "weapon", 6) ? 'w' : 0;
+    if (!which || st->naliases == (int)(sizeof st->alias / sizeof st->alias[0])) return;
+    while (e && (t[e - 1] == ' ' || t[e - 1] == '\t' || t[e - 1] == '\r' || t[e - 1] == '\n')) e--;
+    if (!e || t[e - 1] != '=' || (e > 1 && strchr("=~<>", t[e - 2]))) return;
+    e--;
+    while (e && (t[e - 1] == ' ' || t[e - 1] == '\t' || t[e - 1] == '\r' || t[e - 1] == '\n')) e--;
+    s = e;
+    while (s && mbs_ident(t[s - 1])) s--;
+    if (s == e || !mbs_ident_start(t[s])) return;
+    st->alias[st->naliases].name = t + s;
+    st->alias[st->naliases].len = e - s;
+    st->alias[st->naliases++].lib = which;
+}
+
+/* The word [s, s + wl) is no field of anything: when it starts a call that takes an asset's name, report it
+ * (modbundle.h SH_MB_SCRIPT_ASSET, SH_MB_SCRIPT_USES). `i` is past the word. */
+static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size_t wl, size_t i, int line,
+                           sh_mb_script_call_fn fn, void *context)
+{
+    static const struct { const char *word; int arg; } plain[] = {
+        { "spawn", 1 }, { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 } };
+    static const char *const audio[] = { "post_event", "play_wav", "play_speech" };
+    const char *call = NULL, *name = NULL, *first = NULL;
+    char callee[96];
+    size_t nlen = 0, flen = 0, native_at = (size_t)-1, next = 0, k, j;
+    int which = 1, l2 = 0, got, what = SH_MB_SCRIPT_ASSET;
+    char lib = 0;
+    for (k = 0; k < sizeof plain / sizeof plain[0] && !call; k++)
+        if (strlen(plain[k].word) == wl && !memcmp(t + s, plain[k].word, wl)) { call = plain[k].word; which = plain[k].arg; }
+    if (!call) {
+        size_t e;
+        if (wl == 5 && !memcmp(t + s, "audio", 5)) lib = 'a';
+        for (k = 0; !lib && k < (size_t)st->naliases; k++)
+            if (st->alias[k].len == wl && !memcmp(st->alias[k].name, t + s, wl)) lib = st->alias[k].lib;
+        if (!lib) return;
+        j = mbs_skip_space(t, n, i, &l2);
+        if (j >= n || t[j] != '.' || (j + 1 < n && t[j + 1] == '.')) return;
+        j = mbs_skip_space(t, n, j + 1, &l2);
+        for (e = j; e < n && mbs_ident(t[e]); e++) {}
+        if (lib == 'e' && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
+        else if (lib == 'w' && e - j == 8 && !memcmp(t + j, "register", 8)) call = "weapon.register";
+        for (k = 0; lib == 'a' && k < sizeof audio / sizeof audio[0]; k++)
+            if (strlen(audio[k]) == e - j && !memcmp(t + j, audio[k], e - j)) {
+                _snprintf_s(callee, sizeof callee, _TRUNCATE, "audio.%s", audio[k]);
+                call = callee;
+            }
+        if (!call) return;
+        i = e;
+    }
+    j = mbs_skip_space(t, n, i, &l2);
+    if (j >= n) return;
+    if (t[j] == '(') {
+        got = mbs_arg(t, n, j + 1, &name, &nlen, &native_at, &next);
+        if (which == 2) {
+            if (got == 1) { first = name; flen = nlen; }
+            if (next >= n || t[next] != ',') return;       /* the argument that names the asset is not given */
+            native_at = (size_t)-1;
+            got = mbs_arg(t, n, next + 1, &name, &nlen, &native_at, &next);
+        }
+    } else if (which == 1 && (t[j] == '"' || t[j] == '\'' || (t[j] == '[' && mbs_long_level(t, n, j) >= 0))) {
+        size_t end;
+        got = mbs_literal(t, n, j, &l2, &name, &nlen, &end) ? 1 : 0;       /* f"name" */
+    } else return;
+    if (!strcmp(call, "native")) {
+        if (s == st->native_done) return;
+        if (got == 2) got = 0;                             /* native(native("x")) names nothing */
+        what |= SH_MB_SCRIPT_NATIVE;
+    } else if (!strcmp(call, "uses")) {
+        what = SH_MB_SCRIPT_USES;
+        if (got == 2) got = 0;
+    } else if (got == 2) {
+        what |= SH_MB_SCRIPT_NATIVE;
+        st->native_done = native_at;
+    }
+    if (!strcmp(call, "decl") && first && flen && flen < sizeof callee - 8) {
+        _snprintf_s(callee, sizeof callee, _TRUNCATE, "decl %.*s", (int)flen, first);
+        call = callee;
+    }
+    fn(context, got ? what : what | SH_MB_SCRIPT_DYNAMIC, call, got ? name : NULL, got ? nlen : 0, line);
+}
+
 void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *context)
 {
     size_t i = 0;
     int line = 1, field = 0;   /* field: the previous token was a single '.' or ':' */
+    mbs_scan st;
     if (!t || !fn) return;
+    memset(&st, 0, sizeof st);
+    st.native_done = (size_t)-1;
     if (n >= 3 && (unsigned char)t[0] == 0xEF && (unsigned char)t[1] == 0xBB && (unsigned char)t[2] == 0xBF) i = 3;
     if (i + 1 < n && t[i] == '#') while (i < n && t[i] != '\n') i++;   /* a first line "#..." is skipped by Lua */
     while (i < n) {
@@ -1220,10 +1371,13 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                                     !strcmp(ev, "pain") || !strcmp(ev, "projectile") || !strcmp(ev, "frame_event"))
                                     what = SH_MB_SCRIPT_BIND;
                                 else if (!strcmp(ev, "input")) what = SH_MB_SCRIPT_INPUT;
+                                else if (strcmp(ev, "map_start") && strcmp(ev, "map_end")) what = SH_MB_SCRIPT_HOOK;
                             }
-                            if (what && (got = mbs_call_arg(t, n, e, 0, &name, &nlen)) >= 0)
-                                fn(context, got ? what : what | SH_MB_SCRIPT_DYNAMIC, ev, got ? name : NULL,
-                                   got ? nlen : 0, line);
+                            if (what && (got = mbs_call_arg(t, n, e, 0, &name, &nlen)) >= 0) {
+                                if (what == SH_MB_SCRIPT_HOOK) fn(context, what, ev, NULL, 0, line);
+                                else fn(context, got ? what : what | SH_MB_SCRIPT_DYNAMIC, ev, got ? name : NULL,
+                                        got ? nlen : 0, line);
+                            }
                         }
                     }
                 } else if (wl == 4 && !memcmp(t + s, "node", 4)) {
@@ -1236,7 +1390,8 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                     if (got >= 0)
                         fn(context, got ? SH_MB_SCRIPT_REQUIRE : SH_MB_SCRIPT_REQUIRE | SH_MB_SCRIPT_DYNAMIC, "",
                            got ? name : NULL, got ? nlen : 0, line);
-                }
+                    if (got == 1) mbs_note_alias(&st, t, s, name, nlen);
+                } else mbs_asset_call(&st, t, n, s, wl, i, line, fn, context);
             }
             field = 0;
             continue;
@@ -1432,6 +1587,87 @@ uint32_t sh_mb_fnv1_lower(const char *s, size_t n)
         h ^= c;
     }
     return h;
+}
+
+uint32_t sh_mb_fnv1_continue(uint32_t h, const char *s, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+        h = h * 16777619u;
+        h ^= c;
+    }
+    return h;
+}
+
+uint32_t sh_mb_sound_event(uint32_t bank_event, const char *salt)
+{
+    return sh_mb_fnv1_continue(sh_mb_fnv1_continue(bank_event, "_", 1), salt, salt ? strlen(salt) : 0);
+}
+
+/* Every Event object (type 4) of a bank's HIRC chunk: `fn` gets where its id is and the rest of the object. A
+ * damaged chunk ends the walk; what came before stands. */
+typedef void (*mb_bank_object_fn)(void *context, const unsigned char *id, const unsigned char *rest, size_t rest_len);
+static size_t mb_bank_objects(const unsigned char *bytes, size_t len, mb_bank_object_fn fn, void *context)
+{
+    size_t at = 0, count = 0;
+    if (!bytes) return 0;
+    while (at + 8 <= len) {
+        uint32_t size;
+        memcpy(&size, bytes + at + 4, 4);
+        if (size > len - at - 8) break;
+        if (!memcmp(bytes + at, "HIRC", 4) && size >= 4) {
+            const size_t end = at + 8 + size;
+            size_t o = at + 12;
+            uint32_t n, i;
+            memcpy(&n, bytes + at + 8, 4);
+            for (i = 0; i < n && o + 5 <= end; ++i) {
+                uint32_t body;
+                memcpy(&body, bytes + o + 1, 4);
+                if (body > end - o - 5) break;
+                if (bytes[o] == 4 && body >= 4) {
+                    fn(context, bytes + o + 5, bytes + o + 9, body - 4);
+                    count++;
+                }
+                o += 5 + (size_t)body;
+            }
+        }
+        at += 8 + (size_t)size;
+    }
+    return count;
+}
+
+typedef struct mb_bank_ids { sh_mb_bank_event_fn fn; void *context; } mb_bank_ids;
+static void mb_bank_id_cb(void *context, const unsigned char *id, const unsigned char *rest, size_t rest_len)
+{
+    mb_bank_ids *c = (mb_bank_ids *)context;
+    uint32_t v, sum = 2166136261u;
+    size_t i;
+    memcpy(&v, id, 4);
+    for (i = 0; i < rest_len; i++) sum = (sum * 16777619u) ^ rest[i];
+    c->fn(c->context, v, sum);
+}
+
+size_t sh_mb_bank_event_ids(const unsigned char *bytes, size_t len, sh_mb_bank_event_fn fn, void *context)
+{
+    mb_bank_ids c = { fn, context };
+    return fn ? mb_bank_objects(bytes, len, mb_bank_id_cb, &c) : 0;
+}
+
+static void mb_bank_salt_cb(void *context, const unsigned char *id, const unsigned char *rest, size_t rest_len)
+{
+    uint32_t v;
+    (void)rest;
+    (void)rest_len;
+    memcpy(&v, id, 4);
+    v = sh_mb_sound_event(v, (const char *)context);
+    memcpy((unsigned char *)id, &v, 4);   /* the walk was given the caller's own writable bytes */
+}
+
+size_t sh_mb_bank_salt_events(unsigned char *bytes, size_t len, const char *salt)
+{
+    return salt && salt[0] ? mb_bank_objects(bytes, len, mb_bank_salt_cb, (void *)salt) : 0;
 }
 
 int sh_mb_bank_stem(const char *request, char *stem, size_t cap)
@@ -2332,6 +2568,10 @@ static sh_mb_sdk_fn volatile g_mb_sdk;
 
 void sh_mb_set_sdk_compiler(sh_mb_sdk_fn fn) { InterlockedExchangePointer((PVOID volatile *)&g_mb_sdk, (PVOID)fn); }
 
+static sh_mb_speech_fn volatile g_mb_speech;
+
+void sh_mb_set_speech_baker(sh_mb_speech_fn fn) { InterlockedExchangePointer((PVOID volatile *)&g_mb_speech, (PVOID)fn); }
+
 static void mb_bare_cb(void *context, int line, const char *name, size_t len)
 {
     mb_bare_ctx *c = (mb_bare_ctx *)context;
@@ -2374,6 +2614,8 @@ static void mb_file_free(sh_mb_file *f)
     free(f->needs);
     for (i = 0; i < f->event_count; i++) free(f->events[i]);
     free(f->events);
+    free(f->bank_ids);
+    free(f->bank_sums);
 }
 
 void sh_mb_free(sh_mb_bundle *b)
@@ -4475,17 +4717,38 @@ static wchar_t *mb_compiled_path(const wchar_t *root, const char *rel, int creat
     return path;
 }
 
+/* Where the build keeps the line a speech decl speaks, served as the mod's file `rel` (audio/<name>.wav):
+ * <folder>\.build\speech\<SHA-256 of rel>.wav. `create` makes the folders. */
+static wchar_t *mb_speech_path(const wchar_t *root, const char *rel, int create)
+{
+    wchar_t *manifest = mb_manifest_path(root, create), *leaf, *dir, *path = NULL;
+    char digest[65];
+    if (!manifest) return NULL;
+    leaf = wcsrchr(manifest, L'\\');
+    *leaf = 0;
+    dir = sh_wtextf(L"%s\\speech", manifest);
+    free(manifest);
+    if (dir && (!create || CreateDirectoryW(dir, NULL) || GetLastError() == ERROR_ALREADY_EXISTS)) {
+        sh_mb_sha256_hex(rel, strlen(rel), digest);
+        path = sh_wtextf(L"%s\\%hs.wav", dir, digest);
+    }
+    free(dir);
+    return path;
+}
+
 wchar_t *sh_mb_payload_wpath(const wchar_t *root, const char *rel)
 {
     wchar_t *plain = mb_file_wpath(root, rel), *compiled;
     int alias = mb_starts(rel, "native/") && sh_mb_editor_time(rel + 7);
     int tile = mb_starts(rel, "decls/snapeditorentitydef/");
-    if (plain && (tile || alias) && GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
+    int spoken = mb_starts(rel, "audio/") && mb_ends(rel, ".wav");
+    if (plain && (tile || alias || spoken) && GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
         if (alias) {
             char *aliased = sh_textf("editor/%s", rel);
             compiled = aliased ? mb_file_wpath(root, aliased) : NULL;
             free(aliased);
-        } else compiled = mb_compiled_path(root, rel, 0);
+        } else if (spoken) compiled = mb_speech_path(root, rel, 0);
+        else compiled = mb_compiled_path(root, rel, 0);
         DWORD attr = compiled ? GetFileAttributesW(compiled) : INVALID_FILE_ATTRIBUTES;
         if (attr != INVALID_FILE_ATTRIBUTES && !(attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
             free(plain); return compiled;
@@ -5553,10 +5816,12 @@ static const char *const mb_script_events[] = { "spawn", "think", "remove", "dam
                                                  "projectile", "frame_event", NULL };
 
 typedef struct mb_script_use {
-    int what;              /* SH_MB_SCRIPT_BIND .. SH_MB_SCRIPT_REQUIRE */
+    int what;              /* SH_MB_SCRIPT_BIND .. SH_MB_SCRIPT_USES */
     unsigned events;       /* BIND: the bit of its event in mb_script_events */
-    char *name;            /* as written */
+    char *name;            /* as written; NULL for a uses() whose prefix is computed */
     char *file;            /* the script's name as an author sees it (sh_mb_script_file_name) */
+    char *call;            /* ASSET: the call that takes the name (modbundle.h) */
+    int native;            /* ASSET: the name is DOOM's own, written native("<name>") */
     int line;
 } mb_script_use;
 
@@ -5566,6 +5831,8 @@ typedef struct mb_scripts {
     const char *cur;       /* the file being scanned (sh_mb_script_file_name) */
     unsigned files, dynamic;
     unsigned long long bytes;
+    char **hooks;          /* the engine-bus hooks the scripts register (on.<hook>), each once */
+    size_t nhooks;
     int node;              /* a script registers an input: the mod gets its Script node row */
     int oom;
 } mb_scripts;
@@ -5573,8 +5840,10 @@ typedef struct mb_scripts {
 static void mb_scripts_free(mb_scripts *s)
 {
     size_t i;
-    for (i = 0; i < s->n; i++) { free(s->u[i].name); free(s->u[i].file); }
+    for (i = 0; i < s->n; i++) { free(s->u[i].name); free(s->u[i].file); free(s->u[i].call); }
     free(s->u);
+    for (i = 0; i < s->nhooks; i++) free(s->hooks[i]);
+    free(s->hooks);
     memset(s, 0, sizeof *s);
 }
 
@@ -5583,9 +5852,22 @@ static void mb_script_use_cb(void *context, int what, const char *event, const c
     mb_scripts *s = (mb_scripts *)context;
     mb_script_use *u;
     unsigned k;
-    if (what & SH_MB_SCRIPT_DYNAMIC) {
+    int kind = what & 0xff;
+    if (kind == SH_MB_SCRIPT_HOOK) {
+        size_t i;
+        char **grown;
+        for (i = 0; i < s->nhooks; i++) if (!strcmp(s->hooks[i], event)) return;
+        if (!(grown = (char **)realloc(s->hooks, (s->nhooks + 1) * sizeof *grown))) { s->oom = 1; return; }
+        s->hooks = grown;
+        if (!(grown[s->nhooks] = mb_strdup(event))) { s->oom = 1; return; }
+        s->nhooks++;
+        return;
+    }
+    /* A name computed while running is the runtime's to check; a computed uses() is said (mb_scripts_finish). */
+    if ((what & SH_MB_SCRIPT_DYNAMIC) && kind == SH_MB_SCRIPT_ASSET) return;
+    if ((what & SH_MB_SCRIPT_DYNAMIC) && kind != SH_MB_SCRIPT_USES) {
         /* A module chosen while running is the runtime's to check. */
-        if ((what & 0xff) != SH_MB_SCRIPT_REQUIRE) s->dynamic++;
+        if (kind != SH_MB_SCRIPT_REQUIRE) s->dynamic++;
         return;
     }
     if (s->n == s->cap) {
@@ -5597,14 +5879,74 @@ static void mb_script_use_cb(void *context, int what, const char *event, const c
     }
     u = &s->u[s->n];
     memset(u, 0, sizeof *u);
-    u->what = what;
-    for (k = 0; what == SH_MB_SCRIPT_BIND && mb_script_events[k]; k++)
+    u->what = kind;
+    u->native = (what & SH_MB_SCRIPT_NATIVE) != 0;
+    for (k = 0; kind == SH_MB_SCRIPT_BIND && mb_script_events[k]; k++)
         if (!strcmp(event, mb_script_events[k])) u->events = 1u << k;
-    u->name = mb_strndup(name, len);
+    u->name = name ? mb_strndup(name, len) : NULL;
     u->file = mb_strdup(s->cur);
-    if (!u->name || !u->file) { free(u->name); free(u->file); s->oom = 1; return; }
+    u->call = kind == SH_MB_SCRIPT_ASSET ? mb_strdup(event) : NULL;
+    if ((name && !u->name) || !u->file || (kind == SH_MB_SCRIPT_ASSET && !u->call)) {
+        free(u->name);
+        free(u->file);
+        free(u->call);
+        s->oom = 1;
+        return;
+    }
     u->line = line;
     s->n++;
+}
+
+/* One of DOOM's own decls a script names is a need of the script, so the build brings what SnapMap does not load
+ * on its own (mb_close_campaign) and a unit that carries the script points to it. Only a name DOOM holds is
+ * recorded: a name it lacks is the runtime's to refuse, where the script's own line says so. With no type the
+ * call gives none (a native("<name>") kept for later), and every decl type DOOM has that name under is a need. */
+static void mb_script_game_need(sh_mb_bundle *b, sh_mb_file *f, const sh_mb_resolver *r, const char *type,
+                                const char *name)
+{
+    size_t n = strlen(name), k;
+    if (!r || !r->stock || !n) return;
+    if (type) {
+        char *cand[SH_MB_NEED_REQUESTS];
+        int got = sh_mb_need_requests(type, name, cand, SH_MB_NEED_REQUESTS), i, held = 0;
+        for (i = 0; i < got && !held; i++) held = r->stock(r->stock_context, cand[i]) == 1;
+        sh_mb_requests_free(cand, got);
+        if (held && !mb_add_need(f, type, name, n)) mb_error(b, "out of memory");
+        return;
+    }
+    for (k = 0; k < sizeof MB_DECL_TYPES / sizeof MB_DECL_TYPES[0]; k++) {
+        char *request = sh_textf("generated/decls/%s/%s.decl", MB_DECL_TYPES[k].folder, name);
+        if (!request) { mb_error(b, "out of memory"); return; }
+        mb_lower(request);
+        if (r->stock(r->stock_context, request) == 1 && !mb_add_need(f, MB_DECL_TYPES[k].type, name, n))
+            mb_error(b, "out of memory");
+        free(request);
+    }
+}
+
+/* What a script's asset calls give the build: DOOM's decls as needs, and the events it posts for the stock-bank
+ * question (registries "banks"; an event the mod's own bank holds is the mod's, and asking costs nothing). The
+ * mod's own names are the closure's to reach (modunit.c). */
+static void mb_script_asset(sh_mb_bundle *b, sh_mb_file *f, const sh_mb_resolver *r, const mb_script_use *u)
+{
+    const char *call = u->call, *type = NULL;
+    int event = 0, any = 0;
+    if (!strcmp(call, "sound")) event = u->native;
+    else if (!strcmp(call, "audio.post_event")) event = 1;
+    else if (!strcmp(call, "spawn") || !strcmp(call, "play_effect") || !strcmp(call, "enemy.bind")) type = "entityDef";
+    else if (!strcmp(call, "weapon.register")) type = "weapon";
+    else if (!strncmp(call, "decl ", 5)) { if (!(type = sh_mb_decl_type(call + 5, strlen(call + 5)))) return; }
+    else if (!strcmp(call, "native") || !strcmp(call, "decl")) any = 1;
+    else return;                                           /* audio.play_wav, audio.play_speech: the mod's own files */
+    if (event) {
+        mb_need_ctx nc = { f, 0, b };
+        mb_need_cb(&nc, MB_SOUND_EVENT, u->name, strlen(u->name));
+        if (nc.oom) mb_error(b, "out of memory");
+        return;
+    }
+    /* weapon.register takes a weapon's full name, DOOM's or the mod's, with no native() */
+    if (!u->native && strcmp(call, "weapon.register")) return;
+    mb_script_game_need(b, f, r, any ? NULL : type, u->name);
 }
 
 /* Well-formed UTF-8 (no overlong form, surrogate or code point past U+10FFFF). */
@@ -5651,9 +5993,11 @@ static void mb_script_error(sh_mb_bundle *b, const char *file, int line, const c
 
 /* One script's text: the checks of modbundle.h, the compile check, then the
  * static pass (only for a file that compiles). */
-static void mb_script_file(sh_mb_bundle *b, size_t fi, const unsigned char *text, size_t len, mb_scripts *s)
+static void mb_script_file(sh_mb_bundle *b, size_t fi, const unsigned char *text, size_t len, mb_scripts *s,
+                           const sh_mb_resolver *r)
 {
-    const sh_mb_file *f = &b->files[fi];
+    sh_mb_file *f = &b->files[fi];
+    size_t before = s->n, k;
     sh_mb_script_check_fn check = g_mb_script_check;
     char *file, *what = NULL, *todo = NULL;
     int line = 0;
@@ -5672,6 +6016,9 @@ static void mb_script_file(sh_mb_bundle *b, size_t fi, const unsigned char *text
         sh_mb_script_scan((const char *)text, len, mb_script_use_cb, s);
         s->cur = NULL;
         if (sh_script_node_registers_input((const char *)text, len)) s->node = 1;
+        for (k = before; k < s->n; k++)
+            if (s->u[k].what == SH_MB_SCRIPT_ASSET) mb_script_asset(b, f, r, &s->u[k]);
+        if (f->need_count) qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
     }
     free(what);
     free(todo);
@@ -5748,6 +6095,15 @@ static void mb_scripts_finish(sh_mb_bundle *b, const mb_req_index *own, mb_scrip
         const mb_script_use *u = &s->u[i];
         const char *file = u->file, *rel;
         char *what = NULL;
+        if (u->what == SH_MB_SCRIPT_ASSET) continue;
+        if (u->what == SH_MB_SCRIPT_USES) {
+            /* a prefix the closure follows (modunit.c); one the build cannot read does nothing, which is said */
+            if (!u->name || !u->name[0])
+                mb_warn(b, "%s line %d: uses() does nothing here, because its prefix is not written out: Snapmap+ reads "
+                        "it without running the script. Write the prefix in quotes, as uses(\"effects/boss_\")", file,
+                        u->line);
+            continue;
+        }
         if (u->what == SH_MB_SCRIPT_REQUIRE) {
             size_t n = strlen(u->name), c;
             int ok = n > 0;
@@ -5830,6 +6186,7 @@ static void mb_scripts_finish(sh_mb_bundle *b, const mb_req_index *own, mb_scrip
         }
         mb_put(&o, "]", 1);
     }
+    mb_script_put_names(&o, "hooks", s->hooks, s->nhooks);
     mb_script_put_names(&o, "inputs", in, nin);
     mb_script_put_names(&o, "outputs", outn, nout);
     if (s->node) mb_puts(&o, ",\"node\":true");
@@ -6482,6 +6839,241 @@ static int mb_fact_needs(mb_fact *x, const sh_mb_file *f, size_t from)
     return 1;
 }
 
+static void mb_bank_event_cb(void *context, uint32_t id, uint32_t body_sum)
+{
+    sh_mb_file *f = (sh_mb_file *)context;
+    if (!(f->bank_event_count & 63)) {
+        uint32_t *ids = (uint32_t *)realloc(f->bank_ids, (f->bank_event_count + 64) * sizeof *ids), *sums;
+        if (!ids) return;
+        f->bank_ids = ids;
+        if (!(sums = (uint32_t *)realloc(f->bank_sums, (f->bank_event_count + 64) * sizeof *sums))) return;
+        f->bank_sums = sums;
+    }
+    f->bank_ids[f->bank_event_count] = id;
+    f->bank_sums[f->bank_event_count++] = body_sum;
+}
+
+/* The bank of the build that holds the event `id`, or NULL. */
+static const sh_mb_file *mb_bank_with(const sh_mb_bundle *b, uint32_t id)
+{
+    size_t i, k;
+    for (i = 0; i < b->file_count; i++)
+        for (k = 0; k < b->files[i].bank_event_count; k++)
+            if (b->files[i].bank_ids[k] == id) return &b->files[i];
+    return NULL;
+}
+
+typedef struct mb_bank_event { uint32_t id, sum; size_t file; } mb_bank_event;
+static int mb_bank_event_cmp(const void *a, const void *b)
+{
+    const mb_bank_event *x = (const mb_bank_event *)a, *y = (const mb_bank_event *)b;
+    return x->id != y->id ? (x->id < y->id ? -1 : 1) : x->file < y->file ? -1 : x->file > y->file;
+}
+
+/* The sound rules on a build's own sounds (modbundle.h): each broken one is one sentence. What would make the game
+ * post another event than the mod's own stops the build; a sound that is only silent, or an event two banks make
+ * differently, is a warning. */
+static void mb_check_sounds(sh_mb_bundle *b)
+{
+    enum { SAID = 4 };
+    char root[SH_MB_ID_MAX + 40];
+    size_t i, k, rl, sl = strlen(b->id), banks = 0, events = 0, silent = 0, clashes = 0, ne = 0;
+    mb_bank_event *all;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "generated/decls/sound/mods/%s/", b->id);
+    rl = strlen(root);
+    for (i = 0; i < b->file_count; i++) {
+        char stem[SH_MB_BANK_STEM_MAX + 1];
+        if (!b->files[i].stock && sh_mb_bank_stem(b->files[i].request, stem, sizeof stem)) banks++;
+        events += b->files[i].bank_event_count;
+    }
+    for (i = 0; i < b->file_count; i++) {
+        const sh_mb_file *f = &b->files[i];
+        const char *rest, *leaf;
+        char name[300];
+        size_t ll, nl;
+        uint32_t id;
+        int ascii = 1;
+        if (f->stock || f->speech || _strnicmp(f->request, root, rl)) continue;
+        rest = f->request + rl;
+        leaf = strrchr(rest, '/');
+        leaf = leaf ? leaf + 1 : rest;
+        ll = strlen(leaf);
+        nl = strlen(rest);
+        /* <leaf>_<salt>.decl: one of the mod's own sounds (a leaf without the ending borrows DOOM's event) */
+        if (ll <= sl + 6 || _stricmp(leaf + ll - 5, ".decl") || leaf[ll - 6 - sl] != '_' || _strnicmp(leaf + ll - 5 - sl, b->id, sl))
+            continue;
+        ll -= sl + 6;
+        for (k = 0; k < ll; k++) ascii &= (unsigned char)leaf[k] < 0x80;
+        if (memchr(leaf, '.', ll)) {
+            mb_error(b, "%s: a sound's file name can hold no '.' before its .decl, because the game cuts a sound's name "
+                     "at its last '.' and would play another sound's event; rename the file", f->path);
+            continue;
+        }
+        if (!ascii) {
+            mb_error(b, "%s: a sound's file name can hold only unaccented letters, digits, _ and -, because the game "
+                     "reads any other character two ways and would play another sound's event; rename the file", f->path);
+            continue;
+        }
+        if (5 + sl + 1 + (nl - 5) > 255 || ll + 1 + sl > 250) {
+            mb_error(b, "%s: this sound's name is too long for the game, which keeps a sound's name in 255 characters "
+                     "and its last part in 250; shorten the file's name or its folders", f->path);
+            continue;
+        }
+        if (ll + 6 > sizeof name) continue;
+        _snprintf_s(name, sizeof name, _TRUNCATE, "play_%.*s", (int)ll, leaf);
+        id = sh_mb_fnv1_lower(name, strlen(name));
+        if (mb_bank_with(b, id)) continue;
+        if (++silent > SAID) continue;
+        if (!banks)
+            mb_warn(b, "%s plays the event %s, and this mod has no sound bank to hold it, so it is silent; add the bank "
+                    "that holds the event to sounds/, or borrow one of DOOM's events with a decl in decls/sound/", f->path, name);
+        else if (ll > 5 && !_strnicmp(leaf, "play_", 5) && mb_bank_with(b, sh_mb_fnv1_lower(leaf, ll)))
+            mb_warn(b, "%s plays the event %s, because the game adds play_ to a sound's name itself, and the mod's bank "
+                    "holds %.*s; rename the file %.*s.decl", f->path, name, (int)ll, leaf, (int)(ll - 5), leaf + 5);
+        else if (ll > 5 && !_strnicmp(leaf, "stop_", 5) && mb_bank_with(b, sh_mb_fnv1_lower(leaf, ll)))
+            mb_warn(b, "%s plays the event %s, because the game adds play_ to every sound decl's name, so a decl "
+                    "cannot post the bank's event %.*s; post it from a script with audio.post_event(\"%.*s\")", f->path,
+                    name, (int)ll, leaf, (int)ll, leaf);
+        else
+            mb_warn(b, "%s plays the event %s, which none of this mod's sound banks holds, so it is silent; check the "
+                    "file's name against the events in the bank", f->path, name);
+    }
+    if (silent > SAID)
+        mb_warn(b, "%zu more sounds in sounds/ play events none of this mod's sound banks holds, so they are silent",
+                silent - SAID);
+    /* an event two banks hold is one event: made differently, the bank the game loaded first decides what plays */
+    if (banks < 2 || !events || !(all = (mb_bank_event *)malloc(events * sizeof *all))) return;
+    for (i = 0; i < b->file_count; i++)
+        for (k = 0; k < b->files[i].bank_event_count; k++) {
+            all[ne].id = b->files[i].bank_ids[k];
+            all[ne].sum = b->files[i].bank_sums[k];
+            all[ne++].file = i;
+        }
+    qsort(all, ne, sizeof *all, mb_bank_event_cmp);
+    for (i = 1; i < ne; i++) {
+        if (all[i].id != all[i - 1].id || all[i].file == all[i - 1].file || all[i].sum == all[i - 1].sum) continue;
+        if (++clashes <= SAID)
+            mb_warn(b, "%s and %s each hold an event of one name (id %08x) and make it differently, so the bank the "
+                    "game loaded first decides which one plays; give the two events different names", b->files[all[i - 1].file].path,
+                    b->files[all[i].file].path, all[i].id);
+        while (i + 1 < ne && all[i + 1].id == all[i].id) i++;
+    }
+    if (clashes > SAID)
+        mb_warn(b, "%zu more events are held by two of this mod's sound banks and made differently", clashes - SAID);
+    free(all);
+}
+
+/* Speech decls (modbundle.h sh_mb_set_speech_baker), before the build reads its files: each is a source, taken
+ * out of the build, and the line it speaks goes in as the file audio/<name>.wav. A decl in sounds/ that the file
+ * cache holds unchanged was read as a sound decl by an earlier build and is not read again here. */
+static void mb_speech_pass(sh_mb_bundle *b, const wchar_t *root, mb_cache *cache)
+{
+    sh_mb_speech_fn bake = (sh_mb_speech_fn)InterlockedCompareExchangePointer((PVOID volatile *)&g_mb_speech, NULL, NULL);
+    typedef struct spoken { char *rel, *source; unsigned long long size; } spoken;
+    spoken *lines = NULL;
+    size_t i, k, n = b->file_count, nlines = 0, kept = 0;
+    char *dir = NULL;
+    if (bake) (void)bake(b->id, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0);
+    for (i = 0; i < n; i++) {
+        sh_mb_file *f = &b->files[i];
+        int in_audio = mb_starts(f->path, "audio/"), in_sounds = mb_starts(f->path, "sounds/"), made;
+        unsigned long long mtime = 0;
+        size_t len = 0, wav_len = 0, old_len = 0, skip = in_audio ? 6 : 7;
+        unsigned char *text, *wav = NULL, *old;
+        char why[400] = "", *name, *rel;
+        wchar_t *full, *out;
+        spoken *grown;
+        if ((!in_audio && !in_sounds) || !mb_ends(f->path, ".decl") || strlen(f->path) <= skip + 5) continue;
+        if (in_sounds && (!bake || (mb_cache_time(cache, f->path, f->size, &mtime) && mb_cache_find(cache, f->path, f->size, mtime))))
+            continue;
+        f->speech = in_audio;                              /* audio/ holds no decl the game reads */
+        if (!bake) {
+            mb_error(b, "%s: a speech decl is baked by Snapmap+ when it builds the mod, and this program cannot; build "
+                     "the mod in Snapmap+", f->path);
+            continue;
+        }
+        full = mb_file_wpath(root, f->path);
+        text = full ? mb_read_wfile(full, MB_ANY_SIZE, &len) : NULL;
+        free(full);
+        if (!text) {
+            if (in_audio) mb_error(b, "cannot read %s", f->path);
+            continue;                                      /* a sound decl that does not read is named when it is read */
+        }
+        if (!dir) {
+            wchar_t *probe = mb_speech_path(root, "audio/x.wav", 1), *leaf = probe ? wcsrchr(probe, L'\\') : NULL;
+            if (leaf) *leaf = 0;
+            dir = probe ? sh_mb_utf8(probe) : NULL;
+            free(probe);
+        }
+        name = mb_strndup(f->path + skip, strlen(f->path) - skip - 5);
+        rel = name ? sh_textf("audio/%s.wav", name) : NULL;
+        made = dir && rel ? bake(b->id, name, f->path, (const char *)text, len, dir, &wav, &wav_len, why, sizeof why) : SH_LOOK_OOM;
+        free(text);
+        free(name);
+        if (made == SH_LOOK_SAME) {
+            if (in_audio)
+                mb_error(b, "%s: audio/ holds .wav files and speech decls (a decl that begins with type speech), and "
+                         "this is neither; move it to the folder for what it is", f->path);
+            free(rel);
+            continue;
+        }
+        f->speech = 1;
+        if (made != SH_LOOK_CHANGED || !wav || !wav_len) {
+            mb_error(b, "%s", made == SH_LOOK_MISTAKE && why[0] ? why : "out of memory");
+            free(wav);
+            free(rel);
+            continue;
+        }
+        /* the line's own file beside the build: written when it is not there with these bytes */
+        out = mb_speech_path(root, rel, 1);
+        old = out ? mb_read_wfile(out, MB_ANY_SIZE, &old_len) : NULL;
+        if (!out || ((!old || old_len != wav_len || memcmp(old, wav, wav_len)) && !mb_write_wfile(out, wav, wav_len))) {
+            mb_error(b, "%s: the line it speaks could not be written under the mod's .build folder; check that the "
+                     "folder can be written to and press Refresh", f->path);
+            free(old);
+            free(out);
+            free(wav);
+            free(rel);
+            continue;
+        }
+        free(old);
+        free(out);
+        free(wav);
+        if (!(grown = (spoken *)realloc(lines, (nlines + 1) * sizeof *grown))) { mb_error(b, "out of memory"); free(rel); continue; }
+        lines = grown;
+        lines[nlines].rel = rel;
+        lines[nlines].source = mb_strdup(f->path);
+        lines[nlines++].size = wav_len;
+    }
+    free(dir);
+    for (i = 0; i < b->file_count; i++) {
+        if (b->files[i].speech) { mb_file_free(&b->files[i]); continue; }
+        if (kept != i) b->files[kept] = b->files[i];
+        kept++;
+    }
+    b->file_count = kept;
+    for (k = 0; k < nlines; k++) {
+        sh_mb_file *f = NULL;
+        char *request = NULL;
+        for (i = 0; i < b->file_count && !f; i++) if (!strcmp(b->files[i].path, lines[k].rel)) f = &b->files[i];
+        if (f)
+            mb_error(b, "%s and the speech decl %s both make the mod's file %s; remove one of them", f->path,
+                     lines[k].source ? lines[k].source : "", lines[k].rel);
+        else if (!sh_ma_request(b->id, lines[k].rel, &request, NULL) || !(f = mb_add_file(b))) {
+            mb_error(b, "out of memory");
+            free(request);
+        } else {
+            f->path = lines[k].rel;
+            lines[k].rel = NULL;
+            f->request = request;
+            f->size = lines[k].size;
+        }
+        free(lines[k].rel);
+        free(lines[k].source);
+    }
+    free(lines);
+}
+
 static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *r, int from_unit)
 {
     char ns_decl[SH_MB_ID_MAX + 8], ns_raw[SH_MB_ID_MAX + 8];
@@ -6499,6 +7091,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
     _snprintf_s(ns_decl, sizeof ns_decl, _TRUNCATE, "mods/%s/", b->id);
     _snprintf_s(ns_raw, sizeof ns_raw, _TRUNCATE, "/mods/%s/", b->id);
 
+    if (!from_unit) mb_speech_pass(b, root, cache);
     qsort(b->files, b->file_count, sizeof(sh_mb_file), mb_file_cmp);
     own.req = (const char **)malloc(sizeof(char *) * (b->file_count ? b->file_count : 1));
     if (!own.req) { mb_error(b, "out of memory"); return; }
@@ -6584,6 +7177,13 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                 for (k = 0; k < known->note_count; k++) mb_note(b, "%s", known->notes[k]);
                 for (k = 0; k < known->warn_count; k++) mb_warn(b, "%s", known->warns[k]);
                 if (nc.oom) mb_error(b, "out of memory");
+            } else if (known->kind == 'k') {
+                /* a bank's events, as "<id> <digest>" */
+                for (k = 0; k < known->event_count; k++) {
+                    char *sum = NULL;
+                    uint32_t id = (uint32_t)strtoul(known->events[k], &sum, 16);
+                    mb_bank_event_cb(f, id, sum ? (uint32_t)strtoul(sum, NULL, 16) : 0);
+                }
             }
             known->live = 1;
             cache->of[i] = known;
@@ -6679,6 +7279,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             if (sh_mb_bank_stem(f->request, stem, sizeof stem) && !sh_mb_bank_header_ok(bytes, len, stem, &cause))
                 mb_error(b, "%s: %s", f->path, cause);
             free(cause);
+            (void)sh_mb_bank_event_ids(bytes, len, mb_bank_event_cb, f);
             free(bytes);
             kind = 'k';
             cacheable = 1;
@@ -6693,7 +7294,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             mb_spelled_text(b, f, text, len, &one);
             scripts.files++;
             scripts.bytes += len;
-            if (got == f->size) mb_script_file(b, i, text, len, &scripts);
+            if (got == f->size) mb_script_file(b, i, text, len, &scripts, r);
             free(text);
         } else if (!mb_hash_wfile_spell(full, &got, f->blob, sh_mb_pixel_kind(f->request) ? NULL : &one, &head)) {
             mb_error(b, "cannot read %s", f->path);
@@ -6719,6 +7320,12 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                 for (k = notes_before; kept && k < b->note_count; k++) kept = mb_cache_push(&made->notes, &made->note_count, b->notes[k]);
                 for (k = warns_before; kept && k < b->warning_list_count; k++)
                     kept = mb_cache_push(&made->warns, &made->warn_count, b->warning_list[k]);
+            } else if (kind == 'k') {
+                for (k = 0; kept && k < f->bank_event_count; k++) {
+                    char pair[24];
+                    _snprintf_s(pair, sizeof pair, _TRUNCATE, "%x %x", f->bank_ids[k], f->bank_sums[k]);
+                    kept = mb_cache_push(&made->events, &made->event_count, pair);
+                }
             }
             if (kept) cache->of[i] = made;
             else { mb_fact_free(made); cache->n--; }
@@ -6801,6 +7408,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
     }
 
     memcpy(b->spelled, spell.found, sizeof b->spelled);
+    if (!from_unit) mb_check_sounds(b);   /* the author's build holds the rules; a composition serves what was published */
     mb_companion_needs(b);
     mb_scene_needs(b);
 

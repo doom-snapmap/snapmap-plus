@@ -1181,5 +1181,8 @@ int sh_modregistry_slot_valid(const char *slot)
         if (c <= 0x20 || c >= 0x7f || c == '"' || c == '\\') return 0;
         if (c == '/') { if (slot[i + 1] == '/') return 0; parts++; }
     }
-    return parts >= 3;
+    if (parts >= 3) return 1;
+    return parts == 2 && (!strncmp(slot, SH_MR_SLOT_BINARY, sizeof SH_MR_SLOT_BINARY - 1) ||
+                          !strncmp(slot, SH_MR_SLOT_CVAR, sizeof SH_MR_SLOT_CVAR - 1) ||
+                          !strncmp(slot, SH_MR_SLOT_HOOK, sizeof SH_MR_SLOT_HOOK - 1));
 }

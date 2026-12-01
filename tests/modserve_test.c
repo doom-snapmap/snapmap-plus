@@ -1446,6 +1446,19 @@ static void test_requirements_by_map(void)
     list[1] = h_c;
     (void)sh_modserve_scope_set(list, 2, 1);
     CHECK(sh_modserve_requirements_apply(&g_gates, "map load", &r) == 1 && !strcmp(g_text_val[0], "60"));
+    {
+        /* The map chose cmine000 for the cvar: it is decided before the rows, and said so; the choice cleared, the
+         * first row's value is back. */
+        const char *slot[1] = { "cvar/com_showFPS" }, *key[1] = { "cmine000" };
+        CHECK(sh_modserve_scope_set_choices(slot, key, 1, 1) >= 1);
+        CHECK(sh_modserve_requirements_apply(&g_gates, "choice", &r) == 1 && !strcmp(g_text_val[0], "30"));
+        g_report[0] = 0;
+        (void)sh_modserve_requirements_report(report_line, NULL);
+        CHECK(strstr(g_report, "requirements: bmine000: cvar com_showFPS=60: refused (com_showFPS=60 lost to cmine000, which "
+                               "this map chose and asks \"30\")\n") != NULL);
+        CHECK(sh_modserve_scope_set_choices(NULL, NULL, 0, 1) >= 1);
+        CHECK(sh_modserve_requirements_apply(&g_gates, "choice", &r) == 1 && !strcmp(g_text_val[0], "60"));
+    }
 
     /* No map open: no undeclared mod's requirements apply, so none of the three asks the cvar. */
     (void)sh_modserve_scope_set(NULL, 0, 0);
@@ -4722,6 +4735,24 @@ static void test_scope_providers(void)
     memset(&seen, 0, sizeof seen);
     sh_modserve_each_refresh(scope_refresh, &seen);
     CHECK(!strstr(seen.order, "monster/revenant"));   /* the same bytes: not read again */
+    {
+        /* The map's own choice between the mods that replace the file decides before its rows; a choice naming a
+         * mod that does not provide it, and no choice, leave the first row's. */
+        const char *slot[1] = { "binary/" SC_DECL }, *key[1] = { "ytwo0000" };
+        char got[80];
+        long rev = sh_modserve_scope_choice_revision();
+        CHECK(sh_modserve_scope_set_choices(slot, key, 1, 1) >= 0 && sh_modserve_scope_choice_revision() != rev);
+        CHECK(sh_modserve_scope_choice("binary/" SC_DECL, got, sizeof got) && !strcmp(got, "ytwo0000"));
+        CHECK(!sh_modserve_scope_choice("hook/camera", got, sizeof got) && !got[0]);
+        CHECK(sh_modserve_lookup(SC_DECL, &hit) && !strcmp(hit.bundle_id, "ytwo0000"));
+        CHECK(sh_modserve_conflict_info(SC_DECL, &ci) && !strcmp(ci.served_id, "ytwo0000") &&
+              !strcmp(ci.reason, "the mod this map chose"));
+        key[0] = "nobody00";
+        CHECK(sh_modserve_scope_set_choices(slot, key, 1, 1) >= 0);
+        CHECK(sh_modserve_lookup(SC_DECL, &hit) && !strcmp(hit.bundle_id, "xone0000"));
+        (void)sh_modserve_scope_set_choices(NULL, NULL, 0, 1);
+        CHECK(sh_modserve_lookup(SC_DECL, &hit) && !strcmp(hit.bundle_id, "xone0000"));
+    }
     list[0] = h_two; list[1] = h_one;
     CHECK(sh_modserve_scope_set(list, 2, 1) >= 1);
     CHECK(sh_modserve_lookup(SC_DECL, &hit) && !strcmp(hit.bundle_id, "ytwo0000"));
@@ -6463,9 +6494,9 @@ static void ns_bank(unsigned char out[42], uint32_t bank_id, uint32_t event)
  * for length. */
 static void test_namespace_maps(void)
 {
-    unsigned char a[42], b2[42], text[] = "x mods/oldsalt1/a mods/oldsalt1/oldsalt1_play_x #str_oldsalt1_k xoldsalt1/ "
-                                          "mods/oldsalt12/z";
-    uint32_t from = sh_mb_fnv1_lower("play_hit", 8), to = sh_mb_fnv1_lower("play_bbank000_hit", 17), other = 0x1234;
+    unsigned char a[42], b2[42], text[] = "x mods/oldsalt1/a mods/oldsalt1/b/roar_oldsalt1 #str_oldsalt1_k xoldsalt1/ "
+                                          "mods/oldsalt12/z a_oldsalt1x";
+    uint32_t from = sh_mb_fnv1_lower("play_hit", 8), to = sh_mb_fnv1_lower("play_hit_bbank000", 17), other = 0x1234;
     printf("-- the namespace of sound events and of spelled names\n");
     {
         unsigned char bank[] = {
@@ -6482,25 +6513,32 @@ static void test_namespace_maps(void)
         memcpy(expected + 28 + 5 + 23 - 4, &new_bank, 4);
         CHECK(sh_modserve_bank_patch_id(bank, sizeof bank, "test.bank") && !memcmp(bank, expected, sizeof bank));
     }
+    /* the event a mod's sound decl posts is its bank's own event carried on over _<salt>: one id for both */
+    CHECK(sh_mb_sound_event(from, "bbank000") == to && sh_mb_sound_event(from, "BBANK000") == to);
+    CHECK(sh_mb_fnv1_continue(sh_mb_fnv1_lower("play_", 5), "hit", 3) == from);
     ns_bank(a, 7, from);
     ns_bank(b2, 7, to);
-    CHECK(sh_modserve_bank_events(a, sizeof a, &from, &to, 1) == 1 && !memcmp(a, b2, sizeof a));
-    CHECK(sh_modserve_bank_events(a, sizeof a, &from, &to, 1) == 0);               /* nothing left to map */
+    CHECK(sh_mb_bank_salt_events(a, sizeof a, "bbank000") == 1 && !memcmp(a, b2, sizeof a));
+    /* every event takes the namespace, whether a sound decl of the mod names it or not: the served bank is a
+     * function of the bank and the salt alone */
     ns_bank(a, 7, other);
-    CHECK(sh_modserve_bank_events(a, sizeof a, &from, &to, 1) == 0);               /* another event stays */
+    ns_bank(b2, 7, sh_mb_sound_event(other, "bbank000"));
+    CHECK(sh_mb_bank_salt_events(a, sizeof a, "bbank000") == 1 && !memcmp(a, b2, sizeof a));
+    CHECK(sh_mb_bank_salt_events(a, sizeof a, "") == 0 && sh_mb_bank_salt_events(a, sizeof a, NULL) == 0);
     a[20] = 0xFF;                                                                   /* a damaged HIRC size */
-    CHECK(sh_modserve_bank_events(a, sizeof a, &from, &to, 1) == 0);
+    CHECK(sh_mb_bank_salt_events(a, sizeof a, "bbank000") == 0);
     CHECK(sh_modserve_respell(text, sizeof text - 1, "oldsalt1", "newsalt1") == 4);
-    CHECK(!strcmp((const char *)text, "x mods/newsalt1/a mods/newsalt1/newsalt1_play_x #str_newsalt1_k xoldsalt1/ "
-                                      "mods/oldsalt12/z"));
+    CHECK(!strcmp((const char *)text, "x mods/newsalt1/a mods/newsalt1/b/roar_newsalt1 #str_newsalt1_k xoldsalt1/ "
+                                      "mods/oldsalt12/z a_oldsalt1x"));
     CHECK(sh_modserve_respell(text, sizeof text - 1, "newsalt1", "newsalt1") == 0);
     {
         /* Served: a bank written with its event outside the namespace (play_hit) is the bank written inside it
-         * (play_bbank000_hit), so the two serve the same bytes under the same stem. */
-        static const char DECL[] = "sound mods/bbank000/bbank000_hit {\r\n\tinherit = \"default\";\r\n}";
+         * (play_hit_bbank000), so the two serve the same bytes under the same stem; and a script of the mod that
+         * posts play_hit by name means that event. */
+        static const char DECL[] = "sound mods/bbank000/hit_bbank000 {\r\n\tinherit = \"default\";\r\n}";
         static const fx_file files[] = {
             { "sound/soundbanks/pc/bbank000_sfx.bnk", NULL, 42, "soundBank", "sound/soundbanks/pc/bbank000_sfx.bnk", NULL, '1' },
-            { "generated/decls/sound/mods/bbank000/bbank000_hit.decl", DECL, -1, "sound", "mods/bbank000/bbank000_hit", NULL, '2' },
+            { "generated/decls/sound/mods/bbank000/hit_bbank000.decl", DECL, -1, "sound", "mods/bbank000/hit_bbank000", NULL, '2' },
         };
         char top[MAX_PATH], root[MAX_PATH], path[MAX_PATH], sha[65], req[160], *slash;
         unsigned char *bytes = NULL;
@@ -6524,6 +6562,9 @@ static void test_namespace_maps(void)
         CHECK(sh_modserve_lookup(req, &hit));
         CHECK(sh_modserve_open(req, &bytes, &len) == 1 && len == sizeof b2 && !memcmp(bytes + 16, b2 + 16, sizeof b2 - 16));
         if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+        CHECK(sh_modserve_own_event("bbank000", from) && sh_modserve_own_event("BBANK000", from));
+        CHECK(!sh_modserve_own_event("bbank000", to) && !sh_modserve_own_event("bbank000", other) &&
+              !sh_modserve_own_event("another0", from) && !sh_modserve_own_event(NULL, from));
     }
 }
 
@@ -6531,10 +6572,10 @@ static void test_namespace_maps(void)
  * decl naming the bank follows; another build of the key is another bank to Wwise. */
 static void test_bank_stems(void)
 {
-    static const char DECL[] = "sound mods/bbank000/bbank000_hit {\r\n\tbank = \"bbank000_sfx.bnk\";\r\n\tevent = \"play_bbank000_hit\";\r\n}";
+    static const char DECL[] = "sound mods/bbank000/hit_bbank000 {\r\n\tbank = \"bbank000_sfx.bnk\";\r\n\tevent = \"play_hit_bbank000\";\r\n}";
     static const fx_file files[] = {
         { "sound/soundbanks/pc/bbank000_sfx.bnk", NULL, 24, "soundBank", "sound/soundbanks/pc/bbank000_sfx.bnk", NULL, '1' },
-        { "generated/decls/sound/mods/bbank000/bbank000_hit.decl", DECL, -1, "sound", "mods/bbank000/bbank000_hit", NULL, '2' },
+        { "generated/decls/sound/mods/bbank000/hit_bbank000.decl", DECL, -1, "sound", "mods/bbank000/hit_bbank000", NULL, '2' },
     };
     char top[MAX_PATH], root[MAX_PATH], path[MAX_PATH], req[160], h[65], stem[64];
     unsigned char bank[24], *bytes = NULL;
@@ -6588,7 +6629,7 @@ static void test_bank_stems(void)
         {
             char want[200];
             _snprintf_s(want, sizeof want, _TRUNCATE, "bank = \"%s.bnk\";", stem);
-            CHECK(strstr(ad_served("generated/decls/sound/mods/bbank000/bbank000_hit.decl"), want) != NULL);
+            CHECK(strstr(ad_served("generated/decls/sound/mods/bbank000/hit_bbank000.decl"), want) != NULL);
         }
     }
     /* The served copies no build needs any more, and a temporary a crashed

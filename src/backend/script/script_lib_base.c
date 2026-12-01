@@ -249,6 +249,14 @@ static int sb_native(lua_State *L)
     return 1;
 }
 
+/* uses("<prefix>") is for the build, which reads it from the script's text (modbundle.h SH_MB_SCRIPT_USES); the
+ * call itself does nothing. */
+static int sb_uses(lua_State *L)
+{
+    (void)L;
+    return 0;
+}
+
 const sh_script_sdk_lib *sh_script_sdk_find(const char *name)
 {
     const sh_script_sdk_lib *lib;

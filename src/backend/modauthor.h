@@ -27,6 +27,12 @@ int sh_ma_folder(const char *name, size_t n);
  * (or out of memory). */
 char *sh_ma_engine_name(const char *salt, const char *name, size_t n);
 
+/* The engine name of one of the mod's own sounds, as a printf format taking the salt, the sound's name below
+ * sounds/ (lower case, no extension) and the salt again: "a/roar" is "mods/<salt>/a/roar_<salt>". The namespace
+ * ends the last part, because the game posts a sound decl as the Wwise event play_<last part>
+ * (sh_ma_engine_name gives the same name for "sounds/a/roar"). */
+#define SH_MA_SOUND_NAME "mods/%s/%s_%s"
+
 /* Whether `key` (n bytes) is one of the mod's own strings keys: the caller's list (sh_ma_string_keys). */
 typedef int (*sh_ma_key_fn)(void *ctx, const char *key, size_t n);
 /* Whether `key` is one of the game's own strings keys (strkeys.h sh_strkey_is_edit). */

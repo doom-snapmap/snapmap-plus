@@ -164,8 +164,17 @@ int  sh_modregistry_placeable_encounter(const char *text, size_t len, char *buf,
 
 /* ------------------------------------------------------------ choices --- */
 
-/* 1 when `slot` reads as "<type>/<decl name>/<path>": printable, no blank,
- * quote or backslash, at least three '/'-separated parts (any length). */
+/* The slot kinds a map chooses in beside a decl field's "<type>/<decl name>/<path>": a DOOM file two of the map's
+ * mods replace with other bytes, SH_MR_SLOT_BINARY "<request path>"; a cvar two of them ask at other values,
+ * SH_MR_SLOT_CVAR "<cvar>"; a hook only one handler answers, SH_MR_SLOT_HOOK "<hook>". The key is the chosen mod's
+ * salt, and without a choice the first of the map's rows decides each (modserve.c ms_scope_compute and
+ * ms_req_conflicts; script_runtime.c sh_script_hook_dispatch). */
+#define SH_MR_SLOT_BINARY "binary/"
+#define SH_MR_SLOT_CVAR   "cvar/"
+#define SH_MR_SLOT_HOOK   "hook/"
+
+/* 1 when `slot` reads as "<type>/<decl name>/<path>" (at least three '/'-separated parts of any length) or as one
+ * of the slot kinds above with a name after it: printable, no blank, quote or backslash. */
 int  sh_modregistry_slot_valid(const char *slot);
 /* The open map's choice for a slot (key NULL or "" removes it), recorded in the map's manifest and given to the
  * serving index, which recomputes the map's generated files. Returns the bundles whose serving changed (>= 0), or -1

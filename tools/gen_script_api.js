@@ -217,6 +217,9 @@ ${en('sh_api_teardown', 'SH_API_TEARDOWN_', t.schema.teardown.map((x) => x.name)
 ${en('sh_api_compose', 'SH_API_COMPOSE_', t.schema.compose.map((x) => x.name), 'SH_API_COMPOSE_COUNT')}
 /* The keyed hook bus: on.<name>(key, fn). */
 ${en('sh_script_hook_kind', 'SH_SCRIPT_HOOK_', engine.map((r) => r.name), 'SH_SCRIPT_HOOK_COUNT')}
+/* The hooks one handler answers (compose "exclusive"), for a reader that links no table: each name ends in a NUL,
+ * and an empty name ends the list. */
+#define SH_API_EXCLUSIVE_HOOKS ${engine.filter((r) => r.compose === 'exclusive').map((r) => `"${r.name}\\0"`).join(' ') || '""'}
 /* The handlers a script registers per entityDef: on.<name>(entitydef, fn). */
 ${en('sh_api_entity_hook', 'SH_API_EHOOK_', entity.map((r) => r.name), 'SH_API_EHOOK_COUNT')}
 typedef struct sh_api_kind_info {

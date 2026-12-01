@@ -28,6 +28,7 @@
 #include "prefab_mods.h"
 #include "timeline_tile.h"
 #include "modserve.h"
+#include "modregistry.h"
 #include "modswf.h"
 #include "modsound.h"
 #include "modbankinfo.h"
@@ -46,6 +47,7 @@
 #include "modprog.h"
 #include "sdk.h"
 #include "sdk_runtime.h"
+#include "sdk_speech.h"
 #include "modpublished.h"
 #include "modlobby.h"
 #include "modpublish.h"
@@ -141,6 +143,16 @@ static int boot_composition_whole(const char *build)
 }
 
 /* Record each named feature off when an install reported failure. */
+/* The open map's choice of the mod that answers a hook only one handler can (modregistry.h SH_MR_SLOT_HOOK). */
+static int script_hook_choice(const char *hook, char *salt, size_t cap, long *revision)
+{
+    char slot[96];
+    if (revision) *revision = sh_modserve_scope_choice_revision();
+    if (!hook) return 0;
+    _snprintf_s(slot, sizeof slot, _TRUNCATE, SH_MR_SLOT_HOOK "%s", hook);
+    return sh_modserve_scope_choice(slot, salt, cap);
+}
+
 static int need(int installed, const char *why, const char *feature, const char *also, const char *more)
 {
     if (installed) return 1;
@@ -240,10 +252,16 @@ static void install_features(const sig_result *results, size_t db)
     sh_modserve_set_product_reader(sh_modprog_read);
     sh_mb_set_look_compiler(sh_look_compile_notes);
     sh_mb_set_sdk_compiler(sh_sdk_build_compile);
+    /* a speech decl is spoken once, when its mod is built: a played map holds the recorded line */
+    sh_mb_set_speech_baker(sh_sdk_speech_build);
     /* a Refresh leaves the build's closure graph whole: entering Play and pinning read no file again */
     sh_ms_set_build_listener(sh_unit_warm);
     /* and in Play a map's own mods serve what a published copy would carry (modserve.h, the Play view) */
     sh_modui_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
+    /* and the Files view says what each file of a mod travels with */
+    sh_modui_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
+    /* the mod a map chose for a hook only one handler answers is asked first */
+    sh_script_set_hook_choice(script_hook_choice);
     sh_sdk_runtime_install();                         /* the script calls that play them */
     /* A new serving table may change a module's shipped navigation. */
     sh_modserve_set_index_listener(sh_nav_bake_invalidate_sources);

@@ -83,8 +83,12 @@ int main(void)
     req("entities/boss.decl", "generated/decls/entitydef/mods/abcdefgh/boss.decl");
     req("decls/sound/machines/titan_beam_2.decl", "generated/decls/sound/mods/abcdefgh/machines/titan_beam_2.decl");
     name("decls/sound/machines/titan_beam_2", "mods/abcdefgh/machines/titan_beam_2");
-    req("sounds/play_roar.decl", "generated/decls/sound/mods/abcdefgh/abcdefgh_play_roar.decl");
-    req("sounds/imp/play_roar.decl", "generated/decls/sound/mods/abcdefgh/imp/abcdefgh_play_roar.decl");
+    /* a sound's last part ends in the namespace: the game posts it as play_<last part> (the sound rules) */
+    req("sounds/roar.decl", "generated/decls/sound/mods/abcdefgh/roar_abcdefgh.decl");
+    req("sounds/imp/roar.decl", "generated/decls/sound/mods/abcdefgh/imp/roar_abcdefgh.decl");
+    name("sounds/imp/roar", "mods/abcdefgh/imp/roar_abcdefgh");
+    req("audio/lines/intro.wav", "mods/abcdefgh/audio/lines/intro.wav");
+    req("audio/lines/intro.decl", "mods/abcdefgh/audio/lines/intro.decl");
     req("sounds/boss.bnk", "sound/soundbanks/pc/abcdefgh_boss.bnk");
     req("images/rock.bimage", "generated/image/mods/abcdefgh/rock.bimage");
     req("atlases/decals/blood.bimage", "generated/decalatlas/mods/abcdefgh/blood.bimage");
@@ -129,7 +133,7 @@ int main(void)
     refused("material/body.decl", "is not one of a mod's folders");
     refused("assets/generated/decls/material/x.decl", "is not one of a mod's folders");
     refused("materials/body.txt", "holds .decl files");
-    refused("decls/sound/abcdefgh_hit.decl", "own sound event belongs in sounds/");
+    refused("decls/sound/hit_abcdefgh.decl", "own sound event belongs in sounds/");
     refused("sounds/music/boss.bnk", "goes in sounds/ itself");
     refused("native/generated/decls/material/mods/abcdefgh/x.decl", "native/ holds DOOM's own files the mod changes");
     /* a closure pointer to one of the product's own decls that names a mod (an SDK effect's emitter) is not a mod's */
