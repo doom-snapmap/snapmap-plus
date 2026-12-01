@@ -33,6 +33,15 @@ void sh_at_md6_free(sh_at_md6 *m);
 char *sh_at_build_registry(const char *salt, const char *const *names, int n, sh_ce_text_fn text, void *text_ctx,
                            sh_ce_line_fn warn, void *warn_ctx, int *oom);
 
+/* Returns the decl name of an md6Def pointer (NULL if unreadable). */
+typedef const char *(*sh_at_name_fn)(void *context, const void *model);
+
+/* 1 when `carrier` may answer tag lookups for host `model`: either `sh_ce_in_chain` holds, or both inheritance
+ * chains root at one of the stock first-person hands skeletons (`player/fp_hands.md6` / `player/fp_hands_d1.md6`),
+ * which share an identical joint layout across default, alternate, and classic-centered hands modes. */
+int sh_at_host_matches(const void *carrier, const void *model,
+                       sh_ce_parent_fn parent, sh_at_name_fn name, void *context);
+
 /* The tag-info lookup, build 13954591: `const void *f(const void *props, const char *prop, const char *tag)`.
  * `props` is the idList at host md6Def + 0x210 (0x148-byte rows, prop name char* at +0x10); the answer's int16 at
  * +0x1C is the joint (-1: none). SH_AT_STOLEN is the detour window; signatures[0] is this lookup. */

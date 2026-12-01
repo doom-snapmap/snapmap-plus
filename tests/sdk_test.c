@@ -629,9 +629,10 @@ static void test_archetypes(void)
     CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "model = \"meshes/door.bmodel\";") && has(x.out, "x = 1.5;"));
     release(&x);
 
-    /* type weapon (SWEP archetype) */
-    x = compile(WP, "{\n type weapon\n name \"Gauntlet\"\n slot 4\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "displayName = \"Gauntlet\";") && has(x.out, "weaponSlot = 4;"));
+    /* type weapon (real weapon-decl family compiler) */
+    x = compile(WP, "{\n type weapon\n name \"Pulse Sidearm\"\n slot 4\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "class = \"idSnapMapGameEntity_Spawner\";") &&
+          has(x.out, "useableComponentDecl = \"mods/abcdefgh/gauntlet\";"));
     release(&x);
 }
 

@@ -18,6 +18,7 @@
 #include "modbundle.h"
 #include "clip_events.h"
 #include "attach_tags.h"
+#include "hands_subweb.h"
 #include "modprog.h"    /* SH_MODPROG_CONTAINER: the render programs the product derives */
 #include "modlook.h"    /* sh_look_compile: the Graphics SDK's looks, checked and scanned as the engine reads them */
 #include "modsalt.h"
@@ -1790,6 +1791,7 @@ int sh_mb_logical_name(const char *r, char type[SH_MB_TYPE_CAP], char **name)
      * it is served when opened and checked with its program (mb_check_renderprogs). */
     if (sh_mb_bank_stem(r, NULL, 0)) cls = "soundBank";
     else if (sh_mb_script_request(r, NULL, NULL) > 0) cls = "script";
+    else if (mb_starts(r, "mods/") && strstr(r, "/hands_subweb/") && mb_ends(r, ".decl")) cls = "handsSubweb";
     else if (mb_ends(r, ".bmodel")) cls = "model";
     else if (mb_ends(r, ".bcm")) cls = "cm";
     else if (strstr(r, ".baas_") && !strchr(strstr(r, ".baas_"), '/')) cls = "aas";
@@ -4607,6 +4609,71 @@ static void mb_registry_attach_tags(sh_mb_bundle *b, const wchar_t *root, const 
     free(json);
 }
 
+/* The text of one hands_subweb fragment listed by author path (or engine request path). */
+static int mb_hs_read(void *context, const char *author_path, char **text, size_t *len, char **request)
+{
+    mb_ce_ctx *c = (mb_ce_ctx *)context;
+    size_t i;
+    *text = NULL;
+    *len = 0;
+    if (request) *request = NULL;
+    for (i = 0; i < c->b->file_count; i++) {
+        const sh_mb_file *f = &c->b->files[i];
+        wchar_t *wpath;
+        unsigned char *data;
+        if (!f->path || !f->request) continue;
+        if (!mb_ce_name_same(f->path, author_path) && !mb_ce_name_same(f->request, author_path)) continue;
+        if (f->absent || !c->root) return 0;
+        wpath = sh_mb_payload_wpath(c->root, f->path);
+        data = wpath ? mb_read_wfile(wpath, MB_ANY_SIZE, len) : NULL;
+        free(wpath);
+        data = mb_engine_text(c->b, data, len);
+        if (!data) return -1;
+        *text = (char *)data;
+        if (request) *request = sh_text(f->request);
+        return 1;
+    }
+    return 0;
+}
+
+/* registries "handsSubwebs": the author's "hands_subwebs" checked and recorded (hands_subweb.h). */
+static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const mbj *extra, mb_buf *o, int *first)
+{
+    const mbj *list = extra ? mbj_get(extra, "hands_subwebs") : NULL;
+    const char **paths;
+    char *json;
+    size_t i;
+    int n = 0, oom = 0;
+    mb_ce_ctx c;
+    if (!list) return;
+    if (list->t != MBJ_ARR) {
+        mb_warn(b, "mod.json \"hands_subwebs\" is not a list, so it was ignored. Write it as a list of relative "
+                "paths inside this mod, like \"hands_subwebs\": [\"decls/hands_subweb/example.decl\"].");
+        return;
+    }
+    if (!list->count) return;
+    paths = (const char **)calloc(list->count, sizeof *paths);
+    if (!paths) { mb_error(b, "out of memory"); return; }
+    for (i = 0; i < list->count; i++) {
+        const mbj *e = list->items[i];
+        if (!e || e->t != MBJ_STR || !e->n || strlen(e->s) != e->n || strchr(e->s, '"')) {
+            mb_warn(b, "mod.json \"hands_subwebs\" entry %zu is not a path string, so it was ignored.", i + 1);
+            continue;
+        }
+        paths[n++] = e->s;
+    }
+    c.b = b;
+    c.root = root;
+    json = n ? sh_hs_build_registry(b->id, paths, n, mb_hs_read, &c, mb_ce_warn, b, &oom) : NULL;
+    free((void *)paths);
+    if (oom) { free(json); mb_error(b, "out of memory"); return; }
+    if (!json) return;
+    mb_puts(o, *first ? "\"" SH_HS_REGISTRY_KEY "\":" : ",\"" SH_HS_REGISTRY_KEY "\":");
+    mb_puts(o, json);
+    *first = 0;
+    free(json);
+}
+
 static void mb_registries(sh_mb_bundle *b, const wchar_t *root)
 {
     mb_buf o = {0};
@@ -4627,6 +4694,7 @@ static void mb_registries(sh_mb_bundle *b, const wchar_t *root)
         any = 1;
     }
     if (any) { mb_put(&o, "]", 1); first = 0; }
+    mb_registry_hands_subwebs(b, root, extra, &o, &first); /* then "handsSubwebs" */
     strings = extra ? mbj_get(extra, "strings") : NULL;
     en = strings && strings->t == MBJ_OBJ ? mbj_get(strings, "en") : NULL;
     if (en && en->t == MBJ_OBJ && en->count) {
@@ -6417,8 +6485,9 @@ int sh_mb_pixel_kind(const char *request)
 /* A decl the SDK's compilers or the look compiler are given (mb_check_files): never answered from the cache. */
 static int mb_compiled_type(const char *ptype)
 {
-    return !strcmp(ptype, "material") || !strcmp(ptype, "material2") || !strcmp(ptype, "fx") || !strcmp(ptype, "env") ||
-           !strcmp(ptype, "gorewounds") || !strcmp(ptype, "entitydef");
+    return !_stricmp(ptype, "material") || !_stricmp(ptype, "material2") || !_stricmp(ptype, "fx") ||
+           !_stricmp(ptype, "env") || !_stricmp(ptype, "gorewounds") || !_stricmp(ptype, "entitydef") ||
+           !_stricmp(ptype, "weapon");
 }
 
 static int mb_time_cmp(const void *a, const void *b) { return strcmp(((const mb_time *)a)->path, ((const mb_time *)b)->path); }
@@ -7080,7 +7149,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
 {
     char ns_decl[SH_MB_ID_MAX + 8], ns_raw[SH_MB_ID_MAX + 8];
     mb_req_index own = { NULL, 0 };
-    mb_names absent_own = { NULL, 0 };
+    mb_names absent_own = { NULL, 0 }, synth = { NULL, 0 };
     const sh_mb_stock_ops *stock = mb_stock();
     mb_scripts scripts;
     mb_spell spell;
@@ -7161,7 +7230,8 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
         full = sh_mb_payload_wpath(root, f->path);
         if (!full) { mb_error(b, "out of memory"); continue; }
 
-        if (known && (f->is_decl || f->is_module ? known->kind == 'd' && !mb_compiled_type(f->ptype)
+        if (known && (f->is_decl || f->is_module || (f->ptype && !strcmp(f->ptype, "handsSubweb"))
+                      ? known->kind == 'd' && !mb_compiled_type(f->ptype)
                       : mb_ends(f->request, ".bnk") ? known->kind == 'k'
                       : known->kind == 'b' && sh_mb_script_request(f->request, NULL, NULL) <= 0)) {
             /* Unchanged since a build read it: what that build learned stands. */
@@ -7191,7 +7261,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             cache->of[i] = known;
             cache->hit[i] = 1;
             cache->hits++;
-        } else if (f->is_decl || f->is_module) {
+        } else if (f->is_decl || f->is_module || (f->ptype && !strcmp(f->ptype, "handsSubweb"))) {
             size_t len = 0;
             unsigned char *text = mb_read_wfile(full, MB_ANY_SIZE, &len);
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
@@ -7207,6 +7277,11 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                 mb_error(b, "%s is not a well-formed decl (unbalanced braces, quotes or comments, or a NUL byte)", f->path);
             } else if (f->is_module) {
                 /* A module's entity texts are quoted strings: nothing to scan. */
+            } else if (f->ptype && !strcmp(f->ptype, "handsSubweb")) {
+                mb_need_ctx nc = { f, 0, b };
+                mb_scan_refs("animWeb", text, len, mb_optional_need, mb_need_cb, &nc);
+                if (nc.oom) mb_error(b, "out of memory");
+                qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
             } else {
                 mb_need_ctx nc = { f, 0, b };
                 mb_bare_ctx bc = { b, f };
@@ -7242,7 +7317,19 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                         if (e) *e = 0;
                         if (sp && (!e || sp < e)) {
                             *sp = 0;
-                            mb_need_cb(&nc, n, sp + 1, strlen(sp + 1));
+                            if (!strcmp(n, "provides")) {
+                                char *sp2 = strchr(sp + 1, ' ');
+                                if (sp2) {
+                                    char *cand[SH_MB_NEED_REQUESTS];
+                                    int nc2, ci;
+                                    *sp2 = 0;
+                                    nc2 = sh_mb_need_requests(sp + 1, sp2 + 1, cand, SH_MB_NEED_REQUESTS);
+                                    for (ci = 0; ci < nc2; ci++) mb_names_add(&synth, cand[ci]);
+                                    sh_mb_requests_free(cand, nc2);
+                                }
+                            } else {
+                                mb_need_cb(&nc, n, sp + 1, strlen(sp + 1));
+                            }
                         }
                         n = e ? e + 1 : NULL;
                     }
@@ -7459,13 +7546,20 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                     b->stock_bytes += b->files[i].size;
                 }
             free(own.req);
-            own.req = (const char **)malloc(sizeof(char *) * b->file_count);
+            own.req = (const char **)malloc(sizeof(char *) * (b->file_count + synth.n));
             own.n = 0;
-            if (!own.req) { mb_error(b, "out of memory"); mb_scripts_free(&scripts); return; }
-            for (i = 0; i < b->file_count; i++) own.req[i] = b->files[i].request;
-            own.n = b->file_count;
+            if (!own.req) { mb_error(b, "out of memory"); mb_names_free(&synth); mb_scripts_free(&scripts); return; }
+            for (i = 0; i < b->file_count; i++) own.req[own.n++] = b->files[i].request;
+            for (i = 0; i < synth.n; i++) own.req[own.n++] = synth.v[i];
             qsort(own.req, own.n, sizeof(char *), mb_req_cmp);
         }
+    }
+    if (synth.n && own.n == b->file_count) {
+        const char **grown = (const char **)realloc((void *)own.req, sizeof(char *) * (b->file_count + synth.n));
+        if (!grown) { mb_error(b, "out of memory"); mb_names_free(&synth); mb_scripts_free(&scripts); free(own.req); return; }
+        own.req = grown;
+        for (i = 0; i < synth.n; i++) own.req[own.n++] = synth.v[i];
+        qsort(own.req, own.n, sizeof(char *), mb_req_cmp);
     }
 
     /* Needs: own files, then installed bundles, then the game. */
@@ -7536,6 +7630,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
     mb_classify_all(b);
     mb_derive_edits(b, root, &absent_own);
     mb_names_free(&absent_own);
+    mb_names_free(&synth);
     mb_registries(b, root);
     mb_report(b);
     free(own.req);

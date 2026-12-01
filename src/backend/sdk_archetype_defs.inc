@@ -70,26 +70,6 @@ static const sh_sdk_archetype_field k_arch_volume_fields[] = {
     { "toybox",   NULL,                             NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }
 };
 
-static const sh_sdk_archetype_field k_arch_weapon_fields[] = {
-    { "name",        "displayName",          NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_TITLE,    0, 0 },
-    { "base",        NULL,                   NULL, SH_ARCH_FT_DECL,   NULL, NULL,         SH_ARCH_FF_INHERIT,       0, 0 },
-    { "base_weapon", NULL,                   NULL, SH_ARCH_FT_DECL,   NULL, NULL,         SH_ARCH_FF_INHERIT,       0, 0 },
-    { "model",       "thirdPersonModel",     NULL, SH_ARCH_FT_DECL,   NULL, NULL,         SH_ARCH_FF_NONE,          0, 0 },
-    { "viewmodel",   "firstPersonModel",     NULL, SH_ARCH_FT_DECL,   NULL, NULL,         SH_ARCH_FF_NONE,          0, 0 },
-    { "worldmodel",  "thirdPersonModel",     NULL, SH_ARCH_FT_DECL,   NULL, NULL,         SH_ARCH_FF_NONE,          0, 0 },
-    { "damage",      "weaponFeedbackDamage", NULL, SH_ARCH_FT_DECL,   NULL, "damage",     SH_ARCH_FF_NONE,          0, 0 },
-    { "ammo",        "ammoDecl",             NULL, SH_ARCH_FT_DECL,   NULL, "ammo",       SH_ARCH_FF_NONE,          0, 0 },
-    { "fire_rate",   "fireRate",             NULL, SH_ARCH_FT_NUMBER, NULL, NULL,         SH_ARCH_FF_POSITIVE,      0, 0 },
-    { "slot",        "weaponSlot",           NULL, SH_ARCH_FT_INT,    NULL, NULL,         SH_ARCH_FF_RANGE,         0, 9 },
-    { "projectile",  "projectileDecl",       NULL, SH_ARCH_FT_DECL,   NULL, "projectile", SH_ARCH_FF_NONE,          0, 0 },
-    { "fx",          "weaponFX",             NULL, SH_ARCH_FT_DECL,   NULL, "fx",         SH_ARCH_FF_NONE,          0, 0 },
-    { "sound",       "startSound",           NULL, SH_ARCH_FT_DECL,   NULL, "sound",      SH_ARCH_FF_NONE,          0, 0 },
-    { "description", NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_DESC,     0, 0 },
-    { "category",    NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_CATEGORY, 0, 0 },
-    { "icon",        NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_ICON,     0, 0 },
-    { "toybox",      NULL,                   NULL, SH_ARCH_FT_BOOL,   NULL, NULL,         SH_ARCH_FF_META_TOYBOX,   0, 0 }
-};
-
 static const sh_sdk_archetype_field k_arch_pickup_fields[] = {
     { "name",           "spawnerEntityPair.displayName",  NULL, SH_ARCH_FT_STRING, NULL,   NULL,        SH_ARCH_FF_META_TITLE,    0, 0 },
     { "base",           NULL,                             NULL, SH_ARCH_FT_DECL,   NULL,   NULL,        SH_ARCH_FF_INHERIT,       0, 0 },
@@ -223,20 +203,6 @@ static const sh_sdk_archetype k_sdk_archetypes[] = {
             "#str_snapentity_category_volumes",
             "textures/guis/snapmaps/entity_icons/volume/blocking",
             "SNAP_ENTITY_PLACE_AIR SNAP_ENTITY_PLACE_AIR_UNALIGNED",
-            1
-        }
-    },
-    {
-        "weapon",
-        "weapon/player/coop/loadout/pistol_mp_base",
-        NULL,
-        ARCH_FIELDS(k_arch_weapon_fields),
-        {
-            "weapons/weapon_base",
-            "#str_snapentity_metacategory_toybox",
-            "#str_snapentity_category_weapons",
-            "textures/guis/snapmaps/entity_icons/weapons/combat_shotgun_mp_base",
-            "SNAP_ENTITY_PLACE_FLOOR",
             1
         }
     },

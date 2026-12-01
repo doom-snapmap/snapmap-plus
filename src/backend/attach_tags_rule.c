@@ -170,4 +170,36 @@ char *sh_at_build_registry(const char *salt, const char *const *names, int n, sh
     return out.p;
 }
 
-/* Returns a JSON string's text when it has no escapes, NULL for anything else. */
+static int at_is_fp_hands_root(const char *name)
+{
+    if (!name || !name[0]) return 0;
+    return sh_path_eq(name, "player/fp_hands.md6") || sh_path_eq(name, "player/fp_hands_d1.md6");
+}
+
+static const void *at_root_of(const void *model, sh_ce_parent_fn parent, void *context)
+{
+    const void *cur = model, *p = NULL;
+    int hops;
+    for (hops = 0; hops < 16; hops++) {
+        if (!parent(context, cur, &p)) return NULL;
+        if (!p || p == cur) return cur;
+        cur = p;
+    }
+    return cur;
+}
+
+int sh_at_host_matches(const void *carrier, const void *model,
+                       sh_ce_parent_fn parent, sh_at_name_fn name, void *context)
+{
+    const void *c_root, *m_root;
+    const char *c_name, *m_name;
+    if (!carrier || !model || !parent) return 0;
+    if (sh_ce_in_chain(carrier, model, parent, context)) return 1;
+    if (!name) return 0;
+    c_root = at_root_of(carrier, parent, context);
+    m_root = at_root_of(model, parent, context);
+    if (!c_root || !m_root) return 0;
+    c_name = name(context, c_root);
+    m_name = name(context, m_root);
+    return at_is_fp_hands_root(c_name) && at_is_fp_hands_root(m_name);
+}

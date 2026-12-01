@@ -7442,6 +7442,214 @@ static void test_decal_atlas_lifetime(void)
     sh_modserve_attrib_reset();
 }
 
+#include "hands_subweb.h"
+
+static const char HS_STOCK_MP[] =
+"{\n"
+"\tprops {\n"
+"\t\tmodelInfos {\n"
+"\t\t\t\"zion/player/human/base/mp.md6\" \"\"\n"
+"\t\t\t\"zion/objects/weapons/stock_a.md6\" \"\"\n"
+"\t\t}\n"
+"\t}\n"
+"\tsubWebs {\n"
+"\t\tsubWeb \"stock_one\" {\n"
+"\t\t\tnode \"idle\" { blendTrees { tree { modelIndex 0 } tree { modelIndex 1 } } }\n"
+"\t\t}\n"
+"\t}\n"
+"}\n";
+
+static const char HS_STOCK_D1[] =
+"{\n"
+"\tprops {\n"
+"\t\tmodelInfos {\n"
+"\t\t\t\"zion/player/human/base/mp.md6\" \"\"\n"
+"\t\t\t\"zion/objects/weapons/stock_a.md6\" \"\"\n"
+"\t\t}\n"
+"\t}\n"
+"\tsubWebs {\n"
+"\t\tsubWeb \"stock_one_d1\" {\n"
+"\t\t\tnode \"idle\" { blendTrees { tree { modelIndex 0 } tree { modelIndex 1 } } }\n"
+"\t\t}\n"
+"\t}\n"
+"}\n";
+
+static int hs_stock_id(void *ctx, const char *req, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    const char *src = NULL;
+    (void)ctx;
+    if (!_stricmp(req, SH_HS_TARGET_MP)) src = HS_STOCK_MP;
+    else if (!_stricmp(req, SH_HS_TARGET_MP_D1)) src = HS_STOCK_D1;
+    else return SH_MB_STOCK_ABSENT;
+    sh_mb_sha256_hex(src, strlen(src), sha);
+    if (size) *size = strlen(src);
+    return SH_MB_STOCK_OK;
+}
+
+static int hs_stock_read(void *ctx, const char *req, const char *sha, unsigned char **bytes, size_t *len)
+{
+    const char *src = NULL;
+    unsigned char *buf;
+    (void)ctx;
+    (void)sha;
+    if (!_stricmp(req, SH_HS_TARGET_MP)) src = HS_STOCK_MP;
+    else if (!_stricmp(req, SH_HS_TARGET_MP_D1)) src = HS_STOCK_D1;
+    else return SH_MB_STOCK_ABSENT;
+    *len = strlen(src);
+    buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len + 1);
+    if (!buf) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(buf, src, *len + 1);
+    *bytes = buf;
+    return SH_MB_STOCK_OK;
+}
+
+static void hs_write_str(const char *path, const char *s)
+{
+    write_file(path, s, strlen(s));
+}
+
+static int hs_stock_exists(void *ctx, const char *req)
+{
+    (void)ctx;
+    return !_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_MP_D1) ? 1 : 0;
+}
+
+static void test_hands_subweb_modserve(void)
+{
+    char top[MAX_PATH], root[MAX_PATH], dir_a[MAX_PATH], dir_b[MAX_PATH], p[MAX_PATH];
+    char *slash, *why = NULL;
+    sh_mb_bundle ba, bb;
+    sh_mb_stock_ops sops;
+    sh_mb_resolver res;
+    sh_modserve_hit hit;
+    char text[4096];
+    const char *one[1], *both[2];
+
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\hs_mods", top);
+    _snprintf_s(dir_a, sizeof dir_a, _TRUNCATE, "%s\\mod_alpha", root);
+    _snprintf_s(dir_b, sizeof dir_b, _TRUNCATE, "%s\\mod_beta", root);
+    mkdirs(dir_a);
+    mkdirs(dir_b);
+
+    /* Mod A */
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\meshes", dir_a); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\hands_subweb", dir_a); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\mod.json", dir_a);
+    hs_write_str(p, "{\"name\":\"Mod Alpha\",\"hands_subwebs\":[\"decls/hands_subweb/alpha.decl\"]}\n");
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\meshes\\alpha_gun.md6.decl", dir_a);
+    hs_write_str(p, "{\n\tinit { }\n}\n");
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\hands_subweb\\alpha.decl", dir_a);
+    hs_write_str(p,
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"meshes/alpha_gun.md6\" \"\"\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"alpha_web\" {\n"
+        "\t\t\tnode \"idle\" { blendTrees { tree { modelIndex 0 } tree { modelIndex 1 } } }\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n");
+
+    /* Mod B */
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\meshes", dir_b); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\hands_subweb", dir_b); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\mod.json", dir_b);
+    hs_write_str(p, "{\"name\":\"Mod Beta\",\"hands_subwebs\":[\"decls/hands_subweb/beta.decl\"]}\n");
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\meshes\\beta_gun.md6.decl", dir_b);
+    hs_write_str(p, "{\n\tinit { }\n}\n");
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\hands_subweb\\beta.decl", dir_b);
+    hs_write_str(p,
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"meshes/beta_gun.md6\" \"\"\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"beta_web\" {\n"
+        "\t\t\tnode \"idle\" { blendTrees { tree { modelIndex 0 } tree { modelIndex 1 } } }\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n");
+
+    memset(&sops, 0, sizeof sops);
+    sops.identify = hs_stock_id;
+    sops.read = hs_stock_read;
+    sh_mb_set_stock_ops(&sops);
+    memset(&res, 0, sizeof res);
+    res.stock = hs_stock_exists;
+    memset(&ba, 0, sizeof ba);
+    memset(&bb, 0, sizeof bb);
+
+    if (!sh_mb_build(dir_a, "hsmodaaa", &res, &ba) || ba.errors)
+        fprintf(stderr, "  hs ba build err=%u cause=%s\n", ba.errors, ba.first_cause ? ba.first_cause : "(none)");
+    CHECK(ba.errors == 0 && ba.hash[0] != 0);
+    CHECK(ba.registries && strstr(ba.registries, "\"handsSubwebs\"") &&
+          strstr(ba.registries, "mods/hsmodaaa/alpha_gun.md6") &&
+          strstr(ba.registries, "\"alpha_web\""));
+    CHECK(sh_mb_write(&ba, dir_a, &why) == 1);
+    free(why); why = NULL;
+
+    if (!sh_mb_build(dir_b, "hsmodbbb", &res, &bb) || bb.errors)
+        fprintf(stderr, "  hs bb build err=%u cause=%s\n", bb.errors, bb.first_cause ? bb.first_cause : "(none)");
+    CHECK(bb.errors == 0 && bb.hash[0] != 0);
+    CHECK(bb.registries && strstr(bb.registries, "\"handsSubwebs\"") &&
+          strstr(bb.registries, "mods/hsmodbbb/beta_gun.md6") &&
+          strstr(bb.registries, "\"beta_web\""));
+    CHECK(sh_mb_write(&bb, dir_b, &why) == 1);
+    free(why); why = NULL;
+
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 2);
+
+    /* Vanilla map scope: no hands_subweb mods declared -> stock served untouched (no hit) */
+    sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP, &hit));
+    CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP_D1, &hit));
+
+    /* Single-mod scope (Mod A): both fp_hands_mp and fp_hands_mp_d1 composed with index 2 */
+    one[0] = ba.hash;
+    sh_modserve_scope_set(one, 1, 1);
+    text[0] = 0;
+    CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1);
+    CHECK(strstr(text, "\"mods/hsmodaaa/alpha_gun.md6\" \"\"\t// modelIndex 2") != NULL);
+    CHECK(strstr(text, "subWeb \"alpha_web\"") != NULL);
+    CHECK(strstr(text, "tree { modelIndex 0 } tree { modelIndex 2 }") != NULL);
+    CHECK(strstr(text, "subWeb \"beta_web\"") == NULL);
+    text[0] = 0;
+    CHECK(open_text(SH_HS_TARGET_MP_D1, text, sizeof text) == 1);
+    CHECK(strstr(text, "subWeb \"stock_one_d1\"") != NULL);
+    CHECK(strstr(text, "subWeb \"alpha_web\"") != NULL);
+
+    /* Two-mod scope (Mod A + Mod B): seamless composition with non-colliding indices 2 and 3 */
+    both[0] = ba.hash;
+    both[1] = bb.hash;
+    sh_modserve_scope_set(both, 2, 1);
+    text[0] = 0;
+    CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1);
+    CHECK(strstr(text, "\"mods/hsmodaaa/alpha_gun.md6\" \"\"\t// modelIndex 2") != NULL);
+    CHECK(strstr(text, "\"mods/hsmodbbb/beta_gun.md6\" \"\"\t// modelIndex 3") != NULL);
+    {
+        const char *sa = strstr(text, "subWeb \"alpha_web\"");
+        const char *sb = strstr(text, "subWeb \"beta_web\"");
+        CHECK(sa && sb && sa < sb);
+        CHECK(sa && strstr(sa, "tree { modelIndex 0 } tree { modelIndex 2 }") != NULL);
+        CHECK(sb && strstr(sb, "tree { modelIndex 0 } tree { modelIndex 3 }") != NULL);
+    }
+
+    /* Back to vanilla map: zero bleed */
+    sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP, &hit));
+
+    sh_modserve_scope_enable(0);
+    sh_mb_set_stock_ops(NULL);
+    sh_mb_free(&ba);
+    sh_mb_free(&bb);
+    printf("-- additive hands_subwebs: builds, composes across mods onto fp_hands_mp/d1, zero vanilla bleed\n");
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -7525,6 +7733,7 @@ int main(void)
     test_store_root_utf8();
     test_placed_captions();
     test_plan_cycle();
+    test_hands_subweb_modserve();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

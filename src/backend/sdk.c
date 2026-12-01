@@ -13,6 +13,7 @@
 #include "modenemy.h"
 #include "sdk_archetypes.h"
 #include "sdk_logic_node.h"
+#include "sdk_weapon.h"
 #include "sdkparse.h"
 #include "sdkvalues.h"
 #include "modserve.h"
@@ -38,6 +39,7 @@ static const char *sh_sdk_decl_type(const char *path)
     if (!_strnicmp(t, "env/", 4)) return "env";
     if (!_strnicmp(t, "gorewounds/", 11)) return "gorewounds";
     if (!_strnicmp(t, "entitydef/", 10)) return "entitydef";
+    if (!_strnicmp(t, "weapon/", 7)) return "weapon";
     return NULL;
 }
 
@@ -89,10 +91,15 @@ static int sdk_compile(const char *path, const char *text, size_t len, char **ou
     if (!strcmp(type, "fx")) return sh_effect_compile(path, text, len, out, out_len, why, why_len, notes, needs);
     if (!strcmp(type, "env")) return sh_env_compile(path, text, len, out, out_len, why, why_len, needs, notes);
     if (!strcmp(type, "gorewounds")) return sh_wound_compile(path, text, len, out, out_len, why, why_len);
+    if (!strcmp(type, "weapon")) return sh_sdk_weapon_compile(path, text, len, out, out_len, why, why_len, needs);
     if (!strcmp(type, "entitydef")) {
         char kind[32];
-        if (sdk_first_type(text, len, kind, sizeof kind) && !strcmp(kind, "logic_node"))
-            return sh_sdk_logic_node_compile(path, text, len, out, out_len, why, why_len, needs);
+        if (sdk_first_type(text, len, kind, sizeof kind)) {
+            if (!strcmp(kind, "logic_node"))
+                return sh_sdk_logic_node_compile(path, text, len, out, out_len, why, why_len, needs);
+            if (!strcmp(kind, "weapon"))
+                return sh_sdk_weapon_compile(path, text, len, out, out_len, why, why_len, needs);
+        }
         {
             int ar = sh_sdk_archetypes_compile(path, text, len, out, out_len, why, why_len, needs);
             if (ar != SH_LOOK_SAME) return ar;
@@ -264,6 +271,145 @@ void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *defa
             free(nn);
         }
         sh_sdk_logic_node_free(&res);
+        return;
+    }
+
+    if (!strcmp(kind, "weapon")) {
+        sh_weapon_result res;
+        char why[256] = "";
+        int r = sh_sdk_weapon_build(request, text, len, &res, why, sizeof why, NULL);
+        if (r == SH_LOOK_CHANGED) {
+            char req_buf[288];
+            sh_modserve_gen_decl d;
+            size_t i;
+
+            /* 1. Primary `weapon` decl (`generated/decls/weapon/<name>.decl`). */
+            snprintf(req_buf, sizeof req_buf, "generated/decls/weapon/%s.decl", res.weapon_name);
+            memset(&d, 0, sizeof d);
+            d.request = req_buf;
+            d.text = res.weapon_text;
+            (void)add_decl(ctx, &d);
+
+            /* 2. Companion pickup chain + Toybox row when `toybox` is enabled. */
+            if (res.toybox) {
+                const char *prop_nt = "weapon", *prop_nn = res.weapon_name;
+                const char *pk_nt = "propItem", *pk_nn = res.weapon_name;
+                const char *row_nt[5] = { "entityDef", "weapon", "propItem", "entityDef", "entityDef" };
+                const char *row_nn[5] = { res.weapon_name, res.weapon_name, res.weapon_name,
+                                          res.pickup_name, res.drop_name };
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/propitem/%s.decl", res.weapon_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.propitem_text;
+                d.need_types = &prop_nt;
+                d.need_names = &prop_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", res.pickup_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.pickup_text;
+                d.need_types = &pk_nt;
+                d.need_names = &pk_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", res.drop_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.drop_text;
+                d.need_types = &pk_nt;
+                d.need_names = &pk_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/snapeditorentitydef/%s.decl", res.weapon_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.sedef_text;
+                d.need_types = row_nt;
+                d.need_names = row_nn;
+                d.need_count = 5;
+                (void)add_decl(ctx, &d);
+            }
+
+            /* 3. Optional `mod <id>` variant `weapon` decls (and companion pickup chains when toybox). */
+            for (i = 0; i < res.nvariants; i++) {
+                const sh_wpn_variant *v = &res.variants[i];
+                const char *par_nt = "weapon", *par_nn = res.weapon_name;
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/weapon/%s.decl", v->weapon_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = v->weapon_text;
+                d.need_types = &par_nt;
+                d.need_names = &par_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+
+                if (v->toybox) {
+                    const char *vp_nt = "weapon", *vp_nn = v->weapon_name;
+                    const char *vpk_nt = "propItem", *vpk_nn = v->weapon_name;
+                    const char *vsp_nt[3] = { "propItem", "entityDef", "entityDef" };
+                    const char *vsp_nn[3] = { v->weapon_name, v->pickup_name, v->drop_name };
+                    const char *vrow_nt[2] = { "entityDef", "weapon" };
+                    const char *vrow_nn[2] = { v->weapon_name, v->weapon_name };
+
+                    snprintf(req_buf, sizeof req_buf, "generated/decls/propitem/%s.decl", v->weapon_name);
+                    memset(&d, 0, sizeof d);
+                    d.request = req_buf;
+                    d.text = v->propitem_text;
+                    d.need_types = &vp_nt;
+                    d.need_names = &vp_nn;
+                    d.need_count = 1;
+                    (void)add_decl(ctx, &d);
+
+                    snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", v->pickup_name);
+                    memset(&d, 0, sizeof d);
+                    d.request = req_buf;
+                    d.text = v->pickup_text;
+                    d.need_types = &vpk_nt;
+                    d.need_names = &vpk_nn;
+                    d.need_count = 1;
+                    (void)add_decl(ctx, &d);
+
+                    snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", v->drop_name);
+                    memset(&d, 0, sizeof d);
+                    d.request = req_buf;
+                    d.text = v->drop_text;
+                    d.need_types = &vpk_nt;
+                    d.need_names = &vpk_nn;
+                    d.need_count = 1;
+                    (void)add_decl(ctx, &d);
+
+                    snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", v->weapon_name);
+                    memset(&d, 0, sizeof d);
+                    d.request = req_buf;
+                    d.text = v->spawner_text;
+                    d.need_types = vsp_nt;
+                    d.need_names = vsp_nn;
+                    d.need_count = 3;
+                    (void)add_decl(ctx, &d);
+
+                    snprintf(req_buf, sizeof req_buf, "generated/decls/snapeditorentitydef/%s.decl", v->weapon_name);
+                    memset(&d, 0, sizeof d);
+                    d.request = req_buf;
+                    d.text = v->sedef_text;
+                    d.need_types = vrow_nt;
+                    d.need_names = vrow_nn;
+                    d.need_count = 2;
+                    (void)add_decl(ctx, &d);
+                }
+            }
+
+            if (add_string) {
+                for (i = 0; i < res.nstrings; i++)
+                    (void)add_string(ctx, res.strings[i].key, res.strings[i].text);
+            }
+        }
+        sh_sdk_weapon_free(&res);
         return;
     }
 

@@ -256,6 +256,15 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         free(p);
         return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
     }
+    if (ma_starts(p, "decls/hands_subweb/")) {
+        if (!ma_ends(p, n, ".decl") || n <= 24) {
+            free(p);
+            return ma_fail(cause, "%s: decls/hands_subweb/ holds hands subweb fragment decls (.decl)", path, NULL);
+        }
+        *request = sh_textf("mods/%s/hands_subweb/%s", salt, p + 19);
+        free(p);
+        return *request ? 1 : ma_fail(cause, "out of memory", NULL, NULL);
+    }
     if (ma_starts(p, "decls/")) {        char *type = p + 6, *tslash = strchr(type, '/');
         if (!tslash || tslash == type || !tslash[1]) {
             free(p);
@@ -334,6 +343,7 @@ char *sh_ma_path(const char *salt, const char *request)
     _snprintf_s(own, sizeof own, _TRUNCATE, "mods/%s/", salt);
     ol = strlen(own);
     if (ma_starts(r, own) && ma_starts(r + ol, "scripts/")) return sh_text(r + ol);
+    if (ma_starts(r, own) && ma_starts(r + ol, "hands_subweb/")) return sh_textf("decls/hands_subweb/%s", r + ol + 13);
     if (ma_starts(r, own) && ma_starts(r + ol, "audio/")) return sh_text(r + ol);
     if (ma_starts(r, own) && ma_starts(r + ol, "sound/") && ma_ends(r, strlen(r), ".wav")) return sh_textf("sounds/%s", r + ol + 6);
     if (ma_starts(r, "sound/soundbanks/pc/") && !_strnicmp(r + 20, salt, strlen(salt)) && r[20 + strlen(salt)] == '_' &&
@@ -403,6 +413,8 @@ char *sh_ma_engine_name(const char *salt, const char *name, size_t n)
         return sh_textf("mods/%s/%.*s", salt, (int)rn, rest);
     }
     if (n > 7 && !_strnicmp(name, "sounds/", 7)) return ma_sound_name("", salt, name + 7, n - 7, 0);
+    if (n > 19 && !_strnicmp(name, "decls/hands_subweb/", 19))
+        return sh_textf("mods/%s/hands_subweb/%.*s", salt, (int)(n - 19), name + 19);
     if (n > 6 && !_strnicmp(name, "decls/", 6)) {
         const char *type = name + 6, *ts = memchr(type, '/', n - 6);
         if (!ts || ts == type || (size_t)(ts + 1 - name) >= n) return NULL;
