@@ -134,9 +134,8 @@ one format, 3, with one row shape in its `mods` part; a prefab's member also
 holds its description, tags and summary (see [Prefabs that name
 mods](#prefabs-that-name-mods)). The grammar is described once, in
 `src/backend/map_carrier.h`; `map_carrier.c` finds, reads, strips and writes it
-as text. A member in format 2 is read part for part as the current one, with
-the row shape format 2 wrote, and the next write of any part writes the member
-in format 3. The engine's typeinfo deserializer ignores an undeclared member with
+as text. Format 3 is the only format read or written: a member of any other
+format is malformed, so none of its parts is read. The engine's typeinfo deserializer ignores an undeclared member with
 no log and its serializer cannot write one; every transport (cloud save,
 publish upload, download, Save to My Downloaded Maps, a lobby joiner's fetch)
 moves the saved bytes unchanged, and a vanilla editor save drops the member.
@@ -144,7 +143,9 @@ moves the saved bytes unchanged, and a vanilla editor save drops the member.
 When the editor opens a map, the `DeserializeFromJson` detour calls `prepare_map_buffer` for My Maps, published and lobby downloads, and rawmaps. It indexes the root carrier once. The settings, navigation and mod readers borrow their value spans until the detour returns. The strip step uses the same recorded member offsets to produce the bytes handed to the engine. The reader checks whether the text is in an
 earlier shape: a `variables.string` name in one of the families earlier builds
 wrote (`smpkg.`, `smpbind.`, `smpref.`, `smpmod1.`, `smpprod1.`,
-`smp.render.v1`, `smp.bounds.v1`, `smnav1.`), a format-1 member,
+`smp.render.v1`, `smp.bounds.v1`, `smnav1.`), a member of an earlier format
+(1, which releases wrote, or 2, which only unreleased builds wrote) that holds
+a setting, a navigation set or a mod row,
 or a member row naming an `id`
 or a `bundle`. For a local save the reader first checks for the installer's consented vanilla
 conversion as described below. An earlier map still reaching this point is refused: the engine never
@@ -878,11 +879,11 @@ These backend files share the work:
   local row's `roots`; a pinned row says it with nothing but the map root among
   its units, or with `"roots":["map"]` beside them when it also places
   something (a pin gives every row of a mod its map unit, so that unit alone
-  does not say the map chose the mod map-wide). The reader also takes the row
-  shape format 2 wrote (`"objects"` and `"whole"` for `"units"`, the whole
-  mod's unit read as the map root's; `"names"` and `"attached"` for `"roots"`;
-  `"*"` among `"unavailable"` for `map`), and every write is the current
-  shape. `name` is the author's, for display. A mod has no version: no player
+  does not say the map chose the mod map-wide). This is the one row shape: a
+  row with a member only an unreleased build wrote (`"names"`, `"attached"`,
+  `"objects"`, `"whole"`: `SH_MODMANIFEST_RETIRED_MEMBERS`) does not parse,
+  since reading it without that member would read another row than the one
+  saved. `name` is the author's, for display. A mod has no version: no player
   or author sees or sets one. Every row may carry
   `"labels": {"<placed name>": "<the name the author sees>"}`, the Toybox row
   name of each placed object (display only, like `name`): a save writes it from
@@ -5467,10 +5468,11 @@ counts, dropped wires and references, AI Navigation boxes, environments, the
 footprint and each module's box) and is absent for an object prefab. The block
 is inserted as `,\n"snapmap-plus":{...}` right after the last engine member, so
 removing that span gives back the engine's bytes exactly. A prefab an earlier
-version saved holds the block as `"snapmapPlus"` at format 1 with rows in the
-shape format 2 wrote: it is found, read and stripped the same, and the next
-write of the block (a description or tag edit, a re-record of its mods)
-replaces it with the current one, its rows rewritten in the current shape. The engine's
+version saved holds the block as `"snapmapPlus"` at format 1: it is found, read
+and stripped the same, and the next write of the block (a description or tag
+edit, a re-record of its mods) replaces it with the current one. Its rows are
+read only in the current shape; a prefab with a row in an earlier one is
+refused whole with the installer's sentence. The engine's
 reflection parser skips an unknown top-level key (on 13954591 a map carrying
 the block loaded clean and the engine's re-save dropped it), but nothing depends
 on that: every reader strips the block first. Load / Place strips it before the

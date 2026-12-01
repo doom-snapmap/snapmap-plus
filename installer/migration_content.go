@@ -82,27 +82,27 @@ func documentEvidence(body, metadata []byte) bool {
 	var version int
 	json.Unmarshal(block["format"], &version)
 	if version == 1 || currentCarrierFormat(version) {
-		if historicalRows(block["mods"]) {
+		if historicalRows(block["mods"]) || retiredRows(block["mods"]) {
 			return true
 		}
 		var settings earlierObject
 		if json.Unmarshal(block["settings"], &settings) == nil {
 			for _, key := range []string{"render", "bounds"} {
 				value := pinString(settings, key)
-				if historicalVariable("smp."+key+".v1", value) && (version == 1 || key == "render" && value[0] < '4') {
+				if historicalVariable("smp."+key+".v1", value) && (version < carrierFormat || key == "render" && value[0] < '4') {
 					return true
 				}
 			}
 		}
 		var nav []earlierNav
-		if version == 1 && json.Unmarshal(block["nav"], &nav) == nil {
+		if version < carrierFormat && json.Unmarshal(block["nav"], &nav) == nil {
 			for _, set := range nav {
 				if set.Module != "" && set.Class != "" && set.Digest != "" && set.Data != nil {
 					return true
 				}
 			}
 		}
-		if version == 1 {
+		if version < carrierFormat {
 			var rows []earlierObject
 			json.Unmarshal(block["mods"], &rows)
 			for _, row := range rows {
@@ -131,7 +131,7 @@ func documentEvidence(body, metadata []byte) bool {
 		}
 	}
 	var prefab earlierObject
-	if json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && historicalRows(prefab["mods"]) {
+	if json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && (historicalRows(prefab["mods"]) || retiredRows(prefab["mods"])) {
 		return true
 	}
 	if kind := pinString(root, "~type"); kind == "idSnapMap" || kind == "idSnapEntityPrefab" {

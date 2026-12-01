@@ -937,18 +937,28 @@ static void map_level(void)
         sh_modmanifest_row_free(&both);
     }
     {
-        /* The local row format 2 wrote: "names", and "attached" for the map root. Read, and written back current. */
-        static const char two[] = "{\"mod\":\"aaaabbbb\",\"name\":\"\",\"size\":1,\"local\":true,\"names\":[\"mods/aaaabbbb/x\"],\"attached\":true}";
-        static const char off[] = "{\"mod\":\"aaaabbbb\",\"size\":1,\"local\":true,\"names\":[],\"attached\":false}";
-        CHECK(sh_modmanifest_parse_value(two, sizeof two - 1, &back, err, sizeof err) && back.uses_map == 1 && !back.pinned &&
-              back.name_count == 1 && !strcmp(back.names[0], "mods/aaaabbbb/x"));
-        value = sh_modmanifest_format_value(&back, &vlen);
-        CHECK(value && !strcmp(value, "{\"mod\":\"aaaabbbb\",\"name\":\"\",\"size\":1,\"local\":true,"
-                                      "\"roots\":[\"map\",\"mods/aaaabbbb/x\"]}"));
-        free(value);
-        sh_modmanifest_row_free(&back);
-        CHECK(sh_modmanifest_parse_value(off, sizeof off - 1, &back, err, sizeof err) && back.uses_map == 0 && back.name_count == 0);
-        sh_modmanifest_row_free(&back);
+        /* A row with a member no row has any more is refused, and the reason names the member: read without it,
+         * the row would ask for other things than the one that was saved. It is not counted an earlier-shape row. */
+        static const char *const retired[] = {
+            "{\"mod\":\"aaaabbbb\",\"name\":\"\",\"size\":1,\"local\":true,\"names\":[\"mods/aaaabbbb/x\"]}",
+            "{\"mod\":\"aaaabbbb\",\"size\":1,\"local\":true,\"roots\":[],\"attached\":true}",
+            "{\"mod\":\"aaaabbbb\",\"size\":1,\"objects\":{\"entities/a\":\"" HASH_A "\"}}",
+            "{\"mod\":\"aaaabbbb\",\"size\":1,\"units\":{\"entities/a\":\"" HASH_A "\"},\"whole\":\"" HASH_B "\"}"
+        };
+        static const char *const member[] = { "\"names\"", "\"attached\"", "\"objects\"", "\"whole\"" };
+        size_t k;
+        for (k = 0; k < sizeof retired / sizeof retired[0]; k++) {
+            err[0] = 0;
+            CHECK(!sh_modmanifest_parse_value(retired[k], strlen(retired[k]), &back, err, sizeof err));
+            CHECK(strstr(err, member[k]) != NULL && strstr(err, "an earlier Snapmap+ wrote") != NULL);
+        }
+        {
+            /* "*" is a root's name like any other now: nothing reads it as the map root */
+            static const char star[] = "{\"mod\":\"aaaabbbb\",\"size\":1,\"units\":{},\"unavailable\":[\"*\"]}";
+            CHECK(sh_modmanifest_parse_value(star, sizeof star - 1, &back, err, sizeof err) && back.missing_count == 1 &&
+                  !strcmp(back.missing[0], "*") && !back.uses_map);
+            sh_modmanifest_row_free(&back);
+        }
     }
 
     /* A map with a placed mod's row and a map-level row. */
@@ -1569,79 +1579,57 @@ static void sound_scope(void)
     g_installed = NULL; g_installed_count = 0;
 }
 
-/* A map format 2 saved: its member and each row shape it wrote are read as the current ones, and the next write is
- * format 3. A pinned row's units keep their hashes, so its composition in the content cache is the one it had. */
+/* A map an unreleased build saved in format 2 is not read: it is named an earlier format before anything reads it
+ * (the load refuses it with the installer's sentence), no row of its member reads, and the next write of the map's
+ * rows replaces the member with a format 3 one. A row in the current member that keeps a retired member does not
+ * read, and is not counted among the earlier-shape rows that name no unit. */
 static void format2_map(void)
 {
     static const char member[] =
         ",\"snapmap-plus\":{\"format\":2,\"mods\":["
         "{\"mod\":\"alexpink\",\"name\":\"Pink Imp\",\"size\":7,\"objects\":{\"entities/imp\":\"" HASH_A "\"},\"whole\":\"" HASH_B "\"},"
-        "{\"mod\":\"bobroom1\",\"name\":\"Rooms\",\"size\":0,\"objects\":{},\"unavailable\":[\"*\",\"mods/bobroom1/room\"]},"
-        "{\"mod\":\"alexhand\",\"name\":\"Hands\",\"size\":3,\"objects\":{},\"whole\":\"" HASH_C "\",\"attached\":true},"
-        "{\"mod\":\"carolbro\",\"name\":\"Bros\",\"size\":5,\"local\":true,\"names\":[\"mods/carolbro/x\"],\"attached\":true},"
-        "{\"mod\":\"davex000\",\"name\":\"Dave\",\"size\":6,\"objects\":{\"entities/a\":\"" HASH_A "\",\"asset/materials/b\":\"" HASH_C "\"}},"
-        "{\"mod\":\"erinns00\",\"name\":\"Erin\",\"size\":8,\"objects\":{\"entities/e\":\"" HASH_A "\"},\"whole\":\"" HASH_B "\",\"attached\":true}]}}";
-    const char *both[] = { HASH_A, HASH_B };
-    char *two, *out, err[160], comp[SH_MODMANIFEST_HASH_CAP];
-    size_t tl, n = 0;
-    int rejected = 9;
+        "{\"mod\":\"carolbro\",\"name\":\"Bros\",\"size\":5,\"local\":true,\"names\":[\"mods/carolbro/x\"],\"attached\":true}]}}";
+    static const char mixed[] =
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":["
+        "{\"mod\":\"alexpink\",\"name\":\"Pink Imp\",\"size\":7,\"units\":{\"entities/imp\":\"" HASH_A "\"}},"
+        "{\"mod\":\"carolbro\",\"name\":\"Bros\",\"size\":5,\"local\":true,\"names\":[\"mods/carolbro/x\"]}]}}";
+    const char *const members[] = { member, mixed };
+    const size_t lens[] = { sizeof member, sizeof mixed };
+    char *text[2] = { NULL, NULL }, *out, err[160];
+    size_t tl[2], n = 0, k;
+    unsigned rejected = 9;
     sh_modmanifest_list rows;
-    printf("-- a map format 2 saved: every row shape is read, and written back in format 3\n");
-    tl = sizeof MAP - 2 + sizeof member - 1;
-    two = (char *)malloc(tl + 1);
-    if (!two) { CHECK(two != NULL); return; }
-    memcpy(two, MAP, sizeof MAP - 2);
-    memcpy(two + sizeof MAP - 2, member, sizeof member);
-    memset(&rows, 0, sizeof rows);
-    CHECK(sh_modmanifest_read(two, tl, &rows, &rejected) == 6 && rejected == 0 && rows.count == 6);
-    if (rows.count == 6) {
-        const sh_modmanifest_row *r = rows.rows;
-        /* "objects" and "whole": the objects' units and the map root's; the map did not choose the mod map-wide */
-        CHECK(r[0].pinned && r[0].unit_count == 2 && !strcmp(r[0].roots[0], "entities/imp") && !strcmp(r[0].units[0], HASH_A) &&
-              !strcmp(r[0].roots[1], "map") && !strcmp(r[0].units[1], HASH_B) && !r[0].uses_map && !r[0].unavailable);
-        CHECK(sh_modmanifest_composition_hash("alexpink", both, 2, comp) && !strcmp(r[0].build, comp));
-        /* "*" among the unavailable: the map root (the row places something and did not choose the mod map-wide) */
-        CHECK(r[1].pinned && r[1].unavailable && r[1].unit_count == 0 && r[1].missing_count == 2 &&
-              !strcmp(r[1].missing[0], "map") && !strcmp(r[1].missing[1], "mods/bobroom1/room") && !r[1].uses_map);
-        /* a whole mod and nothing placed */
-        CHECK(r[2].pinned && r[2].unit_count == 1 && !strcmp(r[2].roots[0], "map") && !strcmp(r[2].units[0], HASH_C) && r[2].uses_map);
-        /* a local row: "names", and "attached" for the map root */
-        CHECK(!r[3].pinned && r[3].uses_map && r[3].name_count == 1 && !strcmp(r[3].names[0], "mods/carolbro/x") &&
-              !strcmp(r[3].build, SH_MODMANIFEST_LOCAL_BUILD));
-        /* objects alone: nothing of the map root */
-        CHECK(r[4].pinned && r[4].unit_count == 2 && !r[4].uses_map && !strcmp(r[4].roots[1], "asset/materials/b"));
-        /* objects, the whole mod and "attached": the map chose the mod map-wide and places something of it too */
-        CHECK(r[5].pinned && r[5].unit_count == 2 && r[5].uses_map && !strcmp(r[5].roots[1], "map"));
+    printf("-- a map of format 2 is an earlier format: nothing of it is read\n");
+    for (k = 0; k < 2; k++) {
+        tl[k] = sizeof MAP - 2 + lens[k] - 1;
+        text[k] = (char *)malloc(tl[k] + 1);
+        if (!text[k]) { CHECK(text[k] != NULL); free(text[0]); return; }
+        memcpy(text[k], MAP, sizeof MAP - 2);
+        memcpy(text[k] + sizeof MAP - 2, members[k], lens[k]);
     }
-    out = sh_modmanifest_write(MAP, sizeof MAP - 1, &rows, &n, err, sizeof err);
+    CHECK(sh_map_old_shape(text[0], tl[0]) == SH_MAP_OLD_FORMAT);
+    memset(&rows, 0, sizeof rows);
+    CHECK(sh_modmanifest_read(text[0], tl[0], &rows, &rejected) == 0 && rows.count == 0 && rejected == 0);
+    sh_modmanifest_list_free(&rows);
+    /* the current member: its good row reads, the row with "names" is rejected and is no earlier-shape row */
+    CHECK(sh_map_old_shape(text[1], tl[1]) == SH_MAP_OLD_NONE);
+    memset(&rows, 0, sizeof rows);
+    rejected = 9;
+    CHECK(sh_modmanifest_read(text[1], tl[1], &rows, &rejected) == 1 && rows.count == 1 && rejected == 1 && rows.earlier == 0);
+    CHECK(rows.count == 1 && rows.rows[0].pinned && !strcmp(rows.rows[0].salt, "alexpink"));
+    /* a write over the format 2 map leaves one member, of format 3, in the current row shape */
+    out = sh_modmanifest_write(text[0], tl[0], &rows, &n, err, sizeof err);
     CHECK(out != NULL);
     if (out) {
         CHECK(strstr(out, ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"alexpink\"") != NULL);
-        CHECK(strstr(out, "\"units\":{\"entities/imp\":\"" HASH_A "\",\"map\":\"" HASH_B "\"}") != NULL);
-        CHECK(strstr(out, "\"units\":{},\"unavailable\":[\"map\",\"mods/bobroom1/room\"]") != NULL);
-        CHECK(strstr(out, "\"units\":{\"map\":\"" HASH_C "\"}") != NULL);
-        CHECK(strstr(out, "\"local\":true,\"roots\":[\"map\",\"mods/carolbro/x\"]") != NULL);
-        CHECK(strstr(out, "\"units\":{\"entities/a\":\"" HASH_A "\",\"asset/materials/b\":\"" HASH_C "\"}}") != NULL);
-        CHECK(strstr(out, "\"units\":{\"entities/e\":\"" HASH_A "\",\"map\":\"" HASH_B "\"},\"roots\":[\"map\"]}") != NULL);
-        CHECK(strstr(out, "\"units\":{\"entities/imp\":\"" HASH_A "\",\"map\":\"" HASH_B "\"}}") != NULL);
+        CHECK(strstr(out, "\"units\":{\"entities/imp\":\"" HASH_A "\"}") != NULL);
         CHECK(!strstr(out, "\"objects\"") && !strstr(out, "\"whole\"") && !strstr(out, "\"names\"") && !strstr(out, "\"attached\"") &&
-              !strstr(out, "\"*\"") && !strstr(out, "\"format\":2"));
-        {
-            /* and what was written reads back the same rows */
-            sh_modmanifest_list again;
-            size_t k;
-            memset(&again, 0, sizeof again);
-            CHECK(sh_modmanifest_read(out, n, &again, &rejected) == 6 && rejected == 0);
-            for (k = 0; k < again.count && k < rows.count; k++)
-                CHECK(!strcmp(again.rows[k].build, rows.rows[k].build) && again.rows[k].uses_map == rows.rows[k].uses_map &&
-                      again.rows[k].unit_count == rows.rows[k].unit_count && again.rows[k].missing_count == rows.rows[k].missing_count &&
-                      again.rows[k].name_count == rows.rows[k].name_count);
-            sh_modmanifest_list_free(&again);
-        }
+              !strstr(out, "\"format\":2"));
         HeapFree(GetProcessHeap(), 0, out);
     }
     sh_modmanifest_list_free(&rows);
-    free(two);
+    free(text[0]);
+    free(text[1]);
 }
 
 static void unavailable_wire(void)

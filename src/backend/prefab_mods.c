@@ -178,10 +178,15 @@ static int pm_view_rows(const char *view, size_t len, sh_modmanifest_list *out, 
     arr = mpj_get(root, SH_PREFAB_MODS_KEY);
     if (!arr) { mpj_free(root); return 0; }
     if (arr->type != MPJ_ARR) { mpj_free(root); return -1; }
-    /* A row naming "id" or "bundle" is not read: the prefab is refused whole. */
+    /* A row naming "id" or "bundle", or a member no row has any more, is not read: the prefab is refused whole. */
     for (i = 0; i < arr->n; i++) {
+        static const char *const retired[] = SH_MODMANIFEST_RETIRED_MEMBERS;
         const mpj *r = arr->items[i];
-        if (r && r->type == MPJ_OBJ && (mpj_get(r, "id") || mpj_get(r, "bundle"))) {
+        size_t k;
+        int earlier = r && r->type == MPJ_OBJ && (mpj_get(r, "id") || mpj_get(r, "bundle"));
+        for (k = 0; r && r->type == MPJ_OBJ && !earlier && k < sizeof retired / sizeof retired[0]; k++)
+            earlier = mpj_get(r, retired[k]) != NULL;
+        if (earlier) {
             mpj_free(root);
             return SH_PREFAB_ROWS_EARLIER;
         }
@@ -476,9 +481,8 @@ static mpj *pm_rows_array(const sh_modmanifest_list *rows)
     return arr;
 }
 
-/* The rows of a view as the block carries them: each one a row reads is written in the current shape, so a block an
- * earlier version wrote (its rows in the shape of format 2) is current after any write of it; an entry that does not
- * read as a row is kept as it stands. NULL when out of memory. */
+/* The rows of a view as the block carries them: each one a row reads is written as the row writer gives it; an
+ * entry that does not read as a row is kept as it stands. NULL when out of memory. */
 static mpj *pm_rows_current(const mpj *mods)
 {
     mpj *out = mpj_new(MPJ_ARR);

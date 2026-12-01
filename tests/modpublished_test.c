@@ -35,7 +35,7 @@ static int g_failed, g_checks;
 #define VAR(name, value) \
     "{\"info\":{\"customIcon\":{\"targetType\":\"idDeclSnapCustomIcon\",\"value\":null,\"~type\":\"|pointer\"}," \
     "\"name\":\"" name "\",\"~type\":\"snapVarInfo_t\"},\"initialValue\":\"" value "\",\"~type\":\"snapVarString_t\"}"
-/* A local row (format 2): a mod this computer's folder serves, with no unit to fetch. */
+/* A local row: a mod this computer's folder serves, with no unit to fetch. */
 #define ROW(salt, name) \
     "{\"mod\":\"" salt "\",\"name\":\"" name "\",\"size\":42,\"local\":true,\"roots\":[]}"
 #define MEMBER(rows) ",\"snapmap-plus\":{\"format\":3,\"mods\":[" rows "]}"
@@ -480,7 +480,7 @@ static void tick_until_idle(void)
 #define MODEL   ((void *)0x3000)
 static const char METADATA[] = "1234abcd";   /* the double reads the item id from it */
 
-/* Pinned maps (format 2): rows that name units. Their content is fetched at once, with no question. */
+/* Pinned maps: rows that name units. Their content is fetched at once, with no question. */
 static const char PINNED_MAP[] =
     "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\",\"inherit\":\"mods/" SALT_A "/tyrant\","
     "\"targetType\":\"idDeclEntityDef\",\"~type\":\"idDeclEntityDef\"},\"uniqueId\":1,\"~type\":\"idSnapEntity\"}],"
@@ -498,7 +498,7 @@ static const char PINNED_TWO[] =
     ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
     "\"units\":{\"entities/tyrant\":\"" HASH_A "\"}},{\"mod\":\"" SALT_B "\",\"name\":\"Bob Room\",\"size\":42,"
     "\"units\":{\"entities/crate\":\"" HASH_B "\"}}]}}";
-/* One pinned row and one local row (format 2 "local": a folder this computer does not have, no unit to fetch). */
+/* One pinned row and one local row ("local": a folder this computer does not have, no unit to fetch). */
 static const char PINNED_AND_LOCAL[] =
     "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
     ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Eternal Demons\",\"size\":42,"
@@ -2132,7 +2132,7 @@ static void a_row_that_names_no_unit_is_refused(void)
     tick(1);
     CHECK(F.fetch_calls == 0 && g_leaves == 1 && F.drop_ui == 1 && F.resumes == 0);
 
-    printf("-- a format 2 local row reads as not pinned; a pinned row beside it is not blamed\n");
+    printf("-- a local row reads as not pinned; a pinned row beside it is not blamed\n");
     reset();
     use_units();
     parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_AND_LOCAL, MAP);

@@ -8,9 +8,10 @@ import (
 	"slices"
 )
 
-// The "snapmap-plus" member a map or prefab carries. Format 2 (and a prefab's format 1 "snapmapPlus" member) is
-// read; every write is format 3, whose rows name units by root: an object or asset root, or mapRoot for what a mod
-// gives every map that uses it.
+// The "snapmap-plus" member a map or prefab carries. The product reads and writes format 3 only, whose rows name
+// units by root: an object or asset root, or mapRoot for what a mod gives every map that uses it. The installer
+// brings a file of format 1 (releases), of format 2 (unreleased builds) or with a prefab's "snapmapPlus" block to
+// format 3; a format 2 member is earlier by its format alone, whatever its rows say.
 const (
 	carrierKey        = "snapmap-plus"
 	carrierKeyEarlier = "snapmapPlus" // a prefab's block before format 3, read only
@@ -19,6 +20,25 @@ const (
 )
 
 func currentCarrierFormat(format int) bool { return format == 2 || format == carrierFormat }
+
+// The row members only format 2 wrote. The product reads no row that has one.
+var retiredRowMembers = []string{"names", "attached", "objects", "whole"}
+
+// Whether a "mods" list has a row in the shape format 2 wrote.
+func retiredRows(raw json.RawMessage) bool {
+	var rows []earlierObject
+	if json.Unmarshal(raw, &rows) != nil {
+		return false
+	}
+	for _, row := range rows {
+		for _, k := range retiredRowMembers {
+			if row[k] != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // What a row asks for: the placed names it lists and whether it uses the map root. A format 3 row lists both in
 // "roots"; format 2 listed the names in "names" and said "attached" for the map root.

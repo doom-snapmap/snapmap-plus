@@ -542,6 +542,16 @@ static int mm_earlier_shape(const sh_json_object *object)
     return mod && mod[0] == '"' && strchr(mod, '@') != NULL;
 }
 
+/* The retired member a row object has (modmanifest.h SH_MODMANIFEST_RETIRED_MEMBERS), or NULL. */
+static const char *mm_retired_member(const sh_json_object *object)
+{
+    static const char *const retired[] = SH_MODMANIFEST_RETIRED_MEMBERS;
+    size_t i;
+    for (i = 0; i < sizeof retired / sizeof retired[0]; i++)
+        if (sh_json_object_get(object, retired[i])) return retired[i];
+    return NULL;
+}
+
 /* The same test on a row's text, for the reader's count of earlier rows. */
 static int mm_earlier_row(const char *json, size_t length)
 {
@@ -574,9 +584,14 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
         MM_ERR("row value is not a JSON object");
         return 0;
     }
-    /* An earlier-shape row is refused. */
+    /* An earlier-shape row is refused, and so is one with a retired member: reading it without that member would
+     * read another row than the one that was saved. */
     if (mm_earlier_shape(&object)) {
         MM_ERR("the map was saved by an earlier Snapmap+; which this version does not read yet");
+        goto done;
+    }
+    if (mm_retired_member(&object)) {
+        MM_ERR("row has the member \"%s\", which an earlier Snapmap+ wrote", mm_retired_member(&object));
         goto done;
     }
     {
@@ -597,11 +612,8 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
             goto done;
         }
         if (ml == SH_MODMANIFEST_SALT_LEN) {
-            /* A pinned row names its roots' units; a local row says "local": true. Format 2 wrote the objects' units
-             * as "objects" and the whole mod's as "whole", which is read as the unit of the map root. */
-            const char *local = sh_json_object_get(&object, "local"), *objects = sh_json_object_get(&object, "units"),
-                       *whole = sh_json_object_get(&object, "whole");
-            if (!objects) objects = sh_json_object_get(&object, "objects");
+            /* A pinned row names its roots' units; a local row says "local": true. */
+            const char *local = sh_json_object_get(&object, "local"), *objects = sh_json_object_get(&object, "units");
             if (!(local && !strcmp(local, "true"))) {
                 sh_json_object oo = {0};
                 const char **roots = NULL, **units = NULL;
@@ -609,11 +621,10 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                 size_t n = 0, c, k;
                 int good = 1;
                 if (objects && (*objects != '{' || !sh_native_json_parse_object(objects, strlen(objects), 2, &oo))) good = 0;
-                if (good) {
-                    size_t cap = oo.count + 1;
-                    roots = (const char **)calloc(cap, sizeof *roots);
-                    units = (const char **)calloc(cap, sizeof *units);
-                    owned = (char **)calloc(cap * 2, sizeof *owned);
+                if (good && oo.count) {
+                    roots = (const char **)calloc(oo.count, sizeof *roots);
+                    units = (const char **)calloc(oo.count, sizeof *units);
+                    owned = (char **)calloc(oo.count * 2, sizeof *owned);
                     good = roots && units && owned;
                 }
                 for (c = 0; good && c < oo.count; c++) {
@@ -626,13 +637,6 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                     units[n] = unit;
                     n++;
                 }
-                if (good && whole) {
-                    char *unit = mm_decode(whole, strlen(whole));
-                    owned[2 * n] = NULL;
-                    owned[2 * n + 1] = unit;
-                    if (!unit || !sh_modmanifest_valid_hash(unit, strlen(unit))) good = 0;
-                    else { roots[n] = SH_UNIT_ROOT_MAP; units[n] = unit; n++; }
-                }
                 const char *missing = sh_json_object_get(&object, "unavailable");
                 if (good && missing) {
                     const char *cursor = missing, *end = missing + strlen(missing), *elem;
@@ -641,8 +645,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                     out->unavailable = 1;
                     while ((next = mm_array_next(&cursor, end, &elem, &len)) == 1) {
                         char *name = *elem == '"' ? mm_decode(elem, len) : NULL;
-                        /* format 2 named the whole mod "*" */
-                        good = name && sh_modmanifest_row_add_missing(out, strcmp(name, "*") ? name : SH_UNIT_ROOT_MAP);
+                        good = name && sh_modmanifest_row_add_missing(out, name);
                         free(name);
                         if (!good) break;
                     }
@@ -650,7 +653,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                 }
                 if (good && !n && !(objects && out->unavailable)) good = 0;
                 if (good && !sh_modmanifest_row_pin(out, roots, units, n)) good = 0;
-                for (k = 0; owned && k < (oo.count + 1) * 2; k++) free(owned[k]);
+                for (k = 0; owned && k < oo.count * 2; k++) free(owned[k]);
                 free(owned);
                 free((void *)roots);
                 free((void *)units);
@@ -668,12 +671,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
     if (!mm_member_uint(&object, "size", &out->size)) {
         MM_ERR("row '%s' has no valid size", out->salt); goto done;
     }
-    {
-        /* Format 2 said "attached" where a row now names the map root. */
-        const char *attached = sh_json_object_get(&object, "attached");
-        if (attached && !strcmp(attached, "true")) out->uses_map = 1;
-        if (out->pinned && mm_places_nothing(out)) out->uses_map = 1;
-    }
+    if (out->pinned && mm_places_nothing(out)) out->uses_map = 1;
     {
         /* Registry choices: entries that do not read are skipped (the row stays). */
         const char *choices = sh_json_object_get(&object, "choices");
@@ -708,7 +706,6 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
         }
     }
     names = sh_json_object_get(&object, "roots");
-    if (!names) names = sh_json_object_get(&object, "names");   /* format 2 */
     if (names) {
         const char *cursor = names, *end = names + strlen(names), *elem;
         size_t elem_len;

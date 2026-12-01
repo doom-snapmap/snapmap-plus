@@ -622,13 +622,17 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         free(file);
     }
 
-    printf("-- a prefab saved with the earlier block (\"snapmapPlus\", format 1, rows as format 2 wrote them) is read; its next write is current\n");
+    printf("-- a prefab saved with the block under its earlier key (\"snapmapPlus\") is read; its next write is current\n");
     {
         static const char OLD_BLOCK[] =
             ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[\"old\"],\"mods\":["
-            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true},"
-            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"objects\":{\"entities/tyrant\":\"" GHOST "\"},"
-            "\"whole\":\"" HASH_UNIT "\",\"attached\":true}]}}";
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]},"
+            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"units\":{\"entities/tyrant\":\"" GHOST "\","
+            "\"map\":\"" HASH_UNIT "\"},\"roots\":[\"map\"]}]}}";
+        /* a row with a member no row has any more ("names", "attached", "objects", "whole"): the prefab is refused whole */
+        static const char RETIRED_BLOCK[] =
+            ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[],\"mods\":["
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true}]}}";
         static const char EDIT[] = "{\"desc\":\"New door\",\"tags\":[\"new\"],\"mods\":[]}";
         char old_path[MAX_PATH * 2], *old_text, *now;
         size_t ol = sizeof OBJECT_PREFAB - 2 + sizeof OLD_BLOCK - 1, nl = 0;
@@ -656,6 +660,19 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
             }
             sh_modmanifest_list_free(&old_rows);
             CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
+            {
+                size_t rl = sizeof OBJECT_PREFAB - 2 + sizeof RETIRED_BLOCK - 1;
+                char *retired = (char *)malloc(rl + 1);
+                CHECK(retired != NULL);
+                if (retired) {
+                    memcpy(retired, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
+                    memcpy(retired + sizeof OBJECT_PREFAB - 2, RETIRED_BLOCK, sizeof RETIRED_BLOCK);
+                    memset(&old_rows, 0, sizeof old_rows);
+                    CHECK(sh_prefab_mods_rows_of(retired, rl, NULL, &old_rows) == SH_PREFAB_ROWS_EARLIER);
+                    sh_modmanifest_list_free(&old_rows);
+                    free(retired);
+                }
+            }
             /* any write of the block makes it the current one: one member, the current key and format, current rows */
             CHECK(sh_prefab_mods_meta_write(EDIT, sizeof EDIT - 1, old_path) == 1);
             now = slurp(old_path, &nl);

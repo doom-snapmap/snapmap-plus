@@ -142,7 +142,7 @@ static void placement(void)
     }
     /* Pretty text: read with its whitespace, written before the root's close. */
     {
-        static const char pretty[] = "{\n  \"version\": 111,\n  \"snapmap-plus\" : { \"format\" : 2 ,\n"
+        static const char pretty[] = "{\n  \"version\": 111,\n  \"snapmap-plus\" : { \"format\" : 3 ,\n"
                                      "    \"mods\" : [ ] }\n}\n";
         CHECK(sh_carrier_view_read(pretty, sizeof pretty - 1, &v) == 1 && v.state == SH_CARRIER_PRESENT &&
               v.mods.present && span_is(pretty, v.mods.from, v.mods.to, "[ ]"));
@@ -290,37 +290,44 @@ static void old_shapes(void)
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":1,\"roots\":[]}]}}";
         static const char fmt3_row[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"aaaabbbb\","
             "\"size\":1,\"roots\":[]}]}}";
+        /* A member of format 2 (an unreleased build's) is an earlier format like format 1: a row, a setting or a
+         * navigation set in it names the map as one the installer updates; an empty one names nothing. */
         static const char fmt2_row[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"aaaabbbb\","
             "\"size\":1,\"names\":[],\"attached\":true}]}}";
+        static const char fmt2_settings[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":2,\"settings\":" SETTINGS "}}";
+        static const char fmt2_empty[] = "{\"entities\":[],\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":2,\"mods\":[]}}";
         CHECK(sh_map_old_shape(now, sizeof now - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(id_row, sizeof id_row - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(bundle_row, sizeof bundle_row - 1) == SH_MAP_OLD_ROWS);
         CHECK(sh_map_old_shape(names_only, sizeof names_only - 1) == SH_MAP_OLD_NONE);
         CHECK(sh_map_old_shape(at_row, sizeof at_row - 1) == SH_MAP_OLD_FORMAT);
         CHECK(sh_map_old_shape(fmt3_row, sizeof fmt3_row - 1) == SH_MAP_OLD_NONE);
-        CHECK(sh_map_old_shape(fmt2_row, sizeof fmt2_row - 1) == SH_MAP_OLD_NONE);   /* read, and rewritten by a save */
+        CHECK(sh_map_old_shape(fmt2_row, sizeof fmt2_row - 1) == SH_MAP_OLD_FORMAT);
+        CHECK(sh_map_old_shape(fmt2_settings, sizeof fmt2_settings - 1) == SH_MAP_OLD_FORMAT);
+        CHECK(sh_map_old_shape(fmt2_empty, sizeof fmt2_empty - 1) == SH_MAP_OLD_NONE);
     }
     CHECK(!strcmp(SH_MAP_OLD_REFUSAL, "This map was saved by an earlier Snapmap+; run the Snapmap+ installer to update it."));
 }
 
-/* The member format 2 wrote is read part for part as the current one; whatever writes a part writes the member in
- * the current format, with every part it held. */
-static void test_format2(void)
+/* One format is read. A member of any other is malformed: none of its parts is read, a put of a part replaces it
+ * with a member of the current format holding that part alone, and a strip still removes it. */
+static void test_one_format(void)
 {
     static const char two[] = ENGINE_HEAD ",\"snapmap-plus\":{\"format\":2,\"mods\":" MODS ",\"settings\":" SETTINGS ",\"nav\":" NAV "}}";
-    static const char ALL[] = ENGINE_HEAD MEMBER(",\"mods\":" MODS ",\"settings\":" SETTINGS ",\"nav\":" NAV) "}";
+    static const char four[] = ENGINE_HEAD ",\"snapmap-plus\":{\"format\":4,\"mods\":" MODS "}}";
+    static const char ONLY[] = ENGINE_HEAD MEMBER(",\"settings\":" SETTINGS) "}";
     sh_carrier_view v;
     size_t n = 0, from = 0, to = 0;
     char err[128], *out;
-    printf("-- a member in format 2 is read, and rewritten in the current format by the next write\n");
-    CHECK(!strcmp(SH_CARRIER_FORMAT, "3") && SH_CARRIER_FORMAT_OLDEST_READ == 2);
-    CHECK(sh_carrier_view_read(two, sizeof two - 1, &v) == 1 && v.state == SH_CARRIER_PRESENT && v.format == 2);
-    CHECK(v.mods.present && v.settings.present && v.nav.present);
-    CHECK(sh_carrier_part(two, sizeof two - 1, "mods", &from, &to) == 1 && span_is(two, from, to, MODS));
-    CHECK(sh_carrier_part(two, sizeof two - 1, "settings", &from, &to) == 1 && span_is(two, from, to, SETTINGS));
-    CHECK(sh_carrier_part(two, sizeof two - 1, "nav", &from, &to) == 1 && span_is(two, from, to, NAV));
+    printf("-- a member of another format is malformed: no part of it is read\n");
+    CHECK(!strcmp(SH_CARRIER_FORMAT, "3"));
+    CHECK(sh_carrier_view_read(two, sizeof two - 1, &v) == 1 && v.state == SH_CARRIER_MALFORMED && v.format == 2);
+    CHECK(!v.mods.present && !v.settings.present && !v.nav.present && strstr(v.why, "format"));
+    CHECK(sh_carrier_part(two, sizeof two - 1, "mods", &from, &to) == -1);
+    CHECK(sh_carrier_view_read(four, sizeof four - 1, &v) == 1 && v.state == SH_CARRIER_MALFORMED && !v.mods.present);
+    CHECK(sh_map_old_shape(four, sizeof four - 1) == SH_MAP_OLD_NONE);
     out = put(two, "settings", SETTINGS, &n, err, sizeof err);
-    CHECK(out && !strcmp(out, ALL));
+    CHECK(out && !strcmp(out, ONLY));
     if (out) HeapFree(GetProcessHeap(), 0, out);
     out = sh_carrier_strip(two, sizeof two - 1, &n);
     CHECK(out && !strcmp(out, ENGINE));
@@ -366,7 +373,7 @@ int main(void)
     readers();
     place_retired();
     old_shapes();
-    test_format2();
+    test_one_format();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

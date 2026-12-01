@@ -1,5 +1,6 @@
 /* modcache_test.c -- the map content cache (modcache.h) and the publishing key (modkey.h): composition, hard links,
- * stand-ins and notices for absent objects, the sweep, format 2 rows, and the key's signature, claim secrets and file.
+ * stand-ins and notices for absent objects, the sweep, the one row shape and unit format read, and the key's
+ * signature, claim secrets and file.
  *
  *   modcache_test.exe
  */
@@ -394,17 +395,12 @@ static void test_rows(void)
     free(v);
     sh_modmanifest_row_free(&back);
     r.uses_map = 0;
-    /* The row format 2 wrote of the same units ("objects", and "whole" for the mod's own): the same roots under
-     * the map root, so the same composition in the content cache. */
+    /* "units" is the one way a row names them: a row with the members an unreleased build wrote is not read. */
     {
         const char *two = "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"objects\":{\"entities/crate\":\""
-                          "1111111111111111111111111111111111111111111111111111111111111111\",\"asset/materials/rock\":\""
-                          "2222222222222222222222222222222222222222222222222222222222222222\"},\"whole\":\""
+                          "1111111111111111111111111111111111111111111111111111111111111111\"},\"whole\":\""
                           "4444444444444444444444444444444444444444444444444444444444444444\"}";
-        CHECK(sh_modmanifest_parse_value(two, strlen(two), &back, err, sizeof err));
-        CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map &&
-              !strcmp(back.roots[2], SH_UNIT_ROOT_MAP) && !strcmp(back.units[2], units[2]));
-        sh_modmanifest_row_free(&back);
+        CHECK(!sh_modmanifest_parse_value(two, strlen(two), &back, err, sizeof err) && strstr(err, "\"objects\""));
     }
     /* A local row names no unit. */
     memset(&local, 0, sizeof local);
@@ -419,7 +415,7 @@ static void test_rows(void)
     sh_modmanifest_row_free(&back);
     /* A format 1 row ("<salt>@<build>") is an earlier shape and is not read. */
     {
-        const char *old = "{\"mod\":\"" SALT "@3333333333333333333333333333333333333333333333333333333333333333\",\"name\":\"x\",\"size\":1,\"names\":[]}";
+        const char *old = "{\"mod\":\"" SALT "@3333333333333333333333333333333333333333333333333333333333333333\",\"name\":\"x\",\"size\":1,\"roots\":[]}";
         CHECK(!sh_modmanifest_parse_value(old, strlen(old), &back, err, sizeof err));
     }
     sh_modmanifest_row_free(&local);
@@ -2382,7 +2378,7 @@ int main(void)
     test_pointer_sources();
     test_net_retry();
     test_composition_hash();
-    printf("-- row values: units by root, and the row format 2 wrote\n");
+    printf("-- row values: units by root\n");
     test_rows();
     printf("-- notices\n");
     test_notices();
