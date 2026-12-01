@@ -64,6 +64,17 @@ int sh_prefabpreview_is_mesh_name(const char *name);
 int sh_prefabpreview_editor_model(const char *sedef_name, char *out_model, size_t out_capacity,
                                   float out_size[3]);
 
+/* 1 when the name is a palette module model (maps/modules/palettes/<palette>/<module>.bmodel, the merged model the
+ * Blueprint palette draws for a module, in module space). Such a request is decoded with up to 1.2 million source
+ * triangles clustered to at most 40000 on the worker, and its finished blob is cached (16 MB) for the next request. */
+int sh_prefabpreview_is_module_model(const char *name);
+
+/* Derived module geometry the installed archives do not hold as such (a Grid Room, a mod module's stand-in): fills
+ * *out (malloc-owned) for a palette module model name it claims and returns 1, returns -1 for a claimed name it
+ * cannot serve, 0 for any other name. Set once at install, before the first request; called on the worker. */
+typedef int (*sh_prefabpreview_source_fn)(const char *name, unsigned char **out, size_t *out_len);
+void sh_prefabpreview_set_module_source(sh_prefabpreview_source_fn fn);
+
 /* Take the oldest finished mesh blob, as owned interface text (sh_iface_text_free) in *out, and
  * return its byte count; 0 (and NULL) when none is ready. */
 int sh_prefabpreview_take(void **out);

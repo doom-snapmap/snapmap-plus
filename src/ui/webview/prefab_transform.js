@@ -130,6 +130,35 @@ var prefabTransform = (function () {
     return count;
   }
 
+  /* A placed module's orientation (backend/module_orientation.h): eight codes, four quarter turns then four
+     reflections. Row o maps module-local (x, y) to world (m0*x + m1*y, m2*x + m3*y); z is kept. */
+  var MODULE_ORIENT = [[1,0,0,1],[0,-1,1,0],[-1,0,0,-1],[0,1,-1,0],[-1,0,0,1],[0,1,1,0],[1,0,0,-1],[0,-1,-1,0]];
+
+  /* The module's frame for applyFrame: rows are module-local X, Y, Z in world. An unknown code is 0. */
+  function moduleFrame(code) {
+    var o = Number(code), m = MODULE_ORIENT[(o >= 0 && o < 8 && o === Math.floor(o)) ? o : 0];
+    return [[m[0], m[2], 0], [m[1], m[3], 0], [0, 0, 1]];
+  }
+
+  /* The merged model the Blueprint palette draws for a module, in module space: maps/modules/<path>.decl is
+     maps/modules/palettes/mega_blessed/<path>.bmodel (every stock module has one; a Grid Room or a mod module's
+     stand-in is derived by the backend under the same name). '' for a name outside maps/modules/. */
+  var MODULE_PALETTE = 'mega_blessed';
+  function modulePaletteModel(name) {
+    var s = String(name || '').replace(/\\/g, '/'), prefix = 'maps/modules/';
+    if (s.slice(0, prefix.length).toLowerCase() !== prefix) return '';
+    s = s.slice(prefix.length).replace(/\.decl$/i, '');
+    if (!s || /^palettes\//i.test(s) || /(^|\/)\.\.?(\/|$)/.test(s)) return '';
+    return prefix + 'palettes/' + MODULE_PALETTE + '/' + s + '.bmodel';
+  }
+
+  /* An entity stored in a module instance's space, placed in the prefab's world: world = origin + local x frame. */
+  function placeInModule(position, axes, origin, frame) {
+    var placed = applyFrame(position, axes, frame);
+    placed.position = [placed.position[0] + origin[0], placed.position[1] + origin[1], placed.position[2] + origin[2]];
+    return placed;
+  }
+
   function transformPoint(matrix, x, y, z) {
     return [matrix[0]*x + matrix[4]*y + matrix[8]*z + matrix[12],
             matrix[1]*x + matrix[5]*y + matrix[9]*z + matrix[13],
@@ -140,6 +169,8 @@ var prefabTransform = (function () {
           composeMatrix:composeMatrix, composeBottomAnchoredBox:composeBottomAnchoredBox,
           transformPoint:transformPoint, grabFrame:grabFrame,
           applyFrame:applyFrame, BLOCKING_DEFAULT_SIZE:BLOCKING_DEFAULT_SIZE,
+          MODULE_ORIENT:MODULE_ORIENT, moduleFrame:moduleFrame, modulePaletteModel:modulePaletteModel,
+          placeInModule:placeInModule,
           isBlockingVolume:isBlockingVolume, navigationFlags:navigationFlags,
           countNavigationBoxes:countNavigationBoxes, parseScene:parseScene};
 })();

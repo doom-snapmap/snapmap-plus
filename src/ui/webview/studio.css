@@ -430,6 +430,14 @@
   .pf-item.dragging, .pf-folder-head.dragging { opacity: 0.4; }
   .pf-kind { flex: 0 0 auto; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
   .pf-item.selected .pf-kind { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
+  /* Module prefabs read apart from object prefabs at a glance: the layers icon and the badge in the module tint,
+     kept (darker in light, lighter in dark) on a selected row. Every tint is at least 4.5:1 on the row's panel,
+     hover and selection backgrounds. */
+  :root { --pfModule:#177a6c; --pfModuleSel:#0f5f54; --pfModuleLine:#a9d3cb; }
+  :root.dark { --pfModule:#4cc2ae; --pfModuleSel:#7ddccb; --pfModuleLine:#2f6f65; }
+  .pf-item.pf-module .tree-icon { color: var(--pfModule); }
+  .pf-item.pf-module.selected .tree-icon { color: var(--pfModuleSel); }
+  .pf-item.pf-module:not(.selected) .pf-kind { color: var(--pfModule); border-color: var(--pfModuleLine); }
   /* The mods a prefab records: "Mods: <id>", or "Needs mods: <id>" when one is not installed. */
   .pf-mods { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; padding: 0 6px; border-radius: 9px;
              font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
@@ -446,7 +454,6 @@
     overflow: hidden; border: 1px solid var(--border2); border-radius: 6px; background: var(--field); }
   .pc-preview canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
   .pc-preview canvas.dragging { cursor: grabbing; }
-  .pc-preview canvas#pcFootprint { cursor: default; }
   /* Top left: the kind pill (module prefabs only) then the status; a hidden pill takes no room. */
   .pc-preview-tag { position: absolute; z-index: 1; left: 8px; top: 7px; right: 8px; display: flex; align-items: center; gap: 6px; pointer-events: none; }
   .pc-kind-pill { flex: none; padding: 1px 8px; border-radius: 9px; font-size: 10px; color: var(--accentText); background: var(--accent); }
@@ -460,13 +467,23 @@
   .pc-legend-btn:hover { border-color: var(--accent); color: var(--text); }
   .pc-legend-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
   .pc-legend-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  /* A module prefab's wall toggle, beside the legend key: pressed is solid walls. */
+  .pc-shell-btn { position: absolute; z-index: 2; left: 34px; bottom: 6px; width: 24px; height: 24px; border: 1px solid var(--border2);
+                  border-radius: 5px; background: var(--panel2); color: var(--muted); cursor: pointer; }
+  .pc-shell-btn[hidden] { display: none; }
+  .pc-shell-btn .ui-icon { width: 13px; height: 13px; }
+  .pc-shell-btn:hover { border-color: var(--accent); color: var(--text); }
+  .pc-shell-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .pc-shell-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   .pc-preview-legend { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); gap: 3px 14px; padding: 6px 9px;
     background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.18);
     color: var(--text); font-size: 10px; line-height: 1.35; min-height: 0; overflow: auto; }
   .pc-preview-legend[hidden] { display: none; }
+  .pc-preview-legend span[hidden] { display: none; }
   .pc-preview-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .pc-legend-dot { width: 6px; height: 6px; border-radius: 50%; background: #a3abb5; box-shadow: 0 0 0 1px rgba(0,0,0,.18); }
   .pc-legend-dot.blocker { background: #5794c7; }
+  .pc-legend-dot.module { background: #8fa8a3; }
   .pc-legend-dot.navigation { background: #5cb86b; }
   .pc-legend-dot.interactable { background: #dba849; }
   .pc-legend-dot.demon { background: #c76357; }

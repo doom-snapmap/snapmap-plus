@@ -90,6 +90,7 @@
 #include "modvt.h"
 #include "imgpreview.h"
 #include "prefabpreview.h"
+#include "grid_room_asset.h"
 #include "soundpreview.h"
 #include "patch.h"
 #include "target_any.h"
@@ -173,6 +174,23 @@ static unsigned long long save_account(void)
     get_id_fn get_id = (get_id_fn)GetProcAddress(steam, "SteamAPI_ISteamUser_GetSteamID");
     void *user = get_user ? get_user() : NULL;
     return user && get_id ? get_id(user) : 0;
+}
+
+/* The Prefabs preview's derived module geometry: a Grid Room's or a stand-in's palette model, warped from the stock
+ * room's installed model by the same code that serves it to the engine. Worker thread; files only. */
+static unsigned char *preview_read_installed(void *context, const char *name, size_t *length)
+{
+    unsigned char *bytes = NULL;
+    (void)context;
+    *length = 0;
+    if (sh_imgpreview_read_payload(SH_ASSET_MODULE, name, 64u * 1024u * 1024u, &bytes, length) ||
+        sh_imgpreview_read_payload(SH_ASSET_BMODEL, name, 64u * 1024u * 1024u, &bytes, length)) return bytes;
+    return NULL;
+}
+static void preview_release_installed(void *context, void *bytes) { (void)context; free(bytes); }
+static int preview_module_source(const char *name, unsigned char **out, size_t *length)
+{
+    return sh_grid_asset_open(name, preview_read_installed, preview_release_installed, NULL, out, length);
 }
 
 static void install_features(const sig_result *results, size_t db)
@@ -531,6 +549,7 @@ static void install_features(const sig_result *results, size_t db)
     /* Load installed-resource indexes for file-based image previews and catalogs. */
     sh_imgpreview_install();
     /* Start bounded prefab geometry previews using the installed-resource index. */
+    sh_prefabpreview_set_module_source(preview_module_source);
     sh_prefabpreview_install();
     /* Bind editor audio audition and stop functions together. */
     sh_soundpreview_install(results, db, g_doom_base, cmdsys);

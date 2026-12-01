@@ -231,7 +231,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-body pad prefab-card" id="prefabCard" style="display:none;">
         <div class="pc-preview" id="pcPreview">
           <canvas id="pcCanvas" aria-label="Interactive 3D prefab preview"></canvas>
-          <canvas id="pcFootprint" aria-label="Top-down footprint of the module prefab" style="display:none;"></canvas>
           <div class="pc-preview-tag">
             <div class="pc-kind-pill" id="pcKindPill" style="display:none;">Module prefab</div>
             <div class="pc-preview-status" id="pcPreviewStatus">Preparing preview...</div>
@@ -239,6 +238,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="pc-preview-count" id="pcEntityCount"></div>
           <div class="pc-legend" id="pcLegend">
             <div class="pc-preview-legend" id="pcLegendPanel" role="group" aria-label="Legend" hidden>
+              <span id="pcLegendModule" hidden><i class="pc-legend-dot module"></i>Modules</span>
               <span><i class="pc-legend-dot"></i>Solid</span>
               <span><i class="pc-legend-dot blocker"></i>Blocking</span>
               <span><i class="pc-legend-dot navigation"></i>AI Navigation</span>
@@ -250,6 +250,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             </div>
             <button type="button" class="pc-legend-btn icon-button" id="pcLegendBtn" aria-expanded="false" aria-controls="pcLegendPanel" aria-label="Legend" title="Show the legend"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-key"></use></svg></button>
           </div>
+          <button type="button" class="pc-shell-btn icon-button" id="pcShellBtn" aria-pressed="false" aria-label="Solid module walls" title="Module walls are see-through: show them solid" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-box"></use></svg></button>
         </div>
         <div class="pc-needs" id="pcNeeds" role="status" style="display:none;"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-triangle-alert"></use></svg><span id="pcNeedsText"></span></div>
         <section class="pc-mods" id="pcMods" aria-labelledby="pcModsHead" style="display:none;">
@@ -2852,12 +2853,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (d && (d.prefabKind === 'modules' || d.prefabKind === 'objects')) return d.prefabKind;
     return meta && meta.kind === 'modules' ? 'modules' : 'objects';
   }
-  // A module prefab saved without a block has no summary: count its modules and objects from the scene.
-  function pfModuleSummary(meta, doc, count) {
+  // A module prefab saved without a block has no summary: count its modules and objects from the scene
+  // (scene: prefabBudget.moduleScene(doc) when the caller has it already).
+  function pfModuleSummary(meta, doc, count, scene) {
     if (meta && (meta.moduleCount || (Array.isArray(meta.modules) && meta.modules.length))) return meta;
     var out = {}, k;
     for (k in (meta || {})) if (meta.hasOwnProperty(k)) out[k] = meta[k];
-    var mods = doc && Array.isArray(doc.instances) && typeof prefabBudget !== 'undefined' ? prefabBudget.moduleScene(doc).modules : [];
+    var mods = scene ? scene.modules
+             : doc && Array.isArray(doc.instances) && typeof prefabBudget !== 'undefined' ? prefabBudget.moduleScene(doc).modules : [];
     out.moduleCount = mods.length;
     out.entityCount = doc && Array.isArray(doc.entities) ? doc.entities.length : (count || 0);
     return out;
@@ -2921,6 +2924,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     renderPrefabTree();
   }
   // --- prefab tree (pure) ---
+  // A row's icon: a module prefab's stacked layers (tinted by .pf-module), an object prefab's package.
+  function pfRowIcon(isModule) { return isModule ? 'layers' : 'package'; }
   // Rows in display order: a folder head, its items when open, then the root items. A filter matches a name
   // or any tag and opens the folders it matches in; folders with no match are left out.
   function pfVisibleRows(data, tags, filter, openFolders) {
@@ -2980,31 +2985,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       else if (sel[i].folder !== toFolder) { var items = byFolder[sel[i].folder] || []; for (var j = 0; j < items.length; j++) consider(sel[i].folder, items[j]); }
     }
     return {moves: moves, skipped: skipped};
-  }
-  // Fit module footprints (top-down, x right, y up) into a w x h box with padding: returns
-  // {scale, rects:[{x,y,w,h,label}], anchor:[x,y]} in canvas pixels. Empty input gives no rects.
-  function pfFootprintLayout(modules, w, h, pad) {
-    var out = {scale: 0, rects: [], anchor: null};
-    if (!modules || !modules.length || w <= 0 || h <= 0) return out;
-    var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, boxes = [];
-    for (var i = 0; i < modules.length; i++) {
-      var m = modules[i], b = m.bounds;
-      if (!b || !b.min || !b.max) continue;
-      boxes.push({x0: +b.min[0], y0: +b.min[1], x1: +b.max[0], y1: +b.max[1], label: m.label || (m.name || '').split('/').pop().replace(/\.decl$/, '')});
-      minx = Math.min(minx, +b.min[0]); miny = Math.min(miny, +b.min[1]); maxx = Math.max(maxx, +b.max[0]); maxy = Math.max(maxy, +b.max[1]);
-    }
-    if (!boxes.length) return out;
-    minx = Math.min(minx, 0); miny = Math.min(miny, 0); maxx = Math.max(maxx, 0); maxy = Math.max(maxy, 0);   // the anchor is always in view
-    var sw = maxx - minx || 1, sh = maxy - miny || 1;
-    var scale = Math.min((w - 2 * pad) / sw, (h - 2 * pad) / sh);
-    var ox = pad + ((w - 2 * pad) - sw * scale) / 2, oy = pad + ((h - 2 * pad) - sh * scale) / 2;
-    var X = function(x){ return ox + (x - minx) * scale; }, Y = function(y){ return h - (oy + (y - miny) * scale); };
-    for (var j = 0; j < boxes.length; j++) {
-      var bx = boxes[j];
-      out.rects.push({x: X(bx.x0), y: Y(bx.y1), w: (bx.x1 - bx.x0) * scale, h: (bx.y1 - bx.y0) * scale, label: bx.label});
-    }
-    out.scale = scale; out.anchor = [X(0), Y(0)];
-    return out;
   }
   // --- prefab tree (pure) end ---
   // --- prefab mods (pure) ---
@@ -3100,8 +3080,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         continue;
       }
       if (!row.folder && openBody) { h += '</div></div>'; openBody = false; }
-      h += '<div class="pf-item" draggable="true" data-folder="' + esc(row.folder) + '"><span class="tree-icon">' + iconSvg('package') + '</span><span class="pf-label">' + esc(row.name) + '</span>'
-         + (pfKindOf(row.folder, row.name) === 'modules' ? '<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>' : '');
+      var isModule = pfKindOf(row.folder, row.name) === 'modules';
+      h += '<div class="pf-item' + (isModule ? ' pf-module' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '"><span class="tree-icon">' + iconSvg(pfRowIcon(isModule)) + '</span><span class="pf-label">' + esc(row.name) + '</span>'
+         + (isModule ? '<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>' : '');
       var mbadge = pfModsBadge(prefabMods[(row.folder ? row.folder + '/' : '') + row.name], modsUi.mapStateOf);
       if (mbadge) h += '<span class="' + mbadge.cls + '" title="' + esc(mbadge.title) + '">' + esc(mbadge.text) + '</span>';
       h += '</div>';
@@ -3216,17 +3197,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     pfShowModuleCheck(selectedPrefabKind === 'modules' ? d.moduleCheck : null);
     pfModsShown = pfModsParse(d.modsStatus);
     pfShowMods(pfModsShown);
+    // A module prefab's instances and entity groups, read once for the preview and the Limits section.
+    var scene = selectedPrefabKind === 'modules' && doc && Array.isArray(doc.instances) ? prefabBudget.moduleScene(doc) : null;
     if (selectedPrefabKind === 'modules') {
-      prefabViewport.clear();
-      pfShowFootprint(pfModuleSummary(meta, doc, d.count));
+      pfShowModulePreview(pfModuleSummary(meta, doc, d.count, scene), doc, scene, d.scene || '');
     } else {
-      pfHideFootprint();
+      pfPreviewChrome(false);
       var navBoxes = doc ? prefabTransform.countNavigationBoxes(doc) : 0;
       document.getElementById('pcEntityCount').textContent = d.count + (d.count === 1 ? ' entity' : ' entities') +
         (navBoxes ? ', ' + navBoxes + (navBoxes === 1 ? ' AI Navigation box' : ' AI Navigation boxes') : '');
       prefabViewport.load(d.scene || '', doc);
     }
-    pfBudgetSelect(d, doc, meta);
+    pfBudgetSelect(d, doc, meta, scene);
     post({cmd:'budgetUsage'});
     pfRefreshModeUi();
   }
@@ -3246,11 +3228,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return !!(held && sel && held.name === sel.name && (held.folder || '') === (sel.folder || ''));
   }
   var pfBudgetCache = prefabBudget.createCache(32);
-  function pfBudgetSelect(d, doc, meta) {
+  function pfBudgetSelect(d, doc, meta, scene) {
     var modules = [], owner = null, entities = doc && Array.isArray(doc.entities) ? doc.entities : [];
     if (selectedPrefabKind === 'modules') {
       // Place installs the file's own instances with their saved layer masks; the view's list is the fallback.
-      if (doc && Array.isArray(doc.instances)) { var ms = prefabBudget.moduleScene(doc); modules = ms.modules; owner = ms.entityModule; }
+      var ms = scene || (doc && Array.isArray(doc.instances) ? prefabBudget.moduleScene(doc) : null);
+      if (ms) { modules = ms.modules; owner = ms.entityModule; }
       else if (Array.isArray(meta.modules)) modules = meta.modules.map(function(m){ return (m && m.name) || ''; });
     }
     pfBudgetSel = {key: (d.folder || selectedPrefabFolder || '') + '/' + d.name + '|' + (d.sig || ''),
@@ -3331,6 +3314,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var item = document.createElement('div'), k = document.createElement('span'), n = document.createElement('span');
       item.className = 'pcl-raw-item'; n.className = 'pcl-raw-num';
       k.textContent = f; n.textContent = String(s.block[i]);
+      // A module prefab's field splits into its modules' own share and its objects' (prefabBudget.sum's parts).
+      if (pfBudgetSel.kind === 'modules' && s.parts)
+        item.title = s.parts.moduleCount + (s.parts.moduleCount === 1 ? ' module ' : ' modules ') + s.parts.modules[i] +
+                     ', ' + s.parts.entityCount + (s.parts.entityCount === 1 ? ' object ' : ' objects ') + s.parts.entities[i];
       item.appendChild(k); item.appendChild(n); raw.appendChild(item);
     });
   }
@@ -3375,15 +3362,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       else load.removeAttribute('title');
     }
   }
-  // A module prefab's preview is its top-down footprint: one box per module, the placement anchor
-  // marked, counts and environments in the corners. The 3D viewport and its legend step aside.
-  function pfShowFootprint(meta) {
-    var canvas3d = document.getElementById('pcCanvas'), fp = document.getElementById('pcFootprint');
-    var pill = document.getElementById('pcKindPill'), status = document.getElementById('pcPreviewStatus');
-    if (canvas3d) canvas3d.style.display = 'none';
-    pfLegendShow(false);
-    if (pill) pill.style.display = 'block';
-    if (fp) fp.style.display = 'block';
+  // A module prefab's preview is the object prefab's 3D viewport: each module drawn from the palette model the
+  // Blueprint palette shows for it, placed by its saved origin and orientation, the entities inside it in that
+  // module's space, and the saved summary's box for a module whose model is not drawn. Counts sit in the corner,
+  // the environment and any dropped links follow the status.
+  function pfModulePreviewInput(meta, scene) {
+    var boxes = meta && Array.isArray(meta.modules) ? meta.modules : [];
+    var list = scene ? scene.modules
+             : boxes.map(function(m){ return {name: (m && m.name) || '', origin: m && m.origin, orientation: m && m.rotation}; });
+    return list.map(function(m, i){
+      var b = boxes[i] && boxes[i].name === m.name ? boxes[i].bounds : null;
+      return {name: m.name, origin: m.origin, orientation: m.orientation, bounds: b || null};
+    });
+  }
+  function pfShowModulePreview(meta, doc, scene, sceneText) {
+    pfPreviewChrome(true);
     var mc = meta.moduleCount || (meta.modules ? meta.modules.length : 0), ec = meta.entityCount || 0, dc = meta.doorCount || 0;
     var parts = [mc + (mc === 1 ? ' module' : ' modules'), ec + (ec === 1 ? ' object' : ' objects')];
     if (dc) parts.push(dc + (dc === 1 ? ' door' : ' doors'));
@@ -3391,22 +3384,36 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.getElementById('pcEntityCount').textContent = parts.join(' \u00b7 ');
     var envs = Array.isArray(meta.environments) ? meta.environments.filter(function(e){ return e; }) : [];
     var dropped = (meta.droppedWires || 0) + (meta.droppedRefs || 0);
-    if (status) status.textContent = (envs.length ? 'Environment: ' + envs.join(', ') : 'Places in Blueprint mode')
-                                   + (dropped ? ' \u00b7 ' + dropped + ' link' + (dropped === 1 ? '' : 's') + ' to outside entities dropped' : '');
-    pfDrawFootprint(meta.modules || []);
+    var note = (envs.length ? 'Environment: ' + envs.join(', ') : '')
+             + (dropped ? (envs.length ? ' \u00b7 ' : '') + dropped + ' link' + (dropped === 1 ? '' : 's') + ' to outside entities dropped' : '');
+    prefabViewport.load(sceneText, doc, {modules: pfModulePreviewInput(meta, scene), entityModule: scene ? scene.entityModule : null, note: note});
   }
-  function pfHideFootprint() {
-    var canvas3d = document.getElementById('pcCanvas'), fp = document.getElementById('pcFootprint');
-    var pill = document.getElementById('pcKindPill');
-    if (canvas3d) canvas3d.style.display = '';
-    pfLegendShow(true);
-    if (pill) pill.style.display = 'none';
-    if (fp) fp.style.display = 'none';
+  // The preview's module-only parts: the "Module prefab" pill, the wall toggle and the legend's Modules row.
+  function pfPreviewChrome(modules) {
+    var pill = document.getElementById('pcKindPill'), shell = document.getElementById('pcShellBtn');
+    var row = document.getElementById('pcLegendModule');
+    if (pill) pill.style.display = modules ? 'block' : 'none';
+    if (shell) shell.hidden = !modules;
+    if (row) row.hidden = !modules;
   }
+  // The wall toggle: see-through (the default, aria-pressed false) or solid.
+  function pfShellSync(btn, mode) {
+    var solid = mode === 'solid';
+    btn.setAttribute('aria-pressed', solid ? 'true' : 'false');
+    btn.title = solid ? 'Module walls are solid: show them see-through' : 'Module walls are see-through: show them solid';
+  }
+  (function(){
+    var btn = document.getElementById('pcShellBtn');
+    if (!btn) return;
+    pfShellSync(btn, prefabViewport.getShellMode());
+    btn.addEventListener('click', function(){
+      pfShellSync(btn, prefabViewport.setShellMode(prefabViewport.getShellMode() === 'solid' ? 'xray' : 'solid'));
+    });
+  })();
   // --- preview legend ---
   // The 3D preview's legend: a key button at the bottom left that opens the colour list upwards. It starts
-  // collapsed and stays open across object-prefab selections until the button, Escape or a press in the
-  // preview closes it; a module prefab's footprint has none.
+  // collapsed and stays open across prefab selections until the button, Escape or a press in the
+  // preview closes it.
   function pfLegendSetOpen(btn, panel, open) {
     open = !!open;
     panel.hidden = !open;
@@ -3430,12 +3437,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return '';
   }
   // --- preview legend end ---
-  function pfLegendShow(show) {
-    var box = document.getElementById('pcLegend'), btn = document.getElementById('pcLegendBtn'), panel = document.getElementById('pcLegendPanel');
-    if (!box || !btn || !panel) return;
-    box.style.display = show ? '' : 'none';
-    if (!show) pfLegendSetOpen(btn, panel, false);
-  }
   (function(){
     var box = document.getElementById('pcLegend'), btn = document.getElementById('pcLegendBtn');
     var panel = document.getElementById('pcLegendPanel'), preview = document.getElementById('pcPreview');
@@ -3453,45 +3454,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     preview.addEventListener('pointerdown', on);
     document.addEventListener('keydown', on);
   })();
-  var pfFootprintModules = null;
-  function pfDrawFootprint(modules) {
-    pfFootprintModules = modules;
-    var fp = document.getElementById('pcFootprint'); if (!fp) return;
-    var box = fp.parentNode.getBoundingClientRect();
-    var dpr = window.devicePixelRatio || 1, w = Math.max(1, Math.round(box.width)), h = Math.max(1, Math.round(box.height));
-    fp.width = Math.round(w * dpr); fp.height = Math.round(h * dpr);
-    var g = fp.getContext('2d'); if (!g) return;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, h);
-    var cs = getComputedStyle(document.documentElement);
-    var line = cs.getPropertyValue('--border2').trim() || '#999', text = cs.getPropertyValue('--text').trim() || '#000';
-    var accent = cs.getPropertyValue('--accent').trim() || '#2f7ad6', muted = cs.getPropertyValue('--muted').trim() || '#777';
-    var lay = pfFootprintLayout(modules, w, h, 26);
-    if (!lay.rects.length) { g.fillStyle = muted; g.font = '11px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.fillText('No module footprint recorded for this prefab.', w / 2, h / 2); return; }
-    g.lineWidth = 1;
-    for (var i = 0; i < lay.rects.length; i++) {
-      var r = lay.rects[i];
-      g.fillStyle = 'rgba(87,148,199,0.18)'; g.fillRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = accent; g.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h));
-      if (r.w > 28 && r.h > 14) {
-        g.fillStyle = text; g.font = '10px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-        var label = r.label || '', maxw = r.w - 8;
-        while (label.length > 2 && g.measureText(label).width > maxw) label = label.slice(0, -2);
-        if (label !== (r.label || '') && label.length > 2) label = label.slice(0, -1) + '\u2026';
-        g.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
-      }
-    }
-    // the anchor: where the cursor will be when the group is placed
-    if (lay.anchor) {
-      var ax = Math.round(lay.anchor[0]) + 0.5, ay = Math.round(lay.anchor[1]) + 0.5;
-      g.strokeStyle = line; g.beginPath(); g.moveTo(ax - 7, ay); g.lineTo(ax + 7, ay); g.moveTo(ax, ay - 7); g.lineTo(ax, ay + 7); g.stroke();
-      g.strokeStyle = accent; g.beginPath(); g.arc(ax, ay, 3.5, 0, Math.PI * 2); g.stroke();
-    }
-    g.fillStyle = muted; g.font = '10px "Segoe UI", sans-serif'; g.textAlign = 'right'; g.textBaseline = 'alphabetic';
-    g.fillText('top-down', w - 8, h - 22);
-  }
-  window.addEventListener('resize', function(){ if (selectedPrefabKind === 'modules' && pfFootprintModules) pfDrawFootprint(pfFootprintModules); });
-
   window.chrome.webview.addEventListener('message', function(e){ onMessage(e.data); });
   window.chrome.webview.addEventListener('sharedbufferreceived', function(e){
     var buffer=e.getBuffer();
@@ -7299,7 +7261,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     ['pcName', 'pcDesc', 'pcTags'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
     var count = document.getElementById('pcEntityCount'); if (count) count.textContent = '';
     prefabViewport.clear();
-    selectedPrefabKind = ''; metaExtra = null; pfHideFootprint();
+    selectedPrefabKind = ''; metaExtra = null; pfPreviewChrome(false);
     pfBudgetSel = null; pfRenderLimits();
     setPrefabButtons(false);
   }

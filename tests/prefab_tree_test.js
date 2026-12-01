@@ -93,35 +93,49 @@ check(cfg.indexOf('"prefabs.open_folders", SH_JSON_ARRAY, "[]"') !== -1, 'the se
 const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'webview', 'studio.css'), 'utf8');
 check(css.indexOf('.pf-folder-body::before') !== -1 && css.indexOf('.pf-folder-head.selected') !== -1, 'folder guide line and folder selection are styled');
 
-/* Module prefabs: the footprint layout fits every module and the anchor into the box. */
-const fpApi = {};
-const fpBegin = src.indexOf('  function pfFootprintLayout(');
-const fpEnd = src.indexOf('  // --- prefab tree (pure) end ---', fpBegin);
-new Function('api', src.slice(fpBegin, fpEnd) + '\napi.pfFootprintLayout = pfFootprintLayout;')(fpApi);
-let lay = fpApi.pfFootprintLayout([], 300, 200, 20);
-check(lay.rects.length === 0 && lay.anchor === null, 'no modules gives no rects');
-const mods = [
-  {name: 'a/room_a', label: 'Room A', bounds: {min: [-512, -512, 0], max: [512, 512, 768]}},
-  {name: 'b/hall', bounds: {min: [512, -256, 0], max: [1024, 256, 384]}},
-  {name: 'c/noBounds'}
-];
-lay = fpApi.pfFootprintLayout(mods, 300, 200, 20);
-check(lay.rects.length === 2, 'modules without bounds are skipped');
-check(lay.rects[0].label === 'Room A' && lay.rects[1].label === 'hall', 'labels use the display name or the last path segment');
-check(lay.rects.every(r => r.x >= 20 && r.y >= 20 && r.x + r.w <= 280.01 && r.y + r.h <= 180.01), 'every rect stays inside the padded box: ' + JSON.stringify(lay.rects));
-check(Math.abs(lay.rects[0].w - 1024 * lay.scale) < 0.01 && Math.abs(lay.rects[1].h - 512 * lay.scale) < 0.01, 'rects scale uniformly');
-check(lay.rects[1].x >= lay.rects[0].x + lay.rects[0].w - 0.01, 'the hall sits to the right of the room');
-check(Math.abs(lay.anchor[0] - (lay.rects[0].x + lay.rects[0].w / 2)) < 0.01 && Math.abs(lay.anchor[1] - (lay.rects[0].y + lay.rects[0].h / 2)) < 0.01, 'the anchor (0,0) is the centre of the first room');
-check(lay.rects[0].y + lay.rects[0].h > lay.rects[1].y + lay.rects[1].h - 0.01, 'y grows upward on the canvas (top-down view)');
-lay = fpApi.pfFootprintLayout([{name: 'far', bounds: {min: [2000, 2000, 0], max: [2100, 2100, 10]}}], 300, 200, 20);
-check(lay.anchor[0] >= 20 && lay.anchor[1] <= 180 && lay.rects[0].x + lay.rects[0].w <= 280.01, 'the anchor is kept in view even when every module is far from it');
+/* Module prefabs read apart from object prefabs in the list: their own icon and tint, the same row geometry. */
+{
+  const iconApi = {};
+  new Function('api', tree + '\napi.icon = pfRowIcon;')(iconApi);
+  check(iconApi.icon(true) === 'layers' && iconApi.icon(false) === 'package', 'module rows use the layers icon, object rows the package');
+  check(src.indexOf('<symbol id="icon-layers"') !== -1 && src.indexOf('<symbol id="icon-package"') !== -1, 'both icons are in the sprite');
+  check(src.indexOf("h += '<div class=\"pf-item' + (isModule ? ' pf-module' : '') + '\" draggable=\"true\"") !== -1 &&
+        src.indexOf("iconSvg(pfRowIcon(isModule))") !== -1, 'a module row carries pf-module and its icon');
+  check(/:root \{ --pfModule:#[0-9a-f]{6}; --pfModuleSel:#[0-9a-f]{6}; --pfModuleLine:#[0-9a-f]{6}; \}/.test(css) &&
+        /:root\.dark \{ --pfModule:#[0-9a-f]{6}; --pfModuleSel:#[0-9a-f]{6}; --pfModuleLine:#[0-9a-f]{6}; \}/.test(css),
+        'the module tint is defined for the light and the dark theme');
+  check(/\.pf-item\.pf-module \.tree-icon \{ color: var\(--pfModule\); \}/.test(css) &&
+        /\.pf-item\.pf-module\.selected \.tree-icon \{ color: var\(--pfModuleSel\); \}/.test(css),
+        'the icon keeps the module tint on a normal and a selected row');
+  check(css.indexOf('.pf-item.pf-module .tree-icon') > css.indexOf('.pf-item.selected .tree-icon'),
+        'the module tint wins over the generic selected icon colour');
+  /* Contrast of each tint against the backgrounds it sits on (WCAG relative luminance). */
+  const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const themeVar = (dark, name) => { const block = css.match(dark ? /:root\.dark \{([^}]*)\}/g : /:root \{([^}]*)\}/g) || [];
+    for (const blk of block) { const m = blk.match(new RegExp('--' + name + ':(#[0-9a-f]{6})')); if (m) return m[1]; } return null; };
+  for (const dark of [false, true]) {
+    const mod = themeVar(dark, 'pfModule'), sel = themeVar(dark, 'pfModuleSel');
+    const panel = themeVar(dark, 'panel'), panel2 = themeVar(dark, 'panel2'), selBg = themeVar(dark, 'sel');
+    check(mod && sel && panel && panel2 && selBg, 'theme colours found (' + (dark ? 'dark' : 'light') + ')');
+    if (mod && sel && panel && panel2 && selBg)
+      check(ratio(mod, panel) >= 4.5 && ratio(mod, panel2) >= 4.5 && ratio(sel, selBg) >= 4.5,
+            (dark ? 'dark' : 'light') + ' module tint contrast: ' + [ratio(mod, panel), ratio(mod, panel2), ratio(sel, selBg)].map(x => x.toFixed(2)).join('/'));
+  }
+  /* Row geometry is shared: 24px rows, 8px icon rail, 14px icon, 6px gap (28px text rail). */
+  check(/\.pf-item \{ display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px;/.test(css) &&
+        /\.tree-icon \{ width: 14px; height: 14px; flex: 0 0 14px;/.test(css) && !/\.pf-module[^{]*\{[^}]*(height|padding|width|gap)/.test(css),
+        'module rows keep the shared row height, rails and icon box');
+}
 
 /* Contract strings between the page and the host for module prefabs. */
 check(src.indexOf("prefabKinds = d.kinds || {};") !== -1, 'the list message carries a kinds map');
 check(src.indexOf("d.kind === 'editorMode'") !== -1, 'the editor mode message is handled');
 check(src.indexOf("cmd: npModuleMode ? 'createModulePrefab' : 'createPrefab'") !== -1, 'Blueprint creates a module prefab');
 check(src.indexOf("d.kind === 'createModulePrefabResult'") !== -1 && src.indexOf("d.prefabKind === 'modules'") !== -1, 'module create and place results are handled');
-check(src.indexOf('id="pcFootprint"') !== -1 && src.indexOf('id="pcKindPill"') !== -1, 'the footprint canvas and the kind pill exist');
+check(src.indexOf('id="pcFootprint"') === -1 && src.indexOf('id="pcKindPill"') !== -1 && src.indexOf('id="pcShellBtn"') !== -1,
+      'module prefabs use the 3D viewport (no footprint canvas) with the kind pill and the wall toggle');
 /* A module prefab is badged "Module" (Blueprint names the editor mode it places in, not the prefab). */
 check(src.indexOf('id="pcKindPill" style="display:none;">Module prefab</div>') !== -1, 'the details pill reads "Module prefab"');
 check(src.indexOf('<span class="pf-kind" title="Module prefab: places in Blueprint mode">Module</span>') !== -1, 'the list badge reads "Module"');

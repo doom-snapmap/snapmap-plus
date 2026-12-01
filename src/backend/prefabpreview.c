@@ -190,37 +190,63 @@ static int pp_add_vertex(pp_mesh *m, const unsigned char *disk_vertex)
     return 1;
 }
 
-static int pp_decode_bmodel(const unsigned char *data, size_t len, pp_mesh *mesh)
+/* One cooked bmodel surface, read in place: a material string, 4 bytes, a 12-byte block whose last word counts
+ * the patch strings after it, a 52-byte block that opens with the vertex and index counts, the 48-byte vertices,
+ * the 16-bit indices and a 32-byte metadata block. */
+typedef struct pp_bm_surface {
+    const unsigned char *vertices, *indices;
+    uint32_t vertex_count, index_count;
+} pp_bm_surface;
+
+static int pp_bmodel_open(const unsigned char *data, size_t len, pp_reader *r, uint32_t *surfaces)
 {
     if (!data || len < 12 || memcmp(data, "\x1b\x4c\x4d\x42", 4) != 0) return 0;
-    pp_reader r = { data, len, 8 };
-    uint32_t surfaces = 0;
-    if (!pp_u32be(&r, &surfaces) || surfaces == 0 || surfaces > PP_MAX_SURFACES) return 0;
+    r->data = data; r->len = len; r->pos = 8;
+    return pp_u32be(r, surfaces) && *surfaces > 0 && *surfaces <= PP_MAX_SURFACES;
+}
 
+static int pp_bmodel_surface(pp_reader *r, pp_bm_surface *s)
+{
+    const unsigned char *p;
+    uint32_t patches, nv, ni;
+    if (!pp_idstr(r, NULL, NULL) || !pp_take(r, 4, NULL) || !pp_take(r, 12, &p)) return 0;
+    patches = pp_be32(p + 8);
+    if (patches > 10000u) return 0;
+    for (uint32_t i = 0; i < patches; ++i) if (!pp_idstr(r, NULL, NULL)) return 0;
+    if (!pp_take(r, 52, &p)) return 0;
+    nv = pp_be32(p); ni = pp_be32(p + 4);
+    if (!nv || !ni || ni % 3u != 0 || nv > 65536u || ni > PP_MAX_INDICES ||
+        !pp_take(r, (size_t)nv * 48u, &s->vertices) || !pp_take(r, (size_t)ni * 2u, &s->indices) ||
+        !pp_take(r, 32, NULL)) return 0;
+    for (uint32_t i = 0; i < ni; ++i) if (pp_be16(s->indices + (size_t)i * 2u) >= nv) return 0;
+    s->vertex_count = nv; s->index_count = ni;
+    return 1;
+}
+
+/* min_trailer: the bytes a whole model must leave after its last surface (an entity model's renderer trailer;
+ * a palette module model ends four bytes after it). */
+static int pp_decode_bmodel_ex(const unsigned char *data, size_t len, pp_mesh *mesh, size_t min_trailer)
+{
+    pp_reader r;
+    uint32_t surfaces = 0;
+    if (!pp_bmodel_open(data, len, &r, &surfaces)) return 0;
     for (uint32_t s = 0; s < surfaces; ++s) {
-        const unsigned char *p;
-        if (!pp_take(&r, 4, &p)) return 0;
-        uint32_t material_len = pp_le32(p);
-        if (material_len > 1024u * 1024u || !pp_take(&r, material_len, NULL) ||
-            !pp_take(&r, 16, NULL)) return 0;
-        uint32_t nv = 0, ni = 0;
-        if (!pp_u32be(&r, &nv) || !pp_u32be(&r, &ni) || !nv || !ni || ni % 3u != 0 ||
-            !pp_take(&r, 44, NULL) || !pp_reserve(mesh, nv, ni)) return 0;
+        pp_bm_surface surf;
+        if (!pp_bmodel_surface(&r, &surf) || !pp_reserve(mesh, surf.vertex_count, surf.index_count)) return 0;
         uint32_t base = mesh->vertex_count;
-        for (uint32_t i = 0; i < nv; ++i) {
-            if (!pp_take(&r, 48, &p) || !pp_add_vertex(mesh, p)) return 0;
-        }
-        for (uint32_t i = 0; i < ni; ++i) {
-            unsigned local = 0;
-            if (!pp_u16be(&r, &local) || local >= nv) return 0;
-            mesh->indices[mesh->index_count++] = base + local;
-        }
-        /* Skip each surface's fixed 32-byte cooked metadata block, or it reads as the next material-string length. */
-        if (!pp_take(&r, 32, NULL)) return 0;
+        for (uint32_t i = 0; i < surf.vertex_count; ++i)
+            if (!pp_add_vertex(mesh, surf.vertices + (size_t)i * 48u)) return 0;
+        for (uint32_t i = 0; i < surf.index_count; ++i)
+            mesh->indices[mesh->index_count++] = base + pp_be16(surf.indices + (size_t)i * 2u);
     }
     /* The remaining model-level trailer is variable (bounds, joints, and other renderer metadata)
      * and is deliberately not needed for this neutral static preview. */
-    return mesh->vertex_count > 0 && mesh->index_count > 0 && len - r.pos >= 24u;
+    return mesh->vertex_count > 0 && mesh->index_count > 0 && len - r.pos >= min_trailer;
+}
+
+static int pp_decode_bmodel(const unsigned char *data, size_t len, pp_mesh *mesh)
+{
+    return pp_decode_bmodel_ex(data, len, mesh, 24u);
 }
 
 /* Surface names an md6Def lists in its damage and highlight mesh kits. The engine shows those
@@ -769,6 +795,326 @@ static int pp_limit_triangles(pp_mesh *mesh, uint32_t max_triangles)
     return 0;
 }
 
+/* ---- Palette module models (maps/modules/palettes/<palette>/<module>.bmodel) ----
+ * The palette draws each SnapMap module as one merged render model in module space; the stock set runs from 32 to
+ * 1.2 million triangles (up to 56 MB inflated). A model above PP_MODULE_TRIANGLES is clustered while it is read:
+ * each vertex falls into a cell of a lattice over the model's bounds, split by whether its normal faces up, down or
+ * sideways so a floor and the wall beside it stay apart, and collapsed or repeated triangles are dropped. Memory follows the
+ * output (about 6 MB of tables at the bound), never the source mesh; a pass that overflows is abandoned and the next
+ * lattice is sized from its projection. */
+#define PP_MODULE_TRIANGLES   40000u
+#define PP_MODULE_VERTICES    65536u
+#define PP_MODULE_FIRST_GRID  256u
+#define PP_MODULE_MIN_GRID    12u
+#define PP_MODULE_PASSES      8
+#define PP_MODULE_CACHE_SLOTS 16u
+#define PP_MODULE_CACHE_BYTES (16u * 1024u * 1024u)
+
+static const char PP_MODULE_PREFIX[] = "maps/modules/palettes/";
+
+int sh_prefabpreview_is_module_model(const char *name)
+{
+    size_t n = name ? strlen(name) : 0, p = sizeof PP_MODULE_PREFIX - 1u;
+    return n > p + 7u && _strnicmp(name, PP_MODULE_PREFIX, p) == 0 && _stricmp(name + n - 7u, ".bmodel") == 0;
+}
+
+static sh_prefabpreview_source_fn volatile g_pp_module_source;
+
+void sh_prefabpreview_set_module_source(sh_prefabpreview_source_fn fn) { g_pp_module_source = fn; }
+
+/* The model's bounds and triangle count, walking every surface once without copying. */
+static int pp_module_scan(const unsigned char *data, size_t len, float bounds[6], uint64_t *triangles)
+{
+    pp_reader r;
+    uint32_t surfaces = 0;
+    int have = 0;
+    *triangles = 0;
+    if (!pp_bmodel_open(data, len, &r, &surfaces)) return 0;
+    for (uint32_t s = 0; s < surfaces; ++s) {
+        pp_bm_surface surf;
+        if (!pp_bmodel_surface(&r, &surf)) return 0;
+        for (uint32_t i = 0; i < surf.vertex_count; ++i) {
+            const unsigned char *v = surf.vertices + (size_t)i * 48u;
+            float c[3];
+            c[0] = pp_bef(v); c[1] = pp_bef(v + 4); c[2] = pp_bef(v + 8);
+            if (!_finite(c[0]) || !_finite(c[1]) || !_finite(c[2])) return 0;
+            for (unsigned a = 0; a < 3; ++a) {
+                if (!have || c[a] < bounds[a]) bounds[a] = c[a];
+                if (!have || c[a] > bounds[a + 3]) bounds[a + 3] = c[a];
+            }
+            have = 1;
+        }
+        *triangles += surf.index_count / 3u;
+    }
+    return have && *triangles > 0;
+}
+
+/* The direction bucket of a packed normal: 0 facing up (a floor), 1 facing down (a ceiling), 2 sideways (a wall).
+ * Three buckets keep the floor-wall and ceiling-wall edges that shape a room; splitting walls by direction as well
+ * (six buckets) measured coarser lattices on the stock set for no visible gain. */
+static unsigned pp_normal_bucket(const unsigned char *packed)
+{
+    float nz = pp_unpack_normal(packed[2]);
+    return nz > 0.7071f ? 0u : nz < -0.7071f ? 1u : 2u;
+}
+
+typedef struct pp_cluster {
+    float origin[3], inv_cell;
+    unsigned grid;
+    size_t cell_cap, tri_cap;
+    uint64_t *cells, *tris;
+    uint32_t *cell_vertex, *counts;
+    float *acc;
+    uint32_t *indices;
+    uint32_t vertices, index_count;
+} pp_cluster;
+
+static void pp_cluster_free(pp_cluster *c)
+{
+    free(c->cells); free(c->tris); free(c->cell_vertex); free(c->counts); free(c->acc); free(c->indices);
+    memset(c, 0, sizeof *c);
+}
+
+static int pp_cluster_init(pp_cluster *c)
+{
+    memset(c, 0, sizeof *c);
+    c->cell_cap = 1; while (c->cell_cap < (size_t)PP_MODULE_VERTICES * 2u) c->cell_cap <<= 1;
+    c->tri_cap = 1; while (c->tri_cap < (size_t)PP_MODULE_TRIANGLES * 2u) c->tri_cap <<= 1;
+    c->cells = (uint64_t *)malloc(c->cell_cap * sizeof *c->cells);
+    c->tris = (uint64_t *)malloc(c->tri_cap * sizeof *c->tris);
+    c->cell_vertex = (uint32_t *)malloc(c->cell_cap * sizeof *c->cell_vertex);
+    c->counts = (uint32_t *)malloc(PP_MODULE_VERTICES * sizeof *c->counts);
+    c->acc = (float *)malloc((size_t)PP_MODULE_VERTICES * 6u * sizeof *c->acc);
+    c->indices = (uint32_t *)malloc((size_t)PP_MODULE_TRIANGLES * 3u * sizeof *c->indices);
+    if (!c->cells || !c->tris || !c->cell_vertex || !c->counts || !c->acc || !c->indices) {
+        pp_cluster_free(c); return 0;
+    }
+    return 1;
+}
+
+static void pp_cluster_reset(pp_cluster *c, const float bounds[6], unsigned grid)
+{
+    float span = 0.0f;
+    for (unsigned a = 0; a < 3; ++a) {
+        c->origin[a] = bounds[a];
+        if (bounds[a + 3] - bounds[a] > span) span = bounds[a + 3] - bounds[a];
+    }
+    c->grid = grid;
+    c->inv_cell = span > 0.0f ? (float)grid / span : 1.0f;
+    memset(c->cells, 0, c->cell_cap * sizeof *c->cells);
+    memset(c->tris, 0, c->tri_cap * sizeof *c->tris);
+    c->vertices = c->index_count = 0;
+}
+
+/* The output vertex of one source vertex; UINT32_MAX when the pass is out of vertices. */
+static uint32_t pp_cluster_vertex(pp_cluster *c, const unsigned char *v)
+{
+    float p[3], *acc;
+    uint64_t key = 1u | ((uint64_t)pp_normal_bucket(v + 0x14) << 34);
+    size_t h;
+    uint32_t m;
+    p[0] = pp_bef(v); p[1] = pp_bef(v + 4); p[2] = pp_bef(v + 8);
+    for (unsigned a = 0; a < 3; ++a) {
+        float f = (p[a] - c->origin[a]) * c->inv_cell;
+        uint64_t q = f > 0.0f ? (uint64_t)f : 0u;
+        if (q > c->grid) q = c->grid;
+        key |= q << (1u + 11u * a);
+    }
+    h = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 24) & (c->cell_cap - 1u);
+    while (c->cells[h] && c->cells[h] != key) h = (h + 1u) & (c->cell_cap - 1u);
+    if (c->cells[h]) m = c->cell_vertex[h];
+    else {
+        if (c->vertices == PP_MODULE_VERTICES) return UINT32_MAX;
+        c->cells[h] = key;
+        m = c->cell_vertex[h] = c->vertices++;
+        c->counts[m] = 0;
+        memset(c->acc + (size_t)m * 6u, 0, 6u * sizeof *c->acc);
+    }
+    acc = c->acc + (size_t)m * 6u;
+    acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2];
+    acc[3] += pp_unpack_normal(v[0x14]); acc[4] += pp_unpack_normal(v[0x15]); acc[5] += pp_unpack_normal(v[0x16]);
+    c->counts[m]++;
+    return m;
+}
+
+/* One clustering pass. 1 done, 0 malformed, -1 over the bound with *projected the triangles it would have kept. */
+static int pp_cluster_pass_stream(pp_cluster *c, const unsigned char *data, size_t len, uint64_t total,
+                                  uint64_t *projected)
+{
+    pp_reader r;
+    uint32_t surfaces = 0;
+    uint64_t seen = 0;
+    if (!pp_bmodel_open(data, len, &r, &surfaces)) return 0;
+    for (uint32_t s = 0; s < surfaces; ++s) {
+        pp_bm_surface surf;
+        if (!pp_bmodel_surface(&r, &surf)) return 0;
+        for (uint32_t t = 0; t + 2u < surf.index_count; t += 3u) {
+            uint32_t o[3], lo, hi, mid;
+            uint64_t key;
+            size_t h;
+            ++seen;
+            for (unsigned k = 0; k < 3; ++k) {
+                o[k] = pp_cluster_vertex(c, surf.vertices + (size_t)pp_be16(surf.indices + (size_t)(t + k) * 2u) * 48u);
+                if (o[k] == UINT32_MAX) goto over;
+            }
+            if (o[0] == o[1] || o[1] == o[2] || o[0] == o[2]) continue;
+            lo = o[0] < o[1] ? (o[0] < o[2] ? o[0] : o[2]) : (o[1] < o[2] ? o[1] : o[2]);
+            hi = o[0] > o[1] ? (o[0] > o[2] ? o[0] : o[2]) : (o[1] > o[2] ? o[1] : o[2]);
+            mid = o[0] ^ o[1] ^ o[2] ^ lo ^ hi;
+            key = 1u | ((uint64_t)lo << 1) | ((uint64_t)mid << 22) | ((uint64_t)hi << 43);
+            h = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 24) & (c->tri_cap - 1u);
+            while (c->tris[h] && c->tris[h] != key) h = (h + 1u) & (c->tri_cap - 1u);
+            if (c->tris[h]) continue;
+            if (c->index_count / 3u == PP_MODULE_TRIANGLES) goto over;
+            c->tris[h] = key;
+            c->indices[c->index_count++] = o[0];
+            c->indices[c->index_count++] = o[1];
+            c->indices[c->index_count++] = o[2];
+        }
+    }
+    return c->index_count > 0 ? 1 : 0;
+over:
+    {
+        /* Both bounds scale with the surface kept so far; project whichever ran out over the whole model. */
+        uint64_t kept = c->index_count / 3u;
+        uint64_t by_vertices = (uint64_t)c->vertices * PP_MODULE_TRIANGLES / PP_MODULE_VERTICES;
+        if (by_vertices > kept) kept = by_vertices;
+        *projected = seen ? kept * total / seen + 1u : total;
+    }
+    return -1;
+}
+
+static int pp_cluster_emit(const pp_cluster *c, const float bounds[6], pp_mesh *mesh)
+{
+    memset(mesh, 0, sizeof *mesh);
+    if (!pp_reserve(mesh, c->vertices, c->index_count)) return 0;
+    for (uint32_t m = 0; m < c->vertices; ++m) {
+        const float *acc = c->acc + (size_t)m * 6u;
+        float inv = 1.0f / (float)c->counts[m];
+        float nx = acc[3], ny = acc[4], nz = acc[5], nl = sqrtf(nx * nx + ny * ny + nz * nz);
+        pp_vertex *v = &mesh->vertices[mesh->vertex_count++];
+        v->x = acc[0] * inv; v->y = acc[1] * inv; v->z = acc[2] * inv;
+        if (nl > 1e-6f) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0.0f; ny = 0.0f; nz = 1.0f; }
+        v->normal[0] = pp_pack_normal(nx); v->normal[1] = pp_pack_normal(ny);
+        v->normal[2] = pp_pack_normal(nz); v->normal[3] = 255;
+    }
+    memcpy(mesh->indices, c->indices, (size_t)c->index_count * sizeof *mesh->indices);
+    mesh->index_count = c->index_count;
+    memcpy(mesh->bounds, bounds, sizeof mesh->bounds);
+    mesh->have_bounds = 1;
+    return 1;
+}
+
+/* A palette module model as a preview mesh of at most PP_MODULE_TRIANGLES. *grid_out is the lattice used, 0 for
+ * the model as cooked. */
+static int pp_decode_module(const unsigned char *data, size_t len, pp_mesh *mesh, unsigned *grid_out)
+{
+    float bounds[6];
+    uint64_t total = 0, projected = 0;
+    pp_cluster c;
+    unsigned grid = PP_MODULE_FIRST_GRID;
+    int ok = 0;
+    *grid_out = 0;
+    memset(mesh, 0, sizeof *mesh);
+    if (!pp_module_scan(data, len, bounds, &total)) return 0;
+    if (total <= PP_MODULE_TRIANGLES) {
+        if (pp_decode_bmodel_ex(data, len, mesh, 0)) return 1;
+        pp_mesh_free(mesh);
+    }
+    if (!pp_cluster_init(&c)) return 0;
+    for (int pass = 0; pass < PP_MODULE_PASSES; ++pass) {
+        int r;
+        pp_cluster_reset(&c, bounds, grid);
+        r = pp_cluster_pass_stream(&c, data, len, total, &projected);
+        if (r == 0) break;
+        if (r == 1) { ok = pp_cluster_emit(&c, bounds, mesh); *grid_out = grid; break; }
+        if (grid <= PP_MODULE_MIN_GRID) break;
+        {
+            /* Kept triangles grow with the square of the lattice; aim a little under the bound. */
+            double scale = sqrt(0.85 * (double)PP_MODULE_TRIANGLES / (double)(projected ? projected : 1u));
+            unsigned next = (unsigned)((double)grid * (scale < 0.85 ? scale : 0.85));
+            grid = next < PP_MODULE_MIN_GRID ? PP_MODULE_MIN_GRID : next;
+        }
+    }
+    pp_cluster_free(&c);
+    if (!ok) pp_mesh_free(mesh);
+    return ok;
+}
+
+/* Finished module blobs, kept by the worker alone so a module drawn again (another prefab, a reselection or a
+ * WebView reload) skips the read and the clustering. Least recently used out first, bounded in bytes. */
+typedef struct pp_cached_blob {
+    char name[PP_NAME_CAP];
+    unsigned char *blob;
+    int bytes;
+    unsigned long long used;
+} pp_cached_blob;
+
+static pp_cached_blob g_pp_cache[PP_MODULE_CACHE_SLOTS];
+static size_t g_pp_cache_bytes;
+static unsigned long long g_pp_cache_clock;
+
+/* A copy of the cached blob for `name`, stamped with `generation`; NULL on a miss. */
+static unsigned char *pp_cache_copy(const char *name, unsigned long generation, int *bytes)
+{
+    for (unsigned i = 0; i < PP_MODULE_CACHE_SLOTS; ++i) {
+        pp_cached_blob *e = &g_pp_cache[i];
+        unsigned char *copy;
+        if (!e->blob || _stricmp(e->name, name) != 0) continue;
+        copy = (unsigned char *)malloc((size_t)e->bytes);
+        if (!copy) return NULL;
+        memcpy(copy, e->blob, (size_t)e->bytes);
+        ((sh_prefab_mesh_blob_header *)copy)->generation = (uint32_t)generation;
+        e->used = ++g_pp_cache_clock;
+        *bytes = e->bytes;
+        return copy;
+    }
+    return NULL;
+}
+
+static void pp_cache_store(const char *name, const unsigned char *blob, int bytes)
+{
+    size_t n = strlen(name);
+    if (!blob || bytes <= 0 || (size_t)bytes > PP_MODULE_CACHE_BYTES / 2u || n >= PP_NAME_CAP) return;
+    for (;;) {
+        pp_cached_blob *free_slot = NULL, *oldest = NULL;
+        for (unsigned i = 0; i < PP_MODULE_CACHE_SLOTS; ++i) {
+            pp_cached_blob *e = &g_pp_cache[i];
+            if (!e->blob) { if (!free_slot) free_slot = e; continue; }
+            if (!oldest || e->used < oldest->used) oldest = e;
+        }
+        if (free_slot && g_pp_cache_bytes + (size_t)bytes <= PP_MODULE_CACHE_BYTES) {
+            unsigned char *copy = (unsigned char *)malloc((size_t)bytes);
+            if (!copy) return;
+            memcpy(copy, blob, (size_t)bytes);
+            memcpy(free_slot->name, name, n + 1u);
+            free_slot->blob = copy; free_slot->bytes = bytes; free_slot->used = ++g_pp_cache_clock;
+            g_pp_cache_bytes += (size_t)bytes;
+            return;
+        }
+        if (!oldest) return;
+        g_pp_cache_bytes -= (size_t)oldest->bytes;
+        free(oldest->blob); memset(oldest, 0, sizeof *oldest);
+    }
+}
+
+/* A palette module model: a Grid Room or a stand-in through the module source, else the installed file. */
+static int pp_load_module(const char *name, pp_mesh *mesh, unsigned *grid)
+{
+    unsigned char *body = NULL;
+    size_t len = 0;
+    int ok, claimed = 0;
+    sh_prefabpreview_source_fn source = g_pp_module_source;
+    *grid = 0;
+    if (source) claimed = source(name, &body, &len);
+    if (claimed < 0) { free(body); return 0; }
+    if (!claimed && !sh_imgpreview_read_payload(SH_ASSET_MODULE, name, PP_MAX_SOURCE_BYTES, &body, &len) &&
+        !sh_imgpreview_read_payload(SH_ASSET_BMODEL, name, PP_MAX_SOURCE_BYTES, &body, &len)) return 0;
+    ok = body && len <= PP_MAX_SOURCE_BYTES && pp_decode_module(body, len, mesh, grid);
+    free(body);
+    return ok;
+}
+
 /* A model name is a logical model (an .lwo, .bmodel or module record, or an md6Def that names its
  * cooked .md6mesh). The md6 path hides the md6Def's damage-kit surfaces, then bounds the triangle
  * count for the preview. */
@@ -883,20 +1229,28 @@ static DWORD WINAPI pp_worker(void *unused)
             if (!have) break;
 
             ULONGLONG started = GetTickCount64();
-            pp_mesh mesh; memset(&mesh, 0, sizeof mesh);
-            int ok = pp_load_model(req.name, &mesh);
+            int module = sh_prefabpreview_is_module_model(req.name);
             unsigned char *blob = NULL; int bytes = 0;
+            if (module && (blob = pp_cache_copy(req.name, req.generation, &bytes)) != NULL) {
+                pp_publish_result(req.generation, blob, bytes);
+                continue;
+            }
+            pp_mesh mesh; memset(&mesh, 0, sizeof mesh);
+            unsigned grid = 0;
+            int ok = module ? pp_load_module(req.name, &mesh, &grid) : pp_load_model(req.name, &mesh);
             if (!pp_build_blob(req.generation, req.name, ok ? &mesh : NULL, &blob, &bytes)) {
                 free(blob); blob = NULL; bytes = 0;
             }
             uint32_t triangles = mesh.index_count / 3u, vertices = mesh.vertex_count;
             pp_mesh_free(&mesh);
+            if (module && ok) pp_cache_store(req.name, blob, bytes);
             pp_publish_result(req.generation, blob, bytes);
 
-            char line[760];
+            char line[760], lattice[48] = "";
+            if (grid) _snprintf_s(lattice, sizeof lattice, _TRUNCATE, ", clustered on a %u-cell lattice", grid);
             _snprintf_s(line, sizeof line, _TRUNCATE,
-                        "PREFABS: preview -- %s '%s' (%u vertices, %u triangles, %d blob bytes) in %llu ms",
-                        ok ? "decoded" : "proxy fallback for", req.name, vertices, triangles, bytes,
+                        "PREFABS: preview -- %s '%s' (%u vertices, %u triangles%s, %d blob bytes) in %llu ms",
+                        ok ? "decoded" : "proxy fallback for", req.name, vertices, triangles, lattice, bytes,
                         (unsigned long long)(GetTickCount64() - started));
             backend_log(line);
         }

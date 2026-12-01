@@ -172,6 +172,139 @@ static void check_triangle_bound(void)
     pp_mesh_free(&m);
 }
 
+/* A palette module model: `surfaces` square grids of n x n cells, surface s on plane s%3 (z=0 floor, x=0 and
+ * y=0 walls, each normal along its plane's axis), `patches` patch strings per surface, a 4-byte trailer. */
+static size_t module_bytes(unsigned surfaces, unsigned n, unsigned patches)
+{
+    size_t v=(size_t)(n+1)*(n+1), i=(size_t)n*n*6;
+    return 12+(size_t)surfaces*(4+3+4+12+patches*(4+5)+52+v*48+i*2+32)+4;
+}
+static size_t make_module(unsigned char *body, unsigned surfaces, unsigned n, unsigned patches, float span)
+{
+    size_t at=0, cap=module_bytes(surfaces,n,patches);
+    memset(body,0,cap);
+    memcpy(body,"\x1b\x4c\x4d\x42",4); at=8; put_be32(body+at,surfaces); at+=4;
+    for (unsigned s=0;s<surfaces;s++) {
+        unsigned plane=s%3, nv=(n+1)*(n+1), ni=n*n*6;
+        put_idstr(body,&at,"mat"); at+=4; put_be32(body+at+8,patches); at+=12;
+        for (unsigned p=0;p<patches;p++) put_idstr(body,&at,"patch");
+        put_be32(body+at,nv); put_be32(body+at+4,ni); at+=52;
+        for (unsigned y=0;y<=n;y++) for (unsigned x=0;x<=n;x++) {
+            float a=span*(float)x/(float)n, b=span*(float)y/(float)n;
+            unsigned char *p=body+at; at+=48;
+            if (plane==0) { put_vertex(p,a,b,0,128); p[0x16]=255; }
+            else if (plane==1) { put_vertex(p,0,a,b,255); p[0x16]=128; }
+            else { put_vertex(p,a,0,b,128); p[0x15]=255; p[0x16]=128; }
+        }
+        for (unsigned y=0;y<n;y++) for (unsigned x=0;x<n;x++) {
+            unsigned q=y*(n+1)+x, idx[6];
+            idx[0]=q; idx[1]=q+1; idx[2]=q+n+2; idx[3]=q; idx[4]=q+n+2; idx[5]=q+n+1;
+            for (unsigned k=0;k<6;k++) { put_be16(body+at,idx[k]); at+=2; }
+        }
+        at+=28; memcpy(body+at,"\x1b\x4c\x4d\x42",4); at+=4;
+    }
+    at+=4; return at;
+}
+
+static int source_mode;
+static int test_source(const char *name, unsigned char **out, size_t *len)
+{
+    (void)name;
+    if (source_mode<0) return -1;
+    if (source_mode==0) return 0;
+    *out=(unsigned char *)malloc(module_bytes(1,4,0)); if (!*out) return -1;
+    *len=make_module(*out,1,4,0,64.0f); return 1;
+}
+
+static double now_ms(void)
+{
+    LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
+    return (double)t.QuadPart*1000.0/(double)f.QuadPart;
+}
+
+static void check_modules(void)
+{
+    /* A surface with patch strings decodes (the old reader took them for the vertex counts). */
+    {
+        size_t cap=module_bytes(2,2,3), len; unsigned char *b=(unsigned char *)malloc(cap); pp_mesh m; unsigned grid=99;
+        memset(&m,0,sizeof m);
+        CHECK(b!=NULL); if (!b) return;
+        len=make_module(b,2,2,3,8.0f);
+        CHECK(len==cap);
+        CHECK(pp_decode_bmodel_ex(b,len,&m,0)==1 && m.vertex_count==18 && m.index_count==48);
+        pp_mesh_free(&m);
+        /* An entity model keeps its 24-byte trailer check; a palette model ends 4 bytes after its last surface. */
+        CHECK(pp_decode_bmodel(b,len,&m)==0); pp_mesh_free(&m);
+        CHECK(pp_decode_module(b,len,&m,&grid)==1 && grid==0 && m.index_count==48);
+        CHECK(m.bounds[0]==0.0f && m.bounds[3]==8.0f && m.bounds[5]==8.0f);
+        pp_mesh_free(&m);
+        /* A truncated model is refused, not read past its end. */
+        CHECK(pp_decode_module(b,len-40,&m,&grid)==0);
+        free(b);
+    }
+    CHECK(sh_prefabpreview_is_module_model("maps/modules/palettes/mega_blessed/ind_dlc/room.bmodel"));
+    CHECK(sh_prefabpreview_is_module_model("MAPS/Modules/Palettes/mega_blessed/smpgrid/v1/m/5120_5120_3392.BMODEL"));
+    CHECK(!sh_prefabpreview_is_module_model("maps/modules/ind_dlc/room/room_wall_0.bmodel"));
+    CHECK(!sh_prefabpreview_is_module_model("maps/modules/palettes/x.lwo") && !sh_prefabpreview_is_module_model(NULL));
+    /* 3 x 180 x 180 cells: 194400 triangles over a floor and two walls, clustered under the bound. */
+    {
+        const unsigned n=180; size_t cap=module_bytes(3,n,1), len; unsigned char *b=(unsigned char *)malloc(cap);
+        pp_mesh m; unsigned grid=0; int ok, bad_index=0, mixed=0; double t0, ms;
+        memset(&m,0,sizeof m);
+        CHECK(b!=NULL); if (!b) return;
+        len=make_module(b,3,n,1,5120.0f);
+        t0=now_ms();
+        ok=pp_decode_module(b,len,&m,&grid);
+        ms=now_ms()-t0;
+        CHECK(ok==1 && grid>0 && grid<=PP_MODULE_FIRST_GRID);
+        CHECK(m.index_count/3u<=PP_MODULE_TRIANGLES && m.index_count/3u>2000u && m.index_count%3u==0);
+        CHECK(m.vertex_count<=PP_MODULE_VERTICES);
+        CHECK(m.bounds[0]==0.0f && m.bounds[3]==5120.0f && m.bounds[4]==5120.0f && m.bounds[5]==5120.0f);
+        for (uint32_t i=0;i<m.index_count;i++) if (m.indices[i]>=m.vertex_count) bad_index=1;
+        /* Normal buckets keep the floor and the walls apart where they meet: no vertex blends the two. */
+        for (uint32_t i=0;i<m.vertex_count;i++) {
+            float nz=fabsf(pp_unpack_normal(m.vertices[i].normal[2]));
+            if (nz>0.05f && nz<0.97f) mixed++;
+        }
+        CHECK(!bad_index); CHECK(mixed==0);
+        printf("prefabpreview_test: 194400-triangle module -> %u triangles, %u vertices on a %u-cell lattice in %.1f ms\n",
+               m.index_count/3u, m.vertex_count, grid, ms);
+        pp_mesh_free(&m); free(b);
+    }
+    /* The worker's cache: a hit is a copy stamped with the new generation; the oldest goes first. */
+    {
+        pp_mesh m; unsigned char body[512]; unsigned char *blob=NULL, *copy; int bytes=0, got=0; char name[64];
+        memset(&m,0,sizeof m);
+        CHECK(pp_decode_bmodel(body,make_bmodel(body,sizeof body),&m)==1);
+        CHECK(pp_build_blob(5,"maps/modules/palettes/p/a.bmodel",&m,&blob,&bytes)==1);
+        pp_cache_store("maps/modules/palettes/p/a.bmodel",blob,bytes);
+        copy=pp_cache_copy("MAPS/modules/palettes/p/a.bmodel",9,&got);
+        CHECK(copy!=NULL && got==bytes && ((sh_prefab_mesh_blob_header *)copy)->generation==9);
+        CHECK(((sh_prefab_mesh_blob_header *)blob)->generation==5);
+        free(copy);
+        CHECK(pp_cache_copy("maps/modules/palettes/p/b.bmodel",9,&got)==NULL);
+        for (unsigned i=0;i<PP_MODULE_CACHE_SLOTS;i++) {
+            sprintf(name,"maps/modules/palettes/p/n%u.bmodel",i); pp_cache_store(name,blob,bytes);
+        }
+        CHECK(pp_cache_copy("maps/modules/palettes/p/a.bmodel",9,&got)==NULL);
+        copy=pp_cache_copy("maps/modules/palettes/p/n15.bmodel",9,&got); CHECK(copy!=NULL); free(copy);
+        CHECK(g_pp_cache_bytes==(size_t)bytes*PP_MODULE_CACHE_SLOTS);
+        free(blob); pp_mesh_free(&m);
+    }
+    /* The module source: a claimed name is served from it, a claimed failure is not read from the archives. */
+    {
+        pp_mesh m; unsigned grid=0;
+        memset(&m,0,sizeof m);
+        sh_prefabpreview_set_module_source(test_source);
+        source_mode=1;
+        CHECK(pp_load_module("maps/modules/palettes/p/smpgrid/v1/m/1_1_1.bmodel",&m,&grid)==1 && m.index_count==96);
+        pp_mesh_free(&m);
+        source_mode=-1; CHECK(pp_load_module("maps/modules/palettes/p/smpgrid/v1/m/1_1_1.bmodel",&m,&grid)==0);
+        source_mode=0; CHECK(pp_load_module("maps/modules/palettes/p/missing.bmodel",&m,&grid)==0);
+        sh_prefabpreview_set_module_source(NULL);
+    }
+}
+
 static void check_decoder(int md6)
 {
     unsigned char body[1024]; size_t len=md6?make_md6(body,sizeof body):make_bmodel(body,sizeof body);
@@ -189,6 +322,7 @@ int main(void)
     check_decoder(0); check_decoder(1);
     check_md6_kits_and_bounds();
     check_triangle_bound();
+    check_modules();
     CHECK(sh_prefabpreview_is_mesh_name("a/b.md6") && sh_prefabpreview_is_mesh_name("a/B.LWO") &&
           sh_prefabpreview_is_mesh_name("m.bmodel") && !sh_prefabpreview_is_mesh_name("maps/x/lift_1") &&
           !sh_prefabpreview_is_mesh_name(".md6") && !sh_prefabpreview_is_mesh_name(NULL));

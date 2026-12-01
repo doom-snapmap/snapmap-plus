@@ -83,8 +83,32 @@ check(/\.pc-legend\s*\{[^}]*left:\s*6px;[^}]*bottom:\s*6px;[^}]*flex-direction:\
   api.setOpen(btn, panel, false);
   check(!api.isOpen(btn) && panel.hidden === true && btn.title === 'Show the legend', 'closed again');
 }
-check(html.includes('pfLegendShow(false);') && html.includes('pfLegendShow(true);'),
-      'a module prefab footprint hides the legend control; an object prefab shows it again');
+check(!html.includes('pfLegendShow(') && html.includes('<span id="pcLegendModule" hidden><i class="pc-legend-dot module"></i>Modules</span>') &&
+      /\.pc-preview-legend span\[hidden\]\s*\{\s*display:\s*none;/.test(css) && /\.pc-legend-dot\.module\s*\{\s*background:\s*#8fa8a3;/.test(css),
+      'both prefab kinds keep the legend; its Modules row shows for a module prefab only');
+check(html.includes('id="pcShellBtn" aria-pressed="false"') && html.includes('<use href="#icon-box"></use></svg></button>') &&
+      /\.pc-shell-btn\s*\{[^}]*left:\s*34px;[^}]*bottom:\s*6px;/.test(css) && /\.pc-shell-btn\[hidden\]\s*\{\s*display:\s*none;/.test(css),
+      'the wall toggle sits beside the legend key, hidden for object prefabs');
+{
+  /* The page's module-only chrome and the wall toggle's state, against stand-in elements. */
+  const hn = html.replace(/\r\n/g, '\n');
+  const b = hn.indexOf('  function pfPreviewChrome(modules) {'), e = hn.indexOf('  (function(){\n    var btn = document.getElementById(\'pcShellBtn\');', b);
+  check(b > 0 && e > b, 'the preview chrome helpers are present');
+  const els = {pcKindPill: {style: {}}, pcShellBtn: {attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }}, pcLegendModule: {}};
+  const api = {};
+  new Function('api', 'document', hn.slice(b, e) + '\napi.chrome = pfPreviewChrome; api.sync = pfShellSync;')(api,
+    {getElementById: id => els[id] || null});
+  api.chrome(true);
+  check(els.pcKindPill.style.display === 'block' && els.pcShellBtn.hidden === false && els.pcLegendModule.hidden === false,
+        'a module prefab shows the pill, the wall toggle and the Modules legend row');
+  api.chrome(false);
+  check(els.pcKindPill.style.display === 'none' && els.pcShellBtn.hidden === true && els.pcLegendModule.hidden === true,
+        'an object prefab hides them');
+  api.sync(els.pcShellBtn, 'solid');
+  check(els.pcShellBtn.attrs['aria-pressed'] === 'true' && /solid: show them see-through/.test(els.pcShellBtn.title), 'solid walls read as pressed');
+  api.sync(els.pcShellBtn, 'xray');
+  check(els.pcShellBtn.attrs['aria-pressed'] === 'false' && /see-through: show them solid/.test(els.pcShellBtn.title), 'see-through is the unpressed default');
+}
 check(/\.pc-name\s*\{\s*width:\s*100%;\s*\}/.test(css),'Name has no typography override over shared field rules');
 check(js.includes('new ResizeObserver('),'element resize is observed directly');
 check(js.includes('requestAnimationFrame('),'resize/render work is coalesced to animation frames');
@@ -125,8 +149,14 @@ check(host.includes('resolve_prefab_defaults') && host.includes('SH_PREFAB_DEFAU
       host.includes('m += L"\\\",\\\"scale\\\":"'),
       'native host returns installed scale defaults with model resolution');
 check(backend.includes('PP_MAX_VERTICES') && backend.includes('PP_MAX_INDICES'),'native decode has hard geometry budgets');
-check(backend.includes('fixed 32-byte cooked metadata block') && backend.includes('len - r.pos >= 24u'),
-      'multi-surface installed BMODEL geometry consumes per-surface metadata exactly');
+check(backend.includes('a 32-byte metadata block') && backend.includes('pp_decode_bmodel_ex(data, len, mesh, 24u)') &&
+      backend.includes('patches = pp_be32(p + 8)'),
+      'multi-surface installed BMODEL geometry consumes per-surface metadata and patch strings exactly');
+check(backend.includes('#define PP_MODULE_TRIANGLES   40000u') && backend.includes('pp_cluster_pass_stream') &&
+      backend.includes('pp_cache_copy(req.name, req.generation, &bytes)'),
+      'palette module models are clustered while read and cached by the worker');
+check(js.includes('MODULE_IN_FLIGHT = 3') && js.includes('var MODULE_TRIANGLE_BUDGET = 1200000;'),
+      'module models are requested a few at a time and drawn under their own triangle budget');
 check(backend.includes('sh_prefabpreview_resolve_model') && backend.includes('spawnerEntityPair') &&
       backend.includes('entityStatic'),'pickup spawners resolve through installed entityStatic inheritance');
 check(backend.includes('pp_decl_render_scale') && backend.includes('scale_have') &&
@@ -140,7 +170,8 @@ check(iface.includes('slots.resolve_prefab_defaults = slot_resolve_prefab_defaul
 check(fs.readFileSync(path.join(root,'src','ui','webview','preview_standin.js'),'utf8').includes("model:'',scale:[1,1,1]"),
       'browser preview completes model-and-scale requests');
 check(js.includes('var frame = grabFrame(doc);') && js.includes('entityFromJson(list[i], frame)') &&
-      js.includes('applyFrame(vec3(edit.spawnPosition,[0,0,0]), orientationAxes(edit.spawnOrientation)'),
+      js.includes('var local = vec3(edit.spawnPosition,[0,0,0]), localAxes = orientationAxes(edit.spawnOrientation);') &&
+      js.includes(': applyFrame(local, localAxes, frame || [[1,0,0],[0,1,0],[0,0,1]]);'),
       'the preview places stored transforms through the prefab grabAxis, as the paste does');
 check(js.includes('color:nav.marked?NAVIGATION_COLOR:roleColor(role,className)') &&
       html.includes('<i class="pc-legend-dot navigation"></i>AI Navigation') &&
@@ -203,6 +234,67 @@ check(html.includes('d.result === 3') && host.includes('sh_prefab_grab_json_chec
         t.statusText(0,0,0,0)==='No renderable entities' &&
         /over the triangle budget/.test(t.statusText(3,0,0,1)),
         'the status names unavailable models instead of claiming an interactive preview');
+  /* Module prefabs: each module where its saved origin and orientation put it, its entities in its space. */
+  {
+    const tx2 = require(path.join(root,'src','ui','webview','prefab_transform.js'));
+    const bud = require(path.join(root,'src','ui','webview','prefab_budget.js'));
+    const near3 = (a, b) => a.length === 3 && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
+    const ROOM = 'maps/modules/ind_dlc/ind_totally_blank_room_4x.decl';
+    const room = t.moduleFromInstance({name: ROOM, origin: [0, 0, 0], orientation: 2,
+                                       bounds: {min: [-2560, -3840, 0], max: [2560, 1280, 3392]}});
+    check(room.model === 'maps/modules/palettes/mega_blessed/ind_dlc/ind_totally_blank_room_4x.bmodel' && !room.guessedBox,
+          'a module draws its palette model and keeps its saved box');
+    /* The room's palette model spans x -2560..2560, y -1280..3840 in module space (measured from the installed file);
+       orientation 2 turns that onto the box the editor saved for it. */
+    const a = tx2.transformPoint(room.matrix, -2560, -1280, 0), b = tx2.transformPoint(room.matrix, 2560, 3840, 3344);
+    check(Math.min(a[0], b[0]) === -2560 && Math.max(a[0], b[0]) === 2560 && Math.min(a[1], b[1]) === -3840 &&
+          Math.max(a[1], b[1]) === 1280 && b[2] === 3344, 'orientation 2 places the model on its saved world box');
+    check(near3(tx2.transformPoint(room.boxMatrix, .5, .5, .5), [2560, 1280, 3392]) &&
+          near3(tx2.transformPoint(room.boxMatrix, -.5, -.5, -.5), [-2560, -3840, 0]), 'the stand-in box is the saved box');
+    const bare = t.moduleFromInstance({name: '0_hall', origin: [512, 0, 64], orientation: 99});
+    check(bare.model === '' && bare.guessedBox && near3(bare.box.slice(0, 3), [256, -256, 64]) && near3(bare.frame[0], [1, 0, 0]),
+          'a name outside maps/modules/ has no model; no saved box stands in as 512 x 512 x 256 on its origin');
+    /* Two modules and a global entity: a door cap at the first room's edge, a light in the second, a relay outside both. */
+    const doc = {
+      instances: [{moduleName: ROOM, origin: {x: 0, y: 0, z: 0}, orientation: 2, layerMask: 1},
+                  {moduleName: 'maps/modules/ind_dlc/ind_hall.decl', origin: {x: 5120, y: 0, z: 0}, orientation: 1}],
+      instanceEntities: {keyValues: [0, 1, 2, 3], values: [172, 180, 61]},
+      entities: [
+        {uniqueId: 172, entityDef: {className: 'idSnapMapCapEntity', inherit: 'snapmaps/visblockers/industrial/cap_04',
+          state: {edit: {spawnPosition: {y: 3840}, spawnOrientation: {mat: {'mat[0]': {x: 0, y: 1}, 'mat[1]': {x: -1, y: 0}}}}}}},
+        {uniqueId: 180, entityDef: {className: 'idProp2', inherit: 'snapmaps/props/new/crate01', state: {edit: {spawnPosition: {x: 100}}}}},
+        {uniqueId: 61, entityDef: {className: 'idProp2', inherit: 'snapmaps/props/new/crate01', state: {edit: {spawnPosition: {x: 7, y: 7, z: 7}}}}}]};
+    const scene = bud.moduleScene(doc);
+    check(JSON.stringify(scene.entityModule) === '[0,1,-1]' && near3(scene.modules[1].origin, [5120, 0, 0]) && scene.modules[1].orientation === 1,
+          'the module scene carries each instance\'s origin and orientation');
+    const placed = scene.modules.map(m => t.moduleFromInstance(m));
+    const ents = t.placeEntities(doc, {modules: scene.modules, entityModule: scene.entityModule, placed});
+    check(near3(ents[0].position, [0, -3840, 0]) && near3(ents[0].axes[0], [0, -1, 0]),
+          'the door cap stored at y 3840 in the turned room lands on its world edge, turned with it: ' + ents[0].position);
+    check(near3(ents[1].position, [5120, 100, 0]) && near3(ents[1].axes[0], [0, 1, 0]),
+          'an entity of the second module is placed by that module\'s origin and quarter turn: ' + ents[1].position);
+    check(near3(ents[2].position, [7, 7, 7]), 'a global-group entity is not moved');
+    const objects = t.placeEntities({entities: doc.entities}, null);
+    check(near3(objects[0].position, [0, 3840, 0]), 'an object prefab still places through its grab frame only');
+    /* Module models: a few at a time, each name once, in instance order; every one answered leaves nothing pending. */
+    const names = [];
+    for (let i = 0; i < 10; i++) names.push('maps/modules/palettes/mega_blessed/gen/m' + i + '.bmodel');
+    posted.length = 0;
+    const r = t.moduleRequests(names.concat(names.slice(0, 4)), true);
+    const sent = posted.filter(m => m.cmd === 'requestPrefabMesh' && m.model).map(m => m.model);
+    check(r.peak <= t.MODULE_IN_FLIGHT && r.pending === 0 && r.queued === 0 && sent.length === 10 &&
+          new Set(sent).size === 10 && sent.join() === names.join(),
+          'module models are asked for at most ' + t.MODULE_IN_FLIGHT + ' at a time, once each, in order');
+    posted.length = 0;
+    const held = t.moduleRequests(names, false);
+    check(posted.filter(m => m.cmd === 'requestPrefabMesh' && m.model).length === t.MODULE_IN_FLIGHT &&
+          held.pending === 10 && held.queued === 10 - t.MODULE_IN_FLIGHT, 'the rest wait, counted as pending, until one answers');
+    check(t.statusText(0, 1, 0, 0, {count: 2, boxes: 0}) === 'Loading module geometry...' &&
+          t.statusText(3, 0, 0, 0, {count: 2, boxes: 0}) === 'Interactive preview' &&
+          t.statusText(0, 0, 0, 0, {count: 2, boxes: 1}) === 'Interactive preview - 1 module drawn as bounds' &&
+          t.statusText(3, 0, 1, 0, {count: 2, boxes: 2}) === 'Interactive preview - 2 modules drawn as bounds, 1 model unavailable',
+          'the status says when modules load and which stand in as their bounds');
+  }
   check(host.includes('scale, 6);') && host.includes('SH_PREFAB_DEFAULT_EDITOR') &&
         host.includes('SH_PREFAB_DEFAULT_SIZE'),'the host asks for and forwards the palette row model and size');
   check(common.includes('#define SH_PREFAB_DEFAULT_EDITOR 0x4') && common.includes('#define SH_PREFAB_DEFAULT_SIZE  0x8'),

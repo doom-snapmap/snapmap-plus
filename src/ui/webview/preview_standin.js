@@ -713,7 +713,11 @@ function previewHandle(o) {
   else if (o.cmd === 'resolvePrefabModel') {
     onMessage({kind:'prefabModelResolved',generation:o.generation,inherit:o.inherit,model:'',scale:[1,1,1]});
   }
-  else if (o.cmd === 'requestPrefabMesh') { /* preview scenes deliberately use transform proxies only */ }
+  else if (o.cmd === 'requestPrefabMesh') {
+    /* preview scenes deliberately use transform proxies only; a module model is answered as unavailable so its
+       saved bounds draw instead of a loading status */
+    if (o.model && /^maps\/modules\/palettes\//i.test(o.model)) onMessage({kind:'prefabMeshUnavailable', generation:o.generation, model:o.model});
+  }
   else if (o.cmd === 'savePrefabMeta') {
     var smk = (o.folder ? o.folder + '/' : '') + o.name;
     if (o.body) previewMetaBodies[smk] = o.body; else delete previewMetaBodies[smk];

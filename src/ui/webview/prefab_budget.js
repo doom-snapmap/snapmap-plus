@@ -60,10 +60,15 @@ var prefabBudget = (function () {
   function entityBlock(table, raw) {
     var p = entityParts(raw), row = rowFor(table, p.className, p.inherit);
     if (!row) return null;
-    var b = block(row.l);
-    var isStatic = typeof p.edit.isNetworkStatic === 'boolean' ? p.edit.isNetworkStatic : !!row.ns;
-    if (isStatic) b[NETWORK] = 0;
-    return b;
+    return addRow(zero(), row, p.edit);
+  }
+
+  /* A palette row's block added in place, network 0 when the entity (or, unsaved, the row) is network-static. */
+  function addRow(into, row, edit) {
+    var l = row.l, isStatic = typeof edit.isNetworkStatic === 'boolean' ? edit.isNetworkStatic : !!row.ns;
+    if (l && typeof l.length === 'number')
+      for (var i = 0; i < 12; i++) { var n = Number(l[i]); if (isFinite(n) && !(isStatic && i === NETWORK)) into[i] += n; }
+    return into;
   }
 
   // The editor's layer filter for a module bucket: the instance layerMask OR the snapLayers autoView
@@ -97,53 +102,86 @@ var prefabBudget = (function () {
 
   /* entities: raw prefab scene entities; modules: decl names or {name, layerMask}. opts.entityModule[i] is entity
      i's module index (-1 for the global group, counted on every layer). opts.skipView leaves out a module
-     prefab's VIEW-automation scene entities, which the module's own view block already counts. */
+     prefab's VIEW-automation scene entities, which the module's own view block already counts.
+
+     The editor counts every placed thing on its own (one block each, nothing shared between two instances of a
+     row or a module), and so does this; what is shared is only the arithmetic. Each entity is one row lookup and
+     an in-place add, and a module's block is worked out once per (decl, saved layer mask) and added for every
+     instance of it, so N entities over M modules of U kinds cost O(N + M + U x parts), never N x M.
+     Returns {block, misses, unknownModules, filtered, parts}: parts splits the block into the modules' own share
+     and the scene entities', with the counts behind them. */
   function sum(entities, modules, table, opts) {
     var total = zero(), misses = [], unknown = [], seenMiss = {}, seenUnknown = {}, filtered = 0;
     var list = Array.isArray(entities) ? entities : [], mods = Array.isArray(modules) ? modules : [];
     var skipView = !!(opts && opts.skipView), owner = opts && Array.isArray(opts.entityModule) ? opts.entityModule : null;
-    var auto = autoViewMask(table);
+    var auto = autoViewMask(table), base = (1 | auto) >>> 0;
+    var entityTotal = zero(), counted = 0, skippedView = 0;
+    /* Each module instance's entity filter, read once: its saved layerMask | autoView, or the palette default. */
+    var filters = null;
+    if (owner) {
+      filters = new Array(mods.length);
+      for (var f = 0; f < mods.length; f++) {
+        var fm = mods[f];
+        filters[f] = fm && typeof fm === 'object' && typeof fm.layerMask === 'number' ? (fm.layerMask | auto) >>> 0 : base;
+      }
+    }
     for (var i = 0; i < list.length; i++) {
       var pv = entityParts(list[i]), rv = rowFor(table, pv.className, pv.inherit);
-      if (skipView && rv && rv.auto === AUTO_VIEW) continue;
-      var filter = (1 | auto) >>> 0;
+      if (skipView && rv && rv.auto === AUTO_VIEW) { skippedView++; continue; }
+      var filter = base;
       if (owner) {
-        var mi = owner[i], mod = mi >= 0 ? mods[mi] : null;
-        if (mi < 0 || mi === undefined) filter = 0xffffffff;
-        else if (mod && typeof mod.layerMask === 'number') filter = (mod.layerMask | auto) >>> 0;
+        var mi = owner[i];
+        if (mi === undefined || mi < 0) filter = 0xffffffff;
+        else if (mi < filters.length) filter = filters[mi];
       }
       if (!overlaps(layerMaskOf(list[i]), filter)) { filtered++; continue; }
-      var b = entityBlock(table, list[i]);
-      if (b) { add(total, b); continue; }
-      total[ENTITIES] += 1; total[RENDER_MODELS] += 1; total[NETWORK] += 1;
+      counted++;
+      if (rv) { addRow(entityTotal, rv, pv.edit); continue; }
+      entityTotal[ENTITIES] += 1; entityTotal[RENDER_MODELS] += 1; entityTotal[NETWORK] += 1;
       var key = pv.inherit || '(no inherit)';
       if (!seenMiss[key]) { seenMiss[key] = 1; misses.push(key); }
     }
+    var moduleTotal = zero(), memo = {}, placed = 0, kinds = 0;
     for (var m = 0; m < mods.length; m++) {
-      var name = typeof mods[m] === 'string' ? mods[m] : (mods[m] && mods[m].name) || '';
-      var entry = findModule(table, name);
-      if (entry) add(total, moduleBlock(entry, mods[m] && typeof mods[m] === 'object' ? mods[m].layerMask : undefined, table));
+      var mod = mods[m], isObj = mod && typeof mod === 'object';
+      var name = typeof mod === 'string' ? mod : (isObj && mod.name) || '';
+      var mask = isObj && typeof mod.layerMask === 'number' ? mod.layerMask >>> 0 : -1;
+      var mk = name + '\u0000' + mask, b = Object.prototype.hasOwnProperty.call(memo, mk) ? memo[mk] : undefined;
+      if (b === undefined) {
+        var entry = findModule(table, name);
+        b = memo[mk] = entry ? moduleBlock(entry, mask >= 0 ? mask : undefined, table) : null;
+        if (b) kinds++;
+      }
+      if (b) { add(moduleTotal, b); placed++; }
       else if (!seenUnknown[name]) { seenUnknown[name] = 1; unknown.push(name); }
     }
-    return {block: total, misses: misses, unknownModules: unknown, filtered: filtered};
+    add(add(total, moduleTotal), entityTotal);
+    return {block: total, misses: misses, unknownModules: unknown, filtered: filtered,
+            parts: {modules: moduleTotal, entities: entityTotal, moduleCount: placed, moduleKinds: kinds,
+                    entityCount: counted, viewEntities: skippedView}};
   }
 
-  /* What a module prefab file installs: its instances (name, saved layerMask) and, per scene entity,
-     the instance whose instanceEntities group holds its uniqueId (-1 for the global group). */
+  /* What a module prefab file installs: its instances (name, saved layerMask, origin [x,y,z] and orientation code,
+     relative to the first) and, per scene entity, the instance whose instanceEntities group holds its uniqueId
+     (-1 for the global group). One pass over the groups and one over the entities, through a uniqueId index. */
+  function num(v) { v = Number(v); return isFinite(v) ? v : 0; }
   function moduleScene(doc) {
     var inst = doc && Array.isArray(doc.instances) ? doc.instances : [];
     var modules = inst.map(function (i) {
-      return {name: (i && i.moduleName) || '', layerMask: i && typeof i.layerMask === 'number' ? i.layerMask : undefined};
+      var o = i && i.origin || {};
+      return {name: (i && i.moduleName) || '', layerMask: i && typeof i.layerMask === 'number' ? i.layerMask : undefined,
+              origin: [num(o.x), num(o.y), num(o.z)], orientation: i && typeof i.orientation === 'number' ? i.orientation : 0};
     });
     var groups = doc && doc.instanceEntities || {}, keys = Array.isArray(groups.keyValues) ? groups.keyValues : [];
-    var values = Array.isArray(groups.values) ? groups.values : [], byId = {};
+    var values = Array.isArray(groups.values) ? groups.values : [], byId = Object.create(null);
     for (var k = 0; k + 1 < keys.length && k < modules.length; k++)
-      for (var v = keys[k]; v < keys[k + 1] && v < values.length; v++) byId[values[v]] = k;
+      for (var v = Math.max(0, keys[k] | 0); v < keys[k + 1] && v < values.length; v++) byId[values[v]] = k;
     var list = doc && Array.isArray(doc.entities) ? doc.entities : [];
-    var owner = list.map(function (e) {
-      var id = e && e.uniqueId;
-      return Object.prototype.hasOwnProperty.call(byId, id) ? byId[id] : -1;
-    });
+    var owner = new Array(list.length);
+    for (var e = 0; e < list.length; e++) {
+      var id = list[e] && list[e].uniqueId;
+      owner[e] = id in byId ? byId[id] : -1;
+    }
     return {entities: list, modules: modules, entityModule: owner};
   }
 
@@ -218,23 +256,23 @@ var prefabBudget = (function () {
     return '';
   }
 
-  /* A bounded memo: get(key) / set(key, value), least recently used dropped first. */
+  /* A bounded memo: get(key) / set(key, value), least recently used dropped first. A Map keeps insertion
+     order, so a hit moves to the back and the front is the oldest: O(1) either way. */
   function createCache(limit) {
-    var keys = [], values = {};
+    var map = new Map();
     limit = Math.max(1, limit | 0);
     return {
       get: function (k) {
-        if (!Object.prototype.hasOwnProperty.call(values, k)) return undefined;
-        keys.splice(keys.indexOf(k), 1); keys.push(k);
-        return values[k];
+        if (!map.has(k)) return undefined;
+        var v = map.get(k); map.delete(k); map.set(k, v);
+        return v;
       },
       set: function (k, v) {
-        if (Object.prototype.hasOwnProperty.call(values, k)) keys.splice(keys.indexOf(k), 1);
-        keys.push(k); values[k] = v;
-        while (keys.length > limit) delete values[keys.shift()];
+        map.delete(k); map.set(k, v);
+        while (map.size > limit) map.delete(map.keys().next().value);
       },
-      size: function () { return keys.length; },
-      clear: function () { keys = []; values = {}; }
+      size: function () { return map.size; },
+      clear: function () { map.clear(); }
     };
   }
 

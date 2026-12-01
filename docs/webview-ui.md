@@ -145,13 +145,40 @@ and draws no attachment (the player start's shotgun). A model above 65,536
 triangles is vertex-clustered down to that bound, which keeps a blob near 1 MB
 (the player start: 92,238 triangles without its kits, clustered to 62,086, 1.09 MB;
 the imp: 16,328 triangles, 0.35 MB).
-The blob format is unchanged. The page draws at most 400,000 triangles a frame
-and keeps 24 MB of meshes, evicting the least recently used mesh no entity uses.
+The blob format is unchanged. The page draws at most 400,000 entity triangles
+a frame and keeps 40 MB of meshes, evicting the least recently used mesh nothing
+in the scene uses.
 
 The status line reads `N models unavailable` when an entity that should have a
 model is drawn as a box because its model resolved to nothing or could not be
 decoded or delivered; Blocking Boxes, triggers, glyphs and decals never count.
 Models skipped by the triangle budget are reported separately.
+
+A module prefab uses the same viewport. Each module is drawn from the merged
+model the Blueprint palette shows for it, `maps/modules/palettes/mega_blessed/`
+plus the module's path with `.bmodel` for `.decl`
+(`prefabTransform.modulePaletteModel`; all 232 stock modules have one). It is
+placed at its saved `origin`, turned by its `orientation` code, the eight codes
+of `backend/module_orientation.h` (`prefabTransform.moduleFrame`). An entity in an
+instance's `instanceEntities` group is stored in that module's space and is
+placed through it (`placeInModule`), while the global group is not moved. A Grid
+Room or a mod module's stand-in asks for the same name, and the backend derives
+it from the stock room through `sh_grid_asset_open`
+(`sh_prefabpreview_set_module_source`). The palette models run from 32 to 1.2
+million triangles, up to 56 MB inflated. The worker clusters one above 40,000
+triangles while reading it: it keeps a lattice of cells split into floor,
+ceiling and wall normals, needs a few MB of tables and never holds the full
+mesh. Over the stock set this takes 17 ms on average and 74 ms at most, and the
+largest blob is 1.1 MB. The worker keeps the last 16 MB of module blobs, so a
+module drawn again is not read again. The page asks for at most three module
+models at a time, in instance order, and draws them under their own budget of
+1,200,000 triangles. A module whose model is missing, not yet loaded or over
+that budget stands in as the box the prefab's summary saved for it (a 512 x 512
+x 256 box on its origin without one). The status then reads `N modules drawn as
+bounds`, followed by the environment and any dropped links. Module walls are
+see-through by default, drawn over the opaque entities, so the entities and
+doorways inside read. The wall toggle beside the legend key (`pcShellBtn`,
+pressed for solid) draws them opaque.
 
 The preview carries no orbit hints; dragging orbits, the wheel zooms and a
 double-click frames the prefab. Its top-left row holds the "Module prefab"
@@ -159,9 +186,9 @@ pill (module prefabs only) and the status in one flex row, so an object
 prefab's status starts at the corner. A key button at the bottom left opens the
 legend of entity colours upwards (`pfLegendSetOpen` and `pfLegendAction` in the
 page, marked for test extraction). It is collapsed by default and stays open
-across object-prefab selections until the button, Escape with the focus on it,
-or a press elsewhere in the preview closes it. A module prefab's footprint
-hides the control. The open list stays inside the preview (the control is at
+across prefab selections until the button, Escape with the focus on it,
+or a press elsewhere in the preview closes it. Its Modules row, the pill and the
+wall toggle show for a module prefab only (`pfPreviewChrome`). The open list stays inside the preview (the control is at
 most the preview's height less 12px, the list scrolls past that), and at the
 smallest preview height, 130px when the window is at most 520px tall, the
 status row is hidden while the list is open (`pc-legend-open` on the preview),
@@ -173,7 +200,14 @@ object prefab. The list (`kinds`), Prefab Details (`prefabKind`, always sent)
 and Load / Place decide it the same way; the list reads the type from the last
 256 KB of the file with the block left out, and only a file whose tail names no
 type falls back to the view's `kind`. A module prefab without a block has no
-summary, so its footprint corner counts its modules and objects from the scene.
+summary, so its preview corner counts its modules and objects from the scene.
+
+In the list a module prefab's row has the layers icon and an object prefab's
+the package (`pfRowIcon`). The `pf-module` row tints the icon and the "Module"
+badge with `--pfModule`, or `--pfModuleSel` on a selected row. Each theme
+defines both, and they keep at least 4.5:1 on the row's panel, hover and
+selection backgrounds. The rows share one geometry: 24px high, the icon at 8px
+in a 14px box and the name at 28px.
 
 ## Creating a prefab
 
@@ -208,6 +242,20 @@ over the KB limit sum), MEMORY = max(render models, lights, world areas,
 decals), DEMONS = AI / 64 and DECALS = decals / limit; a result is red when
 NETWORK, OBJECTS or MEMORY would reach 1.0 or DEMONS would pass it. The limits
 and usage are always read live, never hard-coded.
+
+The editor counts every placed thing on its own, so two instances of one module
+cost twice one and nothing is shared between them. `prefabBudget.sum` shares
+only the arithmetic: each entity is one palette-row lookup and an in-place add,
+its module's filter is read from a per-instance table, and a module's block is
+worked out once per decl and saved layer mask. N entities over M modules of U
+kinds therefore cost O(N + M + U x parts), and `moduleScene` indexes the groups
+by uniqueId in one pass. `tests/prefab_budget_test.js` checks a 96-module,
+4,000-entity prefab against a naive scan of every group for every entity. It
+times 200 modules with 2,000 entities at about 0.3 ms and 1,024 with 50,000 at
+about 6 ms, and checks that four times the input takes under nine times as
+long. The result's `parts` splits the block into the modules' share and the
+objects', and Details shows that split in each field's tooltip for a module
+prefab.
 
 The section is one table: the "Limits" head is the first column head, beside
 "This prefab" and "Map after", then a row per meter with a thin bar (the map's

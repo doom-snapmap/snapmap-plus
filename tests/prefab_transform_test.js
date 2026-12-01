@@ -113,5 +113,36 @@ check(tx.navigationFlags('','snapmaps/volume/blocking',{blockDemons:true}).block
       !tx.navigationFlags('','snapmaps/volume/blocking',{blockDemons:true}).marked,
       'Block Demons alone is not the AI Navigation tick');
 
+/* Module placement: the orientation table is the backend's (backend/module_orientation.h). */
+{
+  const fs=require('fs');
+  const header=fs.readFileSync(path.join(__dirname,'..','src','backend','module_orientation.h'),'utf8');
+  const rows=(header.match(/SH_MODULE_ORIENT\[8\]\[4\]\s*=\s*\{([\s\S]*?)\};/)||[])[1]||'';
+  const fromC=(rows.match(/\{[^{}]*\}/g)||[]).map(r=>r.replace(/[{}\s]/g,'').split(',').map(Number));
+  check(JSON.stringify(fromC)===JSON.stringify(tx.MODULE_ORIENT) && fromC.length===8,'the eight module orientations match the backend table');
+  for (let o=0;o<8;o++) {
+    const m=tx.MODULE_ORIENT[o], frame=tx.moduleFrame(o);
+    const placed=tx.applyFrame([3,5,2],[[1,0,0],[0,1,0],[0,0,1]],frame);
+    vecNear(placed.position,[m[0]*3+m[1]*5,m[2]*3+m[3]*5,2],'orientation '+o+' maps module-local x/y as the backend does');
+    const det=frame[0][0]*frame[1][1]-frame[0][1]*frame[1][0];
+    check(det===(o<4?1:-1),'orientation '+o+' is '+(o<4?'a turn':'a reflection'));
+  }
+  vecNear(tx.moduleFrame(9)[0],[1,0,0],'an unknown orientation is code 0');
+  vecNear(tx.moduleFrame(1.5)[1],[0,1,0],'a fractional orientation is code 0');
+  const placed=tx.placeInModule([0,3840,0],[[0,1,0],[-1,0,0],[0,0,1]],[100,200,0],tx.moduleFrame(2));
+  vecNear(placed.position,[100,-3640,0],'an entity in a half-turned module is placed by its origin and turn');
+  vecNear(placed.axes[0],[0,-1,0],'and its axes turn with the module');
+  const P='maps/modules/palettes/mega_blessed/';
+  check(tx.modulePaletteModel('maps/modules/ind_dlc/ind_totally_blank_room_4x.decl')===P+'ind_dlc/ind_totally_blank_room_4x.bmodel',
+        'a stock module draws its palette model');
+  check(tx.modulePaletteModel('maps/modules/smpgrid/v1/m/5120_5120_3392.decl')===P+'smpgrid/v1/m/5120_5120_3392.bmodel' &&
+        tx.modulePaletteModel('maps/modules/mods/abc/hall.decl')===P+'mods/abc/hall.bmodel',
+        'Grid Rooms and mod modules ask for the names the backend derives');
+  check(tx.modulePaletteModel('MAPS\\Modules\\x\\y.DECL')===P+'x/y.bmodel','separators and the prefix case are normalized');
+  check(tx.modulePaletteModel('0_ind_totally_blank_room_4x')==='' && tx.modulePaletteModel('maps/modules/../x.decl')==='' &&
+        tx.modulePaletteModel('maps/modules/palettes/mega_blessed/a.bmodel')==='' && tx.modulePaletteModel('')==='' &&
+        tx.modulePaletteModel(null)==='','names outside maps/modules/ ask for nothing');
+}
+
 if(failures){console.error('prefab_transform_test: '+failures+' failure(s)');process.exit(1);}
 console.log('prefab_transform_test: OK');

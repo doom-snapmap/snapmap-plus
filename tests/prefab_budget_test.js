@@ -210,7 +210,7 @@ check(html.includes('>Limits</div>') && html.includes('id="pcLimitsDetails"') &&
         'Details lays the raw fields out in columns, in the muted colour');
 }
 check(html.indexOf('src="prefab_budget.js"') > html.indexOf('src="prefab_transform.js"'), 'the module is loaded');
-const detail = html.slice(html.indexOf('function renderPrefabDetail(d)'), html.indexOf('function pfShowFootprint(meta)'));
+const detail = html.slice(html.indexOf('function renderPrefabDetail(d)'), html.indexOf('function pfRenderLimits()'));
 check((detail.match(/parseScene\(/g) || []).length === 1, 'the selected scene is parsed once');
 check(detail.includes('prefabViewport.load(d.scene || \'\', doc)') && detail.includes('countNavigationBoxes(doc)'),
       'the preview and the AI Navigation count reuse the parsed scene');
@@ -218,7 +218,12 @@ check(detail.includes("post({cmd:'budgetUsage'})"), 'usage is asked for on each 
 check(html.includes("if (!pfBudgetAsked) { pfBudgetAsked = true; post({cmd:'budgetTable'}); }"), 'the table is asked for once');
 check((html.match(/prefabBudget\.sum\(/g) || []).length === 1 &&
       html.indexOf('prefabBudget.sum(') > html.indexOf('function pfRenderLimits()'), 'only the selected prefab is summed');
-check(viewport.includes('function load(sceneText, parsedDoc)'), 'the viewport accepts a parsed scene');
+check(viewport.includes('function load(sceneText, parsedDoc, opts)'), 'the viewport accepts a parsed scene');
+check((detail.match(/prefabBudget\.moduleScene\(doc\)/g) || []).length === 2 &&
+      detail.includes('pfBudgetSelect(d, doc, meta, scene);') && detail.includes('var ms = scene ||'),
+      'a module prefab\'s scene groups are read once and shared by the preview and Limits');
+check(html.includes("if (pfBudgetSel.kind === 'modules' && s.parts)") && html.includes('s.parts.modules[i]') &&
+      html.includes('s.parts.entities[i]'), 'Details splits each field of a module prefab into its modules\' and objects\' shares');
 check(host.includes('cmd == L"budgetTable"') && host.includes('cmd == L"budgetUsage"') && host.includes('ui_budget_poll();'),
       'host routes budget requests and re-sends the table after a rebuild');
 check(host.includes('\\"sig\\":\\""'), 'prefabDetail carries a content signature');
@@ -226,6 +231,112 @@ check(host.includes('\\"sig\\":\\""'), 'prefabDetail carries a content signature
 const budgetPoll = host.match(/static void ui_budget_poll\(\)\s*\{([\s\S]*?)\n\}/)[1];
 check(budgetPoll.includes('SH_BUDGET_GENERATION') && !budgetPoll.includes('SH_BUDGET_TABLE'),
       'polling an unchanged table does not allocate a copy');
+
+/* Module prefabs at scale: every module's own share and every entity in every module, against a naive reference
+   that finds each entity's module by scanning every group and works every module block out again. */
+{
+  const big = JSON.parse(JSON.stringify(table));
+  const ROWS = 400, KINDS = 60, MISS = 5;
+  for (let r = 0; r < ROWS; r++) {
+    big.sedefs['row/' + r] = {l: [r % 3, 1, 1 + r % 4, r % 5 === 0 ? 1 : 0, 1, 0, 0, r % 7 === 0 ? 1 : 0, 0, 0, 10 + r % 50, r % 11 === 0 ? 1 : 0],
+                              auto: r % 13 === 0 ? 3 : 0, ns: r % 2};
+    big.inherits['snapmaps/row/' + r] = 'row/' + r;
+  }
+  for (let k = 0; k < KINDS; k++) {
+    const name = 'maps/modules/gen/kind_' + k + '.decl';
+    big.modules[name] = {own: [0, 0, 10 + k, 0, 0, 0, 0, 0, 100 + k, 20, 50, 0], templ: [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 300, 0],
+                         view: [0, 3, 6, 1, 1, 0, 0, 0, 0, 0, 150, 0], mask: 0x420001,
+                         parts: [[0x1, 0, [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 250 + k, 0]], [0x20000, 1, [0, 2, 4, 1, 0, 0, 0, 0, 0, 0, 100, 0]],
+                                 [0x400000, 1, [0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 50, 0]], [0x800000, 1, [0, 7, 14, 0, 0, 0, 0, 7, 0, 0, 175, 0]]]};
+    big.aliases['kind_' + k] = name;
+  }
+  /* M instances (one unknown kind among them), N entities: every tenth in the global group, the rest spread over
+     the modules; some on a layer the editor does not count, some network-static, a few palette misses. */
+  function makeDoc(M, N) {
+    const instances = [], groups = [];
+    for (let i = 0; i < M; i++) {
+      const name = i === 7 ? 'maps/modules/gen/not_resident.decl' : 'maps/modules/gen/kind_' + (i % KINDS) + '.decl';
+      const inst = {moduleName: name, origin: {x: (i % 32) * 1024, y: Math.floor(i / 32) * 1024, z: 0}, orientation: i % 8};
+      if (i % 3 === 0) inst.layerMask = 1; else if (i % 3 === 1) inst.layerMask = 0x400001;
+      instances.push(inst); groups.push([]);
+    }
+    const entities = [], global = [];
+    for (let e = 0; e < N; e++) {
+      const id = 1000 + e, edit = {};
+      if (e % 4 === 0) edit.isNetworkStatic = e % 8 === 0;
+      entities.push({uniqueId: id, layerMask: e % 17 === 0 ? 0x1000000 : 1,
+                     entityDef: {className: 'idEntity', inherit: 'snapmaps/row/' + (e % (ROWS + MISS)), state: {edit: edit}}});
+      if (e % 10 === 0) global.push(id); else groups[e % M].push(id);
+    }
+    const keyValues = [0], values = [];
+    for (const g of groups) { values.push(...g); keyValues.push(values.length); }
+    values.push(...global); keyValues.push(values.length);
+    return {instances, entities, instanceEntities: {keyValues, values}};
+  }
+  function reference(doc, tbl) {
+    const total = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], auto = tbl.layers.autoView >>> 0, kv = doc.instanceEntities.keyValues;
+    const vals = doc.instanceEntities.values, misses = []; let filtered = 0;
+    doc.entities.forEach(raw => {
+      let owner = -1;
+      for (let k = 0; k < doc.instances.length && owner < 0; k++)       /* the naive scan: every group, every time */
+        for (let v = kv[k]; v < kv[k + 1]; v++) if (vals[v] === raw.uniqueId) { owner = k; break; }
+      const row = tbl.sedefs[tbl.inherits[raw.entityDef.inherit]];
+      if (row && row.auto === 3) return;
+      const inst = owner >= 0 ? doc.instances[owner] : null;
+      const filter = owner < 0 ? 0xffffffff : typeof inst.layerMask === 'number' ? (inst.layerMask | auto) >>> 0 : (1 | auto) >>> 0;
+      if (((raw.layerMask >>> 0) & filter) === 0) { filtered++; return; }
+      const b = budget.entityBlock(tbl, raw);
+      if (b) b.forEach((x, i) => { total[i] += x; });
+      else { total[1]++; total[2]++; total[4]++; if (misses.indexOf(raw.entityDef.inherit) < 0) misses.push(raw.entityDef.inherit); }
+    });
+    doc.instances.forEach(inst => {
+      const entry = budget.findModule(tbl, inst.moduleName);
+      if (entry) budget.moduleBlock(entry, inst.layerMask, tbl).forEach((x, i) => { total[i] += x; });
+    });
+    return {block: total, misses, filtered};
+  }
+  function fast(doc, tbl) {
+    const sc = budget.moduleScene(doc);
+    return budget.sum(sc.entities, sc.modules, tbl, {skipView: true, entityModule: sc.entityModule});
+  }
+  const doc = makeDoc(96, 4000), want = reference(doc, big), got = fast(doc, big);
+  check(same(got.block, want.block), 'every module and every entity in every module counted as the naive scan does: ' +
+        JSON.stringify(got.block) + ' vs ' + JSON.stringify(want.block));
+  check(same(got.misses.slice().sort(), want.misses.slice().sort()) && got.filtered === want.filtered && want.filtered > 0,
+        'palette misses and filtered entities agree');
+  check(same(got.unknownModules, ['maps/modules/gen/not_resident.decl']), 'an unknown module is named once and not counted');
+  const p = got.parts, both = p.modules.map((x, i) => x + p.entities[i]);
+  check(same(both, got.block) && p.moduleCount === 95 && p.moduleKinds > 0 && p.moduleKinds <= KINDS * 3 &&
+        p.entityCount + got.filtered + p.viewEntities === 4000 && p.viewEntities > 0,
+        'the breakdown splits the block into the modules\' share and the entities\' with their counts');
+  /* The editor counts each placed module on its own: a second instance of the same module adds its block again. */
+  const one = budget.sum([], [{name: C90, layerMask: 1}], table).block, two = budget.sum([], [{name: C90, layerMask: 1}, {name: C90, layerMask: 1}], table).block;
+  check(same(two, one.map(x => 2 * x)), 'two instances of one module cost twice one (no sharing between instances)');
+  check(same(budget.sum([], [{name: C90, layerMask: 1}, {name: C90, layerMask: 0x400001}], table).block,
+             one.map((x, i) => x + budget.sum([], [{name: C90, layerMask: 0x400001}], table).block[i])),
+        'instances of one module with different saved masks are worked out per mask');
+  /* moduleScene: an id saved as text still finds its group (object keys, as before); ranges past the values stop. */
+  const textIds = budget.moduleScene({instances: [{moduleName: 'a'}], instanceEntities: {keyValues: [0, 1, 1], values: ['5']},
+                                      entities: [{uniqueId: 5}, {uniqueId: 6}]});
+  check(same(textIds.entityModule, [0, -1]) && same(textIds.modules[0].origin, [0, 0, 0]) && textIds.modules[0].orientation === 0,
+        'module scene membership and placement defaults');
+
+  /* Speed: the minimum of several runs, so a busy machine does not fail the check. */
+  function timeIt(d, runs) {
+    let best = Infinity;
+    for (let r = 0; r < runs; r++) { const t = process.hrtime.bigint(); fast(d, big); best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6); }
+    return best;
+  }
+  const small = makeDoc(200, 2000), quarter = makeDoc(256, 12500), large = makeDoc(1024, 50000);
+  fast(large, big);   /* warm the JIT */
+  const tSmall = timeIt(small, 9), tQuarter = timeIt(quarter, 7), tLarge = timeIt(large, 7);
+  console.log('prefab_budget_test: limits for 200 modules / 2000 entities in ' + tSmall.toFixed(3) + ' ms, 256 / 12500 in ' +
+              tQuarter.toFixed(2) + ' ms, 1024 / 50000 in ' + tLarge.toFixed(2) + ' ms');
+  check(tSmall < 5, 'hundreds of modules and thousands of entities sum in about a millisecond (' + tSmall.toFixed(3) + ' ms)');
+  check(tLarge < 100, '1024 modules and 50000 entities sum well inside a frame budget (' + tLarge.toFixed(2) + ' ms)');
+  /* Four times the modules and four times the entities: linear is about 4x, N x M would be 16x. */
+  check(tLarge / Math.max(tQuarter, 0.05) < 9, 'the sum grows linearly, not with modules x entities (' + (tLarge / tQuarter).toFixed(1) + 'x for 4x)');
+}
 
 if (failures) { console.error(failures + ' prefab budget check(s) failed'); process.exit(1); }
 console.log('prefab_budget_test: OK');

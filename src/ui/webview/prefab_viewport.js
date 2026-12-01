@@ -9,6 +9,9 @@ var prefabViewport = (function () {
   var grabFrame = prefabTransform.grabFrame;
   var applyFrame = prefabTransform.applyFrame;
   var navigationFlags = prefabTransform.navigationFlags;
+  var moduleFrame = prefabTransform.moduleFrame;
+  var modulePaletteModel = prefabTransform.modulePaletteModel;
+  var placeInModule = prefabTransform.placeInModule;
   var BLOCKING_DEFAULT_SIZE = prefabTransform.BLOCKING_DEFAULT_SIZE;
   /* Blocking boxes ticked for AI Navigation; matches .pc-legend-dot.navigation. */
   var NAVIGATION_COLOR = [0.36,0.72,0.42];
@@ -21,13 +24,25 @@ var prefabViewport = (function () {
   var markerMeshes = {};
   var generation = 0;
   var entities = [];
+  /* A module prefab's placed modules (moduleFromInstance); empty for an object prefab. */
+  var modules = [];
   var requested = {}, resolving = {}, inheritModels = {};
-  var pending = 0, budgetSkips = 0;
+  var pending = 0, budgetSkips = 0, moduleSkips = 0;
+  /* Module models are asked for a few at a time, in instance order, so a prefab of hundreds of modules never
+     floods the worker's bounded result queue; each finished one sends the next. */
+  var moduleQueue = [], moduleSent = {}, moduleInFlight = 0, MODULE_IN_FLIGHT = 3;
   var meshCache = {}, cacheBytes = 0, cacheClock = 0;
-  var CACHE_LIMIT = 24 * 1024 * 1024;
+  var CACHE_LIMIT = 40 * 1024 * 1024;
   /* The backend bounds one model at 65536 triangles (an md6 character is clustered down to it), so
      this admits a handful of characters plus the props around them before boxes stand in. */
   var TRIANGLE_BUDGET = 400000;
+  /* A palette module model is clustered to at most 40000 triangles; thirty such rooms draw before the rest
+     stand in as their bounds. Kept apart from the entity budget so a big room never boxes its own props. */
+  var MODULE_TRIANGLE_BUDGET = 1200000;
+  /* 'xray' draws module walls see-through so the entities and doorways inside read; 'solid' draws them opaque. */
+  var shellMode = 'xray';
+  var MODULE_COLOR = [0.56,0.66,0.64], XRAY_ALPHA = 0.24;
+  var statusNote = '', lastDoc, lastOpts = null;
   var framePending = false;
   var yaw = 0.75, pitch = 0.48, distance = 256;
   var target = [0, 0, 0], sceneCenter = [0, 0, 0], sceneRadius = 64;
@@ -374,7 +389,9 @@ var prefabViewport = (function () {
     entity.helperShape=/cylinder/i.test(entity.inherit+entity.model)?'cylinder':'box';
   }
 
-  function entityFromJson(raw, frame) {
+  /* frame: the grab frame (object prefab) or the entity's module frame; origin: that module's origin, when the
+     entity is stored in a module instance's space. */
+  function entityFromJson(raw, frame, origin) {
     var def = raw && raw.entityDef ? raw.entityDef : {};
     var state = def.state || {}, edit = state.edit || {};
     var rmi = edit.renderModelInfo || {};
@@ -383,8 +400,9 @@ var prefabViewport = (function () {
     var role = entityRole(className, inherit, edit);
     var nav = navigationFlags(className, inherit, edit);
     /* Stored transforms are relative to the grab frame; place them as the paste does. */
-    var placed = applyFrame(vec3(edit.spawnPosition,[0,0,0]), orientationAxes(edit.spawnOrientation),
-                            frame || [[1,0,0],[0,1,0],[0,0,1]]);
+    var local = vec3(edit.spawnPosition,[0,0,0]), localAxes = orientationAxes(edit.spawnOrientation);
+    var placed = origin ? placeInModule(local, localAxes, origin, frame || [[1,0,0],[0,1,0],[0,0,1]])
+                        : applyFrame(local, localAxes, frame || [[1,0,0],[0,1,0],[0,0,1]]);
     var entity={inherit:inherit, model:selectEntityModel(role,rmi,edit), className:className, role:role,
       resolveModel:role!=='decal'&&!MARKER_MODELS[role],
       color:nav.marked?NAVIGATION_COLOR:roleColor(role,className), navigation:nav.marked,
@@ -397,6 +415,44 @@ var prefabViewport = (function () {
     if (role === 'blocker') updateEntityTransform(entity,BLOCKING_DEFAULT_SIZE,true);
     else updateEntityTransform(entity,[1,1,1],false);
     return entity;
+  }
+
+  /* One placed module: inst is {name, origin:[x,y,z], orientation, bounds?} where bounds ({min, max}, prefab
+     space) is the saved summary's box for it, drawn while the model loads or when it cannot be drawn. */
+  function moduleFromInstance(inst) {
+    inst = inst || {};
+    var o = Array.isArray(inst.origin) ? inst.origin : [0,0,0];
+    var origin = [finite(o[0],0), finite(o[1],0), finite(o[2],0)], frame = moduleFrame(inst.orientation);
+    var b = inst.bounds, box = null;
+    if (b && Array.isArray(b.min) && Array.isArray(b.max) && b.min.length >= 3 && b.max.length >= 3) {
+      box = [finite(b.min[0],0), finite(b.min[1],0), finite(b.min[2],0), finite(b.max[0],0), finite(b.max[1],0), finite(b.max[2],0)];
+      if (!(box[3] > box[0] && box[4] > box[1] && box[5] > box[2])) box = null;
+    }
+    var guessed = !box;
+    /* Without a saved box, a 512 x 512 x 256 stand-in sits on the module's origin. */
+    if (!box) box = [origin[0]-256, origin[1]-256, origin[2], origin[0]+256, origin[1]+256, origin[2]+256];
+    var size = [Math.max(box[3]-box[0],1), Math.max(box[4]-box[1],1), Math.max(box[5]-box[2],1)];
+    return {name: String(inst.name || ''), model: modulePaletteModel(inst.name), origin: origin, frame: frame,
+            matrix: composeMatrix(origin, frame, [1,1,1]), box: box, guessedBox: guessed,
+            boxMatrix: composeMatrix([(box[0]+box[3])*.5, (box[1]+box[4])*.5, (box[2]+box[5])*.5],
+                                     [[1,0,0],[0,1,0],[0,0,1]], size)};
+  }
+
+  /* The scene's entities placed in the prefab's world. opts.modules (module prefab): each entity whose
+     opts.entityModule index names a module is stored in that module's space; -1 (the global group) is not. */
+  function placeEntities(doc, opts) {
+    var list = doc && Array.isArray(doc.entities) ? doc.entities : [], out = [];
+    if (!opts || !Array.isArray(opts.modules)) {
+      var frame = grabFrame(doc);
+      for (var i = 0; i < list.length; i++) out.push(entityFromJson(list[i], frame));
+      return out;
+    }
+    var owner = Array.isArray(opts.entityModule) ? opts.entityModule : [], placed = opts.placed || [];
+    for (var k = 0; k < list.length; k++) {
+      var m = owner[k] >= 0 ? placed[owner[k]] : null;
+      out.push(m ? entityFromJson(list[k], m.frame, m.origin) : entityFromJson(list[k], null));
+    }
+    return out;
   }
 
   function extendBounds(bounds, matrix, local) {
@@ -453,6 +509,11 @@ var prefabViewport = (function () {
          do not let one 512-unit touch volume reduce the solid scene to a speck when auto-framing. */
       if (e.role !== 'trigger') extendBounds(primary,matrix,local);
     }
+    for (i = 0; i < modules.length; i++) {
+      var m = modules[i], mm = m.model ? meshCache[m.model] : null;
+      if (mm) { extendBounds(all,m.matrix,mm.bounds); extendBounds(primary,m.matrix,mm.bounds); }
+      else { extendBounds(all,m.boxMatrix,[-.5,-.5,-.5,.5,.5,.5]); extendBounds(primary,m.boxMatrix,[-.5,-.5,-.5,.5,.5,.5]); }
+    }
     var bounds=isFinite(primary[0])?primary:all;
     if (!isFinite(bounds[0])) bounds = [-32,-32,-32,32,32,32];
     sceneBounds = bounds;
@@ -471,6 +532,31 @@ var prefabViewport = (function () {
     requested[name] = 'pending'; pending++;
     if (typeof post === 'function') post({cmd:'requestPrefabMesh', generation:generation, model:name});
     updateStatus();
+  }
+
+  /* Queue a module model (counted as pending at once) and send what the in-flight bound allows. */
+  function requestModuleMesh(name) {
+    if (!name || meshCache[name] || requested[name]) return;
+    requested[name] = 'pending'; pending++;
+    moduleQueue.push(name);
+    pumpModules();
+  }
+
+  function pumpModules() {
+    while (moduleInFlight < MODULE_IN_FLIGHT && moduleQueue.length) {
+      var name = moduleQueue.shift();
+      if (requested[name] !== 'pending') continue;
+      moduleSent[name] = true; moduleInFlight++;
+      if (typeof post === 'function') post({cmd:'requestPrefabMesh', generation:generation, model:name});
+    }
+    updateStatus();
+  }
+
+  /* A module model answered (mesh, failure or a lost transport): free its slot for the next one. */
+  function moduleSettled(name) {
+    if (!moduleSent[name]) return;
+    delete moduleSent[name]; moduleInFlight = Math.max(0, moduleInFlight - 1);
+    pumpModules();
   }
 
   function resolveInherit(inherit) {
@@ -504,9 +590,18 @@ var prefabViewport = (function () {
     return !resolving[entity.inherit];
   }
 
-  function statusText(count, pendingCount, unavailable, skipped) {
-    if (!count) return 'No renderable entities';
-    if (pendingCount > 0) return 'Loading installed geometry...';
+  /* mods (module prefab): {count, boxes}, boxes being the modules drawn as their bounds (no model, or over the
+     module budget). */
+  function statusText(count, pendingCount, unavailable, skipped, mods) {
+    var moduleCount = mods ? mods.count : 0, boxes = mods ? mods.boxes : 0;
+    if (!count && !moduleCount) return 'No renderable entities';
+    if (pendingCount > 0) return moduleCount ? 'Loading module geometry...' : 'Loading installed geometry...';
+    if (boxes > 0 || (moduleCount && unavailable > 0)) {
+      var parts = [];
+      if (boxes > 0) parts.push(boxes + (boxes === 1 ? ' module' : ' modules') + ' drawn as bounds');
+      if (unavailable > 0) parts.push(unavailable + (unavailable === 1 ? ' model' : ' models') + ' unavailable');
+      return 'Interactive preview - ' + parts.join(', ');
+    }
     if (unavailable > 0) return unavailable + (unavailable === 1 ? ' model' : ' models') + ' unavailable';
     if (skipped > 0)
       return 'Interactive preview - ' + skipped + (skipped === 1 ? ' model' : ' models') +
@@ -514,24 +609,37 @@ var prefabViewport = (function () {
     return 'Interactive preview';
   }
 
-  function updateStatus() {
-    if (!gl) return;
-    var unavailable = 0;
-    for (var i = 0; i < entities.length; i++) if (modelUnavailable(entities[i])) unavailable++;
-    setStatus(statusText(entities.length, pending, unavailable, budgetSkips));
+  /* A module draws as its bounds when its model is missing or failed; over-budget ones come from the draw. */
+  function moduleUnavailable(m) {
+    return !m.model || (!meshCache[m.model] && requested[m.model] !== 'pending');
   }
 
-  function activeModel(name) {
-    for (var i = 0; i < entities.length; i++) if (entities[i].model === name) return true;
-    return false;
+  function updateStatus() {
+    if (!gl) return;
+    var unavailable = 0, boxes = 0;
+    for (var i = 0; i < entities.length; i++) if (modelUnavailable(entities[i])) unavailable++;
+    for (i = 0; i < modules.length; i++) if (moduleUnavailable(modules[i])) boxes++;
+    var text = statusText(entities.length, pending, unavailable, budgetSkips,
+                          modules.length ? {count: modules.length, boxes: boxes + moduleSkips} : null);
+    setStatus(statusNote ? text + ' \u00b7 ' + statusNote : text);
+  }
+
+  /* The models the scene draws, as a set: built once per eviction, not once per cached mesh. */
+  function activeModels() {
+    var active = {};
+    for (var i = 0; i < entities.length; i++) if (entities[i].model) active[entities[i].model] = true;
+    for (i = 0; i < modules.length; i++) if (modules[i].model) active[modules[i].model] = true;
+    return active;
   }
 
   function evictFor(bytes) {
+    var active = null;
     while (cacheBytes + bytes > CACHE_LIMIT) {
       var oldest = null;
+      if (!active) active = activeModels();
       for (var name in meshCache) if (Object.prototype.hasOwnProperty.call(meshCache, name)) {
         var candidate = meshCache[name];
-        if (!activeModel(name) && (!oldest || candidate.lastUse < oldest.lastUse)) oldest = candidate;
+        if (!active[name] && (!oldest || candidate.lastUse < oldest.lastUse)) oldest = candidate;
       }
       if (!oldest) return cacheBytes + bytes <= CACHE_LIMIT;
       gl.deleteVertexArray(oldest.vao); gl.deleteBuffer(oldest.vb); gl.deleteBuffer(oldest.ib);
@@ -560,6 +668,7 @@ var prefabViewport = (function () {
         indexOffset > buffer.byteLength || indexBytes > buffer.byteLength - indexOffset) return;
     var name = decodeName(new Uint8Array(buffer, 56, nameBytes));
     if (requested[name] === 'pending') pending--;
+    moduleSettled(name);
     requested[name] = statusCode === 1 ? 'ready' : 'failed';
     if (statusCode !== 1 || !vertexCount || !indexCount) {
       requested[name] = 'failed'; updateStatus(); markDirty(); return;
@@ -593,6 +702,7 @@ var prefabViewport = (function () {
   function meshUnavailable(d) {
     if (!d || d.generation !== generation || requested[d.model] !== 'pending') return;
     requested[d.model] = 'failed'; pending--;
+    moduleSettled(d.model);
     updateStatus(); markDirty();
   }
 
@@ -701,6 +811,20 @@ var prefabViewport = (function () {
       gl.disable(gl.BLEND);
     }
 
+    var solidModules = shellMode === 'solid', moduleTriangles = 0, moduleBoxes = 0;
+    function drawModules(alpha) {
+      for (var mi=0;mi<modules.length;mi++) {
+        var m=modules[mi], mm=m.model?meshCache[m.model]:null;
+        /* Over the module budget, later modules stand in as their bounds (m.overBudget, read by the bounds pass). */
+        m.overBudget = !!mm && moduleTriangles+mm.count/3>MODULE_TRIANGLE_BUDGET;
+        if (mm && !m.overBudget) {
+          moduleTriangles+=mm.count/3; mm.lastUse=++cacheClock;
+          drawMesh(mm,m.matrix,MODULE_COLOR,alpha,false);
+        } else if (mm) moduleBoxes++;
+      }
+    }
+    if (solidModules) drawModules(1);
+
     var triangles = 0, skipped = 0;
     for (var i=0;i<entities.length;i++) {
       var e=entities[i];
@@ -719,6 +843,20 @@ var prefabViewport = (function () {
     /* Trigger/helper volumes are editor information, not solid scene geometry. Draw them after the
        opaque scene with a faint fill and a clear wire outline so they cannot masquerade as props. */
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    /* See-through module walls go over the opaque entities, depth-tested, so what is inside still reads. */
+    if (!solidModules) drawModules(XRAY_ALPHA);
+    /* A module without a drawable model stands in as its bounds: a faint box and its outline. */
+    for (i=0;i<modules.length;i++) {
+      var sm=modules[i], smesh=sm.model?meshCache[sm.model]:null;
+      if (smesh && !sm.overBudget) continue;
+      if (cube) drawMesh(cube,sm.boxMatrix,MODULE_COLOR,.10,true);
+      if (wireCube) {
+        gl.bindVertexArray(wireCube.vao); gl.vertexAttrib4f(1,.5,.5,1,1);
+        gl.uniformMatrix4fv(loc.model,false,sm.boxMatrix);
+        gl.uniform3fv(loc.color,MODULE_COLOR); gl.uniform1f(loc.alpha,.7); gl.uniform1f(loc.unlit,1);
+        gl.drawElements(gl.LINES,wireCube.count,gl.UNSIGNED_INT,0);
+      }
+    }
     for (i=0;i<entities.length;i++) {
       e=entities[i]; if (e.role !== 'trigger' && e.role !== 'decal') continue;
       mesh=e.model?meshCache[e.model]:null;
@@ -730,29 +868,43 @@ var prefabViewport = (function () {
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
-    if (skipped !== budgetSkips) { budgetSkips = skipped; updateStatus(); }
+    if (skipped !== budgetSkips || moduleBoxes !== moduleSkips) {
+      budgetSkips = skipped; moduleSkips = moduleBoxes; updateStatus();
+    }
   }
 
   function newGeneration() {
     generation = (generation + 1) & 0x7fffffff; if (!generation) generation = 1;
-    requested = {}; resolving = {}; pending = 0; budgetSkips = 0;
+    requested = {}; resolving = {}; pending = 0; budgetSkips = 0; moduleSkips = 0;
+    moduleQueue = []; moduleSent = {}; moduleInFlight = 0;
     if (typeof post === 'function') post({cmd:'requestPrefabMesh', generation:generation, model:''});
   }
 
   /* parsedDoc, when given, is sceneText already parsed by the caller (the Prefabs tab parses the
-     selected scene once and shares it with the Limits section); null means it did not parse. */
-  function load(sceneText, parsedDoc) {
-    newGeneration(); entities = []; lastSceneText = sceneText || ''; cameraTouched = false;
+     selected scene once and shares it with the Limits section); null means it did not parse.
+     opts (a module prefab): {modules: [{name, origin, orientation, bounds}], entityModule, note}; the modules are
+     drawn from their palette models in the prefab's world, each entity in its module's space, and note follows
+     the status. */
+  function load(sceneText, parsedDoc, opts) {
+    newGeneration(); entities = []; modules = []; lastSceneText = sceneText || ''; cameraTouched = false;
+    lastDoc = parsedDoc; lastOpts = opts || null;
+    statusNote = opts && typeof opts.note === 'string' ? opts.note : '';
     if (!initGl()) return;
     var doc = parsedDoc;
     if (doc === undefined) {
       try { doc = prefabTransform.parseScene(lastSceneText); } catch (e) { doc = null; }
     }
-    if (!doc) { setStatus('Could not parse prefab scene'); markDirty(); return; }
-    var list = doc && Array.isArray(doc.entities) ? doc.entities : [];
-    var frame = grabFrame(doc);
-    for (var i=0;i<list.length;i++) entities.push(entityFromJson(list[i], frame));
-    for (i=0;i<entities.length;i++) {
+    if (!doc && !(opts && Array.isArray(opts.modules) && opts.modules.length)) {
+      setStatus('Could not parse prefab scene'); markDirty(); return;
+    }
+    var placedOpts = opts && Array.isArray(opts.modules) ? opts : null;
+    if (placedOpts) {
+      for (var mi=0;mi<placedOpts.modules.length;mi++) modules.push(moduleFromInstance(placedOpts.modules[mi]));
+      placedOpts = {modules: placedOpts.modules, entityModule: placedOpts.entityModule, placed: modules};
+    }
+    entities = placeEntities(doc, placedOpts);
+    for (mi=0;mi<modules.length;mi++) requestModuleMesh(modules[mi].model);
+    for (var i=0;i<entities.length;i++) {
       if (entities[i].model) requestMesh(entities[i].model);
       if (entities[i].inherit && entities[i].resolveModel) resolveInherit(entities[i].inherit);
     }
@@ -760,7 +912,7 @@ var prefabViewport = (function () {
   }
 
   function clear() {
-    newGeneration(); entities=[]; lastSceneText='';
+    newGeneration(); entities=[]; modules=[]; lastSceneText=''; lastDoc=undefined; lastOpts=null; statusNote='';
     setStatus('Preparing preview...'); markDirty();
   }
 
@@ -788,7 +940,7 @@ var prefabViewport = (function () {
     },{passive:false});
     canvas.addEventListener('dblclick',function(e){ frameCamera(); e.preventDefault(); });
     canvas.addEventListener('webglcontextlost',function(e){ e.preventDefault(); gl=null; meshCache={};cacheBytes=0;setStatus('Restoring 3D preview...'); });
-    canvas.addEventListener('webglcontextrestored',function(){ gl=null;program=null;cube=null;grid=null;load(lastSceneText); });
+    canvas.addEventListener('webglcontextrestored',function(){ gl=null;program=null;cube=null;grid=null;load(lastSceneText,lastDoc,lastOpts); });
   }
 
   if (host && window.ResizeObserver) {
@@ -804,15 +956,38 @@ var prefabViewport = (function () {
   function transportUnavailable() {
     for (var name in requested) if (Object.prototype.hasOwnProperty.call(requested, name) &&
                                     requested[name] === 'pending') requested[name] = 'failed';
-    pending = 0; updateStatus(); markDirty();
+    pending = 0; moduleQueue = []; moduleSent = {}; moduleInFlight = 0; updateStatus(); markDirty();
   }
+
+  /* The module shell: 'xray' (see-through, the default) or 'solid'. */
+  function setShellMode(mode) {
+    shellMode = mode === 'solid' ? 'solid' : 'xray'; markDirty();
+    return shellMode;
+  }
+  function getShellMode() { return shellMode; }
 
   return {load:load, clear:clear, modelResolved:modelResolved,
           meshUnavailable:meshUnavailable, receiveMeshBuffer:receiveMeshBuffer,
-          transportUnavailable:transportUnavailable,
+          transportUnavailable:transportUnavailable, setShellMode:setShellMode, getShellMode:getShellMode,
           /* Pure pieces for the contract tests; no GL or DOM. */
           testing:{entityRole:entityRole, roleColor:roleColor, selectEntityModel:selectEntityModel,
                    entityFromJson:entityFromJson, statusText:statusText,
+                   moduleFromInstance:moduleFromInstance, placeEntities:placeEntities,
+                   MODULE_IN_FLIGHT:MODULE_IN_FLIGHT, MODULE_TRIANGLE_BUDGET:MODULE_TRIANGLE_BUDGET,
+                   /* The module request queue without GL: queue the names, then answer what is in flight one at a time
+                      when `answer` is set. Returns the most in flight at once and what is still pending; the requests
+                      themselves go to post. */
+                   moduleRequests:function(names, answer){ var keepReq=requested, keepPend=pending, keepQ=moduleQueue,
+                       keepSent=moduleSent, keepFlight=moduleInFlight;
+                     requested={}; pending=0; moduleQueue=[]; moduleSent={}; moduleInFlight=0;
+                     try {
+                       for (var i=0;i<names.length;i++) requestModuleMesh(names[i]);
+                       var peak=moduleInFlight;
+                       while (answer && moduleInFlight) { var n=Object.keys(moduleSent)[0]; requested[n]='ready'; pending--;
+                         moduleSettled(n); if (moduleInFlight>peak) peak=moduleInFlight; }
+                       return {peak:peak, pending:pending, queued:moduleQueue.length};
+                     } finally { requested=keepReq; pending=keepPend; moduleQueue=keepQ; moduleSent=keepSent;
+                       moduleInFlight=keepFlight; } },
                    modelUnavailable:modelUnavailable,
                    resolve:function(list, inherit, info){ var keep=entities; entities=list;
                      try { applyResolvedModel(inherit, info); } finally { entities=keep; } }}};

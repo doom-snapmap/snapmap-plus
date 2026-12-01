@@ -90,8 +90,11 @@ const between = (begin, end) => page.between(html, begin, end);
   check(s.moduleCount === 2 && s.entityCount === 3, 'a module prefab without a summary counts its modules and objects from the scene');
   const kept = {moduleCount: 4, entityCount: 9, modules: [{}]};
   check(api.summary(kept, doc, 0) === kept, 'a saved summary is used as it is');
-  check(html.includes('selectedPrefabKind = pfKindOfDetail(d, meta);') && html.includes('pfShowFootprint(pfModuleSummary(meta, doc, d.count));'),
-        'Prefab Details decides the kind and the footprint counts through them');
+  check(html.includes('selectedPrefabKind = pfKindOfDetail(d, meta);') &&
+        html.includes("pfShowModulePreview(pfModuleSummary(meta, doc, d.count, scene), doc, scene, d.scene || '');"),
+        'Prefab Details decides the kind and the module preview counts through them');
+  const reused = {modules: [{name: 'x'}], entityModule: []};
+  check(api.summary({}, doc, 0, reused).moduleCount === 1, 'the summary reuses a module scene the caller already built');
   check(host.includes('json += modules ? L",\\"prefabKind\\":\\"modules\\"" : L",\\"prefabKind\\":\\"objects\\"";'),
         'the host always sends the kind it read');
   const ls = host.indexOf('static void ui_send_prefabs()\n{'), list = host.slice(ls, host.indexOf('\n}\n', ls));
