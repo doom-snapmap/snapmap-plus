@@ -1248,6 +1248,21 @@ store is scanned at boot, on Refresh (the Mods tab's button, `sh_mods rescan`),
 and at the end of an install, a download and New mod; an author's edit in a
 folder shows after the next Refresh.
 
+A build keeps what it read of each file for the next one (`modbundle.c`, "the file cache"):
+`<folder>\.build\files.cache` holds, per file and keyed by its path, size and write time and by
+`SH_MB_RULES`, its SHA-256, its first bytes (for the installed-content match), the namespace a scan of
+it finds and, for a decl, the needs, sound events, notes and warnings reading it gave. The next build
+of the folder reads only the files that changed, so a Refresh of a large mod after one edit takes a
+fraction of a second. A script, and a decl one of the SDK's compilers reads (a material, an effect, an
+environment, a wound set), is read by every build, because compiling one registers what the product
+derives from it in the running process. A file of pixels or samples (`.bimage`, `.pages`, `.mega2`,
+`.wav`, `sh_mb_pixel_kind`) is hashed and never scanned for names. The cache only saves reading: a
+build with it and one without it are the same build, a missing, damaged or other-rules cache is
+ignored, and a failed build keeps what its readable files gave. The folder's files are asked for their
+size and time on a few threads, and inside one build the installed-content reader does not look twice
+for a loose folder of the install it found missing (`sh_mb_stock_ops.scope`). `tests\closure_bench.c`
+measures a build, the closure graph and a row's view on a real mod folder.
+
 The rebuild rule: a root folder is built again when its tree hash (the author's bytes of `mod.json`
 and the path, size and time of every file in the mod's folders) or the builder's rules differ from
 its block's, or its last build failed; that runs on a rescan (the Mods tab, `sh_mods rescan`,
@@ -4444,7 +4459,8 @@ The first hash of a salt in row order declares that salt; every other build of
 it is inert for the map. Each admitted bundle gets serve flags computed from
 the listing and read lock-free (`sv`: names under its salt, shadows, surfaces):
 
-- declared: everything it carries;
+- declared: everything it carries, except, for a local row while the map is played, what its Play
+  view withdraws (below);
 - another build of a declared salt: nothing, with one exception (D26): in the
   editor, when the declared build is the map's composition (a row that names
   units), the root folder's build of that salt serves the names under its salt
@@ -4821,6 +4837,27 @@ records each root salt's folder in the record's `salts` section.
 Mod folder installation and verification take this lock. A second writer waits and logs one
 `MODS: store: waiting` line. Rawmap and prefab imports write their verified units and files
 to the separate content cache.
+
+#### The Play view of a local row
+
+In the editor a local row (the author's own mod, not yet pinned) serves its whole folder. In Play it
+serves what a published copy of the map would carry: the files of the units of what the map places
+of the mod, and of the mod's map unit. The Play entry (`mu_views_set` in `modui.c`, for the editor's
+Play and for a launched map with local rows) asks `sh_modpin_row_view` for each local row, which
+answers from `sh_unit_view` (see [Units](#units)) with the requests of the build's files the closure
+does not reach, and sets them with `sh_modserve_scope_views` before the listing. While the map is
+played, such a file takes no part in the listing (`ms_file.view_off`, checked in `ms_sv_allows`): it
+serves no path and registers nothing, exactly as a file the pinned row's composition does not hold.
+A file of editor-time content is never withdrawn. So the author's Play and a player's Play serve the
+same paths (`tests\play_view_test.c` holds this against the pinned and composed row).
+
+A closure miss is a withdrawn file the game asks for all the same (`ms_view_miss`, on the provider's
+open). It is served from the folder, so an author is never stopped mid-test, and recorded once per
+file: a log line `MODS: closure miss: <mod>: the game read <file>, ...` and a record the Mods tab
+shows under "Not carried by a published map" (`closureMisses` in the list document), each with its
+fix, `uses("<the file's name>")` in one of the mod's scripts, which names the file so the closure
+reaches it. The records are those of the current or last Play; a new Play forgets them, and a record
+of a build that is gone (the mod was built again) is not shown.
 
 ### The Mods tab's map scope
 
@@ -5807,7 +5844,27 @@ author, and there are three kinds:
 No author folder is named `asset` or `map`, so the three never collide.
 Nothing enumerates a mod's roots ahead of time: `sh_unit_of` computes the unit
 of a root, or of a name a map spells, when the map leaves the machine. Pure
-file and text work, no engine calls, any thread. A manifest says `"format":2`
+file and text work, no engine calls, any thread.
+
+A closure is a walk over a graph of the build, and reads no file twice. What a
+file's bytes say to a closure (its refs: the names it spells, its `#str_`
+keys, a material's board squares, a script's requires, binds and literals, a
+bank's event ids, an enumerated decl's types) is a function of the bytes, the
+salt and the namespace the binaries spell; it is read from the file once and
+kept in `<folder>\.build\refs.cache`, keyed by path and SHA-256, with the size
+and write time the file had when its bytes hashed to the build's. Per file,
+what a visit reaches (its edges) is traced once per build and kept in memory
+with the index (`ug` in `modunit.c`, by folder and build hash). A file of
+pixels has no refs and is never read for them. `sh_unit_of` then makes a unit
+without reading a file that still has its recorded size and time; one that
+does not is read and hashed again, and a file that is no longer the build's
+still fails the unit. `sh_unit_view` gives the files a set of roots and the map
+unit keep between them, as the union of their units' files, with no manifest,
+proof or question to the game: it is what a local row serves in Play (see
+[The Play view of a local row](#the-play-view-of-a-local-row)). A Refresh
+leaves the graph whole (`sh_unit_warm`, bound as the store's build listener,
+`sh_ms_set_build_listener`), so the first Play and the first pin after it read
+nothing. A manifest says `"format":2`
 and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`); a unit of
 format 1, whose closure also held what is now the map unit's and which could
 be rooted at the whole mod (`*`), is content as valid as it was and composes
@@ -5861,12 +5918,26 @@ editor's Play) and at every save.
 
 `modcache.c` keeps one cache per machine at `cache\content\`: each file once
 in `files\<sha[0:2]>\<sha>` (read-only, checked when it arrives), manifests in
-`units\`, and a `served\<composition hash>\` directory for each pinned row. Its
-`served\<hash>.json` sidecar selects a completed `<hash>.g-<generation>` folder.
-Replacing this small file publishes a rebuild while readers continue using
-files from the previous folder. Earlier sidecars with no generation use
-`<hash>\` directly. A composition's files are hard links to blobs or local
-mod files checked by SHA-256 (D21, D51). The composition hash (`sh_modmanifest_composition_hash`)
+`units\`, and under `served\` one composition per pinned row. A composition
+holds no file of its own (`composition_path.h`): `served\<hash>\` is an empty
+folder that says the row has one, the sidecar `served\<hash>.json` says what
+is here of the row and names a generation, and `served\<hash>.v-<generation>`
+is the view: the composition's `mod.json` and build manifest, as its build
+wrote them, and the hashes of the files no unit carries (a stand-in's text).
+Every file the manifest lists is read from its blob. To make a composition the
+row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
+builder runs over it, the view is written and the folder is removed; a unit's
+file found in a local mod's folder is copied into the blob store, checked by
+its SHA-256, so a composition never changes when its author's folder does
+(D21, D51). A view is never changed: replacing the small sidecar publishes a
+new composition while readers keep the view and blobs they have. A cache made
+by an earlier version holds a folder of files per composition
+(`<hash>.g-<generation>\`, or `<hash>\` itself): the index still serves one,
+and it becomes a view when its row is next prepared and at a sweep, each file
+found in the blob store or copied there, the folder left for a running game
+and removed by a sweep once nothing has touched it for an hour. The sweep
+keeps the blobs a kept composition's view names beside those its units name.
+The composition hash (`sh_modmanifest_composition_hash`)
 is the pinned row's build hash in memory, and the serving index scans
 `cache\content\served\` as an area of its own, so the map scope declares the
 composition as it declares any build and a pinned row resolves to its

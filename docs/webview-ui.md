@@ -601,6 +601,7 @@ Per entry of `mods`:
 | `"sameFilesAs"` | object | `{name, folder, count}` when another of the player's mods carries at least half of its files at equal bytes; absent otherwise. |
 | `"scripts"` | object | For a built mod that carries scripts: the builder block's member as built, `{dynamic?, entities: [{events, name}], files, inputs, node?, outputs}` (names mod-relative; `dynamic` counts names set while running); absent otherwise. |
 | `"scriptRun"` | object | `{status, stop, lines}` of its scripts in the current or last Play (`status` none, running, stopped, ended or waiting; `stop` the stop line while stopped); absent when no Play has run them. |
+| `"closureMisses"` | object[] | `{file, request, fix}` per file of the mod the game read in the current or last Play that nothing the map places reaches (a published copy of the map would not carry it): the file in the mod's folder, the path the game asked for, and the fix, `uses("<name>")` in one of its scripts. Shown under "Not carried by a published map". |
 | `"restartBanks"` | string[] | Its sound banks whose new bytes the game plays only after a restart. |
 
 `map` keeps `entities` (-1 when no map is open), `names`, `rows` (`{salt, name, build, size,
