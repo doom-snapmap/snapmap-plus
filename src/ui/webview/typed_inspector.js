@@ -962,6 +962,8 @@ var SnapmapTypedInspector = (function () {
     var onDirtyChange = typeof options.onDirtyChange === 'function' ? options.onDirtyChange : null;
     var emptyText = typeof options.emptyText === 'string' ? options.emptyText : 'No properties to edit.';
     var showGroups = options.showGroups !== false;
+    var showReset = options.showReset !== false;
+    var layout = options.layout === 'settings' ? 'settings' : 'stacked';
     var rowsByKey = {};
     var lastDirty = model.isDirty();
 
@@ -1029,18 +1031,18 @@ var SnapmapTypedInspector = (function () {
         chk.disabled = !!field.readOnly;
         chk.setAttribute('aria-label', field.label);
         var track = makeEl('span', 'ti-toggle-track');
-        var stateText = makeEl('span', 'ti-toggle-text', value ? 'On' : 'Off');
+        var stateText = layout === 'settings' ? null : makeEl('span', 'ti-toggle-text', value ? 'On' : 'Off');
         chk.addEventListener('change', function () {
-          stateText.textContent = chk.checked ? 'On' : 'Off';
+          if (stateText) stateText.textContent = chk.checked ? 'On' : 'Off';
           commitEdit(key, chk.checked);
         });
         lbl.appendChild(chk);
         lbl.appendChild(track);
-        lbl.appendChild(stateText);
+        if (stateText) lbl.appendChild(stateText);
         wrap.appendChild(lbl);
         sync = function (v) {
           chk.checked = !!v;
-          stateText.textContent = chk.checked ? 'On' : 'Off';
+          if (stateText) stateText.textContent = chk.checked ? 'On' : 'Off';
         };
       } else if (t === 'int' || t === 'float') {
         var hasRange = field.min !== null && field.max !== null;
@@ -1087,21 +1089,53 @@ var SnapmapTypedInspector = (function () {
           if (slider) slider.value = String(v);
         };
       } else if (t === 'enum') {
-        var sel = makeEl('select', 'ti-select');
-        sel.disabled = !!field.readOnly;
-        sel.setAttribute('aria-label', field.label);
-        for (var oi = 0; oi < field.options.length; oi++) {
-          var opt = doc.createElement('option');
-          opt.value = field.options[oi].value;
-          opt.textContent = field.options[oi].label;
-          sel.appendChild(opt);
+        if (layout === 'settings' && field.options.length === 2) {
+          var seg = makeEl('div', 'ti-segmented');
+          seg.setAttribute('role', 'group');
+          seg.setAttribute('aria-label', field.label);
+          var segBtns = [];
+          function syncSeg(v) {
+            var sv = String(v);
+            for (var si = 0; si < segBtns.length; si++) {
+              var on = segBtns[si].val === sv;
+              if (segBtns[si].btn.classList) segBtns[si].btn.classList.toggle('active', on);
+              segBtns[si].btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            }
+          }
+          for (var si = 0; si < field.options.length; si++) {
+            (function (opt) {
+              var btn = makeEl('button', 'ti-seg-btn', opt.label);
+              btn.type = 'button';
+              btn.disabled = !!field.readOnly;
+              btn.addEventListener('click', function () {
+                if (field.readOnly) return;
+                commitEdit(key, opt.value);
+                syncSeg(model.getValue(key));
+              });
+              seg.appendChild(btn);
+              segBtns.push({ val: opt.value, btn: btn });
+            }(field.options[si]));
+          }
+          syncSeg(value);
+          wrap.appendChild(seg);
+          sync = syncSeg;
+        } else {
+          var sel = makeEl('select', 'ti-select');
+          sel.disabled = !!field.readOnly;
+          sel.setAttribute('aria-label', field.label);
+          for (var oi = 0; oi < field.options.length; oi++) {
+            var opt = doc.createElement('option');
+            opt.value = field.options[oi].value;
+            opt.textContent = field.options[oi].label;
+            sel.appendChild(opt);
+          }
+          sel.value = String(value);
+          sel.addEventListener('change', function () {
+            commitEdit(key, sel.value);
+          });
+          wrap.appendChild(sel);
+          sync = function (v) { sel.value = String(v); };
         }
-        sel.value = String(value);
-        sel.addEventListener('change', function () {
-          commitEdit(key, sel.value);
-        });
-        wrap.appendChild(sel);
-        sync = function (v) { sel.value = String(v); };
       } else if (t === 'vec3') {
         var axes = ['x', 'y', 'z'];
         var axisInputs = {};
@@ -1219,56 +1253,86 @@ var SnapmapTypedInspector = (function () {
         container.appendChild(makeEl('div', 'ti-empty', emptyText));
         return;
       }
-      var list = makeEl('div', 'ti-list');
+      var list = makeEl('div', layout === 'settings' ? 'ti-list ti-layout-settings' : 'ti-list');
       var lastGroup = null;
+      var currentCard = null;
       for (var i = 0; i < fields.length; i++) {
         var f = fields[i];
-        if (showGroups && f.group && f.group !== lastGroup) {
+        var grpName = (showGroups && f.group) ? f.group : '';
+        if (layout === 'settings') {
+          if (!currentCard || grpName !== lastGroup) {
+            lastGroup = grpName;
+            var section = makeEl('div', 'ti-group-section');
+            if (grpName) section.appendChild(makeEl('div', 'ti-group-head', grpName));
+            currentCard = makeEl('div', 'ti-group-card');
+            section.appendChild(currentCard);
+            list.appendChild(section);
+          }
+        } else if (showGroups && f.group && f.group !== lastGroup) {
           lastGroup = f.group;
           list.appendChild(makeEl('div', 'ti-group-head', f.group));
         }
         var row = makeEl('div', 'ti-row');
         row.setAttribute('data-ti-key', f.key);
         row.setAttribute('data-ti-type', f.type);
+        if (f.readOnly && row.classList) row.classList.add('ti-readonly');
 
-        var head = makeEl('div', 'ti-row-head');
-        var labelWrap = makeEl('div', 'ti-label-wrap');
-        var dot = makeEl('span', 'ti-dirty-dot');
-        dot.setAttribute('aria-hidden', 'true');
-        labelWrap.appendChild(dot);
-        var labelEl = makeEl('span', 'ti-label', f.label);
-        if (f.description) labelEl.title = f.description;
-        labelWrap.appendChild(labelEl);
-        head.appendChild(labelWrap);
-
-        var resetBtn = makeEl('button', 'btn ti-reset-btn', 'Reset');
-        resetBtn.type = 'button';
-        resetBtn.title = 'Reset to default';
-        resetBtn.setAttribute('aria-label', 'Reset ' + f.label + ' to default');
-        (function (fieldKey) {
-          resetBtn.addEventListener('click', function () {
-            var res = model.resetField(fieldKey);
-            applyControlValue(fieldKey);
-            if (res.changed && onChange) onChange(fieldKey, res.value, model);
-            notifyDirty();
-          });
-        }(f.key));
-        head.appendChild(resetBtn);
-        row.appendChild(head);
-
-        if (f.description) {
-          row.appendChild(makeEl('div', 'ti-desc', f.description));
+        var resetBtn = null;
+        if (showReset) {
+          resetBtn = makeEl('button', 'btn ti-reset-btn', 'Reset');
+          resetBtn.type = 'button';
+          resetBtn.title = 'Reset to default';
+          resetBtn.setAttribute('aria-label', 'Reset ' + f.label + ' to default');
+          (function (fieldKey) {
+            resetBtn.addEventListener('click', function () {
+              var res = model.resetField(fieldKey);
+              applyControlValue(fieldKey);
+              if (res.changed && onChange) onChange(fieldKey, res.value, model);
+              notifyDirty();
+            });
+          }(f.key));
         }
 
         var ctrl = buildControl(f, model.getValue(f.key));
-        row.appendChild(ctrl.wrap);
-
         var errEl = makeEl('div', 'ti-error');
         errEl.setAttribute('role', 'alert');
         errEl.style.display = 'none';
-        row.appendChild(errEl);
 
-        list.appendChild(row);
+        if (layout === 'settings') {
+          var main = makeEl('div', 'ti-row-main');
+          var copy = makeEl('div', 'ti-row-copy');
+          var labelWrap = makeEl('div', 'ti-label-wrap');
+          var labelEl = makeEl('span', 'ti-label', f.label);
+          if (f.description) labelEl.title = f.description;
+          labelWrap.appendChild(labelEl);
+          var dot = makeEl('span', 'ti-dirty-dot');
+          dot.setAttribute('aria-hidden', 'true');
+          labelWrap.appendChild(dot);
+          copy.appendChild(labelWrap);
+          if (f.description) copy.appendChild(makeEl('div', 'ti-desc', f.description));
+          main.appendChild(copy);
+          if (resetBtn) ctrl.wrap.appendChild(resetBtn);
+          main.appendChild(ctrl.wrap);
+          row.appendChild(main);
+          row.appendChild(errEl);
+          currentCard.appendChild(row);
+        } else {
+          var head = makeEl('div', 'ti-row-head');
+          var labelWrap2 = makeEl('div', 'ti-label-wrap');
+          var dot2 = makeEl('span', 'ti-dirty-dot');
+          dot2.setAttribute('aria-hidden', 'true');
+          labelWrap2.appendChild(dot2);
+          var labelEl2 = makeEl('span', 'ti-label', f.label);
+          if (f.description) labelEl2.title = f.description;
+          labelWrap2.appendChild(labelEl2);
+          head.appendChild(labelWrap2);
+          if (resetBtn) head.appendChild(resetBtn);
+          row.appendChild(head);
+          if (f.description) row.appendChild(makeEl('div', 'ti-desc', f.description));
+          row.appendChild(ctrl.wrap);
+          row.appendChild(errEl);
+          list.appendChild(row);
+        }
         rowsByKey[f.key] = { field: f, row: row, resetBtn: resetBtn, errEl: errEl, sync: ctrl.sync };
         refreshRowMeta(f.key);
       }

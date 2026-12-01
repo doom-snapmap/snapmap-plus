@@ -4159,23 +4159,65 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                     L"{\"kind\":\"clearStackResult\",\"result\":%d,\"count\":%d}", ok ? 1 : 0, had);
                 ui_post_json(m);
             } else if (cmd == L"settingsLoad") {
-                bool map_open = false;
-                if (SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
-                    sh_module_prefab_call call = {};
-                    call.op = SH_MODULE_PREFAB_STATE;
-                    if (g_iface->vtbl->module_prefab(g_iface, &call))
-                        map_open = call.map_open != 0;
+                if (SH_IFACE_HAS_SLOT(g_iface, settings)) {
+                    sh_settings_call call = {};
+                    call.op = SH_SETTINGS_LOAD;
+                    if (g_iface->vtbl->settings(g_iface, &call) && call.out) {
+                        std::wstring payload = ui_widen(call.out);
+                        ui_free_text(call.out);
+                        if (!payload.empty() && payload.front() == L'{') {
+                            std::wstring m = L"{\"kind\":\"settingsState\",";
+                            m += payload.substr(1);
+                            ui_post_json(m.c_str());
+                        }
+                    } else {
+                        if (call.out) ui_free_text(call.out);
+                        ui_post_json(L"{\"kind\":\"settingsState\",\"mapOpen\":false,\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[]}");
+                    }
+                } else {
+                    bool map_open = false;
+                    if (SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
+                        sh_module_prefab_call call = {};
+                        call.op = SH_MODULE_PREFAB_STATE;
+                        if (g_iface->vtbl->module_prefab(g_iface, &call))
+                            map_open = call.map_open != 0;
+                    }
+                    std::wstring m = L"{\"kind\":\"settingsState\",\"mapOpen\":";
+                    m += map_open ? L"true" : L"false";
+                    m += L",\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[]}";
+                    ui_post_json(m.c_str());
                 }
-                std::wstring m = L"{\"kind\":\"settingsState\",\"mapOpen\":";
-                m += map_open ? L"true" : L"false";
-                m += L",\"mapSettings\":[],\"editorSettings\":[]}";
-                ui_post_json(m.c_str());
             } else if (cmd == L"settingsApply") {
-                std::wstring scope;
+                std::wstring scope, changes_w;
                 sh_webview_json::get_string(json, L"scope", scope);
+                sh_webview_json::get_string(json, L"changesJson", changes_w);
+                std::string changes_utf8 = sh_webview_json::to_utf8(changes_w);
+                bool ok = false;
+                std::string err;
+                if (SH_IFACE_HAS_SLOT(g_iface, settings) && !changes_utf8.empty()) {
+                    sh_settings_call call = {};
+                    call.op = SH_SETTINGS_APPLY;
+                    call.map_scope = (scope == L"map") ? 1 : 0;
+                    call.changes_json = changes_utf8.c_str();
+                    ok = g_iface->vtbl->settings(g_iface, &call) != 0;
+                    if (call.out) {
+                        err = call.out;
+                        ui_free_text(call.out);
+                    }
+                } else if (changes_utf8.empty()) {
+                    ok = true;
+                } else {
+                    err = "Settings bridge is unavailable.";
+                }
                 std::wstring m = L"{\"kind\":\"settingsApplyResult\",\"scope\":\"";
                 m += sh_webview_json::escape_wide(sh_webview_json::to_utf8(scope).c_str());
-                m += L"\",\"ok\":true}";
+                m += ok ? L"\",\"ok\":true" : L"\",\"ok\":false";
+                if (!err.empty()) {
+                    m += L",\"error\":\"";
+                    m += sh_webview_json::escape_wide(err.c_str());
+                    m += L"\"";
+                }
+                m += L"}";
                 ui_post_json(m.c_str());
             } else if (cmd == L"save") {
                 int eid = -1; sh_webview_json::get_int(json, L"eid", &eid);

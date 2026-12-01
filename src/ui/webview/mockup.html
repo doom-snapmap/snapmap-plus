@@ -429,61 +429,77 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   </div>
 </div>
 
-<!-- Settings modal: editor preferences, mod-contributed map settings, and publishing key. -->
+<!-- Settings modal: two-column layout with category sidebar and grouped horizontal setting rows. -->
 <div class="modal-overlay" id="settingsModal" style="display:none;" aria-hidden="true">
   <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
-    <div class="modal-head">
-      <span class="modal-title" id="settingsModalTitle" style="margin:0">Settings</span>
-      <div style="margin-left:auto"><button type="button" class="btn icon icon-button" id="settingsCloseBtn" title="Close (Esc)" aria-label="Close settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button></div>
-    </div>
-    <div class="settings-scroll">
-      <div class="settings-grid">
-        <section class="settings-card" aria-labelledby="editorSettingsTitle">
-          <div class="settings-card-head">
-            <span class="settings-card-title" id="editorSettingsTitle">Editor Settings</span>
-            <span class="badge" id="editorSettingsBadge">0</span>
-          </div>
-          <div class="settings-card-note" id="editorSettingsNote">Preferences saved for this Snapmap+ editor.</div>
+    <nav class="settings-nav" aria-label="Settings categories">
+      <div class="settings-nav-head" id="settingsModalTitle">Settings</div>
+      <div class="settings-nav-list" role="tablist" aria-orientation="vertical">
+        <button type="button" class="settings-nav-item active" id="settingsNavEditor" role="tab" aria-selected="true" data-settings-section="editor">Editor</button>
+        <button type="button" class="settings-nav-item" id="settingsNavMap" role="tab" aria-selected="false" data-settings-section="map">Map</button>
+        <button type="button" class="settings-nav-item" id="settingsNavRawmaps" role="tab" aria-selected="false" data-settings-section="rawmaps">Rawmaps</button>
+        <button type="button" class="settings-nav-item" id="settingsNavPublishing" role="tab" aria-selected="false" data-settings-section="publishing">Publishing</button>
+      </div>
+    </nav>
+    <div class="settings-main">
+      <div class="settings-pane-head">
+        <div class="settings-pane-heading">
+          <h2 class="settings-pane-title" id="settingsSectionTitle">Editor</h2>
+          <div class="settings-pane-sub" id="settingsSectionSub">Configure window appearance, custom navigation, and mod script permissions.</div>
+        </div>
+        <button type="button" class="btn icon icon-button settings-close-btn" id="settingsCloseBtn" title="Close (Esc)" aria-label="Close settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button>
+      </div>
+      <div class="settings-scroll">
+        <section class="settings-section" id="settingsPaneEditor" data-settings-pane="editor" role="tabpanel" aria-labelledby="settingsNavEditor">
           <div id="editorSettingsHost"></div>
         </section>
-        <section class="settings-card" aria-labelledby="mapSettingsTitle">
-          <div class="settings-card-head">
-            <span class="settings-card-title" id="mapSettingsTitle">Map Settings</span>
-            <span class="badge" id="mapSettingsBadge">0</span>
-          </div>
-          <div class="settings-card-note" id="mapSettingsNote">Settings saved with the open map.</div>
+        <section class="settings-section" id="settingsPaneMap" data-settings-pane="map" role="tabpanel" aria-labelledby="settingsNavMap" hidden>
+          <div class="settings-banner" id="mapSettingsNote" hidden></div>
           <div id="mapSettingsHost"></div>
         </section>
-      </div>
-      <div class="settings-grid">
-        <section class="settings-card" aria-labelledby="rawmapSettingsTitle">
-          <div class="settings-card-head">
-            <span class="settings-card-title" id="rawmapSettingsTitle">Rawmap Save Path</span>
-          </div>
-          <div class="settings-card-note" id="menuRawmapPaths">Loading...</div>
-          <div class="settings-pub-actions">
-            <button type="button" class="btn" id="settingsRawmapSavePick">Choose Save Path...</button>
-            <button type="button" class="btn" id="menuRawmapKeepHere" disabled>Reset to Default</button>
-          </div>
-        </section>
-        <section class="settings-card" aria-labelledby="publishingSettingsTitle">
-          <div class="settings-card-head">
-            <span class="settings-card-title" id="publishingSettingsTitle">Publishing Key</span>
-          </div>
-          <div class="settings-card-note" id="menuKeyNote">Reading your publishing key...</div>
-          <div class="settings-pub-actions">
-            <button type="button" class="btn" id="menuKeyBackup">Save a Backup of Your Publishing Key...</button>
-            <button type="button" class="btn" id="menuKeyRestore">Restore from a Backup...</button>
+        <section class="settings-section" id="settingsPaneRawmaps" data-settings-pane="rawmaps" role="tabpanel" aria-labelledby="settingsNavRawmaps" hidden>
+          <div class="settings-group">
+            <div class="settings-group-head">Save Destination</div>
+            <div class="settings-group-card">
+              <div class="settings-row">
+                <div class="settings-row-copy">
+                  <div class="settings-row-title">Rawmap Save Path</div>
+                  <div class="settings-row-desc" id="menuRawmapPaths">Loading...</div>
+                </div>
+                <div class="settings-row-actions">
+                  <button type="button" class="btn" id="settingsRawmapSavePick">Choose Path...</button>
+                  <button type="button" class="btn" id="menuRawmapKeepHere" disabled>Reset to Default</button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
+        <section class="settings-section" id="settingsPanePublishing" data-settings-pane="publishing" role="tabpanel" aria-labelledby="settingsNavPublishing" hidden>
+          <div class="settings-group">
+            <div class="settings-group-head">Publishing Identity</div>
+            <div class="settings-group-card">
+              <div class="settings-row">
+                <div class="settings-row-copy">
+                  <div class="settings-row-title">Publishing Key</div>
+                  <div class="settings-row-desc">Signs maps and mods you publish so only you can update them later.</div>
+                  <div class="settings-row-meta" id="menuKeyNote">Reading your publishing key...</div>
+                </div>
+                <div class="settings-row-actions">
+                  <button type="button" class="btn" id="menuKeyBackup">Save Backup...</button>
+                  <button type="button" class="btn" id="menuKeyRestore">Restore...</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
-    <div class="modal-foot">
-      <span class="hint" id="settingsDirtyNote"></span>
-      <div class="panel-actions">
-        <button type="button" class="btn" id="settingsResetBtn" disabled title="Reset all settings to their defaults">Reset defaults</button>
-        <button type="button" class="btn" id="settingsRevertBtn" disabled>Revert</button>
-        <button type="button" class="btn primary" id="settingsApplyBtn" disabled title="Apply your setting changes">Apply</button>
+      <div class="modal-foot">
+        <span class="hint" id="settingsDirtyNote"></span>
+        <div class="panel-actions">
+          <button type="button" class="btn" id="settingsResetBtn" disabled title="Reset all settings to their defaults">Reset defaults</button>
+          <button type="button" class="btn" id="settingsRevertBtn" disabled>Revert</button>
+          <button type="button" class="btn primary" id="settingsApplyBtn" disabled title="Apply your setting changes">Apply</button>
+        </div>
       </div>
     </div>
   </div>
@@ -4233,6 +4249,44 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var BUILTIN_EDITOR_KEYS = {};
   BUILTIN_EDITOR_SETTINGS.forEach(function (f) { BUILTIN_EDITOR_KEYS[f.key] = true; });
 
+  var BUILTIN_MAP_SETTINGS = [
+    {
+      key: '__map.render_unlocked',
+      label: 'Unlock View Distance',
+      description: 'Raises far clip to maximum and stretches environment fog in the editor and Play. Saved with this map.',
+      group: 'World & Rendering',
+      type: 'bool',
+      defaultValue: false
+    },
+    {
+      key: '__map.bounds_unlocked',
+      label: 'Unlock Map Bounds',
+      description: 'Widens buildable space beyond the native 16,000-unit limit. Players need Snapmap+ to load the map.',
+      group: 'World & Rendering',
+      type: 'bool',
+      defaultValue: false
+    }
+  ];
+
+  var SETTINGS_SECTIONS = {
+    editor: {
+      title: 'Editor',
+      subtitle: 'Configure window appearance, custom navigation, and mod script permissions.'
+    },
+    map: {
+      title: 'Map',
+      subtitle: 'Configure view distance, buildable bounds, and mod settings saved with the open map.'
+    },
+    rawmaps: {
+      title: 'Rawmaps',
+      subtitle: 'Choose where Save Rawmap writes exported map files.'
+    },
+    publishing: {
+      title: 'Publishing',
+      subtitle: 'Manage the signing key that proves you own the maps and mods you publish.'
+    }
+  };
+
   var settingsBuiltinValues = {
     theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
     'navmesh.enabled': true,
@@ -4240,12 +4294,37 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     'navmesh.embed_in_saved_maps': true,
     'mods.scripted_maps': true
   };
+  var settingsMapBuiltinValues = {
+    '__map.render_unlocked': false,
+    '__map.bounds_unlocked': false
+  };
   var settingsModMapFields = [];
   var settingsModEditorFields = [];
   var settingsMapOpen = false;
   var settingsNavRequested = false;
+  var settingsActiveSection = 'editor';
   var mapSettingsInspector = null;
   var editorSettingsInspector = null;
+
+  function settingsSetSection(section) {
+    if (!SETTINGS_SECTIONS[section]) section = 'editor';
+    settingsActiveSection = section;
+    var meta = SETTINGS_SECTIONS[section];
+    var titleEl = document.getElementById('settingsSectionTitle');
+    var subEl = document.getElementById('settingsSectionSub');
+    if (titleEl) titleEl.textContent = meta.title;
+    if (subEl) subEl.textContent = meta.subtitle;
+    var navBtns = document.querySelectorAll('#settingsModal .settings-nav-item');
+    for (var i = 0; i < navBtns.length; i++) {
+      var on = navBtns[i].getAttribute('data-settings-section') === section;
+      navBtns[i].classList.toggle('active', on);
+      navBtns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    var panes = document.querySelectorAll('#settingsModal .settings-section');
+    for (var j = 0; j < panes.length; j++) {
+      panes[j].hidden = panes[j].getAttribute('data-settings-pane') !== section;
+    }
+  }
 
   function settingsUpdateButtons() {
     var mapModel = mapSettingsInspector ? mapSettingsInspector.getModel() : null;
@@ -4266,48 +4345,61 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (applyBtn) applyBtn.disabled = !dirty || hasErr;
     if (revertBtn) revertBtn.disabled = !dirty;
     if (resetBtn) resetBtn.disabled = !anyNotDefault;
-    if (dirtyNote) dirtyNote.textContent = hasErr ? 'fix invalid values' : (dirty ? 'unsaved changes' : '');
+    if (dirtyNote) dirtyNote.textContent = hasErr ? 'Fix invalid values' : (dirty ? 'Unsaved changes' : '');
   }
 
   function settingsRebuildInspectors(resetBase) {
     if (typeof SnapmapTypedInspector === 'undefined') return;
     var mapHost = document.getElementById('mapSettingsHost');
     var edHost = document.getElementById('editorSettingsHost');
-    var mapBadge = document.getElementById('mapSettingsBadge');
-    var edBadge = document.getElementById('editorSettingsBadge');
     var mapNote = document.getElementById('mapSettingsNote');
 
-    var mapValues = {};
+    var allMapFields = BUILTIN_MAP_SETTINGS.map(function (f) {
+      return Object.assign({}, f, { readOnly: !settingsMapOpen });
+    }).concat(settingsModMapFields.map(function (f) {
+      return Object.assign({}, f, {
+        group: f.group || 'Mod Settings',
+        readOnly: !settingsMapOpen || !!f.readOnly
+      });
+    }));
+    var mapValues = Object.assign({}, settingsMapBuiltinValues);
     settingsModMapFields.forEach(function (f) {
       if (f.value !== undefined) mapValues[f.key] = f.value;
     });
-    var allEditorFields = BUILTIN_EDITOR_SETTINGS.concat(settingsModEditorFields);
+
+    var allEditorFields = BUILTIN_EDITOR_SETTINGS.concat(settingsModEditorFields.map(function (f) {
+      return Object.assign({}, f, { group: f.group || 'Mod Settings' });
+    }));
     var edValues = Object.assign({}, settingsBuiltinValues);
     settingsModEditorFields.forEach(function (f) {
       if (f.value !== undefined) edValues[f.key] = f.value;
     });
 
-    if (mapBadge) mapBadge.textContent = String(settingsModMapFields.length);
-    if (edBadge) edBadge.textContent = String(allEditorFields.length);
     if (mapNote) {
-      mapNote.textContent = settingsModMapFields.length
-        ? (settingsMapOpen ? 'Settings saved with the open map.' : 'Open a map to save map settings.')
-        : 'No custom map settings are declared by your active mods.';
+      if (!settingsMapOpen) {
+        mapNote.textContent = 'Open a map in the editor to change map settings.';
+        mapNote.hidden = false;
+      } else {
+        mapNote.textContent = '';
+        mapNote.hidden = true;
+      }
     }
 
     if (mapHost) {
       if (!mapSettingsInspector) {
         mapSettingsInspector = SnapmapTypedInspector.mount(mapHost, {
           document: document,
-          fields: settingsModMapFields,
+          fields: allMapFields,
           values: mapValues,
+          layout: 'settings',
+          showReset: false,
           showGroups: true,
-          emptyText: 'No custom map settings for this map.',
+          emptyText: 'No map settings available.',
           onChange: function () { settingsUpdateButtons(); },
           onDirtyChange: function () { settingsUpdateButtons(); }
         });
       } else {
-        mapSettingsInspector.setState(settingsModMapFields, mapValues, resetBase !== false);
+        mapSettingsInspector.setState(allMapFields, mapValues, resetBase !== false);
       }
     }
     if (edHost) {
@@ -4316,6 +4408,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           document: document,
           fields: allEditorFields,
           values: edValues,
+          layout: 'settings',
+          showReset: false,
           showGroups: true,
           emptyText: 'No editor settings available.',
           onChange: function () { settingsUpdateButtons(); },
@@ -4346,6 +4440,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   function settingsReceiveState(d) {
     settingsMapOpen = !!d.mapOpen;
+    if (typeof d.mapRenderUnlocked === 'boolean') settingsMapBuiltinValues['__map.render_unlocked'] = d.mapRenderUnlocked;
+    if (typeof d.mapBoundsUnlocked === 'boolean') settingsMapBuiltinValues['__map.bounds_unlocked'] = d.mapBoundsUnlocked;
     settingsModMapFields = Array.isArray(d.mapSettings) ? d.mapSettings : [];
     settingsModEditorFields = Array.isArray(d.editorSettings) ? d.editorSettings : [];
     if (d.logicNodeSchemas && typeof d.logicNodeSchemas === 'object') {
@@ -4361,6 +4457,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       toast('Settings saved.', 'ok');
     } else {
       toast(d.error || 'Settings could not be saved.', 'warn');
+      post({ cmd: 'settingsLoad' });
     }
   }
 
@@ -4368,7 +4465,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function closeSettingsModal() {
     if (settingsModalEl) dialogs.close(settingsModalEl);
   }
-  function openSettingsModal() {
+  function openSettingsModal(section) {
+    if (section) settingsSetSection(section);
     refreshSettingsTab();
     if (settingsModalEl) {
       dialogs.open(settingsModalEl, {onEscape: closeSettingsModal, focus: document.getElementById('settingsCloseBtn')});
@@ -4379,6 +4477,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (closeBtn) closeBtn.addEventListener('click', closeSettingsModal);
     if (settingsModalEl) settingsModalEl.addEventListener('click', function (e) {
       if (e.target === settingsModalEl) closeSettingsModal();
+    });
+    var navBtns = Array.prototype.slice.call(document.querySelectorAll('#settingsModal .settings-nav-item'));
+    navBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        settingsSetSection(btn.getAttribute('data-settings-section'));
+      });
+      btn.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        var idx = navBtns.indexOf(btn);
+        var next = navBtns[(idx + (e.key === 'ArrowDown' ? 1 : navBtns.length - 1)) % navBtns.length];
+        if (next) { next.focus(); settingsSetSection(next.getAttribute('data-settings-section')); }
+      });
     });
   })();
 
@@ -4430,8 +4541,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
       var hasMapChanges = Object.keys(mapChanges).length > 0;
       var hasModEdChanges = Object.keys(modEditorChanges).length > 0;
-      if (hasMapChanges) post({ cmd: 'settingsApply', scope: 'map', changes: mapChanges });
-      if (hasModEdChanges) post({ cmd: 'settingsApply', scope: 'editor', changes: modEditorChanges });
+      if (hasMapChanges) {
+        if (Object.prototype.hasOwnProperty.call(mapChanges, '__map.render_unlocked'))
+          settingsMapBuiltinValues['__map.render_unlocked'] = !!mapChanges['__map.render_unlocked'];
+        if (Object.prototype.hasOwnProperty.call(mapChanges, '__map.bounds_unlocked'))
+          settingsMapBuiltinValues['__map.bounds_unlocked'] = !!mapChanges['__map.bounds_unlocked'];
+        post({ cmd: 'settingsApply', scope: 'map', changes: mapChanges, changesJson: JSON.stringify(mapChanges) });
+      }
+      if (hasModEdChanges) {
+        post({ cmd: 'settingsApply', scope: 'editor', changes: modEditorChanges, changesJson: JSON.stringify(modEditorChanges) });
+      }
       if (mapSettingsInspector) { mapSettingsInspector.getModel().commit(); mapSettingsInspector.refreshAll(); }
       if (editorSettingsInspector) { editorSettingsInspector.getModel().commit(); editorSettingsInspector.refreshAll(); }
       settingsUpdateButtons();
@@ -4447,6 +4566,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (editorSettingsInspector) { editorSettingsInspector.getModel().resetAll(); editorSettingsInspector.refreshAll(); }
       settingsUpdateButtons();
     });
+    settingsSetSection('editor');
     settingsRebuildInspectors(true);
   }());
 

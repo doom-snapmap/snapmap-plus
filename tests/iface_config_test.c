@@ -53,7 +53,8 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, mods) == 0x378);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_watch) == 0x380);
 /* ext 39: text a slot hands over is released through free_text. */
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3A8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B0);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);

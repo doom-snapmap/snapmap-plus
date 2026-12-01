@@ -438,6 +438,17 @@ typedef char *(*sh_sound_refusal_fn)(struct sh_iface *self);
 /* +0x3A0 (ext 39): release text a slot handed over (NULL is ignored). Any thread. */
 typedef void (*sh_free_text_fn)(struct sh_iface *self, void *text);
 
+/* +0x3A8 (ext 40): Settings modal load and apply (built-in per-map toggles and mod-declared settings). */
+#define SH_SETTINGS_LOAD  1
+#define SH_SETTINGS_APPLY 2
+typedef struct sh_settings_call {
+    int         op;
+    int         map_scope;     /* APPLY: 1 = map, 0 = editor */
+    const char *changes_json;  /* APPLY: UTF-8 JSON object of changed keys */
+    char       *out;           /* LOAD: owned JSON payload; APPLY: optional owned error message */
+} sh_settings_call;
+typedef int (*sh_settings_fn)(struct sh_iface *self, sh_settings_call *call);
+
 /* +0x320 (ext 23): the preview model (*out_model, owned, with SH_PREFAB_DEFAULT_MODEL) and renderModelInfo.scale for
  * an entityDef inherit, as SH_PREFAB_DEFAULT_* bits. When the def chain names no .lwo/.bmodel/.md6, the model is the
  * one the editor draws for the inherit's palette row (SH_PREFAB_DEFAULT_EDITOR), and with out_scale_count >= 6
@@ -643,6 +654,7 @@ typedef struct sh_iface_vtbl {
     sh_preview_failure_fn      preview_failure;      /* +0x390 (ext 37) why an image preview failed */
     sh_sound_refusal_fn        sound_refusal;        /* +0x398 (ext 38) why a sound audition was refused */
     sh_free_text_fn            free_text;            /* +0x3A0 (ext 39) release text a slot handed over */
+    sh_settings_fn             settings;             /* +0x3A8 (ext 40) Settings modal load and apply */
 } sh_iface_vtbl;
 
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x2B0);
@@ -676,7 +688,8 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, features_off) == 0x388);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, preview_failure) == 0x390);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_refusal) == 0x398);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3A8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B0);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -818,6 +831,7 @@ typedef struct sh_iface_engine_slots {
     sh_features_off_fn         features_off;                /* +0x388 (ext 36) */
     sh_preview_failure_fn      preview_failure;             /* +0x390 (ext 37) */
     sh_sound_refusal_fn        sound_refusal;               /* +0x398 (ext 38) */
+    sh_settings_fn             settings;                    /* +0x3A8 (ext 40) */
 } sh_iface_engine_slots;
 
 void sh_iface_bind_engine_slots(const sh_iface_engine_slots *slots);

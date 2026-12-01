@@ -380,6 +380,53 @@ test('mockup.html wires the ONE shared inspector into Entities tab and Settings 
     'Entities sh_props, Map Settings, and Editor Settings all mount the shared inspector');
   const settingsModal = mockupHtml.slice(mockupHtml.indexOf('id="settingsModal"'), mockupHtml.indexOf('id="pubKeyModal"'));
   assert.ok(!settingsModal.includes('pane-splitter'), 'Settings modal preserves the 4-splitter contract');
+  assert.ok(settingsModal.includes('data-settings-section="editor"'));
+  assert.ok(settingsModal.includes('data-settings-section="map"'));
+  assert.ok(settingsModal.includes('data-settings-section="rawmaps"'));
+  assert.ok(settingsModal.includes('data-settings-section="publishing"'));
+  assert.ok(!settingsModal.includes('id="editorSettingsBadge"'), 'no category count badge on Editor settings');
+  assert.ok(!settingsModal.includes('id="mapSettingsBadge"'), 'no category count badge on Map settings');
+  assert.ok(mockupHtml.includes("'__map.render_unlocked'"), 'Map settings include Unlock View Distance');
+  assert.ok(mockupHtml.includes("'__map.bounds_unlocked'"), 'Map settings include Unlock Map Bounds');
+});
+
+test('settings layout hides per-row Reset buttons, groups cards, and renders 2-option enums as segmented controls', () => {
+  const doc = createFakeDom();
+  const host = doc.createElement('div');
+  const fields = [
+    {
+      key: 'theme',
+      label: 'Appearance',
+      description: 'Color theme.',
+      group: 'Window',
+      type: 'enum',
+      options: [{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }],
+      defaultValue: 'light'
+    },
+    {
+      key: 'navmesh.enabled',
+      label: 'Custom navigation',
+      group: 'Navigation',
+      type: 'bool',
+      defaultValue: true
+    }
+  ];
+  const view = inspector.mount(host, {
+    document: doc,
+    fields,
+    values: { theme: 'light', 'navmesh.enabled': true },
+    layout: 'settings',
+    showReset: false
+  });
+  assert.strictEqual(host.findAll(n => n.classList.contains('ti-reset-btn')).length, 0, 'no per-row Reset buttons');
+  assert.strictEqual(host.findAll(n => n.classList.contains('ti-group-card')).length, 2, 'one grouped card per section');
+  assert.strictEqual(host.findAll(n => n.classList.contains('ti-toggle-text')).length, 0, 'clean pill switch without On/Off text');
+  const segBtns = host.findAll(n => n.classList.contains('ti-seg-btn'));
+  assert.strictEqual(segBtns.length, 2, '2-option enum renders segmented pill buttons');
+  segBtns[1].dispatch('click');
+  assert.strictEqual(view.getModel().getValue('theme'), 'dark');
+  assert.strictEqual(segBtns[1].getAttribute('aria-pressed'), 'true');
+  assert.strictEqual(segBtns[0].getAttribute('aria-pressed'), 'false');
 });
 
 console.log('typed_inspector_test: ' + passed + ' test(s) passed');

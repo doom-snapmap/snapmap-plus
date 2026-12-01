@@ -227,6 +227,7 @@ void sh_iface_bind_engine_slots(const sh_iface_engine_slots *s)
     g_iface_vtbl_live.features_off            = s->features_off;            /* +0x388 */
     g_iface_vtbl_live.preview_failure         = s->preview_failure;         /* +0x390 */
     g_iface_vtbl_live.sound_refusal           = s->sound_refusal;           /* +0x398 */
+    g_iface_vtbl_live.settings                = s->settings;                /* +0x3A8 */
 }
 
 /* Allocate the fixed object and private subobject with an empty registry/queue. */

@@ -44,6 +44,11 @@
 #include "modpublish.h"
 #include "engine_build.h"
 #include "feature_health.h"
+#include "config_json.h"
+#include "map_settings.h"
+#include "map_render.h"
+#include "map_bounds.h"
+#include "editor_settings.h"
 #include "../common/text.h"
 
 /* Editor layout. */
@@ -439,6 +444,143 @@ static int slot_get_prefab_mesh(sh_iface *self, void **out)
 {
     (void)self;
     return sh_prefabpreview_take(out);
+}
+
+/* Settings modal load/apply: built-in per-map toggles (Unlock View Distance, Unlock Map Bounds)
+ * plus mod-declared typed map and editor settings. */
+static int ie_mods_on_main(void);
+
+typedef struct ie_settings_apply_ctx {
+    int has_render;
+    int render_on;
+    int has_bounds;
+    int bounds_on;
+    sh_json_object *mod_changes;
+    char *error;
+} ie_settings_apply_ctx;
+
+static int ie_apply_map_settings_main(void *user)
+{
+    ie_settings_apply_ctx *ctx = (ie_settings_apply_ctx *)user;
+    const uint8_t *ed = editor_session();
+    void *map = NULL;
+    int ok = 1;
+    if (!ed || !sh_read_ptr(ed + ED_MAP_OBJ_OFF, &map) || !map) {
+        ctx->error = sh_iface_text("Open a map before applying map settings.");
+        return 0;
+    }
+    if (ctx->has_render) {
+        sh_map_render r;
+        sh_map_render_from_toggle(ctx->render_on, &r);
+        if (sh_map_render_write(map, &r)) {
+            sh_map_render_select(&r);
+            (void)sh_editor_mark_modified_no_undo();
+        } else {
+            ok = 0;
+            ctx->error = sh_iface_text("Unlock View Distance could not be updated.");
+        }
+    }
+    if (ok && ctx->has_bounds) {
+        sh_map_bounds b;
+        sh_map_bounds_from_toggle(ctx->bounds_on, &b);
+        sh_map_settings_set_bounds(&b);
+        sh_map_bounds_select(&b);
+        (void)sh_editor_mark_modified("Unlock Map Bounds");
+    }
+    if (ok && ctx->mod_changes && ctx->mod_changes->count > 0) {
+        if (!sh_editor_settings_apply_typed(1, ctx->mod_changes)) {
+            ok = 0;
+            ctx->error = sh_iface_text("Custom map settings could not be updated.");
+        }
+    }
+    return ok;
+}
+
+static int ie_parse_bool_json(const char *val, int *out)
+{
+    if (!val || !out) return 0;
+    if (!strcmp(val, "true")) { *out = 1; return 1; }
+    if (!strcmp(val, "false")) { *out = 0; return 1; }
+    return 0;
+}
+
+static int slot_settings(sh_iface *self, sh_settings_call *call)
+{
+    if (!call) return 0;
+    call->out = NULL;
+    if (call->op == SH_SETTINGS_LOAD) {
+        int map_open = (editor_session() != NULL && slot_editor_ready(self)) ? 1 : 0;
+        sh_map_settings ms;
+        int render_on, bounds_on;
+        char *map_mod = NULL, *ed_mod = NULL;
+        sh_map_settings_current(&ms);
+        render_on = sh_map_render_unlocked(&ms.render) ? 1 : 0;
+        bounds_on = sh_map_bounds_overrides(&ms.bounds) ? 1 : 0;
+        map_mod = sh_editor_settings_snapshot_json(1, NULL);
+        ed_mod  = sh_editor_settings_snapshot_json(0, NULL);
+        call->out = sh_iface_textf(
+            "{\"mapOpen\":%s,\"mapRenderUnlocked\":%s,\"mapBoundsUnlocked\":%s,"
+            "\"mapSettings\":%s,\"editorSettings\":%s}",
+            map_open ? "true" : "false",
+            render_on ? "true" : "false",
+            bounds_on ? "true" : "false",
+            map_mod ? map_mod : "[]",
+            ed_mod ? ed_mod : "[]");
+        free(map_mod);
+        free(ed_mod);
+        return call->out != NULL;
+    }
+    if (call->op == SH_SETTINGS_APPLY) {
+        sh_json_object changes = {0};
+        const char *raw = call->changes_json;
+        if (!raw || !*raw || !sh_json_parse_object(raw, strlen(raw), 16, &changes)) {
+            call->out = sh_iface_text("Invalid settings payload.");
+            return 0;
+        }
+        if (call->map_scope) {
+            sh_json_object mod_changes = {0};
+            ie_settings_apply_ctx ctx;
+            size_t i;
+            int ok = 0;
+            memset(&ctx, 0, sizeof ctx);
+            ctx.mod_changes = &mod_changes;
+            for (i = 0; i < changes.count; ++i) {
+                const char *k = changes.members[i].key;
+                const char *v = changes.members[i].value_json;
+                if (!strcmp(k, "__map.render_unlocked")) {
+                    if (ie_parse_bool_json(v, &ctx.render_on)) ctx.has_render = 1;
+                } else if (!strcmp(k, "__map.bounds_unlocked")) {
+                    if (ie_parse_bool_json(v, &ctx.bounds_on)) ctx.has_bounds = 1;
+                } else {
+                    (void)sh_json_object_set(&mod_changes, k, v, 16);
+                }
+            }
+            if (!ctx.has_render && !ctx.has_bounds && mod_changes.count == 0) {
+                ok = 1;
+            } else if (ie_mods_on_main() == 1) {
+                ok = ie_apply_map_settings_main(&ctx);
+            } else if (self && self->vtbl && self->vtbl->run_on_main) {
+                int main_res = 0;
+                if (self->vtbl->run_on_main(self, ie_apply_map_settings_main, &ctx, 2000, &main_res))
+                    ok = main_res != 0;
+                else
+                    ctx.error = sh_iface_text("Timed out waiting for the editor thread.");
+            } else {
+                ctx.error = sh_iface_text("Editor thread bridge is unavailable.");
+            }
+            if (!ok && ctx.error) call->out = ctx.error;
+            else sh_iface_text_free(ctx.error);
+            sh_json_object_free(&mod_changes);
+            sh_json_object_free(&changes);
+            return ok;
+        } else {
+            int ok = sh_editor_settings_apply_typed(0, &changes);
+            sh_json_object_free(&changes);
+            if (!ok) call->out = sh_iface_text("Editor settings could not be saved.");
+            return ok;
+        }
+    }
+    return 0;
 }
 
 /* The View menu's navigation entry. The read itself runs on the game's thread
@@ -1450,6 +1592,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.features_off            = sh_feature_health_slot;          /* +0x388 ext 36 */
     slots.preview_failure         = slot_preview_failure;            /* +0x390 ext 37 */
     slots.sound_refusal           = slot_sound_refusal;              /* +0x398 ext 38 */
+    slots.settings                = slot_settings;                   /* +0x3A8 ext 40 */
     slots.request_prefab_mesh     = slot_request_prefab_mesh;        /* +0x310 ext 21 */
     slots.get_prefab_mesh         = slot_get_prefab_mesh;            /* +0x318 ext 22 */
     slots.resolve_prefab_defaults = slot_resolve_prefab_defaults;    /* +0x320 ext 23 */
