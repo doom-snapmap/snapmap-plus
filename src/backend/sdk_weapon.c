@@ -1148,7 +1148,12 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
             }
             slot = (int)v;
         } else if (sdk_is(&it->atoms[0], "family")) {
-            if (!parse_str_item(it, w_family, sizeof w_family, &d, "family", why, why_len)) goto mistake;
+            if (it->count == 2 && it->atoms[1].kind == SDK_A_NUMBER &&
+                it->atoms[1].num >= 0.0 && floor(it->atoms[1].num) == it->atoms[1].num) {
+                snprintf(w_family, sizeof w_family, "%.0f", it->atoms[1].num);
+            } else if (!parse_str_item(it, w_family, sizeof w_family, &d, "family", why, why_len)) {
+                goto mistake;
+            }
         } else if (sdk_is(&it->atoms[0], "secondary")) {
             if (!parse_str_item(it, w_secondary, sizeof w_secondary, &d, "secondary", why, why_len)) goto mistake;
             has_secondary = 1;

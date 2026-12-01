@@ -327,10 +327,13 @@ static const char XML[] =
     "\t\t\t<Path>doom_weapon_sp.bnk</Path>\n\t\t\t<IncludedEvents>\n"
     "\t\t\t\t<Event Id=\"10\" Name=\"Play_wpn_sp_shotgun_shelldrops\" DurationType=\"OneShot\"/>\n"
     "\t\t\t\t<Event Id=\"961946992\" Name=\"Play_wpn_sp_plasma_flyBy_LP\" DurationType=\"Infinite\"/>\n"
+    "\t\t\t\t<Event Id=\"14\" Name=\"Play_gauss_charge_mechanism\" DurationType=\"OneShot\"/>\n"
     "\t\t\t</IncludedEvents>\n\t\t</SoundBank>\n"
     "\t\t<SoundBank Id=\"2191464771\" Language=\"SFX\">\n\t\t\t<ShortName>doom_initial</ShortName>\n"
     "\t\t\t<Path>doom_initial.bnk</Path>\n\t\t\t<IncludedEvents>\n"
     "\t\t\t\t<Event Id=\"12\" Name=\"play_sfx_spidermastermind_plasmaball_impact\"/>\n"
+    "\t\t\t\t<Event Id=\"14\" Name=\"Play_gauss_charge_mechanism\"/>\n"
+    "\t\t\t\t<Event Id=\"10\" Name=\"Play_wpn_sp_shotgun_shelldrops\"/>\n"
     "\t\t\t</IncludedEvents>\n\t\t</SoundBank>\n"
     "\t\t<SoundBank Id=\"836159848\" Language=\"English(US)\">\n\t\t\t<ShortName>doom_vo_sp</ShortName>\n"
     "\t\t\t<Path>English(US)\\doom_vo_sp.bnk</Path>\n\t\t\t<IncludedEvents>\n"
@@ -363,13 +366,18 @@ static void test_bankinfo(void)
 
     CHECK(sh_mbi_load_text(XML, sizeof XML - 1) == 1 && sh_mbi_ready());
     sh_mbi_get_stats(&st);
-    CHECK(st.loaded == 1 && st.banks == 4 && st.skipped == 2 && st.events == 5 && st.only_skipped == 2);
+    CHECK(st.loaded == 1 && st.banks == 4 && st.skipped == 2 && st.events == 6 && st.only_skipped == 3);
 
     /* An event only in an _sp bank: needed, with the bank's id. */
     bank[0] = 0;
     CHECK(sh_mbi_decl_needs("play_wpn_sp_plasma_flyby_lp", event, sizeof event, bank, sizeof bank, &id) == 1);
     CHECK(!strcmp(event, "play_wpn_sp_plasma_flyby_lp") && !strcmp(bank, "doom_weapon_sp.bnk") && id == 835849565u);
-    /* In both a loaded bank and the _sp bank: nothing. */
+    /* In both doom_initial (PrepareBank only, no media) and doom_weapon_sp: still needs doom_weapon_sp. */
+    bank[0] = 0; id = 0;
+    CHECK(sh_mbi_decl_needs("play_gauss_charge_mechanism", event, sizeof event, bank, sizeof bank, &id) == 1);
+    CHECK(!strcmp(event, "play_gauss_charge_mechanism") && !strcmp(bank, "doom_weapon_sp.bnk") && id == 835849565u);
+    CHECK(sh_mbi_skipped_bank("doom_initial.bnk", NULL) == 0);
+    /* In both a genuinely loaded bank (doom_weapon_mp) and the _sp bank (+ doom_initial): nothing. */
     CHECK(sh_mbi_decl_needs("Play_WPN_sp_shotgun_shelldrops", event, sizeof event, bank, sizeof bank, NULL) == 0);
     /* Only in a loaded bank: nothing. */
     CHECK(sh_mbi_decl_needs("play_wpn_mp_plasma_flyby_lp", NULL, 0, NULL, 0, NULL) == 0);
@@ -1024,9 +1032,9 @@ static void test_image(const char *path)
                g_fail ? "BAD" : "OK ", id->vulkan ? "Vulkan" : "OpenGL", lbk, nw,
                (unsigned long long)(d_ctor - (uintptr_t)base), cb, site);
     }
-    /* The installed bank index beside the executable (G4's comparison): of
-     * 7,649 events only the 4 single-player-only ones need a bank SnapMap
-     * skips, and that bank is doom_weapon_sp.bnk. */
+    /* The installed bank index beside the executable: of 7,649 events, 166
+     * need doom_weapon_sp.bnk (4 exclusively in doom_weapon_sp.bnk plus 162
+     * shared only with PrepareBank-only doom_initial.bnk). */
     {
         char root[MAX_PATH], bank[SH_MBI_LEAF_MAX];
         uint32_t bid = 0;
@@ -1037,10 +1045,12 @@ static void test_image(const char *path)
         sh_mbi_set_install(root);
         CHECK(sh_mbi_ready());
         sh_mbi_get_stats(&st);
-        CHECK(st.events == 7649 && st.only_skipped == 4 && st.skipped == 1);
+        CHECK(st.events == 7649 && st.only_skipped == 166 && st.skipped == 1);
         CHECK(sh_mbi_decl_needs("play_wpn_sp_plasma_flyby_lp", NULL, 0, bank, sizeof bank, &bid) == 1 &&
               !strcmp(bank, "doom_weapon_sp.bnk") && bid == 835849565u);
         CHECK(sh_mbi_decl_needs("play_wpn_sp_plasma_hs_tracers", NULL, 0, NULL, 0, NULL) == 1);
+        CHECK(sh_mbi_decl_needs("play_gauss_charge_mechanism", NULL, 0, bank, sizeof bank, &bid) == 1 &&
+              !strcmp(bank, "doom_weapon_sp.bnk") && bid == 835849565u);
         CHECK(sh_mbi_decl_needs("play_wpn_sp_shotgun_shelldrops", NULL, 0, NULL, 0, NULL) == 0);
         CHECK(sh_mbi_decl_needs("play_wpn_mp_plasma_flyby_lp", NULL, 0, NULL, 0, NULL) == 0);
         printf("%s installed soundbanksinfo.xml: %u banks (%u skipped), %u events, %u only in skipped banks, read in %.0f ms\n",

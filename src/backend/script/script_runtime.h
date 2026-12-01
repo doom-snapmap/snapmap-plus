@@ -262,6 +262,10 @@ void sh_script_set_event_unhook(int (*fn)(lua_State *L, int idx));
  * once. */
 typedef void (*sh_script_closer_fn)(void);
 int sh_script_api_add_closer(sh_script_closer_fn fn);
+/* A function run whenever one mod's script state closes (error, stop, or map
+ * end), given that mod's salt so per-owner state can be released cleanly. */
+typedef void (*sh_script_mod_closer_fn)(const char *salt);
+int sh_script_api_add_mod_closer(sh_script_mod_closer_fn fn);
 /* Register a per-frame game-thread callback run after sh_script_tick (e.g. HUD/draw3d flush). */
 int sh_script_api_add_ticker(sh_script_closer_fn fn);
 /* Run fn for every spawned entity of a mod before its spawn handler, to give it what the game's spawn left out.

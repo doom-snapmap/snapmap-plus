@@ -9,8 +9,13 @@
  *
  * Player methods:
  *   ply:active_weapon()                           -> string | nil
+ *   ply:has_weapon(def)                           -> bool
+ *   ply:weapons()                                 -> table of decl names
  *   ply:give_weapon(def)                          -> bool
+ *   ply:take_weapon(def)                          -> bool
  *   ply:select_weapon(def)                        -> bool
+ *   ply:has_perk(def)                             -> bool
+ *   ply:perk_active(def)                          -> bool
  *   ply:hands_play_action(action_or_anim [,opts]) -> bool
  *   ply:hands_state()                             -> table | nil
  *   ply:weapon_set_submesh(mesh, vis [, slot])    -> bool
@@ -99,6 +104,11 @@ typedef struct sh_script_weapon_engine {
     int (*weapon_muzzle_pos)(void *player, int slot, float out_pos[3], float out_fwd[3]);
     int (*weapon_state)(void *player, sh_weapon_state_info *out);
     int (*remove_weapon)(void *player, const char *decl_name, void *decl_ptr);
+    int (*has_weapon)(void *player, const char *decl_name);
+    int (*weapons)(void *player, char out[][256], int max_weapons);
+    int (*set_weapon_ammo_for)(void *player, const char *weapon_decl, const char *ammo_name, int amount);
+    int (*has_perk)(void *player, const char *decl_name);
+    int (*perk_active)(void *player, const char *decl_name);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
@@ -106,14 +116,16 @@ void sh_script_weapon_register(void);
 
 /* Mandatory map-end teardown: restores every script-toggled 1P submesh override,
  * clears any script-triggered idHands pending action, and drops pending variant
- * take_old removals so Vanilla Play never sees missing submeshes or stuck hands. */
+ * take_old removals and deferred post-equip actions so Vanilla Play stays clean. */
 void sh_script_weapon_reset(void);
 
-/* Per-frame game-thread flush for deferred variant swap take_old removals. */
+/* Per-frame game-thread flush for deferred variant swap take_old removals and
+ * deferred post-equip ammo/submesh/hands-action application. */
 void sh_script_weapon_tick(void);
 int  sh_script_weapon_queue_take(uint32_t spawn_id, void *old_wep, void *old_decl, const char *old_name);
 void sh_script_weapon_cancel_take(uint32_t spawn_id, void *wep, void *decl, const char *name);
 int  sh_script_weapon_pending_takes(void);
+int  sh_script_weapon_pending_swaps(void);
 
 /* Pure idHands::handsAction_t / handsState_t enum helpers. */
 int         sh_hands_parse_action(const char *name);
@@ -145,6 +157,7 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_HANDS_ITEM_GET_MUZZLE_POS,
     SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE,
     SH_WEAP_SIG_INVENTORY_FIND_BY_DECL,
+    SH_WEAP_SIG_INVENTORY_GET_ITEM,
     SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM,
     SH_WEAP_SIG_COUNT
 };
@@ -158,6 +171,12 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 /* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
 #define SH_PLAYER_HANDS_OFF          0x17078u
 #define SH_PLAYER_ZOOM_FRAC_OFF      0x1AAA0u
+#define SH_PLAYER_PERK_COMP_OFF      0x45B80u
+#define SH_PERK_COMP_AVAIL_LIST_OFF  0x0028u
+#define SH_PERK_COMP_AVAIL_NUM_OFF   0x0030u
+#define SH_PERK_COMP_ACTIVE_LIST_OFF 0x0058u
+#define SH_PERK_COMP_ACTIVE_NUM_OFF  0x0060u
+#define SH_PERK_ACTIVE_INFO_STRIDE   0x0010u
 #define SH_HANDS_OWNER_OFF           0x02B0u
 #define SH_HANDS_MODEL_OFF           0x02B8u
 #define SH_HANDS_WEB_OFF             0x3248u

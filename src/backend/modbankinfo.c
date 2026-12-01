@@ -9,7 +9,7 @@
 
 #define MBI_MAX_FILE (128u << 20)   /* the largest soundbanksinfo.xml read */
 
-typedef struct mbi_bank { char leaf[SH_MBI_LEAF_MAX]; uint32_t id; int skipped; } mbi_bank;
+typedef struct mbi_bank { char leaf[SH_MBI_LEAF_MAX]; uint32_t id; int skipped; int prepared_only; } mbi_bank;
 typedef struct mbi_event { const char *name; uint64_t banks; } mbi_event;
 
 enum { MBI_NEW = 0, MBI_READY = 1, MBI_FAILED = 2 };
@@ -27,18 +27,33 @@ static double g_load_ms;
 
 static char mbi_lc(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 
-int sh_mbi_snapmap_loads(const char *leaf)
+static int mbi_bank_stem(const char *leaf, char *stem, size_t cap)
 {
-    char stem[SH_MBI_LEAF_MAX];
     const char *p, *s;
     size_t n, i;
-    if (!leaf || !leaf[0]) return 0;
+    if (!leaf || !leaf[0] || !stem || !cap) return 0;
     for (p = s = leaf; *p; p++) if (*p == '\\' || *p == '/') s = p + 1;
     n = strlen(s);
     if (n >= 4 && !_stricmp(s + n - 4, ".bnk")) n -= 4;
-    if (!n || n >= sizeof stem) return 0;
+    if (!n || n >= cap) return 0;
     for (i = 0; i < n; i++) stem[i] = mbi_lc(s[i]);
     stem[n] = 0;
+    return 1;
+}
+
+/* SnapMap only PrepareBank's doom_initial.bnk (HIRC metadata without wave
+ * media), so its presence does not satisfy media for events filed by a
+ * skipped bank such as doom_weapon_sp.bnk. */
+static int mbi_is_prepared_only(const char *leaf)
+{
+    char stem[SH_MBI_LEAF_MAX];
+    return mbi_bank_stem(leaf, stem, sizeof stem) && !strcmp(stem, "doom_initial");
+}
+
+int sh_mbi_snapmap_loads(const char *leaf)
+{
+    char stem[SH_MBI_LEAF_MAX];
+    if (!mbi_bank_stem(leaf, stem, sizeof stem)) return 0;
     if (!strcmp(stem, "init") || !strcmp(stem, "doom_initial")) return 1;
     return !strstr(stem, "_sp") && !strstr(stem, "initial");
 }
@@ -111,6 +126,7 @@ static int mbi_parse_locked(const char *xml, size_t len)
             memcpy(g_banks[bank].leaf, lf, n + 1);
             g_banks[bank].id = (uint32_t)strtoul(id + 5, NULL, 10);
             g_banks[bank].skipped = !sh_mbi_snapmap_loads(lf);
+            g_banks[bank].prepared_only = mbi_is_prepared_only(lf);
             g_nbanks++;
         }
         for (q = tag_end; (q = mbi_find(q, bend, "<Event Id=\"")) != NULL; ) {
@@ -338,8 +354,11 @@ int sh_mbi_decl_needs(const char *decl_name, char *event, size_t event_cap, char
         int loaded = 0, first = -1;
         for (i = 0; i < g_nbanks; i++) {
             if (!(e->banks & (1ull << i))) continue;
-            if (!g_banks[i].skipped) loaded = 1;
-            else if (first < 0) first = (int)i;
+            if (!g_banks[i].skipped) {
+                if (!g_banks[i].prepared_only) loaded = 1;
+            } else if (first < 0) {
+                first = (int)i;
+            }
         }
         if (!loaded && first >= 0) {
             r = 1;
@@ -388,9 +407,16 @@ void sh_mbi_get_stats(sh_mbi_stats *out)
     strcpy_s(out->cause, sizeof out->cause, g_cause);
     for (i = 0; i < g_nbanks; i++) if (g_banks[i].skipped) out->skipped++;
     for (k = 0; k < g_nevents; k++) {
-        int loaded = 0;
-        for (i = 0; i < g_nbanks && !loaded; i++) if ((g_events[k].banks & (1ull << i)) && !g_banks[i].skipped) loaded = 1;
-        if (!loaded) out->only_skipped++;
+        int loaded = 0, has_skipped = 0;
+        for (i = 0; i < g_nbanks && !loaded; i++) {
+            if (!(g_events[k].banks & (1ull << i))) continue;
+            if (!g_banks[i].skipped) {
+                if (!g_banks[i].prepared_only) loaded = 1;
+            } else {
+                has_skipped = 1;
+            }
+        }
+        if (!loaded && has_skipped) out->only_skipped++;
     }
     ReleaseSRWLockShared(&g_lock);
 }

@@ -35,6 +35,59 @@
       "doc": "Makes the player switch to a weapon."
     },
     {
+      "name": "has_weapon", "form": "method", "on": "player", "c": "l_has_weapon",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "The weapon decl or entityDef name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the player's inventory contains the weapon." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns whether the player has a given weapon in inventory."
+    },
+    {
+      "name": "weapons", "form": "method", "on": "player", "c": "l_weapons",
+      "args": [],
+      "returns": [
+        { "type": "string[]", "doc": "List of weapon decl names currently in the player's inventory." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns all weapon decl names currently in the player's inventory."
+    },
+    {
+      "name": "take_weapon", "form": "method", "on": "player", "c": "l_take_weapon",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "The weapon decl or entityDef to remove: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the weapon was removed from inventory." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Removes a weapon from the player's inventory."
+    },
+    {
+      "name": "has_perk", "form": "method", "on": "player", "c": "l_has_perk",
+      "args": [
+        { "name": "perk", "type": "string", "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the player has the perk available." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns whether the player has a given perk unlocked or available."
+    },
+    {
+      "name": "perk_active", "form": "method", "on": "player", "c": "l_perk_active",
+      "args": [
+        { "name": "perk", "type": "string", "doc": "The perk decl name: a name from this mod, or native(\"name\") for one of DOOM's own." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the perk is currently active on the player." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns whether a given perk is currently active on the player."
+    },
+    {
       "name": "hands_play_action", "form": "method", "on": "player", "c": "l_hands_play_action",
       "args": [
         { "name": "action", "type": "string|integer", "doc": "An idHands action name (such as \"reload\", \"melee\", \"bringup\", \"bringdown\", \"charge\", \"mod_swap\", \"custom_anim\"), raw handsAction_t integer, or \"subweb/state\" animWeb path." },

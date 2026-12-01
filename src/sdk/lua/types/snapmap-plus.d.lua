@@ -608,6 +608,35 @@ function Player:give_weapon(weapon) end
 ---@return boolean # True when the player accepted the selection.
 function Player:select_weapon(weapon) end
 
+---Returns whether the player has a given weapon in inventory.
+---Realm: server. Leaves behind: none.
+---@param weapon string The weapon decl or entityDef name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the player's inventory contains the weapon.
+function Player:has_weapon(weapon) end
+
+---Returns all weapon decl names currently in the player's inventory.
+---Realm: server. Leaves behind: none.
+---@return string[] # List of weapon decl names currently in the player's inventory.
+function Player:weapons() end
+
+---Removes a weapon from the player's inventory.
+---Realm: server. Leaves behind: entity.
+---@param weapon string The weapon decl or entityDef to remove: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the weapon was removed from inventory.
+function Player:take_weapon(weapon) end
+
+---Returns whether the player has a given perk unlocked or available.
+---Realm: server. Leaves behind: none.
+---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the player has the perk available.
+function Player:has_perk(perk) end
+
+---Returns whether a given perk is currently active on the player.
+---Realm: server. Leaves behind: none.
+---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
+---@return boolean # True when the perk is currently active on the player.
+function Player:perk_active(perk) end
+
 ---Triggers a first-person idHands action, custom animation or animWeb state transition on the player.
 ---Realm: client. Leaves behind: entity.
 ---@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.

@@ -112,6 +112,7 @@ void sh_script_hud_measure_text(const char *text, float scale, int proportional,
 int  sh_script_hud_widget_bit(const char *name, uint32_t *out_mask, int *out_is_special);
 void sh_script_hud_stock_masks(uint32_t *hide, uint32_t *show, uint32_t *sp_hide, uint32_t *sp_show);
 void sh_script_hud_apply_stock_masks(uint32_t *hud_elements, uint32_t *special_elements);
+void sh_script_hud_clear_owner(const char *salt);
 int  sh_script_hud_cursor_enabled(void);
 void sh_script_hud_set_cursor_pos(float x, float y);
 void sh_script_hud_set_test_camera(const sh_camera_snapshot *cam);

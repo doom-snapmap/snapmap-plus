@@ -21,6 +21,23 @@
 #define SH_MR_BIT_FIRST 19   /* above SPAWN_AI_TYPE_ZOMBIE_UNWILLING, 1 << 18 */
 #define SH_MR_BIT_LAST  29   /* below SPAWN_AI_TYPE_ANY, 1 << 30 */
 
+/* Custom weapon family bits in snapWeaponFamily_t (ENUM_BITFIELD): bits 0..15 are stock WEAPON_FAMILY_*
+ * (WEAPON_FAMILY_COMBAT_SHOTGUN 1 << 0 .. WEAPON_FAMILY_CHAINSAW 1 << 15); bits 16..30 are free and parse
+ * natively from decimal integer strings ("65536" .. "1073741824"). */
+#define SH_MR_WPN_BIT_FIRST 16
+#define SH_MR_WPN_BIT_LAST  30
+
+/* The editor's weapon pickers grown from admitted weapon mods: Give/Take Weapon (inventoryDecl) and
+ * Weapon Spawner (spawnerPair). */
+#define SH_MR_WEAPON_INSPECTOR         "generated/decls/snappropertyinspector_inventorydecl/weapon_inspector.decl"
+#define SH_MR_WEAPON_SPAWNER_INSPECTOR "generated/decls/snappropertyinspector_spawnerpair/weapon_spawner_inspector.decl"
+
+/* sh_mr_decl.score (decl kind): */
+#define SH_MR_DECL_ENCOUNTER   0
+#define SH_MR_DECL_SCORE       1
+#define SH_MR_DECL_WEAPON      2
+#define SH_MR_DECL_WEAPON_INSP 3
+
 #define SH_MR_CLASH_SOURCES 8
 
 /* The AI Filter's "Include AI" flag picker (snappropertyinspector_bitflag): with `grown` given (the editor) it offers
@@ -93,6 +110,21 @@ typedef struct sh_mr_clash {
     int serving, by_choice;
 } sh_mr_clash;
 
+typedef struct sh_mr_weapon {
+    const char *weapon;        /* weapon decl name (validInventoryItems) */
+    const char *display_name;  /* display name or #str_ tag */
+    const char *description;   /* description or #str_ tag (may be NULL or "") */
+    const char *entity_static; /* static pickup entityDef (may be NULL or "") */
+    const char *entity_pinata; /* pinata drop entityDef (NULL/"" falls back to entity_static) */
+} sh_mr_weapon;
+
+typedef struct sh_mr_weapon_family {
+    int      source;
+    char    *authored;         /* malloc'd authored custom family key or decimal number */
+    unsigned bit;              /* assigned bit in 1u << 16 .. 1u << 30 */
+    int      shared;           /* 1 when >15 custom families forced bit sharing */
+} sh_mr_weapon_family;
+
 typedef struct sh_mr_result {
     char **text;               /* per target: malloc'd generated text, or NULL (the game's file serves) */
     size_t *len;
@@ -100,6 +132,7 @@ typedef struct sh_mr_result {
     int ntargets, nsources;
     int body_clips, body_aliases;   /* the player body's totals when it is generated */
     sh_mr_entry *entries; int nentries;
+    sh_mr_weapon_family *weapon_families; int nweapon_families;
     sh_mr_rewrite *rewrites; int nrewrites;
     sh_mr_single *singles; int nsingles;  /* exact actors of single encounters sharing a class */
     sh_mr_clash *clashes; int nclashes;
@@ -112,6 +145,11 @@ typedef struct sh_mr_result {
 int  sh_modregistry_generate(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
                              const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
                              sh_mr_result *out);
+/* Same as sh_modregistry_generate, plus `grown_weapons[0..ngrown_weapons)` to grow SH_MR_WEAPON_INSPECTOR and
+ * SH_MR_WEAPON_SPAWNER_INSPECTOR, and dynamic snapWeaponFamily bit allocation across weapon & weapon-inspector decls. */
+int  sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
+                                const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
+                                const sh_mr_weapon *grown_weapons, int ngrown_weapons, sh_mr_result *out);
 void sh_modregistry_result_free(sh_mr_result *r);
 
 /* The clip blocks of a player body text: each `anim "<clip>" {` block directly
@@ -161,6 +199,21 @@ int  sh_modregistry_decl_string(const char *text, size_t len, const char *key, c
 /* The encounter a Toybox placeable spawns: an entityDef text of class idPlaceableSnapAIEncounter, its
  * encounterToSpawn in buf. 0 for any other entityDef (the editor's pickers grow with these encounters only). */
 int  sh_modregistry_placeable_encounter(const char *text, size_t len, char *buf, size_t cap);
+/* 1 when `word[0..n)` is a stock snapWeaponFamily_t name (WEAPON_FAMILY_*), "-1", or a decimal number < 65536;
+ * 0 when it is a custom weapon family bit (>= 65536) or custom family key. */
+int  sh_modregistry_weapon_family_stock(const char *word, size_t n);
+/* `text` with every custom weapon family token `from[i]` inside a snapWeaponFamily or weaponFamily field
+ * rewritten to decimal `to[i]` (quoted). Malloc'd; NULL when nothing changed. */
+char *sh_modregistry_rewrite_weapon_families(const char *text, size_t len, const char *const *from,
+                                             const unsigned *to, int n, size_t *out_len);
+/* `text` (weapon_inspector.decl) with `weapons[0..n)` appended in parallel to validInventoryItems, displayNames
+ * and descriptionList (deduplicated against validInventoryItems). Malloc'd; NULL when nothing was added. */
+char *sh_modregistry_append_weapons(const char *text, size_t len, const sh_mr_weapon *weapons, int n,
+                                    size_t *out_len);
+/* `text` (weapon_spawner_inspector.decl) with `weapons[0..n)` appended to validSpawnables (deduplicated by
+ * entityStatic; empty entityPinata falls back to entityStatic). Malloc'd; NULL when nothing was added. */
+char *sh_modregistry_append_weapon_spawners(const char *text, size_t len, const sh_mr_weapon *weapons, int n,
+                                            size_t *out_len);
 
 /* ------------------------------------------------------------ choices --- */
 

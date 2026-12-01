@@ -174,7 +174,8 @@ typedef struct ms_bundle {
     volatile LONG rank;                   /* its row's position among the bundles the open map declares, or -1 */
     volatile LONG inert;                  /* the open map declares another build of its salt */
     int root_build;                       /* the root folder's admitted build of its salt: it serves with no map open */
-    int reg_relevant;                     /* registries: it states intent, carries a registry file or an encounter */
+    int reg_relevant;                     /* registries: it states intent, carries a registry file, encounter or weapon */
+    int has_weapon_decls;                 /* carries weapon or weaponComponentFromEntity inspector decls */
     const char *registries;               /* the product block's "registries" object (JSON), or NULL */
     const char *edits;                    /* the product block's "edits" array (JSON, derived edits), or NULL */
     size_t edits_len;
@@ -256,6 +257,9 @@ typedef struct ms_index {
     struct ms_reg_memo *volatile reg_cur;
     const char **grown;                   /* the installed mods' single-demon encounters the pickers offer (index arena) */
     int ngrown;
+    sh_mr_weapon *grown_weapons;          /* the installed mods' Toybox weapons the inspectors offer (index arena) */
+    int ngrown_weapons;
+    int has_weapon_decls;                 /* at least one admitted bundle carries weapon/weapon-inspector decls */
 } ms_index;
 
 static int ms_prepare_holds(ms_index *x);
@@ -3657,6 +3661,113 @@ static int ms_registry_grown(ms_index *x)
     return 1;
 }
 
+static const ms_file *ms_bundle_find_decl(const ms_index *x, const ms_bundle *b, const char *ptype, const char *pname)
+{
+    int k;
+    if (!pname || !pname[0]) return NULL;
+    for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
+        const ms_file *f = &x->files[k];
+        if ((!f->served && f->alt_of < 0) || f->edit || f->is_shadow || !f->pname) continue;
+        if (ms_is_type(f->ptype, ptype) && !_stricmp(f->pname, pname)) return f;
+    }
+    return NULL;
+}
+
+/* Discover Toybox weapons of admitted root builds along the decl chain:
+ * snapEditorEntityDef -> entityDef -> useableComponentDecl (propItem) -> inventoryDecl (weapon). */
+static int ms_registry_grown_weapons(ms_index *x)
+{
+    sh_mr_weapon *list = NULL;
+    int i, k, cap = 0, n = 0;
+    x->grown_weapons = NULL;
+    x->ngrown_weapons = 0;
+    for (i = 0; i < x->nbundles; ++i) {
+        const ms_bundle *b = &x->bundles[i];
+        if (!b->admitted || b->place) continue;
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
+            const ms_file *sf = &x->files[k], *ef, *pf, *wf;
+            char *st = NULL, *et = NULL, *pt = NULL, *wt = NULL;
+            size_t slen = 0, elen = 0, plen = 0, wlen = 0;
+            char sedef_ent[512] = "", disp[256] = "", desc[256] = "";
+            char ent_static[512] = "", ent_pinata[512] = "", prop_name[512] = "", wep_name[512] = "";
+            int d, held = 0;
+            if (!sf->served || sf->edit || sf->is_shadow || !ms_is_type(sf->ptype, "snapEditorEntityDef")) continue;
+            if (!(st = ms_reg_text(sf, &slen))) continue;
+            if (!sh_modregistry_decl_string(st, slen, "entityDef", sedef_ent, sizeof sedef_ent) || !sedef_ent[0]) {
+                HeapFree(GetProcessHeap(), 0, st);
+                continue;
+            }
+            (void)sh_modregistry_decl_string(st, slen, "displayNameTag", disp, sizeof disp);
+            (void)sh_modregistry_decl_string(st, slen, "displayDescriptionTag", desc, sizeof desc);
+            HeapFree(GetProcessHeap(), 0, st);
+
+            ef = ms_bundle_find_decl(x, b, "entityDef", sedef_ent);
+            if (!ef || !(et = ms_reg_text(ef, &elen))) continue;
+            (void)sh_modregistry_decl_string(et, elen, "entityStatic", ent_static, sizeof ent_static);
+            (void)sh_modregistry_decl_string(et, elen, "entityPinata", ent_pinata, sizeof ent_pinata);
+            (void)sh_modregistry_decl_string(et, elen, "useableComponentDecl", prop_name, sizeof prop_name);
+            if (!disp[0]) (void)sh_modregistry_decl_string(et, elen, "displayName", disp, sizeof disp);
+            HeapFree(GetProcessHeap(), 0, et);
+
+            if (!ent_static[0]) strncpy_s(ent_static, sizeof ent_static, sedef_ent, _TRUNCATE);
+            if (!prop_name[0] && _stricmp(ent_static, sedef_ent) != 0) {
+                const ms_file *esf = ms_bundle_find_decl(x, b, "entityDef", ent_static);
+                size_t eslen = 0;
+                char *est = esf ? ms_reg_text(esf, &eslen) : NULL;
+                if (est) {
+                    (void)sh_modregistry_decl_string(est, eslen, "useableComponentDecl", prop_name, sizeof prop_name);
+                    HeapFree(GetProcessHeap(), 0, est);
+                }
+            }
+            if (!prop_name[0]) continue;
+            pf = ms_bundle_find_decl(x, b, "propItem", prop_name);
+            if (!pf || !(pt = ms_reg_text(pf, &plen))) continue;
+            (void)sh_modregistry_decl_string(pt, plen, "inventoryDecl", wep_name, sizeof wep_name);
+            HeapFree(GetProcessHeap(), 0, pt);
+            if (!wep_name[0]) continue;
+
+            wf = ms_bundle_find_decl(x, b, "weapon", wep_name);
+            if (!wf || !wf->served) continue;
+            for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wf->pname);
+            if (held) continue;
+
+            if ((wt = ms_reg_text(wf, &wlen)) != NULL) {
+                if (!disp[0]) (void)sh_modregistry_decl_string(wt, wlen, "displayName", disp, sizeof disp);
+                if (!desc[0]) (void)sh_modregistry_decl_string(wt, wlen, "description", desc, sizeof desc);
+                if (!ent_pinata[0]) {
+                    char wdrop[512] = "";
+                    if (sh_modregistry_decl_string(wt, wlen, "entityDef", wdrop, sizeof wdrop) && wdrop[0] &&
+                        ms_bundle_find_decl(x, b, "entityDef", wdrop))
+                        strncpy_s(ent_pinata, sizeof ent_pinata, wdrop, _TRUNCATE);
+                }
+                HeapFree(GetProcessHeap(), 0, wt);
+            }
+            if (!ent_pinata[0]) strncpy_s(ent_pinata, sizeof ent_pinata, ent_static, _TRUNCATE);
+            if (!ms_grow((void **)&list, &cap, n + 1, sizeof *list)) { free(list); return 0; }
+            list[n].weapon = wf->pname;
+            list[n].display_name = disp[0] ? ms_strdup(x, disp) : wf->pname;
+            list[n].description = desc[0] ? ms_strdup(x, desc) : "";
+            list[n].entity_static = ms_strdup(x, ent_static);
+            list[n].entity_pinata = ms_strdup(x, ent_pinata);
+            if (!list[n].display_name || !list[n].description || !list[n].entity_static || !list[n].entity_pinata) {
+                free(list);
+                return 0;
+            }
+            n++;
+        }
+    }
+    if (n) {
+        x->grown_weapons = (sh_mr_weapon *)ms_alloc(x, sizeof *x->grown_weapons * (size_t)n);
+        if (!x->grown_weapons) { free(list); return 0; }
+        memcpy(x->grown_weapons, list, sizeof *x->grown_weapons * (size_t)n);
+        x->ngrown_weapons = n;
+    }
+    free(list);
+    if (x->ngrown_weapons)
+        ms_log("registry: the editor's weapon pickers offer %d weapon(s) of the installed mods", x->ngrown_weapons);
+    return 1;
+}
+
 static int ms_bundle_has_hands_subwebs(const ms_bundle *b)
 {
     return b && b->registries && strstr(b->registries, "\"" SH_HS_REGISTRY_KEY "\"") != NULL;
@@ -3680,8 +3791,13 @@ static int ms_registry_files(ms_index *x)
         ms_req_list_add(&l, SH_HS_TARGET_MP_D1, NULL);
     }
     if (!ms_registry_grown(x)) goto oom;
+    if (!ms_registry_grown_weapons(x)) goto oom;
     for (i = 0; x->ngrown && i < SH_MR_GROWN_LIST_COUNT; ++i) ms_req_list_add(&l, SH_MR_GROWN_LISTS[i], NULL);
     if (x->ngrown) ms_req_list_add(&l, SH_MR_FLAG_PICKER, NULL);
+    if (x->ngrown_weapons) {
+        ms_req_list_add(&l, SH_MR_WEAPON_INSPECTOR, NULL);
+        ms_req_list_add(&l, SH_MR_WEAPON_SPAWNER_INSPECTOR, NULL);
+    }
     if (l.oom) goto oom;
     if (l.n > 1) qsort(l.reqs, (size_t)l.n, sizeof *l.reqs, ms_req_cmp);
     /* The pseudo-bundle one past the count. */
@@ -3754,16 +3870,26 @@ oom:
 static void ms_registry_relevant(ms_index *x)
 {
     int i, k, r;
+    x->has_weapon_decls = 0;
     for (i = 0; i < x->nbundles; ++i) {
         ms_bundle *b = &x->bundles[i];
         b->reg_relevant = 0;
+        b->has_weapon_decls = 0;
         if (!b->admitted) continue;
         b->reg_relevant = b->edits != NULL || ms_bundle_has_hands_subwebs(b);
-        for (k = b->first_file; !b->reg_relevant && k < b->first_file + b->file_count; ++k) {
+        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
-            b->reg_relevant = ms_is_type(f->ptype, "snapAiEncounter");
-            for (r = 0; r < x->reg_count && !b->reg_relevant; ++r)
-                b->reg_relevant = f->served && !strcmp(f->request, x->files[x->reg_first + r].request);
+            if (!f->edit && !f->is_shadow &&
+                (ms_is_type(f->ptype, "weapon") || ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity"))) {
+                b->has_weapon_decls = 1;
+                x->has_weapon_decls = 1;
+                b->reg_relevant = 1;
+            }
+            if (!b->reg_relevant) {
+                b->reg_relevant = ms_is_type(f->ptype, "snapAiEncounter");
+                for (r = 0; r < x->reg_count && !b->reg_relevant; ++r)
+                    b->reg_relevant = f->served && !strcmp(f->request, x->files[x->reg_first + r].request);
+            }
         }
     }
 }
@@ -3871,7 +3997,8 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
     for (i = 0; i < n; ++i) {
         ms_bundle *b = set[i];
         sh_mr_source *s = &src[i];
-        int nd = 0, want_decls = b->edits && strstr(b->edits, SH_MB_REGISTRY_CONDUCTOR) != NULL;
+        int declared = b->rank >= 0;
+        int nd = 0, want_decls = declared && b->edits && strstr(b->edits, SH_MB_REGISTRY_CONDUCTOR) != NULL;
         s->key = b->id;
         s->who = ms_strdup(x, ms_label(b));
         if (x->refusals) {
@@ -3879,11 +4006,13 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             s->single_actor = ms_single_actor;
             s->context = x;
         }
-        s->edits = b->edits;
-        s->edits_len = b->edits_len;
+        if (declared) {
+            s->edits = b->edits;
+            s->edits_len = b->edits_len;
+        }
         /* A shadow at a registry's name: its diff against the
-         * game's text is its edits. */
-        for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
+         * game's text is its edits (declared bundles only). */
+        for (k = b->first_file; declared && k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
             int q;
             if (!f->served || f->edit || !f->registry_of) continue;
@@ -3916,7 +4045,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         }
         /* The derived edits join the build's own (an edited copy of another registry file, the conductor's among
          * them): both apply, neither replaces the other. */
-        if (derived[i] && b->edits && b->edits_len > 2 && b->edits[0] == '[') {
+        if (declared && derived[i] && b->edits && b->edits_len > 2 && b->edits[0] == '[') {
             size_t dl = strlen(derived[i]), el = b->edits_len;
             char *both = (char *)malloc(el + dl + 2);
             while (el > 1 && b->edits[el - 1] != ']') el--;   /* to the array's closing bracket */
@@ -3929,22 +4058,28 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 derived[i] = both;
             } else free(both);
         }
-        if (derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
-        if (want_decls) {
+        if (declared && derived[i]) { s->edits = derived[i]; s->edits_len = strlen(derived[i]); }
+        if (want_decls || b->has_weapon_decls) {
             decls[i] = (sh_mr_decl *)calloc((size_t)(b->file_count ? b->file_count : 1), sizeof **decls);
             if (!decls[i]) goto done;
             for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
                 const ms_file *f = &x->files[k];
-                int score = ms_is_type(f->ptype, "snapAiScore");
+                int kind = -1;
                 size_t len = 0;
                 char *t;
-                if (!score && !ms_is_type(f->ptype, "snapAiEncounter")) continue;
+                if (want_decls && ms_is_type(f->ptype, "snapAiScore")) kind = SH_MR_DECL_SCORE;
+                else if (want_decls && ms_is_type(f->ptype, "snapAiEncounter")) kind = SH_MR_DECL_ENCOUNTER;
+                else if (b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                         ms_is_type(f->ptype, "weapon")) kind = SH_MR_DECL_WEAPON;
+                else if (b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                         ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity")) kind = SH_MR_DECL_WEAPON_INSP;
+                if (kind < 0) continue;
                 t = ms_reg_text(f, &len);
                 if (!ms_reg_own(&owned, &nowned, &cowned, t)) continue;
                 decls[i][nd].text = t;
                 decls[i][nd].len = len;
                 decls[i][nd].name = f->pname;
-                decls[i][nd].score = score;
+                decls[i][nd].score = kind;
                 decls[i][nd].id = k;
                 nd++;
             }
@@ -3952,8 +4087,9 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             s->ndecls = nd;
         }
     }
-    if (!sh_modregistry_generate(src, n, tg, x->reg_count, choices, g_scope_nchoice, grow ? x->grown : NULL,
-                                 grow ? x->ngrown : 0, &r)) goto done;
+    if (!sh_modregistry_generate_ex(src, n, tg, x->reg_count, choices, g_scope_nchoice, grow ? x->grown : NULL,
+                                    grow ? x->ngrown : 0, grow ? x->grown_weapons : NULL,
+                                    grow ? x->ngrown_weapons : 0, &r)) goto done;
     m = (ms_reg_memo *)ms_alloc(x, sizeof *m);
     if (!m) goto done;
     memset(m, 0, sizeof *m);
@@ -4011,7 +4147,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             ms_bundle *b = set[i];
             char **hreqs = NULL;
             int nhreqs = 0, hi;
-            if (!ms_bundle_has_hands_subwebs(b)) continue;
+            if (b->rank < 0 || !ms_bundle_has_hands_subwebs(b)) continue;
             if (!sh_hs_registry_requests(b->registries, &hreqs, &nhreqs)) continue;
             for (hi = 0; hi < nhreqs; ++hi) {
                 int fi;
@@ -4203,10 +4339,10 @@ static int ms_registry_compute(ms_index *x, int on)
     int n = 0, i;
     /* The pickers grow in the editor only: in Play (the editor's, or a launched map) no undeclared mod serves, so
      * a list naming its encounters would name decls nothing serves; the game's lists serve there. */
-    int grow = x->ngrown > 0 && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
-                                  InterlockedCompareExchange(&g_scope_play, 0, 0));
+    int grow = (x->ngrown > 0 || x->ngrown_weapons > 0) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
+                                                             InterlockedCompareExchange(&g_scope_play, 0, 0));
     uint64_t sig = (1469598103934665603ull ^ x->refusal_revision) * 1099511628211ull ^ (uint64_t)grow;
-    if (!x->reg_count) {
+    if (!x->reg_count && !x->has_weapon_decls) {
         for (i = 0; i < 32; ++i) InterlockedExchange(&g_spawn_standin[i], 0);
         return 0;
     }
@@ -4217,14 +4353,15 @@ static int ms_registry_compute(ms_index *x, int on)
         for (i = 0; i < x->nbundles; ++i) {
             ms_bundle *b = &x->bundles[i];
             if (!b->admitted || !b->reg_relevant || b->inert) continue;
-            if (b->rank < 0) continue;
-            set[n++] = b;   /* every serving bundle */
+            if (b->rank < 0 && !(grow && !b->place && b->has_weapon_decls)) continue;
+            set[n++] = b;   /* every serving bundle, plus editor-time root weapon bundles */
         }
         qsort(set, (size_t)n, sizeof *set, ms_reg_order);
         for (i = 0; i < n; ++i) {
             const char *h = set[i]->hash;
             int fi;
             for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
+            sig = (sig ^ (uint64_t)(set[i]->rank >= 0 ? 'D' : 'E')) * 1099511628211ull;
             sig = (sig ^ '|') * 1099511628211ull;
             if (ms_bundle_has_hands_subwebs(set[i])) {
                 for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi) {

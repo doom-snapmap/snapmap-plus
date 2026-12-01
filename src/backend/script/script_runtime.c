@@ -105,8 +105,8 @@ shs_mod *shs_mod_of(lua_State *L)
     return *(shs_mod **)lua_getextraspace(L);
 }
 
-const char *sh_script_salt(lua_State *L) { return shs_mod_of(L)->salt; }
-const char *sh_script_mod_name(lua_State *L) { return shs_mod_of(L)->name; }
+const char *sh_script_salt(lua_State *L) { shs_mod *m = L ? shs_mod_of(L) : NULL; return m ? m->salt : ""; }
+const char *sh_script_mod_name(lua_State *L) { shs_mod *m = L ? shs_mod_of(L) : NULL; return m ? m->name : ""; }
 
 /* -------------------------------------------------------------------- log */
 
@@ -1127,6 +1127,8 @@ int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_ha
 
 static sh_script_closer_fn *g_closers;
 static int g_nclosers, g_cclosers;
+static sh_script_mod_closer_fn *g_mod_closers;
+static int g_nmod_closers, g_cmod_closers;
 static sh_script_closer_fn *g_tickers;
 static int g_ntickers, g_ctickers;
 
@@ -1143,6 +1145,22 @@ int sh_script_api_add_closer(sh_script_closer_fn fn)
         g_cclosers = cap;
     }
     g_closers[g_nclosers++] = fn;
+    return 1;
+}
+
+int sh_script_api_add_mod_closer(sh_script_mod_closer_fn fn)
+{
+    int i;
+    if (!fn) return 0;
+    for (i = 0; i < g_nmod_closers; i++) if (g_mod_closers[i] == fn) return 1;
+    if (g_nmod_closers == g_cmod_closers) {
+        int cap = g_cmod_closers ? g_cmod_closers * 2 : 8;
+        sh_script_mod_closer_fn *grown = (sh_script_mod_closer_fn *)realloc(g_mod_closers, (size_t)cap * sizeof *grown);
+        if (!grown) return 0;
+        g_mod_closers = grown;
+        g_cmod_closers = cap;
+    }
+    g_mod_closers[g_nmod_closers++] = fn;
     return 1;
 }
 
@@ -2089,6 +2107,10 @@ static void close_mod(shs_mod *m, int status)
     m->binds = NULL;
     m->nbinds = m->cbinds = 0;
     ReleaseSRWLockExclusive(&g_lock);
+    {
+        int mc;
+        for (mc = 0; mc < g_nmod_closers; mc++) g_mod_closers[mc](m->salt);
+    }
 }
 
 /* The first tick of the map: open the state, run the entry files in name

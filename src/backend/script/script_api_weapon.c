@@ -159,6 +159,12 @@ const char *sh_hands_state_name(int state_id)
 #define SH_WEAP_MAX_HANDS_PLAYERS     16
 #define SH_WEAP_MAX_PENDING_TAKES     16
 #define SH_WEAP_PENDING_TAKE_TTL      300
+#define SH_SWAP_MAX_SUBMESHES         32
+
+typedef struct sh_swap_submesh_entry {
+    char name[128];
+    int  visible;
+} sh_swap_submesh_entry;
 
 typedef struct sh_submesh_override {
     uint32_t spawn_id;
@@ -176,6 +182,21 @@ typedef struct sh_pending_take {
     int      ticks;
 } sh_pending_take;
 
+typedef struct sh_pending_swap {
+    int                   in_use;
+    uint32_t              spawn_id;
+    char                  target_name[256];
+    int                   has_ammo;
+    sh_weapon_ammo_info   saved_ammo;
+    sh_swap_submesh_entry meshes[SH_SWAP_MAX_SUBMESHES];
+    int                   nmeshes;
+    int                   has_action;
+    sh_hands_action_req   act_req;
+    char                  act_subweb[128];
+    char                  act_state[128];
+    int                   ticks;
+} sh_pending_swap;
+
 static sh_submesh_override g_submesh_overrides[SH_WEAP_MAX_SUBMESH_OVERRIDES];
 static int                 g_submesh_override_count;
 
@@ -184,6 +205,12 @@ static int      g_hands_dirty_count;
 
 static sh_pending_take g_pending_takes[SH_WEAP_MAX_PENDING_TAKES];
 static int             g_pending_take_count;
+
+static sh_pending_swap g_pending_swaps[SH_WEAP_MAX_PENDING_TAKES];
+static int             g_pending_swap_count;
+
+static int apply_tracked_submesh(void *ply, uint32_t sid, int slot, const char *mesh_name, int visible);
+static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_action_req *req);
 
 #ifndef SH_SCRIPT_PURE
 static void *player_equipped_weapon(void *player);
@@ -259,14 +286,84 @@ int sh_script_weapon_pending_takes(void)
     return g_pending_take_count;
 }
 
+static void recompute_pending_swaps(void)
+{
+    int i, n = 0;
+    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        if (g_pending_swaps[i].in_use) n++;
+    }
+    g_pending_swap_count = n;
+}
+
+static void cancel_pending_swap(uint32_t spawn_id)
+{
+    int i;
+    if (!g_pending_swap_count || spawn_id == SH_SCRIPT_SPAWN_ID_NONE) return;
+    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        if (g_pending_swaps[i].in_use && g_pending_swaps[i].spawn_id == spawn_id)
+            g_pending_swaps[i].in_use = 0;
+    }
+    recompute_pending_swaps();
+}
+
+static int queue_pending_swap(uint32_t spawn_id, const char *target_name,
+                              int has_ammo, const sh_weapon_ammo_info *saved_ammo,
+                              const sh_swap_submesh_entry *meshes, int nmeshes,
+                              int has_action, const sh_hands_action_req *act_req,
+                              const char *act_subweb, const char *act_state)
+{
+    int i, idx = -1;
+    sh_pending_swap *ps;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !target_name || !target_name[0]) return 0;
+    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        if (g_pending_swaps[i].in_use && g_pending_swaps[i].spawn_id == spawn_id) { idx = i; break; }
+        if (!g_pending_swaps[i].in_use && idx < 0) idx = i;
+    }
+    if (idx < 0) return 0;
+    ps = &g_pending_swaps[idx];
+    memset(ps, 0, sizeof *ps);
+    ps->in_use = 1;
+    ps->spawn_id = spawn_id;
+    strncpy_s(ps->target_name, sizeof ps->target_name, target_name, _TRUNCATE);
+    if (has_ammo && saved_ammo) {
+        ps->has_ammo = 1;
+        ps->saved_ammo = *saved_ammo;
+    }
+    if (meshes && nmeshes > 0) {
+        if (nmeshes > SH_SWAP_MAX_SUBMESHES) nmeshes = SH_SWAP_MAX_SUBMESHES;
+        memcpy(ps->meshes, meshes, (size_t)nmeshes * sizeof *meshes);
+        ps->nmeshes = nmeshes;
+    }
+    if (has_action && act_req) {
+        ps->has_action = 1;
+        ps->act_req = *act_req;
+        if (act_subweb && act_subweb[0]) {
+            strncpy_s(ps->act_subweb, sizeof ps->act_subweb, act_subweb, _TRUNCATE);
+            ps->act_req.subweb = ps->act_subweb;
+        }
+        if (act_state && act_state[0]) {
+            strncpy_s(ps->act_state, sizeof ps->act_state, act_state, _TRUNCATE);
+            ps->act_req.state = ps->act_state;
+        }
+    }
+    ps->ticks = 0;
+    recompute_pending_swaps();
+    return 1;
+}
+
+int sh_script_weapon_pending_swaps(void)
+{
+    return g_pending_swap_count;
+}
+
 void sh_script_weapon_tick(void)
 {
     const sh_script_engine *e;
     int i;
-    if (!g_pending_take_count) return;
+    if (!g_pending_take_count && !g_pending_swap_count) return;
     e = sh_script_api_engine();
     if (!e || !e->resolve) return;
-    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+    for (i = 0; g_pending_take_count && i < SH_WEAP_MAX_PENDING_TAKES; i++) {
         sh_pending_take *pt = &g_pending_takes[i];
         void *ply;
         int switched = 0;
@@ -299,7 +396,44 @@ void sh_script_weapon_tick(void)
             pt->in_use = 0;
         }
     }
+    for (i = 0; g_pending_swap_count && i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        sh_pending_swap *ps = &g_pending_swaps[i];
+        void *ply;
+        char cur_name[256] = "";
+        int equipped = 0;
+        if (!ps->in_use) continue;
+        ply = e->resolve(ps->spawn_id);
+        if (!ply || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
+            ps->in_use = 0;
+            continue;
+        }
+        ps->ticks++;
+        if (g_we && g_we->active_weapon && g_we->active_weapon(ply, cur_name, sizeof cur_name) &&
+            cur_name[0] && !_stricmp(cur_name, ps->target_name)) {
+            equipped = 1;
+        }
+        if (equipped) {
+            int m;
+            if (ps->has_ammo && g_we && g_we->set_weapon_ammo) {
+                (void)g_we->set_weapon_ammo(ply, NULL, ps->saved_ammo.count);
+                if (ps->saved_ammo.reserve != ps->saved_ammo.count) {
+                    (void)g_we->set_weapon_ammo(ply, "reserve", ps->saved_ammo.reserve);
+                }
+            }
+            for (m = 0; m < ps->nmeshes; m++) {
+                (void)apply_tracked_submesh(ply, ps->spawn_id, SH_HANDS_SLOT_RIGHT,
+                                            ps->meshes[m].name, ps->meshes[m].visible);
+            }
+            if (ps->has_action) {
+                (void)apply_tracked_hands_action(ply, ps->spawn_id, &ps->act_req);
+            }
+            ps->in_use = 0;
+        } else if (ps->ticks >= SH_WEAP_PENDING_TAKE_TTL) {
+            ps->in_use = 0;
+        }
+    }
     recompute_pending_takes();
+    recompute_pending_swaps();
 }
 
 static void track_submesh_override(uint32_t sid, int slot, const char *mesh_name, int orig_visible)
@@ -385,6 +519,8 @@ void sh_script_weapon_reset(void)
     g_hands_dirty_count = 0;
     memset(g_pending_takes, 0, sizeof g_pending_takes);
     g_pending_take_count = 0;
+    memset(g_pending_swaps, 0, sizeof g_pending_swaps);
+    g_pending_swap_count = 0;
 }
 
 /* ======================================================== Lua methods */
@@ -533,6 +669,47 @@ static int l_active_weapon(lua_State *L)
     return 1;
 }
 
+static int l_has_weapon(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "has_weapon");
+    int is_game = 0;
+    const char *def = sh_script_check_name(L, 2, "has_weapon", 1, &is_game);
+    int has = 0;
+    (void)is_game;
+    if (ply && g_we) {
+        if (g_we->has_weapon) {
+            has = g_we->has_weapon(ply, def) ? 1 : 0;
+        } else if (g_we->active_weapon) {
+            char cur[256] = "";
+            if (g_we->active_weapon(ply, cur, sizeof cur) && cur[0] && !_stricmp(cur, def)) has = 1;
+        }
+    }
+    lua_pushboolean(L, has);
+    return 1;
+}
+
+static int l_weapons(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "weapons");
+    char names[64][256];
+    int n = 0, i;
+    if (ply && g_we) {
+        if (g_we->weapons) {
+            n = g_we->weapons(ply, names, 64);
+            if (n < 0) n = 0;
+            if (n > 64) n = 64;
+        } else if (g_we->active_weapon && g_we->active_weapon(ply, names[0], sizeof names[0]) && names[0][0]) {
+            n = 1;
+        }
+    }
+    lua_createtable(L, n, 0);
+    for (i = 0; i < n; i++) {
+        lua_pushstring(L, names[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
 static int l_give_weapon(lua_State *L)
 {
     void *ply = check_player_weap(L, 1, "give_weapon");
@@ -543,6 +720,16 @@ static int l_give_weapon(lua_State *L)
     return 1;
 }
 
+static int l_take_weapon(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "take_weapon");
+    int is_game = 0;
+    const char *def = sh_script_check_name(L, 2, "take_weapon", 1, &is_game);
+    (void)is_game;
+    lua_pushboolean(L, (ply && g_we && g_we->remove_weapon) ? g_we->remove_weapon(ply, def, NULL) : 0);
+    return 1;
+}
+
 static int l_select_weapon(lua_State *L)
 {
     void *ply = check_player_weap(L, 1, "select_weapon");
@@ -550,6 +737,26 @@ static int l_select_weapon(lua_State *L)
     const char *def = sh_script_check_name(L, 2, "select_weapon", 1, &is_game);
     (void)is_game;
     lua_pushboolean(L, (ply && g_we && g_we->select_weapon) ? g_we->select_weapon(ply, def) : 0);
+    return 1;
+}
+
+static int l_has_perk(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "has_perk");
+    int is_game = 0;
+    const char *def = sh_script_check_name(L, 2, "has_perk", 1, &is_game);
+    (void)is_game;
+    lua_pushboolean(L, (ply && g_we && g_we->has_perk) ? (g_we->has_perk(ply, def) ? 1 : 0) : 0);
+    return 1;
+}
+
+static int l_perk_active(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "perk_active");
+    int is_game = 0;
+    const char *def = sh_script_check_name(L, 2, "perk_active", 1, &is_game);
+    (void)is_game;
+    lua_pushboolean(L, (ply && g_we && g_we->perk_active) ? (g_we->perk_active(ply, def) ? 1 : 0) : 0);
     return 1;
 }
 
@@ -658,12 +865,6 @@ static int l_set_weapon_ammo(lua_State *L)
     return 1;
 }
 
-#define SH_SWAP_MAX_SUBMESHES 32
-typedef struct sh_swap_submesh_entry {
-    char name[128];
-    int  visible;
-} sh_swap_submesh_entry;
-
 static int l_swap_weapon_variant(lua_State *L)
 {
     void *ply = check_player_weap(L, 1, "swap_weapon_variant");
@@ -753,17 +954,44 @@ static int l_swap_weapon_variant(lua_State *L)
     }
 
     if (ok) {
-        if (preserve_ammo && have_saved_ammo && g_we->set_weapon_ammo) {
-            (void)g_we->set_weapon_ammo(ply, NULL, saved_ammo.count);
-            if (saved_ammo.reserve != saved_ammo.count) {
-                (void)g_we->set_weapon_ammo(ply, "reserve", saved_ammo.reserve);
+        int equipped_now = instant ? 1 : 0;
+        if (!equipped_now && g_we->active_weapon) {
+            char cur_name[256] = "";
+            if (g_we->active_weapon(ply, cur_name, sizeof cur_name) && cur_name[0] &&
+                !_stricmp(cur_name, def)) {
+                equipped_now = 1;
             }
         }
-        for (i = 0; i < nmeshes; i++) {
-            (void)apply_tracked_submesh(ply, sid, SH_HANDS_SLOT_RIGHT, meshes[i].name, meshes[i].visible);
-        }
-        if (has_action) {
-            (void)apply_tracked_hands_action(ply, sid, &act_req);
+        cancel_pending_swap(sid);
+        if (equipped_now) {
+            if (preserve_ammo && have_saved_ammo && g_we->set_weapon_ammo) {
+                (void)g_we->set_weapon_ammo(ply, NULL, saved_ammo.count);
+                if (saved_ammo.reserve != saved_ammo.count) {
+                    (void)g_we->set_weapon_ammo(ply, "reserve", saved_ammo.reserve);
+                }
+            }
+            for (i = 0; i < nmeshes; i++) {
+                (void)apply_tracked_submesh(ply, sid, SH_HANDS_SLOT_RIGHT, meshes[i].name, meshes[i].visible);
+            }
+            if (has_action) {
+                (void)apply_tracked_hands_action(ply, sid, &act_req);
+            }
+        } else {
+            int defer_ammo = 0;
+            if (preserve_ammo && have_saved_ammo) {
+                if (g_we->set_weapon_ammo_for) {
+                    (void)g_we->set_weapon_ammo_for(ply, def, NULL, saved_ammo.count);
+                    if (saved_ammo.reserve != saved_ammo.count) {
+                        (void)g_we->set_weapon_ammo_for(ply, def, "reserve", saved_ammo.reserve);
+                    }
+                } else {
+                    defer_ammo = 1;
+                }
+            }
+            if (defer_ammo || nmeshes > 0 || has_action) {
+                (void)queue_pending_swap(sid, def, defer_ammo, &saved_ammo, meshes, nmeshes,
+                                         has_action, &act_req, act_subweb, act_state);
+            }
         }
     }
 
@@ -928,6 +1156,7 @@ typedef unsigned char (*hands_item_muzzle_fn)(void *hands_item, void *hands, flo
 typedef unsigned char (*hands_web_change_fn)(void *web_animator, const char *subweb, const char *state,
                                              int flags, int blend_frames, int extra);
 typedef void         *(*inv_find_by_decl_fn)(void *inv, const void *decl);
+typedef void         *(*inv_get_item_fn)(void *inv, int index);
 typedef void         *(*wep_get_ammo_item_fn)(void *inv, const void *weapon_decl);
 
 static select_weap_fn          g_fn_select;
@@ -942,6 +1171,7 @@ static model_get_mesh_index_fn g_fn_model_get_mesh_index;
 static hands_item_muzzle_fn    g_fn_hands_item_muzzle;
 static hands_web_change_fn     g_fn_hands_web_change;
 static inv_find_by_decl_fn     g_fn_inv_find_by_decl;
+static inv_get_item_fn         g_fn_inv_get_item;
 static wep_get_ammo_item_fn    g_fn_wep_get_ammo_item;
 
 static void *g_tramp_select;
@@ -1032,14 +1262,19 @@ static int we_give_weapon(void *player, const char *decl_name)
     const sh_script_engine *e = sh_script_api_engine();
     void *decl;
     sh_script_earg a[2] = {0};
-    if (!player || !decl_name || !e || !e->decl) return 0;
-    decl = e->decl("entityDef", decl_name);
-    if (!decl) decl = e->decl("weapon", decl_name);
-    if (!decl) return 0;
-    a[0].type = 'd'; a[0].p = decl;
-    a[1] = sh_script_earg_int(1);
-    return sh_script_api_event(player, "giveItem", a, 2, NULL) ||
-           sh_script_api_event(player, "giveInventoryItem", a, 1, NULL);
+    sh_script_earg s[2] = {0};
+    if (!player || !decl_name || !decl_name[0] || !e || !e->decl) return 0;
+    decl = e->decl("weapon", decl_name);
+    if (!decl) decl = e->decl("entityDef", decl_name);
+    if (decl) {
+        a[0].type = 'd'; a[0].p = decl;
+        a[1] = sh_script_earg_int(1);
+        if (sh_script_api_event(player, "giveItem", a, 2, NULL)) return 1;
+    }
+    /* Fallback: giveInventoryItem(string declName, int count) per engine event signature. */
+    s[0] = sh_script_earg_text('s', decl_name);
+    s[1] = sh_script_earg_int(1);
+    return sh_script_api_event(player, "giveInventoryItem", s, 2, NULL);
 }
 
 static void *find_weapon_in_inventory(void *player, const char *decl_name)
@@ -1340,12 +1575,11 @@ static int we_weapon_ammo(void *player, const char *ammo_name, sh_weapon_ammo_in
     return 1;
 }
 
-static int we_set_weapon_ammo(void *player, const char *ammo_name, int amount)
+static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name, int amount)
 {
-    void *wep, *reserve = NULL, *item;
+    void *reserve = NULL, *item;
     int ok = 0;
     if (!player || amount < 0) return 0;
-    wep = player_equipped_weapon(player);
     item = resolve_ammo_item(player, wep, ammo_name, &reserve);
     if (!item) return 0;
     __try {
@@ -1362,32 +1596,165 @@ static int we_set_weapon_ammo(void *player, const char *ammo_name, int amount)
     return ok;
 }
 
-static int we_remove_weapon(void *player, const char *decl_name, void *decl_ptr)
+static int we_set_weapon_ammo(void *player, const char *ammo_name, int amount)
 {
-    void *decl = decl_ptr;
-    sh_script_earg a = {0};
-    if (!player) return 0;
-    if (!decl && decl_name && decl_name[0]) {
-        const sh_script_engine *e = sh_script_api_engine();
-        if (e && e->decl) {
-            decl = e->decl("weapon", decl_name);
-            if (!decl) decl = e->decl("entityDef", decl_name);
+    return we_set_ammo_on_weapon(player, player_equipped_weapon(player), ammo_name, amount);
+}
+
+static int we_set_weapon_ammo_for(void *player, const char *weapon_decl, const char *ammo_name, int amount)
+{
+    void *wep = (weapon_decl && weapon_decl[0]) ? find_weapon_in_inventory(player, weapon_decl) : NULL;
+    if (!wep) wep = player_equipped_weapon(player);
+    return we_set_ammo_on_weapon(player, wep, ammo_name, amount);
+}
+
+static int we_has_weapon(void *player, const char *decl_name)
+{
+    return find_weapon_in_inventory(player, decl_name) != NULL ? 1 : 0;
+}
+
+static int we_weapons(void *player, char out[][256], int max_weapons)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *inv;
+    int count = 0, i, n = 0;
+    if (!player || !out || max_weapons <= 0 || !g_fn_inv_get_item) return 0;
+    inv = player_inventory(player);
+    if (!inv) return 0;
+    __try {
+        count = *(const int *)((const uint8_t *)inv + 8u);
+    } __except (av_only(GetExceptionCode())) {
+        count = 0;
+    }
+    if (count < 0) count = 0;
+    if (count > 256) count = 256;
+    for (i = 0; i < count && n < max_weapons; i++) {
+        void *item = NULL;
+        int is_wep = 0;
+        char wname[256] = "";
+        int j, dup = 0;
+        __try {
+            item = g_fn_inv_get_item(inv, i);
+        } __except (av_only(GetExceptionCode())) {
+            item = NULL;
+        }
+        if (!item) continue;
+        if (e && e->is_class) {
+            int r = e->is_class(item, "idWeapon");
+            if (r == 1) is_wep = 1;
+            else if (r == 0) continue;
+        }
+        if (!weapon_decl_name(item, wname, sizeof wname) || !wname[0]) continue;
+        if (!is_wep && e && e->decl) {
+            const void *item_decl = NULL;
+            void *wdecl = e->decl("weapon", wname);
+            __try {
+                item_decl = *(const void *const *)((const uint8_t *)item + 0x30u);
+            } __except (av_only(GetExceptionCode())) {
+                item_decl = NULL;
+            }
+            if (wdecl && item_decl == wdecl) is_wep = 1;
+        }
+        if (!is_wep) continue;
+        for (j = 0; j < n && !dup; j++) dup = !_stricmp(out[j], wname);
+        if (dup) continue;
+        strncpy_s(out[n], 256, wname, _TRUNCATE);
+        n++;
+    }
+    return n;
+}
+
+static int perk_list_contains(const uint8_t *list_ptr, int count, size_t stride,
+                              const void *target_decl, const char *decl_name)
+{
+    int i;
+    if (!list_ptr || count <= 0) return 0;
+    if (count > 512) count = 512;
+    for (i = 0; i < count; i++) {
+        const void *p = *(const void *const *)(list_ptr + (size_t)i * stride);
+        if (!p) continue;
+        if (target_decl && p == target_decl) return 1;
+        if (decl_name && decl_name[0]) {
+            const char *nm = sh_script_reflect_name_of(p);
+            if (nm && !_stricmp(nm, decl_name)) return 1;
         }
     }
-    if (!decl) return 0;
-    a.type = 'd';
-    a.p = decl;
-    return sh_script_api_event(player, "removeInventoryItem", &a, 1, NULL);
+    return 0;
+}
+
+static int player_perk_query(void *player, const char *decl_name, int active_only)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    const void *decl = NULL;
+    int found = 0;
+    if (!player || !decl_name || !decl_name[0]) return 0;
+    if (e && e->decl) {
+        decl = e->decl("perks", decl_name);
+        if (!decl) decl = e->decl("perk", decl_name);
+    }
+    __try {
+        const uint8_t *pc = (const uint8_t *)player + SH_PLAYER_PERK_COMP_OFF;
+        const uint8_t *active_list = *(const uint8_t *const *)(pc + SH_PERK_COMP_ACTIVE_LIST_OFF);
+        int active_num = *(const int *)(pc + SH_PERK_COMP_ACTIVE_NUM_OFF);
+        if (perk_list_contains(active_list, active_num, SH_PERK_ACTIVE_INFO_STRIDE, decl, decl_name)) {
+            found = 1;
+        } else if (!active_only) {
+            const uint8_t *avail_list = *(const uint8_t *const *)(pc + SH_PERK_COMP_AVAIL_LIST_OFF);
+            int avail_num = *(const int *)(pc + SH_PERK_COMP_AVAIL_NUM_OFF);
+            if (perk_list_contains(avail_list, avail_num, sizeof(void *), decl, decl_name)) {
+                found = 1;
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        found = 0;
+    }
+    return found;
+}
+
+static int we_has_perk(void *player, const char *decl_name)
+{
+    return player_perk_query(player, decl_name, 0);
+}
+
+static int we_perk_active(void *player, const char *decl_name)
+{
+    return player_perk_query(player, decl_name, 1);
+}
+
+static int we_remove_weapon(void *player, const char *decl_name, void *decl_ptr)
+{
+    const char *name = (decl_name && decl_name[0]) ? decl_name : NULL;
+    char name_buf[256] = "";
+    sh_script_earg a[2] = {0};
+    if (!player) return 0;
+    if (!name && decl_ptr) {
+        __try {
+            const char *s = *(const char *const *)((const uint8_t *)decl_ptr + 0x08u);
+            if (s && s[0]) {
+                strncpy_s(name_buf, sizeof name_buf, s, _TRUNCATE);
+                name = name_buf;
+            }
+        } __except (av_only(GetExceptionCode())) {
+            name = NULL;
+        }
+    }
+    if (!name || !name[0]) return 0;
+    /* Engine event signature: removeInventoryItem(string declName, int count). */
+    a[0] = sh_script_earg_text('s', name);
+    a[1] = sh_script_earg_int(1);
+    return sh_script_api_event(player, "removeInventoryItem", a, 2, NULL);
 }
 
 static int we_swap_weapon_variant(void *player, const char *decl_name, int instant, int give, int take_old)
 {
+    const sh_script_engine *e = sh_script_api_engine();
     void *cur_wep, *new_wep;
     const void *old_decl = NULL;
     const void *new_decl = NULL;
+    const void *target_decl = NULL;
     char old_name[256] = "";
     uint32_t sid;
-    int ok = 0;
+    int ok = 0, already_removed_old = 0;
     if (!player || !decl_name || !decl_name[0]) return 0;
     sid = player_spawn_id(player);
     cur_wep = player_equipped_weapon(player);
@@ -1401,8 +1768,26 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     }
     new_wep = find_weapon_in_inventory(player, decl_name);
     if (!new_wep && give) {
+        if (e && e->decl) {
+            target_decl = e->decl("weapon", decl_name);
+            if (!target_decl) target_decl = e->decl("entityDef", decl_name);
+        }
+        if (!target_decl) return 0;
+        /* When replacing the outgoing weapon (take_old) and the target is not in
+         * inventory yet, remove old_decl first so giveItem never fails or drops an
+         * unrelated weapon when the player is at maxWeaponSlots. */
+        if (take_old && cur_wep && old_decl && old_decl != target_decl) {
+            if (we_remove_weapon(player, old_name[0] ? old_name : NULL, (void *)old_decl)) {
+                already_removed_old = 1;
+            }
+        }
         (void)we_give_weapon(player, decl_name);
         new_wep = find_weapon_in_inventory(player, decl_name);
+        if (!new_wep && already_removed_old && old_name[0]) {
+            /* Restore the outgoing weapon if giving the new variant failed. */
+            (void)we_give_weapon(player, old_name);
+            return 0;
+        }
     }
     if (new_wep) {
         __try {
@@ -1413,8 +1798,9 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     }
     sh_script_weapon_cancel_take(sid, new_wep, (void *)new_decl, decl_name);
     if (new_wep && g_fn_select) {
+        void *sel_cur = already_removed_old ? player_equipped_weapon(player) : cur_wep;
         __try {
-            g_fn_select(player, cur_wep, new_wep, instant ? 1 : 0);
+            g_fn_select(player, sel_cur, new_wep, instant ? 1 : 0);
             ok = 1;
         } __except (av_only(GetExceptionCode())) {
             ok = 0;
@@ -1429,7 +1815,7 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     } else {
         ok = we_select_weapon(player, decl_name);
     }
-    if (ok && take_old && old_decl && cur_wep && cur_wep != new_wep) {
+    if (ok && take_old && !already_removed_old && old_decl && cur_wep && cur_wep != new_wep) {
         void *now_wep = player_equipped_weapon(player);
         if (now_wep && now_wep != cur_wep) {
             (void)we_remove_weapon(player, old_name[0] ? old_name : NULL, (void *)old_decl);
@@ -1565,7 +1951,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
     int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
     if (!want_holster && !want_deploy) {
         orig(player, cur_wep, new_wep, instant);
-        if (g_pending_take_count > 0) sh_script_weapon_tick();
+        if (g_pending_take_count > 0 || g_pending_swap_count > 0) sh_script_weapon_tick();
         return;
     }
     weapon_decl_name(cur_wep, old_name, sizeof old_name);
@@ -1576,7 +1962,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
             return;
     }
     orig(player, cur_wep, new_wep, instant);
-    if (g_pending_take_count > 0) sh_script_weapon_tick();
+    if (g_pending_take_count > 0 || g_pending_swap_count > 0) sh_script_weapon_tick();
     if (want_deploy && new_name[0]) {
         weap_hook_ctx ctx = { handle_for_weap_ply(player), new_name, NULL, 0, 0 };
         if (ctx.ply_h) sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_deploy, NULL, &ctx);
@@ -1667,7 +2053,12 @@ static const sh_script_weapon_engine k_weap_engine = {
     we_swap_weapon_variant,
     we_weapon_muzzle_pos,
     we_weapon_state,
-    we_remove_weapon
+    we_remove_weapon,
+    we_has_weapon,
+    we_weapons,
+    we_set_weapon_ammo_for,
+    we_has_perk,
+    we_perk_active
 };
 
 int sh_script_weapon_install(const uint8_t *module_base)
@@ -1698,6 +2089,8 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_fn_hands_web_change = (hands_web_change_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_FIND_BY_DECL], &r) == SIG_OK)
         g_fn_inv_find_by_decl = (inv_find_by_decl_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_GET_ITEM], &r) == SIG_OK)
+        g_fn_inv_get_item = (inv_get_item_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM], &r) == SIG_OK)
         g_fn_wep_get_ammo_item = (wep_get_ammo_item_fn)r.addr;
 

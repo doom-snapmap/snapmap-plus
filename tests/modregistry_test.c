@@ -48,6 +48,8 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n) { (void)b
 #define REQ_PLAYER    "generated/decls/entitydef/player/coop.decl"
 #define REQ_SPIDER    "generated/decls/aifsmmanager/states/spidermastermind.decl"
 #define REQ_PISTOL    "generated/decls/weapon/weapon/zion/player/sp/pistol.decl"
+#define REQ_WPN_INSP  SH_MR_WEAPON_INSPECTOR
+#define REQ_WPN_SPAWN SH_MR_WEAPON_SPAWNER_INSPECTOR
 
 static const char STOCK_CONDUCTOR[] =
     "{\r\n\tinherit = \"ai/base/conductor\";\r\n\tedit = {\r\n\t\taiTypeList = {\r\n\t\t\tnum = 2;\r\n"
@@ -65,11 +67,25 @@ static const char STOCK_SPIDER[] =
     "{\n\tedit = {\n\t\tobject = {\n\t\t\tdebugFlags = 6;\n\t\t}\n\t\tsubGraphs = {\n\t\t\tsubGraph = {\n"
     "\t\t\t\tobject = {\n\t\t\t\t\tname = \"spiderMastermind\";\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
 static const char STOCK_PISTOL[] = "{\n\tedit = {\n\t\tdamage = 10;\n\t}\n}\n";
+static const char STOCK_WPN_INSP[] =
+    "{\n\tedit = {\n"
+    "\t\tdescriptionList = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol_desc\";\n\t\t}\n"
+    "\t\tvalidInventoryItems = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"weapon/player/coop/loadout/pistol_mp_base\";\n\t\t}\n"
+    "\t\tdisplayNames = {\n\t\t\tnum = 1;\n\t\t\titem[0] = \"#str_pistol\";\n\t\t}\n"
+    "\t}\n}\n";
+static const char STOCK_WPN_SPAWN[] =
+    "{\n\tedit = {\n"
+    "\t\tvalidSpawnables = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tdisplayName = \"#str_pistol\";\n"
+    "\t\t\t\tentityStatic = \"coop/pickup/pistol_mp_base_one_use\";\n"
+    "\t\t\t\tentityPinata = \"coop/pickup/pistol_mp_base_drop\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
 
 typedef struct stock_entry { const char *request, *text; } stock_entry;
 static const stock_entry g_stock[] = {
     { REQ_CONDUCTOR, STOCK_CONDUCTOR }, { REQ_BODY, STOCK_BODY }, { REQ_PLAYER, STOCK_PLAYER },
     { REQ_SPIDER, STOCK_SPIDER }, { REQ_PISTOL, STOCK_PISTOL },
+    { REQ_WPN_INSP, STOCK_WPN_INSP }, { REQ_WPN_SPAWN, STOCK_WPN_SPAWN },
 };
 
 static const char *stock_text(const char *source)
@@ -1146,6 +1162,175 @@ static void test_pins_kept_absent(void)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_weapon_inspectors_and_families(void)
+{
+    /* 1. Stock vs custom snapWeaponFamily_t detection. */
+    CHECK(sh_modregistry_weapon_family_stock("WEAPON_FAMILY_CHAINGUN", 22) == 1);
+    CHECK(sh_modregistry_weapon_family_stock("WEAPON_FAMILY_NONE", 18) == 1);
+    CHECK(sh_modregistry_weapon_family_stock("-1", 2) == 1);
+    CHECK(sh_modregistry_weapon_family_stock("32768", 5) == 1);
+    CHECK(sh_modregistry_weapon_family_stock("65536", 5) == 0);
+    CHECK(sh_modregistry_weapon_family_stock("1073741824", 10) == 0);
+    CHECK(sh_modregistry_weapon_family_stock("custom_rifle", 12) == 0);
+
+    /* 2. Pure weapon_inspector.decl and weapon_spawner_inspector.decl growth + dedup + pinata fallback. */
+    {
+        static const sh_mr_weapon wpns[] = {
+            { "weapon/player/coop/loadout/pistol_mp_base", "#str_dup", "#str_dup_d",
+              "coop/pickup/pistol_mp_base_one_use", "coop/pickup/pistol_mp_base_drop" },
+            { "mods/wpnaaaaa/lance", "#str_lance", "#str_lance_desc",
+              "mods/wpnaaaaa/lance_pickup", "mods/wpnaaaaa/lance_drop" },
+            { "mods/wpnaaaaa/lance", "#str_lance_dup", "",
+              "mods/wpnaaaaa/lance_pickup", NULL },
+            { "mods/wpnbbbbb/carbine", "#str_carbine", "",
+              "mods/wpnbbbbb/carbine_pickup", NULL },
+        };
+        size_t len = 0;
+        char *wi = sh_modregistry_append_weapons(STOCK_WPN_INSP, strlen(STOCK_WPN_INSP), wpns, 4, &len);
+        char *ws = sh_modregistry_append_weapon_spawners(STOCK_WPN_SPAWN, strlen(STOCK_WPN_SPAWN), wpns, 4, &len);
+        CHECK(wi != NULL);
+        if (wi) {
+            CHECK(count_of(wi, "num = 3;") == 3);
+            CHECK(strstr(wi, "item[1] = \"mods/wpnaaaaa/lance\";") != NULL);
+            CHECK(strstr(wi, "item[2] = \"mods/wpnbbbbb/carbine\";") != NULL);
+            CHECK(strstr(wi, "item[1] = \"#str_lance\";") != NULL);
+            CHECK(strstr(wi, "item[2] = \"#str_carbine\";") != NULL);
+            CHECK(strstr(wi, "item[1] = \"#str_lance_desc\";") != NULL);
+            CHECK(strstr(wi, "item[2] = \"\";") != NULL);
+            CHECK(strstr(wi, "#str_dup") == NULL);
+            CHECK(strstr(wi, "#str_lance_dup") == NULL);
+            free(wi);
+        }
+        CHECK(ws != NULL);
+        if (ws) {
+            CHECK(strstr(ws, "num = 3;") != NULL);
+            CHECK(strstr(ws, "entityStatic = \"mods/wpnaaaaa/lance_pickup\";") != NULL);
+            CHECK(strstr(ws, "entityPinata = \"mods/wpnaaaaa/lance_drop\";") != NULL);
+            /* Empty entityPinata falls back to entityStatic. */
+            CHECK(strstr(ws, "entityStatic = \"mods/wpnbbbbb/carbine_pickup\";") != NULL);
+            CHECK(strstr(ws, "entityPinata = \"mods/wpnbbbbb/carbine_pickup\";") != NULL);
+            CHECK(strstr(ws, "#str_dup") == NULL);
+            free(ws);
+        }
+    }
+
+    /* 3. Dynamic snapWeaponFamily bit allocation across two colliding mods (weapon + weaponComponentFromEntity). */
+    {
+        static const char W_A1[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n";
+        static const char W_A2[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n";
+        static const char I_A[]  = "{\n\tedit = {\n\t\tweaponFamily = \"65536\";\n\t}\n}\n";
+        static const char W_B1[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n";
+        static const char W_B2[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = 65536;\n\t}\n}\n";
+        static const char I_B[]  = "{\n\tedit = {\n\t\tweaponFamily = \"65536\";\n\t}\n}\n";
+        static const char W_C1[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"plasma_mk2\";\n\t}\n}\n";
+        static const char I_C[]  = "{\n\tedit = {\n\t\tweaponFamily = \"plasma_mk2\";\n\t}\n}\n";
+        sh_mr_decl da[3] = {
+            { "mods/wpna/base", W_A1, sizeof W_A1 - 1, SH_MR_DECL_WEAPON, 10 },
+            { "mods/wpna/alt",  W_A2, sizeof W_A2 - 1, SH_MR_DECL_WEAPON, 11 },
+            { "mods/wpna/mods", I_A,  sizeof I_A - 1,  SH_MR_DECL_WEAPON_INSP, 12 },
+        };
+        sh_mr_decl db[3] = {
+            { "mods/wpnb/base", W_B1, sizeof W_B1 - 1, SH_MR_DECL_WEAPON, 20 },
+            { "mods/wpnb/alt",  W_B2, sizeof W_B2 - 1, SH_MR_DECL_WEAPON, 21 },
+            { "mods/wpnb/mods", I_B,  sizeof I_B - 1,  SH_MR_DECL_WEAPON_INSP, 22 },
+        };
+        sh_mr_decl dc[2] = {
+            { "mods/wpnc/base", W_C1, sizeof W_C1 - 1, SH_MR_DECL_WEAPON, 30 },
+            { "mods/wpnc/mods", I_C,  sizeof I_C - 1,  SH_MR_DECL_WEAPON_INSP, 31 },
+        };
+        sh_mr_source srcs[3] = { {0}, {0}, {0} };
+        sh_mr_result r;
+        int i, saw_b1 = 0, saw_b2 = 0, saw_ib = 0, saw_c1 = 0, saw_ic = 0;
+        srcs[0].key = "wpnaaaaa"; srcs[0].who = "Mod A"; srcs[0].decls = da; srcs[0].ndecls = 3;
+        srcs[1].key = "wpnbbbbb"; srcs[1].who = "Mod B"; srcs[1].decls = db; srcs[1].ndecls = 3;
+        srcs[2].key = "wpnccccc"; srcs[2].who = "Mod C"; srcs[2].decls = dc; srcs[2].ndecls = 2;
+        CHECK(sh_modregistry_generate_ex(srcs, 3, NULL, 0, NULL, 0, NULL, 0, NULL, 0, &r));
+        CHECK(r.nweapon_families == 3);
+        if (r.nweapon_families == 3) {
+            CHECK(r.weapon_families[0].bit == 65536u);
+            CHECK(r.weapon_families[1].bit == 131072u);
+            CHECK(r.weapon_families[2].bit == 262144u);
+        }
+        /* Mod A kept "65536" unchanged (no rewrites); Mod B got "131072" on all 3 decls; Mod C got "262144" on both. */
+        CHECK(r.nrewrites == 5);
+        for (i = 0; i < r.nrewrites; ++i) {
+            if (r.rewrites[i].id == 20 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"131072\";")) saw_b1 = 1;
+            if (r.rewrites[i].id == 21 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"131072\";")) saw_b2 = 1;
+            if (r.rewrites[i].id == 22 && strstr(r.rewrites[i].text, "weaponFamily = \"131072\";")) saw_ib = 1;
+            if (r.rewrites[i].id == 30 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"262144\";")) saw_c1 = 1;
+            if (r.rewrites[i].id == 31 && strstr(r.rewrites[i].text, "weaponFamily = \"262144\";")) saw_ic = 1;
+        }
+        CHECK(saw_b1 && saw_b2 && saw_ib && saw_c1 && saw_ic);
+        sh_modregistry_result_free(&r);
+    }
+
+    /* 4. End-to-end modserve integration: two admitted weapon mods with colliding snapWeaponFamily = "65536". */
+    {
+        char root[MAX_PATH], ha[65], hb[65], tx[4096];
+        const char *list[2];
+        static const fx fa[] = {
+            { "generated/decls/weapon/mods/wpnaaaaa/lance.decl", "weapon", "mods/wpnaaaaa/lance",
+              "{\n\tedit = {\n\t\tdisplayName = \"#str_lance\";\n\t\tdescription = \"#str_lance_d\";\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n" },
+            { "generated/decls/propitem/mods/wpnaaaaa/lance.decl", "propItem", "mods/wpnaaaaa/lance",
+              "{\n\tinherit = \"weapon/coop/base\";\n\tedit = {\n\t\tinventoryDecl = \"mods/wpnaaaaa/lance\";\n\t}\n}\n" },
+            { "generated/decls/entitydef/mods/wpnaaaaa/lance_pickup.decl", "entityDef", "mods/wpnaaaaa/lance_pickup",
+              "{\n\tinherit = \"coop/pickup/default\";\n\tedit = {\n\t\tuseableComponentDecl = \"mods/wpnaaaaa/lance\";\n\t}\n}\n" },
+            { "generated/decls/entitydef/mods/wpnaaaaa/lance_spawner.decl", "entityDef", "mods/wpnaaaaa/lance_spawner",
+              "{\n\tclass = \"idSnapMapGameEntity_Spawner\";\n\tedit = {\n\t\tspawnerEntityPair = {\n\t\t\tdisplayName = \"#str_lance\";\n\t\t\tentityStatic = \"mods/wpnaaaaa/lance_pickup\";\n\t\t}\n\t\tuseableComponentDecl = \"mods/wpnaaaaa/lance\";\n\t}\n}\n" },
+            { "generated/decls/snapeditorentitydef/mods/wpnaaaaa/lance.decl", "snapEditorEntityDef", "mods/wpnaaaaa/lance",
+              "{\n\tinherit = \"weapons/weapon_base\";\n\tedit = {\n\t\tdisplayNameTag = \"#str_lance\";\n\t\tdisplayDescriptionTag = \"#str_lance_d\";\n\t\tentityDef = \"mods/wpnaaaaa/lance_spawner\";\n\t}\n}\n" },
+            { "generated/decls/snappropertyinspector_weaponcomponentfromentity/mods/wpnaaaaa/lance_mods.decl",
+              "snapPropertyInspector_WeaponComponentFromEntity", "mods/wpnaaaaa/lance_mods",
+              "{\n\tedit = {\n\t\tweaponFamily = \"65536\";\n\t}\n}\n" },
+        };
+        static const fx fb[] = {
+            { "generated/decls/weapon/mods/wpnbbbbb/carbine.decl", "weapon", "mods/wpnbbbbb/carbine",
+              "{\n\tedit = {\n\t\tdisplayName = \"#str_carbine\";\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n" },
+            { "generated/decls/propitem/mods/wpnbbbbb/carbine.decl", "propItem", "mods/wpnbbbbb/carbine",
+              "{\n\tinherit = \"weapon/coop/base\";\n\tedit = {\n\t\tinventoryDecl = \"mods/wpnbbbbb/carbine\";\n\t}\n}\n" },
+            { "generated/decls/entitydef/mods/wpnbbbbb/carbine_pickup.decl", "entityDef", "mods/wpnbbbbb/carbine_pickup",
+              "{\n\tinherit = \"coop/pickup/default\";\n\tedit = {\n\t\tuseableComponentDecl = \"mods/wpnbbbbb/carbine\";\n\t}\n}\n" },
+            { "generated/decls/snapeditorentitydef/mods/wpnbbbbb/carbine.decl", "snapEditorEntityDef", "mods/wpnbbbbb/carbine",
+              "{\n\tinherit = \"weapons/weapon_base\";\n\tedit = {\n\t\tdisplayNameTag = \"#str_carbine\";\n\t\tentityDef = \"mods/wpnbbbbb/carbine_pickup\";\n\t}\n}\n" },
+            { "generated/decls/snappropertyinspector_weaponcomponentfromentity/mods/wpnbbbbb/carbine_mods.decl",
+              "snapPropertyInspector_WeaponComponentFromEntity", "mods/wpnbbbbb/carbine_mods",
+              "{\n\tedit = {\n\t\tweaponFamily = \"65536\";\n\t}\n}\n" },
+        };
+        set_ops();
+        _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\weapons\\mods", g_top);
+        make_mod(root, "a-lance", "wpnaaaaa", 'a', NULL, fa, 6, 0);
+        make_mod(root, "b-carbine", "wpnbbbbb", 'b', NULL, fb, 5, 0);
+        hash_of('a', ha); hash_of('b', hb);
+        sh_modserve_scope_enable(1);
+        sh_modmanifest_reset();
+        CHECK(sh_modserve_index_build(root) == 2);
+        list[0] = ha; list[1] = hb;
+        CHECK(sh_modserve_scope_set(list, 2, 1) >= 1);
+
+        /* Both weapon_inspector.decl and weapon_spawner_inspector.decl grew cleanly. */
+        CHECK(open_text(REQ_WPN_INSP, tx, sizeof tx) > 0 &&
+              strstr(tx, "mods/wpnaaaaa/lance") && strstr(tx, "mods/wpnbbbbb/carbine") && strstr(tx, "num = 3;"));
+        CHECK(open_text(REQ_WPN_SPAWN, tx, sizeof tx) > 0 &&
+              strstr(tx, "entityStatic = \"mods/wpnaaaaa/lance_pickup\";") &&
+              strstr(tx, "entityPinata = \"mods/wpnaaaaa/lance_pickup\";") &&
+              strstr(tx, "entityStatic = \"mods/wpnbbbbb/carbine_pickup\";") &&
+              strstr(tx, "entityPinata = \"mods/wpnbbbbb/carbine_pickup\";"));
+
+        /* Mod A kept 65536; Mod B was rewritten to 131072 on both weapon and inspector decls. */
+        CHECK(open_text("generated/decls/weapon/mods/wpnaaaaa/lance.decl", tx, sizeof tx) > 0 &&
+              strstr(tx, "snapWeaponFamily = \"65536\";"));
+        CHECK(open_text("generated/decls/weapon/mods/wpnbbbbb/carbine.decl", tx, sizeof tx) > 0 &&
+              strstr(tx, "snapWeaponFamily = \"131072\";"));
+        CHECK(open_text("generated/decls/snappropertyinspector_weaponcomponentfromentity/mods/wpnbbbbb/carbine_mods.decl", tx, sizeof tx) > 0 &&
+              strstr(tx, "weaponFamily = \"131072\";"));
+
+        CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+        sh_modmanifest_reset();
+        sh_modserve_scope_enable(0);
+        sh_mb_set_stock_ops(NULL);
+    }
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -1162,6 +1347,7 @@ int main(int argc, char **argv)
     test_generation();
     test_large_pack();
     test_pins_kept_absent();
+    test_weapon_inspectors_and_families();
     test_map_add_remove();
     test_leftovers();
     printf("%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);

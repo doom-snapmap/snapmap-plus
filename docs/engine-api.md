@@ -610,6 +610,11 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | `ply:active_weapon()` | `string\|nil` | server | none | Returns the name of the weapon the player has equipped. |
 | `ply:give_weapon(weapon)` | `boolean` | server | entity | Adds a weapon to the player's inventory. |
 | `ply:select_weapon(weapon)` | `boolean` | server | entity | Makes the player switch to a weapon. |
+| `ply:has_weapon(weapon)` | `boolean` | server | none | Returns whether the player has a given weapon in inventory. |
+| `ply:weapons()` | `string[]` | server | none | Returns all weapon decl names currently in the player's inventory. |
+| `ply:take_weapon(weapon)` | `boolean` | server | entity | Removes a weapon from the player's inventory. |
+| `ply:has_perk(perk)` | `boolean` | server | none | Returns whether the player has a given perk unlocked or available. |
+| `ply:perk_active(perk)` | `boolean` | server | none | Returns whether a given perk is currently active on the player. |
 | `ply:hands_play_action(action [, opts])` | `boolean` | client | entity | Triggers a first-person idHands action, custom animation or animWeb state transition on the player. |
 | `ply:hands_state()` | `table\|nil` | shared | none | Returns the player's current first-person hands state, pending action, animWeb node and active weapon. |
 | `ply:weapon_set_submesh(mesh_name, visible [, slot])` | `boolean` | client | entity | Shows or hides a named submesh on the player's first-person weapon or hands model, tracked for automatic map-end restore. |

@@ -54,7 +54,19 @@ static float          g_render_h = 1080.0f;
 static int            g_hud_registered;
 static volatile LONG64 g_last_hud_tick_ms;
 
-/* Stock HUD widget override masks (applied at end of idPlayerHud::InternalUpdate). */
+/* Stock HUD widget override masks (applied at end of idPlayerHud::InternalUpdate).
+ * Tracked per script/mod owner so concurrent mods cannot unhide each other's widgets. */
+#define SH_HUD_MAX_OWNERS 32
+typedef struct sh_hud_mask_owner {
+    int      in_use;
+    char     salt[SH_SCRIPT_SALT_CAP];
+    uint32_t hide;
+    uint32_t show;
+    uint32_t sp_hide;
+    uint32_t sp_show;
+} sh_hud_mask_owner;
+
+static sh_hud_mask_owner g_stock_owners[SH_HUD_MAX_OWNERS];
 static uint32_t       g_stock_hide_mask;
 static uint32_t       g_stock_show_mask;
 static uint32_t       g_stock_special_hide;
@@ -65,6 +77,80 @@ static uint32_t       g_stock_unhide_el;
 static uint32_t       g_stock_unhide_sp;
 static int            g_stock_ever_modified;
 static volatile LONG  g_stock_restore_pending;
+
+static const char *hud_owner_key(lua_State *L)
+{
+    const char *s = L ? sh_script_salt(L) : NULL;
+    return (s && s[0]) ? s : "";
+}
+
+static sh_hud_mask_owner *hud_find_owner_locked(const char *salt, int create)
+{
+    int i, free_idx = -1;
+    const char *key = salt ? salt : "";
+    for (i = 0; i < SH_HUD_MAX_OWNERS; i++) {
+        if (g_stock_owners[i].in_use) {
+            if (!_stricmp(g_stock_owners[i].salt, key)) return &g_stock_owners[i];
+        } else if (free_idx < 0) {
+            free_idx = i;
+        }
+    }
+    if (!create || free_idx < 0) return NULL;
+    memset(&g_stock_owners[free_idx], 0, sizeof g_stock_owners[free_idx]);
+    g_stock_owners[free_idx].in_use = 1;
+    strncpy_s(g_stock_owners[free_idx].salt, sizeof g_stock_owners[0].salt, key, _TRUNCATE);
+    return &g_stock_owners[free_idx];
+}
+
+static int hud_recompute_stock_masks_locked(void)
+{
+    uint32_t prev_hide = g_stock_hide_mask;
+    uint32_t prev_show = g_stock_show_mask;
+    uint32_t prev_sp_hide = g_stock_special_hide;
+    uint32_t prev_sp_show = g_stock_special_show;
+    uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
+    int i, cleared;
+    for (i = 0; i < SH_HUD_MAX_OWNERS; i++) {
+        if (!g_stock_owners[i].in_use) continue;
+        hide    |= g_stock_owners[i].hide;
+        show    |= g_stock_owners[i].show;
+        sp_hide |= g_stock_owners[i].sp_hide;
+        sp_show |= g_stock_owners[i].sp_show;
+    }
+    /* Hide takes precedence if any active owner hides a widget. */
+    show &= ~hide;
+    sp_show &= ~sp_hide;
+    cleared = ((prev_hide & ~hide) != 0) ||
+              ((prev_show & ~show) != 0) ||
+              ((prev_sp_hide & ~sp_hide) != 0) ||
+              ((prev_sp_show & ~sp_show) != 0);
+    g_stock_unhide_el |= (prev_hide & ~hide);
+    g_stock_unhide_sp |= (prev_sp_hide & ~sp_hide);
+    g_stock_unhide_el &= ~hide;
+    g_stock_unhide_sp &= ~sp_hide;
+    g_stock_hide_mask = hide;
+    g_stock_show_mask = show;
+    g_stock_special_hide = sp_hide;
+    g_stock_special_show = sp_show;
+    if (hide || show || sp_hide || sp_show) g_stock_ever_modified = 1;
+    if (cleared) InterlockedExchange(&g_stock_restore_pending, 1);
+    return cleared;
+}
+
+void sh_script_hud_clear_owner(const char *salt)
+{
+    int cleared = 0;
+    AcquireSRWLockExclusive(&g_hud_lock);
+    {
+        sh_hud_mask_owner *ow = hud_find_owner_locked(salt, 0);
+        if (ow) {
+            memset(ow, 0, sizeof *ow);
+            cleared = hud_recompute_stock_masks_locked();
+        }
+    }
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    (void)cleared;
+}
 
 /* Play-mode interactive cursor state (zero DirectInput mutation; reset on map_end). */
 static volatile LONG  g_cursor_enabled;
@@ -140,6 +226,7 @@ void sh_script_hud_reset(void)
     AcquireSRWLockExclusive(&g_hud_lock);
     g_nfront = 0;
     g_nd3d_front = 0;
+    memset(g_stock_owners, 0, sizeof g_stock_owners);
     if (g_stock_ever_modified || g_stock_hide_mask || g_stock_show_mask ||
         g_stock_special_hide || g_stock_special_show) {
         g_stock_unhide_el |= g_stock_hide_mask;
@@ -854,22 +941,20 @@ static int l_hud_set_stock_mask(lua_State *L)
     uint32_t show = (uint32_t)luaL_optinteger(L, 2, 0);
     uint32_t sp_hide = (uint32_t)luaL_optinteger(L, 3, 0);
     uint32_t sp_show = (uint32_t)luaL_optinteger(L, 4, 0);
-    int cleared;
+    const char *owner = hud_owner_key(L);
+    int cleared = 0;
     AcquireSRWLockExclusive(&g_hud_lock);
-    cleared = ((g_stock_hide_mask & ~hide) != 0) ||
-              ((g_stock_show_mask & ~show) != 0) ||
-              ((g_stock_special_hide & ~sp_hide) != 0) ||
-              ((g_stock_special_show & ~sp_show) != 0);
-    g_stock_unhide_el |= (g_stock_hide_mask & ~hide);
-    g_stock_unhide_sp |= (g_stock_special_hide & ~sp_hide);
-    g_stock_unhide_el &= ~hide;
-    g_stock_unhide_sp &= ~sp_hide;
-    g_stock_hide_mask = hide;
-    g_stock_show_mask = show;
-    g_stock_special_hide = sp_hide;
-    g_stock_special_show = sp_show;
-    if (hide || show || sp_hide || sp_show) g_stock_ever_modified = 1;
-    if (cleared) InterlockedExchange(&g_stock_restore_pending, 1);
+    {
+        sh_hud_mask_owner *ow = hud_find_owner_locked(owner, (hide || show || sp_hide || sp_show) ? 1 : 0);
+        if (ow) {
+            ow->hide = hide;
+            ow->show = show;
+            ow->sp_hide = sp_hide;
+            ow->sp_show = sp_show;
+            if (!ow->hide && !ow->show && !ow->sp_hide && !ow->sp_show) memset(ow, 0, sizeof *ow);
+        }
+        cleared = hud_recompute_stock_masks_locked();
+    }
     ReleaseSRWLockExclusive(&g_hud_lock);
 #ifndef SH_SCRIPT_PURE
     if (hide || show || sp_hide || sp_show || cleared) want_stock_hud_hook();
@@ -881,42 +966,36 @@ static int l_hud_hide_widget(lua_State *L)
 {
     const char *name = luaL_checkstring(L, 1);
     int hidden = lua_isnoneornil(L, 2) ? 1 : lua_toboolean(L, 2);
+    const char *owner = hud_owner_key(L);
     uint32_t mask = 0;
     int is_special = 0;
-    int cleared = 0;
     if (!sh_script_hud_widget_bit(name, &mask, &is_special)) {
         lua_pushboolean(L, 0);
         return 1;
     }
     AcquireSRWLockExclusive(&g_hud_lock);
-    if (is_special) {
-        if (hidden) {
-            g_stock_special_hide |= mask;
-            g_stock_special_show &= ~mask;
-            g_stock_unhide_sp &= ~mask;
-            g_stock_ever_modified = 1;
-        } else {
-            if ((g_stock_special_hide & mask) != 0) {
-                cleared = 1;
-                g_stock_unhide_sp |= mask;
+    {
+        sh_hud_mask_owner *ow = hud_find_owner_locked(owner, hidden ? 1 : 0);
+        if (ow) {
+            if (is_special) {
+                if (hidden) {
+                    ow->sp_hide |= mask;
+                    ow->sp_show &= ~mask;
+                } else {
+                    ow->sp_hide &= ~mask;
+                }
+            } else {
+                if (hidden) {
+                    ow->hide |= mask;
+                    ow->show &= ~mask;
+                } else {
+                    ow->hide &= ~mask;
+                }
             }
-            g_stock_special_hide &= ~mask;
+            if (!ow->hide && !ow->show && !ow->sp_hide && !ow->sp_show) memset(ow, 0, sizeof *ow);
         }
-    } else {
-        if (hidden) {
-            g_stock_hide_mask |= mask;
-            g_stock_show_mask &= ~mask;
-            g_stock_unhide_el &= ~mask;
-            g_stock_ever_modified = 1;
-        } else {
-            if ((g_stock_hide_mask & mask) != 0) {
-                cleared = 1;
-                g_stock_unhide_el |= mask;
-            }
-            g_stock_hide_mask &= ~mask;
-        }
+        (void)hud_recompute_stock_masks_locked();
     }
-    if (cleared) InterlockedExchange(&g_stock_restore_pending, 1);
     ReleaseSRWLockExclusive(&g_hud_lock);
 #ifndef SH_SCRIPT_PURE
     want_stock_hud_hook();
@@ -1159,6 +1238,7 @@ void sh_script_hud_register(void)
     g_hud_registered = 1;
     sh_script_api_add_rows(k_api_hud, K_API_HUD_COUNT);
     sh_script_api_add_closer(sh_script_hud_reset);
+    sh_script_api_add_mod_closer(sh_script_hud_clear_owner);
     sh_script_api_add_ticker(sh_script_hud_tick);
 }
 

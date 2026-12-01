@@ -66,6 +66,18 @@ typedef struct fake_ent {
     sh_weapon_state_info weap_state;
     char removed_weapon[128];
     int  remove_calls;
+    /* Inventory, perks, deferred non-instant swap tracking */
+    char inv_weapons[8][128];
+    int  ninv_weapons;
+    char avail_perks[8][128];
+    int  navail_perks;
+    char active_perks[8][128];
+    int  nactive_perks;
+    int  defer_noninstant_swap;
+    int  ammo_for_calls;
+    char last_ammo_for_wep[128];
+    int  last_ammo_for_clip;
+    int  last_ammo_for_reserve;
 } fake_ent;
 
 static fake_ent g_ents[4];
@@ -148,14 +160,38 @@ static int w_weapon_state(void *e, sh_weapon_state_info *out)
     return 1;
 }
 
+static void fake_inv_add(fake_ent *f, const char *d)
+{
+    int i;
+    if (!f || !d || !d[0]) return;
+    for (i = 0; i < f->ninv_weapons; i++) {
+        if (!_stricmp(f->inv_weapons[i], d)) return;
+    }
+    if (f->ninv_weapons < 8) {
+        strncpy_s(f->inv_weapons[f->ninv_weapons++], 128, d, _TRUNCATE);
+    }
+}
+
 static int w_remove_weapon(void *e, const char *decl_name, void *decl_ptr)
 {
     fake_ent *f = (fake_ent *)e;
+    int i, found = 0;
     (void)decl_ptr;
     if (!f) return 0;
     f->remove_calls++;
     strncpy_s(f->removed_weapon, sizeof f->removed_weapon, decl_name ? decl_name : "", _TRUNCATE);
-    return 1;
+    if (decl_name && decl_name[0]) {
+        for (i = 0; i < f->ninv_weapons; i++) {
+            if (!_stricmp(f->inv_weapons[i], decl_name)) {
+                memmove(&f->inv_weapons[i], &f->inv_weapons[i + 1],
+                        (size_t)(f->ninv_weapons - i - 1) * sizeof f->inv_weapons[0]);
+                f->ninv_weapons--;
+                found = 1;
+                break;
+            }
+        }
+    }
+    return found || !f->ninv_weapons ? 1 : 0;
 }
 
 /* Weapon & idHands fake ops */
@@ -171,7 +207,63 @@ static int w_give(void *e, const char *d)
 {
     fake_ent *f = (fake_ent *)e;
     strncpy_s(f->given, sizeof f->given, d, _TRUNCATE);
+    fake_inv_add(f, d);
     return 1;
+}
+
+static int w_has_weapon(void *e, const char *d)
+{
+    fake_ent *f = (fake_ent *)e;
+    int i;
+    if (!f || !d || !d[0]) return 0;
+    for (i = 0; i < f->ninv_weapons; i++) {
+        if (!_stricmp(f->inv_weapons[i], d)) return 1;
+    }
+    return 0;
+}
+
+static int w_weapons(void *e, char (*out)[256], int max_items)
+{
+    fake_ent *f = (fake_ent *)e;
+    int i, n = 0;
+    if (!f || !out || max_items <= 0) return 0;
+    for (i = 0; i < f->ninv_weapons && n < max_items; i++) {
+        strncpy_s(out[n++], 256, f->inv_weapons[i], _TRUNCATE);
+    }
+    return n;
+}
+
+static int w_set_ammo_for(void *e, const char *wep_decl, const char *ammo_name, int amount)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !wep_decl || !wep_decl[0] || amount < 0) return 0;
+    f->ammo_for_calls++;
+    strncpy_s(f->last_ammo_for_wep, sizeof f->last_ammo_for_wep, wep_decl, _TRUNCATE);
+    if (ammo_name && !_stricmp(ammo_name, "reserve")) f->last_ammo_for_reserve = amount;
+    else f->last_ammo_for_clip = amount;
+    return 1;
+}
+
+static int w_has_perk(void *e, const char *d)
+{
+    fake_ent *f = (fake_ent *)e;
+    int i;
+    if (!f || !d || !d[0]) return 0;
+    for (i = 0; i < f->navail_perks; i++) {
+        if (!_stricmp(f->avail_perks[i], d)) return 1;
+    }
+    return 0;
+}
+
+static int w_perk_active(void *e, const char *d)
+{
+    fake_ent *f = (fake_ent *)e;
+    int i;
+    if (!f || !d || !d[0]) return 0;
+    for (i = 0; i < f->nactive_perks; i++) {
+        if (!_stricmp(f->active_perks[i], d)) return 1;
+    }
+    return 0;
 }
 
 static int w_select(void *e, const char *d)
@@ -298,7 +390,15 @@ static int w_swap_variant(void *e, const char *decl_name, int instant, int give,
     f->last_swap_instant = instant;
     f->last_swap_give = give;
     f->last_swap_take_old = take_old;
-    if (give) strncpy_s(f->given, sizeof f->given, decl_name, _TRUNCATE);
+    if (give) {
+        strncpy_s(f->given, sizeof f->given, decl_name, _TRUNCATE);
+        fake_inv_add(f, decl_name);
+    }
+    if (f->defer_noninstant_swap && !instant) {
+        /* Keep outgoing f->weapon active until the test flips it to simulate
+         * asynchronous bringdown -> bringup. */
+        return 1;
+    }
     strncpy_s(f->weapon, sizeof f->weapon, decl_name, _TRUNCATE);
     /* Simulate engine resetting new weapon's clip to full unless caller restores it */
     f->clip_ammo = f->clip_max;
@@ -316,12 +416,18 @@ static int w_muzzle(void *e, int slot, float out_pos[3], float out_fwd[3])
 }
 
 static const char *g_src;
+static const char *g_src_a;
+static const char *g_src_b;
 static int src_list(void *c, const char *s, sh_script_file_fn fn, void *fc) { (void)c; (void)s; fn(fc, "main.lua"); return 1; }
 static int src_read(void *c, const char *s, const char *r, char **out, size_t *len)
 {
-    (void)c; (void)s;
+    const char *body = g_src;
+    (void)c;
     if (!r || strcmp(r, "main.lua")) return 0;
-    *out = _strdup(g_src); *len = strlen(g_src);
+    if (s && g_src_a && strcmp(s, "hud_mod_a") == 0) body = g_src_a;
+    else if (s && g_src_b && strcmp(s, "hud_mod_b") == 0) body = g_src_b;
+    if (!body) return 0;
+    *out = _strdup(body); *len = strlen(body);
     return 1;
 }
 static void src_rel(void *c, char *p) { (void)c; free(p); }
@@ -373,6 +479,14 @@ static void init_fake_world(void)
     g_ents[0].meshes[2].slot = SH_HANDS_SLOT_LEFT;  strcpy_s(g_ents[0].meshes[2].name, 64, "blade_left");   g_ents[0].meshes[2].visible = 1;
     g_ents[0].meshes[3].slot = SH_HANDS_SLOT_HANDS; strcpy_s(g_ents[0].meshes[3].name, 64, "sleeve_armor"); g_ents[0].meshes[3].visible = 1;
 
+    fake_inv_add(&g_ents[0], "weapon/player/heavy_cannon");
+    fake_inv_add(&g_ents[0], "weapon/player/pistol");
+    strcpy_s(g_ents[0].avail_perks[0], 128, "perk/player/weapons/heavy_cannon/scope");
+    strcpy_s(g_ents[0].avail_perks[1], 128, "perk/player/weapons/heavy_cannon/missiles");
+    g_ents[0].navail_perks = 2;
+    strcpy_s(g_ents[0].active_perks[0], 128, "perk/player/weapons/heavy_cannon/scope");
+    g_ents[0].nactive_perks = 1;
+
     /* Entity 1: idAI2 (for wrong-kind typed-handle refusal & combat hitscan target) */
     g_ents[1].id = 2;
     g_ents[1].alive = 1;
@@ -414,6 +528,11 @@ static const char *k_c_api_script =
     "    assert_wrong_kind(function() e:swap_weapon_variant(native('weapon/player/shotgun')) end, 'swap_weapon_variant')\n"
     "    assert_wrong_kind(function() e:weapon_muzzle_pos() end, 'weapon_muzzle_pos')\n"
     "    assert_wrong_kind(function() e:weapon_state() end, 'weapon_state')\n"
+    "    assert_wrong_kind(function() e:has_weapon(native('weapon/player/pistol')) end, 'has_weapon')\n"
+    "    assert_wrong_kind(function() e:weapons() end, 'weapons')\n"
+    "    assert_wrong_kind(function() e:take_weapon(native('weapon/player/pistol')) end, 'take_weapon')\n"
+    "    assert_wrong_kind(function() e:has_perk(native('perk/player/weapons/heavy_cannon/scope')) end, 'has_perk')\n"
+    "    assert_wrong_kind(function() e:perk_active(native('perk/player/weapons/heavy_cannon/scope')) end, 'perk_active')\n"
     "end)\n"
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
@@ -965,6 +1084,147 @@ static void run_seams_tests(const sh_script_source *src)
     sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
+static const char *k_inv_perk_swap_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    local ply = players()[1]\n"
+    "    assert(ply ~= nil)\n"
+    "    -- Inventory queries & take_weapon\n"
+    "    assert(ply:has_weapon(native('weapon/player/heavy_cannon')) == true)\n"
+    "    assert(ply:has_weapon(native('weapon/player/pistol')) == true)\n"
+    "    assert(ply:has_weapon(native('weapon/player/bfg')) == false)\n"
+    "    local list = ply:weapons()\n"
+    "    assert(type(list) == 'table' and #list == 2)\n"
+    "    assert(list[1] == 'weapon/player/heavy_cannon' and list[2] == 'weapon/player/pistol')\n"
+    "    assert(ply:take_weapon(native('weapon/player/pistol')) == true)\n"
+    "    assert(ply:has_weapon(native('weapon/player/pistol')) == false)\n"
+    "    list = ply:weapons()\n"
+    "    assert(#list == 1 and list[1] == 'weapon/player/heavy_cannon')\n"
+    "\n"
+    "    -- Perk queries\n"
+    "    assert(ply:has_perk(native('perk/player/weapons/heavy_cannon/scope')) == true)\n"
+    "    assert(ply:has_perk(native('perk/player/weapons/heavy_cannon/missiles')) == true)\n"
+    "    assert(ply:has_perk(native('perk/player/weapons/shotgun/burst')) == false)\n"
+    "    assert(ply:perk_active(native('perk/player/weapons/heavy_cannon/scope')) == true)\n"
+    "    assert(ply:perk_active(native('perk/player/weapons/heavy_cannon/missiles')) == false)\n"
+    "\n"
+    "    -- Non-instant variant swap: must write ammo to target & defer submesh/action\n"
+    "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_b'), {\n"
+    "        instant = false,\n"
+    "        preserve_ammo = true,\n"
+    "        take_old = false,\n"
+    "        submeshes = { mod_scope = true, mod_missiles = false },\n"
+    "        action = 'mod_swap',\n"
+    "    }) == true)\n"
+    "end)\n";
+
+static const char *k_hud_owner_a_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    ui.hide_widget('reticle', true)\n"
+    "    after(1.5, function()\n"
+    "        ui.hide_widget('reticle', false)\n"
+    "    end)\n"
+    "end)\n";
+
+static const char *k_hud_owner_b_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    ui.hide_widget('reticle', true)\n"
+    "    after(2.5, function()\n"
+    "        error('simulated mod b crash')\n"
+    "    end)\n"
+    "end)\n";
+
+static void run_inventory_perk_swap_hud_tests(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "weap_inv_perk", "Weapon Inv Perk Test" };
+    sh_script_mod_desc hud_mods[2] = {
+        { "hud_mod_a", "HUD Owner A" },
+        { "hud_mod_b", "HUD Owner B" }
+    };
+    uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
+
+    /* 1. Inventory, perks, and deferred non-instant variant swap */
+    init_fake_world();
+    g_ents[0].defer_noninstant_swap = 1;
+    g_src = k_inv_perk_swap_script;
+    g_src_a = NULL;
+    g_src_b = NULL;
+
+    CHECK(sh_script_map_start(&mod, 1, src, 500, 0.0) == 1);
+    if (sh_script_status("weap_inv_perk") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_inv_perk");
+        printf("FAIL weap_inv_perk stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+        g_fail = 1;
+    }
+    CHECK(sh_script_status("weap_inv_perk") == SH_SCRIPT_RUNNING);
+    /* Clip + reserve ammo were applied directly to the target weapon via set_weapon_ammo_for */
+    CHECK(g_ents[0].ammo_for_calls == 2);
+    CHECK(strcmp(g_ents[0].last_ammo_for_wep, "weapon/player/heavy_cannon_b") == 0);
+    CHECK(g_ents[0].last_ammo_for_clip == 18);
+    CHECK(g_ents[0].last_ammo_for_reserve == 90);
+    /* Outgoing weapon is STILL active -> submeshes & hands action MUST NOT be mutated yet */
+    CHECK(strcmp(g_ents[0].weapon, "weapon/player/heavy_cannon") == 0);
+    CHECK(g_ents[0].meshes[0].visible == 1); /* mod_missiles still visible */
+    CHECK(g_ents[0].meshes[1].visible == 0); /* mod_scope still hidden */
+    CHECK(g_ents[0].hands_pending_action == 0);
+    CHECK(sh_script_weapon_pending_swaps() == 1);
+
+    /* Tick 1 while outgoing weapon is still active: still deferred */
+    sh_script_tick(1.0, 0.016);
+    CHECK(g_ents[0].meshes[0].visible == 1);
+    CHECK(g_ents[0].meshes[1].visible == 0);
+    CHECK(g_ents[0].hands_pending_action == 0);
+    CHECK(sh_script_weapon_pending_swaps() == 1);
+
+    /* Now engine completes bringup to heavy_cannon_b -> Tick 2 applies submeshes & action */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon_b");
+    sh_script_tick(2.0, 0.016);
+    CHECK(sh_script_weapon_pending_swaps() == 0);
+    CHECK(g_ents[0].meshes[0].visible == 0); /* mod_missiles hidden */
+    CHECK(g_ents[0].meshes[1].visible == 1); /* mod_scope shown */
+    CHECK(g_ents[0].hands_pending_action == 11); /* bringup / mod_swap */
+
+    /* Map end restores tracked submeshes and clears state */
+    sh_script_map_end();
+    CHECK(g_ents[0].meshes[0].visible == 1);
+    CHECK(g_ents[0].meshes[1].visible == 0);
+    CHECK(sh_script_weapon_pending_swaps() == 0);
+
+    /* 2. Multi-mod ui.hide_widget('reticle', ...) isolation & crash teardown */
+    init_fake_world();
+    g_src = NULL;
+    g_src_a = k_hud_owner_a_script;
+    g_src_b = k_hud_owner_b_script;
+
+    CHECK(sh_script_map_start(hud_mods, 2, src, 600, 0.0) == 2);
+    sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    CHECK((hide & 0x8u) == 0x8u);
+
+    /* t = 1.0: both mods still hide reticle */
+    sh_script_tick(1.0, 0.016);
+    sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    CHECK((hide & 0x8u) == 0x8u);
+
+    /* t = 2.0: mod A unhides reticle, but mod B still hides it -> MUST remain hidden */
+    sh_script_tick(2.0, 0.016);
+    sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    CHECK((hide & 0x8u) == 0x8u);
+
+    /* t = 3.0: mod B errors and closes -> its hidden bits MUST clear automatically */
+    sh_script_tick(3.0, 0.016);
+    CHECK(sh_script_status("hud_mod_a") == SH_SCRIPT_RUNNING);
+    CHECK(sh_script_status("hud_mod_b") == SH_SCRIPT_STOPPED);
+    sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    CHECK((hide & 0x8u) == 0u);
+
+    sh_script_map_end();
+    g_src_a = NULL;
+    g_src_b = NULL;
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -1007,6 +1267,11 @@ int main(void)
     weng.weapon_muzzle_pos = w_muzzle;
     weng.weapon_state = w_weapon_state;
     weng.remove_weapon = w_remove_weapon;
+    weng.has_weapon = w_has_weapon;
+    weng.weapons = w_weapons;
+    weng.set_weapon_ammo_for = w_set_ammo_for;
+    weng.has_perk = w_has_perk;
+    weng.perk_active = w_perk_active;
 
     ceng.decl = c_decl;
     ceng.actor_damage_ex = c_actor_damage_ex;
@@ -1025,6 +1290,7 @@ int main(void)
     run_c_api_tests(&src);
     run_lua_kit_tests(&src);
     run_seams_tests(&src);
+    run_inventory_perk_swap_hud_tests(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

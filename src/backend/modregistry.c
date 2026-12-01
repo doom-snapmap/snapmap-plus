@@ -534,6 +534,319 @@ char *sh_modregistry_append_flags(const char *text, size_t len, const sh_mr_flag
     return mr_done(&b, out_len);
 }
 
+/* ------------------------------------------------------------------ weapon inspectors & snapWeaponFamily */
+
+static const char *const MR_WPN_FAMILY_STOCK[] = {
+    "WEAPON_FAMILY_NONE",
+    "WEAPON_FAMILY_COMBAT_SHOTGUN",
+    "WEAPON_FAMILY_SUPER_SHOTGUN",
+    "WEAPON_FAMILY_PLASMA_RIFLE",
+    "WEAPON_FAMILY_ROCKET_LAUNCHER",
+    "WEAPON_FAMILY_HEAVY_ASSAULT_RIFLE",
+    "WEAPON_FAMILY_POWER_WEAPONS",
+    "WEAPON_FAMILY_CHAINGUN",
+    "WEAPON_FAMILY_REPEATER",
+    "WEAPON_FAMILY_VORTEX_RIFLE",
+    "WEAPON_FAMILY_FLARE_RIFLE",
+    "WEAPON_FAMILY_LIGHTNING_GUN",
+    "WEAPON_FAMILY_GAUSS_RIFLE",
+    "WEAPON_FAMILY_BFG",
+    "WEAPON_FAMILY_PISTOL",
+    "WEAPON_FAMILY_STATIC_RIFLE",
+    "WEAPON_FAMILY_CHAINSAW",
+};
+
+int sh_modregistry_weapon_family_stock(const char *word, size_t n)
+{
+    size_t i;
+    if (!word || !n) return 1;
+    if (n == 2 && word[0] == '-' && word[1] == '1') return 1;
+    for (i = 0; i < sizeof MR_WPN_FAMILY_STOCK / sizeof MR_WPN_FAMILY_STOCK[0]; ++i)
+        if (strlen(MR_WPN_FAMILY_STOCK[i]) == n && !_strnicmp(word, MR_WPN_FAMILY_STOCK[i], n)) return 1;
+    if (n < 11 && strspn(word, "0123456789") >= n) {
+        char nb[16];
+        unsigned long v;
+        memcpy(nb, word, n);
+        nb[n] = 0;
+        v = strtoul(nb, NULL, 10);
+        if (v < (1ul << SH_MR_WPN_BIT_FIRST)) return 1;
+        return 0;
+    }
+    return 0;
+}
+
+static int mr_wpn_family_key_field(const char *t, const mr_tok *k)
+{
+    return mr_word_is(t, k, "snapWeaponFamily") || mr_word_is(t, k, "weaponFamily");
+}
+
+static void mr_wpn_family_scan(const char *text, size_t len,
+                               void (*fn)(void *ctx, const char *tok, size_t n), void *ctx)
+{
+    size_t pos = 0;
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text) return;
+    for (;;) {
+        mr_tok k = mr_next(text, len, &pos);
+        if (k.kind == MT_END) break;
+        if (prev.kind == MT_EQ && mr_wpn_family_key_field(text, &prev2)) {
+            if (k.kind == MT_STR && k.n >= 2) {
+                size_t i = k.at + 1, e = k.at + k.n - 1;
+                while (i < e) {
+                    size_t s, m;
+                    while (i < e && (text[i] == ' ' || text[i] == '\t')) i++;
+                    s = i;
+                    while (i < e && text[i] != ' ' && text[i] != '\t') i++;
+                    m = i - s;
+                    if (m && !sh_modregistry_weapon_family_stock(text + s, m)) fn(ctx, text + s, m);
+                }
+            } else if (k.kind == MT_WORD && k.n > 0) {
+                if (!sh_modregistry_weapon_family_stock(text + k.at, k.n)) fn(ctx, text + k.at, k.n);
+            }
+        }
+        prev2 = prev;
+        prev = k;
+    }
+}
+
+char *sh_modregistry_rewrite_weapon_families(const char *text, size_t len, const char *const *from,
+                                             const unsigned *to, int n, size_t *out_len)
+{
+    size_t pos = 0, copied = 0;
+    int changed = 0;
+    mr_buf b = { NULL, 0, 0, 0 };
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text || !from || !to || n <= 0) return NULL;
+    for (;;) {
+        mr_tok k = mr_next(text, len, &pos);
+        if (k.kind == MT_END) break;
+        if (prev.kind == MT_EQ && mr_wpn_family_key_field(text, &prev2)) {
+            if (k.kind == MT_STR && k.n >= 2) {
+                size_t i = k.at + 1, e = k.at + k.n - 1;
+                while (i < e) {
+                    size_t s, m;
+                    int q;
+                    while (i < e && (text[i] == ' ' || text[i] == '\t')) i++;
+                    s = i;
+                    while (i < e && text[i] != ' ' && text[i] != '\t') i++;
+                    m = i - s;
+                    if (!m) continue;
+                    for (q = 0; q < n; ++q) {
+                        if (from[q] && strlen(from[q]) == m && !_strnicmp(text + s, from[q], m)) {
+                            char w[16];
+                            size_t wl;
+                            _snprintf_s(w, sizeof w, _TRUNCATE, "%u", to[q]);
+                            wl = strlen(w);
+                            if (wl != m || memcmp(text + s, w, m) != 0) {
+                                mr_put(&b, text + copied, s - copied);
+                                mr_put(&b, w, wl);
+                                copied = i;
+                                changed = 1;
+                            }
+                            break;
+                        }
+                    }
+                }
+            } else if (k.kind == MT_WORD && k.n > 0) {
+                int q;
+                for (q = 0; q < n; ++q) {
+                    if (from[q] && strlen(from[q]) == k.n && !_strnicmp(text + k.at, from[q], k.n)) {
+                        char w[20];
+                        _snprintf_s(w, sizeof w, _TRUNCATE, "\"%u\"", to[q]);
+                        mr_put(&b, text + copied, k.at - copied);
+                        mr_puts(&b, w);
+                        copied = k.at + k.n;
+                        changed = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        prev2 = prev;
+        prev = k;
+    }
+    if (!changed) { free(b.p); return NULL; }
+    mr_put(&b, text + copied, len - copied);
+    return mr_done(&b, out_len);
+}
+
+/* Append every string in `vals[0..n)` to `list` without deduplicating `vals` (keeps parallel arrays aligned). */
+static char *mr_append_raw_list(const char *text, size_t len, const char *list, const char *const *vals, int n,
+                                size_t *out_len)
+{
+    size_t open, close, pos, line_start, num_at = 0, num_len = 0;
+    int count = 0, k, num = -1, inline_close;
+    char indent[64];
+    mr_buf b = { NULL, 0, 0, 0 }, items = { NULL, 0, 0, 0 };
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text || !list || !vals || n <= 0 || !mr_find_block(text, len, 0, len, list, 2, &open, &close)) return NULL;
+    indent[0] = 0;
+    pos = open + 1;
+    for (;;) {
+        mr_tok t = mr_next(text, close, &pos);
+        if (t.kind == MT_END) break;
+        if (t.kind == MT_WORD && prev.kind == MT_EQ && mr_word_is(text, &prev2, "num")) {
+            num_at = t.at;
+            num_len = t.n;
+            num = atoi(text + t.at);
+        }
+        if (t.kind == MT_WORD && t.n > 5 && !_strnicmp(text + t.at, "item[", 5)) {
+            size_t s = t.at;
+            count++;
+            while (s > open && text[s - 1] != '\n') s--;
+            if (t.at - s < sizeof indent) { memcpy(indent, text + s, t.at - s); indent[t.at - s] = 0; }
+        }
+        prev2 = prev;
+        prev = t;
+    }
+    if (!indent[0]) {
+        size_t s = close;
+        while (s > open && text[s - 1] != '\n') s--;
+        if (close - s + 1 < sizeof indent) { memcpy(indent, text + s, close - s); indent[close - s] = '\t'; indent[close - s + 1] = 0; }
+    }
+    line_start = close;
+    while (line_start > open && text[line_start - 1] != '\n') line_start--;
+    for (pos = line_start; pos < close; ++pos)
+        if (text[pos] != ' ' && text[pos] != '\t') { line_start = close; break; }
+    if (num < 0) num = count;
+    inline_close = line_start == close && (close == 0 || text[close - 1] != '\n');
+    for (k = 0; k < n; ++k) {
+        const char *v = vals[k] ? vals[k] : "";
+        char line[640];
+        if (inline_close) _snprintf_s(line, sizeof line, _TRUNCATE, "item[%d] = \"%s\"; ", num + k, v);
+        else _snprintf_s(line, sizeof line, _TRUNCATE, "%sitem[%d] = \"%s\";\n", indent, num + k, v);
+        mr_puts(&items, line);
+    }
+    if (items.oom) { free(items.p); return NULL; }
+    if (num_at && num_at < line_start) {
+        char nb[16];
+        _snprintf_s(nb, sizeof nb, _TRUNCATE, "%d", num + n);
+        mr_put(&b, text, num_at);
+        mr_puts(&b, nb);
+        mr_put(&b, text + num_at + num_len, line_start - (num_at + num_len));
+    } else mr_put(&b, text, line_start);
+    mr_put(&b, items.p, items.n);
+    free(items.p);
+    mr_put(&b, text + line_start, len - line_start);
+    return mr_done(&b, out_len);
+}
+
+char *sh_modregistry_append_weapons(const char *text, size_t len, const sh_mr_weapon *weapons, int n,
+                                    size_t *out_len)
+{
+    size_t v_open, v_close, cur_len = 0, next_len = 0;
+    const char **inv = NULL, **disp = NULL, **desc = NULL;
+    char *cur = NULL, *next = NULL;
+    int k, m = 0;
+    if (!text || !weapons || n <= 0) return NULL;
+    if (!mr_find_block(text, len, 0, len, "validInventoryItems", 2, &v_open, &v_close)) return NULL;
+    inv = (const char **)calloc((size_t)n, sizeof *inv);
+    disp = (const char **)calloc((size_t)n, sizeof *disp);
+    desc = (const char **)calloc((size_t)n, sizeof *desc);
+    if (!inv || !disp || !desc) { free((void *)inv); free((void *)disp); free((void *)desc); return NULL; }
+    for (k = 0; k < n; ++k) {
+        const char *wn = weapons[k].weapon;
+        size_t l = wn ? strlen(wn) : 0, at;
+        int held = 0, d;
+        if (!l) continue;
+        for (at = v_open; at + l + 2 <= v_close && !held; ++at)
+            held = text[at] == '"' && text[at + l + 1] == '"' && !_strnicmp(text + at + 1, wn, l);
+        for (d = 0; d < m && !held; ++d) held = !_stricmp(inv[d], wn);
+        if (held) continue;
+        inv[m] = wn;
+        disp[m] = (weapons[k].display_name && weapons[k].display_name[0]) ? weapons[k].display_name : wn;
+        desc[m] = (weapons[k].description && weapons[k].description[0]) ? weapons[k].description : "";
+        m++;
+    }
+    if (!m) { free((void *)inv); free((void *)disp); free((void *)desc); return NULL; }
+    cur = mr_append_raw_list(text, len, "validInventoryItems", inv, m, &cur_len);
+    if (cur) {
+        next = mr_append_raw_list(cur, cur_len, "displayNames", disp, m, &next_len);
+        if (next) { free(cur); cur = next; cur_len = next_len; }
+        next = mr_append_raw_list(cur, cur_len, "descriptionList", desc, m, &next_len);
+        if (next) { free(cur); cur = next; cur_len = next_len; }
+    }
+    free((void *)inv);
+    free((void *)disp);
+    free((void *)desc);
+    if (cur && out_len) *out_len = cur_len;
+    return cur;
+}
+
+char *sh_modregistry_append_weapon_spawners(const char *text, size_t len, const sh_mr_weapon *weapons, int n,
+                                            size_t *out_len)
+{
+    size_t open, close, pos, line_start, num_at = 0, num_len = 0;
+    int count = 0, added = 0, k, num = -1;
+    char indent[64];
+    mr_buf b = { NULL, 0, 0, 0 }, items = { NULL, 0, 0, 0 };
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text || !weapons || n <= 0 || !mr_find_block(text, len, 0, len, "validSpawnables", 2, &open, &close)) return NULL;
+    indent[0] = 0;
+    pos = open + 1;
+    for (;;) {
+        mr_tok t = mr_next(text, close, &pos);
+        if (t.kind == MT_END) break;
+        if (t.kind == MT_WORD && prev.kind == MT_EQ && mr_word_is(text, &prev2, "num")) {
+            num_at = t.at;
+            num_len = t.n;
+            num = atoi(text + t.at);
+        }
+        if (t.kind == MT_WORD && t.n > 5 && !_strnicmp(text + t.at, "item[", 5)) {
+            size_t s = t.at;
+            count++;
+            while (s > open && text[s - 1] != '\n') s--;
+            if (t.at - s < sizeof indent) { memcpy(indent, text + s, t.at - s); indent[t.at - s] = 0; }
+        }
+        prev2 = prev;
+        prev = t;
+    }
+    if (!indent[0]) {
+        size_t s = close;
+        while (s > open && text[s - 1] != '\n') s--;
+        if (close - s + 1 < sizeof indent) { memcpy(indent, text + s, close - s); indent[close - s] = '\t'; indent[close - s + 1] = 0; }
+    }
+    line_start = close;
+    while (line_start > open && text[line_start - 1] != '\n') line_start--;
+    for (pos = line_start; pos < close; ++pos)
+        if (text[pos] != ' ' && text[pos] != '\t') return NULL;
+    if (num < 0) num = count;
+    for (k = 0; k < n; ++k) {
+        const char *es = weapons[k].entity_static;
+        const char *ep, *dn;
+        size_t l = es ? strlen(es) : 0, at;
+        int held = 0, d;
+        char line[1024];
+        if (!l) continue;
+        for (at = open; at + l + 2 <= close && !held; ++at)
+            held = text[at] == '"' && text[at + l + 1] == '"' && !_strnicmp(text + at + 1, es, l);
+        for (d = 0; d < k && !held; ++d)
+            held = weapons[d].entity_static && !_stricmp(weapons[d].entity_static, es);
+        if (held) continue;
+        ep = (weapons[k].entity_pinata && weapons[k].entity_pinata[0]) ? weapons[k].entity_pinata : es;
+        dn = (weapons[k].display_name && weapons[k].display_name[0]) ? weapons[k].display_name :
+             (weapons[k].weapon && weapons[k].weapon[0] ? weapons[k].weapon : es);
+        _snprintf_s(line, sizeof line, _TRUNCATE,
+                    "%sitem[%d] = {\n%s\tdisplayName = \"%s\";\n%s\tentityStatic = \"%s\";\n"
+                    "%s\tentityPinata = \"%s\";\n%s}\n",
+                    indent, num + added, indent, dn, indent, es, indent, ep, indent);
+        mr_puts(&items, line);
+        added++;
+    }
+    if (!added || items.oom) { free(items.p); return NULL; }
+    if (num_at && num_at < line_start) {
+        char nb[16];
+        _snprintf_s(nb, sizeof nb, _TRUNCATE, "%d", num + added);
+        mr_put(&b, text, num_at);
+        mr_puts(&b, nb);
+        mr_put(&b, text + num_at + num_len, line_start - (num_at + num_len));
+    } else mr_put(&b, text, line_start);
+    mr_put(&b, items.p, items.n);
+    free(items.p);
+    mr_put(&b, text + line_start, len - line_start);
+    return mr_done(&b, out_len);
+}
+
 /* ------------------------------------------------------------------ generation */
 
 static void mr_line(sh_mr_result *r, const char *fmt, ...)
@@ -948,14 +1261,16 @@ static int mr_remap_sources(const sh_mr_source *src, int n, sh_dt_source *ds, ch
             if (rewritten[s]) { ds[s].edits = rewritten[s]; ds[s].edits_len = len; }
         }
         for (d = 0; d < src[s].ndecls; ++d) {
-            char *tx = sh_modregistry_rewrite_bits(src[s].decls[d].text, src[s].decls[d].len, from, to, m, &len);
+            char *tx;
+            if (src[s].decls[d].score != SH_MR_DECL_ENCOUNTER && src[s].decls[d].score != SH_MR_DECL_SCORE) continue;
+            tx = sh_modregistry_rewrite_bits(src[s].decls[d].text, src[s].decls[d].len, from, to, m, &len);
             if (!tx) continue;
             if (!mr_grow((void **)&r->rewrites, r->nrewrites, sizeof *r->rewrites)) { free(tx); goto done; }
             r->rewrites[r->nrewrites].id = src[s].decls[d].id;
             r->rewrites[r->nrewrites].text = tx;
             r->rewrites[r->nrewrites++].len = len;
             mr_line(r, "conductor: %s's %s %s served with the assigned bit", src[s].who,
-                    src[s].decls[d].score ? "score" : "encounter", src[s].decls[d].name);
+                    src[s].decls[d].score == SH_MR_DECL_SCORE ? "score" : "encounter", src[s].decls[d].name);
         }
     }
     ok = 1;
@@ -1039,9 +1354,149 @@ static int mr_is_grown_list(const char *request)
     return 0;
 }
 
-int sh_modregistry_generate(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
-                            const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
-                            sh_mr_result *out)
+typedef struct mr_wf_collect {
+    sh_mr_result *r;
+    int source;
+    int start;
+    int oom;
+} mr_wf_collect;
+
+static void mr_wf_add_tok(void *vctx, const char *tok, size_t n)
+{
+    mr_wf_collect *c = (mr_wf_collect *)vctx;
+    char *copy;
+    int i;
+    if (c->oom || !tok || !n) return;
+    for (i = c->start; i < c->r->nweapon_families; ++i)
+        if (strlen(c->r->weapon_families[i].authored) == n &&
+            !_strnicmp(c->r->weapon_families[i].authored, tok, n)) return;
+    copy = (char *)malloc(n + 1);
+    if (!copy) { c->oom = 1; return; }
+    for (i = 0; i < (int)n; ++i) copy[i] = (char)tolower((unsigned char)tok[i]);
+    copy[n] = 0;
+    if (!mr_grow((void **)&c->r->weapon_families, c->r->nweapon_families, sizeof *c->r->weapon_families)) {
+        free(copy);
+        c->oom = 1;
+        return;
+    }
+    {
+        sh_mr_weapon_family *wf = &c->r->weapon_families[c->r->nweapon_families++];
+        memset(wf, 0, sizeof *wf);
+        wf->source = c->source;
+        wf->authored = copy;
+    }
+}
+
+static int mr_wf_cmp(const void *a, const void *b)
+{
+    const sh_mr_weapon_family *x = (const sh_mr_weapon_family *)a;
+    const sh_mr_weapon_family *y = (const sh_mr_weapon_family *)b;
+    if (x->source != y->source) return x->source < y->source ? -1 : 1;
+    return _stricmp(x->authored, y->authored);
+}
+
+static unsigned mr_wf_preferred_bit(const char *s)
+{
+    size_t n = s ? strlen(s) : 0;
+    unsigned long v;
+    if (!n || n >= 11 || strspn(s, "0123456789") < n) return 0;
+    v = strtoul(s, NULL, 10);
+    if (v >= (1ul << SH_MR_WPN_BIT_FIRST) && v <= (1ul << SH_MR_WPN_BIT_LAST) && !(v & (v - 1)))
+        return (unsigned)v;
+    return 0;
+}
+
+static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
+{
+    unsigned taken = 0;
+    int s, d, i;
+    const char **from = NULL;
+    unsigned *to = NULL;
+    int ok = 0;
+    for (s = 0; s < n; ++s) {
+        mr_wf_collect col;
+        col.r = r;
+        col.source = s;
+        col.start = r->nweapon_families;
+        col.oom = 0;
+        for (d = 0; d < src[s].ndecls; ++d) {
+            int kind = src[s].decls[d].score;
+            if (kind != SH_MR_DECL_WEAPON && kind != SH_MR_DECL_WEAPON_INSP) continue;
+            mr_wpn_family_scan(src[s].decls[d].text, src[s].decls[d].len, mr_wf_add_tok, &col);
+            if (col.oom) return 0;
+        }
+        if (r->nweapon_families - col.start > 1)
+            qsort(r->weapon_families + col.start, (size_t)(r->nweapon_families - col.start),
+                  sizeof *r->weapon_families, mr_wf_cmp);
+    }
+    if (!r->nweapon_families) return 1;
+    /* Pass 1: let each family keep its authored power-of-two bit in 16..30 when free. */
+    for (i = 0; i < r->nweapon_families; ++i) {
+        unsigned pref = mr_wf_preferred_bit(r->weapon_families[i].authored);
+        if (pref && !(taken & pref)) {
+            r->weapon_families[i].bit = pref;
+            taken |= pref;
+        }
+    }
+    /* Pass 2: assign lowest free bit in 16..30 for colliding or symbolic families. */
+    for (i = 0; i < r->nweapon_families; ++i) {
+        sh_mr_weapon_family *wf = &r->weapon_families[i];
+        int b;
+        if (wf->bit) continue;
+        for (b = SH_MR_WPN_BIT_FIRST; b <= SH_MR_WPN_BIT_LAST && !wf->bit; ++b)
+            if (!(taken & (1u << b))) { wf->bit = 1u << b; taken |= wf->bit; }
+        if (!wf->bit) {
+            int span = SH_MR_WPN_BIT_LAST - SH_MR_WPN_BIT_FIRST + 1;
+            wf->bit = 1u << (SH_MR_WPN_BIT_FIRST + (i % span));
+            wf->shared = 1;
+            mr_line(r, "weapon family: a map gives at most %d custom weapon families their own bit; %s's '%s' shares bit %u",
+                    span, src[wf->source].who ? src[wf->source].who : "mod", wf->authored, wf->bit);
+        }
+    }
+    for (i = 0; i < r->nweapon_families; ++i) {
+        const sh_mr_weapon_family *wf = &r->weapon_families[i];
+        mr_line(r, "weapon family: bit %u -> %s (authored %s%s)", wf->bit,
+                src[wf->source].who ? src[wf->source].who : "mod", wf->authored,
+                wf->shared ? ", shared" : "");
+    }
+    from = (const char **)calloc((size_t)r->nweapon_families, sizeof *from);
+    to = (unsigned *)calloc((size_t)r->nweapon_families, sizeof *to);
+    if (!from || !to) goto done;
+    for (s = 0; s < n; ++s) {
+        int m = 0;
+        for (i = 0; i < r->nweapon_families; ++i) {
+            if (r->weapon_families[i].source != s) continue;
+            from[m] = r->weapon_families[i].authored;
+            to[m++] = r->weapon_families[i].bit;
+        }
+        if (!m) continue;
+        for (d = 0; d < src[s].ndecls; ++d) {
+            int kind = src[s].decls[d].score;
+            size_t len = 0;
+            char *tx;
+            if (kind != SH_MR_DECL_WEAPON && kind != SH_MR_DECL_WEAPON_INSP) continue;
+            tx = sh_modregistry_rewrite_weapon_families(src[s].decls[d].text, src[s].decls[d].len, from, to, m, &len);
+            if (!tx) continue;
+            if (!mr_grow((void **)&r->rewrites, r->nrewrites, sizeof *r->rewrites)) { free(tx); goto done; }
+            r->rewrites[r->nrewrites].id = src[s].decls[d].id;
+            r->rewrites[r->nrewrites].text = tx;
+            r->rewrites[r->nrewrites++].len = len;
+            mr_line(r, "weapon family: %s's %s %s served with assigned snapWeaponFamily bit",
+                    src[s].who ? src[s].who : "mod",
+                    kind == SH_MR_DECL_WEAPON_INSP ? "weapon inspector" : "weapon",
+                    src[s].decls[d].name ? src[s].decls[d].name : "");
+        }
+    }
+    ok = 1;
+done:
+    free((void *)from);
+    free(to);
+    return ok;
+}
+
+int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
+                               const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
+                               const sh_mr_weapon *grown_weapons, int ngrown_weapons, sh_mr_result *out)
 {
     sh_dt_source *ds = NULL;
     sh_dt_choice *dc = NULL;
@@ -1049,8 +1504,9 @@ int sh_modregistry_generate(const sh_mr_source *src, int n, const sh_mr_target *
     int i, k;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
-    out->ntargets = ntargets;
-    out->nsources = n;
+    out->ntargets = ntargets > 0 ? ntargets : 0;
+    out->nsources = n > 0 ? n : 0;
+    if (n > 0 && src && !mr_weapon_families(src, n, out)) goto oom;
     if (ntargets <= 0) return 1;
     out->text = (char **)calloc((size_t)ntargets, sizeof(char *));
     out->len = (size_t *)calloc((size_t)ntargets, sizeof(size_t));
@@ -1125,6 +1581,36 @@ int sh_modregistry_generate(const sh_mr_source *src, int n, const sh_mr_target *
                 free(game);
             }
         }
+        if (ngrown_weapons > 0 && grown_weapons && !_stricmp(targets[k].request, SH_MR_WEAPON_INSPECTOR)) {
+            size_t glen = 0;
+            const char *base = out->text[k] ? out->text[k] : targets[k].text;
+            size_t blen = out->text[k] ? out->len[k] : targets[k].len;
+            char *g = sh_modregistry_append_weapons(base, blen, grown_weapons, ngrown_weapons, &glen), *game;
+            if (g) {
+                free(out->text[k]);
+                out->text[k] = g;
+                out->len[k] = glen;
+                game = sh_dt_game_name(targets[k].request);
+                mr_line(out, "%s: offers the installed mods' weapons too (%d listed)",
+                        game ? game : targets[k].request, ngrown_weapons);
+                free(game);
+            }
+        }
+        if (ngrown_weapons > 0 && grown_weapons && !_stricmp(targets[k].request, SH_MR_WEAPON_SPAWNER_INSPECTOR)) {
+            size_t glen = 0;
+            const char *base = out->text[k] ? out->text[k] : targets[k].text;
+            size_t blen = out->text[k] ? out->len[k] : targets[k].len;
+            char *g = sh_modregistry_append_weapon_spawners(base, blen, grown_weapons, ngrown_weapons, &glen), *game;
+            if (g) {
+                free(out->text[k]);
+                out->text[k] = g;
+                out->len[k] = glen;
+                game = sh_dt_game_name(targets[k].request);
+                mr_line(out, "%s: offers the installed mods' weapon pickups too (%d listed)",
+                        game ? game : targets[k].request, ngrown_weapons);
+                free(game);
+            }
+        }
         if (grown && out->nentries && !_stricmp(targets[k].request, SH_MR_FLAG_PICKER) &&
             !mr_grow_flags(out, src, k, targets)) goto oom;
         if (!out->text[k]) continue;
@@ -1152,6 +1638,13 @@ oom:
     return 0;
 }
 
+int sh_modregistry_generate(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
+                            const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
+                            sh_mr_result *out)
+{
+    return sh_modregistry_generate_ex(src, n, targets, ntargets, choices, nchoices, grown, ngrown, NULL, 0, out);
+}
+
 void sh_modregistry_result_free(sh_mr_result *r)
 {
     int i;
@@ -1163,9 +1656,10 @@ void sh_modregistry_result_free(sh_mr_result *r)
     for (i = 0; i < r->nrewrites; ++i) free(r->rewrites[i].text);
     for (i = 0; i < r->nlines; ++i) free(r->lines[i]);
     for (i = 0; i < r->nentries; ++i) { free(r->entries[i].def); free(r->entries[i].encounter); }
+    for (i = 0; i < r->nweapon_families; ++i) free(r->weapon_families[i].authored);
     for (i = 0; i < r->nclashes; ++i) free(r->clashes[i].slot);
     free(r->text); free(r->len); free(r->used);
-    free(r->entries); free(r->singles); free(r->rewrites); free(r->clashes); free(r->lines);
+    free(r->entries); free(r->weapon_families); free(r->singles); free(r->rewrites); free(r->clashes); free(r->lines);
     memset(r, 0, sizeof *r);
 }
 
