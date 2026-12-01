@@ -1371,10 +1371,11 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                                     !strcmp(ev, "pain") || !strcmp(ev, "projectile") || !strcmp(ev, "frame_event"))
                                     what = SH_MB_SCRIPT_BIND;
                                 else if (!strcmp(ev, "input")) what = SH_MB_SCRIPT_INPUT;
-                                else if (strcmp(ev, "map_start") && strcmp(ev, "map_end")) what = SH_MB_SCRIPT_HOOK;
+                                else if (!strcmp(ev, "map_start") || !strcmp(ev, "map_end")) what = SH_MB_SCRIPT_MAP;
+                                else what = SH_MB_SCRIPT_HOOK;
                             }
                             if (what && (got = mbs_call_arg(t, n, e, 0, &name, &nlen)) >= 0) {
-                                if (what == SH_MB_SCRIPT_HOOK) fn(context, what, ev, NULL, 0, line);
+                                if (what == SH_MB_SCRIPT_HOOK || what == SH_MB_SCRIPT_MAP) fn(context, what, ev, NULL, 0, line);
                                 else fn(context, got ? what : what | SH_MB_SCRIPT_DYNAMIC, ev, got ? name : NULL,
                                         got ? nlen : 0, line);
                             }
@@ -5853,6 +5854,7 @@ static void mb_script_use_cb(void *context, int what, const char *event, const c
     mb_script_use *u;
     unsigned k;
     int kind = what & 0xff;
+    if (kind == SH_MB_SCRIPT_MAP) return;
     if (kind == SH_MB_SCRIPT_HOOK) {
         size_t i;
         char **grown;

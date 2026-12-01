@@ -642,7 +642,7 @@ static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
  * The size and write time are the file's when its bytes hashed to the build's: a unit is made without reading a
  * file that still has them. A file of pixels (sh_mb_pixel_kind) has no facts and is never read for them. */
 #define UR_FILE "refs.cache"
-#define UR_HEAD "snapmap-plus refs 1"
+#define UR_HEAD "snapmap-plus refs 2"
 
 static void ur_esc(ub *o, const char *s, size_t n)
 {
@@ -1069,6 +1069,14 @@ static void ur_call_cb(void *context, int what, const char *event, const char *n
         if (name && len && !(what & (SH_MB_SCRIPT_DYNAMIC | SH_MB_SCRIPT_NATIVE))) ur_asset(c, event, name, len);
     } else if ((what & 0xFF) == SH_MB_SCRIPT_USES) {
         if (name && len && len <= 1024 && !(what & SH_MB_SCRIPT_DYNAMIC)) ur_set_add(&c->uses, name, len, 0);
+    } else if ((what & 0xFF) == SH_MB_SCRIPT_MAP) {
+        c->dynamic = 1;
+    } else if ((what & 0xFF) == SH_MB_SCRIPT_HOOK) {
+        if (event && (!strcmp(event, "tick") || !strcmp(event, "hud_paint") ||
+                      !strcmp(event, "camera") || !strcmp(event, "player_input") ||
+                      !strcmp(event, "player_move") || !strcmp(event, "player_anim") ||
+                      !strcmp(event, "weapon_fire") || !strcmp(event, "event")))
+            c->dynamic = 1;
     }
 }
 

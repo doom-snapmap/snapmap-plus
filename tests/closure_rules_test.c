@@ -370,6 +370,24 @@ static void test_closure(const char *top)
         free(why);
     }
     sh_mb_free(&b);
+
+    /* A script registering map-wide hooks (on.map_start / on.hud_paint) belongs to the map unit even when it
+     * also spawns a mod entityDef, while per-entity scripts stay scoped to their own entityDefs. */
+    mt_write(folder, "entities\\beacon.decl", "{\n  class = \"idProp_Coop\";\n}\n");
+    mt_write(folder, "scripts\\director.lua",
+             "api = 1\n"
+             "on.map_start(function() spawn(\"beacon\", { x = 0, y = 0, z = 0 }) audio.play_speech(\"lines/bye\") end)\n");
+    if (build(folder, &b)) {
+        if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+            CHECK(kept(&b, &u, "scripts/director.lua") == 1);
+            CHECK(kept(&b, &u, "entities/beacon.decl") == 1);
+            CHECK(kept(&b, &u, "audio/lines/bye.wav") == 1);
+            CHECK(kept(&b, &u, "scripts/crate.lua") == 0);
+            CHECK(kept(&b, &u, "scripts/barrel.lua") == 0);
+            sh_unit_free(&u);
+        }
+        sh_mb_free(&b);
+    }
 }
 
 /* -------------------------------------------------------- the sound rules */

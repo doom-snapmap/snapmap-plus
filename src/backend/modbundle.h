@@ -468,6 +468,8 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_USES     6
 /* on.<hook>(...) for any other word after "on.": a hook on the engine's bus; `event` is the word, name NULL. */
 #define SH_MB_SCRIPT_HOOK     7
+/* on.map_start / on.map_end: map-lifecycle hooks reported for closure classification; not listed in scripts.hooks. */
+#define SH_MB_SCRIPT_MAP      8
 #define SH_MB_SCRIPT_DYNAMIC  0x100
 #define SH_MB_SCRIPT_NATIVE   0x200
 typedef void (*sh_mb_script_call_fn)(void *context, int what, const char *event, const char *name, size_t name_len,
