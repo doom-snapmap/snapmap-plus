@@ -195,6 +195,13 @@ void sh_modui_note_changed(void);
 /* The publishing key's Settings requests (SH_MODS_ACT_KEY) and its state in the list document ("publishingKey"),
  * modclaim.h modclaim_key_action and modclaim_key_status_json: each answer malloc'd. Unbound, neither is offered. */
 void sh_modui_set_key(char *(*action)(const char *arg), char *(*status)(void));
+
+/* Where a Play entry finds the view of a local row (modserve.h sh_modserve_view): the product binds
+ * sh_modpin_row_view (modpin.h). Unbound, a local row serves its whole folder in Play as it does in the editor. */
+struct sh_modmanifest_row;
+typedef int (*sh_modui_view_fn)(const struct sh_modmanifest_row *row, const char *build, char ***off, size_t *count,
+                                char **why);
+void sh_modui_set_view_source(sh_modui_view_fn source, void (*release)(char **off, size_t count));
 /* Refresh the listing and register its current declarations and palette rows before a prefab is placed.
  * Main thread: 1 if the listing changed, 0 if it stayed the same, -1 off the main thread. */
 int  sh_modui_scope_refresh(const char *why);

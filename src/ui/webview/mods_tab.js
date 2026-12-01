@@ -94,6 +94,7 @@ var modsTab = (function () {
   function confirmScope(pv) { return pv.action === 'uninstall' ? (pv.map ? SCOPE.uninstallUsed : SCOPE.uninstallUnused) : SCOPE.mapRemoveMod; }
   var BORROWS_NOTE = "Game files are never stored or uploaded with the mod; Snapmap+ reads them from your install.";
   var NEEDS_NOTE = 'Every player needs Snapmap+ to play a map that uses this mod.';
+  var CLOSURE_MISS_NOTE = 'Play read these files from your folder, but nothing the map places reaches them, so a published copy of the map would not have them. Name each from what uses it, or declare it in a script.';
   /* A folder of editor tweaks only (facts.editorOnly): a map never records it. */
   var EDITOR_ONLY_NOTE = "Changes only this computer's editor; maps made with it need nothing.";
   var USE_TITLE = 'Use this mod in the whole open map; the map carries what the mod changes in it when you save';
@@ -310,6 +311,12 @@ var modsTab = (function () {
     v = obj(v);
     return v && str(v.name) && num(v.count) > 0 ? {name: str(v.name), folder: str(v.folder), count: num(v.count)} : null;
   }
+  function normMisses(v) {
+    return (Array.isArray(v) ? v : []).map(function (m) {
+      m = obj(m) || {};
+      return {file: str(m.file), request: str(m.request), fix: str(m.fix)};
+    }).filter(function (m) { return m.file; });
+  }
   function normMod(b) {
     b = b && typeof b === 'object' ? b : {};
     var state = has(STATES, b.state) ? b.state : 'attention';
@@ -325,6 +332,8 @@ var modsTab = (function () {
             /* the builder's warnings in plain words; a warning is not attention */
             warnings: normNames(b.warnings),
             scripts: normScripts(b.scripts), scriptRun: normRun(b.scriptRun),
+            /* what the game read of it in Play that nothing the map places reaches, each with its fix */
+            closureMisses: normMisses(b.closureMisses),
             /* its sound banks whose new bytes the game hears only after a restart */
             restartBanks: normNames(b.restartBanks)};
   }
@@ -1289,6 +1298,14 @@ var modsTab = (function () {
       if (b.warnings.length) {
         var wl = section(box, 'warnings', 'Warnings');
         b.warnings.forEach(function (w) { wl.appendChild(el('div', 'mods-line mods-warning', w)); });
+      }
+      if (b.closureMisses.length) {
+        /* Play read these from the folder, and a published copy of the map would not carry them */
+        var ml = section(box, 'closure-misses', 'Not carried by a published map');
+        ml.appendChild(el('div', 'mods-note', CLOSURE_MISS_NOTE));
+        b.closureMisses.forEach(function (m) {
+          ml.appendChild(el('div', 'mods-line mods-warning', m.file + (m.fix ? ': add ' + m.fix + ' to one of its scripts' : '')));
+        });
       }
       if (b.publishedMaps >= 0) {
         var share = section(box, 'sharing', 'Sharing');

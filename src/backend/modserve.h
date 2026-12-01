@@ -553,6 +553,44 @@ int  sh_modserve_scope_enabled(void);
  * requirements. Any thread; serialised with index builds. */
 int  sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open);
 
+/* The Play view of a local row. Outside Play a local row serves its whole folder. In Play it serves what a published
+ * copy of the map would carry: the files of the units of what the map places of the mod, and of the mod's map unit
+ * (modunit.h sh_unit_view), so the author plays what a player will. A view names its row's build and the requests of
+ * that build's files the closure does not reach (`off`); such a file takes no part in the listing while the map is
+ * played (it serves no path, registers nothing), except a file of editor-time content, which a view never withdraws.
+ *
+ * A closure miss: the game still asks for a withdrawn file. It is served from the folder all the same (an author is
+ * never stopped mid-test) and recorded at once: one "MODS: closure miss: ..." line per file, and a record the Mods
+ * tab shows with its fix, uses("<name>") in one of the mod's scripts (sh_modserve_closure_fix).
+ *
+ * sh_modserve_scope_views sets the views (copied; none: every local row serves whole) for the listing that
+ * follows: call it before sh_modserve_scope_set at a Play entry. Setting views begins a Play and forgets the misses
+ * of the last one. */
+typedef struct sh_modserve_view {
+    const char *hash;            /* the row's build */
+    const char *const *off;      /* requests (lower case) of its files the closure does not reach */
+    size_t noff;
+} sh_modserve_view;
+void sh_modserve_scope_views(const sh_modserve_view *views, int n);
+
+typedef struct sh_modserve_miss {
+    const char *salt, *hash;     /* the mod and its build */
+    const char *mod;             /* the mod as a line names it */
+    const char *folder;          /* its folder below mods\ */
+    const char *file;            /* the file in the mod's folder, as the author names it */
+    const char *request;         /* the path the game asked for */
+} sh_modserve_miss;
+typedef void (*sh_modserve_miss_fn)(void *context, const sh_modserve_miss *miss);
+/* The closure misses of the current or last Play, of the mod `salt` (NULL: every mod), for builds still installed.
+ * Returns how many were visited. Any thread. */
+int   sh_modserve_closure_misses(const char *salt, sh_modserve_miss_fn fn, void *context);
+/* The one-line fix for a missed file `file` (an author path): uses("<its name>"), malloc'd. */
+char *sh_modserve_closure_fix(const char *file);
+/* Called (any thread) each time a miss is recorded. */
+void  sh_modserve_set_miss_listener(void (*fn)(void));
+/* The absolute folder of the root build `hash` (malloc'd), or NULL when the index holds none. */
+char *sh_modserve_root_dir(const char *hash);
+
 /* Temporary named files of a pending prefab in this editor; its requirements still follow committed placement. */
 int  sh_modserve_prefab_pending(void);
 int  sh_modserve_prefab_files(const char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int count);

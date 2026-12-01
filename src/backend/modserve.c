@@ -114,6 +114,9 @@ typedef struct ms_file {
     char *volatile look;
     size_t look_len;
     volatile LONG look_state;
+    /* The Play view of a local row (modserve.h): 1 while the played map's closure does not reach this file. */
+    volatile LONG view_off;
+    volatile LONG miss_logged;            /* the game asked for it all the same: recorded once */
 } ms_file;
 
 /* A text composed for one listing (arena; memoized per winner by the set of declared providers). */
@@ -3144,6 +3147,56 @@ static int ms_prefab_build(const ms_bundle *b)
     return 0;
 }
 
+/* The Play views of the listing's local rows (modserve.h), under g_scope_lock, and the closure misses of the Play. */
+typedef struct ms_view { char hash[SH_MODSERVE_HASH_HEX + 1]; char **off; size_t noff; } ms_view;
+static ms_view *g_views;
+static int g_nviews;
+static volatile LONG g_views_live;        /* some file is outside its row's view in the listing in force */
+
+typedef struct ms_miss {
+    char salt[SH_MODSERVE_HASH_HEX + 1], hash[SH_MODSERVE_HASH_HEX + 1];
+    char *mod, *folder, *file, *request;
+} ms_miss;
+static ms_miss *g_misses;
+static int g_nmisses, g_cmisses;
+static SRWLOCK g_miss_lock = SRWLOCK_INIT;
+static PVOID volatile g_miss_listener;
+
+static int ms_view_str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static void ms_views_free(ms_view *v, int n)
+{
+    int i;
+    size_t k;
+    for (i = 0; v && i < n; ++i) {
+        for (k = 0; k < v[i].noff; ++k) free(v[i].off[k]);
+        free(v[i].off);
+    }
+    free(v);
+}
+
+static void ms_misses_clear(void)
+{
+    int i;
+    AcquireSRWLockExclusive(&g_miss_lock);
+    for (i = 0; i < g_nmisses; ++i) { free(g_misses[i].mod); free(g_misses[i].folder); free(g_misses[i].file); free(g_misses[i].request); }
+    g_nmisses = 0;
+    ReleaseSRWLockExclusive(&g_miss_lock);
+}
+
+/* The view of the build `hash`, or NULL (g_scope_lock held). */
+static const ms_view *ms_view_of(const char *hash)
+{
+    int i;
+    for (i = 0; hash && i < g_nviews; ++i) if (!_stricmp(g_views[i].hash, hash)) return &g_views[i];
+    return NULL;
+}
+
+static int ms_view_withdraws(const ms_view *v, const char *request)
+{
+    return v && v->noff && request && bsearch(&request, v->off, v->noff, sizeof *v->off, ms_view_str_cmp) != NULL;
+}
+
 /* The file class a bundle's serve flags admit. */
 static int ms_sv_class(const ms_file *f)
 {
@@ -3157,7 +3210,29 @@ static int ms_sv_class(const ms_file *f)
 static int ms_sv_allows(const ms_index *x, int file)
 {
     const ms_file *f = &x->files[file];
+    if (InterlockedCompareExchange((volatile LONG *)&f->view_off, 0, 0)) return 0;   /* outside its row's Play view */
     return (InterlockedCompareExchange((volatile LONG *)&x->bundles[f->bundle].sv, 0, 0) & ms_sv_class(f)) != 0;
+}
+
+/* Apply the Play views to the listing (g_scope_lock held, the bundles' ranks set): a declared root build with a
+ * view withdraws, while the map is played, each file the view names. 1 when a file changed sides. */
+static int ms_views_apply(ms_index *x, int play)
+{
+    int i, k, moved = 0;
+    LONG live = 0;
+    for (i = 0; i < x->nbundles; ++i) {
+        const ms_bundle *b = &x->bundles[i];
+        const ms_view *v = play && b->admitted && !b->place && InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) >= 0
+                           ? ms_view_of(b->hash) : NULL;
+        for (k = b->first_file; k < b->first_file + b->file_count && k < x->nfiles; ++k) {
+            ms_file *f = &x->files[k];
+            LONG off = v && ms_sv_class(f) != MS_SV_EDITOR && ms_view_withdraws(v, f->request) ? 1 : 0;
+            if (InterlockedExchange(&f->view_off, off) != off) moved = 1;
+            live |= off;
+        }
+    }
+    InterlockedExchange(&g_views_live, live);
+    return moved;
 }
 
 /* The bytes a pick serves: two picks serve the same bytes when both are the
@@ -3991,6 +4066,8 @@ static int ms_scope_compute(ms_index *x, int mark)
         }
         free(rank);
     }
+    /* A local row's Play view: what its closure does not reach leaves the listing while the map is played. */
+    if (ms_views_apply(x, on && play)) changed++;
     /* Requirement conflicts among the bundles whose requirements apply: the open map's rows first, in row
      * order (ms_req_conflicts). */
     if (ms_req_conflicts(x)) changed++;
@@ -4625,6 +4702,89 @@ int sh_modserve_scope_report(sh_modserve_line_fn fn, void *context)
     if (!on) { fn(context, "scope: map scope is off; every bundle serves in every map"); lines++; }
     if (x) lines += ms_layer_lines(x, fn, context);
     return lines;
+}
+
+void sh_modserve_scope_views(const sh_modserve_view *views, int n)
+{
+    ms_view *copy = NULL, *old;
+    int i, count = 0, was;
+    size_t k;
+    if (views && n > 0 && (copy = (ms_view *)calloc((size_t)n, sizeof *copy)) != NULL) {
+        for (i = 0; i < n; ++i) {
+            ms_view *v = &copy[count];
+            if (!views[i].hash || strlen(views[i].hash) != SH_MODSERVE_HASH_HEX) continue;
+            strcpy_s(v->hash, sizeof v->hash, views[i].hash);
+            ms_lower(v->hash);
+            v->off = views[i].noff ? (char **)calloc(views[i].noff, sizeof *v->off) : NULL;
+            for (k = 0; v->off && k < views[i].noff; ++k)
+                if (views[i].off[k] && (v->off[v->noff] = _strdup(views[i].off[k])) != NULL) v->noff++;
+            if (v->noff > 1) qsort(v->off, v->noff, sizeof *v->off, ms_view_str_cmp);
+            count++;
+        }
+    }
+    AcquireSRWLockExclusive(&g_build_lock);
+    AcquireSRWLockExclusive(&g_scope_lock);
+    old = g_views;
+    was = g_nviews;
+    g_views = copy;
+    g_nviews = count;
+    ReleaseSRWLockExclusive(&g_scope_lock);
+    ReleaseSRWLockExclusive(&g_build_lock);
+    ms_views_free(old, was);
+    if (count) ms_misses_clear();   /* a Play begins */
+}
+
+int sh_modserve_closure_misses(const char *salt, sh_modserve_miss_fn fn, void *context)
+{
+    const ms_index *x;
+    int i, seen = 0;
+    InterlockedIncrement(&g_readers);
+    x = g_index;
+    AcquireSRWLockShared(&g_miss_lock);
+    for (i = 0; i < g_nmisses; ++i) {
+        const ms_miss *m = &g_misses[i];
+        sh_modserve_miss out;
+        if (salt && _stricmp(salt, m->salt)) continue;
+        if (ms_bundle_by_hash(x, m->hash, 0) < 0) continue;   /* that build is gone: the mod was built again */
+        out.salt = m->salt;
+        out.hash = m->hash;
+        out.mod = m->mod;
+        out.folder = m->folder;
+        out.file = m->file;
+        out.request = m->request;
+        if (fn) fn(context, &out);
+        seen++;
+    }
+    ReleaseSRWLockShared(&g_miss_lock);
+    InterlockedDecrement(&g_readers);
+    return seen;
+}
+
+char *sh_modserve_closure_fix(const char *file)
+{
+    const char *slash, *dot;
+    if (!file) return NULL;
+    slash = strrchr(file, '/');
+    dot = strrchr(file, '.');
+    if (dot && (!slash || dot > slash) && dot > file) return sh_textf("uses(\"%.*s\")", (int)(dot - file), file);
+    return sh_textf("uses(\"%s\")", file);
+}
+
+void sh_modserve_set_miss_listener(void (*fn)(void)) { InterlockedExchangePointer(&g_miss_listener, (PVOID)fn); }
+
+char *sh_modserve_root_dir(const char *hash)
+{
+    const ms_index *x;
+    char *dir = NULL;
+    int i;
+    InterlockedIncrement(&g_readers);
+    x = g_index;
+    for (i = 0; x && hash && !dir && i < x->nbundles; ++i) {
+        const ms_bundle *b = &x->bundles[i];
+        if (!b->place && b->hash && b->dir && !_stricmp(b->hash, hash)) dir = _strdup(b->dir);
+    }
+    InterlockedDecrement(&g_readers);
+    return dir;
 }
 
 void sh_modserve_set_scope_source(sh_modserve_scope_source_fn fn) { g_scope_source = fn; }
@@ -5790,6 +5950,55 @@ static int ms_derive(const ms_index *x, const ms_file *f, int depth)
     return n;
 }
 
+/* A closure miss (modserve.h): the game asks for a file the played map's local row holds outside its view. The
+ * file, with the miss recorded on its first ask; NULL when the request is no such file. */
+static const ms_file *ms_view_miss(const ms_index **out_index, const char *request)
+{
+    const ms_index *x = g_index;
+    const ms_file *hit = NULL;
+    const ms_bundle *b;
+    int f, k;
+    if (!InterlockedCompareExchange(&g_views_live, 0, 0) || !x || !x->nkeys || !request) return NULL;
+    __try { f = ms_find(x->slots, x->mask, request); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { f = -1; }
+    if (f < 0) return NULL;
+    for (k = -1; !hit && k < x->files[f].alt_count; ++k) {
+        const ms_file *c = &x->files[k < 0 ? f : x->alts[x->files[f].alt_first + k]];
+        if (!InterlockedCompareExchange((volatile LONG *)&c->view_off, 0, 0) || c->edit || c->withdrawn) continue;
+        if (InterlockedCompareExchange((volatile LONG *)&x->bundles[c->bundle].rank, 0, 0) < 0) continue;
+        hit = c;
+    }
+    if (!hit) return NULL;
+    b = &x->bundles[hit->bundle];
+    if (!InterlockedExchange((volatile LONG *)&hit->miss_logged, 1)) {
+        const char *file = hit->path && hit->path[0] ? hit->path : hit->request;
+        char *fix = sh_modserve_closure_fix(file);
+        void (*heard)(void);
+        ms_log("closure miss: %s: the game read %s, which nothing this map places reaches, so a published copy of the "
+               "map would not carry it; it is served from your folder for now. Fix: name it from what uses it, or add "
+               "%s to one of the mod's scripts", ms_label(b), file, fix ? fix : "uses(\"...\")");
+        free(fix);
+        AcquireSRWLockExclusive(&g_miss_lock);
+        if (ms_grow((void **)&g_misses, &g_cmisses, g_nmisses + 1, sizeof *g_misses)) {
+            ms_miss *m = &g_misses[g_nmisses];
+            memset(m, 0, sizeof *m);
+            strncpy_s(m->salt, sizeof m->salt, b->id ? b->id : "", _TRUNCATE);
+            strncpy_s(m->hash, sizeof m->hash, b->hash ? b->hash : "", _TRUNCATE);
+            m->mod = _strdup(ms_label(b));
+            m->folder = _strdup(b->folder ? b->folder : "");
+            m->file = _strdup(file);
+            m->request = _strdup(hit->request);
+            if (m->mod && m->folder && m->file && m->request) g_nmisses++;
+            else { free(m->mod); free(m->folder); free(m->file); free(m->request); }
+        }
+        ReleaseSRWLockExclusive(&g_miss_lock);
+        heard = (void (*)(void))InterlockedCompareExchangePointer(&g_miss_listener, NULL, NULL);
+        if (heard) heard();
+    }
+    if (out_index) *out_index = x;
+    return hit;
+}
+
 static int ms_open(const char *request, unsigned char **bytes, size_t *length)
 {
     sh_modserve_serve_fn listen;
@@ -5803,6 +6012,7 @@ static int ms_open(const char *request, unsigned char **bytes, size_t *length)
     if (length) *length = 0;
     if (!bytes || !length) return 0;
     f = ms_lookup_file(&x, request);
+    if (!f) f = ms_view_miss(&x, request);
     if (!f) return ms_open_derived(request, bytes, length);
     body = ms_body_of(f, &body_len);
     if (!body && (body = ms_look_of(f, &body_len)) != NULL) looked = 1;
