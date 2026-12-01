@@ -49,10 +49,13 @@ static sh_iface    *g_iface = nullptr;
 static HWND                     g_hwnd         = nullptr;
 static ICoreWebView2Controller *g_controller   = nullptr;
 static ICoreWebView2           *g_webview      = nullptr;
+static ComPtr<ICoreWebView2Environment>   g_webview_environment;
 static ComPtr<ICoreWebView2Environment12> g_webview_environment12;
 static ComPtr<ICoreWebView2_17>            g_webview17;
 static bool                     g_webview_ready = false;
 static std::wstring             g_html;
+static std::string              g_html_utf8;
+static const wchar_t *const     kEmbeddedPageUrl = L"https://app.snapmap-plus.local/index.html";
 /* The release this window was built as; "dev" for a local build. */
 #ifndef SNAPMAP_PLUS_VERSION
 #define SNAPMAP_PLUS_VERSION "dev"
@@ -4264,6 +4267,42 @@ static HRESULT on_nav_completed(ICoreWebView2 *,
     ui_send_list("navigation-completed");
     return S_OK;
 }
+static HRESULT on_web_resource_requested(ICoreWebView2 *,
+                                         ICoreWebView2WebResourceRequestedEventArgs *args)
+{
+    if (!args || !g_webview_environment) return S_OK;
+    ComPtr<ICoreWebView2WebResourceRequest> req;
+    if (FAILED(args->get_Request(&req)) || !req) return S_OK;
+    LPWSTR uri = nullptr;
+    if (FAILED(req->get_Uri(&uri)) || !uri) return S_OK;
+    bool match = (_wcsicmp(uri, kEmbeddedPageUrl) == 0);
+    CoTaskMemFree(uri);
+    if (!match) return S_OK;
+
+    const size_t len = g_html_utf8.size();
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, len ? len : 1);
+    if (!mem) return E_OUTOFMEMORY;
+    void *dst = GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); return E_OUTOFMEMORY; }
+    if (len) memcpy(dst, g_html_utf8.data(), len);
+    GlobalUnlock(mem);
+
+    ComPtr<IStream> stream;
+    HRESULT hr = CreateStreamOnHGlobal(mem, TRUE, stream.GetAddressOf());
+    if (FAILED(hr) || !stream) { GlobalFree(mem); return hr; }
+    ULARGE_INTEGER sz; sz.QuadPart = (ULONGLONG)len;
+    stream->SetSize(sz);
+    LARGE_INTEGER zero = {};
+    stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+
+    ComPtr<ICoreWebView2WebResourceResponse> resp;
+    hr = g_webview_environment->CreateWebResourceResponse(
+        stream.Get(), 200, L"OK",
+        L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store",
+        resp.GetAddressOf());
+    if (SUCCEEDED(hr) && resp) args->put_Response(resp.Get());
+    return S_OK;
+}
 static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *controller)
 {
     if (FAILED(result) || !controller) { ui_logf("controller creation FAILED hr=0x%08lx", (unsigned long)result); return result; }
@@ -4284,19 +4323,24 @@ static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *co
     EventRegistrationToken tok;
     g_webview->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(on_message).Get(), &tok);
     g_webview->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(on_nav_completed).Get(), &tok);
-    HRESULT navigate = g_webview->NavigateToString(g_html.c_str());
+    /* Serve the embedded HTML via WebResourceRequested instead of NavigateToString, which
+     * rejects documents once their base64 data-URL encoding exceeds WebView2's 2 MB ceiling. */
+    g_webview->AddWebResourceRequestedFilter(kEmbeddedPageUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
+    g_webview->add_WebResourceRequested(
+        Callback<ICoreWebView2WebResourceRequestedEventHandler>(on_web_resource_requested).Get(), &tok);
+    HRESULT navigate = g_webview->Navigate(kEmbeddedPageUrl);
     g_controller->put_IsVisible(TRUE);
     if (FAILED(navigate)) {
-        ui_logf("NavigateToString FAILED hr=0x%08lx",
-                 (unsigned long)navigate);
+        ui_logf("Navigate FAILED hr=0x%08lx", (unsigned long)navigate);
         return navigate;
     }
-    ui_log("controller ready: navigated to embedded HTML");
+    ui_logf("controller ready: navigated to embedded HTML (%llu bytes)", (unsigned long long)g_html_utf8.size());
     return S_OK;
 }
 static HRESULT on_environment_created(HRESULT result, ICoreWebView2Environment *env)
 {
     if (FAILED(result) || !env) { ui_logf("environment creation FAILED hr=0x%08lx", (unsigned long)result); return result; }
+    g_webview_environment = env;
     g_webview_environment12.Reset();
     env->QueryInterface(__uuidof(ICoreWebView2Environment12),
                         reinterpret_cast<void **>(g_webview_environment12.GetAddressOf()));
@@ -4779,6 +4823,9 @@ extern "C" __declspec(dllexport) DWORD WINAPI sh_ui_init(LPVOID param_1)
         if (!sh_theme_seed_html(g_html, seed_value))
             ui_log("config: embedded HTML theme marker missing or duplicated");
     }
+    g_html_utf8 = sh_webview_json::to_utf8(g_html);
+    g_html.clear();
+    g_html.shrink_to_fit();
 
     ui_create_window();
     ui_start_webview();
