@@ -788,6 +788,7 @@ static void test_scripts_setting_at_open(void)
     mt_write(comp, DEF, "{\r\n}");
     mt_write(comp, ENTRY, GOOD_ENTRY);
     mt_write(comp, LIB, "return { name = \"door_input\" }\n");
+    CHECK(mt_folder_as_view(comp));   /* a composition is a view over the content cache's files */
     CHECK(sh_modserve_index_build(root) > 0);
     sh_modserve_scope_enable(1);
     sh_script_source_set_policy(foreign_allowed);

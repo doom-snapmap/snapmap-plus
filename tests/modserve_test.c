@@ -177,7 +177,9 @@ static int fx_is_restore(const char *path)
     for (r = g_fx_restores; r && *r; ++r) if (!strcmp(*r, path)) return 1;
     return 0;
 }
-/* Write the source descriptor, generated manifest and files the serving index reads. */
+/* Write the source descriptor, generated manifest and files the serving index reads. A bundle written in the
+ * content place (<cache>\content\served\<composition hash>) is made that row's composition: a view of it
+ * (cache_paths.h mt_folder_as_view). */
 static const char *g_bundle_hash;   /* a whole build hash in place of hash_digit's, when set */
 static const char *g_fx_sha;        /* a whole file SHA-256 in place of the files' blob digits, when set */
 static void make_bundle(const char *parent, const char *folder, const char *id, char hash_digit,
@@ -236,6 +238,7 @@ static void make_bundle(const char *parent, const char *folder, const char *id, 
     at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, "]}\n");
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\" SH_MB_BUILD_MANIFEST, dir);
     write_file(path, json, at);
+    (void)mt_folder_as_view(dir);
 }
 
 #define A_MD6    "generated/decls/md6def/mods/alexpink/imp.md6.decl"
@@ -3794,6 +3797,7 @@ static void make_refused_supplement(const char *content, char hash[65])
     CHECK(sh_mb_write(&built, dir, &why));
     free(why);
     sh_mb_free(&built);
+    CHECK(mt_folder_as_view(dir));   /* the row's composition is its view */
 }
 
 static void test_refused_dependency(void)
@@ -5523,7 +5527,7 @@ static void test_salt_and_root(void)
     list[0] = hd;
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 1);
     CHECK(!strcmp(ad_served(SP_THING), "entityDef thing { downloaded }"));
-    CHECK(sh_modserve_lookup(SP_THING, &hit) && strstr(hit.disk_path, "\\content\\served\\" ));
+    CHECK(sh_modserve_lookup(SP_THING, &hit) && strstr(hit.disk_path, "\\content\\files\\" ));   /* its blob */
     CHECK(sh_modserve_bundle_scope(hm, &si) && si.inert);
     /* A salt whose only folder is skipped: the folder's cause. */
     memset(&row, 0, sizeof row);
@@ -5877,20 +5881,28 @@ static void test_composition_serves_its_map(void)
     CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
     CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "COMPOSED"));
     {
-        static const char selected[] = "{\"complete\":true,\"generation\":\"1234567890abcdef1234567890abcdef\"}";
-        static const char invalid[] = "{\"complete\":true,\"generation\":\"../unrelated\"}";
+        /* The row's sidecar names the view in force: a new composition of the row is a new view, and a sidecar that
+         * names no view (a generation that is no file name, no "virtual", other builder rules) leaves the row with
+         * nothing here. No folder of files beside it is ever read. */
+        static const char invalid[] = "{\"complete\":true,\"virtual\":true,\"generation\":\"../unrelated\"}";
+        static const char folder[] = "{\"complete\":true,\"generation\":\"1234567890abcdef1234567890abcdef\"}";
         fx_file newer = comp[0];
-        char generation[128], side[MAX_PATH * 2];
+        char generation[128], side[MAX_PATH * 2], rules[256];
         newer.body = "HYDRATED";
-        snprintf(generation, sizeof generation, "%s.g-1234567890abcdef1234567890abcdef", CHASH);
-        make_bundle(served, generation, "dcompos1", 'd', NULL, &newer, 1, NULL);
-        snprintf(side, sizeof side, "%s\\%s.json", served, CHASH);
-        write_file(side, selected, strlen(selected));
+        make_bundle(served, CHASH, "dcompos1", 'd', NULL, &newer, 1, NULL);
         CHECK(sh_modserve_index_build(root) == 1);
         CHECK(open_text("generated/decls/entitydef/mods/dcompos1/x.decl", text, sizeof text) && !strcmp(text, "HYDRATED"));
+        snprintf(side, sizeof side, "%s\\%s.json", served, CHASH);
         write_file(side, invalid, strlen(invalid));
         CHECK(sh_modserve_index_build(root) == 0);
-        write_file(side, selected, strlen(selected));
+        snprintf(generation, sizeof generation, "%s.g-1234567890abcdef1234567890abcdef", CHASH);
+        make_bundle(served, generation, "dcompos1", 'd', NULL, &newer, 1, NULL);
+        write_file(side, folder, strlen(folder));
+        CHECK(sh_modserve_index_build(root) == 0);
+        snprintf(rules, sizeof rules, "{\"complete\":true,\"rules\":%d,\"virtual\":true,\"generation\":\"%032x\"}", SH_MB_RULES + 1, 1u);
+        write_file(side, rules, strlen(rules));
+        CHECK(sh_modserve_index_build(root) == 0);
+        make_bundle(served, CHASH, "dcompos1", 'd', NULL, &newer, 1, NULL);
         CHECK(sh_modserve_index_build(root) == 1);
     }
     /* A map that does not declare it: nothing of it serves. */

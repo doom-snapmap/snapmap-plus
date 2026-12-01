@@ -1205,6 +1205,7 @@ static void families_follow_the_map(void)
     mt_write(placed, "virtual-textures\\fam_sq1.mega2", "the map's own one");
     mt_write(placed, "virtual-textures\\fam_sq2.mega2", "the map's two");
     CHECK(build_folder(own, hash_own) && build_folder(placed, NULL));
+    CHECK(mt_folder_as_view(placed));   /* a composition is a view over the content cache's files */
     strcpy_s(hash_placed, sizeof hash_placed, COMP);   /* a composition is named by its folder */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_index_build(mods) == 2);

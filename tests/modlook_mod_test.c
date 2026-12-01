@@ -726,7 +726,7 @@ static void check_pinned_composition(const char *tmp, const char *folder, const 
     snprintf(raw_path, sizeof raw_path, "%s\\materials\\fire.decl", dest);
     sh_mb_sha256_hex(original, strlen(original), sha);
     snprintf(manifest, sizeof manifest, "{\"files\":[{\"path\":\"materials/fire.decl\",\"sha256\":\"%s\",\"size\":%zu}],"
-             "\"format\":1,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"mod\",\"name\":\"*\"}}", sha, strlen(original));
+             "\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"map\",\"name\":\"map\"}}", sha, strlen(original));
     size_t unit_len = strlen(manifest);
     sh_mb_sha256_hex(manifest, unit_len, pin);
     int ok = sh_unit_compose(&unit, &unit_len, 1, pinned_source, source, "abcdefgh", "Pinned", &g_resolver, dest, &build, &why);

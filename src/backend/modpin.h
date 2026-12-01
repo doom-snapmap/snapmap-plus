@@ -66,9 +66,8 @@ int  sh_modpin_rows(struct sh_modmanifest_list *rows, const char *map_json, size
 
 /* Whether the installed version of a pinned row's mod would change what the row serves: 1 when one of its roots'
  * units computed from the installed build differs from the pinned one, counting a root the installed build lacks
- * and a map unit the row does not name; 0 when all are the same, and when the units differ only in how they slice
- * the same files and pointers (a unit an earlier version made also held what is now the map unit's); -1 when no
- * built folder of the salt is here or the row is not pinned. Units are remembered by build and root. Any thread. */
+ * and a map unit the row does not name; 0 when all are the same; -1 when no built folder of the salt is here or
+ * the row is not pinned. Units are remembered by build and root. Any thread. */
 int  sh_modpin_row_differs(const struct sh_modmanifest_row *row);
 
 /* One row (the same rules): an export, which carries every root the mod has or nothing. Returns SH_MODPIN_* or -1. */

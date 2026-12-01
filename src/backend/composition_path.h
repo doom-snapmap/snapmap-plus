@@ -12,11 +12,7 @@
  * The view's text: a first line "snapmap-plus view 1", then records, each on its own line:
  *   M <length>   then that many bytes: mod.json            B <length>   then that many bytes: the build manifest
  *   T <sha256>   a file no unit carries (a stand-in's text), kept in the blob store for this composition
- * A view with no M and B is a row with nothing here: it serves nothing.
- *
- * Earlier caches held a folder of files per composition: <chash>.g-<generation>\, or, older still, <chash>\ itself
- * (a sidecar without "virtual"). The index still reads one; the cache turns it into a view when its row is next
- * prepared, and at a sweep. */
+ * A view with no M and B is a row with nothing here: it serves nothing. */
 #ifndef SNAPMAP_PLUS_COMPOSITION_PATH_H
 #define SNAPMAP_PLUS_COMPOSITION_PATH_H
 
@@ -37,14 +33,6 @@ static __inline mpj *sh_composition_side(const char *base)
     return side;
 }
 
-static __inline char *sh_composition_dir(const char *base, const mpj *side)
-{
-    const mpj *g = side ? mpj_get(side, "generation") : NULL;
-    if (!g) return sh_text(base);
-    if (g->type != MPJ_STR || strlen(g->text) != 32 || strspn(g->text, "0123456789abcdef") != 32) return NULL;
-    return sh_textf("%s.g-%s", base, g->text);
-}
-
 /* 1 when the sidecar names a view. */
 static __inline int sh_composition_virtual(const mpj *side)
 {
@@ -54,13 +42,11 @@ static __inline int sh_composition_virtual(const mpj *side)
 
 /* 1 when the sidecar's composition can be served by this version: a view whose build manifest was written under
  * this version's builder rules. A view of other rules names files as that version did (a sound decl, for one), so
- * its row has nothing here until the cache composes it again from its units, at the row's next load. An earlier
- * cache's folder is read as it is and judged once the cache has made it a view. */
+ * its row has nothing here until the cache composes it again from its units, at the row's next load. */
 static __inline int sh_composition_current(const mpj *side)
 {
     const mpj *r = side ? mpj_get(side, "rules") : NULL;
-    if (!sh_composition_virtual(side)) return side != NULL;
-    return r && mpj_is_num(r) && mpj_int(r) == SH_MB_RULES;
+    return sh_composition_virtual(side) && r && mpj_is_num(r) && mpj_int(r) == SH_MB_RULES;
 }
 
 /* The view's file for a virtual sidecar (malloc'd), or NULL. */

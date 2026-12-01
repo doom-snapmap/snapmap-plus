@@ -178,8 +178,8 @@ typedef struct ms_bundle {
     const char *edits;                    /* the product block's "edits" array (JSON, derived edits), or NULL */
     size_t edits_len;
     const char *spelled;                  /* the block's "spelled": the namespace its binaries spell, or NULL */
-    /* A virtual composition (composition_path.h), while it is parsed: its view, which holds the texts a folder
-     * would and says where each file is. */
+    /* A composition (composition_path.h), while it is parsed: its view, which holds the texts a mod folder would
+     * and says where each file is. */
     const struct sh_composition_view *view;
 } ms_bundle;
 
@@ -867,9 +867,8 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, ms_json *c, char **shadows,
         }
     }
     {
-        /* a virtual composition's file is its blob in the content cache; any other is in the folder */
-        char *disk = b->view ? sh_composition_view_file(b->dir, blob)
-                   : b->place ? sh_textf("%s\\%s", b->dir, path) : sh_mb_payload_path(b->dir, path), *p;
+        /* a composition's file is its blob in the content cache; a mod folder's is in the folder */
+        char *disk = b->view ? sh_composition_view_file(b->dir, blob) : sh_mb_payload_path(b->dir, path), *p;
         for (p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
         f->disk = disk ? ms_strdup(x, disk) : NULL;
         free(disk);
@@ -1565,33 +1564,18 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     int virtual_row = 0;
     memset(&view, 0, sizeof view);
     if (at->place) {
-        mpj *side;
-        char *dir;
-        wchar_t *w;
-        DWORD attrs;
-        /* Only a map row can select a content folder. Never walk a prepared or retired generation. */
-        side = sh_composition_side(at->dir);
-        if (sh_composition_virtual(side)) {
-            /* a virtual composition: no folder of files, its view instead; one an earlier version's rules wrote
-             * waits for the cache to compose it again */
-            char *vp = sh_composition_current(side) ? sh_composition_view_path(at->dir, side) : NULL;
-            virtual_row = vp && sh_composition_view_read(vp, &view) && view.mod && view.build;
-            free(vp);
-            mpj_free(side);
-            if (!virtual_row) { sh_composition_view_free(&view); return; }   /* nothing of the row is here */
-            goto bundle;
-        }
-        dir = sh_composition_dir(at->dir, side);
+        /* A composition (composition_path.h) has no folder of files: its sidecar names its view. One written under
+         * other builder rules waits for the cache to compose it again. */
+        mpj *side = sh_composition_side(at->dir);
+        char *vp = sh_composition_current(side) ? sh_composition_view_path(at->dir, side) : NULL;
+        virtual_row = vp && sh_composition_view_read(vp, &view) && view.mod && view.build;
+        free(vp);
         mpj_free(side);
-        w = dir ? sh_mb_wpath(dir) : NULL;
-        attrs = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
-        free(w);
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) { free(dir); return; }
-        free(at->dir);
-        at->dir = dir;
+        if (!virtual_row) { sh_composition_view_free(&view); return; }   /* nothing of the row is here */
+        goto bundle;
     }
     /* The top-level mods\maps\ folder is never read. */
-    if (!at->place && at->top && !_stricmp(leaf, SH_MODSERVE_RETIRED_PLACES)) return;
+    if (at->top && !_stricmp(leaf, SH_MODSERVE_RETIRED_PLACES)) return;
     probe = sh_textf("%s\\mod.json", at->dir);
     is_mod = probe && ms_file_size(probe) >= 0;
     free(probe);
@@ -1601,7 +1585,6 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
         free(probe);
     }
     if (!is_mod) {
-        if (at->place) return;
         /* Not a mod folder: an organizing folder, listed next. */
         if (ms_scan_push(stack, at->dir, at->rel, at->place, MS_SCAN_FOLDER, 0)) at->dir = at->rel = NULL;
         return;

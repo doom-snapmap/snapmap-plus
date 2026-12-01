@@ -5932,10 +5932,10 @@ then the map root), how many roots keep it, and the files from that root's own
 file down to the one that names it (a bank is led to by the file that posts
 its event); a file no unit keeps has no root, which is the file a published
 map would not carry. A manifest says `"format":2`
-and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`); a unit of
-format 1, whose closure also held what is now the map unit's and which could
-be rooted at the whole mod (`*`), is content as valid as it was and composes
-as any other.
+and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`). That is
+the one unit format: the content cache does not compose a manifest of any
+other (`mc_unit_load`), and its row stands in for the unit as for one that is
+not here.
 
 The pin step (`modpin.c`) turns a map's local rows into pinned rows when the map
 leaves the machine: for each root a row names, the unit from the folder's
@@ -5995,21 +5995,18 @@ The sidecar also records the builder's rules number the view was written
 under (`"rules"`, `SH_MB_RULES`). A view of other rules names files as that
 version did (a sound decl, for one), so it is not this version's composition
 (`sh_composition_current`): the index serves nothing of it, and the row's next
-load composes it again from its units, offline. An earlier cache's folder is
-made a view first, so its files reach the blob store, and is then judged the
-same way.
+load composes it again from its units, offline. A sidecar that names no view
+is no composition at all, and is treated the same way.
 Every file the manifest lists is read from its blob. To make a composition the
 row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
 builder runs over it, the view is written and the folder is removed; a unit's
 file found in a local mod's folder is copied into the blob store, checked by
 its SHA-256, so a composition never changes when its author's folder does
 (D21, D51). A view is never changed: replacing the small sidecar publishes a
-new composition while readers keep the view and blobs they have. A cache made
-by an earlier version holds a folder of files per composition
-(`<hash>.g-<generation>\`, or `<hash>\` itself): the index still serves one,
-and it becomes a view when its row is next prepared and at a sweep, each file
-found in the blob store or copied there, the folder left for a running game
-and removed by a sweep once nothing has touched it for an hour. The sweep
+new composition while readers keep the view and blobs they have. Nothing
+reads a folder of files under `served\`: one found there (a composition being
+made that a crash interrupted) is removed by a sweep once nothing has touched
+it for an hour. The sweep
 keeps the blobs a kept composition's view names beside those its units name.
 The composition hash (`sh_modmanifest_composition_hash`)
 is the pinned row's build hash in memory, and the serving index scans
