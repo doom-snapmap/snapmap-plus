@@ -1017,7 +1017,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var caret = typeof iconSvg === 'function' ? iconSvg('chevron-down') : '';
     return '<div class="pf-folder-head ent-mod-head' + (m.open ? ' pf-open' : '') + '" data-mod-key="' + esc(m.key) + '" title="' + esc(m.title) + '">'
          + '<span class="pf-caret">' + caret + '</span>'
-         + entIconHtml('layers')
          + '<span class="pf-fname">' + esc(m.label) + '</span>'
          + '<span class="pf-fcount">' + m.count + '</span></div>';
   }
@@ -1218,7 +1217,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon tree-folder-ic">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -3082,7 +3081,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon tree-folder-ic">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -6822,7 +6821,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var listEl = document.getElementById('timelineList'); if (!listEl) return;
     if (listEl.querySelector('.list-empty')) listEl.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon tree-folder-ic">' + iconSvg('folder-open') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     listEl.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
@@ -7242,7 +7241,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!prefabTree) return;
     if (prefabTree.querySelector('.list-empty')) prefabTree.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon tree-folder-ic">' + iconSvg('folder-open') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     prefabTree.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
