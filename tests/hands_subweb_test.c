@@ -1,0 +1,371 @@
+/* hands_subweb_test.c -- unit tests for additive first-person hands animWeb subWeb composition
+ * (hands_subweb.c): native bare DOOM 2016 animWeb syntax, assignment-style syntax, multi-mod
+ * multi-model non-colliding modelIndex remapping, modelIndex 0 preservation, duplicate model
+ * deduplication, duplicate subWeb skipping, num count updates, vanilla byte preservation,
+ * and mod.json registry builder/reader. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "hands_subweb.h"
+
+static int g_checks, g_failed;
+#define CHECK(x) do { g_checks++; if (!(x)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static int has(const char *hay, const char *needle)
+{
+    return hay && needle && strstr(hay, needle) != NULL;
+}
+
+/* ---- 1. Native bare DOOM 2016 animWeb single-mod + multi-mod composition ---- */
+
+static const char *STOCK_BARE =
+"{\n"
+"\tprops {\n"
+"\t\teditPos ( 100 -20 1.5 )\n"
+"\t\tgridSize 32\n"
+"\t\tmodelInfos {\n"
+"\t\t\t\"zion/player/human/base/mp.md6\" \"\"\t// modelIndex 0\n"
+"\t\t\t\"zion/objects/weapons/stock_a.md6\" \"\"\t// modelIndex 1\n"
+"\t\t\t\"zion/objects/weapons/stock_b.md6\" \"\"\t// modelIndex 2\n"
+"\t\t}\n"
+"\t}\n"
+"\tstates {\n"
+"\t\tstate \"idle\" {\n"
+"\t\t}\n"
+"\t\tstate \"shoot\" {\n"
+"\t\t}\n"
+"\t}\n"
+"\tparms {\n"
+"\t\tbringDownAnimRate 1\n"
+"\t}\n"
+"\tsubWebs {\n"
+"\t\tsubWeb \"stock_one\" {\n"
+"\t\t\tnode \"idle\" {\n"
+"\t\t\t\tblendTrees {\n"
+"\t\t\t\t\ttree {\n"
+"\t\t\t\t\t\tmodelIndex 0\t// untouched hands\n"
+"\t\t\t\t\t\tblendEq \"anim0\"\n"
+"\t\t\t\t\t}\n"
+"\t\t\t\t\ttree {\n"
+"\t\t\t\t\t\tmodelIndex 1\t// untouched stock weapon\n"
+"\t\t\t\t\t\tblendEq \"anim0\"\n"
+"\t\t\t\t\t}\n"
+"\t\t\t\t}\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t}\n"
+"}\n";
+
+static void test_bare_single_and_multi_mod(void)
+{
+    /* Mod A adds 2 models (local 1 -> global 3, local 2 -> global 4) and 1 subweb */
+    const char *frag_a =
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"mods/aaaa1111/arm_a.md6\" \"\"\n"
+        "\t\t\"mods/aaaa1111/arm_a_aux.md6\" \"\"\n"
+        "\t}\n"
+        "\tstates {\n"
+        "\t\tstate \"idle\" { }\n"
+        "\t\tstate \"custom_vent\" { }\n"
+        "\t}\n"
+        "\tparms {\n"
+        "\t\tbringDownAnimRate 1\n"
+        "\t\tventCharge 0\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"custom_alpha\" {\n"
+        "\t\t\tnode \"shoot\" {\n"
+        "\t\t\t\t// comment mentioning modelIndex 1 must not be edited\n"
+        "\t\t\t\tlabel \"modelIndex 2 inside string\"\n"
+        "\t\t\t\tblendTrees {\n"
+        "\t\t\t\t\ttree {\n"
+        "\t\t\t\t\t\tmodelIndex 0\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\ttree {\n"
+        "\t\t\t\t\t\tmodelIndex 1\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\ttree {\n"
+        "\t\t\t\t\t\tmodelIndex 2\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+
+    /* Mod B reuses one stock model (local 1 -> global 2), reuses Mod A's model (local 2 -> global 3),
+     * adds one brand-new model (local 3 -> global 5), and tries a duplicate subweb name plus a new one. */
+    const char *frag_b =
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"ZION/objects/weapons/stock_b.md6\" \"\"\n"
+        "\t\t\"mods/aaaa1111/arm_a.md6\" \"\"\n"
+        "\t\t\"mods/bbbb2222/arm_b.md6\" \"\"\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"custom_alpha\" {\n"
+        "\t\t\tnode \"dup\" { }\n"
+        "\t\t}\n"
+        "\t\tsubWeb \"custom_beta\" {\n"
+        "\t\t\tnode \"idle\" {\n"
+        "\t\t\t\tblendTrees {\n"
+        "\t\t\t\t\ttree { modelIndex 0 }\n"
+        "\t\t\t\t\ttree { modelIndex 1 }\n"
+        "\t\t\t\t\ttree { modelIndex 2 }\n"
+        "\t\t\t\t\ttree { modelIndex 3 }\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+
+    char *out = NULL;
+    size_t out_len = 0;
+    sh_hs_stats st;
+
+    /* Single-mod compose */
+    {
+        const char *frags[1] = { frag_a };
+        size_t flens[1] = { strlen(frag_a) };
+        int rc = sh_hands_subweb_compose(STOCK_BARE, strlen(STOCK_BARE), frags, flens, 1, &out, &out_len, &st);
+        CHECK(rc == 1 && out && out_len == strlen(out));
+        CHECK(st.models_before == 3 && st.models_added == 2 && st.models_reused == 0);
+        CHECK(st.subwebs_before == 1 && st.subwebs_added == 1 && st.subwebs_skipped == 0);
+        /* Vanilla prefix and stock subweb preserved verbatim */
+        CHECK(has(out, "\t\teditPos ( 100 -20 1.5 )\n\t\tgridSize 32\n"));
+        CHECK(has(out, "modelIndex 1\t// untouched stock weapon"));
+        /* New models appended with indices 3 and 4 */
+        CHECK(has(out, "\"mods/aaaa1111/arm_a.md6\" \"\"\t// modelIndex 3"));
+        CHECK(has(out, "\"mods/aaaa1111/arm_a_aux.md6\" \"\"\t// modelIndex 4"));
+        /* Remapped indices inside custom_alpha, modelIndex 0 preserved, comments/strings untouched */
+        CHECK(has(out, "subWeb \"custom_alpha\""));
+        CHECK(has(out, "// comment mentioning modelIndex 1 must not be edited"));
+        CHECK(has(out, "label \"modelIndex 2 inside string\""));
+        {
+            const char *sw = strstr(out, "subWeb \"custom_alpha\"");
+            CHECK(sw && has(sw, "modelIndex 0"));
+            CHECK(sw && has(sw, "modelIndex 3"));
+            CHECK(sw && has(sw, "modelIndex 4"));
+            CHECK(sw && !has(sw, "\t\t\t\t\t\tmodelIndex 1"));
+            CHECK(sw && !has(sw, "\t\t\t\t\t\tmodelIndex 2"));
+        }
+        /* Custom state & parm added without duplicating existing idle / bringDownAnimRate */
+        CHECK(has(out, "state \"custom_vent\""));
+        CHECK(has(out, "ventCharge 0"));
+        free(out);
+        out = NULL;
+    }
+
+    /* Two-mod multi-model compose with dedup + duplicate subweb guard */
+    {
+        const char *frags[2] = { frag_a, frag_b };
+        size_t flens[2] = { strlen(frag_a), strlen(frag_b) };
+        int rc = sh_hands_subweb_compose(STOCK_BARE, strlen(STOCK_BARE), frags, flens, 2, &out, &out_len, &st);
+        CHECK(rc == 1 && out && out_len == strlen(out));
+        CHECK(st.models_before == 3 && st.models_added == 3 && st.models_reused == 2);
+        CHECK(st.subwebs_before == 1 && st.subwebs_added == 2 && st.subwebs_skipped == 1);
+        CHECK(has(out, "\"mods/bbbb2222/arm_b.md6\" \"\"\t// modelIndex 5"));
+        /* Duplicate custom_alpha from Mod B was skipped */
+        CHECK(!has(out, "node \"dup\""));
+        {
+            const char *swb = strstr(out, "subWeb \"custom_beta\"");
+            CHECK(swb != NULL);
+            /* local 0 -> 0, local 1 (stock_b) -> 2, local 2 (arm_a) -> 3, local 3 (arm_b) -> 5 */
+            CHECK(swb && has(swb, "tree { modelIndex 0 }"));
+            CHECK(swb && has(swb, "tree { modelIndex 2 }"));
+            CHECK(swb && has(swb, "tree { modelIndex 3 }"));
+            CHECK(swb && has(swb, "tree { modelIndex 5 }"));
+        }
+        free(out);
+        out = NULL;
+    }
+}
+
+/* ---- 2. Assignment-style (`edit = { modelInfos = { num = ... } subWebs = { num = ... } }`) ---- */
+
+static const char *STOCK_ASSIGN =
+"{\n"
+"\tedit = {\n"
+"\t\theaderFlag = true;\n"
+"\t\tmodelInfos = {\n"
+"\t\t\tnum = 2;\n"
+"\t\t\titem[0] = {\n"
+"\t\t\t\tmodel = \"zion/player/human/base/mp.md6\";\n"
+"\t\t\t}\n"
+"\t\t\titem[1] = {\n"
+"\t\t\t\tmodel = \"zion/objects/weapons/stock_a.md6\";\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t\tmiddleTag = \"keep_me_exact\";\n"
+"\t\tsubWebs = {\n"
+"\t\t\tnum = 1;\n"
+"\t\t\titem[0] = {\n"
+"\t\t\t\tname = \"stock_one\";\n"
+"\t\t\t\tmodelIndex = 1;\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t\tfooterFlag = 99;\n"
+"\t}\n"
+"}\n";
+
+static void test_assign_style_compose(void)
+{
+    /* Fragment 1 omits `num` to verify num-optional parsing; adds 1 model and 1 subweb */
+    const char *frag1 =
+        "{\n"
+        "\tedit = {\n"
+        "\t\tmodelInfos = {\n"
+        "\t\t\titem[0] = {\n"
+        "\t\t\t\tmodel = \"mods/1111aaaa/tool_one.md6\";\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tsubWebs = {\n"
+        "\t\t\titem[0] = {\n"
+        "\t\t\t\tname = \"tool_one_web\";\n"
+        "\t\t\t\thands = { modelIndex = 0; }\n"
+        "\t\t\t\tprop = { modelIndex = 1; }\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+
+    /* Fragment 2 includes explicit `num`, reuses tool_one.md6, adds tool_two.md6 */
+    const char *frag2 =
+        "{\n"
+        "\tedit = {\n"
+        "\t\tmodelInfos = {\n"
+        "\t\t\tnum = 2;\n"
+        "\t\t\titem[0] = { model = \"mods/1111aaaa/tool_one.md6\"; }\n"
+        "\t\t\titem[1] = { model = \"mods/2222bbbb/tool_two.md6\"; }\n"
+        "\t\t}\n"
+        "\t\tsubWebs = {\n"
+        "\t\t\tnum = 1;\n"
+        "\t\t\titem[0] = {\n"
+        "\t\t\t\tname = \"tool_two_web\";\n"
+        "\t\t\t\thands = { modelIndex = 0; }\n"
+        "\t\t\t\tfirst = { modelIndex = 1; }\n"
+        "\t\t\t\tsecond = { modelIndex = 2; }\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+
+    const char *frags[2] = { frag1, frag2 };
+    size_t flens[2] = { strlen(frag1), strlen(frag2) };
+    char *out = NULL;
+    size_t out_len = 0;
+    sh_hs_stats st;
+
+    int rc = sh_hands_subweb_compose(STOCK_ASSIGN, strlen(STOCK_ASSIGN), frags, flens, 2, &out, &out_len, &st);
+    CHECK(rc == 1 && out && out_len == strlen(out));
+    CHECK(st.models_before == 2 && st.models_added == 2 && st.models_reused == 1);
+    CHECK(st.subwebs_before == 1 && st.subwebs_added == 2 && st.subwebs_skipped == 0);
+
+    /* num counts updated: modelInfos 2 -> 4, subWebs 1 -> 3 */
+    CHECK(has(out, "modelInfos = {\n\t\t\tnum = 4;"));
+    CHECK(has(out, "subWebs = {\n\t\t\tnum = 3;"));
+    /* Unrelated stock fields preserved byte-for-byte */
+    CHECK(has(out, "\t\theaderFlag = true;\n"));
+    CHECK(has(out, "\t\tmiddleTag = \"keep_me_exact\";\n"));
+    CHECK(has(out, "\t\tfooterFlag = 99;\n"));
+    /* Added model items at indices 2 and 3 */
+    CHECK(has(out, "item[2] = {\n\t\t\t\tmodel = \"mods/1111aaaa/tool_one.md6\";"));
+    CHECK(has(out, "item[3] = {\n\t\t\t\tmodel = \"mods/2222bbbb/tool_two.md6\";"));
+    /* Subweb 1 (tool_one_web): local 0 -> 0, local 1 -> 2 */
+    {
+        const char *s1 = strstr(out, "name = \"tool_one_web\"");
+        const char *s2 = strstr(out, "name = \"tool_two_web\"");
+        CHECK(s1 && s2 && s1 < s2);
+        CHECK(has(s1, "hands = { modelIndex = 0; }"));
+        CHECK(has(s1, "prop = { modelIndex = 2; }"));
+        /* Subweb 2 (tool_two_web): local 0 -> 0, local 1 (reused tool_one) -> 2, local 2 (tool_two) -> 3 */
+        CHECK(has(s2, "hands = { modelIndex = 0; }"));
+        CHECK(has(s2, "first = { modelIndex = 2; }"));
+        CHECK(has(s2, "second = { modelIndex = 3; }"));
+    }
+    free(out);
+}
+
+/* ---- 3. Registry builder & request extractor ---- */
+
+typedef struct fake_file { const char *path, *req, *text; } fake_file;
+static const fake_file *g_files;
+static int g_nfiles;
+static char g_warns[8][320];
+static int g_nwarns;
+
+static int fake_read(void *ctx, const char *path, char **text, size_t *len, char **request)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < g_nfiles; i++) {
+        if (_stricmp(g_files[i].path, path) == 0) {
+            if (!g_files[i].text) return -1;
+            *len = strlen(g_files[i].text);
+            *text = (char *)malloc(*len + 1);
+            memcpy(*text, g_files[i].text, *len + 1);
+            if (request) *request = _strdup(g_files[i].req);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void fake_warn(void *ctx, const char *line)
+{
+    (void)ctx;
+    if (g_nwarns < 8) {
+        strncpy(g_warns[g_nwarns], line, sizeof g_warns[0] - 1);
+        g_warns[g_nwarns][sizeof g_warns[0] - 1] = 0;
+    }
+    g_nwarns++;
+}
+
+static void test_registry(void)
+{
+    static const fake_file files[] = {
+        { "decls/hands_subweb/alpha.decl", "mods/abcd1234/hands_subweb/alpha.decl",
+          "{ modelInfos { \"mods/abcd1234/alpha.md6\" \"\" } subWebs { subWeb \"alpha_web\" { } } }" },
+        { "decls/hands_subweb/empty.decl", "mods/abcd1234/hands_subweb/empty.decl",
+          "{ modelInfos { \"mods/abcd1234/unused.md6\" \"\" } }" },
+        { "decls/hands_subweb/locked.decl", "mods/abcd1234/hands_subweb/locked.decl", NULL },
+    };
+    const char *paths[] = {
+        "decls/hands_subweb/alpha.decl",
+        "decls/hands_subweb/alpha.decl",   /* duplicate */
+        "decls/hands_subweb/empty.decl",   /* no subWeb */
+        "decls/hands_subweb/missing.decl", /* not found */
+        "decls/hands_subweb/locked.decl"   /* unreadable */
+    };
+    int oom = 0;
+    char *json;
+    char reg_obj[512];
+    char **reqs = NULL;
+    int nreqs = 0;
+
+    g_files = files;
+    g_nfiles = 3;
+    g_nwarns = 0;
+    json = sh_hs_build_registry("abcd1234", paths, 5, fake_read, NULL, fake_warn, NULL, &oom);
+    CHECK(!oom && json != NULL);
+    CHECK(g_nwarns == 4);
+    CHECK(has(json, "\"request\":\"mods/abcd1234/hands_subweb/alpha.decl\""));
+    CHECK(has(json, "\"models\":[\"mods/abcd1234/alpha.md6\"]"));
+    CHECK(has(json, "\"subwebs\":[\"alpha_web\"]"));
+
+    snprintf(reg_obj, sizeof reg_obj, "{\"handsSubwebs\":%s}", json);
+    CHECK(sh_hs_registry_requests(reg_obj, &reqs, &nreqs) == 1);
+    CHECK(nreqs == 1 && reqs && strcmp(reqs[0], "mods/abcd1234/hands_subweb/alpha.decl") == 0);
+    sh_hs_requests_free(reqs, nreqs);
+    free(json);
+}
+
+int main(void)
+{
+    test_bare_single_and_multi_mod();
+    test_assign_style_compose();
+    test_registry();
+    printf("hands_subweb_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

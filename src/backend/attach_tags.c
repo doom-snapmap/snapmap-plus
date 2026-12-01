@@ -41,8 +41,14 @@ static int at_is_tag(const void *r)
     return tag;
 }
 
+static const char *at_model_name(void *context, const void *model)
+{
+    (void)context;
+    return sh_md6_name_at(model, MODEL_NAME);
+}
+
 /* The carrier whose tag info answers this lookup, or NULL: the prop's name is under mods/, it is registered, a
- * Play runs, and the host model (props - 0x210) is in the carrier's chain. */
+ * Play runs, and the host model (props - 0x210) matches the carrier's chain or first-person hands family. */
 static void *at_carrier(const void *props, const char *prop, sh_md6_row **out)
 {
     sh_md6_registry *reg;
@@ -56,7 +62,7 @@ static void *at_carrier(const void *props, const char *prop, sh_md6_row **out)
     } __except (sh_md6_av_only(GetExceptionCode())) { row = NULL; }
     if (!row || sh_script_hooks_in_play() == 0) return NULL;
     c = sh_md6_model(row, SH_MD6_ATTACHMENT_TAGS);
-    if (!c || !sh_ce_in_chain(c, (const uint8_t *)props - MODEL_PROPS, sh_md6_parent, NULL)) return NULL;
+    if (!c || !sh_at_host_matches(c, (const uint8_t *)props - MODEL_PROPS, sh_md6_parent, at_model_name, NULL)) return NULL;
     *out = row;
     return c;
 }

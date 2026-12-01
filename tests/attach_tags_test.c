@@ -221,7 +221,7 @@ static void test_registry(void)
 
 /* Fake md6Defs: tp_body <- tp_body_mp <- carrier; tp_body_mp <- a child body; a demon elsewhere. The chain rule is
  * clip events' (sh_ce_in_chain); the detour hands it the props table's owner. */
-typedef struct fake_model { struct fake_model *parent; int unreadable; } fake_model;
+typedef struct fake_model { struct fake_model *parent; int unreadable; const char *name; } fake_model;
 
 static int parent_of(void *context, const void *model, const void **parent)
 {
@@ -232,15 +232,51 @@ static int parent_of(void *context, const void *model, const void **parent)
     return 1;
 }
 
+static const char *name_of(void *context, const void *model)
+{
+    const fake_model *m = (const fake_model *)model;
+    (void)context;
+    return m && !m->unreadable ? m->name : NULL;
+}
+
 static void test_chain(void)
 {
-    fake_model body = { NULL, 0 }, body_mp = { &body, 0 }, carrier = { &body_mp, 0 }, child = { &body_mp, 0 };
-    fake_model demon = { NULL, 0 }, broken = { NULL, 1 };
+    fake_model body = { NULL, 0, "player/tp_body.md6" };
+    fake_model body_mp = { &body, 0, "player/mp/tp_body_mp.md6" };
+    fake_model carrier = { &body_mp, 0, "mods/" SALT "/carrier.md6" };
+    fake_model child = { &body_mp, 0, "player/mp/child.md6" };
+    fake_model demon = { NULL, 0, "characters/demon/imp.md6" };
+    fake_model broken = { NULL, 1, NULL };
+
+    /* 1P hands family: fp_hands.md6 (root) -> mp.md6 / praetor.md6; fp_hands_d1.md6 (root) -> mp_d1.md6 / praetor_d1.md6 */
+    fake_model fp_hands    = { NULL, 0, "player/fp_hands.md6" };
+    fake_model mp_hands    = { &fp_hands, 0, "zion/player/human/base/mp.md6" };
+    fake_model pr_hands    = { &fp_hands, 0, "zion/player/human/base/praetor.md6" };
+    fake_model fp_hands_d1 = { NULL, 0, "player/fp_hands_d1.md6" };
+    fake_model mp_hands_d1 = { &fp_hands_d1, 0, "zion/player/human/base/mp_d1.md6" };
+    fake_model pr_hands_d1 = { &fp_hands_d1, 0, "zion/player/human/base/praetor_d1.md6" };
+    fake_model c_over_fp   = { &fp_hands, 0, "mods/" SALT "/hands_carrier_fp.md6" };
+    fake_model c_over_mp   = { &mp_hands, 0, "mods/" SALT "/hands_carrier_mp.md6" };
+
     CHECK(sh_ce_in_chain(&carrier, &body_mp, parent_of, NULL));
     CHECK(sh_ce_in_chain(&carrier, &body, parent_of, NULL));
     CHECK(sh_ce_in_chain(&carrier, &child, parent_of, NULL));
     CHECK(!sh_ce_in_chain(&carrier, &demon, parent_of, NULL));
     CHECK(!sh_ce_in_chain(&carrier, &broken, parent_of, NULL));
+
+    /* 1P hands matching: carrier over fp_hands.md6 or mp.md6 answers all 6 1P hands hosts, never 3P or demon */
+    CHECK(sh_at_host_matches(&c_over_fp, &fp_hands, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_fp, &mp_hands, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_fp, &pr_hands, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_fp, &fp_hands_d1, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_fp, &mp_hands_d1, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_fp, &pr_hands_d1, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_mp, &mp_hands, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_mp, &pr_hands, parent_of, name_of, NULL));
+    CHECK(sh_at_host_matches(&c_over_mp, &mp_hands_d1, parent_of, name_of, NULL));
+    CHECK(!sh_at_host_matches(&c_over_fp, &body_mp, parent_of, name_of, NULL));
+    CHECK(!sh_at_host_matches(&c_over_fp, &demon, parent_of, name_of, NULL));
+    CHECK(!sh_at_host_matches(&c_over_fp, &broken, parent_of, name_of, NULL));
 }
 
 int main(void)

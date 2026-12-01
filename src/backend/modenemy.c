@@ -427,77 +427,6 @@ mistake:
     return SH_LOOK_MISTAKE;
 }
 
-static int compile_weapon(const char *path, const char *text, size_t len, char **out, size_t *out_len,
-                          char *why, size_t why_len)
-{
-    static const sdk_word_id FIELDS[] = {
-        SDK_A_NAME, SDK_A_BASE, SDK_A_VIEWMODEL, SDK_A_WORLDMODEL, SDK_A_AMMO, SDK_A_SLOT
-    };
-    sdk_doc d;
-    sdk_buf b = { 0 };
-    char name[128] = "", base[192] = "weapon/player/coop/loadout/pistol_mp_base";
-    char vm[192] = "", wm[192] = "", ammo[192] = "";
-    int slot = -1, r;
-    size_t i;
-
-    r = sdk_parse(path, text, len, &d, why, why_len);
-    if (r < 0) return SH_LOOK_OOM;
-    if (r == 0) return SH_LOOK_MISTAKE;
-
-    for (i = 1; i < d.root->count; i++) {
-        const sdk_item *it = &d.root->items[i];
-        char w[64];
-        size_t k;
-        int known = 0;
-        if (!it->count) continue;
-        sdk_text(&it->atoms[0], w, sizeof w);
-        for (k = 0; k < sizeof FIELDS / sizeof FIELDS[0]; k++)
-            if (sdk_is(&it->atoms[0], sdk_word(FIELDS[k]))) known = 1;
-        if (!known) {
-            const char *cand[12], *near;
-            for (k = 0; k < sizeof FIELDS / sizeof FIELDS[0]; k++) cand[k] = sdk_word(FIELDS[k]);
-            near = it->atoms[0].kind == SDK_A_WORD ? sdk_nearest(it->atoms[0].p, it->atoms[0].n, cand, k) : NULL;
-            if (near) sdk_say(why, why_len, &d, it->line, "'%s' is not a field of a weapon; the nearest is '%s'.", w, near);
-            else sdk_say(why, why_len, &d, it->line, "'%s' is not a field of a weapon.", w);
-            goto mistake;
-        }
-        if (sdk_is(&it->atoms[0], SDK_W(A_NAME))) {
-            if (!parse_text_val(it, name, sizeof name, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_BASE))) {
-            if (!parse_text_val(it, base, sizeof base, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_VIEWMODEL))) {
-            if (!parse_text_val(it, vm, sizeof vm, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_WORLDMODEL))) {
-            if (!parse_text_val(it, wm, sizeof wm, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_AMMO))) {
-            if (!parse_text_val(it, ammo, sizeof ammo, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_SLOT))) {
-            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || it->atoms[1].num < 0 || it->atoms[1].num > 9) {
-                sdk_say(why, why_len, &d, it->line, "'slot' needs an integer from 0 to 9.");
-                goto mistake;
-            }
-            slot = (int)it->atoms[1].num;
-        }
-    }
-
-    sdk_printf(&b, "// Snapmap+ weapon archetype\n{\n\tinherit = \"%s\";\n\tedit = {\n", base);
-    if (name[0]) sdk_printf(&b, "\t\tdisplayName = \"%s\";\n", name);
-    if (vm[0]) sdk_printf(&b, "\t\tfirstPersonModel = \"%s\";\n", vm);
-    if (wm[0]) sdk_printf(&b, "\t\tthirdPersonModel = \"%s\";\n", wm);
-    if (ammo[0]) sdk_printf(&b, "\t\tammoDecl = \"%s\";\n", ammo);
-    if (slot >= 0) sdk_printf(&b, "\t\tweaponSlot = %d;\n", slot);
-    sdk_printf(&b, "\t}\n}\n");
-    if (b.oom) { free(b.p); sdk_doc_free(&d); return SH_LOOK_OOM; }
-    *out = b.p;
-    if (out_len) *out_len = b.n;
-    sdk_doc_free(&d);
-    return SH_LOOK_CHANGED;
-mistake:
-    free(b.p);
-    sdk_doc_free(&d);
-    return SH_LOOK_MISTAKE;
-}
-
 int sh_archetype_compile(const char *path, const char *text, size_t len, char **out, size_t *out_len, char *why,
                          size_t why_len, char **needs)
 {
@@ -511,7 +440,5 @@ int sh_archetype_compile(const char *path, const char *text, size_t len, char **
         return compile_enemy(path, text, len, out, out_len, why, why_len, needs);
     if (!strcmp(kind, SDK_W(KIND_ENTITY)))
         return compile_entity(path, text, len, out, out_len, why, why_len);
-    if (!strcmp(kind, SDK_W(KIND_WEAPON)))
-        return compile_weapon(path, text, len, out, out_len, why, why_len);
     return SH_LOOK_SAME;
 }

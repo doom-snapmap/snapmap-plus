@@ -24,6 +24,7 @@
 #include "strkeys.h"
 #include "modlibrary.h"
 #include "modregistry.h"
+#include "hands_subweb.h"
 #include "decl_tree.h"
 #include "editor_ids.h"
 #include "editor_sheets.h"
@@ -3656,16 +3657,28 @@ static int ms_registry_grown(ms_index *x)
     return 1;
 }
 
+static int ms_bundle_has_hands_subwebs(const ms_bundle *b)
+{
+    return b && b->registries && strstr(b->registries, "\"" SH_HS_REGISTRY_KEY "\"") != NULL;
+}
+
 /* The synthetic files, after ms_resolve (winners known), before the tables. */
 static int ms_registry_files(ms_index *x)
 {
     ms_req_list l = { NULL, 0, 0, 0 };
-    int i, k;
+    int i, k, any_hs = 0;
     ms_bundle *pb;
     x->reg_count = 0;
-    for (i = 0; i < x->nbundles; ++i)
-        if (x->bundles[i].admitted && x->bundles[i].edits)
+    for (i = 0; i < x->nbundles; ++i) {
+        if (!x->bundles[i].admitted) continue;
+        if (x->bundles[i].edits)
             (void)sh_dt_edits_files(x->bundles[i].edits, x->bundles[i].edits_len, ms_req_list_add, &l);
+        if (ms_bundle_has_hands_subwebs(&x->bundles[i])) any_hs = 1;
+    }
+    if (any_hs) {
+        ms_req_list_add(&l, SH_HS_TARGET_MP, NULL);
+        ms_req_list_add(&l, SH_HS_TARGET_MP_D1, NULL);
+    }
     if (!ms_registry_grown(x)) goto oom;
     for (i = 0; x->ngrown && i < SH_MR_GROWN_LIST_COUNT; ++i) ms_req_list_add(&l, SH_MR_GROWN_LISTS[i], NULL);
     if (x->ngrown) ms_req_list_add(&l, SH_MR_FLAG_PICKER, NULL);
@@ -3745,7 +3758,7 @@ static void ms_registry_relevant(ms_index *x)
         ms_bundle *b = &x->bundles[i];
         b->reg_relevant = 0;
         if (!b->admitted) continue;
-        b->reg_relevant = b->edits != NULL;
+        b->reg_relevant = b->edits != NULL || ms_bundle_has_hands_subwebs(b);
         for (k = b->first_file; !b->reg_relevant && k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
             b->reg_relevant = ms_is_type(f->ptype, "snapAiEncounter");
@@ -3989,6 +4002,77 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         for (i = 0; k < r.ntargets && i < n && m->gate[k] < 0; ++i)
             if (r.used[k][i] && ms_req_needs(set[i])) m->gate[k] = (int)(set[i] - x->bundles);
     }
+    /* Additive first-person hands animWeb subWeb composition from declared bundles. */
+    {
+        const char **hs_texts = NULL;
+        size_t *hs_lens = NULL;
+        int n_hs = 0, c_hs = 0, first_hs_gate = -1;
+        for (i = 0; i < n; ++i) {
+            ms_bundle *b = set[i];
+            char **hreqs = NULL;
+            int nhreqs = 0, hi;
+            if (!ms_bundle_has_hands_subwebs(b)) continue;
+            if (!sh_hs_registry_requests(b->registries, &hreqs, &nhreqs)) continue;
+            for (hi = 0; hi < nhreqs; ++hi) {
+                int fi;
+                for (fi = b->first_file; fi < b->first_file + b->file_count && fi < x->nfiles; ++fi) {
+                    const ms_file *f = &x->files[fi];
+                    size_t flen = 0;
+                    char *ftext;
+                    if (!f->request || _stricmp(f->request, hreqs[hi]) != 0) continue;
+                    if (f->withdrawn || InterlockedCompareExchange((volatile LONG *)&f->view_off, 0, 0)) break;
+                    ftext = ms_reg_text(f, &flen);
+                    if (!ftext) break;
+                    if (!ms_reg_own(&owned, &nowned, &cowned, ftext)) break;
+                    if (n_hs == c_hs) {
+                        int nc = c_hs ? c_hs * 2 : 8;
+                        const char **gt = (const char **)realloc((void *)hs_texts, (size_t)nc * sizeof *gt);
+                        size_t *gl = gt ? (size_t *)realloc(hs_lens, (size_t)nc * sizeof *gl) : NULL;
+                        if (!gt || !gl) { if (gt) hs_texts = gt; break; }
+                        hs_texts = gt;
+                        hs_lens = gl;
+                        c_hs = nc;
+                    }
+                    hs_texts[n_hs] = ftext;
+                    hs_lens[n_hs] = flen;
+                    n_hs++;
+                    if (first_hs_gate < 0 && ms_req_needs(b)) first_hs_gate = (int)(b - x->bundles);
+                    break;
+                }
+            }
+            sh_hs_requests_free(hreqs, nhreqs);
+        }
+        if (n_hs > 0) {
+            for (k = 0; k < x->reg_count; ++k) {
+                const char *base_p;
+                size_t base_len;
+                char *comp = NULL;
+                size_t comp_len = 0;
+                sh_hs_stats hstats;
+                if (_stricmp(tg[k].request, SH_HS_TARGET_MP) != 0 &&
+                    _stricmp(tg[k].request, SH_HS_TARGET_MP_D1) != 0)
+                    continue;
+                base_p = m->body[k] ? (const char *)m->body[k]->p : tg[k].text;
+                base_len = m->body[k] ? m->body[k]->len : tg[k].len;
+                if (!base_p || !base_len) continue;
+                if (sh_hands_subweb_compose(base_p, base_len, hs_texts, hs_lens, n_hs,
+                                            &comp, &comp_len, &hstats) == 1 && comp) {
+                    if (hstats.models_added > 0 || hstats.subwebs_added > 0) {
+                        ms_body *nb = ms_reg_body_new(x, comp, comp_len);
+                        if (nb) {
+                            m->body[k] = nb;
+                            if (m->gate[k] < 0 && first_hs_gate >= 0) m->gate[k] = first_hs_gate;
+                            ms_log("hands-subweb: composed %s (+%d model(s), +%d subWeb(s) from %d fragment(s))",
+                                   tg[k].request, hstats.models_added, hstats.subwebs_added, n_hs);
+                        }
+                    }
+                    free(comp);
+                }
+            }
+        }
+        free((void *)hs_texts);
+        free(hs_lens);
+    }
     if (r.nrewrites) {
         m->rw_file = (int *)ms_alloc(x, sizeof(int) * (size_t)r.nrewrites);
         m->rw_body = (ms_body **)ms_alloc(x, sizeof(ms_body *) * (size_t)r.nrewrites);
@@ -4137,8 +4221,17 @@ static int ms_registry_compute(ms_index *x, int on)
         qsort(set, (size_t)n, sizeof *set, ms_reg_order);
         for (i = 0; i < n; ++i) {
             const char *h = set[i]->hash;
+            int fi;
             for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
             sig = (sig ^ '|') * 1099511628211ull;
+            if (ms_bundle_has_hands_subwebs(set[i])) {
+                for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi) {
+                    if (x->files[fi].ptype && !_stricmp(x->files[fi].ptype, "handsSubweb")) {
+                        LONG off = InterlockedCompareExchange((volatile LONG *)&x->files[fi].view_off, 0, 0);
+                        sig = (sig ^ (uint64_t)(off ? 1u : 2u)) * 1099511628211ull;
+                    }
+                }
+            }
         }
         for (i = 0; i < g_scope_nchoice; ++i) {
             const char *p;
@@ -5464,7 +5557,8 @@ static int ms_engine_names(ms_index *x)
             unsigned char *bytes;
             char *text;
             size_t len = 0, tl = 0;
-            if (f->stock || !f->disk || (!f->is_decl && _strnicmp(f->request, "maps/modules/", 13))) continue;
+            if (f->stock || !f->disk || (!f->is_decl && _strnicmp(f->request, "maps/modules/", 13) &&
+                (!f->ptype || _stricmp(f->ptype, "handsSubweb")))) continue;
             bytes = ms_read_whole(f->disk, MS_ANY_SIZE, &len);
             if (!bytes) continue;
             if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&

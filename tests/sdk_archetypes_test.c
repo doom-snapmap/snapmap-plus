@@ -112,7 +112,7 @@ static int first_sedef_need(const char *needs, char *out, size_t cap)
 static void test_registry(void)
 {
     static const char *const REQUIRED[] = {
-        "prop", "light", "trigger", "volume", "weapon", "pickup", "fx_emitter", "door", "hazard", "entity"
+        "prop", "light", "trigger", "volume", "pickup", "fx_emitter", "door", "hazard", "entity"
     };
     size_t i;
     CHECK(sh_sdk_archetype_count() >= sizeof(REQUIRED) / sizeof(REQUIRED[0]));
@@ -233,32 +233,25 @@ static void test_level1_archetypes_and_toybox(void)
     CHECK(sedef && has(sedef, "inherit = \"volume/blocking\";"));
     release_res(&x);
 
-    /* 5. type weapon */
+    /* 5. type weapon is handled by sdk_weapon (not the generic archetype table) */
+    CHECK(sh_sdk_archetype_find("weapon") == NULL);
     clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/rail_cannon.decl",
+    x = compile_decl("generated/decls/entitydef/mods/abcd1234/pulse_carbine.decl",
         "{\n"
         "\ttype weapon\n"
-        "\tname \"Rail Cannon\"\n"
-        "\tbase_weapon weapon/player/coop/loadout/gauss_cannon_mp_base\n"
-        "\tmodel zion/objects/weapons/gauss_cannon/gauss_world.md6\n"
-        "\tdamage damage/weapons/gauss_direct\n"
-        "\tammo ammo/shared/cells\n"
-        "\tfire_rate 0.75\n"
+        "\tname \"Pulse Carbine\"\n"
+        "\tbase weapon/player/coop/loadout/pistol_mp_base\n"
+        "\tworldmodel mods/abcd1234/pulse_world.md6\n"
+        "\tammo ammo/player/coop/loadout/pistol_mp_base\n"
+        "\tfire_interval 350\n"
         "\tslot 6\n"
         "}\n");
     CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "inherit = \"weapon/player/coop/loadout/gauss_cannon_mp_base\";"));
-    CHECK(has(x.out, "displayName = \"Rail Cannon\";"));
-    CHECK(has(x.out, "thirdPersonModel = \"zion/objects/weapons/gauss_cannon/gauss_world.md6\";"));
-    CHECK(has(x.out, "weaponFeedbackDamage = \"damage/weapons/gauss_direct\";"));
-    CHECK(has(x.out, "ammoDecl = \"ammo/shared/cells\";"));
-    CHECK(has(x.out, "fireRate = 0.75;"));
-    CHECK(has(x.out, "weaponSlot = 6;"));
-    CHECK(has(x.needs, "damage damage/weapons/gauss_direct"));
-    CHECK(has(x.needs, "ammo ammo/shared/cells"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef && has(sedef, "inherit = \"weapons/weapon_base\";"));
+    CHECK(has(x.out, "class = \"idSnapMapGameEntity_Spawner\";"));
+    CHECK(has(x.out, "entityStatic = \"mods/abcd1234/pulse_carbine_pickup\";"));
+    CHECK(has(x.out, "entityPinata = \"mods/abcd1234/pulse_carbine_drop\";"));
+    CHECK(has(x.out, "renderModelToUse = \"mods/abcd1234/pulse_world.md6\";"));
+    CHECK(has(x.needs, "ammo ammo/player/coop/loadout/pistol_mp_base"));
     release_res(&x);
 
     /* 6. type fx_emitter (also tests underscore in `sdk_first_type`!) */
@@ -392,7 +385,7 @@ static void test_edit_escape_hatch(void)
 static void test_description(void)
 {
     static const char *const KINDS[] = {
-        "prop", "light", "trigger", "volume", "weapon", "pickup", "fx_emitter", "door", "hazard", "entity"
+        "prop", "light", "trigger", "volume", "pickup", "fx_emitter", "door", "hazard", "entity"
     };
     char sedef_name[96], text[400], path[160];
     const char *sedef;

@@ -666,8 +666,8 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 
 - `type enemy` injects DOOM 2016 defaults (`FX_START_DEATH_2` burn-away, stagger/glory-kill defaults, SnapMap chassis fields, and tiered chainsaw fuel defaults).
 - `type entity` emits a clean `idAnimatedEntity` / `idEntity` prop or actor scaffold ready for `bind(...)` and `mirror_parent_looks(true)`.
-- `type weapon` emits a clean player weapon entity scaffold ready for `require("weapon").register(...)`.
-- Every Level 1 archetype (`type prop`, `light`, `trigger`, `volume`, `weapon`, `pickup`, `fx_emitter`, `door`, `hazard` and `entity`) also takes the fields of its Toybox tile: `name` (or `label`), an optional `description "..."` shown under the tile's name, `category`, `icon`, and `toybox yes|no`. The description is written to the tile only, never into the entity definition.
+- `type weapon` compiles a full DOOM 2016 weapon decl family: a primary `weapon` decl (`generated/decls/weapon/mods/<salt>/<id>.decl`) with real `idDeclWeapon` fields (`base`, `viewmodel`, `worldmodel`, `pickup_model`, `subweb`, `ammo`, `fire_interval`, `slot`, `family`, `secondary`, `fx`, `fx_3rd`, `reticle`, `icon`, `edit { ... }`), optional `mod <mod_id> { ... }` child variant `weapon` decls, and (unless `toybox false`) a companion pickup chain (`propItem`, static & drop pickup `entityDef`s, `idSnapMapGameEntity_Spawner` spawner, and Toybox `snapEditorEntityDef` row) with `#str_` display names and descriptions.
+- Every Level 1 archetype (`type prop`, `light`, `trigger`, `volume`, `pickup`, `fx_emitter`, `door`, `hazard` and `entity`) also takes the fields of its Toybox tile: `name` (or `label`), an optional `description "..."` shown under the tile's name, `category`, `icon`, and `toybox yes|no`. The description is written to the tile only, never into the entity definition.
 
 ---
 
