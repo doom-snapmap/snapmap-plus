@@ -106,29 +106,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         </div>
       </div>
       <div class="menu">
-        <button type="button" class="menu-label" data-menu="view" aria-haspopup="menu" aria-expanded="false">View</button>
-        <div class="menu-popup" id="menu-view" role="menu" hidden>
-          <button type="button" id="menuLight" role="menuitemradio" aria-checked="true"><span>Light Theme</span></button>
-          <button type="button" id="menuDark" role="menuitemradio" aria-checked="false"><span>Dark Theme</span></button>
-          <div class="menu-sep" role="separator"></div>
+        <button type="button" class="menu-label" data-menu="map" aria-haspopup="menu" aria-expanded="false">Map</button>
+        <div class="menu-popup" id="menu-map" role="menu" hidden>
           <button type="button" id="menuNavmeshUpdate" role="menuitem"><span>Update Navmesh</span></button>
           <div class="menu-note" id="menuNavmeshNote">Checking...</div>
         </div>
       </div>
-      <!-- Settings: the publishing key (publishing_key.js), never the Mods tab. -->
       <div class="menu">
-        <button type="button" class="menu-label" data-menu="settings" aria-haspopup="menu" aria-expanded="false">Settings</button>
-        <div class="menu-popup" id="menu-settings" role="menu" hidden>
-          <div class="menu-note">Playing</div>
-          <button type="button" id="menuScriptedMaps" role="menuitemcheckbox" aria-checked="true" aria-describedby="menuScriptedMapsNote"><span id="menuScriptedMapsLabel">Play Maps Whose Mods Include Scripts</span></button>
-          <div class="menu-note" id="menuScriptedMapsNote"></div>
-          <div class="menu-sep" role="separator"></div>
-          <div class="menu-note">Publishing</div>
-          <button type="button" id="menuKeyBackup" role="menuitem"><span>Save a Backup of Your Publishing Key...</span></button>
-          <button type="button" id="menuKeyRestore" role="menuitem"><span>Restore from a Backup...</span></button>
-          <div class="menu-sep" role="separator"></div>
-          <div class="menu-note" id="menuKeyNote">Reading your publishing key...</div>
-        </div>
+        <button type="button" class="menu-label" id="menuSettingsBtn" aria-haspopup="dialog">Settings</button>
       </div>
     </div>
     <div class="spacer"></div>
@@ -145,7 +130,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <button type="button" class="tab" role="tab" id="tab-timelines" data-tab="timelines" aria-controls="panel-timelines" aria-selected="false" tabindex="-1">Timelines</button>
     <button type="button" class="tab" role="tab" id="tab-prefabs" data-tab="prefabs" aria-controls="panel-prefabs" aria-selected="false" tabindex="-1">Prefabs</button>
     <button type="button" class="tab" role="tab" id="tab-mods" data-tab="mods" aria-controls="panel-mods" aria-selected="false" tabindex="-1">Mods</button>
-    <button type="button" class="tab" role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
   </div>
 
   <div class="content" id="panel-entities" role="tabpanel" aria-labelledby="tab-entities">
@@ -353,40 +337,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     </div>
   </div>
 
-  <div class="content" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" style="display:none;">
-    <div class="settings-page">
-      <div class="panel-head">
-        <span class="panel-title">Settings</span>
-        <div class="panel-actions">
-          <span class="hint" id="settingsDirtyNote"></span>
-          <button type="button" class="btn" id="settingsResetBtn" disabled title="Reset all settings to their defaults">Reset defaults</button>
-          <button type="button" class="btn" id="settingsRevertBtn" disabled>Revert</button>
-          <button type="button" class="btn primary" id="settingsApplyBtn" disabled title="Apply your setting changes">Apply</button>
-        </div>
-      </div>
-      <div class="settings-scroll">
-        <div class="settings-grid">
-          <section class="settings-card" aria-labelledby="mapSettingsTitle">
-            <div class="settings-card-head">
-              <span class="settings-card-title" id="mapSettingsTitle">Map Settings</span>
-              <span class="badge" id="mapSettingsBadge">0</span>
-            </div>
-            <div class="settings-card-note" id="mapSettingsNote">Settings saved with the open map.</div>
-            <div id="mapSettingsHost"></div>
-          </section>
-          <section class="settings-card" aria-labelledby="editorSettingsTitle">
-            <div class="settings-card-head">
-              <span class="settings-card-title" id="editorSettingsTitle">Editor Settings</span>
-              <span class="badge" id="editorSettingsBadge">0</span>
-            </div>
-            <div class="settings-card-note" id="editorSettingsNote">Preferences saved for this Snapmap+ editor.</div>
-            <div id="editorSettingsHost"></div>
-          </section>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Mods tab (mods_tab.js): your mods and one group per downloaded map, with the selected mod's details.
        The host runs each modsAction off the game's thread and follows it with a fresh list; showing the tab
        and Refresh ask for a rescan (no folder watcher, nothing polls). -->
@@ -488,6 +438,54 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <div class="muted" id="modsNewNote" style="margin-bottom:4px;"></div>
     <label for="modsNewName">Name</label><input type="text" id="modsNewName" maxlength="80" placeholder="e.g. Crates and barrels" autocomplete="off">
     <div class="modal-actions"><button type="button" class="btn" id="modsNewCancel">Cancel</button><button type="button" class="btn primary" id="modsNewCreate">Create</button></div>
+  </div>
+</div>
+
+<!-- Settings modal: editor preferences, mod-contributed map settings, and publishing key. -->
+<div class="modal-overlay" id="settingsModal" style="display:none;" aria-hidden="true">
+  <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-head">
+      <span class="modal-title" id="settingsModalTitle" style="margin:0">Settings</span>
+      <div style="margin-left:auto"><button type="button" class="btn icon icon-button" id="settingsCloseBtn" title="Close (Esc)" aria-label="Close settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button></div>
+    </div>
+    <div class="settings-scroll">
+      <div class="settings-grid">
+        <section class="settings-card" aria-labelledby="editorSettingsTitle">
+          <div class="settings-card-head">
+            <span class="settings-card-title" id="editorSettingsTitle">Editor Settings</span>
+            <span class="badge" id="editorSettingsBadge">0</span>
+          </div>
+          <div class="settings-card-note" id="editorSettingsNote">Preferences saved for this Snapmap+ editor.</div>
+          <div id="editorSettingsHost"></div>
+        </section>
+        <section class="settings-card" aria-labelledby="mapSettingsTitle">
+          <div class="settings-card-head">
+            <span class="settings-card-title" id="mapSettingsTitle">Map Settings</span>
+            <span class="badge" id="mapSettingsBadge">0</span>
+          </div>
+          <div class="settings-card-note" id="mapSettingsNote">Settings saved with the open map.</div>
+          <div id="mapSettingsHost"></div>
+        </section>
+      </div>
+      <section class="settings-card" aria-labelledby="publishingSettingsTitle">
+        <div class="settings-card-head">
+          <span class="settings-card-title" id="publishingSettingsTitle">Publishing Key</span>
+        </div>
+        <div class="settings-card-note" id="menuKeyNote">Reading your publishing key...</div>
+        <div class="settings-pub-actions">
+          <button type="button" class="btn" id="menuKeyBackup">Save a Backup of Your Publishing Key...</button>
+          <button type="button" class="btn" id="menuKeyRestore">Restore from a Backup...</button>
+        </div>
+      </section>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" id="settingsDirtyNote"></span>
+      <div class="panel-actions">
+        <button type="button" class="btn" id="settingsResetBtn" disabled title="Reset all settings to their defaults">Reset defaults</button>
+        <button type="button" class="btn" id="settingsRevertBtn" disabled>Revert</button>
+        <button type="button" class="btn primary" id="settingsApplyBtn" disabled title="Apply your setting changes">Apply</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -3674,7 +3672,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     label.setAttribute('aria-expanded', 'true');
     popup.hidden = false;
     OPEN_MENU = name;
-    if (name === 'view') post({cmd: 'navmeshState'});
+    if (name === 'map') post({cmd: 'navmeshState'});
     if (name === 'file') post({cmd: 'rawmapStatus'});
     if (focusFirst) {
       var first = popup.querySelector('button:not(:disabled)');
@@ -3682,7 +3680,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
   }
   function initMenus() {
-    var labels = document.querySelectorAll('.menu-label');
+    var labels = document.querySelectorAll('.menu-label[data-menu]');
     for (var i = 0; i < labels.length; i++) {
       labels[i].addEventListener('click', function(e) {
         e.stopPropagation();
@@ -3700,6 +3698,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         }
       });
     }
+    var settingsBtn = document.getElementById('menuSettingsBtn');
+    if (settingsBtn) settingsBtn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      closeMenus();
+      openSettingsModal();
+    });
     document.addEventListener('pointerdown', function(e) {
       if (OPEN_MENU && !e.target.closest('.menu')) closeMenus();
     });
@@ -3722,13 +3726,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // The backend-owned config service keeps the theme; the host seeds the root class before navigation.
   function applyTheme(dark, persist) {
     document.documentElement.classList.toggle('dark', dark);
-    document.getElementById('menuLight').setAttribute('aria-checked', dark ? 'false' : 'true');
-    document.getElementById('menuDark').setAttribute('aria-checked', dark ? 'true' : 'false');
+    if (typeof settingsBuiltinValues === 'object' && settingsBuiltinValues) {
+      settingsBuiltinValues.theme = dark ? 'dark' : 'light';
+    }
     if (!persist) return;
     configSet('theme', dark ? 'dark' : 'light');
   }
-  document.getElementById('menuLight').addEventListener('click', function(){ applyTheme(false, true); closeMenus(); });
-  document.getElementById('menuDark').addEventListener('click', function(){ applyTheme(true, true); closeMenus(); });
 
   // ---- File menu: rawmap load / save ----
   // Load Rawmap opens the picked file after a confirm (a refusal shows the backend's reason); Save writes
@@ -4074,7 +4077,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var keyUi = publishingKey.create({
     byId: function(id){ return document.getElementById(id); },
     post: post, toast: toast, closeMenus: closeMenus,
-    settingsLabel: document.querySelector('.menu-label[data-menu="settings"]')
+    settingsLabel: document.getElementById('menuSettingsBtn')
   });
   keyUi.bind();
 
@@ -4199,27 +4202,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       defaultValue: 'light'
     },
     {
-      key: ENTITY_SHOW_HIDDEN_KEY,
-      label: 'Show hidden entities',
-      description: 'Include hidden editor helper objects in the Entities list.',
-      group: 'Entities',
-      type: 'bool',
-      defaultValue: false
-    },
-    {
-      key: ENTITY_SELECTION_MODE_KEY,
-      label: '3D selection link',
-      description: 'How entity selection syncs between this window and the 3D view.',
-      group: 'Entities',
-      type: 'enum',
-      options: [
-        { value: 'off', label: 'Independent' },
-        { value: 'follow', label: 'Follow 3D selection' },
-        { value: 'select_in_3d', label: 'Select in 3D view' }
-      ],
-      defaultValue: 'off'
-    },
-    {
       key: 'navmesh.enabled',
       label: 'Custom navigation',
       description: 'Serve custom navigation data saved with the map.',
@@ -4245,8 +4227,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     },
     {
       key: modsTab.SCRIPTED_MAPS_KEY,
-      label: 'Allow scripted mods',
-      description: 'Allow playing maps whose mods include custom scripts.',
+      label: 'Play maps whose mods include scripts',
+      description: modsTab.SCRIPTED_MAPS_NOTE,
       group: 'Playing',
       type: 'bool',
       defaultValue: true
@@ -4257,8 +4239,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   var settingsBuiltinValues = {
     theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-    'entities.show_hidden': false,
-    'entities.selection_mode': 'off',
     'navmesh.enabled': true,
     'navmesh.preview': true,
     'navmesh.embed_in_saved_maps': true,
@@ -4388,6 +4368,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
   }
 
+  var settingsModalEl = document.getElementById('settingsModal');
+  function closeSettingsModal() {
+    if (settingsModalEl) dialogs.close(settingsModalEl);
+  }
+  function openSettingsModal() {
+    refreshSettingsTab();
+    if (settingsModalEl) {
+      dialogs.open(settingsModalEl, {onEscape: closeSettingsModal, focus: document.getElementById('settingsCloseBtn')});
+    }
+  }
+  (function bindSettingsModalChrome() {
+    var closeBtn = document.getElementById('settingsCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', closeSettingsModal);
+    if (settingsModalEl) settingsModalEl.addEventListener('click', function (e) {
+      if (e.target === settingsModalEl) closeSettingsModal();
+    });
+  })();
+
   function refreshSettingsTab() {
     if (!settingsNavRequested) {
       settingsNavRequested = true;
@@ -4482,7 +4480,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         document.getElementById('panel-' + name).style.display = (name === which) ? 'flex' : 'none';
       });
       queueSplitConstrain();
-      if (which === 'settings') refreshSettingsTab();
       if (which === 'prefabs') {
         if (!pfListSeen) post({cmd:'listPrefabs'});
         // The Limits table is asked for once; the host re-sends it after each palette rebuild.

@@ -1631,7 +1631,8 @@ test('the map modal: a mod whose map row is another version than the installed o
 });
 test('page contract', () => {
   assert.ok(html.includes('<button type="button" class="tab" role="tab" id="tab-mods" data-tab="mods" aria-controls="panel-mods" aria-selected="false" tabindex="-1">Mods</button>'));
-  IDS.forEach(id => assert.ok(html.includes('id="' + id + '"'), 'mockup.html has #' + id));
+  const OPTIONAL_MENU_IDS = new Set(['menuScriptedMaps', 'menuScriptedMapsLabel', 'menuScriptedMapsNote']);
+  IDS.forEach(id => { if (!OPTIONAL_MENU_IDS.has(id)) assert.ok(html.includes('id="' + id + '"'), 'mockup.html has #' + id); });
   GONE.forEach(id => assert.ok(!html.includes('id="' + id + '"'), 'mockup.html no longer has #' + id));
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
@@ -1647,9 +1648,8 @@ test('page contract', () => {
   assert.ok(!/id="modsInstallBtn"[^>]*aria-haspopup="menu"/.test(actions), 'Install opens no menu');
   /* the mods folder: the foot's path is a button */
   assert.match(panel, /<div class="mods-root" id="modsRoot" role="button" tabindex="0" aria-label="Open the mods folder in Explorer"><\/div>/);
-  /* the scripts setting is an item of the Settings menu, checked by default, with its one sentence */
-  assert.match(html, /<button type="button" id="menuScriptedMaps" role="menuitemcheckbox" aria-checked="true" aria-describedby="menuScriptedMapsNote"><span id="menuScriptedMapsLabel">Play Maps Whose Mods Include Scripts<\/span><\/button>/);
-  assert.match(html, /<div class="menu-note" id="menuScriptedMapsNote"><\/div>/);
+  /* the scripts setting lives in the Settings modal under Editor Settings */
+  assert.ok(html.includes('key: modsTab.SCRIPTED_MAPS_KEY'), 'the scripts setting is wired in the Settings modal');
   assert.ok(!/modsScripted/.test(html + standin), 'the old checkbox is gone from the page');
   assert.match(panel, /id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game"/);
   const detailHead = panel.slice(panel.indexOf('<span class="panel-title">Mod Details</span>'), panel.indexOf('id="modsDetail"'));
@@ -1670,7 +1670,7 @@ test('page contract', () => {
   assert.ok(!/(^|[^.\w])(setInterval|setTimeout|requestAnimationFrame)\s*\(/.test(source), 'the tab owns no timer of its own');
   assert.ok(html.includes('every: function(fn, ms){ return window.setInterval(fn, ms); }'), 'the page gives the tab its timer');
   assert.ok(html.includes('else modsUi.hide();'), 'leaving the tab stops the script log requests');
-  for (const id of ['menuScriptedMaps', 'menuScriptedMapsLabel', 'menuScriptedMapsNote', 'fScriptNote', 'fScriptNames'])
+  for (const id of ['fScriptNote', 'fScriptNames'])
     assert.ok(html.includes('id="' + id + '"'), 'mockup.html has #' + id);
   assert.ok(html.includes('list="fScriptNames"'), 'the Displayname offers the Script node names');
   assert.ok(html.includes('configGet(modsTab.SCRIPTED_MAPS_KEY);'), 'the page reads the scripts setting');

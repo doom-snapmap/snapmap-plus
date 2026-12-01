@@ -365,20 +365,21 @@ test('legacy boolean settings without explicit type work seamlessly', () => {
 
 /* ---- 4. Page wiring contract ---- */
 
-test('mockup.html wires the ONE shared inspector into both Entities tab and Settings tab', () => {
+test('mockup.html wires the ONE shared inspector into Entities tab and Settings modal', () => {
   assert.ok(mockupHtml.includes('<script src="typed_inspector.js"></script>'));
   assert.ok(mockupHtml.includes('id="entityPropsSection"'));
   assert.ok(mockupHtml.includes('id="entityPropsHost"'));
-  assert.ok(mockupHtml.includes('id="tab-settings"'));
-  assert.ok(mockupHtml.includes('id="panel-settings"'));
+  assert.ok(!mockupHtml.includes('id="tab-settings"'), 'Settings opens as a modal from the menubar, not a workspace tab');
+  assert.ok(mockupHtml.includes('id="menuSettingsBtn"'));
+  assert.ok(mockupHtml.includes('id="settingsModal"'));
   assert.ok(mockupHtml.includes('id="mapSettingsHost"'));
   assert.ok(mockupHtml.includes('id="editorSettingsHost"'));
   assert.ok(mockupHtml.includes('SnapmapTypedInspector.declProps.updateShPropKey'));
   assert.ok(mockupHtml.includes('SnapmapTypedInspector.declProps.extractShProps'));
   assert.strictEqual((mockupHtml.match(/SnapmapTypedInspector\.mount\(/g) || []).length, 3,
     'Entities sh_props, Map Settings, and Editor Settings all mount the shared inspector');
-  const settingsPanel = mockupHtml.slice(mockupHtml.indexOf('id="panel-settings"'), mockupHtml.indexOf('id="panel-mods"'));
-  assert.ok(!settingsPanel.includes('pane-splitter'), 'Settings tab preserves the 4-splitter contract');
+  const settingsModal = mockupHtml.slice(mockupHtml.indexOf('id="settingsModal"'), mockupHtml.indexOf('id="pubKeyModal"'));
+  assert.ok(!settingsModal.includes('pane-splitter'), 'Settings modal preserves the 4-splitter contract');
 });
 
 console.log('typed_inspector_test: ' + passed + ' test(s) passed');
