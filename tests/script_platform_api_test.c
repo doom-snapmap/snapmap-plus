@@ -251,6 +251,8 @@ static const char *k_script =
     "    hud.bar(10, 60, 200, 14, 0.5, {0, 1, 0, 1})\n"
     "    hud.text(10, 90, 'SOULS HUD', {1, 1, 1, 1}, 1.5)\n"
     "    hud.image_rot(100, 100, 64, 64, 90, 'hud/icon', {1, 1, 1, 1})\n"
+    "    hud.image(10, 130, 32, 32, native('textures/guis/stock_icon'))\n"
+    "    hud.image(10, 170, 32, 32, '')\n"
     "    hud.line(10, 10, 200, 100, 3, {1, 0.5, 0, 1})\n"
     "    hud.circle(400, 300, 40, {0, 1, 1, 1}, false, 2, 24)\n"
     "    hud.arc(400, 300, 50, -90, 90, 4, {1, 1, 0, 1}, 16)\n"
@@ -604,18 +606,26 @@ int main(void)
     {
         sh_hud_op k2_ops[64];
         int has_rot = 0, has_line = 0, has_circle = 0, has_arc = 0, has_text = 0, i;
+        int own_image = 0, game_image = 0, images = 0;
         uint32_t el = 0x1D0337FFu, sp = 0x00000310u;
         uint32_t mh = 0, ms = 0, sph = 0, sps = 0;
         nops = sh_script_hud_copy_ops(k2_ops, 64);
         CHECK(nops >= 20);
         for (i = 0; i < nops; i++) {
             if (k2_ops[i].kind == SH_HUD_OP_IMAGE_ROT) has_rot = 1;
+            /* a plain material name is this mod's own; native(...) names one of the game's; an empty one draws nothing */
+            if (k2_ops[i].kind == SH_HUD_OP_IMAGE_ROT && strcmp(k2_ops[i].text, "mods/plat1/hud/icon") == 0) own_image = 1;
+            if (k2_ops[i].kind == SH_HUD_OP_IMAGE) {
+                images++;
+                if (strcmp(k2_ops[i].text, "textures/guis/stock_icon") == 0) game_image = 1;
+            }
             if (k2_ops[i].kind == SH_HUD_OP_LINE)      has_line = 1;
             if (k2_ops[i].kind == SH_HUD_OP_CIRCLE)    has_circle = 1;
             if (k2_ops[i].kind == SH_HUD_OP_ARC)       has_arc = 1;
             if (k2_ops[i].kind == SH_HUD_OP_TEXT && strcmp(k2_ops[i].text, "SOULS HUD") == 0) has_text = 1;
         }
         CHECK(has_rot && has_line && has_circle && has_arc && has_text);
+        CHECK(own_image && game_image && images == 1);
         /* Stock HUD mask active from ui.set_stock_mask(0x09, 0x04, 0x10, 0x02) + reticle hide_stock (bit 8 already set) */
         sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
         CHECK((mh & 0x09u) == 0x09u && ms == 0x04u && sph == 0x10u && sps == 0x02u);

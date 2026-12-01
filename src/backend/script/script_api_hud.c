@@ -645,13 +645,21 @@ static int l_hud_bar(lua_State *L)
     return 0;
 }
 
+/* The material an image call names, as every script call names content: a plain name is this mod's own
+ * (materials/<name>.decl), native("...") one of the game's. NULL for an empty name, which draws nothing. */
+static const char *image_material(lua_State *L, int arg, const char *call)
+{
+    if (lua_type(L, arg) == LUA_TSTRING && lua_rawlen(L, arg) == 0) return NULL;
+    return sh_script_check_name(L, arg, call, 1, NULL);
+}
+
 static int l_hud_image(lua_State *L)
 {
     float x = (float)luaL_checknumber(L, 1);
     float y = (float)luaL_checknumber(L, 2);
     float w = (float)luaL_checknumber(L, 3);
     float h = (float)luaL_checknumber(L, 4);
-    const char *mat = luaL_checkstring(L, 5);
+    const char *mat = image_material(L, 5, "hud.image");
     float c[4];
     sh_hud_op *op;
     if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return 0;
@@ -673,7 +681,7 @@ static int l_hud_image_rot(lua_State *L)
     float w = (float)luaL_checknumber(L, 3);
     float h = (float)luaL_checknumber(L, 4);
     float angle_deg = (float)luaL_checknumber(L, 5);
-    const char *mat = luaL_checkstring(L, 6);
+    const char *mat = image_material(L, 6, "hud.image_rot");
     float c[4];
     sh_hud_op *op;
     if (g_nstage >= SH_HUD_OP_MAX || w <= 0.0f || h <= 0.0f || !mat || !mat[0]) return 0;
@@ -1594,7 +1602,6 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
                     g_fn_stretch_pic(gui, op->x, op->y, 0.0f, op->w, op->h, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
                 } else if (op->kind == SH_HUD_OP_IMAGE && e && e->decl) {
                     void *mat = e->decl("material", op->text);
-                    if (!mat) mat = white_mat;
                     if (mat) {
                         *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(op->rgba);
                         g_fn_stretch_pic(gui, op->x, op->y, 0.0f, op->w, op->h,
@@ -1602,7 +1609,6 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
                     }
                 } else if (op->kind == SH_HUD_OP_IMAGE_ROT && e && e->decl) {
                     void *mat = e->decl("material", op->text);
-                    if (!mat) mat = white_mat;
                     if (mat) {
                         *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(op->rgba);
                         if (g_fn_stretch_pic_quad) {

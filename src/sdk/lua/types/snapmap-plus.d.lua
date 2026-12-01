@@ -1427,7 +1427,7 @@ function Hud.bar(x, y, w, h, fraction, fill, background) end
 ---@param y number Top edge in pixels.
 ---@param w number Width in pixels.
 ---@param h number Height in pixels.
----@param material string The name of the material to draw; nothing is drawn when it is empty.
+---@param material string|GameName The material's name in this mod (its path under materials/), or a game material written native(name). Nothing is drawn when the name is empty or no such material is loaded.
 ---@param color? Color A tint; opaque white when left out.
 ---@param uv? number[] The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out.
 function Hud.image(x, y, w, h, material, color, uv) end
@@ -1439,7 +1439,7 @@ function Hud.image(x, y, w, h, material, color, uv) end
 ---@param w number Width in pixels.
 ---@param h number Height in pixels.
 ---@param angle_deg number Clockwise rotation in degrees around the box's center.
----@param material string The name of the material to draw; nothing is drawn when it is empty.
+---@param material string|GameName The material's name in this mod (its path under materials/), or a game material written native(name). Nothing is drawn when the name is empty or no such material is loaded.
 ---@param color? Color A tint; opaque white when left out.
 ---@param uv? number[] The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out.
 function Hud.image_rot(x, y, w, h, angle_deg, material, color, uv) end

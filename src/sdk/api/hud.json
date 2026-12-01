@@ -70,7 +70,7 @@
         { "name": "y", "type": "number", "doc": "Top edge in pixels." },
         { "name": "w", "type": "number", "doc": "Width in pixels." },
         { "name": "h", "type": "number", "doc": "Height in pixels." },
-        { "name": "material", "type": "string", "doc": "The name of the material to draw; nothing is drawn when it is empty." },
+        { "name": "material", "type": "string|game_name", "doc": "The material's name in this mod (its path under materials/), or a game material written native(name). Nothing is drawn when the name is empty or no such material is loaded." },
         { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
@@ -86,7 +86,7 @@
         { "name": "w", "type": "number", "doc": "Width in pixels." },
         { "name": "h", "type": "number", "doc": "Height in pixels." },
         { "name": "angle_deg", "type": "number", "doc": "Clockwise rotation in degrees around the box's center." },
-        { "name": "material", "type": "string", "doc": "The name of the material to draw; nothing is drawn when it is empty." },
+        { "name": "material", "type": "string|game_name", "doc": "The material's name in this mod (its path under materials/), or a game material written native(name). Nothing is drawn when the name is empty or no such material is loaded." },
         { "name": "color", "type": "color", "optional": true, "doc": "A tint; opaque white when left out." },
         { "name": "uv", "type": "number[]", "optional": true, "doc": "The part of the image to draw as { left, top, right, bottom }, each 0 to 1; the whole image when left out." }
       ],
