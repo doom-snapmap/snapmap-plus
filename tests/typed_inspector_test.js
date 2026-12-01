@@ -388,6 +388,17 @@ test('mockup.html wires the ONE shared inspector into Entities tab and Settings 
   assert.ok(!settingsModal.includes('id="mapSettingsBadge"'), 'no category count badge on Map settings');
   assert.ok(mockupHtml.includes("'__map.render_unlocked'"), 'Map settings include Unlock View Distance');
   assert.ok(mockupHtml.includes("'__map.bounds_unlocked'"), 'Map settings include Unlock Map Bounds');
+  assert.ok(mockupHtml.includes('id="entSubtabsBar"'), 'Entity State renders 3-way subtab bar');
+  assert.ok(mockupHtml.includes('id="entTabBtnDecl"') && mockupHtml.includes('id="entTabBtnProps"') && mockupHtml.includes('id="entTabBtnDesc"'),
+    'Entity State includes Declaration, Properties, and Description tabs');
+  assert.ok(mockupHtml.includes('id="entityPropsEmpty"'), 'Properties tab has a clean empty state');
+  assert.ok(mockupHtml.includes('id="descEmpty"'), 'Description tab has a clean empty state');
+  assert.ok(mockupHtml.includes('Discard unsaved changes to this entity'), 'Entities Revert button carries a tooltip');
+  assert.ok(mockupHtml.includes('Export this prefab and its mod content as a ZIP'), 'Prefabs Export button carries a tooltip');
+  // normalizeField accepts sdk_logic_node's `name` + `description` schema shape directly.
+  const norm = inspector.normalizeField({ name: 'speed', label: 'Speed', description: 'Voice speed', type: 'int', default: 0, min: -10, max: 10 });
+  assert.strictEqual(norm.key, 'speed');
+  assert.strictEqual(norm.description, 'Voice speed');
 });
 
 test('settings layout hides per-row Reset buttons, groups cards, and renders 2-option enums as segmented controls', () => {

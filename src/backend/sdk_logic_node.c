@@ -301,6 +301,24 @@ char *sh_sdk_logic_node_schema_dup(const char *node_type)
     return out;
 }
 
+char *sh_sdk_logic_node_all_schemas_json(void)
+{
+    sdk_buf b = { 0 };
+    size_t i;
+    sdk_printf(&b, "{");
+    AcquireSRWLockShared(&g_reg_lock);
+    for (i = 0; i < g_nreg_schemas; i++) {
+        if (!g_reg_schemas[i].node_type[0] || !g_reg_schemas[i].json) continue;
+        if (b.n > 1) sdk_printf(&b, ",");
+        append_escaped_json(&b, g_reg_schemas[i].node_type);
+        sdk_printf(&b, ":%s", g_reg_schemas[i].json);
+    }
+    ReleaseSRWLockShared(&g_reg_lock);
+    sdk_printf(&b, "}");
+    if (b.oom) { free(b.p); return NULL; }
+    return b.p ? b.p : _strdup("{}");
+}
+
 void sh_sdk_logic_node_registry_reset(void)
 {
     size_t i;
@@ -464,6 +482,12 @@ static int parse_properties_block(const sdk_group *g, sh_ln_prop **arr, size_t *
                         goto bad_prop;
                     }
                     a += 2;
+                } else if (sdk_is(&f->atoms[a], "description")) {
+                    if (a + 1 >= f->count || !parse_text_atom(&f->atoms[a + 1], p.description, sizeof p.description)) {
+                        sdk_say(why, why_len, d, f->line, "property '%s' description needs a string.", pname);
+                        goto bad_prop;
+                    }
+                    a += 2;
                 } else if (sdk_is(&f->atoms[a], "min")) {
                     if (a + 1 >= f->count || f->atoms[a + 1].kind != SDK_A_NUMBER) {
                         sdk_say(why, why_len, d, f->line, "property '%s' min needs a number.", pname);
@@ -527,7 +551,7 @@ static int parse_properties_block(const sdk_group *g, sh_ln_prop **arr, size_t *
                     has_def = 1;
                     a = def_end;
                 } else {
-                    static const char *const k_pfields[] = { "type", "default", "label", "min", "max", "options" };
+                    static const char *const k_pfields[] = { "type", "default", "label", "description", "min", "max", "options" };
                     const char *nearest = f->atoms[a].kind == SDK_A_WORD
                         ? sdk_nearest(f->atoms[a].p, f->atoms[a].n, k_pfields, sizeof k_pfields / sizeof k_pfields[0])
                         : NULL;
@@ -914,6 +938,9 @@ static char *build_schema_json(const sh_logic_node_result *res)
         sdk_printf(&b, "{\"name\":"); append_escaped_json(&b, p->name);
         sdk_printf(&b, ",\"type\":"); append_escaped_json(&b, prop_type_name(p->type));
         sdk_printf(&b, ",\"label\":"); append_escaped_json(&b, p->label);
+        if (p->description[0]) {
+            sdk_printf(&b, ",\"description\":"); append_escaped_json(&b, p->description);
+        }
         sdk_printf(&b, ",\"default\":");
         switch (p->type) {
         case SH_LN_PROP_FLOAT:

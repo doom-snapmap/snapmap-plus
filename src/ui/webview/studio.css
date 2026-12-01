@@ -271,8 +271,10 @@
   /* Focus mode reparents the live editor into a modal, preserving undo and selection. */
   .editor-col.focus-mode { height: auto; }
   .editor-col.focus-mode .ident,
-  .editor-col.focus-mode .fields,
-  .editor-col.focus-mode .desc-panel { display: none; }
+  .editor-col.focus-mode .fields { display: none; }
+  .editor-col.focus-mode #browseAssetsBtn,
+  .editor-col.focus-mode #flyToBtn { display: none; }
+  .editor-col.focus-mode .ent-subtabs-bar { margin-top: 0; }
   .editor-col.focus-mode .section-label { margin-top: 0; }
   .editor-col.focus-mode .code-editor { min-height: 0; }
   /* Focus mode places the existing save controls beside the modal close button. */
@@ -867,10 +869,44 @@
   .ti-error { color: var(--dangerText); font-size: 10.5px; line-height: 1.3; }
   .ti-empty { color: var(--muted); font-style: italic; padding: 6px 2px; }
 
-  /* Entities tab sh_props Properties section. */
-  .entity-props { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-  .entity-props[hidden] { display: none; }
-  .entity-props-body { max-height: 220px; overflow-y: auto; padding-right: 2px; }
+  /* Entities tab sub-tabs (Declaration / Properties / Description) and dirty indicator. */
+  .ent-subtabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                     margin: 10px 0 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .ent-subtabs { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .ent-subtabs .tab { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+                      margin-bottom: -1px; font-size: 11.5px; line-height: 1.3; }
+  .ent-tab-badge { font-size: 10px; padding: 0 6px; line-height: 15px; }
+  .ent-tab-badge[hidden] { display: none; }
+  .ent-tab-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+  .ent-tab-dot.on { display: inline-block; }
+  .ent-subtabs-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-bottom: 4px; }
+  .ent-subtabs-right .prob-count { margin-left: 0; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .ent-tab-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .ent-tab-pane[hidden] { display: none; }
+  .ent-props-scroll, .ent-desc-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto;
+                                        display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 10px; }
+  .ent-props-intro { padding: 10px 14px; border: 1px solid var(--border); border-radius: 7px;
+                     background: var(--panel2); display: flex; flex-direction: column; gap: 3px; }
+  .ent-props-intro[hidden] { display: none; }
+  .ent-props-intro-title { font-size: 12px; font-weight: 600; color: var(--text); }
+  .ent-props-intro-desc { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  .entity-props-body { display: flex; flex-direction: column; }
+  .entity-props-body[hidden] { display: none; }
+  .ent-tab-empty { flex: 1 1 auto; display: flex; align-items: center; justify-content: center;
+                   text-align: center; color: var(--muted); font-style: italic; padding: 24px 16px; line-height: 1.55; }
+  .ent-tab-empty[hidden] { display: none; }
+  .ent-tab-empty span { display: inline-block; margin-top: 4px; font-size: 10.5px; opacity: 0.85; }
+  .ent-desc-body { display: flex; flex-direction: column; gap: 10px; }
+  .ent-desc-body:empty { display: none; }
+  .ent-desc-card { border: 1px solid var(--border); border-radius: 7px; background: var(--panel2);
+                   padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
+  .ent-desc-card-kind { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .ent-desc-card-name { font-size: 12px; font-weight: 600; color: var(--text); font-family: Consolas, "Courier New", monospace; overflow-wrap: anywhere; }
+  .ent-desc-card .desc-summary { font-size: 11.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; cursor: text; margin-top: 2px; }
+  .ent-desc-pins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .ent-desc-pin { font-size: 10.5px; padding: 2px 7px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); color: var(--text); }
+  .ent-dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-left: auto; }
+  .entity-item.selected .ent-dirty-dot { background: var(--selText); }
 
   /* Settings modal: two-column category sidebar + grouped horizontal setting cards. */
   .modal.settings-modal { width: min(940px, calc(100vw - 32px)); height: min(680px, calc(100vh - 36px));

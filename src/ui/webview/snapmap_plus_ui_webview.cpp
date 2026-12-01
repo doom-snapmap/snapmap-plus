@@ -4177,7 +4177,7 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                         }
                     } else {
                         if (call.out) ui_free_text(call.out);
-                        ui_post_json(L"{\"kind\":\"settingsState\",\"mapOpen\":false,\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[]}");
+                        ui_post_json(L"{\"kind\":\"settingsState\",\"mapOpen\":false,\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[],\"logicNodeSchemas\":{},\"declComments\":{}}");
                     }
                 } else {
                     bool map_open = false;
@@ -4189,7 +4189,7 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                     }
                     std::wstring m = L"{\"kind\":\"settingsState\",\"mapOpen\":";
                     m += map_open ? L"true" : L"false";
-                    m += L",\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[]}";
+                    m += L",\"mapRenderUnlocked\":false,\"mapBoundsUnlocked\":false,\"mapSettings\":[],\"editorSettings\":[],\"logicNodeSchemas\":{},\"declComments\":{}}";
                     ui_post_json(m.c_str());
                 }
             } else if (cmd == L"settingsApply") {
@@ -4202,7 +4202,7 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 if (SH_IFACE_HAS_SLOT(g_iface, settings) && !changes_utf8.empty()) {
                     sh_settings_call call = {};
                     call.op = SH_SETTINGS_APPLY;
-                    call.map_scope = (scope == L"map") ? 1 : 0;
+                    call.map_scope = (scope == L"map" || scope == L"declComments") ? 1 : 0;
                     call.changes_json = changes_utf8.c_str();
                     ok = g_iface->vtbl->settings(g_iface, &call) != 0;
                     if (call.out) {

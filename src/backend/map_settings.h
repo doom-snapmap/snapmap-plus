@@ -61,6 +61,10 @@ int sh_map_settings_apply_bools(const struct sh_json_object *changes);
 int sh_map_settings_apply_values(const struct sh_json_object *changes);
 /* Serialized JSON object of all current authored map setting values, malloc'd (free). */
 char *sh_map_settings_snapshot_json(size_t *out_len);
+/* Merge per-entity decl comment entries into the open map's Snapmap+ sidecar; "null" removes that entity's entry. */
+int sh_map_settings_apply_decl_comments(const struct sh_json_object *changes);
+/* Serialized JSON object of all current per-entity decl comment records, malloc'd (free). */
+char *sh_map_settings_decl_comments_json(size_t *out_len);
 /* Back to both off (no map is open). */
 void sh_map_settings_reset(void);
 /* Restores the editor map's settings after a refused launch replaced them. Returns 1 restored, 0 nothing to restore. */

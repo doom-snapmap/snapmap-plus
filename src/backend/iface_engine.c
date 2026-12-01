@@ -49,6 +49,7 @@
 #include "map_render.h"
 #include "map_bounds.h"
 #include "editor_settings.h"
+#include "sdk_logic_node.h"
 #include "../common/text.h"
 
 /* Editor layout. */
@@ -463,6 +464,7 @@ typedef struct ie_settings_apply_ctx {
     int has_bounds;
     int bounds_on;
     sh_json_object *mod_changes;
+    sh_json_object *comment_changes;
     char *error;
 } ie_settings_apply_ctx;
 
@@ -500,6 +502,14 @@ static int ie_apply_map_settings_main(void *user)
             ctx->error = sh_iface_text("Custom map settings could not be updated.");
         }
     }
+    if (ok && ctx->comment_changes && ctx->comment_changes->count > 0) {
+        if (sh_map_settings_apply_decl_comments(ctx->comment_changes)) {
+            (void)sh_editor_mark_modified_no_undo();
+        } else {
+            ok = 0;
+            ctx->error = sh_iface_text("Declaration comments could not be saved.");
+        }
+    }
     return ok;
 }
 
@@ -519,22 +529,29 @@ static int slot_settings(sh_iface *self, sh_settings_call *call)
         int map_open = (editor_session() != NULL && slot_editor_ready(self)) ? 1 : 0;
         sh_map_settings ms;
         int render_on, bounds_on;
-        char *map_mod = NULL, *ed_mod = NULL;
+        char *map_mod = NULL, *ed_mod = NULL, *schemas = NULL, *comments = NULL;
         sh_map_settings_current(&ms);
         render_on = sh_map_render_unlocked(&ms.render) ? 1 : 0;
         bounds_on = sh_map_bounds_overrides(&ms.bounds) ? 1 : 0;
         map_mod = sh_editor_settings_snapshot_json(1, NULL);
         ed_mod  = sh_editor_settings_snapshot_json(0, NULL);
+        schemas = sh_sdk_logic_node_all_schemas_json();
+        comments = sh_map_settings_decl_comments_json(NULL);
         call->out = sh_iface_textf(
             "{\"mapOpen\":%s,\"mapRenderUnlocked\":%s,\"mapBoundsUnlocked\":%s,"
-            "\"mapSettings\":%s,\"editorSettings\":%s}",
+            "\"mapSettings\":%s,\"editorSettings\":%s,"
+            "\"logicNodeSchemas\":%s,\"declComments\":%s}",
             map_open ? "true" : "false",
             render_on ? "true" : "false",
             bounds_on ? "true" : "false",
             map_mod ? map_mod : "[]",
-            ed_mod ? ed_mod : "[]");
+            ed_mod ? ed_mod : "[]",
+            schemas ? schemas : "{}",
+            comments ? comments : "{}");
         free(map_mod);
         free(ed_mod);
+        free(schemas);
+        free(comments);
         return call->out != NULL;
     }
     if (call->op == SH_SETTINGS_APPLY) {
@@ -546,11 +563,13 @@ static int slot_settings(sh_iface *self, sh_settings_call *call)
         }
         if (call->map_scope) {
             sh_json_object mod_changes = {0};
+            sh_json_object comment_changes = {0};
             ie_settings_apply_ctx ctx;
             size_t i;
             int ok = 0;
             memset(&ctx, 0, sizeof ctx);
             ctx.mod_changes = &mod_changes;
+            ctx.comment_changes = &comment_changes;
             for (i = 0; i < changes.count; ++i) {
                 const char *k = changes.members[i].key;
                 const char *v = changes.members[i].value_json;
@@ -558,11 +577,14 @@ static int slot_settings(sh_iface *self, sh_settings_call *call)
                     if (ie_parse_bool_json(v, &ctx.render_on)) ctx.has_render = 1;
                 } else if (!strcmp(k, "__map.bounds_unlocked")) {
                     if (ie_parse_bool_json(v, &ctx.bounds_on)) ctx.has_bounds = 1;
+                } else if (!strncmp(k, "__decl_comment:", 15)) {
+                    const char *eid_key = k + 15;
+                    if (*eid_key) (void)sh_json_object_set(&comment_changes, eid_key, v, 16);
                 } else {
                     (void)sh_json_object_set(&mod_changes, k, v, 16);
                 }
             }
-            if (!ctx.has_render && !ctx.has_bounds && mod_changes.count == 0) {
+            if (!ctx.has_render && !ctx.has_bounds && mod_changes.count == 0 && comment_changes.count == 0) {
                 ok = 1;
             } else if (ie_mods_on_main() == 1) {
                 ok = ie_apply_map_settings_main(&ctx);
@@ -577,6 +599,7 @@ static int slot_settings(sh_iface *self, sh_settings_call *call)
             }
             if (!ok && ctx.error) call->out = ctx.error;
             else sh_iface_text_free(ctx.error);
+            sh_json_object_free(&comment_changes);
             sh_json_object_free(&mod_changes);
             sh_json_object_free(&changes);
             return ok;

@@ -40,6 +40,7 @@ typedef struct sh_ln_pin {
 typedef struct sh_ln_prop {
     char            name[64];
     char            label[128];
+    char            description[256];
     sh_ln_prop_type type;
     int             has_min;
     int             has_max;
@@ -102,6 +103,10 @@ int  sh_sdk_logic_node_find_output_pin(const char *def_name, char *node_type_out
 
 /* Return a malloc'd copy of the JSON schema for `node_type` (case-insensitive), or NULL if unknown. */
 char *sh_sdk_logic_node_schema_dup(const char *node_type);
+
+/* Serialize all registered logic_node schemas as a JSON object { "<node_type>": <schema>, ... }.
+ * Caller frees the returned buffer. */
+char *sh_sdk_logic_node_all_schemas_json(void);
 
 /* Clear the in-memory pin/schema registry (for tests / reset). */
 void sh_sdk_logic_node_registry_reset(void);

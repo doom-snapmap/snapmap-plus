@@ -305,6 +305,49 @@ int main(void)
         HeapFree(GetProcessHeap(), 0, saved);
         sh_map_settings_reset();
     }
+
+    /* Per-entity declaration comments persist inside the snapmap-plus settings carrier
+     * without affecting vanilla maps when absent. */
+    {
+        static const char bare[] = MAP("0", "");
+        sh_json_object cchanges = {0};
+        char *saved, *snap;
+        size_t len = 0, slen = 0;
+
+        sh_map_settings_reset();
+        snap = sh_map_settings_decl_comments_json(&slen);
+        assert(snap && !strcmp(snap, "{}") && slen == 2);
+        free(snap);
+
+        assert(sh_json_object_set(&cchanges, "0_room/snapmaps/logic/relay_63",
+                                  "[{\"kind\":\"before\",\"path\":\"edit.onlyFireOnce\",\"text\":\"// phase 2\"}]", 16));
+        assert(sh_map_settings_apply_decl_comments(&cchanges));
+        sh_json_object_free(&cchanges);
+
+        saved = sh_map_settings_on_save(bare, strlen(bare), &len);
+        assert(saved && valid(saved) && strstr(saved, "\"declComments\"") && strstr(saved, "phase 2"));
+
+        sh_map_settings_reset();
+        snap = sh_map_settings_decl_comments_json(&slen);
+        assert(snap && !strcmp(snap, "{}"));
+        free(snap);
+
+        prepare_map_settings(saved, len);
+        sh_map_settings_loaded(1);
+        snap = sh_map_settings_decl_comments_json(&slen);
+        assert(snap && strstr(snap, "0_room/snapmaps/logic/relay_63") && strstr(snap, "phase 2"));
+        free(snap);
+
+        /* Removing the last entity's comment returns the saved map to bare vanilla JSON. */
+        assert(sh_json_object_set(&cchanges, "0_room/snapmaps/logic/relay_63", "null", 16));
+        assert(sh_map_settings_apply_decl_comments(&cchanges));
+        sh_json_object_free(&cchanges);
+        HeapFree(GetProcessHeap(), 0, saved);
+
+        saved = sh_map_settings_on_save(bare, strlen(bare), &len);
+        assert(!saved);
+        sh_map_settings_reset();
+    }
     puts("map_settings_test: passed");
     return 0;
 }

@@ -37,7 +37,7 @@ static void test_sdk_logic_node_compiler(void)
         "    on_fail \"On Wave Failed\"\n"
         "  }\n"
         "  properties {\n"
-        "    damage { type float default 42.5 label \"Damage\" min 0 max 500 }\n"
+        "    damage { type float default 42.5 label \"Damage\" description \"Base hit damage per wave.\" min 0 max 500 }\n"
         "    waves { type int default 3 label \"Waves\" min 1 max 10 }\n"
         "    boss_name { type string default \"Cyberdemon\" label \"Boss\" }\n"
         "    hard_mode { type bool default true label \"Hard Mode\" }\n"
@@ -65,7 +65,15 @@ static void test_sdk_logic_node_compiler(void)
     CHECK(res.entity_def_text != NULL && strstr(res.entity_def_text, "Cyberdemon") != NULL);
     CHECK(res.row_sedef_text != NULL && strstr(res.row_sedef_text, "logic/relay") != NULL);
     CHECK(res.schema_json != NULL && strstr(res.schema_json, "\"damage\"") != NULL);
+    CHECK(res.schema_json != NULL && strstr(res.schema_json, "Base hit damage per wave.") != NULL);
     CHECK(res.schema_json != NULL && strstr(res.schema_json, "\"nightmare\"") != NULL);
+    sh_sdk_logic_node_register_runtime(&res);
+    {
+        char *all = sh_sdk_logic_node_all_schemas_json();
+        CHECK(all != NULL && strstr(all, "mods/abcd1234/logic/boss_gate") != NULL &&
+              strstr(all, "Base hit damage per wave.") != NULL);
+        free(all);
+    }
     CHECK(strcmp(res.inputs[0].name, "start") == 0);
     CHECK(strcmp(res.inputs[1].name, "abort") == 0);
     CHECK(strcmp(res.outputs[0].name, "on_clear") == 0);

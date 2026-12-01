@@ -70,7 +70,7 @@ static const char *ms_text(int which, const sh_map_settings *s, char *buf, size_
 }
 
 static char *ms_put(const char *json, size_t len, const sh_map_settings *settings, const char *values, size_t values_n,
-                    size_t *out_len, sh_map_settings_report *report)
+                    const char *comments, size_t comments_n, size_t *out_len, sh_map_settings_report *report)
 {
     sh_map_settings_report r;
     char text[2][MS_VALUE_MAX + 1], value[2 * MS_VALUE_MAX + 48], err[160] = "";
@@ -93,16 +93,25 @@ static char *ms_put(const char *json, size_t len, const sh_map_settings *setting
                                  want[1] ? "\"bounds\":\"" : "", want[1] ? want[1] : "", want[1] ? "\"" : "");
         r.written = (want[0] ? 1u : 0u) + (want[1] ? 1u : 0u);
     }
-    if (values_n) {
+    if (values_n || comments_n) {
         sh_text_buf all = {0};
+        int has_prev = vn > 0;
         sh_text_append(&all, vn ? value : "{", vn ? vn - 1 : 1);
-        sh_text_append_str(&all, vn ? ",\"values\":" : "\"values\":");
-        sh_text_append(&all, values, values_n);
+        if (values_n) {
+            sh_text_append_str(&all, has_prev ? ",\"values\":" : "\"values\":");
+            sh_text_append(&all, values, values_n);
+            has_prev = 1;
+            ++r.written;
+        }
+        if (comments_n) {
+            sh_text_append_str(&all, has_prev ? ",\"declComments\":" : "\"declComments\":");
+            sh_text_append(&all, comments, comments_n);
+            ++r.written;
+        }
         sh_text_append_str(&all, "}");
         if (all.oom) r.failed = 1;
         else result = sh_carrier_put(json, len, "settings", all.p, all.n, &put_len, err, sizeof err);
         free(all.p);
-        ++r.written;
     } else result = sh_carrier_put(json, len, "settings", vn ? value : NULL, vn, &put_len, err, sizeof err);
     if (result) {
         if (out_len) *out_len = put_len;
@@ -118,14 +127,17 @@ done:
 char *sh_map_settings_put(const char *json, size_t len, const sh_map_settings *settings,
                           size_t *out_len, sh_map_settings_report *report)
 {
-    size_t from, to, n = 0;
-    const char *values = NULL;
-    if (json && sh_carrier_part(json, len, "settings", &from, &to) == 1)
+    size_t from, to, n = 0, cn = 0;
+    const char *values = NULL, *comments = NULL;
+    if (json && sh_carrier_part(json, len, "settings", &from, &to) == 1) {
         sh_carrier_object_member(json + from, json + to, "values", &values, &n);
-    return ms_put(json, len, settings, values, n, out_len, report);
+        sh_carrier_object_member(json + from, json + to, "declComments", &comments, &cn);
+    }
+    return ms_put(json, len, settings, values, n, comments, cn, out_len, report);
 }
 
 static sh_json_object g_values, g_next_values, g_last_values;
+static sh_json_object g_decl_comments, g_next_decl_comments, g_last_decl_comments;
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static sh_map_settings g_current = {{0}, {0}};
 static sh_map_settings g_pending = {{0}, {0}};
@@ -144,15 +156,19 @@ void sh_map_settings_prepare_load(const char *json, size_t len)
     sh_map_settings s;
     sh_map_settings_report r;
     char line[320], what[96];
-    const char *raw = NULL;
-    size_t n = 0;
-    sh_json_object next = {0};
+    const char *raw = NULL, *craw = NULL;
+    size_t n = 0, cn = 0;
+    sh_json_object next = {0}, next_comments = {0};
     sh_map_settings_read(json, len, &s, &r);
     if (json && sh_carrier_object_member(json, json + len, "values", &raw, &n) == 1 &&
         !sh_json_parse_object(raw, n, 8, &next)) ++r.refused;
+    if (json && sh_carrier_object_member(json, json + len, "declComments", &craw, &cn) == 1 &&
+        !sh_json_parse_object(craw, cn, 16, &next_comments)) ++r.refused;
     AcquireSRWLockExclusive(&g_lock);
     sh_json_object_free(&g_next_values);
     g_next_values = next;
+    sh_json_object_free(&g_next_decl_comments);
+    g_next_decl_comments = next_comments;
     g_pending = s;
     ReleaseSRWLockExclusive(&g_lock);
     if (r.member) {
@@ -171,6 +187,10 @@ void sh_map_settings_loaded(int ok)
     g_last_values = g_values;
     g_values = g_next_values;
     memset(&g_next_values, 0, sizeof g_next_values);
+    sh_json_object_free(&g_last_decl_comments);
+    g_last_decl_comments = g_decl_comments;
+    g_decl_comments = g_next_decl_comments;
+    memset(&g_next_decl_comments, 0, sizeof g_next_decl_comments);
     g_previous = g_current;
     g_previous_valid = 1;
     g_current = g_pending;
@@ -374,6 +394,47 @@ char *sh_map_settings_snapshot_json(size_t *out_len)
     return out;
 }
 
+int sh_map_settings_apply_decl_comments(const sh_json_object *changes)
+{
+    sh_json_object next = {0};
+    size_t i;
+    int ok = 0;
+    if (!changes) return 0;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < g_decl_comments.count; ++i) {
+        const sh_json_member *m = &g_decl_comments.members[i];
+        const char *override = sh_json_object_get(changes, m->key);
+        if (override && !strcmp(override, "null")) continue;
+        if (!sh_json_object_set_n(&next, m->key, m->key_length, m->value_json, 16)) goto done;
+    }
+    for (i = 0; i < changes->count; ++i) {
+        const sh_json_member *m = &changes->members[i];
+        if (!strcmp(m->value_json, "null")) continue;
+        if (!sh_json_object_set_n(&next, m->key, m->key_length, m->value_json, 16)) goto done;
+    }
+    sh_json_object_free(&g_decl_comments);
+    g_decl_comments = next;
+    memset(&next, 0, sizeof next);
+    ok = 1;
+done:
+    ReleaseSRWLockExclusive(&g_lock);
+    sh_json_object_free(&next);
+    return ok;
+}
+
+char *sh_map_settings_decl_comments_json(size_t *out_len)
+{
+    char *out;
+    size_t n = 0;
+    if (out_len) *out_len = 0;
+    AcquireSRWLockShared(&g_lock);
+    if (g_decl_comments.count) out = sh_json_serialize_object(&g_decl_comments, 0, &n);
+    else { out = sh_text("{}"); n = out ? 2 : 0; }
+    ReleaseSRWLockShared(&g_lock);
+    if (out && out_len) *out_len = n;
+    return out;
+}
+
 void sh_map_settings_reset(void)
 {
     AcquireSRWLockExclusive(&g_lock);
@@ -381,6 +442,9 @@ void sh_map_settings_reset(void)
     sh_json_object_free(&g_values);
     sh_json_object_free(&g_last_values);
     sh_json_object_free(&g_next_values);
+    sh_json_object_free(&g_decl_comments);
+    sh_json_object_free(&g_last_decl_comments);
+    sh_json_object_free(&g_next_decl_comments);
     g_previous_valid = 0;
     ReleaseSRWLockExclusive(&g_lock);
 }
@@ -395,6 +459,9 @@ int sh_map_settings_restore_previous(void)
         sh_json_object_free(&g_values);
         g_values = g_last_values;
         memset(&g_last_values, 0, sizeof g_last_values);
+        sh_json_object_free(&g_decl_comments);
+        g_decl_comments = g_last_decl_comments;
+        memset(&g_last_decl_comments, 0, sizeof g_last_decl_comments);
     }
     g_previous_valid = 0;
     ReleaseSRWLockExclusive(&g_lock);
@@ -406,8 +473,8 @@ char *sh_map_settings_on_save(const char *json, size_t len, size_t *out_len)
     sh_map_settings s;
     sh_map_settings_report r;
     char *out, line[320], what[96];
-    char *values = NULL;
-    size_t vn = 0;
+    char *values = NULL, *comments = NULL;
+    size_t vn = 0, cn = 0;
     AcquireSRWLockShared(&g_lock);
     s = g_current;
     if (g_values.count) values = sh_json_serialize_object(&g_values, 0, &vn);
@@ -416,9 +483,17 @@ char *sh_map_settings_on_save(const char *json, size_t len, size_t *out_len)
         backend_log("SETTINGS: could not serialize the map's authored settings");
         return NULL;
     }
+    if (g_decl_comments.count) comments = sh_json_serialize_object(&g_decl_comments, 0, &cn);
+    if (g_decl_comments.count && !comments) {
+        ReleaseSRWLockShared(&g_lock);
+        free(values);
+        backend_log("SETTINGS: could not serialize the map's declaration comments");
+        return NULL;
+    }
     ReleaseSRWLockShared(&g_lock);
-    out = ms_put(json, len, &s, values, vn, out_len, &r);
+    out = ms_put(json, len, &s, values, vn, comments, cn, out_len, &r);
     free(values);
+    free(comments);
     if (r.written || r.failed) {
         ms_describe(&s, what, sizeof what);
         _snprintf_s(line, sizeof line, _TRUNCATE, "SETTINGS: map saved: %s; %u setting(s) in the snapmap-plus member%s",

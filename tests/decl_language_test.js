@@ -66,4 +66,64 @@ assert.deepEqual(inspect('idPlaceableSnapAIEncounter', encounter), []);
 assert(inspect('idPlaceableSnapAIEncounter', brain).some(d => d.cat === 'unknown-field'));
 assert(inspect('idAI2', brain.replace('"mods/orbit913/behaviors/ranger/orbit"', '17')).some(d =>
   d.cat === 'type' && d.msg.includes('idDeclAIBehavior')));
-console.log('decl_language_test: parser, schema isolation, completion and browser export passed');
+
+// Custom logic node fields (sh_node_type, sh_pin_name, sh_pin_dir, sh_props) are accepted without warnings.
+const customNodeDecl = 'edit = {\n\tsh_node_type = "mods/demo/logic/gate";\n\tsh_props = {\n\t\tspeed = 2;\n\t}\n}';
+assert.deepEqual(inspect('idSnapMapLogic_Relay', customNodeDecl), []);
+assert(inspect('idSnapMapLogic_Relay', 'edit = { sh_test_str = "bogus"; }').some(d => d.cat === 'unknown-field'));
+// Typing "sh" offers custom logic node keys; inside sh_props, extraSchema completes property keys & enum options.
+const shComp = editor.complete(editor.tokenize('edit = { sh'), 'edit = { sh'.length, 'idSnapMapLogic_Relay', false);
+assert(shComp.items.some(it => it.label === 'sh_node_type'));
+assert(shComp.items.some(it => it.label === 'sh_props'));
+const lnSchema = {
+  properties: [
+    { name: 'source', type: 'enum', options: ['2d', 'node'] },
+    { name: 'subtitles', type: 'bool' }
+  ]
+};
+const shPropKeyComp = editor.complete(editor.tokenize('edit = { sh_props = { s'), 'edit = { sh_props = { s'.length, 'idSnapMapLogic_Relay', false, lnSchema);
+assert(shPropKeyComp.items.some(it => it.label === 'source'));
+assert(shPropKeyComp.items.some(it => it.label === 'subtitles'));
+const shPropEnumComp = editor.complete(editor.tokenize('edit = { sh_props = { source = '), 'edit = { sh_props = { source = '.length, 'idSnapMapLogic_Relay', true, lnSchema);
+assert(shPropEnumComp.items.some(it => it.label === '"2d"'));
+assert(shPropEnumComp.items.some(it => it.label === '"node"'));
+
+// Comment extraction & re-injection survives engine round-trip stripping.
+const withComments = [
+  '// Top header note',
+  '{',
+  '\tedit = {',
+  '\t\t// Triggers boss wave',
+  '\t\tonlyFireOnce = false; // fire repeatedly',
+  '\t\tsh_props = {',
+  '\t\t\t/* voice speed */',
+  '\t\t\tspeed = 2;',
+  '\t\t}',
+  '\t\t// trailing note',
+  '\t}',
+  '}'
+].join('\n');
+const stripped = [
+  '{',
+  '\tedit = {',
+  '\t\tonlyFireOnce = false;',
+  '\t\tsh_props = {',
+  '\t\t\tspeed = 2;',
+  '\t\t}',
+  '\t}',
+  '}'
+].join('\n');
+const extracted = editor.extractComments(withComments);
+assert.equal(extracted.length, 5);
+const restored = editor.applyComments(stripped, extracted);
+assert(restored.includes('// Top header note'));
+assert(restored.includes('\t\t// Triggers boss wave\n\t\tonlyFireOnce = false; // fire repeatedly'));
+assert(restored.includes('\t\t\t/* voice speed */\n\t\t\tspeed = 2;'));
+assert(restored.includes('\t\t// trailing note\n\t}'));
+// Deleted-key fallback keeps user notes in parent block footer instead of dropping them.
+const keyRemoved = '{\n\tedit = {\n\t\tsh_props = {\n\t\t\tspeed = 2;\n\t\t}\n\t}\n}';
+const restoredFallback = editor.applyComments(keyRemoved, extracted);
+assert(restoredFallback.includes('// Triggers boss wave'));
+assert(restoredFallback.includes('// fire repeatedly'));
+
+console.log('decl_language_test: parser, schema isolation, completion, comments and browser export passed');

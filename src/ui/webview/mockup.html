@@ -152,7 +152,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <span class="hint" id="dirtyNote"></span>
           <button type="button" class="btn" id="browseAssetsBtn" disabled title="Select an entity first">Apply asset...</button>
           <button type="button" class="btn" id="flyToBtn" disabled title="Switch to Object mode and put the cursor on this entity">Fly to</button>
-          <button class="btn" id="revertBtn" disabled>Revert</button>
+          <button class="btn" id="revertBtn" disabled title="Discard unsaved changes to this entity">Revert</button>
           <button class="btn primary" id="saveBtn" disabled title="Write these changes into the map">Save</button>
         </div>
       </div>
@@ -170,27 +170,44 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="field grow"><label>Classname</label><div class="combo grow" id="cClassname"><input type="text" id="fClassname" autocomplete="off"><button type="button" class="combo-arrow icon-button" aria-label="Show classname options"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg></button><div class="combo-list"></div></div></div>
           <div class="field grow"><label>Displayname</label><input type="text" id="fDisplayname" list="fScriptNames"><datalist id="fScriptNames"></datalist></div>
         </div>
-        <div class="script-note" id="fScriptNote" role="note" hidden></div>
-        <div class="entity-props" id="entityPropsSection" hidden>
-          <div class="section-label"><span>Properties</span><span class="badge" id="entityPropsBadge">0</span></div>
-          <div class="entity-props-body" id="entityPropsHost"></div>
+        <div class="ent-subtabs-bar" id="entSubtabsBar">
+          <div class="ent-subtabs" role="tablist" aria-label="Entity state views">
+            <button type="button" class="tab active" id="entTabBtnDecl" role="tab" aria-selected="true" aria-controls="entTabDecl" data-ent-tab="declaration">Declaration<span class="ent-tab-dot" id="entDeclDot" aria-hidden="true"></span></button>
+            <button type="button" class="tab" id="entTabBtnProps" role="tab" aria-selected="false" aria-controls="entTabProps" data-ent-tab="properties">Properties<span class="badge ent-tab-badge" id="entityPropsBadge" hidden>0</span></button>
+            <button type="button" class="tab" id="entTabBtnDesc" role="tab" aria-selected="false" aria-controls="entTabDesc" data-ent-tab="description">Description</button>
+          </div>
+          <div class="ent-subtabs-right">
+            <span class="prob-count" id="probCount"></span>
+            <div class="focus-head" id="focusHead"></div>
+            <button type="button" class="btn icon icon-button" id="declFocusBtn" title="Expand entity inspector" aria-label="Expand entity inspector"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-maximize-2"></use></svg></button>
+          </div>
         </div>
-        <div class="section-label"><span>Declaration</span>
-          <span class="prob-count" id="probCount"></span>
-          <div class="focus-head" id="focusHead"></div>
-          <button type="button" class="btn icon icon-button" id="declFocusBtn" title="Expand the declaration editor" aria-label="Expand the declaration editor"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-maximize-2"></use></svg></button>
+        <div class="ent-tab-pane" id="entTabDecl" role="tabpanel" aria-labelledby="entTabBtnDecl">
+          <div class="code-editor" id="codeEditor">
+            <div class="ce-gutter" aria-hidden="true"><div id="declGutter"></div></div>
+            <pre aria-hidden="true"><code id="declHl"></code></pre>
+            <textarea id="declText" spellcheck="false" autocomplete="off" wrap="off"></textarea>
+            <div class="ac-popup" id="acPopup"></div>
+          </div>
+          <div class="problems" id="problemsBar"></div>
         </div>
-        <div class="code-editor" id="codeEditor">
-          <div class="ce-gutter" aria-hidden="true"><div id="declGutter"></div></div>
-          <pre aria-hidden="true"><code id="declHl"></code></pre>
-          <textarea id="declText" spellcheck="false" autocomplete="off" wrap="off"></textarea>
-          <div class="ac-popup" id="acPopup"></div>
+        <div class="ent-tab-pane" id="entTabProps" role="tabpanel" aria-labelledby="entTabBtnProps" hidden>
+          <div class="ent-props-scroll" id="entityPropsSection">
+            <div class="script-note" id="fScriptNote" role="note" hidden></div>
+            <div class="ent-props-intro" id="entityPropsIntro" hidden></div>
+            <div class="entity-props-body" id="entityPropsHost"></div>
+            <div class="ent-tab-empty" id="entityPropsEmpty" hidden>
+              <div>This entity has no custom properties or script bindings.<br><span>Custom logic nodes and scripted mod objects display their editable properties here.</span></div>
+            </div>
+          </div>
         </div>
-        <div class="problems" id="problemsBar"></div>
-        <div class="editor-spacer" style="height:8px; flex-shrink:0;"></div>
-        <div class="desc-panel" id="descPanel">
-          <div class="desc-toggle" id="descToggle"><span class="desc-caret"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-right"></use></svg></span>Inherit / Class Descriptions</div>
-          <div class="desc-body" id="descBody"></div>
+        <div class="ent-tab-pane" id="entTabDesc" role="tabpanel" aria-labelledby="entTabBtnDesc" hidden>
+          <div class="ent-desc-scroll" id="descPanel">
+            <div class="ent-desc-body" id="descBody"></div>
+            <div class="ent-tab-empty" id="descEmpty" hidden>
+              <div>No documentation is available for this inherit or class.</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -896,7 +913,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     pre.removeChild(probe);
   }
   function acCollect(forced) {
-    return declLanguage.complete(declTokens, $('declText').selectionStart, $('fClassname').value, forced);
+    var inh = $('fInherit') ? $('fInherit').value : '';
+    var schema = typeof lookupLogicNodeSchema === 'function' ? lookupLogicNodeSchema(inh) : null;
+    return declLanguage.complete(declTokens, $('declText').selectionStart, $('fClassname').value, forced, schema);
   }
   function caretXY() {
     var ta = $('declText'), pos = ta.selectionStart, before = ta.value.slice(0, pos);
@@ -1036,10 +1055,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
 
   function entityRowHtml(e, inMod) {
-    var cls = 'entity-item'+(inMod?' in-mod':'')+(e.hidden?' hidden-ent':'')+(selectedEids[e.eid]?' selected':'');
+    var dirty = (typeof loadedEid === 'number' && e.eid === loadedEid && typeof isDirty === 'function' && isDirty());
+    var cls = 'entity-item'+(inMod?' in-mod':'')+(e.hidden?' hidden-ent':'')+(selectedEids[e.eid]?' selected':'')+(dirty?' ent-dirty':'');
     var label = e.name ? (': <span class="name">'+esc(e.name)+'</span>') : '';
     var fullLabel = e.id + (e.name ? ': ' + e.name : '');
-    return '<div class="'+cls+'" data-eid="'+e.eid+'" title="'+esc(fullLabel)+'">'+entIconHtml('box')+'<span class="ent-label">'+esc(e.id)+label+'</span></div>';
+    var dot = dirty ? '<span class="ent-dirty-dot" title="Unsaved changes" aria-hidden="true"></span>' : '';
+    return '<div class="'+cls+'" data-eid="'+e.eid+'" title="'+esc(fullLabel)+'">'+entIconHtml('box')+'<span class="ent-label">'+esc(e.id)+label+'</span>'+dot+'</div>';
   }
 
   function renderEntityWindow(force) {
@@ -2277,17 +2298,45 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     for (var i=0;i<allEntities.length;i++) if (allEntities[i].eid === eid) return allEntities[i].id;
     return '';
   }
+  var activeEntitySubTab = 'declaration';
+  var lastDescData = null;
+  var entityDeclComments = {};
+  var pendingCommentRollback = null;
+
+  function setEntitySubTab(name) {
+    if (name !== 'declaration' && name !== 'properties' && name !== 'description') name = 'declaration';
+    activeEntitySubTab = name;
+    var btns = document.querySelectorAll('#entSubtabsBar .tab');
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute('data-ent-tab') === name;
+      btns[i].classList.toggle('active', on);
+      btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    var declPane = document.getElementById('entTabDecl');
+    var propsPane = document.getElementById('entTabProps');
+    var descPane = document.getElementById('entTabDesc');
+    if (declPane) declPane.hidden = name !== 'declaration';
+    if (propsPane) propsPane.hidden = name !== 'properties';
+    if (descPane) descPane.hidden = name !== 'description';
+    if (name === 'declaration') requestAnimationFrame(refreshDeclScroll);
+  }
+
   function showState(d) {
     acClose();   // selection changed -- drop any completion popup from the previous entity
     if (!d.ok) {
       showPlaceholder('This entity could not be read; select it again.');
       return;
     }
+    var entId = entityIdString(d.eid);
     var decl = declLanguage.naturalize(d.decl || '');
+    var savedComments = entId && entityDeclComments[entId];
+    if (Array.isArray(savedComments) && savedComments.length && typeof declLanguage.applyComments === 'function') {
+      decl = declLanguage.applyComments(decl, savedComments);
+    }
     document.getElementById('selInfo').style.display='none';
     document.getElementById('editor').style.display='flex';
     loadedEid = d.eid;
-    document.getElementById('fEntityId').value = entityIdString(d.eid);
+    document.getElementById('fEntityId').value = entId;
     document.getElementById('declText').value = decl;
     document.getElementById('fInherit').value = d.inherit || '';
     document.getElementById('fClassname').value = d.classname || '';
@@ -2306,18 +2355,40 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function requestDesc() {
     post({cmd:'lookupDesc', inherit: document.getElementById('fInherit').value, classname: document.getElementById('fClassname').value});
   }
-  // An inherit or class with a description gets a block; one without gets nothing, and with
-  // neither the panel is hidden.
-  function descBlock(title, name, d) {
-    if (!name || !d || !d.summary) return '';
-    return '<div class="desc-block"><div class="desc-block-title">' + title + esc(name) + '</div>'
-         + '<div class="desc-summary">' + esc(d.summary) + '</div></div>';
+  function descCardHtml(kind, name, summary, extraHtml) {
+    if (!name && !summary) return '';
+    return '<div class="ent-desc-card">'
+         + '<div class="ent-desc-card-kind">' + esc(kind) + '</div>'
+         + (name ? '<div class="ent-desc-card-name">' + esc(name) + '</div>' : '')
+         + (summary ? '<div class="desc-summary">' + esc(summary) + '</div>' : '')
+         + (extraHtml || '')
+         + '</div>';
   }
   function renderDesc(d) {
+    lastDescData = d || {};
     var inh = document.getElementById('fInherit').value, cls = document.getElementById('fClassname').value;
-    var html = descBlock('INHERIT ', inh, d.inherit) + descBlock('CLASS ', cls, d.class);
-    document.getElementById('descBody').innerHTML = html;
-    document.getElementById('descPanel').style.display = html ? '' : 'none';
+    var html = '';
+    var lnSchema = typeof lookupLogicNodeSchema === 'function' ? lookupLogicNodeSchema(inh) : null;
+    if (lnSchema && !Array.isArray(lnSchema) && (lnSchema.description || lnSchema.label || (lnSchema.inputs && lnSchema.inputs.length) || (lnSchema.outputs && lnSchema.outputs.length))) {
+      var pinsHtml = '';
+      if ((lnSchema.inputs && lnSchema.inputs.length) || (lnSchema.outputs && lnSchema.outputs.length)) {
+        pinsHtml += '<div class="ent-desc-pins">';
+        (lnSchema.inputs || []).forEach(function(p){ pinsHtml += '<span class="ent-desc-pin">In: ' + esc(p.label || p.name) + '</span>'; });
+        (lnSchema.outputs || []).forEach(function(p){ pinsHtml += '<span class="ent-desc-pin">Out: ' + esc(p.label || p.name) + '</span>'; });
+        pinsHtml += '</div>';
+      }
+      html += descCardHtml('Custom Logic Node', lnSchema.label || inh, lnSchema.description || '', pinsHtml);
+    }
+    if (inh && lastDescData.inherit && lastDescData.inherit.summary) {
+      html += descCardHtml('Inherit', inh, lastDescData.inherit.summary);
+    }
+    if (cls && lastDescData.class && lastDescData.class.summary) {
+      html += descCardHtml('Class', cls, lastDescData.class.summary);
+    }
+    var bodyEl = document.getElementById('descBody');
+    var emptyEl = document.getElementById('descEmpty');
+    if (bodyEl) bodyEl.innerHTML = html;
+    if (emptyEl) emptyEl.hidden = !!html;
   }
   function curState() {
     return { decl:document.getElementById('declText').value, inherit:document.getElementById('fInherit').value,
@@ -2335,6 +2406,29 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return { inherit: inhBlank ? 'blank' : (inhUnknown ? 'unknown' : null),
              classname: clsBlank ? 'blank' : (clsUnknown ? 'unknown' : null) };
   }
+  function syncEntityDirtyIndicator(dirty) {
+    var dot = document.getElementById('entDeclDot');
+    if (dot) dot.classList.toggle('on', !!dirty);
+    var listEl = document.getElementById('entityList');
+    if (!listEl) return;
+    var prev = listEl.querySelectorAll('.entity-item.ent-dirty');
+    for (var i = 0; i < prev.length; i++) {
+      prev[i].classList.remove('ent-dirty');
+      var oldDot = prev[i].querySelector('.ent-dirty-dot');
+      if (oldDot && oldDot.parentNode) oldDot.parentNode.removeChild(oldDot);
+    }
+    if (dirty && loadedEid >= 0) {
+      var row = listEl.querySelector('.entity-item[data-eid="' + loadedEid + '"]');
+      if (row) {
+        row.classList.add('ent-dirty');
+        var dEl = document.createElement('span');
+        dEl.className = 'ent-dirty-dot';
+        dEl.title = 'Unsaved changes';
+        dEl.setAttribute('aria-hidden', 'true');
+        row.appendChild(dEl);
+      }
+    }
+  }
   function updateDirty() {
     var d = isDirty();
     var p = fieldProblems(curState());
@@ -2343,6 +2437,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.getElementById('saveBtn').disabled = !d || !!p.inherit || !!p.classname;
     document.getElementById('revertBtn').disabled = !d;   // Revert stays available even with an invalid edit -- it's the way OUT of a bad edit
     document.getElementById('dirtyNote').textContent = d ? 'unsaved changes' : '';
+    syncEntityDirtyIndicator(d);
   }
   function doSave() {
     if (primaryEid < 0 || !isDirty()) return;
@@ -2357,9 +2452,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       toast(msg, 'err');
       return;
     }
+    var entId = entityIdString(primaryEid);
+    if (entId && typeof declLanguage.extractComments === 'function') {
+      var prevComments = Object.prototype.hasOwnProperty.call(entityDeclComments, entId) ? entityDeclComments[entId] : undefined;
+      var nextComments = declLanguage.extractComments(c.decl);
+      pendingCommentRollback = { entityId: entId, prev: prevComments };
+      if (nextComments.length) entityDeclComments[entId] = nextComments;
+      else delete entityDeclComments[entId];
+      if (nextComments.length || prevComments !== undefined) {
+        var patch = {};
+        patch['__decl_comment:' + entId] = nextComments.length ? nextComments : null;
+        post({ cmd: 'settingsApply', scope: 'declComments', changesJson: JSON.stringify(patch) });
+      }
+    } else {
+      pendingCommentRollback = null;
+    }
     post({ cmd:'save', eid:primaryEid, decl:c.decl, classname:c.classname, inherit:c.inherit, displayname:c.displayname });
   }
-  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; refreshDecl(); refreshEntityProps(true); updateDirty(); } }
+  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; scriptNoteRefresh(); refreshDecl(); refreshEntityProps(true); updateDirty(); } }
 
 
   // Sliding toast for the outcome of an action (kind: '', 'ok', 'warn', 'err'). The host is a polite
@@ -2507,7 +2617,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       appGame = d.game || '';          // the backend's game identity; '' = not attached
       document.getElementById('verText').textContent = 'Snapmap+ ' + (d.version || '');
       showFeaturesOff(d.featuresOff || '');
+      var prevCount = allEntities.length;
       allEntities = d.entities || [];
+      if (allEntities.length > 0 && prevCount === 0) post({ cmd: 'settingsLoad' });
       // drop selections for entities that are gone
       var exist = {}; for (var i=0;i<allEntities.length;i++) exist[allEntities[i].eid]=true;
       for (var k in selectedEids) if (selectedEids[k] && !exist[k]) delete selectedEids[k];
@@ -2547,9 +2659,22 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         inhBox.value = d.inherit; loaded.inherit = d.inherit; updateDirty();
       }
     } else if (d.kind === 'saveResult') {
-      if (d.result === 1) toast('Saved to the map. Save the map in SnapMap to keep it.', 'ok');
-      else if (d.result === 0) toast('The editor refused this class and inherit pair. Pick both from their lists and save again.', 'warn');
-      else toast('This entity could not be saved: it may have been deleted. Select it again and retry.', 'err');
+      if (d.result === 1) {
+        pendingCommentRollback = null;
+        toast('Saved to the map. Save the map in SnapMap to keep it.', 'ok');
+      } else {
+        if (pendingCommentRollback) {
+          var rb = pendingCommentRollback;
+          pendingCommentRollback = null;
+          if (rb.prev === undefined) delete entityDeclComments[rb.entityId];
+          else entityDeclComments[rb.entityId] = rb.prev;
+          var rbPatch = {};
+          rbPatch['__decl_comment:' + rb.entityId] = rb.prev && rb.prev.length ? rb.prev : null;
+          post({ cmd: 'settingsApply', scope: 'declComments', changesJson: JSON.stringify(rbPatch) });
+        }
+        if (d.result === 0) toast('The editor refused this class and inherit pair. Pick both from their lists and save again.', 'warn');
+        else toast('This entity could not be saved: it may have been deleted. Select it again and retry.', 'err');
+      }
     } else if (d.kind === 'reportResult') {
       if (crashInFlight) {   // the crash dialog and the feedback dialog share the relay round-trip
         crashSendDone(d);
@@ -3536,8 +3661,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       document.getElementById('declFocusHost').appendChild(col);
     }
     col.classList.toggle('focus-mode', on);
-    btn.title = on ? 'Close (Esc)' : 'Expand the declaration editor';
-    btn.setAttribute('aria-label', on ? 'Close the expanded declaration editor' : 'Expand the declaration editor');
+    btn.title = on ? 'Close (Esc)' : 'Expand entity inspector';
+    btn.setAttribute('aria-label', on ? 'Close the expanded entity inspector' : 'Expand entity inspector');
     setIcon(btn, on ? 'x' : 'maximize-2');
     // Move the existing save controls into focus mode, then restore them on exit.
     var dest = document.getElementById(on ? 'focusHead' : 'entityStateHead');
@@ -3551,15 +3676,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (on) {
       revertBtn.innerHTML = iconSvg('undo-2');
       saveBtn.innerHTML = iconSvg('save');
-      revertBtn.title = 'Revert'; saveBtn.title = 'Save';
+      revertBtn.title = 'Discard unsaved changes to this entity'; saveBtn.title = 'Write these changes into the map';
       revertBtn.setAttribute('aria-label', 'Revert'); saveBtn.setAttribute('aria-label', 'Save');
     } else {
       revertBtn.textContent = 'Revert'; saveBtn.textContent = 'Save';
-      revertBtn.removeAttribute('title'); saveBtn.title = 'Write these changes into the map';
+      revertBtn.title = 'Discard unsaved changes to this entity'; saveBtn.title = 'Write these changes into the map';
       revertBtn.removeAttribute('aria-label'); saveBtn.removeAttribute('aria-label');
     }
     if (on) {
-      dialogs.open(declFocusOverlay, {onEscape: function(){ setDeclFocus(false); }, focus: document.getElementById('declText')});
+      var focusTarget = activeEntitySubTab === 'declaration'
+        ? document.getElementById('declText')
+        : document.getElementById('declFocusBtn');
+      dialogs.open(declFocusOverlay, {onEscape: function(){ setDeclFocus(false); }, focus: focusTarget});
     } else {
       if (declFocusAnchor && declFocusAnchor.parentNode) {
         declFocusAnchor.parentNode.insertBefore(col, declFocusAnchor);
@@ -3600,13 +3728,25 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // typing an inherit/classname then blurring/Enter also re-fetches its valid classes + description
   document.getElementById('fInherit').addEventListener('change', function(){ post({cmd:'enumClasses', inherit: this.value}); requestDesc(); });
   document.getElementById('fClassname').addEventListener('change', requestDesc);
-  // collapsed: only the header row opens it. expanded: click ANYWHERE in the panel closes it, EXCEPT
-  // right after the user just drag-selected description text (don't yank the panel out from under a copy).
-  document.getElementById('descPanel').addEventListener('click', function(e){
-    var open = this.classList.contains('open');
-    if (open) { if (!window.getSelection().toString()) this.classList.remove('open'); }
-    else if (e.target.closest('#descToggle')) this.classList.add('open');
-  });
+  // Entity state 3-tab bar (Declaration / Properties / Description), synced across inline & expanded modal.
+  (function bindEntitySubTabs() {
+    var btns = document.querySelectorAll('#entSubtabsBar .tab');
+    for (var i = 0; i < btns.length; i++) {
+      (function (btn, idx) {
+        btn.addEventListener('click', function () {
+          setEntitySubTab(btn.getAttribute('data-ent-tab'));
+        });
+        btn.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            var next = btns[(idx + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length];
+            next.focus();
+            setEntitySubTab(next.getAttribute('data-ent-tab'));
+          }
+        });
+      }(btns[i], i));
+    }
+  }());
 
   // Camera Origin: fields track the live camera while unfocused; Lock pins the displayed coordinates;
   // committing an edit writes all three coordinates back through the retained native bridge.
@@ -4047,6 +4187,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   modsUi.bind();
   configGet(modsTab.SCRIPTED_MAPS_KEY);
   post({cmd: 'modsList'});
+  post({cmd: 'settingsLoad'});
 
   // ---- Settings: the publishing key (publishing_key.js) ----
   var keyUi = publishingKey.create({
@@ -4059,6 +4200,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // The Entities tab's script label (mods_tab.js scriptEntityInfo): a Script node says which
   // script its name runs, offers the names its mod's scripts handle and fire as the Displayname's
   // choices, and says so when no script uses its name; an object a script drives says that.
+  function syncEntityPropsEmptyState() {
+    var note = document.getElementById('fScriptNote');
+    var intro = document.getElementById('entityPropsIntro');
+    var host = document.getElementById('entityPropsHost');
+    var empty = document.getElementById('entityPropsEmpty');
+    if (!empty) return;
+    var hasNote = note && !note.hidden;
+    var hasIntro = intro && !intro.hidden;
+    var hasProps = host && !host.hidden;
+    empty.hidden = !!(hasNote || hasIntro || hasProps);
+  }
+
   function scriptNoteRefresh() {
     syncModsInterest();
     var note = document.getElementById('fScriptNote'), list = document.getElementById('fScriptNames');
@@ -4070,6 +4223,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!info) {
       note.hidden = true;
       note.textContent = '';
+      syncEntityPropsEmptyState();
       return;
     }
     info.choices.forEach(function(c){
@@ -4081,6 +4235,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     note.textContent = info.text;
     note.className = 'script-note' + (info.kind === 'node' && !info.used ? ' warn' : '');
     note.hidden = false;
+    syncEntityPropsEmptyState();
   }
   document.getElementById('fDisplayname').addEventListener('input', scriptNoteRefresh);
 
@@ -4093,7 +4248,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                       (prefabs && Object.keys(prefabMods).length > 0));
   }
 
-  // ---- Shared Typed-Property Inspector: Entities sh_props + Map & Editor Settings ----
+  // ---- Shared Typed-Property Inspector: Entities Properties tab + Map & Editor Settings ----
   var entityPropsInspector = null;
   var entityPropsSyncing = false;
   var logicNodeSchemas = {};
@@ -4111,27 +4266,45 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
 
   function refreshEntityProps(resetBase) {
-    var section = document.getElementById('entityPropsSection');
     var host = document.getElementById('entityPropsHost');
     var badge = document.getElementById('entityPropsBadge');
-    if (!section || !host || typeof SnapmapTypedInspector === 'undefined') return;
+    var intro = document.getElementById('entityPropsIntro');
+    if (!host || typeof SnapmapTypedInspector === 'undefined') return;
     var declText = document.getElementById('declText').value;
     var inherit = document.getElementById('fInherit').value;
-    var schema = lookupLogicNodeSchema(inherit);
-    var extracted = SnapmapTypedInspector.declProps.extractShProps(declText, schema);
+    var schemaObj = lookupLogicNodeSchema(inherit);
+    var schemaFields = schemaObj ? (Array.isArray(schemaObj) ? schemaObj : schemaObj.properties) : null;
+    var extracted = SnapmapTypedInspector.declProps.extractShProps(declText, schemaFields);
+    if (intro) {
+      if (schemaObj && !Array.isArray(schemaObj) && (schemaObj.label || schemaObj.description)) {
+        intro.innerHTML = (schemaObj.label ? '<div class="ent-props-intro-title">' + esc(schemaObj.label) + '</div>' : '')
+                        + (schemaObj.description ? '<div class="ent-props-intro-desc">' + esc(schemaObj.description) + '</div>' : '');
+        intro.hidden = false;
+      } else {
+        intro.innerHTML = '';
+        intro.hidden = true;
+      }
+    }
     if (!extracted.active) {
-      section.hidden = true;
-      if (badge) badge.textContent = '0';
+      host.hidden = true;
+      if (badge) { badge.textContent = '0'; badge.hidden = true; }
       if (entityPropsInspector) entityPropsInspector.setState([], {}, true);
+      syncEntityPropsEmptyState();
       return;
     }
-    section.hidden = false;
-    if (badge) badge.textContent = String(extracted.fields.length);
+    var fields = extracted.fields.map(function (f) {
+      if (f.description) return f;
+      return Object.assign({}, f, { description: 'Custom property stored in this entity\'s declaration.' });
+    });
+    host.hidden = false;
+    if (badge) { badge.textContent = String(fields.length); badge.hidden = false; }
     if (!entityPropsInspector) {
       entityPropsInspector = SnapmapTypedInspector.mount(host, {
         document: document,
-        fields: extracted.fields,
+        fields: fields,
         values: extracted.values,
+        layout: 'settings',
+        showReset: false,
         showGroups: false,
         emptyText: 'No properties on this entity.',
         onChange: function (key, value, model) {
@@ -4149,18 +4322,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       });
     } else {
       var prevFields = entityPropsInspector.getModel().getFields();
-      var sameShape = !resetBase && prevFields.length === extracted.fields.length;
+      var sameShape = !resetBase && prevFields.length === fields.length;
       if (sameShape) {
         for (var i = 0; i < prevFields.length; i++) {
-          if (prevFields[i].key !== extracted.fields[i].key || prevFields[i].type !== extracted.fields[i].type) {
+          if (prevFields[i].key !== fields[i].key || prevFields[i].type !== fields[i].type || prevFields[i].description !== fields[i].description) {
             sameShape = false;
             break;
           }
         }
       }
       if (sameShape) entityPropsInspector.syncValues(extracted.values);
-      else entityPropsInspector.setState(extracted.fields, extracted.values, resetBase !== false);
+      else entityPropsInspector.setState(fields, extracted.values, resetBase !== false);
     }
+    syncEntityPropsEmptyState();
   }
 
   var BUILTIN_EDITOR_SETTINGS = [
@@ -4418,7 +4592,27 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } catch (e) {}
     if (d.logicNodeSchemas && typeof d.logicNodeSchemas === 'object') {
       logicNodeSchemas = d.logicNodeSchemas;
-      if (loaded) refreshEntityProps(false);
+      if (loaded) {
+        refreshEntityProps(false);
+        if (lastDescData) renderDesc(lastDescData);
+      }
+    }
+    if (d.declComments && typeof d.declComments === 'object') {
+      entityDeclComments = d.declComments;
+      if (loaded && loadedEid >= 0 && !isDirty()) {
+        var curEntId = entityIdString(loadedEid);
+        var curComments = curEntId && entityDeclComments[curEntId];
+        if (Array.isArray(curComments) && curComments.length &&
+            typeof declLanguage.extractComments === 'function' &&
+            typeof declLanguage.applyComments === 'function' &&
+            declLanguage.extractComments(loaded.decl).length === 0) {
+          var hydrated = declLanguage.applyComments(loaded.decl, curComments);
+          loaded.decl = hydrated;
+          document.getElementById('declText').value = hydrated;
+          refreshDecl();
+          updateDirty();
+        }
+      }
     }
     if (nextSig && nextSig === settingsLastSyncSig && mapSettingsInspector && editorSettingsInspector) return;
     settingsLastSyncSig = nextSig;
@@ -4438,6 +4632,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   function settingsReceiveApplyResult(d) {
     if (!d) return;
+    if (d.scope === 'declComments') {
+      if (!d.ok) toast(d.error || 'Declaration comments could not be saved.', 'warn');
+      return;
+    }
     if (d.ok) {
       settingsLastSyncSig = '';
       toast('Settings saved.', 'ok');
@@ -7247,7 +7445,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     ['prefabExportBtn', 'prefabLoadBtn'].forEach(function(id){
       var b = document.getElementById(id); if (!b) return;
       b.disabled = !on;
-      if (on) b.removeAttribute('title'); else b.setAttribute('title', 'Select a prefab first');
+      if (on) {
+        b.setAttribute('title', id === 'prefabExportBtn'
+          ? 'Export this prefab and its mod content as a ZIP'
+          : 'Load this prefab onto the editor cursor');
+      } else {
+        b.setAttribute('title', 'Select a prefab first');
+      }
     });
   }
   function clearPrefabSelection() {

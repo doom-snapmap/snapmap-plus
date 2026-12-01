@@ -375,7 +375,37 @@ var SnapmapDecl = (function () {
         }
       }
     }
-    function checkBlock(entries, table, owner, diags, suppressUnknown) {
+    var SH_CUSTOM_EDIT_FIELDS = {
+      sh_node_type: 's',
+      sh_pin_name: 's',
+      sh_pin_dir: 's',
+      sh_props: 'o:logic node properties'
+    };
+
+    function schemaFieldsFromExtra(extraSchema) {
+      if (!extraSchema) return null;
+      var list = Array.isArray(extraSchema) ? extraSchema : (Array.isArray(extraSchema.properties) ? extraSchema.properties : null);
+      if (!list || !list.length) return null;
+      var out = {};
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i];
+        if (!f || typeof f !== 'object') continue;
+        var k = String(f.key || f.name || f.id || '');
+        if (!k) continue;
+        var t = String(f.type || 'string').toLowerCase();
+        if (t === 'bool' || t === 'boolean') out[k] = { spec: 'b', field: f };
+        else if (t === 'int' || t === 'integer') out[k] = { spec: 'n:int', field: f };
+        else if (t === 'float' || t === 'number') out[k] = { spec: 'n:float', field: f };
+        else if (t === 'vec3') out[k] = { spec: 'o:vec3', field: f };
+        else if (t === 'color') out[k] = { spec: 'o:color', field: f };
+        else if (t === 'enum') out[k] = { spec: 'o:enum', field: f };
+        else if (t === 'decl' || t === 'asset') out[k] = { spec: 'r:decl', field: f };
+        else out[k] = { spec: 's', field: f };
+      }
+      return out;
+    }
+
+    function checkBlock(entries, table, owner, diags, suppressUnknown, isEditRoot) {
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i], keyName = unq(e.key.text), spec = table[keyName];
         if (!spec) {
@@ -383,8 +413,14 @@ var SnapmapDecl = (function () {
           var base = stripIdx(keyName);
           if (base !== keyName && table[base]) { var as = table[base]; spec = as[0] === 'A' ? specArg(as) : as; }
         }
+        if (!spec && isEditRoot && SH_CUSTOM_EDIT_FIELDS[keyName]) {
+          if (keyName === 'sh_props') {
+            if (e.kind !== 'block') sdiag(diags, e.key, 'type', "'sh_props' expects a { ... } block.");
+            continue;
+          }
+          spec = SH_CUSTOM_EDIT_FIELDS[keyName];
+        }
         if (!spec) {
-          if (keyName === 'sh_props' && e.kind === 'block') continue;
           // deserializer aliases the engine accepts in shipped game data don't warn
           var isAlias = SCHEMA.aliases && SCHEMA.aliases.indexOf(stripIdx(keyName)) !== -1;
           if (!suppressUnknown && !isAlias) sdiag(diags, e.key, 'unknown-field', "'" + keyName + "' is not a known field of " + owner + '.');
@@ -405,7 +441,7 @@ var SnapmapDecl = (function () {
           if ((key === 'entity' || key === 'entityDef') && e.kind === 'block') { walk(e.entries); continue; }
           if (key === 'edit') {
             if (e.kind !== 'block') diags.push({tok: e.key, sev: 'err', cat: 'structural', msg: "'edit' expects a { ... } block."});
-            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base');
+            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', true);
             continue;
           }
           if (DECL_META_KEYS[key]) continue;
@@ -464,16 +500,26 @@ var SnapmapDecl = (function () {
       if (touched) { prefix = touched.text.slice(0, cur - touched.start); replaceFrom = touched.start; }
       return {stack: stack, state: state, pendingKey: pendingKey, prefix: prefix, replaceFrom: replaceFrom};
     }
-    function tableForStack(stack, cls) {
+    function normalizedEditStack(stack) {
+      var s = stack.slice();
+      while (s.length && (s[0] === 'entity' || s[0] === 'entityDef' || s[0] === null)) s = s.slice(1);
+      return s;
+    }
+    function tableForStack(stack, cls, includeCustomSh) {
       if (!SCHEMA) return null;
       if (stack.length === 0) return {edit: 'o:the editable block'};
-      // tolerate the entity/entityDef wrapper levels a full decl blob carries
-      while (stack.length && (stack[0] === 'entity' || stack[0] === 'entityDef' || stack[0] === null)) stack = stack.slice(1);
-      if (!stack.length || stack[0] !== 'edit') return null;
+      var s = normalizedEditStack(stack);
+      if (!s.length || s[0] !== 'edit') return null;
       var table = fieldsFor(cls) || fieldsFor('idEntity');   // unknown class -> base-field completion
       if (!table) return null;
-      for (var i = 1; i < stack.length; i++) {
-        var key = stripIdx(unq(stack[i]));
+      if (s.length === 1 && includeCustomSh) {
+        var withCustom = {};
+        for (var fk in table) withCustom[fk] = table[fk];
+        for (var ck in SH_CUSTOM_EDIT_FIELDS) if (!withCustom[ck]) withCustom[ck] = SH_CUSTOM_EDIT_FIELDS[ck];
+        return withCustom;
+      }
+      for (var i = 1; i < s.length; i++) {
+        var key = stripIdx(unq(s[i]));
         var spec = table[key];
         if (spec && spec[0] === 'A') spec = specArg(spec);   // array rows complete as their element type
         if (!spec || spec[0] !== 'S') return null;
@@ -482,11 +528,41 @@ var SnapmapDecl = (function () {
       }
       return table;
     }
-    function complete(declTokens, cursor, className, forced) {
+    function complete(declTokens, cursor, className, forced, extraSchema) {
       var ctx = acContext(declTokens, cursor);
       var out = [];
+      var s = normalizedEditStack(ctx.stack);
+      var wantsCustomSh = !!extraSchema || (ctx.prefix && ctx.prefix.toLowerCase().indexOf('sh') === 0);
+      if (s.length === 2 && s[0] === 'edit' && unq(s[1]) === 'sh_props') {
+        var propMap = schemaFieldsFromExtra(extraSchema);
+        if (propMap) {
+          if (ctx.state === 'key') {
+            for (var pk in propMap) {
+              if (!ctx.prefix || pk.toLowerCase().indexOf(ctx.prefix.toLowerCase()) === 0)
+                out.push({label: pk, type: specLabel(propMap[pk].spec)});
+            }
+            out.sort(function(a, b){ return a.label < b.label ? -1 : 1; });
+          } else if (ctx.state === 'value' && ctx.pendingKey) {
+            var pEntry = propMap[unq(ctx.pendingKey.text)];
+            if (pEntry) {
+              if (pEntry.spec === 'b') {
+                ['true', 'false'].forEach(function(v){ if (!ctx.prefix || v.indexOf(ctx.prefix) === 0) out.push({label: v, type: 'bool'}); });
+              } else if (pEntry.field && Array.isArray(pEntry.field.options)) {
+                var pq2 = unq(ctx.prefix);
+                pEntry.field.options.forEach(function(opt){
+                  var ov = (opt && typeof opt === 'object') ? String(opt.value || '') : String(opt || '');
+                  if (ov && (!pq2 || ov.toLowerCase().indexOf(pq2.toLowerCase()) === 0))
+                    out.push({label: '"' + ov + '"', type: 'enum'});
+                });
+              }
+            }
+          }
+          if (!forced && !ctx.prefix) return {items: [], from: ctx.replaceFrom};
+          return {items: out.slice(0, 60), from: ctx.replaceFrom};
+        }
+      }
       if (ctx.state === 'key') {
-        var table = tableForStack(ctx.stack, className);
+        var table = tableForStack(ctx.stack, className, wantsCustomSh);
         if (table) for (var k in table) {
           if (!ctx.prefix || k.toLowerCase().indexOf(ctx.prefix.toLowerCase()) === 0)
             out.push({label: k, type: specLabel(table[k])});
@@ -506,13 +582,264 @@ var SnapmapDecl = (function () {
       if (!forced && !ctx.prefix) return {items: [], from: ctx.replaceFrom};   // only pop up unprompted once the user is typing a name
       return {items: out.slice(0, 60), from: ctx.replaceFrom};
     }
+
+    // -- Declaration comment extraction and re-injection (for map-side persistence) --
+    function lineIndentOf(line) {
+      var m = /^[\t ]*/.exec(line || '');
+      return m ? m[0] : '';
+    }
+    function buildAnchorIndex(text) {
+      var toks = tokenizeDecl(text || '');
+      var lines = (text || '').split(/\r?\n/);
+      var blocks = [];
+      var blocksByPath = {};
+      var entries = [];
+      var entriesByPath = {};
+      var rootBlock = { path: '', openLine: -1, closeLine: lines.length, indent: '', childIndent: '', seenKeys: {} };
+      blocks.push(rootBlock);
+      blocksByPath[''] = rootBlock;
+      var bstack = [rootBlock];
+      var lastNonCmtByLine = {};
+      var sig = [];
+      for (var i = 0; i < toks.length; i++) {
+        if (toks[i].type !== 'cmt') {
+          sig.push(toks[i]);
+          lastNonCmtByLine[toks[i].line] = toks[i];
+        }
+      }
+      var si = 0;
+      function makePath(parentPath, keyText, seenMap) {
+        var k = unq(keyText);
+        var count = (seenMap[k] || 0) + 1;
+        seenMap[k] = count;
+        var seg = count > 1 ? (k + '#' + count) : k;
+        return parentPath ? (parentPath + '.' + seg) : seg;
+      }
+      while (si < sig.length) {
+        var tk = sig[si];
+        var cur = bstack[bstack.length - 1];
+        if (tk.text === '{') {
+          var anonPath = makePath(cur.path, '$block', cur.seenKeys);
+          var anon = { path: anonPath, openLine: tk.line, closeLine: lines.length, indent: lineIndentOf(lines[tk.line]), childIndent: lineIndentOf(lines[tk.line]) + '\t', seenKeys: {} };
+          blocks.push(anon);
+          blocksByPath[anon.path] = anon;
+          bstack.push(anon);
+          si++;
+          continue;
+        }
+        if (tk.text === '}') {
+          if (bstack.length > 1) {
+            cur.closeLine = tk.line;
+            bstack.pop();
+          }
+          si++;
+          continue;
+        }
+        if (tk.type === 'ident' || tk.type === 'str') {
+          var keyTok = tk;
+          var next = sig[si + 1];
+          var isAssign = next && next.text === '=';
+          var isDirectBlock = next && next.text === '{';
+          if (isAssign || isDirectBlock) {
+            var ePath = makePath(cur.path, keyTok.text, cur.seenKeys);
+            var keyIndent = lineIndentOf(lines[keyTok.line]);
+            if (cur.openLine >= 0 && cur.childIndent === cur.indent + '\t') cur.childIndent = keyIndent;
+            var valIdx = isAssign ? (si + 2) : (si + 1);
+            var valTok = sig[valIdx];
+            if (valTok && valTok.text === '{') {
+              var entBlock = { path: ePath, block: cur.path, keyLine: keyTok.line, endLine: valTok.line, indent: keyIndent, isBlock: true };
+              entries.push(entBlock);
+              entriesByPath[ePath] = entBlock;
+              var childBlk = { path: ePath, openLine: valTok.line, closeLine: lines.length, indent: keyIndent, childIndent: keyIndent + '\t', seenKeys: {} };
+              blocks.push(childBlk);
+              blocksByPath[ePath] = childBlk;
+              bstack.push(childBlk);
+              si = valIdx + 1;
+              continue;
+            }
+            var endLine = keyTok.line;
+            var j = valIdx;
+            if (valTok && valTok.text === '(') {
+              while (j < sig.length && sig[j].text !== ')') j++;
+              if (j < sig.length) { endLine = sig[j].line; j++; }
+            } else if (j < sig.length) {
+              endLine = sig[j].line;
+              j++;
+            }
+            if (j < sig.length && sig[j].text === ';') {
+              endLine = sig[j].line;
+              j++;
+            }
+            var ent = { path: ePath, block: cur.path, keyLine: keyTok.line, endLine: endLine, indent: keyIndent, isBlock: false };
+            entries.push(ent);
+            entriesByPath[ePath] = ent;
+            si = j;
+            continue;
+          }
+        }
+        si++;
+      }
+      return { toks: toks, lines: lines, blocks: blocks, blocksByPath: blocksByPath, entries: entries, entriesByPath: entriesByPath, lastNonCmtByLine: lastNonCmtByLine };
+    }
+
+    function extractComments(text) {
+      if (!text || (text.indexOf('//') === -1 && text.indexOf('/*') === -1)) return [];
+      var idx = buildAnchorIndex(text);
+      var out = [];
+      for (var i = 0; i < idx.toks.length; i++) {
+        var tk = idx.toks[i];
+        if (tk.type !== 'cmt') continue;
+        // Check if any non-comment token appears earlier on the same line.
+        var hasBeforeOnLine = false;
+        for (var p = i - 1; p >= 0 && idx.toks[p].line === tk.line; p--) {
+          if (idx.toks[p].type !== 'cmt') { hasBeforeOnLine = true; break; }
+        }
+        // Find deepest enclosing block covering tk.line.
+        var encl = idx.blocks[0];
+        for (var b = 1; b < idx.blocks.length; b++) {
+          var blk = idx.blocks[b];
+          if (blk.openLine <= tk.line && tk.line <= blk.closeLine) {
+            if (blk.openLine >= encl.openLine) encl = blk;
+          }
+        }
+        if (hasBeforeOnLine) {
+          // Inline trailing comment on an entry line or block open/close line.
+          var matchedEnt = null;
+          for (var e = 0; e < idx.entries.length; e++) {
+            if (idx.entries[e].keyLine === tk.line || idx.entries[e].endLine === tk.line) {
+              matchedEnt = idx.entries[e];
+            }
+          }
+          if (matchedEnt) {
+            out.push({ kind: 'inline', path: matchedEnt.path, block: matchedEnt.block, text: tk.text });
+          } else if (encl && encl.closeLine === tk.line && encl.path) {
+            out.push({ kind: 'closeInline', path: encl.path, block: encl.path, text: tk.text });
+          } else if (encl && encl.openLine === tk.line && encl.path) {
+            out.push({ kind: 'openInline', path: encl.path, block: encl.path, text: tk.text });
+          } else {
+            out.push({ kind: 'footer', path: encl ? encl.path : '', block: encl ? encl.path : '', text: tk.text });
+          }
+        } else {
+          // Standalone comment line(s): anchor to the next entry inside the same enclosing block.
+          var firstBlock = idx.blocks.length > 1 ? idx.blocks[1] : null;
+          if (firstBlock && tk.line < firstBlock.openLine && encl === idx.blocks[0]) {
+            out.push({ kind: 'fileTop', path: '', block: '', text: tk.text });
+            continue;
+          }
+          var nextEnt = null;
+          for (var ne = 0; ne < idx.entries.length; ne++) {
+            if (idx.entries[ne].block === encl.path && idx.entries[ne].keyLine > tk.line) {
+              nextEnt = idx.entries[ne];
+              break;
+            }
+          }
+          if (nextEnt) {
+            out.push({ kind: 'before', path: nextEnt.path, block: encl.path, text: tk.text });
+          } else {
+            out.push({ kind: 'footer', path: encl.path, block: encl.path, text: tk.text });
+          }
+        }
+      }
+      return out;
+    }
+
+    function applyComments(text, comments) {
+      if (!text || !Array.isArray(comments) || !comments.length) return text;
+      var eol = text.indexOf('\r\n') !== -1 ? '\r\n' : '\n';
+      var idx = buildAnchorIndex(text);
+      var lines = idx.lines.slice();
+      var beforeLine = {};   // lineIdx -> [strings]
+      var inlineLine = {};   // lineIdx -> [strings]
+      var fileTop = [];
+
+      function pushBefore(lineNo, str) {
+        if (!beforeLine[lineNo]) beforeLine[lineNo] = [];
+        beforeLine[lineNo].push(str);
+      }
+      function pushInline(lineNo, str) {
+        if (!inlineLine[lineNo]) inlineLine[lineNo] = [];
+        inlineLine[lineNo].push(str);
+      }
+      function fallbackBlock(blockPath) {
+        if (blockPath && idx.blocksByPath[blockPath]) return idx.blocksByPath[blockPath];
+        if (idx.blocksByPath.edit) return idx.blocksByPath.edit;
+        if (idx.blocks.length > 1) return idx.blocks[1];
+        return null;
+      }
+
+      for (var i = 0; i < comments.length; i++) {
+        var c = comments[i];
+        if (!c || typeof c.text !== 'string' || !c.text) continue;
+        var kind = c.kind || 'before';
+        if (kind === 'fileTop') {
+          fileTop.push(c.text);
+          continue;
+        }
+        if (kind === 'inline') {
+          var entI = idx.entriesByPath[c.path];
+          if (entI) {
+            var targetL = entI.endLine;
+            if (lines[targetL] !== undefined && lines[targetL].indexOf(c.text) === -1) pushInline(targetL, c.text);
+            continue;
+          }
+          var fbI = fallbackBlock(c.block);
+          if (fbI && fbI.closeLine < lines.length) pushBefore(fbI.closeLine, fbI.childIndent + c.text);
+          else fileTop.push(c.text);
+          continue;
+        }
+        if (kind === 'openInline') {
+          var blkO = idx.blocksByPath[c.path];
+          if (blkO && blkO.openLine >= 0 && blkO.openLine < lines.length) {
+            if (lines[blkO.openLine].indexOf(c.text) === -1) pushInline(blkO.openLine, c.text);
+            continue;
+          }
+        }
+        if (kind === 'closeInline') {
+          var blkC = idx.blocksByPath[c.path];
+          if (blkC && blkC.closeLine >= 0 && blkC.closeLine < lines.length) {
+            if (lines[blkC.closeLine].indexOf(c.text) === -1) pushInline(blkC.closeLine, c.text);
+            continue;
+          }
+        }
+        if (kind === 'before') {
+          var entB = idx.entriesByPath[c.path];
+          if (entB) {
+            pushBefore(entB.keyLine, entB.indent + c.text);
+            continue;
+          }
+          var fbB = fallbackBlock(c.block);
+          if (fbB && fbB.closeLine < lines.length) pushBefore(fbB.closeLine, fbB.childIndent + c.text);
+          else fileTop.push(c.text);
+          continue;
+        }
+        // footer
+        var blkF = fallbackBlock(c.path || c.block);
+        if (blkF && blkF.closeLine < lines.length) pushBefore(blkF.closeLine, blkF.childIndent + c.text);
+        else fileTop.push(c.text);
+      }
+
+      var result = [];
+      for (var t = 0; t < fileTop.length; t++) result.push(fileTop[t]);
+      for (var ln = 0; ln < lines.length; ln++) {
+        if (beforeLine[ln]) {
+          for (var bi = 0; bi < beforeLine[ln].length; bi++) result.push(beforeLine[ln][bi]);
+        }
+        var lineText = lines[ln];
+        if (inlineLine[ln]) lineText += ' ' + inlineLine[ln].join(' ');
+        result.push(lineText);
+      }
+      return result.join(eol);
+    }
+
     return {
       tokenize: tokenizeDecl,
       parse: parseDecl,
       checkSchema: schemaCheck,
       naturalize: naturalizeIndexedDecl,
       highlight: renderHl,
-      complete: complete
+      complete: complete,
+      extractComments: extractComments,
+      applyComments: applyComments
     };
   }
   return {create: create};

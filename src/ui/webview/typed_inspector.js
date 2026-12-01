@@ -115,8 +115,8 @@ var SnapmapTypedInspector = (function () {
     var step = isFiniteNum(f.step) && f.step > 0 ? f.step : null;
     var options = type === 'enum' ? normalizeOptions(f.options || f.values) : [];
     var norm = {
-      key: String(f.key || f.id || ''),
-      label: typeof f.label === 'string' && f.label.length ? f.label : humanizeKey(f.key || f.id || ''),
+      key: String(f.key || f.id || f.name || ''),
+      label: typeof f.label === 'string' && f.label.length ? f.label : humanizeKey(f.key || f.id || f.name || ''),
       description: typeof f.description === 'string' ? f.description : '',
       group: typeof f.group === 'string' ? f.group : '',
       type: type,
