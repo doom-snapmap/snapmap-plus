@@ -4285,20 +4285,50 @@ static void ui_start_webview()
     if (local.empty()) { ui_log("The Snapmap+ profile could not be opened"); return; }
     std::wstring udf = sh_webview_profile::path(local);
     ComPtr<ICoreWebView2EnvironmentOptions> options;
+    /* Keep the companion UI renderer awake when unfocused/idle so returning to switch tabs has no
+     * Windows EcoQoS or Chromium occlusion wake-up stall. */
+    std::wstring browser_args =
+        L"--disable-renderer-backgrounding "
+        L"--disable-background-timer-throttling "
+        L"--disable-backgrounding-occluded-windows "
+        L"--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
 #ifdef SH_DIAG
     int devtools_port = ui_devtools_port(local.c_str());
     if (devtools_port) {
-        auto opts = Make<CoreWebView2EnvironmentOptions>();
-        wchar_t args[64]; _snwprintf_s(args, _countof(args), _TRUNCATE, L"--remote-debugging-port=%d", devtools_port);
-        if (opts && SUCCEEDED(opts->put_AdditionalBrowserArguments(args))) {
-            options = opts;
-            ui_logf("devtools: remote debugging on 127.0.0.1:%d (diagnostic build, devtools-port file)", devtools_port);
-        }
+        wchar_t port_arg[64];
+        _snwprintf_s(port_arg, _countof(port_arg), _TRUNCATE, L" --remote-debugging-port=%d", devtools_port);
+        browser_args += port_arg;
+        ui_logf("devtools: remote debugging on 127.0.0.1:%d (diagnostic build, devtools-port file)", devtools_port);
     }
 #endif
+    {
+        auto opts = Make<CoreWebView2EnvironmentOptions>();
+        if (opts && SUCCEEDED(opts->put_AdditionalBrowserArguments(browser_args.c_str()))) {
+            options = opts;
+        }
+    }
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, udf.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(on_environment_created).Get());
     if (FAILED(hr)) ui_logf("Create env FAILED hr=0x%08lx", (unsigned long)hr);
+}
+
+/* Drain Win32 and WebView2 messages immediately until the 33 ms frame deadline instead of sleeping
+ * blindly through user clicks and IPC replies. */
+static void ui_pump_until(ULONGLONG deadline)
+{
+    MSG msg;
+    for (;;) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) break;
+        DWORD wait_ms = (DWORD)(deadline - now);
+        if (wait_ms > 33) wait_ms = 33;
+        DWORD wr = MsgWaitForMultipleObjects(0, nullptr, FALSE, wait_ms, QS_ALLINPUT);
+        if (wr == WAIT_TIMEOUT) break;
+    }
 }
 
 /* UI request drain and polling loop, about 30 Hz. */
@@ -4313,9 +4343,7 @@ static void ui_think_loop()
             /* Show the reinstall notice without calling through the mismatched table. */
             bool ready = g_webview_ready;
             if (ready != was_visible) { ShowWindow(g_hwnd, ready ? SW_SHOW : SW_HIDE); was_visible = ready; }
-            MSG msg;
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-            Sleep(0x21);
+            ui_pump_until(GetTickCount64() + 33);
             continue;
         }
         bool did_save = false, did_delete = false, did_create_prefab = false, did_select_refused = false;
@@ -4666,9 +4694,7 @@ static void ui_think_loop()
 
         if (g_webview_ready) ui_send_prefab_mesh_completion();
 
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-        Sleep(0x21);
+        ui_pump_until(GetTickCount64() + 33);
     }
 }
 

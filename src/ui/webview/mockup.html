@@ -2012,6 +2012,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var d = document.createElement('button');
     d.type = 'button';
     d.setAttribute('role', 'menuitem');
+    if (/^(delete|remove|uninstall)\b/i.test(label || '')) d.className = 'danger';
     d.textContent = label;
     d.addEventListener('click', function(){ hideCtx(); fn(); });
     ctx.appendChild(d);
@@ -4363,8 +4364,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     next.focus();
     next.click();
   });
+  var activeTabName = 'entities';
   tabButtons.forEach(function(tab){
     tab.addEventListener('click', function(){
+      var which = this.getAttribute('data-tab');
+      if (which === activeTabName) return;
+      var prevTab = activeTabName;
+      activeTabName = which;
       acClose();   // the decl editor's completion popup shouldn't survive a tab switch
       tabButtons.forEach(function(t){
         var on = t === tab;
@@ -4372,14 +4378,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         t.setAttribute('aria-selected', on ? 'true' : 'false');
         t.setAttribute('tabindex', on ? '0' : '-1');
       });
-      var which = this.getAttribute('data-tab');
       ['entities','prefabs','timelines','assets','mods','settings'].forEach(function(name){
         document.getElementById('panel-' + name).style.display = (name === which) ? 'flex' : 'none';
       });
       queueSplitConstrain();
       if (which === 'settings') refreshSettingsTab();
       if (which === 'prefabs') {
-        post({cmd:'listPrefabs'});
+        if (!pfListSeen) post({cmd:'listPrefabs'});
         // The Limits table is asked for once; the host re-sends it after each palette rebuild.
         if (!pfBudgetAsked) { pfBudgetAsked = true; post({cmd:'budgetTable'}); }
         post({cmd:'budgetUsage'});
@@ -4390,12 +4395,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       syncModsInterest();
       // The selected catalog is cached after its first fetch, so later visits do not cross the bridge.
       if (which === 'assets') { abActive = abTabMount; abOpenCatalog(abTabMount); }
-      else if (typeof abTabMount !== 'undefined') {
+      else if (prevTab === 'assets' && typeof abTabMount !== 'undefined' && abTabMount.sel) {
         abForgetPreview(abTabMount);
         abRenderTree(abTabMount); abRenderInsp(abTabMount);
       }
       /* Keep preview audio only while the browser is visible and this window has focus. */
-      abSyncSoundSession();
+      if (which === 'assets' || prevTab === 'assets') abSyncSoundSession();
     });
   });
   /* Patch displayed declaration text directly to preserve float spelling and make
@@ -7179,7 +7184,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function showConfirm(msg, onOk, title, verb){
     document.getElementById('confirmTitle').textContent = title || 'Are you sure?';
     document.getElementById('confirmMsg').textContent = msg;
-    document.getElementById('confirmOk').textContent = verb || 'OK';
+    var okBtn = document.getElementById('confirmOk');
+    okBtn.textContent = verb || 'OK';
+    okBtn.className = /^(delete|remove|uninstall)\b/i.test(verb || '') ? 'btn danger-solid' : 'btn primary';
     confirmCb = onOk;
     dialogs.open(confirmModal, {onEscape: confirmCancel, focus: document.getElementById('confirmCancel')});
   }

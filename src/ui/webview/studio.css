@@ -97,6 +97,7 @@
   .ab-crumbs .cb-flat { font-style: italic; }
 
   .ab-row { display: flex; align-items: center; gap: 6px; }
+  .entity-item[data-dir], .entity-item[data-up] { color: var(--text); font-weight: 500; }
   .ab-row .tw { width: 12px; flex: 0 0 12px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
   .ab-row .tw .ui-icon { width: 12px; height: 12px; }
   .ab-row .nm { overflow: hidden; text-overflow: ellipsis; }
@@ -410,7 +411,7 @@
   .pf-fcount { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
   .pf-folder-head.selected { background: var(--sel); color: var(--selText); }
   .pf-folder-head.selected .pf-caret, .pf-folder-head.selected .pf-fcount { color: var(--selText); }
-  .pf-item { padding: 3px 8px 3px 26px; border-radius: 4px; color: var(--text); white-space: nowrap; cursor: default; }
+  .pf-item { padding: 3px 8px 3px 26px; border-radius: 4px; color: var(--link); white-space: nowrap; cursor: default; }
   .pf-folder-body > .pf-item { padding-left: 10px; }
   .pf-item:hover { background: var(--panel2); }
   .pf-item.selected { background: var(--sel); color: var(--selText); }
@@ -558,6 +559,8 @@
   .ctxmenu { position: absolute; z-index: 1000; background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 2px 4px 12px rgba(0,0,0,0.22); min-width: 140px; padding: 4px; display: none; }
   .ctxmenu [role="menuitem"] { display: block; width: 100%; padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
   .ctxmenu [role="menuitem"]:hover, .ctxmenu [role="menuitem"]:focus-visible { background: var(--sel); color: var(--selText); outline: 0; }
+  .ctxmenu [role="menuitem"].danger { color: var(--dangerText); }
+  .ctxmenu [role="menuitem"].danger:hover, .ctxmenu [role="menuitem"].danger:focus-visible { background: var(--danger); color: #ffffff; }
 
   .features-off { flex-shrink: 0; padding: 5px 10px; font-size: 11px; color: var(--warnText); background: var(--panel2); border-top: 1px solid var(--border); }
   .features-off[hidden] { display: none; }
@@ -648,7 +651,7 @@
   .mods-row:hover { background: var(--panel2); }
   .mods-row.selected { background: var(--sel); }
   .mods-row-text { flex: 1 1 auto; min-width: 0; }
-  .mods-row-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mods-row-name { font-weight: 600; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mods-row.selected .mods-row-name { color: var(--selText); }
   .mods-row-sub { margin-top: 1px; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mods-status-icon { flex: 0 0 14px; width: 14px; display: inline-grid; place-items: center; margin-top: 1px; }
