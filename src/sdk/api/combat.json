@@ -326,6 +326,34 @@
       },
       "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
       "doc": "Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity."
+    },
+    {
+      "name": "kill", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "victim", "type": "entity", "doc": "The actor that died." },
+          { "name": "info", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string|nil, damage_types = integer, pos = vec3|nil }." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler once whenever any actor dies in the map, whether stock or modded."
+    },
+    {
+      "name": "projectile_impact", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "projectile", "type": "entity", "doc": "The projectile that collided." },
+          { "name": "info", "type": "table", "doc": "{ decl = string|nil, owner = entity|nil, victim = entity|nil, point = vec3|nil, normal = vec3|nil, body_id = integer, surface_type = integer, model_feature = integer }." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "server", "teardown": "hooks", "since": 1,
+      "doc": "Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces."
     }
   ]
 }

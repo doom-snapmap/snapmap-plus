@@ -841,17 +841,19 @@ typedef void (*set_pain_fn)(void *ai, int reaction, int ms);
 typedef void (*anim_notify_fn)(void *entity, const char *message);
 typedef void (*launch_fn)(void *projectile, void *owner, const float *origin, const float *axis, void *a5,
                           uint64_t a6, uint64_t a7, uint64_t a8);
+typedef int  (*proj_collide_fn)(void *projectile, int body_id_flags, const uint8_t *collision, const float *velocity);
 
 typedef struct combat_hook {
     const char *what;            /* for the log line */
     void       *target;
     void       *detour;
     size_t      stolen;
+    size_t      rip_load;        /* non-zero: use hook_prepare_rip_load at this byte offset */
     uint8_t     bytes[48];   /* the window as resolved (hook_prepare takes at most 48) */
     void       *tramp;
 } combat_hook;
 
-enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_AF_START, CH_COUNT };
+enum { CH_ON_DAMAGE, CH_DAMAGE_APPLY, CH_PLAYER_DAMAGE, CH_AI_DAMAGE, CH_KILLED, CH_SET_PAIN, CH_ANIM_NOTIFY, CH_LAUNCH, CH_PROJ_COLLIDE, CH_AF_START, CH_COUNT };
 static combat_hook g_ch[CH_COUNT];
 static void (*g_ai_self_event)(void *ai, void *receiver, void *event_def);
 static void *g_start_ragdoll;
@@ -1184,26 +1186,64 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
     return dealt;
 }
 
+static int32_t read_i32(const void *base, size_t off)
+{
+    int32_t v = 0;
+    if (!base) return 0;
+    __try { v = *(const int32_t *)((const uint8_t *)base + off); }
+    __except (av_only(GetExceptionCode())) { v = 0; }
+    return v;
+}
+
 static void killed_detour(void *ai, void *inflictor, void *attacker, void *parms, uint64_t a5, void *a6, void *a7,
                           uint64_t a8)
 {
-    sh_script_event ev;
+    sh_script_event ev, kev;
     char *name = NULL;
     int mod = -1;
+    int want_kill = g_routing && sh_script_hook_active(SH_SCRIPT_HOOK_KILL);
     sh_script_handle self = sh_script_hooks_handle_of(ai, &mod);
+    sh_script_handle victim = self;
     memset(&ev, 0, sizeof ev);
-    if (self && mod >= 0) {
+    memset(&kev, 0, sizeof kev);
+    if ((self && mod >= 0) || want_kill) {
         const sh_script_engine *engine = sh_script_api_engine();
-        ev.kind = SH_SCRIPT_EV_DEATH;
-        ev.self = self;
-        ev.other = handle_for(attacker);
-        ev.third = handle_for(inflictor);
+        sh_script_handle att_h, inf_h;
+        float pos[3] = { 0, 0, 0 };
+        int have_pos = (engine && engine->origin && engine->origin(ai, pos)) ? 1 : 0;
+        if (!victim && want_kill) victim = handle_for(ai);
+        att_h = handle_for(attacker);
+        inf_h = handle_for(inflictor);
         name = decl_name(read_ptr(parms, SH_COMBAT_PARMS_DECL));
-        ev.text = relative_name(mod, name);
-        if (engine && engine->origin && engine->origin(ai, ev.vec + 3)) ev.flags |= SH_SCRIPT_EVF_DEATH_ORIGIN;
+        if (self && mod >= 0) {
+            ev.kind = SH_SCRIPT_EV_DEATH;
+            ev.self = self;
+            ev.other = att_h;
+            ev.third = inf_h;
+            ev.text = relative_name(mod, name);
+            if (have_pos) {
+                memcpy(ev.vec + 3, pos, 3 * sizeof(float));
+                ev.flags |= SH_SCRIPT_EVF_DEATH_ORIGIN;
+            }
+        }
+        if (want_kill && victim) {
+            kev.kind = SH_SCRIPT_EV_KILL;
+            kev.self = victim;
+            kev.other = att_h;
+            kev.third = inf_h;
+            kev.text = name;
+            kev.extra[0] = read_i32(parms, SH_COMBAT_PARMS_TYPES);
+            if (have_pos) {
+                memcpy(kev.vec, pos, 3 * sizeof(float));
+                kev.flags |= SH_SCRIPT_EVF_VEC;
+            }
+        }
     }
     ((killed_fn)g_ch[CH_KILLED].tramp)(ai, inflictor, attacker, parms, a5, a6, a7, a8);
-    if (self && mod >= 0 && sh_script_combat_first_death(self)) sh_script_queue_push(mod, &ev);
+    if (victim && sh_script_combat_first_death(victim)) {
+        if (self && mod >= 0) sh_script_queue_push(mod, &ev);
+        if (want_kill && kev.self) sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &kev);
+    }
     free(name);
 }
 
@@ -1300,6 +1340,56 @@ static void launch_detour(void *projectile, void *owner, const float *origin, co
     free(name);
 }
 
+static int proj_collide_detour(void *projectile, int body_id_flags, const uint8_t *collision, const float *velocity)
+{
+    int ret;
+    int want = g_routing && projectile && sh_script_hook_active(SH_SCRIPT_HOOK_PROJECTILE_IMPACT);
+    sh_proj_collision_info col;
+    sh_script_handle proj_h = 0, owner_h = 0, victim_h = 0;
+    char *decl = NULL;
+    char def_buf[256] = "";
+    const char *decl_str = NULL;
+    memset(&col, 0, sizeof col);
+    if (want) {
+        int col_ok = 1;
+        if (collision) {
+            __try {
+                (void)sh_script_combat_parse_collision(collision, &col);
+            } __except (av_only(GetExceptionCode())) {
+                memset(&col, 0, sizeof col);
+                col_ok = 0;
+            }
+        }
+        if (col_ok && col.skip_noimpact) {
+            want = 0;
+        } else {
+            const sh_script_engine *engine = sh_script_api_engine();
+            void *owner_ptr = read_ptr(projectile, SH_COMBAT_PROJ_OWNER);
+            proj_h = handle_for(projectile);
+            owner_h = handle_for(owner_ptr);
+            if (col.has_trace && col.victim_spawn_id &&
+                col.victim_spawn_id != SH_SCRIPT_SPAWN_ID_NONE &&
+                col.victim_spawn_id != SH_SCRIPT_SPAWN_ID_WORLD &&
+                engine && engine->resolve) {
+                void *victim_ptr = engine->resolve(col.victim_spawn_id);
+                victim_h = handle_for(victim_ptr);
+            }
+            decl = decl_name(read_ptr(projectile, SH_COMBAT_PROJ_DECL));
+            if (decl && decl[0]) {
+                decl_str = decl;
+            } else if (engine && engine->def_name && engine->def_name(projectile, def_buf, sizeof def_buf) && def_buf[0]) {
+                decl_str = def_buf;
+            }
+        }
+    }
+    ret = ((proj_collide_fn)g_ch[CH_PROJ_COLLIDE].tramp)(projectile, body_id_flags, collision, velocity);
+    if (want && proj_h) {
+        (void)sh_script_combat_post_proj_impact(proj_h, decl_str, owner_h, victim_h, &col);
+    }
+    free(decl);
+    return ret;
+}
+
 /* Record a resolved target and its window bytes (install, main thread). */
 static void combat_hook_set(int which, const char *what, uintptr_t addr, void *detour, size_t stolen)
 {
@@ -1308,7 +1398,15 @@ static void combat_hook_set(int which, const char *what, uintptr_t addr, void *d
     c->target = (void *)addr;
     c->detour = detour;
     c->stolen = stolen;
+    c->rip_load = 0;
     if (addr) memcpy(c->bytes, (const void *)addr, stolen);
+}
+
+static void combat_hook_set_rip_load(int which, const char *what, uintptr_t addr, void *detour,
+                                     size_t stolen, size_t rip_load)
+{
+    combat_hook_set(which, what, addr, detour, stolen);
+    g_ch[which].rip_load = rip_load;
 }
 
 /* Commit every resolved combat hook (Play gate, main thread). A hook that cannot be committed leaves its event
@@ -1329,7 +1427,9 @@ static void commit_combat_hooks(void)
         if (!c->target) { failed = 1; goto note; }
         __try { same = !memcmp(c->target, c->bytes, c->stolen); } __except (EXCEPTION_EXECUTE_HANDLER) { same = 0; }
         if (!same) { failed = 1; goto note; }
-        tramp = hook_prepare(c->target, c->detour, c->stolen);
+        tramp = c->rip_load
+            ? hook_prepare_rip_load(c->target, c->detour, c->stolen, c->rip_load)
+            : hook_prepare(c->target, c->detour, c->stolen);
         if (!tramp) { failed = 1; goto note; }
         c->tramp = tramp;
         if (hook_commit(tramp) != B2_PATCH_OK) {
@@ -1407,6 +1507,10 @@ static void resolve_combat_hooks(const sig_result *r, const uint8_t *module_base
     combat_hook_set(CH_LAUNCH, "projectile launch",
                     sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PROJECTILE_LAUNCH], &s) == SIG_OK ? s.addr : 0,
                     (void *)launch_detour, SH_COMBAT_LAUNCH_STOLEN);
+    s.addr = 0;
+    combat_hook_set_rip_load(CH_PROJ_COLLIDE, "projectile impact",
+                             sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_PROJECTILE_COLLIDE], &s) == SIG_OK ? s.addr : 0,
+                             (void *)proj_collide_detour, SH_COMBAT_COLLIDE_STOLEN, SH_COMBAT_COLLIDE_RIP_LOAD);
     /* The boot check: a target missing by signature on this executable becomes a feature-registry row. */
     {
         char missing[160], why[220];

@@ -62,20 +62,27 @@ typedef struct fake_ent {
     float muzzle_fwd[3];
     fake_submesh meshes[8];
     int nmeshes;
+    /* Weapon state & removal tracking */
+    sh_weapon_state_info weap_state;
+    char removed_weapon[128];
+    int  remove_calls;
 } fake_ent;
 
-static fake_ent g_ents[3];
+static fake_ent g_ents[4];
 static int g_game_ms = 1000;
 static int g_dmg_calls = 0;
 static float g_dmg_last_amount = 0.0f;
 static char g_dmg_last_decl[128];
 static char g_dmg_last_gore[128];
 static float g_dmg_last_dir[3];
+static int   g_trace_calls = 0;
+static float g_trace_last_from[3];
+static float g_trace_last_to[3];
 
 static void *f_resolve(uint32_t id)
 {
     int i;
-    for (i = 0; i < 3; i++) if (g_ents[i].alive && g_ents[i].id == id) return &g_ents[i];
+    for (i = 0; i < 4; i++) if (g_ents[i].alive && g_ents[i].id == id) return &g_ents[i];
     return NULL;
 }
 static uint32_t f_spawn_id(void *e) { return e ? ((fake_ent *)e)->id : SH_SCRIPT_SPAWN_ID_NONE; }
@@ -88,14 +95,17 @@ static int f_is_class(void *e, const char *cls)
     return 0;
 }
 static const char *f_class_name(void *e) { return e ? ((fake_ent *)e)->cls : NULL; }
-static int f_slots(void) { return 3; }
-static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 3 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
+static int f_slots(void) { return 4; }
+static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 4 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
 static int f_game_time_ms(int *ms) { *ms = g_game_ms; return 1; }
 
 static int f_trace(const float from[3], const float to[3], uint32_t ignore_sid, sh_script_trace *out)
 {
-    (void)from; (void)to; (void)ignore_sid;
+    (void)ignore_sid;
+    g_trace_calls++;
+    if (from) memcpy(g_trace_last_from, from, 12);
+    if (to)   memcpy(g_trace_last_to, to, 12);
     if (!out) return 0;
     out->fraction = 0.5f;
     out->end[0] = 200.0f; out->end[1] = 0.0f; out->end[2] = 54.0f;
@@ -126,6 +136,25 @@ static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *at
     strncpy_s(g_dmg_last_gore, sizeof g_dmg_last_gore,
               (hit && hit->has_gore && hit->gore_decl) ? (const char *)hit->gore_decl : "", _TRUNCATE);
     if (dir) memcpy(g_dmg_last_dir, dir, 12);
+    return 1;
+}
+
+static int w_weapon_state(void *e, sh_weapon_state_info *out)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || !out) return 0;
+    *out = f->weap_state;
+    strncpy_s(out->weapon, sizeof out->weapon, f->weapon, _TRUNCATE);
+    return 1;
+}
+
+static int w_remove_weapon(void *e, const char *decl_name, void *decl_ptr)
+{
+    fake_ent *f = (fake_ent *)e;
+    (void)decl_ptr;
+    if (!f) return 0;
+    f->remove_calls++;
+    strncpy_s(f->removed_weapon, sizeof f->removed_weapon, decl_name ? decl_name : "", _TRUNCATE);
     return 1;
 }
 
@@ -325,6 +354,17 @@ static void init_fake_world(void)
     g_ents[0].shells_max = 24;
     g_ents[0].muzzle_pos[0] = 28.0f; g_ents[0].muzzle_pos[1] = -6.0f; g_ents[0].muzzle_pos[2] = 56.0f;
     g_ents[0].muzzle_fwd[0] = 1.0f;  g_ents[0].muzzle_fwd[1] = 0.0f;  g_ents[0].muzzle_fwd[2] = 0.0f;
+    g_ents[0].weap_state.fire_mode = 1;
+    g_ents[0].weap_state.zoomed = 1;
+    g_ents[0].weap_state.zoom_fraction = 0.75f;
+    g_ents[0].weap_state.heat = 0.45f;
+    g_ents[0].weap_state.heat_glow = 0.30f;
+    g_ents[0].weap_state.overheat_ms = 500;
+    g_ents[0].weap_state.cooling_delay_ms = 250;
+    g_ents[0].weap_state.charge = 0.8f;
+    g_ents[0].weap_state.charge_state = 2;
+    g_ents[0].weap_state.spin_degs = 120.5f;
+    g_ents[0].weap_state.spin_dps = 720.0f;
 
     /* Named submeshes with known initial visibility for map_end restore verification */
     g_ents[0].nmeshes = 4;
@@ -339,6 +379,20 @@ static void init_fake_world(void)
     g_ents[1].kind = SH_SCRIPT_KIND_AI;
     g_ents[1].cls = "idAI2";
     g_ents[1].pos[0] = 200.0f; g_ents[1].pos[1] = 0.0f; g_ents[1].pos[2] = 0.0f;
+
+    /* Entity 2: stock/vanilla idAI2 (not owned by any scripted mod) */
+    g_ents[2].id = 3;
+    g_ents[2].alive = 1;
+    g_ents[2].kind = SH_SCRIPT_KIND_AI;
+    g_ents[2].cls = "idAI2";
+    g_ents[2].pos[0] = 320.0f; g_ents[2].pos[1] = 40.0f; g_ents[2].pos[2] = 10.0f;
+
+    /* Entity 3: projectile entity */
+    g_ents[3].id = 4;
+    g_ents[3].alive = 1;
+    g_ents[3].kind = SH_SCRIPT_KIND_OTHER;
+    g_ents[3].cls = "idProjectile";
+    g_ents[3].pos[0] = 150.0f; g_ents[3].pos[1] = 0.0f; g_ents[3].pos[2] = 48.0f;
 }
 
 /* Test 1: C API methods, argument checks, wrong-kind typed-handle refusal, and map_end reset */
@@ -359,6 +413,7 @@ static const char *k_c_api_script =
     "    assert_wrong_kind(function() e:set_weapon_ammo(10) end, 'set_weapon_ammo')\n"
     "    assert_wrong_kind(function() e:swap_weapon_variant(native('weapon/player/shotgun')) end, 'swap_weapon_variant')\n"
     "    assert_wrong_kind(function() e:weapon_muzzle_pos() end, 'weapon_muzzle_pos')\n"
+    "    assert_wrong_kind(function() e:weapon_state() end, 'weapon_state')\n"
     "end)\n"
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
@@ -431,6 +486,19 @@ static const char *k_c_api_script =
     "    assert(mf and math.abs(mf.x - 1) < 0.01 and math.abs(mf.y) < 0.01)\n"
     "    local lmp = ply:weapon_muzzle_pos('left')\n"
     "    assert(lmp and math.abs(lmp.y - 4) < 0.01)\n"
+    "\n"
+    "    -- 7. weapon_state (G6) & select_weapon (G8-1)\n"
+    "    local ws = ply:weapon_state()\n"
+    "    assert(ws and ws.weapon == 'weapon/player/heavy_cannon_pb')\n"
+    "    assert(ws.fire_mode == 1 and ws.mode == 'secondary')\n"
+    "    assert(ws.zoomed == true and math.abs(ws.zoom_fraction - 0.75) < 0.001)\n"
+    "    assert(math.abs(ws.heat - 0.45) < 0.001 and math.abs(ws.heat_glow - 0.30) < 0.001)\n"
+    "    assert(ws.overheated == true and ws.overheat_ms == 500 and ws.cooling_delay_ms == 250)\n"
+    "    assert(math.abs(ws.charge - 0.8) < 0.001 and ws.charge_state == 2 and ws.charging == true)\n"
+    "    assert(math.abs(ws.spin_degs - 120.5) < 0.01 and math.abs(ws.spin_dps - 720.0) < 0.01)\n"
+    "    assert(ply:select_weapon('weapon/custom_rifle') == true)\n"
+    "    assert(ply:active_weapon() == 'mods/weap_c/weapon/custom_rifle')\n"
+    "    assert(ply:select_weapon(native('weapon/player/heavy_cannon_pb')) == true)\n"
     "end)\n";
 
 /* Test 2: require("weapon") Benchmark B multi-mod weapon + reticle + heat/charge + K3 combat */
@@ -620,6 +688,7 @@ static void run_lua_kit_tests(const sh_script_source *src)
     btns = sh_script_player_button_bit("RELOAD");
     sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
     CHECK((btns & sh_script_player_button_bit("RELOAD")) == 0);
+    CHECK(g_ents[0].last_swap_take_old == 1); /* M1: weapon.lua defaults take_old=true on multi-mod switch */
     CHECK(strcmp(g_ents[0].weapon, "weapon/player/heavy_cannon_pb") == 0);
     CHECK(g_ents[0].meshes[0].visible == 0); /* mod_missiles hidden */
     CHECK(g_ents[0].meshes[1].visible == 1); /* mod_scope shown */
@@ -669,6 +738,233 @@ static void run_lua_kit_tests(const sh_script_source *src)
     CHECK(mh == 0u && ms == 0u);
 }
 
+/* Test 3: G8-2 InitForFire, G8-3 deferred take_old, G3 pressed/released edges,
+ * G4 on.kill, G5 on.projectile_impact, and M1 hitscan + client-realm guard. */
+static const char *k_seams_script =
+    "api = 1\n"
+    "local fire_log = {}\n"
+    "local edge_log = {}\n"
+    "local kill_log = {}\n"
+    "local impact_log = {}\n"
+    "\n"
+    "on.weapon_fire('test_fire_modes', function(ply, name, info)\n"
+    "    fire_log[#fire_log + 1] = string.format('%s:%s:%d', name, tostring(info.mode), tonumber(info.fire_mode) or -1)\n"
+    "    if info.mode == 'secondary' then return false end\n"
+    "end)\n"
+    "\n"
+    "on.player_input('test_edges', function(ply, cmd)\n"
+    "    local p_rel = cmd:pressed('RELOAD') and 1 or 0\n"
+    "    local r_rel = cmd:released('RELOAD') and 1 or 0\n"
+    "    local h_rel = cmd:held('RELOAD') and 1 or 0\n"
+    "    local p_alt = cmd:pressed('ALTFIRE') and 1 or 0\n"
+    "    local r_alt = cmd:released('ALTFIRE') and 1 or 0\n"
+    "    edge_log[#edge_log + 1] = string.format('h=%d,pr=%d,rr=%d,pa=%d,ra=%d,pb=%d,rb=%d',\n"
+    "        h_rel, p_rel, r_rel, p_alt, r_alt, cmd.pressed_buttons, cmd.released_buttons)\n"
+    "    if cmd:pressed('RELOAD') then cmd:clear('RELOAD') end\n"
+    "end)\n"
+    "\n"
+    "on.kill('test_universal_kill', function(victim, info)\n"
+    "    assert(victim ~= nil)\n"
+    "    local has_att = info.attacker ~= nil and 1 or 0\n"
+    "    local has_inf = info.inflictor ~= nil and 1 or 0\n"
+    "    local px = info.pos and math.floor(info.pos.x + 0.5) or -1\n"
+    "    kill_log[#kill_log + 1] = string.format('att=%d,inf=%d,dmg=%s,dt=%d,px=%d',\n"
+    "        has_att, has_inf, tostring(info.damage), tonumber(info.damage_types) or -1, px)\n"
+    "end)\n"
+    "\n"
+    "on.projectile_impact('test_proj_impact', function(proj, info)\n"
+    "    assert(proj ~= nil)\n"
+    "    local has_own = info.owner ~= nil and 1 or 0\n"
+    "    local has_vic = info.victim ~= nil and 1 or 0\n"
+    "    local px = info.point and math.floor(info.point.x + 0.5) or -1\n"
+    "    local nz = info.normal and math.floor(info.normal.z + 0.5) or -1\n"
+    "    impact_log[#impact_log + 1] = string.format('d=%s,own=%d,vic=%d,px=%d,nz=%d,b=%d,st=%d,mf=%d',\n"
+    "        tostring(info.decl), has_own, has_vic, px, nz,\n"
+    "        tonumber(info.body_id) or -1, tonumber(info.surface_type) or -1, tonumber(info.model_feature) or -1)\n"
+    "end)\n"
+    "\n"
+    "on.hud_paint('dump_seams', function(h)\n"
+    "    h.text(10, 10, 'FIRE=' .. table.concat(fire_log, '|'), {1,1,1,1}, 1, false)\n"
+    "    h.text(10, 30, 'EDGE=' .. table.concat(edge_log, '|'), {1,1,1,1}, 1, false)\n"
+    "    h.text(10, 50, 'KILL=' .. table.concat(kill_log, '|'), {1,1,1,1}, 1, false)\n"
+    "    h.text(10, 70, 'IMP=' .. table.concat(impact_log, '|'), {1,1,1,1}, 1, false)\n"
+    "end)\n";
+
+static const char *k_client_realm_weapon_script =
+    "api = 1\n"
+    "local weapon = require('weapon')\n"
+    "local w = weapon.register('weapon/player/heavy_cannon', {\n"
+    "    on_deploy = function() end,\n"
+    "    on_holster = function() end,\n"
+    "    primary_fire = function() return false end,\n"
+    "    alt_fire = function() end,\n"
+    "    reticle = { gap = 6, length = 10 },\n"
+    "})\n"
+    "w:unregister()\n";
+
+static int l_fake_is_client_true(lua_State *L)
+{
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static void run_seams_tests(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "weap_seams", "Weapon Seams Test" };
+    sh_script_handle h_ply, h_mod_ai, h_vanilla_ai, h_proj;
+    uint8_t raw_wep[0x1800];
+    uint8_t raw_fp[0x200];
+    uint8_t raw_trace[0x80];
+    sh_proj_collision_info col;
+    int fwd = 0, right = 0, up = 0, inh = 0;
+    uint32_t btns = 0;
+    uint32_t rel_bit = sh_script_player_button_bit("RELOAD");
+    uint32_t alt_bit = sh_script_player_button_bit("ALTFIRE");
+    float pos1[3] = { 200.0f, 0.0f, 0.0f };
+    float pos2[3] = { 320.0f, 40.0f, 10.0f };
+    float pt[3] = { 180.0f, 12.0f, 52.0f };
+    float nrm[3] = { 0.0f, 0.0f, 1.0f };
+    int32_t i32;
+    uint32_t u32;
+
+    /* Pure offset helpers for InitForFire hologram guard & fire_mode */
+    memset(raw_fp, 0, sizeof raw_fp);
+    CHECK(sh_script_weapon_is_hologram_fp(NULL) == 0);
+    CHECK(sh_script_weapon_is_hologram_fp(raw_fp) == 0);
+    raw_fp[SH_FIREPARMS_HOLOGRAM_OFF] = 0x02u; /* bit 0 still clear */
+    CHECK(sh_script_weapon_is_hologram_fp(raw_fp) == 0);
+    raw_fp[SH_FIREPARMS_HOLOGRAM_OFF] = 0x01u; /* bit 0 set -> hologram */
+    CHECK(sh_script_weapon_is_hologram_fp(raw_fp) == 1);
+
+    memset(raw_wep, 0, sizeof raw_wep);
+    *(int *)(raw_wep + SH_WEAPON_INIT_FIRE_MODE_OFF) = 1;
+    *(int *)(raw_wep + SH_WEAPON_FIRE_MODE_OFF) = 0;
+    CHECK(sh_script_weapon_fire_mode_of(raw_wep) == 1);
+    *(int *)(raw_wep + SH_WEAPON_INIT_FIRE_MODE_OFF) = -1;
+    *(int *)(raw_wep + SH_WEAPON_FIRE_MODE_OFF) = 1;
+    CHECK(sh_script_weapon_fire_mode_of(raw_wep) == 1);
+    *(int *)(raw_wep + SH_WEAPON_FIRE_MODE_OFF) = 0;
+    CHECK(sh_script_weapon_fire_mode_of(raw_wep) == 0);
+
+    init_fake_world();
+    sh_script_combat_reset();
+    g_src = k_seams_script;
+
+    CHECK(sh_script_map_start(&mod, 1, src, 300, 0.0) == 1);
+    h_ply        = sh_script_handles_ref(1);
+    h_mod_ai     = sh_script_handles_add_named(0, 2, "mods/weap_seams/ai/imp", NULL);
+    h_vanilla_ai = sh_script_handles_ref(3);
+    h_proj       = sh_script_handles_ref(4);
+    CHECK(h_ply != 0 && h_mod_ai != 0 && h_vanilla_ai != 0 && h_proj != 0);
+
+    /* G8-2: primary allows (returns 1), secondary suppresses (returns 0), hologram skips Lua (returns 1) */
+    CHECK(sh_script_weapon_fire_check_ex(h_ply, "weapon/player/test_rifle", 0, 0) == 1);
+    CHECK(sh_script_weapon_fire_check_ex(h_ply, "weapon/player/test_rifle", 1, 0) == 0);
+    CHECK(sh_script_weapon_fire_check_ex(h_ply, "weapon/player/test_rifle", 1, 1) == 1); /* hologram skipped! */
+
+    /* G3: Frame 1 press RELOAD (handler clears RELOAD); Frame 2 hold RELOAD; Frame 3 release RELOAD + press ALTFIRE */
+    btns = rel_bit;
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+    CHECK((btns & rel_bit) == 0); /* cleared by handler */
+    btns = rel_bit;
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+    CHECK((btns & rel_bit) == rel_bit); /* NOT pressed on frame 2, so handler did not clear it */
+    btns = alt_bit;
+    sh_script_player_dispatch_ucmd(h_ply, &fwd, &right, &up, &btns, &inh);
+
+    /* G4: on.kill fires once for modded demon AND once for vanilla demon; duplicate suppressed */
+    CHECK(sh_script_combat_post_kill(h_mod_ai, h_ply, h_proj, "mods/weap_seams/dmg/blast", 4096, pos1) == 1);
+    CHECK(sh_script_combat_post_kill(h_mod_ai, h_ply, h_proj, "mods/weap_seams/dmg/blast", 4096, pos1) == 0); /* dedup */
+    CHECK(sh_script_combat_post_kill(h_vanilla_ai, h_ply, 0, "damage/player/base", 16, pos2) == 1);
+    CHECK(sh_script_combat_post_kill(h_vanilla_ai, h_ply, 0, "damage/player/base", 16, pos2) == 0); /* dedup */
+
+    /* G5: parse raw trace_t, verify sky/noimpact bit 1 skip, then entity hit and world hit */
+    memset(raw_trace, 0, sizeof raw_trace);
+    memcpy(raw_trace + SH_COMBAT_TRACE_POINT,  pt,  sizeof pt);
+    memcpy(raw_trace + SH_COMBAT_TRACE_NORMAL, nrm, sizeof nrm);
+    i32 = 1; /* sky/noimpact bit 0 set */
+    memcpy(raw_trace + SH_COMBAT_TRACE_SURF_FLAGS, &i32, 4);
+    i32 = 7; memcpy(raw_trace + SH_COMBAT_TRACE_SURF_TYPE,  &i32, 4);
+    i32 = 3; memcpy(raw_trace + SH_COMBAT_TRACE_MODEL_FEAT, &i32, 4);
+    u32 = 2; memcpy(raw_trace + SH_COMBAT_TRACE_VICTIM_SID, &u32, 4);
+    i32 = 5; memcpy(raw_trace + SH_COMBAT_TRACE_BODY_ID,    &i32, 4);
+    CHECK(sh_script_combat_parse_collision(raw_trace, &col) == 1);
+    CHECK(col.skip_noimpact == 1);
+    CHECK(sh_script_combat_post_proj_impact(h_proj, "mods/weap_seams/proj/orb", h_ply, h_mod_ai, &col) == 0);
+
+    /* Clear sky/noimpact flag -> fires with victim */
+    i32 = 0;
+    memcpy(raw_trace + SH_COMBAT_TRACE_SURF_FLAGS, &i32, 4);
+    CHECK(sh_script_combat_parse_collision(raw_trace, &col) == 1);
+    CHECK(col.skip_noimpact == 0 && col.body_id == 5 && col.surface_type == 7 && col.model_feature == 3);
+    CHECK(col.victim_spawn_id == 2 && fabsf(col.point[0] - 180.0f) < 0.01f && fabsf(col.normal[2] - 1.0f) < 0.01f);
+    CHECK(sh_script_combat_post_proj_impact(h_proj, "mods/weap_seams/proj/orb", h_ply, h_mod_ai, &col) == 1);
+    /* World hit (victim == 0) */
+    CHECK(sh_script_combat_post_proj_impact(h_proj, "mods/weap_seams/proj/orb", h_ply, 0, &col) == 1);
+
+    /* G8-3: Deferred take_old waits until active weapon switches away from old weapon */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/old_variant");
+    CHECK(sh_script_weapon_queue_take(1, NULL, NULL, "weapon/player/old_variant") == 1);
+    CHECK(sh_script_weapon_pending_takes() == 1);
+
+    /* Tick 1 drains queues, runs HUD dump, and ticks pending takes while old_variant is STILL active */
+    sh_script_tick(1.0, 0.016);
+    if (sh_script_status("weap_seams") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_seams");
+        printf("FAIL weap_seams stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+        g_fail = 1;
+    }
+    CHECK(sh_script_status("weap_seams") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[0].remove_calls == 0);
+    CHECK(sh_script_weapon_pending_takes() == 1);
+
+    CHECK(find_hud_text("FIRE=weapon/player/test_rifle:primary:0|weapon/player/test_rifle:secondary:1"));
+    CHECK(find_hud_text("EDGE=h=1,pr=1,rr=0,pa=0,ra=0,pb=128,rb=0|h=1,pr=0,rr=0,pa=0,ra=0,pb=0,rb=0|h=0,pr=0,rr=1,pa=1,ra=0,pb=4,rb=128"));
+    CHECK(find_hud_text("KILL=att=1,inf=1,dmg=mods/weap_seams/dmg/blast,dt=4096,px=200|att=1,inf=0,dmg=damage/player/base,dt=16,px=320"));
+    CHECK(find_hud_text("IMP=d=mods/weap_seams/proj/orb,own=1,vic=1,px=180,nz=1,b=5,st=7,mf=3|d=mods/weap_seams/proj/orb,own=1,vic=0,px=180,nz=1,b=5,st=7,mf=3"));
+
+    /* Now switch active weapon away from old_variant -> Tick 2 must flush deferred remove_weapon */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/new_variant");
+    sh_script_tick(2.0, 0.016);
+    CHECK(g_ents[0].remove_calls == 1);
+    CHECK(strcmp(g_ents[0].removed_weapon, "weapon/player/old_variant") == 0);
+    CHECK(sh_script_weapon_pending_takes() == 0);
+
+    /* Cancel take on swap-back: must NOT remove when cancelled */
+    CHECK(sh_script_weapon_queue_take(1, NULL, NULL, "weapon/player/new_variant") == 1);
+    sh_script_weapon_cancel_take(1, NULL, NULL, "weapon/player/new_variant");
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/other_variant");
+    sh_script_tick(3.0, 0.016);
+    CHECK(g_ents[0].remove_calls == 1);
+
+    /* Queue another take and verify map_end clears pending takes without firing remove_weapon */
+    CHECK(sh_script_weapon_queue_take(1, NULL, NULL, "weapon/player/other_variant") == 1);
+    CHECK(sh_script_weapon_pending_takes() == 1);
+    sh_script_map_end();
+    CHECK(sh_script_weapon_pending_takes() == 0);
+    CHECK(g_ents[0].remove_calls == 1);
+
+    /* M1: Client realm guard in weapon.lua must not raise on server-only hooks */
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "is_client", l_fake_is_client_true);
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_src = k_client_realm_weapon_script;
+    {
+        sh_script_mod_desc cmod = { "weap_cli", "Weapon Client Realm Test" };
+        CHECK(sh_script_map_start(&cmod, 1, src, 400, 0.0) == 1);
+        sh_script_tick(1.0, 0.016);
+        if (sh_script_status("weap_cli") != SH_SCRIPT_RUNNING) {
+            char *sl = sh_script_stop_line_dup("weap_cli");
+            printf("FAIL weap_cli stop line: %s\n", sl ? sl : "(none)");
+            free(sl);
+            g_fail = 1;
+        }
+        CHECK(sh_script_status("weap_cli") == SH_SCRIPT_RUNNING);
+        sh_script_map_end();
+    }
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -709,6 +1005,8 @@ int main(void)
     weng.set_weapon_ammo = w_set_ammo;
     weng.swap_weapon_variant = w_swap_variant;
     weng.weapon_muzzle_pos = w_muzzle;
+    weng.weapon_state = w_weapon_state;
+    weng.remove_weapon = w_remove_weapon;
 
     ceng.decl = c_decl;
     ceng.actor_damage_ex = c_actor_damage_ex;
@@ -726,6 +1024,7 @@ int main(void)
 
     run_c_api_tests(&src);
     run_lua_kit_tests(&src);
+    run_seams_tests(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

@@ -206,6 +206,28 @@ int sh_script_combat_start_owner_fx(void *ent, int condition);
  * engine may run its death path again for a gib). Any thread. */
 int  sh_script_combat_first_death(sh_script_handle victim);
 
+/* Parsed fields from an engine trace_t collision record passed to idProjectile::Collide. */
+typedef struct sh_proj_collision_info {
+    int      has_trace;
+    int      skip_noimpact;
+    float    point[3];
+    float    normal[3];
+    int32_t  surface_flags;
+    int32_t  surface_type;
+    int32_t  model_feature;
+    uint32_t victim_spawn_id;
+    int32_t  body_id;
+} sh_proj_collision_info;
+
+/* Parse a raw trace_t collision buffer (pure, testable). Returns 1 if collision was non-NULL. */
+int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision_info *out);
+
+/* Pure queue-post helpers for on.kill and on.projectile_impact (used by hooks and offline unit tests). */
+int sh_script_combat_post_kill(sh_script_handle victim, sh_script_handle attacker, sh_script_handle inflictor,
+                               const char *damage_decl, int32_t damage_types, const float *pos);
+int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,
+                                      sh_script_handle victim, const sh_proj_collision_info *col);
+
 #ifndef SH_SCRIPT_PURE
 #include "../signatures.h"
 /* Boot: resolves the signatures, the decl registry and the fx condition table, fills the engine and registers the
@@ -231,6 +253,7 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_MODEL_VECTOR,      /* set a vec4 parameter on a private render model */
     SH_COMBAT_SIG_AI_DAMAGE_BODY,    /* idAI2::Damage body (pre-calculate entry): detoured */
     SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE, /* ResolveBaseDamageDecl (SnapMap/MP aiThreatOverrideDamageDecl +0x670) */
+    SH_COMBAT_SIG_PROJECTILE_COLLIDE,/* idProjectile::Collide: detoured (RIP-load at +0x0B) */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -244,6 +267,8 @@ extern const sig_entry SH_COMBAT_SIGNATURES[];
 #define SH_COMBAT_AI_DAMAGE_STOLEN    21
 #define SH_COMBAT_SET_PAIN_STOLEN     15
 #define SH_COMBAT_LAUNCH_STOLEN       15
+#define SH_COMBAT_COLLIDE_STOLEN      18
+#define SH_COMBAT_COLLIDE_RIP_LOAD    11
 /* The FX manager's stop of one action: six pushes and sub rsp (whole, position-independent). */
 #define SH_COMBAT_FX_STOP_STOLEN      16
 static const unsigned char k_combat_fx_stop_prologue[SH_COMBAT_FX_STOP_STOLEN] = {
@@ -294,6 +319,7 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_REC_ZONES_MAX   32
 #define SH_COMBAT_PARMS_DECL      0x618u   /* idDamageParms: its idDeclDamage* */
 #define SH_COMBAT_PARMS_SIZE      0x620u   /* sizeof(idDamageParms) */
+#define SH_COMBAT_PARMS_TYPES     0x09Cu   /* int32_t damageTypes (idDamageParms::damageType_t) */
 #define SH_COMBAT_PARMS_MIN_DMG   0x0CCu   /* float minDamage (decl + 0x13C) */
 #define SH_COMBAT_PARMS_MAX_DMG   0x0D0u   /* float maxDamage (decl + 0x140) */
 #define SH_COMBAT_PARMS_STIMULUS  0x100u   /* float aiStimulusScale */
@@ -306,7 +332,15 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_DECL_PARMS      0x070u   /* idDeclDamage: its idDamageParms */
 #define SH_COMBAT_AI_PAIN         0x5060u  /* idAI2: current painType_t */
 #define SH_COMBAT_PROJ_DECL       0x4640u  /* idProjectile: its idDeclProjectile* */
+#define SH_COMBAT_PROJ_OWNER      0x4790u  /* idProjectile: owner idEntity* */
 #define SH_COMBAT_PROJ_EXPLODE    0xAA0u   /* idProjectile vtable: Explode(projectile, ignore, collision*) */
+#define SH_COMBAT_TRACE_POINT     0x038u   /* trace_t: idVec3 endpos / impact point */
+#define SH_COMBAT_TRACE_NORMAL    0x044u   /* trace_t: idVec3 impact plane normal */
+#define SH_COMBAT_TRACE_SURF_FLAGS 0x05Cu  /* trace_t: int32 surface flags (bit 1 = sky/noimpact) */
+#define SH_COMBAT_TRACE_SURF_TYPE 0x060u   /* trace_t: int32 surface type */
+#define SH_COMBAT_TRACE_MODEL_FEAT 0x064u  /* trace_t: int32 model feature */
+#define SH_COMBAT_TRACE_VICTIM_SID 0x06Cu  /* trace_t: uint32 hit entity spawn id */
+#define SH_COMBAT_TRACE_BODY_ID   0x074u   /* trace_t: int32 hit body id */
 #define SH_COMBAT_ENT_NAME        0x388u   /* idEntity: name char* */
 #define SH_COMBAT_DECL_NAME       0x008u   /* idDecl: name char* */
 

@@ -297,6 +297,8 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.before_damage(key, fn(victim, hit))` | `boolean\|number\|table\|nil` nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those | filter | server | Runs a function before an actor takes damage so it can cancel it, scale it or send it to another entity. |
+| `on.kill(key, fn(victim, info))` |  | notify | server | Calls the handler once whenever any actor dies in the map, whether stock or modded. |
+| `on.projectile_impact(key, fn(projectile, info))` |  | notify | server | Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces. |
 
 ### entity
 
@@ -477,7 +479,7 @@ Script nodes placed in the map and the map's own variables, so a script and the 
 
 Player physics, movement mode, view angles and the input record that on.player_input hands to scripts.
 
-`cmd`: The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
+`cmd`: The player's input record for one frame, passed to on.player_input handlers; changes to it are applied to the player's input. It carries `cmd.forward` (integer: Forward (positive) or backward (negative) movement, clamped to -127..127 when applied), `cmd.right` (integer: Strafe right (positive) or left (negative), clamped to -127..127 when applied), `cmd.up` (integer: Up (positive) or down (negative) movement, clamped to -127..127 when applied), `cmd.buttons` (integer: Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons), `cmd.pressed_buttons` (integer: Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button), `cmd.released_buttons` (integer: Bitmask of the buttons released on this frame; use cmd:released to test a single button), `cmd.inhibited` (boolean: True when the game is ignoring the player's input this frame).
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
@@ -498,6 +500,8 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `ply:set_body_yaw(yaw)` | `boolean` | server | entity | Decouples the player's third-person body facing yaw from the camera view direction. |
 | `ply:clear_body_yaw()` | `boolean` | server | entity | Restores the player's third-person body facing yaw to follow the camera view direction. |
 | `cmd:held(button)` | `boolean` | server | none | Returns true when the button is held in this frame's input. |
+| `cmd:pressed(button)` | `boolean` | server | none | Returns true on the rising edge when the button is newly pressed this frame. |
+| `cmd:released(button)` | `boolean` | server | none | Returns true on the falling edge when the button is released this frame. |
 | `cmd:set_button(button)` |  | server | none | Presses the button in this frame's input. |
 | `cmd:set(button)` |  | server | none | Presses the button in this frame's input; the short name of cmd:set_button. |
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
@@ -613,6 +617,7 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | `ply:set_weapon_ammo(amount [, ammo_name])` | `boolean` | server | entity | Writes clip or reserve ammo on the player's equipped weapon or inventory. |
 | `ply:swap_weapon_variant(weapon [, opts])` | `boolean` | server | entity | Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action. |
 | `ply:weapon_muzzle_pos([slot])` | `vec3\|nil, vec3\|nil` | shared | none | Returns the world-space muzzle position and forward direction of the player's active first-person weapon. |
+| `ply:weapon_state()` | `table\|nil` | shared | none | Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

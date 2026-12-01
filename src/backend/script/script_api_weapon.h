@@ -18,6 +18,7 @@
  *   ply:set_weapon_ammo(amount [, ammo_name])     -> bool
  *   ply:swap_weapon_variant(weapon_decl [, opts]) -> bool
  *   ply:weapon_muzzle_pos([slot])                 -> pos, forward
+ *   ply:weapon_state()                            -> table | nil
  */
 #ifndef SH_SCRIPT_API_WEAPON_H
 #define SH_SCRIPT_API_WEAPON_H
@@ -68,6 +69,21 @@ typedef struct sh_weapon_ammo_info {
     int reserve;   /* reserve pool count (or same as count when single-pool) */
 } sh_weapon_ammo_info;
 
+typedef struct sh_weapon_state_info {
+    char  weapon[256];      /* active weapon decl name, or "" */
+    int   fire_mode;        /* 0 = primary, 1 = secondary */
+    int   zoomed;           /* 1 while weapon zoom is active */
+    float zoom_fraction;    /* player zoom fraction (0..1) */
+    float heat;             /* current weapon heat */
+    float heat_glow;        /* weapon heat glow intensity */
+    int   overheat_ms;      /* remaining overheat time in ms (>0 means overheated) */
+    int   cooling_delay_ms; /* remaining cooling delay in ms */
+    float charge;           /* current weapon charge */
+    int   charge_state;     /* charge state enum (2 or 3 means charging) */
+    float spin_degs;        /* barrel spin angle in degrees */
+    float spin_dps;         /* barrel spin rate in degrees per second */
+} sh_weapon_state_info;
+
 typedef struct sh_script_weapon_engine {
     int (*active_weapon)(void *player, char *out, size_t cap);
     int (*give_weapon)(void *player, const char *decl_name);
@@ -81,24 +97,35 @@ typedef struct sh_script_weapon_engine {
     int (*set_weapon_ammo)(void *player, const char *ammo_name, int amount);
     int (*swap_weapon_variant)(void *player, const char *decl_name, int instant, int give, int take_old);
     int (*weapon_muzzle_pos)(void *player, int slot, float out_pos[3], float out_fwd[3]);
+    int (*weapon_state)(void *player, sh_weapon_state_info *out);
+    int (*remove_weapon)(void *player, const char *decl_name, void *decl_ptr);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
 void sh_script_weapon_register(void);
 
-/* Mandatory map-end teardown: restores every script-toggled 1P submesh override
- * and clears any script-triggered idHands pending action so Vanilla Play never
- * sees missing weapon submeshes or stuck 1P hands. */
+/* Mandatory map-end teardown: restores every script-toggled 1P submesh override,
+ * clears any script-triggered idHands pending action, and drops pending variant
+ * take_old removals so Vanilla Play never sees missing submeshes or stuck hands. */
 void sh_script_weapon_reset(void);
+
+/* Per-frame game-thread flush for deferred variant swap take_old removals. */
+void sh_script_weapon_tick(void);
+int  sh_script_weapon_queue_take(uint32_t spawn_id, void *old_wep, void *old_decl, const char *old_name);
+void sh_script_weapon_cancel_take(uint32_t spawn_id, void *wep, void *decl, const char *name);
+int  sh_script_weapon_pending_takes(void);
 
 /* Pure idHands::handsAction_t / handsState_t enum helpers. */
 int         sh_hands_parse_action(const char *name);
 const char *sh_hands_action_name(int action_id);
 const char *sh_hands_state_name(int state_id);
 
-/* Pure dispatch helper for on.weapon_fire(ply, weapon_decl, info): returns 1 to
+/* Pure dispatch helpers for on.weapon_fire(ply, weapon_decl, info): returns 1 to
  * allow stock firing, 0 if a handler returned false to suppress stock firing. */
 int  sh_script_weapon_fire_check(uint64_t ply_h, const char *weapon_decl);
+int  sh_script_weapon_fire_check_ex(uint64_t ply_h, const char *weapon_decl, int fire_mode, int is_hologram);
+int  sh_script_weapon_is_hologram_fp(const void *fp);
+int  sh_script_weapon_fire_mode_of(const void *weapon);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_weapon_install(const uint8_t *module_base);
@@ -107,7 +134,7 @@ int sh_script_weapon_install(const uint8_t *module_base);
 enum sh_weapon_sig {
     SH_WEAP_SIG_SELECT_WEAPON,
     SH_WEAP_SIG_UPDATE_WEAPON,
-    SH_WEAP_SIG_RESOLVE_FIRE,
+    SH_WEAP_SIG_INIT_FOR_FIRE,
     SH_WEAP_SIG_HANDS_SET_PENDING_ACTION,
     SH_WEAP_SIG_HANDS_PLAY_CUSTOM_ANIM,
     SH_WEAP_SIG_HANDS_CLEAR_PENDING_ACTION,
@@ -124,12 +151,13 @@ enum sh_weapon_sig {
 extern const sig_entry SH_WEAPON_SIGNATURES[];
 
 /* Verified build 13954591 detour windows (both renderers). */
-#define SH_WEAP_SELECT_STOLEN       14
-#define SH_WEAP_UPDATE_STOLEN       19
-#define SH_WEAP_RESOLVE_FIRE_STOLEN 16
+#define SH_WEAP_SELECT_STOLEN        14
+#define SH_WEAP_UPDATE_STOLEN        19
+#define SH_WEAP_INIT_FOR_FIRE_STOLEN 14
 
 /* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
 #define SH_PLAYER_HANDS_OFF          0x17078u
+#define SH_PLAYER_ZOOM_FRAC_OFF      0x1AAA0u
 #define SH_HANDS_OWNER_OFF           0x02B0u
 #define SH_HANDS_MODEL_OFF           0x02B8u
 #define SH_HANDS_WEB_OFF             0x3248u
@@ -142,7 +170,19 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 #define SH_HANDS_PENDING_ACTION_OFF  0x102E0u
 #define SH_HANDS_ITEM_MODEL_OFF      0x0070u
 #define SH_MODEL_VISIBLE_MASK_OFF    0x0EE8u
+#define SH_WEAPON_SPIN_DEGS_OFF      0x0838u
+#define SH_WEAPON_SPIN_DPS_OFF       0x083Cu
+#define SH_WEAPON_PLAYER_OWNER_OFF   0x0860u
 #define SH_WEAPON_FIRE_MODE_OFF      0x08D4u
+#define SH_WEAPON_INIT_FIRE_MODE_OFF 0x08D8u
+#define SH_WEAPON_ZOOMED_OFF         0x14A0u
+#define SH_WEAPON_HEAT_GLOW_OFF      0x153Cu
+#define SH_WEAPON_HEAT_OFF           0x1540u
+#define SH_WEAPON_OVERHEAT_MS_OFF    0x1544u
+#define SH_WEAPON_COOLING_DELAY_OFF  0x1548u
+#define SH_WEAPON_CHARGE_STATE_OFF   0x1760u
+#define SH_WEAPON_CHARGE_OFF         0x1768u
+#define SH_FIREPARMS_HOLOGRAM_OFF    0x01E2u
 
 #ifdef __cplusplus
 }
