@@ -386,6 +386,7 @@ typedef struct mb_cache {
     unsigned char *hit;             /* per file: 1 when its fact was read from the cache */
     size_t nof;
     char keys[SH_MB_HASH_HEX + 1];  /* the own-string-keys hash the decl facts were made under */
+    char prev[160];                 /* the P line as loaded ("" for none) */
     wchar_t *root;                  /* the folder the build read: the only one the cache is saved in */
     int dirty;
     unsigned hits, misses;
@@ -6002,6 +6003,9 @@ static void mb_spelled_text(sh_mb_bundle *b, const sh_mb_file *f, const unsigned
  *
  * A line per record, fields separated by tabs ('\\', tab and line end escaped):
  *   snapmap-plus files 1 <SH_MB_RULES> <salt> <SHA-256 of the mod's own string keys>
+ *   P <manifest size> <manifest write time> <built> <build hash or ->
+ *                        what the next build takes from the build manifest beside it (when the folder was first
+ *                        built, the last build's hash), good while that file has this size and write time
  *   F <path> <size> <write time> <sha256> <kind> <spelled or -> <first bytes, hex>
  *   N <type> <name>      a need the file's bytes name, in the order the build keeps them
  *   E <event>            a DOOM sound event its text names
@@ -6159,6 +6163,59 @@ static wchar_t *mb_cache_path(const wchar_t *root, int create)
     return path;
 }
 
+/* The size and write time of the folder's build manifest; 0 when there is none. */
+static int mb_manifest_stat(const wchar_t *root, unsigned long long *size, unsigned long long *mtime)
+{
+    wchar_t *path = mb_manifest_path(root, 0);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    int ok = path && GetFileAttributesExW(path, GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    free(path);
+    if (!ok) return 0;
+    *size = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    *mtime = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    return 1;
+}
+
+/* What a build of the folder takes from the build manifest beside it, from the cache's P line: 1 with *built and
+ * `hash` ("" for none) when the cache was written for this salt and rules beside the manifest as it stands. The
+ * manifest is then not read. */
+static int mb_cache_previous(const wchar_t *root, const char *salt, long long *built, char hash[SH_MB_HASH_HEX + 1])
+{
+    wchar_t *path = mb_cache_path(root, 0);
+    char head[512], want[64], *p, *stop;
+    unsigned long long size = 0, mtime = 0, was_size, was_mtime;
+    DWORD got = 0;
+    HANDLE h;
+    int ok = 0;
+    *built = 0;
+    hash[0] = 0;
+    if (!path) return 0;
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(h, head, sizeof head - 1, &got, NULL)) got = 0;
+    CloseHandle(h);
+    head[got] = 0;
+    _snprintf_s(want, sizeof want, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, salt);
+    if (strncmp(head, want, strlen(want)) || !(p = strchr(head, '\n')) || p[1] != 'P' || p[2] != '\t') return 0;
+    p += 3;
+    if (!(stop = strchr(p, '\n'))) return 0;
+    *stop = 0;
+    was_size = _strtoui64(p, &p, 10);
+    if (*p++ != '\t') return 0;
+    was_mtime = _strtoui64(p, &p, 10);
+    if (*p++ != '\t') return 0;
+    *built = _strtoi64(p, &p, 10);
+    if (*p++ != '\t' || *built < 0) return 0;
+    if (strcmp(p, "-")) {
+        if (strlen(p) != SH_MB_HASH_HEX || strspn(p, "0123456789abcdef") != SH_MB_HASH_HEX) return 0;
+        memcpy(hash, p, SH_MB_HASH_HEX + 1);
+    }
+    ok = mb_manifest_stat(root, &size, &mtime) && size == was_size && mtime == was_mtime;
+    if (!ok) { *built = 0; hash[0] = 0; }
+    return ok;
+}
+
 static void mb_keys_hash(const sh_mb_bundle *b, char out[SH_MB_HASH_HEX + 1])
 {
     sh_sha256 s;
@@ -6193,6 +6250,13 @@ static void mb_cache_load(mb_cache *c, const sh_mb_bundle *b, const wchar_t *roo
     _snprintf_s(want, sizeof want, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
     if (!p || strncmp(line, want, strlen(want))) { free(text); return; }
     same_keys = !strcmp(line + strlen(want), c->keys);
+    if (p[0] == 'P' && p[1] == '\t') {
+        /* read by mb_cache_previous; kept to tell whether the saved one still says the same */
+        char *stop = strchr(p, '\n');
+        size_t n = stop ? (size_t)(stop - p) : strlen(p);
+        if (n < sizeof c->prev) { memcpy(c->prev, p, n); c->prev[n] = 0; }
+        p = stop ? stop + 1 : p + n;
+    }
     while (ok && p && *p) {
         char *next = strchr(p, '\n'), tag = p[0];
         if (next) *next++ = 0;
@@ -6284,15 +6348,23 @@ static void mb_cache_save(const sh_mb_bundle *b, const wchar_t *root)
     mb_cache *c = (mb_cache *)b->file_cache;
     mb_buf o = {0};
     wchar_t *path;
-    char num[96];
+    char num[96], prev[160] = "";
+    unsigned long long msize = 0, mmtime = 0;
     size_t i, k;
     if (!c) return;
+    /* what the next build takes from the manifest this build just wrote (a composition's unit list is read from
+     * the manifest itself) */
+    if (!b->units_of_count && mb_manifest_stat(root, &msize, &mmtime))
+        _snprintf_s(prev, sizeof prev, _TRUNCATE, "P\t%llu\t%llu\t%lld\t%s", msize, mmtime, b->built > 0 ? b->built : 0,
+                    !b->errors && b->canonical && b->hash[0] ? b->hash : "-");
+    if (strcmp(prev, c->prev)) c->dirty = 1;
     for (i = 0; !c->dirty && i < c->sorted; i++) if (!c->v[i].live) c->dirty = 1;
     if (!c->dirty) return;
     _snprintf_s(num, sizeof num, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
     mb_puts(&o, num);
     mb_puts(&o, c->keys);
     mb_put(&o, "\n", 1);
+    if (prev[0]) { mb_puts(&o, prev); mb_put(&o, "\n", 1); }
     for (i = 0; i < c->n; i++) {
         const mb_fact *x = &c->v[i];
         static const char hex[] = "0123456789abcdef";
@@ -6322,7 +6394,7 @@ static void mb_cache_save(const sh_mb_bundle *b, const wchar_t *root)
         if (x->skeleton) { mb_puts(&o, "K\t"); mb_cache_field(&o, x->skeleton); mb_put(&o, "\n", 1); }
     }
     if (!o.oom && (path = mb_cache_path(root, 1)) != NULL) {
-        if (mb_write_wfile(path, o.p, o.n)) c->dirty = 0;
+        if (mb_write_wfile(path, o.p, o.n)) { c->dirty = 0; strcpy_s(c->prev, sizeof c->prev, prev); }
         free(path);
     }
     free(o.p);
@@ -8618,7 +8690,10 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                     } else mb_error(out, "out of memory");
                     free(engine);
                 } else if (en == (size_t)-1) mb_error(out, "out of memory");
-                if (mb_descriptor_root(out, rootj, block, 1) && block) {
+                int rooted = mb_descriptor_root(out, rootj, block, 1) && block;
+                if (rooted && !from_unit && mb_cache_previous(root, out->id, &prev_built, out->prev_hash)) {
+                    /* the folder's last manifest, as the file cache recorded it: not read again */
+                } else if (rooted) {
                     mbj *previous = mb_read_manifest(root, out->id);
                     pt = mbj_get(previous, "built");
                     if (pt && pt->t == MBJ_NUM && mb_plain_integer(pt->s, pt->n) && pt->s[0] != '-')

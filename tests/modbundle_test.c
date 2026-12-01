@@ -1898,6 +1898,26 @@ static void test_file_cache(const char *fixture, const char *tmp)
     CHECK(hits == hits2 && misses == misses2);
     sh_mb_free(&b);
 
+    {
+        /* what a build takes from the folder's last manifest (when it was first built, the last build's hash) comes
+         * from the cache while that manifest is the one the cache was saved beside, and from the manifest itself
+         * once another hand has written it */
+        size_t n = 0;
+        char *man = sh_mb_read_manifest_file(folder, &n), mpath[MAX_PATH];
+        FILE *fp = NULL;
+        long long built3;
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.prev_hash, hash3) && b.built > 0);
+        built3 = b.built;
+        sh_mb_free(&b);
+        _snprintf_s(mpath, sizeof mpath, _TRUNCATE, "%s\\" SH_MB_BUILD_MANIFEST, folder);
+        Sleep(30);
+        CHECK(man && !fopen_s(&fp, mpath, "wb") && fp);
+        if (fp) { fwrite(man, 1, n, fp); fclose(fp); }
+        free(man);
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.prev_hash, hash3) && b.built == built3);
+        sh_mb_free(&b);
+    }
+
     /* a failed build keeps what the files that read gave */
     mt_write(folder, "entities\\broken.decl", "{\r\n\tinherit = \"x;\r\n");
     CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b));
