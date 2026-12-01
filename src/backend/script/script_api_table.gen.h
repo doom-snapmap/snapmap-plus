@@ -83,6 +83,9 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_COUNT
 };
 
+/* The hooks one handler answers (compose "exclusive"), for a reader that links no table: each name ends in a NUL,
+ * and an empty name ends the list. */
+#define SH_API_EXCLUSIVE_HOOKS "camera\0" "player_anim\0" "player_move\0" "weapon_fire\0"
 /* The handlers a script registers per entityDef: on.<name>(entitydef, fn). */
 enum sh_api_entity_hook {
     SH_API_EHOOK_SPAWN,

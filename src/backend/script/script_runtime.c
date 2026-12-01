@@ -8,6 +8,7 @@
 #include "script_reason.h"
 #include "script_compile.h"
 #include "script_hooks.h"
+#include "../modauthor.h"   /* SH_MA_SOUND_NAME: a mod sound's engine name */
 
 #include <windows.h>
 #include <stdio.h>
@@ -733,13 +734,8 @@ static const char *check_name(lua_State *L, int arg, const char *call, int allow
             sh_script_refuse(L, "\"%s\" can only use this mod's own content; \"%s\" belongs to another mod", call, name);
         return anchor_name(L);                         /* already the full name */
     }
-    if (sound) {
-        /* a sound decl's leaf carries the namespace (modauthor.h: sounds/a/play_x is mods/<salt>/a/<salt>_play_x) */
-        const char *leaf = strrchr(buf, '/');
-        leaf = leaf ? leaf + 1 : buf;
-        lua_pushfstring(L, "mods/%s/%s%s_%s", m->salt, lua_pushlstring(L, buf, (size_t)(leaf - buf)), m->salt, leaf);
-        lua_remove(L, -2);
-    } else lua_pushfstring(L, "mods/%s/%s", m->salt, buf);
+    if (sound) lua_pushfstring(L, SH_MA_SOUND_NAME, m->salt, buf, m->salt);   /* its last part ends in the namespace */
+    else lua_pushfstring(L, "mods/%s/%s", m->salt, buf);
     lua_remove(L, -2);
     return anchor_name(L);
 }
@@ -1416,6 +1412,40 @@ static int hook_dispatch_job(lua_State *L)
 
 static __declspec(thread) int t_hook_depth;
 
+static sh_script_hook_choice_fn g_hook_choice;
+static long g_hook_choice_rev;
+static int g_hook_choice_read;                     /* g_hook_first holds the choices of g_hook_choice_rev */
+static int g_hook_first[SH_SCRIPT_HOOK_COUNT];     /* per exclusive hook: the slot of the mod the map chose, or -1 */
+
+void sh_script_set_hook_choice(sh_script_hook_choice_fn fn)
+{
+    g_hook_choice = fn;
+    g_hook_choice_read = 0;
+}
+
+/* The mod the map chose for each exclusive hook, read again when the choices or the map's mods changed (the run
+ * lock held). */
+static void hook_choices_read(void)
+{
+    sh_script_hook_choice_fn choice = g_hook_choice;
+    long rev = 0;
+    int k, i;
+    if (!choice) { for (k = 0; !g_hook_choice_read && k < SH_SCRIPT_HOOK_COUNT; k++) g_hook_first[k] = -1; g_hook_choice_read = 1; return; }
+    (void)choice(NULL, NULL, 0, &rev);
+    if (g_hook_choice_read && rev == g_hook_choice_rev) return;
+    for (k = 0; k < SH_SCRIPT_HOOK_COUNT; k++) {
+        char salt[SH_SCRIPT_SALT_CAP];
+        g_hook_first[k] = -1;
+        if (SH_SCRIPT_HOOKS[k].compose != SH_API_COMPOSE_EXCLUSIVE || !choice(SH_SCRIPT_HOOKS[k].name, salt, sizeof salt, NULL))
+            continue;
+        lower(salt);
+        for (i = 0; i < g_nmods; i++)
+            if (g_modv[i]->in_map && !strcmp(g_modv[i]->salt, salt)) g_hook_first[k] = i;
+    }
+    g_hook_choice_rev = rev;
+    g_hook_choice_read = 1;
+}
+
 static int enter_run(void);
 static void leave_run(void);
 static int run_job(shs_mod *m, lua_CFunction job, void *ud);
@@ -1424,7 +1454,7 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx)
 {
     shs_hook_req req;
-    int i, already_running;
+    int i, already_running, step, first, last = -1;
     if (!sh_script_hook_active(kind)) return 0;
     if (t_hook_depth >= 4) return 0;
     already_running = (g_run_tid == GetCurrentThreadId());
@@ -1435,8 +1465,22 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
     req.consume_result = consume_result;
     req.ctx = ctx;
     req.handled = 0;
-    for (i = 0; i < g_nmods && !req.handled && !g_end_pending; i++) {
-        shs_mod *m = g_modv[i];
+    hook_choices_read();
+    first = g_hook_first[kind] < g_nmods ? g_hook_first[kind] : -1;
+    /* the mod the map chose, then the map's mods in the order it lists them */
+    for (step = first >= 0 ? -1 : 0; !req.handled && !g_end_pending; step++) {
+        shs_mod *m;
+        if (step < 0) m = g_modv[first];
+        else {
+            int next = -1;
+            for (i = 0; i < g_nmods; i++) {
+                if (!g_modv[i]->in_map || i == first || g_modv[i]->row <= last) continue;
+                if (next < 0 || g_modv[i]->row < g_modv[next]->row) next = i;
+            }
+            if (next < 0) break;
+            m = g_modv[next];
+            last = m->row;
+        }
         if (!m->in_map || m->status != SH_SCRIPT_RUNNING || !m->L || m->hook_counts[kind] <= 0) continue;
         if (!already_running) {
             (void)run_job(m, hook_dispatch_job, &req);
@@ -2205,6 +2249,7 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
         m->name = _strdup(mods[i].name && mods[i].name[0] ? mods[i].name : salt);
         if (!m->name) { m->salt[0] = 0; ReleaseSRWLockExclusive(&g_lock); continue; }
         m->in_map = 1;
+        m->row = i;
         m->stop = -1;
         m->hook = -1;
         m->seed = seed;
@@ -2212,6 +2257,7 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
         if (prepare_mod(m)) prepared++;
     }
     g_active = 1;
+    g_hook_choice_read = 0;                                /* the map's mods changed: its choices are read again */
     InterlockedExchange(&g_script_tid, (LONG)GetCurrentThreadId());
     leave_run();
     return prepared;

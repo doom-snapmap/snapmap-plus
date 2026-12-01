@@ -48,6 +48,7 @@ typedef struct shs_mod {
     char *name;              /* the mod's display name, malloc'd, any length */
     int  status;             /* SH_SCRIPT_NONE .. SH_SCRIPT_ENDED */
     int  in_map;             /* listed by the current map */
+    int  row;                /* where the map lists it: the order its hooks answer in */
     lua_State *L;
 
     /* bounds */

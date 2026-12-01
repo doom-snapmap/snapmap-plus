@@ -227,7 +227,14 @@ int sh_script_hook_active(int kind);
 /* Register an optional lazy-install callback invoked the first time a script adds a hook of `kind`. */
 void sh_script_set_hook_wanted(int kind, void (*wanted)(void));
 
-/* Synchronously invoke every running mod's handlers for `kind` in deterministic registration order.
+/* The map's choice of the mod that answers an exclusive hook first (the Mods tab's choices between mods): 1 with the
+ * chosen mod's salt for `hook`, 0 when the map chose none. With `hook` NULL it only gives, in *revision, a number
+ * that changes whenever the choices do. NULL (the default): no choice. */
+typedef int (*sh_script_hook_choice_fn)(const char *hook, char *salt, size_t cap, long *revision);
+void sh_script_set_hook_choice(sh_script_hook_choice_fn fn);
+
+/* Synchronously invoke the running mods' handlers for `kind`: for an exclusive hook the mod the map chose first,
+ * then each mod in the order the map lists it, so every player of the map gets the same answer.
  * `push_args(L, ctx)` pushes arguments and returns nargs.
  * `consume_result(L, first_ret, nret, ctx)` inspects return values; returning non-zero short-circuits.
  * Returns 1 if any handler short-circuited, 0 otherwise. Re-entrancy guarded (nested depth cap). */
@@ -276,7 +283,8 @@ int sh_script_owns_entity(lua_State *L, uint64_t handle);
  * "mods/..." refused. A native("...") reference gives DOOM's name when allow_game (*is_game = 1), else is refused;
  * a refusal raises a plain error naming `call`. */
 const char *sh_script_check_name(lua_State *L, int arg, const char *call, int allow_game, int *is_game);
-/* The same for a sound decl: a short name's leaf takes the namespace ("play_x" -> "mods/<salt>/<salt>_play_x"). */
+/* The same for a sound decl: a short name's last part ends in the namespace ("a/roar" -> "mods/<salt>/a/roar_<salt>",
+ * modauthor.h SH_MA_SOUND_NAME). */
 const char *sh_script_check_sound_name(lua_State *L, int arg, const char *call, int allow_game, int *is_game);
 
 /* Raise a plain error at the calling script line; `fmt` is the one sentence the stop line shows. Never returns. */

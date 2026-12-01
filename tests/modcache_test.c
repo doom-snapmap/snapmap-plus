@@ -605,6 +605,30 @@ static void test_cache(const char *top)
     CHECK(sh_cache_composed(chash, &complete) && complete);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, chash, "mod.json"));
     CHECK(mt_exists(path));
+    {
+        /* A composition another version's builder rules wrote names files as that version did, so it is not this
+         * version's: the row has nothing composed, and its next load composes it again from its units, as a view
+         * of its own. */
+        char side[HO_TEXT], first[HO_TEXT], *text, *at;
+        size_t n = 0;
+        snprintf(first, sizeof first, "%s", mt_view(mods, chash));
+        snprintf(side, sizeof side, "%s\\content\\served\\%s.json", mt_cache_dir(mods), chash);
+        text = (char *)sh_mb_read_file(side, 1u << 20, &n);
+        at = text ? strstr(text, "\"rules\":") : NULL;
+        CHECK(at != NULL && atoi(at + 8) == SH_MB_RULES);
+        if (at) {
+            FILE *f = NULL;
+            char *digit;
+            for (digit = at + 8; *digit >= '0' && *digit <= '9'; digit++) *digit = digit == at + 8 ? '1' : ' ';
+            if (!fopen_s(&f, side, "wb") && f) { fwrite(text, 1, n, f); fclose(f); }
+            CHECK(!sh_cache_composed(chash, &complete));
+            load_rows(rows, 1, placed, 2);
+            CHECK(sh_cache_composed(chash, &complete) && complete);
+            snprintf(path, sizeof path, "%s", mt_view(mods, chash));
+            CHECK(path[0] && _stricmp(path, first));
+        }
+        free(text);
+    }
     /* A missing object never hides a real sibling. Reopen A after B with the same salt and real unit. */
     {
         sh_modmanifest_row picked[2] = {0};

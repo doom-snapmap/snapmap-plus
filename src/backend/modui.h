@@ -202,6 +202,13 @@ struct sh_modmanifest_row;
 typedef int (*sh_modui_view_fn)(const struct sh_modmanifest_row *row, const char *build, char ***off, size_t *count,
                                 char **why);
 void sh_modui_set_view_source(sh_modui_view_fn source, void (*release)(char **off, size_t count));
+/* Where the Files view finds why each file of a mod travels with a map (modunit.h sh_unit_reasons): the product
+ * binds sh_unit_reasons and sh_unit_reasons_free. Unbound, the view says nothing of it. */
+struct sh_mb_bundle;
+struct sh_unit_reason;
+typedef int (*sh_modui_reasons_fn)(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_reason **out,
+                                   char **why);
+void sh_modui_set_reason_source(sh_modui_reasons_fn source, void (*release)(struct sh_unit_reason *reasons, size_t count));
 /* Refresh the listing and register its current declarations and palette rows before a prefab is placed.
  * Main thread: 1 if the listing changed, 0 if it stayed the same, -1 off the main thread. */
 int  sh_modui_scope_refresh(const char *why);

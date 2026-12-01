@@ -808,8 +808,8 @@ static void test_builder(void)
     CHECK(sh_mb_extension_allowed("sound/soundbanks/pc/p6probes_sfx.bnk"));
     CHECK(HO(n, sh_mb_logical_name("sound/soundbanks/pc/p6probes_sfx.bnk", t, HO_P(0))) &&
           !strcmp(t, "soundBank") && !strcmp(n, "sound/soundbanks/pc/p6probes_sfx.bnk"));
-    CHECK(HO(n, sh_mb_logical_name("generated/decls/sound/mods/p6probes/p6probes_far.decl", t, HO_P(0))) &&
-          !strcmp(t, "sound") && !strcmp(n, "mods/p6probes/p6probes_far"));
+    CHECK(HO(n, sh_mb_logical_name("generated/decls/sound/mods/p6probes/far_p6probes.decl", t, HO_P(0))) &&
+          !strcmp(t, "sound") && !strcmp(n, "mods/p6probes/far_p6probes"));
 
     CHECK(HO(cause, sh_mb_bank_rule("sound/soundbanks/pc/p6probes_sfx.bnk", "p6probes", HO_P(0))));
     CHECK(!HO(cause, sh_mb_bank_rule("sound/soundbanks/pc/p6probes.x_growls.bnk", "p6probes", HO_P(0))) &&
@@ -844,16 +844,16 @@ static void test_builder(void)
     put("mod.json", DESC);
     put_bank(BANK, "p6probes_sfx", 0x71, 0);
     put(SND, "{\n\tinherit = \"default\";\n}\n");
-    put(ENT, "{\n\tinherit = \"speaker\";\n\tedit = {\n\t\tsoundShader = \"mods/p6probes/p6probes_far\";\n"
+    put(ENT, "{\n\tinherit = \"speaker\";\n\tedit = {\n\t\tsoundShader = \"mods/p6probes/far_p6probes\";\n"
              "\t\twaitForTrigger = false;\n\t}\n}\n");
     CHECK(sh_mb_build(g_dir, SALT, &resolver, &b));
     if (b.errors) printf("  build: %s\n", sh_mb_first_cause(&b));
     f = find_file(&b, "sound/soundbanks/pc/p6probes_sfx.bnk");
     CHECK(f && !strcmp(f->ptype, "soundBank") && f->size == 24 && !f->stock);
-    f = find_file(&b, "generated/decls/sound/mods/p6probes/p6probes_far.decl");
-    CHECK(f && !strcmp(f->ptype, "sound") && !strcmp(f->pname, "mods/p6probes/p6probes_far"));
+    f = find_file(&b, "generated/decls/sound/mods/p6probes/far_p6probes.decl");
+    CHECK(f && !strcmp(f->ptype, "sound") && !strcmp(f->pname, "mods/p6probes/far_p6probes"));
     f = find_file(&b, "generated/decls/entitydef/mods/p6probes/speaker_far.decl");
-    CHECK(f && has_need(f, "sound", "mods/p6probes/p6probes_far"));
+    CHECK(f && has_need(f, "sound", "mods/p6probes/far_p6probes"));
     CHECK(b.registries && !strstr(b.registries, "\"banks\""));
     sh_mb_free(&b);
 

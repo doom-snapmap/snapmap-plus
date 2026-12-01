@@ -13,6 +13,8 @@
 #include "modcache.h"
 #include "modauthor.h"  /* sh_ma_engine_name: a Toybox row's entityDef in the engine's spelling */
 #include "modpin.h"     /* sh_modpin_row_differs: Update only when the installed version changes what a map serves */
+#include "modunit.h"    /* sh_unit_reason: why a file of a mod travels with a map */
+#include "map_cvars.h"  /* sh_map_cvar_same: two values a cvar reads alike */
 #include "feature_health.h"
 #include "modbundle.h"
 #include "modlibrary.h"
@@ -42,6 +44,7 @@
 #include "modsound.h"
 #include "script/script_runtime.h"
 #endif
+#include "script/script_api_table.gen.h"   /* SH_API_EXCLUSIVE_HOOKS */
 
 /* A stock resource every 13954591 SnapMap install ships (as modcmd.c probes):
  * reading it proves the installed-resource reader works before its answers
@@ -1931,12 +1934,15 @@ static const char *mu_row_state(const mu_model *m, const sh_modmanifest_row *r, 
     return at >= 0 ? "skipped" : "missing";
 }
 
-/* The slots the open map's declared mods set in their edits (modregistry.h, "<game file>/<path>") that two or more
- * keys set to different values, with the providers in row order, the map's choice and the key that serves. */
+/* What the open map's mods cannot all have, each a slot the map chooses in (modregistry.h): a field of a DOOM decl
+ * two of them set differently ("<game file>/<path>", from their edits), a DOOM file two replace with other bytes,
+ * a cvar two ask at other values, and a hook only one handler answers. Each with its providers in row order, the
+ * map's choice and the key that serves. */
 typedef struct mu_slot {
     char *slot;                          /* malloc'd */
     char (*keys)[SH_MB_ID_MAX + 1];      /* the providers' salts, in row order (malloc'd, n of cap) */
     unsigned long long *digest;
+    char **value;                        /* a cvar: what each provider asks (malloc'd), else NULLs */
     int n, cap;
 } mu_slot;
 
@@ -1945,15 +1951,21 @@ typedef struct mu_slot_ctx { mu_slot *slots; int ns, cap, oom; const char *key; 
 static void mu_slots_free(mu_slot_ctx *c)
 {
     int i;
-    for (i = 0; i < c->ns; i++) { free(c->slots[i].slot); free(c->slots[i].keys); free(c->slots[i].digest); }
+    for (i = 0; i < c->ns; i++) {
+        int k;
+        for (k = 0; c->slots[i].value && k < c->slots[i].n; k++) free(c->slots[i].value[k]);
+        free(c->slots[i].slot);
+        free(c->slots[i].keys);
+        free(c->slots[i].digest);
+        free(c->slots[i].value);
+    }
     free(c->slots);
     c->slots = NULL;
     c->ns = c->cap = 0;
 }
 
-static void mu_slot_add(void *context, const char *slot, unsigned long long digest)
+static void mu_slot_add_value(mu_slot_ctx *c, const char *slot, unsigned long long digest, const char *value)
 {
-    mu_slot_ctx *c = (mu_slot_ctx *)context;
     mu_slot *s;
     int i, k;
     if (c->oom || strlen(c->key) > SH_MB_ID_MAX) return;
@@ -1974,15 +1986,86 @@ static void mu_slot_add(void *context, const char *slot, unsigned long long dige
     for (k = 0; k < s->n; k++) if (!strcmp(s->keys[k], c->key)) return;
     if (s->n == s->cap) {
         int nc = s->cap ? s->cap * 2 : 4;
-        void *gk = realloc(s->keys, (size_t)nc * sizeof *s->keys), *gd;
+        void *gk = realloc(s->keys, (size_t)nc * sizeof *s->keys), *gd, *gv;
         if (!gk) { c->oom = 1; return; }
         s->keys = (char (*)[SH_MB_ID_MAX + 1])gk;
         if (!(gd = realloc(s->digest, (size_t)nc * sizeof *s->digest))) { c->oom = 1; return; }
         s->digest = (unsigned long long *)gd;
+        if (!(gv = realloc(s->value, (size_t)nc * sizeof *s->value))) { c->oom = 1; return; }
+        s->value = (char **)gv;
         s->cap = nc;
     }
     strcpy_s(s->keys[s->n], sizeof s->keys[0], c->key);
+    s->value[s->n] = value ? _strdup(value) : NULL;
+    if (value && !s->value[s->n]) { c->oom = 1; return; }
     s->digest[s->n++] = digest;
+}
+
+static void mu_slot_add(void *context, const char *slot, unsigned long long digest)
+{
+    mu_slot_add_value((mu_slot_ctx *)context, slot, digest, NULL);
+}
+
+/* The slots of the bundle beside its decl edits: the DOOM files it replaces with bytes of its own (never a decl:
+ * a decl at a game name is edited field by field), the cvars it asks, and the exclusive hooks its scripts register
+ * (the build's "scripts" block; script_api_table.gen.h SH_API_EXCLUSIVE_HOOKS). */
+static void mu_slots_other(mu_slot_ctx *c)
+{
+    const sh_mb_bundle *bd = c->bd;
+    size_t i;
+    mpj *root;
+    for (i = 0; i < bd->file_count && !c->oom; i++) {
+        const sh_mb_file *f = &bd->files[i];
+        char *slot, head[17];
+        if (f->cls != SH_MB_CLASS_REPLACE || f->edited || f->edit || f->is_decl || f->stock || !f->request) continue;
+        if (!(slot = sh_textf(SH_MR_SLOT_BINARY "%s", f->request))) { c->oom = 1; break; }
+        memcpy(head, f->blob, 16);
+        head[16] = 0;
+        mu_slot_add(c, slot, _strtoui64(head, NULL, 16));
+        free(slot);
+    }
+    root = bd->requirements ? mpj_parse(bd->requirements, strlen(bd->requirements)) : NULL;
+    if (root && root->type == MPJ_OBJ) {
+        const mpj *cvars = mpj_get(root, "cvars");
+        int k;
+        for (k = 0; cvars && cvars->type == MPJ_OBJ && k < cvars->n && !c->oom; k++) {
+            char *slot;
+            if (cvars->items[k]->type != MPJ_STR) continue;
+            if (!(slot = sh_textf(SH_MR_SLOT_CVAR "%s", cvars->keys[k]))) { c->oom = 1; break; }
+            mu_slot_add_value(c, slot, 0, cvars->items[k]->text);
+            free(slot);
+        }
+    }
+    mpj_free(root);
+    root = bd->scripts ? mpj_parse(bd->scripts, strlen(bd->scripts)) : NULL;
+    if (root && root->type == MPJ_OBJ) {
+        const mpj *hooks = mpj_get(root, "hooks");
+        int k;
+        for (k = 0; hooks && hooks->type == MPJ_ARR && k < hooks->n && !c->oom; k++) {
+            const char *one;
+            if (hooks->items[k]->type != MPJ_STR) continue;
+            for (one = SH_API_EXCLUSIVE_HOOKS; *one; one += strlen(one) + 1) {
+                char *slot;
+                if (strcmp(one, hooks->items[k]->text)) continue;
+                if (!(slot = sh_textf(SH_MR_SLOT_HOOK "%s", one))) { c->oom = 1; break; }
+                mu_slot_add(c, slot, 0);
+                free(slot);
+            }
+        }
+    }
+    mpj_free(root);
+}
+
+/* What kind of slot it is, as the page's badge names it, and what it is about (points into `slot`). */
+static const char *mu_slot_kind(const char *slot, const char **what)
+{
+    static const struct { const char *prefix, *kind; } kinds[] = {
+        { SH_MR_SLOT_BINARY, "binary" }, { SH_MR_SLOT_CVAR, "cvar" }, { SH_MR_SLOT_HOOK, "hook" } };
+    size_t i;
+    for (i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
+        if (!strncmp(slot, kinds[i].prefix, strlen(kinds[i].prefix))) { *what = slot + strlen(kinds[i].prefix); return kinds[i].kind; }
+    *what = slot;
+    return "decl";
 }
 
 static void mu_slot_file(void *context, const char *file, const sh_dt_counts *counts)
@@ -2021,25 +2104,48 @@ static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
         const sh_mb_bundle *bd;
         if (at < 0) continue;
         bd = &m->list.items[at].bundle;
-        if (!bd->edits) continue;
         c.key = bd->id;
         c.bd = bd;
-        (void)sh_dt_edits_files(bd->edits, strlen(bd->edits), mu_slot_file, &c);
+        if (bd->edits) (void)sh_dt_edits_files(bd->edits, strlen(bd->edits), mu_slot_file, &c);
+        mu_slots_other(&c);
     }
     for (i = 0; c.slots && i < c.ns; i++) {
         char chosen[SH_MB_ID_MAX + 1] = "";
-        const char *serving;
-        int differ = 0;
+        const char *serving, *what, *kind;
+        int differ = 0, picked = 0;
         mu_slot *s = &c.slots[i];
         if (s->n < 2) continue;
-        for (k = 1; k < s->n; k++) differ |= s->digest[k] != s->digest[0];
-        if (!differ) continue;   /* identical edits merge */
+        kind = mu_slot_kind(s->slot, &what);
+        if (!strcmp(kind, "hook")) differ = 1;   /* one handler answers: two mods cannot both */
+        else if (!strcmp(kind, "cvar")) {
+            for (k = 1; k < s->n; k++) differ |= !sh_map_cvar_same(s->value[k] ? s->value[k] : "", s->value[0] ? s->value[0] : "");
+        } else for (k = 1; k < s->n; k++) differ |= s->digest[k] != s->digest[0];
+        if (!differ) continue;   /* identical edits merge; the same bytes and the same value are no conflict */
         (void)sh_modregistry_choices_get(s->slot, chosen, sizeof chosen);
         serving = s->keys[0];
-        for (k = 0; k < s->n; k++) if (chosen[0] && !strcmp(s->keys[k], chosen)) serving = s->keys[k];
+        for (k = 0; k < s->n; k++) if (chosen[0] && !strcmp(s->keys[k], chosen)) { serving = s->keys[k]; picked = 1; }
+        if (!strcmp(kind, "binary")) {
+            /* what the index serves at the file's name now */
+            sh_modserve_hit hit;
+            if (sh_modserve_lookup(what, &hit) && hit.bundle_id)
+                for (k = 0; k < s->n; k++) if (!_stricmp(s->keys[k], hit.bundle_id)) serving = s->keys[k];
+        } else if (!strcmp(kind, "cvar")) {
+            /* the provider whose requirements the index accepted: the chosen one is decided first, then the rows */
+            int pass, found = 0;
+            for (pass = picked ? 0 : 1; pass < 2 && !found; pass++)
+                for (k = 0; k < s->n && !found; k++) {
+                    sh_modserve_scope_info info;
+                    int at = (pass == 0) != (strcmp(s->keys[k], chosen) != 0) ? mu_find_salt(m, s->keys[k], -1) : -1;
+                    if (at < 0 || !sh_modserve_bundle_scope(m->list.items[at].bundle.hash, &info) || !info.requirements_live) continue;
+                    serving = s->keys[k];
+                    found = 1;
+                }
+        }
         if (!first) mu_putn(b, ",", 1);
         mu_putn(b, "{", 1);
         mu_kstr(b, "slot", s->slot, 1);
+        mu_kstr(b, "kind", kind, 0);
+        mu_kstr(b, "what", what, 0);
         mu_puts(b, ",\"providers\":[");
         for (k = 0; k < s->n; k++) {
             int at = mu_find_salt(m, s->keys[k], -1);
@@ -2052,6 +2158,7 @@ static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_putn(b, "{", 1);
             mu_kstr(b, "id", s->keys[k], 1);
             mu_kstr(b, "name", name[0] ? name : "a mod that is not installed", 0);
+            if (s->value[k]) mu_kstr(b, "value", s->value[k], 0);
             mu_putn(b, "}", 1);
         }
         mu_putn(b, "]", 1);
@@ -4659,13 +4766,21 @@ static int mu_choose(const char *slot, const char *key, const mu_out *o)
             if (e) name = _strdup(mu_entry_title(e));
             sh_ms_list_free(&l);
         }
+        const char *what = "", *kind = mu_slot_kind(slot ? slot : "", &what);
+        const char *who = name && name[0] ? name : "the chosen mod";
         where = mu_slot_text(slot);
         if (r < 0)
             msg = mu_sentence_end(sh_textf("That choice was refused: %s", said + (strncmp(said, "MODS: choose: ", 14) ? 0 : 14)));
+        else if (key && key[0] && !strcmp(kind, "binary"))
+            msg = sh_textf("This map now uses %s's copy of %s; save the map to keep it.", who, what);
+        else if (key && key[0] && !strcmp(kind, "cvar"))
+            msg = sh_textf("This map now sets %s as %s asks; save the map to keep it.", what, who);
+        else if (key && key[0] && !strcmp(kind, "hook"))
+            msg = sh_textf("%s now answers on.%s first in this map; save the map to keep it.", who, what);
         else if (key && key[0])
-            msg = sh_textf("This map now uses %s's value for %s; save the map to keep it.",
-                           name && name[0] ? name : "the chosen mod", where ? where : "");
-        else msg = sh_textf("The choice for %s is cleared; the first mod the map lists decides it.", where ? where : "");
+            msg = sh_textf("This map now uses %s's value for %s; save the map to keep it.", who, where ? where : "");
+        else msg = sh_textf("The choice for %s is cleared; the first mod the map lists decides it.",
+                            strcmp(kind, "decl") ? what : where ? where : "");
         free(where);
     }
     rc = mu_simple_result(action, r >= 0, msg ? msg : "");
@@ -4819,8 +4934,34 @@ static const sh_ms_entry *mu_entry_named(const sh_ms_list *l, const char *key)
     return NULL;
 }
 
+static sh_modui_reasons_fn g_reason_source;
+static void (*g_reason_release)(struct sh_unit_reason *reasons, size_t count);
+
+void sh_modui_set_reason_source(sh_modui_reasons_fn source, void (*release)(struct sh_unit_reason *reasons, size_t count))
+{
+    g_reason_source = source;
+    g_reason_release = release;
+}
+
+/* "why": what a map must place for the file to travel with it (the root: an object's file name, "map" for what the
+ * mod gives every map that uses it, "" when nothing reaches it), how many roots keep it, and the files that lead to
+ * it from the root, each naming the next. */
+static void mu_put_why(mu_buf *b, const sh_mb_bundle *bd, const sh_unit_reason *why)
+{
+    size_t k;
+    mu_puts(b, ",\"why\":{");
+    mu_kstr(b, "root", why->root ? why->root : "", 1);
+    mu_knum(b, "roots", why->roots, 0);
+    mu_puts(b, ",\"via\":[");
+    for (k = 0; k < why->via_count; k++) {
+        if (k) mu_putn(b, ",", 1);
+        mu_str(b, why->via[k] < bd->file_count ? bd->files[why->via[k]].path : "");
+    }
+    mu_puts(b, "]}");
+}
+
 static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long long size, int in_folder,
-                        const sh_mb_file *f, const char *cause)
+                        const sh_mb_file *f, const char *cause, const sh_mb_bundle *bd, const sh_unit_reason *why)
 {
     char where[32] = "";
     int descriptor = !_stricmp(path, "mod.json") || !_stricmp(path, "package.json");
@@ -4836,6 +4977,8 @@ static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long lo
     mu_kstr(b, "container", where, 0);
     mu_kbool(b, "inFolder", in_folder, 0);
     mu_kstr(b, "cause", cause, 0);
+    /* an editor tweak stays on this computer: it travels with no map */
+    if (f && why && f->cls != SH_MB_CLASS_EDITOR && f->cls != SH_MB_CLASS_NONE) mu_put_why(b, bd, why);
     mu_putn(b, "}", 1);
 }
 
@@ -4853,6 +4996,8 @@ static int mu_files(const char *key)
     unsigned char *seen;
     const char *cause;
     char *plain;
+    sh_unit_reason *reasons = NULL;
+    size_t nreasons = 0;
     if (!key || !key[0]) return mu_simple_result(action, 0, "Select a mod to see its files.");
     if (!sh_ms_enumerate(&l)) return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
     e = mu_entry_named(&l, key);
@@ -4863,6 +5008,15 @@ static int mu_files(const char *key)
     cause = mu_entry_cause(e);
     plain = mu_plain_cause(e, cause);
     if (!plain) plain = _strdup("");
+    if (g_reason_source && e->loaded && sh_ms_entry_usable(e) && e->bundle.file_count) {
+        char *why = NULL;
+        nreasons = e->bundle.file_count;
+        if (!g_reason_source(&e->bundle, e->folder, &reasons, &why)) {
+            mu_log("files: %s: what each file travels with could not be traced: %s", e->name, why ? why : "");
+            reasons = NULL;
+        }
+        free(why);
+    }
     memset(&b, 0, sizeof b);
     mu_result_head(&b, action, 1, "");
     mu_kstr(&b, "key", e->name, 0);
@@ -4872,6 +5026,7 @@ static int mu_files(const char *key)
         free(name);
     }
     mu_kstr(&b, "cause", plain ? plain : "", 0);
+    mu_kbool(&b, "whyKnown", reasons != NULL, 0);
     mu_key(&b, "files", 0);
     mu_putn(&b, "[", 1);
     for (i = 0; i < d.n; i++) {
@@ -4879,7 +5034,8 @@ static int mu_files(const char *key)
         for (k = 0; e->loaded && k < e->bundle.file_count && !f; k++)
             if (!_stricmp(e->bundle.files[k].path, d.v[i].path) || (!_strnicmp(d.v[i].path, "editor/native/", 14) &&
                 !_stricmp(e->bundle.files[k].path, d.v[i].path + 7))) { f = &e->bundle.files[k]; if (seen) seen[k] = 1; }
-        mu_put_file(&b, first, d.v[i].path, d.v[i].size, 1, f, mu_file_cause(cause, d.v[i].path)[0] && plain ? plain : "");
+        mu_put_file(&b, first, d.v[i].path, d.v[i].size, 1, f, mu_file_cause(cause, d.v[i].path)[0] && plain ? plain : "",
+                    &e->bundle, f && reasons ? &reasons[f - e->bundle.files] : NULL);
         first = 0;
     }
     /* Game files the folder does not hold ("inFolder": false): read from the install. */
@@ -4892,10 +5048,12 @@ static int mu_files(const char *key)
             free(path);
             if (compiled) continue;
         }
-        mu_put_file(&b, first, f->path, f->size, 0, f, mu_file_cause(cause, f->path)[0] && plain ? plain : "");
+        mu_put_file(&b, first, f->path, f->size, 0, f, mu_file_cause(cause, f->path)[0] && plain ? plain : "", &e->bundle,
+                    reasons ? &reasons[k] : NULL);
         first = 0;
     }
     mu_putn(&b, "]", 1);
+    if (reasons && g_reason_release) g_reason_release(reasons, nreasons);
     free(seen);
     free(plain);
     mu_disk_free(&d);

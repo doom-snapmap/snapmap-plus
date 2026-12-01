@@ -64,6 +64,13 @@ int sh_sdk_speech_bake(const sh_speech_spec *spec, const char *cache_dir,
                        uint8_t **out_wav, size_t *out_len, int *cache_hit,
                        char *why, size_t why_len);
 
+/* The baker a build calls for each decl in sounds/ or audio/ (modbundle.h sh_mb_set_speech_baker): SH_LOOK_SAME
+ * when the text is no speech decl, SH_LOOK_MISTAKE with the author's sentence in `why`, or SH_LOOK_CHANGED with the
+ * spoken line in *wav (malloc'd), baked through `cache_dir` and registered under `<salt>/<name>` for this process's
+ * own Play. A call with `name` NULL begins a build of the mod: its registered lines are forgotten. */
+int sh_sdk_speech_build(const char *salt, const char *name, const char *path, const char *text, size_t len,
+                        const char *cache_dir, unsigned char **wav, size_t *wav_len, char *why, size_t why_len);
+
 /* In-memory registry of baked speech WAV blobs keyed by `<salt>/<stem>` (lowercased, no .wav/.decl),
  * used alongside modserve's `mods/<salt>/audio/<stem>.wav` so both live Refresh and unit playback work. */
 int  sh_sdk_speech_register(const char *salt, const char *stem, const uint8_t *wav, size_t len);

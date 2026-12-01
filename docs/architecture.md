@@ -546,7 +546,8 @@ engine root:
 | Folder (extension) | Engine request |
 |---|---|
 | `materials/`, `effects/`, `environments/`, `particles/`, `entities/` (`.decl`) | `generated/decls/{material,fx,env,particle,entitydef}/mods/<salt>/<rest>` |
-| `sounds/` (`.decl`) | `generated/decls/sound/mods/<salt>/<dirs>/<salt>_<leaf>.decl` (the leaf is the Wwise event name every mod shares, so it takes the namespace; a text name `sounds/x` is `mods/<salt>/<salt>_x`; `sh_ma_request`, `sh_ma_engine_name`, `sh_ma_path`) |
+| `sounds/` (`.decl`) | `generated/decls/sound/mods/<salt>/<dirs>/<leaf>_<salt>.decl` (the leaf is the Wwise event name every mod shares, so it ends in the namespace; a text name `sounds/x` is `mods/<salt>/x_<salt>`; `sh_ma_request`, `sh_ma_engine_name`, `sh_ma_path`, `SH_MA_SOUND_NAME`). A decl that begins `type speech` is a source the build bakes, never a served file ([Mod sounds](#mod-sounds)) |
+| `sounds/` (`.wav`), `audio/` (`.wav`) | `mods/<salt>/sound/<rest>`, `mods/<salt>/audio/<rest>`: sound files a script plays (`audio.play_wav`, `audio.play_speech`). `audio/<name>.decl` is a speech decl, baked to `audio/<name>.wav` |
 | `sounds/<stem>.bnk` | `sound/soundbanks/pc/<salt>_<stem>.bnk` (served under `<salt>_<stem>.<sha16>` as before) |
 | `meshes/` (`.decl`, `.bmd6model`, `.bmd6skl`, `.bmodel`, `.dmodel`, `.pmodel`) | `generated/decls/md6def/`, `generated/basemodel/md6/`, `generated/skeleton/md6/`, `cooked/model/`, `generated/discreteanimation/`, `generated/` + `mods/<salt>/<rest>` |
 | `collision/<mesh path>/collision/` (`.bmodel`, `.bcm`) | `generated/model/md6/mods/<salt>/<rest>`, `generated/cm/md6/mods/<salt>/<rest>` (an md6 mesh's collision models, where the engine finds them by the mesh's path) |
@@ -1430,14 +1431,49 @@ instead of failing it.
 
 ### Mod sounds
 
-A sound decl a mod carries (`generated/decls/sound/mods/<salt>/<salt>_<stem>.decl`,
-the author's `sounds/<stem>.decl`) names the Wwise event `play_<salt>_<stem>`: the
-engine computes the event id from the decl's own name, and the leaf takes the
-namespace because every mod's event names would otherwise be the same as
-DOOM's. The author's bank names the event `play_<stem>`; serving rewrites the
-bank's HIRC event ids to the namespaced ones (`sh_modserve_bank_events`), and
-the decl plays once that bank is loaded. The builder makes a `soundShader` or `sound`
-key naming `mods/...` a need of type `sound`; a stock event name is not a need.
+A sound decl a mod carries (`generated/decls/sound/mods/<salt>/<dirs>/<stem>_<salt>.decl`,
+the author's `sounds/<dirs>/<stem>.decl`) names the Wwise event `play_<stem>_<salt>`: the
+engine computes the event id from the decl's own name (lower case, the path
+and anything after the last `.` cut, `play_` put first), and the leaf ends in
+the namespace because every mod's event names would otherwise be the same as
+DOOM's. The author's bank names the event `play_<stem>`. Wwise's id of a name
+is FNV-1, which reads the name left to right, so the id of
+`play_<stem>_<salt>` is the id of `play_<stem>` carried on over `_<salt>`
+(`sh_mb_sound_event`): serving rewrites every Event id of the bank that way
+(`sh_mb_bank_salt_events`), whether a sound decl of the mod names the event or
+not, and the decl plays once that bank is loaded. The served bank is therefore
+a function of the bank's bytes and the salt alone: two mods never share an
+event id, and a unit that carries a bank needs none of the bank's other sound
+decls beside it ([Units](#units)). A script that posts an event by name means
+the mod's own when one of its banks holds it (`audio.post_event("play_boom")`
+posts the served id, `sh_modserve_own_event`), and DOOM's with
+`native("play_boom")`.
+
+A build holds what the rule rests on and says each broken condition in one
+sentence (`mb_check_sounds`). What would make the game post another event than
+the mod's own stops the build: a `.` in a sound's file name before `.decl`
+(the game cuts a sound's name at its last `.`, which would cut the namespace
+off), a character outside ASCII, a name longer than the game's 255 characters
+or a last part longer than 250 with the salt. A sound that would only be
+silent is a warning: a decl in `sounds/` whose event no bank of the mod holds
+(the sentence names the event, and the file name the author most likely meant
+when the leaf begins `play_` or `stop_`), and an event two banks of the mod
+hold and make differently (the bank the game loaded first would decide). The
+builder makes a `soundShader` or `sound` key naming `mods/...` a need of type
+`sound`; a stock event name is not a need.
+
+A decl in `sounds/` or `audio/` that begins `type speech` is a line of speech
+(`sdk_speech.h`). It is a source: the build hands its text to the baker
+(`sh_mb_set_speech_baker`, bound to `sh_sdk_speech_build`), which speaks it
+once through Windows SAPI 5, keeps the result by the SHA-256 of what it was
+asked in `<folder>\.build\speech\`, and returns the line as a 16-bit PCM
+`.wav`. The build takes the decl out and puts the line in as the mod's file
+`audio/<name>.wav` (`mods/<salt>/audio/<name>.wav`, kept at
+`<folder>\.build\speech\<SHA-256 of that path>.wav`, `sh_mb_payload_path`),
+which is what `audio.play_speech("<name>")` plays and what a unit carries: a
+published map holds the recorded line, and no player's computer speaks one. A
+mistake in a line stops the build with the baker's sentence, and so does a
+real `audio/<name>.wav` beside the decl that makes the same file.
 A bank is a file `sounds/<stem>.bnk` in the mod folder, and the engine is
 handed it only as `sound/soundbanks/pc/<salt>_<stem>.bnk` (Wwise opens banks
 by file name in that one folder), the file name letters, digits and `_` only,
@@ -2281,15 +2317,28 @@ feature.
   `scripts\door.lua line 4: "end" expected to close "function" on line 2.
   Correct it, then press Refresh.` A build without a registered check (any
   program but the game) refuses a script. The static pass
-  (`sh_mb_script_scan`) reads the literal registration calls without running
-  anything: a `require` of a module the mod does not carry, or a name under
-  another mod's `mods/<salt>/`, is refused with the file and line; an
-  `on.<event>` name with no entityDef of the mod is a warning. The builder
-  block records what was found for the Mods tab (`"scripts": {"files",
-  "entities": [{"name", "events"}], "inputs", "outputs", "node", "dynamic"}`,
-  `node` true when a script registers an input, so the mod gets its Script node
-  row, `dynamic` counting names set while running); the author part declares
-  nothing. An author file at one of the Script node row's two paths is refused
+  (`sh_mb_script_scan`) reads Lua's own tokens without running anything, so a
+  call is found where it is a call and never inside a string or a comment: the
+  registration calls, the calls that take an asset's name by the argument that
+  does (`spawn`, `play_effect`, `sound`, `decl`, `audio.post_event`,
+  `audio.play_wav`, `audio.play_speech`, and `enemy.bind` and
+  `weapon.register` through whatever local the script gave `require("enemy")`
+  or `require("weapon")`), `native("<name>")`, `uses("<prefix>")` and the
+  engine-bus hooks (`on.camera`, ...). A `require` of a module the mod does not
+  carry, or a name under another mod's `mods/<salt>/`, is refused with the file
+  and line; an `on.<event>` name with no entityDef of the mod is a warning, and
+  so is a `uses()` whose prefix is computed. One of DOOM's decls a script names
+  with `native(...)` is a need of the script (the type the call gives, or every
+  decl type DOOM has that name under), so the build brings the campaign
+  content SnapMap does not load on its own, exactly as for a decl
+  (`mb_close_campaign`), and a unit that carries the script points to it; the
+  events a script posts or plays from DOOM join the stock-bank question
+  (registries `banks`). The builder block records what was found for the Mods
+  tab (`"scripts": {"files", "entities": [{"name", "events"}], "hooks",
+  "inputs", "outputs", "node", "dynamic"}`, `hooks` the engine-bus hooks the
+  scripts register, `node` true when a script registers an input, so the mod
+  gets its Script node row, `dynamic` counting names set while running); the
+  author part declares nothing. An author file at one of the Script node row's two paths is refused
   (`SH_MB_SCRIPT_NODE_RESERVED`). Builder rules 11.
   A unit walks scripts like any file (see [Units](#units)): their literals
   are names, since they may build names while running. Scripts are never rewritten with the salt (the name rule leaves them
@@ -4810,6 +4859,19 @@ map's choices).
   game file(s), N edited copy(ies) of N game file(s) (never served, so neither a
   replacement nor a conflict)`, so its conflict count agrees with the serving
   index's.
+- **The other slots.** A map chooses between its mods in three more kinds of
+  slot (`modregistry.h`), each decided by the first of the map's rows without
+  a choice: `binary/<request path>`, a DOOM file two of the map's mods replace
+  with other bytes (the chosen mod's copy serves before the needs, share and
+  row rules, `ms_scope_compute`, reason "the mod this map chose");
+  `cvar/<name>`, a cvar two of them ask at other values (a mod the map chose
+  for a cvar it asks is decided before the rows, `ms_req_conflicts`); and
+  `hook/<name>`, a hook only one handler answers (compose `exclusive` in the
+  script API table: the chosen mod is asked first, then the map's mods in row
+  order, `sh_script_hook_dispatch`, which reads the choice through
+  `sh_script_set_hook_choice`). The Mods tab lists all four kinds from the
+  declared rows' builds (`mu_put_clashes`: the files a build replaces, its
+  `requirements` cvars, its scripts' `hooks`), each with what serves now.
 - **Choices.** A choice applies at once and is kept with the open map's
   manifest; the map's next save writes it on the row of the key it names; a
   load reads them from every row (first row per slot) and gives them to the
@@ -4855,8 +4917,8 @@ A closure miss is a withdrawn file the game asks for all the same (`ms_view_miss
 open). It is served from the folder, so an author is never stopped mid-test, and recorded once per
 file: a log line `MODS: closure miss: <mod>: the game read <file>, ...` and a record the Mods tab
 shows under "Not carried by a published map" (`closureMisses` in the list document), each with its
-fix, `uses("<the file's name>")` in one of the mod's scripts, which names the file so the closure
-reaches it. The records are those of the current or last Play; a new Play forgets them, and a record
+fix, `uses("<the file's name>")` in one of the mod's scripts, which declares the file (or, with a
+shorter prefix, every file under it) so the closure reaches it. The records are those of the current or last Play; a new Play forgets them, and a record
 of a build that is gone (the mod was built again) is not shown.
 
 ### The Mods tab's map scope
@@ -5864,7 +5926,12 @@ proof or question to the game: it is what a local row serves in Play (see
 [The Play view of a local row](#the-play-view-of-a-local-row)). A Refresh
 leaves the graph whole (`sh_unit_warm`, bound as the store's build listener,
 `sh_ms_set_build_listener`), so the first Play and the first pin after it read
-nothing. A manifest says `"format":2`
+nothing. `sh_unit_reasons` says why each file of a build travels, for the
+Files view: the first root whose unit keeps it (the objects a map can place,
+then the map root), how many roots keep it, and the files from that root's own
+file down to the one that names it (a bank is led to by the file that posts
+its event); a file no unit keeps has no root, which is the file a published
+map would not carry. A manifest says `"format":2`
 and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`); a unit of
 format 1, whose closure also held what is now the map unit's and which could
 be rooted at the whole mod (`*`), is content as valid as it was and composes
@@ -5924,6 +5991,13 @@ folder that says the row has one, the sidecar `served\<hash>.json` says what
 is here of the row and names a generation, and `served\<hash>.v-<generation>`
 is the view: the composition's `mod.json` and build manifest, as its build
 wrote them, and the hashes of the files no unit carries (a stand-in's text).
+The sidecar also records the builder's rules number the view was written
+under (`"rules"`, `SH_MB_RULES`). A view of other rules names files as that
+version did (a sound decl, for one), so it is not this version's composition
+(`sh_composition_current`): the index serves nothing of it, and the row's next
+load composes it again from its units, offline. An earlier cache's folder is
+made a view first, so its files reach the blob store, and is then judged the
+same way.
 Every file the manifest lists is read from its blob. To make a composition the
 row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
 builder runs over it, the view is written and the folder is removed; a unit's
@@ -6071,15 +6145,24 @@ The closure follows these rules:
   spells, under the namespace it was written with (the block's `spelled`). A
   name reaches the file of that name with its extensions cut and the file of
   each of its leading folders.
-- Whole kinds: a sound bank holding the event of a kept sound decl (a bank
-  chosen once per event); a render program with its permutations and SPIR-V; a
-  module's every file below its own name; a model with its mesh and skeleton.
+- Whole kinds: a sound bank holding an event a kept file posts, a sound
+  decl's or a script's `audio.post_event` (a bank chosen once per event; it
+  brings none of its other sound decls, since its served bytes do not depend on
+  them); a render program with its permutations and SPIR-V; a module's every
+  file below its own name; a model with its mesh and skeleton.
 - Scripts: an entry script comes with the defs it binds or names in a literal;
-  every module a kept script requires; every string literal of a kept script is
-  a name of the mod and, ending in `/`, `_`, `-` or `.`, a prefix of names, and
-  a literal that is a name `require` takes reaches `scripts\lib\<name>.lua` (a
-  module required by a name the script passes on). Comments are not read
-  (`sh_mb_script_literals`, `sh_mb_script_module_name`).
+  every module a kept script requires; the asset of each call that takes one,
+  as the runtime resolves the name (a sound's decl, a `.wav` where the runtime
+  looks for it, a decl of the type the call says); every string literal of a
+  kept script reaches the file of exactly that name (a table of names needs
+  nothing more, a sound's short name and a `.wav` included), and a literal that
+  is a name `require` takes reaches `scripts\lib\<name>.lua` (a module
+  required by a name the script passes on). A name the script builds while it
+  runs reaches nothing by itself: the script declares the prefix,
+  `uses("effects/boss_")`, a path in the mod's folder, and every file of the
+  mod under it is kept. `uses` does nothing when called
+  (`script_lib_base.c`). Comments are not read (`sh_mb_script_scan`,
+  `sh_mb_script_literals`, `sh_mb_script_module_name`).
   A mod-relative script name keeps its directory. For example, `warehouse/crate`
   reaches that nested object. The walker also recognizes a declaration type
   such as `material/` as a prefix when that type occurs in the build.

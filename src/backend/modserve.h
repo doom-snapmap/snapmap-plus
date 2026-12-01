@@ -106,12 +106,13 @@ typedef struct sh_modserve_hit {
 char *sh_modserve_bank_rename_text(const char *text, size_t len, const char *stem, const char *renamed, size_t *out_len);
 /* Rename the BKHD and its v113 Play actions that reference the same bank. */
 int  sh_modserve_bank_patch_id(unsigned char *bytes, size_t len, const char *stem);
-/* Rewrite every HIRC Event id of a bank that equals from[k] to to[k] in place (the namespace of a mod's sound
- * events: modserve.c ms_sound_events). The count rewritten. Pure. */
-int  sh_modserve_bank_events(unsigned char *bytes, size_t len, const uint32_t *from, const uint32_t *to, size_t count);
+/* 1 when a sound bank of the mod `salt` that the index serves holds the event `event` (the id of its name as the
+ * author's bank holds it): a script that posts the event by that name means the mod's own, which the served bank
+ * holds as sh_mb_sound_event(event, salt) (modbundle.h, the sound rules). */
+int  sh_modserve_own_event(const char *salt, uint32_t event);
 /* Map the namespace `from` (8 characters) to `to` in place wherever the bytes spell it as a name part: after a '/'
- * or "#str_", before a '/' or '_' (mods/<from>/x, .../<from>_play_x, #str_<from>_key). Length-preserving and
- * byte-exact. The count mapped. Pure. */
+ * or "#str_" and before a '/' or '_' (mods/<from>/x, #str_<from>_key), or after a '_' at the end of a name (a
+ * sound's, mods/<from>/a/roar_<from>). Length-preserving and byte-exact. The count mapped. Pure. */
 size_t sh_modserve_respell(unsigned char *bytes, size_t len, const char *from, const char *to);
 
 /* Constant-time, allocation-free lookup of an engine request path (any case,
@@ -679,6 +680,12 @@ int  sh_modserve_scope_report(sh_modserve_line_fn fn, void *context);
  * copied; with `recompute` the listing is recomputed as sh_modserve_scope_set does and the bundles whose serving
  * changed are returned. Cleared when a listing with no map open is set. */
 int  sh_modserve_scope_set_choices(const char *const *slots, const char *const *keys, int n, int recompute);
+/* The key the open map chose for `slot`: 1 with it in `key`, 0 when the map made no choice there. Beside a decl
+ * field's slot a choice decides which mod's copy of a DOOM file serves, whose requirements are decided first for a
+ * cvar, and whose handler answers a hook (modregistry.h, the slot kinds). */
+int  sh_modserve_scope_choice(const char *slot, char *key, size_t cap);
+/* A number that changes whenever the open map's choices do, for a reader that keeps what it took from them. */
+long sh_modserve_scope_choice_revision(void);
 /* One line per registry path ("registry <request>: generated, N bytes" or "the game's own file"), then what was
  * generated and every clash, then the choices. Returns the lines. */
 int  sh_modserve_registry_report(sh_modserve_line_fn fn, void *context);

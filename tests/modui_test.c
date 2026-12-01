@@ -778,6 +778,27 @@ static void load_map_naming(const char *salt, const char *build, const char *nam
     sh_modmanifest_list_free(&rows);
 }
 
+/* A source for why each file travels (modunit.h sh_unit_reasons): entities/twin.decl is its own root, and nothing
+ * reaches any other file. */
+static int fake_reasons(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_reason **out, char **why)
+{
+    sh_unit_reason *r = (sh_unit_reason *)calloc(bundle->file_count + 1, sizeof *r);
+    size_t i;
+    (void)folder;
+    if (why) *why = NULL;
+    if (!r) return 0;
+    for (i = 0; i < bundle->file_count; i++)
+        if (!strcmp(bundle->files[i].path, "entities/twin.decl")) { r[i].root = _strdup("entities/twin"); r[i].roots = 1; }
+    *out = r;
+    return 1;
+}
+static void fake_reasons_free(struct sh_unit_reason *r, size_t count)
+{
+    size_t i;
+    for (i = 0; r && i < count; i++) free(r[i].root);
+    free(r);
+}
+
 /* A hand-made mod folder (no builder block): one entity decl; the first Refresh gives the folder its salt. */
 static void put_fresh_mod(const char *folder, const char *name, const char *leaf, const char *body)
 {
@@ -1706,6 +1727,20 @@ int main(int argc, char **argv)
         CHECK(has(doc, "\"ok\":true") && has(doc, "\"key\":\"twin_a\",\"name\":\"Twin A\",\"cause\":\"\""));
         CHECK(has(doc, "\"path\":\"mod.json\"") && has(doc, "\"class\":\"descriptor\""));
         CHECK(has(doc, "\"path\":\"entities/twin.decl\""));   /* the Files view's paths are the author's: no salt */
+        CHECK(has(doc, "\"whyKnown\":false") && !has(doc, "\"why\":{"));   /* no source bound: nothing is said */
+        free(doc);
+        /* why each file travels with a map, from the bound source: the root a map places and the files that lead
+         * to it; the descriptor, which is no file of a build, says nothing */
+        sh_modui_set_reason_source(fake_reasons, fake_reasons_free);
+        doc = run_doc(SH_MODS_ACT_FILES, "twin_a");
+        CHECK(has(doc, "\"whyKnown\":true"));
+        CHECK(has(doc, "\"path\":\"entities/twin.decl\"") && has(doc, "\"why\":{\"root\":\"entities/twin\",\"roots\":1,\"via\":[]}"));
+        {
+            const char *desc = doc ? strstr(doc, "\"path\":\"mod.json\"") : NULL, *end = desc ? strchr(desc, '}') : NULL;
+            const char *why = desc ? strstr(desc, "\"why\":{") : NULL;
+            CHECK(desc && end && (!why || why > end));
+        }
+        sh_modui_set_reason_source(NULL, NULL);
         free(doc);
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "twin_a\tmod.json");
         doc = run_doc(SH_MODS_ACT_FILE_TEXT, arg);
@@ -1979,6 +2014,93 @@ int main(int argc, char **argv)
 
         CHECK(prose_ok(SH_MODUI_SCRIPTS_OFF));
         mt_remove_tree(sm);
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+    }
+
+    printf("-- choices between mods: a console setting two mods ask differently and a hook two scripts answer\n");
+    {
+        char a[MAX_PATH * 2], b[MAX_PATH * 2], sa[16] = "", sb[16] = "", want[600], arg[200];
+        static const char BODY[] = "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n}\r\n";
+        _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\clash_a", g_root);
+        _snprintf_s(b, sizeof b, _TRUNCATE, "%s\\clash_b", g_root);
+        put_fresh_mod(a, "Clash A", "clash_a", BODY);
+        put_fresh_mod(b, "Clash B", "clash_b", BODY);
+        mt_write(a, "mod.json", "{\"name\":\"Clash A\",\"requirements\":{\"cvars\":{\"com_showFPS\":\"60\",\"g_same\":\"1\"}}}");
+        mt_write(b, "mod.json", "{\"name\":\"Clash B\",\"requirements\":{\"cvars\":{\"com_showFPS\":\"30\",\"g_same\":\"1\"}}}");
+        mt_write(a, "scripts\\cam.lua", "api = 1\non.camera('a', function() end)\non.hud_paint('a', function() end)\n");
+        mt_write(b, "scripts\\cam.lua", "api = 1\non.camera('b', function() end)\non.hud_paint('b', function() end)\n");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = list_doc();
+        row_salt(doc, "clash_a", sa, sizeof sa);
+        row_salt(doc, "clash_b", sb, sizeof sb);
+        note_salt(sa);
+        note_salt(sb);
+        CHECK(bundle_has(doc, "clash_a", "\"state\":\"ready\"") && bundle_has(doc, "clash_b", "\"state\":\"ready\""));
+        free(doc);
+        open_test_map();
+        sh_modserve_scope_enable(1);   /* a choice names a mod the open map lists */
+        free(run_doc(SH_MODS_ACT_MAP_ADD, "clash_a"));
+        free(run_doc(SH_MODS_ACT_MAP_ADD, "clash_b"));
+        {
+            /* the serving index lists the map's two rows, as a map's load sets them */
+            sh_modmanifest_list now;
+            const char *list[2];
+            CHECK(sh_modmanifest_current(&now) == 2);
+            if (now.count == 2) {
+                list[0] = now.rows[0].build;
+                list[1] = now.rows[1].build;
+                (void)sh_modserve_scope_set(list, 2, 1);
+            }
+            sh_modmanifest_list_free(&now);
+        }
+        doc = list_doc();
+        /* each is a row of the conflicts with its kind, what it is about and the mods in the map's order; a value
+         * both ask alike and a hook every handler hears are no conflict */
+        _snprintf_s(want, sizeof want, _TRUNCATE, "{\"slot\":\"cvar/com_showFPS\",\"kind\":\"cvar\",\"what\":\"com_showFPS\","
+                    "\"providers\":[{\"id\":\"%s\",\"name\":\"Clash A\",\"value\":\"60\"},{\"id\":\"%s\",\"name\":\"Clash B\","
+                    "\"value\":\"30\"}],\"chosen\":\"\",\"serving\":\"%s\"}", sa, sb, sa);
+        CHECK(has(doc, want));
+        if (!has(doc, want)) printf("    want %s\n", want);
+        _snprintf_s(want, sizeof want, _TRUNCATE, "{\"slot\":\"hook/camera\",\"kind\":\"hook\",\"what\":\"camera\","
+                    "\"providers\":[{\"id\":\"%s\",\"name\":\"Clash A\"},{\"id\":\"%s\",\"name\":\"Clash B\"}],"
+                    "\"chosen\":\"\",\"serving\":\"%s\"}", sa, sb, sa);
+        CHECK(has(doc, want));
+        if (!has(doc, want)) printf("    want %s\n", want);
+        CHECK(!has(doc, "cvar/g_same") && !has(doc, "hook/hud_paint"));
+        free(doc);
+        /* the map chooses, by the same action a field's choice takes, and each kind says what changed */
+        _snprintf_s(arg, sizeof arg, _TRUNCATE, "cvar/com_showFPS\t%s", sb);
+        doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
+        CHECK(has(doc, "\"ok\":true,\"message\":\"This map now sets com_showFPS as Clash B asks; save the map to keep it.\""));
+        if (!has(doc, "\"ok\":true")) printf("    %.300s\n", doc ? doc : "(null)");
+        CHECK(doc_prose_ok(doc));
+        free(doc);
+        _snprintf_s(arg, sizeof arg, _TRUNCATE, "hook/camera\t%s", sb);
+        doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
+        CHECK(has(doc, "\"ok\":true,\"message\":\"Clash B now answers on.camera first in this map; save the map to keep it.\""));
+        CHECK(doc_prose_ok(doc));
+        free(doc);
+        doc = list_doc();
+        _snprintf_s(want, sizeof want, _TRUNCATE, "\"chosen\":\"%s\",\"serving\":\"%s\"}", sb, sb);
+        {
+            const char *cv = doc ? strstr(doc, "{\"slot\":\"cvar/com_showFPS\"") : NULL, *hk = doc ? strstr(doc, "{\"slot\":\"hook/camera\"") : NULL;
+            const char *cve = cv ? strchr(strstr(cv, "\"chosen\""), '}') : NULL, *hke = hk ? strchr(strstr(hk, "\"chosen\""), '}') : NULL;
+            CHECK(cv && cve && strstr(cv, want) && strstr(cv, want) < cve + 1);
+            CHECK(hk && hke && strstr(hk, want) && strstr(hk, want) < hke + 1);
+        }
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_CHOOSE, "hook/camera\t");
+        CHECK(has(doc, "\"ok\":true,\"message\":\"The choice for camera is cleared; the first mod the map lists decides it.\""));
+        free(doc);
+        free(run_doc(SH_MODS_ACT_CHOOSE, "cvar/com_showFPS\t"));
+        free(run_doc(SH_MODS_ACT_MAP_REMOVE, "clash_a"));
+        free(run_doc(SH_MODS_ACT_MAP_REMOVE, "clash_b"));
+        g_map_on = 0;
+        sh_modmanifest_reset();
+        (void)sh_modserve_scope_set(NULL, 0, 0);
+        sh_modserve_scope_enable(0);
+        mt_remove_tree(a);
+        mt_remove_tree(b);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }
 

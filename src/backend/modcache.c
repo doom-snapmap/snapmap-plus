@@ -837,7 +837,8 @@ static mpj *mc_composition_info(const char *chash)
     char *dir = !side ? NULL : sh_composition_virtual(side) ? sh_composition_view_path(base, side) : sh_composition_dir(base, side);
     const mpj *c = side ? mpj_get(side, "complete") : NULL;
     int here = dir && mc_dir_exists(base) && (sh_composition_virtual(side) ? mc_exists(dir, NULL) : mc_dir_exists(dir));
-    if (!here || !c || c->type != MPJ_BOOL) { mpj_free(side); side = NULL; }
+    /* a view written under other builder rules is not this version's composition: the row is composed again */
+    if (!here || !c || c->type != MPJ_BOOL || !sh_composition_current(side)) { mpj_free(side); side = NULL; }
     free(base);
     free(dir);
     return side;
@@ -1555,7 +1556,8 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
     char field[200];
     size_t i;
     int first = 1, ok;
-    snprintf(field, sizeof field, "{\"complete\":%s,\"salt\":\"%s\"", complete ? "true" : "false", r->salt);
+    snprintf(field, sizeof field, "{\"complete\":%s,\"rules\":%d,\"salt\":\"%s\"", complete ? "true" : "false",
+             SH_MB_RULES, r->salt);
     sh_text_append_str(&t, field);
     if (generation) {
         snprintf(field, sizeof field, ",\"generation\":\"%s\"", generation);
@@ -1820,7 +1822,9 @@ static int mc_virtualize_locked(const char *chash)
     if (!mc_view_write(chash, generation, built ? dir : NULL, built ? &b : NULL, &src, NULL)) goto done;
     flag = mpj_new(MPJ_BOOL);
     if (flag) flag->b = 1;
+    /* the view holds the folder's own build, written under the rules of the version that made it */
     if (!flag || !mpj_set(side, "virtual", flag) || !mpj_set(side, "generation", mpj_new_str(generation)) ||
+        !mpj_set(side, "rules", mpj_new_int(built ? b.rules : 0)) ||
         !(text = mpj_dump(side, NULL)) || !mc_write(side_path, text, strlen(text))) {
         mc_view_drop(chash, generation);
         goto done;

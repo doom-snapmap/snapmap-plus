@@ -61,6 +61,9 @@ typedef struct sh_script_audio_engine {
     int      (*load_bank_mem)(const void *data, uint32_t size, uint32_t bank_id);
     int      (*read_asset)(const char *salt, const char *rel_path, uint8_t **out_bytes, size_t *out_len);
     void     (*free_asset)(uint8_t *bytes);
+    /* Optional. An event of the mod's own sound bank, by the id of the name its author gave it: the id the served
+     * bank holds it under (modbundle.h, the sound rules), or 0 when no bank of the mod holds that event. */
+    uint32_t (*own_event)(const char *salt, uint32_t event_id);
 } sh_script_audio_engine;
 
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);

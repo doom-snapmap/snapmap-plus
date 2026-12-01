@@ -113,11 +113,14 @@ typedef struct ur_file {
     ur_str *keys;                      /* names spelled under the namespace, as keys */
     unsigned char *key_reg;            /* per key: every spelling is a registry's entityDef field */
     ur_str *requires, *literals, *binds;   /* a script: require names, string literals, on.<event> names */
+    ur_str *assets;                    /* a script: the requests its asset calls name among the mod's own (ur_asset) */
+    ur_str *uses;                      /* a script: the prefixes of its uses("<prefix>") calls */
+    uint32_t *posts;                   /* a script: the events audio.post_event names, as a bank holds them */
     ur_str *types;                     /* an enumerated decl: its aiType and memberType values */
     ur_pair *pairs;                    /* a decl: each aiType with the entityDefs of its block */
     ur_str *pair_defs;
     uint32_t *ids;                     /* a bank: its event ids */
-    size_t nstrings, nkeys, nrequires, nliterals, nbinds, ntypes, npairs, nids;
+    size_t nstrings, nkeys, nrequires, nliterals, nbinds, ntypes, npairs, nids, nassets, nuses, nposts;
 } ur_file;
 
 /* What visiting one file reaches, whatever walk visits it: the files, and the needs the build does not hold. */
@@ -157,7 +160,8 @@ typedef struct uw {
     size_t nptrs, cptrs;
     uw_list looked;        /* requests asked of the game already (sorted) */
     uw_list strings;       /* #str_ keys the kept texts name (author spelling) */
-    uint32_t *events;      /* the kept sound decls' events, two spellings each */
+    uint32_t *events;      /* the events the kept files post (a sound decl's, a script's), as a bank holds them */
+    size_t *event_file;    /* per event: the kept file that posts it */
     size_t nevents;
     long *from;            /* per file: the file whose visit reached it, -1 for a seed */
     long current;          /* the file being visited, -1 while seeding */
@@ -254,13 +258,6 @@ static void uw_reach_below(uw *w, const char *key)
     size_t kl = strlen(key), i = uw_lower_bound(w->keys, w->nkeys, key);
     for (; i < w->nkeys && !strncmp(w->keys[i].key, key, kl); i++)
         if (w->keys[i].key[kl] == 0 || w->keys[i].key[kl] == '/') uw_reach(w, w->keys[i].file);
-}
-
-/* Every file whose key begins with `prefix` (a script's literal that continues). */
-static void uw_reach_prefix(uw *w, const char *prefix)
-{
-    size_t kl = strlen(prefix), i = uw_lower_bound(w->keys, w->nkeys, prefix);
-    for (; i < w->nkeys && !strncmp(w->keys[i].key, prefix, kl); i++) uw_reach(w, w->keys[i].file);
 }
 
 static int uw_reach_request(uw *w, const char *request)
@@ -446,31 +443,23 @@ static void uw_needs(uw *w, const sh_mb_file *f)
     }
 }
 
-/* A kept sound decl's event: play_<leaf> as the author's bank names it, and play_<rest> where the leaf is
- * <salt>_<rest> (modserve.c ms_sound_events renames one to the other at serve). The banks are chosen once the walk
- * settles (uw_banks). */
-static int uw_sound_ids(const uw *w, const sh_mb_file *f, uint32_t ev[2]);
-
-static void uw_sound(uw *w, const sh_mb_file *f)
+/* An event a kept file posts, as the author's bank holds it. The banks are chosen once the walk settles (uw_banks). */
+static void uw_event(uw *w, size_t file, uint32_t ev)
 {
-    uint32_t ev[2], *g;
-    if (!uw_sound_ids(w, f, ev)) return;
-    if (!(g = (uint32_t *)realloc(w->events, (w->nevents + 1) * 2 * sizeof *g))) { w->oom = 1; return; }
+    uint32_t *g = (uint32_t *)realloc(w->events, (w->nevents + 1) * sizeof *g);
+    size_t *by;
+    if (!g) { w->oom = 1; return; }
     w->events = g;
-    g[w->nevents * 2] = ev[0];
-    g[w->nevents * 2 + 1] = ev[1];
-    w->nevents++;
+    if (!(by = (size_t *)realloc(w->event_file, (w->nevents + 1) * sizeof *by))) { w->oom = 1; return; }
+    w->event_file = by;
+    g[w->nevents] = ev;
+    by[w->nevents++] = file;
 }
 
-static int uw_bank_holds(const ur_file *bank, const uint32_t ev[2])
-{
-    size_t k;
-    for (k = 0; k < bank->nids; k++) if (bank->ids[k] == ev[0] || bank->ids[k] == ev[1]) return 1;
-    return 0;
-}
-
-/* The two event ids of the sound decl `f` (uw_sound). 0 when it names none. */
-static int uw_sound_ids(const uw *w, const sh_mb_file *f, uint32_t ev[2])
+/* The event of the mod's own sound decl `f`: its request's leaf is <leaf>_<salt>.decl (modauthor.h), the game posts
+ * it as play_<leaf>_<salt>, and the author's bank holds that event as play_<leaf> (modbundle.h, the sound rules).
+ * 0 for a decl that borrows one of DOOM's events (no such ending). */
+static int uw_sound_id(const uw *w, const sh_mb_file *f, uint32_t *ev)
 {
     const char *leaf = strrchr(f->request, '/'), *dot;
     char name[600];
@@ -478,35 +467,25 @@ static int uw_sound_ids(const uw *w, const sh_mb_file *f, uint32_t ev[2])
     leaf = leaf ? leaf + 1 : f->request;
     dot = strrchr(leaf, '.');
     ll = dot ? (size_t)(dot - leaf) : strlen(leaf);
+    if (ll <= w->sl + 1 || leaf[ll - w->sl - 1] != '_' || _strnicmp(leaf + ll - w->sl, w->salt, w->sl)) return 0;
+    ll -= w->sl + 1;
     if (ll + 6 > sizeof name) return 0;
     _snprintf_s(name, sizeof name, _TRUNCATE, "play_%.*s", (int)ll, leaf);
-    ev[0] = ev[1] = sh_mb_fnv1_lower(name, strlen(name));
-    if (ll > w->sl + 1 && !_strnicmp(leaf, w->salt, w->sl) && leaf[w->sl] == '_') {
-        _snprintf_s(name, sizeof name, _TRUNCATE, "play_%.*s", (int)(ll - w->sl - 1), leaf + w->sl + 1);
-        ev[1] = sh_mb_fnv1_lower(name, strlen(name));
-    }
+    *ev = sh_mb_fnv1_lower(name, strlen(name));
     return 1;
 }
 
-/* A kept bank is whole with the sound decls of its events: the serving index gives a bank's events the namespace
- * of the decls the folder holds (modserve.c ms_sound_events), so a bank is served as the same bytes only beside
- * all of them. */
-static void uw_bank_decls(uw *w, size_t bank)
+static int uw_bank_holds(const ur_file *bank, uint32_t ev)
 {
-    const ur_file *ids = ug_refs(w, bank);
-    size_t j;
-    if (!ids) return;
-    for (j = 0; j < w->b->file_count; j++) {
-        const sh_mb_file *g = &w->b->files[j];
-        uint32_t ev[2];
-        if (w->keep[j] || g->stock || g->absent || !uw_is(g, "sound") || !uw_sound_ids(w, g, ev)) continue;
-        if (uw_bank_holds(ids, ev)) uw_reach(w, j);
-    }
+    size_t k;
+    for (k = 0; k < bank->nids; k++) if (bank->ids[k] == ev) return 1;
+    return 0;
 }
 
-/* The banks the kept sound decls need: a bank that alone holds one of their events, then, for an event several
- * banks hold (an event two objects share, stored in each one's bank), one of them unless a kept bank already
- * holds it. Wwise plays an event from whichever loaded bank holds it, so one is enough. */
+/* The banks the kept files' events need: a bank that alone holds one of them, then, for an event several banks hold
+ * (an event two objects share, stored in each one's bank), one of them unless a kept bank already holds it. Wwise
+ * plays an event from whichever loaded bank holds it, so one is enough. A bank is served as the same bytes whatever
+ * else a unit keeps (modbundle.h sh_mb_bank_salt_events), so it brings none of its other sounds with it. */
 static void uw_banks(uw *w)
 {
     size_t e, i, pass;
@@ -517,14 +496,17 @@ static void uw_banks(uw *w)
             for (i = 0; i < w->nbanks; i++) {
                 const ur_file *ids = ug_refs(w, w->banks[i]);
                 if (!ids) return;
-                if (!uw_bank_holds(ids, &w->events[e * 2])) continue;
+                if (!uw_bank_holds(ids, w->events[e])) continue;
                 holders++;
                 if (first == (size_t)-1) first = w->banks[i];
                 kept |= w->keep[w->banks[i]];
             }
             if (!holders || kept) continue;
-            if (pass == 0 && holders == 1) uw_reach(w, first);
-            else if (pass == 1) uw_reach(w, first);
+            if ((pass == 0 && holders == 1) || pass == 1) {
+                w->current = (long)w->event_file[e];   /* the file whose event it holds brought it */
+                uw_reach(w, first);
+                w->current = -1;
+            }
         }
 }
 
@@ -711,6 +693,9 @@ static void ur_free(ur_file *r)
     free(r->requires);
     free(r->literals);
     free(r->binds);
+    free(r->assets);
+    free(r->uses);
+    free(r->posts);
     free(r->types);
     free(r->pairs);
     free(r->pair_defs);
@@ -723,7 +708,7 @@ static void ur_free(ur_file *r)
  * 0 when a line is none the cache writes, or memory ran out. */
 static int ur_parse(char *text, char *end, ur_file *r)
 {
-    size_t ns = 0, nk = 0, nq = 0, nl = 0, nn = 0, nt = 0, np = 0, npd = 0, ni = 0, used = 0;
+    size_t ns = 0, nk = 0, nq = 0, nl = 0, nn = 0, nt = 0, np = 0, npd = 0, ni = 0, na = 0, nu = 0, ne = 0, used = 0;
     char *p, *line_end, *q;
     for (p = text; p < end; p = line_end + 1) {
         if (!(line_end = (char *)memchr(p, '\n', (size_t)(end - p))) || line_end - p < 2 || p[1] != '\t') return 0;
@@ -734,6 +719,9 @@ static int ur_parse(char *text, char *end, ur_file *r)
         case 'Q': nq++; break;
         case 'L': nl++; break;
         case 'N': nn++; break;
+        case 'A': na++; break;
+        case 'U': nu++; break;
+        case 'E': ne++; break;
         case 'T': nt++; break;
         case 'P': np++; for (q = p + 2; q < line_end; q++) if (*q == '\t') npd++; break;
         case 'I': for (q = p + 2; q < line_end; q++) if (*q != ' ' && (q == p + 2 || q[-1] == ' ')) ni++; break;
@@ -746,12 +734,15 @@ static int ur_parse(char *text, char *end, ur_file *r)
     r->requires = (ur_str *)calloc(nq + 1, sizeof(ur_str));
     r->literals = (ur_str *)calloc(nl + 1, sizeof(ur_str));
     r->binds = (ur_str *)calloc(nn + 1, sizeof(ur_str));
+    r->assets = (ur_str *)calloc(na + 1, sizeof(ur_str));
+    r->uses = (ur_str *)calloc(nu + 1, sizeof(ur_str));
+    r->posts = (uint32_t *)calloc(ne + 1, sizeof(uint32_t));
     r->types = (ur_str *)calloc(nt + 1, sizeof(ur_str));
     r->pairs = (ur_pair *)calloc(np + 1, sizeof(ur_pair));
     r->pair_defs = (ur_str *)calloc(npd + 1, sizeof(ur_str));
     r->ids = (uint32_t *)calloc(ni + 1, sizeof(uint32_t));
     if (!r->strings || !r->keys || !r->key_reg || !r->requires || !r->literals || !r->binds || !r->types || !r->pairs ||
-        !r->pair_defs || !r->ids)
+        !r->pair_defs || !r->ids || !r->assets || !r->uses || !r->posts)
         return 0;
     for (p = text; p < end; p = line_end + 1) {
         ur_str field;
@@ -772,6 +763,9 @@ static int ur_parse(char *text, char *end, ur_file *r)
         case 'Q': ur_field(&q, line_end, &r->requires[r->nrequires++]); break;
         case 'L': ur_field(&q, line_end, &r->literals[r->nliterals++]); break;
         case 'N': ur_field(&q, line_end, &r->binds[r->nbinds++]); break;
+        case 'A': ur_field(&q, line_end, &r->assets[r->nassets++]); break;
+        case 'U': ur_field(&q, line_end, &r->uses[r->nuses++]); break;
+        case 'E': r->posts[r->nposts++] = (uint32_t)strtoul(q, NULL, 16); break;
         case 'T': ur_field(&q, line_end, &r->types[r->ntypes++]); break;
         case 'P': {
             ur_pair *pair = &r->pairs[r->npairs++];
@@ -821,6 +815,12 @@ static void ur_put(ub *o, const char *path, const char *sha, const ur_file *r)
     ur_put_list(o, 'Q', r->requires, r->nrequires);
     ur_put_list(o, 'L', r->literals, r->nliterals);
     ur_put_list(o, 'N', r->binds, r->nbinds);
+    ur_put_list(o, 'A', r->assets, r->nassets);
+    ur_put_list(o, 'U', r->uses, r->nuses);
+    for (i = 0; i < r->nposts; i++) {
+        _snprintf_s(num, sizeof num, _TRUNCATE, "E\t%x\n", r->posts[i]);
+        ub_puts(o, num);
+    }
     if (r->nids) {
         ub_puts(o, "I\t");
         for (i = 0; i < r->nids; i++) {
@@ -990,18 +990,85 @@ static void ur_pairs(ub *o, const char *reg)
     }
 }
 
-typedef struct ur_scan { ub *o; ur_set literals; int dynamic; } ur_scan;
+typedef struct ur_scan { ub *o; const char *salt; ur_set literals, assets, uses, posts; int dynamic; } ur_scan;
+
+/* A request one of the mod's own names may be at, as an asset ref. */
+static void ur_asset_request(ur_scan *c, char *request)
+{
+    char *p;
+    if (!request) { c->assets.oom = 1; return; }
+    for (p = request; *p; p++) *p = (char)uw_lower((unsigned char)*p);
+    ur_set_add(&c->assets, request, strlen(request), 0);
+    free(request);
+}
+
+/* The decl `name` of `type` the script names, under the mod's namespace as the runtime resolves a short name
+ * (script_runtime.c check_name): the requests it may be at. */
+static void ur_asset_decl(ur_scan *c, const char *type, const char *name, int sound)
+{
+    char *full = !strncmp(name, "mods/", 5) ? sh_text(name)
+               : sound ? sh_textf(SH_MA_SOUND_NAME, c->salt, name, c->salt) : sh_textf("mods/%s/%s", c->salt, name);
+    char *req[SH_MB_NEED_REQUESTS];
+    int n, i;
+    if (!full) { c->assets.oom = 1; return; }
+    n = sh_mb_need_requests(type, full, req, SH_MB_NEED_REQUESTS);
+    for (i = 0; i < n; i++) ur_asset_request(c, req[i]);
+    free(full);
+}
+
+/* What a script's asset call names among the mod's own files (modbundle.h SH_MB_SCRIPT_ASSET): a decl by its type,
+ * a sound file where the runtime looks for it (script_api_audio.c eng_read_asset), a bank's event by its id. One of
+ * DOOM's own, written native("<name>"), is a need of the script the build recorded. */
+static void ur_asset(ur_scan *c, const char *call, const char *name, size_t len)
+{
+    char low[1026];
+    size_t i;
+    if (!len || len > 1000) return;
+    for (i = 0; i < len; i++) {
+        low[i] = (char)uw_lower((unsigned char)name[i]);
+        if (low[i] == '\\') low[i] = '/';
+    }
+    low[len] = 0;
+    if (!strcmp(call, "audio.post_event")) {
+        char hex[16];
+        _snprintf_s(hex, sizeof hex, _TRUNCATE, "%x", sh_mb_fnv1_lower(name, len));
+        ur_set_add(&c->posts, hex, strlen(hex), 0);
+    } else if (!strcmp(call, "sound")) ur_asset_decl(c, "sound", low, 1);
+    else if (!strcmp(call, "spawn") || !strcmp(call, "play_effect") || !strcmp(call, "enemy.bind")) ur_asset_decl(c, "entityDef", low, 0);
+    else if (!strcmp(call, "weapon.register")) ur_asset_decl(c, "weapon", low, 0);
+    else if (!strncmp(call, "decl ", 5)) {
+        const char *type = sh_mb_decl_type(call + 5, strlen(call + 5));
+        if (type) ur_asset_decl(c, type, low, 0);
+    } else if (!strcmp(call, "audio.play_wav") || !strcmp(call, "audio.play_speech")) {
+        if (call[11] == 's') {
+            /* a line's name: its .wav (script_api_audio.c l_audio_play_speech) */
+            if (len > 5 && !strcmp(low + len - 5, ".decl")) { len -= 5; low[len] = 0; }
+            if (!(len > 4 && !strcmp(low + len - 4, ".wav"))) { memcpy(low + len, ".wav", 5); len += 4; }
+        }
+        if (!strncmp(low, "mods/", 5)) ur_asset_request(c, sh_text(low));
+        else {
+            ur_asset_request(c, sh_textf("mods/%s/%s", c->salt, low));
+            if (strncmp(low, "sound/", 6) && strncmp(low, "audio/", 6)) {
+                ur_asset_request(c, sh_textf("mods/%s/sound/%s", c->salt, low));
+                ur_asset_request(c, sh_textf("mods/%s/audio/%s", c->salt, low));
+            }
+        }
+    }
+}
 
 static void ur_call_cb(void *context, int what, const char *event, const char *name, size_t len, int line)
 {
     ur_scan *c = (ur_scan *)context;
-    (void)event;
     (void)line;
     if ((what & 0xFF) == SH_MB_SCRIPT_REQUIRE) {
         if (name && len) ur_line(c->o, 'Q', name, len);
     } else if ((what & 0xFF) == SH_MB_SCRIPT_BIND) {
         if ((what & SH_MB_SCRIPT_DYNAMIC) || !name || !len) c->dynamic = 1;
         else ur_line(c->o, 'N', name, len);
+    } else if ((what & 0xFF) == SH_MB_SCRIPT_ASSET) {
+        if (name && len && !(what & (SH_MB_SCRIPT_DYNAMIC | SH_MB_SCRIPT_NATIVE))) ur_asset(c, event, name, len);
+    } else if ((what & 0xFF) == SH_MB_SCRIPT_USES) {
+        if (name && len && len <= 1024 && !(what & SH_MB_SCRIPT_DYNAMIC)) ur_set_add(&c->uses, name, len, 0);
     }
 }
 
@@ -1021,36 +1088,22 @@ static int ur_literal_cb(void *context, const char *s, size_t n)
 }
 
 /* A sound bank's event ids: the HIRC chunk's Event objects (an Event's id is the FNV-1 of its name). */
+typedef struct ur_bank_out { ub *o; int any; } ur_bank_out;
+static void ur_bank_cb(void *context, uint32_t id, uint32_t body_sum)
+{
+    ur_bank_out *c = (ur_bank_out *)context;
+    char num[16];
+    (void)body_sum;
+    _snprintf_s(num, sizeof num, _TRUNCATE, c->any ? " %x" : "I\t%x", id);
+    ub_puts(c->o, num);
+    c->any = 1;
+}
+
 static void ur_bank(ub *o, const unsigned char *bytes, size_t len)
 {
-    size_t at = 0;
-    int any = 0;
-    char num[16];
-    while (at + 8 <= len) {
-        uint32_t size;
-        memcpy(&size, bytes + at + 4, 4);
-        if (size > len - at - 8) break;
-        if (!memcmp(bytes + at, "HIRC", 4) && size >= 4) {
-            const size_t end = at + 8 + size;
-            size_t p = at + 12;
-            uint32_t n, e;
-            memcpy(&n, bytes + at + 8, 4);
-            for (e = 0; e < n && p + 5 <= end; ++e) {
-                uint32_t body, id;
-                memcpy(&body, bytes + p + 1, 4);
-                if (body > end - p - 5) break;
-                if (bytes[p] == 4 && body >= 4) {
-                    memcpy(&id, bytes + p + 5, 4);
-                    _snprintf_s(num, sizeof num, _TRUNCATE, any ? " %x" : "I\t%x", id);
-                    ub_puts(o, num);
-                    any = 1;
-                }
-                p += 5 + (size_t)body;
-            }
-        }
-        at += 8 + (size_t)size;
-    }
-    if (any) ub_puts(o, "\n");
+    ur_bank_out c = { o, 0 };
+    (void)sh_mb_bank_event_ids(bytes, len, ur_bank_cb, &c);
+    if (c.any) ub_puts(o, "\n");
 }
 
 /* The refs of `f` from its bytes (malloc'd; NULL when memory ran out). */
@@ -1075,10 +1128,14 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
         ur_scan c;
         memset(&c, 0, sizeof c);
         c.o = &o;
+        c.salt = salt;
         ur_strings(&o, bytes, len);
         sh_mb_script_scan((const char *)bytes, len, ur_call_cb, &c);
         if (!sh_mb_script_literals((const char *)bytes, len, ur_literal_cb, &c)) o.oom = 1;
         ur_set_put(&o, &c.literals, 'L', 'L');
+        ur_set_put(&o, &c.assets, 'A', 'A');
+        ur_set_put(&o, &c.uses, 'U', 'U');
+        ur_set_put(&o, &c.posts, 'E', 'E');
         dynamic = c.dynamic;
     } else if (sh_mb_bank_stem(f->request, stem, sizeof stem)) {
         ur_bank(&o, bytes, len);
@@ -1118,15 +1175,16 @@ static int uw_decl_folder(uw *w, const char *name, size_t len)
 }
 
 /* The engine names a script's literal may stand for (each malloc'd, NULL where none): in the author's spelling, in
- * the engine's, mod-relative, and after a decl type's folder. Returns the count; *prefix 1 when the literal ends in
- * a character a name continues after. */
-static size_t uw_literal_names(uw *w, const char *s, size_t n, char *cand[4], int *prefix)
+ * the engine's, mod-relative, after a decl type's folder, and as the runtime names a sound or looks for a sound
+ * file by a short name (script_runtime.c check_name; script_api_audio.c eng_read_asset), so a table of sound names
+ * needs nothing more than any other table of names. Returns the count. */
+#define UW_LITERAL_NAMES 6
+static size_t uw_literal_names(uw *w, const char *s, size_t n, char *cand[UW_LITERAL_NAMES])
 {
     char *lit;
     size_t i, m = 0;
     int letters = 0;
-    memset(cand, 0, 4 * sizeof *cand);
-    *prefix = 0;
+    memset(cand, 0, UW_LITERAL_NAMES * sizeof *cand);
     if (!n || n > 1024) return 0;
     if (!(lit = sh_textn(s, n))) { w->oom = 1; return 0; }
     for (i = 0; i < n; i++) {
@@ -1135,7 +1193,6 @@ static size_t uw_literal_names(uw *w, const char *s, size_t n, char *cand[4], in
         if (lit[i] >= 'a' && lit[i] <= 'z') letters = 1;
     }
     if (!letters || strchr(lit, ' ') || strchr(lit, '\n')) { free(lit); return 0; }
-    *prefix = strchr("/_-.", lit[n - 1]) != NULL;
     cand[m++] = sh_ma_engine_name(w->salt, lit, n);
     if (!strncmp(lit, "mods/", 5)) cand[m++] = sh_text(lit);
     else {
@@ -1143,36 +1200,42 @@ static size_t uw_literal_names(uw *w, const char *s, size_t n, char *cand[4], in
         cand[m++] = sh_textf("mods/%s/%s", w->salt, lit);
         if (slash && slash[1] && uw_decl_folder(w, lit, (size_t)(slash - lit)))
             cand[m++] = sh_textf("mods/%s/%s", w->salt, slash + 1);
+        if (n > 4 && !strcmp(lit + n - 4, ".wav")) {
+            cand[m++] = sh_textf("mods/%s/sound/%s", w->salt, lit);
+            cand[m++] = sh_textf("mods/%s/audio/%s", w->salt, lit);
+        } else cand[m++] = sh_textf(SH_MA_SOUND_NAME, w->salt, lit, w->salt);
     }
     free(lit);
     return m;
 }
 
+/* A script's string literal reaches the file of exactly that name: a table of names needs nothing more. A name the
+ * script builds while it runs reaches nothing by itself; the script says so with uses("<prefix>") (uw_uses). */
 static void uw_literal(uw *w, const char *s, size_t n)
 {
-    char *cand[4];
-    size_t i, c;
-    int prefix;
-    size_t m = uw_literal_names(w, s, n, cand, &prefix);
+    char *cand[UW_LITERAL_NAMES];
+    size_t c, m = uw_literal_names(w, s, n, cand);
     for (c = 0; c < m; c++) {
-        char *k;
-        size_t kl;
-        if (!cand[c]) continue;
-        if (prefix) {
-            /* the key spelling of a prefix: what sh_unit_key gives, without cutting a last segment */
-            kl = strlen(cand[c]);
-            if (!(k = (char *)malloc(kl + 1))) { w->oom = 1; break; }
-            for (i = 0; i <= kl; i++) {
-                int ch = (unsigned char)cand[c][i];
-                if (ch && !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '/' || ch == '.' || ch == '_')) ch = '_';
-                k[i] = (char)ch;
-            }
-            if (!strncmp(k, "mods/", 5) && kl > 6 + w->sl && !_strnicmp(k + 5, w->salt, w->sl)) uw_reach_prefix(w, k);
-            free(k);
-        }
-        uw_reach_name(w, cand[c], strlen(cand[c]));
+        char *k = cand[c] ? sh_unit_key(cand[c], strlen(cand[c]), w->salt, w->salt) : NULL;
+        if (k) { uw_reach_key(w, k); free(k); }
+        free(cand[c]);
     }
-    for (c = 0; c < m; c++) free(cand[c]);
+}
+
+/* uses("<prefix>"): every file of the mod whose path in the mod's folder begins with the prefix (any case, '\\'
+ * as '/'), as the author sees the folder: uses("effects/boss_"), uses("sounds/"), uses("materials/rust"). */
+static void uw_uses(uw *w, const char *prefix, size_t n)
+{
+    size_t i, k;
+    for (i = 0; i < w->b->file_count; i++) {
+        const sh_mb_file *f = &w->b->files[i];
+        if (f->absent || !f->path || strlen(f->path) < n) continue;
+        for (k = 0; k < n; k++) {
+            int c = uw_lower((unsigned char)prefix[k]);
+            if ((c == '\\' ? '/' : c) != uw_lower((unsigned char)f->path[k])) break;
+        }
+        if (k == n) uw_reach(w, i);
+    }
 }
 
 /* The mod's entityDef files whose key is that of the engine name `name` (n bytes). */
@@ -1205,9 +1268,8 @@ static void uw_defs_named(uw *w, const char *name, size_t n, uw_script *s)
  * script binds through the SDK's calls as well as through on.<event>). */
 static void uw_script_names(uw *w, const char *s, size_t n, uw_script *sc)
 {
-    char *cand[4];
-    int prefix;
-    size_t m = uw_literal_names(w, s, n, cand, &prefix), i;
+    char *cand[UW_LITERAL_NAMES];
+    size_t m = uw_literal_names(w, s, n, cand), i;
     for (i = 0; i < m; i++) if (cand[i]) { uw_defs_named(w, cand[i], strlen(cand[i]), sc); free(cand[i]); }
 }
 
@@ -1365,8 +1427,8 @@ static void uw_trace_bytes(uw *w, size_t i)
         for (k = 0; k < r->nrequires && !w->oom; k++) uw_require(w, r->requires[k].s, r->requires[k].n);
         for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal(w, r->literals[k].s, r->literals[k].n);
         for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal_module(w, r->literals[k].s, r->literals[k].n);
-    } else {
-        uw_bank_decls(w, i);
+        for (k = 0; k < r->nassets; k++) (void)uw_reach_request(w, r->assets[k].s);
+        for (k = 0; k < r->nuses; k++) uw_uses(w, r->uses[k].s, r->uses[k].n);
     }
 }
 
@@ -1448,7 +1510,12 @@ static void uw_visit(uw *w, size_t i)
             if (r->found && w->b->spelled[0]) w->spelled = 1;   /* a binary written with the namespace the build recorded */
         }
     }
-    if ((f->is_decl || f->is_module) && uw_is(f, "sound")) uw_sound(w, f);
+    if ((f->is_decl || f->is_module) && uw_is(f, "sound")) {
+        uint32_t ev;
+        if (uw_sound_id(w, f, &ev)) uw_event(w, i, ev);
+    } else if (sh_mb_script_request(f->request, NULL, NULL) > 0 && (r = ug_refs(w, i)) != NULL) {
+        for (k = 0; k < r->nposts; k++) uw_event(w, i, r->posts[k]);
+    }
 }
 
 /* An enumerated decl names its AI type by number (aiType, an encounter's memberType); a DOOM file the mod changes
@@ -2373,6 +2440,7 @@ static void uw_close(uw *w)
     free(w->keep);
     free(w->from);
     free(w->events);
+    free(w->event_file);
     free(w->queue);
     free(w->outside);
     uw_list_free(&w->looked);
@@ -2608,6 +2676,89 @@ done:
     if (ok) *keep = out;
     else {
         free(out);
+        if (why) *why = fail ? fail : sh_text(oom ? "out of memory" : "the mod's files could not be traced");
+        else free(fail);
+    }
+    return ok;
+}
+
+void sh_unit_reasons_free(sh_unit_reason *r, size_t count)
+{
+    size_t i;
+    for (i = 0; r && i < count; i++) { free(r[i].root); free(r[i].via); }
+    free(r);
+}
+
+/* One root's walk, for sh_unit_reasons: each file it keeps counts the root, and a file no earlier root kept takes
+ * this root and the files from the root's seed down to the one that names it. 0 with *oom or *fail. */
+static int uw_reason_root(uw *base, const char *name, sh_unit_reason *out, int *oom, char **fail)
+{
+    const sh_mb_bundle *b = base->b;
+    uw w;
+    sh_unit u;
+    size_t i;
+    int absent = 0, walked, ok = 1;
+    memset(&u, 0, sizeof u);
+    walked = uw_open(&w, b, base->folder, NULL, base) && uw_seed(&w, name, &u, &absent);
+    if (walked) uw_drain(&w);
+    if (w.oom || (w.fail && !absent)) {
+        *fail = w.fail;
+        w.fail = NULL;
+        *oom = !*fail;
+        ok = 0;
+    }
+    for (i = 0; ok && walked && u.root && i < b->file_count; i++) {
+        long at;
+        size_t depth = 0, k;
+        if (!w.keep[i]) continue;
+        if (out[i].roots++) continue;
+        for (at = w.from[i]; at >= 0 && depth <= b->file_count; at = w.from[at]) depth++;
+        out[i].root = sh_text(u.root);
+        out[i].via = depth ? (size_t *)malloc(depth * sizeof *out[i].via) : NULL;
+        if (!out[i].root || (depth && !out[i].via)) { *oom = 1; ok = 0; break; }
+        out[i].via_count = depth;
+        for (at = w.from[i], k = depth; at >= 0 && k; at = w.from[at]) out[i].via[--k] = (size_t)at;
+    }
+    free(u.root);
+    uw_close(&w);
+    return ok;
+}
+
+int sh_unit_reasons(const sh_mb_bundle *b, const char *folder, sh_unit_reason **out, char **why)
+{
+    static const char *const types[] = { "snapModule", "snapEditorEntityDef", "entityDef" };
+    uw base;
+    sh_unit_reason *r = NULL;
+    char *fail = NULL;
+    size_t i;
+    int ok = 0, oom = 0, t;
+    if (why) *why = NULL;
+    if (out) *out = NULL;
+    if (!b || !folder || !out || !sh_salt_valid(b->id, strlen(b->id))) {
+        if (why) *why = sh_text("no mod was given");
+        return 0;
+    }
+    if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
+    if (!(r = (sh_unit_reason *)calloc(b->file_count + 1, sizeof *r))) { oom = 1; goto done; }
+    /* what a map places, in the order a map finds an object (uw_object_file), then what the mod gives every map */
+    for (t = 0; t < 3; t++)
+        for (i = 0; i < b->file_count; i++) {
+            const sh_mb_file *f = &b->files[i];
+            char *name;
+            int walked;
+            if (f->absent || f->cls != SH_MB_CLASS_ADD || !uw_is(f, types[t])) continue;
+            if (!(name = uw_author_name(f))) { oom = 1; goto done; }
+            walked = uw_reason_root(&base, name, r, &oom, &fail);
+            free(name);
+            if (!walked) goto done;
+        }
+    if (!uw_reason_root(&base, SH_UNIT_ROOT_MAP, r, &oom, &fail)) goto done;
+    ok = 1;
+done:
+    uw_close(&base);
+    if (ok) *out = r;
+    else {
+        sh_unit_reasons_free(r, b ? b->file_count : 0);
         if (why) *why = fail ? fail : sh_text(oom ? "out of memory" : "the mod's files could not be traced");
         else free(fail);
     }

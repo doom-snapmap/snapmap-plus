@@ -73,7 +73,7 @@ static fdecl g_decls[] = {
     { "damage", "mods/" SALT "/damage/rock" },
     { "damage", "mods/" SALT "/damage/beam" },
     { "projectile", "mods/" SALT "/rocket" },
-    { "sound", "mods/" SALT "/brute/" SALT "_roar" },
+    { "sound", "mods/" SALT "/brute/roar_" SALT "" },
     { "damage", "mods/othermod/damage/rock" },
     { "damage", "damage/player/coop/loadout/fists" },
     { "damage", "damage/player/coop/loadout/fists_berserk" },
@@ -739,8 +739,8 @@ static void test_effects_sound(void)
     CHECK(has(g_log, "stopped\ttrue"));
     CHECK(has(g_events, "post remove@mods/" SALT "/fx/beam_impact();"));
     CHECK(has(g_log, "sound\ttrue\ttrue"));
-    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/" SALT "_roar,0);"));
-    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/" SALT "_roar,7);"));
+    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/roar_" SALT ",0);"));
+    CHECK(has(g_events, "startSoundShader@mods/" SALT "/ai/brute(d:mods/" SALT "/brute/roar_" SALT ",7);"));
 }
 
 /* The Graphics SDK's calls: an SDK effect played at a point and on an entity's joint with a colour, an environment set
