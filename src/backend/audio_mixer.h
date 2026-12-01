@@ -105,6 +105,7 @@ int      sh_audio_mixer_stop_voice(uint32_t voice_id, int fade_ms);
 void     sh_audio_mixer_stop_all(int fade_ms);
 int      sh_audio_mixer_set_volume(uint32_t voice_id, float volume);
 int      sh_audio_mixer_set_pitch(uint32_t voice_id, float pitch);
+int      sh_audio_mixer_set_voice_position(uint32_t voice_id, const float pos[3]);
 int      sh_audio_mixer_is_playing(uint32_t voice_id);
 int      sh_audio_mixer_active_count(void);
 uint32_t sh_audio_mixer_voice_playing_id(uint32_t voice_id);

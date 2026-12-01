@@ -68,6 +68,7 @@ typedef struct sh_script_audio_engine {
 
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
 void sh_script_audio_register(void);
+void sh_script_audio_tick(void);
 void sh_script_audio_reset(void);
 
 /* Pure coordinate & entity-ID helpers (testable under SH_SCRIPT_PURE):

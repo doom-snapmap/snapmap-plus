@@ -1192,6 +1192,22 @@ oom:
     return SH_LOOK_OOM;
 }
 
+void sh_sdk_logic_node_register_runtime(const sh_logic_node_result *res)
+{
+    size_t i;
+    if (!res || !res->node_type[0]) return;
+    for (i = 0; i < res->ninputs; i++) {
+        if (res->inputs[i].def_name[0])
+            reg_add_pin(res->inputs[i].def_name, res->node_type, res->inputs[i].name, 0);
+    }
+    for (i = 0; i < res->noutputs; i++) {
+        if (res->outputs[i].def_name[0])
+            reg_add_pin(res->outputs[i].def_name, res->node_type, res->outputs[i].name, 1);
+    }
+    if (res->schema_json && res->schema_json[0])
+        reg_set_schema(res->node_type, res->schema_json);
+}
+
 int sh_sdk_logic_node_compile(const char *path, const char *text, size_t len, char **out, size_t *out_len,
                               char *why, size_t why_len, char **needs)
 {

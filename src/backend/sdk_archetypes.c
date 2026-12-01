@@ -13,6 +13,7 @@
 #include "sdkparse.h"
 #include "sdkvalues.h"
 #include "modlook.h"
+#include "sha256.h"
 
 #include "sdk_archetype_defs.inc"
 
@@ -967,4 +968,123 @@ mistake:
     sdk_doc_free(&d);
     free(cleaned);
     return SH_LOOK_MISTAKE;
+}
+
+void sh_sdk_archetype_row_free(sh_sdk_archetype_row *row)
+{
+    int i;
+    if (!row) return;
+    free(row->row_text);
+    for (i = 0; i < 2; i++) free(row->string_texts[i]);
+    memset(row, 0, sizeof *row);
+}
+
+int sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t len,
+                                      sh_sdk_archetype_row *out)
+{
+    char kind[64];
+    const sh_sdk_archetype *arch;
+    char *cleaned = NULL, *def_name = NULL;
+    raw_edit_slice *edit_slices = NULL;
+    size_t n_edit_slices = 0, i, k;
+    sdk_doc d;
+    char why[128] = "";
+    char title[128] = "", cat_override[128] = "", icon_override[256] = "";
+    char title_tag[128] = "", cat_tag[128] = "";
+    int toybox_on = 0, r;
+
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!path || !text || !len) return 0;
+    if (!sdk_first_type(text, len, kind, sizeof kind)) return 0;
+    arch = sh_sdk_archetype_find(kind);
+    if (!arch) return 0;
+
+    r = extract_edit_blocks(path, text, len, &cleaned, &edit_slices, &n_edit_slices, why, sizeof why);
+    free(edit_slices);
+    if (r <= 0) { free(cleaned); return 0; }
+
+    r = sdk_parse(path, cleaned, len, &d, why, sizeof why);
+    if (r <= 0) { free(cleaned); return 0; }
+
+    toybox_on = arch->toybox.auto_toybox;
+    for (i = 1; i < d.root->count; i++) {
+        const sdk_item *it = &d.root->items[i];
+        const sh_sdk_archetype_field *f = NULL;
+        if (!it->count) continue;
+        for (k = 0; k < arch->field_count; k++) {
+            if (sdk_is(&it->atoms[0], arch->fields[k].name) ||
+                ((arch->fields[k].flags & SH_ARCH_FF_META_TITLE) && sdk_is(&it->atoms[0], "label"))) {
+                f = &arch->fields[k];
+                break;
+            }
+        }
+        if (!f) continue;
+        if (f->flags & SH_ARCH_FF_META_TOYBOX) {
+            int bv = 0;
+            if (read_bool_atom(it, &bv, &d, why, sizeof why)) toybox_on = bv;
+        } else if ((f->flags & (SH_ARCH_FF_META_TITLE | SH_ARCH_FF_META_CATEGORY | SH_ARCH_FF_META_ICON)) &&
+                   it->count == 2 && (it->atoms[1].kind == SDK_A_WORD || it->atoms[1].kind == SDK_A_STRING)) {
+            char val[256];
+            sdk_text(&it->atoms[1], val, sizeof val);
+            if (f->flags & SH_ARCH_FF_META_TITLE)    snprintf(title, sizeof title, "%s", val);
+            if (f->flags & SH_ARCH_FF_META_CATEGORY) snprintf(cat_override, sizeof cat_override, "%s", val);
+            if (f->flags & SH_ARCH_FF_META_ICON)     snprintf(icon_override, sizeof icon_override, "%s", val);
+        }
+    }
+    sdk_doc_free(&d);
+    free(cleaned);
+
+    if (!toybox_on) return 0;
+    def_name = sh_sdk_decl_name(path);
+    if (!def_name || !def_name[0]) { free(def_name); return 0; }
+
+    snprintf(out->def_name, sizeof out->def_name, "%s", def_name);
+    snprintf(out->row_request, sizeof out->row_request, "generated/decls/snapeditorentitydef/%s.decl", def_name);
+
+    {
+        sh_sha256 h;
+        char full[17], hex8[9];
+        sh_sha256_init(&h);
+        sh_sha256_update(&h, "arch\n", 5);
+        sh_sha256_update(&h, def_name, strlen(def_name));
+        sh_sha256_hex(&h, full, 16);
+        memcpy(hex8, full, 8);
+        hex8[8] = 0;
+
+        if (!title[0]) {
+            const char *leaf = strrchr(def_name, '/');
+            snprintf(title, sizeof title, "%s", leaf ? leaf + 1 : def_name);
+        }
+        if (!_strnicmp(title, "#str_", 5)) {
+            snprintf(title_tag, sizeof title_tag, "%s", title);
+        } else {
+            snprintf(out->string_keys[out->nstrings], sizeof out->string_keys[0], "sh_arch_%s_title", hex8);
+            out->string_texts[out->nstrings] = _strdup(title);
+            if (!out->string_texts[out->nstrings]) { free(def_name); sh_sdk_archetype_row_free(out); return 0; }
+            snprintf(title_tag, sizeof title_tag, "#str_%s", out->string_keys[out->nstrings]);
+            out->nstrings++;
+        }
+
+        if (cat_override[0]) {
+            if (!_strnicmp(cat_override, "#str_", 5)) {
+                snprintf(cat_tag, sizeof cat_tag, "%s", cat_override);
+            } else {
+                snprintf(out->string_keys[out->nstrings], sizeof out->string_keys[0], "sh_arch_%s_cat", hex8);
+                out->string_texts[out->nstrings] = _strdup(cat_override);
+                if (!out->string_texts[out->nstrings]) { free(def_name); sh_sdk_archetype_row_free(out); return 0; }
+                snprintf(cat_tag, sizeof cat_tag, "#str_%s", out->string_keys[out->nstrings]);
+                out->nstrings++;
+            }
+        }
+    }
+
+    if (!sh_sdk_archetype_emit_toybox(arch, def_name, title_tag, cat_tag[0] ? cat_tag : NULL,
+                                      icon_override[0] ? icon_override : NULL, &out->row_text, NULL)) {
+        free(def_name);
+        sh_sdk_archetype_row_free(out);
+        return 0;
+    }
+    free(def_name);
+    return 1;
 }

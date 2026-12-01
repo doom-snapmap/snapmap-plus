@@ -15,6 +15,7 @@
 #include "sdk_logic_node.h"
 #include "sdkparse.h"
 #include "sdkvalues.h"
+#include "modserve.h"
 
 /* The offset of the type folder after "generated/decls/" in `path`, or -1. */
 static long type_at(const char *path)
@@ -159,4 +160,132 @@ int sh_sdk_serve_compile(const char *path, const char *text, size_t len, char **
                          size_t why_len)
 {
     return sh_sdk_build_compile(path, text, len, out, out_len, why, why_len, NULL, NULL, 1);
+}
+
+void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *default_category_tag,
+                        const char *request, const char *text, size_t len,
+                        sh_modserve_gen_add_decl_fn add_decl,
+                        sh_modserve_gen_add_string_fn add_string, void *ctx)
+{
+    char kind[64];
+    (void)salt;
+    (void)mod_name;
+    (void)default_category_tag;
+    if (!request || !text || !len || !add_decl) return;
+    if (!sdk_first_type(text, len, kind, sizeof kind)) return;
+
+    if (!strcmp(kind, "logic_node")) {
+        sh_logic_node_result res;
+        char why[256] = "";
+        int r = sh_sdk_logic_node_build(request, text, len, 0, &res, why, sizeof why, NULL);
+        if (r == SH_LOOK_CHANGED) {
+            size_t i, total_needs = 1 + res.ninputs + res.noutputs;
+            const char **nt = (const char **)calloc(total_needs, sizeof *nt);
+            const char **nn = (const char **)calloc(total_needs, sizeof *nn);
+            size_t ni = 0;
+            sh_sdk_logic_node_register_runtime(&res);
+
+            for (i = 0; i < res.ninputs; i++) {
+                char req_buf[256];
+                sh_modserve_gen_decl d;
+                const char *pin_nt = "entityDef";
+                const char *pin_nn = res.inputs[i].def_name;
+                snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", res.inputs[i].def_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.inputs[i].def_text;
+                (void)add_decl(ctx, &d);
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/snapeditorentitydef/%s.decl", res.inputs[i].sedef_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.inputs[i].sedef_text;
+                d.need_types = &pin_nt;
+                d.need_names = &pin_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+                if (nt && nn && ni < total_needs) {
+                    nt[ni] = "snapEditorEntityDef";
+                    nn[ni] = res.inputs[i].sedef_name;
+                    ni++;
+                }
+            }
+
+            for (i = 0; i < res.noutputs; i++) {
+                char req_buf[256];
+                sh_modserve_gen_decl d;
+                const char *pin_nt = "entityDef";
+                const char *pin_nn = res.outputs[i].def_name;
+                snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", res.outputs[i].def_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.outputs[i].def_text;
+                (void)add_decl(ctx, &d);
+
+                snprintf(req_buf, sizeof req_buf, "generated/decls/snapeditorentitydef/%s.decl", res.outputs[i].sedef_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.outputs[i].sedef_text;
+                d.need_types = &pin_nt;
+                d.need_names = &pin_nn;
+                d.need_count = 1;
+                (void)add_decl(ctx, &d);
+                if (nt && nn && ni < total_needs) {
+                    nt[ni] = "snapEditorEntityDef";
+                    nn[ni] = res.outputs[i].sedef_name;
+                    ni++;
+                }
+            }
+
+            if (nt && nn && ni < total_needs) {
+                nt[ni] = "entityDef";
+                nn[ni] = res.node_type;
+                ni++;
+            }
+
+            {
+                char req_buf[256];
+                sh_modserve_gen_decl d;
+                snprintf(req_buf, sizeof req_buf, "generated/decls/snapeditorentitydef/%s.decl", res.node_type);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.row_sedef_text;
+                d.need_types = nt;
+                d.need_names = nn;
+                d.need_count = (int)ni;
+                (void)add_decl(ctx, &d);
+            }
+
+            if (add_string) {
+                for (i = 0; i < res.nstrings; i++)
+                    (void)add_string(ctx, res.strings[i].key, res.strings[i].text);
+            }
+            free(nt);
+            free(nn);
+        }
+        sh_sdk_logic_node_free(&res);
+        return;
+    }
+
+    {
+        sh_sdk_archetype_row row;
+        if (sh_sdk_archetype_build_toybox_row(request, text, len, &row)) {
+            const char *nt = "entityDef";
+            const char *nn = row.def_name;
+            sh_modserve_gen_decl d;
+            int i;
+            memset(&d, 0, sizeof d);
+            d.request = row.row_request;
+            d.text = row.row_text;
+            d.need_types = &nt;
+            d.need_names = &nn;
+            d.need_count = 1;
+            (void)add_decl(ctx, &d);
+            if (add_string) {
+                for (i = 0; i < row.nstrings; i++)
+                    (void)add_string(ctx, row.string_keys[i], row.string_texts[i]);
+            }
+            sh_sdk_archetype_row_free(&row);
+        }
+    }
 }

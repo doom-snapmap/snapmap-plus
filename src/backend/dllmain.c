@@ -246,6 +246,8 @@ static void install_features(const sig_result *results, size_t db)
     /* A mod's material, effect and environment are served as the Graphics SDK compiles them (sdk.h): a look, values
      * that change, an effect's fx decl, an environment's env decl. */
     sh_modserve_set_material_filter(sh_sdk_serve_compile);
+    /* Custom logic_node and Level 1 archetype entityDefs synthesize their Toybox rows, pins, and #str_ labels. */
+    sh_modserve_set_entity_rows_provider(sh_sdk_entity_rows);
     /* What the product derives itself is registered by every pass as a mod's own decl is. */
     sh_modserve_set_product_owner(sh_modprog_owns);
     /* and a look's derived images are served wherever their material has compiled, with no pointer */

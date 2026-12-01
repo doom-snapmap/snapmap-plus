@@ -8,6 +8,8 @@
 
 #include "modlook.h"
 
+struct sh_modserve_gen_decl;
+
 /* Compiles one decl; `path`'s type folder decides the kind. *notes and *needs (when non-NULL) are NULL or malloc'd:
  * one line per thing drawn differently from asked, and one `type name` line per decl reached but not named. */
 int sh_sdk_compile(const char *path, const char *text, size_t len, char **out, size_t *out_len, char *why,
@@ -24,5 +26,12 @@ int sh_sdk_serve_compile(const char *path, const char *text, size_t len, char **
 
 /* The decl name a path names (after generated/decls/<type>/, without .decl), malloc'd, or NULL. */
 char *sh_sdk_decl_name(const char *path);
+
+/* Modserve entity-row provider (modserve.h sh_modserve_set_entity_rows_provider): synthesizes Toybox
+ * snapEditorEntityDef rows, logic-node pin decls, and #str_ labels for SDK entityDef files. */
+void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *default_category_tag,
+                        const char *request, const char *text, size_t len,
+                        int (*add_decl)(void *ctx, const struct sh_modserve_gen_decl *decl),
+                        int (*add_string)(void *ctx, const char *key, const char *text), void *ctx);
 
 #endif /* SNAPMAP_PLUS_SDK_H */

@@ -22,15 +22,22 @@
 #define TRACKED_PLAYING_MAX 256
 #define TRACKED_OBJ_MAX     64
 
+typedef struct ent_voice_link {
+    uint32_t voice_id;
+    uint32_t spawn_id;
+} ent_voice_link;
+
 static const sh_script_audio_engine *g_ae;
-static int      g_audio_registered;
-static uint32_t g_tracked_playing[TRACKED_PLAYING_MAX];
-static int      g_ntracked_playing;
-static uint64_t g_tracked_objs[TRACKED_OBJ_MAX];
-static int      g_ntracked_objs;
-static void   **g_pcm_cb_slots; /* [0]=Execute, [1]=GetFormat, [2]=GetGain */
-static int      g_pcm_cb_owned;
-static int      g_sysbank_loaded;
+static int            g_audio_registered;
+static uint32_t       g_tracked_playing[TRACKED_PLAYING_MAX];
+static int            g_ntracked_playing;
+static uint64_t       g_tracked_objs[TRACKED_OBJ_MAX];
+static int            g_ntracked_objs;
+static ent_voice_link g_ent_voices[SH_AUDIO_MIXER_MAX_VOICES];
+static int            g_nent_voices;
+static void         **g_pcm_cb_slots; /* [0]=Execute, [1]=GetFormat, [2]=GetGain */
+static int            g_pcm_cb_owned;
+static int            g_sysbank_loaded;
 
 static int mixer_ensure_ready(void);
 static uint32_t mixer_post_event(uint32_t event_id, uint64_t game_obj);
@@ -178,9 +185,47 @@ static int mixer_set_position(uint64_t game_obj, const float pos[3], const float
     return (g_ae && g_ae->set_position) ? g_ae->set_position(game_obj, pos, fwd, up) : 0;
 }
 
+static void track_ent_voice(uint32_t voice_id, uint32_t spawn_id)
+{
+    int i;
+    if (!voice_id || spawn_id == SH_SCRIPT_SPAWN_ID_NONE) return;
+    for (i = 0; i < g_nent_voices; i++) {
+        if (g_ent_voices[i].voice_id == voice_id) {
+            g_ent_voices[i].spawn_id = spawn_id;
+            return;
+        }
+    }
+    if (g_nent_voices < SH_AUDIO_MIXER_MAX_VOICES) {
+        g_ent_voices[g_nent_voices].voice_id = voice_id;
+        g_ent_voices[g_nent_voices].spawn_id = spawn_id;
+        g_nent_voices++;
+    }
+}
+
+void sh_script_audio_tick(void)
+{
+    const sh_script_engine *se = sh_script_api_engine();
+    int i = 0;
+    sh_audio_mixer_reclaim();
+    while (i < g_nent_voices) {
+        if (!sh_audio_mixer_is_playing(g_ent_voices[i].voice_id)) {
+            g_ent_voices[i] = g_ent_voices[--g_nent_voices];
+            continue;
+        }
+        if (se && se->resolve && se->origin) {
+            void *ent = se->resolve(g_ent_voices[i].spawn_id);
+            float pos[3];
+            if (ent && se->origin(ent, pos))
+                (void)sh_audio_mixer_set_voice_position(g_ent_voices[i].voice_id, pos);
+        }
+        i++;
+    }
+}
+
 void sh_script_audio_reset(void)
 {
     int i;
+    g_nent_voices = 0;
     /* Tear down all software-mixed voices, their Wwise playing IDs, and temp 3D game objects first. */
     sh_audio_mixer_reset();
     if (g_ae && g_ae->stop_playing) {
@@ -367,11 +412,29 @@ static int l_audio_pcm_available(lua_State *L)
     return 1;
 }
 
+static void apply_entity_3d_opt(void *ent, sh_audio_play_opts *opts, uint32_t *out_spawn_id)
+{
+    const sh_script_engine *se = sh_script_api_engine();
+    if (out_spawn_id) *out_spawn_id = SH_SCRIPT_SPAWN_ID_NONE;
+    opts->is_3d = 1;
+    /* Props, logic nodes, and lights are often unregistered in Wwise's game-object registry.
+     * Prefer a mixer-owned 3D game object placed at the entity's live position and track it each tick. */
+    if (se && se->origin && se->origin(ent, opts->pos)) {
+        opts->has_pos = 1;
+        opts->game_obj = 0;
+        if (out_spawn_id && se->spawn_id)
+            *out_spawn_id = se->spawn_id(ent);
+    } else {
+        opts->game_obj = resolve_entity_obj(ent);
+    }
+}
+
 static int l_audio_play_wav(lua_State *L)
 {
     const char *path = sh_script_api_check_text(L, 1, "audio.play_wav", "path", 240);
     const char *salt = sh_script_salt(L);
     sh_audio_play_opts opts;
+    uint32_t track_sid = SH_SCRIPT_SPAWN_ID_NONE;
     uint8_t *bytes = NULL;
     size_t len = 0;
     sh_audio_pcm pcm;
@@ -426,13 +489,7 @@ static int l_audio_play_wav(lua_State *L)
                 lua_pushinteger(L, 0);
                 return 1;
             }
-            opts.is_3d = 1;
-            opts.game_obj = resolve_entity_obj(ent);
-            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
-                const sh_script_engine *se = sh_script_api_engine();
-                if (se && se->origin && se->origin(ent, opts.pos))
-                    opts.has_pos = 1;
-            }
+            apply_entity_3d_opt(ent, &opts, &track_sid);
         }
         lua_pop(L, 1);
     }
@@ -460,6 +517,7 @@ static int l_audio_play_wav(lua_State *L)
     }
 
     voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    if (voice_id && track_sid != SH_SCRIPT_SPAWN_ID_NONE) track_ent_voice(voice_id, track_sid);
     lua_pushinteger(L, (lua_Integer)voice_id);
     return 1;
 }
@@ -469,6 +527,7 @@ static int l_audio_play_speech(lua_State *L)
     const char *name = sh_script_api_check_text(L, 1, "audio.play_speech", "name", 200);
     const char *salt = sh_script_salt(L);
     sh_audio_play_opts opts;
+    uint32_t track_sid = SH_SCRIPT_SPAWN_ID_NONE;
     uint8_t *bytes = NULL;
     size_t len = 0;
     int from_engine = 0;
@@ -512,13 +571,7 @@ static int l_audio_play_speech(lua_State *L)
                 lua_pushinteger(L, 0);
                 return 1;
             }
-            opts.is_3d = 1;
-            opts.game_obj = resolve_entity_obj(ent);
-            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
-                const sh_script_engine *se = sh_script_api_engine();
-                if (se && se->origin && se->origin(ent, opts.pos))
-                    opts.has_pos = 1;
-            }
+            apply_entity_3d_opt(ent, &opts, &track_sid);
         }
         lua_pop(L, 1);
     }
@@ -559,6 +612,7 @@ static int l_audio_play_speech(lua_State *L)
     }
 
     voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    if (voice_id && track_sid != SH_SCRIPT_SPAWN_ID_NONE) track_ent_voice(voice_id, track_sid);
     lua_pushinteger(L, (lua_Integer)voice_id);
     return 1;
 }
@@ -570,6 +624,7 @@ static int l_audio_speak(lua_State *L)
     const char *salt = sh_script_salt(L);
     sh_speech_spec spec;
     sh_audio_play_opts opts;
+    uint32_t track_sid = SH_SCRIPT_SPAWN_ID_NONE;
     char key[65];
     char why[256];
     char cache_dir[MAX_PATH];
@@ -660,13 +715,7 @@ static int l_audio_speak(lua_State *L)
                 lua_pushinteger(L, 0);
                 return 1;
             }
-            opts.is_3d = 1;
-            opts.game_obj = resolve_entity_obj(ent);
-            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
-                const sh_script_engine *se = sh_script_api_engine();
-                if (se && se->origin && se->origin(ent, opts.pos))
-                    opts.has_pos = 1;
-            }
+            apply_entity_3d_opt(ent, &opts, &track_sid);
         }
         lua_pop(L, 1);
     }
@@ -717,6 +766,7 @@ static int l_audio_speak(lua_State *L)
     }
 
     voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    if (voice_id && track_sid != SH_SCRIPT_SPAWN_ID_NONE) track_ent_voice(voice_id, track_sid);
     lua_pushinteger(L, (lua_Integer)voice_id);
     return 1;
 }

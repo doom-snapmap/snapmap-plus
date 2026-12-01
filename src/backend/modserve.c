@@ -276,6 +276,13 @@ static unsigned char *ms_file_raw(const ms_file *f, size_t *len);
 static int ms_product_request(const char *request);
 static int ms_write_served(const char *path, const unsigned char *bytes, size_t len);
 static void ms_script_node_row(ms_index *x, ms_bundle *b);
+static void ms_sdk_entity_rows(ms_index *x, ms_bundle *b);
+static sh_modserve_entity_rows_fn volatile g_entity_rows_provider;
+
+void sh_modserve_set_entity_rows_provider(sh_modserve_entity_rows_fn fn)
+{
+    InterlockedExchangePointer((PVOID volatile *)&g_entity_rows_provider, (PVOID)fn);
+}
 static void ms_req_index(ms_index *x, const ms_index *old);
 static int ms_req_conflicts(ms_index *x);
 static int ms_standin_supplement(const ms_index *x, int b);
@@ -1258,6 +1265,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                      (unsigned long long)f->size);
     }
     if (script_node && !b->cause) ms_script_node_row(x, b);
+    if (!b->cause) ms_sdk_entity_rows(x, b);
 }
 
 /* ------------------------------------------------------------------ the Script node row */
@@ -1300,24 +1308,24 @@ static void ms_text_jstr(ms_text *t, const char *s)
     }
 }
 
-/* The row's English strings joined into the bundle's "extra" strings.en
- * (strids.c reads them there), each only where the author has not written
- * that key. */
-static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node_row *row)
+static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
+                                      const char *const *keys, const char *const *texts, int count)
 {
     ms_text ins = { NULL, 0, 0, 0 }, out = { NULL, 0, 0, 0 };
     const char *e = b->extra, *at = NULL;
     const char *pre = "", *post = "";
     int i, n = 0;
-    char probe[80];
-    for (i = 0; i < row->nstrings; ++i) {
-        _snprintf_s(probe, sizeof probe, _TRUNCATE, "\"%s\"", row->string_key[i]);
+    char probe[128];
+    if (!keys || !texts || count <= 0) return;
+    for (i = 0; i < count; ++i) {
+        if (!keys[i] || !keys[i][0] || !texts[i]) continue;
+        _snprintf_s(probe, sizeof probe, _TRUNCATE, "\"%s\"", keys[i]);
         if (e && strstr(e, probe)) continue;
         if (n++) ms_text_put(&ins, ",", 1);
         ms_text_put(&ins, "\"", 1);
-        ms_text_jstr(&ins, row->string_key[i]);
+        ms_text_jstr(&ins, keys[i]);
         ms_text_put(&ins, "\":\"", 3);
-        ms_text_jstr(&ins, row->string_text[i]);
+        ms_text_jstr(&ins, texts[i]);
         ms_text_put(&ins, "\"", 1);
     }
     if (!n || ins.oom) { free(ins.p); return; }
@@ -1334,7 +1342,6 @@ static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node
             if (!strcmp(key, "strings")) { sv = v; sve = ve; }
         }
         if (!sv) {
-            /* No strings yet: a member of their own before the closing brace. */
             const char *close = e + strlen(e);
             while (close > e && close[-1] != '}') --close;
             if (close <= e) { free(ins.p); return; }
@@ -1342,7 +1349,7 @@ static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node
             pre = ms_jws(e + 1, at) < at ? ",\"strings\":{\"en\":{" : "\"strings\":{\"en\":{";
             post = "}}";
         } else if (*sv != '{') {
-            ms_log("bundle '%s': its \"strings\" is not an object, so its Script node has no title", b->id);
+            ms_log("bundle '%s': its \"strings\" is not an object, so generated row titles were skipped", b->id);
             free(ins.p);
             return;
         } else {
@@ -1360,7 +1367,7 @@ static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node
                 pre = "\"en\":{";
                 post = *ms_jws(at, sve) == '}' ? "}" : "},";
             } else {
-                ms_log("bundle '%s': its \"strings\".\"en\" is not an object, so its Script node has no title", b->id);
+                ms_log("bundle '%s': its \"strings\".\"en\" is not an object, so generated row titles were skipped", b->id);
                 free(ins.p);
                 return;
             }
@@ -1373,22 +1380,47 @@ static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node
     }
     free(ins.p);
     if (!out.oom && out.p) b->extra = ms_strndup(x, out.p, out.n);
-    else ms_log("bundle '%s': out of memory naming its Script node", b->id);
+    else ms_log("bundle '%s': out of memory naming generated rows", b->id);
     free(out.p);
 }
 
-/* One generated decl of the row as a served file of the bundle: its bytes
- * written once under cache\served\files\ by their own hash, as rewritten
- * files are (ms_serve_rewritten), so every reader opens it from disk. */
-static int ms_add_generated(ms_index *x, ms_bundle *b, const char *request, const char *text, const char *need_type,
-                            const char *need_name)
+/* The row's English strings joined into the bundle's "extra" strings.en
+ * (strids.c reads them there), each only where the author has not written
+ * that key. */
+static void ms_extra_add_strings(ms_index *x, ms_bundle *b, const sh_script_node_row *row)
+{
+    const char *keys[SH_SCRIPT_NODE_ROW_STRINGS];
+    const char *texts[SH_SCRIPT_NODE_ROW_STRINGS];
+    int i;
+    for (i = 0; i < row->nstrings && i < SH_SCRIPT_NODE_ROW_STRINGS; ++i) {
+        keys[i] = row->string_key[i];
+        texts[i] = row->string_text[i];
+    }
+    ms_extra_add_string_pairs(x, b, keys, texts, i);
+}
+
+/* One generated decl as a served file of the bundle: its bytes written once under
+ * cache\served\files\ by their own hash, as rewritten files are (ms_serve_rewritten),
+ * so every reader opens it from disk. */
+static int ms_add_generated_needs(ms_index *x, ms_bundle *b, const char *request, const char *text,
+                                  const char *const *need_types, const char *const *need_names, int need_count)
 {
     char *path, blob[SH_MB_HASH_HEX + 1], *p;
-    const char *rest = request + 16, *slash = strchr(rest, '/');
-    size_t len = strlen(text), n = strlen(rest);
+    const char *rest, *slash;
+    size_t len, n;
     const char *type;
     ms_file *f;
-    if (strncmp(request, "generated/decls/", 16) || !slash || n < 6) return 0;
+    int i;
+    if (!request || !text || strncmp(request, "generated/decls/", 16)) return 0;
+    rest = request + 16;
+    slash = strchr(rest, '/');
+    len = strlen(text);
+    n = strlen(rest);
+    if (!slash || n < 6) return 0;
+    /* Do not overwrite a hand-authored or earlier-generated file at the same request path in this bundle. */
+    for (i = b->first_file; i < x->nfiles; ++i) {
+        if (x->files[i].request && !_stricmp(x->files[i].request, request)) return 1;
+    }
     sh_mb_sha256_hex(text, len, blob);
     if (!(path = sh_textf("%s\\served\\files\\%.16s.decl", x->cache, blob))) return 0;
     for (p = path; *p; ++p) if (*p == '/') *p = '\\';
@@ -1415,19 +1447,33 @@ static int ms_add_generated(ms_index *x, ms_bundle *b, const char *request, cons
     f->is_sedef = f->rank == SH_MODSERVE_RANK_SEDEF;
     f->alt_of = -1;
     f->need_first = x->nneeds;
-    if (need_type) {
-        char *nn = ms_strdup(x, need_name);
-        if (!nn || !ms_grow((void **)&x->needs, &x->cneeds, x->nneeds + 1, sizeof(ms_need))) return 0;
+    f->need_count = 0;
+    for (i = 0; i < need_count; ++i) {
+        char *nn;
+        const char *nt;
+        if (!need_types || !need_names || !need_types[i] || !need_names[i] || !need_names[i][0]) continue;
+        nn = ms_strdup(x, need_names[i]);
+        nt = ms_strdup(x, need_types[i]);
+        if (!nn || !nt || !ms_grow((void **)&x->needs, &x->cneeds, x->nneeds + 1, sizeof(ms_need))) return 0;
         ms_lower(nn);
-        x->needs[x->nneeds].type = need_type;
+        x->needs[x->nneeds].type = nt;
         x->needs[x->nneeds].name = nn;
         x->needs[x->nneeds].file = -1;
         x->needs[x->nneeds].blocked = NULL;
         x->nneeds++;
-        f->need_count = 1;
+        f->need_count++;
     }
     x->nfiles++;
+    if (f->is_sedef && !f->is_shadow) b->has_rows = 1;
     return 1;
+}
+
+static int ms_add_generated(ms_index *x, ms_bundle *b, const char *request, const char *text, const char *need_type,
+                            const char *need_name)
+{
+    if (need_type && need_name)
+        return ms_add_generated_needs(x, b, request, text, &need_type, &need_name, 1);
+    return ms_add_generated_needs(x, b, request, text, NULL, NULL, 0);
 }
 
 /* A mod whose scripts register an input serves its Script node row (script_node.h): the entityDef
@@ -1457,6 +1503,97 @@ static void ms_script_node_row(ms_index *x, ms_bundle *b)
         ms_extra_add_strings(x, b, &row);
     }
     sh_script_node_row_free(&row);
+}
+
+typedef struct ms_sdk_rows_ctx {
+    ms_index   *x;
+    ms_bundle  *b;
+    char      **keys;
+    char      **texts;
+    int         nstrings;
+    int         cstrings;
+} ms_sdk_rows_ctx;
+
+static int ms_sdk_rows_add_decl(void *vctx, const sh_modserve_gen_decl *decl)
+{
+    ms_sdk_rows_ctx *ctx = (ms_sdk_rows_ctx *)vctx;
+    if (!ctx || !decl || !decl->request || !decl->text) return 0;
+    return ms_add_generated_needs(ctx->x, ctx->b, decl->request, decl->text,
+                                  decl->need_types, decl->need_names, decl->need_count);
+}
+
+static int ms_sdk_rows_add_string(void *vctx, const char *key, const char *text)
+{
+    ms_sdk_rows_ctx *ctx = (ms_sdk_rows_ctx *)vctx;
+    char *kc, *tc;
+    if (!ctx || !key || !key[0] || !text) return 0;
+    if (ctx->nstrings == ctx->cstrings) {
+        int nc = ctx->cstrings ? ctx->cstrings * 2 : 16;
+        char **nk = (char **)realloc(ctx->keys, (size_t)nc * sizeof *nk);
+        char **nt = nk ? (char **)realloc(ctx->texts, (size_t)nc * sizeof *nt) : NULL;
+        if (!nk || !nt) {
+            if (nk) ctx->keys = nk;
+            return 0;
+        }
+        ctx->keys = nk;
+        ctx->texts = nt;
+        ctx->cstrings = nc;
+    }
+    kc = _strdup(key);
+    tc = _strdup(text);
+    if (!kc || !tc) { free(kc); free(tc); return 0; }
+    ctx->keys[ctx->nstrings] = kc;
+    ctx->texts[ctx->nstrings] = tc;
+    ctx->nstrings++;
+    return 1;
+}
+
+static void ms_sdk_entity_rows(ms_index *x, ms_bundle *b)
+{
+    sh_modserve_entity_rows_fn fn = (sh_modserve_entity_rows_fn)InterlockedCompareExchangePointer(
+        (PVOID volatile *)&g_entity_rows_provider, NULL, NULL);
+    int orig_end, i;
+    char category[96];
+    ms_sdk_rows_ctx ctx;
+    if (!fn || !x || !b || !b->id || !b->id[0] || !x->cache || !x->cache[0]) return;
+    orig_end = b->first_file + b->file_count;
+    if (orig_end > x->nfiles) orig_end = x->nfiles;
+    ms_row_category(x, b, category, sizeof category);
+    memset(&ctx, 0, sizeof ctx);
+    ctx.x = x;
+    ctx.b = b;
+    for (i = b->first_file; i < orig_end; ++i) {
+        /* Copy fields before callbacks because ms_add_generated_needs may realloc x->files. */
+        const char *req = x->files[i].request;
+        const char *disk = x->files[i].disk;
+        const char *ptype = x->files[i].ptype;
+        uint64_t fsize = x->files[i].size;
+        int skip = !x->files[i].is_decl || x->files[i].is_shadow || x->files[i].stock ||
+                   !ptype || strcmp(ptype, "entityDef") != 0 || !req || !disk ||
+                   fsize == 0 || fsize > 512 * 1024;
+        unsigned char *raw;
+        size_t len = 0;
+        if (skip) continue;
+        raw = ms_read_whole(disk, 512 * 1024, &len);
+        if (!raw || !len) {
+            if (raw) HeapFree(GetProcessHeap(), 0, raw);
+            continue;
+        }
+        fn(b->id, b->name, category, req, (const char *)raw, len,
+           ms_sdk_rows_add_decl, ms_sdk_rows_add_string, &ctx);
+        HeapFree(GetProcessHeap(), 0, raw);
+    }
+    b->file_count = x->nfiles - b->first_file;
+    if (ctx.nstrings > 0) {
+        ms_extra_add_string_pairs(x, b, (const char *const *)ctx.keys,
+                                  (const char *const *)ctx.texts, ctx.nstrings);
+    }
+    for (i = 0; i < ctx.nstrings; ++i) {
+        free(ctx.keys[i]);
+        free(ctx.texts[i]);
+    }
+    free(ctx.keys);
+    free(ctx.texts);
 }
 
 /* "<name>.staging-<pid>" or "<name>.old-<pid>", the suffix last (modlibrary.c's

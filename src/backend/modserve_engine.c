@@ -2208,6 +2208,8 @@ int sh_modserve_scope_apply(const char *phase)
     }
     memset(&r, 0, sizeof r);
     memset(&g, 0, sizeof g);
+    (void)sh_strids_scope_check();
+    (void)sh_strids_refresh_pending();
     held = sh_modserve_requirements_held();
     if (held) (void)sh_modserve_requirements_apply(me_gate_ops(), phase, &g);
     if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;

@@ -417,6 +417,29 @@ int sh_audio_mixer_set_pitch(uint32_t voice_id, float pitch)
     return ok;
 }
 
+int sh_audio_mixer_set_voice_position(uint32_t voice_id, const float pos[3])
+{
+    static const float k_def_fwd[3] = { 1.0f, 0.0f, 0.0f };
+    static const float k_def_up[3]  = { 0.0f, 0.0f, 1.0f };
+    const sh_audio_mixer_backend *be;
+    uint64_t obj = 0;
+    int i;
+    if (!voice_id || !pos) return 0;
+    mixer_lock();
+    be = g_be;
+    for (i = 0; i < SH_AUDIO_MIXER_MAX_VOICES; i++) {
+        if (g_voices[i].voice_id == voice_id &&
+            g_voices[i].is_3d &&
+            (g_voices[i].state == VOICE_PLAYING || g_voices[i].state == VOICE_FADING || g_voices[i].state == VOICE_PENDING)) {
+            obj = g_voices[i].temp_game_obj;
+            break;
+        }
+    }
+    mixer_unlock();
+    if (!obj || !be || !be->set_position) return 0;
+    return be->set_position(obj, pos, k_def_fwd, k_def_up);
+}
+
 int sh_audio_mixer_is_playing(uint32_t voice_id)
 {
     int i, playing = 0;

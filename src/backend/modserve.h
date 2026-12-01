@@ -993,6 +993,26 @@ typedef int (*sh_modserve_material_fn)(const char *path, const char *text, size_
                                        char *why, size_t why_len);
 void sh_modserve_set_material_filter(sh_modserve_material_fn fn);
 
+/* Optional Toybox row / pin / string synthesizer for SDK entityDef decls (`type logic_node`, Level 1
+ * archetypes). Called during index build for each non-shadow, non-stock entityDef file in an admitted bundle. */
+typedef struct sh_modserve_gen_decl {
+    const char        *request;
+    const char        *text;
+    const char *const *need_types;
+    const char *const *need_names;
+    int                need_count;
+} sh_modserve_gen_decl;
+
+typedef int (*sh_modserve_gen_add_decl_fn)(void *ctx, const sh_modserve_gen_decl *decl);
+typedef int (*sh_modserve_gen_add_string_fn)(void *ctx, const char *key, const char *text);
+typedef void (*sh_modserve_entity_rows_fn)(const char *salt, const char *mod_name,
+                                           const char *default_category_tag,
+                                           const char *request, const char *text, size_t len,
+                                           sh_modserve_gen_add_decl_fn add_decl,
+                                           sh_modserve_gen_add_string_fn add_string,
+                                           void *ctx);
+void sh_modserve_set_entity_rows_provider(sh_modserve_entity_rows_fn fn);
+
 /* Which requests the product derives itself (modprog.h sh_modprog_owns, set by the backend before the first index): a
  * stock pointer to such a decl restores a name no archive lists, so every pass registers it as it registers a mod's
  * own decls. Unset (the native tests), the name alone decides (SH_MB_PRODUCT_ROOT, modbundle.h sh_mb_product_decl). */

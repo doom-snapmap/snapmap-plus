@@ -84,4 +84,19 @@ int sh_sdk_archetype_emit_toybox(const sh_sdk_archetype *arch, const char *entit
                                  const char *display_name, const char *category_override,
                                  const char *icon_override, char **out, size_t *out_len);
 
+/* Extract the Toybox row decl and localized English string pairs for a Level 1 archetype entityDef
+ * when `toybox` is enabled on the archetype. Returns 1 if a row was produced, 0 otherwise. */
+typedef struct sh_sdk_archetype_row {
+    char  def_name[192];
+    char  row_request[256];
+    char *row_text;
+    char  string_keys[2][96];
+    char *string_texts[2];
+    int   nstrings;
+} sh_sdk_archetype_row;
+
+int  sh_sdk_archetype_build_toybox_row(const char *path, const char *text, size_t len,
+                                       sh_sdk_archetype_row *out);
+void sh_sdk_archetype_row_free(sh_sdk_archetype_row *row);
+
 #endif /* SNAPMAP_PLUS_SDK_ARCHETYPES_H */

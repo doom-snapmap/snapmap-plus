@@ -85,6 +85,7 @@ typedef struct sh_logic_node_result {
  * and updates the in-memory runtime metadata registry. */
 int  sh_sdk_logic_node_build(const char *path, const char *text, size_t len, int register_decls,
                              sh_logic_node_result *out, char *why, size_t why_len, char **needs);
+void sh_sdk_logic_node_register_runtime(const sh_logic_node_result *res);
 void sh_sdk_logic_node_free(sh_logic_node_result *res);
 
 /* Entry point used by sdk.c (`sh_sdk_compile` / `sh_sdk_build_compile`).
