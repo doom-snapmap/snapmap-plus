@@ -13,6 +13,7 @@ static const sh_script_api_row k_api_audio[] = {
     { "set_position", l_audio_set_position, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },
     { "pcm_available", l_audio_pcm_available, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "play_wav", l_audio_play_wav, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },
+    { "play_speech", l_audio_play_speech, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },
     { "stop_voice", l_audio_stop_voice, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },
     { "stop_all_voices", l_audio_stop_all_voices, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },
     { "set_voice_volume", l_audio_set_voice_volume, SH_SCRIPT_API_FIELD, SH_API_NS_AUDIO, SH_API_REALM_CLIENT, SH_API_TEARDOWN_AUDIO, 1, SH_API_NO_UPVALUE },

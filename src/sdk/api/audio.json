@@ -153,6 +153,18 @@
       "doc": "Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space."
     },
     {
+      "name": "audio.play_speech", "form": "field", "c": "l_audio_play_speech",
+      "args": [
+        { "name": "name", "type": "string", "doc": "Name of a baked type speech decl (with or without .wav/.decl extension)." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist." }
+      ],
+      "returns": [
+        { "type": "integer", "doc": "A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed." }
+      ],
+      "realm": "client", "teardown": "audio", "since": 1,
+      "doc": "Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS."
+    },
+    {
       "name": "audio.stop_voice", "form": "field", "c": "l_audio_stop_voice",
       "args": [
         { "name": "voice_id", "type": "integer", "doc": "A voice id returned by audio.play_wav." },

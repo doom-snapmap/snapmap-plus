@@ -1275,6 +1275,13 @@ function audio.pcm_available() end
 ---@return integer # A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed.
 function audio.play_wav(path, opts) end
 
+---Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS.
+---Realm: client. Leaves behind: audio.
+---@param name string Name of a baked type speech decl (with or without .wav/.decl extension).
+---@param opts? table Optional playback settings: volume, pitch, loop, position (vec3), entity, min_dist, max_dist.
+---@return integer # A voice id for audio.stop_voice and audio.set_voice_volume; 0 when playback failed.
+function audio.play_speech(name, opts) end
+
 ---Stops one software-mixed voice, with an optional fade-out.
 ---Realm: client. Leaves behind: audio.
 ---@param voice_id integer A voice id returned by audio.play_wav.

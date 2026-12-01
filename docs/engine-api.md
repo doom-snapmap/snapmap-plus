@@ -192,6 +192,7 @@ Plays and controls the game's sound through its Wwise audio engine; every sound 
 | `audio.set_position(source, position [, forward [, up]])` | `boolean` | client | audio | Places a sound source at a world position and orientation. |
 | `audio.pcm_available()` | `boolean` | client | none | Reports whether the game's audio-input (PCM) seam is available. |
 | `audio.play_wav(path [, opts])` | `integer` | client | audio | Decodes and plays a mod .wav file through the software PCM mixer, in 2D or 3D space. |
+| `audio.play_speech(name [, opts])` | `integer` | client | audio | Plays a Refresh-baked type speech decl as pure PCM through the software mixer, with zero runtime TTS. |
 | `audio.stop_voice(voice_id [, fade_ms])` | `boolean` | client | audio | Stops one software-mixed voice, with an optional fade-out. |
 | `audio.stop_all_voices([fade_ms])` | `boolean` | client | audio | Stops every active software-mixed voice. |
 | `audio.set_voice_volume(voice_id, volume)` | `boolean` | client | audio | Changes the volume of a playing software-mixed voice. |

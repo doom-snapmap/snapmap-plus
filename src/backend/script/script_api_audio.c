@@ -11,6 +11,7 @@
 #include "../audio_decode.h"
 #include "../audio_mixer.h"
 #include "../audio_sysbank.h"
+#include "../sdk_speech.h"
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
@@ -442,6 +443,105 @@ static int l_audio_play_wav(lua_State *L)
 
     dec = sh_audio_decode(bytes, len, &pcm);
     if (g_ae->free_asset) g_ae->free_asset(bytes);
+    else free(bytes);
+
+    if (dec != SH_AUDIO_DECODE_OK) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    voice_id = sh_audio_mixer_play_pcm_take(pcm.samples, pcm.frame_count, pcm.sample_rate, pcm.channels, &opts);
+    lua_pushinteger(L, (lua_Integer)voice_id);
+    return 1;
+}
+
+static int l_audio_play_speech(lua_State *L)
+{
+    const char *name = sh_script_api_check_text(L, 1, "audio.play_speech", "name", 200);
+    const char *salt = sh_script_salt(L);
+    sh_audio_play_opts opts;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    int from_engine = 0;
+    sh_audio_pcm pcm;
+    int dec;
+    uint32_t voice_id = 0;
+
+    memset(&opts, 0, sizeof opts);
+    opts.volume = 1.0f;
+    opts.pitch = 1.0f;
+
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "volume");
+        if (!lua_isnil(L, -1)) opts.volume = (float)sh_script_api_check_number(L, -1, "audio.play_speech", "volume");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "pitch");
+        if (!lua_isnil(L, -1)) opts.pitch = (float)sh_script_api_check_number(L, -1, "audio.play_speech", "pitch");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "loop");
+        if (!lua_isnil(L, -1)) opts.loop = lua_toboolean(L, -1) ? 1 : 0;
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "min_dist");
+        if (!lua_isnil(L, -1)) opts.min_dist = (float)sh_script_api_check_number(L, -1, "audio.play_speech", "min_dist");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "max_dist");
+        if (!lua_isnil(L, -1)) opts.max_dist = (float)sh_script_api_check_number(L, -1, "audio.play_speech", "max_dist");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "position");
+        if (!lua_isnil(L, -1)) {
+            sh_script_api_check_vec(L, -1, "audio.play_speech", "position", opts.pos);
+            opts.is_3d = 1;
+            opts.has_pos = 1;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "entity");
+        if (!lua_isnil(L, -1)) {
+            void *ent = sh_script_api_entity(L, -1, "audio.play_speech", NULL);
+            if (!ent) {
+                lua_pop(L, 1);
+                lua_pushinteger(L, 0);
+                return 1;
+            }
+            opts.is_3d = 1;
+            opts.game_obj = resolve_entity_obj(ent);
+            if (!opts.has_pos && opts.game_obj == SH_AUDIO_GAMEOBJ_ENT0) {
+                const sh_script_engine *se = sh_script_api_engine();
+                if (se && se->origin && se->origin(ent, opts.pos))
+                    opts.has_pos = 1;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    if (!salt || !salt[0]) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+
+    if (!sh_sdk_speech_lookup(salt, name, &bytes, &len)) {
+        char wav_name[240];
+        size_t nlen = strlen(name);
+        if (nlen > 4 && _stricmp(name + nlen - 4, ".wav") == 0)
+            _snprintf_s(wav_name, sizeof wav_name, _TRUNCATE, "%s", name);
+        else if (nlen > 5 && _stricmp(name + nlen - 5, ".decl") == 0)
+            _snprintf_s(wav_name, sizeof wav_name, _TRUNCATE, "%.*s.wav", (int)(nlen - 5), name);
+        else
+            _snprintf_s(wav_name, sizeof wav_name, _TRUNCATE, "%s.wav", name);
+
+        if (!g_ae || !g_ae->read_asset || !g_ae->read_asset(salt, wav_name, &bytes, &len) || !bytes || len == 0) {
+            if (bytes) {
+                if (g_ae && g_ae->free_asset) g_ae->free_asset(bytes);
+                else free(bytes);
+            }
+            lua_pushinteger(L, 0);
+            return 1;
+        }
+        from_engine = 1;
+    }
+
+    dec = sh_audio_decode(bytes, len, &pcm);
+    if (from_engine && g_ae && g_ae->free_asset) g_ae->free_asset(bytes);
     else free(bytes);
 
     if (dec != SH_AUDIO_DECODE_OK) {
