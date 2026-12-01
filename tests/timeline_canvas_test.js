@@ -323,11 +323,27 @@ function openOnCanvas(eid, json) {
   check(/'timeline_canvas\.js'\)/.test(embed), 'embed-page.ps1 bundles timeline_canvas.js into the DLL page');
   check((page.match(/class="pane-splitter"/g) || []).length === 4 && between(page, 'id="tlEditor"', 'id="panel-mods"').indexOf('pane-splitter') < 0,
         'the inspector drawer is not a pane splitter; the page keeps four');
-  for (const id of ['tlUndoBtn', 'tlRedoBtn', 'tlSnapBtn', 'tlLayoutBtn', 'tlFitBtn', 'tlInspectorBtn', 'tlCanvas', 'tlWorld', 'tlOverlay', 'tlMarquee', 'tlInspector', 'tlBody'])
+  for (const id of ['tlUndoBtn', 'tlRedoBtn', 'tlSnapBtn', 'tlLayoutBtn', 'tlFitBtn', 'tlInspectorBtn', 'tlCanvas', 'tlWorld', 'tlOverlay', 'tlMarquee', 'tlInspSplitter', 'tlInspector', 'tlBody', 'tlInspFoot'])
     check(page.indexOf('id="' + id + '"') > 0, 'the editor has #' + id);
+  check(page.indexOf('class="ev-del icon-button"') < 0, 'top-right X delete button removed from Event Call inspector');
+  check(page.indexOf('id="tlSetTime"') > 0 && page.indexOf('placeholder="e.g. +500 or -250"') > 0,
+        'multi-select has both Set time field and +500/-250 Shift time field');
+  check(page.indexOf('tlDisconnectWires') > 0 && page.indexOf('tlAddEventToSel') > 0,
+        'multi-wire and multi-entity inspector actions are wired');
   check(page.indexOf("id=\"tlRunsOn\"") > 0 && page.indexOf("id=\"tlUseSelection\"") > 0 && page.indexOf('class="combo grow"><input type="text" id="tlRunsOn"') > 0,
         'the entity inspector keeps the Runs on combo and Use current selection');
   check(page.indexOf("tlRevertPending = true;") > 0, 'Revert replaces the model and its history');
+
+  // setTimes pure helper: exact set, blank Immediate, negative and NaN refusal.
+  const ms = model([{ entity: 'a', events: [ev('100'), ev('250')] }], {});
+  tc.prepare(ms);
+  const cids = [ms.tabs[0].events[0].cid, ms.tabs[0].events[1].cid];
+  check(tc.setTimes(ms, cids, '500').ok && ms.tabs[0].events[0].time === '500' && ms.tabs[0].events[1].time === '500',
+        'setTimes assigns one exact time to all selected calls');
+  check(tc.setTimes(ms, cids, '').ok && ms.tabs[0].events[0].time === '' && ms.tabs[0].events[1].time === '',
+        'setTimes accepts blank to clear to Immediate');
+  check(!tc.setTimes(ms, cids, '-5').ok && !tc.setTimes(ms, cids, 'abc').ok,
+        'setTimes refuses negative and non-numeric values');
 }
 
 /* ---- the list's pending-changes icon ---- */

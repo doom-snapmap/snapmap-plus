@@ -225,6 +225,25 @@ var timelineCanvas = (function () {
     return { ok: true, changed: plan.length };
   }
 
+  // Set all given calls' times to one exact value (blank clears to Immediate).
+  function setTimes(model, cids, value) {
+    var v = timeStr(value);
+    if (v !== '') {
+      if (!NUM_RE.test(v)) return { ok: false, err: 'nan', changed: 0 };
+      if (v.charAt(0) === '-') return { ok: false, err: 'negative', changed: 0 };
+    }
+    var changed = 0;
+    for (var i = 0; i < cids.length; i++) {
+      var f = findEvent(model, cids[i]);
+      if (!f) continue;
+      if (timeStr(f.ev.time) !== v) {
+        f.ev.time = v;
+        changed++;
+      }
+    }
+    return { ok: true, changed: changed };
+  }
+
   // ---- layout ----
   function autoLayout(model) {
     var L = LAYOUT;
@@ -452,7 +471,7 @@ var timelineCanvas = (function () {
     var doc = host.doc;
     var els = {};
     var view = { zoom: 1, panX: 0, panY: 0 };
-    var sel = { nodes: [], wire: null };
+    var sel = { nodes: [], wire: null, wires: [] };
     var snapOn = true, inspectorOpen = true, needsFit = false, fitOpening = false;
     var history = createHistory(200);
     var drag = null, editingTime = null;
@@ -489,7 +508,7 @@ var timelineCanvas = (function () {
         var o = portPos(m, tab.cid, 'out');
         for (var j = 0; j < tab.events.length; j++) {
           var ev = tab.events[j], e = portPos(m, ev.cid, 'in'), d = wirePath(o.x, o.y, e.x, e.y);
-          h += '<g class="tl-wire-g tl-lane-' + (t % LANES) + (sel.wire === ev.cid ? ' selected' : '') + '" data-wire="' + esc(ev.cid) + '">'
+          h += '<g class="tl-wire-g tl-lane-' + (t % LANES) + (sel.wires.indexOf(ev.cid) >= 0 ? ' selected' : '') + '" data-wire="' + esc(ev.cid) + '">'
              + '<path class="tl-wire-hit" d="' + d + '"></path><path class="tl-wire" d="' + d + '"></path></g>';
         }
       }
@@ -578,9 +597,11 @@ var timelineCanvas = (function () {
       for (var i = 0; i < sel.nodes.length; i++) set[sel.nodes[i]] = true;
       var nodes = els.tlWorld.querySelectorAll('.tl-node');
       for (var n = 0; n < nodes.length; n++) nodes[n].classList.toggle('selected', !!set[nodes[n].getAttribute('data-cid')]);
+      var wset = {};
+      for (var wi = 0; wi < sel.wires.length; wi++) wset[sel.wires[wi]] = true;
       var wires = els.tlWorld.querySelectorAll('.tl-wire-g');
-      for (var w = 0; w < wires.length; w++) wires[w].classList.toggle('selected', wires[w].getAttribute('data-wire') === sel.wire);
-      if (els.tlCanvas) els.tlCanvas.classList.toggle('tl-has-sel', sel.nodes.length > 0 || !!sel.wire);
+      for (var w = 0; w < wires.length; w++) wires[w].classList.toggle('selected', !!wset[wires[w].getAttribute('data-wire')]);
+      if (els.tlCanvas) els.tlCanvas.classList.toggle('tl-has-sel', sel.nodes.length > 0 || sel.wires.length > 0);
     }
     function updateToolbar() {
       if (els.tlUndoBtn) els.tlUndoBtn.disabled = !history.canUndo();
@@ -595,17 +616,30 @@ var timelineCanvas = (function () {
     }
 
     // ---- selection ----
+    function normWires(wireOrWires) {
+      var arr = Array.isArray(wireOrWires) ? wireOrWires : (wireOrWires ? [wireOrWires] : []);
+      var out = [];
+      for (var i = 0; i < arr.length; i++) if (arr[i] && out.indexOf(arr[i]) < 0) out.push(arr[i]);
+      return out;
+    }
     function pruneSelection() {
       var m = model();
-      if (!m) { sel = { nodes: [], wire: null }; return; }
+      if (!m) { sel = { nodes: [], wire: null, wires: [] }; return; }
       sel.nodes = sel.nodes.filter(function (c) { return exists(m, c); });
-      if (sel.wire) { var f = findEvent(m, sel.wire); if (!f || !f.tab) sel.wire = null; }
+      sel.wires = (sel.wires || []).filter(function (c) { var f = findEvent(m, c); return !!(f && f.tab); });
+      sel.wire = sel.wires.length ? sel.wires[0] : null;
     }
     function setSelection(nodes, wire, quiet) {
       var before = JSON.stringify(sel);
-      sel = { nodes: nodes.slice(), wire: wire || null };
+      var ws = normWires(wire);
+      sel = { nodes: nodes.slice(), wire: ws.length ? ws[0] : null, wires: ws };
       paintSelection();
       if (!quiet && JSON.stringify(sel) !== before) host.selectionChanged();
+    }
+    function toggleWire(evCid) {
+      var list = sel.wires.slice(), i = list.indexOf(evCid);
+      if (i >= 0) list.splice(i, 1); else list.push(evCid);
+      setSelection([], list);
     }
     function isSelected(cid) { return sel.nodes.indexOf(cid) >= 0; }
     function selectOnly(cid, opts) {
@@ -628,6 +662,15 @@ var timelineCanvas = (function () {
       var m = model();
       if (!m) return { kind: 'none' };
       pruneSelection();
+      if (sel.wires.length > 1) {
+        var wList = [];
+        for (var wi = 0; wi < sel.wires.length; wi++) {
+          var wf = findEvent(m, sel.wires[wi]);
+          if (wf && wf.tab) wList.push({ ev: wf.ev, tab: wf.tab, tabIdx: wf.tabIdx });
+        }
+        if (wList.length > 1) return { kind: 'wires', wires: wList };
+        if (wList.length === 1) return { kind: 'event', ev: wList[0].ev, tab: wList[0].tab, tabIdx: wList[0].tabIdx, wire: true };
+      }
       if (sel.wire) {
         var w = findEvent(m, sel.wire);
         if (w) return { kind: 'event', ev: w.ev, tab: w.tab, tabIdx: w.tabIdx, wire: true };
@@ -682,7 +725,7 @@ var timelineCanvas = (function () {
       return commit(null, function (m) {
         var p = pt || nextEntitySlot(m);
         var tab = addEntity(m, snapPt(p.x), snapPt(p.y));
-        sel = { nodes: [tab.cid], wire: null };
+        sel = { nodes: [tab.cid], wire: null, wires: [] };
         return tab;
       });
     }
@@ -691,19 +734,35 @@ var timelineCanvas = (function () {
         var t = tabCid ? findTab(m, tabCid) : null, p = pt;
         if (!p) p = t ? nextEventSlot(m, t.tab) : { x: m.root.x + SIZE.root.w + LAYOUT.colGap, y: nextEntitySlot(m).y };
         var ev = addEvent(m, t ? t.tab.cid : null, snapPt(p.x), snapPt(p.y));
-        sel = { nodes: [ev.cid], wire: null };
+        sel = { nodes: [ev.cid], wire: null, wires: [] };
         return ev;
+      });
+    }
+    function addEventToMany(tabCids) {
+      var list = (tabCids || []).filter(Boolean);
+      if (!list.length) return [];
+      return commit(null, function (m) {
+        var created = [];
+        for (var i = 0; i < list.length; i++) {
+          var t = findTab(m, list[i]);
+          if (!t) continue;
+          var p = nextEventSlot(m, t.tab);
+          var ev = addEvent(m, t.tab.cid, snapPt(p.x), snapPt(p.y));
+          if (ev) created.push(ev.cid);
+        }
+        if (created.length) sel = { nodes: created.slice(), wire: null, wires: [] };
+        return created;
       });
     }
     function remove(cids) {
       cids = (cids || []).filter(function (c) { return c !== 'root'; });
       if (!cids.length) return 0;
-      return commit(null, function (m) { var n = removeNodes(m, cids); sel = { nodes: [], wire: null }; return n; });
+      return commit(null, function (m) { var n = removeNodes(m, cids); sel = { nodes: [], wire: null, wires: [] }; return n; });
     }
     function duplicate(cids) {
       cids = (cids || []).filter(function (c) { return c !== 'root'; });
       if (!cids.length) return [];
-      return commit(null, function (m) { var out = duplicateNodes(m, cids, GRID * 2, GRID * 2); sel = { nodes: out, wire: null }; return out; });
+      return commit(null, function (m) { var out = duplicateNodes(m, cids, GRID * 2, GRID * 2); sel = { nodes: out, wire: null, wires: [] }; return out; });
     }
     function disconnectAll(cids) {
       var m = model();
@@ -711,20 +770,26 @@ var timelineCanvas = (function () {
       if (!live.length) return 0;
       return commit(null, function (mm) {
         for (var i = 0; i < live.length; i++) disconnect(mm, live[i]);
-        sel = { nodes: live.slice(), wire: null };
+        sel = { nodes: live.slice(), wire: null, wires: [] };
         return live.length;
       });
     }
     function connectTo(evCid, tabCid) {
       var m = model(), f = findEvent(m, evCid);
       if (!f || (f.tab && f.tab.cid === tabCid)) return false;
-      return commit(null, function (mm) { var ok = connect(mm, evCid, tabCid); sel = { nodes: [evCid], wire: null }; return ok; });
+      return commit(null, function (mm) { var ok = connect(mm, evCid, tabCid); sel = { nodes: [evCid], wire: null, wires: [] }; return ok; });
     }
     function shiftSelected(delta) {
       var cids = selectedEvents(), m = model();
       var dry = shiftTimes(JSON.parse(snapshot(m)), cids, delta);
       if (!dry.ok || !dry.changed) return dry;
       return commit(null, function (mm) { return shiftTimes(mm, cids, delta); });
+    }
+    function setSelectedTime(value) {
+      var cids = selectedEvents(), m = model();
+      var dry = setTimes(JSON.parse(snapshot(m)), cids, value);
+      if (!dry.ok || !dry.changed) return dry;
+      return commit(null, function (mm) { return setTimes(mm, cids, value); });
     }
     function setEventTime(cid, value) {
       var m = model(), f = findEvent(m, cid);
@@ -737,7 +802,7 @@ var timelineCanvas = (function () {
       fit(true);
     }
     function deleteSelection() {
-      if (sel.wire) return disconnectAll([sel.wire]) > 0;
+      if (sel.wires.length) return disconnectAll(sel.wires) > 0;
       return remove(sel.nodes) > 0;
     }
 
@@ -776,12 +841,12 @@ var timelineCanvas = (function () {
       if (opts && opts.layout) applyLayout(m, opts.layout); else autoLayout(m);
       history.reset();
       editingTime = null; drag = null;
-      sel = { nodes: [], wire: null };
+      sel = { nodes: [], wire: null, wires: [] };
       if (opts && opts.view) { view = { zoom: opts.view.zoom, panX: opts.view.panX, panY: opts.view.panY }; render(); }
       else { render(); fit(true); }
     }
     function unload() {
-      history.reset(); sel = { nodes: [], wire: null }; drag = null; editingTime = null;
+      history.reset(); sel = { nodes: [], wire: null, wires: [] }; drag = null; editingTime = null;
       if (els.tlWorld) els.tlWorld.innerHTML = '';
       updateToolbar();
     }
@@ -802,7 +867,12 @@ var timelineCanvas = (function () {
         return;
       }
       if (node) { pressNode(node.getAttribute('data-cid'), e); return; }
-      if (wire) { setSelection([], wire.getAttribute('data-wire')); return; }
+      if (wire) {
+        var wCid = wire.getAttribute('data-wire');
+        if (e.shiftKey) toggleWire(wCid);
+        else setSelection([], wCid);
+        return;
+      }
       if (e.shiftKey) { drag = { kind: 'marquee', a: p, b: p, base: sel.nodes.slice(), moved: false }; return; }
       drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, px: view.panX, py: view.panY, moved: false, clear: true };
     }
@@ -963,8 +1033,13 @@ var timelineCanvas = (function () {
         }
       } else if (wire) {
         var wcid = wire.getAttribute('data-wire');
-        setSelection([], wcid);
-        items.push({ label: 'Disconnect', fn: function () { disconnectAll([wcid]); } });
+        if (sel.wires.length > 1 && sel.wires.indexOf(wcid) >= 0) {
+          var wAll = sel.wires.slice();
+          items.push({ label: 'Disconnect Wires (' + wAll.length + ')', fn: function () { disconnectAll(wAll); } });
+        } else {
+          setSelection([], wcid);
+          items.push({ label: 'Disconnect', fn: function () { disconnectAll([wcid]); } });
+        }
       } else {
         items.push({ label: 'Add Entity', fn: function () { addEntityAt({ x: wp.x, y: wp.y - PORT_Y }); } });
         items.push({ label: 'Add Event Call', fn: function () { addEventTo(null, { x: wp.x, y: wp.y - PORT_Y }); } });
@@ -1011,7 +1086,7 @@ var timelineCanvas = (function () {
       if (ctrl && !e.altKey && (k === 'z' || k === 'Z') && !e.shiftKey) { undo(); return true; }
       if (ctrl && !e.altKey && ((k === 'y' || k === 'Y') || ((k === 'z' || k === 'Z') && e.shiftKey))) { redo(); return true; }
       if (k === 'Delete' || k === 'Backspace') { deleteSelection(); return true; }
-      if (k === 'Escape' && (sel.nodes.length || sel.wire)) { setSelection([], null); return true; }
+      if (k === 'Escape' && (sel.nodes.length || sel.wires.length)) { setSelection([], null); return true; }
       if (ctrl && (k === 'a' || k === 'A')) { setSelection(nodeRects(model()).map(function (r) { return r.cid; }).filter(function (c) { return c !== 'root'; }), null); return true; }
       return false;
     }
@@ -1019,12 +1094,12 @@ var timelineCanvas = (function () {
     return {
       mount: mount, load: load, unload: unload, render: render, inspect: inspect,
       select: function (cid, opts) { selectOnly(cid, opts); }, clear: function () { setSelection([], null); },
-      selection: function () { return { nodes: sel.nodes.slice(), wire: sel.wire }; },
+      selection: function () { return { nodes: sel.nodes.slice(), wire: sel.wire, wires: sel.wires.slice() }; },
       setSelection: function (nodes, wire) { setSelection(nodes || [], wire || null); },
       checkpoint: checkpoint, breakCoalesce: breakCoalesce, undo: undo, redo: redo,
       canUndo: function () { return history.canUndo(); }, canRedo: function () { return history.canRedo(); },
-      addEntity: function () { return addEntityAt(null); }, addEventTo: addEventTo, remove: remove, duplicate: duplicate,
-      disconnect: disconnectAll, connect: connectTo, shiftSelected: shiftSelected, setEventTime: setEventTime,
+      addEntity: function () { return addEntityAt(null); }, addEventTo: addEventTo, addEventToMany: addEventToMany, remove: remove, duplicate: duplicate,
+      disconnect: disconnectAll, connect: connectTo, shiftSelected: shiftSelected, setSelectedTime: setSelectedTime, setEventTime: setEventTime,
       autoLayout: layoutAll, fit: fit, centerOn: centerOn, getView: getView, setView: setView,
       setInspector: setInspector, inspectorOpen: function () { return inspectorOpen; },
       snapEnabled: function () { return snapOn; }, setSnap: function (on) { snapOn = !!on; updateToolbar(); },
@@ -1038,7 +1113,7 @@ var timelineCanvas = (function () {
     addTime: addTime, chronoOrder: chronoOrder, nodeKind: nodeKind, prepare: prepare, eachEvent: eachEvent,
     findEvent: findEvent, findTab: findTab, nodeObj: nodeObj, connect: connect, disconnect: disconnect,
     addEntity: addEntity, addEvent: addEvent, removeNodes: removeNodes, duplicateNodes: duplicateNodes,
-    groupDrag: groupDrag, shiftTimes: shiftTimes, autoLayout: autoLayout, nodeRects: nodeRects,
+    groupDrag: groupDrag, shiftTimes: shiftTimes, setTimes: setTimes, autoLayout: autoLayout, nodeRects: nodeRects,
     rectsOverlap: rectsOverlap, captureLayout: captureLayout, applyLayout: applyLayout, zoomAt: zoomAt,
     fitView: fitView, openView: openView, wirePath: wirePath, portPos: portPos, argSummary: argSummary, summary: summary,
     chronoRank: chronoRank, contentKey: contentKey, snapshot: snapshot, restore: restore,

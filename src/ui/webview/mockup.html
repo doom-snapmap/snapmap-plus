@@ -78,6 +78,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path><path d="M17 21v-8H7v8"></path><path d="M7 3v5h8"></path></symbol>
   <symbol id="icon-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></symbol>
   <symbol id="icon-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.751a.53.53 0 0 1 .294.904l-3.738 3.644a2.12 2.12 0 0 0-.609 1.878l.882 5.146a.53.53 0 0 1-.769.559l-4.62-2.428a2.12 2.12 0 0 0-1.973 0L6.393 21.01a.53.53 0 0 1-.769-.559l.882-5.146a2.12 2.12 0 0 0-.609-1.878L2.159 9.783a.53.53 0 0 1 .294-.904l5.166-.751a2.12 2.12 0 0 0 1.595-1.16z"></path></symbol>
+  <symbol id="icon-trash-2" viewBox="0 0 24 24"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></symbol>
+  <symbol id="icon-unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><line x1="8" x2="8" y1="2" y2="5"></line><line x1="2" x2="5" y1="8" y2="8"></line><line x1="16" x2="16" y1="19" y2="22"></line><line x1="19" x2="22" y1="16" y2="16"></line></symbol>
+  <symbol id="icon-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect></symbol>
 </svg>
 <div class="app">
   <div class="menubar">
@@ -354,8 +357,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             <svg class="tl-overlay" id="tlOverlay" aria-hidden="true" focusable="false"></svg>
             <div class="tl-marquee" id="tlMarquee"></div>
           </div>
+          <div class="tl-insp-splitter" id="tlInspSplitter" role="separator" tabindex="0"
+               aria-label="Resize Timeline graph and Inspector" aria-orientation="vertical"
+               aria-valuemin="220" aria-valuemax="640" aria-valuenow="300"
+               title="Drag to resize Inspector; double-click to reset"></div>
           <aside class="tl-inspector" id="tlInspector" aria-label="Inspector">
             <div class="tl-inner-body" id="tlBody"></div>
+            <div class="tl-insp-foot" id="tlInspFoot"></div>
           </aside>
         </div>
       </div>
@@ -1531,33 +1539,38 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (type === 'int' || type === 'float') return 'a number';
     return null;
   }
-  // The event's description and its parameters'. Without one, the name and its parameters.
+  // The event's description and its parameters' with scannable visual hierarchy.
   function tlEventDescHtml(eventDef) {
     var def = eventCatalogByName[eventDef];
-    if (!def) return '<b>' + esc(eventDef || '') + '</b>';
+    if (!def) return '<div class="ev-doc"><div class="ev-doc-name">' + esc(eventDef || '') + '</div></div>';
     var doc = eventDocsByName[eventDef];
-    var s = '<b>' + esc(eventDef) + '</b>';
+    var s = '<div class="ev-doc"><div class="ev-doc-name">' + esc(eventDef) + '</div>';
     if (doc && doc.summary) {
-      s += ' &mdash; ' + esc(doc.summary);
-      for (var j = 0; j < def.args.length; j++) {
-        var an = (def.args[j].name && def.args[j].name.length) ? def.args[j].name : def.args[j].type;
-        var ad = (doc.args && doc.args[def.args[j].name]) || tlArgRole(def.args[j].name || '', def.args[j].type || '');
-        s += '<br>&nbsp;&nbsp;<b>' + esc(an) + '</b>' + (ad ? (' &mdash; ' + esc(ad)) : '');
+      s += '<div class="ev-doc-summary">' + esc(doc.summary) + '</div>';
+      if (def.args.length) {
+        s += '<div class="ev-doc-args">';
+        for (var j = 0; j < def.args.length; j++) {
+          var an = (def.args[j].name && def.args[j].name.length) ? def.args[j].name : def.args[j].type;
+          var ad = (doc.args && doc.args[def.args[j].name]) || tlArgRole(def.args[j].name || '', def.args[j].type || '');
+          s += '<div class="ev-doc-arg"><span class="ev-doc-arg-name">' + esc(an) + '</span>'
+             + (ad ? ('<span class="ev-doc-arg-desc">' + esc(ad) + '</span>') : '') + '</div>';
+        }
+        s += '</div>';
       }
     } else {
-      if (def.args.length === 0) s += ' &mdash; takes no parameters.';
+      if (def.args.length === 0) s += '<div class="ev-doc-summary">Takes no parameters.</div>';
       else {
-        var parts = [];
+        s += '<div class="ev-doc-args">';
         for (var k = 0; k < def.args.length; k++) {
           var an2 = (def.args[k].name && def.args[k].name.length) ? def.args[k].name : def.args[k].type;
           var role = tlArgRole(def.args[k].name || '', def.args[k].type || '');
-          var p = '<b>' + esc(an2) + '</b>';
-          if (role) p += ' = ' + esc(role);
-          parts.push(p);
+          s += '<div class="ev-doc-arg"><span class="ev-doc-arg-name">' + esc(an2) + '</span>'
+             + (role ? ('<span class="ev-doc-arg-desc">' + esc(role) + '</span>') : '') + '</div>';
         }
-        s += '&nbsp;&middot;&nbsp; ' + parts.join(',&nbsp; ');
+        s += '</div>';
       }
     }
+    s += '</div>';
     return s;
   }
   // The catalogue arrives after the first render of a timeline (it is requested
@@ -1920,6 +1933,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (editorEl) editorEl.style.display = 'none';
     if (emptyEl) { emptyEl.style.display = 'flex'; emptyEl.innerHTML = '<div>' + html + '</div>'; }
     if (bodyEl) bodyEl.innerHTML = '';
+    var footEl = document.getElementById('tlInspFoot');
+    if (footEl) footEl.innerHTML = '';
     if (typeof tlCanvas !== 'undefined' && tlCanvas) tlCanvas.unload();
   }
   // Keep the outgoing timeline's node positions and view for when it is opened again this session.
@@ -2034,14 +2049,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       +   '<dt>Entities</dt><dd>' + s.entities + '</dd>'
       +   '<dt>Event calls</dt><dd>' + s.calls + (s.loose ? ' <span class="tl-tag tl-tag-warn">' + s.loose + ' unconnected</span>' : '') + '</dd>'
       +   '<dt>Time span</dt><dd>' + (s.calls && s.hasSpan ? esc(s.min) + ' &rarr; ' + esc(s.max) + ' ms' : 'No events') + '</dd>'
-      + '</dl>'
-      + '<div class="tl-insp-actions"><button type="button" class="btn" id="tlAddEntity">+ Add Entity</button>'
-      + '<button type="button" class="btn" id="tlInspLayout">Auto-Layout</button></div>';
+      + '</dl>';
     var order = timelineCanvas.chronoRank(tlModel).list;
     h += '<div class="tl-insp-section">In firing order</div>';
     if (!order.length) {
-      h += '<div class="muted tl-insp-empty">' + (tlModel.tabs.length ? 'No event calls yet. Select an entity and press + Add Event Call.'
-                                                                        : 'No target entities yet. Press + Add Entity to choose what this timeline runs events on.') + '</div>';
+      h += '<div class="muted tl-insp-empty">' + (tlModel.tabs.length ? 'No event calls yet. Select an entity and press Add Event Call below.'
+                                                                        : 'No target entities yet. Press Add Entity below to choose what this timeline runs events on.') + '</div>';
     } else {
       h += '<div class="tl-chrono">';
       for (var i = 0; i < order.length; i++) h += tlChronoRow(order[i].ev, order[i].tab, order[i].t, true);
@@ -2061,9 +2074,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        +   '<button type="button" class="btn" id="tlUseSelection" title="Set Runs on to the entity currently selected in the SnapMap editor (must be exactly one)">Use current selection</button>'
        + '</div>'
        + '</div>'
-       + '<div class="muted" id="tlRunsOnNote" style="margin:2px 0 6px;">' + esc(tlRuntimeTargetNote(tab.entity)) + '</div>'
-       + '<div class="tl-insp-actions"><button type="button" class="btn" id="tlAddEventcall">+ Add Event Call</button>'
-       + '<button type="button" class="btn danger" id="tlRemoveEntity" title="Remove this entity and the event calls it runs">Remove Entity</button></div>';
+       + '<div class="muted" id="tlRunsOnNote" style="margin:2px 0 6px;">' + esc(tlRuntimeTargetNote(tab.entity)) + '</div>';
     var order = timelineCanvas.chronoOrder(tab.events);
     h += '<div class="tl-insp-section">Event calls (' + tab.events.length + ')</div>';
     if (!order.length) h += '<div class="muted tl-insp-empty">No event calls on this entity.</div>';
@@ -2084,8 +2095,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var status = tab ? '<span class="tl-insp-on" title="' + esc(tlEntityLabel(tab.entity)) + '">on ' + esc(tlTabLabel(tab)) + '</span>'
                      : '<span class="tl-tag tl-tag-warn">Unconnected</span>';
     var h = '<div class="event-row tl-insp-event" data-evcid="' + esc(ev.cid) + '">'
-       + '<div class="tl-insp-head"><span class="tl-insp-title">Event call</span>' + status
-       +   '<button type="button" class="ev-del icon-button" title="Remove event call" aria-label="Remove event call">' + iconSvg('x') + '</button></div>';
+       + '<div class="tl-insp-head"><span class="tl-insp-title">Event call</span>' + status + '</div>';
     if (!tab) h += '<div class="tl-insp-warn">Not saved into the map until it is wired to an entity. Drag from its left port onto an entity, or from an entity&rsquo;s right port onto it.</div>';
     h += '<div class="ev-top"><label for="tlEvTime">Time</label><input type="text" class="ev-time" id="tlEvTime" value="' + esc(String(ev.time)) + '" placeholder="Immediate" autocomplete="off" spellcheck="false"><span class="muted">ms</span></div>'
        + '<div class="tl-time-note" id="tlTimeNote">' + esc(tlTimeNote(ev.time)) + '</div>'
@@ -2105,9 +2115,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          + '</div>';
     }
     h += '</div>';
-    h += '<div class="tl-insp-actions"><button type="button" class="btn" id="tlDupEvent">Duplicate</button>'
-       + (tab ? '<button type="button" class="btn" id="tlDisconnectEvent" title="Detach this call from its entity; it stays on the canvas">Disconnect Wire</button>' : '')
-       + '<button type="button" class="btn danger" id="tlRemoveEvent">Remove Event</button></div>';
     return h;
   }
   function tlMultiInspectorHtml(ins) {
@@ -2117,27 +2124,82 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var h = tlInspectorHead('Selection', '<span class="badge">' + (n + e) + '</span>')
           + '<div class="tl-insp-name">' + esc(parts.join(' and ')) + ' selected</div>';
     if (n) {
-      h += '<div class="tl-insp-section">Shift times</div>'
-         + '<div class="ev-top"><label for="tlShiftDelta">&Delta;t</label><input type="text" id="tlShiftDelta" placeholder="e.g. 500 or -250" autocomplete="off" spellcheck="false" aria-label="Shift the selected times by this many milliseconds"><span class="muted">ms</span>'
-         + '<button type="button" class="btn" id="tlShiftApply">Apply</button></div>'
+      h += '<div class="tl-insp-section">Times</div>'
+         + '<div class="ev-top"><label for="tlSetTime">Set</label><input type="text" id="tlSetTime" placeholder="e.g. 500 or blank" autocomplete="off" spellcheck="false" aria-label="Set all selected event times in milliseconds"><span class="muted">ms</span>'
+         + '<button type="button" class="btn" id="tlSetApply" title="Set all selected event calls to this time (blank for Immediate)">Apply</button></div>'
+         + '<div class="ev-top"><label for="tlShiftDelta">Shift</label><input type="text" id="tlShiftDelta" placeholder="e.g. +500 or -250" autocomplete="off" spellcheck="false" aria-label="Shift the selected times by this many milliseconds"><span class="muted">ms</span>'
+         + '<button type="button" class="btn" id="tlShiftApply" title="Shift all selected event calls by this offset">Apply</button></div>'
          + '<div class="tl-time-note" id="tlShiftNote"></div>';
     }
-    h += '<div class="tl-insp-actions">'
-       + (ins.connected ? '<button type="button" class="btn" id="tlDisconnectSel">Disconnect Wires</button>' : '')
-       + '<button type="button" class="btn" id="tlDupSel">Duplicate</button>'
-       + '<button type="button" class="btn danger" id="tlDeleteSel">Delete Selected</button></div>';
     return h;
+  }
+  function tlWiresInspectorHtml(ins) {
+    var wires = ins.wires || [];
+    var h = tlInspectorHead('Wires', '<span class="badge">' + wires.length + '</span>')
+          + '<div class="tl-insp-name">' + wires.length + ' wire' + (wires.length === 1 ? '' : 's') + ' selected</div>'
+          + '<div class="tl-insp-section">Connections</div>'
+          + '<div class="tl-chrono">';
+    for (var i = 0; i < wires.length; i++) {
+      h += tlChronoRow(wires[i].ev, wires[i].tab, wires[i].tabIdx, true);
+    }
+    h += '</div>';
+    return h;
+  }
+  function tlIconBtn(id, icon, title, extraClass) {
+    return '<button type="button" class="btn icon icon-button' + (extraClass ? (' ' + extraClass) : '') + '" id="' + id + '" title="' + esc(title) + '" aria-label="' + esc(title) + '">' + iconSvg(icon) + '</button>';
+  }
+  function tlInspectorFootHtml(ins) {
+    if (ins.kind === 'entity') {
+      return tlIconBtn('tlRemoveEntity', 'trash-2', 'Remove this entity and the event calls it runs', 'danger')
+           + '<span class="tl-foot-spacer"></span>'
+           + tlIconBtn('tlAddEventcall', 'plus', 'Add event call to this entity');
+    }
+    if (ins.kind === 'event') {
+      return tlIconBtn('tlRemoveEvent', 'trash-2', 'Remove event call', 'danger')
+           + '<span class="tl-foot-spacer"></span>'
+           + (ins.tab ? tlIconBtn('tlDisconnectEvent', 'unlink', 'Disconnect wire (keep call on canvas)') : '')
+           + tlIconBtn('tlDupEvent', 'copy', 'Duplicate event call');
+    }
+    if (ins.kind === 'wires') {
+      return tlIconBtn('tlDisconnectWires', 'unlink', 'Disconnect selected wires (keep calls on canvas)', 'danger');
+    }
+    if (ins.kind === 'multi') {
+      return tlIconBtn('tlDeleteSel', 'trash-2', 'Delete selected nodes', 'danger')
+           + '<span class="tl-foot-spacer"></span>'
+           + (ins.connected ? tlIconBtn('tlDisconnectSel', 'unlink', 'Disconnect selected wires') : '')
+           + tlIconBtn('tlDupSel', 'copy', 'Duplicate selected nodes')
+           + (ins.tabs && ins.tabs.length ? tlIconBtn('tlAddEventToSel', 'plus', 'Add event call to each selected entity') : '');
+    }
+    return tlIconBtn('tlInspLayout', 'layout-grid', 'Auto-Layout graph')
+         + '<span class="tl-foot-spacer"></span>'
+         + tlIconBtn('tlAddEntity', 'plus', 'Add target entity');
   }
   function renderTlInspector() {
     var bodyEl = document.getElementById('tlBody'); if (!bodyEl || !tlModel) return;
+    var footEl = document.getElementById('tlInspFoot');
     var ins = tlCanvas.inspect();
     if ((ins.kind === 'entity' || ins.kind === 'event') && ins.tabIdx >= 0) tlModel.active = ins.tabIdx;
     var h;
     if (ins.kind === 'entity') h = tlEntityInspectorHtml(ins.tab, ins.tabIdx);
     else if (ins.kind === 'event') h = tlEventInspectorHtml(ins);
+    else if (ins.kind === 'wires') h = tlWiresInspectorHtml(ins);
     else if (ins.kind === 'multi') h = tlMultiInspectorHtml(ins);
     else h = tlRootInspectorHtml();
     bodyEl.innerHTML = h;
+    if (footEl) footEl.innerHTML = tlInspectorFootHtml(ins);
+  }
+  // Set every selected call to one exact time (blank clears to Immediate).
+  function tlApplySetTime() {
+    var inp = document.getElementById('tlSetTime'); if (!inp) return;
+    var v = inp.value.trim(), note = document.getElementById('tlShiftNote');
+    var r = tlCanvas.setSelectedTime(v);
+    if (!r.ok) {
+      if (note) note.textContent = r.err === 'negative' ? 'Time cannot be negative.'
+                                 : 'Enter a time in milliseconds, for example 500, or leave blank for Immediate.';
+      return;
+    }
+    var again = document.getElementById('tlSetTime'); if (again) again.value = v;
+    if (r.changed) toast('Set ' + r.changed + ' event call' + (r.changed === 1 ? '' : 's') + ' to ' + (v === '' ? 'Immediate' : (v + ' ms')), 'ok');
   }
   // Shift every selected call by one exact delta; refused when one would move before 0.
   function tlApplyShift() {
@@ -2147,7 +2209,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!r.ok) {
       if (note) note.textContent = r.err === 'negative' ? (r.count + ' of the selected event calls would move before 0 ms. Use a smaller shift.')
                                  : r.err === 'badTime' ? 'A selected event call has a time that is not a number. Correct it, then shift again.'
-                                 : 'Enter the shift in milliseconds, for example 500 or -250.';
+                                 : 'Enter an offset in milliseconds, for example +500 or -250.';
       return;
     }
     var again = document.getElementById('tlShiftDelta'); if (again) again.value = v;
@@ -7322,11 +7384,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (tlCanvas.onKey(e)) e.preventDefault();
   });
   // Inspector: Runs-on entity picker ("Use current selection" reads the live SnapMap editor selection),
-  // the event call's time, event and arguments, and the node actions.
+  // the event call's time, event and arguments, and the bottom-anchored icon actions.
   (function(){
+    var inspEl = document.getElementById('tlInspector');
     var bodyEl = document.getElementById('tlBody');
-    if (!bodyEl) return;
-    bodyEl.addEventListener('click', function(e){
+    if (!bodyEl || !inspEl) return;
+    inspEl.addEventListener('click', function(e){
       if (!tlModel) return;
       var btn = e.target.closest('button');
       var id = btn ? btn.id : '';
@@ -7362,17 +7425,110 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (ins.kind === 'event') {
         if (id === 'tlDupEvent') tlCanvas.duplicate([ins.ev.cid]);
         else if (id === 'tlDisconnectEvent') tlCanvas.disconnect([ins.ev.cid]);
-        else if (id === 'tlRemoveEvent' || btn.classList.contains('ev-del')) tlCanvas.remove([ins.ev.cid]);
+        else if (id === 'tlRemoveEvent') tlCanvas.remove([ins.ev.cid]);
+        return;
+      }
+      if (ins.kind === 'wires') {
+        if (id === 'tlDisconnectWires') tlCanvas.disconnect(ins.wires.map(function(w){ return w.ev.cid; }));
         return;
       }
       if (ins.kind === 'multi') {
         var picked = tlCanvas.selection().nodes;
-        if (id === 'tlShiftApply') tlApplyShift();
+        if (id === 'tlSetApply') tlApplySetTime();
+        else if (id === 'tlShiftApply') tlApplyShift();
         else if (id === 'tlDisconnectSel') tlCanvas.disconnect(ins.events.map(function(ev){ return ev.cid; }));
         else if (id === 'tlDupSel') tlCanvas.duplicate(picked);
+        else if (id === 'tlAddEventToSel') tlCanvas.addEventToMany(ins.tabs.map(function(t){ return t.cid; }));
         else if (id === 'tlDeleteSel') tlCanvas.remove(picked);
       }
     });
+    bodyEl.addEventListener('keydown', function(e){
+      if (e.key !== 'Enter' || !e.target) return;
+      if (e.target.id === 'tlSetTime') { e.preventDefault(); tlApplySetTime(); }
+      else if (e.target.id === 'tlShiftDelta') { e.preventDefault(); tlApplyShift(); }
+    });
+    // Resizable Timeline Inspector splitter: matches .pane-splitter drag/keyboard/dblclick behavior and
+    // persists its width across tab switches, inspector close/reopen, and reloads.
+    (function initTlInspectorSplitter(){
+      var splitter = document.getElementById('tlInspSplitter');
+      var editorEl = document.getElementById('tlEditor');
+      var stageEl = editorEl && editorEl.querySelector('.tl-stage');
+      if (!splitter || !editorEl || !stageEl) return;
+      var STORAGE_KEY = 'snapmap.tlInspectorWidth';
+      var MIN_W = 220, CANVAS_MIN = 220, DEFAULT_W = 300;
+      var savedW = null;
+      var dragState = null;
+      try {
+        var raw = window.localStorage && window.localStorage.getItem(STORAGE_KEY);
+        if (raw && /^\d+$/.test(raw)) savedW = parseInt(raw, 10);
+      } catch (ignore) {}
+      function maxWidth() {
+        var sw = stageEl.getBoundingClientRect().width;
+        if (!sw || sw <= 0) return 640;
+        return Math.max(MIN_W, Math.round(sw - CANVAS_MIN));
+      }
+      function applyWidth(px, persist) {
+        var mx = maxWidth();
+        var clamped = Math.max(MIN_W, Math.min(mx, Math.round(px)));
+        savedW = clamped;
+        editorEl.style.setProperty('--tl-insp-w', clamped + 'px');
+        splitter.setAttribute('aria-valuemin', String(MIN_W));
+        splitter.setAttribute('aria-valuemax', String(mx));
+        splitter.setAttribute('aria-valuenow', String(clamped));
+        if (persist) {
+          try { if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, String(clamped)); } catch (ignore) {}
+        }
+      }
+      function resetWidth() {
+        savedW = null;
+        editorEl.style.removeProperty('--tl-insp-w');
+        splitter.setAttribute('aria-valuenow', String(DEFAULT_W));
+        try { if (window.localStorage) window.localStorage.removeItem(STORAGE_KEY); } catch (ignore) {}
+      }
+      if (savedW !== null) {
+        editorEl.style.setProperty('--tl-insp-w', Math.max(MIN_W, savedW) + 'px');
+        splitter.setAttribute('aria-valuenow', String(Math.max(MIN_W, savedW)));
+      }
+      splitter.addEventListener('pointerdown', function(e){
+        if (e.button !== 0 || splitter.offsetWidth === 0) return;
+        e.preventDefault();
+        dragState = { pointer: e.pointerId, offset: e.clientX - splitter.getBoundingClientRect().left };
+        splitter.classList.add('dragging');
+        document.body.classList.add('pane-resizing');
+        splitter.setPointerCapture(e.pointerId);
+      });
+      splitter.addEventListener('pointermove', function(e){
+        if (!dragState || dragState.pointer !== e.pointerId) return;
+        var stageRight = stageEl.getBoundingClientRect().right;
+        var splitLeft = e.clientX - dragState.offset;
+        applyWidth(stageRight - (splitLeft + splitter.offsetWidth), false);
+      });
+      function endDrag(e){
+        if (!dragState || dragState.pointer !== e.pointerId) return;
+        dragState = null;
+        splitter.classList.remove('dragging');
+        document.body.classList.remove('pane-resizing');
+        try { splitter.releasePointerCapture(e.pointerId); } catch (ignore) {}
+        if (savedW !== null) applyWidth(savedW, true);
+      }
+      splitter.addEventListener('pointerup', endDrag);
+      splitter.addEventListener('pointercancel', endDrag);
+      splitter.addEventListener('dblclick', function(e){ e.preventDefault(); resetWidth(); });
+      splitter.addEventListener('keydown', function(e){
+        var cur = savedW !== null ? savedW : DEFAULT_W;
+        var mx = maxWidth();
+        if (e.key === 'ArrowLeft') cur += 16;
+        else if (e.key === 'ArrowRight') cur -= 16;
+        else if (e.key === 'Home') cur = mx;
+        else if (e.key === 'End') cur = MIN_W;
+        else return;
+        e.preventDefault();
+        applyWidth(cur, true);
+      });
+      window.addEventListener('resize', function(){
+        if (savedW !== null && stageEl.getBoundingClientRect().width > 0) applyWidth(savedW, false);
+      });
+    }());
     // Pick on mousedown before blur closes the combo. Typing updates only the local value
     // and filtered options so the input keeps focus and its cursor position.
     bodyEl.addEventListener('focusin', function(e){

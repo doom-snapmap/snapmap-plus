@@ -431,14 +431,22 @@
   .tl-root .tl-port:hover { background: var(--accent); }
   .tl-loose .tl-port { border-color: var(--warnText); }
   .tl-loose .tl-port:hover { background: var(--warnText); }
-  /* Inspector drawer: a fixed-width column, not a resizable pane. */
-  .tl-inspector { display: flex; flex-direction: column; width: 300px; flex: 0 0 300px; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--panel); }
-  .tl-editor.tl-insp-closed .tl-inspector { display: none; }
-  @media (max-width: 900px) { .tl-inspector { width: 260px; flex-basis: 260px; } }
-  .tl-inner-body { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px; }
+  /* Inspector drawer: resizable right column whose width persists across tabs and open/close. */
+  .tl-insp-splitter { position: relative; z-index: 7; width: 1px; flex: 0 0 1px; background: var(--border2); cursor: col-resize; touch-action: none; transition: background-color .12s ease, box-shadow .12s ease; }
+  .tl-insp-splitter::before { content: ""; position: absolute; top: 0; bottom: 0; left: -6px; right: -6px; }
+  .tl-insp-splitter:hover, .tl-insp-splitter:focus-visible, .tl-insp-splitter.dragging { background: var(--accent); box-shadow: -1px 0 var(--accent), 1px 0 var(--accent); }
+  .tl-insp-splitter:focus-visible { outline: none; }
+  .tl-inspector { display: flex; flex-direction: column; width: var(--tl-insp-w, 300px); flex: 0 0 var(--tl-insp-w, 300px); min-width: 0; min-height: 0; background: var(--panel); }
+  .tl-editor.tl-insp-closed .tl-inspector,
+  .tl-editor.tl-insp-closed .tl-insp-splitter { display: none; }
+  @media (max-width: 900px) { .tl-inspector { width: var(--tl-insp-w, 260px); flex-basis: var(--tl-insp-w, 260px); } }
+  .tl-inner-body { flex: 1 1 0; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px; }
+  .tl-insp-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--border); background: var(--chrome); }
+  .tl-insp-foot:empty { display: none; }
+  .tl-insp-foot .btn.icon { width: 28px; height: 28px; }
+  .tl-insp-foot .tl-foot-spacer { flex: 1 1 auto; }
   .tl-insp-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; }
   .tl-insp-title { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
-  .tl-insp-head .ev-del { margin-left: auto; }
   .tl-insp-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
   .tl-insp-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
   .tl-insp-section { margin-top: 4px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -462,14 +470,22 @@
   .tl-time-note:empty { display: none; }
   .tl-inspector .event-row { gap: 8px; padding: 0; border: 0; background: transparent; }
   .tl-inspector .ev-top { gap: 6px; }
-  .tl-inspector .ev-top > label { width: 34px; }
-  .tl-inspector .ev-top .ev-time, #tlShiftDelta { flex: 1; width: auto; min-width: 0; text-align: left; font-family: Consolas, "Courier New", monospace; }
+  .tl-inspector .ev-top > label { width: 36px; }
+  .tl-inspector .ev-top .ev-time, #tlShiftDelta, #tlSetTime { flex: 1; width: auto; min-width: 0; text-align: left; font-family: Consolas, "Courier New", monospace; }
   .tl-inspector .ev-top > .combo { min-width: 0; }
   .tl-inspector .ev-args-list, .tl-inspector .ev-args-list.muted { padding-left: 0; }
   .tl-inspector .ev-arg-row { flex-direction: column; align-items: stretch; gap: 3px; }
   .tl-inspector .ev-arg-row label { min-width: 0; }
   .tl-inspector .ev-arg-row input[type=checkbox].ev-arg-input { align-self: flex-start; }
-  .tl-inspector .combo-list { max-width: 280px; }
+  .tl-inspector .combo-list { max-width: calc(var(--tl-insp-w, 300px) - 20px); }
+  /* Event documentation hierarchy: distinct event title, calm summary, colored param names, muted param descriptions. */
+  .ev-doc { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; cursor: text; }
+  .ev-doc-name { font-family: Consolas, "Courier New", monospace; font-weight: 600; color: var(--tkKey); overflow-wrap: anywhere; }
+  .ev-doc-summary { color: color-mix(in srgb, var(--text) 86%, var(--muted)); line-height: 1.5; }
+  .ev-doc-args { display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px solid var(--border); }
+  .ev-doc-arg { display: flex; flex-direction: column; gap: 1px; padding-left: 6px; border-left: 2px solid var(--border2); }
+  .ev-doc-arg-name { font-family: Consolas, "Courier New", monospace; font-weight: 600; font-size: 10.5px; color: var(--tkBool); }
+  .ev-doc-arg-desc { color: var(--muted); font-size: 10.5px; line-height: 1.45; }
   /* The open timeline's clock icon while it has unsaved changes, on plain and selected rows. */
   .tl-item.tl-dirty .tree-icon, .tl-item.tl-dirty.selected .tree-icon { color: var(--warnText); }
   .event-list { display: flex; flex-direction: column; gap: 6px; }
