@@ -5,7 +5,15 @@
  * under "handsSubwebs". At serve time modserve composes every active mod's
  * fragments onto stock player/fp_hands_mp (and player/fp_hands_mp_d1) with
  * deterministic, non-colliding modelIndex remapping while keeping modelIndex 0
- * bound to the hands model and preserving all unrelated stock bytes verbatim. */
+ * bound to the hands model and preserving all unrelated stock bytes verbatim.
+ *
+ * A fragment holds: modelInfos (its models), states and scalars (names its subWebs
+ * use that the web does not declare yet), and subWebs. It writes no edge to another
+ * subWeb: the composer completes the weapon-switch edges of the whole web, from every
+ * subWeb's "bringdown" node to each added subWeb's "bringup" (and "bringup_intro"
+ * where it has one) and from each added subWeb's "bringdown" to every other subWeb,
+ * as the stock web links its own. Without them the engine finds no path to draw the
+ * weapon or to put it away. */
 #ifndef SNAPMAP_PLUS_HANDS_SUBWEB_H
 #define SNAPMAP_PLUS_HANDS_SUBWEB_H
 
@@ -45,6 +53,7 @@ typedef struct sh_hs_stats {
     int subwebs_before;
     int subwebs_added;
     int subwebs_skipped;
+    int switch_edges_added;    /* weapon-switch edges written between added subWebs and the rest */
 } sh_hs_stats;
 
 /* Parse a single hands_subweb fragment (bare animWeb or assignment-style).
@@ -70,12 +79,10 @@ void sh_hs_requests_free(char **requests, int count);
  * subWebs { subWeb "<name>" { ... } }) and assignment-style syntax (edit = {
  * modelInfos = { num = N; item[0] = { model = "..."; } } subWebs = { ... } }).
  * Leaves modelIndex 0 untouched, remaps fragment-local modelIndex 1..K to global
- * indices (reusing matching models), skips duplicate subweb names, and leaves
- * every stock byte outside the edited lists untouched.
- * Returns 1 on success with malloc'd *out and *out_len (NULL/0 if nothing changed
- * when nfragments == 0 or nothing added? Wait: always returns composed buffer on 1
- * if any addition occurred or copy if requested; returns 0 if stock could not be
- * parsed or no fragments, -1 on OOM). */
+ * indices (reusing matching models), skips duplicate subweb names, completes the
+ * weapon-switch edges (bare form), and leaves every other stock byte untouched.
+ * Returns 1 with the composed text in malloc'd *out (*out_len its length), 0 when
+ * the stock text is no hands web or no fragment was given, -1 when out of memory. */
 int  sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
                              const char *const *fragments, const size_t *frag_lens, int nfragments,
                              char **out, size_t *out_len, sh_hs_stats *stats);

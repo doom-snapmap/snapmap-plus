@@ -3,7 +3,10 @@
  * engine is handed.   served_cli root=<mods root> out=<list file> [doom=<install root>]
  * The list has one sorted line per request, "<request>\t<sha256 of the served bytes>\t<size>" (a sound bank under the
  * stem the index serves it as), and "!<folder>\t<cause>" per folder that does not build; two lists compare the engine's
- * view of two folders. Exit 0, 1 when a folder failed or a request did not open; nothing outside the root is written. */
+ * view of two folders. Exit 0, 1 when a folder failed or a request did not open; nothing outside the root is written.
+ * open=<request> to=<file> also writes the bytes the engine is handed for one request in a map that declares every
+ * built mod (a game file the product composes from the mods' parts, such as the player's hands animWeb, is served
+ * only to such a map, and needs doom= to read the stock text). */
 /* served_cli owners=<built mods root> <object> prints the builds that placing the object adds to a map. */
 #define WIN32_LEAN_AND_MEAN
 #include "heap_out.h"
@@ -113,6 +116,15 @@ static void add(char *text)
 
 static int cmp(const void *a, const void *b) { return strcmp(((const line *)a)->text, ((const line *)b)->text); }
 
+/* The hashes of the admitted builds, for a listing that declares them all. */
+typedef struct build_list { const char *hash[256]; int n; } build_list;
+static void build_seen(void *ctx, const char *id, const char *hash, int admitted, const char *cause, int files, int place)
+{
+    build_list *l = (build_list *)ctx;
+    (void)id; (void)cause; (void)files;
+    if (admitted && !place && hash && l->n < 256) l->hash[l->n++] = _strdup(hash);
+}
+
 static char *dupf(const char *fmt, const char *a, const char *b, const char *c)
 {
     size_t n = strlen(fmt) + strlen(a) + strlen(b ? b : "") + strlen(c ? c : "") + 1;
@@ -154,7 +166,7 @@ static int time_editor_plans(const char *root)
 
 int main(int argc, char **argv)
 {
-    const char *root = NULL, *out = NULL, *doom = NULL;
+    const char *root = NULL, *out = NULL, *doom = NULL, *open_request = NULL, *open_to = NULL;
     char pattern[MAX_PATH], **reqs = NULL;
     size_t nreq = 0, capreq = 0, i;
     WIN32_FIND_DATAA fd;
@@ -166,6 +178,8 @@ int main(int argc, char **argv)
         if (!strncmp(argv[k], "root=", 5)) root = argv[k] + 5;
         else if (!strncmp(argv[k], "out=", 4)) out = argv[k] + 4;
         else if (!strncmp(argv[k], "doom=", 5)) doom = argv[k] + 5;
+        else if (!strncmp(argv[k], "open=", 5)) open_request = argv[k] + 5;
+        else if (!strncmp(argv[k], "to=", 3)) open_to = argv[k] + 3;
         else if (argc == 3 && k == 1 && !strncmp(argv[k], "owners=", 7)) {
             const char *object = argv[2];
             if (sh_modserve_index_build(argv[k] + 7) < 0) return 1;
@@ -174,8 +188,9 @@ int main(int argc, char **argv)
             return modserve_bundles_for_names_visit(&object, 1, report_owner, NULL) ? 0 : 1;
         }
     }
-    if (!root || !out) {
-        fprintf(stderr, "usage: served_cli root=<mods root> out=<list> [doom=<install root>]\n"
+    if (!root || !out || !open_request != !open_to) {
+        fprintf(stderr, "usage: served_cli root=<mods root> out=<list> [doom=<install root>] "
+                        "[open=<request> to=<file>]\n"
                         "       served_cli plan=<built mods root>\n");
         return 2;
     }
@@ -283,6 +298,27 @@ int main(int argc, char **argv)
         free(reqs[i]);
     }
     free(reqs);
+    if (open_request) {
+        unsigned char *bytes = NULL;
+        size_t len = 0;
+        FILE *to = NULL;
+        build_list builds = { { 0 }, 0 };
+        sh_modserve_each_bundle(build_seen, &builds);
+        sh_modserve_scope_enable(1);
+        (void)sh_modserve_scope_set(builds.hash, builds.n, 1);
+        if (!sh_modserve_open(open_request, &bytes, &len) || !bytes) {
+            fprintf(stderr, "not served: %s\n", open_request);
+            bad = 1;
+        } else {
+            if (fopen_s(&to, open_to, "wb") || !to) { fprintf(stderr, "cannot write %s\n", open_to); return 2; }
+            fwrite(bytes, 1, len, to);
+            fclose(to);
+            printf("served_cli: %s, %zu byte(s), to %s\n", open_request, len, open_to);
+            HeapFree(GetProcessHeap(), 0, bytes);
+        }
+        sh_modserve_scope_enable(0);
+        while (builds.n > 0) free((void *)builds.hash[--builds.n]);
+    }
     qsort(g_lines, g_n, sizeof *g_lines, cmp);
     if (fopen_s(&f, out, "wb") || !f) { fprintf(stderr, "cannot write %s\n", out); return 2; }
     for (i = 0; i < g_n; i++) { fprintf(f, "%s\n", g_lines[i].text); free(g_lines[i].text); }

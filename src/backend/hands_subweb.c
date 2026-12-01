@@ -186,8 +186,8 @@ typedef struct hs_parsed_frag {
     int              nsubwebs, csubwebs;
     hs_kv_entry     *states;
     int              nstates, cstates;
-    hs_kv_entry     *parms;
-    int              nparms, cparms;
+    hs_kv_entry     *scalars;
+    int              nscalars, cscalars;
 } hs_parsed_frag;
 
 static void hs_parsed_frag_free(hs_parsed_frag *f)
@@ -200,8 +200,8 @@ static void hs_parsed_frag_free(hs_parsed_frag *f)
     free(f->subwebs);
     for (i = 0; i < f->nstates; i++) free(f->states[i].key);
     free(f->states);
-    for (i = 0; i < f->nparms; i++) free(f->parms[i].key);
-    free(f->parms);
+    for (i = 0; i < f->nscalars; i++) free(f->scalars[i].key);
+    free(f->scalars);
     memset(f, 0, sizeof *f);
 }
 
@@ -396,8 +396,8 @@ static int hs_parse_states_block(hs_lex *lx, hs_parsed_frag *out)
     }
 }
 
-/* Parse optional bare `parms { <name> <val> }` block. */
-static int hs_parse_parms_block(hs_lex *lx, hs_parsed_frag *out)
+/* Parse optional bare `scalars { <name> <val> }` block. */
+static int hs_parse_scalars_block(hs_lex *lx, hs_parsed_frag *out)
 {
     for (;;) {
         hs_tok k = hs_next(lx);
@@ -408,7 +408,7 @@ static int hs_parse_parms_block(hs_lex *lx, hs_parsed_frag *out)
         v = hs_peek(lx);
         if (v.k == HS_WORD || v.k == HS_STR) {
             v = hs_next(lx);
-            if (!hs_frag_push_kv(&out->parms, &out->nparms, &out->cparms,
+            if (!hs_frag_push_kv(&out->scalars, &out->nscalars, &out->cscalars,
                                  k.p, k.n, k.start, v.end))
                 return 0;
         }
@@ -453,10 +453,10 @@ static int hs_parse_fragment(const char *text, size_t len, hs_parsed_frag *out)
                 (void)hs_next(&lx);
                 if (!hs_parse_states_block(&lx, out)) { hs_parsed_frag_free(out); return 0; }
             }
-        } else if (hs_is_word(&t, "parms")) {
+        } else if (hs_is_word(&t, "scalars")) {
             if (hs_peek(&lx).k == HS_LB) {
                 (void)hs_next(&lx);
-                if (!hs_parse_parms_block(&lx, out)) { hs_parsed_frag_free(out); return 0; }
+                if (!hs_parse_scalars_block(&lx, out)) { hs_parsed_frag_free(out); return 0; }
             }
         }
     }
@@ -671,6 +671,183 @@ void sh_hs_requests_free(char **requests, int count)
     free(requests);
 }
 
+/* ---------------- Weapon switch edges ---------------- */
+
+/* The hands web moves between two weapons' subWebs along edges: the held subWeb's
+ * "bringdown" node carries one edge to every other subWeb's "bringup" node and, where
+ * that subWeb has one, a twin to its "bringup_intro" (a first draw). The engine's path
+ * search follows edges only, so a subWeb no edge reaches is never drawn and one with no
+ * edge out is never put away. A fragment cannot write these itself: it does not know
+ * which other subWebs the composed web holds. */
+#define HS_NODE_BRINGDOWN "bringdown"
+#define HS_NODE_BRINGUP   "bringup"
+#define HS_NODE_INTRO     "bringup_intro"
+
+typedef struct hs_switch_info {
+    int    has_bringdown, has_bringup, has_intro;
+    int    bd_has_edges;    /* the bringdown node has an edges block */
+    size_t bd_insert;       /* offset of the '}' closing that edges block, or the node when it has none */
+    char **targets;         /* "<toState>\n<toSubWeb>" of the cross-subWeb edges bringdown already has */
+    int    ntargets, ctargets;
+} hs_switch_info;
+
+static void hs_switch_info_free(hs_switch_info *s)
+{
+    int i;
+    for (i = 0; i < s->ntargets; i++) free(s->targets[i]);
+    free(s->targets);
+    memset(s, 0, sizeof *s);
+}
+
+static int hs_switch_has_target(const hs_switch_info *s, const char *state, const char *subweb)
+{
+    size_t sn = strlen(state);
+    int i;
+    for (i = 0; i < s->ntargets; i++) {
+        const char *t = s->targets[i];
+        if (_strnicmp(t, state, sn) == 0 && t[sn] == '\n' && _stricmp(t + sn + 1, subweb) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Read the edges of one bare `edges { edge { toState "x" toSubWeb "y" ... } }` body. */
+static int hs_scan_switch_edges(const char *text, size_t start, size_t end, hs_switch_info *out)
+{
+    hs_lex lx = { text, end, start };
+    for (;;) {
+        hs_tok t = hs_next(&lx);
+        if (t.k == HS_EOF) return 1;
+        if (t.k == HS_LB) {
+            const char *state = NULL, *subweb = NULL;
+            size_t state_n = 0, subweb_n = 0;
+            int depth = 1;
+            while (depth > 0) {
+                hs_tok k = hs_next(&lx);
+                if (k.k == HS_EOF) return 1;
+                if (k.k == HS_LB) depth++;
+                else if (k.k == HS_RB) depth--;
+                else if (depth == 1 && (hs_is_word(&k, "toState") || hs_is_word(&k, "toSubWeb"))) {
+                    hs_tok v = hs_next(&lx);
+                    if (v.k != HS_STR) continue;
+                    if (hs_is_word(&k, "toState")) { state = v.p; state_n = v.n; }
+                    else { subweb = v.p; subweb_n = v.n; }
+                }
+            }
+            if (state && subweb && subweb_n > 0) {
+                char *pair = (char *)malloc(state_n + subweb_n + 2);
+                if (!pair) return 0;
+                memcpy(pair, state, state_n);
+                pair[state_n] = '\n';
+                memcpy(pair + state_n + 1, subweb, subweb_n);
+                pair[state_n + subweb_n + 1] = 0;
+                if (out->ntargets == out->ctargets) {
+                    int c = out->ctargets ? out->ctargets * 2 : 32;
+                    char **g = (char **)realloc(out->targets, (size_t)c * sizeof *g);
+                    if (!g) { free(pair); return 0; }
+                    out->targets = g;
+                    out->ctargets = c;
+                }
+                out->targets[out->ntargets++] = pair;
+            }
+        }
+    }
+}
+
+/* Read the switch nodes of one bare subWeb body text[start..end). Returns 0 only when out of memory. */
+static int hs_scan_switch(const char *text, size_t start, size_t end, hs_switch_info *out)
+{
+    hs_lex lx = { text, end, start };
+    memset(out, 0, sizeof *out);
+    for (;;) {
+        hs_tok t = hs_next(&lx);
+        if (t.k == HS_EOF) return 1;
+        if (t.k == HS_LB) { if (!hs_skip_block(&lx, NULL)) return 1; continue; }
+        if (!hs_is_word(&t, "node")) continue;
+        {
+            hs_tok name = hs_next(&lx);
+            hs_tok lb = hs_next(&lx);
+            hs_lex body;
+            size_t node_close = 0;
+            int is_bringdown;
+            if (name.k != HS_STR || lb.k != HS_LB) continue;
+            body = lx;
+            if (!hs_skip_block(&lx, &node_close)) return 1;
+            if (name.n == strlen(HS_NODE_BRINGUP) && !_strnicmp(name.p, HS_NODE_BRINGUP, name.n)) out->has_bringup = 1;
+            if (name.n == strlen(HS_NODE_INTRO) && !_strnicmp(name.p, HS_NODE_INTRO, name.n)) out->has_intro = 1;
+            is_bringdown = name.n == strlen(HS_NODE_BRINGDOWN) && !_strnicmp(name.p, HS_NODE_BRINGDOWN, name.n);
+            if (!is_bringdown || out->has_bringdown) continue;
+            out->has_bringdown = 1;
+            out->bd_insert = node_close;
+            body.len = node_close;
+            for (;;) {
+                hs_tok k = hs_next(&body);
+                if (k.k == HS_EOF) break;
+                if (hs_is_word(&k, "edges") && hs_peek(&body).k == HS_LB) {
+                    hs_tok elb = hs_next(&body);
+                    size_t edges_close = 0;
+                    if (!hs_skip_block(&body, &edges_close)) break;
+                    out->bd_has_edges = 1;
+                    out->bd_insert = edges_close;
+                    if (!hs_scan_switch_edges(text, elb.end, edges_close, out)) return 0;
+                    break;
+                }
+                if (k.k == HS_LB && !hs_skip_block(&body, NULL)) break;
+            }
+        }
+    }
+}
+
+/* One switch edge as the stock web writes it: the last three frames of the bringdown
+ * blend into the first three of the bringup. */
+static void hs_put_switch_edge(sh_text_buf *b, const char *state, const char *subweb)
+{
+    sh_text_append_str(b, "\t\t\t\t\tedge {\n\t\t\t\t\t\ttoState ");
+    hs_put_jstr(b, state);
+    sh_text_append_str(b, "\n\t\t\t\t\t\ttoSubWeb ");
+    hs_put_jstr(b, subweb);
+    sh_text_append_str(b, "\n\t\t\t\t\t\tblendParms {\n"
+                          "\t\t\t\t\t\t\tsrcAnim \"\"\n"
+                          "\t\t\t\t\t\t\texceptSrcAnim \"\"\n"
+                          "\t\t\t\t\t\t\tdestAnim \"\"\n"
+                          "\t\t\t\t\t\t\tsourceStartFrame 3\n"
+                          "\t\t\t\t\t\t\tsourceDuration 3\n"
+                          "\t\t\t\t\t\t\tdestStartFrame 0\n"
+                          "\t\t\t\t\t\t\tdestDuration 3\n"
+                          "\t\t\t\t\t\t\tsourceEndRelative\n"
+                          "\t\t\t\t\t\t}\n"
+                          "\t\t\t\t\t}\n");
+}
+
+/* The edges `from` lacks toward `to` (its bringup and, where it has one, its intro). */
+static int hs_put_switch_pair(sh_text_buf *b, const hs_switch_info *from,
+                              const char *to_name, const hs_switch_info *to)
+{
+    int n = 0;
+    if (!to->has_bringup) return 0;
+    if (!hs_switch_has_target(from, HS_NODE_BRINGUP, to_name)) {
+        hs_put_switch_edge(b, HS_NODE_BRINGUP, to_name);
+        n++;
+    }
+    if (to->has_intro && !hs_switch_has_target(from, HS_NODE_INTRO, to_name)) {
+        hs_put_switch_edge(b, HS_NODE_INTRO, to_name);
+        n++;
+    }
+    return n;
+}
+
+/* Wrap freshly written edges for a bringdown node that has no edges block of its own. */
+static void hs_wrap_edges_block(sh_text_buf *edges)
+{
+    sh_text_buf w = { 0 };
+    if (!edges->n) return;
+    sh_text_append_str(&w, "\t\t\t\tedges {\n");
+    sh_text_append(&w, edges->p, edges->n);
+    sh_text_append_str(&w, "\t\t\t\t}\n");
+    if (edges->oom) w.oom = 1;
+    free(edges->p);
+    *edges = w;
+}
+
 /* ---------------- Stock target analysis ---------------- */
 
 typedef struct hs_stock_info {
@@ -678,7 +855,7 @@ typedef struct hs_stock_info {
     int    has_models;
     int    has_subwebs;
     int    has_states;
-    int    has_parms;
+    int    has_scalars;
     size_t models_close;        /* byte offset of closing '}' of stock modelInfos */
     size_t models_num_start;    /* byte offset of stock modelInfos num digits (assign mode) */
     size_t models_num_end;
@@ -688,29 +865,33 @@ typedef struct hs_stock_info {
     size_t subwebs_num_end;
     int    has_subwebs_num;
     size_t states_close;
-    size_t parms_close;
+    size_t scalars_close;
     char **models;
     int    nmodels, cmodels;
     char **subwebs;
     int    nsubwebs, csubwebs;
     char **states;
     int    nstates, cstates;
-    char **parms;
-    int    nparms, cparms;
+    char **scalars;
+    int    nscalars, cscalars;
+    hs_switch_info *switches;   /* bare form: the switch nodes of each stock subWeb, in the web's order */
+    int    nswitches, cswitches;
 } hs_stock_info;
 
 static void hs_stock_info_free(hs_stock_info *s)
 {
     int i;
     if (!s) return;
+    for (i = 0; i < s->nswitches; i++) hs_switch_info_free(&s->switches[i]);
+    free(s->switches);
     for (i = 0; i < s->nmodels; i++) free(s->models[i]);
     free(s->models);
     for (i = 0; i < s->nsubwebs; i++) free(s->subwebs[i]);
     free(s->subwebs);
     for (i = 0; i < s->nstates; i++) free(s->states[i]);
     free(s->states);
-    for (i = 0; i < s->nparms; i++) free(s->parms[i]);
-    free(s->parms);
+    for (i = 0; i < s->nscalars; i++) free(s->scalars[i]);
+    free(s->scalars);
     memset(s, 0, sizeof *s);
 }
 
@@ -814,8 +995,21 @@ static int hs_scan_stock(const char *text, size_t len, hs_stock_info *st)
                     hs_tok nm = hs_next(&lx);
                     hs_tok lb = hs_next(&lx);
                     if (nm.k == HS_STR && lb.k == HS_LB) {
+                        size_t body_close = 0;
                         if (!hs_strlist_push(&st->subwebs, &st->nsubwebs, &st->csubwebs, nm.p, nm.n)) return -1;
-                        if (!hs_skip_block(&lx, NULL)) return 0;
+                        if (!hs_skip_block(&lx, &body_close)) return 0;
+                        if (st->nswitches == st->cswitches) {
+                            int c = st->cswitches ? st->cswitches * 2 : 32;
+                            hs_switch_info *g = (hs_switch_info *)realloc(st->switches, (size_t)c * sizeof *g);
+                            if (!g) return -1;
+                            st->switches = g;
+                            st->cswitches = c;
+                        }
+                        if (!hs_scan_switch(text, lb.end, body_close, &st->switches[st->nswitches])) {
+                            hs_switch_info_free(&st->switches[st->nswitches]);
+                            return -1;
+                        }
+                        st->nswitches++;
                     }
                 } else if (assign && hs_is_word(&k, "num")) {
                     hs_tok v;
@@ -864,17 +1058,17 @@ static int hs_scan_stock(const char *text, size_t len, hs_stock_info *st)
                     if (!hs_skip_block(&lx, NULL)) return 0;
                 }
             }
-        } else if (!st->has_parms && !st->is_assign && hs_is_word(&t, "parms")) {
+        } else if (!st->has_scalars && !st->is_assign && hs_is_word(&t, "scalars")) {
             if (hs_peek(&lx).k != HS_LB) continue;
             (void)hs_next(&lx);
-            st->has_parms = 1;
+            st->has_scalars = 1;
             for (;;) {
                 hs_tok k = hs_next(&lx);
                 if (k.k == HS_EOF) return 0;
-                if (k.k == HS_RB) { st->parms_close = k.start; break; }
+                if (k.k == HS_RB) { st->scalars_close = k.start; break; }
                 if (k.k == HS_LB) { if (!hs_skip_block(&lx, NULL)) return 0; continue; }
                 if (k.k == HS_WORD) {
-                    if (!hs_strlist_push(&st->parms, &st->nparms, &st->cparms, k.p, k.n)) return -1;
+                    if (!hs_strlist_push(&st->scalars, &st->nscalars, &st->cscalars, k.p, k.n)) return -1;
                     if (hs_peek(&lx).k == HS_WORD || hs_peek(&lx).k == HS_STR) (void)hs_next(&lx);
                 }
             }
@@ -972,17 +1166,37 @@ static int hs_apply_splices(const char *stock, size_t stock_len,
 
 /* ---------------- Main composer ---------------- */
 
+/* One subWeb a fragment adds, held until every fragment is read: its switch edges name the others. */
+typedef struct hs_added_subweb {
+    char          *name;
+    char          *text;        /* the subWeb's body with its model indices mapped */
+    size_t         len;
+    int            index;       /* its place in the composed web's subWebs */
+    int            is_assign;   /* the fragment wrote it assignment-style */
+    hs_switch_info sw;
+} hs_added_subweb;
+
+/* Back an insertion point up over the indentation of the closing brace it names. */
+static size_t hs_line_start(const char *text, size_t pos)
+{
+    while (pos > 0 && (text[pos - 1] == ' ' || text[pos - 1] == '\t')) pos--;
+    return pos;
+}
+
 int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
                             const char *const *fragments, const size_t *frag_lens, int nfragments,
                             char **out, size_t *out_len, sh_hs_stats *stats)
 {
     hs_stock_info st;
-    sh_text_buf add_models = { 0 }, add_subwebs = { 0 }, add_states = { 0 }, add_parms = { 0 };
+    sh_text_buf add_models = { 0 }, add_subwebs = { 0 }, add_states = { 0 }, add_scalars = { 0 };
     char models_num_buf[32], subwebs_num_buf[32];
-    hs_splice splices[8];
+    hs_splice *splices = NULL;
     int nsplices = 0;
+    hs_added_subweb *added = NULL;
+    int nadded = 0, cadded = 0;
+    sh_text_buf *stock_edges = NULL;    /* the switch edges each stock subWeb's bringdown gains */
     sh_hs_stats local_stats;
-    int sr, fi, rc = 0;
+    int sr, fi, k, rc = 0;
 
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
@@ -1042,54 +1256,45 @@ int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
             }
         }
 
-        /* Append subwebs with modelIndex remapping. */
+        /* Take each new subWeb with its model indices mapped; it is written once every fragment is read. */
         for (i = 0; i < frag.nsubwebs; i++) {
             const hs_subweb_entry *sw = &frag.subwebs[i];
-            char *rewritten;
-            size_t rlen = 0;
-            int idx;
+            hs_added_subweb *a;
             if (hs_strlist_find_ci(st.subwebs, st.nsubwebs, sw->name) >= 0) {
                 local_stats.subwebs_skipped++;
                 continue;
             }
-            if (!hs_strlist_push(&st.subwebs, &st.nsubwebs, &st.csubwebs, sw->name, strlen(sw->name))) {
+            if (nadded == cadded) {
+                int c = cadded ? cadded * 2 : 8;
+                hs_added_subweb *g = (hs_added_subweb *)realloc(added, (size_t)c * sizeof *g);
+                if (g) { added = g; cadded = c; }
+            }
+            if (nadded == cadded ||
+                !hs_strlist_push(&st.subwebs, &st.nsubwebs, &st.csubwebs, sw->name, strlen(sw->name))) {
                 free(map);
                 hs_parsed_frag_free(&frag);
                 rc = -1;
                 goto done;
             }
-            rewritten = hs_rewrite_model_indices(fragments[fi], sw->body_start, sw->body_end,
-                                                 map, frag.nmodels, &rlen);
-            if (!rewritten) {
+            a = &added[nadded];
+            memset(a, 0, sizeof *a);
+            a->name = sh_text(sw->name);
+            a->text = hs_rewrite_model_indices(fragments[fi], sw->body_start, sw->body_end,
+                                               map, frag.nmodels, &a->len);
+            a->index = st.nsubwebs - 1;
+            a->is_assign = sw->is_assign;
+            nadded++;
+            if (!a->name || !a->text ||
+                (!st.is_assign && !sw->is_assign && !hs_scan_switch(a->text, 0, a->len, &a->sw))) {
                 free(map);
                 hs_parsed_frag_free(&frag);
                 rc = -1;
                 goto done;
             }
-            idx = st.nsubwebs - 1;
             local_stats.subwebs_added++;
-            if (st.is_assign) {
-                char head[64];
-                snprintf(head, sizeof head, "\t\t\titem[%d] = {", idx);
-                sh_text_append_str(&add_subwebs, head);
-                if (!sw->is_assign) {
-                    sh_text_append_str(&add_subwebs, "\n\t\t\t\tname = ");
-                    hs_put_jstr(&add_subwebs, sw->name);
-                    sh_text_append_str(&add_subwebs, ";\n");
-                }
-                sh_text_append(&add_subwebs, rewritten, rlen);
-                sh_text_append_str(&add_subwebs, "}\n");
-            } else {
-                sh_text_append_str(&add_subwebs, "\t\tsubWeb ");
-                hs_put_jstr(&add_subwebs, sw->name);
-                sh_text_append_str(&add_subwebs, " {");
-                sh_text_append(&add_subwebs, rewritten, rlen);
-                sh_text_append_str(&add_subwebs, "}\n");
-            }
-            free(rewritten);
         }
 
-        /* Optional bare states / parms merge (only for bare animWeb targets). */
+        /* Optional bare states / scalars merge (only for bare animWeb targets). */
         if (!st.is_assign && st.has_states) {
             for (i = 0; i < frag.nstates; i++) {
                 if (hs_strlist_find_ci(st.states, st.nstates, frag.states[i].key) >= 0) continue;
@@ -1106,20 +1311,20 @@ int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
                 sh_text_append(&add_states, "\n", 1);
             }
         }
-        if (!st.is_assign && st.has_parms) {
-            for (i = 0; i < frag.nparms; i++) {
-                if (hs_strlist_find_ci(st.parms, st.nparms, frag.parms[i].key) >= 0) continue;
-                if (!hs_strlist_push(&st.parms, &st.nparms, &st.cparms,
-                                     frag.parms[i].key, strlen(frag.parms[i].key))) {
+        if (!st.is_assign && st.has_scalars) {
+            for (i = 0; i < frag.nscalars; i++) {
+                if (hs_strlist_find_ci(st.scalars, st.nscalars, frag.scalars[i].key) >= 0) continue;
+                if (!hs_strlist_push(&st.scalars, &st.nscalars, &st.cscalars,
+                                     frag.scalars[i].key, strlen(frag.scalars[i].key))) {
                     free(map);
                     hs_parsed_frag_free(&frag);
                     rc = -1;
                     goto done;
                 }
-                sh_text_append_str(&add_parms, "\t\t");
-                sh_text_append(&add_parms, fragments[fi] + frag.parms[i].raw_start,
-                               frag.parms[i].raw_end - frag.parms[i].raw_start);
-                sh_text_append(&add_parms, "\n", 1);
+                sh_text_append_str(&add_scalars, "\t\t");
+                sh_text_append(&add_scalars, fragments[fi] + frag.scalars[i].raw_start,
+                               frag.scalars[i].raw_end - frag.scalars[i].raw_start);
+                sh_text_append(&add_scalars, "\n", 1);
             }
         }
 
@@ -1127,17 +1332,79 @@ int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
         hs_parsed_frag_free(&frag);
     }
 
-    if (add_models.oom || add_subwebs.oom || add_states.oom || add_parms.oom) { rc = -1; goto done; }
+    /* Bare webs: every stock subWeb's bringdown gains its edges into each added subWeb. */
+    if (!st.is_assign && nadded > 0 && st.nswitches > 0) {
+        int i;
+        stock_edges = (sh_text_buf *)calloc((size_t)st.nswitches, sizeof *stock_edges);
+        if (!stock_edges) { rc = -1; goto done; }
+        for (i = 0; i < st.nswitches; i++) {
+            const hs_switch_info *from = &st.switches[i];
+            if (!from->has_bringdown) continue;
+            for (k = 0; k < nadded; k++)
+                local_stats.switch_edges_added +=
+                    hs_put_switch_pair(&stock_edges[i], from, added[k].name, &added[k].sw);
+            if (!from->bd_has_edges) hs_wrap_edges_block(&stock_edges[i]);
+            if (stock_edges[i].oom) { rc = -1; goto done; }
+        }
+    }
 
+    /* Write the added subWebs, each bringdown with its edges into every other subWeb. */
+    for (k = 0; k < nadded; k++) {
+        const hs_added_subweb *a = &added[k];
+        sh_text_buf edges = { 0 };
+        size_t ins = a->len;
+        if (!st.is_assign && a->sw.has_bringdown) {
+            int i;
+            for (i = 0; i < st.nswitches; i++)
+                local_stats.switch_edges_added += hs_put_switch_pair(&edges, &a->sw, st.subwebs[i], &st.switches[i]);
+            for (i = 0; i < nadded; i++)
+                if (i != k)
+                    local_stats.switch_edges_added += hs_put_switch_pair(&edges, &a->sw, added[i].name, &added[i].sw);
+            if (!a->sw.bd_has_edges) hs_wrap_edges_block(&edges);
+            if (edges.n) ins = hs_line_start(a->text, a->sw.bd_insert);
+        }
+        if (st.is_assign) {
+            char head[64];
+            snprintf(head, sizeof head, "\t\t\titem[%d] = {", a->index);
+            sh_text_append_str(&add_subwebs, head);
+            if (!a->is_assign) {
+                sh_text_append_str(&add_subwebs, "\n\t\t\t\tname = ");
+                hs_put_jstr(&add_subwebs, a->name);
+                sh_text_append_str(&add_subwebs, ";\n");
+            }
+        } else {
+            sh_text_append_str(&add_subwebs, "\t\tsubWeb ");
+            hs_put_jstr(&add_subwebs, a->name);
+            sh_text_append_str(&add_subwebs, " {");
+        }
+        sh_text_append(&add_subwebs, a->text, ins);
+        if (edges.n) sh_text_append(&add_subwebs, edges.p, edges.n);
+        sh_text_append(&add_subwebs, a->text + ins, a->len - ins);
+        sh_text_append_str(&add_subwebs, "}\n");
+        if (edges.oom) add_subwebs.oom = 1;
+        free(edges.p);
+    }
+
+    if (add_models.oom || add_subwebs.oom || add_states.oom || add_scalars.oom) { rc = -1; goto done; }
+
+    splices = (hs_splice *)calloc((size_t)(8 + st.nswitches), sizeof *splices);
+    if (!splices) { rc = -1; goto done; }
+    if (stock_edges) {
+        int i;
+        for (i = 0; i < st.nswitches; i++) {
+            size_t ins;
+            if (!stock_edges[i].n) continue;
+            ins = hs_line_start(stock_text, st.switches[i].bd_insert);
+            splices[nsplices++] = (hs_splice){ ins, ins, stock_edges[i].p, stock_edges[i].n };
+        }
+    }
     if (st.is_assign && local_stats.models_added > 0 && st.has_models_num) {
         snprintf(models_num_buf, sizeof models_num_buf, "%d", st.nmodels);
         splices[nsplices++] = (hs_splice){ st.models_num_start, st.models_num_end,
                                            models_num_buf, strlen(models_num_buf) };
     }
     if (add_models.n > 0) {
-        /* Insert right before the indentation preceding stock modelInfos closing '}'. */
-        size_t ins = st.models_close;
-        while (ins > 0 && (stock_text[ins - 1] == ' ' || stock_text[ins - 1] == '\t')) ins--;
+        size_t ins = hs_line_start(stock_text, st.models_close);
         splices[nsplices++] = (hs_splice){ ins, ins, add_models.p, add_models.n };
     }
     if (st.is_assign && local_stats.subwebs_added > 0 && st.has_subwebs_num) {
@@ -1146,19 +1413,16 @@ int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
                                            subwebs_num_buf, strlen(subwebs_num_buf) };
     }
     if (add_subwebs.n > 0) {
-        size_t ins = st.subwebs_close;
-        while (ins > 0 && (stock_text[ins - 1] == ' ' || stock_text[ins - 1] == '\t')) ins--;
+        size_t ins = hs_line_start(stock_text, st.subwebs_close);
         splices[nsplices++] = (hs_splice){ ins, ins, add_subwebs.p, add_subwebs.n };
     }
     if (add_states.n > 0) {
-        size_t ins = st.states_close;
-        while (ins > 0 && (stock_text[ins - 1] == ' ' || stock_text[ins - 1] == '\t')) ins--;
+        size_t ins = hs_line_start(stock_text, st.states_close);
         splices[nsplices++] = (hs_splice){ ins, ins, add_states.p, add_states.n };
     }
-    if (add_parms.n > 0) {
-        size_t ins = st.parms_close;
-        while (ins > 0 && (stock_text[ins - 1] == ' ' || stock_text[ins - 1] == '\t')) ins--;
-        splices[nsplices++] = (hs_splice){ ins, ins, add_parms.p, add_parms.n };
+    if (add_scalars.n > 0) {
+        size_t ins = hs_line_start(stock_text, st.scalars_close);
+        splices[nsplices++] = (hs_splice){ ins, ins, add_scalars.p, add_scalars.n };
     }
 
     if (!hs_apply_splices(stock_text, stock_len, splices, nsplices, out, out_len)) {
@@ -1172,7 +1436,18 @@ done:
     free(add_models.p);
     free(add_subwebs.p);
     free(add_states.p);
-    free(add_parms.p);
+    free(add_scalars.p);
+    free(splices);
+    if (stock_edges) {
+        for (k = 0; k < st.nswitches; k++) free(stock_edges[k].p);
+        free(stock_edges);
+    }
+    for (k = 0; k < nadded; k++) {
+        free(added[k].name);
+        free(added[k].text);
+        hs_switch_info_free(&added[k].sw);
+    }
+    free(added);
     hs_stock_info_free(&st);
     return rc;
 }

@@ -2164,6 +2164,41 @@ warnings, the registry and the chain rule it reuses; `attach_tags_sigs_test`
 the site and its window on both executables; `detour_windows_test` audits the
 window with every other site.
 
+### Hands subwebs
+
+A weapon's first-person animation is a subWeb of one animWeb every weapon
+shares, `player/fp_hands_mp` (and its twin `player/fp_hands_mp_d1`). A mod
+adds its own with the author key `"hands_subwebs":
+["decls/hands_subweb/<name>.decl"]`: each file is a fragment holding
+`modelInfos` (the md6Defs its trees animate), `states` and `scalars` (the
+names its subWebs use that the web does not declare yet) and `subWebs`, in the
+web's own grammar. The build checks each entry and records the registries
+member `handsSubwebs`; a value that is not a list or an entry that is not a
+path of the mod is left out with a warning.
+
+When a map's mods carry fragments, the serving table holds both webs and
+`sh_hands_subweb_compose` (`hands_subweb.c`) writes each from the game's text:
+the fragments' models are appended after the stock ones (model index 0 stays
+the hands, a fragment's tree indexes are remapped, a model two fragments name
+is listed once), their states and scalars are added where the web lacks them,
+and their subWebs are appended. A subWeb whose name the web already holds is
+skipped. Every stock byte outside those insertions is kept.
+
+The engine moves between two weapons along edges only, and the stock web
+links every subWeb's `bringdown` node to every other's `bringup` (and
+`bringup_intro` where there is one). A fragment writes no edge to another
+subWeb; the composer completes them for the whole web: from every subWeb's
+`bringdown` to each added subWeb's `bringup` and `bringup_intro`, and from
+each added subWeb's `bringdown` to every other subWeb's. Without them the
+weapon is never drawn and never put away. The serve log line counts them:
+`hands-subweb: composed <request> (+N model(s), +N subWeb(s), +N weapon-switch
+edge(s) from N fragment(s))`.
+
+`hands_subweb_test` covers the parse, the remap, the switch edges and the
+kept stock bytes. `tests/served_cli.c` writes the composed text for any
+request with `open=<request> to=<file>`, so a mod's fragments can be checked
+against the installed game's web offline.
+
 ### The sync clock
 
 Every participant of a mod demon's sync (a glory kill, a berserk kill) runs on

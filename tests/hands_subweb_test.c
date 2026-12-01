@@ -2,7 +2,8 @@
  * (hands_subweb.c): native bare DOOM 2016 animWeb syntax, assignment-style syntax, multi-mod
  * multi-model non-colliding modelIndex remapping, modelIndex 0 preservation, duplicate model
  * deduplication, duplicate subWeb skipping, num count updates, vanilla byte preservation,
- * and mod.json registry builder/reader. */
+ * the weapon-switch edges between added subWebs and the rest of the web, and the mod.json
+ * registry builder/reader. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +36,7 @@ static const char *STOCK_BARE =
 "\t\tstate \"shoot\" {\n"
 "\t\t}\n"
 "\t}\n"
-"\tparms {\n"
+"\tscalars {\n"
 "\t\tbringDownAnimRate 1\n"
 "\t}\n"
 "\tsubWebs {\n"
@@ -69,7 +70,7 @@ static void test_bare_single_and_multi_mod(void)
         "\t\tstate \"idle\" { }\n"
         "\t\tstate \"custom_vent\" { }\n"
         "\t}\n"
-        "\tparms {\n"
+        "\tscalars {\n"
         "\t\tbringDownAnimRate 1\n"
         "\t\tventCharge 0\n"
         "\t}\n"
@@ -150,7 +151,7 @@ static void test_bare_single_and_multi_mod(void)
             CHECK(sw && !has(sw, "\t\t\t\t\t\tmodelIndex 1"));
             CHECK(sw && !has(sw, "\t\t\t\t\t\tmodelIndex 2"));
         }
-        /* Custom state & parm added without duplicating existing idle / bringDownAnimRate */
+        /* Custom state and scalar added without duplicating existing idle / bringDownAnimRate */
         CHECK(has(out, "state \"custom_vent\""));
         CHECK(has(out, "ventCharge 0"));
         free(out);
@@ -361,11 +362,198 @@ static void test_registry(void)
     free(json);
 }
 
+/* ---- 4. Weapon-switch edges between added subWebs and the rest of the web ---- */
+
+static int count_text(const char *hay, const char *needle)
+{
+    int n = 0;
+    const char *p;
+    for (p = strstr(hay, needle); p; p = strstr(p + 1, needle)) n++;
+    return n;
+}
+
+/* How many edges `node` of `subweb` has to `to_state` of `to_subweb` in the composed text. */
+static int count_switch_edges(const char *web, const char *subweb, const char *node,
+                              const char *to_state, const char *to_subweb)
+{
+    char open[160], next[] = "\n\t\tsubWeb \"", want[320];
+    const char *sw, *sw_end, *nd, *nd_end, *p;
+    int n = 0;
+    snprintf(open, sizeof open, "\t\tsubWeb \"%s\" {", subweb);
+    sw = strstr(web, open);
+    if (!sw) return -1;
+    sw_end = strstr(sw + 1, next);
+    if (!sw_end) sw_end = web + strlen(web);
+    snprintf(open, sizeof open, "node \"%s\" {", node);
+    nd = strstr(sw, open);
+    if (!nd || nd >= sw_end) return -1;
+    nd_end = strstr(nd + 1, "node \"");
+    if (!nd_end || nd_end > sw_end) nd_end = sw_end;
+    snprintf(want, sizeof want, "toState \"%s\"\n\t\t\t\t\t\ttoSubWeb \"%s\"", to_state, to_subweb);
+    for (p = strstr(nd, want); p && p < nd_end; p = strstr(p + 1, want)) n++;
+    return n;
+}
+
+static const char *STOCK_SWITCH =
+"{\n"
+"\tprops {\n"
+"\t\tmodelInfos {\n"
+"\t\t\t\"hands.md6\" \"\"\n"
+"\t\t\t\"stock_gun.md6\" \"\"\n"
+"\t\t}\n"
+"\t}\n"
+"\tstates {\n"
+"\t\tstate \"bringdown\" {\n"
+"\t\t}\n"
+"\t}\n"
+"\tscalars {\n"
+"\t\tzoomPCT 0\n"
+"\t}\n"
+"\tsubWebs {\n"
+"\t\tsubWeb \"stock_intro\" {\n"
+"\t\t\tnode \"bringdown\" {\n"
+"\t\t\t\tedges {\n"
+"\t\t\t\t\tedge {\n"
+"\t\t\t\t\t\ttoState \"bringup\"\n"
+"\t\t\t\t\t\ttoSubWeb \"stock_plain\"\n"
+"\t\t\t\t\t}\n"
+"\t\t\t\t}\n"
+"\t\t\t}\n"
+"\t\t\tnode \"bringup\" {\n"
+"\t\t\t}\n"
+"\t\t\tnode \"bringup_intro\" {\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t\tsubWeb \"stock_plain\" {\n"
+"\t\t\tnode \"bringdown\" {\n"
+"\t\t\t}\n"
+"\t\t\tnode \"bringup\" {\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t\tsubWeb \"stock_no_switch\" {\n"
+"\t\t\tnode \"idle\" {\n"
+"\t\t\t}\n"
+"\t\t}\n"
+"\t}\n"
+"}\n";
+
+static void test_switch_edges(void)
+{
+    /* Mod A: an intro node, and one switch edge its author already wrote (kept, not doubled). */
+    const char *frag_a =
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"mods/aaaa1111/gun_a.md6\" \"\"\n"
+        "\t}\n"
+        "\tscalars {\n"
+        "\t\tzoomPCT 0\n"
+        "\t\tgunCharge 0\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"gun_a\" {\n"
+        "\t\t\tnode \"bringdown\" {\n"
+        "\t\t\t\tedges {\n"
+        "\t\t\t\t\tedge {\n"
+        "\t\t\t\t\t\ttoState \"bringup\"\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tedge {\n"
+        "\t\t\t\t\t\ttoState \"bringup\"\n"
+        "\t\t\t\t\t\ttoSubWeb \"stock_plain\"\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tnode \"bringup\" {\n"
+        "\t\t\t}\n"
+        "\t\t\tnode \"bringup_intro\" {\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+    /* Mod B: no intro node, a bringdown with no edges block at all. */
+    const char *frag_b =
+        "{\n"
+        "\tmodelInfos {\n"
+        "\t\t\"mods/bbbb2222/gun_b.md6\" \"\"\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"gun_b\" {\n"
+        "\t\t\tnode \"bringdown\" {\n"
+        "\t\t\t}\n"
+        "\t\t\tnode \"bringup\" {\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+    const char *frags[2] = { frag_a, frag_b };
+    size_t flens[2] = { strlen(frag_a), strlen(frag_b) };
+    char *out = NULL;
+    size_t out_len = 0;
+    sh_hs_stats st;
+    int rc = sh_hands_subweb_compose(STOCK_SWITCH, strlen(STOCK_SWITCH), frags, flens, 2, &out, &out_len, &st);
+    CHECK(rc == 1 && out && out_len == strlen(out));
+    CHECK(st.subwebs_added == 2);
+
+    /* Into each added subWeb, from every stock bringdown: its bringup, and its intro only where it has one. */
+    CHECK(count_switch_edges(out, "stock_intro", "bringdown", "bringup", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "stock_intro", "bringdown", "bringup_intro", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "stock_intro", "bringdown", "bringup", "gun_b") == 1);
+    CHECK(count_switch_edges(out, "stock_intro", "bringdown", "bringup_intro", "gun_b") == 0);
+    /* A stock bringdown with no edges block gains one. */
+    CHECK(count_switch_edges(out, "stock_plain", "bringdown", "bringup", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "stock_plain", "bringdown", "bringup_intro", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "stock_plain", "bringdown", "bringup", "gun_b") == 1);
+    CHECK(has(out, "\t\t\tnode \"bringdown\" {\n\t\t\t\tedges {\n\t\t\t\t\tedge {\n\t\t\t\t\t\ttoState \"bringup\"\n"
+                   "\t\t\t\t\t\ttoSubWeb \"gun_a\"\n"));
+    /* The stock edge that was there stays, once. */
+    CHECK(count_switch_edges(out, "stock_intro", "bringdown", "bringup", "stock_plain") == 1);
+
+    /* Out of each added subWeb, to every other subWeb that has a bringup. */
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup", "stock_intro") == 1);
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup_intro", "stock_intro") == 1);
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup", "stock_plain") == 1);   /* the author's own */
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup", "gun_b") == 1);
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup", "gun_a") == 0);
+    CHECK(count_switch_edges(out, "gun_a", "bringdown", "bringup", "stock_no_switch") == 0);
+    CHECK(count_switch_edges(out, "gun_b", "bringdown", "bringup", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "gun_b", "bringdown", "bringup_intro", "gun_a") == 1);
+    CHECK(count_switch_edges(out, "gun_b", "bringdown", "bringup", "stock_intro") == 1);
+    CHECK(count_switch_edges(out, "gun_b", "bringdown", "bringup", "stock_plain") == 1);
+    CHECK(count_switch_edges(out, "gun_b", "bringdown", "bringup", "gun_b") == 0);
+
+    /* stock_intro +3, stock_plain +3, gun_a +3 (one was its own), gun_b +5. */
+    CHECK(st.switch_edges_added == 14);
+    /* An edge is written as the stock web writes one. */
+    CHECK(has(out, "\t\t\t\t\t\ttoSubWeb \"gun_b\"\n\t\t\t\t\t\tblendParms {\n\t\t\t\t\t\t\tsrcAnim \"\"\n"));
+    CHECK(has(out, "\t\t\t\t\t\t\tdestDuration 3\n\t\t\t\t\t\t\tsourceEndRelative\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n"));
+    /* A scalar the web lacks is declared once; one it has is not repeated. */
+    CHECK(has(out, "\t\tgunCharge 0\n"));
+    CHECK(count_text(out, "zoomPCT 0") == 1);
+    /* The subWeb with no switch nodes is untouched. */
+    CHECK(has(out, "\t\tsubWeb \"stock_no_switch\" {\n\t\t\tnode \"idle\" {\n\t\t\t}\n\t\t}\n"));
+    free(out);
+
+    /* Composing the composed text again adds nothing: every edge is already there. */
+    {
+        char *first = NULL, *second = NULL;
+        size_t n1 = 0, n2 = 0;
+        const char *one[1] = { frag_b };
+        size_t one_len[1] = { strlen(frag_b) };
+        CHECK(sh_hands_subweb_compose(STOCK_SWITCH, strlen(STOCK_SWITCH), one, one_len, 1, &first, &n1, &st) == 1);
+        CHECK(st.switch_edges_added == 5);
+        CHECK(sh_hands_subweb_compose(first, n1, one, one_len, 1, &second, &n2, &st) == 1);
+        CHECK(st.subwebs_added == 0 && st.subwebs_skipped == 1 && st.switch_edges_added == 0);
+        CHECK(second && n2 == n1 && memcmp(first, second, n1) == 0);
+        free(first);
+        free(second);
+    }
+}
+
 int main(void)
 {
     test_bare_single_and_multi_mod();
     test_assign_style_compose();
     test_registry();
+    test_switch_edges();
     printf("hands_subweb_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

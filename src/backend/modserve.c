@@ -4062,8 +4062,10 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                         if (nb) {
                             m->body[k] = nb;
                             if (m->gate[k] < 0 && first_hs_gate >= 0) m->gate[k] = first_hs_gate;
-                            ms_log("hands-subweb: composed %s (+%d model(s), +%d subWeb(s) from %d fragment(s))",
-                                   tg[k].request, hstats.models_added, hstats.subwebs_added, n_hs);
+                            ms_log("hands-subweb: composed %s (+%d model(s), +%d subWeb(s), +%d weapon-switch "
+                                   "edge(s) from %d fragment(s))",
+                                   tg[k].request, hstats.models_added, hstats.subwebs_added,
+                                   hstats.switch_edges_added, n_hs);
                         }
                     }
                     free(comp);
