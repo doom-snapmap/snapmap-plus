@@ -11,6 +11,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 |---|---|
 | `src/ui/webview/snapmap_plus_ui_webview.cpp` | Window, WebView2 startup, message bridge, file operations and polling. |
 | `src/ui/webview/mockup.html` | Layout, controls, entity and timeline editors, asset browser and every player-facing message. |
+| `src/ui/webview/timeline_canvas.js` | The Timelines node canvas: graph model over the open timeline, snap grid, chronological Auto-Layout, wiring, exact time shifts, undo and the canvas view. Node-testable; `tests/timeline_canvas_test.js`. |
 | `src/ui/webview/page_keys.js` | Keyboard ownership, the dialog stack (Escape, Tab kept inside, focus restored), menu and tab-strip arrow keys. No page state; `tests/page_keys_test.js`. |
 | `src/ui/webview/preview_standin.js` | The browser preview's stand-in host: a fake `window.chrome.webview` answering the page with sample data. Loaded only by a page opened from disk; `embed-page.ps1` leaves it out of the DLL. |
 | `src/ui/webview/studio.css` | Shared layout, controls and light/dark themes. |
@@ -729,18 +730,45 @@ keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message
 
 ## Timeline events
 
+The Timelines editor draws the open timeline as a node graph (`timeline_canvas.js`): a root node for the
+timeline, a node per target entity (`entityEvents[i]` of `componentTimeLine` or `encounterComponent`)
+and a node per event call (`events[j]`), on a 20 px snap grid with pan, zoom, Fit View and
+Auto-Layout. There is no time ruler: a node's position never stands for its `eventTime`, and moving a
+node never changes one. Auto-Layout puts the root, then the entities, then each entity's calls left to
+right in `eventTime` order, evenly spaced however close the times are; unconnected calls get a row
+below. Each call shows its time exactly as stored (`Immediate` when it has none) and its firing order.
+
+The graph edits `tlModel.tabs` directly. Node ids and positions (`cid`, `x`, `y`), the unconnected
+calls (`tlModel.loose`) and the root's position are canvas state that Save never writes; positions and
+the view are kept per timeline for the session only (`tlLayoutCache`), since the map has no place for
+them. Dragging from an entity's output port onto a call wires it there, and onto empty canvas adds a
+call; dragging from a call's input port onto an entity rewires it, and onto empty canvas disconnects
+it. Save asks before leaving unconnected calls out. A batch time shift adds one exact decimal delta to
+every selected call and is refused when one would move before 0. Undo (`Ctrl+Z`, `Ctrl+Y`) records
+every graph and inspector edit, groups the keystrokes typed into one field, and resets when another
+timeline opens or on Revert. While the open timeline has unsaved changes its clock icon in the list
+takes `--warnText`.
+
+The inspector beside the canvas edits the selected node with the earlier controls: **Runs on** with
+`#tlRunsOn` and `#tlUseSelection`, and for a call its time, the event catalogue combo, the typed
+argument editors and the explanation. It is a fixed-width drawer, not a resizable pane.
+
 The event picker is fed by `enumEvents` from the generated `sh_event_catalog.h`, which on
 build 13954591 lists the same 1611 events and argument types as the live registry
 (`sh_event list`). Save builds each call with `tlBuildPatchedEntityJson`: the event under
 the engine's `"\neventHandle_t eventDef"` key and each argument keyed by its type in
-signature order. `tlRuntimeTargetNote` shows a note under **Runs on** when the target is
+signature order. `eventTime` is written only for a whole, non-negative number of milliseconds; any
+other time is kept and shown exactly in the editor, flagged on its node and in the inspector, and left
+out of the saved call. `tlRuntimeTargetNote` shows a note under **Runs on** when the target is
 `player1` to `player8`, because a timeline resolves its targets when the map starts, before
 any player exists. The page asks for the catalogue (and the event docs) when the first
 timeline opens and renders that timeline before they arrive, so the `events` and
 `eventDocs` handlers render the open timeline again; until then an argument is labelled by
 its stored type ("bool  (not in the event catalogue)"). `tests/timeline_eventcall_test.js`
 lifts these functions from the page and checks the saved shape, the reopen, the note and
-that every named bool argument is labelled by its catalogue name.
+that every named bool argument is labelled by its catalogue name. `tests/timeline_canvas_test.js`
+covers the grid, the layout, wiring, shifts, undo, the list icon, and that canvas edits save as the
+stock component with no extra fields.
 
 ## Keyboard, dialogs and messages
 
@@ -815,6 +843,8 @@ recovery are described in [persistent configuration](architecture.md#configurati
   behavior or gameplay. Changes to those paths need the corresponding tests.
 - A new timeline is found by comparing the timeline list before and after its
   paste: the backend does not report the pasted entity's ID.
+- Timeline canvas layout is not saved: node positions and unconnected event calls
+  last only for the session, because stock timeline JSON has no field for them.
 - The File menu answers in browser preview with the default path pair, so the
   readout and layout can be checked outside the game. Load and Save As are inert
   there and report preview only.

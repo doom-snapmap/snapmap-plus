@@ -362,18 +362,116 @@
   /* blank / not-in-the-enumerated-list Inherit or Classname -- the danger colour, the same "this will be refused" signal as an error toast */
   .combo.invalid input, .combo.invalid .combo-arrow { border-color: var(--danger); }
 
-  .tl-head { color: var(--muted); flex-shrink: 0; padding-bottom: 6px; }
-  .tl-head b { color: var(--text); }
-  .tl-inner-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .tl-inner-tab { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 11px; color: var(--muted); cursor: default; border-bottom: 2px solid transparent; }
-  .tl-inner-tab.active { color: var(--text); border-bottom-color: var(--accent); }
-  .tl-inner-tab:hover:not(.active) { color: var(--text); }
-  .tl-inner-tab.tl-add { display: inline-grid; place-items: center; padding: 4px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; font: inherit; font-weight: 600; }
-  .tl-inner-tab.tl-add .ui-icon { width: 13px; height: 13px; }
-  .tl-tab-del { width: 15px; height: 15px; border: 0; background: transparent; border-radius: 3px; color: var(--muted); cursor: pointer; flex-shrink: 0; }
-  .tl-tab-del .ui-icon { width: 11px; height: 11px; }
-  .tl-tab-del:hover { background: var(--danger); color: #ffffff; }
-  .tl-inner-body { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding-top: 2px; }
+  /* Timelines: the node canvas (timeline_canvas.js) and its inspector drawer. Nodes and wires take a lane
+     colour per target entity; every lane colour is at least 4.5:1 as text on --panel, --panel2 and --sel
+     in its theme (tests/timeline_canvas_test.js). */
+  :root { --tlLane0:#1d66b8; --tlLane1:#0f7a6c; --tlLane2:#7a4fc4; --tlLane3:#b03a68; --tlLane4:#8a5a00; --tlLane5:#2b7330; }
+  :root.dark { --tlLane0:#7ab3ff; --tlLane1:#4cc2ae; --tlLane2:#c0a8f5; --tlLane3:#f398bd; --tlLane4:#e0b552; --tlLane5:#86c77a; }
+  .tl-lane-0 { --lane: var(--tlLane0); } .tl-lane-1 { --lane: var(--tlLane1); } .tl-lane-2 { --lane: var(--tlLane2); }
+  .tl-lane-3 { --lane: var(--tlLane3); } .tl-lane-4 { --lane: var(--tlLane4); } .tl-lane-5 { --lane: var(--tlLane5); }
+  .tl-editor { padding: 0; }
+  .tl-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+  .tl-toolbar .btn { padding: 3px 9px; font-size: 10.5px; }
+  .tl-toolbar .btn.icon { width: 24px; height: 24px; padding: 0; }
+  .tl-toolbar .btn.icon .ui-icon { width: 13px; height: 13px; }
+  .tl-toolbar .btn[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--selText); }
+  .tl-redo .ui-icon { transform: scaleX(-1); }
+  .tl-tool-sep { width: 1px; height: 18px; background: var(--border2); margin: 0 2px; }
+  .tl-zoom { min-width: 36px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; text-align: right; }
+  .tl-stage { flex: 1 1 0; display: flex; min-width: 0; min-height: 0; }
+  /* Muted spatial grid: major lines every 5 cells over minor 20 px cells; timeline_canvas.js scales and pans both. */
+  .tl-canvas { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; outline: none; cursor: default; background-color: var(--bg);
+               --tlGridMajor: color-mix(in srgb, var(--border2) 70%, transparent); --tlGridMinor: color-mix(in srgb, var(--border) 75%, transparent);
+               background-image: linear-gradient(to right, var(--tlGridMajor) 1px, transparent 1px), linear-gradient(to bottom, var(--tlGridMajor) 1px, transparent 1px),
+                                 linear-gradient(to right, var(--tlGridMinor) 1px, transparent 1px), linear-gradient(to bottom, var(--tlGridMinor) 1px, transparent 1px); }
+  .tl-canvas:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+  .tl-canvas.tl-panning { cursor: grabbing; }
+  .tl-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+  .tl-wires { position: absolute; overflow: visible; pointer-events: none; }
+  .tl-overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .tl-wire { fill: none; stroke: var(--lane, var(--muted)); stroke-width: 2; opacity: 0.8; }
+  .tl-wire-root { stroke: var(--muted); stroke-width: 1.5; opacity: 0.55; }
+  .tl-wire-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+  .tl-wire-g:hover .tl-wire { opacity: 1; stroke-width: 2.5; }
+  .tl-wire-g.selected .tl-wire { stroke: var(--accent); stroke-width: 3; opacity: 1; }
+  .tl-wire-temp { stroke: var(--accent); stroke-dasharray: 5 4; opacity: 1; }
+  .tl-marquee { position: absolute; display: none; border: 1px solid var(--accent); background: var(--sel); opacity: 0.55; pointer-events: none; }
+  /* Fixed node sizes match timelineCanvas.SIZE; ports sit on the header line, PORT_Y below the top edge. */
+  .tl-node { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px 10px 6px 12px; box-sizing: border-box;
+             background: var(--panel); border: 1px solid var(--border2); border-left: 3px solid var(--lane, var(--accent)); border-radius: 6px;
+             box-shadow: 0 1px 3px rgba(0,0,0,0.12); color: var(--text); cursor: default; }
+  .tl-root { width: 200px; height: 60px; border-left-color: var(--accent); }
+  .tl-entity { width: 220px; height: 60px; }
+  .tl-event { width: 240px; height: 80px; }
+  .tl-event.tl-loose { border: 1px dashed var(--warnText); border-left: 3px dashed var(--warnText); }
+  .tl-node.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 2px 8px rgba(0,0,0,0.18); }
+  .tl-entity.selected, .tl-event.selected { border-left-color: var(--lane, var(--accent)); }
+  .tl-event.tl-loose.selected { border-left-color: var(--warnText); }
+  .tl-node-head { display: flex; align-items: center; gap: 6px; min-width: 0; height: 16px; }
+  .tl-node-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+  .tl-node-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10.5px; }
+  .tl-ev-name { font-family: Consolas, "Courier New", monospace; font-weight: 400; }
+  .tl-ev-name.muted { color: var(--muted); font-family: inherit; font-style: italic; }
+  .tl-tag { flex: none; padding: 0 6px; border: 1px solid var(--border2); border-radius: 9px; background: var(--panel2); color: var(--muted); font-size: 10px; font-weight: 400; font-style: normal; line-height: 15px; }
+  .tl-tag-warn { border-color: transparent; background: var(--warnBg); color: var(--warnText); }
+  .tl-loose .tl-node-head .tl-tag-warn { margin-left: auto; }
+  .tl-time { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--border2); border-radius: 4px;
+             background: var(--panel2); color: var(--lane, var(--text)); font-family: Consolas, "Courier New", monospace; font-size: 10.5px; line-height: 14px; font-variant-numeric: tabular-nums; cursor: text; }
+  .tl-time:hover { border-color: var(--accent); }
+  .tl-time-blank { font-family: inherit; font-style: italic; }
+  .tl-time-bad { border-color: var(--warnText); background: var(--warnBg); color: var(--warnText); }
+  .tl-time-input { width: 120px; height: 18px; padding: 0 5px; font-family: Consolas, "Courier New", monospace; font-size: 10.5px; }
+  .tl-rank { margin-left: auto; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .tl-port { position: absolute; top: 13px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--lane, var(--accent)); border-radius: 50%; background: var(--panel); cursor: crosshair; }
+  .tl-port::before { content: ""; position: absolute; left: -5px; top: -5px; right: -5px; bottom: -5px; border-radius: 50%; }
+  .tl-port:hover { background: var(--lane, var(--accent)); }
+  .tl-port-in { left: -9px; }
+  .tl-port-out { right: -7px; }
+  .tl-root .tl-port { border-color: var(--accent); }
+  .tl-root .tl-port:hover { background: var(--accent); }
+  .tl-loose .tl-port { border-color: var(--warnText); }
+  .tl-loose .tl-port:hover { background: var(--warnText); }
+  /* Inspector drawer: a fixed-width column, not a resizable pane. */
+  .tl-inspector { display: flex; flex-direction: column; width: 300px; flex: 0 0 300px; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--panel); }
+  .tl-editor.tl-insp-closed .tl-inspector { display: none; }
+  @media (max-width: 900px) { .tl-inspector { width: 260px; flex-basis: 260px; } }
+  .tl-inner-body { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px; }
+  .tl-insp-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; }
+  .tl-insp-title { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+  .tl-insp-head .ev-del { margin-left: auto; }
+  .tl-insp-on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .tl-insp-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  .tl-insp-section { margin-top: 4px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .tl-insp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tl-insp-empty { font-style: italic; }
+  .tl-insp-warn { padding: 6px 8px; border-radius: 5px; background: var(--warnBg); color: var(--warnText); line-height: 1.45; }
+  .tl-stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+  .tl-stats dt { color: var(--muted); }
+  .tl-stats dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+  .tl-lane-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--lane); }
+  .tl-chrono { display: flex; flex-direction: column; gap: 1px; }
+  .tl-chrono-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 3px 6px 3px 8px;
+                   border: 0; border-left: 2px solid var(--lane, var(--border2)); border-radius: 0 4px 4px 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
+  .tl-chrono-row:hover, .tl-chrono-row:focus-visible { background: var(--sel); color: var(--selText); outline: 0; }
+  .tl-chrono-time, .tl-chrono-ev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, "Courier New", monospace; font-size: 10.5px; }
+  .tl-chrono-time { color: var(--muted); }
+  .tl-chrono-ent { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .tl-chrono-row:hover .tl-chrono-time, .tl-chrono-row:hover .tl-chrono-ent,
+  .tl-chrono-row:focus-visible .tl-chrono-time, .tl-chrono-row:focus-visible .tl-chrono-ent { color: var(--selText); }
+  .tl-time-note { color: var(--warnText); font-size: 10.5px; line-height: 1.4; }
+  .tl-time-note:empty { display: none; }
+  .tl-inspector .event-row { gap: 8px; padding: 0; border: 0; background: transparent; }
+  .tl-inspector .ev-top { gap: 6px; }
+  .tl-inspector .ev-top > label { width: 34px; }
+  .tl-inspector .ev-top .ev-time, #tlShiftDelta { flex: 1; width: auto; min-width: 0; text-align: left; font-family: Consolas, "Courier New", monospace; }
+  .tl-inspector .ev-top > .combo { min-width: 0; }
+  .tl-inspector .ev-args-list, .tl-inspector .ev-args-list.muted { padding-left: 0; }
+  .tl-inspector .ev-arg-row { flex-direction: column; align-items: stretch; gap: 3px; }
+  .tl-inspector .ev-arg-row label { min-width: 0; }
+  .tl-inspector .ev-arg-row input[type=checkbox].ev-arg-input { align-self: flex-start; }
+  .tl-inspector .combo-list { max-width: 280px; }
+  /* The open timeline's clock icon while it has unsaved changes, on plain and selected rows. */
+  .tl-item.tl-dirty .tree-icon, .tl-item.tl-dirty.selected .tree-icon { color: var(--warnText); }
   .event-list { display: flex; flex-direction: column; gap: 6px; }
   /* Stack parameter widgets below the time/event/delete row. */
   .event-row { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; }

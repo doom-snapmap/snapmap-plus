@@ -142,9 +142,9 @@ int main(int argc, char **argv)
           "class=\"icon-button\" id=\"reportBtn\"") != NULL);
     CHECK(strstr(html, ">?</button>") == NULL);
     CHECK(strstr(html,
-          "class=\"tl-tab-del icon-button\"") != NULL);
+          "class=\"btn icon tl-tool icon-button\" id=\"tlUndoBtn\"") != NULL);
     CHECK(strstr(html,
-          "class=\"tl-inner-tab tl-add icon-button\"") != NULL);
+          "class=\"btn icon tl-tool tl-redo icon-button\" id=\"tlRedoBtn\"") != NULL);
     CHECK(strstr(html, "class=\"ev-del icon-button\"") != NULL);
     CHECK(strstr(html,
           "class=\"pf-folder-del icon-button\"") != NULL);
