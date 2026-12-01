@@ -15,9 +15,9 @@ int main()
         if (!strcmp(entity.name, "aas/obstacle")) assert(!entity.summary[0]);
     }
     for (const auto &event : SH_EVENT_DOCS) {
-        assert(event.name[0] && event.summary && (event.args != nullptr) == (event.nArgs > 0));
+        assert(event.name[0] && event.summary && event.summary[0] && (event.args != nullptr) == (event.nArgs > 0));
         for (int i = 0; i < event.nArgs; i++) {
-            assert(event.args[i].name && event.args[i].desc);
+            assert(event.args[i].name && event.args[i].name[0] && event.args[i].desc && event.args[i].desc[0]);
             args++;
         }
     }
