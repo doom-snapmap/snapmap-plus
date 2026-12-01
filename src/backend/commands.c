@@ -36,6 +36,7 @@
 #include "modcmd.h"
 #include "vt_harness.h"
 #include "prefab_mods.h"
+#include "snapstack.h"
 #include "script/script_console.h"
 #include "particlemotion.h"
 #include "ribbonmotion.h"
@@ -1036,6 +1037,20 @@ static void h_sh_debugrender(idCmdArgs *a)
 }
 #endif
 
+static void print_snapstack_help(void)
+{
+    int nss = sh_snapstack_help_count();
+    sh_printf("SnapStack commands (sh <op>, %d):\n", nss);
+    for (int i = 0; i < nss; i++) {
+        const char *nm = NULL, *us = NULL, *hp = NULL;
+        if (sh_snapstack_help_row(i, &nm, &us, &hp)) {
+            char label[64];
+            _snprintf_s(label, sizeof label, _TRUNCATE, "sh %s%s%s", nm, (us && *us) ? " " : "", us ? us : "");
+            sh_printf("  %-34s %s\n", label, hp ? hp : "");
+        }
+    }
+}
+
 /* Dispatches sh subcommands inline on the engine main thread, where backend handlers may serialize, edit, commit,
  * select, and toast. argv begins at the subcommand name and its strings are valid only for this callback; missing
  * commands and handler faults print errors. */
@@ -1048,15 +1063,15 @@ static void h_sh_dispatch(idCmdArgs *a)
     }
 
     const char *sub = cmd_argv(a, 1);
-    if (sub == NULL) {
-        sh_printf("Dispatches a Snapmap+ command\n");
+    if (sub == NULL || sub[0] == '\0' || _stricmp(sub, "help") == 0 || strcmp(sub, "?") == 0) {
+        print_snapstack_help();
         return;
     }
 
     sh_cmd_handler handler = NULL;
     void          *ctx     = NULL;
     if (!sh_iface_lookup_cmd(iface, sub, &handler, &ctx) || handler == NULL) {
-        sh_printf("There is no Snapmap+ command '%s'. 'sh_help' lists them.\n", sub);
+        sh_printf("There is no SnapStack command 'sh %s'. Run 'sh help' or 'sh_help' to list them.\n", sub);
         return;
     }
 
@@ -1453,7 +1468,7 @@ static void h_sh_navmesh(idCmdArgs *a)
         sh_printf("Editor actions that put the view out of date: %u\n", noticed);
         sh_printf("What asked for a look: %u edits, %u undo or redo, %u map openings\n",
                   by_edit, by_undo, by_start);
-        sh_printf("Editor actions are %s; the map is read when the View menu asks.\n",
+        sh_printf("Editor actions are %s; the map is read when the Map menu asks.\n",
                   hooked ? "watched" : "NOT watched -- the edit hook did not install");
         return;
     }
@@ -1617,24 +1632,24 @@ static const cmd_entry CMD_TABLE[] = {
     { "sh_particles",         (void *)h_sh_particles, "What Snapmap+'s simulated particle motion has drawn since the start: particles moved, against the scene's surfaces, died on a surface, children drawn at their parent (also in the backend log). sh_particles trace N writes the next N simulated particles to the backend log." },
     { "sh_perf",              (void *)h_sh_perf,     "Where frame time goes inside snapmap-plus. 'sh_perf reset' starts the counting again. 'sh_perf read' times reading the open map whole and entity by entity." },
     { "sh_rawmaps",           (void *)h_sh_rawmaps,   "Raw JSON map files: state, paths, load, save. Run with no arguments to see what is set, or 'sh_rawmaps help' (or '?') for every verb." },
-    { "sh_type",             (void *)h_sh_type,     "Dumps a types (enum/class) fields to the console and copies the text to your clipboard." },
-    { "sh_validclasses",     (void *)h_sh_validclasses,"sh_validclasses <inherit> -- lists the engine-valid classNames for an inherit (the classes deriving from its base type Y; the class-dropdown enumerator)." },
-    { "sh_entlist",          (void *)h_sh_entlist,  "Dumps the list of idEntity types in the engine" },
-    { "sh_disable_devmode",  (void *)h_disable_devmode,  "disable devmode" },
-    { "sh_reenable_devmode", (void *)h_reenable_devmode, "re-enable devmode" },
-    { "sh_dumpmap",          (void *)h_sh_dumpmap,  "sh_dumpmap <name> dumps the current mapfile, even the generated snapmap mapfile, to <game dir>\\snapmap-plus\\mapdumps\\<name>.map, never into the game's own folders (never overwrites: repeats get _2, _3, ...)" },
-    { "sh_spawn",            (void *)h_sh_spawn,    "sh_spawn <entitydef> <entity name after spawning>" },
-    { "sh_event",            (void *)h_sh_event,    "sh_event info <name> | list [filter] prints the live engine event registry (number, format, argument types and names)" },
-    { "sh_dumpdef",          (void *)h_sh_dumpdef,  "sh_dumpdef <entity name>, dumps the entitydef of an existing ingame entity" },
-    { "sh_genbmodel",        (void *)h_sh_genbmodel,"sh_genbmodel <input file> <output file> Generate a bmodel from a .obj/.ase/.lwo file. " },
-    { "sh_genmd6model",      (void *)h_sh_genmd6model,"sh_genmd6model <input file> <output file> Compiles a .md6model into a bmd6model" },
-    { "sh_target_any",       (void *)h_target_any,  "Toggles targetting for entities. Reveals / re-hides the campaign-only and normally-hidden placeable entity decls in the SnapMap editor palette." },
-    { "sh_listres",          (void *)h_sh_listres,  "<resource classname (ex:idMaterial)> <optional: filter> list all resources of a given type" },
+    { "sh_type",             (void *)h_sh_type,     "Dumps a type's (enum/class) fields to the console and copies the text to your clipboard." },
+    { "sh_validclasses",     (void *)h_sh_validclasses,"sh_validclasses <inherit> -- lists the engine-valid classNames deriving from an inherit's base type." },
+    { "sh_entlist",          (void *)h_sh_entlist,  "Dumps the list of idEntity types in the engine." },
+    { "sh_disable_devmode",  (void *)h_disable_devmode,  "Disable developer mode for this session." },
+    { "sh_reenable_devmode", (void *)h_reenable_devmode, "Re-enable developer mode for this session." },
+    { "sh_dumpmap",          (void *)h_sh_dumpmap,  "sh_dumpmap <name> dumps the current mapfile, even the generated snapmap mapfile, to <game dir>\\snapmap-plus\\mapdumps\\<name>.map, never into the game's own folders (never overwrites: repeats get _2, _3, ...)." },
+    { "sh_spawn",            (void *)h_sh_spawn,    "sh_spawn <entitydef> <entity name after spawning> spawns an entity into the live game world." },
+    { "sh_event",            (void *)h_sh_event,    "sh_event info <name> | list [filter] prints the live engine event registry (number, format, argument types and names)." },
+    { "sh_dumpdef",          (void *)h_sh_dumpdef,  "sh_dumpdef <entity name> dumps the entitydef of an existing in-game entity." },
+    { "sh_genbmodel",        (void *)h_sh_genbmodel,"sh_genbmodel <input file> <output file> generates a bmodel from a .obj/.ase/.lwo file." },
+    { "sh_genmd6model",      (void *)h_sh_genmd6model,"sh_genmd6model <input file> <output file> compiles a .md6model into a bmd6model." },
+    { "sh_target_any",       (void *)h_target_any,  "Reveals or re-hides campaign-only and normally hidden placeable entity decls in the SnapMap editor palette." },
+    { "sh_listres",          (void *)h_sh_listres,  "<resource classname (ex:idMaterial)> [filter] lists all resources of a given type." },
     { SH_MODCMD_NAME,        (void *)h_sh_mods,     SH_MODCMD_HELP },
     { SH_PREFAB_CMD_NAME,    (void *)h_sh_prefab,   SH_PREFAB_CMD_HELP },
     { SH_SCRIPT_CMD_NAME,    (void *)h_sh_scripts,  SH_SCRIPT_CMD_HELP },
-    { "sh_spawninfo",        (void *)h_sh_spawninfo,"Generate spawnOrientation/spawnPosition from current position in map" },
-    { "sh",                  (void *)h_sh_dispatch, "Dispatches a Snapmap+ command" },
+    { "sh_spawninfo",        (void *)h_sh_spawninfo,"Prints spawnOrientation and spawnPosition for the player's current position in the map." },
+    { "sh",                  (void *)h_sh_dispatch, "Runs a SnapStack command (e.g. 'sh psel 0', 'sh acctargets 0'). Run 'sh help' to list all 23." },
 
     { "noClip",              (void *)h_noclip,         "Toggle noclip (no-collision flight) for the local player." },
     { "infiniteHealth",      (void *)h_infinitehealth, "Toggle infinite health for the local player." },
@@ -1664,17 +1679,25 @@ static const cmd_entry CMD_TABLE[] = {
     { "cs_start_render_logging", (void *)h_cs_start_render_logging, "Sets up the renderlog hook " },
 #endif
 
-    { "sh_help",             (void *)h_sh_help,        "Lists every Snapmap+ console command and cvar with its description." },
+    { "sh_help",             (void *)h_sh_help,        "Lists every Snapmap+ console command, SnapStack subcommand, and cvar with its description." },
 };
 #define CMD_COUNT ((int)(sizeof(CMD_TABLE) / sizeof(CMD_TABLE[0])))
 
-/* Lists registered command help and cvar defaults from their source tables. */
+/* Lists registered command help, SnapStack subcommands, and cvar defaults from their source tables. */
 static void h_sh_help(idCmdArgs *a)
 {
+    int shown = 0;
     (void)a;
-    sh_printf("Snapmap+ commands (%d):\n", CMD_COUNT);
-    for (int i = 0; i < CMD_COUNT; i++)
+    for (int i = 0; i < CMD_COUNT; i++) {
+        if (strcmp(CMD_TABLE[i].name, "sh_cheatkeep") == 0) continue;
+        shown++;
+    }
+    sh_printf("Snapmap+ commands (%d):\n", shown);
+    for (int i = 0; i < CMD_COUNT; i++) {
+        if (strcmp(CMD_TABLE[i].name, "sh_cheatkeep") == 0) continue;
         sh_printf("  %-28s %s\n", CMD_TABLE[i].name, CMD_TABLE[i].help);
+    }
+    print_snapstack_help();
     int ncv = sh_cvar_table_count();
     sh_printf("Snapmap+ cvars (%d):\n", ncv);
     for (int i = 0; i < ncv; i++) {

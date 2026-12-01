@@ -257,9 +257,9 @@ static int slot_get_selection(sh_iface *self, int *out_ids, int max)
 }
 
 
-/* Detect a positional manipulation snapshot through selected scratch-layer
- * entities. Selection mutation would corrupt Escape restoration. Unknown
- * selection state refuses mutation. */
+/* Detect an active positional manipulation or held gesture. Selection mutation
+ * would corrupt Escape restoration; idle and normal EntityMode selection are safe
+ * even when a module-less entity (layer == module_count) is selected. */
 static int manipulation_in_progress(void)
 {
     /* A native editor action owns the selection until its commit phase ends. */
@@ -269,6 +269,13 @@ static int manipulation_in_progress(void)
     void *mapObj = NULL, *sel = NULL;
     if (!sh_read_ptr(ed + ED_MAP_OBJ_OFF, &mapObj) || !mapObj) return 1;
     if (!sh_read_ptr(ed + ED_SEL_OBJ_OFF, &sel) || !sel) return 1;
+
+    int editor_state = 0;
+    if (sh_read_i32(ed + ED_ENTITY_MODE_OFF, &editor_state) && editor_state == 2) {
+        int mode_state = 0;
+        if (!sh_read_i32(ed + ED_MODE_OBJ_OFF + MODE_SEL_STATE_OFF, &mode_state)) return 1;
+        return (mode_state == MODE_STATE_IDLE || mode_state == MODE_STATE_SELECTED) ? 0 : 1;
+    }
 
     int count = 0;
     if (!sh_read_i32((const uint8_t *)sel + SEL_COUNT_OFF, &count)) return 1;

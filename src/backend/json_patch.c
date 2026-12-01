@@ -12,11 +12,26 @@
 
 /* Token scanners return the end of a span or NULL, without allocating a tree. */
 
+/* Skip whitespace and engine-emitted C/C++ comments; return NULL on an unterminated block comment. */
 static const char *json_skip_ws(const char *p)
 {
     if (!p) return NULL;
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    return p;
+    for (;;) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (p[0] == '/' && p[1] == '*') {
+            p += 2;
+            while (*p && !(p[0] == '*' && p[1] == '/')) p++;
+            if (!*p) return NULL;
+            p += 2;
+            continue;
+        }
+        if (p[0] == '/' && p[1] == '/') {
+            p += 2;
+            while (*p && *p != '\n') p++;
+            continue;
+        }
+        return p;
+    }
 }
 
 /* Reject unterminated strings, control bytes, and malformed escape sequences. */
@@ -125,7 +140,8 @@ static const char *json_skip_value(const char *p)
 static int json_complete(const char *p)
 {
     const char *end = json_skip_value(p);
-    return end && !*json_skip_ws(end);
+    const char *tail = end ? json_skip_ws(end) : NULL;
+    return tail && !*tail;
 }
 
 /* Find a direct member of [obj_open,obj_close), where obj_close follows the }.
@@ -495,12 +511,13 @@ int sh_json_patch_set_leaf(const char *full_json, const char *prop_path, const c
                             char *out, int outcap)
 {
     if (!full_json || !prop_path || !raw_leaf_token || !out || outcap <= 0) return 0;
-    if (full_json[0] != '{' || !json_complete(full_json) || !json_complete(raw_leaf_token)) return 0;
+    const char *root = json_skip_ws(full_json);
+    if (!root || *root != '{' || !json_complete(root) || !json_complete(raw_leaf_token)) return 0;
     const char *segs[JSON_MAX_SEGS];
     char pathbuf[512];
     int nseg = build_segs(pathbuf, sizeof pathbuf, prop_path, segs);
     if (nseg == 0) return 0;
-    return json_walk_set(full_json, strlen(full_json), full_json, segs, nseg, 0, raw_leaf_token, out, outcap)
+    return json_walk_set(full_json, strlen(full_json), root, segs, nseg, 0, raw_leaf_token, out, outcap)
         && json_complete(out);
 }
 
@@ -508,12 +525,13 @@ int sh_json_patch_upsert_reflist(const char *full_json, const char *prop_path,
                                   const char * const *id_strings, int n_ids, char *out, int outcap)
 {
     if (!full_json || !prop_path || !id_strings || n_ids <= 0 || n_ids > JSON_CHAIN_CAP || !out || outcap <= 0) return 0;
-    if (full_json[0] != '{' || !json_complete(full_json)) return 0;
+    const char *root = json_skip_ws(full_json);
+    if (!root || *root != '{' || !json_complete(root)) return 0;
     for (int i = 0; i < n_ids; i++) if (!id_strings[i]) return 0;
     const char *segs[JSON_MAX_SEGS];
     char pathbuf[512];
     int nseg = build_segs(pathbuf, sizeof pathbuf, prop_path, segs);
     if (nseg == 0) return 0;
-    return json_walk_upsert_reflist(full_json, strlen(full_json), full_json, segs, nseg, 0,
+    return json_walk_upsert_reflist(full_json, strlen(full_json), root, segs, nseg, 0,
                                      id_strings, n_ids, out, outcap) && json_complete(out);
 }

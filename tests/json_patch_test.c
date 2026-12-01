@@ -46,6 +46,24 @@ int main(void)
     }
     CHECK(!sh_json_patch_set_leaf("{}", "x", "1", out, 4));
     CHECK(!sh_json_quote_string("x", NULL, 10));
+    /* Engine-serialized idSnapEntity JSON includes C-style block/line comments. */
+    {
+        const char *commented =
+            "/* idSnapEntity */ {\n"
+            "  /* def */ \"entityDef\" : {\n"
+            "    \"state\" : { // edit block\n"
+            "      \"edit\" : {\n"
+            "        /* existing */ \"targets\" : { \"item[0]\" : \"one\", /* count */ \"num\" : 1 }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "}\n";
+        CHECK(sh_json_patch_upsert_reflist(commented, "targets", ids, 2, out, sizeof out));
+        CHECK(strstr(out, "\"item[1]\":\"two\"") != NULL && strstr(out, "\"num\":2") != NULL);
+        CHECK(sh_json_patch_set_leaf(commented, "x", "42", out, sizeof out));
+        CHECK(strstr(out, "\"x\":42") != NULL);
+        CHECK(!sh_json_patch_upsert_reflist("/* unterminated {\"x\":1}", "targets", ids, 2, out, sizeof out));
+    }
     printf("json_patch_test: %d failures\n", failures);
     return failures != 0;
 }

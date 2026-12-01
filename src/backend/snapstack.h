@@ -15,4 +15,8 @@ void sh_snapstack_push_ids_backend(int index, const int *ids, int count);
 /* Clear a numbered stack under its lock; return its previous ID count. */
 int sh_snapstack_clear_stack_backend(int index);
 
+/* SnapStack subcommand table for sh_help and 'sh help'. */
+int sh_snapstack_help_count(void);
+int sh_snapstack_help_row(int index, const char **name, const char **usage, const char **help);
+
 #endif /* BACKEND_SNAPSTACK_H */

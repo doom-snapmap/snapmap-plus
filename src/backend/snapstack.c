@@ -269,6 +269,7 @@ static int ic_is_valid_id(sh_iface *iface, int id)
 }
 static void ic_toast(sh_iface *iface, const char *title, const char *text)
 {
+    if (text && text[0]) sh_printf("%s: %s\n", title ? title : "SnapStack", text);
     if (iface && iface->vtbl && iface->vtbl->toast) iface->vtbl->toast(iface, title, text);
 }
 /* The interface's owned text (snapmap_plus_iface.h), whole; release with ic_free. */
@@ -1033,35 +1034,53 @@ static void h_clrgrp(void *ctx, int argc, const char **argv)
 }
 
 /* Command registration. */
-typedef struct sh_subcommand { const char *name; sh_cmd_handler handler; } sh_subcommand;
+typedef struct sh_subcommand {
+    const char *name;
+    sh_cmd_handler handler;
+    const char *usage;
+    const char *help;
+} sh_subcommand;
 
 static const sh_subcommand SNAPSTACK_COMMANDS[] = {
-    { "psel",       h_psel },
-    { "popsel",     h_popsel },
-    { "phov",       h_phov },
-    { "cstk",       h_cstk },
-    { "pr",         h_pr },
-    { "pg",         h_pg },
-    { "pop2g",      h_pop2g },
-    { "filtinh",    h_filtinh },
-    { "filtcls",    h_filtcls },
-    { "bss",        h_bss },
-    { "bsi",        h_bsi },
-    { "bsf",        h_bsf },
-    { "bsb",        h_bsb },
-    { "bse",        h_bse },
-    { "accl",       h_accl },
-    { "acctargets", h_acctargets },
-    { "mkcmd",      h_mkcmd },
-    { "bsin",       h_bsin },
-    { "bscls",      h_bscls },
-    { "bsincls",    h_bsincls },
-
-    { "chkstk",     h_chkstk },
-    { "chkgrp",     h_chkgrp },
-    { "clrgrp",     h_clrgrp },
+    { "psel",       h_psel,       "[stack]",                   "Push the current editor selection onto a stack, then clear the selection." },
+    { "popsel",     h_popsel,     "[stack|group]",             "Add the stored entity IDs back into the editor selection (consumes a stack, keeps a group)." },
+    { "phov",       h_phov,       "[stack]",                   "Push the hovered entity in the 3D view onto a stack." },
+    { "cstk",       h_cstk,       "[stack]",                   "Clear a numbered stack." },
+    { "pr",         h_pr,         "<stack> <lo> <hi>",         "Push valid entity IDs in the inclusive range [lo, hi] onto a stack." },
+    { "pg",         h_pg,         "<group> <stack>",           "Copy a named group's IDs onto a numbered stack." },
+    { "pop2g",      h_pop2g,      "<stack> <group>",           "Move a stack's IDs into a named group." },
+    { "filtinh",    h_filtinh,    "<stack> <inherit>",         "Keep only entities on the stack whose inherit contains <inherit>." },
+    { "filtcls",    h_filtcls,    "<stack> <className>",       "Keep only entities on the stack whose className contains <className>." },
+    { "bss",        h_bss,        "<stack|group> <path> <v>",  "Bulk-set a string property on every entity in the stack or group." },
+    { "bsi",        h_bsi,        "<stack|group> <path> <v>",  "Bulk-set an integer property on every entity in the stack or group." },
+    { "bsf",        h_bsf,        "<stack|group> <path> <v>",  "Bulk-set a float property on every entity in the stack or group." },
+    { "bsb",        h_bsb,        "<stack|group> <path> <v>",  "Bulk-set a boolean property (true/false) on every entity in the stack or group." },
+    { "bse",        h_bse,        "<stack> <path>",            "Set <path> on every earlier entity in the stack to reference the last entity." },
+    { "accl",       h_accl,       "<stack> <path>",            "Append earlier entities in the stack to the last entity's reference list at <path>." },
+    { "acctargets", h_acctargets, "<stack>",                   "Append earlier entities in the stack to the last entity's targets list." },
+    { "mkcmd",      h_mkcmd,      "<stack|group> <template>",  "Stage a command-entity prefab expanded from <template> for each entity." },
+    { "bsin",       h_bsin,       "<stack|group> <inherit>",   "Bulk-set the inherit declaration on every entity in the stack or group." },
+    { "bscls",      h_bscls,      "<stack|group> <className>", "Bulk-set the className on every entity in the stack or group." },
+    { "bsincls",    h_bsincls,    "<stack|group> <inh> <cls>", "Bulk-set both inherit and className on every entity in the stack or group." },
+    { "chkstk",     h_chkstk,     "[stack]",                   "Print the entity IDs currently on a numbered stack." },
+    { "chkgrp",     h_chkgrp,     "[group]",                   "List named groups or print the entity IDs in one group." },
+    { "clrgrp",     h_clrgrp,     "<group>|*",                 "Delete one named group, or all groups with '*'." },
 };
 #define SNAPSTACK_COMMAND_COUNT ((int)(sizeof(SNAPSTACK_COMMANDS) / sizeof(SNAPSTACK_COMMANDS[0])))
+
+int sh_snapstack_help_count(void)
+{
+    return SNAPSTACK_COMMAND_COUNT;
+}
+
+int sh_snapstack_help_row(int index, const char **name, const char **usage, const char **help)
+{
+    if (index < 0 || index >= SNAPSTACK_COMMAND_COUNT) return 0;
+    if (name)  *name  = SNAPSTACK_COMMANDS[index].name;
+    if (usage) *usage = SNAPSTACK_COMMANDS[index].usage;
+    if (help)  *help  = SNAPSTACK_COMMANDS[index].help;
+    return 1;
+}
 
 void sh_register_snapstack_commands_backend(sh_iface *iface)
 {
