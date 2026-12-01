@@ -134,9 +134,8 @@ one format, 3, with one row shape in its `mods` part; a prefab's member also
 holds its description, tags and summary (see [Prefabs that name
 mods](#prefabs-that-name-mods)). The grammar is described once, in
 `src/backend/map_carrier.h`; `map_carrier.c` finds, reads, strips and writes it
-as text. A member in format 2 is read part for part as the current one, with
-the row shape format 2 wrote, and the next write of any part writes the member
-in format 3. The engine's typeinfo deserializer ignores an undeclared member with
+as text. Format 3 is the only format read or written: a member of any other
+format is malformed, so none of its parts is read. The engine's typeinfo deserializer ignores an undeclared member with
 no log and its serializer cannot write one; every transport (cloud save,
 publish upload, download, Save to My Downloaded Maps, a lobby joiner's fetch)
 moves the saved bytes unchanged, and a vanilla editor save drops the member.
@@ -144,7 +143,9 @@ moves the saved bytes unchanged, and a vanilla editor save drops the member.
 When the editor opens a map, the `DeserializeFromJson` detour calls `prepare_map_buffer` for My Maps, published and lobby downloads, and rawmaps. It indexes the root carrier once. The settings, navigation and mod readers borrow their value spans until the detour returns. The strip step uses the same recorded member offsets to produce the bytes handed to the engine. The reader checks whether the text is in an
 earlier shape: a `variables.string` name in one of the families earlier builds
 wrote (`smpkg.`, `smpbind.`, `smpref.`, `smpmod1.`, `smpprod1.`,
-`smp.render.v1`, `smp.bounds.v1`, `smnav1.`), a format-1 member,
+`smp.render.v1`, `smp.bounds.v1`, `smnav1.`), a member of an earlier format
+(1, which releases wrote, or 2, which only unreleased builds wrote) that holds
+a setting, a navigation set or a mod row,
 or a member row naming an `id`
 or a `bundle`. For a local save the reader first checks for the installer's consented vanilla
 conversion as described below. An earlier map still reaching this point is refused: the engine never
@@ -878,11 +879,11 @@ These backend files share the work:
   local row's `roots`; a pinned row says it with nothing but the map root among
   its units, or with `"roots":["map"]` beside them when it also places
   something (a pin gives every row of a mod its map unit, so that unit alone
-  does not say the map chose the mod map-wide). The reader also takes the row
-  shape format 2 wrote (`"objects"` and `"whole"` for `"units"`, the whole
-  mod's unit read as the map root's; `"names"` and `"attached"` for `"roots"`;
-  `"*"` among `"unavailable"` for `map`), and every write is the current
-  shape. `name` is the author's, for display. A mod has no version: no player
+  does not say the map chose the mod map-wide). This is the one row shape: a
+  row with a member only an unreleased build wrote (`"names"`, `"attached"`,
+  `"objects"`, `"whole"`: `SH_MODMANIFEST_RETIRED_MEMBERS`) does not parse,
+  since reading it without that member would read another row than the one
+  saved. `name` is the author's, for display. A mod has no version: no player
   or author sees or sets one. Every row may carry
   `"labels": {"<placed name>": "<the name the author sees>"}`, the Toybox row
   name of each placed object (display only, like `name`): a save writes it from
@@ -5467,10 +5468,11 @@ counts, dropped wires and references, AI Navigation boxes, environments, the
 footprint and each module's box) and is absent for an object prefab. The block
 is inserted as `,\n"snapmap-plus":{...}` right after the last engine member, so
 removing that span gives back the engine's bytes exactly. A prefab an earlier
-version saved holds the block as `"snapmapPlus"` at format 1 with rows in the
-shape format 2 wrote: it is found, read and stripped the same, and the next
-write of the block (a description or tag edit, a re-record of its mods)
-replaces it with the current one, its rows rewritten in the current shape. The engine's
+version saved holds the block as `"snapmapPlus"` at format 1: it is found, read
+and stripped the same, and the next write of the block (a description or tag
+edit, a re-record of its mods) replaces it with the current one. Its rows are
+read only in the current shape; a prefab with a row in an earlier one is
+refused whole with the installer's sentence. The engine's
 reflection parser skips an unknown top-level key (on 13954591 a map carrying
 the block loaded clean and the engine's re-save dropped it), but nothing depends
 on that: every reader strips the block first. Load / Place strips it before the
@@ -5932,10 +5934,10 @@ then the map root), how many roots keep it, and the files from that root's own
 file down to the one that names it (a bank is led to by the file that posts
 its event); a file no unit keeps has no root, which is the file a published
 map would not carry. A manifest says `"format":2`
-and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`); a unit of
-format 1, whose closure also held what is now the map unit's and which could
-be rooted at the whole mod (`*`), is content as valid as it was and composes
-as any other.
+and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`). That is
+the one unit format: the content cache does not compose a manifest of any
+other (`mc_unit_load`), and its row stands in for the unit as for one that is
+not here.
 
 The pin step (`modpin.c`) turns a map's local rows into pinned rows when the map
 leaves the machine: for each root a row names, the unit from the folder's
@@ -5995,21 +5997,18 @@ The sidecar also records the builder's rules number the view was written
 under (`"rules"`, `SH_MB_RULES`). A view of other rules names files as that
 version did (a sound decl, for one), so it is not this version's composition
 (`sh_composition_current`): the index serves nothing of it, and the row's next
-load composes it again from its units, offline. An earlier cache's folder is
-made a view first, so its files reach the blob store, and is then judged the
-same way.
+load composes it again from its units, offline. A sidecar that names no view
+is no composition at all, and is treated the same way.
 Every file the manifest lists is read from its blob. To make a composition the
 row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
 builder runs over it, the view is written and the folder is removed; a unit's
 file found in a local mod's folder is copied into the blob store, checked by
 its SHA-256, so a composition never changes when its author's folder does
 (D21, D51). A view is never changed: replacing the small sidecar publishes a
-new composition while readers keep the view and blobs they have. A cache made
-by an earlier version holds a folder of files per composition
-(`<hash>.g-<generation>\`, or `<hash>\` itself): the index still serves one,
-and it becomes a view when its row is next prepared and at a sweep, each file
-found in the blob store or copied there, the folder left for a running game
-and removed by a sweep once nothing has touched it for an hour. The sweep
+new composition while readers keep the view and blobs they have. Nothing
+reads a folder of files under `served\`: one found there (a composition being
+made that a crash interrupted) is removed by a sweep once nothing has touched
+it for an hour. The sweep
 keeps the blobs a kept composition's view names beside those its units name.
 The composition hash (`sh_modmanifest_composition_hash`)
 is the pinned row's build hash in memory, and the serving index scans

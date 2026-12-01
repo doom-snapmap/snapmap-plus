@@ -344,6 +344,7 @@ static void make_bundle(const char *root, const char *folder, const char *id, ch
     at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, "]}\n");
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\" SH_MB_BUILD_MANIFEST, dir);
     write_file(path, json, at);
+    (void)mt_folder_as_view(dir);   /* a bundle in the content place is that row's composition: a view */
 }
 
 #define AN_WALK "cooked/anim/md6/mods/kanim000/walk.bmd6anim"

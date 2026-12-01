@@ -662,6 +662,7 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 - `type enemy` injects DOOM 2016 defaults (`FX_START_DEATH_2` burn-away, stagger/glory-kill defaults, SnapMap chassis fields, and tiered chainsaw fuel defaults).
 - `type entity` emits a clean `idAnimatedEntity` / `idEntity` prop or actor scaffold ready for `bind(...)` and `mirror_parent_looks(true)`.
 - `type weapon` emits a clean player weapon entity scaffold ready for `require("weapon").register(...)`.
+- Every Level 1 archetype (`type prop`, `light`, `trigger`, `volume`, `weapon`, `pickup`, `fx_emitter`, `door`, `hazard` and `entity`) also takes the fields of its Toybox tile: `name` (or `label`), an optional `description "..."` shown under the tile's name, `category`, `icon`, and `toybox yes|no`. The description is written to the tile only, never into the entity definition.
 
 ---
 

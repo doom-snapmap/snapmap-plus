@@ -20,10 +20,11 @@
  * A root is what the map asks of the mod (modunit.h): a name the map spells (an object it places, an asset an
  * entity's edit names, a file another mod's object needs), or "map", the mod's map unit. A local row lists its
  * roots; a pinned row names each root's unit, and "roots":["map"] beside them only when the map chose the mod
- * map-wide and also places something of it (uses_map). The reader also takes the row shape of format 2: "objects"
- * and "whole" for "units" (the whole mod read as the unit of the map root), "names" and "attached" for "roots".
- * A row with an "id" or "bundle" member, or a "<salt>@<build>" mod, is an earlier shape and is refused. All its
- * text is heap strings of their own length. */
+ * map-wide and also places something of it (uses_map). This is the only row shape read. A row with an "id" or
+ * "bundle" member, or a "<salt>@<build>" mod, is an earlier shape and is refused; so is a row with one of the
+ * members SH_MODMANIFEST_RETIRED_MEMBERS lists, which an unreleased build wrote for what "units" and "roots" say now.
+ * All its text is heap strings of their own length. */
+#define SH_MODMANIFEST_RETIRED_MEMBERS { "names", "attached", "objects", "whole" }
 typedef struct sh_modmanifest_row {
     char salt[SH_MODMANIFEST_SALT_CAP];          /* the mod */
     char build[SH_MODMANIFEST_HASH_CAP];         /* its canonical manifest's SHA-256 */

@@ -6,8 +6,9 @@
  *               "data":["<base64 chunk>",...]},...]}
  * A prefab's member has "mods" and, in place of the map's parts, "description", "tags" and "summary"; a prefab
  * the engine serialized has comments, so prefab_block.h finds the member there. Every part is optional and
- * unknown parts are ignored; a file with nothing to carry has no member. Format 2, the same member with an
- * earlier row shape, is read; every write is format 3. */
+ * unknown parts are ignored; a file with nothing to carry has no member. Format 3 is the only format read or
+ * written: a member of another format is malformed, and a map whose member of an earlier format holds anything is
+ * refused before it is read (sh_map_old_shape). */
 #ifndef SNAPMAP_PLUS_MAP_CARRIER_H
 #define SNAPMAP_PLUS_MAP_CARRIER_H
 
@@ -15,8 +16,7 @@
 
 #define SH_CARRIER_KEY      "snapmap-plus"
 #define SH_CARRIER_KEY_LEN  12
-#define SH_CARRIER_FORMAT   "3"   /* what a write gives the member */
-#define SH_CARRIER_FORMAT_OLDEST_READ 2
+#define SH_CARRIER_FORMAT   "3"   /* the member's format: what a write gives it and the only one read */
 
 enum {
     SH_CARRIER_ABSENT    = 0,

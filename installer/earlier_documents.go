@@ -443,6 +443,7 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 			}
 		}
 	}
+	retired := retiredRows(block["mods"])
 	oldRows, err := earlierRows(block, resolve, check)
 	if err != nil {
 		return nil, false, err
@@ -462,7 +463,8 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 	if !nonempty {
 		return nil, false, nil
 	}
-	changed := format == 1 || oldRows
+	// The product reads format 3 alone: a member of an earlier format is rewritten whatever its rows say.
+	changed := format != carrierFormat || oldRows || retired
 	if settings, ok := block["settings"]; ok {
 		var values earlierObject
 		if err := json.Unmarshal(settings, &values); err != nil || values == nil {

@@ -65,7 +65,7 @@ func TestNativeSaveCopies(t *testing.T) {
 	writeF(t, filepath.Join(slot, "game.details"), details)
 	writeF(t, src+".verify", "native integrity record")
 	slotBody(t, filepath.Join(root, "702", "SNAPMAPS0000000000000000000b", "map.decl"), "{\"~type\":\"idSnapMap\"}")
-	slotBody(t, filepath.Join(root, "701", "SNAPMAPS0000000000000000000c", "map.decl"), strings.Replace(body, ":1,", ":2,", 1))
+	slotBody(t, filepath.Join(root, "701", "SNAPMAPS0000000000000000000c", "map.decl"), strings.Replace(body, ":1,", ":3,", 1))
 
 	dir := filepath.Join(data, "rawmaps", "Updated saves")
 	writeF(t, filepath.Join(dir, "Hazard Room.json"), "author's existing copy")

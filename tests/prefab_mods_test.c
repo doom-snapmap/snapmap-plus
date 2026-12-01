@@ -622,13 +622,17 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         free(file);
     }
 
-    printf("-- a prefab saved with the earlier block (\"snapmapPlus\", format 1, rows as format 2 wrote them) is read; its next write is current\n");
+    printf("-- a prefab saved with the block under its earlier key (\"snapmapPlus\") is read; its next write is current\n");
     {
         static const char OLD_BLOCK[] =
             ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[\"old\"],\"mods\":["
-            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true},"
-            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"objects\":{\"entities/tyrant\":\"" GHOST "\"},"
-            "\"whole\":\"" HASH_UNIT "\",\"attached\":true}]}}";
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]},"
+            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"units\":{\"entities/tyrant\":\"" GHOST "\","
+            "\"map\":\"" HASH_UNIT "\"},\"roots\":[\"map\"]}]}}";
+        /* a row with a member no row has any more ("names", "attached", "objects", "whole"): the prefab is refused whole */
+        static const char RETIRED_BLOCK[] =
+            ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[],\"mods\":["
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true}]}}";
         static const char EDIT[] = "{\"desc\":\"New door\",\"tags\":[\"new\"],\"mods\":[]}";
         char old_path[MAX_PATH * 2], *old_text, *now;
         size_t ol = sizeof OBJECT_PREFAB - 2 + sizeof OLD_BLOCK - 1, nl = 0;
@@ -656,6 +660,19 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
             }
             sh_modmanifest_list_free(&old_rows);
             CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
+            {
+                size_t rl = sizeof OBJECT_PREFAB - 2 + sizeof RETIRED_BLOCK - 1;
+                char *retired = (char *)malloc(rl + 1);
+                CHECK(retired != NULL);
+                if (retired) {
+                    memcpy(retired, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
+                    memcpy(retired + sizeof OBJECT_PREFAB - 2, RETIRED_BLOCK, sizeof RETIRED_BLOCK);
+                    memset(&old_rows, 0, sizeof old_rows);
+                    CHECK(sh_prefab_mods_rows_of(retired, rl, NULL, &old_rows) == SH_PREFAB_ROWS_EARLIER);
+                    sh_modmanifest_list_free(&old_rows);
+                    free(retired);
+                }
+            }
             /* any write of the block makes it the current one: one member, the current key and format, current rows */
             CHECK(sh_prefab_mods_meta_write(EDIT, sizeof EDIT - 1, old_path) == 1);
             now = slurp(old_path, &nl);
@@ -801,7 +818,7 @@ static void cache_counts(const char *root, size_t *units, size_t *files)
 static void present_unit(char hash[65])
 {
     static const char MANIFEST[] =
-        "{\"files\":[],\"format\":1,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\",\"name\":\"entities/present\"}}";
+        "{\"files\":[],\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\",\"name\":\"entities/present\"}}";
     sh_mb_sha256_hex(MANIFEST, sizeof MANIFEST - 1, hash);
     CHECK(sh_cache_put_manifest(hash, MANIFEST, sizeof MANIFEST - 1));
     CHECK(sh_cache_unit_state(hash, NULL, NULL, NULL) == 1);
@@ -1267,44 +1284,6 @@ static void published_map_follows_rebuild(const char *tmp, const char *store)
     sh_modserve_bundle_ref_free(&ref);
     CHECK(cur.count && sh_modpin_row_differs(&cur.rows[0]) == 0);
 
-    /* The same content pinned as an earlier version sliced it (another manifest of the same files, so another unit
-     * hash) is no other version of the mod; one file of it changed is. */
-    {
-        sh_modmanifest_row old_row;
-        size_t ml = 0;
-        char *manifest = sh_cache_manifest(row.units[0], &ml), *at, old_hash[SH_MB_HASH_HEX + 1];
-        const char *old_roots[1] = { "entities/tyrant" }, *old_units[1];
-        CHECK(manifest && row.unit_count == 1);
-        at = manifest ? strstr(manifest, "\"format\":2") : NULL;
-        CHECK(at != NULL);
-        if (at) {
-            at[9] = '1';
-            sh_mb_sha256_hex(manifest, ml, old_hash);
-            CHECK(strcmp(old_hash, row.units[0]) && sh_cache_put_manifest(old_hash, manifest, ml));
-            memset(&old_row, 0, sizeof old_row);
-            strcpy_s(old_row.salt, sizeof old_row.salt, row.salt);
-            old_units[0] = old_hash;
-            CHECK(sh_modmanifest_row_pin(&old_row, old_roots, old_units, 1));
-            CHECK(strcmp(old_row.build, row.build) && sh_modpin_row_differs(&old_row) == 0);
-            sh_modmanifest_row_free(&old_row);
-            /* the same manifest with one file's bytes other than the folder's */
-            at = strstr(manifest, "\"sha256\":\"");
-            CHECK(at != NULL);
-            if (at) {
-                at[10] = at[10] == 'f' ? 'e' : 'f';
-                sh_mb_sha256_hex(manifest, ml, old_hash);
-                CHECK(sh_cache_put_manifest(old_hash, manifest, ml));
-                memset(&old_row, 0, sizeof old_row);
-                strcpy_s(old_row.salt, sizeof old_row.salt, row.salt);
-                old_units[0] = old_hash;
-                CHECK(sh_modmanifest_row_pin(&old_row, old_roots, old_units, 1));
-                CHECK(sh_modpin_row_differs(&old_row) == 1);
-                sh_modmanifest_row_free(&old_row);
-            }
-        }
-        free(manifest);
-    }
-
     /* The Tyrant changes in the folder and Refresh builds it again: the open pinned map differs (Update), with no reload,
      * and is still served by its composition. */
     mt_write(folder, "entities\\tyrant.decl", TYRANT_V2);
@@ -1401,7 +1380,7 @@ static void add_to_my_mods_end_to_end(const char *tmp, const char *store)
     CHECK(spit(src, decl, sizeof decl - 1));
     CHECK(sh_cache_put_blob(src, sha, sizeof decl - 1));
     ml = _snprintf_s(man, sizeof man, _TRUNCATE, "{\"files\":[{\"path\":\"entities/copied.decl\",\"sha256\":\"%s\","
-                     "\"size\":%u}],\"format\":1,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
+                     "\"size\":%u}],\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
                      "\"name\":\"entities/copied\"}}", sha, (unsigned)(sizeof decl - 1));
     sh_mb_sha256_hex(man, (size_t)ml, mh);
     CHECK(sh_cache_put_manifest(mh, man, (size_t)ml));
@@ -2340,7 +2319,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
     {
         char libH[MAX_PATH * 2], storeH[MAX_PATH * 2], zs[MAX_PATH * 2], uname[160];
         static const char SCRIPTED[] =
-            "{\"files\":[{\"path\":\"scripts/door.lua\",\"sha256\":\"" GHOST "\",\"size\":9}],\"format\":1,\"game\":[],\"mod\":{},"
+            "{\"files\":[{\"path\":\"scripts/door.lua\",\"sha256\":\"" GHOST "\",\"size\":9}],\"format\":2,\"game\":[],\"mod\":{},"
             "\"root\":{\"kind\":\"entity\",\"name\":\"entities/door\"}}";
         const char *names3[2], *data3[2];
         size_t cu, cf;

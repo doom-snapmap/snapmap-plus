@@ -640,9 +640,22 @@ static int read_numbers_from_item(const sdk_item *it, double *vals, int min_n, i
 
 /* ---------------- Toybox (`snapEditorEntityDef`) emitter ---------------- */
 
+/* `key = "<text>";` at two tabs, the text as a decl string: a quote or backslash escaped, line breaks dropped. */
+static void emit_text_field(sdk_buf *b, const char *key, const char *text)
+{
+    const char *s;
+    sdk_printf(b, "\t\t%s = \"", key);
+    for (s = text; *s; s++) {
+        if (*s == '"' || *s == '\\') sdk_printf(b, "\\%c", *s);
+        else if (*s != '\r' && *s != '\n') sdk_printf(b, "%c", *s);
+    }
+    sdk_printf(b, "\";\n");
+}
+
 int sh_sdk_archetype_emit_toybox(const sh_sdk_archetype *arch, const char *entity_def_name,
-                                 const char *display_name, const char *category_override,
-                                 const char *icon_override, char **out, size_t *out_len)
+                                 const char *display_name, const char *description,
+                                 const char *category_override, const char *icon_override,
+                                 char **out, size_t *out_len)
 {
     sdk_buf b = { 0 };
     const char *cat, *icon, *meta, *place;
@@ -660,7 +673,8 @@ int sh_sdk_archetype_emit_toybox(const sh_sdk_archetype *arch, const char *entit
         sdk_printf(&b, "\tinherit = \"%s\";\n", arch->toybox.sedef_inherit);
     sdk_printf(&b, "\tedit = {\n");
     if (icon && icon[0]) sdk_printf(&b, "\t\tpreviewImage = \"%s\";\n", icon);
-    if (display_name && display_name[0]) sdk_printf(&b, "\t\tdisplayNameTag = \"%s\";\n", display_name);
+    if (display_name && display_name[0]) emit_text_field(&b, "displayNameTag", display_name);
+    if (description && description[0]) emit_text_field(&b, "displayDescriptionTag", description);
     sdk_printf(&b, "\t\tmetaCategoryNameTag = \"%s\";\n", meta);
     if (cat && cat[0]) sdk_printf(&b, "\t\tcategoryNameTag = \"%s\";\n", cat);
     sdk_printf(&b, "\t\tentityDef = \"%s\";\n", entity_def_name);
@@ -687,7 +701,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     arch_node *root = NULL;
     sdk_buf outb = { 0 }, nb = { 0 };
     char inherit_def[256] = "";
-    char title[128] = "", cat_override[128] = "", icon_override[256] = "";
+    char title[128] = "", desc[512] = "", cat_override[128] = "", icon_override[256] = "";
     int toybox_on = 0, solid_explicit = 0, is_water = 0;
     int r;
 
@@ -761,7 +775,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
         switch (f->type) {
         case SH_ARCH_FT_STRING:
         case SH_ARCH_FT_DECL: {
-            char val[256];
+            char val[512];
             if (it->count != 2 || (it->atoms[1].kind != SDK_A_WORD && it->atoms[1].kind != SDK_A_STRING)) {
                 sdk_say(why, why_len, &d, it->line, "'%s' needs one name or quoted string.", f->name);
                 goto mistake;
@@ -772,6 +786,9 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
             }
             if (f->flags & SH_ARCH_FF_META_TITLE) {
                 snprintf(title, sizeof title, "%s", val);
+            }
+            if (f->flags & SH_ARCH_FF_META_DESC) {
+                snprintf(desc, sizeof desc, "%s", val);
             }
             if (f->flags & SH_ARCH_FF_META_CATEGORY) {
                 snprintf(cat_override, sizeof cat_override, "%s", val);
@@ -918,7 +935,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
         if (def_name && def_name[0]) {
             char *sedef = NULL;
             size_t sedef_len = 0;
-            if (!sh_sdk_archetype_emit_toybox(arch, def_name, title, cat_override, icon_override,
+            if (!sh_sdk_archetype_emit_toybox(arch, def_name, title, desc, cat_override, icon_override,
                                               &sedef, &sedef_len)) {
                 free(def_name);
                 goto oom;

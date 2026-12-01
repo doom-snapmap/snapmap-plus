@@ -13,6 +13,7 @@ static const sh_sdk_archetype_field k_arch_prop_fields[] = {
     { "health",    "health",                         NULL, SH_ARCH_FT_NUMBER, NULL,              NULL,       SH_ARCH_FF_POSITIVE,      0, 0 },
     { "fx",        "fxDecl",                         NULL, SH_ARCH_FT_DECL,   NULL,              "fx",       SH_ARCH_FF_NONE,          0, 0 },
     { "sound",     "soundShader",                    NULL, SH_ARCH_FT_DECL,   NULL,              "sound",    SH_ARCH_FF_NONE,          0, 0 },
+    { "description", NULL,                             NULL, SH_ARCH_FT_STRING, NULL,              NULL,       SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",  NULL,                             NULL, SH_ARCH_FT_STRING, NULL,              NULL,       SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",      NULL,                             NULL, SH_ARCH_FT_STRING, NULL,              NULL,       SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",    NULL,                             NULL, SH_ARCH_FT_BOOL,   NULL,              NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -30,6 +31,7 @@ static const sh_sdk_archetype_field k_arch_light_fields[] = {
     { "material",     "lightMaterial",                 NULL, SH_ARCH_FT_DECL,   NULL,          "material", SH_ARCH_FF_NONE,          0, 0 },
     { "light_type",   "lightType",                     NULL, SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_NONE,          0, 0 },
     { "start_on",     "startOn",                       NULL, SH_ARCH_FT_BOOL,   "true",        NULL,       SH_ARCH_FF_NONE,          0, 0 },
+    { "description",  NULL,                            NULL, SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",     NULL,                            NULL, SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",         NULL,                            NULL, SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",       NULL,                            NULL, SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -45,6 +47,7 @@ static const sh_sdk_archetype_field k_arch_trigger_fields[] = {
     { "model",    "renderModelInfo.model",          NULL,                   SH_ARCH_FT_DECL,   NULL,          NULL,       SH_ARCH_FF_NONE,          0, 0 },
     { "material", "renderModelInfo.customMaterial", NULL,                   SH_ARCH_FT_DECL,   NULL,          "material", SH_ARCH_FF_NONE,          0, 0 },
     { "sync",     "syncActivation",                 NULL,                   SH_ARCH_FT_BOOL,   "true",        NULL,       SH_ARCH_FF_NONE,          0, 0 },
+    { "description", NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_DESC,     0, 0 },
     { "category", NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",     NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",   NULL,                             NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -61,6 +64,7 @@ static const sh_sdk_archetype_field k_arch_volume_fields[] = {
     { "visible",  "isVisible",                      NULL,                   SH_ARCH_FT_BOOL,   "true",        NULL,       SH_ARCH_FF_NONE,          0, 0 },
     { "solid",    "isSolid",                        NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_NONE,          0, 0 },
     { "navmesh",  "affectsNavmesh",                 NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_NONE,          0, 0 },
+    { "description", NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_DESC,     0, 0 },
     { "category", NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",     NULL,                             NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,       SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",   NULL,                             NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -80,6 +84,7 @@ static const sh_sdk_archetype_field k_arch_weapon_fields[] = {
     { "projectile",  "projectileDecl",       NULL, SH_ARCH_FT_DECL,   NULL, "projectile", SH_ARCH_FF_NONE,          0, 0 },
     { "fx",          "weaponFX",             NULL, SH_ARCH_FT_DECL,   NULL, "fx",         SH_ARCH_FF_NONE,          0, 0 },
     { "sound",       "startSound",           NULL, SH_ARCH_FT_DECL,   NULL, "sound",      SH_ARCH_FF_NONE,          0, 0 },
+    { "description", NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",    NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",        NULL,                   NULL, SH_ARCH_FT_STRING, NULL, NULL,         SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",      NULL,                   NULL, SH_ARCH_FT_BOOL,   NULL, NULL,         SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -95,6 +100,7 @@ static const sh_sdk_archetype_field k_arch_pickup_fields[] = {
     { "respawn_time",   "respawnDelay",                   NULL, SH_ARCH_FT_NUMBER, NULL,   NULL,        SH_ARCH_FF_NONNEG,        0, 0 },
     { "fx",             "fxDecl",                         NULL, SH_ARCH_FT_DECL,   NULL,   "fx",        SH_ARCH_FF_NONE,          0, 0 },
     { "sound",          "soundShader",                    NULL, SH_ARCH_FT_DECL,   NULL,   "sound",     SH_ARCH_FF_NONE,          0, 0 },
+    { "description",    NULL,                             NULL, SH_ARCH_FT_STRING, NULL,   NULL,        SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",       NULL,                             NULL, SH_ARCH_FT_STRING, NULL,   NULL,        SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",           NULL,                             NULL, SH_ARCH_FT_STRING, NULL,   NULL,        SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",         NULL,                             NULL, SH_ARCH_FT_BOOL,   NULL,   NULL,        SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -109,6 +115,7 @@ static const sh_sdk_archetype_field k_arch_fx_emitter_fields[] = {
     { "colour",   "renderModelInfo.color", NULL, SH_ARCH_FT_COLOR,  NULL,   NULL,    SH_ARCH_FF_NONE,          0, 0 },
     { "scale",    "renderModelInfo.scale", NULL, SH_ARCH_FT_VEC3,   NULL,   NULL,    SH_ARCH_FF_POSITIVE,      0, 0 },
     { "sound",    "soundShader",           NULL, SH_ARCH_FT_DECL,   NULL,   "sound", SH_ARCH_FF_NONE,          0, 0 },
+    { "description", NULL,                    NULL, SH_ARCH_FT_STRING, NULL,   NULL,    SH_ARCH_FF_META_DESC,     0, 0 },
     { "category", NULL,                    NULL, SH_ARCH_FT_STRING, NULL,   NULL,    SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",     NULL,                    NULL, SH_ARCH_FT_STRING, NULL,   NULL,    SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",   NULL,                    NULL, SH_ARCH_FT_BOOL,   NULL,   NULL,    SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -123,6 +130,7 @@ static const sh_sdk_archetype_field k_arch_door_fields[] = {
     { "locked",        "startLocked",             NULL, SH_ARCH_FT_BOOL,   NULL, NULL,    SH_ARCH_FF_NONE,          0, 0 },
     { "sound",         "soundShader",             NULL, SH_ARCH_FT_DECL,   NULL, "sound", SH_ARCH_FF_NONE,          0, 0 },
     { "scale",         "renderModelInfo.scale",   NULL, SH_ARCH_FT_VEC3,   NULL, NULL,    SH_ARCH_FF_POSITIVE,      0, 0 },
+    { "description",   NULL,                      NULL, SH_ARCH_FT_STRING, NULL, NULL,    SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",      NULL,                      NULL, SH_ARCH_FT_STRING, NULL, NULL,    SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",          NULL,                      NULL, SH_ARCH_FT_STRING, NULL, NULL,    SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",        NULL,                      NULL, SH_ARCH_FT_BOOL,   NULL, NULL,    SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -138,6 +146,7 @@ static const sh_sdk_archetype_field k_arch_hazard_fields[] = {
     { "fx",           "fxDecl",             NULL,                   SH_ARCH_FT_DECL,   NULL,          "fx",     SH_ARCH_FF_NONE,          0, 0 },
     { "sound",        "soundShader",        NULL,                   SH_ARCH_FT_DECL,   NULL,          "sound",  SH_ARCH_FF_NONE,          0, 0 },
     { "start_on",     "startOn",            NULL,                   SH_ARCH_FT_BOOL,   "true",        NULL,     SH_ARCH_FF_NONE,          0, 0 },
+    { "description",  NULL,                 NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,     SH_ARCH_FF_META_DESC,     0, 0 },
     { "category",     NULL,                 NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,     SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",         NULL,                 NULL,                   SH_ARCH_FT_STRING, NULL,          NULL,     SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",       NULL,                 NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,     SH_ARCH_FF_META_TOYBOX,   0, 0 }
@@ -152,6 +161,7 @@ static const sh_sdk_archetype_field k_arch_entity_fields[] = {
     { "fx",       "fxDecl",                         NULL, SH_ARCH_FT_DECL,   NULL, "fx",       SH_ARCH_FF_NONE,          0, 0 },
     { "sound",    "soundShader",                    NULL, SH_ARCH_FT_DECL,   NULL, "sound",    SH_ARCH_FF_NONE,          0, 0 },
     { "scale",    "renderModelInfo.scale",          NULL, SH_ARCH_FT_VEC3,   NULL, NULL,       SH_ARCH_FF_POSITIVE,      0, 0 },
+    { "description", NULL,                             NULL, SH_ARCH_FT_STRING, NULL, NULL,       SH_ARCH_FF_META_DESC,     0, 0 },
     { "category", NULL,                             NULL, SH_ARCH_FT_STRING, NULL, NULL,       SH_ARCH_FF_META_CATEGORY, 0, 0 },
     { "icon",     NULL,                             NULL, SH_ARCH_FT_STRING, NULL, NULL,       SH_ARCH_FF_META_ICON,     0, 0 },
     { "toybox",   NULL,                             NULL, SH_ARCH_FT_BOOL,   NULL, NULL,       SH_ARCH_FF_META_TOYBOX,   0, 0 }

@@ -370,7 +370,7 @@ static int old_shape_refused(const char *json, size_t len, sh_carrier_view *view
         return 1;
     }
     if (shape == SH_MAP_OLD_NONE) return 0;
-    backend_log(shape == SH_MAP_OLD_FORMAT ? "CARRIER: map refused: its Snapmap+ member uses format 1" : shape == SH_MAP_OLD_ROWS
+    backend_log(shape == SH_MAP_OLD_FORMAT ? "CARRIER: map refused: its Snapmap+ member is of an earlier format" : shape == SH_MAP_OLD_ROWS
                     ? "CARRIER: map refused: its mod rows name mods the way earlier builds did; nothing was read"
                     : "CARRIER: map refused: it carries the variables earlier builds wrote; nothing was read");
     sh_modmanifest_load_refuse(SH_MAP_OLD_REFUSAL);

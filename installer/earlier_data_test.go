@@ -267,15 +267,37 @@ func TestEarlierSettings(t *testing.T) {
 			t.Errorf("%s %s -> %s, %v", c.key, c.old, value, err)
 		}
 	}
-	for _, current := range [][]byte{
-		[]byte(`{ "snapmap-plus": {"format":2,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}} }`),
-		[]byte(`{ "snapmap-plus": {"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},{"mod":"b1234567","name":"B","objects":{"entities/b":"` + strings.Repeat("b", 64) + `"},"whole":"` + strings.Repeat("c", 64) + `","size":1}]} }`),
-		[]byte(`{ "snapmap-plus": {"format":3,"mods":[{"mod":"a1234567","local":true,"roots":["map","door"],"size":0},{"mod":"b1234567","name":"B","units":{"map":"` + strings.Repeat("c", 64) + `"},"unavailable":["entities/b"],"size":1}],"settings":{"bounds":"1;32671","render":"4;0"}} }`),
+	current := []byte(`{ "snapmap-plus": {"format":3,"mods":[{"mod":"a1234567","local":true,"roots":["map","door"],"size":0},{"mod":"b1234567","name":"B","units":{"map":"` + strings.Repeat("c", 64) + `"},"unavailable":["entities/b"],"size":1}],"settings":{"bounds":"1;32671","render":"4;0"}} }`)
+	out, changed, err := convertEarlierJSON(current, nil)
+	if err != nil || changed || !bytes.Equal(out, current) || !json.Valid(out) {
+		t.Fatalf("current %s: %v", current, err)
+	}
+}
+
+// The product reads format 3 alone, so a format 2 member is earlier by its format: it is written as format 3 with
+// its rows in the current shape, whether it holds rows in the shape format 2 wrote or settings only.
+func TestFormat2MemberBecomesFormat3(t *testing.T) {
+	b, c := strings.Repeat("b", 64), strings.Repeat("c", 64)
+	for src, want := range map[string]string{
+		`{"snapmap-plus":{"format":2,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}}}`:                                                                                                                           `{"snapmap-plus":{"format":3,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}}}`,
+		`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},{"mod":"b1234567","name":"B","objects":{"entities/b":"` + b + `"},"whole":"` + c + `","size":1}]}}`: `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["map","door"]},{"mod":"b1234567","name":"B","size":1,"units":{"entities/b":"` + b + `","map":"` + c + `"}}]}}`,
+		`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"roots":["door"],"size":0}]}}`:                                                                                                                 `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["door"]}]}}`,
 	} {
-		out, changed, err := convertEarlierJSON(current, nil)
-		if err != nil || changed || !bytes.Equal(out, current) || !json.Valid(out) {
-			t.Fatalf("current %s: %v", current, err)
+		if !documentEvidence([]byte(src), nil) {
+			t.Fatalf("a format 2 member was not counted as earlier: %s", src)
 		}
+		out, changed, err := convertEarlierJSON([]byte(src), nil)
+		if err != nil || !changed || string(out) != want {
+			t.Fatalf("%s -> %s (%v), want %s", src, out, err, want)
+		}
+		if documentEvidence(out, nil) {
+			t.Fatalf("the converted member still counts as earlier: %s", out)
+		}
+	}
+	// An empty format 2 member holds nothing to keep: it is left, and the product reads past it.
+	empty := []byte(`{"snapmap-plus":{"format":2,"mods":[]}}`)
+	if out, changed, err := convertEarlierJSON(empty, nil); err != nil || changed || !bytes.Equal(out, empty) || documentEvidence(empty, nil) {
+		t.Fatalf("empty format 2 member: %s %v", out, err)
 	}
 }
 
@@ -328,7 +350,7 @@ func TestEarlierLocalRowGetsRoots(t *testing.T) {
 // A prefab's earlier "snapmapPlus" block is read as it is, and moved into the "snapmap-plus" member at format 3
 // when its rows are rewritten.
 func TestEarlierPrefabBlockMovesToCarrier(t *testing.T) {
-	current := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[{"mod":"a1234567","local":true,"names":["door"],"size":0}]}}`)
+	current := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[{"mod":"a1234567","local":true,"roots":["door"],"size":0}]}}`)
 	out, changed, err := convertEarlierJSON(current, nil)
 	if err != nil || changed || !bytes.Equal(out, current) {
 		t.Fatalf("current earlier-key prefab changed: %s %v", out, err)

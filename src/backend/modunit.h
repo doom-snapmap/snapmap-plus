@@ -23,10 +23,8 @@
 #include <string.h>
 #include "modbundle.h"
 
-/* The format sh_unit_of writes. A unit of format 1 (its closure also held what is now the map unit's, and "*"
- * rooted the whole mod) composes as any other, so published maps keep loading. */
+/* A unit manifest's format: what sh_unit_of writes and the only one the content cache composes. */
 #define SH_UNIT_FORMAT        2
-#define SH_UNIT_FORMAT_OLDEST 1
 
 /* A root's name, as a map's row keys its unit: an object's is the author name of the file that provides it
  * (entities/tyrant), an asset's is SH_UNIT_ROOT_ASSET and its file's author name (asset/materials/rust), and the

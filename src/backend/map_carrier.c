@@ -213,7 +213,7 @@ int sh_carrier_view_read(const char *json, size_t len, sh_carrier_view *view)
             v.state = SH_CARRIER_MALFORMED;
             v.format = 0;
             strcpy_s(v.why, sizeof v.why, "a part has the wrong type or appears twice");
-        } else if (v.format < SH_CARRIER_FORMAT_OLDEST_READ || v.format > SH_CARRIER_FORMAT[0] - '0') {
+        } else if (v.format != SH_CARRIER_FORMAT[0] - '0') {
             v.state = SH_CARRIER_MALFORMED;
             strcpy_s(v.why, sizeof v.why, "its format is not one this Snapmap+ reads");
         }
@@ -574,12 +574,14 @@ int sh_map_old_shape_view(const char *json, size_t len, const sh_carrier_view *v
 {
     const char *block, *end, *rows, *elem;
     size_t n, en;
+    int earlier;   /* a member of an earlier format: any setting, navigation set or mod row in it is that format's */
     if (!json || !len || !view) return SH_MAP_OLD_NONE;
     if (cr_old_variables(json,len)) return SH_MAP_OLD_VARIABLES;
     if (view->members!=1 || view->format<1 || view->format>SH_CARRIER_FORMAT[0]-'0') return SH_MAP_OLD_NONE;
     block=json+view->value_from;
     end=json+view->value_to;
-    if (view->format==1) {
+    earlier = view->format < SH_CARRIER_FORMAT[0]-'0';
+    if (earlier) {
         const char *settings,*value;
         size_t sn,vn;
         if (sh_carrier_object_member(block,end,"settings",&settings,&sn)==1 &&
@@ -599,7 +601,7 @@ int sh_map_old_shape_view(const char *json, size_t len, const sh_carrier_view *v
     if (sh_carrier_object_member(block,end,"mods",&rows,&n)==1) {
         const char *mods_end=rows+n;
         while (sh_carrier_array_next(&rows,mods_end,&elem,&en)==1)
-            if (cr_old_row(elem,en,view->format==1)) return view->format==1 ? SH_MAP_OLD_FORMAT : SH_MAP_OLD_ROWS;
+            if (cr_old_row(elem,en,earlier)) return earlier ? SH_MAP_OLD_FORMAT : SH_MAP_OLD_ROWS;
     }
     return SH_MAP_OLD_NONE;
 }

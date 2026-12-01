@@ -501,90 +501,6 @@ void sh_modpin_record_modules(sh_modmanifest_row *row, const char *map_json, siz
         (void)sh_cache_row_record_modules(row, map_json, len, mpn_read, NULL);
 }
 
-/* What a set of units carries, whatever way they slice it: one "<path>\t<sha256>" line per file and per pointer. */
-typedef struct mpn_content { char **v; size_t n, cap; int bad; } mpn_content;
-
-static void mpn_content_free(mpn_content *c)
-{
-    for (size_t i = 0; i < c->n; i++) free(c->v[i]);
-    free(c->v);
-    memset(c, 0, sizeof *c);
-}
-
-static void mpn_content_add(mpn_content *c, const char *manifest, size_t len)
-{
-    static const char *const lists[] = { "files", "game" };
-    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
-    if (!m || m->type != MPJ_OBJ) { c->bad = 1; mpj_free(m); return; }
-    for (int l = 0; l < 2 && !c->bad; l++) {
-        const mpj *list = mpj_get(m, lists[l]);
-        for (int i = 0; list && list->type == MPJ_ARR && i < list->n && !c->bad; i++) {
-            const mpj *path = mpj_get(list->items[i], "path"), *sha = mpj_get(list->items[i], "sha256");
-            char *line;
-            if (!path || path->type != MPJ_STR || !sha || sha->type != MPJ_STR) { c->bad = 1; break; }
-            if (c->n == c->cap) {
-                size_t cap = c->cap ? c->cap * 2 : 64;
-                char **g = (char **)realloc(c->v, cap * sizeof *g);
-                if (!g) { c->bad = 1; break; }
-                c->v = g;
-                c->cap = cap;
-            }
-            if (!(line = sh_textf("%s\t%s", path->text, sha->text))) { c->bad = 1; break; }
-            c->v[c->n++] = line;
-        }
-    }
-    mpj_free(m);
-}
-
-static int mpn_line_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-
-/* Sort and drop repeats; the count left. */
-static size_t mpn_content_set(mpn_content *c)
-{
-    size_t out = 0;
-    if (c->n) qsort(c->v, c->n, sizeof *c->v, mpn_line_cmp);
-    for (size_t i = 0; i < c->n; i++) {
-        if (out && !strcmp(c->v[out - 1], c->v[i])) { free(c->v[i]); continue; }
-        c->v[out++] = c->v[i];
-    }
-    c->n = out;
-    return out;
-}
-
-/* 1 when the row's pinned units and the installed build's units of the same roots, with its map unit, carry the same
- * files and pointers. A unit an earlier version made slices a mod another way (an object's unit also held what is
- * now the map unit's), so its hash says nothing of whether the content changed. 0 when they differ or cannot be
- * told (a pinned manifest is not on this computer, a root makes no unit). */
-static int mpn_same_content(const sh_modmanifest_row *row, const sh_mb_bundle *b, const char *folder)
-{
-    mpn_content pinned = {0}, here = {0};
-    int same = 0, has_map = 0;
-    for (size_t k = 0; k < row->unit_count && !pinned.bad; k++) {
-        size_t len = 0;
-        char *manifest = sh_cache_manifest(row->units[k], &len);
-        mpn_content_add(&pinned, manifest, len);
-        free(manifest);
-    }
-    for (size_t k = 0; k <= row->unit_count && !pinned.bad && !here.bad; k++) {
-        const char *name = k < row->unit_count ? row->roots[k] : SH_UNIT_ROOT_MAP;
-        sh_unit u = {0};
-        char *why = NULL;
-        if (k == row->unit_count && has_map) break;
-        if (!strcmp(name, SH_UNIT_ROOT_MAP)) has_map = 1;
-        if (!mpn_unit_of(b, folder, name, &u, NULL, &why)) here.bad = 1;
-        else mpn_content_add(&here, u.manifest, u.manifest_len);
-        sh_unit_free(&u);
-        free(why);
-    }
-    if (!pinned.bad && !here.bad && mpn_content_set(&pinned) == mpn_content_set(&here)) {
-        same = 1;
-        for (size_t i = 0; i < pinned.n && same; i++) same = !strcmp(pinned.v[i], here.v[i]);
-    }
-    mpn_content_free(&pinned);
-    mpn_content_free(&here);
-    return same;
-}
-
 int sh_modpin_row_differs(const sh_modmanifest_row *row)
 {
     sh_modmanifest_row local;
@@ -645,8 +561,6 @@ int sh_modpin_row_differs(const sh_modmanifest_row *row)
             free(why);
         }
     }
-    /* Other units of the same content are no other version. */
-    if (differs == 1 && !row->unavailable && mpn_same_content(row, &b, folder)) differs = 0;
     sh_mb_free(&b);
     free(folder);
     return differs;

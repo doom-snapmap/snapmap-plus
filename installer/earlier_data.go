@@ -242,11 +242,12 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			}
 		}
 		if earlierKey {
+			retired := retiredRows(block["mods"])
 			old, err := earlierRows(block, resolve, check)
 			if err != nil {
 				return nil, false, err
 			}
-			rewrite = rewrite || old
+			rewrite = rewrite || old || retired
 		}
 		if rewrite {
 			block["format"] = pinJSON(carrierFormat)

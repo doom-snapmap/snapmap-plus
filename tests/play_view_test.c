@@ -370,7 +370,7 @@ int main(void)
             _snprintf_s(pattern, sizeof pattern, _TRUNCATE, "%s\\*", served_dir);
             h = FindFirstFileA(pattern, &fd);
             while (h != INVALID_HANDLE_VALUE) {
-                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (strstr(fd.cFileName, ".g-") || strstr(fd.cFileName, ".tmp-"))) folders++;
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && strstr(fd.cFileName, ".tmp-")) folders++;
                 if (!FindNextFileA(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
             }
             CHECK(folders == 0);

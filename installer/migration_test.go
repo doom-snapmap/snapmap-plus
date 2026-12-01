@@ -77,7 +77,7 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 	}
 	const stock = "{\"~type\":\"idSnapMap\",\"entities\":[]}"
 	const earlier = "{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":1,\"settings\":{\"bounds\":\"1;90000\"}}}"
-	const current = "{\"snapmap-plus\":{\"format\":2,\"mods\":[{\"mod\":\"a1234567\",\"local\":true,\"objects\":{},\"size\":0}]}}"
+	const current = "{\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"a1234567\",\"local\":true,\"roots\":[],\"size\":0}]}}"
 	names := []string{"smpkg.digest", "smpkg.my-preview", "smpmod1.favorite", "smpprod1.my-version", "smpprod1.v0.2.1", "smp.render.v1.custom", "smpref.foo"}
 	rows := []map[string]any{}
 	row := func(name, v string) map[string]any {
@@ -94,8 +94,8 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 		}
 		return string(data)
 	}
-	for leaf, body := range map[string]string{"maps/stock.json": stock, "maps/current.json": current, "maps/current-settings.json": `{"snapmap-plus":{"format":2,"settings":{"render":"4;8192","bounds":"1;16000"}}}`, "maps/variables.json": vars(rows),
-		"maps/published-stand-in.json": `{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","objects":{},"unavailable":["mods/a1234567/tyrant"],"size":0}]}}`,
+	for leaf, body := range map[string]string{"maps/stock.json": stock, "maps/current.json": current, "maps/current-settings.json": `{"snapmap-plus":{"format":3,"settings":{"render":"4;8192","bounds":"1;16000"}}}`, "maps/variables.json": vars(rows),
+		"maps/published-stand-in.json": `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","units":{},"unavailable":["mods/a1234567/tyrant"],"size":0}]}}`,
 		"maps/ambiguous.json":          "{\"snapmap-plus\":{\"format\":1,\"settings\":{\"author\":\"me\"},\"mods\":[]}}",
 		"prefabs/vanilla.json":         stock, "prefabs/vanilla.meta.json": "{\"format\":1,\"description\":\"my own notes\"}",
 		"mods/snapmap-plus.json": "{\"format\":1,\"claims\":{\"a1234567\":{}},\"my-note\":3}",

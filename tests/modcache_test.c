@@ -1,5 +1,6 @@
 /* modcache_test.c -- the map content cache (modcache.h) and the publishing key (modkey.h): composition, hard links,
- * stand-ins and notices for absent objects, the sweep, format 2 rows, and the key's signature, claim secrets and file.
+ * stand-ins and notices for absent objects, the sweep, the one row shape and unit format read, and the key's
+ * signature, claim secrets and file.
  *
  *   modcache_test.exe
  */
@@ -394,17 +395,12 @@ static void test_rows(void)
     free(v);
     sh_modmanifest_row_free(&back);
     r.uses_map = 0;
-    /* The row format 2 wrote of the same units ("objects", and "whole" for the mod's own): the same roots under
-     * the map root, so the same composition in the content cache. */
+    /* "units" is the one way a row names them: a row with the members an unreleased build wrote is not read. */
     {
         const char *two = "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"objects\":{\"entities/crate\":\""
-                          "1111111111111111111111111111111111111111111111111111111111111111\",\"asset/materials/rock\":\""
-                          "2222222222222222222222222222222222222222222222222222222222222222\"},\"whole\":\""
+                          "1111111111111111111111111111111111111111111111111111111111111111\"},\"whole\":\""
                           "4444444444444444444444444444444444444444444444444444444444444444\"}";
-        CHECK(sh_modmanifest_parse_value(two, strlen(two), &back, err, sizeof err));
-        CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map &&
-              !strcmp(back.roots[2], SH_UNIT_ROOT_MAP) && !strcmp(back.units[2], units[2]));
-        sh_modmanifest_row_free(&back);
+        CHECK(!sh_modmanifest_parse_value(two, strlen(two), &back, err, sizeof err) && strstr(err, "\"objects\""));
     }
     /* A local row names no unit. */
     memset(&local, 0, sizeof local);
@@ -419,7 +415,7 @@ static void test_rows(void)
     sh_modmanifest_row_free(&back);
     /* A format 1 row ("<salt>@<build>") is an earlier shape and is not read. */
     {
-        const char *old = "{\"mod\":\"" SALT "@3333333333333333333333333333333333333333333333333333333333333333\",\"name\":\"x\",\"size\":1,\"names\":[]}";
+        const char *old = "{\"mod\":\"" SALT "@3333333333333333333333333333333333333333333333333333333333333333\",\"name\":\"x\",\"size\":1,\"roots\":[]}";
         CHECK(!sh_modmanifest_parse_value(old, strlen(old), &back, err, sizeof err));
     }
     sh_modmanifest_row_free(&local);
@@ -676,7 +672,7 @@ static void test_cache(const char *top)
         _snprintf_s(served, sizeof served, _TRUNCATE, "%s\\content\\served\\%s", mt_cache_dir(mods), chash);
         CHECK(mt_exists(served) && count_files(served) == 0);
         _snprintf_s(served, sizeof served, _TRUNCATE, "%s\\content\\served", mt_cache_dir(mods));
-        CHECK(count_dirs_like(served, ".g-") == 0 && count_dirs_like(served, ".tmp-") == 0);
+        CHECK(count_dirs_like(served, ".tmp-") == 0);
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s", crate_blob);
     }
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\content\\files", mt_cache_dir(mods));
@@ -1132,7 +1128,8 @@ static void test_cache(const char *top)
         free(map);
         {
             char orphan[MAX_PATH * 3], active[MAX_PATH * 3];
-            snprintf(orphan, sizeof orphan, "%s\\content\\served\\%s.g-ffffffffffffffffffffffffffffffff", mt_cache_dir(mods), chash);
+            /* a folder a composition being made left behind (it is laid out in <chash>.tmp-<generation>) */
+            snprintf(orphan, sizeof orphan, "%s\\content\\served\\%s.tmp-ffffffffffffffffffffffffffffffff", mt_cache_dir(mods), chash);
             CHECK(CreateDirectoryA(orphan, NULL));
             snprintf(active, sizeof active, "%s", mt_view(mods, chash));
             CHECK(active[0]);
@@ -1177,7 +1174,7 @@ static void test_cache(const char *top)
                 write_file(src, decl, sizeof decl - 1);
                 CHECK(sh_cache_put_blob(src, sha, sizeof decl - 1));
                 ml = _snprintf_s(man, sizeof man, _TRUNCATE, "{\"files\":[{\"path\":\"entities/plain.decl\",\"sha256\":\"%s\","
-                                 "\"size\":%u}],\"format\":1,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
+                                 "\"size\":%u}],\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\","
                                  "\"name\":\"entities/plain\"}}", sha, (unsigned)(sizeof decl - 1));
                 sh_mb_sha256_hex(man, (size_t)ml, mh);
                 CHECK(sh_cache_put_manifest(mh, man, (size_t)ml));
@@ -1210,12 +1207,12 @@ static void test_cache(const char *top)
             free(why);
             why = NULL;
             {
-                static const char spelled[] = "{\"files\":[],\"format\":1,\"game\":[],\"mod\":{\"requirements\":"
+                static const char spelled[] = "{\"files\":[],\"format\":2,\"game\":[],\"mod\":{\"requirements\":"
                                               "{\"cvars\":{\"g_useResourceBlackList\":0}}},\"root\":{\"kind\":\"entity\","
                                               "\"name\":\"entities/spelt\"},\"spelled\":\"" SALT "\"}";
                 static const char lacking[] = "{\"files\":[{\"path\":\"entities/gone.decl\",\"sha256\":"
                                               "\"0000000000000000000000000000000000000000000000000000000000000001\",\"size\":7}],"
-                                              "\"format\":1,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\",\"name\":\"entities/gone\"}}";
+                                              "\"format\":2,\"game\":[],\"mod\":{},\"root\":{\"kind\":\"entity\",\"name\":\"entities/gone\"}}";
                 char uh[65], lh[65], *mtext;
                 const char *roots[1], *units[1];
                 sh_modmanifest_row sr, lr;
@@ -1855,7 +1852,7 @@ static void test_partly_cached_unit(const char *mods, const char *played, const 
     memcpy(second, "-- second script\n", 17);
     second[sizeof second - 1] = '\0';
     sh_mb_sha256_hex(second, sizeof second - 1, sha);
-    len = snprintf(manifest, sizeof manifest, "{\"format\":1,\"files\":["
+    len = snprintf(manifest, sizeof manifest, "{\"format\":2,\"files\":["
                    "{\"path\":\"scripts/first.lua\",\"sha256\":\"%s\",\"size\":1024},"
                    "{\"path\":\"scripts/second.lua\",\"sha256\":\"%s\",\"size\":2048}],\"mod\":{},\"game\":[]}", first_sha, sha);
     sh_mb_sha256_hex(manifest, len, hash);
@@ -1900,7 +1897,7 @@ static void test_local_content_report(const char *top)
 {
     char dir[MAX_PATH*2], mods[MAX_PATH*2], saves[MAX_PATH*2], saved[MAX_PATH*2], played[MAX_PATH*2];
     char blob[1024], digest[65], manifest[600], unit[65], empty_hash[65], pin[65], *why = NULL;
-    const char nil[] = "{\"format\":1,\"files\":[],\"mod\":{},\"game\":[]}";
+    const char nil[] = "{\"format\":2,\"files\":[],\"mod\":{},\"game\":[]}";
     const char *hashes[2] = {unit, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
     size_t len;
     int damaged = 0;
@@ -1919,7 +1916,7 @@ static void test_local_content_report(const char *top)
     memset(blob, ' ', sizeof blob);
     memcpy(blob, "-- test script\n", 15);
     sh_mb_sha256_hex(blob, 181, digest);
-    len = snprintf(manifest, sizeof manifest, "{\"format\":1,\"files\":["
+    len = snprintf(manifest, sizeof manifest, "{\"format\":2,\"files\":["
                    "{\"path\":\"scripts/relay.lua\",\"sha256\":\"%s\",\"size\":181}],\"mod\":{},\"game\":[]}", digest);
     sh_mb_sha256_hex(manifest, len, unit);
     CHECK(sh_cache_put_manifest(unit, manifest, len) && sh_cache_import_blob(digest, blob, 181, &damaged));
@@ -1928,7 +1925,7 @@ static void test_local_content_report(const char *top)
     CHECK(sh_cache_report(report_line, &r) == 2 && strstr(r.lines[0], "1 object, 181 B.") &&
           !strcmp(r.lines[1], "Map content: 181 B for 1 map."));
     sh_mb_sha256_hex(blob, sizeof blob, digest);
-    len = snprintf(manifest, sizeof manifest, "{\"format\":1,\"files\":["
+    len = snprintf(manifest, sizeof manifest, "{\"format\":2,\"files\":["
                    "{\"path\":\"scripts/first.lua\",\"sha256\":\"%s\",\"size\":1024},"
                    "{\"path\":\"scripts/second.lua\",\"sha256\":\"%s\",\"size\":1024}],\"mod\":{},\"game\":[]}", digest, digest);
     sh_mb_sha256_hex(manifest, len, unit);
@@ -2224,78 +2221,40 @@ static void test_store_fetch(const char *top)
     sh_mb_free(&b);
 }
 
-/* A unit an earlier version published (unit format 1, rooted at the whole mod, "*") is content as valid as it was:
- * the row format 2 wrote of it reads as the unit of the map root, and it composes whole. */
-static void test_legacy_whole_unit(const char *top)
+/* One unit format is content: a manifest of any other, earlier or later, is on disk and is no unit, so a row that
+ * names it composes without it. */
+static void test_unit_format(const char *top)
 {
-    char pack[MAX_PATH * 2], mods[MAX_PATH * 2], path[MAX_PATH * 2], hash[SH_MB_HASH_HEX + 1], row_text[512], err[128];
-    const char *placed[] = { "mods/" SALT "/crate" };
+    char pack[MAX_PATH * 2], mods[MAX_PATH * 2];
     sh_mb_bundle b;
-    sh_unit crate, legacy;
-    sh_modmanifest_row row;
-    char *text, *at;
-    static const char now_root[] = "\"root\":{\"kind\":\"entity\",\"name\":\"entities/crate\"}";
-    static const char old_root[] = "\"root\":{\"kind\":\"mod\",\"name\":\"*\"}";
-    int complete = 0;
+    sh_unit crate;
+    static const char other[] = { '1', '9' };
+    size_t k;
 
-    printf("-- a unit of the earlier format rooted at the whole mod still composes, named by the row format 2 wrote\n");
-    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\legacy\\author", top);
-    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\legacy\\player\\mods", top);
+    printf("-- a unit manifest of another format is not content\n");
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\unit-format\\author", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\unit-format\\player\\mods", top);
     write_pack(pack);
     if (!build(pack, &b)) return;
     if (!unit(&b, pack, "mods/" SALT "/crate", &crate)) { sh_mb_free(&b); return; }
-    /* The same files under the manifest an earlier version wrote: its format and its root. */
-    text = (char *)malloc(crate.manifest_len + 64);
-    CHECK(text != NULL);
-    if (!text) { sh_unit_free(&crate); sh_mb_free(&b); return; }
-    memcpy(text, crate.manifest, crate.manifest_len + 1);
-    at = strstr(text, "\"format\":2");
-    CHECK(at != NULL);
-    if (at) at[9] = '1';
-    at = strstr(text, now_root);
-    CHECK(at != NULL);
-    if (at) {
-        memmove(at + sizeof old_root - 1, at + sizeof now_root - 1, strlen(at + sizeof now_root - 1) + 1);
-        memcpy(at, old_root, sizeof old_root - 1);
-    }
-    legacy = crate;
-    legacy.manifest = text;
-    legacy.manifest_len = strlen(text);
-    sh_mb_sha256_hex(text, legacy.manifest_len, hash);
-    strcpy_s(legacy.hash, sizeof legacy.hash, hash);
-
     mt_mkdirs_for(mods);
     CreateDirectoryA(mods, NULL);
     sh_cache_set_mods_root(mods);
-    download(&legacy, &b, pack, 1);
-    CHECK(sh_cache_unit_state(hash, NULL, NULL, NULL) == 1);
-    _snprintf_s(row_text, sizeof row_text, _TRUNCATE,
-                "{\"mod\":\"" SALT "\",\"name\":\"Crates and barrels\",\"size\":9,\"objects\":{},\"whole\":\"%s\",\"attached\":true}", hash);
-    CHECK(sh_modmanifest_parse_value(row_text, strlen(row_text), &row, err, sizeof err));
-    CHECK(row.pinned && row.unit_count == 1 && !strcmp(row.roots[0], SH_UNIT_ROOT_MAP) && !strcmp(row.units[0], hash) && row.uses_map);
-    load_rows(&row, 1, placed, 1);
-    CHECK(sh_cache_composed(row.build, &complete) && complete);
-    CHECK(!sh_cache_take_notice());
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, row.build, "entities\\crate.decl"));
-    CHECK(mt_exists(path));
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, row.build, "images\\crate_d.bimage"));
-    CHECK(mt_exists(path));
-    /* a unit of a format later than this version writes is not read as content */
-    {
-        char later_hash[SH_MB_HASH_HEX + 1], *later = (char *)malloc(crate.manifest_len + 1);
-        CHECK(later != NULL);
-        if (later) {
-            memcpy(later, crate.manifest, crate.manifest_len + 1);
-            at = strstr(later, "\"format\":2");
-            if (at) at[9] = '9';
-            sh_mb_sha256_hex(later, strlen(later), later_hash);
-            CHECK(sh_cache_put_manifest(later_hash, later, strlen(later)));
-            CHECK(sh_cache_unit_state(later_hash, NULL, NULL, NULL) != 1);
-            free(later);
-        }
+    download(&crate, &b, pack, 1);
+    CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
+    for (k = 0; k < sizeof other; k++) {
+        char hash[SH_MB_HASH_HEX + 1], *text = (char *)malloc(crate.manifest_len + 1), *at;
+        CHECK(text != NULL);
+        if (!text) break;
+        memcpy(text, crate.manifest, crate.manifest_len + 1);
+        at = strstr(text, "\"format\":2");
+        CHECK(at != NULL);
+        if (at) at[9] = other[k];
+        sh_mb_sha256_hex(text, crate.manifest_len, hash);
+        CHECK(sh_cache_put_manifest(hash, text, crate.manifest_len));
+        CHECK(sh_cache_unit_state(hash, NULL, NULL, NULL) == -2);   /* every file of it is here; it is still no unit */
+        free(text);
     }
-    sh_modmanifest_row_free(&row);
-    free(text);
     sh_unit_free(&crate);
     sh_mb_free(&b);
 }
@@ -2307,11 +2266,10 @@ static char *folder_source(void *context, const char *path)
     return from;
 }
 
-/* A composition an earlier cache left as a folder of files (served\<chash>.g-<generation>\): it still counts as the
- * row's composition; the next time its row is prepared it becomes a view, each file found in the blob store or put
- * there from the folder, with the folder left alone for a game that may be serving from it; and a sweep removes the
- * folder once nothing has touched it for an hour. */
-static void test_earlier_folder(const char *top)
+/* A composition is its view and nothing else. A sidecar that names no view (what a cache before views left: a
+ * folder of files beside it) is not the row's composition: nothing is served from the folder, the row is composed
+ * from its units at its next load, and the folder goes at a sweep like anything else nothing names. */
+static void test_view_only(const char *top)
 {
     static const char gen[] = "0123456789abcdef0123456789abcdef";
     char pack[MAX_PATH * 2], mods[MAX_PATH * 2], path[MAX_PATH * 3], served[MAX_PATH * 2], folder[MAX_PATH * 3];
@@ -2324,12 +2282,12 @@ static void test_earlier_folder(const char *top)
     sh_modmanifest_list list;
     sh_cache_sweep_stats st;
     const char *placed[] = { "mods/" SALT "/crate" }, *manifests[1], *body = "{\"entities\":[]}";
-    size_t lens[1], i, len = 0;
+    size_t lens[1], len = 0;
     char *why = NULL, *map;
     int complete = 0;
-    printf("-- a composition an earlier cache left as a folder of files becomes a view; a sweep removes the folder\n");
-    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\earlier\\crates", top);
-    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\earlier\\mods", top);
+    printf("-- a sidecar that names no view is no composition: the row is composed again, its folder goes at a sweep\n");
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\view-only\\crates", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\view-only\\mods", top);
     write_pack(pack);
     if (!build(pack, &b)) return;
     if (!unit(&b, pack, "mods/" SALT "/crate", &crate)) { sh_mb_free(&b); return; }
@@ -2342,14 +2300,14 @@ static void test_earlier_folder(const char *top)
     row_of(&row, SALT, one, 1);
     strcpy_s(chash, sizeof chash, row.build);
     /* the map that keeps the row, so a sweep keeps its composition */
-    _snprintf_s(game_cache, sizeof game_cache, _TRUNCATE, "%s\\earlier", top);
+    _snprintf_s(game_cache, sizeof game_cache, _TRUNCATE, "%s\\view-only", top);
     _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\base\\doomsnapmaps\\saved-maps", game_cache);
     _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\base\\doomsnapmaps\\published-maps", game_cache);
     mt_mkdirs_for(saved);
     CreateDirectoryA(saved, NULL);
     CreateDirectoryA(played, NULL);
     sh_cache_set_map_folders(saved, played);
-    _snprintf_s(saves, sizeof saves, _TRUNCATE, "%s\\earlier\\saves", top);
+    _snprintf_s(saves, sizeof saves, _TRUNCATE, "%s\\view-only\\saves", top);
     CreateDirectoryA(saves, NULL);
     sh_saved_maps_set_root(saves);
     memset(&list, 0, sizeof list);
@@ -2363,7 +2321,7 @@ static void test_earlier_folder(const char *top)
     }
     sh_modmanifest_list_free(&list);
 
-    /* the earlier cache's shape: the unit's files in served\<chash>.g-<gen>, an empty served\<chash>, a sidecar */
+    /* the unit's files laid out in served\<chash>.g-<gen>, an empty served\<chash>, a sidecar with no "virtual" */
     _snprintf_s(served, sizeof served, _TRUNCATE, "%s\\content\\served", mt_cache_dir(mods));
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\%s.g-%s", served, chash, gen);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\%s\\x", served, chash);
@@ -2373,45 +2331,30 @@ static void test_earlier_folder(const char *top)
     memset(&composed, 0, sizeof composed);
     CHECK(sh_unit_compose_ex(manifests, lens, 1, folder_source, pack, NULL, 0, 0, SALT, "Crates and barrels", &g_game, folder,
                              &composed, &why));
-    if (why) fprintf(stderr, "  earlier folder: %s\n", why);
+    if (why) fprintf(stderr, "  folder of files: %s\n", why);
     free(why);
     sh_mb_free(&composed);
     _snprintf_s(side, sizeof side, _TRUNCATE, "%s\\%s.json", served, chash);
     _snprintf_s(text, sizeof text, _TRUNCATE, "{\"complete\":true,\"salt\":\"" SALT "\",\"generation\":\"%s\",\"units\":[\"%s\"],\"absent\":[]}",
                 gen, crate.hash);
     write_file(side, text, strlen(text));
-    /* and one file only that folder still has: its blob is gone */
-    for (i = 0; i < b.file_count; i++)
-        if (!_stricmp(b.files[i].path, "meshes/models/crate.bmodel")) {
-            char *blob = sh_cache_blob_path(b.files[i].blob);
-            CHECK(blob != NULL);
-            if (blob) { SetFileAttributesA(blob, FILE_ATTRIBUTE_NORMAL); CHECK(DeleteFileA(blob)); }
-            free(blob);
-        }
-    CHECK(sh_cache_composed(chash, &complete) && complete);
+    CHECK(!sh_cache_composed(chash, &complete));
     CHECK(!mt_view(mods, chash)[0]);
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, chash, "meshes\\models\\crate.bmodel"));
-    CHECK(mt_exists(path) && !_strnicmp(path, folder, strlen(folder)));   /* served from the folder until then */
 
+    /* the row's load composes it from its units: a view over the cache's own files */
     load_rows(&row, 1, placed, 1);
     CHECK(mt_view(mods, chash)[0] && sh_cache_composed(chash, &complete) && complete);
     _snprintf_s(files, sizeof files, _TRUNCATE, "%s\\content\\files\\", mt_cache_dir(mods));
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, chash, "meshes\\models\\crate.bmodel"));
-    CHECK(mt_exists(path) && !_strnicmp(path, files, strlen(files)));     /* the blob, put back from the folder */
+    CHECK(mt_exists(path) && !_strnicmp(path, files, strlen(files)));
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, chash, "entities\\crate.decl"));
     CHECK(mt_exists(path) && !_strnicmp(path, files, strlen(files)));
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\meshes\\models\\crate.bmodel", folder);
-    CHECK(mt_exists(path));                                               /* nothing of the folder moved */
     {
         sh_mb_bundle back;
         memset(&back, 0, sizeof back);
         CHECK(sh_mb_load_folder(mt_composition(mods, chash), &back) && back.validated && back.units_of_count == 1);
         sh_mb_free(&back);
     }
-    /* a second load changes nothing: the view it has is the row's */
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_view(mods, chash));
-    load_rows(&row, 1, placed, 1);
-    CHECK(!strcmp(path, mt_view(mods, chash)));
 
     /* a sweep leaves a folder something touched within the hour, and removes it after; the view and its files stay */
     CHECK(sh_cache_sweep(0, NULL, 0, &st) && mt_exists(folder) && st.served_removed == 0);
@@ -2420,23 +2363,6 @@ static void test_earlier_folder(const char *top)
     CHECK(sh_cache_composed(chash, &complete) && complete && mt_exists(mt_view(mods, chash)));
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, chash, "meshes\\models\\crate.bmodel"));
     CHECK(mt_exists(path));
-
-    /* the sweep by itself turns a kept earlier folder into a view too */
-    {
-        char chash2[SH_CACHE_HASH_HEX + 1];
-        mt_composition_drop(mods, chash);
-        _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_view(mods, chash));
-        CHECK(!path[0]);
-        strcpy_s(chash2, sizeof chash2, chash);
-        memset(&composed, 0, sizeof composed);
-        CHECK(sh_unit_compose_ex(manifests, lens, 1, folder_source, pack, NULL, 0, 0, SALT, "Crates and barrels", &g_game, folder,
-                                 &composed, &why));
-        free(why);
-        sh_mb_free(&composed);
-        write_file(side, text, strlen(text));
-        CHECK(sh_cache_sweep(0, NULL, 0, &st));
-        CHECK(mt_view(mods, chash2)[0] && sh_cache_composed(chash2, &complete) && complete);
-    }
     sh_modmanifest_row_free(&row);
     sh_unit_free(&crate);
     sh_mb_free(&b);
@@ -2452,7 +2378,7 @@ int main(void)
     test_pointer_sources();
     test_net_retry();
     test_composition_hash();
-    printf("-- row values: units by root, and the row format 2 wrote\n");
+    printf("-- row values: units by root\n");
     test_rows();
     printf("-- notices\n");
     test_notices();
@@ -2464,8 +2390,8 @@ int main(void)
     printf("-- a local row whose mod is not here stands in (Q8)\n");
     test_local_standins(top);
     test_store_fetch(top);
-    test_legacy_whole_unit(top);
-    test_earlier_folder(top);
+    test_unit_format(top);
+    test_view_only(top);
     printf("-- the publishing key\n");
     test_key(top);
     (void)g_current_rows;

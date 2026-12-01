@@ -33,7 +33,8 @@ enum sh_sdk_field_flags {
     SH_ARCH_FF_META_CATEGORY = 1u << 5,  /* overrides Toybox category tag */
     SH_ARCH_FF_META_ICON     = 1u << 6,  /* overrides Toybox previewImage */
     SH_ARCH_FF_META_TOYBOX   = 1u << 7,  /* bool: force Toybox row emission on/off */
-    SH_ARCH_FF_WATER         = 1u << 8   /* bool: water volume sets liquid clip material */
+    SH_ARCH_FF_WATER         = 1u << 8,  /* bool: water volume sets liquid clip material */
+    SH_ARCH_FF_META_DESC     = 1u << 9   /* supplies the Toybox row's description */
 };
 
 typedef struct sh_sdk_archetype_field {
@@ -79,10 +80,12 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
                               char *why, size_t why_len, char **needs);
 
 /* Generates a valid SnapMap Toybox `snapEditorEntityDef` decl for an archetype and entityDef name.
- * Optional overrides (NULL or "" uses the archetype template defaults). Returns 1 with malloc'd *out. */
+ * Optional overrides (NULL or "" uses the archetype template defaults); `description` (NULL or "" for none) is
+ * the text the Toybox shows under the row's name. Returns 1 with malloc'd *out. */
 int sh_sdk_archetype_emit_toybox(const sh_sdk_archetype *arch, const char *entity_def_name,
-                                 const char *display_name, const char *category_override,
-                                 const char *icon_override, char **out, size_t *out_len);
+                                 const char *display_name, const char *description,
+                                 const char *category_override, const char *icon_override,
+                                 char **out, size_t *out_len);
 
 /* Extract the Toybox row decl and localized English string pairs for a Level 1 archetype entityDef
  * when `toybox` is enabled on the archetype. Returns 1 if a row was produced, 0 otherwise. */

@@ -387,6 +387,56 @@ static void test_edit_escape_hatch(void)
     release_res(&x);
 }
 
+/* Every Level 1 archetype takes an optional `description`: the text its Toybox row shows, written as the row's
+ * displayDescriptionTag and never into the entityDef. */
+static void test_description(void)
+{
+    static const char *const KINDS[] = {
+        "prop", "light", "trigger", "volume", "weapon", "pickup", "fx_emitter", "door", "hazard", "entity"
+    };
+    char sedef_name[96], text[400], path[160];
+    const char *sedef;
+    size_t i;
+    res x;
+
+    sdk_set_register(capture_reg);
+    for (i = 0; i < sizeof KINDS / sizeof KINDS[0]; i++) {
+        clear_regs();
+        snprintf(path, sizeof path, "generated/decls/entitydef/mods/abcd1234/described_%s.decl", KINDS[i]);
+        /* an SDK string runs to the next quote, so a backslash is the one character the row's text must escape */
+        snprintf(text, sizeof text, "{\n\ttype %s\n\tdescription \"The mod's %s: 50\\50.\"\n\ttoybox yes\n}\n",
+                 KINDS[i], KINDS[i]);
+        x = compile_decl(path, text);
+        if (x.r != SH_LOOK_CHANGED) fprintf(stderr, "  %s description r=%d why='%s'\n", KINDS[i], x.r, x.why);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(!has(x.out, "escription"));
+        CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
+        sedef = find_reg("snapEditorEntityDef", sedef_name);
+        CHECK(sedef != NULL);
+        snprintf(text, sizeof text, "\t\tdisplayDescriptionTag = \"The mod's %s: 50\\\\50.\";\n", KINDS[i]);
+        CHECK(has(sedef, text));
+        release_res(&x);
+    }
+
+    /* Without one the row has no description line, and a row that is off takes the field and writes nothing. */
+    clear_regs();
+    x = compile_decl("generated/decls/entitydef/mods/abcd1234/plain_light.decl", "{\n\ttype light\n\tname \"Plain\"\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
+    sedef = find_reg("snapEditorEntityDef", sedef_name);
+    CHECK(sedef != NULL && !has(sedef, "displayDescriptionTag") && has(sedef, "\t\tdisplayNameTag = \"Plain\";\n"));
+    release_res(&x);
+    clear_regs();
+    x = compile_decl("generated/decls/entitydef/mods/abcd1234/hidden_light.decl",
+                     "{\n\ttype light\n\tdescription \"Not listed.\"\n\ttoybox no\n}\n");
+    CHECK(x.r == SH_LOOK_CHANGED && g_nregs == 0 && !has(x.out, "Not listed"));
+    release_res(&x);
+
+    /* It takes one string. */
+    x = compile_decl("generated/decls/entitydef/mods/abcd1234/bad_desc.decl", "{\n\ttype prop\n\tdescription 4\n}\n");
+    CHECK(x.r == SH_LOOK_MISTAKE && has(x.why, "'description' needs one name or quoted string."));
+    release_res(&x);
+}
+
 static void test_diagnostics_and_refusals(void)
 {
     res x;
@@ -450,6 +500,7 @@ int main(void)
     test_registry();
     test_level1_archetypes_and_toybox();
     test_edit_escape_hatch();
+    test_description();
     test_diagnostics_and_refusals();
     printf("sdk_archetypes_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
