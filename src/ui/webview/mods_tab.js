@@ -911,6 +911,17 @@ var modsTab = (function () {
     }
     function attentionCount() { return model.mods.filter(needsAttention).length; }
 
+    function syncMapMenuItem() {
+      var mm = model.map && model.map.open && model.map.mods ? model.map.mods.length : -1;
+      var mb = byId('modsMapBtn');
+      if (mb) {
+        mb.disabled = !loaded;
+        mb.title = mm >= 0 ? 'This map: its details and the ' + plural(mm, 'mod') + ' it uses' : 'This map: its details and the mods it uses';
+        mb.setAttribute('aria-label', mb.title);
+      }
+      var mc = byId('modsMapCount');
+      if (mc) mc.textContent = '(' + (mm >= 0 ? mm : 0) + ')';
+    }
     function renderButtons() {
       var b = selectedMod(), sel = !!b;
       ['modsInstallBtn', 'modsNewBtn', 'modsRefreshBtn', 'modsUninstallBtn'].forEach(function (id) {
@@ -920,15 +931,7 @@ var modsTab = (function () {
       /* Files, the details head's left-most button needs only a selection. */
       var fb = byId('modsFilesBtn');
       if (fb) fb.disabled = !sel;
-      var mb = byId('modsMapBtn');
-      if (mb) {
-        var mm = model.map && model.map.open && model.map.mods ? model.map.mods.length : -1;
-        mb.disabled = !loaded;
-        mb.title = mm >= 0 ? 'This map: its details and the ' + plural(mm, 'mod') + ' it uses' : 'This map: its details and the mods it uses';
-        mb.setAttribute('aria-label', mb.title);
-      }
-      var mc = byId('modsMapCount');
-      if (mc) mc.textContent = '(' + (mm >= 0 ? mm : 0) + ')';
+      syncMapMenuItem();
       renderInMap();
       modalButtons.forEach(function (n) { n.disabled = !!busy; });
     }
@@ -2139,6 +2142,7 @@ var modsTab = (function () {
       }
       needsPaint = !windowVisible || !(sl.visible || modal.open || fm.open);
       if (!needsPaint) renderAll();
+      else syncMapMenuItem();
       syncScriptPoll();
       if (contentDue && windowVisible && sl.visible) askContent();
       /* The page's other parts that read the mods (the Entities tab's script labels). */

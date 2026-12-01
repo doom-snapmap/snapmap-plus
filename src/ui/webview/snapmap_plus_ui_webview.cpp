@@ -1966,6 +1966,11 @@ static bool ui_is_dir(const std::wstring &path)
  * else Downloads for the prefab dialogs and the rawmaps folder for the rawmap ones. UI thread. */
 static std::wstring ui_pick_start_folder(int kind)
 {
+    if (kind == sh_rawmap_picker::KIND_RAWMAP_LOAD) {
+        std::wstring dir = ui_local_snapmap_dir();
+        if (!dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);        /* harmless if it already exists */
+        return dir;
+    }
     const char *key = sh_rawmap_picker::folder_config_key(kind);
     std::string json;
     std::wstring kept;

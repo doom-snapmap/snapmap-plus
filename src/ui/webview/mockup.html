@@ -4084,6 +4084,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   });
   modsUi.bind();
   configGet(modsTab.SCRIPTED_MAPS_KEY);
+  post({cmd: 'modsList'});
 
   // ---- Settings: the publishing key (publishing_key.js) ----
   var keyUi = publishingKey.create({
@@ -4438,40 +4439,78 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } catch (e) {}
   }
 
+  var settingsLastSyncSig = '';
+  var settingsModalOpen = false;
+  var settingsSyncTimer = null;
+
   function settingsReceiveState(d) {
+    var nextSig = '';
+    try {
+      nextSig = JSON.stringify([
+        !!d.mapOpen,
+        !!d.mapRenderUnlocked,
+        !!d.mapBoundsUnlocked,
+        d.mapSettings || [],
+        d.editorSettings || []
+      ]);
+    } catch (e) {}
+    if (d.logicNodeSchemas && typeof d.logicNodeSchemas === 'object') {
+      logicNodeSchemas = d.logicNodeSchemas;
+      if (loaded) refreshEntityProps(false);
+    }
+    if (nextSig && nextSig === settingsLastSyncSig && mapSettingsInspector && editorSettingsInspector) return;
+    settingsLastSyncSig = nextSig;
+
+    var prevMapDirty = mapSettingsInspector ? mapSettingsInspector.getModel().getDirtyChanges() : {};
+    var prevEdDirty = editorSettingsInspector ? editorSettingsInspector.getModel().getDirtyChanges() : {};
     settingsMapOpen = !!d.mapOpen;
     if (typeof d.mapRenderUnlocked === 'boolean') settingsMapBuiltinValues['__map.render_unlocked'] = d.mapRenderUnlocked;
     if (typeof d.mapBoundsUnlocked === 'boolean') settingsMapBuiltinValues['__map.bounds_unlocked'] = d.mapBoundsUnlocked;
     settingsModMapFields = Array.isArray(d.mapSettings) ? d.mapSettings : [];
     settingsModEditorFields = Array.isArray(d.editorSettings) ? d.editorSettings : [];
-    if (d.logicNodeSchemas && typeof d.logicNodeSchemas === 'object') {
-      logicNodeSchemas = d.logicNodeSchemas;
-      if (loaded) refreshEntityProps(false);
-    }
     settingsRebuildInspectors(true);
+    if (mapSettingsInspector && Object.keys(prevMapDirty).length) mapSettingsInspector.syncValues(prevMapDirty);
+    if (editorSettingsInspector && Object.keys(prevEdDirty).length) editorSettingsInspector.syncValues(prevEdDirty);
+    settingsUpdateButtons();
   }
 
   function settingsReceiveApplyResult(d) {
     if (!d) return;
     if (d.ok) {
+      settingsLastSyncSig = '';
       toast('Settings saved.', 'ok');
     } else {
+      settingsLastSyncSig = '';
       toast(d.error || 'Settings could not be saved.', 'warn');
       post({ cmd: 'settingsLoad' });
     }
   }
 
   var settingsModalEl = document.getElementById('settingsModal');
+  function stopSettingsSync() {
+    settingsModalOpen = false;
+    if (settingsSyncTimer) { clearInterval(settingsSyncTimer); settingsSyncTimer = null; }
+  }
   function closeSettingsModal() {
+    stopSettingsSync();
     if (settingsModalEl) dialogs.close(settingsModalEl);
   }
   function openSettingsModal(section) {
     if (section) settingsSetSection(section);
+    settingsModalOpen = true;
     refreshSettingsTab();
+    if (!settingsSyncTimer) {
+      settingsSyncTimer = setInterval(function () {
+        if (settingsModalOpen) post({ cmd: 'settingsLoad' });
+      }, 750);
+    }
     if (settingsModalEl) {
       dialogs.open(settingsModalEl, {onEscape: closeSettingsModal, focus: document.getElementById('settingsCloseBtn')});
     }
   }
+  window.addEventListener('focus', function () {
+    if (settingsModalOpen) post({ cmd: 'settingsLoad' });
+  });
   (function bindSettingsModalChrome() {
     var closeBtn = document.getElementById('settingsCloseBtn');
     if (closeBtn) closeBtn.addEventListener('click', closeSettingsModal);
@@ -4482,13 +4521,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     navBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         settingsSetSection(btn.getAttribute('data-settings-section'));
+        if (settingsModalOpen) post({ cmd: 'settingsLoad' });
       });
       btn.addEventListener('keydown', function (e) {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
         var idx = navBtns.indexOf(btn);
         var next = navBtns[(idx + (e.key === 'ArrowDown' ? 1 : navBtns.length - 1)) % navBtns.length];
-        if (next) { next.focus(); settingsSetSection(next.getAttribute('data-settings-section')); }
+        if (next) {
+          next.focus();
+          settingsSetSection(next.getAttribute('data-settings-section'));
+          if (settingsModalOpen) post({ cmd: 'settingsLoad' });
+        }
       });
     });
   })();
