@@ -27,22 +27,24 @@
   .icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; line-height: 0; text-align: center; }
   .icon-button .ui-icon { margin: 0; }
 
-  .menubar { position: relative; z-index: 1800; display: flex; align-items: center; min-width: 0; height: 30px; background: var(--chrome); border-bottom: 1px solid var(--border); padding: 0 6px; gap: 8px; flex-shrink: 0; user-select: none; }
+  .menubar { position: relative; z-index: 1800; display: flex; align-items: center; min-width: 0; height: 36px; background: var(--chrome); border-bottom: 1px solid var(--border); padding: 4px 8px; gap: 8px; flex-shrink: 0; user-select: none; }
   .menubar .icon { width: 16px; height: 16px; border-radius: 3px; margin-left: 4px; display: block; flex-shrink: 0; }
-  .menubar .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; margin-right: 3px; }
+  .menubar .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; margin-right: 3px; line-height: 16px; }
   .spacer { flex: 1; min-width: 0; }
-  .app-menus { display: flex; align-items: center; align-self: stretch; gap: 2px; padding: 3px 0; }
+  .app-menus { display: flex; align-items: center; align-self: stretch; gap: 3px; padding: 0; }
   .menu { position: relative; display: flex; align-items: center; }
-  .menu-label { min-width: 36px; height: 24px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; text-align: center; cursor: default; }
+  .menu-label { min-width: 36px; height: 26px; padding: 0 9px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; display: inline-flex; align-items: center; justify-content: center; text-align: center; cursor: default; }
   .menu-label:hover, .menu-label.open { background: var(--sel); color: var(--selText); }
-  .menu-popup { position: absolute; left: 0; top: 27px; min-width: 168px; padding: 3px; background: var(--panel); border: 1px solid var(--border2); box-shadow: 2px 5px 16px rgba(0,0,0,.26); z-index: 1900; }
+  .menu-popup { position: absolute; left: 0; top: 31px; min-width: 176px; padding: 3px; background: var(--panel); border: 1px solid var(--border2); box-shadow: 2px 5px 16px rgba(0,0,0,.26); z-index: 1900; }
   .menu-popup[hidden] { display: none; }
   .menu-popup button { width: 100%; min-height: 25px; display: flex; align-items: center; gap: 7px; padding: 3px 8px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
+  .menu-popup .menu-count { margin-left: auto; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
   .menu-popup button:hover, .menu-popup button:focus-visible { background: var(--sel); color: var(--selText); outline: 0; }
+  .menu-popup button:hover .menu-count, .menu-popup button:focus-visible .menu-count { color: var(--selText); opacity: 0.85; }
   .menu-popup button[role="menuitemradio"]::before { content: ""; width: 12px; flex: 0 0 12px; text-align: center; }
   .menu-popup button[role="menuitemradio"][aria-checked="true"]::before { content: "\2713"; }
-  .win-controls { display: flex; align-items: stretch; align-self: stretch; gap: 0; margin-left: 8px; margin-right: -6px; padding: 0; }
-  .win-btn { width: 38px; height: 30px; display: inline-grid; place-items: center; padding: 0 12px; border-radius: 0; color: var(--muted); cursor: default; }
+  .win-controls { display: flex; align-items: stretch; align-self: stretch; gap: 0; margin: -4px -8px -4px 8px; padding: 0; }
+  .win-btn { width: 38px; height: 36px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 0; color: var(--muted); cursor: default; }
   .win-btn .ui-icon { width: 14px; height: 14px; stroke-width: 1.8; }
   .win-btn:hover { background: var(--panel2); color: var(--text); }
   .win-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
@@ -574,21 +576,23 @@
 
   .features-off { flex-shrink: 0; padding: 5px 10px; font-size: 11px; color: var(--warnText); background: var(--panel2); border-top: 1px solid var(--border); }
   .features-off[hidden] { display: none; }
-  .statusbar { flex-shrink: 0; display: flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; background: var(--panel2); border-top: 1px solid var(--border); color: var(--muted); padding: 6px 10px; font-size: 11px; }
+  .statusbar { flex-shrink: 0; display: flex; align-items: center; min-width: 0; max-width: 100%; min-height: 34px; overflow: hidden; background: var(--panel2); border-top: 1px solid var(--border); color: var(--muted); padding: 5px 10px; font-size: 11px; }
   .status-group { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
   .status-main { min-width: 0; }
-  .status-main > span:first-child { display: flex; align-items: center; min-width: 0; }
-  .status-main > span:last-child { flex: none; }
-  .status-main #verText { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .status-main > span { display: inline-flex; align-items: center; height: 22px; line-height: 16px; }
+  .status-main > span:first-child { min-width: 0; }
+  .status-main > span:last-child { flex: none; gap: 4px; }
+  .status-main #verText { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
   /* Camera editing stays in the footer so it remains available on every Studio tab. The divider and
      two-sided spacing keep the live fields separate from connection/selection state. */
   .status-camera { gap: 8px; margin-left: 22px; padding-left: 22px; border-left: 1px solid var(--border); }
-  .status-camera label { display: flex; align-items: center; min-width: 0; gap: 4px; color: var(--muted); }
-  .status-camera input[type=text] { width: 76px; min-width: 0; font-family: Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
+  .status-camera label { display: inline-flex; align-items: center; height: 22px; min-width: 0; gap: 4px; line-height: 16px; color: var(--muted); }
+  .status-camera input[type=text] { width: 76px; height: 22px; padding: 0 6px; line-height: 20px; min-width: 0; font-family: Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
   .status-camera .cam-lock { gap: 5px; color: var(--text); }
   .status-camera .cam-lock input { flex: none; margin: 0; }
   .status-right { margin-left: auto; gap: 10px; padding-left: 22px; }
-  .statusbar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 5px; }
+  .status-right .icon-button { width: 22px; height: 22px; }
+  .statusbar .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 5px; }
   .statusbar .dot.ok { background: var(--ok); }
   .statusbar b { color: var(--text); }
   .statusbar .muted { color: var(--muted); }

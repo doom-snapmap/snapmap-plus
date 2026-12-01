@@ -1358,8 +1358,8 @@ test('the header fits at the minimum pane width', () => {
   const inset = px(css, /--pane-inline: (\d+)px/);
   const min = Number(panel.match(/data-min-before="(\d+)"[^>]*data-split-label="Mods"/)[1]);
   const buttons = (head.match(/<button /g) || []).length;
-  assert.equal(buttons, 5, 'attention, This map, Refresh, Install, New mod; the folder opens from the foot');
-  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'five buttons fit in a ' + min + ' px pane');
+  assert.equal(buttons, 4, 'attention, Refresh, Install, New mod; map mods live in the Map menu');
+  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'four buttons fit in a ' + min + ' px pane');
 });
 /* ---- mod scripts ------------------------------------------------------------------------------ */
 const DOORS = 'campaign-interactables\\doors';
@@ -1637,12 +1637,13 @@ test('page contract', () => {
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
-  for (const id of ['modsAttnBtn', 'modsMapBtn', 'modsRefreshBtn', 'modsNewBtn', 'modsInstallBtn'])
+  for (const id of ['modsAttnBtn', 'modsRefreshBtn', 'modsNewBtn', 'modsInstallBtn'])
     assert.match(actions, new RegExp('<button type="button" class="btn (primary )?icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a panel icon button');
-  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsMapBtn', 'modsRefreshBtn', 'modsInstallBtn', 'modsNewBtn'],
-                   'the header\'s buttons, in order: New mod last, the folder button gone');
-  for (const [id, ic] of [['modsNewBtn', 'plus'], ['modsInstallBtn', 'download'], ['modsMapBtn', 'map'], ['modsRefreshBtn', 'refresh-cw']])
+  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn', 'modsNewBtn'],
+                   'the header\'s buttons, in order: New mod last, map mods moved to Map menu');
+  for (const [id, ic] of [['modsNewBtn', 'plus'], ['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
     assert.match(panel, new RegExp('id="' + id + '"[^>]*>(<svg class="ui-icon"[^>]*><use href="#icon-' + ic + '">)'), id + ' is the ' + ic + ' icon');
+  assert.match(html, /id="modsMapBtn"[^>]*><span>Installed Mods<\/span><span class="menu-count" id="modsMapCount">\(0\)<\/span><\/button>/, 'Installed Mods row lives in the Map dropdown');
   assert.match(actions, /class="btn primary icon icon-button" id="modsNewBtn"/, 'New mod is the primary button');
   assert.ok(!/class="btn primary[^"]*" id="modsInstallBtn"/.test(actions), 'Install is a plain icon button');
   assert.ok(!/id="modsInstallBtn"[^>]*aria-haspopup="menu"/.test(actions), 'Install opens no menu');

@@ -927,6 +927,8 @@ var modsTab = (function () {
         mb.title = mm >= 0 ? 'This map: its details and the ' + plural(mm, 'mod') + ' it uses' : 'This map: its details and the mods it uses';
         mb.setAttribute('aria-label', mb.title);
       }
+      var mc = byId('modsMapCount');
+      if (mc) mc.textContent = '(' + (mm >= 0 ? mm : 0) + ')';
       renderInMap();
       modalButtons.forEach(function (n) { n.disabled = !!busy; });
     }
