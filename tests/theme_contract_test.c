@@ -116,22 +116,23 @@ int main(int argc, char **argv)
     CHECK(strstr(html, "function configGet(key)") != NULL);
     CHECK(strstr(html, "function configSet(key, value)") != NULL);
     CHECK(strstr(html, "valueJson:JSON.stringify(value)") != NULL);
-    CHECK(strstr(html, "applyTheme(false, true)") != NULL);
-    CHECK(strstr(html, "applyTheme(true, true)") != NULL);
+    CHECK(strstr(html, "applyTheme(savedTheme === 'dark', false)") != NULL);
+    CHECK(strstr(html, "applyTheme(v === 'dark', true)") != NULL);
     CHECK(strstr(html, "configSet('theme', dark ? 'dark' : 'light');") != NULL);
     CHECK(strstr(html, "function setTheme(") == NULL);
-    CHECK(strstr(html, "class=\"menu-label\" data-menu=\"view\"") != NULL);
-    CHECK(strstr(html, "id=\"menu-view\" role=\"menu\" hidden") != NULL);
-    CHECK(strstr(html, "id=\"menuLight\" role=\"menuitemradio\"") != NULL);
-    CHECK(strstr(html, "id=\"menuDark\" role=\"menuitemradio\"") != NULL);
+    CHECK(strstr(html, "class=\"menu-label\" data-menu=\"map\"") != NULL);
+    CHECK(strstr(html, "id=\"menu-map\" role=\"menu\" hidden") != NULL);
+    CHECK(strstr(html, "id=\"menuSettingsBtn\" aria-haspopup=\"dialog\"") != NULL);
     CHECK(strstr(html, "function initMenus()") != NULL);
-    CHECK(strstr(html, "document.getElementById('menuLight').setAttribute('aria-checked'") != NULL);
-    CHECK(strstr(html, "document.getElementById('menuDark').setAttribute('aria-checked'") != NULL);
+    CHECK(strstr(html, "settingsBuiltinValues.theme = dark ? 'dark' : 'light';") != NULL);
+    CHECK(strstr(html, "id=\"menu-view\"") == NULL);
+    CHECK(strstr(html, "menuLight") == NULL);
+    CHECK(strstr(html, "menuDark") == NULL);
     CHECK(strstr(html, "theme-toggle") == NULL);
     CHECK(strstr(html, "segLight") == NULL);
     CHECK(strstr(html, "segDark") == NULL);
     CHECK(strstr(html,
-          ".icon-button { display: inline-grid; place-items: center;") != NULL);
+          ".icon-button { display: inline-flex; align-items: center; justify-content: center;") != NULL);
     CHECK(strstr(html,
           ".btn:active:not(:disabled) { border-color: var(--accent); }") != NULL);
     CHECK(strstr(html, "transform: translateY(1px)") == NULL);
@@ -145,9 +146,7 @@ int main(int argc, char **argv)
           "class=\"btn icon tl-tool icon-button\" id=\"tlUndoBtn\"") != NULL);
     CHECK(strstr(html,
           "class=\"btn icon tl-tool tl-redo icon-button\" id=\"tlRedoBtn\"") != NULL);
-    CHECK(strstr(html, "class=\"ev-del icon-button\"") != NULL);
-    CHECK(strstr(html,
-          "class=\"pf-folder-del icon-button\"") != NULL);
+    CHECK(strstr(html, "class=\"btn icon icon-button' + (extraClass ? (' ' + extraClass) : '')") != NULL);
     CHECK(strstr(html, "<span class=\"tl-tab-del\"") == NULL);
     CHECK(strstr(html, "<div class=\"ev-del\"") == NULL);
     CHECK(strstr(html, "<span class=\"pf-folder-del\"") == NULL);
@@ -251,8 +250,8 @@ int main(int argc, char **argv)
     CHECK(strstr(html, "function splitStyleOwner(splitter)") != NULL);
     CHECK(strstr(html, "owner.style.setProperty(variable") != NULL);
     CHECK(strstr(html, "owner.style.removeProperty(variable);") != NULL);
-    CHECK(strstr(html, "id=\"newFolderBtn\" title=\"New Folder\" aria-label=\"New Folder\"") != NULL);
-    CHECK(strstr(html, "<use href=\"#icon-folder-plus\"></use>") != NULL);
+    CHECK(strstr(html, "id=\"prefabImportBtn\"") != NULL);
+    CHECK(strstr(html, "<use href=\"#icon-download\"></use>") != NULL);
     CHECK(strstr(html, "id=\"prefabCreateBtn\" title=\"Create from Selection\"") != NULL);
     CHECK(strstr(html,
           "class=\"btn primary icon icon-button\" id=\"createTimelineBtn\" disabled title=\"Create New Timeline") != NULL);

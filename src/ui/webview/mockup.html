@@ -7448,26 +7448,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       else if (e.target.id === 'tlShiftDelta') { e.preventDefault(); tlApplyShift(); }
     });
     // Resizable Timeline Inspector splitter: matches .pane-splitter drag/keyboard/dblclick behavior and
-    // persists its width across tab switches, inspector close/reopen, and reloads.
+    // keeps its width across tab switches and inspector close/reopen without using browser storage.
     (function initTlInspectorSplitter(){
       var splitter = document.getElementById('tlInspSplitter');
       var editorEl = document.getElementById('tlEditor');
       var stageEl = editorEl && editorEl.querySelector('.tl-stage');
       if (!splitter || !editorEl || !stageEl) return;
-      var STORAGE_KEY = 'snapmap.tlInspectorWidth';
       var MIN_W = 220, CANVAS_MIN = 220, DEFAULT_W = 300;
       var savedW = null;
       var dragState = null;
-      try {
-        var raw = window.localStorage && window.localStorage.getItem(STORAGE_KEY);
-        if (raw && /^\d+$/.test(raw)) savedW = parseInt(raw, 10);
-      } catch (ignore) {}
       function maxWidth() {
         var sw = stageEl.getBoundingClientRect().width;
         if (!sw || sw <= 0) return 640;
         return Math.max(MIN_W, Math.round(sw - CANVAS_MIN));
       }
-      function applyWidth(px, persist) {
+      function applyWidth(px) {
         var mx = maxWidth();
         var clamped = Math.max(MIN_W, Math.min(mx, Math.round(px)));
         savedW = clamped;
@@ -7475,19 +7470,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         splitter.setAttribute('aria-valuemin', String(MIN_W));
         splitter.setAttribute('aria-valuemax', String(mx));
         splitter.setAttribute('aria-valuenow', String(clamped));
-        if (persist) {
-          try { if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, String(clamped)); } catch (ignore) {}
-        }
       }
       function resetWidth() {
         savedW = null;
         editorEl.style.removeProperty('--tl-insp-w');
         splitter.setAttribute('aria-valuenow', String(DEFAULT_W));
-        try { if (window.localStorage) window.localStorage.removeItem(STORAGE_KEY); } catch (ignore) {}
-      }
-      if (savedW !== null) {
-        editorEl.style.setProperty('--tl-insp-w', Math.max(MIN_W, savedW) + 'px');
-        splitter.setAttribute('aria-valuenow', String(Math.max(MIN_W, savedW)));
       }
       splitter.addEventListener('pointerdown', function(e){
         if (e.button !== 0 || splitter.offsetWidth === 0) return;
@@ -7501,7 +7488,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         if (!dragState || dragState.pointer !== e.pointerId) return;
         var stageRight = stageEl.getBoundingClientRect().right;
         var splitLeft = e.clientX - dragState.offset;
-        applyWidth(stageRight - (splitLeft + splitter.offsetWidth), false);
+        applyWidth(stageRight - (splitLeft + splitter.offsetWidth));
       });
       function endDrag(e){
         if (!dragState || dragState.pointer !== e.pointerId) return;
@@ -7509,7 +7496,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         splitter.classList.remove('dragging');
         document.body.classList.remove('pane-resizing');
         try { splitter.releasePointerCapture(e.pointerId); } catch (ignore) {}
-        if (savedW !== null) applyWidth(savedW, true);
+        if (savedW !== null) applyWidth(savedW);
       }
       splitter.addEventListener('pointerup', endDrag);
       splitter.addEventListener('pointercancel', endDrag);
@@ -7523,10 +7510,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         else if (e.key === 'End') cur = MIN_W;
         else return;
         e.preventDefault();
-        applyWidth(cur, true);
+        applyWidth(cur);
       });
       window.addEventListener('resize', function(){
-        if (savedW !== null && stageEl.getBoundingClientRect().width > 0) applyWidth(savedW, false);
+        if (savedW !== null && stageEl.getBoundingClientRect().width > 0) applyWidth(savedW);
       });
     }());
     // Pick on mousedown before blur closes the combo. Typing updates only the local value

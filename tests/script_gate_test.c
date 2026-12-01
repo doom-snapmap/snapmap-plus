@@ -33,6 +33,8 @@ static int g_prepared, g_committed;
 static uint8_t g_tramp[64];
 void *hook_prepare(void *target, void *detour, size_t stolen)
 { (void)target; (void)detour; (void)stolen; g_prepared++; return g_tramp; }
+void *hook_prepare_rip_load(void *target, void *detour, size_t stolen, size_t load_offset)
+{ (void)target; (void)detour; (void)stolen; (void)load_offset; g_prepared++; return g_tramp; }
 int hook_commit(void *trampoline) { (void)trampoline; g_committed++; return B2_PATCH_OK; }
 int hook_unpatch(void *trampoline) { (void)trampoline; return 1; }
 int hook_is_installed(void *trampoline) { return trampoline == g_tramp && g_committed > 0; }
@@ -60,6 +62,12 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
 void sh_script_api_body_set_gravity(sh_body_gravity_fn fn) { (void)fn; }
 void sh_script_body_af_started(void *figure) { (void)figure; }
 void sh_script_api_frame(void) {}
+void sh_script_audio_tick(void) {}
+int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision_info *out)
+{ (void)collision; if (out) memset(out, 0, sizeof *out); return 0; }
+int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,
+                                      sh_script_handle victim, const sh_proj_collision_info *col)
+{ (void)projectile; (void)decl; (void)owner; (void)victim; (void)col; return 0; }
 int sh_script_api_now_ms(int *ms) { if (ms) *ms = 0; return 0; }
 const sh_script_engine *sh_script_api_engine(void) { return NULL; }
 int sh_script_api_kind(void *entity) { (void)entity; return SH_SCRIPT_KIND_GONE; }

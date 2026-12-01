@@ -162,16 +162,18 @@ int main(int argc, char **argv)
     CHECK(strstr(html, "id=\"deselectBtn\"") == NULL);
     CHECK(strstr(html, "function isSelectionWhitespaceTarget(target)") != NULL);
     CHECK(strstr(html,
-          "if (target.closest('.right-pane')) return false;") != NULL);
+          "if (target.closest('.right-pane, .ab-insp')) return false;") != NULL);
     CHECK(strstr(html, "[role=\"separator\"]") != NULL);
     CHECK(strstr(html,
           "function clearEntitySelection()") != NULL);
     CHECK(strstr(html,
+          "function clearTabSelection(panelId)") != NULL);
+    CHECK(strstr(html,
           "function clearWorkspaceSelectionsFromWhitespace(target)") != NULL);
     CHECK(strstr(html,
-          "panel.id === 'panel-prefabs' && selectedPrefabName") != NULL);
+          "panelId === 'panel-prefabs' && (selectedPrefabName || pfSel.length)") != NULL);
     CHECK(strstr(html,
-          "panel.id === 'panel-timelines' && (selectedTlEid !== -1 || tlModel)") != NULL);
+          "panelId === 'panel-timelines' && (selectedTlEid !== -1 || tlModel || tlSel.length)") != NULL);
     CHECK(strstr(html,
           "document.querySelector('.app').addEventListener('click'") != NULL);
     CHECK(strstr(html,

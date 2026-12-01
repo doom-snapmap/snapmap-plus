@@ -414,16 +414,28 @@ static void looks_like_rawmap_tells_them_apart(void)
         DeleteFileA(p);
     }
 
-    /* and the real thing on this machine, if it is there -- the fixtures above are only as good as
-     * their resemblance to it, so check one that the engine actually wrote */
+    /* and real engine-written rawmaps checked into tests\fixtures\maps (hermetic, independent of
+     * whatever may currently sit at %LOCALAPPDATA%\snapmap-plus\rawmap.json) */
     {
-        char real[MAX_PATH] = "";
-        HOS(real, sh_rawmap_default_path());
-        if (real[0] && file_exists(real)) {
-            printf("   the real %s -> %d\n", real, sh_rawmap_looks_like_rawmap(real));
-            CHECK(sh_rawmap_looks_like_rawmap(real) == 1);
+        static const char *const fixtures[] = {
+            "fixtures\\maps\\vanilla_camera_water_logic_timeline.json",
+            "fixtures\\maps\\resized_grid_room.json"
+        };
+        char exe[MAX_PATH] = "";
+        char *slash;
+        if (GetModuleFileNameA(NULL, exe, (DWORD)(sizeof exe)) > 0 &&
+            (slash = strrchr(exe, '\\')) != NULL) {
+            *slash = '\0';
+            if ((slash = strrchr(exe, '\\')) != NULL) *slash = '\0'; /* tests\obj -> tests */
+            for (size_t i = 0; i < sizeof fixtures / sizeof fixtures[0]; i++) {
+                char real[MAX_PATH] = "";
+                _snprintf_s(real, sizeof real, _TRUNCATE, "%s\\%s", exe, fixtures[i]);
+                CHECK(file_exists(real));
+                printf("   fixture %-48s -> %d\n", fixtures[i], sh_rawmap_looks_like_rawmap(real));
+                CHECK(sh_rawmap_looks_like_rawmap(real) == 1);
+            }
         } else {
-            printf("   (no rawmap.json on this machine to check against)\n");
+            CHECK(0);
         }
     }
 }

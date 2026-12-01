@@ -22,7 +22,25 @@ $oldTemp = $env:TEMP
 if (!$TempRoot) {
     $default = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
     $TempRoot = @($oldTmp, $oldTemp | Where-Object { $_ -and [IO.Path]::GetFullPath($_).TrimEnd('\') -ine $default })[0]
-    if (!$TempRoot) { $TempRoot = Join-Path $obj 'temp' }
+    if (!$TempRoot) {
+        $TempRoot = Join-Path $obj 'temp'
+        # Long checkout paths (e.g. linked worktrees) push deep test paths over MAX_PATH;
+        # fall back to a short system temp root whenever one is available and shorter.
+        if ($TempRoot.Length -gt 55) {
+            $shortCandidates = @()
+            if (Test-Path 'C:\Temp') { $shortCandidates += 'C:\Temp\sp-t' }
+            $shortCandidates += (Join-Path ([IO.Path]::GetTempPath()) 'sp-t')
+            foreach ($cand in ($shortCandidates | Sort-Object Length)) {
+                if ($cand.Length -lt $TempRoot.Length) {
+                    try {
+                        $null = [IO.Directory]::CreateDirectory($cand)
+                        $TempRoot = $cand
+                        break
+                    } catch {}
+                }
+            }
+        }
+    }
 }
 $root = [IO.Path]::GetFullPath($TempRoot)
 $null = [IO.Directory]::CreateDirectory($root)
