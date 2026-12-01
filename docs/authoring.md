@@ -17,7 +17,8 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `environments/` | environments (`.decl`): fog, bloom, colour and the rest of how the level looks, laid over the view ([Graphics SDK](graphics-sdk.md#environments)) | env |
 | `particles/` | particle systems (`.decl`) | particle |
 | `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type enemy`, `type entity`, `type weapon`) | entityDef |
-| `sounds/` | sound definitions (`.decl`) and Wwise banks (`.bnk`, in `sounds/` itself) | sound |
+| `sounds/` | sound definitions (`.decl`), Wwise banks (`.bnk`, in `sounds/` itself) and plain sound files (`.wav`) | sound |
+| `audio/` | plain sound files (`.wav`) a script plays, and lines of speech (`.decl` beginning `type speech`), which Snapmap+ records as `audio/<name>.wav` when it builds the mod | |
 | `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
 | `movies/` | Flash movies (`.bswf`) and their atlases | swf |
 | `programs/` | render programs, for the rare mod that carries its own (`permutations/` and `spirv/` below it) | renderProg |
@@ -115,12 +116,20 @@ its kind>.`
 - In a script a call that takes one of your mod's things takes its name without the folder (`play_effect("sparks",
   pos)` plays `effects/sparks.decl`, `spawn("crate", pos)` places `entities/crate.decl`); `native("...")` names
   DOOM's.
+- A published map carries the files of your mod that what it places reaches. A script reaches every file it names
+  in a call or in any string, written out. When a script builds a name while it runs (`"effects/boss_" .. n`),
+  say so once with `uses("effects/boss_")`: the start of a path in your mod's folder. Every file under it then
+  travels with the script. The Files view shows, for each file, **Why included**, and marks a file no published
+  map would carry.
 
 ### A sound's event name
 
 A sound decl is named for the Wwise event it plays: `sounds/hit.decl` plays the event `play_hit`, so in a bank of your
 own name that event `play_hit`. Snapmap+ keeps your mod's events apart from DOOM's and from every other mod's; you never
-write anything for that, in the decl, the bank, a text (`sounds/hit`) or a script (`sound(self, "hit")`). To play one
+write anything for that, in the decl, the bank, a text (`sounds/hit`) or a script (`sound(self, "hit")`,
+`audio.post_event("play_hit")`). The file's name is the event's, so name it with letters, digits, `_` and `-` only:
+a `.` in it stops the build. Refresh warns when a sound in `sounds/` names an event none of your banks holds, since
+that sound would be silent. To play one
 of DOOM's own events, name it by its event name (`soundShader = "play_arcade_ui_17";`): every DOOM event is a sound of
 that name. To change how that event sounds for one tile, put its settings in `decls/sound/titan_beam_2.decl` and
 refer to `decls/sound/titan_beam_2` on that tile. The leaf chooses the stock event `play_titan_beam_2`.

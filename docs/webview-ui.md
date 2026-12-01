@@ -506,11 +506,14 @@ map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R
 "Needed by other objects in the map"), the wires and Timelines pointing at its entities, the published
 copy's line, the update line with Update, and Remove from map where the block offers it. A mod the map
 needs that is not installed shows the triangle and reads "...; not installed on this computer" (a map
-never published, and the editor's own Play, download nothing). When several of the map's mods edit one
-field of a game file to different values (`registryClashes`), **Choices between mods** shows one select
-per slot ("<path> in <game file>") naming the mods, its first option "The first mod the map lists
-(<name>)" clearing the map's choice; a change sends `chooseRegistry` with `"<slot>\t<salt>"` (an empty
-salt clears). Remove from map and Uninstall first send a dry run; its answer is the consequence list the
+never published, and the editor's own Play, download nothing). When several of the map's mods want one
+thing in different ways (`registryClashes`), **Choices between mods** shows one row per conflict: a
+badge for its kind (Field, a field of a game file two mods set differently, named "<path> in <game
+file>"; File, a game file two mods replace; Console setting, a cvar two mods ask at other values, each
+mod shown with its value; Script, a hook only one mod's script can answer, named `on.<hook>`), a select
+naming the mods, its first option "The first mod the map lists (<name>)" clearing the map's choice,
+and "Used now: <name>" when the mod in use is not the one the select shows; a change sends
+`chooseRegistry` with `"<slot>\t<salt>"` (an empty salt clears). Remove from map and Uninstall first send a dry run; its answer is the consequence list the
 confirmation shows, with exactly two buttons (Cancel, and Remove from map or Uninstall). A map left with
 no mods reads "This map uses no mods now; it plays without Snapmap+."
 
@@ -613,7 +616,17 @@ placedCount, placedModules, "references", size, inManifest, viaNeeds, "usesMap",
 "objects", build, update}` per row the open map's save would write now; `key` the installed folder of
 the mod, also for a pinned row its composition serves; `objects` the placed objects as the Toybox names
 them; `pinned` a row the save writes with units), `"vanilla"` and `registryClashes`
-(`{slot, providers: [{id: salt, name}], chosen, serving}`).
+(`{slot, kind, what, providers: [{id: salt, name, value?}], chosen, serving}`; `kind` is `decl`, `binary`,
+`cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
+cvar).
+
+The Files view's `modFiles` answer carries `whyKnown` and, per file of the mod's build, `why`:
+`{root, roots, via}`. `root` is what a map must place for the file to travel with it (an object's file
+name without its extension, `map` for what the mod gives every map that uses it, empty when nothing
+reaches the file), `roots` how many of the mod's objects keep it, and `via` the files that lead to it,
+each naming the next. The pane shows it as a collapsed **Why included** with one sentence and the chain
+of files; a file nothing reaches opens by itself as **Not carried by a published map**, with the
+`uses("<name>")` line that fixes it.
 
 ### Actions
 
@@ -631,7 +644,7 @@ offer answered.
 | `install` | Install mod ZIPs and mod folders (the host's one Open dialog; a picked `mod.json` stands for its folder); a ZIP is unpacked and every mod folder in it installed. File work off the game's thread. |
 | `openFolder` | The host's own: opens the mods folder, or with `arg` that folder under it. |
 | `mapAddMod` | Use the mod in the whole open map without placing anything (the row for the build of its folder at the root names the map root); the next save writes it, and a publish carries the mod's map unit: what it changes for the whole map. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
-| `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of whose edit serves that slot. |
+| `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of the mod that decides that slot, of any kind (a field, `binary/<path>`, `cvar/<name>`, `hook/<name>`). |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
 | `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. |
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
