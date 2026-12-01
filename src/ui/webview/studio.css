@@ -737,10 +737,6 @@
   .mods-side .mk-key { color: var(--tkKey); }
   .mods-side .mk-num, .mods-side .mk-set { color: var(--tkNum); }
   .mods-side .mk-removed { color: var(--muted); }
-  .mods-howto { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); line-height: 1.5; }
-  .mods-howto-head { margin-bottom: 4px; font-weight: 600; }
-  .mods-howto p { margin: 0 0 4px; color: var(--muted); }
-  .mods-howto p:last-child { margin-bottom: 0; }
   /* The map modal reuses the expanded Decl Text modal (.modal.decl-focus-modal, .decl-focus-host). */
   .modal.decl-focus-modal.mods-map-modal { width: min(720px, 94vw); height: min(620px, 88vh); padding: 14px 16px; }
   .mods-map-host { flex-direction: column; gap: 10px; overflow: hidden; }

@@ -252,7 +252,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="prefabLoadBtn" disabled title="Select a prefab first">Load / Place</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="pcEmpty">Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.</div>
+      <div class="panel-body placeholder" id="pcEmpty"><div>Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.</div></div>
       <div class="panel-body pad prefab-card" id="prefabCard" style="display:none;">
         <div class="pc-preview" id="pcPreview">
           <canvas id="pcCanvas" aria-label="Interactive 3D prefab preview"></canvas>
@@ -342,8 +342,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveTimelineBtn" disabled title="Write this timeline into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body pad editor-col">
-        <div class="tl-head" id="tlHead">Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.</div>
+      <div class="panel-body placeholder" id="tlEmpty"><div>Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.</div></div>
+      <div class="panel-body pad editor-col" id="tlEditor" style="display:none;">
+        <div class="tl-head" id="tlHead"></div>
         <div class="tl-inner-tabs" id="tlTabs"></div>
         <div class="tl-inner-body" id="tlBody"></div>
       </div>
@@ -424,7 +425,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button type="button" class="btn danger" id="modsUninstallBtn" disabled title="Uninstall the selected mod; you see everything it changes before you decide">Uninstall</button>
         </div>
       </div>
-      <div class="panel-body pad mods-side" id="modsDetail"></div>
+      <div class="panel-body placeholder" id="modsDetail"></div>
     </div>
     </div>
   </div>
@@ -1735,16 +1736,25 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   // Close the timeline on editor reopen after Play/reload. Cached entity state may have
   // changed, so discard local edits and require a fresh selection before editing again.
+  function tlShowEmpty(html) {
+    var emptyEl = document.getElementById('tlEmpty');
+    var editorEl = document.getElementById('tlEditor');
+    var head = document.getElementById('tlHead');
+    var tabsEl = document.getElementById('tlTabs');
+    var bodyEl = document.getElementById('tlBody');
+    if (editorEl) editorEl.style.display = 'none';
+    if (emptyEl) { emptyEl.style.display = 'flex'; emptyEl.innerHTML = '<div>' + html + '</div>'; }
+    if (head) head.innerHTML = '';
+    if (tabsEl) tabsEl.innerHTML = '';
+    if (bodyEl) bodyEl.innerHTML = '';
+  }
   function tlCloseEditor() {
     tlModel = null;
     selectedTlEid = -1;
     tlDirty = false;
-    var head = document.getElementById('tlHead');
-    var tabsEl = document.getElementById('tlTabs');
-    var bodyEl = document.getElementById('tlBody');
-    if (head) head.innerHTML = EMPTY_TIMELINES;
-    if (tabsEl) tabsEl.innerHTML = '';
-    if (bodyEl) bodyEl.innerHTML = '';
+    tlSel = [];
+    tlAnchor = null;
+    tlShowEmpty(EMPTY_TIMELINES);
     var revertBtn = document.getElementById('revertTimelineBtn');
     var saveBtn = document.getElementById('saveTimelineBtn');
     if (revertBtn) revertBtn.disabled = true;
@@ -1752,16 +1762,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     renderTimelineList();   // drops the stale highlighted row
   }
   function renderTimelineEditor(d) {
+    var emptyEl = document.getElementById('tlEmpty');
+    var editorEl = document.getElementById('tlEditor');
     var head = document.getElementById('tlHead');
     var tabsEl = document.getElementById('tlTabs');
     var bodyEl = document.getElementById('tlBody');
     if (!head || !tabsEl || !bodyEl) return;
     if (!d.ok) {
-      tlModel = null; head.textContent = 'This timeline could not be read from the map. Select it again.'; tabsEl.innerHTML = ''; bodyEl.innerHTML = '';
+      tlModel = null;
+      tlShowEmpty('This timeline could not be read from the map. Select it again.');
       document.getElementById('revertTimelineBtn').disabled = true;
       document.getElementById('saveTimelineBtn').disabled = true;   // Disable Save when no timeline model is available.
       return;
     }
+    if (emptyEl) emptyEl.style.display = 'none';
+    if (editorEl) editorEl.style.display = 'flex';
     var tlName = 'timeline';
     for (var i = 0; i < allTimelines.length; i++) if (allTimelines[i].eid === d.eid) { tlName = allTimelines[i].name || allTimelines[i].id; break; }
     tlModel = { eid: d.eid, isEncounter: !!d.isEncounter, name: tlName, tabs: d.tabs || [], active: 0 };
@@ -2076,17 +2091,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     updateSelDom();
     showPlaceholder(EMPTY_ENTITIES);
   }
-  // Route blank-space deselection centrally. Protect controls and detail panes;
-  // left-side whitespace also clears the selected prefab or timeline.
+  // Route blank-space deselection centrally through one shared primitive across all tabs.
+  // Protect controls, selectable rows, folder/group headers, and detail panes.
   function isSelectionWhitespaceTarget(target) {
     if (!target || !target.matches || !target.closest('.app')) return false;
-    if (target.closest('.right-pane')) return false;
-    if (target.closest('.menubar, button, input, textarea, select, label, a, [role="button"], [role="separator"], [contenteditable="true"], .entity-item, .pf-item, .tl-inner-tab, .event-row, .combo-list, .desc-panel')) return false;
+    if (target.closest('.right-pane, .ab-insp')) return false;
+    if (target.closest('.menubar, button, input, textarea, select, label, a, [role="button"], [role="option"], [role="separator"], [contenteditable="true"], .entity-item, .pf-item, .pf-folder-head, .tl-item, .tl-inner-tab, .event-row, .mods-row, .mods-area-head, .mods-content-line, .mods-root, .ab-rail-item, .ab-crumbs, .combo-list, .desc-panel')) return false;
     return target.matches(
       '.tabstrip, .content, .split-workspace, .panel, .panel-head, .panel-toolbar, .opts-row, ' +
       '.panel-body, .panel-actions, .list, .editor-col, .fields, .field, ' +
       '.ident, .ident-sub, .section-label, .focus-head, .problems, ' +
-      '.prefab-card, .pf-folder, .pf-folder-body, .ab-grid, .ab-sect, ' +
+      '.prefab-card, .pf-folder, .pf-folder-body, .ab-grid, .ab-sect, .ab-tree, ' +
+      '.mods-list, .mods-foot, .mods-status, .mods-area, .mods-folder, ' +
       '.statusbar, .status-group, .spacer, .placeholder, .list-empty, .tl-inner-body, ' +
       '.event-list, .editor-spacer');
   }
@@ -2100,12 +2116,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     updateSelDom();
     refreshEditorForSelection(false);   // native was told directly, so do not push an empty selection again
   }
+  function clearTabSelection(panelId) {
+    if (panelId === 'panel-entities') clearEntitySelection();
+    else if (panelId === 'panel-prefabs' && (selectedPrefabName || pfSel.length)) clearPrefabSelection();
+    else if (panelId === 'panel-timelines' && (selectedTlEid !== -1 || tlModel || tlSel.length)) tlCloseEditor();
+    else if (panelId === 'panel-mods' && typeof modsUi !== 'undefined' && modsUi) modsUi.clearSelection();
+    else if (panelId === 'panel-assets' && typeof abTabMount !== 'undefined' && abTabMount && abTabMount.sel) abClearSelection(abTabMount);
+  }
   function clearWorkspaceSelectionsFromWhitespace(target) {
     if (!isSelectionWhitespaceTarget(target)) return;
     var panel = target.closest('.content');
-    clearEntitySelection();
-    if (panel && panel.id === 'panel-prefabs' && selectedPrefabName) clearPrefabSelection();
-    if (panel && panel.id === 'panel-timelines' && (selectedTlEid !== -1 || tlModel)) tlCloseEditor();
+    if (panel) {
+      clearTabSelection(panel.id);
+    } else {
+      var panels = document.querySelectorAll('.content');
+      for (var i = 0; i < panels.length; i++) {
+        if (panels[i].style.display !== 'none') clearTabSelection(panels[i].id);
+      }
+    }
   }
   // The state editor edits ONE decl, so it only shows for a single selection. 2+ selected -> a placeholder
   // that points at the right-click menu (the multi-entity actions). Called after any selection change.
@@ -5991,6 +6019,15 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     post({cmd:'requestPreview', name:path, assetKind:abPreviewKind(m)});
   }
 
+  function abClearSelection(m) {
+    if (!m || !m.sel) return;
+    abForgetPreview(m);
+    m.editorIds = null;
+    abStatus(m, '');
+    abRenderTree(m);
+    abRenderInsp(m);
+  }
+
   function abSelect(m, path) {
     abForgetPreview(m);
     m.editorIds = null;
@@ -6949,7 +6986,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var card = document.getElementById('prefabCard'), empty = document.getElementById('pcEmpty');
     if (card) card.style.display = 'none';
     /* 'flex' (see renderPrefabDetail) -- keeps the empty state centered like the Entities tab's */
-    if (empty) { empty.style.display = 'flex'; empty.innerHTML = EMPTY_PREFABS; }
+    if (empty) { empty.style.display = 'flex'; empty.innerHTML = '<div>' + EMPTY_PREFABS + '</div>'; }
     ['pcName', 'pcDesc', 'pcTags'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
     var count = document.getElementById('pcEntityCount'); if (count) count.textContent = '';
     prefabViewport.clear();

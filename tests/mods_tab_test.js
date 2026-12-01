@@ -623,10 +623,10 @@ test('empty: say how to start and that Refresh picks up edits; New mod in the ca
   assert.equal(h.nodes.modsNewModal.style.display, 'flex');
   h.nodes.modsNewCancel.click();
   assert.equal(activeElement, b, 'focus returns to the button');
-  /* the details pane's How mods work says it too, and how a map carries the mods it uses */
-  assert.ok(h.nodes.modsDetail.textContent.indexOf(modsTab.REFRESH_TEXT) >= 0);
-  const paras = h.nodes.modsDetail.all('mods-howto')[0].tags('p').map(n => n.textContent);
-  assert.equal(paras[2], 'A map carries the mods it uses: the pieces of the objects you place, and what a mod used in the whole map changes in it. A player who opens the map gets them with it.');
+  /* the details pane uses the shared placeholder style when nothing is selected */
+  assert.equal(h.nodes.modsDetail.className, 'panel-body placeholder');
+  assert.equal(h.nodes.modsDetail.all('mods-detail-empty').length, 1);
+  assert.ok(h.nodes.modsDetail.textContent.indexOf('Mods add custom objects, assets, and scripts to your maps.') >= 0);
   assert.ok(!/Came with the map|Hell Guard/.test(h.nodes.modsDetail.textContent), 'no word of the places that were retired');
 });
 
@@ -974,8 +974,10 @@ test('an author never needs the salt: no Copy mod id, and the folder rule said w
   assert.ok(!/Copy mod id|mod id/i.test(source), 'no Copy mod id and no "mod id" anywhere in the page code');
   assert.equal(modsTab.folderRuleText('Crate Pack'),
       'Put each new file in the folder for what it is (materials, images, meshes, animations, effects, entities, sounds, scripts), and in your files name it by that folder and its path, as in materials/crate.');
-  h.ui.select('');
-  assert.ok(h.nodes.modsDetail.textContent.indexOf(modsTab.folderRuleText('')) >= 0, 'How mods work says it too');
+  h.ui.clearSelection();
+  assert.equal(h.nodes.modsDetail.className, 'panel-body placeholder');
+  assert.equal(h.nodes.modsDetail.all('mods-detail-empty').length, 1);
+  assert.ok(h.nodes.modsDetail.textContent.indexOf('Select a mod from the list to see its details.') >= 0);
 });
 test('details: a folder of editor tweaks only has no map action', () => {
   const h = live();

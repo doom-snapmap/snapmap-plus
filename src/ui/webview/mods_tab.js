@@ -1215,16 +1215,13 @@ var modsTab = (function () {
       box.appendChild(r);
       return r;
     }
-    function howTo(box, empty) {
-      var card = el('div', 'mods-howto');
-      card.appendChild(el('div', 'mods-howto-head', 'How mods work'));
-      card.appendChild(el('p', '', 'A mod is a folder in your mods folder holding mod.json and folders for what its files are: materials\\, meshes\\, scripts\\ and the rest.'));
-      card.appendChild(el('p', '', folderRuleText('')));
-      card.appendChild(el('p', '', 'A map carries the mods it uses: the pieces of the objects you place, and what a mod used in the whole map changes in it. A player who opens the map gets them with it.'));
-      card.appendChild(el('p', '', REFRESH_TEXT));
-      card.appendChild(el('p', '', empty ? 'To add a mod, make one with New mod, or add a mod folder or ZIP with Install.'
-                                         : 'Select a mod to see what it adds.'));
-      box.appendChild(card);
+    function detailEmpty(box, empty) {
+      var wrap = el('div', 'mods-detail-empty');
+      wrap.appendChild(el('div', '', 'Mods add custom objects, assets, and scripts to your maps.'));
+      wrap.appendChild(el('div', '', empty
+        ? 'Press + to create a mod, or Install to add a mod folder or ZIP.'
+        : 'Select a mod from the list to see its details.'));
+      box.appendChild(wrap);
     }
     /* A list line that opens to show its names. */
     function listLine(box, text, items, item) {
@@ -1242,7 +1239,12 @@ var modsTab = (function () {
       clear(box);
       sl.box = sl.stateNode = sl.copy = null;
       var b = selectedMod();
-      if (!b) { if (loaded && !lastError) howTo(box, !model.mods.length); return; }
+      if (!b) {
+        box.className = 'panel-body placeholder';
+        if (loaded && !lastError) detailEmpty(box, !model.mods.length);
+        return;
+      }
+      box.className = 'panel-body pad mods-side';
       var info = statusInfo(b);
 
       var head = el('div', 'mods-detail-head');
@@ -2290,6 +2292,7 @@ var modsTab = (function () {
       },
       act: act,
       select: select,
+      clearSelection: function () { if (selectedKey) select(''); },
       setAttentionOnly: setAttnOnly,
       openMap: function () { openMap(); },
       closeMap: closeMap,
