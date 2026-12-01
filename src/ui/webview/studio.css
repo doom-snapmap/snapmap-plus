@@ -717,6 +717,10 @@
   .mods-link:hover { text-decoration: underline; }
   .mods-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   .mods-note { margin: 3px 0 2px; color: var(--muted); line-height: 1.45; }
+  /* A choice between mods: its kind, the select, and what the map uses now when that differs. */
+  .mods-clash-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .mods-clash-kind { flex: none; }
+  .mods-clash-used { color: var(--muted); }
   /* Your mods and each downloaded map: a group header in the section-label style, above the folders. */
   .mods-area + .mods-area { margin-top: 6px; }
   .mods-area-head { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -785,6 +789,14 @@
   .mf-path .dir { color: var(--muted); }
   .mf-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 2px; color: var(--muted); line-height: 1.45; }
   .mf-hint { flex: none; margin-top: 8px; color: var(--muted); line-height: 1.45; }
+  /* Why a file travels with a map: one sentence and the files that lead to it, collapsed until asked for. */
+  .mf-why { flex: none; margin-top: 8px; color: var(--muted); line-height: 1.45; }
+  .mf-why summary { cursor: pointer; }
+  .mf-why summary:hover { color: var(--text); }
+  .mf-why-missing summary { color: var(--warn, var(--text)); }
+  .mf-why-text { margin-top: 4px; }
+  .mf-why-chain { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+  .mf-why-chain li:last-child { color: var(--text); }
   .mf-file .code-editor { flex: 1 1 auto; min-height: 120px; margin-top: 8px; }
   .mf-file .code-editor textarea { caret-color: transparent; }
   .mf-binary { margin-top: 10px; color: var(--muted); line-height: 1.45; }

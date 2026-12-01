@@ -1898,4 +1898,87 @@ test('host and interface contract', () => {
   assert.ok(/#define SH_MODS_SCRIPTS 7/.test(iface), 'the interface names the op');
 });
 
+/* What two mods of a map cannot both have, of every kind the backend lists (registryClashes): a field of a game
+   file, a game file, a console setting, a hook only one script answers. */
+const CLASHES = [
+  {slot: 'entitydef/player/coop/edit/handsModelMPUseDoomHands', kind: 'decl', what: 'entitydef/player/coop/edit/handsModelMPUseDoomHands',
+   providers: [{id: 'alexrimp', name: 'R2 Imp copy'}, {id: 'doorsx8q', name: 'Doors'}], chosen: '', serving: 'alexrimp'},
+  {slot: 'binary/generated/image/ui/logo.bimage', kind: 'binary', what: 'generated/image/ui/logo.bimage',
+   providers: [{id: 'alexrimp', name: 'R2 Imp copy'}, {id: 'doorsx8q', name: 'Doors'}], chosen: '', serving: 'doorsx8q'},
+  {slot: 'cvar/com_showFPS', kind: 'cvar', what: 'com_showFPS',
+   providers: [{id: 'alexrimp', name: 'R2 Imp copy', value: '60'}, {id: 'doorsx8q', name: 'Doors', value: '30'}], chosen: 'doorsx8q', serving: 'doorsx8q'},
+  {slot: 'hook/camera', kind: 'hook', what: 'camera',
+   providers: [{id: 'alexrimp', name: 'R2 Imp copy'}, {id: 'doorsx8q', name: 'Doors'}], chosen: '', serving: 'alexrimp'}];
+test('choices between mods: the model reads the four kinds, and a document without kinds as a field', () => {
+  assert.deepEqual(Object.keys(modsTab.CLASH_KINDS), ['decl', 'binary', 'cvar', 'hook']);
+  const c = CLASHES.map(modsTab.normClash);
+  assert.deepEqual(c.map(x => x.kind), ['decl', 'binary', 'cvar', 'hook']);
+  assert.deepEqual(c.map(modsTab.clashText), ['edit/handsModelMPUseDoomHands in entitydef/player/coop', 'generated/image/ui/logo.bimage',
+                                             'com_showFPS', 'on.camera']);
+  assert.equal(modsTab.clashOption(c[2], c[2].providers[1]), 'Doors (30)', 'a console setting shows what each mod asks');
+  assert.equal(modsTab.clashOption(c[0], c[0].providers[1]), 'Doors');
+  const old = modsTab.normClash({slot: 'entitydef/player/coop/edit/x', providers: [{id: 'a', name: 'A'}, {name: 'no id'}]});
+  assert.equal(old.kind, 'decl');
+  assert.equal(old.providers.length, 1);
+  assert.equal(modsTab.normClash({slot: 'a/b/c', kind: 'mystery'}).kind, 'decl', 'an unknown kind reads as a field');
+});
+test('choices between mods: one row per conflict, its kind as a badge, the mods to pick, and what is used now', () => {
+  const doc = clone(v4);
+  doc.map.registryClashes = clone(CLASHES);
+  const h = harness({store: standIn(doc, FOLDERS)});
+  h.ui.show();
+  h.nodes.modsMapBtn.click();
+  const host = h.nodes.modsMapHost;
+  const selects = host.all('mods-clash');
+  assert.equal(selects.length, 4);
+  assert.deepEqual(host.all('mods-clash-kind').map(n => n.textContent), ['Field', 'File', 'Console setting', 'Script']);
+  assert.ok(host.all('mods-clash-kind').every(n => n.title && /mods/.test(n.title)), 'each badge says what the conflict is');
+  assert.deepEqual(selects.map(s => s.getAttribute('data-kind')), ['decl', 'binary', 'cvar', 'hook']);
+  assert.deepEqual(selects[2].tags('option').map(o => o.textContent),
+                   ['The first mod the map lists (R2 Imp copy (60))', 'R2 Imp copy (60)', 'Doors (30)']);
+  assert.equal(selects[2].value, 'doorsx8q', 'the map\'s choice is the selected mod');
+  assert.equal(selects[3].value, '', 'no choice: the first mod the map lists');
+  /* the game file is served from another mod than the first row's: said beside the list */
+  assert.deepEqual(host.all('mods-clash-used').map(n => n.textContent), ['Used now: Doors']);
+  /* picking sends the conflict's own slot, whatever its kind */
+  selects[3].value = 'doorsx8q';
+  selects[3].dispatch('change');
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'chooseRegistry', arg: 'hook/camera\tdoorsx8q'});
+  assert.ok(!/\b(salt|hash|bundle|unit|cvar|decl)\b/i.test(host.all('mods-note').map(n => n.textContent).join(' ')),
+            'the note is in plain words');
+});
+test('the Files view: why a file is included, the files that lead to it, and a file no map would carry', () => {
+  const folders = clone(FOLDERS);
+  const files = folders['alex.r2-imp'].files;
+  files.find(f => f.path === IMP).why = {root: 'entities/imp_copy', roots: 3, via: ['decls\\snapeditorentitydef\\imp_row.decl', 'entities/imp_copy.decl']};
+  files.find(f => f.path === 'mod.json').why = null;
+  const lwo = files.find(f => f.path === 'assets/models/monsters/imp/imp.lwo');
+  lwo.why = {root: '', roots: 0, via: []};
+  const h = harness({store: standIn(v4, folders)});
+  h.ui.show();
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsFilesBtn.click();
+  const host = h.nodes.modsFilesHost;
+  h.ui.selectFile(IMP);
+  let why = host.all('mf-why')[0];
+  assert.equal(why.tags('summary')[0].textContent, 'Why included');
+  assert.ok(!why.open, 'collapsed until asked for');
+  assert.equal(why.all('mf-why-text')[0].textContent, "A map gets this file when it places entities/imp_copy, and with 2 more of the mod's objects.");
+  assert.deepEqual(why.all('mf-why-chain')[0].tags('li').map(n => n.textContent),
+                   ['decls/snapeditorentitydef/imp_row.decl', 'entities/imp_copy.decl', IMP]);
+  h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
+  why = host.all('mf-why')[0];
+  assert.equal(why.tags('summary')[0].textContent, 'Not carried by a published map');
+  assert.ok(why.open, 'a file no map would carry says so without being asked');
+  assert.equal(why.all('mf-why-text')[0].textContent,
+               'Nothing a map places reaches this file, so a published map does not carry it. Name it in the file that uses it, or add uses("assets/models/monsters/imp/imp") to one of the mod\'s scripts.');
+  assert.equal(why.all('mf-why-chain').length, 0);
+  h.ui.selectFile('mod.json');
+  assert.equal(host.all('mf-why').length, 0, 'a file that is no part of a build says nothing');
+  /* the model: what every map gets, and a document that says nothing */
+  assert.equal(modsTab.whyIncluded({path: 'scripts/all.lua', why: {root: 'map', roots: 1, via: []}}).text, 'Every map that uses this mod gets this file.');
+  assert.equal(modsTab.whyIncluded({path: 'a.decl', why: null}), null);
+  assert.equal(modsTab.normFiles({files: [{path: 'a.decl'}]}).files[0].why, null);
+});
+
 console.log('mods_tab_test: OK (' + passed + ' tests)');

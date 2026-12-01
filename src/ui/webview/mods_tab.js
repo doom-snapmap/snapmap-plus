@@ -386,12 +386,31 @@ var modsTab = (function () {
             objects: normNames(m.objects), placedModules: num(m.placedModules), pinned: bool(m.pinned),
             viaNeeds: bool(m.viaNeeds)};
   }
+  /* What two mods of a map cannot both have, by kind: its badge, what the row names, and the badge's hover. */
+  var CLASH_KINDS = {
+    decl: {badge: 'Field', title: 'These mods set this field of a game file to different values.'},
+    binary: {badge: 'File', title: 'These mods replace this game file with different files.'},
+    cvar: {badge: 'Console setting', title: 'These mods ask for different values of this console setting.'},
+    hook: {badge: 'Script', title: 'These mods each have a script that answers this, and only one can answer.'}
+  };
   function normClash(c) {
     c = obj(c) || {};
-    return {slot: str(c.slot), chosen: str(c.chosen), serving: str(c.serving),
-            providers: arr(c.providers).map(function (p) { p = obj(p) || {}; return {id: str(p.id), name: str(p.name) || 'a mod'}; })
-              .filter(function (p) { return p.id.length > 0; })};
+    var kind = has(CLASH_KINDS, str(c.kind)) ? str(c.kind) : 'decl';
+    return {slot: str(c.slot), kind: kind, what: str(c.what), chosen: str(c.chosen), serving: str(c.serving),
+            providers: arr(c.providers).map(function (p) {
+              p = obj(p) || {};
+              return {id: str(p.id), name: str(p.name) || 'a mod', value: str(p.value)};
+            }).filter(function (p) { return p.id.length > 0; })};
   }
+  /* The row's name: the field in its game file, the game file, the console setting, the script call. */
+  function clashText(c) {
+    if (c.kind === 'binary') return c.what || c.slot;
+    if (c.kind === 'cvar') return c.what || c.slot;
+    if (c.kind === 'hook') return 'on.' + (c.what || c.slot);
+    return slotText(c.slot);
+  }
+  /* A mod as a choice: its name, with the value it asks for a console setting. */
+  function clashOption(c, p) { return c.kind === 'cvar' && p.value ? p.name + ' (' + p.value + ')' : p.name; }
   function normMap(m) {
     m = obj(m);
     if (!m) return null;
@@ -690,15 +709,33 @@ var modsTab = (function () {
     var cls = typeof f['class'] === 'string' && has(FILE_CLASSES, f['class']) ? f['class'] : '';
     /* the mod's own .lua is one of its scripts (the builder files them as new files) */
     if (cls === 'add' && isScript(f.path)) cls = 'script';
-    var where = str(f.container);
+    var where = str(f.container), why = obj(f.why);
     return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls, game: bool(f.game),
-            container: has(FILE_SOURCES, where) ? where : '', inFolder: f.inFolder !== false, cause: str(f.cause)};
+            container: has(FILE_SOURCES, where) ? where : '', inFolder: f.inFolder !== false, cause: str(f.cause),
+            /* what a map must place for the file to travel with it, and the files that lead to it */
+            why: why ? {root: str(why.root), roots: num(why.roots),
+                        via: arr(why.via).map(function (p) { return str(p).replace(/\\/g, '/'); }).filter(function (p) { return p.length > 0; })} : null};
   }
   function normFiles(d) {
     d = obj(d) || {};
     var files = arr(d.files).map(normFile).filter(function (f) { return f.path.length > 0; });
     files.sort(function (a, b) { return cmp(a.path.toLowerCase(), b.path.toLowerCase()); });
     return {key: str(d.key), name: str(d.name), cause: str(d.cause), files: files};
+  }
+  /* "Why included": the one sentence for a file's reason, and the chain of files that leads to it. A file nothing
+     reaches says how to fix that, in the words the closure-miss line uses. */
+  function whyIncluded(f) {
+    var w = f.why;
+    if (!w) return null;
+    var name = f.path.replace(/\.[^./]*$/, '');
+    if (!w.root) {
+      return {text: 'Nothing a map places reaches this file, so a published map does not carry it. Name it in the file that uses it, or add uses("' + name + '") to one of the mod\'s scripts.',
+              chain: [], missing: true};
+    }
+    var more = w.roots > 1 ? ', and with ' + (w.roots - 1) + ' more of the mod\'s objects' : '';
+    var text = w.root === 'map' ? 'Every map that uses this mod gets this file.'
+                                : 'A map gets this file when it places ' + w.root + more + '.';
+    return {text: text, chain: w.via.concat([f.path]), missing: false};
   }
   function fileLeaf(path) { var s = str(path); return s.slice(s.lastIndexOf('/') + 1); }
   /* A game file the mod carries unchanged: read-only, shown muted with the game glyph. */
@@ -1498,17 +1535,18 @@ var modsTab = (function () {
       if (m.saved) field(det, 'Last saved', formatDate(m.saved));
       if (m.clashes.length) {
         var cs = section(body, 'clashes', 'Choices between mods');
-        cs.appendChild(el('div', 'mods-note', 'Several mods of this map edit the same field of a game file differently. Pick whose edit this map uses; it applies now and is saved with the map\'s next save.'));
+        cs.appendChild(el('div', 'mods-note', 'Several mods of this map want the same thing in different ways: a field of a game file, a game file, a console setting, or a script that only one mod can answer. Pick whose this map uses; it applies now and is saved with the map\'s next save.'));
         m.clashes.forEach(function (c) {
           var sel = el('select', 'mods-clash');
           sel.setAttribute('data-slot', c.slot);
+          sel.setAttribute('data-kind', c.kind);
           /* No choice: the first mod the map lists decides, and this option clears a choice. */
-          var first = el('option', '', 'The first mod the map lists (' + c.providers[0].name + ')');
+          var first = el('option', '', 'The first mod the map lists (' + clashOption(c, c.providers[0]) + ')');
           first.value = '';
           if (!c.chosen) first.selected = true;
           sel.appendChild(first);
           c.providers.forEach(function (p) {
-            var o = el('option', '', p.name);
+            var o = el('option', '', clashOption(c, p));
             o.value = p.id;
             if (c.chosen && p.id === c.chosen) o.selected = true;
             sel.appendChild(o);
@@ -1517,7 +1555,16 @@ var modsTab = (function () {
           sel.disabled = !!busy;
           sel.addEventListener('change', function () { act('chooseRegistry', c.slot + '\t' + str(sel.value)); });
           modalButtons.push(sel);
-          field(cs, slotText(c.slot), sel);
+          var value = el('span', 'mods-clash-value');
+          var badge = el('span', 'badge mods-clash-kind', CLASH_KINDS[c.kind].badge);
+          badge.title = CLASH_KINDS[c.kind].title;
+          value.appendChild(badge);
+          value.appendChild(sel);
+          /* What the map uses now, when it is not the mod the list above shows (the game decides some by itself) */
+          var expected = c.chosen || c.providers[0].id;
+          var used = c.providers.filter(function (p) { return p.id === c.serving; })[0];
+          if (used && c.serving !== expected) value.appendChild(el('span', 'mods-clash-used', 'Used now: ' + used.name));
+          field(cs, clashText(c), value);
         });
       }
       if (!m.mods) return;
@@ -1902,6 +1949,20 @@ var modsTab = (function () {
         head.appendChild(ed);
       }
       pane.appendChild(head);
+      var why = whyIncluded(f);
+      if (why) {
+        /* collapsed until asked for; open by itself for a file a published map would not carry */
+        var det = el('details', 'mf-why' + (why.missing ? ' mf-why-missing' : ''));
+        det.appendChild(el('summary', '', why.missing ? 'Not carried by a published map' : 'Why included'));
+        det.appendChild(el('div', 'mf-why-text', why.text));
+        if (why.chain.length > 1) {
+          var chain = el('ol', 'mf-why-chain');
+          why.chain.forEach(function (p) { chain.appendChild(el('li', '', p)); });
+          det.appendChild(chain);
+        }
+        if (why.missing) det.open = true;
+        pane.appendChild(det);
+      }
       if (fm.hint && f.path === fm.want) pane.appendChild(el('div', 'mf-hint', fm.hint));
       var tx = fm.text && fm.asked === f.path ? fm.text : null;
       if (!f.text) pane.appendChild(el('div', 'mf-binary', 'A binary file: it has no text to show here.'));
@@ -2266,7 +2327,8 @@ var modsTab = (function () {
           SCOPE: SCOPE, create: create, normContent: normContent, MAP_STATE: MAP_STATE, MAP_LINES: MAP_LINES, mapState: mapState, mapEntry: mapEntry,
           inMapState: inMapState, usesText: usesText, placeable: placeable, NOT_IN_MAP_GLYPH: NOT_IN_MAP_GLYPH,
           EDITOR_TWEAKS_TEXT: EDITOR_TWEAKS_TEXT, NOTHING_CHANGED_TEXT: NOTHING_CHANGED_TEXT,
-          changeLines: changeLines, slotText: slotText, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
+          changeLines: changeLines, slotText: slotText, CLASH_KINDS: CLASH_KINDS, normClash: normClash, clashText: clashText,
+          clashOption: clashOption, whyIncluded: whyIncluded, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
           PATH_TITLES: PATH_TITLES,
           FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, NEW_MOD_HINT: NEW_MOD_HINT, normFiles: normFiles,
           fileTree: fileTree, fileMeta: fileMeta,
