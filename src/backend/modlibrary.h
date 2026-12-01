@@ -90,8 +90,14 @@ const sh_ms_entry *sh_ms_resolve(const sh_ms_list *list, const char *hash);
  * usable entry first; refused entries never. NULL when none. */
 const sh_ms_entry *sh_ms_find_salt(const sh_ms_list *list, const char *salt, const char *hash);
 
-/* A folder of the store was built and its mod.json written: its recorded build failure is cleared. Returns 1. */
+/* A folder of the store was built and its mod.json written: its recorded build failure is cleared, and the build
+ * listener is told. Returns 1. */
 int  sh_ms_note_build(const char *folder, const sh_mb_bundle *b);
+
+/* What runs after every build of a store folder that was written (NULL: nothing), on the thread that built it:
+ * the product sets sh_unit_warm (modunit.h), so the closures of a refreshed mod read no file again. */
+typedef void (*sh_ms_build_listener)(const sh_mb_bundle *b, const char *folder);
+void sh_ms_set_build_listener(sh_ms_build_listener fn);
 
 /* Gives a mod.json with no builder block a new salt (sh_salt_generate, never one the store holds): references to
  * mods/<from>/ in its text files and asset paths become mods/<salt>/ (sh_mb_rekey_text, sh_mb_rekey_path), its

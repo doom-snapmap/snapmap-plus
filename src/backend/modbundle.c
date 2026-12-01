@@ -6045,9 +6045,10 @@ static void mb_cache_free(struct mb_cache *c)
 }
 
 /* A file whose bytes are pixels or audio samples: no name of a mod is spelled in it. */
-static int mb_pixel_kind(const char *request)
+int sh_mb_pixel_kind(const char *request)
 {
-    return mb_ends(request, ".bimage") || mb_ends(request, ".pages") || mb_ends(request, ".mega2") || mb_ends(request, ".wav");
+    return request && (mb_ends(request, ".bimage") || mb_ends(request, ".pages") || mb_ends(request, ".mega2") ||
+                       mb_ends(request, ".wav"));
 }
 
 /* A decl the SDK's compilers or the look compiler are given (mb_check_files): never answered from the cache. */
@@ -6334,6 +6335,51 @@ void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses)
     if (misses) *misses = c ? c->misses : 0;
 }
 
+int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime)
+{
+    const mb_cache *c = b ? (const mb_cache *)b->file_cache : NULL;
+    const sh_mb_file *f;
+    if (!c || file >= b->file_count || !size || !mtime) return 0;
+    f = &b->files[file];
+    if (f->absent || !f->path || !mb_cache_time(c, f->path, f->size, mtime)) return 0;
+    *size = f->size;
+    return 1;
+}
+
+static wchar_t *mb_build_leaf(const char *folder, const char *leaf)
+{
+    wchar_t *root = folder && leaf ? sh_mb_wpath(folder) : NULL, *manifest, *slash, *path = NULL;
+    if (!root) return NULL;
+    if ((manifest = mb_manifest_path(root, 0)) != NULL && (slash = wcsrchr(manifest, L'\\')) != NULL) {
+        *slash = 0;
+        path = sh_wtextf(L"%s\\%hs", manifest, leaf);
+    }
+    free(manifest);
+    free(root);
+    return path;
+}
+
+unsigned char *sh_mb_build_file_read(const char *folder, const char *leaf, size_t *len)
+{
+    wchar_t *path = mb_build_leaf(folder, leaf);
+    unsigned char *bytes;
+    size_t n = 0;
+    if (len) *len = 0;
+    if (!path) return NULL;
+    bytes = mb_read_wfile(path, MB_ANY_SIZE, &n);
+    free(path);
+    if (bytes && len) *len = n;
+    return bytes;
+}
+
+int sh_mb_build_file_write(const char *folder, const char *leaf, const void *data, size_t len)
+{
+    wchar_t *path = mb_build_leaf(folder, leaf);
+    int ok = path && mb_write_wfile(path, data, len);
+    free(path);
+    return ok;
+}
+
 /* What one file's scan found, joined to the build's: the first namespace other than the mod's own wins, as the
  * scan of every file in turn decides it (mb_spell_at). */
 static void mb_spell_join(mb_spell *all, const char *one)
@@ -6577,7 +6623,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             scripts.bytes += len;
             if (got == f->size) mb_script_file(b, i, text, len, &scripts);
             free(text);
-        } else if (!mb_hash_wfile_spell(full, &got, f->blob, mb_pixel_kind(f->request) ? NULL : &one, &head)) {
+        } else if (!mb_hash_wfile_spell(full, &got, f->blob, sh_mb_pixel_kind(f->request) ? NULL : &one, &head)) {
             mb_error(b, "cannot read %s", f->path);
             free(full);
             continue;

@@ -135,6 +135,20 @@ typedef struct sh_mb_bundle {
  * many it read (`misses`); both 0 for a bundle that was loaded or composed. */
 void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses);
 
+/* The size and write time file `file` of a build had when the build took its hash: 1 with both, 0 when the bundle
+ * was not built here or the file is none of the folder's (a pointer the build derived). */
+int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime);
+
+/* 1 when a file at `request` is pixels or audio samples (.bimage, .pages, .mega2, .wav): bytes that spell no name
+ * of a mod, so neither the build nor a unit's closure scans them. */
+int sh_mb_pixel_kind(const char *request);
+
+/* A file the product keeps beside a folder's build, <folder>\.build\<leaf>: read whole (malloc'd, NUL after the
+ * bytes; NULL when it is not there), and written whole in place of the one there. The write makes nothing when the
+ * folder has no .build folder (it was never built), and returns 0. */
+unsigned char *sh_mb_build_file_read(const char *folder, const char *leaf, size_t *len);
+int sh_mb_build_file_write(const char *folder, const char *leaf, const void *data, size_t len);
+
 /* Whether two decl texts are one text: CRLF and LF compare equal and the trailing run of line ends is ignored.
  * The builder compares a decl-grammar copy at a game name with the game's text this way; a binary keeps byte
  * identity. */

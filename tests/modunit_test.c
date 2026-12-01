@@ -944,6 +944,135 @@ static void test_mod_share(const char *top)
     }
 }
 
+static int keep_at(const sh_mb_bundle *b, const unsigned char *keep, const char *path)
+{
+    size_t i;
+    for (i = 0; i < b->file_count; i++)
+        if (!_stricmp(b->files[i].path, path)) return keep && keep[i] ? 1 : 0;
+    fprintf(stderr, "no file %s in the build\n", path);
+    failures++;
+    return -1;
+}
+
+/* A closure reads a file once. What its bytes say is kept beside the build (.build\refs.cache), so a unit made
+ * again, in this process or the next, reads nothing (a kept file another program holds shut still gives the same
+ * unit) while a file that changed is still found out; a file of pixels is never read for names; and the view of a
+ * set of roots is exactly the files their units and the map unit keep. */
+static void test_refs_and_view(const char *top)
+{
+    char folder[MAX_PATH * 2], bare[MAX_PATH * 2], cache[MAX_PATH * 2], mesh[MAX_PATH * 2], hash[SH_MB_HASH_HEX + 1];
+    sh_mb_bundle b, nb;
+    sh_unit u, row, map;
+    sh_unit_env env = make_env();
+    unsigned char *keep = NULL;
+    char *why = NULL, *cause = NULL;
+    const char *roots[2];
+    HANDLE held;
+    size_t i;
+    printf("-- refs and the view: a file is read once, a changed file is found out, the view is the union of the units\n");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\refs", top);
+    _snprintf_s(cache, sizeof cache, _TRUNCATE, "%s\\.build\\refs.cache", folder);
+    _snprintf_s(mesh, sizeof mesh, _TRUNCATE, "%s\\meshes\\models\\crate.bmodel", folder);
+    write_pack(folder);
+    /* pixels spell no name: the crate's image holds the barrel's skin's name, and brings nothing */
+    put_binary(folder, "images\\crate_d.bimage", "mods/" SALT "/barrel_skin", 200, 3);
+    if (!build(folder, &b)) return;
+    CHECK(sh_mb_write(&b, folder, &cause));
+    free(cause);
+    sh_unit_forget();
+    CHECK(!mt_exists(cache));
+    if (!unit(&b, folder, "mods/" SALT "/crate", &u)) { sh_mb_free(&b); return; }
+    CHECK(kept(&b, &u, "images/crate_d.bimage") == 1 && kept(&b, &u, "materials/crate_skin.decl") == 1);
+    CHECK(kept(&b, &u, "materials/barrel_skin.decl") == 0 && kept(&b, &u, "images/barrel_d.bimage") == 0);
+    strcpy_s(hash, sizeof hash, u.hash);
+    sh_unit_free(&u);
+    CHECK(mt_exists(cache));
+
+    /* again, with the mesh held shut: in this process, then with no graph in memory */
+    held = CreateFileA(mesh, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    CHECK(unit(&b, folder, "mods/" SALT "/crate", &u) && !strcmp(u.hash, hash));
+    sh_unit_free(&u);
+    sh_unit_forget();
+    CHECK(unit(&b, folder, "mods/" SALT "/crate", &u) && !strcmp(u.hash, hash));
+    sh_unit_free(&u);
+    /* the view too */
+    roots[0] = "mods/" SALT "/crate";
+    roots[1] = "mods/" SALT "/nothing";   /* a name the mod does not have adds nothing */
+    sh_unit_forget();
+    CHECK(sh_unit_view(&b, folder, roots, 2, &keep, &why) && keep);
+    free(why);
+    if (keep && unit(&b, folder, "mods/" SALT "/crate", &u) && unit(&b, folder, SH_UNIT_ROOT_MAP, &map)) {
+        size_t differ = 0;
+        for (i = 0; i < b.file_count; i++) differ += (keep[i] != 0) != ((u.keep[i] | map.keep[i]) != 0);
+        CHECK(differ == 0);
+        CHECK(keep_at(&b, keep, "entities/crate.decl") == 1 && keep_at(&b, keep, "meshes/models/crate.bmodel") == 1);
+        CHECK(keep_at(&b, keep, "entities/barrel.decl") == 0 && keep_at(&b, keep, "images/barrel_d.bimage") == 0);
+        sh_unit_free(&u);
+        sh_unit_free(&map);
+    }
+    free(keep);
+    keep = NULL;
+    /* with no cache the mesh has to be read, and cannot be */
+    sh_unit_forget();
+    CHECK(DeleteFileA(cache));
+    CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/crate", &env, &u, &why) && why && strstr(why, "could not be read"));
+    free(why);
+    why = NULL;
+    CHECK(!sh_unit_view(&b, folder, roots, 1, &keep, &why) && !keep && why && strstr(why, "could not be read"));
+    free(why);
+    why = NULL;
+    CloseHandle(held);
+
+    /* a Refresh's warm leaves the cache whole: both objects' units and the view then read nothing */
+    sh_unit_forget();
+    sh_unit_warm(&b, folder);
+    CHECK(mt_exists(cache));
+    sh_unit_forget();
+    held = CreateFileA(mesh, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    roots[1] = "mods/" SALT "/barrel_row";
+    CHECK(sh_unit_view(&b, folder, roots, 2, &keep, &why) && keep);
+    free(why);
+    why = NULL;
+    if (keep && unit(&b, folder, "mods/" SALT "/crate", &u) && unit(&b, folder, "mods/" SALT "/barrel_row", &row) &&
+        unit(&b, folder, SH_UNIT_ROOT_MAP, &map)) {
+        size_t differ = 0;
+        for (i = 0; i < b.file_count; i++) differ += (keep[i] != 0) != ((u.keep[i] | row.keep[i] | map.keep[i]) != 0);
+        CHECK(differ == 0 && !strcmp(u.hash, hash));
+        CHECK(keep_at(&b, keep, "entities/barrel.decl") == 1 && keep_at(&b, keep, "materials/barrel_skin.decl") == 1);
+        sh_unit_free(&u);
+        sh_unit_free(&row);
+        sh_unit_free(&map);
+    }
+    free(keep);
+    keep = NULL;
+    CloseHandle(held);
+
+    /* a kept file changed since the build, its size the same: a unit says so; the view is still the build's */
+    Sleep(30);
+    put_binary(folder, "meshes\\models\\crate.bmodel", "mods/" SALT "/crate_skin", 200, 2);
+    CHECK(!sh_unit_of(&b, folder, "mods/" SALT "/crate", &env, &u, &why) && why && strstr(why, "changed since the mod was built"));
+    free(why);
+    why = NULL;
+    CHECK(sh_unit_view(&b, folder, roots, 1, &keep, &why) && keep && keep_at(&b, keep, "meshes/models/crate.bmodel") == 1);
+    free(why);
+    free(keep);
+    sh_mb_free(&b);
+
+    /* a folder whose build was never saved keeps its refs in memory alone */
+    _snprintf_s(bare, sizeof bare, _TRUNCATE, "%s\\refs_bare", top);
+    write_pack(bare);
+    if (build(bare, &nb)) {
+        char dot[MAX_PATH * 2];
+        _snprintf_s(dot, sizeof dot, _TRUNCATE, "%s\\.build", bare);
+        CHECK(unit(&nb, bare, "mods/" SALT "/crate", &u));
+        sh_unit_free(&u);
+        CHECK(!mt_exists(dot));
+        sh_mb_free(&nb);
+    }
+    sh_unit_forget();
+}
+
 static char *source_of(void *ctx, const char *path)
 {
     const src_ctx *c = (const src_ctx *)ctx;
@@ -1105,6 +1234,7 @@ int main(void)
     test_mod_share(top);
     test_compose(top);
     test_store(top);
+    test_refs_and_view(top);
     mt_remove_tree(top);
     if (failures) {
         fprintf(stderr, "modunit_test: %d check(s) failed\n", failures);

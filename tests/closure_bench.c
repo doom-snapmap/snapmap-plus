@@ -12,7 +12,10 @@
  *   build        sh_mb_build of the folder; run 1 is the first of the process
  *   unit         sh_unit_of one object the mod adds (a Toybox row), and the map root
  *   row          the units of every Toybox row and the map root: what a map placing them all pins
- *   view         the files a map placing them all is served in Play (sh_unit_view), with no manifest made
+ *   warm         sh_unit_warm after the build: the closure graph made whole and its refs saved (run 2: nothing to
+ *                do; run 3: the graph made again from the saved refs, as after a rebuild)
+ *   view         the files a map placing them all is served in Play (sh_unit_view); run 1 has no graph in memory
+ *   same         the view keeps exactly the files the units keep between them
  */
 #define WIN32_LEAN_AND_MEAN
 #include "heap_out.h"
@@ -102,6 +105,7 @@ int main(int argc, char **argv)
     int runs = 3, write = 0, k, r, failed = 0;
     size_t i, nroots = 0;
     char **roots = NULL, *cause = NULL, first_hash[SH_MB_HASH_HEX + 1] = "";
+    unsigned char *view_keep = NULL, *union_keep = NULL;
     sh_mb_bundle b;
     sh_unit_env env;
     double t0;
@@ -152,8 +156,42 @@ int main(int argc, char **argv)
     }
     roots[nroots++] = (char *)SH_UNIT_ROOT_MAP;
 
+    /* what a Refresh does after its build: the build's graph made whole, its refs saved beside the build */
+    t0 = now_ms();
+    sh_unit_warm(&b, mod);
+    line("warm", now_ms() - t0, "run 1");
+    t0 = now_ms();
+    sh_unit_warm(&b, mod);
+    line("warm", now_ms() - t0, "run 2");
+    /* as after a rebuild: no graph of the build in memory, its files' refs in the folder's cache */
+    sh_unit_forget();
+    t0 = now_ms();
+    sh_unit_warm(&b, mod);
+    line("warm", now_ms() - t0, "run 3\tno graph in memory");
+
+    /* the files a map placing every row is served in Play: run 1 with no graph in memory (the refs are read from
+     * the folder's cache), the others on the graph run 1 left */
+    sh_unit_forget();
+    for (r = 1; r <= 3; r++) {
+        unsigned char *keep = NULL;
+        char *why = NULL;
+        size_t kept = 0;
+        t0 = now_ms();
+        if (!sh_unit_view(&b, mod, (const char *const *)roots, nroots, &keep, &why)) {
+            printf("FAILED view: %s\n", why ? why : "?");
+            free(why);
+            failed = 1;
+            break;
+        }
+        for (i = 0; i < b.file_count; i++) kept += keep[i];
+        line("view", now_ms() - t0, "run %d\t%zu roots\t%zu files kept of %zu", r, nroots, kept, b.file_count);
+        if (r == 1) view_keep = keep;
+        else free(keep);
+    }
+
     env.game = game;
     env.game_context = NULL;
+    union_keep = (unsigned char *)calloc(b.file_count + 1, 1);
     for (r = 1; r <= 2; r++) {
         double total = 0;
         unsigned long long bytes = 0;
@@ -174,12 +212,22 @@ int main(int argc, char **argv)
             files += u.files;
             bytes += u.bytes;
             line("unit", ms, "run %d\t%s\t%s\t%zu files\t%zu pointers\t%llu bytes", r, roots[i], u.hash, u.files, u.pointers, u.bytes);
+            if (union_keep && u.keep) { size_t k; for (k = 0; k < b.file_count; k++) union_keep[k] |= u.keep[k]; }
             sh_unit_free(&u);
         }
         line("row", total, "run %d\t%zu roots\t%zu file visits\t%llu bytes", r, nroots, files, bytes);
     }
+    /* the view is the union of the units */
+    if (view_keep && union_keep && !failed) {
+        size_t differ = 0;
+        for (i = 0; i < b.file_count; i++) differ += (view_keep[i] != 0) != (union_keep[i] != 0);
+        if (differ) { printf("FAILED the view and the units differ in %zu files\n", differ); failed = 2; }
+        else printf("same\tthe view keeps exactly the files of the units\n");
+    }
+    free(view_keep);
+    free(union_keep);
     free(roots);
     sh_mb_free(&b);
-    printf(failed ? "FAILED a unit was not made\n" : "ok\n");
+    printf(failed == 1 ? "FAILED a unit was not made\n" : failed ? "FAILED\n" : "ok\n");
     return failed;
 }
