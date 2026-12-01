@@ -251,7 +251,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <span class="panel-title">Prefab Details</span>
         <div class="panel-actions">
           <button class="btn" id="prefabExportBtn" disabled title="Select a prefab first">Export</button>
-          <button class="btn danger" id="prefabDeleteBtn" disabled title="Select a prefab first">Delete</button>
           <button class="btn primary" id="prefabLoadBtn" disabled title="Select a prefab first">Load / Place</button>
         </div>
       </div>
@@ -2093,9 +2092,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       toast('Copied ' + n + ' id' + (n>1?'s':''), 'ok');
     });
     if (n === 1) addCtx('Fly to entity', function(){ flyToEntity(ids[0]); });
-    addCtx('Delete' + (n>1?' ('+n+')':''), function(){ requestDelete(ids); });
     addCtx('Add to SnapStack (stack 0)' + (n>1?' ('+n+')':''), function(){ post({cmd:'pushStack', eids: ids}); });
     addCtx('Clear SnapStack (stack 0)', function(){ post({cmd:'clearStack'}); });   // the whole stack, not just this selection
+    addCtx('Delete' + (n>1?' ('+n+')':''), function(){ requestDelete(ids); });
     openCtx(x, y);
   }
   function addCtx(label, fn) {
@@ -7124,7 +7123,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // selected (setPrefabButtons); clearPrefabSelection is the single teardown for every way a selection
   // ends -- blank-space click, the selected file disappearing from disk, or a successful Delete.
   function setPrefabButtons(on) {
-    ['prefabExportBtn', 'prefabDeleteBtn', 'prefabLoadBtn'].forEach(function(id){
+    ['prefabExportBtn', 'prefabLoadBtn'].forEach(function(id){
       var b = document.getElementById(id); if (!b) return;
       b.disabled = !on;
       if (on) b.removeAttribute('title'); else b.setAttribute('title', 'Select a prefab first');
@@ -7358,11 +7357,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // Import the prefab into the library and its carried content into the cache.
   var prefabImportBtn = document.getElementById('prefabImportBtn');
   if (prefabImportBtn) prefabImportBtn.addEventListener('click', function(){ post({cmd:'importPrefab'}); });
-  var prefabDeleteBtn = document.getElementById('prefabDeleteBtn');
-  if (prefabDeleteBtn) prefabDeleteBtn.addEventListener('click', function(){
-    var name = document.getElementById('pcName').value; if (!name) return;
-    showConfirm('Delete "' + name + '"? Its file goes to the Windows Recycle Bin.', function(){ post({cmd:'deletePrefab', name: name, folder: selectedPrefabFolder}); }, 'Delete prefab', 'Delete');
-  });
   // Description and tags live in the prefab file's own snapmap-plus block, which every reader strips
   // before the engine sees the file. Save changed metadata on blur; clearing both fields clears them.
   var metaBaseline = null;   // desc+tags signature of the LOADED selection; null = nothing loaded

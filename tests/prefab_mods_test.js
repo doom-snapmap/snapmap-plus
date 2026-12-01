@@ -92,7 +92,7 @@ check(t && t.level === 'err' && t.text === 'The prefab was not imported', 'impor
 check(/id="prefabExportBtn"[^>]*disabled/.test(src) && /id="prefabImportBtn"/.test(src), 'Export and Import buttons exist');
 check(src.indexOf("post({cmd:'exportPrefab', name: name, folder: selectedPrefabFolder})") !== -1, 'Export posts exportPrefab');
 check(src.indexOf("post({cmd:'importPrefab'})") !== -1, 'Import posts importPrefab');
-check(src.indexOf("['prefabExportBtn', 'prefabDeleteBtn', 'prefabLoadBtn']") !== -1, 'Export follows the selection');
+check(src.indexOf("['prefabExportBtn', 'prefabLoadBtn']") !== -1, 'Export follows the selection');
 check(/id="pcMods"[\s\S]*id="pcModsRows"[\s\S]*id="pcModsNote"/.test(src), 'Prefab Details has the Mods section');
 check(src.indexOf('pfModsShown = pfModsParse(d.modsStatus);') !== -1 && src.indexOf('pfShowMods(pfModsShown)') !== -1, 'details render the mods status');
 check(src.indexOf('var mbadge = pfModsBadge(prefabMods[') !== -1, 'the list row shows the pill');
