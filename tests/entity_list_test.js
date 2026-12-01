@@ -56,7 +56,7 @@ new Function('exports', 'window', 'document', 'esc', 'updateSelCount',
 
 const rowHeight = sourceNumber('ENTITY_ROW_HEIGHT');
 const rowLimit = sourceNumber('ENTITY_WINDOW_ROWS');
-check(rowHeight === 22, 'row pitch changed without updating the CSS/window contract');
+check(rowHeight === 24, 'row pitch changed without updating the CSS/window contract');
 check(rowLimit === 128, 'mounted-row safety bound changed unexpectedly');
 check(JSON.stringify(api.bounds(8192, 0)) === JSON.stringify({start:0, end:128}),
   'top-of-list window bounds are wrong');
@@ -113,6 +113,21 @@ nodes.showHidden.checked = true;
 perf = api.renderList();
 check(perf.matched === 2 && api.state().visibleEids.join(',') === '1,2',
   'Show Hidden or utility exclusion changed under windowing');
+
+api.setEntities([
+  {eid: 10, id: '1_maps/modules/hell/arena_01.decl/snapmaps/ai/imp_10', name: 'Arena Imp', hidden: false},
+  {eid: 11, id: '0_maps/modules/core/start_room.decl/player/start_11', name: 'Start', hidden: false},
+  {eid: 12, id: 'snapmaps/logic/relay_12 (no module)', name: 'Global Relay', hidden: false}
+]);
+perf = api.renderList();
+check(perf.matched === 3 && api.state().visibleEids.join(',') === '11,10,12',
+  'entities are grouped by module order with No Module last: ' + api.state().visibleEids.join(','));
+check(nodes.entityList.innerHTML.indexOf('0_start_room') >= 0 &&
+      nodes.entityList.innerHTML.indexOf('1_arena_01') >= 0 &&
+      nodes.entityList.innerHTML.indexOf('No Module') >= 0,
+  'module container headers are rendered');
+check(nodes.entityList.innerHTML.indexOf('1_maps/modules/hell/arena_01.decl/snapmaps/ai/imp_10') >= 0,
+  'full entity ID is preserved inside module container');
 
 check(src.indexOf("items[j].addEventListener('mousedown', onRowMouseDown)") < 0,
   'per-row mousedown listener rebinding returned');

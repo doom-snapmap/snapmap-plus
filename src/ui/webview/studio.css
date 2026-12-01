@@ -231,15 +231,20 @@
   .panel-body.pad { padding: 10px; }
   .list { padding: 3px; }
   .entity-item { padding: 3px 7px; border-radius: 4px; color: var(--link); white-space: nowrap; cursor: default; line-height: 1.45; }
-  /* The Entities pane is windowed. Its spacers depend on this exact 22 px row pitch; scoped here so
-     the shared .entity-item skeleton used by Timelines and Assets keeps its existing natural height. */
-  #entityList .entity-item { height: 22px; box-sizing: border-box; }
+  /* The Entities pane is windowed. Its spacers depend on this exact 24 px row pitch; scoped here so
+     the shared .entity-item skeleton used by Assets keeps its existing natural height. */
+  #entityList .entity-item { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 25px; box-sizing: border-box; }
+  #entityList .entity-item.in-mod { position: relative; padding-left: 41px; }
+  #entityList .entity-item.in-mod::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0; width: 1px; background: var(--border2); pointer-events: none; }
+  #entityList .ent-mod-head { height: 24px; box-sizing: border-box; }
+  #entityList .ent-mod-head:not(.pf-open) .pf-caret { transform: rotate(-90deg); }
+  #entityList .ent-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #entityList .entity-window-spacer { pointer-events: none; }
   .entity-item .name { color: var(--text); }
   .entity-item.hidden-ent { color: var(--muted); font-style: italic; }
   .entity-item.hidden-ent .name { color: var(--muted); }
   .entity-item:hover { background: var(--panel2); }
-  .entity-item.selected { background: var(--sel); color: var(--link); }
+  .entity-item.selected { background: var(--sel); color: var(--selText); }
   .entity-item.selected .name { color: var(--selText); }
   .list-empty { padding: 10px; color: var(--muted); font-style: italic; }
 
@@ -398,28 +403,33 @@
   .entity-picker-opts label { display: flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
   .entity-picker-opts .btn { font-size: 10px; padding: 3px 8px; }
 
-  .pf-folder-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; color: var(--text); cursor: default; font-weight: 500; }
+  .tree-icon { width: 14px; height: 14px; flex: 0 0 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .tree-icon .ui-icon { width: 13px; height: 13px; }
+  .pf-item.selected .tree-icon, .pf-folder-head.selected .tree-icon, .entity-item.selected .tree-icon { color: var(--selText); }
+  .pf-folder-head { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 4px; color: var(--text); cursor: default; font-weight: 500; box-sizing: border-box; }
   .pf-folder-head:hover { background: var(--panel2); }
   .pf-caret { width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
   .pf-caret .ui-icon { width: 12px; height: 12px; }
+  .pf-fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pf-folder:not(.pf-open) .pf-folder-body { display: none; }
   .pf-folder:not(.pf-open) .pf-caret { transform: rotate(-90deg); }
   /* A guide line runs from under the caret (8px padding + half the 12px caret) down the open
      folder's rows, so each family reads as one block. */
-  .pf-folder-body { position: relative; margin-left: 14px; padding-left: 10px; }
+  .pf-folder-body { position: relative; margin-left: 14px; padding-left: 0; }
   .pf-folder-body::before { content: ""; position: absolute; left: 0; top: 0; bottom: 2px; width: 1px; background: var(--border2); pointer-events: none; }
-  .pf-fcount { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
+  .pf-fcount { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 400; flex-shrink: 0; }
   .pf-folder-head.selected { background: var(--sel); color: var(--selText); }
   .pf-folder-head.selected .pf-caret, .pf-folder-head.selected .pf-fcount { color: var(--selText); }
-  .pf-item { padding: 3px 8px 3px 26px; border-radius: 4px; color: var(--link); white-space: nowrap; cursor: default; }
-  .pf-folder-body > .pf-item { padding-left: 10px; }
+  .pf-item { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 25px; border-radius: 4px; color: var(--link); white-space: nowrap; cursor: default; box-sizing: border-box; }
+  .pf-folder-body > .pf-item { padding-left: 27px; }
+  .pf-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pf-item:hover { background: var(--panel2); }
   .pf-item.selected { background: var(--sel); color: var(--selText); }
   .pf-item.dragging, .pf-folder-head.dragging { opacity: 0.4; }
-  .pf-kind { float: right; margin-left: 8px; padding: 0 6px; border-radius: 9px; font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
+  .pf-kind { flex: 0 0 auto; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
   .pf-item.selected .pf-kind { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
   /* The mods a prefab records: "Mods: <id>", or "Needs mods: <id>" when one is not installed. */
-  .pf-mods { float: right; max-width: 45%; overflow: hidden; text-overflow: ellipsis; margin-left: 8px; padding: 0 6px; border-radius: 9px;
+  .pf-mods { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; padding: 0 6px; border-radius: 9px;
              font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
   .pf-mods.pf-mods-missing { color: var(--warnText); background: var(--warnBg); border-color: transparent; }
   .pf-item.selected .pf-mods { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
@@ -647,14 +657,15 @@
   .btn.icon.mods-attn { color: var(--sqWarn); }
   .btn.icon.mods-attn[aria-pressed="true"] { background: var(--sqWarn); border-color: var(--sqWarn); color: var(--panel); }
   .mods-list:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
-  .mods-row { display: flex; align-items: flex-start; gap: 7px; padding: 4px 7px; border-radius: 4px; cursor: default; }
+  .mods-row { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 3px 8px; border-radius: 4px; cursor: default; box-sizing: border-box; }
   .mods-row:hover { background: var(--panel2); }
   .mods-row.selected { background: var(--sel); }
-  .mods-row-text { flex: 1 1 auto; min-width: 0; }
-  .mods-row-name { font-weight: 600; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mods-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 1px; }
+  .mods-row-name { flex: 1 1 0; min-width: 0; font-weight: 500; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mods-row.selected .mods-row-name { color: var(--selText); }
-  .mods-row-sub { margin-top: 1px; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mods-status-icon { flex: 0 0 14px; width: 14px; display: inline-grid; place-items: center; margin-top: 1px; }
+  .mods-row-sub { flex: 0 1 auto; margin-left: auto; max-width: 55%; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mods-row.selected .mods-row-sub { color: var(--selText); opacity: 0.85; }
+  .mods-status-icon { flex: 0 0 14px; width: 14px; display: inline-grid; place-items: center; }
   .mods-status-icon .ui-icon { width: 14px; height: 14px; }
   .mods-status-icon.ok { color: var(--ok); }
   .mods-status-icon.warn { color: var(--sqWarn); }
@@ -744,7 +755,7 @@
   .mods-map-row { display: flex; align-items: flex-start; gap: 7px; padding: 6px 0; border-top: 1px solid var(--border); }
   .mods-map-row:first-of-type { border-top: 0; }
   .mods-map-row .btn { flex: none; }
-  .mods-map-uses { margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; }
+  .mods-map-uses { flex: 0 0 100%; margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; }
   .mods-vanilla { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); color: var(--ok); }
   .mods-consequences { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; line-height: 1.45; }
   .mods-consequence-names { color: var(--muted); font-size: 10px; padding-top: 1px; }
