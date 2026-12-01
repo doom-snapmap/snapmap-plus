@@ -243,6 +243,10 @@ typedef int (*sh_script_hook_result_fn)(lua_State *L, int first_ret, int nret, v
 int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx);
 
+/* Queue one event record to every running mod that registered at least one handler for engine-bus hook `kind`.
+ * Thread-safe (safe to call from engine detours on worker threads). Returns the number of mods queued. */
+int sh_script_hook_post(int kind, const sh_script_event *ev);
+
 /* Thread ID of the main game thread that owns the active Play script session, or 0 when inactive. Any thread. */
 uint32_t sh_script_owner_thread(void);
 

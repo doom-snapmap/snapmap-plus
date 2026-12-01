@@ -93,6 +93,33 @@ local function matches_def(actual, wanted)
     return false
 end
 
+local function is_client_realm()
+    if type(is_client) == "function" then return is_client() == true end
+    if type(net) == "table" and type(net.is_client) == "function" then
+        return net.is_client() == true
+    end
+    return false
+end
+
+local function resolve_hud_player()
+    if type(local_player) == "function" then
+        local lp = local_player()
+        if lp then return lp end
+    end
+    local ps = (type(players) == "function") and players() or nil
+    if not ps or #ps == 0 then return nil end
+    if #ps > 1 and type(net) == "table" and type(net.local_peer) == "function" and type(net.player_peer) == "function" then
+        local lp_idx = net.local_peer()
+        if lp_idx ~= nil then
+            for i = 1, #ps do
+                local ok, peer = pcall(net.player_peer, ps[i])
+                if ok and peer == lp_idx then return ps[i] end
+            end
+        end
+    end
+    return ps[1]
+end
+
 local function get_combat_kit()
     local ok, kit = pcall(require, "combat")
     if ok and type(kit) == "table" then return kit end
@@ -400,6 +427,7 @@ function M.register(def_name, spec)
                     for k, v in pairs(new_mod.swap_opts) do sopts[k] = v end
                 end
                 if sopts.preserve_ammo == nil then sopts.preserve_ammo = true end
+                if sopts.take_old == nil then sopts.take_old = true end
                 if new_mod.submeshes and sopts.submeshes == nil then
                     sopts.submeshes = new_mod.submeshes
                 end
@@ -468,12 +496,12 @@ function M.register(def_name, spec)
             y = (origin.y or origin[2] or 0) + (fwd.y or fwd[2] or 0) * range,
             z = (origin.z or origin[3] or 0) + (fwd.z or fwd[3] or 0) * range,
         }
-        local tr = trace(origin, to, opts.contents or 0, opts.ignore or ply)
+        local tr = trace(origin, to, opts.radius or 0, opts.ignore or ply)
         if tr and tr.entity then
             local hit_opts = {}
             for k, v in pairs(opts) do hit_opts[k] = v end
             hit_opts.dir = hit_opts.dir or fwd
-            hit_opts.point = hit_opts.point or tr.end_pos
+            hit_opts.point = hit_opts.point or tr.position or tr.point or tr.end_pos
             tr.landed = handle:damage_hit(ply, tr.entity, hit_opts)
         end
         tr = tr or {}
@@ -482,8 +510,10 @@ function M.register(def_name, spec)
         return tr
     end
 
-    -- Hooks: deploy & holster
-    local need_deploy = (spec.on_deploy ~= nil) or (mods ~= nil) or want_hide_stock
+    local client_only = is_client_realm()
+
+    -- Hooks: deploy & holster (server-only hooks; skipped in co-op client realm)
+    local need_deploy = (not client_only) and ((spec.on_deploy ~= nil) or (mods ~= nil) or want_hide_stock)
     if need_deploy then
         on.weapon_deploy(key, function(ply, name)
             if matches_weapon(name) then
@@ -517,7 +547,7 @@ function M.register(def_name, spec)
         end)
     end
 
-    local need_holster = (spec.on_holster ~= nil) or want_hide_stock
+    local need_holster = (not client_only) and ((spec.on_holster ~= nil) or want_hide_stock)
     if need_holster then
         on.weapon_holster(key, function(ply, name, next_name)
             if matches_weapon(name) then
@@ -537,8 +567,8 @@ function M.register(def_name, spec)
     end
 
     -- Primary fire (supports spec.primary_fire and per-mod primary_fire + heat/cooldown)
-    local has_primary = (spec.primary_fire ~= nil) or (spec.heat_per_shot ~= nil)
-    if not has_primary and mods then
+    local has_primary = (not client_only) and ((spec.primary_fire ~= nil) or (spec.heat_per_shot ~= nil))
+    if not client_only and not has_primary and mods then
         for i = 1, #mods do
             if mods[i].primary_fire ~= nil or mods[i].heat_per_shot ~= nil then
                 has_primary = true
@@ -568,9 +598,9 @@ function M.register(def_name, spec)
     end
 
     -- Secondary / alt-fire, charge button, and mod-swap input
-    local has_secondary = (spec.secondary_fire ~= nil) or (spec.alt_fire ~= nil) or
-                          (spec.charge_rate ~= nil) or (mods ~= nil and swap_mask ~= 0)
-    if not has_secondary and mods then
+    local has_secondary = (not client_only) and ((spec.secondary_fire ~= nil) or (spec.alt_fire ~= nil) or
+                          (spec.charge_rate ~= nil) or (mods ~= nil and swap_mask ~= 0))
+    if not client_only and not has_secondary and mods then
         for i = 1, #mods do
             if mods[i].secondary_fire ~= nil or mods[i].alt_fire ~= nil or mods[i].charge_rate ~= nil then
                 has_secondary = true
@@ -627,8 +657,7 @@ function M.register(def_name, spec)
     local need_hud = (spec.draw_hud ~= nil) or has_any_reticle or want_hide_stock
     if need_hud then
         on.hud_paint(key .. ":hud", function(hud)
-            local ps = players()
-            local ply = ps and ps[1]
+            local ply = resolve_hud_player()
             if not ply then
                 if equipped_state then
                     equipped_state = false
@@ -671,10 +700,12 @@ function M.register(def_name, spec)
     function handle:unregister()
         equipped_state = false
         sync_stock_reticle(false)
-        on.unhook("weapon_deploy", key)
-        on.unhook("weapon_holster", key)
-        on.unhook("weapon_fire", key)
-        on.unhook("player_input", key .. ":alt")
+        if not client_only then
+            on.unhook("weapon_deploy", key)
+            on.unhook("weapon_holster", key)
+            on.unhook("weapon_fire", key)
+            on.unhook("player_input", key .. ":alt")
+        end
         on.unhook("hud_paint", key .. ":hud")
     end
 

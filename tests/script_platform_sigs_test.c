@@ -129,7 +129,7 @@ static void check_image(const char *path)
     check_clean_detour(base, r_cam[SH_CAM_SIG_PRESENT_3P_BODY],        SH_CAM_PRESENT_3P_STOLEN,    "PresentThirdPersonBody");
     check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
-    check_clean_detour(base, r_weap[SH_WEAP_SIG_RESOLVE_FIRE],         SH_WEAP_RESOLVE_FIRE_STOLEN, "WeaponResolveFire");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_INIT_FOR_FIRE],        SH_WEAP_INIT_FOR_FIRE_STOLEN,"WeaponInitForFire");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");

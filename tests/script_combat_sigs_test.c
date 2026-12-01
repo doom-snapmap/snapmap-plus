@@ -124,6 +124,15 @@ static void check_image(const char *path)
         CHECK(sh_x64_stolen_boundary(base + address, 64, 14, 48, &flags) == windows[i].length);
         CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);
     }
+    if (rva[SH_COMBAT_SIG_PROJECTILE_COLLIDE]) {
+        unsigned flags = 0;
+        const uint8_t *p = base + rva[SH_COMBAT_SIG_PROJECTILE_COLLIDE];
+        CHECK(sh_x64_stolen_boundary(p, 64, 14, 48, &flags) == SH_COMBAT_COLLIDE_STOLEN);
+        CHECK((flags & (SH_X64_BRANCH_REL | SH_X64_LEAVES)) == 0);
+        CHECK(p[SH_COMBAT_COLLIDE_RIP_LOAD] == 0x48 &&
+              p[SH_COMBAT_COLLIDE_RIP_LOAD + 1] == 0x8B &&
+              (p[SH_COMBAT_COLLIDE_RIP_LOAD + 2] & 0xC7) == 0x05);
+    }
 
     /* the FX manager's stop of one action: its window, the fields it reads and its fade branch */
     if (rva[SH_COMBAT_SIG_FX_ACTION_STOP]) {

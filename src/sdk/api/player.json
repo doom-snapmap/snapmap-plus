@@ -11,6 +11,8 @@
         { "name": "right", "type": "integer", "doc": "Strafe right (positive) or left (negative), clamped to -127..127 when applied." },
         { "name": "up", "type": "integer", "doc": "Up (positive) or down (negative) movement, clamped to -127..127 when applied." },
         { "name": "buttons", "type": "integer", "doc": "Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons." },
+        { "name": "pressed_buttons", "type": "integer", "doc": "Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button." },
+        { "name": "released_buttons", "type": "integer", "doc": "Bitmask of the buttons released on this frame; use cmd:released to test a single button." },
         { "name": "inhibited", "type": "boolean", "doc": "True when the game is ignoring the player's input this frame." }
       ]
     }
@@ -192,6 +194,28 @@
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Returns true when the button is held in this frame's input."
+    },
+    {
+      "name": "cmd.pressed", "form": "field", "c": "cmd_pressed",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when any of the button's bits transitioned from up to down on this frame." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true on the rising edge when the button is newly pressed this frame."
+    },
+    {
+      "name": "cmd.released", "form": "field", "c": "cmd_released",
+      "args": [
+        { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when any of the button's bits transitioned from down to up on this frame." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true on the falling edge when the button is released this frame."
     },
     {
       "name": "cmd.set_button", "form": "field", "c": "cmd_set_button",

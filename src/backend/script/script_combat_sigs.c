@@ -67,6 +67,9 @@ const sig_entry SH_COMBAT_SIGNATURES[] = {
     { "CombatResolveBaseDamageDecl",
       "48 85 D2 74 0C 48 8B 82 70 06 00 00 48 85 C0 75 03 48 8B C2 C3",
       0x439840u, 0x4387B0u },
+    { "CombatProjCollide",
+      "41 55 41 56 48 81 EC F8 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 83 B9 50",
+      0xF35D00u, 0xF351C0u },
     { NULL, NULL, 0, 0 }
 };
 

@@ -483,6 +483,66 @@ int sh_script_combat_first_death(sh_script_handle victim)
     return first;
 }
 
+int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision_info *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!collision) return 0;
+    memcpy(out->point,  collision + SH_COMBAT_TRACE_POINT,  sizeof out->point);
+    memcpy(out->normal, collision + SH_COMBAT_TRACE_NORMAL, sizeof out->normal);
+    memcpy(&out->surface_flags,   collision + SH_COMBAT_TRACE_SURF_FLAGS, sizeof out->surface_flags);
+    memcpy(&out->surface_type,    collision + SH_COMBAT_TRACE_SURF_TYPE,  sizeof out->surface_type);
+    memcpy(&out->model_feature,   collision + SH_COMBAT_TRACE_MODEL_FEAT, sizeof out->model_feature);
+    memcpy(&out->victim_spawn_id, collision + SH_COMBAT_TRACE_VICTIM_SID, sizeof out->victim_spawn_id);
+    memcpy(&out->body_id,         collision + SH_COMBAT_TRACE_BODY_ID,    sizeof out->body_id);
+    out->has_trace = 1;
+    out->skip_noimpact = (out->surface_flags & 1) != 0 ? 1 : 0;
+    return 1;
+}
+
+int sh_script_combat_post_kill(sh_script_handle victim, sh_script_handle attacker, sh_script_handle inflictor,
+                               const char *damage_decl, int32_t damage_types, const float *pos)
+{
+    sh_script_event ev;
+    if (!victim || !sh_script_hook_active(SH_SCRIPT_HOOK_KILL)) return 0;
+    if (!sh_script_combat_first_death(victim)) return 0;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = SH_SCRIPT_EV_KILL;
+    ev.self = victim;
+    ev.other = attacker;
+    ev.third = inflictor;
+    ev.text = damage_decl;
+    ev.extra[0] = damage_types;
+    if (pos) {
+        memcpy(ev.vec, pos, 3 * sizeof(float));
+        ev.flags |= SH_SCRIPT_EVF_VEC;
+    }
+    return sh_script_hook_post(SH_SCRIPT_HOOK_KILL, &ev);
+}
+
+int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,
+                                      sh_script_handle victim, const sh_proj_collision_info *col)
+{
+    sh_script_event ev;
+    if (!projectile || !sh_script_hook_active(SH_SCRIPT_HOOK_PROJECTILE_IMPACT)) return 0;
+    if (col && col->skip_noimpact) return 0;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = SH_SCRIPT_EV_PROJ_IMPACT;
+    ev.self = projectile;
+    ev.other = owner;
+    ev.third = victim;
+    ev.text = decl;
+    if (col && col->has_trace) {
+        memcpy(ev.vec, col->point, 3 * sizeof(float));
+        memcpy(ev.vec + 3, col->normal, 3 * sizeof(float));
+        ev.flags |= SH_SCRIPT_EVF_VEC;
+        ev.extra[0] = col->body_id;
+        ev.extra[1] = col->surface_type;
+        ev.extra[2] = col->model_feature;
+    }
+    return sh_script_hook_post(SH_SCRIPT_HOOK_PROJECTILE_IMPACT, &ev);
+}
+
 static int nil1(lua_State *L)
 {
     lua_pushnil(L);

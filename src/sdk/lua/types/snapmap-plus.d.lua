@@ -657,6 +657,11 @@ function Player:swap_weapon_variant(weapon, opts) end
 ---@return Vec3|nil forward # World-space unit forward direction from the muzzle (or view forward fallback); nil when unreadable.
 function Player:weapon_muzzle_pos(slot) end
 
+---Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.
+---Realm: shared. Leaves behind: none.
+---@return table|nil # A table with weapon, fire_mode, mode, zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
+function Player:weapon_state() end
+
 ---A demon or any other AI actor.
 ---@class AI : Entity
 local AI = {}
@@ -1823,6 +1828,8 @@ function Node:fire(activator) end
 ---@field right integer Strafe right (positive) or left (negative), clamped to -127..127 when applied.
 ---@field up integer Up (positive) or down (negative) movement, clamped to -127..127 when applied.
 ---@field buttons integer Bitmask of the buttons held this frame; use cmd:held, cmd:set_button and cmd:clear_button to test and change single buttons.
+---@field pressed_buttons integer Bitmask of the buttons newly pressed on this frame; use cmd:pressed to test a single button.
+---@field released_buttons integer Bitmask of the buttons released on this frame; use cmd:released to test a single button.
 ---@field inhibited boolean True when the game is ignoring the player's input this frame.
 local UserCmd = {}
 
@@ -1831,6 +1838,18 @@ local UserCmd = {}
 ---@param button string|integer A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, TAUNT_0 to TAUNT_2; case does not matter, BUTTON_ prefix allowed) or a bitmask.
 ---@return boolean # True when any of the button's bits is held.
 function UserCmd:held(button) end
+
+---Returns true on the rising edge when the button is newly pressed this frame.
+---Realm: server. Leaves behind: none.
+---@param button string|integer A button name or bitmask, as for cmd:held.
+---@return boolean # True when any of the button's bits transitioned from up to down on this frame.
+function UserCmd:pressed(button) end
+
+---Returns true on the falling edge when the button is released this frame.
+---Realm: server. Leaves behind: none.
+---@param button string|integer A button name or bitmask, as for cmd:held.
+---@return boolean # True when any of the button's bits transitioned from down to up on this frame.
+function UserCmd:released(button) end
 
 ---Presses the button in this frame's input.
 ---Realm: server. Leaves behind: none.
@@ -1899,6 +1918,18 @@ function on.player_anim(key, handler) end
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(victim: Entity, hit: table): boolean|number|table|nil
 function on.before_damage(key, handler) end
+
+---Calls the handler once whenever any actor dies in the map, whether stock or modded.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(victim: Entity, info: table)
+function on.kill(key, handler) end
+
+---Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(projectile: Entity, info: table)
+function on.projectile_impact(key, handler) end
 
 ---Subscribes to an engine event on idClass::ProcessEventArgPtr with O(1) bitmask filtering; returning false suppresses execution.
 ---Realm: server. Handlers combine: filter.

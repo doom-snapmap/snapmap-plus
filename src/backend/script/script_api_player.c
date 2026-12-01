@@ -616,6 +616,28 @@ static int cmd_held(lua_State *L)
     return 1;
 }
 
+static int cmd_pressed(lua_State *L)
+{
+    uint32_t bit = check_btn_arg(L, 2, "cmd:pressed");
+    uint32_t mask;
+    lua_getfield(L, 1, "pressed_buttons");
+    mask = (uint32_t)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    lua_pushboolean(L, (mask & bit) != 0);
+    return 1;
+}
+
+static int cmd_released(lua_State *L)
+{
+    uint32_t bit = check_btn_arg(L, 2, "cmd:released");
+    uint32_t mask;
+    lua_getfield(L, 1, "released_buttons");
+    mask = (uint32_t)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    lua_pushboolean(L, (mask & bit) != 0);
+    return 1;
+}
+
 static int cmd_set_button(lua_State *L)
 {
     uint32_t bit = check_btn_arg(L, 2, "cmd:set_button");
@@ -648,10 +670,46 @@ static int cmd_clear_move(lua_State *L)
     return 0;
 }
 
+#define SH_PLAYER_INPUT_MAX_SLOTS 16
+
+typedef struct player_input_slot {
+    int      in_use;
+    uint32_t key;
+    uint32_t prev_buttons;
+} player_input_slot;
+
+static player_input_slot g_input_slots[SH_PLAYER_INPUT_MAX_SLOTS];
+
+static uint32_t input_key_for_handle(uint64_t ply_h)
+{
+    void *ent = sh_script_handle_entity((sh_script_handle)ply_h);
+    uint32_t sid = spawn_id_of_player(ent);
+    return sid != SH_SCRIPT_SPAWN_ID_NONE ? sid : (uint32_t)ply_h;
+}
+
+static player_input_slot *find_input_slot(uint32_t key, int create)
+{
+    int i, free_idx = -1;
+    for (i = 0; i < SH_PLAYER_INPUT_MAX_SLOTS; i++) {
+        if (g_input_slots[i].in_use) {
+            if (g_input_slots[i].key == key) return &g_input_slots[i];
+        } else if (free_idx < 0) {
+            free_idx = i;
+        }
+    }
+    if (!create || free_idx < 0) return NULL;
+    g_input_slots[free_idx].in_use = 1;
+    g_input_slots[free_idx].key = key;
+    g_input_slots[free_idx].prev_buttons = 0u;
+    return &g_input_slots[free_idx];
+}
+
 typedef struct ucmd_hook_ctx {
     sh_script_handle ply_h;
     int forward, right, up;
     uint32_t buttons;
+    uint32_t pressed_buttons;
+    uint32_t released_buttons;
     int inhibited;
 } ucmd_hook_ctx;
 
@@ -663,7 +721,9 @@ static int push_ucmd(lua_State *L, void *raw)
     lua_pushinteger(L, c->forward);   lua_setfield(L, -2, "forward");
     lua_pushinteger(L, c->right);     lua_setfield(L, -2, "right");
     lua_pushinteger(L, c->up);        lua_setfield(L, -2, "up");
-    lua_pushinteger(L, (lua_Integer)c->buttons); lua_setfield(L, -2, "buttons");
+    lua_pushinteger(L, (lua_Integer)c->buttons);          lua_setfield(L, -2, "buttons");
+    lua_pushinteger(L, (lua_Integer)c->pressed_buttons);  lua_setfield(L, -2, "pressed_buttons");
+    lua_pushinteger(L, (lua_Integer)c->released_buttons); lua_setfield(L, -2, "released_buttons");
     lua_pushboolean(L, c->inhibited); lua_setfield(L, -2, "inhibited");
     sh_script_api_fill(L, SH_API_NS_CMD);
     /* Keep reference in registry slot so consume_ucmd reads mutations back even if handler returns nil */
@@ -691,13 +751,23 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
                                     uint32_t *buttons, int *inhibited)
 {
     ucmd_hook_ctx ctx;
+    uint32_t raw_buttons, prev = 0u;
+    player_input_slot *islot;
     if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
-    ctx.ply_h     = (sh_script_handle)ply_h;
-    ctx.forward   = forward   ? *forward   : 0;
-    ctx.right     = right     ? *right     : 0;
-    ctx.up        = up        ? *up        : 0;
-    ctx.buttons   = buttons   ? *buttons   : 0;
-    ctx.inhibited = inhibited ? *inhibited : 0;
+    raw_buttons = buttons ? *buttons : 0u;
+    islot = find_input_slot(input_key_for_handle(ply_h), 1);
+    if (islot) {
+        prev = islot->prev_buttons;
+        islot->prev_buttons = raw_buttons;
+    }
+    ctx.ply_h            = (sh_script_handle)ply_h;
+    ctx.forward          = forward   ? *forward   : 0;
+    ctx.right            = right     ? *right     : 0;
+    ctx.up               = up        ? *up        : 0;
+    ctx.buttons          = raw_buttons;
+    ctx.pressed_buttons  = raw_buttons & ~prev;
+    ctx.released_buttons = prev & ~raw_buttons;
+    ctx.inhibited        = inhibited ? *inhibited : 0;
     sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_INPUT, push_ucmd, consume_ucmd, &ctx);
     if (forward)   *forward   = ctx.forward;
     if (right)     *right     = ctx.right;
@@ -731,8 +801,9 @@ void sh_script_player_3p_reset(void)
 
 void sh_script_player_reset(void)
 {
-    /* Clear all scripted 3P clip, root-motion, and decoupled body-yaw overrides
-     * unconditionally on map end / script stop so Vanilla Play never inherits them. */
+    /* Clear all scripted 3P clip, root-motion, decoupled body-yaw overrides, and
+     * per-player button-edge state unconditionally on map end / script stop. */
+    memset(g_input_slots, 0, sizeof g_input_slots);
     sh_script_player_3p_reset();
 }
 

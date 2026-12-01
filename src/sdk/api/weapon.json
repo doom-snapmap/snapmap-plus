@@ -118,6 +118,15 @@
       "doc": "Returns the world-space muzzle position and forward direction of the player's active first-person weapon."
     },
     {
+      "name": "weapon_state", "form": "method", "on": "player", "c": "l_weapon_state",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."
+    },
+    {
       "name": "weapon_deploy", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
@@ -156,7 +165,7 @@
         "args": [
           { "name": "player", "type": "player" },
           { "name": "weapon", "type": "string", "doc": "The full name of the weapon firing." },
-          { "name": "info", "type": "table", "doc": "A table with weapon, the same name as the second argument." }
+          { "name": "info", "type": "table", "doc": "A table with weapon (decl name), mode (\"primary\" or \"secondary\") and fire_mode (0 or 1)." }
         ],
         "returns": [
           { "type": "boolean|nil", "doc": "false stops the weapon's own firing and later handlers; anything else lets it fire." }

@@ -23,6 +23,8 @@ typedef enum sh_script_event_kind {
     SH_SCRIPT_EV_SIGNAL,    /* self fired the SnapMap event `text` (lower case, without SNAP_EVENT_); other = activator */
     SH_SCRIPT_EV_HIT,       /* self dealt damage to other; the remaining fields have the damage record's meaning */
     SH_SCRIPT_EV_WOUND,     /* self opened the gore node named by text */
+    SH_SCRIPT_EV_KILL,      /* any actor self died; other=attacker, third=inflictor, text=decl, extra[0]=damage_types, vec[0..2]=pos */
+    SH_SCRIPT_EV_PROJ_IMPACT,/* projectile self collided; other=owner, third=victim, text=decl, vec[0..2]=point, vec[3..5]=normal, extra=body/surf/feat */
     SH_SCRIPT_EV_REMOVED,
     SH_SCRIPT_EV_KINDS
 } sh_script_event_kind;
@@ -38,6 +40,7 @@ typedef struct sh_script_event {
     sh_script_handle self, other, third;
     float amount;
     float vec[6];                       /* damage: direction; death: origin at +3; projectile: origin, direction */
+    int32_t extra[3];                   /* hook-specific ints (kill: damage_types; proj_impact: body_id, surface_type, model_feature) */
     /* The two strings: a hook pushes its own (NULL is ""); the queue keeps a copy that a drained record owns until
      * sh_script_event_release. Never NULL in a drained record. */
     const char *text;

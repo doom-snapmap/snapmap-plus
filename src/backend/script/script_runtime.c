@@ -1332,16 +1332,15 @@ typedef struct shs_hook_req {
     int handled;
 } shs_hook_req;
 
-static int hook_dispatch_job(lua_State *L)
+static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
 {
-    shs_hook_req *rq = (shs_hook_req *)lua_touserdata(L, 1);
     shs_mod *m = shs_mod_of(L);
     int base = lua_gettop(L);
     int t_bucket, t_fns, t_order;
     lua_Integer i, n, write_i = 0;
 
-    if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS) != LUA_TTABLE) { lua_settop(L, base); return 0; }
-    if (lua_rawgeti(L, -1, rq->kind + 1) != LUA_TTABLE) { lua_settop(L, base); return 0; }
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS) != LUA_TTABLE) { lua_settop(L, base); return; }
+    if (lua_rawgeti(L, -1, rq->kind + 1) != LUA_TTABLE) { lua_settop(L, base); return; }
     t_bucket = lua_gettop(L);
     lua_getfield(L, t_bucket, "fns"); t_fns = lua_gettop(L);
     lua_getfield(L, t_bucket, "order"); t_order = lua_gettop(L);
@@ -1407,6 +1406,12 @@ static int hook_dispatch_job(lua_State *L)
         lua_rawseti(L, t_order, i);
     }
     lua_settop(L, base);
+}
+
+static int hook_dispatch_job(lua_State *L)
+{
+    shs_hook_req *rq = (shs_hook_req *)lua_touserdata(L, 1);
+    dispatch_hooks_on_state(L, rq);
     return 0;
 }
 
@@ -1504,6 +1509,21 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
     t_hook_depth--;
     if (!already_running) leave_run();
     return req.handled;
+}
+
+int sh_script_hook_post(int kind, const sh_script_event *ev)
+{
+    int hooks[64], n = 0, i;
+    if (!ev || kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT || !sh_script_hook_active(kind)) return 0;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_nmods && n < 64; i++) {
+        shs_mod *m = g_modv[i];
+        if (!m->in_map || m->status != SH_SCRIPT_RUNNING || m->hook < 0) continue;
+        if (m->hook_counts[kind] > 0) hooks[n++] = m->hook;
+    }
+    ReleaseSRWLockShared(&g_lock);
+    for (i = 0; i < n; i++) sh_script_queue_push(hooks[i], ev);
+    return n;
 }
 
 uint32_t sh_script_owner_thread(void)
@@ -2520,6 +2540,64 @@ static void input_missed(lua_State *L, shs_mod *m, const char *node)
     lua_settop(L, top);
 }
 
+static int push_kill_event(lua_State *L, void *raw)
+{
+    const sh_script_event *ev = (const sh_script_event *)raw;
+    sh_script_push_entity(L, ev->self);
+    lua_createtable(L, 0, 5);
+    if (ev->other) {
+        sh_script_push_entity(L, ev->other);
+        lua_setfield(L, -2, "attacker");
+    }
+    if (ev->third) {
+        sh_script_push_entity(L, ev->third);
+        lua_setfield(L, -2, "inflictor");
+    }
+    if (ev->text && ev->text[0]) {
+        lua_pushstring(L, ev->text);
+        lua_setfield(L, -2, "damage");
+    }
+    lua_pushinteger(L, (lua_Integer)ev->extra[0]);
+    lua_setfield(L, -2, "damage_types");
+    if (ev->flags & SH_SCRIPT_EVF_VEC) {
+        push_vec3(L, ev->vec);
+        lua_setfield(L, -2, "pos");
+    }
+    return 2;
+}
+
+static int push_proj_impact_event(lua_State *L, void *raw)
+{
+    const sh_script_event *ev = (const sh_script_event *)raw;
+    sh_script_push_entity(L, ev->self);
+    lua_createtable(L, 0, 8);
+    if (ev->text && ev->text[0]) {
+        lua_pushstring(L, ev->text);
+        lua_setfield(L, -2, "decl");
+    }
+    if (ev->other) {
+        sh_script_push_entity(L, ev->other);
+        lua_setfield(L, -2, "owner");
+    }
+    if (ev->third) {
+        sh_script_push_entity(L, ev->third);
+        lua_setfield(L, -2, "victim");
+    }
+    if (ev->flags & SH_SCRIPT_EVF_VEC) {
+        push_vec3(L, ev->vec);
+        lua_setfield(L, -2, "point");
+        push_vec3(L, ev->vec + 3);
+        lua_setfield(L, -2, "normal");
+    }
+    lua_pushinteger(L, (lua_Integer)ev->extra[0]);
+    lua_setfield(L, -2, "body_id");
+    lua_pushinteger(L, (lua_Integer)ev->extra[1]);
+    lua_setfield(L, -2, "surface_type");
+    lua_pushinteger(L, (lua_Integer)ev->extra[2]);
+    lua_setfield(L, -2, "model_feature");
+    return 2;
+}
+
 /* Job: deliver one queued record. */
 static int job_event(lua_State *L)
 {
@@ -2542,6 +2620,18 @@ static int job_event(lua_State *L)
         sh_script_push_entity(L, ev->other);
         at = lua_gettop(L) - 1;
         if (push_handlers(L, "signal", event)) call_list(L, lua_gettop(L), at, 2);
+        lua_settop(L, base);
+        return 0;
+    }
+    if (ev->kind == SH_SCRIPT_EV_KILL) {
+        shs_hook_req rq = { SH_SCRIPT_HOOK_KILL, push_kill_event, NULL, (void *)ev, 0 };
+        dispatch_hooks_on_state(L, &rq);
+        lua_settop(L, base);
+        return 0;
+    }
+    if (ev->kind == SH_SCRIPT_EV_PROJ_IMPACT) {
+        shs_hook_req rq = { SH_SCRIPT_HOOK_PROJECTILE_IMPACT, push_proj_impact_event, NULL, (void *)ev, 0 };
+        dispatch_hooks_on_state(L, &rq);
         lua_settop(L, base);
         return 0;
     }
