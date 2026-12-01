@@ -32,11 +32,31 @@
 #define SH_MR_WEAPON_INSPECTOR         "generated/decls/snappropertyinspector_inventorydecl/weapon_inspector.decl"
 #define SH_MR_WEAPON_SPAWNER_INSPECTOR "generated/decls/snappropertyinspector_spawnerpair/weapon_spawner_inspector.decl"
 
+/* The 12 SnapMap universal ammo pickup tables (propUniversalAmmo) composed from active weapon mods' custom ammo decls. */
+#define SH_MR_UNIVERSAL_AMMO_COUNT 12
+extern const char *const SH_MR_UNIVERSAL_AMMO_TABLES[SH_MR_UNIVERSAL_AMMO_COUNT];
+
+/* Generic ammo pool categories inferred from clipType / ammo decl metadata. */
+#define SH_MR_AMMO_POOL_OTHER  0
+#define SH_MR_AMMO_POOL_SHELL  1
+#define SH_MR_AMMO_POOL_BULLET 2
+#define SH_MR_AMMO_POOL_CELL   3
+#define SH_MR_AMMO_POOL_ROCKET 4
+#define SH_MR_AMMO_POOL_FUEL   5
+#define SH_MR_AMMO_POOL_BFG    6
+
+typedef struct sh_mr_ammo_item {
+    const char *ammo_type;   /* exact ammo decl name */
+    int         count;       /* > 0 writes count = <N>; */
+    int         bonus_count; /* > 0 writes bonusCount = <B>; */
+} sh_mr_ammo_item;
+
 /* sh_mr_decl.score (decl kind): */
 #define SH_MR_DECL_ENCOUNTER   0
 #define SH_MR_DECL_SCORE       1
 #define SH_MR_DECL_WEAPON      2
 #define SH_MR_DECL_WEAPON_INSP 3
+#define SH_MR_DECL_AMMO        4
 
 #define SH_MR_CLASH_SOURCES 8
 
@@ -75,8 +95,9 @@ typedef struct sh_mr_source {
     const char *who;           /* the mod's name, for lines */
     const char *edits;         /* its product block's "edits" (JSON array), or NULL */
     size_t edits_len;
-    const sh_mr_decl *decls;   /* its encounters and scores (the conductor's bit rewrite) */
+    const sh_mr_decl *decls;   /* its encounters, scores, weapons and ammo decls */
     int ndecls;
+    int editor_only;           /* 1 for undeclared editor-time bundles (family/picker preview only, not Play ammo) */
     int (*entity_unavailable)(void *context, const char *name);
     void (*single_actor)(void *context, int encounter, const char *actor);
     void *context;
@@ -214,6 +235,12 @@ char *sh_modregistry_append_weapons(const char *text, size_t len, const sh_mr_we
  * entityStatic; empty entityPinata falls back to entityStatic). Malloc'd; NULL when nothing was added. */
 char *sh_modregistry_append_weapon_spawners(const char *text, size_t len, const sh_mr_weapon *weapons, int n,
                                             size_t *out_len);
+/* Infer generic SH_MR_AMMO_POOL_* category from a clipType, sharedAmmoPoolDecl, ammoType, or stock parent hint. */
+int   sh_modregistry_ammo_pool_from_hint(const char *hint);
+/* `text` (propUniversalAmmo decl) with `items[0..n)` appended to edit/ammoItems (deduplicated by exact ammoType;
+ * inserts or raises `num`). Malloc'd; NULL when nothing was added. */
+char *sh_modregistry_append_universal_ammo(const char *text, size_t len, const sh_mr_ammo_item *items, int n,
+                                           size_t *out_len);
 
 /* ------------------------------------------------------------ choices --- */
 

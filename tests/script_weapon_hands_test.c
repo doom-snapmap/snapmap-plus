@@ -74,10 +74,13 @@ typedef struct fake_ent {
     char active_perks[8][128];
     int  nactive_perks;
     int  defer_noninstant_swap;
+    int  fail_ammo_for;
     int  ammo_for_calls;
     char last_ammo_for_wep[128];
     int  last_ammo_for_clip;
     int  last_ammo_for_reserve;
+    float hp;
+    int   report_hp;
 } fake_ent;
 
 static fake_ent g_ents[4];
@@ -237,6 +240,7 @@ static int w_set_ammo_for(void *e, const char *wep_decl, const char *ammo_name, 
 {
     fake_ent *f = (fake_ent *)e;
     if (!f || !wep_decl || !wep_decl[0] || amount < 0) return 0;
+    if (f->fail_ammo_for) return 0;
     f->ammo_for_calls++;
     strncpy_s(f->last_ammo_for_wep, sizeof f->last_ammo_for_wep, wep_decl, _TRUNCATE);
     if (ammo_name && !_stricmp(ammo_name, "reserve")) f->last_ammo_for_reserve = amount;
@@ -1225,6 +1229,88 @@ static void run_inventory_perk_swap_hud_tests(const sh_script_source *src)
     g_src_b = NULL;
 }
 
+static int f_event(void *e, const char *name, const sh_script_earg *args, int nargs, sh_script_earg *ret, int post)
+{
+    fake_ent *f = (fake_ent *)e;
+    (void)args; (void)nargs; (void)post;
+    if (!f || !name || !ret || !f->report_hp) return 0;
+    if (!strcmp(name, "getPlayerHealth")) {
+        ret->type = 'f';
+        ret->f = f->hp;
+        return 1;
+    }
+    if (!strcmp(name, "getPlayerMaxHealth")) {
+        ret->type = 'f';
+        ret->f = 100.0f;
+        return 1;
+    }
+    return 0;
+}
+
+static const char *k_zero_ammo_swap_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    local ply = players()[1]\n"
+    "    assert(ply ~= nil)\n"
+    "    assert(ply:set_weapon_ammo(0) == true)\n"
+    "    assert(ply:set_weapon_ammo(0, 'reserve') == true)\n"
+    "    -- 1. Instant swap with 0 ammo must preserve 0 (not refill to max)\n"
+    "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_pb'), {\n"
+    "        preserve_ammo = true, instant = true\n"
+    "    }) == true)\n"
+    "    local cnt, mx, res = ply:weapon_ammo()\n"
+    "    assert(cnt == 0 and res == 0, 'zero ammo instant swap leaked: ' .. tostring(cnt))\n"
+    "    -- 2. Deferred swap where set_weapon_ammo_for fails must defer and still write 0 on equip\n"
+    "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_mm'), {\n"
+    "        preserve_ammo = true, instant = false\n"
+    "    }) == true)\n"
+    "end)\n";
+
+static const char *k_dead_swap_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    local ply = players()[1]\n"
+    "    assert(ply ~= nil)\n"
+    "    assert(ply:swap_weapon_variant(native('weapon/player/heavy_cannon_pb'), {\n"
+    "        preserve_ammo = true, instant = true\n"
+    "    }) == false, 'dead player must not swap weapon variants')\n"
+    "end)\n";
+
+static void run_zero_ammo_and_dead_swap_tests(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "weap_edge", "Weapon Edge Test" };
+
+    /* 1. Zero-ammo instant + deferred fallback swap (defers even when set_weapon_ammo_for works) */
+    init_fake_world();
+    g_ents[0].defer_noninstant_swap = 1;
+    g_src = k_zero_ammo_swap_script;
+    CHECK(sh_script_map_start(&mod, 1, src, 700, 0.0) == 1);
+    sh_script_tick(1.0, 0.016);
+    CHECK(sh_script_status("weap_edge") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[0].clip_ammo == 0);
+    CHECK(g_ents[0].ammo_for_calls == 0);
+    CHECK(sh_script_weapon_pending_swaps() == 1);
+
+    /* Simulate engine completing bringup with a full clip (30) -> tick must restore 0 */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon_mm");
+    g_ents[0].clip_ammo = g_ents[0].clip_max;
+    sh_script_tick(1.1, 0.016);
+    CHECK(sh_script_weapon_pending_swaps() == 0);
+    CHECK(g_ents[0].clip_ammo == 0);
+    sh_script_map_end();
+
+    /* 2. Dead player swap guard */
+    init_fake_world();
+    g_ents[0].report_hp = 1;
+    g_ents[0].hp = 0.0f;
+    g_src = k_dead_swap_script;
+    CHECK(sh_script_map_start(&mod, 1, src, 710, 0.0) == 1);
+    sh_script_tick(1.0, 0.016);
+    CHECK(sh_script_status("weap_edge") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[0].swap_count == 0);
+    sh_script_map_end();
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -1253,6 +1339,7 @@ int main(void)
     eng.origin = f_origin;
     eng.game_time_ms = f_game_time_ms;
     eng.trace = f_trace;
+    eng.event = f_event;
 
     weng.active_weapon = w_active;
     weng.give_weapon = w_give;
@@ -1291,6 +1378,7 @@ int main(void)
     run_lua_kit_tests(&src);
     run_seams_tests(&src);
     run_inventory_perk_swap_hud_tests(&src);
+    run_zero_ammo_and_dead_swap_tests(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

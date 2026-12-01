@@ -23,6 +23,21 @@ const char *const SH_MR_GROWN_LISTS[SH_MR_GROWN_LIST_COUNT] = {
     "generated/decls/snappropertyinspector_whitelistencounterdecllist/boss_encounters_white_list_list_inspector.decl",
 };
 
+const char *const SH_MR_UNIVERSAL_AMMO_TABLES[SH_MR_UNIVERSAL_AMMO_COUNT] = {
+    "generated/decls/propuniversalammo/coop/ammopickup_small.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_med.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_single.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_shell.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_shell_10.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_bullet.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_bullet_20.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_cell.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_cell_30.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_rocket.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_fuel.decl",
+    "generated/decls/propuniversalammo/coop/ammopickup_bfg.decl",
+};
+
 /* spawnAIType_t, 13954591 (reference/enumvals_schema.json; the four readers
  * of an AI's type treat it as 32 bits). */
 static const struct { const char *name; unsigned bit; } MR_SPAWN_FLAGS[] = {
@@ -847,6 +862,143 @@ char *sh_modregistry_append_weapon_spawners(const char *text, size_t len, const 
     return mr_done(&b, out_len);
 }
 
+/* ------------------------------------------------------------------ universal ammo composition */
+
+static int mr_contains_ci(const char *hay, const char *needle)
+{
+    size_t hl, nl, i;
+    if (!hay || !needle) return 0;
+    nl = strlen(needle);
+    if (!nl) return 1;
+    hl = strlen(hay);
+    if (nl > hl) return 0;
+    for (i = 0; i + nl <= hl; ++i) {
+        if (!_strnicmp(hay + i, needle, nl)) return 1;
+    }
+    return 0;
+}
+
+int sh_modregistry_ammo_pool_from_hint(const char *hint)
+{
+    if (!hint || !hint[0]) return SH_MR_AMMO_POOL_OTHER;
+    if (mr_contains_ci(hint, "bfg")) return SH_MR_AMMO_POOL_BFG;
+    if (mr_contains_ci(hint, "chainsaw") || mr_contains_ci(hint, "fuel")) return SH_MR_AMMO_POOL_FUEL;
+    if (mr_contains_ci(hint, "shotgun") || mr_contains_ci(hint, "shell") ||
+        mr_contains_ci(hint, "12gauge") || mr_contains_ci(hint, "double_barrel"))
+        return SH_MR_AMMO_POOL_SHELL;
+    if (mr_contains_ci(hint, "rocket")) return SH_MR_AMMO_POOL_ROCKET;
+    if (mr_contains_ci(hint, "cell") || mr_contains_ci(hint, "plasma") ||
+        mr_contains_ci(hint, "gauss") || mr_contains_ci(hint, "lightning") ||
+        mr_contains_ci(hint, "vortex") || mr_contains_ci(hint, "flare") ||
+        mr_contains_ci(hint, "static_cannon") || mr_contains_ci(hint, "static_rifle") ||
+        mr_contains_ci(hint, "sniper"))
+        return SH_MR_AMMO_POOL_CELL;
+    if (mr_contains_ci(hint, "bullet") || mr_contains_ci(hint, "pistol") ||
+        mr_contains_ci(hint, "ammoclip_mg") || mr_contains_ci(hint, "mg_") ||
+        mr_contains_ci(hint, "chaingun") || mr_contains_ci(hint, "assault") ||
+        mr_contains_ci(hint, "repeater") || mr_contains_ci(hint, "killburst") ||
+        mr_contains_ci(hint, "smg"))
+        return SH_MR_AMMO_POOL_BULLET;
+    return SH_MR_AMMO_POOL_OTHER;
+}
+
+char *sh_modregistry_append_universal_ammo(const char *text, size_t len, const sh_mr_ammo_item *items, int n,
+                                           size_t *out_len)
+{
+    size_t open, close, pos, line_start, num_at = 0, num_len = 0;
+    int count = 0, max_idx = -1, added = 0, k, num = -1, depth = 0, base_idx;
+    char indent[64];
+    mr_buf b = { NULL, 0, 0, 0 }, block = { NULL, 0, 0, 0 };
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text || !items || n <= 0 || !mr_find_block(text, len, 0, len, "ammoItems", 2, &open, &close)) return NULL;
+    indent[0] = 0;
+    pos = open + 1;
+    for (;;) {
+        mr_tok t = mr_next(text, close, &pos);
+        if (t.kind == MT_END) break;
+        if (t.kind == MT_LB) { depth++; }
+        else if (t.kind == MT_RB) { if (depth > 0) depth--; }
+        else if (depth == 0) {
+            if (t.kind == MT_WORD && prev.kind == MT_EQ && mr_word_is(text, &prev2, "num")) {
+                num_at = t.at;
+                num_len = t.n;
+                num = atoi(text + t.at);
+            }
+            if (t.kind == MT_WORD && t.n > 5 && !_strnicmp(text + t.at, "item[", 5)) {
+                int idx = atoi(text + t.at + 5);
+                size_t s = t.at;
+                count++;
+                if (idx > max_idx) max_idx = idx;
+                while (s > open && text[s - 1] != '\n') s--;
+                if (t.at - s < sizeof indent) { memcpy(indent, text + s, t.at - s); indent[t.at - s] = 0; }
+            }
+        }
+        prev2 = prev;
+        prev = t;
+    }
+    if (!indent[0]) {
+        size_t s = close;
+        while (s > open && text[s - 1] != '\n') s--;
+        if (close - s + 1 < sizeof indent) {
+            memcpy(indent, text + s, close - s);
+            indent[close - s] = '\t';
+            indent[close - s + 1] = 0;
+        }
+    }
+    line_start = close;
+    while (line_start > open && text[line_start - 1] != '\n') line_start--;
+    for (pos = line_start; pos < close; ++pos)
+        if (text[pos] != ' ' && text[pos] != '\t') { line_start = close; break; }
+    base_idx = (num >= 0) ? ((max_idx + 1 > num) ? (max_idx + 1) : num)
+                          : ((max_idx + 1 > count) ? (max_idx + 1) : count);
+    for (k = 0; k < n; ++k) {
+        const char *at_name = items[k].ammo_type;
+        size_t l = at_name ? strlen(at_name) : 0, at;
+        int held = 0, d;
+        char line[768];
+        if (!l) continue;
+        for (at = open; at + l + 2 <= close && !held; ++at)
+            held = text[at] == '"' && text[at + l + 1] == '"' && !_strnicmp(text + at + 1, at_name, l);
+        for (d = 0; d < k && !held; ++d)
+            held = items[d].ammo_type && !_stricmp(items[d].ammo_type, at_name);
+        if (held) continue;
+        _snprintf_s(line, sizeof line, _TRUNCATE, "%sitem[%d] = {\n%s\tammoType = \"%s\";\n",
+                    indent, base_idx + added, indent, at_name);
+        mr_puts(&block, line);
+        if (items[k].count > 0) {
+            _snprintf_s(line, sizeof line, _TRUNCATE, "%s\tcount = %d;\n", indent, items[k].count);
+            mr_puts(&block, line);
+        }
+        if (items[k].bonus_count > 0) {
+            _snprintf_s(line, sizeof line, _TRUNCATE, "%s\tbonusCount = %d;\n", indent, items[k].bonus_count);
+            mr_puts(&block, line);
+        }
+        _snprintf_s(line, sizeof line, _TRUNCATE, "%s}\n", indent);
+        mr_puts(&block, line);
+        added++;
+    }
+    if (!added || block.oom) { free(block.p); return NULL; }
+    if (num_at && num_at < line_start) {
+        char nb[16];
+        _snprintf_s(nb, sizeof nb, _TRUNCATE, "%d", base_idx + added);
+        mr_put(&b, text, num_at);
+        mr_puts(&b, nb);
+        mr_put(&b, text + num_at + num_len, line_start - (num_at + num_len));
+    } else {
+        /* Some stock tables (e.g. ammopickup_single.decl) inherit num from their parent
+         * without writing num locally; emit num explicitly so the engine parses new items. */
+        char nline[96];
+        _snprintf_s(nline, sizeof nline, _TRUNCATE, "\n%snum = %d;", indent, base_idx + added);
+        mr_put(&b, text, open + 1);
+        mr_puts(&b, nline);
+        mr_put(&b, text + open + 1, line_start - (open + 1));
+    }
+    mr_put(&b, block.p, block.n);
+    free(block.p);
+    mr_put(&b, text + line_start, len - line_start);
+    return mr_done(&b, out_len);
+}
+
 /* ------------------------------------------------------------------ generation */
 
 static void mr_line(sh_mr_result *r, const char *fmt, ...)
@@ -1494,6 +1646,295 @@ done:
     return ok;
 }
 
+typedef struct mr_ammo_rec {
+    char *name;
+    int   pool;
+    int   capacity;
+} mr_ammo_rec;
+
+static int mr_decl_int_range(const char *text, size_t from, size_t to, const char *key, int *out)
+{
+    size_t pos = from;
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (!text || !key || !out || from >= to) return 0;
+    for (;;) {
+        mr_tok k = mr_next(text, to, &pos);
+        if (k.kind == MT_END) return 0;
+        if (k.kind == MT_WORD && prev.kind == MT_EQ && mr_word_is(text, &prev2, key)) {
+            char nb[32];
+            size_t n = k.n < sizeof nb - 1 ? k.n : sizeof nb - 1;
+            memcpy(nb, text + k.at, n);
+            nb[n] = 0;
+            if ((nb[0] >= '0' && nb[0] <= '9') || (nb[0] == '-' && nb[1] >= '0' && nb[1] <= '9')) {
+                *out = atoi(nb);
+                return 1;
+            }
+        }
+        prev2 = prev;
+        prev = k;
+    }
+}
+
+static int mr_decl_str_range(const char *text, size_t from, size_t to, const char *key, char *buf, size_t cap)
+{
+    size_t pos = from;
+    mr_tok prev = { MT_END, 0, 0 }, prev2 = { MT_END, 0, 0 };
+    if (buf && cap) buf[0] = 0;
+    if (!text || !key || !buf || !cap || from >= to) return 0;
+    for (;;) {
+        mr_tok k = mr_next(text, to, &pos);
+        if (k.kind == MT_END) return 0;
+        if (k.kind == MT_STR && prev.kind == MT_EQ && mr_word_is(text, &prev2, key)) {
+            size_t n = k.n >= 2 ? k.n - 2 : 0;
+            if (n >= cap) n = cap - 1;
+            memcpy(buf, text + k.at + 1, n);
+            buf[n] = 0;
+            return 1;
+        }
+        prev2 = prev;
+        prev = k;
+    }
+}
+
+static const sh_mr_decl *mr_find_ammo_decl(const sh_mr_source *s, const char *ammo_name)
+{
+    int d;
+    if (!s || !ammo_name || !ammo_name[0]) return NULL;
+    for (d = 0; d < s->ndecls; ++d) {
+        if (s->decls[d].score == SH_MR_DECL_AMMO && s->decls[d].name &&
+            !_stricmp(s->decls[d].name, ammo_name))
+            return &s->decls[d];
+    }
+    return NULL;
+}
+
+static int mr_ammo_rec_add(mr_ammo_rec **recs, int *nrecs, const sh_mr_source *s,
+                           const char *ammo_name, int pool, int cap_hint)
+{
+    const sh_mr_decl *ad;
+    int i, cap = cap_hint > 0 ? cap_hint : 0;
+    if (!ammo_name || !ammo_name[0]) return 1;
+    ad = mr_find_ammo_decl(s, ammo_name);
+    if (ad && ad->text) {
+        int val = 0;
+        char hint[256] = "";
+        if (mr_decl_int_range(ad->text, 0, ad->len, "maxCount", &val) && val > 0) cap = val;
+        else if (!cap && mr_decl_int_range(ad->text, 0, ad->len, "count", &val) && val > 0) cap = val;
+        if (pool == SH_MR_AMMO_POOL_OTHER &&
+            sh_modregistry_decl_string(ad->text, ad->len, "ammoType", hint, sizeof hint))
+            pool = sh_modregistry_ammo_pool_from_hint(hint);
+        if (pool == SH_MR_AMMO_POOL_OTHER &&
+            sh_modregistry_decl_string(ad->text, ad->len, "sharedAmmoPoolDecl", hint, sizeof hint))
+            pool = sh_modregistry_ammo_pool_from_hint(hint);
+        if (pool == SH_MR_AMMO_POOL_OTHER &&
+            sh_modregistry_decl_string(ad->text, ad->len, "inherit", hint, sizeof hint))
+            pool = sh_modregistry_ammo_pool_from_hint(hint);
+    }
+    if (pool == SH_MR_AMMO_POOL_OTHER) pool = sh_modregistry_ammo_pool_from_hint(ammo_name);
+    for (i = 0; i < *nrecs; ++i) {
+        if (!_stricmp((*recs)[i].name, ammo_name)) {
+            if ((*recs)[i].pool == SH_MR_AMMO_POOL_OTHER && pool != SH_MR_AMMO_POOL_OTHER)
+                (*recs)[i].pool = pool;
+            if ((*recs)[i].capacity <= 0 && cap > 0)
+                (*recs)[i].capacity = cap;
+            return 1;
+        }
+    }
+    if (!mr_grow((void **)recs, *nrecs, sizeof **recs)) return 0;
+    (*recs)[*nrecs].name = mr_strdup(ammo_name);
+    if (!(*recs)[*nrecs].name) return 0;
+    (*recs)[*nrecs].pool = pool;
+    (*recs)[*nrecs].capacity = cap;
+    (*nrecs)++;
+    return 1;
+}
+
+static int mr_collect_weapon_ammo(const sh_mr_source *src, int n, mr_ammo_rec **out_recs, int *out_n)
+{
+    mr_ammo_rec *recs = NULL;
+    int nrecs = 0, s, d;
+    *out_recs = NULL;
+    *out_n = 0;
+    for (s = 0; s < n; ++s) {
+        if (src[s].editor_only) continue;
+        for (d = 0; d < src[s].ndecls; ++d) {
+            const sh_mr_decl *wd = &src[s].decls[d];
+            char init_ammo[512] = "", hint[256] = "";
+            char first_clip_ammo[512] = "", first_clip_type[128] = "";
+            int first_clip_size = 0, init_clip_size = 0;
+            int wpool = SH_MR_AMMO_POOL_OTHER, init_pool = SH_MR_AMMO_POOL_OTHER;
+            size_t vopen = 0, vclose = 0;
+            if (wd->score != SH_MR_DECL_WEAPON || !wd->text) continue;
+            if (sh_modregistry_decl_string(wd->text, wd->len, "snapWeaponFamily", hint, sizeof hint))
+                wpool = sh_modregistry_ammo_pool_from_hint(hint);
+            if (wpool == SH_MR_AMMO_POOL_OTHER &&
+                sh_modregistry_decl_string(wd->text, wd->len, "weaponAnimSet", hint, sizeof hint))
+                wpool = sh_modregistry_ammo_pool_from_hint(hint);
+            if (wpool == SH_MR_AMMO_POOL_OTHER &&
+                sh_modregistry_decl_string(wd->text, wd->len, "killStat", hint, sizeof hint))
+                wpool = sh_modregistry_ammo_pool_from_hint(hint);
+            if (wpool == SH_MR_AMMO_POOL_OTHER &&
+                sh_modregistry_decl_string(wd->text, wd->len, "inherit", hint, sizeof hint))
+                wpool = sh_modregistry_ammo_pool_from_hint(hint);
+            (void)sh_modregistry_decl_string(wd->text, wd->len, "initialAmmoDecl", init_ammo, sizeof init_ammo);
+
+            if (mr_find_block(wd->text, wd->len, 0, wd->len, "validAmmoClips", 2, &vopen, &vclose)) {
+                size_t pos = vopen + 1;
+                int depth = 0, item_idx = 0;
+                size_t item_open = 0;
+                for (;;) {
+                    mr_tok tk = mr_next(wd->text, vclose, &pos);
+                    if (tk.kind == MT_END) break;
+                    if (tk.kind == MT_LB) {
+                        if (++depth == 1) item_open = tk.at + 1;
+                    } else if (tk.kind == MT_RB && depth > 0) {
+                        if (--depth == 0) {
+                            char adecl[512] = "", ctype[128] = "";
+                            int csize = 0, cpool;
+                            (void)mr_decl_str_range(wd->text, item_open, tk.at, "validAmmoDecl", adecl, sizeof adecl);
+                            (void)mr_decl_str_range(wd->text, item_open, tk.at, "clipType", ctype, sizeof ctype);
+                            (void)mr_decl_int_range(wd->text, item_open, tk.at, "clipSize", &csize);
+                            cpool = sh_modregistry_ammo_pool_from_hint(ctype);
+                            if (item_idx == 0 && adecl[0]) {
+                                strncpy_s(first_clip_ammo, sizeof first_clip_ammo, adecl, _TRUNCATE);
+                                strncpy_s(first_clip_type, sizeof first_clip_type, ctype, _TRUNCATE);
+                                first_clip_size = csize;
+                            }
+                            if (init_ammo[0] && adecl[0] && !_stricmp(init_ammo, adecl)) {
+                                if (cpool != SH_MR_AMMO_POOL_OTHER) init_pool = cpool;
+                                if (csize > 0) init_clip_size = csize;
+                            }
+                            item_idx++;
+                        }
+                    }
+                }
+            }
+
+            /* Register fireMode 0's primary ammo decl (initialAmmoDecl, else validAmmoClips[0]).
+             * Per idWeapon::AddAmmoToClip, matching fireMode 0 mirrors refills to fireMode 1. */
+            if (init_ammo[0]) {
+                int pool = (init_pool != SH_MR_AMMO_POOL_OTHER) ? init_pool :
+                           (first_clip_type[0] ? sh_modregistry_ammo_pool_from_hint(first_clip_type) : wpool);
+                if (pool == SH_MR_AMMO_POOL_OTHER) pool = wpool;
+                if (!mr_ammo_rec_add(&recs, &nrecs, &src[s], init_ammo, pool,
+                                     init_clip_size > 0 ? init_clip_size : first_clip_size))
+                    goto oom;
+            } else if (first_clip_ammo[0]) {
+                int pool = sh_modregistry_ammo_pool_from_hint(first_clip_type);
+                if (pool == SH_MR_AMMO_POOL_OTHER) pool = wpool;
+                if (!mr_ammo_rec_add(&recs, &nrecs, &src[s], first_clip_ammo, pool, first_clip_size))
+                    goto oom;
+            }
+        }
+    }
+    *out_recs = recs;
+    *out_n = nrecs;
+    return 1;
+oom:
+    for (s = 0; s < nrecs; ++s) free(recs[s].name);
+    free(recs);
+    return 0;
+}
+
+static int mr_ammo_default_cap(int pool)
+{
+    switch (pool) {
+        case SH_MR_AMMO_POOL_SHELL:  return 20;
+        case SH_MR_AMMO_POOL_BULLET: return 100;
+        case SH_MR_AMMO_POOL_CELL:   return 100;
+        case SH_MR_AMMO_POOL_ROCKET: return 15;
+        case SH_MR_AMMO_POOL_FUEL:   return 7;
+        case SH_MR_AMMO_POOL_BFG:    return 3;
+        default:                     return 20;
+    }
+}
+
+static int mr_compose_universal_ammo_target(const char *request, const char *base, size_t blen,
+                                            const mr_ammo_rec *recs, int nrecs,
+                                            char **out_text, size_t *out_len)
+{
+    sh_mr_ammo_item *items;
+    int i, m = 0, table_idx = -1;
+    *out_text = NULL;
+    *out_len = 0;
+    if (!request || !base || !recs || nrecs <= 0) return 1;
+    for (i = 0; i < SH_MR_UNIVERSAL_AMMO_COUNT; ++i) {
+        if (!_stricmp(request, SH_MR_UNIVERSAL_AMMO_TABLES[i])) { table_idx = i; break; }
+    }
+    if (table_idx < 0) return 1;
+    items = (sh_mr_ammo_item *)calloc((size_t)nrecs, sizeof *items);
+    if (!items) return 0;
+    for (i = 0; i < nrecs; ++i) {
+        int cap = recs[i].capacity > 0 ? recs[i].capacity : mr_ammo_default_cap(recs[i].pool);
+        int want = 0, cnt = 1, bonus = 0;
+        switch (table_idx) {
+            case 0: /* small */
+                want = 1;
+                cnt = cap / 4;
+                if (cnt < 1) cnt = 1;
+                break;
+            case 1: /* med */
+                want = 1;
+                cnt = (cap + 1) / 2;
+                if (cnt < 1) cnt = 1;
+                if (recs[i].pool == SH_MR_AMMO_POOL_BFG) bonus = 1;
+                break;
+            case 2: /* single */
+                want = 1;
+                cnt = 1;
+                break;
+            case 3: /* shell */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_SHELL);
+                cnt = 1;
+                break;
+            case 4: /* shell_10 */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_SHELL);
+                cnt = 10;
+                break;
+            case 5: /* bullet */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_BULLET);
+                cnt = 1;
+                break;
+            case 6: /* bullet_20 */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_BULLET);
+                cnt = 20;
+                break;
+            case 7: /* cell */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_CELL);
+                cnt = 1;
+                break;
+            case 8: /* cell_30 */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_CELL);
+                cnt = 30;
+                break;
+            case 9: /* rocket */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_ROCKET);
+                cnt = 1;
+                break;
+            case 10: /* fuel */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_FUEL);
+                cnt = 1;
+                break;
+            case 11: /* bfg */
+                want = (recs[i].pool == SH_MR_AMMO_POOL_BFG);
+                cnt = 1;
+                break;
+            default:
+                break;
+        }
+        if (!want) continue;
+        items[m].ammo_type = recs[i].name;
+        items[m].count = cnt;
+        items[m].bonus_count = bonus;
+        m++;
+    }
+    if (m > 0) {
+        *out_text = sh_modregistry_append_universal_ammo(base, blen, items, m, out_len);
+    }
+    free(items);
+    return 1;
+}
+
 int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_target *targets, int ntargets,
                                const sh_mr_choice *choices, int nchoices, const char *const *grown, int ngrown,
                                const sh_mr_weapon *grown_weapons, int ngrown_weapons, sh_mr_result *out)
@@ -1501,6 +1942,8 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
     sh_dt_source *ds = NULL;
     sh_dt_choice *dc = NULL;
     char **rewritten = NULL;   /* per source: its edits with the assigned types (malloc'd), or NULL */
+    mr_ammo_rec *ammo_recs = NULL;
+    int nammo_recs = 0;
     int i, k;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
@@ -1508,6 +1951,7 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
     out->nsources = n > 0 ? n : 0;
     if (n > 0 && src && !mr_weapon_families(src, n, out)) goto oom;
     if (ntargets <= 0) return 1;
+    if (n > 0 && src && !mr_collect_weapon_ammo(src, n, &ammo_recs, &nammo_recs)) goto oom;
     out->text = (char **)calloc((size_t)ntargets, sizeof(char *));
     out->len = (size_t *)calloc((size_t)ntargets, sizeof(size_t));
     out->used = (unsigned char **)calloc((size_t)ntargets, sizeof(unsigned char *));
@@ -1611,6 +2055,23 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
                 free(game);
             }
         }
+        if (nammo_recs > 0) {
+            size_t glen = 0;
+            const char *base = out->text[k] ? out->text[k] : targets[k].text;
+            size_t blen = out->text[k] ? out->len[k] : targets[k].len;
+            char *g = NULL;
+            if (!mr_compose_universal_ammo_target(targets[k].request, base, blen, ammo_recs, nammo_recs, &g, &glen))
+                goto oom;
+            if (g) {
+                char *game = sh_dt_game_name(targets[k].request);
+                free(out->text[k]);
+                out->text[k] = g;
+                out->len[k] = glen;
+                mr_line(out, "%s: composed custom weapon ammo (%d decl(s) scanned)",
+                        game ? game : targets[k].request, nammo_recs);
+                free(game);
+            }
+        }
         if (grown && out->nentries && !_stricmp(targets[k].request, SH_MR_FLAG_PICKER) &&
             !mr_grow_flags(out, src, k, targets)) goto oom;
         if (!out->text[k]) continue;
@@ -1624,12 +2085,16 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
                     out->len[k], srcs, srcs == 1 ? "" : "s");
         }
     }
+    for (i = 0; i < nammo_recs; ++i) free(ammo_recs[i].name);
+    free(ammo_recs);
     for (i = 0; rewritten && i < n; ++i) free(rewritten[i]);
     free(rewritten);
     free(ds);
     free(dc);
     return 1;
 oom:
+    for (i = 0; i < nammo_recs; ++i) free(ammo_recs[i].name);
+    free(ammo_recs);
     for (i = 0; rewritten && i < n; ++i) free(rewritten[i]);
     free(rewritten);
     free(ds);

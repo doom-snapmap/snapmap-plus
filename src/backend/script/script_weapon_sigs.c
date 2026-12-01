@@ -50,5 +50,11 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "WeaponGetAmmoItem",
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 8B 41 08 33 FF 48 8B EA 4C 8B F9 85 C0 7E 7B 33 F6 45 33 F6 0F 1F 40 00",
       0xEED760u, 0xEECD10u },
+    { "PlayerGetZoomFraction",
+      "48 89 5C 24 10 57 48 83 EC 40 48 8B 01 BA 02 00 00 00 48 8B F9 FF 90 78 06 00 00 48 8B C8 E8 ?? ?? ?? ?? 48 8B D8 48 85 C0 0F 84 C1 00 00 00 48 8B C8 E8 ?? ?? ?? ?? 85 C0 0F 84 B1 00 00 00",
+      0xE421E0u, 0xE416C0u },
+    { "PlayerClearZoom",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 80 A3 46 CE 00 00 FD BA 01 00 00 00 C6 83 C8 CE 00 00 00 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 20 02 00 00 89 83 CC CE 00 00 BA 02 00 00 00",
+      0xE43CD0u, 0xE431B0u },
     { NULL, NULL, 0, 0 }
 };

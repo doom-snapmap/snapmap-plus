@@ -3777,14 +3777,19 @@ static int ms_bundle_has_hands_subwebs(const ms_bundle *b)
 static int ms_registry_files(ms_index *x)
 {
     ms_req_list l = { NULL, 0, 0, 0 };
-    int i, k, any_hs = 0;
+    int i, k, any_hs = 0, any_wpn = 0;
     ms_bundle *pb;
     x->reg_count = 0;
     for (i = 0; i < x->nbundles; ++i) {
-        if (!x->bundles[i].admitted) continue;
-        if (x->bundles[i].edits)
-            (void)sh_dt_edits_files(x->bundles[i].edits, x->bundles[i].edits_len, ms_req_list_add, &l);
-        if (ms_bundle_has_hands_subwebs(&x->bundles[i])) any_hs = 1;
+        const ms_bundle *b = &x->bundles[i];
+        if (!b->admitted) continue;
+        if (b->edits)
+            (void)sh_dt_edits_files(b->edits, b->edits_len, ms_req_list_add, &l);
+        if (ms_bundle_has_hands_subwebs(b)) any_hs = 1;
+        for (k = b->first_file; !any_wpn && k < b->first_file + b->file_count; ++k) {
+            const ms_file *f = &x->files[k];
+            if (f->served && !f->edit && !f->is_shadow && ms_is_type(f->ptype, "weapon")) any_wpn = 1;
+        }
     }
     if (any_hs) {
         ms_req_list_add(&l, SH_HS_TARGET_MP, NULL);
@@ -3799,6 +3804,10 @@ static int ms_registry_files(ms_index *x)
     if (x->ngrown_weapons) {
         ms_req_list_add(&l, SH_MR_WEAPON_INSPECTOR, NULL);
         ms_req_list_add(&l, SH_MR_WEAPON_SPAWNER_INSPECTOR, NULL);
+    }
+    if (any_wpn) {
+        for (i = 0; i < SH_MR_UNIVERSAL_AMMO_COUNT; ++i)
+            ms_req_list_add(&l, SH_MR_UNIVERSAL_AMMO_TABLES[i], NULL);
     }
     if (l.oom) goto oom;
     if (l.n > 1) qsort(l.reqs, (size_t)l.n, sizeof *l.reqs, ms_req_cmp);
@@ -4003,6 +4012,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         int nd = 0, want_decls = declared && b->edits && strstr(b->edits, SH_MB_REGISTRY_CONDUCTOR) != NULL;
         s->key = b->id;
         s->who = ms_strdup(x, ms_label(b));
+        s->editor_only = !declared;
         if (x->refusals) {
             s->entity_unavailable = ms_entity_unavailable;
             s->single_actor = ms_single_actor;
@@ -4075,6 +4085,8 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                          ms_is_type(f->ptype, "weapon")) kind = SH_MR_DECL_WEAPON;
                 else if (b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
                          ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity")) kind = SH_MR_DECL_WEAPON_INSP;
+                else if (declared && b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                         ms_is_type(f->ptype, "ammo")) kind = SH_MR_DECL_AMMO;
                 if (kind < 0) continue;
                 t = ms_reg_text(f, &len);
                 if (!ms_reg_own(&owned, &nowned, &cowned, t)) continue;

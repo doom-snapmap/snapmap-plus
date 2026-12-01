@@ -939,6 +939,13 @@ static int l_swap_weapon_variant(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
+    {
+        float cur_hp = 0.0f, max_hp = 0.0f;
+        if (sh_script_api_health(ply, &cur_hp, &max_hp) && cur_hp <= 0.0f) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
 
     sid = player_spawn_id(ply);
 
@@ -979,9 +986,15 @@ static int l_swap_weapon_variant(lua_State *L)
         } else {
             int defer_ammo = 0;
             if (preserve_ammo && have_saved_ammo) {
-                if (g_we->set_weapon_ammo_for) {
-                    (void)g_we->set_weapon_ammo_for(ply, def, NULL, saved_ammo.count);
-                    if (saved_ammo.reserve != saved_ammo.count) {
+                if (saved_ammo.count == 0) {
+                    /* Defer zeroing until the swapped weapon finishes deploying so
+                     * idPlayer's auto-switch-from-empty logic does not abort the
+                     * raise in favor of another carried weapon that has ammo. */
+                    defer_ammo = 1;
+                } else if (g_we->set_weapon_ammo_for) {
+                    if (!g_we->set_weapon_ammo_for(ply, def, NULL, saved_ammo.count)) {
+                        defer_ammo = 1;
+                    } else if (saved_ammo.reserve != saved_ammo.count) {
                         (void)g_we->set_weapon_ammo_for(ply, def, "reserve", saved_ammo.reserve);
                     }
                 } else {
@@ -1158,6 +1171,8 @@ typedef unsigned char (*hands_web_change_fn)(void *web_animator, const char *sub
 typedef void         *(*inv_find_by_decl_fn)(void *inv, const void *decl);
 typedef void         *(*inv_get_item_fn)(void *inv, int index);
 typedef void         *(*wep_get_ammo_item_fn)(void *inv, const void *weapon_decl);
+typedef float         (*player_get_zoom_frac_fn)(void *player);
+typedef void          (*player_clear_zoom_fn)(void *player);
 
 static select_weap_fn          g_fn_select;
 static init_for_fire_fn        g_fn_init_for_fire;
@@ -1173,6 +1188,8 @@ static hands_web_change_fn     g_fn_hands_web_change;
 static inv_find_by_decl_fn     g_fn_inv_find_by_decl;
 static inv_get_item_fn         g_fn_inv_get_item;
 static wep_get_ammo_item_fn    g_fn_wep_get_ammo_item;
+static player_get_zoom_frac_fn g_fn_player_get_zoom_frac;
+static player_clear_zoom_fn    g_fn_player_clear_zoom;
 
 static void *g_tramp_select;
 static void *g_tramp_init_for_fire;
@@ -1575,21 +1592,77 @@ static int we_weapon_ammo(void *player, const char *ammo_name, sh_weapon_ammo_in
     return 1;
 }
 
+static const void *ammo_item_shared_pool(const void *ammo_item)
+{
+    const uint8_t *decl;
+    if (!ammo_item) return NULL;
+    decl = *(const uint8_t *const *)((const uint8_t *)ammo_item + 0x30u);
+    if (!decl) return NULL;
+    return *(const void *const *)(decl + SH_DECL_AMMO_SHARED_POOL_OFF);
+}
+
+static int ammo_item_set_count(void *ammo_item, int amount)
+{
+    void **vt;
+    typedef int  (*get_int_fn)(void *);
+    typedef void (*set_cnt_fn)(void *, int, unsigned char);
+    get_int_fn get_max;
+    set_cnt_fn set_cnt;
+    int clamped = amount;
+    if (!ammo_item || amount < 0) return 0;
+    vt = *(void ***)ammo_item;
+    if (!vt) return 0;
+    get_max = (get_int_fn)vt[0x98u / sizeof(void *)];
+    set_cnt = (set_cnt_fn)vt[0xA8u / sizeof(void *)];
+    if (!set_cnt) return 0;
+    if (get_max) {
+        int mx = get_max(ammo_item);
+        if (mx > 0 && clamped > mx) clamped = mx;
+    }
+    set_cnt(ammo_item, clamped, 1);
+    return 1;
+}
+
 static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name, int amount)
 {
     void *reserve = NULL, *item;
+    int is_clip_query;
     int ok = 0;
     if (!player || amount < 0) return 0;
+    is_clip_query = (!ammo_name || !ammo_name[0] ||
+                     !_stricmp(ammo_name, "active") || !_stricmp(ammo_name, "clip"));
+    if (is_clip_query && wep) {
+        uint32_t vslot = (ammo_name && !_stricmp(ammo_name, "clip")) ? 0x3F8u : 0x3F0u;
+        __try {
+            typedef void *(*get_ammo_fn)(void *, int);
+            void **vt = *(void ***)wep;
+            get_ammo_fn fn = vt ? (get_ammo_fn)vt[vslot / sizeof(void *)] : NULL;
+            if (fn) {
+                void *item0 = fn(wep, 0);
+                void *item1 = fn(wep, 1);
+                if (item0) {
+                    if (ammo_item_set_count(item0, amount)) ok = 1;
+                    /* SnapMap noAmmoCache weapons with sharedAmmoPoolDecl == NULL
+                     * hold independent idAmmoItem instances for fireMode 0 and 1;
+                     * keep both clips in sync whenever they share the same pool
+                     * (including both NULL). */
+                    if (item1 && item1 != item0 &&
+                        ammo_item_shared_pool(item0) == ammo_item_shared_pool(item1)) {
+                        (void)ammo_item_set_count(item1, amount);
+                    }
+                } else if (item1) {
+                    if (ammo_item_set_count(item1, amount)) ok = 1;
+                }
+            }
+        } __except (av_only(GetExceptionCode())) {
+            ok = 0;
+        }
+        if (ok) return 1;
+    }
     item = resolve_ammo_item(player, wep, ammo_name, &reserve);
     if (!item) return 0;
     __try {
-        void **vt = *(void ***)item;
-        typedef void (*set_cnt_fn)(void *, int, unsigned char);
-        set_cnt_fn set_cnt = (set_cnt_fn)vt[0xA8u / sizeof(void *)];
-        if (set_cnt) {
-            set_cnt(item, amount, 1);
-            ok = 1;
-        }
+        ok = ammo_item_set_count(item, amount);
     } __except (av_only(GetExceptionCode())) {
         ok = 0;
     }
@@ -1603,8 +1676,13 @@ static int we_set_weapon_ammo(void *player, const char *ammo_name, int amount)
 
 static int we_set_weapon_ammo_for(void *player, const char *weapon_decl, const char *ammo_name, int amount)
 {
-    void *wep = (weapon_decl && weapon_decl[0]) ? find_weapon_in_inventory(player, weapon_decl) : NULL;
-    if (!wep) wep = player_equipped_weapon(player);
+    void *wep;
+    if (weapon_decl && weapon_decl[0]) {
+        wep = find_weapon_in_inventory(player, weapon_decl);
+        if (!wep) return 0;
+    } else {
+        wep = player_equipped_weapon(player);
+    }
     return we_set_ammo_on_weapon(player, wep, ammo_name, amount);
 }
 
@@ -1745,6 +1823,41 @@ static int we_remove_weapon(void *player, const char *decl_name, void *decl_ptr)
     return sh_script_api_event(player, "removeInventoryItem", a, 2, NULL);
 }
 
+static int player_is_dead_or_incapacitated(void *player)
+{
+    int blocked = 0;
+    if (!player) return 1;
+    __try {
+        typedef unsigned char (*player_flag_fn)(void *);
+        void **vt = *(void ***)player;
+        if (vt) {
+            player_flag_fn is_dead  = (player_flag_fn)vt[SH_PLAYER_VT_IS_DEAD  / sizeof(void *)];
+            player_flag_fn is_incap = (player_flag_fn)vt[SH_PLAYER_VT_IS_INCAP / sizeof(void *)];
+            if ((is_dead && is_dead(player) != 0) || (is_incap && is_incap(player) != 0)) {
+                blocked = 1;
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        blocked = 1;
+    }
+    return blocked;
+}
+
+static void player_clear_active_zoom(void *player, void *cur_wep)
+{
+    if (!player || !g_fn_player_clear_zoom) return;
+    __try {
+        int zooming = ((*(const uint8_t *)((const uint8_t *)player + SH_PLAYER_ZOOM_FLAGS_OFF)) & 2u) != 0;
+        int wep_zoomed = cur_wep ? (((*(const uint8_t *)((const uint8_t *)cur_wep + SH_WEAPON_ZOOMED_OFF)) & 1u) != 0) : 0;
+        float zf = g_fn_player_get_zoom_frac ? g_fn_player_get_zoom_frac(player) : 0.0f;
+        if (zooming || wep_zoomed || (isfinite(zf) && zf > 0.001f)) {
+            g_fn_player_clear_zoom(player);
+        }
+    } __except (av_only(GetExceptionCode())) {
+        /* keep swap safe if zoom state cannot be read */
+    }
+}
+
 static int we_swap_weapon_variant(void *player, const char *decl_name, int instant, int give, int take_old)
 {
     const sh_script_engine *e = sh_script_api_engine();
@@ -1756,6 +1869,8 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     uint32_t sid;
     int ok = 0, already_removed_old = 0;
     if (!player || !decl_name || !decl_name[0]) return 0;
+    if (sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER) return 0;
+    if (player_is_dead_or_incapacitated(player)) return 0;
     sid = player_spawn_id(player);
     cur_wep = player_equipped_weapon(player);
     if (cur_wep) {
@@ -1766,6 +1881,9 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
             old_decl = NULL;
         }
     }
+    /* Cancel any active zoom/FOV transition before removing or switching weapons
+     * so swapping mid-zoom cannot leave FOV or weapon zoom flags stuck. */
+    player_clear_active_zoom(player, cur_wep);
     new_wep = find_weapon_in_inventory(player, decl_name);
     if (!new_wep && give) {
         if (e && e->decl) {
@@ -1839,9 +1957,21 @@ static int we_weapon_state(void *player, sh_weapon_state_info *out)
         const uint8_t *w = (const uint8_t *)wep;
         const uint8_t *p = (const uint8_t *)player;
         int fm = *(const int *)(w + SH_WEAPON_FIRE_MODE_OFF);
+        float hands_zoom = *(const float *)(p + SH_PLAYER_ZOOM_FRAC_OFF);
+        float zf = (isfinite(hands_zoom) && hands_zoom > 0.0f) ? (hands_zoom > 1.0f ? 1.0f : hands_zoom) : 0.0f;
         out->fire_mode        = (fm == 1) ? 1 : 0;
         out->zoomed           = ((*(const uint8_t *)(w + SH_WEAPON_ZOOMED_OFF)) & 1u) != 0 ? 1 : 0;
-        out->zoom_fraction    = *(const float *)(p + SH_PLAYER_ZOOM_FRAC_OFF);
+        if (g_fn_player_get_zoom_frac) {
+            float fov_zoom = g_fn_player_get_zoom_frac(player);
+            if (isfinite(fov_zoom)) {
+                if (fov_zoom < 0.0f) fov_zoom = 0.0f;
+                if (fov_zoom > 1.0f) fov_zoom = 1.0f;
+                if (fov_zoom > zf) zf = fov_zoom;
+            }
+        } else if (out->zoomed && zf <= 0.0f) {
+            zf = 1.0f;
+        }
+        out->zoom_fraction    = zf;
         out->heat_glow        = *(const float *)(w + SH_WEAPON_HEAT_GLOW_OFF);
         out->heat             = *(const float *)(w + SH_WEAPON_HEAT_OFF);
         out->overheat_ms      = *(const int *)(w + SH_WEAPON_OVERHEAT_MS_OFF);
@@ -2093,6 +2223,10 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_fn_inv_get_item = (inv_get_item_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM], &r) == SIG_OK)
         g_fn_wep_get_ammo_item = (wep_get_ammo_item_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION], &r) == SIG_OK)
+        g_fn_player_get_zoom_frac = (player_get_zoom_frac_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM], &r) == SIG_OK)
+        g_fn_player_clear_zoom = (player_clear_zoom_fn)r.addr;
 
     sh_script_weapon_set_engine(&k_weap_engine);
     sh_script_weapon_register();

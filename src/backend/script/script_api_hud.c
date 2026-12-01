@@ -76,6 +76,7 @@ static uint32_t       g_stock_saved_sp;
 static uint32_t       g_stock_unhide_el;
 static uint32_t       g_stock_unhide_sp;
 static int            g_stock_ever_modified;
+static int            g_stock_suppressed;
 static volatile LONG  g_stock_restore_pending;
 
 static const char *hud_owner_key(lua_State *L)
@@ -236,6 +237,7 @@ void sh_script_hud_reset(void)
         g_stock_special_hide = 0;
         g_stock_special_show = 0;
         g_stock_ever_modified = 0;
+        g_stock_suppressed = 0;
         InterlockedExchange(&g_stock_restore_pending, 1);
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
@@ -1749,9 +1751,32 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
     }
 }
 
+static int hud_local_player_dead_or_incap(void)
+{
+    void *lp = local_player_ptr();
+    int dead = 0;
+    if (!lp) return 0;
+    __try {
+        void **vt = *(void ***)lp;
+        if (vt) {
+            player_bool_fn is_dead  = (player_bool_fn)vt[0x06C8u / sizeof(void *)];
+            player_bool_fn is_incap = (player_bool_fn)vt[0x0178u / sizeof(void *)];
+            if ((is_dead && is_dead(lp) != 0) || (is_incap && is_incap(lp) != 0))
+                dead = 1;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        dead = 0;
+    }
+    return dead;
+}
+
 static void detour_player_hud_internal_update(void *hud, void *render_state)
 {
     uint32_t unhide_el = 0, unhide_sp = 0;
+    int suppress_masks = hud_suppressed_by_menu_or_pause();
+    if (!suppress_masks && sh_script_hud_op_count() == 0 && hud_local_player_dead_or_incap()) {
+        suppress_masks = 1;
+    }
     if (hud) {
         AcquireSRWLockExclusive(&g_hud_lock);
         unhide_el = g_stock_unhide_el;
@@ -1760,6 +1785,39 @@ static void detour_player_hud_internal_update(void *hud, void *render_state)
         g_stock_unhide_sp = 0;
         ReleaseSRWLockExclusive(&g_hud_lock);
     }
+    if (hud && suppress_masks) {
+        uint32_t hide = 0, show = 0, sp_hide = 0, sp_show = 0;
+        int need_restore = (InterlockedExchange(&g_stock_restore_pending, 0) != 0);
+        sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+        if (!g_stock_suppressed && (hide || show || sp_hide || sp_show || g_stock_saved_el || g_stock_saved_sp)) {
+            g_stock_suppressed = 1;
+            need_restore = 1;
+        }
+        if (need_restore && g_fn_hud_restore_state) {
+            __try {
+                g_fn_hud_restore_state(hud);
+            } __except (av_only(GetExceptionCode())) {
+                /* ignore */
+            }
+        }
+        if (unhide_el || unhide_sp || hide || sp_hide) {
+            __try {
+                uint32_t *el = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_ELEMENTS_OFF);
+                uint32_t *sp = (uint32_t *)((uint8_t *)hud + SH_HUD_PLAYER_SPECIAL_OFF);
+                uint32_t restore_el = unhide_el | hide;
+                uint32_t restore_sp = unhide_sp | sp_hide;
+                if (restore_el) *el |= (restore_el & g_stock_saved_el);
+                if (restore_sp) *sp |= (restore_sp & g_stock_saved_sp);
+                g_stock_saved_el &= ~unhide_el;
+                g_stock_saved_sp &= ~unhide_sp;
+            } __except (av_only(GetExceptionCode())) {
+                /* ignore */
+            }
+        }
+        ((player_hud_update_fn)g_tramp_hud_update)(hud, render_state);
+        return;
+    }
+    g_stock_suppressed = 0;
     if (hud && g_fn_hud_restore_state && InterlockedExchange(&g_stock_restore_pending, 0) != 0) {
         __try {
             g_fn_hud_restore_state(hud);

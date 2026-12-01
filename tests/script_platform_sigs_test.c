@@ -375,6 +375,35 @@ static void check_image(const char *path)
         memcpy(&web_off, fn + 0x1D, 4);
         CHECK(SH_HANDS_WEB_OFF + web_off == SH_HANDS_WEB_DECL_OFF);
     }
+    if (r_weap[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION];
+        uint32_t zfov_off = 0;
+        CHECK(fn[0x8E] == 0x48 && fn[0x8F] == 0x8D && fn[0x90] == 0x8F);
+        memcpy(&zfov_off, fn + 0x91, 4);
+        CHECK(zfov_off == 0xCE74u);
+    }
+    if (r_weap[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM]) {
+        const uint8_t *fn = base + r_weap[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM];
+        uint32_t flags_off = 0;
+        CHECK(fn[0x12] == 0x80 && fn[0x13] == 0xA3 && fn[0x18] == 0xFD);
+        memcpy(&flags_off, fn + 0x14, 4);
+        CHECK(flags_off == SH_PLAYER_ZOOM_FLAGS_OFF);
+    }
+    /* Verify idPlayer IsIncapacitated (+0x178) & IsDead (+0x6C8) and idWeapon GetAmmoItem (+0x3F0/+0x3F8) */
+    {
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+        uint64_t image_base = nt->OptionalHeader.ImageBase;
+        uint32_t ply_vt = vk ? 0x22A1298u : 0x22BAFC8u;
+        uint32_t wep_vt = vk ? 0x22DB050u : 0x22F4DA0u;
+        uint64_t incap_va = 0, dead_va = 0, ammo0_va = 0, ammo1_va = 0;
+        memcpy(&incap_va, base + ply_vt + SH_PLAYER_VT_IS_INCAP, 8);
+        memcpy(&dead_va,  base + ply_vt + SH_PLAYER_VT_IS_DEAD,  8);
+        memcpy(&ammo0_va, base + wep_vt + 0x3F0u, 8);
+        memcpy(&ammo1_va, base + wep_vt + 0x3F8u, 8);
+        CHECK(incap_va == image_base + (vk ? 0xDD7B80u : 0xDD7150u));
+        CHECK(dead_va  == image_base + (vk ? 0xDD7790u : 0xDD6D40u));
+        CHECK(ammo0_va == ammo1_va && ammo0_va == image_base + (vk ? 0xF11720u : 0xF10BD0u));
+    }
 
     free(base);
 }

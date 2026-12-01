@@ -80,12 +80,70 @@ static const char STOCK_WPN_SPAWN[] =
     "\t\t\t\tentityStatic = \"coop/pickup/pistol_mp_base_one_use\";\n"
     "\t\t\t\tentityPinata = \"coop/pickup/pistol_mp_base_drop\";\n\t\t\t}\n"
     "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_SMALL[] =
+    "{\n\tinherit = \"mp/ammopickup_med\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/combat_shotgun_mp_base\";\n\t\t\t\tcount = 5;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_MED[] =
+    "{\n\tinherit = \"mp/ammopickup_med\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/combat_shotgun_mp_base\";\n\t\t\t\tcount = 20;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_SINGLE[] =
+    "{\n\tinherit = \"mp/ammopickup_med\";\n\tedit = {\n\t\tammoItems = {\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/bfg_mp_base\";\n\t\t\t\tcount = 1;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_SHELL[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/combat_shotgun_mp_base\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_SHELL_10[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/combat_shotgun_mp_base\";\n\t\t\t\tcount = 10;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_BULLET[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/chaingun_mp_base\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_BULLET_20[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/chaingun_mp_base\";\n\t\t\t\tcount = 20;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_CELL[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/plasma_rifle_mp_base\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_CELL_30[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/plasma_rifle_mp_base\";\n\t\t\t\tcount = 30;\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_ROCKET[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/rocket_launcher_mp_base\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_FUEL[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\tammoType = \"ammo/player/coop/loadout/chainsaw_mp_base\";\n\t\t\t}\n"
+    "\t\t}\n\t}\n}\n";
+static const char STOCK_AMMO_BFG[] =
+    "{\n\tinherit = \"coop/ammopickup_single\";\n\tedit = {\n\t\tammoItems = {\n\t\t\tnum = 1;\n\t\t}\n\t}\n}\n";
 
 typedef struct stock_entry { const char *request, *text; } stock_entry;
 static const stock_entry g_stock[] = {
     { REQ_CONDUCTOR, STOCK_CONDUCTOR }, { REQ_BODY, STOCK_BODY }, { REQ_PLAYER, STOCK_PLAYER },
     { REQ_SPIDER, STOCK_SPIDER }, { REQ_PISTOL, STOCK_PISTOL },
     { REQ_WPN_INSP, STOCK_WPN_INSP }, { REQ_WPN_SPAWN, STOCK_WPN_SPAWN },
+    { "generated/decls/propuniversalammo/coop/ammopickup_small.decl",     STOCK_AMMO_SMALL },
+    { "generated/decls/propuniversalammo/coop/ammopickup_med.decl",       STOCK_AMMO_MED },
+    { "generated/decls/propuniversalammo/coop/ammopickup_single.decl",    STOCK_AMMO_SINGLE },
+    { "generated/decls/propuniversalammo/coop/ammopickup_shell.decl",     STOCK_AMMO_SHELL },
+    { "generated/decls/propuniversalammo/coop/ammopickup_shell_10.decl",  STOCK_AMMO_SHELL_10 },
+    { "generated/decls/propuniversalammo/coop/ammopickup_bullet.decl",    STOCK_AMMO_BULLET },
+    { "generated/decls/propuniversalammo/coop/ammopickup_bullet_20.decl", STOCK_AMMO_BULLET_20 },
+    { "generated/decls/propuniversalammo/coop/ammopickup_cell.decl",      STOCK_AMMO_CELL },
+    { "generated/decls/propuniversalammo/coop/ammopickup_cell_30.decl",   STOCK_AMMO_CELL_30 },
+    { "generated/decls/propuniversalammo/coop/ammopickup_rocket.decl",    STOCK_AMMO_ROCKET },
+    { "generated/decls/propuniversalammo/coop/ammopickup_fuel.decl",      STOCK_AMMO_FUEL },
+    { "generated/decls/propuniversalammo/coop/ammopickup_bfg.decl",       STOCK_AMMO_BFG },
 };
 
 static const char *stock_text(const char *source)
@@ -1331,6 +1389,189 @@ static void test_weapon_inspectors_and_families(void)
     }
 }
 
+static void test_universal_ammo_composition(void)
+{
+    printf("-- universal ammo composition (propUniversalAmmo)\n");
+
+    /* 1. Generic pool inference from clipType / parent hints. */
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_SHOTGUN") == SH_MR_AMMO_POOL_SHELL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("combat_shotgun_mp_pop_rockets") == SH_MR_AMMO_POOL_SHELL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_BULLET") == SH_MR_AMMO_POOL_BULLET);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_PISTOL_REG12") == SH_MR_AMMO_POOL_BULLET);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_MG_REG40") == SH_MR_AMMO_POOL_BULLET);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_CELL") == SH_MR_AMMO_POOL_CELL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_PLASMA_RIFLE") == SH_MR_AMMO_POOL_CELL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_ROCKET") == SH_MR_AMMO_POOL_ROCKET);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_FUEL") == SH_MR_AMMO_POOL_FUEL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_CHAINSAW") == SH_MR_AMMO_POOL_FUEL);
+    CHECK(sh_modregistry_ammo_pool_from_hint("AMMOCLIP_BFG") == SH_MR_AMMO_POOL_BFG);
+
+    /* 2. Pure sh_modregistry_append_universal_ammo edge cases:
+     *    - ammopickup_single has no local num= (must insert num=2)
+     *    - ammopickup_bfg has num=1 and no item[] (must append item[1] and raise num=2)
+     *    - duplicate and existing stock ammoType entries are skipped */
+    {
+        sh_mr_ammo_item add[3] = {
+            { "ammo/player/coop/loadout/bfg_mp_base", 1, 0 },
+            { "mods/wpna/ammo/custom_bfg", 1, 0 },
+            { "mods/wpna/ammo/custom_bfg", 1, 0 },
+        };
+        size_t len = 0;
+        char *s = sh_modregistry_append_universal_ammo(STOCK_AMMO_SINGLE, strlen(STOCK_AMMO_SINGLE), add, 3, &len);
+        char *b = sh_modregistry_append_universal_ammo(STOCK_AMMO_BFG, strlen(STOCK_AMMO_BFG), add + 1, 2, &len);
+        CHECK(s != NULL);
+        if (s) {
+            CHECK(strstr(s, "num = 2;") != NULL);
+            CHECK(strstr(s, "item[1] = {") != NULL);
+            CHECK(count_of(s, "mods/wpna/ammo/custom_bfg") == 1);
+            CHECK(count_of(s, "ammo/player/coop/loadout/bfg_mp_base") == 1);
+            free(s);
+        }
+        CHECK(b != NULL);
+        if (b) {
+            CHECK(strstr(b, "num = 2;") != NULL);
+            CHECK(strstr(b, "item[1] = {") != NULL);
+            CHECK(strstr(b, "item[0] = {") == NULL); /* preserves inherited item[0] */
+            CHECK(count_of(b, "mods/wpna/ammo/custom_bfg") == 1);
+            free(b);
+        }
+    }
+
+    /* 3. Full sh_modregistry_generate_ex across all 12 tables with shell + cell weapons,
+     *    dedup across variants, editor_only exclusion, and vanilla preservation. */
+    {
+        static const char W_SHELL_1[] =
+            "{\n\tedit = {\n\t\tinitialAmmoDecl = \"mods/aaa/ammo/scatter\";\n"
+            "\t\tvalidAmmoClips = {\n\t\t\tnum = 2;\n"
+            "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/aaa/ammo/scatter\";\n"
+            "\t\t\t\tclipType = \"AMMOCLIP_SHOTGUN\";\n\t\t\t\tclipSize = 20;\n\t\t\t}\n"
+            "\t\t\titem[1] = {\n\t\t\t\tvalidAmmoDecl = \"mods/aaa/ammo/scatter_alt\";\n"
+            "\t\t\t\tclipType = \"AMMOCLIP_SHOTGUN\";\n\t\t\t\tclipSize = 20;\n\t\t\t}\n"
+            "\t\t}\n\t}\n}\n";
+        static const char W_SHELL_2[] =
+            "{\n\tedit = {\n\t\tinitialAmmoDecl = \"mods/aaa/ammo/scatter\";\n"
+            "\t\tvalidAmmoClips = {\n\t\t\tnum = 1;\n"
+            "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/aaa/ammo/scatter\";\n"
+            "\t\t\t\tclipType = \"AMMOCLIP_SHOTGUN\";\n\t\t\t}\n"
+            "\t\t}\n\t}\n}\n";
+        static const char A_SHELL[] =
+            "{\n\tinherit = \"ammo/zion/base/12gauge\";\n\tedit = {\n\t\tmaxCount = 20;\n\t}\n}\n";
+        static const char W_CELL[] =
+            "{\n\tedit = {\n\t\tinitialAmmoDecl = \"mods/bbb/ammo/arc\";\n"
+            "\t\tvalidAmmoClips = {\n\t\t\tnum = 1;\n"
+            "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/bbb/ammo/arc\";\n"
+            "\t\t\t\tclipType = \"AMMOCLIP_PLASMA_RIFLE\";\n\t\t\t\tclipSize = 120;\n\t\t\t}\n"
+            "\t\t}\n\t}\n}\n";
+        static const char W_EDONLY[] =
+            "{\n\tedit = {\n\t\tinitialAmmoDecl = \"mods/ccc/ammo/undeclared\";\n"
+            "\t\tvalidAmmoClips = {\n\t\t\tnum = 1;\n"
+            "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/ccc/ammo/undeclared\";\n"
+            "\t\t\t\tclipType = \"AMMOCLIP_ROCKET\";\n\t\t\t}\n"
+            "\t\t}\n\t}\n}\n";
+        sh_mr_decl da[3] = {
+            { "mods/aaa/weapon/v1", W_SHELL_1, sizeof W_SHELL_1 - 1, SH_MR_DECL_WEAPON, 1 },
+            { "mods/aaa/weapon/v2", W_SHELL_2, sizeof W_SHELL_2 - 1, SH_MR_DECL_WEAPON, 2 },
+            { "mods/aaa/ammo/scatter", A_SHELL, sizeof A_SHELL - 1, SH_MR_DECL_AMMO, 3 },
+        };
+        sh_mr_decl db[1] = {
+            { "mods/bbb/weapon/arc", W_CELL, sizeof W_CELL - 1, SH_MR_DECL_WEAPON, 4 },
+        };
+        sh_mr_decl dc[1] = {
+            { "mods/ccc/weapon/ro", W_EDONLY, sizeof W_EDONLY - 1, SH_MR_DECL_WEAPON, 5 },
+        };
+        sh_mr_source srcs[3] = { {0}, {0}, {0} };
+        sh_mr_target tg[SH_MR_UNIVERSAL_AMMO_COUNT];
+        sh_mr_result r;
+        int i;
+        for (i = 0; i < SH_MR_UNIVERSAL_AMMO_COUNT; ++i) {
+            const char *st = stock_text(SH_MR_UNIVERSAL_AMMO_TABLES[i]);
+            tg[i].request = SH_MR_UNIVERSAL_AMMO_TABLES[i];
+            tg[i].text = st;
+            tg[i].len = st ? strlen(st) : 0;
+        }
+        srcs[0].key = "aaaaaaaa"; srcs[0].who = "ShellMod"; srcs[0].decls = da; srcs[0].ndecls = 3;
+        srcs[1].key = "bbbbbbbb"; srcs[1].who = "CellMod";  srcs[1].decls = db; srcs[1].ndecls = 1;
+        srcs[2].key = "cccccccc"; srcs[2].who = "EdOnly";   srcs[2].decls = dc; srcs[2].ndecls = 1;
+        srcs[2].editor_only = 1;
+
+        CHECK(sh_modregistry_generate_ex(srcs, 3, tg, SH_MR_UNIVERSAL_AMMO_COUNT, NULL, 0, NULL, 0, NULL, 0, &r));
+        /* small (0), med (1), single (2): both scatter (deduped) & arc; NOT scatter_alt or undeclared */
+        CHECK(r.text[0] && count_of(r.text[0], "mods/aaa/ammo/scatter") == 1 &&
+              strstr(r.text[0], "count = 5;") && strstr(r.text[0], "mods/bbb/ammo/arc") &&
+              strstr(r.text[0], "count = 30;") && !strstr(r.text[0], "scatter_alt") &&
+              !strstr(r.text[0], "undeclared"));
+        CHECK(r.text[1] && strstr(r.text[1], "mods/aaa/ammo/scatter") && strstr(r.text[1], "count = 10;") &&
+              strstr(r.text[1], "mods/bbb/ammo/arc") && strstr(r.text[1], "count = 60;"));
+        CHECK(r.text[2] && strstr(r.text[2], "num = 3;") &&
+              strstr(r.text[2], "mods/aaa/ammo/scatter") && strstr(r.text[2], "mods/bbb/ammo/arc"));
+        /* shell (3), shell_10 (4): scatter only */
+        CHECK(r.text[3] && strstr(r.text[3], "mods/aaa/ammo/scatter") && !strstr(r.text[3], "mods/bbb/ammo/arc"));
+        CHECK(r.text[4] && strstr(r.text[4], "mods/aaa/ammo/scatter") && strstr(r.text[4], "count = 10;"));
+        /* bullet (5), bullet_20 (6): untouched (NULL) */
+        CHECK(!r.text[5] && !r.text[6]);
+        /* cell (7), cell_30 (8): arc only */
+        CHECK(r.text[7] && strstr(r.text[7], "mods/bbb/ammo/arc") && !strstr(r.text[7], "mods/aaa/ammo/scatter"));
+        CHECK(r.text[8] && strstr(r.text[8], "mods/bbb/ammo/arc") && strstr(r.text[8], "count = 30;"));
+        /* rocket (9), fuel (10), bfg (11): untouched (NULL) */
+        CHECK(!r.text[9] && !r.text[10] && !r.text[11]);
+        sh_modregistry_result_free(&r);
+
+        /* Vanilla stays vanilla when no weapon mods are active */
+        CHECK(sh_modregistry_generate_ex(NULL, 0, tg, SH_MR_UNIVERSAL_AMMO_COUNT, NULL, 0, NULL, 0, NULL, 0, &r));
+        for (i = 0; i < SH_MR_UNIVERSAL_AMMO_COUNT; ++i) CHECK(!r.text[i]);
+        sh_modregistry_result_free(&r);
+    }
+
+    /* 4. End-to-end modserve integration: active weapon mod serves composed propUniversalAmmo;
+     *    vanilla map serves none (falls back to stock). */
+    {
+        char root[MAX_PATH], ha[65], tx[4096];
+        const char *list[1];
+        static const fx fa[] = {
+            { "generated/decls/ammo/mods/ammoaaaa/buck.decl", "ammo", "mods/ammoaaaa/buck",
+              "{\n\tinherit = \"ammo/zion/base/12gauge\";\n\tedit = {\n\t\tmaxCount = 24;\n\t}\n}\n" },
+            { "generated/decls/weapon/mods/ammoaaaa/boom.decl", "weapon", "mods/ammoaaaa/boom",
+              "{\n\tedit = {\n\t\tinitialAmmoDecl = \"mods/ammoaaaa/buck\";\n"
+              "\t\tvalidAmmoClips = {\n\t\t\tnum = 1;\n"
+              "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/ammoaaaa/buck\";\n"
+              "\t\t\t\tclipType = \"AMMOCLIP_SHOTGUN\";\n\t\t\t\tclipSize = 24;\n\t\t\t}\n"
+              "\t\t}\n\t}\n}\n" },
+        };
+        set_ops();
+        _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\univammo\\mods", g_top);
+        make_mod(root, "boom-mod", "ammoaaaa", 'a', NULL, fa, 2, 0);
+        hash_of('a', ha);
+        sh_modserve_scope_enable(1);
+        sh_modmanifest_reset();
+        CHECK(sh_modserve_index_build(root) == 1);
+
+        /* Vanilla map (empty scope): no propUniversalAmmo file served */
+        CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[0], tx, sizeof tx) == 0);
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[3], tx, sizeof tx) == 0);
+
+        /* Declared weapon mod: small/med/single/shell/shell_10 composed; cell/bullet untouched */
+        list[0] = ha;
+        CHECK(sh_modserve_scope_set(list, 1, 1) >= 1);
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[0], tx, sizeof tx) > 0 &&
+              strstr(tx, "mods/ammoaaaa/buck") && strstr(tx, "count = 6;"));
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[1], tx, sizeof tx) > 0 &&
+              strstr(tx, "mods/ammoaaaa/buck") && strstr(tx, "count = 12;"));
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[2], tx, sizeof tx) > 0 &&
+              strstr(tx, "num = 2;") && strstr(tx, "mods/ammoaaaa/buck"));
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[3], tx, sizeof tx) > 0 &&
+              strstr(tx, "mods/ammoaaaa/buck"));
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[4], tx, sizeof tx) > 0 &&
+              strstr(tx, "mods/ammoaaaa/buck") && strstr(tx, "count = 10;"));
+        CHECK(open_text(SH_MR_UNIVERSAL_AMMO_TABLES[7], tx, sizeof tx) == 0);
+
+        CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+        sh_modmanifest_reset();
+        sh_modserve_scope_enable(0);
+        sh_mb_set_stock_ops(NULL);
+    }
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -1348,6 +1589,7 @@ int main(int argc, char **argv)
     test_large_pack();
     test_pins_kept_absent();
     test_weapon_inspectors_and_families();
+    test_universal_ammo_composition();
     test_map_add_remove();
     test_leftovers();
     printf("%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
