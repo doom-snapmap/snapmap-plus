@@ -122,7 +122,32 @@ typedef struct sh_mb_bundle {
      * when none: the block's "spelled". When it is not the mod's salt, the serving index maps it to the salt in
      * every file it serves, length for length. */
     char spelled[SH_MB_ID_MAX + 1];
+    /* builder: what this build learned of each file it read, for the next build of the folder (modbundle.c, "the
+     * file cache"). sh_mb_write and sh_mb_write_failed save it beside the build; sh_mb_free frees it. */
+    void *file_cache;
 } sh_mb_bundle;
+
+/* The file cache. A build of a mod folder keeps what it learned of each file it read (its hash, what it names,
+ * what the build said of it) in <folder>\.build\files.cache, keyed by the file's path, size and write time and by
+ * SH_MB_RULES, and the next build of the folder reads only the files that changed. A script, and a decl one of the
+ * SDK's compilers is given, is read by every build. The cache only ever saves reading: a build with it and a build
+ * without it are the same build. sh_mb_cache_stats says how many files a build answered from it (`hits`) and how
+ * many it read (`misses`); both 0 for a bundle that was loaded or composed. */
+void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses);
+
+/* The size and write time file `file` of a build had when the build took its hash: 1 with both, 0 when the bundle
+ * was not built here or the file is none of the folder's (a pointer the build derived). */
+int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime);
+
+/* 1 when a file at `request` is pixels or audio samples (.bimage, .pages, .mega2, .wav): bytes that spell no name
+ * of a mod, so neither the build nor a unit's closure scans them. */
+int sh_mb_pixel_kind(const char *request);
+
+/* A file the product keeps beside a folder's build, <folder>\.build\<leaf>: read whole (malloc'd, NUL after the
+ * bytes; NULL when it is not there), and written whole in place of the one there. The write makes nothing when the
+ * folder has no .build folder (it was never built), and returns 0. */
+unsigned char *sh_mb_build_file_read(const char *folder, const char *leaf, size_t *len);
+int sh_mb_build_file_write(const char *folder, const char *leaf, const void *data, size_t len);
 
 /* Whether two decl texts are one text: CRLF and LF compare equal and the trailing run of line ends is ignored.
  * The builder compares a decl-grammar copy at a game name with the game's text this way; a binary keeps byte
@@ -177,6 +202,10 @@ typedef struct sh_mb_stock_ops {
     /* The files a build is about to match, by request path and size: the reader may fetch what it needs to answer
      * them together. Changes no answer. May be NULL. */
     void (*expect)(void *context, const char *const *requests, const unsigned long long *sizes, size_t count);
+    /* A build begins on this thread (1) and ends (0). Between the two the reader may answer this thread from what
+     * it has seen of the install since the build began (a loose folder found missing is not looked for again),
+     * so a build sees the install as it stood while it ran. May be NULL. */
+    void (*scope)(void *context, int begin);
 } sh_mb_stock_ops;
 
 /* Register the installed-content reader (copied; NULL clears). Without one the builder emits no pointers, and

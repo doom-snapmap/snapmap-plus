@@ -35,6 +35,9 @@
 #include "modhud_scene.h"
 #include "modscene_place.h"
 #include "modlibrary.h"
+#include "modunit.h"
+#include "modui.h"
+#include "modpin.h"
 #include "modcache.h"
 #include "modmanifest.h"
 #include "map_uses.h"
@@ -237,6 +240,10 @@ static void install_features(const sig_result *results, size_t db)
     sh_modserve_set_product_reader(sh_modprog_read);
     sh_mb_set_look_compiler(sh_look_compile_notes);
     sh_mb_set_sdk_compiler(sh_sdk_build_compile);
+    /* a Refresh leaves the build's closure graph whole: entering Play and pinning read no file again */
+    sh_ms_set_build_listener(sh_unit_warm);
+    /* and in Play a map's own mods serve what a published copy would carry (modserve.h, the Play view) */
+    sh_modui_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
     sh_sdk_runtime_install();                         /* the script calls that play them */
     /* A new serving table may change a module's shipped navigation. */
     sh_modserve_set_index_listener(sh_nav_bake_invalidate_sources);

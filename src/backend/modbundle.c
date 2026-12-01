@@ -357,6 +357,44 @@ static void mb_head_feed(mb_head *hd, const unsigned char *p, size_t n)
 static int mb_hash_wfile_spell(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1], mb_spell *sp,
                                mb_head *hd);
 
+/* The file cache's records (see "the file cache" below). */
+typedef struct mb_fact {
+    char *path;
+    unsigned long long size, mtime;
+    char sha[SH_MB_HASH_HEX + 1];
+    char kind;                      /* 'b', 'k', 'd' */
+    char spell[SH_MB_ID_MAX + 1];   /* what a scan of this file alone finds: "" no namespace, else the one it spells */
+    unsigned char head[SH_MB_STOCK_HEAD];
+    unsigned head_len;
+    int needs_known;                /* a binary: its N lines are recorded (a model's materials; none for any other) */
+    sh_mb_need *needs;
+    size_t need_count;
+    char **events, **notes, **warns;
+    size_t event_count, note_count, warn_count;
+    char *skeleton;                 /* NULL when not read */
+    int live;                       /* this build matched or made it: it is saved */
+} mb_fact;
+
+typedef struct mb_time { char *path; unsigned long long size, mtime; } mb_time;
+
+typedef struct mb_cache {
+    mb_fact *v;                     /* sorted by path once loaded; new ones appended after `sorted` */
+    size_t n, cap, sorted;
+    mb_time *times;                 /* the folder's files as the tree hash saw them, by lower-case path */
+    size_t ntimes;
+    mb_fact **of;                   /* per file of the build, in the order mb_check_files sorts them */
+    unsigned char *hit;             /* per file: 1 when its fact was read from the cache */
+    size_t nof;
+    char keys[SH_MB_HASH_HEX + 1];  /* the own-string-keys hash the decl facts were made under */
+    char prev[160];                 /* the P line as loaded ("" for none) */
+    wchar_t *root;                  /* the folder the build read: the only one the cache is saved in */
+    int dirty;
+    unsigned hits, misses;
+} mb_cache;
+
+static int mb_fact_needs(mb_fact *x, const sh_mb_file *f, size_t from);
+static int mb_write_wfile(const wchar_t *path, const void *data, size_t len);
+
 static int mb_hash_wfile(const wchar_t *path, unsigned long long *size, char out[SH_MB_HASH_HEX + 1])
 {
     return mb_hash_wfile_spell(path, size, out, NULL, NULL);
@@ -2320,6 +2358,9 @@ static void mb_warn(sh_mb_bundle *b, const char *fmt, ...)
     b->warning_list[b->warning_list_count++] = line;
 }
 
+struct mb_cache;
+static void mb_cache_free(struct mb_cache *c);
+
 static void mb_file_free(sh_mb_file *f)
 {
     size_t i;
@@ -2365,6 +2406,7 @@ void sh_mb_free(sh_mb_bundle *b)
     free(b->first_warning);
     free(b->state_cause);
     sh_ma_keys_free(b->own_keys, b->own_key_count);
+    mb_cache_free((struct mb_cache *)b->file_cache);
     memset(b, 0, sizeof *b);
 }
 
@@ -4671,6 +4713,8 @@ typedef struct mb_closure {
     char **vt_rows;        /* material names of the installed virtual-texture rows, sorted */
     size_t vt_n;
     int vt_state;          /* 0 not read, 1 read */
+    char **programs;       /* the render programs closed so far (mb_closure_program) */
+    size_t nprograms;
 } mb_closure;
 
 static size_t mb_closure_find(const mb_closure *c, const char *request, int *found)
@@ -5015,9 +5059,33 @@ static int mb_cooked_material_needs(sh_mb_bundle *b, size_t i, const wchar_t *ro
     sh_mb_file *f = &b->files[i];
     mb_need_ctx c = { f, 0, b };
     unsigned char *bytes = NULL;
-    size_t len = 0;
+    size_t len = 0, k;
+    mb_cache *cache = (mb_cache *)b->file_cache;
+    mb_fact *fact = cache && i < cache->nof && !f->stock ? cache->of[i] : NULL;
     int skinned = f->ptype && !strcmp(f->ptype, "baseModel") && mb_ends(f->request, ".bmd6model");
     if (!skinned && (!f->ptype || strcmp(f->ptype, "model") || !mb_ends(f->request, ".bmodel"))) return 1;
+    if (fact && fact->kind == 'b' && fact->needs_known && cache->hit[i]) {
+        /* the materials an unchanged model names, as the build that read it found them */
+        for (k = 0; k < fact->need_count; k++)
+            if (!mb_add_need(f, fact->needs[k].type, fact->needs[k].name, strlen(fact->needs[k].name))) return 0;
+        return 1;
+    }
+    if (fact && fact->kind == 'b' && !f->need_count) {
+        size_t n;
+        bytes = f->size < SIZE_MAX ? mb_read_prefix(root, f->path, (size_t)f->size, &len) : NULL;
+        if (bytes) mb_model_materials(bytes, len, skinned, &c);
+        free(bytes);
+        if (f->need_count > 1) qsort(f->needs, f->need_count, sizeof(sh_mb_need), mb_need_cmp);
+        if (bytes && !c.oom) {
+            for (n = 0; n < fact->need_count; n++) { free(fact->needs[n].type); free(fact->needs[n].name); }
+            free(fact->needs);
+            fact->needs = NULL;
+            fact->need_count = 0;
+            fact->needs_known = mb_fact_needs(fact, f, 0);
+            cache->dirty = 1;
+        }
+        return !c.oom;
+    }
     if (f->stock) {
         if (f->stock_source && sh_mb_stock_read(f->stock_source, f->blob, &bytes, &len, f->path, NULL) == SH_MB_STOCK_OK) {
             mb_model_materials(bytes, len, skinned, &c);
@@ -5066,6 +5134,7 @@ static int mb_model_needs(sh_mb_bundle *b, size_t file, const sh_mb_resolver *r,
         char *mesh = NULL, *skl, *clip;
         const sh_mb_need *need = &b->files[file].needs[k];
         const sh_mb_file *own;
+        const char *known = NULL;
         unsigned char *bytes = NULL;
         size_t len = 0;
         int heap = 0, ok = 1;
@@ -5076,7 +5145,21 @@ static int mb_model_needs(sh_mb_bundle *b, size_t file, const sh_mb_resolver *r,
                 sh_mb_stock_read(own->stock_source, own->blob, &bytes, &len, own->path, NULL) == SH_MB_STOCK_OK)
                 heap = 1;
         } else if (own) {
-            bytes = mb_read_prefix(root, own->path, MB_MESH_PREFIX, &len);
+            /* an unchanged mesh's skeleton is what the build that read it found */
+            mb_cache *cache = (mb_cache *)b->file_cache;
+            size_t at = (size_t)(own - b->files);
+            mb_fact *fact = cache && at < cache->nof ? cache->of[at] : NULL;
+            if (fact && fact->skeleton) {
+                known = fact->skeleton;
+            } else {
+                bytes = mb_read_prefix(root, own->path, MB_MESH_PREFIX, &len);
+                if (bytes && fact && fact->kind == 'b') {
+                    char *found = mb_mesh_skeleton(bytes, len);
+                    fact->skeleton = mb_strdup(found ? found : "");
+                    free(found);
+                    cache->dirty = 1;
+                }
+            }
         } else if (ops && ops->identify && ops->read) {
             char sha[SH_MB_HASH_HEX + 1];
             unsigned long long size = 0;
@@ -5085,9 +5168,13 @@ static int mb_model_needs(sh_mb_bundle *b, size_t file, const sh_mb_resolver *r,
                 heap = 1;
         }
         free(mesh);
-        if (!bytes) continue;
-        skl = mb_mesh_skeleton(bytes, len);
-        if (heap) HeapFree(GetProcessHeap(), 0, bytes); else free(bytes);
+        if (known) {
+            skl = known[0] ? mb_strdup(known) : NULL;
+        } else {
+            if (!bytes) continue;
+            skl = mb_mesh_skeleton(bytes, len);
+            if (heap) HeapFree(GetProcessHeap(), 0, bytes); else free(bytes);
+        }
         if (!skl) continue;
         if (!(clip = sh_textf("%s/_default.md6anim", skl))) { free(skl); return 0; }
         if (!mb_has_need(&b->files[file], "skeleton", skl) && mb_need_held(b, r, "skeleton", skl)) {
@@ -5325,6 +5412,15 @@ static void mb_closure_program(mb_closure *c, size_t file, const char *name)
     if (n == 0 || (n > 5 && mb_ieq_n(name, 5, "mods/"))) return;
     if (!(program = mb_strdup(name))) { mb_error(c->b, "out of memory"); c->stopped = 1; return; }
     mb_lower(program);
+    /* A program many materials name is closed once: every member it brings is in the bundle after the first. */
+    for (i = 0; i < c->nprograms; i++) if (!strcmp(c->programs[i], program)) { free(program); return; }
+    {
+        char **g = (char **)realloc(c->programs, (c->nprograms + 1) * sizeof *g);
+        if (g) {
+            c->programs = g;
+            if ((g[c->nprograms] = mb_strdup(program)) != NULL) c->nprograms++;
+        }
+    }
     decl = sh_textf("generated/decls/renderprog/%s.decl", program);
     if (!decl || c->ops->container(c->ops->context, decl, NULL, where, sizeof where) != SH_MB_STOCK_OK ||
         (strcmp(where, "gameresources") != 0 && strcmp(where, SH_MODPROG_CONTAINER) != 0) || !c->ops->list) {
@@ -5438,6 +5534,8 @@ static void mb_close_campaign(sh_mb_bundle *b, const sh_mb_resolver *r, const wc
     free(c.by_req);
     for (i = 0; i < c.vt_n; i++) free(c.vt_rows[i]);
     free(c.vt_rows);
+    for (i = 0; i < c.nprograms; i++) free(c.programs[i]);
+    free(c.programs);
     if (c.borrowed > c.derived)
         mb_note(b, "%u game file%s borrowed for completeness: campaign content a served decl needs, which SnapMap does "
                 "not load on its own (first %s)", c.borrowed - c.derived, c.borrowed - c.derived == 1 ? "" : "s", c.first);
@@ -5896,6 +5994,494 @@ static void mb_spelled_text(sh_mb_bundle *b, const sh_mb_file *f, const unsigned
     }
 }
 
+/* ------------------------------------------------------ the file cache ---- */
+
+/* A build reads every file of the folder to hash it and to find what it names. The file cache keeps what one build
+ * learned of each file, keyed by the file's path, size and write time, so the next build of the folder reads only
+ * the files that changed. It is <folder>\.build\files.cache, written beside the build by sh_mb_write, and is only
+ * ever a saving: a missing, damaged or stale cache means the files are read.
+ *
+ * A line per record, fields separated by tabs ('\\', tab and line end escaped):
+ *   snapmap-plus files 1 <SH_MB_RULES> <salt> <SHA-256 of the mod's own string keys>
+ *   P <manifest size> <manifest write time> <built> <build hash or ->
+ *                        what the next build takes from the build manifest beside it (when the folder was first
+ *                        built, the last build's hash), good while that file has this size and write time
+ *   F <path> <size> <write time> <sha256> <kind> <spelled or -> <first bytes, hex>
+ *   N <type> <name>      a need the file's bytes name, in the order the build keeps them
+ *   E <event>            a DOOM sound event its text names
+ *   T <note>  W <warning>   the build's report lines its text gave
+ *   K <skeleton>         a mesh: the skeleton its first bytes name ("" when none)
+ * Kinds: b a binary (hashed; its N lines, when it is a model, are the materials it names), k a sound bank whose
+ * header was checked, d a decl or module whose N, E, T and W lines are everything reading it gives. A decl of a
+ * kind the SDK's compilers read (a material, an effect, an entityDef...) is never kind d: compiling it registers
+ * what the product derives from it in this process, so it is read by every build.
+ *
+ * Kinds whose bytes are pixels or samples spell no name (SH_MB_PIXEL): they are hashed and never scanned. */
+
+static void mb_fact_free(mb_fact *x)
+{
+    size_t i;
+    free(x->path);
+    for (i = 0; i < x->need_count; i++) { free(x->needs[i].type); free(x->needs[i].name); }
+    free(x->needs);
+    for (i = 0; i < x->event_count; i++) free(x->events[i]);
+    for (i = 0; i < x->note_count; i++) free(x->notes[i]);
+    for (i = 0; i < x->warn_count; i++) free(x->warns[i]);
+    free(x->events);
+    free(x->notes);
+    free(x->warns);
+    free(x->skeleton);
+    memset(x, 0, sizeof *x);
+}
+
+static void mb_cache_free(struct mb_cache *c)
+{
+    size_t i;
+    if (!c) return;
+    for (i = 0; i < c->n; i++) mb_fact_free(&c->v[i]);
+    free(c->v);
+    for (i = 0; i < c->ntimes; i++) free(c->times[i].path);
+    free(c->times);
+    free(c->of);
+    free(c->hit);
+    free(c->root);
+    free(c);
+}
+
+/* A file whose bytes are pixels or audio samples: no name of a mod is spelled in it. */
+int sh_mb_pixel_kind(const char *request)
+{
+    return request && (mb_ends(request, ".bimage") || mb_ends(request, ".pages") || mb_ends(request, ".mega2") ||
+                       mb_ends(request, ".wav"));
+}
+
+/* A decl the SDK's compilers or the look compiler are given (mb_check_files): never answered from the cache. */
+static int mb_compiled_type(const char *ptype)
+{
+    return !strcmp(ptype, "material") || !strcmp(ptype, "material2") || !strcmp(ptype, "fx") || !strcmp(ptype, "env") ||
+           !strcmp(ptype, "gorewounds") || !strcmp(ptype, "entitydef");
+}
+
+static int mb_time_cmp(const void *a, const void *b) { return strcmp(((const mb_time *)a)->path, ((const mb_time *)b)->path); }
+static int mb_fact_cmp(const void *a, const void *b) { return strcmp(((const mb_fact *)a)->path, ((const mb_fact *)b)->path); }
+
+/* The write time the tree hash saw for `path` at `size`; 0 when the folder has no such file of that size. */
+static int mb_cache_time(const mb_cache *c, const char *path, unsigned long long size, unsigned long long *mtime)
+{
+    mb_time key;
+    const mb_time *t;
+    if (!c || !c->ntimes) return 0;
+    key.path = (char *)path;
+    t = (const mb_time *)bsearch(&key, c->times, c->ntimes, sizeof *c->times, mb_time_cmp);
+    if (!t || t->size != size) return 0;
+    *mtime = t->mtime;
+    return 1;
+}
+
+static mb_fact *mb_cache_find(mb_cache *c, const char *path, unsigned long long size, unsigned long long mtime)
+{
+    mb_fact key, *x;
+    if (!c || !c->sorted) return NULL;
+    key.path = (char *)path;
+    x = (mb_fact *)bsearch(&key, c->v, c->sorted, sizeof *c->v, mb_fact_cmp);
+    return x && x->size == size && x->mtime == mtime && !x->live ? x : NULL;
+}
+
+/* A new fact for `path` (the cache owns it); NULL when out of memory. Earlier pointers into the cache stay valid:
+ * the array only grows in place while a build runs because it is reserved for every file at once (mb_cache_reserve). */
+static mb_fact *mb_cache_new(mb_cache *c, const char *path, unsigned long long size, unsigned long long mtime)
+{
+    mb_fact *x;
+    if (!c || c->n == c->cap) return NULL;
+    x = &c->v[c->n];
+    memset(x, 0, sizeof *x);
+    if (!(x->path = mb_strdup(path))) return NULL;
+    x->size = size;
+    x->mtime = mtime;
+    x->live = 1;
+    c->n++;
+    c->dirty = 1;
+    return x;
+}
+
+static int mb_cache_reserve(mb_cache *c, size_t files)
+{
+    mb_fact *g;
+    if (c->cap >= c->n + files) return 1;
+    if (!(g = (mb_fact *)realloc(c->v, (c->n + files) * sizeof *g))) return 0;
+    c->v = g;
+    c->cap = c->n + files;
+    return 1;
+}
+
+static void mb_cache_field(mb_buf *o, const char *s)
+{
+    for (; s && *s; s++) {
+        if (*s == '\\') mb_put(o, "\\\\", 2);
+        else if (*s == '\t') mb_put(o, "\\t", 2);
+        else if (*s == '\n') mb_put(o, "\\n", 2);
+        else if (*s == '\r') mb_put(o, "\\r", 2);
+        else mb_put(o, s, 1);
+    }
+}
+
+/* Undo mb_cache_field in place; the field ends at the first tab or at the line's end. Returns what follows. */
+static char *mb_cache_take(char *p, char **field)
+{
+    char *w = p;
+    *field = p;
+    while (*p && *p != '\t') {
+        if (*p == '\\' && p[1]) {
+            p++;
+            *w++ = *p == 't' ? '\t' : *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p;
+            p++;
+        } else *w++ = *p++;
+    }
+    if (*p == '\t') p++;
+    *w = 0;
+    return p;
+}
+
+static int mb_cache_push(char ***list, size_t *n, const char *text)
+{
+    char **g = (char **)realloc(*list, (*n + 1) * sizeof *g);
+    if (!g) return 0;
+    *list = g;
+    if (!(g[*n] = mb_strdup(text))) return 0;
+    (*n)++;
+    return 1;
+}
+
+static wchar_t *mb_cache_path(const wchar_t *root, int create)
+{
+    wchar_t *manifest = mb_manifest_path(root, create), *leaf, *path;
+    if (!manifest) return NULL;
+    leaf = wcsrchr(manifest, L'\\');
+    *leaf = 0;
+    path = sh_wtextf(L"%s\\files.cache", manifest);
+    free(manifest);
+    return path;
+}
+
+/* The size and write time of the folder's build manifest; 0 when there is none. */
+static int mb_manifest_stat(const wchar_t *root, unsigned long long *size, unsigned long long *mtime)
+{
+    wchar_t *path = mb_manifest_path(root, 0);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    int ok = path && GetFileAttributesExW(path, GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    free(path);
+    if (!ok) return 0;
+    *size = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    *mtime = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    return 1;
+}
+
+/* What a build of the folder takes from the build manifest beside it, from the cache's P line: 1 with *built and
+ * `hash` ("" for none) when the cache was written for this salt and rules beside the manifest as it stands. The
+ * manifest is then not read. */
+static int mb_cache_previous(const wchar_t *root, const char *salt, long long *built, char hash[SH_MB_HASH_HEX + 1])
+{
+    wchar_t *path = mb_cache_path(root, 0);
+    char head[512], want[64], *p, *stop;
+    unsigned long long size = 0, mtime = 0, was_size, was_mtime;
+    DWORD got = 0;
+    HANDLE h;
+    int ok = 0;
+    *built = 0;
+    hash[0] = 0;
+    if (!path) return 0;
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(h, head, sizeof head - 1, &got, NULL)) got = 0;
+    CloseHandle(h);
+    head[got] = 0;
+    _snprintf_s(want, sizeof want, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, salt);
+    if (strncmp(head, want, strlen(want)) || !(p = strchr(head, '\n')) || p[1] != 'P' || p[2] != '\t') return 0;
+    p += 3;
+    if (!(stop = strchr(p, '\n'))) return 0;
+    *stop = 0;
+    was_size = _strtoui64(p, &p, 10);
+    if (*p++ != '\t') return 0;
+    was_mtime = _strtoui64(p, &p, 10);
+    if (*p++ != '\t') return 0;
+    *built = _strtoi64(p, &p, 10);
+    if (*p++ != '\t' || *built < 0) return 0;
+    if (strcmp(p, "-")) {
+        if (strlen(p) != SH_MB_HASH_HEX || strspn(p, "0123456789abcdef") != SH_MB_HASH_HEX) return 0;
+        memcpy(hash, p, SH_MB_HASH_HEX + 1);
+    }
+    ok = mb_manifest_stat(root, &size, &mtime) && size == was_size && mtime == was_mtime;
+    if (!ok) { *built = 0; hash[0] = 0; }
+    return ok;
+}
+
+static void mb_keys_hash(const sh_mb_bundle *b, char out[SH_MB_HASH_HEX + 1])
+{
+    sh_sha256 s;
+    size_t i;
+    sh_sha256_init(&s);
+    for (i = 0; i < b->own_key_count; i++) {
+        sh_sha256_update(&s, b->own_keys[i], strlen(b->own_keys[i]));
+        sh_sha256_update(&s, "\n", 1);
+    }
+    sh_sha256_hex(&s, out, SH_MB_HASH_HEX);
+}
+
+/* Read the folder's cache into `c`. A cache of other rules or another salt is not read; one made under other
+ * string keys keeps what it knows of binaries and banks. */
+static void mb_cache_load(mb_cache *c, const sh_mb_bundle *b, const wchar_t *root)
+{
+    wchar_t *path = mb_cache_path(root, 0);
+    size_t len = 0;
+    char *text = path ? (char *)mb_read_wfile(path, MB_ANY_SIZE, &len) : NULL, *p, *line, *field, want[64];
+    mb_fact *cur = NULL;
+    size_t lines = 0, i;
+    int same_keys = 0, ok = 1;
+    free(path);
+    mb_keys_hash(b, c->keys);
+    c->root = _wcsdup(root);
+    if (!text) return;
+    for (p = text; *p; p++) if (*p == '\n') lines++;
+    if (!mb_cache_reserve(c, lines)) { free(text); return; }
+    p = text;
+    line = p;
+    if ((p = strchr(p, '\n')) != NULL) *p++ = 0;
+    _snprintf_s(want, sizeof want, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
+    if (!p || strncmp(line, want, strlen(want))) { free(text); return; }
+    same_keys = !strcmp(line + strlen(want), c->keys);
+    if (p[0] == 'P' && p[1] == '\t') {
+        /* read by mb_cache_previous; kept to tell whether the saved one still says the same */
+        char *stop = strchr(p, '\n');
+        size_t n = stop ? (size_t)(stop - p) : strlen(p);
+        if (n < sizeof c->prev) { memcpy(c->prev, p, n); c->prev[n] = 0; }
+        p = stop ? stop + 1 : p + n;
+    }
+    while (ok && p && *p) {
+        char *next = strchr(p, '\n'), tag = p[0];
+        if (next) *next++ = 0;
+        if (!tag || p[1] != '\t') { ok = 0; break; }
+        p += 2;
+        if (tag == 'F') {
+            char *size, *mtime, *sha, *kind, *spell, *head;
+            size_t hl, k;
+            cur = &c->v[c->n];
+            memset(cur, 0, sizeof *cur);
+            p = mb_cache_take(p, &field);
+            p = mb_cache_take(p, &size);
+            p = mb_cache_take(p, &mtime);
+            p = mb_cache_take(p, &sha);
+            p = mb_cache_take(p, &kind);
+            p = mb_cache_take(p, &spell);
+            p = mb_cache_take(p, &head);
+            hl = strlen(head);
+            if (!field[0] || strlen(sha) != SH_MB_HASH_HEX || strspn(sha, "0123456789abcdef") != SH_MB_HASH_HEX ||
+                !strchr("bkd", kind[0]) || kind[0] == 0 || strlen(spell) > SH_MB_ID_MAX || (hl & 1) ||
+                hl > 2 * SH_MB_STOCK_HEAD || strspn(head, "0123456789abcdef") != hl || !(cur->path = mb_strdup(field))) {
+                ok = 0;
+                break;
+            }
+            cur->size = _strtoui64(size, NULL, 10);
+            cur->mtime = _strtoui64(mtime, NULL, 10);
+            memcpy(cur->sha, sha, SH_MB_HASH_HEX + 1);
+            cur->kind = kind[0];
+            cur->needs_known = kind[1] == '+';
+            if (strcmp(spell, "-")) strcpy_s(cur->spell, sizeof cur->spell, spell);
+            for (k = 0; k < hl / 2; k++) {
+                char two[3] = { head[2 * k], head[2 * k + 1], 0 };
+                cur->head[k] = (unsigned char)strtoul(two, NULL, 16);
+            }
+            cur->head_len = (unsigned)(hl / 2);
+            c->n++;
+        } else if (!cur) {
+            ok = 0;
+        } else if (tag == 'N') {
+            char *type, *name;
+            sh_mb_need *g = (sh_mb_need *)realloc(cur->needs, (cur->need_count + 1) * sizeof *g);
+            p = mb_cache_take(p, &type);
+            p = mb_cache_take(p, &name);
+            if (!g) { ok = 0; break; }
+            cur->needs = g;
+            g[cur->need_count].type = mb_strdup(type);
+            g[cur->need_count].name = mb_strdup(name);
+            if (!g[cur->need_count].type || !g[cur->need_count].name) { free(g[cur->need_count].type); free(g[cur->need_count].name); ok = 0; break; }
+            cur->need_count++;
+        } else if (tag == 'E' || tag == 'T' || tag == 'W') {
+            p = mb_cache_take(p, &field);
+            ok = tag == 'E' ? mb_cache_push(&cur->events, &cur->event_count, field)
+               : tag == 'T' ? mb_cache_push(&cur->notes, &cur->note_count, field)
+                            : mb_cache_push(&cur->warns, &cur->warn_count, field);
+        } else if (tag == 'K') {
+            p = mb_cache_take(p, &field);
+            free(cur->skeleton);
+            ok = (cur->skeleton = mb_strdup(field)) != NULL;
+        } else ok = 0;
+        p = next;
+    }
+    free(text);
+    if (!ok) {
+        /* a damaged cache is no cache */
+        for (i = 0; i < c->n; i++) mb_fact_free(&c->v[i]);
+        c->n = 0;
+        c->dirty = 1;
+        return;
+    }
+    if (!same_keys) {
+        /* the mod's string keys decide how a decl's text is read */
+        size_t kept = 0;
+        for (i = 0; i < c->n; i++) {
+            if (c->v[i].kind == 'd') { mb_fact_free(&c->v[i]); continue; }
+            if (kept != i) c->v[kept] = c->v[i];
+            kept++;
+        }
+        if (kept != c->n) c->dirty = 1;
+        c->n = kept;
+    }
+    qsort(c->v, c->n, sizeof *c->v, mb_fact_cmp);
+    c->sorted = c->n;
+}
+
+/* Save the facts this build matched or made (a file that left the folder leaves the cache). Nothing is written
+ * when the cache on disk already says the same. */
+static void mb_cache_save(const sh_mb_bundle *b, const wchar_t *root)
+{
+    mb_cache *c = (mb_cache *)b->file_cache;
+    mb_buf o = {0};
+    wchar_t *path;
+    char num[96], prev[160] = "";
+    unsigned long long msize = 0, mmtime = 0;
+    size_t i, k;
+    if (!c) return;
+    /* what the next build takes from the manifest this build just wrote (a composition's unit list is read from
+     * the manifest itself) */
+    if (!b->units_of_count && mb_manifest_stat(root, &msize, &mmtime))
+        _snprintf_s(prev, sizeof prev, _TRUNCATE, "P\t%llu\t%llu\t%lld\t%s", msize, mmtime, b->built > 0 ? b->built : 0,
+                    !b->errors && b->canonical && b->hash[0] ? b->hash : "-");
+    if (strcmp(prev, c->prev)) c->dirty = 1;
+    for (i = 0; !c->dirty && i < c->sorted; i++) if (!c->v[i].live) c->dirty = 1;
+    if (!c->dirty) return;
+    _snprintf_s(num, sizeof num, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
+    mb_puts(&o, num);
+    mb_puts(&o, c->keys);
+    mb_put(&o, "\n", 1);
+    if (prev[0]) { mb_puts(&o, prev); mb_put(&o, "\n", 1); }
+    for (i = 0; i < c->n; i++) {
+        const mb_fact *x = &c->v[i];
+        static const char hex[] = "0123456789abcdef";
+        if (!x->live || !x->path) continue;
+        mb_puts(&o, "F\t");
+        mb_cache_field(&o, x->path);
+        _snprintf_s(num, sizeof num, _TRUNCATE, "\t%llu\t%llu\t", x->size, x->mtime);
+        mb_puts(&o, num);
+        mb_puts(&o, x->sha);
+        num[0] = '\t'; num[1] = x->kind; num[2] = x->needs_known ? '+' : 0; num[3] = 0;
+        mb_puts(&o, num);
+        mb_put(&o, "\t", 1);
+        mb_puts(&o, x->spell[0] ? x->spell : "-");
+        mb_put(&o, "\t", 1);
+        for (k = 0; k < x->head_len; k++) { num[0] = hex[x->head[k] >> 4]; num[1] = hex[x->head[k] & 15]; mb_put(&o, num, 2); }
+        mb_put(&o, "\n", 1);
+        for (k = 0; k < x->need_count; k++) {
+            mb_puts(&o, "N\t");
+            mb_cache_field(&o, x->needs[k].type);
+            mb_put(&o, "\t", 1);
+            mb_cache_field(&o, x->needs[k].name);
+            mb_put(&o, "\n", 1);
+        }
+        for (k = 0; k < x->event_count; k++) { mb_puts(&o, "E\t"); mb_cache_field(&o, x->events[k]); mb_put(&o, "\n", 1); }
+        for (k = 0; k < x->note_count; k++) { mb_puts(&o, "T\t"); mb_cache_field(&o, x->notes[k]); mb_put(&o, "\n", 1); }
+        for (k = 0; k < x->warn_count; k++) { mb_puts(&o, "W\t"); mb_cache_field(&o, x->warns[k]); mb_put(&o, "\n", 1); }
+        if (x->skeleton) { mb_puts(&o, "K\t"); mb_cache_field(&o, x->skeleton); mb_put(&o, "\n", 1); }
+    }
+    if (!o.oom && (path = mb_cache_path(root, 1)) != NULL) {
+        if (mb_write_wfile(path, o.p, o.n)) { c->dirty = 0; strcpy_s(c->prev, sizeof c->prev, prev); }
+        free(path);
+    }
+    free(o.p);
+}
+
+void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses)
+{
+    const mb_cache *c = b ? (const mb_cache *)b->file_cache : NULL;
+    if (hits) *hits = c ? c->hits : 0;
+    if (misses) *misses = c ? c->misses : 0;
+}
+
+int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime)
+{
+    const mb_cache *c = b ? (const mb_cache *)b->file_cache : NULL;
+    const sh_mb_file *f;
+    if (!c || file >= b->file_count || !size || !mtime) return 0;
+    f = &b->files[file];
+    if (f->absent || !f->path || !mb_cache_time(c, f->path, f->size, mtime)) return 0;
+    *size = f->size;
+    return 1;
+}
+
+static wchar_t *mb_build_leaf(const char *folder, const char *leaf)
+{
+    wchar_t *root = folder && leaf ? sh_mb_wpath(folder) : NULL, *manifest, *slash, *path = NULL;
+    if (!root) return NULL;
+    if ((manifest = mb_manifest_path(root, 0)) != NULL && (slash = wcsrchr(manifest, L'\\')) != NULL) {
+        *slash = 0;
+        path = sh_wtextf(L"%s\\%hs", manifest, leaf);
+    }
+    free(manifest);
+    free(root);
+    return path;
+}
+
+unsigned char *sh_mb_build_file_read(const char *folder, const char *leaf, size_t *len)
+{
+    wchar_t *path = mb_build_leaf(folder, leaf);
+    unsigned char *bytes;
+    size_t n = 0;
+    if (len) *len = 0;
+    if (!path) return NULL;
+    bytes = mb_read_wfile(path, MB_ANY_SIZE, &n);
+    free(path);
+    if (bytes && len) *len = n;
+    return bytes;
+}
+
+int sh_mb_build_file_write(const char *folder, const char *leaf, const void *data, size_t len)
+{
+    wchar_t *path = mb_build_leaf(folder, leaf);
+    int ok = path && mb_write_wfile(path, data, len);
+    free(path);
+    return ok;
+}
+
+/* What one file's scan found, joined to the build's: the first namespace other than the mod's own wins, as the
+ * scan of every file in turn decides it (mb_spell_at). */
+static void mb_spell_join(mb_spell *all, const char *one)
+{
+    if (!one[0]) return;
+    if (!all->found[0] || (all->own && !strncmp(all->found, all->own, 8) && strncmp(one, all->own, 8))) {
+        memcpy(all->found, one, 8);
+        all->found[8] = 0;
+    }
+}
+
+/* Keep a copy of the needs `f` holds from index `from` on in `x`. */
+static int mb_fact_needs(mb_fact *x, const sh_mb_file *f, size_t from)
+{
+    size_t k;
+    if (f->need_count <= from) return 1;
+    if (!(x->needs = (sh_mb_need *)calloc(f->need_count - from, sizeof *x->needs))) return 0;
+    for (k = from; k < f->need_count; k++) {
+        x->needs[x->need_count].type = mb_strdup(f->needs[k].type);
+        x->needs[x->need_count].name = mb_strdup(f->needs[k].name);
+        if (!x->needs[x->need_count].type || !x->needs[x->need_count].name) {
+            free(x->needs[x->need_count].type);
+            free(x->needs[x->need_count].name);
+            return 0;
+        }
+        x->need_count++;
+    }
+    return 1;
+}
+
 static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *r, int from_unit)
 {
     char ns_decl[SH_MB_ID_MAX + 8], ns_raw[SH_MB_ID_MAX + 8];
@@ -5904,6 +6490,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
     const sh_mb_stock_ops *stock = mb_stock();
     mb_scripts scripts;
     mb_spell spell;
+    mb_cache *cache = (mb_cache *)b->file_cache;
     size_t i, k;
 
     memset(&scripts, 0, sizeof scripts);
@@ -5933,15 +6520,32 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
         free(sizes);
     }
 
+    if (cache) {
+        cache->of = (mb_fact **)calloc(b->file_count + 1, sizeof *cache->of);
+        cache->hit = (unsigned char *)calloc(b->file_count + 1, 1);
+        cache->nof = cache->of && cache->hit ? b->file_count : 0;
+        if (!cache->nof || !mb_cache_reserve(cache, b->file_count)) cache = NULL;
+    }
+
     for (i = 0; i < b->file_count; i++) {
         sh_mb_file *f = &b->files[i];
         char type[SH_MB_TYPE_CAP], *name = NULL;
         wchar_t *full;
-        unsigned long long got = 0;
+        unsigned long long got = 0, mtime = 0;
         mb_head head;
         const char *forbidden = mb_rp_forbidden(f->request);
+        /* what the cache holds of the file as it stands, and what this build learns of it */
+        mb_fact *known = NULL, *made = NULL;
+        mb_spell one;
+        unsigned errors_before = b->errors;
+        size_t notes_before = b->note_count, warns_before = b->warning_list_count;
+        int timed = mb_cache_time(cache, f->path, f->size, &mtime), cacheable = 0;
+        char kind = 'b';
 
         head.len = 0;
+        memset(&one, 0, sizeof one);
+        one.own = b->id;
+        if (timed) known = mb_cache_find(cache, f->path, f->size, mtime);
 
         if (forbidden) {
             mb_error(b, "%s may not ship: %s", f->path, forbidden);
@@ -5962,14 +6566,39 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
         full = sh_mb_payload_wpath(root, f->path);
         if (!full) { mb_error(b, "out of memory"); continue; }
 
-        if (f->is_decl || f->is_module) {
+        if (known && (f->is_decl || f->is_module ? known->kind == 'd' && !mb_compiled_type(f->ptype)
+                      : mb_ends(f->request, ".bnk") ? known->kind == 'k'
+                      : known->kind == 'b' && sh_mb_script_request(f->request, NULL, NULL) <= 0)) {
+            /* Unchanged since a build read it: what that build learned stands. */
+            memcpy(f->blob, known->sha, sizeof f->blob);
+            got = f->size;
+            memcpy(head.bytes, known->head, known->head_len);
+            head.len = known->head_len;
+            strcpy_s(one.found, sizeof one.found, known->spell);
+            if (known->kind == 'd') {
+                mb_need_ctx nc = { f, 0, b };
+                for (k = 0; k < known->need_count && !nc.oom; k++)
+                    if (!mb_add_need(f, known->needs[k].type, known->needs[k].name, strlen(known->needs[k].name))) nc.oom = 1;
+                for (k = 0; k < known->event_count && !nc.oom; k++)
+                    mb_need_cb(&nc, MB_SOUND_EVENT, known->events[k], strlen(known->events[k]));
+                for (k = 0; k < known->note_count; k++) mb_note(b, "%s", known->notes[k]);
+                for (k = 0; k < known->warn_count; k++) mb_warn(b, "%s", known->warns[k]);
+                if (nc.oom) mb_error(b, "out of memory");
+            }
+            known->live = 1;
+            cache->of[i] = known;
+            cache->hit[i] = 1;
+            cache->hits++;
+        } else if (f->is_decl || f->is_module) {
             size_t len = 0;
             unsigned char *text = mb_read_wfile(full, MB_ANY_SIZE, &len);
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
             sh_mb_sha256_hex(text, len, f->blob);
             got = len;
             mb_head_feed(&head, text, len);
-            mb_spelled_text(b, f, text, len, &spell);
+            mb_spelled_text(b, f, text, len, &one);
+            kind = 'd';
+            cacheable = !mb_compiled_type(f->ptype);
             /* read as the engine will: the mod's names as the engine names them */
             if (!(text = mb_engine_text(b, text, &len))) { mb_error(b, "out of memory"); free(full); continue; }
             if (!sh_decl_text_well_formed(text, len)) {
@@ -5987,7 +6616,7 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                 sh_mb_sdk_fn sdk_fn = (sh_mb_sdk_fn)InterlockedCompareExchangePointer((PVOID volatile *)&g_mb_sdk, NULL, NULL);
                 int refused = 0, is_mat = !strcmp(f->ptype, "material") || !strcmp(f->ptype, "material2");
                 char *sdk_needs = NULL;
-                if (sdk_fn && (is_mat || !strcmp(f->ptype, "fx") || !strcmp(f->ptype, "env") || !strcmp(f->ptype, "gorewounds") || !strcmp(f->ptype, "entitydef"))) {
+                if (sdk_fn && mb_compiled_type(f->ptype)) {
                     /* the SDK's compilers: a look, an effect, an environment, values that change; the request path
                      * names the decl's type and name (an effect's emitter is named after it) */
                     char why[400];
@@ -6051,6 +6680,8 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
                 mb_error(b, "%s: %s", f->path, cause);
             free(cause);
             free(bytes);
+            kind = 'k';
+            cacheable = 1;
         } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
             /* A script is read whole: checked, compiled and scanned (mb_script_file). */
             size_t len = 0;
@@ -6059,18 +6690,39 @@ static void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_res
             sh_mb_sha256_hex(text, len, f->blob);
             got = len;
             mb_head_feed(&head, text, len);
-            mb_spelled_text(b, f, text, len, &spell);
+            mb_spelled_text(b, f, text, len, &one);
             scripts.files++;
             scripts.bytes += len;
             if (got == f->size) mb_script_file(b, i, text, len, &scripts);
             free(text);
-        } else if (!mb_hash_wfile_spell(full, &got, f->blob, &spell, &head)) {
+        } else if (!mb_hash_wfile_spell(full, &got, f->blob, sh_mb_pixel_kind(f->request) ? NULL : &one, &head)) {
             mb_error(b, "cannot read %s", f->path);
             free(full);
             continue;
-        }
+        } else cacheable = 1;
         free(full);
+        mb_spell_join(&spell, one.found);
         if (got != f->size) { mb_error(b, "%s changed while Snapmap+ was building the mod; save your work and press Refresh", f->path); continue; }
+        if (cache && !cache->of[i]) cache->misses++;
+        if (cache && !cache->of[i] && cacheable && timed && b->errors == errors_before &&
+            (made = mb_cache_new(cache, f->path, f->size, mtime)) != NULL) {
+            /* What reading it gave, for the next build. */
+            int kept = 1;
+            memcpy(made->sha, f->blob, sizeof made->sha);
+            made->kind = kind;
+            strcpy_s(made->spell, sizeof made->spell, one.found);
+            memcpy(made->head, head.bytes, head.len);
+            made->head_len = (unsigned)head.len;
+            if (kind == 'd') {
+                kept = mb_fact_needs(made, f, 0);
+                for (k = 0; kept && k < f->event_count; k++) kept = mb_cache_push(&made->events, &made->event_count, f->events[k]);
+                for (k = notes_before; kept && k < b->note_count; k++) kept = mb_cache_push(&made->notes, &made->note_count, b->notes[k]);
+                for (k = warns_before; kept && k < b->warning_list_count; k++)
+                    kept = mb_cache_push(&made->warns, &made->warn_count, b->warning_list[k]);
+            }
+            if (kept) cache->of[i] = made;
+            else { mb_fact_free(made); cache->n--; }
+        }
 
         /* A carried copy of installed content becomes a stock pointer,
          * matched by size and hash (path first, then renamed copies). */
@@ -7829,6 +8481,15 @@ done:
     return ok;
 }
 
+static void mb_cache_write(const sh_mb_bundle *b, const char *folder)
+{
+    /* A build saved somewhere else (a copy of the mod in a store) takes no cache: its files are other files. */
+    const mb_cache *c = (const mb_cache *)b->file_cache;
+    wchar_t *root = c && c->root && folder ? sh_mb_wpath(folder) : NULL;
+    if (root && !_wcsicmp(root, c->root)) mb_cache_save(b, root);
+    free(root);
+}
+
 int sh_mb_write(const sh_mb_bundle *b, const char *folder, char **cause)
 {
     char *block;
@@ -7837,6 +8498,7 @@ int sh_mb_write(const sh_mb_bundle *b, const char *folder, char **cause)
     block = mb_block_text(b, 0);
     ok = mb_write_manifest(b, folder, block, cause);
     free(block);
+    if (ok) mb_cache_write(b, folder);
     return ok;
 }
 
@@ -7862,6 +8524,8 @@ int sh_mb_write_failed(const sh_mb_bundle *b, const char *folder, char **why)
     ok = mb_write_manifest(b, folder, block, why);
     free(o.p);
     free(block);
+    /* what the files that did read gave is kept: the next Refresh reads the one being corrected */
+    if (ok) mb_cache_write(b, folder);
     return ok;
 }
 
@@ -7920,9 +8584,25 @@ int sh_mb_salt_paths_check(const sh_mb_bundle *b, char **cause)
 
 /* -------------------------------------------------------------- build ---- */
 
-static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1]);
+static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1],
+                        mb_cache *times);
 
+static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out,
+                       int from_unit);
+
+/* One build, inside the stock reader's scope for it (sh_mb_stock_ops.scope). */
 static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out, int from_unit)
+{
+    const sh_mb_stock_ops *ops = mb_stock();
+    int ok;
+    if (ops && ops->scope) ops->scope(ops->context, 1);
+    ok = mb_build_in(folder, salt, resolver, out, from_unit);
+    if (ops && ops->scope) ops->scope(ops->context, 0);
+    return ok;
+}
+
+static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out,
+                       int from_unit)
 {
     wchar_t *root, *desc_mod, *desc_pkg;
     DWORD attr;
@@ -7949,8 +8629,11 @@ static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *
         free(root);
         return 0;
     }
+    /* A mod folder's build keeps what it learns of each file for the next one (the file cache); a composition is
+     * built once from files whose hashes its units name. */
+    if (!from_unit) out->file_cache = calloc(1, sizeof(mb_cache));
     /* The rebuild rule's key, recorded in the block (failed or not). */
-    if (!sh_mb_tree_hash(folder, out->tree)) out->tree[0] = 0;
+    if (!mb_tree_hash(folder, NULL, 0, out->tree, (mb_cache *)out->file_cache)) out->tree[0] = 0;
     desc_mod = mb_wjoin(root, L"mod.json");
     desc_pkg = mb_wjoin(root, L"package.json");
     has_mod = desc_mod && GetFileAttributesW(desc_mod) != INVALID_FILE_ATTRIBUTES;
@@ -8007,7 +8690,10 @@ static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *
                     } else mb_error(out, "out of memory");
                     free(engine);
                 } else if (en == (size_t)-1) mb_error(out, "out of memory");
-                if (mb_descriptor_root(out, rootj, block, 1) && block) {
+                int rooted = mb_descriptor_root(out, rootj, block, 1) && block;
+                if (rooted && !from_unit && mb_cache_previous(root, out->id, &prev_built, out->prev_hash)) {
+                    /* the folder's last manifest, as the file cache recorded it: not read again */
+                } else if (rooted) {
                     mbj *previous = mb_read_manifest(root, out->id);
                     pt = mbj_get(previous, "built");
                     if (pt && pt->t == MBJ_NUM && mb_plain_integer(pt->s, pt->n) && pt->s[0] != '-')
@@ -8070,6 +8756,7 @@ static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *
             mb_error(out, "%s", cause ? cause : "out of memory");
         free(cause);
     }
+    if (!out->errors && out->file_cache) mb_cache_load((mb_cache *)out->file_cache, out, root);
     if (!out->errors) mb_check_files(out, root, resolver, from_unit);
 
     if (!out->errors) {
@@ -8084,7 +8771,7 @@ static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *
         if (!engine && en == (size_t)-1) mb_error(out, "out of memory");
         else if (mb_read_completed_requirements(out, engine ? engine : completed, engine ? en : size)) {
             char projected[SH_MB_HASH_HEX + 1], current[SH_MB_HASH_HEX + 1];
-            if (!mb_tree_hash(folder, completed, size, projected) || !sh_mb_tree_hash(folder, current)
+            if (!mb_tree_hash(folder, completed, size, projected, NULL) || !sh_mb_tree_hash(folder, current)
                     || strcmp(current, out->tree))
                 mb_error(out, "cannot verify the mod's files after building; press Refresh to try again");
             else {
@@ -8124,8 +8811,48 @@ int sh_mb_build_composition(const char *folder, const char *salt, const sh_mb_re
 
 /* ---------------------------------------------------------- tree hash ---- */
 
-typedef struct mb_tent { char *rel; unsigned long long size, mtime; } mb_tent;
-typedef struct mb_tlist { mb_tent *e; size_t n, cap; int failed; } mb_tlist;
+typedef struct mb_tent { char *rel; wchar_t *full; unsigned long long size, mtime; } mb_tent;
+typedef struct mb_tlist { mb_tent *e; size_t n, cap; int failed; volatile LONG next; } mb_tlist;
+
+/* The file's own size and write time, not the folder listing's copy of them: the listing keeps stale ones while
+ * another program still holds a file it wrote (an editor that keeps it open), so a Refresh would see no change.
+ * A large folder is asked by a few threads at once; each entry is asked once. */
+#define MB_TREE_THREADS 6
+#define MB_TREE_BATCH   64
+static DWORD WINAPI mb_tree_stat_run(LPVOID arg)
+{
+    mb_tlist *l = (mb_tlist *)arg;
+    for (;;) {
+        size_t i = (size_t)(InterlockedExchangeAdd(&l->next, MB_TREE_BATCH)), end;
+        if (i >= l->n) break;
+        end = i + MB_TREE_BATCH < l->n ? i + MB_TREE_BATCH : l->n;
+        for (; i < end; i++) {
+            WIN32_FILE_ATTRIBUTE_DATA a;
+            if (l->e[i].full && GetFileAttributesExW(l->e[i].full, GetFileExInfoStandard, &a)) {
+                l->e[i].size = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+                l->e[i].mtime = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+            }
+            free(l->e[i].full);
+            l->e[i].full = NULL;
+        }
+    }
+    return 0;
+}
+
+static void mb_tree_stat(mb_tlist *l)
+{
+    HANDLE threads[MB_TREE_THREADS];
+    int started = 0, t;
+    l->next = 0;
+    if (l->n >= 4 * MB_TREE_BATCH && l->n < 0x40000000u)
+        for (t = 0; t < MB_TREE_THREADS - 1; t++) {
+            threads[started] = CreateThread(NULL, 0, mb_tree_stat_run, l, 0, NULL);
+            if (threads[started]) started++;
+        }
+    mb_tree_stat_run(l);
+    if (started) WaitForMultipleObjects((DWORD)started, threads, TRUE, INFINITE);
+    for (t = 0; t < started; t++) CloseHandle(threads[t]);
+}
 
 /* Every file below `top` at any depth (the entries are sorted afterwards, so
  * the order of the walk does not matter); pending folders on the heap. */
@@ -8169,17 +8896,9 @@ static void mb_tree_walk(mb_tlist *l, const wchar_t *top, const char *top_rel)
                     }
                     if (l->n == l->cap) { free(child); l->failed = 1; }
                     else {
-                        /* The file's own size and write time, not the folder listing's copy of them: the
-                         * listing keeps stale ones while another program still holds a file it wrote (an
-                         * editor that keeps it open), so a Refresh would see no change. */
-                        WIN32_FILE_ATTRIBUTE_DATA a;
-                        wchar_t *full = mb_wjoin(cur.dir, fd.cFileName);
-                        if (full && GetFileAttributesExW(full, GetFileExInfoStandard, &a)) {
-                            fd.nFileSizeHigh = a.nFileSizeHigh;
-                            fd.nFileSizeLow = a.nFileSizeLow;
-                            fd.ftLastWriteTime = a.ftLastWriteTime;
-                        }
-                        free(full);
+                        /* the listing's size and time stand only where the file itself cannot be asked
+                         * (mb_tree_stat) */
+                        l->e[l->n].full = mb_wjoin(cur.dir, fd.cFileName);
                         l->e[l->n].rel = child;
                         l->e[l->n].size = ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
                         l->e[l->n].mtime = ((unsigned long long)fd.ftLastWriteTime.dwHighDateTime << 32) |
@@ -8203,7 +8922,10 @@ static int mb_tent_cmp(const void *a, const void *b)
     return strcmp(((const mb_tent *)a)->rel, ((const mb_tent *)b)->rel);
 }
 
-static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1])
+/* `times` (optional) takes the listing: each file's path in lower case with its size and write time, sorted, for
+ * the file cache's lookups. */
+static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1],
+                        mb_cache *times)
 {
     wchar_t *root = folder ? sh_mb_wpath(folder) : NULL, *p, *assets;
     unsigned char *text = NULL;
@@ -8248,6 +8970,7 @@ static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, 
         }
     } else l.failed = 1;
     if (l.failed) goto done;
+    mb_tree_stat(&l);
     if (l.n > 1) qsort(l.e, l.n, sizeof *l.e, mb_tent_cmp);
     for (i = 0; i < l.n; i++) {
         char meta[64];
@@ -8257,8 +8980,19 @@ static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, 
     }
     sh_sha256_hex(&s, out, SH_MB_HASH_HEX);
     ok = 1;
+    if (times && !times->times && l.n && (times->times = (mb_time *)calloc(l.n, sizeof *times->times)) != NULL) {
+        for (i = 0; i < l.n; i++) {
+            mb_lower(l.e[i].rel);
+            times->times[i].path = l.e[i].rel;
+            times->times[i].size = l.e[i].size;
+            times->times[i].mtime = l.e[i].mtime;
+            l.e[i].rel = NULL;
+        }
+        times->ntimes = l.n;
+        qsort(times->times, times->ntimes, sizeof *times->times, mb_time_cmp);
+    }
 done:
-    for (i = 0; i < l.n; i++) free(l.e[i].rel);
+    for (i = 0; i < l.n; i++) { free(l.e[i].rel); free(l.e[i].full); }
     free(l.e);
     free(own);
     free(text);
@@ -8268,7 +9002,7 @@ done:
 
 int sh_mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1])
 {
-    return mb_tree_hash(folder, NULL, 0, out);
+    return mb_tree_hash(folder, NULL, 0, out, NULL);
 }
 
 /* ---------------------------------------------------- product record ---- */

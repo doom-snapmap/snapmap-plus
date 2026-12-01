@@ -400,6 +400,34 @@ static void mu_bank_row(void *context, const char *bank, const char *owner)
     v->count++;
 }
 
+/* "closureMisses": what the game read of the mod in the current or last Play that nothing the map places reaches
+ * (modserve.h, a closure miss), each with its file and its fix. */
+typedef struct mu_misses { mu_buf *b; int n; } mu_misses;
+
+static void mu_miss_row(void *context, const sh_modserve_miss *miss)
+{
+    mu_misses *v = (mu_misses *)context;
+    char *fix = sh_modserve_closure_fix(miss->file);
+    if (v->n++) mu_putn(v->b, ",", 1);
+    mu_putn(v->b, "{", 1);
+    mu_kstr(v->b, "file", miss->file, 1);
+    mu_kstr(v->b, "request", miss->request, 0);
+    mu_kstr(v->b, "fix", fix ? fix : "", 0);
+    mu_putn(v->b, "}", 1);
+    free(fix);
+}
+
+static void mu_put_closure_misses(mu_buf *b, const char *salt)
+{
+    mu_misses v;
+    if (!salt || !salt[0]) return;
+    v.b = b;
+    v.n = 0;
+    mu_puts(b, ",\"closureMisses\":[");
+    (void)sh_modserve_closure_misses(salt, mu_miss_row, &v);
+    mu_putn(b, "]", 1);
+}
+
 /* "restartBanks": the mod's sound banks whose new bytes the game hears only
  * after a restart (Wwise keeps the bank it loaded first under a name). */
 static void mu_put_restart_banks(mu_buf *b, const char *salt)
@@ -1197,6 +1225,7 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
         mu_puts(b, bd->scripts);
     }
     mu_put_script_run(b, "scriptRun", e->salt);
+    mu_put_closure_misses(b, e->salt);
     mu_put_restart_banks(b, e->salt);
     if (u->same_as >= 0) {
         /* Informational: another of the player's mods carries the same files. */
@@ -3387,6 +3416,65 @@ static int mu_row_served_by(const sh_modmanifest_row *row, char *out, size_t cap
     return other;
 }
 
+/* A Play entry narrows each local row to its view (modserve.h): what a published copy of the map would carry. */
+static sh_modui_view_fn g_view_source;
+static void (*g_view_release)(char **off, size_t count);
+static int g_views_play;   /* the listing being set is a Play's (main thread) */
+
+void sh_modui_set_view_source(sh_modui_view_fn source, void (*release)(char **off, size_t count))
+{
+    g_view_source = source;
+    g_view_release = release;
+}
+
+static void mu_miss_heard(void) { InterlockedIncrement(&g_gen); }
+
+static void mu_views_set(const sh_modmanifest_list *rows)
+{
+    sh_modui_view_fn source = g_view_source;
+    sh_modserve_view *views = NULL;
+    char ***offs = NULL, (*hashes)[SH_MODSERVE_HASH_HEX + 1] = NULL;
+    size_t *counts = NULL, i;
+    int n = 0, k;
+    if (!g_views_play || !source || !rows || !rows->count) { sh_modserve_scope_views(NULL, 0); return; }
+    views = (sh_modserve_view *)calloc(rows->count, sizeof *views);
+    offs = (char ***)calloc(rows->count, sizeof *offs);
+    counts = (size_t *)calloc(rows->count, sizeof *counts);
+    hashes = calloc(rows->count, sizeof *hashes);
+    for (i = 0; views && offs && counts && hashes && i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        sh_modserve_bundle_ref ref;
+        char *why = NULL;
+        if (row->pinned || !strcmp(row->salt, SH_MODMANIFEST_PRODUCT)) continue;
+        memset(&ref, 0, sizeof ref);
+        if (!sh_modserve_row_build(row, &ref) || (ref.place && ref.place[0]) || strlen(ref.hash) != SH_MODSERVE_HASH_HEX) {
+            sh_modserve_bundle_ref_free(&ref);
+            continue;   /* no folder here serves the row: its stand-ins do */
+        }
+        if (source(row, ref.hash, &offs[n], &counts[n], &why)) {
+            strcpy_s(hashes[n], sizeof hashes[n], ref.hash);
+            views[n].hash = hashes[n];
+            views[n].off = (const char *const *)offs[n];
+            views[n].noff = counts[n];
+            mu_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
+                   ref.name && ref.name[0] ? ref.name : row->salt, counts[n]);
+            n++;
+        } else {
+            mu_log("scope: play: %s serves its whole folder: what the map places of it could not be traced (%s)",
+                   ref.name && ref.name[0] ? ref.name : row->salt, why ? why : "out of memory");
+        }
+        free(why);
+        sh_modserve_bundle_ref_free(&ref);
+    }
+    sh_modserve_set_miss_listener(mu_miss_heard);
+    sh_modserve_scope_views(views, views ? n : 0);
+    for (k = 0; offs && k < n; k++) if (g_view_release) g_view_release(offs[k], counts[k]);
+    free(views);
+    free(offs);
+    free(counts);
+    free(hashes);
+}
+
 /* The listing from manifest rows and placed names (modmanifest.h sh_modmanifest_listing, the one rule every mode
  * declares by), set on the serving layer. Returns the bundles that changed. */
 static int mu_listing_set(const sh_modmanifest_list *rows, const char *const *names, size_t name_count, int map_open)
@@ -3400,6 +3488,7 @@ static int mu_listing_set(const sh_modmanifest_list *rows, const char *const *na
         return -1;
     }
     for (i = 0; i < n; i++) list[i] = hashes[i];
+    mu_views_set(map_open ? rows : NULL);
     changed = sh_modserve_scope_set(list, n, map_open);
     int local = 0;
     for (size_t i = 0; rows && i < rows->count && !local; ++i)
@@ -3548,7 +3637,14 @@ static int mu_scope_source(int when)
     }
     if (when == SH_MODSERVE_AT_PLAY) mu_launch_play_begin();
     if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
-    return mu_listing_live();
+    {
+        /* the editor's Play: each local row narrows to what the map places of it */
+        int changed;
+        g_views_play = when == SH_MODSERVE_AT_PLAY;
+        changed = mu_listing_live();
+        g_views_play = 0;
+        return changed;
+    }
 }
 
 int sh_modui_placed_names(char ***names, size_t *count)
@@ -3589,8 +3685,10 @@ int sh_modui_scope_launch(const char *why)
     InterlockedExchange(&g_scope_editor, 0);
     InterlockedExchange(&g_launch, MU_LAUNCH_LAUNCHED);
     (void)sh_modmanifest_current(&rows);
-    /* The rows alone: a launched map declares what it carries rows for. */
+    /* The rows alone: a launched map declares what it carries rows for. A local row of it serves its view. */
+    g_views_play = 1;
     changed = mu_listing_set(&rows, NULL, 0, 1);
+    g_views_play = 0;
     if (changed < 0) changed = 0;
     moved = sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0;
     mu_log("scope: %s: the launched map declares %zu row(s)%s; they hold until its Play has run and ended", at,

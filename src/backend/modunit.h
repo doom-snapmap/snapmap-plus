@@ -77,6 +77,23 @@ int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, con
                 char **why);
 void sh_unit_free(sh_unit *u);
 
+/* The files of `b` a map is served when it places `roots` (`count` names, each as sh_unit_of takes one): per file
+ * of the bundle, 1 when the unit of one of the roots, or the mod's map unit, carries it or points to it. It is the
+ * union of those units' files, found without making a unit: no manifest, no proof, no question to the game, and
+ * no file read that an earlier walk of the build has read. A name the mod does not have adds nothing. 1 with
+ * *keep (malloc'd, b->file_count bytes); 0 with *why (malloc'd) when a file the closure reads does not read or is
+ * no longer the build's. */
+int  sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
+                  unsigned char **keep, char **why);
+
+/* Closures are walked over a graph of the build: what each file's bytes say to a closure (its refs, kept beside
+ * the build in <folder>\.build\refs.cache and read from a file once per content) and, per file, what a visit
+ * reaches. The graph of a build stays in memory for the units and views that follow. sh_unit_warm makes it whole
+ * for `b` after a build (it reads the files whose refs the cache lacks, and takes from the build that each file
+ * is unchanged); sh_unit_forget drops every graph in memory. Neither changes what a unit or a view is. */
+void sh_unit_warm(const sh_mb_bundle *b, const char *folder);
+void sh_unit_forget(void);
+
 /* Write the unit's manifest at <content root>\units\<hash>.json (a file already there with those bytes is kept).
  * The content root is the profile's cache/content folder (SPEC-distribution 2.11). 1 on success; 0 with *why. */
 int  sh_unit_store(const sh_unit *u, const char *content_root, char **why);

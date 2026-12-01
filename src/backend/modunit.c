@@ -88,7 +88,6 @@ int sh_unit_enumerated_type(const char *type)
 typedef struct uw_pair { const char *key; size_t file; } uw_pair;
 typedef struct uw_ptr { char *at, *path, *source; char sha[SH_MB_HASH_HEX + 1]; } uw_ptr;
 typedef struct uw_list { char **v; size_t n, cap; } uw_list;
-typedef struct uw_ids { uint32_t *v; size_t n; int read; } uw_ids;
 
 typedef struct uw_script {
     size_t file;
@@ -99,6 +98,32 @@ typedef struct uw_script {
 
 typedef struct uw_enum { size_t file; size_t *defs; size_t ndefs; } uw_enum;
 
+/* What one file's bytes say to a closure (its refs): read from the file once and kept beside the build
+ * (<folder>\.build\refs.cache), so a walk reads no file it has read. */
+typedef struct ur_str { char *s; size_t n; } ur_str;
+typedef struct ur_pair { ur_str type; ur_str *defs; size_t ndefs; } ur_pair;
+typedef struct ur_file {
+    char *own;                         /* the record's text when it was made here; NULL inside the cache file's */
+    unsigned long long size, mtime;    /* the file as it stood when its bytes hashed to the build's; 0 unknown */
+    int found;                         /* a binary: it spells the namespace it was scanned for */
+    int dynamic;                       /* a script: it binds a name only while it runs */
+    char *board;                       /* a material: the key of the board family it draws from, and the squares */
+    unsigned board_mask;
+    ur_str *strings;                   /* #str_ keys, the author's spelling */
+    ur_str *keys;                      /* names spelled under the namespace, as keys */
+    unsigned char *key_reg;            /* per key: every spelling is a registry's entityDef field */
+    ur_str *requires, *literals, *binds;   /* a script: require names, string literals, on.<event> names */
+    ur_str *types;                     /* an enumerated decl: its aiType and memberType values */
+    ur_pair *pairs;                    /* a decl: each aiType with the entityDefs of its block */
+    ur_str *pair_defs;
+    uint32_t *ids;                     /* a bank: its event ids */
+    size_t nstrings, nkeys, nrequires, nliterals, nbinds, ntypes, npairs, nids;
+} ur_file;
+
+/* What visiting one file reaches, whatever walk visits it: the files, and the needs the build does not hold. */
+typedef struct ug_edges { size_t *to, *outside; size_t n, noutside; volatile LONG done; } ug_edges;
+struct ug;
+
 typedef struct uw {
     const sh_mb_bundle *b;
     const char *folder;
@@ -106,20 +131,28 @@ typedef struct uw {
     const char *salt;
     size_t sl;
     const char *spell;     /* the namespace the carried binaries spell (the build's "spelled", else the salt) */
+    struct ug *g;          /* the build's graph: the index below and the edges; shared by every walk of the build */
+    /* the index (the graph's own; a walk borrows it) */
     uw_pair *keys;         /* files but board squares, by name key */
     size_t nkeys;
     uw_pair *reqs;         /* every file in the folder or pointed to, by request */
     size_t nreqs;
     uw_pair *fams;         /* board squares, by their family's key */
     size_t nfams;
-    char **owned;          /* per file: its key, freed at the end */
+    uw_pair *perms;        /* render program permutations, by their program's name (lower case) */
+    size_t nperms;
+    size_t *banks;         /* the folder's sound banks */
+    size_t nbanks;
+    char **owned;          /* per file: its key */
     uw_script *scripts;
     size_t nscripts;
     uw_enum *enums;
     size_t nenums;
-    uw_ids *bank;          /* per file: a bank's event ids, read on first need */
+    /* one walk */
+    int full;              /* a unit is being made: files are checked against the build and outside needs looked up */
     unsigned char *keep;
     size_t *queue, qhead, qtail;
+    size_t *outside, noutside, coutside;   /* tracing: the needs of the traced file the build does not hold */
     uw_ptr *ptrs;
     size_t nptrs, cptrs;
     uw_list looked;        /* requests asked of the game already (sorted) */
@@ -128,11 +161,35 @@ typedef struct uw {
     size_t nevents;
     long *from;            /* per file: the file whose visit reached it, -1 for a seed */
     long current;          /* the file being visited, -1 while seeding */
-    int registry;          /* visiting a DOOM file the mod changes: it names every object, and reaches none */
+    int registry;          /* tracing a DOOM file the mod changes: it names every object, and reaches none */
     int spelled;           /* a kept binary spells the build's "spelled" */
     char *fail;
     int oom;
 } uw;
+
+/* The graph of one build: its index, the refs of its files and, per file, the edges a visit follows. A walk is a
+ * traversal of it; the tracer `t` is the walker the edges are found with. Kept in memory by folder and build hash
+ * (g_graphs), so the units of one build, and every Play of a map that uses it, share one. */
+typedef struct ug {
+    char *folder;
+    char hash[SH_MB_HASH_HEX + 1];
+    unsigned long long print;      /* the build's files in order: two bundles of one print index alike */
+    size_t files;
+    CRITICAL_SECTION lock;         /* the tracer, the refs and the edges being made */
+    long users;
+    int listed, dirty, unsaved;
+    unsigned long long used;
+    uw t;
+    char **requests;               /* per file: its request (the index's keys outlive a bundle) */
+    ur_file **refs;                /* per file, NULL until read; a file of pixels has none or its times alone */
+    ur_file *loaded;               /* the records read from the cache file, inside `text` */
+    size_t nloaded;
+    char *text;
+    ug_edges *edges;
+    unsigned char *claimed;        /* per file: some object's unit keeps it (uw_objects_keep), made on first need */
+} ug;
+
+static const ur_file *ug_refs(uw *w, size_t i);
 
 static void uw_fail(uw *w, const char *fmt, const char *arg)
 {
@@ -233,23 +290,6 @@ static int uw_registry_def(const unsigned char *text, size_t pos)
     return end - pos == 9 && !_strnicmp((const char *)text + pos, "entityDef", 9);
 }
 
-/* Every name the bytes spell under mods/<ns>/, read as the build's own. */
-static int uw_scan(uw *w, const unsigned char *t, size_t n, const char *ns)
-{
-    size_t i, nl = strlen(ns);
-    int found = 0;
-    for (i = 0; i + 6 + nl <= n; i++) {
-        char *k;
-        if (uw_lower(t[i]) != 'm' || !uw_ns_at((const char *)t + i, n - i, ns, nl)) continue;
-        found = 1;
-        if (w->registry && uw_registry_def(t, i)) continue;
-        k = uw_key_run((const char *)t + i, n - i, nl, w->salt);
-        if (k) { uw_reach_spelled(w, k); free(k); }
-        i += 4 + nl;
-    }
-    return found;
-}
-
 static int uw_str_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
 /* Add a copy of s (n bytes) to the sorted list; 1 when it was not there. */
@@ -302,32 +342,36 @@ static unsigned char *uw_read(const uw *w, const sh_mb_file *f, size_t *len)
     return bytes;
 }
 
-/* A decl's text as the engine reads it: the mod's names in the author's spelling written as the engine's. */
-static int uw_no_key(void *ctx, const char *key, size_t n) { (void)ctx; (void)key; (void)n; return 0; }
-static char *uw_engine_text(uw *w, const unsigned char *text, size_t len, size_t *out_len)
+/* The size and write time of the file behind `f`; 0 when it cannot be asked. */
+static int uw_stat(const uw *w, const sh_mb_file *f, unsigned long long *size, unsigned long long *mtime)
 {
-    size_t n = 0;
-    char *t = sh_ma_text(w->salt, (const char *)text, len, uw_no_key, NULL, &n);
-    if (t) { *out_len = n; return t; }
-    if (n == (size_t)-1) { w->oom = 1; return NULL; }
-    if ((t = sh_textn((const char *)text, len)) != NULL) *out_len = len;
-    else w->oom = 1;
-    return t;
+    char *path = sh_mb_payload_path(w->folder, f->path), *p;
+    wchar_t *wide;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    int ok;
+    if (!path) return 0;
+    for (p = path; *p; p++) if (*p == '/') *p = '\\';
+    wide = sh_mb_wpath(path);
+    free(path);
+    ok = wide && GetFileAttributesExW(wide, GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    free(wide);
+    if (!ok) return 0;
+    *size = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    *mtime = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    return 1;
 }
 
-/* Every #str_<key> the author's text writes, in the author's spelling. */
-static void uw_strings(uw *w, const unsigned char *t, size_t n)
+/* A decl's text as the engine reads it: the mod's names in the author's spelling written as the engine's. NULL
+ * when memory ran out. */
+static int uw_no_key(void *ctx, const char *key, size_t n) { (void)ctx; (void)key; (void)n; return 0; }
+static char *ur_engine_text(const char *salt, const unsigned char *text, size_t len, size_t *out_len)
 {
-    size_t i;
-    for (i = 0; i + 5 < n; i++) {
-        size_t k;
-        if (t[i] != '#' || _strnicmp((const char *)t + i, "#str_", 5)) continue;
-        for (k = i + 5; k < n && ((t[k] >= 'a' && t[k] <= 'z') || (t[k] >= 'A' && t[k] <= 'Z') ||
-                                  (t[k] >= '0' && t[k] <= '9') || t[k] == '_' || t[k] == '.' || t[k] == '-');
-             k++) {}
-        if (k > i + 5) uw_list_add(w, &w->strings, (const char *)t + i + 5, k - i - 5);
-        i = k;
-    }
+    size_t n = 0;
+    char *t = sh_ma_text(salt, (const char *)text, len, uw_no_key, NULL, &n);
+    if (t) { *out_len = n; return t; }
+    if (n == (size_t)-1) return NULL;
+    if ((t = sh_textn((const char *)text, len)) != NULL) *out_len = len;
+    return t;
 }
 
 static void uw_pointer(uw *w, const char *at, const char *path, const char *sha, const char *source)
@@ -377,6 +421,8 @@ static void uw_need_outside(uw *w, const sh_mb_need *need, char **req, int n)
     }
 }
 
+/* Tracing: what a file's needs reach inside the build; a need the build does not hold is noted for the walk that
+ * makes a unit (uw_need_outside). */
 static void uw_needs(uw *w, const sh_mb_file *f)
 {
     size_t k;
@@ -386,49 +432,18 @@ static void uw_needs(uw *w, const sh_mb_file *f)
         for (r = 0; r < n; r++) inside |= uw_reach_request(w, req[r]);
         if (!w->registry || _stricmp(f->needs[k].type, "entityDef"))
             uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
-        if (!inside) uw_need_outside(w, &f->needs[k], req, n);
+        if (!inside) {
+            if (w->noutside == w->coutside) {
+                size_t cap = w->coutside ? w->coutside * 2 : 64;
+                size_t *g = (size_t *)realloc(w->outside, cap * sizeof *g);
+                if (!g) { w->oom = 1; sh_mb_requests_free(req, n); return; }
+                w->outside = g;
+                w->coutside = cap;
+            }
+            w->outside[w->noutside++] = k;
+        }
         sh_mb_requests_free(req, n);
     }
-}
-
-static void uw_bank_ids(uw *w, size_t i)
-{
-    uw_ids *ids = &w->bank[i];
-    unsigned char *bytes;
-    size_t len = 0, at = 0, cap = 0;
-    if (ids->read) return;
-    ids->read = 1;
-    if (!(bytes = uw_read(w, &w->b->files[i], &len))) return;
-    while (at + 8 <= len) {
-        uint32_t size;
-        memcpy(&size, bytes + at + 4, 4);
-        if (size > len - at - 8) break;
-        if (!memcmp(bytes + at, "HIRC", 4) && size >= 4) {
-            const size_t end = at + 8 + size;
-            size_t o = at + 12;
-            uint32_t n, e;
-            memcpy(&n, bytes + at + 8, 4);
-            for (e = 0; e < n && o + 5 <= end; ++e) {
-                uint32_t body, id;
-                memcpy(&body, bytes + o + 1, 4);
-                if (body > end - o - 5) break;
-                if (bytes[o] == 4 && body >= 4) {   /* an Event: its id is the FNV-1 of its name */
-                    memcpy(&id, bytes + o + 5, 4);
-                    if (ids->n == cap) {
-                        size_t grow = cap ? cap * 2 : 64;
-                        uint32_t *g = (uint32_t *)realloc(ids->v, grow * sizeof *g);
-                        if (!g) { w->oom = 1; break; }
-                        ids->v = g;
-                        cap = grow;
-                    }
-                    ids->v[ids->n++] = id;
-                }
-                o += 5 + (size_t)body;
-            }
-        }
-        at += 8 + (size_t)size;
-    }
-    free(bytes);
 }
 
 /* A kept sound decl's event: play_<leaf> as the author's bank names it, and play_<rest> where the leaf is
@@ -447,10 +462,10 @@ static void uw_sound(uw *w, const sh_mb_file *f)
     w->nevents++;
 }
 
-static int uw_bank_holds(const uw_ids *ids, const uint32_t ev[2])
+static int uw_bank_holds(const ur_file *bank, const uint32_t ev[2])
 {
     size_t k;
-    for (k = 0; k < ids->n; k++) if (ids->v[k] == ev[0] || ids->v[k] == ev[1]) return 1;
+    for (k = 0; k < bank->nids; k++) if (bank->ids[k] == ev[0] || bank->ids[k] == ev[1]) return 1;
     return 0;
 }
 
@@ -478,13 +493,14 @@ static int uw_sound_ids(const uw *w, const sh_mb_file *f, uint32_t ev[2])
  * all of them. */
 static void uw_bank_decls(uw *w, size_t bank)
 {
+    const ur_file *ids = ug_refs(w, bank);
     size_t j;
-    uw_bank_ids(w, bank);
+    if (!ids) return;
     for (j = 0; j < w->b->file_count; j++) {
         const sh_mb_file *g = &w->b->files[j];
         uint32_t ev[2];
         if (w->keep[j] || g->stock || g->absent || !uw_is(g, "sound") || !uw_sound_ids(w, g, ev)) continue;
-        if (uw_bank_holds(&w->bank[bank], ev)) uw_reach(w, j);
+        if (uw_bank_holds(ids, ev)) uw_reach(w, j);
     }
 }
 
@@ -495,18 +511,16 @@ static void uw_banks(uw *w)
 {
     size_t e, i, pass;
     for (pass = 0; pass < 2; pass++)
-        for (e = 0; e < w->nevents && !w->oom; e++) {
+        for (e = 0; e < w->nevents && !w->oom && !w->fail; e++) {
             size_t holders = 0, first = (size_t)-1;
             int kept = 0;
-            for (i = 0; i < w->b->file_count; i++) {
-                const sh_mb_file *g = &w->b->files[i];
-                char stem[SH_MB_BANK_STEM_MAX + 1];
-                if (g->absent || g->stock || !sh_mb_bank_stem(g->request, stem, sizeof stem)) continue;
-                uw_bank_ids(w, i);
-                if (!uw_bank_holds(&w->bank[i], &w->events[e * 2])) continue;
+            for (i = 0; i < w->nbanks; i++) {
+                const ur_file *ids = ug_refs(w, w->banks[i]);
+                if (!ids) return;
+                if (!uw_bank_holds(ids, &w->events[e * 2])) continue;
                 holders++;
-                if (first == (size_t)-1) first = i;
-                kept |= w->keep[i];
+                if (first == (size_t)-1) first = w->banks[i];
+                kept |= w->keep[w->banks[i]];
             }
             if (!holders || kept) continue;
             if (pass == 0 && holders == 1) uw_reach(w, first);
@@ -538,22 +552,20 @@ static void uw_program_files(uw *w, const char *stem, const char *spirv_name)
 static void uw_program(uw *w, const sh_mb_file *f)
 {
     size_t i;
-    char *stem = sh_textf("generated/renderprogs/%s", f->pname);
-    if (!stem) { uw_fail(w, "out of memory tracing %s", f->pname); return; }
+    char *stem = sh_textf("generated/renderprogs/%s", f->pname), *low = sh_text(f->pname), *p;
+    if (!stem || !low) { free(stem); free(low); uw_fail(w, "out of memory tracing %s", f->pname); return; }
     uw_program_files(w, stem, f->pname);
     free(stem);
-    for (i = 0; i < w->b->file_count && !w->fail; i++) {
-        const char *request = w->b->files[i].request;
-        char *program = NULL;
-        int same = sh_mb_rp_permutation(request, &program, NULL) && !_stricmp(program, f->pname);
-        free(program);
-        if (!same) continue;
-        uw_reach(w, i);
+    for (p = low; *p; p++) *p = (char)uw_lower((unsigned char)*p);
+    for (i = uw_lower_bound(w->perms, w->nperms, low); i < w->nperms && !strcmp(w->perms[i].key, low) && !w->fail; i++) {
+        const char *request = w->b->files[w->perms[i].file].request;
+        uw_reach(w, w->perms[i].file);
         stem = sh_textn(request, strlen(request) - 5);
-        if (!stem) { uw_fail(w, "out of memory tracing %s", request); return; }
+        if (!stem) { uw_fail(w, "out of memory tracing %s", request); break; }
         uw_program_files(w, stem, request);
         free(stem);
     }
+    free(low);
 }
 
 /* The four numbers of `{ a, b, c, d }` after `key` in an engine text. */
@@ -601,17 +613,317 @@ static char *uw_landpage(const char *t)
     return NULL;
 }
 
+/* The quoted value after `key =` at p (the key a whole word), malloc'd, or NULL. */
+static char *uw_value_at(const char *t, const char *p, const char *key)
+{
+    const char *q = p + strlen(key), *e;
+    if ((p > t && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) || isalnum((unsigned char)*q) || *q == '_') return NULL;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q++ != '=') return NULL;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q++ != '"' || !(e = strchr(q, '"'))) return NULL;
+    return sh_textn(q, (size_t)(e - q));
+}
+
+typedef struct ub { char *p; size_t n, cap; int oom; } ub;
+
+static void ub_put(ub *o, const char *s, size_t n)
+{
+    if (o->oom) return;
+    if (o->n + n + 1 > o->cap) {
+        size_t cap = o->cap ? o->cap : 4096;
+        char *g;
+        while (cap < o->n + n + 1) cap *= 2;
+        if (!(g = (char *)realloc(o->p, cap))) { o->oom = 1; return; }
+        o->p = g;
+        o->cap = cap;
+    }
+    memcpy(o->p + o->n, s, n);
+    o->n += n;
+    o->p[o->n] = 0;
+}
+static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
+
+/* --------------------------------------------------------------- refs ---- */
+
+/* A file's refs are what a closure takes from its bytes: a function of the bytes, the mod's salt and the namespace
+ * its binaries spell, so they are made once per content and kept in <folder>\.build\refs.cache. One record per
+ * file, a line per fact, fields separated by tabs ('\', tab, line ends and NUL escaped):
+ *   snapmap-plus refs 1 <SH_MB_RULES> <salt> <spelled namespace>
+ *   F <path> <sha256> <size> <write time> <flags>     flags: 1 a binary spells the namespace, 2 a script binds while it runs
+ *   S <#str_ key>       K <name key>      R <name key every spelling of which is a registry's entityDef field>
+ *   B <board family key> <squares, hex>
+ *   Q <require name>    L <string literal>    N <on.<event> name>
+ *   I <event id, hex> ...                     a sound bank's events
+ *   T <aiType or memberType value>            an enumerated decl's
+ *   P <aiType value> <entityDef> ...          the entityDefs of the block an aiType stands in
+ * The size and write time are the file's when its bytes hashed to the build's: a unit is made without reading a
+ * file that still has them. A file of pixels (sh_mb_pixel_kind) has no facts and is never read for them. */
+#define UR_FILE "refs.cache"
+#define UR_HEAD "snapmap-plus refs 1"
+
+static void ur_esc(ub *o, const char *s, size_t n)
+{
+    size_t i, from = 0;
+    for (i = 0; i < n; i++) {
+        const char *e = s[i] == '\\' ? "\\\\" : s[i] == '\t' ? "\\t" : s[i] == '\n' ? "\\n" : s[i] == '\r' ? "\\r"
+                      : s[i] == 0 ? "\\0" : NULL;
+        if (!e) continue;
+        ub_put(o, s + from, i - from);
+        ub_put(o, e, 2);
+        from = i + 1;
+    }
+    ub_put(o, s + from, n - from);
+}
+
+static void ur_line(ub *o, char tag, const char *s, size_t n)
+{
+    char head[2];
+    head[0] = tag;
+    head[1] = '\t';
+    ub_put(o, head, 2);
+    ur_esc(o, s, n);
+    ub_put(o, "\n", 1);
+}
+
+/* The field at *p, which ends at a tab or at `end`: unescaped in place and NUL-terminated; *p moves past its tab. */
+static void ur_field(char **p, char *end, ur_str *out)
+{
+    char *r = *p, *w = *p;
+    out->s = w;
+    while (r < end && *r != '\t') {
+        if (*r == '\\' && r + 1 < end) {
+            r++;
+            *w++ = *r == 't' ? '\t' : *r == 'n' ? '\n' : *r == 'r' ? '\r' : *r == '0' ? 0 : *r;
+            r++;
+        } else *w++ = *r++;
+    }
+    *p = r < end ? r + 1 : end;
+    out->n = (size_t)(w - out->s);
+    *w = 0;
+}
+
+static void ur_free(ur_file *r)
+{
+    free(r->strings);
+    free(r->keys);
+    free(r->key_reg);
+    free(r->requires);
+    free(r->literals);
+    free(r->binds);
+    free(r->types);
+    free(r->pairs);
+    free(r->pair_defs);
+    free(r->ids);
+    free(r->own);
+    memset(r, 0, sizeof *r);
+}
+
+/* Read a record's fact lines ([text, end), each ending in a line end) into `r`, which keeps pointing into them.
+ * 0 when a line is none the cache writes, or memory ran out. */
+static int ur_parse(char *text, char *end, ur_file *r)
+{
+    size_t ns = 0, nk = 0, nq = 0, nl = 0, nn = 0, nt = 0, np = 0, npd = 0, ni = 0, used = 0;
+    char *p, *line_end, *q;
+    for (p = text; p < end; p = line_end + 1) {
+        if (!(line_end = (char *)memchr(p, '\n', (size_t)(end - p))) || line_end - p < 2 || p[1] != '\t') return 0;
+        switch (p[0]) {
+        case 'S': ns++; break;
+        case 'K': case 'R': nk++; break;
+        case 'B': break;
+        case 'Q': nq++; break;
+        case 'L': nl++; break;
+        case 'N': nn++; break;
+        case 'T': nt++; break;
+        case 'P': np++; for (q = p + 2; q < line_end; q++) if (*q == '\t') npd++; break;
+        case 'I': for (q = p + 2; q < line_end; q++) if (*q != ' ' && (q == p + 2 || q[-1] == ' ')) ni++; break;
+        default: return 0;
+        }
+    }
+    r->strings = (ur_str *)calloc(ns + 1, sizeof(ur_str));
+    r->keys = (ur_str *)calloc(nk + 1, sizeof(ur_str));
+    r->key_reg = (unsigned char *)calloc(nk + 1, 1);
+    r->requires = (ur_str *)calloc(nq + 1, sizeof(ur_str));
+    r->literals = (ur_str *)calloc(nl + 1, sizeof(ur_str));
+    r->binds = (ur_str *)calloc(nn + 1, sizeof(ur_str));
+    r->types = (ur_str *)calloc(nt + 1, sizeof(ur_str));
+    r->pairs = (ur_pair *)calloc(np + 1, sizeof(ur_pair));
+    r->pair_defs = (ur_str *)calloc(npd + 1, sizeof(ur_str));
+    r->ids = (uint32_t *)calloc(ni + 1, sizeof(uint32_t));
+    if (!r->strings || !r->keys || !r->key_reg || !r->requires || !r->literals || !r->binds || !r->types || !r->pairs ||
+        !r->pair_defs || !r->ids)
+        return 0;
+    for (p = text; p < end; p = line_end + 1) {
+        ur_str field;
+        line_end = (char *)memchr(p, '\n', (size_t)(end - p));
+        q = p + 2;
+        switch (p[0]) {
+        case 'S': ur_field(&q, line_end, &r->strings[r->nstrings++]); break;
+        case 'K': case 'R':
+            r->key_reg[r->nkeys] = p[0] == 'R';
+            ur_field(&q, line_end, &r->keys[r->nkeys++]);
+            break;
+        case 'B':
+            ur_field(&q, line_end, &field);
+            r->board = field.s;
+            ur_field(&q, line_end, &field);
+            r->board_mask = (unsigned)strtoul(field.s, NULL, 16);
+            break;
+        case 'Q': ur_field(&q, line_end, &r->requires[r->nrequires++]); break;
+        case 'L': ur_field(&q, line_end, &r->literals[r->nliterals++]); break;
+        case 'N': ur_field(&q, line_end, &r->binds[r->nbinds++]); break;
+        case 'T': ur_field(&q, line_end, &r->types[r->ntypes++]); break;
+        case 'P': {
+            ur_pair *pair = &r->pairs[r->npairs++];
+            ur_field(&q, line_end, &pair->type);
+            pair->defs = &r->pair_defs[used];
+            while (q < line_end && used < npd) { ur_field(&q, line_end, &pair->defs[pair->ndefs++]); used++; }
+            break;
+        }
+        default:
+            while (q < line_end && r->nids < ni) {
+                char *stop = q;
+                r->ids[r->nids++] = (uint32_t)strtoul(q, &stop, 16);
+                if (stop == q) break;
+                for (q = stop; q < line_end && *q == ' '; q++) {}
+            }
+            break;
+        }
+    }
+    return 1;
+}
+
+static void ur_put_list(ub *o, char tag, const ur_str *v, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) ur_line(o, tag, v[i].s, v[i].n);
+}
+
+/* The record of `path` as the cache file holds it. */
+static void ur_put(ub *o, const char *path, const char *sha, const ur_file *r)
+{
+    char num[96];
+    size_t i, k;
+    ub_puts(o, "F\t");
+    ur_esc(o, path, strlen(path));
+    ub_puts(o, "\t");
+    ub_puts(o, sha);
+    _snprintf_s(num, sizeof num, _TRUNCATE, "\t%llu\t%llu\t%d\n", r->size, r->mtime, (r->found ? 1 : 0) | (r->dynamic ? 2 : 0));
+    ub_puts(o, num);
+    ur_put_list(o, 'S', r->strings, r->nstrings);
+    for (i = 0; i < r->nkeys; i++) ur_line(o, r->key_reg[i] ? 'R' : 'K', r->keys[i].s, r->keys[i].n);
+    if (r->board) {
+        ub_puts(o, "B\t");
+        ur_esc(o, r->board, strlen(r->board));
+        _snprintf_s(num, sizeof num, _TRUNCATE, "\t%x\n", r->board_mask);
+        ub_puts(o, num);
+    }
+    ur_put_list(o, 'Q', r->requires, r->nrequires);
+    ur_put_list(o, 'L', r->literals, r->nliterals);
+    ur_put_list(o, 'N', r->binds, r->nbinds);
+    if (r->nids) {
+        ub_puts(o, "I\t");
+        for (i = 0; i < r->nids; i++) {
+            _snprintf_s(num, sizeof num, _TRUNCATE, i ? " %x" : "%x", r->ids[i]);
+            ub_puts(o, num);
+        }
+        ub_puts(o, "\n");
+    }
+    ur_put_list(o, 'T', r->types, r->ntypes);
+    for (i = 0; i < r->npairs; i++) {
+        ub_puts(o, "P\t");
+        ur_esc(o, r->pairs[i].type.s, r->pairs[i].type.n);
+        for (k = 0; k < r->pairs[i].ndefs; k++) {
+            ub_puts(o, "\t");
+            ur_esc(o, r->pairs[i].defs[k].s, r->pairs[i].defs[k].n);
+        }
+        ub_puts(o, "\n");
+    }
+}
+
+/* A small set of byte strings in the order they were first added, each with a flag. */
+typedef struct ur_set { ur_str *v; unsigned char *flag; size_t n, cap; int oom; } ur_set;
+
+static void ur_set_add(ur_set *s, const char *p, size_t n, int flag)
+{
+    size_t i;
+    for (i = 0; i < s->n; i++)
+        if (s->v[i].n == n && !memcmp(s->v[i].s, p, n)) { s->flag[i] &= (unsigned char)flag; return; }
+    if (s->n == s->cap) {
+        size_t cap = s->cap ? s->cap * 2 : 32;
+        ur_str *g = (ur_str *)realloc(s->v, cap * sizeof *g);
+        unsigned char *h;
+        if (!g) { s->oom = 1; return; }
+        s->v = g;
+        if (!(h = (unsigned char *)realloc(s->flag, cap))) { s->oom = 1; return; }
+        s->flag = h;
+        s->cap = cap;
+    }
+    if (!(s->v[s->n].s = (char *)malloc(n + 1))) { s->oom = 1; return; }
+    memcpy(s->v[s->n].s, p, n);
+    s->v[s->n].s[n] = 0;
+    s->v[s->n].n = n;
+    s->flag[s->n++] = (unsigned char)flag;
+}
+
+static void ur_set_put(ub *o, ur_set *s, char tag, char flagged)
+{
+    size_t i;
+    for (i = 0; i < s->n; i++) {
+        ur_line(o, s->flag[i] ? flagged : tag, s->v[i].s, s->v[i].n);
+        free(s->v[i].s);
+    }
+    if (s->oom) o->oom = 1;
+    free(s->v);
+    free(s->flag);
+    memset(s, 0, sizeof *s);
+}
+
+/* Every #str_<key> the author's text writes, in the author's spelling. */
+static void ur_strings(ub *o, const unsigned char *t, size_t n)
+{
+    ur_set set = {0};
+    size_t i;
+    for (i = 0; i + 5 < n; i++) {
+        size_t k;
+        if (t[i] != '#' || _strnicmp((const char *)t + i, "#str_", 5)) continue;
+        for (k = i + 5; k < n && ((t[k] >= 'a' && t[k] <= 'z') || (t[k] >= 'A' && t[k] <= 'Z') ||
+                                  (t[k] >= '0' && t[k] <= '9') || t[k] == '_' || t[k] == '.' || t[k] == '-');
+             k++) {}
+        if (k > i + 5) ur_set_add(&set, (const char *)t + i + 5, k - i - 5, 0);
+        i = k;
+    }
+    ur_set_put(o, &set, 'S', 'S');
+}
+
+/* Every name the bytes spell under mods/<ns>/, read as the build's own; 1 when any is spelled. */
+static int ur_keys(ub *o, const unsigned char *t, size_t n, const char *ns, const char *salt)
+{
+    ur_set set = {0};
+    size_t i, nl = strlen(ns);
+    int found = 0;
+    for (i = 0; i + 6 + nl <= n; i++) {
+        char *k;
+        if (uw_lower(t[i]) != 'm' || !uw_ns_at((const char *)t + i, n - i, ns, nl)) continue;
+        found = 1;
+        k = uw_key_run((const char *)t + i, n - i, nl, salt);
+        if (k) { ur_set_add(&set, k, strlen(k), uw_registry_def(t, i)); free(k); }
+        i += 4 + nl;
+    }
+    ur_set_put(o, &set, 'K', 'R');
+    return found;
+}
+
 /* A material that draws from one of the mod's boards keeps the squares its virtualmapping covers (w, h, x, y as
  * fractions of the family's side; a family is 4 x 4 squares) and square 1, or the whole family when the mapping
  * cannot be read. */
-static void uw_board(uw *w, const char *engine)
+static void ur_board(ub *o, const char *engine, const char *salt)
 {
-    char *family = uw_landpage(engine), *key;
+    char *family = uw_landpage(engine), *key, num[32];
     double v[4];
     unsigned want = 0xFFFFu;
-    size_t i;
     if (!family) return;
-    key = sh_unit_key(family, strlen(family), w->salt, w->salt);
+    key = sh_unit_key(family, strlen(family), salt, salt);
     free(family);
     if (!key) return;
     if (uw_vec4(engine, "virtualmapping", v) && v[0] > 0 && v[1] > 0 && v[2] >= 0 && v[3] >= 0 && v[2] + v[0] <= 1.0000001 &&
@@ -627,14 +939,170 @@ static void uw_board(uw *w, const char *engine)
          * alone (idMegaTexture2's page lookup), so a cut without it has no page there. */
         want |= 1u;
     }
-    i = uw_lower_bound(w->fams, w->nfams, key);
+    ub_puts(o, "B\t");
+    ur_esc(o, key, strlen(key));
+    _snprintf_s(num, sizeof num, _TRUNCATE, "\t%x\n", want);
+    ub_puts(o, num);
+    free(key);
+}
+
+/* An enumerated decl names its AI type by number (aiType, an encounter's memberType): each value, and each number
+ * in it. */
+static void ur_types(ub *o, const char *text)
+{
+    static const char *const keys[] = { "aiType", "memberType", NULL };
+    int k;
+    for (k = 0; keys[k]; k++)
+        for (const char *p = text; (p = strstr(p, keys[k])) != NULL; p++) {
+            char *v = uw_value_at(text, p, keys[k]);
+            if (v) {
+                char *ctx, *word;
+                ur_line(o, 'T', v, strlen(v));
+                for (word = strtok_s(v, " \t", &ctx); word; word = strtok_s(NULL, " \t", &ctx))
+                    if (strspn(word, "0123456789") == strlen(word)) ur_line(o, 'T', word, strlen(word));
+                free(v);
+            }
+        }
+}
+
+/* A DOOM file the mod changes (the conductor's list) pairs an AI type with an entityDef in one block: each aiType
+ * with the entityDefs of the innermost block around it. */
+static void ur_pairs(ub *o, const char *reg)
+{
+    for (const char *p = reg; (p = strstr(p, "aiType")) != NULL; p++) {
+        char *v = uw_value_at(reg, p, "aiType");
+        const char *open = p, *close = p;
+        int depth = 0, any = 0;
+        if (!v) continue;
+        while (open > reg && !(*open == '{' && depth == 0)) { if (*open == '}') depth++; else if (*open == '{') depth--; open--; }
+        depth = 0;
+        while (*close && !(*close == '}' && depth == 0)) { if (*close == '{') depth++; else if (*close == '}') depth--; close++; }
+        for (const char *q = open; q < close; q++) {
+            char *def;
+            if (strncmp(q, "entityDef", 9) || !(def = uw_value_at(reg, q, "entityDef"))) continue;
+            if (!any) { ub_puts(o, "P\t"); ur_esc(o, v, strlen(v)); any = 1; }
+            ub_puts(o, "\t");
+            ur_esc(o, def, strlen(def));
+            free(def);
+        }
+        if (any) ub_puts(o, "\n");
+        free(v);
+    }
+}
+
+typedef struct ur_scan { ub *o; ur_set literals; int dynamic; } ur_scan;
+
+static void ur_call_cb(void *context, int what, const char *event, const char *name, size_t len, int line)
+{
+    ur_scan *c = (ur_scan *)context;
+    (void)event;
+    (void)line;
+    if ((what & 0xFF) == SH_MB_SCRIPT_REQUIRE) {
+        if (name && len) ur_line(c->o, 'Q', name, len);
+    } else if ((what & 0xFF) == SH_MB_SCRIPT_BIND) {
+        if ((what & SH_MB_SCRIPT_DYNAMIC) || !name || !len) c->dynamic = 1;
+        else ur_line(c->o, 'N', name, len);
+    }
+}
+
+/* A literal a closure can read as a name (uw_literal_names) or as a module's (uw_literal_module); any other
+ * reaches nothing and is not kept. */
+static int ur_literal_cb(void *context, const char *s, size_t n)
+{
+    ur_scan *c = (ur_scan *)context;
+    size_t i, text = 0;
+    int letters = 0, named;
+    if (!n || n > 1024) return 1;
+    while (text < n && s[text]) text++;
+    for (i = 0; i < n; i++) letters |= (s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z');
+    named = letters && !memchr(s, ' ', text) && !memchr(s, '\n', text);
+    if (named || (n <= 200 && sh_mb_script_module_name(s, n))) ur_set_add(&c->literals, s, n, 0);
+    return !c->literals.oom;
+}
+
+/* A sound bank's event ids: the HIRC chunk's Event objects (an Event's id is the FNV-1 of its name). */
+static void ur_bank(ub *o, const unsigned char *bytes, size_t len)
+{
+    size_t at = 0;
+    int any = 0;
+    char num[16];
+    while (at + 8 <= len) {
+        uint32_t size;
+        memcpy(&size, bytes + at + 4, 4);
+        if (size > len - at - 8) break;
+        if (!memcmp(bytes + at, "HIRC", 4) && size >= 4) {
+            const size_t end = at + 8 + size;
+            size_t p = at + 12;
+            uint32_t n, e;
+            memcpy(&n, bytes + at + 8, 4);
+            for (e = 0; e < n && p + 5 <= end; ++e) {
+                uint32_t body, id;
+                memcpy(&body, bytes + p + 1, 4);
+                if (body > end - p - 5) break;
+                if (bytes[p] == 4 && body >= 4) {
+                    memcpy(&id, bytes + p + 5, 4);
+                    _snprintf_s(num, sizeof num, _TRUNCATE, any ? " %x" : "I\t%x", id);
+                    ub_puts(o, num);
+                    any = 1;
+                }
+                p += 5 + (size_t)body;
+            }
+        }
+        at += 8 + (size_t)size;
+    }
+    if (any) ub_puts(o, "\n");
+}
+
+/* The refs of `f` from its bytes (malloc'd; NULL when memory ran out). */
+static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f, const unsigned char *bytes, size_t len)
+{
+    ub o = {0};
+    ur_file *r;
+    char stem[SH_MB_BANK_STEM_MAX + 1];
+    int found = 0, dynamic = 0;
+    ub_put(&o, "", 0);
+    if (f->is_decl || f->is_module) {
+        size_t elen = 0;
+        char *engine = ur_engine_text(salt, bytes, len, &elen);
+        if (!engine) { free(o.p); return NULL; }
+        ur_strings(&o, bytes, len);
+        ur_keys(&o, (const unsigned char *)engine, elen, salt, salt);
+        if (uw_is(f, "material") || uw_is(f, "material2")) ur_board(&o, engine, salt);
+        if (sh_unit_enumerated_type(f->ptype)) ur_types(&o, engine);
+        ur_pairs(&o, engine);
+        free(engine);
+    } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
+        ur_scan c;
+        memset(&c, 0, sizeof c);
+        c.o = &o;
+        ur_strings(&o, bytes, len);
+        sh_mb_script_scan((const char *)bytes, len, ur_call_cb, &c);
+        if (!sh_mb_script_literals((const char *)bytes, len, ur_literal_cb, &c)) o.oom = 1;
+        ur_set_put(&o, &c.literals, 'L', 'L');
+        dynamic = c.dynamic;
+    } else if (sh_mb_bank_stem(f->request, stem, sizeof stem)) {
+        ur_bank(&o, bytes, len);
+    } else {
+        found = ur_keys(&o, bytes, len, spell, salt);
+    }
+    if (o.oom || !(r = (ur_file *)calloc(1, sizeof *r))) { free(o.p); return NULL; }
+    r->own = o.p;
+    if (!ur_parse(o.p, o.p + o.n, r)) { ur_free(r); free(r); return NULL; }
+    r->found = found;
+    r->dynamic = dynamic;
+    return r;
+}
+
+/* The squares of the board family `key` a material draws from. */
+static void uw_board(uw *w, const char *key, unsigned want)
+{
+    size_t i = uw_lower_bound(w->fams, w->nfams, key);
     for (; i < w->nfams && !strcmp(w->fams[i].key, key); i++) {
         int member = 0;
         if (sh_mb_vt_member(w->b->files[w->fams[i].file].request, NULL, &member) && member >= 1 && member <= 16 &&
             (want & (1u << (member - 1))))
             uw_reach(w, w->fams[i].file);
     }
-    free(key);
 }
 
 static int uw_decl_folder(uw *w, const char *name, size_t len)
@@ -707,38 +1175,6 @@ static void uw_literal(uw *w, const char *s, size_t n)
     for (c = 0; c < m; c++) free(cand[c]);
 }
 
-/* Every string literal of a Lua text, each passed to fn (sh_mb_script_literals: comments are skipped). */
-typedef void (*uw_literal_fn)(uw *w, const char *s, size_t n, void *ctx);
-typedef struct uw_literals_ctx { uw *w; uw_literal_fn fn; void *ctx; } uw_literals_ctx;
-static int uw_literal_each(void *context, const char *s, size_t n)
-{
-    uw_literals_ctx *c = (uw_literals_ctx *)context;
-    c->fn(c->w, s, n, c->ctx);
-    return !c->w->oom;
-}
-static void uw_literal_reach(uw *w, const char *s, size_t n, void *ctx) { (void)ctx; uw_literal(w, s, n); }
-static void uw_lua_literals(uw *w, const char *t, size_t n, uw_literal_fn fn, void *ctx)
-{
-    uw_literals_ctx c = { w, fn, ctx };
-    if (!sh_mb_script_literals(t, n, uw_literal_each, &c)) w->oom = 1;
-}
-
-typedef struct uw_scan_ctx { uw *w; uw_script *s; } uw_scan_ctx;
-
-static void uw_require_cb(void *context, int what, const char *event, const char *name, size_t len, int line)
-{
-    uw_scan_ctx *c = (uw_scan_ctx *)context;
-    (void)event;
-    (void)line;
-    if ((what & 0xFF) == SH_MB_SCRIPT_REQUIRE && name && len) {
-        char *req = sh_textf("mods/%s/scripts/lib/%.*s.lua", c->w->salt, (int)len, name);
-        if (!req) { c->w->oom = 1; return; }
-        for (char *p = req; *p; p++) *p = (char)uw_lower((unsigned char)*p);
-        uw_reach_request(c->w, req);
-        free(req);
-    }
-}
-
 /* The mod's entityDef files whose key is that of the engine name `name` (n bytes). */
 static void uw_defs_named(uw *w, const char *name, size_t n, uw_script *s)
 {
@@ -765,51 +1201,33 @@ static void uw_defs_named(uw *w, const char *name, size_t n, uw_script *s)
     free(k);
 }
 
-static void uw_bind_cb(void *context, int what, const char *event, const char *name, size_t len, int line)
-{
-    uw_scan_ctx *c = (uw_scan_ctx *)context;
-    char *cand[4];
-    size_t m, i;
-    int prefix;
-    (void)event;
-    (void)line;
-    if ((what & 0xFF) != SH_MB_SCRIPT_BIND) return;
-    if (what & SH_MB_SCRIPT_DYNAMIC || !name || !len) { c->s->dynamic = 1; return; }
-    m = uw_literal_names(c->w, name, len, cand, &prefix);
-    for (i = 0; i < m; i++) if (cand[i]) { uw_defs_named(c->w, cand[i], strlen(cand[i]), c->s); free(cand[i]); }
-}
-
-/* An entry script's literal that names one of the mod's entityDefs attaches the script to it (a script binds
- * through the SDK's calls as well as through on.<event>). */
-static void uw_literal_def(uw *w, const char *s, size_t n, void *ctx)
+/* An entry script's bind, or a literal of it, that names one of the mod's entityDefs attaches the script to it (a
+ * script binds through the SDK's calls as well as through on.<event>). */
+static void uw_script_names(uw *w, const char *s, size_t n, uw_script *sc)
 {
     char *cand[4];
     int prefix;
     size_t m = uw_literal_names(w, s, n, cand, &prefix), i;
-    for (i = 0; i < m; i++) if (cand[i]) { uw_defs_named(w, cand[i], strlen(cand[i]), (uw_script *)ctx); free(cand[i]); }
+    for (i = 0; i < m; i++) if (cand[i]) { uw_defs_named(w, cand[i], strlen(cand[i]), sc); free(cand[i]); }
+}
+
+/* require("<name>") reaches scripts/lib/<name>.lua of the mod. */
+static void uw_require(uw *w, const char *name, size_t len)
+{
+    char *req = sh_textf("mods/%s/scripts/lib/%.*s.lua", w->salt, (int)len, name);
+    if (!req) { w->oom = 1; return; }
+    for (char *p = req; *p; p++) *p = (char)uw_lower((unsigned char)*p);
+    uw_reach_request(w, req);
+    free(req);
 }
 
 /* A literal spelled as a name require takes is a module the script may require by a name it computes or passes
  * on (require(spec.attacks), pcall(require, "x")). It reaches scripts/lib/<name>.lua when the mod has it, by
  * require's name rule (sh_mb_script_module_name: a name with a '-' is one). */
-static void uw_literal_module(uw *w, const char *s, size_t n, void *ctx)
+static void uw_literal_module(uw *w, const char *s, size_t n)
 {
-    char *req, *p;
-    (void)ctx;
     if (n > 200 || !sh_mb_script_module_name(s, n)) return;
-    req = sh_textf("mods/%s/scripts/lib/%.*s.lua", w->salt, (int)n, s);
-    if (!req) { w->oom = 1; return; }
-    for (p = req; *p; p++) *p = (char)uw_lower((unsigned char)*p);
-    uw_reach_request(w, req);
-    free(req);
-}
-
-static void uw_script_visit(uw *w, const unsigned char *t, size_t n)
-{
-    uw_scan_ctx c = { w, NULL };
-    sh_mb_script_scan((const char *)t, n, uw_require_cb, &c);
-    uw_lua_literals(w, (const char *)t, n, uw_literal_reach, NULL);
-    uw_lua_literals(w, (const char *)t, n, uw_literal_module, NULL);
+    uw_require(w, s, n);
 }
 
 /* A kept entityDef keeps the entry scripts that bind or name it and the enumerated decls that name it. A script
@@ -829,68 +1247,208 @@ static void uw_def(uw *w, size_t i)
             if (w->enums[s].defs[k] == i) uw_reach(w, w->enums[s].file);
 }
 
-static void uw_visit_bytes(uw *w, size_t i);
+/* ----------------------------------------------------------- the graph ---- */
 
-static void uw_visit(uw *w, size_t i)
+static void ug_lock(ug *g, const uw *w)
 {
-    const sh_mb_file *f = &w->b->files[i];
-    w->registry = f->cls == SH_MB_CLASS_REPLACE;
-    uw_needs(w, f);
-    if (f->is_decl && f->pname && uw_is(f, "renderProg")) uw_program(w, f);
-    if (f->stock || f->absent) { w->registry = 0; return; }   /* the game's own bytes: its names are the game's */
-    uw_visit_bytes(w, i);
-    w->registry = 0;
+    EnterCriticalSection(&g->lock);
+    if (w != &g->t) {
+        /* the tracer reads the bundle of whoever asks: bundles of one print are one build */
+        g->t.b = w->b;
+        g->t.folder = w->folder;
+        g->t.salt = w->salt;
+        g->t.sl = w->sl;
+        g->t.spell = w->spell;
+    }
 }
 
-static void uw_visit_bytes(uw *w, size_t i)
+static void ug_unlock(ug *g) { LeaveCriticalSection(&g->lock); }
+
+/* The refs of file `i`, read from the file when the cache has none: NULL with w->fail when the file does not read
+ * or is no longer the build's, with w->oom, or, with neither, for a file of pixels. */
+static const ur_file *ug_refs(uw *w, size_t i)
+{
+    ug *g = w->g;
+    const sh_mb_file *f = &w->b->files[i];
+    ur_file *r = g->refs[i];
+    if (r || sh_mb_pixel_kind(f->request)) return r;
+    ug_lock(g, w);
+    if (!(r = g->refs[i])) {
+        unsigned long long size = 0, mtime = 0;
+        int timed = uw_stat(w, f, &size, &mtime);
+        size_t len = 0;
+        unsigned char *bytes = uw_read(w, f, &len);
+        char sha[SH_MB_HASH_HEX + 1];
+        if (!bytes) uw_fail(w, "%s could not be read", f->path);
+        else {
+            sh_mb_sha256_hex(bytes, len, sha);
+            if (len != f->size || strcmp(sha, f->blob) != 0) uw_fail(w, "%s changed since the mod was built", f->path);
+            else if (!(r = ur_make(w->salt, w->spell, f, bytes, len))) w->oom = 1;
+            else {
+                if (timed && size == len) { r->size = size; r->mtime = mtime; }
+                InterlockedExchangePointer((PVOID volatile *)&g->refs[i], r);
+                g->dirty = 1;
+            }
+            free(bytes);
+        }
+    }
+    ug_unlock(g);
+    return r;
+}
+
+/* The file is known to have been the build's at this size and write time (a build that just hashed it says so). */
+static void ug_time_note(uw *w, size_t i, unsigned long long size, unsigned long long mtime)
+{
+    ug *g = w->g;
+    ur_file *r;
+    ug_lock(g, w);
+    if (!(r = g->refs[i]) && sh_mb_pixel_kind(w->b->files[i].request) && (r = (ur_file *)calloc(1, sizeof *r)) != NULL)
+        InterlockedExchangePointer((PVOID volatile *)&g->refs[i], r);
+    if (r && (r->size != size || r->mtime != mtime)) {
+        r->size = size;
+        r->mtime = mtime;
+        g->dirty = 1;
+    }
+    ug_unlock(g);
+}
+
+/* A kept file is the build's own bytes: it still has the size and write time it had when its bytes hashed to the
+ * build's, or it is read and hashed again. 0 with w->fail. */
+static int uw_verify(uw *w, size_t i)
 {
     const sh_mb_file *f = &w->b->files[i];
+    const ur_file *r = w->g->refs[i];
+    unsigned long long size = 0, mtime = 0, ks = 0, km = 0;
+    int timed = uw_stat(w, f, &size, &mtime), known = 0;
     size_t len = 0;
     unsigned char *bytes;
-    char sha[SH_MB_HASH_HEX + 1], stem[SH_MB_BANK_STEM_MAX + 1];
-    if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return; }
-    sh_mb_sha256_hex(bytes, len, sha);
-    if (len != f->size || strcmp(sha, f->blob) != 0) {
-        free(bytes);
-        uw_fail(w, "%s changed since the mod was built", f->path);
-        return;
+    char sha[SH_MB_HASH_HEX + 1];
+    if (r && r->mtime) { ks = r->size; km = r->mtime; known = 1; }
+    else if (sh_mb_cache_time(w->b, i, &ks, &km)) known = 2;
+    if (timed && known && size == f->size && ks == size && km == mtime) {
+        if (known == 2) ug_time_note(w, i, size, mtime);
+        return 1;
     }
+    if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return 0; }
+    sh_mb_sha256_hex(bytes, len, sha);
+    free(bytes);
+    if (len != f->size || strcmp(sha, f->blob) != 0) { uw_fail(w, "%s changed since the mod was built", f->path); return 0; }
+    if (timed && size == len) ug_time_note(w, i, size, mtime);
+    return 1;
+}
+
+/* Tracing: what the bytes of file `i` reach, from its refs. */
+static void uw_trace_bytes(uw *w, size_t i)
+{
+    const sh_mb_file *f = &w->b->files[i];
+    const ur_file *r;
+    char stem[SH_MB_BANK_STEM_MAX + 1];
+    size_t k;
     if (f->is_module || uw_is(f, "snapModuleInfo")) {
         char *own = sh_unit_key(f->request, strlen(f->request), w->salt, w->salt);
         if (own) { uw_reach_below(w, own); free(own); }
     }
-    if (f->is_decl || f->is_module) {
-        size_t elen = 0;
-        char *engine = uw_engine_text(w, bytes, len, &elen);
-        uw_strings(w, bytes, len);
-        if (engine) {
-            uw_scan(w, (const unsigned char *)engine, elen, w->salt);
-            if (uw_is(f, "material") || uw_is(f, "material2")) uw_board(w, engine);
-            free(engine);
+    if (!(r = ug_refs(w, i))) return;
+    if (f->is_decl || f->is_module || !(sh_mb_script_request(f->request, NULL, NULL) > 0 || sh_mb_bank_stem(f->request, stem, sizeof stem))) {
+        for (k = 0; k < r->nkeys && !w->oom; k++) {
+            char *key;
+            if (w->registry && r->key_reg[k]) continue;
+            if (!(key = sh_textn(r->keys[k].s, r->keys[k].n))) { w->oom = 1; break; }
+            uw_reach_spelled(w, key);
+            free(key);
         }
-        if (uw_is(f, "sound")) uw_sound(w, f);
-        if (uw_is(f, "entityDef")) uw_def(w, i);
+        if (f->is_decl || f->is_module) {
+            if (r->board) uw_board(w, r->board, r->board_mask);
+            if (uw_is(f, "entityDef")) uw_def(w, i);
+        }
     } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
-        uw_strings(w, bytes, len);
-        uw_script_visit(w, bytes, len);
-    } else if (sh_mb_bank_stem(f->request, stem, sizeof stem)) {
+        for (k = 0; k < r->nrequires && !w->oom; k++) uw_require(w, r->requires[k].s, r->requires[k].n);
+        for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal(w, r->literals[k].s, r->literals[k].n);
+        for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal_module(w, r->literals[k].s, r->literals[k].n);
+    } else {
         uw_bank_decls(w, i);
-    } else if (uw_scan(w, bytes, len, w->spell) && w->b->spelled[0]) {
-        w->spelled = 1;   /* a binary written with the namespace the build recorded */
     }
-    free(bytes);
 }
 
-/* The quoted value after `key =` at p (the key a whole word), malloc'd, or NULL. */
-static char *uw_value_at(const char *t, const char *p, const char *key)
+/* Find the edges of file `i` with the graph's tracer `t` (its kept set empty, the graph locked): what a visit of
+ * the file reaches, whatever else a walk holds. 0 with t->fail or t->oom. */
+static int uw_trace(uw *t, size_t i)
 {
-    const char *q = p + strlen(key), *e;
-    if ((p > t && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) || isalnum((unsigned char)*q) || *q == '_') return NULL;
-    while (*q == ' ' || *q == '\t') q++;
-    if (*q++ != '=') return NULL;
-    while (*q == ' ' || *q == '\t') q++;
-    if (*q++ != '"' || !(e = strchr(q, '"'))) return NULL;
-    return sh_textn(q, (size_t)(e - q));
+    const sh_mb_file *f = &t->b->files[i];
+    ug_edges *e = &t->g->edges[i];
+    size_t k;
+    int ok;
+    t->qhead = t->qtail = 0;
+    t->noutside = 0;
+    t->current = (long)i;
+    t->registry = f->cls == SH_MB_CLASS_REPLACE;
+    uw_needs(t, f);
+    if (f->is_decl && f->pname && uw_is(f, "renderProg")) uw_program(t, f);
+    if (!f->stock && !f->absent) uw_trace_bytes(t, i);   /* the game's own bytes: their names are the game's */
+    t->registry = 0;
+    t->current = -1;
+    ok = !t->fail && !t->oom;
+    if (ok) {
+        size_t *to = (size_t *)malloc((t->qtail + 1) * sizeof *to), *out = (size_t *)malloc((t->noutside + 1) * sizeof *out);
+        if (!to || !out) { free(to); free(out); t->oom = 1; ok = 0; }
+        else {
+            memcpy(to, t->queue, t->qtail * sizeof *to);
+            memcpy(out, t->outside, t->noutside * sizeof *out);
+            e->to = to;
+            e->n = t->qtail;
+            e->outside = out;
+            e->noutside = t->noutside;
+            InterlockedExchange(&e->done, 1);
+        }
+    }
+    for (k = 0; k < t->qtail; k++) t->keep[t->queue[k]] = 0;
+    t->qtail = 0;
+    return ok;
+}
+
+/* The edges of file `i`, traced on first need. NULL with w->fail or w->oom. */
+static const ug_edges *ug_edges_of(uw *w, size_t i)
+{
+    ug *g = w->g;
+    ug_edges *e = &g->edges[i];
+    if (e->done) return e;
+    ug_lock(g, w);
+    if (!e->done && !uw_trace(&g->t, i)) {
+        if (g->t.fail && !w->fail) { w->fail = g->t.fail; g->t.fail = NULL; }
+        else if (!g->t.fail) w->oom = 1;
+        free(g->t.fail);
+        g->t.fail = NULL;
+        g->t.oom = 0;
+        e = NULL;
+    }
+    ug_unlock(g);
+    return e;
+}
+
+static void uw_visit(uw *w, size_t i)
+{
+    const sh_mb_file *f = &w->b->files[i];
+    const ug_edges *e = ug_edges_of(w, i);
+    const ur_file *r;
+    size_t k;
+    if (!e) return;
+    for (k = 0; k < e->n; k++) uw_reach(w, e->to[k]);
+    for (k = 0; w->full && k < e->noutside && !w->fail; k++) {
+        const sh_mb_need *need = &f->needs[e->outside[k]];
+        char *req[SH_MB_NEED_REQUESTS];
+        int n = sh_mb_need_requests(need->type, need->name, req, SH_MB_NEED_REQUESTS);
+        uw_need_outside(w, need, req, n);
+        sh_mb_requests_free(req, n);
+    }
+    if (f->stock || f->absent || w->fail) return;
+    if (w->full) {
+        if (!uw_verify(w, i)) return;
+        if ((r = w->g->refs[i]) != NULL) {
+            for (k = 0; k < r->nstrings; k++) uw_list_add(w, &w->strings, r->strings[k].s, r->strings[k].n);
+            if (r->found && w->b->spelled[0]) w->spelled = 1;   /* a binary written with the namespace the build recorded */
+        }
+    }
+    if ((f->is_decl || f->is_module) && uw_is(f, "sound")) uw_sound(w, f);
 }
 
 /* An enumerated decl names its AI type by number (aiType, an encounter's memberType); a DOOM file the mod changes
@@ -898,40 +1456,25 @@ static char *uw_value_at(const char *t, const char *p, const char *key)
  * so paired: it travels with that def, not with every object of the mod. */
 static void uw_enum_pairs(uw *w, uw_enum *e)
 {
-    static const char *const keys[] = { "aiType", "memberType", NULL };
-    const sh_mb_file *f = &w->b->files[e->file];
-    unsigned char *bytes;
-    char *text;
+    const ur_file *own = ug_refs(w, e->file);
     uw_list types = {0};
-    size_t len = 0, tl = 0, r;
-    int k;
-    if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return; }
-    text = uw_engine_text(w, bytes, len, &tl);
-    free(bytes);
-    for (k = 0; text && keys[k]; k++)
-        for (const char *p = text; (p = strstr(p, keys[k])) != NULL; p++) {
-            char *v = uw_value_at(text, p, keys[k]);
-            if (v) {
-                char *ctx, *word;
-                uw_list_add(w, &types, v, strlen(v));
-                for (word = strtok_s(v, " \t", &ctx); word; word = strtok_s(NULL, " \t", &ctx))
-                    if (strspn(word, "0123456789") == strlen(word)) uw_list_add(w, &types, word, strlen(word));
-                free(v);
-            }
-        }
-    free(text);
+    size_t r, k, d;
+    if (!own) return;
+    for (k = 0; k < own->ntypes; k++) uw_list_add(w, &types, own->types[k].s, own->types[k].n);
     for (r = 0; r < w->b->file_count && types.n && !w->oom; r++) {
         const sh_mb_file *g = &w->b->files[r];
-        char *reg;
-        size_t rl = 0;
+        const ur_file *reg;
         if (g->cls != SH_MB_CLASS_REPLACE || g->stock || g->absent || !g->is_decl) continue;
-        if (!(bytes = uw_read(w, g, &len))) continue;
-        reg = uw_engine_text(w, bytes, len, &rl);
-        free(bytes);
-        for (const char *p = reg; reg && (p = strstr(p, "aiType")) != NULL; p++) {
-            char *v = uw_value_at(reg, p, "aiType");
-            const char *open = p, *close = p;
-            int depth = 0, match = 0;
+        if (!(reg = ug_refs(w, r))) {
+            /* a list that does not read pairs nothing */
+            free(w->fail);
+            w->fail = NULL;
+            continue;
+        }
+        for (k = 0; k < reg->npairs; k++) {
+            const ur_pair *pair = &reg->pairs[k];
+            char *v = sh_textn(pair->type.s, pair->type.n);
+            int match = 0;
             if (v) {
                 char *ctx, *word;
                 match = uw_list_has(&types, v);
@@ -940,33 +1483,25 @@ static void uw_enum_pairs(uw *w, uw_enum *e)
             }
             free(v);
             if (!match) continue;
-            /* the innermost block around it */
-            while (open > reg && !(*open == '{' && depth == 0)) { if (*open == '}') depth++; else if (*open == '{') depth--; open--; }
-            depth = 0;
-            while (*close && !(*close == '}' && depth == 0)) { if (*close == '{') depth++; else if (*close == '}') depth--; close++; }
-            for (const char *q = open; q < close; q++) {
-                char *def, *key;
-                if (strncmp(q, "entityDef", 9) || !(def = uw_value_at(reg, q, "entityDef"))) continue;
-                if ((key = sh_unit_key(def, strlen(def), w->salt, w->salt)) != NULL) {
-                    size_t at = uw_lower_bound(w->keys, w->nkeys, key);
-                    for (; at < w->nkeys && !strcmp(w->keys[at].key, key); at++) {
-                        size_t j = w->keys[at].file, d;
-                        int have = 0;
-                        for (d = 0; d < e->ndefs && !have; d++) have = e->defs[d] == j;
-                        if (!have && !w->b->files[j].stock && uw_is(&w->b->files[j], "entityDef")) e->defs[e->ndefs++] = j;
-                    }
-                    free(key);
+            for (d = 0; d < pair->ndefs; d++) {
+                char *key = sh_unit_key(pair->defs[d].s, pair->defs[d].n, w->salt, w->salt);
+                size_t at;
+                if (!key) continue;
+                for (at = uw_lower_bound(w->keys, w->nkeys, key); at < w->nkeys && !strcmp(w->keys[at].key, key); at++) {
+                    size_t j = w->keys[at].file, x;
+                    int have = 0;
+                    for (x = 0; x < e->ndefs && !have; x++) have = e->defs[x] == j;
+                    if (!have && !w->b->files[j].stock && uw_is(&w->b->files[j], "entityDef")) e->defs[e->ndefs++] = j;
                 }
-                free(def);
+                free(key);
             }
         }
-        free(reg);
     }
     uw_list_free(&types);
 }
 
-/* Index the files: by key (a board square under its family's key instead) and by request; the scripts' binds and
- * the enumerated decls' defs. */
+/* Index the files of a graph (w is its tracer): by key (a board square under its family's key instead), by
+ * request and by render program; the sound banks; the scripts' binds and the enumerated decls' defs. */
 static int uw_index(uw *w)
 {
     const sh_mb_bundle *b = w->b;
@@ -974,16 +1509,23 @@ static int uw_index(uw *w)
     w->keys = (uw_pair *)calloc(b->file_count + 1, sizeof *w->keys);
     w->reqs = (uw_pair *)calloc(b->file_count + 1, sizeof *w->reqs);
     w->fams = (uw_pair *)calloc(b->file_count + 1, sizeof *w->fams);
+    w->perms = (uw_pair *)calloc(b->file_count + 1, sizeof *w->perms);
+    w->banks = (size_t *)calloc(b->file_count + 1, sizeof *w->banks);
     w->owned = (char **)calloc(b->file_count + 1, sizeof *w->owned);
-    w->bank = (uw_ids *)calloc(b->file_count + 1, sizeof *w->bank);
     w->scripts = (uw_script *)calloc(b->file_count + 1, sizeof *w->scripts);
     w->enums = (uw_enum *)calloc(b->file_count + 1, sizeof *w->enums);
-    if (!w->keys || !w->reqs || !w->fams || !w->owned || !w->bank || !w->scripts || !w->enums) return 0;
+    if (!w->keys || !w->reqs || !w->fams || !w->perms || !w->banks || !w->owned || !w->scripts || !w->enums) return 0;
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
-        char *family = NULL, *k;
-        w->reqs[w->nreqs].key = f->request;
+        char *family = NULL, *program = NULL, *k, stem[SH_MB_BANK_STEM_MAX + 1];
+        w->reqs[w->nreqs].key = w->g->requests[i];
         w->reqs[w->nreqs++].file = i;
+        if (sh_mb_rp_permutation(f->request, &program, NULL) && program) {
+            for (k = program; *k; k++) *k = (char)uw_lower((unsigned char)*k);
+            w->perms[w->nperms].key = program;
+            w->perms[w->nperms++].file = i;
+        } else free(program);
+        if (!f->absent && !f->stock && sh_mb_bank_stem(f->request, stem, sizeof stem)) w->banks[w->nbanks++] = i;
         if (sh_mb_vt_member(f->request, &family, NULL) && family) {
             k = sh_unit_key(family, strlen(family), w->salt, w->salt);
             free(family);
@@ -999,20 +1541,20 @@ static int uw_index(uw *w)
     qsort(w->keys, w->nkeys, sizeof *w->keys, uw_pair_cmp);
     qsort(w->reqs, w->nreqs, sizeof *w->reqs, uw_pair_cmp);
     qsort(w->fams, w->nfams, sizeof *w->fams, uw_pair_cmp);
+    qsort(w->perms, w->nperms, sizeof *w->perms, uw_pair_cmp);
     for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
         const sh_mb_file *f = &b->files[i];
-        unsigned char *bytes;
-        size_t len = 0;
         if (f->stock || f->absent) continue;
         if (sh_mb_script_request(f->request, NULL, NULL) == SH_MB_SCRIPT_ENTRY) {
-            uw_scan_ctx c;
-            if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); break; }
-            c.w = w;
-            c.s = &w->scripts[w->nscripts++];
-            c.s->file = i;
-            sh_mb_script_scan((const char *)bytes, len, uw_bind_cb, &c);
-            uw_lua_literals(w, (const char *)bytes, len, uw_literal_def, c.s);
-            free(bytes);
+            const ur_file *r = ug_refs(w, i);
+            uw_script *s;
+            size_t k;
+            if (!r) break;
+            s = &w->scripts[w->nscripts++];
+            s->file = i;
+            s->dynamic = r->dynamic;
+            for (k = 0; k < r->nbinds; k++) uw_script_names(w, r->binds[k].s, r->binds[k].n, s);
+            for (k = 0; k < r->nliterals; k++) uw_script_names(w, r->literals[k].s, r->literals[k].n, s);
         } else if (f->is_decl && sh_unit_enumerated_type(f->ptype) && f->cls != SH_MB_CLASS_EDITOR) {
             /* the mod's entityDefs this decl names: its needs, as the build recorded them */
             uw_enum *e = &w->enums[w->nenums++];
@@ -1035,31 +1577,20 @@ static int uw_index(uw *w)
                     else j++;
         }
     }
-    return !w->oom;
+    return !w->oom && !w->fail;
 }
 
 /* The mod's Toybox rows whose texts name the def `key`. */
 static void uw_rows_of(uw *w, const char *key)
 {
-    size_t i;
+    size_t i, k, kl = strlen(key);
     for (i = 0; i < w->b->file_count && !w->fail; i++) {
         const sh_mb_file *f = &w->b->files[i];
-        unsigned char *bytes;
-        char *engine;
-        size_t len = 0, elen = 0, p, nl = w->sl;
+        const ur_file *r;
         int hit = 0;
         if (f->absent || f->stock || !uw_is(f, "snapEditorEntityDef") || w->keep[i]) continue;
-        if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return; }
-        engine = uw_engine_text(w, bytes, len, &elen);
-        free(bytes);
-        for (p = 0; engine && !hit && p + 6 + nl <= elen; p++) {
-            char *k;
-            if (!uw_ns_at(engine + p, elen - p, w->salt, nl)) continue;
-            k = uw_key_run(engine + p, elen - p, nl, w->salt);
-            hit = k && !strcmp(k, key);
-            free(k);
-        }
-        free(engine);
+        if (!(r = ug_refs(w, i))) return;
+        for (k = 0; k < r->nkeys && !hit; k++) hit = r->keys[k].n == kl && !memcmp(r->keys[k].s, key, kl);
         if (hit) uw_reach(w, i);
     }
 }
@@ -1099,25 +1630,6 @@ static void uw_drain(uw *w)
         if (w->qtail == before) return;
     }
 }
-
-typedef struct ub { char *p; size_t n, cap; int oom; } ub;
-
-static void ub_put(ub *o, const char *s, size_t n)
-{
-    if (o->oom) return;
-    if (o->n + n + 1 > o->cap) {
-        size_t cap = o->cap ? o->cap : 4096;
-        char *g;
-        while (cap < o->n + n + 1) cap *= 2;
-        if (!(g = (char *)realloc(o->p, cap))) { o->oom = 1; return; }
-        o->p = g;
-        o->cap = cap;
-    }
-    memcpy(o->p + o->n, s, n);
-    o->n += n;
-    o->p[o->n] = 0;
-}
-static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
 
 /* A JSON string of the n bytes at s (UTF-8), escaping only '"', '\' and control characters, as the build's
  * canonical manifest does. */
@@ -1556,9 +2068,271 @@ static long uw_asset_file(const uw *w, const char *name, char **key)
     return hit;
 }
 
-/* Set a walker up over a build: its index, an empty kept set and queue. 0 with w->fail or w->oom set. */
-static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_unit_env *env)
+/* The graphs in memory, by folder and build. A graph in use is never dropped; the least recently used idle one
+ * makes room. */
+#define UG_SLOTS 4
+static ug *g_graphs[UG_SLOTS];
+static SRWLOCK g_graphs_lock = SRWLOCK_INIT;
+
+static unsigned long long ug_mix(unsigned long long h, const void *p, size_t n)
 {
+    const unsigned char *s = (const unsigned char *)p;
+    size_t i;
+    for (i = 0; i < n; i++) h = (h ^ s[i]) * 1099511628211ull;
+    return h;
+}
+
+/* The build's files in order, with what an index reads of each. */
+static unsigned long long ug_print(const sh_mb_bundle *b)
+{
+    unsigned long long h = 14695981039346656037ull;
+    size_t i;
+    h = ug_mix(h, b->id, strlen(b->id) + 1);
+    h = ug_mix(h, b->spelled, strlen(b->spelled) + 1);
+    for (i = 0; i < b->file_count; i++) {
+        const sh_mb_file *f = &b->files[i];
+        unsigned char flags[4];
+        flags[0] = (unsigned char)f->cls;
+        flags[1] = (unsigned char)(f->stock ? 1 : 0);
+        flags[2] = (unsigned char)(f->absent ? 1 : 0);
+        flags[3] = (unsigned char)f->need_count;
+        h = ug_mix(h, f->path ? f->path : "", f->path ? strlen(f->path) + 1 : 1);
+        h = ug_mix(h, f->request ? f->request : "", f->request ? strlen(f->request) + 1 : 1);
+        h = ug_mix(h, f->blob, strlen(f->blob) + 1);
+        h = ug_mix(h, flags, sizeof flags);
+    }
+    return h;
+}
+
+/* Read the folder's refs cache: each record of a file the build holds with those bytes. */
+static void ug_load(ug *g)
+{
+    const sh_mb_bundle *b = g->t.b;
+    size_t len = 0, i, count = 0, hl;
+    char *text = (char *)sh_mb_build_file_read(g->t.folder, UR_FILE, &len), *p, *end, head[160];
+    uw_pair *by_path;
+    if (!text) return;
+    _snprintf_s(head, sizeof head, _TRUNCATE, UR_HEAD "\t%d\t%s\t%s\n", SH_MB_RULES, g->t.salt, g->t.spell);
+    hl = strlen(head);
+    if (len < hl || memcmp(text, head, hl)) { free(text); return; }
+    end = text + len;
+    for (p = text + hl; p < end; p++) if (p[0] == 'F' && p[1] == '\t' && p[-1] == '\n') count++;
+    g->loaded = (ur_file *)calloc(count + 1, sizeof *g->loaded);
+    by_path = (uw_pair *)calloc(b->file_count + 1, sizeof *by_path);
+    if (!g->loaded || !by_path) { free(g->loaded); g->loaded = NULL; free(by_path); free(text); return; }
+    for (i = 0; i < b->file_count; i++) { by_path[i].key = b->files[i].path ? b->files[i].path : ""; by_path[i].file = i; }
+    qsort(by_path, b->file_count, sizeof *by_path, uw_pair_cmp);
+    g->text = text;
+    for (p = text + hl; p < end && p[0] == 'F' && p[1] == '\t';) {
+        char *line_end = (char *)memchr(p, '\n', (size_t)(end - p)), *body, *next, *q;
+        ur_str path, sha, size, mtime, flags;
+        size_t at;
+        if (!line_end) break;
+        body = line_end + 1;
+        for (next = body; next < end && !(next[0] == 'F' && next[1] == '\t');) {
+            char *nl = (char *)memchr(next, '\n', (size_t)(end - next));
+            if (!nl) { next = end; break; }
+            next = nl + 1;
+        }
+        q = p + 2;
+        ur_field(&q, line_end, &path);
+        ur_field(&q, line_end, &sha);
+        ur_field(&q, line_end, &size);
+        ur_field(&q, line_end, &mtime);
+        ur_field(&q, line_end, &flags);
+        at = uw_lower_bound(by_path, b->file_count, path.s);
+        if (at < b->file_count && !strcmp(by_path[at].key, path.s) && g->nloaded < count) {
+            size_t file = by_path[at].file;
+            ur_file *r = &g->loaded[g->nloaded];
+            if (!g->refs[file] && !b->files[file].stock && !b->files[file].absent && !strcmp(sha.s, b->files[file].blob)) {
+                int bits = atoi(flags.s);
+                memset(r, 0, sizeof *r);
+                if (ur_parse(body, next, r)) {
+                    r->size = _strtoui64(size.s, NULL, 10);
+                    r->mtime = _strtoui64(mtime.s, NULL, 10);
+                    r->found = bits & 1;
+                    r->dynamic = (bits & 2) != 0;
+                    g->refs[file] = r;
+                    g->nloaded++;
+                } else ur_free(r);
+            }
+        }
+        p = next;
+    }
+    free(by_path);
+}
+
+/* Write the refs of the build's files beside the build (the graph locked). A folder that was never built keeps
+ * them in memory alone. */
+static void ug_save(ug *g)
+{
+    const sh_mb_bundle *b = g->t.b;
+    ub o = {0};
+    char head[160];
+    size_t i;
+    g->dirty = 0;
+    if (g->unsaved) return;
+    _snprintf_s(head, sizeof head, _TRUNCATE, UR_HEAD "\t%d\t%s\t%s\n", SH_MB_RULES, g->t.salt, g->t.spell);
+    ub_puts(&o, head);
+    for (i = 0; i < b->file_count; i++)
+        if (g->refs[i]) ur_put(&o, b->files[i].path, b->files[i].blob, g->refs[i]);
+    if (o.oom || !sh_mb_build_file_write(g->t.folder, UR_FILE, o.p, o.n)) g->unsaved = 1;
+    free(o.p);
+}
+
+static void ug_free(ug *g)
+{
+    size_t i;
+    uw *t;
+    if (!g) return;
+    t = &g->t;
+    for (i = 0; i < g->files; i++) {
+        if (t->owned) free(t->owned[i]);
+        if (g->requests) free(g->requests[i]);
+        if (g->edges) { free(g->edges[i].to); free(g->edges[i].outside); }
+        if (g->refs && g->refs[i]) {
+            ur_file *r = g->refs[i];
+            int mine = g->loaded && r >= g->loaded && r < g->loaded + g->nloaded;
+            ur_free(r);
+            if (!mine) free(r);
+        }
+    }
+    if (t->scripts) for (i = 0; i < t->nscripts; i++) free(t->scripts[i].defs);
+    if (t->enums) for (i = 0; i < t->nenums; i++) free(t->enums[i].defs);
+    if (t->perms) for (i = 0; i < t->nperms; i++) free((char *)t->perms[i].key);
+    free(t->owned);
+    free(t->scripts);
+    free(t->enums);
+    free(t->keys);
+    free(t->reqs);
+    free(t->fams);
+    free(t->perms);
+    free(t->banks);
+    free(t->keep);
+    free(t->queue);
+    free(t->from);
+    free(t->outside);
+    free(t->fail);
+    free(g->requests);
+    free(g->refs);
+    free(g->loaded);
+    free(g->text);
+    free(g->edges);
+    free(g->claimed);
+    free(g->folder);
+    DeleteCriticalSection(&g->lock);
+    free(g);
+}
+
+/* A graph of `b`: its refs read from the cache, its files indexed. NULL with *fail (a file the index reads does
+ * not read) or with none (out of memory). */
+static ug *ug_new(const sh_mb_bundle *b, const char *folder, unsigned long long print, char **fail)
+{
+    ug *g = (ug *)calloc(1, sizeof *g);
+    uw *t;
+    size_t i;
+    int ok;
+    if (!g) return NULL;
+    InitializeCriticalSection(&g->lock);
+    t = &g->t;
+    t->g = g;
+    t->b = b;
+    t->folder = folder;
+    t->salt = b->id;
+    t->sl = strlen(b->id);
+    t->spell = b->spelled[0] ? b->spelled : b->id;
+    t->current = -1;
+    g->files = b->file_count;
+    g->print = print;
+    strcpy_s(g->hash, sizeof g->hash, b->hash);
+    g->folder = sh_text(folder);
+    g->requests = (char **)calloc(b->file_count + 1, sizeof *g->requests);
+    g->refs = (ur_file **)calloc(b->file_count + 1, sizeof *g->refs);
+    g->edges = (ug_edges *)calloc(b->file_count + 1, sizeof *g->edges);
+    t->keep = (unsigned char *)calloc(b->file_count + 1, 1);
+    t->queue = (size_t *)calloc(b->file_count + 1, sizeof *t->queue);
+    t->from = (long *)calloc(b->file_count + 1, sizeof *t->from);
+    ok = g->folder && g->requests && g->refs && g->edges && t->keep && t->queue && t->from;
+    for (i = 0; ok && i < b->file_count; i++) ok = (g->requests[i] = sh_text(b->files[i].request ? b->files[i].request : "")) != NULL;
+    if (ok) {
+        ug_load(g);
+        ok = uw_index(t);
+    }
+    if (!ok) {
+        if (fail) { *fail = t->fail; t->fail = NULL; }
+        ug_free(g);
+        return NULL;
+    }
+    return g;
+}
+
+/* The graph of `b` in `folder`: the one in memory, else a new one. */
+static ug *ug_acquire(const sh_mb_bundle *b, const char *folder, char **fail)
+{
+    unsigned long long print = ug_print(b);
+    ug *g = NULL;
+    int i, slot = -1;
+    AcquireSRWLockExclusive(&g_graphs_lock);
+    for (i = 0; i < UG_SLOTS && !g; i++) {
+        ug *have = g_graphs[i];
+        if (have && have->files == b->file_count && have->print == print && !strcmp(have->hash, b->hash) &&
+            !_stricmp(have->folder, folder))
+            g = have;
+    }
+    if (!g && (g = ug_new(b, folder, print, fail)) != NULL && b->hash[0]) {
+        for (i = 0; i < UG_SLOTS && slot < 0; i++) if (!g_graphs[i]) slot = i;
+        for (i = 0; i < UG_SLOTS && slot < 0; i++) {
+            /* the same folder's earlier build first, then the idle graph used longest ago */
+            if (g_graphs[i]->users == 0 && !_stricmp(g_graphs[i]->folder, folder)) slot = i;
+        }
+        if (slot < 0) {
+            for (i = 0; i < UG_SLOTS; i++)
+                if (g_graphs[i]->users == 0 && (slot < 0 || g_graphs[i]->used < g_graphs[slot]->used)) slot = i;
+        }
+        if (slot >= 0) {
+            if (g_graphs[slot]) ug_free(g_graphs[slot]);
+            g_graphs[slot] = g;
+            g->listed = 1;
+        }
+    }
+    if (g) { g->users++; g->used = GetTickCount64(); }
+    ReleaseSRWLockExclusive(&g_graphs_lock);
+    return g;
+}
+
+static void ug_release(ug *g, const uw *w)
+{
+    int drop;
+    if (g->dirty) {
+        ug_lock(g, w);
+        if (g->dirty) ug_save(g);
+        ug_unlock(g);
+    }
+    AcquireSRWLockExclusive(&g_graphs_lock);
+    drop = --g->users == 0 && !g->listed;
+    ReleaseSRWLockExclusive(&g_graphs_lock);
+    if (drop) ug_free(g);
+}
+
+void sh_unit_forget(void)
+{
+    int i;
+    AcquireSRWLockExclusive(&g_graphs_lock);
+    for (i = 0; i < UG_SLOTS; i++) {
+        ug *g = g_graphs[i];
+        g_graphs[i] = NULL;
+        if (!g) continue;
+        g->listed = 0;
+        if (!g->users) ug_free(g);
+    }
+    ReleaseSRWLockExclusive(&g_graphs_lock);
+}
+
+/* Set a walk up over a build: the build's graph (`on`: the graph another walk of the build holds), an empty kept
+ * set and queue. 0 with w->fail or w->oom set. */
+static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_unit_env *env, const uw *on)
+{
+    const uw *t;
     memset(w, 0, sizeof *w);
     w->b = b;
     w->folder = folder;
@@ -1567,36 +2341,44 @@ static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_un
     w->sl = strlen(b->id);
     w->spell = b->spelled[0] ? b->spelled : b->id;
     w->current = -1;
+    if (on && on->g) {
+        AcquireSRWLockExclusive(&g_graphs_lock);
+        on->g->users++;
+        ReleaseSRWLockExclusive(&g_graphs_lock);
+        w->g = on->g;
+    } else w->g = ug_acquire(b, folder, &w->fail);
+    if (!w->g) { if (!w->fail) w->oom = 1; return 0; }
+    t = &w->g->t;
+    w->keys = t->keys; w->nkeys = t->nkeys;
+    w->reqs = t->reqs; w->nreqs = t->nreqs;
+    w->fams = t->fams; w->nfams = t->nfams;
+    w->perms = t->perms; w->nperms = t->nperms;
+    w->banks = t->banks; w->nbanks = t->nbanks;
+    w->owned = t->owned;
+    w->scripts = t->scripts; w->nscripts = t->nscripts;
+    w->enums = t->enums; w->nenums = t->nenums;
     w->keep = (unsigned char *)calloc(b->file_count + 1, 1);
     w->queue = (size_t *)calloc(b->file_count + 1, sizeof *w->queue);
     w->from = (long *)calloc(b->file_count + 1, sizeof *w->from);
-    if (!w->keep || !w->queue || !w->from || !uw_index(w)) { w->oom = 1; return 0; }
-    return !w->fail;
+    if (!w->keep || !w->queue || !w->from) { w->oom = 1; return 0; }
+    return 1;
 }
 
 static void uw_close(uw *w)
 {
     size_t i;
     free(w->fail);
-    if (w->owned) for (i = 0; i < w->b->file_count; i++) free(w->owned[i]);
-    if (w->bank) for (i = 0; i < w->b->file_count; i++) free(w->bank[i].v);
-    if (w->scripts) for (i = 0; i < w->nscripts; i++) free(w->scripts[i].defs);
-    if (w->enums) for (i = 0; i < w->nenums; i++) free(w->enums[i].defs);
     for (i = 0; i < w->nptrs; i++) { free(w->ptrs[i].at); free(w->ptrs[i].path); free(w->ptrs[i].source); }
     free(w->ptrs);
-    free(w->owned);
-    free(w->bank);
-    free(w->scripts);
-    free(w->enums);
-    free(w->keys);
-    free(w->reqs);
-    free(w->fams);
     free(w->keep);
     free(w->from);
     free(w->events);
     free(w->queue);
+    free(w->outside);
     uw_list_free(&w->looked);
     uw_list_free(&w->strings);
+    if (w->g) ug_release(w->g, w);
+    w->g = NULL;
 }
 
 /* What the mod's objects carry between them: per file of the build, 1 when the unit of some object a map can
@@ -1608,7 +2390,7 @@ static unsigned char *uw_objects_keep(uw *of)
     uw w;
     size_t i;
     int t;
-    if (uw_open(&w, of->b, of->folder, of->env)) {
+    if (uw_open(&w, of->b, of->folder, of->env, of)) {
         for (t = 0; t < 3; t++)
             for (i = 0; i < w.b->file_count && !w.fail; i++) {
                 const sh_mb_file *f = &w.b->files[i];
@@ -1625,12 +2407,28 @@ static unsigned char *uw_objects_keep(uw *of)
     return keep;
 }
 
+/* What some object's unit keeps, per file: the graph's, walked once. NULL with `of`'s fail or oom set. */
+static const unsigned char *uw_claimed(uw *of)
+{
+    ug *g = of->g;
+    if (!g->claimed) {
+        unsigned char *keep = uw_objects_keep(of);
+        if (keep) {
+            ug_lock(g, of);
+            if (!g->claimed) { g->claimed = keep; keep = NULL; }
+            ug_unlock(g);
+            free(keep);
+        }
+    }
+    return g->claimed;
+}
+
 /* Seed the files mod.json's hud, scenes and companions entries name that no object's unit keeps: an entry an object
  * carries travels with that object, and one no object carries is the mod's as a whole. */
 static void uw_seed_unclaimed(uw *w)
 {
     static const char *const maps[] = { "hud", "companions", "scenes", NULL };
-    unsigned char *claimed = NULL;
+    const unsigned char *claimed = NULL;
     char *text;
     size_t len = 0, i;
     mpj *root;
@@ -1649,7 +2447,7 @@ static void uw_seed_unclaimed(uw *w)
             for (i = 0; i < w->b->file_count; i++) {
                 const sh_mb_file *f = &w->b->files[i];
                 if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !f->pname || _stricmp(f->pname, engine ? engine : raw)) continue;
-                if (!claimed && !(claimed = uw_objects_keep(w))) break;
+                if (!claimed && !(claimed = uw_claimed(w))) break;
                 if (!claimed[i]) uw_reach(w, i);
             }
             free(engine);
@@ -1657,7 +2455,6 @@ static void uw_seed_unclaimed(uw *w)
         }
     }
     mpj_free(root);
-    free(claimed);
 }
 
 /* The map unit's seeds: what the mod gives every map that uses it, whatever the map places. The DOOM files it
@@ -1740,7 +2537,8 @@ int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, cons
         if (why) *why = sh_text("no mod or no name was given");
         return 0;
     }
-    if (!uw_open(&w, b, folder, env)) goto done;
+    if (!uw_open(&w, b, folder, env, NULL)) goto done;
+    w.full = 1;
     if (!uw_seed(&w, name, out, &absent)) goto done;
     if (!out->root) { w.oom = 1; goto done; }
     uw_drain(&w);
@@ -1764,6 +2562,76 @@ done:
     }
     uw_close(&w);
     return ok;
+}
+
+int sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
+                 unsigned char **keep, char **why)
+{
+    uw base, w;
+    unsigned char *out = NULL;
+    char *fail = NULL;
+    size_t r, i;
+    int ok = 0, oom = 0;
+    if (why) *why = NULL;
+    if (keep) *keep = NULL;
+    if (!b || !folder || !keep || (count && !roots) || !sh_salt_valid(b->id, strlen(b->id))) {
+        if (why) *why = sh_text("no mod was given");
+        return 0;
+    }
+    if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
+    if (!(out = (unsigned char *)calloc(b->file_count + 1, 1))) { oom = 1; goto done; }
+    /* each root's own closure, as its unit carries it, and the map's: a union of units, never one walk from every
+     * root (a unit takes a sound bank by what it alone keeps) */
+    for (r = 0; r <= count; r++) {
+        const char *name = r < count ? roots[r] : SH_UNIT_ROOT_MAP;
+        sh_unit u;
+        int absent = 0, walked;
+        if (!name || (r < count && !strcmp(name, SH_UNIT_ROOT_MAP))) continue;
+        memset(&u, 0, sizeof u);
+        walked = uw_open(&w, b, folder, NULL, &base) && uw_seed(&w, name, &u, &absent);
+        if (walked) uw_drain(&w);
+        free(u.root);
+        if (w.oom || (w.fail && !absent)) {
+            fail = w.fail;
+            w.fail = NULL;
+            oom = !fail;
+            uw_close(&w);
+            goto done;
+        }
+        /* a name the mod no longer has serves nothing: the map shows a stand-in for it */
+        for (i = 0; walked && i < b->file_count; i++) out[i] |= w.keep[i];
+        uw_close(&w);
+    }
+    ok = 1;
+done:
+    uw_close(&base);
+    if (ok) *keep = out;
+    else {
+        free(out);
+        if (why) *why = fail ? fail : sh_text(oom ? "out of memory" : "the mod's files could not be traced");
+        else free(fail);
+    }
+    return ok;
+}
+
+void sh_unit_warm(const sh_mb_bundle *b, const char *folder)
+{
+    uw w;
+    size_t i;
+    if (!b || !folder || !sh_salt_valid(b->id, strlen(b->id))) return;
+    if (uw_open(&w, b, folder, NULL, NULL)) {
+        for (i = 0; i < b->file_count; i++) {
+            const sh_mb_file *f = &b->files[i];
+            unsigned long long size = 0, mtime = 0;
+            (void)ug_edges_of(&w, i);
+            /* a file that does not read is found again, and reported, by the unit that needs it */
+            free(w.fail);
+            w.fail = NULL;
+            w.oom = 0;
+            if (!f->stock && !f->absent && sh_mb_cache_time(b, i, &size, &mtime)) ug_time_note(&w, i, size, mtime);
+        }
+    }
+    uw_close(&w);
 }
 
 static int uw_mkdirs(const wchar_t *path)

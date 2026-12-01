@@ -266,6 +266,61 @@ int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_mod
     return ok;
 }
 
+/* The build a view was last asked of, kept loaded: every Play of a map asks its rows' views again. */
+static sh_mb_bundle g_view_bundle;
+static char *g_view_folder;
+static SRWLOCK g_view_lock = SRWLOCK_INIT;
+
+void sh_modpin_view_free(char **off, size_t count)
+{
+    size_t i;
+    for (i = 0; off && i < count; i++) free(off[i]);
+    free(off);
+}
+
+int sh_modpin_row_view(const sh_modmanifest_row *row, const char *build, char ***off, size_t *count, char **why)
+{
+    char *folder = NULL, **list = NULL;
+    unsigned char *keep = NULL;
+    size_t i, n = 0;
+    int ok = 0;
+    if (why) *why = NULL;
+    if (off) *off = NULL;
+    if (count) *count = 0;
+    if (!row || !build || !off || !count) return 0;
+    AcquireSRWLockExclusive(&g_view_lock);
+    folder = mpn_folder(row);
+    if (folder && (!g_view_folder || _stricmp(g_view_folder, folder) || strcmp(g_view_bundle.hash, build))) {
+        sh_mb_free(&g_view_bundle);
+        free(g_view_folder);
+        g_view_folder = NULL;
+        if (sh_mb_load_folder(folder, &g_view_bundle) && g_view_bundle.validated) g_view_folder = sh_text(folder);
+        else sh_mb_free(&g_view_bundle);
+    }
+    if (!folder || !g_view_folder || strcmp(g_view_bundle.hash, build) || _stricmp(g_view_bundle.id, row->salt)) {
+        if (why) *why = sh_text("no built folder of that build serves the row here");
+    } else if (sh_unit_view(&g_view_bundle, folder, (const char *const *)row->names, row->name_count, &keep, why)) {
+        const sh_mb_bundle *b = &g_view_bundle;
+        list = (char **)calloc(b->file_count + 1, sizeof *list);
+        ok = list != NULL;
+        for (i = 0; ok && i < b->file_count; i++) {
+            if (keep[i] || !b->files[i].request) continue;
+            if (!(list[n] = sh_text(b->files[i].request))) ok = 0;
+            else n++;
+        }
+        if (!ok) {
+            sh_modpin_view_free(list, n);
+            list = NULL;
+            if (why) *why = sh_text("out of memory");
+        }
+    }
+    ReleaseSRWLockExclusive(&g_view_lock);
+    free(keep);
+    free(folder);
+    if (ok) { *off = list; *count = n; }
+    return ok;
+}
+
 static char *mpn_read(void *context, const char *request, size_t *len)
 {
     (void)context;

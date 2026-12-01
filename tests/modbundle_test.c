@@ -1817,6 +1817,162 @@ static void test_native_and_spelled(const char *tmp)
     sh_mb_set_stock_ops(NULL);
 }
 
+static void cache_path(const char *folder, char *out, size_t cap)
+{
+    _snprintf_s(out, cap, _TRUNCATE, "%s\\.build\\files.cache", folder);
+}
+
+static int same_report(const sh_mb_bundle *a, const sh_mb_bundle *b)
+{
+    size_t i;
+    if (strcmp(a->hash, b->hash) || strcmp(a->canonical, b->canonical) || strcmp(a->spelled, b->spelled)) return 0;
+    if (a->note_count != b->note_count || a->warning_list_count != b->warning_list_count) return 0;
+    for (i = 0; i < a->note_count; i++) if (strcmp(a->notes[i], b->notes[i])) return 0;
+    for (i = 0; i < a->warning_list_count; i++) if (strcmp(a->warning_list[i], b->warning_list[i])) return 0;
+    return 1;
+}
+
+/* The file cache: a build of an unchanged folder reads no file an earlier build read (one another program holds shut
+ * still builds) and is the same build; a file that changed is read again, and it alone; a cache that is damaged, or
+ * made under other rules, is not used. A file of pixels is hashed and never scanned for names. */
+static void test_file_cache(const char *fixture, const char *tmp)
+{
+    sh_mb_bundle first, b;
+    char folder[MAX_PATH], other[MAX_PATH], cache[MAX_PATH], mesh[MAX_PATH], cause[512], hash3[65];
+    unsigned hits = 9, misses = 0, hits2, misses2;
+    HANDLE held;
+    printf("-- the file cache: an unchanged folder is not read again, a changed file is, a damaged cache is not used\n");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\cached", tmp);
+    _snprintf_s(mesh, sizeof mesh, _TRUNCATE, "%s\\meshes\\crate.bmodel", folder);
+    cache_path(folder, cache, sizeof cache);
+    CHECK(mt_copy_tree(fixture, folder));
+    /* pixels spell no name: the mesh's namespace is the one the build reports */
+    mt_write(folder, "images\\pix.bimage", "pix\x01mods/zzzzzzzz/painted\x02");
+    mt_write(folder, "meshes\\crate.bmodel", "bin\x01mods/oldsalt1/crate_skin\x02");
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &first));
+    if (first.errors) fprintf(stderr, "  cached refused: %s\n", sh_mb_first_cause(&first));
+    sh_mb_cache_stats(&first, &hits, &misses);
+    CHECK(hits == 0 && misses == first.file_count && !strcmp(first.spelled, "oldsalt1"));
+    CHECK(!mt_exists(cache));
+    CHECK(HO(cause, sh_mb_write(&first, folder, HO_P(0))));
+    CHECK(mt_exists(cache));
+    /* saved somewhere else, the build takes no cache with it */
+    _snprintf_s(other, sizeof other, _TRUNCATE, "%s\\cached_copy", tmp);
+    CHECK(mt_copy_tree(folder, other));
+    cache_path(other, cache, sizeof cache);
+    DeleteFileA(cache);
+    CHECK(HO(cause, sh_mb_write(&first, other, HO_P(0))) && !mt_exists(cache));
+    cache_path(folder, cache, sizeof cache);
+
+    /* unchanged: the same build, with the mesh held shut by another program */
+    held = CreateFileA(mesh, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
+    if (b.errors) fprintf(stderr, "  cached rebuild refused: %s\n", sh_mb_first_cause(&b));
+    sh_mb_cache_stats(&b, &hits2, &misses2);
+    CHECK(hits2 > 0 && hits2 + misses2 == b.file_count && same_report(&first, &b));
+    CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    sh_mb_free(&b);
+    /* held, a build with no cache cannot read it */
+    CHECK(DeleteFileA(cache));
+    CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b));
+    CHECK_CAUSE(b, "cannot read meshes/crate.bmodel");
+    sh_mb_free(&b);
+    CloseHandle(held);
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && same_report(&first, &b));
+    sh_mb_cache_stats(&b, &hits, &misses);
+    CHECK(hits == 0);
+    CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))) && mt_exists(cache));
+    sh_mb_free(&b);
+
+    /* one file changed, its size kept: it is read again, and only it */
+    mt_write(folder, "meshes\\crate.bmodel", "bin\x01mods/newsalt2/crate_skin\x02");
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b));
+    sh_mb_cache_stats(&b, &hits, &misses);
+    CHECK(hits == hits2 - 1 && misses == misses2 + 1 && !strcmp(b.spelled, "newsalt2") && strcmp(b.hash, first.hash));
+    strcpy_s(hash3, sizeof hash3, b.hash);
+    CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    sh_mb_free(&b);
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3) && !strcmp(b.spelled, "newsalt2"));
+    sh_mb_cache_stats(&b, &hits, &misses);
+    CHECK(hits == hits2 && misses == misses2);
+    sh_mb_free(&b);
+
+    {
+        /* what a build takes from the folder's last manifest (when it was first built, the last build's hash) comes
+         * from the cache while that manifest is the one the cache was saved beside, and from the manifest itself
+         * once another hand has written it */
+        size_t n = 0;
+        char *man = sh_mb_read_manifest_file(folder, &n), mpath[MAX_PATH];
+        FILE *fp = NULL;
+        long long built3;
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.prev_hash, hash3) && b.built > 0);
+        built3 = b.built;
+        sh_mb_free(&b);
+        _snprintf_s(mpath, sizeof mpath, _TRUNCATE, "%s\\" SH_MB_BUILD_MANIFEST, folder);
+        Sleep(30);
+        CHECK(man && !fopen_s(&fp, mpath, "wb") && fp);
+        if (fp) { fwrite(man, 1, n, fp); fclose(fp); }
+        free(man);
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.prev_hash, hash3) && b.built == built3);
+        sh_mb_free(&b);
+    }
+
+    /* a failed build keeps what the files that read gave */
+    mt_write(folder, "entities\\broken.decl", "{\r\n\tinherit = \"x;\r\n");
+    CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b));
+    CHECK(HO(cause, sh_mb_write_failed(&b, folder, HO_P(0))));
+    sh_mb_free(&b);
+    mt_delete(folder, "entities\\broken.decl");
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3));
+    sh_mb_cache_stats(&b, &hits, &misses);
+    CHECK(hits == hits2 && misses == misses2);
+    CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    sh_mb_free(&b);
+
+    {
+        /* a cache made under other rules is not read */
+        size_t n = 0;
+        char *text = (char *)sh_mb_read_file(cache, 1u << 24, &n), *bumped;
+        static const char head[] = "snapmap-plus files 1\t";
+        CHECK(text && !strncmp(text, head, sizeof head - 1));
+        bumped = text ? (char *)malloc(n + 2) : NULL;
+        if (bumped) {
+            FILE *fp = NULL;
+            memcpy(bumped, head, sizeof head - 1);
+            bumped[sizeof head - 1] = '9';
+            memcpy(bumped + sizeof head, text + sizeof head - 1, n - (sizeof head - 1));
+            CHECK(!fopen_s(&fp, cache, "wb") && fp);
+            if (fp) { fwrite(bumped, 1, n + 1, fp); fclose(fp); }
+        }
+        free(bumped);
+        free(text);
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3));
+        sh_mb_cache_stats(&b, &hits, &misses);
+        CHECK(hits == 0);
+        sh_mb_free(&b);
+    }
+    {
+        /* nor one that is damaged: a record cut short, a hash that is no hash */
+        FILE *fp = NULL;
+        char line[256];
+        _snprintf_s(line, sizeof line, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t%064d\nF\tmeshes/crate.bmodel\t29\t1\tnothex\tb\t-\t\n",
+                    SH_MB_RULES, SALT, 0);
+        CHECK(!fopen_s(&fp, cache, "wb") && fp);
+        if (fp) { fputs(line, fp); fclose(fp); }
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3));
+        sh_mb_cache_stats(&b, &hits, &misses);
+        CHECK(hits == 0 && misses == b.file_count);
+        CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+        sh_mb_free(&b);
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3));
+        sh_mb_cache_stats(&b, &hits, &misses);
+        CHECK(hits == hits2);
+        sh_mb_free(&b);
+    }
+    sh_mb_free(&first);
+}
+
 static int count_class(const sh_mb_bundle *b, int cls)
 {
     size_t i;
@@ -2136,6 +2292,7 @@ int main(int argc, char **argv)
     test_rumble(full, tmp);
     test_bare_hyphen(full, tmp);
     test_renderprogs(tmp);
+    test_file_cache(full, tmp);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modbundle_test: %d failure(s)\n", failures); return 1; }
     printf("modbundle_test: hashes, canonical form, logical names, needs, %d refusal/acceptance cases, built, failed blocks, "

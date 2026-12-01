@@ -1126,10 +1126,16 @@ const sh_ms_entry *sh_ms_find_salt(const sh_ms_list *l, const char *salt, const 
     return first;
 }
 
+static PVOID volatile g_build_listener;
+void sh_ms_set_build_listener(sh_ms_build_listener fn) { InterlockedExchangePointer(&g_build_listener, (PVOID)fn); }
+
 int sh_ms_note_build(const char *folder, const sh_mb_bundle *b)
 {
+    sh_ms_build_listener heard;
     if (!folder || !b) return 0;
     ms_note_cause(folder, NULL);   /* a build succeeded: the recorded failure is cleared */
+    heard = (sh_ms_build_listener)InterlockedCompareExchangePointer(&g_build_listener, NULL, NULL);
+    if (heard) heard(b, folder);
     return 1;
 }
 

@@ -65,7 +65,7 @@ The shared `mods/snapmap-plus.json` records local mod identities and publishing 
 Snapmap+ writes prepared local files into `cache/served/` when the game needs them.
 Opening a published map or importing a rawmap or prefab ZIP puts its verified units and files in `cache/content/`.
 Each unit lists the files its map needs. Their contents are stored once by hash under `files/`.
-The game reads the prepared map content under `content/served/`. Interrupted downloads can resume from `partial/`.
+`content/served/` records which of those files each map's mods use; the game reads the files themselves from `files/`. Interrupted downloads can resume from `partial/`.
 Opening another published map reuses files already present and fetches any missing ones. Playing a map leaves the author's `mods/` folder alone.
 When you upgrade, the installer keeps the exact units used by your older maps and prefabs. For a separate old export, supply its original mod build or a self-contained export.
 
@@ -290,6 +290,12 @@ who opens the map gets it with the map, in that map only. **Remove from map** in
 
 A mod that has something to place never needs the button: place its objects from the Toybox, and the map carries the
 pieces of the objects you placed and nothing else.
+
+The editor's Play shows you the map as a player will get it. While you play, your mod serves only the pieces the map
+carries: what the placed objects reach, and what the mod gives the whole map. If the game asks for another file of
+your folder, Play still serves it so your test goes on, the log says `MODS: closure miss` with the file, and the Mods
+tab lists it under **Not carried by a published map** with the line to add. Such a file is one nothing the map places
+names: name it from the object that uses it, or declare it as the tab says, then press Refresh.
 
 **Worked example: bare hands.** First-person hands that are the campaign's pre-suit arms, and a third-person body that
 wears them, in the maps that use the mod.

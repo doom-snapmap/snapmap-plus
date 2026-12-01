@@ -27,6 +27,13 @@ void sh_modpin_set_game(sh_unit_game_fn fn, void *context);
  * manifest. Zero means a unit could not be proved and the caller must use every bank of the build. */
 typedef void (*sh_modpin_bank_fn)(void *context, const char *path);
 int sh_modpin_row_banks(const struct sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context);
+/* The Play view of a local row (modserve.h sh_modserve_view): the requests of the files of the row's build `build`
+ * that the units of what the row names, and its mod's map unit, do not carry (sh_unit_view; no unit is made and no
+ * file read that a walk of the build has read). 1 with *off and *count (sh_modpin_view_free); 0 with *why (malloc'd)
+ * when no built folder of that build serves the row here or a file the closure reads is no longer the build's: the
+ * row then serves its whole folder. */
+int  sh_modpin_row_view(const struct sh_modmanifest_row *row, const char *build, char ***off, size_t *count, char **why);
+void sh_modpin_view_free(char **off, size_t count);
 /* The default game reader, for tools that pin as the product does. */
 int  sh_modpin_game_installed(void *context, const char *request, char sha256[SH_MB_HASH_HEX + 1], char *source,
                               size_t cap);
