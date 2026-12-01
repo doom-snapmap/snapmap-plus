@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "clip_events.h"
+#include "attach_tags.h"
 #include "md6_registry_engine.h"
 #include "feature_health.h"
 #include "backend_log.h"
@@ -37,6 +38,12 @@ static sh_md6_runtime g_registry;
 
 /* Returns the carrier whose rows answer this lookup, or NULL: the clip's name is under md6/mods/, it is
  * registered, a Play runs, and `model` is in the carrier's chain. */
+static const char *ce_model_name(void *context, const void *model)
+{
+    (void)context;
+    return sh_md6_name_at(model, MODEL_NAME);
+}
+
 static void *ce_carrier(void *model, void *anim, sh_md6_row **out)
 {
     const char *name;
@@ -52,7 +59,7 @@ static void *ce_carrier(void *model, void *anim, sh_md6_row **out)
     } __except (sh_md6_av_only(GetExceptionCode())) { row = NULL; }
     if (!row || sh_script_hooks_in_play() == 0) return NULL;
     c = sh_md6_model(row, SH_MD6_CLIP_EVENTS);
-    if (!c || !sh_ce_in_chain(c, model, sh_md6_parent, NULL)) return NULL;
+    if (!c || !sh_at_host_matches(c, model, sh_md6_parent, ce_model_name, NULL)) return NULL;
     *out = row;
     return c;
 }

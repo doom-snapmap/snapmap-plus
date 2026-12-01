@@ -3789,6 +3789,8 @@ static int ms_registry_files(ms_index *x)
     if (any_hs) {
         ms_req_list_add(&l, SH_HS_TARGET_MP, NULL);
         ms_req_list_add(&l, SH_HS_TARGET_MP_D1, NULL);
+        ms_req_list_add(&l, SH_HS_TARGET_SP, NULL);
+        ms_req_list_add(&l, SH_HS_TARGET_SP_D1, NULL);
     }
     if (!ms_registry_grown(x)) goto oom;
     if (!ms_registry_grown_weapons(x)) goto oom;
@@ -4186,7 +4188,9 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 size_t comp_len = 0;
                 sh_hs_stats hstats;
                 if (_stricmp(tg[k].request, SH_HS_TARGET_MP) != 0 &&
-                    _stricmp(tg[k].request, SH_HS_TARGET_MP_D1) != 0)
+                    _stricmp(tg[k].request, SH_HS_TARGET_MP_D1) != 0 &&
+                    _stricmp(tg[k].request, SH_HS_TARGET_SP) != 0 &&
+                    _stricmp(tg[k].request, SH_HS_TARGET_SP_D1) != 0)
                     continue;
                 base_p = m->body[k] ? (const char *)m->body[k]->p : tg[k].text;
                 base_len = m->body[k] ? m->body[k]->len : tg[k].len;

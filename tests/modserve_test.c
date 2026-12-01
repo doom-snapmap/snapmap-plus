@@ -7479,8 +7479,8 @@ static int hs_stock_id(void *ctx, const char *req, char sha[SH_MB_HASH_HEX + 1],
 {
     const char *src = NULL;
     (void)ctx;
-    if (!_stricmp(req, SH_HS_TARGET_MP)) src = HS_STOCK_MP;
-    else if (!_stricmp(req, SH_HS_TARGET_MP_D1)) src = HS_STOCK_D1;
+    if (!_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_SP)) src = HS_STOCK_MP;
+    else if (!_stricmp(req, SH_HS_TARGET_MP_D1) || !_stricmp(req, SH_HS_TARGET_SP_D1)) src = HS_STOCK_D1;
     else return SH_MB_STOCK_ABSENT;
     sh_mb_sha256_hex(src, strlen(src), sha);
     if (size) *size = strlen(src);
@@ -7493,8 +7493,8 @@ static int hs_stock_read(void *ctx, const char *req, const char *sha, unsigned c
     unsigned char *buf;
     (void)ctx;
     (void)sha;
-    if (!_stricmp(req, SH_HS_TARGET_MP)) src = HS_STOCK_MP;
-    else if (!_stricmp(req, SH_HS_TARGET_MP_D1)) src = HS_STOCK_D1;
+    if (!_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_SP)) src = HS_STOCK_MP;
+    else if (!_stricmp(req, SH_HS_TARGET_MP_D1) || !_stricmp(req, SH_HS_TARGET_SP_D1)) src = HS_STOCK_D1;
     else return SH_MB_STOCK_ABSENT;
     *len = strlen(src);
     buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len + 1);
@@ -7512,7 +7512,8 @@ static void hs_write_str(const char *path, const char *s)
 static int hs_stock_exists(void *ctx, const char *req)
 {
     (void)ctx;
-    return !_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_MP_D1) ? 1 : 0;
+    return !_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_MP_D1) ||
+           !_stricmp(req, SH_HS_TARGET_SP) || !_stricmp(req, SH_HS_TARGET_SP_D1) ? 1 : 0;
 }
 
 static void test_hands_subweb_modserve(void)
@@ -7622,6 +7623,12 @@ static void test_hands_subweb_modserve(void)
     text[0] = 0;
     CHECK(open_text(SH_HS_TARGET_MP_D1, text, sizeof text) == 1);
     CHECK(strstr(text, "subWeb \"stock_one_d1\"") != NULL);
+    CHECK(strstr(text, "subWeb \"alpha_web\"") != NULL);
+    text[0] = 0;
+    CHECK(open_text(SH_HS_TARGET_SP, text, sizeof text) == 1);
+    CHECK(strstr(text, "subWeb \"alpha_web\"") != NULL);
+    text[0] = 0;
+    CHECK(open_text(SH_HS_TARGET_SP_D1, text, sizeof text) == 1);
     CHECK(strstr(text, "subWeb \"alpha_web\"") != NULL);
 
     /* Two-mod scope (Mod A + Mod B): seamless composition with non-colliding indices 2 and 3 */

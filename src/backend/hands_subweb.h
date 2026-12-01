@@ -29,6 +29,8 @@ extern "C" {
 /* Stock first-person hands animWeb request paths composed when active mods provide hands_subwebs. */
 #define SH_HS_TARGET_MP    "generated/decls/animweb/player/fp_hands_mp.decl"
 #define SH_HS_TARGET_MP_D1 "generated/decls/animweb/player/fp_hands_mp_d1.decl"
+#define SH_HS_TARGET_SP    "generated/decls/animweb/player/fp_hands.decl"
+#define SH_HS_TARGET_SP_D1 "generated/decls/animweb/player/fp_hands_d1.decl"
 
 /* Callback for reading one mod hands_subweb fragment by author path.
  * Returns 1 with malloc'd *text, *len, and optional malloc'd *request;
