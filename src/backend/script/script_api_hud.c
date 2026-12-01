@@ -52,6 +52,7 @@ static float          g_screen_h = 1080.0f;
 static float          g_render_w = 1920.0f;
 static float          g_render_h = 1080.0f;
 static int            g_hud_registered;
+static volatile LONG64 g_last_hud_tick_ms;
 
 /* Stock HUD widget override masks (applied at end of idPlayerHud::InternalUpdate). */
 static uint32_t       g_stock_hide_mask;
@@ -1073,6 +1074,9 @@ static int l_draw3d_arrow(lua_State *L)
 
 void sh_script_hud_tick(void)
 {
+#ifndef SH_SCRIPT_PURE
+    InterlockedExchange64(&g_last_hud_tick_ms, (LONG64)GetTickCount64());
+#endif
     if (sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT)) {
         g_nstage = 0;
         sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_hud_ctx, NULL, NULL);
@@ -1172,6 +1176,7 @@ static float *g_font_scale_addr;
 static void *g_tramp_hud_update;
 static void *g_tramp_in_game_menu;
 static void *g_tramp_show_cursor;
+static void **g_shell_ptr_slot;
 static int   g_hud_vtable_hooked;
 static int   g_stock_hud_hooked;
 static int   g_cursor_hooked;
@@ -1500,11 +1505,41 @@ static void draw_projected_line(void *gui, void *white_mat, const sh_camera_snap
     }
 }
 
+static int hud_suppressed_by_menu_or_pause(void)
+{
+    ULONGLONG last_ms = (ULONGLONG)InterlockedCompareExchange64(&g_last_hud_tick_ms, 0, 0);
+    if (last_ms == 0 || (GetTickCount64() - last_ms) > 180ULL)
+        return 1;
+    if (g_shell_ptr_slot) {
+        __try {
+            void *shell = *g_shell_ptr_slot;
+            void *mgr = shell ? *(void **)((const uint8_t *)shell + 0x18u) : NULL;
+            if (mgr && *(const int32_t *)((const uint8_t *)mgr + 0x08u) >= 0)
+                return 1;
+        } __except (av_only(GetExceptionCode())) {
+            /* ignore */
+        }
+    }
+    if (InterlockedCompareExchange(&g_cursor_enabled, 0, 0) == 0) {
+        player_bool_fn fn = g_tramp_in_game_menu ? (player_bool_fn)g_tramp_in_game_menu : g_fn_is_in_game_menu;
+        void *lp = fn ? local_player_ptr() : NULL;
+        if (fn && lp) {
+            __try {
+                if (fn(lp) != 0) return 1;
+            } __except (av_only(GetExceptionCode())) {
+                /* ignore */
+            }
+        }
+    }
+    return 0;
+}
+
 static void detour_debug_hud_render(void *debug_hud, void *gui)
 {
     int n_ops = 0, n_d3d = 0;
     if (g_orig_hud_render) g_orig_hud_render(debug_hud, gui);
     if (!gui) return;
+    if (hud_suppressed_by_menu_or_pause()) return;
     __try {
         float gw = 0.0f, gh = 0.0f;
         const int32_t *b = (const int32_t *)((const uint8_t *)gui + SH_HUD_GUI_BOUNDS_OFF);
@@ -1760,6 +1795,7 @@ int sh_script_hud_install(const uint8_t *module_base)
     if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], &r) == SIG_OK)
         g_fn_should_show_cursor = (player_bool_fn)r.addr;
     g_common_ptr_addr = (void **)glb_resolve(module_base, "validator_manager", NULL);
+    g_shell_ptr_slot = (void **)glb_resolve(module_base, "shell_ptr_slot", NULL);
 
     if (sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_RENDER_OVERLAYS], &r_ov) == SIG_OK &&
         sig_resolve_one(module_base, &SH_HUD_SIGNATURES[SH_HUD_SIG_DEBUG_HUD_RENDER], &r_dr) == SIG_OK) {
