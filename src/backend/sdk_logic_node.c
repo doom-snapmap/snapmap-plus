@@ -828,6 +828,8 @@ static char *build_row_sedef(const sh_logic_node_result *res, const char *title_
     sdk_buf b = { 0 };
     size_t i;
 
+    const char *model_icon = (!strcmp(res->icon, DEFAULT_LOGIC_ICON)) ? DEFAULT_LOGIC_MODEL : res->icon;
+
     sdk_printf(&b,
         "{\r\n"
         "\tinherit = \"logic/relay\";\r\n"
@@ -854,7 +856,7 @@ static char *build_row_sedef(const sh_logic_node_result *res, const char *title_
         "\t\t\t\t}\r\n"
         "\t\t\t}\r\n"
         "\t\t}\r\n",
-        res->icon, title_key, desc_key, cat_tag, res->node_type, res->icon);
+        res->icon, title_key, desc_key, cat_tag, res->node_type, model_icon);
 
     sdk_printf(&b, "\t\tinputs = {\r\n\t\t\tnum = %u;\r\n", (unsigned)res->ninputs);
     for (i = 0; i < res->ninputs; i++) {
