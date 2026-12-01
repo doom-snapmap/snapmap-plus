@@ -3673,7 +3673,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     OPEN_MENU = name;
     if (name === 'map') {
       post({cmd: 'navmeshState'});
-      post({cmd: 'modsAction', action: 'list'});
+      post({cmd: 'modsList'});
     }
     if (name === 'file') post({cmd: 'rawmapStatus'});
     if (focusFirst) {
@@ -4480,8 +4480,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         t.setAttribute('aria-selected', on ? 'true' : 'false');
         t.setAttribute('tabindex', on ? '0' : '-1');
       });
-      ['entities','prefabs','timelines','assets','mods','settings'].forEach(function(name){
-        document.getElementById('panel-' + name).style.display = (name === which) ? 'flex' : 'none';
+      ['entities','prefabs','timelines','assets','mods'].forEach(function(name){
+        var panelEl = document.getElementById('panel-' + name);
+        if (panelEl) panelEl.style.display = (name === which) ? 'flex' : 'none';
       });
       queueSplitConstrain();
       if (which === 'prefabs') {
