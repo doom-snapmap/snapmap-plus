@@ -226,7 +226,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <span class="panel-title">Prefabs</span><span class="badge" id="pfBadge">0</span>
         <div class="panel-actions">
           <button type="button" class="btn icon icon-button" id="prefabImportBtn" title="Import a prefab ZIP or JSON file and any mod content it carries" aria-label="Import Prefab"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg></button>
-          <button type="button" class="btn icon icon-button" id="newFolderBtn" title="New Folder" aria-label="New Folder"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-folder-plus"></use></svg></button>
           <button type="button" class="btn primary icon icon-button" id="prefabCreateBtn" title="Create from Selection" aria-label="Create from Selection"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg></button>
         </div>
       </div>
@@ -318,7 +317,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-head">
         <span class="panel-title">Timelines</span><span class="badge" id="tlBadge">0</span>
         <div class="panel-actions">
-          <button type="button" class="btn icon icon-button" id="tlNewFolderBtn" title="New Folder: group timelines by name (a folder lives in its timelines' names as Folder/Name)" aria-label="New Folder"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-folder-plus"></use></svg></button>
           <button type="button" class="btn primary icon icon-button" id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first" aria-label="Create New Timeline"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg></button>
         </div>
       </div>
@@ -1131,7 +1129,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span> <span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span><button type="button" class="pf-folder-del icon-button" title="Delete folder (its timelines move to the root)" aria-label="Delete folder">' + iconSvg('x') + '</button></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -1140,7 +1138,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var lab = tlLabels[row.name] || {leaf: row.name, id: ''};
       var eidN = parseInt(row.name, 10);
       visibleTlEids.push(eidN);
-      h += '<div class="pf-item tl-item' + (eidN === selectedTlEid ? ' open' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(lab.id) + '">' + esc(lab.leaf) + '</div>';
+      h += '<div class="pf-item tl-item" draggable="true" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(lab.id) + '">' + esc(lab.leaf) + '</div>';
     }
     if (openBody) h += '</div></div>';
     listEl.innerHTML = rows.length ? h : '<div class="list-empty">No matches.</div>';
@@ -2695,6 +2693,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (d.failed) toast('Could not delete ' + d.failed + ' prefab' + (d.failed === 1 ? '' : 's') + ': '
                           + (d.reason === 'inUse' ? 'open in another program. Close it and try again.'
                              : d.reason === 'missing' ? 'no longer there.' : 'Windows refused. Try again.'), 'err');
+      if (pendingDeleteFolderAfterPrefabs) {
+        var delFolder = pendingDeleteFolderAfterPrefabs;
+        pendingDeleteFolderAfterPrefabs = '';
+        if (!d.failed) post({cmd:'deleteFolder', name: delFolder});
+      }
       clearPrefabSelection();
     } else if (d.kind === 'timelineData') {
       if (tlSavePendingEid === d.eid) {
@@ -2976,7 +2979,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span> <span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span><button type="button" class="pf-folder-del icon-button" title="Delete folder" aria-label="Delete folder">' + iconSvg('x') + '</button></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -6536,8 +6539,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!el) return;
     var tlDragging = null;
     el.addEventListener('click', function(e){
-      var del = e.target.closest('.pf-folder-del');
-      if (del) { tlDeleteFolder(del.closest('.pf-folder').getAttribute('data-folder-name') || ''); return; }
       if (e.target.closest('input')) return;
       var head = e.target.closest('.pf-folder-head');
       if (head) {
@@ -6595,11 +6596,32 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         openCtx(e.pageX, e.pageY);
         return;
       }
-      var item = e.target.closest('.tl-item'); if (!item) return;
+      var item = e.target.closest('.tl-item');
+      if (!item) {
+        e.preventDefault();
+        ctx.innerHTML = '';
+        addCtx('New folder', startNewTimelineFolder);
+        openCtx(e.pageX, e.pageY);
+        return;
+      }
       e.preventDefault();
       var row = tlRowOf(item);
       if (!tlSelHas(row)) { tlSel = [row]; tlAnchor = row; tlPaintSelection(); }
-      var n = 0; for (var i = 0; i < tlSel.length; i++) n += tlSel[i].name ? 1 : (tlTreeData().folders.filter(function(f){ return f.name === tlSel[i].folder; })[0] || {items: []}).items.length;
+      var eids = [], seenEids = {};
+      for (var i = 0; i < tlSel.length; i++) {
+        if (tlSel[i].name) {
+          var eidOne = parseInt(tlSel[i].name, 10);
+          if (!isNaN(eidOne) && !seenEids[eidOne]) { seenEids[eidOne] = true; eids.push(eidOne); }
+        } else {
+          for (var tk in tlLabels) {
+            if (tlLabels.hasOwnProperty(tk) && tlLabels[tk].folder === tlSel[i].folder) {
+              var eidF = parseInt(tk, 10);
+              if (!isNaN(eidF) && !seenEids[eidF]) { seenEids[eidF] = true; eids.push(eidF); }
+            }
+          }
+        }
+      }
+      var n = eids.length;
       ctx.innerHTML = '';
       if (n === 1 && row.name) addCtx('Rename', function(){ tlRenameItemInline(item); });
       var anyInFolder = tlSel.some(function(r){ return !!r.folder; });
@@ -6609,6 +6631,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         if (tlSel.every(function(r){ return r.folder === fname2; })) return;
         addCtx('Move to "' + fname2 + '"' + (n > 1 ? ' (' + n + ')' : ''), function(){ tlMoveSelection(fname2); });
       })(data.folders[f].name);
+      if (n > 0) {
+        addCtx('Delete' + (n > 1 ? ' (' + n + ')' : ''), function(){
+          var label = (n === 1 && tlLabels[String(eids[0])]) ? tlLabels[String(eids[0])].leaf : '';
+          var msg = (n === 1)
+            ? ('Delete timeline "' + (label || eids[0]) + '" from the map?')
+            : ('Delete ' + n + ' timelines from the map?');
+          showConfirm(msg, function(){
+            if (eids.indexOf(selectedTlEid) !== -1) tlCloseEditor();
+            requestDelete(eids);
+          }, n === 1 ? 'Delete timeline' : 'Delete timelines', 'Delete');
+        });
+      }
       openCtx(e.pageX, e.pageY);
     });
     document.addEventListener('keydown', function(e){
@@ -6621,9 +6655,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   })();
   function tlDeleteFolder(name) {
     if (!name) return;
-    var members = 0; for (var k in tlLabels) if (tlLabels.hasOwnProperty(k) && tlLabels[k].folder === name) members++;
-    var msg = members ? ('Move ' + members + ' timeline' + (members === 1 ? '' : 's') + ' to the root and delete the folder "' + name + '"?') : 'Delete the empty folder "' + name + '"?';
-    showConfirm(msg, function(){ tlRenameFolderTo(name, ''); }, 'Delete folder', 'Delete');
+    var eids = [];
+    for (var k in tlLabels) if (tlLabels.hasOwnProperty(k) && tlLabels[k].folder === name) {
+      var eid = parseInt(k, 10);
+      if (!isNaN(eid)) eids.push(eid);
+    }
+    var count = eids.length;
+    var msg = count
+      ? ('Are you sure you want to delete folder "' + name + '" and its ' + count + ' timeline' + (count === 1 ? '' : 's') + '?')
+      : ('Delete the empty folder "' + name + '"?');
+    showConfirm(msg, function(){
+      tlFolders = tlFolders.filter(function(f){ return f !== name; });
+      tlSetFolderOpen(name, false);
+      if (count) {
+        if (eids.indexOf(selectedTlEid) !== -1) tlCloseEditor();
+        requestDelete(eids);
+      }
+      renderTimelineList();
+    }, 'Delete folder', 'Delete');
   }
   function tlRenameFolderInline(folderEl) {
     var lbl = folderEl.querySelector('.pf-fname'); if (!lbl) return;
@@ -6662,12 +6711,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     inp.addEventListener('blur', function(){ finish(true); });
     inp.focus(); inp.select();
   }
-  var tlNewFolderBtn = document.getElementById('tlNewFolderBtn');
-  if (tlNewFolderBtn) tlNewFolderBtn.addEventListener('click', function(){
+  function startNewTimelineFolder() {
     var listEl = document.getElementById('timelineList'); if (!listEl) return;
     if (listEl.querySelector('.list-empty')) listEl.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span> <input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     listEl.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
@@ -6685,7 +6733,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); commit(); } else if (e.key === 'Escape') { done = true; f.remove(); renderTimelineList(); } });
     inp.addEventListener('blur', commit);
     inp.focus(); inp.select();
-  });
+  }
   var createTimelineBtnEl = document.getElementById('createTimelineBtn');
   if (createTimelineBtnEl) createTimelineBtnEl.addEventListener('click', tlCreateTimeline);
   // Runs-on entity-picker ("Use current selection" reads the live SnapMap editor selection) + "Add
@@ -6993,8 +7041,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   if (prefabTree) {
     prefabTree.addEventListener('click', function(e){
-      var del = e.target.closest('.pf-folder-del');
-      if (del) { deleteFolder(del.closest('.pf-folder')); return; }
       if (e.target.closest('input')) return;   // clicking the inline rename field shouldn't toggle the folder
       var head = e.target.closest('.pf-folder-head');
       if (head) {
@@ -7084,11 +7130,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (names.length === 1) { showConfirm('Delete "' + names[0] + '"? Its file goes to the Windows Recycle Bin.', function(){ post({cmd:'deletePrefab', name: names[0], folder: folders[0]}); }, 'Delete prefab', 'Delete'); return; }
     showConfirm('Delete ' + names.length + ' prefabs? Their files go to the Windows Recycle Bin.', function(){ post({cmd:'deletePrefabs', names: names, folders: folders}); }, 'Delete prefabs', 'Delete');
   }
-  var newFolderBtn = document.getElementById('newFolderBtn');
-  if (newFolderBtn) newFolderBtn.addEventListener('click', function(){
+  var pendingDeleteFolderAfterPrefabs = '';
+  function startNewPrefabFolder() {
     if (!prefabTree) return;
+    if (prefabTree.querySelector('.list-empty')) prefabTree.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span> <input class="pf-folder-name" value="New Folder"><button type="button" class="pf-folder-del icon-button" title="Delete folder" aria-label="Delete folder">' + iconSvg('x') + '</button></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     prefabTree.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
@@ -7105,13 +7152,25 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); commit(); } else if (e.key === 'Escape') { done = true; f.remove(); } });
     inp.addEventListener('blur', commit);
     inp.focus(); inp.select();
-  });
+  }
   function deleteFolder(folder){
     if (!folder) return;
     var name = folder.getAttribute('data-folder-name') || '';
     var count = allPrefabNamesInFolder(name).length;   // not the DOM: a collapsed folder renders no item rows
-    var msg = count ? ('Move ' + count + ' prefab(s) to the root list and delete this folder?') : 'Delete this empty folder?';
-    showConfirm(msg, function(){ post({cmd:'deleteFolder', name: name}); }, 'Delete folder', 'Delete');
+    var items = allPrefabNamesInFolder(name);
+    var msg = count
+      ? ('Are you sure you want to delete folder "' + name + '" and its ' + count + ' prefab' + (count === 1 ? '' : 's') + '? Their files go to the Windows Recycle Bin.')
+      : ('Delete the empty folder "' + name + '"?');
+    showConfirm(msg, function(){
+      if (count) {
+        pendingDeleteFolderAfterPrefabs = name;
+        var folders = [];
+        for (var i = 0; i < items.length; i++) folders.push(name);
+        post({cmd:'deletePrefabs', names: items, folders: folders});
+      } else {
+        post({cmd:'deleteFolder', name: name});
+      }
+    }, 'Delete folder', 'Delete');
   }
   // reusable confirm modal
   var confirmModal = document.getElementById('confirmModal');
@@ -7322,7 +7381,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       openCtx(e.pageX, e.pageY);
       return;
     }
-    var item = e.target.closest('.pf-item'); if (!item) return;
+    var item = e.target.closest('.pf-item');
+    if (!item) {
+      e.preventDefault();
+      ctx.innerHTML = '';
+      addCtx('New folder', startNewPrefabFolder);
+      openCtx(e.pageX, e.pageY);
+      return;
+    }
     e.preventDefault();
     var crow = pfRowOf(item);
     if (prefabTree.classList.contains('pf-multi') && pfSelHas(crow)) {

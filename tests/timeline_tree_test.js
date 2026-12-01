@@ -90,7 +90,7 @@ check(src.indexOf("post({cmd:'setDisplayNames', eids: eids, names: names});") !=
 check(src.indexOf("neePrefab({cls: 'idTarget_Timeline', inherit: 'snapmaps/unknown'}") !== -1, 'a new timeline is a one-entity prefab on the portable inherit');
 check(src.indexOf("post({cmd:'newEntity', label: 'Timeline', json: tlNewTimelinePrefab(") !== -1, 'creation goes through the New entity staging');
 check(src.indexOf("var TIMELINE_OPEN_FOLDERS_KEY = 'timelines.open_folders';") !== -1 && src.indexOf('configGet(TIMELINE_OPEN_FOLDERS_KEY);') !== -1, 'open folders are a setting');
-check(src.indexOf('id="tlNewFolderBtn"') !== -1 && src.indexOf('id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first"') !== -1, 'the New Folder button exists and Create is only gated by a map');
+check(src.indexOf('startNewTimelineFolder') !== -1 && src.indexOf('id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first"') !== -1, 'New folder is available via context menu and Create is only gated by a map');
 check(src.indexOf("d.kind === 'setDisplayNamesResult'") !== -1, 'the rename result is handled');
 check(src.indexOf('doc = prefabTransform.parseScene(entityJson);') !== -1 && src.indexOf('doc = prefabTransform.parseScene(freshEntityJson);') !== -1, 'the timeline open and save paths strip the build 13954591 block comments before parsing');
 check(src.indexOf("t.closest('#prefabTree, #timelineList')") !== -1, 'the document drag guard lets the timelines tree drag');

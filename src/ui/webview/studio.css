@@ -397,20 +397,21 @@
   .entity-picker-opts label { display: flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
   .entity-picker-opts .btn { font-size: 10px; padding: 3px 8px; }
 
-  .pf-folder-head { display: flex; align-items: center; gap: 4px; padding: 3px 6px; color: var(--text); cursor: default; font-weight: 500; }
+  .pf-folder-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; color: var(--text); cursor: default; font-weight: 500; }
   .pf-folder-head:hover { background: var(--panel2); }
-  .pf-caret { width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .pf-caret { width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
   .pf-caret .ui-icon { width: 12px; height: 12px; }
   .pf-folder:not(.pf-open) .pf-folder-body { display: none; }
   .pf-folder:not(.pf-open) .pf-caret { transform: rotate(-90deg); }
-  /* A guide line runs from under the caret (6px padding + half the 12px caret) down the open
+  /* A guide line runs from under the caret (8px padding + half the 12px caret) down the open
      folder's rows, so each family reads as one block. */
-  .pf-folder-body { position: relative; margin-left: 12px; padding-left: 6px; }
+  .pf-folder-body { position: relative; margin-left: 14px; padding-left: 10px; }
   .pf-folder-body::before { content: ""; position: absolute; left: 0; top: 0; bottom: 2px; width: 1px; background: var(--border2); pointer-events: none; }
   .pf-fcount { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
   .pf-folder-head.selected { background: var(--sel); color: var(--selText); }
-  .pf-folder-head.selected .pf-caret, .pf-folder-head.selected .pf-fcount, .pf-folder-head.selected .pf-folder-del { color: var(--selText); }
-  .pf-item { padding: 3px 8px; border-radius: 4px; color: var(--link); white-space: nowrap; cursor: default; }
+  .pf-folder-head.selected .pf-caret, .pf-folder-head.selected .pf-fcount { color: var(--selText); }
+  .pf-item { padding: 3px 8px 3px 26px; border-radius: 4px; color: var(--text); white-space: nowrap; cursor: default; }
+  .pf-folder-body > .pf-item { padding-left: 10px; }
   .pf-item:hover { background: var(--panel2); }
   .pf-item.selected { background: var(--sel); color: var(--selText); }
   .pf-item.dragging, .pf-folder-head.dragging { opacity: 0.4; }
@@ -421,15 +422,9 @@
              font-size: 10px; line-height: 15px; color: var(--muted); background: var(--panel2); border: 1px solid var(--border2); }
   .pf-mods.pf-mods-missing { color: var(--warnText); background: var(--warnBg); border-color: transparent; }
   .pf-item.selected .pf-mods { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
-  #timelineList .tl-item.open { font-weight: 600; }
-  #timelineList .tl-item.open::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
   .pf-drag-ghost { position: fixed; top: -1000px; left: -1000px; display: none; padding: 3px 10px; border-radius: 4px; background: var(--sel); color: var(--selText); font-size: 12px; white-space: nowrap; }
   .pf-folder.drop-target > .pf-folder-head { background: var(--sel); color: var(--selText); }
   #prefabTree.drop-target-root { outline: 1px dashed var(--accent); outline-offset: -1px; }
-  .pf-folder-del { width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; }
-  .pf-folder-del .ui-icon { width: 12px; height: 12px; }
-  .pf-folder-head:hover .pf-folder-del { opacity: 1; }
-  .pf-folder-del:hover { color: var(--dangerText); }
   .pf-folder-name { width: 130px; padding: 1px 5px; }
   .pf-item-name { width: 100%; padding: 1px 4px; }
   .prefab-card { flex: 1; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
