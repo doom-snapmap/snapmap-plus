@@ -134,11 +134,14 @@ static char g_scan[2048];
 static void scan_cb(void *context, int what, const char *event, const char *name, size_t len, int line)
 {
     char one[200];
+    int kind = what & 0xff;
+    const char *label = kind == SH_MB_SCRIPT_BIND ? "bind." : kind == SH_MB_SCRIPT_INPUT ? "input" :
+                        kind == SH_MB_SCRIPT_OUTPUT ? "output" : kind == SH_MB_SCRIPT_REQUIRE ? "require" :
+                        kind == SH_MB_SCRIPT_MAP ? "map." : NULL;
     (void)context;
-    _snprintf_s(one, sizeof one, _TRUNCATE, "%d:%s%s%s:%.*s|", line,
-                (what & 0xff) == SH_MB_SCRIPT_BIND ? "bind." : (what & 0xff) == SH_MB_SCRIPT_INPUT ? "input" :
-                (what & 0xff) == SH_MB_SCRIPT_OUTPUT ? "output" : "require",
-                (what & 0xff) == SH_MB_SCRIPT_BIND ? event : "", (what & SH_MB_SCRIPT_DYNAMIC) ? "?" : "",
+    if (!label) return;   /* a call's asset, a uses() prefix and an engine hook: closure_rules_test.c */
+    _snprintf_s(one, sizeof one, _TRUNCATE, "%d:%s%s%s:%.*s|", line, label,
+                kind == SH_MB_SCRIPT_BIND || kind == SH_MB_SCRIPT_MAP ? event : "", (what & SH_MB_SCRIPT_DYNAMIC) ? "?" : "",
                 name ? (int)len : 0, name ? name : "");
     strncat_s(g_scan, sizeof g_scan, one, _TRUNCATE);
 }
@@ -159,7 +162,7 @@ static void test_scan(void)
         "on.frame_event('ai/demon/tyrant', 'blackboard', f) on.frame_event(def, 'x', f)\n";  /* 12 */
     static const char want[] =
         "5:bind.spawn:ai/door|5:bind.think:ai/door|6:bind.animation:ai/brute|7:input:switch_used|7:output:open_door|"
-        "8:bind.spawn?:|8:bind.damage?:|9:require:fsm|9:require:util|9:require?:|10:input?:|10:bind.death:ai/long|"
+        "8:bind.spawn?:|8:bind.damage?:|8:map.map_start:|9:require:fsm|9:require:util|9:require?:|10:input?:|10:bind.death:ai/long|"
         "11:bind.pain:ai/demon/tyrant|11:bind.projectile:ai/demon/tyrant|12:bind.frame_event:ai/demon/tyrant|"
         "12:bind.frame_event?:|";
     printf("-- the static pass: literal calls only, comments and strings skipped\n");
