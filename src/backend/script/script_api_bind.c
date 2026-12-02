@@ -482,14 +482,14 @@ static int eng_set_opacity(void *ent, float alpha)
     }
 }
 
-static int eng_set_render_parm(void *ent, const char *parm_name, const float v[4])
+int sh_script_bind_set_model_parm(void *model, const char *parm_name, const float v[4])
 {
     const sh_script_engine *e = sh_script_api_engine();
-    void *parm, *model;
-    if (!e || !e->decl || !g_fn_model_vec4 || !g_fn_model_dirty) return 0;
+    void *parm;
+    if (!model || !parm_name || !parm_name[0] || !v || !e || !e->decl || !g_fn_model_vec4 || !g_fn_model_dirty)
+        return 0;
     parm = e->decl("renderParm", parm_name);
-    model = eng_render_model(ent);
-    if (!parm || !model) return 0;
+    if (!parm) return 0;
     __try {
         g_fn_model_vec4(model, parm, v);
         g_fn_model_dirty(model);
@@ -497,6 +497,12 @@ static int eng_set_render_parm(void *ent, const char *parm_name, const float v[4
     } __except (av_only(GetExceptionCode())) {
         return 0;
     }
+}
+
+static int eng_set_render_parm(void *ent, const char *parm_name, const float v[4])
+{
+    void *model = eng_render_model(ent);
+    return model ? sh_script_bind_set_model_parm(model, parm_name, v) : 0;
 }
 
 static void detour_model_vec4(void *model, void *parm, const float v[4])

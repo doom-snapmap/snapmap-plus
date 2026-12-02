@@ -639,6 +639,7 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | `ply:weapon_prop(key [, weapon])` | `any` | server | none | Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps. |
 | `ply:weapon_props([weapon])` | `table` | server | none | Returns all custom sh_props values captured when the weapon was picked up or granted. |
 | `ply:weapon_spin_impulse(dps [, target_degs])` | `boolean` | server | entity | Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel. |
+| `ply:weapon_set_render_parm(parm, r [, g [, b [, a [, slot]]]])` | `boolean` | client | entity | Sets a vec4 render parameter on the player's first-person weapon or hands render model. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

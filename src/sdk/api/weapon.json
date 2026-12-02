@@ -262,6 +262,22 @@
       "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel."
     },
     {
+      "name": "weapon_set_render_parm", "form": "method", "on": "player", "c": "l_weapon_set_render_parm",
+      "args": [
+        { "name": "parm", "type": "string", "doc": "Render parameter name (such as \"bloomcolor\", \"bloommaskscale\", \"gunGlow\" or \"color\")." },
+        { "name": "r", "type": "number|table", "doc": "First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table)." },
+        { "name": "g", "type": "number", "optional": true, "doc": "Second component (defaults to r)." },
+        { "name": "b", "type": "number", "optional": true, "doc": "Third component (defaults to r)." },
+        { "name": "a", "type": "number", "optional": true, "doc": "Fourth component (defaults to 1)." },
+        { "name": "slot", "type": "string", "optional": true, "doc": "Optional 1P model slot: \"right\" (default), \"left\", \"head\" or \"hands\"." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the first-person model render parameter was updated." }
+      ],
+      "realm": "client", "teardown": "entity", "since": 1,
+      "doc": "Sets a vec4 render parameter on the player's first-person weapon or hands render model."
+    },
+    {
       "name": "weapon_deploy", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],

@@ -17,6 +17,7 @@
 #include "script_api_player.h"
 #include "../hook.h"
 #include "../modserve.h"
+#include "script_api_bind.h"
 #include "script_api_reflect.h"
 #include "script_node.h"
 #endif
@@ -1226,10 +1227,57 @@ static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_ac
     return 1;
 }
 
+typedef struct weap_parm_override {
+    void  *player;
+    int    slot;
+    char   parm_name[64];
+    float  v[4];
+} weap_parm_override;
+
+#define WEAP_PARM_OVERRIDE_MAX 64
+static weap_parm_override g_weap_parm_overrides[WEAP_PARM_OVERRIDE_MAX];
+static int                g_weap_parm_override_count;
+static SRWLOCK            g_weap_parm_lock = SRWLOCK_INIT;
+static volatile LONG      g_weap_parm_active;
+
+static void clear_weapon_parm_overrides(void)
+{
+    AcquireSRWLockExclusive(&g_weap_parm_lock);
+    g_weap_parm_override_count = 0;
+    InterlockedExchange(&g_weap_parm_active, 0);
+    ReleaseSRWLockExclusive(&g_weap_parm_lock);
+}
+
+static void record_weapon_parm_override(void *player, int slot, const char *parm_name, const float v[4])
+{
+    int i;
+    if (!player || !parm_name || !parm_name[0] || !v) return;
+    AcquireSRWLockExclusive(&g_weap_parm_lock);
+    for (i = 0; i < g_weap_parm_override_count; i++) {
+        if (g_weap_parm_overrides[i].player == player &&
+            g_weap_parm_overrides[i].slot == slot &&
+            !_stricmp(g_weap_parm_overrides[i].parm_name, parm_name)) {
+            memcpy(g_weap_parm_overrides[i].v, v, sizeof g_weap_parm_overrides[i].v);
+            ReleaseSRWLockExclusive(&g_weap_parm_lock);
+            return;
+        }
+    }
+    if (g_weap_parm_override_count < WEAP_PARM_OVERRIDE_MAX) {
+        weap_parm_override *row = &g_weap_parm_overrides[g_weap_parm_override_count++];
+        row->player = player;
+        row->slot = slot;
+        strncpy_s(row->parm_name, sizeof row->parm_name, parm_name, _TRUNCATE);
+        memcpy(row->v, v, sizeof row->v);
+        InterlockedExchange(&g_weap_parm_active, g_weap_parm_override_count);
+    }
+    ReleaseSRWLockExclusive(&g_weap_parm_lock);
+}
+
 void sh_script_weapon_reset(void)
 {
     sh_weapon_clear_tracer_visibility(NULL);
     clear_spread_responses(NULL);
+    clear_weapon_parm_overrides();
     const sh_script_engine *e = sh_script_api_engine();
     int i;
 #ifdef SH_DIAG
@@ -2115,6 +2163,43 @@ static int l_weapon_spin_impulse(lua_State *L)
     return 1;
 }
 
+static int l_weapon_set_render_parm(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "weapon_set_render_parm");
+    const char *parm = sh_script_api_check_text(L, 2, "weapon_set_render_parm", "a renderParm name", SH_SCRIPT_TEXT_ANY);
+    float v[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    int slot = SH_HANDS_SLOT_RIGHT;
+    int ok = 0;
+
+    if (lua_istable(L, 3)) {
+        const char *k1[4] = { "x", "y", "z", "w" };
+        const char *k2[4] = { "r", "g", "b", "a" };
+        int i;
+        for (i = 0; i < 4; i++) {
+            lua_getfield(L, 3, k1[i]);
+            if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_getfield(L, 3, k2[i]); }
+            if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_rawgeti(L, 3, i + 1); }
+            if (lua_isnumber(L, -1)) v[i] = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        }
+        if (!lua_isnoneornil(L, 4)) slot = parse_hands_slot(L, 4, "weapon_set_render_parm", 1);
+    } else if (lua_isnumber(L, 3)) {
+        v[0] = (float)sh_script_api_check_number(L, 3, "weapon_set_render_parm", "r");
+        v[1] = lua_isnoneornil(L, 4) ? v[0] : (float)sh_script_api_check_number(L, 4, "weapon_set_render_parm", "g");
+        v[2] = lua_isnoneornil(L, 5) ? v[0] : (float)sh_script_api_check_number(L, 5, "weapon_set_render_parm", "b");
+        v[3] = lua_isnoneornil(L, 6) ? 1.0f : (float)sh_script_api_check_number(L, 6, "weapon_set_render_parm", "a");
+        if (!lua_isnoneornil(L, 7)) slot = parse_hands_slot(L, 7, "weapon_set_render_parm", 1);
+    } else {
+        sh_script_refuse(L, "\"weapon_set_render_parm\" needs numbers or a {x,y,z,w} table");
+    }
+
+    if (ply && parm && parm[0] && g_we && g_we->weapon_set_render_parm) {
+        ok = g_we->weapon_set_render_parm(ply, slot, parm, v);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 /* =================================================== weapon hook glue */
 
 typedef struct weap_hook_ctx {
@@ -2444,6 +2529,8 @@ typedef void          (*player_clear_zoom_fn)(void *player);
 typedef unsigned char (*hands_should_intro_fn)(void *hands, void *weapon);
 typedef void          (*give_item_do_action_fn)(void *action, void *activator);
 typedef unsigned char (*useable_item_give_fn)(void *comp, void *user, const void *item_entry);
+typedef unsigned char (*hands_select_instantly_fn)(void *hands, int slot, void *weapon);
+typedef void          (*player_on_weapon_selected_fn)(void *player, void *weapon);
 
 static select_weap_fn          g_fn_select;
 static init_for_fire_fn        g_fn_init_for_fire;
@@ -2467,10 +2554,20 @@ static player_clear_zoom_fn    g_fn_player_clear_zoom;
 static hands_should_intro_fn   g_fn_should_intro;
 static give_item_do_action_fn  g_fn_give_item_do_action;
 static useable_item_give_fn    g_fn_useable_item_give;
+static hands_select_instantly_fn    g_fn_hands_select_instantly;
+static player_on_weapon_selected_fn g_fn_player_on_weapon_selected;
+
+static sh_script_handle handle_for_weap_ply(void *player);
+static int push_holster(lua_State *L, void *raw);
+static int consume_holster(lua_State *L, int base, int nret, void *raw);
+static int push_deploy(lua_State *L, void *raw);
 
 typedef unsigned char (*hands_can_zoom_fn)(void *hands);
+typedef void (*apply_weapon_custom_fn)(void *player, void *model, const void *decl_ptr, uint8_t mark_dirty);
 static hands_can_zoom_fn g_fn_hands_can_zoom;
+static apply_weapon_custom_fn g_fn_apply_weapon_custom;
 static void *g_tramp_hands_can_zoom;
+static void *g_tramp_apply_weapon_custom;
 static void *g_tramp_reload;
 static void *g_tramp_select;
 static void *g_tramp_init_for_fire;
@@ -2479,6 +2576,7 @@ static void *g_tramp_give_item_do_action;
 static void *g_tramp_useable_wep_give;
 static int   g_select_hooked;
 static int   g_fire_hooked;
+static int   g_apply_custom_hooked;
 static int   g_intro_hooks_attempted;
 
 static uint8_t *player_hands_ptr(void *player)
@@ -3522,14 +3620,78 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
             } __except (av_only(GetExceptionCode())) {}
         }
     }
-    (void)instant;
     sh_script_weapon_cancel_take(sid, new_wep, (void *)new_decl, decl_name);
-    if (new_wep && g_fn_select) {
+    if (instant && new_wep && g_fn_hands_select_instantly) {
+        uint8_t *hands = player_hands_ptr(player);
+        void *sel_cur = already_removed_old ? player_equipped_weapon(player) : cur_wep;
+        char new_name[256] = "";
+        int want_holster = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER);
+        int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
+        int blocked = 0;
+
+        (void)weapon_decl_name(new_wep, new_name, sizeof new_name);
+        if (want_holster && old_name[0] && cur_wep != new_wep) {
+            weap_hook_ctx ctx = { handle_for_weap_ply(player), old_name, new_name[0] ? new_name : decl_name, 0, 0 };
+            if (ctx.ply_h &&
+                sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_holster, consume_holster, &ctx) &&
+                ctx.suppress) {
+                blocked = 1;
+            }
+        }
+        if (!blocked && hands) {
+            __try {
+                uint8_t *p = (uint8_t *)player;
+                *(int32_t *)(p + SH_PLAYER_PENDING_QUICK_SLOT_OFF) = -1;
+                *(int32_t *)(p + SH_PLAYER_INSTANT_SWITCH_OFF) = 0;
+                *(int32_t *)(p + SH_PLAYER_NEXT_WEAP_CHANGE_OFF) = 0;
+                *(uint8_t *)(p + SH_PLAYER_FORCE_INTRO_OFF) = 0;
+                if (g_fn_hands_select_instantly(hands, SH_HANDS_SLOT_RIGHT, new_wep)) {
+                    if (sel_cur && sel_cur != new_wep) {
+                        void **vt = *(void ***)sel_cur;
+                        typedef void (*wep_deselect_fn)(void *, int);
+                        wep_deselect_fn fn = vt ? (wep_deselect_fn)vt[SH_WEAPON_VT_ON_DESELECT / sizeof(void *)] : NULL;
+                        if (fn) fn(sel_cur, 0);
+                    }
+                    if (g_fn_player_on_weapon_selected) {
+                        g_fn_player_on_weapon_selected(player, new_wep);
+                    } else {
+                        void **vt = *(void ***)new_wep;
+                        typedef void (*wep_select_fn)(void *, void *);
+                        typedef void (*wep_deselect_fn)(void *, int);
+                        if (vt) {
+                            wep_select_fn on_sel = (wep_select_fn)vt[SH_WEAPON_VT_ON_SELECT / sizeof(void *)];
+                            wep_deselect_fn on_des = (wep_deselect_fn)vt[SH_WEAPON_VT_ON_DESELECT / sizeof(void *)];
+                            if (on_sel) on_sel(new_wep, player);
+                            if (on_des) on_des(new_wep, 0);
+                        }
+                    }
+                    *(int32_t *)(p + SH_PLAYER_PENDING_QUICK_SLOT_OFF) = -1;
+                    *(int32_t *)(p + SH_PLAYER_INSTANT_SWITCH_OFF) = 0;
+                    *(int32_t *)(p + SH_PLAYER_NEXT_WEAP_CHANGE_OFF) = 0;
+                    *(uint8_t *)(p + SH_PLAYER_FORCE_INTRO_OFF) = 0;
+                    ok = 1;
+                }
+            } __except (av_only(GetExceptionCode())) {
+                ok = 0;
+            }
+        }
+        if (ok && want_deploy && new_name[0]) {
+            weap_hook_ctx ctx = { handle_for_weap_ply(player), new_name, NULL, 0, 0 };
+            if (ctx.ply_h) sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_deploy, NULL, &ctx);
+        }
+    } else if (new_wep && g_fn_select) {
         void *sel_cur = already_removed_old ? player_equipped_weapon(player) : cur_wep;
         __try {
             /* 4th arg (idHands+0x10308) is forceIntroBringup, NOT instant: passing 1
              * unconditionally plays bringup_intro (ignoring hasIntroBringup/playedIntroBringUp). */
             g_fn_select(player, sel_cur, new_wep, 0);
+            if (already_removed_old) {
+                uint8_t *p = (uint8_t *)player;
+                *(int32_t *)(p + SH_PLAYER_PENDING_QUICK_SLOT_OFF) = -1;
+                *(int32_t *)(p + SH_PLAYER_INSTANT_SWITCH_OFF) = 0;
+                *(int32_t *)(p + SH_PLAYER_NEXT_WEAP_CHANGE_OFF) = 0;
+                *(uint8_t *)(p + SH_PLAYER_FORCE_INTRO_OFF) = 0;
+            }
             ok = 1;
         } __except (av_only(GetExceptionCode())) {
             ok = 0;
@@ -4450,6 +4612,71 @@ static void want_fire_hook(void)
     }
 }
 
+static void detour_apply_weapon_custom(void *player, void *model, const void *decl_ptr, uint8_t mark_dirty)
+{
+    apply_weapon_custom_fn orig = (apply_weapon_custom_fn)g_tramp_apply_weapon_custom;
+    if (orig) orig(player, model, decl_ptr, mark_dirty);
+    if (!player || !model || InterlockedCompareExchange(&g_weap_parm_active, 0, 0) <= 0) return;
+    {
+        weap_parm_override local[WEAP_PARM_OVERRIDE_MAX];
+        int i, n = 0;
+        uint8_t *hands = player_hands_ptr(player);
+        if (!hands) return;
+        AcquireSRWLockShared(&g_weap_parm_lock);
+        for (i = 0; i < g_weap_parm_override_count && n < WEAP_PARM_OVERRIDE_MAX; i++) {
+            if (g_weap_parm_overrides[i].player == player) {
+                local[n++] = g_weap_parm_overrides[i];
+            }
+        }
+        ReleaseSRWLockShared(&g_weap_parm_lock);
+        for (i = 0; i < n; i++) {
+            void *slot_model = NULL;
+            __try {
+                slot_model = hands_slot_render_model(hands, local[i].slot);
+            } __except (av_only(GetExceptionCode())) {
+                slot_model = NULL;
+            }
+            if (slot_model == model) {
+                (void)sh_script_bind_set_model_parm(model, local[i].parm_name, local[i].v);
+            }
+        }
+    }
+}
+
+static void want_apply_custom_hook(void)
+{
+    if (g_apply_custom_hooked || !g_fn_apply_weapon_custom) return;
+    g_tramp_apply_weapon_custom = hook_prepare((void *)g_fn_apply_weapon_custom,
+                                               (void *)detour_apply_weapon_custom,
+                                               SH_WEAP_APPLY_CUSTOM_STOLEN);
+    if (g_tramp_apply_weapon_custom && hook_commit(g_tramp_apply_weapon_custom) == B2_PATCH_OK) {
+        g_apply_custom_hooked = 1;
+        backend_log("SCRIPTS: weapon customization render-parm replay hook installed");
+    } else if (g_tramp_apply_weapon_custom) {
+        hook_unpatch(g_tramp_apply_weapon_custom);
+        g_tramp_apply_weapon_custom = NULL;
+    }
+}
+
+static int we_weapon_set_render_parm(void *player, int slot, const char *parm_name, const float v[4])
+{
+    uint8_t *hands = player_hands_ptr(player);
+    void *model = NULL;
+    int ok = 0;
+    if (!hands || !parm_name || !parm_name[0] || !v) return 0;
+    want_apply_custom_hook();
+    __try {
+        model = hands_slot_render_model(hands, slot);
+    } __except (av_only(GetExceptionCode())) {
+        model = NULL;
+    }
+    if (model) {
+        ok = sh_script_bind_set_model_parm(model, parm_name, v);
+        if (ok) record_weapon_parm_override(player, slot, parm_name, v);
+    }
+    return ok;
+}
+
 static const sh_script_weapon_engine k_weap_engine = {
     we_active_weapon,
     we_give_weapon,
@@ -4471,7 +4698,8 @@ static const sh_script_weapon_engine k_weap_engine = {
     we_has_perk,
     we_perk_active,
     we_weapon_spin_impulse,
-    we_weapon_magazine
+    we_weapon_magazine,
+    we_weapon_set_render_parm
 };
 
 int sh_script_weapon_install(const uint8_t *module_base)
@@ -4516,6 +4744,12 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_fn_give_item_do_action = (give_item_do_action_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV], &r) == SIG_OK)
         g_fn_useable_item_give = (useable_item_give_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SELECT_WEAPON_INSTANTLY], &r) == SIG_OK)
+        g_fn_hands_select_instantly = (hands_select_instantly_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_ON_WEAPON_SELECTED], &r) == SIG_OK)
+        g_fn_player_on_weapon_selected = (player_on_weapon_selected_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_APPLY_WEAPON_CUSTOMIZATION], &r) == SIG_OK)
+        g_fn_apply_weapon_custom = (apply_weapon_custom_fn)r.addr;
 
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GET_CLIP_SIZE], &r) == SIG_OK)
         g_fn_clip_size = (sh_weapon_clip_size_fn)r.addr;

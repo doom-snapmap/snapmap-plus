@@ -92,5 +92,14 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "UpdatePlayerWeaponSpread",
       "48 8B C4 53 56 41 57 48 81 EC E0 00 00 00 48 89 68 10 BA 02 00 00 00 48 89 78 18 4C 8B F9 4C 89 60 20",
       0xE400B0u, 0xE3F590u },
+    { "HandsSelectWeaponInstantly",
+      "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 60 40 32 F6 49",
+      0xD67940u, 0xD67040u },
+    { "PlayerOnWeaponSelected",
+      "48 85 D2 74 7A 48 89 74 24 10 57 48 83 EC 20 83 3D ?? ?? ??",
+      0xE430A0u, 0xE42580u },
+    { "PlayerApplyWeaponCustomization",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 8B B9 58 B4 00 00 45 33 D2 41 0F B6",
+      0xDBD3F0u, 0xDBCBE0u },
     { NULL, NULL, 0, 0 }
 };

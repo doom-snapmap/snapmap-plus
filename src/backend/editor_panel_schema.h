@@ -199,6 +199,27 @@ static inline int sh_editor_entity_props_validate(const char *props_map, char *c
                 }
                 continue;
             }
+            if ((!strcmp(key, "when_true") || !strcmp(key, "when_false")) && is_bool) {
+                sh_json_object ov = {0};
+                size_t k;
+                if (!ep_object(value, &ov) || ov.count > 8) {
+                    sh_json_object_free(&ov);
+                    ep_problem(cause, cap, id, key); goto done;
+                }
+                for (k = 0; k < ov.count; ++k) {
+                    const char *fp = ov.members[k].key;
+                    char *fv = ep_string(ov.members[k].value_json);
+                    if (!fp || !fp[0] || strlen(fp) != ov.members[k].key_length || strlen(fp) >= 128 ||
+                        !fv || strlen(fv) >= 256) {
+                        free(fv);
+                        sh_json_object_free(&ov);
+                        ep_problem(cause, cap, id, key); goto done;
+                    }
+                    free(fv);
+                }
+                sh_json_object_free(&ov);
+                continue;
+            }
             s = ep_string(value);
             if (!ep_identifier(s) ||
                 !((!strcmp(key, "title") || !strcmp(key, "description")) &&

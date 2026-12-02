@@ -66,6 +66,7 @@ static const site SITES[] = {
     { "script/script_api_weapon.c", "UpdatePlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_UPDATE_SPREAD_STOLEN, REPLAYS, 0 },
     { "script/script_api_weapon.c", "PlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_SPREAD_STOLEN, RELOCATES_AT, SH_WEAP_SPREAD_CMP_OFF },
     { "script/script_api_weapon.c", "RenderModelTracersAdd", SITE_WEAPON, 0, SH_WEAP_RENDER_TRACER_STOLEN, RELOCATES_AT, SH_WEAP_RENDER_TRACER_CMP_OFF },
+    { "script/script_api_weapon.c", "PlayerApplyWeaponCustomization", SITE_WEAPON, 0, SH_WEAP_APPLY_CUSTOM_STOLEN, REPLAYS, 0 },
     { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },

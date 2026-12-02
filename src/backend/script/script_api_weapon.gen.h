@@ -24,5 +24,6 @@ static const sh_script_api_row k_api_weapon[] = {
     { "weapon_prop", l_weapon_prop, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "weapon_props", l_weapon_props, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "weapon_spin_impulse", l_weapon_spin_impulse, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
+    { "weapon_set_render_parm", l_weapon_set_render_parm, SH_SCRIPT_API_METHOD, SH_API_KIND_PLAYER, SH_API_REALM_CLIENT, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE },
 };
 #define K_API_WEAPON_COUNT (sizeof k_api_weapon / sizeof k_api_weapon[0])

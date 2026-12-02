@@ -23,16 +23,27 @@ typedef enum sh_entity_prop_type {
     SH_EPROP_ENUM
 } sh_entity_prop_type;
 
+#define SH_EPROP_MAX_OVERRIDES 8
+
+typedef struct sh_entity_prop_override {
+    char path[128];
+    char value[256];
+} sh_entity_prop_override;
+
 typedef struct sh_entity_prop_def {
-    char                entity_def[256]; /* Exact resolved snapEditorEntityDef decl name. */
-    char                key[64];         /* Property key in entity sh_props. */
-    sh_entity_prop_type type;
-    char                title_tag[128];  /* #str_... localized label tag. */
-    char                desc_tag[128];   /* #str_... localized help tag (or ""). */
-    int                 default_bool;
-    long long           default_int;
-    double              default_float;
-    char                default_str[128];
+    char                    entity_def[256]; /* Exact resolved snapEditorEntityDef decl name. */
+    char                    key[64];         /* Property key in entity sh_props. */
+    sh_entity_prop_type     type;
+    char                    title_tag[128];  /* #str_... localized label tag. */
+    char                    desc_tag[128];   /* #str_... localized help tag (or ""). */
+    int                     default_bool;
+    long long               default_int;
+    double                  default_float;
+    char                    default_str[128];
+    sh_entity_prop_override when_true[SH_EPROP_MAX_OVERRIDES];
+    size_t                  when_true_count;
+    sh_entity_prop_override when_false[SH_EPROP_MAX_OVERRIDES];
+    size_t                  when_false_count;
 } sh_entity_prop_def;
 
 typedef struct sh_entity_prop_catalog {
@@ -46,6 +57,10 @@ void   sh_entity_prop_catalog_free(sh_entity_prop_catalog *cat);
 /* Resolve an authored tile target ID for a mod salt into its exact snapEditorEntityDef decl name.
  * "native:<name>" -> "<name>"; "mods/..." -> unchanged; otherwise "mods/<salt>/<tile_id>". Pure. */
 int    sh_entity_prop_resolve_target(const char *salt, const char *tile_id, char *out, size_t cap);
+
+/* Resolve an authored entity override string value (e.g. "meshes/...", "entities/...", "native:...")
+ * into its engine decl/asset name for `salt`. Unprefixed literal values are copied verbatim. Pure. */
+int    sh_entity_prop_resolve_value(const char *salt, const char *raw, char *out, size_t cap);
 
 /* Parse a mod's assembled editor JSON object (containing optional "entity_properties") into `cat`.
  * Returns number of properties added (>= 0), or -1 on error. Pure. */
@@ -70,7 +85,7 @@ int    sh_entity_props_bag_set_string(sh_node_prop_bag *bag, const char *key, co
 char  *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *bag);
 
 #ifndef SH_ENTITY_PROPS_PURE
-int    sh_entity_props_install(const sig_result *results, size_t count);
+int    sh_entity_props_install(const sig_result *results, size_t count, const uint8_t *module_base);
 #endif
 
 #ifdef __cplusplus

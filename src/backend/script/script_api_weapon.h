@@ -159,6 +159,7 @@ typedef struct sh_script_weapon_engine {
     int (*perk_active)(void *player, const char *decl_name);
     int (*weapon_spin_impulse)(void *player, float dps, float target_degs_delta);
     int (*weapon_magazine)(void *player, int *loaded, int *capacity, int *reserve);
+    int (*weapon_set_render_parm)(void *player, int slot, const char *parm_name, const float v[4]);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
@@ -248,6 +249,9 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_HANDS_CAN_ZOOM,
     SH_WEAP_SIG_PLAYER_SPREAD,
     SH_WEAP_SIG_UPDATE_SPREAD,
+    SH_WEAP_SIG_HANDS_SELECT_WEAPON_INSTANTLY,
+    SH_WEAP_SIG_PLAYER_ON_WEAPON_SELECTED,
+    SH_WEAP_SIG_APPLY_WEAPON_CUSTOMIZATION,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -293,17 +297,24 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_USEABLE_GIVE_STOLEN      15
 #define SH_WEAP_RELOAD_STOLEN            15
 #define SH_WEAP_HANDS_CAN_ZOOM_STOLEN    16
+#define SH_WEAP_APPLY_CUSTOM_STOLEN      15
 
 int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char *node,
                                 const char *decl_name, int looping, int blended, const char *zoom_state);
 
 /* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
+#define SH_PLAYER_PENDING_QUICK_SLOT_OFF 0x0CD40u
+#define SH_PLAYER_INSTANT_SWITCH_OFF     0x0CD44u
+#define SH_PLAYER_NEXT_WEAP_CHANGE_OFF   0x0CD74u
+#define SH_PLAYER_FORCE_INTRO_OFF        0x0CDF6u
 #define SH_PLAYER_ZOOM_FLAGS_OFF         0x0CE46u
 #define SH_PLAYER_HANDS_OFF              0x17078u
 #define SH_PLAYER_ZOOM_FRAC_OFF          0x1AAA0u
 #define SH_PLAYER_PERK_COMP_OFF          0x45B80u
 #define SH_PLAYER_VT_IS_INCAP            0x0178u
 #define SH_PLAYER_VT_IS_DEAD             0x06C8u
+#define SH_WEAPON_VT_ON_SELECT           0x0270u
+#define SH_WEAPON_VT_ON_DESELECT         0x04F0u
 #define SH_DECL_AMMO_SHARED_POOL_OFF     0x0338u
 #define SH_DECL_WEAPON_USE_INTRO_OFF     0x0628u
 #define SH_PERK_COMP_AVAIL_LIST_OFF      0x0028u

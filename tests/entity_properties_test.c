@@ -171,12 +171,87 @@ static void test_native_editor_source(void)
     sh_node_prop_bag_free(&bag);
 }
 
+static void test_field_overrides_and_value_resolution(void)
+{
+    char why[256] = {0};
+    char out[256] = {0};
+    sh_entity_prop_catalog cat = {0};
+    size_t idx[4];
+    const char *good_ov =
+        "{"
+        "  \"visual_mode\": {"
+        "    \"type\": \"bool\","
+        "    \"title\": \"prop_vis\","
+        "    \"default\": false,"
+        "    \"when_true\": {"
+        "      \"renderModelToUse\": \"meshes/objects/test/alt.lwo\","
+        "      \"spawnerEntityPair.entityStatic\": \"entities/coop/pickup/alt_one_use\""
+        "    },"
+        "    \"when_false\": {"
+        "      \"renderModelToUse\": \"meshes/objects/test/base.lwo\","
+        "      \"spawnerEntityPair.entityStatic\": \"entities/coop/pickup/base_one_use\""
+        "    }"
+        "  }"
+        "}";
+    const char *bad_ov_type = "{\"x\": {\"type\": \"int\", \"title\": \"t\", \"when_true\": {\"a\": \"b\"}}}";
+    const char *bad_ov_val  = "{\"x\": {\"type\": \"bool\", \"title\": \"t\", \"when_true\": {\"a\": 123}}}";
+    const char *editor_json =
+        "{"
+        "  \"entity_properties\": {"
+        "    \"weapons/test_item\": {"
+        "      \"visual_mode\": {"
+        "        \"type\": \"bool\","
+        "        \"title\": \"prop_vis\","
+        "        \"default\": false,"
+        "        \"when_true\": {"
+        "          \"renderModelToUse\": \"meshes/objects/test/alt.lwo\","
+        "          \"spawnerEntityPair.entityStatic\": \"entities/coop/pickup/alt_one_use\","
+        "          \"fxDecl\": \"native:fx/coop/pickup/weapon\""
+        "        },"
+        "        \"when_false\": {"
+        "          \"renderModelToUse\": \"meshes/objects/test/base.lwo\""
+        "        }"
+        "      }"
+        "    }"
+        "  }"
+        "}";
+
+    CHECK(sh_editor_entity_props_validate(good_ov, why, sizeof why) == 1);
+    CHECK(sh_editor_entity_props_validate(bad_ov_type, why, sizeof why) == 0);
+    CHECK(sh_editor_entity_props_validate(bad_ov_val, why, sizeof why) == 0);
+
+    CHECK(sh_entity_prop_resolve_value("abcd1234", "meshes/a/b.lwo", out, sizeof out) == 1);
+    CHECK(strcmp(out, "mods/abcd1234/a/b.lwo") == 0);
+    CHECK(sh_entity_prop_resolve_value("abcd1234", "meshes/a/b.md6mesh", out, sizeof out) == 1);
+    CHECK(strcmp(out, "md6/mods/abcd1234/a/b.md6mesh") == 0);
+    CHECK(sh_entity_prop_resolve_value("abcd1234", "entities/coop/x", out, sizeof out) == 1);
+    CHECK(strcmp(out, "mods/abcd1234/coop/x") == 0);
+    CHECK(sh_entity_prop_resolve_value("abcd1234", "native:fx/coop/pickup/weapon", out, sizeof out) == 1);
+    CHECK(strcmp(out, "fx/coop/pickup/weapon") == 0);
+    CHECK(sh_entity_prop_resolve_value("abcd1234", "literal_value", out, sizeof out) == 1);
+    CHECK(strcmp(out, "literal_value") == 0);
+
+    CHECK(sh_entity_prop_catalog_add_editor_json(&cat, "abcd1234", editor_json) == 1);
+    CHECK(sh_entity_prop_catalog_find(&cat, "mods/abcd1234/weapons/test_item", idx, 4) == 1);
+    CHECK(cat.items[idx[0]].when_true_count == 3);
+    CHECK(strcmp(cat.items[idx[0]].when_true[0].path, "renderModelToUse") == 0);
+    CHECK(strcmp(cat.items[idx[0]].when_true[0].value, "mods/abcd1234/objects/test/alt.lwo") == 0);
+    CHECK(strcmp(cat.items[idx[0]].when_true[1].path, "spawnerEntityPair.entityStatic") == 0);
+    CHECK(strcmp(cat.items[idx[0]].when_true[1].value, "mods/abcd1234/coop/pickup/alt_one_use") == 0);
+    CHECK(strcmp(cat.items[idx[0]].when_true[2].path, "fxDecl") == 0);
+    CHECK(strcmp(cat.items[idx[0]].when_true[2].value, "fx/coop/pickup/weapon") == 0);
+    CHECK(cat.items[idx[0]].when_false_count == 1);
+    CHECK(strcmp(cat.items[idx[0]].when_false[0].value, "mods/abcd1234/objects/test/base.lwo") == 0);
+    sh_entity_prop_catalog_free(&cat);
+}
+
 int main(void)
 {
     test_schema_validation();
     test_target_resolution_and_strict_scoping();
     test_decl_patching_and_roundtrip();
     test_native_editor_source();
+    test_field_overrides_and_value_resolution();
     if (!g_fail) printf("entity_properties_test: PASS\n");
     return g_fail ? 1 : 0;
 }

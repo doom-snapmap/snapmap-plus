@@ -731,6 +731,17 @@ function Player:weapon_props(weapon) end
 ---@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
 function Player:weapon_spin_impulse(dps, target_degs) end
 
+---Sets a vec4 render parameter on the player's first-person weapon or hands render model.
+---Realm: client. Leaves behind: entity.
+---@param parm string Render parameter name (such as "bloomcolor", "bloommaskscale", "gunGlow" or "color").
+---@param r number|table First component (or a {x,y,z,w} / {r,g,b,a} / {1,2,3,4} table).
+---@param g? number Second component (defaults to r).
+---@param b? number Third component (defaults to r).
+---@param a? number Fourth component (defaults to 1).
+---@param slot? string Optional 1P model slot: "right" (default), "left", "head" or "hands".
+---@return boolean # True when the first-person model render parameter was updated.
+function Player:weapon_set_render_parm(parm, r, g, b, a, slot) end
+
 ---A demon or any other AI actor.
 ---@class AI : Entity
 local AI = {}

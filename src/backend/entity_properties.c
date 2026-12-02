@@ -15,6 +15,7 @@
 #ifndef SH_ENTITY_PROPS_PURE
 #include <windows.h>
 #include "hook.h"
+#include "engine_globals.h"
 #include "grid_room_editor.h"
 #include "modserve.h"
 #include "editor_undo.h"
@@ -65,6 +66,84 @@ int sh_entity_prop_resolve_target(const char *salt, const char *tile_id, char *o
     }
     n = _snprintf_s(out, cap, _TRUNCATE, "mods/%s/%s", salt, tile_id);
     return n > 0 && (size_t)n < cap;
+}
+
+static int ep_ends_i(const char *s, size_t n, const char *suf)
+{
+    size_t sl = strlen(suf);
+    return n >= sl && _strnicmp(s + n - sl, suf, sl) == 0;
+}
+
+int sh_entity_prop_resolve_value(const char *salt, const char *raw, char *out, size_t cap)
+{
+    static const char *const k_mod_folders[] = {
+        "materials/", "effects/", "environments/", "particles/",
+        "entities/", "images/", "virtual-textures/", "programs/"
+    };
+    size_t i, len;
+    int n;
+
+    if (!raw || !out || cap < 2) return 0;
+    out[0] = 0;
+    len = strlen(raw);
+    if (!len) return 1;
+
+    if (len > 7 && _strnicmp(raw, "native:", 7) == 0) {
+        if (len - 7 >= cap) return 0;
+        strncpy_s(out, cap, raw + 7, _TRUNCATE);
+        return 1;
+    }
+    if (salt && salt[0]) {
+        if (len > 7 && _strnicmp(raw, "meshes/", 7) == 0) {
+            const char *rest = raw + 7;
+            size_t rlen = len - 7;
+            if (ep_ends_i(rest, rlen, ".md6mesh") || ep_ends_i(rest, rlen, ".md6skl")) {
+                n = _snprintf_s(out, cap, _TRUNCATE, "md6/mods/%s/%s", salt, rest);
+            } else {
+                n = _snprintf_s(out, cap, _TRUNCATE, "mods/%s/%s", salt, rest);
+            }
+            return n > 0 && (size_t)n < cap;
+        }
+        if (len > 6 && _strnicmp(raw, "decls/", 6) == 0) {
+            const char *slash = strchr(raw + 6, '/');
+            if (slash && slash[1]) {
+                n = _snprintf_s(out, cap, _TRUNCATE, "mods/%s/%s", salt, slash + 1);
+                return n > 0 && (size_t)n < cap;
+            }
+        }
+        for (i = 0; i < sizeof k_mod_folders / sizeof k_mod_folders[0]; ++i) {
+            size_t fl = strlen(k_mod_folders[i]);
+            if (len > fl && _strnicmp(raw, k_mod_folders[i], fl) == 0) {
+                n = _snprintf_s(out, cap, _TRUNCATE, "mods/%s/%s", salt, raw + fl);
+                return n > 0 && (size_t)n < cap;
+            }
+        }
+    }
+    if (len >= cap) return 0;
+    strncpy_s(out, cap, raw, _TRUNCATE);
+    return 1;
+}
+
+static void ep_parse_override_map(const char *salt, const char *raw_obj,
+                                  sh_entity_prop_override *dst, size_t *dst_count)
+{
+    sh_json_object ov = {0};
+    size_t i;
+    *dst_count = 0;
+    if (!raw_obj || !ep_object(raw_obj, &ov)) return;
+    for (i = 0; i < ov.count && *dst_count < SH_EPROP_MAX_OVERRIDES; ++i) {
+        const char *fp = ov.members[i].key;
+        char *fv = ep_string(ov.members[i].value_json);
+        char resolved[256];
+        if (fp && fp[0] && strlen(fp) < sizeof dst[0].path && fv &&
+            sh_entity_prop_resolve_value(salt, fv, resolved, sizeof resolved)) {
+            sh_entity_prop_override *slot = &dst[(*dst_count)++];
+            strncpy_s(slot->path, sizeof slot->path, fp, _TRUNCATE);
+            strncpy_s(slot->value, sizeof slot->value, resolved, _TRUNCATE);
+        }
+        free(fv);
+    }
+    sh_json_object_free(&ov);
 }
 
 static int catalog_push_or_replace(sh_entity_prop_catalog *cat, const sh_entity_prop_def *def)
@@ -202,6 +281,13 @@ int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const ch
                         free(s);
                     }
                 }
+            }
+
+            if (def.type == SH_EPROP_BOOL) {
+                ep_parse_override_map(salt, sh_json_object_get(&row, "when_true"),
+                                      def.when_true, &def.when_true_count);
+                ep_parse_override_map(salt, sh_json_object_get(&row, "when_false"),
+                                      def.when_false, &def.when_false_count);
             }
 
             if (catalog_push_or_replace(cat, &def)) added++;
@@ -580,12 +666,14 @@ char *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *
 #define EP_PE_EDITOR_OFF     0x40u
 
 #define EP_ED_MAP_OFF        0x204C8u
+#define EP_ED_GRID_MGR_OFF   0x204D0u
 #define EP_MAP_ENTS_OFF      0x6A0u
 #define EP_ENT_SEDEF_OFF     0x08u
 #define EP_SEDEF_NAME_OFF    0x08u
 #define EP_ENT_DEFSUB_OFF    0x158u
 #define EP_DEFSUB_LEN_OFF    0x138u
 #define EP_DEFSUB_PTR_OFF    0x140u
+#define EP_COMMON_VT_TYPEINFO 0x258u
 
 typedef void     (*ep_populate_fn)(void *prop_editor, void *panel);
 typedef void     (*ep_prop_editor_fn)(void *prop_editor);
@@ -595,16 +683,27 @@ typedef void     (*ep_add_toggle_fn)(void *panel, int id, const char *name, cons
 typedef void     (*ep_toggle_set_fn)(void *widget, unsigned char val);
 typedef uint32_t (*ep_hash_fn)(const char *s);
 typedef void     (*ep_decl_rebuild_fn)(void *defsub, const char *src, int one);
+typedef unsigned char (*ep_tree_set_str_fn)(void *tree, const char *path, const char *val, void *typeinfo_sys);
+typedef void    *(*ep_edit_entity_fn)(void *grid_mgr, int eid);
+typedef void     (*ep_apply_tree_fn)(void *ent, void *tree);
+typedef void    *(*ep_deshare_fn)(void *slot);
+typedef void     (*ep_read_render_model_fn)(void *ent, void *tree);
 
-static ep_populate_fn      g_orig_populate;
-static ep_prop_editor_fn   g_orig_apply;
-static ep_prop_editor_fn   g_orig_revert_all;
-static ep_prop_editor_fn   g_orig_cancel;
-static ep_add_toggle_fn    g_add_toggle;
-static ep_hash_fn          g_hash;
-static ep_decl_rebuild_fn  g_decl_rebuild;
-static sh_process_heap_api g_heap_api;
-static LONG                g_faulted;
+static ep_populate_fn          g_orig_populate;
+static ep_prop_editor_fn       g_orig_apply;
+static ep_prop_editor_fn       g_orig_revert_all;
+static ep_prop_editor_fn       g_orig_cancel;
+static ep_add_toggle_fn        g_add_toggle;
+static ep_hash_fn              g_hash;
+static ep_decl_rebuild_fn      g_decl_rebuild;
+static ep_tree_set_str_fn      g_tree_set_str;
+static ep_edit_entity_fn       g_edit_entity;
+static ep_apply_tree_fn        g_apply_tree;
+static ep_deshare_fn           g_deshare;
+static ep_read_render_model_fn g_read_render_model;
+static void                  **g_common_slot;
+static sh_process_heap_api     g_heap_api;
+static LONG                    g_faulted;
 
 static sh_entity_prop_catalog g_catalog;
 
@@ -731,6 +830,64 @@ static void *ep_resolve_defsub_by_id(void *map, int eid)
     if (!sh_read_ptr((const uint8_t *)ents + (size_t)eid * sizeof(void *), &ent) || !ent) return NULL;
     if (!sh_read_ptr((const uint8_t *)ent + EP_ENT_DEFSUB_OFF, &defsub) || !defsub) return NULL;
     return defsub;
+}
+
+static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
+                                     const ep_row_state *rows, size_t row_count, int use_orig)
+{
+    void *tree = NULL, *editor = NULL, *grid_mgr = NULL, *ents = NULL, *common = NULL, *ti = NULL;
+    void *edit_ent = NULL, *deshared = NULL;
+    int any_ov = 0, applied = 0;
+    size_t i, j;
+    sh_process_heap_scope heap;
+    int entered = 0;
+
+    if (!prop_editor || !map || eid < 0 || !rows || !row_count) return;
+    if (!g_tree_set_str || !g_edit_entity || !g_apply_tree || !g_deshare || !g_read_render_model || !g_common_slot)
+        return;
+
+    for (i = 0; i < row_count; ++i) {
+        if (rows[i].def.when_true_count > 0 || rows[i].def.when_false_count > 0) {
+            any_ov = 1;
+            break;
+        }
+    }
+    if (!any_ov) return;
+
+    if (!sh_read_ptr((const uint8_t *)prop_editor, &tree) || !tree) return;
+    if (!sh_read_ptr((const uint8_t *)prop_editor + EP_PE_EDITOR_OFF, &editor) || !editor) return;
+    if (!sh_read_ptr((const uint8_t *)editor + EP_ED_GRID_MGR_OFF, &grid_mgr) || !grid_mgr) return;
+    if (!sh_read_ptr((const uint8_t *)map + EP_MAP_ENTS_OFF, &ents) || !ents) return;
+    if (!sh_read_ptr((const uint8_t *)g_common_slot, &common) || !common) return;
+
+    entered = sh_process_heap_enter(&g_heap_api, &heap);
+    __try {
+        typedef void *(*get_typeinfo_fn)(void *);
+        void **vt = *(void ***)common;
+        get_typeinfo_fn get_ti = vt ? (get_typeinfo_fn)vt[EP_COMMON_VT_TYPEINFO / sizeof(void *)] : NULL;
+        ti = get_ti ? get_ti(common) : NULL;
+        if (ti) {
+            for (i = 0; i < row_count; ++i) {
+                const ep_row_state *r = &rows[i];
+                int val = use_orig ? r->orig_bool : r->draft_bool;
+                const sh_entity_prop_override *ovs = val ? r->def.when_true : r->def.when_false;
+                size_t nov = val ? r->def.when_true_count : r->def.when_false_count;
+                for (j = 0; j < nov; ++j) {
+                    if (g_tree_set_str(tree, ovs[j].path, ovs[j].value, ti)) {
+                        applied = 1;
+                    }
+                }
+            }
+            if (applied) {
+                edit_ent = g_edit_entity(grid_mgr, eid);
+                if (edit_ent) g_apply_tree(edit_ent, tree);
+                deshared = g_deshare((uint8_t *)ents + (size_t)eid * sizeof(void *));
+                if (deshared) g_read_render_model(deshared, tree);
+            }
+        }
+    } __finally {
+        if (entered) (void)sh_process_heap_leave(&heap);
+    }
 }
 
 static void ep_write_defsub_bag(void *defsub, const sh_node_prop_bag *bag)
@@ -952,6 +1109,7 @@ static void detour_obj_props_apply(void *prop_editor)
                     (void)sh_entity_props_bag_set_bool(&saved_bag, r->def.key, r->draft_bool);
                 }
             }
+            ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 0);
             g_session.applied = 1;
         }
 
@@ -1001,9 +1159,14 @@ static void detour_obj_props_revert_all(void *prop_editor)
 
     if (!InterlockedCompareExchange(&g_faulted, 0, 0) && map && eid >= 0) {
         __try {
-            void *live_defsub = ep_resolve_defsub_by_id(map, eid);
-            if (live_defsub && (restore_bag.count > 0 || session_match)) {
-                ep_write_defsub_bag(live_defsub, &restore_bag);
+            if (session_match) {
+                ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
+            }
+            {
+                void *live_defsub = ep_resolve_defsub_by_id(map, eid);
+                if (live_defsub && (restore_bag.count > 0 || session_match)) {
+                    ep_write_defsub_bag(live_defsub, &restore_bag);
+                }
             }
             if (session_match) ep_session_clear();
         } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1029,7 +1192,8 @@ static void detour_obj_props_cancel(void *prop_editor)
             if (session_match) {
                 /* If a sheet switch wrote draft sh_props before cancel, restore original snapshot. */
                 if (g_session.applied) {
-                    ep_write_defsub_bag(defsub, &g_session.orig_bag);
+                    ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
+                    ep_write_defsub_bag(ep_resolve_defsub_by_id(map, eid), &g_session.orig_bag);
                 }
                 ep_session_clear();
             }
@@ -1039,9 +1203,10 @@ static void detour_obj_props_cancel(void *prop_editor)
     }
 }
 
-int sh_entity_props_install(const sig_result *results, size_t count)
+int sh_entity_props_install(const sig_result *results, size_t count, const uint8_t *module_base)
 {
     const sig_result *s_pop, *s_apply, *s_rev, *s_cancel, *s_toggle, *s_hash, *s_rebuild;
+    const sig_result *s_tstr, *s_eent, *s_atree, *s_deshare, *s_rmodel;
     if (g_orig_populate && hook_is_installed((void *)g_orig_populate)) return 1;
     if (!sh_native_property_hook_install(results, count)) return 0;
 
@@ -1057,6 +1222,20 @@ int sh_entity_props_install(const sig_result *results, size_t count)
     g_add_toggle   = (ep_add_toggle_fn)s_toggle->addr;
     g_hash         = (ep_hash_fn)s_hash->addr;
     g_decl_rebuild = (ep_decl_rebuild_fn)s_rebuild->addr;
+
+    s_tstr    = sig_ok(results, count, "GridTreeSetString");
+    s_eent    = sig_ok(results, count, "GridEditEntity");
+    s_atree   = sig_ok(results, count, "GridApplyEntityTree");
+    s_deshare = sig_ok(results, count, "EntityDeshare");
+    s_rmodel  = sig_ok(results, count, "GridReadRenderModel");
+    if (s_tstr && s_eent && s_atree && s_deshare && s_rmodel && module_base) {
+        g_tree_set_str      = (ep_tree_set_str_fn)s_tstr->addr;
+        g_edit_entity       = (ep_edit_entity_fn)s_eent->addr;
+        g_apply_tree        = (ep_apply_tree_fn)s_atree->addr;
+        g_deshare           = (ep_deshare_fn)s_deshare->addr;
+        g_read_render_model = (ep_read_render_model_fn)s_rmodel->addr;
+        g_common_slot       = (void **)glb_resolve(module_base, "validator_manager", NULL);
+    }
     memset(&g_heap_api, 0, sizeof g_heap_api);
     {
         const sig_result *s_mg = sig_ok(results, count, "MemLocalGet");

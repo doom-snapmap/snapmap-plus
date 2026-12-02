@@ -1028,6 +1028,12 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "4C 8B C6 48 8B D7 48 8B CB E8 ?? ?? ?? ?? 48 85 C0 74 ?? 4C 8D 80 90 00 "
       "00 00 0F 28 CE 48 8B CB E8 ?? ?? ?? ?? B0 01 48 8B 5C 24 40 48 8B 74 24 "
       "48", 0x357800u, 0x357190u },
+    { "GridTreeSetString",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 "
+      "EC 20 49 8B F8 48 8B EA", 0x357E50u, 0x3577E0u },
+    { "GridReadRenderModel",
+      "40 55 57 41 54 41 56 41 57 48 8D AC 24 E0 BF FF FF B8 20 41 00 00 E8 ?? "
+      "?? ?? 00 48 2B E0 48 C7 44 24 48 FE", 0x11A2280u, 0x11A14B0u },
     { "StartMenuBind",
       "48 89 5C 24 20 55 48 83 EC 20 48 8B E9 48 89 7C 24 38 48 8B 89 C8 01 00 00 4C 89 74 24 40 4C 8B F2 48 8B 01 FF 50 18 33 DB 41 39 5E 08 7E 29 33 FF", 0x1290560u, 0x128FBB0u },
     { "StartMenuAction",

@@ -50,6 +50,7 @@ int  sh_script_bind_mirror_children_of_parent(uint32_t parent_id, uint32_t *out_
 
 #ifndef SH_SCRIPT_PURE
 int  sh_script_bind_install(const uint8_t *module_base);
+int  sh_script_bind_set_model_parm(void *model, const char *parm_name, const float v[4]);
 #endif
 
 enum sh_bind_sig {
