@@ -18,6 +18,7 @@
 #include "grid_room_editor.h"
 #include "modserve.h"
 #include "editor_undo.h"
+#include "iface_engine.h"
 #include "safe_read.h"
 #include "strids.h"
 #include "process_heap_scope.h"
@@ -342,11 +343,10 @@ static size_t skip_decl_ws(const char *s, size_t n, size_t p)
     return p;
 }
 
-/* Given s[open_pos] == '{', find index of its matching '}' (or n if unmatched). */
-static size_t find_matching_brace(const char *s, size_t n, size_t open_pos)
+/* Return the closing brace of a block, or the end of an unwrapped statement body. */
+static size_t decl_body_end(const char *s, size_t n, size_t p, int wrapped)
 {
-    int depth = 0;
-    size_t p = open_pos;
+    int depth = wrapped;
     while (p < n) {
         char c = s[p];
         if (c == '"') {
@@ -355,7 +355,8 @@ static size_t find_matching_brace(const char *s, size_t n, size_t open_pos)
                 if (s[p] == '\\' && p + 1 < n) p += 2;
                 else p++;
             }
-            if (p < n) p++;
+            if (p == n) return SIZE_MAX;
+            p++;
             continue;
         }
         if (p + 1 < n && c == '/' && s[p + 1] == '/') {
@@ -366,17 +367,18 @@ static size_t find_matching_brace(const char *s, size_t n, size_t open_pos)
         if (p + 1 < n && c == '/' && s[p + 1] == '*') {
             p += 2;
             while (p + 1 < n && !(s[p] == '*' && s[p + 1] == '/')) p++;
-            p = (p + 1 < n) ? (p + 2) : n;
+            if (p + 1 >= n) return SIZE_MAX;
+            p += 2;
             continue;
         }
         if (c == '{') depth++;
         else if (c == '}') {
-            depth--;
-            if (depth == 0) return p;
+            if (!depth) return SIZE_MAX;
+            if (--depth == 0 && wrapped) return p;
         }
         p++;
     }
-    return n;
+    return !wrapped && !depth ? n : SIZE_MAX;
 }
 
 /* Locate a named block `name = { ... }` (or `name { ... }`) at depth 1 inside `[body_start, body_end)`.
@@ -421,7 +423,7 @@ static int find_direct_block(const char *s, size_t body_start, size_t body_end, 
                 size_t q = skip_decl_ws(s, body_end, p);
                 if (q < body_end && s[q] == '=') q = skip_decl_ws(s, body_end, q + 1);
                 if (q < body_end && s[q] == '{') {
-                    size_t close = find_matching_brace(s, body_end, q);
+                    size_t close = decl_body_end(s, body_end, q + 1, 1);
                     if (close < body_end) {
                         size_t ls = id_start;
                         size_t le = close + 1;
@@ -522,33 +524,14 @@ char *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *
     size_t len = strlen(src);
     const char *nl = (strstr(src, "\r\n") != NULL) ? "\r\n" : "\n";
     sh_text_buf out = {0};
-    size_t root_open = len, root_close = len;
+    size_t first = skip_decl_ws(src, len, 0);
+    int wrapped = first < len && src[first] == '{';
+    size_t body_start = wrapped ? first + 1 : 0;
+    size_t body_end = decl_body_end(src, len, body_start, wrapped);
     size_t edit_stmt_s = 0, edit_open = 0, edit_close = 0, edit_stmt_e = 0;
 
-    {
-        size_t p = skip_decl_ws(src, len, 0);
-        if (p < len && src[p] == '{') {
-            root_open = p;
-            root_close = find_matching_brace(src, len, p);
-        }
-    }
-
-    if (root_open >= len || root_close >= len) {
-        if (!bag || !bag->count) return sh_text(src);
-        sh_text_append_str(&out, "{");
-        sh_text_append_str(&out, nl);
-        sh_text_append_str(&out, "\tedit = {");
-        sh_text_append_str(&out, nl);
-        append_sh_props_block(&out, bag, nl);
-        sh_text_append_str(&out, "\t}");
-        sh_text_append_str(&out, nl);
-        sh_text_append_str(&out, "}");
-        sh_text_append_str(&out, nl);
-        if (out.oom || !out.p) { free(out.p); return NULL; }
-        return out.p;
-    }
-
-    if (find_direct_block(src, root_open + 1, root_close, "edit",
+    if (body_end == SIZE_MAX) return NULL;
+    if (find_direct_block(src, body_start, body_end, "edit",
                           &edit_stmt_s, &edit_open, &edit_close, &edit_stmt_e)) {
         size_t sp_s = 0, sp_o = 0, sp_c = 0, sp_e = 0;
         if (find_direct_block(src, edit_open + 1, edit_close, "sh_props",
@@ -568,14 +551,14 @@ char *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *
         }
     } else {
         if (!bag || !bag->count) return sh_text(src);
-        size_t ins = root_close;
-        while (ins > root_open + 1 && (src[ins - 1] == ' ' || src[ins - 1] == '\t')) ins--;
+        size_t ins = body_end;
+        while (ins > body_start && (src[ins - 1] == ' ' || src[ins - 1] == '\t')) ins--;
         sh_text_append(&out, src, ins);
-        if (ins > root_open + 1 && src[ins - 1] != '\n') sh_text_append_str(&out, nl);
-        sh_text_append_str(&out, "\tedit = {");
+        if (ins > body_start && src[ins - 1] != '\n') sh_text_append_str(&out, nl);
+        sh_text_append_str(&out, wrapped ? "\tedit = {" : "edit = {");
         sh_text_append_str(&out, nl);
         append_sh_props_block(&out, bag, nl);
-        sh_text_append_str(&out, "\t}");
+        sh_text_append_str(&out, wrapped ? "\t}" : "}");
         sh_text_append_str(&out, nl);
         sh_text_append(&out, src + ins, len - ins);
     }
@@ -726,16 +709,15 @@ static char *ep_read_defsub_text(void *defsub)
     int len = 0;
     void *ptr = NULL;
     char *buf;
-    if (!defsub) return sh_text("");
-    if (!sh_read_i32((const uint8_t *)defsub + EP_DEFSUB_LEN_OFF, &len) ||
-        !sh_read_ptr((const uint8_t *)defsub + EP_DEFSUB_PTR_OFF, &ptr) || !ptr || len <= 0 || len > 4 * 1024 * 1024) {
-        return sh_text("");
-    }
+    if (!defsub || !sh_read_i32((const uint8_t *)defsub + EP_DEFSUB_LEN_OFF, &len) ||
+        len < 0 || len > 4 * 1024 * 1024) return NULL;
+    if (!len) return sh_text("");
+    if (!sh_read_ptr((const uint8_t *)defsub + EP_DEFSUB_PTR_OFF, &ptr) || !ptr) return NULL;
     buf = (char *)malloc((size_t)len + 1u);
     if (!buf) return NULL;
-    if (!sh_safe_read(ptr, buf, (size_t)len)) {
+    if (!sh_safe_read(ptr, buf, (size_t)len) || memchr(buf, 0, (size_t)len - 1u)) {
         free(buf);
-        return sh_text("");
+        return NULL;
     }
     buf[len] = 0;
     return buf;
@@ -759,6 +741,9 @@ static void ep_write_defsub_bag(void *defsub, const sh_node_prop_bag *bag)
     if (!defsub || !g_decl_rebuild) return;
     cur = ep_read_defsub_text(defsub);
     if (!cur) return;
+    /* Prepared editor text can include the inherit's fields. Save the same instance
+     * delta as the native source editor, so a toggle cannot pin inherited values. */
+    if (cur[0]) sh_iface_declsource_own_state(defsub, cur, (int)strlen(cur));
     patched = sh_entity_props_patch_decl(cur, bag);
     if (patched && strcmp(patched, cur) != 0) {
         entered = sh_process_heap_enter(&g_heap_api, &heap);
@@ -972,7 +957,6 @@ static void detour_obj_props_apply(void *prop_editor)
 
         if (saved_bag.count > 0 || (session_match && any_changed)) {
             void *live_defsub = ep_resolve_defsub_by_id(map, eid);
-            if (!live_defsub) live_defsub = defsub;
             ep_write_defsub_bag(live_defsub, &saved_bag);
         }
         if (session_match && (any_changed || g_session.dirty_ever)) {
@@ -1018,7 +1002,6 @@ static void detour_obj_props_revert_all(void *prop_editor)
     if (!InterlockedCompareExchange(&g_faulted, 0, 0) && map && eid >= 0) {
         __try {
             void *live_defsub = ep_resolve_defsub_by_id(map, eid);
-            if (!live_defsub) live_defsub = defsub;
             if (live_defsub && (restore_bag.count > 0 || session_match)) {
                 ep_write_defsub_bag(live_defsub, &restore_bag);
             }

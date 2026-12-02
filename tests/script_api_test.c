@@ -420,6 +420,7 @@ static void test_reads(void)
         "  local a = self:axis(); print('fwd', a.forward.x, a.left.y, a.up.z)\n"
         "  local v = self:velocity(); print('vel', v.x)\n"
         "  print('health', self:health(), ent(1):health(), ent(2):health(), ent(3):health())\n"
+        "  print('maximum', self:max_health(), ent(1):max_health(), ent(2):max_health(), ent(3):max_health())\n"
         "  print('alive', self:alive(), ent(3):alive())\n"
         "  print('def', self:definition(), ent(1):definition(), ent(3):definition())\n"
         "  print('dist', self:distance(ent(2)), self:distance({x = 3, y = 4, z = 0}), self:distance({3, 4, 0}))\n"
@@ -434,6 +435,7 @@ static void test_reads(void)
     CHECK(has(g_log, "fwd\t1.0\t1.0\t1.0"));
     CHECK(has(g_log, "vel\t5.0"));
     CHECK(has(g_log, "health\t100.0\t50.0\t40.0\tnil"));
+    CHECK(has(g_log, "maximum\t150.0\t60.0\t100.0\tnil"));
     CHECK(has(g_log, "alive\ttrue\ttrue"));
     CHECK(has(g_log, "def\tai/brute\tai/demon/imp\tprops/crate"));
     CHECK(has(g_log, "dist\t200.0\t5.0\t5.0"));

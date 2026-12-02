@@ -244,6 +244,9 @@ int sh_modvt_guest_count(void);
 typedef void (*sh_modvt_guest_fn)(void *context, const char *name, const char *bundle_hash, int record);
 void sh_modvt_each_guest(sh_modvt_guest_fn fn, void *context);
 
+/* Correct the provider index and type of a parsed guest material. Returns 1 when rebound. */
+int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int record, const char *name);
+
 /* ------------------------------------------------------------------ the two detours */
 
 /* VirtualTextureForMaterial: the board record for a material whose

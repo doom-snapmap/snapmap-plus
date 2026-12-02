@@ -445,6 +445,19 @@ int sh_modvt_parm_get(const void *parms, int index, float out[4])
 
 int sh_modvt_guest_count(void) { return (int)InterlockedCompareExchange(&g_nguests_live, 0, 0); }
 
+int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name)
+{
+    uint8_t *m = (uint8_t *)material, *r = (uint8_t *)ops->record(ops->context, k);
+    if (!m || !r) return 0;
+    /* An unmatched landpagefile can select record 2, type 1. If record 2 hosts the guest,
+     * only the type distinguishes that parser fallback from the material-format provider. */
+    __try {
+        if (*(const int *)(m + SH_VT_MAT_RECORD) == k &&
+            *(const int *)(m + SH_VT_MAT_RECTYPE) == *(const int *)(r + SH_VT_REC_TYPE)) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    return ops->rebind(ops->context, material, k, name) == 1;
+}
+
 void sh_modvt_each_guest(sh_modvt_guest_fn fn, void *context)
 {
     typedef struct { char *name; char hash[65]; int record; } one;
@@ -1583,11 +1596,7 @@ static void mv_scan_file(void *ctx, const char *request, uint64_t size, const ch
                 k = j;
                 break;
             }
-        if (k >= 0) {
-            int bound = -1;
-            mv_rd_i32((uint8_t *)obj + SH_VT_MAT_RECORD, &bound);
-            if (bound != s->g[k].record && op_rebind(NULL, obj, s->g[k].record, s->g[k].name) == 1) s->bound++;
-        }
+        if (k >= 0) s->bound += sh_modvt_rebind_guest(&g_ops, obj, s->g[k].record, s->g[k].name);
     }
     free(name);
 }

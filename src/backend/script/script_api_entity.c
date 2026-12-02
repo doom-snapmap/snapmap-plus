@@ -243,6 +243,15 @@ static int l_health(lua_State *L)
     return 1;
 }
 
+static int l_max_health(lua_State *L)
+{
+    float cur, max;
+    void *ent = sh_script_api_entity(L, 1, "max_health", NULL);
+    if (!ent || !health_of(ent, &cur, &max)) return nil1(L);
+    lua_pushnumber(L, max);
+    return 1;
+}
+
 static int l_set_health(lua_State *L)
 {
     const sh_script_engine *e = eng();

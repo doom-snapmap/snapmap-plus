@@ -593,7 +593,8 @@ static int sync_shared(fake *f, const char *phase, int release_now, sh_modvt_res
 
 /* A material for the shared-record binder: its parameter set (16-byte slots by handle, as the fake binder writes),
  * with its landpagefile where the engine keeps it (material + SH_VT_MAT_LANDPAGE). */
-#define H_MAPPING 6
+/* Keep this test slot clear of the native provider fields at +0xd8 and +0xdc. */
+#define H_MAPPING 8
 typedef struct shared_material { uint8_t bytes[0x200]; } shared_material;
 static uint8_t *sm_parms(shared_material *m) { return m->bytes + SH_VT_MAT_PARMS; }
 static void sm_init(shared_material *m, const char *landpage, float w, float h, float x, float y)
@@ -610,6 +611,20 @@ static int sm_get(void *parms, void *handle, float *out)
     return 1;
 }
 static void sm_mapping(shared_material *m, float *out) { memcpy(out, sm_parms(m) + 16 * H_MAPPING, 16); }
+
+static int sm_rebind(void *ctx, void *material, int record, const char *name)
+{
+    fake *f = (fake *)ctx;
+    shared_material *m = (shared_material *)material;
+    sh_modvt_bind_ops bops = g_bops;
+    if (strcmp((const char *)get_ptr(m->bytes + SH_VT_MAT_LANDPAGE), name)) return 0;
+    *(int *)(m->bytes + SH_VT_MAT_RECORD) = record;
+    *(int *)(m->bytes + SH_VT_MAT_RECTYPE) = *(int *)(f->rec[record] + SH_VT_REC_TYPE);
+    bops.mapping_handle = (void *)(uintptr_t)H_MAPPING;
+    bops.get_vec4 = sm_get;
+    f->rebinds++;
+    return sh_modvt_bind_board(sm_parms(m), f->rec[record], &bops);
+}
 
 static void shared_records(void)
 {
@@ -704,6 +719,32 @@ static void shared_records(void)
     g_nlog = 0;
     CHECK(sync_shared(&f, "editor", 0, &res) == 0 && res.full == 2 && g_joins == 0 && f.notices == 2 &&
           log_count("no board's record has 1 free square") == 2);
+    /* The guest parses with the unmatched landpagefile fallback (record 2, type 1).
+     * Its shared host happens to occupy that same index with type 2. */
+    {
+        sh_modvt_ops ops = {0};
+        const char *guest = "mods/vtshareb/fam";
+        ops.context = &f;
+        ops.record = f_record;
+        ops.rebind = sm_rebind;
+        f.name[2][0] = f.path[2][0] = 0;
+        CHECK(sync_shared(&f, "frame", 1, &res) == 1 && res.shared == 1 && g_join_record == 2);
+        sm_init(&mb, guest, 0.0625f, 0.0625f, 0.125f, 0.0f);
+        *(int *)(mb.bytes + SH_VT_MAT_RECORD) = 2;
+        *(int *)(mb.bytes + SH_VT_MAT_RECTYPE) = 1;
+        CHECK(sh_modvt_rebind_guest(&ops, &mb, 2, guest) == 1 && f.rebinds == 1);
+        sm_mapping(&mb, v);
+        CHECK(*(int *)(mb.bytes + SH_VT_MAT_RECTYPE) == 2 && v[2] == 0.375f &&
+              get_ptr(sm_parms(&mb) + 16 * H_VMTR_PAGETABLE) == f.ptimage[2]);
+        CHECK(sh_modvt_rebind_guest(&ops, &mb, 2, guest) == 0 && f.rebinds == 1);
+        /* A native reparse at the same address must repair the mapping again. */
+        sm_init(&mb, guest, 0.0625f, 0.0625f, 0.125f, 0.0f);
+        *(int *)(mb.bytes + SH_VT_MAT_RECORD) = 2;
+        *(int *)(mb.bytes + SH_VT_MAT_RECTYPE) = 1;
+        CHECK(sh_modvt_rebind_guest(&ops, &mb, 2, guest) == 1 && f.rebinds == 2);
+        sm_mapping(&mb, v);
+        CHECK(v[2] == 0.375f);
+    }
     /* A join the engine refuses (its members did not load): logged once, the board draws plain. */
     sh_modvt_reset();
     fake_init(&f);

@@ -63,9 +63,10 @@ int    sh_entity_props_bag_set_int(sh_node_prop_bag *bag, const char *key, long 
 int    sh_entity_props_bag_set_float(sh_node_prop_bag *bag, const char *key, double val);
 int    sh_entity_props_bag_set_string(sh_node_prop_bag *bag, const char *key, const char *val);
 
-/* Rewrite `decl_text` so its `edit = { ... }` block carries `sh_props = { ... }` formatted from `bag`
+/* Rewrite a native statement body or anonymous braced declaration so its `edit = { ... }` block carries
+ * `sh_props = { ... }` formatted from `bag`
  * (or omits `sh_props` if `bag == NULL || bag->count == 0`), preserving every other edit field verbatim.
- * Returns a malloc'd string (caller frees), or NULL on OOM. Pure. */
+ * Returns a malloc'd string (caller frees), or NULL on malformed structure or OOM. Pure. */
 char  *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *bag);
 
 #ifndef SH_ENTITY_PROPS_PURE

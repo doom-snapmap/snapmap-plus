@@ -172,9 +172,9 @@ function Entity:tag(name) end
 ---@return Vec3 up
 function Entity:tag_frame(name) end
 
----Draws a ribbon through a list of points this frame using the emitter entity's ribbon decl for width and material.
+---Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment.
 ---Realm: client. Leaves behind: hud.
----@param points Vec3[] 2 to 128 points along the ribbon
+---@param points Vec3[] 2 to 128 world-space points along the ribbon
 ---@param color? Color default white; four channels each 0 to 1
 ---@return boolean drawn
 function Entity:draw_ribbon(points, color) end
@@ -259,6 +259,11 @@ function Entity:set_velocity(velocity) end
 ---Realm: server. Leaves behind: none.
 ---@return number|nil # nil when the entity is gone or has no health
 function Entity:health() end
+
+---Returns the maximum health of a player or demon.
+---Realm: server. Leaves behind: none.
+---@return number|nil # nil when the entity is gone or has no health
+function Entity:max_health() end
 
 ---Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill.
 ---Realm: server. Leaves behind: entity.

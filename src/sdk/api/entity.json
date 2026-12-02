@@ -176,6 +176,15 @@
       "doc": "Returns the entity's current health."
     },
     {
+      "name": "max_health", "form": "method", "on": "entity", "c": "l_max_health",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the maximum health of a player or demon."
+    },
+    {
       "name": "set_health", "form": "method", "on": "entity", "c": "l_set_health",
       "args": [
         { "name": "health", "type": "number", "doc": "The new health, 0 or more." }

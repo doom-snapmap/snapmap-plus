@@ -131,11 +131,52 @@ static void test_decl_patching_and_roundtrip(void)
     sh_node_prop_bag_free(&bag);
 }
 
+static void test_native_editor_source(void)
+{
+    const char *native =
+        "edit = {\r\n"
+        "\tspawnPosition = { x = -1480; y = 1000; z = 0.3; }\r\n"
+        "\tspawnEditable = { useableComponentDecl = \"mods/test/selected\"; }\r\n"
+        "}\r\n"
+        "mapField = \"a } remains in its string\";\r\n";
+    sh_node_prop_bag bag = {0}, parsed = {0};
+    char *changed, *reverted;
+    int enabled = -1;
+
+    CHECK(sh_entity_props_bag_set_bool(&bag, "enabled", 0));
+    changed = sh_entity_props_patch_decl(native, &bag);
+    CHECK(changed && !strncmp(changed, "edit = {", 8));
+    CHECK(changed && strstr(changed, "spawnPosition = { x = -1480; y = 1000; z = 0.3; }"));
+    CHECK(changed && strstr(changed, "spawnEditable = { useableComponentDecl = \"mods/test/selected\"; }"));
+    CHECK(changed && strstr(changed, "mapField = \"a } remains in its string\";"));
+    if (changed) {
+        CHECK(sh_script_node_parse_props_decl(changed, strlen(changed), &parsed) == 1);
+        CHECK(sh_node_prop_get_bool(&parsed, "enabled", &enabled) && !enabled);
+        reverted = sh_entity_props_patch_decl(changed, NULL);
+        CHECK(reverted && !strcmp(reverted, native));
+        free(reverted);
+    }
+    free(changed);
+    CHECK(sh_entity_props_patch_decl("edit = { spawnPosition = { x = 1; }", &bag) == NULL);
+    CHECK(sh_entity_props_patch_decl("{ edit = { }", &bag) == NULL);
+    CHECK(sh_entity_props_patch_decl("edit = { } /* unfinished", &bag) == NULL);
+
+    changed = sh_entity_props_patch_decl("name = \"Placed\"; // empty state", &bag);
+    CHECK(changed && strstr(changed, "name = \"Placed\"; // empty state\nedit = {"));
+    free(changed);
+    changed = sh_entity_props_patch_decl("", &bag);
+    CHECK(changed && !strncmp(changed, "edit = {", 8));
+    free(changed);
+    sh_node_prop_bag_free(&parsed);
+    sh_node_prop_bag_free(&bag);
+}
+
 int main(void)
 {
     test_schema_validation();
     test_target_resolution_and_strict_scoping();
     test_decl_patching_and_roundtrip();
+    test_native_editor_source();
     if (!g_fail) printf("entity_properties_test: PASS\n");
     return g_fail ? 1 : 0;
 }

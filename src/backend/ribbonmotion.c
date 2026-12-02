@@ -13,6 +13,7 @@ static birth_fn original_birth;
 typedef void (*draw_fn)(void *, int, void *, const float *, const float *);
 static draw_fn original_draw;
 static double (*view_distance)(const float *);
+static __declspec(thread) void *explicit_centerline;
 static volatile LONG path_draws, path_missing_tables, path_missing_view;
 
 void sh_ribbon_path_stats(long *draws, long *missing_tables, long *missing_view)
@@ -174,13 +175,26 @@ int sh_ribbon_beam_count(const void *model)
     return beams->count;
 }
 
+static render_list *appended_segments(void *model, int before)
+{
+    if (before < 0 || before >= 64 || sh_ribbon_beam_count(model) != before + 1) return NULL;
+    render_list *beams = (render_list *)((char *)model + 0xe90);
+    if (!beams->data) return NULL;
+    render_list *segments = (render_list *)(beams->data + (size_t)before * 0x3a28);
+    if (!segments->data || segments->count <= 0 || segments->count > segments->capacity) return NULL;
+    return segments;
+}
+
+int sh_ribbon_segment_count(void *model, int before)
+{
+    const render_list *segments = appended_segments(model, before);
+    return segments ? segments->count : 0;
+}
+
 int sh_ribbon_strip_uv(void *model, int before, const sh_ribbon_knot *knots, size_t count, const float v[2])
 {
-    if (before < 0 || before >= 64 || count < 2 || count > 128 || sh_ribbon_beam_count(model) != before + 1) return 0;
-    render_list *beams = (render_list *)((char *)model + 0xe90);
-    if (!beams->data) return 0;
-    render_list *strip = (render_list *)(beams->data + (size_t)before * 0x3a28);
-    if (!strip->data || strip->count != (int)count - 1 || strip->count > strip->capacity) return 0;
+    render_list *strip = appended_segments(model, before);
+    if (!strip || count < 2 || count > 128 || strip->count != (int)count - 1) return 0;
     beam_segment *faces = (beam_segment *)strip->data;
     for (int i = 0; i < strip->count; ++i) {
         faces[i].u[0] = knots[i].u;
@@ -406,8 +420,23 @@ static void ribbon_birth(void *ribbon, int time, const float *a, const float *b,
         }
         return;
     }
-    if (a == b && decl && sampled_birth((char *)ribbon, decl, time, a, axis, velocity, colour)) return;
+    if (ribbon != explicit_centerline && a == b && decl &&
+        sampled_birth((char *)ribbon, decl, time, a, axis, velocity, colour)) return;
     ribbon_node(ribbon, time, a, b, axis, velocity, colour);
+}
+
+void sh_ribbon_submit_points(void *manager, void *instance, int time, const float (*points)[3], size_t count,
+                             const float *axis, const float *velocity, const float *colour, sh_ribbon_add_point_fn add)
+{
+    /* An explicit polyline supplies every point at one instant. Sampling movement between simulation
+     * ticks would retain only its first point. Other emitters keep their normal trail sampling. */
+    void *previous = explicit_centerline;
+    explicit_centerline = instance;
+    __try {
+        for (size_t i = 0; i < count; ++i) add(manager, time, points[i], axis, velocity, colour);
+    } __finally {
+        explicit_centerline = previous;
+    }
 }
 
 #ifndef SH_RIBBON_MOTION_TEST

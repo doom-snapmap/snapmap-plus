@@ -282,7 +282,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
 | `e:tag_frame(name)` | `vec3\|nil, vec3, vec3, vec3` | server | none | Answers the world position and the full forward, left and up axes of a demon's model tag. |
-| `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through a list of points this frame using the emitter entity's ribbon decl for width and material. |
+| `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment. |
 | `e:draw_ribbon_strip(knots, v [, flipbook [, view_offset]])` | `boolean` | client | hud | Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl. |
 | `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
 | `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
@@ -324,6 +324,7 @@ The calls on any entity: its position, facing, velocity, health, animation and l
 | `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
 | `e:set_velocity(velocity)` |  | server | entity | Sets the entity's velocity. |
 | `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
+| `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
 | `e:set_health(health)` |  | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
 | `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |
 | `e:definition()` | `string\|nil` | server | none | Returns the name of the entity definition the entity was made from, as a script writes it. |

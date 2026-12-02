@@ -16,6 +16,9 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
  * been installed yet. The returned pointer is borrowed for the process life. */
 const uint8_t *sh_iface_engine_editor_base(void);
 
+/* Reduce a copied prepared source body to the placed entity's own state in place. */
+void sh_iface_declsource_own_state(void *defsub, char *buf, int len);
+
 /* Native paste requires an explicitly enabled, readable engine copy/paste cvar. */
 int sh_iface_engine_copy_paste_enabled(void);
 

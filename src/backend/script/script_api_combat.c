@@ -2179,7 +2179,6 @@ static int draw_ribbon(void *ent, int time_ms, const float (*points)[3], const s
 {
     typedef void (*release_fn)(void *);
     typedef void (*begin_fn)(void *, int, const float *);
-    typedef void (*add_fn)(void *, int, const float *, const float *, const float *, const float *);
     typedef void (*edges_fn)(void *, int, const float *, const float *, const float *, const float *, const float *);
     typedef void (*build_fn)(void *, int, const float *);
     static const float identity[9] = {1,0,0, 0,1,0, 0,0,1}, zero[3] = {0,0,0};
@@ -2200,18 +2199,18 @@ static int draw_ribbon(void *ent, int time_ms, const float (*points)[3], const s
     ((begin_fn)(g_base + begin))(manager, time_ms, strip ? strip[count-1].left : points[0]);
     void *instance = read_ptr(manager, 0);
     if (!instance) return 0;
-    int before = strip ? sh_ribbon_beam_count(model) : 0;
+    int before = sh_ribbon_beam_count(model);
     if (before < 0 || before >= 64) return 0;
     if (strip) {
         /* The draw walks the newest knot first. */
         for (i = count; i-- > 0;)
             ((edges_fn)(g_base + edges))(instance, time_ms, strip[i].left, strip[i].right, identity, zero, strip[i].rgba);
     } else {
-        for (i = 0; i < count; i++)
-            ((add_fn)(g_base + add))(manager, time_ms, points[i], identity, zero, rgba);
+        sh_ribbon_submit_points(manager, instance, time_ms, points, count, identity, zero, rgba,
+                                (sh_ribbon_add_point_fn)(g_base + add));
     }
     ((build_fn)(g_base + build))(manager, time_ms, identity);
-    return !strip || sh_ribbon_strip_uv(model, before, strip, count, v);
+    return strip ? sh_ribbon_strip_uv(model, before, strip, count, v) : sh_ribbon_segment_count(model, before) > 0;
 }
 
 static int c_draw_ribbon(void *ent, int ms, const float (*points)[3], size_t count, const float rgba[4])

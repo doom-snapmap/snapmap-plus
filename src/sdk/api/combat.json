@@ -187,14 +187,14 @@
     {
       "name": "draw_ribbon", "form": "method", "on": "entity", "c": "l_draw_ribbon",
       "args": [
-        { "name": "points", "type": "vec3[]", "doc": "2 to 128 points along the ribbon" },
+        { "name": "points", "type": "vec3[]", "doc": "2 to 128 world-space points along the ribbon" },
         { "name": "color", "type": "color", "optional": true, "doc": "default white; four channels each 0 to 1" }
       ],
       "returns": [
         { "type": "boolean", "name": "drawn" }
       ],
       "realm": "client", "teardown": "hud", "since": 1,
-      "doc": "Draws a ribbon through a list of points this frame using the emitter entity's ribbon decl for width and material."
+      "doc": "Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment."
     },
     {
       "name": "draw_ribbon_strip", "form": "method", "on": "entity", "c": "l_draw_ribbon_strip",

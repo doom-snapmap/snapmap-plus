@@ -55,6 +55,44 @@ static void trail(int frame_ms, float mode, float period, float count, int until
     }
 }
 
+/* The native manager's add-point wrapper forwards equal edge pointers, then updates its last input. */
+static void add_center_point(void *manager, int time, const float *point, const float *axis,
+                             const float *velocity, const float *colour)
+{
+    char *instance = *(char **)manager;
+    ribbon_birth(instance, time, point, point, axis, velocity, colour);
+    *(int *)(instance + 0x2c) = time;
+    memcpy(instance + 0x30, point, sizeof(float) * 3);
+}
+
+static void explicit_points(void)
+{
+    __declspec(align(8)) char decl[0x120] = {0}, instance[0x3c68] = {0};
+    char *current = instance;
+    const float points[3][3] = {{100,10,0}, {130,20,0}, {160,30,0}};
+    *(const char **)(decl + 8) = "mods/gxrib005/distance";
+    *(float *)(decl + 0xd4) = SH_RIBBON_DISTANCE_KNOTS;
+    *(float *)(decl + 0xdc) = 20;
+    *(float *)(decl + 0xe0) = 100;
+    *(float *)(decl + 0xe4) = 25;
+    *(const char **)(instance + 0x48) = decl;
+    *(int *)(instance + 0x10) = 1000;
+    original_birth = record;
+    for (int scripted = 0; scripted < 2; ++scripted) {
+        *(int *)(instance + 0x1c) = 0;
+        *(int *)(instance + 0x20) = *(int *)(instance + 0x2c) = -1;
+        knot_count = 0;
+        if (scripted) {
+            sh_ribbon_submit_points(&current, current, 1000, points, 3, NULL, NULL, NULL, add_center_point);
+            CHECK(knot_count == 3 && knots[0].x == 100 && knots[1].x == 130 && knots[2].x == 160);
+            CHECK(explicit_centerline == NULL);
+        } else {
+            for (int i = 0; i < 3; ++i) add_center_point(&current, 1000, points[i], NULL, NULL, NULL);
+            CHECK(knot_count == 1);
+        }
+    }
+}
+
 static double camera_range;
 static double camera(const float *point) { (void)point; return camera_range; }
 
@@ -541,6 +579,8 @@ int main(void)
         *(render_list *)(model+0xe90) = (render_list){records, 2, 2};
         *(render_list *)records = (render_list){(char *)first, 2, 2};
         *(render_list *)(records+0x3a28) = (render_list){(char *)next, 2, 2};
+        CHECK(sh_ribbon_segment_count(model, 1) == 2);
+        CHECK(sh_ribbon_segment_count(model, 2) == 0);
         knots[0].u = .5f; knots[1].u = .55f; knots[2].u = .625f;
         CHECK(sh_ribbon_strip_uv(model, 1, knots, 3, v));
         CHECK(first[0].u[0] == 0 && next[0].u[0] == .5f && next[1].u[0] == .55f && next[1].u[1] == .625f);
@@ -554,10 +594,17 @@ int main(void)
             CHECK(next[1].tangent[j][3] == (j<2 ? 64 : 255));
         }
         CHECK(!sh_ribbon_strip_uv(model, 0, knots, 3, v) && !sh_ribbon_strip_uv(model, 1, knots, 2, v));
+        *(render_list *)(records+0x3a28) = (render_list){(char *)next, 0, 2};
+        CHECK(sh_ribbon_segment_count(model, 1) == 0);
+        *(render_list *)(records+0x3a28) = (render_list){NULL, 2, 2};
+        CHECK(sh_ribbon_segment_count(model, 1) == 0);
+        *(render_list *)(records+0x3a28) = (render_list){(char *)next, 3, 2};
+        CHECK(sh_ribbon_segment_count(model, 1) == 0);
     }
     widths();
     camera_views();
     sampling();
+    explicit_points();
     view_paths();
     puts(failures ? "ribbonmotion_test: FAIL" : "ribbonmotion_test: PASS");
     return failures != 0;

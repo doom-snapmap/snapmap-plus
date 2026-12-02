@@ -917,7 +917,7 @@ static char *slot_get_displayname(sh_iface *self, int id)
 
 /* Reduce the prepared text in buf (which merges the inherit chain in) to the entity's own state by dropping
  * members equal to the inherit's prepared text, so Save to Decl does not freeze inherited values. Any failure keeps buf. */
-static void declsource_own_state(void *defsub, char *buf, int len)
+void sh_iface_declsource_own_state(void *defsub, char *buf, int len)
 {
     const char *inherit = NULL;
     __try { inherit = *(const char * const *)((const uint8_t *)defsub + DEFSUB_INHERIT_OFF); }
@@ -954,7 +954,7 @@ static char *slot_get_declsource(sh_iface *self, int id)
     if (!sh_read_i32((const uint8_t *)defsub + DEFSUB_SRC_LEN_OFF, &len) ||
         !sh_read_ptr((const uint8_t *)defsub + DEFSUB_SRC_PTR_OFF, &data) || data == NULL || len <= 0)
         return sh_iface_text("");
-    if ((buf = ie_owned_bytes(data, (size_t)len)) != NULL) declsource_own_state(defsub, buf, len);
+    if ((buf = ie_owned_bytes(data, (size_t)len)) != NULL) sh_iface_declsource_own_state(defsub, buf, len);
     return buf;
 }
 
