@@ -97,6 +97,10 @@ static void *prepare_locked(void *target, void *detour, size_t stolen, size_t of
         } else return NULL;
         if (rel_target >= (uintptr_t)target && rel_target < (uintptr_t)target + stolen) return NULL;
         emitted += 16 - jcc_len;
+    } else if (relocation == 5) {
+        /* 83 3D disp32 imm8: cmp dword ptr [rip+disp32], imm8 (7 bytes -> 15 bytes, preserves all regs & RFLAGS). */
+        if (offset > stolen - 7 || original[offset] != 0x83 || original[offset + 1] != 0x3d) return NULL;
+        emitted += 8;
     }
 
     patch_record *rec = NULL;
@@ -171,6 +175,23 @@ static void *prepare_locked(void *target, void *detour, size_t stolen, size_t of
         tramp[offset + 1] = 14;
         write_absjmp(tramp + offset + 2, (void *)rel_target);
         memcpy(tramp + offset + 16, original + offset + jcc_len, stolen - offset - jcc_len);
+    } else if (relocation == 5) {
+        /* push rax; mov rax, imm64; cmp dword ptr [rax], imm8; pop rax (pop never touches RFLAGS). */
+        const uint8_t *cmp = original + offset;
+        int32_t displacement;
+        uintptr_t address;
+        memcpy(&displacement, cmp + 2, sizeof(displacement));
+        address = (uintptr_t)target + offset + 7 + (intptr_t)displacement;
+        memcpy(tramp, original, offset);
+        tramp[offset + 0] = 0x50; /* push rax */
+        tramp[offset + 1] = 0x48; /* mov rax, imm64 */
+        tramp[offset + 2] = 0xb8;
+        memcpy(tramp + offset + 3, &address, sizeof(address));
+        tramp[offset + 11] = 0x83; /* cmp dword ptr [rax], imm8 */
+        tramp[offset + 12] = 0x38;
+        tramp[offset + 13] = cmp[6];
+        tramp[offset + 14] = 0x58; /* pop rax */
+        memcpy(tramp + offset + 15, original + offset + 7, stolen - offset - 7);
     } else {
         memcpy(tramp, original, stolen);
     }
@@ -222,6 +243,12 @@ void *hook_prepare_relative_jcc(void *target, void *detour, size_t stolen, size_
 {
     if (jcc_offset == SIZE_MAX) return NULL;
     return prepare(target, detour, stolen, jcc_offset, 4);
+}
+
+void *hook_prepare_rip_cmp32(void *target, void *detour, size_t stolen, size_t cmp_offset)
+{
+    if (cmp_offset == SIZE_MAX) return NULL;
+    return prepare(target, detour, stolen, cmp_offset, 5);
 }
 
 static patch_record *find_record(void *tramp)

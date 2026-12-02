@@ -61,6 +61,64 @@ void sh_node_prop_bag_free(sh_node_prop_bag *bag)
     bag->count = bag->cap = 0;
 }
 
+int sh_node_prop_get_bool(const sh_node_prop_bag *bag, const char *name, int *out)
+{
+    size_t i;
+    if (!bag || !name || !name[0]) return 0;
+    for (i = 0; i < bag->count; i++) {
+        const sh_node_prop_entry *e = &bag->items[i];
+        if (_stricmp(e->name, name)) continue;
+        if (e->kind == SH_NODE_PROP_BOOL) {
+            if (out) *out = e->b ? 1 : 0;
+            return 1;
+        }
+        if (e->kind == SH_NODE_PROP_INT) {
+            if (out) *out = e->i != 0 ? 1 : 0;
+            return 1;
+        }
+        if (e->kind == SH_NODE_PROP_STRING && e->s) {
+            if (!_stricmp(e->s, "true") || !_stricmp(e->s, "yes") || !strcmp(e->s, "1")) {
+                if (out) *out = 1;
+                return 1;
+            }
+            if (!_stricmp(e->s, "false") || !_stricmp(e->s, "no") || !strcmp(e->s, "0")) {
+                if (out) *out = 0;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
+int sh_node_prop_get_int(const sh_node_prop_bag *bag, const char *name, int *out)
+{
+    size_t i;
+    if (!bag || !name || !name[0]) return 0;
+    for (i = 0; i < bag->count; i++) {
+        const sh_node_prop_entry *e = &bag->items[i];
+        if (_stricmp(e->name, name)) continue;
+        if (e->kind == SH_NODE_PROP_INT) {
+            if (out) *out = (int)e->i;
+            return 1;
+        }
+        if (e->kind == SH_NODE_PROP_FLOAT) {
+            if (out) *out = (int)llround(e->n);
+            return 1;
+        }
+        if (e->kind == SH_NODE_PROP_STRING && e->s && e->s[0]) {
+            char *end = NULL;
+            long v = strtol(e->s, &end, 10);
+            if (end && end != e->s && *end == 0) {
+                if (out) *out = (int)v;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static sh_node_prop_entry *bag_slot(sh_node_prop_bag *bag, const char *name)
 {
     size_t i;
@@ -1881,19 +1939,41 @@ static int commit_relay(void)
     return 1;
 }
 
-void sh_script_node_play_begin(const char *json, size_t len)
+void sh_script_node_play_begin_ex(const char *json, size_t len, int install_hooks)
 {
     char err[160];
-    if (!g_resolved) return;
     if (!json) {
         sh_script_node_map_clear();
-        node_log("SCRIPTS: the played map could not be written, so its Script nodes have no names and its variables "
-                 "cannot be named this Play.");
+        if (install_hooks) {
+            node_log("SCRIPTS: the played map could not be written, so its Script nodes have no names and its variables "
+                     "cannot be named this Play.");
+        }
     } else if (!sh_script_node_map_load(json, len, err, sizeof err)) {
         node_log("SCRIPTS: the played map's Script nodes and variables could not be read: %s.", err);
     }
+    if (!install_hooks || !g_resolved) return;
     (void)commit_relay();
     (void)commit_logic_fire();
+}
+
+void sh_script_node_play_begin(const char *json, size_t len)
+{
+    sh_script_node_play_begin_ex(json, len, 1);
+}
+
+int sh_script_node_entity_props(void *entity, sh_node_prop_bag *out)
+{
+    const char *pdecl = NULL, *idecl = NULL;
+    size_t plen = 0, ilen = 0;
+    int uid;
+    if (!entity || !out) return 0;
+    memset(out, 0, sizeof *out);
+    read_entity_decls(entity, &pdecl, &plen, &idecl, &ilen);
+    if (pdecl && plen) (void)sh_script_node_parse_props_decl(pdecl, plen, out);
+    if (idecl && ilen) (void)sh_script_node_parse_props_decl(idecl, ilen, out);
+    uid = entity_uid(entity);
+    if (uid >= 0) (void)custom_node_lookup_uid(uid, NULL, 0, NULL, 0, out);
+    return out->count > 0 ? 1 : 0;
 }
 
 int sh_script_node_fire_output(void *ent, int event, void *activator)

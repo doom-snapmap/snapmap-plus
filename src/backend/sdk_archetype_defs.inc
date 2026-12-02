@@ -132,6 +132,29 @@ static const sh_sdk_archetype_field k_arch_hazard_fields[] = {
     { "toybox",       NULL,                 NULL,                   SH_ARCH_FT_BOOL,   NULL,          NULL,     SH_ARCH_FF_META_TOYBOX,   0, 0 }
 };
 
+static const sh_sdk_archetype_field k_arch_weapon_fields[] = {
+    { "name",                  "spawnerEntityPair.displayName",  NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_META_TITLE,    0, 0 },
+    { "description",           NULL,                             NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_META_DESC,     0, 0 },
+    { "base",                  NULL,                             NULL, SH_ARCH_FT_DECL,   NULL,    "weapon",        SH_ARCH_FF_INHERIT,       0, 0 },
+    { "viewmodel",             "handsModelMD6",                  NULL, SH_ARCH_FT_DECL,   NULL,    "md6Def",        SH_ARCH_FF_NONE,          0, 0 },
+    { "worldmodel",            "thirdPersonMD6",                 NULL, SH_ARCH_FT_DECL,   NULL,    "md6Def",        SH_ARCH_FF_NONE,          0, 0 },
+    { "pickup_model",          "renderModelToUse",               NULL, SH_ARCH_FT_DECL,   NULL,    NULL,            SH_ARCH_FF_NONE,          0, 0 },
+    { "subweb",                "subweb_normal",                  NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_NONE,          0, 0 },
+    { "ammo",                  "initialAmmoDecl",                NULL, SH_ARCH_FT_DECL,   NULL,    "ammo",          SH_ARCH_FF_NONE,          0, 0 },
+    { "fire_interval",         "firingInterval",                 NULL, SH_ARCH_FT_NUMBER, NULL,    NULL,            SH_ARCH_FF_POSITIVE,      0, 0 },
+    { "slot",                  "weaponSelectionGroup",           NULL, SH_ARCH_FT_INT,    NULL,    NULL,            SH_ARCH_FF_RANGE,         0, 9 },
+    { "family",                "snapWeaponFamily",               NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_NONE,          0, 0 },
+    { "secondary",             "secondaryFireDecl",              NULL, SH_ARCH_FT_DECL,   NULL,    "weapon",        SH_ARCH_FF_NONE,          0, 0 },
+    { "fx",                    "weaponFX",                       NULL, SH_ARCH_FT_DECL,   NULL,    "fx",            SH_ARCH_FF_NONE,          0, 0 },
+    { "fx_3rd",                "thirdPersonWeaponFX",            NULL, SH_ARCH_FT_DECL,   NULL,    "fx",            SH_ARCH_FF_NONE,          0, 0 },
+    { "reticle",               "reticle",                        NULL, SH_ARCH_FT_DECL,   NULL,    "weaponReticle", SH_ARCH_FF_NONE,          0, 0 },
+    { "icon",                  "icon",                           NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_META_ICON,     0, 0 },
+    { "category",              NULL,                             NULL, SH_ARCH_FT_STRING, NULL,    NULL,            SH_ARCH_FF_META_CATEGORY, 0, 0 },
+    { "toybox",                NULL,                             NULL, SH_ARCH_FT_BOOL,   "true",  NULL,            SH_ARCH_FF_META_TOYBOX,   0, 0 },
+    { "play_pickup_animation", "sh_props.play_pickup_animation", NULL, SH_ARCH_FT_BOOL,   "false", NULL,            SH_ARCH_FF_NONE,          0, 0 },
+    { "starting_ammo",         "sh_props.starting_ammo",         NULL, SH_ARCH_FT_INT,    "-1",    NULL,            SH_ARCH_FF_NONE,          0, 0 }
+};
+
 /* Legacy `type entity` kept 100% backward compatible with existing sdk_test cases. */
 static const sh_sdk_archetype_field k_arch_entity_fields[] = {
     { "base",     NULL,                             NULL, SH_ARCH_FT_DECL,   NULL, NULL,       SH_ARCH_FF_INHERIT,       0, 0 },
@@ -203,6 +226,20 @@ static const sh_sdk_archetype k_sdk_archetypes[] = {
             "#str_snapentity_category_volumes",
             "textures/guis/snapmaps/entity_icons/volume/blocking",
             "SNAP_ENTITY_PLACE_AIR SNAP_ENTITY_PLACE_AIR_UNALIGNED",
+            1
+        }
+    },
+    {
+        "weapon",
+        "weapon/player/coop/loadout/pistol_mp_base",
+        "idSnapMapGameEntity_Spawner",
+        ARCH_FIELDS(k_arch_weapon_fields),
+        {
+            "weapons/weapon_base",
+            "#str_snapentity_metacategory_toybox",
+            "#str_snapentity_category_weapons",
+            "textures/guis/snapmaps/entity_icons/weapons/pistol_mp_base",
+            "SNAP_ENTITY_PLACE_FLOOR",
             1
         }
     },

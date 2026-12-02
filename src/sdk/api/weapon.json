@@ -15,13 +15,14 @@
     {
       "name": "give_weapon", "form": "method", "on": "player", "c": "l_give_weapon",
       "args": [
-        { "name": "weapon", "type": "string", "doc": "The weapon's entityDef or weapon decl: a name from this mod, or native(\"name\") for one of DOOM's own." }
+        { "name": "weapon", "type": "string", "doc": "The weapon's entityDef or weapon decl: a name from this mod, or native(\"name\") for one of DOOM's own." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo)." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the weapon was given." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Adds a weapon to the player's inventory."
+      "doc": "Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo."
     },
     {
       "name": "select_weapon", "form": "method", "on": "player", "c": "l_select_weapon",

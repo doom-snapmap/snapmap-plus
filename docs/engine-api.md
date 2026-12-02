@@ -608,7 +608,7 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `ply:active_weapon()` | `string\|nil` | server | none | Returns the name of the weapon the player has equipped. |
-| `ply:give_weapon(weapon)` | `boolean` | server | entity | Adds a weapon to the player's inventory. |
+| `ply:give_weapon(weapon [, opts])` | `boolean` | server | entity | Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo. |
 | `ply:select_weapon(weapon)` | `boolean` | server | entity | Makes the player switch to a weapon. |
 | `ply:has_weapon(weapon)` | `boolean` | server | none | Returns whether the player has a given weapon in inventory. |
 | `ply:weapons()` | `string[]` | server | none | Returns all weapon decl names currently in the player's inventory. |

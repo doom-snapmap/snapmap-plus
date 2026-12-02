@@ -747,7 +747,10 @@ static char *emit_pickup_entitydef(const char *inherit_base, const char *propite
 
 static char *emit_spawner_entitydef(const char *name_tag, const char *pickup_name,
                                     const char *drop_name, const char *propitem_name,
-                                    const char *pickup_model, int toybox_on, size_t *out_len)
+                                    const char *pickup_model, int toybox_on,
+                                    int has_play_intro, int play_intro,
+                                    int has_starting_ammo, int starting_ammo,
+                                    size_t *out_len)
 {
     sdk_buf b = { 0 };
     sdk_printf(&b, "// Snapmap+ weapon pickup spawner\n{\n");
@@ -792,6 +795,16 @@ static char *emit_spawner_entitydef(const char *name_tag, const char *pickup_nam
     }
     sdk_printf(&b, "\t\tlootData = {\n\t\t\tenable = true;\n\t\t}\n");
     sdk_printf(&b, "\t\tpickupBecomesUsedEvent = true;\n");
+    if (has_play_intro || has_starting_ammo) {
+        sdk_printf(&b, "\t\tsh_props = {\n");
+        if (has_play_intro) {
+            sdk_printf(&b, "\t\t\tplay_pickup_animation = %s;\n", play_intro ? "true" : "false");
+        }
+        if (has_starting_ammo) {
+            sdk_printf(&b, "\t\t\tstarting_ammo = %d;\n", starting_ammo);
+        }
+        sdk_printf(&b, "\t\t}\n");
+    }
     sdk_printf(&b, "\t}\n}\n");
     if (b.oom || !b.p) { free(b.p); return NULL; }
     if (out_len) *out_len = b.n;
@@ -853,11 +866,14 @@ static void append_provide(sdk_buf *nb, const char *type, const char *name)
 static int compile_variant(const char *path, const wpn_mod_slice *ms, const char *hex8,
                            const char *primary_name, const char *parent_pickup_model,
                            const char *parent_cat_tag, const char *parent_icon,
-                           int parent_toybox, sh_weapon_result *res, sh_wpn_variant *out,
+                           int parent_toybox, int parent_has_play_intro, int parent_play_intro,
+                           int parent_has_starting_ammo, int parent_starting_ammo,
+                           sh_weapon_result *res, sh_wpn_variant *out,
                            sdk_buf *nb, char *why, size_t why_len)
 {
     static const char *const MOD_FIELDS[] = {
-        "name", "label", "description", "secondary", "fx", "fx_3rd", "reticle", "icon", "toybox", "edit"
+        "name", "label", "description", "secondary", "fx", "fx_3rd", "reticle", "icon", "toybox",
+        "play_pickup_animation", "play_intro", "starting_ammo", "edit"
     };
     char *wrapped = NULL, *cleaned = NULL;
     wpn_edit_slice *edits = NULL;
@@ -868,6 +884,8 @@ static int compile_variant(const char *path, const wpn_mod_slice *ms, const char
     char v_fx[256] = "", v_fx3[256] = "", v_reticle[256] = "", v_icon[256] = "";
     char name_tag[128] = "", desc_tag[128] = "", str_key[96];
     int has_secondary = 0, v_toybox = parent_toybox, r;
+    int v_has_play_intro = parent_has_play_intro, v_play_intro = parent_play_intro;
+    int v_has_starting_ammo = parent_has_starting_ammo, v_starting_ammo = parent_starting_ammo;
     const char *base = base_name(path);
 
     memset(out, 0, sizeof *out);
@@ -922,6 +940,20 @@ static int compile_variant(const char *path, const wpn_mod_slice *ms, const char
             if (!parse_str_item(it, v_icon, sizeof v_icon, &d, "icon", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "toybox")) {
             if (!parse_bool_item(it, &v_toybox, &d, "toybox", why, why_len)) goto mistake;
+        } else if (sdk_is(&it->atoms[0], "play_pickup_animation") || sdk_is(&it->atoms[0], "play_intro")) {
+            if (!parse_bool_item(it, &v_play_intro, &d, w, why, why_len)) goto mistake;
+            v_has_play_intro = 1;
+        } else if (sdk_is(&it->atoms[0], "starting_ammo")) {
+            double v;
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER ||
+                it->atoms[1].num < -1.0 || it->atoms[1].num > 1000000.0 ||
+                floor(it->atoms[1].num) != it->atoms[1].num) {
+                sdk_say(why, why_len, &d, it->line, "'starting_ammo' needs a whole number (-1 for weapon default, or >= 0).");
+                goto mistake;
+            }
+            v = it->atoms[1].num;
+            v_starting_ammo = (int)v;
+            v_has_starting_ammo = 1;
         } else if (sdk_is(&it->atoms[0], "edit")) {
             sdk_say(why, why_len, &d, it->line, "'edit' takes a brace block, as in 'edit { key = value; }'.");
             goto mistake;
@@ -978,6 +1010,9 @@ static int compile_variant(const char *path, const wpn_mod_slice *ms, const char
         if (!wnode_set_quoted_path(root, "icon", v_icon)) goto oom;
         if (!wnode_set_quoted_path(root, "iconDetails", v_icon)) goto oom;
     }
+    if (v_has_play_intro) {
+        if (!wnode_set_scalar_path(root, "useIntroBringUp", v_play_intro ? "true" : "false")) goto oom;
+    }
 
     /* Merge any raw `edit { ... }` blocks inside this mod variant. */
     for (i = 0; i < nedits; i++) {
@@ -1006,7 +1041,9 @@ static int compile_variant(const char *path, const wpn_mod_slice *ms, const char
         out->pickup_text   = emit_pickup_entitydef("coop/pickup/default", out->weapon_name, parent_pickup_model, 1);
         out->drop_text     = emit_pickup_entitydef("coop/pickup/default_drop", out->weapon_name, parent_pickup_model, 0);
         out->spawner_text  = emit_spawner_entitydef(name_tag, out->pickup_name, out->drop_name,
-                                                    out->weapon_name, parent_pickup_model, 1, NULL);
+                                                    out->weapon_name, parent_pickup_model, 1,
+                                                    v_has_play_intro, v_play_intro,
+                                                    v_has_starting_ammo, v_starting_ammo, NULL);
         out->sedef_text    = emit_weapon_sedef(out->weapon_name, name_tag, desc_tag,
                                                parent_cat_tag, eff_icon, parent_pickup_model);
         if (!out->propitem_text || !out->pickup_text || !out->drop_text ||
@@ -1050,7 +1087,8 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
     static const char *const WEAPON_FIELDS[] = {
         "name", "label", "description", "base", "viewmodel", "worldmodel", "pickup_model",
         "subweb", "ammo", "fire_interval", "slot", "family", "secondary",
-        "fx", "fx_3rd", "reticle", "icon", "category", "toybox", "edit", "mod"
+        "fx", "fx_3rd", "reticle", "icon", "category", "toybox",
+        "play_pickup_animation", "play_intro", "starting_ammo", "edit", "mod"
     };
     char kind[64];
     char *cleaned = NULL, *def_name = NULL;
@@ -1068,6 +1106,8 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
     char w_secondary[256] = "", w_fx[256] = "", w_fx3[256] = "";
     char w_reticle[256] = "", w_icon[256] = "";
     int has_secondary = 0, has_fire_interval = 0, slot = -1, toybox_on = 1;
+    int has_play_intro = 0, play_intro = 0;
+    int has_starting_ammo = 0, starting_ammo = -1;
     double fire_interval = 0;
 
     char hex8[9], str_key[96], name_tag[128] = "", desc_tag[128] = "", cat_tag[128] = "";
@@ -1169,6 +1209,20 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
             if (!parse_str_item(it, w_cat, sizeof w_cat, &d, "category", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "toybox")) {
             if (!parse_bool_item(it, &toybox_on, &d, "toybox", why, why_len)) goto mistake;
+        } else if (sdk_is(&it->atoms[0], "play_pickup_animation") || sdk_is(&it->atoms[0], "play_intro")) {
+            if (!parse_bool_item(it, &play_intro, &d, w, why, why_len)) goto mistake;
+            has_play_intro = 1;
+        } else if (sdk_is(&it->atoms[0], "starting_ammo")) {
+            double v;
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER ||
+                it->atoms[1].num < -1.0 || it->atoms[1].num > 1000000.0 ||
+                floor(it->atoms[1].num) != it->atoms[1].num) {
+                sdk_say(why, why_len, &d, it->line, "'starting_ammo' needs a whole number (-1 for weapon default, or >= 0).");
+                goto mistake;
+            }
+            v = it->atoms[1].num;
+            starting_ammo = (int)v;
+            has_starting_ammo = 1;
         } else if (sdk_is(&it->atoms[0], "edit")) {
             sdk_say(why, why_len, &d, it->line, "'edit' takes a brace block, as in 'edit { key = value; }'.");
             goto mistake;
@@ -1285,6 +1339,9 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
         if (!wnode_set_quoted_path(root, "icon", w_icon)) goto oom;
         if (!wnode_set_quoted_path(root, "iconDetails", w_icon)) goto oom;
     }
+    if (has_play_intro) {
+        if (!wnode_set_scalar_path(root, "useIntroBringUp", play_intro ? "true" : "false")) goto oom;
+    }
 
     append_need(&nb, "weapon", base_decl);
 
@@ -1311,6 +1368,8 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
 
     out->spawner_text = emit_spawner_entitydef(name_tag, out->pickup_name, out->drop_name,
                                                out->weapon_name, eff_pickup_model, toybox_on,
+                                               has_play_intro, play_intro,
+                                               has_starting_ammo, starting_ammo,
                                                &out->spawner_len);
     if (!out->spawner_text) goto oom;
 
@@ -1333,7 +1392,9 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
         if (!out->variants) goto oom;
         for (i = 0; i < nmods; i++) {
             int vr = compile_variant(path, &mods[i], hex8, out->weapon_name, eff_pickup_model,
-                                     cat_tag, w_icon, toybox_on, out, &out->variants[i],
+                                     cat_tag, w_icon, toybox_on, has_play_intro, play_intro,
+                                     has_starting_ammo, starting_ammo,
+                                     out, &out->variants[i],
                                      &nb, why, why_len);
             out->nvariants = i + 1;
             if (vr == SH_LOOK_OOM) goto oom;

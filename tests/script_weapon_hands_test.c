@@ -1311,6 +1311,90 @@ static void run_zero_ammo_and_dead_swap_tests(const sh_script_source *src)
     sh_script_map_end();
 }
 
+static const char *k_give_opts_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    local ply = players()[1]\n"
+    "    assert(ply:give_weapon(native('weapon/player/shotgun'), { play_intro = true, ammo = 14 }) == true)\n"
+    "    assert(ply:active_weapon() == 'weapon/player/shotgun')\n"
+    "    assert(not pcall(function() ply:give_weapon(native('weapon/player/shotgun'), 'bad') end))\n"
+    "    assert(not pcall(function() ply:give_weapon(native('weapon/player/shotgun'), { play_intro = 'yes' }) end))\n"
+    "    assert(not pcall(function() ply:give_weapon(native('weapon/player/shotgun'), { ammo = -1 }) end))\n"
+    "end)\n";
+
+static void run_intro_override_and_give_opts_tests(const sh_script_source *src)
+{
+    int mode = -1;
+    void *ply_a = (void *)0x1111;
+    void *ply_b = (void *)0x2222;
+    void *decl_a = (void *)0xAAAA;
+    void *decl_b = (void *)0xBBBB;
+
+    /* Pure arm / match / consume / wildcard / cancel tests */
+    sh_script_weapon_clear_intro_overrides();
+    CHECK(sh_script_weapon_intro_override_count() == 0);
+    sh_script_weapon_arm_intro(ply_a, decl_a, "weapon/player/shotgun", SH_INTRO_FORCE_ON);
+    CHECK(sh_script_weapon_intro_override_count() == 1);
+    CHECK(!sh_script_weapon_consume_intro(ply_b, decl_a, "weapon/player/shotgun", &mode));
+    CHECK(!sh_script_weapon_consume_intro(ply_a, decl_b, "weapon/player/pistol", &mode));
+    CHECK(sh_script_weapon_consume_intro(ply_a, decl_a, "weapon/player/shotgun", &mode));
+    CHECK(mode == SH_INTRO_FORCE_ON);
+    CHECK(sh_script_weapon_intro_override_count() == 0);
+
+    /* Wildcard player (e.g. Give Weapon with non-player activator) */
+    sh_script_weapon_arm_intro(NULL, decl_a, "weapon/player/shotgun", SH_INTRO_FORCE_OFF);
+    CHECK(sh_script_weapon_consume_intro(ply_b, NULL, "mods/abc/weapon/player/shotgun", &mode));
+    CHECK(mode == SH_INTRO_FORCE_OFF);
+    CHECK(sh_script_weapon_intro_override_count() == 0);
+
+    /* Cancel clears pending override */
+    sh_script_weapon_arm_intro(ply_a, decl_a, "weapon/player/shotgun", SH_INTRO_FORCE_ON);
+    sh_script_weapon_cancel_intro(ply_a, decl_a, "weapon/player/shotgun");
+    CHECK(sh_script_weapon_intro_override_count() == 0);
+
+    /* Multi-call query lifecycle: FORCE_ON stays active across repeated ShouldPlayIntroBringup
+     * queries until played_intro latches to 1 (or weapon pointer changes). */
+    {
+        void *wep_1 = (void *)0x3333;
+        void *wep_2 = (void *)0x4444;
+        int first = 0;
+        sh_script_weapon_arm_intro(ply_a, decl_a, "weapon/player/shotgun", SH_INTRO_FORCE_ON);
+        CHECK(sh_script_weapon_query_intro(ply_a, wep_1, decl_a, "weapon/player/shotgun", 1, &mode, &first));
+        CHECK(mode == SH_INTRO_FORCE_ON && first == 1);
+        CHECK(sh_script_weapon_query_intro(ply_a, wep_1, decl_a, "weapon/player/shotgun", 0, &mode, &first));
+        CHECK(mode == SH_INTRO_FORCE_ON && first == 0);
+        /* Once engine starts bringup_intro and latches played_intro=1, override retires. */
+        CHECK(!sh_script_weapon_query_intro(ply_a, wep_1, decl_a, "weapon/player/shotgun", 1, &mode, &first));
+        CHECK(sh_script_weapon_intro_override_count() == 0);
+
+        /* Switching to a different weapon retires a previously bound FORCE_OFF override. */
+        sh_script_weapon_arm_intro(ply_a, decl_a, "weapon/player/shotgun", SH_INTRO_FORCE_OFF);
+        CHECK(sh_script_weapon_query_intro(ply_a, wep_1, decl_a, "weapon/player/shotgun", 0, &mode, &first));
+        CHECK(mode == SH_INTRO_FORCE_OFF && first == 1);
+        CHECK(sh_script_weapon_query_intro(ply_a, wep_1, decl_a, "weapon/player/shotgun", 1, &mode, &first));
+        CHECK(mode == SH_INTRO_FORCE_OFF && first == 0);
+        CHECK(!sh_script_weapon_query_intro(ply_a, wep_2, decl_a, "weapon/player/shotgun", 0, &mode, &first));
+        CHECK(sh_script_weapon_intro_override_count() == 0);
+    }
+
+    /* Lua ply:give_weapon(def, { play_intro = true, ammo = 14 }) */
+    {
+        sh_script_mod_desc mod = { "weap_intro", "Weapon Intro Test" };
+        init_fake_world();
+        g_src = k_give_opts_script;
+        CHECK(sh_script_map_start(&mod, 1, src, 720, 0.0) == 1);
+        sh_script_tick(1.0, 0.016);
+        CHECK(sh_script_status("weap_intro") == SH_SCRIPT_RUNNING);
+        CHECK(g_ents[0].last_ammo_for_clip == 14);
+        CHECK(strcmp(g_ents[0].last_ammo_for_wep, "weapon/player/shotgun") == 0);
+        CHECK(strcmp(g_ents[0].weapon, "weapon/player/shotgun") == 0);
+        CHECK(sh_script_weapon_consume_intro(&g_ents[0], NULL, "weapon/player/shotgun", &mode));
+        CHECK(mode == SH_INTRO_FORCE_ON);
+        sh_script_map_end();
+        CHECK(sh_script_weapon_intro_override_count() == 0);
+    }
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -1379,6 +1463,7 @@ int main(void)
     run_seams_tests(&src);
     run_inventory_perk_swap_hud_tests(&src);
     run_zero_ammo_and_dead_swap_tests(&src);
+    run_intro_override_and_give_opts_tests(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

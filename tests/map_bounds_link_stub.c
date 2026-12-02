@@ -22,3 +22,5 @@ void sh_modserve_play_begin(void){}
 int sh_script_hooks_open(void){return 0;}
 int sh_apply_engine_map_json(const void *map, char **out, size_t *len){(void)map;*out=NULL;*len=0;return 0;}
 void sh_script_node_play_begin(const char *json, size_t len){(void)json;(void)len;}
+void sh_script_node_play_begin_ex(const char *json, size_t len, int install_hooks){(void)json;(void)len;(void)install_hooks;}
+void sh_script_weapon_play_begin(void){}

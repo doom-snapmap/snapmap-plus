@@ -56,5 +56,14 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "PlayerClearZoom",
       "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 80 A3 46 CE 00 00 FD BA 01 00 00 00 C6 83 C8 CE 00 00 00 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 20 02 00 00 89 83 CC CE 00 00 BA 02 00 00 00",
       0xE43CD0u, 0xE431B0u },
+    { "HandsShouldPlayIntroBringup",
+      "48 89 74 24 10 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 48 8B FA 48 8B F1 74 0D 32 C0 48 8B 74 24 38",
+      0xD6A620u, 0xD69D20u },
+    { "GiveItemDoAction",
+      "48 89 6C 24 20 56 48 83 EC 20 48 8B F1 48 8B EA 48 8B 0D ?? ?? ?? ?? E8 ?? ?? 9B FF 84 C0 0F 85 A7 00 00 00 8B 86 F8 03 00 00 48 89 7C 24 38 33",
+      0x9DF500u, 0x9DE7F0u },
+    { "UseableItemGiveInventory",
+      "48 89 54 24 10 48 89 4C 24 08 53 41 56 41 57 48 81 EC A0 00 00 00 80 79 28 00 4D 8B F0 48 8B DA 4C 8B F9",
+      0x9AEE50u, 0x9AE110u },
     { NULL, NULL, 0, 0 }
 };

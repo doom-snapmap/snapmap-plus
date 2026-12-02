@@ -21,6 +21,7 @@
 #include "near_page.h"
 #include "script/script_hooks.h"
 #include "script/script_node.h"
+#include "script/script_api_weapon.h"
 
 void backend_log(const char *message);
 
@@ -290,16 +291,18 @@ failed:
     backend_log("NAV: instance-specific AAS loads unavailable");return 0;
 }
 
-/* The played map's Script node and variable names (script_node.h), read from
- * the JSON of the map being converted; only when a mod of this Play carries
- * scripts (the Play gate above opened them). */
+/* Read the played map's entity sh_props, Script node names, and variable names
+ * from the JSON of the map being converted. sh_props load for every Play (so
+ * Weapon Pickups, Give Weapon actions, and custom entities work with or without
+ * Lua scripts); Relay/Logic_Fire hooks commit only when scripts are open. */
 static void nav_script_nodes(const void *build_map)
 {
     char *json = NULL;
     size_t len = 0;
-    if (!sh_script_hooks_open()) return;
+    int scripts_open = sh_script_hooks_open();
     if (!sh_apply_engine_map_json(build_map, &json, &len)) json = NULL;
-    sh_script_node_play_begin(json, len);
+    sh_script_node_play_begin_ex(json, len, scripts_open);
+    sh_script_weapon_play_begin();
     free(json);
 }
 

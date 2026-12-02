@@ -137,8 +137,12 @@ static void test_full_weapon_family_and_mods(void)
     const char *wpn, *prop, *pk, *drop, *sedef, *m1_wpn, *m1_sedef, *m2_wpn;
     const char *k_name, *k_desc, *k_cat, *k_m1_name, *k_m1_desc;
 
-    /* Old broken archetype must be gone from sdk_archetypes table */
-    CHECK(sh_sdk_archetype_find("weapon") == NULL);
+    /* Weapon archetype must be registered as a first-class parent archetype */
+    {
+        const sh_sdk_archetype *warch = sh_sdk_archetype_find("weapon");
+        CHECK(warch != NULL);
+        CHECK(warch && strcmp(warch->name, "weapon") == 0);
+    }
 
     /* sh_sdk_compile on entitydef path emits genuine idSnapMapGameEntity_Spawner */
     r = sh_sdk_compile(req, src, strlen(src), &out, &out_len, why, sizeof why, NULL, &needs);
@@ -307,10 +311,42 @@ static void test_diagnostics(void)
     }
 }
 
+static void test_weapon_archetype_props(void)
+{
+    const char *src =
+        "{\n"
+        "\ttype weapon\n"
+        "\tname \"Intro Shotgun\"\n"
+        "\tplay_pickup_animation true\n"
+        "\tstarting_ammo 16\n"
+        "\tmod alt {\n"
+        "\t\tname \"Intro Shotgun Alt\"\n"
+        "\t\tplay_intro false\n"
+        "\t}\n"
+        "}\n";
+    sh_weapon_result res;
+    char why[256] = "";
+    int r = sh_sdk_weapon_build("generated/decls/entitydef/mods/abcd1234/intro_sg.decl",
+                                src, strlen(src), &res, why, sizeof why, NULL);
+    CHECK(r == SH_LOOK_CHANGED);
+    CHECK(has(res.weapon_text, "useIntroBringUp = true;"));
+    CHECK(has(res.spawner_text, "sh_props = {"));
+    CHECK(has(res.spawner_text, "play_pickup_animation = true;"));
+    CHECK(has(res.spawner_text, "starting_ammo = 16;"));
+    CHECK(res.nvariants == 1);
+    if (res.nvariants == 1) {
+        CHECK(has(res.variants[0].weapon_text, "useIntroBringUp = false;"));
+        CHECK(has(res.variants[0].spawner_text, "play_pickup_animation = false;"));
+        CHECK(has(res.variants[0].spawner_text, "starting_ammo = 16;"));
+    }
+    sh_sdk_weapon_free(&res);
+}
+
 int main(void)
 {
     test_full_weapon_family_and_mods();
     test_toybox_off_and_weapon_path_compile();
+    test_weapon_archetype_props();
     test_diagnostics();
     printf("sdk_weapon_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

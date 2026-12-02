@@ -596,11 +596,12 @@ function Player:clear_body_yaw() end
 ---@return string|nil # The full name of the weapon's decl; nil when the player holds none or it cannot be read.
 function Player:active_weapon() end
 
----Adds a weapon to the player's inventory.
+---Adds a weapon to the player's inventory, optionally playing its pickup intro animation, selecting it, or setting starting ammo.
 ---Realm: server. Leaves behind: entity.
 ---@param weapon string The weapon's entityDef or weapon decl: a name from this mod, or native("name") for one of DOOM's own.
+---@param opts? table Optional settings: play_intro (boolean, force or suppress the weapon's first-time pickup intro animation), select (boolean, immediately equip; defaults to true when play_intro is true), and ammo (integer >= 0, override starting ammo).
 ---@return boolean # True when the weapon was given.
-function Player:give_weapon(weapon) end
+function Player:give_weapon(weapon, opts) end
 
 ---Makes the player switch to a weapon.
 ---Realm: server. Leaves behind: entity.

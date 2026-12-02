@@ -139,8 +139,24 @@ int  sh_script_weapon_fire_check_ex(uint64_t ply_h, const char *weapon_decl, int
 int  sh_script_weapon_is_hologram_fp(const void *fp);
 int  sh_script_weapon_fire_mode_of(const void *weapon);
 
+/* Per-player one-shot pickup intro bringup override modes (pure). */
+#define SH_INTRO_DEFAULT   0
+#define SH_INTRO_FORCE_ON  1
+#define SH_INTRO_FORCE_OFF 2
+
+void sh_script_weapon_arm_intro(void *player, const void *weapon_decl, const char *weapon_name, int mode);
+void sh_script_weapon_cancel_intro(void *player, const void *weapon_decl, const char *weapon_name);
+int  sh_script_weapon_consume_intro(void *player, const void *weapon_decl, const char *weapon_name, int *out_mode);
+int  sh_script_weapon_query_intro(void *player, const void *weapon, const void *weapon_decl, const char *weapon_name,
+                                  int played_intro, int *out_mode, int *out_first_hit);
+void sh_script_weapon_clear_intro_overrides(void);
+int  sh_script_weapon_intro_override_count(void);
+
 #ifndef SH_SCRIPT_PURE
-int sh_script_weapon_install(const uint8_t *module_base);
+int  sh_script_weapon_install(const uint8_t *module_base);
+/* Called at every Play begin (scripted or unscripted) to clear stale intro overrides
+ * and lazily install the pickup/GiveWeapon/intro bringup detours. */
+void sh_script_weapon_play_begin(void);
 #endif
 
 enum sh_weapon_sig {
@@ -161,53 +177,72 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM,
     SH_WEAP_SIG_PLAYER_GET_ZOOM_FRACTION,
     SH_WEAP_SIG_PLAYER_CLEAR_ZOOM,
+    SH_WEAP_SIG_HANDS_SHOULD_PLAY_INTRO,
+    SH_WEAP_SIG_GIVE_ITEM_DO_ACTION,
+    SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
 
 /* Verified build 13954591 detour windows (both renderers). */
-#define SH_WEAP_SELECT_STOLEN        14
-#define SH_WEAP_UPDATE_STOLEN        19
-#define SH_WEAP_INIT_FOR_FIRE_STOLEN 14
+#define SH_WEAP_SELECT_STOLEN            14
+#define SH_WEAP_UPDATE_STOLEN            19
+#define SH_WEAP_INIT_FOR_FIRE_STOLEN     14
+#define SH_WEAP_SHOULD_INTRO_STOLEN      17
+#define SH_WEAP_SHOULD_INTRO_CMP_OFF     10
+#define SH_WEAP_GIVE_ITEM_STOLEN         16
+#define SH_WEAP_USEABLE_GIVE_STOLEN      15
 
 /* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
-#define SH_PLAYER_ZOOM_FLAGS_OFF     0x0CE46u
-#define SH_PLAYER_HANDS_OFF          0x17078u
-#define SH_PLAYER_ZOOM_FRAC_OFF      0x1AAA0u
-#define SH_PLAYER_PERK_COMP_OFF      0x45B80u
-#define SH_PLAYER_VT_IS_INCAP        0x0178u
-#define SH_PLAYER_VT_IS_DEAD         0x06C8u
-#define SH_DECL_AMMO_SHARED_POOL_OFF 0x0338u
-#define SH_PERK_COMP_AVAIL_LIST_OFF  0x0028u
-#define SH_PERK_COMP_AVAIL_NUM_OFF   0x0030u
-#define SH_PERK_COMP_ACTIVE_LIST_OFF 0x0058u
-#define SH_PERK_COMP_ACTIVE_NUM_OFF  0x0060u
-#define SH_PERK_ACTIVE_INFO_STRIDE   0x0010u
-#define SH_HANDS_OWNER_OFF           0x02B0u
-#define SH_HANDS_MODEL_OFF           0x02B8u
-#define SH_HANDS_WEB_OFF             0x3248u
-#define SH_HANDS_WEB_DECL_OFF        0x3558u
-#define SH_HANDS_WEB_NODE_OFF        0x36ACu
-#define SH_HANDS_DEST_STATE_OFF      0x3B28u
-#define SH_HANDS_RIGHT_ITEM_OFF      0x5ED8u
-#define SH_HANDS_LEFT_ITEM_OFF       0x92A8u
-#define SH_HANDS_HEAD_ITEM_OFF       0xC678u
-#define SH_HANDS_PENDING_ACTION_OFF  0x102E0u
-#define SH_HANDS_ITEM_MODEL_OFF      0x0070u
-#define SH_MODEL_VISIBLE_MASK_OFF    0x0EE8u
-#define SH_WEAPON_SPIN_DEGS_OFF      0x0838u
-#define SH_WEAPON_SPIN_DPS_OFF       0x083Cu
-#define SH_WEAPON_PLAYER_OWNER_OFF   0x0860u
-#define SH_WEAPON_FIRE_MODE_OFF      0x08D4u
-#define SH_WEAPON_INIT_FIRE_MODE_OFF 0x08D8u
-#define SH_WEAPON_ZOOMED_OFF         0x14A0u
-#define SH_WEAPON_HEAT_GLOW_OFF      0x153Cu
-#define SH_WEAPON_HEAT_OFF           0x1540u
-#define SH_WEAPON_OVERHEAT_MS_OFF    0x1544u
-#define SH_WEAPON_COOLING_DELAY_OFF  0x1548u
-#define SH_WEAPON_CHARGE_STATE_OFF   0x1760u
-#define SH_WEAPON_CHARGE_OFF         0x1768u
-#define SH_FIREPARMS_HOLOGRAM_OFF    0x01E2u
+#define SH_PLAYER_ZOOM_FLAGS_OFF         0x0CE46u
+#define SH_PLAYER_HANDS_OFF              0x17078u
+#define SH_PLAYER_ZOOM_FRAC_OFF          0x1AAA0u
+#define SH_PLAYER_PERK_COMP_OFF          0x45B80u
+#define SH_PLAYER_VT_IS_INCAP            0x0178u
+#define SH_PLAYER_VT_IS_DEAD             0x06C8u
+#define SH_DECL_AMMO_SHARED_POOL_OFF     0x0338u
+#define SH_DECL_WEAPON_USE_INTRO_OFF     0x0628u
+#define SH_PERK_COMP_AVAIL_LIST_OFF      0x0028u
+#define SH_PERK_COMP_AVAIL_NUM_OFF       0x0030u
+#define SH_PERK_COMP_ACTIVE_LIST_OFF     0x0058u
+#define SH_PERK_COMP_ACTIVE_NUM_OFF      0x0060u
+#define SH_PERK_ACTIVE_INFO_STRIDE       0x0010u
+#define SH_HANDS_SUBWEB_TABLE_OFF        0x0290u
+#define SH_HANDS_SUBWEB_STRIDE           0x00B0u
+#define SH_HANDS_SUBWEB_INTRO_NODE_OFF   0x000Cu
+#define SH_HANDS_OWNER_OFF               0x02B0u
+#define SH_HANDS_MODEL_OFF               0x02B8u
+#define SH_HANDS_WEB_OFF                 0x3248u
+#define SH_HANDS_WEB_DECL_OFF            0x3558u
+#define SH_HANDS_WEB_NODE_OFF            0x36ACu
+#define SH_HANDS_DEST_STATE_OFF          0x3B28u
+#define SH_HANDS_RIGHT_ITEM_OFF          0x5ED8u
+#define SH_HANDS_LEFT_ITEM_OFF           0x92A8u
+#define SH_HANDS_HEAD_ITEM_OFF           0xC678u
+#define SH_HANDS_PENDING_ACTION_OFF      0x102E0u
+#define SH_HANDS_FLAGS_INTRO_OFF         0x10378u
+#define SH_HANDS_ITEM_MODEL_OFF          0x0070u
+#define SH_MODEL_VISIBLE_MASK_OFF        0x0EE8u
+#define SH_WEAPON_SUBWEB_BASE_OFF        0x0204u
+#define SH_WEAPON_SUBWEB_MODE_STRIDE     0x0022u
+#define SH_WEAPON_SPIN_DEGS_OFF          0x0838u
+#define SH_WEAPON_SPIN_DPS_OFF           0x083Cu
+#define SH_WEAPON_PLAYER_OWNER_OFF       0x0860u
+#define SH_WEAPON_FIRE_MODE_OFF          0x08D4u
+#define SH_WEAPON_INIT_FIRE_MODE_OFF     0x08D8u
+#define SH_WEAPON_ZOOMED_OFF             0x14A0u
+#define SH_WEAPON_HEAT_GLOW_OFF          0x153Cu
+#define SH_WEAPON_HEAT_OFF               0x1540u
+#define SH_WEAPON_OVERHEAT_MS_OFF        0x1544u
+#define SH_WEAPON_COOLING_DELAY_OFF      0x1548u
+#define SH_WEAPON_PLAYED_INTRO_OFF       0x1555u
+#define SH_WEAPON_CHARGE_STATE_OFF       0x1760u
+#define SH_WEAPON_CHARGE_OFF             0x1768u
+#define SH_FIREPARMS_HOLOGRAM_OFF        0x01E2u
+#define SH_GIVE_ITEM_DECL_OFF            0x0CA8u
+#define SH_USEABLE_COMP_OWNER_PTR_OFF    0x0010u
+#define SH_USEABLE_COMP_DECL_OFF         0x0030u
+#define SH_ENTITY_EVENT_LINKS_OFF        0x0020u
 
 #ifdef __cplusplus
 }

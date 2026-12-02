@@ -119,6 +119,9 @@ typedef struct sh_node_prop_bag {
 void sh_node_prop_bag_free(sh_node_prop_bag *bag);
 /* Parse/overlay `sh_props = { ... }` from DOOM decl text into `bag`. Returns count parsed (>= 0). */
 int  sh_script_node_parse_props_decl(const char *decl_text, size_t len, sh_node_prop_bag *bag);
+/* Case-insensitive typed lookups in a property bag. Return 1 if found and compatible, 0 otherwise. */
+int  sh_node_prop_get_bool(const sh_node_prop_bag *bag, const char *name, int *out);
+int  sh_node_prop_get_int(const sh_node_prop_bag *bag, const char *name, int *out);
 
 /* Engine operations for custom multi-pin logic nodes (tests supply fakes). */
 typedef struct sh_script_logic_node_ops {
@@ -198,10 +201,15 @@ extern const uint8_t SH_SCRIPT_NODE_RELAY_PROLOGUE[SH_SCRIPT_RELAY_STOLEN];
  * nothing. Returns 1 when the Script node works on this executable, else 0 with one log line. Main thread. */
 int  sh_script_node_install(const sig_result *results, size_t count, const uint8_t *module_base);
 
-/* The Play gate of a map with scripts (main thread, in the build of the Play's level, before its spawns): read
- * the map's names from its JSON and commit the Relay DoAction detour once per session. json may be NULL when the
- * map could not be written: inputs then carry no node name and vars refuse every name. */
+/* The Play gate of a map (main thread, in the build of the Play's level, before its spawns): read
+ * the map's names and entity sh_props from its JSON and, when install_hooks is non-zero, commit
+ * the Relay/Logic_Fire detours once per session. json may be NULL when the map could not be written. */
 void sh_script_node_play_begin(const char *json, size_t len);
+void sh_script_node_play_begin_ex(const char *json, size_t len, int install_hooks);
+
+/* Read an entity's merged sh_props bag (parent decl defaults < instance decl < map JSON by uniqueId).
+ * Caller frees `out` with sh_node_prop_bag_free. Returns 1 if at least one property was found. */
+int  sh_script_node_entity_props(void *entity, sh_node_prop_bag *out);
 #endif
 
 #ifdef __cplusplus

@@ -268,6 +268,57 @@ static void relative_short_jcc_preserves_both_paths(void)
     VirtualFree(page, 0, MEM_RELEASE);
 }
 
+/* RIP-relative 32-bit immediate compare (83 3D disp32 00: cmp dword ptr [rip+disp32], 0), as in
+ * idHands::ShouldPlayIntroBringup: both ZF==1 and ZF==0 paths must survive the trampoline with all
+ * registers and RFLAGS preserved. */
+static void rip_cmp32_preserves_flags_and_registers(void)
+{
+    unsigned char *page = VirtualAlloc(NULL, 256, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    unsigned char *code = page + 32;
+    int32_t *flag = (int32_t *)(page + 192);
+    unsigned char original[32];
+    int baseline = hook_owned_count();
+    volatile int tag = 0;
+    CHECK(page != NULL); if (!page) return;
+    /* Prologue: 48 89 74 24 10 (5) + 57 (1) + 48 83 EC 20 (4) + 83 3D disp32 00 (7) = 17 bytes.
+     * Followed by: 74 06 (jz +6) + B8 63 00 00 00 (mov eax,99) + EB 04 (jmp +4) + 8B C1 (mov eax,ecx) + 03 C0 (add eax,eax)
+     * + 48 83 C4 20 (4) + 5F (1) + C3 (1). */
+    memcpy(original, "\x48\x89\x74\x24\x10\x57\x48\x83\xec\x20\x83\x3d", 12);
+    {
+        int32_t disp = (int32_t)((unsigned char *)flag - (code + 17));
+        memcpy(original + 12, &disp, 4);
+    }
+    original[16] = 0x00;
+    memcpy(original + 17, "\x74\x07\xb8\x63\x00\x00\x00\xeb\x04\x8b\xc1\x03\xc0\x48\x83\xc4\x20\x5f\xc3", 19);
+    memcpy(code, original, 36);
+    FlushInstructionCache(GetCurrentProcess(), page, 256);
+
+    *flag = 0;
+    CHECK(((scratch_fn)code)(21, &tag) == 42);
+    *flag = 1;
+    CHECK(((scratch_fn)code)(21, &tag) == 99);
+
+    CHECK(!hook_prepare_rip_cmp32(code, detour, 17, 0)); /* not 83 3D */
+    published_original = (scratch_fn)hook_prepare_rip_cmp32(code, detour, 17, 10);
+    CHECK(published_original != NULL);
+    if (published_original) {
+        CHECK(!memcmp(code, original, 36));
+        *flag = 0;
+        CHECK(published_original(21, &tag) == 42);
+        *flag = 1;
+        CHECK(published_original(21, &tag) == 99);
+        CHECK(hook_commit((void *)published_original) == B2_PATCH_OK);
+        *flag = 0;
+        CHECK(((scratch_fn)code)(21, &tag) == 1042);
+        *flag = 1;
+        CHECK(((scratch_fn)code)(21, &tag) == 1099);
+        CHECK(hook_unpatch((void *)published_original)); published_original = NULL;
+        CHECK(!memcmp(code, original, 36));
+    }
+    CHECK(hook_owned_count() == baseline);
+    VirtualFree(page, 0, MEM_RELEASE);
+}
+
 static void record_growth(void)
 {
     enum { count = 260 };
@@ -302,6 +353,7 @@ int main(void)
     relative_call_preserves_execution();
     relative_jcc_preserves_both_paths();
     relative_short_jcc_preserves_both_paths();
+    rip_cmp32_preserves_flags_and_registers();
     unsigned char *code = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     scratch_fn target = (scratch_fn)code;
     volatile int tag = 0;

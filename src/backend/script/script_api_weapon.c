@@ -12,6 +12,7 @@
 #include "../backend_log.h"
 #include "../hook.h"
 #include "script_api_reflect.h"
+#include "script_node.h"
 #endif
 
 static const sh_script_weapon_engine *g_we;
@@ -160,6 +161,210 @@ const char *sh_hands_state_name(int state_id)
 #define SH_WEAP_MAX_PENDING_TAKES     16
 #define SH_WEAP_PENDING_TAKE_TTL      300
 #define SH_SWAP_MAX_SUBMESHES         32
+#define SH_WEAP_MAX_INTRO_OVERRIDES   16
+#define SH_WEAP_INTRO_TTL_MS          3000u
+
+typedef struct sh_intro_override {
+    int         in_use;
+    void       *player;         /* NULL = wildcard player */
+    const void *weapon_decl;    /* NULL = match by weapon_name */
+    const void *bound_weapon;   /* bound idWeapon* on first ShouldPlayIntroBringup query */
+    char        weapon_name[256];
+    int         mode;           /* SH_INTRO_FORCE_ON or SH_INTRO_FORCE_OFF */
+    uint64_t    expires_ms;     /* 0 in pure mode -> no clock expiry */
+} sh_intro_override;
+
+static sh_intro_override g_intro_overrides[SH_WEAP_MAX_INTRO_OVERRIDES];
+static int               g_intro_override_count;
+
+static void recompute_intro_overrides(void)
+{
+    int i, n = 0;
+    for (i = 0; i < SH_WEAP_MAX_INTRO_OVERRIDES; i++) {
+        if (g_intro_overrides[i].in_use) n++;
+    }
+    g_intro_override_count = n;
+}
+
+static uint64_t intro_now_ms(void)
+{
+#ifndef SH_SCRIPT_PURE
+    return (uint64_t)GetTickCount64();
+#else
+    return 0;
+#endif
+}
+
+static int intro_name_matches(const char *armed, const char *actual)
+{
+    size_t al, bl;
+    if (!armed || !armed[0]) return 1;
+    if (!actual || !actual[0]) return 0;
+    if (!_stricmp(armed, actual)) return 1;
+    al = strlen(armed);
+    bl = strlen(actual);
+    if (bl > al && actual[bl - al - 1] == '/' && !_stricmp(actual + bl - al, armed)) return 1;
+    if (al > bl && armed[al - bl - 1] == '/' && !_stricmp(armed + al - bl, actual)) return 1;
+    return 0;
+}
+
+void sh_script_weapon_arm_intro(void *player, const void *weapon_decl, const char *weapon_name, int mode)
+{
+    int i, idx = -1;
+    uint64_t now = intro_now_ms();
+    if (mode != SH_INTRO_FORCE_ON && mode != SH_INTRO_FORCE_OFF) return;
+    for (i = 0; i < SH_WEAP_MAX_INTRO_OVERRIDES; i++) {
+        if (g_intro_overrides[i].in_use && now && g_intro_overrides[i].expires_ms &&
+            now >= g_intro_overrides[i].expires_ms) {
+            g_intro_overrides[i].in_use = 0;
+        }
+        if (g_intro_overrides[i].in_use && g_intro_overrides[i].player == player &&
+            ((weapon_decl && g_intro_overrides[i].weapon_decl == weapon_decl) ||
+             (weapon_name && weapon_name[0] && g_intro_overrides[i].weapon_name[0] &&
+              !_stricmp(g_intro_overrides[i].weapon_name, weapon_name)))) {
+            idx = i;
+            break;
+        }
+        if (!g_intro_overrides[i].in_use && idx < 0) idx = i;
+    }
+    if (idx < 0) idx = 0;
+    memset(&g_intro_overrides[idx], 0, sizeof g_intro_overrides[idx]);
+    g_intro_overrides[idx].in_use = 1;
+    g_intro_overrides[idx].player = player;
+    g_intro_overrides[idx].weapon_decl = weapon_decl;
+    if (weapon_name && weapon_name[0]) {
+        strncpy_s(g_intro_overrides[idx].weapon_name, sizeof g_intro_overrides[0].weapon_name,
+                  weapon_name, _TRUNCATE);
+    }
+    g_intro_overrides[idx].mode = mode;
+    g_intro_overrides[idx].expires_ms = now ? (now + SH_WEAP_INTRO_TTL_MS) : 0;
+    recompute_intro_overrides();
+}
+
+void sh_script_weapon_cancel_intro(void *player, const void *weapon_decl, const char *weapon_name)
+{
+    int i;
+    if (!g_intro_override_count) return;
+    for (i = 0; i < SH_WEAP_MAX_INTRO_OVERRIDES; i++) {
+        if (!g_intro_overrides[i].in_use) continue;
+        if (g_intro_overrides[i].player && player && g_intro_overrides[i].player != player) continue;
+        if (weapon_decl && g_intro_overrides[i].weapon_decl && g_intro_overrides[i].weapon_decl != weapon_decl)
+            continue;
+        if (weapon_name && weapon_name[0] && g_intro_overrides[i].weapon_name[0] &&
+            !intro_name_matches(g_intro_overrides[i].weapon_name, weapon_name))
+            continue;
+        g_intro_overrides[i].in_use = 0;
+    }
+    recompute_intro_overrides();
+}
+
+int sh_script_weapon_query_intro(void *player, const void *weapon, const void *weapon_decl, const char *weapon_name,
+                                 int played_intro, int *out_mode, int *out_first_hit)
+{
+    int i, best = -1;
+    uint64_t now = intro_now_ms();
+    if (out_first_hit) *out_first_hit = 0;
+    if (!g_intro_override_count) return 0;
+    for (i = 0; i < SH_WEAP_MAX_INTRO_OVERRIDES; i++) {
+        sh_intro_override *ov = &g_intro_overrides[i];
+        int wep_match = 0;
+        if (!ov->in_use) continue;
+        if (now && ov->expires_ms && now >= ov->expires_ms) {
+            ov->in_use = 0;
+            continue;
+        }
+        if (ov->player && player && ov->player != player) continue;
+        /* If an already-bound override sees a different weapon on the same player, retire it. */
+        if (ov->bound_weapon && weapon && ov->bound_weapon != weapon) {
+            if (!ov->player || !player || ov->player == player) {
+                ov->in_use = 0;
+            }
+            continue;
+        }
+        if (ov->weapon_decl && weapon_decl && ov->weapon_decl == weapon_decl) {
+            wep_match = 1;
+        } else if (ov->weapon_name[0] && weapon_name && weapon_name[0] &&
+                   intro_name_matches(ov->weapon_name, weapon_name)) {
+            wep_match = 1;
+        } else if (!ov->weapon_decl && !ov->weapon_name[0]) {
+            wep_match = 1;
+        }
+        if (!wep_match) continue;
+        if (best < 0 || (ov->player != NULL && g_intro_overrides[best].player == NULL)) {
+            best = i;
+        }
+    }
+    if (best >= 0) {
+        sh_intro_override *ov = &g_intro_overrides[best];
+        int mode = ov->mode;
+        int first = (ov->bound_weapon == NULL) ? 1 : 0;
+        if (mode == SH_INTRO_FORCE_ON && !first && played_intro) {
+            /* Engine has already started bringup_intro and latched playedIntroBringUp=1. */
+            ov->in_use = 0;
+            recompute_intro_overrides();
+            return 0;
+        }
+        if (first && weapon) {
+            ov->bound_weapon = weapon;
+            if (!ov->player && player) ov->player = player;
+        }
+        recompute_intro_overrides();
+        if (out_mode) *out_mode = mode;
+        if (out_first_hit) *out_first_hit = first;
+        return 1;
+    }
+    recompute_intro_overrides();
+    return 0;
+}
+
+int sh_script_weapon_consume_intro(void *player, const void *weapon_decl, const char *weapon_name, int *out_mode)
+{
+    int i, best = -1;
+    uint64_t now = intro_now_ms();
+    if (!g_intro_override_count) return 0;
+    for (i = 0; i < SH_WEAP_MAX_INTRO_OVERRIDES; i++) {
+        sh_intro_override *ov = &g_intro_overrides[i];
+        int wep_match = 0;
+        if (!ov->in_use) continue;
+        if (now && ov->expires_ms && now >= ov->expires_ms) {
+            ov->in_use = 0;
+            continue;
+        }
+        if (ov->player && player && ov->player != player) continue;
+        if (ov->weapon_decl && weapon_decl && ov->weapon_decl == weapon_decl) {
+            wep_match = 1;
+        } else if (ov->weapon_name[0] && weapon_name && weapon_name[0] &&
+                   intro_name_matches(ov->weapon_name, weapon_name)) {
+            wep_match = 1;
+        } else if (!ov->weapon_decl && !ov->weapon_name[0]) {
+            wep_match = 1;
+        }
+        if (!wep_match) continue;
+        if (best < 0 || (ov->player != NULL && g_intro_overrides[best].player == NULL)) {
+            best = i;
+        }
+    }
+    if (best >= 0) {
+        int mode = g_intro_overrides[best].mode;
+        g_intro_overrides[best].in_use = 0;
+        recompute_intro_overrides();
+        if (out_mode) *out_mode = mode;
+        return 1;
+    }
+    recompute_intro_overrides();
+    return 0;
+}
+
+void sh_script_weapon_clear_intro_overrides(void)
+{
+    memset(g_intro_overrides, 0, sizeof g_intro_overrides);
+    g_intro_override_count = 0;
+}
+
+int sh_script_weapon_intro_override_count(void)
+{
+    return g_intro_override_count;
+}
 
 typedef struct sh_swap_submesh_entry {
     char name[128];
@@ -521,6 +726,7 @@ void sh_script_weapon_reset(void)
     g_pending_take_count = 0;
     memset(g_pending_swaps, 0, sizeof g_pending_swaps);
     g_pending_swap_count = 0;
+    sh_script_weapon_clear_intro_overrides();
 }
 
 /* ======================================================== Lua methods */
@@ -715,8 +921,67 @@ static int l_give_weapon(lua_State *L)
     void *ply = check_player_weap(L, 1, "give_weapon");
     int is_game = 0;
     const char *def = sh_script_check_name(L, 2, "give_weapon", 1, &is_game);
+    int has_intro = 0, play_intro = 0;
+    int has_select = 0, want_select = 0;
+    int has_ammo = 0, ammo_val = 0;
+    int ok = 0;
     (void)is_game;
-    lua_pushboolean(L, (ply && g_we && g_we->give_weapon) ? g_we->give_weapon(ply, def) : 0);
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_istable(L, 3))
+            luaL_error(L, "give_weapon needs opts as a table, got %s", luaL_typename(L, 3));
+        lua_getfield(L, 3, "play_intro");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                luaL_error(L, "give_weapon needs opts.play_intro as a boolean");
+            has_intro = 1;
+            play_intro = lua_toboolean(L, -1) ? 1 : 0;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "select");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                luaL_error(L, "give_weapon needs opts.select as a boolean");
+            has_select = 1;
+            want_select = lua_toboolean(L, -1) ? 1 : 0;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "ammo");
+        if (!lua_isnil(L, -1)) {
+            double v;
+            if (!lua_isnumber(L, -1))
+                luaL_error(L, "give_weapon needs opts.ammo as a number");
+            v = lua_tonumber(L, -1);
+            if (v < 0.0 || v > 1000000.0)
+                luaL_error(L, "give_weapon needs opts.ammo between 0 and 1000000");
+            has_ammo = 1;
+            ammo_val = (int)v;
+        }
+        lua_pop(L, 1);
+    }
+    if (!has_select && has_intro && play_intro) want_select = 1;
+    if (ply && g_we && g_we->give_weapon) {
+        if (has_intro) {
+            sh_script_weapon_arm_intro(ply, NULL, def, play_intro ? SH_INTRO_FORCE_ON : SH_INTRO_FORCE_OFF);
+        }
+        ok = g_we->give_weapon(ply, def);
+        if (!ok && has_intro) {
+            sh_script_weapon_cancel_intro(ply, NULL, def);
+        }
+        if (ok) {
+            if (has_ammo) {
+                if (g_we->set_weapon_ammo_for)
+                    (void)g_we->set_weapon_ammo_for(ply, def, NULL, ammo_val);
+                else if (g_we->set_weapon_ammo)
+                    (void)g_we->set_weapon_ammo(ply, NULL, ammo_val);
+            }
+            if (want_select && g_we->select_weapon) {
+                (void)g_we->select_weapon(ply, def);
+            }
+        }
+    }
+    lua_pushboolean(L, ok);
     return 1;
 }
 
@@ -1173,6 +1438,9 @@ typedef void         *(*inv_get_item_fn)(void *inv, int index);
 typedef void         *(*wep_get_ammo_item_fn)(void *inv, const void *weapon_decl);
 typedef float         (*player_get_zoom_frac_fn)(void *player);
 typedef void          (*player_clear_zoom_fn)(void *player);
+typedef unsigned char (*hands_should_intro_fn)(void *hands, void *weapon);
+typedef void          (*give_item_do_action_fn)(void *action, void *activator);
+typedef unsigned char (*useable_item_give_fn)(void *comp, void *user, const void *item_entry);
 
 static select_weap_fn          g_fn_select;
 static init_for_fire_fn        g_fn_init_for_fire;
@@ -1190,11 +1458,18 @@ static inv_get_item_fn         g_fn_inv_get_item;
 static wep_get_ammo_item_fn    g_fn_wep_get_ammo_item;
 static player_get_zoom_frac_fn g_fn_player_get_zoom_frac;
 static player_clear_zoom_fn    g_fn_player_clear_zoom;
+static hands_should_intro_fn   g_fn_should_intro;
+static give_item_do_action_fn  g_fn_give_item_do_action;
+static useable_item_give_fn    g_fn_useable_item_give;
 
 static void *g_tramp_select;
 static void *g_tramp_init_for_fire;
+static void *g_tramp_should_intro;
+static void *g_tramp_give_item_do_action;
+static void *g_tramp_useable_wep_give;
 static int   g_select_hooked;
 static int   g_fire_hooked;
+static int   g_intro_hooks_attempted;
 
 static int av_only(unsigned long code)
 {
@@ -2158,6 +2433,397 @@ static unsigned char detour_init_for_fire(void *weapon, void *attacker, void *ta
     return orig(weapon, attacker, target, muzzlePos, muzzleAxis, fp);
 }
 
+static int hands_subweb_has_intro_node(const void *hands, const void *weapon, const void *wdecl)
+{
+    int fm = 0;
+    int16_t sw_idx = -1;
+    const uint8_t *web = NULL;
+    if (!hands || !weapon) return 0;
+    __try {
+        fm = *(const int *)((const uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF);
+        if (fm < 0 || fm > 7) fm = 0;
+        sw_idx = *(const int16_t *)((const uint8_t *)weapon + SH_WEAPON_SUBWEB_BASE_OFF +
+                                    (size_t)fm * SH_WEAPON_SUBWEB_MODE_STRIDE);
+        web = *(const uint8_t *const *)((const uint8_t *)hands + SH_HANDS_WEB_DECL_OFF);
+        if (web && sw_idx >= 0) {
+            int node_count = *(const int *)(web + 0x60u);
+            const uint8_t *const *nodes = *(const uint8_t *const *const *)(web + 0x58u);
+            const char *const *states = *(const char *const *const *)(web + 0x88u);
+            int state_count = *(const int *)(web + 0x90u);
+            if (nodes && states && node_count > 0 && node_count < 32768 && state_count > 0 && state_count < 4096) {
+                int i;
+                for (i = 0; i < node_count; i++) {
+                    const uint8_t *node = nodes[i];
+                    int16_t si, ti;
+                    if (!node) continue;
+                    si = *(const int16_t *)(node + 2);
+                    if (si != sw_idx) continue;
+                    ti = *(const int16_t *)(node + 4);
+                    if (ti >= 0 && ti < state_count && states[ti] && !_stricmp(states[ti], "bringup_intro")) {
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+        }
+        {
+            const uint8_t *sw_tbl = *(const uint8_t *const *)((const uint8_t *)hands + SH_HANDS_SUBWEB_TABLE_OFF);
+            if (sw_tbl && sw_idx >= 0 && (uint16_t)sw_idx < 0x8000u) {
+                uint16_t intro_node = *(const uint16_t *)(sw_tbl + (size_t)(uint16_t)sw_idx * SH_HANDS_SUBWEB_STRIDE +
+                                                          SH_HANDS_SUBWEB_INTRO_NODE_OFF);
+                return intro_node != 0xFFFFu ? 1 : 0;
+            }
+        }
+        if (wdecl) {
+            return (*(const uint8_t *)((const uint8_t *)wdecl + SH_DECL_WEAPON_USE_INTRO_OFF) != 0) ? 1 : 0;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+    return 0;
+}
+
+static unsigned char detour_should_play_intro_bringup(void *hands, void *weapon)
+{
+    hands_should_intro_fn orig = (hands_should_intro_fn)g_tramp_should_intro;
+    void *player = NULL;
+    const void *wdecl = NULL;
+    char wname[256] = "";
+    int played_intro = 0;
+    int mode = SH_INTRO_DEFAULT;
+    int first_hit = 0;
+
+    if (!g_intro_override_count || !hands || !weapon)
+        return orig(hands, weapon);
+
+    __try {
+        player = *(void *const *)((const uint8_t *)hands + SH_HANDS_OWNER_OFF);
+        wdecl = *(const void *const *)((const uint8_t *)weapon + 0x30u);
+        played_intro = (*(const uint8_t *)((const uint8_t *)weapon + SH_WEAPON_PLAYED_INTRO_OFF) != 0) ? 1 : 0;
+    } __except (av_only(GetExceptionCode())) {
+        player = NULL;
+        wdecl = NULL;
+        played_intro = 0;
+    }
+    (void)weapon_decl_name(weapon, wname, sizeof wname);
+
+    if (!sh_script_weapon_query_intro(player, weapon, wdecl, wname, played_intro, &mode, &first_hit))
+        return orig(hands, weapon);
+
+    if (mode == SH_INTRO_FORCE_OFF) {
+        __try {
+            uint8_t *flags = (uint8_t *)hands + SH_HANDS_FLAGS_INTRO_OFF;
+            *flags = (uint8_t)(*flags & (uint8_t)~0x40u);
+            *((uint8_t *)weapon + SH_WEAPON_PLAYED_INTRO_OFF) = 1u;
+        } __except (av_only(GetExceptionCode())) {
+            /* keep returning 0 */
+        }
+#ifdef SH_DIAG
+        if (first_hit) {
+            char msg[320];
+            _snprintf_s(msg, sizeof msg, _TRUNCATE, "SCRIPTS: weapon intro FORCE_OFF applied (%s)", wname);
+            backend_log(msg);
+        }
+#endif
+        return 0u;
+    }
+
+    if (mode == SH_INTRO_FORCE_ON) {
+        int has_intro_node = hands_subweb_has_intro_node(hands, weapon, wdecl);
+        if (has_intro_node && first_hit) {
+            __try {
+                *((uint8_t *)weapon + SH_WEAPON_PLAYED_INTRO_OFF) = 0u;
+            } __except (av_only(GetExceptionCode())) {
+                /* proceed */
+            }
+        }
+#ifdef SH_DIAG
+        if (first_hit) {
+            char msg[320];
+            _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                        "SCRIPTS: weapon intro FORCE_ON applied (%s, has_intro_node=%d)",
+                        wname, has_intro_node);
+            backend_log(msg);
+        }
+#endif
+        return has_intro_node ? 1u : 0u;
+    }
+
+    return orig(hands, weapon);
+}
+
+static void read_decl_name_ptr(const void *decl, char *out, size_t cap)
+{
+    const char *s = NULL;
+    if (!out || !cap) return;
+    out[0] = 0;
+    if (!decl) return;
+    __try {
+        s = sh_script_reflect_name_of(decl);
+        if (s && s[0]) strncpy_s(out, cap, s, _TRUNCATE);
+    } __except (av_only(GetExceptionCode())) {
+        out[0] = 0;
+    }
+}
+
+static void detour_give_item_do_action(void *action, void *activator)
+{
+    give_item_do_action_fn orig = (give_item_do_action_fn)g_tramp_give_item_do_action;
+    sh_node_prop_bag bag;
+    int has_intro = 0, play_intro = 0;
+    int has_ammo = 0, starting_ammo = -1;
+    const void *wdecl = NULL;
+    char wname[256] = "";
+    void *ply = NULL;
+
+    memset(&bag, 0, sizeof bag);
+    if (action && sh_script_node_entity_props(action, &bag)) {
+        has_intro = sh_node_prop_get_bool(&bag, "play_pickup_animation", &play_intro);
+        if (!has_intro) has_intro = sh_node_prop_get_bool(&bag, "play_intro", &play_intro);
+        has_ammo = sh_node_prop_get_int(&bag, "starting_ammo", &starting_ammo);
+    }
+    sh_node_prop_bag_free(&bag);
+
+    if (has_intro || (has_ammo && starting_ammo >= 0)) {
+        __try {
+            wdecl = *(const void *const *)((const uint8_t *)action + SH_GIVE_ITEM_DECL_OFF);
+        } __except (av_only(GetExceptionCode())) {
+            wdecl = NULL;
+        }
+        read_decl_name_ptr(wdecl, wname, sizeof wname);
+        if (activator && sh_script_api_kind(activator) == SH_SCRIPT_KIND_PLAYER) {
+            ply = activator;
+        }
+    }
+
+    if (has_intro && (wdecl || wname[0])) {
+        sh_script_weapon_arm_intro(ply, wdecl, wname, play_intro ? SH_INTRO_FORCE_ON : SH_INTRO_FORCE_OFF);
+#ifdef SH_DIAG
+        {
+            char msg[320];
+            _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                        "SCRIPTS: give_item armed intro=%d (%s)", play_intro, wname);
+            backend_log(msg);
+        }
+#endif
+    }
+
+    orig(action, activator);
+
+    if (has_ammo && starting_ammo >= 0 && ply && wname[0]) {
+        (void)we_set_weapon_ammo_for(ply, wname, NULL, starting_ammo);
+    }
+}
+
+static int scan_event_links_for_props(void *prop2, size_t list_off, int *has_intro, int *play_intro,
+                                      int *has_ammo, int *starting_ammo, int *out_count)
+{
+    void *el = NULL;
+    void **items = NULL;
+    int count = 0, i;
+    sh_node_prop_bag bag;
+
+    if (out_count) *out_count = 0;
+    if (!prop2) return 0;
+
+    __try {
+        el = *(void *const *)((const uint8_t *)prop2 + list_off);
+        if (el) {
+            items = *(void **const *)el;
+            count = *(const int *)((const uint8_t *)el + 8u);
+        }
+    } __except (av_only(GetExceptionCode())) {
+        el = NULL;
+        items = NULL;
+        count = 0;
+    }
+
+    if (out_count) *out_count = count;
+    if (!items || count <= 0 || count >= 64) return 0;
+
+    {
+        const sh_script_engine *eng = sh_script_api_engine();
+        for (i = 0; i < count; i++) {
+            void *linked = NULL;
+            __try { linked = items[i]; }
+            __except (av_only(GetExceptionCode())) { linked = NULL; }
+            if (!linked || (uintptr_t)linked < 0x10000u || ((uintptr_t)linked & 7u) != 0) continue;
+            /* eventLinks holds idEventReceiver* (which inherit idManagedClass: objectNumber at +0x08).
+             * Confirm linked is a live registered idEntity via spawn_id (+0x08) -> resolve == linked
+             * before reading entity decls (+0x6D0) or uniqueId so non-idEntity receivers never fault. */
+            if (!eng || !eng->spawn_id || !eng->resolve) continue;
+            {
+                uint32_t sid = eng->spawn_id(linked);
+                if (sid == SH_SCRIPT_SPAWN_ID_NONE || eng->resolve(sid) != linked) continue;
+            }
+            memset(&bag, 0, sizeof bag);
+            if (sh_script_node_entity_props(linked, &bag)) {
+                int hi = sh_node_prop_get_bool(&bag, "play_pickup_animation", play_intro);
+                if (!hi) hi = sh_node_prop_get_bool(&bag, "play_intro", play_intro);
+                if (hi) *has_intro = 1;
+                if (sh_node_prop_get_int(&bag, "starting_ammo", starting_ammo)) *has_ammo = 1;
+                sh_node_prop_bag_free(&bag);
+                if (*has_intro || *has_ammo) return 1;
+            } else {
+                sh_node_prop_bag_free(&bag);
+            }
+        }
+    }
+    return 0;
+}
+
+static int read_pickup_spawner_props(void *prop2, int *has_intro, int *play_intro,
+                                     int *has_ammo, int *starting_ammo, int *out_n20, int *out_n28)
+{
+    sh_node_prop_bag bag;
+    *has_intro = 0;
+    *play_intro = 0;
+    *has_ammo = 0;
+    *starting_ammo = -1;
+    if (out_n20) *out_n20 = 0;
+    if (out_n28) *out_n28 = 0;
+    if (!prop2) return 0;
+
+    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF, has_intro, play_intro,
+                                   has_ammo, starting_ammo, out_n20)) {
+        return 1;
+    }
+    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF + 8u, has_intro, play_intro,
+                                   has_ammo, starting_ammo, out_n28)) {
+        return 1;
+    }
+
+    {
+        const sh_script_engine *eng = sh_script_api_engine();
+        uint32_t psid = (eng && eng->spawn_id) ? eng->spawn_id(prop2) : SH_SCRIPT_SPAWN_ID_NONE;
+        if (psid == SH_SCRIPT_SPAWN_ID_NONE || !eng->resolve || eng->resolve(psid) != prop2) return 0;
+    }
+
+    memset(&bag, 0, sizeof bag);
+    if (sh_script_node_entity_props(prop2, &bag)) {
+        int hi = sh_node_prop_get_bool(&bag, "play_pickup_animation", play_intro);
+        if (!hi) hi = sh_node_prop_get_bool(&bag, "play_intro", play_intro);
+        if (hi) *has_intro = 1;
+        if (sh_node_prop_get_int(&bag, "starting_ammo", starting_ammo)) *has_ammo = 1;
+        sh_node_prop_bag_free(&bag);
+        return (*has_intro || *has_ammo) ? 1 : 0;
+    }
+    sh_node_prop_bag_free(&bag);
+    return 0;
+}
+
+static unsigned char detour_useable_item_give_inventory(void *comp, void *user, const void *item_entry)
+{
+    useable_item_give_fn orig = (useable_item_give_fn)g_tramp_useable_wep_give;
+    void *prop2 = NULL;
+    const void *wdecl = NULL;
+    char wname[256] = "";
+    int has_intro = 0, play_intro = 0;
+    int has_ammo = 0, starting_ammo = -1;
+    int n20 = 0, n28 = 0;
+    unsigned char ok;
+
+    if (comp && user && item_entry) {
+        const sh_script_engine *eng = sh_script_api_engine();
+        uint32_t owner_sid = 0;
+        __try {
+            owner_sid = *(const uint32_t *)((const uint8_t *)comp + 0x08u);
+            prop2 = *(void *const *)((const uint8_t *)comp + SH_USEABLE_COMP_OWNER_PTR_OFF);
+            wdecl = *(const void *const *)item_entry;
+        } __except (av_only(GetExceptionCode())) {
+            owner_sid = 0;
+            prop2 = NULL;
+            wdecl = NULL;
+        }
+        if (!prop2 && owner_sid && owner_sid != 0x1FFFFFEu && eng && eng->resolve) {
+            prop2 = eng->resolve(owner_sid);
+        }
+        read_decl_name_ptr(wdecl, wname, sizeof wname);
+        if (prop2 && wdecl &&
+            read_pickup_spawner_props(prop2, &has_intro, &play_intro, &has_ammo, &starting_ammo, &n20, &n28)) {
+            if (has_intro && (wdecl || wname[0])) {
+                sh_script_weapon_arm_intro(user, wdecl, wname,
+                                           play_intro ? SH_INTRO_FORCE_ON : SH_INTRO_FORCE_OFF);
+            }
+        }
+#ifdef SH_DIAG
+        if (has_intro || has_ammo || (wname[0] && strstr(wname, "weapon/"))) {
+            char msg[384];
+            _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                        "SCRIPTS: pickup give_inv sid=0x%x prop2=%p n20=%d n28=%d has_intro=%d play=%d (%s)",
+                        (unsigned)owner_sid, prop2, n20, n28, has_intro, play_intro, wname);
+            backend_log(msg);
+        }
+#endif
+    }
+
+    ok = orig(comp, user, item_entry);
+
+    if (!ok && has_intro) {
+        sh_script_weapon_cancel_intro(user, wdecl, wname);
+    } else if (ok && has_ammo && starting_ammo >= 0 && user && wname[0]) {
+        (void)we_set_weapon_ammo_for(user, wname, NULL, starting_ammo);
+    }
+    return ok;
+}
+
+void sh_script_weapon_play_begin(void)
+{
+    sh_script_weapon_clear_intro_overrides();
+    if (g_intro_hooks_attempted) return;
+    g_intro_hooks_attempted = 1;
+
+    if (g_fn_should_intro) {
+        g_tramp_should_intro = hook_prepare_rip_cmp32((void *)g_fn_should_intro,
+                                                      (void *)detour_should_play_intro_bringup,
+                                                      SH_WEAP_SHOULD_INTRO_STOLEN,
+                                                      SH_WEAP_SHOULD_INTRO_CMP_OFF);
+        if (g_tramp_should_intro && hook_commit(g_tramp_should_intro) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon ShouldPlayIntroBringup hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: weapon ShouldPlayIntroBringup hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_should_intro) {
+                hook_unpatch(g_tramp_should_intro);
+                g_tramp_should_intro = NULL;
+            }
+        }
+    }
+    if (g_fn_give_item_do_action) {
+        g_tramp_give_item_do_action = hook_prepare((void *)g_fn_give_item_do_action,
+                                                   (void *)detour_give_item_do_action,
+                                                   SH_WEAP_GIVE_ITEM_STOLEN);
+        if (g_tramp_give_item_do_action && hook_commit(g_tramp_give_item_do_action) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon GiveItem::DoAction hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: weapon GiveItem::DoAction hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_give_item_do_action) {
+                hook_unpatch(g_tramp_give_item_do_action);
+                g_tramp_give_item_do_action = NULL;
+            }
+        }
+    }
+    if (g_fn_useable_item_give) {
+        g_tramp_useable_wep_give = hook_prepare((void *)g_fn_useable_item_give,
+                                                (void *)detour_useable_item_give_inventory,
+                                                SH_WEAP_USEABLE_GIVE_STOLEN);
+        if (g_tramp_useable_wep_give && hook_commit(g_tramp_useable_wep_give) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon UseableItemComponent::GiveInventoryItem hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: weapon UseableItemComponent::GiveInventoryItem hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_useable_wep_give) {
+                hook_unpatch(g_tramp_useable_wep_give);
+                g_tramp_useable_wep_give = NULL;
+            }
+        }
+    }
+}
+
 static void want_select_hook(void)
 {
     if (g_select_hooked || !g_fn_select) return;
@@ -2242,6 +2908,12 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_fn_player_get_zoom_frac = (player_get_zoom_frac_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_CLEAR_ZOOM], &r) == SIG_OK)
         g_fn_player_clear_zoom = (player_clear_zoom_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SHOULD_PLAY_INTRO], &r) == SIG_OK)
+        g_fn_should_intro = (hands_should_intro_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GIVE_ITEM_DO_ACTION], &r) == SIG_OK)
+        g_fn_give_item_do_action = (give_item_do_action_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV], &r) == SIG_OK)
+        g_fn_useable_item_give = (useable_item_give_fn)r.addr;
 
     sh_script_weapon_set_engine(&k_weap_engine);
     sh_script_weapon_register();

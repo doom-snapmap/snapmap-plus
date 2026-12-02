@@ -4518,7 +4518,54 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var entityPropsSyncing = false;
   var logicNodeSchemas = {};
 
-  function lookupLogicNodeSchema(inherit) {
+  var BUILTIN_ENTITY_PROP_SCHEMAS = {
+    give_weapon: {
+      label: 'Give Weapon',
+      description: 'Configure how this action grants the weapon to the player.',
+      properties: [
+        {
+          key: 'play_pickup_animation',
+          label: 'Play Pickup Animation',
+          type: 'bool',
+          defaultValue: false,
+          description: 'Play the weapon\'s first-time pickup intro animation when granted, if the weapon defines one.'
+        },
+        {
+          key: 'starting_ammo',
+          label: 'Starting Ammo',
+          type: 'int',
+          min: -1,
+          max: 9999,
+          defaultValue: -1,
+          description: 'Override ammo granted with this weapon (-1 keeps the weapon default).'
+        }
+      ]
+    },
+    weapon_pickup: {
+      label: 'Weapon Pickup',
+      description: 'Shared Weapon archetype properties applied when a player collects this pickup.',
+      properties: [
+        {
+          key: 'play_pickup_animation',
+          label: 'Play Pickup Animation',
+          type: 'bool',
+          defaultValue: false,
+          description: 'Play the weapon\'s first-time pickup intro animation when picked up, if the weapon defines one.'
+        },
+        {
+          key: 'starting_ammo',
+          label: 'Starting Ammo',
+          type: 'int',
+          min: -1,
+          max: 9999,
+          defaultValue: -1,
+          description: 'Override ammo given when picked up (-1 keeps the weapon default).'
+        }
+      ]
+    }
+  };
+
+  function lookupLogicNodeSchema(inherit, declText) {
     if (!inherit) return null;
     if (logicNodeSchemas[inherit]) return logicNodeSchemas[inherit];
     var lower = String(inherit).toLowerCase();
@@ -4526,6 +4573,20 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (Object.prototype.hasOwnProperty.call(logicNodeSchemas, k) && k.toLowerCase() === lower) {
         return logicNodeSchemas[k];
       }
+    }
+    if (lower === 'snapmaps/action/player/give_weapon' || lower === 'snapmaps/action/player/give_inventory_item') {
+      return BUILTIN_ENTITY_PROP_SCHEMAS.give_weapon;
+    }
+    if (lower.indexOf('snapmaps/pickups/weapons/') === 0) {
+      return BUILTIN_ENTITY_PROP_SCHEMAS.weapon_pickup;
+    }
+    var txt = typeof declText === 'string' ? declText : '';
+    if (/\bspawnerEntityPair\b/.test(txt) && /\buseableComponentDecl\b/.test(txt) &&
+        (lower.indexOf('mods/') === 0 || lower.indexOf('weapon') >= 0 || /"weapon\//i.test(txt))) {
+      return BUILTIN_ENTITY_PROP_SCHEMAS.weapon_pickup;
+    }
+    if (/\bpickupBecomesUsedEvent\s*=\s*true\b/.test(txt) && /\buseableComponentDecl\b/.test(txt)) {
+      return BUILTIN_ENTITY_PROP_SCHEMAS.weapon_pickup;
     }
     return null;
   }
@@ -4537,7 +4598,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!host || typeof SnapmapTypedInspector === 'undefined') return;
     var declText = document.getElementById('declText').value;
     var inherit = document.getElementById('fInherit').value;
-    var schemaObj = lookupLogicNodeSchema(inherit);
+    var schemaObj = lookupLogicNodeSchema(inherit, declText);
     var schemaFields = schemaObj ? (Array.isArray(schemaObj) ? schemaObj : schemaObj.properties) : null;
     var extracted = SnapmapTypedInspector.declProps.extractShProps(declText, schemaFields);
     if (intro) {

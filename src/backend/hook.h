@@ -30,6 +30,11 @@ void *hook_prepare_relative_call(void *target, void *detour, size_t stolen, size
  * inverse short jump over an absolute jump to the same target. A jump into the stolen interval is refused. */
 void *hook_prepare_relative_jcc(void *target, void *detour, size_t stolen, size_t jcc_offset);
 
+/* Expand one caller-verified 7-byte RIP-relative 32-bit immediate compare (83 3D disp32 imm8:
+ * cmp dword ptr [rip+disp32], imm8) at cmp_offset using push rax / mov rax, imm64 / cmp [rax], imm8 / pop rax.
+ * Preserves all registers and RFLAGS. */
+void *hook_prepare_rip_cmp32(void *target, void *detour, size_t stolen, size_t cmp_offset);
+
 /* Publish the trampoline in the detour's original callback BEFORE committing; the prologue is written with
  * every other thread suspended and outside it. A failed commit is removed or retried (FAIL_ROLLBACK: removed). */
 sh_patch_status hook_commit(void *tramp);
