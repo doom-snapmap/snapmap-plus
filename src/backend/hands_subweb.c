@@ -679,12 +679,13 @@ void sh_hs_requests_free(char **requests, int count)
  * search follows edges only, so a subWeb no edge reaches is never drawn and one with no
  * edge out is never put away. A fragment cannot write these itself: it does not know
  * which other subWebs the composed web holds. */
-#define HS_NODE_BRINGDOWN "bringdown"
-#define HS_NODE_BRINGUP   "bringup"
-#define HS_NODE_INTRO     "bringup_intro"
+#define HS_NODE_BRINGDOWN  "bringdown"
+#define HS_NODE_BRINGUP    "bringup"
+#define HS_NODE_INTRO      "bringup_intro"
+#define HS_NODE_MOD_SELECT "generic_unhide_mod_select"
 
 typedef struct hs_switch_info {
-    int    has_bringdown, has_bringup, has_intro;
+    int    has_bringdown, has_bringup, has_intro, has_mod_select;
     int    bd_has_edges;    /* the bringdown node has an edges block */
     size_t bd_insert;       /* offset of the '}' closing that edges block, or the node when it has none */
     char **targets;         /* "<toState>\n<toSubWeb>" of the cross-subWeb edges bringdown already has */
@@ -774,6 +775,7 @@ static int hs_scan_switch(const char *text, size_t start, size_t end, hs_switch_
             if (!hs_skip_block(&lx, &node_close)) return 1;
             if (name.n == strlen(HS_NODE_BRINGUP) && !_strnicmp(name.p, HS_NODE_BRINGUP, name.n)) out->has_bringup = 1;
             if (name.n == strlen(HS_NODE_INTRO) && !_strnicmp(name.p, HS_NODE_INTRO, name.n)) out->has_intro = 1;
+            if (name.n == strlen(HS_NODE_MOD_SELECT) && !_strnicmp(name.p, HS_NODE_MOD_SELECT, name.n)) out->has_mod_select = 1;
             is_bringdown = name.n == strlen(HS_NODE_BRINGDOWN) && !_strnicmp(name.p, HS_NODE_BRINGDOWN, name.n);
             if (!is_bringdown || out->has_bringdown) continue;
             out->has_bringdown = 1;
@@ -830,6 +832,10 @@ static int hs_put_switch_pair(sh_text_buf *b, const hs_switch_info *from,
     }
     if (to->has_intro && !hs_switch_has_target(from, HS_NODE_INTRO, to_name)) {
         hs_put_switch_edge(b, HS_NODE_INTRO, to_name);
+        n++;
+    }
+    if (to->has_mod_select && !hs_switch_has_target(from, HS_NODE_MOD_SELECT, to_name)) {
+        hs_put_switch_edge(b, HS_NODE_MOD_SELECT, to_name);
         n++;
     }
     return n;

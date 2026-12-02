@@ -176,6 +176,14 @@ static int at_is_fp_hands_root(const char *name)
     return sh_path_eq(name, "player/fp_hands.md6") || sh_path_eq(name, "player/fp_hands_d1.md6");
 }
 
+static int at_is_mp_player_body_root(const char *name)
+{
+    if (!name || !name[0]) return 0;
+    return sh_path_eq(name, "zion/characters/humans/mp_male/mp_uac_striker.md6")
+        || sh_path_eq(name, "zion/characters/humans/mp_male/mp_xray.md6")
+        || sh_path_eq(name, "zion/characters/humans/mp_male/player_snapeditor.md6");
+}
+
 static const void *at_root_of(const void *model, sh_ce_parent_fn parent, void *context)
 {
     const void *cur = model, *p = NULL;
@@ -201,5 +209,6 @@ int sh_at_host_matches(const void *carrier, const void *model,
     if (!c_root || !m_root) return 0;
     c_name = name(context, c_root);
     m_name = name(context, m_root);
-    return at_is_fp_hands_root(c_name) && at_is_fp_hands_root(m_name);
+    return (at_is_fp_hands_root(c_name) && at_is_fp_hands_root(m_name))
+        || (at_is_mp_player_body_root(c_name) && at_is_mp_player_body_root(m_name));
 }

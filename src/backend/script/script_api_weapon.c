@@ -1364,6 +1364,8 @@ static int we_hands_clear_action(void *player)
     return ok;
 }
 
+static int we_hands_state(void *player, sh_hands_state_info *out);
+
 static int we_hands_play_action(void *player, const sh_hands_action_req *req)
 {
     uint8_t *hands = player_hands_ptr(player);
@@ -1384,8 +1386,21 @@ static int we_hands_play_action(void *player, const sh_hands_action_req *req)
             }
         } else if (req->kind == SH_HANDS_REQ_ANIMWEB_STATE) {
             if (g_fn_hands_web_change && req->subweb && req->state) {
-                ok = g_fn_hands_web_change(hands + SH_HANDS_WEB_OFF, req->subweb, req->state,
-                                           req->flags, req->blend_frames, 0) ? 1 : 0;
+                const char *sw = req->subweb;
+                sh_hands_state_info st;
+                if (!sw[0] || (sw[0] == '*' && !sw[1])) {
+                    memset(&st, 0, sizeof st);
+                    if (we_hands_state(player, &st) && st.subweb[0]) sw = st.subweb;
+                    else sw = NULL;
+                }
+                if (sw && sw[0]) {
+                    ok = g_fn_hands_web_change(hands + SH_HANDS_WEB_OFF, sw, req->state,
+                                               req->flags, req->blend_frames, 0) ? 1 : 0;
+                }
+                if (!ok && !_stricmp(req->state, "generic_unhide_mod_select") && g_fn_hands_set_action) {
+                    g_fn_hands_set_action(hands, "script", 0, 11); /* fallback: HANDSACTION_BRINGUP */
+                    ok = 1;
+                }
             }
         }
     } __except (av_only(GetExceptionCode())) {
