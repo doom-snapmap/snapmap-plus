@@ -115,6 +115,20 @@ static player_3p_slot *find_3p_slot(void *player, int create)
     return &g_3p_slots[free_idx];
 }
 
+int sh_script_player_crouch_state(void *player, int *value)
+{
+    return g_pe && g_pe->is_crouching && g_pe->is_crouching(player, value);
+}
+
+int sh_script_player_ground_speed(void *player, int *ground, float *speed)
+{
+    float v[3];
+    if (!g_pe || !g_pe->is_on_ground || !g_pe->get_velocity ||
+        !g_pe->is_on_ground(player, ground) || !g_pe->get_velocity(player, v)) return 0;
+    *speed = sqrtf(v[0] * v[0] + v[1] * v[1]);
+    return isfinite(*speed);
+}
+
 void sh_script_player_set_engine(const sh_script_player_engine *engine)
 {
     g_pe = engine;
@@ -1429,12 +1443,17 @@ static void want_3p_hooks(void)
 
 /* ---- FilterUserCmd detour -> on.player_input(player, cmd) ---- */
 
+static void (*g_move_command_observer)(void *, int);
+
 static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
 
 static void detour_filter_ucmd(void *player, uint8_t *cmd)
 {
     ((filter_ucmd_fn)g_tramp_filter)(player, cmd);
-    if (!cmd || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
+    if (!cmd) return;
+    if (g_move_command_observer) g_move_command_observer(player, !cmd[SH_UCMD_INHIBITED_OFF] &&
+                         (cmd[SH_UCMD_FORWARD_OFF] || cmd[SH_UCMD_RIGHT_OFF]));
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
     {
         sh_script_handle ply_h = handle_for_player(player);
         int forward = 0, right = 0, up = 0, inhibited = 0;
@@ -1517,6 +1536,13 @@ static void want_input_hook(void)
         hook_unpatch(g_tramp_filter);
         g_tramp_filter = NULL;
     }
+}
+
+int sh_script_player_observe_move_command(void (*observer)(void *, int))
+{
+    want_input_hook();
+    if (g_filter_hooked) g_move_command_observer = observer;
+    return g_filter_hooked;
 }
 
 static void want_move_hook(void)

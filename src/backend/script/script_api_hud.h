@@ -175,7 +175,6 @@ extern const sig_entry SH_HUD_SIGNATURES[];
 /* Offset in idGameLocal of Play's idRenderWorldLocal* (identical VK & GL; sdk_runtime.c). */
 #define SH_HUD_GAME_RENDER_WORLD_OFF  0x285BF0u
 /* idGameLocal::GetLocalPlayer vtable offset (verified in idPlayerHud::InternalUpdate). */
-#define SH_HUD_GAME_LOCAL_PLAYER_VT   0x328u
 
 #ifdef __cplusplus
 }

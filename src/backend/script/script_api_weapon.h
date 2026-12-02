@@ -57,8 +57,9 @@ typedef struct sh_hands_action_req {
     int         custom_weapon_anim; /* idHands::PlayCustomAnim arg 2 */
     const char *subweb;             /* idAnimator_AnimWeb::ChangeState subweb */
     const char *state;              /* idAnimator_AnimWeb::ChangeState state */
-    int         flags;              /* ChangeState flags (default 0) */
-    int         blend_frames;       /* ChangeState blend frames (default -1) */
+    int         flags;              /* interruptPath_t; legacy Lua name flags */
+    int         blend_frames;       /* interruptBlend_t; legacy Lua name blend_frames */
+    int         hold_state;         /* request owns the subsequent transition */
 } sh_hands_action_req;
 
 typedef struct sh_hands_state_info {
@@ -73,11 +74,45 @@ typedef struct sh_weapon_ammo_info {
     int count;     /* current ammo count */
     int max_count; /* max capacity of that ammo item */
     int reserve;   /* reserve pool count (or same as count when single-pool) */
+    int separate_reserve; /* independent storage, even when the two counts match */
 } sh_weapon_ammo_info;
+
+typedef void *(*sh_weapon_find_item_fn)(void *inventory, const void *decl);
+typedef int (*sh_weapon_clip_size_fn)(void *weapon, int mode);
+
+/* Bound a newly granted weapon's independent clip items to their native effective
+ * capacities. A pre-existing weapon or a failed acquisition changes no ammo. */
+void sh_weapon_finish_acquisition(void *before, void *weapon, void *inventory,
+                                  sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size);
+
+typedef void (*sh_weapon_reload_fn)(void *weapon, int mode, void *inventory);
+typedef int (*sh_weapon_reload_amount_fn)(void *weapon);
+typedef int (*sh_weapon_authored_pair_fn)(const void *weapon_decl, const void *ammo_decl);
+
+typedef struct {
+    const void *decl;
+    int count, count_specifier, rand_count;
+    unsigned char force_count;
+    unsigned char pad[3];
+} sh_weapon_pickup_entry;
+
+typedef unsigned char (*sh_weapon_pickup_gate_fn)(void *component, void *actor);
+int sh_weapon_pickup_alternate(const void *component, void *equipped, void *inventory,
+                               sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
+                               sh_weapon_authored_pair_fn same_mod, sh_weapon_pickup_entry *out);
+unsigned char sh_weapon_pickup_gate(void *component, void *actor, const sh_weapon_pickup_entry *entry,
+                                    sh_weapon_pickup_gate_fn original);
+
+/* Run the accepted native reload. When both items survive with unchanged counts,
+ * complete the transfer only for an independent magazine and ammo from the same mod. */
+void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapon_reload_fn original,
+                              sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
+                              sh_weapon_reload_amount_fn reload_amount, sh_weapon_authored_pair_fn authored_pair);
 
 typedef struct sh_weapon_state_info {
     char  weapon[256];      /* active weapon decl name, or "" */
     int   fire_mode;        /* 0 = primary, 1 = secondary */
+    int   shot_count;       /* successful native shots in this fire mode, -1 if unavailable */
     int   zoomed;           /* 1 while weapon zoom is active */
     float zoom_fraction;    /* player zoom fraction (0..1) */
     float heat;             /* current weapon heat */
@@ -89,6 +124,17 @@ typedef struct sh_weapon_state_info {
     float spin_degs;        /* barrel spin angle in degrees */
     float spin_dps;         /* barrel spin rate in degrees per second */
 } sh_weapon_state_info;
+
+/* The two 28-byte idInterpolate<float, gameTime_t> tracks on each player. */
+typedef struct sh_zoom_track {
+    int start, duration;
+    float inverse, from, to;
+    int sampled;
+    float value;
+} sh_zoom_track;
+
+int sh_weapon_retime_zoom(sh_zoom_track *fov, sh_zoom_track *blend, int now,
+                          int enter_ms, int exit_ms);
 
 typedef struct sh_script_weapon_engine {
     int (*active_weapon)(void *player, char *out, size_t cap);
@@ -104,6 +150,7 @@ typedef struct sh_script_weapon_engine {
     int (*swap_weapon_variant)(void *player, const char *decl_name, int instant, int give, int take_old);
     int (*weapon_muzzle_pos)(void *player, int slot, float out_pos[3], float out_fwd[3]);
     int (*weapon_state)(void *player, sh_weapon_state_info *out);
+    int (*retime_weapon_zoom)(void *player, int enter_ms, int exit_ms);
     int (*remove_weapon)(void *player, const char *decl_name, void *decl_ptr);
     int (*has_weapon)(void *player, const char *decl_name);
     int (*weapons)(void *player, char out[][256], int max_weapons);
@@ -111,6 +158,7 @@ typedef struct sh_script_weapon_engine {
     int (*has_perk)(void *player, const char *decl_name);
     int (*perk_active)(void *player, const char *decl_name);
     int (*weapon_spin_impulse)(void *player, float dps, float target_degs_delta);
+    int (*weapon_magazine)(void *player, int *loaded, int *capacity, int *reserve);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
@@ -191,11 +239,51 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_HANDS_SHOULD_PLAY_INTRO,
     SH_WEAP_SIG_GIVE_ITEM_DO_ACTION,
     SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV,
+    SH_WEAP_SIG_GET_CLIP_SIZE,
+    SH_WEAP_SIG_RELOAD_FOR_MODE,
+    SH_WEAP_SIG_AMMO_PER_RELOAD,
+    SH_WEAP_SIG_TRACER_MANAGER_ADD,
+    SH_WEAP_SIG_RENDER_TRACER_ADD,
+    SH_WEAP_SIG_PICKUP_VTABLE,
+    SH_WEAP_SIG_HANDS_CAN_ZOOM,
+    SH_WEAP_SIG_PLAYER_SPREAD,
+    SH_WEAP_SIG_UPDATE_SPREAD,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
 
 /* Verified build 13954591 detour windows (both renderers). */
+#define SH_WEAP_TRACER_MANAGER_OFF       0x988u
+#define SH_WEAP_TRACER_CATCHUP_OFF       0x150u
+#define SH_WEAP_TRACER_MANAGER_STOLEN    15
+#define SH_WEAP_RENDER_TRACER_STOLEN     14
+#define SH_WEAP_RENDER_TRACER_CMP_OFF    4
+
+int sh_weapon_first_person_tracer_owner(const void *manager, const void *weapon,
+                                       const void *local_player, const void *first_person_player);
+const void *sh_weapon_tracer_scope(const void *hidden_model);
+int sh_weapon_submit_tracer_model(const void *model);
+
+/* Names have already passed the owning script's resource-name resolver. */
+int sh_weapon_set_tracer_visibility(const char *name, int visible);
+int sh_weapon_hides_tracers(const char *name);
+void sh_weapon_clear_tracer_visibility(const char *salt);
+
+#define SH_WEAP_UPDATE_SPREAD_STOLEN 14
+float sh_weapon_motion_step(float prior, int ticks, int return_ticks, float rate, float threshold,
+                            float speed_ratio, int moving, int ground, int full_zoom, int shots, float shot_fraction);
+#define SH_WEAP_SPREAD_STOLEN    17
+#define SH_WEAP_SPREAD_CMP_OFF   10
+typedef struct {
+    int start, duration;
+    float inverse, from, to;
+    int sample;
+    float value;
+} sh_weapon_spread_curve;
+void sh_weapon_spread_return(sh_weapon_spread_curve *kick, float full_range, int full_ticks);
+float sh_weapon_spread_value(float result, float base, float kick, float pose_min,
+                            float standing_range, float pose_range);
+
 #define SH_WEAP_SELECT_STOLEN            14
 #define SH_WEAP_UPDATE_STOLEN            19
 #define SH_WEAP_INIT_FOR_FIRE_STOLEN     14
@@ -203,6 +291,11 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 #define SH_WEAP_SHOULD_INTRO_CMP_OFF     10
 #define SH_WEAP_GIVE_ITEM_STOLEN         16
 #define SH_WEAP_USEABLE_GIVE_STOLEN      15
+#define SH_WEAP_RELOAD_STOLEN            15
+#define SH_WEAP_HANDS_CAN_ZOOM_STOLEN    16
+
+int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char *node,
+                                const char *decl_name, int looping, int blended, const char *zoom_state);
 
 /* Verified build 13954591 struct offsets (identical on Vulkan and OpenGL). */
 #define SH_PLAYER_ZOOM_FLAGS_OFF         0x0CE46u
@@ -242,6 +335,7 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 #define SH_WEAPON_PLAYER_OWNER_OFF       0x0860u
 #define SH_WEAPON_FIRE_MODE_OFF          0x08D4u
 #define SH_WEAPON_INIT_FIRE_MODE_OFF     0x08D8u
+#define SH_WEAPON_RELOAD_STATES_OFF      0x0900u
 #define SH_WEAPON_ZOOMED_OFF             0x14A0u
 #define SH_WEAPON_HEAT_GLOW_OFF          0x153Cu
 #define SH_WEAPON_HEAT_OFF               0x1540u

@@ -353,6 +353,7 @@ static int w_ammo(void *e, const char *ammo_name, sh_weapon_ammo_info *out)
         out->count = f->clip_ammo;
         out->max_count = f->clip_max;
         out->reserve = f->reserve_ammo;
+        out->separate_reserve = 1;
         return 1;
     }
     if (!_stricmp(ammo_name, "reserve")) {
@@ -368,6 +369,16 @@ static int w_ammo(void *e, const char *ammo_name, sh_weapon_ammo_info *out)
         return 1;
     }
     return 0;
+}
+
+static int w_magazine(void *e, int *loaded, int *capacity, int *reserve)
+{
+    fake_ent *f = (fake_ent *)e;
+    if (!f || f->clip_max <= 0) return 0;
+    *loaded = f->clip_ammo;
+    *capacity = f->clip_max;
+    *reserve = f->reserve_ammo;
+    return 1;
 }
 
 static int w_set_ammo(void *e, const char *ammo_name, int amount)
@@ -468,6 +479,7 @@ static void init_fake_world(void)
     g_ents[0].muzzle_pos[0] = 28.0f; g_ents[0].muzzle_pos[1] = -6.0f; g_ents[0].muzzle_pos[2] = 56.0f;
     g_ents[0].muzzle_fwd[0] = 1.0f;  g_ents[0].muzzle_fwd[1] = 0.0f;  g_ents[0].muzzle_fwd[2] = 0.0f;
     g_ents[0].weap_state.fire_mode = 1;
+    g_ents[0].weap_state.shot_count = 17;
     g_ents[0].weap_state.zoomed = 1;
     g_ents[0].weap_state.zoom_fraction = 0.75f;
     g_ents[0].weap_state.heat = 0.45f;
@@ -544,6 +556,21 @@ static const char *k_c_api_script =
     "on.map_start(function()\n"
     "    local ply = players()[1]\n"
     "    assert(ply ~= nil)\n"
+    "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
+    "    assert(set_first_person_weapon_tracers('weapon/player/custom', false))\n"
+    "    assert(set_first_person_weapon_tracers('weapon/player/other', false))\n"
+    "    assert(set_weapon_spread_response('weapon/player/custom', 2.75, 240))\n"
+    "    assert(set_weapon_spread_response('weapon/player/custom', 2.75, 240, 4, 11/190))\n"
+    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, 4))\n"
+    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 2.75, 240, -1, 0))\n"
+    "    assert(not pcall(set_weapon_spread_response, native('weapon/stock'), 2.75, 240))\n"
+    "    assert(not pcall(set_weapon_spread_response, 'mods/foreign/weapon/x', 1, 240))\n"
+    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', -1, 240))\n"
+    "    assert(not pcall(set_weapon_spread_response, 'weapon/player/custom', 1, -1))\n"
+    "    assert(set_first_person_weapon_tracers('weapon/player/other', true))\n"
+    "    assert(not pcall(set_first_person_weapon_tracers, native('weapon/stock'), false))\n"
+    "    assert(not pcall(set_first_person_weapon_tracers, 'mods/foreign/weapon/x', false))\n"
+    "    assert(not pcall(set_first_person_weapon_tracers, 'weapon/x', 0))\n"
     "    -- 1. Initial hands_state\n"
     "    local st = ply:hands_state()\n"
     "    assert(st and st.state == 'idle' and st.state_id == 0)\n"
@@ -583,6 +610,8 @@ static const char *k_c_api_script =
     "    -- 4. weapon_ammo & set_weapon_ammo\n"
     "    local cnt, mx, res = ply:weapon_ammo()\n"
     "    assert(cnt == 18 and mx == 30 and res == 90)\n"
+    "    local mag, size, reserve = ply:weapon_magazine()\n"
+    "    assert(mag == 18 and size == 30 and reserve == 90)\n"
     "    local rcnt, rmx = ply:weapon_ammo('reserve')\n"
     "    assert(rcnt == 90 and rmx == 180)\n"
     "    local scnt, smx = ply:weapon_ammo('ammo/sharedammopool/shells')\n"
@@ -616,7 +645,7 @@ static const char *k_c_api_script =
     "    -- 7. weapon_state (G6) & select_weapon (G8-1)\n"
     "    local ws = ply:weapon_state()\n"
     "    assert(ws and ws.weapon == 'weapon/player/heavy_cannon_pb')\n"
-    "    assert(ws.fire_mode == 1 and ws.mode == 'secondary')\n"
+    "    assert(ws.fire_mode == 1 and ws.mode == 'secondary' and ws.shot_count == 17)\n"
     "    assert(ws.zoomed == true and math.abs(ws.zoom_fraction - 0.75) < 0.001)\n"
     "    assert(math.abs(ws.heat - 0.45) < 0.001 and math.abs(ws.heat_glow - 0.30) < 0.001)\n"
     "    assert(ws.overheated == true and ws.overheat_ms == 500 and ws.cooling_delay_ms == 250)\n"
@@ -738,6 +767,13 @@ static void run_c_api_tests(const sh_script_source *src)
     }
     CHECK(sh_script_status("weap_c") == SH_SCRIPT_RUNNING);
 
+    CHECK(sh_weapon_hides_tracers("mods/weap_c/weapon/player/custom"));
+    CHECK(!sh_weapon_hides_tracers("mods/weap_c/weapon/player/other"));
+    CHECK(sh_weapon_set_tracer_visibility("mods/weap_c2/weapon/player/custom", 0));
+    sh_weapon_clear_tracer_visibility("weap_c2");
+    CHECK(sh_weapon_hides_tracers("mods/weap_c/weapon/player/custom"));
+    CHECK(!sh_weapon_hides_tracers("mods/weap_c2/weapon/player/custom"));
+
     /* Verify C state before map_end */
     CHECK(g_ents[0].last_custom_anim == 4 && g_ents[0].last_custom_wep_anim == 7);
     CHECK(g_ents[0].last_web_flags == 2 && g_ents[0].last_web_blend == 5);
@@ -757,12 +793,36 @@ static void run_c_api_tests(const sh_script_source *src)
 
     /* Mandatory map_end teardown: must restore ALL submeshes to original visibility & clear hands action */
     sh_script_map_end();
+    CHECK(!sh_weapon_hides_tracers("mods/weap_c/weapon/player/custom"));
     CHECK(g_ents[0].meshes[0].visible == 1); /* restored to 1 despite triple toggle */
     CHECK(g_ents[0].meshes[1].visible == 0); /* restored to 0 */
     CHECK(g_ents[0].meshes[2].visible == 1); /* restored to 1 */
     CHECK(g_ents[0].meshes[3].visible == 1); /* restored to 1 */
     CHECK(g_ents[0].hands_pending_action == 0);
     CHECK(g_ents[0].hands_clear_calls == 1);
+}
+
+static void run_held_state_test(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = {"hand_hold", "Hands State Test"};
+    init_fake_world();
+    g_src = "api=1\non.map_start(function()\n"
+            " local p=players()[1]; assert(p)\n"
+            "  assert(not pcall(function() p:hands_play_action('web/loop',{interrupt_path=3}) end))\n"
+            "  assert(not pcall(function() p:hands_play_action('web/loop',{return_to_idle=1}) end))\n"
+            "  assert(p:hands_play_action('web/loop'))\n"
+            "  assert(p:hands_play_action('web/loop',{return_to_idle=false,interrupt_path=2,interrupt_blend=1}))\n"
+            " after(1.5,function() assert(p:hands_play_action('web/exit')) end)\nend)\n";
+    CHECK(sh_script_map_start(&mod, 1, src, 100, 0) == 1);
+    sh_script_tick(1, .016);
+    for (int i = 0; i < 8; i++) sh_script_weapon_tick();
+    CHECK(sh_script_status("hand_hold") == SH_SCRIPT_RUNNING);
+    CHECK(!strcmp(g_ents[0].hands_node, "loop"));
+    CHECK(g_ents[0].last_web_flags == 2 && g_ents[0].last_web_blend == 1);
+    sh_script_tick(3, .016);
+    for (int i = 0; i < 8; i++) sh_script_weapon_tick();
+    CHECK(!strcmp(g_ents[0].hands_node, "idle"));
+    sh_script_map_end();
 }
 
 static void run_lua_kit_tests(const sh_script_source *src)
@@ -1297,9 +1357,10 @@ static void run_zero_ammo_and_dead_swap_tests(const sh_script_source *src)
     /* Simulate engine completing bringup with a full clip (30) -> tick must restore 0 */
     strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon_mm");
     g_ents[0].clip_ammo = g_ents[0].clip_max;
+    g_ents[0].reserve_ammo = g_ents[0].reserve_max;
     sh_script_tick(1.1, 0.016);
     CHECK(sh_script_weapon_pending_swaps() == 0);
-    CHECK(g_ents[0].clip_ammo == 0);
+    CHECK(g_ents[0].clip_ammo == 0 && g_ents[0].reserve_ammo == 0);
     sh_script_map_end();
 
     /* 2. Dead player swap guard */
@@ -1492,12 +1553,335 @@ static void run_weapon_props_and_spin_tests(const sh_script_source *src)
     CHECK(sh_script_weapon_get_props(1, "weapon/player/test_mod_b") == NULL);
 }
 
+/* Native-shaped clip objects exercise the same include/exclude and clamp
+ * paths the two verified engine adapters use after a physical grant. */
+typedef struct {
+    void **vtable;
+    unsigned char pad[0x30 - sizeof(void *)];
+    void *decl;
+    int count, maximum, writes;
+} native_ammo;
+
+static native_ammo *test_clip[2];
+static int test_capacity[2];
+static void *test_clip_for_mode(void *w, int mode) { (void)w; return test_clip[mode]; }
+static int test_capacity_for_mode(void *w, int mode) { (void)w; return test_capacity[mode]; }
+static int test_count(void *a) { return ((native_ammo *)a)->count; }
+static int test_max(void *a) { return ((native_ammo *)a)->maximum; }
+static void test_set(void *a, int value, unsigned char force)
+{
+    native_ammo *item = (native_ammo *)a;
+    CHECK(force == 1);
+    item->count = value;
+    item->writes++;
+}
+static void *test_find_by_decl(void *inventory, const void *decl)
+{
+    native_ammo *item = *(native_ammo **)inventory;
+    return item && item->decl == decl ? item : NULL;
+}
+
+static void test_native_magazine_acquisition(void)
+{
+    void *wv[0x400 / sizeof(void *)] = {0}, *av[0xb0 / sizeof(void *)] = {0};
+    void *weapon[0x1a38 / sizeof(void *)] = {0}, *weapon_decl[0x500 / sizeof(void *)] = {0};
+    void *ammo_decl[0x340 / sizeof(void *)] = {0};
+    native_ammo clip = { av, {0}, ammo_decl, 80, 80, 0 };
+    native_ammo reserve = { av, {0}, ammo_decl, 80, 80, 0 }, *inventory = &reserve;
+    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    av[0x90 / sizeof(void *)] = (void *)test_count;
+    av[0x98 / sizeof(void *)] = (void *)test_max;
+    av[0xa8 / sizeof(void *)] = (void *)test_set;
+    weapon[0] = wv;
+    weapon[0x30 / sizeof(void *)] = weapon_decl;
+    test_clip[0] = &clip;
+    test_capacity[0] = 12;
+    sh_weapon_finish_acquisition(NULL, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    CHECK(clip.count == 12 && clip.writes == 1 && reserve.count == 80 && !reserve.writes);
+
+    clip.count = 3;
+    sh_weapon_finish_acquisition(weapon, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    sh_weapon_finish_acquisition(NULL, NULL, &inventory, test_find_by_decl, test_capacity_for_mode);
+    CHECK(clip.count == 3 && clip.writes == 1 && reserve.count == 80);
+
+    clip.count = 54;
+    ((unsigned char *)weapon_decl)[0x4b9] = 1;
+    sh_weapon_finish_acquisition(NULL, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    ((unsigned char *)weapon_decl)[0x4b9] = 0;
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = ammo_decl;
+    sh_weapon_finish_acquisition(NULL, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = NULL;
+    inventory = &clip;
+    sh_weapon_finish_acquisition(NULL, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    CHECK(clip.count == 54 && clip.writes == 1);
+    inventory = NULL; /* The matching reserve can have run out. */
+    weapon_decl[0x480 / sizeof(void *)] = weapon_decl;
+    test_clip[1] = &clip;
+    test_capacity[1] = 4; /* Mode 1 aliases the same clip; retain the selected capacity. */
+    sh_weapon_finish_acquisition(NULL, weapon, &inventory, test_find_by_decl, test_capacity_for_mode);
+    CHECK(clip.count == 12 && clip.writes == 2);
+}
+
+static int native_reload_calls, native_reload_effect, transfer_limit, same_mod;
+static int test_reload_amount(void *weapon) { (void)weapon; return transfer_limit; }
+static int test_authored_pair(const void *weapon, const void *ammo) { return weapon && ammo && same_mod; }
+static const void *expected_pickup_decl;
+static unsigned char test_pickup_gate(void *component, void *actor)
+{
+    const unsigned char *c = (const unsigned char *)component;
+    CHECK(actor == test_clip);
+    CHECK(*(const void *const *)(c + 0x30) == expected_pickup_decl);
+    return c[0x28] && c[0x114] == 90;
+}
+
+static void test_private_ammo_pickup(void)
+{
+    void *wv[0x400 / sizeof(void *)] = {0};
+    void *weapon[0x1c00 / sizeof(void *)] = {0}, *weapon_decl[0x500 / sizeof(void *)] = {0};
+    void *ammo_decl[0x340 / sizeof(void *)] = {0}, *other_decl[0x340 / sizeof(void *)] = {0};
+    void *component[0x130 / sizeof(void *)] = {0}, *data[0x130 / sizeof(void *)] = {0};
+    struct { void *decl; int count, rand_count; unsigned char force_count; } alt = {ammo_decl, 40, 5, 1};
+    sh_weapon_pickup_entry row;
+    native_ammo clip = {NULL, {0}, ammo_decl, 3, 90, 0}, reserve = {NULL, {0}, ammo_decl, 17, 90, 0};
+    native_ammo *inventory = &reserve;
+    CHECK(sizeof row == 24 && sizeof alt == 24);
+    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    weapon[0] = wv;
+    weapon[0x30 / sizeof(void *)] = weapon_decl;
+    component[0x30 / sizeof(void *)] = weapon_decl;
+    *(int *)((char *)component + 0x38) = 1;
+    component[0x118 / sizeof(void *)] = data;
+    data[0x120 / sizeof(void *)] = &alt;
+    *(int *)((char *)data + 0x128) = 1;
+    test_clip[0] = &clip;
+    test_capacity[0] = 11;
+    same_mod = 1;
+#define ALT(equipped) sh_weapon_pickup_alternate(component, equipped, &inventory, test_find_by_decl, \
+                                                 test_capacity_for_mode, test_authored_pair, &row)
+    CHECK(ALT(weapon));
+    CHECK(row.decl == ammo_decl && row.count == 40 && row.count_specifier == 0 &&
+          row.rand_count == 5 && row.force_count == 1);
+    expected_pickup_decl = ammo_decl;
+    ((unsigned char *)component)[0x114] = 90;
+    CHECK(!sh_weapon_pickup_gate(component, test_clip, &row, test_pickup_gate));
+    ((unsigned char *)component)[0x28] = 1;
+    CHECK(sh_weapon_pickup_gate(component, test_clip, &row, test_pickup_gate));
+    CHECK(component[0x30 / sizeof(void *)] == weapon_decl && *(int *)((char *)component + 0x38) == 1);
+    expected_pickup_decl = weapon_decl;
+    CHECK(sh_weapon_pickup_gate(component, test_clip, NULL, test_pickup_gate));
+    CHECK(!ALT(NULL)); /* First physical grant. */
+    component[0x30 / sizeof(void *)] = other_decl;
+    CHECK(!ALT(weapon)); /* Different weapon trade. */
+    component[0x30 / sizeof(void *)] = weapon_decl;
+    alt.decl = other_decl;
+    CHECK(!ALT(weapon));
+    alt.decl = ammo_decl;
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = other_decl;
+    CHECK(!ALT(weapon));
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = NULL;
+    same_mod = 0;
+    CHECK(!ALT(weapon));
+    same_mod = 1;
+    inventory = &clip;
+    CHECK(!ALT(weapon));
+    inventory = NULL;
+    CHECK(ALT(weapon));
+    *(int *)((char *)data + 0x128) = 2;
+    CHECK(!ALT(weapon));
+    CHECK(clip.count == 3 && reserve.count == 17 && !clip.writes && !reserve.writes);
+#undef ALT
+}
+
+static native_ammo *reject_debit;
+static void test_add(void *a, int amount, unsigned char force)
+{
+    native_ammo *item = (native_ammo *)a;
+    int count = item->count + amount;
+    if (item == reject_debit && amount < 0) return;
+    test_set(a, count > item->maximum ? item->maximum : count, force);
+}
+static void test_native_reload(void *weapon, int mode, void *inv)
+{
+    int *states = (int *)((unsigned char *)weapon + SH_WEAPON_RELOAD_STATES_OFF);
+    native_ammo *reserve = inv ? *(native_ammo **)inv : NULL;
+    native_reload_calls++;
+    if (mode < 0 || mode > 1 || states[mode] != 3) return;
+    states[mode] = 0;
+    switch (native_reload_effect) {
+    case 1: test_clip[mode]->count++; reserve->count--; break;
+    case 2: reserve->count--; break;
+    case 3: *(native_ammo **)inv = NULL; break;
+    }
+}
+
+static void test_native_magazine_reload(void)
+{
+    void *wv[0x400 / sizeof(void *)] = {0}, *av[0xb0 / sizeof(void *)] = {0};
+    void *weapon[0x1c00 / sizeof(void *)] = {0}, *weapon_decl[0x500 / sizeof(void *)] = {0};
+    void *ammo_decl[0x340 / sizeof(void *)] = {0};
+    int *state = (int *)((unsigned char *)weapon + SH_WEAPON_RELOAD_STATES_OFF);
+    native_ammo clip = { av, {0}, ammo_decl, 5, 60, 0 }, reserve = { av, {0}, ammo_decl, 48, 80, 0 };
+    native_ammo *inventory = &reserve;
+    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    av[0x90 / sizeof(void *)] = (void *)test_count;
+    av[0x98 / sizeof(void *)] = (void *)test_max;
+    av[0xa0 / sizeof(void *)] = (void *)test_add;
+    weapon[0] = wv;
+    weapon[0x30 / sizeof(void *)] = weapon_decl;
+    test_clip[0] = &clip;
+    test_capacity[0] = 11;
+    same_mod = 1;
+    transfer_limit = -1;
+    native_reload_effect = native_reload_calls = 0;
+#define RELOAD(mode, inventory_ptr) sh_weapon_reload_for_mode(weapon, mode, inventory_ptr, test_native_reload, \
+                                        test_find_by_decl, test_capacity_for_mode, test_reload_amount, test_authored_pair)
+    state[0] = 3;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 11 && reserve.count == 42 && native_reload_calls == 1);
+    RELOAD(0, &inventory);
+    CHECK(clip.writes == 1 && reserve.writes == 1 && native_reload_calls == 2);
+
+    clip.count = 0; state[0] = 3; transfer_limit = 2;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 2 && reserve.count == 40);
+    state[0] = 3; reserve.count = 1;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 3 && reserve.count == 0);
+    state[0] = 3;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 3 && reserve.count == 0);
+    state[0] = 3; reserve.count = 15; transfer_limit = 0;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 3 && reserve.count == 15);
+    state[0] = 3; transfer_limit = -1; clip.maximum = 5;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 5 && reserve.count == 13);
+    clip.maximum = 60; same_mod = 0; state[0] = 3;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 5 && reserve.count == 13);
+    same_mod = 1; state[0] = 2;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 5 && reserve.count == 13);
+    state[0] = 3; native_reload_effect = 1;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 6 && reserve.count == 12);
+    state[0] = 3; native_reload_effect = 2;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 6 && reserve.count == 11);
+    state[0] = 3; native_reload_effect = 3;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 6 && reserve.count == 11 && inventory == NULL);
+    state[0] = 3; native_reload_effect = 0; inventory = &reserve;
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = ammo_decl;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 6 && reserve.count == 11);
+    state[0] = 3; ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = NULL;
+    RELOAD(0, NULL);
+    CHECK(clip.count == 6 && reserve.count == 11);
+    reject_debit = &reserve; state[0] = 3;
+    RELOAD(0, &inventory);
+    CHECK(clip.count == 6 && reserve.count == 11);
+    reject_debit = NULL;
+    state[1] = 3; test_clip[1] = &clip; test_capacity[1] = 8;
+    weapon_decl[0x480 / sizeof(void *)] = weapon_decl;
+    RELOAD(1, &inventory);
+    CHECK(clip.count == 8 && reserve.count == 9 && state[1] == 0);
+#undef RELOAD
+}
+
+static void run_zoom_timing_tests(void)
+{
+    sh_zoom_track fov = {1000, 400, 1.0f / 400, 90.0f, 55.0f, 1000, 90.0f};
+    sh_zoom_track blend = {1000, 400, 1.0f / 400, 0.0f, 1.0f, 1000, 0.0f};
+    sh_zoom_track other = blend;
+    CHECK(sh_weapon_retime_zoom(&fov, &blend, 1020, 200, 280));
+    CHECK(fov.duration == 192 && blend.duration == 192);
+    CHECK(fov.start == 1010 && blend.start == 1010);
+    CHECK(fov.from == 90.0f && fov.to == 55.0f && other.duration == 400);
+    CHECK(sh_weapon_retime_zoom(&fov, &blend, 1040, 200, 280));
+    CHECK(blend.start == 1010 && fov.start == 1010);
+
+    blend.from = 1.0f;
+    blend.to = 0.0f;
+    CHECK(sh_weapon_retime_zoom(&fov, &blend, 1040, 200, 280));
+    CHECK(blend.duration == 269 && fov.duration == 269);
+
+    /* Half an exit on the game's 960-tick clock. The second call must neither
+     * restart the curve nor touch the completed native FOV track. */
+    blend.from = 0.5f;
+    blend.to = 0.0f;
+    fov.duration = 10;
+    CHECK(sh_weapon_retime_zoom(&fov, &blend, 1040, 200, 280));
+    CHECK(blend.duration == 134 && fov.duration == 10);
+    CHECK(fabsf(blend.inverse - 1.0f / 134) < 0.00001f);
+    CHECK(sh_weapon_retime_zoom(&fov, &blend, 1050, 200, 0));
+    CHECK(blend.duration == 0 && blend.value == 0.0f && blend.from == blend.to);
+    CHECK(!sh_weapon_retime_zoom(&fov, &other, 1050, -1, 280));
+    CHECK(other.duration == 400);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
     sh_script_weapon_engine weng = {0};
     sh_script_combat_engine ceng = {0};
     sh_script_source src = { NULL, src_list, src_read, src_rel };
+
+    {
+        char weapon[SH_WEAP_TRACER_MANAGER_OFF + 1];
+        char remote, model, world, local, other_view;
+        const void *manager = weapon + SH_WEAP_TRACER_MANAGER_OFF;
+        const void *previous;
+        CHECK(sh_weapon_first_person_tracer_owner(manager, weapon, &local, &local));
+        CHECK(!sh_weapon_first_person_tracer_owner(&remote, weapon, &local, &local));
+        CHECK(!sh_weapon_first_person_tracer_owner(manager, weapon, &local, NULL));
+        CHECK(!sh_weapon_first_person_tracer_owner(manager, weapon, &local, &other_view));
+        CHECK(!sh_weapon_first_person_tracer_owner(manager, NULL, NULL, NULL));
+        CHECK(sh_weapon_submit_tracer_model(&model));
+        previous = sh_weapon_tracer_scope(&model);
+        CHECK(!sh_weapon_submit_tracer_model(&model) && sh_weapon_submit_tracer_model(&world));
+        CHECK(sh_weapon_tracer_scope(NULL) == &model);
+        CHECK(sh_weapon_submit_tracer_model(&model));
+        sh_weapon_tracer_scope(&model);
+        CHECK(!sh_weapon_submit_tracer_model(&model));
+        sh_weapon_tracer_scope(previous);
+        CHECK(sh_weapon_submit_tracer_model(&model));
+    }
+
+    {
+        sh_weapon_spread_curve kick = { 103, 240, 1.0f / 240, 1.56f, 0, 105, 1.54f };
+        const float crouched = sh_weapon_spread_value(3.31f, 1.75f, 1.56f, 1.75f, 3, 2.75f);
+        CHECK(sizeof(kick) == 28);
+        sh_weapon_spread_return(&kick, 3, 240);
+        CHECK(kick.duration == 125 && kick.sample == 102 && fabsf(kick.inverse * 125 - 1) < 0.0001f);
+        kick.from = 3;
+        sh_weapon_spread_return(&kick, 3, 240);
+        CHECK(kick.duration == 240);
+        kick.to = 3;
+        sh_weapon_spread_return(&kick, 3, 90);
+        CHECK(kick.duration == 240);
+        CHECK(fabsf(crouched - 3.18f) < 0.0001f);
+        CHECK(fabsf(sh_weapon_spread_value(14, 4, 3, 1.75f, 3, 2.75f) - 9) < 0.0001f);
+        CHECK(fabsf(sh_weapon_spread_value(7, 4, 3, 2, 3, 3) - 5) < 0.0001f);
+        CHECK(sh_weapon_spread_value(0, 2, 1, 2, 3, 3) == 0);
+    }
+
+    {
+        const float threshold = 11.0f / 190.0f;
+        float value = sh_weapon_motion_step(0, 96, 240, 4, threshold, 0.5f, 1, 1, 0, 0, .52f);
+        CHECK(fabsf(value - .2f) < 1e-6f);
+        CHECK(fabsf(2 + 3 * value - 2.6f) < 1e-6f);
+        value = sh_weapon_motion_step(value, 144, 240, 4, threshold, .5f, 1, 1, 0, 0, .52f);
+        CHECK(fabsf(value - .5f) < 1e-6f);
+        CHECK(sh_weapon_motion_step(value, 240, 240, 4, threshold, .5f, 1, 1, 0, 0, .52f) == 1);
+        CHECK(fabsf(sh_weapon_motion_step(1, 96, 240, 4, threshold, .5f, 0, 1, 0, 0, .52f) - .6f) < 1e-6f);
+        CHECK(sh_weapon_motion_step(.6f, 144, 240, 4, threshold, 0, 0, 1, 0, 0, .52f) == 0);
+        CHECK(fabsf(sh_weapon_motion_step(.2f, 48, 240, 4, threshold, .5f, 1, 1, 0, 1, .52f) - .82f) < 1e-6f);
+        CHECK(sh_weapon_motion_step(.8f, 48, 240, 4, threshold, .5f, 1, 1, 0, 1, .52f) == 1);
+        CHECK(sh_weapon_motion_step(0, 96, 240, 4, threshold, threshold, 1, 1, 0, 0, .52f) == 0);
+        CHECK(sh_weapon_motion_step(0, 96, 240, 4, threshold, .5f, 1, 0, 0, 0, .52f) == 0);
+        CHECK(sh_weapon_motion_step(.2f, 96, 240, 4, threshold, .5f, 1, 1, 1, 1, .52f) == 0);
+    }
 
     /* Pure enum parser checks */
     CHECK(sh_hands_parse_action("reload") == 6);
@@ -1530,6 +1914,7 @@ int main(void)
     weng.hands_state = w_hands_state;
     weng.weapon_set_submesh = w_set_submesh;
     weng.weapon_ammo = w_ammo;
+    weng.weapon_magazine = w_magazine;
     weng.set_weapon_ammo = w_set_ammo;
     weng.swap_weapon_variant = w_swap_variant;
     weng.weapon_muzzle_pos = w_muzzle;
@@ -1556,7 +1941,25 @@ int main(void)
     sh_script_hud_register();
     sh_script_combat_register();
 
+    test_native_magazine_acquisition();
+    test_private_ammo_pickup();
+    test_native_magazine_reload();
     run_c_api_tests(&src);
+    run_held_state_test(&src);
+    {
+        uint8_t flags[7] = {0};
+        flags[3] = 0x10;
+        CHECK(sh_weapon_loop_zoom_allowed(flags, 8, "shootstate", "mods/example/weapon", 1, 1, ""));
+        CHECK(sh_weapon_loop_zoom_allowed(flags, 18, "shootstate_into", "mods/example/weapon", 1, 1, ""));
+        CHECK(sh_weapon_loop_zoom_allowed(flags, 0, "shootstate_recovery", "mods/example/weapon", 1, 1, ""));
+        CHECK(!sh_weapon_loop_zoom_allowed(flags, 8, "shootstate", "stock/weapon", 1, 1, ""));
+        CHECK(!sh_weapon_loop_zoom_allowed(flags, 8, "shootstate", "mods/example/weapon", 1, 0, ""));
+        CHECK(!sh_weapon_loop_zoom_allowed(flags, 8, "shootstate", "mods/example/weapon", 1, 1, "other"));
+        CHECK(!sh_weapon_loop_zoom_allowed(flags, 8, "melee", "mods/example/weapon", 1, 1, ""));
+        flags[3] |= 1;
+        CHECK(!sh_weapon_loop_zoom_allowed(flags, 8, "shootstate", "mods/example/weapon", 1, 1, ""));
+    }
+    run_zoom_timing_tests();
     run_lua_kit_tests(&src);
     run_seams_tests(&src);
     run_inventory_perk_swap_hud_tests(&src);

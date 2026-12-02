@@ -21,6 +21,7 @@
 #include "pose_driver.h"
 #include "level_templates.h"
 #include "kill_score.h"
+#include "script/script_api_weapon.h"
 #include "../src/fault_shield/engine_layout.h"
 
 /* RVA_FRAME is an SH_RVA pair; evaluate it for the image under test rather
@@ -40,6 +41,7 @@ enum site_kind { SITE_SIG, SITE_CALL_IN_SIG, SITE_FRAME_RVA, SITE_SLOT, SITE_ISB
                  SITE_PHASE_SYNC /* a private signature of phase_sync_sigs.c */,
                  SITE_POSE_DRIVER /* private signatures of pose_driver_sigs.c */,
                  SITE_LEVEL /* the call in a private signature of level_templates_sigs.c */,
+                 SITE_WEAPON,
                  SITE_KILL /* the private signature of kill_score_sigs.c */ };
 enum site_policy {
     REPLAYS,          /* the window must be position independent */
@@ -59,6 +61,11 @@ typedef struct site {
 } site;
 
 static const site SITES[] = {
+    { "script/script_api_weapon.c", "HandsCanZoom", SITE_WEAPON, 0, SH_WEAP_HANDS_CAN_ZOOM_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "WeaponTracerManagerAdd", SITE_WEAPON, 0, SH_WEAP_TRACER_MANAGER_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "UpdatePlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_UPDATE_SPREAD_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "PlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_SPREAD_STOLEN, RELOCATES_AT, SH_WEAP_SPREAD_CMP_OFF },
+    { "script/script_api_weapon.c", "RenderModelTracersAdd", SITE_WEAPON, 0, SH_WEAP_RENDER_TRACER_STOLEN, RELOCATES_AT, SH_WEAP_RENDER_TRACER_CMP_OFF },
     { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },
@@ -410,6 +417,16 @@ static void check_image(const char *path)
                 continue;
             }
             code = (const uint8_t *)own.addr + s->offset;
+        }
+        if (s->kind == SITE_WEAPON) {
+            const sig_entry *entry = SH_WEAPON_SIGNATURES;
+            sig_result own;
+            while (entry->name && strcmp(entry->name, s->name)) ++entry;
+            if (!entry->name || sig_resolve_one(base, entry, &own) != SIG_OK || !own.addr) {
+                report(label, s->owner, s->name, 0, s->stolen, 0, "", "SIGNATURE unresolved", 0);
+                continue;
+            }
+            code = own.addr;
         }
         if (s->kind == SITE_POSE_DRIVER) {
             const sig_entry *e = NULL;

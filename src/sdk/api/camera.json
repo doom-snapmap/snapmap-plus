@@ -82,7 +82,7 @@
           { "name": "view", "type": "table", "doc": "The frame's view: origin (vec3), angles (angles), fov (degrees across the screen) and drawviewer (true when the player's own body is drawn)." }
         ],
         "returns": [
-          { "type": "table|nil", "doc": "A table with any of origin, angles, fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler." }
+          { "type": "table|nil", "doc": "A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler." }
         ]
       },
       "compose": "exclusive", "realm": "client", "teardown": "hooks", "since": 1,

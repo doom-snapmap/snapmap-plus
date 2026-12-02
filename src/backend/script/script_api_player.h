@@ -84,6 +84,9 @@ typedef struct sh_script_player_engine {
     void (*reset_3p)(void);
 } sh_script_player_engine;
 
+int sh_script_player_observe_move_command(void (*observer)(void *, int));
+int sh_script_player_ground_speed(void *player, int *ground, float *speed);
+int sh_script_player_crouch_state(void *player, int *value);
 void sh_script_player_set_engine(const sh_script_player_engine *engine);
 void sh_script_player_register(void);
 void sh_script_player_reset(void);

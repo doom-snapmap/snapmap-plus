@@ -38,7 +38,8 @@ int  sh_script_camera_snapshot(sh_camera_snapshot *out);
 
 #ifndef SH_SCRIPT_PURE
 int  sh_script_camera_install(const uint8_t *module_base);
-void sh_script_camera_want_view(void);
+int sh_script_camera_want_view(void);
+void *sh_script_camera_first_person_player(void);
 #endif
 
 enum sh_camera_sig {

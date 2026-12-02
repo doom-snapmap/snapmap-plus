@@ -1260,7 +1260,6 @@ typedef const sh_hud_glyph_info *(*font_get_glyph_fn)(void *font, uint32_t ch);
 typedef void (*player_hud_update_fn)(void *hud, void *render_state);
 typedef void (*player_hud_restore_fn)(void *hud);
 typedef unsigned char (*player_bool_fn)(void *player);
-typedef void *(*game_local_player_fn)(void *game);
 
 static debug_hud_render_fn      g_orig_hud_render;
 static draw_stretch_pic_fn      g_fn_stretch_pic;
@@ -1309,21 +1308,6 @@ static void *play_render_world(void)
         rw = NULL;
     }
     return rw;
-}
-
-static void *local_player_ptr(void)
-{
-    void *game = sh_entity_gamemgr();
-    void *ply = NULL;
-    if (!game) return NULL;
-    __try {
-        void **vt = *(void ***)game;
-        game_local_player_fn fn = vt ? (game_local_player_fn)vt[SH_HUD_GAME_LOCAL_PLAYER_VT / sizeof(void *)] : NULL;
-        if (fn) ply = fn(game);
-    } __except (av_only(GetExceptionCode())) {
-        ply = NULL;
-    }
-    return ply;
 }
 
 static int engine_read_cursor(float *out_x, float *out_y)
@@ -1630,7 +1614,7 @@ static int hud_suppressed_by_menu_or_pause(void)
     }
     if (InterlockedCompareExchange(&g_cursor_enabled, 0, 0) == 0) {
         player_bool_fn fn = g_tramp_in_game_menu ? (player_bool_fn)g_tramp_in_game_menu : g_fn_is_in_game_menu;
-        void *lp = fn ? local_player_ptr() : NULL;
+        void *lp = fn ? sh_entity_local_player() : NULL;
         if (fn && lp) {
             __try {
                 if (fn(lp) != 0) return 1;
@@ -1753,7 +1737,7 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
 
 static int hud_local_player_dead_or_incap(void)
 {
-    void *lp = local_player_ptr();
+    void *lp = sh_entity_local_player();
     int dead = 0;
     if (!lp) return 0;
     __try {
@@ -1859,7 +1843,7 @@ static void detour_player_hud_internal_update(void *hud, void *render_state)
 static unsigned char detour_player_is_in_game_menu(void *player)
 {
     if (player && InterlockedCompareExchange(&g_cursor_enabled, 0, 0) != 0) {
-        void *lp = local_player_ptr();
+        void *lp = sh_entity_local_player();
         if (!lp || lp == player) return 1;
     }
     return ((player_bool_fn)g_tramp_in_game_menu)(player);
@@ -1868,7 +1852,7 @@ static unsigned char detour_player_is_in_game_menu(void *player)
 static unsigned char detour_player_should_show_cursor(void *player)
 {
     if (player && InterlockedCompareExchange(&g_cursor_enabled, 0, 0) != 0) {
-        void *lp = local_player_ptr();
+        void *lp = sh_entity_local_player();
         if (!lp || lp == player) return 1;
     }
     return ((player_bool_fn)g_tramp_show_cursor)(player);

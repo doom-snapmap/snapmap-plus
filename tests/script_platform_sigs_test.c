@@ -130,6 +130,7 @@ static void check_image(const char *path)
     check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_INIT_FOR_FIRE],        SH_WEAP_INIT_FOR_FIRE_STOLEN,"WeaponInitForFire");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_RELOAD_FOR_MODE], SH_WEAP_RELOAD_STOLEN, "WeaponReloadForFireMode");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");
@@ -347,6 +348,19 @@ static void check_image(const char *path)
     }
 
     /* P2: 1P idHands offsets & submesh visibility struct layout on VK & GL */
+    if (r_weap[SH_WEAP_SIG_PICKUP_VTABLE]) {
+        const uint8_t *site = base + r_weap[SH_WEAP_SIG_PICKUP_VTABLE];
+        const uint8_t *vt = site + 7 + *(const int32_t *)(site + 3);
+        const uint32_t expected = vk ? 0x217F828u : 0x2199578u;
+        const uint64_t *slots = (const uint64_t *)vt;
+        CHECK(vt == base + expected);
+        if (vt == base + expected) {
+            CHECK(slots[14] == (vk ? 0x1409B2E20ull : 0x1409B20D0ull));
+            CHECK(slots[15] == (vk ? 0x1409B22E0ull : 0x1409B1590ull));
+            CHECK(slots[17] == (vk ? 0x1409BF9D0ull : 0x1409BEC50ull));
+            CHECK(slots[19] == (vk ? 0x1409B4560ull : 0x1409B3820ull));
+        }
+    }
     if (r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION]) {
         const uint8_t *fn = base + r_weap[SH_WEAP_SIG_HANDS_SET_PENDING_ACTION];
         uint32_t off = 0;

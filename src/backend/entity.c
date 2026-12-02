@@ -144,6 +144,18 @@ static void *gm_find_entity(void *gm, const char *name)
 }
 
 void *sh_entity_gamemgr(void) { return get_gamemgr(); }
+
+void *sh_entity_local_player(void)
+{
+    typedef void *(*local_player_fn)(void *);
+    void *game = get_gamemgr();
+    local_player_fn get_local = game ? (local_player_fn)read_vfn(game, 0x328u) : NULL;
+    if (!get_local) return NULL;
+    __try { return get_local(game); }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return NULL;
+    }
+}
 void *sh_entity_find(const char *name) { void *gm = get_gamemgr(); return gm ? gm_find_entity(gm, name) : NULL; }
 
 /* Returns 1 after GetOrigin succeeds, 0 for a missing slot or memory fault. */

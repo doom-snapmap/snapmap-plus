@@ -4,6 +4,31 @@
   "doc": "A player's weapons and first-person hands: equipping, variant swaps, ammo reflection, named submesh visibility, muzzle pose, 1P hands actions and hooks around deploying, holstering and firing.",
   "api": [
     {
+      "name": "set_first_person_weapon_tracers", "form": "global", "c": "l_set_first_person_weapon_tracers",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "A weapon declaration in this mod." },
+        { "name": "visible", "type": "boolean", "doc": "False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the presentation setting was applied." }
+      ],
+      "realm": "shared", "teardown": "camera", "since": 1,
+      "doc": "Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection."
+    },
+    {
+      "name": "set_weapon_spread_response", "form": "global", "c": "l_set_weapon_spread_response",
+      "args": [
+        { "name": "weapon", "type": "string", "doc": "A weapon declaration in this mod." },
+        { "name": "crouch_range", "type": "number", "doc": "Angular range above the native crouched minimum at maximum hip spread." },
+        { "name": "crouch_recovery_ticks", "type": "integer", "doc": "Full-to-zero crouched recovery in native game ticks, 960 per second." },
+        { "name": "movement_rate", "type": "number", "optional": true, "doc": "Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator." },
+        { "name": "movement_threshold", "type": "number", "optional": true, "doc": "Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery." }
+      ],
+      "returns": [{ "type": "boolean", "doc": "True when the spread response is available." }],
+      "realm": "shared", "teardown": "entity", "since": 1,
+      "doc": "Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions."
+    },
+    {
       "name": "active_weapon", "form": "method", "on": "player", "c": "l_active_weapon",
       "args": [],
       "returns": [
@@ -92,13 +117,13 @@
       "name": "hands_play_action", "form": "method", "on": "player", "c": "l_hands_play_action",
       "args": [
         { "name": "action", "type": "string|integer", "doc": "An idHands action name (such as \"reload\", \"melee\", \"bringup\", \"bringdown\", \"charge\", \"mod_swap\", \"custom_anim\"), raw handsAction_t integer, or \"subweb/state\" animWeb path." },
-        { "name": "opts", "type": "table", "optional": true, "doc": "Optional settings: subweb, flags, blend_frames, custom_anim, custom_weapon_anim, or clear." }
+        { "name": "opts", "type": "table", "optional": true, "doc": "AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the 1P hands accepted the action or animWeb transition." }
       ],
       "realm": "client", "teardown": "entity", "since": 1,
-      "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition on the player."
+      "doc": "Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition."
     },
     {
       "name": "hands_state", "form": "method", "on": "player", "c": "l_hands_state",
@@ -129,11 +154,22 @@
       ],
       "returns": [
         { "name": "count", "type": "integer|nil", "doc": "The current ammo count, or nil when unavailable." },
-        { "name": "max_count", "type": "integer|nil", "doc": "The maximum capacity of that ammo item, or nil when unavailable." },
+        { "name": "max_count", "type": "integer|nil", "doc": "Effective capacity for a separate magazine, or the maximum of the requested ammo item." },
         { "name": "reserve", "type": "integer|nil", "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count." }
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory."
+    },
+    {
+      "name": "weapon_magazine", "form": "method", "on": "player", "c": "l_weapon_magazine",
+      "args": [],
+      "returns": [
+        { "name": "loaded", "type": "integer|nil", "doc": "Rounds in the active magazine, or nil for a weapon without a separate magazine." },
+        { "name": "capacity", "type": "integer|nil", "doc": "Magazine capacity including active upgrades." },
+        { "name": "reserve", "type": "integer|nil", "doc": "Matching rounds in inventory, including zero after the reserve is exhausted." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload."
     },
     {
       "name": "set_weapon_ammo", "form": "method", "on": "player", "c": "l_set_weapon_ammo",
@@ -145,7 +181,7 @@
         { "type": "boolean", "doc": "True when the ammo count was updated." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory."
+      "doc": "Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone."
     },
     {
       "name": "swap_weapon_variant", "form": "method", "on": "player", "c": "l_swap_weapon_variant",
@@ -158,6 +194,16 @@
       ],
       "realm": "server", "teardown": "entity", "since": 1,
       "doc": "Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action."
+    },
+    {
+      "name": "retime_weapon_zoom", "form": "method", "on": "player", "c": "l_retime_weapon_zoom",
+      "args": [
+        { "name": "enter_ms", "type": "integer", "doc": "Full aim-in time in milliseconds." },
+        { "name": "exit_ms", "type": "integer", "doc": "Full aim-out time in milliseconds." }
+      ],
+      "returns": [{ "type": "boolean", "doc": "True when the player's active zoom transition was available." }],
+      "realm": "client", "teardown": "entity", "since": 1,
+      "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining."
     },
     {
       "name": "weapon_muzzle_pos", "form": "method", "on": "player", "c": "l_weapon_muzzle_pos",
@@ -175,7 +221,7 @@
       "name": "weapon_state", "form": "method", "on": "player", "c": "l_weapon_state",
       "args": [],
       "returns": [
-        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
+        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
       "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."

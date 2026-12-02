@@ -643,10 +643,10 @@ function Player:has_perk(perk) end
 ---@return boolean # True when the perk is currently active on the player.
 function Player:perk_active(perk) end
 
----Triggers a first-person idHands action, custom animation or animWeb state transition on the player.
+---Triggers a first-person idHands action, custom animation or animWeb state transition. Set return_to_idle=false to hold a scripted node until the next explicit transition.
 ---Realm: client. Leaves behind: entity.
 ---@param action string|integer An idHands action name (such as "reload", "melee", "bringup", "bringdown", "charge", "mod_swap", "custom_anim"), raw handsAction_t integer, or "subweb/state" animWeb path.
----@param opts? table Optional settings: subweb, flags, blend_frames, custom_anim, custom_weapon_anim, or clear.
+---@param opts? table AnimWeb options include subweb, interrupt_path (0 none, 1 allowed, 2 immediate), interrupt_blend (0 none, 1 allowed, 2 multiple) and return_to_idle (default true). The legacy names flags and blend_frames pass the same two interrupt modes. Other options include custom_anim, custom_weapon_anim and clear.
 ---@return boolean # True when the 1P hands accepted the action or animWeb transition.
 function Player:hands_play_action(action, opts) end
 
@@ -667,11 +667,18 @@ function Player:weapon_set_submesh(mesh_name, visible, slot) end
 ---Realm: server. Leaves behind: none.
 ---@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, reads the equipped weapon's active ammo.
 ---@return integer|nil count # The current ammo count, or nil when unavailable.
----@return integer|nil max_count # The maximum capacity of that ammo item, or nil when unavailable.
+---@return integer|nil max_count # Effective capacity for a separate magazine, or the maximum of the requested ammo item.
 ---@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
 function Player:weapon_ammo(ammo_name) end
 
----Writes clip or reserve ammo on the player's equipped weapon or inventory.
+---Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload.
+---Realm: server. Leaves behind: none.
+---@return integer|nil loaded # Rounds in the active magazine, or nil for a weapon without a separate magazine.
+---@return integer|nil capacity # Magazine capacity including active upgrades.
+---@return integer|nil reserve # Matching rounds in inventory, including zero after the reserve is exhausted.
+function Player:weapon_magazine() end
+
+---Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone.
 ---Realm: server. Leaves behind: entity.
 ---@param amount integer The new non-negative ammo count.
 ---@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, writes the equipped weapon's active ammo.
@@ -685,6 +692,13 @@ function Player:set_weapon_ammo(amount, ammo_name) end
 ---@return boolean # True when the weapon variant swap succeeded.
 function Player:swap_weapon_variant(weapon, opts) end
 
+---Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining.
+---Realm: client. Leaves behind: entity.
+---@param enter_ms integer Full aim-in time in milliseconds.
+---@param exit_ms integer Full aim-out time in milliseconds.
+---@return boolean # True when the player's active zoom transition was available.
+function Player:retime_weapon_zoom(enter_ms, exit_ms) end
+
 ---Returns the world-space muzzle position and forward direction of the player's active first-person weapon.
 ---Realm: shared. Leaves behind: none.
 ---@param slot? string Optional 1P item slot: "right" (default), "left" or "head".
@@ -694,7 +708,7 @@ function Player:weapon_muzzle_pos(slot) end
 
 ---Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.
 ---Realm: shared. Leaves behind: none.
----@return table|nil # A table with weapon, fire_mode, mode, zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
+---@return table|nil # A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
 function Player:weapon_state() end
 
 ---Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.
@@ -1955,7 +1969,7 @@ function on.unhook(hook, key) end
 
 ---Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing.
 ---Realm: client. Handlers combine: exclusive.
----The handler may return table|nil: A table with any of origin, angles, fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
+---The handler may return table|nil: A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, view: table): table|nil
 function on.camera(key, handler) end
@@ -2389,6 +2403,23 @@ function pose_program(cloth, joint_names, physical_joints, roles) end
 ---@param name string The engine enumeration's name.
 ---@return table # A table mapping each member's name to its number
 function enum(name) end
+
+---Controls hitscan tracer visibility in the firing player's first-person camera. Third-person views and other players keep the projectile's native tracer selection.
+---Realm: shared. Leaves behind: camera.
+---@param weapon string A weapon declaration in this mod.
+---@param visible boolean False hides tracers from this weapon in its local owner's first-person camera. True restores the native presentation.
+---@return boolean # True when the presentation setting was applied.
+function set_first_person_weapon_tracers(weapon, visible) end
+
+---Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions.
+---Realm: shared. Leaves behind: entity.
+---@param weapon string A weapon declaration in this mod.
+---@param crouch_range number Angular range above the native crouched minimum at maximum hip spread.
+---@param crouch_recovery_ticks integer Full-to-zero crouched recovery in native game ticks, 960 per second.
+---@param movement_rate? number Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator.
+---@param movement_threshold? number Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery.
+---@return boolean # True when the spread response is available.
+function set_weapon_spread_response(weapon, crouch_range, crouch_recovery_ticks, movement_rate, movement_threshold) end
 
 ---Returns the entities within a radius of a point, nearest first.
 ---Realm: server. Leaves behind: none.

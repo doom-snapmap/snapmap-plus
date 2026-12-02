@@ -3,6 +3,8 @@
  * variant/mod swap. Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
 #include <math.h>
+#include <limits.h>
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_weapon.h"
@@ -10,13 +12,282 @@
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
+#include "../entity.h"
+#include "script_api_camera.h"
+#include "script_api_player.h"
 #include "../hook.h"
+#include "../modserve.h"
 #include "script_api_reflect.h"
 #include "script_node.h"
 #endif
 
 static const sh_script_weapon_engine *g_we;
 static int g_weap_registered;
+
+typedef struct hidden_weapon_tracers {
+    struct hidden_weapon_tracers *next;
+    char name[1];
+} hidden_weapon_tracers;
+
+static hidden_weapon_tracers *g_hidden_tracers;
+static SRWLOCK g_tracer_lock = SRWLOCK_INIT;
+static volatile LONG g_hidden_tracer_count;
+static __declspec(thread) const void *g_hidden_tracer_model;
+#ifdef SH_DIAG
+static volatile LONG g_logged_tracer_hide;
+#endif
+
+int sh_weapon_first_person_tracer_owner(const void *manager, const void *weapon,
+                                       const void *local_player, const void *first_person_player)
+{
+    return local_player && local_player == first_person_player && weapon &&
+           (const uint8_t *)weapon + SH_WEAP_TRACER_MANAGER_OFF == manager;
+}
+
+const void *sh_weapon_tracer_scope(const void *hidden_model)
+{
+    const void *previous = g_hidden_tracer_model;
+    g_hidden_tracer_model = hidden_model;
+    return previous;
+}
+
+int sh_weapon_submit_tracer_model(const void *model)
+{
+    return !g_hidden_tracer_model || g_hidden_tracer_model != model;
+}
+
+int sh_weapon_set_tracer_visibility(const char *name, int visible)
+{
+    hidden_weapon_tracers **link, *entry;
+    int ok = 1;
+    if (!name || !*name) return 0;
+    AcquireSRWLockExclusive(&g_tracer_lock);
+    link = &g_hidden_tracers;
+    while (*link && _stricmp((*link)->name, name)) link = &(*link)->next;
+    entry = *link;
+    if (entry && visible) {
+        *link = entry->next;
+        free(entry);
+        InterlockedDecrement(&g_hidden_tracer_count);
+    } else if (!entry && !visible) {
+        size_t n = strlen(name) + 1;
+        entry = malloc(sizeof *entry + n);
+        if (entry) {
+            memcpy(entry->name, name, n);
+            entry->next = NULL;
+            *link = entry;
+            InterlockedIncrement(&g_hidden_tracer_count);
+        } else ok = 0;
+    }
+    ReleaseSRWLockExclusive(&g_tracer_lock);
+    return ok;
+}
+
+int sh_weapon_hides_tracers(const char *name)
+{
+    hidden_weapon_tracers *entry;
+    int hide;
+    if (!name) return 0;
+    AcquireSRWLockShared(&g_tracer_lock);
+    entry = g_hidden_tracers;
+    while (entry && _stricmp(entry->name, name)) entry = entry->next;
+    hide = entry != NULL;
+    ReleaseSRWLockShared(&g_tracer_lock);
+    return hide;
+}
+
+void sh_weapon_clear_tracer_visibility(const char *salt)
+{
+    hidden_weapon_tracers **link, *entry;
+    size_t n = salt ? strlen(salt) : 0;
+    AcquireSRWLockExclusive(&g_tracer_lock);
+    link = &g_hidden_tracers;
+    while ((entry = *link) != NULL) {
+        if (salt && (strncmp(entry->name, "mods/", 5) ||
+                _strnicmp(entry->name + 5, salt, n) || entry->name[5 + n] != '/')) {
+            link = &entry->next;
+        } else {
+            *link = entry->next;
+            free(entry);
+            InterlockedDecrement(&g_hidden_tracer_count);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_tracer_lock);
+}
+
+#ifndef SH_SCRIPT_PURE
+static int want_tracer_hooks(void);
+#endif
+
+static int l_set_first_person_weapon_tracers(lua_State *L)
+{
+    const char *name = sh_script_check_name(L, 1, "set_first_person_weapon_tracers", 0, NULL);
+    int visible;
+    if (!lua_isboolean(L, 2)) return sh_script_refuse(L, "set_first_person_weapon_tracers needs true or false");
+    visible = lua_toboolean(L, 2);
+#ifndef SH_SCRIPT_PURE
+    if (!visible && !want_tracer_hooks()) { lua_pushboolean(L, 0); return 1; }
+#endif
+    lua_pushboolean(L, sh_weapon_set_tracer_visibility(name, visible));
+    return 1;
+}
+
+typedef struct spread_response {
+    struct spread_response *next;
+    float crouch_range;
+    int crouch_ticks;
+    float movement_rate, movement_threshold;
+    char name[1];
+} spread_response;
+
+typedef struct motion_spread_player {
+    struct motion_spread_player *next;
+    void *player;
+    const void *weapon;
+    const spread_response *profile;
+    uint32_t spawn_id;
+    int mode, tick, shots, moving, zoomed;
+    float fraction;
+} motion_spread_player;
+
+static motion_spread_player *g_motion_spread_players;
+static volatile LONG g_motion_profile_count;
+
+static void forget_motion_players(const spread_response *profile)
+{
+    motion_spread_player **link = &g_motion_spread_players;
+    while (*link) {
+        motion_spread_player *record = *link;
+        if (profile && record->profile != profile) link = &record->next;
+        else {
+            *link = record->next;
+            free(record);
+        }
+    }
+}
+
+static spread_response *g_spread_responses;
+static SRWLOCK g_spread_lock = SRWLOCK_INIT;
+static volatile LONG g_spread_count;
+
+static spread_response *find_spread_response(const char *name)
+{
+    spread_response *row;
+    for (row = g_spread_responses; row; row = row->next)
+        if (!_stricmp(row->name, name)) return row;
+    return NULL;
+}
+
+static void clear_spread_responses(const char *salt)
+{
+    size_t n = salt ? strlen(salt) : 0;
+    spread_response **slot = &g_spread_responses;
+    AcquireSRWLockExclusive(&g_spread_lock);
+    while (*slot) {
+        spread_response *row = *slot;
+        if (salt && (strncmp(row->name, "mods/", 5) || _strnicmp(row->name + 5, salt, n) ||
+                     row->name[n + 5] != '/')) {
+            slot = &row->next;
+            continue;
+        }
+        *slot = row->next;
+        if (row->movement_rate > 0) InterlockedDecrement(&g_motion_profile_count);
+        forget_motion_players(row);
+        free(row);
+        InterlockedDecrement(&g_spread_count);
+    }
+    ReleaseSRWLockExclusive(&g_spread_lock);
+}
+
+#ifndef SH_SCRIPT_PURE
+static int want_spread_hook(void);
+static int want_motion_spread_hook(void);
+#endif
+
+static int l_set_weapon_spread_response(lua_State *L)
+{
+    const char *name = sh_script_check_name(L, 1, "set_weapon_spread_response", 0, NULL);
+    double range = luaL_checknumber(L, 2);
+    lua_Integer ticks = luaL_checkinteger(L, 3);
+    double move_rate = luaL_optnumber(L, 4, 0), threshold = luaL_optnumber(L, 5, 0);
+    spread_response *row;
+    if (lua_isnoneornil(L, 4) != lua_isnoneornil(L, 5) || !isfinite(move_rate) || move_rate < 0 ||
+        move_rate > FLT_MAX || !isfinite(threshold) || threshold < 0 || threshold > FLT_MAX)
+        return luaL_error(L, "Invalid movement spread rate or threshold");
+    if (!isfinite(range) || range < 0 || range > FLT_MAX || ticks < 0 || ticks > INT_MAX)
+        return luaL_error(L, "Invalid crouch spread range or recovery duration");
+#ifndef SH_SCRIPT_PURE
+    if (!want_spread_hook() || (move_rate > 0 && !want_motion_spread_hook())) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+#endif
+    AcquireSRWLockExclusive(&g_spread_lock);
+    row = find_spread_response(name);
+    if (!row) {
+        size_t n = strlen(name) + 1;
+        row = malloc(sizeof *row + n);
+        if (!row) {
+            ReleaseSRWLockExclusive(&g_spread_lock);
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        row->movement_rate = 0;
+        memcpy(row->name, name, n);
+        row->next = g_spread_responses;
+        g_spread_responses = row;
+        InterlockedIncrement(&g_spread_count);
+    }
+    if ((row->movement_rate > 0) != (move_rate > 0)) {
+        if (move_rate > 0) InterlockedIncrement(&g_motion_profile_count);
+        else { InterlockedDecrement(&g_motion_profile_count); forget_motion_players(row); }
+    }
+    row->movement_rate = (float)move_rate;
+    row->movement_threshold = (float)threshold;
+    row->crouch_range = (float)range;
+    row->crouch_ticks = (int)ticks;
+    ReleaseSRWLockExclusive(&g_spread_lock);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+float sh_weapon_motion_step(float prior, int ticks, int return_ticks, float rate, float threshold,
+                            float speed_ratio, int moving, int ground, int full_zoom, int shots, float shot_fraction)
+{
+    float value = prior;
+    if (ticks > 0) {
+        if (ground && moving && !full_zoom && speed_ratio > threshold)
+            value += rate * speed_ratio * (ticks / 960.0f);
+        else
+            value -= return_ticks > 0 ? (float)ticks / return_ticks : 1.0f;
+    }
+    value = fminf(1, fmaxf(0, value));
+    if (!full_zoom && shots > 0) value = fminf(1, value + shots * shot_fraction);
+    return value;
+}
+
+void sh_weapon_spread_return(sh_weapon_spread_curve *kick, float full_range, int full_ticks)
+{
+    double fraction;
+    int ticks;
+    if (kick->to != 0 || kick->from <= 0 || full_range <= 0 || full_ticks < 0) return;
+    fraction = fmin(1.0, kick->from / full_range);
+    ticks = (int)floor(full_ticks * fraction + 0.5);
+    if (kick->duration == ticks) return;
+    kick->duration = ticks;
+    kick->inverse = ticks ? 1.0f / ticks : 0;
+    kick->sample = kick->start == INT_MIN ? INT_MAX : kick->start - 1;
+}
+
+float sh_weapon_spread_value(float result, float base, float kick, float pose_min,
+                            float standing_range, float pose_range)
+{
+    float raw = base + kick;
+    float extra;
+    if (result == 0 || raw <= 0 || standing_range <= 0 || pose_range < 0) return result;
+    extra = fminf(1.0f, fmaxf(0, raw - pose_min) / standing_range) * pose_range;
+    return result * ((pose_min + extra) / raw);
+}
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine) { g_we = engine; }
 
@@ -629,17 +900,23 @@ static void recompute_pending_idle(void)
     g_pending_idle_count = n;
 }
 
-static void queue_pending_idle_return(uint32_t spawn_id, const char *subweb, const char *state)
+static void update_pending_idle_return(uint32_t spawn_id, const char *subweb, const char *state)
 {
     int i, idx = -1;
-    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !state || !state[0] || !_stricmp(state, "idle")) return;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE) return;
     for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
         if (g_pending_idle_returns[i].in_use && g_pending_idle_returns[i].spawn_id == spawn_id) {
+            if (!state) {
+                g_pending_idle_returns[i].in_use = 0;
+                recompute_pending_idle();
+                return;
+            }
             idx = i;
             break;
         }
         if (!g_pending_idle_returns[i].in_use && idx < 0) idx = i;
     }
+    if (!state) return;
     if (idx < 0) idx = 0;
     memset(&g_pending_idle_returns[idx], 0, sizeof g_pending_idle_returns[idx]);
     g_pending_idle_returns[idx].in_use = 1;
@@ -801,7 +1078,7 @@ void sh_script_weapon_tick(void)
             int m;
             if (ps->has_ammo && g_we && g_we->set_weapon_ammo) {
                 (void)g_we->set_weapon_ammo(ply, NULL, ps->saved_ammo.count);
-                if (ps->saved_ammo.reserve != ps->saved_ammo.count) {
+                if (ps->saved_ammo.separate_reserve || ps->saved_ammo.reserve != ps->saved_ammo.count) {
                     (void)g_we->set_weapon_ammo(ply, "reserve", ps->saved_ammo.reserve);
                 }
             }
@@ -943,16 +1220,21 @@ static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_ac
     if (!g_we->hands_play_action(ply, req)) return 0;
     track_hands_dirty(sid);
     if (req->kind == SH_HANDS_REQ_ANIMWEB_STATE && req->state && req->state[0] &&
-        _stricmp(req->state, "idle") != 0) {
-        queue_pending_idle_return(sid, req->subweb, req->state);
+        (req->hold_state || _stricmp(req->state, "idle") != 0)) {
+        update_pending_idle_return(sid, req->subweb, req->hold_state ? NULL : req->state);
     }
     return 1;
 }
 
 void sh_script_weapon_reset(void)
 {
+    sh_weapon_clear_tracer_visibility(NULL);
+    clear_spread_responses(NULL);
     const sh_script_engine *e = sh_script_api_engine();
     int i;
+#ifdef SH_DIAG
+    InterlockedExchange(&g_logged_tracer_hide, 0);
+#endif
     if (e && e->resolve && g_we) {
         if (g_we->weapon_set_submesh) {
             for (i = g_submesh_override_count - 1; i >= 0; i--) {
@@ -1008,6 +1290,19 @@ static int parse_hands_slot(lua_State *L, int arg, const char *call, int allow_h
 
 /* Parse an action argument (string or integer) plus optional opts table into req.
  * All Lua validation happens here, before any engine call. */
+static int hands_interrupt_option(lua_State *L, int opts, const char *field, const char *call, int fallback)
+{
+    int value = fallback;
+    lua_getfield(L, opts, field);
+    if (!lua_isnil(L, -1)) {
+        lua_Integer n = luaL_checkinteger(L, -1);
+        if (n < 0 || n > 2) luaL_error(L, "%s needs opts.%s between 0 and 2", call, field);
+        value = (int)n;
+    }
+    lua_pop(L, 1);
+    return value;
+}
+
 static void parse_hands_action_args(lua_State *L, int act_arg, int opts_arg, const char *call,
                                     sh_hands_action_req *req, char subweb_buf[128], char state_buf[128])
 {
@@ -1039,6 +1334,15 @@ static void parse_hands_action_args(lua_State *L, int act_arg, int opts_arg, con
         if (!lua_isnil(L, -1)) {
             if (!lua_isnumber(L, -1)) luaL_error(L, "%s needs opts.blend_frames as a number", call);
             req->blend_frames = (int)lua_tointeger(L, -1);
+        }
+        lua_pop(L, 1);
+
+        req->flags = hands_interrupt_option(L, opts_arg, "interrupt_path", call, req->flags);
+        req->blend_frames = hands_interrupt_option(L, opts_arg, "interrupt_blend", call, req->blend_frames);
+        lua_getfield(L, opts_arg, "return_to_idle");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            req->hold_state = !lua_toboolean(L, -1);
         }
         lua_pop(L, 1);
 
@@ -1370,6 +1674,21 @@ static int l_weapon_ammo(lua_State *L)
     return 3;
 }
 
+static int l_weapon_magazine(lua_State *L)
+{
+    void *player = check_player_weap(L, 1, "weapon_magazine");
+    int loaded, capacity, reserve;
+    if (!player || !g_we || !g_we->weapon_magazine ||
+        !g_we->weapon_magazine(player, &loaded, &capacity, &reserve)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, loaded);
+    lua_pushinteger(L, capacity);
+    lua_pushinteger(L, reserve);
+    return 3;
+}
+
 static int l_set_weapon_ammo(lua_State *L)
 {
     void *ply = check_player_weap(L, 1, "set_weapon_ammo");
@@ -1517,7 +1836,7 @@ static int l_swap_weapon_variant(lua_State *L)
         if (equipped_now) {
             if (preserve_ammo && have_saved_ammo && g_we->set_weapon_ammo) {
                 (void)g_we->set_weapon_ammo(ply, NULL, saved_ammo.count);
-                if (saved_ammo.reserve != saved_ammo.count) {
+                if (saved_ammo.separate_reserve || saved_ammo.reserve != saved_ammo.count) {
                     (void)g_we->set_weapon_ammo(ply, "reserve", saved_ammo.reserve);
                 }
             }
@@ -1538,7 +1857,7 @@ static int l_swap_weapon_variant(lua_State *L)
                 } else if (g_we->set_weapon_ammo_for) {
                     if (!g_we->set_weapon_ammo_for(ply, def, NULL, saved_ammo.count)) {
                         defer_ammo = 1;
-                    } else if (saved_ammo.reserve != saved_ammo.count) {
+                    } else if (saved_ammo.separate_reserve || saved_ammo.reserve != saved_ammo.count) {
                         (void)g_we->set_weapon_ammo_for(ply, def, "reserve", saved_ammo.reserve);
                     }
                 } else {
@@ -1570,6 +1889,71 @@ static int l_weapon_muzzle_pos(lua_State *L)
     return 2;
 }
 
+/* CanZoom accepts the idle and charge-idle families but omits the continuous
+ * shoot family. Preserve its hide, weapon-change, reload and mod-change gates. */
+int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char *node,
+                                const char *decl_name, int looping, int blended, const char *zoom_state)
+{
+    if (!flags || !node || !decl_name || strncmp(decl_name, "mods/", 5) != 0 ||
+        !looping || !blended || !zoom_state || zoom_state[0] != '\0')
+        return 0;
+    if (dest_state == 7 || (flags[3] & 0x11) != 0x10 ||
+        (flags[3] & 0x0c) == 0x04 || (flags[5] & 0x18) == 0x08 ||
+        (flags[0] & 2) || (flags[2] & 7))
+        return 0;
+    return !strcmp(node, "shootstate") || !strcmp(node, "shootstate_into") ||
+           !strcmp(node, "shootstate_recovery");
+}
+
+/* Preserve the position seen by the camera when the callback arrives between ticks. */
+static void retime_zoom_track(sh_zoom_track *t, int now, int duration)
+{
+    const int64_t elapsed = (int64_t)now - t->start;
+    if (t->duration <= 0 || duration == t->duration || elapsed >= t->duration) return;
+    if (duration == 0) {
+        t->from = t->to;
+        t->value = t->to;
+    } else if (elapsed > 0) {
+        const double fraction = (double)elapsed / t->duration;
+        const int64_t new_start = (int64_t)now - (int64_t)(fraction * duration + 0.5);
+        if (new_start < INT_MIN) return;
+        t->start = (int)new_start;
+    }
+    t->duration = duration;
+    t->inverse = duration ? 1.0f / duration : 0.0f;
+    t->sampled = ~now;
+}
+
+int sh_weapon_retime_zoom(sh_zoom_track *fov, sh_zoom_track *blend, int now,
+                          int enter_ms, int exit_ms)
+{
+    int ms, duration;
+    double ticks;
+    if (!fov || !blend || enter_ms < 0 || exit_ms < 0 ||
+        !isfinite(blend->from) || blend->from < 0.0f || blend->from > 1.0f ||
+        (blend->to != 0.0f && blend->to != 1.0f) || blend->from == blend->to) return 0;
+    ms = blend->to == 1.0f ? enter_ms : exit_ms;
+    /* zoomFov and zoomBlend store idTypesafeTime<int, gameTimeUnique_t, 960>. */
+    ticks = ms * (960.0 / 1000.0) * fabs(blend->to - blend->from);
+    if (ticks > INT_MAX - 0.5) return 0;
+    duration = (int)(ticks + 0.5);
+    retime_zoom_track(fov, now, duration);
+    retime_zoom_track(blend, now, duration);
+    return 1;
+}
+
+static int l_retime_weapon_zoom(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "retime_weapon_zoom");
+    lua_Integer enter_ms = luaL_checkinteger(L, 2);
+    lua_Integer exit_ms = luaL_checkinteger(L, 3);
+    luaL_argcheck(L, enter_ms >= 0 && enter_ms <= INT_MAX, 2, "expected nonnegative milliseconds");
+    luaL_argcheck(L, exit_ms >= 0 && exit_ms <= INT_MAX, 3, "expected nonnegative milliseconds");
+    lua_pushboolean(L, ply && g_we && g_we->retime_weapon_zoom &&
+                         g_we->retime_weapon_zoom(ply, (int)enter_ms, (int)exit_ms));
+    return 1;
+}
+
 static int l_weapon_state(lua_State *L)
 {
     void *ply = check_player_weap(L, 1, "weapon_state");
@@ -1584,6 +1968,10 @@ static int l_weapon_state(lua_State *L)
     lua_setfield(L, -2, "weapon");
     lua_pushinteger(L, st.fire_mode);
     lua_setfield(L, -2, "fire_mode");
+    if (st.shot_count >= 0) {
+        lua_pushinteger(L, st.shot_count);
+        lua_setfield(L, -2, "shot_count");
+    }
     lua_pushstring(L, st.fire_mode == 1 ? "secondary" : "primary");
     lua_setfield(L, -2, "mode");
     lua_pushboolean(L, st.zoomed != 0);
@@ -1807,7 +2195,230 @@ void sh_script_weapon_register(void)
     g_weap_registered = 1;
     sh_script_api_add_rows(k_api_weapon, K_API_WEAPON_COUNT);
     sh_script_api_add_closer(sh_script_weapon_reset);
+    sh_script_api_add_mod_closer(sh_weapon_clear_tracer_visibility);
+    sh_script_api_add_mod_closer(clear_spread_responses);
     sh_script_api_add_ticker(sh_script_weapon_tick);
+}
+
+static int av_only(unsigned long code)
+{
+    return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static int ammo_item_read(void *ammo_item, int *out_count, int *out_max)
+{
+    int ok = 0;
+    if (!ammo_item) return 0;
+    __try {
+        void **vt = *(void ***)ammo_item;
+        typedef int (*get_int_fn)(void *);
+        get_int_fn get_cnt = (get_int_fn)vt[0x90u / sizeof(void *)];
+        get_int_fn get_max = (get_int_fn)vt[0x98u / sizeof(void *)];
+        if (get_cnt) {
+            if (out_count) *out_count = get_cnt(ammo_item);
+            if (out_max)   *out_max   = get_max ? get_max(ammo_item) : 0;
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) {
+        ok = 0;
+    }
+    return ok;
+}
+
+static const void *ammo_item_shared_pool(const void *ammo_item)
+{
+    const uint8_t *decl;
+    if (!ammo_item) return NULL;
+    decl = *(const uint8_t *const *)((const uint8_t *)ammo_item + 0x30u);
+    if (!decl) return NULL;
+    return *(const void *const *)(decl + SH_DECL_AMMO_SHARED_POOL_OFF);
+}
+
+static int ammo_item_set_count(void *ammo_item, int amount)
+{
+    void **vt;
+    typedef int  (*get_int_fn)(void *);
+    typedef void (*set_cnt_fn)(void *, int, unsigned char);
+    get_int_fn get_max;
+    set_cnt_fn set_cnt;
+    int clamped = amount;
+    if (!ammo_item || amount < 0) return 0;
+    vt = *(void ***)ammo_item;
+    if (!vt) return 0;
+    get_max = (get_int_fn)vt[0x98u / sizeof(void *)];
+    set_cnt = (set_cnt_fn)vt[0xA8u / sizeof(void *)];
+    if (!set_cnt) return 0;
+    if (get_max) {
+        int mx = get_max(ammo_item);
+        if (mx > 0 && clamped > mx) clamped = mx;
+    }
+    set_cnt(ammo_item, clamped, 1);
+    return 1;
+}
+
+typedef struct {
+    void *clip;
+    void *reserve;
+    const void *ammo;
+    int capacity;
+} weapon_magazine_items;
+
+static int magazine_items(void *weapon, void *inventory, int mode, sh_weapon_find_item_fn find_item,
+                          sh_weapon_clip_size_fn clip_size, weapon_magazine_items *out)
+{
+    typedef void *(*get_clip_fn)(void *, int);
+    if (!weapon || !inventory || !find_item || !clip_size) return 0;
+    __try {
+        const uint8_t *w = (const uint8_t *)weapon;
+        const uint8_t *base = *(const uint8_t *const *)(w + 0x30u), *decl;
+        void **vt = *(void ***)weapon;
+        get_clip_fn get_clip = vt ? (get_clip_fn)vt[0x3F8u / sizeof(void *)] : NULL;
+        if (mode == -1) mode = *(const int *)(w + SH_WEAPON_FIRE_MODE_OFF);
+        if (!base || mode < 0 || mode > 1 || !get_clip) return 0;
+        decl = *(const uint8_t *const *)(w + 0x1898u + (size_t)mode * 400u);
+        if (!decl) decl = mode == 1 ? *(const uint8_t *const *)(base + 0x480u) : base;
+        if (!decl || decl[0x4B9u]) return 0;
+        out->clip = get_clip(weapon, mode);
+        if (!out->clip || ammo_item_shared_pool(out->clip)) return 0;
+        out->ammo = *(const void *const *)((const uint8_t *)out->clip + 0x30u);
+        if (!out->ammo) return 0;
+        out->reserve = find_item(inventory, out->ammo);
+        if (out->reserve == out->clip) return 0;
+        out->capacity = clip_size(weapon, mode);
+        return out->capacity > 0;
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+}
+
+/* The weapon component has one 24-byte runtime primary itemData and an optional
+ * list of 24-byte authoring records. Their count/rand/force layouts differ. */
+int sh_weapon_pickup_alternate(const void *component, void *equipped, void *inventory,
+                               sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
+                               sh_weapon_authored_pair_fn same_mod, sh_weapon_pickup_entry *out)
+{
+    weapon_magazine_items mag;
+    const uint8_t *self = (const uint8_t *)component;
+    if (!self || !equipped || !inventory || !same_mod || !out) return 0;
+    __try {
+        const uint8_t *data = *(const uint8_t *const *)(self + 0x118);
+        const uint8_t *alternate;
+        const void *primary = *(const void *const *)(self + SH_USEABLE_COMP_DECL_OFF);
+        if (!data || !primary || *(const int *)(self + 0x38) <= 0 ||
+            primary != *(const void *const *)((const uint8_t *)equipped + 0x30) ||
+            *(const int *)(data + 0x128) != 1) return 0;
+        alternate = *(const uint8_t *const *)(data + 0x120);
+        if (!alternate || *(const int *)(alternate + 8) <= 0 ||
+            !magazine_items(equipped, inventory, -1, find_item, clip_size, &mag) ||
+            mag.ammo != *(const void *const *)alternate || !same_mod(primary, mag.ammo)) return 0;
+        memset(out, 0, sizeof *out);
+        out->decl = mag.ammo;
+        out->count = *(const int *)(alternate + 8);
+        out->rand_count = *(const int *)(alternate + 12);
+        out->force_count = alternate[16];
+        return 1;
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
+    }
+}
+
+/* The two native queries only read the 0x130-byte component. Keeping owner,
+ * delay, enabled state and restrictions intact lets each original gate decide
+ * eligibility for the alternate stack using its native inventory rules. */
+unsigned char sh_weapon_pickup_gate(void *component, void *actor, const sh_weapon_pickup_entry *entry,
+                                    sh_weapon_pickup_gate_fn original)
+{
+    void *view[0x130 / sizeof(void *)];
+    if (!entry) return original(component, actor);
+    memcpy(view, component, sizeof view);
+    memcpy((uint8_t *)view + SH_USEABLE_COMP_DECL_OFF, entry, sizeof *entry);
+    return original(view, actor);
+}
+
+void sh_weapon_finish_acquisition(void *before, void *weapon, void *inventory,
+                                  sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size)
+{
+    int pass;
+    void *first = NULL;
+    if (before || !weapon) return;
+    __try {
+        int selected = *(const int *)((const uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF) == 1 ? 1 : 0;
+        for (pass = 0; pass < 2; pass++) {
+            int mode = selected ^ pass;
+            weapon_magazine_items mag;
+            int loaded;
+            if (!magazine_items(weapon, inventory, mode, find_item, clip_size, &mag) || mag.clip == first) continue;
+            first = mag.clip;
+            if (ammo_item_read(mag.clip, &loaded, NULL) && loaded > mag.capacity) {
+                (void)ammo_item_set_count(mag.clip, mag.capacity);
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        /* The pickup may have lost its inventory item. */
+    }
+}
+
+typedef struct {
+    weapon_magazine_items mag;
+    int loaded, reserve;
+} reload_snapshot;
+
+static int reload_counts(void *weapon, int mode, void *inventory, sh_weapon_find_item_fn find_item,
+                         sh_weapon_clip_size_fn clip_size, reload_snapshot *out)
+{
+    return magazine_items(weapon, inventory, mode, find_item, clip_size, &out->mag) &&
+           ammo_item_read(out->mag.clip, &out->loaded, NULL) &&
+           ammo_item_read(out->mag.reserve, &out->reserve, NULL);
+}
+
+void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapon_reload_fn original,
+                              sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
+                              sh_weapon_reload_amount_fn reload_amount, sh_weapon_authored_pair_fn authored_pair)
+{
+    typedef void (*add_fn)(void *, int, unsigned char);
+    reload_snapshot before, after;
+    int rounds = 0;
+    const int *states = NULL;
+    if (!original) return;
+    __try {
+        if (weapon && inventory && mode >= 0 && mode <= 1 && reload_amount && authored_pair) {
+            states = (const int *)((const uint8_t *)weapon + SH_WEAPON_RELOAD_STATES_OFF);
+            if (states[mode] == 3 && reload_counts(weapon, mode, inventory, find_item, clip_size, &before) &&
+                before.reserve > 0 && before.loaded >= 0 && before.loaded < before.mag.capacity &&
+                authored_pair(*(void *const *)((const uint8_t *)weapon + 0x30u), before.mag.ammo)) {
+                int limit = reload_amount(weapon);
+                rounds = before.mag.capacity - before.loaded;
+                if (before.reserve < rounds) rounds = before.reserve;
+                if (limit >= 0 && limit < rounds) rounds = limit;
+            }
+        }
+    } __except (av_only(GetExceptionCode())) { rounds = 0; }
+
+    original(weapon, mode, inventory);
+    if (!rounds) return;
+    __try {
+        add_fn credit, debit;
+        int actual, accepted, remaining;
+        if (states[mode] != 0 || !reload_counts(weapon, mode, inventory, find_item, clip_size, &after) ||
+            after.mag.clip != before.mag.clip || after.mag.reserve != before.mag.reserve ||
+            after.mag.ammo != before.mag.ammo || after.mag.capacity != before.mag.capacity ||
+            after.loaded != before.loaded || after.reserve != before.reserve) return;
+
+        credit = (add_fn)(*(void ***)after.mag.clip)[0xA0u / sizeof(void *)];
+        debit = (add_fn)(*(void ***)after.mag.reserve)[0xA0u / sizeof(void *)];
+        if (!credit || !debit) return;
+        /* Same AddCount operation as LoadAmmoForFireMode. A clip's own clamp
+         * can accept fewer rounds than its effective capacity would permit. */
+        credit(after.mag.clip, rounds, 1);
+        if (!ammo_item_read(after.mag.clip, &actual, NULL) || actual <= after.loaded || actual > after.loaded + rounds)
+            return;
+        accepted = actual - after.loaded;
+        debit(after.mag.reserve, -accepted, 1);
+        if (ammo_item_read(after.mag.reserve, &remaining, NULL) &&
+            remaining > after.reserve - accepted && remaining <= after.reserve) {
+            credit(after.mag.clip, (after.reserve - remaining) - accepted, 1);
+        }
+    } __except (av_only(GetExceptionCode())) { /* A native item became unavailable. */ }
 }
 
 /* ============================================================ engine side */
@@ -1826,7 +2437,6 @@ typedef int           (*model_get_mesh_index_fn)(void *render_model, const char 
 typedef unsigned char (*hands_item_muzzle_fn)(void *hands_item, void *hands, float out_pos[3], float out_axis[9]);
 typedef unsigned char (*hands_web_change_fn)(void *web_animator, const char *subweb, const char *state,
                                              int flags, int blend_frames, int extra);
-typedef void         *(*inv_find_by_decl_fn)(void *inv, const void *decl);
 typedef void         *(*inv_get_item_fn)(void *inv, int index);
 typedef void         *(*wep_get_ammo_item_fn)(void *inv, const void *weapon_decl);
 typedef float         (*player_get_zoom_frac_fn)(void *player);
@@ -1846,15 +2456,22 @@ static hands_show_hide_mesh_fn g_fn_hands_show_hide_mesh;
 static model_get_mesh_index_fn g_fn_model_get_mesh_index;
 static hands_item_muzzle_fn    g_fn_hands_item_muzzle;
 static hands_web_change_fn     g_fn_hands_web_change;
-static inv_find_by_decl_fn     g_fn_inv_find_by_decl;
+static sh_weapon_find_item_fn     g_fn_inv_find_by_decl;
 static inv_get_item_fn         g_fn_inv_get_item;
 static wep_get_ammo_item_fn    g_fn_wep_get_ammo_item;
+static sh_weapon_clip_size_fn  g_fn_clip_size;
+static sh_weapon_reload_fn     g_fn_reload_for_mode;
+static sh_weapon_reload_amount_fn g_fn_reload_amount;
 static player_get_zoom_frac_fn g_fn_player_get_zoom_frac;
 static player_clear_zoom_fn    g_fn_player_clear_zoom;
 static hands_should_intro_fn   g_fn_should_intro;
 static give_item_do_action_fn  g_fn_give_item_do_action;
 static useable_item_give_fn    g_fn_useable_item_give;
 
+typedef unsigned char (*hands_can_zoom_fn)(void *hands);
+static hands_can_zoom_fn g_fn_hands_can_zoom;
+static void *g_tramp_hands_can_zoom;
+static void *g_tramp_reload;
 static void *g_tramp_select;
 static void *g_tramp_init_for_fire;
 static void *g_tramp_should_intro;
@@ -1863,11 +2480,6 @@ static void *g_tramp_useable_wep_give;
 static int   g_select_hooked;
 static int   g_fire_hooked;
 static int   g_intro_hooks_attempted;
-
-static int av_only(unsigned long code)
-{
-    return code == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
-}
 
 static uint8_t *player_hands_ptr(void *player)
 {
@@ -1936,30 +2548,327 @@ static void *player_equipped_weapon(void *player)
     return wep;
 }
 
+/* AddTracer renders immediately, then records the same parameters for remote
+ * peers. The visual call is synchronous. Its native 128-slot render model is
+ * shared with world hitscans. Scope by manager, model and the current thread. */
+typedef void (*tracer_render_fn)(void *, const void *, const float *, const float *, const float *,
+                                 float, float, float, unsigned char, float, int, int);
+typedef void (*tracer_manager_fn)(void *, const void *, const float *, const float *, const float *,
+                                  float, float, float, unsigned char, float, int, int, int);
+static void *g_tracer_manager_target, *g_render_tracer_target;
+static tracer_manager_fn g_orig_tracer_manager;
+static tracer_render_fn g_orig_render_tracer;
+static int g_tracer_hooks_ready;
+
+static int hide_tracer_manager(const void *manager)
+{
+    void *player, *weapon;
+    char name[512];
+    if (!g_hidden_tracer_count || *((const uint8_t *)manager + SH_WEAP_TRACER_CATCHUP_OFF)) return 0;
+    player = sh_entity_local_player();
+    weapon = player_equipped_weapon(player);
+    return sh_weapon_first_person_tracer_owner(manager, weapon, player, sh_script_camera_first_person_player()) &&
+           weapon_decl_name(weapon, name, sizeof name) && sh_weapon_hides_tracers(name);
+}
+
+static void detour_tracer_manager(void *manager, const void *mat, const float *start, const float *dir,
+                                  const float *end, float speed, float length, float height,
+                                  unsigned char ensure, float fraction, int life, int fade, int index)
+{
+    const void *previous = sh_weapon_tracer_scope(hide_tracer_manager(manager) ? *(const void *const *)manager : NULL);
+    __try {
+        g_orig_tracer_manager(manager, mat, start, dir, end, speed, length, height, ensure, fraction, life, fade, index);
+    } __finally {
+        sh_weapon_tracer_scope(previous);
+    }
+}
+
+static void detour_render_tracer(void *model, const void *mat, const float *start, const float *dir,
+                                 const float *end, float speed, float length, float height,
+                                 unsigned char ensure, float fraction, int life, int fade)
+{
+    if (sh_weapon_submit_tracer_model(model)) {
+        g_orig_render_tracer(model, mat, start, dir, end, speed, length, height, ensure, fraction, life, fade);
+    }
+#ifdef SH_DIAG
+    else if (!InterlockedExchange(&g_logged_tracer_hide, 1)) {
+        backend_log("SCRIPTS: suppressed local first-person weapon tracer");
+    }
+#endif
+}
+
+typedef float (*player_spread_fn)(void *player, int mode);
+static player_spread_fn g_orig_spread;
+static void *g_spread_target;
+static uint32_t g_player_spread_off, g_decl_spread_off;
+
+typedef void (*update_spread_fn)(void *);
+static update_spread_fn g_update_spread;
+static void *g_update_spread_target;
+static uint32_t g_motion_run_off, g_motion_fire_count_off;
+
+static const uint8_t *spread_mode_decl(const uint8_t *weapon, const uint8_t *decl, int mode)
+{
+    const uint8_t *override = *(const uint8_t *const *)(weapon + 0x1898u + 400u * (size_t)mode);
+    if (override) return override;
+    return decl && mode == 1 ? *(const uint8_t *const *)(decl + 0x480) : decl;
+}
+
+static void motion_command(void *player, int moving)
+{
+    motion_spread_player *record;
+    if (!g_motion_profile_count) return;
+    AcquireSRWLockExclusive(&g_spread_lock);
+    for (record = g_motion_spread_players; record; record = record->next) {
+        if (record->player == player) { record->moving = moving; break; }
+    }
+    ReleaseSRWLockExclusive(&g_spread_lock);
+}
+
+static void detour_update_spread(void *player)
+{
+    const sh_script_engine *engine;
+    const uint8_t *weapon, *decl, *effective;
+    const char *name;
+    const float *params;
+    int mode, now, count, crouched = 0, ground = 0, zoom, full_zoom, elapsed = 0, added = 0;
+    uint32_t sid;
+    float run, speed = 0, cap;
+    sh_weapon_spread_curve *curves, *kick;
+    motion_spread_player **link, *record;
+    spread_response *profile;
+    g_update_spread(player);
+    if (!g_motion_profile_count || !player) return;
+    weapon = player_equipped_weapon(player);
+    decl = weapon ? *(const uint8_t *const *)(weapon + 0x30) : NULL;
+    name = decl ? sh_script_reflect_name_of(decl) : NULL;
+    mode = weapon ? *(const int *)(weapon + SH_WEAPON_FIRE_MODE_OFF) : -1;
+    engine = sh_script_api_engine();
+    if (!engine || !engine->spawn_id || !engine->resolve) return;
+    sid = engine->spawn_id(player);
+    AcquireSRWLockExclusive(&g_spread_lock);
+    profile = name ? find_spread_response(name) : NULL;
+    link = &g_motion_spread_players;
+    while ((record = *link) != NULL) {
+        if (record->player == player) break;
+        if (engine->resolve(record->spawn_id) != record->player) { *link = record->next; free(record); }
+        else link = &record->next;
+    }
+    if (!profile || profile->movement_rate <= 0 || mode < 0 || mode > 1 || sid == SH_SCRIPT_SPAWN_ID_NONE) {
+        if (record) { *link = record->next; free(record); }
+        goto done;
+    }
+    effective = spread_mode_decl(weapon, decl, mode);
+    if (!effective) goto done;
+    params = (const float *)(effective + g_decl_spread_off);
+    cap = params[9];
+    run = *(const float *)((const uint8_t *)player + g_motion_run_off);
+    if (cap <= 0 || !isfinite(run) || run <= 0 || !sh_script_player_crouch_state(player, &crouched) ||
+        !sh_script_player_ground_speed(player, &ground, &speed)) goto done;
+    curves = (sh_weapon_spread_curve *)((uint8_t *)player + g_player_spread_off) + mode * 2;
+    kick = curves + 1;
+    now = curves->start; /* Original simulation update's game tick, unaffected by render sampling. */
+    count = ((const int *)(weapon + g_motion_fire_count_off))[mode];
+    zoom = (weapon[SH_WEAPON_ZOOMED_OFF] & 1) != 0;
+    full_zoom = zoom && g_fn_player_get_zoom_frac(player) >= 1.0f;
+    if (!record) {
+        record = calloc(1, sizeof *record);
+        if (!record) goto done;
+        *link = record;
+    }
+    if (record->profile != profile || record->weapon != weapon || record->mode != mode ||
+        record->spawn_id != sid || now < record->tick || count < record->shots) {
+        record->fraction = 0;
+        record->profile = profile;
+        record->weapon = weapon;
+        record->player = player;
+        record->spawn_id = sid;
+        record->mode = mode;
+    } else {
+        elapsed = (int)fmin((double)now - record->tick, INT_MAX);
+        added = count - record->shots;
+    }
+    record->fraction = sh_weapon_motion_step(record->fraction, elapsed, crouched ? profile->crouch_ticks : (int)params[15],
+                    profile->movement_rate, profile->movement_threshold, speed / run,
+                    record->moving, ground, full_zoom, added, params[8] / cap);
+    record->tick = now;
+    record->shots = count;
+    /* Remove the inherited hip component on entry only; subsequent ADS updates
+     * and authored zoom-specific shot additions use the native interpolation. */
+    if (!zoom || !record->zoomed) {
+        float value = zoom ? 0 : record->fraction * cap;
+        kick->start = now;
+        kick->duration = 0;
+        kick->inverse = 0;
+        kick->from = kick->to = kick->value = value;
+        kick->sample = now;
+    }
+    record->zoomed = zoom;
+done:
+    ReleaseSRWLockExclusive(&g_spread_lock);
+}
+
+static int want_motion_spread_hook(void)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    sh_rf_field speed, count;
+    if (g_update_spread) return 1;
+    if (!host || !g_update_spread_target || !g_fn_player_get_zoom_frac ||
+        !sh_rf_find_field(host, "idPlayer", "runSpeed", &speed) || speed.size != sizeof(float) ||
+        !sh_rf_find_field(host, "idWeapon", "fireModeFireCount", &count) || count.size != 2 * sizeof(int) ||
+        !sh_script_player_observe_move_command(motion_command)) return 0;
+    g_motion_run_off = speed.offset;
+    g_motion_fire_count_off = count.offset;
+    g_update_spread = (update_spread_fn)hook_prepare(g_update_spread_target, detour_update_spread, SH_WEAP_UPDATE_SPREAD_STOLEN);
+    if (!g_update_spread || hook_commit(g_update_spread) != B2_PATCH_OK) {
+        if (g_update_spread) hook_unpatch(g_update_spread);
+        g_update_spread = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+static float detour_player_spread(void *player, int mode)
+{
+    uint8_t *weapon;
+    const uint8_t *decl;
+    const char *name;
+    const float *params;
+    spread_response *row;
+    sh_weapon_spread_curve *curves;
+    float native, standing, pose_range, pose_min, crouch_range = 0;
+    int crouched = 0, crouch_ticks = 0, found;
+    if (!g_spread_count || !player || mode < 0 || mode > 1) return g_orig_spread(player, mode);
+    weapon = (uint8_t *)player_equipped_weapon(player);
+    if (!weapon || (weapon[SH_WEAPON_ZOOMED_OFF] & 1)) return g_orig_spread(player, mode);
+    decl = *(const uint8_t *const *)(weapon + 0x30);
+    name = decl ? sh_script_reflect_name_of(decl) : NULL;
+    AcquireSRWLockShared(&g_spread_lock);
+    row = name ? find_spread_response(name) : NULL;
+    found = row != NULL;
+    if (row) {
+        crouch_range = row->crouch_range;
+        crouch_ticks = row->crouch_ticks;
+    }
+    ReleaseSRWLockShared(&g_spread_lock);
+    if (!found || !sh_script_player_crouch_state(player, &crouched)) return g_orig_spread(player, mode);
+    /* Use the selected mode's own declaration. Mode overrides use the same
+     * cached effective decls as the native ammo path. */
+    decl = spread_mode_decl(weapon, decl, mode);
+    if (!decl) return g_orig_spread(player, mode);
+    params = (const float *)(decl + g_decl_spread_off);
+    standing = params[9]; /* spreadAdditionMax */
+    if (standing <= 0) return g_orig_spread(player, mode);
+    pose_min = crouched ? params[3] : params[1];
+    pose_range = crouched ? crouch_range : standing;
+    curves = (sh_weapon_spread_curve *)((uint8_t *)player + g_player_spread_off) + mode * 2;
+    sh_weapon_spread_return(curves + 1, standing, crouched ? crouch_ticks : (int)params[15]);
+    native = g_orig_spread(player, mode);
+    return sh_weapon_spread_value(native, curves[0].value, curves[1].value, pose_min, standing, pose_range);
+}
+
+static int want_spread_hook(void)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    sh_rf_field player, decl;
+    if (g_orig_spread) return 1;
+    if (!g_spread_target || !host ||
+        !sh_rf_find_field(host, "idPlayer", "weaponSpread", &player) || player.size != 4 * sizeof(sh_weapon_spread_curve) ||
+        !sh_rf_find_field(host, "idDeclWeapon", "spreadParams", &decl) || decl.size != 84) return 0;
+    g_player_spread_off = player.offset;
+    g_decl_spread_off = decl.offset;
+    g_orig_spread = (player_spread_fn)hook_prepare_rip_cmp32(g_spread_target, detour_player_spread,
+                                             SH_WEAP_SPREAD_STOLEN, SH_WEAP_SPREAD_CMP_OFF);
+    if (!g_orig_spread || hook_commit(g_orig_spread) != B2_PATCH_OK) {
+        if (g_orig_spread) hook_unpatch(g_orig_spread);
+        g_orig_spread = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+static int want_tracer_hooks(void)
+{
+    if (g_tracer_hooks_ready) return 1;
+    if (!g_tracer_manager_target || !g_render_tracer_target) return 0;
+    if (!sh_script_camera_want_view()) return 0;
+    if (!g_orig_render_tracer) {
+        g_orig_render_tracer = (tracer_render_fn)hook_prepare_rip_cmp32(g_render_tracer_target, detour_render_tracer,
+                SH_WEAP_RENDER_TRACER_STOLEN, SH_WEAP_RENDER_TRACER_CMP_OFF);
+        if (!g_orig_render_tracer || hook_commit(g_orig_render_tracer) != B2_PATCH_OK) {
+            if (g_orig_render_tracer) hook_unpatch(g_orig_render_tracer);
+            g_orig_render_tracer = NULL;
+            return 0;
+        }
+    }
+    g_orig_tracer_manager = (tracer_manager_fn)hook_prepare(g_tracer_manager_target, detour_tracer_manager,
+                                                           SH_WEAP_TRACER_MANAGER_STOLEN);
+    if (!g_orig_tracer_manager || hook_commit(g_orig_tracer_manager) != B2_PATCH_OK) {
+        if (g_orig_tracer_manager) hook_unpatch(g_orig_tracer_manager);
+        g_orig_tracer_manager = NULL;
+        return 0;
+    }
+    g_tracer_hooks_ready = 1;
+    backend_log("SCRIPTS: first-person weapon tracer presentation installed");
+    return 1;
+}
+
 static int we_active_weapon(void *player, char *out, size_t cap)
 {
     void *wep = player_equipped_weapon(player);
     return wep ? weapon_decl_name(wep, out, cap) : 0;
 }
 
+/* GiveItem can receive any inventory decl. Only pass a confirmed weapon
+ * instance to the weapon vtable, including when a pickup grants extra ammo. */
+static void *inventory_weapon_for_grant(void *player, const void *decl, const char *name)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *inv;
+    if (!player || !decl || !name || !*name || !e || !e->decl || !g_fn_inv_find_by_decl ||
+        e->decl("weapon", name) != decl) return NULL;
+    inv = player_inventory(player);
+    if (!inv) return NULL;
+    __try {
+        return g_fn_inv_find_by_decl(inv, decl);
+    } __except (av_only(GetExceptionCode())) {
+        return NULL;
+    }
+}
+
+static void finish_weapon_grant(void *player, const void *decl, const char *name, void *before)
+{
+    void *weapon;
+    if (before) return;
+    weapon = inventory_weapon_for_grant(player, decl, name);
+    if (weapon) sh_weapon_finish_acquisition(before, weapon, player_inventory(player),
+                                            g_fn_inv_find_by_decl, g_fn_clip_size);
+}
+
 static int we_give_weapon(void *player, const char *decl_name)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    void *decl;
+    void *decl, *before;
+    int ok = 0;
     sh_script_earg a[2] = {0};
     sh_script_earg s[2] = {0};
     if (!player || !decl_name || !decl_name[0] || !e || !e->decl) return 0;
     decl = e->decl("weapon", decl_name);
     if (!decl) decl = e->decl("entityDef", decl_name);
+    before = inventory_weapon_for_grant(player, decl, decl_name);
     if (decl) {
         a[0].type = 'd'; a[0].p = decl;
         a[1] = sh_script_earg_int(1);
-        if (sh_script_api_event(player, "giveItem", a, 2, NULL)) return 1;
+        ok = sh_script_api_event(player, "giveItem", a, 2, NULL);
     }
     /* Fallback: giveInventoryItem(string declName, int count) per engine event signature. */
-    s[0] = sh_script_earg_text('s', decl_name);
-    s[1] = sh_script_earg_int(1);
-    return sh_script_api_event(player, "giveInventoryItem", s, 2, NULL);
+    if (!ok) {
+        s[0] = sh_script_earg_text('s', decl_name);
+        s[1] = sh_script_earg_int(1);
+        ok = sh_script_api_event(player, "giveInventoryItem", s, 2, NULL);
+    }
+    if (ok) finish_weapon_grant(player, decl, decl_name, before);
+    return ok;
 }
 
 static void *find_weapon_in_inventory(void *player, const char *decl_name)
@@ -2238,24 +3147,9 @@ static void *resolve_ammo_item(void *player, void *weapon, const char *ammo_name
     return item;
 }
 
-static int ammo_item_read(void *ammo_item, int *out_count, int *out_max)
+static int clip_pool_name(const char *name)
 {
-    int ok = 0;
-    if (!ammo_item) return 0;
-    __try {
-        void **vt = *(void ***)ammo_item;
-        typedef int (*get_int_fn)(void *);
-        get_int_fn get_cnt = (get_int_fn)vt[0x90u / sizeof(void *)];
-        get_int_fn get_max = (get_int_fn)vt[0x98u / sizeof(void *)];
-        if (get_cnt) {
-            if (out_count) *out_count = get_cnt(ammo_item);
-            if (out_max)   *out_max   = get_max ? get_max(ammo_item) : 0;
-            ok = 1;
-        }
-    } __except (av_only(GetExceptionCode())) {
-        ok = 0;
-    }
-    return ok;
+    return !name || !*name || !_stricmp(name, "active") || !_stricmp(name, "clip");
 }
 
 static int we_weapon_ammo(void *player, const char *ammo_name, sh_weapon_ammo_info *out)
@@ -2265,45 +3159,43 @@ static int we_weapon_ammo(void *player, const char *ammo_name, sh_weapon_ammo_in
     if (!player || !out) return 0;
     memset(out, 0, sizeof *out);
     wep = player_equipped_weapon(player);
+    if (clip_pool_name(ammo_name) || !_stricmp(ammo_name, "reserve")) {
+        weapon_magazine_items mag;
+        if (magazine_items(wep, player_inventory(player), -1, g_fn_inv_find_by_decl, g_fn_clip_size, &mag)) {
+            if (mag.reserve && !ammo_item_read(mag.reserve, &out->reserve, &rmax)) return 0;
+            if (clip_pool_name(ammo_name)) {
+                out->max_count = mag.capacity;
+                out->separate_reserve = 1;
+                return ammo_item_read(mag.clip, &out->count, NULL);
+            }
+            out->count = out->reserve;
+            out->max_count = rmax;
+            return 1;
+        }
+    }
     item = resolve_ammo_item(player, wep, ammo_name, &reserve);
     if (!item || !ammo_item_read(item, &out->count, &out->max_count)) return 0;
     if (reserve && reserve != item && ammo_item_read(reserve, &rcnt, &rmax)) {
         out->reserve = rcnt;
+        out->separate_reserve = 1;
     } else {
         out->reserve = out->count;
     }
     return 1;
 }
 
-static const void *ammo_item_shared_pool(const void *ammo_item)
+/* A reloadable magazine and its reserve are separate items of the same ammo
+ * decl. GetClipSize applies the selected clip recipe and capacity upgrades.
+ * The reserve item disappears from inventory when its last round is loaded. */
+static int we_weapon_magazine(void *player, int *loaded, int *capacity, int *reserve)
 {
-    const uint8_t *decl;
-    if (!ammo_item) return NULL;
-    decl = *(const uint8_t *const *)((const uint8_t *)ammo_item + 0x30u);
-    if (!decl) return NULL;
-    return *(const void *const *)(decl + SH_DECL_AMMO_SHARED_POOL_OFF);
-}
-
-static int ammo_item_set_count(void *ammo_item, int amount)
-{
-    void **vt;
-    typedef int  (*get_int_fn)(void *);
-    typedef void (*set_cnt_fn)(void *, int, unsigned char);
-    get_int_fn get_max;
-    set_cnt_fn set_cnt;
-    int clamped = amount;
-    if (!ammo_item || amount < 0) return 0;
-    vt = *(void ***)ammo_item;
-    if (!vt) return 0;
-    get_max = (get_int_fn)vt[0x98u / sizeof(void *)];
-    set_cnt = (set_cnt_fn)vt[0xA8u / sizeof(void *)];
-    if (!set_cnt) return 0;
-    if (get_max) {
-        int mx = get_max(ammo_item);
-        if (mx > 0 && clamped > mx) clamped = mx;
-    }
-    set_cnt(ammo_item, clamped, 1);
-    return 1;
+    weapon_magazine_items mag;
+    if (!magazine_items(player_equipped_weapon(player), player_inventory(player), -1,
+                        g_fn_inv_find_by_decl, g_fn_clip_size, &mag) ||
+        !ammo_item_read(mag.clip, loaded, NULL)) return 0;
+    *capacity = mag.capacity;
+    *reserve = 0;
+    return !mag.reserve || ammo_item_read(mag.reserve, reserve, NULL);
 }
 
 static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name, int amount)
@@ -2312,8 +3204,30 @@ static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name,
     int is_clip_query;
     int ok = 0;
     if (!player || amount < 0) return 0;
-    is_clip_query = (!ammo_name || !ammo_name[0] ||
-                     !_stricmp(ammo_name, "active") || !_stricmp(ammo_name, "clip"));
+    is_clip_query = clip_pool_name(ammo_name);
+    if (wep && (is_clip_query || !_stricmp(ammo_name, "reserve"))) {
+        weapon_magazine_items mag;
+        void *inv = player_inventory(player);
+        if (magazine_items(wep, inv, -1, g_fn_inv_find_by_decl, g_fn_clip_size, &mag)) {
+            __try {
+                if (is_clip_query)
+                    return ammo_item_set_count(mag.clip, amount > mag.capacity ? mag.capacity : amount);
+                if (!mag.reserve) {
+                    sh_script_earg args[2] = {0};
+                    if (amount == 0) return 1;
+                    /* The last reload can remove an empty reserve from inventory.
+                     * Give the matching decl once, then set its exact count. */
+                    args[0].type = 'd'; args[0].p = (void *)mag.ammo;
+                    args[1] = sh_script_earg_int(1);
+                    if (!sh_script_api_event(player, "giveItem", args, 2, NULL)) return 0;
+                    mag.reserve = g_fn_inv_find_by_decl(inv, mag.ammo);
+                }
+                return mag.reserve && mag.reserve != mag.clip && ammo_item_set_count(mag.reserve, amount);
+            } __except (av_only(GetExceptionCode())) {
+                return 0;
+            }
+        }
+    }
     if (is_clip_query && wep) {
         uint32_t vslot = (ammo_name && !_stricmp(ammo_name, "clip")) ? 0x3F8u : 0x3F0u;
         __try {
@@ -2641,6 +3555,25 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     return ok;
 }
 
+/* SetZoom reads the per-player game-time group to sample these tracks. */
+static int we_retime_weapon_zoom(void *player, int enter_ms, int exit_ms)
+{
+    uint8_t *p = (uint8_t *)player;
+    void *gm = sh_entity_gamemgr();
+    int ok = 0;
+    if (!p || !gm || !player_equipped_weapon(player)) return 0;
+    __try {
+        sh_zoom_track *fov = (sh_zoom_track *)(p + 0xce74);
+        sh_zoom_track *blend = (sh_zoom_track *)(p + 0xce90);
+        void **vt = *(void ***)gm;
+        typedef const int *(*time_fn)(void *, int *, int);
+        int time_buf[4];
+        const int *now = ((time_fn)vt[0x810 / sizeof(void *)])(gm, time_buf, 1);
+        if (now) ok = sh_weapon_retime_zoom(fov, blend, *now, enter_ms, exit_ms);
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
 static int we_weapon_state(void *player, sh_weapon_state_info *out)
 {
     void *wep;
@@ -2656,7 +3589,15 @@ static int we_weapon_state(void *player, sh_weapon_state_info *out)
         int fm = *(const int *)(w + SH_WEAPON_FIRE_MODE_OFF);
         float hands_zoom = *(const float *)(p + SH_PLAYER_ZOOM_FRAC_OFF);
         float zf = (isfinite(hands_zoom) && hands_zoom > 0.0f) ? (hands_zoom > 1.0f ? 1.0f : hands_zoom) : 0.0f;
+        static uint32_t fire_count_offset;
+        if (!fire_count_offset) {
+            sh_rf_field field;
+            const sh_rf_host *host = sh_script_reflect_host();
+            if (host && sh_rf_find_field(host, "idWeapon", "fireModeFireCount", &field) && field.size == 8)
+                fire_count_offset = field.offset;
+        }
         out->fire_mode        = (fm == 1) ? 1 : 0;
+        out->shot_count = fire_count_offset ? ((const int *)(w + fire_count_offset))[out->fire_mode] : -1;
         out->zoomed           = ((*(const uint8_t *)(w + SH_WEAPON_ZOOMED_OFF)) & 1u) != 0 ? 1 : 0;
         if (g_fn_player_get_zoom_frac) {
             float fov_zoom = g_fn_player_get_zoom_frac(player);
@@ -3034,7 +3975,7 @@ static void detour_give_item_do_action(void *action, void *activator)
     int has_ammo = 0, starting_ammo = -1;
     const void *wdecl = NULL;
     char wname[256] = "";
-    void *ply = NULL;
+    void *ply = NULL, *before = NULL;
 
     memset(&bag, 0, sizeof bag);
     if (action && sh_script_node_entity_props(action, &bag)) {
@@ -3044,16 +3985,15 @@ static void detour_give_item_do_action(void *action, void *activator)
         has_ammo = sh_node_prop_get_int(&bag, "starting_ammo", &starting_ammo);
     }
 
-    if (has_props || has_intro || (has_ammo && starting_ammo >= 0)) {
+    if (action && activator && sh_script_api_kind(activator) == SH_SCRIPT_KIND_PLAYER) {
         __try {
             wdecl = *(const void *const *)((const uint8_t *)action + SH_GIVE_ITEM_DECL_OFF);
         } __except (av_only(GetExceptionCode())) {
             wdecl = NULL;
         }
         read_decl_name_ptr(wdecl, wname, sizeof wname);
-        if (activator && sh_script_api_kind(activator) == SH_SCRIPT_KIND_PLAYER) {
-            ply = activator;
-        }
+        ply = activator;
+        before = inventory_weapon_for_grant(ply, wdecl, wname);
     }
 
     if (has_intro && (wdecl || wname[0])) {
@@ -3072,7 +4012,8 @@ static void detour_give_item_do_action(void *action, void *activator)
 
     if (ply && wname[0]) {
         uint32_t psid = player_spawn_id(ply);
-        sh_script_weapon_set_props(psid, wname, has_props ? &bag : NULL);
+        finish_weapon_grant(ply, wdecl, wname, before);
+        if (has_props) sh_script_weapon_set_props(psid, wname, &bag);
         if (has_ammo && starting_ammo >= 0) {
             (void)we_set_weapon_ammo_for(ply, wname, NULL, starting_ammo);
         }
@@ -3187,7 +4128,7 @@ static int read_pickup_spawner_props(void *prop2, sh_node_prop_bag *out_bag, int
 static unsigned char detour_useable_item_give_inventory(void *comp, void *user, const void *item_entry)
 {
     useable_item_give_fn orig = (useable_item_give_fn)g_tramp_useable_wep_give;
-    void *prop2 = NULL;
+    void *prop2 = NULL, *before = NULL;
     const void *wdecl = NULL;
     char wname[256] = "";
     sh_node_prop_bag bag;
@@ -3215,6 +4156,8 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
             prop2 = eng->resolve(owner_sid);
         }
         read_decl_name_ptr(wdecl, wname, sizeof wname);
+        if (sh_script_api_kind(user) == SH_SCRIPT_KIND_PLAYER)
+            before = inventory_weapon_for_grant(user, wdecl, wname);
         if (prop2 && wdecl &&
             read_pickup_spawner_props(prop2, &bag, &has_intro, &play_intro, &has_ammo, &starting_ammo, &n20, &n28)) {
             has_props = bag.count > 0 ? 1 : 0;
@@ -3240,6 +4183,8 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
         sh_script_weapon_cancel_intro(user, wdecl, wname);
     } else if (ok && user && wname[0]) {
         uint32_t usid = player_spawn_id(user);
+        if (sh_script_api_kind(user) == SH_SCRIPT_KIND_PLAYER)
+            finish_weapon_grant(user, wdecl, wname, before);
         sh_script_weapon_set_props(usid, wname, has_props ? &bag : NULL);
         if (has_ammo && starting_ammo >= 0) {
             (void)we_set_weapon_ammo_for(user, wname, NULL, starting_ammo);
@@ -3249,12 +4194,183 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
     return ok;
 }
 
+/* A shadow or a reference to a stock asset cannot opt a stock weapon into this
+ * behavior. Both independent declarations must be authored by one active bundle. */
+static int authored_reload_decl(const char *type, const void *decl, sh_modserve_hit *hit)
+{
+    const char *name = sh_script_reflect_name_of(decl);
+    char request[512];
+    int len;
+    if (!name || _strnicmp(name, "mods/", 5)) return 0;
+    len = snprintf(request, sizeof request, "generated/decls/%s/%s.decl", type, name);
+    return len > 0 && (size_t)len < sizeof request && sh_modserve_lookup(request, hit) &&
+           hit->is_decl && !hit->is_stock && !hit->is_shadow && hit->bundle_id;
+}
+
+static int authored_reload_pair(const void *weapon_decl, const void *ammo_decl)
+{
+    sh_modserve_hit weapon, ammo;
+    return authored_reload_decl("weapon", weapon_decl, &weapon) && authored_reload_decl("ammo", ammo_decl, &ammo) &&
+           !strcmp(weapon.bundle_id, ammo.bundle_id);
+}
+
+enum { PICKUP_AVAILABLE = 14, PICKUP_PROMPT = 15, PICKUP_USE = 17, PICKUP_ACTIVATE = 19 };
+typedef unsigned char (*pickup_use_fn)(void *, void *, int);
+static void **g_pickup_vtable;
+static sh_weapon_pickup_gate_fn g_pickup_available, g_pickup_prompt, g_pickup_activate;
+static pickup_use_fn g_pickup_use;
+
+static int pickup_alternate(void *component, void *actor, sh_weapon_pickup_entry *row)
+{
+    return actor && sh_script_api_kind(actor) == SH_SCRIPT_KIND_PLAYER &&
+           sh_weapon_pickup_alternate(component, player_equipped_weapon(actor), player_inventory(actor),
+                                     g_fn_inv_find_by_decl, g_fn_clip_size, authored_reload_pair, row);
+}
+
+static unsigned char pickup_available(void *component, void *actor)
+{
+    sh_weapon_pickup_entry row;
+    return sh_weapon_pickup_gate(component, actor, pickup_alternate(component, actor, &row) ? &row : NULL,
+                                 g_pickup_available);
+}
+
+static unsigned char pickup_prompt(void *component, void *actor)
+{
+    sh_weapon_pickup_entry row;
+    return sh_weapon_pickup_gate(component, actor, pickup_alternate(component, actor, &row) ? &row : NULL,
+                                 g_pickup_prompt);
+}
+
+static unsigned char give_pickup_alternate(void *component, void *actor, const sh_weapon_pickup_entry *row)
+{
+    useable_item_give_fn give = (useable_item_give_fn)g_tramp_useable_wep_give;
+    if (!give) give = g_fn_useable_item_give;
+    if (!sh_weapon_pickup_gate(component, actor, row, g_pickup_prompt) ||
+        !sh_weapon_pickup_gate(component, actor, row, g_pickup_available) ||
+        !give(component, actor, row)) return 0;
+    ((uint8_t *)component)[0x120] = 1; /* alternateGiven, consumed by idProp2 */
+    return 1;
+}
+
+static unsigned char pickup_use(void *component, void *actor, int mode)
+{
+    sh_weapon_pickup_entry row;
+    if (pickup_alternate(component, actor, &row)) return give_pickup_alternate(component, actor, &row);
+    return g_pickup_use(component, actor, mode);
+}
+
+static unsigned char pickup_activate(void *component, void *actor)
+{
+    sh_weapon_pickup_entry row;
+    if (pickup_alternate(component, actor, &row)) return give_pickup_alternate(component, actor, &row);
+    return g_pickup_activate(component, actor);
+}
+
+static void install_pickup_slots(void)
+{
+    void **vt = g_pickup_vtable;
+    const size_t span = (PICKUP_ACTIVATE - PICKUP_AVAILABLE + 1) * sizeof(void *);
+    DWORD protect;
+    if (!vt || !g_fn_inv_find_by_decl || !g_fn_clip_size || !g_fn_useable_item_give) return;
+    if (!VirtualProtect(vt + PICKUP_AVAILABLE, span, PAGE_READWRITE, &protect)) return;
+    g_pickup_available = (sh_weapon_pickup_gate_fn)vt[PICKUP_AVAILABLE];
+    g_pickup_prompt = (sh_weapon_pickup_gate_fn)vt[PICKUP_PROMPT];
+    g_pickup_use = (pickup_use_fn)vt[PICKUP_USE];
+    g_pickup_activate = (sh_weapon_pickup_gate_fn)vt[PICKUP_ACTIVATE];
+    InterlockedExchangePointer(&vt[PICKUP_AVAILABLE], (void *)pickup_available);
+    InterlockedExchangePointer(&vt[PICKUP_PROMPT], (void *)pickup_prompt);
+    InterlockedExchangePointer(&vt[PICKUP_USE], (void *)pickup_use);
+    InterlockedExchangePointer(&vt[PICKUP_ACTIVATE], (void *)pickup_activate);
+    VirtualProtect(vt + PICKUP_AVAILABLE, span, protect, &protect);
+    backend_log("SCRIPTS: weapon pickup alternate reserve slots installed");
+}
+
+/* Resolve from the running image; declaration offsets from earlier builds differ. */
+static struct {
+    uint32_t looping, blended, zoom_state, hands_flags;
+} g_loop_zoom;
+
+static int resolve_loop_zoom_fields(void)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    sh_rf_field loop, zoom, blend, state, flags;
+    if (!host || !sh_rf_find_field(host, "idDeclWeapon", "hasLoopingShootState", &loop) || loop.size != 1 ||
+        !sh_rf_find_field(host, "idDeclWeapon", "ironSightZoom", &zoom) || !zoom.type ||
+        !sh_rf_find_field(host, zoom.type, "hasBlendedZoom", &blend) || blend.size != 1 ||
+        !sh_rf_find_field(host, zoom.type, "zoomShootState", &state) || state.size != sizeof(void *) ||
+        !sh_rf_find_field(host, "idHands", "handsFlags", &flags) || flags.size < 6)
+        return 0;
+    g_loop_zoom.looping = loop.offset;
+    g_loop_zoom.blended = zoom.offset + blend.offset;
+    g_loop_zoom.zoom_state = zoom.offset + state.offset;
+    g_loop_zoom.hands_flags = flags.offset;
+    return 1;
+}
+
+static unsigned char detour_hands_can_zoom(void *hands)
+{
+    int allow = 0;
+    if (((hands_can_zoom_fn)g_tramp_hands_can_zoom)(hands)) return 1;
+    __try {
+        const uint8_t *h = (const uint8_t *)hands;
+        int dest = *(const int *)(h + SH_HANDS_DEST_STATE_OFF);
+        /* A hidden, melee, reload or other ordinary state must keep its stock policy. */
+        if (dest == 8 || dest == 18 || dest == 0) {
+            void *player = *(void *const *)(h + SH_HANDS_OWNER_OFF);
+            const uint8_t *weapon = (const uint8_t *)player_equipped_weapon(player);
+            const uint8_t *decl = weapon ? *(const uint8_t *const *)(weapon + 0x30) : NULL;
+            if (decl && decl[g_loop_zoom.looping] && decl[g_loop_zoom.blended]) {
+                const char *zoom_state = *(const char *const *)(decl + g_loop_zoom.zoom_state);
+                sh_hands_state_info st;
+                if (zoom_state && we_hands_state(player, &st)) {
+                    allow = sh_weapon_loop_zoom_allowed(h + g_loop_zoom.hands_flags, dest, st.node, st.weapon,
+                                decl[g_loop_zoom.looping], decl[g_loop_zoom.blended], zoom_state);
+                }
+            }
+        }
+    } __except (av_only(GetExceptionCode())) { allow = 0; }
+    return (unsigned char)allow;
+}
+
+static void detour_reload_for_mode(void *weapon, int mode, void *inventory)
+{
+    sh_weapon_reload_for_mode(weapon, mode, inventory, (sh_weapon_reload_fn)g_tramp_reload,
+                              g_fn_inv_find_by_decl, g_fn_clip_size, g_fn_reload_amount, authored_reload_pair);
+}
+
 void sh_script_weapon_play_begin(void)
 {
+    AcquireSRWLockExclusive(&g_spread_lock);
+    forget_motion_players(NULL);
+    ReleaseSRWLockExclusive(&g_spread_lock);
     sh_script_weapon_clear_intro_overrides();
     sh_script_weapon_clear_props();
+    if (g_fn_hands_can_zoom && !g_tramp_hands_can_zoom && resolve_loop_zoom_fields()) {
+        g_tramp_hands_can_zoom = hook_prepare((void *)g_fn_hands_can_zoom, (void *)detour_hands_can_zoom,
+                                              SH_WEAP_HANDS_CAN_ZOOM_STOLEN);
+        if (g_tramp_hands_can_zoom && hook_commit(g_tramp_hands_can_zoom) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: hands loop zoom installed");
+        } else {
+            if (g_tramp_hands_can_zoom) hook_unpatch(g_tramp_hands_can_zoom);
+            g_tramp_hands_can_zoom = NULL;
+            backend_log("SCRIPTS: hands loop zoom unavailable");
+        }
+    }
+
     if (g_intro_hooks_attempted) return;
     g_intro_hooks_attempted = 1;
+    install_pickup_slots();
+
+    if (g_fn_reload_for_mode && g_fn_reload_amount && g_fn_clip_size && g_fn_inv_find_by_decl) {
+        g_tramp_reload = hook_prepare((void *)g_fn_reload_for_mode, (void *)detour_reload_for_mode, SH_WEAP_RELOAD_STOLEN);
+        if (g_tramp_reload && hook_commit(g_tramp_reload) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon ReloadForFireMode hook installed");
+        } else {
+            backend_log("SCRIPTS: weapon ReloadForFireMode hook failed");
+            if (g_tramp_reload) hook_unpatch(g_tramp_reload);
+            g_tramp_reload = NULL;
+        }
+    }
 
     if (g_fn_should_intro) {
         g_tramp_should_intro = hook_prepare_rip_cmp32((void *)g_fn_should_intro,
@@ -3347,13 +4463,15 @@ static const sh_script_weapon_engine k_weap_engine = {
     we_swap_weapon_variant,
     we_weapon_muzzle_pos,
     we_weapon_state,
+    we_retime_weapon_zoom,
     we_remove_weapon,
     we_has_weapon,
     we_weapons,
     we_set_weapon_ammo_for,
     we_has_perk,
     we_perk_active,
-    we_weapon_spin_impulse
+    we_weapon_spin_impulse,
+    we_weapon_magazine
 };
 
 int sh_script_weapon_install(const uint8_t *module_base)
@@ -3383,7 +4501,7 @@ int sh_script_weapon_install(const uint8_t *module_base)
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_WEB_CHANGE_STATE], &r) == SIG_OK)
         g_fn_hands_web_change = (hands_web_change_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_FIND_BY_DECL], &r) == SIG_OK)
-        g_fn_inv_find_by_decl = (inv_find_by_decl_fn)r.addr;
+        g_fn_inv_find_by_decl = (sh_weapon_find_item_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_INVENTORY_GET_ITEM], &r) == SIG_OK)
         g_fn_inv_get_item = (inv_get_item_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM], &r) == SIG_OK)
@@ -3399,6 +4517,24 @@ int sh_script_weapon_install(const uint8_t *module_base)
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_USEABLE_ITEM_GIVE_INV], &r) == SIG_OK)
         g_fn_useable_item_give = (useable_item_give_fn)r.addr;
 
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GET_CLIP_SIZE], &r) == SIG_OK)
+        g_fn_clip_size = (sh_weapon_clip_size_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_RELOAD_FOR_MODE], &r) == SIG_OK)
+        g_fn_reload_for_mode = (sh_weapon_reload_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_AMMO_PER_RELOAD], &r) == SIG_OK)
+        g_fn_reload_amount = (sh_weapon_reload_amount_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_TRACER_MANAGER_ADD], &r) == SIG_OK)
+        g_tracer_manager_target = (void *)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_RENDER_TRACER_ADD], &r) == SIG_OK)
+        g_render_tracer_target = (void *)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PICKUP_VTABLE], &r) == SIG_OK)
+        g_pickup_vtable = (void **)(r.addr + 7 + *(const int32_t *)(r.addr + 3));
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_CAN_ZOOM], &r) == SIG_OK)
+        g_fn_hands_can_zoom = (hands_can_zoom_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_SPREAD], &r) == SIG_OK)
+        g_spread_target = (void *)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_UPDATE_SPREAD], &r) == SIG_OK)
+        g_update_spread_target = (void *)r.addr;
     sh_script_weapon_set_engine(&k_weap_engine);
     sh_script_weapon_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_DEPLOY, want_select_hook);

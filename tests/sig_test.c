@@ -10,6 +10,7 @@
 #include "host_image.h"
 #include "companion_engine.h"
 #include "modscene_decl.h"
+#include "script/script_api_weapon.h"
 
 #include "image_map.h"
 
@@ -72,8 +73,9 @@ int main(int argc, char **argv)
     }
     /* The private tables the companion and scene-spawn features resolve. */
     {
-        const sig_entry *tables[2] = { SH_COMPANION_SIGNATURES, SH_MODSCENE_SPAWN_SIGNATURES };
-        for (int t = 0; t < 2; t++) {
+        const sig_entry *tables[] = { SH_COMPANION_SIGNATURES, SH_MODSCENE_SPAWN_SIGNATURES,
+                                      SH_WEAPON_SIGNATURES + SH_WEAP_SIG_TRACER_MANAGER_ADD };
+        for (size_t t = 0; t < sizeof tables / sizeof tables[0]; t++) {
             for (const sig_entry *e = tables[t]; e->name; e++) {
                 sig_result scan, rec;
                 uint32_t known = identity ? (identity->vulkan ? e->rva_vk : e->rva_gl) : 0;
