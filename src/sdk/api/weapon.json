@@ -181,6 +181,41 @@
       "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."
     },
     {
+      "name": "weapon_prop", "form": "method", "on": "player", "c": "l_weapon_prop",
+      "args": [
+        { "name": "key", "type": "string", "doc": "Custom property name authored on the weapon pickup or Give Weapon spawner." },
+        { "name": "weapon", "type": "string", "optional": true, "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon." }
+      ],
+      "returns": [
+        { "type": "any", "doc": "The typed custom property value (boolean, number, string, vec3 or color), or nil when unset." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps."
+    },
+    {
+      "name": "weapon_props", "form": "method", "on": "player", "c": "l_weapon_props",
+      "args": [
+        { "name": "weapon", "type": "string", "optional": true, "doc": "Optional weapon decl name; defaults to the player's currently equipped weapon." }
+      ],
+      "returns": [
+        { "type": "table", "doc": "A table of all captured sh_props key/value pairs for that weapon (empty table when none)." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns all custom sh_props values captured when the weapon was picked up or granted."
+    },
+    {
+      "name": "weapon_spin_impulse", "form": "method", "on": "player", "c": "l_weapon_spin_impulse",
+      "args": [
+        { "name": "dps", "type": "number", "doc": "Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged)." },
+        { "name": "target_degs", "type": "number", "optional": true, "doc": "Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the active weapon's animatedSpinnyThing state was updated." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel."
+    },
+    {
       "name": "weapon_deploy", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],

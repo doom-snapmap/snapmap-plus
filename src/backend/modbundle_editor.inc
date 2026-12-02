@@ -83,7 +83,8 @@ static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, in
         for (size_t i = 0; i < doc->count; i++) {
             const char *key = doc->keys[i];
             mbj *entries = doc->items[i];
-            if (strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") && strcmp(key, "settings")) {
+            if (strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") &&
+                strcmp(key, "settings") && strcmp(key, "entity_properties")) {
                 mb_cause(cause, "editor/%s: unknown section %s", file, key); goto done;
             }
             if (entries->t != MBJ_OBJ || !(target = mb_editor_object(editor, key))) {
@@ -103,14 +104,17 @@ static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, in
                     }
                 }
             }
-            if (!strcmp(key, "sheets") || !strcmp(key, "settings")) {
-                int sheets = !strcmp(key, "sheets");
-                for (size_t j = 0; j < (sheets ? entries->count : 1); j++) {
+            if (!strcmp(key, "sheets") || !strcmp(key, "settings") || !strcmp(key, "entity_properties")) {
+                int per_target = !strcmp(key, "sheets") || !strcmp(key, "entity_properties");
+                int is_sheets = !strcmp(key, "sheets");
+                int is_eprops = !strcmp(key, "entity_properties");
+                for (size_t j = 0; j < (per_target ? entries->count : 1); j++) {
                     mb_buf raw = {0};
                     char why[256] = {0};
-                    int valid = mbj_canon(sheets ? entries->items[j] : entries, &raw, NULL) && !raw.oom &&
-                        (sheets ? sh_editor_sheets_validate(raw.p, why, sizeof why) :
-                                  sh_editor_settings_validate(raw.p, why, sizeof why));
+                    int valid = mbj_canon(per_target ? entries->items[j] : entries, &raw, NULL) && !raw.oom &&
+                        (is_sheets ? sh_editor_sheets_validate(raw.p, why, sizeof why) :
+                         is_eprops ? sh_editor_entity_props_validate(raw.p, why, sizeof why) :
+                                     sh_editor_settings_validate(raw.p, why, sizeof why));
                     free(raw.p);
                     if (!valid) { mb_cause(cause, "editor/%s: %s", file, *why ? why : "invalid panel"); goto done; }
                 }

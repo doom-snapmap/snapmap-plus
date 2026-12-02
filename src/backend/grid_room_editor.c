@@ -44,7 +44,9 @@ static pressed_fn g_pressed;
 static blocked_fn g_blocked;
 static set_state_fn g_set_state;
 static action_help_fn g_action_help;
-static sh_native_property_handler g_property_handler;
+#define MAX_PROPERTY_HANDLERS 8
+static sh_native_property_handler g_property_handlers[MAX_PROPERTY_HANDLERS];
+static int g_property_handler_count;
 /* Optional: redraws an open sub-editor after the guard. Unbound, the guard still syncs every store and a reopen
  * shows the current size. */
 static dirty_refresh_fn g_dirty_refresh;
@@ -71,8 +73,13 @@ static void grid_add_vec(void *panel,int id,const char *name,const uint32_t *lab
 
 int sh_grid_editor_set_property_handler(sh_native_property_handler handler)
 {
-    if(!g_change||!hook_is_installed((void*)g_change)||g_property_handler)return 0;
-    g_property_handler=handler;return 1;
+    int i;
+    if(!g_change||!hook_is_installed((void*)g_change)||!handler)return 0;
+    for(i=0;i<g_property_handler_count;++i)
+        if(g_property_handlers[i]==handler)return 1;
+    if(g_property_handler_count>=MAX_PROPERTY_HANDLERS)return 0;
+    g_property_handlers[g_property_handler_count++]=handler;
+    return 1;
 }
 
 static int blueprint_grid(void *normal,void *editor)
@@ -196,8 +203,13 @@ static void grid_changed(void *panel,void *inspector,int action)
     sh_grid_size current,next;sh_grid_warp check;
     float dims[3],requested[3];unsigned i;int instance,adjusted=0,outside=0;void *map;
     /* The null guard at the original entry precedes our detour, and other native IDs reach their original dispatcher
-     * with unchanged arguments. The hook serves the settings tab whether or not the Grid Room inspector installed. */
-    if(g_property_handler&&g_property_handler(panel,inspector,action))return;
+     * with unchanged arguments. The hook serves the settings tab and entity properties whether or not the Grid Room
+     * inspector installed. */
+    {
+        int hi;
+        for(hi=0;hi<g_property_handler_count;++hi)
+            if(g_property_handlers[hi](panel,inspector,action))return;
+    }
     if(!g_populate||*(const int*)(v+0x40)!=GRID_PROPERTY_SIZE){g_change(panel,inspector,action);return;}
     if(InterlockedCompareExchange(&g_failed,0,0)){
         backend_log("GRID: room size edit ignored; the properties adapter was disabled by an earlier engine exception");return;}

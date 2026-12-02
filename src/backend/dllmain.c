@@ -55,6 +55,7 @@
 #include "map_render.h"
 #include "settings_tab.h"
 #include "editor_settings.h"
+#include "entity_properties.h"
 #include "map_bounds.h"
 #include "editor_zoom.h"
 #include "world_area_cell.h"
@@ -398,6 +399,7 @@ static void install_features(const sig_result *results, size_t db)
      * grid editor's property slot; mod settings register groups into it. */
     need(sh_settings_tab_install(results, db), "the settings screen cannot be extended",
          SH_FEATURE_SETTINGS_TAB, NULL, NULL);
+    (void)sh_entity_props_install(results, db);
     need(sh_map_render_install(results, db, g_doom_base) && sh_map_render_editor_install(results, db),
          "the rendering controls cannot be bound", SH_FEATURE_RENDERING, NULL, NULL);
     if (need(sh_map_bounds_install(results, db, g_doom_base), "the editor bounds cannot be changed",

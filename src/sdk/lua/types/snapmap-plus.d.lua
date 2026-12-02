@@ -692,6 +692,26 @@ function Player:weapon_muzzle_pos(slot) end
 ---@return table|nil # A table with weapon, fire_mode, mode, zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
 function Player:weapon_state() end
 
+---Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.
+---Realm: server. Leaves behind: none.
+---@param key string Custom property name authored on the weapon pickup or Give Weapon spawner.
+---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
+---@return any # The typed custom property value (boolean, number, string, vec3 or color), or nil when unset.
+function Player:weapon_prop(key, weapon) end
+
+---Returns all custom sh_props values captured when the weapon was picked up or granted.
+---Realm: server. Leaves behind: none.
+---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
+---@return table # A table of all captured sh_props key/value pairs for that weapon (empty table when none).
+function Player:weapon_props(weapon) end
+
+---Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel.
+---Realm: server. Leaves behind: entity.
+---@param dps number Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged).
+---@param target_degs? number Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle.
+---@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
+function Player:weapon_spin_impulse(dps, target_degs) end
+
 ---A demon or any other AI actor.
 ---@class AI : Entity
 local AI = {}

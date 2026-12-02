@@ -144,4 +144,100 @@ static inline int sh_editor_settings_validate(const char *settings, char *cause,
 {
     return ep_validate(settings, EP_SETTING, cause, cap);
 }
+
+static inline int sh_editor_entity_props_validate(const char *props_map, char *cause, size_t cap)
+{
+    sh_json_object map = {0}, row = {0};
+    size_t i, j;
+    int ok = 0;
+    if (!ep_object(props_map, &map)) return ep_problem(cause, cap, "entity_properties", "object");
+    for (i = 0; i < map.count; ++i) {
+        const char *id = map.members[i].key;
+        const char *raw_type, *raw_def;
+        char *type_s = NULL;
+        int is_bool = 1, is_num = 0, is_enum = 0;
+        if (strlen(id) != map.members[i].key_length || !ep_identifier(id) ||
+            strpbrk(id, "/:#[]") || !ep_object(map.members[i].value_json, &row)) {
+            ep_problem(cause, cap, id, "id or object");
+            goto done;
+        }
+        raw_type = sh_json_object_get(&row, "type");
+        if (raw_type) {
+            type_s = ep_string(raw_type);
+            if (!type_s ||
+                (strcmp(type_s, "bool") && strcmp(type_s, "boolean") &&
+                 strcmp(type_s, "int") && strcmp(type_s, "integer") &&
+                 strcmp(type_s, "float") && strcmp(type_s, "number") &&
+                 strcmp(type_s, "enum"))) {
+                free(type_s);
+                ep_problem(cause, cap, id, "type");
+                goto done;
+            }
+            is_bool = (!strcmp(type_s, "bool") || !strcmp(type_s, "boolean"));
+            is_num  = (!strcmp(type_s, "int") || !strcmp(type_s, "integer") ||
+                       !strcmp(type_s, "float") || !strcmp(type_s, "number"));
+            is_enum = !strcmp(type_s, "enum");
+            free(type_s);
+        }
+        for (j = 0; j < row.count; ++j) {
+            const char *key = row.members[j].key, *value = row.members[j].value_json;
+            char *s;
+            if (strlen(key) != row.members[j].key_length) { ep_problem(cause, cap, id, "field"); goto done; }
+            if (!strcmp(key, "type")) continue;
+            if (!strcmp(key, "default")) continue;
+            if ((!strcmp(key, "min") || !strcmp(key, "max") || !strcmp(key, "step")) && is_num) {
+                sh_json_kind kind;
+                if (!sh_json_validate(value, strlen(value), 2, &kind) || kind != SH_JSON_NUMBER) {
+                    ep_problem(cause, cap, id, key); goto done;
+                }
+                continue;
+            }
+            if (!strcmp(key, "options") && is_enum) {
+                sh_json_kind kind;
+                if (!sh_json_validate(value, strlen(value), 8, &kind) || kind != SH_JSON_ARRAY) {
+                    ep_problem(cause, cap, id, "options"); goto done;
+                }
+                continue;
+            }
+            s = ep_string(value);
+            if (!ep_identifier(s) ||
+                !((!strcmp(key, "title") || !strcmp(key, "description")) &&
+                  sh_editor_id_valid(!strncmp(s, "#str_", 5) ? s + 5 : s))) {
+                free(s);
+                ep_problem(cause, cap, id, key);
+                goto done;
+            }
+            free(s);
+        }
+        if (!sh_json_object_get(&row, "title")) {
+            ep_problem(cause, cap, id, "title"); goto done;
+        }
+        raw_def = sh_json_object_get(&row, "default");
+        if (raw_def) {
+            sh_json_kind kind;
+            if (is_bool) {
+                if (strcmp(raw_def, "true") && strcmp(raw_def, "false")) {
+                    ep_problem(cause, cap, id, "default"); goto done;
+                }
+            } else if (is_num) {
+                if (!sh_json_validate(raw_def, strlen(raw_def), 2, &kind) || kind != SH_JSON_NUMBER) {
+                    ep_problem(cause, cap, id, "default"); goto done;
+                }
+            } else if (is_enum) {
+                if (!sh_json_validate(raw_def, strlen(raw_def), 2, &kind) || kind != SH_JSON_STRING) {
+                    ep_problem(cause, cap, id, "default"); goto done;
+                }
+            }
+        }
+        if (is_enum && !sh_json_object_get(&row, "options")) {
+            ep_problem(cause, cap, id, "options"); goto done;
+        }
+        sh_json_object_free(&row);
+    }
+    ok = 1;
+done:
+    sh_json_object_free(&row);
+    sh_json_object_free(&map);
+    return ok;
+}
 #endif

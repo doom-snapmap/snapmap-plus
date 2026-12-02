@@ -623,6 +623,9 @@ A player's weapons and first-person hands: equipping, variant swaps, ammo reflec
 | `ply:swap_weapon_variant(weapon [, opts])` | `boolean` | server | entity | Swaps the player's active weapon to a variant or mod weapon decl, optionally preserving ammo, applying submeshes and running a 1P hands action. |
 | `ply:weapon_muzzle_pos([slot])` | `vec3\|nil, vec3\|nil` | shared | none | Returns the world-space muzzle position and forward direction of the player's active first-person weapon. |
 | `ply:weapon_state()` | `table\|nil` | shared | none | Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin. |
+| `ply:weapon_prop(key [, weapon])` | `any` | server | none | Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps. |
+| `ply:weapon_props([weapon])` | `table` | server | none | Returns all custom sh_props values captured when the weapon was picked up or granted. |
+| `ply:weapon_spin_impulse(dps [, target_degs])` | `boolean` | server | entity | Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

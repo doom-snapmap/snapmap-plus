@@ -1,0 +1,141 @@
+/* Unit tests for generic per-entity native Object Properties schema, strict scoping, and sh_props decl patching. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/backend/entity_properties.h"
+#include "../src/backend/editor_panel_schema.h"
+#include "../src/backend/script/script_node.h"
+
+static int g_fail = 0;
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        g_fail = 1; \
+    } \
+} while (0)
+
+static void test_schema_validation(void)
+{
+    char why[256] = {0};
+    const char *good =
+        "{"
+        "  \"play_pickup_animation\": {\"type\": \"bool\", \"title\": \"prop_intro\", \"description\": \"prop_intro_desc\", \"default\": false},"
+        "  \"enable_mod_switching\": {\"type\": \"bool\", \"title\": \"prop_swap\", \"default\": true},"
+        "  \"ammo_count\": {\"type\": \"int\", \"title\": \"prop_ammo\", \"default\": 20, \"min\": 0, \"max\": 100, \"step\": 1}"
+        "}";
+    const char *missing_title = "{\"x\": {\"type\": \"bool\", \"default\": true}}";
+    const char *bad_default = "{\"x\": {\"type\": \"bool\", \"title\": \"t\", \"default\": 123}}";
+    const char *bad_type = "{\"x\": {\"type\": \"banana\", \"title\": \"t\"}}";
+
+    CHECK(sh_editor_entity_props_validate(good, why, sizeof why) == 1);
+    CHECK(sh_editor_entity_props_validate(missing_title, why, sizeof why) == 0);
+    CHECK(sh_editor_entity_props_validate(bad_default, why, sizeof why) == 0);
+    CHECK(sh_editor_entity_props_validate(bad_type, why, sizeof why) == 0);
+}
+
+static void test_target_resolution_and_strict_scoping(void)
+{
+    sh_entity_prop_catalog cat = {0};
+    char out[256] = {0};
+    size_t idx[8];
+    const char *editor_json =
+        "{"
+        "  \"entity_properties\": {"
+        "    \"weapons/custom_shotgun\": {"
+        "      \"play_pickup_animation\": {\"type\": \"bool\", \"title\": \"prop_intro\", \"description\": \"prop_intro_desc\", \"default\": false},"
+        "      \"enable_mod_switching\": {\"type\": \"bool\", \"title\": \"prop_swap\", \"default\": true}"
+        "    },"
+        "    \"native:weapons/stock_special\": {"
+        "      \"special_flag\": {\"type\": \"bool\", \"title\": \"prop_spec\", \"default\": false}"
+        "    }"
+        "  }"
+        "}";
+
+    CHECK(sh_entity_prop_resolve_target("abcd1234", "weapons/custom_shotgun", out, sizeof out) == 1);
+    CHECK(strcmp(out, "mods/abcd1234/weapons/custom_shotgun") == 0);
+    CHECK(sh_entity_prop_resolve_target("abcd1234", "native:weapons/combat_shotgun", out, sizeof out) == 1);
+    CHECK(strcmp(out, "weapons/combat_shotgun") == 0);
+
+    CHECK(sh_entity_prop_catalog_add_editor_json(&cat, "abcd1234", editor_json) == 3);
+
+    /* Strict scoping: matches ONLY exact resolved entityDef. */
+    CHECK(sh_entity_prop_catalog_find(&cat, "mods/abcd1234/weapons/custom_shotgun", idx, 8) == 2);
+    CHECK(strcmp(cat.items[idx[0]].key, "play_pickup_animation") == 0);
+    CHECK(cat.items[idx[0]].default_bool == 0);
+    CHECK(strcmp(cat.items[idx[0]].title_tag, "#str_abcd1234_prop_intro") == 0);
+    CHECK(strcmp(cat.items[idx[1]].key, "enable_mod_switching") == 0);
+    CHECK(cat.items[idx[1]].default_bool == 1);
+
+    /* Never leaks to unrelated stock weapons or other modded weapons or variants. */
+    CHECK(sh_entity_prop_catalog_find(&cat, "weapons/combat_shotgun", idx, 8) == 0);
+    CHECK(sh_entity_prop_catalog_find(&cat, "weapons/custom_shotgun", idx, 8) == 0);
+    CHECK(sh_entity_prop_catalog_find(&cat, "mods/abcd1234/weapons/custom_shotgun_sticky", idx, 8) == 0);
+    CHECK(sh_entity_prop_catalog_find(&cat, "mods/99999999/weapons/custom_shotgun", idx, 8) == 0);
+
+    /* Native target matches only exact stock decl. */
+    CHECK(sh_entity_prop_catalog_find(&cat, "weapons/stock_special", idx, 8) == 1);
+    CHECK(strcmp(cat.items[idx[0]].key, "special_flag") == 0);
+
+    sh_entity_prop_catalog_free(&cat);
+}
+
+static void test_decl_patching_and_roundtrip(void)
+{
+    const char *base_decl =
+        "{\n"
+        "\tinherit = \"mods/abcd1234/snapmaps/pickups/weapons/custom_shotgun\";\n"
+        "\tedit = {\n"
+        "\t\tuseableComponentDecl = \"mods/abcd1234/weapon/coop/custom_shotgun_sticky\";\n"
+        "\t\tspawnOnStart = true;\n"
+        "\t}\n"
+        "}\n";
+    sh_node_prop_bag bag = {0}, parsed = {0};
+    char *p1, *p2, *p3;
+    int b1 = -1, b2 = -1, iv = -1;
+
+    /* 1. Add sh_props to decl without one, preserving native fields. */
+    CHECK(sh_entity_props_bag_set_bool(&bag, "play_pickup_animation", 1));
+    CHECK(sh_entity_props_bag_set_bool(&bag, "enable_mod_switching", 0));
+    CHECK(sh_entity_props_bag_set_int(&bag, "starting_ammo", 12));
+
+    p1 = sh_entity_props_patch_decl(base_decl, &bag);
+    CHECK(p1 != NULL);
+    CHECK(strstr(p1, "useableComponentDecl = \"mods/abcd1234/weapon/coop/custom_shotgun_sticky\";") != NULL);
+    CHECK(strstr(p1, "spawnOnStart = true;") != NULL);
+    CHECK(sh_script_node_parse_props_decl(p1, strlen(p1), &parsed) == 3);
+    CHECK(sh_node_prop_get_bool(&parsed, "play_pickup_animation", &b1) == 1 && b1 == 1);
+    CHECK(sh_node_prop_get_bool(&parsed, "enable_mod_switching", &b2) == 1 && b2 == 0);
+    CHECK(sh_node_prop_get_int(&parsed, "starting_ammo", &iv) == 1 && iv == 12);
+    sh_node_prop_bag_free(&parsed);
+
+    /* 2. Update one key while preserving unrelated keys (starting_ammo). */
+    CHECK(sh_entity_props_bag_set_bool(&bag, "enable_mod_switching", 1));
+    p2 = sh_entity_props_patch_decl(p1, &bag);
+    CHECK(p2 != NULL);
+    CHECK(sh_script_node_parse_props_decl(p2, strlen(p2), &parsed) == 3);
+    CHECK(sh_node_prop_get_bool(&parsed, "play_pickup_animation", &b1) == 1 && b1 == 1);
+    CHECK(sh_node_prop_get_bool(&parsed, "enable_mod_switching", &b2) == 1 && b2 == 1);
+    CHECK(sh_node_prop_get_int(&parsed, "starting_ammo", &iv) == 1 && iv == 12);
+    sh_node_prop_bag_free(&parsed);
+
+    /* 3. Revert to empty bag removes sh_props while keeping native fields intact. */
+    p3 = sh_entity_props_patch_decl(p2, NULL);
+    CHECK(p3 != NULL);
+    CHECK(strstr(p3, "sh_props") == NULL);
+    CHECK(strstr(p3, "useableComponentDecl = \"mods/abcd1234/weapon/coop/custom_shotgun_sticky\";") != NULL);
+    CHECK(strstr(p3, "spawnOnStart = true;") != NULL);
+
+    free(p1);
+    free(p2);
+    free(p3);
+    sh_node_prop_bag_free(&bag);
+}
+
+int main(void)
+{
+    test_schema_validation();
+    test_target_resolution_and_strict_scoping();
+    test_decl_patching_and_roundtrip();
+    if (!g_fail) printf("entity_properties_test: PASS\n");
+    return g_fail ? 1 : 0;
+}

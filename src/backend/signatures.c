@@ -1101,6 +1101,20 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
     /* Map bounds toggle, editor environment volume and Blueprint ground plane. */
     { "RenderAddToggle", /* Settings panel on/off row (idMenuPropertyToggle, 0xe0 bytes): (panel, id, name, &label, &help, flag, value, on, off). */
       "48 8B C4 57 41 56 41 57 48 83 EC 70 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 68 18 48 89 70 20 4D 8B F1 49 8B E8 44 8B FA 48 8B F1 B9 E0 00 00 00 E8 ?? ?? ?? ?? 48 8B F8 48 89 84 24 90 00 00 00 48 85 C0 74 39 8B 9E E0 01 00 00 8D 53 01 89 96 E0 01 00 00 48 8B CE E8 ?? ?? ?? ?? 4C 8B C0 0F B6 84 24 C0 00 00 00 88 44 24 20", 0x12808F0u, 0x127FEA0u },
+    /* Native Object Properties panel (idSnapPropertyEditor::Populate/Apply/RevertAll/Cancel).
+     * Unique on both build 13954591 executables; prologues are position-independent (steal 17 / 15 / 15 / 15). */
+    { "ObjectPropertiesPopulate", /* void(idSnapPropertyEditor*, idMenuScreen_SnapMap_PropertyMenu*): builds native entity property rows. */
+      "48 89 5C 24 20 56 57 41 54 41 55 41 57 48 83 EC 20 48 8B 41 40 4C 8B E2 4C 63 41 28 4C 8B E9 48 8B 80 C8 04 02 00",
+      0x11A5400u, 0x11A4620u },
+    { "ObjectPropertiesApply", /* void(idSnapPropertyEditor*): applies inspector values (vt+0x10) and rebuilds entity decl text via GridApplyEntityTree. */
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 71 10 33 DB 48 8B F9 48 85 F6 7E 19 0F 1F 00 48 8B 47 08 48 8B 0C D8 48 8B 01 FF 50 10",
+      0x11A5780u, 0x11A49A0u },
+    { "ObjectPropertiesRevertAll", /* void(idSnapPropertyEditor*): reverts inspectors (vt+0x18) and rebuilds entity decl text via GridApplyEntityTree. */
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 71 10 33 DB 48 8B F9 48 85 F6 7E 19 0F 1F 00 48 8B 47 08 48 8B 0C D8 48 8B 01 FF 50 18",
+      0x11A5C10u, 0x11A4E30u },
+    { "ObjectPropertiesCancel", /* void(idSnapPropertyEditor*): cancels active inspectors (vt+0x28). */
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 71 10 33 DB 48 8B F9 48 85 F6 7E 19 0F 1F 00 48 8B 47 08 48 8B 0C D8 48 8B 01 FF 50 28",
+      0x11A5730u, 0x11A4950u },
     { "EditorFogVolume", /* Editor render-world setup: _unitCube scaled 32768 and the +/-snapEdit_environmentFogBounds environment area. */
       "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 60 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B 01 48 8B DA 41 B0 01 48 8D 15 ?? ?? ?? ?? 48 8B F1 FF 90 90 00 00 00 48 8B C8 48 8B F8 C7 80 F8 00 00 00 00 00 00 47 C7 80 FC 00 00 00 00 00 00 47 C7 80 00 01 00 00 00 00 00 47 48 89 98 18 01 00 00 E8 ?? ?? ?? ?? F3 0F 10 0D", 0x12397B0u, 0x1238C50u },
     { "RenderEntityUpdate", /* Marks a render entity changed (queues it for the next render-world update). */

@@ -163,6 +163,56 @@ const char *sh_hands_state_name(int state_id)
 #define SH_SWAP_MAX_SUBMESHES         32
 #define SH_WEAP_MAX_INTRO_OVERRIDES   16
 #define SH_WEAP_INTRO_TTL_MS          3000u
+#define SH_WEAP_MAX_PROP_SLOTS        64
+
+typedef struct sh_weapon_prop_slot {
+    int              in_use;
+    uint32_t         spawn_id;
+    char             weapon_decl[256];
+    sh_node_prop_bag bag;
+} sh_weapon_prop_slot;
+
+static sh_weapon_prop_slot g_weapon_props[SH_WEAP_MAX_PROP_SLOTS];
+
+static void weap_prop_bag_free_local(sh_node_prop_bag *bag)
+{
+    size_t i;
+    if (!bag) return;
+    for (i = 0; i < bag->count; i++) {
+        free(bag->items[i].s);
+    }
+    free(bag->items);
+    bag->items = NULL;
+    bag->count = 0;
+    bag->cap = 0;
+}
+
+static int weap_prop_bag_copy_local(sh_node_prop_bag *dst, const sh_node_prop_bag *src)
+{
+    size_t i;
+    if (!dst) return 0;
+    weap_prop_bag_free_local(dst);
+    if (!src || !src->count) return 1;
+    dst->items = (sh_node_prop_entry *)calloc(src->count, sizeof *dst->items);
+    if (!dst->items) return 0;
+    dst->cap = src->count;
+    for (i = 0; i < src->count; i++) {
+        dst->items[i] = src->items[i];
+        dst->items[i].s = NULL;
+        if (src->items[i].s) {
+            size_t n = strlen(src->items[i].s) + 1u;
+            dst->items[i].s = (char *)malloc(n);
+            if (!dst->items[i].s) {
+                dst->count = i + 1;
+                weap_prop_bag_free_local(dst);
+                return 0;
+            }
+            memcpy(dst->items[i].s, src->items[i].s, n);
+        }
+        dst->count = i + 1;
+    }
+    return 1;
+}
 
 typedef struct sh_intro_override {
     int         in_use;
@@ -206,6 +256,74 @@ static int intro_name_matches(const char *armed, const char *actual)
     if (bl > al && actual[bl - al - 1] == '/' && !_stricmp(actual + bl - al, armed)) return 1;
     if (al > bl && armed[al - bl - 1] == '/' && !_stricmp(armed + al - bl, actual)) return 1;
     return 0;
+}
+
+void sh_script_weapon_set_props(uint32_t spawn_id, const char *weapon_decl, const sh_node_prop_bag *bag)
+{
+    int i, idx = -1;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !weapon_decl || !weapon_decl[0]) return;
+    for (i = 0; i < SH_WEAP_MAX_PROP_SLOTS; i++) {
+        if (g_weapon_props[i].in_use && g_weapon_props[i].spawn_id == spawn_id &&
+            intro_name_matches(g_weapon_props[i].weapon_decl, weapon_decl)) {
+            idx = i;
+            break;
+        }
+        if (!g_weapon_props[i].in_use && idx < 0) idx = i;
+    }
+    if (idx < 0) idx = 0;
+    weap_prop_bag_free_local(&g_weapon_props[idx].bag);
+    if (!bag || !bag->count) {
+        g_weapon_props[idx].in_use = 0;
+        g_weapon_props[idx].spawn_id = 0;
+        g_weapon_props[idx].weapon_decl[0] = 0;
+        return;
+    }
+    g_weapon_props[idx].in_use = 1;
+    g_weapon_props[idx].spawn_id = spawn_id;
+    strncpy_s(g_weapon_props[idx].weapon_decl, sizeof g_weapon_props[0].weapon_decl,
+              weapon_decl, _TRUNCATE);
+    if (!weap_prop_bag_copy_local(&g_weapon_props[idx].bag, bag)) {
+        g_weapon_props[idx].in_use = 0;
+    }
+}
+
+const sh_node_prop_bag *sh_script_weapon_get_props(uint32_t spawn_id, const char *weapon_decl)
+{
+    int i;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !weapon_decl || !weapon_decl[0]) return NULL;
+    for (i = 0; i < SH_WEAP_MAX_PROP_SLOTS; i++) {
+        if (g_weapon_props[i].in_use && g_weapon_props[i].spawn_id == spawn_id &&
+            intro_name_matches(g_weapon_props[i].weapon_decl, weapon_decl)) {
+            return &g_weapon_props[i].bag;
+        }
+    }
+    return NULL;
+}
+
+void sh_script_weapon_copy_props(uint32_t spawn_id, const char *from_decl, const char *to_decl)
+{
+    const sh_node_prop_bag *src;
+    sh_node_prop_bag tmp;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !from_decl || !from_decl[0] || !to_decl || !to_decl[0]) return;
+    if (!_stricmp(from_decl, to_decl)) return;
+    src = sh_script_weapon_get_props(spawn_id, from_decl);
+    if (!src || !src->count) return;
+    memset(&tmp, 0, sizeof tmp);
+    if (weap_prop_bag_copy_local(&tmp, src)) {
+        sh_script_weapon_set_props(spawn_id, to_decl, &tmp);
+    }
+    weap_prop_bag_free_local(&tmp);
+}
+
+void sh_script_weapon_clear_props(void)
+{
+    int i;
+    for (i = 0; i < SH_WEAP_MAX_PROP_SLOTS; i++) {
+        weap_prop_bag_free_local(&g_weapon_props[i].bag);
+        g_weapon_props[i].in_use = 0;
+        g_weapon_props[i].spawn_id = 0;
+        g_weapon_props[i].weapon_decl[0] = 0;
+    }
 }
 
 void sh_script_weapon_arm_intro(void *player, const void *weapon_decl, const char *weapon_name, int mode)
@@ -491,6 +609,49 @@ int sh_script_weapon_pending_takes(void)
     return g_pending_take_count;
 }
 
+typedef struct sh_pending_idle_return {
+    int      in_use;
+    uint32_t spawn_id;
+    char     subweb[128];
+    char     state[128];
+    int      ticks;
+} sh_pending_idle_return;
+
+static sh_pending_idle_return g_pending_idle_returns[SH_WEAP_MAX_PENDING_TAKES];
+static int                    g_pending_idle_count;
+
+static void recompute_pending_idle(void)
+{
+    int i, n = 0;
+    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        if (g_pending_idle_returns[i].in_use) n++;
+    }
+    g_pending_idle_count = n;
+}
+
+static void queue_pending_idle_return(uint32_t spawn_id, const char *subweb, const char *state)
+{
+    int i, idx = -1;
+    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE || !state || !state[0] || !_stricmp(state, "idle")) return;
+    for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        if (g_pending_idle_returns[i].in_use && g_pending_idle_returns[i].spawn_id == spawn_id) {
+            idx = i;
+            break;
+        }
+        if (!g_pending_idle_returns[i].in_use && idx < 0) idx = i;
+    }
+    if (idx < 0) idx = 0;
+    memset(&g_pending_idle_returns[idx], 0, sizeof g_pending_idle_returns[idx]);
+    g_pending_idle_returns[idx].in_use = 1;
+    g_pending_idle_returns[idx].spawn_id = spawn_id;
+    if (subweb && subweb[0] && !(subweb[0] == '*' && !subweb[1])) {
+        strncpy_s(g_pending_idle_returns[idx].subweb, sizeof g_pending_idle_returns[0].subweb, subweb, _TRUNCATE);
+    }
+    strncpy_s(g_pending_idle_returns[idx].state, sizeof g_pending_idle_returns[0].state, state, _TRUNCATE);
+    g_pending_idle_returns[idx].ticks = 0;
+    recompute_pending_idle();
+}
+
 static void recompute_pending_swaps(void)
 {
     int i, n = 0;
@@ -565,7 +726,7 @@ void sh_script_weapon_tick(void)
 {
     const sh_script_engine *e;
     int i;
-    if (!g_pending_take_count && !g_pending_swap_count) return;
+    if (!g_pending_take_count && !g_pending_swap_count && !g_pending_idle_count) return;
     e = sh_script_api_engine();
     if (!e || !e->resolve) return;
     for (i = 0; g_pending_take_count && i < SH_WEAP_MAX_PENDING_TAKES; i++) {
@@ -615,7 +776,26 @@ void sh_script_weapon_tick(void)
         ps->ticks++;
         if (g_we && g_we->active_weapon && g_we->active_weapon(ply, cur_name, sizeof cur_name) &&
             cur_name[0] && !_stricmp(cur_name, ps->target_name)) {
-            equipped = 1;
+            int ready = 1;
+            if (g_we->hands_state) {
+                sh_hands_state_info hs;
+                memset(&hs, 0, sizeof hs);
+                if (g_we->hands_state(ply, &hs)) {
+                    /* HandsSelectWeapon(..., instant=1) queues pending_action=HANDSACTION_BRINGDOWN(10)
+                     * and only transitions idHands' animWeb into the new subweb after bringdown completes.
+                     * Wait until bringdown clears and the subweb matches (with a bounded timeout). */
+                    if (hs.pending_action_id == 10 || hs.pending_action_id == 11) {
+                        ready = 0;
+                    } else if (hs.node[0] && _strnicmp(hs.node, "bringdown", 9) == 0 && ps->ticks < 45) {
+                        ready = 0;
+                    } else if (ps->has_action && ps->act_req.kind == SH_HANDS_REQ_ANIMWEB_STATE &&
+                               ps->act_subweb[0] && hs.subweb[0] &&
+                               _stricmp(hs.subweb, ps->act_subweb) != 0 && ps->ticks < 45) {
+                        ready = 0;
+                    }
+                }
+            }
+            if (ready) equipped = 1;
         }
         if (equipped) {
             int m;
@@ -630,15 +810,84 @@ void sh_script_weapon_tick(void)
                                             ps->meshes[m].name, ps->meshes[m].visible);
             }
             if (ps->has_action) {
-                (void)apply_tracked_hands_action(ply, ps->spawn_id, &ps->act_req);
+                int act_ok = apply_tracked_hands_action(ply, ps->spawn_id, &ps->act_req);
+#if !defined(SH_SCRIPT_PURE) && defined(SH_DIAG)
+                {
+                    char msg[320];
+                    _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                                "SCRIPTS: pending swap fired action subweb=%s state=%s ok=%d ticks=%d",
+                                ps->act_subweb, ps->act_state, act_ok, ps->ticks);
+                    backend_log(msg);
+                }
+#else
+                (void)act_ok;
+#endif
             }
             ps->in_use = 0;
         } else if (ps->ticks >= SH_WEAP_PENDING_TAKE_TTL) {
             ps->in_use = 0;
         }
     }
+    for (i = 0; g_pending_idle_count && i < SH_WEAP_MAX_PENDING_TAKES; i++) {
+        sh_pending_idle_return *ir = &g_pending_idle_returns[i];
+        void *ply;
+        sh_hands_state_info hs;
+        if (!ir->in_use) continue;
+        ply = e->resolve(ir->spawn_id);
+        if (!ply || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
+            ir->in_use = 0;
+            continue;
+        }
+        ir->ticks++;
+        if (ir->ticks < 6) continue;
+        memset(&hs, 0, sizeof hs);
+        if (g_we && g_we->hands_state && g_we->hands_play_action && g_we->hands_state(ply, &hs)) {
+            int sw_ok = (!ir->subweb[0] || (hs.subweb[0] && !_stricmp(hs.subweb, ir->subweb)));
+            if (sw_ok && hs.node[0] && !_stricmp(hs.node, ir->state)) {
+                /* Once animWeb enters the one-shot state (past its entry blend), set
+                 * destNode="idle" with flags=0, blend_frames=-1 so idAnimWeb plays the
+                 * clip through to its sourceEndRelative edge and blends cleanly back to
+                 * HANDSSTATE_IDLE instead of clamping on the final frame. */
+                sh_hands_action_req idle_req;
+                int id_ok;
+                memset(&idle_req, 0, sizeof idle_req);
+                idle_req.kind = SH_HANDS_REQ_ANIMWEB_STATE;
+                idle_req.subweb = hs.subweb[0] ? hs.subweb : ir->subweb;
+                idle_req.state = "idle";
+                idle_req.flags = 0;
+                idle_req.blend_frames = -1;
+                id_ok = g_we->hands_play_action(ply, &idle_req);
+#if !defined(SH_SCRIPT_PURE) && defined(SH_DIAG)
+                {
+                    char msg[320];
+                    _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                                "SCRIPTS: pending idle return fired subweb=%s from=%s ok=%d ticks=%d",
+                                idle_req.subweb ? idle_req.subweb : "", ir->state, id_ok, ir->ticks);
+                    backend_log(msg);
+                }
+#else
+                (void)id_ok;
+#endif
+                ir->in_use = 0;
+                continue;
+            }
+        }
+        if (ir->ticks >= 180) {
+#if !defined(SH_SCRIPT_PURE) && defined(SH_DIAG)
+            {
+                char msg[320];
+                _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                            "SCRIPTS: pending idle return expired want=%s/%s got=%s/%s state=%d",
+                            ir->subweb, ir->state, hs.subweb, hs.node, hs.state_id);
+                backend_log(msg);
+            }
+#endif
+            ir->in_use = 0;
+        }
+    }
     recompute_pending_takes();
     recompute_pending_swaps();
+    recompute_pending_idle();
 }
 
 static void track_submesh_override(uint32_t sid, int slot, const char *mesh_name, int orig_visible)
@@ -693,6 +942,10 @@ static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_ac
     if (!g_we->hands_play_action) return 0;
     if (!g_we->hands_play_action(ply, req)) return 0;
     track_hands_dirty(sid);
+    if (req->kind == SH_HANDS_REQ_ANIMWEB_STATE && req->state && req->state[0] &&
+        _stricmp(req->state, "idle") != 0) {
+        queue_pending_idle_return(sid, req->subweb, req->state);
+    }
     return 1;
 }
 
@@ -726,7 +979,10 @@ void sh_script_weapon_reset(void)
     g_pending_take_count = 0;
     memset(g_pending_swaps, 0, sizeof g_pending_swaps);
     g_pending_swap_count = 0;
+    memset(g_pending_idle_returns, 0, sizeof g_pending_idle_returns);
+    g_pending_idle_count = 0;
     sh_script_weapon_clear_intro_overrides();
+    sh_script_weapon_clear_props();
 }
 
 /* ======================================================== Lua methods */
@@ -1214,6 +1470,15 @@ static int l_swap_weapon_variant(lua_State *L)
 
     sid = player_spawn_id(ply);
 
+    {
+        char old_name[256] = "";
+        if (g_we->active_weapon && g_we->active_weapon(ply, old_name, sizeof old_name) && old_name[0]) {
+            sh_script_weapon_copy_props(sid, old_name, def);
+        }
+    }
+    /* Suppress bringup_intro during a variant swap so it cannot override the swap action. */
+    sh_script_weapon_arm_intro(ply, NULL, def, SH_INTRO_FORCE_OFF);
+
     if (preserve_ammo && g_we->weapon_ammo) {
         have_saved_ammo = g_we->weapon_ammo(ply, NULL, &saved_ammo);
     }
@@ -1226,12 +1491,26 @@ static int l_swap_weapon_variant(lua_State *L)
     }
 
     if (ok) {
-        int equipped_now = instant ? 1 : 0;
-        if (!equipped_now && g_we->active_weapon) {
+        int equipped_now = 0;
+        if (g_we->active_weapon) {
             char cur_name[256] = "";
             if (g_we->active_weapon(ply, cur_name, sizeof cur_name) && cur_name[0] &&
                 !_stricmp(cur_name, def)) {
-                equipped_now = 1;
+                int pending = 0;
+                if (g_we->hands_state) {
+                    sh_hands_state_info hs;
+                    memset(&hs, 0, sizeof hs);
+                    if (g_we->hands_state(ply, &hs)) {
+                        if (hs.pending_action_id == 10 || hs.pending_action_id == 11) {
+                            pending = 1;
+                        } else if (has_action && act_req.kind == SH_HANDS_REQ_ANIMWEB_STATE &&
+                                   act_subweb[0] && hs.subweb[0] &&
+                                   _stricmp(hs.subweb, act_subweb) != 0) {
+                            pending = 1;
+                        }
+                    }
+                }
+                if (!pending) equipped_now = 1;
             }
         }
         cancel_pending_swap(sid);
@@ -1331,6 +1610,120 @@ static int l_weapon_state(lua_State *L)
     lua_setfield(L, -2, "spin_degs");
     lua_pushnumber(L, (lua_Number)st.spin_dps);
     lua_setfield(L, -2, "spin_dps");
+    return 1;
+}
+
+static void push_weap_prop_entry(lua_State *L, const sh_node_prop_entry *e)
+{
+    if (!e) { lua_pushnil(L); return; }
+    switch (e->kind) {
+    case SH_NODE_PROP_BOOL:
+        lua_pushboolean(L, e->b ? 1 : 0);
+        break;
+    case SH_NODE_PROP_INT:
+        lua_pushinteger(L, (lua_Integer)e->i);
+        break;
+    case SH_NODE_PROP_FLOAT:
+        lua_pushnumber(L, (lua_Number)e->n);
+        break;
+    case SH_NODE_PROP_STRING:
+        lua_pushstring(L, e->s ? e->s : "");
+        break;
+    case SH_NODE_PROP_VEC3: {
+        float v[3] = { (float)e->v[0], (float)e->v[1], (float)e->v[2] };
+        sh_script_api_push_vec(L, v);
+        break;
+    }
+    case SH_NODE_PROP_COLOR:
+        lua_createtable(L, 0, 4);
+        lua_pushnumber(L, (lua_Number)e->v[0]); lua_setfield(L, -2, "r");
+        lua_pushnumber(L, (lua_Number)e->v[1]); lua_setfield(L, -2, "g");
+        lua_pushnumber(L, (lua_Number)e->v[2]); lua_setfield(L, -2, "b");
+        lua_pushnumber(L, (lua_Number)e->v[3]); lua_setfield(L, -2, "a");
+        break;
+    default:
+        lua_pushnil(L);
+        break;
+    }
+}
+
+static int resolve_target_weapon_for_props(lua_State *L, void *ply, int opt_arg, const char *call,
+                                           char *out, size_t cap)
+{
+    out[0] = 0;
+    if (lua_gettop(L) >= opt_arg && !lua_isnil(L, opt_arg)) {
+        int is_game = 0;
+        const char *name = sh_script_check_name(L, opt_arg, call, 1, &is_game);
+        if (!name || !name[0]) return 0;
+        strncpy_s(out, cap, name, _TRUNCATE);
+        return 1;
+    }
+    if (g_we && g_we->active_weapon && g_we->active_weapon(ply, out, cap) && out[0]) {
+        return 1;
+    }
+    return 0;
+}
+
+static int l_weapon_prop(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "weapon_prop");
+    const char *key = luaL_checkstring(L, 2);
+    char wdecl[256];
+    uint32_t sid;
+    const sh_node_prop_bag *bag;
+    size_t i;
+
+    if (!ply || !key || !key[0]) { lua_pushnil(L); return 1; }
+    if (!resolve_target_weapon_for_props(L, ply, 3, "weapon_prop", wdecl, sizeof wdecl)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    sid = player_spawn_id(ply);
+    bag = sh_script_weapon_get_props(sid, wdecl);
+    if (!bag) { lua_pushnil(L); return 1; }
+    for (i = 0; i < bag->count; i++) {
+        if (!_stricmp(bag->items[i].name, key)) {
+            push_weap_prop_entry(L, &bag->items[i]);
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+static int l_weapon_props(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "weapon_props");
+    char wdecl[256];
+    uint32_t sid;
+    const sh_node_prop_bag *bag;
+    size_t i;
+
+    if (!ply || !resolve_target_weapon_for_props(L, ply, 2, "weapon_props", wdecl, sizeof wdecl)) {
+        lua_newtable(L);
+        return 1;
+    }
+    lua_newtable(L);
+    sid = player_spawn_id(ply);
+    bag = sh_script_weapon_get_props(sid, wdecl);
+    if (!bag) return 1;
+    for (i = 0; i < bag->count; i++) {
+        push_weap_prop_entry(L, &bag->items[i]);
+        lua_setfield(L, -2, bag->items[i].name);
+    }
+    return 1;
+}
+
+static int l_weapon_spin_impulse(lua_State *L)
+{
+    void *ply = check_player_weap(L, 1, "weapon_spin_impulse");
+    float dps = (float)luaL_checknumber(L, 2);
+    float target_delta = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (float)luaL_checknumber(L, 3) : 0.0f;
+    int ok = 0;
+    if (ply && g_we && g_we->weapon_spin_impulse && isfinite(dps) && isfinite(target_delta)) {
+        ok = g_we->weapon_spin_impulse(ply, dps, target_delta);
+    }
+    lua_pushboolean(L, ok);
     return 1;
 }
 
@@ -2200,15 +2593,29 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     if (new_wep) {
         __try {
             new_decl = *(const void *const *)((const uint8_t *)new_wep + 0x30u);
+            /* Mark intro already played so variant swaps never hijack the mod-swap anim with bringup_intro. */
+            *((uint8_t *)new_wep + SH_WEAPON_PLAYED_INTRO_OFF) = 1u;
         } __except (av_only(GetExceptionCode())) {
             new_decl = NULL;
         }
     }
+    {
+        uint8_t *hands = player_hands_ptr(player);
+        if (hands) {
+            __try {
+                uint8_t *hf = hands + SH_HANDS_FLAGS_INTRO_OFF;
+                *hf = (uint8_t)(*hf & (uint8_t)~0xC0u);
+            } __except (av_only(GetExceptionCode())) {}
+        }
+    }
+    (void)instant;
     sh_script_weapon_cancel_take(sid, new_wep, (void *)new_decl, decl_name);
     if (new_wep && g_fn_select) {
         void *sel_cur = already_removed_old ? player_equipped_weapon(player) : cur_wep;
         __try {
-            g_fn_select(player, sel_cur, new_wep, instant ? 1 : 0);
+            /* 4th arg (idHands+0x10308) is forceIntroBringup, NOT instant: passing 1
+             * unconditionally plays bringup_intro (ignoring hasIntroBringup/playedIntroBringUp). */
+            g_fn_select(player, sel_cur, new_wep, 0);
             ok = 1;
         } __except (av_only(GetExceptionCode())) {
             ok = 0;
@@ -2216,7 +2623,7 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
     } else if (new_wep && g_fn_hands_select_weapon) {
         uint8_t *hands = player_hands_ptr(player);
         __try {
-            if (hands) ok = g_fn_hands_select_weapon(hands, SH_HANDS_SLOT_RIGHT, new_wep, instant ? 1 : 0) ? 1 : 0;
+            if (hands) ok = g_fn_hands_select_weapon(hands, SH_HANDS_SLOT_RIGHT, new_wep, 0) ? 1 : 0;
         } __except (av_only(GetExceptionCode())) {
             ok = 0;
         }
@@ -2270,6 +2677,58 @@ static int we_weapon_state(void *player, sh_weapon_state_info *out)
         out->charge           = *(const float *)(w + SH_WEAPON_CHARGE_OFF);
         out->spin_degs        = *(const float *)(w + SH_WEAPON_SPIN_DEGS_OFF);
         out->spin_dps         = *(const float *)(w + SH_WEAPON_SPIN_DPS_OFF);
+        ok = 1;
+    } __except (av_only(GetExceptionCode())) {
+        ok = 0;
+    }
+    return ok;
+}
+
+static int we_weapon_spin_impulse(void *player, float dps, float target_degs_delta)
+{
+    void *wep;
+    int ok = 0;
+    if (!player) return 0;
+    wep = player_equipped_weapon(player);
+    if (!wep) return 0;
+    __try {
+        uint8_t *w = (uint8_t *)wep;
+        int fm = *(const int *)(w + SH_WEAPON_FIRE_MODE_OFF);
+        const uint8_t *base_decl = *(const uint8_t *const *)(w + 0x30u);
+        const uint8_t *mode_decl = *(const uint8_t *const *)(w + 0x1898u + (size_t)(fm == 1 ? 1 : 0) * 400u);
+        if (!mode_decl) {
+            mode_decl = (fm == 1 && base_decl) ? *(const uint8_t *const *)(base_decl + 0x480u) : base_decl;
+        }
+        if (dps != 0.0f) {
+            float cur = *(float *)(w + SH_WEAPON_SPIN_DPS_OFF);
+            float next = cur + dps;
+            if (mode_decl) {
+                float mn = *(const float *)(mode_decl + 0x454u);
+                float mx = *(const float *)(mode_decl + 0x45Cu);
+                if (mx > 0.0f && next > mx) next = mx;
+                if (next < mn) next = mn;
+            }
+            *(float *)(w + SH_WEAPON_SPIN_DPS_OFF) = next;
+        }
+        if (target_degs_delta != 0.0f) {
+            float degs = *(float *)(w + SH_WEAPON_SPIN_DEGS_OFF);
+            float targ = *(float *)(w + SH_WEAPON_SPIN_TARGET_DEGS_OFF);
+            if (target_degs_delta >= 360.0f) {
+                /* Advance current angle by +1 deg ahead of target so idWeapon::UpdateAnimatedSpinnyThing
+                 * (if target < degs: target += 360) performs one full 360 deg spin at perShotDegsPerSecond
+                 * and halts cleanly back at target. */
+                float nudged = targ + 1.0f;
+                while (nudged >= 360.0f) nudged -= 360.0f;
+                while (nudged < 0.0f) nudged += 360.0f;
+                *(float *)(w + SH_WEAPON_SPIN_DEGS_OFF) = nudged;
+            } else {
+                float next_t = targ + target_degs_delta;
+                while (next_t >= 360.0f) next_t -= 360.0f;
+                while (next_t < 0.0f) next_t += 360.0f;
+                *(float *)(w + SH_WEAPON_SPIN_TARGET_DEGS_OFF) = next_t;
+                (void)degs;
+            }
+        }
         ok = 1;
     } __except (av_only(GetExceptionCode())) {
         ok = 0;
@@ -2371,7 +2830,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
     int want_deploy = sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_DEPLOY);
     if (!want_holster && !want_deploy) {
         orig(player, cur_wep, new_wep, instant);
-        if (g_pending_take_count > 0 || g_pending_swap_count > 0) sh_script_weapon_tick();
+        if (g_pending_take_count > 0 || g_pending_swap_count > 0 || g_pending_idle_count > 0) sh_script_weapon_tick();
         return;
     }
     weapon_decl_name(cur_wep, old_name, sizeof old_name);
@@ -2382,7 +2841,7 @@ static void detour_select_weapon(void *player, void *cur_wep, void *new_wep, uns
             return;
     }
     orig(player, cur_wep, new_wep, instant);
-    if (g_pending_take_count > 0 || g_pending_swap_count > 0) sh_script_weapon_tick();
+    if (g_pending_take_count > 0 || g_pending_swap_count > 0 || g_pending_idle_count > 0) sh_script_weapon_tick();
     if (want_deploy && new_name[0]) {
         weap_hook_ctx ctx = { handle_for_weap_ply(player), new_name, NULL, 0, 0 };
         if (ctx.ply_h) sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_deploy, NULL, &ctx);
@@ -2570,6 +3029,7 @@ static void detour_give_item_do_action(void *action, void *activator)
 {
     give_item_do_action_fn orig = (give_item_do_action_fn)g_tramp_give_item_do_action;
     sh_node_prop_bag bag;
+    int has_props = 0;
     int has_intro = 0, play_intro = 0;
     int has_ammo = 0, starting_ammo = -1;
     const void *wdecl = NULL;
@@ -2578,13 +3038,13 @@ static void detour_give_item_do_action(void *action, void *activator)
 
     memset(&bag, 0, sizeof bag);
     if (action && sh_script_node_entity_props(action, &bag)) {
+        has_props = bag.count > 0 ? 1 : 0;
         has_intro = sh_node_prop_get_bool(&bag, "play_pickup_animation", &play_intro);
         if (!has_intro) has_intro = sh_node_prop_get_bool(&bag, "play_intro", &play_intro);
         has_ammo = sh_node_prop_get_int(&bag, "starting_ammo", &starting_ammo);
     }
-    sh_node_prop_bag_free(&bag);
 
-    if (has_intro || (has_ammo && starting_ammo >= 0)) {
+    if (has_props || has_intro || (has_ammo && starting_ammo >= 0)) {
         __try {
             wdecl = *(const void *const *)((const uint8_t *)action + SH_GIVE_ITEM_DECL_OFF);
         } __except (av_only(GetExceptionCode())) {
@@ -2610,12 +3070,18 @@ static void detour_give_item_do_action(void *action, void *activator)
 
     orig(action, activator);
 
-    if (has_ammo && starting_ammo >= 0 && ply && wname[0]) {
-        (void)we_set_weapon_ammo_for(ply, wname, NULL, starting_ammo);
+    if (ply && wname[0]) {
+        uint32_t psid = player_spawn_id(ply);
+        sh_script_weapon_set_props(psid, wname, has_props ? &bag : NULL);
+        if (has_ammo && starting_ammo >= 0) {
+            (void)we_set_weapon_ammo_for(ply, wname, NULL, starting_ammo);
+        }
     }
+    sh_node_prop_bag_free(&bag);
 }
 
-static int scan_event_links_for_props(void *prop2, size_t list_off, int *has_intro, int *play_intro,
+static int scan_event_links_for_props(void *prop2, size_t list_off, sh_node_prop_bag *out_bag,
+                                      int *has_intro, int *play_intro,
                                       int *has_ammo, int *starting_ammo, int *out_count)
 {
     void *el = NULL;
@@ -2657,22 +3123,24 @@ static int scan_event_links_for_props(void *prop2, size_t list_off, int *has_int
                 if (sid == SH_SCRIPT_SPAWN_ID_NONE || eng->resolve(sid) != linked) continue;
             }
             memset(&bag, 0, sizeof bag);
-            if (sh_script_node_entity_props(linked, &bag)) {
+            if (sh_script_node_entity_props(linked, &bag) && bag.count > 0) {
                 int hi = sh_node_prop_get_bool(&bag, "play_pickup_animation", play_intro);
                 if (!hi) hi = sh_node_prop_get_bool(&bag, "play_intro", play_intro);
                 if (hi) *has_intro = 1;
                 if (sh_node_prop_get_int(&bag, "starting_ammo", starting_ammo)) *has_ammo = 1;
+                if (out_bag) {
+                    (void)weap_prop_bag_copy_local(out_bag, &bag);
+                }
                 sh_node_prop_bag_free(&bag);
-                if (*has_intro || *has_ammo) return 1;
-            } else {
-                sh_node_prop_bag_free(&bag);
+                return 1;
             }
+            sh_node_prop_bag_free(&bag);
         }
     }
     return 0;
 }
 
-static int read_pickup_spawner_props(void *prop2, int *has_intro, int *play_intro,
+static int read_pickup_spawner_props(void *prop2, sh_node_prop_bag *out_bag, int *has_intro, int *play_intro,
                                      int *has_ammo, int *starting_ammo, int *out_n20, int *out_n28)
 {
     sh_node_prop_bag bag;
@@ -2682,13 +3150,14 @@ static int read_pickup_spawner_props(void *prop2, int *has_intro, int *play_intr
     *starting_ammo = -1;
     if (out_n20) *out_n20 = 0;
     if (out_n28) *out_n28 = 0;
+    if (out_bag) weap_prop_bag_free_local(out_bag);
     if (!prop2) return 0;
 
-    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF, has_intro, play_intro,
+    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF, out_bag, has_intro, play_intro,
                                    has_ammo, starting_ammo, out_n20)) {
         return 1;
     }
-    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF + 8u, has_intro, play_intro,
+    if (scan_event_links_for_props(prop2, SH_ENTITY_EVENT_LINKS_OFF + 8u, out_bag, has_intro, play_intro,
                                    has_ammo, starting_ammo, out_n28)) {
         return 1;
     }
@@ -2700,13 +3169,16 @@ static int read_pickup_spawner_props(void *prop2, int *has_intro, int *play_intr
     }
 
     memset(&bag, 0, sizeof bag);
-    if (sh_script_node_entity_props(prop2, &bag)) {
+    if (sh_script_node_entity_props(prop2, &bag) && bag.count > 0) {
         int hi = sh_node_prop_get_bool(&bag, "play_pickup_animation", play_intro);
         if (!hi) hi = sh_node_prop_get_bool(&bag, "play_intro", play_intro);
         if (hi) *has_intro = 1;
         if (sh_node_prop_get_int(&bag, "starting_ammo", starting_ammo)) *has_ammo = 1;
+        if (out_bag) {
+            (void)weap_prop_bag_copy_local(out_bag, &bag);
+        }
         sh_node_prop_bag_free(&bag);
-        return (*has_intro || *has_ammo) ? 1 : 0;
+        return 1;
     }
     sh_node_prop_bag_free(&bag);
     return 0;
@@ -2718,10 +3190,14 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
     void *prop2 = NULL;
     const void *wdecl = NULL;
     char wname[256] = "";
+    sh_node_prop_bag bag;
+    int has_props = 0;
     int has_intro = 0, play_intro = 0;
     int has_ammo = 0, starting_ammo = -1;
     int n20 = 0, n28 = 0;
     unsigned char ok;
+
+    memset(&bag, 0, sizeof bag);
 
     if (comp && user && item_entry) {
         const sh_script_engine *eng = sh_script_api_engine();
@@ -2740,18 +3216,19 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
         }
         read_decl_name_ptr(wdecl, wname, sizeof wname);
         if (prop2 && wdecl &&
-            read_pickup_spawner_props(prop2, &has_intro, &play_intro, &has_ammo, &starting_ammo, &n20, &n28)) {
+            read_pickup_spawner_props(prop2, &bag, &has_intro, &play_intro, &has_ammo, &starting_ammo, &n20, &n28)) {
+            has_props = bag.count > 0 ? 1 : 0;
             if (has_intro && (wdecl || wname[0])) {
                 sh_script_weapon_arm_intro(user, wdecl, wname,
                                            play_intro ? SH_INTRO_FORCE_ON : SH_INTRO_FORCE_OFF);
             }
         }
 #ifdef SH_DIAG
-        if (has_intro || has_ammo || (wname[0] && strstr(wname, "weapon/"))) {
+        if (has_props || has_intro || has_ammo || (wname[0] && strstr(wname, "weapon/"))) {
             char msg[384];
             _snprintf_s(msg, sizeof msg, _TRUNCATE,
-                        "SCRIPTS: pickup give_inv sid=0x%x prop2=%p n20=%d n28=%d has_intro=%d play=%d (%s)",
-                        (unsigned)owner_sid, prop2, n20, n28, has_intro, play_intro, wname);
+                        "SCRIPTS: pickup give_inv sid=0x%x prop2=%p n20=%d n28=%d props=%zu has_intro=%d play=%d (%s)",
+                        (unsigned)owner_sid, prop2, n20, n28, bag.count, has_intro, play_intro, wname);
             backend_log(msg);
         }
 #endif
@@ -2761,15 +3238,21 @@ static unsigned char detour_useable_item_give_inventory(void *comp, void *user, 
 
     if (!ok && has_intro) {
         sh_script_weapon_cancel_intro(user, wdecl, wname);
-    } else if (ok && has_ammo && starting_ammo >= 0 && user && wname[0]) {
-        (void)we_set_weapon_ammo_for(user, wname, NULL, starting_ammo);
+    } else if (ok && user && wname[0]) {
+        uint32_t usid = player_spawn_id(user);
+        sh_script_weapon_set_props(usid, wname, has_props ? &bag : NULL);
+        if (has_ammo && starting_ammo >= 0) {
+            (void)we_set_weapon_ammo_for(user, wname, NULL, starting_ammo);
+        }
     }
+    weap_prop_bag_free_local(&bag);
     return ok;
 }
 
 void sh_script_weapon_play_begin(void)
 {
     sh_script_weapon_clear_intro_overrides();
+    sh_script_weapon_clear_props();
     if (g_intro_hooks_attempted) return;
     g_intro_hooks_attempted = 1;
 
@@ -2869,7 +3352,8 @@ static const sh_script_weapon_engine k_weap_engine = {
     we_weapons,
     we_set_weapon_ammo_for,
     we_has_perk,
-    we_perk_active
+    we_perk_active,
+    we_weapon_spin_impulse
 };
 
 int sh_script_weapon_install(const uint8_t *module_base)

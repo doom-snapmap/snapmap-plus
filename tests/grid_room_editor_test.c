@@ -282,8 +282,8 @@ int main(void)
     {populate_fn kept=g_populate;int before=native_changes,applied=changes;
         g_populate=NULL;*(int*)(widget+0x40)=GRID_PROPERTY_SIZE;grid_changed(panel,widget,1);
         assert(native_changes==before+1&&changes==applied);
-        g_property_handler=tab_handler;grid_changed(panel,widget,1);
+        g_property_handlers[0]=tab_handler;g_property_handler_count=1;grid_changed(panel,widget,1);
         assert(tab_calls==1&&native_changes==before+1);
-        g_property_handler=NULL;g_populate=kept;}
+        g_property_handlers[0]=NULL;g_property_handler_count=0;g_populate=kept;}
     assert(reads>=5);blueprint_tests();puts("grid_room_editor_test: passed");return 0;
 }

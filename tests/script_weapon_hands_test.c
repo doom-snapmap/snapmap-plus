@@ -81,6 +81,9 @@ typedef struct fake_ent {
     int  last_ammo_for_reserve;
     float hp;
     int   report_hp;
+    int   spin_calls;
+    float last_spin_dps;
+    float last_spin_target;
 } fake_ent;
 
 static fake_ent g_ents[4];
@@ -1395,6 +1398,100 @@ static void run_intro_override_and_give_opts_tests(const sh_script_source *src)
     }
 }
 
+static int w_weapon_spin_impulse(void *ply, float dps, float target_delta)
+{
+    fake_ent *fe = (fake_ent *)ply;
+    if (!fe || !fe->alive) return 0;
+    fe->spin_calls++;
+    fe->last_spin_dps = dps;
+    fe->last_spin_target = target_delta;
+    return 1;
+}
+
+static void run_weapon_props_and_spin_tests(const sh_script_source *src)
+{
+    static const char *k_props_script =
+        "api = 1\n"
+        "local step = 0\n"
+        "on.map_start(function()\n"
+        "    every(0.01, function()\n"
+        "        local p = players()[1]\n"
+        "        assert(p ~= nil, 'no player')\n"
+        "        step = step + 1\n"
+        "        if step == 1 then\n"
+        "            assert(p:weapon_prop('enable_mod_switching') == false, 'enable_mod_switching')\n"
+        "            assert(p:weapon_prop('play_pickup_animation') == true, 'play_pickup_animation')\n"
+        "            assert(p:weapon_prop('starting_ammo') == 14, 'starting_ammo')\n"
+        "            assert(p:weapon_prop('nonexistent') == nil, 'nonexistent')\n"
+        "            local all = p:weapon_props()\n"
+        "            assert(all.enable_mod_switching == false and all.starting_ammo == 14, 'all')\n"
+        "            assert(p:weapon_spin_impulse(0, 360) == true, 'spin')\n"
+        "            assert(p:swap_weapon_variant(native('weapon/player/test_mod_b'), { instant = true, action = 'sub_b/generic_unhide_mod_select' }) == true, 'swap')\n"
+        "        elseif step == 2 then\n"
+        "            assert(p:weapon_prop('enable_mod_switching') == false, 'prop2 enable')\n"
+        "            assert(p:weapon_prop('play_pickup_animation') == true, 'prop2 pickup')\n"
+        "        end\n"
+        "    end)\n"
+        "end)\n";
+    sh_script_mod_desc mod = { "weap_props", "Weapon Props Test" };
+    sh_node_prop_entry entries[3];
+    sh_node_prop_bag bag = {0};
+
+    init_fake_world();
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/test_mod_a");
+    g_ents[0].hands_pending_action = 10; /* simulate HandsSelectWeapon instant=1 queueing pending bringdown */
+    g_src = k_props_script;
+
+    memset(entries, 0, sizeof entries);
+    strcpy_s(entries[0].name, sizeof entries[0].name, "enable_mod_switching");
+    entries[0].kind = SH_NODE_PROP_BOOL; entries[0].b = 0;
+    strcpy_s(entries[1].name, sizeof entries[1].name, "play_pickup_animation");
+    entries[1].kind = SH_NODE_PROP_BOOL; entries[1].b = 1;
+    strcpy_s(entries[2].name, sizeof entries[2].name, "starting_ammo");
+    entries[2].kind = SH_NODE_PROP_INT; entries[2].i = 14;
+    bag.items = entries;
+    bag.count = 3;
+    bag.cap = 3;
+
+    CHECK(sh_script_map_start(&mod, 1, src, 400, 0.0) == 1);
+    sh_script_weapon_set_props(1, "weapon/player/test_mod_a", &bag);
+
+    /* Tick 1: reads weapon_prop, calls weapon_spin_impulse(0, 360), swaps while pending_action==10.
+     * Because pending_action!=0, the hands action must be DEFERRED rather than fired prematurely! */
+    sh_script_tick(1.0, 0.016);
+    if (sh_script_status("weap_props") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_props");
+        printf("FAIL weap_props tick1 stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+    }
+    CHECK(sh_script_status("weap_props") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[0].spin_calls == 1 && g_ents[0].last_spin_dps == 0.0f && g_ents[0].last_spin_target == 360.0f);
+    CHECK(sh_script_weapon_pending_swaps() == 1);
+    CHECK(strcmp(g_ents[0].hands_node, "generic_unhide_mod_select") != 0);
+
+    /* Simulate idHands::Update completing pending bringdown and entering sub_b/bringup. */
+    g_ents[0].hands_pending_action = 0;
+    strcpy_s(g_ents[0].hands_subweb, sizeof g_ents[0].hands_subweb, "sub_b");
+    strcpy_s(g_ents[0].hands_node, sizeof g_ents[0].hands_node, "bringup");
+    sh_script_weapon_tick();
+    CHECK(sh_script_weapon_pending_swaps() == 0);
+    CHECK(strcmp(g_ents[0].hands_subweb, "sub_b") == 0);
+    CHECK(strcmp(g_ents[0].hands_node, "generic_unhide_mod_select") == 0);
+
+    /* Tick 2: verifies weapon_prop propagated onto test_mod_b! */
+    sh_script_tick(1.05, 0.05);
+    if (sh_script_status("weap_props") != SH_SCRIPT_RUNNING) {
+        char *sl = sh_script_stop_line_dup("weap_props");
+        printf("FAIL weap_props tick2 stop line: %s\n", sl ? sl : "(none)");
+        free(sl);
+    }
+    CHECK(sh_script_status("weap_props") == SH_SCRIPT_RUNNING);
+
+    sh_script_map_end();
+    CHECK(sh_script_weapon_get_props(1, "weapon/player/test_mod_a") == NULL);
+    CHECK(sh_script_weapon_get_props(1, "weapon/player/test_mod_b") == NULL);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -1443,6 +1540,7 @@ int main(void)
     weng.set_weapon_ammo_for = w_set_ammo_for;
     weng.has_perk = w_has_perk;
     weng.perk_active = w_perk_active;
+    weng.weapon_spin_impulse = w_weapon_spin_impulse;
 
     ceng.decl = c_decl;
     ceng.actor_damage_ex = c_actor_damage_ex;
@@ -1464,6 +1562,7 @@ int main(void)
     run_inventory_perk_swap_hud_tests(&src);
     run_zero_ammo_and_dead_swap_tests(&src);
     run_intro_override_and_give_opts_tests(&src);
+    run_weapon_props_and_spin_tests(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

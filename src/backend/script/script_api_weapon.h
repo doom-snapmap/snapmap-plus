@@ -30,6 +30,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "script_node.h"
 #include "../signatures.h"
 
 #ifdef __cplusplus
@@ -109,6 +110,7 @@ typedef struct sh_script_weapon_engine {
     int (*set_weapon_ammo_for)(void *player, const char *weapon_decl, const char *ammo_name, int amount);
     int (*has_perk)(void *player, const char *decl_name);
     int (*perk_active)(void *player, const char *decl_name);
+    int (*weapon_spin_impulse)(void *player, float dps, float target_degs_delta);
 } sh_script_weapon_engine;
 
 void sh_script_weapon_set_engine(const sh_script_weapon_engine *engine);
@@ -151,6 +153,15 @@ int  sh_script_weapon_query_intro(void *player, const void *weapon, const void *
                                   int played_intro, int *out_mode, int *out_first_hit);
 void sh_script_weapon_clear_intro_overrides(void);
 int  sh_script_weapon_intro_override_count(void);
+
+/* Per-player granted weapon sh_props store (pure; captured on pickup / Give Weapon and
+ * propagated across swap_weapon_variant so mod swaps preserve spawner custom properties). */
+void                    sh_script_weapon_set_props(uint32_t spawn_id, const char *weapon_decl,
+                                                   const sh_node_prop_bag *bag);
+void                    sh_script_weapon_copy_props(uint32_t spawn_id, const char *from_decl,
+                                                    const char *to_decl);
+const sh_node_prop_bag *sh_script_weapon_get_props(uint32_t spawn_id, const char *weapon_decl);
+void                    sh_script_weapon_clear_props(void);
 
 #ifndef SH_SCRIPT_PURE
 int  sh_script_weapon_install(const uint8_t *module_base);
@@ -227,6 +238,7 @@ extern const sig_entry SH_WEAPON_SIGNATURES[];
 #define SH_WEAPON_SUBWEB_MODE_STRIDE     0x0022u
 #define SH_WEAPON_SPIN_DEGS_OFF          0x0838u
 #define SH_WEAPON_SPIN_DPS_OFF           0x083Cu
+#define SH_WEAPON_SPIN_TARGET_DEGS_OFF   0x0840u
 #define SH_WEAPON_PLAYER_OWNER_OFF       0x0860u
 #define SH_WEAPON_FIRE_MODE_OFF          0x08D4u
 #define SH_WEAPON_INIT_FIRE_MODE_OFF     0x08D8u
