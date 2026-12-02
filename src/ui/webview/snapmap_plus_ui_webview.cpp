@@ -4334,7 +4334,7 @@ static HRESULT on_controller_created(HRESULT result, ICoreWebView2Controller *co
         ui_logf("Navigate FAILED hr=0x%08lx", (unsigned long)navigate);
         return navigate;
     }
-    ui_logf("controller ready: navigated to embedded HTML (%llu bytes)", (unsigned long long)g_html_utf8.size());
+    ui_logp("controller ready: navigated to embedded HTML (%zu bytes)", g_html_utf8.size());
     return S_OK;
 }
 static HRESULT on_environment_created(HRESULT result, ICoreWebView2Environment *env)

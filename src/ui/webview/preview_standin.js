@@ -5,11 +5,16 @@
 var previewConfig = {};
 try { var previewTheme = localStorage.getItem('sh_theme'); if (previewTheme) previewConfig.theme = JSON.stringify(previewTheme); } catch (e) {}
 
+['assets.tab_split', 'assets.modal_split'].forEach(function(key) {
+  try { var saved = localStorage.getItem(key); if (saved) previewConfig[key] = saved; } catch (e) {}
+});
+
 (function () {
   if (window.chrome && window.chrome.webview) return;   /* hosted: nothing to stand in for */
   window.chrome = window.chrome || {};
   window.chrome.webview = {
-    postMessage: function (o) { previewHandle(o); },
+    /* Native replies after the page has finished its current initialization or input handler. */
+    postMessage: function (o) { queueMicrotask(function(){ previewHandle(o); }); },
     addEventListener: function () {},   /* the stand-in calls onMessage itself */
     releaseBuffer: function () {}
   };
@@ -37,6 +42,9 @@ function previewConfigHandle(o) {
   if (o.cmd === 'configSet') {
     previewConfig[o.key] = o.valueJson;
     if (o.key === 'theme') { try { localStorage.setItem('sh_theme', JSON.parse(o.valueJson)); } catch (e) {} }
+    if (o.key === 'assets.tab_split' || o.key === 'assets.modal_split') {
+      try { localStorage.setItem(o.key, o.valueJson); } catch (e) {}
+    }
     onMessage({kind: 'configSetResult', key: o.key, result: 1});
     return true;
   }
@@ -564,9 +572,34 @@ function previewMods(o) {
     rows: ['', 'u1', 'u2']})];
   return [result(false, 'Browser preview: this runs in the game.')];
 }
+/* Small catalogs for exploring each category without the game installed. */
+var previewTile = 'textures/preview/steel_tile';
+var previewTileUri = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAeUlEQVR4nO2VOw6AMAxDfTgWpJ6HT4EWuHhQhgxsKBnC4CGLpedkeGoxjAWZk7r8dUDtt0xbk3nvshynrO2SL5nxHlYzRAuM97CaIVpgvIfVDNEC4z2sZogWRB2ihJSQElLC/0iY/h2nH0AJ0yXkS0gJKSElpIRZEj5r0081XvsR0AAAAABJRU5ErkJggg==';
+var previewCatalogs = {
+  0: PREVIEW_MATERIALS + '\n' + previewTile, 1: previewTile + '\ntextures/industrial/wall_panel_d\nguis/assets/doors/lock_icon',
+  2: 'models/props/barrels/steel.lwo\nmodels/props/crates/supply.lwo',
+  3: PREVIEW_SOUNDS, 4: 'fx/ambient/steam\nfx/doors/open_sparks',
+  5: 'particles/ambient/embers\nparticles/ambient/fine_dust', 6: 'decals/industrial/wall_marks',
+  7: 'volume/blocking\nvolume/trigger', 8: 'snapmaps/volume/blocking\nsnapmaps/volume/trigger\nsnapmaps/props/new/barrel01\nsnapmaps/light/user_dynamic_point',
+  9: 'maps/modules/palettes/mega_blessed/ind/blank_room.bmodel',
+  10: 'maps/industrial/floor_tile.bmodel', 11: 'maps/modules/ind/blank_room/_combo/world.bcm',
+  12: 'textures/industrial/floors/gratefloor_t_junction_centers_iwk', 13: PREVIEW_SNDBANKS,
+  14: 'perks/movement/double_jump', 15: 'swf/hud/objective_marker.swf',
+  16: 'lights/industrial/grate\nlights/spot/round', 17: 'projectiles/plasma/bolt',
+  18: 'weapons/plasma_rifle', 19: 'md6/props/doors/open.md6anim'
+};
+var previewCampaign = {
+  0: 'textures/campaign/foundry/molten_steel', 1: 'guis/campaign/foundry/map',
+  2: 'models/campaign/foundry/gantry.lwo', 3: 'Play_amb_foundry_furnace',
+  4: 'fx/campaign/foundry_smoke', 19: 'md6/campaign/doors/airlock_open.md6anim'
+};
 function previewHandle(o) {
   if (previewConfigHandle(o)) return;
   if (o.cmd === 'modsList') { onMessage({kind:'mods', data: PREVIEW_MODS}); return; }
+  if (o.cmd === 'modsAction' && o.action === 'editorIds') {
+    onMessage({kind:'modsActionResult', action:'editorIds', data:{tile:o.arg,
+      sheets:[{id:'native/displayName', properties:['displayName']}]}}); return;
+  }
   if (o.cmd === 'modsAction') {
     // As the host: the action's result, then, for Refresh, the document.
     previewMods(o).forEach(onMessage);
@@ -618,23 +651,21 @@ function previewHandle(o) {
     if (cOk) previewReportSigs[cSig] = true;
     setTimeout(function(){ onMessage({kind:'reportResult', ok:cOk, mode:cMode, number:43}); }, 600);
   }
-  // Browser catalog samples cover materials, sounds, and soundbank grouping.
-  // Other types return empty because no sample is embedded for them.
   else if (o.cmd === 'listAssets') {
-    var sample = '';
-    if (o.assetKind === 0)       sample = PREVIEW_MATERIALS;   /* SH_ASSET_MATERIAL */
-    else if (o.assetKind === 3)  sample = PREVIEW_SOUNDS;      /* SH_ASSET_SOUND    */
-    else if (o.assetKind === 13) sample = PREVIEW_SNDBANKS;    /* SH_ASSET_SNDBANK  */
-    onMessage({kind:'assetList', assetKind: o.assetKind, names: sample});
+    onMessage({kind:'assetList', assetKind:o.assetKind, names:previewCatalogs[o.assetKind] || '',
+      campaignNames:previewCampaign[o.assetKind] || ''});
+  }
+  else if (o.cmd === 'soundPreview') {
+    onMessage({kind:'soundPreviewResult', playing:false, name:o.name, reason:'Open SnapMap to hear this sound.'});
   }
   /* Browser-preview pins last for this session only. */
   else if (o.cmd === 'pinsLoad') { onMessage({kind:'pins', doc: previewPinsDoc}); }
   else if (o.cmd === 'pinsSave') { previewPinsDoc = o.doc || ''; }
-  // No decoder outside the game, so the preview honestly reports that rather than faking pixels.
-  else if (o.cmd === 'requestPreview') { onMessage({kind:'previewRequested', ok:false, name:o.name,
-    note:'Previews only decode in-game - there is no codec on the browser side.'}); }
-  else if (o.cmd === 'cancelPreview')  { /* preview: no producer or retained image to cancel */ }
-  else if (o.cmd === 'getPreview')     { onMessage({kind:'previewImage', ok:false, name:o.name}); }
+  /* A small sample tile exercises the same asynchronous image path as the installed catalog. */
+  else if (o.cmd === 'requestPreview') { onMessage({kind:'previewRequested', ok:o.name === previewTile, name:o.name}); }
+  else if (o.cmd === 'cancelPreview')  { /* no pending decoder in the stand-in */ }
+  else if (o.cmd === 'getPreview')     { onMessage({kind:'previewImage', ok:o.name === previewTile, name:o.name,
+    uri:o.name === previewTile ? previewTileUri : ''}); }
   else if (o.cmd === 'findMaterial')   { onMessage({kind:'materialResult', found:false, name:o.name}); }
   // A real rect, so the browser-preview build can exercise the virtualmapping patch end to end:
   // material/snapmap/dynamic_block_textured_hell_cave_facade's actual .vmtr row.

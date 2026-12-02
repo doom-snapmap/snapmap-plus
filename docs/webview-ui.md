@@ -99,6 +99,38 @@ CON). Rename, delete and folder operations are native filesystem work, and a fai
 crash submission use a short-lived HTTPS worker in the host and the
 [feedback pipeline](feedback.md).
 
+## Asset explorer
+
+The Assets tab and the entity's Apply asset dialog each own a two-pane workspace.
+Their open folders, filters, keyboard cursor and selected asset are independent.
+The shared splitter saves a width fraction to `assets.tab_split` or
+`assets.modal_split` on a completed drag or keyboard resize. Double-click restores 40%.
+
+Opening a category requests its catalog. Materials also requests atlas-only names, and
+Sounds requests the soundbank map. Replies and folder indexes are shared across mounts.
+Favorites reads the existing version 1 pin document through `pinsLoad` and `pinsSave`.
+Opening Favorites can request its members' catalogs to identify Campaign-only entries.
+The permanent Favorites folder precedes all 18 categories. The star beside an asset
+and the star in its inspector update both views when the pin list changes.
+
+**Matches selection** starts off in the tab and turns on each time the Apply asset
+dialog opens for an entity. It uses the same carrier and class rules as Apply.
+The tree, Favorites, and search results also respect the source and cross-platform
+filters. With no single loaded entity the switch is disabled. A new or cleared
+selection updates the tree, target name and actions in both views.
+
+Search starts with open categories, or with resident catalogs when all categories are closed.
+The global result limit is 400. A folder with more than 100 direct children offers page controls.
+The tree keeps the real asset type and path on each visible leaf, including soundbank entries and
+Favorites. The inspector uses that pair for the image preview and dimensions, sound
+audition and bank, or geometry and collision details. **Apply to selection** names
+the target and explains any class restriction. **Place in map** lists the available
+entity variants and becomes the primary action when Apply is unavailable.
+Material placement shares the inspector's Custom Material or Virtual Mapping
+choice, tiling and bloom settings. Entity defs set the Entity State **Inherit**
+field through its ordinary save path. **Copy & reference** holds the path and
+copy buttons, guidance for reference assets, and the Editor defs property ID lookup.
+
 ## Page and host messages added for the tab trees
 
 | Direction | Message | Meaning |
@@ -330,7 +362,7 @@ Prefab Details shows "Content ready", "Missing content" or "Content incomplete".
 When a map is open, a ready row shows "In this map" or "Not in this map" using
 the Mods tab's map state for that salt. A missing row keeps its warning even
 when the map names that mod. If content is missing, the details direct the
-player to **Prefabs â†’ Import** to open the author's prefab ZIP, then **Load / Place**
+player to **Prefabs > Import** to open the author's prefab ZIP, then **Load / Place**
 on the imported prefab. The module warning and Blueprint placement check still
 apply. A mod without a recorded name appears as "an unnamed mod".
 

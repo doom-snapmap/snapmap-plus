@@ -64,129 +64,117 @@
   .tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
   .tab:hover:not(.active) { color: var(--text); }
 
-  /* Asset browser: type rail, catalog, and inspector. Shared by the tab and entity modal. */
-  .ab-grid { display: flex; gap: 8px; align-items: stretch; flex: 1; min-height: 0; }
-  .ab-rail { width: 138px; flex: 0 0 138px; }
-  .ab-mid  { flex: 1 1 auto; min-width: 200px; }
-  .ab-insp { width: 268px; flex: 0 0 268px; }
-  /* Hide the rail first on narrow windows so the inspector remains usable. */
-  @media (max-width: 1000px) { .ab-rail { display: none; } }
-  @media (max-width: 760px)  {
-    .ab-insp { width: 208px; flex: 0 0 208px; }
-    .ab-mid, .ab-insp { min-width: 0; }
+  /* Shared Assets explorer and inspector, including the entity-scoped dialog. */
+  :root {
+    --asset-gold: #765100; --asset-violet: #65439c; --asset-blue: #28568b;
+    --asset-teal: #126158; --asset-green: #406025; --asset-rust: #934025;
   }
-
-  .ab-rail .rail-head { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-                        color: var(--muted); padding: 8px 7px 3px; }
-  .ab-rail .rail-head:first-child { padding-top: 3px; }
-  .ab-rail .entity-item { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
-  .ab-rail .entity-item .nm { display: inline-flex; align-items: center; gap: 5px; line-height: 16px; }
-  .ab-rail .entity-item .nm .ui-icon { width: 14px; height: 14px; fill: currentColor; }
-  .ab-rail .entity-item.off { color: var(--muted); opacity: .6; cursor: default; }
-  .ab-rail .entity-item.off:hover { background: transparent; }
-  .ab-rail .entity-item .n { margin-left: auto; color: var(--muted); font-family: Consolas, "Courier New", monospace;
-                             font-size: 10px; font-variant-numeric: tabular-nums; }
-  .ab-rail .entity-item.selected .n { color: var(--selText); }
-
-  /* Keep keyboard cursor and committed selection visually distinct. */
-  .ab-grid .entity-item.kb { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
-
-  /* Breadcrumbs, because the catalog is drilled one folder at a time (see renderAbTree). */
-  .ab-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--muted);
-               font-family: Consolas, "Courier New", monospace; font-size: 10.5px; line-height: 1.5; }
-  .ab-crumbs .cb { color: var(--link); cursor: pointer; padding: 0 2px; border-radius: 3px; }
-  .ab-crumbs .cb:hover { background: var(--sel); color: var(--selText); }
-  .ab-crumbs .cb-flat { font-style: italic; }
-
-  .ab-row { display: flex; align-items: center; gap: 6px; }
-  .entity-item[data-dir], .entity-item[data-up] { color: var(--text); font-weight: 500; }
-  .ab-row .tw { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
-  .ab-row .tw .ui-icon { width: 12px; height: 12px; }
-  .ab-row .nm { overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
-  .ab-row .leaf { font-family: Consolas, "Courier New", monospace; font-size: 11px; }
-  .ab-row .cnt { margin-left: auto; color: var(--muted); font-family: Consolas, "Courier New", monospace;
-                 font-size: 10px; font-variant-numeric: tabular-nums; }
-  /* Copy a path directly from its row without selecting it first. */
-  .ab-row .cp { width: 23px; height: 21px; margin-left: auto; opacity: 0; border: 1px solid var(--border2);
-                background: var(--panel); color: var(--muted); border-radius: 4px; padding: 0; cursor: pointer;
-                display: inline-grid; place-items: center; flex-shrink: 0; }
-  .ab-row .cp .ui-icon { width: 12px; height: 12px; }
-  .entity-item:hover .cp, .entity-item.selected .cp { opacity: 1; }
-  .ab-row .cp:hover { border-color: var(--accent); color: var(--text); }
-  /* Fixed pin gutter keeps asset names aligned, including unpinned rows. */
-  /* Let the pin glyph exceed its box without increasing row height. */
-  .ab-row .ab-pin, .ab-row .ab-pin-gap { width: 18px; flex: 0 0 18px; }
-  .ab-row .ab-pin { opacity: 0; border: 0; background: none; color: var(--muted);
-                    padding: 0; line-height: 1; height: 16px; cursor: pointer;
-                    font-family: inherit; display: inline-grid; place-items: center; }
-  .ab-row .ab-pin .ui-icon { width: 16px; height: 16px; }
-  .entity-item:hover .ab-pin { opacity: .55; }
-  .ab-row .ab-pin:hover { opacity: 1; color: var(--accent); }
-  /* Pinned rows expose their flag without hover. */
-  .ab-row .ab-pin.on { opacity: 1; color: var(--accent); }
-  .ab-row .ab-pin.on .ui-icon { fill: currentColor; }
-  /* Source filter pills (All / SnapMap / Campaign) and Campaign row badge. */
-  .ab-sourcebar { display: flex; gap: 4px; margin-top: 5px; }
-  .ab-src { flex: 1; padding: 3px 6px; font-size: 11px; border: 1px solid var(--border2); border-radius: 4px;
-            background: var(--panel); color: var(--muted); cursor: pointer; font-family: inherit; }
-  .ab-src:hover { border-color: var(--accent); color: var(--text); }
-  .ab-src.on { background: var(--sel); border-color: var(--accent); color: var(--selText); font-weight: 600; }
-  .ab-src-badge { margin-left: auto; padding: 1px 5px; font-size: 9px; border-radius: 3px;
-                  border: 1px solid var(--border2); color: var(--muted); flex-shrink: 0;
-                  text-transform: uppercase; letter-spacing: 0.04em; }
-  .ab-src-badge + .cp { margin-left: 4px; }
-
-  .ab-insp .panel-body { padding: 10px; display: flex; flex-direction: column; gap: 9px; }
-  /* Checkerboard: many assets are white-on-transparent (GUI icons, decals, POI markers). On a flat
-     dark background those read as an empty pane; on a checker the shape is legible. */
-  .ab-thumb { width: 100%; aspect-ratio: 1; border: 1px solid var(--border2); border-radius: 5px; display: block;
-    background-color: #2a2a30; image-rendering: pixelated; object-fit: contain;
-    background-image: linear-gradient(45deg,#3a3a42 25%,transparent 25%,transparent 75%,#3a3a42 75%),
-                      linear-gradient(45deg,#3a3a42 25%,transparent 25%,transparent 75%,#3a3a42 75%);
-    background-size: 16px 16px; background-position: 0 0, 8px 8px; }
-  .ab-nothumb { width: 100%; aspect-ratio: 1; border: 1px dashed var(--border2); border-radius: 5px;
-                display: flex; align-items: center; justify-content: center; text-align: center;
-                color: var(--muted); font-style: italic; padding: 14px; line-height: 1.45; }
-  /* The audition card takes the preview square for sounds, which have no pixels to show. Same
-     footprint as .ab-thumb / .ab-nothumb so the panel below it does not move between asset types. */
-  .ab-audition { width: 100%; aspect-ratio: 1; border: 1px solid var(--border2); border-radius: 5px;
-                 display: flex; flex-direction: column; align-items: center; justify-content: center;
-                 gap: 10px; background: var(--panel2); }
-  .ab-audition.playing { border-color: var(--accent); }
-  .ab-audition .ab-play { width: 54px; height: 54px; border-radius: 50%; font-size: 17px; line-height: 1;
-                          padding: 0; display: inline-grid; place-items: center; }
-  .ab-audition .ab-play .ui-icon { width: 18px; height: 18px; }
-  .ab-audition.playing .ab-play { border-color: var(--accent); color: var(--accent); }
-  .ab-audition-note { color: var(--muted); font-size: 11px; }
-  .ab-audition.playing .ab-audition-note { color: var(--text); }
-  .ab-pathrow { display: flex; gap: 5px; }
-  .ab-pathrow input { flex: 1; min-width: 0; font-family: Consolas, "Courier New", monospace; color: var(--muted); }
-  .ab-sect { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 5px; }
-  .ab-sect > .panel-title { padding: 0; }
-  .ab-opt { display: flex; gap: 6px; align-items: flex-start; line-height: 1.4; }
+  :root.dark {
+    --asset-gold: #e5bd68; --asset-violet: #cfb2ef; --asset-blue: #9fc5fa;
+    --asset-teal: #87cebf; --asset-green: #b1cf8b; --asset-rust: #f2ae94;
+  }
+  .ab-gold { color: var(--asset-gold); } .ab-violet { color: var(--asset-violet); }
+  .ab-blue { color: var(--asset-blue); } .ab-teal { color: var(--asset-teal); }
+  .ab-green { color: var(--asset-green); } .ab-rust { color: var(--asset-rust); }
+  .ab-workspace { --split-primary: 40%; color: var(--text); }
+  .ab-workspace [hidden] { display: none; }
+  .ab-workspace .ab-icon { display: inline-flex; flex: none; }
+  .ab-icon .ui-icon, .ab-search > .ui-icon { width: 14px; height: 14px; }
+  .ab-workspace .left-pane { container-type: inline-size; }
+  .ab-search { display: flex; align-items: center; position: relative; }
+  .ab-search > .ui-icon { position: absolute; left: 7px; color: var(--muted); }
+  .ab-search input[type=text] { padding-inline: 27px; }
+  .ab-search button, .ab-file .ab-quick { background: transparent; border: 0; border-radius: 3px; color: var(--muted); cursor: pointer; }
+  .ab-search button { position: absolute; right: 3px; width: 20px; height: 20px; }
+  .ab-search button .ui-icon, .ab-file .ab-quick .ui-icon { width: 13px; height: 13px; }
+  .ab-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; min-width: 0; }
+  .ab-filters .ti-segmented { max-width: 100%; }
+  .ab-filters .ti-seg-btn { padding-inline: clamp(3px, 1vw, 10px); min-width: 0; }
+  .ab-filters .ti-toggle { margin: 0; min-width: 0; }
+  .ab-category { color: var(--muted); font-weight: 600; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
+  .ab-filters .ti-toggle:has(input:disabled) { cursor: default; }
+  .ab-filters input:disabled ~ .ti-toggle-text { color: var(--muted); }
+  .ab-tree .ab-count { flex: none; margin-left: auto; color: var(--muted); background: var(--panel2); border-radius: 8px;
+    padding: 0 5px; font-size: 10px; font-variant-numeric: tabular-nums; }
+  .ab-tree .ab-file { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 5px 0 10px; color: var(--text); }
+  .ab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-location { color: var(--muted); margin-left: 5px; font-size: 10px; }
+  .ab-name mark { background: var(--warnBg); color: var(--warnText); border-radius: 2px; }
+  .ab-campaign { font-size: 9px; padding: 0 4px; border-radius: 8px; color: var(--asset-rust); background: var(--panel2); }
+  .ab-file .ab-quick { display: none; width: 18px; height: 20px; flex: none; }
+  .ab-file:hover .ab-quick, .ab-file.selected .ab-quick, .ab-tree:focus-within .kb .ab-quick,
+  .ab-file:focus-within .ab-quick, .ab-file .ab-pin.on { display: inline-flex; }
+  .ab-workspace .ab-pin.on { color: var(--asset-gold); }
+  .ab-pin.on .ui-icon { fill: currentColor; }
+  .ab-file .ab-quick:hover, .ab-search button:hover { background: var(--border); color: var(--text); }
+  .ab-tree:focus { outline: none; }
+  .ab-tree:focus-within .kb { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
+  .ab-tree .ab-note, .ab-page, .ab-search-note { padding: 5px 8px; color: var(--muted); }
+  .ab-tree .ab-page { color: var(--link); height: 24px; cursor: pointer; }
+  @container (max-width: 240px) {
+    .ab-tree .pf-folder-body { margin-left: 8px; }
+    .ab-tree .pf-folder-head { padding-inline: 2px; gap: 3px; }
+    .ab-tree .ab-file { padding-inline: 3px; gap: 3px; }
+    .ab-filters .ti-seg-btn { padding-inline: 4px; }
+  }
+  .ab-search-note { border-top: 1px solid var(--border); background: var(--panel2); }
+  .ab-status { margin-left: auto; color: var(--muted); text-align: right; }
+  .ab-insp .panel-body { display: flex; flex-direction: column; gap: 8px; }
+  .ab-card { flex: none; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 7px;
+    padding: 10px 12px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+  .ab-card h3 { margin: 0; font-size: 12px; font-weight: 650; color: var(--text); }
+  .ab-card p { margin: 0; }
+  .ab-card > .btn { align-self: flex-start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .ab-summary { background: var(--panel2); }
+  .ab-identity, .ab-audition, .ab-pathrow { display: flex; align-items: center; gap: 7px; }
+  .ab-heading { flex: 1; min-width: 0; }
+  .ab-identity .ab-pin { flex: none; width: 28px; height: 28px; color: var(--muted); }
+  .ab-identity > .ab-icon, .ab-empty-icon { padding: 8px; border: 1px solid var(--border); background: var(--panel); border-radius: 6px; }
+  .ab-identity > .ab-icon .ui-icon { width: 18px; height: 18px; }
+  .ab-identity strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .ab-category { margin-bottom: 2px; }
+  .ab-pathrow { flex-wrap: wrap; }
+  .ab-pathrow input[readonly] { flex: 1 1 150px; min-width: 0; font-family: Consolas, monospace; }
+  .ab-pathrow .btn { display: inline-flex; align-items: center; gap: 4px; }
+  .ab-pathrow .ui-icon { width: 12px; height: 12px; }
+  .ab-opt, .ab-field { display: flex; align-items: flex-start; gap: 6px; line-height: 1.45; color: var(--text); }
   .ab-opt input { margin: 2px 0 0; }
-  .ab-opt .why { color: var(--muted); display: block; }
-  .ab-opt.off { opacity: .55; }
-  .ab-meta { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
-  .ab-meta dt { color: var(--muted); }
-  .ab-meta dd { margin: 0; text-align: right; font-family: Consolas, "Courier New", monospace;
-                font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+  .ab-opt .why, .ab-field .why, .ab-description, .ab-method { color: var(--muted); }
+  .ab-method b { color: var(--text); }
+  .ab-target, .ab-bank { align-self: flex-start; border-radius: 5px; padding: 3px 6px; font-size: 10.5px; background: var(--panel2); }
+  .ab-target { color: var(--muted); }
+  .ab-target strong { color: var(--text); font-weight: 600; }
+  .ab-bank { align-self: center; margin-left: auto; color: var(--asset-teal); }
+  .ab-opt .why, .ab-field .why { display: block; }
+  .ab-field > span { width: 100%; min-width: 0; }
+  .ab-field input, .ab-field select { display: block; width: 100%; margin: 3px 0; }
+  .ab-sect { padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+  .ab-sect .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin: 2px 0; font-family: Consolas, monospace; }
+  .ab-audition { flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); }
+  .ab-play.btn { width: 28px; height: 28px; border-radius: 50%; }
+  .ab-play .ui-icon { width: 13px; height: 13px; }
+  .ab-audition.playing { border-color: var(--asset-teal); color: var(--asset-teal); }
+  .ab-preview { position: relative; border-radius: 5px; overflow: hidden; border: 1px solid var(--border2);
+    background: repeating-conic-gradient(var(--panel2) 0% 25%, var(--border) 0% 50%) 0 0 / 14px 14px; }
+  .ab-thumb { display: block; width: 100%; height: clamp(90px, 17vh, 180px); object-fit: contain; image-rendering: pixelated; }
+  .ab-preview-note { padding: 8px; color: var(--muted); background: var(--panel); text-align: center; }
+  .ab-dims:not(:empty) { position: absolute; bottom: 5px; right: 5px; background: var(--panel); padding: 2px 5px; border-radius: 4px; }
+  .ab-insp .ab-empty { flex: 1; font-style: normal; }
+  .ab-empty-icon { display: inline-flex; color: var(--asset-blue); margin-bottom: 8px; }
+  .ab-empty strong { display: block; color: var(--text); font-size: 13px; }
+  .ab-empty p { margin: 4px 0; }
+  .modal.assets { width: min(1040px, 94vw); height: min(660px, 88vh); min-width: min(380px, 94vw);
+    min-height: min(240px, 88vh); max-width: 96vw; max-height: 94vh; resize: both; padding: 0; gap: 0; overflow: hidden; color: var(--text); }
+  .modal.assets .modal-head, .modal.assets .modal-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    background: var(--panel2); flex: none; }
+  .modal.assets .modal-title { margin: 0; }
+  .modal.assets .ab-workspace { border-radius: 0; border-inline: 0; }
+  .modal.assets .badge, .modal.assets .modal-foot .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal.assets .modal-foot .grow { color: var(--muted); font-family: Consolas, monospace; }
 
-  /* the asset browser opened from the Entities tab: a wide modal, not the narrow prompt-sized one */
-  .modal.assets { width: min(1040px, 94vw); height: min(660px, 88vh); padding: 0; gap: 0;
-                  overflow: hidden; }
-  .modal.assets .modal-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-                              border-bottom: 1px solid var(--border); background: var(--panel2); flex-shrink: 0; }
-  .modal.assets .ab-grid { padding: 8px; }
-  .modal.assets .modal-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-                              padding: 8px 12px; border-top: 1px solid var(--border);
-                              background: var(--panel2); flex-shrink: 0; }
-  .modal.assets .modal-foot .grow { flex: 1; min-width: 140px; color: var(--muted);
-                                    font-family: Consolas, "Courier New", monospace;
-                                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .content { position: relative; flex: 1 1 0; display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); padding: 8px; }
 
-  /* Shared two-pane workspace; Assets keeps its separate three-column layout. */
+  /* Shared two-pane workspace. */
   .split-workspace { --pane-inline: 10px; display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
   .split-workspace > .panel { border: 0; border-radius: 0; }
   .primary-split > .left-pane { width: var(--split-primary); flex: 0 0 var(--split-primary); min-width: 0; }
@@ -763,6 +751,7 @@
   }
 
   #toastHost { position: fixed; top: 40px; right: 12px; display: flex; flex-direction: column; gap: 8px; z-index: 4000; pointer-events: none; }
+  body:has(#assetModal[aria-hidden="false"]) #toastHost { top: auto; bottom: 8px; max-height: 48vh; overflow-y: auto; }
   .toast { display: flex; align-items: flex-start; gap: 8px; min-width: 150px; max-width: 320px; padding: 8px 12px; background: #333; color: #fff; border-radius: 6px; font-size: 11px; box-shadow: 0 4px 14px rgba(0,0,0,0.32); opacity: 0; transform: translateX(120%); transition: opacity .28s ease, transform .28s cubic-bezier(.2,.8,.2,1); }
   .toast.show { opacity: 1; transform: translateX(0); }
   .toast.ok   { background: #2e7d46; }

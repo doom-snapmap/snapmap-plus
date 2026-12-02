@@ -232,13 +232,13 @@ int main(int argc, char **argv)
           ".pane-splitter:hover, .pane-splitter:focus-visible, .pane-splitter.dragging { background: var(--accent); box-shadow: -1px 0 var(--accent), 1px 0 var(--accent); }") != NULL);
     CHECK(count_text(html,
           "class=\"split-workspace primary-split\" data-split-workspace") == 4);
-    CHECK(count_text(html, "data-split-variable=\"--split-primary\"") == 4);
+    CHECK(count_text(html, "data-split-variable=\"--split-primary\"") == 5);
     CHECK(count_text(html, "data-split-shared=\"app\"") == 4);
-    CHECK(count_text(html, "class=\"pane-splitter\"") == 4);
+    CHECK(count_text(html, "class=\"pane-splitter\"") == 5);
     CHECK(strstr(html, "data-split-variable=\"--split-rail\"") == NULL);
     CHECK(strstr(html, "data-split-variable=\"--split-inspector\"") == NULL);
-    CHECK(strstr(html, "<div class=\"ab-grid\" id=\"abTabHost\"></div>") != NULL);
-    CHECK(strstr(html, "<div class=\"ab-grid\" id=\"abModalHost\"></div>") != NULL);
+    CHECK(strstr(html, "<div class=\"split-workspace primary-split ab-workspace\" data-split-workspace id=\"abTabHost\"></div>") != NULL);
+    CHECK(strstr(html, "<div class=\"split-workspace primary-split ab-workspace\" data-split-workspace id=\"abModalHost\"></div>") != NULL);
     CHECK(strstr(html, "function initSplitWorkspaces()") != NULL);
     CHECK(strstr(html,
           "document.querySelectorAll('.pane-splitter').forEach(function(splitter)") != NULL);

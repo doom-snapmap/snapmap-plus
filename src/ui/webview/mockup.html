@@ -82,6 +82,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></symbol>
   <symbol id="icon-unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"></path><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"></path><line x1="8" x2="8" y1="2" y2="5"></line><line x1="2" x2="5" y1="8" y2="8"></line><line x1="16" x2="16" y1="19" y2="22"></line><line x1="19" x2="22" y1="16" y2="16"></line></symbol>
   <symbol id="icon-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect></symbol>
+  <symbol id="icon-volume-2" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z M15 9a4 4 0 0 1 0 6 M18 6a8 8 0 0 1 0 12"/></symbol>
+  <symbol id="icon-sparkles" viewBox="0 0 24 24"><path d="m13 3 2.5 6.5L22 12l-6.5 2.5L13 21l-2.5-6.5L4 12l6.5-2.5z M4 2v4 M2 4h4"/></symbol>
+  <symbol id="icon-flame" viewBox="0 0 24 24"><path d="M12 2c1 6 6 7 6 11 1-1 2-2 2-4 5 12-12 18-15 6-1-4 2-7 4-9 0 3 1 4 2 4 2-3 2-5 1-8Z"/></symbol>
+  <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3 3.5 6v6c0 4 3 7 8.5 10 5.5-3 8.5-6 8.5-10V6Z"/></symbol>
+  <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M5 19l1.5-1.5 M17.5 6.5 19 5"/></symbol>
+  <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8 M3 12h10m4 0h4 M3 18h3m4 0h11 M9 3v6 M16 9v6 M7 15v6"/></symbol>
+  <symbol id="icon-braces" viewBox="0 0 24 24"><path d="M8 3H6v6q0 3-3 3 3 0 3 3v6h2 M16 3h2v6q0 3 3 3-3 0-3 3v6h-2"/></symbol>
+  <symbol id="icon-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+  <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18 M15 3v18 M3 9h18 M3 15h18"/></symbol>
+  <symbol id="icon-award" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="m8 12-2 9 6-3 6 3-2-9"/></symbol>
+  <symbol id="icon-film" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16 M17 4v16 M2 9h5 M2 15h5 M17 9h5 M17 15h5"/></symbol>
+  <symbol id="icon-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="icon-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v5 M12 17v5 M2 12h5 M17 12h5"/></symbol>
+  <symbol id="icon-circle-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
 </svg>
 <div class="app">
   <div class="menubar">
@@ -304,10 +319,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     </div>
   </div>
 
-  <!-- Assets tab: open browsing. The same three-column browser is mounted again inside
+  <!-- Assets tab: open browsing. The same explorer is mounted inside
        #assetModal, scoped to the Entities-tab selection. See abMount(). -->
   <div class="content" id="panel-assets" role="tabpanel" aria-labelledby="tab-assets" style="display:none;">
-    <div class="ab-grid" id="abTabHost"></div>
+    <div class="split-workspace primary-split ab-workspace" data-split-workspace id="abTabHost"></div>
   </div>
 
   <div class="content" id="panel-timelines" role="tabpanel" aria-labelledby="tab-timelines" style="display:none;">
@@ -567,13 +582,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <!-- Asset browser opened from the Entities tab. Same browser as the Assets tab, mounted a second
      time into #abModalHost, plus a header/footer that name the entity it is scoped to. -->
 <div class="modal-overlay" id="assetModal" style="display:none;" aria-hidden="true">
-  <div class="modal assets" role="dialog" aria-modal="true" aria-label="Browse assets">
+  <div class="modal assets" role="dialog" aria-modal="true" aria-labelledby="amTitle">
     <div class="modal-head">
-      <span class="modal-title" style="margin:0">Browse assets</span>
-      <span class="muted" id="amFor" style="font-family:Consolas,'Courier New',monospace"></span>
-      <div style="margin-left:auto"><button type="button" class="btn icon icon-button" id="amClose" title="Close (Esc)" aria-label="Close asset browser"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button></div>
+      <span class="modal-title" id="amTitle">Apply asset</span>
+      <span class="badge" id="amFor"></span>
+      <div class="panel-actions"><button type="button" class="btn icon icon-button" id="amClose" title="Close (Esc)" aria-label="Close asset browser"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button></div>
     </div>
-    <div class="ab-grid" id="abModalHost"></div>
+    <div class="split-workspace primary-split ab-workspace" data-split-workspace id="abModalHost"></div>
     <div class="modal-foot">
       <span class="grow" id="amPath">Nothing selected.</span>
     </div>
@@ -714,7 +729,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var entitySettingsPending = { showHidden:null, selectionMode:null };
   var entitySettingsHydrated = false;
   var inheritsRequested = false;
-  var inheritItems = [], classItems = [];
+  var inheritItems = null, classItems = [];
   var inheritCombo = null, classCombo = null;
 
   // Editable combo: type to filter, arrows to browse an open list, Enter to accept.
@@ -2462,6 +2477,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     // Wrap placeholder content so the flex container keeps its lines together.
     var el = document.getElementById('selInfo'); el.style.display = 'flex'; el.innerHTML = '<div>' + html + '</div>';
     loaded = null; loadedEid = -1; updateDirty(); syncModsInterest();
+    abRefreshSelection();
   }
   function hideEditor() { showPlaceholder(EMPTY_ENTITIES); }
   // Close entity editing and clear selection after Play/reload. IDs can be reused, so
@@ -2478,12 +2494,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function isSelectionWhitespaceTarget(target) {
     if (!target || !target.matches || !target.closest('.app')) return false;
     if (target.closest('.right-pane, .ab-insp')) return false;
-    if (target.closest('.menubar, button, input, textarea, select, label, a, [role="button"], [role="option"], [role="separator"], [contenteditable="true"], .entity-item, .pf-item, .pf-folder-head, .tl-item, .tl-inner-tab, .event-row, .mods-row, .mods-area-head, .mods-content-line, .mods-root, .ab-rail-item, .ab-crumbs, .combo-list, .desc-panel')) return false;
+    if (target.closest('.menubar, button, input, textarea, select, label, a, [role="button"], [role="option"], [role="separator"], [contenteditable="true"], .entity-item, .pf-item, .pf-folder-head, .tl-item, .tl-inner-tab, .event-row, .mods-row, .mods-area-head, .mods-content-line, .mods-root, .combo-list, .desc-panel')) return false;
     return target.matches(
       '.tabstrip, .content, .split-workspace, .panel, .panel-head, .panel-toolbar, .opts-row, ' +
       '.panel-body, .panel-actions, .list, .editor-col, .fields, .field, ' +
       '.ident, .ident-sub, .section-label, .focus-head, .problems, ' +
-      '.prefab-card, .pf-folder, .pf-folder-body, .ab-grid, .ab-sect, .ab-tree, ' +
+      '.prefab-card, .pf-folder, .pf-folder-body, .ab-tree, ' +
       '.mods-list, .mods-foot, .mods-status, .mods-area, .mods-folder, ' +
       '.statusbar, .status-group, .spacer, .placeholder, .list-empty, .tl-inner-body, ' +
       '.event-list, .editor-spacer');
@@ -2527,6 +2543,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // Do not refetch the already-loaded entity on a repeated selection; that would lose
       // unsaved edits. Compare loadedEid because primaryEid has already been reassigned.
       if (eid !== loadedEid) post({cmd:'select', eid: primaryEid});
+      abRefreshSelection();
     }
     else if (n === 0) { primaryEid = -1; showPlaceholder(EMPTY_ENTITIES); }
     else { primaryEid = -1; showPlaceholder(n + ' entities selected.<br>Select a single entity to edit its properties.<br><span style="opacity:0.75;">Right-click for actions on all ' + n + '.</span>'); }
@@ -2539,9 +2556,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       bab.title = (n === 1) ? 'Browse the asset catalog and apply to this entity'
                             : (n ? 'Select a single entity' : 'Select an entity first');
     }
-    /* The Apply button is gated on the selection's class, so it has to be re-evaluated whenever
-     * the selection moves -- the browser can be open the whole time. */
-    abRefreshInspectors();
   }
   function entityIdString(eid) {
     for (var i=0;i<allEntities.length;i++) if (allEntities[i].eid === eid) return allEntities[i].id;
@@ -2599,7 +2613,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     post({cmd:'enumClasses', inherit: d.inherit || ''});                                // classes valid for THIS inherit
     requestDesc();
     /* Re-evaluate Apply after state hydration and post-save refresh. */
-    abRefreshInspectors();
+    abRefreshSelection();
   }
   function requestDesc() {
     post({cmd:'lookupDesc', inherit: document.getElementById('fInherit').value, classname: document.getElementById('fClassname').value});
@@ -2650,7 +2664,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // Validate nonempty class/inherit values against the fetched lists before a native request.
   function fieldProblems(c) {
     var inhBlank = !c.inherit.replace(/\s/g,''), clsBlank = !c.classname.replace(/\s/g,'');
-    var inhUnknown = !inhBlank && inheritItems.length > 0 && inheritItems.indexOf(c.inherit) === -1;
+    var inhUnknown = !inhBlank && inheritItems && inheritItems.length > 0 && inheritItems.indexOf(c.inherit) === -1;
     var clsUnknown = !clsBlank && classItems.length > 0 && classItems.indexOf(c.classname) === -1;
     return { inherit: inhBlank ? 'blank' : (inhUnknown ? 'unknown' : null),
              classname: clsBlank ? 'blank' : (clsUnknown ? 'unknown' : null) };
@@ -2684,9 +2698,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.getElementById('cInherit').classList.toggle('invalid', !!p.inherit);
     document.getElementById('cClassname').classList.toggle('invalid', !!p.classname);
     document.getElementById('saveBtn').disabled = !d || !!p.inherit || !!p.classname;
-    document.getElementById('revertBtn').disabled = !d;   // Revert stays available even with an invalid edit -- it's the way OUT of a bad edit
+    var revert = document.getElementById('revertBtn'), changed = revert.disabled !== !d;
+    revert.disabled = !d;   // Revert also discards invalid edits.
     document.getElementById('dirtyNote').textContent = d ? 'unsaved changes' : '';
     syncEntityDirtyIndicator(d);
+    if (changed && abMounts) abRefreshInspectors();
   }
   function doSave() {
     if (primaryEid < 0 || !isDirty()) return;
@@ -2717,8 +2733,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       pendingCommentRollback = null;
     }
     post({ cmd:'save', eid:primaryEid, decl:c.decl, classname:c.classname, inherit:c.inherit, displayname:c.displayname });
+    return true;
   }
-  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; scriptNoteRefresh(); refreshDecl(); refreshEntityProps(true); updateDirty(); } }
+  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; scriptNoteRefresh(); refreshDecl(); refreshEntityProps(true); updateDirty(); abRefreshSelection(); } }
 
 
   // Sliding toast for the outcome of an action (kind: '', 'ok', 'warn', 'err'). The host is a polite
@@ -2764,7 +2781,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var EMPTY_ENTITIES = 'Every object in the open map, with its properties.<br>Select an entity from the list.';
   var EMPTY_TIMELINES = 'Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.';
   var EMPTY_PREFABS = 'Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.';
-  var EMPTY_ASSETS = 'The game&rsquo;s models, materials, sounds and effects. Apply puts the selected asset on the entity selected on the Entities tab.<br>Select an asset to preview it.';
+  var EMPTY_ASSETS = 'Browse by folder or search the open categories.';
 
   // ---- messages from native ----
   function onMessage(d) {
@@ -2820,6 +2837,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           if (savedTheme === 'light' || savedTheme === 'dark')
             applyTheme(savedTheme === 'dark', false);
         } catch (e) {}
+      } else if (d.key === 'assets.tab_split' || d.key === 'assets.modal_split') {
+        splitRestoreRatio(d);
       } else if (d.key === PREFAB_OPEN_FOLDERS_KEY) {
         receivePrefabOpenFolders(d);
       } else if (d.key === TIMELINE_OPEN_FOLDERS_KEY) {
@@ -2833,7 +2852,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
       settingsOnConfigValue(d);
     } else if (d.kind === 'configSetResult') {
-      var knownSetting = d.key === 'theme' ||
+      var knownSetting = d.key === 'theme' || d.key === 'assets.tab_split' || d.key === 'assets.modal_split' ||
         d.key === ENTITY_SHOW_HIDDEN_KEY ||
         d.key === ENTITY_SELECTION_MODE_KEY ||
         d.key === PREFAB_OPEN_FOLDERS_KEY ||
@@ -2871,7 +2890,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (allEntities.length > 0 && prevCount === 0) post({ cmd: 'settingsLoad' });
       // drop selections for entities that are gone
       var exist = {}; for (var i=0;i<allEntities.length;i++) exist[allEntities[i].eid]=true;
-      for (var k in selectedEids) if (selectedEids[k] && !exist[k]) delete selectedEids[k];
+      var selectionPruned = false;
+      for (var k in selectedEids) if (selectedEids[k] && !exist[k]) { delete selectedEids[k]; selectionPruned = true; }
+      if (selectionPruned) refreshEditorForSelection(false);
       var entityPerf = renderList();
       allTimelines = d.timelines || [];
       tlListSeen = true;
@@ -2957,6 +2978,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       updateSelDom(); refreshEditorForSelection(false);   // came FROM the editor -> don't push back
     } else if (d.kind === 'inherits') {
       inheritItems = d.items || []; if (inheritCombo) inheritCombo.refresh();
+      abMounts.forEach(function(m){ if (m.type === 'entityDef') abRenderInsp(m); });
     } else if (d.kind === 'classes') {
       classItems = d.items || []; if (classCombo) classCombo.refresh();
       // Recheck class validation when the matching enumeration arrives; initial rendering may
@@ -3988,8 +4010,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // the decl checker's schema scope follows the Classname field -- re-lint on typing (a combo PICK sets
   // .value programmatically, no 'input' event, so the classCombo onPick below also calls refreshDecl)
   document.getElementById('fClassname').addEventListener('input', refreshDecl);
+  document.getElementById('fDisplayname').addEventListener('input', abRefreshSelection);
   inheritCombo = Combo('cInherit', function(){ return inheritItems; }, updateDirty, function(){ updateDirty(); post({cmd:'enumClasses', inherit: document.getElementById('fInherit').value}); requestDesc(); });
-  classCombo = Combo('cClassname', function(){ return classItems; }, updateDirty, function(){ updateDirty(); refreshDecl(); requestDesc(); });
+  classCombo = Combo('cClassname', function(){ return classItems; }, function(){ updateDirty(); abRefreshSelection(); },
+    function(){ updateDirty(); refreshDecl(); abRefreshSelection(); requestDesc(); });
   // typing an inherit/classname then blurring/Enter also re-fetches its valid classes + description
   document.getElementById('fInherit').addEventListener('change', function(){ post({cmd:'enumClasses', inherit: this.value}); requestDesc(); });
   document.getElementById('fClassname').addEventListener('change', requestDesc);
@@ -4280,8 +4304,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (el) el.addEventListener('mousedown', function(e){ if (e.button === 0) { e.preventDefault(); post({cmd:'winResize', dir:p[1]}); } });
   });
 
-  // Entities, Prefabs, and Timelines share one splitter width and interaction handler.
-  // Assets keeps its independent layout.
+  // All two-pane workspaces share the same drag, keyboard and reset handling.
   var SPLIT_DRAG = null;
   var splitResizeQueued = false;
   function splitClamp(value, low, high) { return Math.max(low, Math.min(high, value)); }
@@ -4348,7 +4371,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var variable = splitter.getAttribute('data-split-variable');
     var bounds = splitBounds(splitter);
     if (!owner || !variable || !bounds) return;
-    owner.style.setProperty(variable, Math.round(splitClamp(Number(value), bounds.min, bounds.max)) + 'px');
+    var width = splitClamp(Number(value), bounds.min, bounds.max);
+    owner.style.setProperty(variable, splitter.hasAttribute('data-split-setting')
+      ? (100 * width / owner.clientWidth) + '%' : Math.round(width) + 'px');
     document.querySelectorAll('.pane-splitter').forEach(function(candidate){
       if (candidate.getAttribute('data-split-variable') === variable && splitStyleOwner(candidate) === owner)
         splitUpdateAria(candidate);
@@ -4358,7 +4383,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var bounds = splitBounds(splitter);
     if (!bounds) return;
     var width = splitTargetWidth(splitter);
-    if (width < bounds.min || width > bounds.max) splitApplyWidth(splitter, width);
+    var desired = width;
+    if (splitter.dataset.splitSetting && (!SPLIT_DRAG || SPLIT_DRAG.splitter !== splitter))
+      desired = splitStyleOwner(splitter).clientWidth * (Number(splitter.dataset.splitRatio) || 0.4);
+    if (Math.abs(width - splitClamp(desired, bounds.min, bounds.max)) > 0.5) splitApplyWidth(splitter, desired);
     else splitUpdateAria(splitter);
   }
   function constrainSplitWorkspaces() {
@@ -4388,12 +4416,37 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.body.classList.remove('pane-resizing');
     try { splitter.releasePointerCapture(e.pointerId); } catch (ignore) { /* already released */ }
     splitUpdateAria(splitter);
+    splitSaveRatio(splitter);
+  }
+  function splitSaveRatio(splitter) {
+    var key = splitter.getAttribute('data-split-setting');
+    if (!key) return;
+    splitter.dataset.splitChanged = '1';
+    var ratio = splitTargetWidth(splitter) / splitStyleOwner(splitter).clientWidth;
+    splitter.dataset.splitRatio = ratio;
+    configSet(key, ratio);
+  }
+  function splitRestoreRatio(d) {
+    var splitter = document.querySelector('[data-split-setting="' + d.key + '"]');
+    if (!splitter || splitter.dataset.splitChanged || d.result !== 1) return;
+    var ratio = Number(d.valueJson);
+    if (ratio > 0 && ratio < 1) {
+      splitter.dataset.splitRatio = ratio;
+      splitStyleOwner(splitter).style.setProperty('--split-primary', (ratio * 100) + '%');
+      queueSplitConstrain();
+    }
   }
   function splitReset(splitter) {
     var owner = splitStyleOwner(splitter);
     var variable = splitter.getAttribute('data-split-variable');
     if (!owner || !variable) return;
     owner.style.removeProperty(variable);
+    var key = splitter.getAttribute('data-split-setting');
+    if (key) {
+      splitter.dataset.splitChanged = '1';
+      delete splitter.dataset.splitRatio;
+      configSet(key, 0.4);
+    }
     queueSplitConstrain();
   }
   function initSplitWorkspaces() {
@@ -4409,9 +4462,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         document.body.classList.add('pane-resizing');
         splitter.setPointerCapture(e.pointerId);
       });
-      splitter.addEventListener('pointermove', splitMove);
-      splitter.addEventListener('pointerup', splitEnd);
-      splitter.addEventListener('pointercancel', splitEnd);
       splitter.addEventListener('dblclick', function(e){ e.preventDefault(); splitReset(splitter); });
       splitter.addEventListener('keydown', function(e){
         var bounds = splitBounds(splitter);
@@ -4425,8 +4475,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         else return;
         e.preventDefault();
         splitApplyWidth(splitter, width);
+        splitSaveRatio(splitter);
       });
+      if (splitter.dataset.splitSetting) {
+        configGet(splitter.dataset.splitSetting);
+        new ResizeObserver(queueSplitConstrain).observe(splitStyleOwner(splitter));
+      }
     });
+    /* WebView can deliver a drag event over the adjacent pane after capture changes. */
+    window.addEventListener('pointermove', splitMove);
+    window.addEventListener('pointerup', splitEnd);
+    window.addEventListener('pointercancel', splitEnd);
     constrainSplitWorkspaces();
     window.addEventListener('resize', queueSplitConstrain);
   }
@@ -5139,7 +5198,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       else modsUi.hide();
       syncModsInterest();
       // The selected catalog is cached after its first fetch, so later visits do not cross the bridge.
-      if (which === 'assets') { abActive = abTabMount; abOpenCatalog(abTabMount); }
+      if (which === 'assets') { abActive = abTabMount; abOpenCatalog(); }
       else if (prevTab === 'assets' && typeof abTabMount !== 'undefined' && abTabMount.sel) {
         abForgetPreview(abTabMount);
         abRenderTree(abTabMount); abRenderInsp(abTabMount);
@@ -5416,24 +5475,32 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var AB_KIND_SNDBANK = 13;
 
   var AB_TYPES = [
-    {id:'material',  kind:0, label:'Materials'},
-    {id:'model',     kind:2, label:'Models'},
-    {id:'module',    kind:9, label:'Modules'},
-    {id:'sound',     kind:3, label:'Sounds'},
-    {id:'fx',        kind:4, label:'FX'},
-    {id:'particle',  kind:5, label:'Particles'},
-    {id:'snapDef',   kind:7, label:'Editor defs', ref:true},
-    {id:'entityDef', kind:8, label:'Entity defs', ref:true},
-    {id:'bmodel',    kind:10, label:'Brush models'},
-    {id:'clipmodel', kind:11, label:'Clip models'},
-    {id:'image',     kind:1, label:'Images',      ref:true},
-    {id:'decal',     kind:6, label:'Decal atlases', ref:true},
-    {id:'light',     kind:16, label:'Lights'},
-    {id:'perk',      kind:14, label:'Perks',      ref:true},
-    {id:'swf',       kind:15, label:'SWF / Flash', ref:true},
-    {id:'projectile',kind:17, label:'Projectiles', ref:true},
-    {id:'weapon',    kind:18, label:'Weapons',     ref:true},
-    {id:'animation', kind:19, label:'Animations',  ref:true}
+    {id:'material',  kind:0, label:'Materials', icon:'layers', tone:'violet'},
+    {id:'model',     kind:2, label:'Models', icon:'box', tone:'blue'},
+    {id:'module',    kind:9, label:'Modules', icon:'layout-grid', tone:'teal'},
+    {id:'sound',     kind:3, label:'Sounds', icon:'volume-2', tone:'teal'},
+    {id:'fx',        kind:4, label:'FX', icon:'sparkles', tone:'violet'},
+    {id:'particle',  kind:5, label:'Particles', icon:'flame', tone:'rust'},
+    {id:'snapDef',   kind:7, label:'Editor defs', icon:'sliders', tone:'blue',
+      guide:'Copy the editor ID or a property ID for a Toybox tile in your mod.'},
+    {id:'entityDef', kind:8, label:'Entity defs', icon:'braces', tone:'violet'},
+    {id:'bmodel',    kind:10, label:'Brush models', icon:'package', tone:'rust'},
+    {id:'clipmodel', kind:11, label:'Clip models', icon:'shield', tone:'teal'},
+    {id:'image',     kind:1, label:'Images', icon:'image', tone:'green',
+      guide:'Copy the image path to use it in a material in your mod.'},
+    {id:'decal',     kind:6, label:'Decal atlases', icon:'grid', tone:'green',
+      guide:'This sheet contains several decals. Choose an individual decal under Materials to apply it.'},
+    {id:'light',     kind:16, label:'Lights', icon:'sun', tone:'gold'},
+    {id:'perk',      kind:14, label:'Perks', icon:'award', tone:'gold',
+      guide:'Copy the perk name to grant it through your map logic.'},
+    {id:'swf',       kind:15, label:'SWF / Flash', icon:'film', tone:'violet',
+      guide:'Copy the movie path to use it on a screen in your mod.'},
+    {id:'projectile',kind:17, label:'Projectiles', icon:'target', tone:'rust',
+      guide:'Copy the projectile name for a weapon in your mod.'},
+    {id:'weapon',    kind:18, label:'Weapons', icon:'crosshair', tone:'rust',
+      guide:'Copy the weapon name to reference it in your mod.'},
+    {id:'animation', kind:19, label:'Animations', icon:'circle-play', tone:'green',
+      guide:'Copy the animation path for a model or script in your mod.'}
   ];
 
 
@@ -5712,17 +5779,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    * preview and Apply use the right carrier. Persist separately from settings;
    * malformed pin data falls back to an empty list. */
   var AB_PINS_VERSION = 1;
+  var abPinsReady = false;
   var abPins = [];                    /* [{type, name}] in the order they were pinned */
-  var abPinIx = {};                   /* lowercased name -> type, for O(1) lookup while rendering */
+  var abPinIx = Object.create(null);                   /* lowercased name -> type, for O(1) lookup while rendering */
 
   function abPinKey(name) { return (name || '').toLowerCase(); }
   function abPinTypeOf(name) { return abPinIx[abPinKey(name)] || null; }
   function abIsPinned(name) { return !!abPinIx[abPinKey(name)]; }
 
-  /* Rebuild the derived index + the name list the Pinned pseudo-type renders from. Called after any
+  /* Rebuild the derived index and the Favorites list. Called after any
    * change to abPins, including the initial load. */
   function abPinsRebuild() {
-    abPinIx = {};
+    abPinIx = Object.create(null);
     var names = [];
     for (var i = 0; i < abPins.length; i++) {
       var p = abPins[i];
@@ -5741,7 +5809,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* Toggle. Pinning stores the type the asset was found under, which is what makes the cross-type
    * list work. Unpinning drops it wherever it is. */
   function abPinToggle(type, name) {
-    if (!name) return;
+    if (!abPinsReady || !name) return;
     if (abIsPinned(name)) {
       var keep = [];
       for (var i = 0; i < abPins.length; i++)
@@ -5752,7 +5820,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
     abPinsRebuild();
     abPinsSave();
-    for (var k = 0; k < abMounts.length; k++) { abRenderRail(abMounts[k]); abRenderTree(abMounts[k]); abRenderInsp(abMounts[k]); }
+    abRefreshFavorites();
   }
 
   /* Validate opaque host file contents here; malformed data only clears pins. */
@@ -5760,7 +5828,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var parsed = null;
     try { parsed = JSON.parse(doc || ''); } catch (e) { parsed = null; }
     var list = (parsed && parsed.pins && parsed.pins.length) ? parsed.pins : [];
-    var out = [], seen = {};
+    var out = [], seen = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
       if (p && typeof p.name === 'string' && typeof p.type === 'string' && p.name) {
@@ -5769,15 +5837,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
     }
     abPins = out;
+    abPinsReady = true;
     abPinsRebuild();
-    for (var k = 0; k < abMounts.length; k++) { abRenderRail(abMounts[k]); abRenderTree(abMounts[k]); }
+    abRefreshFavorites();
   }
 
-  /* Selected assets use their pinned type; list operations use the rail type. */
-  function abSelType(m) {
-    if (m.type !== 'pinned') return m.type;
-    return (m.sel && abPinTypeOf(m.sel)) || 'material';
-  }
   function abBankOf(name) {
     if (!abSndBank) return null;
     return abSndBank[(name || '').toLowerCase()] || AB_NO_BANK;
@@ -5826,63 +5890,94 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return (p.x === p.y) ? (base + ' units') : (r(p.x) + ' &times; ' + r(p.y) + ' units');
   }
 
-  /* The tested rectangle set is independent of the fetched named-material catalog. */
-  function abListType(m) {
-    if (m.type === 'material' && m.xplat) return 'material@xplat';
-    return m.type;
+  var AB_FAVORITES = {id:'pinned', label:'Favorites', icon:'star', tone:'gold'};
+  var AB_FOLDER_PAGE = 100;
+  function abHasTarget() {
+    return primaryEid >= 0 && !!loaded && loadedEid === primaryEid;
   }
-
-  /* Show the checkbox only on Materials, and keep the DOM control in step with the mount's own state
-   * (each mount keeps its own view state, and the Assets tab and the modal are two mounts). */
-  function abSyncXplat(m) {
-    var wrap = m.el('xplatwrap'), box = m.el('xplat');
-    if (wrap && box) {
-      wrap.style.display = (m.type === 'material') ? 'flex' : 'none';
-      box.checked = !!m.xplat;
+  function abTargetClass() {
+    return document.getElementById('fClassname').value || loaded.classname || '';
+  }
+  function abTargetName() {
+    return document.getElementById('fDisplayname').value || ('entity ' + primaryEid);
+  }
+  function abCategoryVisible(m, type) {
+    if (m.xplat && type !== 'material') return false;
+    return m.matchClass === null || abCarriers(type, '').some(function(opt){
+      return opt.ok && !abApplyDenied(opt.id, m.matchClass);
+    });
+  }
+  function abUpdateSelection(m) {
+    var cls = m.matches && abHasTarget() ? abTargetClass() : null;
+    var changed = cls !== m.matchClass;
+    m.matchClass = cls;
+    if (m.sel && !abCategoryVisible(m, m.type)) abForgetPreview(m);
+    if (m.mode === 'modal') {
+      document.getElementById('amFor').textContent = abHasTarget() ? 'for ' + abTargetName() : 'No entity selected';
     }
-    abSyncSourceBar(m);
+    if (changed) abSetQuery(m, m.q, true);
+    else { abSyncToolbar(m); abRenderTree(m); }
+    abRenderInsp(m);
   }
-  function abSyncSourceBar(m) {
-    var bar = m.el ? m.el('srcbar') : null;
-    if (!bar) return;
-    var hide = (m.type === 'pinned') || (m.type === 'material' && m.xplat) || (m.type === 'snapDef') || (m.type === 'module');
-    bar.style.display = hide ? 'none' : 'flex';
-    var cur = m.source || 'all';
-    var btns = bar.querySelectorAll('[data-src]');
-    for (var i = 0; i < btns.length; i++)
-      btns[i].classList.toggle('on', btns[i].getAttribute('data-src') === cur);
+  function abRefreshSelection() {
+    if (abMounts) abMounts.forEach(abUpdateSelection);
   }
-
+  function abSyncToolbar(m) {
+    m.el('clear').hidden = !m.q;
+    m.el('xplat').checked = m.xplat;
+    var matches = m.el('matches');
+    matches.disabled = !abHasTarget();
+    matches.checked = !matches.disabled && m.matches;
+    m.el('matchLabel').title = matches.disabled ? 'Select an entity first to filter by compatibility.'
+      : 'Show assets you can apply to the selected entity.';
+    m.el('srcbar').querySelectorAll('[data-src]').forEach(function(button) {
+      var active = button.dataset.src === (m.xplat ? 'all' : m.source);
+      button.disabled = m.xplat;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
   var abNames = {};                   /* type -> sorted name array (undefined = never fetched) */
   /* The cross-platform set is baked, so seed it here: it is never fetched, and leaving it undefined
    * would make abRenderTree show "Loading the catalog..." forever. */
   abNames['material@xplat'] = AB_XPLAT_NAMES;
-  /* Seeded empty for the same reason: Pinned is never fetched from the catalog, it is rebuilt from
+  /* Seeded empty for the same reason: Favorites is never fetched from the catalog, it is rebuilt from
    * abPins. Left undefined it would sit on "Loading the catalog..." forever for a user with no pins. */
   abNames['pinned'] = [];
 
   var abTrees = {};                   /* type -> folder tree built from abNames[type] */
-  var abCounts = {};                  /* scalar counts survive catalog eviction for the rail */
+  var abCounts = {};                  /* scalar counts survive catalog eviction */
+  var abSourceCounts = {};
   var abSources = {};                 /* type -> { lowercasedName: 'snapmap' | 'campaign' } */
   var abCatalogLru = [];
-  var AB_CATALOG_CACHE_LIMIT = 2;      /* one current type for each of the two browser mounts */
+  var AB_CATALOG_CACHE_LIMIT = 5;
   var abMounts = [];                  /* every mounted browser */
   var abActive = null;                /* the mount that owns the in-flight preview request */
 
-  /* Keep two catalogs for the two browser views. Preserve rail counts when evicting
-   * names and derived folder trees. */
-  function abTouchCatalog(type) {
-    for (var i = abCatalogLru.length - 1; i >= 0; i--)
-      if (abCatalogLru[i] === type) abCatalogLru.splice(i, 1);
-    abCatalogLru.push(type);
+  /* Expanded branches, visible search results and either inspector own their catalogs.
+   * Trim back to the usual budget as soon as a branch releases its data. */
+  function abTrimCatalogs() {
     while (abCatalogLru.length > AB_CATALOG_CACHE_LIMIT) {
-      var old = abCatalogLru.shift();
+      var index = abCatalogLru.findIndex(function(type) {
+        return !abMounts.some(function(m) {
+          return m.open.has(type) || (m.searchRoots && m.searchRoots.has(type)) ||
+            (m.sel && m.type === type) || (abFavoritesOpen(m) && abPins.some(function(p) { return p.type === type; }));
+        });
+      });
+      if (index < 0) return;
+      var old = abCatalogLru.splice(index, 1)[0];
       delete abNames[old];
       delete abSources[old];
       delete abTrees[old];
       delete abTrees[old + '@snapmap'];
       delete abTrees[old + '@campaign'];
     }
+  }
+  function abTouchCatalog(type) {
+    var index = abCatalogLru.indexOf(type);
+    if (index >= 0) abCatalogLru.splice(index, 1);
+    abCatalogLru.push(type);
+    abTrimCatalogs();
   }
   function abCatalogResident(type) {
     for (var i = 0; i < abCatalogLru.length; i++) if (abCatalogLru[i] === type) return true;
@@ -5902,7 +5997,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* Merge newline-separated SnapMap and Campaign listings, deduplicating case-insensitively
    * so SnapMap wins overlaps and Campaign-exclusive assets keep source 'campaign'. */
   function abMergeAssetSources(snapText, campaignText) {
-    var sources = {}, names = [], snapCount = 0, campaignCount = 0;
+    var sources = Object.create(null), names = [], snapCount = 0, campaignCount = 0;
     var sLines = (snapText || '').split('\n');
     for (var i = 0; i < sLines.length; i++) {
       var s = sLines[i];
@@ -5939,11 +6034,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* Build folders from placement paths, which may add soundbank grouping. Keep
    * each leaf's real asset path unchanged for copy, preview, and Apply. */
   function abBuildTree(names, place) {
-    var root = {dirs:{}, dirKeys:[], files:[], n:0};
+    var root = {dirs:Object.create(null), dirKeys:[], files:[], n:0};
     for (var i = 0; i < names.length; i++) {
       var p = (place ? place(names[i]) : names[i]).split('/'), node = root;
       for (var j = 0; j < p.length - 1; j++) {
-        if (!node.dirs[p[j]]) { node.dirs[p[j]] = {dirs:{}, dirKeys:[], files:[], n:0}; node.dirKeys.push(p[j]); }
+        if (!node.dirs[p[j]]) { node.dirs[p[j]] = {dirs:Object.create(null), dirKeys:[], files:[], n:0}; node.dirKeys.push(p[j]); }
         node = node.dirs[p[j]];
       }
       node.files.push({name: p[p.length - 1], path: names[i]});
@@ -5961,7 +6056,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abBankPlace(name) { return abBankOf(name) + '/' + name; }
   /* Pins are a flat cross-type list. Show full paths to distinguish similar names. */
   function abBuildFlat(names) {
-    var root = {dirs:{}, dirKeys:[], files:[], n: names.length};
+    var root = {dirs:Object.create(null), dirKeys:[], files:[], n: names.length};
     for (var i = 0; i < names.length; i++) root.files.push({name: names[i], path: names[i]});
     root.files.sort(function(a,b){ return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
     return root;
@@ -5973,20 +6068,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
     var src = (source && source !== 'all' && type !== 'material@xplat') ? source : 'all';
     var key = (src === 'all') ? type : (type + '@' + src);
-    var list = (src === 'all') ? (abNames[type] || []) : abFilterBySource(type, abNames[type] || [], src);
-    /* Not cached while the bank map is still in flight: the tree built without it would be flat and
-     * would stick. onAssetList drops it again when the map lands, for the other order. */
-    if (type === 'sound' && !abSndBank) return abBuildTree(list);
-    if (!abTrees[key])
-      abTrees[key] = abBuildTree(list, type === 'sound' ? abBankPlace : null);
+    if (!abTrees[key]) {
+      var list = abFilterBySource(type, abNames[type], src);
+      abTrees[key] = abBuildTree(list, type === 'sound' && abSndBank ? abBankPlace : null);
+    }
     return abTrees[key];
-  }
-  function abNodeAt(type, dir, source) {
-    var n = abTree(type, source);
-    if (!dir) return n;
-    var parts = dir.split('/');
-    for (var i = 0; i < parts.length; i++) { if (!n.dirs[parts[i]]) return null; n = n.dirs[parts[i]]; }
-    return n;
   }
   function abEsc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
 
@@ -6002,157 +6088,124 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var byName = !noDecl && (!xp || xp.d);
       return [
         {id:'cm', label:'Custom Material', ok:byName,
-         why: byName ? 'Applies the material by name. Works for materials that have a decl SnapMap '
-                     + 'can load &mdash; most, but not all, of this list.'
-             : noDecl ? 'This texture has no material decl &mdash; it exists only as a rectangle in the '
-                      + 'megatexture atlas, so there is no name for the engine to resolve. Use '
-                      + 'Virtual Mapping.'
-                      : 'SnapMap cannot load this texture&rsquo;s material by name. Use Virtual Mapping '
-                      + '&mdash; it places the texture by its position in the atlas instead.'},
+         why: byName ? 'Use the material by name on the selected surface.'
+             : 'Use Virtual Mapping for this texture. SnapMap cannot load it by name.'},
         {id:'vm', label:'Virtual Mapping', ok:true,
-         why: xp ? 'Applies the texture by its position in the megatexture, not by name. This one is '
-                 + 'on the tested cross-platform list, so it shows the same art on PC, Xbox and PlayStation.'
-                 : 'Applies the texture by its position in the megatexture. Only works for textures that '
-                 + 'are in the megatexture, and may not be the same texture on other platforms.'}
+         why: xp ? 'Places the same texture on PC, Xbox and PlayStation.'
+                 : 'Use a region of the texture atlas. Its appearance can vary by platform.'}
       ];
     }
     if (type === 'model')    return [{id:'m', label:'Model', ok:true,
-                                      why:'Applies the model by name under renderModelInfo.'}];
+                                      why:'Use this model for the selected entity.'}];
     /* A module is the one asset that writes TWO fields. Geometry alone renders but you walk
      * through it -- collision lives in a separate .bcm, at a different path. */
     if (type === 'module')   return [{id:'mod', label:'Module (solid)', ok:!!abModuleClip(path),
                                       why: abModuleClip(path)
-                                        ? 'Writes the geometry into renderModelInfo.model AND its paired '
-                                        + 'collision into clipModelInfo.clipModelName, so the module is '
-                                        + 'both visible and solid.'
-                                        : 'This one does not follow the module path rule, so its collision '
-                                        + 'cannot be derived.'},
+                                        ? 'Use the room and its collision shape together.'
+                                        : 'The collision shape for this room is unavailable.'},
                                      {id:'m', label:'Geometry only', ok:true,
                                       why:'Just the render model. It will look right and you will walk '
                                         + 'straight through it.'}];
     if (type === 'bmodel')   return [{id:'m', label:'Model', ok:true,
-                                      why:'Render geometry only. These are the wall/floor pieces a module '
-                                        + 'is built from (and its invisible navmesh/occlusion brushes); '
-                                        + 'collision is baked at the module level, so they are not solid.'}];
+                                      why:'Use this piece for the visible surface of a room.'}];
     if (type === 'clipmodel')return [{id:'cl', label:'Clip model', ok:true,
-                                      why:'Writes clipModelInfo.clipModelName -- the collision shape. Use it '
-                                        + 'to solidify an entity that already carries geometry.'}];
+                                      why:'Use this shape to make an existing model solid.'}];
     /* Music sound shaders can audition and apply to speakers, without music-system control. */
     if (type === 'sound')    return [{id:'s', label:'Sound', ok:true,
-                                      why:'Applies the sound to a sound entity line. A music track works '
-                                        + 'here too, but on a speaker it is just a sound -- it will not '
-                                        + 'behave like a music entity.'}];
+                                      why:'Play this sound on a speaker.'}];
     if (type === 'fx')       return [{id:'f', label:'FX', ok:true,
-                                      why:'Replaces the fxDecl line, or inherits a new FX entity from this one.'}];
+                                      why:'Use this effect on the selected effect entity.'}];
     if (type === 'particle') return [{id:'p', label:'Particle', ok:true,
-                                      why:'Changes the particle property, or builds a new emitter entity.'}];
-    if (type === 'snapDef' || type === 'entityDef')
-                             return [{id:'e', label:'Reference only', ok:false,
-                                      why:'Entity defs are picked from the Inherit dropdown in Entity State. '
-                                        + 'Listed here so you can search and copy one, not as a second '
-                                        + 'place to set it.'}];
+                                      why:'Use this particle on the selected emitter.'}];
+    if (type === 'entityDef') return [{id:'inh', label:'Entity definition (Inherit)', ok:true,
+                                      why:'Use this definition as the base for the selected entity.'}];
     /* The light MATERIAL is the asset; point vs spot is only which entity carries it, and that is
      * the Create-as dropdown. Writes lightMaterial, which sits flat in the edit block -- the same
      * field the editor surfaces as the light's own type dropdown. */
     if (type === 'light')    return [{id:'li', label:'Light material', ok:true,
-                                      why:'Writes lightMaterial &mdash; the projection the light shines '
-                                        + 'through. Apply it to a light you have already placed, or use '
-                                        + 'New entity and pick point or spot below.'}];
-    if (type === 'perk')     return [{id:'pk', label:'Reference only', ok:false,
-                                      why:'A perk is granted, not placed. Copy its name for wiring '
-                                        + 'it by hand.'}];
-    if (type === 'swf')      return [{id:'sw', label:'Reference only', ok:false,
-                                      why:'A Flash movie belongs to an entity that owns a screen. Copy the '
-                                        + 'name onto one you have already placed.'}];
-    if (type === 'decal')    return [{id:'d', label:'Reference only', ok:false,
-                                      why:'A decal atlas is the sheet many decal materials are baked into. '
-                                        + 'You apply one of those materials, not the atlas.'}];
-    if (type === 'animation')return [{id:'an', label:'Reference only', ok:false,
-                                      why:'Animation and animWeb decls are referenced by name in mod decls '
-                                        + 'and scripts. Copy the native("...") path to use one.'}];
-    return [{id:'n', label:'Reference only', ok:false,
-             why:'Browse and copy the name -- there is nothing to apply an image to directly.'}];
+                                      why:'Set the projection of an existing light, or create a point light or spotlight.'}];
+    return [];
   }
 
   /* A mount: `mode` is 'tab' (open browsing) or 'modal' (scoped to the Entities-tab selection). */
   function abMount(host, mode) {
-    var m = {host:host, mode:mode, type:'material', source:'all', dir:'', q:'', sel:null, carrier:'cm',
+    var m = {host:host, mode:mode, type:null, source:'all', q:'', sel:null, carrier:'cm', xplat:false, matches:false, matchClass:null,
+             open:new Set(), pages:new Map(), searchRoots:null, searchFolded:new Set(), rows:[], cursor:null,
              pvTimer:null, pvTries:0, kbSelectTimer:null};
     host.innerHTML =
-        '<div class="panel ab-rail"><div class="panel-head"><span class="panel-title">Asset type</span></div>'
-      +   '<div class="panel-body"><div class="list" data-ab="rail"></div></div></div>'
-      + '<div class="panel ab-mid"><div class="panel-head"><span class="panel-title">Catalog</span>'
-      +     '<span class="badge" data-ab="cnt">0</span>'
-      /* Catalog indexes are fixed for the process. A missing cached list is retried
-       * by selecting its rail row; re-fetching cannot reload the resource indexes. */
-      +     '</div>'
-      +   '<div class="panel-toolbar"><input type="text" data-ab="q" placeholder="Filter every folder...">'
-      +     '<div class="ab-sourcebar" data-ab="srcbar" role="group" aria-label="Asset source">'
-      +       '<button type="button" class="ab-src on" data-src="all" title="Show SnapMap and Campaign assets">All</button>'
-      +       '<button type="button" class="ab-src" data-src="snapmap" title="Show SnapMap assets">SnapMap</button>'
-      +       '<button type="button" class="ab-src" data-src="campaign" title="Show DOOM 2016 Campaign assets">Campaign</button>'
-      +     '</div>'
-      /* Materials only, and hidden for every other type rather than shown disabled -- it is
-       * meaningless outside the megatexture atlas. */
-      +     '<label class="ab-xplat" data-ab="xplatwrap" style="display:none;align-items:center;gap:5px;'
-      +       'margin-top:5px;font-size:12px;cursor:pointer" '
-      +       'title="Show only the ' + AB_XPLAT_NAMES.length + ' textures tested to show the same art on PC, Xbox and '
-      +       'PlayStation. Most virtual-mapped textures do NOT match across platforms; this is a '
-      +       'hand-tested list, not everything the megatexture can address. Apply them with Virtual '
-      +       'Mapping &mdash; most have no material decl SnapMap can load, so they cannot go on by name.">'
-      +       '<input type="checkbox" data-ab="xplat"> Cross Platform Textures Only</label>'
-      +     '<div class="ab-crumbs" data-ab="crumbs"></div></div>'
-      +   '<div class="panel-body"><div class="list" data-ab="tree"></div></div></div>'
-      + '<div class="panel ab-insp"><div class="panel-head"><span class="panel-title">Asset</span>'
-      +     '<span class="hint" data-ab="pvstatus" style="margin-left:auto;font-style:normal"></span></div>'
-      +   '<div class="panel-body" data-ab="insp"></div></div>';
+        '<div class="panel left-pane"><div class="panel-head"><span class="panel-title">Assets</span>'
+      + '<span class="badge" data-ab="cnt" title="Assets in known catalogs">0</span></div>'
+      + '<div class="panel-toolbar"><div class="ab-search">' + iconSvg('search')
+      + '<input type="text" data-ab="q" aria-label="Filter assets" placeholder="Filter assets...">'
+      + '<button type="button" class="icon-button" data-ab="clear" aria-label="Clear search" hidden>' + iconSvg('x') + '</button></div>'
+      + '<div class="ab-filters"><div class="ti-segmented" data-ab="srcbar" role="group" aria-label="Asset source">'
+      + ['All','SnapMap','Campaign'].map(function(label) {
+          return '<button type="button" class="ti-seg-btn" data-src="' + label.toLowerCase() + '">' + label + '</button>';
+        }).join('') + '</div>'
+      + '<label class="ti-toggle" title="Show the ' + AB_XPLAT_NAMES.length
+      + ' textures tested with Virtual Mapping on PC, Xbox and PlayStation.">'
+      + '<input type="checkbox" class="ti-toggle-input" data-ab="xplat"><span class="ti-toggle-track"></span>'
+      + '<span class="ti-toggle-text">Cross-platform textures</span></label>'
+      + '<label class="ti-toggle" data-ab="matchLabel"><input type="checkbox" class="ti-toggle-input" data-ab="matches">'
+      + '<span class="ti-toggle-track"></span><span class="ti-toggle-text">Matches selection</span></label></div></div>'
+      + '<div class="panel-body list ab-tree" data-ab="tree" tabindex="0" role="tree" aria-label="Asset explorer"></div>'
+      + '<div class="ab-search-note" data-ab="notice" role="status" hidden></div></div>'
+      + '<div class="pane-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize asset explorer"'
+      + ' data-split-variable="--split-primary" data-split-side="before" data-split-label="Assets"'
+      + ' data-min-before="180" data-min-after="220" data-split-setting="assets.' + mode + '_split"'
+      + ' title="Drag to resize. Double-click to reset."></div>'
+      + '<div class="panel right-pane ab-insp"><div class="panel-head"><span class="panel-title">Asset details</span>'
+      + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
+      + '<div class="panel-body pad" data-ab="insp"></div></div>';
     m.el = function(n){ return host.querySelector('[data-ab="' + n + '"]'); };
 
-    m.el('q').addEventListener('input', function(){ m.q = this.value; abRenderTree(m); });
+    m.el('q').addEventListener('input', function(){ abSetQuery(m, this.value); });
+    m.el('clear').addEventListener('click', function(){
+      m.el('q').value = ''; abSetQuery(m, ''); m.el('q').focus();
+    });
     m.el('srcbar').addEventListener('click', function(e){
-      var b = e.target.closest ? e.target.closest('[data-src]') : null;
-      if (!b) return;
-      m.source = b.getAttribute('data-src') || 'all'; m.dir = ''; abForgetPreview(m);
-      abSyncSourceBar(m);
-      abRenderTree(m); abRenderInsp(m);
+      var b = e.target.closest('[data-src]');
+      if (!b || b.disabled) return;
+      m.source = b.dataset.src;
+      m.pages.clear();
+      abClearSelection(m);
+      abSyncToolbar(m); abRenderTree(m);
     });
-    /* Switching catalog sets invalidates the current folder and selection. */
     m.el('xplat').addEventListener('change', function(){
-      m.xplat = this.checked; m.dir = ''; abForgetPreview(m);
-      abSyncSourceBar(m);
-      abRenderTree(m); abRenderInsp(m);
+      m.xplat = this.checked;
+      if (m.xplat) m.open.add('material@xplat');
+      abClearSelection(m);
+      abSetQuery(m, m.q, true);
+      if (!m.xplat && abFavoritesOpen(m)) abFetchFavoriteTypes();
     });
-    m.el('rail').addEventListener('click', function(e){
-      var it = e.target.closest ? e.target.closest('[data-type]') : null;
-      if (!it) return;
-      m.type = it.getAttribute('data-type'); m.dir = ''; abForgetPreview(m);
-      abSyncXplat(m);
-      abRenderRail(m); abRenderTree(m); abRenderInsp(m);
-      abFetch(m);
+    m.el('matches').addEventListener('change', function(){
+      if (this.disabled) return;
+      m.matches = this.checked;
+      abUpdateSelection(m);
     });
-    m.el('tree').addEventListener('click', function(e){
-      /* Checked BEFORE the copy button and before row selection: pinning is a decision about the
-       * row, not a request to look at it, so it must not drag the preview along with it. */
-      var pb = e.target.closest ? e.target.closest('[data-pin]') : null;
-      if (pb) {
-        e.stopPropagation();
-        abPinToggle(pb.getAttribute('data-pintype'), pb.getAttribute('data-pin'));
-        return;
-      }
-      var cp = e.target.closest ? e.target.closest('[data-copy]') : null;
-      if (cp) { e.stopPropagation(); abCopy(cp.getAttribute('data-copy')); return; }
-      var row = e.target.closest ? e.target.closest('.entity-item') : null;
-      if (!row) return;
-      if (row.getAttribute('data-up')) { m.dir = m.dir.split('/').slice(0,-1).join('/'); abRenderTree(m); return; }
-      if (row.getAttribute('data-dir')) { m.dir = row.getAttribute('data-path'); abRenderTree(m); return; }
-      abSelect(m, row.getAttribute('data-path'));
+    var tree = m.el('tree');
+    tree.addEventListener('click', function(e){
+      var target = e.target.closest('[data-row]');
+      if (!target) return;
+      var row = m.rows[Number(target.dataset.row)];
+      abCursor(m, row);
+      tree.focus({preventScroll:true});
+      if (e.target.closest('[data-pin]')) { abPinToggle(row.type, row.path); return; }
+      if (e.target.closest('[data-copy]')) { abCopy(row.path); return; }
+      abActivate(m, row);
     });
-    m.el('crumbs').addEventListener('click', function(e){
-      var cb = e.target.closest ? e.target.closest('.cb') : null;
-      if (!cb) return;
-      m.dir = cb.getAttribute('data-dir') || ''; abRenderTree(m);
+    tree.addEventListener('keydown', function(e){ abOnKey(m, e); });
+    m.el('q').addEventListener('keydown', function(e){ abOnKey(m, e); });
+    m.el('insp').addEventListener('focusin', function(e){
+      if (e.target.matches('[data-ab="path"]')) e.target.select();
     });
     m.el('insp').addEventListener('click', function(e){
+      if (e.target.matches('[data-ab="path"]')) { e.target.select(); return; }
+      if (e.target.closest('[data-pin]')) {
+        abPinToggle(m.type, m.sel);
+        m.el('insp').querySelector('[data-pin]').focus({preventScroll:true});
+        return;
+      }
       var cp = e.target.closest ? e.target.closest('[data-copy]') : null;
       if (cp) { abCopy(cp.getAttribute('data-copy')); return; }
       if (e.target.closest && e.target.closest('[data-editor-ids]')) {
@@ -6171,10 +6224,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (au) abAudition(m.sel);
     });
     m.el('insp').addEventListener('change', function(e){
-      if (e.target && e.target.name === 'abCarrier') { m.carrier = e.target.value; abRenderInsp(m); return; }
+      if (e.target && e.target.name === 'abCarrier-' + mode) { m.carrier = e.target.value; abRenderInsp(m); return; }
       if (e.target && e.target.getAttribute) {
         var w = e.target.getAttribute('data-ab');
         /* The ramp select carries numbers plus the two string modes, so only digits are coerced. */
+        if (w === 'newvariant') { m.variant = e.target.value; return; }
         if (w === 'ramp')  { var rv = e.target.value; m.ramp = /^\d+$/.test(rv) ? +rv : rv; return; }
         /* Blank means "do not write it". Anything unparseable is treated the same rather than
          * writing NaN into a renderparm. */
@@ -6186,8 +6240,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
     });
     abMounts.push(m);
-    abSyncXplat(m);
-    abRenderRail(m); abRenderTree(m); abRenderInsp(m);
+    abSyncToolbar(m);
+    abRenderTree(m); abRenderInsp(m);
     return m;
   }
 
@@ -6268,19 +6322,33 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return null;
   }
 
+  function abApplyReason(m) {
+    if (!abHasTarget()) return 'Select an entity on the Entities tab to apply this asset.';
+    if (isDirty()) return 'Save or revert your changes in Entity State first, then apply.';
+    var denied = abApplyDenied(m.carrier, abTargetClass());
+    if (!denied && m.carrier === 'inh' && (!m.sel.trim() || (inheritItems && inheritItems.indexOf(m.sel) < 0)))
+      return 'This definition is unavailable in the Inherit list.';
+    return denied;
+  }
   function abApply(m) {
-    if (!m.sel || primaryEid < 0 || !loaded) { toast('Select a single entity on the Entities tab first', 'warn'); return; }
-    if (isDirty()) { toast('Save or revert your changes in Entity State first, then apply.', 'warn'); return; }
-    var cls = document.getElementById('fClassname').value || '';
-    var denied = abApplyDenied(m.carrier, cls);
-    if (denied) { toast(denied, 'err'); return; }
+    if (!m.sel || !abHasTarget()) { toast('Select a single entity on the Entities tab first', 'warn'); return; }
+    var denied = abApplyReason(m);
+    if (denied) { toast(denied, isDirty() ? 'warn' : 'err'); return; }
+    if (m.type === 'entityDef' && m.carrier === 'inh') {
+      var inherit = document.getElementById('fInherit');
+      if (inherit.value === m.sel) { toast('This entity already uses that definition.'); return; }
+      inherit.value = m.sel;
+      updateDirty();
+      if (doSave() && m.mode === 'modal') abCloseModal();
+      return;
+    }
     if (m.carrier === 'vm') {
       /* A cross-platform entry already carries its rect, verified against the .vmtr row it came from,
        * so skip the backend round-trip. It would return the same numbers -- megapreview reads the same
        * tables -- but there is no reason to wait a frame for an answer we shipped with. */
       var xp = abRectOf(m.sel);
       if (xp) { abApplyNow(m, m.sel, 'vm', {w: xp.w, h: xp.h, x: xp.x, y: xp.y}); return; }
-      abPendingVM = {m: m, name: m.sel}; post({cmd:'materialRect', name: m.sel}); return;
+      abPendingVM = {m: m, name: m.sel, eid: primaryEid}; post({cmd:'materialRect', name: m.sel}); return;
     }
     abApplyNow(m, m.sel, m.carrier, null);
   }
@@ -6302,7 +6370,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   function abApplyNow(m, name, carrier, rect) {
     var box = document.getElementById('declText');
-    var next = dpApply(box.value, abSelType(m), carrier, name, rect, abVmExtra(m, name));
+    var next = dpApply(box.value, m.type, carrier, name, rect, abVmExtra(m, name));
     if (next === null) { toast('This asset cannot be applied that way to this entity.', 'err'); return; }
     if (next === box.value) { toast('This entity already uses that asset.'); return; }
     box.value = next;
@@ -6324,18 +6392,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       for (var mi = 0; mi < abMounts.length; mi++)
         if (abMounts[mi].sel === d.name) abRenderInsp(abMounts[mi]);
     }
-    /* Both Apply and New entity can be waiting on a rect; only one is ever outstanding. */
+    /* Selection also requests dimensions. Only the matching answer may finish a pending action. */
     var pa = abPendingVM, pn = (typeof abPendingNewVM !== 'undefined' ? abPendingNewVM : null);
-    abPendingVM = null; if (typeof abPendingNewVM !== 'undefined') abPendingNewVM = null;
-    var p = (pa && d.name === pa.name) ? pa : ((pn && d.name === pn.name) ? pn : null);
-    if (!p) return;
+    var p;
+    if (pa && d.name === pa.name) { p = pa; abPendingVM = null; }
+    else if (pn && d.name === pn.name) { p = pn; abPendingNewVM = null; }
+    if (!p || p.m.sel !== d.name || p.m.type !== 'material' || p.m.carrier !== 'vm') return;
+    if (p === pa && p.eid !== primaryEid) return;
     if (!d.ok) {
       toast('This material cannot be applied with Virtual Mapping; use Custom Material.', 'err');
       return;
     }
-    var rect = {x: d.x, y: d.y, w: d.w, h: d.h};
-    if (p === pa) abApplyNow(p.m, d.name, 'vm', rect);
-    else          abNewEntityNow(p.m, p.opt, d.name, rect);
+    if (p === pa) abApply(p.m);
+    else abNewEntityNow(p.m, p.opt, d.name, abRectOf(d.name));
   }
 
   function abCopy(text) {
@@ -6352,78 +6421,171 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.body.removeChild(ta);
   }
 
-  /* Group placeable assets before reference-only catalogs. */
-  function abRenderRail(m) {
-    var place = '', ref = '';
-    for (var i = 0; i < AB_TYPES.length; i++) {
-      var t = AB_TYPES[i];
-      var n = abNames[t.id] ? abNames[t.id].length : (abCounts[t.id] || 0);
-      var row = '<div class="entity-item' + (m.type === t.id ? ' selected' : '')
-              + '" data-type="' + t.id + '"'
-              + (t.ref ? ' title="Browse and copy only - nothing on the map takes one directly"' : '') + '>'
-              + '<span class="nm">' + t.label + '</span>'
-              + '<span class="n">' + (n ? n.toLocaleString() : '-') + '</span></div>';
-      if (t.ref) ref += row; else place += row;
-    }
-    /* Always show the cross-type Pinned list, including when empty. */
-    var pn = abPins.length;
-    var pinned = '<div class="entity-item' + (m.type === 'pinned' ? ' selected' : '') + '" data-type="pinned"'
-               + ' title="Assets you pinned with the star beside their name. Any type, kept across restarts.">'
-               + '<span class="nm">' + iconSvg('star') + 'Pinned</span>'
-               + '<span class="n">' + (pn ? pn.toLocaleString() : '-') + '</span></div>';
-    m.el('rail').innerHTML = pinned
-                           + '<div class="rail-head">Placeable</div>' + place
-                           + '<div class="rail-head">Reference</div>' + ref;
+  function abCatalogKey(m, type) {
+    return m.xplat && type === 'material' ? 'material@xplat' : type;
   }
-
-  /* Show one folder at a time; breadcrumbs return to ancestors without retaining their rows. */
+  function abFavoritesOpen(m) { return (m.searchRoots || m.open).has('pinned'); }
+  function abRefreshFavorites() {
+    if (abMounts.some(function(m){ return !m.xplat && abFavoritesOpen(m); })) abFetchFavoriteTypes();
+    abMounts.forEach(abRenderTree);
+    abMounts.forEach(abRenderInsp);
+  }
+  function abFetchFavoriteTypes() {
+    new Set(abPins.map(function(pin){ return pin.type; })).forEach(abFetchNames);
+  }
+  function abSetQuery(m, value, reset) {
+    m.q = value;
+    if (!value.trim()) { m.searchRoots = null; m.searchFolded.clear(); }
+    else if (!m.searchRoots || reset) {
+      m.searchFolded.clear();
+      var keys = AB_TYPES.filter(function(t){ return abCategoryVisible(m, t.id); })
+        .map(function(t){ return abCatalogKey(m, t.id); });
+      var active = keys.filter(function(key){ return m.open.has(key); });
+      if (m.open.has('pinned')) active.push('pinned');
+      m.searchRoots = new Set(active.length ? active : keys.filter(function(key){ return !!abNames[key]; }));
+    }
+    abSyncToolbar(m); abRenderTree(m); abTrimCatalogs();
+  }
+  function abTypeIcon(t) {
+    return '<span class="ab-icon ab-' + t.tone + '">' + iconSvg(t.icon) + '</span>';
+  }
+  function abMatchLabel(text, query) {
+    var at = query ? text.toLowerCase().indexOf(query) : -1;
+    if (at < 0) return abEsc(text);
+    return abEsc(text.slice(0, at)) + '<mark>' + abEsc(text.slice(at, at + query.length)) + '</mark>'
+      + abEsc(text.slice(at + query.length));
+  }
+  function abStar(path, inTree) {
+    var saved = abIsPinned(path), label = saved ? 'Remove from Favorites' : 'Add to Favorites';
+    return '<button type="button" class="icon-button ab-pin' + (inTree ? ' ab-quick' : ' btn') + (saved ? ' on' : '')
+      + '" data-pin' + (inTree ? ' tabindex="-1"' : '') + (abPinsReady ? '' : ' disabled')
+      + ' aria-pressed="' + saved + '" aria-label="' + label + '" title="' + label + '">' + iconSvg('star') + '</button>';
+  }
   function abRenderTree(m) {
-    var el = m.el('tree'), crumbs = m.el('crumbs'), cnt = m.el('cnt');
-    var lt = abListType(m);
-    var rawNames = abNames[lt];
-    if (!rawNames) {
-      el.innerHTML = '<div class="list-empty">Loading the catalog...</div>';
-      crumbs.innerHTML = ''; cnt.textContent = '...';
-      return;
+    var tree = m.el('tree'), query = m.q.trim().toLowerCase(), roots = m.searchRoots || m.open;
+    var source = m.xplat ? 'all' : m.source;
+    var types = AB_TYPES.filter(function(t){ return abCategoryVisible(m, t.id); });
+    var visibleTypes = new Set(types.map(function(t){ return t.id; }));
+    var total = 0, hits = 0, shown = 0, truncated = false, html = '';
+    var rows = [];
+    function row(kind, parent, type, path) {
+      var key = JSON.stringify([kind, parent ? parent.scope : '', type, path]);
+      var item = {kind:kind, type:type, path:path, parent:parent, key:key, scope:parent ? parent.scope : type,
+                  depth:parent ? parent.depth + 1 : 1, index:rows.length};
+      rows.push(item);
+      return item;
     }
-    var src = (lt === 'pinned' || lt === 'material@xplat' || lt === 'snapDef' || lt === 'module')
-      ? 'all' : (m.source || 'all');
-    var names = abFilterBySource(lt, rawNames, src);
-    var q = m.q.trim().toLowerCase();
-    if (q) {
-      var hits = [];
-      for (var k = 0; k < names.length && hits.length < AB_MAX_HITS; k++)
-        if (names[k].toLowerCase().indexOf(q) >= 0) hits.push(names[k]);
-      var h = '';
-      for (var j = 0; j < hits.length; j++) h += abRow(m, hits[j], hits[j], false, null);
-      /* Search the complete catalog union; a cached engine lookup would miss unloaded names. */
-      el.innerHTML = h || ('<div class="list-empty">Nothing matches &ldquo;' + abEsc(m.q) + '&rdquo;.</div>');
-      crumbs.innerHTML = '<span class="cb-flat">Searching every folder</span>';
-      cnt.textContent = hits.length + (hits.length >= AB_MAX_HITS ? '+' : '');
-      return;
+    function attrs(r) {
+      return ' role="treeitem" aria-level="' + r.depth + '" data-row="' + r.index + '" id="ab-' + m.mode + '-' + r.index + '"';
     }
-    var parts = m.dir ? m.dir.split('/') : [], cb = '<span class="cb" data-dir="">All</span>';
-    for (var c = 0; c < parts.length; c++)
-      cb += ' / <span class="cb" data-dir="' + abEsc(parts.slice(0, c + 1).join('/')) + '">' + abEsc(parts[c]) + '</span>';
-    crumbs.innerHTML = cb;
-
-    var node = abNodeAt(lt, m.dir, src);
-    if (!node) { el.innerHTML = '<div class="list-empty">That folder is gone.</div>'; return; }
-    var out = '';
-    if (m.dir) out += '<div class="entity-item" data-up="1"><div class="ab-row">'
-                    + '<span class="tw">' + iconSvg('arrow-up') + '</span><span class="nm">..</span></div></div>';
-    for (var d = 0; d < node.dirKeys.length; d++) {
-      var name = node.dirKeys[d];
-      out += abRow(m, name, (m.dir ? m.dir + '/' : '') + name, true, node.dirs[name].n);
+    function note(message) { return '<div class="ab-note">' + message + '</div>'; }
+    function folder(r, label, icon, count, open, children) {
+      r.expanded = open;
+      var groupId = 'ab-' + m.mode + '-group-' + r.index;
+      return '<div class="pf-folder' + (open ? ' pf-open' : '') + '"><div class="pf-folder-head"'
+        + attrs(r) + (open ? ' aria-owns="' + groupId + '"' : '') + ' aria-expanded="' + open + '"><span class="pf-caret">' + iconSvg('chevron-down') + '</span>'
+        + icon + '<span class="pf-fname" title="' + abEsc(label) + '">' + abEsc(label) + '</span>'
+        + '<span class="ab-count">' + (count == null ? '&ndash;' : count.toLocaleString()) + '</span></div>'
+        + (open ? '<div class="pf-folder-body" role="group" id="' + groupId + '">' + children() + '</div>' : '') + '</div>';
     }
-    for (var f = 0; f < node.files.length; f++)
-      out += abRow(m, node.files[f].name, node.files[f].path, false, null);
-    /* "Empty folder" is right for a folder and useless for an empty shortlist -- a user who has not
-     * pinned anything yet is exactly the one who needs telling what the star does. */
-    el.innerHTML = out || ('<div class="list-empty">' + (m.type === 'pinned'
-      ? 'Nothing pinned yet. Click the star beside any asset to keep it here.'
-      : (src === 'campaign' ? 'No Campaign-only assets in this category.' : 'Empty folder.')) + '</div>');
-    cnt.textContent = node.n.toLocaleString();
+    function file(parent, type, path, label) {
+      var r = row('file', parent, type, path), t = abType(type);
+      var selected = m.sel === path && m.type === type;
+      var campaign = abSourceOf(type, path) === 'campaign';
+      var cut = label.lastIndexOf('/'), name = abMatchLabel(label.slice(cut + 1), query);
+      if (query.indexOf('/') >= 0) name = abMatchLabel(label, query);
+      else if (cut >= 0) name += ' <span class="ab-location">' + abMatchLabel(label.slice(0, cut), query) + '</span>';
+      return '<div class="entity-item ab-file' + (selected ? ' selected' : '') + '"' + attrs(r)
+        + ' aria-selected="' + selected + '" title="' + abEsc(path) + '">' + (t ? abTypeIcon(t) : iconSvg('folder'))
+        + '<span class="ab-name">' + name + '</span>'
+        + (campaign ? '<span class="ab-campaign">Campaign</span>' : '')
+        + abStar(path, true) + '<button type="button" class="icon-button ab-quick" tabindex="-1" data-copy="'
+        + abEsc(path) + '" aria-label="Copy path" title="Copy path">' + iconSvg('copy') + '</button></div>';
+    }
+    function pageButton(parent, direction, text) {
+      var r = row(direction, parent, parent.type, parent.path);
+      return '<div class="ab-page"' + attrs(r) + '>' + text + '</div>';
+    }
+    function branch(parent, node) {
+      var length = node.dirKeys.length + node.files.length;
+      var start = Math.min(m.pages.get(parent.key) || 0, Math.max(0, Math.floor((length - 1) / AB_FOLDER_PAGE) * AB_FOLDER_PAGE));
+      var end = Math.min(length, start + AB_FOLDER_PAGE);
+      var body = start ? pageButton(parent, 'previous', 'Show previous...') : '';
+      for (var i = start; i < end; i++) {
+        if (i < node.dirKeys.length) {
+          var dir = node.dirKeys[i], child = node.dirs[dir];
+          var path = parent.path ? parent.path + '/' + dir : dir;
+          var r = row('folder', parent, parent.type, path);
+          var open = m.open.has(r.key);
+          body += folder(r, dir, '<span class="tree-icon">' + iconSvg(open ? 'folder-open' : 'folder') + '</span>',
+            child.n, open, function(){ return branch(r, child); });
+        } else {
+          var f = node.files[i - node.dirKeys.length];
+          var type = parent.type === 'pinned' ? abPinTypeOf(f.path) : parent.type;
+          body += file(parent, type, f.path, f.name);
+        }
+      }
+      if (end < length) body += pageButton(parent, 'next', 'Show more... (' + (length - end).toLocaleString() + ')');
+      return body || note(parent.type === 'pinned' && !abPins.length
+        ? 'No favorites yet. Click the star on any asset to save it here.' : 'No assets match these filters.');
+    }
+    function category(t) {
+      var key = abCatalogKey(m, t.id), pinned = t === AB_FAVORITES;
+      if (query && !pinned && roots.size && !roots.has(key)) return '';
+      var root = row('category', null, t.id, '');
+      root.scope = key;
+      var open = roots.has(key) && !(query && m.searchFolded.has(key)), names = abNames[key];
+      var pendingSource = pinned && source !== 'all' && abPins.some(function(p){ return visibleTypes.has(p.type) && !abSources[p.type]; });
+      if (pinned && (source !== 'all' || m.xplat || m.matchClass !== null)) {
+        names = names.filter(function(name) {
+          var type = abPinTypeOf(name);
+          return visibleTypes.has(type) && (!m.xplat || abXplatOf(name))
+            && (source === 'all' || (abSources[type] && abSourceOf(type, name) === source));
+        });
+      }
+      var count = pinned || key === 'material@xplat' ? names.length : source === 'all' ? abCounts[key]
+        : abSourceCounts[key] && abSourceCounts[key][source];
+      if (!pinned) total += count || 0;
+      var matches = [];
+      if (query && roots.has(key) && names) {
+        count = 0;
+        for (var i = 0; i < names.length; i++) {
+          var path = names[i];
+          if (path.toLowerCase().indexOf(query) < 0 || (!pinned && source !== 'all' && abSourceOf(t.id, path) !== source)) continue;
+          count++;
+          if (!open) continue;
+          if (shown < AB_MAX_HITS) { matches.push(path); shown++; }
+          else truncated = true;
+        }
+        hits += count;
+      }
+      return folder(root, t.label, abTypeIcon(t), pendingSource ? null : count, open, function() {
+        if (!names || (pinned && !abPinsReady) || pendingSource) return note('Loading assets...');
+        if (!query) {
+          var node = pinned && names !== abNames[key] ? abBuildFlat(names) : abTree(key, source);
+          return branch(root, node);
+        }
+        if (pinned && !abPins.length) return note('No favorites yet. Click the star on any asset to save it here.');
+        return matches.map(function(path) { return file(root, pinned ? abPinTypeOf(path) : t.id, path, path); }).join('');
+      });
+    }
+    html += category(AB_FAVORITES);
+    types.forEach(function(t){ html += category(t); });
+    if (!types.length) html += note(m.xplat
+      ? 'No matching textures. The selected entity cannot take a material.'
+      : 'No assets can be applied to the selected entity.');
+    m.rows = rows;
+    var active = document.activeElement, restoreFocus = tree.contains(active) && active !== tree;
+    tree.innerHTML = html;
+    if (restoreFocus) tree.focus({preventScroll:true});
+    var current = rows.find(function(r){ return r.key === m.cursor; });
+    abCursor(m, current || rows[0], false);
+    m.el('cnt').textContent = (query ? hits : total).toLocaleString();
+    m.el('cnt').title = query ? 'Matching assets' : 'Assets in known catalogs';
+    var notice = m.el('notice');
+    notice.textContent = !query || !types.length ? '' : truncated ? 'Showing first ' + AB_MAX_HITS + ' matches'
+      : roots.size ? hits + (hits === 1 ? ' match' : ' matches') : 'Open a category to search its assets.';
+    notice.hidden = !notice.textContent;
   }
   /* Mirror the backend's single audition slot. A new sound replaces the previous
    * one, and an empty name stops it. soundPreviewResult corrects local state. */
@@ -6481,118 +6643,74 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     abRefreshInspectors();
   }
 
-  /* Arrow keys move the catalog cursor and auto-select files. Folders open only
-   * on Enter/Space so navigation preserves the current position until requested.
-   * Leave button targets to native keyboard activation. */
-  function abRows(m) { return m.el('tree').querySelectorAll('.entity-item'); }
-  function abSetCursor(m, row) {
-    var rows = abRows(m);
-    for (var k = 0; k < rows.length; k++) rows[k].classList.remove('kb');
-    if (!row) return;
-    row.classList.add('kb');
-    if (row.scrollIntoView) row.scrollIntoView({block:'nearest'});
-  }
-  /* First row, used after any navigation that re-renders the list. */
-  function abCursorHome(m) { var r = abRows(m); abSetCursor(m, r.length ? r[0] : null); }
-  function abMoveCursor(m, delta) {
-    var rows = abRows(m);
-    if (!rows.length) return;
-    var t = m.el('tree'), cur = t.querySelector('.entity-item.kb') || t.querySelector('.entity-item.selected');
-    var i = -1;
-    for (var k = 0; k < rows.length; k++) if (rows[k] === cur) { i = k; break; }
-    /* No cursor yet: the first Down lands on the top row, the first Up on the bottom one. */
-    i = (i < 0) ? (delta > 0 ? 0 : rows.length - 1) : i + delta;
-    if (i < 0) i = 0;
-    if (i > rows.length - 1) i = rows.length - 1;
-    abSetCursor(m, rows[i]);
-  }
   var AB_KB_SELECT_DELAY = 120;
-  /* Debounce file auto-selection during arrow navigation to avoid flooding preview
-   * requests. Folders still require Enter/Space because opening them replaces the list. */
-  function abQueueCursorSelect(m) {
-    if (m.kbSelectTimer) { clearTimeout(m.kbSelectTimer); m.kbSelectTimer = null; }
-    var row = m.el('tree').querySelector('.entity-item.kb');
-    if (!row || row.getAttribute('data-dir') || row.getAttribute('data-up')) return;
-    var path = row.getAttribute('data-path');
-    m.kbSelectTimer = setTimeout(function () {
-      m.kbSelectTimer = null;
-      var stillRow = m.el('tree').querySelector('.entity-item.kb');
-      if (!stillRow || stillRow.getAttribute('data-path') !== path) return;
-      abSelect(m, path);
-    }, AB_KB_SELECT_DELAY);
+  function abCursor(m, row, scroll) {
+    var tree = m.el('tree'), old = tree.querySelector('.kb');
+    if (old) {
+      old.classList.remove('kb');
+      old.querySelectorAll('button').forEach(function(b){ b.tabIndex = -1; });
+    }
+    m.cursor = row.key;
+    var el = tree.querySelector('[data-row="' + row.index + '"]');
+    el.classList.add('kb');
+    el.querySelectorAll('button').forEach(function(b){ b.tabIndex = 0; });
+    tree.setAttribute('aria-activedescendant', el.id);
+    if (scroll !== false) el.scrollIntoView({block:'nearest'});
   }
-  function abUpDir(m) {
-    if (!m.dir) return;
-    m.dir = m.dir.split('/').slice(0, -1).join('/');
-    abRenderTree(m); abCursorHome(m);
-  }
-  function abActivateCursor(m) {
-    var row = m.el('tree').querySelector('.entity-item.kb');
-    if (!row) { abMoveCursor(m, 1); return; }      /* nothing under the cursor -- start at the top */
-    if (row.getAttribute('data-up')) { abUpDir(m); return; }
-    if (row.getAttribute('data-dir')) { m.dir = row.getAttribute('data-path'); abRenderTree(m); abCursorHome(m); return; }
-    abSelect(m, row.getAttribute('data-path'));
-  }
-  /* Route keys at document level because catalog rows do not take focus. */
-  function abKeyMount() {
-    if (assetModalOpen()) return abModalMount;
-    if (document.getElementById('panel-assets').style.display !== 'none') return abTabMount;
-    return null;
+  function abActivate(m, r) {
+    if (r.kind === 'file') {
+      if (m.sel !== r.path || m.type !== r.type) abSelect(m, r.path, r.type);
+      return;
+    }
+    if (r.kind === 'next' || r.kind === 'previous') {
+      var parent = r.parent, start = m.pages.get(parent.key) || 0;
+      m.pages.set(parent.key, Math.max(0, start + (r.kind === 'next' ? AB_FOLDER_PAGE : -AB_FOLDER_PAGE)));
+      m.cursor = parent.key;
+      abRenderTree(m);
+      var child = m.rows.find(function(row){ return row.parent && row.parent.key === parent.key && row.kind !== 'previous'; });
+      if (child) abCursor(m, child);
+      return;
+    }
+    var category = r.kind === 'category', key = category ? r.scope : r.key;
+    var set = category && m.searchRoots ? m.searchRoots : m.open;
+    if (r.expanded) {
+      if (m.searchRoots && category) m.searchFolded.add(key); else set.delete(key);
+    } else {
+      if (category) m.searchFolded.delete(key);
+      set.add(key);
+      if (category && r.type === 'pinned' && !m.xplat) abFetchFavoriteTypes();
+      else if (category && r.scope !== 'material@xplat') abFetch(r.type);
+    }
+    abTrimCatalogs(); abRenderTree(m);
   }
   function abOnKey(m, e) {
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    var t = e.target || {}, tag = (t.tagName || '').toUpperCase();
-    if (e.defaultPrevented || tag === 'TEXTAREA' || (tag === 'INPUT' && t.type === 'text' && t !== m.el('q'))) return;
-    if (t.closest && t.closest('[role="menu"]')) return;
-    var isBtn  = tag === 'BUTTON' || tag === 'SELECT' || (tag === 'INPUT' && t.type !== 'text');
-    var isText = tag === 'INPUT' && t.type === 'text';
-    var k = e.key;
-    if (k === 'ArrowDown' || k === 'ArrowUp') {
-      if (isBtn) return;                     /* radio groups and buttons keep their native behaviour */
-      e.preventDefault(); e.stopPropagation();
-      abMoveCursor(m, k === 'ArrowDown' ? 1 : -1);
-      abQueueCursorSelect(m);
-      return;
-    }
-    if (k === 'ArrowLeft' || k === 'Backspace') {
-      if (isBtn || isText) return;           /* Backspace still edits the filter box */
-      if (!m.dir) return;
-      e.preventDefault(); e.stopPropagation(); abUpDir(m);
-      return;
-    }
-    if (k === 'Enter' || k === ' ') {
-      if (isBtn) return;                     /* tabbed to Apply / New entity -- let it fire */
-      if (isText && k === ' ') return;       /* a space belongs in the filter box */
-      e.preventDefault(); e.stopPropagation();
-      abActivateCursor(m);
-    }
-  }
-
-  function abRow(m, label, path, isDir, count) {
-    var sel = (!isDir && m.sel === path) ? ' selected' : '';
-    /* Folders are not pinnable -- a pin is a thing you apply, and a folder is not one. The pin
-     * carries the type the row was found under (abSelType for the Pinned list itself, so
-     * unpinning from inside Pinned keeps working). */
-    var pinned = !isDir && abIsPinned(path);
-    /* The type of THIS ROW, which is not abSelType -- that answers for the current selection. Inside
-     * the Pinned list a row's type is whatever it was pinned as; anywhere else it is the rail's. */
-    var ptype = (m.type === 'pinned') ? (abPinTypeOf(path) || 'material') : m.type;
-    /* Put the pin flag in a fixed gutter; fill the shared star for pinned rows. */
-    var pinBtn = isDir ? '<span class="ab-pin-gap"></span>'
-      : '<button type="button" class="ab-pin icon-button' + (pinned ? ' on' : '') + '" data-pin="' + abEsc(path) + '"'
-      + ' data-pintype="' + abEsc(ptype) + '"'
-      + ' title="' + (pinned ? 'Unpin this asset' : 'Pin this asset to the Pinned list') + '"'
-      + ' aria-label="' + (pinned ? 'Unpin this asset' : 'Pin this asset') + '">' + iconSvg('star') + '</button>';
-    var srcBadge = (!isDir && abSourceOf(ptype, path) === 'campaign')
-      ? '<span class="ab-src-badge" title="From DOOM 2016 Campaign files">Campaign</span>' : '';
-    return '<div class="entity-item' + sel + '" data-path="' + abEsc(path) + '"' + (isDir ? ' data-dir="1"' : '')
-         + '><div class="ab-row"><span class="tw">' + (isDir ? iconSvg('chevron-right') : '') + '</span>'
-         + pinBtn
-         + '<span class="nm' + (isDir ? '' : ' leaf') + '">' + abEsc(label) + '</span>'
-         + srcBadge
-         + (isDir ? '<span class="cnt">' + count.toLocaleString() + '</span>'
-                  : '<button type="button" class="cp icon-button" data-copy="' + abEsc(path) + '" title="Copy the full path" aria-label="Copy the full path">' + iconSvg('copy') + '</button>')
-         + '</div></div>';
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('button')) return;
+    var input = e.target === m.el('q'), key = e.key;
+    if (input && key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter') return;
+    var r = m.rows.find(function(row){ return row.key === m.cursor; }) || m.rows[0];
+    var next = null;
+    if (input && (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter')) {
+      var matches = m.q.trim() ? m.rows.filter(function(row){ return row.kind === 'file'; }) : [];
+      var candidates = matches.length ? matches : m.rows;
+      next = candidates[key === 'ArrowUp' ? candidates.length - 1 : 0];
+      if (key === 'Enter') { abCursor(m, next); abActivate(m, next); next = null; }
+    } else if (key === 'ArrowDown' || key === 'ArrowUp') {
+      next = m.rows[Math.max(0, Math.min(m.rows.length - 1, r.index + (key === 'ArrowDown' ? 1 : -1)))];
+    } else if (key === 'ArrowRight') {
+      if (r.expanded === false) abActivate(m, r);
+      else if (m.rows[r.index + 1] && m.rows[r.index + 1].parent === r) next = m.rows[r.index + 1];
+    } else if (key === 'ArrowLeft' || key === 'Backspace') {
+      if (r.expanded) abActivate(m, r); else next = r.parent;
+    } else if (key === 'Enter' || key === ' ') abActivate(m, r);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+    clearTimeout(m.kbSelectTimer);
+    if (input) m.el('tree').focus();
+    if (!next) return;
+    abCursor(m, next);
+    if (next.kind === 'file') m.kbSelectTimer = setTimeout(function() {
+      if (m.cursor === next.key && m.el('tree') === document.activeElement) abActivate(m, next);
+    }, AB_KB_SELECT_DELAY);
   }
 
   var abIdsPending = null;
@@ -6622,110 +6740,116 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         + page.properties.map(copy).join(' ') + '</div>';
     }).join('');
   }
+  function abIdentity(m, t) {
+    var path = m.sel, type = m.type, leaf = path.slice(path.lastIndexOf('/') + 1);
+    var src = type === 'material' && abXplatOf(path) && (m.xplat || !abSources[type] || !abSources[type][path.toLowerCase()])
+      ? 'Cross-platform' : abSources[type]
+      ? (abSourceOf(type, path) === 'campaign' ? 'Campaign' : 'SnapMap') : '';
+    var h = '<section class="ab-card ab-summary"><div class="ab-identity">' + abTypeIcon(t)
+      + '<div class="ab-heading"><div class="ab-category">' + abEsc(t.label) + (src ? ' - ' + src : '') + '</div>'
+      + '<strong>' + abEsc(leaf) + '</strong></div>' + abStar(path, false) + '</div>';
+    if (type === 'sound') {
+      var on = abSoundPlaying === path, bank = abBankOf(path);
+      h += '<div class="ab-audition' + (on ? ' playing' : '') + '">'
+        + '<button type="button" class="btn ab-play icon-button" data-ab-audition="1" title="'
+        +   (on ? 'Stop preview' : 'Play sound') + '">'
+        +   iconSvg(on ? 'square' : 'play') + '</button>'
+        + '<span role="status">' + (on ? 'Playing' : 'Preview sound') + '</span>'
+        + (bank && bank !== AB_NO_BANK ? '<span class="ab-bank" title="Soundbank">' + abEsc(bank) + '</span>' : '')
+        + '</div>';
+    } else if (abPreviewable(type)) {
+      h += '<div class="ab-preview"><img class="ab-thumb" data-ab="img" alt="Texture preview" hidden>'
+        + '<div class="ab-preview-note" data-ab="nothumb">Loading a preview...</div>'
+        + '<span class="ab-dims" data-ab="dims"></span></div>';
+    } else if (type === 'module' || type === 'bmodel' || type === 'clipmodel') {
+      var note = type === 'clipmodel' ? 'An invisible shape that makes a model solid.'
+        : type === 'module' && abModuleClip(path) ? 'Includes the room geometry and its collision shape.'
+        : 'Geometry only. This piece has no paired collision shape.';
+      h += '<div class="ab-description">' + note + '</div>';
+    }
+    return h + '</section>';
+  }
+  function abReferenceCard(m, t) {
+    var path = m.sel, type = m.type;
+    return '<section class="ab-card ab-reference"><h3>Copy &amp; reference</h3>'
+      + (t.guide ? '<p class="ab-description">' + t.guide + '</p>' : '')
+      + '<div class="ab-pathrow"><input type="text" readonly data-ab="path" aria-label="Asset path" value="' + abEsc(path) + '">'
+      + (type === 'snapDef' ? '<button class="btn" data-copy="' + abEsc(path) + '">Copy editor ID</button>'
+        : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy path">' + iconSvg('copy') + ' Copy</button>'
+        + '<button class="btn" data-copy="' + abEsc(abNativePath(path)) + '" title="Copy as native(&quot;...&quot;)">native()</button>')
+      + '</div>' + (type === 'snapDef' ? abEditorBindings(m, path) : '') + '</section>';
+  }
+  function abMappingFields(m) {
+    var xpSel = abRectOf(m.sel);
+    var rampSel = (m.ramp === undefined) ? AB_RAMP_DEFAULT : m.ramp;
+    var h = '<label class="ab-field"><span>Tile every'
+       + '<select data-ab="ramp">'
+       + '<option value="keep"' + (rampSel === 'keep' ? ' selected' : '') + '>'
+       +   'Keep the entity&rsquo;s own (write ' + AB_RAMP_DEFAULT + ' if it has none)</option>'
+       + '<option value="none"' + (rampSel === 'none' ? ' selected' : '') + '>'
+       +   'No ramp &mdash; leave it unset (one tile per 426 units)</option>';
+    for (var ri = 0; ri < AB_RAMP_RATES.length; ri++) {
+      var rr = AB_RAMP_RATES[ri];
+      h += '<option value="' + rr + '"' + (rampSel === rr ? ' selected' : '') + '>'
+         + abRampLabel(xpSel, rr) + '</option>';
+    }
+    h += '</select>'
+       + '<span class="why">' + (xpSel && xpSel.w !== xpSel.h
+            ? 'This texture is ' + xpSel.w + '&times;' + xpSel.h + ', so the rate is aspect-corrected '
+            + 'to fit one undistorted copy.'
+            : 'Distance between texture repeats on the surface.') + '</span></span></label>'
+       + '<label class="ab-field"><span>Bloom mask'
+       + '<input type="number" step="any" min="0" data-ab="bloom" list="abBloom-' + m.mode + '" '
+       +   'placeholder="Keep current value" value="'
+       +   (m.bloom === 'none' ? '' : (m.bloom === undefined ? AB_BLOOM_DEFAULT : m.bloom)) + '">'
+       + '<datalist id="abBloom-' + m.mode + '">';
+    for (var bi = 0; bi < AB_BLOOM_VALUES.length; bi++)
+      h += '<option value="' + AB_BLOOM_VALUES[bi] + '">';
+    return h + '</datalist>'
+       + '<span class="why">Raises or lowers how emissive this material is. 100 is a good default. '
+       + 'Turn it down for anything already emissive. Leave it blank to leave the entity&rsquo;s '
+       + 'own setting alone.</span></span></label>';
+  }
+  function abApplyCard(m, opts, reason) {
+    var name = abHasTarget() ? abEsc(abTargetName()) : '';
+    var h = '<section class="ab-card ab-apply"><h3>Apply to selection</h3><div class="ab-target">'
+      + (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected') + '</div>';
+    opts.forEach(function(opt) {
+      if (opts.length === 1) h += '<div class="ab-method"><b>' + opt.label + '</b> ' + opt.why + '</div>';
+      else h += '<label class="ab-opt"><input type="radio" name="abCarrier-' + m.mode + '" value="' + opt.id + '"'
+        + (opt.id === m.carrier ? ' checked' : '') + '><span><b>' + opt.label + '</b><span class="why">'
+        + opt.why + '</span></span></label>';
+    });
+    if (m.carrier === 'vm') h += abMappingFields(m);
+    if (reason) h += '<p class="ab-description">' + abEsc(reason) + '</p>';
+    return h + '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '') + '>'
+      + (m.mode === 'modal' ? 'Apply to entity' : name ? 'Apply to ' + name : 'Apply to selection') + '</button></section>';
+  }
+  function abPlaceCard(m, newOpts, primary) {
+    var h = '<section class="ab-card ab-place"><h3>Place in map</h3>';
+    if (newOpts.length > 1) {
+      var sel = '<label class="ab-field"><span>Create as'
+              + '<select data-ab="newvariant">';
+      for (var v = 0; v < newOpts.length; v++)
+        sel += '<option value="' + newOpts[v].id + '"' + (newOpts[v].id === m.variant ? ' selected' : '')
+          + '>' + newOpts[v].label + '</option>';
+      h += sel + '</select></span></label>';
+    } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
+    return h + '<button class="btn' + (primary ? ' primary' : '') + '" data-ab-new="1">Place in map</button></section>';
+  }
   function abRenderInsp(m) {
     var body = m.el('insp');
-    if (!m.sel) { body.innerHTML = '<div class="placeholder"><div>' + EMPTY_ASSETS + '</div></div>'; return; }
-    var path = m.sel, cut = path.lastIndexOf('/');
-    var leaf = path.slice(cut + 1), folder = cut > 0 ? path.slice(0, cut) : '/';
-    var opts = abCarriers(abSelType(m), path), okAny = false, cur = null;
-    for (var i = 0; i < opts.length; i++) { if (opts[i].ok) okAny = true; if (opts[i].id === m.carrier && opts[i].ok) cur = opts[i]; }
-    if (!cur) { for (var j = 0; j < opts.length; j++) if (opts[j].ok) { m.carrier = opts[j].id; break; } }
-    var newOpts = abNewOptions(abSelType(m));
-    /* Sounds, including music, show audition controls in place of pixel previews. */
-    var audible = (abSelType(m) === 'sound');
-    var h;
-    if (audible) {
-      var on = (abSoundPlaying === path);
-      h = '<div class="ab-audition' + (on ? ' playing' : '') + '">'
-        + '<button type="button" class="btn ab-play icon-button" data-ab-audition="1" title="'
-        +   (on ? 'Stop the preview' : 'Play this sound through the 3D editor') + '">'
-        +   iconSvg(on ? 'square' : 'play') + '</button>'
-        + '<div class="ab-audition-note">' + (on ? 'Playing' : 'Preview this sound') + '</div>'
-        + '</div>';
-    } else {
-      h = '<img class="ab-thumb" data-ab="img" alt="" style="display:none">'
-        + '<div class="ab-nothumb" data-ab="nothumb">Loading a preview...</div>';
+    if (!m.sel) {
+      body.innerHTML = '<div class="placeholder ab-empty"><div><span class="ab-empty-icon">' + iconSvg('folder-open')
+        + '</span><strong>Select an asset</strong><p>' + EMPTY_ASSETS + '</p></div></div>';
+      return;
     }
-    var assetSrc = abSourceOf(abSelType(m), path);
-    h += '<div><b>' + abEsc(leaf) + '</b></div>'
-          + '<div class="ab-pathrow"><input type="text" readonly value="' + abEsc(path) + '">'
-          +   (abSelType(m) === 'snapDef'
-                ? '<button class="btn" data-copy="' + abEsc(path) + '" title="Use this ID in editor layout files">Copy editor ID</button>'
-                : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy the full path">Copy</button>'
-                + '<button class="btn" data-copy="' + abEsc(abNativePath(path)) + '" title="Copy as native(&quot;...&quot;) for mod decls and scripts">native()</button>') + '</div>'
-          + (abSelType(m) === 'snapDef' ? abEditorBindings(m, path) : '')
-          + '<dl class="ab-meta"><dt>Source</dt><dd>' + (assetSrc === 'campaign' ? 'Campaign' : 'SnapMap') + '</dd>'
-          +   '<dt>Folder</dt><dd title="' + abEsc(folder) + '">' + abEsc(folder) + '</dd>'
-          +   '<dt>Preview</dt><dd data-ab="dims">' + (audible ? 'audio' : '-') + '</dd></dl>'
-          + '<div class="ab-sect"><div class="panel-title">Apply to selection as</div>';
-    for (var k = 0; k < opts.length; k++)
-      h += '<label class="ab-opt' + (opts[k].ok ? '' : ' off') + '">'
-         + '<input type="radio" name="abCarrier" value="' + opts[k].id + '"' + (opts[k].ok ? '' : ' disabled')
-         + (m.carrier === opts[k].id ? ' checked' : '') + '>'
-         + '<span><b>' + opts[k].label + '</b><span class="why">' + opts[k].why + '</span></span></label>';
-    /* Expose ramp and bloom only for the triplanar Virtual Mapping carrier. */
-    if (abSelType(m) === 'material' && m.carrier === 'vm') {
-      var xpSel = abRectOf(path);
-      var rampSel = (m.ramp === undefined) ? AB_RAMP_DEFAULT : m.ramp;
-      h += '<label class="ab-opt" style="margin-top:6px"><span style="flex:1">Tile every'
-         + '<select data-ab="ramp" style="width:100%;margin-top:3px">'
-         + '<option value="keep"' + (rampSel === 'keep' ? ' selected' : '') + '>'
-         +   'Keep the entity&rsquo;s own (write ' + AB_RAMP_DEFAULT + ' if it has none)</option>'
-         + '<option value="none"' + (rampSel === 'none' ? ' selected' : '') + '>'
-         +   'No ramp &mdash; leave it unset (one tile per 426 units)</option>';
-      for (var ri = 0; ri < AB_RAMP_RATES.length; ri++) {
-        var rr = AB_RAMP_RATES[ri];
-        h += '<option value="' + rr + '"' + (rampSel === rr ? ' selected' : '') + '>'
-           + abRampLabel(xpSel, rr) + '</option>';
-      }
-      h += '</select>'
-         + '<span class="why">' + (xpSel && xpSel.w !== xpSel.h
-              ? 'This texture is ' + xpSel.w + '&times;' + xpSel.h + ', so the rate is aspect-corrected '
-              + 'to fit one undistorted copy.'
-              : 'One copy of the texture per N world units &mdash; this is what sets its scale on the '
-              + 'surface.') + '</span></span></label>'
-         + '<label class="ab-opt" style="margin-top:6px"><span style="flex:1">Bloom mask'
-         + '<input type="number" step="any" min="0" data-ab="bloom" list="abBloomList" '
-         +   'style="width:100%;margin-top:3px" placeholder="leave blank to not write it" value="'
-         +   (m.bloom === 'none' ? '' : (m.bloom === undefined ? AB_BLOOM_DEFAULT : m.bloom)) + '">'
-         + '<datalist id="abBloomList">';
-      for (var bi = 0; bi < AB_BLOOM_VALUES.length; bi++)
-        h += '<option value="' + AB_BLOOM_VALUES[bi] + '">';
-      h += '</datalist>'
-         + '<span class="why">Raises or lowers how emissive this material is. 100 is a good default. '
-         + 'Turn it down for anything already emissive. Leave it blank to leave the entity&rsquo;s '
-         + 'own setting alone.</span></span></label>';
-    }
-    /* Apply needs a single entity whose decl is loaded (it edits that text), and -- for the
-     * renderModelInfo carriers -- an entity whose class can actually wear a material or model. */
-    var selCls  = document.getElementById('fClassname');
-    var clsName = selCls ? (selCls.value || '') : '';
-    var haveEnt = primaryEid >= 0 && !!loaded;
-    var denied  = haveEnt ? abApplyDenied(m.carrier, clsName) : null;
-    var canApply = okAny && haveEnt && !denied;
-    var applyWhy = !okAny  ? 'Nothing to apply this asset to'
-                 : !haveEnt ? 'Select a single entity first'
-                 : denied   ? denied
-                            : 'Write this into the selected entity\'s decl';
-    h += '</div><div style="display:flex;gap:6px">'
-       + '<button class="btn primary" style="flex:1" data-ab-apply="1"' + (canApply ? '' : ' disabled')
-       + ' title="' + abEsc(applyWhy) + '">'
-       + (m.mode === 'modal' ? 'Apply to entity' : 'Apply to selection') + '</button>'
-       /* Allow New Entity in both browser views when the asset type supports it. */
-       + '<button class="btn" data-ab-new="1"' + (newOpts ? '' : ' disabled')
-       + ' title="' + (newOpts ? 'Create a new entity carrying this asset'
-            : 'A ' + abSelType(m) + ' is a property of an entity, not an entity of its own') + '">New entity</button>'
-       + '</div>';
-    /* Sounds are the one type with more than one way to be created, and the three differ only in a
-     * flag their defs already carry -- so this picks the def, it does not write a flag. */
-    if (newOpts && newOpts.length > 1) {
-      var sel = '<label class="ab-opt" style="margin-top:6px"><span style="flex:1">Create as'
-              + '<select data-ab="newvariant" style="width:100%;margin-top:3px">';
-      for (var v = 0; v < newOpts.length; v++)
-        sel += '<option value="' + newOpts[v].id + '">' + newOpts[v].label + '</option>';
-      h += sel + '</select></span></label>';
-    }
-    body.innerHTML = h;
+    var t = abType(m.type) || AB_FAVORITES;
+    var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
+    if (!opts.some(function(opt){ return opt.id === m.carrier; })) m.carrier = opts.length ? opts[0].id : '';
+    var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type);
+    body.innerHTML = abIdentity(m, t) + (opts.length ? abApplyCard(m, opts, reason) : '')
+      + (place ? abPlaceCard(m, place, !opts.length || !!reason) : '') + abReferenceCard(m, t);
     abApplyImage(m);
   }
   /* Paint whatever pixels this mount already has for its selection. Kept separate from
@@ -6735,11 +6859,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!img || !no) return;
     if (m.pvUri) {
       img.onload = function(){ if (dims) dims.textContent = img.naturalWidth + ' x ' + img.naturalHeight; };
-      img.src = m.pvUri; img.style.display = 'block'; no.style.display = 'none';
+      img.src = m.pvUri; img.hidden = false; no.hidden = true;
     } else {
-      img.style.display = 'none'; img.removeAttribute('src');
-      no.style.display = 'flex'; no.textContent = m.pvNote || 'Loading a preview...';
-      if (dims) dims.textContent = '-';
+      img.hidden = true; img.removeAttribute('src');
+      no.hidden = false; no.textContent = m.pvNote || 'Loading a preview...';
+      if (dims) dims.textContent = '';
     }
   }
   function abStatus(m, s) { var e = m.el('pvstatus'); if (e) e.textContent = s || ''; }
@@ -6750,19 +6874,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   /* Drop complete preview data URIs when no view presents them to release strings and pixels. */
   function abForgetPreview(m) {
+    if (abPendingVM && abPendingVM.m === m) abPendingVM = null;
+    if (abPendingNewVM && abPendingNewVM.m === m) abPendingNewVM = null;
     var hadRequest = !!(m.sel || m.pvTimer || m.pvUri);
     abStopPoll(m);
     m.sel = null;
     m.pvUri = null;
     m.pvNote = null;
-    if (hadRequest) post({cmd:'cancelPreview'});
+    clearTimeout(m.kbSelectTimer);
+    abStatus(m, '');
+    if (m.mode === 'modal') document.getElementById('amPath').textContent = 'Nothing selected.';
+    if (hadRequest && abActive === m) post({cmd:'cancelPreview'});
   }
 
   /* Only materials and images have pixel previews; other types skip polling. */
   function abPreviewable(type) { return type === 'material' || type === 'image'; }
 
   function abPreviewKind(m) {
-    var selectedType = abType(abSelType(m));
+    var selectedType = abType(m.type);
     return selectedType ? selectedType.kind : -1;
   }
 
@@ -6774,46 +6903,53 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!m || !m.sel) return;
     abForgetPreview(m);
     m.editorIds = null;
-    abStatus(m, '');
-    abRenderTree(m);
+    abPaintSelection(m);
     abRenderInsp(m);
   }
 
-  function abSelect(m, path) {
+  /* A selection changes only the matching leaves. Keep the current scroll position,
+   * keyboard focus and the rest of a large search result in place. */
+  function abPaintSelection(m) {
+    var tree = m.el('tree');
+    tree.querySelectorAll('[aria-selected="true"]').forEach(function(el) {
+      el.classList.remove('selected'); el.setAttribute('aria-selected','false');
+    });
+    m.rows.forEach(function(r) {
+      if (r.kind !== 'file' || r.path !== m.sel || r.type !== m.type) return;
+      var el = tree.querySelector('[data-row="' + r.index + '"]');
+      el.classList.add('selected'); el.setAttribute('aria-selected','true');
+    });
+  }
+  function abSelect(m, path, type) {
     abForgetPreview(m);
+    if (type !== m.type) m.variant = null;
     m.editorIds = null;
+    m.type = type;
     m.sel = path;
     abActive = m;
     if (m.mode === 'modal') {
       var pe = document.getElementById('amPath');
       if (pe) pe.textContent = path;
     }
-    if (!abPreviewable(abSelType(m))) {
-      /* Modules are worth saying more about than "no preview": the pane is the only place to
-       * explain that this one asset places as BOTH geometry and collision. */
-      m.pvNote = (abSelType(m) === 'module')
-        ? 'A whole SnapMap module. Placed as a prop it brings its own geometry AND its paired '
-          + 'collision, so it is solid. No thumbnail - only materials and images decode to pixels.'
-        : (abSelType(m) === 'bmodel')
-        ? 'Baked brush geometry - a piece of a module, or one of its invisible navmesh/occlusion '
-          + 'brushes. Render-only: it will not be solid.'
-        : 'No preview for this asset type - only materials and images decode to pixels.';
+    if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
+    if (!abPreviewable(m.type)) {
       abStatus(m, '');
-      abRenderTree(m); abRenderInsp(m);
+      abPaintSelection(m); abRenderInsp(m);
       return;
     }
     m.pvNote = 'Loading a preview...';
-    abRenderTree(m); abRenderInsp(m);
+    abPaintSelection(m); abRenderInsp(m);
     abStatus(m, 'Requesting...');
+    if (type === 'material' && !abVtOnly) abRequestKind(AB_KIND_VTONLY);
     abRequestPreview(m, path);
     /* Fetch missing atlas dimensions for aspect-correct tiling; baked and cached
      * rectangles need no request. Unknown dimensions retain the square fallback. */
-    if (abSelType(m) === 'material' && !abRectOf(path)) post({cmd:'materialRect', name: path});
+    if (m.type === 'material' && !abRectOf(path)) post({cmd:'materialRect', name: path});
   }
 
   function onPreviewRequested(d) {
     var m = abActive; if (!m) return;
-    if (!m.sel || d.name !== m.sel || !abPreviewable(abSelType(m))) return;
+    if (!m.sel || d.name !== m.sel || !abPreviewable(m.type)) return;
     if (!d.ok) {
       abStopPoll(m);
       m.pvUri = null;
@@ -6827,8 +6963,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (++m.pvTries > AB_MAX_TRIES) {
         abStopPoll(m);
         m.pvUri = null;
-        m.pvNote = 'No preview for this one. Its pixels live in a shared atlas rather than a texture '
-                 + 'of its own (decals and particles mostly).';
+        m.pvNote = 'No preview for this asset.';
         abStatus(m, 'no preview'); abApplyImage(m);
         return;
       }
@@ -6837,7 +6972,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   function onPreviewImage(d) {
     var m = abActive; if (!m) return;
-    if (!m.sel || d.name !== m.sel || !abPreviewable(abSelType(m))) return;
+    if (!m.sel || d.name !== m.sel || !abPreviewable(m.type)) return;
     if (d.ok && d.uri) {
       abStopPoll(m);
       m.pvUri = d.uri; m.pvNote = null;
@@ -6852,7 +6987,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
      * would be noise. The try budget is what reports a real miss. */
   }
 
-  /* Fetch the selected catalog with its qualifier: atlas-only names for materials
+  /* Fetch an expanded catalog with its qualifier: atlas-only names for materials
    * or bank grouping for sounds. Unvisited rows keep no catalog in memory. */
   var abPinsFetched = 0;
   var abPendingKinds = {};
@@ -6861,19 +6996,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     abPendingKinds[kind] = 1;
     post({cmd:'listAssets', assetKind:kind});
   }
-  function abFetch(m) {
-    var t = abType(m.type);
-    if (!t) return;                       /* pseudo-types (Pinned) have no catalog behind them */
-    abTouchCatalog(m.type);
-    if (!abNames[m.type]) {
-      m.el('cnt').textContent = '...';
-      abRequestKind(t.kind);
-    }
-    if (m.type === 'material' && !abVtOnly) abRequestKind(AB_KIND_VTONLY);
-    if (m.type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
+  function abFetchNames(type) {
+    var t = abType(type);
+    if (!t) return;
+    abTouchCatalog(type);
+    if (!abNames[type]) abRequestKind(t.kind);
   }
-  function abOpenCatalog(m) {
-    abFetch(m);
+  function abFetch(type) {
+    abFetchNames(type);
+    if (type === 'material' && !abVtOnly) abRequestKind(AB_KIND_VTONLY);
+    if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
+  }
+  function abOpenCatalog() {
     /* Pins come from their own file, not a catalog, and are shared by both mounts. */
     if (!abPinsFetched) { abPinsFetched = 1; post({cmd:'pinsLoad'}); }
   }
@@ -6891,12 +7025,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         map[nm.toLowerCase()] = bk;
       }
       abSndBank = map;
-      /* Rebuild the sound tree when bank grouping arrives and reset stale flat-tree folders. */
+      /* Rebuild each source view with the new bank folders. */
       abTrees['sound'] = null;
       abTrees['sound@snapmap'] = null;
       abTrees['sound@campaign'] = null;
-      for (var mb = 0; mb < abMounts.length; mb++)
-        if (abMounts[mb].type === 'sound') { abMounts[mb].dir = ''; abRenderTree(abMounts[mb]); }
+      abMounts.forEach(abRenderTree);
+      abMounts.forEach(function(m){ if (m.type === 'sound') abRenderInsp(m); });
       return;
     }
     if (d.assetKind === AB_KIND_VTONLY) {
@@ -6915,21 +7049,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var merged = abMergeAssetSources(d.names || '', d.campaignNames || '');
     var names = merged.names;
     abCounts[t.id] = names.length;
-    /* A response can arrive after very rapid rail changes pushed its type out of the two-slot
-     * cache. Keep its scalar count but do not resurrect the discarded catalog. */
-    if (!abCatalogResident(t.id)) {
-      for (var stale = 0; stale < abMounts.length; stale++) abRenderRail(abMounts[stale]);
-      return;
-    }
+    abSourceCounts[t.id] = {snapmap:merged.snapCount, campaign:merged.campaignCount};
+    /* A late response still supplies a count after a collapsed folder was evicted. */
+    if (!abCatalogResident(t.id)) { abMounts.forEach(abRenderTree); return; }
     abNames[t.id] = names;
     abSources[t.id] = merged.sources;
     abTrees[t.id] = null;
     abTrees[t.id + '@snapmap'] = null;
     abTrees[t.id + '@campaign'] = null;
-    for (var j = 0; j < abMounts.length; j++) {
-      abRenderRail(abMounts[j]);
-      if (abMounts[j].type === t.id) abRenderTree(abMounts[j]);
-    }
+    abMounts.forEach(abRenderTree);
+    abMounts.forEach(function(m){ if (m.type === t.id) abRenderInsp(m); });
     if (!names.length)
       toast('The game\'s ' + t.label.toLowerCase() + ' list could not be read; restart DOOM. If it persists, use Send feedback.', 'err');
   }
@@ -7153,7 +7282,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var abPendingNewVM = null;      /* {mount, opt, name} while a rect lookup is in flight */
 
   function abNewEntity(m) {
-    var opts = abNewOptions(abSelType(m));
+    var opts = abNewOptions(m.type);
     if (!opts || !m.sel) return;
     /* Refuse a visible selection immediately; the host also checks hover and
      * selection before queueing the native paste action. */
@@ -7164,7 +7293,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var sel = m.el('newvariant');
     var opt = opts[0];
     if (sel) for (var i = 0; i < opts.length; i++) if (opts[i].id === sel.value) opt = opts[i];
-    if (abSelType(m) === 'material' && m.carrier === 'vm') {
+    if (m.type === 'material' && m.carrier === 'vm') {
       /* Same shortcut as abApply: a baked cross-platform entry already knows its rect. */
       var xpn = abRectOf(m.sel);
       if (xpn) { abNewEntityNow(m, opt, m.sel, {w: xpn.w, h: xpn.h, x: xpn.x, y: xpn.y}); return; }
@@ -7175,7 +7304,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     abNewEntityNow(m, opt, m.sel, null);
   }
   function abNewEntityNow(m, opt, name, rect) {
-    var body = neEditBody(abSelType(m), m.carrier, name, rect, neCam(), abVmExtra(m, name));
+    var body = neEditBody(m.type, m.carrier, name, rect, neCam(), abVmExtra(m, name));
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than
      * arriving as a bare class name among however many others share that class. */
     var leaf = name.slice(name.lastIndexOf('/') + 1);
@@ -7204,23 +7333,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     for (var i = 0; i < abMounts.length; i++) abRenderInsp(abMounts[i]);
   }
 
-  /* An open modal owns arrows; document-level handlers must not navigate hidden lists. */
   function assetModalOpen() { return dialogs.isOpen(document.getElementById('assetModal')); }
-
-  document.addEventListener('keydown', function(e){
-    var m = abKeyMount();
-    if (m) abOnKey(m, e);
-  });
-
   var amOverlay = document.getElementById('assetModal');
   function abOpenModal() {
-    var nameEl = document.getElementById('fDisplayname');
-    var label = nameEl && nameEl.value ? nameEl.value : ('entity ' + primaryEid);
-    document.getElementById('amFor').textContent = 'for ' + label;
+    abModalMount.matches = primaryEid >= 0;
+    abUpdateSelection(abModalMount);
     document.getElementById('amPath').textContent = abModalMount.sel || 'Nothing selected.';
     dialogs.open(amOverlay, {onEscape: abCloseModal, focus: abModalMount.el('q')});
+    queueSplitConstrain();
     abActive = abModalMount;
-    abOpenCatalog(abModalMount);
+    abOpenCatalog();
     abSyncSoundSession();   /* the modal is the browser too -- same mode, same one decision */
   }
   function abCloseModal() {

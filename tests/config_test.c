@@ -1295,6 +1295,13 @@ static void test_shared_interface_uses_registered_config_service(void)
     CHECK(iface && iface->vtbl && iface->vtbl->config_set_json);
     if (iface && iface->vtbl && iface->vtbl->config_get_json &&
         iface->vtbl->config_set_json) {
+        CHECK(iface_get(iface, "assets.tab_split", value, sizeof value, NULL) == 3);
+        CHECK(strcmp(value, "0.4") == 0);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.tab_split", "0.625") == SH_CONFIG_SET_PERSISTED);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.modal_split", "0.3") == SH_CONFIG_SET_PERSISTED);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.tab_split", "1.1") == SH_CONFIG_SET_REJECTED);
+        CHECK(iface_get(iface, "assets.tab_split", value, sizeof value, NULL) == 5);
+        CHECK(strcmp(value, "0.625") == 0);
         CHECK(iface_get(iface, "theme", value, sizeof value, &flags) == 7);
         CHECK(strcmp(value, "\"light\"") == 0);
         CHECK(flags == 0);

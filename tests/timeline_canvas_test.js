@@ -321,8 +321,8 @@ function openOnCanvas(eid, json) {
         'the page loads the canvas module before its own script');
   const embed = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'embed-page.ps1'), 'utf8');
   check(/'timeline_canvas\.js'\)/.test(embed), 'embed-page.ps1 bundles timeline_canvas.js into the DLL page');
-  check((page.match(/class="pane-splitter"/g) || []).length === 4 && between(page, 'id="tlEditor"', 'id="panel-mods"').indexOf('pane-splitter') < 0,
-        'the inspector drawer is not a pane splitter; the page keeps four');
+  check(between(page, 'id="tlEditor"', 'id="panel-mods"').indexOf('pane-splitter') < 0,
+        'the timeline inspector drawer has no pane splitter');
   for (const id of ['tlUndoBtn', 'tlRedoBtn', 'tlSnapBtn', 'tlLayoutBtn', 'tlFitBtn', 'tlInspectorBtn', 'tlCanvas', 'tlWorld', 'tlOverlay', 'tlMarquee', 'tlInspSplitter', 'tlInspector', 'tlBody', 'tlInspFoot'])
     check(page.indexOf('id="' + id + '"') > 0, 'the editor has #' + id);
   check(page.indexOf('class="ev-del icon-button"') < 0, 'top-right X delete button removed from Event Call inspector');
