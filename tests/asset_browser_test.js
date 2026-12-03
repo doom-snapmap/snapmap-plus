@@ -330,14 +330,9 @@ tab.sel = 'another/tile'; sandbox.abIdsPending = {mount:tab,tile:'volume/blockin
 sandbox.abEditorIdsResult(editorReply);
 assert(!sandbox.abEditorBindings(tab,tab.sel).includes('blockDemons'));
 
-/* Multi-source (SnapMap + Campaign) indexing, deduplication, filtering, and native("...") formatting. */
+/* Multi-source (SnapMap + Campaign) indexing, deduplication, and filtering. */
 check(sandbox.abType('animation') && sandbox.abType('animation').kind === 19,
   'Animations catalog (SH_ASSET_ANIMATION = 19) is not registered in AB_TYPES');
-check(sandbox.abNativePath('models/monsters/cyberdemon/cyberdemon.md6') ===
-      'native("models/monsters/cyberdemon/cyberdemon.md6")',
-  'abNativePath did not wrap the asset path in native("...")');
-check(sandbox.abNativePath('weird\\"path') === 'native("weird\\\\\\"path")',
-  'abNativePath did not escape backslashes and quotes');
 
 const merged = sandbox.abMergeAssetSources(
   'models/snap/crate.lwo\nmodels/shared/Door.lwo\nmodels/snap/crate.lwo\n',
@@ -469,7 +464,8 @@ for (const type of ['animation','decal','image','perk','projectile','snapDef','s
   details = inspect(tab,type,'example/path');
   assert(!/data-ab-apply|data-ab-new|ab-card ab-(apply|place)/.test(details),type);
   assert(details.includes('ab-card ab-reference') && details.includes(sandbox.abType(type).guide));
-  assert(details.includes(type === 'snapDef' ? 'Show property IDs' : 'native()'));
+  assert(details.includes(type === 'snapDef' ? 'Show property IDs' : 'title="Copy path"'));
+  assert(!details.includes('native()'));
 }
 assert.match(inspect(tab,'module','geometry/room.bmodel'),/Geometry only\. This piece/);
 assert.match(inspect(tab,'module','maps/modules/palettes/mega_blessed/hell/room.bmodel'),/Includes the room geometry and its collision shape/);

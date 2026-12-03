@@ -5973,10 +5973,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return false;
   }
 
-  /* Format an installed asset path for mod decls and scripts: native("..."). */
-  function abNativePath(path) {
-    return 'native("' + String(path || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '")';
-  }
   /* Source pack for a catalog item ('snapmap' or 'campaign'). Defaults to 'snapmap'. */
   function abSourceOf(type, name) {
     var map = abSources[type];
@@ -6764,8 +6760,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       + (t.guide ? '<p class="ab-description">' + t.guide + '</p>' : '')
       + '<div class="ab-pathrow"><input type="text" readonly data-ab="path" aria-label="Asset path" value="' + abEsc(path) + '">'
       + (type === 'snapDef' ? '<button class="btn" data-copy="' + abEsc(path) + '">Copy editor ID</button>'
-        : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy path">' + iconSvg('copy') + ' Copy</button>'
-        + '<button class="btn" data-copy="' + abEsc(abNativePath(path)) + '" title="Copy as native(&quot;...&quot;)">native()</button>')
+        : '<button class="btn" data-copy="' + abEsc(path) + '" title="Copy path">' + iconSvg('copy') + ' Copy</button>')
       + '</div>' + (type === 'snapDef' ? abEditorBindings(m, path) : '') + '</section>';
   }
   function abMappingFields(m) {
