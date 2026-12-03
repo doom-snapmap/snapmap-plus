@@ -1,6 +1,7 @@
 /* Asset Workbench backend: decl text and registered stage actions over the installed archives, behind the
- * ext 41 `assets` interface slot. Every read is bounded and read-only. A Workbench stage adds its actions in
- * its own asset_stage_<id>.c (see STAGE_CONTRACT.md); this header and asset_inspect.c stay unchanged. */
+ * ext 41 `assets` interface slot. Every read is bounded and read-only; the two export ops (asset_export.h) are
+ * the slot's only writers. A Workbench stage adds its actions in its own asset_stage_<id>.c (see
+ * STAGE_CONTRACT.md); this header and asset_inspect.c stay unchanged. */
 #ifndef BACKEND_ASSET_INSPECT_H
 #define BACKEND_ASSET_INSPECT_H
 

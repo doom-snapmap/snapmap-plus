@@ -277,10 +277,15 @@ static void write_archives(void)
     n = build_bimage(bim, 2, 1, 1, 3, cube, 6);
     unsigned long long cubeAt = add(g_res, &g_resLen, bim, n); unsigned cubeLen = (unsigned)n;
 
-    /* An unsupported format (BC6H = 24 here) and a record that is not a bimage at all. */
+    /* An unsupported format (25 here) and a record that is not a bimage at all. */
     mip_t odd[1] = { { 0, 0, 4, 4, RED_BC1, 8 } };
-    n = build_bimage(bim, 0, 4, 4, 24, odd, 1);
+    n = build_bimage(bim, 0, 4, 4, 25, odd, 1);
     unsigned long long oddAt = add(g_res, &g_resLen, bim, n); unsigned oddLen = (unsigned)n;
+    /* BC4 (format 24): one block, endpoints 200 and 40, every index 0 -> grey 200. */
+    static const unsigned char GREY_BC4[8] = { 200, 40, 0, 0, 0, 0, 0, 0 };
+    mip_t bc4[1] = { { 0, 0, 4, 4, GREY_BC4, 8 } };
+    n = build_bimage(bim, 0, 4, 4, 24, bc4, 1);
+    unsigned long long bc4At = add(g_res, &g_resLen, bim, n); unsigned bc4Len = (unsigned)n;
 
     mip_t hole[1] = { { 0, 0, 2, 1, HOLE_L8A8, 4 } };
     n = build_bimage(bim, 0, 2, 1, 6, hole, 1);
@@ -301,6 +306,7 @@ static void write_archives(void)
         { "image", "textures/test/sky_cube", cubeAt, cubeLen, cubeLen, 0 },
         { "image", "textures/test/big_sheet", bigAt, bigLen, bigLen, 0 },
         { "image", "textures/test/odd", oddAt, oddLen, oddLen, 0 },
+        { "image", "textures/test/bc4", bc4At, bc4Len, bc4Len, 0 },
         { "image", "textures/test/notbimage", anyAt, 1, 1, 0 },
         { "image", "textures/test/empty", endAt, 0, 0, 0 },
         { "decalatlas", "textures/decals/hole.tga", holeAt, holeLen, holeLen, 0 },
@@ -389,7 +395,10 @@ static void check_meta(void)
           strstr(out, "\"mips\":[{\"level\":0,\"w\":1,\"h\":1,\"bytes\":4}]"));
     sh_iface_text_free(out);
     out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/odd", "meta", "{}", &ok);
-    CHECK(ok && out && strstr(out, "\"decodable\":false") && strstr(out, "\"formatName\":\"\"") && strstr(out, "\"format\":24"));
+    CHECK(ok && out && strstr(out, "\"decodable\":false") && strstr(out, "\"formatName\":\"\"") && strstr(out, "\"format\":25"));
+    sh_iface_text_free(out);
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/bc4", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"decodable\":true") && strstr(out, "\"formatName\":\"BC4\"") && strstr(out, "\"format\":24"));
     sh_iface_text_free(out);
     out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/notbimage", "meta", "{}", &ok);
     CHECK(ok && out && strstr(out, "\"bimage\":false") && !strstr(out, "\"width\""));
@@ -429,6 +438,16 @@ static void check_channel(void)
         for (int i = 0; i < 8; ++i)
             CHECK(px[i * 4] == WALL_L0[i * 4] && px[i * 4 + 1] == WALL_L0[i * 4 + 1] && px[i * 4 + 2] == WALL_L0[i * 4 + 2] && px[i * 4 + 3] == 255);
     }
+    free(px);
+    sh_iface_text_free(out);
+
+    /* BC4 decodes as grey: the one channel in red, green and blue, opaque. */
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/bc4", "channel", "{\"channel\":\"full\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"formatName\":\"BC4\""));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 4 && h == 4);
+    if (px && w == 4 && h == 4)
+        for (int i = 0; i < 16; ++i) CHECK(px[i * 4] == 200 && px[i * 4 + 1] == 200 && px[i * 4 + 2] == 200 && px[i * 4 + 3] == 255);
     free(px);
     sh_iface_text_free(out);
 

@@ -228,6 +228,15 @@
     background: var(--panel2); border-right: 1px solid var(--border2); user-select: none; -webkit-user-select: none; }
   .ab-decl-text { flex: 1 0 auto; color: var(--text); outline: none; }
   .ab-decl-text:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+/* Asset Workbench: export */
+  .ab-tree .ab-folder-head .ab-export-quick { display: none; align-items: center; justify-content: center; width: 18px; height: 20px; flex: none;
+    padding: 0; background: transparent; border: 0; border-radius: 3px; color: var(--muted); cursor: pointer; }
+  .ab-tree .ab-folder-head .ab-export-quick .ui-icon { width: 13px; height: 13px; }
+  .ab-tree .ab-folder-head:hover .ab-export-quick, .ab-tree .ab-folder-head:focus-within .ab-export-quick,
+  .ab-tree:focus-within .kb .ab-export-quick, .ab-tree .ab-export-quick[aria-expanded="true"] { display: inline-flex; }
+  .ab-tree .ab-folder-head .ab-export-quick:hover { background: var(--border); color: var(--text); }
+  .menu-popup.ab-export-menu { position: fixed; top: 0; left: 0; min-width: 200px; max-width: calc(100vw - 8px); border-radius: 6px; }
+  .menu-popup.ab-export-menu button { white-space: nowrap; }
 /* Asset Workbench stage: material */
   .ab-material-stage { overflow: hidden; }
   .ab-material-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; cursor: grab; touch-action: none; }
@@ -284,7 +293,6 @@
   .ab-model-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .ab-model-hits .ab-description, .ab-model-list .ab-description { padding: 4px 6px; }
 /* Asset Workbench stage: audio */
-  .ab-workbench .ab-summary .ab-audition { display: none; }
   .ab-stage-tools .ab-audio-variant { max-width: 210px; min-width: 0; }
   .ab-stage-tools .ab-audio-btn { display: inline-flex; align-items: center; gap: 5px; }
   .ab-audio-btn .ui-icon { width: 13px; height: 13px; }

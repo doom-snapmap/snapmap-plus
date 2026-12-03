@@ -1,9 +1,10 @@
 /* rawmap_picker.h -- the file types the File menu's rawmap dialogs offer, free of window state
  * (tests/rawmap_picker_test.cpp). A rawmap is a .json (the map alone) or a .zip export (the map and every mod it
  * uses, modexport.c); Load lists both, and Save As offers .zip first when the open map uses a mod. The Prefabs
- * tab's Export (always a ZIP of <name>.json and its mods, backend/prefab_mods.c) and Import use the same dialogs.
- * Each dialog opens in its last folder, kept in config.json under folder_config_key; without one the prefab dialogs
- * open in Downloads and the rawmap dialogs in %LOCALAPPDATA%\snapmap-plus. */
+ * tab's Export (always a ZIP of <name>.json and its mods, backend/prefab_mods.c) and Import use the same dialogs, and
+ * the Assets tab's Export names the one file type it writes (for_asset_export). Each dialog opens in its last folder,
+ * kept in config.json under folder_config_key; without one the prefab and asset export dialogs open in Downloads and
+ * the rawmap dialogs in %LOCALAPPDATA%\snapmap-plus. */
 #ifndef SNAPMAP_PLUS_RAWMAP_PICKER_H
 #define SNAPMAP_PLUS_RAWMAP_PICKER_H
 
@@ -80,7 +81,7 @@ inline int map_mods_from_status(const char *status_json)
 }
 
 /* The dialogs, as the host numbers them. */
-enum { KIND_RAWMAP_LOAD = 0, KIND_RAWMAP_SAVE = 1, KIND_PREFAB_EXPORT = 2, KIND_PREFAB_IMPORT = 3 };
+enum { KIND_RAWMAP_LOAD = 0, KIND_RAWMAP_SAVE = 1, KIND_PREFAB_EXPORT = 2, KIND_PREFAB_IMPORT = 3, KIND_ASSET_EXPORT = 4 };
 enum { FOLDER_RAWMAPS = 0, FOLDER_DOWNLOADS = 1 };
 
 inline const char *folder_config_key(int kind)
@@ -90,6 +91,7 @@ inline const char *folder_config_key(int kind)
     case KIND_RAWMAP_SAVE:   return "dialogs.rawmap_save";
     case KIND_PREFAB_EXPORT: return "dialogs.prefab_export";
     case KIND_PREFAB_IMPORT: return "dialogs.prefab_import";
+    case KIND_ASSET_EXPORT:  return "dialogs.asset_export";
     }
     return nullptr;
 }
@@ -97,7 +99,38 @@ inline const char *folder_config_key(int kind)
 /* Where a dialog opens before it has a kept folder. */
 inline int default_folder(int kind)
 {
-    return (kind == KIND_PREFAB_EXPORT || kind == KIND_PREFAB_IMPORT) ? FOLDER_DOWNLOADS : FOLDER_RAWMAPS;
+    return (kind == KIND_PREFAB_EXPORT || kind == KIND_PREFAB_IMPORT || kind == KIND_ASSET_EXPORT) ? FOLDER_DOWNLOADS
+                                                                                                  : FOLDER_RAWMAPS;
+}
+
+/* The Assets tab's Export (save): the type of the file the exporter names (`ext` without its dot, as the backend's
+ * plan gives it), then All files. An extension with no entry offers All files alone. */
+static const file_type kAssetTypes[] = {
+    { L"glTF binary (*.glb)", L"*.glb" },          { L"PNG image (*.png)", L"*.png" },
+    { L"WAV audio (*.wav)", L"*.wav" },            { L"Decl text (*.decl)", L"*.decl" },
+    { L"Wwise media (*.wem)", L"*.wem" },          { L"DOOM image (*.bimage)", L"*.bimage" },
+    { L"DOOM static model (*.lwo)", L"*.lwo" },    { L"DOOM brush model (*.bmodel)", L"*.bmodel" },
+    { L"DOOM mesh (*.md6mesh)", L"*.md6mesh" },    { L"DOOM skeleton (*.md6skl)", L"*.md6skl" },
+    { L"DOOM animation (*.md6anim)", L"*.md6anim" }, { L"DOOM clip model (*.cm)", L"*.cm" },
+    { L"DOOM Flash movie (*.bswf)", L"*.bswf" },   { L"Bink video (*.bik)", L"*.bik" },
+};
+inline choice for_asset_export(const wchar_t *ext)
+{
+    choice c;
+    memset(&c, 0, sizeof c);
+    for (unsigned i = 0; ext && i < sizeof kAssetTypes / sizeof kAssetTypes[0]; i++)
+        if (_wcsicmp(kAssetTypes[i].pattern + 2, ext) == 0) { c.types[c.count++] = kAssetTypes[i]; break; }
+    c.types[c.count++] = kAll;
+    c.extension = ext && *ext ? ext : nullptr;
+    return c;
+}
+
+/* The extension of a file name, without its dot ("" when it has none). */
+inline std::wstring extension_of(const std::wstring &name)
+{
+    size_t dot = name.find_last_of(L'.'), cut = name.find_last_of(L"\\/");
+    if (dot == std::wstring::npos || (cut != std::wstring::npos && dot < cut) || dot + 1 == name.size()) return std::wstring();
+    return name.substr(dot + 1);
 }
 
 /* The folder part of a picked file's path ("" when it has none); a drive

@@ -2365,6 +2365,337 @@ static void ui_asset_finish()
     for (const UiAssetJob &job : done) ui_post_asset_result(job);
 }
 
+/* Asset export (exportAsset / exportAssetFolder -> exportAssetStarted, exportAssetProgress, exportAssetResult). One
+ * worker at a time, on its own 8 MB stack: it asks the ext 41 slot for the file name the export writes (the plan),
+ * opens the Save dialog (one file) or the folder picker (OBJ + MTL, channels, every variant, folders) in its own
+ * apartment, then runs the export -- a folder in slices of SH_EXPORT_FOLDER_SLICE names, so progress reaches the page
+ * between slices. Its messages queue here and the think loop posts them, keeping the chosen folder for the next open
+ * (dialogs.asset_export). The slot writes only under the chosen file or folder (asset_export.c). */
+struct UiExportJob {
+    bool folder = false;          /* a folder export (exportAssetFolder) */
+    int kind = 0, variant = 0;
+    std::string name, format;     /* exportAsset: the asset and its format; exportAssetFolder: the prefix and mode */
+    std::wstring label;           /* what the dialog title and the messages call it */
+    std::wstring start_dir;       /* where the dialog opens */
+};
+struct UiExportMsg {
+    std::wstring json;
+    std::wstring keep_dir;        /* nonempty: keep this folder for the dialog's next open */
+};
+static SRWLOCK g_export_lock = SRWLOCK_INIT;
+static std::vector<UiExportMsg> g_export_msgs;     /* guarded by g_export_lock */
+static volatile LONG g_export_busy = 0;
+static volatile LONG g_export_ready = 0;
+#define SH_EXPORT_FOLDER_MAX_HOST 200000          /* asset_export.h SH_EXPORT_FOLDER_MAX */
+#define SH_EXPORT_FOLDER_SLICE_HOST 64            /* asset_export.h SH_EXPORT_FOLDER_SLICE */
+#define SH_EXPORT_ERRORS_HOST 64                  /* asset_export.h SH_EXPORT_ERRORS_MAX */
+
+static void ui_export_queue(const std::wstring &json, const std::wstring &keep_dir = std::wstring())
+{
+    UiExportMsg m;
+    m.json = json;
+    m.keep_dir = keep_dir;
+    AcquireSRWLockExclusive(&g_export_lock);
+    g_export_msgs.push_back(std::move(m));
+    ReleaseSRWLockExclusive(&g_export_lock);
+    InterlockedExchange(&g_export_ready, 1);
+}
+
+static std::wstring ui_export_q(const std::string &utf8)   /* a JSON string value, quotes included */
+{
+    return L"\"" + sh_webview_json::escape_wide(utf8.c_str()) + L"\"";
+}
+static std::wstring ui_export_qw(const std::wstring &wide)
+{
+    return ui_export_q(sh_webview_json::to_utf8(wide));
+}
+
+static void ui_export_fail(const wchar_t *op, const std::string &message)
+{
+    ui_export_queue(std::wstring(L"{\"kind\":\"exportAssetResult\",\"op\":\"") + op + L"\",\"ok\":false,\"message\":"
+                    + ui_export_q(message.empty() ? std::string("The export did not finish.") : message) + L"}");
+}
+
+/* The Save dialog (one file of the plan's type, proposed by name) or the folder picker. Export worker thread, in an
+ * apartment of its own; false when cancelled. */
+static bool ui_export_pick(bool folder, const std::wstring &title, const std::wstring &file_name,
+                           const std::wstring &start_dir, std::wstring &out_path)
+{
+    out_path.clear();
+    IFileDialog *dlg = nullptr;
+    HRESULT hr = CoCreateInstance(folder ? CLSID_FileOpenDialog : CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&dlg));
+    if (FAILED(hr) || !dlg) return false;
+    std::wstring ext;
+    if (!folder) {
+        ext = sh_rawmap_picker::extension_of(file_name);
+        const sh_rawmap_picker::choice pick = sh_rawmap_picker::for_asset_export(ext.c_str());
+        COMDLG_FILTERSPEC filters[4];
+        for (unsigned i = 0; i < pick.count; ++i) { filters[i].pszName = pick.types[i].label; filters[i].pszSpec = pick.types[i].pattern; }
+        dlg->SetFileTypes(pick.count, filters);
+        dlg->SetFileTypeIndex(1);
+        if (pick.extension) dlg->SetDefaultExtension(pick.extension);
+        if (!file_name.empty()) dlg->SetFileName(file_name.c_str());
+    }
+    dlg->SetTitle(title.c_str());
+    {
+        FILEOPENDIALOGOPTIONS opt = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opt)))
+            dlg->SetOptions(opt | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT |
+                            (folder ? FOS_PICKFOLDERS | FOS_PATHMUSTEXIST : FOS_OVERWRITEPROMPT));
+    }
+    {
+        static const GUID kAssetExportGuid =
+            { 0x3e6f1b52, 0x8a4d, 0x4c19, { 0xb2, 0x7e, 0x51, 0x0d, 0x9c, 0x43, 0xa6, 0x18 } };
+        dlg->SetClientGuid(kAssetExportGuid);
+    }
+    if (!start_dir.empty()) {
+        IShellItem *dir = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(start_dir.c_str(), nullptr, IID_PPV_ARGS(&dir))) && dir) {
+            dlg->SetDefaultFolder(dir);
+            dlg->SetFolder(dir);
+            dir->Release();
+        }
+    }
+    if (SUCCEEDED(dlg->Show(g_hwnd))) {
+        IShellItem *item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR wide = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &wide)) && wide) { out_path = wide; CoTaskMemFree(wide); }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return !out_path.empty();
+}
+
+/* One slot call; `out` gets the answer or the slot's sentence. */
+static bool ui_export_call(int op, const UiExportJob &job, const std::string &args, std::string &out)
+{
+    sh_assets_call call = {};
+    call.op = op;
+    call.kind = job.kind;
+    call.name = job.name.c_str();
+    call.stage = "";
+    call.action = job.format.c_str();
+    call.args = args.c_str();
+    bool ok = g_iface->vtbl->assets(g_iface, &call) != 0;
+    out = call.out ? call.out : "";
+    ui_free_text(call.out);
+    return ok;
+}
+
+/* A whole number field of the slot's answer (-1 when absent). */
+static long long ui_export_num(const std::string &json, const char *key)
+{
+    std::string k = std::string("\"") + key + "\":";
+    size_t at = json.find(k);
+    if (at == std::string::npos) return -1;
+    return _strtoi64(json.c_str() + at + k.size(), nullptr, 10);
+}
+/* A string field of the plan, read through the page message parser. */
+static std::wstring ui_export_str(const std::string &json, const wchar_t *key)
+{
+    std::wstring v;
+    sh_webview_json::get_string(ui_widen(json.c_str()), key, v);
+    return v;
+}
+/* The objects of the answer's "errors" array, without the brackets ("" when empty). */
+static std::string ui_export_errors(const std::string &json)
+{
+    size_t at = json.rfind("\"errors\":[");
+    if (at == std::string::npos) return std::string();
+    at += 10;
+    size_t end = json.rfind(']');
+    if (end == std::string::npos || end < at) return std::string();
+    return json.substr(at, end - at);
+}
+
+static void ui_export_one(const UiExportJob &job)
+{
+    std::string plan, out;
+    char vbuf[32];
+    sprintf_s(vbuf, "%d", job.variant);
+    if (!ui_export_call(SH_ASSETS_EXPORT, job, std::string("{\"plan\":true,\"variant\":") + vbuf + "}", plan)) {
+        ui_export_fail(L"asset", plan);
+        return;
+    }
+    const bool folder = plan.find("\"folder\":true") != std::string::npos;
+    const std::wstring file_name = ui_export_str(plan, L"fileName");
+    std::wstring picked;
+    if (!ui_export_pick(folder, folder ? L"Export " + job.label + L" into a folder" : L"Export " + job.label,
+                        file_name, job.start_dir, picked)) {
+        ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"asset\",\"cancelled\":true}");
+        return;
+    }
+    const std::wstring keep = folder ? picked : sh_rawmap_picker::folder_of(picked);
+    ui_export_queue(L"{\"kind\":\"exportAssetStarted\",\"op\":\"asset\",\"message\":"
+                    + ui_export_qw(L"Exporting " + (file_name.empty() ? job.label : file_name) + L"...") + L"}", keep);
+
+    const std::string p8 = sh_webview_json::to_utf8(picked);
+    std::string args = "{\"path\":\"" + sh_webview_json::escape_utf8(p8) + "\",\"variant\":" + vbuf + "}";
+    if (!ui_export_call(SH_ASSETS_EXPORT, job, args, out)) { ui_export_fail(L"asset", out); return; }
+    long long count = ui_export_num(out, "count");
+    std::wstring msg;
+    if (folder) {
+        msg = L"Exported " + std::to_wstring(count < 0 ? 0 : count) + (count == 1 ? L" file" : L" files") + L" to " + picked + L".";
+    } else {
+        size_t cut = picked.find_last_of(L"\\/");
+        msg = L"Exported " + (cut == std::wstring::npos ? picked : picked.substr(cut + 1)) + L".";
+    }
+    ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"asset\",\"ok\":true,\"message\":" + ui_export_qw(msg)
+                    + L",\"path\":" + ui_export_qw(picked) + L",\"exported\":" + std::to_wstring(count < 0 ? 0 : count) + L"}");
+}
+
+static void ui_export_folder(const UiExportJob &job)
+{
+    std::wstring dir;
+    if (!ui_export_pick(true, L"Export " + job.label + L" into a folder", std::wstring(), job.start_dir, dir)) {
+        ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"folder\",\"cancelled\":true}");
+        return;
+    }
+    ui_export_queue(L"{\"kind\":\"exportAssetStarted\",\"op\":\"folder\",\"message\":"
+                    + ui_export_qw(L"Exporting " + job.label + L"...") + L"}", dir);
+
+    const std::string d8 = "\"" + sh_webview_json::escape_utf8(sh_webview_json::to_utf8(dir)) + "\"";
+    long long start = 0, total = -1, exported = 0, skipped = 0, failed = 0;
+    int nerr = 0;
+    std::string errors, out;
+    for (int guard = 0; guard <= SH_EXPORT_FOLDER_MAX_HOST / SH_EXPORT_FOLDER_SLICE_HOST + 1; ++guard) {
+        char head[96];
+        sprintf_s(head, "{\"start\":%lld,\"count\":%d,\"dir\":", start, SH_EXPORT_FOLDER_SLICE_HOST);
+        if (!ui_export_call(SH_ASSETS_EXPORT_FOLDER, job, head + d8 + "}", out)) {
+            if (total < 0) { ui_export_fail(L"folder", out); return; }
+            failed += total - start;   /* the rest did not run */
+            std::string why = out.empty() ? std::string("The export stopped.") : out;
+            if (nerr < SH_EXPORT_ERRORS_HOST) {
+                if (nerr++) errors += ",";
+                errors += "{\"name\":\"" + sh_webview_json::escape_utf8(job.name) + "\",\"skipped\":false,\"why\":\""
+                        + sh_webview_json::escape_utf8(why) + "\"}";
+            }
+            break;
+        }
+        long long t = ui_export_num(out, "total"), next = ui_export_num(out, "next");
+        if (t < 0 || next < start) { ui_export_fail(L"folder", "The export answered in a form this build does not read."); return; }
+        total = t;
+        long long e = ui_export_num(out, "exported"), s = ui_export_num(out, "skipped"), f = ui_export_num(out, "failed");
+        exported += e > 0 ? e : 0; skipped += s > 0 ? s : 0; failed += f > 0 ? f : 0;
+        /* Keep the first SH_EXPORT_ERRORS_HOST reasons across slices. */
+        std::string slice = ui_export_errors(out);
+        for (size_t i = 0; i < slice.size() && nerr < SH_EXPORT_ERRORS_HOST;) {
+            size_t open = slice.find('{', i);
+            if (open == std::string::npos) break;
+            /* An error object holds strings only; scan to its closing brace outside a string. */
+            bool in = false;
+            size_t j = open;
+            for (; j < slice.size(); ++j) {
+                char c = slice[j];
+                if (in) { if (c == '\\') ++j; else if (c == '"') in = false; }
+                else if (c == '"') in = true;
+                else if (c == '}') break;
+            }
+            if (j >= slice.size()) break;
+            if (nerr++) errors += ",";
+            errors += slice.substr(open, j + 1 - open);
+            i = j + 1;
+        }
+        start = next;
+        if (start >= total) break;
+        ui_export_queue(L"{\"kind\":\"exportAssetProgress\",\"op\":\"folder\",\"done\":" + std::to_wstring(start)
+                        + L",\"total\":" + std::to_wstring(total) + L"}");
+    }
+    if (total < 0) total = 0;
+    std::wstring msg;
+    if (!total) msg = L"There was nothing to export in " + job.label + L".";
+    else {
+        msg = L"Exported " + std::to_wstring(exported) + L" of " + std::to_wstring(total) + L" to " + dir;
+        if (skipped) msg += L"; " + std::to_wstring(skipped) + L" skipped";
+        if (failed) msg += L"; " + std::to_wstring(failed) + L" failed";
+        msg += L".";
+    }
+    ui_export_queue(L"{\"kind\":\"exportAssetResult\",\"op\":\"folder\",\"ok\":true,\"message\":" + ui_export_qw(msg)
+                    + L",\"outDir\":" + ui_export_qw(dir) + L",\"total\":" + std::to_wstring(total)
+                    + L",\"exported\":" + std::to_wstring(exported) + L",\"skipped\":" + std::to_wstring(skipped)
+                    + L",\"failed\":" + std::to_wstring(failed) + L",\"errors\":[" + ui_widen(errors.c_str()) + L"]}");
+}
+
+static DWORD WINAPI export_thread(LPVOID param)
+{
+    UiExportJob *job = (UiExportJob *)param;
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (job->folder) ui_export_folder(*job);
+    else ui_export_one(*job);
+    if (SUCCEEDED(init)) CoUninitialize();
+    delete job;
+    InterlockedExchange(&g_export_busy, 0);
+    return 0;
+}
+
+/* exportAsset / exportAssetFolder from the page. UI thread. */
+static void ui_begin_export(const std::wstring &json, bool folder)
+{
+    const wchar_t *op = folder ? L"folder" : L"asset";
+    if (!SH_IFACE_HAS_SLOT(g_iface, assets)) { ui_export_fail(op, "This build of Snapmap+ cannot export assets."); return; }
+    if (InterlockedCompareExchange(&g_pick_busy, 0, 0) != 0 || InterlockedExchange(&g_export_busy, 1) != 0) {
+        ui_post_json((std::wstring(L"{\"kind\":\"exportAssetResult\",\"op\":\"") + op
+                      + L"\",\"ok\":false,\"message\":\"An export or file dialog is already open.\"}").c_str());
+        return;
+    }
+    UiExportJob *job = new UiExportJob();
+    std::wstring name, format, type;
+    job->folder = folder;
+    sh_webview_json::get_int(json, L"assetKind", &job->kind);
+    sh_webview_json::get_string(json, L"type", type);
+    if (folder) {
+        sh_webview_json::get_string(json, L"prefix", name);
+        sh_webview_json::get_string(json, L"mode", format);
+        job->label = name.empty() ? (type.empty() ? std::wstring(L"this category") : type) : name;
+    } else {
+        sh_webview_json::get_string(json, L"name", name);
+        sh_webview_json::get_string(json, L"format", format);
+        sh_webview_json::get_int(json, L"variant", &job->variant);
+        if (job->variant < 0) job->variant = 0;
+        size_t cut = name.find_last_of(L'/');
+        job->label = cut == std::wstring::npos ? name : name.substr(cut + 1);
+    }
+    job->name = sh_webview_json::to_utf8(name);
+    job->format = sh_webview_json::to_utf8(format);
+    job->start_dir = ui_pick_start_folder(sh_rawmap_picker::KIND_ASSET_EXPORT);
+    if (!folder && job->name.empty()) {
+        delete job;
+        InterlockedExchange(&g_export_busy, 0);
+        ui_export_fail(op, "Select an asset to export first.");
+        return;
+    }
+    HANDLE h = CreateThread(nullptr, 8u << 20, export_thread, job, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) {
+        delete job;
+        InterlockedExchange(&g_export_busy, 0);
+        ui_export_fail(op, "Snapmap+ could not start the export.");
+        return;
+    }
+    CloseHandle(h);
+}
+
+/* Queued export messages, posted from the UI thread; a chosen folder is kept for the dialog's next open. */
+static void ui_export_finish()
+{
+    std::vector<UiExportMsg> msgs;
+    InterlockedExchange(&g_export_ready, 0);
+    AcquireSRWLockExclusive(&g_export_lock);
+    msgs.swap(g_export_msgs);
+    ReleaseSRWLockExclusive(&g_export_lock);
+    for (const UiExportMsg &m : msgs) {
+        if (!m.keep_dir.empty() && g_iface && g_iface->vtbl && g_iface->vtbl->config_set_json) {
+            const char *key = sh_rawmap_picker::folder_config_key(sh_rawmap_picker::KIND_ASSET_EXPORT);
+            std::string value = sh_rawmap_picker::folder_to_config(m.keep_dir);
+            if (g_iface->vtbl->config_set_json(g_iface, key, value.c_str()) == SH_CONFIG_SET_REJECTED)
+                ui_logp("dialogs: could not keep the folder for %s", key);
+        }
+        ui_post_json(m.json.c_str());
+    }
+}
+
 /* Send the static event catalog and argument schemas for client-side filtering. */
 static void ui_send_events()
 {
@@ -4145,6 +4476,8 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 ui_send_asset_list(akind);
             } else if (cmd == L"assetRequest") {
                 ui_asset_request(json);
+            } else if (cmd == L"exportAsset" || cmd == L"exportAssetFolder") {
+                ui_begin_export(json, cmd == L"exportAssetFolder");
             } else if (cmd == L"pinsLoad") {
                 ui_send_pins();
             } else if (cmd == L"pinsSave") {
@@ -4623,6 +4956,8 @@ static void ui_think_loop()
         if (InterlockedCompareExchange(&g_mods_done, 0, 0) != 0) ui_mods_finish();
         /* Finished Asset Workbench reads. */
         if (InterlockedCompareExchange(&g_asset_ready, 0, 0) != 0) ui_asset_finish();
+        /* Asset export dialogs, progress and results. */
+        if (InterlockedCompareExchange(&g_export_ready, 0, 0) != 0) ui_export_finish();
         if (g_pending_sound_session) { ui_apply_sound_session(); g_pending_sound_session = false; }
         if (g_pending_sound_preview) { ui_apply_sound_preview(); g_pending_sound_preview = false; did_sound_preview = true; }
         if (g_pending_create_folder) { ui_apply_create_folder(); g_pending_create_folder = false; did_create_folder = true; }

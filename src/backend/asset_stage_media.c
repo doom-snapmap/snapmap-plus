@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 #include "bcn.h"
 
 /* ---------------------------------------------------------------- JSON helpers */
@@ -240,14 +241,16 @@ static unsigned char paeth(unsigned char a, unsigned char b, unsigned char c)
     return (unsigned char)((pa <= pb && pa <= pc) ? a : pb <= pc ? b : c);
 }
 
-/* Encodes w x h pixels of `channels` bytes (1 gray, 4 RGBA) as a PNG. Returns malloc'd bytes or NULL. */
+/* Encodes w x h pixels of `channels` bytes (1 gray, 4 RGBA) as a PNG whose filtered rows stay within max_raw
+ * bytes. Returns malloc'd bytes or NULL. */
 #define PNG_MAX_RAW (96u * 1024u * 1024u)
-static unsigned char *png_encode(const unsigned char *px, unsigned w, unsigned h, int channels, size_t *out_len)
+static unsigned char *png_encode_max(const unsigned char *px, unsigned w, unsigned h, int channels, size_t max_raw,
+                                     size_t *out_len)
 {
     *out_len = 0;
     if (!px || !w || !h || (channels != 1 && channels != 4)) return NULL;
     size_t stride = (size_t)w * (size_t)channels;
-    if (stride + 1 > PNG_MAX_RAW / h) return NULL;
+    if (stride + 1 > max_raw / h) return NULL;
     size_t raw_len = (stride + 1) * h;
     unsigned char *raw = (unsigned char *)malloc(raw_len);
     unsigned char *cand = (unsigned char *)malloc(stride * 4);
@@ -302,6 +305,17 @@ static unsigned char *png_encode(const unsigned char *px, unsigned w, unsigned h
     free(z.p);
     *out_len = o;
     return png;
+}
+
+static unsigned char *png_encode(const unsigned char *px, unsigned w, unsigned h, int channels, size_t *out_len)
+{
+    return png_encode_max(px, w, h, channels, PNG_MAX_RAW, out_len);
+}
+
+/* The Workbench's one compressing PNG writer, shared with asset_export.c (full-resolution files, larger cap). */
+unsigned char *sh_asset_png_encode(const unsigned char *px, unsigned w, unsigned h, int channels, size_t *out_len)
+{
+    return png_encode_max(px, w, h, channels, SH_ASSET_PNG_MAX_RAW, out_len);
 }
 
 /* Appends "data:image/png;base64,..." as a JSON string. */
@@ -1677,6 +1691,75 @@ static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why,
     sh_text_append(out, "}", 1);
     ReleaseSRWLockExclusive(&g_vref_lock);
     return 1;
+}
+
+/* ---------------------------------------------------------------- export (asset_export.c) */
+
+/* The image an icon, font or movie draws, resolved as the icon, font and swfatlas actions resolve it. */
+int sh_asset_media_image(int kind, const char *name, char *image, size_t image_cap, char *material, size_t material_cap)
+{
+    sh_asset_request req;
+    sh_imgpreview_record rec;
+    int k = kind & SH_ASSET_KIND_MASK;
+    memset(&req, 0, sizeof req);
+    req.kind = kind; req.name = name;
+    if (image_cap) image[0] = 0;
+    if (material_cap) material[0] = 0;
+    if (!name || !sh_imgpreview_lookup(kind, name, &rec)) return 0;
+    if (k == SH_ASSET_SWF) {
+        size_t l = strlen(rec.name);
+        char atlas[300];
+        sh_imgpreview_record arec;
+        if (_strnicmp(rec.name, "swf/", 4) != 0 || l <= 8 || _stricmp(rec.name + l - 4, ".swf") != 0) return 0;
+        _snprintf_s(atlas, sizeof atlas, _TRUNCATE, "generated/%.*s.bimage", (int)(l - 4), rec.name);
+        if (!sh_imgpreview_lookup(related_kind(&req, SH_ASSET_IMAGE), atlas, &arec) || arec.usz == 0) return 0;
+        strncpy_s(image, image_cap, arec.name, _TRUNCATE);
+        return 1;
+    }
+    unsigned char *b = NULL;
+    size_t n = 0;
+    if (sh_imgpreview_read_record(kind, name, 4u * 1024u * 1024u, &rec, &b, &n) != SH_IMGPREVIEW_READ_OK) { free(b); return 0; }
+    int found = 0;
+    if (k == SH_ASSET_FONT) {
+        if (n >= FONT_HEAD && memcmp(b, "idf+", 4) == 0) {
+            int point = (short)rd_be16(b + 4);
+            char stem[160], tried[256];
+            static const char *const FORMS[] = { "fonts/%s/%d_df.tga", "fonts/%s/%d.tga", NULL };
+            strncpy_s(stem, sizeof stem, rec.name, _TRUNCATE);
+            for (char *c = stem; *c; c++) if (*c == ' ' || *c == '-') *c = '_';
+            for (int f = 0; FORMS[f] && !found; f++) {
+                _snprintf_s(tried, sizeof tried, _TRUNCATE, FORMS[f], stem, point);
+                found = find_image_name(&req, tried, image, image_cap);
+            }
+        }
+        free(b);
+        return found;
+    }
+    decl_field *f = (decl_field *)calloc(ICON_FIELDS, sizeof *f);
+    if (!f) { free(b); return 0; }
+    int nf = decl_fields((const char *)b, n, f, ICON_FIELDS);
+    free(b);
+    static const char *const ROLES[] = { "paletteIcon", "modelIcon", "image", NULL };
+    for (int r = 0; ROLES[r] && found != 1; r++) {
+        const char *mat = NULL;
+        for (int i = 0; i < nf; i++) if (strcmp(f[i].key, ROLES[r]) == 0) mat = f[i].value;
+        if (!mat || !mat[0]) continue;
+        unsigned char *mb = NULL;
+        size_t ml = 0;
+        sh_imgpreview_record mrec;
+        int vt = 0;
+        if (sh_imgpreview_read_record(related_kind(&req, SH_ASSET_MATERIAL), mat, 256u * 1024u, &mrec, &mb, &ml) == SH_IMGPREVIEW_READ_OK) {
+            char src[256];
+            if (material_image((const char *)mb, ml, src, sizeof src, &vt) && find_image_name(&req, src, image, image_cap)) found = 1;
+            else if (!found) { strncpy_s(material, material_cap, mrec.name, _TRUNCATE); found = 2; }
+        } else if (find_image_name(&req, mat, image, image_cap)) {
+            found = 1;
+        }
+        free(mb);
+    }
+    free(f);
+    if (found != 1 && image_cap) image[0] = 0;
+    return found;
 }
 
 /* ---------------------------------------------------------------- registration */

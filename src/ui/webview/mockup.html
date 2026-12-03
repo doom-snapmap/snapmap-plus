@@ -3171,6 +3171,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else if (d.kind === 'prefabFileResult') {
       var pfr = pfFileResultToast(d);
       if (pfr) toast(pfr.text, pfr.level);
+    } else if (d.kind === 'exportAssetStarted' || d.kind === 'exportAssetProgress' || d.kind === 'exportAssetResult') {
+      abExportHostMessage(d);
     } else if (d.kind === 'editorMode') {
       edMode = {known: true, entityMode: d.entityMode ? 1 : 0, blueprint: d.blueprint ? 1 : 0,
                 modules: typeof d.modules === 'number' ? d.modules : -1,
@@ -6513,11 +6515,215 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       ? (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected')
       : 'Reference only: copy its name into your mod.') + '</div>'
       + '<button type="button" class="btn icon icon-button" data-copy="' + abEsc(m.sel) + '" title="Copy path" aria-label="Copy path">'
-      + iconSvg('copy') + '</button><span class="tl-foot-spacer"></span>';
+      + iconSvg('copy') + '</button>'
+      + (m.mode === 'tab' ? '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
+        + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('download') + '</button>' : '')
+      + '<span class="tl-foot-spacer"></span>';
     if (place) h += '<button class="btn' + (!opts.length || reason ? ' primary' : '') + '" data-ab-new="1">Place in map</button>';
     if (opts.length) h += '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '')
       + (reason ? ' title="' + abEsc(reason) + '"' : '') + '>' + (name ? 'Apply to ' + name : 'Apply to selection') + '</button>';
     return h;
+  }
+
+  /* ---- Asset export: the footer's Export menu and the explorer's folder action. The host opens the
+   * Windows Save dialog (one file) or folder picker (labels ending in "...") and answers with
+   * exportAssetStarted, exportAssetProgress (folders) and exportAssetResult. */
+  var AB_EXPORT_MESH = ['model', 'module', 'bmodel', 'clipmodel', 'skeleton'];
+  var AB_EXPORT_PICTURE = ['image', 'light', 'icon', 'font', 'swf'];
+  var AB_EXPORT_DECL = ['animation', 'skin', 'env', 'fx', 'particle', 'ribbon', 'flare', 'ebolt'];
+  /* The Export menu for one asset type: [{format, label}]. opts.variants: the sound's recording count. */
+  function abExportItems(type, opts) {
+    opts = opts || {};
+    var raw = {format:'raw', label:'Export Raw archive file'};
+    var t = abType(type);
+    /* A skeleton row is an md6skl (GLB joints) or an articulatedFigure decl; OBJ has no joints. */
+    if (type === 'skeleton')
+      return [{format:'glb', label:'Export GLB (Blender, exact names)'}, {format:'decl', label:'Export Decl (.decl)'}, raw];
+    if (AB_EXPORT_MESH.indexOf(type) >= 0)
+      return [{format:'glb', label:'Export GLB (Blender, exact names)'}, {format:'obj', label:'Export OBJ + MTL...'}, raw];
+    if (type === 'material' || type === 'decal')
+      return [{format:'png', label:'Export PNG'}, {format:'channels', label:'Export All Channels + Decl...'}, raw];
+    if (AB_EXPORT_PICTURE.indexOf(type) >= 0) return [{format:'png', label:'Export PNG'}, raw];
+    if (type === 'sound') {
+      var out = [{format:'wav', label:'Export WAV'}];
+      if (typeof opts.variants === 'number' && opts.variants > 1) out.push({format:'wav_all', label:'Export All Variants (WAV)...'});
+      out.push({format:'raw', label:'Export Raw (.wem)'});
+      return out;
+    }
+    if (type === 'video') return [raw];
+    if (AB_EXPORT_DECL.indexOf(type) >= 0 || (t && t.group === 'gameplay'))
+      return [{format:'decl', label:'Export Decl (.decl)'}, raw];
+    return [raw];
+  }
+  /* The host command for the selected asset: the same name and kind the Workbench reads. */
+  function abExportMessage(m, format) {
+    var sel = abStageSelection(m);
+    if (!sel) return null;
+    var msg = {cmd:'exportAsset', type:sel.type, name:sel.path, assetKind:sel.assetKind, format:format};
+    if (sel.type === 'sound') {
+      var st = m.wb ? m.wb.getApplyState() : {};
+      msg.variant = typeof st.variant === 'number' && isFinite(st.variant) && st.variant >= 0 ? Math.floor(st.variant) : 0;
+    }
+    return msg;
+  }
+  /* Category roots and their subfolders take a folder export; Favorites, the Gameplay & Logic folder,
+   * the Cross-platform texture list and soundbank folders (not name prefixes) do not. */
+  function abExportFolderOk(m, r) {
+    if (m.mode !== 'tab' || m.xplat || !r || (r.kind !== 'category' && r.kind !== 'folder')) return false;
+    if (r.type === 'pinned' || !abType(r.type)) return false;
+    if (r.kind === 'folder' && r.type === 'sound' && abSndBank) return false;
+    return true;
+  }
+  function abExportFolderMessage(m, r, mode) {
+    var t = abType(r.type), src = m.xplat ? 'all' : m.source;
+    if (!t) return null;
+    return {cmd:'exportAssetFolder', type:r.type,
+      assetKind:t.kind | (src === 'snapmap' ? AB_FLAG_SNAPMAP : src === 'campaign' ? AB_FLAG_CAMPAIGN : 0),
+      prefix:r.kind === 'category' ? '' : String(r.path || '').replace(/\/+$/, ''), mode:mode};
+  }
+  var AB_EXPORT_FOLDER_ITEMS = [{mode:'converted', label:'Export folder (Converted: PNG / GLB / WAV / Decl)...'},
+                                {mode:'raw', label:'Export folder (Raw archive files)...'}];
+
+  /* One menu serves both: a .menu-popup on the page body, fixed over the trigger so neither the sticky
+   * footer nor the explorer's scrolling clips it. Built once; its items are rebuilt at each open. */
+  var abExportMenuEl = null, abExportMenuState = null;
+  function abExportMenuEnsure() {
+    if (abExportMenuEl) return abExportMenuEl;
+    var menu = document.createElement('div');
+    menu.className = 'menu-popup ab-export-menu';
+    menu.setAttribute('role', 'menu');
+    menu.hidden = true;
+    menu.addEventListener('click', function(e){
+      var b = e.target && e.target.closest ? e.target.closest('[data-ab-export-item]') : null;
+      var st = abExportMenuState;
+      if (!b || !st) return;
+      var item = st.items[Number(b.getAttribute('data-ab-export-item'))];
+      abExportMenuClose(true);
+      if (item) st.pick(item);
+    });
+    menu.addEventListener('keydown', function(e){
+      if (typeof pageKeys !== 'undefined' && pageKeys.menuKey && pageKeys.menuKey(menu, e, document)) { e.preventDefault(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); abExportMenuClose(true); }
+      else if (e.key === 'Tab') abExportMenuClose(false);
+    });
+    document.body.appendChild(menu);
+    /* Outside presses, scrolling and resizing close it; its own triggers toggle it on click. */
+    document.addEventListener('pointerdown', function(e){
+      if (!abExportMenuState) return;
+      var t = e.target;
+      if (t && t.closest && t.closest('.ab-export-menu, [data-ab-export], [data-ab-export-folder]')) return;
+      abExportMenuClose(false);
+    }, true);
+    document.addEventListener('scroll', function(e){
+      if (abExportMenuState && !(e.target && menu.contains && menu.contains(e.target))) abExportMenuClose(false);
+    }, true);
+    window.addEventListener('resize', function(){ abExportMenuClose(false); });
+    abExportMenuEl = menu;
+    return menu;
+  }
+  function abExportMenuClose(focusBack) {
+    var st = abExportMenuState;
+    abExportMenuState = null;
+    if (abExportMenuEl) abExportMenuEl.hidden = true;
+    if (!st) return;
+    if (st.trigger.setAttribute) st.trigger.setAttribute('aria-expanded', 'false');
+    if (!focusBack) return;
+    var to = st.trigger.isConnected === false ? st.fallback() : st.trigger;
+    if (to && to.focus) to.focus({preventScroll:true});
+  }
+  /* Opens the menu over `trigger` (up: above it, as from the footer), or closes it when that trigger
+   * already holds it open. key names the trigger across re-renders. */
+  function abExportMenuToggle(trigger, key, items, pick, opts) {
+    if (abExportMenuState && abExportMenuState.key === key && abExportMenuEl && !abExportMenuEl.hidden) { abExportMenuClose(true); return; }
+    abExportMenuClose(false);
+    if (typeof closeMenus === 'function') closeMenus();
+    var menu = abExportMenuEnsure();
+    menu.innerHTML = '';
+    menu.setAttribute('aria-label', opts.label);
+    items.forEach(function(it, i){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.setAttribute('data-ab-export-item', String(i));
+      b.title = /\.\.\.$/.test(it.label) ? 'Choose a folder for the files' : 'Choose where to save the file';
+      b.textContent = it.label;
+      menu.appendChild(b);
+    });
+    abExportMenuState = {key:key, trigger:trigger, items:items, pick:pick, up:!!opts.up,
+      fallback:opts.fallback || function(){ return null; }};
+    trigger.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    abExportMenuPlace();
+    if (opts.focus) {
+      var first = menu.querySelector('[role="menuitem"]');
+      if (first) first.focus();
+    }
+  }
+  function abExportMenuPlace() {
+    var st = abExportMenuState, menu = abExportMenuEl;
+    if (!st || !menu || !st.trigger.getBoundingClientRect) return;
+    var r = st.trigger.getBoundingClientRect(), w = menu.offsetWidth || 0, h = menu.offsetHeight || 0;
+    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    var left = st.up ? r.left : r.right - w, top = st.up ? r.top - h - 4 : r.bottom + 2;
+    if (st.up && top < 4) top = r.bottom + 4;
+    if (!st.up && vh && top + h > vh - 4) top = Math.max(4, r.top - h - 2);
+    if (vw) left = Math.min(left, vw - w - 4);
+    menu.style.left = Math.round(Math.max(4, left)) + 'px';
+    menu.style.top = Math.round(Math.max(4, top)) + 'px';
+  }
+  /* The footer's Export button: the selected asset's formats. */
+  function abExportOpen(m, trigger, focus) {
+    if (!m.sel || m.mode !== 'tab') return;
+    var st = m.wb ? m.wb.getApplyState() : {};
+    abExportMenuToggle(trigger, 'foot', abExportItems(m.type, {variants: st.variants}), function(item){
+      var msg = abExportMessage(m, item.format);
+      if (msg) post(msg);
+    }, {label:'Export', up:true, focus:focus,
+        fallback:function(){ return m.el('foot').querySelector('[data-ab-export]'); }});
+  }
+  /* A folder row's Export folder action: converted or raw, everything under the folder. */
+  function abExportFolderOpen(m, r, trigger, focus) {
+    if (!abExportFolderOk(m, r)) return;
+    var row = {kind:r.kind, type:r.type, path:r.path};
+    abExportMenuToggle(trigger, 'folder:' + r.key, AB_EXPORT_FOLDER_ITEMS, function(item){
+      var msg = abExportFolderMessage(m, row, item.mode);
+      if (msg) post(msg);
+    }, {label:'Export folder', focus:focus, fallback:function(){ return m.el('tree'); }});
+  }
+  /* Host replies. Text from the host goes to the page only as text (toast, status). */
+  var abExportStatusText = '', abExportToastAt = 0, AB_EXPORT_TOAST_GAP = 4000;
+  function abExportStatus(text) {
+    var m = typeof abTabMount !== 'undefined' ? abTabMount : null;
+    var el = m && m.el ? m.el('pvstatus') : null;
+    if (!el) return false;
+    if (text) el.textContent = text;
+    else if (abExportStatusText && el.textContent === abExportStatusText) el.textContent = '';
+    abExportStatusText = text || '';
+    return true;
+  }
+  function abExportHostMessage(d) {
+    var message = typeof d.message === 'string' ? d.message : '';
+    if (d.kind === 'exportAssetStarted') {
+      if (message) toast(message);
+      if (d.op === 'folder') abExportStatus('Exporting...');
+      return;
+    }
+    if (d.kind === 'exportAssetProgress') {
+      var done = Math.max(0, Math.floor(Number(d.done) || 0)), total = Math.max(0, Math.floor(Number(d.total) || 0));
+      var text = total ? 'Exporting ' + done + ' of ' + total + '...' : 'Exporting...';
+      if (abExportStatus(text)) return;
+      var now = Date.now();
+      if (now - abExportToastAt >= AB_EXPORT_TOAST_GAP) { abExportToastAt = now; toast(text); }
+      return;
+    }
+    if (d.kind !== 'exportAssetResult') return;
+    abExportStatus('');
+    abExportToastAt = 0;
+    if (d.cancelled) return;
+    var failed = Number(d.failed) || 0;
+    if (!d.ok) toast(message || 'The export did not finish.', 'err');
+    else if (failed > 0) toast(message || 'Some files could not be exported.', 'warn');
+    else toast(message || 'Exported.', 'ok');
   }
   function abRelatedCard(m, items) {
     if (!items.length) return '';
@@ -6812,6 +7018,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var target = e.target.closest('[data-row]');
       if (!target) return;
       var row = m.rows[Number(target.dataset.row)];
+      /* The folder's Export action: no toggle, no selection, and no re-render under the menu. */
+      var exf = e.target.closest('[data-ab-export-folder]');
+      if (exf) { abCursor(m, row, false); abExportFolderOpen(m, row, exf, e.detail === 0); return; }
       abCursor(m, row);
       tree.focus({preventScroll:true});
       if (e.target.closest('[data-pin]')) { abPinToggle(row.type, row.path); return; }
@@ -6826,6 +7035,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     /* One handler for the inspector and, on the Assets tab, its sticky footer. */
     function inspClick(e){
       if (e.target.matches('[data-ab="path"]')) { e.target.select(); return; }
+      var ex = e.target.closest ? e.target.closest('[data-ab-export]') : null;
+      if (ex) { abExportOpen(m, ex, e.detail === 0); return; }
       if (e.target.closest('[data-pin]')) {
         abPinToggle(m.type, m.sel);
         var pin = m.el('insp').querySelector('[data-pin]');
@@ -6854,6 +7065,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     m.el('insp').addEventListener('click', inspClick);
     if (mode === 'tab') {
       m.el('foot').addEventListener('click', inspClick);
+      m.el('foot').addEventListener('keydown', function(e){
+        var ex = e.key === 'ArrowDown' && e.target && e.target.closest ? e.target.closest('[data-ab-export]') : null;
+        if (!ex) return;
+        e.preventDefault();
+        if (!abExportMenuState || abExportMenuState.key !== 'foot') abExportOpen(m, ex, true);
+      });
       abWorkbenchInit(m);
     }
     m.el('insp').addEventListener('change', function(e){
@@ -7149,7 +7366,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       return '<div class="pf-folder-head ab-folder-head' + (r.kind === 'group' ? ' ab-group-head' : '') + (r.expanded ? ' pf-open' : '') + nestCls + (isKb ? ' kb' : '') + '"'
         + nestStyle + abRowAttrs(m, r) + ' aria-expanded="' + r.expanded + '"><span class="pf-caret">' + iconSvg('chevron-down') + '</span>'
         + r.icon + '<span class="pf-fname" title="' + abEsc(r.label) + '">' + abEsc(r.label) + '</span>'
-        + '<span class="ab-count">' + (r.count == null ? '&ndash;' : r.count.toLocaleString()) + '</span></div>';
+        + '<span class="ab-count">' + (r.count == null ? '&ndash;' : r.count.toLocaleString()) + '</span>'
+        + (abExportFolderOk(m, r) ? '<button type="button" class="icon-button ab-quick ab-export-quick" tabindex="-1" data-ab-export-folder="1"'
+          + ' aria-haspopup="menu" aria-expanded="false" aria-label="Export folder" title="Export folder...">' + iconSvg('download') + '</button>' : '')
+        + '</div>';
     }
     var t = abType(r.type);
     var selected = m.sel === r.path && m.type === r.type;
@@ -7495,7 +7715,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var h = '<section class="ab-card ab-summary"><div class="ab-identity">' + abTypeIcon(t)
       + '<div class="ab-heading"><div class="ab-category">' + abEsc(t.label) + (src ? ' - ' + src : '') + '</div>'
       + '<strong>' + abEsc(leaf) + '</strong></div>' + abStar(path, false) + '</div>';
-    if (type === 'sound') {
+    /* The Workbench's audio stage carries its own audition controls; the modal keeps this one. */
+    if (type === 'sound' && !m.wb) {
       var on = abSoundPlaying === path, bank = abBankOf(path);
       h += '<div class="ab-audition' + (on ? ' playing' : '') + '">'
         + '<button type="button" class="btn ab-play icon-button" data-ab-audition="1" title="'
@@ -7592,7 +7813,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abRenderInsp(m) {
     var body = m.el('insp');
     var empty = '<div class="placeholder ab-empty">' + emptyStateHtml('folder-open', 'Select an asset', EMPTY_ASSETS) + '</div>';
-    if (m.wb) m.wb.show(abStageSelection(m), empty);
+    if (m.wb) {
+      var stageSel = abStageSelection(m);
+      var stageKey = stageSel ? JSON.stringify([stageSel.type, stageSel.path, stageSel.assetKind]) : '';
+      /* Another asset (or none): stop a game-side preview and drop a menu that named the old one. While
+       * the Entities-tab picker is open the preview is the picker's own, and closing it stops it. */
+      if (stageKey !== (m.wbKey || '')) {
+        m.wbKey = stageKey;
+        if (typeof assetModalOpen !== 'function' || !assetModalOpen()) abAuditionStop();
+        if (abExportMenuState && abExportMenuState.key === 'foot') abExportMenuClose(false);
+      }
+      m.wb.show(stageSel, empty);
+    }
     if (!m.sel) {
       body.innerHTML = m.wb ? '<p class="ab-description ab-insp-empty">Select an asset to see its details.</p>' : empty;
       if (m.wb) m.el('foot').innerHTML = '';

@@ -1,4 +1,4 @@
-/* Decodes BC1, BC3 and BC7 blocks (Bimage codes 10, 11, 23; 4x4 pixels in 8, 16, 16 bytes) to RGBA8 without
+/* Decodes BC1, BC3, BC7 and BC4 blocks (Bimage codes 10, 11, 23, 24; 4x4 pixels in 8, 16, 16, 8 bytes) to RGBA8 without
  * engine calls. The caller allocates output rounded up to multiples of four and crops; reads past src_len are zero. */
 #ifndef BACKEND_BCN_H
 #define BACKEND_BCN_H
@@ -17,9 +17,10 @@ size_t bcn_rgba_size(unsigned w, unsigned h);
  */
 int bcn_decode_bc1(const unsigned char *src, size_t src_len, unsigned w, unsigned h, unsigned char *dst);
 int bcn_decode_bc3(const unsigned char *src, size_t src_len, unsigned w, unsigned h, unsigned char *dst);
+int bcn_decode_bc4(const unsigned char *src, size_t src_len, unsigned w, unsigned h, unsigned char *dst);   /* grey, opaque */
 int bcn_decode_bc7(const unsigned char *src, size_t src_len, unsigned w, unsigned h, unsigned char *dst);
 
-/* Dispatch on the bimage format code (10/11/23). Returns 0 for codes we do not decode. */
+/* Dispatch on the bimage format code (10/11/23/24). Returns 0 for codes we do not decode. */
 int bcn_decode(unsigned format_code, const unsigned char *src, size_t src_len,
                unsigned w, unsigned h, unsigned char *dst);
 

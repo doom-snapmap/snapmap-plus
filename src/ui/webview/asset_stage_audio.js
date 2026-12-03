@@ -257,10 +257,18 @@
     a.frame = frame(step);
   }
 
+  /* The page's Export menu reads the recording count and the recording on screen from the Apply state. */
+  function publishVariants(ctx) {
+    var a = st(ctx), total = a.info ? a.info.variantTotal || variants(a).length : 0, cur = a.current >= 0 ? a.current : 0;
+    var was = ctx.getApplyState();
+    if (was.variants !== total || was.variant !== cur) ctx.setApplyState({variants: total, variant: cur});
+  }
+
   /* ---- Loading ---- */
   function load(ctx, index, then) {
     var a = st(ctx), seq = ++a.seq;
     a.current = index;
+    publishVariants(ctx);
     if (a.cache[index]) { show(ctx); if (then) then(a.cache[index]); return; }
     note(ctx, 'Decoding' + (variants(a).length > 1 ? ' variant ' + (index + 1) : '') + '...');
     message(ctx, '', 'Decoding the sound...');
@@ -489,6 +497,7 @@
       return;
     }
     a.info = res.data || {};
+    publishVariants(ctx);
     fillVariants(ctx);
     ctx.refreshHeader();
     if (variants(a).length) { load(ctx, 0); ctx.refreshInspector(); return; }

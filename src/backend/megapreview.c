@@ -11,6 +11,7 @@
 #include "preview.h"
 #include "host_image.h"
 #include "backend_log.h"
+#include "asset_export.h"   /* the exporter reads atlas-only materials through megapreview_extract */
 
 /* Mega2PageDecode, resolved through the shared signature database (signatures.c records its RVA
  * per renderer). Without it the atlas route is off; every other preview still runs. */
@@ -499,6 +500,82 @@ static int megapreview_produce(const char *name, unsigned long generation)
 }
 
 
+/* ---- Full-resolution extraction for the Asset Workbench exporter ---- */
+
+/* The material's whole rectangle at the finest mip whose longer side fits max_edge, page by page (pages a level
+ * does not store fall back to their parent, as the preview does), cropped to the rectangle. Holds the producer
+ * lock; runs on a thread with the decoder's 8 MB stack (megapreview_extract). */
+typedef struct { const char *name; unsigned max_edge; unsigned char *rgba; unsigned w, h; int result; } extract_job;
+
+static void megapreview_extract_locked(extract_job *job)
+{
+    const vmtr_rect *r = megapreview_find(job->name);
+    if (!r || !r->w || !r->h) { job->result = 0; return; }
+    job->result = -1;
+    int level = 0;
+    while (level + 1 < MAX_LEVELS && ((r->w >> level) > job->max_edge || (r->h >> level) > job->max_edge)) level++;
+    unsigned ps = ATLAS_PAGE_PX << level;
+    unsigned px0 = r->x / ps, py0 = r->y / ps;
+    unsigned nx = (r->x + r->w - 1) / ps - px0 + 1, ny = (r->y + r->h - 1) / ps - py0 + 1;
+    unsigned long long cw = (unsigned long long)nx * PAGE_CORE, ch = (unsigned long long)ny * PAGE_CORE;
+    if (cw * ch > (1ull << 28)) return;                 /* 1 GB of RGBA: refuse rather than thrash */
+    unsigned char *canvas = (unsigned char *)calloc((size_t)(cw * ch), 4);
+    unsigned char *tile = (unsigned char *)malloc(PAGE_CORE * PAGE_CORE * 4);
+    if (!canvas || !tile) { free(canvas); free(tile); return; }
+    unsigned got = 0;
+    for (unsigned j = 0; j < ny; ++j)
+        for (unsigned i = 0; i < nx; ++i) {
+            if (!megapreview_page_core(level, px0 + i, py0 + j, tile)) continue;
+            for (unsigned p = 3; p < PAGE_CORE * PAGE_CORE * 4; p += 4) tile[p] = 0xFF;
+            for (unsigned row = 0; row < PAGE_CORE; ++row)
+                memcpy(canvas + (((size_t)(j * PAGE_CORE + row) * (size_t)cw) + (size_t)i * PAGE_CORE) * 4,
+                       tile + (size_t)row * PAGE_CORE * 4, PAGE_CORE * 4);
+            got++;
+        }
+    free(tile);
+    if (!got) { free(canvas); return; }
+    unsigned sx = (r->x - px0 * ps) >> level, sy = (r->y - py0 * ps) >> level;
+    unsigned sw = r->w >> level, sh = r->h >> level;
+    if (!sw) sw = 1;
+    if (!sh) sh = 1;
+    if (sx + sw > cw) sw = (unsigned)cw - sx;
+    if (sy + sh > ch) sh = (unsigned)ch - sy;
+    unsigned char *crop = (unsigned char *)malloc((size_t)sw * sh * 4);
+    if (!crop) { free(canvas); return; }
+    for (unsigned row = 0; row < sh; ++row)
+        memcpy(crop + (size_t)row * sw * 4, canvas + (((size_t)(sy + row) * (size_t)cw) + sx) * 4, (size_t)sw * 4);
+    free(canvas);
+    job->rgba = crop; job->w = sw; job->h = sh; job->result = 1;
+    char line[360];
+    _snprintf_s(line, sizeof line, _TRUNCATE, "megapreview: exported '%s' %ux%u px at mip L%d from %u of %u page(s)",
+                job->name, sw, sh, level, got, nx * ny);
+    backend_log(line);
+}
+
+static DWORD WINAPI megapreview_extract_thread(LPVOID arg)
+{
+    extract_job *job = (extract_job *)arg;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_atlas && megapreview_load_rects() && megapreview_alloc_scratch()) megapreview_extract_locked(job);
+    else job->result = megapreview_find(job->name) ? -1 : 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    return 0;
+}
+
+static int megapreview_extract(const char *material, unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h)
+{
+    extract_job job;
+    memset(&job, 0, sizeof job);
+    job.name = material; job.max_edge = max_edge ? max_edge : 16384u;
+    *rgba = NULL; *w = *h = 0;
+    HANDLE t = CreateThread(NULL, 8u << 20, megapreview_extract_thread, &job, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return -1;
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+    if (job.result == 1) { *rgba = job.rgba; *w = job.w; *h = job.h; }
+    return job.result;
+}
+
 /* The one event-driven worker owns the decode scratch, allocating it per atlas request and releasing it after 30 s
  * idle. Returns SH_PREVIEW_* and, on failure, the reason the Assets tab shows in *why. */
 static int megapreview_service_request(const char *want, unsigned long generation, int kind,
@@ -592,6 +669,7 @@ int sh_megapreview_install(const sig_result *results, size_t n, const uint8_t *m
     SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);
     CloseHandle(t);
 
+    if (g_atlas) sh_asset_export_set_vt_reader(megapreview_extract);
     backend_log(g_atlas ? "megapreview: preview worker started, atlas route on"
                         : "megapreview: preview worker started, atlas route off");
     return 1;

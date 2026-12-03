@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 
 #define ARGS_MAX_BYTES  (64u * 1024u)
 #define ARGS_MAX_DEPTH  8u
@@ -176,6 +177,18 @@ static int decl_text_video(const sh_asset_request *req, sh_text_buf *out, char *
     return 1;
 }
 
+int sh_asset_text_utf8(const unsigned char *p, size_t n, char **owned, const char **text, size_t *len)
+{
+    *owned = NULL;
+    if (n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) { p += 3; n -= 3; }
+    if (text_is_utf8(p, n)) { *text = (const char *)p; *len = n; return 1; }
+    if (!text_is_latin1(p, n)) return 0;
+    *owned = latin1_to_utf8(p, n, len);
+    if (!*owned) return -1;
+    *text = *owned;
+    return 1;
+}
+
 static int decl_text(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     sh_imgpreview_record rec;
@@ -304,6 +317,18 @@ int sh_assets_slot(struct sh_iface *self, sh_assets_call *call)
             ok = decl_text(&req, &out, why, sizeof why);
         else
             ok = inspect(&req, call->args, &out, why, sizeof why);
+    } else if (call->op == SH_ASSETS_EXPORT || call->op == SH_ASSETS_EXPORT_FOLDER) {
+        if (!valid_kind(call->kind) || (call->op == SH_ASSETS_EXPORT && (!call->name || !call->name[0])))
+            ok = sh_asset_fail(why, sizeof why, "Choose an asset first.");
+        else {
+            __try {
+                ok = call->op == SH_ASSETS_EXPORT ? sh_asset_export_one(call, &out, why, sizeof why)
+                                                  : sh_asset_export_folder(call, &out, why, sizeof why);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ok = sh_asset_fail(why, sizeof why, "The export failed while reading this asset.");
+            }
+            if (!ok) { out.n = 0; if (out.p) out.p[0] = 0; }
+        }
     } else {
         ok = sh_asset_fail(why, sizeof why, "This Workbench request is not supported.");
     }

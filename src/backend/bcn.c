@@ -1,4 +1,4 @@
-/* CPU decoders for the public BC1, BC3 and BC7 formats. Source fetches beyond
+/* CPU decoders for the public BC1, BC3, BC4 and BC7 formats. Source fetches beyond
  * src_len return zero; callers provide a padded RGBA8 output buffer.
  */
 
@@ -116,6 +116,31 @@ int bcn_decode_bc3(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *ds
                     u8 *o = dst + ((size_t)(by + py) * pw + (bx + px)) * 4;
                     o[0] = pal[sel][0]; o[1] = pal[sel][1]; o[2] = pal[sel][2];
                     o[3] = apal[(abits >> (3 * k)) & 7u];
+                }
+        }
+    }
+    return 1;
+}
+
+/* BC4 (unsigned): one 8-byte block per 4x4 pixels, the BC3 alpha block layout. A single-channel image (every
+ * lightatlas projection is one) decodes to opaque grey: R = G = B = the value, A = 255. */
+int bcn_decode_bc4(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, NULL)) return 0;
+    size_t bi = 0;
+    for (unsigned by = 0; by < ph; by += 4) {
+        for (unsigned bx = 0; bx < pw; bx += 4, bi += 8) {
+            u8 pal[8]; bc4_palette(src, src_len, bi, pal);
+            u64 bits = 0;
+            for (int i = 0; i < 6; ++i) bits |= (u64)at(src, src_len, bi + 2 + i) << (8 * i);
+            for (unsigned py = 0; py < 4; ++py)
+                for (unsigned px = 0; px < 4; ++px) {
+                    unsigned k = py * 4 + px;
+                    u8 v = pal[(bits >> (3 * k)) & 7u];
+                    u8 *o = dst + ((size_t)(by + py) * pw + (bx + px)) * 4;
+                    o[0] = o[1] = o[2] = v;
+                    o[3] = 255u;
                 }
         }
     }
@@ -346,6 +371,7 @@ int bcn_decode(unsigned format_code, const u8 *src, size_t src_len,
     switch (format_code) {
         case 10u: return bcn_decode_bc1(src, src_len, w, h, dst);
         case 11u: return bcn_decode_bc3(src, src_len, w, h, dst);
+        case 24u: return bcn_decode_bc4(src, src_len, w, h, dst);
         case 23u: return bcn_decode_bc7(src, src_len, w, h, dst);
         default:  return 0;
     }

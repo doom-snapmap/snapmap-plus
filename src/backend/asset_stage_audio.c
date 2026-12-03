@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 #include "host_image.h"
 
 #define AU_FILES_MAX        128u
@@ -1042,6 +1043,7 @@ typedef struct au_sink {
     float accl, accr;
     int acc_n;
     uint64_t written;
+    int whole;                /* export: every channel at the source rate, no down-mix */
 } au_sink;
 
 static int16_t au_clip16(float v)
@@ -1064,6 +1066,15 @@ static void au_emit(au_sink *s, const int16_t *frame)
     if (lo < s->pmin[b]) s->pmin[b] = lo;
     if (hi > s->pmax[b]) s->pmax[b] = hi;
     s->at++;
+    if (s->whole) {
+        if (s->wav && s->written < s->out_frames) {
+            uint8_t *p = s->wav + s->wav_len;
+            for (int c = 0; c < s->channels; c++) { p[2 * c] = (uint8_t)frame[c]; p[2 * c + 1] = (uint8_t)((uint16_t)frame[c] >> 8); }
+            s->wav_len += 2u * (size_t)s->channels;
+            s->written++;
+        }
+        return;
+    }
     if (s->wav && s->written < s->out_frames) {
         float l = 0.0f, r = 0.0f;
         for (int c = 0; c < s->channels; c++) { l += frame[c] * s->wl[c]; r += frame[c] * s->wr[c]; }
@@ -1299,6 +1310,108 @@ static int audio_waveform(const sh_asset_request *req, sh_text_buf *out, char *w
     sh_text_append_str(out, "\"}");
     free(s.pmin); free(s.pmax); free(s.wav); free(bytes);
     au_end(&job);
+    return 1;
+}
+
+/* ---- export (asset_export.c) ---- */
+
+void sh_asset_audio_export_free(sh_export_sound *s)
+{
+    au_job *job = s ? (au_job *)s->priv : NULL;
+    if (job) { au_end(job); free(job); }
+    if (s) memset(s, 0, sizeof *s);
+}
+
+/* The sound's event as the catalog names it and every media file it can play, in the order the page lists them. */
+int sh_asset_audio_export(int kind, const char *name, sh_export_sound *out, char *why, size_t why_cap)
+{
+    sh_asset_request req;
+    memset(out, 0, sizeof *out);
+    memset(&req, 0, sizeof req);
+    req.kind = kind; req.name = name;
+    au_job *job = (au_job *)calloc(1, sizeof *job);
+    if (!job) return sh_asset_fail(why, why_cap, AU_WHY_NO_MEMORY);
+    if (!au_begin(&req, job, why, why_cap)) { free(job); return 0; }
+    out->priv = job;
+    if (!job->r->found) { sh_asset_audio_export_free(out); return sh_asset_fail(why, why_cap, "This sound names no event in the game's sound banks."); }
+    if (!job->r->count) { sh_asset_audio_export_free(out); return sh_asset_fail(why, why_cap, "This sound's event plays no recorded audio."); }
+    const au_event *cat = au_catalog(job->x, job->r->event_id);
+    strncpy_s(out->event, sizeof out->event, cat && cat->name[0] ? cat->name : job->event, _TRUNCATE);
+    out->event_id = job->r->event_id;
+    out->variants = job->r->count < SH_EXPORT_SOUND_VARIANTS ? job->r->count : SH_EXPORT_SOUND_VARIANTS;
+    for (int i = 0; i < out->variants; i++) out->wem[i] = job->r->v[i].src.wem;
+    return 1;
+}
+
+/* One variant's media: the stored .wem bytes, or a PCM16 WAV of every channel at the source rate. */
+int sh_asset_audio_export_media(const sh_export_sound *s, int variant, int want_wav, unsigned char **bytes_out,
+                                size_t *len_out, char *why, size_t why_cap)
+{
+    au_job *job = s ? (au_job *)s->priv : NULL;
+    int partial = 0, ok;
+    *bytes_out = NULL; *len_out = 0;
+    if (!job || variant < 0 || variant >= job->r->count) return sh_asset_fail(why, why_cap, "That variant is not part of this sound.");
+    const au_media *m = au_locate(job->x, &job->r->v[variant].src, &partial);
+    if (!m) return sh_asset_fail(why, why_cap, "This sound's audio is not in the game's sound files.");
+    if (m->size > AU_MEDIA_MAX) return sh_asset_fail(why, why_cap, "This sound is too long to export here.");
+    uint8_t *bytes = (uint8_t *)malloc(m->size ? m->size : 1);
+    if (!bytes) return sh_asset_fail(why, why_cap, AU_WHY_NO_MEMORY);
+    HANDLE h = au_open(job->x->files[m->file].path);
+    ok = h != INVALID_HANDLE_VALUE && au_read_at(h, m->off, bytes, m->size);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (!ok) { free(bytes); return sh_asset_fail(why, why_cap, "This sound could not be read from the game's files."); }
+    if (partial) { free(bytes); return sh_asset_fail(why, why_cap, "Only the opening of this sound is in the game's files; its stream is missing."); }
+    if (!want_wav) { *bytes_out = bytes; *len_out = m->size; return 1; }
+
+    const uint8_t *fmt = NULL, *data = NULL;
+    size_t fmt_len = 0, data_len = 0;
+    if (m->size >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WAVE", 4)) {
+        size_t at = 12;
+        while (at + 8 <= m->size) {
+            uint32_t len = au_le32(bytes + at + 4);
+            size_t avail = m->size - at - 8;
+            if (!memcmp(bytes + at, "fmt ", 4) && !fmt && len <= avail) { fmt = bytes + at + 8; fmt_len = len; }
+            else if (!memcmp(bytes + at, "data", 4) && !data) { data = bytes + at + 8; data_len = len <= avail ? len : avail; break; }
+            if (len > avail) break;
+            at += 8 + (size_t)len + (len & 1u);
+        }
+    }
+    uint16_t codec = 0, channels = 0, align = 0, bits = 0;
+    uint32_t rate = 0;
+    if (fmt && fmt_len >= 16) {
+        codec = au_le16(fmt); channels = au_le16(fmt + 2); rate = au_le32(fmt + 4);
+        align = au_le16(fmt + 12); bits = au_le16(fmt + 14);
+    }
+    const char *why_not = NULL;
+    if (!fmt || !data) why_not = "This sound's audio could not be read.";
+    else if (channels < 1 || channels > AU_CHANNELS_MAX || rate < 1000 || rate > 192000) why_not = "This sound uses a channel layout the exporter cannot decode.";
+    else if (codec == 0x0002 && (align != 36u * channels || bits != 4)) why_not = "This sound's audio could not be read.";
+    else if (codec == 0x0001 && (bits != 16 || align != 2u * channels)) why_not = "This sound uses a format the exporter cannot decode yet.";
+    else if (codec != 0x0002 && codec != 0x0001) why_not = "This sound uses a format the exporter cannot decode yet.";
+    if (why_not) { free(bytes); return sh_asset_fail(why, why_cap, "%s", why_not); }
+
+    au_sink sk;
+    float lo = 0.0f, hi = 0.0f;
+    memset(&sk, 0, sizeof sk);
+    sk.whole = 1;
+    sk.channels = channels;
+    sk.frames = codec == 0x0002 ? (uint64_t)(data_len / align) * 64u : (uint64_t)(data_len / align);
+    sk.buckets = 1; sk.pmin = &lo; sk.pmax = &hi;
+    sk.out_ch = channels; sk.factor = 1; sk.out_frames = sk.frames;
+    if (!sk.frames) { free(bytes); return sh_asset_fail(why, why_cap, "This sound's audio is empty."); }
+    uint64_t data_bytes = sk.frames * channels * 2u;
+    if (data_bytes > 0xFFFFFFFFull - 44u || data_bytes > (uint64_t)SH_ASSETS_READ_MAX * 8u) {
+        free(bytes); return sh_asset_fail(why, why_cap, "This sound is too long to export as one WAV file.");
+    }
+    sk.wav_cap = 44u + (size_t)data_bytes;
+    sk.wav = (uint8_t *)malloc(sk.wav_cap);
+    if (!sk.wav) { free(bytes); return sh_asset_fail(why, why_cap, AU_WHY_NO_MEMORY); }
+    sk.wav_len = 44;
+    if (codec == 0x0002) au_decode_ima(data, data_len, channels, &sk);
+    else au_decode_pcm16(data, data_len, channels, &sk);
+    au_put_wav_header(sk.wav, rate, channels, (uint32_t)(sk.wav_len - 44));
+    free(bytes);
+    *bytes_out = sk.wav; *len_out = sk.wav_len;
     return 1;
 }
 

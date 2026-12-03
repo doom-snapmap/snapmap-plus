@@ -178,7 +178,8 @@ static const config_descriptor g_registry[] = {
     { "dialogs.prefab_export", SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL },
     { "dialogs.prefab_import", SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL },
     { "dialogs.rawmap_save",   SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL },
-    { "dialogs.rawmap_load",   SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL }
+    { "dialogs.rawmap_load",   SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL },
+    { "dialogs.asset_export",  SH_JSON_STRING, "\"\"", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL }
 };
 
 #define CONFIG_COUNT (sizeof(g_registry) / sizeof(g_registry[0]))

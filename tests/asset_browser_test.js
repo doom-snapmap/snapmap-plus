@@ -280,8 +280,13 @@ assert.deepEqual(listKinds(), [3,13]);
 receive(3,'Play_One\nPlay_Two'); receive(13,'Play_One|BankA');
 activate(tab,'folder','sound','BankA');
 activate(tab,'file','sound','Play_One');
-assert(tab.el('insp').innerHTML.includes('data-ab-audition') && !tab.el('insp').innerHTML.includes('ab-preview'));
-assert.match(tab.el('insp').innerHTML, /class="ab-bank"[^>]*>BankA</);
+/* The Workbench's audio stage carries the audition controls; the drawer's identity card does not repeat
+   them. The modal, which has no stage, keeps its audition block and soundbank label. */
+assert(!tab.el('insp').innerHTML.includes('data-ab-audition') && !tab.el('insp').innerHTML.includes('ab-preview'));
+sandbox.abSelect(modal, 'Play_One', 'sound');
+assert(modal.el('insp').innerHTML.includes('data-ab-audition'));
+assert.match(modal.el('insp').innerHTML, /class="ab-bank"[^>]*>BankA</);
+sandbox.abClearSelection(modal);
 assert.match(inspector(tab), /btn primary" data-ab-new="1"/);
 assert(tab.el('foot').innerHTML.includes('data-ab-new="1"') && !tab.el('insp').innerHTML.includes('data-ab-new'),
   'the tab keeps Place in map in the sticky footer');
@@ -507,9 +512,10 @@ assert.deepEqual(favoriteFiles(modal),[]);
 sandbox.abPinsReady = false; sandbox.abRenderInsp(tab);
 assert.match(inspector(tab),/data-pin disabled/);
 sandbox.abPinsReady = true;
-press(tab,'[data-ab-audition]');
-assert.match(inspector(tab),/>Playing</);
-assert(!/Soundbank/.test(inspect(tab,'sound','unmapped')));
+inspect(modal,'sound','Play_One');
+press(modal,'[data-ab-audition]');
+assert.match(inspector(modal),/>Playing</);
+assert(!/Soundbank/.test(inspect(modal,'sound','unmapped')));
 
 matches(tab,false);
 loadEntity(9,'idLight','Porch light');

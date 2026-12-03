@@ -62,6 +62,19 @@ int main()
     CHECK(!strcmp(folder_config_key(KIND_PREFAB_IMPORT), "dialogs.prefab_import"));
     CHECK(!strcmp(folder_config_key(KIND_RAWMAP_SAVE), "dialogs.rawmap_save"));
     CHECK(!strcmp(folder_config_key(KIND_RAWMAP_LOAD), "dialogs.rawmap_load"));
+    CHECK(!strcmp(folder_config_key(KIND_ASSET_EXPORT), "dialogs.asset_export"));
+    CHECK(default_folder(KIND_ASSET_EXPORT) == FOLDER_DOWNLOADS);
+
+    /* The Assets tab's Export: the written file's type first, then All files; unknown extensions offer All files. */
+    choice glb = for_asset_export(L"glb");
+    CHECK(glb.count == 2 && !wcscmp(glb.types[0].pattern, L"*.glb") && !wcscmp(glb.types[1].pattern, L"*.*"));
+    CHECK(!wcscmp(glb.extension, L"glb"));
+    choice wem = for_asset_export(L"WEM");
+    CHECK(wem.count == 2 && !wcscmp(wem.types[0].label, L"Wwise media (*.wem)"));
+    choice odd = for_asset_export(L"tga$x");
+    CHECK(odd.count == 1 && !wcscmp(odd.types[0].pattern, L"*.*") && !wcscmp(odd.extension, L"tga$x"));
+    CHECK(extension_of(L"imp.glb") == L"glb" && extension_of(L"box.lwo.glb") == L"glb");
+    CHECK(extension_of(L"textures\\a.b\\name") == L"" && extension_of(L"name.") == L"" && extension_of(L"name") == L"");
     CHECK(folder_config_key(9) == nullptr);
     CHECK(default_folder(KIND_PREFAB_EXPORT) == FOLDER_DOWNLOADS && default_folder(KIND_PREFAB_IMPORT) == FOLDER_DOWNLOADS);
     CHECK(default_folder(KIND_RAWMAP_SAVE) == FOLDER_RAWMAPS && default_folder(KIND_RAWMAP_LOAD) == FOLDER_RAWMAPS);

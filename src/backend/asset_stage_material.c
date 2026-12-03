@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 #include "bcn.h"
 
 #define MAT_DECL_MAX      (1u * 1024u * 1024u)   /* compiled material decls are a few KB */
@@ -124,6 +125,7 @@ static const char *mat_format_name(unsigned f)
     case 10: return "BC1 (DXT1)";
     case 11: return "BC3 (DXT5)";
     case 23: return "BC7";
+    case 24: return "BC4";
     default: return NULL;
     }
 }
@@ -137,7 +139,7 @@ static size_t mat_mip_bytes(unsigned f, unsigned w, unsigned h)
     case 3:  return (size_t)w * h * 4u;
     case 5:  return (size_t)w * h;
     case 6:  return (size_t)w * h * 2u;
-    case 10: return bw * bh * 8u;
+    case 10: case 24: return bw * bh * 8u;
     case 11: case 23: return bw * bh * 16u;
     default: return 0;
     }
@@ -171,7 +173,7 @@ static unsigned char *mat_decode_mip(const unsigned char *b, unsigned fmt, const
     rgba = (unsigned char *)malloc((size_t)w * h * 4u);
     if (!rgba) return NULL;
     const unsigned char *src = b + m->data;
-    if (fmt == 10 || fmt == 11 || fmt == 23) {
+    if (fmt == 10 || fmt == 11 || fmt == 23 || fmt == 24) {
         size_t padded = bcn_rgba_size(w, h);
         unsigned pw = BCN_PAD(w);
         unsigned char *tmp = padded ? (unsigned char *)malloc(padded) : NULL;
@@ -214,8 +216,8 @@ static unsigned char *mat_decode_sampled(const unsigned char *b, unsigned fmt, c
     unsigned char *out = (unsigned char *)malloc((size_t)ow * oh * 4u);
     if (!out) return NULL;
     const unsigned char *src = b + m->data;
-    int bc = fmt == 10 || fmt == 11 || fmt == 23;
-    size_t bs = fmt == 10 ? 8u : 16u, bw = (w + 3u) / 4u, cached = (size_t)-1;
+    int bc = fmt == 10 || fmt == 11 || fmt == 23 || fmt == 24;
+    size_t bs = (fmt == 10 || fmt == 24) ? 8u : 16u, bw = (w + 3u) / 4u, cached = (size_t)-1;
     unsigned char blk[64], one[4];
     for (unsigned y = 0; y < oh; ++y)
         for (unsigned x = 0; x < ow; ++x) {
@@ -904,6 +906,66 @@ done:
     free(png);
     free(bim);
     return result;
+}
+
+/* ---- export (asset_export.c) ---- */
+
+int sh_asset_bimage_rgba(const unsigned char *bim, size_t n, unsigned char **rgba, unsigned *w, unsigned *h,
+                         unsigned *format)
+{
+    mat_bimage hd;
+    mat_mip m;
+    *rgba = NULL; *w = *h = 0;
+    if (format) *format = 0;
+    if (!mat_bimage_header(bim, n, &hd) || !mat_mip_at(bim, n, BIM_MIP0, &m) || m.face != 0) return 0;
+    if (format) *format = hd.format;
+    if (!mat_format_decodes(hd.format)) return -1;
+    *rgba = mat_decode_mip(bim, hd.format, &m);
+    if (!*rgba) return 0;
+    *w = m.w; *h = m.h;
+    return 1;
+}
+
+int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref *out, int max, int *virtual_textured)
+{
+    int flags = kind_flags(kind), k = base_kind(kind), got = 0;
+    sh_imgpreview_record rec;
+    if (virtual_textured) *virtual_textured = 0;
+    if (!name || !out || max <= 0) return 0;
+    if (k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE) {
+        if (!sh_imgpreview_lookup(kind, name, &rec)) return 0;
+        strncpy_s(out[got].channel, sizeof out[got].channel, "albedo", _TRUNCATE);
+        strncpy_s(out[got].image, sizeof out[got].image, rec.name, _TRUNCATE);
+        got++;
+        for (int s = 0; k == SH_ASSET_DECALATLAS && DECAL_SIBLINGS[s].channel && got < max; ++s) {
+            sh_imgpreview_record sib;
+            if (!mat_decal_sibling(flags, rec.name, DECAL_SIBLINGS[s].suffix, &sib)) continue;
+            strncpy_s(out[got].channel, sizeof out[got].channel, DECAL_SIBLINGS[s].channel, _TRUNCATE);
+            strncpy_s(out[got].image, sizeof out[got].image, sib.name, _TRUNCATE);
+            got++;
+        }
+        return got;
+    }
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    if (sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, name, MAT_DECL_MAX, &rec, &bytes, &len) != SH_IMGPREVIEW_READ_OK) {
+        free(bytes);
+        return 0;
+    }
+    mat_decl d;
+    int parsed = mat_parse_decl(bytes, len, &d);
+    free(bytes);
+    if (!parsed) return 0;
+    if (virtual_textured) *virtual_textured = mat_get(&d, "virtualtexturemap") != NULL || mat_get(&d, "usevirtualmapping") != NULL;
+    for (int c = 0; CHANNELS[c].id && got < max; ++c) {
+        sh_imgpreview_record img;
+        if (!mat_channel_image(&d, flags, &CHANNELS[c], NULL, &img)) continue;
+        strncpy_s(out[got].channel, sizeof out[got].channel, CHANNELS[c].id, _TRUNCATE);
+        strncpy_s(out[got].image, sizeof out[got].image, img.name, _TRUNCATE);
+        got++;
+    }
+    free(d.lines);
+    return got;
 }
 
 static const sh_asset_action g_material_actions[] = {

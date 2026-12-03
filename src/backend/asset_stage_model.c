@@ -12,6 +12,7 @@
  * maintained readers: prefabpreview.c (bmodel, md6mesh), src/md6_codec.py (md6mesh, md6skl),
  * doomforge/doom2016/anim (md6anim R1, msb_stored contiguous keys) and the BCM8 clip-model layout. */
 
+#include <windows.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 #include "bcn.h"
 
 /* ---- Budgets ---- */
@@ -577,16 +579,16 @@ static int hidden_has(const hidden_names *h, const unsigned char *s, uint32_t n)
  * vertices, BE u16 indices, joint offset, joint count, checksum, an optional morph table and blend shapes;
  * then material records and the magic again. A vertex's global joint is palette[jointOffset + local], where
  * palette is the inverse of the remap (remap[j] is skeleton joint j's palette slot). */
-static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hidden_names *hidden,
+static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hidden_names *hidden, int keep_hidden,
                           char *skeleton, size_t skeleton_cap)
 {
     static const unsigned char magic[4] = { 0x2b, 0x02, 0x4d, 0x4d };
     mr r = { d, n, 4 };
     const unsigned char *s, *remap = NULL;
     uint32_t sl = 0, count = 0;
-    unsigned small = 0, remap_n = 0;
+    unsigned small_flag = 0, remap_n = 0;
     if (n < 16 || memcmp(d, magic, 4) != 0) return 0;
-    if (!mr_take(&r, 8, NULL) || !mr_idstr(&r, &s, &sl) || !mr_take(&r, 24, NULL) || !mr_u8(&r, &small) ||
+    if (!mr_take(&r, 8, NULL) || !mr_idstr(&r, &s, &sl) || !mr_take(&r, 24, NULL) || !mr_u8(&r, &small_flag) ||
         !mr_idstr(&r, NULL, NULL) || !mr_u16(&r, &remap_n) || !mr_take(&r, remap_n, &remap) ||
         !mr_take(&r, 24, NULL) || !mr_u32(&r, &count) || count > 256u) return 0;
     if (skeleton) copy_str(skeleton, skeleton_cap, s, sl);
@@ -603,7 +605,7 @@ static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hi
         const unsigned char *name, *mat, *verts, *ind, *p;
         uint32_t nl = 0, ml = 0, texsets = 0, nv = 0, nt = 0, joint_offset = 0, blends = 0;
         unsigned morph = 0;
-        if (!mr_idstr(&r, &name, &nl) || !mr_idstr(&r, &mat, &ml) || !mr_u8(&r, &small) ||
+        if (!mr_idstr(&r, &name, &nl) || !mr_idstr(&r, &mat, &ml) || !mr_u8(&r, &small_flag) ||
             !mr_u32(&r, &texsets) || !mr_u32(&r, &nv) || !mr_u32(&r, &nt) || nv > MS_MAX_VERTS ||
             nt > MS_MAX_INDICES / 3u || !mr_take(&r, 24, NULL) || !mr_take(&r, (size_t)nv * 48u, &verts) ||
             !mr_take(&r, (size_t)nt * 6u, &ind) || !mr_take(&r, 12, &p) || !mr_u8(&r, &morph)) return 0;
@@ -617,7 +619,7 @@ static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hi
         m->source_tris += nt;
         ms_surface *sf = ms_add_surface(m, name, nl, mat, ml);
         if (!sf) return 0;
-        if (hidden_has(hidden, name, nl)) { sf->hidden = 1; m->hidden_surfaces++; continue; }
+        if (hidden_has(hidden, name, nl)) { sf->hidden = 1; m->hidden_surfaces++; if (!keep_hidden) continue; }
         if (!ms_reserve(m, nv, nt * 3u)) return 0;
         uint32_t base = m->nv;
         for (uint32_t i = 0; i < nv; ++i)
@@ -1442,6 +1444,10 @@ static int load_skins(const char *name, skins *s)
  * 32-byte header (size, flags, bounds) and, when size != 32, a blob of `size` bytes with nine (count, offset)
  * tables at +36: edges are table 5 (two BE u16 vertex indices), vertices table 6 (BE f32 xyz + pad). */
 
+/* A well-formed record whose areas carry no vertices or edges (an area with cleared bounds, as some MP movers
+ * have): nothing to draw or export, and not a layout fault. */
+#define BCM_NO_SHAPE "This clip model holds no collision shape: its areas are empty."
+
 static int decode_bcm(const unsigned char *d, size_t n, wire *w)
 {
     static const unsigned stride[9] = { 16, 2, 16, 16, 2, 4, 16, 16, 16 };
@@ -1542,7 +1548,8 @@ static int model_mesh(const sh_asset_request *req, sh_text_buf *out, char *why, 
     if (strcmp(type, "cm") == 0) {
         if (!t.rec.usz) { sh_asset_fail(why, why_cap, "This clip model is empty: the game keeps no collision data under this name."); goto done; }
         if (!read_kind(req->kind, t.rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) { sh_asset_fail(why, why_cap, "This clip model could not be read from the game's files."); goto done; }
-        if (!decode_bcm(b, n, &w) || !w.ne) { sh_asset_fail(why, why_cap, "This clip model uses a layout the viewer cannot draw."); goto done; }
+        if (!decode_bcm(b, n, &w)) { sh_asset_fail(why, why_cap, "This clip model uses a layout the viewer cannot draw."); goto done; }
+        if (!w.ne) { sh_asset_fail(why, why_cap, BCM_NO_SHAPE); goto done; }
         format = "cm";
     } else if (strcmp(type, "model") == 0 || strcmp(type, "staticParticleModel") == 0 || strcmp(type, "discreteAnimation") == 0) {
         if (!t.rec.usz) { sh_asset_fail(why, why_cap, "This model is empty: the game keeps no geometry under this name."); goto done; }
@@ -1561,7 +1568,7 @@ static int model_mesh(const sh_asset_request *req, sh_text_buf *out, char *why, 
         format = t.have_def ? "md6" : type;
         if (t.mesh[0]) {
             int got = read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, t.mesh, SH_ASSETS_READ_MAX, NULL, &b, &n) ?
-                      decode_md6mesh(b, n, &m, t.have_def ? &t.def.hidden : NULL, NULL, 0) : 0;
+                      decode_md6mesh(b, n, &m, t.have_def ? &t.def.hidden : NULL, 0, NULL, 0) : 0;
             if (got == 1) have_mesh = 1;
             else {
                 if (!got && t.have_def) {
@@ -1815,16 +1822,20 @@ static int decl_image(const char *txt, size_t len, char *out, size_t cap)
     return 1;
 }
 
+/* Built once: the Workbench reader and the export worker can both encode at the same time. */
 static uint32_t g_crc[256];
-static void crc_init(void)
+static INIT_ONCE g_crc_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK crc_build(PINIT_ONCE once, PVOID p, PVOID *ctx)
 {
-    if (g_crc[1]) return;
+    (void)once; (void)p; (void)ctx;
     for (uint32_t n = 0; n < 256; ++n) {
         uint32_t c = n;
         for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
         g_crc[n] = c;
     }
+    return TRUE;
 }
+static void crc_init(void) { InitOnceExecuteOnce(&g_crc_once, crc_build, NULL, NULL); }
 static uint32_t crc32_of(uint32_t c, const unsigned char *p, size_t n)
 {
     c = ~c;
@@ -1982,6 +1993,148 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
 done:
     free(txt); free(bim); free(rgba); free(thumb); free(png);
     return ok;
+}
+
+/* ===================================================================================== export (asset_export.c) */
+/* The selection decoded whole for the exporter: every surface (kit surfaces too, flagged), never clustered, with
+ * the canonical mesh, surface, material, joint and attach-tag names. A static model's surfaces carry no name of
+ * their own in the file, so each is named by its material. */
+typedef struct export_priv {
+    ms_mesh m;
+    skel k;
+    wire w;
+    target t;
+    sh_export_surface *surf;
+    sh_export_tag *tags;
+    uint32_t *lines;
+} export_priv;
+
+void sh_asset_model_export_free(sh_export_model *out)
+{
+    export_priv *p = out ? (export_priv *)out->priv : NULL;
+    if (p) {
+        ms_free(&p->m); skel_free(&p->k); wire_free(&p->w); target_free(&p->t);
+        free(p->surf); free(p->tags); free(p->lines);
+        free(p);
+    }
+    if (out) memset(out, 0, sizeof *out);
+}
+
+int sh_asset_model_export(int kind, const char *name, sh_export_model *out, char *why, size_t why_cap)
+{
+    sh_asset_request req;
+    unsigned char *b = NULL; size_t n = 0;
+    int ok = 0, have = 0, skip = 0;
+    memset(out, 0, sizeof *out);
+    export_priv *p = (export_priv *)calloc(1, sizeof *p);
+    if (!p) return sh_asset_fail(why, why_cap, "There was not enough memory to export this model.");
+    out->priv = p;
+    memset(&req, 0, sizeof req);
+    req.kind = kind; req.name = name;
+    if (!resolve(&req, &p->t, why, why_cap)) goto done;
+    target *t = &p->t;
+    strncpy_s(out->name, sizeof out->name, t->rec.name, _TRUNCATE);
+    strncpy_s(out->type, sizeof out->type, t->type, _TRUNCATE);
+    out->prim = 4;
+
+    if (strcmp(t->type, "cm") == 0) {
+        if (!t->rec.usz) {
+            skip = 1;
+            sh_asset_fail(why, why_cap, "This clip model is empty: the game keeps no collision data under this name.");
+            goto done;
+        }
+        if (!read_kind(kind, t->rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) {
+            sh_asset_fail(why, why_cap, "This clip model could not be read from the game's files.");
+            goto done;
+        }
+        if (!decode_bcm(b, n, &p->w)) { sh_asset_fail(why, why_cap, "This clip model uses a layout the exporter cannot read."); goto done; }
+        if (!p->w.ne) { skip = 1; sh_asset_fail(why, why_cap, BCM_NO_SHAPE); goto done; }
+        strcpy_s(out->format, sizeof out->format, "cm");
+        out->prim = 1;
+        out->nv = p->w.nv; out->pos = p->w.pos;
+        out->ni = p->w.ne * 2u; out->idx = p->w.edge;
+        p->surf = (sh_export_surface *)calloc(1, sizeof *p->surf);
+        if (!p->surf) { sh_asset_fail(why, why_cap, "There was not enough memory to export this model."); goto done; }
+        strncpy_s(p->surf[0].name, sizeof p->surf[0].name, t->rec.name, _TRUNCATE);   /* the clip model itself */
+        p->surf[0].count = out->ni;
+        out->ns = 1; out->surf = p->surf;
+        ok = 1;
+        goto done;
+    }
+    if (strcmp(t->type, "model") == 0 || strcmp(t->type, "staticParticleModel") == 0 || strcmp(t->type, "discreteAnimation") == 0) {
+        const char *format;
+        if (!t->rec.usz) { skip = 1; sh_asset_fail(why, why_cap, "This model is empty: the game keeps no geometry under this name."); goto done; }
+        if (t->rec.usz > SH_ASSETS_READ_MAX) { sh_asset_fail(why, why_cap, "This model is a whole map's geometry, too large to export here."); goto done; }
+        if (!read_kind(kind, t->rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) { sh_asset_fail(why, why_cap, "This model could not be read from the game's files."); goto done; }
+        if (n >= 4 && memcmp(b, "\x01\x4c\x4d\x50", 4) == 0) { format = "particle"; have = decode_particle(b, n, &p->m); out->prim = 0; }
+        else if (n >= 4 && memcmp(b, "\x02\x02\x4d\x44", 4) == 0) { format = "dmodel"; have = decode_dmodel(b, n, &p->m, NULL); }
+        else { format = ends_with(t->rec.name, ".bmodel") ? "bmodel" : "lwo"; have = decode_bmodel(b, n, &p->m); }
+        if (have == 2) { skip = 1; sh_asset_fail(why, why_cap, "This model holds no drawable surface: it is an occlusion or sky shell the game never shows."); goto done; }
+        if (have != 1) { sh_asset_fail(why, why_cap, p->m.over ? "This model is too large to export here." : "This model uses a layout the exporter cannot read."); goto done; }
+        strcpy_s(out->format, sizeof out->format, format);
+    } else {
+        strncpy_s(out->format, sizeof out->format, t->have_def ? "md6" : t->type, _TRUNCATE);
+        if (t->mesh[0]) {
+            int got = read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, t->mesh, SH_ASSETS_READ_MAX, NULL, &b, &n) ?
+                      decode_md6mesh(b, n, &p->m, t->have_def ? &t->def.hidden : NULL, 1, NULL, 0) : 0;
+            if (got == 1) have = 1;
+            else {
+                if (!got && t->have_def) {
+                    sh_asset_fail(why, why_cap, p->m.over ? "This model is too large to export here." : "This model's mesh could not be read from the game's files.");
+                    goto done;
+                }
+                ms_free(&p->m);
+            }
+        }
+        if (t->skeleton[0] && !read_skel(t->skeleton, &p->k)) memset(&p->k, 0, sizeof p->k);
+        if (!have && !p->k.nj) {
+            sh_asset_fail(why, why_cap, strcmp(t->type, "skeleton") == 0 ? "This skeleton could not be read from the game's files."
+                                                                          : "Nothing in the game's files draws this asset.");
+            goto done;
+        }
+    }
+    strncpy_s(out->mesh, sizeof out->mesh, t->mesh, _TRUNCATE);
+    strncpy_s(out->skeleton, sizeof out->skeleton, t->skeleton, _TRUNCATE);
+    if (p->m.ns) {
+        p->surf = (sh_export_surface *)calloc(p->m.ns, sizeof *p->surf);
+        if (!p->surf) { sh_asset_fail(why, why_cap, "There was not enough memory to export this model."); goto done; }
+        for (uint32_t i = 0; i < p->m.ns; ++i) {
+            /* A static model's surfaces carry no name of their own: each is named by its material. */
+            const char *nm = p->m.surf[i].name;
+            if (!p->m.skinned && !p->m.points && p->m.surf[i].material[0]) nm = p->m.surf[i].material;
+            strncpy_s(p->surf[i].name, sizeof p->surf[i].name, nm, _TRUNCATE);
+            strncpy_s(p->surf[i].material, sizeof p->surf[i].material, p->m.surf[i].material, _TRUNCATE);
+            p->surf[i].first = p->m.surf[i].first;
+            p->surf[i].count = p->m.surf[i].count;
+            p->surf[i].kit = p->m.surf[i].hidden;
+        }
+    }
+    out->nv = p->m.nv; out->ni = p->m.ni; out->ns = p->m.ns;
+    out->pos = p->m.pos; out->uv = p->m.uv; out->nrm = p->m.nrm; out->idx = p->m.idx; out->surf = p->surf;
+    out->skinned = p->m.skinned && p->k.nj > 0;
+    if (out->skinned) { out->jnt = p->m.jnt; out->wgt = p->m.wgt; }
+    if (p->k.nj) {
+        out->nj = p->k.nj;
+        out->joint = (const char (*)[64])p->k.names;
+        out->parent = p->k.parent;
+        out->jq = p->k.q; out->js = p->k.s; out->jt = p->k.t; out->jworld = p->k.world;
+    }
+    if (t->have_def && t->def.ntags) {
+        p->tags = (sh_export_tag *)calloc(t->def.ntags, sizeof *p->tags);
+        if (!p->tags) { sh_asset_fail(why, why_cap, "There was not enough memory to export this model."); goto done; }
+        for (unsigned i = 0; i < t->def.ntags; ++i) {
+            strncpy_s(p->tags[i].name, sizeof p->tags[i].name, t->def.tags[i].name, _TRUNCATE);
+            strncpy_s(p->tags[i].parent, sizeof p->tags[i].parent, t->def.tags[i].parent, _TRUNCATE);
+            memcpy(p->tags[i].trans, t->def.tags[i].trans, sizeof p->tags[i].trans);
+            memcpy(p->tags[i].rot, t->def.tags[i].rot, sizeof p->tags[i].rot);
+        }
+        out->ntags = t->def.ntags; out->tags = p->tags;
+    }
+    ok = 1;
+done:
+    free(b);
+    if (!ok) sh_asset_model_export_free(out);
+    return ok ? 1 : skip ? -1 : 0;
 }
 
 static const sh_asset_action g_model_actions[] = {

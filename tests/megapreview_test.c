@@ -40,6 +40,10 @@ char *sh_preview_take_request(unsigned long *generation, int *kind)
 { (void)generation; (void)kind; return NULL; }
 int sh_preview_publish(unsigned long generation, const unsigned char *rgba, unsigned w, unsigned h)
 { (void)generation; (void)rgba; (void)w; (void)h; return SH_PREVIEW_FAILED; }
+/* The worker lends the exporter its virtual-texture reader once the atlas is open (asset_export.c). */
+#include "../src/backend/asset_export.h"
+static sh_export_vt_fn registered_vt_reader;
+void sh_asset_export_set_vt_reader(sh_export_vt_fn fn) { registered_vt_reader = fn; }
 
 #include "../src/backend/megapreview.c"
 
@@ -170,6 +174,17 @@ int main(int argc, char **argv)
     CHECK(direct_image_generation == 77);
     CHECK(strcmp(direct_image_name, "textures/overlap") == 0);
     CHECK(g_rects == NULL && g_out == NULL && g_page == NULL);
+
+    /* The exporter's reader: lent only by an installed worker with an atlas; without one a material answers "not
+     * an atlas material" (0) and nothing is allocated. */
+    {
+        unsigned char *rgba = (unsigned char *)1;
+        unsigned w = 9, h = 9;
+        CHECK(registered_vt_reader == NULL);
+        CHECK(megapreview_extract("materials/none", 0, &rgba, &w, &h) == 0);
+        CHECK(rgba == NULL && w == 0 && h == 0);
+        CHECK(g_out == NULL && g_page == NULL);
+    }
 
     CHECK(GetTempPathA(MAX_PATH, tempPath) > 0);
     /* A folder of this process's own: a temp file name deleted and made a folder can be taken by a suite running

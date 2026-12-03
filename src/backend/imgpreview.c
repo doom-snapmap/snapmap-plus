@@ -1247,7 +1247,18 @@ static int decl_find_image(const char *txt, size_t len, char *out, size_t cap)
         if (ke > ks && ke - ks >= 4 && memcmp(txt + ke - 3, "map", 3) == 0) {
             while (i < len && (txt[i]==' ' || txt[i]=='\t')) ++i;
             size_t vs = i;
-            if (i < len && txt[i]=='"') { ++vs; ++i; while (i < len && txt[i] != '"') ++i; }
+            if (i < len && txt[i]=='"') {
+                /* A quoted value can carry sampler words before the image: "borderClamp uncompressed
+                 * lights/biground1" names lights/biground1, its last whitespace-separated token. */
+                ++vs; ++i;
+                while (i < len && txt[i] != '"' && txt[i] != '\n') ++i;
+                size_t ve = i;
+                while (ve > vs && (txt[ve-1] == ' ' || txt[ve-1] == '\t')) --ve;
+                size_t ts = ve;
+                while (ts > vs && txt[ts-1] != ' ' && txt[ts-1] != '\t') --ts;
+                vs = ts;
+                i = ve;   /* the value ends here; the rest of the line is skipped below */
+            }
             else while (i < len && txt[i] != '\n' && txt[i] != '\r' && txt[i] != ' ' && txt[i] != '\t') ++i;
             size_t vlen = i - vs;
             if (vlen && vlen < 250 && txt[vs] != '_' && txt[vs] != '{') {
@@ -1357,7 +1368,7 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
             decl = read_payload(mr, &dlen);
             if (!decl || !dlen) reason = WHY_NO_RECORD;
             else if (!decl_find_image((const char *)decl, dlen, img, sizeof img)) reason = WHY_NO_IMAGE;
-            else if (!(ir = find_image(img))) reason = WHY_NO_IMAGE;
+            else if (!(ir = find_image(img)) && !(ir = find_rec(img, SH_ASSET_LIGHTATLAS))) reason = WHY_NO_IMAGE;
             else image_name = img;
         } else {
             ir = find_image(name);

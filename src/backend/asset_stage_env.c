@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "asset_inspect.h"
+#include "asset_export.h"
 #include "bcn.h"
 
 #define ENV_DECL_MAX     (256u * 1024u)   /* env and light decls are a few KB; tables under 4 KB */
@@ -1352,6 +1353,27 @@ static int light_cookie(const sh_asset_request *req, sh_text_buf *out, char *why
 }
 
 /* Add { "action", fn } rows above the terminator. */
+/* ---- export (asset_export.c) ---- */
+
+int sh_asset_light_image(int kind, const char *name, char *image, size_t image_cap)
+{
+    sh_imgpreview_record rec;
+    char *text = NULL;
+    size_t len = 0;
+    if (image_cap) image[0] = 0;
+    if (!name || !sh_imgpreview_lookup(kind, name, &rec)) return 0;
+    if (_stricmp(rec.type, "lightatlas") == 0) { strncpy_s(image, image_cap, rec.name, _TRUNCATE); return 1; }
+    if (!read_decl(kind, name, &rec, &text, &len)) return 0;
+    light_decl *d = (light_decl *)malloc(sizeof *d);
+    if (d) {
+        light_parse(text, len, d);
+        light_map_value(light_get(d, "lightprojectmap"), image, image_cap, NULL, 0);
+        free(d);
+    }
+    free(text);
+    return image_cap && image[0] != 0;
+}
+
 static const sh_asset_action g_env_actions[] = {
     { "env_info",      env_info },
     { "light_info",    light_info },

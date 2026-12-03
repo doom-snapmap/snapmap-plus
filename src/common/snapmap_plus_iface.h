@@ -491,13 +491,17 @@ typedef int (*sh_settings_fn)(struct sh_iface *self, sh_settings_call *call);
 #define SH_ASSETS_DECL_TEXT 1   /* {"type","source","patched","bytes","binary","text"} of one record */
 #define SH_ASSETS_INSPECT   2   /* the value a registered stage action returns for (kind, name, args) */
 #define SH_ASSETS_STAGES    3   /* {"stages":[{"id","actions":[...]}]}: every registered stage */
+/* Export (backend/asset_export.h): the only ops that write files, and only under the path in `args`, which the
+ * frontend takes from a Windows Save or Folder dialog the player answered. */
+#define SH_ASSETS_EXPORT        4   /* one asset: action = format, args {"path","variant"?} */
+#define SH_ASSETS_EXPORT_FOLDER 5   /* a folder slice: name = prefix, action = "converted"|"raw", args {"dir","start","count"} */
 typedef struct sh_assets_call {
     int         op;      /* SH_ASSETS_* */
-    int         kind;    /* DECL_TEXT, INSPECT: the listed kind and source flag */
-    const char *name;    /* DECL_TEXT, INSPECT: the listed name */
+    int         kind;    /* DECL_TEXT, INSPECT, EXPORT*: the listed kind and source flag */
+    const char *name;    /* DECL_TEXT, INSPECT, EXPORT: the listed name; EXPORT_FOLDER: the folder prefix */
     const char *stage;   /* INSPECT: registered stage id ("core", "material", ...) */
-    const char *action;  /* INSPECT: the stage's action name */
-    const char *args;    /* INSPECT: one JSON object, or NULL for {} */
+    const char *action;  /* INSPECT: the stage's action name; EXPORT*: the format or mode */
+    const char *args;    /* INSPECT, EXPORT*: one JSON object, or NULL for {} */
     char       *out;     /* owned interface text, see above */
 } sh_assets_call;
 typedef int (*sh_assets_fn)(struct sh_iface *self, sh_assets_call *call);
