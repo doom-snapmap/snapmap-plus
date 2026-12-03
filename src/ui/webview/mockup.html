@@ -5880,7 +5880,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
 
   var AB_FAVORITES = {id:'pinned', label:'Favorites', icon:'star', tone:'gold'};
-  var AB_FOLDER_PAGE = 100;
+  var AB_ROW_HEIGHT = 24;
+  var AB_WINDOW_ROWS = 128;
+  var AB_WINDOW_STEP = 32;
   function abHasTarget() {
     return primaryEid >= 0 && !!loaded && loadedEid === primaryEid;
   }
@@ -6115,8 +6117,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* A mount: `mode` is 'tab' (open browsing) or 'modal' (scoped to the Entities-tab selection). */
   function abMount(host, mode) {
     var m = {host:host, mode:mode, type:null, source:'all', q:'', sel:null, carrier:'cm', xplat:false, matches:false, matchClass:null,
-             open:new Set(), pages:new Map(), searchRoots:null, searchFolded:new Set(), rows:[], cursor:null,
-             pvTimer:null, pvTries:0, kbSelectTimer:null};
+             open:new Set(), searchRoots:null, searchFolded:new Set(), rows:[], vrows:[], winStart:-1, winEnd:-1, scrollQueued:false,
+             cursor:null, pvTimer:null, pvTries:0, kbSelectTimer:null};
     host.innerHTML =
         '<div class="panel left-pane"><div class="panel-head"><span class="panel-title">Assets</span>'
       + '<span class="badge" data-ab="cnt" title="Assets in known catalogs">0</span></div>'
@@ -6136,8 +6138,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       + '<div class="panel-body list ab-tree" data-ab="tree" tabindex="0" role="tree" aria-label="Asset explorer"></div>'
       + '<div class="ab-search-note" data-ab="notice" role="status" hidden></div></div>'
       + '<div class="pane-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize asset explorer"'
-      + ' data-split-variable="--split-primary" data-split-side="before" data-split-label="Assets"'
-      + ' data-min-before="180" data-min-after="220" data-split-setting="assets.' + mode + '_split"'
+      + ' data-split-variable="--split-primary"'
+      + (mode === 'tab' ? ' data-split-shared="app"' : ' data-split-setting="assets.modal_split"')
+      + ' data-split-side="before" data-split-label="Assets"'
+      + ' data-min-before="180" data-min-after="220"'
       + ' title="Drag to resize. Double-click to reset."></div>'
       + '<div class="panel right-pane ab-insp"><div class="panel-head"><span class="panel-title">Asset details</span>'
       + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
@@ -6152,7 +6156,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var b = e.target.closest('[data-src]');
       if (!b || b.disabled) return;
       m.source = b.dataset.src;
-      m.pages.clear();
       abClearSelection(m);
       abSyncToolbar(m); abRenderTree(m);
     });
@@ -6169,6 +6172,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abUpdateSelection(m);
     });
     var tree = m.el('tree');
+    tree.addEventListener('scroll', function(){
+      if (m.scrollQueued) return;
+      m.scrollQueued = true;
+      var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function(fn){ fn(); };
+      raf(function(){ m.scrollQueued = false; abRenderWindow(m, false); });
+    }, {passive: true});
     tree.addEventListener('click', function(e){
       var target = e.target.closest('[data-row]');
       if (!target) return;
@@ -6446,77 +6455,121 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       + '" data-pin' + (inTree ? ' tabindex="-1"' : '') + (abPinsReady ? '' : ' disabled')
       + ' aria-pressed="' + saved + '" aria-label="' + label + '" title="' + label + '">' + iconSvg('star') + '</button>';
   }
+  /* Mount at most AB_WINDOW_ROWS rows at once, stepping in AB_WINDOW_STEP chunks with overscan. */
+  function abWindowBounds(total, scrollTop) {
+    if (total <= 0) return {start:0, end:0};
+    var first = Math.max(0, Math.floor((scrollTop || 0) / AB_ROW_HEIGHT));
+    var block = Math.floor(first / AB_WINDOW_STEP) * AB_WINDOW_STEP;
+    var start = Math.max(0, block - AB_WINDOW_STEP);
+    if (start + AB_WINDOW_ROWS > total) start = Math.max(0, total - AB_WINDOW_ROWS);
+    return {start:start, end:Math.min(total, start + AB_WINDOW_ROWS)};
+  }
+  function abRowAttrs(m, r) {
+    return ' role="treeitem" aria-level="' + r.depth + '" data-row="' + r.index + '" id="ab-' + m.mode + '-' + r.index + '"';
+  }
+  function abRenderRow(m, r, query) {
+    var d = Math.max(0, (r.depth || 1) - 1);
+    var nestCls = d > 0 ? ' ab-nested' : '';
+    var nestStyle = d > 0 ? ' style="--ab-d:' + d + '"' : '';
+    if (r.kind === 'note') {
+      return '<div class="ab-note' + nestCls + '"' + nestStyle + '>' + r.text + '</div>';
+    }
+    var isKb = r.key === m.cursor;
+    if (r.kind === 'category' || r.kind === 'folder') {
+      return '<div class="pf-folder-head ab-folder-head' + (r.expanded ? ' pf-open' : '') + nestCls + (isKb ? ' kb' : '') + '"'
+        + nestStyle + abRowAttrs(m, r) + ' aria-expanded="' + r.expanded + '"><span class="pf-caret">' + iconSvg('chevron-down') + '</span>'
+        + r.icon + '<span class="pf-fname" title="' + abEsc(r.label) + '">' + abEsc(r.label) + '</span>'
+        + '<span class="ab-count">' + (r.count == null ? '&ndash;' : r.count.toLocaleString()) + '</span></div>';
+    }
+    var t = abType(r.type);
+    var selected = m.sel === r.path && m.type === r.type;
+    var campaign = abSourceOf(r.type, r.path) === 'campaign';
+    var cut = r.label.lastIndexOf('/'), name = abMatchLabel(r.label.slice(cut + 1), query);
+    if (query.indexOf('/') >= 0) name = abMatchLabel(r.label, query);
+    else if (cut >= 0) name += ' <span class="ab-location">' + abMatchLabel(r.label.slice(0, cut), query) + '</span>';
+    return '<div class="entity-item ab-file' + (selected ? ' selected' : '') + nestCls + (isKb ? ' kb' : '') + '"'
+      + nestStyle + abRowAttrs(m, r) + ' aria-selected="' + selected + '" title="' + abEsc(r.path) + '">'
+      + (t ? abTypeIcon(t) : iconSvg('folder'))
+      + '<span class="ab-name">' + name + '</span>'
+      + (campaign ? '<span class="ab-campaign">Campaign</span>' : '')
+      + abStar(r.path, true) + '<button type="button" class="icon-button ab-quick" tabindex="-1" data-copy="'
+      + abEsc(r.path) + '" aria-label="Copy path" title="Copy path">' + iconSvg('copy') + '</button></div>';
+  }
+  function abRenderWindow(m, force) {
+    var tree = m.el('tree'), vrows = m.vrows || [], total = vrows.length;
+    var b = abWindowBounds(total, tree.scrollTop);
+    if (!force && b.start === m.winStart && b.end === m.winEnd) return;
+    var query = m.q.trim().toLowerCase();
+    var active = document.activeElement, restoreFocus = tree.contains(active) && active !== tree;
+    var html = '';
+    if (b.start > 0)
+      html += '<div class="ab-window-spacer" aria-hidden="true" style="height:' + (b.start * AB_ROW_HEIGHT) + 'px"></div>';
+    for (var i = b.start; i < b.end; i++) html += abRenderRow(m, vrows[i], query);
+    if (b.end < total)
+      html += '<div class="ab-window-spacer" aria-hidden="true" style="height:' + ((total - b.end) * AB_ROW_HEIGHT) + 'px"></div>';
+    tree.innerHTML = html;
+    m.winStart = b.start; m.winEnd = b.end;
+    if (restoreFocus) tree.focus({preventScroll:true});
+    var cur = m.rows.find(function(r){ return r.key === m.cursor; });
+    if (cur && cur.vindex >= b.start && cur.vindex < b.end) {
+      var el = tree.querySelector('[data-row="' + cur.index + '"]');
+      if (el) {
+        el.classList.add('kb');
+        el.querySelectorAll('button').forEach(function(btn){ btn.tabIndex = 0; });
+        tree.setAttribute('aria-activedescendant', el.id);
+      }
+    }
+  }
   function abRenderTree(m) {
     var tree = m.el('tree'), query = m.q.trim().toLowerCase(), roots = m.searchRoots || m.open;
     var source = m.xplat ? 'all' : m.source;
     var types = AB_TYPES.filter(function(t){ return abCategoryVisible(m, t.id); });
     var visibleTypes = new Set(types.map(function(t){ return t.id; }));
-    var total = 0, hits = 0, shown = 0, truncated = false, html = '';
-    var rows = [];
+    var total = 0, hits = 0, shown = 0, truncated = false;
+    var rows = [], vrows = [];
+    var scroll = tree.scrollTop || 0;
     function row(kind, parent, type, path) {
       var key = JSON.stringify([kind, parent ? parent.scope : '', type, path]);
       var item = {kind:kind, type:type, path:path, parent:parent, key:key, scope:parent ? parent.scope : type,
-                  depth:parent ? parent.depth + 1 : 1, index:rows.length};
+                  depth:parent ? parent.depth + 1 : 1, index:rows.length, vindex:vrows.length};
       rows.push(item);
+      vrows.push(item);
       return item;
     }
-    function attrs(r) {
-      return ' role="treeitem" aria-level="' + r.depth + '" data-row="' + r.index + '" id="ab-' + m.mode + '-' + r.index + '"';
-    }
-    function note(message) { return '<div class="ab-note">' + message + '</div>'; }
-    function folder(r, label, icon, count, open, children) {
-      r.expanded = open;
-      var groupId = 'ab-' + m.mode + '-group-' + r.index;
-      return '<div class="pf-folder' + (open ? ' pf-open' : '') + '"><div class="pf-folder-head"'
-        + attrs(r) + (open ? ' aria-owns="' + groupId + '"' : '') + ' aria-expanded="' + open + '"><span class="pf-caret">' + iconSvg('chevron-down') + '</span>'
-        + icon + '<span class="pf-fname" title="' + abEsc(label) + '">' + abEsc(label) + '</span>'
-        + '<span class="ab-count">' + (count == null ? '&ndash;' : count.toLocaleString()) + '</span></div>'
-        + (open ? '<div class="pf-folder-body" role="group" id="' + groupId + '">' + children() + '</div>' : '') + '</div>';
+    function note(parent, message) {
+      vrows.push({kind:'note', depth:parent ? parent.depth + 1 : 1, text:message});
     }
     function file(parent, type, path, label) {
-      var r = row('file', parent, type, path), t = abType(type);
-      var selected = m.sel === path && m.type === type;
-      var campaign = abSourceOf(type, path) === 'campaign';
-      var cut = label.lastIndexOf('/'), name = abMatchLabel(label.slice(cut + 1), query);
-      if (query.indexOf('/') >= 0) name = abMatchLabel(label, query);
-      else if (cut >= 0) name += ' <span class="ab-location">' + abMatchLabel(label.slice(0, cut), query) + '</span>';
-      return '<div class="entity-item ab-file' + (selected ? ' selected' : '') + '"' + attrs(r)
-        + ' aria-selected="' + selected + '" title="' + abEsc(path) + '">' + (t ? abTypeIcon(t) : iconSvg('folder'))
-        + '<span class="ab-name">' + name + '</span>'
-        + (campaign ? '<span class="ab-campaign">Campaign</span>' : '')
-        + abStar(path, true) + '<button type="button" class="icon-button ab-quick" tabindex="-1" data-copy="'
-        + abEsc(path) + '" aria-label="Copy path" title="Copy path">' + iconSvg('copy') + '</button></div>';
-    }
-    function pageButton(parent, direction, text) {
-      var r = row(direction, parent, parent.type, parent.path);
-      return '<div class="ab-page"' + attrs(r) + '>' + text + '</div>';
+      var r = row('file', parent, type, path);
+      r.label = label;
     }
     function branch(parent, node) {
       var length = node.dirKeys.length + node.files.length;
-      var start = Math.min(m.pages.get(parent.key) || 0, Math.max(0, Math.floor((length - 1) / AB_FOLDER_PAGE) * AB_FOLDER_PAGE));
-      var end = Math.min(length, start + AB_FOLDER_PAGE);
-      var body = start ? pageButton(parent, 'previous', 'Show previous...') : '';
-      for (var i = start; i < end; i++) {
-        if (i < node.dirKeys.length) {
-          var dir = node.dirKeys[i], child = node.dirs[dir];
-          var path = parent.path ? parent.path + '/' + dir : dir;
-          var r = row('folder', parent, parent.type, path);
-          var open = m.open.has(r.key);
-          body += folder(r, dir, '<span class="tree-icon">' + iconSvg(open ? 'folder-open' : 'folder') + '</span>',
-            child.n, open, function(){ return branch(r, child); });
-        } else {
-          var f = node.files[i - node.dirKeys.length];
-          var type = parent.type === 'pinned' ? abPinTypeOf(f.path) : parent.type;
-          body += file(parent, type, f.path, f.name);
-        }
+      if (!length) {
+        note(parent, parent.type === 'pinned' && !abPins.length
+          ? 'No favorites yet. Click the star on any asset to save it here.' : 'No assets match these filters.');
+        return;
       }
-      if (end < length) body += pageButton(parent, 'next', 'Show more... (' + (length - end).toLocaleString() + ')');
-      return body || note(parent.type === 'pinned' && !abPins.length
-        ? 'No favorites yet. Click the star on any asset to save it here.' : 'No assets match these filters.');
+      for (var i = 0; i < node.dirKeys.length; i++) {
+        var dir = node.dirKeys[i], child = node.dirs[dir];
+        var path = parent.path ? parent.path + '/' + dir : dir;
+        var r = row('folder', parent, parent.type, path);
+        var open = m.open.has(r.key);
+        r.label = dir;
+        r.icon = '<span class="tree-icon">' + iconSvg(open ? 'folder-open' : 'folder') + '</span>';
+        r.count = child.n;
+        r.expanded = open;
+        if (open) branch(r, child);
+      }
+      for (var j = 0; j < node.files.length; j++) {
+        var f = node.files[j];
+        var type = parent.type === 'pinned' ? abPinTypeOf(f.path) : parent.type;
+        file(parent, type, f.path, f.name);
+      }
     }
     function category(t) {
       var key = abCatalogKey(m, t.id), pinned = t === AB_FAVORITES;
-      if (query && !pinned && roots.size && !roots.has(key)) return '';
+      if (query && !pinned && roots.size && !roots.has(key)) return;
       var root = row('category', null, t.id, '');
       root.scope = key;
       var open = roots.has(key) && !(query && m.searchFolded.has(key)), names = abNames[key];
@@ -6544,27 +6597,31 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         }
         hits += count;
       }
-      return folder(root, t.label, abTypeIcon(t), pendingSource ? null : count, open, function() {
-        if (!names || (pinned && !abPinsReady) || pendingSource) return note('Loading assets...');
-        if (!query) {
-          var node = pinned && names !== abNames[key] ? abBuildFlat(names) : abTree(key, source);
-          return branch(root, node);
-        }
-        if (pinned && !abPins.length) return note('No favorites yet. Click the star on any asset to save it here.');
-        return matches.map(function(path) { return file(root, pinned ? abPinTypeOf(path) : t.id, path, path); }).join('');
-      });
+      root.label = t.label;
+      root.icon = abTypeIcon(t);
+      root.count = pendingSource ? null : count;
+      root.expanded = open;
+      if (!open) return;
+      if (!names || (pinned && !abPinsReady) || pendingSource) { note(root, 'Loading assets...'); return; }
+      if (!query) {
+        var node = pinned && names !== abNames[key] ? abBuildFlat(names) : abTree(key, source);
+        branch(root, node);
+        return;
+      }
+      if (pinned && !abPins.length) { note(root, 'No favorites yet. Click the star on any asset to save it here.'); return; }
+      for (var k = 0; k < matches.length; k++) file(root, pinned ? abPinTypeOf(matches[k]) : t.id, matches[k], matches[k]);
     }
-    html += category(AB_FAVORITES);
-    types.forEach(function(t){ html += category(t); });
-    if (!types.length) html += note(m.xplat
+    category(AB_FAVORITES);
+    types.forEach(category);
+    if (!types.length) note(null, m.xplat
       ? 'No matching textures. The selected entity cannot take a material.'
       : 'No assets can be applied to the selected entity.');
     m.rows = rows;
-    var active = document.activeElement, restoreFocus = tree.contains(active) && active !== tree;
-    tree.innerHTML = html;
-    if (restoreFocus) tree.focus({preventScroll:true});
+    m.vrows = vrows;
     var current = rows.find(function(r){ return r.key === m.cursor; });
-    abCursor(m, current || rows[0], false);
+    m.cursor = (current || rows[0]) ? (current || rows[0]).key : null;
+    if (tree.scrollTop !== undefined) tree.scrollTop = Math.min(scroll, vrows.length * AB_ROW_HEIGHT);
+    abRenderWindow(m, true);
     m.el('cnt').textContent = (query ? hits : total).toLocaleString();
     m.el('cnt').title = query ? 'Matching assets' : 'Assets in known catalogs';
     var notice = m.el('notice');
@@ -6630,13 +6687,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   var AB_KB_SELECT_DELAY = 120;
   function abCursor(m, row, scroll) {
-    var tree = m.el('tree'), old = tree.querySelector('.kb');
+    if (!row) { m.cursor = null; return; }
+    var tree = m.el('tree');
+    m.cursor = row.key;
+    if (scroll !== false) {
+      var rowTop = row.vindex * AB_ROW_HEIGHT, rowBottom = rowTop + AB_ROW_HEIGHT;
+      var viewH = Math.max(tree.clientHeight || 0, AB_ROW_HEIGHT);
+      var st = tree.scrollTop || 0;
+      if (rowTop < st) tree.scrollTop = rowTop;
+      else if (rowBottom > st + viewH) tree.scrollTop = rowBottom - viewH;
+      abRenderWindow(m, false);
+    }
+    var old = tree.querySelector('.kb');
     if (old) {
       old.classList.remove('kb');
       old.querySelectorAll('button').forEach(function(b){ b.tabIndex = -1; });
     }
-    m.cursor = row.key;
     var el = tree.querySelector('[data-row="' + row.index + '"]');
+    if (!el) return;
     el.classList.add('kb');
     el.querySelectorAll('button').forEach(function(b){ b.tabIndex = 0; });
     tree.setAttribute('aria-activedescendant', el.id);
@@ -6645,15 +6713,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abActivate(m, r) {
     if (r.kind === 'file') {
       if (m.sel !== r.path || m.type !== r.type) abSelect(m, r.path, r.type);
-      return;
-    }
-    if (r.kind === 'next' || r.kind === 'previous') {
-      var parent = r.parent, start = m.pages.get(parent.key) || 0;
-      m.pages.set(parent.key, Math.max(0, start + (r.kind === 'next' ? AB_FOLDER_PAGE : -AB_FOLDER_PAGE)));
-      m.cursor = parent.key;
-      abRenderTree(m);
-      var child = m.rows.find(function(row){ return row.parent && row.parent.key === parent.key && row.kind !== 'previous'; });
-      if (child) abCursor(m, child);
       return;
     }
     var category = r.kind === 'category', key = category ? r.scope : r.key;

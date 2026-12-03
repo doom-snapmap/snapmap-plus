@@ -158,7 +158,12 @@ const all = ['pinned','material','model','module','sound','fx','particle','snapD
   'clipmodel','image','decal','light','perk','swf','projectile','weapon','animation'];
 for (const m of [tab, modal]) {
   assert(m.host.innerHTML.includes('class="pane-splitter"') && m.host.innerHTML.includes('class="panel right-pane ab-insp"'));
-  assert(m.host.innerHTML.includes('assets.' + m.mode + '_split'));
+  if (m.mode === 'tab') {
+    assert(m.host.innerHTML.includes('data-split-shared="app"'));
+    assert(!m.host.innerHTML.includes('assets.tab_split'));
+  } else {
+    assert(m.host.innerHTML.includes('assets.modal_split'));
+  }
   assert.equal(m.rows.length, sandbox.AB_TYPES.length + 1);
   assert(m.rows.every(r => !r.expanded));
   assert.equal(m.rows[0].type, 'pinned');
@@ -242,10 +247,16 @@ activate(tab,'category','animation'); listKinds();
 const names = Array.from({length:15000}, (_,i) => 'poses/move' + String(i).padStart(5, '0'));
 receive(19, names.join('\n'));
 activate(tab,'folder','animation','poses');
-assert.equal(tab.rows.filter(r => r.type === 'animation' && r.kind === 'file').length,sandbox.AB_FOLDER_PAGE);
-activate(tab,'next','animation');
-assert(tab.rows.some(r => r.path === 'poses/move00100') && !tab.rows.some(r => r.path === names[0]));
-activate(tab,'previous','animation'); assert(tab.rows.some(r => r.path === names[0]));
+assert.equal(tab.rows.filter(r => r.type === 'animation' && r.kind === 'file').length, 15000);
+assert(!tab.el('tree').innerHTML.includes('Show more') && !tab.el('tree').innerHTML.includes('Show previous'));
+assert(tab.el('tree').innerHTML.includes('ab-window-spacer'));
+assert(tab.winEnd - tab.winStart <= sandbox.AB_WINDOW_ROWS);
+tab.el('tree').scrollTop = 1000 * sandbox.AB_ROW_HEIGHT;
+tab.el('tree').events.scroll();
+assert(tab.el('tree').innerHTML.includes('poses/move01000'));
+tab.el('tree').scrollTop = 0;
+tab.el('tree').events.scroll();
+assert(tab.el('tree').innerHTML.includes(names[0]));
 search(tab,'poses/move');
 assert.equal(tab.rows.filter(r => r.kind === 'file').length,400);
 assert.equal(tab.el('notice').textContent,'Showing first 400 matches');
