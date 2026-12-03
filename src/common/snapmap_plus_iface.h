@@ -164,7 +164,42 @@ typedef int           (*sh_request_preview_fn)(struct sh_iface *self, const char
 #define SH_ASSET_WEAPON       18
 /* ANIMATION: `anim` and `animWeb` records from both SnapMap and campaign archives (reference-only). */
 #define SH_ASSET_ANIMATION    19
-#define SH_ASSET_COUNT        20
+/* Asset Workbench catalogs (reference-only until a Workbench stage offers an action). Each collects the
+ * named decl types; merged types share no names on 13954591. */
+#define SH_ASSET_ENV          20    /* env: post-process and atmosphere presets */
+#define SH_ASSET_SKIN         21    /* skins */
+#define SH_ASSET_RIBBON       22    /* ribbon */
+#define SH_ASSET_FLARE        23    /* flare */
+#define SH_ASSET_EBOLT        24    /* ebolt (Campaign only) */
+#define SH_ASSET_ICON         25    /* snapCustomIcon, snapTileImage, weaponReticle */
+#define SH_ASSET_FONT         26    /* font */
+#define SH_ASSET_VIDEO        27    /* loose base/video/ .bik files, named video/<path>.bik; no archive row */
+#define SH_ASSET_AMMO         28    /* ammo */
+#define SH_ASSET_UPGRADE      29    /* upgrade */
+#define SH_ASSET_DAMAGE       30    /* damage */
+#define SH_ASSET_EXPLOSION    31    /* explosion */
+#define SH_ASSET_STATUSEFFECT 32    /* statusEffect */
+#define SH_ASSET_THROWABLE    33    /* throwable */
+#define SH_ASSET_INVENTORY    34    /* inventoryItem */
+#define SH_ASSET_LOOTDROP     35    /* lootDrop */
+#define SH_ASSET_ENCOUNTER    36    /* snapAIEncounter, snapAIEncounterTable */
+#define SH_ASSET_CALLOUT      37    /* gameEventCallout */
+#define SH_ASSET_SCREENSHAKE  38    /* advancedScreenViewShake, screenViewShake */
+#define SH_ASSET_RUMBLE       39    /* rumble */
+#define SH_ASSET_TABLE        40    /* table */
+#define SH_ASSET_IMPACT       41    /* projectileImpactEffect */
+#define SH_ASSET_BREAKABLE    42    /* breakable */
+#define SH_ASSET_SYNC         43    /* syncInteractions */
+#define SH_ASSET_GORE         44    /* gorewounds, goreBehavior, goreGraph */
+#define SH_ASSET_AI           45    /* aiFSMManager, aiBehavior, faction */
+#define SH_ASSET_SKELETON     46    /* skeleton, articulatedFigure */
+/* Light qualifier: lightatlas names with no light material decl. Listed under Lights for reference and
+ * preview; lightMaterial cannot take them. */
+#define SH_ASSET_LIGHTATLAS   47
+/* Model qualifier: staticParticleModel names with no other model row. Particles draw them; a renderModel
+ * field cannot take them. */
+#define SH_ASSET_PARTMESH     48
+#define SH_ASSET_COUNT        49
 
 /* Optional source-filter flags OR'd into `kind` for list_assets / sh_imgpreview_list:
  * 0 (default) returns the merged catalog (SnapMap + non-duplicate Campaign);
@@ -449,6 +484,24 @@ typedef struct sh_settings_call {
 } sh_settings_call;
 typedef int (*sh_settings_fn)(struct sh_iface *self, sh_settings_call *call);
 
+/* +0x3B0 (ext 41): Asset Workbench reads over the installed archives (backend/asset_inspect.h). Any thread; one call
+ * reads and decodes at most one bounded payload, so the frontend runs it off its UI thread. Returns 1 with `out`
+ * owned JSON (free_text), or 0 with `out` one plain sentence (or NULL when memory ran out). `kind` is SH_ASSET_*
+ * with at most one SH_ASSET_FLAG_* naming the listed row's source; with neither, SnapMap is read first. */
+#define SH_ASSETS_DECL_TEXT 1   /* {"type","source","patched","bytes","binary","text"} of one record */
+#define SH_ASSETS_INSPECT   2   /* the value a registered stage action returns for (kind, name, args) */
+#define SH_ASSETS_STAGES    3   /* {"stages":[{"id","actions":[...]}]}: every registered stage */
+typedef struct sh_assets_call {
+    int         op;      /* SH_ASSETS_* */
+    int         kind;    /* DECL_TEXT, INSPECT: the listed kind and source flag */
+    const char *name;    /* DECL_TEXT, INSPECT: the listed name */
+    const char *stage;   /* INSPECT: registered stage id ("core", "material", ...) */
+    const char *action;  /* INSPECT: the stage's action name */
+    const char *args;    /* INSPECT: one JSON object, or NULL for {} */
+    char       *out;     /* owned interface text, see above */
+} sh_assets_call;
+typedef int (*sh_assets_fn)(struct sh_iface *self, sh_assets_call *call);
+
 /* +0x320 (ext 23): the preview model (*out_model, owned, with SH_PREFAB_DEFAULT_MODEL) and renderModelInfo.scale for
  * an entityDef inherit, as SH_PREFAB_DEFAULT_* bits. When the def chain names no .lwo/.bmodel/.md6, the model is the
  * one the editor draws for the inherit's palette row (SH_PREFAB_DEFAULT_EDITOR), and with out_scale_count >= 6
@@ -655,6 +708,7 @@ typedef struct sh_iface_vtbl {
     sh_sound_refusal_fn        sound_refusal;        /* +0x398 (ext 38) why a sound audition was refused */
     sh_free_text_fn            free_text;            /* +0x3A0 (ext 39) release text a slot handed over */
     sh_settings_fn             settings;             /* +0x3A8 (ext 40) Settings modal load and apply */
+    sh_assets_fn               assets;               /* +0x3B0 (ext 41) Asset Workbench reads */
 } sh_iface_vtbl;
 
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x2B0);
@@ -689,7 +743,8 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, preview_failure) == 0x390);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_refusal) == 0x398);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x3B0);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B8);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -832,6 +887,7 @@ typedef struct sh_iface_engine_slots {
     sh_preview_failure_fn      preview_failure;             /* +0x390 (ext 37) */
     sh_sound_refusal_fn        sound_refusal;               /* +0x398 (ext 38) */
     sh_settings_fn             settings;                    /* +0x3A8 (ext 40) */
+    sh_assets_fn               assets;                      /* +0x3B0 (ext 41) */
 } sh_iface_engine_slots;
 
 void sh_iface_bind_engine_slots(const sh_iface_engine_slots *slots);

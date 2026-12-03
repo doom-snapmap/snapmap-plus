@@ -37,4 +37,40 @@ int sh_imgpreview_has(int kind, const char *name);
 int sh_imgpreview_read_payload(int kind, const char *name, size_t max_bytes,
                                unsigned char **out_bytes, size_t *out_len);
 
+/* One resolved catalog row, as the Asset Workbench reports it. `name` and `type` stay valid until
+ * sh_imgpreview_shutdown. */
+typedef struct sh_imgpreview_record {
+    const char *name;      /* the canonical indexed spelling */
+    const char *type;      /* resource type: "material", "lightatlas", "staticParticleModel", ... */
+    int         kind;      /* the row's kind: SH_ASSET_*, a qualifier kind, or SH_IMGPREVIEW_BASEMODEL_KIND */
+    int         box;       /* 0 = snap_gameresources (SnapMap), 1 = gameresources (Campaign) */
+    int         patched;   /* 1 when the row's bytes come from <stem>.patch */
+    int         hidden;    /* 1 when the browser does not list this row */
+    unsigned    usz, csz;  /* stored and decoded sizes; equal for an uncompressed row */
+} sh_imgpreview_record;
+
+/* Resolves the row the browser lists for `kind` (SH_ASSET_* with at most one SH_ASSET_FLAG_* naming the
+ * listed source, or SH_IMGPREVIEW_BASEMODEL_KIND) and `name`. VTONLY and SNDBANK resolve as Materials and
+ * Sounds; Lights fall back to atlas-only light images and Models to particle meshes; Images accept a
+ * sampler-variant suffix. A source flag prefers that container's row. Returns 1 and fills *rec. */
+int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec);
+
+/* sh_imgpreview_lookup, then the row's decoded payload (caller frees *out_bytes with free()). Never
+ * allocates more than max_bytes. `rec` may be NULL; when given it is filled whenever the row exists. */
+#define SH_IMGPREVIEW_READ_OK          1
+#define SH_IMGPREVIEW_READ_MISSING     0
+#define SH_IMGPREVIEW_READ_TOO_LARGE  (-1)
+#define SH_IMGPREVIEW_READ_FAILED     (-2)   /* unreadable, corrupt or out of memory */
+int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
+                              unsigned char **out_bytes, size_t *out_len);
+
+/* The absolute path of a listed loose file (SH_ASSET_VIDEO only). Names not in the catalog are refused,
+ * so a caller can never be led outside base/video. Returns 1 with out filled. */
+#include <wchar.h>
+int sh_imgpreview_loose_path(int kind, const char *name, wchar_t *out, size_t cap);
+
+/* Closes the container handles and releases every catalog table; the next request reloads. For tests and
+ * explicit teardown only: DllMain never calls it (see dllmain.c). */
+void sh_imgpreview_shutdown(void);
+
 #endif /* BACKEND_IMGPREVIEW_H */

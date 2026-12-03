@@ -17,7 +17,7 @@ const doc = {activeElement:null, getElementById(id) {
 }};
 function element() {
   const el = {
-    value:'', style:{}, dataset:{}, attrs:{}, events:{}, classList:{add(){}, remove(){}, toggle(){}, contains(){return false;}},
+    value:'', style:{setProperty(k,v){ this[k] = v; }}, dataset:{}, attrs:{}, events:{}, classList:{add(){}, remove(){}, toggle(){}, contains(){return false;}},
     querySelectorAll:() => [], querySelector:() => null, contains:() => false, closest:() => null,
     setAttribute(k,v){ this.attrs[k] = v; }, removeAttribute(k){ delete this.attrs[k]; },
     addEventListener(k,f){ this.events[k] = f.bind(this); }, focus(){ doc.activeElement = this; }, scrollIntoView(){}
@@ -49,8 +49,11 @@ const sandbox = vm.createContext({
   declLanguage:{naturalize:s => s}, scriptNoteRefresh(){}, refreshDecl(){}, refreshEntityProps(){}, requestDesc(){},
   iconSvg:name => '<svg><use href="#icon-' + name + '"></use></svg>',
   toast:s => notices.push(s), post:m => sent.push(m), clearInterval(){},
+  configSet:(key, value) => sent.push({cmd:'configSet', key, valueJson:JSON.stringify(value)}),
   setTimeout(fn){ timers.set(++clock, fn); return clock; }, clearTimeout(id){ timers.delete(id); }
 });
+const WORKBENCH = path.join(path.dirname(HTML), 'assets_workbench.js');
+vm.runInContext(fs.readFileSync(WORKBENCH, 'utf8'), sandbox);
 const start = src.indexOf('  var AB_KIND_VTONLY ='), end = src.indexOf('  var abTabMount =', start);
 assert(start >= 0 && end > start);
 vm.runInContext(src.slice(start, end), sandbox);
@@ -93,6 +96,8 @@ function xplat(m, on) {
 }
 function matches(m, on) { m.el('matches').checked = on; m.el('matches').events.change(); }
 function categories(m) { return Array.from(m.rows.filter(r => r.kind === 'category'), r => r.type); }
+function groupRow(m) { return m.rows.find(r => r.kind === 'group'); }
+function setGroup(m, open) { const g = groupRow(m); assert(g, 'Gameplay & Logic folder is listed'); if (!!g.expanded !== open) clickRow(m, g); }
 function search(m, value) { m.el('q').value = value; m.el('q').events.input(); }
 function cursor(m) { return m.rows.find(r => r.key === m.cursor); }
 function tick() { for (const fn of timers.values()) fn(); timers.clear(); }
@@ -161,17 +166,46 @@ check(sandbox.abApplyDenied('unknown', 'idSnapMapGameEntity_ComboStart') !== nul
 
 const tab = sandbox.abMount(host(), 'tab'), modal = sandbox.abMount(host(), 'modal');
 sandbox.abTabMount = tab; sandbox.abModalMount = modal;
-const all = ['pinned','material','model','module','sound','fx','particle','snapDef','entityDef','bmodel',
-  'clipmodel','image','decal','light','perk','swf','projectile','weapon','animation'];
+const all = ['pinned','material','model','module','sound','fx','particle','bmodel','clipmodel','image','decal',
+  'light','swf','animation','env','skin','ribbon','flare','ebolt','icon','font','video'];
+const gameplay = ['snapDef','entityDef','weapon','projectile','perk','ammo','upgrade','damage','explosion',
+  'statusEffect','throwable','inventory','lootDrop','encounter','callout','screenShake','rumble','table','impact',
+  'breakable','sync','gore','ai','skeleton'];
+assert.deepEqual(Array.from(sandbox.AB_TYPES.filter(t => t.group === 'gameplay'), t => t.id), gameplay);
+assert.deepEqual(Array.from(sandbox.AB_TYPES.filter(t => !t.group), t => t.id), all.slice(1));
+/* Existing backend ids are kept; new catalogs take SH_ASSET_ENV (20) .. SH_ASSET_SKELETON (46). */
+assert.deepEqual(Object.fromEntries(Array.from(sandbox.AB_TYPES, t => [t.id, t.kind])), {
+  material:0, model:2, module:9, sound:3, fx:4, particle:5, bmodel:10, clipmodel:11, image:1, decal:6, light:16,
+  swf:15, animation:19, env:20, skin:21, ribbon:22, flare:23, ebolt:24, icon:25, font:26, video:27, snapDef:7,
+  entityDef:8, weapon:18, projectile:17, perk:14, ammo:28, upgrade:29, damage:30, explosion:31, statusEffect:32,
+  throwable:33, inventory:34, lootDrop:35, encounter:36, callout:37, screenShake:38, rumble:39, table:40,
+  impact:41, breakable:42, sync:43, gore:44, ai:45, skeleton:46});
 for (const m of [tab, modal]) {
-  assert(m.host.innerHTML.includes('class="pane-splitter"') && m.host.innerHTML.includes('class="panel right-pane ab-insp"'));
+  assert(m.host.innerHTML.includes('class="pane-splitter"'));
   if (m.mode === 'tab') {
-    assert(m.host.innerHTML.includes('data-split-shared="app"'));
-    assert(!m.host.innerHTML.includes('assets.tab_split'));
+    /* Timelines' grammar: explorer | toolbar + stage + transport | drawer splitter | inspector + sticky footer. */
+    const html = m.host.innerHTML;
+    assert(html.includes('data-split-shared="app"'));
+    assert(!html.includes('assets.tab_split'));
+    assert(html.includes('class="panel right-pane ab-workbench"') && !html.includes('right-pane ab-insp"'));
+    const order = ['class="tl-toolbar ab-toolbar"', 'data-ab="tools"', 'class="spacer"', 'data-ab="inspBtn" aria-pressed="true"',
+      'class="tl-stage"', 'class="ab-stage-col"', 'class="ab-stage-canvas"', 'class="ab-transport" data-ab="transport" hidden',
+      'class="tl-insp-splitter"', '<aside class="tl-inspector ab-inspector"', 'class="ab-insp-scroll" data-ab="insp"',
+      'class="tl-insp-foot" data-ab="foot"'];
+    let at = -1;
+    for (const part of order) { const next = html.indexOf(part); assert(next > at, 'workbench order: ' + part); at = next; }
+    assert(/aria-valuemin="220" aria-valuemax="640" aria-valuenow="300"/.test(html));
+    assert(m.wb && typeof m.wb.show === 'function');
   } else {
+    /* The modal stays the fast two-pane picker: no stage, no drawer. */
     assert(m.host.innerHTML.includes('assets.modal_split'));
+    assert(m.host.innerHTML.includes('class="panel right-pane ab-insp"'));
+    assert(!/ab-workbench|tl-insp-splitter|tl-inspector|tl-toolbar/.test(m.host.innerHTML));
+    assert(!m.wb);
   }
-  assert.equal(m.rows.length, sandbox.AB_TYPES.length + 1);
+  assert.equal(m.rows.length, all.length + 1);
+  assert.equal(m.rows.at(-1).kind, 'group');
+  assert.equal(m.rows.at(-1).label, 'Gameplay & Logic');
   assert(m.rows.every(r => !r.expanded));
   assert.equal(m.rows[0].type, 'pinned');
   const markup = m.el('tree').innerHTML;
@@ -248,14 +282,17 @@ activate(tab,'folder','sound','BankA');
 activate(tab,'file','sound','Play_One');
 assert(tab.el('insp').innerHTML.includes('data-ab-audition') && !tab.el('insp').innerHTML.includes('ab-preview'));
 assert.match(tab.el('insp').innerHTML, /class="ab-bank"[^>]*>BankA</);
-assert.match(tab.el('insp').innerHTML, /btn primary" data-ab-new="1"/);
+assert.match(inspector(tab), /btn primary" data-ab-new="1"/);
+assert(tab.el('foot').innerHTML.includes('data-ab-new="1"') && !tab.el('insp').innerHTML.includes('data-ab-new'),
+  'the tab keeps Place in map in the sticky footer');
 activate(tab,'category','image'); assert.deepEqual(listKinds(), [1]);
 receive(1, 'textures/shop/floor');
 search(tab,'textures/shop');
 assert(tab.rows.some(r => r.type === 'material' && r.kind === 'file') && tab.rows.some(r => r.type === 'image' && r.kind === 'file'));
 activate(tab,'file','image','textures/shop/floor');
 assert.equal(drain().find(m => m.cmd === 'requestPreview').assetKind,1);
-assert(tab.el('insp').innerHTML.includes('data-ab="img"'));
+assert(tab.el('canvas').innerHTML.includes('data-ab="img"') && !tab.el('insp').innerHTML.includes('data-ab="img"'),
+  'the tab previews pixels on the stage, not in the inspector');
 search(tab,'');
 
 activate(tab,'category','animation'); listKinds();
@@ -292,9 +329,11 @@ activate(tab,'category','image'); activate(tab,'category','sound'); activate(tab
 search(tab,'textures/shop');
 assert(tab.rows.some(r => r.kind === 'file'), 'with no open category, search resident catalogs');
 search(tab,'');
+setGroup(tab, true);
 for (const type of ['light','swf','decal','weapon','model','entityDef']) {
   activate(tab,'category',type); receive(sandbox.abType(type).kind, 'test/' + type); activate(tab,'category',type);
 }
+setGroup(tab, false);
 assert(sandbox.abNames.material, 'the other mount still owns its expanded material catalog');
 assert(sandbox.abCatalogLru.length <= sandbox.AB_CATALOG_CACHE_LIMIT);
 assert(!sandbox.abNames.sound && sandbox.abCounts.sound === 2);
@@ -339,6 +378,15 @@ for (const theme of [':root',':root.dark']) {
     for (const surface of ['panel','panel2','sel']) {
       const a = luminance(tokens['asset-' + t.tone]), b = luminance(tokens[surface]);
       assert((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, theme + ' ' + t.label + ' on ' + surface);
+    }
+  }
+  /* Every --asset-* tone, used by a catalog or not, reads as text on the three surfaces. */
+  const tones = Object.keys(tokens).filter(k => k.startsWith('asset-'));
+  assert(tones.length >= 7, theme + ' defines the asset tones');
+  for (const tone of tones) {
+    for (const surface of ['panel','panel2','sel']) {
+      const a = luminance(tokens[tone]), b = luminance(tokens[surface]);
+      assert((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, theme + ' --' + tone + ' on ' + surface);
     }
   }
 }
@@ -407,7 +455,7 @@ function loadEntity(eid, classname, displayname) {
   sandbox.primaryEid = eid;
   sandbox.onMessage({kind:'state',ok:true,eid,classname,displayname,inherit:'base',decl:'edit = {}'});
 }
-function inspector(m) { return m.el('insp').innerHTML; }
+function inspector(m) { return m.el('insp').innerHTML + (m.wb ? m.el('foot').innerHTML : ''); }
 function inspect(m, type, asset) { sandbox.abSelect(m, asset, type); return inspector(m); }
 function press(m, selector) {
   m.el('insp').events.click({target:{matches:() => false, closest:s => s === selector ? element() : null}});
@@ -415,7 +463,7 @@ function press(m, selector) {
 loadEntity(7,'idProp_Physics','Steel crate');
 assert.equal(tab.el('matches').checked,false);
 sandbox.abOpenModal();
-const geometry = ['pinned','material','model','module','entityDef','bmodel','clipmodel'];
+const geometry = ['pinned','material','model','module','bmodel','clipmodel','entityDef'];
 assert.deepEqual(categories(modal),geometry);
 assert(modal.el('matches').checked);
 matches(modal,false);
@@ -465,7 +513,7 @@ assert(!/Soundbank/.test(inspect(tab,'sound','unmapped')));
 
 matches(tab,false);
 loadEntity(9,'idLight','Porch light');
-assert.deepEqual(categories(modal),['pinned','entityDef','light']);
+assert.deepEqual(categories(modal),['pinned','light','entityDef']);
 assert(!inspector(tab).includes('Hall speaker'));
 assert.match(inspector(tab),/Selected: <strong>Porch light/);
 assert.match(inspector(tab),/A sound goes on a Speaker/);
@@ -546,6 +594,204 @@ assert.equal(doc.getElementById('fInherit').value,'base');
 inspect(tab,'entityDef',base); press(tab,'[data-ab-apply]');
 assert(drain().some(m => m.cmd === 'save' && m.eid === 14 && m.inherit === base));
 assert(sandbox.assetModalOpen(), 'applying from the tab must not close the modal');
+sandbox.abCloseModal();
+
+/* ---- Gameplay & Logic: a collapsible folder of categories that keeps the tree guides. ---- */
+sandbox.primaryEid = -1; sandbox.abRefreshSelection();
+search(tab, '');
+let group = groupRow(tab);
+assert(group && group.depth === 1 && !group.expanded);
+assert.equal(group.parent, null);
+let rowHtml = sandbox.abRenderRow(tab, group, '');
+assert(rowHtml.includes('ab-group-head') && rowHtml.includes('aria-expanded="false"') && !rowHtml.includes('ab-nested'));
+assert(rowHtml.includes('#icon-folder"') && rowHtml.includes('>Gameplay &amp; Logic<'));
+setGroup(tab, true);
+group = groupRow(tab);
+const nested = tab.rows.filter(r => r.kind === 'category' && r.parent === group);
+assert.deepEqual(Array.from(nested, r => r.type), gameplay);
+assert(nested.every(r => r.depth === 2));
+assert(sandbox.abRenderRow(tab, group, '').includes('#icon-folder-open"'));
+assert.match(sandbox.abRenderRow(tab, nested.find(r => r.type === 'ammo'), ''), /ab-nested( kb)?" style="--ab-d:1"/);
+drain();
+activate(tab, 'category', 'ammo');
+assert.deepEqual(listKinds(), [28]);
+receive(28, 'ammo/shells\nammo/cells', 'ammo/campaign/rockets');
+activate(tab, 'folder', 'ammo', 'ammo');
+const ammoFolder = tab.rows.find(r => r.kind === 'folder' && r.type === 'ammo' && r.path === 'ammo');
+const shells = tab.rows.find(r => r.kind === 'file' && r.path === 'ammo/shells');
+assert.equal(ammoFolder.depth, 3);
+assert.equal(shells.depth, 4);
+assert.match(sandbox.abRenderRow(tab, ammoFolder, ''), /style="--ab-d:2"/);
+assert.match(sandbox.abRenderRow(tab, shells, ''), /style="--ab-d:3"/);
+assert(groupRow(tab).count >= 3, 'the folder counts the catalogs inside it');
+sandbox.abCursor(tab, groupRow(tab));
+key(tab, 'ArrowLeft'); assert.equal(groupRow(tab).expanded, false);
+assert(!tab.rows.some(r => r.type === 'ammo'), 'a folded folder lists none of its categories');
+key(tab, 'ArrowRight'); assert.equal(groupRow(tab).expanded, true);
+search(tab, 'shells');
+assert(tab.rows.some(r => r.kind === 'file' && r.path === 'ammo/shells'), 'search reaches catalogs inside the folder');
+search(tab, '');
+
+/* ---- The tab's inspector drawer: toggle, resize, persisted state. ---- */
+drain();
+const configSets = () => drain().filter(m => m.cmd === 'configSet').map(m => m.key + '=' + m.valueJson);
+tab.el('inspBtn').events.click();
+assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'false');
+assert.deepEqual(configSets(), ['assets.inspector_open=false']);
+tab.el('inspBtn').events.click();
+assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'true');
+assert.deepEqual(configSets(), ['assets.inspector_open=true']);
+const splitter = tab.el('inspSplit');
+const splitKey = k => splitter.events.keydown({key:k, preventDefault(){}});
+splitKey('ArrowLeft');
+assert.equal(tab.inspW, 316); assert.equal(tab.el('wb').style['--tl-insp-w'], '316px');
+assert.equal(splitter.attrs['aria-valuenow'], '316');
+splitKey('Home'); assert.equal(tab.inspW, 640);
+splitKey('End'); assert.equal(tab.inspW, 220);
+splitter.events.dblclick({preventDefault(){}}); assert.equal(tab.inspW, 300);
+assert.deepEqual(configSets(), ['assets.inspector_width=316', 'assets.inspector_width=640',
+  'assets.inspector_width=220', 'assets.inspector_width=300']);
+sandbox.abWorkbenchConfig({key:'assets.inspector_width', valueJson:'1000', result:1});
+assert.equal(tab.inspW, 640, 'a stored width is clamped to 220..640');
+sandbox.abWorkbenchConfig({key:'assets.inspector_width', valueJson:'', result:0});
+assert.equal(tab.inspW, 640);
+sandbox.abWorkbenchConfig({key:'assets.inspector_open', valueJson:'false', result:1});
+assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'false');
+sandbox.abWorkbenchConfig({key:'assets.inspector_open', valueJson:'true', result:1});
+assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'true');
+assert.deepEqual(configSets(), [], 'restoring the stored state does not write it back');
+
+/* ---- Sticky footer: target status and Bring Into Game buttons; settings stay in the drawer. ---- */
+loadEntity(20, 'idProp_Physics', 'Crate A');
+details = inspect(tab, 'model', 'models/crate.lwo');
+let foot = tab.el('foot').innerHTML;
+assert.match(foot, /class="ab-foot-target">Selected: <strong>Crate A<\/strong>/);
+assert.match(foot, /data-copy="models\/crate.lwo" title="Copy path"/);
+assert.match(foot, /class="btn" data-ab-new="1">Place in map<\/button><button class="btn primary" data-ab-apply="1">Apply to Crate A/);
+assert(tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').innerHTML.includes('data-ab-apply'));
+details = inspect(tab, 'ammo', 'ammo/shells');
+assert.match(tab.el('foot').innerHTML, /Reference only/);
+assert(!/data-ab-apply|data-ab-new/.test(tab.el('foot').innerHTML));
+sandbox.abClearSelection(tab);
+assert.equal(tab.el('foot').innerHTML, '');
+assert(tab.el('canvas').innerHTML.includes('Select an asset'), 'an empty stage invites a selection');
+
+/* ---- Stage plugins: registerStage lifecycle, requests, messages, footer override. ---- */
+const wb = sandbox.assetsWorkbench, calls = [];
+let stageCtx = null;
+assert.throws(() => wb.registerStage('Bad Id', {types:['ammo'], mountStage(){}}));
+assert.throws(() => wb.registerStage('nomount', {types:['ammo']}));
+assert.throws(() => wb.registerStage('nomatch', {mountStage(){}}));
+wb.registerStage('ammo-test', {
+  types: ['ammo'],
+  title: () => 'Ammo stage',
+  badge: () => 'Test',
+  renderToolbar(el, ctx) { calls.push('toolbar'); el.innerHTML = '<button class="btn tl-tool">Tool</button>'; },
+  mountStage(canvas, transport, ctx) {
+    stageCtx = ctx;
+    calls.push('mount:' + ctx.path + ':' + ctx.assetKind + ':' + ctx.source);
+    canvas.innerHTML = '<div class="ammo-stage"></div>';
+    ctx.showTransport(true);
+    ctx.request('inspect', {action:'info', args:{depth:1}}, res => calls.push('result:' + res.ok + ':' + res.data.n));
+    ctx.setApplyState({count:3});
+  },
+  renderInspector(host, ctx) { calls.push('inspector'); host.innerHTML = '<section class="ab-card">Ammo params</section>'; },
+  renderFooter(footHost, ctx) { calls.push('footer'); footHost.innerHTML = '<span>custom</span>' + ctx.renderDefaultFooter(); },
+  onBackendMessage(msg) { calls.push('msg:' + msg.kind); },
+  onResize() { calls.push('resize'); },
+  unmount() { calls.push('unmount'); },
+  related: () => [{type:'weapon', path:'weapons/shotgun', label:'Shotgun'}]
+});
+wb.registerStage('ammo-low', {types:['ammo'], priority:-1, mountStage(){ calls.push('wrong stage'); }});
+assert.equal(wb.pickStage('ammo', 'x'), 'ammo-test');
+assert.equal(wb.pickStage('material', 'x'), 'image');
+assert.equal(wb.pickStage('table', 'x'), 'decl');
+drain();
+inspect(tab, 'ammo', 'ammo/shells');
+assert.deepEqual(calls.slice(0, 2), ['toolbar', 'mount:ammo/shells:' + (28 | 0x100) + ':snapmap']);
+assert(calls.includes('inspector') && calls.includes('footer') && !calls.includes('wrong stage'));
+assert.equal(tab.el('wbTitle').textContent, 'Ammo stage');
+assert.equal(tab.el('wbBadge').textContent, 'Test');
+assert.equal(tab.el('transport').hidden, false);
+assert(tab.el('canvas').innerHTML.includes('ammo-stage'));
+assert(tab.el('stageInsp').innerHTML.includes('Ammo params'));
+assert(tab.el('foot').innerHTML.startsWith('<span>custom</span><div class="ab-foot-target">'));
+assert(tab.el('insp').innerHTML.includes('data-ab-jump="weapon" data-ab-path="weapons/shotgun"'));
+assert.equal(JSON.stringify(tab.applyState), '{"count":3}');
+const req = drain().find(m => m.cmd === 'assetRequest');
+assert.deepEqual({...req}, {cmd:'assetRequest', id:req.id, op:'inspect', assetKind:28 | 0x100, name:'ammo/shells',
+  stage:'ammo-test', action:'info', args:'{"depth":1}'});
+const mounts = () => calls.filter(c => c.startsWith('mount:')).length;
+sandbox.abRenderInsp(tab);
+assert.equal(mounts(), 1, 're-rendering the drawer keeps the stage mounted');
+sandbox.onMessage({kind:'assetResult', id:req.id, op:'inspect', ok:true, data:{n:5}});
+assert(calls.includes('result:true:5') && !calls.includes('msg:assetResult'));
+tab.wb.dispatch({kind:'previewImage'});
+assert(calls.includes('msg:previewImage'));
+tab.el('inspBtn').events.click(); tab.el('inspBtn').events.click(); drain();
+assert(calls.includes('resize'));
+tab.el('insp').events.click({target:{matches:() => false, closest:s => s === '[data-ab-jump]'
+  ? {getAttribute:a => a === 'data-ab-jump' ? 'weapon' : 'weapons/shotgun'} : null}});
+assert(calls.includes('unmount'));
+assert.equal(tab.sel, 'weapons/shotgun'); assert.equal(tab.type, 'weapon');
+assert(tab.groups['group:gameplay'] && tab.open.has('weapon'));
+assert.equal(stageCtx.alive(), false);
+assert.equal(stageCtx.request('inspect', {}, () => calls.push('stale request')), 0);
+sandbox.onMessage({kind:'assetResult', id:req.id, op:'inspect', ok:true, data:{n:6}});
+assert(!calls.includes('result:true:6') && !calls.includes('stale request'), 'an unmounted stage hears nothing');
+assert.equal(JSON.stringify(tab.wb.getApplyState()), '{}', 'unmount clears the Apply state');
+
+/* The fallback stage: highlighted declaration text, hex for a binary row, the reason for a miss. */
+let dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');
+assert.equal(dreq.name, 'weapons/shotgun'); assert.equal(dreq.assetKind, 18 | 0x100);
+assert.equal(tab.el('wbTitle').textContent, 'Declaration');
+sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:true, data:{name:'weapons/shotgun',
+  source:'campaign', patched:true, bytes:28, binary:false, encoding:'utf-8', text:'edit = {\n\tdamage = 5;\n}\n'}});
+assert(tab.el('canvas').innerHTML.includes('<pre class="ab-decl-gutter" aria-hidden="true">1\n2\n3\n</pre>'));
+assert(tab.el('canvas').innerHTML.includes('damage = 5;'));
+assert.equal(tab.el('wbBadge').textContent, 'Campaign, patched');
+inspect(tab, 'table', 'tables/<odd>');
+dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');
+sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:true, data:{name:'tables/<odd>',
+  source:'snapmap', patched:false, bytes:2, binary:true}});
+const hreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'inspect');
+assert.deepEqual([hreq.stage, hreq.action, hreq.args], ['core', 'hex', '{"offset":0,"length":256}']);
+sandbox.onMessage({kind:'assetResult', id:hreq.id, op:'inspect', ok:true, data:{offset:0, length:2, hex:'413c'}});
+assert(tab.el('canvas').innerHTML.includes('00000000  41 3c') && tab.el('canvas').innerHTML.includes('A&lt;'));
+inspect(tab, 'damage', 'damage/none');
+dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');
+sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:false, error:'This asset is not in the game\'s files.'});
+assert(tab.el('canvas').innerHTML.includes('not in the game\'s files'));
+wb.registerStage('boom', {types:['gore'], mountStage() { throw new Error('decoder missing'); }});
+inspect(tab, 'gore', 'gore/x');
+assert(tab.el('canvas').innerHTML.includes('This view could not open.') && tab.el('canvas').innerHTML.includes('decoder missing'));
+for (const id of ['ammo-test', 'ammo-low', 'boom']) assert(wb.unregisterStage(id));
+assert.equal(wb.pickStage('ammo', 'x'), 'decl');
+
+/* Materials and images preview on the stage with the same asynchronous decode. */
+drain();
+inspect(tab, 'material', 'textures/shop/floor');
+assert.equal(tab.el('wbTitle').textContent, 'Texture preview');
+assert(tab.el('canvas').innerHTML.includes('class="ab-stage-preview"'));
+assert(drain().some(m => m.cmd === 'requestPreview' && m.name === 'textures/shop/floor'));
+sandbox.onPreviewImage({name:'textures/shop/floor', ok:true, uri:'data:image/png;base64,AA'});
+assert.equal(tab.el('img').src, 'data:image/png;base64,AA');
+assert.equal(tab.el('img').hidden, false);
+
+/* ---- Lights and Models: lightatlas-only lights and particle meshes have nothing to apply. ---- */
+sandbox.abQualifiers = {}; sandbox.abPendingKinds = {};   // the earlier qualifier requests were never answered
+drain();
+sandbox.abFetch('light'); sandbox.abFetch('model');
+const kinds = listKinds();
+assert(kinds.includes(47) && kinds.includes(48));
+receive(47, 'lights/atlas_only'); receive(48, 'models/particles/spark.lwo');
+loadEntity(21, 'idLight', 'Lamp');
+details = inspect(tab, 'light', 'lights/atlas_only');
+assert(!/data-ab-apply|data-ab-new/.test(details) && details.includes('baked light atlas'));
+assert(/data-ab-apply/.test(inspect(tab, 'light', 'lights/round')));
+details = inspect(tab, 'model', 'models/particles/spark.lwo');
+assert(!/data-ab-apply|data-ab-new/.test(details) && details.includes('particles draw'));
+assert(/data-ab-new/.test(inspect(tab, 'model', 'models/crate.lwo')));
 
 if (failures) process.exit(1);
 console.log('asset browser tests passed');

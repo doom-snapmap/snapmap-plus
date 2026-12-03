@@ -73,6 +73,7 @@ static int validate_entity_selection_mode(const char *value_json);
 static const char *normalize_entity_selection_mode(const char *value_json);
 static int validate_mods_store(const char *value_json);
 static int validate_split_ratio(const char *value_json);
+static int validate_inspector_width(const char *value_json);
 
 static const config_descriptor g_registry[] = {
     {
@@ -168,6 +169,9 @@ static const config_descriptor g_registry[] = {
     },
     { "assets.tab_split", SH_JSON_NUMBER, "0.4", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, validate_split_ratio, NULL, 1 },
     { "assets.modal_split", SH_JSON_NUMBER, "0.4", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, validate_split_ratio, NULL, 1 },
+    /* The Assets tab Workbench inspector drawer: its width in pixels and whether it is shown. */
+    { "assets.inspector_width", SH_JSON_NUMBER, "300", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, validate_inspector_width, NULL, 1 },
+    { "assets.inspector_open", SH_JSON_BOOL, "true", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, normalize_bool, 1 },
     { "editor.settings", SH_JSON_OBJECT, "{}", SH_CONFIG_BACKEND_READ | SH_CONFIG_BACKEND_WRITE, NULL, NULL, 1 },
     /* The folder each file dialog opens in: the last one the player used for
      * that dialog, "" until then (the WebView host picks the default). */
@@ -347,6 +351,12 @@ static int validate_split_ratio(const char *value_json)
 {
     double ratio = strtod(value_json, NULL);
     return ratio > 0.0 && ratio < 1.0;
+}
+
+static int validate_inspector_width(const char *value_json)
+{
+    double width = strtod(value_json, NULL);
+    return width >= 220.0 && width <= 640.0;
 }
 
 static int validate_theme(const char *value_json)

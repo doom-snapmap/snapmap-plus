@@ -124,7 +124,7 @@ static void check_index_file(const char *path)
     fclose(f);
 
     reset_records();
-    if (!imgpreview_parse_box_index(0, buf, (size_t)size) || g_recCount <= 0) {
+    if (!imgpreview_parse_box_index(0, buf, (size_t)size, 1) || g_recCount <= 0) {
         fprintf(stderr, "FAIL: rejected index fixture %s\n", path);
         failures++;
     } else {
@@ -167,16 +167,7 @@ static void check_catalog_root(const char *root)
         manifestBytes, (unsigned long long)g_wwiseTagBytes,
         (unsigned long long)g_wwiseBytes, g_evCount, g_sbCount);
 
-    for (int b = 0; b < 2; ++b)
-        if (g_box[b].res) CloseHandle(g_box[b].res);
-    memset(g_box, 0, sizeof g_box);
-    free(g_namePool); g_namePool = NULL; g_namePoolBytes = 0;
-    free(g_wwise); g_wwise = NULL; g_wwiseBytes = 0;
-    g_wwiseSourceBytes = g_wwiseTagBytes = 0;
-    free(g_sb); g_sb = NULL; g_sbCount = 0;
-    free(g_ev); g_ev = NULL; g_evCount = 0;
-    free(g_rec); g_rec = NULL; g_recCount = 0;
-    g_soundLoaded = 0;
+    sh_imgpreview_shutdown();
 }
 
 int main(int argc, char **argv)
@@ -189,7 +180,7 @@ int main(int argc, char **argv)
     memcpy(valid, original, valid_len);
 
     reset_records();
-    CHECK(imgpreview_parse_box_index(0, valid, valid_len) == 1);
+    CHECK(imgpreview_parse_box_index(0, valid, valid_len, 0) == 1);
     CHECK(g_recCount == 4);
     if (g_recCount == 4) {
         CHECK(g_rec[0].kind == SH_ASSET_MODEL);
@@ -223,7 +214,7 @@ int main(int argc, char **argv)
         if (base) {
             memcpy(base, original, valid_len);
             reset_records();
-            CHECK(imgpreview_parse_box_index(1, base, valid_len) == 1);
+            CHECK(imgpreview_parse_box_index(1, base, valid_len, 0) == 1);
             CHECK(g_recCount == 4);
             if (g_recCount == 4) {
                 CHECK(g_rec[0].kind == SH_ASSET_MODEL && g_rec[0].box == 1);
@@ -250,7 +241,7 @@ int main(int argc, char **argv)
         if (owned) {
             memcpy(owned, camp, o);
             reset_records();
-            CHECK(imgpreview_parse_box_index(1, owned, o) == 1);
+            CHECK(imgpreview_parse_box_index(1, owned, o, 0) == 1);
             CHECK(g_recCount == 2);
             if (g_recCount == 2) {
                 CHECK(g_rec[0].kind == SH_ASSET_ANIMATION && g_rec[0].box == 1);
@@ -274,7 +265,7 @@ int main(int argc, char **argv)
         if (owned) {
             memcpy(owned, duplicate, o);
             reset_records();
-            CHECK(imgpreview_parse_box_index(0, owned, o) == 1);
+            CHECK(imgpreview_parse_box_index(0, owned, o, 0) == 1);
             g_box[0].idx = owned; g_box[0].idxLen = o;
             CHECK(imgpreview_compact_names() == o);
             CHECK(g_recCount == 2 && g_rec[0].name == g_rec[1].name);
@@ -292,7 +283,7 @@ int main(int argc, char **argv)
         if (!truncated) break;
         memcpy(truncated, original, valid_len);
         reset_records();
-        CHECK(imgpreview_parse_box_index(0, truncated, cut) == 0);
+        CHECK(imgpreview_parse_box_index(0, truncated, cut, 0) == 0);
         CHECK(g_recCount == 0);
         free(truncated);
     }
@@ -301,10 +292,10 @@ int main(int argc, char **argv)
         unsigned char empty[0x28] = {0};
         empty[0] = 0x05; memcpy(empty + 1, "SER", 3);
         reset_records();
-        CHECK(imgpreview_parse_box_index(0, empty, sizeof empty) == 1);
+        CHECK(imgpreview_parse_box_index(0, empty, sizeof empty, 0) == 1);
         CHECK(g_recCount == 0);
         empty[0] = 0;
-        CHECK(imgpreview_parse_box_index(0, empty, sizeof empty) == 0);
+        CHECK(imgpreview_parse_box_index(0, empty, sizeof empty, 0) == 0);
     }
     {
         unsigned char malformed[0x2C] = {0};
@@ -312,10 +303,10 @@ int main(int argc, char **argv)
         put_be32(malformed + 0x20, 1);
         put_le32(malformed + 0x28, 0xFFFFFFFFu);
         reset_records();
-        CHECK(imgpreview_parse_box_index(0, malformed, sizeof malformed) == 0);
+        CHECK(imgpreview_parse_box_index(0, malformed, sizeof malformed, 0) == 0);
         CHECK(g_recCount == 0);
-        CHECK(imgpreview_parse_box_index(-1, malformed, sizeof malformed) == 0);
-        CHECK(imgpreview_parse_box_index(2, malformed, sizeof malformed) == 0);
+        CHECK(imgpreview_parse_box_index(-1, malformed, sizeof malformed, 0) == 0);
+        CHECK(imgpreview_parse_box_index(2, malformed, sizeof malformed, 0) == 0);
     }
 
     for (int i = 1; i < argc; ++i) {

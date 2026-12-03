@@ -2207,7 +2207,9 @@ static void ui_send_asset_list(int kind)
     int total = 0;
     if (g_iface && g_iface->vtbl && g_iface->vtbl->list_assets) {
         int base_kind = kind & SH_ASSET_KIND_MASK;
-        if (base_kind == SH_ASSET_VTONLY || base_kind == SH_ASSET_SNDBANK) {
+        /* Pseudo and qualifier kinds are one name set, not a per-source catalog. */
+        if (base_kind == SH_ASSET_VTONLY || base_kind == SH_ASSET_SNDBANK ||
+            base_kind == SH_ASSET_LIGHTATLAS || base_kind == SH_ASSET_PARTMESH) {
             all = ui_take(g_iface->vtbl->list_assets(g_iface, kind));
         } else {
             all = ui_take(g_iface->vtbl->list_assets(g_iface, base_kind | SH_ASSET_FLAG_SNAPMAP));
@@ -2228,6 +2230,139 @@ static void ui_send_asset_list(int kind)
     }
     json += L"\"}";
     g_webview->PostWebMessageAsJson(json.c_str());
+}
+
+/* Asset Workbench requests (assetRequest -> assetResult). Decl text and stage actions read and decode installed
+ * archive records, which can take a moment, so one worker thread runs them in arrival order and the think loop
+ * posts each answer. The ext 41 slot touches no engine state. At most ASSET_QUEUE_MAX wait; a newer request
+ * supersedes the oldest waiting one, which is answered at once. */
+struct UiAssetJob {
+    int id = 0, op = 0, kind = 0;
+    std::string name, stage, action, args;
+    bool ok = false;
+    std::string out;
+};
+#define ASSET_QUEUE_MAX 16
+static SRWLOCK g_asset_lock = SRWLOCK_INIT;
+static std::vector<UiAssetJob> g_asset_queue, g_asset_done;   /* guarded by g_asset_lock */
+static bool g_asset_worker = false;                            /* guarded by g_asset_lock */
+static volatile LONG g_asset_ready = 0;
+
+static const wchar_t *ui_asset_op_name(int op)
+{
+    return op == SH_ASSETS_DECL_TEXT ? L"declText" : op == SH_ASSETS_INSPECT ? L"inspect" : L"stages";
+}
+
+static void ui_post_asset_result(const UiAssetJob &job)
+{
+    std::wstring m = L"{\"kind\":\"assetResult\",\"id\":";
+    m += std::to_wstring(job.id);
+    m += L",\"op\":\"";
+    m += ui_asset_op_name(job.op);
+    if (job.ok && !job.out.empty()) {
+        m += L"\",\"ok\":true,\"data\":";
+        m += ui_widen(job.out.c_str());
+        m += L"}";
+    } else {
+        m += L"\",\"ok\":false,\"error\":\"";
+        m += sh_webview_json::escape_wide(job.out.empty() ? "The request failed." : job.out.c_str());
+        m += L"\"}";
+    }
+    ui_post_json(m.c_str());
+}
+
+static DWORD WINAPI asset_thread(LPVOID)
+{
+    for (;;) {
+        UiAssetJob job;
+        AcquireSRWLockExclusive(&g_asset_lock);
+        if (g_asset_queue.empty()) {
+            g_asset_worker = false;
+            ReleaseSRWLockExclusive(&g_asset_lock);
+            return 0;
+        }
+        job = std::move(g_asset_queue.front());
+        g_asset_queue.erase(g_asset_queue.begin());
+        ReleaseSRWLockExclusive(&g_asset_lock);
+
+        sh_assets_call call = {};
+        call.op = job.op;
+        call.kind = job.kind;
+        call.name = job.name.c_str();
+        call.stage = job.stage.c_str();
+        call.action = job.action.c_str();
+        call.args = job.args.empty() ? nullptr : job.args.c_str();
+        job.ok = g_iface->vtbl->assets(g_iface, &call) != 0;
+        job.out = call.out ? call.out : "";
+        ui_free_text(call.out);
+
+        AcquireSRWLockExclusive(&g_asset_lock);
+        g_asset_done.push_back(std::move(job));
+        ReleaseSRWLockExclusive(&g_asset_lock);
+        InterlockedExchange(&g_asset_ready, 1);
+    }
+}
+
+static void ui_asset_request(const std::wstring &json)
+{
+    UiAssetJob job;
+    std::wstring op, name, stage, action, args;
+    sh_webview_json::get_int(json, L"id", &job.id);
+    sh_webview_json::get_string(json, L"op", op);
+    job.op = op == L"declText" ? SH_ASSETS_DECL_TEXT : op == L"inspect" ? SH_ASSETS_INSPECT
+           : op == L"stages" ? SH_ASSETS_STAGES : 0;
+    sh_webview_json::get_int(json, L"assetKind", &job.kind);
+    sh_webview_json::get_string(json, L"name", name);
+    sh_webview_json::get_string(json, L"stage", stage);
+    sh_webview_json::get_string(json, L"action", action);
+    sh_webview_json::get_string(json, L"args", args);
+    job.name = sh_webview_json::to_utf8(name);
+    job.stage = sh_webview_json::to_utf8(stage);
+    job.action = sh_webview_json::to_utf8(action);
+    job.args = sh_webview_json::to_utf8(args);
+    if (!job.op || !SH_IFACE_HAS_SLOT(g_iface, assets)) {
+        job.out = job.op ? "This build of Snapmap+ cannot read assets here." : "This Workbench request is not supported.";
+        ui_post_asset_result(job);
+        return;
+    }
+    UiAssetJob dropped;
+    bool drop = false, start = false;
+    AcquireSRWLockExclusive(&g_asset_lock);
+    if (g_asset_queue.size() >= ASSET_QUEUE_MAX) {
+        dropped = std::move(g_asset_queue.front());
+        g_asset_queue.erase(g_asset_queue.begin());
+        drop = true;
+    }
+    g_asset_queue.push_back(std::move(job));
+    if (!g_asset_worker) start = g_asset_worker = true;
+    ReleaseSRWLockExclusive(&g_asset_lock);
+    if (drop) {
+        dropped.ok = false;
+        dropped.out = "A newer request replaced this one.";
+        ui_post_asset_result(dropped);
+    }
+    if (start) {
+        HANDLE h = CreateThread(nullptr, 0, asset_thread, nullptr, 0, nullptr);
+        if (h) { CloseHandle(h); return; }
+        /* No worker: answer everything waiting so the page never waits on it. */
+        std::vector<UiAssetJob> waiting;
+        AcquireSRWLockExclusive(&g_asset_lock);
+        waiting.swap(g_asset_queue);
+        g_asset_worker = false;
+        ReleaseSRWLockExclusive(&g_asset_lock);
+        for (UiAssetJob &w : waiting) { w.ok = false; w.out = "Snapmap+ could not start reading this asset."; ui_post_asset_result(w); }
+    }
+}
+
+/* Finished Workbench requests, posted from the UI thread. */
+static void ui_asset_finish()
+{
+    std::vector<UiAssetJob> done;
+    InterlockedExchange(&g_asset_ready, 0);
+    AcquireSRWLockExclusive(&g_asset_lock);
+    done.swap(g_asset_done);
+    ReleaseSRWLockExclusive(&g_asset_lock);
+    for (const UiAssetJob &job : done) ui_post_asset_result(job);
 }
 
 /* Send the static event catalog and argument schemas for client-side filtering. */
@@ -4008,6 +4143,8 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
             } else if (cmd == L"listAssets") {
                 int akind = SH_ASSET_MATERIAL; sh_webview_json::get_int(json, L"assetKind", &akind);
                 ui_send_asset_list(akind);
+            } else if (cmd == L"assetRequest") {
+                ui_asset_request(json);
             } else if (cmd == L"pinsLoad") {
                 ui_send_pins();
             } else if (cmd == L"pinsSave") {
@@ -4484,6 +4621,8 @@ static void ui_think_loop()
         if (InterlockedCompareExchange(&g_pick_done, 0, 0) != 0) ui_finish_pick();
         /* A finished Mods tab job: post its documents from this thread. */
         if (InterlockedCompareExchange(&g_mods_done, 0, 0) != 0) ui_mods_finish();
+        /* Finished Asset Workbench reads. */
+        if (InterlockedCompareExchange(&g_asset_ready, 0, 0) != 0) ui_asset_finish();
         if (g_pending_sound_session) { ui_apply_sound_session(); g_pending_sound_session = false; }
         if (g_pending_sound_preview) { ui_apply_sound_preview(); g_pending_sound_preview = false; did_sound_preview = true; }
         if (g_pending_create_folder) { ui_apply_create_folder(); g_pending_create_folder = false; did_create_folder = true; }

@@ -18,44 +18,93 @@
 #define MAX_PREVIEW 240u        /* matches megapreview's 2x2-page budget, so both routes agree */
 
 typedef struct { const char *name; unsigned long long roff; unsigned usz, csz;
-                 unsigned char kind, box, hidden; } rec_t;
-/* kind: one of SH_ASSET_*, below.  box: which .resources file.
+                 unsigned char kind, box, hidden, patch, rtype; } rec_t;
+/* kind: one of SH_ASSET_*, below.  box: which container (0 = SnapMap, 1 = Campaign).
  * hidden: excluded from the browser listing (a duplicate of a SnapMap record, or a base-game
- * record of a type we do not offer). Still findable by name -- see find_rec. */
+ * record of a type we do not offer). Still findable by name -- see find_rec.
+ * patch: the row's backing file, from its .pindex row: 0 = <stem>.resources, 1 = <stem>.patch.
+ * rtype: the g_kinds entry the row matched, which names its resource type. */
 
 /* Maps indexed decl types to browser kinds, optionally filtered by filename suffix. Models combine
  * .lwo, md6Def and discreteAnimation records; baked .bmodel geometry is its own kind. */
+#define KT(type, kind)               { type, sizeof(type) - 1u, kind, NULL, 0 }
+#define KS(type, kind, suffix)       { type, sizeof(type) - 1u, kind, suffix, sizeof(suffix) - 1u }
 static const struct { const char *type; unsigned len; unsigned char kind; const char *suffix; unsigned slen; } g_kinds[] = {
-    { "material",            8, SH_ASSET_MATERIAL,   NULL,   0 },
-    { "image",               5, SH_ASSET_IMAGE,      NULL,   0 },
-    { "model",               5, SH_ASSET_MODEL,      ".lwo", 4 },
-    { "md6Def",              6, SH_ASSET_MODEL,      NULL,   0 },
-    { "sound",               5, SH_ASSET_SOUND,      NULL,   0 },
-    { "fx",                  2, SH_ASSET_FX,         NULL,   0 },
-    { "particle",            8, SH_ASSET_PARTICLE,   NULL,   0 },
-    { "decalatlas",         10, SH_ASSET_DECALATLAS, NULL,   0 },
-    { "snapEditorEntityDef",19, SH_ASSET_SNAPDEF,    NULL,   0 },
-    { "entityDef",           9, SH_ASSET_ENTITYDEF,  NULL,   0 },
+    KT("material",            SH_ASSET_MATERIAL),
+    KT("image",               SH_ASSET_IMAGE),
+    KS("model",               SH_ASSET_MODEL,      ".lwo"),
+    KT("md6Def",              SH_ASSET_MODEL),
+    KT("sound",               SH_ASSET_SOUND),
+    KT("fx",                  SH_ASSET_FX),
+    KT("particle",            SH_ASSET_PARTICLE),
+    KT("decalatlas",          SH_ASSET_DECALATLAS),
+    KT("snapEditorEntityDef", SH_ASSET_SNAPDEF),
+    KT("entityDef",           SH_ASSET_ENTITYDEF),
     /* Baked brush geometry; recognized palette modules are promoted during catalog loading. */
-    { "model",               5, SH_ASSET_BMODEL,     ".bmodel", 7 },
-    { "cm",                  2, SH_ASSET_CLIPMODEL,  NULL,   0 },
+    KS("model",               SH_ASSET_BMODEL,     ".bmodel"),
+    KT("cm",                  SH_ASSET_CLIPMODEL),
     /* Breakable .lwo props can be indexed as discreteAnimation; they are listed with Models. */
-    { "discreteAnimation",  17, SH_ASSET_MODEL,      NULL,   0 },
-    { "perks",               5, SH_ASSET_PERK,       NULL,   0 },
-    { "projectile",         10, SH_ASSET_PROJECTILE, NULL,   0 },
-    { "weapon",              6, SH_ASSET_WEAPON,     NULL,   0 },
+    KT("discreteAnimation",   SH_ASSET_MODEL),
+    KT("perks",               SH_ASSET_PERK),
+    KT("projectile",          SH_ASSET_PROJECTILE),
+    KT("weapon",              SH_ASSET_WEAPON),
     /* Animations and animWebs from both SnapMap and campaign gameresources. */
-    { "anim",                4, SH_ASSET_ANIMATION,  NULL,   0 },
-    { "animWeb",             7, SH_ASSET_ANIMATION,  NULL,   0 },
+    KT("anim",                SH_ASSET_ANIMATION),
+    KT("animWeb",             SH_ASSET_ANIMATION),
     /* Only .bswf records from the mixed file type enter the browser, under their .swf names. */
-    { "file",                4, SH_ASSET_SWF,        ".bswf", 5 },
+    KS("file",                SH_ASSET_SWF,        ".bswf"),
     /* Cooked MD6 geometry. An md6Def is the public logical model and names one of these rows through
      * its `mesh` field. Keep the row addressable by exact name, but never expose it as a browser kind. */
-    { "baseModel",           9, SH_IMGPREVIEW_BASEMODEL_KIND, NULL, 0 }
+    KT("baseModel",           SH_IMGPREVIEW_BASEMODEL_KIND),
+    /* Light projection images. Names repeat light-material names, so they keep their own kind; the
+     * ones with no light material are listed under Lights (imgpreview_load). */
+    KT("lightatlas",          SH_ASSET_LIGHTATLAS),
+    /* Particle meshes, listed under Models when no model row shares the name. */
+    KT("staticParticleModel", SH_ASSET_PARTMESH),
+    /* Asset Workbench catalogs. */
+    KT("env",                 SH_ASSET_ENV),
+    KT("skins",               SH_ASSET_SKIN),
+    KT("ribbon",              SH_ASSET_RIBBON),
+    KT("flare",               SH_ASSET_FLARE),
+    KT("ebolt",               SH_ASSET_EBOLT),
+    KT("snapCustomIcon",      SH_ASSET_ICON),
+    KT("snapTileImage",       SH_ASSET_ICON),
+    KT("weaponReticle",       SH_ASSET_ICON),
+    KT("font",                SH_ASSET_FONT),
+    KT("ammo",                SH_ASSET_AMMO),
+    KT("upgrade",             SH_ASSET_UPGRADE),
+    KT("damage",              SH_ASSET_DAMAGE),
+    KT("explosion",           SH_ASSET_EXPLOSION),
+    KT("statusEffect",        SH_ASSET_STATUSEFFECT),
+    KT("throwable",           SH_ASSET_THROWABLE),
+    KT("inventoryItem",       SH_ASSET_INVENTORY),
+    KT("lootDrop",            SH_ASSET_LOOTDROP),
+    KT("snapAIEncounter",     SH_ASSET_ENCOUNTER),
+    KT("snapAIEncounterTable",SH_ASSET_ENCOUNTER),
+    KT("gameEventCallout",    SH_ASSET_CALLOUT),
+    KT("advancedScreenViewShake", SH_ASSET_SCREENSHAKE),
+    KT("screenViewShake",     SH_ASSET_SCREENSHAKE),
+    KT("rumble",              SH_ASSET_RUMBLE),
+    KT("table",               SH_ASSET_TABLE),
+    KT("projectileImpactEffect", SH_ASSET_IMPACT),
+    KT("breakable",           SH_ASSET_BREAKABLE),
+    KT("syncInteractions",    SH_ASSET_SYNC),
+    KT("gorewounds",          SH_ASSET_GORE),
+    KT("goreBehavior",        SH_ASSET_GORE),
+    KT("goreGraph",           SH_ASSET_GORE),
+    KT("aiFSMManager",        SH_ASSET_AI),
+    KT("aiBehavior",          SH_ASSET_AI),
+    KT("faction",             SH_ASSET_AI),
+    KT("skeleton",            SH_ASSET_SKELETON),
+    KT("articulatedFigure",   SH_ASSET_SKELETON)
 };
+#undef KT
+#undef KS
 #define KIND_COUNT ((int)(sizeof g_kinds / sizeof g_kinds[0]))
 
-typedef struct { unsigned char *idx; size_t idxLen; HANDLE res; } box_t;
+/* idx: the raw index until names are compacted. res/patch: the two payload files a row's selector picks
+ * between; patch stays NULL when the box was read from a plain .index. pindex: the index was <stem>.pindex. */
+typedef struct { unsigned char *idx; size_t idxLen; HANDLE res, patch; int pindex; } box_t;
 
 /* Union of sound decls and soundbanksinfo.xml events, deduplicated case-insensitively (neither source has
  * every name); path-form decl wrappers need the later play_<leaf> deduplication pass. */
@@ -87,6 +136,10 @@ static int     g_soundLoaded;            /* optional Wwise union attempted */
 static int     g_vmtrLoaded;             /* optional decl-less material union attempted */
 static int    *g_byName;                 /* record indices sorted by (kind, name, index) */
 static wchar_t g_baseDir[32768];         /* <game>\base, held whole */
+/* Loose base\video .bik files, named video/<path>.bik, sorted case-insensitively; listed on first use. */
+static char  **g_video;
+static int     g_videoCount;
+static int     g_videoLoaded;
 static SRWLOCK g_lock = SRWLOCK_INIT;
 
 static unsigned be32(const unsigned char *p) { return ((unsigned)p[0]<<24)|((unsigned)p[1]<<16)|((unsigned)p[2]<<8)|p[3]; }
@@ -119,7 +172,7 @@ static int imgpreview_take_field(unsigned char *buf, size_t len, size_t *offset,
 
 /* Parse one complete index buffer. A malformed record rejects the whole box and rolls back every
  * record appended from it, so callers never expose a partial catalog assembled from corrupt input. */
-static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
+static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len, int allow_patch)
 {
     if (b < 0 || b >= (int)(sizeof g_box / sizeof g_box[0]) || !buf || len < 0x28u) return 0;
     if (buf[0] != 0x05 || memcmp(buf + 1, "SER", 3) != 0) return 0;
@@ -146,13 +199,19 @@ static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
             g_recCount = first_record;
             return 0;
         }
+        /* Byte 20 of the fixed block selects the payload file: 0 = .resources, 1 = .patch. A plain
+         * .index always carries 0. Any other value is not a row this reader understands. */
+        if (buf[o + 20u] > 1u || (buf[o + 20u] == 1u && !allow_patch)) {
+            g_recCount = first_record;
+            return 0;
+        }
         (void)path_bytes; (void)pl;
         const char *type = (const char *)type_bytes;
         const char *name = (const char *)name_bytes;
         const unsigned char *blk = buf + o;
         o += block_len;
 
-        int kind = -1;
+        int kind = -1, rtype = -1;
         for (int k = 0; k < KIND_COUNT; ++k) {
             if (tl != g_kinds[k].len || memcmp(type, g_kinds[k].type, tl) != 0) continue;
             /* Names are not NUL-terminated here (that happens below), so match the suffix against
@@ -165,6 +224,7 @@ static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
                  _strnicmp(name + nl - g_kinds[k].slen, g_kinds[k].suffix, g_kinds[k].slen) != 0))
                 continue;
             kind = g_kinds[k].kind;
+            rtype = k;
             break;
         }
         if (kind < 0) continue;
@@ -185,6 +245,7 @@ static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
         rec_t *r = &g_rec[g_recCount++];
         r->name = name; r->roff = be64(blk); r->usz = be32(blk + 8); r->csz = be32(blk + 12);
         r->kind = (unsigned char)kind; r->box = (unsigned char)b; r->hidden = 0;
+        r->patch = blk[20]; r->rtype = (unsigned char)rtype;
         /* The path-length prefix immediately follows the name. It has already been decoded, so its
          * first byte can safely terminate the retained name in place. */
         ((char *)name)[nl] = '\0';
@@ -193,42 +254,72 @@ static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len)
     return 1;
 }
 
-static int imgpreview_load_box(int b, const wchar_t *stem)
+/* Reads a whole index file, or returns NULL. */
+static unsigned char *imgpreview_read_index(const wchar_t *path, size_t *out_len)
 {
-    static wchar_t p[32768];
-    const size_t pcap = sizeof p / sizeof p[0];
-    _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.index", g_baseDir, stem);
-    HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 ||
         (unsigned long long)sz.QuadPart > 0xFFFFFFFFull ||
         (unsigned long long)sz.QuadPart > (size_t)-1) {
         CloseHandle(f);
-        return 0;
+        return NULL;
     }
     size_t len = (size_t)sz.QuadPart;
     unsigned char *buf = (unsigned char *)malloc(len);
     DWORD got = 0;
     if (!buf || !ReadFile(f, buf, (DWORD)len, &got, NULL) || got != (DWORD)len) {
-        CloseHandle(f); free(buf); return 0;
+        CloseHandle(f); free(buf); return NULL;
     }
     CloseHandle(f);
-    _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.resources", g_baseDir, stem);
-    HANDLE res = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (res == INVALID_HANDLE_VALUE) { free(buf); return 0; }
+    *out_len = len;
+    return buf;
+}
 
-    /* Header: magic "\x05SER", BE count at +0x20, records at +0x28. Each record is three
-     * length-prefixed ASCII strings then a 25-byte fixed block. */
-    if (!imgpreview_parse_box_index(b, buf, len)) {
-        CloseHandle(res);
-        free(buf);
-        return 0;
+static HANDLE imgpreview_open_payload(const wchar_t *path)
+{
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
+/* Loads one container. The game reads <stem>.pindex, whose rows point into <stem>.resources or
+ * <stem>.patch (the patched copies of changed records), so that is the index read here. A plain
+ * <stem>.index, which names only .resources and carries the pre-patch bytes, is the fallback when the
+ * .pindex or its .patch is absent or unreadable. */
+static int imgpreview_load_box(int b, const wchar_t *stem)
+{
+    static wchar_t p[32768];
+    const size_t pcap = sizeof p / sizeof p[0];
+    _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.resources", g_baseDir, stem);
+    HANDLE res = imgpreview_open_payload(p);
+    if (!res) return 0;
+
+    for (int pindex = 1; pindex >= 0; --pindex) {
+        HANDLE patch = NULL;
+        if (pindex) {
+            _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.patch", g_baseDir, stem);
+            if (!(patch = imgpreview_open_payload(p))) continue;
+        }
+        size_t len = 0;
+        _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.%ls", g_baseDir, stem, pindex ? L"pindex" : L"index");
+        unsigned char *buf = imgpreview_read_index(p, &len);
+        /* Header: magic "\x05SER", BE count at +0x20, records at +0x28. Each record is three
+         * length-prefixed ASCII strings then a 25-byte fixed block. */
+        if (!buf || !imgpreview_parse_box_index(b, buf, len, pindex)) {
+            free(buf);
+            if (patch) CloseHandle(patch);
+            continue;
+        }
+        g_box[b].idx = buf;
+        g_box[b].idxLen = len;
+        g_box[b].res = res;
+        g_box[b].patch = patch;
+        g_box[b].pindex = pindex;
+        return 1;
     }
-    g_box[b].idx = buf;
-    g_box[b].idxLen = len;
-    g_box[b].res = res;
-    return 1;
+    CloseHandle(res);
+    return 0;
 }
 
 static const rec_t *g_sortRec;
@@ -769,6 +860,8 @@ static void imgpreview_load_vmtr(void)
     backend_log(line);
 }
 
+static const rec_t *find_rec(const char *name, int kind);
+
 static int imgpreview_load(void)
 {
     if (g_loaded) return g_loaded > 0;
@@ -880,23 +973,123 @@ static int imgpreview_load(void)
     }
     free(snapOrd);
 
+    /* Brush models: everything under maps/modules/ that is not a palette module is a module's own
+     * internal piece (flight and Umbra volumes, AAS obstacles, wall and hazard pieces: 9,720 SnapMap rows on
+     * 13954591, none in Campaign). The module itself is the placeable unit, so these leave the listing; they
+     * stay readable by name for the module reader. */
+    int pieces = 0;
+    for (int i = 0; i < g_recCount; ++i)
+        if (g_rec[i].kind == SH_ASSET_BMODEL && !g_rec[i].hidden &&
+            _strnicmp(g_rec[i].name, "maps/modules/", 13) == 0) {
+            g_rec[i].hidden = 1;
+            pieces++;
+        }
+
     g_rec = (rec_t *)imgpreview_shrink_array(g_rec, (size_t)g_recCount, sizeof *g_rec);
     imgpreview_index_names();
 
-    char line[600];
+    /* A light atlas image whose name is also a light material is that material's projection, already
+     * listed; one with no material is listed under Lights by itself. Likewise a particle mesh that shares a
+     * model row's name is that model. Hidden rows remain readable by their own kind. */
+    int atlasOnly = 0, meshOnly = 0;
+    for (int i = 0; i < g_recCount; ++i) {
+        if (g_rec[i].hidden) continue;
+        if (g_rec[i].kind == SH_ASSET_LIGHTATLAS) {
+            if (find_rec(g_rec[i].name, SH_ASSET_LIGHT)) g_rec[i].hidden = 1;
+            else atlasOnly++;
+        } else if (g_rec[i].kind == SH_ASSET_PARTMESH) {
+            if (find_rec(g_rec[i].name, SH_ASSET_MODEL)) g_rec[i].hidden = 1;
+            else meshOnly++;
+        }
+    }
+
+    char line[800];
     _snprintf_s(line, sizeof line, _TRUNCATE,
         "imgpreview: indexed %d records (snap=%s game=%s); %d SnapMap modules; "
-        "%d light material(s) also listed under Lights; "
+        "%d module piece(s) left out of Brush models; "
+        "%d light material(s) also listed under Lights with %d atlas-only light image(s); "
+        "%d particle mesh(es) listed under Models; "
         "%d record(s) collapsed as a repeat of a name in the same box; "
         "index metadata %llu raw bytes -> %llu retained bytes (%s); "
         "campaign-exclusive records offered: %d (%d duplicates of SnapMap records dropped); "
         "optional sound and .vmtr catalogs remain unloaded; base catalog ready in %llu ms",
-        g_recCount, a ? "ok" : "MISSING", b ? "ok" : "missing", modules, lights, boxdup,
+        g_recCount, a ? (g_box[0].pindex ? "pindex+patch" : "index") : "MISSING",
+        b ? (g_box[1].pindex ? "pindex+patch" : "index") : "missing",
+        modules, pieces, lights, atlasOnly, meshOnly, boxdup,
         (unsigned long long)indexBytes, (unsigned long long)retainedIndexBytes, indexMode,
         extra, dup, (unsigned long long)(GetTickCount64() - started));
     backend_log(line);
     g_loaded = (g_recCount > 0) ? 1 : -1;
     return g_loaded > 0;
+}
+
+/* Videos are loose files, not archive rows: every .bik under base/video, listed once on first use. Bounded in
+ * depth and count so a damaged or unexpected tree cannot stall the catalog. */
+#define VIDEO_MAX_DEPTH 8
+#define VIDEO_MAX_FILES 20000
+
+static void imgpreview_video_add(const char *name)
+{
+    if (g_videoCount >= VIDEO_MAX_FILES) return;
+    if ((g_videoCount & 255) == 0) {
+        char **bigger = (char **)realloc(g_video, (size_t)(g_videoCount + 256) * sizeof *bigger);
+        if (!bigger) return;
+        g_video = bigger;
+    }
+    size_t n = strlen(name) + 1u;
+    char *copy = (char *)malloc(n);
+    if (!copy) return;
+    memcpy(copy, name, n);
+    g_video[g_videoCount++] = copy;
+}
+
+/* dir: absolute directory; rel: its catalog name ("video" or "video/sub"), ASCII or UTF-8. */
+static void imgpreview_video_scan(const wchar_t *dir, const char *rel, int depth)
+{
+    wchar_t pattern[1024];
+    if (_snwprintf_s(pattern, sizeof pattern / sizeof pattern[0], _TRUNCATE, L"%ls\\*", dir) < 0) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == L'.' && (!fd.cFileName[1] || (fd.cFileName[1] == L'.' && !fd.cFileName[2])))
+            continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        char leaf[512], name[1024];
+        if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, leaf, (int)sizeof leaf, NULL, NULL)) continue;
+        if (_snprintf_s(name, sizeof name, _TRUNCATE, "%s/%s", rel, leaf) < 0) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            wchar_t sub[1024];
+            if (depth < VIDEO_MAX_DEPTH &&
+                _snwprintf_s(sub, sizeof sub / sizeof sub[0], _TRUNCATE, L"%ls\\%ls", dir, fd.cFileName) >= 0)
+                imgpreview_video_scan(sub, name, depth + 1);
+            continue;
+        }
+        size_t n = strlen(name);
+        if (n > 4 && _stricmp(name + n - 4, ".bik") == 0) imgpreview_video_add(name);
+    } while (g_videoCount < VIDEO_MAX_FILES && FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+static void imgpreview_load_videos(void)
+{
+    if (g_videoLoaded) return;
+    g_videoLoaded = 1;
+    wchar_t dir[1024];
+    if (_snwprintf_s(dir, sizeof dir / sizeof dir[0], _TRUNCATE, L"%ls\\video", g_baseDir) < 0) return;
+    imgpreview_video_scan(dir, "video", 0);
+    if (g_videoCount > 1) qsort(g_video, (size_t)g_videoCount, sizeof *g_video, cmp_ci);
+    char line[160];
+    _snprintf_s(line, sizeof line, _TRUNCATE, "imgpreview: %d loose video file(s) listed", g_videoCount);
+    backend_log(line);
+}
+
+static const char *imgpreview_find_video(const char *name)
+{
+    if (!g_video || !g_videoCount) return NULL;
+    const char *const *hit = (const char *const *)bsearch(&name, g_video, (size_t)g_videoCount,
+                                                           sizeof *g_video, cmp_ci);
+    return hit ? *hit : NULL;
 }
 
 static void imgpreview_prepare_list_kind(int kind)
@@ -905,6 +1098,8 @@ static void imgpreview_prepare_list_kind(int kind)
         imgpreview_load_sound_catalog();
     } else if (kind == SH_ASSET_MATERIAL || kind == SH_ASSET_VTONLY) {
         imgpreview_load_vmtr();
+    } else if (kind == SH_ASSET_VIDEO) {
+        imgpreview_load_videos();
     }
 }
 
@@ -935,6 +1130,19 @@ static const rec_t *find_rec(const char *name, int kind)
     int at = rec_lower_bound(kind, name, 0);
     if (at < g_recCount && rec_key_cmp(kind, name, 0, &g_rec[g_byName[at]]) == 0)
         return &g_rec[g_byName[at]];
+    return NULL;
+}
+
+/* The earliest-indexed record of this kind and name in one box (box < 0: any box). Hidden rows count:
+ * a Campaign row hidden behind a same-named SnapMap row is still the Campaign record. */
+static const rec_t *find_rec_box(const char *name, int kind, int box)
+{
+    if (!g_byName) return NULL;
+    for (int at = rec_lower_bound(kind, name, 0); at < g_recCount; ++at) {
+        const rec_t *r = &g_rec[g_byName[at]];
+        if (rec_key_cmp(kind, name, 0, r) != 0) break;
+        if (box < 0 || r->box == box) return r;
+    }
     return NULL;
 }
 
@@ -977,7 +1185,7 @@ static const rec_t *find_image(const char *name)
 /* Read a record's payload, inflating if needed. Caller frees. */
 static unsigned char *read_payload(const rec_t *r, size_t *out_len)
 {
-    HANDLE h = g_box[r->box].res;
+    HANDLE h = r->patch ? g_box[r->box].patch : g_box[r->box].res;
     if (!h || !r->usz) return NULL;
     LARGE_INTEGER li; li.QuadPart = (LONGLONG)r->roff;
     if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN)) return NULL;
@@ -1153,6 +1361,8 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
             else image_name = img;
         } else {
             ir = find_image(name);
+            /* An atlas-only light (listed under Lights with no material) previews its atlas image. */
+            if (!ir && !direct_image) ir = find_rec(name, SH_ASSET_LIGHTATLAS);
             if (ir) image_name = ir->name;
         }
         if (ir) {
@@ -1266,8 +1476,12 @@ char *sh_imgpreview_list(int kind)
         /* `hidden` is decided once at load: duplicate names across boxes yield to SnapMap (box 0).
          * Campaign-exclusive records keep box == 1 and can be queried independently via
          * SH_ASSET_FLAG_CAMPAIGN. See imgpreview_load. */
+        /* Lights also list atlas-only light images and Models particle meshes; their qualifier kinds
+         * list the same rows alone, so the browser can tell them apart. */
+        int also = base_kind == SH_ASSET_LIGHT ? SH_ASSET_LIGHTATLAS :
+                   base_kind == SH_ASSET_MODEL ? SH_ASSET_PARTMESH : -1;
         for (int i = 0; i < g_recCount; ++i) {
-            if (g_rec[i].kind != base_kind || g_rec[i].hidden) continue;
+            if ((g_rec[i].kind != base_kind && g_rec[i].kind != also) || g_rec[i].hidden) continue;
             if (g_rec[i].box == 0 && !want_snap) continue;
             if (g_rec[i].box == 1 && !want_camp) continue;
             list_emit(&p, g_rec[i].name, NULL);
@@ -1281,6 +1495,9 @@ char *sh_imgpreview_list(int kind)
         /* Atlas-only materials remain selectable through their VMTR rectangle. */
         if ((base_kind == SH_ASSET_MATERIAL || base_kind == SH_ASSET_VTONLY) && want_snap)
             for (int v = 0; v < g_vtCount; ++v) list_emit(&p, g_vt[v], NULL);
+        /* Loose videos belong to neither container; they are offered once, with SnapMap's names. */
+        if (base_kind == SH_ASSET_VIDEO && want_snap)
+            for (int v = 0; v < g_videoCount; ++v) list_emit(&p, g_video[v], NULL);
     }
     ReleaseSRWLockExclusive(&g_lock);
     if (!loaded || p.failed) {
@@ -1290,6 +1507,146 @@ char *sh_imgpreview_list(int kind)
     if (!p.out) return sh_iface_text("");
     p.out[p.used] = '\0';
     return p.out;
+}
+
+/* The row a listed (kind, source, name) stands for. Pseudo kinds read their base kind; Lights and Models
+ * fall back to their qualifier rows; Images accept a sampler-variant suffix. A source flag picks that box
+ * when it has the row. */
+static const rec_t *imgpreview_resolve(int kind, const char *name)
+{
+    int flags = kind & ~SH_ASSET_KIND_MASK, base = kind & SH_ASSET_KIND_MASK;
+    int box = (flags & SH_ASSET_FLAG_CAMPAIGN) ? 1 : (flags & SH_ASSET_FLAG_SNAPMAP) ? 0 : -1;
+    int tries[2] = { base, -1 };
+    if (base == SH_ASSET_VTONLY) tries[0] = SH_ASSET_MATERIAL;
+    else if (base == SH_ASSET_SNDBANK) tries[0] = SH_ASSET_SOUND;
+    else if (base == SH_ASSET_LIGHT) tries[1] = SH_ASSET_LIGHTATLAS;
+    else if (base == SH_ASSET_MODEL) tries[1] = SH_ASSET_PARTMESH;
+    for (int pass = 0; pass < 2; ++pass) {
+        int want = pass ? -1 : box;
+        if (pass && box < 0) break;
+        for (int t = 0; t < 2 && tries[t] >= 0; ++t) {
+            const rec_t *r = find_rec_box(name, tries[t], want);
+            if (r) return r;
+        }
+    }
+    return base == SH_ASSET_IMAGE ? find_image(name) : NULL;
+}
+
+static void imgpreview_fill_record(const rec_t *r, sh_imgpreview_record *rec)
+{
+    memset(rec, 0, sizeof *rec);
+    rec->name = r->name;
+    rec->type = g_kinds[r->rtype].type;
+    rec->kind = r->kind;
+    rec->box = r->box;
+    rec->patched = r->patch;
+    rec->hidden = r->hidden;
+    rec->usz = r->usz;
+    rec->csz = r->csz;
+}
+
+static int imgpreview_valid_kind(int kind)
+{
+    int flags = kind & ~SH_ASSET_KIND_MASK, base = kind & SH_ASSET_KIND_MASK;
+    if ((flags & ~(SH_ASSET_FLAG_SNAPMAP | SH_ASSET_FLAG_CAMPAIGN)) != 0) return 0;
+    return (base >= 0 && base < SH_ASSET_COUNT) || base == SH_IMGPREVIEW_BASEMODEL_KIND;
+}
+
+int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec)
+{
+    if (rec) memset(rec, 0, sizeof *rec);
+    if (!rec || !name || !name[0] || !imgpreview_valid_kind(kind)) return 0;
+    AcquireSRWLockExclusive(&g_lock);
+    int ok = 0;
+    if (imgpreview_load()) {
+        const rec_t *r = imgpreview_resolve(kind, name);
+        if (r) { imgpreview_fill_record(r, rec); ok = 1; }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return ok;
+}
+
+int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
+                              unsigned char **out_bytes, size_t *out_len)
+{
+    sh_imgpreview_record local;
+    if (!rec) rec = &local;
+    memset(rec, 0, sizeof *rec);
+    if (out_bytes) *out_bytes = NULL;
+    if (out_len) *out_len = 0;
+    if (!out_bytes || !out_len || !name || !name[0] || !imgpreview_valid_kind(kind))
+        return SH_IMGPREVIEW_READ_MISSING;
+    AcquireSRWLockExclusive(&g_lock);
+    int result = SH_IMGPREVIEW_READ_MISSING;
+    if (imgpreview_load()) {
+        const rec_t *r = imgpreview_resolve(kind, name);
+        if (r) {
+            imgpreview_fill_record(r, rec);
+            if ((size_t)r->usz > max_bytes) {
+                result = SH_IMGPREVIEW_READ_TOO_LARGE;
+            } else if (!r->usz) {
+                /* An empty record (some shipped images are) reads as zero bytes, not as a failure. */
+                *out_bytes = (unsigned char *)malloc(1);
+                result = *out_bytes ? SH_IMGPREVIEW_READ_OK : SH_IMGPREVIEW_READ_FAILED;
+            } else {
+                size_t n = 0;
+                unsigned char *body = read_payload(r, &n);
+                if (body && n == (size_t)r->usz) {
+                    *out_bytes = body;
+                    *out_len = n;
+                    result = SH_IMGPREVIEW_READ_OK;
+                } else {
+                    free(body);
+                    result = SH_IMGPREVIEW_READ_FAILED;
+                }
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return result;
+}
+
+int sh_imgpreview_loose_path(int kind, const char *name, wchar_t *out, size_t cap)
+{
+    if (out && cap) out[0] = L'\0';
+    if (!out || cap == 0 || !name || (kind & SH_ASSET_KIND_MASK) != SH_ASSET_VIDEO) return 0;
+    AcquireSRWLockExclusive(&g_lock);
+    int ok = 0;
+    if (imgpreview_load()) {
+        imgpreview_load_videos();
+        const char *hit = imgpreview_find_video(name);
+        wchar_t rel[1024];
+        if (hit && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, hit, -1, rel,
+                                       (int)(sizeof rel / sizeof rel[0]))) {
+            for (wchar_t *c = rel; *c; ++c) if (*c == L'/') *c = L'\\';
+            ok = _snwprintf_s(out, cap, _TRUNCATE, L"%ls\\%ls", g_baseDir, rel) > 0;
+            if (!ok) out[0] = L'\0';
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return ok;
+}
+
+void sh_imgpreview_shutdown(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    for (int b = 0; b < (int)(sizeof g_box / sizeof g_box[0]); ++b) {
+        if (g_box[b].res) CloseHandle(g_box[b].res);
+        if (g_box[b].patch) CloseHandle(g_box[b].patch);
+        free(g_box[b].idx);
+        memset(&g_box[b], 0, sizeof g_box[b]);
+    }
+    for (int v = 0; v < g_videoCount; ++v) free(g_video[v]);
+    free(g_video); g_video = NULL; g_videoCount = 0; g_videoLoaded = 0;
+    free(g_rec); g_rec = NULL; g_recCount = 0;
+    free(g_namePool); g_namePool = NULL; g_namePoolBytes = 0;
+    free(g_byName); g_byName = NULL;
+    free(g_wwise); g_wwise = NULL; g_wwiseBytes = g_wwiseSourceBytes = g_wwiseTagBytes = 0;
+    free(g_ev); g_ev = NULL; g_evCount = 0;
+    free(g_sb); g_sb = NULL; g_sbCount = 0;
+    free((void *)g_vt); g_vt = NULL; g_vtCount = 0;
+    g_loaded = g_soundLoaded = g_vmtrLoaded = 0;
+    ReleaseSRWLockExclusive(&g_lock);
 }
 
 int sh_imgpreview_install(void)

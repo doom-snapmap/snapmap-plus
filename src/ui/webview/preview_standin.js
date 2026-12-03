@@ -5,7 +5,8 @@
 var previewConfig = {};
 try { var previewTheme = localStorage.getItem('sh_theme'); if (previewTheme) previewConfig.theme = JSON.stringify(previewTheme); } catch (e) {}
 
-['assets.tab_split', 'assets.modal_split'].forEach(function(key) {
+var PREVIEW_KEPT_KEYS = ['assets.tab_split', 'assets.modal_split', 'assets.inspector_width', 'assets.inspector_open'];
+PREVIEW_KEPT_KEYS.forEach(function(key) {
   try { var saved = localStorage.getItem(key); if (saved) previewConfig[key] = saved; } catch (e) {}
 });
 
@@ -42,7 +43,7 @@ function previewConfigHandle(o) {
   if (o.cmd === 'configSet') {
     previewConfig[o.key] = o.valueJson;
     if (o.key === 'theme') { try { localStorage.setItem('sh_theme', JSON.parse(o.valueJson)); } catch (e) {} }
-    if (o.key === 'assets.tab_split' || o.key === 'assets.modal_split') {
+    if (PREVIEW_KEPT_KEYS.indexOf(o.key) >= 0) {
       try { localStorage.setItem(o.key, o.valueJson); } catch (e) {}
     }
     onMessage({kind: 'configSetResult', key: o.key, result: 1});
@@ -654,6 +655,23 @@ function previewHandle(o) {
   else if (o.cmd === 'listAssets') {
     onMessage({kind:'assetList', assetKind:o.assetKind, names:previewCatalogs[o.assetKind] || '',
       campaignNames:previewCampaign[o.assetKind] || ''});
+  }
+  /* Asset Workbench reads: sample declaration text for every name, and a few hex bytes. */
+  else if (o.cmd === 'assetRequest') {
+    var arReply = {kind:'assetResult', id:o.id, op:o.op, ok:true};
+    var arRecord = {name:o.name, type:'decl', source:(o.assetKind & 0x200) ? 'campaign' : 'snapmap', patched:false};
+    if (o.op === 'declText') {
+      var arText = '// Browser preview: sample text for ' + o.name + '\n{\n\tinherit = "base";\n\tedit = {\n'
+        + '\t\tscale = 1.5;\n\t\tenabled = true;\n\t\tlabel = "Preview";\n\t}\n}\n';
+      arReply.data = Object.assign(arRecord, {bytes:arText.length, stored:arText.length, binary:false, encoding:'utf-8', text:arText});
+    } else if (o.op === 'inspect' && o.stage === 'core' && o.action === 'hex') {
+      arReply.data = {offset:0, length:16, hex:'0053455200000000000000000000000a'};
+    } else if (o.op === 'stages') {
+      arReply.data = {stages:[{id:'core', actions:['info', 'hex']}]};
+    } else {
+      arReply = {kind:'assetResult', id:o.id, op:o.op, ok:false, error:'The browser preview has no ' + o.stage + ' stage.'};
+    }
+    setTimeout(function(){ onMessage(arReply); }, 30);
   }
   else if (o.cmd === 'soundPreview') {
     onMessage({kind:'soundPreviewResult', playing:false, name:o.name, reason:'Open SnapMap to hear this sound.'});

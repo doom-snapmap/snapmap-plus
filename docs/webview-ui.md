@@ -12,6 +12,8 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/snapmap_plus_ui_webview.cpp` | Window, WebView2 startup, message bridge, file operations and polling. |
 | `src/ui/webview/mockup.html` | Layout, controls, entity and timeline editors, asset browser and every player-facing message. |
 | `src/ui/webview/timeline_canvas.js` | The Timelines node canvas: graph model over the open timeline, snap grid, chronological Auto-Layout, wiring, exact time shifts, undo and the canvas view. Node-testable; `tests/timeline_canvas_test.js`. |
+| `src/ui/webview/assets_workbench.js` | The Asset Workbench stage registry and controller: `registerStage`, stage choice by type and priority, mount and unmount, `assetRequest` replies and messages routed to the mounted stage, and the built-in declaration stage. Node-testable; `tests/asset_browser_test.js`. |
+| `src/ui/webview/asset_stage_*.js` | One file per Workbench stage (material, model, audio, fx, env, media, gameplay), each registering its own stage with `assetsWorkbench`. |
 | `src/ui/webview/page_keys.js` | Keyboard ownership, the dialog stack (Escape, Tab kept inside, focus restored), menu and tab-strip arrow keys. No page state; `tests/page_keys_test.js`. |
 | `src/ui/webview/preview_standin.js` | The browser preview's stand-in host: a fake `window.chrome.webview` answering the page with sample data. Loaded only by a page opened from disk; `embed-page.ps1` leaves it out of the DLL. |
 | `src/ui/webview/studio.css` | Shared layout, controls and light/dark themes. |
@@ -101,16 +103,34 @@ crash submission use a short-lived HTTPS worker in the host and the
 
 ## Asset explorer
 
-The Assets tab and the entity's Apply asset dialog each own a two-pane workspace.
+The Assets tab and the entity's Apply asset dialog each own a workspace.
 Their open folders, filters, keyboard cursor and selected asset are independent.
 The shared splitter saves a width fraction to `assets.tab_split` or
 `assets.modal_split` on a completed drag or keyboard resize. Double-click restores 40%.
+
+The dialog is a two-pane picker: explorer and inspector. The Assets tab follows Timelines'
+layout: the explorer, then the Asset Workbench, whose toolbar holds the stage's controls and the
+**Inspector** toggle, over the stage and an optional transport bar, then the inspector drawer
+behind its own splitter. The drawer is 220 to 640 pixels wide (300 by default, double-click
+restores it); its width and whether it is shown are saved to `assets.inspector_width` and
+`assets.inspector_open`. The drawer holds the identity card, the stage's own sections, the Apply
+and Place settings, Copy & reference and Related assets; its sticky footer carries the target and
+the Copy, **Place in map** and **Apply** buttons. `assets_workbench.js` picks the stage for the
+selected asset: Materials and Images show their pixels, and every other asset opens in the
+declaration stage, which shows the declaration text highlighted (or the first 256 bytes in hex
+for a binary row) through `assetRequest {id, op, assetKind, name, stage, action, args}`. The host
+answers `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
+the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
 
 Opening a category requests its catalog. Materials also requests atlas-only names, and
 Sounds requests the soundbank map. Replies and folder indexes are shared across mounts.
 Favorites reads the existing version 1 pin document through `pinsLoad` and `pinsSave`.
 Opening Favorites can request its members' catalogs to identify Campaign-only entries.
-The permanent Favorites folder precedes all 18 categories. The star beside an asset
+The permanent Favorites folder precedes the top-level categories; Editor defs, Entity defs,
+Weapons, Projectiles, Perks and the other gameplay catalogs sit in the **Gameplay & Logic**
+folder after them. The folder opens by itself while a search or Matches selection narrows its
+contents, until it is folded by hand. Lights also requests the lightatlas-only names and Models
+the particle meshes; both stay browsable and copyable with nothing to apply or place. The star beside an asset
 and the star in its inspector update both views when the pin list changes.
 
 **Matches selection** starts off in the tab and turns on each time the Apply asset
@@ -120,7 +140,7 @@ filters. With no single loaded entity the switch is disabled. A new or cleared
 selection updates the tree, target name and actions in both views.
 
 Search starts with open categories, or with resident catalogs when all categories are closed.
-The global result limit is 400. A folder with more than 100 direct children offers page controls.
+The global result limit is 400. The tree is windowed: only the rows near the scroll position are in the page, so a folder of any size scrolls as one list.
 The tree keeps the real asset type and path on each visible leaf, including soundbank entries and
 Favorites. The inspector uses that pair for the image preview and dimensions, sound
 audition and bank, or geometry and collision details. **Apply to selection** names

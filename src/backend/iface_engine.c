@@ -46,6 +46,7 @@
 #include "feature_health.h"
 #include "config_json.h"
 #include "map_settings.h"
+#include "asset_inspect.h"
 #include "map_render.h"
 #include "map_bounds.h"
 #include "editor_settings.h"
@@ -1623,6 +1624,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.preview_failure         = slot_preview_failure;            /* +0x390 ext 37 */
     slots.sound_refusal           = slot_sound_refusal;              /* +0x398 ext 38 */
     slots.settings                = slot_settings;                   /* +0x3A8 ext 40 */
+    slots.assets                  = sh_assets_slot;                  /* +0x3B0 ext 41 */
     slots.request_prefab_mesh     = slot_request_prefab_mesh;        /* +0x310 ext 21 */
     slots.get_prefab_mesh         = slot_get_prefab_mesh;            /* +0x318 ext 22 */
     slots.resolve_prefab_defaults = slot_resolve_prefab_defaults;    /* +0x320 ext 23 */

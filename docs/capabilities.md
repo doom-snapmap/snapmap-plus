@@ -895,7 +895,7 @@ settings service. The registered settings are `theme` (`"light"` by default, or 
 `entities.show_hidden` (off by default), and `entities.selection_mode` (off by default; `off`, `follow`,
 or `select_in_3d`), `navmesh.enabled`, `navmesh.preview` and `navmesh.embed_in_saved_maps` (all on by
 default), `prefabs.open_folders` and `timelines.open_folders` (the folders open in the Prefabs and
-Timelines tabs), `assets.tab_split` and `assets.modal_split` (the explorer width ratios), `mods.collapsed_groups` (the collapsed groups of the Mods tab), `mods.store` (the mod
+Timelines tabs), `assets.tab_split` and `assets.modal_split` (the explorer width ratios), `assets.inspector_width` and `assets.inspector_open` (the Assets tab inspector drawer: 220 to 640 pixels, 300 by default, shown by default), `mods.collapsed_groups` (the collapsed groups of the Mods tab), `mods.store` (the mod
 store address, `https://api.snapmapplus.com` by default), `mods.scripted_maps` (on by default; see Mods)
 and `dialogs.prefab_export`, `dialogs.prefab_import`, `dialogs.rawmap_save` and `dialogs.rawmap_load`
 (the folder each file dialog last opened in). Show Hidden and the exclusive Entity selection direction survive restarts. The runtime creates

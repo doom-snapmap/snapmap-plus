@@ -187,6 +187,47 @@
   .ab-preview-note { padding: 8px; color: var(--muted); background: var(--panel); text-align: center; }
   .ab-dims:not(:empty) { position: absolute; bottom: 5px; right: 5px; background: var(--panel); padding: 2px 5px; border-radius: 4px; }
   .ab-insp .ab-empty { flex: 1; }
+  /* Asset Workbench (Assets tab): stage toolbar, stage + transport, Timelines' inspector drawer. */
+  .ab-wb-body { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+  .ab-stage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .ab-tool-note { color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+  .ab-stage-col { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+  .ab-stage-canvas { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+  .ab-stage-canvas > .ab-empty, .ab-stage-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; padding: 16px; text-align: center; color: var(--muted); }
+  .ab-stage-empty strong { color: var(--text); font-size: 13px; font-weight: 600; }
+  .ab-stage-empty p { margin: 0; max-width: 380px; line-height: 1.45; overflow-wrap: anywhere; }
+  .ab-transport { flex: none; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px;
+    border-top: 1px solid var(--border); background: var(--chrome); }
+  .ab-transport[hidden] { display: none; }
+  .ab-workbench.ab-insp-closed .tl-inspector, .ab-workbench.ab-insp-closed .tl-insp-splitter { display: none; }
+  .ab-inspector { border-left: 0; }
+  .ab-insp-scroll { flex: 1 1 0; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px; }
+  .ab-insp-empty { padding: 4px 2px; }
+  .ab-stage-insp:empty { display: none; }
+  .ab-stage-insp { display: flex; flex-direction: column; gap: 8px; }
+  .ab-inspector .tl-insp-foot { flex-wrap: wrap; }
+  .ab-foot-target { flex: 1 1 100%; min-width: 0; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-foot-target strong { color: var(--text); font-weight: 600; }
+  .ab-inspector .tl-insp-foot .btn:not(.icon) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-related-link { display: flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
+  .ab-related-link > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
+  .ab-stage-preview { position: relative; flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 0; margin: 10px;
+    border: 1px solid var(--border2); border-radius: 5px; overflow: auto;
+    background: repeating-conic-gradient(var(--panel2) 0% 25%, var(--border) 0% 50%) 0 0 / 14px 14px; }
+  .ab-stage-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  .ab-stage-img[hidden] { display: none; }
+  .ab-stage-preview.ab-actual { align-items: flex-start; justify-content: flex-start; }
+  .ab-stage-preview.ab-actual .ab-stage-img { position: static; width: auto; height: auto; flex: none; }
+  .ab-stage-preview .ab-preview-note { border-radius: 5px; }
+  .ab-decl { flex: 1 1 0; display: flex; min-height: 0; margin: 10px; border: 1px solid var(--border2); border-radius: 5px;
+    background: var(--field); overflow: auto; }
+  .ab-decl pre { margin: 0; padding: 6px 8px; font-family: Consolas, "Courier New", monospace; font-size: 11.5px; line-height: 1.5;
+    white-space: pre; tab-size: 4; -moz-tab-size: 4; user-select: text; -webkit-user-select: text; }
+  .ab-decl-gutter { position: sticky; left: 0; flex: none; min-width: 30px; text-align: right; color: var(--muted);
+    background: var(--panel2); border-right: 1px solid var(--border2); user-select: none; -webkit-user-select: none; }
+  .ab-decl-text { flex: 1 0 auto; color: var(--text); outline: none; }
+  .ab-decl-text:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
   .modal.assets { width: min(1040px, 94vw); height: min(660px, 88vh); min-width: min(380px, 94vw);
     min-height: min(240px, 88vh); max-width: 96vw; max-height: 94vh; resize: both; padding: 0; gap: 0; overflow: hidden; color: var(--text); }
   .modal.assets .modal-head, .modal.assets .modal-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px;

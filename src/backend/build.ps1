@@ -7,7 +7,7 @@ param(
                            "overrides.c", "grid_room_editor.c", "map_render.c", "map_render_native.c", "map_render_editor.c", "grid_room_asset.c", "grid_room_nav.c", "grid_room_native.c", "grid_room_areas.c", "world_area_cell.c", "object_entry.c", "place_anywhere.c", "grid_room_snap.c", "grid_room_edit.c", "raw_deflate.c", "saved_maps.c", "map_uses.c", "decl_text.c", "decl_tree.c",
                            "cvars.c", "commands.c", "commands_decode.c", "cmd_lists.c", "clipboard.c",
                            "config.c", "config_json.c",
-                           "entity.c", "cheatkeep.c", "typeinfo.c", "preview.c", "megapreview.c", "imgpreview.c", "prefabpreview.c", "soundpreview.c", "bcn.c", "patch.c", "x64_len.c", "target_any.c", "wiring_cleandirect.c", "swf_textedit.c", "ui_bridge.c",
+                           "entity.c", "cheatkeep.c", "typeinfo.c", "preview.c", "megapreview.c", "imgpreview.c", "asset_inspect.c", "prefabpreview.c", "soundpreview.c", "bcn.c", "patch.c", "x64_len.c", "target_any.c", "wiring_cleandirect.c", "swf_textedit.c", "ui_bridge.c",
                            "iface_engine.c", "editor_placed_names.c", "editor_delete.c", "editor_undo.c", "apply_engine.c", "prefab_grab.c", "fly_to.c", "module_prefab.c", "module_prefab_map.c", "prefab_mods.c", "prefab_block.c", "timeline_tile.c", "direct_actor_iter.c", "modserve.c", "map_cvars.c", "modregistry.c", "modregistry_choices.c", "modserve_engine.c", "modtypeinfo.c", "modledger.c", "modswf.c", "modsound.c", "modsound_view.c", "modsound_scope.c", "modhud.c", "modhud_scene.c", "modscene_place.c", "modscene_decl.c", "modcontent.c", "modscene_sigs.c", "modpublished.c", "modlobby.c", "modpublish.c", "modpub_sites.c", "modunit.c", "modpin.c", "modclaim.c", "modcache.c", "modkey.c", "event_registry.c", "budget_table.c", "mp_json.c", "../common/snapmap_plus_iface.c",
                            "../common/log_rotate.c",
                            # The backend owns the SnapStack command handlers and stores.
@@ -113,6 +113,13 @@ if ($node) {
 
 # Accepts comma-separated source names as well as a PowerShell array.
 if ($Sources.Count -eq 1 -and $Sources[0] -match ",") { $Sources = $Sources[0].Split(",") }
+
+# Asset Workbench stages: every asset_stage_*.c (one stage file, plus any asset_stage_<id>_*.c helpers it adds)
+# builds without a list edit, so stage work in parallel never touches this script. Sorted for a stable link.
+if ($Sources -contains "asset_inspect.c") {
+    $stageSources = @(Get-ChildItem -Path $here -Filter "asset_stage_*.c" -File | Sort-Object Name | ForEach-Object { $_.Name })
+    $Sources = @($Sources | Where-Object { $_ -notlike "asset_stage_*.c" }) + $stageSources
+}
 
 # The optional logger; DllMain arms it when SH_DIAG is defined.
 $defs = ""

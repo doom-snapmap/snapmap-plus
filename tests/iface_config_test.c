@@ -54,7 +54,9 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_watch) == 0x380);
 /* ext 39: text a slot hands over is released through free_text. */
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B0);
+/* ext 41: Asset Workbench reads. */
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x3B0);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B8);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -159,6 +161,15 @@ static int check_vtable_size_contract(sh_iface *iface)
         cell[0] = SH_IFACE_VTBL_MARK; cell[1] = 0x3A0u;
         if (SH_IFACE_HAS_SLOT(&ext38, free_text)) return 0;
         if (sh_iface_vtbl_bytes(&ext38) == (uint32_t)sizeof(sh_iface_vtbl)) return 0;
+    }
+    {
+        /* A backend from before ext 41 ends its table at +0x3B0: settings, but no Asset Workbench. */
+        static sh_iface ext40;
+        uint32_t *cell = (uint32_t *)(void *)ext40.mtx;
+        memset(&ext40, 0, sizeof ext40);
+        ext40.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
+        cell[0] = SH_IFACE_VTBL_MARK; cell[1] = 0x3B0u;
+        if (!SH_IFACE_HAS_SLOT(&ext40, settings) || SH_IFACE_HAS_SLOT(&ext40, assets)) return 0;
     }
     if (sh_iface_vtbl_bytes(NULL) != 0) return 0;
     if (sh_iface_vtbl_bytes(iface) != (uint32_t)sizeof(sh_iface_vtbl)) return 0;

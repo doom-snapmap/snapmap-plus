@@ -168,6 +168,7 @@ $tests = @(
     @{ name = "soundpreview_queue_test"; src = 'soundpreview_queue_test.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
     @{ name = "imgpreview_index_test"; src = 'imgpreview_index_test.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
     @{ name = "imgpreview_catalog_test"; src = 'imgpreview_catalog_test.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
+    @{ name = "imgpreview_pindex_test"; src = 'imgpreview_pindex_test.c ..\src\backend\asset_inspect.c ..\src\backend\asset_stage_core.c ..\src\backend\asset_stage_material.c ..\src\backend\asset_stage_model.c ..\src\backend\asset_stage_audio.c ..\src\backend\asset_stage_fx.c ..\src\backend\asset_stage_env.c ..\src\backend\asset_stage_media.c ..\src\backend\asset_stage_gameplay.c ..\src\backend\config_json.c ..\src\backend\bcn.c ..\src\backend\raw_deflate.c ..\src\common\snapmap_plus_iface.c'; arg = $(if ($Doom) { "doom=" + (Split-Path -Parent $Doom) } else { "nodoom" }) }
     @{ name = "prefabpreview_test"; src = 'prefabpreview_test.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
     @{ name = "prefab_grab_test"; src = 'prefab_grab_test.c ..\src\backend\prefab_grab.c';          arg = "" }
     @{ name = "megapreview_test";  src = 'megapreview_test.c ..\src\common\snapmap_plus_iface.c'; arg = "" }
