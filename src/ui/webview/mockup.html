@@ -6580,6 +6580,23 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (d.key === AB_INSP_WIDTH_KEY && typeof v === 'number' && isFinite(v)) abSetInspectorWidth(m, v, false);
     else if (d.key === AB_INSP_OPEN_KEY && typeof v === 'boolean') abSetInspectorOpen(m, v, false);
   }
+  /* A stage's sandbox settings become the Apply settings: its ramp and bloom are the Tile every and Bloom
+   * mask values Virtual Mapping writes (abVmExtra), so Apply and Place in map carry what the stage shows. */
+  function abStageApplyState(m, state) {
+    if (!state) return;
+    var r = state.ramp, b = state.bloom;
+    if (r === 'keep' || r === 'none' || (typeof r === 'number' && isFinite(r) && r > 0)) m.ramp = r;
+    if (b === 'none' || (typeof b === 'number' && isFinite(b) && b >= 0)) m.bloom = b;
+  }
+  /* What a stage previews: the current Apply settings and the atlas rectangle Virtual Mapping will write. */
+  function abStageMapping(m) {
+    return {carrier: m.carrier, ramp: m.ramp === undefined ? AB_RAMP_DEFAULT : m.ramp,
+      bloom: m.bloom === undefined ? AB_BLOOM_DEFAULT : m.bloom, rect: m.sel ? abRectOf(m.sel) : null,
+      rates: AB_RAMP_RATES.slice(), rampConst: AB_RAMP_CONST, rampDefault: AB_RAMP_DEFAULT, bloomDefault: AB_BLOOM_DEFAULT,
+      canApply: !!m.sel && abCarriers(m.type, m.sel).some(function(opt){ return opt.ok && opt.id === 'vm'; })};
+  }
+  /* The drawer's own Tile every and Bloom mask changed: tell the stage. */
+  function abStageMappingChanged(m) { if (m.wb) m.wb.dispatch({kind: 'abMapping'}); }
   function abWorkbenchInit(m) {
     m.inspOpen = true;
     m.inspW = AB_INSP_DEFAULT;
@@ -6592,7 +6609,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         getTarget: function(){
           return abHasTarget() ? {eid: primaryEid, name: abTargetName(), className: abTargetClass()} : null;
         },
-        setApplyState: function(state){ m.applyState = state; abRenderFoot(m); },
+        setApplyState: function(state){ m.applyState = state; abStageApplyState(m, state); abRenderFoot(m); },
         renderIdentity: function(){ var t = abType(m.type); return t ? abIdentity(m, t) : ''; },
         renderDefaultFooter: function(){ return abDefaultFooter(m); },
         highlight: function(text){
@@ -6600,7 +6617,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             ? declLanguage.highlight(text, declLanguage.tokenize(text), []) : abEsc(text);
         }
       },
-      extendContext: function(ctx){ ctx.paintPreview = function(){ abApplyImage(m); }; },
+      extendContext: function(ctx){
+        ctx.paintPreview = function(){ abApplyImage(m); };
+        ctx.getMapping = function(){ return abStageMapping(m); };
+      },
       refreshInspector: function(){ abRenderInsp(m); },
       onChange: function(info){
         m.el('wbTitle').textContent = info.title || 'Asset Workbench';
@@ -6842,12 +6862,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         var w = e.target.getAttribute('data-ab');
         /* The ramp select carries numbers plus the two string modes, so only digits are coerced. */
         if (w === 'newvariant') { m.variant = e.target.value; return; }
-        if (w === 'ramp')  { var rv = e.target.value; m.ramp = /^\d+$/.test(rv) ? +rv : rv; return; }
+        if (w === 'ramp')  { var rv = e.target.value; m.ramp = /^\d+$/.test(rv) ? +rv : rv; abStageMappingChanged(m); return; }
         /* Blank means "do not write it". Anything unparseable is treated the same rather than
          * writing NaN into a renderparm. */
         if (w === 'bloom') {
           var bvv = (e.target.value || '').trim();
           m.bloom = (bvv === '' || isNaN(parseFloat(bvv))) ? 'none' : parseFloat(bvv);
+          abStageMappingChanged(m);
           return;
         }
       }
@@ -6981,10 +7002,40 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       out.bloom = abBloomValue(m.bloom === undefined ? AB_BLOOM_DEFAULT : m.bloom);
     return out;
   }
+  /* The model stage's look (asset_stage_model.js): the skin and the material or virtual texture the author
+   * tried on the model. Read live from the Workbench, which clears it when the selection changes, and only
+   * for the asset it was chosen on. */
+  function abModelLook(m, name) {
+    if (!m.wb || (m.carrier !== 'm' && m.carrier !== 'mod')) return null;
+    var cur = m.wb.current();
+    if (!cur || cur.id !== 'model' || cur.path !== name) return null;
+    var st = m.wb.getApplyState(), o = st.override, look = {};
+    if (typeof st.skinIndex === 'number') look.skin = st.skinIndex;
+    if (o && o.name) {
+      if (o.mode === 'vt' && o.rect) look.vt = {name: o.name, rect: o.rect,
+        ramp: abRampValue(o.rect, o.period || AB_RAMP_DEFAULT),
+        bloom: abBloomValue(typeof o.bloom === 'number' ? o.bloom : AB_BLOOM_DEFAULT)};
+      else look.material = o.name;
+    }
+    return (look.skin !== undefined || look.vt || look.material) ? look : null;
+  }
+  /* Write a look into an entity declaration that carries the model. Default skin (-1) is written only to
+   * replace a skin the entity already has. */
+  function abApplyLook(s, look) {
+    if (!look) return s;
+    if (look.skin >= 0 || (look.skin === -1 && /\bcustomSkinIndex\b/.test(s)))
+      s = dpSetInBlock(s, 'renderModelInfo', [['customSkinIndex', String(look.skin)]]);
+    if (look.vt) {
+      s = dpApply(s, 'material', 'vm', look.vt.name, look.vt.rect, {ramp: look.vt.ramp, bloom: look.vt.bloom});
+      s = dpApply(s, 'material', 'cm', VM_BLOCK_MATERIAL, null);
+    } else if (look.material) s = dpApply(s, 'material', 'cm', look.material, null);
+    return s;
+  }
   function abApplyNow(m, name, carrier, rect) {
     var box = document.getElementById('declText');
     var next = dpApply(box.value, m.type, carrier, name, rect, abVmExtra(m, name));
     if (next === null) { toast('This asset cannot be applied that way to this entity.', 'err'); return; }
+    next = abApplyLook(next, abModelLook(m, name));
     if (next === box.value) { toast('This entity already uses that asset.'); return; }
     box.value = next;
     refreshDecl(); updateDirty();
@@ -7855,6 +7906,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return out + ind + '}';
   }
 
+  /* renderModelInfo for a placed model, with the model stage's look (abModelLook) when there is one. */
+  function neModelInfo(name, look, I) {
+    var rows = [I + '   "model" : ' + neStr(name)];
+    if (look && look.skin >= 0) rows.push(I + '   "customSkinIndex" : ' + look.skin);
+    if (look && look.vt) {
+      var r = look.vt.rect;
+      var v = '{ ' + [r.w, r.h, r.x, r.y].map(function (n) { return String(n / 245760); }).join(', ') + ' }';
+      rows.push(I + '   "customMaterial" : ' + neStr(VM_BLOCK_MATERIAL));
+      rows.push(neParms([{parm:'virtualmapping', value:v}, {parm:'ramp1', value:look.vt.ramp},
+                         {parm:'bloommaskscale', value:look.vt.bloom}], I + '   '));
+    } else if (look && look.material) rows.push(I + '   "customMaterial" : ' + neStr(look.material));
+    return I + '"renderModelInfo" : {\n' + rows.join(',\n') + '\n' + I + '}';
+  }
   /* The `edit` object for a new entity of this type. Mirrors the decl, but in the prefab's JSON
    * spelling (nested objects, "item[N]" keys). */
   function neEditBody(type, carrier, name, rect, cam, extra) {
@@ -7889,9 +7953,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       return I + '"renderModelInfo" : {\n' + inner + '\n' + I + '},\n' + pos;
     }
     if (type === 'model' || type === 'bmodel')
-      return I + '"renderModelInfo" : {\n' + I + '   "model" : ' + neStr(name) + '\n' + I + '},\n' + pos;
+      return neModelInfo(name, extra && extra.look, I) + ',\n' + pos;
     if (type === 'module') {
-      var geo = I + '"renderModelInfo" : {\n' + I + '   "model" : ' + neStr(name) + '\n' + I + '}';
+      var geo = neModelInfo(name, extra && extra.look, I);
       /* carrier 'm' is the geometry-only choice; 'mod' pairs the collision in. */
       var clip = (carrier === 'm') ? null : abModuleClip(name);
       if (!clip) return geo + ',\n' + pos;
@@ -8031,7 +8095,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     abNewEntityNow(m, opt, m.sel, null);
   }
   function abNewEntityNow(m, opt, name, rect) {
-    var body = neEditBody(m.type, m.carrier, name, rect, neCam(), abVmExtra(m, name));
+    var look = abModelLook(m, name);
+    var body = neEditBody(m.type, m.carrier, name, rect, neCam(), look ? {look: look} : abVmExtra(m, name));
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than
      * arriving as a bare class name among however many others share that class. */
     var leaf = name.slice(name.lastIndexOf('/') + 1);

@@ -1,11 +1,1994 @@
-/* Asset Workbench stage "model" (Track 2, 3D Model / Anim / Bones: mesh, skeleton, animation and skin reads).
- * This file is the stage's only backend file: add actions to g_model_actions, each an sh_asset_action_fn
- * (asset_inspect.h, STAGE_CONTRACT.md). asset_inspect.c already registers sh_asset_stage_model. */
+/* Asset Workbench model stage (Track 2): static and skinned geometry, skeletons, attach tags, clips and the
+ * pictures a model's surfaces carry, decoded from the installed archives for the page's 3D sandbox.
+ *
+ *   mesh          the selection as drawable data: .lwo/.bmodel/module surfaces, particle point meshes, an md6Def's
+ *                 skinned md6mesh with its skeleton, attach tags, skins and paired collision, a clip model's
+ *                 wireframe, a skins decl's remap pairs, a skeleton, or a clip's header and its rig.
+ *   anims         the clips and skin variants that fit the selection.
+ *   pose          joint world transforms for a window of clip frames (or the bind pose).
+ *   material_tex  one material's (or image's) picture as a small PNG data URI.
+ *
+ * Every read is bounded, read-only and owns its buffers; nothing here touches the engine. Formats follow the
+ * maintained readers: prefabpreview.c (bmodel, md6mesh), src/md6_codec.py (md6mesh, md6skl),
+ * doomforge/doom2016/anim (md6anim R1, msb_stored contiguous keys) and the BCM8 clip-model layout. */
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "asset_inspect.h"
+#include "bcn.h"
 
-/* Add { "action", fn } rows above the terminator. */
+/* ---- Budgets ---- */
+#define MS_MAX_VERTS      2000000u    /* source vertices read for one model (the largest palette module is ~1.2M) */
+#define MS_MAX_INDICES    12000000u
+#define MS_MAX_SURFACES   16384u
+#define MS_TRI_BUDGET     150000u     /* triangles sent to the page; larger models are clustered */
+#define MS_MAX_EDGES      400000u     /* clip-model wireframe edges */
+#define MS_MAX_JOINTS     1024u
+#define MS_MAX_CLIPS      2000u
+#define MS_MAX_TAGS       512u
+#define MS_MAX_VARIANTS   64u
+#define MS_MAX_PAIRS      512u
+#define MS_POSE_FRAMES    240u        /* frames one pose request returns */
+#define MS_POSE_CELLS     200000u     /* joints x frames per pose request */
+#define MS_TEX_DEFAULT    256u
+#define MS_NAME           256u
+
+/* ---- Small readers over one owned buffer ---- */
+typedef struct mr { const unsigned char *p; size_t n, at; } mr;
+
+static uint32_t be32(const unsigned char *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static uint32_t le32(const unsigned char *p) { return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0]; }
+static unsigned be16(const unsigned char *p) { return ((unsigned)p[0] << 8) | p[1]; }
+static float bef(const unsigned char *p) { uint32_t u = be32(p); float f; memcpy(&f, &u, 4); return f; }
+
+static int mr_take(mr *r, size_t n, const unsigned char **out)
+{
+    if (r->at > r->n || r->n - r->at < n) return 0;
+    if (out) *out = r->p + r->at;
+    r->at += n;
+    return 1;
+}
+static int mr_u8(mr *r, unsigned *v) { const unsigned char *p; if (!mr_take(r, 1, &p)) return 0; *v = p[0]; return 1; }
+static int mr_u16(mr *r, unsigned *v) { const unsigned char *p; if (!mr_take(r, 2, &p)) return 0; *v = be16(p); return 1; }
+static int mr_u32(mr *r, uint32_t *v) { const unsigned char *p; if (!mr_take(r, 4, &p)) return 0; *v = be32(p); return 1; }
+/* idStr: little-endian u32 length, then the bytes. */
+static int mr_idstr(mr *r, const unsigned char **s, uint32_t *n)
+{
+    const unsigned char *p;
+    if (!mr_take(r, 4, &p)) return 0;
+    uint32_t len = le32(p);
+    if (len > 65536u || !mr_take(r, len, s)) return 0;
+    if (n) *n = len;
+    return 1;
+}
+static void copy_str(char *dst, size_t cap, const unsigned char *s, size_t n)
+{
+    if (!cap) return;
+    if (n >= cap) n = cap - 1;
+    if (n && s) memcpy(dst, s, n);
+    dst[n] = 0;
+}
+static int ends_with(const char *s, const char *suffix)
+{
+    size_t a = strlen(s), b = strlen(suffix);
+    return a >= b && _stricmp(s + a - b, suffix) == 0;
+}
+static int finite3(float x, float y, float z) { return isfinite(x) && isfinite(y) && isfinite(z); }
+
+/* ---- JSON output ---- */
+static void j_key(sh_text_buf *o, const char *k) { sh_asset_json_key(o, k, 1); }
+static void j_str(sh_text_buf *o, const char *k, const char *v) { j_key(o, k); sh_asset_json_string(o, v ? v : ""); }
+static void j_bool(sh_text_buf *o, const char *k, int v) { j_key(o, k); sh_text_append_str(o, v ? "true" : "false"); }
+static void j_int(sh_text_buf *o, const char *k, long long v)
+{
+    char b[32];
+    _snprintf_s(b, sizeof b, _TRUNCATE, "%lld", v);
+    j_key(o, k); sh_text_append_str(o, b);
+}
+static void j_num(sh_text_buf *o, double v)
+{
+    char b[40];
+    if (!isfinite(v)) v = 0.0;
+    _snprintf_s(b, sizeof b, _TRUNCATE, "%.6g", v);
+    sh_text_append_str(o, b);
+}
+static void j_nums(sh_text_buf *o, const char *k, const float *v, int n)
+{
+    j_key(o, k); sh_text_append(o, "[", 1);
+    for (int i = 0; i < n; ++i) { if (i) sh_text_append(o, ",", 1); j_num(o, v[i]); }
+    sh_text_append(o, "]", 1);
+}
+
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static void b64_raw(sh_text_buf *o, const void *data, size_t n)
+{
+    const unsigned char *s = (const unsigned char *)data;
+    char buf[4096];
+    size_t k = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned a = s[i], b = i + 1 < n ? s[i + 1] : 0, c = i + 2 < n ? s[i + 2] : 0;
+        buf[k++] = B64[a >> 2];
+        buf[k++] = B64[((a & 3) << 4) | (b >> 4)];
+        buf[k++] = i + 1 < n ? B64[((b & 15) << 2) | (c >> 6)] : '=';
+        buf[k++] = i + 2 < n ? B64[c & 63] : '=';
+        if (k >= sizeof buf - 4) { sh_text_append(o, buf, k); k = 0; }
+    }
+    if (k) sh_text_append(o, buf, k);
+}
+/* "key":"<base64>" of little-endian array data (the page reads it into typed arrays). */
+static void j_b64(sh_text_buf *o, const char *k, const void *data, size_t n)
+{
+    j_key(o, k);
+    sh_text_append(o, "\"", 1);
+    if (n) b64_raw(o, data, n);
+    sh_text_append(o, "\"", 1);
+}
+
+/* ---- Reads ---- */
+static int read_kind(int kind, const char *name, size_t max, sh_imgpreview_record *rec,
+                     unsigned char **bytes, size_t *len)
+{
+    *bytes = NULL; *len = 0;
+    if (!name || !name[0]) return 0;
+    return sh_imgpreview_read_record(kind, name, max, rec, bytes, len) == SH_IMGPREVIEW_READ_OK;
+}
+
+/* ===================================================================================== decl lexer */
+typedef enum { TK_END, TK_OPEN, TK_CLOSE, TK_LPAR, TK_RPAR, TK_STR, TK_WORD, TK_PUNCT } tk_kind;
+typedef struct tk { tk_kind k; const char *s; size_t n; } tk;
+typedef struct lx { const char *p; size_t n, at; } lx;
+
+static int lx_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static tk lx_next(lx *l)
+{
+    tk t = { TK_END, NULL, 0 };
+    for (;;) {
+        while (l->at < l->n && lx_space(l->p[l->at])) l->at++;
+        if (l->at + 1 < l->n && l->p[l->at] == '/' && l->p[l->at + 1] == '/') {
+            while (l->at < l->n && l->p[l->at] != '\n') l->at++;
+            continue;
+        }
+        if (l->at + 1 < l->n && l->p[l->at] == '/' && l->p[l->at + 1] == '*') {
+            l->at += 2;
+            while (l->at + 1 < l->n && !(l->p[l->at] == '*' && l->p[l->at + 1] == '/')) l->at++;
+            l->at = l->at + 2 <= l->n ? l->at + 2 : l->n;
+            continue;
+        }
+        break;
+    }
+    if (l->at >= l->n) return t;
+    char c = l->p[l->at];
+    t.s = l->p + l->at;
+    if (c == '{') { t.k = TK_OPEN; t.n = 1; l->at++; return t; }
+    if (c == '}') { t.k = TK_CLOSE; t.n = 1; l->at++; return t; }
+    if (c == '(') { t.k = TK_LPAR; t.n = 1; l->at++; return t; }
+    if (c == ')') { t.k = TK_RPAR; t.n = 1; l->at++; return t; }
+    if (c == '=' || c == ';' || c == ',') { t.k = TK_PUNCT; t.n = 1; l->at++; return t; }
+    if (c == '"') {
+        size_t s = ++l->at;
+        while (l->at < l->n && l->p[l->at] != '"') { if (l->p[l->at] == '\\' && l->at + 1 < l->n) l->at++; l->at++; }
+        t.k = TK_STR; t.s = l->p + s; t.n = l->at - s;
+        if (l->at < l->n) l->at++;
+        return t;
+    }
+    size_t s = l->at;
+    while (l->at < l->n && !lx_space(l->p[l->at]) && !strchr("{}()=;,\"", l->p[l->at])) l->at++;
+    t.k = TK_WORD; t.s = l->p + s; t.n = l->at - s;
+    return t;
+}
+static int tk_is(const tk *t, const char *w)
+{
+    size_t n = strlen(w);
+    return (t->k == TK_WORD || t->k == TK_STR) && t->n == n && _strnicmp(t->s, w, n) == 0;
+}
+static int tk_number(const tk *t, float *v)
+{
+    char b[48];
+    if (t->k != TK_WORD || !t->n || t->n >= sizeof b) return 0;
+    memcpy(b, t->s, t->n); b[t->n] = 0;
+    char *e = NULL;
+    double d = strtod(b, &e);
+    if (e == b) return 0;
+    *v = (float)d;
+    return 1;
+}
+
+/* A block-structured walk: each '{' opens a frame named by the word before it (and the string label, as in
+ * prop "x" { ... } or Gore 3 { ... }). The visitor sees every token with the frame path. */
+#define WK_DEPTH 16
+typedef struct wk_frame { char name[64]; char label[MS_NAME]; } wk_frame;
+typedef struct wk {
+    wk_frame f[WK_DEPTH];
+    int depth;          /* frames open; f[0] is the decl's outer brace */
+    int overflow;       /* frames past WK_DEPTH */
+} wk;
+
+static int wk_at(const wk *w, int level, const char *name)
+{
+    return w->depth > level && _stricmp(w->f[level].name, name) == 0;
+}
+
+/* ===================================================================================== mesh builder */
+typedef struct ms_surface { char name[96]; char material[MS_NAME]; uint32_t first, count; int hidden; } ms_surface;
+typedef struct ms_mesh {
+    float *pos, *uv;
+    unsigned char *nrm, *wgt;
+    uint16_t *jnt;
+    uint32_t nv, vcap;
+    uint32_t *idx;
+    uint32_t ni, icap;
+    ms_surface *surf;
+    uint32_t ns, scap;
+    int skinned, points, clustered;
+    float bounds[6];
+    int have_bounds;
+    uint32_t hidden_surfaces, source_tris;
+    int over;       /* a budget refused the model */
+} ms_mesh;
+
+static void ms_free(ms_mesh *m)
+{
+    free(m->pos); free(m->uv); free(m->nrm); free(m->wgt); free(m->jnt); free(m->idx); free(m->surf);
+    memset(m, 0, sizeof *m);
+}
+static int grow(void **p, uint32_t *cap, uint32_t need, size_t elem, uint32_t limit)
+{
+    if (need <= *cap) return 1;
+    if (need > limit) return 0;
+    uint32_t c = *cap ? *cap : 1024u;
+    while (c < need) c = c > limit / 2u ? limit : c * 2u;
+    void *q = realloc(*p, (size_t)c * elem);
+    if (!q) return 0;
+    *p = q; *cap = c;
+    return 1;
+}
+static int ms_reserve(ms_mesh *m, uint32_t addv, uint32_t addi)
+{
+    if (addv > MS_MAX_VERTS - m->nv || addi > MS_MAX_INDICES - m->ni) { m->over = 1; return 0; }
+    uint32_t need = m->nv + addv, vc = m->vcap;
+    if (need > vc) {
+        uint32_t c = m->vcap;
+        if (!grow((void **)&m->pos, &c, need, 12, MS_MAX_VERTS)) return 0;
+        c = vc; if (!grow((void **)&m->uv, &c, need, 8, MS_MAX_VERTS)) return 0;
+        c = vc; if (!grow((void **)&m->nrm, &c, need, 4, MS_MAX_VERTS)) return 0;
+        if (m->skinned) {
+            c = vc; if (!grow((void **)&m->wgt, &c, need, 4, MS_MAX_VERTS)) return 0;
+            c = vc; if (!grow((void **)&m->jnt, &c, need, 8, MS_MAX_VERTS)) return 0;
+        }
+        m->vcap = c;
+    }
+    return grow((void **)&m->idx, &m->icap, m->ni + addi, 4, MS_MAX_INDICES);
+}
+static ms_surface *ms_add_surface(ms_mesh *m, const unsigned char *name, size_t nn, const unsigned char *mat, size_t mn)
+{
+    if (m->ns >= MS_MAX_SURFACES || !grow((void **)&m->surf, &m->scap, m->ns + 1u, sizeof(ms_surface), MS_MAX_SURFACES))
+        return NULL;
+    ms_surface *s = &m->surf[m->ns++];
+    memset(s, 0, sizeof *s);
+    copy_str(s->name, sizeof s->name, name, nn);
+    copy_str(s->material, sizeof s->material, mat, mn);
+    s->first = m->ni;
+    return s;
+}
+static void ms_bound(ms_mesh *m, float x, float y, float z)
+{
+    if (!m->have_bounds) {
+        m->bounds[0] = m->bounds[3] = x; m->bounds[1] = m->bounds[4] = y; m->bounds[2] = m->bounds[5] = z;
+        m->have_bounds = 1;
+        return;
+    }
+    if (x < m->bounds[0]) m->bounds[0] = x; if (x > m->bounds[3]) m->bounds[3] = x;
+    if (y < m->bounds[1]) m->bounds[1] = y; if (y > m->bounds[4]) m->bounds[4] = y;
+    if (z < m->bounds[2]) m->bounds[2] = z; if (z > m->bounds[5]) m->bounds[5] = z;
+}
+
+/* One 48-byte idDrawVert: BE xyz at 0, BE st at 0xC, normal bytes at 0x14 (b = (v + 1) * 127.5), tangent at
+ * 0x18, color at 0x1C. A skinned vertex keeps four palette-local joints in its color bytes and three packed
+ * weights: w1 = (byte 0x1B & 0x7f) / 254, w2 = (byte 0x17 >> 4) / 45, w3 = (byte 0x17 & 15) / 60. */
+static int ms_add_vertex(ms_mesh *m, const unsigned char *v, const uint16_t *palette, unsigned palette_n,
+                         uint32_t joint_offset)
+{
+    float x = bef(v), y = bef(v + 4), z = bef(v + 8), s = bef(v + 12), t = bef(v + 16);
+    if (!finite3(x, y, z)) return 0;
+    if (!isfinite(s)) s = 0; if (!isfinite(t)) t = 0;
+    uint32_t i = m->nv++;
+    m->pos[i * 3] = x; m->pos[i * 3 + 1] = y; m->pos[i * 3 + 2] = z;
+    m->uv[i * 2] = s; m->uv[i * 2 + 1] = t;
+    m->nrm[i * 4] = v[0x14]; m->nrm[i * 4 + 1] = v[0x15]; m->nrm[i * 4 + 2] = v[0x16]; m->nrm[i * 4 + 3] = 0;
+    if (palette) {
+        float w[4];
+        w[1] = (float)(v[0x1B] & 0x7f) / 254.0f;
+        w[2] = (float)(v[0x17] >> 4) / 45.0f;
+        w[3] = (float)(v[0x17] & 15) / 60.0f;
+        w[0] = 1.0f - w[1] - w[2] - w[3];
+        unsigned sum = 0, big = 0;
+        for (int k = 0; k < 4; ++k) {
+            if (w[k] < 0) w[k] = 0;
+            unsigned b = (unsigned)(w[k] * 255.0f + 0.5f);
+            if (b > 255) b = 255;
+            m->wgt[i * 4 + k] = (unsigned char)b;
+            sum += b;
+            if (b > m->wgt[i * 4 + big]) big = (unsigned)k;
+            uint32_t slot = joint_offset + v[0x1C + k];
+            m->jnt[i * 4 + k] = slot < palette_n ? palette[slot] : 0;
+        }
+        if (sum && sum != 255) {
+            int fixed = (int)m->wgt[i * 4 + big] + (255 - (int)sum);
+            m->wgt[i * 4 + big] = (unsigned char)(fixed < 0 ? 0 : fixed > 255 ? 255 : fixed);
+        }
+    }
+    ms_bound(m, x, y, z);
+    return 1;
+}
+
+/* Vertex clustering for a model over the page's triangle budget: on a lattice over the bounds each vertex
+ * maps to the first vertex of its cell (keeping that vertex's UV, normal and skin), collapsed triangles are
+ * dropped, and the lattice coarsens until the triangles fit. Surfaces keep their order and their ranges. */
+static int ms_cluster(ms_mesh *m, uint32_t budget)
+{
+    if (m->ni / 3u <= budget || m->points) return 1;
+    float span = 0;
+    for (int a = 0; a < 3; ++a) if (m->bounds[a + 3] - m->bounds[a] > span) span = m->bounds[a + 3] - m->bounds[a];
+    if (!(span > 0)) return 0;
+    size_t cap = 1;
+    while (cap < (size_t)m->nv * 2u) cap <<= 1;
+    uint64_t *keys = (uint64_t *)malloc(cap * sizeof *keys);
+    uint32_t *vals = (uint32_t *)malloc(cap * sizeof *vals);
+    uint32_t *rep = (uint32_t *)malloc((size_t)m->nv * sizeof *rep);
+    uint32_t *nidx = (uint32_t *)malloc((size_t)m->ni * sizeof *nidx);
+    uint32_t *first = (uint32_t *)malloc((size_t)(m->ns ? m->ns : 1) * 2u * sizeof *first);
+    int ok = 0;
+    if (!keys || !vals || !rep || !nidx || !first) goto done;
+    for (unsigned grid = 1024; grid >= 6; grid = grid * 3u / 4u) {
+        float cell = span / (float)grid;
+        memset(keys, 0, cap * sizeof *keys);
+        for (uint32_t v = 0; v < m->nv; ++v) {
+            uint64_t key = 1;
+            for (int a = 0; a < 3; ++a) {
+                float q = (m->pos[v * 3 + a] - m->bounds[a]) / cell;
+                uint64_t c = q <= 0 ? 0 : q >= 2097151.0f ? 2097151u : (uint64_t)q;
+                key = (key << 21) | c;
+            }
+            size_t h = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 20) & (cap - 1);
+            while (keys[h] && keys[h] != key) h = (h + 1) & (cap - 1);
+            if (!keys[h]) { keys[h] = key; vals[h] = v; }
+            rep[v] = vals[h];
+        }
+        uint32_t n = 0;
+        for (uint32_t s = 0; s < m->ns; ++s) {
+            first[s * 2] = n;
+            uint32_t end = m->surf[s].first + m->surf[s].count;
+            for (uint32_t t = m->surf[s].first; t + 2 < end; t += 3) {
+                uint32_t a = rep[m->idx[t]], b = rep[m->idx[t + 1]], c = rep[m->idx[t + 2]];
+                if (a == b || b == c || a == c) continue;
+                nidx[n++] = a; nidx[n++] = b; nidx[n++] = c;
+            }
+            first[s * 2 + 1] = n - first[s * 2];
+        }
+        if (n / 3u <= budget || grid * 3u / 4u < 6) {
+            memcpy(m->idx, nidx, (size_t)n * sizeof *nidx);
+            m->ni = n;
+            for (uint32_t s = 0; s < m->ns; ++s) { m->surf[s].first = first[s * 2]; m->surf[s].count = first[s * 2 + 1]; }
+            ok = n > 0;
+            m->clustered = 1;
+            break;
+        }
+    }
+    if (ok) {
+        /* Compact to the vertices still referenced. */
+        uint32_t *map = rep, nv = 0;
+        for (uint32_t v = 0; v < m->nv; ++v) map[v] = UINT32_MAX;
+        for (uint32_t i = 0; i < m->ni; ++i) {
+            uint32_t v = m->idx[i];
+            if (map[v] == UINT32_MAX) {
+                uint32_t d = nv++;
+                map[v] = d;
+                memmove(m->pos + d * 3, m->pos + v * 3, 12);
+                memmove(m->uv + d * 2, m->uv + v * 2, 8);
+                memmove(m->nrm + d * 4, m->nrm + v * 4, 4);
+                if (m->skinned) {
+                    memmove(m->wgt + d * 4, m->wgt + v * 4, 4);
+                    memmove(m->jnt + d * 4, m->jnt + v * 4, 8);
+                }
+            }
+            m->idx[i] = map[v];
+        }
+        m->nv = nv;
+    }
+done:
+    free(keys); free(vals); free(rep); free(nidx); free(first);
+    return ok;
+}
+
+/* ===================================================================================== static models */
+/* A cooked .lwo / .bmodel: magic 1b 4c 4d 42, BE surface count at +8, then per surface an idStr material, 4
+ * bytes, a 12-byte block whose last BE word counts the patch strings after it, a 52-byte block opening with
+ * the vertex and index counts, the vertices, BE u16 indices and 32 bytes of metadata (prefabpreview.c). */
+static int decode_bmodel(const unsigned char *d, size_t n, ms_mesh *m)
+{
+    mr r = { d, n, 8 };
+    uint32_t surfaces = 0;
+    if (n < 12 || memcmp(d + 1, "\x4c\x4d\x42", 3) != 0 || !mr_u32(&r, &surfaces)) return 0;
+    /* Occlusion and sky shells carry no drawable surface. Version 0x1a (the snap_box dev map) lacks the
+     * 4-byte material hash that 0x1b writes after each surface's material name. */
+    if (!surfaces) return 2;
+    if ((d[0] != 0x1b && d[0] != 0x1a) || surfaces > MS_MAX_SURFACES) { m->over = surfaces > MS_MAX_SURFACES; return 0; }
+    const size_t hash_bytes = d[0] == 0x1b ? 4u : 0u;
+    for (uint32_t s = 0; s < surfaces; ++s) {
+        const unsigned char *mat, *p, *verts, *ind;
+        uint32_t ml = 0;
+        if (!mr_idstr(&r, &mat, &ml) || !mr_take(&r, hash_bytes, NULL) || !mr_take(&r, 12, &p)) return 0;
+        uint32_t patches = be32(p + 8);
+        if (patches > 10000u) return 0;
+        for (uint32_t i = 0; i < patches; ++i) if (!mr_idstr(&r, NULL, NULL)) return 0;
+        if (!mr_take(&r, 52, &p)) return 0;
+        uint32_t nv = be32(p), ni = be32(p + 4);
+        if (!nv || !ni || ni % 3u || nv > 65536u || ni > MS_MAX_INDICES ||
+            !mr_take(&r, (size_t)nv * 48u, &verts) || !mr_take(&r, (size_t)ni * 2u, &ind) || !mr_take(&r, 32, NULL))
+            return 0;
+        char label[32];
+        _snprintf_s(label, sizeof label, _TRUNCATE, "surface %u", s);
+        ms_surface *sf = ms_add_surface(m, (const unsigned char *)label, strlen(label), mat, ml);
+        if (!sf || !ms_reserve(m, nv, ni)) return 0;
+        uint32_t base = m->nv;
+        for (uint32_t i = 0; i < nv; ++i) if (!ms_add_vertex(m, verts + (size_t)i * 48u, NULL, 0, 0)) return 0;
+        for (uint32_t i = 0; i < ni; ++i) {
+            unsigned k = be16(ind + (size_t)i * 2u);
+            if (k >= nv) return 0;
+            m->idx[m->ni++] = base + k;
+        }
+        sf->count = ni;
+    }
+    m->source_tris = m->ni / 3u;
+    return m->nv > 0 && m->ni > 0;
+}
+
+/* A staticParticleModel (.pmodel): magic 01 4c 4d 50, 4 bytes, BE vertex count, then idDrawVerts with no
+ * index list -- the points a mesh emitter spawns from. */
+static int decode_particle(const unsigned char *d, size_t n, ms_mesh *m)
+{
+    if (n < 12 || memcmp(d, "\x01\x4c\x4d\x50", 4) != 0) return 0;
+    uint32_t nv = be32(d + 8);
+    if (!nv || nv > MS_MAX_VERTS || (n - 12u) / 48u < nv || !ms_reserve(m, nv, 0)) return 0;
+    if (!ms_add_surface(m, (const unsigned char *)"points", 6, (const unsigned char *)"", 0)) return 0;
+    for (uint32_t i = 0; i < nv; ++i) if (!ms_add_vertex(m, d + 12 + (size_t)i * 48u, NULL, 0, 0)) return 0;
+    m->points = 1;
+    return 1;
+}
+
+/* ===================================================================================== discrete models */
+/* A breakable's discreteAnimation model (.dmodel; doomforge/doom2016/model/dmodel.py, reader VK 0x1419aac20):
+ * magic 02 02 4d 44, stamp, radius, 6 f32 bounds, then numPieces 0x600-byte convex hulls (idTraceModel), the
+ * hull materials, numPieces 3x4 transforms (column 3 = the piece's centre of mass), and surfaces: idStr
+ * material, first piece, piece count, vertex and index counts, idDrawVerts (piece-local, the piece index in
+ * each colour byte) and BE u16 indices; then per-piece remaps and an optional base-collision name. The intact
+ * model is every piece at its transform; the hulls are its collision, drawn as a wireframe. */
+typedef struct wire { float *pos; uint32_t nv, vcap; uint32_t *edge; uint32_t ne, ecap; float bounds[6]; int have; uint32_t areas; } wire;
+static void wire_free(wire *w) { free(w->pos); free(w->edge); memset(w, 0, sizeof *w); }
+static int wire_add_point(wire *w, float x, float y, float z)
+{
+    if (!grow((void **)&w->pos, &w->vcap, w->nv + 1u, 12, MS_MAX_VERTS)) return 0;
+    float *o = w->pos + (size_t)w->nv * 3u;
+    o[0] = x; o[1] = y; o[2] = z;
+    w->nv++;
+    if (!w->have) { w->bounds[0] = w->bounds[3] = x; w->bounds[1] = w->bounds[4] = y; w->bounds[2] = w->bounds[5] = z; w->have = 1; }
+    if (x < w->bounds[0]) w->bounds[0] = x; if (x > w->bounds[3]) w->bounds[3] = x;
+    if (y < w->bounds[1]) w->bounds[1] = y; if (y > w->bounds[4]) w->bounds[4] = y;
+    if (z < w->bounds[2]) w->bounds[2] = z; if (z > w->bounds[5]) w->bounds[5] = z;
+    return 1;
+}
+static int wire_add_edge(wire *w, uint32_t a, uint32_t b)
+{
+    if (w->ne >= MS_MAX_EDGES || !grow((void **)&w->edge, &w->ecap, (w->ne + 1u) * 2u, 4, MS_MAX_EDGES * 2u)) return 0;
+    w->edge[w->ne * 2] = a; w->edge[w->ne * 2 + 1] = b;
+    w->ne++;
+    return 1;
+}
+
+#define DM_HULL 0x600u
+static int decode_dmodel(const unsigned char *d, size_t n, ms_mesh *m, wire *w)
+{
+    mr r = { d, n, 4 };
+    const unsigned char *hulls, *xf;
+    uint32_t pieces = 0, count = 0, surfaces = 0;
+    if (n < 40 || memcmp(d, "\x02\x02\x4d\x44", 4) != 0 || !mr_take(&r, 4 + 4 + 24, NULL) || !mr_u32(&r, &pieces) ||
+        pieces > 4096u || !mr_take(&r, (size_t)pieces * DM_HULL, &hulls) || !mr_u32(&r, &count) || count != pieces) return 0;
+    for (uint32_t i = 0; i < count; ++i) if (!mr_idstr(&r, NULL, NULL)) return 0;
+    if (!mr_u32(&r, &count) || count != pieces || !mr_take(&r, (size_t)pieces * 48u, &xf) || !mr_u32(&r, &surfaces) ||
+        surfaces > MS_MAX_SURFACES) return 0;
+    for (uint32_t s = 0; s < surfaces; ++s) {
+        const unsigned char *mat, *verts, *ind;
+        uint32_t ml = 0, first = 0, np = 0, nv = 0, ni = 0;
+        if (!mr_idstr(&r, &mat, &ml) || !mr_u32(&r, &first) || !mr_u32(&r, &np) || !mr_u32(&r, &nv) || !mr_u32(&r, &ni) ||
+            nv > 65536u || ni % 3u || !mr_take(&r, (size_t)nv * 48u, &verts) || !mr_take(&r, (size_t)ni * 2u, &ind)) return 0;
+        char label[32];
+        _snprintf_s(label, sizeof label, _TRUNCATE, "surface %u", s);
+        ms_surface *sf = ms_add_surface(m, (const unsigned char *)label, strlen(label), mat, ml);
+        if (!sf || !ms_reserve(m, nv, ni)) return 0;
+        uint32_t base = m->nv;
+        for (uint32_t i = 0; i < nv; ++i) {
+            const unsigned char *v = verts + (size_t)i * 48u;
+            unsigned char moved[48];
+            unsigned piece = v[0x1C];
+            memcpy(moved, v, 48);
+            if (piece < pieces) {
+                const unsigned char *t = xf + (size_t)piece * 48u;
+                float p[3] = { bef(v), bef(v + 4), bef(v + 8) }, o[3];
+                for (int k = 0; k < 3; ++k)
+                    o[k] = bef(t + k * 16) * p[0] + bef(t + k * 16 + 4) * p[1] + bef(t + k * 16 + 8) * p[2] + bef(t + k * 16 + 12);
+                for (int k = 0; k < 3; ++k) {
+                    uint32_t u; memcpy(&u, &o[k], 4);
+                    moved[k * 4] = (unsigned char)(u >> 24); moved[k * 4 + 1] = (unsigned char)(u >> 16);
+                    moved[k * 4 + 2] = (unsigned char)(u >> 8); moved[k * 4 + 3] = (unsigned char)u;
+                }
+            }
+            if (!ms_add_vertex(m, moved, NULL, 0, 0)) return 0;
+        }
+        for (uint32_t i = 0; i < ni; ++i) {
+            unsigned k = be16(ind + (size_t)i * 2u);
+            if (k >= nv) return 0;
+            m->idx[m->ni++] = base + k;
+        }
+        sf->count = ni;
+    }
+    if (!mr_u32(&r, &count) || count > 65536u) return 0;
+    for (uint32_t i = 0; i < count; ++i) if (!mr_idstr(&r, NULL, NULL) || !mr_take(&r, 16, NULL)) return 0;
+    unsigned has = 0;
+    if (!mr_u8(&r, &has) || (has && !mr_idstr(&r, NULL, NULL)) || r.at != r.n) return 0;
+    m->source_tris = m->ni / 3u;
+    /* Hulls: vertices in three 32-float planes (x, y, z), BE u16 edge pairs at 0x540, counts at 0x5C4. */
+    for (uint32_t p = 0; p < pieces && w; ++p) {
+        const unsigned char *h = hulls + (size_t)p * DM_HULL, *t = xf + (size_t)p * 48u;
+        uint32_t hv = be32(h + 0x5C4), he = be32(h + 0x5C8), base = w->nv;
+        if (hv > 32u || he > 32u) continue;
+        for (uint32_t i = 0; i < hv; ++i) {
+            float q[3] = { bef(h + i * 4u), bef(h + 0x80 + i * 4u), bef(h + 0x100 + i * 4u) }, o[3];
+            for (int k = 0; k < 3; ++k)
+                o[k] = bef(t + k * 16) * q[0] + bef(t + k * 16 + 4) * q[1] + bef(t + k * 16 + 8) * q[2] + bef(t + k * 16 + 12);
+            if (!finite3(o[0], o[1], o[2]) || !wire_add_point(w, o[0], o[1], o[2])) return 0;
+        }
+        for (uint32_t i = 0; i < he; ++i) {
+            unsigned a = be16(h + 0x540 + i * 4u), b = be16(h + 0x542 + i * 4u);
+            if (a < hv && b < hv && !wire_add_edge(w, base + a, base + b)) return 0;
+        }
+        w->areas++;
+    }
+    return m->nv > 0 && m->ni > 0;
+}
+
+/* ===================================================================================== md6 */
+#define MS_HIDDEN 96u
+typedef struct hidden_names { unsigned n; char name[MS_HIDDEN][96]; } hidden_names;
+static int hidden_has(const hidden_names *h, const unsigned char *s, uint32_t n)
+{
+    if (!h) return 0;
+    for (unsigned i = 0; i < h->n; ++i)
+        if (strlen(h->name[i]) == n && _strnicmp(h->name[i], (const char *)s, n) == 0) return 1;
+    return 0;
+}
+
+/* md6mesh (src/md6_codec.py): magic 2b 02 4d 4d, two timestamps, idStr skeleton, 24 bytes bounds, u8, idStr,
+ * BE u16 joint-remap count and bytes, 24 bytes, a named-shape table (BE u32 count, idStrs, 36 bytes), BE u32
+ * mesh count; per mesh idStr name, idStr material, u8, texture sets, vertices, triangles, 24 bytes bounds,
+ * vertices, BE u16 indices, joint offset, joint count, checksum, an optional morph table and blend shapes;
+ * then material records and the magic again. A vertex's global joint is palette[jointOffset + local], where
+ * palette is the inverse of the remap (remap[j] is skeleton joint j's palette slot). */
+static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hidden_names *hidden,
+                          char *skeleton, size_t skeleton_cap)
+{
+    static const unsigned char magic[4] = { 0x2b, 0x02, 0x4d, 0x4d };
+    mr r = { d, n, 4 };
+    const unsigned char *s, *remap = NULL;
+    uint32_t sl = 0, count = 0;
+    unsigned small = 0, remap_n = 0;
+    if (n < 16 || memcmp(d, magic, 4) != 0) return 0;
+    if (!mr_take(&r, 8, NULL) || !mr_idstr(&r, &s, &sl) || !mr_take(&r, 24, NULL) || !mr_u8(&r, &small) ||
+        !mr_idstr(&r, NULL, NULL) || !mr_u16(&r, &remap_n) || !mr_take(&r, remap_n, &remap) ||
+        !mr_take(&r, 24, NULL) || !mr_u32(&r, &count) || count > 256u) return 0;
+    if (skeleton) copy_str(skeleton, skeleton_cap, s, sl);
+    for (uint32_t i = 0; i < count; ++i) if (!mr_idstr(&r, NULL, NULL)) return 0;
+    if (!mr_take(&r, 36, NULL) || !mr_u32(&r, &count) || count > MS_MAX_SURFACES) return 0;
+
+    uint16_t palette[256];
+    unsigned palette_n = remap_n ? (remap_n < 256u ? remap_n : 256u) : 256u;
+    for (unsigned i = 0; i < 256u; ++i) palette[i] = (uint16_t)i;
+    for (unsigned j = 0; j < remap_n && j < 256u; ++j) if (remap[j] < 256u) palette[remap[j]] = (uint16_t)j;
+    m->skinned = 1;
+
+    for (uint32_t k = 0; k < count; ++k) {
+        const unsigned char *name, *mat, *verts, *ind, *p;
+        uint32_t nl = 0, ml = 0, texsets = 0, nv = 0, nt = 0, joint_offset = 0, blends = 0;
+        unsigned morph = 0;
+        if (!mr_idstr(&r, &name, &nl) || !mr_idstr(&r, &mat, &ml) || !mr_u8(&r, &small) ||
+            !mr_u32(&r, &texsets) || !mr_u32(&r, &nv) || !mr_u32(&r, &nt) || nv > MS_MAX_VERTS ||
+            nt > MS_MAX_INDICES / 3u || !mr_take(&r, 24, NULL) || !mr_take(&r, (size_t)nv * 48u, &verts) ||
+            !mr_take(&r, (size_t)nt * 6u, &ind) || !mr_take(&r, 12, &p) || !mr_u8(&r, &morph)) return 0;
+        joint_offset = be32(p);
+        if (morph) {
+            unsigned wide = 0;
+            if (!mr_u8(&r, &wide) || !mr_take(&r, (size_t)nv * (wide ? 8u : 4u), NULL)) return 0;
+        }
+        if (!mr_u32(&r, &blends)) return 0;
+        if (blends && !morph && (blends > 256u || !mr_take(&r, (size_t)blends * nv * 8u, NULL))) return 0;
+        m->source_tris += nt;
+        ms_surface *sf = ms_add_surface(m, name, nl, mat, ml);
+        if (!sf) return 0;
+        if (hidden_has(hidden, name, nl)) { sf->hidden = 1; m->hidden_surfaces++; continue; }
+        if (!ms_reserve(m, nv, nt * 3u)) return 0;
+        uint32_t base = m->nv;
+        for (uint32_t i = 0; i < nv; ++i)
+            if (!ms_add_vertex(m, verts + (size_t)i * 48u, palette, palette_n, joint_offset)) return 0;
+        for (uint32_t i = 0; i < nt * 3u; ++i) {
+            unsigned v = be16(ind + (size_t)i * 2u);
+            if (v >= nv) return 0;
+            m->idx[m->ni++] = base + v;
+        }
+        sf->count = nt * 3u;
+    }
+    if (!mr_u32(&r, &count) || count > MS_MAX_SURFACES) return 0;
+    for (uint32_t i = 0; i < count; ++i) if (!mr_idstr(&r, NULL, NULL) || !mr_take(&r, 12, NULL)) return 0;
+    const unsigned char *tail;
+    if (!mr_take(&r, 4, &tail) || memcmp(tail, magic, 4) != 0 || r.at != r.n) return 0;
+    /* A mesh with no visible surface (an invisible placeholder, or all kit surfaces) still carries a rig. */
+    return m->nv > 0 && m->ni > 0 ? 1 : 2;
+}
+
+/* md6skl: magic 0e 02 53 4d, timestamp, BE u32 data size, the data block, then nj + nc idStr names. Data
+ * header: 9 BE u16 (size, joints, channels, crc, base pose, inverse bind, parents, ...). The base pose holds
+ * padded-joint arrays of quaternions (x y z w), scales and translations; the inverse bind is a 3x4 row-major
+ * matrix per joint. */
+typedef struct skel {
+    unsigned nj;
+    char (*names)[64];
+    int16_t *parent;
+    float *q, *s, *t;     /* bind local: 4, 3, 3 per joint */
+    float *inv;           /* 12 per joint */
+    float *world;         /* bind world, 12 per joint */
+} skel;
+
+static void skel_free(skel *k)
+{
+    free(k->names); free(k->parent); free(k->q); free(k->s); free(k->t); free(k->inv); free(k->world);
+    memset(k, 0, sizeof *k);
+}
+
+/* 3x4 row-major affine transforms. */
+static void m34_from_trs(const float *t, const float *q, const float *s, float *o)
+{
+    float x = q[0], y = q[1], z = q[2], w = q[3];
+    float len = sqrtf(x * x + y * y + z * z + w * w);
+    if (!(len > 0)) { x = y = z = 0; w = 1; len = 1; }
+    x /= len; y /= len; z /= len; w /= len;
+    float r[9] = {
+        1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+        2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+        2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y) };
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) o[i * 4 + j] = r[i * 3 + j] * s[j];
+        o[i * 4 + 3] = t[i];
+    }
+}
+static void m34_mul(const float *a, const float *b, float *o)
+{
+    float r[12];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 4; ++j)
+            r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + (j == 3 ? a[i * 4 + 3] : 0.0f);
+    }
+    memcpy(o, r, sizeof r);
+}
+static void skel_world(const skel *k, const float *q, const float *s, const float *t, float *world)
+{
+    for (unsigned j = 0; j < k->nj; ++j) {
+        float local[12];
+        m34_from_trs(t + j * 3, q + j * 4, s + j * 3, local);
+        int p = k->parent[j];
+        if (p >= 0 && (unsigned)p < j) m34_mul(world + (size_t)p * 12, local, world + (size_t)j * 12);
+        else memcpy(world + (size_t)j * 12, local, sizeof local);
+    }
+}
+
+static int decode_skel(const unsigned char *d, size_t n, skel *k)
+{
+    memset(k, 0, sizeof *k);
+    if (n < 12 + 18 || memcmp(d, "\x0e\x02\x53\x4d", 4) != 0) return 0;
+    uint32_t size = be32(d + 8);
+    if (size < 18 || size > n - 12) return 0;
+    const unsigned char *b = d + 12;
+    unsigned nj = be16(b + 2), nc = be16(b + 4), base = be16(b + 8), inv = be16(b + 10), ptbl = be16(b + 12);
+    unsigned pj = (nj + 7u) & ~7u;
+    if (!nj || nj > MS_MAX_JOINTS) return 0;
+    if ((size_t)base + (size_t)pj * 40u > size || (size_t)inv + (size_t)nj * 48u > size ||
+        (size_t)ptbl + (size_t)nj * 2u > size) return 0;
+    k->nj = nj;
+    k->names = (char (*)[64])calloc(nj, 64);
+    k->parent = (int16_t *)malloc(nj * sizeof *k->parent);
+    k->q = (float *)malloc(nj * 16u); k->s = (float *)malloc(nj * 12u); k->t = (float *)malloc(nj * 12u);
+    k->inv = (float *)malloc(nj * 48u); k->world = (float *)malloc(nj * 48u);
+    if (!k->names || !k->parent || !k->q || !k->s || !k->t || !k->inv || !k->world) { skel_free(k); return 0; }
+    for (unsigned j = 0; j < nj; ++j) {
+        for (int c = 0; c < 4; ++c) k->q[j * 4 + c] = bef(b + base + j * 16u + c * 4u);
+        for (int c = 0; c < 3; ++c) {
+            k->s[j * 3 + c] = bef(b + base + pj * 16u + j * 12u + c * 4u);
+            k->t[j * 3 + c] = bef(b + base + pj * 28u + j * 12u + c * 4u);
+        }
+        for (int c = 0; c < 12; ++c) k->inv[j * 12 + c] = bef(b + inv + j * 48u + c * 4u);
+        int p = (int16_t)be16(b + ptbl + j * 2u);
+        k->parent[j] = (int16_t)((p >= 0 && (unsigned)p < j) ? p : -1);
+        for (int c = 0; c < 3; ++c) if (!isfinite(k->s[j * 3 + c]) || !isfinite(k->t[j * 3 + c])) { skel_free(k); return 0; }
+    }
+    mr r = { d, n, 12u + size };
+    for (unsigned j = 0; j < nj + nc; ++j) {
+        const unsigned char *s; uint32_t sl = 0;
+        if (!mr_idstr(&r, &s, &sl)) { skel_free(k); return 0; }
+        if (j < nj) copy_str(k->names[j], 64, s, sl);
+    }
+    skel_world(k, k->q, k->s, k->t, k->world);
+    return 1;
+}
+
+static int skel_find(const skel *k, const char *name)
+{
+    for (unsigned j = 0; j < k->nj; ++j) if (_stricmp(k->names[j], name) == 0) return (int)j;
+    return -1;
+}
+
+static int read_skel(const char *name, skel *k)
+{
+    unsigned char *b = NULL; size_t n = 0;
+    if (!read_kind(SH_ASSET_SKELETON, name, SH_ASSETS_READ_MAX, NULL, &b, &n)) return 0;
+    int ok = decode_skel(b, n, k);
+    free(b);
+    return ok;
+}
+
+/* ---- md6anim (R1, big-endian, msb_stored contiguous keys) ---- */
+typedef struct anim_fs {
+    unsigned first[3], range[3], bits[3], next_bits;   /* R, S, T offsets from base; next_bits = UBits */
+    unsigned range_end[3];                              /* rangeS, rangeT, rangeU */
+    unsigned frame_start, frame_range;
+    size_t base;
+} anim_fs;
+typedef struct anim {
+    const unsigned char *b; size_t n;
+    unsigned frames, fps, sets;
+    unsigned char map[8][256]; unsigned count[8];   /* constR constS constT constU animR animS animT animU */
+    unsigned const_off[3];
+    anim_fs *fs;
+    char skeleton[MS_NAME];
+} anim;
+
+static int anim_rle(const unsigned char *b, size_t n, size_t at, unsigned char *out, unsigned *count)
+{
+    if (at >= n) return 0;
+    unsigned total = b[at], got = 0;
+    size_t p = at + 1;
+    while (got < total) {
+        if (p + 2 > n) return 0;
+        unsigned c = b[p], s = b[p + 1];
+        p += 2;
+        if (!c || c > 127 || got + c > total || s + c > 256u) return 0;
+        for (unsigned i = 0; i < c; ++i) out[got++] = (unsigned char)(s + i);
+    }
+    *count = total;
+    return 1;
+}
+
+static void anim_free(anim *a) { free(a->fs); memset(a, 0, sizeof *a); }
+
+/* Container: magic 26 02 41 4d, two timestamps, idStr skeleton, 12 + 12 bytes of bounds, BE u32 blob size, blob. */
+static int decode_anim(const unsigned char *d, size_t n, anim *a)
+{
+    memset(a, 0, sizeof *a);
+    mr r = { d, n, 4 };
+    const unsigned char *s, *blob;
+    uint32_t sl = 0, total = 0;
+    if (n < 16 || memcmp(d, "\x26\x02\x41\x4d", 4) != 0 || !mr_take(&r, 8, NULL) || !mr_idstr(&r, &s, &sl) ||
+        !mr_take(&r, 24, NULL) || !mr_u32(&r, &total) || !mr_take(&r, total, &blob)) return 0;
+    copy_str(a->skeleton, sizeof a->skeleton, s, sl);
+    a->b = blob; a->n = total;
+    if (total < 0xA4) return 0;
+    a->frames = be16(blob + 0x10);
+    a->fps = be16(blob + 0x12);
+    a->sets = be16(blob + 0x14);
+    unsigned fs_tbl = be16(blob + 0x18);
+    a->const_off[0] = be16(blob + 0x1A); a->const_off[1] = be16(blob + 0x1C); a->const_off[2] = be16(blob + 0x1E);
+    if (!a->frames || !a->sets || a->sets > 4096u || be16(blob + 0x90) != 1) return 0;
+    for (int m = 0; m < 8; ++m)
+        if (!anim_rle(blob, total, 0x90u + be16(blob + 0x94 + m * 2), a->map[m], &a->count[m])) return 0;
+    for (int c = 0; c < 3; ++c) {
+        size_t need = (size_t)a->const_off[c] + (size_t)a->count[c] * (c ? 12u : 6u);
+        if (need > total) return 0;
+    }
+    if ((size_t)fs_tbl + ((size_t)a->sets + 1u) * 2u > total) return 0;
+    a->fs = (anim_fs *)calloc(a->sets, sizeof *a->fs);
+    if (!a->fs) return 0;
+    unsigned prev = 0;
+    for (unsigned i = 0; i < a->sets; ++i) {
+        size_t base = (size_t)be16(blob + fs_tbl + i * 2u) * 16u;
+        if (base + 38u > total) { anim_free(a); return 0; }
+        const unsigned char *h = blob + base;
+        anim_fs *f = &a->fs[i];
+        f->base = base;
+        for (int c = 0; c < 3; ++c) { f->first[c] = be16(h + c * 2); f->range[c] = be16(h + 8 + c * 2); f->bits[c] = be16(h + 16 + c * 2); }
+        f->range_end[0] = f->range[1]; f->range_end[1] = f->range[2]; f->range_end[2] = be16(h + 14);
+        f->next_bits = be16(h + 22);
+        f->frame_start = be16(h + 34);
+        f->frame_range = be16(h + 36);
+        if ((i == 0 && f->frame_start != 0) || (i && f->frame_start <= prev)) { anim_free(a); return 0; }
+        prev = f->frame_start;
+        unsigned rb = (f->frame_range + 7u) >> 3;
+        for (int c = 0; c < 3; ++c) {
+            unsigned cnt = a->count[4 + c];
+            unsigned bend = c < 2 ? f->bits[c + 1] : f->next_bits;
+            size_t fsz = (size_t)cnt * (c ? 12u : 6u);
+            if (base + f->first[c] + fsz > total || f->range_end[c] < f->range[c] || base + f->range_end[c] > total ||
+                bend < f->bits[c] || base + bend > total || (size_t)(bend - f->bits[c]) != (size_t)rb * cnt) {
+                anim_free(a); return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void dequant3(unsigned v0, unsigned v1, unsigned v2, float *q)
+{
+    const float QS = 2.0f * 0.70710678118f / 32767.0f, QO = 0.70710678118f;
+    unsigned idx = (((v0 >> 1) | (v1 & 0x8000u)) >> 14) & 3u;
+    float c[4] = { (v0 & 0x7fff) * QS - QO, (v1 & 0x7fff) * QS - QO, (v2 & 0x7fff) * QS - QO, 0 };
+    float sum = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+    c[3] = sqrtf(sum < 1.0f ? 1.0f - sum : 0.0f);
+    for (int k = 0; k < 4; ++k) q[k] = c[(idx + (unsigned)k) & 3u];
+    float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (len > 0) for (int k = 0; k < 4; ++k) q[k] /= len;
+}
+
+/* One channel value: R as a quaternion from three u16, S/T as three f32. `tag` < 0 is the set's first value,
+ * -2 the next set's first value, otherwise a range entry. Returns 0 when the entry lies outside its table. */
+static int anim_value(const anim *a, unsigned set, int c, unsigned ordinal, long tag, float *out)
+{
+    const anim_fs *f = &a->fs[set];
+    const unsigned char *b = a->b;
+    size_t at;
+    if (tag == -2) { if (set + 1 >= a->sets) return 0; f = &a->fs[set + 1]; tag = -1; }
+    if (tag < 0) at = f->base + f->first[c] + (size_t)ordinal * (c ? 12u : 6u);
+    else {
+        at = f->base + f->range[c] + (size_t)tag * (c ? 12u : 6u);
+        if (at + (c ? 12u : 6u) > f->base + f->range_end[c]) return 0;
+    }
+    if (at + (c ? 12u : 6u) > a->n) return 0;
+    if (!c) dequant3(be16(b + at), be16(b + at + 2), be16(b + at + 4), out);
+    else for (int k = 0; k < 3; ++k) out[k] = bef(b + at + k * 4u);
+    return 1;
+}
+
+/* Samples every animated joint of channel c at one frame into q (R) or v (S, T) indexed by skeleton joint. */
+static void anim_channel(const anim *a, unsigned frame, int c, float *q, float *v, unsigned nj)
+{
+    unsigned set = 0;
+    for (unsigned i = 0; i < a->sets; ++i) if (a->fs[i].frame_start <= frame) set = i;
+    const anim_fs *f = &a->fs[set];
+    unsigned rel = frame - f->frame_start, fr = f->frame_range, rb = (fr + 7u) >> 3;
+    unsigned cnt = a->count[4 + c];
+    const unsigned char *bits = a->b + f->base + f->bits[c];
+    long cursor = 0;
+    for (unsigned k = 0; k < cnt; ++k) {
+        const unsigned char *rec = bits + (size_t)k * rb;
+        /* Keys: frame 0 = first value, then each set bit position (1..fr-1) with the next range entry, then fr
+         * = the next set's first value when there is one. */
+        long lo_pos = 0, hi_pos = -1, lo_tag = -1, hi_tag = -1, entry = cursor;
+        for (unsigned pos = 1; pos < fr; ++pos) {
+            if (!(rec[pos >> 3] & (0x80u >> (pos & 7u)))) continue;
+            if ((long)pos <= (long)rel) { lo_pos = pos; lo_tag = entry; }
+            if ((long)pos >= (long)rel && hi_pos < 0) { hi_pos = pos; hi_tag = entry; }
+            entry++;
+        }
+        cursor = entry;
+        if (hi_pos < 0 && set + 1 < a->sets) { hi_pos = fr; hi_tag = -2; }
+        unsigned j = a->map[4 + c][k];
+        if (j >= nj) continue;
+        float x[4], y[4];
+        if (!anim_value(a, set, c, k, lo_tag, x)) continue;
+        if (hi_pos < 0 || hi_pos == lo_pos || !anim_value(a, set, c, k, hi_tag, y)) {
+            if (!c) memcpy(q + j * 4, x, 16); else memcpy(v + j * 3, x, 12);
+            continue;
+        }
+        float t = (float)((long)rel - lo_pos) / (float)(hi_pos - lo_pos);
+        if (!c) {
+            if (x[0] * y[0] + x[1] * y[1] + x[2] * y[2] + x[3] * y[3] < 0) for (int i = 0; i < 4; ++i) y[i] = -y[i];
+            float o[4], len = 0;
+            for (int i = 0; i < 4; ++i) { o[i] = x[i] + (y[i] - x[i]) * t; len += o[i] * o[i]; }
+            len = sqrtf(len);
+            if (len > 0) for (int i = 0; i < 4; ++i) o[i] /= len;
+            memcpy(q + j * 4, o, 16);
+        } else {
+            for (int i = 0; i < 3; ++i) v[j * 3 + i] = x[i] + (y[i] - x[i]) * t;
+        }
+    }
+}
+
+/* Local pose of the clip's skeleton at a frame: bind, then the clip's constants, then its animated channels. */
+static void anim_local(const anim *a, const skel *k, unsigned frame, float *q, float *s, float *t)
+{
+    unsigned nj = k->nj;
+    memcpy(q, k->q, nj * 16u); memcpy(s, k->s, nj * 12u); memcpy(t, k->t, nj * 12u);
+    const unsigned char *b = a->b;
+    for (unsigned i = 0; i < a->count[0]; ++i) {
+        unsigned j = a->map[0][i];
+        size_t at = a->const_off[0] + i * 6u;
+        if (j < nj) dequant3(be16(b + at), be16(b + at + 2), be16(b + at + 4), q + j * 4);
+    }
+    for (int c = 1; c < 3; ++c)
+        for (unsigned i = 0; i < a->count[c]; ++i) {
+            unsigned j = a->map[c][i];
+            if (j >= nj) continue;
+            for (int e = 0; e < 3; ++e) (c == 1 ? s : t)[j * 3 + e] = bef(b + a->const_off[c] + i * 12u + e * 4u);
+        }
+    if (frame >= a->frames) frame = a->frames - 1;
+    anim_channel(a, frame, 0, q, NULL, nj);
+    anim_channel(a, frame, 1, NULL, s, nj);
+    anim_channel(a, frame, 2, NULL, t, nj);
+}
+
+/* Why a clip did not decode: the cook writes a "_defaulted_" stand-in (no joints, no motion) for a clip
+ * whose source was missing, and that is not an encoding the viewer lacks. */
+static const char *anim_why(const unsigned char *b, size_t n)
+{
+    static const char tag[] = "_defaulted_";
+    for (size_t i = 0; b && i + sizeof tag - 1 <= n && i < 64; ++i)
+        if (memcmp(b + i, tag, sizeof tag - 1) == 0)
+            return "This clip is a stand-in the game built for a missing animation: it holds no joints or motion.";
+    return "This clip uses an encoding the viewer cannot play.";
+}
+
+/* ===================================================================================== decl parsing */
+typedef struct clip { char name[MS_NAME]; char anim[MS_NAME]; } clip;
+typedef struct tag_def { char name[96]; char parent[64]; char prop[MS_NAME]; float trans[3], rot[4]; } tag_def;
+typedef struct md6def {
+    char mesh[MS_NAME];
+    char inherit[MS_NAME];
+    clip *clips; unsigned nclips;
+    tag_def *tags; unsigned ntags;
+    hidden_names hidden;
+} md6def;
+
+static void md6def_free(md6def *d) { free(d->clips); free(d->tags); memset(d, 0, sizeof *d); }
+
+static void tk_copy(const tk *t, char *dst, size_t cap) { copy_str(dst, cap, (const unsigned char *)t->s, t->n); }
+
+/* Reads up to `want` numbers inside ( ... ) after the current token. */
+static int read_tuple(lx *l, float *v, int want)
+{
+    tk t = lx_next(l);
+    if (t.k != TK_LPAR) return 0;
+    int got = 0;
+    for (;;) {
+        t = lx_next(l);
+        if (t.k == TK_RPAR || t.k == TK_END) break;
+        float f;
+        if (t.k == TK_PUNCT) continue;
+        if (tk_number(&t, &f) && got < want) v[got++] = f;
+    }
+    return got == want;
+}
+
+static int md6def_parse(const char *txt, size_t len, md6def *d)
+{
+    memset(d, 0, sizeof *d);
+    lx l = { txt, len, 0 };
+    wk w; memset(&w, 0, sizeof w);
+    tk prev = { TK_END, NULL, 0 }, prev2 = prev;
+    clip cur_clip; tag_def cur_tag;
+    memset(&cur_clip, 0, sizeof cur_clip); memset(&cur_tag, 0, sizeof cur_tag);
+    unsigned clip_cap = 0, tag_cap = 0;
+    for (;;) {
+        tk t = lx_next(&l);
+        if (t.k == TK_END) break;
+        if (t.k == TK_OPEN) {
+            if (w.depth >= WK_DEPTH) { w.overflow++; }
+            else {
+                wk_frame *f = &w.f[w.depth];
+                memset(f, 0, sizeof *f);
+                if (prev.k == TK_STR) { tk_copy(&prev, f->label, sizeof f->label); if (prev2.k == TK_WORD) tk_copy(&prev2, f->name, sizeof f->name); }
+                else if (prev.k == TK_WORD) {
+                    float num;
+                    if (tk_number(&prev, &num) && prev2.k == TK_WORD) tk_copy(&prev2, f->name, sizeof f->name);
+                    else tk_copy(&prev, f->name, sizeof f->name);
+                }
+                w.depth++;
+                if (w.depth == 3 && wk_at(&w, 1, "aliases") && wk_at(&w, 2, "alias")) memset(&cur_clip, 0, sizeof cur_clip);
+                if (w.depth == 4 && wk_at(&w, 1, "props") && wk_at(&w, 2, "prop") && wk_at(&w, 3, "tag")) {
+                    memset(&cur_tag, 0, sizeof cur_tag);
+                    cur_tag.rot[3] = 1;
+                    copy_str(cur_tag.name, sizeof cur_tag.name, (const unsigned char *)w.f[3].label, strlen(w.f[3].label));
+                    copy_str(cur_tag.prop, sizeof cur_tag.prop, (const unsigned char *)w.f[2].label, strlen(w.f[2].label));
+                }
+            }
+        } else if (t.k == TK_CLOSE) {
+            if (w.overflow) w.overflow--;
+            else if (w.depth > 0) {
+                if (w.depth == 3 && wk_at(&w, 1, "aliases") && wk_at(&w, 2, "alias") && cur_clip.anim[0] &&
+                    d->nclips < MS_MAX_CLIPS && grow((void **)&d->clips, &clip_cap, d->nclips + 1u, sizeof(clip), MS_MAX_CLIPS)) {
+                    int dup = 0;
+                    for (unsigned i = 0; i < d->nclips && !dup; ++i) dup = _stricmp(d->clips[i].anim, cur_clip.anim) == 0;
+                    if (!dup) { if (!cur_clip.name[0]) strcpy_s(cur_clip.name, sizeof cur_clip.name, cur_clip.anim); d->clips[d->nclips++] = cur_clip; }
+                }
+                if (w.depth == 4 && wk_at(&w, 1, "props") && wk_at(&w, 2, "prop") && wk_at(&w, 3, "tag") && cur_tag.name[0] &&
+                    d->ntags < MS_MAX_TAGS && grow((void **)&d->tags, &tag_cap, d->ntags + 1u, sizeof(tag_def), MS_MAX_TAGS))
+                    d->tags[d->ntags++] = cur_tag;
+                w.depth--;
+            }
+        } else if (!w.overflow) {
+            if (t.k == TK_WORD && w.depth == 2 && wk_at(&w, 1, "init") && (tk_is(&t, "mesh") || tk_is(&t, "inherit"))) {
+                char *dst = tk_is(&t, "mesh") ? d->mesh : d->inherit;
+                tk v = lx_next(&l);
+                if (v.k == TK_PUNCT) v = lx_next(&l);
+                if ((v.k == TK_STR || v.k == TK_WORD) && !dst[0]) tk_copy(&v, dst, MS_NAME);
+                prev2 = prev; prev = v;
+                continue;
+            }
+            if (t.k == TK_WORD && w.depth == 3 && wk_at(&w, 1, "aliases") && wk_at(&w, 2, "alias") && (tk_is(&t, "name") || tk_is(&t, "anim"))) {
+                int is_name = tk_is(&t, "name");
+                tk v = lx_next(&l);
+                if (v.k == TK_PUNCT) v = lx_next(&l);
+                if (v.k == TK_STR || v.k == TK_WORD) tk_copy(&v, is_name ? cur_clip.name : cur_clip.anim, MS_NAME);
+                prev2 = prev; prev = v;
+                continue;
+            }
+            if (t.k == TK_WORD && w.depth == 4 && wk_at(&w, 1, "props") && wk_at(&w, 2, "prop") && wk_at(&w, 3, "tag")) {
+                if (tk_is(&t, "trans")) { read_tuple(&l, cur_tag.trans, 3); prev2 = prev; prev.k = TK_RPAR; continue; }
+                if (tk_is(&t, "rot")) { read_tuple(&l, cur_tag.rot, 4); prev2 = prev; prev.k = TK_RPAR; continue; }
+                if (tk_is(&t, "parent")) {
+                    tk v = lx_next(&l);
+                    if (v.k == TK_PUNCT) v = lx_next(&l);
+                    if (v.k == TK_STR || v.k == TK_WORD) tk_copy(&v, cur_tag.parent, sizeof cur_tag.parent);
+                    prev2 = prev; prev = v;
+                    continue;
+                }
+            }
+            /* Surfaces the damage and highlight kits show only on demand (prefabpreview's rule). */
+            if (t.k == TK_STR && w.depth == 3 && wk_at(&w, 1, "meshKits") &&
+                (wk_at(&w, 2, "Gore") || wk_at(&w, 2, "Melee_Highlight")) && d->hidden.n < MS_HIDDEN && t.n < 96) {
+                tk_copy(&t, d->hidden.name[d->hidden.n], 96);
+                d->hidden.n++;
+            }
+        }
+        prev2 = prev; prev = t;
+    }
+    return d->mesh[0] != 0 || d->inherit[0] != 0;
+}
+
+/* skins decl: { variant { "from" "to" ... } ... }; a variant's index is its order (customSkinIndex). */
+typedef struct skin_pair { char from[MS_NAME], to[MS_NAME]; } skin_pair;
+typedef struct skin_variant { char name[96]; unsigned first, count; } skin_variant;
+typedef struct skins {
+    skin_variant v[MS_MAX_VARIANTS]; unsigned nv;
+    skin_pair *pairs; unsigned np, pcap;
+} skins;
+
+static void skins_free(skins *s) { free(s->pairs); memset(s, 0, sizeof *s); }
+
+static int skins_parse(const char *txt, size_t len, skins *s)
+{
+    memset(s, 0, sizeof *s);
+    lx l = { txt, len, 0 };
+    int depth = 0, pending = 0;
+    tk prev = { TK_END, NULL, 0 };
+    char from[MS_NAME];
+    for (;;) {
+        tk t = lx_next(&l);
+        if (t.k == TK_END) break;
+        if (t.k == TK_OPEN) {
+            depth++;
+            if (depth == 2 && s->nv < MS_MAX_VARIANTS) {
+                skin_variant *v = &s->v[s->nv++];
+                memset(v, 0, sizeof *v);
+                if (prev.k == TK_WORD || prev.k == TK_STR) tk_copy(&prev, v->name, sizeof v->name);
+                v->first = s->np;
+                pending = 0;
+            }
+        } else if (t.k == TK_CLOSE) {
+            depth--;
+            if (depth < 0) break;
+        } else if (depth == 2 && s->nv && (t.k == TK_STR || t.k == TK_WORD)) {
+            if (!pending) { tk_copy(&t, from, sizeof from); pending = 1; }
+            else {
+                pending = 0;
+                if (s->np < MS_MAX_PAIRS && grow((void **)&s->pairs, &s->pcap, s->np + 1u, sizeof(skin_pair), MS_MAX_PAIRS)) {
+                    strcpy_s(s->pairs[s->np].from, MS_NAME, from);
+                    tk_copy(&t, s->pairs[s->np].to, MS_NAME);
+                    s->np++;
+                    s->v[s->nv - 1].count++;
+                }
+            }
+        }
+        prev = t;
+    }
+    return 1;
+}
+
+/* The first quoted string (or word) after `field` anywhere in the decl. */
+static int decl_field(const char *txt, size_t len, const char *field, char *out, size_t cap)
+{
+    lx l = { txt, len, 0 };
+    for (;;) {
+        tk t = lx_next(&l);
+        if (t.k == TK_END) return 0;
+        if (t.k == TK_WORD && tk_is(&t, field)) {
+            tk v = lx_next(&l);
+            if (v.k == TK_PUNCT) v = lx_next(&l);
+            if ((v.k == TK_STR || v.k == TK_WORD) && v.n) { tk_copy(&v, out, cap); return 1; }
+        }
+    }
+}
+
+/* ===================================================================================== resolution */
+static int read_text(int kind, const char *name, char **txt, size_t *len, sh_imgpreview_record *rec)
+{
+    unsigned char *b = NULL;
+    if (!read_kind(kind, name, SH_ASSETS_DECL_MAX, rec, &b, len)) return 0;
+    *txt = (char *)b;
+    return 1;
+}
+
+/* "a/b/c.md6mesh" -> "a/b/c" in out. */
+static void strip_ext(const char *s, char *out, size_t cap)
+{
+    strcpy_s(out, cap, s);
+    char *dot = strrchr(out, '.'), *slash = strrchr(out, '/');
+    if (dot && (!slash || dot > slash)) *dot = 0;
+}
+
+/* The clip folder for a skeleton: md6/<x>/assets/mesh/<n>.md6skl -> md6/<x>/; else the skeleton's folder. */
+static void skeleton_clip_root(const char *skeleton, char *out, size_t cap)
+{
+    strcpy_s(out, cap, skeleton);
+    char *p = strstr(out, "/assets/");
+    if (p) { p[1] = 0; return; }
+    char *slash = strrchr(out, '/');
+    if (slash) slash[1] = 0; else out[0] = 0;
+}
+
+/* The animWeb an md6Def plays under, by the naming the game uses (zion/<path>/base/<n>.md6 is driven by
+ * zion/<path>): the md6Def's stem and up to three parent folders, the first that is an indexed animWeb. */
+static int find_animweb(const char *md6, char *out, size_t cap)
+{
+    char cand[MS_NAME];
+    sh_imgpreview_record rec;
+    strip_ext(md6, cand, sizeof cand);
+    for (int up = 0; up < 4 && cand[0]; ++up) {
+        if (sh_imgpreview_lookup(SH_ASSET_ANIMATION, cand, &rec) && rec.type && strcmp(rec.type, "animWeb") == 0) {
+            strcpy_s(out, cap, rec.name);
+            return 1;
+        }
+        char *slash = strrchr(cand, '/');
+        if (!slash) break;
+        *slash = 0;
+    }
+    return 0;
+}
+
+/* A clip model with collision data: a palette module's maps/modules/<family>/<name>/_combo/world.bcm (the page's
+ * abModuleClip rule), the cm row of the same name, or <stem>.bcm. */
+static int find_collision(const char *model, char *out, size_t cap)
+{
+    static const char palette[] = "maps/modules/palettes/mega_blessed/";
+    sh_imgpreview_record rec;
+    char cand[MS_NAME];
+    size_t pl = sizeof palette - 1;
+    if (_strnicmp(model, palette, pl) == 0 && ends_with(model, ".bmodel") && strchr(model + pl, '/')) {
+        _snprintf_s(cand, sizeof cand, _TRUNCATE, "maps/modules/%.*s/_combo/world.bcm",
+                    (int)(strlen(model) - pl - 7u), model + pl);
+        if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+    }
+    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, model, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+    strip_ext(model, cand, sizeof cand);
+    strcat_s(cand, sizeof cand, ".bcm");
+    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+    return 0;
+}
+
+/* What a selection resolves to: the md6Def (or none), its mesh, skeleton, skins decl and clip. */
+typedef struct target {
+    sh_imgpreview_record rec;
+    char type[48];
+    char md6[MS_NAME], mesh[MS_NAME], skeleton[MS_NAME], skins[MS_NAME], animweb[MS_NAME], clip[MS_NAME];
+    md6def def;
+    int have_def;
+} target;
+
+static void target_free(target *t) { md6def_free(&t->def); }
+
+/* `init { inherit "parent.md6" }` takes the parent's mesh, and its clips, tags and hidden surfaces where
+ * the child declares none of its own (the sync-entity and variant md6Defs are written this way). */
+static void md6def_inherit(md6def *d, int depth)
+{
+    if (d->mesh[0] || !d->inherit[0] || depth > 4) return;
+    char *txt = NULL; size_t len = 0;
+    md6def p;
+    if (!read_text(SH_ASSET_MODEL, d->inherit, &txt, &len, NULL)) return;
+    int ok = md6def_parse(txt, len, &p);
+    free(txt);
+    if (!ok) { md6def_free(&p); return; }
+    md6def_inherit(&p, depth + 1);
+    strcpy_s(d->mesh, sizeof d->mesh, p.mesh);
+    if (!d->nclips) { clip *c = d->clips; d->clips = p.clips; d->nclips = p.nclips; p.clips = c; p.nclips = 0; }
+    if (!d->ntags) { tag_def *g = d->tags; d->tags = p.tags; d->ntags = p.ntags; p.tags = g; p.ntags = 0; }
+    if (!d->hidden.n) d->hidden = p.hidden;
+    md6def_free(&p);
+}
+
+static int load_md6def(target *t, const char *name)
+{
+    char *txt = NULL; size_t len = 0;
+    if (!read_text(SH_ASSET_MODEL, name, &txt, &len, NULL)) return 0;
+    int ok = md6def_parse(txt, len, &t->def);
+    free(txt);
+    if (ok) md6def_inherit(&t->def, 0);
+    if (ok && !t->def.mesh[0]) ok = 0;
+    if (!ok) { md6def_free(&t->def); return 0; }
+    strcpy_s(t->md6, sizeof t->md6, name);
+    strcpy_s(t->mesh, sizeof t->mesh, t->def.mesh);
+    t->have_def = 1;
+    return 1;
+}
+
+/* The md6mesh's skeleton name, read from its header without decoding the geometry. */
+static int mesh_skeleton(const char *mesh, char *out, size_t cap)
+{
+    unsigned char *b = NULL; size_t n = 0;
+    if (!read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, mesh, SH_ASSETS_READ_MAX, NULL, &b, &n)) return 0;
+    mr r = { b, n, 12 };
+    const unsigned char *s; uint32_t sl = 0;
+    int ok = n > 16 && memcmp(b, "\x2b\x02\x4d\x4d", 4) == 0 && mr_idstr(&r, &s, &sl) && sl;
+    if (ok) copy_str(out, cap, s, sl);
+    free(b);
+    return ok;
+}
+
+static void fill_rig(target *t)
+{
+    if (t->mesh[0] && !t->skeleton[0]) mesh_skeleton(t->mesh, t->skeleton, sizeof t->skeleton);
+    if (t->mesh[0] && !t->skins[0]) {
+        char stem[MS_NAME];
+        strip_ext(t->mesh, stem, sizeof stem);
+        if (sh_imgpreview_has(SH_ASSET_SKIN, stem)) strcpy_s(t->skins, sizeof t->skins, stem);
+    }
+    if (t->md6[0] && !t->animweb[0]) find_animweb(t->md6, t->animweb, sizeof t->animweb);
+}
+
+/* Resolves the request's selection. Returns 0 with a sentence when the row is missing. */
+static int resolve(const sh_asset_request *req, target *t, char *why, size_t why_cap)
+{
+    memset(t, 0, sizeof *t);
+    if (!sh_imgpreview_lookup(req->kind, req->name, &t->rec))
+        return sh_asset_fail(why, why_cap, "This asset is not in the game's files.");
+    strcpy_s(t->type, sizeof t->type, t->rec.type ? t->rec.type : "");
+    const char *name = t->rec.name;
+    char *txt = NULL; size_t len = 0;
+    if (strcmp(t->type, "_defaulted_") == 0 || strcmp(name, "_defaulted_") == 0)
+        return sh_asset_fail(why, why_cap, "This is the stand-in the game builds when an asset is missing; it holds nothing to show.");
+    if (!t->rec.usz && (strcmp(t->type, "md6Def") == 0 || strcmp(t->type, "skeleton") == 0 || strcmp(t->type, "anim") == 0 ||
+                        strcmp(t->type, "skins") == 0 || strcmp(t->type, "animWeb") == 0 || strcmp(t->type, "articulatedFigure") == 0))
+        return sh_asset_fail(why, why_cap, "This declaration is empty: the game keeps nothing under this name.");
+    if (strcmp(t->type, "md6Def") == 0) {
+        if (!load_md6def(t, name)) return sh_asset_fail(why, why_cap, "This model's declaration names no mesh the viewer can read.");
+    } else if (strcmp(t->type, "skeleton") == 0) {
+        char stem[MS_NAME];
+        strcpy_s(t->skeleton, sizeof t->skeleton, name);
+        strip_ext(name, stem, sizeof stem);
+        strcat_s(stem, sizeof stem, ".md6mesh");
+        if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strcpy_s(t->mesh, sizeof t->mesh, stem);
+    } else if (strcmp(t->type, "anim") == 0) {
+        unsigned char *b = NULL; size_t n = 0;
+        strcpy_s(t->clip, sizeof t->clip, name);
+        /* The clip's rig is named right after the container's two timestamps. */
+        if (read_kind(SH_ASSET_ANIMATION, name, SH_ASSETS_READ_MAX, NULL, &b, &n)) {
+            mr r = { b, n, 12 };
+            const unsigned char *s; uint32_t sl = 0;
+            if (n > 16 && memcmp(b, "\x26\x02\x41\x4d", 4) == 0 && mr_idstr(&r, &s, &sl)) copy_str(t->skeleton, sizeof t->skeleton, s, sl);
+            free(b);
+        }
+        if (t->skeleton[0]) {
+            char stem[MS_NAME];
+            strip_ext(t->skeleton, stem, sizeof stem);
+            strcat_s(stem, sizeof stem, ".md6mesh");
+            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strcpy_s(t->mesh, sizeof t->mesh, stem);
+        }
+    } else if (strcmp(t->type, "animWeb") == 0 || strcmp(t->type, "articulatedFigure") == 0 || strcmp(t->type, "skins") == 0) {
+        if (!read_text(req->kind, name, &txt, &len, NULL)) return sh_asset_fail(why, why_cap, "This asset could not be read from the game's files.");
+        if (strcmp(t->type, "skins") == 0) {
+            char mesh[MS_NAME];
+            strcpy_s(t->skins, sizeof t->skins, name);
+            _snprintf_s(mesh, sizeof mesh, _TRUNCATE, "%s.md6mesh", name);
+            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, mesh)) strcpy_s(t->mesh, sizeof t->mesh, mesh);
+        } else {
+            char md6[MS_NAME] = "";
+            lx l = { txt, len, 0 };
+            if (strcmp(t->type, "articulatedFigure") == 0) decl_field(txt, len, "model", md6, sizeof md6);
+            else for (;;) {
+                tk k = lx_next(&l);
+                if (k.k == TK_END) break;
+                if (k.k == TK_STR && k.n > 4 && _strnicmp(k.s + k.n - 4, ".md6", 4) == 0) { tk_copy(&k, md6, sizeof md6); break; }
+            }
+            if (strcmp(t->type, "animWeb") == 0) strcpy_s(t->animweb, sizeof t->animweb, name);
+            if (md6[0]) load_md6def(t, md6);
+        }
+        free(txt);
+    }
+    fill_rig(t);
+    return 1;
+}
+
+/* ===================================================================================== JSON pieces */
+static void emit_surfaces(sh_text_buf *o, const ms_mesh *m)
+{
+    j_key(o, "surfaces"); sh_text_append(o, "[", 1);
+    for (uint32_t i = 0; i < m->ns; ++i) {
+        const ms_surface *s = &m->surf[i];
+        if (i) sh_text_append(o, ",", 1);
+        sh_text_append(o, "{", 1);
+        sh_asset_json_key(o, "name", 0); sh_asset_json_string(o, s->name);
+        j_str(o, "material", s->material);
+        j_int(o, "first", s->first);
+        j_int(o, "count", s->count);
+        if (s->hidden) j_bool(o, "hidden", 1);
+        sh_text_append(o, "}", 1);
+    }
+    sh_text_append(o, "]", 1);
+}
+
+static void emit_mesh(sh_text_buf *o, const ms_mesh *m)
+{
+    j_nums(o, "bounds", m->bounds, 6);
+    j_int(o, "vertexCount", m->nv);
+    j_int(o, "triangleCount", m->ni / 3u);
+    j_int(o, "sourceTriangles", m->source_tris);
+    j_bool(o, "clustered", m->clustered);
+    j_bool(o, "points", m->points);
+    j_bool(o, "skinned", m->skinned);
+    if (m->hidden_surfaces) j_int(o, "hiddenSurfaces", m->hidden_surfaces);
+    emit_surfaces(o, m);
+    j_b64(o, "positions", m->pos, (size_t)m->nv * 12u);
+    j_b64(o, "normals", m->nrm, (size_t)m->nv * 4u);
+    j_b64(o, "uvs", m->uv, (size_t)m->nv * 8u);
+    j_b64(o, "indices", m->idx, (size_t)m->ni * 4u);
+    if (m->skinned) {
+        j_b64(o, "joints", m->jnt, (size_t)m->nv * 8u);
+        j_b64(o, "weights", m->wgt, (size_t)m->nv * 4u);
+    }
+}
+
+static void emit_skeleton(sh_text_buf *o, const char *name, const skel *k)
+{
+    j_key(o, "rig"); sh_text_append(o, "{", 1);
+    sh_asset_json_key(o, "name", 0); sh_asset_json_string(o, name);
+    j_int(o, "jointCount", k->nj);
+    j_key(o, "joints"); sh_text_append(o, "[", 1);
+    for (unsigned j = 0; j < k->nj; ++j) { if (j) sh_text_append(o, ",", 1); sh_asset_json_string(o, k->names[j]); }
+    sh_text_append(o, "]", 1);
+    j_key(o, "parents"); sh_text_append(o, "[", 1);
+    for (unsigned j = 0; j < k->nj; ++j) {
+        char b[16];
+        _snprintf_s(b, sizeof b, _TRUNCATE, "%s%d", j ? "," : "", (int)k->parent[j]);
+        sh_text_append_str(o, b);
+    }
+    sh_text_append(o, "]", 1);
+    j_b64(o, "bind", k->world, (size_t)k->nj * 48u);
+    j_b64(o, "invBind", k->inv, (size_t)k->nj * 48u);
+    j_b64(o, "local", k->t, (size_t)k->nj * 12u);
+    sh_text_append(o, "}", 1);
+}
+
+static void emit_tags(sh_text_buf *o, const md6def *d)
+{
+    j_key(o, "tags"); sh_text_append(o, "[", 1);
+    for (unsigned i = 0; i < d->ntags; ++i) {
+        const tag_def *t = &d->tags[i];
+        if (i) sh_text_append(o, ",", 1);
+        sh_text_append(o, "{", 1);
+        sh_asset_json_key(o, "name", 0); sh_asset_json_string(o, t->name);
+        j_str(o, "parent", t->parent);
+        j_str(o, "prop", t->prop);
+        j_nums(o, "trans", t->trans, 3);
+        j_nums(o, "rot", t->rot, 4);
+        sh_text_append(o, "}", 1);
+    }
+    sh_text_append(o, "]", 1);
+}
+
+static void emit_variants(sh_text_buf *o, const skins *s, int with_pairs)
+{
+    j_key(o, "variants"); sh_text_append(o, "[", 1);
+    for (unsigned i = 0; i < s->nv; ++i) {
+        const skin_variant *v = &s->v[i];
+        if (i) sh_text_append(o, ",", 1);
+        sh_text_append(o, "{", 1);
+        sh_asset_json_key(o, "name", 0); sh_asset_json_string(o, v->name);
+        j_int(o, "index", i);
+        if (with_pairs) {
+            j_key(o, "pairs"); sh_text_append(o, "[", 1);
+            for (unsigned p = 0; p < v->count; ++p) {
+                if (p) sh_text_append(o, ",", 1);
+                sh_text_append(o, "[", 1);
+                sh_asset_json_string(o, s->pairs[v->first + p].from);
+                sh_text_append(o, ",", 1);
+                sh_asset_json_string(o, s->pairs[v->first + p].to);
+                sh_text_append(o, "]", 1);
+            }
+            sh_text_append(o, "]", 1);
+        }
+        sh_text_append(o, "}", 1);
+    }
+    sh_text_append(o, "]", 1);
+}
+
+static int load_skins(const char *name, skins *s)
+{
+    char *txt = NULL; size_t len = 0;
+    memset(s, 0, sizeof *s);
+    if (!name[0] || !read_text(SH_ASSET_SKIN, name, &txt, &len, NULL)) return 0;
+    skins_parse(txt, len, s);
+    free(txt);
+    return 1;
+}
+
+/* ===================================================================================== clip model */
+/* BCM8 (nonstreamed): 57-byte header, BE u32 node count and 16-byte nodes, BE u32 area count; each area a
+ * 32-byte header (size, flags, bounds) and, when size != 32, a blob of `size` bytes with nine (count, offset)
+ * tables at +36: edges are table 5 (two BE u16 vertex indices), vertices table 6 (BE f32 xyz + pad). */
+
+static int decode_bcm(const unsigned char *d, size_t n, wire *w)
+{
+    static const unsigned stride[9] = { 16, 2, 16, 16, 2, 4, 16, 16, 16 };
+    /* BCM7 (a few SnapMap rows) shares the BCM8 area layout. */
+    if (n < 65 || (memcmp(d, "BCM8", 4) != 0 && memcmp(d, "BCM7", 4) != 0) || d[56] != 0) return 0;
+    uint32_t nodes = be32(d + 57);
+    if (nodes > (n - 61u) / 16u) return 0;
+    size_t p = 61u + (size_t)nodes * 16u;
+    if (p + 4u > n) return 0;
+    uint32_t areas = be32(d + p);
+    p += 4;
+    if (areas > 100000u) return 0;
+    for (uint32_t a = 0; a < areas; ++a) {
+        if (p + 32u > n) return 0;
+        uint32_t size = be32(d + p);
+        p += 32;
+        if (size == 32) continue;
+        if (size < 112 || size > n - p) return 0;
+        const unsigned char *blob = d + p;
+        uint32_t cnt[9], off[9];
+        for (int t = 0; t < 9; ++t) {
+            cnt[t] = be32(blob + 36 + t * 8);
+            off[t] = be32(blob + 40 + t * 8);
+            if (cnt[t] > size / stride[t] || off[t] > size - (size_t)cnt[t] * stride[t]) return 0;
+        }
+        uint32_t base = w->nv;
+        if (cnt[6] > MS_MAX_VERTS - w->nv || cnt[5] > MS_MAX_EDGES - w->ne) return 0;
+        if (!grow((void **)&w->pos, &w->vcap, w->nv + cnt[6], 12, MS_MAX_VERTS) ||
+            !grow((void **)&w->edge, &w->ecap, (w->ne + cnt[5]) * 2u, 4, MS_MAX_EDGES * 2u)) return 0;
+        for (uint32_t i = 0; i < cnt[6]; ++i) {
+            const unsigned char *v = blob + off[6] + (size_t)i * 16u;
+            float x = bef(v), y = bef(v + 4), z = bef(v + 8);
+            if (!finite3(x, y, z)) return 0;
+            float *o = w->pos + (size_t)w->nv * 3u;
+            o[0] = x; o[1] = y; o[2] = z;
+            w->nv++;
+            if (!w->have) { w->bounds[0] = w->bounds[3] = x; w->bounds[1] = w->bounds[4] = y; w->bounds[2] = w->bounds[5] = z; w->have = 1; }
+            if (x < w->bounds[0]) w->bounds[0] = x; if (x > w->bounds[3]) w->bounds[3] = x;
+            if (y < w->bounds[1]) w->bounds[1] = y; if (y > w->bounds[4]) w->bounds[4] = y;
+            if (z < w->bounds[2]) w->bounds[2] = z; if (z > w->bounds[5]) w->bounds[5] = z;
+        }
+        for (uint32_t i = 0; i < cnt[5]; ++i) {
+            const unsigned char *e = blob + off[5] + (size_t)i * 4u;
+            unsigned a0 = be16(e), a1 = be16(e + 2);
+            if (a0 >= cnt[6] || a1 >= cnt[6]) return 0;
+            w->edge[w->ne * 2] = base + a0; w->edge[w->ne * 2 + 1] = base + a1;
+            w->ne++;
+        }
+        w->areas++;
+        p += size;
+    }
+    return p + 4u == n && memcmp(d + p, d, 4) == 0;
+}
+
+/* ===================================================================================== actions */
+static void emit_related(sh_text_buf *o, const target *t, const ms_mesh *m, const char *collision)
+{
+    j_key(o, "related"); sh_text_append(o, "[", 1);
+    int first = 1;
+#define REL(TYPE, NAME, LABEL) do { if ((NAME)[0]) { if (!first) sh_text_append(o, ",", 1); first = 0; \
+        sh_text_append(o, "{", 1); sh_asset_json_key(o, "type", 0); sh_asset_json_string(o, TYPE); \
+        j_str(o, "path", NAME); j_str(o, "label", LABEL); sh_text_append(o, "}", 1); } } while (0)
+    if (t->md6[0] && _stricmp(t->md6, t->rec.name) != 0) REL("model", t->md6, "Model");
+    if (t->skeleton[0] && _stricmp(t->skeleton, t->rec.name) != 0 && sh_imgpreview_has(SH_ASSET_SKELETON, t->skeleton)) REL("skeleton", t->skeleton, "Skeleton");
+    if (t->skins[0] && _stricmp(t->skins, t->rec.name) != 0) REL("skin", t->skins, "Skins");
+    if (collision && collision[0]) REL("clipmodel", collision, "Collision");
+    if (t->animweb[0] && _stricmp(t->animweb, t->rec.name) != 0) REL("animation", t->animweb, "Animation web");
+    if (m) {
+        unsigned shown = 0;
+        for (uint32_t i = 0; i < m->ns && shown < 16; ++i) {
+            const char *mat = m->surf[i].material;
+            int dup = !mat[0] || m->surf[i].hidden;
+            for (uint32_t k = 0; k < i && !dup; ++k) dup = _stricmp(m->surf[k].material, mat) == 0;
+            if (dup || !sh_imgpreview_has(SH_ASSET_MATERIAL, mat)) continue;
+            REL("material", mat, "Material");
+            shown++;
+        }
+    }
+#undef REL
+    sh_text_append(o, "]", 1);
+}
+
+static int model_mesh(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    target t;
+    ms_mesh m; memset(&m, 0, sizeof m);
+    skel k; memset(&k, 0, sizeof k);
+    skins sk; memset(&sk, 0, sizeof sk);
+    wire w; memset(&w, 0, sizeof w);
+    unsigned char *b = NULL; size_t n = 0;
+    char collision[MS_NAME] = "";
+    const char *format = "";
+    int ok = 0, have_mesh = 0, have_anim = 0, empty_mesh = 0;
+    anim a; memset(&a, 0, sizeof a);
+    if (!resolve(req, &t, why, why_cap)) return 0;
+    const char *type = t.type;
+
+    if (strcmp(type, "cm") == 0) {
+        if (!t.rec.usz) { sh_asset_fail(why, why_cap, "This clip model is empty: the game keeps no collision data under this name."); goto done; }
+        if (!read_kind(req->kind, t.rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) { sh_asset_fail(why, why_cap, "This clip model could not be read from the game's files."); goto done; }
+        if (!decode_bcm(b, n, &w) || !w.ne) { sh_asset_fail(why, why_cap, "This clip model uses a layout the viewer cannot draw."); goto done; }
+        format = "cm";
+    } else if (strcmp(type, "model") == 0 || strcmp(type, "staticParticleModel") == 0 || strcmp(type, "discreteAnimation") == 0) {
+        if (!t.rec.usz) { sh_asset_fail(why, why_cap, "This model is empty: the game keeps no geometry under this name."); goto done; }
+        if (t.rec.usz > SH_ASSETS_READ_MAX) {
+            sh_asset_fail(why, why_cap, "This model is %u MB (a whole map's geometry), too large to show here.", (t.rec.usz + 524288u) / 1048576u);
+            goto done;
+        }
+        if (!read_kind(req->kind, t.rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) { sh_asset_fail(why, why_cap, "This model could not be read from the game's files."); goto done; }
+        if (n >= 4 && memcmp(b, "\x01\x4c\x4d\x50", 4) == 0) { format = "particle"; have_mesh = decode_particle(b, n, &m); }
+        else if (n >= 4 && memcmp(b, "\x02\x02\x4d\x44", 4) == 0) { format = "dmodel"; have_mesh = decode_dmodel(b, n, &m, &w); }
+        else { format = ends_with(t.rec.name, ".bmodel") ? "bmodel" : "lwo"; have_mesh = decode_bmodel(b, n, &m); }
+        if (have_mesh == 2) { sh_asset_fail(why, why_cap, "This model holds no drawable surface: it is an occlusion or sky shell the game never shows."); goto done; }
+        if (!have_mesh) { sh_asset_fail(why, why_cap, m.over ? "This model is too large to show here." : "This model uses a layout the viewer cannot draw."); goto done; }
+        if (!m.points && strcmp(format, "dmodel") != 0) find_collision(t.rec.name, collision, sizeof collision);
+    } else {
+        format = t.have_def ? "md6" : type;
+        if (t.mesh[0]) {
+            int got = read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, t.mesh, SH_ASSETS_READ_MAX, NULL, &b, &n) ?
+                      decode_md6mesh(b, n, &m, t.have_def ? &t.def.hidden : NULL, NULL, 0) : 0;
+            if (got == 1) have_mesh = 1;
+            else {
+                if (!got && t.have_def) {
+                    sh_asset_fail(why, why_cap, m.over ? "This model is too large to show here." : "This model's mesh could not be read from the game's files.");
+                    goto done;
+                }
+                empty_mesh = got == 2;
+                ms_free(&m);
+            }
+            free(b); b = NULL;
+        }
+        if (t.skeleton[0] && !read_skel(t.skeleton, &k)) memset(&k, 0, sizeof k);
+        if (strcmp(type, "anim") == 0) {
+            if (read_kind(SH_ASSET_ANIMATION, t.rec.name, SH_ASSETS_READ_MAX, NULL, &b, &n)) have_anim = decode_anim(b, n, &a);
+            if (!have_anim) { sh_asset_fail(why, why_cap, "%s", anim_why(b, n)); goto done; }
+        }
+        if (!have_mesh && !k.nj && !have_anim && !(t.have_def && empty_mesh)) {
+            sh_asset_fail(why, why_cap,
+                strcmp(type, "skins") == 0 ? "This skin's model is not in the game's files, so it has nothing to show it on." :
+                strcmp(type, "skeleton") == 0 ? "This skeleton could not be read from the game's files." :
+                strcmp(type, "articulatedFigure") == 0 ? "This ragdoll names no model in the game's files." :
+                strcmp(type, "animWeb") == 0 ? "This animation web names no model in the game's files." :
+                "Nothing in the game's files draws this asset.");
+            goto done;
+        }
+        if (t.md6[0]) find_collision(t.md6, collision, sizeof collision);
+        if (t.skins[0]) load_skins(t.skins, &sk);
+    }
+    if (have_mesh && !ms_cluster(&m, MS_TRI_BUDGET)) { sh_asset_fail(why, why_cap, "This model is too large to show here."); goto done; }
+
+    sh_text_append(out, "{", 1);
+    sh_asset_json_record(out, &t.rec);
+    j_str(out, "format", format);
+    j_str(out, "assetType", type);
+    if (t.md6[0]) j_str(out, "md6", t.md6);
+    if (t.mesh[0]) j_str(out, "mesh", t.mesh);
+    if (t.skeleton[0]) j_str(out, "skeleton", t.skeleton);
+    if (t.skins[0]) j_str(out, "skins", t.skins);
+    if (t.animweb[0]) j_str(out, "animWeb", t.animweb);
+    if (t.clip[0]) j_str(out, "clip", t.clip);
+    if (collision[0]) j_str(out, "collision", collision);
+    if (have_mesh) emit_mesh(out, &m);
+    if (k.nj) emit_skeleton(out, t.skeleton, &k);
+    if (t.have_def) {
+        emit_tags(out, &t.def);
+        j_int(out, "clipCount", t.def.nclips);
+    }
+    if (sk.nv) emit_variants(out, &sk, 1);
+    if (w.ne) {
+        if (!have_mesh) j_nums(out, "bounds", w.bounds, 6);
+        j_key(out, "wire"); sh_text_append(out, "{", 1);
+        sh_asset_json_key(out, "vertexCount", 0); { char nb[24]; _snprintf_s(nb, sizeof nb, _TRUNCATE, "%u", w.nv); sh_text_append_str(out, nb); }
+        j_int(out, "edgeCount", w.ne);
+        j_int(out, "areas", w.areas);
+        j_b64(out, "positions", w.pos, (size_t)w.nv * 12u);
+        j_b64(out, "edges", w.edge, (size_t)w.ne * 8u);
+        sh_text_append(out, "}", 1);
+    }
+    if (empty_mesh) j_bool(out, "emptyMesh", 1);
+    if (have_anim) {
+        {
+            j_key(out, "anim"); sh_text_append(out, "{", 1);
+            sh_asset_json_key(out, "frames", 0); { char nb[24]; _snprintf_s(nb, sizeof nb, _TRUNCATE, "%u", a.frames); sh_text_append_str(out, nb); }
+            j_int(out, "fps", a.fps);
+            j_int(out, "frameSets", a.sets);
+            j_int(out, "animatedJoints", a.count[4] > a.count[6] ? a.count[4] : a.count[6]);
+            j_int(out, "constantJoints", a.count[0]);
+            j_key(out, "duration"); j_num(out, a.fps ? (double)(a.frames > 1 ? a.frames - 1 : 1) / (double)a.fps : 0.0);
+            j_str(out, "clipSkeleton", a.skeleton);
+            sh_text_append(out, "}", 1);
+        }
+    }
+    emit_related(out, &t, have_mesh ? &m : NULL, collision);
+    sh_text_append(out, "}", 1);
+    ok = 1;
+done:
+    free(b);
+    ms_free(&m); skel_free(&k); skins_free(&sk); wire_free(&w); target_free(&t); anim_free(&a);
+    return ok;
+}
+
+/* The clips and skins that fit the selection. */
+static int model_anims(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    target t;
+    skins sk;
+    if (!resolve(req, &t, why, why_cap)) return 0;
+    load_skins(t.skins, &sk);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, t.rec.name);
+    if (t.md6[0]) j_str(out, "md6", t.md6);
+    if (t.skeleton[0]) j_str(out, "skeleton", t.skeleton);
+    if (t.animweb[0]) j_str(out, "animWeb", t.animweb);
+    if (t.skins[0]) j_str(out, "skins", t.skins);
+    j_key(out, "clips"); sh_text_append(out, "[", 1);
+    unsigned listed = 0, missing = 0;
+#define CLIP(NAME, ANIM) do { if (listed) sh_text_append(out, ",", 1); sh_text_append(out, "{", 1); \
+        sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, NAME); j_str(out, "anim", ANIM); \
+        sh_text_append(out, "}", 1); listed++; } while (0)
+    if (t.clip[0]) CLIP(t.clip, t.clip);
+    if (t.have_def) {
+        for (unsigned i = 0; i < t.def.nclips && listed < MS_MAX_CLIPS; ++i) {
+            if (t.clip[0] && _stricmp(t.def.clips[i].anim, t.clip) == 0) continue;
+            if (!sh_imgpreview_has(SH_ASSET_ANIMATION, t.def.clips[i].anim)) { missing++; continue; }
+            CLIP(t.def.clips[i].name, t.def.clips[i].anim);
+        }
+    }
+    /* Without an md6Def's alias list (a skeleton or a lone clip), every clip filed under the rig's folder. */
+    if (!t.have_def && t.skeleton[0]) {
+        char root[MS_NAME];
+        skeleton_clip_root(t.skeleton, root, sizeof root);
+        size_t rl = strlen(root);
+        char *list = rl ? sh_imgpreview_list(SH_ASSET_ANIMATION) : NULL;
+        if (list) {
+            for (char *line = list; *line && listed < MS_MAX_CLIPS;) {
+                char *end = strchr(line, '\n');
+                if (end) *end = 0;
+                if (_strnicmp(line, root, rl) == 0 && ends_with(line, ".md6anim") && !(t.clip[0] && _stricmp(line, t.clip) == 0))
+                    CLIP(line + rl, line);
+                if (!end) break;
+                line = end + 1;
+            }
+            sh_iface_text_free(list);
+        }
+    }
+#undef CLIP
+    sh_text_append(out, "]", 1);
+    j_int(out, "clipCount", listed);
+    if (missing) j_int(out, "missingClips", missing);
+    if (sk.nv) emit_variants(out, &sk, 0);
+    sh_text_append(out, "}", 1);
+    skins_free(&sk);
+    target_free(&t);
+    return 1;
+}
+
+/* Joint world transforms (3x4 row-major f32 per joint per frame) on the model's skeleton. A clip filed under
+ * another rig is mapped joint by joint by name; joints it does not drive keep the bind pose.
+ * args: {"skeleton": s, "anim": a, "start": n, "count": n} or {"frame": n} or {"tpose": true}. */
+static int model_pose(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    char sname[MS_NAME] = "", aname[MS_NAME] = "";
+    long long start = 0, count = 1, frame = 0;
+    const char *tp = sh_json_object_get(req->args, "tpose");
+    int tpose = tp && strncmp(tp, "true", 4) == 0;
+    skel k, ka;
+    anim a;
+    unsigned char *b = NULL; size_t n = 0;
+    float *world = NULL, *q = NULL, *s = NULL, *tt = NULL, *mq = NULL, *ms = NULL, *mt = NULL;
+    int *map = NULL, ok = 0, own_ka = 0;
+    memset(&k, 0, sizeof k); memset(&ka, 0, sizeof ka); memset(&a, 0, sizeof a);
+
+    sh_asset_arg_string(req, "skeleton", sname, sizeof sname);
+    sh_asset_arg_string(req, "anim", aname, sizeof aname);
+    if (!tpose && !aname[0]) return sh_asset_fail(why, why_cap, "Choose a clip to pose the model with.");
+    if (!tpose) {
+        if (!read_kind(SH_ASSET_ANIMATION, aname, SH_ASSETS_READ_MAX, NULL, &b, &n))
+            return sh_asset_fail(why, why_cap, "This clip is not in the game's files.");
+        if (!decode_anim(b, n, &a)) { const char *m = anim_why(b, n); free(b); return sh_asset_fail(why, why_cap, "%s", m); }
+        if (!sname[0]) strcpy_s(sname, sizeof sname, a.skeleton);
+    }
+    if (!sname[0]) {
+        target t;
+        if (resolve(req, &t, why, why_cap)) { strcpy_s(sname, sizeof sname, t.skeleton); target_free(&t); }
+    }
+    if (!sname[0] || !read_skel(sname, &k)) { sh_asset_fail(why, why_cap, "This model's skeleton could not be read from the game's files."); goto done; }
+
+    if (sh_asset_arg_int(req, "frame", 0, 65535, &frame)) { start = frame; count = 1; }
+    else {
+        sh_asset_arg_int(req, "start", 0, 65535, &start);
+        if (!sh_asset_arg_int(req, "count", 1, MS_POSE_FRAMES, &count)) count = tpose ? 1 : MS_POSE_FRAMES;
+    }
+    unsigned total = tpose ? 1u : a.frames;
+    if (start >= total) start = total - 1;
+    if (start + count > total) count = total - start;
+    if ((unsigned long long)count * k.nj > MS_POSE_CELLS) count = MS_POSE_CELLS / k.nj ? MS_POSE_CELLS / k.nj : 1;
+
+    world = (float *)malloc((size_t)count * k.nj * 48u);
+    if (!world) { sh_asset_fail(why, why_cap, "There was not enough memory to pose this model."); goto done; }
+    if (tpose) memcpy(world, k.world, (size_t)k.nj * 48u);
+    else {
+        const skel *src = &k;
+        if (_stricmp(a.skeleton, sname) != 0 && a.skeleton[0] && read_skel(a.skeleton, &ka)) { src = &ka; own_ka = 1; }
+        map = (int *)malloc(k.nj * sizeof *map);
+        q = (float *)malloc(src->nj * 16u); s = (float *)malloc(src->nj * 12u); tt = (float *)malloc(src->nj * 12u);
+        mq = (float *)malloc(k.nj * 16u); ms = (float *)malloc(k.nj * 12u); mt = (float *)malloc(k.nj * 12u);
+        if (!map || !q || !s || !tt || !mq || !ms || !mt) { sh_asset_fail(why, why_cap, "There was not enough memory to pose this model."); goto done; }
+        for (unsigned j = 0; j < k.nj; ++j) map[j] = src == &k ? (int)j : skel_find(src, k.names[j]);
+        for (long long f = 0; f < count; ++f) {
+            anim_local(&a, src, (unsigned)(start + f), q, s, tt);
+            for (unsigned j = 0; j < k.nj; ++j) {
+                int m = map[j];
+                if (m >= 0) { memcpy(mq + j * 4, q + m * 4, 16); memcpy(ms + j * 3, s + m * 3, 12); memcpy(mt + j * 3, tt + m * 3, 12); }
+                else { memcpy(mq + j * 4, k.q + j * 4, 16); memcpy(ms + j * 3, k.s + j * 3, 12); memcpy(mt + j * 3, k.t + j * 3, 12); }
+            }
+            skel_world(&k, mq, ms, mt, world + (size_t)f * k.nj * 12u);
+        }
+    }
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "skeleton", 0); sh_asset_json_string(out, sname);
+    j_str(out, "anim", tpose ? "" : aname);
+    j_bool(out, "tpose", tpose);
+    j_int(out, "frames", total);
+    j_int(out, "fps", tpose ? 0 : a.fps);
+    j_int(out, "joints", k.nj);
+    j_int(out, "start", start);
+    j_int(out, "count", count);
+    if (own_ka) j_str(out, "clipSkeleton", a.skeleton);
+    j_b64(out, "world", world, (size_t)count * k.nj * 48u);
+    sh_text_append(out, "}", 1);
+    ok = 1;
+done:
+    free(b); free(world); free(q); free(s); free(tt); free(mq); free(ms); free(mt); free(map);
+    skel_free(&k); skel_free(&ka); anim_free(&a);
+    return ok;
+}
+
+/* ---- material_tex: decl -> image -> bimage mip -> RGBA -> small PNG ---- */
+static const char *TEX_PREF[] = { "texturemap", "transmap", "transsortmap", "transatlasmap", "virtualtransmap",
+                                  "basecolormap", "albedomap", "diffusemap", "colormap", "sparediffusemap", NULL };
+
+/* imgpreview.c's rule: a field ending in "map" whose value is not an engine built-in (_x or {...}), the
+ * albedo-like names first. */
+static int decl_image(const char *txt, size_t len, char *out, size_t cap)
+{
+    char best[MS_NAME] = ""; int rank_best = 9999;
+    size_t i = 0;
+    while (i < len) {
+        while (i < len && lx_space(txt[i])) ++i;
+        size_t ks = i;
+        while (i < len && txt[i] >= 'a' && txt[i] <= 'z') ++i;
+        size_t ke = i;
+        if (ke - ks >= 4 && memcmp(txt + ke - 3, "map", 3) == 0) {
+            while (i < len && (txt[i] == ' ' || txt[i] == '\t')) ++i;
+            size_t vs = i;
+            if (i < len && txt[i] == '"') { vs = ++i; while (i < len && txt[i] != '"') ++i; }
+            else while (i < len && !lx_space(txt[i])) ++i;
+            size_t vl = i - vs;
+            if (vl && vl < MS_NAME - 1 && txt[vs] != '_' && txt[vs] != '{') {
+                char key[64]; size_t kl = ke - ks < 63 ? ke - ks : 63;
+                memcpy(key, txt + ks, kl); key[kl] = 0;
+                int rank = 500;
+                for (int p = 0; TEX_PREF[p]; ++p) if (strcmp(key, TEX_PREF[p]) == 0) { rank = p; break; }
+                if (rank < rank_best) { rank_best = rank; memcpy(best, txt + vs, vl); best[vl] = 0; }
+            }
+        }
+        while (i < len && txt[i] != '\n') ++i;
+    }
+    if (!best[0]) return 0;
+    strcpy_s(out, cap, best);
+    return 1;
+}
+
+static uint32_t g_crc[256];
+static void crc_init(void)
+{
+    if (g_crc[1]) return;
+    for (uint32_t n = 0; n < 256; ++n) {
+        uint32_t c = n;
+        for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        g_crc[n] = c;
+    }
+}
+static uint32_t crc32_of(uint32_t c, const unsigned char *p, size_t n)
+{
+    c = ~c;
+    while (n--) c = g_crc[(c ^ *p++) & 0xff] ^ (c >> 8);
+    return ~c;
+}
+static void put32(unsigned char *p, uint32_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+
+/* RGBA -> PNG with stored (uncompressed) deflate blocks: no compressor is linked here. Caller frees. */
+static unsigned char *png_encode(const unsigned char *rgba, unsigned w, unsigned h, size_t *out_len)
+{
+    crc_init();
+    size_t raw = (size_t)h * ((size_t)w * 4u + 1u);
+    size_t blocks = raw / 65535u + 1u;
+    size_t idat = 2u + raw + blocks * 5u + 4u;
+    size_t total = 8u + 25u + 12u + idat + 12u;
+    unsigned char *png = (unsigned char *)malloc(total);
+    if (!png) return NULL;
+    unsigned char *p = png;
+    memcpy(p, "\x89PNG\r\n\x1a\n", 8); p += 8;
+    put32(p, 13); memcpy(p + 4, "IHDR", 4); put32(p + 8, w); put32(p + 12, h);
+    p[16] = 8; p[17] = 6; p[18] = 0; p[19] = 0; p[20] = 0;
+    put32(p + 21, crc32_of(0, p + 4, 17)); p += 25;
+    put32(p, (uint32_t)idat); memcpy(p + 4, "IDAT", 4);
+    unsigned char *d = p + 8, *q = d;
+    *q++ = 0x78; *q++ = 0x01;
+    uint32_t s1 = 1, s2 = 0;
+    size_t left = raw, row = 0, col = 0, rowlen = (size_t)w * 4u + 1u;
+    do {
+        size_t chunk = left < 65535u ? left : 65535u;
+        left -= chunk;
+        *q++ = left ? 0 : 1;
+        q[0] = (unsigned char)chunk; q[1] = (unsigned char)(chunk >> 8);
+        q[2] = (unsigned char)~chunk; q[3] = (unsigned char)(~chunk >> 8);
+        q += 4;
+        for (size_t i = 0; i < chunk; ++i) {
+            unsigned char byte = col == 0 ? 0 : rgba[row * (size_t)w * 4u + col - 1];
+            *q++ = byte;
+            s1 = (s1 + byte) % 65521u; s2 = (s2 + s1) % 65521u;
+            if (++col == rowlen) { col = 0; row++; }
+        }
+    } while (left);
+    put32(q, (s2 << 16) | s1); q += 4;
+    uint32_t used = (uint32_t)(q - d);
+    put32(p, used);
+    put32(q, crc32_of(0, p + 4, (size_t)used + 4u)); q += 4;
+    memcpy(q, "\0\0\0\0IEND\xae\x42\x60\x82", 12); q += 12;
+    *out_len = (size_t)(q - png);
+    return png;
+}
+
+static void downscale(const unsigned char *src, unsigned sw, unsigned sh, unsigned pitch,
+                      unsigned char *dst, unsigned dw, unsigned dh)
+{
+    for (unsigned y = 0; y < dh; ++y) {
+        unsigned y0 = y * sh / dh, y1 = (y + 1) * sh / dh; if (y1 <= y0) y1 = y0 + 1;
+        for (unsigned x = 0; x < dw; ++x) {
+            unsigned x0 = x * sw / dw, x1 = (x + 1) * sw / dw; if (x1 <= x0) x1 = x0 + 1;
+            unsigned acc[4] = { 0, 0, 0, 0 }, cnt = 0;
+            for (unsigned yy = y0; yy < y1; ++yy)
+                for (unsigned xx = x0; xx < x1; ++xx) {
+                    const unsigned char *s = src + ((size_t)yy * pitch + xx) * 4u;
+                    acc[0] += s[0]; acc[1] += s[1]; acc[2] += s[2]; acc[3] += s[3]; ++cnt;
+                }
+            unsigned char *d = dst + ((size_t)y * dw + x) * 4u;
+            for (int c = 0; c < 4; ++c) d[c] = (unsigned char)(acc[c] / (cnt ? cnt : 1));
+        }
+    }
+}
+
+#define VT_SENTENCE "This material's pixels live in the virtual texture, which this view reads through the material preview."
+
+static int mem_has(const unsigned char *p, size_t n, const char *needle)
+{
+    size_t k = strlen(needle);
+    for (size_t i = 0; i + k <= n; ++i) if (_strnicmp((const char *)p + i, needle, k) == 0) return 1;
+    return 0;
+}
+
+/* args: {"material": name, "size": n (16..512, default 256)}; a direct image name works too. */
+static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    char mat[MS_NAME] = "", img[MS_NAME] = "";
+    long long size = MS_TEX_DEFAULT;
+    unsigned char *txt = NULL, *bim = NULL, *rgba = NULL, *thumb = NULL, *png = NULL;
+    size_t tl = 0, bl = 0, pl = 0;
+    sh_imgpreview_record rec;
+    int ok = 0;
+    if (!sh_asset_arg_string(req, "material", mat, sizeof mat) || !mat[0])
+        return sh_asset_fail(why, why_cap, "Choose a material to show on the model.");
+    sh_asset_arg_int(req, "size", 16, 512, &size);
+    if (read_kind(SH_ASSET_MATERIAL, mat, SH_ASSETS_DECL_MAX, &rec, &txt, &tl)) {
+        if (!decl_image((const char *)txt, tl, img, sizeof img)) {
+            sh_asset_fail(why, why_cap, mem_has(txt, tl, "virtual") ? VT_SENTENCE : "This material names no image the viewer can read.");
+            goto done;
+        }
+    } else strcpy_s(img, sizeof img, mat);
+    if (!sh_imgpreview_lookup(SH_ASSET_IMAGE, img, &rec) ||
+        !read_kind(SH_ASSET_IMAGE, rec.name, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
+        /* Model materials in the SnapMap files are virtual-textured: their images were baked into the
+         * virtual texture and ship no image row. The page shows those through the material preview. */
+        sh_asset_fail(why, why_cap, txt && mem_has(txt, tl, "virtual") ? VT_SENTENCE :
+                      txt ? "This material's image is not in the game's files." : "This material is not in the game's files.");
+        goto done;
+    }
+    if (bl < 0x40 || memcmp(bim + 4, "\x07MIB", 4) != 0) { sh_asset_fail(why, why_cap, "This material's image could not be read."); goto done; }
+    /* Mip records from +0x2A: BE level, face, width, height, size, data. Take face 0 of the smallest level
+     * still at least `size` on its longer side. */
+    {
+        size_t at = 0x2A, best_at = 0;
+        unsigned bw = 0, bh = 0, bsz = 0, src_w = 0, src_h = 0, level = 0, want = (unsigned)size;
+        if (at + 20u <= bl && be32(bim + at) == 0 && be32(bim + at + 4) == 0) {
+            src_w = bw = be32(bim + at + 8); src_h = bh = be32(bim + at + 12); bsz = be32(bim + at + 16);
+            if (!bw || !bh || bw > 16384u || bh > 16384u || bsz > bl - at - 20u) bw = 0;
+            else { best_at = at + 20u; at = best_at + bsz; }
+        }
+        /* Walk face-0 records that are each the next level of the last while the picked one is larger than
+         * wanted and the next still covers it (imgpreview.c's bim_pick_mip). */
+        while (bw && (bw > want || bh > want) && at + 20u <= bl) {
+            unsigned lv = be32(bim + at), face = be32(bim + at + 4), w = be32(bim + at + 8), h = be32(bim + at + 12), sz = be32(bim + at + 16);
+            if (!w || !h || sz > bl - at - 20u) break;
+            size_t data = at + 20u;
+            at = data + sz;
+            if (face) continue;
+            if (lv != level + 1u || w != (bw > 1 ? bw / 2u : 1u) || h != (bh > 1 ? bh / 2u : 1u) || (w < want && h < want)) break;
+            best_at = data; bw = w; bh = h; bsz = sz; level = lv;
+        }
+        if (!bw) { sh_asset_fail(why, why_cap, "This material's image could not be read."); goto done; }
+        unsigned fmt = le32(bim + 0x20);
+        rgba = (unsigned char *)malloc(bcn_rgba_size(bw, bh));
+        if (!rgba) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+        if (!bcn_decode(fmt, bim + best_at, bsz, bw, bh, rgba)) { sh_asset_fail(why, why_cap, "This image uses a format the viewer cannot show."); goto done; }
+        unsigned dw = bw, dh = bh;
+        if (dw > (unsigned)size || dh > (unsigned)size) {
+            if (dw >= dh) { dh = dh * (unsigned)size / dw; dw = (unsigned)size; }
+            else { dw = dw * (unsigned)size / dh; dh = (unsigned)size; }
+            if (!dw) dw = 1; if (!dh) dh = 1;
+        }
+        thumb = (unsigned char *)malloc((size_t)dw * dh * 4u);
+        if (!thumb) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+        downscale(rgba, bw, bh, BCN_PAD(bw), thumb, dw, dh);
+        png = png_encode(thumb, dw, dh, &pl);
+        if (!png) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+        sh_text_append(out, "{", 1);
+        sh_asset_json_key(out, "material", 0); sh_asset_json_string(out, mat);
+        j_str(out, "image", rec.name);
+        j_int(out, "width", dw); j_int(out, "height", dh);
+        j_int(out, "srcWidth", src_w); j_int(out, "srcHeight", src_h);
+        j_int(out, "format", fmt);
+        j_key(out, "uri"); sh_text_append_str(out, "\"data:image/png;base64,");
+        b64_raw(out, png, pl);
+        sh_text_append(out, "\"}", 2);
+        ok = 1;
+    }
+done:
+    free(txt); free(bim); free(rgba); free(thumb); free(png);
+    return ok;
+}
+
 static const sh_asset_action g_model_actions[] = {
+    { "mesh",         model_mesh },
+    { "anims",        model_anims },
+    { "pose",         model_pose },
+    { "material_tex", model_material_tex },
     { NULL, NULL }
 };
 

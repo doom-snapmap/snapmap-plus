@@ -384,7 +384,13 @@ static void check_assets_slot(void)
 
     out = slot(SH_ASSETS_STAGES, 0, NULL, NULL, NULL, NULL, &ok);
     CHECK(ok && out && strstr(out, "{\"id\":\"core\",\"actions\":[\"info\",\"hex\"]}") &&
-          strstr(out, "{\"id\":\"material\",\"actions\":[]}") && strstr(out, "{\"id\":\"gameplay\",\"actions\":[]}"));
+          strstr(out, "{\"id\":\"material\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"model\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"audio\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"fx\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"env\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"media\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"gameplay\",\"actions\":["));
     sh_iface_text_free(out);
 
     out = slot(SH_ASSETS_INSPECT, SH_ASSET_LIGHT, "lights/falloff", "core", "info", NULL, &ok);
