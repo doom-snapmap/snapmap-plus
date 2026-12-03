@@ -1220,7 +1220,7 @@ var modsTab = (function () {
     function detailEmpty(box, empty) {
       var wrap = el('div', 'empty-state mods-detail-empty');
       var ic = el('span', 'empty-state-icon');
-      ic.appendChild(icon('package'));
+      ic.appendChild(icon('puzzle'));
       wrap.appendChild(ic);
       wrap.appendChild(el('strong', '', empty ? 'No mods installed' : 'Select a mod'));
       wrap.appendChild(el('p', '', 'Mods add custom objects, assets, and scripts to your maps.'));

@@ -246,16 +246,16 @@
   #entityList .entity-item.in-mod { position: relative; margin-left: 15px; padding-left: 10px; }
   #entityList .entity-item.in-mod::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: var(--border2); pointer-events: none; }
   #entityList .ent-mod-head { height: 24px; box-sizing: border-box; }
-  #entityList .ent-mod-head .tree-icon, #entityList .ent-mod-head .pf-fname { color: var(--pfModule); }
+  #entityList .ent-mod-head .tree-icon { color: var(--pfModule); }
   #entityList .ent-mod-head:not(.pf-open) .pf-caret { transform: rotate(-90deg); }
   #entityList .ent-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 16px; }
   #entityList .entity-window-spacer { pointer-events: none; }
-  .entity-item .name { color: var(--text); }
+  .entity-item .name, .tl-item .name { color: var(--text); }
   .entity-item.hidden-ent { color: var(--muted); font-style: italic; }
   .entity-item.hidden-ent .name { color: var(--muted); }
   .entity-item:hover { background: var(--panel2); }
   .entity-item.selected { background: var(--sel); color: var(--selText); }
-  .entity-item.selected .name { color: var(--selText); }
+  .entity-item.selected .name, .tl-item.selected .name { color: var(--selText); }
   .list-empty { padding: 10px; color: var(--muted); font-style: italic; }
 
   input[type=text], input[type=number], textarea, select { background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 5px; padding: 4px 7px; font-size: 11px; font-family: inherit; user-select: text; -webkit-user-select: text; }
@@ -277,8 +277,8 @@
   /* Shared empty state for right-pane inspectors, entity sub-tabs, and expanded view. */
   .placeholder { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-style: normal; padding: 20px; }
   .empty-state { display: flex; flex-direction: column; align-items: center; max-width: 340px; }
-  .empty-state-icon { display: inline-flex; padding: 8px; border: 1px solid var(--border); background: var(--panel); border-radius: 6px; color: var(--muted); margin-bottom: 8px; }
-  .empty-state-icon .ui-icon { width: 18px; height: 18px; }
+  .empty-state-icon { display: inline-flex; color: var(--muted); margin-bottom: 8px; }
+  .empty-state-icon .ui-icon { width: 24px; height: 24px; }
   .empty-state strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }
   .empty-state p { margin: 4px 0 0; color: var(--muted); line-height: 1.45; }
   .empty-state .empty-state-sub { margin-top: 4px; font-size: 10.5px; opacity: 0.85; }

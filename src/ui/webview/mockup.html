@@ -100,6 +100,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-funnel" viewBox="0 0 24 24"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" /></symbol>
   <symbol id="icon-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" /></symbol>
   <symbol id="icon-swatch-book" viewBox="0 0 24 24"><path d="M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z" /><path d="M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7" /><path d="M7 17h.01" /><path d="m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8" /></symbol>
+  <symbol id="icon-component" viewBox="0 0 24 24"><path d="M15.536 11.293a1 1 0 0 0 0 1.414l2.376 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z" /><path d="M2.297 11.293a1 1 0 0 0 0 1.414l2.377 2.377a1 1 0 0 0 1.414 0l2.377-2.377a1 1 0 0 0 0-1.414L6.088 8.916a1 1 0 0 0-1.414 0z" /><path d="M8.916 17.912a1 1 0 0 0 0 1.415l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.415l-2.377-2.376a1 1 0 0 0-1.414 0z" /><path d="M8.916 4.674a1 1 0 0 0 0 1.414l2.377 2.376a1 1 0 0 0 1.414 0l2.377-2.376a1 1 0 0 0 0-1.414l-2.377-2.377a1 1 0 0 0-1.414 0z" /></symbol>
+  <symbol id="icon-puzzle" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /></symbol>
 </svg>
 <div class="app">
   <div class="menubar">
@@ -181,7 +183,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveBtn" disabled title="Write these changes into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="selInfo"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-box"></use></svg></span><strong>Select an entity</strong><p>Every object in the open map, with its properties.<br>Select an entity from the list.</p></div></div>
+      <div class="panel-body placeholder" id="selInfo"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-component"></use></svg></span><strong>Select an entity</strong><p>Every object in the open map, with its properties.<br>Select an entity from the list.</p></div></div>
       <div class="panel-body pad editor-col" id="editor" style="display:none;">
         <div class="ident" id="entityIdRow">
           <div class="ident-sub">
@@ -1130,7 +1132,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var label = e.name ? (': <span class="name">'+esc(e.name)+'</span>') : '';
     var fullLabel = e.id + (e.name ? ': ' + e.name : '');
     var dot = dirty ? '<span class="ent-dirty-dot" title="Unsaved changes" aria-hidden="true"></span>' : '';
-    return '<div class="'+cls+'" data-eid="'+e.eid+'" title="'+esc(fullLabel)+'">'+entIconHtml('box')+'<span class="ent-label">'+esc(e.id)+label+'</span>'+dot+'</div>';
+    return '<div class="'+cls+'" data-eid="'+e.eid+'" title="'+esc(fullLabel)+'">'+entIconHtml('component')+'<span class="ent-label">'+esc(e.id)+label+'</span>'+dot+'</div>';
   }
 
   function renderEntityWindow(force) {
@@ -1328,11 +1330,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         continue;
       }
       if (!row.folder && openBody) { h += '</div></div>'; openBody = false; }
-      var lab = tlLabels[row.name] || {leaf: row.name, id: ''};
+      var lab = tlLabels[row.name] || {leaf: row.name, id: '', name: ''};
       var eidN = parseInt(row.name, 10);
       visibleTlEids.push(eidN);
       var tlRowDirty = tlDirty && !!tlModel && eidN === selectedTlEid;
-      h += '<div class="pf-item tl-item' + (tlRowDirty ? ' tl-dirty' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(lab.id) + '"><span class="tree-icon"' + (tlRowDirty ? ' title="Unsaved changes"' : '') + '>' + iconSvg('clock') + '</span><span class="pf-label">' + esc(lab.leaf) + '</span></div>';
+      var hasLeafName = !!(lab.name && lab.leaf && lab.id);
+      var tlLabel = lab.id
+        ? (esc(lab.id) + (hasLeafName ? (': <span class="name">' + esc(lab.leaf) + '</span>') : ''))
+        : esc(lab.leaf);
+      var tlTitle = lab.id ? (lab.id + (hasLeafName ? ': ' + lab.leaf : '')) : lab.leaf;
+      h += '<div class="pf-item tl-item' + (tlRowDirty ? ' tl-dirty' : '') + '" draggable="true" data-folder="' + esc(row.folder) + '" data-eid="' + esc(row.name) + '" title="' + esc(tlTitle) + '"><span class="tree-icon"' + (tlRowDirty ? ' title="Unsaved changes"' : '') + '>' + iconSvg('clock') + '</span><span class="pf-label">' + tlLabel + '</span></div>';
     }
     if (openBody) h += '</div></div>';
     listEl.innerHTML = rows.length ? h : '<div class="list-empty">No matches.</div>';
@@ -2495,7 +2502,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     editor.style.display = 'none';
     var el = document.getElementById('selInfo');
     el.style.display = 'flex';
-    el.innerHTML = emptyStateHtml('box', title || 'Select an entity', html, sub);
+    el.innerHTML = emptyStateHtml('component', title || 'Select an entity', html, sub);
     loaded = null; loadedEid = -1; updateDirty(); syncModsInterest();
     abRefreshSelection();
   }
