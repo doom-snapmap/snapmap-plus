@@ -1733,6 +1733,21 @@ static void test_native_magazine_reload(void)
     same_mod = 1;
     transfer_limit = -1;
     native_reload_effect = native_reload_calls = 0;
+#define SHOULD_RELOAD() sh_weapon_empty_magazine_reserve(weapon, &inventory, test_find_by_decl, test_capacity_for_mode, test_authored_pair)
+    CHECK(!SHOULD_RELOAD());
+    clip.count = 0;
+    CHECK(SHOULD_RELOAD() == &reserve);
+    reserve.count = 0;
+    CHECK(!SHOULD_RELOAD());
+    reserve.count = 48;
+    same_mod = 0;
+    CHECK(!SHOULD_RELOAD());
+    same_mod = 1;
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = ammo_decl;
+    CHECK(!SHOULD_RELOAD());
+    ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = NULL;
+    clip.count = 5;
+#undef SHOULD_RELOAD
 #define RELOAD(mode, inventory_ptr) sh_weapon_reload_for_mode(weapon, mode, inventory_ptr, test_native_reload, \
                                         test_find_by_decl, test_capacity_for_mode, test_reload_amount, test_authored_pair)
     state[0] = 3;
@@ -1941,6 +1956,24 @@ int main(void)
     sh_script_hud_register();
     sh_script_combat_register();
 
+    {
+        sh_cook_model m[3] = {{0}, {0}, {0}};
+        m[0].index = 0; m[0].equation = "anim0";
+        m[1].index = 1; m[1].equation = "anim0 * grenadeCookScale"; m[1].num_aliases = 1;
+        m[2].index = 2; m[2].equation = "anim0";
+        CHECK(sizeof *m == 64);
+        CHECK(sh_weapon_cook_model(m, 3, 2) == 2);
+        CHECK(sh_weapon_cook_model(m, 2, 2) == 1);
+        CHECK(sh_weapon_cook_model(m, 1, 2) == -1);
+        m[0].equation = "anim0 * grenadeCookScaleTail";
+        CHECK(sh_weapon_cook_model(m, 1, 2) == -1);
+        m[1].num_aliases = 2;
+        CHECK(sh_weapon_cook_model(m, 2, 2) == -2);
+        m[1].num_aliases = 1;
+        m[0].equation = "anim0 * grenadeCookScale"; m[0].num_aliases = 1;
+        CHECK(sh_weapon_cook_model(m, 2, 2) == -2);
+        CHECK(sh_weapon_cook_model(NULL, 1, 2) == -2);
+    }
     test_native_magazine_acquisition();
     test_private_ammo_pickup();
     test_native_magazine_reload();

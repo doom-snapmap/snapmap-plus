@@ -92,7 +92,13 @@ static void append_command(void *sys, const char *text)
 {
     (void)sys; (void)text;
     if (append_fails) RaiseException(0xe0000001, 0, 0, NULL);
-    if (start_event) SetEvent(start_event);
+    if (start_event) {
+        /* Start the short timeout only after the worker reaches the state under
+         * test. A queued request with no worker is exercised separately. */
+        HANDLE progress = delay_execution ? entered_event : g_sync_ev;
+        SetEvent(start_event);
+        assert(WaitForSingleObject(progress, 3000) == WAIT_OBJECT_0);
+    }
 }
 
 static DWORD WINAPI drain(LPVOID unused)

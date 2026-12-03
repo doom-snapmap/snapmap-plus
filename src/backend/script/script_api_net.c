@@ -2308,6 +2308,37 @@ static void **decode_rip_slot(const uint8_t *site)
     return (void **)(site + 7 + (intptr_t)disp);
 }
 
+typedef void (*start_voice_capture_fn)(void *);
+static start_voice_capture_fn g_start_voice_capture;
+
+static void start_voice_capture_if_needed(void *voice)
+{
+    /* GetRecipientsForTalker needs two distinct rows in the native talker list:
+     * one local source and one remote destination. The frame loop retries while
+     * talk is held, including when another player joins. */
+    int talkers = *(const int *)((const uint8_t *)voice + 0x10);
+    if (talkers != 0 && talkers != 1)
+        g_start_voice_capture(voice);
+}
+
+static void install_voice_capture_guard(const uint8_t *module_base)
+{
+    sig_result r;
+    void *tramp;
+    if (g_start_voice_capture ||
+        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_START_VOICE_CAPTURE], &r) != SIG_OK)
+        return;
+    tramp = hook_prepare_rip_load((void *)r.addr, (void *)start_voice_capture_if_needed, 16, 9);
+    if (!tramp) return;
+    g_start_voice_capture = (start_voice_capture_fn)tramp;
+    if (hook_commit(tramp) != B2_PATCH_OK) {
+        if (hook_unpatch(tramp)) g_start_voice_capture = NULL;
+        backend_log("NETWORK: voice capture guard unavailable");
+    } else {
+        backend_log("NETWORK: skipping Steam voice capture in solo sessions");
+    }
+}
+
 int sh_script_net_install(const uint8_t *module_base)
 {
     sig_result r;
@@ -2315,6 +2346,7 @@ int sh_script_net_install(const uint8_t *module_base)
     int custom_ok = 0;
     if (!module_base) return 0;
 
+    install_voice_capture_guard(module_base);
     if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_SEND_TO_PEERS], &r) == SIG_OK) {
         g_fn_send_to_peers = (net_send_to_peers_fn)r.addr;
         g_common_slot = decode_rip_slot((const uint8_t *)r.addr + SH_NET_SENDPEERS_COMMON_OFF);

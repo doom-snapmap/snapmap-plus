@@ -708,7 +708,7 @@ function Player:weapon_muzzle_pos(slot) end
 
 ---Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin.
 ---Realm: shared. Leaves behind: none.
----@return table|nil # A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
+---@return table|nil # A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable.
 function Player:weapon_state() end
 
 ---Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.

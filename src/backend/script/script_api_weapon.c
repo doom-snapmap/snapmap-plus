@@ -1,6 +1,7 @@
 /* script_api_weapon.c -- Scripted Weapon (SWEP) hooks, 1P idHands action/anim
  * hooks, ammo reflection, named submesh show/hide, muzzle pose, and weapon
  * variant/mod swap. Pure half builds standalone under SH_SCRIPT_PURE. */
+#include <ctype.h>
 #include <windows.h>
 #include <math.h>
 #include <limits.h>
@@ -16,11 +17,45 @@
 #include "script_api_camera.h"
 #include "script_api_player.h"
 #include "../hook.h"
+#include <intrin.h>
 #include "../modserve.h"
 #include "script_api_bind.h"
 #include "script_api_reflect.h"
 #include "script_node.h"
 #endif
+
+static int cook_scalar(const char *expression)
+{
+    const char *target = "grenadeCookScale";
+    size_t len = strlen(target);
+    if (!expression) return 0;
+    for (const char *p = expression; *p; ++p) {
+        if (*p != target[0] || strncmp(p, target, len)) continue;
+        int left = p == expression ? 0 : (unsigned char)p[-1];
+        int right = (unsigned char)p[len];
+        if (!isalnum(left) && left != '_' && !isalnum(right) && right != '_') return 1;
+    }
+    return 0;
+}
+
+/* Retain valid engine-selected models. Otherwise time the leaf whose blend
+ * actually consumes grenadeCookScale. A web without that scalar has no cook
+ * duration; a malformed/ambiguous declaration retains native diagnostics. */
+int sh_weapon_cook_model(const sh_cook_model *models, int count, short requested)
+{
+    int fallback = -1;
+    if (count < 0 || (count && !models)) return -2;
+    for (int i = 0; i < count; ++i)
+        if (models[i].index == requested) return requested;
+    for (int i = 0; i < count; ++i) {
+        if (models[i].index < 0 || !models[i].equation) return -2;
+        if (cook_scalar(models[i].equation)) {
+            if (fallback >= 0 || models[i].num_aliases != 1) return -2;
+            fallback = models[i].index;
+        }
+    }
+    return fallback;
+}
 
 static const sh_script_weapon_engine *g_we;
 static int g_weap_registered;
@@ -2011,7 +2046,7 @@ static int l_weapon_state(lua_State *L)
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 15);
+    lua_createtable(L, 0, 16);
     lua_pushstring(L, st.weapon);
     lua_setfield(L, -2, "weapon");
     lua_pushinteger(L, st.fire_mode);
@@ -2026,6 +2061,10 @@ static int l_weapon_state(lua_State *L)
     lua_setfield(L, -2, "zoomed");
     lua_pushnumber(L, (lua_Number)st.zoom_fraction);
     lua_setfield(L, -2, "zoom_fraction");
+    if (st.spread >= 0.0f) {
+        lua_pushnumber(L, (lua_Number)st.spread);
+        lua_setfield(L, -2, "spread");
+    }
     lua_pushnumber(L, (lua_Number)st.heat);
     lua_setfield(L, -2, "heat");
     lua_pushnumber(L, (lua_Number)st.heat_glow);
@@ -2462,6 +2501,17 @@ static int reload_counts(void *weapon, int mode, void *inventory, sh_weapon_find
            ammo_item_read(out->mag.reserve, &out->reserve, NULL);
 }
 
+void *sh_weapon_empty_magazine_reserve(void *weapon, void *inventory, sh_weapon_find_item_fn find_item,
+                                     sh_weapon_clip_size_fn clip_size, sh_weapon_authored_pair_fn authored_pair)
+{
+    reload_snapshot counts;
+    if (authored_pair && reload_counts(weapon, -1, inventory, find_item, clip_size, &counts) &&
+        counts.loaded == 0 && counts.reserve > 0 &&
+        authored_pair(*(const void *const *)((const uint8_t *)weapon + 0x30u), counts.mag.ammo))
+        return counts.mag.reserve;
+    return NULL;
+}
+
 void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapon_reload_fn original,
                               sh_weapon_find_item_fn find_item, sh_weapon_clip_size_fn clip_size,
                               sh_weapon_reload_amount_fn reload_amount, sh_weapon_authored_pair_fn authored_pair)
@@ -2574,6 +2624,13 @@ static hands_can_zoom_fn g_fn_hands_can_zoom;
 static apply_weapon_custom_fn g_fn_apply_weapon_custom;
 static void *g_tramp_hands_can_zoom;
 static void *g_tramp_apply_weapon_custom;
+typedef void (*hands_switch_on_empty_fn)(void *hands);
+typedef void (*hands_queue_reload_fn)(void *hands, int slot);
+static hands_switch_on_empty_fn g_fn_switch_on_empty;
+static hands_queue_reload_fn g_fn_queue_reload;
+static void *g_tramp_switch_on_empty;
+static void *g_tramp_update_reserve;
+static const uint8_t *g_update_reserve_return;
 static void *g_tramp_reload;
 static void *g_tramp_select;
 static void *g_tramp_init_for_fire;
@@ -3728,6 +3785,7 @@ static int we_weapon_state(void *player, sh_weapon_state_info *out)
     int ok = 0;
     if (!player || !out) return 0;
     memset(out, 0, sizeof *out);
+    out->spread = -1.0f;
     wep = player_equipped_weapon(player);
     if (!wep) return 0;
     (void)weapon_decl_name(wep, out->weapon, sizeof out->weapon);
@@ -3758,6 +3816,52 @@ static int we_weapon_state(void *player, sh_weapon_state_info *out)
             zf = 1.0f;
         }
         out->zoom_fraction    = zf;
+        {
+            static uint32_t player_spread_offset;
+            if (!player_spread_offset) {
+                sh_rf_field field;
+                const sh_rf_host *host = sh_script_reflect_host();
+                if (host && sh_rf_find_field(host, "idPlayer", "weaponSpread", &field) &&
+                    field.size == 4 * sizeof(sh_weapon_spread_curve))
+                    player_spread_offset = field.offset;
+            }
+            if (player_spread_offset) {
+                const sh_weapon_spread_curve *curves =
+                    (const sh_weapon_spread_curve *)(p + player_spread_offset) + out->fire_mode * 2;
+                float base = curves[0].value;
+                float kick = curves[1].value;
+                if (isfinite(base) && isfinite(kick)) {
+                    float raw = base + kick;
+                    if (raw < 0.0f) raw = 0.0f;
+                    if (g_spread_count && !out->zoomed && g_decl_spread_off) {
+                        const uint8_t *base_decl = *(const uint8_t *const *)(w + 0x30u);
+                        const char *dname = base_decl ? sh_script_reflect_name_of(base_decl) : NULL;
+                        float crouch_range = 0.0f;
+                        int found = 0, crouched = 0;
+                        if (dname) {
+                            spread_response *row;
+                            AcquireSRWLockShared(&g_spread_lock);
+                            row = find_spread_response(dname);
+                            if (row) { found = 1; crouch_range = row->crouch_range; }
+                            ReleaseSRWLockShared(&g_spread_lock);
+                        }
+                        if (found && sh_script_player_crouch_state(player, &crouched)) {
+                            const uint8_t *eff = spread_mode_decl(w, base_decl, out->fire_mode);
+                            if (eff) {
+                                const float *sp = (const float *)(eff + g_decl_spread_off);
+                                float standing = sp[9];
+                                if (standing > 0.0f) {
+                                    float pose_min = crouched ? sp[3] : sp[1];
+                                    float pose_range = crouched ? crouch_range : standing;
+                                    raw = sh_weapon_spread_value(raw, base, kick, pose_min, standing, pose_range);
+                                }
+                            }
+                        }
+                    }
+                    out->spread = raw;
+                }
+            }
+        }
         out->heat_glow        = *(const float *)(w + SH_WEAPON_HEAT_GLOW_OFF);
         out->heat             = *(const float *)(w + SH_WEAPON_HEAT_OFF);
         out->overheat_ms      = *(const int *)(w + SH_WEAPON_OVERHEAT_MS_OFF);
@@ -4480,6 +4584,33 @@ static unsigned char detour_hands_can_zoom(void *hands)
     return (unsigned char)allow;
 }
 
+/* UpdateWeapon asks inventory for its first compatible ammo item. A weapon with
+ * multiple ammo types may own an empty stack before the current clip's reserve. */
+static void *detour_get_ammo_item(void *inventory, const void *weapon_decl)
+{
+    void *first = ((wep_get_ammo_item_fn)g_tramp_update_reserve)(inventory, weapon_decl);
+    int count;
+    if (_ReturnAddress() == g_update_reserve_return && first && ammo_item_read(first, &count, NULL) && count == 0) {
+        /* Both player inventory getters at this call site return this + 0x9900. */
+        void *player = (uint8_t *)inventory - SH_PLAYER_INVENTORY_OFF;
+        void *reserve = sh_weapon_empty_magazine_reserve(player_equipped_weapon(player), inventory,
+                                                         g_fn_inv_find_by_decl, g_fn_clip_size, authored_reload_pair);
+        if (reserve) return reserve;
+    }
+    return first;
+}
+
+static void detour_switch_on_empty(void *hands)
+{
+    void *player = *(void **)((uint8_t *)hands + SH_HANDS_OWNER_OFF);
+    if (player && sh_weapon_empty_magazine_reserve(player_equipped_weapon(player), player_inventory(player),
+                                                    g_fn_inv_find_by_decl, g_fn_clip_size, authored_reload_pair)) {
+        g_fn_queue_reload(hands, SH_HANDS_SLOT_RIGHT);
+        return;
+    }
+    ((hands_switch_on_empty_fn)g_tramp_switch_on_empty)(hands);
+}
+
 static void detour_reload_for_mode(void *weapon, int mode, void *inventory)
 {
     sh_weapon_reload_for_mode(weapon, mode, inventory, (sh_weapon_reload_fn)g_tramp_reload,
@@ -4517,6 +4648,30 @@ void sh_script_weapon_play_begin(void)
             backend_log("SCRIPTS: weapon ReloadForFireMode hook failed");
             if (g_tramp_reload) hook_unpatch(g_tramp_reload);
             g_tramp_reload = NULL;
+        }
+    }
+
+    if (g_tramp_reload && g_fn_switch_on_empty && g_fn_queue_reload) {
+        g_tramp_switch_on_empty = hook_prepare_relative_call((void *)g_fn_switch_on_empty, (void *)detour_switch_on_empty,
+                                                             SH_WEAP_SWITCH_EMPTY_STOLEN, SH_WEAP_SWITCH_EMPTY_CALL_OFF);
+        if (g_tramp_switch_on_empty && hook_commit(g_tramp_switch_on_empty) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: magazine empty-switch reload installed");
+        } else {
+            if (g_tramp_switch_on_empty) hook_unpatch(g_tramp_switch_on_empty);
+            g_tramp_switch_on_empty = NULL;
+            backend_log("SCRIPTS: magazine empty-switch reload unavailable");
+        }
+    }
+
+    if (g_tramp_switch_on_empty && g_update_reserve_return && g_fn_wep_get_ammo_item) {
+        g_tramp_update_reserve = hook_prepare((void *)g_fn_wep_get_ammo_item, (void *)detour_get_ammo_item,
+                                              SH_WEAP_GET_AMMO_ITEM_STOLEN);
+        if (g_tramp_update_reserve && hook_commit(g_tramp_update_reserve) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: active magazine reserve lookup installed");
+        } else {
+            if (g_tramp_update_reserve) hook_unpatch(g_tramp_update_reserve);
+            g_tramp_update_reserve = NULL;
+            backend_log("SCRIPTS: active magazine reserve lookup unavailable");
         }
     }
 
@@ -4688,6 +4843,72 @@ static const sh_script_weapon_engine k_weap_engine = {
     we_weapon_set_render_parm
 };
 
+typedef unsigned char (*node_length_fn)(void *, int, int, short, const char *, const char *, int, int *);
+typedef short *(*web_named_index_fn)(void *, short *, const char *);
+typedef short *(*web_node_index_fn)(void *, short *, short, short);
+static node_length_fn g_cook_length;
+static web_named_index_fn g_cook_subweb, g_cook_state;
+static web_node_index_fn g_cook_node;
+static const uint8_t *g_cook_return;
+
+/* idHands initializes the cook rate before the inventory owns any throwable.
+ * A missing optional state has zero duration. An authored but invalid clip
+ * goes through the normal diagnostic path in GetNodeAnimLength. */
+static unsigned char cook_length(void *anim, int time, int rate, short requested, const char *subweb,
+                                 const char *state, int leaf, int *length)
+{
+    if (_ReturnAddress() == g_cook_return && length && subweb && state && !strcmp(state, "throwcookinto")) {
+        const uint8_t *decl = *(const uint8_t *const *)((const uint8_t *)anim + 0x310);
+        short sub = -1, global = -1, node = -1;
+        if (decl && *g_cook_subweb((void *)decl, &sub, subweb) >= 0) {
+            g_cook_state((void *)decl, &global, state);
+            if (global >= 0) g_cook_node((void *)decl, &node, sub, global);
+            if (node < 0) goto optional;
+            if (node < *(const int *)(decl + 0x60)) {
+                const uint8_t *n = (*(const uint8_t *const *const *)(decl + 0x58))[node];
+                if (n) {
+                    const sh_cook_model *models = *(const sh_cook_model *const *)(n + 0x38);
+                    int count = *(const int *)(n + 0x40);
+                    int chosen = sh_weapon_cook_model(models, count, requested);
+                    if (chosen == -1) goto optional;
+                    if (chosen >= 0) requested = (short)chosen;
+                }
+            }
+        }
+    }
+    return g_cook_length(anim, time, rate, requested, subweb, state, leaf, length);
+optional:
+    length[0] = length[1] = 0;
+    length[2] = 1;
+    return 1;
+}
+
+int sh_script_weapon_install_cook_duration(const uint8_t *module_base)
+{
+    sig_result length, site, sub, state, node;
+    int32_t displacement;
+    const uint8_t *call;
+    if (g_cook_length) return hook_is_installed((void *)g_cook_length);
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_COOK_NODE_LENGTH], &length) != SIG_OK ||
+        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_COOK_CALL], &site) != SIG_OK ||
+        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_SUBWEB_INDEX], &sub) != SIG_OK ||
+        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_STATE_INDEX], &state) != SIG_OK ||
+        sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEB_NODE_INDEX], &node) != SIG_OK)
+        return 0;
+    call = (const uint8_t *)site.addr;
+    memcpy(&displacement, call + 1, sizeof displacement);
+    if (call + 5 + displacement != (const uint8_t *)length.addr) return 0;
+    g_cook_return = call + 5;
+    g_cook_subweb = (web_named_index_fn)sub.addr;
+    g_cook_state = (web_named_index_fn)state.addr;
+    g_cook_node = (web_node_index_fn)node.addr;
+    g_cook_length = (node_length_fn)hook_prepare((void *)length.addr, cook_length, 16);
+    if (!g_cook_length) return 0;
+    if (hook_commit((void *)g_cook_length) == B2_PATCH_OK) return 1;
+    if (hook_unpatch((void *)g_cook_length)) g_cook_length = NULL;
+    return 0;
+}
+
 int sh_script_weapon_install(const uint8_t *module_base)
 {
     sig_result r;
@@ -4737,6 +4958,19 @@ int sh_script_weapon_install(const uint8_t *module_base)
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_APPLY_WEAPON_CUSTOMIZATION], &r) == SIG_OK)
         g_fn_apply_weapon_custom = (apply_weapon_custom_fn)r.addr;
 
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_UPDATE_RESERVE_CALL], &r) == SIG_OK) {
+        const uint8_t *call = (const uint8_t *)r.addr;
+        int32_t delta;
+        if (call[0] == 0xe8) {
+            memcpy(&delta, call + 1, sizeof delta);
+            if (call + 5 + delta == (const uint8_t *)g_fn_wep_get_ammo_item)
+                g_update_reserve_return = call + 5;
+        }
+    }
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY], &r) == SIG_OK)
+        g_fn_switch_on_empty = (hands_switch_on_empty_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_HANDS_QUEUE_RELOAD], &r) == SIG_OK)
+        g_fn_queue_reload = (hands_queue_reload_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_GET_CLIP_SIZE], &r) == SIG_OK)
         g_fn_clip_size = (sh_weapon_clip_size_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_RELOAD_FOR_MODE], &r) == SIG_OK)

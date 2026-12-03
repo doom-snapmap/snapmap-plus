@@ -101,5 +101,37 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "PlayerApplyWeaponCustomization",
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 8B B9 58 B4 00 00 45 33 D2 41 0F B6",
       0xDBD3F0u, 0xDBCBE0u },
+    { "HandsSwitchOnEmpty",
+      "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B C8 48 8B 10 FF 92 B8 00 00 00 48 8B 50 48",
+      0xD5AFB0u, 0xD5A6B0u },
+    { "HandsQueueReload",
+      "48 89 5C 24 08 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 8B DA 48 8B F9 74 07",
+      0xD65A80u, 0xD65180u },
+    { "PlayerUpdateWeaponReserveCall",
+      "E8 ?? ?? ?? ?? 48 85 C0 74 10 48 8B 10 48 8B C8 FF 92 90 00 00 00 85 C0 75 3E",
+      0xE47126u, 0xE46606u },
+    { "CookNodeLength",
+      "48 89 5C 24 10 48 89 6C 24 18 66 44 89 4C 24 20 41 56 48 83 EC 50 41 8B "
+      "E8 44 8B F2 4C 8B 84 24 80 00 00 00 48 8D 54 24 60 48 8B D9 48 8B 89 10 "
+      "03 00 00 E8 ?? ?? ?? ?? 66 83 7C 24 60 FF 75 32 4C 8B 83 10 03 00 00 48 "
+      "8D 0D ?? ?? ?? ?? 48 8B 94 24 80 00 00 00 4D 8B 40 08 E8 ?? ?? ?? ?? 32 "
+      "C0 48 8B 5C 24 68 48 8B 6C 24 70 48 83 C4 50 41 5E C3 4C 8B 84 24 88 00 "
+      "00 00 48 8D 54 24 40 48 8B 8B 10 03 00 00 E8 ?? ?? ?? ?? 0F B7 44 24 40 "
+      "66 83 F8 FF 75 3A 4C 8B 8B 10 03 00 00 48 8D 0D ?? ?? ?? ?? 4C 8B 84 24 "
+      "80 00 00 00 48 8B 94 24 88 00 00 00 4D 8B 49 08 E8 ?? ?? ?? ?? 32 C0 48 "
+      "8B 5C 24 68 48 8B 6C 24 70 48 83 C4 50 41 5E C3 48 8B 8C 24 98 00 00 00",
+      0x1705bd0u, 0x1706640u },
+    { "HandsInitCookDuration",
+      "E8 ?? ?? ?? ?? 84 C0 74 21 66 0F 6E 4C 24 54 0F 5B C9 66 0F 6E 44 24 58",
+      0xd61e0fu, 0xd6150fu },
+    { "AnimWebSubWebIndex",
+      "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B E8 48 8B FA 48 8B F1 4D 85 C0",
+      0x16e27c0u, 0x16e31d0u },
+    { "AnimWebStateIndex",
+      "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B E8 48 8B F2 48 8B F9 4D 85 C0",
+      0x16e2650u, 0x16e3060u },
+    { "AnimWebLocalNode",
+      "48 83 EC 08 4C 8B D2 66 41 83 F8 FF 7E 10 66 41 83 F9 FF",
+      0x16e1b20u, 0x16e2530u },
     { NULL, NULL, 0, 0 }
 };

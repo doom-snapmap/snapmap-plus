@@ -130,6 +130,27 @@ static void check_image(const char *path)
     check_clean_detour(base, r_cam[SH_CAM_SIG_UPDATE_3P_ANIM],         SH_CAM_UPDATE_3P_STOLEN,     "UpdateThirdPersonAnim");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_SELECT_WEAPON],        SH_WEAP_SELECT_STOLEN,       "SelectWeapon");
     check_clean_detour(base, r_weap[SH_WEAP_SIG_INIT_FOR_FIRE],        SH_WEAP_INIT_FOR_FIRE_STOLEN,"WeaponInitForFire");
+    if (r_weap[SH_WEAP_SIG_HANDS_COOK_CALL] && r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH]) {
+        const uint8_t *call = base + r_weap[SH_WEAP_SIG_HANDS_COOK_CALL];
+        int32_t delta;
+        memcpy(&delta, call + 1, sizeof delta);
+        CHECK(call[0] == 0xe8 && call + 5 + delta == base + r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH]);
+        check_clean_detour(base, r_weap[SH_WEAP_SIG_COOK_NODE_LENGTH], 16, "Hands cook duration");
+    }
+    if (r_weap[SH_WEAP_SIG_UPDATE_RESERVE_CALL]) {
+        const uint8_t *call = base + r_weap[SH_WEAP_SIG_UPDATE_RESERVE_CALL];
+        int32_t delta;
+        memcpy(&delta, call + 1, sizeof delta);
+        CHECK(call[0] == 0xe8 && call + 5 + delta == base + r_weap[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM]);
+    }
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_WEAPON_GET_AMMO_ITEM],
+                       SH_WEAP_GET_AMMO_ITEM_STOLEN, "WeaponGetAmmoItem");
+    if (r_weap[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY]) {
+        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY];
+        unsigned flags = 0;
+        CHECK(sh_x64_stolen_boundary(entry, 64, 14, 48, &flags) == SH_WEAP_SWITCH_EMPTY_STOLEN);
+        CHECK(entry[SH_WEAP_SWITCH_EMPTY_CALL_OFF] == 0xe8 && (flags & SH_X64_BRANCH_REL));
+    }
     check_clean_detour(base, r_weap[SH_WEAP_SIG_RELOAD_FOR_MODE], SH_WEAP_RELOAD_STOLEN, "WeaponReloadForFireMode");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
@@ -139,6 +160,7 @@ static void check_image(const char *path)
     check_clean_detour(base, r_sm[SH_SM_SIG_TL_UPDATE],                SH_SM_TL_UPDATE_STOLEN,      "TimelineUpdate");
     check_clean_detour(base, r_evbus[SH_EVBUS_SIG_PROCESS_EVENT_ARG_PTR], SH_EVBUS_PROCESS_STOLEN,  "ProcessEventArgPtr");
     check_clean_detour(base, r_net[SH_NET_SIG_LOBBY_HANDLE_RELIABLE],  SH_NET_HANDLE_RELIABLE_STOLEN, "NetLobbyHandleReliable");
+    check_rip_load_detour(base, r_net[SH_NET_SIG_START_VOICE_CAPTURE], 16, 9, "StartSteamVoiceCapture");
 
     /* RenderOverlays + 0x12A must be mov rax, [rip+disp32] loading g_debugHUD */
     if (r_hud[SH_HUD_SIG_RENDER_OVERLAYS]) {

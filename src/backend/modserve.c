@@ -413,8 +413,7 @@ static void ms_index_free(ms_index *x)
 
 /* ------------------------------------------------------------------ names */
 
-/* A surface: a stock pointer at the game's own path (modbundle.h sh_mb_stock_restore). Only the gated reload
- * touches one, loading a surface model or image again when the game loaded it before its requirements were live. */
+/* A surface supplies a stock resource at its own path (modbundle.h sh_mb_stock_restore). */
 static int ms_surface(const ms_file *f) { return f->is_restore && !f->layout; }
 
 static __inline char ms_fold(char c)
@@ -7478,12 +7477,28 @@ static unsigned char *ms_file_bytes(const ms_file *f, size_t *len)
     return ms_file_raw(f, len);
 }
 
-/* 1 with the first model an animWeb's models or modelInfos block names that no served bundle file provides as an
- * md6Def and the engine cannot find; 0 when every model resolves (or the text cannot be read, or the engine
- * cannot tell). The engine's parse looks each model up with DeclFind and no makeDefault; a miss throws an
- * idLexerException the parse catches itself, so the web keeps what it parsed and the load reports success
- * (13954591, both renderers). `strict` (a load) trusts only decl_found, as the game archives also hold campaign
- * md6Defs SnapMap cannot load; otherwise a model the registry or the archives know counts as resolved. */
+/* An editor preview may request the original model only for a bundle that explicitly supplied its bytes and
+ * declared the matching resource requirement. The open map keeps its own settings. */
+static int ms_owns_preview_model(const ms_index *x, const ms_file *web, const ms_file *model)
+{
+    const ms_bundle *owner = &x->bundles[web->bundle];
+    int i;
+    if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR || !owner->admitted || owner->req_lost_to ||
+        !owner->req_off || !model->blob) return 0;
+    for (i = 0; i < owner->req_ncvars; ++i)
+        if (!_stricmp(owner->req_cvars[i].name, "g_useResourceBlackList") &&
+            sh_map_cvar_same(owner->req_cvars[i].value, "0")) break;
+    if (i == owner->req_ncvars) return 0;
+    for (i = owner->first_file; i < owner->first_file + owner->file_count; ++i) {
+        const ms_file *file = &x->files[i];
+        if (ms_surface(file) && !file->withdrawn && file->blob && !strcmp(file->blob, model->blob) &&
+            !strcmp(file->request, model->request)) return 1;
+    }
+    return 0;
+}
+
+/* Native animWeb parsing uses DeclFind without makeDefault. A strict load must resolve each model before
+ * parsing the web. A non-strict check may also use the registry and archives for ordinary game models. */
 static int ms_animweb_unresolved(const ms_index *x, const ms_file *f, const sh_modserve_engine_ops *ops,
                                  int strict, char **model)
 {
@@ -7521,15 +7536,40 @@ static int ms_animweb_unresolved(const ms_index *x, const ms_file *f, const sh_m
             key = sh_textf("md6def\x01%s", name);
             p = key ? ms_find(x->pslots, x->pmask, key) : -1;
             free(key);
-            if (p >= 0 && x->files[p].served && !x->files[p].withdrawn) resolved = 1;
-            engine = resolved ? 1 : ops->decl_found ? ops->decl_found(ops->context, "md6Def", name) : -1;
-            if (engine == 1) resolved = 1;
-            if (!resolved && (engine != 0 || !strict)) {
-                if (ops->source_registered(ops->context, "md6Def", name) != 0) resolved = 1;
-                else if (ops->stock_exists) {
-                    char *request = sh_textf("generated/decls/md6def/%s.decl", name);
-                    if (request && ops->stock_exists(ops->context, request) != 0) resolved = 1;
-                    free(request);
+            if (p >= 0 && x->files[p].served && !x->files[p].withdrawn && ms_scoped(x, p) >= 0) {
+                const ms_file *provider = ms_serving_file(x, p);
+                resolved = 1;
+                /* Private models have their own plan step. A stock surface supplies bytes without
+                 * publishing a source. An animWeb's native DeclFind may still miss that name. */
+                if (ms_surface(provider) && ops->decl_found && ops->decl_found(ops->context, "md6Def", name) == 0) {
+                    unsigned state = 0, lifetime = 0;
+                    resolved = 0;
+                    if (!ops->held || ops->held(ops->context, "md6Def", name, &state, &lifetime) == 0) {
+                        int source = ops->source_registered(ops->context, "md6Def", name);
+                        if (source == 0 && ops->register_file &&
+                            ops->register_file(ops->context, "md6Def", name, provider->reg)) {
+                            source = 1;
+                            resolved = ops->decl_found(ops->context, "md6Def", name) == 1;
+                        }
+                        if (!resolved && source == 1 && ops->held && ops->find_supplied_model &&
+                            ms_owns_preview_model(x, f, provider) &&
+                            ops->held(ops->context, "md6Def", name, &state, &lifetime) == 0) {
+                            resolved = ops->find_supplied_model(ops->context, name) == 1;
+                            ms_log("animWeb '%s': scoped lookup of supplied md6Def '%s' %s",
+                                   f->pname, name, resolved ? "resolved" : "missed");
+                        }
+                    }
+                }
+            } else {
+                engine = ops->decl_found ? ops->decl_found(ops->context, "md6Def", name) : -1;
+                if (engine == 1) resolved = 1;
+                if (!resolved && (engine != 0 || !strict)) {
+                    if (ops->source_registered(ops->context, "md6Def", name) != 0) resolved = 1;
+                    else if (ops->stock_exists) {
+                        char *request = sh_textf("generated/decls/md6def/%s.decl", name);
+                        if (request && ops->stock_exists(ops->context, request) != 0) resolved = 1;
+                        free(request);
+                    }
                 }
             }
             if (resolved) { free(name); continue; }

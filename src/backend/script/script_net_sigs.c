@@ -40,5 +40,8 @@ const sig_entry SH_NET_SIGNATURES[] = {
     { "NetLobbyHandleReliable",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 80 7F FF FF B8 80 81 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 48 FE FF FF FF 48 89 9C 24 D8 81 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 70 80 00 00 4D 8B F8 4C 63 E2 48 8B F9 49 69 DC B8 04 00 00 48 8B B1 28 B7 00 00",
       0x1803B20u, 0x1804720u },
+    { "StartSteamVoiceCapture",
+      "40 53 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 28 07 00 00 84 C0 0F 84 BA 00 00 00",
+      0x1886230u, 0x1884360u },
     { NULL, NULL, 0, 0 }
 };

@@ -4,6 +4,7 @@
 #include "safe_read.h"
 #include <windows.h>
 #include <stdint.h>
+#include <intrin.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -19,6 +20,7 @@
 #include "modstock.h"
 #include "signatures.h"
 #include "patch.h"
+#include "hook.h"
 #include "backend_log.h"
 #include "text.h"
 #include "process_heap_scope.h"
@@ -82,6 +84,12 @@ static find_decl_fn g_decl;
 static source_fn g_pure_decl;
 static generic_load_fn g_generic_load;
 static materialize_fn g_materialize;   /* ResourceMaterialize: find-or-load in one resource list */
+typedef unsigned char (*resource_excluded_fn)(const char *);
+static resource_excluded_fn g_resource_excluded;
+static sig_result g_resource_excluded_sig;
+static const void *g_model_check_returns[2];
+static __declspec(thread) const char *t_model_name;
+static __declspec(thread) unsigned t_model_check;
 static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
@@ -419,6 +427,62 @@ static int op_decl_found(void *context, const char *type, const char *name)
     return found;
 }
 
+/* One DeclFind checks the name twice. Consume the allowance before ResourceMaterialize loads children. */
+static int me_model_permits(const char *name, const void *caller)
+{
+    if (!t_model_name || t_model_check >= 2 || caller != g_model_check_returns[t_model_check] ||
+        !name || strcmp(name, t_model_name)) return 0;
+    if (++t_model_check == 2) t_model_name = NULL;
+    return 1;
+}
+
+static unsigned char me_resource_excluded(const char *name)
+{
+    return me_model_permits(name, _ReturnAddress()) ? 0 : g_resource_excluded(name);
+}
+
+static int me_matcher_call(const unsigned char *call)
+{
+    int32_t disp;
+    if (call[0] != 0xe8) return 0;
+    memcpy(&disp, call + 1, sizeof disp);
+    return (uintptr_t)(call + 5) + disp == g_resource_excluded_sig.addr;
+}
+
+static int me_bind_model_scope(void)
+{
+    const unsigned char *find_call, *make_call;
+    void *tramp;
+    if (g_resource_excluded) return 1;
+    if (!g_resource_excluded_sig.addr || !g_decl || !g_materialize) return 0;
+    find_call = (const unsigned char *)g_decl + 0x73b;
+    make_call = (const unsigned char *)g_materialize + 0x55;
+    if (!me_matcher_call(find_call) || !me_matcher_call(make_call)) return 0;
+    /* 13954591 VK/GL: PUSH RDI, SUB RSP, CMP [RIP+disp32],0, MOV RDI,RCX. */
+    tramp = hook_prepare_rip_cmp32((void *)g_resource_excluded_sig.addr, (void *)me_resource_excluded, 16, 6);
+    if (!tramp) return 0;
+    g_model_check_returns[0] = find_call + 5;
+    g_model_check_returns[1] = make_call + 5;
+    g_resource_excluded = (resource_excluded_fn)tramp;
+    if (sh_commit_detour(tramp) == B2_PATCH_OK) return 1;
+    if (sh_uninstall_detour(tramp)) g_resource_excluded = NULL;
+    g_resource_excluded_sig.addr = 0;
+    return 0;
+}
+
+static int op_find_supplied_model(void *context, const char *name)
+{
+    const char *saved_name = t_model_name;
+    unsigned saved_check = t_model_check;
+    int found = 0;
+    if (me_on_main() != 1 || !g_resource_excluded_sig.addr || !me_bind_model_scope()) return 0;
+    t_model_name = name;
+    t_model_check = 0;
+    __try { found = op_decl_found(context, "md6Def", name); }
+    __finally { t_model_name = saved_name; t_model_check = saved_check; }
+    return found == 1 && op_decl_found(context, "md6Def", name) == 1;
+}
+
 #define ME_LIST_ENTRIES 0x20
 #define ME_LIST_COUNT   0x28
 #define ME_RES_NAME     0x08
@@ -662,7 +726,7 @@ static int op_stock_exists(void *context, const char *request)
 static void op_sources_published(void *context);
 static const char *g_reparse_phase = "plan";   /* the running pass, for the early-decl lines */
 static const sh_modserve_engine_ops g_ops = { NULL, op_source_registered, op_register_file, op_load, op_stock_exists,
-                                              op_sources_published, op_decl_found, op_refusal, op_held };
+                                              op_sources_published, op_decl_found, op_refusal, op_held, op_find_supplied_model };
 
 static void *me_gate_cvar(const char *name)
 {
@@ -1321,6 +1385,9 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
     g_generic_load = (generic_load_fn)me_clean(results, count, "ResourceGenericLoad");
     /* Optional: without it the held models are loaded only when the engine has created them. */
     g_materialize = (materialize_fn)me_clean(results, count, "ResourceMaterialize");
+    for (i = 0; i < count; ++i)
+        if (results[i].status == SIG_OK && results[i].name && !strcmp(results[i].name, "ResourceExcluded"))
+            g_resource_excluded_sig = results[i];
     /* Requirements: optional, so a build without them still registers every
      * bundle that needs none. */
     g_cvar_set = (cvar_set_fn)me_clean(results, count, "CvarSetString");

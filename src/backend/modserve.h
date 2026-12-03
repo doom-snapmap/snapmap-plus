@@ -227,6 +227,8 @@ typedef struct sh_modserve_engine_ops {
      * resource of its name at once (VK FUN_141559a30 -> FUN_141561af0 -> DeclParseSource), so the registration
      * phase asks this first and leaves a decl to the game as `load` does (sh_modserve_load_left_to_engine). */
     int (*held)(void *context, const char *type, const char *name, unsigned *state, unsigned *lifetime);
+    /* Retry native lookup for this one source-registered model on the current thread. */
+    int (*find_supplied_model)(void *context, const char *name);
 } sh_modserve_engine_ops;
 
 /* The console sink for the lines a player should see when a pass skips or
@@ -240,9 +242,9 @@ void sh_modserve_set_console(sh_modserve_console_fn fn);
 typedef char *(*sh_modserve_build_cause_fn)(const char *folder);
 void sh_modserve_set_build_cause(sh_modserve_build_cause_fn fn);
 
-/* The model check for the served animWeb at `request`: 1 with the first model its models or modelInfos block
- * names that no bundle serves and the engine cannot find (written to `model`), 0 when every model resolves or it
- * cannot tell, -1 when `request` is not a served animWeb. */
+/* Prepare a served animWeb's models before its parse. A supplied stock md6Def which native lookup misses
+ * can publish its unregistered source through register_file. The native lookup decides whether it worked.
+ * Returns 1 with the first unresolved model, 0 when all resolve or the lookup cannot tell, -1 for other files. */
 int sh_modserve_animweb_check(const char *request, const sh_modserve_engine_ops *ops, char **model);
 
 /* Withdraw the file serving `request` (lookups and the probe miss it, a

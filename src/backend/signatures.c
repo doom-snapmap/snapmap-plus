@@ -902,6 +902,8 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "48 89 9C 24 D0 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 90 01 00 00 48 8B F2 "
       "48 8B F9 48 89 4C 24 20 48 8D 4D 60 E8 ?? ?? ?? ?? 90 C6 85 90 00 00 00 00",
       0x1571D50u, 0x1572EE0u },
+    { "ResourceExcluded", /* Native resource-name blacklist, build 13954591. */
+      "40 57 48 83 EC 20 83 3D ?? ?? ?? ?? 00 48 8B F9 75 08 32 C0 48 83 C4 20 5F C3 48 85 FF 74 F3 41 B8 01 00 00 00", 0x395150u, 0x3949C0u },
     { "ResourceMaterialize", /* idResourceList find-or-load: resource*(list, name, makeDefault, quiet); VK
                               * 0x1572660, GL 0x15737F0. Asks ResourceLookup, loads via ResourceGenericLoad
                               * (+0x249); called, not detoured. */

@@ -3747,6 +3747,96 @@ static void test_refusals(void)
     sh_modserve_set_console(NULL);
 }
 
+#define WEB_STOCK_MODEL "zion/test/actor.md6"
+#define WEB_STOCK_SOURCE "md6def/" WEB_STOCK_MODEL ".decl"
+#define WEB_WITH_STOCK "generated/decls/animweb/mods/webstock/actor.decl"
+
+typedef struct web_model_state { int published, available, scoped, held; } web_model_state;
+
+static int web_model_held(void *ctx, const char *type, const char *name, unsigned *state, unsigned *lifetime)
+{
+    (void)type; (void)name; (void)state; (void)lifetime;
+    return ((web_model_state *)ctx)->held;
+}
+
+static int web_model_scoped(void *ctx, const char *name)
+{
+    web_model_state *state = (web_model_state *)ctx;
+    CHECK(state->published && !strcmp(name, WEB_STOCK_MODEL));
+    state->scoped++;
+    return 1;
+}
+
+static int web_model_found(void *ctx, const char *type, const char *name)
+{
+    web_model_state *state = (web_model_state *)ctx;
+    CHECK(!strcmp(type, "md6Def") && !strcmp(name, WEB_STOCK_MODEL));
+    return state->published && state->available;
+}
+
+static int web_model_register(void *ctx, const char *type, const char *name, const char *path)
+{
+    if (!strcmp(type, "md6Def")) {
+        CHECK(!strcmp(name, WEB_STOCK_MODEL) && !strcmp(path, WEB_STOCK_SOURCE));
+        ((web_model_state *)ctx)->published++;
+    }
+    return fake_register(ctx, type, name, path);
+}
+
+static void test_animweb_supplied_stock_model(void)
+{
+    static const fx_file files[] = {
+        { WEB_WITH_STOCK, "{ props { modelInfos { \"" WEB_STOCK_MODEL "\" \"\" } } }",
+          -1, "animWeb", "mods/webstock/actor", "[{\"type\":\"md6Def\",\"name\":\"" WEB_STOCK_MODEL "\"}]", '8' },
+        { "generated/decls/" WEB_STOCK_SOURCE, "{ }", -1, "md6Def", WEB_STOCK_MODEL, NULL, '9' }
+    };
+    char root[MAX_PATH], hash[65], model[128];
+    const char *hashes[] = {hash64('7', hash)};
+    sh_modserve_plan p;
+    web_model_state state = {0, 1};
+    sh_modserve_engine_ops ops = {&state, fake_source, web_model_register, fake_load, rf_stock, NULL, web_model_found};
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s_model", g_root);
+    mkdirs(root);
+    g_fx_restore = files[1].path;
+    make_bundle(root, "actor", "webstock", '7', NULL, files, 2, NULL);
+    g_fx_restore = NULL;
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_plan_bundles(hashes, 1, &p, NULL) == 1);
+    g_calls[0] = 0;
+    CHECK(sh_modserve_plan_run(&p, &ops, "map") == 1 && state.published == 1);
+    CHECK(strstr(g_calls, "R:md6Def:" WEB_STOCK_MODEL ";R:animWeb:mods/webstock/actor;"));
+    sh_modserve_plan_free(&p);
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 0 && state.published == 1);
+    state.available = 0;
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 1 && !strcmp(model, WEB_STOCK_MODEL));
+    ops.held = web_model_held;
+    ops.find_supplied_model = web_model_scoped;
+    sh_modserve_scope_enable(1);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 1 && !state.scoped);
+    g_bundle_extra = "\"requirements\":{\"cvars\":{\"g_useResourceBlackList\":\"0\"}},";
+    g_fx_restore = files[1].path;
+    make_bundle(root, "actor", "webstock", 'a', NULL, files, 2, NULL);
+    g_bundle_extra = NULL;
+    g_fx_restore = NULL;
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 0 && state.scoped == 1);
+    state.held = 1;
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 1 && state.scoped == 1);
+    state.held = 0;
+    g_bundle_extra = "\"requirements\":{\"cvars\":{\"g_useResourceBlackList\":\"0\"}},";
+    make_bundle(root, "actor", "webstock", 'b', NULL, files, 1, NULL);
+    g_bundle_extra = NULL;
+    g_fx_restore = files[1].path;
+    make_bundle(root, "separate", "separ001", '9', NULL, files + 1, 1, NULL);
+    g_fx_restore = NULL;
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 1 && state.scoped == 1);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    CHECK(HO(model, sh_modserve_animweb_check(WEB_WITH_STOCK, &ops, HO_P(0))) == 1 && state.scoped == 1);
+}
+
 static int isolation_load(void *c, const char *type, const char *name, int persist, unsigned *state, unsigned *lifetime)
 {
     unsigned char *bytes = NULL;
@@ -7704,6 +7794,7 @@ int main(void)
     test_product_decls_planned();
     test_launch_preload();
     test_refusals();
+    test_animweb_supplied_stock_model();
     test_refused_dependency();
     test_permanent_first_parse();
     test_registration_reparse_of_held_permanent();

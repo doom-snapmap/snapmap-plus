@@ -221,7 +221,7 @@
       "name": "weapon_state", "form": "method", "on": "player", "c": "l_weapon_state",
       "args": [],
       "returns": [
-        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
+        { "type": "table|nil", "doc": "A table with weapon, fire_mode, mode, shot_count (the number of successful shots in this fire mode), zoomed, zoom_fraction, spread (current live weapon spread in degrees when readable), heat, heat_glow, overheated, overheat_ms, cooling_delay_ms, charge, charge_state, charging, spin_degs and spin_dps; nil when unreadable." }
       ],
       "realm": "shared", "teardown": "none", "since": 1,
       "doc": "Returns the live state of the player's equipped weapon, including fire mode, zoom, heat, charge and spin."

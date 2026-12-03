@@ -95,6 +95,8 @@ int sh_overrides_enemy_route_pending(const char *request)
     return request && fe_pending_enemy_route && !strcmp(request, fe_pending_enemy_route);
 }
 void *sh_prepare_detour_sig(const sig_result *sig, void *detour, size_t stolen) { (void)sig; (void)detour; (void)stolen; return NULL; }
+void *hook_prepare_rip_cmp32(void *target, void *detour, size_t stolen, size_t offset)
+{ (void)target; (void)detour; (void)stolen; (void)offset; return NULL; }
 sh_patch_status sh_commit_detour(void *tramp) { (void)tramp; return (sh_patch_status)0; }
 int sh_uninstall_detour(void *tramp) { (void)tramp; return 0; }
 uintptr_t glb_resolve(const uint8_t *module_base, const char *name, glb_status *out_status)
@@ -713,8 +715,37 @@ static void test_boot_refreshes_an_existing_palette(void)
     mt_remove_tree(root);
 }
 
+static DWORD WINAPI check_foreign_model_scope(LPVOID unused)
+{
+    (void)unused;
+    return (DWORD)me_model_permits("demo.md6", g_model_check_returns[0]);
+}
+
+static void test_model_scope(void)
+{
+    DWORD result = 1;
+    g_model_check_returns[0] = (void *)1;
+    g_model_check_returns[1] = (void *)2;
+    t_model_name = "demo.md6";
+    t_model_check = 0;
+    HANDLE worker = CreateThread(NULL, 0, check_foreign_model_scope, NULL, 0, NULL);
+    CHECK(worker != NULL);
+    if (worker) {
+        CHECK(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+        CHECK(GetExitCodeThread(worker, &result) && result == 0);
+        CloseHandle(worker);
+    }
+    CHECK(!me_model_permits("demo.md6.child", (void *)1));
+    CHECK(!me_model_permits("demo.md6", (void *)2));
+    CHECK(me_model_permits("demo.md6", (void *)1));
+    CHECK(!me_model_permits("demo.md6", (void *)1));
+    CHECK(me_model_permits("demo.md6", (void *)2));
+    CHECK(!me_model_permits("demo.md6", (void *)1));
+}
+
 int main(void)
 {
+    test_model_scope();
     fe_reset();
     (void)sh_modserve_scope_apply("map exit");
     CHECK(audio_scope_checks == 1);

@@ -103,6 +103,11 @@ int sh_weapon_pickup_alternate(const void *component, void *equipped, void *inve
 unsigned char sh_weapon_pickup_gate(void *component, void *actor, const sh_weapon_pickup_entry *entry,
                                     sh_weapon_pickup_gate_fn original);
 
+/* At the hands' automatic switch decision, count the active authored magazine
+ * and its independent reserve before choosing the native reload action. */
+void *sh_weapon_empty_magazine_reserve(void *weapon, void *inventory, sh_weapon_find_item_fn find_item,
+                                     sh_weapon_clip_size_fn clip_size, sh_weapon_authored_pair_fn authored_pair);
+
 /* Run the accepted native reload. When both items survive with unchanged counts,
  * complete the transfer only for an independent magazine and ammo from the same mod. */
 void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapon_reload_fn original,
@@ -115,6 +120,7 @@ typedef struct sh_weapon_state_info {
     int   shot_count;       /* successful native shots in this fire mode, -1 if unavailable */
     int   zoomed;           /* 1 while weapon zoom is active */
     float zoom_fraction;    /* player zoom fraction (0..1) */
+    float spread;           /* current weapon spread in degrees, -1 if unavailable */
     float heat;             /* current weapon heat */
     float heat_glow;        /* weapon heat glow intensity */
     int   overheat_ms;      /* remaining overheat time in ms (>0 means overheated) */
@@ -214,10 +220,22 @@ void                    sh_script_weapon_clear_props(void);
 
 #ifndef SH_SCRIPT_PURE
 int  sh_script_weapon_install(const uint8_t *module_base);
+int  sh_script_weapon_install_cook_duration(const uint8_t *module_base);
 /* Called at every Play begin (scripted or unscripted) to clear stale intro overrides
  * and lazily install the pickup/GiveWeapon/intro bringup detours. */
 void sh_script_weapon_play_begin(void);
 #endif
+
+/* Reflected idDeclAnimWebNode::idModelInfo (build 13954591, both renderers). */
+typedef struct sh_cook_model {
+    short index;
+    unsigned char reserved[6];
+    const char *equation;
+    unsigned char tree_fields[16];
+    int num_aliases;
+    unsigned char rest[28];
+} sh_cook_model;
+int sh_weapon_cook_model(const sh_cook_model *models, int count, short requested);
 
 enum sh_weapon_sig {
     SH_WEAP_SIG_SELECT_WEAPON,
@@ -252,6 +270,14 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_HANDS_SELECT_WEAPON_INSTANTLY,
     SH_WEAP_SIG_PLAYER_ON_WEAPON_SELECTED,
     SH_WEAP_SIG_APPLY_WEAPON_CUSTOMIZATION,
+    SH_WEAP_SIG_HANDS_SWITCH_ON_EMPTY,
+    SH_WEAP_SIG_HANDS_QUEUE_RELOAD,
+    SH_WEAP_SIG_UPDATE_RESERVE_CALL,
+    SH_WEAP_SIG_COOK_NODE_LENGTH,
+    SH_WEAP_SIG_HANDS_COOK_CALL,
+    SH_WEAP_SIG_WEB_SUBWEB_INDEX,
+    SH_WEAP_SIG_WEB_STATE_INDEX,
+    SH_WEAP_SIG_WEB_NODE_INDEX,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -295,6 +321,10 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_SHOULD_INTRO_CMP_OFF     10
 #define SH_WEAP_GIVE_ITEM_STOLEN         16
 #define SH_WEAP_USEABLE_GIVE_STOLEN      15
+#define SH_WEAP_GET_AMMO_ITEM_STOLEN     15
+#define SH_PLAYER_INVENTORY_OFF          0x9900u
+#define SH_WEAP_SWITCH_EMPTY_STOLEN      14
+#define SH_WEAP_SWITCH_EMPTY_CALL_OFF    9
 #define SH_WEAP_RELOAD_STOLEN            15
 #define SH_WEAP_HANDS_CAN_ZOOM_STOLEN    16
 #define SH_WEAP_APPLY_CUSTOM_STOLEN      15
