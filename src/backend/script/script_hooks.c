@@ -1123,6 +1123,12 @@ static int before_damage_check(void *victim, void *inflictor, void *attacker, vo
     return 1;
 }
 
+/* Damage as every actor class's virtual slot takes it: seven arguments, one hit record. idAI2's slot hands that
+ * record to its body with a count of 1; only the body takes a count, and only its one direct caller gives more. */
+typedef float (*actor_damage_slot_fn)(void *, void *, void *, void *, float, const float *, void *);
+
+/* Detours idAI2's Damage body, which takes the hit records and their count. A redirect goes through the new
+ * victim's slot, so it carries the first record. */
 static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *parms, float scale,
                               const float *direction, void *traces, int num_traces)
 {
@@ -1135,7 +1141,7 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
         __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
         __except (av_only(GetExceptionCode())) { slot = NULL; }
         if (slot) {
-            return ((ai_damage_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, traces, num_traces);
+            return ((actor_damage_slot_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, traces);
         }
     }
     return apply(ai, inflictor, attacker, parms, scale, direction, traces, num_traces);
@@ -1144,8 +1150,7 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
 static float player_damage_detour(void *player, void *inflictor, void *attacker, void *parms, float scale,
                                   const float *direction, void *hit)
 {
-    typedef float (*player_damage_fn)(void *, void *, void *, void *, float, const float *, void *);
-    player_damage_fn apply = (player_damage_fn)g_ch[CH_PLAYER_DAMAGE].tramp;
+    actor_damage_slot_fn apply = (actor_damage_slot_fn)g_ch[CH_PLAYER_DAMAGE].tramp;
     sh_script_player_hit current = {player, 0, 0, t_player_hit};
     sh_script_event ev = {0};
     float after, dealt = 0.0f;
@@ -1157,7 +1162,7 @@ static float player_damage_detour(void *player, void *inflictor, void *attacker,
         void *slot = NULL;
         __try { slot = (*(void ***)redirect)[SH_COMBAT_DAMAGE_VSLOT]; }
         __except (av_only(GetExceptionCode())) { slot = NULL; }
-        if (slot) return ((player_damage_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, hit);
+        if (slot) return ((actor_damage_slot_fn)slot)(redirect, inflictor, attacker, parms, scale, direction, hit);
     }
     if (g_routing) {
         if (attacker) source = sh_script_hit_recipient(spawn_id_of(attacker), &ev.other);

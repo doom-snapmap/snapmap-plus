@@ -150,7 +150,7 @@
     {
       "name": "weapon_ammo", "form": "method", "on": "player", "c": "l_weapon_ammo",
       "args": [
-        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"clip\", \"reserve\", or an ammo decl name; when left out, reads the equipped weapon's active ammo." }
+        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"reserve\" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" reads the same ammo without that fallback." }
       ],
       "returns": [
         { "name": "count", "type": "integer|nil", "doc": "The current ammo count, or nil when unavailable." },
@@ -175,7 +175,7 @@
       "name": "set_weapon_ammo", "form": "method", "on": "player", "c": "l_set_weapon_ammo",
       "args": [
         { "name": "amount", "type": "integer", "doc": "The new non-negative ammo count." },
-        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"clip\", \"reserve\", or an ammo decl name; when left out, writes the equipped weapon's active ammo." }
+        { "name": "ammo_name", "type": "string", "optional": true, "doc": "Optional \"reserve\" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; \"clip\" writes the same ammo without that fallback." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the ammo count was updated." }

@@ -2348,22 +2348,28 @@ typedef struct {
     int capacity;
 } weapon_magazine_items;
 
+/* The ammo item the weapon holds for a fire mode (0 or 1), or NULL. The caller guards the read. */
+static void *weapon_ammo_item(void *weapon, int fire_mode)
+{
+    typedef void *(*get_ammo_fn)(void *, int);
+    void **vt = weapon ? *(void ***)weapon : NULL;
+    get_ammo_fn fn = vt ? (get_ammo_fn)vt[SH_WEAPON_VT_AMMO_ITEM / sizeof(void *)] : NULL;
+    return fn ? fn(weapon, fire_mode) : NULL;
+}
+
 static int magazine_items(void *weapon, void *inventory, int mode, sh_weapon_find_item_fn find_item,
                           sh_weapon_clip_size_fn clip_size, weapon_magazine_items *out)
 {
-    typedef void *(*get_clip_fn)(void *, int);
     if (!weapon || !inventory || !find_item || !clip_size) return 0;
     __try {
         const uint8_t *w = (const uint8_t *)weapon;
         const uint8_t *base = *(const uint8_t *const *)(w + 0x30u), *decl;
-        void **vt = *(void ***)weapon;
-        get_clip_fn get_clip = vt ? (get_clip_fn)vt[0x3F8u / sizeof(void *)] : NULL;
         if (mode == -1) mode = *(const int *)(w + SH_WEAPON_FIRE_MODE_OFF);
-        if (!base || mode < 0 || mode > 1 || !get_clip) return 0;
+        if (!base || mode < 0 || mode > 1) return 0;
         decl = *(const uint8_t *const *)(w + 0x1898u + (size_t)mode * 400u);
         if (!decl) decl = mode == 1 ? *(const uint8_t *const *)(base + 0x480u) : base;
         if (!decl || decl[0x4B9u]) return 0;
-        out->clip = get_clip(weapon, mode);
+        out->clip = weapon_ammo_item(weapon, mode);
         if (!out->clip || ammo_item_shared_pool(out->clip)) return 0;
         out->ammo = *(const void *const *)((const uint8_t *)out->clip + 0x30u);
         if (!out->ammo) return 0;
@@ -3185,9 +3191,9 @@ static int we_weapon_set_submesh(void *player, int slot, const char *mesh_name, 
 }
 
 /* Locate an idAmmoItem* for weapon_ammo / set_weapon_ammo.
- * ammo_name == NULL or "active": weapon's active ammo item (vtbl +0x3F0)
- * ammo_name == "clip":           weapon's clip ammo item (vtbl +0x3F8)
- * ammo_name == "reserve":        inventory reserve pool via WeaponGetAmmoItem
+ * ammo_name == NULL or "active": the item the weapon holds for its fire mode, else the reserve
+ * ammo_name == "clip":           the item the weapon holds for its fire mode
+ * ammo_name == "reserve":        inventory reserve pool via WeaponGetAmmoItem, else the item the weapon holds
  * otherwise:                     named ammo decl via decl manager + InventoryFindByDecl */
 static void *resolve_ammo_item(void *player, void *weapon, const char *ammo_name, void **out_reserve)
 {
@@ -3200,7 +3206,6 @@ static void *resolve_ammo_item(void *player, void *weapon, const char *ammo_name
         void *inv = player_inventory(player);
         int fire_mode = 0;
         const void *wep_decl = NULL;
-        typedef void *(*get_ammo_fn)(void *, int);
 
         if (weapon) {
             fire_mode = *(const int *)((const uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF);
@@ -3212,25 +3217,12 @@ static void *resolve_ammo_item(void *player, void *weapon, const char *ammo_name
         }
 
         if (!ammo_name || !ammo_name[0] || !_stricmp(ammo_name, "active")) {
-            if (weapon) {
-                void **vt = *(void ***)weapon;
-                get_ammo_fn fn = (get_ammo_fn)vt[0x3F0u / sizeof(void *)];
-                if (fn) item = fn(weapon, fire_mode);
-            }
+            item = weapon_ammo_item(weapon, fire_mode);
             if (!item) item = reserve;
         } else if (!_stricmp(ammo_name, "clip")) {
-            if (weapon) {
-                void **vt = *(void ***)weapon;
-                get_ammo_fn fn = (get_ammo_fn)vt[0x3F8u / sizeof(void *)];
-                if (fn) item = fn(weapon, fire_mode);
-            }
+            item = weapon_ammo_item(weapon, fire_mode);
         } else if (!_stricmp(ammo_name, "reserve")) {
-            item = reserve;
-            if (!item && weapon) {
-                void **vt = *(void ***)weapon;
-                get_ammo_fn fn = (get_ammo_fn)vt[0x3F0u / sizeof(void *)];
-                if (fn) item = fn(weapon, fire_mode);
-            }
+            item = reserve ? reserve : weapon_ammo_item(weapon, fire_mode);
         } else if (inv && g_fn_inv_find_by_decl && e && e->decl) {
             void *decl = e->decl("ammo", ammo_name);
             if (!decl) decl = e->decl("entityDef", ammo_name);
@@ -3327,27 +3319,21 @@ static int we_set_ammo_on_weapon(void *player, void *wep, const char *ammo_name,
         }
     }
     if (is_clip_query && wep) {
-        uint32_t vslot = (ammo_name && !_stricmp(ammo_name, "clip")) ? 0x3F8u : 0x3F0u;
         __try {
-            typedef void *(*get_ammo_fn)(void *, int);
-            void **vt = *(void ***)wep;
-            get_ammo_fn fn = vt ? (get_ammo_fn)vt[vslot / sizeof(void *)] : NULL;
-            if (fn) {
-                void *item0 = fn(wep, 0);
-                void *item1 = fn(wep, 1);
-                if (item0) {
-                    if (ammo_item_set_count(item0, amount)) ok = 1;
-                    /* SnapMap noAmmoCache weapons with sharedAmmoPoolDecl == NULL
-                     * hold independent idAmmoItem instances for fireMode 0 and 1;
-                     * keep both clips in sync whenever they share the same pool
-                     * (including both NULL). */
-                    if (item1 && item1 != item0 &&
-                        ammo_item_shared_pool(item0) == ammo_item_shared_pool(item1)) {
-                        (void)ammo_item_set_count(item1, amount);
-                    }
-                } else if (item1) {
-                    if (ammo_item_set_count(item1, amount)) ok = 1;
+            void *item0 = weapon_ammo_item(wep, 0);
+            void *item1 = weapon_ammo_item(wep, 1);
+            if (item0) {
+                if (ammo_item_set_count(item0, amount)) ok = 1;
+                /* SnapMap noAmmoCache weapons with sharedAmmoPoolDecl == NULL
+                 * hold independent idAmmoItem instances for fireMode 0 and 1;
+                 * keep both clips in sync whenever they share the same pool
+                 * (including both NULL). */
+                if (item1 && item1 != item0 &&
+                    ammo_item_shared_pool(item0) == ammo_item_shared_pool(item1)) {
+                    (void)ammo_item_set_count(item1, amount);
                 }
+            } else if (item1) {
+                if (ammo_item_set_count(item1, amount)) ok = 1;
             }
         } __except (av_only(GetExceptionCode())) {
             ok = 0;
@@ -3648,8 +3634,8 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
                 if (g_fn_hands_select_instantly(hands, SH_HANDS_SLOT_RIGHT, new_wep)) {
                     if (sel_cur && sel_cur != new_wep) {
                         void **vt = *(void ***)sel_cur;
-                        typedef void (*wep_deselect_fn)(void *, int);
-                        wep_deselect_fn fn = vt ? (wep_deselect_fn)vt[SH_WEAPON_VT_ON_DESELECT / sizeof(void *)] : NULL;
+                        typedef void (*wep_set_zoomed_fn)(void *, int);
+                        wep_set_zoomed_fn fn = vt ? (wep_set_zoomed_fn)vt[SH_WEAPON_VT_SET_ZOOMED / sizeof(void *)] : NULL;
                         if (fn) fn(sel_cur, 0);
                     }
                     if (g_fn_player_on_weapon_selected) {
@@ -3657,12 +3643,12 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
                     } else {
                         void **vt = *(void ***)new_wep;
                         typedef void (*wep_select_fn)(void *, void *);
-                        typedef void (*wep_deselect_fn)(void *, int);
+                        typedef void (*wep_set_zoomed_fn)(void *, int);
                         if (vt) {
                             wep_select_fn on_sel = (wep_select_fn)vt[SH_WEAPON_VT_ON_SELECT / sizeof(void *)];
-                            wep_deselect_fn on_des = (wep_deselect_fn)vt[SH_WEAPON_VT_ON_DESELECT / sizeof(void *)];
+                            wep_set_zoomed_fn set_zoomed = (wep_set_zoomed_fn)vt[SH_WEAPON_VT_SET_ZOOMED / sizeof(void *)];
                             if (on_sel) on_sel(new_wep, player);
-                            if (on_des) on_des(new_wep, 0);
+                            if (set_zoomed) set_zoomed(new_wep, 0);
                         }
                     }
                     *(int32_t *)(p + SH_PLAYER_PENDING_QUICK_SLOT_OFF) = -1;

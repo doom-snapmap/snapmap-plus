@@ -97,6 +97,10 @@ static int f_event(void *e, const char *name, const sh_script_earg *args, int n,
         memcpy(f->vel, args[0].v, 12);
         return 1;
     }
+    if (!strcmp(name, "setViewAngles") && n == 1 && args[0].type == 'a') {
+        memcpy(f->ang, args[0].v, 12);
+        return 1;
+    }
     return 0;
 }
 
@@ -109,14 +113,13 @@ static int p_add_imp(void *e, const float v[3]) {
     return 1;
 }
 static int p_get_ang(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->ang, 12); return 1; }
-static int p_set_ang(void *e, const float v[3]) { memcpy(((fake_ent *)e)->ang, v, 12); return 1; }
 static int p_get_water(void *e, float *w) { *w = ((fake_ent *)e)->water; return 1; }
 static int p_set_water(void *e, float w) { ((fake_ent *)e)->water = w; return 1; }
 static int p_set_grav_vec(void *e, const float g[3]) { memcpy(((fake_ent *)e)->grav, g, 12); return 1; }
 static int p_set_grav_scale(void *e, float s) { (void)e; (void)s; return 1; }
 static int p_get_grav(void *e, float g[3], float *s) { memcpy(g, ((fake_ent *)e)->grav, 12); if (s) *s = 1.0f; return 1; }
 static int p_get_mt(void *e, int *mt) { *mt = ((fake_ent *)e)->move_type; return 1; }
-static int p_set_mt(void *e, int mt) { ((fake_ent *)e)->move_type = mt; return 1; }
+static int p_set_noclip(void *e, int on) { ((fake_ent *)e)->move_type = on ? SH_MOVE_TYPE_NOCLIP : SH_MOVE_TYPE_NORMAL; return 1; }
 static int p_crouch(void *e, int *out) { (void)e; *out = 0; return 1; }
 static int p_on_ground(void *e, int *out) { *out = ((fake_ent *)e)->on_ground; return 1; }
 
@@ -317,8 +320,12 @@ static const char *k_script =
     "    local gv2 = ply:gravity()\n"
     "    assert(gv2.z == -600)\n"
     "    ply:set_gravity({0, 0, -400})\n"
-    "    ply:set_move_type('noclip')\n"
-    "    ply:set_view_angles(15, 90, 0)\n"
+    "    assert(ply:set_move_type('noclip') == true and ply:move_type() == 'noclip')\n"
+    "    assert(ply:set_move_type('PM_NORMAL') == true and ply:move_type() == 'normal')\n"
+    "    assert(ply:set_move_type('dead') == false and ply:move_type() == 'normal')\n"     /* the game's own choice */
+    "    assert(not pcall(function() return ply:set_move_type('flying') end))\n"
+    "    assert(ply:set_move_type('noclip') == true)\n"
+    "    assert(ply:set_view_angles(15, 90, 0) == true)\n"
     "    ply:set_fp_hands(false)\n"
     "    ply:fade_screen(0.5, {0, 0, 0, 0}, {0, 0, 0, 1}, 0)\n"
     "    ply:give_weapon(native('weapon/player/test_blade'))\n"
@@ -373,10 +380,10 @@ int main(void)
 
     memset(&peng, 0, sizeof peng);
     peng.get_velocity = p_get_vel; peng.set_velocity = p_set_vel; peng.add_impulse = p_add_imp;
-    peng.get_view_angles = p_get_ang; peng.set_view_angles = p_set_ang;
+    peng.get_view_angles = p_get_ang;
     peng.get_water_level = p_get_water; peng.set_water_level = p_set_water;
     peng.set_gravity_vec = p_set_grav_vec; peng.set_gravity_scale = p_set_grav_scale; peng.get_gravity = p_get_grav;
-    peng.get_move_type = p_get_mt; peng.set_move_type = p_set_mt;
+    peng.get_move_type = p_get_mt; peng.set_noclip = p_set_noclip;
     peng.is_crouching = p_crouch; peng.is_on_ground = p_on_ground;
 
     memset(&ceng, 0, sizeof ceng);
@@ -557,7 +564,8 @@ int main(void)
         free(sl);
     }
 
-    /* Pillar 3 checks: player velocity routed to peng (not event), impulse, gravity, is_on_ground, cmd aliases */
+    /* Pillar 3 checks: player velocity routed to peng (not event), impulse, gravity, is_on_ground, cmd aliases;
+     * noclip through the engine's switch and the view angles through the game's setViewAngles event */
     CHECK(g_ai_vel_event_called == 0);
     CHECK(fabsf(g_ents[0].vel[0] - 15.0f) < 0.01f && fabsf(g_ents[0].vel[1] - 20.0f) < 0.01f && fabsf(g_ents[0].vel[2] - 32.0f) < 0.01f);
     CHECK(fabsf(g_ents[0].water - 0.85f) < 0.01f);
@@ -573,7 +581,20 @@ int main(void)
     CHECK(g_last_state_g == a_id("music_state") && g_last_state_s == a_id("combat_heavy"));
     CHECK(strcmp(g_last_sw_g, "footstep") == 0 && strcmp(g_last_sw_s, "water") == 0);
 
-    /* cmd:set / cmd:clear aliases & weapon.lua secondary_fire alt_mask == 4 (ALTFIRE, not MELEE) */
+    /* Every engine button has a name, a bit the engine names twice answers to both, and bit 31 is not lost. */
+    CHECK(sh_script_player_button_bit("QUICK_0") == 0x00800000u);
+    CHECK(sh_script_player_button_bit("BUTTON_TAUNT_0") == sh_script_player_button_bit("quick_0"));
+    CHECK(sh_script_player_button_bit("QUICK_3") == 0x04000000u);
+    CHECK(sh_script_player_button_bit("WEAP_SIDEARM") == sh_script_player_button_bit("TAUNT_3"));
+    CHECK(sh_script_player_button_bit("MP_SCOREBOARD") == sh_script_player_button_bit("RELOAD"));
+    CHECK(sh_script_player_button_bit("NEXT_QUICK_ITEM") == 0x08000000u);
+    CHECK(sh_script_player_button_bit("PREV_QUICK_ITEM") == 0x10000000u);
+    CHECK(sh_script_player_button_bit("INVENTORY") == 0x20000000u);
+    CHECK(sh_script_player_button_bit("ACTIVATE_ABILITY") == 0x40000000u);
+    CHECK(sh_script_player_button_bit("MOVEUP") == 0x80000000u);
+    CHECK(sh_script_player_button_bit("TAUNT_4") == 0);
+
+    /* cmd:set / cmd:clear aliases & weapon.lua secondary_fire on its default button (ALTFIRE, not MELEE) */
     h_ply = sh_script_handles_find(1, NULL);
     CHECK(h_ply != 0);
     {

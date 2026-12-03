@@ -1588,7 +1588,7 @@ static void test_native_magazine_acquisition(void)
     void *ammo_decl[0x340 / sizeof(void *)] = {0};
     native_ammo clip = { av, {0}, ammo_decl, 80, 80, 0 };
     native_ammo reserve = { av, {0}, ammo_decl, 80, 80, 0 }, *inventory = &reserve;
-    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    wv[SH_WEAPON_VT_AMMO_ITEM / sizeof(void *)] = (void *)test_clip_for_mode;
     av[0x90 / sizeof(void *)] = (void *)test_count;
     av[0x98 / sizeof(void *)] = (void *)test_max;
     av[0xa8 / sizeof(void *)] = (void *)test_set;
@@ -1645,7 +1645,7 @@ static void test_private_ammo_pickup(void)
     native_ammo clip = {NULL, {0}, ammo_decl, 3, 90, 0}, reserve = {NULL, {0}, ammo_decl, 17, 90, 0};
     native_ammo *inventory = &reserve;
     CHECK(sizeof row == 24 && sizeof alt == 24);
-    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    wv[SH_WEAPON_VT_AMMO_ITEM / sizeof(void *)] = (void *)test_clip_for_mode;
     weapon[0] = wv;
     weapon[0x30 / sizeof(void *)] = weapon_decl;
     component[0x30 / sizeof(void *)] = weapon_decl;
@@ -1722,7 +1722,7 @@ static void test_native_magazine_reload(void)
     int *state = (int *)((unsigned char *)weapon + SH_WEAPON_RELOAD_STATES_OFF);
     native_ammo clip = { av, {0}, ammo_decl, 5, 60, 0 }, reserve = { av, {0}, ammo_decl, 48, 80, 0 };
     native_ammo *inventory = &reserve;
-    wv[0x3f8 / sizeof(void *)] = (void *)test_clip_for_mode;
+    wv[SH_WEAPON_VT_AMMO_ITEM / sizeof(void *)] = (void *)test_clip_for_mode;
     av[0x90 / sizeof(void *)] = (void *)test_count;
     av[0x98 / sizeof(void *)] = (void *)test_max;
     av[0xa0 / sizeof(void *)] = (void *)test_add;

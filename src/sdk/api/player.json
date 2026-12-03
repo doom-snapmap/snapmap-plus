@@ -72,13 +72,13 @@
     {
       "name": "set_move_type", "form": "method", "on": "player", "c": "l_set_move_type",
       "args": [
-        { "name": "mode", "type": "string", "doc": "One of normal, dead, spectator, freeze, noclip, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush or photomode; case does not matter and a PM_ prefix is allowed." }
+        { "name": "mode", "type": "string", "doc": "normal or noclip; case does not matter and a PM_ prefix is allowed. The game chooses every other mode itself from the player's state (dead, spectator, freeze, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush, photomode)." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the mode was set." }
+        { "type": "boolean", "doc": "True when the mode was set; false for a mode only the game chooses." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Sets the player's movement mode; an unknown mode name raises an error."
+      "doc": "Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error."
     },
     {
       "name": "is_crouching", "form": "method", "on": "player", "c": "l_is_crouching",
@@ -115,10 +115,10 @@
         { "name": "roll", "type": "number", "optional": true, "doc": "Degrees; 0 when left out." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the angles were set." }
+        { "type": "boolean", "doc": "True when the game took the angles." }
       ],
       "realm": "server", "teardown": "entity", "since": 1,
-      "doc": "Turns the player's view to the given angles, in degrees."
+      "doc": "Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event."
     },
     {
       "name": "gravity", "form": "method", "on": "player", "c": "l_gravity",
@@ -187,7 +187,7 @@
     {
       "name": "cmd.held", "form": "field", "c": "cmd_held",
       "args": [
-        { "name": "button", "type": "string|integer", "doc": "A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, TAUNT_0 to TAUNT_2; case does not matter, BUTTON_ prefix allowed) or a bitmask." }
+        { "name": "button", "type": "string|integer", "doc": "A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, QUICK_0 to QUICK_3 (the engine also names them TAUNT_0 to TAUNT_3, and QUICK_3 WEAP_SIDEARM), NEXT_QUICK_ITEM, PREV_QUICK_ITEM, INVENTORY, ACTIVATE_ABILITY, MOVEUP; case does not matter, BUTTON_ prefix allowed) or a bitmask." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when any of the button's bits is held." }

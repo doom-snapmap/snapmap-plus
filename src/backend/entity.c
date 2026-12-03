@@ -486,12 +486,10 @@ void h_sh_dumpmap(idCmdArgs *a)
 /* Player cheat commands toggle runtime enforcement bits, one position above the reflected properties; offsets come
  * from the idClientGameMsg_PlayerCommand_* setters (Vulkan 0x35FA50..0x35FB50) and the godMode getter 0xB72CA0. */
 #define PLAYER_CHEAT_FLAGS_OFF  0x45ea8u   /* infiniteHealth 0x04, noPlayerDeath 0x08, noPlayerKill 0x10, noTarget 0x20 */
-#define PLAYER_NOCLIP_OFF       0x0ce46u   /* noclip = bit 0x04 in a separate idPlayer byte */
 #define CHEAT_BIT_INFHEALTH     0x04u
 #define CHEAT_BIT_NOPLYDEATH    0x08u
 #define CHEAT_BIT_NOPLYKILL     0x10u
 #define CHEAT_BIT_NOTARGET      0x20u
-#define CHEAT_BIT_NOCLIP        0x04u
 /* idPlayer's spawn count; the spawn reset (VK FUN_140DE2290) increments it and rewrites the cheat byte to 0. */
 #define PLAYER_SPAWN_COUNT_OFF  0x27d70u
 
@@ -527,7 +525,7 @@ void h_cheatkeep(idCmdArgs *a)
     }
     __try {
         set = sh_cheat_keep_frame(&g_cheat_keep, player, spawns, (uint8_t *)player + PLAYER_CHEAT_FLAGS_OFF,
-                                  (uint8_t *)player + PLAYER_NOCLIP_OFF);
+                                  (uint8_t *)player + SH_PLAYER_NOCLIP_OFF);
     } __except (EXCEPTION_EXECUTE_HANDLER) { set = 0; }
     if (set) backend_log("cheats: the player spawned and its cheats were reset; the ones turned on are on again");
 }
@@ -582,14 +580,14 @@ static void cheat_toggle(uint32_t field_off, uint8_t bit, const char *label)
     } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
     if (ok)
         sh_cheat_keep_note(&g_cheat_keep, player, player_spawns((const uint8_t *)player),
-                           field_off == PLAYER_NOCLIP_OFF ? 1 : 0, bit, on);
+                           field_off == SH_PLAYER_NOCLIP_OFF ? 1 : 0, bit, on);
     if (ok)
         sh_printf("%s %s\n", label, on ? "ON" : "OFF");
     else
         sh_printf("%s: player cheat-flags unreadable (offset may be wrong on this build).\n", label);
 }
 
-void h_noclip(idCmdArgs *a)         { (void)a; cheat_toggle(PLAYER_NOCLIP_OFF,      CHEAT_BIT_NOCLIP,     "noClip"); }
+void h_noclip(idCmdArgs *a)         { (void)a; cheat_toggle(SH_PLAYER_NOCLIP_OFF,   SH_PLAYER_NOCLIP_BIT, "noClip"); }
 void h_infinitehealth(idCmdArgs *a) { (void)a; cheat_toggle(PLAYER_CHEAT_FLAGS_OFF, CHEAT_BIT_INFHEALTH,  "infiniteHealth"); }
 void h_noplayerdeath(idCmdArgs *a)  { (void)a; cheat_toggle(PLAYER_CHEAT_FLAGS_OFF, CHEAT_BIT_NOPLYDEATH, "noPlayerDeath"); }
 void h_noplayerkill(idCmdArgs *a)   { (void)a; cheat_toggle(PLAYER_CHEAT_FLAGS_OFF, CHEAT_BIT_NOPLYKILL,  "noPlayerKill"); }

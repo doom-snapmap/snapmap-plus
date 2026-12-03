@@ -313,8 +313,13 @@ int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char
 #define SH_PLAYER_PERK_COMP_OFF          0x45B80u
 #define SH_PLAYER_VT_IS_INCAP            0x0178u
 #define SH_PLAYER_VT_IS_DEAD             0x06C8u
+/* (weapon, player): stamps the select time and puts the weapon back in fire mode 0. */
 #define SH_WEAPON_VT_ON_SELECT           0x0270u
-#define SH_WEAPON_VT_ON_DESELECT         0x04F0u
+/* (weapon, fire mode 0 or 1) -> the ammo item the weapon holds for that mode. The next slot, 0x3F8, holds the same
+ * function in every weapon class. */
+#define SH_WEAPON_VT_AMMO_ITEM           0x03F0u
+/* (weapon, zoomed): sets bit 0 of SH_WEAPON_ZOOMED_OFF. */
+#define SH_WEAPON_VT_SET_ZOOMED          0x04F0u
 #define SH_DECL_AMMO_SHARED_POOL_OFF     0x0338u
 #define SH_DECL_WEAPON_USE_INTRO_OFF     0x0628u
 #define SH_PERK_COMP_AVAIL_LIST_OFF      0x0028u

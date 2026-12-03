@@ -70,11 +70,12 @@ typedef struct sh_script_player_engine {
     int (*get_water_level)(void *player, float *out);
     int (*set_water_level)(void *player, float level);
     int (*get_move_type)(void *player, int *out);
-    int (*set_move_type)(void *player, int mode);
+    /* The game works the movement mode out again on every movement update; noclip is the one input to that a
+     * script holds. */
+    int (*set_noclip)(void *player, int on);
     int (*is_crouching)(void *player, int *out);
     int (*is_on_ground)(void *player, int *out);
     int (*get_view_angles)(void *player, float out[3]);
-    int (*set_view_angles)(void *player, const float ang[3]);
     /* Native 3P clip playback, root-motion & decoupled body yaw (Phase 4 P1). */
     int (*play_3p_anim)(void *player, const sh_player_3p_anim_opts *opts);
     int (*stop_3p_anim)(void *player, float blend_out_sec);
@@ -152,7 +153,13 @@ extern const sig_entry SH_PLAYER_SIGNATURES[];
 #define SH_3P_FLAG_CLIP_TRACE               0x04u
 #define SH_3P_FLAG_SKIP_ONE_FRAME           0x08u
 
-/* Verified build 13954591 idPhysics_Player offsets (both renderers). */
+/* The engine's pmtype_t values a script may ask for; the names of all twelve are k_move_types. */
+#define SH_MOVE_TYPE_NORMAL             0
+#define SH_MOVE_TYPE_NOCLIP             4
+
+/* Verified build 13954591 idPhysics_Player offsets (both renderers). The movement type and the view angles are
+ * what the player's last movement update put there: it sets both on every pass, the type from the player's state
+ * and the angles from the player controller. */
 #define SH_PHYS_GRAVITY_VEC_OFF         0x44u
 #define SH_PHYS_WATER_LEVEL_OFF         0x94u
 #define SH_PHYS_ORIGIN_OFF              0x1AB8u

@@ -403,7 +403,7 @@ static void check_image(const char *path)
         memcpy(&flags_off, fn + 0x14, 4);
         CHECK(flags_off == SH_PLAYER_ZOOM_FLAGS_OFF);
     }
-    /* Verify idPlayer IsIncapacitated (+0x178) & IsDead (+0x6C8) and idWeapon GetAmmoItem (+0x3F0/+0x3F8) */
+    /* Verify idPlayer IsIncapacitated (+0x178) & IsDead (+0x6C8) and idWeapon's ammo item, zoom and select slots */
     {
         IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
         uint64_t image_base = nt->OptionalHeader.ImageBase;
@@ -412,11 +412,33 @@ static void check_image(const char *path)
         uint64_t incap_va = 0, dead_va = 0, ammo0_va = 0, ammo1_va = 0;
         memcpy(&incap_va, base + ply_vt + SH_PLAYER_VT_IS_INCAP, 8);
         memcpy(&dead_va,  base + ply_vt + SH_PLAYER_VT_IS_DEAD,  8);
-        memcpy(&ammo0_va, base + wep_vt + 0x3F0u, 8);
-        memcpy(&ammo1_va, base + wep_vt + 0x3F8u, 8);
+        memcpy(&ammo0_va, base + wep_vt + SH_WEAPON_VT_AMMO_ITEM, 8);
+        memcpy(&ammo1_va, base + wep_vt + SH_WEAPON_VT_AMMO_ITEM + 8u, 8);
         CHECK(incap_va == image_base + (vk ? 0xDD7B80u : 0xDD7150u));
         CHECK(dead_va  == image_base + (vk ? 0xDD7790u : 0xDD6D40u));
         CHECK(ammo0_va == ammo1_va && ammo0_va == image_base + (vk ? 0xF11720u : 0xF10BD0u));
+        /* The zoom slot writes its argument to bit 0 of the zoomed byte; the select slot puts the weapon in fire
+         * mode 0. */
+        {
+            uint64_t zoom_va = 0, select_va = 0;
+            const uint8_t *zoom, *sel;
+            uint32_t off = 0, value = 1;
+            int k, found = 0;
+            memcpy(&zoom_va, base + wep_vt + SH_WEAPON_VT_SET_ZOOMED, 8);
+            memcpy(&select_va, base + wep_vt + SH_WEAPON_VT_ON_SELECT, 8);
+            zoom = base + (zoom_va - image_base);
+            sel = base + (select_va - image_base);
+            CHECK(zoom[0] == 0x80 && zoom[1] == 0xA1 && zoom[6] == 0xFE);
+            memcpy(&off, zoom + 2, 4);
+            CHECK(off == SH_WEAPON_ZOOMED_OFF);
+            for (k = 0; k < 0x60 && !found; k++) {
+                if (sel[k] != 0xC7 || sel[k + 1] != 0x83) continue;
+                memcpy(&off, sel + k + 2, 4);
+                memcpy(&value, sel + k + 6, 4);
+                found = off == SH_WEAPON_FIRE_MODE_OFF && value == 0;
+            }
+            CHECK(found);
+        }
     }
 
     free(base);

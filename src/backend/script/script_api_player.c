@@ -11,6 +11,7 @@
 
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
+#include "../cheatkeep.h"
 #include "../hook.h"
 #include "script_api_reflect.h"
 #endif
@@ -136,6 +137,8 @@ void sh_script_player_set_engine(const sh_script_player_engine *engine)
                                       engine ? engine->set_velocity : NULL);
 }
 
+/* Every member of the engine's usercmdButton_t (it names some bits twice or three times), and the product's
+ * plain names for five of them: PRIMARY, MELEE, SECONDARY, RELOAD, EQUIPMENT. */
 static const struct { const char *name; uint32_t bit; } k_buttons[] = {
     { "ATTACK1",       0x00000001u }, { "PRIMARY",       0x00000001u },
     { "ATTACK2",       0x00000002u }, { "MELEE",         0x00000002u },
@@ -145,6 +148,7 @@ static const struct { const char *name; uint32_t bit; } k_buttons[] = {
     { "SPRINT",        0x00000020u }, { "OBJECTIVES",    0x00000020u },
     { "CHANGEWEAPON",  0x00000040u },
     { "RELOAD",        0x00000080u }, { "WEAP_RELOAD",   0x00000080u },
+    { "MP_SCOREBOARD", 0x00000080u },
     { "WEAP_NEXT",     0x00000100u },
     { "WEAP_PREV",     0x00000200u },
     { "WEAP_0",        0x00000400u }, { "WEAP_1",        0x00000800u },
@@ -155,8 +159,16 @@ static const struct { const char *name; uint32_t bit; } k_buttons[] = {
     { "SUPERMETER",    0x00100000u },
     { "WALK",          0x00200000u },
     { "QUICK_USE",     0x00400000u }, { "EQUIPMENT",     0x00400000u },
-    { "TAUNT_0",       0x00800000u }, { "TAUNT_1",       0x01000000u },
-    { "TAUNT_2",       0x02000000u },
+    { "QUICK_0",       0x00800000u }, { "TAUNT_0",       0x00800000u },
+    { "QUICK_1",       0x01000000u }, { "TAUNT_1",       0x01000000u },
+    { "QUICK_2",       0x02000000u }, { "TAUNT_2",       0x02000000u },
+    { "QUICK_3",       0x04000000u }, { "TAUNT_3",       0x04000000u },
+    { "WEAP_SIDEARM",  0x04000000u },
+    { "NEXT_QUICK_ITEM",  0x08000000u },
+    { "PREV_QUICK_ITEM",  0x10000000u },
+    { "INVENTORY",        0x20000000u },
+    { "ACTIVATE_ABILITY", 0x40000000u },
+    { "MOVEUP",           0x80000000u },
 };
 
 uint32_t sh_script_player_button_bit(const char *name)
@@ -280,7 +292,9 @@ static int l_set_move_type(lua_State *L)
     int mode = sh_script_player_move_type_id(name);
     if (mode < 0)
         sh_script_refuse(L, "\"set_move_type\" does not know movement mode \"%s\"", name);
-    lua_pushboolean(L, (ply && g_pe && g_pe->set_move_type) ? g_pe->set_move_type(ply, mode) : 0);
+    /* Every other mode is the game's own choice from the player's state. */
+    if (mode != SH_MOVE_TYPE_NORMAL && mode != SH_MOVE_TYPE_NOCLIP) { lua_pushboolean(L, 0); return 1; }
+    lua_pushboolean(L, (ply && g_pe && g_pe->set_noclip) ? g_pe->set_noclip(ply, mode == SH_MOVE_TYPE_NOCLIP) : 0);
     return 1;
 }
 
@@ -330,7 +344,12 @@ static int l_set_view_angles(lua_State *L)
         a[1] = (float)sh_script_api_check_number(L, 3, "set_view_angles", "yaw");
         a[2] = lua_isnoneornil(L, 4) ? 0.0f : (float)sh_script_api_check_number(L, 4, "set_view_angles", "roll");
     }
-    lua_pushboolean(L, (ply && g_pe && g_pe->set_view_angles) ? g_pe->set_view_angles(ply, a) : 0);
+    /* The game's own setViewAngles turns the player controller, which every movement update takes the view from. */
+    {
+        sh_script_earg angles = sh_script_earg_vec(a);
+        angles.type = 'a';
+        lua_pushboolean(L, ply ? sh_script_api_event(ply, "setViewAngles", &angles, 1, NULL) : 0);
+    }
     return 1;
 }
 
@@ -1031,12 +1050,16 @@ static int pe_get_move_type(void *player, int *out)
     __except (av_only(GetExceptionCode())) { return 0; }
 }
 
-static int pe_set_move_type(void *player, int mode)
+/* The bit the noClip command toggles; the player's next movement update turns it into the movement type. */
+static int pe_set_noclip(void *player, int on)
 {
-    uint8_t *phys = phys_of(player);
-    if (!phys) return 0;
-    __try { *(int *)(phys + SH_PHYS_MOVE_TYPE_OFF) = mode; return 1; }
-    __except (av_only(GetExceptionCode())) { return 0; }
+    uint8_t *flags = (uint8_t *)player + SH_PLAYER_NOCLIP_OFF;
+    if (!player) return 0;
+    __try {
+        if (on) *flags |= SH_PLAYER_NOCLIP_BIT;
+        else *flags &= (uint8_t)~SH_PLAYER_NOCLIP_BIT;
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
 }
 
 static int pe_is_crouching(void *player, int *out)
@@ -1063,6 +1086,7 @@ static int pe_get_view_angles(void *player, float out[3])
     __except (av_only(GetExceptionCode())) { return 0; }
 }
 
+/* Writes the physics object's copy only: enough to put back what a call changed within one movement update. */
 static int pe_set_view_angles(void *player, const float ang[3])
 {
     uint8_t *phys = phys_of(player);
@@ -1563,9 +1587,9 @@ static const sh_script_player_engine k_player_engine = {
     pe_add_impulse, pe_set_velocity, pe_get_velocity,
     pe_set_gravity_vec, pe_set_gravity_scale, pe_get_gravity,
     pe_get_water_level, pe_set_water_level,
-    pe_get_move_type, pe_set_move_type,
+    pe_get_move_type, pe_set_noclip,
     pe_is_crouching, pe_is_on_ground,
-    pe_get_view_angles, pe_set_view_angles,
+    pe_get_view_angles,
     pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
     pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p
 };

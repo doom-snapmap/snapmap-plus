@@ -497,11 +497,11 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `ply:water_level()` | `number` | server | none | Returns how deep the player is in water. |
 | `ply:set_water_level(level)` | `boolean` | server | entity | Sets how deep the player is in water; above 0.425 the player swims and above 0.74 dives. |
 | `ply:move_type()` | `string\|nil` | server | none | Returns the player's movement mode. |
-| `ply:set_move_type(mode)` | `boolean` | server | entity | Sets the player's movement mode; an unknown mode name raises an error. |
+| `ply:set_move_type(mode)` | `boolean` | server | entity | Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error. |
 | `ply:is_crouching()` | `boolean` | server | none | Returns true while the player is crouching. |
 | `ply:is_on_ground()` | `boolean` | server | none | Returns true while the player is standing on the ground. |
 | `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
-| `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees. |
+| `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event. |
 | `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
 | `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
 | `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |

@@ -147,7 +147,6 @@ static int p_add_imp(void *e, const float v[3])
     return 1;
 }
 static int p_get_ang(void *e, float o[3]) { memcpy(o, ((fake_ent *)e)->ang, 12); return 1; }
-static int p_set_ang(void *e, const float v[3]) { memcpy(((fake_ent *)e)->ang, v, 12); return 1; }
 static int p_on_ground(void *e, int *out) { (void)e; *out = 1; return 1; }
 
 static int p_play_3p(void *e, const sh_player_3p_anim_opts *opts)
@@ -533,7 +532,7 @@ int main(void)
 
     memset(&peng, 0, sizeof peng);
     peng.get_velocity = p_get_vel; peng.set_velocity = p_set_vel; peng.add_impulse = p_add_imp;
-    peng.get_view_angles = p_get_ang; peng.set_view_angles = p_set_ang;
+    peng.get_view_angles = p_get_ang;
     peng.is_on_ground = p_on_ground;
     peng.play_3p_anim = p_play_3p; peng.stop_3p_anim = p_stop_3p;
     peng.get_3p_anim_state = p_get_3p_state;

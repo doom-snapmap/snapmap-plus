@@ -46,31 +46,6 @@
 
 local M = {}
 
-local BUTTON_BITS = {
-    ATTACK1      = 0x00000001, PRIMARY    = 0x00000001,
-    ATTACK2      = 0x00000002, MELEE      = 0x00000002,
-    ALTFIRE      = 0x00000004, SECONDARY  = 0x00000004,
-    USE          = 0x00000008,
-    ZOOM         = 0x00000010,
-    SPRINT       = 0x00000020, OBJECTIVES = 0x00000020,
-    CHANGEWEAPON = 0x00000040,
-    RELOAD       = 0x00000080, WEAP_RELOAD = 0x00000080,
-    WEAP_NEXT    = 0x00000100,
-    WEAP_PREV    = 0x00000200,
-    SUPERMETER   = 0x00100000,
-    WALK         = 0x00200000,
-    QUICK_USE    = 0x00400000, EQUIPMENT  = 0x00400000,
-}
-
-local function resolve_button_mask(v, fallback)
-    if type(v) == "number" then return math.floor(v) end
-    if type(v) == "string" and v ~= "" then
-        local up = v:upper():gsub("^BUTTON_", "")
-        if BUTTON_BITS[up] then return BUTTON_BITS[up] end
-    end
-    return fallback
-end
-
 local function clamp01(v)
     if v < 0 then return 0 end
     if v > 1 then return 1 end
@@ -224,8 +199,9 @@ function M.register(def_name, spec)
 
     local base_cooldown = tonumber(spec.cooldown) or 0
     local base_alt_cooldown = tonumber(spec.alt_cooldown) or base_cooldown
-    local alt_mask = resolve_button_mask(spec.alt_button, 4) -- BUTTON_ALTFIRE / SECONDARY
-    local swap_mask = resolve_button_mask(spec.mod_swap_button, 0)
+    -- A button is a name or a bitmask, as cmd:held takes it; the input frame resolves it.
+    local alt_button = spec.alt_button or "ALTFIRE"
+    local swap_button = spec.mod_swap_button
     local swap_cooldown = tonumber(spec.mod_swap_cooldown) or 0.25
     local suppress_mod_swap = (spec.suppress_mod_swap ~= false)
     local prev_swap_down = false
@@ -599,7 +575,7 @@ function M.register(def_name, spec)
 
     -- Secondary / alt-fire, charge button, and mod-swap input
     local has_secondary = (not client_only) and ((spec.secondary_fire ~= nil) or (spec.alt_fire ~= nil) or
-                          (spec.charge_rate ~= nil) or (mods ~= nil and swap_mask ~= 0))
+                          (spec.charge_rate ~= nil) or (mods ~= nil and swap_button ~= nil))
     if not client_only and not has_secondary and mods then
         for i = 1, #mods do
             if mods[i].secondary_fire ~= nil or mods[i].alt_fire ~= nil or mods[i].charge_rate ~= nil then
@@ -615,13 +591,12 @@ function M.register(def_name, spec)
                 prev_swap_down = false
                 return
             end
-            local buttons = cmd.buttons or 0
-            local alt_down = (alt_mask ~= 0) and ((buttons & alt_mask) ~= 0)
+            local alt_down = cmd:held(alt_button)
             tick_meters_from_clock(alt_down)
 
             -- Rising-edge weapon-mod swap button
-            if mods and swap_mask ~= 0 then
-                local swap_down = (buttons & swap_mask) ~= 0
+            if mods and swap_button ~= nil then
+                local swap_down = cmd:held(swap_button)
                 if swap_down and not prev_swap_down then
                     local t = (type(now) == "function") and now() or 0
                     if swap_cooldown <= 0 or (t - last_mod_swap) >= swap_cooldown then
@@ -631,7 +606,7 @@ function M.register(def_name, spec)
                 end
                 prev_swap_down = swap_down
                 if swap_down and suppress_mod_swap then
-                    cmd.buttons = (cmd.buttons or 0) & (~swap_mask)
+                    cmd:clear_button(swap_button)
                 end
             end
 
@@ -647,7 +622,7 @@ function M.register(def_name, spec)
                     alt_fn(ply, active, cmd, handle)
                 end
                 if spec.suppress_alt or (mod and mod.suppress_alt) then
-                    cmd.buttons = (cmd.buttons or 0) & (~alt_mask)
+                    cmd:clear_button(alt_button)
                 end
             end
         end)

@@ -39,6 +39,11 @@ int sh_cheat_keep_poll(sh_cheat_keep *k, int in_play, sh_cheat_keep_spawns_fn sp
 #define SH_PLAYER_CHEAT_FLAGS_OFF 0x45ea8u
 #define SH_PLAYER_CHEAT_NOTARGET  0x20u
 
+/* idPlayer's noclip bit, in a byte of its own. The player's movement update reads it on every pass and puts the
+ * physics in PM_NOCLIP while it is set. */
+#define SH_PLAYER_NOCLIP_OFF      0x0ce46u
+#define SH_PLAYER_NOCLIP_BIT      0x04u
+
 /* The engine's target queries (VK FUN_1407E7670 and FUN_1409CFBC0) refuse a player whose noTarget bit is set
  * (player+0x45EA8 & 0x20), while the AI's enemy field may still hold that player from the encounter's spawn; a
  * script reading the enemy field must treat that player as no enemy (ai:enemy, script_api_ai.c). */

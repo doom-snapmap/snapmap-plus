@@ -531,10 +531,10 @@ function Player:set_water_level(level) end
 ---@return string|nil # The movement mode name, such as "normal" or "noclip"; nil when it cannot be read.
 function Player:move_type() end
 
----Sets the player's movement mode; an unknown mode name raises an error.
+---Puts the player in noclip or back in normal movement, from the game's next movement update on; an unknown mode name raises an error.
 ---Realm: server. Leaves behind: entity.
----@param mode string One of normal, dead, spectator, freeze, noclip, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush or photomode; case does not matter and a PM_ prefix is allowed.
----@return boolean # True when the mode was set.
+---@param mode string normal or noclip; case does not matter and a PM_ prefix is allowed. The game chooses every other mode itself from the player's state (dead, spectator, freeze, vehicle_noclip, explicit, antigravity, frozen, hover, ground_rush, photomode).
+---@return boolean # True when the mode was set; false for a mode only the game chooses.
 function Player:set_move_type(mode) end
 
 ---Returns true while the player is crouching.
@@ -552,12 +552,12 @@ function Player:is_on_ground() end
 ---@return Angles|nil # The view angles in degrees; nil when they cannot be read.
 function Player:view_angles() end
 
----Turns the player's view to the given angles, in degrees.
+---Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event.
 ---Realm: server. Leaves behind: entity.
 ---@param pitch number|Angles Degrees; or pass one angles table with pitch, yaw and roll and leave out the other arguments.
 ---@param yaw? number Degrees.
 ---@param roll? number Degrees; 0 when left out.
----@return boolean # True when the angles were set.
+---@return boolean # True when the game took the angles.
 function Player:set_view_angles(pitch, yaw, roll) end
 
 ---Reads the player's gravity vector and scale, or sets it when given an argument.
@@ -665,7 +665,7 @@ function Player:weapon_set_submesh(mesh_name, visible, slot) end
 
 ---Reads clip or reserve ammo on the player's equipped weapon or inventory.
 ---Realm: server. Leaves behind: none.
----@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, reads the equipped weapon's active ammo.
+---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" reads the same ammo without that fallback.
 ---@return integer|nil count # The current ammo count, or nil when unavailable.
 ---@return integer|nil max_count # Effective capacity for a separate magazine, or the maximum of the requested ammo item.
 ---@return integer|nil reserve # The reserve pool count for the active weapon when distinct from the clip, or the same count.
@@ -681,7 +681,7 @@ function Player:weapon_magazine() end
 ---Writes clip or reserve ammo on the player's equipped weapon or inventory. A separate magazine is limited to its effective capacity. Writing its reserve leaves the magazine count alone.
 ---Realm: server. Leaves behind: entity.
 ---@param amount integer The new non-negative ammo count.
----@param ammo_name? string Optional "clip", "reserve", or an ammo decl name; when left out, writes the equipped weapon's active ammo.
+---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, writes the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" writes the same ammo without that fallback.
 ---@return boolean # True when the ammo count was updated.
 function Player:set_weapon_ammo(amount, ammo_name) end
 
@@ -1915,7 +1915,7 @@ local UserCmd = {}
 
 ---Returns true when the button is held in this frame's input.
 ---Realm: server. Leaves behind: none.
----@param button string|integer A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, TAUNT_0 to TAUNT_2; case does not matter, BUTTON_ prefix allowed) or a bitmask.
+---@param button string|integer A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, QUICK_0 to QUICK_3 (the engine also names them TAUNT_0 to TAUNT_3, and QUICK_3 WEAP_SIDEARM), NEXT_QUICK_ITEM, PREV_QUICK_ITEM, INVENTORY, ACTIVATE_ABILITY, MOVEUP; case does not matter, BUTTON_ prefix allowed) or a bitmask.
 ---@return boolean # True when any of the button's bits is held.
 function UserCmd:held(button) end
 
