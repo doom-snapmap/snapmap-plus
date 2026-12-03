@@ -1761,13 +1761,16 @@ var modsTab = (function () {
       host.appendChild(head);
       var body = el('div', 'mf-body');
       var tree = el('div', 'mf-tree');
+      var filterWrap = el('div', 'search-field mf-filter-wrap');
+      filterWrap.appendChild(icon('search'));
       var input = el('input', 'mf-filter');
       input.type = 'text';
       input.value = fm.filter;
       input.setAttribute('placeholder', 'Filter files...');
       input.setAttribute('aria-label', 'Filter files');
       input.addEventListener('input', function () { fm.filter = str(input.value); renderFileTree(); });
-      tree.appendChild(input);
+      filterWrap.appendChild(input);
+      tree.appendChild(filterWrap);
       fm.list = el('div', 'mf-list list');
       fm.list.setAttribute('role', 'tree');
       fm.list.setAttribute('aria-label', 'Files of ' + t.name);

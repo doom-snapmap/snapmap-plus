@@ -36,7 +36,7 @@ function host() {
   const srcMenu = root.querySelector('[data-ab="srcMenu"]');
   srcMenu.hidden = true;
   const buttons = ['all','snapmap','campaign'].map(src => {
-    const b = element(); b.dataset.src = src; b.closest = () => b; return b;
+    const b = element(); b.dataset.src = src; b.closest = s => s === '[data-src]' ? b : null; return b;
   });
   srcMenu.querySelectorAll = () => buttons;
   return root;
@@ -84,7 +84,13 @@ function source(m, src) {
   const menu = m.el('srcMenu');
   menu.events.click({target:menu.querySelectorAll().find(b => b.dataset.src === src)});
 }
-function xplat(m, on) { m.el('xplat').checked = on; m.el('xplat').events.change(); }
+function xplat(m, on) {
+  if (!!m.xplat === !!on) return;
+  const menu = m.el('srcMenu');
+  const xp = m.el('xplat');
+  xp.closest = s => s === '[data-ab="xplat"]' ? xp : null;
+  menu.events.click({target: xp});
+}
 function matches(m, on) { m.el('matches').checked = on; m.el('matches').events.change(); }
 function categories(m) { return Array.from(m.rows.filter(r => r.kind === 'category'), r => r.type); }
 function search(m, value) { m.el('q').value = value; m.el('q').events.input(); }
@@ -218,13 +224,15 @@ clickRow(modal,modal.rows.find(r => r.parent && r.parent.type === 'pinned'),'[da
 assert.equal(JSON.parse(drain().find(m => m.cmd === 'pinsSave').doc).pins.length,0);
 assert(modal.el('tree').innerHTML.includes('No favorites yet.'));
 xplat(tab,true);
-assert(tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => b.disabled));
+assert(!tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => b.disabled));
+assert.equal(tab.el('xplat').attrs['aria-checked'], 'true');
 assert.equal(tab.rows.filter(r => r.kind === 'category').length, 2);
 assert(tab.el('tree').innerHTML.includes('>' + sandbox.AB_XPLAT_NAMES.length + '</span>'));
 assert.equal(sandbox.AB_XPLAT_NAMES.length, 224);
 search(tab,'textures/templar');
 assert(tab.rows.some(r => r.kind === 'file') && tab.rows.every(r => r.kind !== 'file' || r.type === 'material'));
 xplat(tab,false); search(tab,''); assert(!tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => !b.disabled));
+assert.equal(tab.el('xplat').attrs['aria-checked'], 'false');
 tab.el('srcBtn').events.click();
 assert.equal(tab.el('srcMenu').hidden, false);
 source(tab,'campaign');
