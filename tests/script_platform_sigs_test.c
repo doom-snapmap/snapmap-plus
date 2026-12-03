@@ -152,6 +152,34 @@ static void check_image(const char *path)
         CHECK(entry[SH_WEAP_SWITCH_EMPTY_CALL_OFF] == 0xe8 && (flags & SH_X64_BRANCH_REL));
     }
     check_clean_detour(base, r_weap[SH_WEAP_SIG_RELOAD_FOR_MODE], SH_WEAP_RELOAD_STOLEN, "WeaponReloadForFireMode");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO], SH_WEAP_HUD_UPDATE_STOLEN, "PlayerHudUpdateHudInfo");
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP], SH_WEAP_QUICK_FLIP_STOLEN, "WeaponSelectQuickFlip");
+    if (r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP]) {
+        const uint8_t *qf = base + r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP];
+        int32_t d_sel = 0;
+        uint32_t sel_rva;
+        CHECK(qf[SH_WEAP_QF_GET_HANDLER_CALL_OFF] == 0xE8);
+        CHECK(qf[SH_WEAP_QF_GET_PLAYER_CALL_OFF] == 0xE8);
+        CHECK(qf[SH_WEAP_QF_DEADZONE_LOAD_OFF] == 0xF3 && qf[SH_WEAP_QF_DEADZONE_LOAD_OFF + 1] == 0x0F &&
+              qf[SH_WEAP_QF_DEADZONE_LOAD_OFF + 2] == 0x10 && qf[SH_WEAP_QF_DEADZONE_LOAD_OFF + 3] == 0x1D);
+        CHECK(qf[SH_WEAP_QF_GET_WEDGE_CALL_OFF] == 0xE8);
+        CHECK(qf[SH_WEAP_QF_SELECT_DECL_CALL_OFF] == 0xE8);
+        memcpy(&d_sel, qf + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 1, sizeof d_sel);
+        sel_rva = (uint32_t)(r_weap[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP] + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 5 + d_sel);
+        CHECK(sel_rva == (vk ? 0xE446A0u : 0xE43B80u));
+    }
+    if (r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT]) {
+        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT];
+        unsigned flags = 0;
+        int32_t d_call = 0;
+        uint32_t tgt_rva;
+        CHECK(sh_x64_stolen_boundary(entry, 64, 14, 48, &flags) == SH_WEAP_AMMO_MAX_STOLEN);
+        CHECK(entry[SH_WEAP_AMMO_MAX_CALL_OFF] == 0xE8 && (flags & SH_X64_BRANCH_REL));
+        CHECK((flags & (SH_X64_RIP_RELATIVE | SH_X64_LEAVES)) == 0);
+        memcpy(&d_call, entry + SH_WEAP_AMMO_MAX_CALL_OFF + 1, sizeof d_call);
+        tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT] + SH_WEAP_AMMO_MAX_CALL_OFF + 5 + d_call);
+        CHECK(tgt_rva == (vk ? 0xEF3F60u : 0xEF33E0u));
+    }
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");

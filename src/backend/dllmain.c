@@ -83,6 +83,7 @@
 #include "encounter_spawn.h"
 #include "ribbonmotion.h"
 #include "kill_score.h"
+#include "weapon_family.h"
 #include "sync_clock.h"
 #include "phase_sync.h"
 #include "pose_driver.h"
@@ -394,9 +395,12 @@ static void install_features(const sig_result *results, size_t db)
          SH_FEATURE_PREFABS, NULL, NULL);
     /* The tile's decl text is served by the override provider; the palette
      * build registers it before the first editor entry. */
-    if (overrides_installed)
+    if (overrides_installed) {
         need(sh_timeline_tile_install(results, db, g_doom_base), "the editor palette cannot be extended",
              SH_FEATURE_TIMELINES, NULL, NULL);
+        /* Extended snapWeaponFamily IDs (1..16383) in editor palette & loadout pickers. */
+        (void)sh_weapon_family_install(g_doom_base);
+    }
     sh_budget_table_install(results, db);
     if (grid_installed)
         need(sh_grid_editor_install(results, db, sh_grid_native_read, sh_grid_native_apply),

@@ -78,6 +78,8 @@ typedef struct sh_weapon_ammo_info {
 } sh_weapon_ammo_info;
 
 typedef void *(*sh_weapon_find_item_fn)(void *inventory, const void *decl);
+typedef void *(*sh_weapon_inv_get_item_fn)(void *inventory, int index);
+typedef int (*sh_weapon_is_weapon_fn)(void *item);
 typedef int (*sh_weapon_clip_size_fn)(void *weapon, int mode);
 
 /* Bound a newly granted weapon's independent clip items to their native effective
@@ -88,6 +90,32 @@ void sh_weapon_finish_acquisition(void *before, void *weapon, void *inventory,
 typedef void (*sh_weapon_reload_fn)(void *weapon, int mode, void *inventory);
 typedef int (*sh_weapon_reload_amount_fn)(void *weapon);
 typedef int (*sh_weapon_authored_pair_fn)(const void *weapon_decl, const void *ammo_decl);
+
+/* Exact 0x20-byte layout of idHudWeaponSelectorInfo::weaponData_t (build 13954591, VK & GL). */
+typedef struct sh_wheel_slot {
+    int32_t     ammo_count;   /* +0x00 */
+    uint32_t    pad04;        /* +0x04 */
+    const void *weapon_decl;  /* +0x08 */
+    const void *master_decl;  /* +0x10 */
+    uint8_t     uses_ammo;    /* +0x18 */
+    uint8_t     low_ammo;     /* +0x19 */
+    uint8_t     out_of_ammo;  /* +0x1a */
+    uint8_t     owned;        /* +0x1b */
+    uint32_t    pad1c;        /* +0x1c */
+} sh_wheel_slot;
+
+/* Pure weapon-wheel helpers (Bug 1: custom weapons on wheel & gamepad QuickFlip). */
+int sh_weapon_wheel_alloc_slot(const sh_wheel_slot *slots, int *num_weapons, const void *weapon_decl);
+int sh_weapon_wheel_compute_ammo(int uses_ammo, int has_clip, int no_ammo_cache,
+                                 int clip_count, int reserve_count,
+                                 int low_warn_count, int hide_warnings,
+                                 uint8_t *out_low, uint8_t *out_empty);
+const void *sh_weapon_wheel_resolve_wedge(const sh_wheel_slot *slots, int num_weapons, int page, int wedge);
+
+/* Pure idAmmoItem::GetMaxCount cap helper (Bug 2: private magazine clip vs reserve stack). */
+int sh_weapon_ammo_clip_max_count(void *item, int native_max, void *inventory, int inv_count,
+                                  sh_weapon_inv_get_item_fn get_item, sh_weapon_is_weapon_fn is_weapon,
+                                  sh_weapon_clip_size_fn clip_size, sh_weapon_authored_pair_fn authored_pair);
 
 typedef struct {
     const void *decl;
@@ -278,6 +306,9 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_WEB_SUBWEB_INDEX,
     SH_WEAP_SIG_WEB_STATE_INDEX,
     SH_WEAP_SIG_WEB_NODE_INDEX,
+    SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO,
+    SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP,
+    SH_WEAP_SIG_AMMO_GET_MAX_COUNT,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -328,6 +359,17 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_RELOAD_STOLEN            15
 #define SH_WEAP_HANDS_CAN_ZOOM_STOLEN    16
 #define SH_WEAP_APPLY_CUSTOM_STOLEN      15
+#define SH_WEAP_HUD_UPDATE_STOLEN        14
+#define SH_WEAP_QUICK_FLIP_STOLEN        14
+#define SH_WEAP_AMMO_MAX_STOLEN          14
+#define SH_WEAP_AMMO_MAX_CALL_OFF        9
+
+/* Verified QuickFlip internal call/data offsets (identical in VK 0xC5BD90 and GL 0xC5B680). */
+#define SH_WEAP_QF_GET_HANDLER_CALL_OFF  0x1Du
+#define SH_WEAP_QF_GET_PLAYER_CALL_OFF   0x3Au
+#define SH_WEAP_QF_DEADZONE_LOAD_OFF     0x47u
+#define SH_WEAP_QF_GET_WEDGE_CALL_OFF    0x5Bu
+#define SH_WEAP_QF_SELECT_DECL_CALL_OFF  0xCEu
 
 int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char *node,
                                 const char *decl_name, int looping, int blended, const char *zoom_state);
@@ -339,6 +381,22 @@ int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char
 #define SH_PLAYER_FORCE_INTRO_OFF        0x0CDF6u
 #define SH_PLAYER_ZOOM_FLAGS_OFF         0x0CE46u
 #define SH_PLAYER_HANDS_OFF              0x17078u
+#define SH_PLAYER_HUD_INFO_OFF           0x12EB8u
+#define SH_PLAYER_HUD_FLAGS_OFF          0x00340u
+#define SH_PLAYER_HUD_OWNER_OFF          0x00658u
+#define SH_HUD_WEAPON_SEL_SLOTS_OFF      0x002D0u
+#define SH_HUD_WEAPON_SEL_NUM_OFF        0x004D0u
+#define SH_HUD_WEAPON_SEL_SHOW_OFF       0x004D8u
+#define SH_HUD_WEAPON_SEL_MAX            16
+#define SH_MENU_WEAPON_SEL_PAGE_OFF      0x00260u
+#define SH_INV_ITEM_PENDING_DROP_OFF     0x00044u
+#define SH_AMMO_ITEM_OWNER_PTR_OFF       0x00080u
+#define SH_DECL_WEAPON_NO_CACHE_OFF      0x004B9u
+#define SH_DECL_WEAPON_HIDE_WARN_OFF     0x004BAu
+#define SH_DECL_WEAPON_SELECTABLE_OFF    0x0063Du
+#define SH_DECL_AMMO_LOW_WARN_OFF        0x004C0u
+#define SH_WEAPON_VT_IS_INFINITE_AMMO    0x003D8u
+#define SH_WEAPON_VT_USES_AMMO           0x003E8u
 #define SH_PLAYER_ZOOM_FRAC_OFF          0x1AAA0u
 #define SH_PLAYER_PERK_COMP_OFF          0x45B80u
 #define SH_PLAYER_VT_IS_INCAP            0x0178u

@@ -1547,24 +1547,28 @@ static int mr_wf_cmp(const void *a, const void *b)
     return _stricmp(x->authored, y->authored);
 }
 
-static unsigned mr_wf_preferred_bit(const char *s)
+static unsigned mr_wf_preferred_ext_id(const char *s)
 {
     size_t n = s ? strlen(s) : 0;
     unsigned long v;
+    unsigned id;
     if (!n || n >= 11 || strspn(s, "0123456789") < n) return 0;
     v = strtoul(s, NULL, 10);
-    if (v >= (1ul << SH_MR_WPN_BIT_FIRST) && v <= (1ul << SH_MR_WPN_BIT_LAST) && !(v & (v - 1)))
-        return (unsigned)v;
-    return 0;
+    if ((v & SH_MR_WPN_EXT_TAG) == 0u || (v & 0xFFFFu) != 0u || v > (unsigned long)SH_MR_WPN_EXT_VALUE(SH_MR_WPN_EXT_MAX))
+        return 0;
+    id = (unsigned)((v >> 16) & 0x3FFFu);
+    return (id >= SH_MR_WPN_EXT_MIN && id <= SH_MR_WPN_EXT_MAX) ? id : 0;
 }
 
 static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
 {
-    unsigned taken = 0;
+    unsigned taken[(SH_MR_WPN_EXT_MAX + 32u) / 32u];
+    unsigned next_free = SH_MR_WPN_EXT_MIN;
     int s, d, i;
     const char **from = NULL;
     unsigned *to = NULL;
     int ok = 0;
+    memset(taken, 0, sizeof taken);
     for (s = 0; s < n; ++s) {
         mr_wf_collect col;
         col.r = r;
@@ -1582,32 +1586,35 @@ static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
                   sizeof *r->weapon_families, mr_wf_cmp);
     }
     if (!r->nweapon_families) return 1;
-    /* Pass 1: let each family keep its authored power-of-two bit in 16..30 when free. */
+    /* Pass 1: preserve valid authored extended IDs SH_MR_WPN_EXT_VALUE(1..16383) when free. */
     for (i = 0; i < r->nweapon_families; ++i) {
-        unsigned pref = mr_wf_preferred_bit(r->weapon_families[i].authored);
-        if (pref && !(taken & pref)) {
-            r->weapon_families[i].bit = pref;
-            taken |= pref;
+        unsigned pref = mr_wf_preferred_ext_id(r->weapon_families[i].authored);
+        if (pref && !((taken[pref >> 5] >> (pref & 31u)) & 1u)) {
+            r->weapon_families[i].bit = SH_MR_WPN_EXT_VALUE(pref);
+            taken[pref >> 5] |= 1u << (pref & 31u);
         }
     }
-    /* Pass 2: assign lowest free bit in 16..30 for colliding or symbolic families. */
+    /* Pass 2: assign lowest free extended ID (1..16383) for legacy single-bit, symbolic, or colliding families. */
     for (i = 0; i < r->nweapon_families; ++i) {
         sh_mr_weapon_family *wf = &r->weapon_families[i];
-        int b;
         if (wf->bit) continue;
-        for (b = SH_MR_WPN_BIT_FIRST; b <= SH_MR_WPN_BIT_LAST && !wf->bit; ++b)
-            if (!(taken & (1u << b))) { wf->bit = 1u << b; taken |= wf->bit; }
-        if (!wf->bit) {
-            int span = SH_MR_WPN_BIT_LAST - SH_MR_WPN_BIT_FIRST + 1;
-            wf->bit = 1u << (SH_MR_WPN_BIT_FIRST + (i % span));
+        while (next_free <= SH_MR_WPN_EXT_MAX && ((taken[next_free >> 5] >> (next_free & 31u)) & 1u))
+            next_free++;
+        if (next_free <= SH_MR_WPN_EXT_MAX) {
+            wf->bit = SH_MR_WPN_EXT_VALUE(next_free);
+            taken[next_free >> 5] |= 1u << (next_free & 31u);
+            next_free++;
+        } else {
+            unsigned id = SH_MR_WPN_EXT_MIN + ((unsigned)i % SH_MR_WPN_EXT_MAX);
+            wf->bit = SH_MR_WPN_EXT_VALUE(id);
             wf->shared = 1;
-            mr_line(r, "weapon family: a map gives at most %d custom weapon families their own bit; %s's '%s' shares bit %u",
-                    span, src[wf->source].who ? src[wf->source].who : "mod", wf->authored, wf->bit);
+            mr_line(r, "weapon family: a map gives at most %u custom weapon families their own ID; %s's '%s' shares %u",
+                    SH_MR_WPN_EXT_MAX, src[wf->source].who ? src[wf->source].who : "mod", wf->authored, wf->bit);
         }
     }
     for (i = 0; i < r->nweapon_families; ++i) {
         const sh_mr_weapon_family *wf = &r->weapon_families[i];
-        mr_line(r, "weapon family: bit %u -> %s (authored %s%s)", wf->bit,
+        mr_line(r, "weapon family: id %u -> %s (authored %s%s)", wf->bit,
                 src[wf->source].who ? src[wf->source].who : "mod", wf->authored,
                 wf->shared ? ", shared" : "");
     }
@@ -1633,7 +1640,7 @@ static int mr_weapon_families(const sh_mr_source *src, int n, sh_mr_result *r)
             r->rewrites[r->nrewrites].id = src[s].decls[d].id;
             r->rewrites[r->nrewrites].text = tx;
             r->rewrites[r->nrewrites++].len = len;
-            mr_line(r, "weapon family: %s's %s %s served with assigned snapWeaponFamily bit",
+            mr_line(r, "weapon family: %s's %s %s served with assigned snapWeaponFamily ID",
                     src[s].who ? src[s].who : "mod",
                     kind == SH_MR_DECL_WEAPON_INSP ? "weapon inspector" : "weapon",
                     src[s].decls[d].name ? src[s].decls[d].name : "");

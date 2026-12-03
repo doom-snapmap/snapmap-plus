@@ -21,11 +21,18 @@
 #define SH_MR_BIT_FIRST 19   /* above SPAWN_AI_TYPE_ZOMBIE_UNWILLING, 1 << 18 */
 #define SH_MR_BIT_LAST  29   /* below SPAWN_AI_TYPE_ANY, 1 << 30 */
 
-/* Custom weapon family bits in snapWeaponFamily_t (ENUM_BITFIELD): bits 0..15 are stock WEAPON_FAMILY_*
- * (WEAPON_FAMILY_COMBAT_SHOTGUN 1 << 0 .. WEAPON_FAMILY_CHAINSAW 1 << 15); bits 16..30 are free and parse
- * natively from decimal integer strings ("65536" .. "1073741824"). */
+/* Custom weapon family IDs in snapWeaponFamily_t (ENUM_BITFIELD): bits 0..15 are stock WEAPON_FAMILY_*
+ * (WEAPON_FAMILY_COMBAT_SHOTGUN 1 << 0 .. WEAPON_FAMILY_CHAINSAW 1 << 15).
+ * Bit 30 (SH_MR_WPN_EXT_TAG) tags extended 14-bit custom family IDs in bits 16..29 (id = 1..16383):
+ * values 0x40010000 (1073807360) .. 0x7FFF0000 (2147418112) <= INT_MAX parse natively via engine atoi(),
+ * keep bits 0..15 zero for stock isolation, and match natively by exact == in Play. */
 #define SH_MR_WPN_BIT_FIRST 16
 #define SH_MR_WPN_BIT_LAST  30
+#define SH_MR_WPN_EXT_TAG   0x40000000u
+#define SH_MR_WPN_EXT_MIN   1u
+#define SH_MR_WPN_EXT_MAX   16383u
+#define SH_MR_WPN_EXT_VALUE(id) (SH_MR_WPN_EXT_TAG | ((unsigned)(id) << 16))
+#define SH_MR_WPN_IS_EXT(v) (((unsigned)(v) & SH_MR_WPN_EXT_TAG) != 0u && (unsigned)(v) != 0xFFFFFFFFu)
 
 /* The editor's weapon pickers grown from admitted weapon mods: Give/Take Weapon (inventoryDecl) and
  * Weapon Spawner (spawnerPair). */
@@ -142,8 +149,8 @@ typedef struct sh_mr_weapon {
 typedef struct sh_mr_weapon_family {
     int      source;
     char    *authored;         /* malloc'd authored custom family key or decimal number */
-    unsigned bit;              /* assigned bit in 1u << 16 .. 1u << 30 */
-    int      shared;           /* 1 when >15 custom families forced bit sharing */
+    unsigned bit;              /* assigned extended ID SH_MR_WPN_EXT_VALUE(1..16383) */
+    int      shared;           /* 1 when >16383 custom families forced ID sharing */
 } sh_mr_weapon_family;
 
 typedef struct sh_mr_result {

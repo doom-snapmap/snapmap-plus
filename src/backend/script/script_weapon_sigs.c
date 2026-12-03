@@ -133,5 +133,14 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "AnimWebLocalNode",
       "48 83 EC 08 4C 8B D2 66 41 83 F8 FF 7E 10 66 41 83 F9 FF",
       0x16e1b20u, 0x16e2530u },
+    { "PlayerHudUpdateHudInfo",
+      "48 89 4C 24 08 56 41 55 41 56 48 83 EC 60 4C 8D B1 50 06 00 00",
+      0xE02F10u, 0xE023D0u },
+    { "WeaponSelectQuickFlip",
+      "48 89 5C 24 10 56 48 83 EC 20 48 8B 41 18 48 8B F2 48 8B D9 48 85 C0 75 19",
+      0xC5BD90u, 0xC5B680u },
+    { "AmmoItemGetMaxCount",
+      "40 56 48 83 EC 30 48 8B F1 E8 ?? ?? ?? ?? 48 85 C0",
+      0xEF3D80u, 0xEF3200u },
     { NULL, NULL, 0, 0 }
 };

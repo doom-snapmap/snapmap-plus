@@ -181,6 +181,30 @@ uint32_t sh_script_player_button_bit(const char *name)
     return 0;
 }
 
+int sh_script_player_key_vk(const char *name)
+{
+    if (!name || !name[0]) return 0;
+    if (!_strnicmp(name, "KEY_", 4)) name += 4;
+    if (!_stricmp(name, "SHIFT"))    return 0x10; /* VK_SHIFT */
+    if (!_stricmp(name, "LSHIFT"))   return 0xA0; /* VK_LSHIFT */
+    if (!_stricmp(name, "RSHIFT"))   return 0xA1; /* VK_RSHIFT */
+    if (!_stricmp(name, "CTRL") || !_stricmp(name, "CONTROL")) return 0x11; /* VK_CONTROL */
+    if (!_stricmp(name, "LCTRL"))    return 0xA2; /* VK_LCONTROL */
+    if (!_stricmp(name, "RCTRL"))    return 0xA3; /* VK_RCONTROL */
+    if (!_stricmp(name, "ALT") || !_stricmp(name, "MENU")) return 0x12; /* VK_MENU */
+    if (!_stricmp(name, "LALT"))     return 0xA4; /* VK_LMENU */
+    if (!_stricmp(name, "RALT"))     return 0xA5; /* VK_RMENU */
+    if (!_stricmp(name, "CAPS") || !_stricmp(name, "CAPSLOCK")) return 0x14; /* VK_CAPITAL */
+    if (!_stricmp(name, "SPACE"))    return 0x20; /* VK_SPACE */
+    if (!_stricmp(name, "TAB"))      return 0x09; /* VK_TAB */
+    if (name[1] == '\0') {
+        unsigned char c = (unsigned char)name[0];
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return (int)c;
+    }
+    return 0;
+}
+
 static const char *const k_move_types[] = {
     "normal", "dead", "spectator", "freeze", "noclip", "vehicle_noclip",
     "explicit", "antigravity", "frozen", "hover", "ground_rush", "photomode"
@@ -701,6 +725,34 @@ static int cmd_clear_move(lua_State *L)
     lua_pushinteger(L, 0); lua_setfield(L, 1, "right");
     lua_pushinteger(L, 0); lua_setfield(L, 1, "up");
     return 0;
+}
+
+static int cmd_key_held(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 2);
+    int vk = sh_script_player_key_vk(name);
+    int held = 0;
+    if (!vk) sh_script_refuse(L, "\"cmd:key_held\" does not know key \"%s\"", name);
+#ifndef SH_SCRIPT_PURE
+    {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        if (pid == GetCurrentProcessId()) {
+            if (vk == 0x10) {
+                held = ((GetAsyncKeyState(0xA0) | GetAsyncKeyState(0xA1) | GetAsyncKeyState(0x10)) & 0x8000) != 0;
+            } else if (vk == 0x11) {
+                held = ((GetAsyncKeyState(0xA2) | GetAsyncKeyState(0xA3) | GetAsyncKeyState(0x11)) & 0x8000) != 0;
+            } else if (vk == 0x12) {
+                held = ((GetAsyncKeyState(0xA4) | GetAsyncKeyState(0xA5) | GetAsyncKeyState(0x12)) & 0x8000) != 0;
+            } else {
+                held = (GetAsyncKeyState(vk) & 0x8000) != 0;
+            }
+        }
+    }
+#endif
+    lua_pushboolean(L, held);
+    return 1;
 }
 
 #define SH_PLAYER_INPUT_MAX_SLOTS 16

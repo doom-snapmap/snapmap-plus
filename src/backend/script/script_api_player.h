@@ -100,6 +100,7 @@ void sh_script_player_yaw_quat(float yaw_deg, float quat_out[4]);
 
 /* Button name <-> usercmdButton_t bitmask conversion (pure, testable). */
 uint32_t sh_script_player_button_bit(const char *name);
+int      sh_script_player_key_vk(const char *name);
 int      sh_script_player_move_type_id(const char *name);
 const char *sh_script_player_move_type_name(int id);
 /* Pure dispatch helper for on.player_input(player, cmd) (also used by FilterUserCmd detour). */

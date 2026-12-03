@@ -47,6 +47,14 @@ typedef struct sh_hs_fragment_info {
     int    nsubwebs;
 } sh_hs_fragment_info;
 
+/* DOOM 2016's idDeclAnimWeb::AllocEdge truncates edges.Num() to signed int16
+ * (32,767 max) without a bounds check; edge #32,768 wraps negative and corrupts
+ * heap memory. Warn above SH_HS_EDGE_WARN and refuse cleanly above SH_HS_EDGE_LIMIT. */
+#define SH_HS_ENGINE_EDGE_MAX  32767
+#define SH_HS_EDGE_WARN        24000
+#define SH_HS_EDGE_LIMIT       31500
+#define SH_HS_ERR_EDGE_LIMIT   (-2)
+
 /* Composition statistics returned by sh_hands_subweb_compose. */
 typedef struct sh_hs_stats {
     int models_before;
@@ -56,6 +64,11 @@ typedef struct sh_hs_stats {
     int subwebs_added;
     int subwebs_skipped;
     int switch_edges_added;    /* weapon-switch edges written between added subWebs and the rest */
+    int edges_before;          /* total edges counted in stock subWebs */
+    int internal_edges_added;  /* internal edges inside added subWebs */
+    int edges_total;           /* edges_before + internal_edges_added + switch_edges_added */
+    int edge_warn;             /* 1 when edges_total > SH_HS_EDGE_WARN */
+    int edge_limit_hit;        /* 1 when edges_total > SH_HS_EDGE_LIMIT (compose refused) */
 } sh_hs_stats;
 
 /* Parse a single hands_subweb fragment (bare animWeb or assignment-style).
@@ -84,7 +97,9 @@ void sh_hs_requests_free(char **requests, int count);
  * indices (reusing matching models), skips duplicate subweb names, completes the
  * weapon-switch edges (bare form), and leaves every other stock byte untouched.
  * Returns 1 with the composed text in malloc'd *out (*out_len its length), 0 when
- * the stock text is no hands web or no fragment was given, -1 when out of memory. */
+ * the stock text is no hands web or no fragment was given, -1 when out of memory,
+ * or SH_HS_ERR_EDGE_LIMIT (-2) when the composed edge count would exceed SH_HS_EDGE_LIMIT
+ * (protecting DOOM 2016's 32,767 signed-short edgeIndex ceiling; *stats is still filled). */
 int  sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
                              const char *const *fragments, const size_t *frag_lens, int nfragments,
                              char **out, size_t *out_len, sh_hs_stats *stats);

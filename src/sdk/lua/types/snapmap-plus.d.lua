@@ -1955,6 +1955,12 @@ function UserCmd:clear(button) end
 ---Realm: server. Leaves behind: none.
 function UserCmd:clear_move() end
 
+---Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets.
+---Realm: server. Leaves behind: none.
+---@param key string A key name (SHIFT, LSHIFT, RSHIFT, CTRL, LCTRL, RCTRL, ALT, LALT, RALT, CAPS, SPACE, TAB, A..Z, 0..9; case does not matter).
+---@return boolean # True when the named keyboard key is held on the active local game window; false otherwise.
+function UserCmd:key_held(key) end
+
 ---Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
 ---@class On
 on = {}

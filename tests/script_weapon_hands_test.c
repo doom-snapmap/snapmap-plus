@@ -1804,6 +1804,149 @@ static void test_native_magazine_reload(void)
 #undef RELOAD
 }
 
+static void *test_inv_get(void *inv, int idx) { return ((void **)inv)[idx]; }
+static void *test_wep_ptr_for_check;
+static int test_is_wep(void *item) { return item && item == test_wep_ptr_for_check ? 1 : 0; }
+
+static void test_weapon_wheel_and_clip_max(void)
+{
+    /* 1. Exact 0x20-byte struct layout of idHudWeaponSelectorInfo::weaponData_t. */
+    CHECK(sizeof(sh_wheel_slot) == 0x20u);
+
+    /* 2. Weapon wheel slot allocation: Page 0 unowned preference, dedup, multi-custom, Page 1, tail, 16-slot cap. */
+    {
+        sh_wheel_slot slots[SH_HUD_WEAPON_SEL_MAX];
+        int stock_decls[15], custom_decls[20];
+        int num = 15, i, s;
+        memset(slots, 0, sizeof slots);
+        /* Stock masterWeaponList populates 15 slots; player owns slot 0 (shotgun) and slot 2 (HAR). */
+        for (i = 0; i < 15; i++) slots[i].master_decl = &stock_decls[i];
+        slots[0].weapon_decl = &stock_decls[0]; slots[0].owned = 1;
+        slots[2].weapon_decl = &stock_decls[2]; slots[2].owned = 1;
+
+        /* Already-present weapon must be skipped (-1). */
+        CHECK(sh_weapon_wheel_alloc_slot(slots, &num, &stock_decls[2]) == -1);
+        CHECK(num == 15);
+
+        /* First custom weapon gets first unowned Page 0 slot (index 1). */
+        s = sh_weapon_wheel_alloc_slot(slots, &num, &custom_decls[0]);
+        CHECK(s == 1 && num == 15);
+        slots[s].weapon_decl = &custom_decls[0]; slots[s].owned = 1;
+
+        /* Second custom weapon gets next unowned Page 0 slot (index 3), no collision. */
+        s = sh_weapon_wheel_alloc_slot(slots, &num, &custom_decls[1]);
+        CHECK(s == 3 && num == 15);
+        slots[s].weapon_decl = &custom_decls[1]; slots[s].owned = 1;
+
+        /* Fill remaining Page 0 slots (4, 5, 6, 7), then Page 1 (8..14), then tail (15). */
+        for (i = 2; i < 14; i++) {
+            s = sh_weapon_wheel_alloc_slot(slots, &num, &custom_decls[i]);
+            CHECK(s >= 0 && s < SH_HUD_WEAPON_SEL_MAX);
+            slots[s].weapon_decl = &custom_decls[i]; slots[s].owned = 1;
+        }
+        CHECK(num == 16);
+        /* All 16 slots are now occupied; 17th weapon must return -1 without overflowing. */
+        CHECK(sh_weapon_wheel_alloc_slot(slots, &num, &custom_decls[15]) == -1);
+        CHECK(num == 16);
+
+        /* QuickFlip wedge resolution: Page 0 wedge 1 -> custom_decls[0], Page 1 wedge 0 -> slot 8. */
+        CHECK(sh_weapon_wheel_resolve_wedge(slots, num, 0, 1) == &custom_decls[0]);
+        CHECK(sh_weapon_wheel_resolve_wedge(slots, num, 0, 3) == &custom_decls[1]);
+        CHECK(sh_weapon_wheel_resolve_wedge(slots, num, 1, 0) == slots[8].weapon_decl);
+
+        /* Cross-page fallback when Page 0 wedge 1 is empty but Page 1 wedge 1 (slot 9) is owned. */
+        slots[1].weapon_decl = NULL; slots[1].owned = 0;
+        CHECK(sh_weapon_wheel_resolve_wedge(slots, num, 0, 1) == slots[9].weapon_decl);
+        slots[9].weapon_decl = NULL; slots[9].owned = 0;
+        CHECK(sh_weapon_wheel_resolve_wedge(slots, num, 0, 1) == NULL);
+    }
+
+    /* 3. Wheel ammoCount calculation (clip+reserve vs noAmmoCache vs !usesAmmo + low/empty flags). */
+    {
+        uint8_t low = 0, empty = 0;
+        CHECK(sh_weapon_wheel_compute_ammo(1, 1, 0, 71, 355, 30, 0, &low, &empty) == 426 && !low && !empty);
+        CHECK(sh_weapon_wheel_compute_ammo(1, 1, 0, 10, 15, 30, 0, &low, &empty) == 25 && low && !empty);
+        CHECK(sh_weapon_wheel_compute_ammo(1, 1, 0, 0, 0, 30, 0, &low, &empty) == 0 && low && empty);
+        CHECK(sh_weapon_wheel_compute_ammo(1, 1, 0, 0, 0, 30, 1, &low, &empty) == 0 && !low && !empty);
+        CHECK(sh_weapon_wheel_compute_ammo(1, 1, 1, 71, 355, 30, 0, &low, &empty) == 71 && !low && !empty);
+        CHECK(sh_weapon_wheel_compute_ammo(0, 1, 0, 71, 355, 30, 0, &low, &empty) == -1 && !low && !empty);
+        CHECK(sh_weapon_wheel_compute_ammo(1, 0, 0, 71, 355, 30, 0, &low, &empty) == -1 && !low && !empty);
+    }
+
+    /* 4. Bug 2 root fix: idAmmoItem::GetMaxCount caps private magazine clip at GetClipSize (71)
+     *    while leaving reserve stack at ammoDecl->maxCount (355), preventing respawn overfill
+     *    and preserving reload eligibility. */
+    {
+        void *wv[0x400 / sizeof(void *)] = {0}, *av[0xb0 / sizeof(void *)] = {0};
+        void *weapon[0x1c00 / sizeof(void *)] = {0}, *weapon_decl[0x500 / sizeof(void *)] = {0};
+        void *ammo_decl[0x340 / sizeof(void *)] = {0};
+        native_ammo clip = { av, {0}, ammo_decl, 71, 355, 0 };
+        native_ammo reserve = { av, {0}, ammo_decl, 355, 355, 0 };
+        void *inv_items[2] = { weapon, &reserve };
+        native_ammo *inv_reserve = &reserve;
+        int *state = (int *)((unsigned char *)weapon + SH_WEAPON_RELOAD_STATES_OFF);
+        int clip_max, res_max;
+
+        wv[SH_WEAPON_VT_AMMO_ITEM / sizeof(void *)] = (void *)test_clip_for_mode;
+        test_wep_ptr_for_check = weapon;
+        av[0x90 / sizeof(void *)] = (void *)test_count;
+        av[0x98 / sizeof(void *)] = (void *)test_max;
+        av[0xa0 / sizeof(void *)] = (void *)test_add;
+        av[0xa8 / sizeof(void *)] = (void *)test_set;
+        weapon[0] = wv;
+        weapon[0x30 / sizeof(void *)] = weapon_decl;
+        test_clip[0] = &clip;
+        test_clip[1] = NULL;
+        test_capacity[0] = 71;
+        same_mod = 1;
+        transfer_limit = -1;
+        native_reload_effect = 0;
+
+        /* Clip returns 71; reserve returns 355. */
+        clip_max = sh_weapon_ammo_clip_max_count(&clip, 355, inv_items, 2,
+                                                 test_inv_get, test_is_wep,
+                                                 test_capacity_for_mode, test_authored_pair);
+        res_max  = sh_weapon_ammo_clip_max_count(&reserve, 355, inv_items, 2,
+                                                 test_inv_get, test_is_wep,
+                                                 test_capacity_for_mode, test_authored_pair);
+        CHECK(clip_max == 71);
+        CHECK(res_max == 355);
+
+        /* Simulated idPlayer::Respawn / SetOwner / AmmoRefill: clip->SetCount(clip->GetMaxCount(), 1). */
+        test_set(&clip, clip_max, 1);
+        CHECK(clip.count == 71 && reserve.count == 355);
+
+        /* Fire 1 round (70 | 355) -> manual reload must stay eligible and restore 71 | 354. */
+        clip.count = 70;
+        state[0] = 3;
+        sh_weapon_reload_for_mode(weapon, 0, &inv_reserve, test_native_reload,
+                                  test_find_by_decl, test_capacity_for_mode,
+                                  test_reload_amount, test_authored_pair);
+        CHECK(clip.count == 71 && reserve.count == 354);
+
+        /* Stock / noAmmoCache == 1 weapon keeps native maxCount (355). */
+        ((unsigned char *)weapon_decl)[SH_DECL_WEAPON_NO_CACHE_OFF] = 1;
+        CHECK(sh_weapon_ammo_clip_max_count(&clip, 355, inv_items, 2,
+                                            test_inv_get, test_is_wep,
+                                            test_capacity_for_mode, test_authored_pair) == 355);
+        ((unsigned char *)weapon_decl)[SH_DECL_WEAPON_NO_CACHE_OFF] = 0;
+
+        /* Shared ammo pool keeps native maxCount (355) and never recurses into GetClipSize. */
+        ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = ammo_decl;
+        CHECK(sh_weapon_ammo_clip_max_count(&clip, 355, inv_items, 2,
+                                            test_inv_get, test_is_wep,
+                                            test_capacity_for_mode, test_authored_pair) == 355);
+        ammo_decl[SH_DECL_AMMO_SHARED_POOL_OFF / sizeof(void *)] = NULL;
+
+        /* Unauthored (stock) weapon keeps native maxCount (355). */
+        same_mod = 0;
+        CHECK(sh_weapon_ammo_clip_max_count(&clip, 355, inv_items, 2,
+                                            test_inv_get, test_is_wep,
+                                            test_capacity_for_mode, test_authored_pair) == 355);
+        same_mod = 1;
+    }
+}
+
 static void run_zoom_timing_tests(void)
 {
     sh_zoom_track fov = {1000, 400, 1.0f / 400, 90.0f, 55.0f, 1000, 90.0f};
@@ -1977,6 +2120,7 @@ int main(void)
     test_native_magazine_acquisition();
     test_private_ammo_pickup();
     test_native_magazine_reload();
+    test_weapon_wheel_and_clip_max();
     run_c_api_tests(&src);
     run_held_state_test(&src);
     {

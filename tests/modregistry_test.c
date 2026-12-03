@@ -1229,6 +1229,8 @@ static void test_weapon_inspectors_and_families(void)
     CHECK(sh_modregistry_weapon_family_stock("32768", 5) == 1);
     CHECK(sh_modregistry_weapon_family_stock("65536", 5) == 0);
     CHECK(sh_modregistry_weapon_family_stock("1073741824", 10) == 0);
+    CHECK(sh_modregistry_weapon_family_stock("1073807360", 10) == 0);
+    CHECK(sh_modregistry_weapon_family_stock("2147418112", 10) == 0);
     CHECK(sh_modregistry_weapon_family_stock("custom_rifle", 12) == 0);
 
     /* 2. Pure weapon_inspector.decl and weapon_spawner_inspector.decl growth + dedup + pinata fallback. */
@@ -1272,7 +1274,7 @@ static void test_weapon_inspectors_and_families(void)
         }
     }
 
-    /* 3. Dynamic snapWeaponFamily bit allocation across two colliding mods (weapon + weaponComponentFromEntity). */
+    /* 3. Dynamic extended snapWeaponFamily ID allocation across colliding mods (weapon + weaponComponentFromEntity). */
     {
         static const char W_A1[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n";
         static const char W_A2[] = "{\n\tedit = {\n\t\tsnapWeaponFamily = \"65536\";\n\t}\n}\n";
@@ -1298,33 +1300,103 @@ static void test_weapon_inspectors_and_families(void)
         };
         sh_mr_source srcs[3] = { {0}, {0}, {0} };
         sh_mr_result r;
-        int i, saw_b1 = 0, saw_b2 = 0, saw_ib = 0, saw_c1 = 0, saw_ic = 0;
+        char want_a[64], want_b[64], want_c[64], want_ia[64], want_ib[64], want_ic[64];
+        int i, saw_a1 = 0, saw_a2 = 0, saw_ia = 0, saw_b1 = 0, saw_b2 = 0, saw_ib = 0, saw_c1 = 0, saw_ic = 0;
         srcs[0].key = "wpnaaaaa"; srcs[0].who = "Mod A"; srcs[0].decls = da; srcs[0].ndecls = 3;
         srcs[1].key = "wpnbbbbb"; srcs[1].who = "Mod B"; srcs[1].decls = db; srcs[1].ndecls = 3;
         srcs[2].key = "wpnccccc"; srcs[2].who = "Mod C"; srcs[2].decls = dc; srcs[2].ndecls = 2;
         CHECK(sh_modregistry_generate_ex(srcs, 3, NULL, 0, NULL, 0, NULL, 0, NULL, 0, &r));
         CHECK(r.nweapon_families == 3);
         if (r.nweapon_families == 3) {
-            CHECK(r.weapon_families[0].bit == 65536u);
-            CHECK(r.weapon_families[1].bit == 131072u);
-            CHECK(r.weapon_families[2].bit == 262144u);
+            CHECK(r.weapon_families[0].bit == SH_MR_WPN_EXT_VALUE(1));
+            CHECK(r.weapon_families[1].bit == SH_MR_WPN_EXT_VALUE(2));
+            CHECK(r.weapon_families[2].bit == SH_MR_WPN_EXT_VALUE(3));
         }
-        /* Mod A kept "65536" unchanged (no rewrites); Mod B got "131072" on all 3 decls; Mod C got "262144" on both. */
-        CHECK(r.nrewrites == 5);
+        _snprintf_s(want_a,  sizeof want_a,  _TRUNCATE, "snapWeaponFamily = \"%u\";", SH_MR_WPN_EXT_VALUE(1));
+        _snprintf_s(want_ia, sizeof want_ia, _TRUNCATE, "weaponFamily = \"%u\";",     SH_MR_WPN_EXT_VALUE(1));
+        _snprintf_s(want_b,  sizeof want_b,  _TRUNCATE, "snapWeaponFamily = \"%u\";", SH_MR_WPN_EXT_VALUE(2));
+        _snprintf_s(want_ib, sizeof want_ib, _TRUNCATE, "weaponFamily = \"%u\";",     SH_MR_WPN_EXT_VALUE(2));
+        _snprintf_s(want_c,  sizeof want_c,  _TRUNCATE, "snapWeaponFamily = \"%u\";", SH_MR_WPN_EXT_VALUE(3));
+        _snprintf_s(want_ic, sizeof want_ic, _TRUNCATE, "weaponFamily = \"%u\";",     SH_MR_WPN_EXT_VALUE(3));
+        /* All 8 decls are rewritten to their distinct extended IDs (1..3). */
+        CHECK(r.nrewrites == 8);
         for (i = 0; i < r.nrewrites; ++i) {
-            if (r.rewrites[i].id == 20 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"131072\";")) saw_b1 = 1;
-            if (r.rewrites[i].id == 21 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"131072\";")) saw_b2 = 1;
-            if (r.rewrites[i].id == 22 && strstr(r.rewrites[i].text, "weaponFamily = \"131072\";")) saw_ib = 1;
-            if (r.rewrites[i].id == 30 && strstr(r.rewrites[i].text, "snapWeaponFamily = \"262144\";")) saw_c1 = 1;
-            if (r.rewrites[i].id == 31 && strstr(r.rewrites[i].text, "weaponFamily = \"262144\";")) saw_ic = 1;
+            if (r.rewrites[i].id == 10 && strstr(r.rewrites[i].text, want_a))  saw_a1 = 1;
+            if (r.rewrites[i].id == 11 && strstr(r.rewrites[i].text, want_a))  saw_a2 = 1;
+            if (r.rewrites[i].id == 12 && strstr(r.rewrites[i].text, want_ia)) saw_ia = 1;
+            if (r.rewrites[i].id == 20 && strstr(r.rewrites[i].text, want_b))  saw_b1 = 1;
+            if (r.rewrites[i].id == 21 && strstr(r.rewrites[i].text, want_b))  saw_b2 = 1;
+            if (r.rewrites[i].id == 22 && strstr(r.rewrites[i].text, want_ib)) saw_ib = 1;
+            if (r.rewrites[i].id == 30 && strstr(r.rewrites[i].text, want_c))  saw_c1 = 1;
+            if (r.rewrites[i].id == 31 && strstr(r.rewrites[i].text, want_ic)) saw_ic = 1;
         }
-        CHECK(saw_b1 && saw_b2 && saw_ib && saw_c1 && saw_ic);
+        CHECK(saw_a1 && saw_a2 && saw_ia && saw_b1 && saw_b2 && saw_ib && saw_c1 && saw_ic);
+        sh_modregistry_result_free(&r);
+    }
+
+    /* 3b. 48 custom weapon families across two mods: 48 distinct collision-free extended IDs <= INT_MAX,
+     *     never wrapping modulo 15, preserving valid preferred extended IDs and stock isolation (low 16 bits 0). */
+    {
+        enum { NFAM = 48 };
+        char wtexts[NFAM][128], itexts[NFAM][128], wnames[NFAM][64], inames[NFAM][64];
+        sh_mr_decl decls[NFAM * 2];
+        sh_mr_source srcs[2] = { {0}, {0} };
+        sh_mr_result r;
+        int i, j, collisions = 0, shared_any = 0, bad_range = 0, low_bits = 0;
+        for (i = 0; i < NFAM; ++i) {
+            _snprintf_s(wnames[i], sizeof wnames[i], _TRUNCATE, "mods/pack/w_%02d", i);
+            _snprintf_s(inames[i], sizeof inames[i], _TRUNCATE, "mods/pack/i_%02d", i);
+            if (i == 0) {
+                /* Preferred valid extended ID 42 must be preserved verbatim. */
+                _snprintf_s(wtexts[i], sizeof wtexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tsnapWeaponFamily = \"%u\";\n\t}\n}\n", SH_MR_WPN_EXT_VALUE(42));
+                _snprintf_s(itexts[i], sizeof itexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tweaponFamily = \"%u\";\n\t}\n}\n", SH_MR_WPN_EXT_VALUE(42));
+            } else if (i < 20) {
+                /* Legacy single-bit values (including duplicates across mods). */
+                unsigned leg = 1u << (16 + (i % 15));
+                _snprintf_s(wtexts[i], sizeof wtexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tsnapWeaponFamily = \"%u\";\n\t}\n}\n", leg);
+                _snprintf_s(itexts[i], sizeof itexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tweaponFamily = \"%u\";\n\t}\n}\n", leg);
+            } else {
+                _snprintf_s(wtexts[i], sizeof wtexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tsnapWeaponFamily = \"fam_%02d\";\n\t}\n}\n", i);
+                _snprintf_s(itexts[i], sizeof itexts[i], _TRUNCATE,
+                            "{\n\tedit = {\n\t\tweaponFamily = \"fam_%02d\";\n\t}\n}\n", i);
+            }
+            decls[i * 2]     = (sh_mr_decl){ wnames[i], wtexts[i], strlen(wtexts[i]), SH_MR_DECL_WEAPON, 100 + i * 2 };
+            decls[i * 2 + 1] = (sh_mr_decl){ inames[i], itexts[i], strlen(itexts[i]), SH_MR_DECL_WEAPON_INSP, 100 + i * 2 + 1 };
+        }
+        /* Split: first 15 families in Mod 1 (all distinct), next 33 in Mod 2 (with legacy collisions against Mod 1). */
+        srcs[0].key = "pack0001"; srcs[0].who = "Pack 1"; srcs[0].decls = decls;          srcs[0].ndecls = 15 * 2;
+        srcs[1].key = "pack0002"; srcs[1].who = "Pack 2"; srcs[1].decls = decls + 15 * 2; srcs[1].ndecls = (NFAM - 15) * 2;
+        CHECK(sh_modregistry_generate_ex(srcs, 2, NULL, 0, NULL, 0, NULL, 0, NULL, 0, &r));
+        CHECK(r.nweapon_families == NFAM);
+        if (r.nweapon_families == NFAM) {
+            int saw_pref_42 = 0;
+            for (i = 0; i < r.nweapon_families; ++i) {
+                unsigned v = r.weapon_families[i].bit;
+                if (v == SH_MR_WPN_EXT_VALUE(42)) saw_pref_42 = 1;
+                if (r.weapon_families[i].shared) shared_any++;
+                if (!SH_MR_WPN_IS_EXT(v) || v < SH_MR_WPN_EXT_VALUE(SH_MR_WPN_EXT_MIN) ||
+                    v > SH_MR_WPN_EXT_VALUE(SH_MR_WPN_EXT_MAX) || v > 2147483647u) bad_range++;
+                if ((v & 0xFFFFu) != 0u) low_bits++;
+                for (j = i + 1; j < r.nweapon_families; ++j)
+                    if (r.weapon_families[j].bit == v) collisions++;
+            }
+            CHECK(saw_pref_42 == 1);
+            CHECK(collisions == 0);
+            CHECK(shared_any == 0);
+            CHECK(bad_range == 0);
+            CHECK(low_bits == 0);
+        }
         sh_modregistry_result_free(&r);
     }
 
     /* 4. End-to-end modserve integration: two admitted weapon mods with colliding snapWeaponFamily = "65536". */
     {
-        char root[MAX_PATH], ha[65], hb[65], tx[4096];
+        char root[MAX_PATH], ha[65], hb[65], tx[4096], want_a[64], want_b[64], want_ib[64];
         const char *list[2];
         static const fx fa[] = {
             { "generated/decls/weapon/mods/wpnaaaaa/lance.decl", "weapon", "mods/wpnaaaaa/lance",
@@ -1374,13 +1446,16 @@ static void test_weapon_inspectors_and_families(void)
               strstr(tx, "entityStatic = \"mods/wpnbbbbb/carbine_pickup\";") &&
               strstr(tx, "entityPinata = \"mods/wpnbbbbb/carbine_pickup\";"));
 
-        /* Mod A kept 65536; Mod B was rewritten to 131072 on both weapon and inspector decls. */
+        /* Mod A got extended ID 1; Mod B got extended ID 2 on both weapon and inspector decls. */
+        _snprintf_s(want_a,  sizeof want_a,  _TRUNCATE, "snapWeaponFamily = \"%u\";", SH_MR_WPN_EXT_VALUE(1));
+        _snprintf_s(want_b,  sizeof want_b,  _TRUNCATE, "snapWeaponFamily = \"%u\";", SH_MR_WPN_EXT_VALUE(2));
+        _snprintf_s(want_ib, sizeof want_ib, _TRUNCATE, "weaponFamily = \"%u\";",     SH_MR_WPN_EXT_VALUE(2));
         CHECK(open_text("generated/decls/weapon/mods/wpnaaaaa/lance.decl", tx, sizeof tx) > 0 &&
-              strstr(tx, "snapWeaponFamily = \"65536\";"));
+              strstr(tx, want_a));
         CHECK(open_text("generated/decls/weapon/mods/wpnbbbbb/carbine.decl", tx, sizeof tx) > 0 &&
-              strstr(tx, "snapWeaponFamily = \"131072\";"));
+              strstr(tx, want_b));
         CHECK(open_text("generated/decls/snappropertyinspector_weaponcomponentfromentity/mods/wpnbbbbb/carbine_mods.decl", tx, sizeof tx) > 0 &&
-              strstr(tx, "weaponFamily = \"131072\";"));
+              strstr(tx, want_ib));
 
         CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
         sh_modmanifest_reset();

@@ -21,6 +21,7 @@
 #include "pose_driver.h"
 #include "level_templates.h"
 #include "kill_score.h"
+#include "weapon_family.h"
 #include "script/script_api_weapon.h"
 #include "../src/fault_shield/engine_layout.h"
 
@@ -42,6 +43,7 @@ enum site_kind { SITE_SIG, SITE_CALL_IN_SIG, SITE_FRAME_RVA, SITE_SLOT, SITE_ISB
                  SITE_POSE_DRIVER /* private signatures of pose_driver_sigs.c */,
                  SITE_LEVEL /* the call in a private signature of level_templates_sigs.c */,
                  SITE_WEAPON,
+                 SITE_WEAPON_FAMILY,
                  SITE_KILL /* the private signature of kill_score_sigs.c */ };
 enum site_policy {
     REPLAYS,          /* the window must be position independent */
@@ -67,6 +69,9 @@ static const site SITES[] = {
     { "script/script_api_weapon.c", "PlayerWeaponSpread", SITE_WEAPON, 0, SH_WEAP_SPREAD_STOLEN, RELOCATES_AT, SH_WEAP_SPREAD_CMP_OFF },
     { "script/script_api_weapon.c", "RenderModelTracersAdd", SITE_WEAPON, 0, SH_WEAP_RENDER_TRACER_STOLEN, RELOCATES_AT, SH_WEAP_RENDER_TRACER_CMP_OFF },
     { "script/script_api_weapon.c", "PlayerApplyWeaponCustomization", SITE_WEAPON, 0, SH_WEAP_APPLY_CUSTOM_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "PlayerHudUpdateHudInfo", SITE_WEAPON, 0, SH_WEAP_HUD_UPDATE_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "WeaponSelectQuickFlip", SITE_WEAPON, 0, SH_WEAP_QUICK_FLIP_STOLEN, REPLAYS, 0 },
+    { "script/script_api_weapon.c", "AmmoItemGetMaxCount", SITE_WEAPON, 0, SH_WEAP_AMMO_MAX_STOLEN, RELOCATES_AT, SH_WEAP_AMMO_MAX_CALL_OFF },
     { "cursor_pick.c", "CursorWorldMatch", SITE_SIG, 0, 16, NEVER_REPLAYED, 0 },
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },
@@ -170,6 +175,9 @@ static const site SITES[] = {
     { "encounter_spawn.c",    "SnapEncounterChooseActor",   SITE_SIG, 0, 21, REPLAYS, 0 },
     { "kill_score.c",         "SnapPlayerScoreByType",      SITE_KILL, 0, SH_KS_STOLEN, RELOCATES_AT, SH_KS_JCC_OFFSET },
     { "kill_score.c",         "SnapAIScoreLookup",          SITE_KILL, 0, SH_KS_LOOKUP_STOLEN, REPLAYS, 0 },
+    { "weapon_family.c",      "PaletteWeaponFamilyFilter",  SITE_WEAPON_FAMILY, 0, SH_WF_FILTER_STOLEN, REPLAYS, 0 },
+    { "weapon_family.c",      "LoadoutExclusionBuilder",    SITE_WEAPON_FAMILY, 0, SH_WF_EXCL_STOLEN, REPLAYS, 0 },
+    { "weapon_family.c",      "LoadoutDuplicateEvict",      SITE_WEAPON_FAMILY, 0, SH_WF_EVICT_STOLEN, RELOCATES_AT, SH_WF_EVICT_CALL_OFF },
     { "particlemotion.c",     "ParticleWriteVerts",         SITE_PARTICLE, 0, 19, REPLAYS, 0 },
     { "particlemotion.c",     "ParticleContext",            SITE_PARTICLE, 0, 15, REPLAYS, 0 },
     { "cachewrites.c",        "AtomicWrite",                SITE_CACHE, 0, 21, REPLAYS, 0 },
@@ -429,6 +437,16 @@ static void check_image(const char *path)
             }
             code = own.addr;
         }
+        if (s->kind == SITE_WEAPON_FAMILY) {
+            const sig_entry *entry = SH_WEAPON_FAMILY_SIGNATURES;
+            sig_result own;
+            while (entry->name && strcmp(entry->name, s->name)) ++entry;
+            if (!entry->name || sig_resolve_one(base, entry, &own) != SIG_OK || !own.addr) {
+                report(label, s->owner, s->name, 0, s->stolen, 0, "", "SIGNATURE unresolved", 0);
+                continue;
+            }
+            code = own.addr;
+        }
         if (s->kind == SITE_POSE_DRIVER) {
             const sig_entry *e = NULL;
             sig_result own;
@@ -522,7 +540,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "fault_shield\\recovery.c", 1 }, { "backend\\settings_tab.c", 3 }, { "backend\\entity_properties.c", 4 },
     { "fault_shield\\load_screen_stop.c", 1 }, { "fault_shield\\saved_map_guard.c", 1 },
     { "backend\\parmslots.c", 1 }, { "backend\\clip_events.c", 1 },
-    { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 }, { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 }, { "backend\\encounter_spawn.c", 2 },
+    { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 }, { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 }, { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },
 };
 

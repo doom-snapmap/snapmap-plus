@@ -688,7 +688,8 @@ typedef struct hs_switch_info {
     int    has_bringdown, has_bringup, has_intro, has_mod_select;
     int    bd_has_edges;    /* the bringdown node has an edges block */
     size_t bd_insert;       /* offset of the '}' closing that edges block, or the node when it has none */
-    char **targets;         /* "<toState>\n<toSubWeb>" of the cross-subWeb edges bringdown already has */
+    int    edge_count;      /* total edges across all nodes in this subWeb */
+    char **targets;         /* sorted "<toState>\n<toSubWeb>" of the cross-subWeb edges bringdown already has */
     int    ntargets, ctargets;
 } hs_switch_info;
 
@@ -700,15 +701,58 @@ static void hs_switch_info_free(hs_switch_info *s)
     memset(s, 0, sizeof *s);
 }
 
+static int hs_str_cmp_ci(const void *a, const void *b)
+{
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return _stricmp(sa, sb);
+}
+
 static int hs_switch_has_target(const hs_switch_info *s, const char *state, const char *subweb)
 {
-    size_t sn = strlen(state);
-    int i;
-    for (i = 0; i < s->ntargets; i++) {
-        const char *t = s->targets[i];
+    size_t sn, wn;
+    char key_buf[256];
+    const char *key;
+    int lo, hi;
+    if (!s || s->ntargets == 0) return 0;
+    sn = strlen(state);
+    wn = strlen(subweb);
+    if (sn + wn + 2 <= sizeof key_buf) {
+        memcpy(key_buf, state, sn);
+        key_buf[sn] = '\n';
+        memcpy(key_buf + sn + 1, subweb, wn + 1);
+        key = key_buf;
+        lo = 0;
+        hi = s->ntargets - 1;
+        while (lo <= hi) {
+            int mid = lo + (hi - lo) / 2;
+            int cmp = _stricmp(s->targets[mid], key);
+            if (cmp == 0) return 1;
+            if (cmp < 0) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return 0;
+    }
+    for (lo = 0; lo < s->ntargets; lo++) {
+        const char *t = s->targets[lo];
         if (_strnicmp(t, state, sn) == 0 && t[sn] == '\n' && _stricmp(t + sn + 1, subweb) == 0) return 1;
     }
     return 0;
+}
+
+/* Count bare edge blocks `{ ... }` inside an `edges { ... }` body. */
+static int hs_count_edges_block(const char *text, size_t start, size_t end)
+{
+    hs_lex lx = { text, end, start };
+    int count = 0;
+    for (;;) {
+        hs_tok t = hs_next(&lx);
+        if (t.k == HS_EOF) return count;
+        if (t.k == HS_LB) {
+            count++;
+            if (!hs_skip_block(&lx, NULL)) return count;
+        }
+    }
 }
 
 /* Read the edges of one bare `edges { edge { toState "x" toSubWeb "y" ... } }` body. */
@@ -722,6 +766,7 @@ static int hs_scan_switch_edges(const char *text, size_t start, size_t end, hs_s
             const char *state = NULL, *subweb = NULL;
             size_t state_n = 0, subweb_n = 0;
             int depth = 1;
+            out->edge_count++;
             while (depth > 0) {
                 hs_tok k = hs_next(&lx);
                 if (k.k == HS_EOF) return 1;
@@ -754,32 +799,36 @@ static int hs_scan_switch_edges(const char *text, size_t start, size_t end, hs_s
     }
 }
 
-/* Read the switch nodes of one bare subWeb body text[start..end). Returns 0 only when out of memory. */
+/* Read the switch nodes and total edge count of one bare subWeb body text[start..end).
+ * Returns 0 only when out of memory. */
 static int hs_scan_switch(const char *text, size_t start, size_t end, hs_switch_info *out)
 {
     hs_lex lx = { text, end, start };
     memset(out, 0, sizeof *out);
     for (;;) {
         hs_tok t = hs_next(&lx);
-        if (t.k == HS_EOF) return 1;
-        if (t.k == HS_LB) { if (!hs_skip_block(&lx, NULL)) return 1; continue; }
+        if (t.k == HS_EOF) break;
+        if (t.k == HS_LB) { if (!hs_skip_block(&lx, NULL)) break; continue; }
         if (!hs_is_word(&t, "node")) continue;
         {
             hs_tok name = hs_next(&lx);
             hs_tok lb = hs_next(&lx);
             hs_lex body;
             size_t node_close = 0;
-            int is_bringdown;
+            int is_first_bringdown;
             if (name.k != HS_STR || lb.k != HS_LB) continue;
             body = lx;
-            if (!hs_skip_block(&lx, &node_close)) return 1;
+            if (!hs_skip_block(&lx, &node_close)) break;
             if (name.n == strlen(HS_NODE_BRINGUP) && !_strnicmp(name.p, HS_NODE_BRINGUP, name.n)) out->has_bringup = 1;
             if (name.n == strlen(HS_NODE_INTRO) && !_strnicmp(name.p, HS_NODE_INTRO, name.n)) out->has_intro = 1;
             if (name.n == strlen(HS_NODE_MOD_SELECT) && !_strnicmp(name.p, HS_NODE_MOD_SELECT, name.n)) out->has_mod_select = 1;
-            is_bringdown = name.n == strlen(HS_NODE_BRINGDOWN) && !_strnicmp(name.p, HS_NODE_BRINGDOWN, name.n);
-            if (!is_bringdown || out->has_bringdown) continue;
-            out->has_bringdown = 1;
-            out->bd_insert = node_close;
+            is_first_bringdown = !out->has_bringdown &&
+                                 name.n == strlen(HS_NODE_BRINGDOWN) &&
+                                 !_strnicmp(name.p, HS_NODE_BRINGDOWN, name.n);
+            if (is_first_bringdown) {
+                out->has_bringdown = 1;
+                out->bd_insert = node_close;
+            }
             body.len = node_close;
             for (;;) {
                 hs_tok k = hs_next(&body);
@@ -788,15 +837,22 @@ static int hs_scan_switch(const char *text, size_t start, size_t end, hs_switch_
                     hs_tok elb = hs_next(&body);
                     size_t edges_close = 0;
                     if (!hs_skip_block(&body, &edges_close)) break;
-                    out->bd_has_edges = 1;
-                    out->bd_insert = edges_close;
-                    if (!hs_scan_switch_edges(text, elb.end, edges_close, out)) return 0;
-                    break;
+                    if (is_first_bringdown && !out->bd_has_edges) {
+                        out->bd_has_edges = 1;
+                        out->bd_insert = edges_close;
+                        if (!hs_scan_switch_edges(text, elb.end, edges_close, out)) return 0;
+                    } else {
+                        out->edge_count += hs_count_edges_block(text, elb.end, edges_close);
+                    }
+                    continue;
                 }
                 if (k.k == HS_LB && !hs_skip_block(&body, NULL)) break;
             }
         }
     }
+    if (out->ntargets > 1)
+        qsort(out->targets, (size_t)out->ntargets, sizeof *out->targets, hs_str_cmp_ci);
+    return 1;
 }
 
 /* One switch edge as the stock web writes it: the last three frames of the bringdown
@@ -820,22 +876,23 @@ static void hs_put_switch_edge(sh_text_buf *b, const char *state, const char *su
                           "\t\t\t\t\t}\n");
 }
 
-/* The edges `from` lacks toward `to` (its bringup and, where it has one, its intro). */
+/* The edges `from` lacks toward `to` (its bringup and, only where it declares them,
+ * its bringup_intro and generic_unhide_mod_select). When `b` is NULL, counts only. */
 static int hs_put_switch_pair(sh_text_buf *b, const hs_switch_info *from,
                               const char *to_name, const hs_switch_info *to)
 {
     int n = 0;
     if (!to->has_bringup) return 0;
     if (!hs_switch_has_target(from, HS_NODE_BRINGUP, to_name)) {
-        hs_put_switch_edge(b, HS_NODE_BRINGUP, to_name);
+        if (b) hs_put_switch_edge(b, HS_NODE_BRINGUP, to_name);
         n++;
     }
     if (to->has_intro && !hs_switch_has_target(from, HS_NODE_INTRO, to_name)) {
-        hs_put_switch_edge(b, HS_NODE_INTRO, to_name);
+        if (b) hs_put_switch_edge(b, HS_NODE_INTRO, to_name);
         n++;
     }
     if (to->has_mod_select && !hs_switch_has_target(from, HS_NODE_MOD_SELECT, to_name)) {
-        hs_put_switch_edge(b, HS_NODE_MOD_SELECT, to_name);
+        if (b) hs_put_switch_edge(b, HS_NODE_MOD_SELECT, to_name);
         n++;
     }
     return n;
@@ -1336,6 +1393,41 @@ int sh_hands_subweb_compose(const char *stock_text, size_t stock_len,
 
         free(map);
         hs_parsed_frag_free(&frag);
+    }
+
+    /* Count total edges (stock + added internal + projected weapon-switch edges) before
+     * allocating switch-edge text so exceeding DOOM 2016's 32,767 int16 edgeIndex ceiling
+     * fails cleanly without corrupting heap memory at parse time. */
+    if (!st.is_assign) {
+        int i, projected_switch = 0;
+        for (i = 0; i < st.nswitches; i++)
+            local_stats.edges_before += st.switches[i].edge_count;
+        for (k = 0; k < nadded; k++)
+            local_stats.internal_edges_added += added[k].sw.edge_count;
+        if (nadded > 0) {
+            for (i = 0; i < st.nswitches; i++) {
+                if (!st.switches[i].has_bringdown) continue;
+                for (k = 0; k < nadded; k++)
+                    projected_switch += hs_put_switch_pair(NULL, &st.switches[i], added[k].name, &added[k].sw);
+            }
+            for (k = 0; k < nadded; k++) {
+                if (!added[k].sw.has_bringdown) continue;
+                for (i = 0; i < st.nswitches; i++)
+                    projected_switch += hs_put_switch_pair(NULL, &added[k].sw, st.subwebs[i], &st.switches[i]);
+                for (i = 0; i < nadded; i++)
+                    if (i != k)
+                        projected_switch += hs_put_switch_pair(NULL, &added[k].sw, added[i].name, &added[i].sw);
+            }
+        }
+        local_stats.edges_total = local_stats.edges_before + local_stats.internal_edges_added + projected_switch;
+        if (local_stats.edges_total > SH_HS_EDGE_WARN) local_stats.edge_warn = 1;
+        if (local_stats.edges_total > SH_HS_EDGE_LIMIT) {
+            local_stats.switch_edges_added = projected_switch;
+            local_stats.edge_limit_hit = 1;
+            if (stats) *stats = local_stats;
+            rc = SH_HS_ERR_EDGE_LIMIT;
+            goto done;
+        }
     }
 
     /* Bare webs: every stock subWeb's bringdown gains its edges into each added subWeb. */

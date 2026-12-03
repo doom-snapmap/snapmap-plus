@@ -25,5 +25,6 @@ static const sh_script_api_row k_api_player[] = {
     { "clear_button", cmd_clear_button, SH_SCRIPT_API_FIELD, SH_API_NS_CMD, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "clear", cmd_clear_button, SH_SCRIPT_API_FIELD, SH_API_NS_CMD, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
     { "clear_move", cmd_clear_move, SH_SCRIPT_API_FIELD, SH_API_NS_CMD, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
+    { "key_held", cmd_key_held, SH_SCRIPT_API_FIELD, SH_API_NS_CMD, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
 };
 #define K_API_PLAYER_COUNT (sizeof k_api_player / sizeof k_api_player[0])

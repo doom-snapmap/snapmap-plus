@@ -548,12 +548,108 @@ static void test_switch_edges(void)
     }
 }
 
+/* ---- 5. Scale test (80 subWebs) and int16 32,767 edge-ceiling refusal ---- */
+
+static void test_scale_and_edge_limit(void)
+{
+    /* 80 custom subWebs without bringup_intro / generic_unhide_mod_select on top of STOCK_SWITCH (3 stock):
+     * 82 subWebs with bringdown/bringup -> ~82*81 switch edges + ~600 internal edges << 32,767. */
+    enum { N_SAFE = 80 };
+    char *frags[N_SAFE];
+    size_t flens[N_SAFE];
+    char *out = NULL;
+    size_t out_len = 0;
+    sh_hs_stats st;
+    int i, rc;
+
+    for (i = 0; i < N_SAFE; i++) {
+        char buf[512];
+        int n = snprintf(buf, sizeof buf,
+            "{\n"
+            "\tmodelInfos {\n"
+            "\t\t\"mods/pack0001/w_%03d.md6\" \"\"\n"
+            "\t}\n"
+            "\tsubWebs {\n"
+            "\t\tsubWeb \"pack_w_%03d\" {\n"
+            "\t\t\tnode \"bringdown\" {\n"
+            "\t\t\t}\n"
+            "\t\t\tnode \"bringup\" {\n"
+            "\t\t\t\tedges {\n"
+            "\t\t\t\t\tedge { toState \"idle\" }\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t\tnode \"idle\" {\n"
+            "\t\t\t\tedges {\n"
+            "\t\t\t\t\tedge { toState \"bringdown\" }\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t}\n"
+            "}\n", i, i);
+        frags[i] = (char *)malloc((size_t)n + 1);
+        memcpy(frags[i], buf, (size_t)n + 1);
+        flens[i] = (size_t)n;
+    }
+
+    rc = sh_hands_subweb_compose(STOCK_SWITCH, strlen(STOCK_SWITCH),
+                                 (const char *const *)frags, flens, N_SAFE, &out, &out_len, &st);
+    CHECK(rc == 1 && out != NULL && out_len == strlen(out));
+    CHECK(st.subwebs_added == N_SAFE);
+    CHECK(st.edges_before == 1);
+    CHECK(st.internal_edges_added == N_SAFE * 2);
+    CHECK(st.edges_total == st.edges_before + st.internal_edges_added + st.switch_edges_added);
+    CHECK(st.edges_total < SH_HS_EDGE_WARN && st.edge_warn == 0 && st.edge_limit_hit == 0);
+    /* Verify no bringup_intro / generic_unhide_mod_select edges were emitted to subWebs that lack them. */
+    CHECK(!has(out, "toState \"generic_unhide_mod_select\""));
+    CHECK(count_switch_edges(out, "pack_w_000", "bringdown", "bringup", "pack_w_079") == 1);
+    CHECK(count_switch_edges(out, "pack_w_000", "bringdown", "bringup_intro", "pack_w_079") == 0);
+    CHECK(count_switch_edges(out, "pack_w_000", "bringdown", "bringup_intro", "stock_intro") == 1);
+    free(out);
+    out = NULL;
+    for (i = 0; i < N_SAFE; i++) free(frags[i]);
+
+    /* Exceeding SH_HS_EDGE_LIMIT (31,500) must refuse cleanly with SH_HS_ERR_EDGE_LIMIT (-2)
+     * before DOOM 2016's signed int16 edgeIndex overflows at 32,767.
+     * 115 subWebs each with bringup + bringup_intro + generic_unhide_mod_select -> ~115 * 114 * 3 > 39,000 edges. */
+    {
+        enum { N_OVER = 115 };
+        char *ofrags[N_OVER];
+        size_t oflens[N_OVER];
+        for (i = 0; i < N_OVER; i++) {
+            char buf[512];
+            int n = snprintf(buf, sizeof buf,
+                "{\n"
+                "\tmodelInfos { \"mods/over0001/w_%03d.md6\" \"\" }\n"
+                "\tsubWebs {\n"
+                "\t\tsubWeb \"over_w_%03d\" {\n"
+                "\t\t\tnode \"bringdown\" { }\n"
+                "\t\t\tnode \"bringup\" { }\n"
+                "\t\t\tnode \"bringup_intro\" { }\n"
+                "\t\t\tnode \"generic_unhide_mod_select\" { }\n"
+                "\t\t}\n"
+                "\t}\n"
+                "}\n", i, i);
+            ofrags[i] = (char *)malloc((size_t)n + 1);
+            memcpy(ofrags[i], buf, (size_t)n + 1);
+            oflens[i] = (size_t)n;
+        }
+        rc = sh_hands_subweb_compose(STOCK_SWITCH, strlen(STOCK_SWITCH),
+                                     (const char *const *)ofrags, oflens, N_OVER, &out, &out_len, &st);
+        CHECK(rc == SH_HS_ERR_EDGE_LIMIT);
+        CHECK(out == NULL && out_len == 0);
+        CHECK(st.edge_limit_hit == 1 && st.edge_warn == 1);
+        CHECK(st.edges_total > SH_HS_EDGE_LIMIT);
+        for (i = 0; i < N_OVER; i++) free(ofrags[i]);
+    }
+}
+
 int main(void)
 {
     test_bare_single_and_multi_mod();
     test_assign_style_compose();
     test_registry();
     test_switch_edges();
+    test_scale_and_edge_limit();
     printf("hands_subweb_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

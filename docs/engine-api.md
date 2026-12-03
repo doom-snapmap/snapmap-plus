@@ -516,6 +516,7 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
 | `cmd:clear(button)` |  | server | none | Releases the button in this frame's input; the short name of cmd:clear_button. |
 | `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
+| `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

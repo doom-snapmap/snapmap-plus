@@ -4206,20 +4206,33 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 base_p = m->body[k] ? (const char *)m->body[k]->p : tg[k].text;
                 base_len = m->body[k] ? m->body[k]->len : tg[k].len;
                 if (!base_p || !base_len) continue;
-                if (sh_hands_subweb_compose(base_p, base_len, hs_texts, hs_lens, n_hs,
-                                            &comp, &comp_len, &hstats) == 1 && comp) {
-                    if (hstats.models_added > 0 || hstats.subwebs_added > 0) {
-                        ms_body *nb = ms_reg_body_new(x, comp, comp_len);
-                        if (nb) {
-                            m->body[k] = nb;
-                            if (m->gate[k] < 0 && first_hs_gate >= 0) m->gate[k] = first_hs_gate;
-                            ms_log("hands-subweb: composed %s (+%d model(s), +%d subWeb(s), +%d weapon-switch "
-                                   "edge(s) from %d fragment(s))",
-                                   tg[k].request, hstats.models_added, hstats.subwebs_added,
-                                   hstats.switch_edges_added, n_hs);
+                {
+                    int hrc = sh_hands_subweb_compose(base_p, base_len, hs_texts, hs_lens, n_hs,
+                                                      &comp, &comp_len, &hstats);
+                    if (hrc == SH_HS_ERR_EDGE_LIMIT) {
+                        ms_log("hands-subweb: REFUSED %s (%d total edges exceeds %d safety ceiling; "
+                               "DOOM 2016's signed int16 edgeIndex overflows at %d and corrupts heap memory -- "
+                               "share subWebs across variants or omit unused bringup_intro nodes)",
+                               tg[k].request, hstats.edges_total, SH_HS_EDGE_LIMIT, SH_HS_ENGINE_EDGE_MAX);
+                    } else if (hrc == 1 && comp) {
+                        if (hstats.edge_warn) {
+                            ms_log("hands-subweb: WARNING %s has %d total edges (above %d warning threshold; "
+                                   "DOOM 2016's signed int16 edgeIndex ceiling is %d)",
+                                   tg[k].request, hstats.edges_total, SH_HS_EDGE_WARN, SH_HS_ENGINE_EDGE_MAX);
                         }
+                        if (hstats.models_added > 0 || hstats.subwebs_added > 0) {
+                            ms_body *nb = ms_reg_body_new(x, comp, comp_len);
+                            if (nb) {
+                                m->body[k] = nb;
+                                if (m->gate[k] < 0 && first_hs_gate >= 0) m->gate[k] = first_hs_gate;
+                                ms_log("hands-subweb: composed %s (+%d model(s), +%d subWeb(s), +%d weapon-switch "
+                                       "edge(s), %d total edges from %d fragment(s))",
+                                       tg[k].request, hstats.models_added, hstats.subwebs_added,
+                                       hstats.switch_edges_added, hstats.edges_total, n_hs);
+                            }
+                        }
+                        free(comp);
                     }
-                    free(comp);
                 }
             }
         }

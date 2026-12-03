@@ -2562,6 +2562,106 @@ void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapo
     } __except (av_only(GetExceptionCode())) { /* A native item became unavailable. */ }
 }
 
+/* =================================================== weapon wheel & clip max pure rules */
+
+int sh_weapon_wheel_alloc_slot(const sh_wheel_slot *slots, int *num_weapons, const void *weapon_decl)
+{
+    int n, page0_end, i;
+    if (!slots || !num_weapons || !weapon_decl) return -1;
+    n = *num_weapons;
+    if (n < 0) n = 0;
+    if (n > SH_HUD_WEAPON_SEL_MAX) n = SH_HUD_WEAPON_SEL_MAX;
+    /* Skip any weapon decl already represented on the wheel. */
+    for (i = 0; i < n; i++) {
+        if (slots[i].weapon_decl == weapon_decl) return -1;
+    }
+    /* Prefer the first unowned Page 0 slot (0..7) so custom weapons surface immediately. */
+    page0_end = n < 8 ? n : 8;
+    for (i = 0; i < page0_end; i++) {
+        if (!slots[i].weapon_decl) return i;
+    }
+    /* Next prefer the first unowned Page 1 slot (8..n-1). */
+    for (i = 8; i < n; i++) {
+        if (!slots[i].weapon_decl) return i;
+    }
+    /* Finally append up to the fixed 16-entry idArray<weaponData_t, 16> bound. */
+    if (n < SH_HUD_WEAPON_SEL_MAX) {
+        *num_weapons = n + 1;
+        return n;
+    }
+    return -1;
+}
+
+int sh_weapon_wheel_compute_ammo(int uses_ammo, int has_clip, int no_ammo_cache,
+                                 int clip_count, int reserve_count,
+                                 int low_warn_count, int hide_warnings,
+                                 uint8_t *out_low, uint8_t *out_empty)
+{
+    int total, show_warn;
+    if (out_low) *out_low = 0;
+    if (out_empty) *out_empty = 0;
+    if (!uses_ammo || !has_clip) return -1;
+    total = no_ammo_cache ? clip_count : (clip_count + reserve_count);
+    show_warn = (!hide_warnings && low_warn_count > 0) ? 1 : 0;
+    if (out_low) *out_low = (uint8_t)((show_warn && total <= low_warn_count) ? 1 : 0);
+    if (out_empty) *out_empty = (uint8_t)((show_warn && total == 0) ? 1 : 0);
+    return total;
+}
+
+const void *sh_weapon_wheel_resolve_wedge(const sh_wheel_slot *slots, int num_weapons, int page, int wedge)
+{
+    int idx;
+    if (!slots || num_weapons <= 0 || wedge < 0 || wedge >= 8) return NULL;
+    if (num_weapons > SH_HUD_WEAPON_SEL_MAX) num_weapons = SH_HUD_WEAPON_SEL_MAX;
+    if (page < 0) page = 0;
+    idx = wedge + page * 8;
+    if (idx < num_weapons) {
+        if (slots[idx].weapon_decl) return slots[idx].weapon_decl;
+        /* Match idMenuScreen_WeaponSelect::GetWeaponForWedge cross-page fallback. */
+        {
+            int k;
+            for (k = wedge; k < num_weapons; k += 8) {
+                if (k != idx && slots[k].weapon_decl) return slots[k].weapon_decl;
+            }
+        }
+        return NULL;
+    }
+    return (wedge < num_weapons) ? slots[wedge].weapon_decl : NULL;
+}
+
+int sh_weapon_ammo_clip_max_count(void *item, int native_max, void *inventory, int inv_count,
+                                  sh_weapon_inv_get_item_fn get_item, sh_weapon_is_weapon_fn is_weapon,
+                                  sh_weapon_clip_size_fn clip_size, sh_weapon_authored_pair_fn authored_pair)
+{
+    int i;
+    if (!item || native_max <= 0 || !inventory || inv_count <= 0 || !get_item || !is_weapon || !clip_size)
+        return native_max;
+    if (ammo_item_shared_pool(item)) return native_max;
+    if (inv_count > 256) inv_count = 256;
+    for (i = 0; i < inv_count; i++) {
+        void *wep = get_item(inventory, i);
+        const uint8_t *base;
+        int mode;
+        if (!wep || wep == item || !is_weapon(wep)) continue;
+        base = *(const uint8_t *const *)((const uint8_t *)wep + 0x30u);
+        if (!base) continue;
+        for (mode = 0; mode < 2; mode++) {
+            const uint8_t *decl;
+            const void *ammo_decl;
+            int cap;
+            if (weapon_ammo_item(wep, mode) != item) continue;
+            decl = *(const uint8_t *const *)((const uint8_t *)wep + 0x1898u + (size_t)mode * 400u);
+            if (!decl) decl = (mode == 1) ? *(const uint8_t *const *)(base + 0x480u) : base;
+            if (!decl || decl[SH_DECL_WEAPON_NO_CACHE_OFF]) return native_max;
+            ammo_decl = *(const void *const *)((const uint8_t *)item + 0x30u);
+            if (!ammo_decl || (authored_pair && !authored_pair(base, ammo_decl))) return native_max;
+            cap = clip_size(wep, mode);
+            return (cap > 0 && cap < native_max) ? cap : native_max;
+        }
+    }
+    return native_max;
+}
+
 /* ============================================================ engine side */
 #ifndef SH_SCRIPT_PURE
 
@@ -2626,8 +2726,26 @@ static void *g_tramp_hands_can_zoom;
 static void *g_tramp_apply_weapon_custom;
 typedef void (*hands_switch_on_empty_fn)(void *hands);
 typedef void (*hands_queue_reload_fn)(void *hands, int slot);
+typedef void (*hud_update_info_fn)(void *hud, uint8_t *hud_info);
+typedef uint8_t (*quick_flip_fn)(void *menu, const float *stick);
+typedef void *(*qf_get_handler_fn)(void *menu_root);
+typedef void *(*qf_get_player_fn)(void *handler);
+typedef int (*qf_get_wedge_fn)(void *menu, float x, float y, float deadzone);
+typedef void (*qf_select_decl_fn)(void *player, const void *decl, uint8_t flag, int extra);
+typedef int (*ammo_get_max_fn)(void *ammo_item);
 static hands_switch_on_empty_fn g_fn_switch_on_empty;
 static hands_queue_reload_fn g_fn_queue_reload;
+static hud_update_info_fn g_fn_hud_update_info;
+static quick_flip_fn g_fn_quick_flip;
+static qf_get_handler_fn g_qf_get_handler;
+static qf_get_player_fn g_qf_get_player;
+static qf_get_wedge_fn g_qf_get_wedge;
+static qf_select_decl_fn g_qf_select_decl;
+static const float *g_qf_deadzone;
+static ammo_get_max_fn g_fn_ammo_get_max_count;
+static void *g_tramp_hud_update_info;
+static void *g_tramp_quick_flip;
+static void *g_tramp_ammo_get_max_count;
 static void *g_tramp_switch_on_empty;
 static void *g_tramp_update_reserve;
 static const uint8_t *g_update_reserve_return;
@@ -4617,6 +4735,188 @@ static void detour_reload_for_mode(void *weapon, int mode, void *inventory)
                               g_fn_inv_find_by_decl, g_fn_clip_size, g_fn_reload_amount, authored_reload_pair);
 }
 
+static int item_is_weapon(void *item)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    const void *item_decl;
+    const char *s;
+    void *wdecl;
+    /* idInventoryItem inherits from idManagedClass (not idEntity), so never pass it to
+     * e->is_class / e->def_name (which read idEntity offsets). Every idInventoryItem carries
+     * its idDeclInventory* at +0x30; matching against e->decl("weapon", name) is exact and safe. */
+    if (!item || !e || !e->decl) return 0;
+    item_decl = *(const void *const *)((const uint8_t *)item + 0x30u);
+    if (!item_decl) return 0;
+    s = sh_script_reflect_name_of(item_decl);
+    if (!s || !s[0]) return 0;
+    wdecl = e->decl("weapon", s);
+    return (wdecl && item_decl == wdecl) ? 1 : 0;
+}
+
+/* Bug 1: Populate custom owned selectable weapons missing from player->masterWeaponList
+ * onto idHudWeaponSelectorInfo (Page 0 unowned slots first, then Page 1, then tail up to 16). */
+static void detour_player_hud_update_info(void *hud, uint8_t *hud_info)
+{
+    ((hud_update_info_fn)g_tramp_hud_update_info)(hud, hud_info);
+    if (!hud || !hud_info || !g_fn_inv_get_item) return;
+    __try {
+        void *player, *inv;
+        sh_wheel_slot *slots;
+        int *num_weapons_ptr;
+        int count, i;
+        if ((*(const uint32_t *)((const uint8_t *)hud + SH_PLAYER_HUD_FLAGS_OFF) & 0x8000u) == 0u) return;
+        if (hud_info[SH_HUD_WEAPON_SEL_SHOW_OFF] == 0) return;
+        player = *(void *const *)((const uint8_t *)hud + SH_PLAYER_HUD_OWNER_OFF);
+        if (!player) return;
+        inv = player_inventory(player);
+        if (!inv) return;
+        count = *(const int *)((const uint8_t *)inv + 8u);
+        if (count <= 0) return;
+        if (count > 256) count = 256;
+        slots = (sh_wheel_slot *)(hud_info + SH_HUD_WEAPON_SEL_SLOTS_OFF);
+        num_weapons_ptr = (int *)(hud_info + SH_HUD_WEAPON_SEL_NUM_OFF);
+        for (i = 0; i < count; i++) {
+            void *w = g_fn_inv_get_item(inv, i);
+            const uint8_t *base_decl;
+            int slot_idx, fire_mode, raw_uses, is_inf, slot_uses;
+            void *clip = NULL;
+            const uint8_t *ammo_decl = NULL;
+            const uint8_t *eff_decl = NULL;
+            int clip_count = 0, reserve_count = 0, low_warn = 0, no_cache = 1, hide_warn = 0;
+            uint8_t low_flag = 0, empty_flag = 0;
+            typedef uint8_t (*uses_ammo_fn)(void *, int);
+            typedef uint8_t (*is_inf_fn)(void *);
+            void **vt;
+            if (!w || !item_is_weapon(w)) continue;
+            if (*(const int *)((const uint8_t *)w + SH_INV_ITEM_PENDING_DROP_OFF) != 0) continue;
+            base_decl = *(const uint8_t *const *)((const uint8_t *)w + 0x30u);
+            if (!base_decl || base_decl[SH_DECL_WEAPON_SELECTABLE_OFF] == 0) continue;
+            slot_idx = sh_weapon_wheel_alloc_slot(slots, num_weapons_ptr, base_decl);
+            if (slot_idx < 0) continue;
+            fire_mode = *(const int *)((const uint8_t *)w + SH_WEAPON_FIRE_MODE_OFF);
+            if (fire_mode != 1) fire_mode = 0;
+            vt = *(void ***)w;
+            raw_uses = (vt && vt[SH_WEAPON_VT_USES_AMMO / sizeof(void *)])
+                           ? (((uses_ammo_fn)vt[SH_WEAPON_VT_USES_AMMO / sizeof(void *)])(w, fire_mode) != 0) : 0;
+            is_inf = (vt && vt[SH_WEAPON_VT_IS_INFINITE_AMMO / sizeof(void *)])
+                         ? (((is_inf_fn)vt[SH_WEAPON_VT_IS_INFINITE_AMMO / sizeof(void *)])(w) != 0) : 0;
+            slot_uses = (raw_uses && !is_inf) ? 1 : 0;
+            clip = weapon_ammo_item(w, fire_mode);
+            if (clip) ammo_decl = *(const uint8_t *const *)((const uint8_t *)clip + 0x30u);
+            if (raw_uses && clip && ammo_decl) {
+                eff_decl = *(const uint8_t *const *)((const uint8_t *)w + 0x1898u + (size_t)fire_mode * 400u);
+                if (!eff_decl) eff_decl = (fire_mode == 1) ? *(const uint8_t *const *)(base_decl + 0x480u) : base_decl;
+                no_cache = eff_decl ? (eff_decl[SH_DECL_WEAPON_NO_CACHE_OFF] != 0) : 1;
+                hide_warn = eff_decl ? (eff_decl[SH_DECL_WEAPON_HIDE_WARN_OFF] != 0) : 0;
+                low_warn = *(const int *)(ammo_decl + SH_DECL_AMMO_LOW_WARN_OFF);
+                (void)ammo_item_read(clip, &clip_count, NULL);
+                if (!no_cache && g_fn_inv_find_by_decl) {
+                    void *res = g_fn_inv_find_by_decl(inv, ammo_decl);
+                    if (res && res != clip) (void)ammo_item_read(res, &reserve_count, NULL);
+                }
+            }
+            slots[slot_idx].ammo_count = sh_weapon_wheel_compute_ammo(raw_uses, clip && ammo_decl, no_cache,
+                                                                      clip_count, reserve_count,
+                                                                      low_warn, hide_warn, &low_flag, &empty_flag);
+            slots[slot_idx].weapon_decl = base_decl;
+            slots[slot_idx].master_decl = base_decl;
+            slots[slot_idx].uses_ammo = (uint8_t)slot_uses;
+            slots[slot_idx].low_ammo = low_flag;
+            slots[slot_idx].out_of_ammo = empty_flag;
+            slots[slot_idx].owned = 1;
+        }
+    } __except (av_only(GetExceptionCode())) {
+    }
+}
+
+/* Bug 1 companion: Gamepad QuickFlip reads the populated player->hudInfo.weaponSelector
+ * instead of walking player->masterWeaponList directly. */
+static uint8_t detour_weapon_select_quick_flip(void *menu, const float *stick)
+{
+    if (menu && stick && g_qf_get_handler && g_qf_get_player && g_qf_get_wedge && g_qf_select_decl && g_qf_deadzone) {
+        int handled = 0;
+        uint8_t result = 0;
+        __try {
+            void *handler = *(void *const *)((const uint8_t *)menu + 0x18u);
+            void *player;
+            int wedge1, num_weapons, page;
+            const uint8_t *hud_info;
+            const void *wdecl;
+            if (!handler) handler = g_qf_get_handler(*(void *const *)((const uint8_t *)menu + 0x20u));
+            if (!handler) return 0;
+            player = g_qf_get_player(handler);
+            if (!player) return 0;
+            wedge1 = g_qf_get_wedge(menu, stick[0], stick[1], *g_qf_deadzone);
+            if (wedge1 < 1 || wedge1 > 8) return 0;
+            hud_info = (const uint8_t *)player + SH_PLAYER_HUD_INFO_OFF;
+            num_weapons = *(const int *)(hud_info + SH_HUD_WEAPON_SEL_NUM_OFF);
+            if (num_weapons > 0 && num_weapons <= SH_HUD_WEAPON_SEL_MAX) {
+                page = *(const int *)((const uint8_t *)menu + SH_MENU_WEAPON_SEL_PAGE_OFF);
+                wdecl = sh_weapon_wheel_resolve_wedge((const sh_wheel_slot *)(hud_info + SH_HUD_WEAPON_SEL_SLOTS_OFF),
+                                                      num_weapons, page, wedge1 - 1);
+                handled = 1;
+                if (wdecl) {
+                    g_qf_select_decl(player, wdecl, 1, 0);
+                    result = 1;
+                }
+            }
+        } __except (av_only(GetExceptionCode())) {
+            handled = 0;
+        }
+        if (handled) return result;
+    }
+    return ((quick_flip_fn)g_tramp_quick_flip)(menu, stick);
+}
+
+/* Bug 2 root fix: idAmmoItem::GetMaxCount returns idWeapon::GetClipSize for a private
+ * magazine clip owned by a reloadable weapon (noAmmoCache == 0, sharedAmmoPoolDecl == NULL)
+ * while reserve stacks in player->inventory continue returning ammoDecl->maxCount. */
+static int detour_ammo_get_max_count(void *item)
+{
+    int native_max = ((ammo_get_max_fn)g_tramp_ammo_get_max_count)(item);
+    if (!item || native_max <= 0 || !g_fn_inv_get_item || !g_fn_clip_size) return native_max;
+    __try {
+        void *owner, *inv;
+        int count;
+        if (ammo_item_shared_pool(item)) return native_max;
+        owner = *(void *const *)((const uint8_t *)item + SH_AMMO_ITEM_OWNER_PTR_OFF);
+        if (!owner || sh_script_api_kind(owner) != SH_SCRIPT_KIND_PLAYER) return native_max;
+        inv = player_inventory(owner);
+        if (!inv) return native_max;
+        count = *(const int *)((const uint8_t *)inv + 8u);
+        if (count <= 0) return native_max;
+        return sh_weapon_ammo_clip_max_count(item, native_max, inv, count,
+                                             g_fn_inv_get_item, item_is_weapon,
+                                             g_fn_clip_size, authored_reload_pair);
+    } __except (av_only(GetExceptionCode())) {
+        return native_max;
+    }
+}
+
+static int decode_quick_flip_helpers(const uint8_t *fn)
+{
+    int32_t d1, d2, d3, d4, d5;
+    if (!fn) return 0;
+    if (fn[SH_WEAP_QF_GET_HANDLER_CALL_OFF] != 0xE8 ||
+        fn[SH_WEAP_QF_GET_PLAYER_CALL_OFF] != 0xE8 ||
+        fn[SH_WEAP_QF_DEADZONE_LOAD_OFF] != 0xF3 || fn[SH_WEAP_QF_DEADZONE_LOAD_OFF + 1] != 0x0F ||
+        fn[SH_WEAP_QF_DEADZONE_LOAD_OFF + 2] != 0x10 || fn[SH_WEAP_QF_DEADZONE_LOAD_OFF + 3] != 0x1D ||
+        fn[SH_WEAP_QF_GET_WEDGE_CALL_OFF] != 0xE8 ||
+        fn[SH_WEAP_QF_SELECT_DECL_CALL_OFF] != 0xE8)
+        return 0;
+    memcpy(&d1, fn + SH_WEAP_QF_GET_HANDLER_CALL_OFF + 1, sizeof d1);
+    memcpy(&d2, fn + SH_WEAP_QF_GET_PLAYER_CALL_OFF + 1, sizeof d2);
+    memcpy(&d3, fn + SH_WEAP_QF_DEADZONE_LOAD_OFF + 4, sizeof d3);
+    memcpy(&d4, fn + SH_WEAP_QF_GET_WEDGE_CALL_OFF + 1, sizeof d4);
+    memcpy(&d5, fn + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 1, sizeof d5);
+    g_qf_get_handler = (qf_get_handler_fn)(fn + SH_WEAP_QF_GET_HANDLER_CALL_OFF + 5 + d1);
+    g_qf_get_player  = (qf_get_player_fn)(fn + SH_WEAP_QF_GET_PLAYER_CALL_OFF + 5 + d2);
+    g_qf_deadzone    = (const float *)(fn + SH_WEAP_QF_DEADZONE_LOAD_OFF + 8 + d3);
+    g_qf_get_wedge   = (qf_get_wedge_fn)(fn + SH_WEAP_QF_GET_WEDGE_CALL_OFF + 5 + d4);
+    g_qf_select_decl = (qf_select_decl_fn)(fn + SH_WEAP_QF_SELECT_DECL_CALL_OFF + 5 + d5);
+    return 1;
+}
+
 void sh_script_weapon_play_begin(void)
 {
     AcquireSRWLockExclusive(&g_spread_lock);
@@ -4721,6 +5021,55 @@ void sh_script_weapon_play_begin(void)
             if (g_tramp_useable_wep_give) {
                 hook_unpatch(g_tramp_useable_wep_give);
                 g_tramp_useable_wep_give = NULL;
+            }
+        }
+    }
+    if (g_fn_hud_update_info && g_fn_inv_get_item) {
+        g_tramp_hud_update_info = hook_prepare((void *)g_fn_hud_update_info,
+                                               (void *)detour_player_hud_update_info,
+                                               SH_WEAP_HUD_UPDATE_STOLEN);
+        if (g_tramp_hud_update_info && hook_commit(g_tramp_hud_update_info) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: custom weapon wheel UpdateHudInfo hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: custom weapon wheel UpdateHudInfo hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_hud_update_info) {
+                hook_unpatch(g_tramp_hud_update_info);
+                g_tramp_hud_update_info = NULL;
+            }
+        }
+    }
+    if (g_fn_quick_flip && g_qf_select_decl) {
+        g_tramp_quick_flip = hook_prepare((void *)g_fn_quick_flip,
+                                          (void *)detour_weapon_select_quick_flip,
+                                          SH_WEAP_QUICK_FLIP_STOLEN);
+        if (g_tramp_quick_flip && hook_commit(g_tramp_quick_flip) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: custom weapon wheel QuickFlip hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: custom weapon wheel QuickFlip hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_quick_flip) {
+                hook_unpatch(g_tramp_quick_flip);
+                g_tramp_quick_flip = NULL;
+            }
+        }
+    }
+    if (g_fn_ammo_get_max_count && g_fn_inv_get_item && g_fn_clip_size) {
+        g_tramp_ammo_get_max_count = hook_prepare_relative_call((void *)g_fn_ammo_get_max_count,
+                                                                (void *)detour_ammo_get_max_count,
+                                                                SH_WEAP_AMMO_MAX_STOLEN,
+                                                                SH_WEAP_AMMO_MAX_CALL_OFF);
+        if (g_tramp_ammo_get_max_count && hook_commit(g_tramp_ammo_get_max_count) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: magazine clip idAmmoItem::GetMaxCount hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: magazine clip idAmmoItem::GetMaxCount hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_ammo_get_max_count) {
+                hook_unpatch(g_tramp_ammo_get_max_count);
+                g_tramp_ammo_get_max_count = NULL;
             }
         }
     }
@@ -4989,6 +5338,14 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_spread_target = (void *)r.addr;
     if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_UPDATE_SPREAD], &r) == SIG_OK)
         g_update_spread_target = (void *)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO], &r) == SIG_OK)
+        g_fn_hud_update_info = (hud_update_info_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP], &r) == SIG_OK) {
+        if (decode_quick_flip_helpers((const uint8_t *)r.addr))
+            g_fn_quick_flip = (quick_flip_fn)r.addr;
+    }
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_AMMO_GET_MAX_COUNT], &r) == SIG_OK)
+        g_fn_ammo_get_max_count = (ammo_get_max_fn)r.addr;
     sh_script_weapon_set_engine(&k_weap_engine);
     sh_script_weapon_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_WEAPON_DEPLOY, want_select_hook);

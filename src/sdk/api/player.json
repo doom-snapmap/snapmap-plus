@@ -261,6 +261,17 @@
       "doc": "Zeroes the forward, right and up movement in this frame's input."
     },
     {
+      "name": "cmd.key_held", "form": "field", "c": "cmd_key_held",
+      "args": [
+        { "name": "key", "type": "string", "doc": "A key name (SHIFT, LSHIFT, RSHIFT, CTRL, LCTRL, RCTRL, ALT, LALT, RALT, CAPS, SPACE, TAB, A..Z, 0..9; case does not matter)." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the named keyboard key is held on the active local game window; false otherwise." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets."
+    },
+    {
       "name": "player_input", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
