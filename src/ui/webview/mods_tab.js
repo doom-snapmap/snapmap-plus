@@ -1223,10 +1223,13 @@ var modsTab = (function () {
       ic.appendChild(icon('puzzle'));
       wrap.appendChild(ic);
       wrap.appendChild(el('strong', '', empty ? 'No mods installed' : 'Select a mod'));
-      wrap.appendChild(el('p', '', 'Mods add custom objects, assets, and scripts to your maps.'));
-      wrap.appendChild(el('p', '', empty
+      var p = el('p', '');
+      p.appendChild(el('span', '', 'Mods add custom objects, assets, and scripts to your maps.'));
+      p.appendChild(el('br', ''));
+      p.appendChild(el('span', '', empty
         ? 'Use Install to add a mod folder or ZIP.'
         : 'Select a mod from the list to see its details.'));
+      wrap.appendChild(p);
       box.appendChild(wrap);
     }
     /* A list line that opens to show its names. */

@@ -281,7 +281,7 @@
 
   /* Shared empty state for right-pane inspectors, entity sub-tabs, and expanded view. */
   .placeholder { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-style: normal; padding: 20px; }
-  .empty-state { display: flex; flex-direction: column; align-items: center; max-width: 340px; }
+  .empty-state { display: flex; flex-direction: column; align-items: center; max-width: 380px; }
   .empty-state-icon { display: inline-flex; color: var(--muted); margin-bottom: 8px; }
   .empty-state-icon .ui-icon { width: 24px; height: 24px; }
   .empty-state strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }

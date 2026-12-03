@@ -191,7 +191,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveBtn" disabled title="Write these changes into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="selInfo"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-shapes"></use></svg></span><strong>Select an entity</strong><p>Every object in the open map, with its properties.<br>Select an entity from the list.</p></div></div>
+      <div class="panel-body placeholder" id="selInfo"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-shapes"></use></svg></span><strong>Select an entity</strong><p>Every object in the open map and its properties.<br>Select an entity from the list to inspect it.</p></div></div>
       <div class="panel-body pad editor-col" id="editor" style="display:none;">
         <div class="ident" id="entityIdRow">
           <div class="ident-sub">
@@ -235,8 +235,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
               <div class="empty-state">
                 <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-sliders"></use></svg></span>
                 <strong>No custom properties</strong>
-                <p>This entity has no custom properties or script bindings.</p>
-                <p class="empty-state-sub">Custom logic nodes and scripted mod objects display their editable properties here.</p>
+                <p>This entity has no custom properties or bindings.<br>Scripted objects and logic nodes show theirs here.</p>
               </div>
             </div>
           </div>
@@ -248,7 +247,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
               <div class="empty-state">
                 <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-circle-info"></use></svg></span>
                 <strong>No documentation</strong>
-                <p>No documentation is available for this inherit or class.</p>
+                <p>No documentation is available for this class.<br>Select another entity to inspect its reference.</p>
               </div>
             </div>
           </div>
@@ -291,7 +290,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="prefabLoadBtn" disabled title="Select a prefab first">Load / Place</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="pcEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg></span><strong>Select a prefab</strong><p>Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.</p></div></div>
+      <div class="panel-body placeholder" id="pcEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg></span><strong>Select a prefab</strong><p>Save and reuse groups of objects or map modules.<br>Select a prefab, or press + to save one.</p></div></div>
       <div class="panel-body pad prefab-card" id="prefabCard" style="display:none;">
         <div class="pc-preview" id="pcPreview">
           <canvas id="pcCanvas" aria-label="Interactive 3D prefab preview"></canvas>
@@ -384,7 +383,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveTimelineBtn" disabled title="Write this timeline into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="tlEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg></span><strong>Select a timeline</strong><p>Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.</p></div></div>
+      <div class="panel-body placeholder" id="tlEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg></span><strong>Select a timeline</strong><p>Run events on map entities in order over time.<br>Select a timeline, or press + to create one.</p></div></div>
       <!-- The open timeline as a node graph (timeline_canvas.js) with the inspector drawer beside it. -->
       <div class="panel-body editor-col tl-editor" id="tlEditor" style="display:none;">
         <div class="tl-toolbar" role="toolbar" aria-label="Timeline graph">
@@ -590,7 +589,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="empty-state">
             <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg></span>
             <strong>No matching settings</strong>
-            <p>Try a different keyword, or clear the filter to browse categories.</p>
+            <p>No settings match your current search.<br>Try another keyword or clear the filter.</p>
           </div>
         </div>
       </div>
@@ -860,8 +859,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var btn = document.getElementById('entFilterBtn');
     if (item) item.setAttribute('aria-checked', on ? 'true' : 'false');
     if (btn) {
-      btn.classList.toggle('active', on);
-      btn.title = on ? 'Filter entity list (Showing hidden)' : 'Filter entity list';
+      btn.classList.toggle('active', !on);
+      btn.title = on ? 'Filter entity list (Showing all entities)' : 'Filter entity list (Hiding hidden entities)';
     }
   }
   function applyEntitySelectionMode(mode, pushSelection) {
@@ -2845,10 +2844,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var EDITOR_NOT_ANSWERED = 'The editor did not answer. Open a map in the SnapMap editor and try again.';
 
   // Each tab's empty state says what the tab is for, then what to do.
-  var EMPTY_ENTITIES = 'Every object in the open map, with its properties.<br>Select an entity from the list.';
-  var EMPTY_TIMELINES = 'Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.';
-  var EMPTY_PREFABS = 'Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.';
-  var EMPTY_ASSETS = 'Browse by folder or search the open categories.';
+  var EMPTY_ENTITIES = 'Every object in the open map and its properties.<br>Select an entity from the list to inspect it.';
+  var EMPTY_TIMELINES = 'Run events on map entities in order over time.<br>Select a timeline, or press + to create one.';
+  var EMPTY_PREFABS = 'Save and reuse groups of objects or map modules.<br>Select a prefab, or press + to save one.';
+  var EMPTY_ASSETS = 'Browse by folder or search the open categories.<br>Select an asset to inspect or apply it.';
 
   // ---- messages from native ----
   function onMessage(d) {
