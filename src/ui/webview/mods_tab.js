@@ -28,12 +28,12 @@ var modsTab = (function () {
   var REFRESH_TEXT = "After you change a mod's files, press Refresh to see the change.";
   /* An action whose files landed while the game did not take its part (the host's applyPending). */
   var APPLY_PENDING_TEXT = 'The game has not taken the change yet; press Refresh to bring it in.';
-  var EMPTY_TEXT = 'No mods yet. Make your own with New mod, or add a mod folder or ZIP you have with Install.';
+  var EMPTY_TEXT = 'No mods yet. Add a mod folder or ZIP you have with Install.';
   /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod has the
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
   var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod', 'addToMine',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
-                 'modFiles', 'modFileText', 'newMod', 'content', 'mapUpdate'];
+                 'modFiles', 'modFileText', 'content', 'mapUpdate'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
   /* What each file of a mod is to the game, as one phrase (the backend's "class"). */
@@ -56,15 +56,12 @@ var modsTab = (function () {
     loose: 'from a file in your install',
     '': 'from your install'
   };
-  /* The quiet line above a new mod's example: its first steps. */
-  var NEW_MOD_HINT = "Place Example crate from the Toybox in your map. To change the mod, edit this file in the mod's folder, then press Refresh in the Mods tab.";
   /* How an author names their own files and strings: by the folder for what each is, never the salt
      (Refresh files them under the mod, modauthor.h). One sentence, where the author sees it. */
   function folderRuleText(folder) {
     var f = str(folder) || "<the mod's folder name>";
     return 'Put each new file in the folder for what it is (materials, images, meshes, animations, effects, entities, sounds, scripts), and in your files name it by that folder and its path, as in materials/crate.';
   }
-  var NEW_MOD_NOTE = 'Snapmap+ makes a folder for it in your mods folder with an example crate you can place right away.';
   /* What removing a mod from a map severs: wires and timeline references to its placed entities.
      Other reference kinds are not consequences of the removal and are not shown. */
   var REF_KINDS = {wire: 'wire', timeline: 'timeline'};
@@ -894,7 +891,7 @@ var modsTab = (function () {
       s.textContent = str(text);
       s.className = 'mods-status' + (tone ? ' ' + tone : '');
     }
-    /* Install, New mod and Refresh build off the game's thread for as long as it takes; the host
+    /* Install and Refresh build off the game's thread for as long as it takes; the host
        says when the game takes the change (modsProgress, phase "game"). */
     var GAME_PHASE_TEXT = 'Bringing the change into the game...';
     var BUSY_TEXT = {install: 'Installing and building...', rescan: 'Reading your mods and building what changed...',
@@ -902,7 +899,7 @@ var modsTab = (function () {
                      mapRemoveMod: 'Removing the mod from the map...', uninstall: 'Uninstalling...',
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
                      mapUpdate: 'Updating the map to your version...',
-                     newMod: 'Making the new mod...', addToMine: 'Copying it into your mods...',
+                     addToMine: 'Copying it into your mods...',
                      content: 'Removing the content of maps you only played...'};
 
     function selectedMod() {
@@ -924,7 +921,7 @@ var modsTab = (function () {
     }
     function renderButtons() {
       var b = selectedMod(), sel = !!b;
-      ['modsInstallBtn', 'modsNewBtn', 'modsRefreshBtn', 'modsUninstallBtn'].forEach(function (id) {
+      ['modsInstallBtn', 'modsRefreshBtn', 'modsUninstallBtn'].forEach(function (id) {
         var n = byId(id);
         if (n) n.disabled = !!busy || (!sel && id === 'modsUninstallBtn');
       });
@@ -1100,11 +1097,11 @@ var modsTab = (function () {
       f.appendChild(body);
       return f;
     }
-    function newModButton() {
-      var b = el('button', 'btn mods-new-btn', 'New mod');
+    function installModButton() {
+      var b = el('button', 'btn primary mods-install-btn', 'Install mods');
       b.type = 'button';
-      b.title = 'Make a mod of your own, with an example to start from';
-      b.addEventListener('click', function () { openNewMod(b); });
+      b.title = 'Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them';
+      b.addEventListener('click', function () { if (!busy) act('install'); });
       return b;
     }
     /* The open map uses the mod: the rows its save would write name the mod's namespace. */
@@ -1121,7 +1118,7 @@ var modsTab = (function () {
         var card = el('div', 'list-empty mods-empty');
         card.appendChild(el('div', '', EMPTY_TEXT));
         card.appendChild(el('div', '', REFRESH_TEXT));
-        card.appendChild(newModButton());
+        card.appendChild(installModButton());
         box.appendChild(card);
       } else if (!shown.length) {
         box.appendChild(el('div', 'list-empty', attnOnly ? 'No mod that needs attention matches the filter.' : 'No mod matches the filter.'));
@@ -2015,38 +2012,6 @@ var modsTab = (function () {
       trapTab(e, byId('modsFilesHost'));
     }
 
-    /* ---- New mod: a name, then the backend makes the folder and its example; the list selects
-       it and the Files modal opens on the example's Toybox row. */
-    var nm = {opener: null};
-    function openNewMod(opener) {
-      var ov = byId('modsNewModal'), input = byId('modsNewName');
-      if (!ov || busy) return;
-      nm.opener = opener || null;
-      if (input) input.value = '';
-      var note = byId('modsNewNote');
-      if (note) note.textContent = NEW_MOD_NOTE;
-      ov.style.display = 'flex';
-      ov.setAttribute('aria-hidden', 'false');
-      if (input && input.focus) input.focus();
-    }
-    function closeNewMod() {
-      var ov = byId('modsNewModal');
-      if (!ov || ov.style.display === 'none') return;
-      ov.style.display = 'none';
-      ov.setAttribute('aria-hidden', 'true');
-      if (nm.opener && nm.opener.focus) nm.opener.focus();
-      nm.opener = null;
-    }
-    function createNewMod() {
-      var input = byId('modsNewName'), name = str(input && input.value).trim();
-      if (!name) { env.toast('Give the new mod a name.', 'warn'); if (input && input.focus) input.focus(); return; }
-      if (act('newMod', name)) closeNewMod();
-    }
-    function onNewKey(e) {
-      if (e.key === 'Escape') { if (e.preventDefault) e.preventDefault(); closeNewMod(); }
-      else if (e.key === 'Enter') { if (e.preventDefault) e.preventDefault(); createNewMod(); }
-      else trapTab(e, byId('modsNewModal'));
-    }
     function trapTab(e, host) {
       if (e.key !== 'Tab' || !host || !host.querySelectorAll) return;
       var f = Array.prototype.filter.call(host.querySelectorAll('button, input, textarea, summary, [tabindex="0"]'),
@@ -2182,12 +2147,6 @@ var modsTab = (function () {
       setStatus(message, ok ? 'ok' : 'err');
       if (message) env.toast(message, ok ? 'ok' : 'err');
       if ((action === 'install' || action === 'addToMine') && ok && data.key) reveal = selectedKey = str(data.key);
-      /* A new mod: selected, and the Files modal opens on its example's Toybox row. */
-      if (action === 'newMod' && ok && data.key) {
-        reveal = selectedKey = str(data.key);
-        var made = selectedKey.slice(selectedKey.lastIndexOf('\\') + 1);
-        openFiles(selectedKey, byId('modsFilesBtn'), str(data.file), NEW_MOD_HINT + ' ' + folderRuleText(made));
-      }
       if (action === 'uninstall' && ok) selectedKey = '';
       /* After the real action the modal shows the next document: the list, or nothing after an
          uninstall started from the details pane. A refusal goes back the same way. */
@@ -2225,12 +2184,6 @@ var modsTab = (function () {
         if (fm.open && !inside(byId('modsFilesModal'), e.target)) onFilesKey(e);
       });
       on('modsFilesModal', 'mousedown', function (e) { if (e.target === byId('modsFilesModal')) closeFiles(); });
-      on('modsNewModal', 'keydown', onNewKey);
-      on('modsNewModal', 'mousedown', function (e) { if (e.target === byId('modsNewModal')) closeNewMod(); });
-      on('modsNewCancel', 'click', closeNewMod);
-      on('modsNewCreate', 'click', createNewMod);
-      /* New mod: the header's button and the empty list's button. */
-      on('modsNewBtn', 'click', function () { openNewMod(byId('modsNewBtn')); });
       on('modsAttnBtn', 'click', function () { setAttnOnly(!attnOnly); });
       on('modsFilter', 'input', function () { filter = str(byId('modsFilter').value); renderList(); });
       on('modsList', 'keydown', onListKey);
@@ -2339,7 +2292,7 @@ var modsTab = (function () {
           changeLines: changeLines, slotText: slotText, CLASH_KINDS: CLASH_KINDS, normClash: normClash, clashText: clashText,
           clashOption: clashOption, whyIncluded: whyIncluded, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
           PATH_TITLES: PATH_TITLES,
-          FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, NEW_MOD_HINT: NEW_MOD_HINT, normFiles: normFiles,
+          FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, normFiles: normFiles,
           fileTree: fileTree, fileMeta: fileMeta,
           scriptLines: scriptLines, scriptRunText: scriptRunText, scriptEntityInfo: scriptEntityInfo,
           luaTokens: luaTokens, SCRIPT_RUN_TEXT: SCRIPT_RUN_TEXT, SCRIPT_LOG_NOTE: SCRIPT_LOG_NOTE, SCRIPT_LOG_EMPTY: SCRIPT_LOG_EMPTY,

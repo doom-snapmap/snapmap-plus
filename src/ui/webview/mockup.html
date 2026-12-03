@@ -398,8 +398,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <div class="panel-actions">
           <button type="button" class="btn icon icon-button mods-attn" id="modsAttnBtn" aria-pressed="false" style="display:none" title="Show only the mods that need attention" aria-label="Show only the mods that need attention"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-triangle-alert"></use></svg></button>
           <button type="button" class="btn icon icon-button" id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game" aria-label="Refresh: build changed mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-refresh-cw"></use></svg></button>
-          <button type="button" class="btn icon icon-button" id="modsInstallBtn" aria-haspopup="dialog" title="Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them" aria-label="Install mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg></button>
-          <button type="button" class="btn primary icon icon-button" id="modsNewBtn" aria-haspopup="dialog" title="New mod: make a mod of your own, with an example to start from" aria-label="New mod"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg></button>
+          <button type="button" class="btn primary icon icon-button" id="modsInstallBtn" aria-haspopup="dialog" title="Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them" aria-label="Install mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg></button>
         </div>
       </div>
       <div class="panel-toolbar">
@@ -477,16 +476,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <div class="modal-overlay" id="modsFilesModal" style="display:none;" aria-hidden="true">
   <div class="modal decl-focus-modal mods-files-modal" role="dialog" aria-modal="true" aria-labelledby="modsFilesTitle">
     <div class="decl-focus-host mf-host" id="modsFilesHost"></div>
-  </div>
-</div>
-
-<!-- New mod (mods_tab.js): its name; the backend makes the folder and a working example. -->
-<div class="modal-overlay" id="modsNewModal" style="display:none;" aria-hidden="true">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modsNewTitle">
-    <div class="modal-title" id="modsNewTitle">New mod</div>
-    <div class="muted" id="modsNewNote" style="margin-bottom:4px;"></div>
-    <label for="modsNewName">Name</label><input type="text" id="modsNewName" maxlength="80" placeholder="e.g. Crates and barrels" autocomplete="off">
-    <div class="modal-actions"><button type="button" class="btn" id="modsNewCancel">Cancel</button><button type="button" class="btn primary" id="modsNewCreate">Create</button></div>
   </div>
 </div>
 

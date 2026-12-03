@@ -74,15 +74,15 @@ class FakeNode {
   }
 }
 const IDS = ['modsList', 'modsStatus', 'modsBadge', 'modsAttnBtn', 'modsRoot', 'modsDetail', 'modsFilter', 'modsInstallBtn',
-             'modsNewBtn', 'modsUninstallBtn', 'modsRefreshBtn',
+             'modsUninstallBtn', 'modsRefreshBtn',
              'modsMapBtn', 'modsMapModal', 'modsMapHost', 'modsFilesBtn', 'modsFilesModal', 'modsFilesHost',
-             'modsNewModal', 'modsNewName', 'modsNewNote', 'modsNewCancel', 'modsNewCreate',
              'menuScriptedMaps', 'menuScriptedMapsLabel', 'menuScriptedMapsNote'];
 /* Ids the tab no longer carries: its controls that moved (the folder button, the Use button, the scripts checkbox and
    the content box) and every control removed before them. #modsInMap is built by the tab. */
 const GONE = ['modsRebuildBtn', 'modsRemoveBtn', 'modsMap', 'modsMapHead', 'modsDetailHead', 'modsRescanBtn', 'modsVerifyOneBtn', 'modsPaletteBtn',
               'modsPruneBtn', 'modsShadows', 'modsRemoved', 'modsRemovedText', 'modsEmptyBtn', 'modsMigrateBtn', 'modsVerifyBtn',
-              'modsFolderBtn', 'modsUseBtn', 'modsScriptedMaps', 'modsScriptedMapsLabel', 'modsScriptedMapsNote', 'modsContent', 'modsInMap'];
+              'modsFolderBtn', 'modsUseBtn', 'modsScriptedMaps', 'modsScriptedMapsLabel', 'modsScriptedMapsNote', 'modsContent', 'modsInMap',
+              'modsNewBtn', 'modsNewModal', 'modsNewName', 'modsNewNote', 'modsNewCancel', 'modsNewCreate'];
 const str = v => typeof v === 'string' ? v : (v === null || v === undefined ? '' : String(v));
 const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
 const arr = v => Array.isArray(v) ? v : [];
@@ -312,7 +312,6 @@ function harness(opts) {
   nodes.modsMapModal.appendChild(nodes.modsMapHost);
   nodes.modsFilesModal.style.display = 'none';
   nodes.modsFilesModal.appendChild(nodes.modsFilesHost);
-  nodes.modsNewModal.style.display = 'none';
   const sent = [], toasts = [], menus = [];
   const saved = [];   /* what a page that still wrote mods.collapsed_groups would have saved */
   /* The document: the page's body, the element with focus, and its own keydown listeners. */
@@ -476,7 +475,7 @@ test('the vocabulary: no salt, hash, bundle, key, pointer, surface, legacy, migr
   check('after Refresh');
   /* the page's own texts */
   const own = [modsTab.READY_TEXT, modsTab.REFRESH_TEXT, modsTab.EMPTY_TEXT, modsTab.BORROWS_NOTE, modsTab.NEEDS_NOTE,
-               modsTab.EDITOR_ONLY_NOTE, modsTab.NEW_MOD_HINT, modsTab.folderRuleText('Crate Pack'), modsTab.NOTHING_CHANGED_TEXT,
+               modsTab.EDITOR_ONLY_NOTE, modsTab.folderRuleText('Crate Pack'), modsTab.NOTHING_CHANGED_TEXT,
                modsTab.EDITOR_TWEAKS_TEXT, modsTab.SCRIPTED_MAPS_LABEL, modsTab.SCRIPTED_MAPS_NOTE]
     .concat(Object.values(modsTab.MAP_STATE), Object.values(modsTab.MAP_LINES),
             Object.values(modsTab.FILE_CLASSES), Object.values(modsTab.FILE_SOURCES), Object.values(modsTab.SCOPE),
@@ -611,18 +610,16 @@ test('keyboard selection walks the shown rows', () => {
   h.nodes.modsList.dispatch('keydown', {key: 'ArrowUp'});
   assert.equal(h.ui.state().selectedKey, 'Editor Grid');
 });
-test('empty: say how to start and that Refresh picks up edits; New mod in the card', () => {
+test('empty: say how to start and that Refresh picks up edits; Install in the card', () => {
   const h = harness({store: standIn(Object.assign(clone(v4), {mods: []}))});
   h.ui.show();
   const card = h.nodes.modsList.all('mods-empty')[0];
   assert.ok(card.textContent.indexOf(modsTab.EMPTY_TEXT) >= 0);
   assert.ok(card.textContent.indexOf(modsTab.REFRESH_TEXT) >= 0);
   assert.equal(modsTab.REFRESH_TEXT, "After you change a mod's files, press Refresh to see the change.");
-  const b = card.all('mods-new-btn')[0];
+  const b = card.all('mods-install-btn')[0];
   b.click();
-  assert.equal(h.nodes.modsNewModal.style.display, 'flex');
-  h.nodes.modsNewCancel.click();
-  assert.equal(activeElement, b, 'focus returns to the button');
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'install'});
   /* the details pane uses the shared placeholder style when nothing is selected */
   assert.equal(h.nodes.modsDetail.className, 'panel-body placeholder');
   assert.equal(h.nodes.modsDetail.all('mods-detail-empty').length, 1);
@@ -1006,7 +1003,7 @@ test('details colour: own paths, game files, edit counts, settings and Toybox ro
 test('the header and the details head: the buttons the tab has, and no others', () => {
   const h = harness();
   shown(h);
-  assert.equal(h.nodes.modsNewBtn.style.display || '', '', 'New mod always shows');
+  assert.equal(h.nodes.modsInstallBtn.style.display || '', '', 'Install always shows');
   assert.equal(h.nodes.modsUninstallBtn.disabled, true, 'nothing selected');
   h.ui.select('alex.r2-imp');
   assert.equal(h.nodes.modsUninstallBtn.disabled, false);
@@ -1058,12 +1055,10 @@ test('Refresh shows what a change still needs, even when quiet; a game part that
   assert.deepEqual(h.toasts.pop(), {text: sentence, kind: 'ok'});
   h.ui.onMessage({kind: 'mods', data: v4});
   assert.equal(h.nodes.modsStatus.textContent, sentence, 'the document that follows keeps the sentence');
-  h.nodes.modsNewBtn.click();
-  h.nodes.modsNewName.value = 'Late';
-  h.nodes.modsNewCreate.click();
-  h.ui.onMessage({kind: 'modsActionResult', action: 'newMod', applyPending: true, ok: true, message: 'Created Late in your mods folder, as Late.',
+  h.nodes.modsInstallBtn.click();
+  h.ui.onMessage({kind: 'modsActionResult', action: 'install', applyPending: true, ok: true, message: 'Installed Late.',
                   data: {key: 'Late'}});
-  assert.equal(h.toasts.pop().text, 'Created Late in your mods folder, as Late. ' + modsTab.APPLY_PENDING_TEXT);
+  assert.equal(h.toasts.pop().text, 'Installed Late. ' + modsTab.APPLY_PENDING_TEXT);
 });
 test('the map modal: the open map\'s details and mods, in plain words', () => {
   const h = live();
@@ -1234,30 +1229,10 @@ test('Uninstall: the confirmation lists what it does; the folder goes to the Rec
     ["The map's content in the mod store is unaffected until you publish the map again."]);
 });
 
-/* ---- New mod and the Files view --------------------------------------------------------------- */
-test('New mod: a name, the folder made with its example, Refresh named as the way to pick up edits', () => {
+/* ---- the Files view --------------------------------------------------------------------------- */
+test('the list has no context menu', () => {
   const h = harness({store: standIn(v4)});
   h.ui.show();
-  h.nodes.modsNewBtn.click();
-  assert.equal(h.nodes.modsNewModal.style.display, 'flex');
-  assert.equal(h.nodes.modsNewNote.textContent, "Snapmap+ makes a folder for it in your mods folder with an example crate you can place right away.");
-  h.nodes.modsNewName.value = '   ';
-  h.nodes.modsNewCreate.click();
-  assert.ok(!h.sent.some(m => m.action === 'newMod'));
-  assert.equal(h.toasts.pop().text, 'Give the new mod a name.');
-  h.nodes.modsNewName.value = 'Crate Pack';
-  h.nodes.modsNewModal.dispatch('keydown', {key: 'Enter'});
-  assert.deepEqual(h.sent.filter(m => m.action === 'newMod'), [{cmd: 'modsAction', action: 'newMod', arg: 'Crate Pack'}]);
-  const st = h.ui.state();
-  assert.equal(st.selectedKey, 'Crate Pack', 'the folder is named after the mod');
-  assert.ok(rowOf(h, 'Crate Pack'));
-  assert.match(h.toasts.slice(-1)[0].text, /After you change its files, press Refresh to see the change\.$/);
-  assert.equal(st.files.open, true);
-  assert.match(st.files.selected, /^assets\/generated\/decls\/snapeditorentitydef\/mods\/[a-z0-9]+\/example_crate\.decl$/);
-  const pane = h.nodes.modsFilesHost.all('mf-file')[0];
-  assert.equal(pane.all('mf-hint')[0].textContent, modsTab.NEW_MOD_HINT + ' ' + modsTab.folderRuleText('Crate Pack'));
-  assert.match(modsTab.NEW_MOD_HINT, /press Refresh in the Mods tab/);
-  /* the list has no right-click entry any more: New mod is the header's primary button and the empty list's */
   const e = h.nodes.modsList.dispatch('contextmenu', {pageX: 40, pageY: 90});
   assert.equal(e.defaultPrevented, false);
   assert.deepEqual(h.menus, []);
@@ -1358,8 +1333,8 @@ test('the header fits at the minimum pane width', () => {
   const inset = px(css, /--pane-inline: (\d+)px/);
   const min = Number(panel.match(/data-min-before="(\d+)"[^>]*data-split-label="Mods"/)[1]);
   const buttons = (head.match(/<button /g) || []).length;
-  assert.equal(buttons, 4, 'attention, Refresh, Install, New mod; map mods live in the Map menu');
-  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'four buttons fit in a ' + min + ' px pane');
+  assert.equal(buttons, 3, 'attention, Refresh, Install; map mods live in the Map menu');
+  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'three buttons fit in a ' + min + ' px pane');
 });
 /* ---- mod scripts ------------------------------------------------------------------------------ */
 const DOORS = 'campaign-interactables\\doors';
@@ -1637,15 +1612,14 @@ test('page contract', () => {
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
-  for (const id of ['modsAttnBtn', 'modsRefreshBtn', 'modsNewBtn', 'modsInstallBtn'])
+  for (const id of ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn'])
     assert.match(actions, new RegExp('<button type="button" class="btn (primary )?icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a panel icon button');
-  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn', 'modsNewBtn'],
-                   'the header\'s buttons, in order: New mod last, map mods moved to Map menu');
-  for (const [id, ic] of [['modsNewBtn', 'plus'], ['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
+  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn'],
+                   'the header\'s buttons, in order: Install last, map mods moved to Map menu');
+  for (const [id, ic] of [['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
     assert.match(panel, new RegExp('id="' + id + '"[^>]*>(<svg class="ui-icon"[^>]*><use href="#icon-' + ic + '">)'), id + ' is the ' + ic + ' icon');
   assert.match(html, /id="modsMapBtn"[^>]*><span>Installed Mods<\/span><span class="menu-count" id="modsMapCount">\(0\)<\/span><\/button>/, 'Installed Mods row lives in the Map dropdown');
-  assert.match(actions, /class="btn primary icon icon-button" id="modsNewBtn"/, 'New mod is the primary button');
-  assert.ok(!/class="btn primary[^"]*" id="modsInstallBtn"/.test(actions), 'Install is a plain icon button');
+  assert.match(actions, /class="btn primary icon icon-button" id="modsInstallBtn"/, 'Install is the primary button');
   assert.ok(!/id="modsInstallBtn"[^>]*aria-haspopup="menu"/.test(actions), 'Install opens no menu');
   /* the mods folder: the foot's path is a button */
   assert.match(panel, /<div class="mods-root" id="modsRoot" role="button" tabindex="0" aria-label="Open the mods folder in Explorer"><\/div>/);
