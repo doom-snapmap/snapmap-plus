@@ -233,7 +233,7 @@ int main(int argc, char **argv)
     CHECK(count_text(html,
           "class=\"split-workspace primary-split\" data-split-workspace") == 4);
     CHECK(count_text(html, "data-split-variable=\"--split-primary\"") == 5);
-    CHECK(count_text(html, "data-split-shared=\"app\"") == 4);
+    CHECK(count_text(html, "data-split-shared=\"app\"") == 5);
     CHECK(count_text(html, "class=\"pane-splitter\"") == 5);
     CHECK(strstr(html, "data-split-variable=\"--split-rail\"") == NULL);
     CHECK(strstr(html, "data-split-variable=\"--split-inspector\"") == NULL);

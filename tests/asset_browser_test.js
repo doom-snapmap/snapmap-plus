@@ -33,11 +33,12 @@ function host() {
   };
   const tree = root.querySelector('[data-ab="tree"]');
   tree.querySelector = selector => selector === '.kb' ? null : element();
-  const bar = root.querySelector('[data-ab="srcbar"]');
+  const srcMenu = root.querySelector('[data-ab="srcMenu"]');
+  srcMenu.hidden = true;
   const buttons = ['all','snapmap','campaign'].map(src => {
     const b = element(); b.dataset.src = src; b.closest = () => b; return b;
   });
-  bar.querySelectorAll = () => buttons;
+  srcMenu.querySelectorAll = () => buttons;
   return root;
 }
 const sandbox = vm.createContext({
@@ -58,7 +59,7 @@ function include(from, until) {
   assert(a >= 0 && b > a);
   vm.runInContext(src.slice(a,b), sandbox);
 }
-include('  function showPlaceholder(', '  function hideEditor(');
+include('  function emptyStateHtml(', '  function hideEditor(');
 include('  function showState(', '  function requestDesc(');
 include('  function curState(', '  function doRevert(');
 include('  function onMessage(d)', '  // prefabs: root');
@@ -80,8 +81,8 @@ function key(m, k) {
   m.el('tree').events.keydown({key:k, target:m.el('tree'), preventDefault(){}, stopPropagation(){}});
 }
 function source(m, src) {
-  const bar = m.el('srcbar');
-  bar.events.click({target:bar.querySelectorAll().find(b => b.dataset.src === src)});
+  const menu = m.el('srcMenu');
+  menu.events.click({target:menu.querySelectorAll().find(b => b.dataset.src === src)});
 }
 function xplat(m, on) { m.el('xplat').checked = on; m.el('xplat').events.change(); }
 function matches(m, on) { m.el('matches').checked = on; m.el('matches').events.change(); }
@@ -217,13 +218,19 @@ clickRow(modal,modal.rows.find(r => r.parent && r.parent.type === 'pinned'),'[da
 assert.equal(JSON.parse(drain().find(m => m.cmd === 'pinsSave').doc).pins.length,0);
 assert(modal.el('tree').innerHTML.includes('No favorites yet.'));
 xplat(tab,true);
-assert(tab.el('srcbar').querySelectorAll().every(b => b.disabled));
+assert(tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => b.disabled));
 assert.equal(tab.rows.filter(r => r.kind === 'category').length, 2);
 assert(tab.el('tree').innerHTML.includes('>' + sandbox.AB_XPLAT_NAMES.length + '</span>'));
 assert.equal(sandbox.AB_XPLAT_NAMES.length, 224);
 search(tab,'textures/templar');
 assert(tab.rows.some(r => r.kind === 'file') && tab.rows.every(r => r.kind !== 'file' || r.type === 'material'));
-xplat(tab,false); search(tab,''); assert(tab.el('srcbar').querySelectorAll().every(b => !b.disabled));
+xplat(tab,false); search(tab,''); assert(!tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => !b.disabled));
+tab.el('srcBtn').events.click();
+assert.equal(tab.el('srcMenu').hidden, false);
+source(tab,'campaign');
+assert.equal(tab.el('srcMenu').hidden, true);
+assert.equal(tab.el('srcMenu').querySelectorAll().find(b => b.dataset.src === 'campaign').attrs['aria-checked'], 'true');
+source(tab,'all');
 
 sandbox.abSndBank = null;
 activate(tab, 'category', 'sound');
@@ -270,8 +277,8 @@ receive(19,names.slice(0,400).join('\n'));
 assert.equal(tab.el('notice').textContent, '400 matches');
 tab.el('q').events.keydown({key:'ArrowDown',target:tab.el('q'),preventDefault(){},stopPropagation(){}});
 assert.equal(cursor(tab).path,names[0]);
-tab.el('clear').events.click();
-assert(tab.el('clear').hidden && tab.q === '');
+search(tab,'');
+assert(tab.q === '');
 activate(tab,'category','animation');
 activate(tab,'category','image'); activate(tab,'category','sound'); activate(tab,'category','material');
 search(tab,'textures/shop');

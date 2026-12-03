@@ -151,13 +151,14 @@ int main(int argc, char **argv)
           "applyEntitySelectionMode(entitySettingsPending.selectionMode, false)") != NULL);
     CHECK(strstr(html, "configGet(ENTITY_SHOW_HIDDEN_KEY)") != NULL);
     CHECK(strstr(html, "configGet(ENTITY_SELECTION_MODE_KEY)") != NULL);
-    CHECK(strstr(html, "'follow' : 'off'") != NULL);
-    CHECK(strstr(html, "'select_in_3d' : 'off'") != NULL);
+    CHECK(strstr(html, "data-ent-mode=\"off\"") != NULL);
+    CHECK(strstr(html, "data-ent-mode=\"follow\"") != NULL);
+    CHECK(strstr(html, "data-ent-mode=\"select_in_3d\"") != NULL);
     CHECK(strstr(html,
           "persistEntitySetting(ENTITY_SHOW_HIDDEN_KEY, this.checked)") != NULL);
     CHECK(count_text(
           html,
-          "persistEntitySetting(ENTITY_SELECTION_MODE_KEY, mode)") == 2);
+          "persistEntitySetting(ENTITY_SELECTION_MODE_KEY, mode)") == 1);
     CHECK(count_text(html, "localStorage") == 0);
     CHECK(strstr(html, "id=\"deselectBtn\"") == NULL);
     CHECK(strstr(html, "function isSelectionWhitespaceTarget(target)") != NULL);
@@ -193,10 +194,10 @@ int main(int argc, char **argv)
         apply, end, "var select = mode === 'select_in_3d';");
     sync_checked = find_in_body(
         apply, end,
-        "document.getElementById('syncEditor').checked = follow;");
+        "var seg = document.getElementById('entSelMode');");
     select_checked = find_in_body(
         apply, end,
-        "document.getElementById('selectInEditor').checked = select;");
+        "b.setAttribute('aria-pressed', on ? 'true' : 'false');");
     follow_if = find_in_body(apply, end, "if (follow) {");
     follow_open = follow_if ? strchr(follow_if, '{') : NULL;
     follow_end = matching_brace(follow_open);

@@ -1218,10 +1218,14 @@ var modsTab = (function () {
       return r;
     }
     function detailEmpty(box, empty) {
-      var wrap = el('div', 'mods-detail-empty');
-      wrap.appendChild(el('div', '', 'Mods add custom objects, assets, and scripts to your maps.'));
-      wrap.appendChild(el('div', '', empty
-        ? 'Press + to create a mod, or Install to add a mod folder or ZIP.'
+      var wrap = el('div', 'empty-state mods-detail-empty');
+      var ic = el('span', 'empty-state-icon');
+      ic.appendChild(icon('package'));
+      wrap.appendChild(ic);
+      wrap.appendChild(el('strong', '', empty ? 'No mods installed' : 'Select a mod'));
+      wrap.appendChild(el('p', '', 'Mods add custom objects, assets, and scripts to your maps.'));
+      wrap.appendChild(el('p', '', empty
+        ? 'Use Install to add a mod folder or ZIP.'
         : 'Select a mod from the list to see its details.'));
       box.appendChild(wrap);
     }

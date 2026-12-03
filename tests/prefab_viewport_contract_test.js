@@ -86,7 +86,7 @@ check(/\.pc-legend\s*\{[^}]*left:\s*6px;[^}]*bottom:\s*6px;[^}]*flex-direction:\
 check(!html.includes('pfLegendShow(') && html.includes('<span id="pcLegendModule" hidden><i class="pc-legend-dot module"></i>Modules</span>') &&
       /\.pc-preview-legend span\[hidden\]\s*\{\s*display:\s*none;/.test(css) && /\.pc-legend-dot\.module\s*\{\s*background:\s*#8fa8a3;/.test(css),
       'both prefab kinds keep the legend; its Modules row shows for a module prefab only');
-check(html.includes('id="pcShellBtn" aria-pressed="false"') && html.includes('<use href="#icon-box"></use></svg></button>') &&
+check(html.includes('id="pcShellBtn" aria-pressed="false"') && html.includes('<use href="#icon-layers"></use></svg></button>') &&
       /\.pc-shell-btn\s*\{[^}]*left:\s*34px;[^}]*bottom:\s*6px;/.test(css) && /\.pc-shell-btn\[hidden\]\s*\{\s*display:\s*none;/.test(css),
       'the wall toggle sits beside the legend key, hidden for object prefabs');
 {

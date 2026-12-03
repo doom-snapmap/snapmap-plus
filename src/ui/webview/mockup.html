@@ -97,6 +97,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v5 M12 17v5 M2 12h5 M17 12h5"/></symbol>
   <symbol id="icon-circle-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
   <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="icon-funnel" viewBox="0 0 24 24"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" /></symbol>
+  <symbol id="icon-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" /></symbol>
+  <symbol id="icon-swatch-book" viewBox="0 0 24 24"><path d="M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z" /><path d="M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7" /><path d="M7 17h.01" /><path d="m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8" /></symbol>
 </svg>
 <div class="app">
   <div class="menubar">
@@ -149,9 +152,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-toolbar">
         <input type="text" id="filterBox" placeholder="Filter entities...">
         <div class="opts-row">
-          <label><input type="checkbox" id="showHidden"> Show hidden</label>
-          <label title="The list follows whatever you select in the SnapMap 3D editor"><input type="checkbox" id="syncEditor"> Follow selection</label>
-          <label title="Selecting entities here selects them in the SnapMap 3D editor"><input type="checkbox" id="selectInEditor"> Select in 3D</label>
+          <label class="ti-toggle"><input type="checkbox" class="ti-toggle-input" id="showHidden"><span class="ti-toggle-track"></span><span class="ti-toggle-text">Show hidden</span></label>
+          <div class="ti-segmented" id="entSelMode" role="group" aria-label="Editor selection sync">
+            <button type="button" class="ti-seg-btn active" data-ent-mode="off" aria-pressed="true" title="Keep list selection independent of the SnapMap 3D editor">Off</button>
+            <button type="button" class="ti-seg-btn" data-ent-mode="follow" aria-pressed="false" title="The list follows whatever you select in the SnapMap 3D editor">Follow 3D</button>
+            <button type="button" class="ti-seg-btn" data-ent-mode="select_in_3d" aria-pressed="false" title="Selecting entities here selects them in the SnapMap 3D editor">Select in 3D</button>
+          </div>
         </div>
       </div>
       <div class="panel-body list" id="entityList"><div class="list-empty">Waiting for the map...</div></div>
@@ -175,7 +181,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveBtn" disabled title="Write these changes into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="selInfo"><div>Every object in the open map, with its properties.<br>Select an entity from the list.</div></div>
+      <div class="panel-body placeholder" id="selInfo"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-box"></use></svg></span><strong>Select an entity</strong><p>Every object in the open map, with its properties.<br>Select an entity from the list.</p></div></div>
       <div class="panel-body pad editor-col" id="editor" style="display:none;">
         <div class="ident" id="entityIdRow">
           <div class="ident-sub">
@@ -216,7 +222,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             <div class="ent-props-intro" id="entityPropsIntro" hidden></div>
             <div class="entity-props-body" id="entityPropsHost"></div>
             <div class="ent-tab-empty" id="entityPropsEmpty" hidden>
-              <div>This entity has no custom properties or script bindings.<br><span>Custom logic nodes and scripted mod objects display their editable properties here.</span></div>
+              <div class="empty-state">
+                <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-sliders"></use></svg></span>
+                <strong>No custom properties</strong>
+                <p>This entity has no custom properties or script bindings.</p>
+                <p class="empty-state-sub">Custom logic nodes and scripted mod objects display their editable properties here.</p>
+              </div>
             </div>
           </div>
         </div>
@@ -224,7 +235,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="ent-desc-scroll" id="descPanel">
             <div class="ent-desc-body" id="descBody"></div>
             <div class="ent-tab-empty" id="descEmpty" hidden>
-              <div>No documentation is available for this inherit or class.</div>
+              <div class="empty-state">
+                <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-circle-info"></use></svg></span>
+                <strong>No documentation</strong>
+                <p>No documentation is available for this inherit or class.</p>
+              </div>
             </div>
           </div>
         </div>
@@ -263,7 +278,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="prefabLoadBtn" disabled title="Select a prefab first">Load / Place</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="pcEmpty"><div>Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.</div></div>
+      <div class="panel-body placeholder" id="pcEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg></span><strong>Select a prefab</strong><p>Prefabs are groups of objects or modules you save and place again.<br>Select a prefab to see its details, or press + to make one from the editor&rsquo;s selection.</p></div></div>
       <div class="panel-body pad prefab-card" id="prefabCard" style="display:none;">
         <div class="pc-preview" id="pcPreview">
           <canvas id="pcCanvas" aria-label="Interactive 3D prefab preview"></canvas>
@@ -286,7 +301,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             </div>
             <button type="button" class="pc-legend-btn icon-button" id="pcLegendBtn" aria-expanded="false" aria-controls="pcLegendPanel" aria-label="Legend" title="Show the legend"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-key"></use></svg></button>
           </div>
-          <button type="button" class="pc-shell-btn icon-button" id="pcShellBtn" aria-pressed="false" aria-label="Solid module walls" title="Module walls are see-through: show them solid" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-box"></use></svg></button>
+          <button type="button" class="pc-shell-btn icon-button" id="pcShellBtn" aria-pressed="false" aria-label="Solid module walls" title="Module walls are see-through: show them solid" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-layers"></use></svg></button>
         </div>
         <div class="pc-needs" id="pcNeeds" role="status" style="display:none;"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-triangle-alert"></use></svg><span id="pcNeedsText"></span></div>
         <section class="pc-mods" id="pcMods" aria-labelledby="pcModsHead" style="display:none;">
@@ -353,7 +368,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <button class="btn primary" id="saveTimelineBtn" disabled title="Write this timeline into the map">Save</button>
         </div>
       </div>
-      <div class="panel-body placeholder" id="tlEmpty"><div>Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.</div></div>
+      <div class="panel-body placeholder" id="tlEmpty"><div class="empty-state"><span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg></span><strong>Select a timeline</strong><p>Timelines run events on the map&rsquo;s entities, in order and over time.<br>Select a timeline from the list, or press + to create one.</p></div></div>
       <!-- The open timeline as a node graph (timeline_canvas.js) with the inspector drawer beside it. -->
       <div class="panel-body editor-col tl-editor" id="tlEditor" style="display:none;">
         <div class="tl-toolbar" role="toolbar" aria-label="Timeline graph">
@@ -806,8 +821,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!entityModeValid(mode)) mode = 'off';
     var follow = mode === 'follow';
     var select = mode === 'select_in_3d';
-    document.getElementById('syncEditor').checked = follow;
-    document.getElementById('selectInEditor').checked = select;
+    var seg = document.getElementById('entSelMode');
+    if (seg) {
+      seg.querySelectorAll('[data-ent-mode]').forEach(function(b) {
+        var on = b.getAttribute('data-ent-mode') === mode;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
     if (follow) {
       selectMode = false;
       post({cmd:'setSync', on:1});
@@ -1098,6 +1119,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var caret = typeof iconSvg === 'function' ? iconSvg('chevron-down') : '';
     return '<div class="pf-folder-head ent-mod-head' + (m.open ? ' pf-open' : '') + '" data-mod-key="' + esc(m.key) + '" title="' + esc(m.title) + '">'
          + '<span class="pf-caret">' + caret + '</span>'
+         + entIconHtml('layers')
          + '<span class="pf-fname">' + esc(m.label) + '</span>'
          + '<span class="pf-fcount">' + m.count + '</span></div>';
   }
@@ -1300,7 +1322,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -1945,12 +1967,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   // Close the timeline on editor reopen after Play/reload. Cached entity state may have
   // changed, so discard local edits and require a fresh selection before editing again.
-  function tlShowEmpty(html) {
+  function tlShowEmpty(html, title) {
     var emptyEl = document.getElementById('tlEmpty');
     var editorEl = document.getElementById('tlEditor');
     var bodyEl = document.getElementById('tlBody');
     if (editorEl) editorEl.style.display = 'none';
-    if (emptyEl) { emptyEl.style.display = 'flex'; emptyEl.innerHTML = '<div>' + html + '</div>'; }
+    if (emptyEl) { emptyEl.style.display = 'flex'; emptyEl.innerHTML = emptyStateHtml('clock', title || 'Select a timeline', html); }
     if (bodyEl) bodyEl.innerHTML = '';
     var footEl = document.getElementById('tlInspFoot');
     if (footEl) footEl.innerHTML = '';
@@ -1986,7 +2008,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       tlStashLayout();
       tlModel = null;
       tlSetDirty(false);
-      tlShowEmpty('This timeline could not be read from the map. Select it again.');
+      tlShowEmpty('This timeline could not be read from the map. Select it again.', 'Timeline unavailable');
       document.getElementById('revertTimelineBtn').disabled = true;
       document.getElementById('saveTimelineBtn').disabled = true;   // Disable Save when no timeline model is available.
       return;
@@ -2202,7 +2224,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
            + tlIconBtn('tlDupSel', 'copy', 'Duplicate selected nodes')
            + (ins.tabs && ins.tabs.length ? tlIconBtn('tlAddEventToSel', 'plus', 'Add event call to each selected entity') : '');
     }
-    return tlIconBtn('tlInspLayout', 'layout-grid', 'Auto-Layout graph')
+    return tlIconBtn('tlInspLayout', 'workflow', 'Auto-Layout graph')
          + '<span class="tl-foot-spacer"></span>'
          + tlIconBtn('tlAddEntity', 'plus', 'Add target entity');
   }
@@ -2458,13 +2480,22 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   });
 
   // ---- state editor ----
-  function showPlaceholder(html) {
+  function emptyStateHtml(icon, title, body, sub) {
+    return '<div class="empty-state">'
+      + '<span class="empty-state-icon">' + iconSvg(icon) + '</span>'
+      + (title ? '<strong>' + title + '</strong>' : '')
+      + (body ? '<p>' + body + '</p>' : '')
+      + (sub ? '<p class="empty-state-sub">' + sub + '</p>' : '')
+      + '</div>';
+  }
+  function showPlaceholder(html, title, sub) {
     acClose();   // the editor pane is going away -- never leave a stale completion popup/state behind
     var editor = document.getElementById('editor');
     if (editor.classList.contains('focus-mode')) setDeclFocus(false);
     editor.style.display = 'none';
-    // Wrap placeholder content so the flex container keeps its lines together.
-    var el = document.getElementById('selInfo'); el.style.display = 'flex'; el.innerHTML = '<div>' + html + '</div>';
+    var el = document.getElementById('selInfo');
+    el.style.display = 'flex';
+    el.innerHTML = emptyStateHtml('box', title || 'Select an entity', html, sub);
     loaded = null; loadedEid = -1; updateDirty(); syncModsInterest();
     abRefreshSelection();
   }
@@ -2535,7 +2566,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abRefreshSelection();
     }
     else if (n === 0) { primaryEid = -1; showPlaceholder(EMPTY_ENTITIES); }
-    else { primaryEid = -1; showPlaceholder(n + ' entities selected.<br>Select a single entity to edit its properties.<br><span style="opacity:0.75;">Right-click for actions on all ' + n + '.</span>'); }
+    else { primaryEid = -1; showPlaceholder('Select a single entity to edit its properties.', n + ' entities selected', 'Right-click for actions on all ' + n + '.'); }
     if (push !== false) pushSelectionToEditor();
     // The asset browser applies to ONE entity, so it follows the same single-selection rule the
     // decl editor does.
@@ -2576,7 +2607,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function showState(d) {
     acClose();   // selection changed -- drop any completion popup from the previous entity
     if (!d.ok) {
-      showPlaceholder('This entity could not be read; select it again.');
+      showPlaceholder('This entity could not be read; select it again.', 'Entity unavailable');
       return;
     }
     var entId = entityIdString(d.eid);
@@ -3475,7 +3506,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (!row.name) {
         if (openBody) { h += '</div></div>'; openBody = false; }
         h += '<div class="pf-folder' + (row.open ? ' pf-open' : '') + '" data-folder-name="' + esc(row.folder) + '">'
-           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
+           + '<div class="pf-folder-head" draggable="true"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg(row.open ? 'folder-open' : 'folder') + '</span><span class="pf-fname">' + esc(row.folder) + '</span><span class="pf-fcount">' + row.count + '</span></div>'
            + '<div class="pf-folder-body">';
         openBody = true;
         continue;
@@ -3523,9 +3554,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var n = 0, fcount = 0;
     for (var i = 0; i < pfSel.length; i++) { if (pfSel[i].name) n++; else { fcount++; n += allPrefabNamesInFolder(pfSel[i].folder).length; } }
     if (empty) {
+      var foldersOnly = fcount && pfSel.length === fcount;
+      var heading = foldersOnly
+        ? (fcount === 1 ? 'Folder selected (' : fcount + ' folders selected (') + n + ' prefab' + (n === 1 ? '' : 's') + ')'
+        : n + ' prefabs selected';
       empty.style.display = 'flex';
-      empty.textContent = (fcount && pfSel.length === fcount ? (fcount === 1 ? 'Folder selected (' : fcount + ' folders selected (') + n + ' prefab' + (n === 1 ? '' : 's') + ')' : n + ' prefabs selected')
-                        + ' -- drag them into a folder, or onto the blank list space to move them to the root.';
+      empty.innerHTML = emptyStateHtml(foldersOnly ? 'folder' : 'package', heading,
+        'Drag them into a folder, or onto the blank list space to move them to the root.');
     }
     ['pcName', 'pcDesc', 'pcTags'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
     var count = document.getElementById('pcEntityCount'); if (count) count.textContent = '';
@@ -3578,7 +3613,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var card = document.getElementById('prefabCard'), empty = document.getElementById('pcEmpty');
     /* 'flex', not 'block' -- #pcEmpty's .placeholder class centers via flex, and an inline 'block'
      * would override it (the empty state then sits top-left instead of centered like the Entities tab) */
-    if (!d.ok) { card.style.display = 'none'; empty.style.display = 'flex'; empty.textContent = '"' + d.name + '" could not be read: the file is damaged or larger than 8 MB.'; setPrefabButtons(false); metaBaseline = null; prefabViewport.clear(); return; }
+    if (!d.ok) { card.style.display = 'none'; empty.style.display = 'flex'; empty.innerHTML = emptyStateHtml('package', 'Prefab unavailable', '&ldquo;' + esc(d.name) + '&rdquo; could not be read: the file is damaged or larger than 8 MB.'); setPrefabButtons(false); metaBaseline = null; prefabViewport.clear(); return; }
     empty.style.display = 'none'; card.style.display = 'flex';
     setPrefabButtons(true);
     document.getElementById('pcName').value = d.name;
@@ -3904,14 +3939,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (e.key === 'ArrowDown') { e.preventDefault(); moveTimelineSelection(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveTimelineSelection(-1); }
   });
-  document.getElementById('syncEditor').addEventListener('change', function(){
-    var mode = this.checked ? 'follow' : 'off';
-    applyEntitySelectionMode(mode, false);
-    persistEntitySetting(ENTITY_SELECTION_MODE_KEY, mode);
-  });
-  document.getElementById('selectInEditor').addEventListener('change', function(){
-    var mode = this.checked ? 'select_in_3d' : 'off';
-    applyEntitySelectionMode(mode, this.checked);
+  document.getElementById('entSelMode').addEventListener('click', function(e){
+    var b = e.target.closest('[data-ent-mode]');
+    if (!b) return;
+    var mode = b.getAttribute('data-ent-mode');
+    applyEntitySelectionMode(mode, mode === 'select_in_3d');
     persistEntitySetting(ENTITY_SELECTION_MODE_KEY, mode);
   });
   document.querySelector('.app').addEventListener('click', function(e){
@@ -4047,7 +4079,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var OPEN_MENU = null;
   var MENU_TRACK = false;
   function closeMenus(keepTrack) {
-    var labels = document.querySelectorAll('.menu-label');
+    var labels = document.querySelectorAll('.menu-label, .ab-src-btn');
     for (var i = 0; i < labels.length; i++) {
       labels[i].classList.remove('open');
       if (labels[i].hasAttribute('aria-expanded')) labels[i].setAttribute('aria-expanded', 'false');
@@ -5464,9 +5496,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   var AB_KIND_SNDBANK = 13;
 
   var AB_TYPES = [
-    {id:'material',  kind:0, label:'Materials', icon:'layers', tone:'violet'},
+    {id:'material',  kind:0, label:'Materials', icon:'swatch-book', tone:'violet'},
     {id:'model',     kind:2, label:'Models', icon:'box', tone:'blue'},
-    {id:'module',    kind:9, label:'Modules', icon:'layout-grid', tone:'teal'},
+    {id:'module',    kind:9, label:'Modules', icon:'layers', tone:'module'},
     {id:'sound',     kind:3, label:'Sounds', icon:'volume-2', tone:'teal'},
     {id:'fx',        kind:4, label:'FX', icon:'sparkles', tone:'violet'},
     {id:'particle',  kind:5, label:'Particles', icon:'flame', tone:'rust'},
@@ -5914,19 +5946,32 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (abMounts) abMounts.forEach(abUpdateSelection);
   }
   function abSyncToolbar(m) {
-    m.el('clear').hidden = !m.q;
     m.el('xplat').checked = m.xplat;
     var matches = m.el('matches');
     matches.disabled = !abHasTarget();
     matches.checked = !matches.disabled && m.matches;
     m.el('matchLabel').title = matches.disabled ? 'Select an entity first to filter by compatibility.'
       : 'Show assets you can apply to the selected entity.';
-    m.el('srcbar').querySelectorAll('[data-src]').forEach(function(button) {
-      var active = button.dataset.src === (m.xplat ? 'all' : m.source);
-      button.disabled = m.xplat;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    });
+    var curSrc = m.xplat ? 'all' : m.source;
+    var srcBtn = m.el('srcBtn'), srcMenu = m.el('srcMenu');
+    if (srcBtn) {
+      srcBtn.disabled = m.xplat;
+      srcBtn.classList.toggle('active', !m.xplat && m.source !== 'all');
+      var srcLabel = curSrc === 'snapmap' ? 'SnapMap' : curSrc === 'campaign' ? 'Campaign' : 'All';
+      srcBtn.title = 'Filter by asset source (' + srcLabel + ')';
+      if (m.xplat && srcMenu && !srcMenu.hidden) {
+        srcMenu.hidden = true;
+        srcBtn.classList.remove('open');
+        srcBtn.setAttribute('aria-expanded', 'false');
+      }
+    }
+    if (srcMenu) {
+      srcMenu.querySelectorAll('[data-src]').forEach(function(button) {
+        var active = button.dataset.src === curSrc;
+        button.disabled = m.xplat;
+        button.setAttribute('aria-checked', String(active));
+      });
+    }
   }
   var abNames = {};                   /* type -> sorted name array (undefined = never fetched) */
   /* The cross-platform set is baked, so seed it here: it is never fetched, and leaving it undefined
@@ -6122,13 +6167,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     host.innerHTML =
         '<div class="panel left-pane"><div class="panel-head"><span class="panel-title">Assets</span>'
       + '<span class="badge" data-ab="cnt" title="Assets in known catalogs">0</span></div>'
-      + '<div class="panel-toolbar"><div class="ab-search">' + iconSvg('search')
+      + '<div class="panel-toolbar"><div class="ab-filter-row">'
       + '<input type="text" data-ab="q" aria-label="Filter assets" placeholder="Filter assets...">'
-      + '<button type="button" class="icon-button" data-ab="clear" aria-label="Clear search" hidden>' + iconSvg('x') + '</button></div>'
-      + '<div class="ab-filters"><div class="ti-segmented" data-ab="srcbar" role="group" aria-label="Asset source">'
+      + '<div class="menu ab-src-wrap">'
+      + '<button type="button" class="icon-button ab-src-btn" data-ab="srcBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Filter by asset source" title="Filter by asset source (All)">' + iconSvg('funnel') + '</button>'
+      + '<div class="menu-popup ab-src-menu" data-ab="srcMenu" role="menu" aria-label="Asset source" hidden>'
       + ['All','SnapMap','Campaign'].map(function(label) {
-          return '<button type="button" class="ti-seg-btn" data-src="' + label.toLowerCase() + '">' + label + '</button>';
-        }).join('') + '</div>'
+          var val = label.toLowerCase();
+          return '<button type="button" role="menuitemradio" aria-checked="' + (val === 'all' ? 'true' : 'false') + '" data-src="' + val + '"><span>' + label + '</span><span class="ab-src-check" aria-hidden="true">' + iconSvg('check') + '</span></button>';
+        }).join('') + '</div></div></div>'
+      + '<div class="opts-row ab-filters">'
       + '<label class="ti-toggle" title="Show the ' + AB_XPLAT_NAMES.length
       + ' textures tested with Virtual Mapping on PC, Xbox and PlayStation.">'
       + '<input type="checkbox" class="ti-toggle-input" data-ab="xplat"><span class="ti-toggle-track"></span>'
@@ -6149,16 +6197,58 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     m.el = function(n){ return host.querySelector('[data-ab="' + n + '"]'); };
 
     m.el('q').addEventListener('input', function(){ abSetQuery(m, this.value); });
-    m.el('clear').addEventListener('click', function(){
-      m.el('q').value = ''; abSetQuery(m, ''); m.el('q').focus();
-    });
-    m.el('srcbar').addEventListener('click', function(e){
-      var b = e.target.closest('[data-src]');
-      if (!b || b.disabled) return;
-      m.source = b.dataset.src;
-      abClearSelection(m);
-      abSyncToolbar(m); abRenderTree(m);
-    });
+    var srcBtn = m.el('srcBtn'), srcMenu = m.el('srcMenu');
+    function abSetSrcMenu(open, focusChecked) {
+      if (!srcBtn || !srcMenu) return;
+      if (open && srcBtn.disabled) return;
+      if (open && typeof closeMenus === 'function') closeMenus();
+      srcMenu.hidden = !open;
+      srcBtn.classList.toggle('open', !!open);
+      srcBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open && focusChecked) {
+        var cur = srcMenu.querySelector('[aria-checked="true"]:not(:disabled)') || srcMenu.querySelector('button:not(:disabled)');
+        if (cur) cur.focus();
+      }
+    }
+    if (srcBtn) {
+      srcBtn.addEventListener('click', function(e){
+        if (e && e.stopPropagation) e.stopPropagation();
+        abSetSrcMenu(srcMenu.hidden, false);
+      });
+      srcBtn.addEventListener('keydown', function(e){
+        if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          abSetSrcMenu(true, true);
+        }
+      });
+    }
+    if (srcMenu) {
+      srcMenu.addEventListener('click', function(e){
+        var b = e.target.closest('[data-src]');
+        if (!b || b.disabled) return;
+        m.source = b.dataset.src;
+        abSetSrcMenu(false, false);
+        abClearSelection(m);
+        abSyncToolbar(m); abRenderTree(m);
+      });
+      srcMenu.addEventListener('keydown', function(e){
+        if (typeof pageKeys !== 'undefined' && pageKeys.menuKey && pageKeys.menuKey(srcMenu, e, document)) {
+          e.preventDefault(); return;
+        }
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          if (e.key === 'Escape') e.preventDefault();
+          abSetSrcMenu(false, false);
+          if (e.key === 'Escape' && srcBtn) srcBtn.focus();
+        }
+      });
+    }
+    if (document.addEventListener) {
+      document.addEventListener('pointerdown', function(e){
+        if (srcMenu && !srcMenu.hidden && (!e.target || !e.target.closest || !e.target.closest('.ab-src-wrap'))) {
+          abSetSrcMenu(false, false);
+        }
+      });
+    }
     m.el('xplat').addEventListener('change', function(){
       m.xplat = this.checked;
       if (m.xplat) m.open.add('material@xplat');
@@ -6883,8 +6973,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abRenderInsp(m) {
     var body = m.el('insp');
     if (!m.sel) {
-      body.innerHTML = '<div class="placeholder ab-empty"><div><span class="ab-empty-icon">' + iconSvg('folder-open')
-        + '</span><strong>Select an asset</strong><p>' + EMPTY_ASSETS + '</p></div></div>';
+      body.innerHTML = '<div class="placeholder ab-empty">' + emptyStateHtml('folder-open', 'Select an asset', EMPTY_ASSETS) + '</div>';
       return;
     }
     var t = abType(m.type) || AB_FAVORITES;
@@ -7590,7 +7679,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var listEl = document.getElementById('timelineList'); if (!listEl) return;
     if (listEl.querySelector('.list-empty')) listEl.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg('folder-open') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     listEl.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
@@ -8049,7 +8138,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var card = document.getElementById('prefabCard'), empty = document.getElementById('pcEmpty');
     if (card) card.style.display = 'none';
     /* 'flex' (see renderPrefabDetail) -- keeps the empty state centered like the Entities tab's */
-    if (empty) { empty.style.display = 'flex'; empty.innerHTML = '<div>' + EMPTY_PREFABS + '</div>'; }
+    if (empty) { empty.style.display = 'flex'; empty.innerHTML = emptyStateHtml('package', 'Select a prefab', EMPTY_PREFABS); }
     ['pcName', 'pcDesc', 'pcTags'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
     var count = document.getElementById('pcEntityCount'); if (count) count.textContent = '';
     prefabViewport.clear();
@@ -8153,7 +8242,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!prefabTree) return;
     if (prefabTree.querySelector('.list-empty')) prefabTree.innerHTML = '';
     var f = document.createElement('div'); f.className = 'pf-folder pf-open';
-    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
+    f.innerHTML = '<div class="pf-folder-head"><span class="pf-caret">' + iconSvg('chevron-down') + '</span><span class="tree-icon">' + iconSvg('folder-open') + '</span><input class="pf-folder-name" value="New Folder"></div><div class="pf-folder-body"></div>';
     prefabTree.appendChild(f);
     var inp = f.querySelector('.pf-folder-name');
     var done = false;
