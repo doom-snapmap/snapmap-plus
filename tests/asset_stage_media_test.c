@@ -8,6 +8,7 @@
 
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/asset_export.h"
 #include "../src/backend/raw_deflate.h"
 
 static int failures;
@@ -47,6 +48,7 @@ static void b_le16(buf_t *b, unsigned v) { b_u8(b, v); b_u8(b, v >> 8); }
 static void b_be32(buf_t *b, unsigned v) { b_u8(b, v >> 24); b_u8(b, v >> 16); b_u8(b, v >> 8); b_u8(b, v); }
 static void b_le32(buf_t *b, unsigned v) { b_u8(b, v); b_u8(b, v >> 8); b_u8(b, v >> 16); b_u8(b, v >> 24); }
 static void b_bef(buf_t *b, float f) { unsigned v; memcpy(&v, &f, 4); b_be32(b, v); }
+static void b_lef(buf_t *b, float f) { unsigned v; memcpy(&v, &f, 4); b_le32(b, v); }
 static void b_str(buf_t *b, const char *s) { b_le32(b, (unsigned)strlen(s)); b_put(b, s, strlen(s)); }
 static void b_text(buf_t *b, const char *s) { b_put(b, s, strlen(s)); }
 
@@ -239,6 +241,8 @@ static const char ICON_DECL[] =
     "{\n\tedit = {\n\t\tpaletteIcon = \"snap/icon_mat\";\n\t\tmodelIcon = \"snap/vt_mat\";\n"
     "\t\t// a comment = \"ignored\";\n\t\tpoiType = \"POI_ARMOR\";\n\t}\n}\n";
 static const char BC_DECL[] = "{ edit = { image = \"snap/bc_mat\"; } }";
+static const char BC4_DECL[] = "{ edit = { image = \"snap/bc4_mat\"; } }";
+static const char LA_DECL[] = "{ edit = { image = \"snap/la_mat\"; } }";
 static const char RETICLE_DECL[] =
     "{ edit = { style = \"RETICLE_STYLE_SHOTGUN\"; showSpread = true; burstBar0 = { name1 = \"a\"; } "
     "style = \"RETICLE_STYLE_DOT\"; } }";
@@ -246,8 +250,11 @@ static const char MISSING_DECL[] = "{ edit = { paletteIcon = \"snap/no_such_mat\
 static const char ICON_MAT[] = "{\n\tdecalinfo\n\ttransmap textures/icons/star\n\tdiffusemap _default\n}\n";
 static const char VT_MAT[] = "{\n\tvirtualtexturemap \"textures/guis/vtonly.tga\"\n}\n";
 static const char BC_MAT[] = "{\n\tvirtualtexturemap \"textures/icons/bc.tga\"\n}\n";
+static const char BC4_MAT[] = "{\n\ttexturemap \"textures/icons/bc4.tga\"\n}\n";
+static const char LA_MAT[] = "{\n\ttexturemap \"textures/icons/la.tga\"\n}\n";
 static const char VIDEO_MAT[] = "{\n\tdiffusemap video/intro/logo.bik\n}\n";
 static const char VIDEO_MAT2[] = "{ guivideo { movie = \"VIDEO/Intro/LOGO.BIK\"; } }";
+static const char VIDEO_MAT3[] = "{ guivideo { movie = \"video/clip.bk2\"; } }";
 
 /* The glyph table of "test font": code, width, height, top, left, xSkip, s, t. */
 static const int GLYPHS[3][8] = { { 65, 10, 12, 11, 1, 12, 0, 0 }, { 66, 9, 12, 11, -2, 10, 12, 0 }, { 0x4E2D, 30, 31, 27, 0, 32, 640, 512 } };
@@ -255,7 +262,9 @@ static const int GLYPHS[3][8] = { { 65, 10, 12, 11, 1, 12, 0, 0 }, { 66, 9, 12, 
 static void make_font(buf_t *b, const char *magic)
 {
     b_text(b, magic);
-    b_be16(b, 64); b_be16(b, 52); b_be16(b, (unsigned)(unsigned short)-12); b_be16(b, 3); b_be16(b, 3);
+    b_be16(b, 64); b_be16(b, 52); b_be16(b, (unsigned)(unsigned short)-12);
+    if (magic[3] == '+') b_be16(b, 3);
+    b_be16(b, 3);
     for (int i = 0; i < 3; i++) {
         b_u8(b, (unsigned)GLYPHS[i][1]); b_u8(b, (unsigned)GLYPHS[i][2]);
         b_u8(b, (unsigned)(unsigned char)(signed char)GLYPHS[i][3]); b_u8(b, (unsigned)(unsigned char)(signed char)GLYPHS[i][4]);
@@ -354,6 +363,94 @@ static void make_swf(buf_t *b)
     b_be32(b, 0);
 }
 
+/* A movie testing PlaceObject3 filters (drop shadow, blur, glow, color matrix), morph ratio & morph shape (kind 3),
+ * font glyph table (kind 5) and static text (kind 6). */
+static void make_rich_swf(buf_t *b)
+{
+    b_text(b, "BSW\x17");
+    b_be32(b, 0x5A000001u);
+    b_bef(b, 640.0f); b_bef(b, 360.0f);
+    b_be16(b, 0x1E00);
+    b_be32(b, 0); b_be32(b, 0);
+
+    /* Root sprite: PlaceObject3 placing morph ch=0 at ratio 0x8000 with Blur + DropShadow + ColorMatrix + blend=4,
+     * and PlaceObject2 placing static text ch=2. */
+    buf_t p3 = {0};
+    b_u8(&p3, 0x02 | 0x10);                   /* HasCharacter | HasRatio */
+    b_u8(&p3, 0x01 | 0x02);                   /* HasFilterList | HasBlendMode */
+    b_le16(&p3, 1);                           /* depth */
+    b_le16(&p3, 0);                           /* ch = 0 (morph) */
+    b_le16(&p3, 32768);                       /* ratio ~ 0.5 */
+    b_u8(&p3, 3);                             /* 3 filters */
+    /* Filter 0: Blur (id=1, bx=4.0, by=8.0, passes=2) */
+    b_u8(&p3, 1); b_le32(&p3, 4u << 16); b_le32(&p3, 8u << 16); b_u8(&p3, 2u << 3);
+    /* Filter 1: DropShadow (id=0, rgba=(0,0,0,128), bx=4, by=4, angle=0, dist=6, strength=1.0, flags=0x21) */
+    b_u8(&p3, 0); b_u8(&p3, 0); b_u8(&p3, 0); b_u8(&p3, 0); b_u8(&p3, 128);
+    b_le32(&p3, 4u << 16); b_le32(&p3, 4u << 16); b_le32(&p3, 0); b_le32(&p3, 6u << 16);
+    b_le16(&p3, 256); b_u8(&p3, 0x21);
+    /* Filter 2: ColorMatrix (id=6, 20 floats: identity with red*0.5, green+20) */
+    b_u8(&p3, 6);
+    {
+        float cm[20] = { 0.5f,0,0,0,0, 0,1,0,0,20, 0,0,1,0,0, 0,0,0,1,0 };
+        for (int i = 0; i < 20; i++) b_lef(&p3, cm[i]);
+    }
+    b_u8(&p3, 4);                             /* blend = screen */
+
+    buf_t p2 = {0};
+    b_u8(&p2, 0x02); b_le16(&p2, 2); b_le16(&p2, 2);  /* ch = 2 (static text) */
+
+    b_be16(b, 1);
+    b_be32(b, 2); b_be32(b, 0); b_be32(b, 2);
+    b_be32(b, 0);                             /* labels */
+    b_be32(b, 2);
+    b_be32(b, 70); b_be32(b, (unsigned)p3.n); b_put(b, p3.p, p3.n);
+    b_be32(b, 26); b_be32(b, (unsigned)p2.n); b_put(b, p2.p, p2.n);
+    b_be32(b, 0);                             /* init actions */
+    free(p3.p); free(p2.p);
+
+    b_be32(b, 3);
+    /* 0: morph shape (kind 3) */
+    b_be32(b, 3);
+    b_bef(b, 0); b_bef(b, 0); b_bef(b, 10); b_bef(b, 10);
+    b_bef(b, 10); b_bef(b, 20); b_bef(b, 50); b_bef(b, 60);
+    b_be32(b, 1);                             /* 1 fill */
+    b_u8(b, 0); b_u8(b, 0);
+    b_u8(b, 10); b_u8(b, 20); b_u8(b, 30); b_u8(b, 255);
+    b_u8(b, 110); b_u8(b, 120); b_u8(b, 130); b_u8(b, 155);
+    { unsigned char z[48] = {0}; b_put(b, z, sizeof z); }
+    b_u8(b, 0); b_bef(b, 0.0f); b_be16(b, 65535);
+    b_be32(b, 3); b_bef(b, 0); b_bef(b, 0); b_bef(b, 10); b_bef(b, 0); b_bef(b, 0); b_bef(b, 10);
+    b_be32(b, 3); b_bef(b, 10); b_bef(b, 20); b_bef(b, 50); b_bef(b, 20); b_bef(b, 10); b_bef(b, 60);
+    b_be32(b, 3); b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+    b_be32(b, 1);                             /* 1 line */
+    b_be16(b, 20); b_be16(b, 60);             /* start w=1, end w=3 */
+    b_u8(b, 0); b_u8(b, 0); b_u8(b, 0); b_u8(b, 255);
+    b_u8(b, 200); b_u8(b, 100); b_u8(b, 50); b_u8(b, 255);
+    b_be32(b, 2); b_bef(b, 0); b_bef(b, 0); b_bef(b, 10); b_bef(b, 0);
+    b_be32(b, 2); b_bef(b, 10); b_bef(b, 20); b_bef(b, 50); b_bef(b, 20);
+    b_be32(b, 0);
+    /* 1: font with 2 glyphs ('A'=65, 'B'=66) */
+    b_be32(b, 5);
+    b_str(b, "tt rich");
+    { unsigned char z[6] = {0}; b_put(b, z, sizeof z); }
+    b_be32(b, 2);
+    b_be16(b, 65); b_be16(b, 500); b_be32(b, 0); b_be32(b, 0);
+    b_be16(b, 66); b_be16(b, 500); b_be32(b, 0); b_be32(b, 0);
+    /* 2: static text (kind 6) */
+    b_be32(b, 6);
+    b_bef(b, 0); b_bef(b, 0); b_bef(b, 100); b_bef(b, 30);
+    b_bef(b, 1); b_bef(b, 1); b_bef(b, 0); b_bef(b, 0); b_bef(b, 5); b_bef(b, 10);
+    b_be32(b, 1);                             /* 1 text record (15 bytes) */
+    b_be16(b, 1);                             /* fontId = 1 */
+    b_u8(b, 255); b_u8(b, 200); b_u8(b, 100); b_u8(b, 255);
+    b_be16(b, 40); b_be16(b, 400);            /* xOff = 2, yOff = 20 */
+    b_be16(b, 320);                           /* textHeight = 16 */
+    b_be16(b, 0); b_u8(b, 2);                 /* firstGlyph = 0, numGlyphs = 2 */
+    b_be32(b, 2);                             /* 2 glyphs (8 bytes each) */
+    b_be32(b, 0); b_be32(b, 240);             /* idx=0 ('A'), adv=12 */
+    b_be32(b, 1); b_be32(b, 200);             /* idx=1 ('B'), adv=10 */
+}
+
 static void make_bik(unsigned char *h, const char *magic, unsigned frames, unsigned w, unsigned hh, unsigned num, unsigned den, unsigned tracks)
 {
     memset(h, 0, 64);
@@ -377,19 +474,24 @@ static void write_archive(void)
     for (int i = 0; i < 32; i++) g_gray[i] = (unsigned char)(i * 8);
 
     buf_t res = {0}, item = {0};
-    row_t rows[32];
+    row_t rows[48];
     int n = 0;
 #define ADD(type_, name_, bytes_, len_) do { rows[n].type = (type_); rows[n].name = (name_); rows[n].off = res.n; \
         rows[n].usz = (unsigned)(len_); b_put(&res, (bytes_), (len_)); n++; } while (0)
     ADD("snapCustomIcon", "snapicons/star", ICON_DECL, sizeof ICON_DECL - 1);
     ADD("snapTileImage", "tiles/bc", BC_DECL, sizeof BC_DECL - 1);
+    ADD("snapTileImage", "tiles/bc4", BC4_DECL, sizeof BC4_DECL - 1);
+    ADD("snapTileImage", "tiles/la", LA_DECL, sizeof LA_DECL - 1);
     ADD("weaponReticle", "weaponreticle/mp/shotgun", RETICLE_DECL, sizeof RETICLE_DECL - 1);
     ADD("weaponReticle", "weaponreticle/sp/missing", MISSING_DECL, sizeof MISSING_DECL - 1);
     ADD("material", "snap/icon_mat", ICON_MAT, sizeof ICON_MAT - 1);
     ADD("material", "snap/vt_mat", VT_MAT, sizeof VT_MAT - 1);
     ADD("material", "snap/bc_mat", BC_MAT, sizeof BC_MAT - 1);
+    ADD("material", "snap/bc4_mat", BC4_MAT, sizeof BC4_MAT - 1);
+    ADD("material", "snap/la_mat", LA_MAT, sizeof LA_MAT - 1);
     ADD("material", "gui/video_mat", VIDEO_MAT, sizeof VIDEO_MAT - 1);
     ADD("material", "gui/video_mat2", VIDEO_MAT2, sizeof VIDEO_MAT2 - 1);
+    ADD("material", "gui/video_mat3", VIDEO_MAT3, sizeof VIDEO_MAT3 - 1);
     item.n = 0; make_bimage(&item, 0, 64, 64, 3, 4, g_rgba);
     ADD("image", "textures/icons/star", item.p, item.n);
     {
@@ -400,17 +502,36 @@ static void write_archive(void)
         ADD("image", "textures/icons/bc", bc.p, bc.n);
         free(bc.p);
     }
-    buf_t f1 = {0}, f2 = {0}, f3 = {0}, at = {0}, wide = {0}, swf = {0}, sat = {0};
+    {
+        /* BC4 (fmt 24), one block: endpoint0 = 200, endpoint1 = 100, every index 0 -> (200,200,200,255). */
+        static const unsigned char BLOCK4[8] = { 200, 100, 0, 0, 0, 0, 0, 0 };
+        buf_t bc4 = {0};
+        make_bimage(&bc4, 24, 4, 4, 1, 0, BLOCK4);
+        ADD("image", "textures/icons/bc4", bc4.p, bc4.n);
+        free(bc4.p);
+    }
+    {
+        /* L8A8 (fmt 6), 2x2: (L, A) pairs expanded to (L, L, L, A). */
+        static const unsigned char LA_PX[8] = { 10, 255, 80, 128, 160, 64, 240, 0 };
+        buf_t la = {0};
+        make_bimage(&la, 6, 2, 2, 1, 2, LA_PX);
+        ADD("image", "textures/icons/la", la.p, la.n);
+        free(la.p);
+    }
+    buf_t f1 = {0}, f2 = {0}, f3 = {0}, f4 = {0}, at = {0}, wide = {0}, swf = {0}, rswf = {0}, sat = {0};
     make_font(&f1, "idf+");
     ADD("font", "test font", f1.p, f1.n);
     make_font(&f2, "idf*");
     ADD("font", "old-font", f2.p, f2.n);
+    make_font(&f4, "idf!");
+    ADD("font", "bad-font", f4.p, f4.n);
     make_font(&f3, "idf+");
     ADD("font", "wide font", f3.p, f3.n);
     make_font(&f3, "idf+");
     ADD("font", "lost font", f3.p, f3.n);
     make_bimage(&at, 5, 8, 4, 1, 1, g_gray);
     ADD("image", "fonts/test_font/64_df.tga$borderclamp$alpha", at.p, at.n);
+    ADD("image", "fonts/old_font/64_df.tga$borderclamp$alpha", at.p, at.n);
     {
         unsigned char *px = (unsigned char *)malloc(4100);
         for (int i = 0; i < 4100; i++) px[i] = (unsigned char)(i / 3 % 2 ? 90 : 30);
@@ -421,6 +542,8 @@ static void write_archive(void)
     ADD("material", "snapmap/test_font_worldText", "{ }", 3);
     make_swf(&swf);
     ADD("file", "generated/swf/test.bswf", swf.p, swf.n);
+    make_rich_swf(&rswf);
+    ADD("file", "generated/swf/rich.bswf", rswf.p, rswf.n);
     ADD("file", "generated/swf/broken.bswf", swf.p, swf.n - 3);
     ADD("file", "generated/swf/empty.bswf", "", 0);
     {
@@ -438,11 +561,13 @@ static void write_archive(void)
     unsigned char bik[64];
     make_bik(bik, "KB2j", 300, 1920, 1080, 30000, 1001, 1);
     CHECK(write_file(L"video\\intro\\logo.bik", bik, 64));
+    make_bik(bik, "KB2j", 120, 1280, 720, 30, 1, 1);
+    CHECK(write_file(L"video\\clip.bk2", bik, 64));
     make_bik(bik, "BIKi", 60, 640, 360, 30, 1, 0);
     CHECK(write_file(L"video\\old.bik", bik, 64));
     CHECK(write_file(L"video\\short.bik", "KB2", 3));
     CHECK(write_file(L"video\\fake.bik", "RIFF0000000000000000000000000000000000000000000000", 50));
-    free(res.p); free(item.p); free(f1.p); free(f2.p); free(f3.p); free(at.p); free(wide.p); free(swf.p); free(sat.p);
+    free(res.p); free(item.p); free(f1.p); free(f2.p); free(f3.p); free(f4.p); free(at.p); free(wide.p); free(swf.p); free(rswf.p); free(sat.p);
 }
 
 /* ---- the synthetic checks ---- */
@@ -477,6 +602,24 @@ static void check_icons(void)
     px = decode_uri(out, 0, &w, &h, &ch);
     CHECK(px && w == 4 && h == 4 && ch == 4);
     for (int i = 0; px && i < 16; i++) CHECK(px[i * 4] == 255 && px[i * 4 + 1] == 0 && px[i * 4 + 2] == 0 && px[i * 4 + 3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    /* BC4 (fmt 24) and L8A8 (fmt 6) images decode cleanly to RGBA. */
+    out = inspect(SH_ASSET_ICON, "tiles/bc4", "icon", NULL, &ok);
+    CHECK(ok && out && json_int(out, "format") == 24);
+    px = decode_uri(out, 0, &w, &h, &ch);
+    CHECK(px && w == 4 && h == 4 && ch == 4);
+    for (int i = 0; px && i < 16; i++) CHECK(px[i * 4] == 200 && px[i * 4 + 1] == 200 && px[i * 4 + 2] == 200 && px[i * 4 + 3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    out = inspect(SH_ASSET_ICON, "tiles/la", "icon", NULL, &ok);
+    CHECK(ok && out && json_int(out, "format") == 6);
+    px = decode_uri(out, 0, &w, &h, &ch);
+    CHECK(px && w == 2 && h == 2 && ch == 4);
+    CHECK(px && px[0] == 10 && px[1] == 10 && px[2] == 10 && px[3] == 255 &&
+          px[4] == 80 && px[7] == 128 && px[8] == 160 && px[11] == 64 && px[12] == 240 && px[15] == 0);
     free(px);
     sh_iface_text_free(out);
 
@@ -528,7 +671,22 @@ static void check_fonts(void)
           strstr(out, "\"distanceField\":false"));
     sh_iface_text_free(out);
 
+    /* Older 12-byte idf* font header decodes its glyphs and atlas cleanly. */
     out = inspect(SH_ASSET_FONT, "old-font", "font", NULL, &ok);
+    CHECK(ok && out && json_int(out, "pointSize") == 64 && json_int(out, "ascender") == 52 &&
+          json_int(out, "descender") == -12 && json_int(out, "alignWord") == 0 && json_int(out, "glyphCount") == 3);
+    CHECK(out && strstr(out, "\"glyphs\":[[65,10,12,11,1,12,0,0],[66,9,12,11,-2,10,12,0],[20013,30,31,27,0,32,640,512]]"));
+    px = decode_uri(out, 0, &w, &h, &ch);
+    CHECK(px && w == 8 && h == 4 && ch == 1 && memcmp(px, g_gray, sizeof g_gray) == 0);
+    free(px);
+    sh_iface_text_free(out);
+    {
+        char img_out[256] = "", mat_out[256] = "";
+        CHECK(sh_asset_media_image(SH_ASSET_FONT, "old-font", img_out, sizeof img_out, mat_out, sizeof mat_out) == 1);
+        CHECK(strstr(img_out, "fonts/old_font/64_df.tga") != NULL);
+    }
+
+    out = inspect(SH_ASSET_FONT, "bad-font", "font", NULL, &ok);
     CHECK(!ok && out && strcmp(out, "This font uses an older format the game no longer reads.") == 0);
     sh_iface_text_free(out);
 }
@@ -570,6 +728,16 @@ static void check_swf(void)
     free(px);
     sh_iface_text_free(out);
 
+    /* Rich movie: PlaceObject3 filters, morph ratio + morph shape (kind 3), font glyph codes, static text (kind 6). */
+    out = inspect(SH_ASSET_SWF, "swf/rich.swf", "swf", "{\"draw\":1}", &ok);
+    CHECK(ok && out && strstr(out, "\"ra\":0.5") && strstr(out, "\"bl\":4") &&
+          strstr(out, "\"fl\":[{\"t\":1,\"bx\":4,\"by\":8,\"p\":2},{\"t\":0,\"c\":[0,0,0,128],\"bx\":4,\"by\":4,\"an\":0,\"ds\":6,\"st\":1,\"f\":33},{\"t\":6,\"m\":[0.5,0,0,0,0,0,1,0,0,20,0,0,1,0,0,0,0,0,1,0]}]"));
+    CHECK(out && strstr(out, "{\"k\":\"morph\",\"b\":[0,0,10,10],\"b2\":[10,20,50,60],\"f\":[{\"t\":0,\"s\":0,\"c\":[10,20,30,255],\"c2\":[110,120,130,155]") &&
+          strstr(out, "\"v2\":[10,20,50,20,10,60]") && strstr(out, "\"w\":1,\"w2\":3"));
+    CHECK(out && strstr(out, "{\"k\":\"font\",\"name\":\"tt rich\",\"g\":[65,66]}"));
+    CHECK(out && strstr(out, "{\"k\":\"text\",\"b\":[0,0,100,30],\"m\":[1,1,0,0,5,10],\"r\":[[1,[255,200,100,255],2,20,16,0,2]],\"g\":[[0,12],[1,10]]}"));
+    sh_iface_text_free(out);
+
     out = inspect(SH_ASSET_SWF, "swf/broken.swf", "swf", NULL, &ok);
     CHECK(!ok && out && strcmp(out, "This movie could not be read.") == 0);
     sh_iface_text_free(out);
@@ -587,8 +755,15 @@ static void check_video(void)
     char *out = inspect(SH_ASSET_VIDEO, "video/intro/logo.bik", "video", NULL, &ok);
     CHECK(ok && out && strstr(out, "\"codec\":\"Bink 2\",\"revision\":\"j\",\"width\":1920,\"height\":1080,\"frames\":300,"
                                    "\"fpsNum\":30000,\"fpsDen\":1001,\"fps\":29.97,\"seconds\":10.01"));
-    CHECK(out && strstr(out, "\"audioTracks\":1") && strstr(out, "\"bytes\":64"));
+    CHECK(out && strstr(out, "\"audioTracks\":1") && strstr(out, "\"bytes\":64") && strstr(out, "\"canDecode\":false"));
     CHECK(out && strstr(out, "\"materials\":[\"gui/video_mat\",\"gui/video_mat2\"]"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_VIDEO, "video/clip.bk2", "video", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"codec\":\"Bink 2\"") && strstr(out, "\"width\":1280") &&
+          strstr(out, "\"materials\":[\"gui/video_mat3\"]"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_VIDEO, "video/intro/logo.bik", "video_frame", "{\"frame\":0}", &ok);
+    CHECK(!ok && out && strstr(out, "Bink decoder is not available"));
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_VIDEO, "video/old.bik", "video", NULL, &ok);
     CHECK(ok && out && strstr(out, "\"codec\":\"Bink\",\"revision\":\"i\",\"width\":640") && strstr(out, "\"seconds\":2,") &&
@@ -612,7 +787,7 @@ static void check_registry(void)
     memset(&call, 0, sizeof call);
     call.op = SH_ASSETS_STAGES;
     ok = sh_assets_slot(NULL, &call);
-    CHECK(ok && call.out && strstr(call.out, "{\"id\":\"media\",\"actions\":[\"icon\",\"font\",\"swf\",\"swfatlas\",\"video\"]}"));
+    CHECK(ok && call.out && strstr(call.out, "{\"id\":\"media\",\"actions\":[\"icon\",\"font\",\"swf\",\"swfatlas\",\"video\",\"video_frame\"]}"));
     sh_iface_text_free(call.out);
     char *out = inspect(SH_ASSET_FONT, "test font", "nope", NULL, &ok);
     CHECK(!ok && out && strstr(out, "has no action"));
@@ -644,7 +819,14 @@ static int sweep(int kind, const char *action, const char *args, int *total, int
             int ok = 0;
             char *out = inspect(kind, p, action, args, &ok);
             (*total)++;
-            if (ok) { good++; if (bytes && out) *bytes += strlen(out); }
+            if (ok) {
+                good++;
+                if (bytes && out) *bytes += strlen(out);
+                if (out && strstr(out, "\"drawWhy\":")) {
+                    (*failed)++;
+                    if (!first_fail[0]) _snprintf_s(first_fail, cap, _TRUNCATE, "%s: drawWhy present", p);
+                }
+            }
             else if (out && strstr(out, "is empty in the game")) (*empty)++;
             else { (*failed)++; if (!first_fail[0]) _snprintf_s(first_fail, cap, _TRUNCATE, "%s: %s", p, out ? out : "(null)"); }
             sh_iface_text_free(out);
@@ -671,7 +853,7 @@ static void check_installed(const char *doom)
     unsigned w, h;
     int ch;
 
-    /* Fonts: korataki rg reads whole; the old "idf*" envelope is refused in a sentence. */
+    /* Fonts: korataki rg and the older idf* zero threes both read whole with their distance-field atlases. */
     char *out = inspect(SH_ASSET_FONT, "korataki rg", "font", NULL, &ok);
     CHECK(ok && out && json_int(out, "pointSize") == 64 && json_int(out, "glyphCount") > 90 &&
           strstr(out, "\"distanceField\":true") && strstr(out, "[65,"));
@@ -680,7 +862,12 @@ static void check_installed(const char *doom)
     free(px);
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_FONT, "zero threes", "font", NULL, &ok);
-    CHECK(!ok && out && strstr(out, "older format"));
+    CHECK(ok && out && json_int(out, "pointSize") == 64 && json_int(out, "ascender") == 59 &&
+          json_int(out, "descender") == -16 && json_int(out, "glyphCount") == 195 &&
+          strstr(out, "\"distanceField\":true"));
+    px = decode_uri(out, 0, &w, &h, &ch);
+    CHECK(px && ch == 1 && w == 896 && h == 896 && json_int(out, "scale") == 1);
+    free(px);
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_FONT, "dflihei_bd", "font", NULL, &ok);
     CHECK(ok && out && json_int(out, "scale") == 3 && json_int(out, "w") == 4224);
@@ -708,18 +895,18 @@ static void check_installed(const char *doom)
     /* Sweeps. */
     char fail[512];
     int total, failed, empty;
-    unsigned long long draw_bytes = 0;
+    unsigned long long draw_bytes = 0, cdraw_bytes = 0;
     int fonts = sweep(SH_ASSET_FONT, "font", NULL, &total, &failed, &empty, fail, sizeof fail, NULL);
     printf("  fonts: %d of %d read (%d refused%s%s)\n", fonts, total, failed, failed ? "; first: " : "", fail);
-    CHECK(total > 20 && fonts >= total - 2);
+    CHECK(total == 22 && fonts == 22 && failed == 0);
     int swfs = sweep(SH_ASSET_SWF | SH_ASSET_FLAG_SNAPMAP, "swf", "{\"draw\":1}", &total, &failed, &empty, fail, sizeof fail, &draw_bytes);
     printf("  SnapMap movies: %d of %d read and drawn (%llu bytes of JSON; %d zero-byte; %d refused%s%s)\n", swfs, total,
            draw_bytes, empty, failed, failed ? "; first: " : "", fail);
     CHECK(total > 150 && failed == 0 && swfs + empty == total && empty < 15);
-    int cswfs = sweep(SH_ASSET_SWF | SH_ASSET_FLAG_CAMPAIGN, "swf", NULL, &total, &failed, &empty, fail, sizeof fail, NULL);
-    printf("  Campaign movies: %d of %d read (%d zero-byte; %d refused%s%s)\n", cswfs, total, empty, failed,
-           failed ? "; first: " : "", fail);
-    CHECK(total > 50 && failed == 0 && empty < 5);
+    int cswfs = sweep(SH_ASSET_SWF | SH_ASSET_FLAG_CAMPAIGN, "swf", "{\"draw\":1}", &total, &failed, &empty, fail, sizeof fail, &cdraw_bytes);
+    printf("  Campaign movies: %d of %d read and drawn (%llu bytes of JSON; %d zero-byte; %d refused%s%s)\n", cswfs, total,
+           cdraw_bytes, empty, failed, failed ? "; first: " : "", fail);
+    CHECK(total > 200 && failed == 0 && cswfs + empty == total && empty < 5);
     int atl = sweep(SH_ASSET_SWF | SH_ASSET_FLAG_SNAPMAP, "swfatlas", NULL, &total, &failed, &empty, fail, sizeof fail, NULL);
     printf("  SnapMap movie atlases: %d of %d decoded (%d without one%s%s)\n", atl, total, failed, failed ? "; first: " : "", fail);
     CHECK(atl > 100);
@@ -755,9 +942,47 @@ static void check_installed(const char *doom)
     printf("  icons: %d decoded to PNG, %d virtual-texture only, %d reticles with a style\n", decoded, vt, reticles);
     CHECK(decoded > 20 && vt > 20 && reticles > 50);
 
-    /* Videos: every loose .bik reads (one short file is refused in a sentence); some have materials. */
+    /* Videos: real Bink 1 (BIKi) and Bink 2 (KB2j .bik and .bk2) decode via installed bink2w64.dll. */
+    out = inspect(SH_ASSET_VIDEO, "video/dossier.bik", "video_frame", "{\"frame\":30,\"max\":640}", &ok);
+    CHECK(ok && out && json_int(out, "frame") == 30 && json_int(out, "w") == 640 && json_int(out, "h") == 360);
+    px = decode_uri(out, 0, &w, &h, &ch);
+    {
+        unsigned mx = 0;
+        for (size_t i = 0; px && i < (size_t)w * h * 4; i += 4) {
+            if (px[i] > mx) mx = px[i];
+            if (px[i + 1] > mx) mx = px[i + 1];
+            if (px[i + 2] > mx) mx = px[i + 2];
+        }
+        CHECK(px && ch == 4 && w == 640 && h == 360 && mx > 20);
+    }
+    free(px);
+    sh_iface_text_free(out);
+
+    out = inspect(SH_ASSET_VIDEO, "video/map_intros/game/sp/LoadScreenArgentTower.bk2", "video", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"codec\":\"Bink 2\"") && strstr(out, "\"canDecode\":true") &&
+          strstr(out, "\"uri\":\"data:image/png;base64,"));
+    px = decode_uri(out, 0, &w, &h, &ch);
+    CHECK(px && ch == 4 && w == 640 && h == 360);
+    free(px);
+    sh_iface_text_free(out);
+
+    out = inspect(SH_ASSET_VIDEO, "video/map_intros/game/sp/LoadScreenArgentTower.bk2", "video_frame", "{\"frame\":100,\"max\":640}", &ok);
+    CHECK(ok && out && json_int(out, "frame") == 100 && json_int(out, "w") == 640 && json_int(out, "h") == 360);
+    px = decode_uri(out, 0, &w, &h, &ch);
+    {
+        unsigned mx = 0;
+        for (size_t i = 0; px && i < (size_t)w * h * 4; i += 4) {
+            if (px[i] > mx) mx = px[i];
+            if (px[i + 1] > mx) mx = px[i + 1];
+            if (px[i + 2] > mx) mx = px[i + 2];
+        }
+        CHECK(px && ch == 4 && w == 640 && h == 360 && mx > 50);
+    }
+    free(px);
+    sh_iface_text_free(out);
+
     list = sh_imgpreview_list(SH_ASSET_VIDEO | SH_ASSET_FLAG_SNAPMAP);
-    int videos = 0, bink2 = 0, paired = 0, refused = 0;
+    int videos = 0, bink2 = 0, paired = 0, vdecoded = 0, refused = 0;
     for (char *p = list; p && *p; ) {
         char *e = strchr(p, '\n');
         if (e) *e = 0;
@@ -766,6 +991,7 @@ static void check_installed(const char *doom)
             videos++;
             bink2 += strstr(out, "\"codec\":\"Bink 2\"") != NULL;
             paired += strstr(out, "\"materials\":[\"") != NULL;
+            vdecoded += strstr(out, "\"uri\":\"data:image/png;base64,") != NULL;
             CHECK(json_int(out, "width") > 0 && json_int(out, "frames") > 0);
         } else {
             refused++;
@@ -776,8 +1002,31 @@ static void check_installed(const char *doom)
         p = e + 1;
     }
     sh_iface_text_free(list);
-    printf("  videos: %d read (%d Bink 2), %d with a paired material, %d refused\n", videos, bink2, paired, refused);
-    CHECK(videos > 30 && bink2 > 20 && paired >= 5 && refused <= 2);
+    /* Also sweep all loose .bk2 files directly (covers both pre- and post-imgpreview .bk2 scan). */
+    int bk2_ok = 0, bk2_decoded = 0;
+    {
+        wchar_t pat[MAX_PATH];
+        WIN32_FIND_DATAW fd;
+        _snwprintf_s(pat, MAX_PATH, _TRUNCATE, L"%ls\\base\\video\\map_intros\\game\\sp\\*.bk2", g_root);
+        HANDLE hf = FindFirstFileW(pat, &fd);
+        if (hf != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                char rel[256];
+                _snprintf_s(rel, sizeof rel, _TRUNCATE, "video/map_intros/game/sp/%ls", fd.cFileName);
+                out = inspect(SH_ASSET_VIDEO, rel, "video", NULL, &ok);
+                if (ok && out) {
+                    bk2_ok++;
+                    bk2_decoded += strstr(out, "\"uri\":\"data:image/png;base64,") != NULL;
+                }
+                sh_iface_text_free(out);
+            } while (FindNextFileW(hf, &fd));
+            FindClose(hf);
+        }
+    }
+    printf("  videos: %d listed read (%d Bink 2, %d decoded poster), %d .bk2 read (%d decoded poster), %d paired, %d refused\n",
+           videos, bink2, vdecoded, bk2_ok, bk2_decoded, paired, refused);
+    CHECK(videos >= 40 && vdecoded == videos && bk2_ok == 13 && bk2_decoded == 13 && bink2 >= 35 && paired >= 5 && refused <= 2);
 
     printf("installed archives: media stage checked in %llu ms\n", (unsigned long long)(GetTickCount64() - started));
     sh_imgpreview_shutdown();
@@ -803,7 +1052,7 @@ int main(int argc, char **argv)
 
     {
         const wchar_t *leaves[] = { L"snap_gameresources.resources", L"snap_gameresources.index", L"gameresources.resources",
-            L"gameresources.index", L"video\\intro\\logo.bik", L"video\\old.bik", L"video\\short.bik", L"video\\fake.bik" };
+            L"gameresources.index", L"video\\intro\\logo.bik", L"video\\clip.bk2", L"video\\old.bik", L"video\\short.bik", L"video\\fake.bik" };
         for (int i = 0; i < (int)(sizeof leaves / sizeof leaves[0]); ++i) remove_file(leaves[i]);
         _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls\\base\\video\\intro", g_root); RemoveDirectoryW(p);
         _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls\\base\\video", g_root);        RemoveDirectoryW(p);
