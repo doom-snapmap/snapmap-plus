@@ -196,12 +196,12 @@ receive('model', {names: 'models/crate.lwo\nmodels/shared.lwo', campaignNames: '
 sandbox.abSelect(tab, 'models/crate.lwo', 'model');
 let foot = tab.el('foot').innerHTML;
 const exportBtn = '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
-  + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use href="#icon-download"></use></svg></button>';
+  + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use href="#icon-upload"></use></svg></button>';
 assert(foot.includes(exportBtn), 'the footer carries the Export control: ' + foot);
-assert(foot.indexOf('title="Copy path"') < foot.indexOf('data-ab-export') && foot.indexOf('data-ab-export') < foot.indexOf('tl-foot-spacer'),
-  'Export sits after Copy path and before the spacer');
-assert.equal((foot.match(/class="btn primary"/g) || []).length, 1, 'exactly one primary button');
-assert(src.includes('id="icon-download"'), 'the sprite has the download icon');
+assert(foot.indexOf('title="Copy path"') < foot.indexOf('data-ab-export') && foot.indexOf('data-ab-export') < foot.indexOf('ab-split-btn'),
+  'Export sits after Copy path and before the split map action');
+assert.equal((foot.match(/class="ab-split-btn"/g) || []).length, 1, 'one split primary map action group');
+assert(src.includes('id="icon-upload"') && src.includes('id="icon-repeat"'), 'the sprite has the upload and repeat icons');
 assert(!sandbox.abDefaultFooter(Object.assign({}, modal, {sel: 'models/crate.lwo', type: 'model'})).includes('data-ab-export'),
   'the Entities-tab modal picker has no Export');
 sandbox.abSelect(modal, 'models/crate.lwo', 'model');
@@ -326,7 +326,7 @@ const shop = rowOf(tab, 'folder', 'material', 'textures/shop'), matRoot = rowOf(
 assert(shop && matRoot);
 const quick = '<button type="button" class="icon-button ab-quick ab-export-quick" tabindex="-1" data-ab-export-folder="1"'
   + ' aria-haspopup="menu" aria-expanded="false" aria-label="Export folder" title="Export folder...">'
-  + '<svg class="ui-icon"><use href="#icon-download"></use></svg></button>';
+  + '<svg class="ui-icon"><use href="#icon-upload"></use></svg></button>';
 assert(sandbox.abRenderRow(tab, matRoot, '').includes(quick), 'a category root has the folder action');
 assert(sandbox.abRenderRow(tab, shop, '').includes(quick), 'a subfolder has the folder action');
 assert(!sandbox.abRenderRow(tab, rowOf(tab, 'category', 'pinned'), '').includes('data-ab-export-folder'), 'Favorites has none');
@@ -544,7 +544,8 @@ assert(/\.menu-popup\.ab-export-menu \{[^}]*position: fixed/.test(block), 'the m
     pick: 'random', variantTotal: 3, variants: [v(0), v(1), v(2)], banks: ['b.bnk'], catalog: null, target: null, attenuation: null}});
   assert.deepEqual(JSON.parse(JSON.stringify(wb.getApplyState())), {variants: 3, variant: 0}, 'info publishes the count');
   assert.equal(states.length, 1, 'published once, not again for the first waveform');
-  const select = hosts.toolbar.children.find(c => c.tagName === 'SELECT');
+  const select = hosts.toolbar.children.find(c => c.classList.contains('ab-audio-variant'));
+  assert(select && select.classList.contains('combo'), 'variant picker uses the Entities combo style');
   select.value = '2'; select.fire('change');
   assert.deepEqual(JSON.parse(JSON.stringify(wb.getApplyState())), {variants: 3, variant: 2}, 'switching recordings updates the variant');
   select.value = 'auto'; select.fire('change');
@@ -558,6 +559,21 @@ assert(/\.menu-popup\.ab-export-menu \{[^}]*position: fixed/.test(block), 'the m
   wb.dispatch({kind: 'assetResult', id: info2.id, op: 'inspect', ok: true, data: {name: 'play_y', event: 'Play_Y', found: true, isDecl: false,
     pick: 'none', variantTotal: 0, variants: [], banks: [], catalog: null, target: null, attenuation: null, actions: 1}});
   assert.deepEqual(JSON.parse(JSON.stringify(wb.getApplyState())), {variants: 0, variant: 0});
+}
+
+/* ---- 8. Split primary map-action caret menu & Copy menu ---- */
+{
+  sandbox.abSelect(tab, 'models/crate.lwo', 'model');
+  drain();
+  const mb = trigger('data-ab-map-menu', {left: 260, top: 500, right: 286, bottom: 528});
+  footClick(mb);
+  assert.equal(menu().hidden, false, 'map caret opens the split menu');
+  assert.equal(menu().getAttribute('aria-label'), 'Map actions');
+  assert.deepEqual(labels(), ['Place in map', 'Apply to entity 1']);
+  assert.equal(items()[0].disabled, false);
+  assert.equal(items()[1].disabled, true, 'Apply item is disabled when entity is not ready/dirty');
+  footClick(mb);
+  assert.equal(menu().hidden, true, 'clicking caret again closes it');
 }
 
 console.log('asset_export_test: export menu, folder export, host replies, identity card, audition stop and variant count passed');

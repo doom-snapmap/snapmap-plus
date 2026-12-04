@@ -206,9 +206,23 @@
   .ab-insp-empty { padding: 4px 2px; }
   .ab-stage-insp:empty { display: none; }
   .ab-stage-insp { display: flex; flex-direction: column; gap: 8px; }
-  .ab-inspector .tl-insp-foot { flex-wrap: wrap; }
-  .ab-foot-target { flex: 1 1 100%; min-width: 0; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-inspector .tl-insp-foot { flex-direction: column; align-items: stretch; gap: 7px; padding: 8px 10px 10px; }
+  .ab-foot-target { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; }
+  .ab-foot-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--border2); }
+  .ab-foot-dot.linked { background: var(--asset-teal); }
+  .ab-foot-target-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-foot-target strong { color: var(--text); font-weight: 600; }
+  .ab-foot-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ab-foot-row .btn.icon { flex: none; }
+  .ab-foot-row .tl-tool-sep { flex: none; height: 18px; }
+  .ab-split-btn { display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; }
+  .ab-split-main { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px;
+    border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 1px solid color-mix(in srgb, var(--accentText) 24%, transparent); }
+  .ab-split-caret.btn.icon { width: 26px; height: 28px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; }
+  .ab-split-caret .ui-icon { width: 12px; height: 12px; }
+  .ab-foot-primary { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px; }
+  .ab-split-main > span, .ab-foot-primary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-split-main .ui-icon, .ab-foot-primary .ui-icon { width: 13px; height: 13px; flex: none; }
   .ab-inspector .tl-insp-foot .btn:not(.icon) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-related-link { display: flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
   .ab-related-link > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
@@ -237,6 +251,7 @@
   .ab-tree .ab-folder-head .ab-export-quick:hover { background: var(--border); color: var(--text); }
   .menu-popup.ab-export-menu { position: fixed; top: 0; left: 0; min-width: 200px; max-width: calc(100vw - 8px); border-radius: 6px; }
   .menu-popup.ab-export-menu button { white-space: nowrap; }
+  .menu-popup.ab-export-menu .ui-icon { width: 13px; height: 13px; flex: none; }
 /* Asset Workbench stage: material */
   .ab-material-stage { overflow: hidden; }
   .ab-material-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; cursor: grab; touch-action: none; }
@@ -293,9 +308,19 @@
   .ab-model-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .ab-model-hits .ab-description, .ab-model-list .ab-description { padding: 4px 6px; }
 /* Asset Workbench stage: audio */
-  .ab-stage-tools .ab-audio-variant { max-width: 210px; min-width: 0; }
+  .ab-stage-tools .ab-audio-variant { width: 156px; max-width: 220px; min-width: 110px; flex: 0 1 auto; }
+  .ab-stage-tools .ab-audio-variant .ab-audio-variant-input { height: 24px; box-sizing: border-box; padding: 0 7px; font-size: 10.5px;
+    cursor: pointer; user-select: none; -webkit-user-select: none; }
+  .ab-stage-tools .ab-audio-variant .combo-arrow { height: 24px; box-sizing: border-box; }
+  .ab-stage-tools .ab-audio-variant.disabled .ab-audio-variant-input,
+  .ab-stage-tools .ab-audio-variant.disabled .combo-arrow { opacity: 0.55; cursor: default; }
+  .ab-stage-tools .ab-audio-variant .combo-list { font-size: 11px; }
   .ab-stage-tools .ab-audio-btn { display: inline-flex; align-items: center; gap: 5px; }
-  .ab-audio-btn .ui-icon { width: 13px; height: 13px; }
+  .ab-audio-btn .ui-icon, .ab-audio-loop .ui-icon { width: 13px; height: 13px; }
+  .ab-audio-time { flex: none; padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--muted);
+    font-family: Consolas, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+  .ab-audio-time:hover:not(:disabled) { color: var(--text); background: var(--panel2); }
+  .ab-audio-time:disabled { cursor: default; opacity: 0.6; }
   .ab-audio-note { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 120px; }
   .ab-audio-stage { flex: 1 1 0; display: flex; min-height: 0; padding: 10px; }
   .ab-audio-wave { position: relative; flex: 1 1 0; min-width: 0; min-height: 120px; border: 1px solid var(--border2);
@@ -307,10 +332,6 @@
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   .ab-audio-badge[hidden], .ab-audio-msg[hidden], .ab-audio-msg strong[hidden] { display: none; }
   .ab-audio-msg { position: absolute; inset: 0; background: var(--panel); }
-  .ab-audio-scrub { flex: 1 1 auto; min-width: 60px; margin: 0; accent-color: var(--asset-teal); }
-  .ab-audio-time { flex: none; min-width: 104px; text-align: right; color: var(--muted); font-family: Consolas, monospace;
-    font-size: 11px; font-variant-numeric: tabular-nums; }
-  .ab-transport .ab-audio-tplay .ui-icon { width: 13px; height: 13px; }
   .ab-field.ab-audio-field { flex-direction: column; align-items: stretch; gap: 2px; }
   .ab-audio-cap { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
   .ab-audio-val { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--asset-teal); }
@@ -323,8 +344,6 @@
   .ab-audio-decl summary { cursor: pointer; color: var(--text); font-weight: 600; }
   .ab-audio-decl .ab-decl { margin: 6px 0 0; max-height: 260px; }
   .ab-audio-decl .ab-decl-text { margin: 0; padding: 6px 8px; font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; }
-  .ab-inspector .tl-insp-foot .ab-audio-lua { display: inline-flex; align-items: center; gap: 4px; }
-  .ab-inspector .tl-insp-foot .ab-audio-lua .ui-icon { width: 12px; height: 12px; }
 /* Asset Workbench stage: fx */
   .ab-fx-group { display: inline-flex; gap: 2px; }
   .ab-fx-stage { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }

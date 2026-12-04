@@ -301,7 +301,9 @@ assert(scaffold.startsWith('// Save as native/generated/decls/weapon/weapon/shot
 assert(scaffold.endsWith(WEAPON_TEXT), 'the scaffold carries the whole declaration');
 ui.override.fire('click');
 assert.strictEqual(copied.pop(), scaffold, 'the toolbar copies the same scaffold');
-assert.strictEqual(d.foot.innerHTML, PAGE_FOOT.replace('PATH', 'weapon/shotgun'), 'non-tiles keep the standard footer');
+const nonTileCopy = wb.copyItems();
+assert(Array.isArray(nonTileCopy) && nonTileCopy[0].label === 'Copy path' && nonTileCopy[0].text === 'weapon/shotgun', 'non-tiles offer Copy path in footer copy menu');
+assert(nonTileCopy.some(c => c.label === 'Copy mod override' && c.text === scaffold), 'non-tiles offer Copy mod override in footer copy menu');
 const rel = JSON.parse(JSON.stringify(wb.related()));
 assert.deepStrictEqual(rel, [
   {type: 'weapon', path: 'weapon/base', label: 'Inherits weapon/base'},
@@ -429,8 +431,8 @@ wb.dispatch({kind: 'previewImage', name: 'textures/cap_icon', ok: true, uri: 'da
 assert(hosts.canvas.querySelector('[data-gp="tileimg"]').innerHTML.includes('<img class="ab-gameplay-tileimg" src="data:image/png;base64,AAAA"'));
 timers = [];
 d = drawer();
-assert(d.foot.innerHTML.includes('<button type="button" class="btn" data-copy="doors/cap" title="Copy the editor tile ID">Copy editor ID</button>'));
-assert(!d.foot.innerHTML.includes('title="Copy path"') && d.foot.innerHTML.includes('data-ab-new="1"'), 'Place stays');
+const tileCopy = wb.copyItems();
+assert(Array.isArray(tileCopy) && tileCopy[0].label === 'Copy editor ID' && tileCopy[0].text === 'doors/cap' && tileCopy[0].title === 'Copy the editor tile ID', 'snapDef offers Copy editor ID');
 assert(d.insp.innerHTML.includes('<dt>Entity</dt><dd><button type="button" class="ab-gameplay-link" data-ab-jump="entityDef" data-ab-path="ent/cap"'));
 hosts.toolbar.querySelectorAll('[data-gp-view]').find(b => b.getAttribute('data-gp-view') === 'source').fire('click');
 assert(canvasHtml().includes('Reading the declaration...'));

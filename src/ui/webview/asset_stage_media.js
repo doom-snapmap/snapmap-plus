@@ -1315,24 +1315,14 @@
       else if (ctx.type === 'swf') swfInspector(el, ctx);
       else videoInspector(el, ctx);
     },
-    /* The default footer with its icon-only Copy replaced by Copy ID and, where the file has another name,
-       Copy path (and a reticle's style). The page's footer handler answers data-copy. */
-    renderFooter: function (foot, ctx) {
+    /* Copy choices for the sticky footer's Copy icon: ID, archive/image path when different, and reticle style. */
+    copyItems: function (ctx) {
       var s = media(ctx), path = filePath(ctx);
-      var extra = '<button type="button" class="btn ab-media-footbtn" data-copy="' + esc(ctx.path) + '" title="Copy ' + esc(ctx.path) + '">Copy ID</button>';
-      if (path && path !== ctx.path) extra += '<button type="button" class="btn ab-media-footbtn" data-copy="' + esc(path) + '" title="Copy ' + esc(path) + '">Copy path</button>';
+      var out = [{label: 'Copy ID', text: ctx.path, title: 'Copy ' + ctx.path, icon: 'copy'}];
+      if (path && path !== ctx.path) out.push({label: 'Copy path', text: path, title: 'Copy ' + path, icon: 'copy'});
       if (ctx.type === 'icon' && s.info && s.info.reticle && s.info.reticle.style)
-        extra += '<button type="button" class="btn ab-media-footbtn" data-copy="' + esc(s.info.reticle.style) + '" title="Copy ' + esc(s.info.reticle.style) + '">Copy style</button>';
-      var html = String(ctx.renderDefaultFooter() || '');
-      var icon = html.indexOf('<button type="button" class="btn icon icon-button" data-copy=');
-      if (icon >= 0) {
-        var end = html.indexOf('</button>', icon);
-        html = html.slice(0, icon) + extra + html.slice(end + 9);
-      } else {
-        var spacer = html.indexOf('<span class="tl-foot-spacer">');
-        html = spacer >= 0 ? html.slice(0, spacer) + extra + html.slice(spacer) : html + extra;
-      }
-      foot.innerHTML = html;
+        out.push({label: 'Copy style', text: s.info.reticle.style, title: 'Copy ' + s.info.reticle.style, icon: 'copy'});
+      return out;
     },
     onBackendMessage: function (msg, ctx) {
       if (ctx.type === 'icon' && msg && (msg.kind === 'previewRequested' || msg.kind === 'previewImage')) iconMessage(msg, ctx);

@@ -256,8 +256,9 @@ check(/32 x 16/.test(hosts.canvas.kids['[data-media="dims"]'].textContent), 'the
 check(controller.info().badge === '32 x 16' && controller.info().title === 'HUD icon', 'icon header');
 controller.renderInspector(insp, foot);
 check(/HUD tint/.test(insp.innerHTML) && /POI_ARMOR/.test(insp.innerHTML) && /Virtual texture/.test(insp.innerHTML), 'icon inspector: tint, settings, images');
-check(/>Copy ID</.test(foot.innerHTML) && /data-copy="textures\/icons\/star"[^>]*>Copy path/.test(foot.innerHTML) && !/icon-button" data-copy/.test(foot.innerHTML)
-  && /tl-foot-spacer/.test(foot.innerHTML), 'icon footer: Copy ID and Copy path replace the icon copy');
+const iconCopy = controller.copyItems();
+check(iconCopy && iconCopy.some(c => c.label === 'Copy ID' && c.text === 'snapicons/star')
+  && iconCopy.some(c => c.label === 'Copy path' && c.text === 'textures/icons/star'), 'icon copyItems offer Copy ID and Copy path');
 let rel = controller.related();
 check(rel.length === 3 && rel[0].type === 'material' && rel[1].type === 'image' && rel[2].path === 'snap/vt_mat', 'icon related links');
 
@@ -299,7 +300,8 @@ const reticleTimer = timers.size;
 check(reticleTimer === 1, 'a reticle with a timeline animates');
 controller.renderInspector(insp, foot);
 check(/<option value="shotgun" selected>/.test(insp.innerHTML) && /style&#39;s name|style's name/.test(insp.innerHTML), 'the reticle inspector names the matched shape');
-check(/data-copy="RETICLE_STYLE_SHOTGUN"[^>]*>Copy style/.test(foot.innerHTML), 'reticle footer copies the style');
+const retCopy = controller.copyItems();
+check(retCopy && retCopy.some(c => c.label === 'Copy style' && c.text === 'RETICLE_STYLE_SHOTGUN'), 'reticle copyItems include Copy style');
 rel = controller.related();
 check(rel.some(r => r.type === 'swf' && r.path === 'swf/mp_reticle.swf'), 'the reticle links its movie');
 
@@ -320,7 +322,8 @@ check(/Sample text/.test(insp.innerHTML) && /RIP AND TEAR/.test(insp.innerHTML) 
 check(controller.info().badge === '3 glyphs', 'font badge');
 rel = controller.related();
 check(rel.length === 2 && rel[0].type === 'image' && rel[1].path === 'fonts/test_font/64_df.tga', 'font related links');
-check(/Copy path/.test(foot.innerHTML) && /64_df\.tga\$borderclamp\$alpha/.test(foot.innerHTML), 'font footer copies the atlas path');
+const fontCopy = controller.copyItems();
+check(fontCopy && fontCopy.some(c => c.label === 'Copy path' && /64_df\.tga\$borderclamp\$alpha/.test(c.text)), 'font copyItems include the atlas path');
 
 /* A font the game cannot read. */
 controller.show(sel('font', 'old-font', 26));
@@ -341,7 +344,8 @@ check(/Text and strings/.test(host.innerHTML) && /txtVar/.test(host.innerHTML) &
 check(/1280 x 720, 60 fps, 3 frames/.test(host.innerHTML), 'the stage frame caption');
 controller.renderInspector(insp, foot);
 check(/Movie/.test(insp.innerHTML) && /data-media="filter"/.test(insp.innerHTML) && /generated\/swf\/test\.bimage/.test(insp.innerHTML), 'movie inspector');
-check(/data-copy="generated\/swf\/test\.bswf"[^>]*>Copy path/.test(foot.innerHTML), 'movie footer copies the archive path');
+const swfCopy = controller.copyItems();
+check(swfCopy && swfCopy.some(c => c.label === 'Copy path' && c.text === 'generated/swf/test.bswf'), 'movie copyItems include the archive path');
 const filter = insp.kids['[data-media="filter"]'];
 filter.value = 'nothing-here';
 filter.events.input();
@@ -369,7 +373,8 @@ check(/data-media-jump="gui\/video_mat2"/.test(hosts.canvas.innerHTML), 'jump bu
 check(controller.info().badge === 'Bink 2, 0:10.01' && controller.info().title === 'Video', 'video header');
 controller.renderInspector(insp, foot);
 check(/data-ab-jump="material" data-ab-path="gui\/video_mat"/.test(insp.innerHTML), 'video inspector links the materials');
-check(/data-copy="base\/video\/intro\/logo\.bik"[^>]*>Copy path/.test(foot.innerHTML), 'video footer copies the file path');
+const vidCopy = controller.copyItems();
+check(vidCopy && vidCopy.some(c => c.label === 'Copy path' && c.text === 'base/video/intro/logo.bik'), 'video copyItems include the file path');
 rel = controller.related();
 check(rel.length === 2 && rel[1].type === 'material', 'video related links');
 

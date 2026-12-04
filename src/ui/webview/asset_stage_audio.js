@@ -348,7 +348,6 @@
       if (!label) b.setAttribute('aria-label', b.title);
     }
     setPlay(ui.play, true);
-    setPlay(ui.tplay, false);
     if (ui.loop) { ui.loop.setAttribute('aria-pressed', a.loop ? 'true' : 'false'); ui.loop.disabled = !canPlay; }
     if (ui.native) {
       ui.native.disabled = !a.info && !a.infoError;
@@ -356,11 +355,10 @@
       ui.native.title = nat ? 'Stop the sound in the game' : 'Play it through the game\'s sound engine, with its own mix and effects';
       ui.native.innerHTML = ctx.iconSvg(nat ? 'square' : 'volume-2') + '<span>' + (nat ? 'Stop in game' : 'Play in game') + '</span>';
     }
-    if (ui.scrub) {
-      ui.scrub.disabled = !(d > 0);
-      if (!a.drag) ui.scrub.value = String(d > 0 ? Math.round(p / d * 1000) : 0);
+    if (ui.time) {
+      ui.time.textContent = secs(p) + ' / ' + secs(d);
+      ui.time.disabled = !(d > 0);
     }
-    if (ui.time) ui.time.textContent = secs(p) + ' / ' + secs(d);
     if (ui.canvas) {
       ui.canvas.setAttribute('aria-valuemax', d.toFixed(2));
       ui.canvas.setAttribute('aria-valuenow', p.toFixed(2));
@@ -471,6 +469,142 @@
     });
   }
 
+  /* Entities-style tokenized combo (.combo / .combo-arrow / .combo-list / .combo-opt) for the variant picker. */
+  function buildVariantCombo(ctx, onChange) {
+    var a = st(ctx);
+    var wrap = node('div', 'combo ab-audio-variant');
+    wrap.setAttribute('role', 'combobox');
+    wrap.setAttribute('aria-haspopup', 'listbox');
+    wrap.setAttribute('aria-expanded', 'false');
+    var input = node('input', 'ab-audio-variant-input');
+    input.type = 'text';
+    input.readOnly = true;
+    input.setAttribute('readonly', '');
+    input.setAttribute('aria-label', 'Recording to preview');
+    var arrow = node('button', 'combo-arrow icon-button');
+    arrow.type = 'button';
+    arrow.tabIndex = -1;
+    arrow.setAttribute('aria-label', 'Show recording options');
+    arrow.innerHTML = ctx.iconSvg('chevron-down');
+    var list = node('div', 'combo-list');
+    list.setAttribute('role', 'listbox');
+    wrap.appendChild(input);
+    wrap.appendChild(arrow);
+    wrap.appendChild(list);
+
+    var opts = [], val = 'auto', active = 0, isDisabled = true, isOpen = false;
+    function syncDisplay() {
+      var hit = null;
+      for (var i = 0; i < opts.length; i++) if (opts[i].value === val) { hit = opts[i]; active = i; break; }
+      input.value = hit ? hit.label : (opts[0] ? opts[0].label : '');
+      var rows = list.children || [];
+      for (var j = 0; j < rows.length; j++) {
+        var on = j === active;
+        rows[j].className = 'combo-opt' + (on ? ' active' : '');
+        rows[j].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      list.style.display = 'none';
+      wrap.setAttribute('aria-expanded', 'false');
+    }
+    function open() {
+      if (isDisabled || opts.length < 2) return;
+      isOpen = true;
+      syncDisplay();
+      list.style.display = 'block';
+      wrap.setAttribute('aria-expanded', 'true');
+    }
+    function choose(v) {
+      val = String(v);
+      syncDisplay();
+      close();
+      onChange(val);
+    }
+    function setOptions(items) {
+      opts = items.slice();
+      list.innerHTML = '';
+      for (var i = 0; i < opts.length; i++) {
+        (function (it, idx) {
+          var row = node('div', 'combo-opt', it.label);
+          row.setAttribute('role', 'option');
+          row.setAttribute('data-value', it.value);
+          row.addEventListener('mousedown', function (e) {
+            if (e && e.preventDefault) e.preventDefault();
+            choose(it.value);
+          });
+          row.addEventListener('mouseenter', function () {
+            active = idx;
+            var rows = list.children || [];
+            for (var k = 0; k < rows.length; k++) rows[k].className = 'combo-opt' + (k === active ? ' active' : '');
+          });
+          list.appendChild(row);
+        })(opts[i], i);
+      }
+      syncDisplay();
+    }
+    function toggleOpen(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (isDisabled) return;
+      if (isOpen) close(); else { open(); if (input.focus) input.focus(); }
+    }
+    input.addEventListener('mousedown', toggleOpen);
+    arrow.addEventListener('mousedown', toggleOpen);
+    input.addEventListener('keydown', function (e) {
+      if (isDisabled || !opts.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (e.preventDefault) e.preventDefault();
+        if (!isOpen) { open(); return; }
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        var rows = list.children || [];
+        for (var k = 0; k < rows.length; k++) rows[k].className = 'combo-opt' + (k === active ? ' active' : '');
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        if (e.preventDefault) e.preventDefault();
+        if (!isOpen) open();
+        else if (opts[active]) choose(opts[active].value);
+      } else if (e.key === 'Escape' && isOpen) {
+        if (e.preventDefault) e.preventDefault();
+        close();
+      }
+    });
+    wrap.addEventListener('focusout', function (e) {
+      if (wrap.contains && e && e.relatedTarget && wrap.contains(e.relatedTarget)) return;
+      close();
+    });
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      var onDocDown = function (e) {
+        if (!isOpen) return;
+        if (wrap.contains && e && e.target && wrap.contains(e.target)) return;
+        close();
+      };
+      document.addEventListener('pointerdown', onDocDown, true);
+      a.offDoc = function () { if (document.removeEventListener) document.removeEventListener('pointerdown', onDocDown, true); };
+    }
+    Object.defineProperty(wrap, 'value', {
+      get: function () { return val; },
+      set: function (v) { val = String(v); syncDisplay(); }
+    });
+    Object.defineProperty(wrap, 'disabled', {
+      get: function () { return isDisabled; },
+      set: function (v) {
+        isDisabled = !!v;
+        input.disabled = isDisabled;
+        arrow.disabled = isDisabled;
+        wrap.className = 'combo ab-audio-variant' + (isDisabled ? ' disabled' : '');
+        if (isDisabled) close();
+      }
+    });
+    Object.defineProperty(wrap, 'options', {
+      get: function () { return list.children || []; }
+    });
+    wrap.setOptions = setOptions;
+    wrap.setTitle = function (t) { wrap.title = t; input.title = t; arrow.title = t; };
+    wrap.addEventListener('change', function () { onChange(val); });
+    return wrap;
+  }
+
   function variantLabel(v) {
     var tail = [];
     if (v.bytes) tail.push(assetsWorkbench.formatBytes(v.bytes));
@@ -480,18 +614,12 @@
   function fillVariants(ctx) {
     var a = st(ctx), sel = a.ui.select, list = variants(a);
     if (!sel) return;
-    sel.innerHTML = '';
-    var auto = node('option', '', a.info && a.info.pick === 'random' ? 'Random' : a.info && a.info.pick === 'sequence' ? 'In order' : 'Default');
-    auto.value = 'auto';
-    sel.appendChild(auto);
-    for (var i = 0; i < list.length; i++) {
-      var o = node('option', '', variantLabel(list[i]));
-      o.value = String(i);
-      sel.appendChild(o);
-    }
+    var items = [{value: 'auto', label: a.info && a.info.pick === 'random' ? 'Random' : a.info && a.info.pick === 'sequence' ? 'In order' : 'Default'}];
+    for (var i = 0; i < list.length; i++) items.push({value: String(i), label: variantLabel(list[i])});
+    sel.setOptions(items);
     sel.value = 'auto';
     sel.disabled = list.length < 2;
-    sel.title = list.length < 2 ? 'This sound has one recording' : 'Which recording to preview; the first choice follows the game';
+    sel.setTitle(list.length < 2 ? 'This sound has one recording' : 'Which recording to preview; the first choice follows the game');
   }
 
   function onInfo(ctx, res) {
@@ -608,28 +736,39 @@
     el.appendChild(meta);
   }
 
-  function renderFooter(foot, ctx) {
+  function copyItems(ctx) {
     var a = st(ctx), info = a.info, event = info && info.found ? info.event : '';
-    foot.innerHTML = ctx.renderDefaultFooter();
-    var b = button('btn ab-audio-lua', event ? 'Copy ' + luaCall(event) + ' for a script' : 'This sound names no event in the game\'s sound banks', 'Copy Lua', 'braces', ctx);
-    b.disabled = !event;
-    b.addEventListener('click', function () { if (event) ctx.copy(luaCall(event)); });
-    var spacer = foot.querySelector ? foot.querySelector('.tl-foot-spacer') : null;
-    if (spacer && spacer.parentNode === foot) foot.insertBefore(b, spacer); else foot.appendChild(b);
+    var out = [{label: 'Copy path', text: ctx.path, title: 'Copy ' + ctx.path, icon: 'copy'}];
+    out.push({label: 'Copy Lua snippet', text: event ? luaCall(event) : '',
+      title: event ? 'Copy ' + luaCall(event) + ' for a script' : 'This sound names no event in the game\'s sound banks',
+      icon: 'braces', disabled: !event});
+    if (info && info.found && info.eventId)
+      out.push({label: 'Copy event ID (' + info.eventId + ')', text: String(info.eventId), title: 'Copy ' + info.eventId, icon: 'copy'});
+    return out;
   }
 
   assetsWorkbench.registerStage('audio', {
     types: ['sound'],
     priority: 10,
-    transport: true,
+    transport: false,
     title: function () { return 'Sound'; },
     badge: function () { return ''; },
     renderToolbar: function (el, ctx) {
       var a = st(ctx), ui = a.ui;
       ui.play = button('btn tl-tool ab-audio-btn ab-audio-play', 'Play the preview', 'Play', 'play', ctx);
-      ui.loop = button('btn tl-tool', 'Loop the preview', 'Loop', null, ctx);
-      ui.select = node('select', 'ab-audio-variant');
-      ui.select.setAttribute('aria-label', 'Recording to preview');
+      ui.loop = button('btn icon icon-button tl-tool ab-audio-loop', 'Loop the preview', '', 'repeat', ctx);
+      ui.time = node('button', 'ab-audio-time', '0.00s / 0.00s');
+      ui.time.type = 'button';
+      ui.time.title = 'Click to jump to 0.00s';
+      ui.time.setAttribute('aria-live', 'off');
+      ui.select = buildVariantCombo(ctx, function (val) {
+        var was = a.mode === 'web';
+        stopAll(ctx, false);
+        a.pick = val === 'auto' ? 'auto' : 'one';
+        a.played = 0; a.nextSeq = 0;
+        var idx = a.pick === 'auto' ? 0 : Number(val);
+        load(ctx, idx, was ? function (e) { if (e.data.decoded) startWeb(ctx, 0); } : null);
+      });
       ui.native = button('btn tl-tool ab-audio-btn', 'Play it through the game\'s sound engine', 'Play in game', 'volume-2', ctx);
       ui.note = node('span', 'ab-tool-note ab-audio-note', 'Reading the sound banks...');
       ui.play.addEventListener('click', function () { toggle(ctx, false); });
@@ -640,17 +779,11 @@
         if (a.src) a.src.loop = a.loop;
         sync(ctx);
       });
-      ui.select.addEventListener('change', function () {
-        var was = a.mode === 'web';
-        stopAll(ctx, false);
-        a.pick = ui.select.value === 'auto' ? 'auto' : 'one';
-        a.played = 0; a.nextSeq = 0;
-        var idx = a.pick === 'auto' ? 0 : Number(ui.select.value);
-        load(ctx, idx, was ? function (e) { if (e.data.decoded) startWeb(ctx, 0); } : null);
-      });
+      ui.time.addEventListener('click', function () { seek(ctx, 0); });
       ui.native.addEventListener('click', function () { native(ctx); sync(ctx); });
       el.appendChild(ui.play);
       el.appendChild(ui.loop);
+      el.appendChild(ui.time);
       el.appendChild(node('span', 'tl-tool-sep'));
       el.appendChild(ui.select);
       el.appendChild(node('span', 'tl-tool-sep'));
@@ -678,31 +811,6 @@
       stage.appendChild(wave);
       canvasHost.appendChild(stage);
       wireCanvas(ctx, ui.canvas);
-
-      if (transportHost) {
-        ui.tplay = button('btn icon icon-button ab-audio-tplay', 'Play the preview', '', 'play', ctx);
-        ui.scrub = node('input', 'ab-audio-scrub');
-        ui.scrub.type = 'range'; ui.scrub.min = '0'; ui.scrub.max = '1000'; ui.scrub.step = '1'; ui.scrub.value = '0';
-        ui.scrub.setAttribute('aria-label', 'Playback position');
-        ui.scrub.title = 'Playback position';
-        ui.time = node('span', 'ab-audio-time', '0.00s / 0.00s');
-        ui.time.setAttribute('aria-live', 'off');
-        ui.tplay.addEventListener('click', function () { toggle(ctx, true); });
-        ui.scrub.addEventListener('input', function () {
-          if (!a.drag) { a.drag = true; a.resume = a.mode === 'web'; if (a.resume) stopWeb(a); }
-          a.pos = Number(ui.scrub.value) / 1000 * duration(a);
-          sync(ctx);
-        });
-        ui.scrub.addEventListener('change', function () {
-          a.drag = false;
-          a.pos = Number(ui.scrub.value) / 1000 * duration(a);
-          if (a.resume) { a.resume = false; startWeb(ctx, Math.min(a.pos, playable(a))); }
-          sync(ctx);
-        });
-        transportHost.appendChild(ui.tplay);
-        transportHost.appendChild(ui.scrub);
-        transportHost.appendChild(ui.time);
-      }
       sync(ctx);
       ctx.request('inspect', {action: 'info'}, function (res) { onInfo(ctx, res); });
       frame(function () { if (ctx.alive()) sync(ctx); });   // first paint after layout gives the canvas a size
@@ -710,6 +818,7 @@
     unmount: function (ctx) {
       var a = st(ctx);
       stopWeb(a);
+      if (a.offDoc) { a.offDoc(); a.offDoc = null; }
       /* ctx.post is closed by now; a game audition keeps going until the page replaces or stops it. */
       a.mode = null;
       cancelFrame(a.frame); a.frame = null;
@@ -717,7 +826,7 @@
     },
     onResize: function (ctx) { sync(ctx); },
     renderInspector: renderInspector,
-    renderFooter: renderFooter,
+    copyItems: copyItems,
     onBackendMessage: function (msg, ctx) {
       var a = st(ctx);
       if (msg.kind === 'abTabHidden') { if (a.mode) stopAll(ctx, true); return; }

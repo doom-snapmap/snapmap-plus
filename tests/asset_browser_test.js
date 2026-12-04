@@ -291,7 +291,7 @@ sandbox.abSelect(modal, 'Play_One', 'sound');
 assert(modal.el('insp').innerHTML.includes('data-ab-audition'));
 assert.match(modal.el('insp').innerHTML, /class="ab-bank"[^>]*>BankA</);
 sandbox.abClearSelection(modal);
-assert.match(inspector(tab), /btn primary" data-ab-new="1"/);
+assert.match(inspector(tab), /btn primary ab-split-main" data-ab-new="1"/);
 assert(tab.el('foot').innerHTML.includes('data-ab-new="1"') && !tab.el('insp').innerHTML.includes('data-ab-new'),
   'the tab keeps Place in map in the sticky footer');
 activate(tab,'category','image'); assert.deepEqual(listKinds(), [1]);
@@ -505,8 +505,8 @@ assert.equal(doc.getElementById('amFor').textContent,'for Hall speaker');
 xplat(modal,false); search(modal,'');
 assert.deepEqual(favoriteFiles(modal),['Play_One']);
 let details = inspect(tab,'sound','Play_One');
-assert.match(details,/btn primary" data-ab-apply="1">Apply to Hall speaker/);
-assert.match(details,/class="btn" data-ab-new="1">Place in map/);
+assert.match(details,/btn primary ab-split-main" data-ab-apply="1"[^>]*><span>Apply to Hall speaker/);
+assert.match(details,/data-ab-map-menu="1"/);
 assert.match(details,/data-ab="newvariant"/);
 assert.match(details,/aria-pressed="true" aria-label="Remove from Favorites"/);
 tab.el('insp').querySelector = () => element();
@@ -527,7 +527,7 @@ assert.deepEqual(categories(modal),['pinned','light','entityDef']);
 assert(!inspector(tab).includes('Hall speaker'));
 assert.match(inspector(tab),/Selected: <strong>Porch light/);
 assert.match(inspector(tab),/A sound goes on a Speaker/);
-assert.match(inspector(tab),/btn primary" data-ab-new/);
+assert.match(inspector(tab),/btn primary ab-split-main" data-ab-new/);
 sandbox.primaryEid = 10; // The next state has not arrived. The old snapshot cannot be used.
 sandbox.abRefreshSelection();
 assert(tab.el('matches').disabled && modal.el('matches').disabled);
@@ -540,8 +540,8 @@ for (const m of [tab,modal]) {
   assert.deepEqual(categories(m),all);
 }
 assert.match(inspector(tab),/Select an entity on the Entities tab/);
-assert.match(inspector(tab),/data-ab-apply="1" disabled/);
-assert.match(inspector(tab),/btn primary" data-ab-new/);
+assert.match(inspector(tab),/data-ab-map-menu="1"/);
+assert.match(inspector(tab),/btn primary ab-split-main" data-ab-new/);
 assert.equal(doc.getElementById('amFor').textContent,'No entity selected');
 
 for (const type of ['animation','decal','image','perk','projectile','snapDef','swf','weapon']) {
@@ -682,9 +682,10 @@ assert.equal(src.includes('abForgetPreview(abTabMount)'), false, 'switching away
 loadEntity(20, 'idProp_Physics', 'Crate A');
 details = inspect(tab, 'model', 'models/crate.lwo');
 let foot = tab.el('foot').innerHTML;
-assert.match(foot, /class="ab-foot-target">Selected: <strong>Crate A<\/strong>/);
-assert.match(foot, /data-copy="models\/crate.lwo" title="Copy path"/);
-assert.match(foot, /class="btn" data-ab-new="1">Place in map<\/button><button class="btn primary" data-ab-apply="1">Apply to Crate A/);
+assert.match(foot, /class="ab-foot-target-text">Selected: <strong>Crate A<\/strong>/);
+assert.match(foot, /class="ab-foot-dot linked"/);
+assert.match(foot, /data-copy="models\/crate\.lwo" title="Copy path"/);
+assert.match(foot, /class="ab-split-btn">.*data-ab-apply="1"[^>]*><span>Apply to Crate A<\/span><\/button>.*data-ab-map-menu="1"/);
 assert(tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').innerHTML.includes('data-ab-apply'));
 details = inspect(tab, 'ammo', 'ammo/shells');
 assert.match(tab.el('foot').innerHTML, /Reference only/);

@@ -96,7 +96,7 @@ assert.equal(W.pickStage('sound', 'play_test_sound'), 'audio');
 assert.equal(W.pickStage('ammo', 'x'), 'decl', 'other types keep their stage');
 const spec = W.getStage('audio');
 assert.equal(spec.priority, 10);
-assert.equal(spec.transport, true);
+assert.equal(spec.transport, false);
 
 /* ---- helpers ---- */
 assert.equal(spec._luaCall('Play_A'), 'audio.post_event("Play_A")');
@@ -134,14 +134,16 @@ const SEL = {type: 'sound', path: 'play_test_sound', kind: 3, assetKind: 3, sour
 assert.equal(wb.show(SEL), true);
 refresh();
 assert.equal(wb.current().id, 'audio');
-assert.equal(hosts.transport.hidden, false, 'the transport bar shows');
+assert.equal(hosts.transport.hidden, true, 'no redundant bottom transport bar');
 
 const tb = hosts.toolbar.children;
-const [playBtn, loopBtn, , variantSel, , nativeBtn, noteEl] = tb;
+const [playBtn, loopBtn, timeEl, , variantSel, , nativeBtn, noteEl] = tb;
 assert.equal(playBtn.tagName, 'BUTTON');
 assert(playBtn.innerHTML.includes('#icon-play') && playBtn.innerHTML.includes('Play'));
 assert.equal(loopBtn.getAttribute('aria-pressed'), 'false');
-assert.equal(variantSel.tagName, 'SELECT');
+assert(loopBtn.innerHTML.includes('#icon-repeat'), 'loop is an icon button');
+assert.equal(timeEl.textContent, '0.00s / 0.00s');
+assert(variantSel.classList.contains('combo') && variantSel.classList.contains('ab-audio-variant'), 'variant uses Entities combo style');
 assert(nativeBtn.innerHTML.includes('#icon-volume-2') && nativeBtn.textContent.includes('Play in game'));
 assert(noteEl.classList.contains('ab-tool-note'));
 assert.equal(playBtn.disabled, true, 'nothing to play before the info arrives');
@@ -154,10 +156,7 @@ assert.equal(canvas.getAttribute('aria-label'), 'Audio waveform');
 const badge = hosts.canvas.find('ab-audio-badge'), msg = hosts.canvas.find('ab-audio-msg');
 assert.equal(badge.hidden, true);
 assert.equal(msg.hidden, false);
-const [tPlay, scrub, timeEl] = hosts.transport.children;
-assert.equal(tPlay.getAttribute('aria-label'), 'Play the preview');
-assert.equal(scrub.type, 'range');
-assert.equal(timeEl.textContent, '0.00s / 0.00s');
+assert.equal(hosts.transport.children.length, 0, 'transport host stays empty');
 
 assert.equal(sent.length, 1);
 assert.deepEqual({cmd: sent[0].cmd, op: sent[0].op, stage: sent[0].stage, action: sent[0].action, name: sent[0].name, args: sent[0].args},
@@ -195,11 +194,13 @@ decl.open = true; decl.fire('toggle');
 refresh();
 assert.equal(hosts.insp.all(c => c.tagName === 'DETAILS')[0].open, true, 'the decl stays open across re-renders');
 
-const lua = hosts.foot.find('ab-audio-lua');
-assert(lua && hosts.foot.innerHTML === DEFAULT_FOOT && lua.innerHTML.includes('#icon-braces'), 'the default footer plus Copy Lua');
-assert.equal(lua.disabled, false);
-lua.fire('click');
-assert.deepEqual(copied, ['audio.post_event("Play_Test_Sound")']);
+const copyList = wb.copyItems();
+assert(Array.isArray(copyList) && copyList.length === 3, 'copy menu offers path, Lua snippet, and event ID');
+assert.equal(copyList[0].text, 'play_test_sound');
+assert.equal(copyList[1].icon, 'braces');
+assert.equal(copyList[1].disabled, false);
+assert.equal(copyList[1].text, 'audio.post_event("Play_Test_Sound")');
+assert.equal(copyList[2].text, '123456');
 
 /* ---- waveform ---- */
 const samples = Array.from({length: 800}, (_, i) => (i % 2 ? -1 : 1) * 8192);
@@ -232,7 +233,7 @@ assert.equal(src.buffer.length, 800);
 assert.equal(src.buffer.getChannelData(0)[0], 0.25);
 assert.equal(src.buffer.getChannelData(0)[1], -0.25);
 assert.equal(playBtn.getAttribute('aria-pressed'), 'true');
-assert(playBtn.innerHTML.includes('#icon-square') && tPlay.innerHTML.includes('#icon-square'));
+assert(playBtn.innerHTML.includes('#icon-square'));
 const [volIn, speedIn] = hosts.insp.all(c => c.tagName === 'INPUT');
 volIn.value = '50'; volIn.fire('input');
 assert.equal(gains[gains.length - 1].gain.value, 0.5);
@@ -244,7 +245,6 @@ assert.equal(contexts.length, 1, 'one AudioContext for the page');
 contexts[0].currentTime = 0.02;
 runFrames();
 assert.equal(timeEl.textContent, '0.03s / 0.10s');
-assert.equal(scrub.value, '300');
 loopBtn.fire('click');
 assert.equal(loopBtn.getAttribute('aria-pressed'), 'true');
 assert.equal(src.loop, true);
@@ -361,7 +361,7 @@ wb.dispatch({kind: 'assetResult', id: infoReq.id, op: 'inspect', ok: true,
 const msg2 = hosts.canvas.find('ab-audio-msg');
 assert(msg2.textContent.includes('Not in the sound banks'));
 assert.equal(hosts.toolbar.children[0].disabled, true);
-assert.equal(hosts.foot.find('ab-audio-lua').disabled, true);
+assert.equal(wb.copyItems()[1].disabled, true);
 assert(hosts.insp.textContent.includes('Not in the sound banks') && hosts.insp.textContent.includes('no sound declaration'));
 assert.equal(sent[sent.length - 1], infoReq, 'no waveform is asked for');
 
@@ -375,7 +375,7 @@ wb.show(Object.assign({}, SEL, {path: 'play_other'}));
 req = sent[sent.length - 1];
 wb.dispatch({kind: 'assetResult', id: req.id, op: 'inspect', ok: false, error: 'The game\'s sound banks could not be found.'});
 assert(hosts.canvas.find('ab-audio-msg').textContent.includes('could not be found. Use Play in game'));
-assert.equal(hosts.toolbar.children[5].disabled, false, 'the game audition stays available');
+assert.equal(hosts.toolbar.children[6].disabled, false, 'the game audition stays available');
 wb.show(null);
 
 console.log('asset_stage_audio_test.js: OK');

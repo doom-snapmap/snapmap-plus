@@ -694,11 +694,13 @@
       el.innerHTML = h;
       on(q(el, 'scaffold'), 'click', function () { copyScaffold(ctx); });
     },
-    renderFooter: function (foot, ctx) {
-      var html = ctx.renderDefaultFooter();
-      if (ctx.type === 'snapDef') html = html.replace(/<button type="button" class="btn icon icon-button" data-copy="([^"]*)" title="Copy path" aria-label="Copy path">[\s\S]*?<\/button>/,
-        '<button type="button" class="btn" data-copy="$1" title="Copy the editor tile ID">Copy editor ID</button>');
-      foot.innerHTML = html;
+    copyItems: function (ctx) {
+      var out = [ctx.type === 'snapDef'
+        ? {label: 'Copy editor ID', text: ctx.path, title: 'Copy the editor tile ID', icon: 'copy'}
+        : {label: 'Copy path', text: ctx.path, title: 'Copy path', icon: 'copy'}];
+      var sc = scaffold(ctx);
+      if (sc) out.push({label: 'Copy mod override', text: sc, title: 'Copy this declaration with a header naming the file to save it as', icon: 'braces'});
+      return out;
     },
     related: function (ctx) {
       var d = ctx.gp && ctx.gp.data, out = [], seen = {};

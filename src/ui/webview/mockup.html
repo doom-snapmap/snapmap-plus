@@ -72,6 +72,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-key" viewBox="0 0 24 24"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"></path><path d="m21 2-9.6 9.6"></path><circle cx="7.5" cy="15.5" r="5.5"></circle></symbol>
   <symbol id="icon-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"></path><path d="M15 5.764v15"></path><path d="M9 3.236v15"></path></symbol>
   <symbol id="icon-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path><path d="M12 15V3"></path></symbol>
+  <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5"></path><path d="M12 3v12"></path></symbol>
+  <symbol id="icon-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"></path><path d="M3 11v-1a4 4 0 0 1 4-4h14"></path><path d="m7 22-4-4 4-4"></path><path d="M21 13v1a4 4 0 0 1-4 4H3"></path></symbol>
   <symbol id="icon-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path><path d="M8 16H3v5"></path></symbol>
   <symbol id="icon-maximize-2" viewBox="0 0 24 24"><path d="M15 3h6v6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path><path d="M9 21H3v-6"></path></symbol>
   <symbol id="icon-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></symbol>
@@ -6541,23 +6543,60 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       assetKind: t.kind | (src === 'campaign' ? AB_FLAG_CAMPAIGN : AB_FLAG_SNAPMAP),
       source: src || 'snapmap', label: m.sel.slice(m.sel.lastIndexOf('/') + 1), typeLabel: t.label};
   }
-  /* Target status plus the Bring Into Game buttons, in the inspector's sticky footer. */
+  /* Copy items for the footer's Copy icon: the active stage's choices, or just the path. */
+  function abCopyItems(m) {
+    var list = m && m.wb && m.wb.copyItems ? m.wb.copyItems() : null;
+    if (Array.isArray(list) && list.length) return list;
+    return [{label:'Copy path', text:m.sel, title:'Copy path', icon:'copy'}];
+  }
+  /* Target status plus the single-row compact actions in the inspector's sticky footer. */
   function abDefaultFooter(m) {
     if (!m.sel) return '';
     var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
     var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
-    var h = '<div class="ab-foot-target">' + (opts.length
-      ? (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected')
-      : 'Reference only: copy its name into your mod.') + '</div>'
-      + '<button type="button" class="btn icon icon-button" data-copy="' + abEsc(m.sel) + '" title="Copy path" aria-label="Copy path">'
-      + iconSvg('copy') + '</button>'
+    var linked = !!(opts.length && name && !reason);
+    var copyList = abCopyItems(m);
+    var copyHtml = '';
+    if (copyList.length > 1) {
+      copyHtml = '<button type="button" class="btn icon icon-button ab-copy-menu-btn" data-ab-copy-menu="1" title="Copy..."'
+        + ' aria-label="Copy" aria-haspopup="menu" aria-expanded="false">' + iconSvg('copy') + '</button>';
+    } else {
+      var one = copyList[0];
+      var cTitle = abEsc(one.title || one.label || 'Copy path');
+      copyHtml = '<button type="button" class="btn icon icon-button" data-copy="' + abEsc(one.text) + '" title="' + cTitle
+        + '" aria-label="' + cTitle + '">' + iconSvg(one.icon || 'copy') + '</button>';
+    }
+    var h = '<div class="ab-foot-target">'
+      + '<span class="ab-foot-dot' + (linked ? ' linked' : '') + '" aria-hidden="true"></span>'
+      + '<span class="ab-foot-target-text">' + (opts.length
+        ? (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected')
+        : 'Reference only: copy its name into your mod.') + '</span></div>'
+      + '<div class="ab-foot-row">'
+      + copyHtml
       + (m.mode === 'tab' ? '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
-        + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('download') + '</button>' : '')
-      + '<span class="tl-foot-spacer"></span>';
-    if (place) h += '<button class="btn' + (!opts.length || reason ? ' primary' : '') + '" data-ab-new="1">Place in map</button>';
-    if (opts.length) h += '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '')
-      + (reason ? ' title="' + abEsc(reason) + '"' : '') + '>' + (name ? 'Apply to ' + name : 'Apply to selection') + '</button>';
+        + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('upload') + '</button>' : '');
+    if (place || opts.length) {
+      h += '<span class="tl-tool-sep" aria-hidden="true"></span>';
+      var applyLabel = name ? 'Apply to ' + name : 'Apply to selection';
+      if (place && opts.length) {
+        h += '<div class="ab-split-btn">';
+        if (!reason) {
+          h += '<button type="button" class="btn primary ab-split-main" data-ab-apply="1" title="' + applyLabel + '"><span>' + applyLabel + '</span></button>';
+        } else {
+          h += '<button type="button" class="btn primary ab-split-main" data-ab-new="1">' + iconSvg('plus') + '<span>Place in map</span></button>';
+        }
+        h += '<button type="button" class="btn primary icon icon-button ab-split-caret" data-ab-map-menu="1"'
+          + ' title="More map actions" aria-label="More map actions" aria-haspopup="menu" aria-expanded="false">'
+          + iconSvg('chevron-down') + '</button></div>';
+      } else if (place) {
+        h += '<button type="button" class="btn primary ab-foot-primary" data-ab-new="1">' + iconSvg('plus') + '<span>Place in map</span></button>';
+      } else {
+        h += '<button type="button" class="btn' + (reason ? '' : ' primary') + ' ab-foot-primary" data-ab-apply="1"'
+          + (reason ? ' disabled title="' + abEsc(reason) + '"' : '') + '><span>' + applyLabel + '</span></button>';
+      }
+    }
+    h += '</div>';
     return h;
   }
 
@@ -6632,10 +6671,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     menu.addEventListener('click', function(e){
       var b = e.target && e.target.closest ? e.target.closest('[data-ab-export-item]') : null;
       var st = abExportMenuState;
-      if (!b || !st) return;
+      if (!b || !st || b.disabled) return;
       var item = st.items[Number(b.getAttribute('data-ab-export-item'))];
       abExportMenuClose(true);
-      if (item) st.pick(item);
+      if (item && !item.disabled) st.pick(item);
     });
     menu.addEventListener('keydown', function(e){
       if (typeof pageKeys !== 'undefined' && pageKeys.menuKey && pageKeys.menuKey(menu, e, document)) { e.preventDefault(); return; }
@@ -6647,7 +6686,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.addEventListener('pointerdown', function(e){
       if (!abExportMenuState) return;
       var t = e.target;
-      if (t && t.closest && t.closest('.ab-export-menu, [data-ab-export], [data-ab-export-folder]')) return;
+      if (t && t.closest && t.closest('.ab-export-menu, [data-ab-export], [data-ab-export-folder], [data-ab-copy-menu], [data-ab-map-menu]')) return;
       abExportMenuClose(false);
     }, true);
     document.addEventListener('scroll', function(e){
@@ -6681,17 +6720,22 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       b.type = 'button';
       b.setAttribute('role', 'menuitem');
       b.setAttribute('data-ab-export-item', String(i));
-      b.title = /\.\.\.$/.test(it.label) ? 'Choose a folder for the files' : 'Choose where to save the file';
-      b.textContent = it.label;
+      if (it.disabled) b.disabled = true;
+      b.title = it.title !== undefined ? it.title
+        : (/\.\.\.$/.test(it.label) ? 'Choose a folder for the files' : 'Choose where to save the file');
+      if (it.icon) b.innerHTML = iconSvg(it.icon) + '<span>' + abEsc(it.label) + '</span>';
+      else b.textContent = it.label;
       menu.appendChild(b);
     });
-    abExportMenuState = {key:key, trigger:trigger, items:items, pick:pick, up:!!opts.up,
+    abExportMenuState = {key:key, trigger:trigger, items:items, pick:pick, up:!!opts.up, alignRight:!!opts.alignRight,
       fallback:opts.fallback || function(){ return null; }};
     trigger.setAttribute('aria-expanded', 'true');
     menu.hidden = false;
     abExportMenuPlace();
     if (opts.focus) {
-      var first = menu.querySelector('[role="menuitem"]');
+      var list = menu.querySelectorAll('[role="menuitem"]'), first = null;
+      for (var fi = 0; fi < list.length; fi++) if (!list[fi].disabled) { first = list[fi]; break; }
+      if (!first && list.length) first = list[0];
       if (first) first.focus();
     }
   }
@@ -6700,7 +6744,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!st || !menu || !st.trigger.getBoundingClientRect) return;
     var r = st.trigger.getBoundingClientRect(), w = menu.offsetWidth || 0, h = menu.offsetHeight || 0;
     var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-    var left = st.up ? r.left : r.right - w, top = st.up ? r.top - h - 4 : r.bottom + 2;
+    var left = st.alignRight ? r.right - w : (st.up ? r.left : r.right - w);
+    var top = st.up ? r.top - h - 4 : r.bottom + 2;
     if (st.up && top < 4) top = r.bottom + 4;
     if (!st.up && vh && top + h > vh - 4) top = Math.max(4, r.top - h - 2);
     if (vw) left = Math.min(left, vw - w - 4);
@@ -6716,6 +6761,31 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (msg) post(msg);
     }, {label:'Export', up:true, focus:focus,
         fallback:function(){ return m.el('foot').querySelector('[data-ab-export]'); }});
+  }
+  /* The footer's Copy menu when a stage offers more than one copy target. */
+  function abCopyMenuOpen(m, trigger, focus) {
+    if (!m.sel || m.mode !== 'tab') return;
+    abExportMenuToggle(trigger, 'copy', abCopyItems(m), function(item){
+      if (item && item.text) abCopy(item.text);
+    }, {label:'Copy', up:true, focus:focus,
+        fallback:function(){ return m.el('foot').querySelector('[data-ab-copy-menu]'); }});
+  }
+  /* The footer's split primary caret menu: Place in map + Apply to selection. */
+  function abMapMenuOpen(m, trigger, focus) {
+    if (!m.sel || m.mode !== 'tab') return;
+    var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
+    var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
+    var name = abHasTarget() ? abTargetName() : '';
+    var items = [];
+    if (place) items.push({action:'new', label:'Place in map', title:'Place a new entity using this asset', icon:'plus'});
+    if (opts.length) items.push({action:'apply', label:name ? 'Apply to ' + name : 'Apply to selection',
+      title:reason || (name ? 'Apply to ' + name : 'Apply to selection'), icon:'check', disabled:!!reason});
+    if (!items.length) return;
+    abExportMenuToggle(trigger, 'map', items, function(item){
+      if (item.action === 'new') abNewEntity(m);
+      else if (item.action === 'apply') abApply(m);
+    }, {label:'Map actions', up:true, alignRight:true, focus:focus,
+        fallback:function(){ return m.el('foot').querySelector('[data-ab-map-menu]'); }});
   }
   /* A folder row's Export folder action: converted or raw, everything under the folder. */
   function abExportFolderOpen(m, r, trigger, focus) {
@@ -7088,6 +7158,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (e.target.matches('[data-ab="path"]')) { e.target.select(); return; }
       var ex = e.target.closest ? e.target.closest('[data-ab-export]') : null;
       if (ex) { abExportOpen(m, ex, e.detail === 0); return; }
+      var cm = e.target.closest ? e.target.closest('[data-ab-copy-menu]') : null;
+      if (cm) { abCopyMenuOpen(m, cm, e.detail === 0); return; }
+      var mm = e.target.closest ? e.target.closest('[data-ab-map-menu]') : null;
+      if (mm) { abMapMenuOpen(m, mm, e.detail === 0); return; }
       if (e.target.closest('[data-pin]')) {
         abPinToggle(m.type, m.sel);
         var pin = m.el('insp').querySelector('[data-pin]');
@@ -7117,10 +7191,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (mode === 'tab') {
       m.el('foot').addEventListener('click', inspClick);
       m.el('foot').addEventListener('keydown', function(e){
-        var ex = e.key === 'ArrowDown' && e.target && e.target.closest ? e.target.closest('[data-ab-export]') : null;
-        if (!ex) return;
-        e.preventDefault();
-        if (!abExportMenuState || abExportMenuState.key !== 'foot') abExportOpen(m, ex, true);
+        if (e.key !== 'ArrowDown' || !e.target || !e.target.closest) return;
+        var ex = e.target.closest('[data-ab-export]');
+        if (ex) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'foot') abExportOpen(m, ex, true); return; }
+        var cm = e.target.closest('[data-ab-copy-menu]');
+        if (cm) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'copy') abCopyMenuOpen(m, cm, true); return; }
+        var mm = e.target.closest('[data-ab-map-menu]');
+        if (mm) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'map') abMapMenuOpen(m, mm, true); }
       });
       abWorkbenchInit(m);
     }
@@ -7419,7 +7496,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         + r.icon + '<span class="pf-fname" title="' + abEsc(r.label) + '">' + abEsc(r.label) + '</span>'
         + '<span class="ab-count">' + (r.count == null ? '&ndash;' : r.count.toLocaleString()) + '</span>'
         + (abExportFolderOk(m, r) ? '<button type="button" class="icon-button ab-quick ab-export-quick" tabindex="-1" data-ab-export-folder="1"'
-          + ' aria-haspopup="menu" aria-expanded="false" aria-label="Export folder" title="Export folder...">' + iconSvg('download') + '</button>' : '')
+          + ' aria-haspopup="menu" aria-expanded="false" aria-label="Export folder" title="Export folder...">' + iconSvg('upload') + '</button>' : '')
         + '</div>';
     }
     var t = abType(r.type);
@@ -7872,7 +7949,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (stageKey !== (m.wbKey || '')) {
         m.wbKey = stageKey;
         if (typeof assetModalOpen !== 'function' || !assetModalOpen()) abAuditionStop();
-        if (abExportMenuState && abExportMenuState.key === 'foot') abExportMenuClose(false);
+        if (abExportMenuState && (abExportMenuState.key === 'foot' || abExportMenuState.key === 'copy' || abExportMenuState.key === 'map')) abExportMenuClose(false);
       }
       var wbEmpty = m.el('wbEmpty'), wbBody = m.el('wbBody');
       if (wbEmpty) wbEmpty.hidden = !!stageSel;
