@@ -2753,15 +2753,29 @@ void sh_apply_engine_refresh_entity(int id)
 #else
     static volatile LONG s_refresh_logged = 0;
     void *array = NULL, *ent = NULL;
+    uint8_t *se;
     uint32_t count = 0;
+    float saved_xform[12];
+    int have_xform = 0;
     int r_pushed;
     if (!g_refresh_entity_from_def || ae_on_main_thread() != 1) return;
     if (!ae_entity_array(&array, &count)) return;
     ent = ae_entity_ptr(array, count, id);
     if (!ent) return;
+    se = (uint8_t *)ent + ENT_VALID_OFF;
+    /* GridRefreshEntityFromDef calls FUN_141175c50, which resets se+0x288 (origin)
+     * and se+0x294 (3x3 orientation) from defsub's stale spawnPosition/spawnOrientation.
+     * Preserve the entity's live editor transform across the visual rebuild so Apply/Save
+     * updates the entity in place instead of teleporting it to the room origin. */
+    __try {
+        memcpy(saved_xform, se + ENT_TRANSFORM_OFF, sizeof saved_xform);
+        have_xform = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { have_xform = 0; }
     r_pushed = ae_push_heap_global();
     __try {
-        g_refresh_entity_from_def((uint8_t *)ent + ENT_VALID_OFF, NULL);
+        g_refresh_entity_from_def(se, NULL);
+        if (have_xform)
+            memcpy(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform);
         if (InterlockedExchange(&s_refresh_logged, 1) == 0)
             backend_log("APPLY refresh: live entity visual refresh active");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
