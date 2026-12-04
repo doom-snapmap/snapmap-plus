@@ -328,9 +328,180 @@ var assetsWorkbench = (function () {
   };
   registerStage('decl', declStage);
 
+  /* Shared tokenized Entities-style dropdown (.combo / .ab-combo / .combo-arrow / .combo-list).
+     Supports keyboard navigation, disabled options, upward popups (opts.up), and .value/.disabled/.options. */
+  function buildCombo(opts) {
+    opts = opts || {};
+    var baseCls = 'combo ab-combo' + (opts.up ? ' combo-up' : '') + (opts.cls ? ' ' + opts.cls : '');
+    var wrap = document.createElement('div');
+    wrap.className = baseCls;
+    wrap.setAttribute('role', 'combobox');
+    wrap.setAttribute('aria-haspopup', 'listbox');
+    wrap.setAttribute('aria-expanded', 'false');
+    if (opts.attrs) {
+      Object.keys(opts.attrs).forEach(function (k) {
+        if (opts.attrs[k] !== undefined && opts.attrs[k] !== null && opts.attrs[k] !== false)
+          wrap.setAttribute(k, String(opts.attrs[k]));
+      });
+    }
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'ab-combo-input';
+    input.readOnly = true;
+    input.setAttribute('readonly', '');
+    if (opts.ariaLabel) input.setAttribute('aria-label', String(opts.ariaLabel));
+    var arrow = document.createElement('button');
+    arrow.type = 'button';
+    arrow.className = 'combo-arrow icon-button';
+    arrow.tabIndex = -1;
+    arrow.setAttribute('aria-label', opts.ariaLabel ? 'Show ' + opts.ariaLabel + ' options' : 'Show options');
+    arrow.innerHTML = typeof opts.iconSvg === 'function' ? opts.iconSvg('chevron-down') : '';
+    var list = document.createElement('div');
+    list.className = 'combo-list';
+    list.setAttribute('role', 'listbox');
+    wrap.appendChild(input);
+    wrap.appendChild(arrow);
+    wrap.appendChild(list);
+
+    var items = [], val = opts.value !== undefined && opts.value !== null ? String(opts.value) : '', active = 0;
+    var isDisabled = !!opts.disabled, isOpen = false;
+    var onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
+
+    function rowCls(idx, it) {
+      return 'combo-opt' + (idx === active ? ' active' : '') + (it && it.disabled ? ' disabled' : '');
+    }
+    function syncDisplay() {
+      var hit = null;
+      for (var i = 0; i < items.length; i++) if (items[i].value === val) { hit = items[i]; active = i; break; }
+      input.value = hit ? hit.label : (items[0] ? items[0].label : '');
+      var rows = list.children || [];
+      for (var j = 0; j < rows.length; j++) {
+        var on = j === active;
+        rows[j].className = rowCls(j, items[j]);
+        rows[j].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      list.style.display = 'none';
+      wrap.setAttribute('aria-expanded', 'false');
+    }
+    function open() {
+      if (isDisabled || !items.length) return;
+      isOpen = true;
+      syncDisplay();
+      list.style.display = 'block';
+      wrap.setAttribute('aria-expanded', 'true');
+    }
+    function choose(v) {
+      val = String(v);
+      syncDisplay();
+      close();
+      if (onChange) onChange(val, {target: wrap});
+    }
+    function setOptions(next) {
+      items = (next || []).map(function (it) {
+        return {value: String(it.value), label: String(it.label), title: it.title ? String(it.title) : '', disabled: !!it.disabled};
+      });
+      list.innerHTML = '';
+      for (var i = 0; i < items.length; i++) {
+        (function (it, idx) {
+          var row = document.createElement('div');
+          row.className = rowCls(idx, it);
+          row.textContent = it.label;
+          row.setAttribute('role', 'option');
+          row.setAttribute('data-value', it.value);
+          if (it.title) row.title = it.title;
+          if (it.disabled) row.setAttribute('aria-disabled', 'true');
+          row.addEventListener('mousedown', function (e) {
+            if (e && e.preventDefault) e.preventDefault();
+            if (it.disabled) return;
+            choose(it.value);
+          });
+          row.addEventListener('mouseenter', function () {
+            if (it.disabled) return;
+            active = idx;
+            var rows = list.children || [];
+            for (var k = 0; k < rows.length; k++) rows[k].className = rowCls(k, items[k]);
+          });
+          list.appendChild(row);
+        })(items[i], i);
+      }
+      syncDisplay();
+    }
+    function toggleOpen(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (isDisabled) return;
+      if (isOpen) close(); else { open(); if (input.focus) input.focus(); }
+    }
+    input.addEventListener('mousedown', toggleOpen);
+    arrow.addEventListener('mousedown', toggleOpen);
+    input.addEventListener('keydown', function (e) {
+      if (isDisabled || !items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (e.preventDefault) e.preventDefault();
+        if (!isOpen) { open(); return; }
+        var step = e.key === 'ArrowDown' ? 1 : -1;
+        for (var tries = 0; tries < items.length; tries++) {
+          active = (active + step + items.length) % items.length;
+          if (!items[active].disabled) break;
+        }
+        var rows = list.children || [];
+        for (var k = 0; k < rows.length; k++) rows[k].className = rowCls(k, items[k]);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        if (e.preventDefault) e.preventDefault();
+        if (!isOpen) open();
+        else if (items[active] && !items[active].disabled) choose(items[active].value);
+      } else if (e.key === 'Escape' && isOpen) {
+        if (e.preventDefault) e.preventDefault();
+        close();
+      }
+    });
+    wrap.addEventListener('focusout', function (e) {
+      if (wrap.contains && e && e.relatedTarget && wrap.contains(e.relatedTarget)) return;
+      close();
+    });
+    var offDoc = null;
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      var onDocDown = function (e) {
+        if (!isOpen) return;
+        if (wrap.contains && e && e.target && wrap.contains(e.target)) return;
+        close();
+      };
+      document.addEventListener('pointerdown', onDocDown, true);
+      offDoc = function () { if (document.removeEventListener) document.removeEventListener('pointerdown', onDocDown, true); };
+    }
+    Object.defineProperty(wrap, 'value', {
+      get: function () { return val; },
+      set: function (v) { val = String(v); syncDisplay(); }
+    });
+    Object.defineProperty(wrap, 'disabled', {
+      get: function () { return isDisabled; },
+      set: function (v) {
+        isDisabled = !!v;
+        input.disabled = isDisabled;
+        arrow.disabled = isDisabled;
+        wrap.className = baseCls + (isDisabled ? ' disabled' : '');
+        if (isDisabled) close();
+      }
+    });
+    Object.defineProperty(wrap, 'options', {
+      get: function () { return list.children || []; }
+    });
+    wrap.setOptions = setOptions;
+    wrap.setTitle = function (t) { wrap.title = t; input.title = t; arrow.title = t; };
+    wrap.destroy = function () { close(); if (offDoc) { offDoc(); offDoc = null; } };
+    wrap.addEventListener('change', function (e) { if (onChange) onChange(val, e || {target: wrap}); });
+    if (opts.title) wrap.setTitle(opts.title);
+    if (opts.options) setOptions(opts.options);
+    if (isDisabled) wrap.disabled = true;
+    return wrap;
+  }
+
   return {registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
     listStages: listStages, pickStage: pickStage, createWorkbench: createWorkbench,
-    hexDump: hexDump, formatBytes: formatBytes, esc: esc};
+    buildCombo: buildCombo, hexDump: hexDump, formatBytes: formatBytes, esc: esc};
 })();
 
 if (typeof window !== 'undefined') window.assetsWorkbench = assetsWorkbench;

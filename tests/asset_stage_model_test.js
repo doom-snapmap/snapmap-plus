@@ -141,7 +141,8 @@ transport.hidden = true;
 const wb = wbApi.createWorkbench({
   hosts: {toolbar, canvas: canvasHost, transport},
   helpers: {post: m => sent.push(m), copy: t => copied.push(t), toast: (m, k) => toasts.push([m, k]),
-    iconSvg: n => '<svg data-icon="' + n + '"></svg>', setApplyState: s => { applyPushed = s; }},
+    iconSvg: n => '<svg data-icon="' + n + '"></svg>', setApplyState: s => { applyPushed = s; },
+    renderPlaceCard: () => '<section class="ab-card ab-place"><h3>Place in map</h3></section>'},
   refreshInspector: () => wb.renderInspector(insp, null)
 });
 let ctx = null;
@@ -183,8 +184,14 @@ assert.equal(tb('coll').hidden, false, 'collision shows for a paired cm');
 assert.equal(tb('bones').hidden, false); assert.equal(tb('tags').hidden, false);
 assert.equal(tb('tpose').hidden, true, 'T-Pose waits for clips');
 assert.equal(tb('tex').getAttribute('aria-pressed'), 'true');
-assert(/1 triangles/.test(toolbar.textContent));
-assert(/Triangles/.test(insp.textContent) && /Bones/.test(insp.textContent));
+assert(!/triangles/.test(toolbar.textContent), 'triangle count lives in details, not the toolbar');
+assert(/Model details/.test(insp.textContent) && /Triangles/.test(insp.textContent) && /Bones/.test(insp.textContent));
+assert.equal(insp.all(e => e.tagName === 'SELECT').length, 0, 'inspector uses tokenized combos, not raw selects');
+assert.equal(wb.placesOwnCard(), true);
+assert(insp.children[0].className.includes('ab-model-sandbox')
+  && insp.children[1].className.includes('ab-model-place-slot')
+  && insp.children[2].className.includes('ab-model-meta'),
+  'prop inspector puts Surface & Material -> Place in map -> Model details');
 assert(glCalls.some(c => c[0] === 'bufferData'), 'the mesh is uploaded');
 let out = drain();
 const anims = out.filter(m => m.action === 'anims');
@@ -213,7 +220,9 @@ answer(anims[0], {name: 'zion/test/rig.md6', clips: [{name: 'walk', anim: 'md6/t
 assert.equal(transport.hidden, false);
 assert.equal(tb('tpose').hidden, false);
 const clipSel = tr('clip');
-assert.equal(clipSel.children.length, 2);
+assert.equal(clipSel.options.length, 2);
+assert(clipSel.className.includes('combo') && clipSel.className.includes('combo-up'), 'clip picker is an upward tokenized combo');
+assert.equal(transport.all(e => e.tagName === 'SELECT').length, 0, 'transport uses tokenized combos, not raw selects');
 assert.equal(clipSel.value, '1', 'idle is chosen first');
 let pose = requests('pose');
 assert.equal(pose.length, 1);
@@ -222,7 +231,9 @@ assert(/Reading the clip/.test(tr('readout').textContent));
 answer(pose[0], poseReply('md6/test/motion/idle.md6anim', 0, 3));
 const S = ctx.mdl;
 assert.equal(S.playing, true);
-assert.equal(tr('play').textContent, 'Pause');
+assert.equal(tr('play').getAttribute('aria-pressed'), 'true');
+assert(tr('play').innerHTML.includes('data-icon="square"'), 'playing shows solid stop icon');
+assert(tr('loop').innerHTML.includes('data-icon="repeat"'), 'loop is an icon button');
 assert(/Frame 1 \/ 3/.test(tr('readout').textContent));
 assert.equal(tr('scrub').max, '2');
 
@@ -230,7 +241,8 @@ assert.equal(tr('scrub').max, '2');
 tr('scrub').value = '2';
 tr('scrub').fire('input');
 assert.equal(S.playing, false);
-assert.equal(tr('play').textContent, 'Play');
+assert.equal(tr('play').getAttribute('aria-pressed'), 'false');
+assert(tr('play').innerHTML.includes('data-icon="play"'), 'paused shows solid play icon');
 assert(/Frame 3 \/ 3/.test(tr('readout').textContent));
 assert.equal(S.pose[12 + 11], 30, 'head at z 30');
 assert.equal(S.pose[3], 0, 'origin held in place');
@@ -338,7 +350,7 @@ assert(/bind_to_tag\(owner, "muzzle", true\)/.test(lua) && /owner:tag\("muzzle"\
 
 /* Skins: swapping one remaps the surface material and goes into the Apply state. */
 const skinSel = ins('skin');
-assert(skinSel && skinSel.children.length === 2);
+assert(skinSel && skinSel.options.length === 2 && skinSel.className.includes('combo'));
 skinSel.value = '0'; skinSel.fire('change', {target: skinSel});
 assert.equal(S.skin, 0);
 assert.equal(applyPushed.skinIndex, 0);
@@ -412,14 +424,23 @@ wb.dispatch({kind: 'previewImage', ok: true, name: 'models/test/skinmat', uri: '
 assert(pendingPose !== undefined);
 assert.equal(wb.getApplyState().override, undefined, 'the Apply state clears with the selection');
 
-/* ---- a module: collision is the page's link; persisted Collision toggle auto-requests it ---- */
+/* ---- a module: space profile excludes rig/animation controls; persisted Collision toggle auto-requests it ---- */
 wb.show({type: 'module', path: 'maps/modules/palettes/mega_blessed/classic/room.bmodel', kind: 9, assetKind: 0x109, source: 'snapmap'});
 meshReq = requests('mesh');
 answer(meshReq[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
   joints: undefined, weights: undefined, related: [{type: 'clipmodel', path: 'maps/modules/classic/room/_combo/world.bcm', label: 'Collision'}]}));
 assert.deepEqual(jsonOf(wb.related()), []);
-assert.equal(tb('bones').hidden, true);
+assert.equal(tb('bones'), null, 'module toolbar does not mount Bones');
+assert.equal(tb('tags'), null, 'module toolbar does not mount Attach Tags');
+assert.equal(tb('tpose'), null, 'module toolbar does not mount T-Pose');
+assert.equal(tb('coll').hidden, false, 'module toolbar exposes Collision (cm)');
 assert.equal(transport.hidden, true);
+assert.equal(transport.children.length, 0, 'module never mounts animation transport');
+assert(/Module details/.test(insp.textContent) && !/Skeleton/.test(insp.textContent));
+assert(insp.children[0].className.includes('ab-model-sandbox')
+  && insp.children[1].className.includes('ab-model-place-slot')
+  && insp.children[2].className.includes('ab-model-meta'),
+  'module inspector follows Surface & Material -> Place in map -> Module details');
 assert.equal(requests('mesh').length, 1, 'persisted Collision toggle loads the module clipmodel automatically');
 
 /* ---- a clip model is its own wireframe; a failed read says why ---- */
@@ -427,19 +448,21 @@ wb.show({type: 'clipmodel', path: 'models/test/box.lwo', kind: 11, assetKind: 0x
 answer(requests('mesh')[0], {format: 'cm', bounds: [0, 0, 0, 1, 1, 1], wire: {vertexCount: 2, edgeCount: 1, areas: 1,
   positions: b64(new Float32Array([0, 0, 0, 1, 1, 1])), edges: b64(new Uint32Array([0, 1]))}});
 assert(ctx.mdl.primaryWire && !ctx.mdl.collision);
-assert(/1 edges/.test(toolbar.textContent));
-assert(/Edges/.test(insp.textContent));
+assert(!/edges/.test(toolbar.textContent), 'edge count lives in details, not the toolbar');
+assert(/Clip model details/.test(insp.textContent) && /Edges/.test(insp.textContent));
 wb.show({type: 'bmodel', path: 'maps/test/_combo/sky.bmodel', kind: 10, assetKind: 0x10a, source: 'snapmap'});
 answer(requests('mesh')[0], null, 'This model holds no drawable surface: it is an occlusion or sky shell the game never shows.');
 assert(/cannot be shown/.test(canvasHost.textContent) && /occlusion or sky shell/.test(canvasHost.textContent));
 assert(/occlusion or sky shell/.test(insp.textContent));
 
-/* ---- no WebGL2: the stage still reads, inspects and selects ---- */
+/* ---- no WebGL2: rig profile excludes Collision and puts Skeleton & Attach Tags first ---- */
 glFactoryOn = false;
 wb.show({type: 'skeleton', path: 'md6/test/rig.md6skl', kind: 46, assetKind: 0x12e, source: 'snapmap'});
 answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'skeleton', positions: undefined, vertexCount: 0, surfaces: []}));
 assert(/WebGL2/.test(canvasHost.textContent));
+assert.equal(tb('coll'), null, 'skeleton toolbar does not mount Collision');
 assert.equal(ctx.mdl.view.bones, true, 'a skeleton shows its bones');
+assert(/Skeleton & Attach Tags/.test(insp.children[0].textContent), 'rig profile puts Skeleton & Attach Tags first');
 insp.q('data-ab-model-item', 'bone:0').click();
 assert.deepEqual(jsonOf(ctx.mdl.sel), {kind: 'bone', index: 0});
 wb.show(null);

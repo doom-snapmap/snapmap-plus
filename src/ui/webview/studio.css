@@ -222,6 +222,7 @@
   .ab-combo .ab-combo-input { flex: 1 1 auto; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px;
     font-size: 11px; cursor: pointer; user-select: none; -webkit-user-select: none; }
   .ab-combo .combo-arrow { height: 26px; box-sizing: border-box; }
+  .ab-combo.disabled .ab-combo-input, .ab-combo.disabled .combo-arrow { opacity: 0.55; cursor: default; }
   .ab-combo .combo-list { width: 100%; min-width: 100%; box-sizing: border-box; font-size: 11px; }
   .ab-place-row { display: flex; align-items: center; gap: 8px; }
   .ab-place-label { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -283,18 +284,34 @@
   .ab-model-canvas:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
   .ab-model-msg { position: absolute; inset: 0; pointer-events: none; background: var(--bg); }
   .ab-model-msg[hidden] { display: none; }
-  .ab-transport .ab-model-clip { flex: 0 1 220px; min-width: 90px; }
+  .ab-transport .ab-model-play, .ab-transport .ab-model-loop { width: 24px; height: 24px; padding: 0; flex: none; }
+  .ab-transport .ab-model-play .ui-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .ab-transport .ab-model-loop .ui-icon { width: 13px; height: 13px; }
+  .ab-transport .ab-model-clip { width: 180px; max-width: 240px; min-width: 100px; flex: 0 1 auto; }
+  .ab-transport .ab-model-speed { width: 66px; flex: none; }
+  .ab-transport .ab-model-clip .ab-combo-input, .ab-transport .ab-model-speed .ab-combo-input { height: 24px; padding: 0 7px; font-size: 10.5px; }
+  .ab-transport .ab-model-clip .combo-arrow, .ab-transport .ab-model-speed .combo-arrow { height: 24px; }
   .ab-transport .ab-model-scrub { flex: 1 1 120px; min-width: 60px; accent-color: var(--accent); }
   .ab-model-readout { flex: none; min-width: 120px; color: var(--muted); font-size: 10.5px; font-family: Consolas, monospace;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ab-model-stats { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; }
-  .ab-model-stats dt { color: var(--muted); }
-  .ab-model-stats dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
-  .ab-model-surfaces { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .ab-model-surfaces li { display: flex; gap: 8px; min-width: 0; }
-  .ab-model-surfaces li > span:first-child { flex: none; color: var(--muted); }
-  .ab-model-mat { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
-  .ab-model-picker { display: flex; flex-direction: column; gap: 6px; }
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ab-model-place-slot { display: contents; }
+  .ab-model-field { flex-direction: column; align-items: stretch; gap: 4px; }
+  .ab-model-field-cap { color: var(--text); font-size: 11px; font-weight: 500; }
+  .ab-model-stats { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 2px 0 0; line-height: 1.4; font-size: 11px; }
+  .ab-model-stats dt, .ab-model-stats dd { padding: 4px 0; border-top: 1px solid var(--border); }
+  .ab-model-stats dt:first-of-type, .ab-model-stats dd:first-of-type { border-top: 0; padding-top: 2px; }
+  .ab-model-stats dt { color: var(--muted); padding-right: 12px; font-weight: 500; }
+  .ab-model-stats dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; text-align: right; }
+  .ab-model-mono { font-family: Consolas, monospace; font-size: 10.5px; }
+  .ab-model-foot-note { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+  .ab-model-surfaces { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; font-size: 11px; }
+  .ab-model-surfaces li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 4px 0; border-top: 1px solid var(--border); }
+  .ab-model-surfaces li:first-child { border-top: 0; padding-top: 2px; }
+  .ab-model-surfaces li > span:first-child { flex: none; color: var(--muted); font-weight: 500; }
+  .ab-model-mat { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-family: Consolas, monospace; font-size: 10.5px; }
+  .ab-model-surf-more { color: var(--muted); font-style: italic; }
+  .ab-model-try-btn { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 26px; box-sizing: border-box; }
+  .ab-model-picker { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
   .ab-model-hits, .ab-model-list { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto;
     border: 1px solid var(--border2); border-radius: 5px; background: var(--field); padding: 2px; }
   .ab-model-hit.btn, .ab-model-item.btn { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 22px; padding: 2px 6px;
@@ -746,8 +763,11 @@
   .combo-arrow:hover { border-color: var(--accent); color: var(--text); }
   /* These combos open downward from the top of their panels. */
   .combo-list { position: absolute; top: 100%; left: 0; min-width: 100%; width: max-content; max-width: 560px; max-height: 260px; overflow-y: auto; background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.18); z-index: 1500; display: none; padding: 3px; }
+  .combo.combo-up .combo-list { top: auto; bottom: calc(100% + 2px); }
   .combo-opt { padding: 3px 7px; border-radius: 4px; cursor: default; white-space: nowrap; }
   .combo-opt:hover, .combo-opt.active { background: var(--sel); color: var(--selText); }
+  .combo-opt.disabled { opacity: 0.45; cursor: default; }
+  .combo-opt.disabled:hover { background: transparent; color: inherit; }
   .combo-hint, .combo-empty { padding: 3px 7px; color: var(--muted); font-size: 11px; font-style: italic; }
   /* blank / not-in-the-enumerated-list Inherit or Classname -- the danger colour, the same "this will be refused" signal as an error toast */
   .combo.invalid input, .combo.invalid .combo-arrow { border-color: var(--danger); }

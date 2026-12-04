@@ -27,6 +27,18 @@
   var LIST_ROWS = 400, PICKER_HITS = 60;
   var TITLES = {model: 'Model', module: 'Module', bmodel: 'Brush model', clipmodel: 'Clip model',
     animation: 'Animation', skin: 'Skin', skeleton: 'Skeleton'};
+  var DETAIL_TITLES = {model: 'Model details', module: 'Module details', bmodel: 'Brush model details',
+    clipmodel: 'Clip model details', animation: 'Animation details', skin: 'Skin details', skeleton: 'Skeleton details'};
+
+  /* Three contextual profiles share the 3D engine without exposing irrelevant controls across types:
+   * - space: module, bmodel, clipmodel (architecture & collision -- never bones, tags, skins, or animation)
+   * - prop:  model, skin (props & characters -- surfaces/skins plus rig/animation only when present)
+   * - rig:   animation, skeleton (rigs & clips -- skeleton/tags/playback first, no collision overlay) */
+  function profileOf(type) {
+    if (type === 'module' || type === 'bmodel' || type === 'clipmodel') return 'space';
+    if (type === 'animation' || type === 'skeleton') return 'rig';
+    return 'prop';
+  }
 
   /* ------------------------------------------------------------------ small helpers */
   function b64(s) {
@@ -70,18 +82,26 @@
     }
     return e;
   }
-  function select(props, options, current) {
-    var s = h('select', props, options.map(function (o) {
-      return h('option', {value: o.value, text: o.label, selected: String(o.value) === String(current), disabled: o.disabled});
-    }));
-    s.value = String(current);
-    return s;
+  function combo(S, bucket, opts) {
+    var c = assetsWorkbench.buildCombo(Object.assign({iconSvg: S.ctx.iconSvg}, opts || {}));
+    S[bucket].push(c);
+    return c;
+  }
+  function clearCombos(S, bucket) {
+    var list = S[bucket];
+    if (!list || !list.length) return;
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].destroy) list[i].destroy();
+    S[bucket] = [];
   }
   function card(title, kids, cls) {
     return h('section', {cls: 'ab-card' + (cls ? ' ' + cls : '')}, [h('h3', {text: title})].concat(kids));
   }
   function field(caption, control, why) {
-    return h('label', {cls: 'ab-field'}, [h('span', null, [caption, control, why ? h('span', {cls: 'why', text: why}) : null])]);
+    return h('div', {cls: 'ab-field ab-model-field'}, [
+      h('span', {cls: 'ab-model-field-cap', text: caption}),
+      control,
+      why ? h('span', {cls: 'why', text: why}) : null
+    ]);
   }
   function setPressed(b, on) { if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -963,49 +983,49 @@
   }
   function syncToolbar(S) {
     var m = S.mesh, tri = !!(m && !m.points && m.idx.length);
+    var isSpace = S.profile === 'space';
     function show(key, on) { var b = S.ui['t_' + key]; if (b) b.hidden = !on; }
     show('tex', tri); show('wire', tri);
-    show('coll', !!(S.collisionPath || S.collision));
-    show('bones', !!S.rig); show('tags', S.tags.length > 0);
-    show('tpose', !!S.rig && S.clips.length > 0);
+    show('coll', S.profile !== 'rig' && !!(S.collisionPath || S.collision));
+    show('bones', !isSpace && !!S.rig);
+    show('tags', !isSpace && S.tags.length > 0);
+    show('tpose', !isSpace && !!S.rig && S.clips.length > 0);
     for (var k in S.view) setPressed(S.ui['t_' + k], S.view[k]);
-    if (S.ui.note) S.ui.note.textContent = noteText(S);
-  }
-  function noteText(S) {
-    var d = S.data;
-    if (!d) return '';
-    if (S.mesh) return S.mesh.points ? thousands(S.mesh.vertexCount) + ' points' : thousands(S.mesh.idx.length / 3) + ' triangles';
-    if (S.primaryWire) return thousands(S.primaryWire.edgeCount) + ' edges';
-    if (S.rig) return S.rig.nj + ' bones';
-    return '';
   }
   function renderToolbarInto(el, S) {
     function tog(key, label, title) {
       var b = h('button', {type: 'button', cls: 'btn tl-tool', 'aria-pressed': S.view[key] ? 'true' : 'false', title: title,
         'data-ab-model': key, text: label, onclick: function () { toggle(S, key); }});
       S.ui['t_' + key] = b;
+      b.hidden = true;
       return b;
     }
     el.appendChild(tog('tex', 'Textured', 'Show the model with its own materials, or the material you are trying'));
     el.appendChild(tog('wire', 'Wireframe', 'Draw the triangle edges over the model'));
-    el.appendChild(tog('coll', 'Collision (cm)', 'Overlay the collision shape the player and demons collide with'));
-    el.appendChild(tog('bones', 'Bones', 'Show the skeleton; click a bone to inspect it'));
-    el.appendChild(tog('tags', 'Attach Tags', 'Show the attach tags props and effects bind to; click one to inspect it'));
-    el.appendChild(tog('tpose', 'T-Pose', 'Show the bind pose instead of the animation'));
+    if (S.profile !== 'rig') {
+      el.appendChild(tog('coll', 'Collision (cm)', 'Overlay the collision shape the player and demons collide with'));
+    }
+    if (S.profile !== 'space') {
+      el.appendChild(tog('bones', 'Bones', 'Show the skeleton; click a bone to inspect it'));
+      el.appendChild(tog('tags', 'Attach Tags', 'Show the attach tags props and effects bind to; click one to inspect it'));
+      el.appendChild(tog('tpose', 'T-Pose', 'Show the bind pose instead of the animation'));
+    }
     el.appendChild(h('span', {cls: 'tl-tool-sep'}));
     el.appendChild(h('button', {type: 'button', cls: 'btn tl-tool', title: 'Frame the whole model again (Home)',
       'data-ab-model': 'reset', text: 'Reset Camera', onclick: function () { frameCamera(S); }}));
-    S.ui.note = h('span', {cls: 'ab-tool-note'});
-    el.appendChild(S.ui.note);
-    ['tex', 'wire', 'coll', 'bones', 'tags', 'tpose'].forEach(function (k) { S.ui['t_' + k].hidden = true; });
   }
   function buildTransport(S, host) {
-    if (!host) return;
+    if (!host || S.profile === 'space') return;
     var ui = S.ui;
-    ui.play = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'play', title: 'Play or pause the clip (Space on the view)',
-      text: 'Play', onclick: function () { setPlaying(S, !S.playing); }});
-    ui.clip = h('select', {cls: 'ab-model-clip', 'data-ab-model': 'clip', 'aria-label': 'Animation clip', title: 'Animation clip',
-      onchange: function () { selectClip(S, +ui.clip.value, S.playing || !S.clipReady); }});
+    ui.play = h('button', {type: 'button', cls: 'btn icon icon-button tl-tool ab-model-play', 'data-ab-model': 'play',
+      'aria-pressed': 'false', 'aria-label': 'Play the clip', title: 'Play or pause the clip (Space on the view)',
+      html: S.ctx.iconSvg('play'), onclick: function () { setPlaying(S, !S.playing); }});
+    ui.play._shIconKey = 'play';
+    ui.clip = combo(S, 'trCombos', {
+      cls: 'ab-model-clip', up: true, ariaLabel: 'Animation clip', title: 'Animation clip',
+      attrs: {'data-ab-model': 'clip'}, options: [], value: String(S.clipIndex),
+      onChange: function (v) { selectClip(S, +v, S.playing || !S.clipReady); }
+    });
     ui.scrub = h('input', {type: 'range', cls: 'ab-model-scrub', 'data-ab-model': 'scrub', min: '0', max: '0', step: '1', value: '0',
       'aria-label': 'Frame', title: 'Scrub through the frames',
       oninput: function () {
@@ -1014,28 +1034,37 @@
         S.time = f / (S.anim ? S.anim.fps : 30);
         setFrame(S, f);
       }});
-    ui.speed = select({'data-ab-model': 'speed', 'aria-label': 'Playback speed', title: 'Playback speed',
-      onchange: function () { S.speed = parseFloat(ui.speed.value) || 1; savePref(S.ctx, 'model.speed', S.speed); }},
-      SPEEDS.map(function (s) { return {value: s, label: s + 'x'}; }), String(S.speed));
-    ui.loop = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'loop', 'aria-pressed': S.loop ? 'true' : 'false', title: 'Repeat the clip',
-      text: 'Loop', onclick: function () { S.loop = !S.loop; savePref(S.ctx, 'model.loop', S.loop); setPressed(ui.loop, S.loop); }});
-    ui.inPlace = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'inplace', 'aria-pressed': S.inPlace ? 'true' : 'false',
+    ui.speed = combo(S, 'trCombos', {
+      cls: 'ab-model-speed', up: true, ariaLabel: 'Playback speed', title: 'Playback speed',
+      attrs: {'data-ab-model': 'speed'},
+      options: SPEEDS.map(function (s) { return {value: s, label: s + 'x'}; }), value: String(S.speed),
+      onChange: function (v) { S.speed = parseFloat(v) || 1; savePref(S.ctx, 'model.speed', S.speed); }
+    });
+    ui.loop = h('button', {type: 'button', cls: 'btn icon icon-button tl-tool ab-model-loop', 'data-ab-model': 'loop',
+      'aria-pressed': S.loop ? 'true' : 'false', 'aria-label': 'Repeat the clip', title: 'Repeat the clip',
+      html: S.ctx.iconSvg('repeat'), onclick: function () { S.loop = !S.loop; savePref(S.ctx, 'model.loop', S.loop); setPressed(ui.loop, S.loop); }});
+    ui.inPlace = h('button', {type: 'button', cls: 'btn tl-tool', 'data-ab-model': 'inplace', 'aria-pressed': S.inPlace ? 'true' : 'false',
       title: 'Hold the root in place so a run or leap stays in view', text: 'In place',
       onclick: function () { S.inPlace = !S.inPlace; savePref(S.ctx, 'model.inPlace', S.inPlace); setPressed(ui.inPlace, S.inPlace); applyPose(S); }});
     ui.readout = h('span', {cls: 'ab-model-readout', 'data-ab-model': 'readout', 'aria-live': 'off'});
-    [ui.play, ui.clip, ui.scrub, ui.speed, ui.loop, ui.inPlace, ui.readout].forEach(function (e) { host.appendChild(e); });
+    [ui.play, ui.loop, ui.clip, ui.scrub, ui.speed, ui.inPlace, ui.readout].forEach(function (e) { host.appendChild(e); });
   }
   function fillClips(S) {
     var sel = S.ui.clip;
-    if (!sel) return;
-    sel.innerHTML = '';
-    S.clips.forEach(function (c, i) { sel.appendChild(h('option', {value: String(i), text: c.name || c.anim, title: c.anim})); });
+    if (!sel || !sel.setOptions) return;
+    sel.setOptions(S.clips.map(function (c, i) { return {value: String(i), label: c.name || c.anim, title: c.anim}; }));
     sel.value = String(S.clipIndex);
   }
   function syncTransport(S) {
     var ui = S.ui;
     if (!ui.play) return;
-    ui.play.textContent = S.playing ? 'Pause' : 'Play';
+    var key = S.playing ? 'stop' : 'play';
+    if (ui.play._shIconKey !== key) {
+      ui.play._shIconKey = key;
+      ui.play.innerHTML = S.ctx.iconSvg(S.playing ? 'square' : 'play');
+    }
+    ui.play.title = S.playing ? 'Pause the clip (Space on the view)' : 'Play the clip (Space on the view)';
+    ui.play.setAttribute('aria-label', S.playing ? 'Pause the clip' : 'Play the clip');
     setPressed(ui.play, S.playing);
     ui.play.disabled = S.clipIndex < 0 || !!S.animError;
     if (ui.clip) ui.clip.value = String(S.clipIndex);
@@ -1076,10 +1105,10 @@
     var d = res.data || {};
     S.data = d;
     S.mesh = unpackMesh(d);
-    S.rig = d.rig ? unpackRig(d.rig) : null;
-    S.tags = Array.isArray(d.tags) ? d.tags : [];
-    S.variants = Array.isArray(d.variants) ? d.variants : [];
-    S.skeleton = d.skeleton || (S.rig ? S.rig.name : '');
+    S.rig = S.profile !== 'space' && d.rig ? unpackRig(d.rig) : null;
+    S.tags = S.profile !== 'space' && Array.isArray(d.tags) ? d.tags : [];
+    S.variants = S.profile !== 'space' && Array.isArray(d.variants) ? d.variants : [];
+    S.skeleton = S.profile !== 'space' ? (d.skeleton || (S.rig ? S.rig.name : '')) : '';
     if (d.wire) {
       if (S.mesh) S.collision = unpackWire(d.wire);      /* a breakable's piece hulls */
       else S.primaryWire = unpackWire(d.wire);            /* a clip model is its own geometry */
@@ -1106,7 +1135,7 @@
     else showMessage(S, '', '');
     if (d.emptyMesh && S.ui.note) S.ui.note.textContent = 'No mesh: tags only';
     if (S.skin >= 0) publishApply(S);
-    if (S.rig || d.anim) S.ctx.request('inspect', {action: 'anims'}, function (r) { onAnims(S, r); });
+    if (S.profile !== 'space' && (S.rig || d.anim)) S.ctx.request('inspect', {action: 'anims'}, function (r) { onAnims(S, r); });
     S.ctx.refreshHeader();
     S.ctx.refreshInspector();
   }
@@ -1144,7 +1173,7 @@
   }
 
   /* ------------------------------------------------------------------ inspector */
-  function stat(label, value) { return [h('dt', {text: label}), h('dd', {text: value})]; }
+  function stat(label, value, mono) { return [h('dt', {text: label}), h('dd', {cls: mono ? 'ab-model-mono' : '', text: value})]; }
   function statsCard(S) {
     var d = S.data, rows = [], m = S.mesh;
     var fmt = {md6: 'Skinned model (md6)', lwo: 'Static model', bmodel: 'Brush model', particle: 'Particle mesh',
@@ -1163,12 +1192,12 @@
     }
     if (S.bounds && (m || S.primaryWire)) {
       var b = S.bounds;
-      rows.push(stat('Size', num(b[3] - b[0]) + ' x ' + num(b[4] - b[1]) + ' x ' + num(b[5] - b[2]) + ' units'));
+      rows.push(stat('Size', num(b[3] - b[0]) + ' x ' + num(b[4] - b[1]) + ' x ' + num(b[5] - b[2]) + ' u', true));
     }
     if (S.rig) rows.push(stat('Bones', String(S.rig.nj)));
     if (S.tags.length) rows.push(stat('Attach tags', String(S.tags.length)));
     if (S.collision && S.mesh && d.format === 'dmodel') rows.push(stat('Pieces', String(S.collision.areas)));
-    else if (S.collisionPath) rows.push(stat('Collision', leaf(S.collisionPath)));
+    else if (S.collisionPath) rows.push(stat('Collision', leaf(S.collisionPath), true));
     if (S.clips.length) rows.push(stat('Clips', thousands(S.clips.length) + (S.missingClips ? ' (' + S.missingClips + ' not in the game files)' : '')));
     if (d.anim) {
       rows.push(stat('Frames', thousands(d.anim.frames) + ' at ' + d.anim.fps + ' fps'));
@@ -1176,17 +1205,19 @@
       rows.push(stat('Animated bones', String(d.anim.animatedJoints)));
     }
     var kids = [h('dl', {cls: 'ab-model-stats'}, [].concat.apply([], rows))];
-    if (d.emptyMesh) kids.push(h('p', {cls: 'ab-description', text: 'Its mesh holds no geometry; the game uses it for its tags.'}));
-    if (S.collisionNote) kids.push(h('p', {cls: 'ab-description', text: S.collisionNote}));
-    if (!S.gl && S.data) kids.push(h('p', {cls: 'ab-description', text: 'The 3D view needs WebGL2, which this window does not offer.'}));
-    return card(TITLES[S.ctx.type] || 'Model', kids, 'ab-model-card');
+    if (d.emptyMesh) kids.push(h('p', {cls: 'ab-model-foot-note', text: 'Its mesh holds no geometry; the game uses it for its tags.'}));
+    if (S.collisionNote) kids.push(h('p', {cls: 'ab-model-foot-note', text: S.collisionNote}));
+    if (!S.gl && S.data) kids.push(h('p', {cls: 'ab-model-foot-note', text: 'The 3D view needs WebGL2, which this window does not offer.'}));
+    return card(DETAIL_TITLES[S.ctx.type] || 'Model details', kids, 'ab-model-card ab-model-meta');
   }
   function surfaceCard(S) {
     var kids = [], m = S.mesh;
-    if (S.variants.length) {
+    if (S.profile !== 'space' && S.variants.length) {
       var opts = [{value: '-1', label: 'Its own materials'}].concat(S.variants.map(function (v, i) { return {value: String(i), label: v.name}; }));
-      kids.push(field('Skin', select({'data-ab-model': 'skin', title: 'Skin', onchange: function (e) { setSkin(S, +e.target.value); }},
-        opts, String(S.skin)), 'Swaps the model\'s materials to one of its skins. Apply and Place write it as the entity\'s skin.'));
+      kids.push(field('Skin', combo(S, 'inspCombos', {
+        attrs: {'data-ab-model': 'skin'}, ariaLabel: 'Skin', title: 'Skin', options: opts, value: String(S.skin),
+        onChange: function (v) { setSkin(S, +v); }
+      }), 'Swaps the model\'s materials to one of its skins. Apply and Place write it as the entity\'s skin.'));
     }
     if (m && m.surfaces.length) {
       var list = h('ul', {cls: 'ab-model-surfaces'});
@@ -1195,11 +1226,11 @@
         list.appendChild(h('li', {title: mat}, [h('span', {text: s.name}), h('span', {cls: 'ab-model-mat',
           text: (s.hidden ? '(hidden) ' : '') + (mat || 'no material') + (t && t.state === 'none' ? ' - no texture' : '')})]));
       });
-      if (m.surfaces.length > 24) list.appendChild(h('li', {text: (m.surfaces.length - 24) + ' more surfaces'}));
+      if (m.surfaces.length > 24) list.appendChild(h('li', {cls: 'ab-model-surf-more', text: (m.surfaces.length - 24) + ' more surfaces'}));
       kids.push(list);
     }
     if (m && !m.points && m.idx.length) {
-      kids.push(h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'try', 'aria-expanded': S.picker.open ? 'true' : 'false',
+      kids.push(h('button', {type: 'button', cls: 'btn ab-model-try-btn', 'data-ab-model': 'try', 'aria-expanded': S.picker.open ? 'true' : 'false',
         title: 'Wrap another material or virtual texture onto this model', text: 'Try Material / VT...',
         onclick: function () { S.picker.open = !S.picker.open; if (!S.picker.open) S.picker.focus = false; S.ctx.refreshInspector(); }}));
       if (S.picker.open) kids.push(pickerBlock(S));
@@ -1207,8 +1238,8 @@
     var st = S.ctx.getApplyState(), carry = [];
     if (typeof st.skinIndex === 'number' && st.skinIndex >= 0) carry.push('skin ' + st.skinIndex + (st.skinName ? ' (' + st.skinName + ')' : ''));
     if (st.override) carry.push((st.override.mode === 'vt' ? 'Virtual Mapping ' : 'Custom Material ') + st.override.name);
-    if (carry.length) kids.push(h('p', {cls: 'ab-description', 'data-ab-model': 'carry', text: 'Apply and Place also write: ' + carry.join('; ') + '.'}));
-    return card('Surface & Material', kids, 'ab-model-card');
+    if (carry.length) kids.push(h('p', {cls: 'ab-model-foot-note', 'data-ab-model': 'carry', text: 'Apply and Place also write: ' + carry.join('; ') + '.'}));
+    return card('Surface & Material', kids, 'ab-model-card ab-model-sandbox');
   }
   function pickerBlock(S) {
     var o = S.override, kids = [];
@@ -1225,20 +1256,25 @@
     if (o) {
       var modes = [{value: 'vt', label: 'Virtual Mapping (tiles across the model)', disabled: !o.rect},
                    {value: 'material', label: 'Custom Material (by name, on its own UVs)', disabled: !o.decl}];
-      kids.push(field('Use as', select({'data-ab-model': 'mode', title: 'How the material goes on the model',
-        onchange: function (e) { o.mode = e.target.value; publishApply(S); markDirty(S); S.ctx.refreshInspector(); }}, modes, o.mode),
+      kids.push(field('Use as', combo(S, 'inspCombos', {
+        attrs: {'data-ab-model': 'mode'}, ariaLabel: 'Use as', title: 'How the material goes on the model',
+        options: modes, value: o.mode,
+        onChange: function (v) { o.mode = v; publishApply(S); markDirty(S); S.ctx.refreshInspector(); }
+      }),
         o.rectState === 'asking' ? 'Looking up where this texture lives in the virtual texture...'
           : !o.rect ? 'This texture has no virtual texture rectangle, so it goes on by name.'
           : !o.decl ? 'SnapMap cannot load this one by name, so it tiles as a virtual texture.' : null));
       if (o.mode === 'vt') {
-        kids.push(field('Tile every', select({'data-ab-model': 'ramp', title: 'Tile every',
-          onchange: function (e) { o.period = +e.target.value; publishApply(S); markDirty(S); }},
-          RAMP_RATES.map(function (r) { return {value: String(r), label: r + ' units'}; }), String(o.period)),
-          'Distance between texture repeats on the surface.'));
-        kids.push(field('Bloom mask', select({'data-ab-model': 'bloom', title: 'Bloom mask',
-          onchange: function (e) { o.bloom = +e.target.value; publishApply(S); }},
-          BLOOM_VALUES.map(function (v) { return {value: String(v), label: String(v)}; }), String(o.bloom)),
-          'How emissive the surface is in game. 100 is a good default.'));
+        kids.push(field('Tile every', combo(S, 'inspCombos', {
+          attrs: {'data-ab-model': 'ramp'}, ariaLabel: 'Tile every', title: 'Tile every',
+          options: RAMP_RATES.map(function (r) { return {value: String(r), label: r + ' units'}; }), value: String(o.period),
+          onChange: function (v) { o.period = +v; publishApply(S); markDirty(S); }
+        }), 'Distance between texture repeats on the surface.'));
+        kids.push(field('Bloom mask', combo(S, 'inspCombos', {
+          attrs: {'data-ab-model': 'bloom'}, ariaLabel: 'Bloom mask', title: 'Bloom mask',
+          options: BLOOM_VALUES.map(function (v) { return {value: String(v), label: String(v)}; }), value: String(o.bloom),
+          onChange: function (v) { o.bloom = +v; publishApply(S); }
+        }), 'How emissive the surface is in game. 100 is a good default.'));
       }
       S.ui.offset = h('span', {'data-ab-model': 'offset', text: offsetText(o)});
       kids.push(h('p', {cls: 'ab-description'}, [S.ui.offset,
@@ -1336,10 +1372,13 @@
   function newState(ctx) {
     var spd = parseFloat(pref(ctx, 'model.speed', 1));
     if (SPEEDS.indexOf(String(spd)) < 0) spd = 1;
-    return {ctx: ctx, data: null, error: '', loading: true, dead: false, ui: {}, colors: readColors(),
+    var prof = profileOf(ctx.type);
+    return {ctx: ctx, profile: prof, data: null, error: '', loading: true, dead: false, ui: {}, colors: readColors(),
       view: {tex: pref(ctx, 'model.tex', true) !== false, wire: !!pref(ctx, 'model.wire', false),
-        coll: !!pref(ctx, 'model.coll', false), bones: !!pref(ctx, 'model.bones', false),
-        tags: !!pref(ctx, 'model.tags', false), tpose: !!pref(ctx, 'model.tpose', false)},
+        coll: prof !== 'rig' && !!pref(ctx, 'model.coll', false),
+        bones: prof !== 'space' && !!pref(ctx, 'model.bones', false),
+        tags: prof !== 'space' && !!pref(ctx, 'model.tags', false),
+        tpose: prof !== 'space' && !!pref(ctx, 'model.tpose', false)},
       cam: {yaw: 0.75, pitch: 0.48, distance: 100, target: [0, 0, 0]}, bounds: null, radius: 32,
       mesh: null, rig: null, pose: null, skinMats: null, tags: [], variants: [], skin: -1, skeleton: '',
       primaryWire: null, collision: null, collisionPath: '', collisionAsked: false, collisionNote: '',
@@ -1348,12 +1387,13 @@
       inPlace: pref(ctx, 'model.inPlace', true) !== false, speed: spd, time: 0, frame: 0, lastTick: 0,
       sel: null, filter: '', picker: {open: false, query: '', focus: false}, override: null,
       textures: {}, texQueue: [], texInFlight: 0, previewQueue: [], preview: null, catalog: null, catalogAsked: false,
-      gl: null, raf: 0, observers: []};
+      gl: null, raf: 0, observers: [], trCombos: [], inspCombos: []};
   }
 
   assetsWorkbench.registerStage('model', {
     types: TYPES,
     priority: 10,
+    inlinePlaceCard: true,
     title: function (ctx) { return TITLES[ctx.type] || 'Model'; },
     badge: function () { return ''; },
     renderToolbar: function (el, ctx) {
@@ -1394,6 +1434,8 @@
       S.preview = null;
       S.observers.forEach(function (o) { try { o.disconnect(); } catch (e) { /* already gone */ } });
       S.observers = [];
+      clearCombos(S, 'trCombos');
+      clearCombos(S, 'inspCombos');
       var R = S.gl;
       if (R) {
         var gl = R.gl;
@@ -1408,12 +1450,38 @@
     renderInspector: function (el, ctx) {
       var S = ctx.mdl;
       if (!S) return;
-      if (S.loading) { el.appendChild(card(TITLES[ctx.type] || 'Model', [h('p', {cls: 'ab-description', text: 'Reading the model...'})])); return; }
-      if (!S.data) { el.appendChild(card(TITLES[ctx.type] || 'Model', [h('p', {cls: 'ab-description', text: S.error})])); return; }
-      el.appendChild(statsCard(S));
-      if ((S.mesh && !S.mesh.points) || S.variants.length) el.appendChild(surfaceCard(S));
-      if (S.rig || S.tags.length) el.appendChild(skeletonCard(S));
-      if (S.animError) el.appendChild(card('Animation', [h('p', {cls: 'ab-description', text: S.animError})]));
+      clearCombos(S, 'inspCombos');
+      function appendPlace() {
+        var placeHtml = ctx.renderPlaceCard ? ctx.renderPlaceCard() : '';
+        if (!placeHtml) return;
+        var slot = h('div', {cls: 'ab-model-place-slot'});
+        slot.innerHTML = placeHtml;
+        el.appendChild(slot);
+      }
+      if (S.loading) {
+        appendPlace();
+        el.appendChild(card(DETAIL_TITLES[ctx.type] || 'Model details', [h('p', {cls: 'ab-description', text: 'Reading the model...'})], 'ab-model-card ab-model-meta'));
+        return;
+      }
+      if (!S.data) {
+        appendPlace();
+        el.appendChild(card(DETAIL_TITLES[ctx.type] || 'Model details', [h('p', {cls: 'ab-description', text: S.error})], 'ab-model-card ab-model-meta'));
+        return;
+      }
+      var hasSurface = (S.mesh && !S.mesh.points) || (S.profile !== 'space' && S.variants.length);
+      var hasRig = S.profile !== 'space' && (S.rig || S.tags.length);
+      if (S.profile === 'rig') {
+        if (hasRig) el.appendChild(skeletonCard(S));
+        appendPlace();
+        el.appendChild(statsCard(S));
+        if (hasSurface) el.appendChild(surfaceCard(S));
+      } else {
+        if (hasSurface) el.appendChild(surfaceCard(S));
+        appendPlace();
+        el.appendChild(statsCard(S));
+        if (hasRig) el.appendChild(skeletonCard(S));
+      }
+      if (S.profile !== 'space' && S.animError) el.appendChild(card('Animation', [h('p', {cls: 'ab-description', text: S.animError})], 'ab-model-card'));
     },
     onBackendMessage: function (msg, ctx) {
       var S = ctx.mdl;
