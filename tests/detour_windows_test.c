@@ -76,6 +76,7 @@ static const site SITES[] = {
     { "apply_engine.c",       "EditorCommitEdit",           SITE_SIG, 0, 16, REPLAYS, 0 },
     { "apply_engine.c",       "GridApplyEntityTree",        SITE_SIG, 0, 18, REPLAYS, 0 },
     { "apply_engine.c",       "PrefabGrabFrame",            SITE_SIG, 0, 19, REPLAYS, 0 },
+    { "apply_engine.c",       "GridEntityBounds",           SITE_SIG, 0, 15, REPLAYS, 0 },
     { "modhud_scene.c",       "EventDispatchBase",          SITE_SIG, 0, 14, REPLAYS, 0 },
     { "modscene_place.c",     "SceneInteractionDoAction",   SITE_SIG, 0, 17, REPLAYS, 0 },
     { "modscene_place.c",     "InteractableUsedOutput",     SITE_SIG, 0, 17, REPLAYS, 0 },

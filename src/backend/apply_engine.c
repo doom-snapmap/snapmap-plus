@@ -32,6 +32,7 @@
 #include "editor_frame.h"
 #ifndef SH_APPLY_ENGINE_TESTING
 #include "editor_undo.h"
+#include "modserve.h"
 #endif
 #include "nav_bake.h"
 #include "nav_entitydef.h"
@@ -171,6 +172,7 @@ typedef void  (*parse_node_dtor_fn)(void *node);
 typedef void *(*idstr_ctor_fn)(void *self, const char *cstr);
 typedef void  (*idstr_dtor_fn)(void *self);
 typedef void  (*idstr_assign_fn)(void *dstField, const char *cstr);
+typedef void  (*idstr_cstr_assign_fn)(void *idStr, const char *cstr);
 typedef void  (*decl_src_rebuild_fn)(void *defsub, const char *srcText, int rebuild);
 typedef void *(*ent_deshare_fn)(void *slot);
 typedef void  (*buffer_cmd_fn)(void *cmdSys, const char *text);
@@ -200,6 +202,7 @@ static parse_node_dtor_fn  g_node_dtor   = NULL;
 static idstr_ctor_fn       g_idstr_ctor  = NULL;
 static idstr_dtor_fn       g_idstr_dtor  = NULL;
 static idstr_assign_fn     g_idstr_assign= NULL;
+static idstr_cstr_assign_fn g_idstr_cstr_assign = NULL;
 static decl_src_rebuild_fn g_decl_rebuild= NULL;
 static ent_deshare_fn      g_deshare     = NULL;   /* optional COW helper; see ae_deshare_slot */
 static buffer_cmd_fn       g_buffer_cmd  = NULL;
@@ -1010,17 +1013,9 @@ static int ae_apply_one(int id, const char *patched_text)
      * bypassed the main-thread dispatch. */
     if (applied) {
 #ifndef SH_APPLY_ENGINE_TESTING
-        /* Rebuild live editor visuals (render model, material/VT, skin, light, FX, bounds)
+        /* Rebuild live editor visuals (render model, material/VT, light, FX, bounds)
          * immediately from the updated defsub so Apply to selection does not need a map reload. */
-        if (g_refresh_entity_from_def) {
-            int r_pushed = ae_push_heap_global();
-            __try {
-                g_refresh_entity_from_def((uint8_t *)ent + ENT_VALID_OFF, NULL);
-            } __except (EXCEPTION_EXECUTE_HANDLER) {
-                backend_log("APPLY refresh: live entity refresh faulted (entity saved; reload map to view)");
-            }
-            if (r_pushed) ae_pop_heap();
-        }
+        sh_apply_engine_refresh_entity(id);
         /* Notify the native SnapMap editor that the open map now has unsaved edits so
          * exiting the editor raises the native "Save Changes?" prompt. */
         (void)sh_editor_mark_modified_no_undo();
@@ -2560,31 +2555,64 @@ void sh_apply_engine_nav_decl_rewritten(int id)
 }
 
 /* GridEntityBounds(se, tree): VK 0x119ff40 / GL 0x119f170; 15-byte safe prologue.
- * When an entity's own defsub overrides renderModelInfo.model (e.g. a prop carrying a module or custom
- * model), use that render model's bounds instead of the inherited sedef's fixed renderInfo.size box. */
+ * Runs at the end of GridRefreshEntityFromDef (on live Apply/Save, Place in map, and map reload).
+ * Extends native editor visual refresh so that:
+ *   1. An explicit renderModelInfo.model override in defsub overrides any catalog editor-model
+ *      placeholder (*se+0x1e0) and recomputes selection/hover bounds from the actual render model.
+ *   2. An explicit renderModelInfo.customMaterial override in defsub applies to any entity class
+ *      (not only idVolume_Blocking) so Custom Material and Virtual Mapping show live in the 3D view. */
 #define AE_ENTITY_BOUNDS_STOLEN   15
+#define AE_SE_MODEL_OFF           0x1a0
 #define AE_SE_MODEL_LEN_OFF       0x1a8
 #define AE_SE_MODEL_PTR_OFF       0x1b0
+#define AE_SE_CUSTOM_MAT_OFF      0x1e0
 #define AE_DEFSUB_TEXT_LEN_OFF    0x138
 #define AE_DEFSUB_TEXT_PTR_OFF    0x140
 #define AE_MODEL_BOUNDS_OFF       0x48
 #define AE_BOUNDS_MGR_LOAD_OFF    0x1b7
 
-static int ae_text_overrides_model(const char *text, int len)
+static int ae_is_ident(char c)
 {
-    int i, depth, in_str, esc;
-    if (!text || len <= 0) return 0;
-    for (i = 0; i + 15 < len; i++) {
-        if (memcmp(text + i, "renderModelInfo", 15) != 0) continue;
-        if (i > 0 && ((text[i - 1] >= 'a' && text[i - 1] <= 'z') ||
-                      (text[i - 1] >= 'A' && text[i - 1] <= 'Z') ||
-                      (text[i - 1] >= '0' && text[i - 1] <= '9') || text[i - 1] == '_')) continue;
-        {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Extract a top-level field value from any renderModelInfo { ... } block in decl text.
+ * Skips comments and nested blocks. Returns 1 when found (writing a NUL-terminated value
+ * into out), 0 when absent. */
+static int ae_text_extract_rm_field(const char *text, int len, const char *field, char *out, size_t out_cap)
+{
+    int i, flen;
+    if (out && out_cap) out[0] = '\0';
+    if (!text || len <= 0 || !field || !field[0]) return 0;
+    flen = (int)strlen(field);
+    for (i = 0; i < len; i++) {
+        if (text[i] == '/' && i + 1 < len && text[i + 1] == '/') {
+            while (i < len && text[i] != '\n') i++;
+            continue;
+        }
+        if (text[i] == '/' && i + 1 < len && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(text[i] == '*' && text[i + 1] == '/')) i++;
+            if (i + 1 < len) i++;
+            continue;
+        }
+        if (text[i] == '"') {
+            int esc = 0;
+            for (i++; i < len; i++) {
+                if (esc) esc = 0;
+                else if (text[i] == '\\') esc = 1;
+                else if (text[i] == '"') break;
+            }
+            continue;
+        }
+        if (i + 15 <= len && memcmp(text + i, "renderModelInfo", 15) == 0 &&
+            (i == 0 || !ae_is_ident(text[i - 1])) &&
+            (i + 15 >= len || !ae_is_ident(text[i + 15]))) {
             int j = i + 15;
+            int depth = 1, in_str = 0, esc = 0;
             while (j < len && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n' ||
                                text[j] == '=' || text[j] == '!')) j++;
             if (j >= len || text[j] != '{') continue;
-            depth = 1; in_str = 0; esc = 0;
             for (j++; j < len && depth > 0; j++) {
                 char c = text[j];
                 if (in_str) {
@@ -2593,20 +2621,60 @@ static int ae_text_overrides_model(const char *text, int len)
                     else if (c == '"') in_str = 0;
                     continue;
                 }
+                if (c == '/' && j + 1 < len && text[j + 1] == '/') {
+                    while (j < len && text[j] != '\n') j++;
+                    continue;
+                }
+                if (c == '/' && j + 1 < len && text[j + 1] == '*') {
+                    j += 2;
+                    while (j + 1 < len && !(text[j] == '*' && text[j + 1] == '/')) j++;
+                    if (j + 1 < len) j++;
+                    continue;
+                }
                 if (c == '"') { in_str = 1; continue; }
                 if (c == '{') { depth++; continue; }
                 if (c == '}') { depth--; continue; }
-                if (depth == 1 && j + 5 < len && memcmp(text + j, "model", 5) == 0) {
-                    int prev_ok = (j == 0) || !((text[j - 1] >= 'a' && text[j - 1] <= 'z') ||
-                                                (text[j - 1] >= 'A' && text[j - 1] <= 'Z') ||
-                                                (text[j - 1] >= '0' && text[j - 1] <= '9') || text[j - 1] == '_');
-                    if (prev_ok) {
-                        int k = j + 5;
-                        while (k < len && (text[k] == ' ' || text[k] == '\t')) k++;
-                        if (k < len && text[k] == '=') return 1;
+                if (depth == 1 && j + flen <= len && memcmp(text + j, field, (size_t)flen) == 0 &&
+                    (j == 0 || !ae_is_ident(text[j - 1])) &&
+                    (j + flen >= len || !ae_is_ident(text[j + flen]))) {
+                    int k = j + flen;
+                    while (k < len && (text[k] == ' ' || text[k] == '\t')) k++;
+                    if (k >= len || text[k] != '=') continue;
+                    k++;
+                    while (k < len && (text[k] == ' ' || text[k] == '\t')) k++;
+                    if (k >= len) return 0;
+                    if (text[k] == '"') {
+                        size_t o = 0;
+                        int vesc = 0;
+                        for (k++; k < len; k++) {
+                            char vc = text[k];
+                            if (vesc) {
+                                if (out && o + 1 < out_cap) out[o++] = vc;
+                                vesc = 0;
+                            } else if (vc == '\\') {
+                                vesc = 1;
+                            } else if (vc == '"') {
+                                break;
+                            } else {
+                                if (out && o + 1 < out_cap) out[o++] = vc;
+                            }
+                        }
+                        if (out && out_cap) out[o] = '\0';
+                        return 1;
+                    } else {
+                        size_t o = 0;
+                        while (k < len && text[k] != ';' && text[k] != '}' &&
+                               text[k] != '\r' && text[k] != '\n' &&
+                               text[k] != ' ' && text[k] != '\t') {
+                            if (out && o + 1 < out_cap) out[o++] = text[k];
+                            k++;
+                        }
+                        if (out && out_cap) out[o] = '\0';
+                        return 1;
                     }
                 }
             }
+            i = j > i ? j - 1 : i;
         }
     }
     return 0;
@@ -2617,39 +2685,90 @@ static void ae_entity_bounds_detour(void *se, void *tree)
     const uint8_t *s = (const uint8_t *)se;
     void *defsub = NULL, *mgr = NULL, *model = NULL;
     const char *text = NULL, *mname = NULL;
-    int tlen = 0, mlen = 0;
+    int tlen = 0;
+    char moverride[512], matname[512];
     float b[6];
     if (g_entity_bounds_tramp) g_entity_bounds_tramp(se, tree);
-    if (!s || !g_render_model_mgr_slot) return;
+    if (!s) return;
     if (!sh_read_ptr(s + ENT_CLONE_DEFSUB_OFF, &defsub) || !defsub) return;
     if (!ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_TEXT_LEN_OFF, &tlen) ||
         tlen <= 0 || tlen >= AE_DECL_TEXT_CAP) return;
     if (!sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_TEXT_PTR_OFF, (void **)&text) || !text) return;
     __try {
-        if (!ae_text_overrides_model(text, tlen)) return;
-        mlen = *(const int *)(s + AE_SE_MODEL_LEN_OFF);
-        mname = *(const char * const *)(s + AE_SE_MODEL_PTR_OFF);
-        if (mlen <= 0 || !mname || !mname[0] || !strcmp(mname, "_empty")) return;
-        mgr = *g_render_model_mgr_slot;
-        if (!mgr) return;
-        {
-            typedef void *(*find_model_fn)(void *, const char *, int);
-            void **vt = *(void ***)mgr;
-            find_model_fn find_fn = vt ? (find_model_fn)vt[2] : NULL;
-            if (!find_fn) return;
-            model = find_fn(mgr, mname, 0);
+        if (ae_text_extract_rm_field(text, tlen, "model", moverride, sizeof moverride) &&
+            moverride[0] && strcmp(moverride, "_empty") != 0) {
+            /* If the catalog decl's fixed editor-model slot hijacked se+0x1a0, restore the
+             * author's explicit renderModelInfo.model override so the 3D view renders it. */
+            if (g_idstr_cstr_assign) {
+                mname = *(const char * const *)(s + AE_SE_MODEL_PTR_OFF);
+                if (!mname || _stricmp(mname, moverride) != 0)
+                    g_idstr_cstr_assign((uint8_t *)se + AE_SE_MODEL_OFF, moverride);
+            }
+            if (g_render_model_mgr_slot) {
+                mgr = *g_render_model_mgr_slot;
+                if (mgr) {
+                    typedef void *(*find_model_fn)(void *, const char *, int);
+                    void **vt = *(void ***)mgr;
+                    find_model_fn find_fn = vt ? (find_model_fn)vt[2] : NULL;
+                    if (find_fn) model = find_fn(mgr, moverride, 0);
+                }
+                if (model) {
+                    memcpy(b, (const uint8_t *)model + AE_MODEL_BOUNDS_OFF, sizeof b);
+                    if (_finite(b[0]) && _finite(b[1]) && _finite(b[2]) &&
+                        _finite(b[3]) && _finite(b[4]) && _finite(b[5]) &&
+                        b[0] < b[3] && b[1] < b[4] && b[2] < b[5] &&
+                        (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]) > 0.0f) {
+                        memcpy((uint8_t *)se + BODY_BOUNDS_OFF, b, sizeof b);
+                    }
+                }
+            }
         }
-        if (!model) return;
-        memcpy(b, (const uint8_t *)model + AE_MODEL_BOUNDS_OFF, sizeof b);
-        if (_finite(b[0]) && _finite(b[1]) && _finite(b[2]) &&
-            _finite(b[3]) && _finite(b[4]) && _finite(b[5]) &&
-            b[0] < b[3] && b[1] < b[4] && b[2] < b[5] &&
-            (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]) > 0.0f) {
-            memcpy((uint8_t *)se + BODY_BOUNDS_OFF, b, sizeof b);
+#ifndef SH_APPLY_ENGINE_TESTING
+        /* Native FUN_1411a2280 only reads renderModelInfo.customMaterial for idVolume_Blocking.
+         * Populate se+0x1e0 for any entity that sets customMaterial so both Custom Material and
+         * Virtual Mapping apply live in the 3D viewport. */
+        if (ae_on_main_thread() == 1) {
+            if (ae_text_extract_rm_field(text, tlen, "customMaterial", matname, sizeof matname) &&
+                matname[0]) {
+                void *mat = sh_modserve_engine_decl("material", matname);
+                if (mat) *(void **)((uint8_t *)se + AE_SE_CUSTOM_MAT_OFF) = mat;
+            } else if (*(void * const *)(s + AE_SE_CUSTOM_MAT_OFF) != NULL) {
+                const char *cls = NULL;
+                if (sh_read_ptr((const uint8_t *)defsub + DEFSUB_CLASS_OFF, (void **)&cls) &&
+                    cls && strcmp(cls, "idVolume_Blocking") != 0) {
+                    *(void **)((uint8_t *)se + AE_SE_CUSTOM_MAT_OFF) = NULL;
+                }
+            }
         }
+#endif
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        /* Leave native bounds untouched on any fault. */
+        /* Leave native visuals and bounds untouched on any fault. */
     }
+}
+
+void sh_apply_engine_refresh_entity(int id)
+{
+#ifdef SH_APPLY_ENGINE_TESTING
+    (void)id;
+#else
+    static volatile LONG s_refresh_logged = 0;
+    void *array = NULL, *ent = NULL;
+    uint32_t count = 0;
+    int r_pushed;
+    if (!g_refresh_entity_from_def || ae_on_main_thread() != 1) return;
+    if (!ae_entity_array(&array, &count)) return;
+    ent = ae_entity_ptr(array, count, id);
+    if (!ent) return;
+    r_pushed = ae_push_heap_global();
+    __try {
+        g_refresh_entity_from_def((uint8_t *)ent + ENT_VALID_OFF, NULL);
+        if (InterlockedExchange(&s_refresh_logged, 1) == 0)
+            backend_log("APPLY refresh: live entity visual refresh active");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        backend_log("APPLY refresh: live entity refresh faulted (entity saved; reload map to view)");
+    }
+    if (r_pushed) ae_pop_heap();
+#endif
 }
 
 static void * const *ae_decode_render_model_mgr(const uint8_t *bounds_fn)
@@ -3324,6 +3443,7 @@ int sh_apply_engine_install(const sig_result *results, size_t n, const uint8_t *
     sh_nav_preview_install(results,n);
     g_idstr_dtor   = (idstr_dtor_fn)      sig_addr_by_name(results, n, "IdStrDtor");
     g_idstr_assign = (idstr_assign_fn)    sig_addr_by_name(results, n, "IdStrAssign");
+    g_idstr_cstr_assign = (idstr_cstr_assign_fn)sig_addr_by_name(results, n, "IdStrAssignCStr");
     g_decl_rebuild = (decl_src_rebuild_fn)sig_addr_by_name(results, n, "DeclSourceRebuild");
     g_buffer_cmd   = (buffer_cmd_fn)      sig_addr_by_name(results, n, "BufferCommandText");
     g_add_command  = (add_command_fn)     sig_addr_by_name(results, n, "AddCommand");

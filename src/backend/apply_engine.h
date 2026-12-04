@@ -94,6 +94,10 @@ int sh_apply_engine_nav_update_status(void);
  * Main thread only. */
 void sh_apply_engine_nav_decl_rewritten(int id);
 
+/* Rebuild a live entity's editor visuals (render model, customMaterial/VT,
+ * renderParms, bounds, light/FX) from its current defsub. Main thread only. */
+void sh_apply_engine_refresh_entity(int id);
+
 /* Bit 0: the view does not match the map. Bit 1: an update is owed.
  * Bit 2: the map refused every read attempt. */
 int sh_apply_engine_nav_view_state(void);

@@ -506,6 +506,35 @@ int main(void)
         ae_clone_bss_apply_cmd();
         assert(executions == 5);
     }
+    /* renderModelInfo field extraction for live model/customMaterial refresh and bounds. */
+    {
+        char val[256];
+        const char *d1 =
+            "edit = {\n"
+            "  // renderModelInfo = { model = \"ignored_comment.lwo\"; }\n"
+            "  renderModelInfo = {\n"
+            "    /* model = \"ignored_block.lwo\"; */\n"
+            "    renderParms = {\n"
+            "      num = 1;\n"
+            "      item[0] = { model = \"nested.lwo\"; customMaterial = \"nested_mat\"; }\n"
+            "    }\n"
+            "    model = \"maps/modules/palettes/mega_blessed/classic/classic_90.bmodel\";\n"
+            "    customMaterial = \"textures/common/virtualmapping_cube\";\n"
+            "  }\n"
+            "}\n";
+        assert(ae_text_extract_rm_field(d1, (int)strlen(d1), "model", val, sizeof val) == 1);
+        assert(strcmp(val, "maps/modules/palettes/mega_blessed/classic/classic_90.bmodel") == 0);
+        assert(ae_text_extract_rm_field(d1, (int)strlen(d1), "customMaterial", val, sizeof val) == 1);
+        assert(strcmp(val, "textures/common/virtualmapping_cube") == 0);
+        assert(ae_text_extract_rm_field(d1, (int)strlen(d1), "missingField", val, sizeof val) == 0);
+        assert(val[0] == '\0');
+        {
+            const char *d2 = "edit { renderModelInfo { customMaterial = \"textures/uac/panel_01\"; } }";
+            assert(ae_text_extract_rm_field(d2, (int)strlen(d2), "model", val, sizeof val) == 0);
+            assert(ae_text_extract_rm_field(d2, (int)strlen(d2), "customMaterial", val, sizeof val) == 1);
+            assert(strcmp(val, "textures/uac/panel_01") == 0);
+        }
+    }
     CloseHandle(g_sync_ev); DeleteCriticalSection(&g_pending_lock);
     puts("apply_dispatch_test OK");
     return 0;

@@ -1013,6 +1013,7 @@ static void slot_set_classname(sh_iface *self, int id, const char *cstr)
     if (!sh_iface_class_inherit_ok(id, cstr, NULL)) return;
     __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, cstr); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
+    sh_apply_engine_refresh_entity(id);
 }
 
 
@@ -1026,6 +1027,7 @@ static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
     sh_apply_engine_note_edit();
     __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, cstr); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
+    sh_apply_engine_refresh_entity(id);
 }
 
 /* Validate the final class/inherit pair once (null/empty leaves a field unchanged), restoring both originals
@@ -1048,6 +1050,8 @@ static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, con
         slot_toast(NULL, "Entity edit",
                    "Changing the class and inherit failed partway and could not be undone; check the entity "
                    "before editing it again.");
+    } else if (result == 1) {
+        sh_apply_engine_refresh_entity(id);
     }
     return result;
 }
@@ -1076,6 +1080,8 @@ static void slot_rebuild_declsource(sh_iface *self, int id, const char *cstr)
     __try { g_decl_rebuild(defsub, cstr, 1); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
     sh_apply_engine_nav_decl_rewritten(id);
+    sh_apply_engine_refresh_entity(id);
+    (void)sh_editor_mark_modified_no_undo();
 }
 
 /* Batch Delete through DOOM's Delete Selection. Main thread only. */
