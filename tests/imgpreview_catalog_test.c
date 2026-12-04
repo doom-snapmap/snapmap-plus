@@ -14,6 +14,8 @@ static int publish_calls;
 static unsigned long publish_generation;
 static unsigned publish_w, publish_h;
 static unsigned char publish_first[4];
+static unsigned char publish_buf[64 * 64 * 4];
+static size_t publish_len;
 
 #define CHECK(expr) do { \
     if (!(expr)) { \
@@ -35,6 +37,8 @@ int sh_preview_publish(unsigned long generation, const unsigned char *rgba, unsi
     publish_w = w;
     publish_h = h;
     memcpy(publish_first, rgba, sizeof publish_first);
+    publish_len = (size_t)w * h * 4u;
+    if (publish_len <= sizeof publish_buf) memcpy(publish_buf, rgba, publish_len);
     return SH_PREVIEW_PUBLISHED;
 }
 
@@ -179,6 +183,75 @@ static void check_direct_image_preview(void)
     fclose(file);
 }
 
+static void check_cubemap_cross_preview(void)
+{
+    /* 6-face 4x4 RGBA8 cubemap: each face has a distinct colour. */
+    static const unsigned char face_col[6][4] = {
+        { 255,   0,   0, 255 }, /* 0: +X red */
+        {   0, 255,   0, 255 }, /* 1: -X green */
+        {   0,   0, 255, 255 }, /* 2: +Y blue */
+        { 255, 255,   0, 255 }, /* 3: -Y yellow */
+        {   0, 255, 255, 255 }, /* 4: +Z cyan */
+        { 255,   0, 255, 255 }  /* 5: -Z magenta */
+    };
+    const unsigned face_bytes = 4u * 4u * 4u;
+    unsigned char cube[BIM_MIP0 + 6u * (BIM_MIP_HEAD + 64u)];
+    memset(cube, 0, sizeof cube);
+    cube[4] = 0x07;
+    memcpy(cube + 5, "MIB", 3);
+    write_be32(cube + 0x08, 2);   /* cube */
+    write_be32(cube + 0x0C, 4);
+    write_be32(cube + 0x10, 4);
+    write_be32(cube + 0x18, 1);
+    write_le32(cube + 0x20, 3);   /* RGBA8 */
+    size_t at = BIM_MIP0;
+    for (unsigned f = 0; f < 6u; ++f) {
+        write_be32(cube + at + 0, 0);
+        write_be32(cube + at + 4, f);
+        write_be32(cube + at + 8, 4);
+        write_be32(cube + at + 12, 4);
+        write_be32(cube + at + 16, face_bytes);
+        at += BIM_MIP_HEAD;
+        for (unsigned p = 0; p < 16u; ++p) memcpy(cube + at + p * 4u, face_col[f], 4u);
+        at += face_bytes;
+    }
+
+    FILE *file = NULL;
+    CHECK(tmpfile_s(&file) == 0 && file != NULL);
+    if (!file) return;
+    CHECK(fwrite(cube, 1, sizeof cube, file) == sizeof cube);
+    CHECK(fflush(file) == 0);
+
+    set_records(1);
+    if (g_rec) {
+        g_rec[0].name = "env/test/probe.bimage";
+        g_rec[0].kind = SH_ASSET_IMAGE;
+        g_rec[0].box = 0;
+        g_rec[0].roff = 0;
+        g_rec[0].usz = (unsigned)sizeof cube;
+        g_rec[0].csz = (unsigned)sizeof cube;
+        imgpreview_index_names();
+    }
+    g_box[0].res = (HANDLE)(intptr_t)_get_osfhandle(_fileno(file));
+    publish_calls = 0;
+    publish_w = publish_h = 0;
+    memset(publish_buf, 0xCC, sizeof publish_buf);
+
+    CHECK(sh_imgpreview_produce_image("env/test/probe.bimage", 88, NULL) == SH_PREVIEW_PUBLISHED);
+    CHECK(publish_calls == 1 && publish_w == 16 && publish_h == 12);
+    /* Horizontal cross cells (4x4 each): (0,0) empty; (1,0)=+Y; (0,1)=-X; (1,1)=+Z; (2,1)=+X; (3,1)=-Z; (1,2)=-Y. */
+    CHECK(publish_buf[(0 * 16 + 0) * 4 + 3] == 0);
+    CHECK(memcmp(publish_buf + (0 * 16 + 4) * 4, face_col[2], 4) == 0);
+    CHECK(memcmp(publish_buf + (4 * 16 + 0) * 4, face_col[1], 4) == 0);
+    CHECK(memcmp(publish_buf + (4 * 16 + 4) * 4, face_col[4], 4) == 0);
+    CHECK(memcmp(publish_buf + (4 * 16 + 8) * 4, face_col[0], 4) == 0);
+    CHECK(memcmp(publish_buf + (4 * 16 + 12) * 4, face_col[5], 4) == 0);
+    CHECK(memcmp(publish_buf + (8 * 16 + 4) * 4, face_col[3], 4) == 0);
+
+    g_box[0].res = NULL;
+    fclose(file);
+}
+
 /* A whole listing (owned interface text) into out; the number of names, -1 when there was none. */
 static int list_into(int kind, char *out, size_t cap)
 {
@@ -213,6 +286,7 @@ int main(void)
 
     g_loaded = 1;
     check_direct_image_preview();
+    check_cubemap_cross_preview();
     check_mip_choice();
 
     set_records(1);

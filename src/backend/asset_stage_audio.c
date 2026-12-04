@@ -10,15 +10,16 @@
  *              bounded 16-bit WAV data URI (at most AU_WAV_MAX bytes: stereo, else mono, else a lower rate,
  *              else the opening seconds) for the page's sandbox audition.
  *
- * The installed soundbank folder (base/sound/soundbanks/pc and its English(US) folder) is indexed once per
+ * The installed soundbank folder (base/sound/soundbanks/pc and all its locale subfolders) is indexed once per
  * install root: every bank's HIRC objects, its DIDX media, every .pck stream table and the events catalog,
- * about 7 MB held for the process. The v113 HIRC grammar here is the one doomforge/doom2016/sound/hirc_v113.py
+ * about 14 MB held for the process. The v113 HIRC grammar here is the one doomforge/doom2016/sound/hirc_v113.py
  * round-trips; music objects carry one flags byte before their node, and a music track lists its sources
  * first. The IMA block layout is the one wwise_ima_multi.py documents (36 bytes per channel per 64 frames:
  * the header predictor is the first sample, then 63 nibbles). Read-only; runs on the asset worker thread and
  * never touches engine state. Self-contained on purpose: it links with the asset_inspect test set alone. */
 
 #include <windows.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +29,9 @@
 #include "asset_export.h"
 #include "host_image.h"
 
-#define AU_FILES_MAX        128u
+#define AU_FILES_MAX        1024u
+#define AU_LOCALES_MAX      64u
+#define AU_BANKS_MAX        32
 #define AU_HIRC_MAX         (32u * 1024u * 1024u)    /* one bank's HIRC chunk */
 #define AU_TABLE_MAX        (8u * 1024u * 1024u)     /* one DIDX or .pck stream table */
 #define AU_CATALOG_MAX      (16u * 1024u * 1024u)    /* soundbanksinfo.events */
@@ -89,7 +92,8 @@ static uint32_t au_fnv1(const char *s)
 /* ---- the install index ---- */
 
 typedef struct au_file {
-    char     leaf[96];       /* "doom_monsters.bnk", "English(US)/doom_vo.bnk" */
+    char     leaf[128];      /* "doom_monsters.bnk", "English(US)/doom_vo.bnk" */
+    char     locale[64];     /* "" for root, "English(US)", "French(France)", ... */
     wchar_t *path;
     uint64_t size;
     uint8_t *hirc;           /* a bank's HIRC chunk (owned), NULL for a package */
@@ -109,8 +113,10 @@ typedef struct au_event {
 typedef struct au_index {
     volatile LONG refs;
     wchar_t *root;
-    au_file  files[AU_FILES_MAX];
-    unsigned nfiles;
+    au_file *files;
+    unsigned nfiles, files_cap;
+    char     locales[AU_LOCALES_MAX][64];
+    unsigned nlocales;
     au_obj  *objs;   size_t nobjs;
     au_media *media; size_t nmedia;
     au_event *events; size_t nevents;
@@ -124,6 +130,7 @@ static void au_index_free(au_index *x)
 {
     if (!x) return;
     for (unsigned i = 0; i < x->nfiles; i++) { free(x->files[i].path); free(x->files[i].hirc); }
+    free(x->files);
     free(x->root); free(x->objs); free(x->media); free(x->events); free(x->pool);
     free(x);
 }
@@ -185,21 +192,37 @@ static void *au_push(au_vec *v)
     return (uint8_t *)v->p + v->each * v->n++;
 }
 
-static void au_add_file(au_index *x, const wchar_t *dir, const wchar_t *name, const char *prefix)
+/* Root files rank first, English(US) second (default preferred VO locale), all other locales after. */
+static int au_locale_rank(const char *locale)
+{
+    if (!locale || !locale[0]) return 0;
+    if (_stricmp(locale, "English(US)") == 0) return 1;
+    return 2;
+}
+
+static void au_add_file(au_index *x, const wchar_t *dir, const wchar_t *name, const char *prefix, const char *locale)
 {
     au_file *f;
     char leaf[96];
     if (x->nfiles >= AU_FILES_MAX) return;
     if (WideCharToMultiByte(CP_UTF8, 0, name, -1, leaf, (int)sizeof leaf, NULL, NULL) <= 0) return;
+    if (x->nfiles == x->files_cap) {
+        unsigned cap = x->files_cap ? x->files_cap * 2u : 64u;
+        if (cap > AU_FILES_MAX) cap = AU_FILES_MAX;
+        au_file *q = (au_file *)realloc(x->files, cap * sizeof *q);
+        if (!q) return;
+        x->files = q; x->files_cap = cap;
+    }
     f = &x->files[x->nfiles];
     memset(f, 0, sizeof *f);
     _snprintf_s(f->leaf, sizeof f->leaf, _TRUNCATE, "%s%s", prefix, leaf);
+    strncpy_s(f->locale, sizeof f->locale, locale ? locale : "", _TRUNCATE);
     f->path = sh_wtextf(L"%ls\\%ls", dir, name);
     if (!f->path) return;
     x->nfiles++;
 }
 
-static void au_list_dir(au_index *x, const wchar_t *dir, const char *prefix)
+static void au_list_dir(au_index *x, const wchar_t *dir, const char *prefix, const char *locale)
 {
     static const wchar_t *const pats[] = { L"*.bnk", L"*.pck" };
     for (int k = 0; k < 2; k++) {
@@ -209,13 +232,19 @@ static void au_list_dir(au_index *x, const wchar_t *dir, const char *prefix)
         free(pat);
         if (h == INVALID_HANDLE_VALUE) continue;
         do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) au_add_file(x, dir, fd.cFileName, prefix);
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) au_add_file(x, dir, fd.cFileName, prefix, locale);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
 }
 
-static int au_file_cmp(const void *a, const void *b) { return strcmp(((const au_file *)a)->leaf, ((const au_file *)b)->leaf); }
+static int au_file_cmp(const void *a, const void *b)
+{
+    const au_file *fa = (const au_file *)a, *fb = (const au_file *)b;
+    int ra = au_locale_rank(fa->locale), rb = au_locale_rank(fb->locale);
+    if (ra != rb) return ra < rb ? -1 : 1;
+    return _stricmp(fa->leaf, fb->leaf);
+}
 
 static int au_ends_with(const char *s, const char *tail)
 {
@@ -377,17 +406,45 @@ static au_index *au_build(const wchar_t *root)
 {
     au_index *x = (au_index *)calloc(1, sizeof *x);
     au_vec objs = { NULL, 0, 0, sizeof(au_obj), 0 }, media = { NULL, 0, 0, sizeof(au_media), 0 };
-    wchar_t *vo;
+    wchar_t *subpat;
     if (!x) return NULL;
     x->refs = 1;
     x->root = sh_wtextf(L"%ls", root);
-    vo = sh_wtextf(L"%ls\\English(US)", root);
-    if (!x->root || !vo) { free(vo); au_index_free(x); return NULL; }
-    au_list_dir(x, x->root, "");
-    au_list_dir(x, vo, "English(US)/");
-    free(vo);
+    if (!x->root) { au_index_free(x); return NULL; }
+    au_list_dir(x, x->root, "", "");
+    /* Scan every locale subdirectory under base/sound/soundbanks/pc/. */
+    subpat = sh_wtextf(L"%ls\\*", x->root);
+    if (subpat) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(subpat, &fd);
+        free(subpat);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                char loc[64], pfx[72];
+                wchar_t *sub;
+                if (WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, loc, (int)sizeof loc, NULL, NULL) <= 0) continue;
+                _snprintf_s(pfx, sizeof pfx, _TRUNCATE, "%s/", loc);
+                sub = sh_wtextf(L"%ls\\%ls", x->root, fd.cFileName);
+                if (sub) {
+                    au_list_dir(x, sub, pfx, loc);
+                    free(sub);
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
     if (!x->nfiles) { au_index_free(x); return NULL; }
     qsort(x->files, x->nfiles, sizeof x->files[0], au_file_cmp);
+    for (unsigned i = 0; i < x->nfiles; i++) {
+        const char *loc = x->files[i].locale;
+        if (loc[0] && x->nlocales < AU_LOCALES_MAX) {
+            int seen = 0;
+            for (unsigned l = 0; l < x->nlocales; l++) if (_stricmp(x->locales[l], loc) == 0) { seen = 1; break; }
+            if (!seen) strncpy_s(x->locales[x->nlocales++], sizeof x->locales[0], loc, _TRUNCATE);
+        }
+    }
     for (unsigned i = 0; i < x->nfiles; i++) {
         au_file *f = &x->files[i];
         HANDLE h = au_open(f->path);
@@ -570,7 +627,7 @@ typedef struct au_variant {
 typedef struct au_resolved {
     uint32_t event_id;
     int      found;                       /* the event is in a bank */
-    int      banks[16]; int nbanks;
+    int      banks[AU_BANKS_MAX]; int nbanks;
     int      actions;                     /* play actions followed */
     uint32_t target; uint8_t target_type;
     int      pick_mode;                   /* random/sequence for a random-sequence container */
@@ -657,7 +714,7 @@ static void au_resolve(const au_index *x, uint32_t event_id, au_resolved *r)
     for (size_t i = 0; ev && i < copies; i++) {
         if (ev[i].type != 4) continue;
         r->found = 1;
-        if (r->nbanks < 16) {
+        if (r->nbanks < AU_BANKS_MAX) {
             int dup = 0;
             for (int b = 0; b < r->nbanks; b++) if (r->banks[b] == ev[i].file) dup = 1;
             if (!dup) r->banks[r->nbanks++] = ev[i].file;
@@ -782,22 +839,85 @@ static const char *au_pick_word(const au_resolved *r)
     }
 }
 
+/* The media row for a WEM ID, optionally restricted to a locale. When want_locale is NULL/empty, root and
+ * English(US) files win over other locales because x->files is ordered by (au_locale_rank, leaf). */
+static const au_media *au_locate_id(const au_index *x, uint32_t wem_id, uint8_t stream, const char *want_locale, int *partial)
+{
+    size_t lo = 0, hi = x->nmedia;
+    const au_media *bank = NULL, *pack = NULL;
+    if (partial) *partial = 0;
+    while (lo < hi) { size_t mid = (lo + hi) / 2; if (x->media[mid].id < wem_id) lo = mid + 1; else hi = mid; }
+    for (; lo < x->nmedia && x->media[lo].id == wem_id; lo++) {
+        if (want_locale && want_locale[0] && _stricmp(x->files[x->media[lo].file].locale, want_locale) != 0) continue;
+        if (x->media[lo].packed) { if (!pack) pack = &x->media[lo]; }
+        else if (!bank) bank = &x->media[lo];
+    }
+    if (stream == 0) return bank ? bank : pack;
+    if (pack) return pack;
+    if (bank && stream == 1 && partial) *partial = 1;
+    return bank;
+}
+
 /* The media row for a source: a package for streamed and prefetched media, the bank's DIDX for in-bank media,
  * else whichever holds it. *partial is set when only a prefetch's in-bank head was found. */
 static const au_media *au_locate(const au_index *x, const au_source *s, int *partial)
 {
-    size_t lo = 0, hi = x->nmedia;
-    const au_media *bank = NULL, *pack = NULL;
-    *partial = 0;
-    while (lo < hi) { size_t mid = (lo + hi) / 2; if (x->media[mid].id < s->wem) lo = mid + 1; else hi = mid; }
-    for (; lo < x->nmedia && x->media[lo].id == s->wem; lo++) {
-        if (x->media[lo].packed) { if (!pack) pack = &x->media[lo]; }
-        else if (!bank) bank = &x->media[lo];
+    return au_locate_id(x, s->wem, s->stream, NULL, partial);
+}
+
+/* Locates media for a variant in a requested locale (falling back to default when want_locale is empty).
+ * Localized VO banks share the Sound HIRC object id (owner) with per-locale WEM ids, so check sibling
+ * locale copies of owner first, then the default WEM id inside want_locale. */
+static const au_media *au_locate_locale(const au_index *x, const au_variant *v, const char *want_locale,
+                                        int *partial, uint32_t *resolved_wem)
+{
+    if (resolved_wem) *resolved_wem = v->src.wem;
+    if (!want_locale || !want_locale[0]) return au_locate(x, &v->src, partial);
+    if (v->owner) {
+        size_t copies = 0;
+        const au_obj *o = au_find(x, v->owner, &copies);
+        for (size_t i = 0; o && i < copies; i++) {
+            if (o[i].type != 2) continue;
+            if (_stricmp(x->files[o[i].file].locale, want_locale) != 0) continue;
+            au_source ls;
+            au_cur sc = { au_body(x, &o[i]), o[i].len, 4, 0 };
+            au_read_source(&sc, &ls);
+            if (!sc.bad) {
+                const au_media *lm = au_locate_id(x, ls.wem, ls.stream, want_locale, partial);
+                if (!lm) lm = au_locate_id(x, ls.wem, ls.stream, NULL, partial);
+                if (lm) {
+                    if (resolved_wem) *resolved_wem = ls.wem;
+                    return lm;
+                }
+            }
+        }
     }
-    if (s->stream == 0) return bank ? bank : pack;
-    if (pack) return pack;
-    if (bank && s->stream == 1) *partial = 1;
-    return bank;
+    return au_locate_id(x, v->src.wem, v->src.stream, want_locale, partial);
+}
+
+/* Collects distinct non-empty locale names available for a variant (via sibling locale HIRC copies of owner
+ * or multiple media copies of the same WEM id), ordered by x->files order (English(US) first). */
+static int au_variant_locales(const au_index *x, const au_variant *v, const char **out_locs, int cap)
+{
+    int n = 0;
+    size_t copies = 0, lo = 0, hi = x->nmedia;
+    const au_obj *o = v->owner ? au_find(x, v->owner, &copies) : NULL;
+    for (size_t i = 0; o && i < copies && n < cap; i++) {
+        const char *loc = x->files[o[i].file].locale;
+        int dup = 0;
+        if (!loc[0]) continue;
+        for (int k = 0; k < n; k++) if (_stricmp(out_locs[k], loc) == 0) { dup = 1; break; }
+        if (!dup) out_locs[n++] = loc;
+    }
+    while (lo < hi) { size_t mid = (lo + hi) / 2; if (x->media[mid].id < v->src.wem) lo = mid + 1; else hi = mid; }
+    for (; lo < x->nmedia && x->media[lo].id == v->src.wem && n < cap; lo++) {
+        const char *loc = x->files[x->media[lo].file].locale;
+        int dup = 0;
+        if (!loc[0]) continue;
+        for (int k = 0; k < n; k++) if (_stricmp(out_locs[k], loc) == 0) { dup = 1; break; }
+        if (!dup) out_locs[n++] = loc;
+    }
+    return n;
 }
 
 static void au_node_json(sh_text_buf *out, const au_node *n)
@@ -975,6 +1095,9 @@ static int audio_info(const sh_asset_request *req, sh_text_buf *out, char *why, 
         const au_variant *v = &r->v[i];
         int partial = 0;
         const au_media *m = au_locate(job.x, &v->src, &partial);
+        const char *vlocs[AU_LOCALES_MAX];
+        int nvlocs = au_variant_locales(job.x, v, vlocs, (int)AU_LOCALES_MAX);
+        const char *mloc = (m && job.x->files[m->file].locale[0]) ? job.x->files[m->file].locale : NULL;
         if (i) sh_text_append(out, ",", 1);
         sh_text_append(out, "{", 1);
         sh_asset_json_key(out, "index", 0);     au_int(out, i);
@@ -987,10 +1110,26 @@ static int audio_info(const sh_asset_request *req, sh_text_buf *out, char *why, 
         sh_text_append(out, ",", 1);
         if (v->has_node) au_node_json(out, &v->node);
         else sh_text_append_str(out, "\"volume\":null,\"pitch\":null,\"loop\":null");
+        sh_asset_json_key(out, "locale", 1);    sh_asset_json_string(out, mloc);
+        sh_asset_json_key(out, "locales", 1);
+        sh_text_append(out, "[", 1);
+        for (int l = 0; l < nvlocs; l++) {
+            if (l) sh_text_append(out, ",", 1);
+            sh_asset_json_string(out, vlocs[l]);
+        }
+        sh_text_append(out, "]", 1);
         sh_text_append(out, "}", 1);
     }
     sh_text_append(out, "]", 1);
     au_decl_json(out, req);
+    sh_asset_json_key(out, "indexedFiles", 1); au_uint(out, job.x->nfiles);
+    sh_asset_json_key(out, "indexedLocales", 1);
+    sh_text_append(out, "[", 1);
+    for (unsigned l = 0; l < job.x->nlocales; l++) {
+        if (l) sh_text_append(out, ",", 1);
+        sh_asset_json_string(out, job.x->locales[l]);
+    }
+    sh_text_append(out, "]", 1);
     sh_text_append(out, "}", 1);
     au_end(&job);
     return 1;
@@ -1191,31 +1330,174 @@ static void au_plan_wav(uint64_t frames, uint32_t rate, int channels, int *out_c
     *out_frames = room;
 }
 
+/* Non-RIFF DIDX blob metadata (e.g. Wwise Convolution Reverb impulse responses or FX plugin state). */
+static void au_write_plugin_data(sh_text_buf *out, const uint8_t *bytes, size_t len)
+{
+    char hex[64] = {0}, summary[192] = {0};
+    size_t hlen = len < 16 ? len : 16;
+    size_t pos = 0;
+    int is_ir = 0;
+    float hf[4] = { 0, 0, 0, 0 };
+    for (size_t i = 0; i < hlen && pos + 3 < sizeof hex; i++) {
+        if (i) hex[pos++] = ' ';
+        _snprintf_s(hex + pos, sizeof hex - pos, _TRUNCATE, "%02x", bytes[i]);
+        pos += 2;
+    }
+    if (len >= 16 && (len % 4u) == 0) {
+        int all_finite = 1;
+        for (int i = 0; i < 4; i++) {
+            hf[i] = au_f32(au_le32(bytes + (size_t)i * 4u));
+            if (!isfinite(hf[i]) || fabsf(hf[i]) > 1e7f) { all_finite = 0; break; }
+        }
+        if (all_finite && hf[1] >= 20.0f && hf[1] <= 24000.0f && hf[2] > hf[1] && hf[2] <= 48000.0f) {
+            is_ir = 1;
+            _snprintf_s(summary, sizeof summary, _TRUNCATE,
+                        "Reverb impulse response (%zu bytes, %.0f-%.0f Hz band, %zu floats)",
+                        len, (double)hf[1], (double)hf[2], len / 4u);
+        }
+    }
+    if (!is_ir) {
+        _snprintf_s(summary, sizeof summary, _TRUNCATE, "Non-RIFF plugin data (%zu bytes, header %s)",
+                    len, hex[0] ? hex : "empty");
+    }
+    sh_asset_json_key(out, "pluginData", 1);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "kind", 0);          sh_asset_json_string(out, "plugin_data");
+    sh_asset_json_key(out, "subtype", 1);       sh_asset_json_string(out, is_ir ? "impulse_response" : "plugin_blob");
+    sh_asset_json_key(out, "bytes", 1);         au_uint(out, len);
+    sh_asset_json_key(out, "headerHex", 1);     sh_asset_json_string(out, hex);
+    sh_asset_json_key(out, "headerSummary", 1); sh_asset_json_string(out, summary);
+    if (is_ir) {
+        sh_asset_json_key(out, "headerFloats", 1);
+        sh_text_append(out, "[", 1);
+        for (int i = 0; i < 4; i++) { if (i) sh_text_append(out, ",", 1); au_num(out, hf[i], 4); }
+        sh_text_append(out, "]", 1);
+    }
+    sh_text_append(out, "}", 1);
+}
+
+/* Wwise Vorbis (0xFFFF) header metadata parsed from either an embedded fmt+0x18 block (fmt_len >= 0x42,
+ * Wwise v112+) or a standalone "vorb" chunk (0x28, 0x2A, 0x2C, 0x32, 0x34 bytes). */
+typedef struct au_vorbis_info {
+    int      valid;
+    uint32_t sample_count;
+    uint32_t mod_signal;
+    uint32_t setup_off;
+    uint32_t audio_off;
+    uint32_t uid;
+    uint32_t blocksize0;
+    uint32_t blocksize1;
+    int      has_granule;
+    int      has_first_granule;
+    uint32_t first_granule;
+    int      embedded;
+} au_vorbis_info;
+
+static void au_parse_vorbis(const uint8_t *fmt, size_t fmt_len, const uint8_t *vorb, size_t vorb_len,
+                            const uint8_t *data, size_t data_len, au_vorbis_info *vi)
+{
+    const uint8_t *v = NULL;
+    size_t vlen = 0;
+    uint8_t bs0 = 0, bs1 = 0;
+    memset(vi, 0, sizeof *vi);
+    if (vorb && vorb_len >= 0x28) {
+        v = vorb; vlen = vorb_len; vi->embedded = 0;
+    } else if (fmt && fmt_len >= 0x42) {
+        v = fmt + 0x18; vlen = fmt_len - 0x18; vi->embedded = 1;
+    } else {
+        return;
+    }
+    vi->valid = 1;
+    vi->sample_count = au_le32(v + 0x00);
+    if (vi->embedded || vlen == 0x2A) {
+        vi->mod_signal = au_le32(v + 0x04);
+        vi->setup_off  = au_le32(v + 0x10);
+        vi->audio_off  = au_le32(v + 0x14);
+        vi->uid        = au_le32(v + 0x24);
+        bs0 = v[0x28];
+        bs1 = v[0x29];
+        vi->has_granule = 0;
+    } else {
+        vi->setup_off  = au_le32(v + 0x18);
+        vi->audio_off  = au_le32(v + 0x1C);
+        vi->has_granule = 1;
+        if (vlen >= 0x32) {
+            vi->uid = au_le32(v + 0x28);
+            bs0 = v[0x2C];
+            bs1 = v[0x2D];
+        }
+        if (data && vi->audio_off + 6u <= data_len) {
+            vi->has_first_granule = 1;
+            vi->first_granule = au_le32(data + vi->audio_off + 2u);
+        }
+    }
+    if (bs0 >= 6 && bs0 <= 13) vi->blocksize0 = 1u << bs0;
+    if (bs1 >= 6 && bs1 <= 13) vi->blocksize1 = 1u << bs1;
+}
+
+static void au_write_vorbis_json(sh_text_buf *out, const au_vorbis_info *vi)
+{
+    sh_asset_json_key(out, "vorbis", 1);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "sampleCount", 0); au_uint(out, vi->sample_count);
+    sh_asset_json_key(out, "setupOffset", 1); au_uint(out, vi->setup_off);
+    sh_asset_json_key(out, "audioOffset", 1); au_uint(out, vi->audio_off);
+    sh_asset_json_key(out, "blocksize0", 1);  au_uint(out, vi->blocksize0);
+    sh_asset_json_key(out, "blocksize1", 1);  au_uint(out, vi->blocksize1);
+    sh_asset_json_key(out, "uid", 1);         au_uint(out, vi->uid);
+    sh_asset_json_key(out, "hasGranule", 1);  au_bool(out, vi->has_granule);
+    sh_asset_json_key(out, "embedded", 1);    au_bool(out, vi->embedded);
+    if (vi->has_first_granule) {
+        sh_asset_json_key(out, "firstGranule", 1); au_uint(out, vi->first_granule);
+    }
+    sh_text_append(out, "}", 1);
+}
+
 static int audio_waveform(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     au_job job;
-    long long variant = 0, buckets = AU_BUCKETS_DEFAULT;
-    const au_variant *v;
-    const au_media *m;
-    int partial = 0, ok = 0;
+    long long variant = 0, buckets = AU_BUCKETS_DEFAULT, direct_wem = -1;
+    char want_locale[64] = {0};
+    int has_direct_wem = 0;
+    const au_variant *v = NULL;
+    const au_media *m = NULL;
+    uint32_t wem_id = 0;
+    uint8_t stream_kind = 0;
+    int partial = 0, ok = 0, is_riff = 0;
     HANDLE h;
     uint8_t *bytes = NULL;
-    const uint8_t *fmt = NULL, *data = NULL;
-    size_t fmt_len = 0, data_len = 0;
+    const uint8_t *fmt = NULL, *data = NULL, *vorb = NULL;
+    size_t fmt_len = 0, data_len = 0, vorb_len = 0;
     uint16_t codec = 0, channels = 0, align = 0, bits = 0;
     uint32_t rate = 0, mask = 0;
+    au_vorbis_info vi;
     au_sink s;
     const char *why_not = NULL;
 
     sh_asset_arg_int(req, "variant", 0, AU_VARIANTS_MAX - 1, &variant);
     sh_asset_arg_int(req, "buckets", AU_BUCKETS_MIN, AU_BUCKETS_MAX, &buckets);
-    if (!au_begin(req, &job, why, why_cap)) return 0;
-    if (!job.r->found) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound names no event in the game's sound banks."); }
-    if (!job.r->count) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound's event plays no recorded audio."); }
-    if (variant >= job.r->count) { au_end(&job); return sh_asset_fail(why, why_cap, "That variant is not part of this sound."); }
-    v = &job.r->v[variant];
-    m = au_locate(job.x, &v->src, &partial);
-    if (!m) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound's audio is not in the game's sound files."); }
+    sh_asset_arg_string(req, "locale", want_locale, sizeof want_locale);
+    has_direct_wem = sh_asset_arg_int(req, "wemId", 1, 0xFFFFFFFFll, &direct_wem);
+    memset(&job, 0, sizeof job);
+    memset(&vi, 0, sizeof vi);
+    if (has_direct_wem) {
+        job.x = au_acquire(why, why_cap);
+        if (!job.x) return 0;
+        wem_id = (uint32_t)direct_wem;
+        m = au_locate_id(job.x, wem_id, 0, want_locale[0] ? want_locale : NULL, &partial);
+        if (!m && want_locale[0]) m = au_locate_id(job.x, wem_id, 0, NULL, &partial);
+        if (!m) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound's audio is not in the game's sound files."); }
+        stream_kind = m->packed ? 2 : 0;
+    } else {
+        if (!au_begin(req, &job, why, why_cap)) return 0;
+        if (!job.r->found) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound names no event in the game's sound banks."); }
+        if (!job.r->count) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound's event plays no recorded audio."); }
+        if (variant >= job.r->count) { au_end(&job); return sh_asset_fail(why, why_cap, "That variant is not part of this sound."); }
+        v = &job.r->v[variant];
+        m = au_locate_locale(job.x, v, want_locale[0] ? want_locale : NULL, &partial, &wem_id);
+        if (!m) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound's audio is not in the game's sound files."); }
+        stream_kind = v->src.stream;
+    }
     if (m->size > AU_MEDIA_MAX) { au_end(&job); return sh_asset_fail(why, why_cap, "This sound is too long to draw here."); }
     bytes = (uint8_t *)malloc(m->size);
     if (!bytes) { au_end(&job); return sh_asset_fail(why, why_cap, AU_WHY_NO_MEMORY); }
@@ -1224,13 +1506,15 @@ static int audio_waveform(const sh_asset_request *req, sh_text_buf *out, char *w
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     if (!ok) { free(bytes); au_end(&job); return sh_asset_fail(why, why_cap, "This sound could not be read from the game's files."); }
 
-    /* RIFF/WAVE: fmt and data, word-aligned chunks; a prefetch head may stop inside data. */
-    if (m->size >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WAVE", 4)) {
+    /* RIFF/WAVE: fmt, vorb and data, word-aligned chunks; a prefetch head may stop inside data. */
+    is_riff = (m->size >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WAVE", 4));
+    if (is_riff) {
         size_t at = 12;
         while (at + 8 <= m->size) {
             uint32_t len = au_le32(bytes + at + 4);
             size_t avail = m->size - at - 8;
             if (!memcmp(bytes + at, "fmt ", 4) && !fmt && len <= avail) { fmt = bytes + at + 8; fmt_len = len; }
+            else if (!memcmp(bytes + at, "vorb", 4) && !vorb && len <= avail) { vorb = bytes + at + 8; vorb_len = len; }
             else if (!memcmp(bytes + at, "data", 4) && !data) { data = bytes + at + 8; data_len = len <= avail ? len : avail; if (len > avail) partial = 1; break; }
             if (len > avail) break;
             at += 8 + (size_t)len + (len & 1u);
@@ -1240,27 +1524,45 @@ static int audio_waveform(const sh_asset_request *req, sh_text_buf *out, char *w
         codec = au_le16(fmt); channels = au_le16(fmt + 2); rate = au_le32(fmt + 4);
         align = au_le16(fmt + 12); bits = au_le16(fmt + 14);
         if (fmt_len >= 24 && au_le16(fmt + 16) >= 6) mask = au_le32(fmt + 20);
+        if (codec == 0xFFFF) au_parse_vorbis(fmt, fmt_len, vorb, vorb_len, data, data_len, &vi);
     }
     memset(&s, 0, sizeof s);
-    if (!fmt || !data) why_not = "This sound's audio could not be read.";
+    if (!is_riff) why_not = "This bank entry holds audio plugin or reverb impulse data, not a playable sound recording.";
+    else if (!fmt || !data) why_not = "This sound's audio could not be read.";
     else if (channels < 1 || channels > AU_CHANNELS_MAX || rate < 1000 || rate > 192000) why_not = "This sound uses a channel layout the Workbench cannot draw.";
     else if (codec == 0x0002 && (align != 36u * channels || bits != 4)) why_not = "This sound's audio could not be read.";
     else if (codec == 0x0001 && (bits != 16 || align != 2u * channels)) why_not = "This sound uses a format the Workbench cannot draw yet.";
+    else if (codec == 0xFFFF) why_not = "This sound uses Wwise Vorbis audio; its header metadata was read, but Vorbis waveform decoding is not built in yet.";
     else if (codec != 0x0002 && codec != 0x0001) why_not = "This sound uses a format the Workbench cannot draw yet.";
 
     sh_text_append(out, "{", 1);
     sh_asset_json_key(out, "variant", 0);      au_int(out, variant);
-    sh_asset_json_key(out, "variantTotal", 1); au_int(out, job.r->total);
-    au_event_json(out, job.x, job.event, job.r);
-    sh_asset_json_key(out, "wemId", 1);        au_uint(out, v->src.wem);
+    sh_asset_json_key(out, "variantTotal", 1); au_int(out, job.r ? job.r->total : 1);
+    if (job.r) au_event_json(out, job.x, job.event, job.r);
+    sh_asset_json_key(out, "wemId", 1);        au_uint(out, wem_id);
     sh_asset_json_key(out, "container", 1);    sh_asset_json_string(out, job.x->files[m->file].leaf);
-    sh_asset_json_key(out, "stream", 1);       sh_asset_json_string(out, au_stream_word(v->src.stream));
+    sh_asset_json_key(out, "locale", 1);
+    sh_asset_json_string(out, job.x->files[m->file].locale[0] ? job.x->files[m->file].locale : NULL);
+    sh_asset_json_key(out, "stream", 1);       sh_asset_json_string(out, au_stream_word(stream_kind));
     sh_asset_json_key(out, "bytes", 1);        au_uint(out, m->size);
+    sh_asset_json_key(out, "kind", 1);         sh_asset_json_string(out, is_riff ? "audio" : "plugin_data");
     sh_asset_json_key(out, "codec", 1);
-    sh_asset_json_string(out, codec == 0x0002 ? "Wwise IMA ADPCM" : codec == 0x0001 ? "PCM" : codec == 0xFFFF ? "Wwise Vorbis" : "Unknown");
+    sh_asset_json_string(out, !is_riff ? "Plugin / IR data"
+        : codec == 0x0002 ? "Wwise IMA ADPCM" : codec == 0x0001 ? "PCM" : codec == 0xFFFF ? "Wwise Vorbis" : "Unknown");
     sh_asset_json_key(out, "partial", 1);      au_bool(out, partial);
     if (why_not) {
         sh_asset_json_key(out, "decoded", 1);  au_bool(out, 0);
+        if (!is_riff) {
+            au_write_plugin_data(out, bytes, m->size);
+        } else if (codec == 0xFFFF && rate >= 1000 && rate <= 192000 && channels >= 1 && channels <= AU_CHANNELS_MAX) {
+            sh_asset_json_key(out, "sampleRate", 1); au_uint(out, rate);
+            sh_asset_json_key(out, "channels", 1);   au_uint(out, channels);
+            if (vi.valid && vi.sample_count > 0) {
+                sh_asset_json_key(out, "frames", 1);   au_uint(out, vi.sample_count);
+                sh_asset_json_key(out, "duration", 1); au_num(out, (double)vi.sample_count / (double)rate, 4);
+            }
+            if (vi.valid) au_write_vorbis_json(out, &vi);
+        }
         sh_asset_json_key(out, "why", 1);      sh_asset_json_string(out, why_not);
         sh_text_append(out, "}", 1);
         free(bytes); au_end(&job);

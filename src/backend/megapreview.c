@@ -2,6 +2,7 @@
  * then publish preview pixels. Installed files remain read-only. */
 
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 #include "host_image.h"
 #include "backend_log.h"
 #include "asset_export.h"   /* the exporter reads atlas-only materials through megapreview_extract */
+#include "bcn.h"            /* BC6H_UF16 decoder for unique .pages plane-4 payloads */
+#include "vt_channel.h"     /* bounded PBR channel reader for Material and FX Workbench stages */
 
 /* Mega2PageDecode, resolved through the shared signature database (signatures.c records its RVA
  * per renderer). Without it the atlas route is off; every other preview still runs. */
@@ -34,6 +37,16 @@ typedef void (*decode_fn)(const unsigned char *hdr, const unsigned char *payload
 /* Index cell layout: the mip chain concatenated, each level row-major, level 0 first. */
 static unsigned g_levelAxis[MAX_LEVELS];
 static unsigned g_levelBase[MAX_LEVELS];
+
+static void megapreview_levels(void)
+{
+    for (int L = 0, axis = SHARD_PAGES, base = 0; L < MAX_LEVELS; ++L) {
+        g_levelAxis[L] = (unsigned)axis;
+        g_levelBase[L] = (unsigned)base;
+        base += axis * axis;
+        axis /= 2;
+    }
+}
 
 typedef struct {
     const char *name;
@@ -350,6 +363,7 @@ int sh_mega2_decode_page(unsigned char *page, size_t size, unsigned char *out, u
  * or decode failed. `level`/`px`/`py` are in that level's page grid. */
 static int megapreview_decode_page(int level, unsigned px, unsigned py)
 {
+    if (!g_levelAxis[0]) megapreview_levels();
     unsigned axis = g_levelAxis[level];
     if (px >= axis * 4u || py >= axis * 4u) return 0;
 
@@ -376,25 +390,100 @@ static int megapreview_decode_page(int level, unsigned px, unsigned py)
     return rc == 1;
 }
 
-/* Read the 120x120 albedo core. If a page is absent, try coarser mips and
+/* Unpack one PBR channel (SH_VT_PLANE_*) from Mega2PageDecode's five 128x128 RGBA planes into a
+ * 128x128 RGBA8 buffer. When is_bc6h is set (unique .pages with hdr[0x0E] & 0x80), out5 plane 0
+ * already holds the decoded BC6H RGB and planes 1..2 are absent. */
+static void megapreview_unpack_channel_128(const unsigned char *out5, int plane, int is_bc6h,
+                                           unsigned char *dst128)
+{
+    const unsigned char *p0 = out5;
+    const unsigned char *p1 = out5 + (size_t)PAGE_FULL * PAGE_FULL * 4u;
+    const unsigned char *p2 = out5 + (size_t)2u * PAGE_FULL * PAGE_FULL * 4u;
+    const size_t n = (size_t)PAGE_FULL * PAGE_FULL;
+    for (size_t i = 0; i < n; ++i) {
+        size_t o = i * 4u;
+        unsigned char *d = dst128 + o;
+        if (plane == SH_VT_PLANE_ALBEDO) {
+            d[0] = p0[o]; d[1] = p0[o + 1]; d[2] = p0[o + 2]; d[3] = 0xFF;
+        } else if (plane == SH_VT_PLANE_NORMAL) {
+            if (is_bc6h) {
+                d[0] = 128; d[1] = 128; d[2] = 255; d[3] = 0xFF;
+            } else {
+                unsigned char nx = p0[o + 3], ny = p1[o + 3];
+                float fx = (float)nx * (2.0f / 255.0f) - 1.0f;
+                float fy = (float)ny * (2.0f / 255.0f) - 1.0f;
+                float z2 = 1.0f - fx * fx - fy * fy;
+                float fz = z2 > 0.0f ? sqrtf(z2) : 0.0f;
+                int nz = (int)(fz * 127.5f + 127.5f + 0.5f);
+                if (nz < 0) nz = 0; else if (nz > 255) nz = 255;
+                d[0] = nx; d[1] = ny; d[2] = (unsigned char)nz; d[3] = 0xFF;
+            }
+        } else if (plane == SH_VT_PLANE_SPECULAR) {
+            if (is_bc6h) { d[0] = d[1] = d[2] = 0; d[3] = 0xFF; }
+            else { d[0] = p1[o]; d[1] = p1[o + 1]; d[2] = p1[o + 2]; d[3] = 0xFF; }
+        } else if (plane == SH_VT_PLANE_SMOOTHNESS) {
+            unsigned char s = is_bc6h ? 0u : p2[o + 3];
+            d[0] = d[1] = d[2] = s; d[3] = 0xFF;
+        } else if (plane == SH_VT_PLANE_EMISSIVE) {
+            unsigned char e = is_bc6h ? 0u : p2[o];
+            d[0] = d[1] = d[2] = e; d[3] = 0xFF;
+        } else {
+            d[0] = p0[o]; d[1] = p0[o + 1]; d[2] = p0[o + 2]; d[3] = 0xFF;
+        }
+    }
+}
+
+/* Extract the 120x120 core of one PBR channel from g_out. */
+static void megapreview_unpack_core_120(const unsigned char *out5, int plane, unsigned char *dst120)
+{
+    const unsigned char *p0 = out5;
+    const unsigned char *p1 = out5 + (size_t)PAGE_FULL * PAGE_FULL * 4u;
+    const unsigned char *p2 = out5 + (size_t)2u * PAGE_FULL * PAGE_FULL * 4u;
+    for (unsigned row = 0; row < PAGE_CORE; ++row) {
+        size_t srow = ((size_t)(row + PAGE_BORDER) * PAGE_FULL + PAGE_BORDER) * 4u;
+        unsigned char *drow = dst120 + (size_t)row * PAGE_CORE * 4u;
+        for (unsigned col = 0; col < PAGE_CORE; ++col) {
+            size_t o = srow + (size_t)col * 4u;
+            unsigned char *d = drow + (size_t)col * 4u;
+            if (plane == SH_VT_PLANE_ALBEDO) {
+                d[0] = p0[o]; d[1] = p0[o + 1]; d[2] = p0[o + 2]; d[3] = 0xFF;
+            } else if (plane == SH_VT_PLANE_NORMAL) {
+                unsigned char nx = p0[o + 3], ny = p1[o + 3];
+                float fx = (float)nx * (2.0f / 255.0f) - 1.0f;
+                float fy = (float)ny * (2.0f / 255.0f) - 1.0f;
+                float z2 = 1.0f - fx * fx - fy * fy;
+                float fz = z2 > 0.0f ? sqrtf(z2) : 0.0f;
+                int nz = (int)(fz * 127.5f + 127.5f + 0.5f);
+                if (nz < 0) nz = 0; else if (nz > 255) nz = 255;
+                d[0] = nx; d[1] = ny; d[2] = (unsigned char)nz; d[3] = 0xFF;
+            } else if (plane == SH_VT_PLANE_SPECULAR) {
+                d[0] = p1[o]; d[1] = p1[o + 1]; d[2] = p1[o + 2]; d[3] = 0xFF;
+            } else if (plane == SH_VT_PLANE_SMOOTHNESS) {
+                d[0] = d[1] = d[2] = p2[o + 3]; d[3] = 0xFF;
+            } else if (plane == SH_VT_PLANE_EMISSIVE) {
+                d[0] = d[1] = d[2] = p2[o]; d[3] = 0xFF;
+            } else {
+                d[0] = p0[o]; d[1] = p0[o + 1]; d[2] = p0[o + 2]; d[3] = 0xFF;
+            }
+        }
+    }
+}
+
+/* Read the 120x120 core for PBR channel `plane`. If a page is absent, try coarser mips and
  * upscale the corresponding parent quadrant.
  */
-static int megapreview_page_core(int level, unsigned px, unsigned py, unsigned char *dst)
+static int megapreview_page_core_plane(int level, unsigned px, unsigned py, int plane, unsigned char *dst)
 {
     if (level >= MAX_LEVELS) return 0;
 
     if (megapreview_decode_page(level, px, py)) {
-        for (unsigned row = 0; row < PAGE_CORE; ++row) {
-            const unsigned char *src =
-                g_out + ((size_t)(row + PAGE_BORDER) * PAGE_FULL + PAGE_BORDER) * 4;
-            memcpy(dst + (size_t)row * PAGE_CORE * 4, src, PAGE_CORE * 4);
-        }
+        megapreview_unpack_core_120(g_out, plane, dst);
         return 1;
     }
 
     unsigned char *parent = g_levelTmp[level];
     if (!parent) return 0;
-    if (!megapreview_page_core(level + 1, px / 2, py / 2, parent)) return 0;
+    if (!megapreview_page_core_plane(level + 1, px / 2, py / 2, plane, parent)) return 0;
 
     /* Point-sample the parent's quadrant: 60x60 -> 120x120, each source pixel becoming a 2x2 block. */
     unsigned qx = (px & 1u) * (PAGE_CORE / 2), qy = (py & 1u) * (PAGE_CORE / 2);
@@ -405,6 +494,11 @@ static int megapreview_page_core(int level, unsigned px, unsigned py, unsigned c
             memcpy(out + (size_t)col * 4, src + (size_t)(col / 2) * 4, 4);
     }
     return 1;
+}
+
+static int megapreview_page_core(int level, unsigned px, unsigned py, unsigned char *dst)
+{
+    return megapreview_page_core_plane(level, px, py, SH_VT_PLANE_ALBEDO, dst);
 }
 
 
@@ -505,12 +599,14 @@ static int megapreview_produce(const char *name, unsigned long generation)
 /* The material's whole rectangle at the finest mip whose longer side fits max_edge, page by page (pages a level
  * does not store fall back to their parent, as the preview does), cropped to the rectangle. Holds the producer
  * lock; runs on a thread with the decoder's 8 MB stack (megapreview_extract). */
-typedef struct { const char *name; unsigned max_edge; unsigned char *rgba; unsigned w, h; int result; } extract_job;
+typedef struct { const char *name; int plane; unsigned max_edge; unsigned char *rgba; unsigned w, h; int rect[4]; int result; } extract_job;
 
 static void megapreview_extract_locked(extract_job *job)
 {
     const vmtr_rect *r = megapreview_find(job->name);
     if (!r || !r->w || !r->h) { job->result = 0; return; }
+    job->rect[0] = (int)r->x; job->rect[1] = (int)r->y;
+    job->rect[2] = (int)r->w; job->rect[3] = (int)r->h;
     job->result = -1;
     int level = 0;
     while (level + 1 < MAX_LEVELS && ((r->w >> level) > job->max_edge || (r->h >> level) > job->max_edge)) level++;
@@ -525,7 +621,7 @@ static void megapreview_extract_locked(extract_job *job)
     unsigned got = 0;
     for (unsigned j = 0; j < ny; ++j)
         for (unsigned i = 0; i < nx; ++i) {
-            if (!megapreview_page_core(level, px0 + i, py0 + j, tile)) continue;
+            if (!megapreview_page_core_plane(level, px0 + i, py0 + j, job->plane, tile)) continue;
             for (unsigned p = 3; p < PAGE_CORE * PAGE_CORE * 4; p += 4) tile[p] = 0xFF;
             for (unsigned row = 0; row < PAGE_CORE; ++row)
                 memcpy(canvas + (((size_t)(j * PAGE_CORE + row) * (size_t)cw) + (size_t)i * PAGE_CORE) * 4,
@@ -547,8 +643,8 @@ static void megapreview_extract_locked(extract_job *job)
     free(canvas);
     job->rgba = crop; job->w = sw; job->h = sh; job->result = 1;
     char line[360];
-    _snprintf_s(line, sizeof line, _TRUNCATE, "megapreview: exported '%s' %ux%u px at mip L%d from %u of %u page(s)",
-                job->name, sw, sh, level, got, nx * ny);
+    _snprintf_s(line, sizeof line, _TRUNCATE, "megapreview: exported '%s' plane %d %ux%u px at mip L%d from %u of %u page(s)",
+                job->name, job->plane, sw, sh, level, got, nx * ny);
     backend_log(line);
 }
 
@@ -817,8 +913,8 @@ static int pages_read_node_hdr(pages_file_t *pf, int lv, unsigned px, unsigned p
     return 1;
 }
 
-static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
-                                    int plane, unsigned char *dst_full)
+static int pages_decode_tile_ex_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
+                                       int plane, int unpack_pbr, unsigned char *dst_full)
 {
     if (!pf || !pf->f || !dst_full || target_lv < 0 || (unsigned)target_lv >= pf->num_levels) return 0;
     unsigned grid = pf->pages_wide >> target_lv;
@@ -857,6 +953,7 @@ static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px
 
     unsigned long long pay_off = best_off + PAGES_NODE_BYTES;
     unsigned long long pay_sz  = best_sz - PAGES_NODE_BYTES;
+    int is_bc6h = 0;
     if (best_fmt == 4u) {
         if (pay_sz < 17u || pay_sz > PAGE_MAX) return 0;
         if (_fseeki64(pf->f, (long long)pay_off, SEEK_SET) != 0 ||
@@ -870,6 +967,13 @@ static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px
             backend_log(line);
         }
         if (rc != 1) return 0;
+        /* Unique .pages files with hdr[0x0E] bit 7 set (e.g. 0xF3) decode stream 3 into 0x4000 bytes
+         * of 128x128 BC6H_UF16 at g_out + 0x40000 while leaving planes 0..3 zeroed. Decode it into
+         * plane 0 (0x00000..0x0FFFF, non-overlapping with +0x40000) so exact and ancestor paths work. */
+        if ((g_page[0x0E] & 0x80u) != 0u) {
+            is_bc6h = 1;
+            if (!bcn_decode(22u, g_out + 0x40000u, 0x4000u, PAGE_FULL, PAGE_FULL, g_out)) return 0;
+        }
     } else if (best_fmt == 1u) {
         if (pay_sz < OUT_SIZE) return 0;
         if (_fseeki64(pf->f, (long long)pay_off, SEEK_SET) != 0 ||
@@ -879,7 +983,17 @@ static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px
     }
 
     if (plane < 0 || plane > 4) plane = 0;
+    unsigned char *unpacked = NULL;
     const unsigned char *src = g_out + (size_t)plane * (PAGE_FULL * PAGE_FULL * 4u);
+    if (unpack_pbr) {
+        unpacked = (unsigned char *)malloc((size_t)PAGE_FULL * PAGE_FULL * 4u);
+        if (!unpacked) return 0;
+        megapreview_unpack_channel_128(g_out, plane, is_bc6h, unpacked);
+        src = unpacked;
+    } else if (is_bc6h && plane == 4) {
+        src = g_out;
+    }
+
     if (best_lv == target_lv) {
         memcpy(dst_full, src, PAGE_FULL * PAGE_FULL * 4u);
     } else {
@@ -899,10 +1013,17 @@ static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px
             }
         }
     }
-    if (plane == 0) {
+    free(unpacked);
+    if (plane == 0 || unpack_pbr) {
         for (size_t p = 3; p < PAGE_FULL * PAGE_FULL * 4u; p += 4) dst_full[p] = 0xFF;
     }
     return 1;
+}
+
+static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
+                                    int plane, unsigned char *dst_full)
+{
+    return pages_decode_tile_ex_locked(pf, target_lv, px, py, plane, 0, dst_full);
 }
 
 typedef struct {
@@ -968,6 +1089,152 @@ static int megapreview_read_pages(const char *stem, int level, const uint32_t *p
     CloseHandle(t);
     if (out_info && job.decoded >= 0) *out_info = job.info;
     return job.decoded;
+}
+
+/* ---- Bounded PBR channel reader for Material and FX Workbench stages (vt_channel.h) ---- */
+
+typedef struct {
+    const char         *material;
+    const char         *pages_stem;
+    int                 plane;
+    unsigned            max_edge;
+    unsigned char      *rgba;
+    unsigned            w, h;
+    sh_vt_channel_info  info;
+    int                 result;
+} vt_channel_job;
+
+static void megapreview_vt_pages_locked(vt_channel_job *job)
+{
+    pages_file_t *pf = pages_open_locked(job->pages_stem);
+    if (!pf) { job->result = 0; return; }
+    job->info.available = 1;
+    job->info.is_pages = 1;
+    job->info.rect[0] = 0; job->info.rect[1] = 0;
+    job->info.rect[2] = (int)(pf->pages_wide * PAGE_CORE);
+    job->info.rect[3] = (int)(pf->pages_wide * PAGE_CORE);
+    job->result = -1;
+
+    int level = (int)pf->num_levels - 1;
+    unsigned grid = 1u;
+    while (level > 0 && grid * 2u <= 4u && (grid * 2u * PAGE_CORE) <= job->max_edge) {
+        level--;
+        grid *= 2u;
+    }
+    unsigned cw = grid * PAGE_CORE, ch = grid * PAGE_CORE;
+    unsigned char *canvas = (unsigned char *)calloc((size_t)cw * ch, 4u);
+    unsigned char *tile = (unsigned char *)malloc((size_t)PAGE_FULL * PAGE_FULL * 4u);
+    if (!canvas || !tile) { free(canvas); free(tile); return; }
+
+    int got = 0;
+    for (unsigned j = 0; j < grid; ++j) {
+        for (unsigned i = 0; i < grid; ++i) {
+            if (!pages_decode_tile_ex_locked(pf, level, i, j, job->plane, 1, tile)) continue;
+            for (unsigned row = 0; row < PAGE_CORE; ++row) {
+                const unsigned char *src = tile + ((size_t)(row + PAGE_BORDER) * PAGE_FULL + PAGE_BORDER) * 4u;
+                memcpy(canvas + (((size_t)(j * PAGE_CORE + row) * cw) + i * PAGE_CORE) * 4u,
+                       src, PAGE_CORE * 4u);
+            }
+            got++;
+        }
+    }
+    free(tile);
+    if (!got) { free(canvas); return; }
+    job->rgba = canvas;
+    job->w = cw;
+    job->h = ch;
+    job->result = 1;
+}
+
+static DWORD WINAPI megapreview_vt_channel_thread(LPVOID arg)
+{
+    vt_channel_job *job = (vt_channel_job *)arg;
+    AcquireSRWLockExclusive(&g_lock);
+    if (!g_atlas || !megapreview_alloc_scratch()) {
+        job->result = 0;
+    } else if (job->pages_stem && job->pages_stem[0]) {
+        megapreview_vt_pages_locked(job);
+    } else if (job->material && job->material[0] && megapreview_load_rects()) {
+        extract_job ej;
+        memset(&ej, 0, sizeof ej);
+        ej.name = job->material;
+        ej.plane = job->plane;
+        ej.max_edge = job->max_edge;
+        megapreview_extract_locked(&ej);
+        job->result = ej.result;
+        if (ej.result == 1) {
+            job->rgba = ej.rgba;
+            job->w = ej.w;
+            job->h = ej.h;
+            job->info.available = 1;
+            job->info.is_pages = 0;
+            memcpy(job->info.rect, ej.rect, sizeof job->info.rect);
+        }
+    } else {
+        job->result = 0;
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return 0;
+}
+
+static int megapreview_read_vt_channel(const char *material, const char *pages_stem, int plane,
+                                       unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h,
+                                       sh_vt_channel_info *out_info)
+{
+    if (out_info) memset(out_info, 0, sizeof *out_info);
+    if (rgba) *rgba = NULL;
+    if (w) *w = 0;
+    if (h) *h = 0;
+    if (!g_atlas || plane < 0 || plane > 4) return 0;
+
+    if (!rgba) {
+        int ok = 0;
+        AcquireSRWLockExclusive(&g_lock);
+        if (pages_stem && pages_stem[0]) {
+            pages_file_t *pf = pages_open_locked(pages_stem);
+            if (pf) {
+                ok = 1;
+                if (out_info) {
+                    out_info->available = 1;
+                    out_info->is_pages = 1;
+                    out_info->rect[2] = (int)(pf->pages_wide * PAGE_CORE);
+                    out_info->rect[3] = (int)(pf->pages_wide * PAGE_CORE);
+                }
+            }
+        } else if (material && material[0] && megapreview_load_rects()) {
+            const vmtr_rect *r = megapreview_find(material);
+            if (r && r->w && r->h) {
+                ok = 1;
+                if (out_info) {
+                    out_info->available = 1;
+                    out_info->is_pages = 0;
+                    out_info->rect[0] = (int)r->x; out_info->rect[1] = (int)r->y;
+                    out_info->rect[2] = (int)r->w; out_info->rect[3] = (int)r->h;
+                }
+            }
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+        return ok;
+    }
+
+    vt_channel_job job;
+    memset(&job, 0, sizeof job);
+    job.material = material;
+    job.pages_stem = pages_stem;
+    job.plane = plane;
+    job.max_edge = max_edge ? max_edge : 512u;
+    HANDLE t = CreateThread(NULL, 8u << 20, megapreview_vt_channel_thread, &job,
+                            STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return -1;
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+    if (job.result == 1) {
+        *rgba = job.rgba;
+        if (w) *w = job.w;
+        if (h) *h = job.h;
+        if (out_info) *out_info = job.info;
+    }
+    return job.result;
 }
 
 static int megapreview_produce_pages(const char *name, const char *stem, unsigned long generation)
@@ -1078,16 +1345,6 @@ void sh_megapreview_wake(void)
     if (g_requestEvent) SetEvent(g_requestEvent);
 }
 
-static void megapreview_levels(void)
-{
-    for (int L = 0, axis = SHARD_PAGES, base = 0; L < MAX_LEVELS; ++L) {
-        g_levelAxis[L] = (unsigned)axis;
-        g_levelBase[L] = (unsigned)base;
-        base += axis * axis;
-        axis /= 2;
-    }
-}
-
 int sh_megapreview_install(const sig_result *results, size_t n, const uint8_t *module_base)
 {
     (void)module_base;
@@ -1121,6 +1378,7 @@ int sh_megapreview_install(const sig_result *results, size_t n, const uint8_t *m
     if (g_atlas) {
         sh_asset_export_set_vt_reader(megapreview_extract);
         sh_asset_model_set_pages_reader(megapreview_read_pages);
+        sh_vt_channel_set_reader(megapreview_read_vt_channel);
     }
     backend_log(g_atlas ? "megapreview: preview worker started, atlas route on"
                         : "megapreview: preview worker started, atlas route off");

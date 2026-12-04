@@ -318,8 +318,18 @@
       a.baseNote = (e.data.codec || v.codec || '') + (e.data.bytes ? ', ' + assetsWorkbench.formatBytes(e.data.bytes) : '')
         + (e.data.wavSeconds + 0.01 < e.data.duration ? '; the preview holds the first ' + secs(e.data.wavSeconds) : '');
     } else {
-      message(ctx, 'No waveform for this variant', (e.data.why || 'It could not be decoded.') + ' Use Play in game to hear it.');
-      a.baseNote = '';
+      if (e.data.kind === 'plugin_data' && e.data.pluginData) {
+        message(ctx, 'Plugin / impulse data', e.data.why || 'This bank entry holds plugin data, not a playable sound recording.');
+        a.baseNote = e.data.pluginData.headerSummary || '';
+      } else {
+        message(ctx, 'No waveform for this variant', (e.data.why || 'It could not be decoded.') + ' Use Play in game to hear it.');
+        if (e.data.sampleRate && e.data.channels) {
+          a.baseNote = (e.data.codec || '') + ', ' + rateWord(e.data.sampleRate) + ', ' + channelWord(e.data.channels).toLowerCase()
+            + (e.data.duration ? ', ' + secs(e.data.duration) : '');
+        } else {
+          a.baseNote = '';
+        }
+      }
     }
     if (a.mode !== 'native') note(ctx, '');
     if (ui.badge) ui.badge.textContent = badgeText(a);
@@ -763,8 +773,14 @@
     }
     if (v) {
       var media = [v.codec, v.stream === 'bank' ? 'in the bank' : v.stream, v.container].filter(Boolean).join(', ');
-      if (e && e.data.decoded) media += '; ' + rateWord(e.data.sampleRate) + ', ' + channelWord(e.data.channels).toLowerCase();
+      if (e && (e.data.decoded || (e.data.sampleRate && e.data.channels)))
+        media += '; ' + rateWord(e.data.sampleRate) + ', ' + channelWord(e.data.channels).toLowerCase();
       row(dl, 'Media', media);
+      if (v.locales && v.locales.length > 1) row(dl, 'Locales', v.locales.join(', '));
+      else if (v.locale) row(dl, 'Locale', v.locale);
+    }
+    if (e && e.data && e.data.pluginData && e.data.pluginData.headerSummary) {
+      row(dl, 'Plugin data', e.data.pluginData.headerSummary);
     }
     meta.appendChild(dl);
     if (info.decl && info.decl.text) {

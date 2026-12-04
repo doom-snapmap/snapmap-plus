@@ -424,6 +424,24 @@ req = sent[sent.length - 1];
 wb.dispatch({kind: 'assetResult', id: req.id, op: 'inspect', ok: false, error: 'The game\'s sound banks could not be found.'});
 assert(hosts.canvas.find('ab-audio-msg').textContent.includes('could not be found. Use Play in game'));
 assert.equal(getNativeBtn().disabled, false, 'the game audition stays available');
+
+/* ---- plugin/impulse data and multi-locale metadata ---- */
+wb.show(Object.assign({}, SEL, {path: 'play_ir'}));
+req = sent[sent.length - 1];
+wb.dispatch({kind: 'assetResult', id: req.id, op: 'inspect', ok: true,
+  data: Object.assign({}, INFO, {
+    variants: [{index: 0, wemId: 881213, codec: 'Wwise IMA ADPCM', stream: 'bank', container: 'English(US)/doom_vo.bnk',
+      bytes: 58660, partial: false, volume: null, pitch: null, loop: null,
+      locale: 'English(US)', locales: ['English(US)', 'French(France)']}],
+    variantTotal: 1})});
+const irReq = sent[sent.length - 1];
+wb.dispatch({kind: 'assetResult', id: irReq.id, op: 'inspect', ok: true,
+  data: {variant: 0, kind: 'plugin_data', decoded: false, codec: 'Plugin / IR data',
+    pluginData: {kind: 'plugin_data', subtype: 'impulse_response', bytes: 58660, headerSummary: 'Reverb impulse response (58660 bytes, 800-8000 Hz band, 14665 floats)'},
+    why: 'This bank entry holds audio plugin or reverb impulse data, not a playable sound recording.'}});
+assert(hosts.canvas.find('ab-audio-msg').textContent.includes('Plugin / impulse data'));
+assert(hosts.insp.textContent.includes('English(US), French(France)'));
+assert(hosts.insp.textContent.includes('Reverb impulse response'));
 wb.show(null);
 
 console.log('asset_stage_audio_test.js: OK');

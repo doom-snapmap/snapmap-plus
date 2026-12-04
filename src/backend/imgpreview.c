@@ -32,6 +32,7 @@ typedef struct { const char *name; unsigned long long roff; unsigned usz, csz;
 static const struct { const char *type; unsigned len; unsigned char kind; const char *suffix; unsigned slen; } g_kinds[] = {
     KT("material",            SH_ASSET_MATERIAL),
     KT("image",               SH_ASSET_IMAGE),
+    KT("transsortatlas",      SH_ASSET_IMAGE),
     KS("model",               SH_ASSET_MODEL,      ".lwo"),
     KT("md6Def",              SH_ASSET_MODEL),
     KT("sound",               SH_ASSET_SOUND),
@@ -51,8 +52,10 @@ static const struct { const char *type; unsigned len; unsigned char kind; const 
     /* Animations and animWebs from both SnapMap and campaign gameresources. */
     KT("anim",                SH_ASSET_ANIMATION),
     KT("animWeb",             SH_ASSET_ANIMATION),
-    /* Only .bswf records from the mixed file type enter the browser, under their .swf names. */
+    /* .bswf records enter the browser under their .swf names; .bimage records (lightprobe cubemaps
+     * and UI atlases) enter Images so they are lookupable and previewable. */
     KS("file",                SH_ASSET_SWF,        ".bswf"),
+    KS("file",                SH_ASSET_IMAGE,      ".bimage"),
     /* Cooked MD6 geometry. An md6Def is the public logical model and names one of these rows through
      * its `mesh` field. Keep the row addressable by exact name, but never expose it as a browser kind. */
     KT("baseModel",           SH_IMGPREVIEW_BASEMODEL_KIND),
@@ -136,7 +139,7 @@ static int     g_soundLoaded;            /* optional Wwise union attempted */
 static int     g_vmtrLoaded;             /* optional decl-less material union attempted */
 static int    *g_byName;                 /* record indices sorted by (kind, name, index) */
 static wchar_t g_baseDir[32768];         /* <game>\base, held whole */
-/* Loose base\video .bik files, named video/<path>.bik, sorted case-insensitively; listed on first use. */
+/* Loose base\video .bik/.bk2 files, named video/<path>.bik|.bk2, sorted case-insensitively; listed on first use. */
 static char  **g_video;
 static int     g_videoCount;
 static int     g_videoLoaded;
@@ -1023,7 +1026,7 @@ static int imgpreview_load(void)
     return g_loaded > 0;
 }
 
-/* Videos are loose files, not archive rows: every .bik under base/video, listed once on first use. Bounded in
+/* Videos are loose files, not archive rows: every .bik/.bk2 under base/video, listed once on first use. Bounded in
  * depth and count so a damaged or unexpected tree cannot stall the catalog. */
 #define VIDEO_MAX_DEPTH 8
 #define VIDEO_MAX_FILES 20000
@@ -1066,7 +1069,8 @@ static void imgpreview_video_scan(const wchar_t *dir, const char *rel, int depth
             continue;
         }
         size_t n = strlen(name);
-        if (n > 4 && _stricmp(name + n - 4, ".bik") == 0) imgpreview_video_add(name);
+        if (n > 4 && (_stricmp(name + n - 4, ".bik") == 0 || _stricmp(name + n - 4, ".bk2") == 0))
+            imgpreview_video_add(name);
     } while (g_videoCount < VIDEO_MAX_FILES && FindNextFileW(h, &fd));
     FindClose(h);
 }
@@ -1164,9 +1168,9 @@ int sh_imgpreview_has(int kind, const char *name)
     return ok;
 }
 
-/* Images carry sampler-variant suffixes (`$nearest`, `$bc7`, `$borderclamp$alpha`), so an exact
- * miss falls back to the first record whose base name matches. */
-static const rec_t *find_image(const char *name)
+/* Images carry sampler-variant suffixes (`$nearest`, `$bc7`, `$borderclamp$alpha`), and transsortatlas
+ * rows omit a trailing `.tga`, so an exact miss falls back to variant suffixes and then without `.tga`. */
+static const rec_t *find_image_base(const char *name)
 {
     const rec_t *r = find_rec(name, SH_ASSET_IMAGE);
     if (r) return r;
@@ -1180,6 +1184,20 @@ static const rec_t *find_image(const char *name)
         if (c->name[n] == '$' && (!best || c < best)) best = c;
     }
     return best;
+}
+
+static const rec_t *find_image(const char *name)
+{
+    const rec_t *r = find_image_base(name);
+    if (r) return r;
+    size_t n = strlen(name);
+    if (n > 4 && n < 256 && _stricmp(name + n - 4, ".tga") == 0) {
+        char alt[256];
+        memcpy(alt, name, n - 4);
+        alt[n - 4] = '\0';
+        return find_image_base(alt);
+    }
+    return NULL;
 }
 
 /* Read a record's payload, inflating if needed. Caller frees. */
@@ -1315,27 +1333,56 @@ static int bim_read_mip(const unsigned char *bim, size_t blen, size_t at, bim_mi
     m->h = be32(bim + at + 0x0C);
     m->size = be32(bim + at + 0x10);
     m->data = at + BIM_MIP_HEAD;
-    return m->w && m->h && m->w <= 8192 && m->h <= 8192 && m->size <= blen - m->data;
+    return m->w && m->h && m->w <= 16384 && m->h <= 16384 && m->size <= blen - m->data;
 }
 
-/* Face 0 of the smallest mip still at least the preview size on its longer side, so a large image is not
+/* Face 0 of the smallest mip still at least `target` on its longer side, so a large image is not
  * decoded at full size. The walk follows face-0 records that are each the next level of the last. */
-static int bim_pick_mip(const unsigned char *bim, size_t blen, bim_mip *out)
+static int bim_pick_mip_target(const unsigned char *bim, size_t blen, unsigned target, bim_mip *out)
 {
     bim_mip m, next;
     if (!bim_read_mip(bim, blen, BIM_MIP0, &m) || m.level != 0 || m.face != 0) return 0;
     size_t at = m.data + m.size;
-    while ((m.w > MAX_PREVIEW || m.h > MAX_PREVIEW) && bim_read_mip(bim, blen, at, &next)) {
+    while ((m.w > target || m.h > target) && bim_read_mip(bim, blen, at, &next)) {
         at = next.data + next.size;
         if (next.face != 0) continue;
         unsigned w = m.w > 1 ? m.w / 2 : 1, h = m.h > 1 ? m.h / 2 : 1;
         if (next.level != m.level + 1 || next.w != w || next.h != h ||
-            (w < MAX_PREVIEW && h < MAX_PREVIEW))
+            (w < target && h < target))
             break;
         m = next;
     }
     *out = m;
     return 1;
+}
+
+static int bim_pick_mip(const unsigned char *bim, size_t blen, bim_mip *out)
+{
+    return bim_pick_mip_target(bim, blen, MAX_PREVIEW, out);
+}
+
+static int bim_is_cube(const unsigned char *bim, size_t blen)
+{
+    bim_mip m0, m1;
+    if (!bim_read_mip(bim, blen, BIM_MIP0, &m0) || m0.level != 0 || m0.face != 0) return 0;
+    return bim_read_mip(bim, blen, m0.data + m0.size, &m1) && m1.level == 0 && m1.face == 1;
+}
+
+static int bim_collect_cube_faces(const unsigned char *bim, size_t blen, unsigned level,
+                                  unsigned w, unsigned h, bim_mip faces[6])
+{
+    unsigned mask = 0;
+    bim_mip m;
+    size_t at = BIM_MIP0;
+    while (bim_read_mip(bim, blen, at, &m)) {
+        at = m.data + m.size;
+        if (m.level == level && m.face < 6u && m.w == w && m.h == h) {
+            faces[m.face] = m;
+            mask |= (1u << m.face);
+            if (mask == 0x3Fu) return 1;
+        }
+    }
+    return mask == 0x3Fu;
 }
 
 /* Plain reasons for an asset with no picture, as the Assets tab shows them. */
@@ -1351,7 +1398,7 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
     ULONGLONG started = GetTickCount64();
     int ok = SH_PREVIEW_FAILED;
     const char *reason = WHY_NO_RECORD;
-    unsigned char *decl = NULL, *bim = NULL, *rgba = NULL, *thumb = NULL;
+    unsigned char *decl = NULL, *bim = NULL, *rgba = NULL, *cross = NULL, *thumb = NULL;
     char img[256];
     const char *image_name = name;
     size_t blen = 0;
@@ -1386,23 +1433,50 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
     __try {
         if (!bim) __leave;
         bim_mip mip;
-        if (blen < 0x40 || memcmp(bim + 4, "\x07MIB", 4) != 0 || !bim_pick_mip(bim, blen, &mip)) {
+        int is_cube = (blen >= 0x40 && memcmp(bim + 4, "\x07MIB", 4) == 0) ? bim_is_cube(bim, blen) : 0;
+        if (blen < 0x40 || memcmp(bim + 4, "\x07MIB", 4) != 0 ||
+            !bim_pick_mip_target(bim, blen, is_cube ? (MAX_PREVIEW / 4u) : MAX_PREVIEW, &mip)) {
             reason = WHY_NOT_IMAGE; __leave;
         }
         unsigned fmt = le32(bim + 0x20), w = mip.w, h = mip.h;
 
         size_t need = bcn_rgba_size(w, h);
-        rgba = (unsigned char *)malloc(need);
+        rgba = need ? (unsigned char *)malloc(need) : NULL;
         if (!rgba) { reason = WHY_MEMORY; __leave; }
-        if (!bcn_decode(fmt, bim + mip.data, mip.size, w, h, rgba)) {
-            char l[300]; _snprintf_s(l,sizeof l,_TRUNCATE,
-                "imgpreview: '%s' uses format code %u, which the preview does not decode", name, fmt);
-            backend_log(l);
-            reason = WHY_FORMAT; __leave;
-        }
 
         unsigned pw = BCN_PAD(w);
-        unsigned dw = w, dh = h;
+        const unsigned char *src_px = rgba;
+        unsigned sw = w, sh = h, spitch = pw;
+        bim_mip cfaces[6];
+        if (is_cube && bim_collect_cube_faces(bim, blen, mip.level, w, h, cfaces)) {
+            /* Horizontal cross (4*w x 3*h): +Y top (col 1, row 0), -X/+Z/+X/-Z middle row, -Y bottom. */
+            static const unsigned cell[6][2] = { {2, 1}, {0, 1}, {1, 0}, {1, 2}, {1, 1}, {3, 1} };
+            unsigned cw = w * 4u, ch = h * 3u;
+            cross = (unsigned char *)calloc((size_t)cw * ch, 4u);
+            if (!cross) { reason = WHY_MEMORY; __leave; }
+            for (unsigned f = 0; f < 6u; ++f) {
+                if (!bcn_decode(fmt, bim + cfaces[f].data, cfaces[f].size, w, h, rgba)) {
+                    char l[300]; _snprintf_s(l, sizeof l, _TRUNCATE,
+                        "imgpreview: '%s' uses format code %u, which the preview does not decode", name, fmt);
+                    backend_log(l);
+                    reason = WHY_FORMAT; __leave;
+                }
+                unsigned ox = cell[f][0] * w, oy = cell[f][1] * h;
+                for (unsigned row = 0; row < h; ++row)
+                    memcpy(cross + ((size_t)(oy + row) * cw + ox) * 4u,
+                           rgba + (size_t)row * pw * 4u, (size_t)w * 4u);
+            }
+            src_px = cross; sw = cw; sh = ch; spitch = cw;
+        } else {
+            if (!bcn_decode(fmt, bim + mip.data, mip.size, w, h, rgba)) {
+                char l[300]; _snprintf_s(l,sizeof l,_TRUNCATE,
+                    "imgpreview: '%s' uses format code %u, which the preview does not decode", name, fmt);
+                backend_log(l);
+                reason = WHY_FORMAT; __leave;
+            }
+        }
+
+        unsigned dw = sw, dh = sh;
         if (dw > MAX_PREVIEW || dh > MAX_PREVIEW) {
             if (dw >= dh) { dh = dh * MAX_PREVIEW / dw; dw = MAX_PREVIEW; }
             else          { dw = dw * MAX_PREVIEW / dh; dh = MAX_PREVIEW; }
@@ -1410,7 +1484,7 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
         }
         thumb = (unsigned char *)malloc((size_t)dw * dh * 4);
         if (!thumb) { reason = WHY_MEMORY; __leave; }
-        downscale(rgba, w, h, pw, thumb, dw, dh);
+        downscale(src_px, sw, sh, spitch, thumb, dw, dh);
 
         ok = sh_preview_publish(generation, thumb, dw, dh);
         if (ok == SH_PREVIEW_FAILED) reason = WHY_MEMORY;
@@ -1418,11 +1492,11 @@ static int imgpreview_produce_kind(const char *name, unsigned long generation, i
         char l[400];
         _snprintf_s(l, sizeof l, _TRUNCATE,
             "imgpreview: '%s' -> image '%s' %ux%u fmt=%u -> %ux%u preview in %llu ms",
-            name, image_name, w, h, fmt, dw, dh,
+            name, image_name, sw, sh, fmt, dw, dh,
             (unsigned long long)(GetTickCount64() - started));
         backend_log(l);
     } __finally {
-        free(decl); free(bim); free(rgba); free(thumb);
+        free(decl); free(bim); free(rgba); free(cross); free(thumb);
     }
     if (ok == SH_PREVIEW_FAILED) {
         char l[400];

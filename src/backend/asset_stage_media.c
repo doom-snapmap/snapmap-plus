@@ -5,18 +5,22 @@
  *   icon      snapCustomIcon / snapTileImage / weaponReticle: the decl's fields, each icon material resolved to
  *             its image (decoded to a PNG data URI when the image is a file; "vt" when it lives only in the
  *             virtual texture, which the page's material preview draws), and the reticle style.
- *   font      a font record (idf+): header, every glyph's metrics and atlas rectangle, and the distance-field
- *             atlas fonts/<name>/<size>_df.tga as a grayscale PNG.
+ *   font      a font record (idf+ or idf*): header, every glyph's metrics and atlas rectangle, and the
+ *             distance-field atlas fonts/<name>/<size>_df.tga as a grayscale PNG.
  *   swf       a .bswf movie: header, dictionary census, edit-text defaults, fonts, images, instance names and
- *             frame labels; with {"draw":1} also every character's geometry and every sprite's placements.
+ *             frame labels; with {"draw":1} also every character's geometry (shapes, morphs, static/edit text,
+ *             fonts, images) and every sprite's placements including PlaceObject3 filters and morph ratios.
  *   swfatlas  the movie's atlas generated/swf/<stem>.bimage as a PNG.
- *   video     a base/video .bik header (Bink 1 or Bink 2) and the materials whose declarations play it.
+ *   video     a base/video .bik/.bk2 header (Bink 1 or Bink 2), paired materials, and an initial decoded poster
+ *             frame when bink2w64.dll is available.
+ *   video_frame decodes a requested frame (0..frames-1) of a .bik/.bk2 via bink2w64.dll to an RGBA PNG data URI.
  *
  * Formats, from the installed 13954591 archives and the native readers:
- *   font   "idf+", then big-endian s16 pointSize, ascender, descender, a fourth alignment word and the glyph
- *          count; count * 10 glyph bytes (u8 width, u8 height, s8 top, s8 left, u8 xSkip, pad, u16le s, u16le t)
- *          and count * 4 character codes (u32le). The SWF text renderer places a glyph at pen + left and
- *          baseline - top, and advances by xSkip (Vulkan 0x14161cf00; loader 0x1417c42e0).
+ *   font   "idf+" (14-byte header: big-endian s16 pointSize, ascender, descender, alignment word, glyph count)
+ *          or older "idf*" (12-byte header: pointSize, ascender, descender, glyph count); count * 10 glyph bytes
+ *          (u8 width, u8 height, s8 top, s8 left, u8 xSkip, pad, u16le s, u16le t) and count * 4 character codes
+ *          (u32le). The SWF text renderer places a glyph at pen + left and baseline - top, and advances by xSkip
+ *          (Vulkan 0x14161cf00; loader 0x1417c42e0).
  *   bswf   "BSW" + version, u32 timestamp, f32 frame width and height, u16 frame rate (8.8), u32 atlas width and
  *          height; the root sprite, then u32 dictionary count and records of kind 0 empty, 1 image, 2 shape,
  *          3 morph, 4 sprite, 5 font, 6 text, 7 edit text (big-endian; strings are u32le length + bytes).
@@ -33,6 +37,7 @@
 #include "asset_inspect.h"
 #include "asset_export.h"
 #include "bcn.h"
+#include "host_image.h"
 
 /* ---------------------------------------------------------------- JSON helpers */
 
@@ -355,6 +360,7 @@ static unsigned rd_le32(const unsigned char *p) { return (unsigned)p[3] << 24 | 
 static unsigned rd_be16(const unsigned char *p) { return (unsigned)p[0] << 8 | p[1]; }
 static unsigned rd_le16(const unsigned char *p) { return (unsigned)p[1] << 8 | p[0]; }
 static float rd_bef(const unsigned char *p) { unsigned v = rd_be32(p); float f; memcpy(&f, &v, 4); return f; }
+static float rd_lef(const unsigned char *p) { unsigned v = rd_le32(p); float f; memcpy(&f, &v, 4); return f; }
 
 #define BIM_FIRST   0x2Au
 #define BIM_HEAD    0x14u
@@ -393,22 +399,50 @@ static int bim_decode(const unsigned char *b, size_t n, unsigned max_side, bim_i
     img->fmt = fmt; img->w = pw; img->h = ph; img->mips = mips;
     const unsigned char *src = b + pick;
     size_t pixels = (size_t)pw * ph;
-    if (fmt == 10 || fmt == 11 || fmt == 23) {
-        size_t need = bcn_rgba_size(pw, ph);
-        unsigned char *pad = (unsigned char *)malloc(need);
+    /* Single-channel uncompressed images (font distance fields, L8/A8) stay 1-channel grayscale. */
+    if ((fmt == 4 || fmt == 5 || fmt == 7) && psize == pixels) {
+        img->channels = 1;
+        img->px = (unsigned char *)malloc(psize);
+        if (!img->px) return sh_asset_fail(why, why_cap, "There was not enough memory to show this image.");
+        memcpy(img->px, src, psize);
+        return 1;
+    }
+    /* Four-channel uncompressed RGBA8. */
+    if ((fmt == 0 || fmt == 3) && psize == pixels * 4) {
+        img->channels = 4;
+        img->px = (unsigned char *)malloc(psize);
+        if (!img->px) return sh_asset_fail(why, why_cap, "There was not enough memory to show this image.");
+        memcpy(img->px, src, psize);
+        return 1;
+    }
+    /* Two-channel uncompressed luminance + alpha (FMT_LUM8_ALPHA8 = 6): expand (L, A) -> (L, L, L, A). */
+    if (fmt == 6 && psize == pixels * 2) {
         img->px = (unsigned char *)malloc(pixels * 4);
-        if (!pad || !img->px) { free(pad); free(img->px); img->px = NULL; return sh_asset_fail(why, why_cap, "There was not enough memory to show this image."); }
-        if (!bcn_decode(fmt, src, psize, pw, ph, pad)) {
-            free(pad); free(img->px); img->px = NULL;
-            return sh_asset_fail(why, why_cap, "This image uses a format the Workbench cannot show yet.");
+        if (!img->px) return sh_asset_fail(why, why_cap, "There was not enough memory to show this image.");
+        for (size_t p = 0; p < pixels; p++) {
+            unsigned char l = src[p * 2], a = src[p * 2 + 1];
+            img->px[p * 4] = img->px[p * 4 + 1] = img->px[p * 4 + 2] = l;
+            img->px[p * 4 + 3] = a;
         }
-        unsigned padw = BCN_PAD(pw);
-        for (unsigned y = 0; y < ph; y++) memcpy(img->px + (size_t)y * pw * 4, pad + ((size_t)y * padw) * 4, (size_t)pw * 4);
-        free(pad);
         img->channels = 4;
         return 1;
     }
-    /* Uncompressed single-channel (font distance fields) or four-channel images, told apart by size. */
+    /* Route BCn (BC1=10, BC3=11, BC7=23, BC4=24) and any other format supported by bcn_decode(). */
+    {
+        size_t need = bcn_rgba_size(pw, ph);
+        unsigned char *pad = need ? (unsigned char *)malloc(need) : NULL;
+        if (pad && bcn_decode(fmt, src, psize, pw, ph, pad)) {
+            img->px = (unsigned char *)malloc(pixels * 4);
+            if (!img->px) { free(pad); return sh_asset_fail(why, why_cap, "There was not enough memory to show this image."); }
+            unsigned padw = BCN_PAD(pw);
+            for (unsigned y = 0; y < ph; y++) memcpy(img->px + (size_t)y * pw * 4, pad + ((size_t)y * padw) * 4, (size_t)pw * 4);
+            free(pad);
+            img->channels = 4;
+            return 1;
+        }
+        free(pad);
+    }
+    /* Fallback for raw single-channel or four-channel payloads whose format code is unlisted. */
     if (psize == pixels || psize == pixels * 4) {
         img->channels = psize == pixels ? 1 : 4;
         img->px = (unsigned char *)malloc(psize);
@@ -711,6 +745,7 @@ static int media_icon(const sh_asset_request *req, sh_text_buf *out, char *why, 
 
 /* ---------------------------------------------------------------- font */
 
+#define FONT_HEAD_OLD  12u
 #define FONT_HEAD      14u
 #define FONT_GLYPH     10u
 #define FONT_ATLAS_MAX 2048u
@@ -721,12 +756,16 @@ static int media_font(const sh_asset_request *req, sh_text_buf *out, char *why, 
     unsigned char *b = NULL;
     size_t n = 0;
     if (!sh_asset_read(req, 4u * 1024u * 1024u, &rec, &b, &n, why, why_cap)) return 0;
-    if (n < FONT_HEAD || memcmp(b, "idf", 3) != 0) { free(b); return sh_asset_fail(why, why_cap, "This font could not be read."); }
-    if (b[3] != '+') { free(b); return sh_asset_fail(why, why_cap, "This font uses an older format the game no longer reads."); }
-    int point = (short)rd_be16(b + 4), asc = (short)rd_be16(b + 6), desc = (short)rd_be16(b + 8), extra = (short)rd_be16(b + 10);
-    int count = (short)rd_be16(b + 12);
-    if (count < 0 || (size_t)count * 14u > n - FONT_HEAD) { free(b); return sh_asset_fail(why, why_cap, "This font could not be read."); }
-    const unsigned char *gl = b + FONT_HEAD, *codes = gl + (size_t)count * FONT_GLYPH;
+    if (n < FONT_HEAD_OLD || memcmp(b, "idf", 3) != 0) { free(b); return sh_asset_fail(why, why_cap, "This font could not be read."); }
+    if (b[3] != '+' && b[3] != '*') { free(b); return sh_asset_fail(why, why_cap, "This font uses an older format the game no longer reads."); }
+    int is_plus = (b[3] == '+');
+    size_t head = is_plus ? FONT_HEAD : FONT_HEAD_OLD;
+    if (n < head) { free(b); return sh_asset_fail(why, why_cap, "This font could not be read."); }
+    int point = (short)rd_be16(b + 4), asc = (short)rd_be16(b + 6), desc = (short)rd_be16(b + 8);
+    int extra = is_plus ? (short)rd_be16(b + 10) : 0;
+    int count = (short)rd_be16(b + (is_plus ? 12 : 10));
+    if (count < 0 || (size_t)count * 14u > n - head) { free(b); return sh_asset_fail(why, why_cap, "This font could not be read."); }
+    const unsigned char *gl = b + head, *codes = gl + (size_t)count * FONT_GLYPH;
 
     /* The loader's file stem: the font name with spaces and hyphens as underscores. */
     char stem[160];
@@ -999,12 +1038,23 @@ static unsigned b_u(bits_t *s, int k)
 static int b_s(bits_t *s, int k) { if (!k) return 0; unsigned v = b_u(s, k); if (k < 32 && (v & (1u << (k - 1)))) v |= ~0u << k; return (int)v; }
 static size_t b_align(bits_t *s) { s->pos = (s->pos + 7) & ~(size_t)7; return s->pos >> 3; }
 
+#define SWF_MAX_FILTERS 16u
+
 typedef struct {
-    int remove, move, has_char, has_matrix, has_cx, has_name, has_clip;
-    unsigned depth, ch, clip_depth, blend;
+    unsigned id;
+    unsigned char c[4], hc[4];
+    double bx, by, an, ds, st, dv, bi;
+    unsigned flags, mx, my;
+    float cm[20];
+} swf_filter;
+
+typedef struct {
+    int remove, move, has_char, has_matrix, has_cx, has_ratio, has_name, has_clip;
+    unsigned depth, ch, ratio, clip_depth, blend, nfilters;
     double m[6];          /* a, b, c, d, tx, ty in pixels: x' = a x + c y + tx, y' = b x + d y + ty */
     int cx[8];            /* multiply r g b a (256 = 1), add r g b a */
     const unsigned char *name; size_t name_len;
+    swf_filter filters[SWF_MAX_FILTERS];
 } swf_place;
 
 static size_t c_string(const unsigned char *d, size_t n, size_t at, const unsigned char **s, size_t *l)
@@ -1016,8 +1066,8 @@ static size_t c_string(const unsigned char *d, size_t n, size_t at, const unsign
     return e + 1;
 }
 
-/* Skips a PlaceObject3 filter list; returns the offset after it or (size_t)-1. */
-static size_t skip_filters(const unsigned char *d, size_t n, size_t at)
+/* Parses a PlaceObject3 filter list into p->filters; returns the offset after it or (size_t)-1. */
+static size_t parse_filters(const unsigned char *d, size_t n, size_t at, swf_place *p)
 {
     if (at >= n) return (size_t)-1;
     unsigned count = d[at++];
@@ -1025,27 +1075,92 @@ static size_t skip_filters(const unsigned char *d, size_t n, size_t at)
         if (at >= n) return (size_t)-1;
         unsigned id = d[at++];
         size_t k;
+        swf_filter flt;
+        memset(&flt, 0, sizeof flt);
+        flt.id = id;
         switch (id) {
-        case 0: k = 23; break;    /* drop shadow */
-        case 1: k = 9; break;     /* blur */
-        case 2: k = 15; break;    /* glow */
-        case 3: k = 27; break;    /* bevel */
+        case 0: {                 /* drop shadow (23 bytes) */
+            k = 23;
+            if (k > n - at) return (size_t)-1;
+            memcpy(flt.c, d + at, 4);
+            flt.bx = (double)(int)rd_le32(d + at + 4) / 65536.0;
+            flt.by = (double)(int)rd_le32(d + at + 8) / 65536.0;
+            flt.an = (double)(int)rd_le32(d + at + 12) / 65536.0;
+            flt.ds = (double)(int)rd_le32(d + at + 16) / 65536.0;
+            flt.st = (double)(short)rd_le16(d + at + 20) / 256.0;
+            flt.flags = d[at + 22];
+            break;
+        }
+        case 1: {                 /* blur (9 bytes) */
+            k = 9;
+            if (k > n - at) return (size_t)-1;
+            flt.bx = (double)(int)rd_le32(d + at) / 65536.0;
+            flt.by = (double)(int)rd_le32(d + at + 4) / 65536.0;
+            flt.flags = d[at + 8] >> 3;
+            break;
+        }
+        case 2: {                 /* glow (15 bytes) */
+            k = 15;
+            if (k > n - at) return (size_t)-1;
+            memcpy(flt.c, d + at, 4);
+            flt.bx = (double)(int)rd_le32(d + at + 4) / 65536.0;
+            flt.by = (double)(int)rd_le32(d + at + 8) / 65536.0;
+            flt.st = (double)(short)rd_le16(d + at + 12) / 256.0;
+            flt.flags = d[at + 14];
+            break;
+        }
+        case 3: {                 /* bevel (27 bytes) */
+            k = 27;
+            if (k > n - at) return (size_t)-1;
+            memcpy(flt.c, d + at, 4);
+            memcpy(flt.hc, d + at + 4, 4);
+            flt.bx = (double)(int)rd_le32(d + at + 8) / 65536.0;
+            flt.by = (double)(int)rd_le32(d + at + 12) / 65536.0;
+            flt.an = (double)(int)rd_le32(d + at + 16) / 65536.0;
+            flt.ds = (double)(int)rd_le32(d + at + 20) / 65536.0;
+            flt.st = (double)(short)rd_le16(d + at + 24) / 256.0;
+            flt.flags = d[at + 26];
+            break;
+        }
         case 4: case 7: {         /* gradient glow / bevel */
             if (at >= n) return (size_t)-1;
             unsigned colors = d[at++];
             k = (size_t)colors * 5 + 19;
+            if (k > n - at) return (size_t)-1;
+            /* Keep the strongest-alpha stop as the representative color for 2D canvas preview. */
+            unsigned best_a = 0;
+            for (unsigned ci = 0; ci < colors; ci++) {
+                const unsigned char *col = d + at + (size_t)ci * 4;
+                if (ci == 0 || col[3] >= best_a) { memcpy(flt.c, col, 4); best_a = col[3]; }
+            }
+            size_t tail = at + (size_t)colors * 5;
+            flt.bx = (double)(int)rd_le32(d + tail) / 65536.0;
+            flt.by = (double)(int)rd_le32(d + tail + 4) / 65536.0;
+            flt.an = (double)(int)rd_le32(d + tail + 8) / 65536.0;
+            flt.ds = (double)(int)rd_le32(d + tail + 12) / 65536.0;
+            flt.st = (double)(short)rd_le16(d + tail + 16) / 256.0;
+            flt.flags = d[tail + 18];
             break;
         }
         case 5: {                 /* convolution */
             if (at + 2 > n) return (size_t)-1;
-            k = 2 + 8 + (size_t)d[at] * d[at + 1] * 4 + 4 + 1;
+            flt.mx = d[at]; flt.my = d[at + 1];
+            k = 2 + 8 + (size_t)flt.mx * flt.my * 4 + 4 + 1;
+            if (k > n - at) return (size_t)-1;
+            flt.dv = rd_lef(d + at + 2);
+            flt.bi = rd_lef(d + at + 6);
             break;
         }
-        case 6: k = 80; break;    /* color matrix */
+        case 6: {                 /* color matrix (20 little-endian floats) */
+            k = 80;
+            if (k > n - at) return (size_t)-1;
+            for (int ci = 0; ci < 20; ci++) flt.cm[ci] = rd_lef(d + at + (size_t)ci * 4);
+            break;
+        }
         default: return (size_t)-1;
         }
-        if (k > n - at) return (size_t)-1;
         at += k;
+        if (p->nfilters < SWF_MAX_FILTERS) p->filters[p->nfilters++] = flt;
     }
     return at;
 }
@@ -1096,7 +1211,7 @@ static int decode_place(unsigned tag, const unsigned char *d, size_t n, swf_plac
         at = b_align(&s);
         p->has_cx = 1;
     }
-    if (f1 & 0x10) { if (at + 2 > n) return 0; at += 2; }
+    if (f1 & 0x10) { if (at + 2 > n) return 0; p->has_ratio = 1; p->ratio = rd_le16(d + at); at += 2; }
     if (f1 & 0x20) {
         at = c_string(d, n, at, &p->name, &p->name_len);
         if (at == (size_t)-1) return 0;
@@ -1104,7 +1219,7 @@ static int decode_place(unsigned tag, const unsigned char *d, size_t n, swf_plac
     }
     if (f1 & 0x40) { if (at + 2 > n) return 0; p->has_clip = 1; p->clip_depth = rd_le16(d + at); at += 2; }
     if (tag == 70) {
-        if (f2 & 0x01) { at = skip_filters(d, n, at); if (at == (size_t)-1) return 1; }
+        if (f2 & 0x01) { at = parse_filters(d, n, at, p); if (at == (size_t)-1) return 1; }
         if ((f2 & 0x02) && at < n) p->blend = d[at];
     }
     return 1;
@@ -1157,18 +1272,24 @@ static void j_color(sh_text_buf *out, const unsigned char *c)
     sh_text_append(out, "]", 1);
 }
 
-/* The vertex and index arrays of one fill or line draw. */
-static int j_tris(sh_text_buf *out, rd_t *r)
+/* The vertex and index arrays of one fill or line draw (including endVerts v2 for morph shapes). */
+static int j_tris(sh_text_buf *out, rd_t *r, int morph)
 {
     unsigned nv = 0, ne = 0, ni = 0;
     const unsigned char *v = r_array(r, 8, &nv);
-    r_array(r, 8, &ne);
+    const unsigned char *ve = r_array(r, 8, &ne);
     const unsigned char *ix = r_array(r, 2, &ni);
     if (r->bad) return 0;
     j_key(out, "v", 1);
     sh_text_append(out, "[", 1);
     for (unsigned i = 0; i < nv * 2; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(v + (size_t)i * 4)); }
     sh_text_append(out, "]", 1);
+    if (morph) {
+        j_key(out, "v2", 1);
+        sh_text_append(out, "[", 1);
+        for (unsigned i = 0; i < ne * 2; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(ve + (size_t)i * 4)); }
+        sh_text_append(out, "]", 1);
+    }
     j_key(out, "i", 1);
     sh_text_append(out, "[", 1);
     for (unsigned i = 0; i < ni; i++) {
@@ -1181,13 +1302,18 @@ static int j_tris(sh_text_buf *out, rd_t *r)
     return 1;
 }
 
-static int j_shape(sh_text_buf *out, const swf_entry *e)
+static int j_shape(sh_text_buf *out, const swf_entry *e, int simple)
 {
     rd_t r = { e->rec, e->len, 0, 0 };
     const unsigned char *bounds = r_take(&r, 32);
     if (!bounds) return 0;
-    sh_text_append_str(out, "{\"k\":\"shape\",\"b\":[");
+    int morph = (e->kind == 3);
+    sh_text_append_str(out, morph ? "{\"k\":\"morph\",\"b\":[" : "{\"k\":\"shape\",\"b\":[");
     for (int i = 0; i < 4; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(bounds + i * 4)); }
+    if (morph) {
+        sh_text_append_str(out, "],\"b2\":[");
+        for (int i = 0; i < 4; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(bounds + 16 + i * 4)); }
+    }
     sh_text_append_str(out, "],\"f\":[");
     unsigned fills = r_u32(&r);
     for (unsigned i = 0; i < fills && !r.bad; i++) {
@@ -1198,10 +1324,17 @@ static int j_shape(sh_text_buf *out, const swf_entry *e)
         j_key(out, "t", 0); j_int(out, st[0]);
         j_key(out, "s", 1); j_int(out, st[1]);
         j_key(out, "c", 1); j_color(out, st + 2);
+        if (morph) { j_key(out, "c2", 1); j_color(out, st + 6); }
         j_key(out, "m", 1);
         sh_text_append(out, "[", 1);
         for (int k = 0; k < 6; k++) { if (k) sh_text_append(out, ",", 1); j_num(out, rd_bef(st + 10 + k * 4)); }
         sh_text_append(out, "]", 1);
+        if (morph) {
+            j_key(out, "m2", 1);
+            sh_text_append(out, "[", 1);
+            for (int k = 0; k < 6; k++) { if (k) sh_text_append(out, ",", 1); j_num(out, rd_bef(st + 34 + k * 4)); }
+            sh_text_append(out, "]", 1);
+        }
         unsigned ng = r_u8(&r);
         const unsigned char *g = r_take(&r, (size_t)ng * 10);
         const unsigned char *tail = r_take(&r, 6);
@@ -1217,9 +1350,22 @@ static int j_shape(sh_text_buf *out, const swf_entry *e)
             sh_text_append(out, "]", 1);
         }
         sh_text_append(out, "]", 1);
+        if (morph) {
+            j_key(out, "gr2", 1);
+            sh_text_append(out, "[", 1);
+            for (unsigned k = 0; k < ng; k++) {
+                const unsigned char *q = g + (size_t)k * 10;
+                if (k) sh_text_append(out, ",", 1);
+                sh_text_append(out, "[", 1);
+                j_int(out, q[1]);
+                for (int c = 0; c < 4; c++) { sh_text_append(out, ",", 1); j_int(out, q[6 + c]); }
+                sh_text_append(out, "]", 1);
+            }
+            sh_text_append(out, "]", 1);
+        }
         j_key(out, "fp", 1); j_num(out, rd_bef(tail));
         j_key(out, "bm", 1); j_int(out, rd_be16(tail + 4));
-        if (!j_tris(out, &r)) return 0;
+        if (!j_tris(out, &r, morph)) return 0;
         sh_text_append(out, "}", 1);
     }
     sh_text_append_str(out, "],\"l\":[");
@@ -1227,24 +1373,112 @@ static int j_shape(sh_text_buf *out, const swf_entry *e)
     for (unsigned i = 0; i < lines && !r.bad; i++) {
         const unsigned char *ls = r_take(&r, 12);
         if (!ls) return 0;
+        if (simple) {
+            unsigned c;
+            r_array(&r, 8, &c); r_array(&r, 8, &c); r_array(&r, 2, &c);
+            continue;
+        }
         if (i) sh_text_append(out, ",", 1);
         sh_text_append(out, "{", 1);
         j_key(out, "w", 0); j_num(out, rd_be16(ls) / 20.0);
+        if (morph) { j_key(out, "w2", 1); j_num(out, rd_be16(ls + 2) / 20.0); }
         j_key(out, "c", 1); j_color(out, ls + 4);
-        if (!j_tris(out, &r)) return 0;
+        if (morph) { j_key(out, "c2", 1); j_color(out, ls + 8); }
+        if (!j_tris(out, &r, morph)) return 0;
         sh_text_append(out, "}", 1);
     }
     sh_text_append_str(out, "]}");
     return !r.bad;
 }
 
-static void j_sprite_draw(sh_text_buf *out, const swf_sprite *s)
+/* Static text (kind 6, idSWFText): 40-byte bounds+matrix, 15-byte text records, 8-byte glyph entries. */
+static int j_static_text(sh_text_buf *out, const swf_entry *e)
 {
+    rd_t r = { e->rec, e->len, 0, 0 };
+    const unsigned char *hd = r_take(&r, 40);
+    unsigned nr = 0, ng = 0;
+    const unsigned char *recs = r_array(&r, 15, &nr);
+    const unsigned char *glys = r_array(&r, 8, &ng);
+    if (!hd || r.bad) return 0;
+    sh_text_append_str(out, "{\"k\":\"text\",\"b\":[");
+    for (int i = 0; i < 4; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(hd + i * 4)); }
+    sh_text_append_str(out, "],\"m\":[");
+    for (int i = 0; i < 6; i++) { if (i) sh_text_append(out, ",", 1); j_num(out, rd_bef(hd + 16 + i * 4)); }
+    sh_text_append_str(out, "],\"r\":[");
+    for (unsigned i = 0; i < nr; i++) {
+        const unsigned char *q = recs + (size_t)i * 15;
+        if (i) sh_text_append(out, ",", 1);
+        sh_text_append(out, "[", 1);
+        j_int(out, rd_be16(q)); sh_text_append(out, ",", 1);
+        j_color(out, q + 2); sh_text_append(out, ",", 1);
+        j_num(out, (short)rd_be16(q + 6) / 20.0); sh_text_append(out, ",", 1);
+        j_num(out, (short)rd_be16(q + 8) / 20.0); sh_text_append(out, ",", 1);
+        j_num(out, rd_be16(q + 10) / 20.0); sh_text_append(out, ",", 1);
+        j_int(out, rd_be16(q + 12)); sh_text_append(out, ",", 1);
+        j_int(out, q[14]);
+        sh_text_append(out, "]", 1);
+    }
+    sh_text_append_str(out, "],\"g\":[");
+    for (unsigned i = 0; i < ng; i++) {
+        const unsigned char *g = glys + (size_t)i * 8;
+        if (i) sh_text_append(out, ",", 1);
+        sh_text_append(out, "[", 1);
+        j_int(out, rd_be32(g)); sh_text_append(out, ",", 1);
+        j_num(out, (int)rd_be32(g + 4) / 20.0);
+        sh_text_append(out, "]", 1);
+    }
+    sh_text_append_str(out, "]}");
+    return 1;
+}
+
+static void j_filters(sh_text_buf *out, const swf_filter *fl, unsigned nf)
+{
+    j_key(out, "fl", 1);
+    sh_text_append(out, "[", 1);
+    for (unsigned i = 0; i < nf; i++) {
+        const swf_filter *f = &fl[i];
+        if (i) sh_text_append(out, ",", 1);
+        sh_text_append(out, "{", 1);
+        j_key(out, "t", 0); j_int(out, f->id);
+        if (f->id == 0 || f->id == 2 || f->id == 3 || f->id == 4 || f->id == 7) {
+            j_key(out, "c", 1); j_color(out, f->c);
+            if (f->id == 3) { j_key(out, "hc", 1); j_color(out, f->hc); }
+            j_key(out, "bx", 1); j_num(out, f->bx);
+            j_key(out, "by", 1); j_num(out, f->by);
+            if (f->id != 2) {
+                j_key(out, "an", 1); j_num(out, f->an);
+                j_key(out, "ds", 1); j_num(out, f->ds);
+            }
+            j_key(out, "st", 1); j_num(out, f->st);
+            j_key(out, "f", 1); j_int(out, f->flags);
+        } else if (f->id == 1) {
+            j_key(out, "bx", 1); j_num(out, f->bx);
+            j_key(out, "by", 1); j_num(out, f->by);
+            j_key(out, "p", 1); j_int(out, f->flags);
+        } else if (f->id == 5) {
+            j_key(out, "mx", 1); j_int(out, f->mx);
+            j_key(out, "my", 1); j_int(out, f->my);
+            j_key(out, "dv", 1); j_num(out, f->dv);
+            j_key(out, "bi", 1); j_num(out, f->bi);
+        } else if (f->id == 6) {
+            j_key(out, "m", 1);
+            sh_text_append(out, "[", 1);
+            for (int k = 0; k < 20; k++) { if (k) sh_text_append(out, ",", 1); j_num(out, f->cm[k]); }
+            sh_text_append(out, "]", 1);
+        }
+        sh_text_append(out, "}", 1);
+    }
+    sh_text_append(out, "]", 1);
+}
+
+static void j_sprite_draw(sh_text_buf *out, const swf_sprite *s, int simple)
+{
+    unsigned nframes = (simple && s->frames > 16u) ? 16u : s->frames;
     sh_text_append_str(out, "{\"k\":\"sprite\",\"fc\":");
-    j_int(out, s->frames);
+    j_int(out, nframes);
     sh_text_append_str(out, ",\"st\":[");
     int first = 1;
-    for (unsigned f = 0; f < s->frames; f++) {
+    for (unsigned f = 0; f < nframes; f++) {
         unsigned a, z;
         frame_range(s, f, &a, &z);
         for (unsigned c = a; c < z; c++)
@@ -1255,7 +1489,7 @@ static void j_sprite_draw(sh_text_buf *out, const swf_sprite *s)
             }
     }
     sh_text_append_str(out, "],\"fr\":[");
-    for (unsigned f = 0; f < s->frames; f++) {
+    for (unsigned f = 0; f < nframes; f++) {
         unsigned a, z;
         frame_range(s, f, &a, &z);
         if (f) sh_text_append(out, ",", 1);
@@ -1279,9 +1513,11 @@ static void j_sprite_draw(sh_text_buf *out, const swf_sprite *s)
                 for (int k = 0; k < 8; k++) { if (k) sh_text_append(out, ",", 1); j_int(out, p.cx[k]); }
                 sh_text_append(out, "]", 1);
             }
+            if (p.has_ratio) { j_key(out, "ra", 1); j_num(out, p.ratio / 65535.0); }
             if (p.has_name) { j_key(out, "n", 1); j_text(out, p.name, p.name_len); }
             if (p.has_clip) { j_key(out, "cd", 1); j_int(out, p.clip_depth); }
             if (p.blend) { j_key(out, "bl", 1); j_int(out, p.blend); }
+            if (p.nfilters && !simple) j_filters(out, p.filters, p.nfilters);
             sh_text_append(out, "}", 1);
         }
         sh_text_append(out, "]", 1);
@@ -1322,7 +1558,75 @@ static int seen_add(unsigned long long *set, unsigned slots, int parent, unsigne
     }
     return 0;
 }
-#define SWF_DRAW_MAX   (24u * 1024u * 1024u)
+#define SWF_DRAW_MAX   (48u * 1024u * 1024u)
+
+static int emit_swf_draw(sh_text_buf *out, const swf_movie *m, size_t mark, int simple)
+{
+    int ok = 1;
+    j_key(out, "draw", 1);
+    sh_text_append_str(out, "{\"root\":");
+    j_sprite_draw(out, &m->root, simple);
+    sh_text_append_str(out, ",\"chars\":[");
+    for (unsigned i = 0; i < m->count && ok && !out->oom; i++) {
+        const swf_entry *e = &m->dict[i];
+        if (i) sh_text_append(out, ",", 1);
+        if (e->kind == 2 || e->kind == 3) ok = j_shape(out, e, simple);
+        else if (e->kind == 4) j_sprite_draw(out, &e->sprite, simple);
+        else if (e->kind == 1) {
+            rd_t r = { e->rec, e->len, 0, 0 };
+            unsigned l; const unsigned char *s = r_str(&r, &l);
+            const unsigned char *q = r_take(&r, 32);
+            if (!q) { sh_text_append_str(out, "null"); continue; }
+            sh_text_append_str(out, "{\"k\":\"image\",\"mat\":");
+            j_text(out, s ? s : (const unsigned char *)"", s ? l : 0);
+            j_key(out, "w", 1); j_int(out, rd_be32(q));
+            j_key(out, "x", 1); j_int(out, rd_be32(q + 4));
+            j_key(out, "h", 1); j_int(out, rd_be32(q + 8));
+            j_key(out, "y", 1); j_int(out, rd_be32(q + 12));
+            j_key(out, "cs", 1);
+            sh_text_append(out, "[", 1);
+            for (int k = 0; k < 4; k++) { if (k) sh_text_append(out, ",", 1); j_num(out, rd_bef(q + 16 + k * 4)); }
+            sh_text_append_str(out, "]}");
+        } else if (e->kind == 6) {
+            ok = j_static_text(out, e);
+        } else if (e->kind == 7) {
+            rd_t r = { e->rec, e->len, 0, 0 };
+            const unsigned char *x = r_take(&r, 42);
+            unsigned vl, tl;
+            const unsigned char *var = r_str(&r, &vl), *txt = r_str(&r, &tl);
+            if (!x) { sh_text_append_str(out, "null"); continue; }
+            sh_text_append_str(out, "{\"k\":\"edit\"");
+            j_edit_fields(out, x, var, vl, txt, tl);
+            sh_text_append(out, "}", 1);
+        } else if (e->kind == 5) {
+            rd_t r = { e->rec, e->len, 0, 0 };
+            unsigned l; const unsigned char *s = r_str(&r, &l);
+            sh_text_append_str(out, "{\"k\":\"font\",\"name\":");
+            j_text(out, s ? s : (const unsigned char *)"", s ? l : 0);
+            r_take(&r, 6);
+            unsigned ng = r_u32(&r);
+            if (!r.bad && ng > 0) {
+                j_key(out, "g", 1);
+                sh_text_append(out, "[", 1);
+                for (unsigned gi = 0; gi < ng && !r.bad; gi++) {
+                    unsigned code = r_u16(&r), c;
+                    r_u16(&r);
+                    r_array(&r, 8, &c);
+                    r_array(&r, 2, &c);
+                    if (gi) sh_text_append(out, ",", 1);
+                    j_int(out, code);
+                }
+                sh_text_append(out, "]", 1);
+            }
+            sh_text_append(out, "}", 1);
+        } else {
+            sh_text_append_str(out, "null");
+        }
+        if (out->n - mark > SWF_DRAW_MAX) ok = 0;
+    }
+    sh_text_append_str(out, "]}");
+    return ok && !out->oom && (out->n - mark <= SWF_DRAW_MAX);
+}
 
 /* args: {"draw": 1} adds the geometry and placements the page's movie renderer needs. */
 static int media_swf(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
@@ -1473,58 +1777,20 @@ static int media_swf(const sh_asset_request *req, sh_text_buf *out, char *why, s
 
     if (draw) {
         size_t mark = out->n;
-        int ok = 1;
-        j_key(out, "draw", 1);
-        sh_text_append_str(out, "{\"root\":");
-        j_sprite_draw(out, &m.root);
-        sh_text_append_str(out, ",\"chars\":[");
-        for (unsigned i = 0; i < m.count && ok && !out->oom; i++) {
-            const swf_entry *e = &m.dict[i];
-            if (i) sh_text_append(out, ",", 1);
-            if (e->kind == 2 || e->kind == 3) ok = j_shape(out, e);
-            else if (e->kind == 4) j_sprite_draw(out, &e->sprite);
-            else if (e->kind == 1) {
-                rd_t r = { e->rec, e->len, 0, 0 };
-                unsigned l; const unsigned char *s = r_str(&r, &l);
-                const unsigned char *q = r_take(&r, 32);
-                if (!q) { sh_text_append_str(out, "null"); continue; }
-                sh_text_append_str(out, "{\"k\":\"image\",\"mat\":");
-                j_text(out, s ? s : (const unsigned char *)"", s ? l : 0);
-                j_key(out, "w", 1); j_int(out, rd_be32(q));
-                j_key(out, "x", 1); j_int(out, rd_be32(q + 4));
-                j_key(out, "h", 1); j_int(out, rd_be32(q + 8));
-                j_key(out, "y", 1); j_int(out, rd_be32(q + 12));
-                j_key(out, "cs", 1);
-                sh_text_append(out, "[", 1);
-                for (int k = 0; k < 4; k++) { if (k) sh_text_append(out, ",", 1); j_num(out, rd_bef(q + 16 + k * 4)); }
-                sh_text_append_str(out, "]}");
-            } else if (e->kind == 7) {
-                rd_t r = { e->rec, e->len, 0, 0 };
-                const unsigned char *x = r_take(&r, 42);
-                unsigned vl, tl;
-                const unsigned char *var = r_str(&r, &vl), *txt = r_str(&r, &tl);
-                if (!x) { sh_text_append_str(out, "null"); continue; }
-                sh_text_append_str(out, "{\"k\":\"edit\"");
-                j_edit_fields(out, x, var, vl, txt, tl);
-                sh_text_append(out, "}", 1);
-            } else if (e->kind == 5) {
-                rd_t r = { e->rec, e->len, 0, 0 };
-                unsigned l; const unsigned char *s = r_str(&r, &l);
-                sh_text_append_str(out, "{\"k\":\"font\",\"name\":");
-                j_text(out, s ? s : (const unsigned char *)"", s ? l : 0);
-                sh_text_append(out, "}", 1);
-            } else {
-                sh_text_append_str(out, "null");
-            }
-            if (out->n - mark > SWF_DRAW_MAX) ok = 0;
-        }
-        sh_text_append_str(out, "]}");
-        if (!ok || out->oom) {
+        if (!emit_swf_draw(out, &m, mark, 0)) {
             out->oom = 0;
             out->n = mark;
             if (out->p) out->p[mark] = 0;
-            j_key(out, "drawWhy", 1);
-            j_str(out, "This movie is too large to draw here.");
+            if (emit_swf_draw(out, &m, mark, 1)) {
+                j_key(out, "drawSimplified", 1);
+                j_bool(out, 1);
+            } else {
+                out->oom = 0;
+                out->n = mark;
+                if (out->p) out->p[mark] = 0;
+                j_key(out, "drawWhy", 1);
+                j_str(out, "This movie is too large to draw here.");
+            }
         }
     }
     sh_text_append(out, "}", 1);
@@ -1629,7 +1895,7 @@ static void vref_refresh(void)
         if (*p && sh_imgpreview_read_record(SH_ASSET_MATERIAL, p, 256u * 1024u, NULL, &bytes, &len) == SH_IMGPREVIEW_READ_OK) {
             const char *t = (const char *)bytes;
             for (size_t i = 0; i + 4 <= len; i++) {
-                if (_strnicmp(t + i, ".bik", 4) != 0) continue;
+                if (_strnicmp(t + i, ".bik", 4) != 0 && _strnicmp(t + i, ".bk2", 4) != 0) continue;
                 size_t s = i;
                 while (s > 0 && !strchr(" \t\r\n\"=;{}", t[s - 1])) s--;
                 vref_add(p, t + s, i + 4 - s, &cap);
@@ -1642,31 +1908,284 @@ static void vref_refresh(void)
     sh_iface_text_free(list);
 }
 
-static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+/* Resolves a listed loose video path, with a bounded fallback for base/video/*.bk2 files. */
+static int video_resolve_path(int kind, const char *name, wchar_t *out, size_t cap)
 {
-    wchar_t path[1024];
-    if (!sh_imgpreview_loose_path(req->kind, req->name, path, sizeof path / sizeof path[0]))
+    if (sh_imgpreview_loose_path(kind, name, out, cap)) return 1;
+    if (!name || !out || !cap) return 0;
+    size_t l = strlen(name);
+    if (l < 11 || _strnicmp(name, "video/", 6) != 0 || _stricmp(name + l - 4, ".bk2") != 0) return 0;
+    if (strstr(name, "..") != NULL) return 0;
+    for (size_t i = 0; i < l; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c >= 0x7F || c == '\\' || c == ':') return 0;
+    }
+    const wchar_t *root = sh_host_dir();
+    if (!root || !root[0]) return 0;
+    int n = _snwprintf_s(out, cap, _TRUNCATE, L"%ls\\base\\", root);
+    if (n < 0 || (size_t)n + l + 1 > cap) return 0;
+    for (size_t i = 0; i < l; i++) out[(size_t)n + i] = name[i] == '/' ? L'\\' : (wchar_t)(unsigned char)name[i];
+    out[(size_t)n + l] = 0;
+    DWORD attr = GetFileAttributesW(out);
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* ---- Dynamic bink2w64.dll loader and SEH-guarded frame decoder ---- */
+
+#define BINK_SNDTRACK       0x00004000u
+#define BINK_SURFACE32RA    6u
+#define BINK_COPYALL        0x80000000u
+#define VIDEO_FRAME_DEF_MAX 640u
+#define VIDEO_FRAME_MIN_MAX 64u
+#define VIDEO_FRAME_HI_MAX  2048u
+
+typedef struct {
+    unsigned Width;
+    unsigned Height;
+    unsigned Frames;
+    unsigned FrameNum;
+} bink_hdr_t;
+
+typedef void  (__stdcall *pfn_bink_set_sound_track)(unsigned total_tracks, unsigned *tracks);
+typedef void *(__stdcall *pfn_bink_open)(const char *name, unsigned flags);
+typedef int   (__stdcall *pfn_bink_do_frame)(void *bnk);
+typedef int   (__stdcall *pfn_bink_copy_to_buffer)(void *bnk, void *dest, int destpitch, unsigned destheight,
+                                                   unsigned destx, unsigned desty, unsigned flags);
+typedef void  (__stdcall *pfn_bink_goto)(void *bnk, unsigned frame, int flags);
+typedef void  (__stdcall *pfn_bink_next_frame)(void *bnk);
+typedef void  (__stdcall *pfn_bink_close)(void *bnk);
+
+static SRWLOCK g_bink_lock = SRWLOCK_INIT;
+static int     g_bink_ready;
+static wchar_t g_bink_tried_dir[MAX_PATH];
+static pfn_bink_set_sound_track g_bink_set_sound_track;
+static pfn_bink_open            g_bink_open;
+static pfn_bink_do_frame        g_bink_do_frame;
+static pfn_bink_copy_to_buffer  g_bink_copy_to_buffer;
+static pfn_bink_goto            g_bink_goto;
+static pfn_bink_next_frame      g_bink_next_frame;
+static pfn_bink_close           g_bink_close;
+
+static HMODULE bink_load_lib_seh(const wchar_t *dll_path)
+{
+    HMODULE mod = NULL;
+    __try {
+        mod = LoadLibraryW(dll_path);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        mod = NULL;
+    }
+    return mod;
+}
+
+static int bink_ensure_loaded_locked(void)
+{
+    if (g_bink_ready) return 1;
+    HMODULE mod = GetModuleHandleW(L"bink2w64.dll");
+    if (!mod) {
+        const wchar_t *root = sh_host_dir();
+        if (!root || !root[0]) return 0;
+        if (g_bink_tried_dir[0] && _wcsicmp(g_bink_tried_dir, root) == 0) return 0;
+        wcsncpy_s(g_bink_tried_dir, MAX_PATH, root, _TRUNCATE);
+        wchar_t dll_path[1024];
+        if (_snwprintf_s(dll_path, sizeof dll_path / sizeof dll_path[0], _TRUNCATE, L"%ls\\bink2w64.dll", root) < 0)
+            return 0;
+        if (GetFileAttributesW(dll_path) == INVALID_FILE_ATTRIBUTES) return 0;
+        mod = bink_load_lib_seh(dll_path);
+        if (!mod) return 0;
+    }
+    pfn_bink_set_sound_track p_snd = (pfn_bink_set_sound_track)(void *)GetProcAddress(mod, "BinkSetSoundTrack");
+    pfn_bink_open            p_opn = (pfn_bink_open)(void *)GetProcAddress(mod, "BinkOpen");
+    pfn_bink_do_frame        p_do  = (pfn_bink_do_frame)(void *)GetProcAddress(mod, "BinkDoFrame");
+    pfn_bink_copy_to_buffer  p_cpy = (pfn_bink_copy_to_buffer)(void *)GetProcAddress(mod, "BinkCopyToBuffer");
+    pfn_bink_goto            p_gto = (pfn_bink_goto)(void *)GetProcAddress(mod, "BinkGoto");
+    pfn_bink_next_frame      p_nxt = (pfn_bink_next_frame)(void *)GetProcAddress(mod, "BinkNextFrame");
+    pfn_bink_close           p_cls = (pfn_bink_close)(void *)GetProcAddress(mod, "BinkClose");
+    if (!p_snd || !p_opn || !p_do || !p_cpy || !p_gto || !p_nxt || !p_cls) return 0;
+    g_bink_set_sound_track = p_snd;
+    g_bink_open            = p_opn;
+    g_bink_do_frame        = p_do;
+    g_bink_copy_to_buffer  = p_cpy;
+    g_bink_goto            = p_gto;
+    g_bink_next_frame      = p_nxt;
+    g_bink_close           = p_cls;
+    g_bink_ready           = 1;
+    return 1;
+}
+
+static int bink_decode_seh(const char *path_a, unsigned frame_idx, unsigned char **out_rgba,
+                           unsigned *out_w, unsigned *out_h, unsigned *out_frames)
+{
+    void *bnk = NULL;
+    unsigned char *rgba = NULL;
+    int ok = 0;
+    __try {
+        g_bink_set_sound_track(0, NULL);
+        bnk = g_bink_open(path_a, BINK_SNDTRACK);
+        if (bnk) {
+            const bink_hdr_t *bh = (const bink_hdr_t *)bnk;
+            unsigned w = bh->Width, h = bh->Height, frames = bh->Frames;
+            if (w > 0 && h > 0 && w <= 8192u && h <= 8192u && frames > 0) {
+                unsigned target = frame_idx < frames ? frame_idx : frames - 1u;
+                if (target > 0) g_bink_goto(bnk, target + 1u, 0);
+                g_bink_do_frame(bnk);
+                size_t bytes = (size_t)w * (size_t)h * 4u;
+                rgba = (unsigned char *)malloc(bytes);
+                if (rgba) {
+                    g_bink_copy_to_buffer(bnk, rgba, (int)(w * 4u), h, 0, 0, BINK_SURFACE32RA | BINK_COPYALL);
+                    *out_rgba = rgba;
+                    *out_w = w;
+                    *out_h = h;
+                    *out_frames = frames;
+                    rgba = NULL;
+                    ok = 1;
+                }
+            }
+            g_bink_close(bnk);
+            bnk = NULL;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = 0;
+    }
+    free(rgba);
+    return ok;
+}
+
+/* Area-averages RGBA8 down so max(ow, oh) <= max_side. Returns malloc'd buffer, or NULL if no scaling needed/OOM. */
+static unsigned char *rgba_scale_max(const unsigned char *src, unsigned sw, unsigned sh, unsigned max_side,
+                                     unsigned *ow, unsigned *oh, int *scaled)
+{
+    *scaled = 0;
+    unsigned side = sw > sh ? sw : sh;
+    if (!side || side <= max_side) { *ow = sw; *oh = sh; return NULL; }
+    unsigned dw = (unsigned)((unsigned long long)sw * max_side / side);
+    unsigned dh = (unsigned)((unsigned long long)sh * max_side / side);
+    if (!dw) dw = 1;
+    if (!dh) dh = 1;
+    unsigned char *dst = (unsigned char *)malloc((size_t)dw * (size_t)dh * 4u);
+    if (!dst) return NULL;
+    for (unsigned y = 0; y < dh; y++) {
+        unsigned y0 = (unsigned)((unsigned long long)y * sh / dh);
+        unsigned y1 = (unsigned)((unsigned long long)(y + 1u) * sh / dh);
+        if (y1 <= y0) y1 = y0 + 1u;
+        if (y1 > sh) y1 = sh;
+        for (unsigned x = 0; x < dw; x++) {
+            unsigned x0 = (unsigned)((unsigned long long)x * sw / dw);
+            unsigned x1 = (unsigned)((unsigned long long)(x + 1u) * sw / dw);
+            if (x1 <= x0) x1 = x0 + 1u;
+            if (x1 > sw) x1 = sw;
+            unsigned r = 0, g = 0, b = 0, a = 0, cnt = 0;
+            for (unsigned sy = y0; sy < y1; sy++) {
+                const unsigned char *row = src + ((size_t)sy * sw + x0) * 4u;
+                for (unsigned sx = x0; sx < x1; sx++, row += 4) {
+                    r += row[0]; g += row[1]; b += row[2]; a += row[3]; cnt++;
+                }
+            }
+            unsigned char *d = dst + ((size_t)y * dw + x) * 4u;
+            d[0] = (unsigned char)(cnt ? r / cnt : 0);
+            d[1] = (unsigned char)(cnt ? g / cnt : 0);
+            d[2] = (unsigned char)(cnt ? b / cnt : 0);
+            d[3] = (unsigned char)(cnt ? a / cnt : 255);
+        }
+    }
+    *ow = dw;
+    *oh = dh;
+    *scaled = 1;
+    return dst;
+}
+
+/* Decodes frame `frame_idx` (0-based) of `path` to RGBA8 scaled to <= max_side. Sets *decoder_avail. */
+static int bink_decode_frame(const wchar_t *path, unsigned frame_idx, unsigned max_side,
+                             unsigned char **out_px, unsigned *out_w, unsigned *out_h,
+                             unsigned *out_frames, int *decoder_avail)
+{
+    *out_px = NULL; *out_w = 0; *out_h = 0;
+    if (out_frames) *out_frames = 0;
+    if (decoder_avail) *decoder_avail = 0;
+    wchar_t short_path[1024];
+    const wchar_t *use_w = path;
+    char path_a[1024];
+    BOOL used_def = FALSE;
+    int na = WideCharToMultiByte(CP_ACP, 0, use_w, -1, path_a, (int)sizeof path_a, NULL, &used_def);
+    if (na <= 0 || used_def) {
+        DWORD sl = GetShortPathNameW(path, short_path, sizeof short_path / sizeof short_path[0]);
+        if (sl > 0 && sl < sizeof short_path / sizeof short_path[0]) use_w = short_path;
+        na = WideCharToMultiByte(CP_ACP, 0, use_w, -1, path_a, (int)sizeof path_a, NULL, NULL);
+        if (na <= 0) return 0;
+    }
+
+    unsigned char *raw = NULL;
+    unsigned rw = 0, rh = 0, frames = 0;
+    int ok = 0;
+    AcquireSRWLockExclusive(&g_bink_lock);
+    if (bink_ensure_loaded_locked()) {
+        if (decoder_avail) *decoder_avail = 1;
+        ok = bink_decode_seh(path_a, frame_idx, &raw, &rw, &rh, &frames);
+    }
+    ReleaseSRWLockExclusive(&g_bink_lock);
+    if (!ok || !raw) { free(raw); return 0; }
+
+    unsigned sw = rw, sh = rh;
+    int scaled = 0;
+    unsigned char *resized = rgba_scale_max(raw, rw, rh, max_side, &sw, &sh, &scaled);
+    if (scaled) {
+        free(raw);
+        *out_px = resized;
+    } else if (rw > max_side || rh > max_side) {
+        free(raw);
+        return 0;
+    } else {
+        *out_px = raw;
+    }
+    *out_w = sw;
+    *out_h = sh;
+    if (out_frames) *out_frames = frames;
+    return 1;
+}
+
+static int video_read_header(const sh_asset_request *req, wchar_t *path, size_t path_cap,
+                             unsigned char hd[44], long long *out_bytes, int *out_bink2,
+                             char *why, size_t why_cap)
+{
+    if (!video_resolve_path(req->kind, req->name, path, path_cap))
         return sh_asset_fail(why, why_cap, "This video is not in the game's files.");
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return sh_asset_fail(why, why_cap, "This video could not be read from the game's files.");
-    unsigned char hd[44];
     DWORD got = 0;
     LARGE_INTEGER size;
-    BOOL ok = GetFileSizeEx(h, &size) && ReadFile(h, hd, sizeof hd, &got, NULL);
+    BOOL ok = GetFileSizeEx(h, &size) && ReadFile(h, hd, 44, &got, NULL);
     CloseHandle(h);
     if (!ok) return sh_asset_fail(why, why_cap, "This video could not be read from the game's files.");
-    if (got < sizeof hd) return sh_asset_fail(why, why_cap, "This video file is empty or cut short.");
+    if (got < 44) return sh_asset_fail(why, why_cap, "This video file is empty or cut short.");
     int bink2 = memcmp(hd, "KB2", 3) == 0;
     if (!bink2 && memcmp(hd, "BIK", 3) != 0) return sh_asset_fail(why, why_cap, "This file is not a Bink video.");
+    *out_bytes = size.QuadPart;
+    *out_bink2 = bink2;
+    return 1;
+}
+
+static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    wchar_t path[1024];
+    unsigned char hd[44];
+    long long fbytes = 0;
+    int bink2 = 0;
+    if (!video_read_header(req, path, sizeof path / sizeof path[0], hd, &fbytes, &bink2, why, why_cap)) return 0;
     unsigned frames = rd_le32(hd + 8), w = rd_le32(hd + 20), hh = rd_le32(hd + 24);
     unsigned num = rd_le32(hd + 28), den = rd_le32(hd + 32), flags = rd_le32(hd + 36), tracks = rd_le32(hd + 40);
+
+    /* Decode an initial poster frame (frame 0) when bink2w64.dll is available. */
+    unsigned char *poster = NULL;
+    unsigned pw = 0, ph = 0;
+    int can_decode = 0;
+    if (frames > 0 && w > 0 && hh > 0)
+        bink_decode_frame(path, 0, VIDEO_FRAME_DEF_MAX, &poster, &pw, &ph, NULL, &can_decode);
 
     AcquireSRWLockExclusive(&g_vref_lock);
     vref_refresh();
     sh_text_append(out, "{", 1);
     j_key(out, "name", 0); j_str(out, req->name);
     j_key(out, "source", 1); j_str(out, "loose");
-    j_key(out, "bytes", 1); j_int(out, size.QuadPart);
+    j_key(out, "bytes", 1); j_int(out, fbytes);
     j_key(out, "codec", 1); j_str(out, bink2 ? "Bink 2" : "Bink");
     j_key(out, "revision", 1);
     { char rv[2] = { (char)(hd[3] >= 0x20 && hd[3] < 0x7F ? hd[3] : '?'), 0 }; j_str(out, rv); }
@@ -1679,6 +2198,16 @@ static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why,
     j_key(out, "seconds", 1); j_num(out, num ? (double)frames * den / num : 0);
     j_key(out, "flags", 1); j_int(out, flags);
     j_key(out, "audioTracks", 1); j_int(out, tracks > 256 ? 0 : tracks);
+    j_key(out, "canDecode", 1); j_bool(out, can_decode);
+    if (poster) {
+        size_t mark = out->n;
+        j_key(out, "frame", 1); j_int(out, 0);
+        j_key(out, "frameW", 1); j_int(out, pw);
+        j_key(out, "frameH", 1); j_int(out, ph);
+        j_key(out, "uri", 1);
+        if (!j_pixels(out, poster, pw, ph, 4)) { out->n = mark; if (out->p) out->p[mark] = 0; }
+        free(poster);
+    }
     j_key(out, "materials", 1);
     sh_text_append(out, "[", 1);
     int listed = 0;
@@ -1690,6 +2219,43 @@ static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why,
     sh_text_append(out, "]", 1);
     sh_text_append(out, "}", 1);
     ReleaseSRWLockExclusive(&g_vref_lock);
+    return 1;
+}
+
+/* args: {"frame": 0..frames-1 (default 0), "max": 64..2048 (default 640)} */
+static int media_video_frame(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    wchar_t path[1024];
+    unsigned char hd[44];
+    long long fbytes = 0;
+    int bink2 = 0;
+    if (!video_read_header(req, path, sizeof path / sizeof path[0], hd, &fbytes, &bink2, why, why_cap)) return 0;
+    unsigned frames = rd_le32(hd + 8), w = rd_le32(hd + 20), hh = rd_le32(hd + 24);
+    if (!frames || !w || !hh) return sh_asset_fail(why, why_cap, "This video has no frames to decode.");
+    long long want_frame = 0, max_edge = VIDEO_FRAME_DEF_MAX;
+    sh_asset_arg_int(req, "frame", 0, (long long)frames - 1, &want_frame);
+    sh_asset_arg_int(req, "max", VIDEO_FRAME_MIN_MAX, VIDEO_FRAME_HI_MAX, &max_edge);
+
+    unsigned char *px = NULL;
+    unsigned fw = 0, fh = 0, bframes = 0;
+    int avail = 0;
+    if (!bink_decode_frame(path, (unsigned)want_frame, (unsigned)max_edge, &px, &fw, &fh, &bframes, &avail)) {
+        if (!avail) return sh_asset_fail(why, why_cap, "The game's Bink decoder is not available.");
+        return sh_asset_fail(why, why_cap, "This video frame could not be decoded.");
+    }
+    sh_text_append(out, "{", 1);
+    j_key(out, "name", 0); j_str(out, req->name);
+    j_key(out, "frame", 1); j_int(out, want_frame);
+    j_key(out, "frames", 1); j_int(out, bframes ? bframes : frames);
+    j_key(out, "width", 1); j_int(out, w);
+    j_key(out, "height", 1); j_int(out, hh);
+    j_key(out, "w", 1); j_int(out, fw);
+    j_key(out, "h", 1); j_int(out, fh);
+    j_key(out, "uri", 1);
+    int ok = j_pixels(out, px, fw, fh, 4);
+    free(px);
+    if (!ok) return sh_asset_fail(why, why_cap, "There was not enough memory to show this video frame.");
+    sh_text_append(out, "}", 1);
     return 1;
 }
 
@@ -1721,7 +2287,8 @@ int sh_asset_media_image(int kind, const char *name, char *image, size_t image_c
     if (sh_imgpreview_read_record(kind, name, 4u * 1024u * 1024u, &rec, &b, &n) != SH_IMGPREVIEW_READ_OK) { free(b); return 0; }
     int found = 0;
     if (k == SH_ASSET_FONT) {
-        if (n >= FONT_HEAD && memcmp(b, "idf+", 4) == 0) {
+        if (n >= FONT_HEAD_OLD && memcmp(b, "idf", 3) == 0 && (b[3] == '+' || b[3] == '*') &&
+            n >= (b[3] == '+' ? FONT_HEAD : FONT_HEAD_OLD)) {
             int point = (short)rd_be16(b + 4);
             char stem[160], tried[256];
             static const char *const FORMS[] = { "fonts/%s/%d_df.tga", "fonts/%s/%d.tga", NULL };
@@ -1765,11 +2332,12 @@ int sh_asset_media_image(int kind, const char *name, char *image, size_t image_c
 /* ---------------------------------------------------------------- registration */
 
 static const sh_asset_action g_media_actions[] = {
-    { "icon",     media_icon },
-    { "font",     media_font },
-    { "swf",      media_swf },
-    { "swfatlas", media_swfatlas },
-    { "video",    media_video },
+    { "icon",        media_icon },
+    { "font",        media_font },
+    { "swf",         media_swf },
+    { "swfatlas",    media_swfatlas },
+    { "video",       media_video },
+    { "video_frame", media_video_frame },
     { NULL, NULL }
 };
 

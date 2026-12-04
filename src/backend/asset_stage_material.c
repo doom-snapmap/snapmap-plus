@@ -21,6 +21,26 @@
 #include "asset_inspect.h"
 #include "asset_export.h"
 #include "bcn.h"
+#include "vt_channel.h"
+
+static sh_vt_channel_fn g_vt_channel_reader;
+
+void sh_vt_channel_set_reader(sh_vt_channel_fn fn)
+{
+    g_vt_channel_reader = fn;
+}
+
+int sh_vt_channel_read(const char *material, const char *pages_stem, int plane,
+                       unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h,
+                       sh_vt_channel_info *out_info)
+{
+    if (out_info) memset(out_info, 0, sizeof *out_info);
+    if (rgba) *rgba = NULL;
+    if (w) *w = 0;
+    if (h) *h = 0;
+    if (!g_vt_channel_reader) return 0;
+    return g_vt_channel_reader(material, pages_stem, plane, max_edge, rgba, w, h, out_info);
+}
 
 #define MAT_DECL_MAX      (1u * 1024u * 1024u)   /* compiled material decls are a few KB */
 #define MAT_LINES_MAX     512                     /* lines kept from one decl */
@@ -119,13 +139,16 @@ static int mat_bimage_header(const unsigned char *b, size_t n, mat_bimage *h)
 static const char *mat_format_name(unsigned f)
 {
     switch (f) {
+    case 2:  return "RGBA16F";
     case 3:  return "RGBA8";
     case 5:  return "Alpha8";
     case 6:  return "L8A8";
     case 10: return "BC1 (DXT1)";
     case 11: return "BC3 (DXT5)";
+    case 22: return "BC6H";
     case 23: return "BC7";
     case 24: return "BC4";
+    case 25: return "BC5";
     default: return NULL;
     }
 }
@@ -136,31 +159,70 @@ static size_t mat_mip_bytes(unsigned f, unsigned w, unsigned h)
 {
     size_t bw = (w + 3u) / 4u, bh = (h + 3u) / 4u;
     switch (f) {
+    case 2:  return (size_t)w * h * 8u;
     case 3:  return (size_t)w * h * 4u;
     case 5:  return (size_t)w * h;
     case 6:  return (size_t)w * h * 2u;
     case 10: case 24: return bw * bh * 8u;
-    case 11: case 23: return bw * bh * 16u;
+    case 11: case 22: case 23: case 25: return bw * bh * 16u;
     default: return 0;
     }
 }
 
-/* Face 0 of the largest mip whose longer side is at most `edge`; the smallest one when none fits. Chains
- * shrink level by level, so the first face-0 mip that fits is the largest that does. */
-static int mat_pick_mip(const unsigned char *b, size_t n, unsigned edge, mat_mip *out)
+/* Face `want_face` of the largest mip whose longer side is at most `edge`; the smallest one when none fits. */
+static int mat_pick_mip_face(const unsigned char *b, size_t n, unsigned edge, unsigned want_face, mat_mip *out)
 {
     mat_mip m, smallest;
     size_t at = BIM_MIP0;
     int have = 0;
     while (mat_mip_at(b, n, at, &m)) {
         at = m.data + m.size;
-        if (m.face != 0) continue;
+        if (m.face != want_face) continue;
         if (m.w <= edge && m.h <= edge) { *out = m; return 1; }
         if (!have || (unsigned long long)m.w * m.h < (unsigned long long)smallest.w * smallest.h) smallest = m;
         have = 1;
     }
     if (have) *out = smallest;
     return have;
+}
+
+static int mat_pick_mip(const unsigned char *b, size_t n, unsigned edge, mat_mip *out)
+{
+    return mat_pick_mip_face(b, n, edge, 0u, out);
+}
+
+static int mat_collect_cube_faces(const unsigned char *b, size_t n, unsigned level, unsigned w, unsigned h,
+                                  mat_mip faces[6])
+{
+    unsigned mask = 0;
+    mat_mip m;
+    size_t at = BIM_MIP0;
+    while (mat_mip_at(b, n, at, &m)) {
+        at = m.data + m.size;
+        if (m.level == level && m.face < 6u && m.w == w && m.h == h) {
+            faces[m.face] = m;
+            mask |= (1u << m.face);
+            if (mask == 0x3Fu) return 1;
+        }
+    }
+    return mask == 0x3Fu;
+}
+
+/* Picks the largest mip level whose 4*w x 3*h horizontal cross fits within `edge` (or the smallest level)
+ * and collects all 6 faces. Returns 1 when all 6 faces exist at that level. */
+static int mat_pick_cube_cross(const unsigned char *b, size_t n, unsigned edge, mat_mip faces[6])
+{
+    mat_mip m, chosen;
+    size_t at = BIM_MIP0;
+    int have = 0;
+    while (mat_mip_at(b, n, at, &m)) {
+        at = m.data + m.size;
+        if (m.face != 0) continue;
+        if (m.w * 4u <= edge && m.h * 3u <= edge) { chosen = m; have = 1; break; }
+        if (!have || (unsigned long long)m.w * m.h < (unsigned long long)chosen.w * chosen.h) { chosen = m; have = 1; }
+    }
+    if (!have) return 0;
+    return mat_collect_cube_faces(b, n, chosen.level, chosen.w, chosen.h, faces);
 }
 
 /* Decodes one mip into tightly packed RGBA (w*h*4, caller frees). */
@@ -170,24 +232,15 @@ static unsigned char *mat_decode_mip(const unsigned char *b, unsigned fmt, const
     size_t need = mat_mip_bytes(fmt, w, h);
     unsigned char *rgba = NULL;
     if (!need || need > m->size) return NULL;
+    size_t padded = bcn_rgba_size(w, h);
+    unsigned pw = BCN_PAD(w);
+    unsigned char *tmp = padded ? (unsigned char *)malloc(padded) : NULL;
+    if (!tmp || !bcn_decode(fmt, b + m->data, m->size, w, h, tmp)) { free(tmp); return NULL; }
     rgba = (unsigned char *)malloc((size_t)w * h * 4u);
-    if (!rgba) return NULL;
-    const unsigned char *src = b + m->data;
-    if (fmt == 10 || fmt == 11 || fmt == 23 || fmt == 24) {
-        size_t padded = bcn_rgba_size(w, h);
-        unsigned pw = BCN_PAD(w);
-        unsigned char *tmp = padded ? (unsigned char *)malloc(padded) : NULL;
-        if (!tmp || !bcn_decode(fmt, src, m->size, w, h, tmp)) { free(tmp); free(rgba); return NULL; }
-        for (unsigned y = 0; y < h; ++y) memcpy(rgba + (size_t)y * w * 4u, tmp + (size_t)y * pw * 4u, (size_t)w * 4u);
-        free(tmp);
-    } else {
-        for (size_t i = 0, px = (size_t)w * h; i < px; ++i) {
-            unsigned char *d = rgba + i * 4u;
-            if (fmt == 3)      { memcpy(d, src + i * 4u, 4); }
-            else if (fmt == 5) { d[0] = d[1] = d[2] = 255; d[3] = src[i]; }
-            else               { d[0] = d[1] = d[2] = src[i * 2u]; d[3] = src[i * 2u + 1u]; }
-        }
-    }
+    if (!rgba) { free(tmp); return NULL; }
+    for (unsigned y = 0; y < h; ++y)
+        memcpy(rgba + (size_t)y * w * 4u, tmp + (size_t)y * pw * 4u, (size_t)w * 4u);
+    free(tmp);
     return rgba;
 }
 
@@ -216,7 +269,7 @@ static unsigned char *mat_decode_sampled(const unsigned char *b, unsigned fmt, c
     unsigned char *out = (unsigned char *)malloc((size_t)ow * oh * 4u);
     if (!out) return NULL;
     const unsigned char *src = b + m->data;
-    int bc = fmt == 10 || fmt == 11 || fmt == 23 || fmt == 24;
+    int bc = fmt == 10 || fmt == 11 || fmt == 22 || fmt == 23 || fmt == 24 || fmt == 25;
     size_t bs = (fmt == 10 || fmt == 24) ? 8u : 16u, bw = (w + 3u) / 4u, cached = (size_t)-1;
     unsigned char blk[64], one[4];
     for (unsigned y = 0; y < oh; ++y)
@@ -234,6 +287,9 @@ static unsigned char *mat_decode_sampled(const unsigned char *b, unsigned fmt, c
                         cached = bi;
                     }
                     p = blk + ((py & 3u) * 4u + (px & 3u)) * 4u;
+                } else if (fmt == 2) {
+                    if (!bcn_decode(2u, src + i * 8u, 8u, 1, 1, blk)) { free(out); return NULL; }
+                    p = blk;
                 } else if (fmt == 3) {
                     p = src + i * 4u;
                 } else if (fmt == 5) {
@@ -515,6 +571,60 @@ static int mat_vm_rect(const char *v, int *xywh)
     return xywh[2] > 0 && xywh[3] > 0;
 }
 
+/* Normalize a landPageFile value to a safe relative stem (forward slashes, optional ".pages" stripped). */
+static int mat_pages_stem(const char *value, char *out, size_t cap)
+{
+    if (!value || !out || cap < 2) return 0;
+    char tmp[MAT_NAME_MAX];
+    size_t n = 0;
+    const char *p = value;
+    while (*p == ' ' || *p == '\t' || *p == '=') ++p;
+    int quoted = (*p == '"');
+    if (quoted) ++p;
+    while (*p && n + 1 < sizeof tmp) {
+        char c = *p++;
+        if (quoted ? (c == '"') : (c == ' ' || c == '\t' || c == ';')) break;
+        if ((unsigned char)c < 0x20 || c == ':' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|') return 0;
+        if (c == '\\') c = '/';
+        if (n == 0 && c == '/') continue;
+        tmp[n++] = c;
+    }
+    tmp[n] = 0;
+    if (n >= 6 && _stricmp(tmp + n - 6, ".pages") == 0) { n -= 6; tmp[n] = 0; }
+    if (!n || n >= cap) return 0;
+    for (size_t k = 0; k < n; ) {
+        size_t seg = k;
+        while (k < n && tmp[k] != '/') ++k;
+        if (k - seg == 2 && tmp[seg] == '.' && tmp[seg + 1] == '.') return 0;
+        if (k < n) ++k;
+    }
+    memcpy(out, tmp, n + 1);
+    return 1;
+}
+
+static int mat_vt_plane_of(const char *channel)
+{
+    if (strcmp(channel, "full") == 0 || strcmp(channel, "albedo") == 0) return SH_VT_PLANE_ALBEDO;
+    if (strcmp(channel, "normal") == 0) return SH_VT_PLANE_NORMAL;
+    if (strcmp(channel, "specular") == 0) return SH_VT_PLANE_SPECULAR;
+    if (strcmp(channel, "smoothness") == 0) return SH_VT_PLANE_SMOOTHNESS;
+    if (strcmp(channel, "emissive") == 0) return SH_VT_PLANE_EMISSIVE;
+    return -1;
+}
+
+static void mat_append_vt_channel(sh_text_buf *out, int *first, const char *ch_id, const char *key, const char *img)
+{
+    if (!*first) sh_text_append(out, ",", 1);
+    *first = 0;
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "channel", 0); sh_asset_json_string(out, ch_id);
+    sh_asset_json_key(out, "key", 1);     sh_asset_json_string(out, key);
+    sh_asset_json_key(out, "image", 1);   sh_asset_json_string(out, img);
+    sh_asset_json_key(out, "listed", 1);  json_bool(out, 0);
+    sh_asset_json_key(out, "source", 1);  sh_asset_json_string(out, "virtualtexture");
+    sh_text_append(out, "}", 1);
+}
+
 static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     sh_imgpreview_record rec;
@@ -522,16 +632,35 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
     size_t len = 0;
     int flags = kind_flags(req->kind);
     if (!sh_imgpreview_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
-        /* An atlas-only row: no decl, the page's preview and rectangle requests cover it. */
+        /* An atlas-only row: no decl. When the VT channel reader is active, report all 5 PBR channels. */
+        sh_vt_channel_info vti;
+        int has_vt = sh_vt_channel_read(req->name, NULL, SH_VT_PLANE_ALBEDO, 0, NULL, NULL, NULL, &vti) == 1 && vti.available;
         sh_text_append(out, "{", 1);
         sh_asset_json_key(out, "kind", 0);  sh_asset_json_string(out, "material");
         sh_asset_json_key(out, "name", 1);  sh_asset_json_string(out, req->name);
         sh_asset_json_key(out, "decl", 1);  json_bool(out, 0);
         sh_asset_json_key(out, "atlasOnly", 1); json_bool(out, 1);
-        sh_asset_json_key(out, "channels", 1); sh_text_append_str(out, "[]");
+        sh_asset_json_key(out, "channels", 1);
+        sh_text_append(out, "[", 1);
+        if (has_vt) {
+            static const char *const vt_chs[5] = { "albedo", "normal", "specular", "smoothness", "emissive" };
+            int first = 1;
+            for (int c = 0; c < 5; ++c) mat_append_vt_channel(out, &first, vt_chs[c], "virtualtexture", req->name);
+        }
+        sh_text_append(out, "]", 1);
         sh_asset_json_key(out, "refs", 1); sh_text_append_str(out, "[]");
         sh_asset_json_key(out, "parms", 1); sh_text_append_str(out, "[]");
-        sh_asset_json_key(out, "rect", 1); sh_text_append_str(out, "null");
+        sh_asset_json_key(out, "rect", 1);
+        if (has_vt && vti.rect[2] > 0 && vti.rect[3] > 0) {
+            sh_text_append(out, "{", 1);
+            sh_asset_json_key(out, "x", 0); json_int(out, vti.rect[0]);
+            sh_asset_json_key(out, "y", 1); json_int(out, vti.rect[1]);
+            sh_asset_json_key(out, "w", 1); json_int(out, vti.rect[2]);
+            sh_asset_json_key(out, "h", 1); json_int(out, vti.rect[3]);
+            sh_text_append(out, "}", 1);
+        } else {
+            sh_text_append_str(out, "null");
+        }
         sh_text_append(out, "}", 1);
         return 1;
     }
@@ -551,9 +680,22 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
     int translucent = has_trans || additive || (stage && (contains_i(stage, "blend") || contains_i(stage, "glass") ||
                       contains_i(stage, "trans") || contains_i(stage, "particle") || contains_i(stage, "ribbon")));
     int twosided = (stage && contains_i(stage, "twoside")) || mat_get(&d, "twosided") != NULL;
-    int vt = mat_get(&d, "virtualtexturemap") != NULL || mat_get(&d, "usevirtualmapping") != NULL;
+    char pages_stem[MAT_NAME_MAX] = {0};
+    int has_pages = mat_pages_stem(mat_get(&d, "landpagefile"), pages_stem, sizeof pages_stem);
+    int vt = mat_get(&d, "virtualtexturemap") != NULL || mat_get(&d, "usevirtualmapping") != NULL || has_pages;
     int rect[4];
     int has_rect = mat_vm_rect(mat_get(&d, "virtualmapping"), rect);
+    sh_vt_channel_info vti;
+    memset(&vti, 0, sizeof vti);
+    int has_vt_planes = 0;
+    if (vt || has_rect) {
+        has_vt_planes = sh_vt_channel_read(req->name, has_pages ? pages_stem : NULL, SH_VT_PLANE_ALBEDO, 0,
+                                           NULL, NULL, NULL, &vti) == 1 && vti.available;
+        if (!has_rect && has_vt_planes && vti.rect[2] > 0 && vti.rect[3] > 0) {
+            memcpy(rect, vti.rect, sizeof rect);
+            has_rect = 1;
+        }
+    }
 
     sh_text_append(out, "{", 1);
     sh_asset_json_record(out, &rec);
@@ -571,23 +713,28 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
     sh_asset_json_key(out, "virtual", 1);     json_bool(out, vt || has_rect);
     sh_text_append(out, "}", 1);
 
-    /* Channels: one entry per channel with an installed image; the VT albedo is reported apart. */
+    /* Channels: installed image maps first, then VT planes 0..4 when the VT reader can serve this material. */
     sh_asset_json_key(out, "channels", 1);
     sh_text_append(out, "[", 1);
     int first = 1;
     for (int c = 0; CHANNELS[c].id; ++c) {
         sh_imgpreview_record img;
         const char *key = NULL;
-        if (!mat_channel_image(&d, flags, &CHANNELS[c], &key, &img)) continue;
-        if (!first) sh_text_append(out, ",", 1);
-        first = 0;
-        sh_text_append(out, "{", 1);
-        sh_asset_json_key(out, "channel", 0); sh_asset_json_string(out, CHANNELS[c].id);
-        sh_asset_json_key(out, "key", 1);     sh_asset_json_string(out, key);
-        sh_asset_json_key(out, "image", 1);   sh_asset_json_string(out, img.name);
-        sh_asset_json_key(out, "listed", 1);  json_bool(out, !img.hidden);
-        sh_asset_json_key(out, "source", 1);  sh_asset_json_string(out, img.box ? "campaign" : "snapmap");
-        sh_text_append(out, "}", 1);
+        if (mat_channel_image(&d, flags, &CHANNELS[c], &key, &img)) {
+            if (!first) sh_text_append(out, ",", 1);
+            first = 0;
+            sh_text_append(out, "{", 1);
+            sh_asset_json_key(out, "channel", 0); sh_asset_json_string(out, CHANNELS[c].id);
+            sh_asset_json_key(out, "key", 1);     sh_asset_json_string(out, key);
+            sh_asset_json_key(out, "image", 1);   sh_asset_json_string(out, img.name);
+            sh_asset_json_key(out, "listed", 1);  json_bool(out, !img.hidden);
+            sh_asset_json_key(out, "source", 1);  sh_asset_json_string(out, img.box ? "campaign" : "snapmap");
+            sh_text_append(out, "}", 1);
+        } else if (has_vt_planes && mat_vt_plane_of(CHANNELS[c].id) >= 0) {
+            mat_append_vt_channel(out, &first, CHANNELS[c].id,
+                                  has_pages ? "landpagefile" : "virtualtexture",
+                                  has_pages ? pages_stem : req->name);
+        }
     }
     sh_text_append(out, "]", 1);
 
@@ -602,7 +749,7 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
         if (mat_system_key(ln->key)) continue;
         mat_map_name(ln->value, name, sizeof name);
         if (!name[0]) continue;
-        if (strcmp(ln->key, "videomap") == 0 || ends_with_i(name, ".bik")) {
+        if (strcmp(ln->key, "videomap") == 0 || ends_with_i(name, ".bik") || ends_with_i(name, ".bk2")) {
             wchar_t p[1024];
             int listed = sh_imgpreview_loose_path(SH_ASSET_VIDEO, name, p, sizeof p / sizeof p[0]);
             if (!first) sh_text_append(out, ",", 1);
@@ -776,12 +923,85 @@ static void mat_isolate(unsigned char *px, size_t count, const char *channel, in
     }
 }
 
-/* channel: {"channel": id, "image"?: name, "max"?: 16..512} -> {channel, image, key?, width, height,
- * srcWidth, srcHeight, mip, format, formatName, uri}. */
+/* Parse optional args.face: "cross" (-1, default for 6-face cubemaps) or 0..5 (or "+x".."-z"). */
+static int mat_parse_face_arg(const sh_asset_request *req, int *out_face)
+{
+    *out_face = -1;
+    if (!sh_json_object_get(req->args, "face")) return 1;
+    long long fi = -1;
+    if (sh_asset_arg_int(req, "face", 0, 5, &fi)) { *out_face = (int)fi; return 1; }
+    char s[16] = {0};
+    if (!sh_asset_arg_string(req, "face", s, sizeof s)) return 0;
+    if (_stricmp(s, "cross") == 0) { *out_face = -1; return 1; }
+    if (strcmp(s, "0") == 0 || _stricmp(s, "+x") == 0) { *out_face = 0; return 1; }
+    if (strcmp(s, "1") == 0 || _stricmp(s, "-x") == 0) { *out_face = 1; return 1; }
+    if (strcmp(s, "2") == 0 || _stricmp(s, "+y") == 0) { *out_face = 2; return 1; }
+    if (strcmp(s, "3") == 0 || _stricmp(s, "-y") == 0) { *out_face = 3; return 1; }
+    if (strcmp(s, "4") == 0 || _stricmp(s, "+z") == 0) { *out_face = 4; return 1; }
+    if (strcmp(s, "5") == 0 || _stricmp(s, "-z") == 0) { *out_face = 5; return 1; }
+    return 0;
+}
+
+/* Decode a VT channel (plane 0..4) through vt_channel.h and emit the standard channel JSON.
+ * Returns 1 decoded, 0 when the VT reader does not serve this material, -1 on failure (with `why` set). */
+static int mat_emit_vt_channel(const char *material, const char *pages_stem, const char *channel,
+                               unsigned edge, sh_text_buf *out, char *why, size_t why_cap)
+{
+    int plane = mat_vt_plane_of(channel);
+    if (plane < 0) return 0;
+    unsigned char *rgba = NULL, *fit = NULL, *png = NULL;
+    unsigned rw = 0, rh = 0, dw = 0, dh = 0;
+    size_t plen = 0;
+    sh_vt_channel_info vti;
+    int rc = sh_vt_channel_read(material, (pages_stem && pages_stem[0]) ? pages_stem : NULL,
+                                plane, edge, &rgba, &rw, &rh, &vti);
+    if (rc == 0) return 0;
+    if (rc < 0 || !rgba || !rw || !rh) {
+        free(rgba);
+        sh_asset_fail(why, why_cap, "This virtual texture channel could not be decoded.");
+        return -1;
+    }
+    fit = mat_fit(rgba, rw, rh, edge, &dw, &dh);
+    if (!fit) {
+        free(rgba);
+        sh_asset_fail(why, why_cap, "There was not enough memory to show this image.");
+        return -1;
+    }
+    mat_isolate(fit, (size_t)dw * dh, channel, 0);
+    png = mat_png(fit, dw, dh, &plen);
+    if (fit != rgba) free(fit);
+    free(rgba);
+    if (!png) {
+        sh_asset_fail(why, why_cap, "There was not enough memory to show this image.");
+        return -1;
+    }
+    int is_pages = vti.is_pages || (pages_stem && pages_stem[0]);
+    unsigned sw = vti.rect[2] > 0 ? (unsigned)vti.rect[2] : rw;
+    unsigned sh = vti.rect[3] > 0 ? (unsigned)vti.rect[3] : rh;
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "channel", 0);    sh_asset_json_string(out, channel);
+    sh_asset_json_key(out, "image", 1);      sh_asset_json_string(out, is_pages && pages_stem && pages_stem[0] ? pages_stem : material);
+    sh_asset_json_key(out, "key", 1);        sh_asset_json_string(out, is_pages ? "landpagefile" : "virtualtexture");
+    sh_asset_json_key(out, "width", 1);      json_uint(out, dw);
+    sh_asset_json_key(out, "height", 1);     json_uint(out, dh);
+    sh_asset_json_key(out, "srcWidth", 1);   json_uint(out, sw);
+    sh_asset_json_key(out, "srcHeight", 1);  json_uint(out, sh);
+    sh_asset_json_key(out, "mip", 1);        json_uint(out, 0);
+    sh_asset_json_key(out, "format", 1);     json_uint(out, 0);
+    sh_asset_json_key(out, "formatName", 1); sh_asset_json_string(out, is_pages ? "Virtual Texture (.pages)" : "Virtual Texture (Mega2)");
+    sh_asset_json_key(out, "uri", 1);        mat_append_data_uri(out, png, plen);
+    sh_text_append(out, "}", 1);
+    free(png);
+    return 1;
+}
+
+/* channel: {"channel": id, "image"?: name, "face"?: "cross"|0..5, "max"?: 16..512} -> {channel, image,
+ * key?, width, height, srcWidth, srcHeight, mip, format, formatName, face?, uri}. */
 static int material_channel(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
     char channel[24] = {0}, image[MAT_NAME_MAX] = {0};
     long long edge = CH_DEFAULT_EDGE;
+    int face_arg = -1;
     int k = base_kind(req->kind), flags = kind_flags(req->kind);
     const char *key = NULL;
     int read_kind = SH_ASSET_IMAGE | flags;
@@ -792,6 +1012,8 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         return sh_asset_fail(why, why_cap, "Choose a channel: albedo, normal, specular, smoothness, alpha or emissive.");
     if (sh_asset_arg_int(req, "max", CH_MIN_EDGE, CH_MAX_EDGE, &edge) == 0 && sh_json_object_get(req->args, "max"))
         return sh_asset_fail(why, why_cap, "The preview size must be between %u and %u pixels.", CH_MIN_EDGE, CH_MAX_EDGE);
+    if (!mat_parse_face_arg(req, &face_arg))
+        return sh_asset_fail(why, why_cap, "Choose a cubemap face: cross or 0 through 5.");
 
     if (sh_asset_arg_string(req, "image", image, sizeof image) && image[0]) {
         /* An explicit image: a material's channel map, or a decal's sibling (decal rows first). */
@@ -811,8 +1033,11 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         unsigned char *bytes = NULL;
         size_t len = 0;
         mat_decl d;
-        if (!sh_imgpreview_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec))
+        if (!sh_imgpreview_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
+            int vtr = mat_emit_vt_channel(req->name, NULL, channel, (unsigned)edge, out, why, why_cap);
+            if (vtr != 0) return vtr > 0;
             return sh_asset_fail(why, why_cap, "This texture lives in the virtual texture atlas; its channels are not separate images.");
+        }
         if (!sh_asset_read(req, MAT_DECL_MAX, &rec, &bytes, &len, why, why_cap)) return 0;
         int parsed = mat_parse_decl(bytes, len, &d);
         free(bytes);
@@ -823,11 +1048,19 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
             found = mat_channel_image(&d, flags, mat_channel("albedo"), &key, &rec);
             albedo_alpha = 1;
         }
-        const char *vt = mat_get(&d, "virtualtexturemap");
+        char pages_stem[MAT_NAME_MAX] = {0};
+        int has_pages = mat_pages_stem(mat_get(&d, "landpagefile"), pages_stem, sizeof pages_stem);
+        int has_vt = mat_get(&d, "virtualtexturemap") != NULL || mat_get(&d, "usevirtualmapping") != NULL ||
+                     mat_get(&d, "virtualmapping") != NULL || has_pages;
         free(d.lines);
         if (!found) {
-            if (vt && (strcmp(channel, "albedo") == 0 || strcmp(channel, "full") == 0))
-                return sh_asset_fail(why, why_cap, "This texture lives in the virtual texture atlas; its channels are not separate images.");
+            if (has_vt) {
+                int vtr = mat_emit_vt_channel(req->name, has_pages ? pages_stem : NULL, channel,
+                                              (unsigned)edge, out, why, why_cap);
+                if (vtr != 0) return vtr > 0;
+                if (strcmp(channel, "albedo") == 0 || strcmp(channel, "full") == 0)
+                    return sh_asset_fail(why, why_cap, "This texture lives in the virtual texture atlas; its channels are not separate images.");
+            }
             return sh_asset_fail(why, why_cap, "This material has no %s map.", channel);
         }
         strncpy_s(image, sizeof image, rec.name, _TRUNCATE);
@@ -851,7 +1084,8 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
     size_t blen = 0, plen = 0;
     unsigned dw = 0, dh = 0;
     mat_bimage h;
-    mat_mip mip;
+    mat_mip mip, cfaces[6];
+    int is_cross = 0;
     int result = 0;
     switch (sh_imgpreview_read_record(read_kind, image, SH_ASSETS_READ_MAX, &rec, &bim, &blen)) {
     case SH_IMGPREVIEW_READ_OK: break;
@@ -865,7 +1099,7 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         result = sh_asset_fail(why, why_cap, "This image is empty in the game's files.");
         goto done;
     }
-    if (!mat_bimage_header(bim, blen, &h) || !mat_pick_mip(bim, blen, (unsigned)edge, &mip)) {
+    if (!mat_bimage_header(bim, blen, &h)) {
         result = sh_asset_fail(why, why_cap, "This image's data could not be read.");
         goto done;
     }
@@ -873,7 +1107,33 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         result = sh_asset_fail(why, why_cap, "This image uses a format the Workbench cannot show yet.");
         goto done;
     }
-    if ((unsigned long long)mip.w * mip.h > MAT_WHOLE_PX) {
+    if (h.faces == 6 && face_arg < 0 && mat_pick_cube_cross(bim, blen, (unsigned)edge, cfaces)) {
+        is_cross = 1;
+        mip = cfaces[0];
+    } else {
+        unsigned want_f = (h.faces == 6 && face_arg >= 0) ? (unsigned)face_arg : 0u;
+        if (!mat_pick_mip_face(bim, blen, (unsigned)edge, want_f, &mip)) {
+            result = sh_asset_fail(why, why_cap, "This image's data could not be read.");
+            goto done;
+        }
+    }
+    if (is_cross) {
+        /* Horizontal cross (4*w x 3*h): +Y top (col 1, row 0), -X/+Z/+X/-Z middle row, -Y bottom. */
+        static const unsigned cell[6][2] = { {2, 1}, {0, 1}, {1, 0}, {1, 2}, {1, 1}, {3, 1} };
+        unsigned fw = mip.w, fh = mip.h;
+        unsigned cw = fw * 4u, ch = fh * 3u;
+        rgba = (unsigned char *)calloc((size_t)cw * ch, 4u);
+        if (!rgba) { result = sh_asset_fail(why, why_cap, "There was not enough memory to show this image."); goto done; }
+        for (unsigned f = 0; f < 6u; ++f) {
+            unsigned char *fpx = mat_decode_mip(bim, h.format, &cfaces[f]);
+            if (!fpx) { result = sh_asset_fail(why, why_cap, "This image's data could not be decoded."); goto done; }
+            unsigned ox = cell[f][0] * fw, oy = cell[f][1] * fh;
+            for (unsigned y = 0; y < fh; ++y)
+                memcpy(rgba + ((size_t)(oy + y) * cw + ox) * 4u, fpx + (size_t)y * fw * 4u, (size_t)fw * 4u);
+            free(fpx);
+        }
+        fit = mat_fit(rgba, cw, ch, (unsigned)edge, &dw, &dh);
+    } else if ((unsigned long long)mip.w * mip.h > MAT_WHOLE_PX) {
         fit = mat_decode_sampled(bim, h.format, &mip, (unsigned)edge, &dw, &dh);
         if (!fit) { result = sh_asset_fail(why, why_cap, "This image's data could not be decoded."); goto done; }
     } else {
@@ -897,6 +1157,11 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
     sh_asset_json_key(out, "mip", 1);        json_uint(out, mip.level);
     sh_asset_json_key(out, "format", 1);     json_uint(out, h.format);
     sh_asset_json_key(out, "formatName", 1); sh_asset_json_string(out, mat_format_name(h.format));
+    if (h.faces == 6) {
+        sh_asset_json_key(out, "face", 1);
+        if (is_cross) sh_asset_json_string(out, "cross");
+        else json_uint(out, mip.face);
+    }
     sh_asset_json_key(out, "uri", 1);        mat_append_data_uri(out, png, plen);
     sh_text_append(out, "}", 1);
     result = 1;

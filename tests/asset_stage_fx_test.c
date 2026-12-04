@@ -9,6 +9,7 @@
 
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/vt_channel.h"
 
 static int failures;
 
@@ -141,6 +142,12 @@ static const char TABLE_RAMP[] = "{ clamp min 0 max 1 left 0 right 1 {0:0, 0.5:0
 static const char MAT_SPARK[] = "{\nstageprogram\tbasicadd\nparticleuberparms1\t{ 0.000000, 0.400000 }\ntransmap\ttextures/test/spark.tga\n}\n";
 /* A particle material whose texture is only in a transsortatlas (not indexed): no sprite, said why. */
 static const char MAT_SMOKE[] = "{\nstageprogram\ttranssortblend\ntransatlasmap\t\"textures/test/smoke.tga\"\ntransmap\t_transsortimageatlas\n}\n";
+/* A particle material whose texture IS in transsortatlas (BC5 LA). */
+static const char MAT_BC5[] = "{\nstageprogram\ttranssortblend\ntransatlasmap\t\"textures/test/bc5_smoke.tga\"\ntransmap\t_transsortimageatlas\n}\n";
+/* A light material using sampler-word prefixes referencing a lightatlas image (BC4). */
+static const char MAT_LIGHT[] = "{\nstageprogram\tlight\nlightProjectMap\tborderClamp uncompressed lights/test/proj\n}\n";
+/* A VT-backed material with no separate .bimage. */
+static const char MAT_VT[] = "{\nstageprogram\tlitsolid\nvirtualtexturemap\t_vmtr\n}\n";
 
 static const char RIB_BASE[] =
     "{\n\tedit = {\n\t\tmaterial = \"textures/test/spark_mat\";\n\t\tstartWidth = 10;\n\t\tendWidth = 4;\n"
@@ -179,6 +186,19 @@ static size_t build_bimage(unsigned char *out)
     return o + 32;
 }
 
+static size_t build_bimage_4x4(unsigned char *out, unsigned fmt, const unsigned char *data, unsigned sz)
+{
+    memset(out, 0, 0x2A + 0x14 + sz);
+    memcpy(out + 4, "\x07MIB", 4);
+    put_le32(out + 0x20, fmt);
+    size_t o = 0x2A;
+    put_be32(out + o, 0); put_be32(out + o + 4, 0); put_be32(out + o + 8, 4); put_be32(out + o + 12, 4);
+    put_be32(out + o + 16, sz);
+    o += 0x14;
+    memcpy(out + o, data, sz);
+    return o + sz;
+}
+
 static unsigned char g_snap[32 * 1024], g_camp[4096];
 static size_t g_snapLen, g_campLen;
 
@@ -196,9 +216,15 @@ static void write_containers(void)
 {
     sh_imgpreview_shutdown();
     g_snapLen = g_campLen = 0;
-    unsigned char bim[256];
+    unsigned char bim[256], bc5Bim[256], bc4Bim[256];
     size_t bimLen = build_bimage(bim);
     unsigned long long bimAt = add(g_snap, &g_snapLen, bim, bimLen);
+    static const unsigned char bc5Blk[16] = { 210, 40, 0, 0, 0, 0, 0, 0,  175, 20, 0, 0, 0, 0, 0, 0 };
+    size_t bc5Len = build_bimage_4x4(bc5Bim, 25, bc5Blk, 16);
+    unsigned long long bc5At = add(g_snap, &g_snapLen, bc5Bim, bc5Len);
+    static const unsigned char bc4Blk[8] = { 190, 30, 0, 0, 0, 0, 0, 0 };
+    size_t bc4Len = build_bimage_4x4(bc4Bim, 24, bc4Blk, 8);
+    unsigned long long bc4At = add(g_snap, &g_snapLen, bc4Bim, bc4Len);
     const row_t snap[] = {
         ROW("fx", "fx/test/boom", g_snap, &g_snapLen, FX_DECL),
         ROW("fx", "fx/test/child", g_snap, &g_snapLen, FX_CHILD),
@@ -207,7 +233,12 @@ static void write_containers(void)
         ROW("material", "textures/test/spark_mat", g_snap, &g_snapLen, MAT_SPARK),
         ROW("table", "tables/test/ramp", g_snap, &g_snapLen, TABLE_RAMP),
         ROW("material", "textures/test/smoke_mat", g_snap, &g_snapLen, MAT_SMOKE),
+        ROW("material", "textures/test/bc5_mat", g_snap, &g_snapLen, MAT_BC5),
+        ROW("material", "textures/test/light_mat", g_snap, &g_snapLen, MAT_LIGHT),
+        ROW("material", "textures/test/vt_mat", g_snap, &g_snapLen, MAT_VT),
         { "image", "textures/test/spark.tga", bimAt, (unsigned)bimLen, (unsigned)bimLen, 0 },
+        { "transsortatlas", "textures/test/bc5_smoke", bc5At, (unsigned)bc5Len, (unsigned)bc5Len, 0 },
+        { "lightatlas", "lights/test/proj", bc4At, (unsigned)bc4Len, (unsigned)bc4Len, 0 },
         ROW("ribbon", "ribbon/test/base", g_snap, &g_snapLen, RIB_BASE),
         ROW("ribbon", "ribbon/test/beam", g_snap, &g_snapLen, RIB_CHILD),
         ROW("flare", "flares/test/glow", g_snap, &g_snapLen, FLARE_DECL),
@@ -405,6 +436,50 @@ static void check_sprite_and_failures(void)
     sh_iface_text_free(call.out);
 }
 
+static int mock_fx_vt_reader(const char *material, const char *pages_stem, int plane,
+                             unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h,
+                             sh_vt_channel_info *info)
+{
+    (void)pages_stem; (void)max_edge;
+    if (info) memset(info, 0, sizeof *info);
+    if (!material || strcmp(material, "textures/test/vt_mat") != 0 || plane != SH_VT_PLANE_ALBEDO) return 0;
+    if (info) { info->available = 1; info->rect[2] = 64; info->rect[3] = 64; }
+    if (!rgba) return 1;
+    unsigned char *buf = (unsigned char *)malloc(4u * 4u * 4u);
+    if (!buf) return -1;
+    for (int i = 0; i < 16; ++i) { buf[i * 4] = 88; buf[i * 4 + 1] = 177; buf[i * 4 + 2] = 44; buf[i * 4 + 3] = 255; }
+    *rgba = buf; *w = 4; *h = 4;
+    return 1;
+}
+
+static void check_atlas_and_vt_sprites(void)
+{
+    int ok = 0;
+    unsigned char px[3];
+    /* transsortatlas BC5 (format 25) sprite resolves even when the decl has a .tga suffix. */
+    char *s = inspect(SH_ASSET_PARTICLE | SH_ASSET_FLAG_SNAPMAP, "particles/test/spark", "sprite",
+                      "{\"material\":\"textures/test/bc5_mat\",\"size\":16}", &ok);
+    CHECK(ok && valid_json(s) && has(s, "\"image\":\"textures/test/bc5_smoke\"") && has(s, "\"w\":4,\"h\":4"));
+    CHECK(b64_first(s, px) && px[0] == 210 && px[1] == 210 && px[2] == 210);
+    sh_iface_text_free(s);
+
+    /* lightatlas sprite with leading sampler words in lightProjectMap. */
+    s = inspect(SH_ASSET_PARTICLE | SH_ASSET_FLAG_SNAPMAP, "particles/test/spark", "sprite",
+                "{\"material\":\"textures/test/light_mat\",\"size\":16}", &ok);
+    CHECK(ok && valid_json(s) && has(s, "\"image\":\"lights/test/proj\"") && has(s, "\"w\":4,\"h\":4"));
+    CHECK(b64_first(s, px) && px[0] == 190 && px[1] == 190 && px[2] == 190);
+    sh_iface_text_free(s);
+
+    /* VT-backed sprite material through vt_channel.h. */
+    sh_vt_channel_set_reader(mock_fx_vt_reader);
+    s = inspect(SH_ASSET_PARTICLE | SH_ASSET_FLAG_SNAPMAP, "particles/test/spark", "sprite",
+                "{\"material\":\"textures/test/vt_mat\",\"size\":16}", &ok);
+    CHECK(ok && valid_json(s) && has(s, "\"width\":64,\"height\":64,\"w\":4,\"h\":4"));
+    CHECK(b64_first(s, px) && px[0] == 88 && px[1] == 177 && px[2] == 44);
+    sh_iface_text_free(s);
+    sh_vt_channel_set_reader(NULL);
+}
+
 /* ---- the installed archives ---- */
 
 static int list_next(const char **p, char *out, size_t cap)
@@ -523,6 +598,7 @@ int main(int argc, char **argv)
     check_particle();
     check_ribbon_flare_bolt();
     check_sprite_and_failures();
+    check_atlas_and_vt_sprites();
     sh_imgpreview_shutdown();
 
     {

@@ -221,6 +221,33 @@ calls.length = 0;
 H.drawList(context2d(), hidden, hst, [1, 0, 0, 1, 0, 0], null, 0, 'x');
 check(calls.find(c => c[0] === 'fill')[3] === 'rgba(255,124,81,1)', 'Show hidden parts draws it opaque');
 
+/* ---- morph shapes, static text and PlaceObject3 filters ---- */
+const morph = {k: 'morph', b: [0, 0, 10, 10], b2: [10, 20, 50, 60],
+  f: [{t: 0, s: 0, c: [10, 20, 30, 255], c2: [110, 120, 130, 155], m: [0, 0, 0, 0, 0, 0], m2: [0, 0, 0, 0, 0, 0],
+    gr: [], gr2: [], fp: 0, bm: 65535, v: [0, 0, 10, 0, 0, 10], v2: [10, 20, 50, 20, 10, 60], i: [0, 1, 2]}],
+  l: [{w: 1, w2: 3, c: [0, 0, 0, 255], c2: [200, 100, 50, 255], v: [0, 0, 10, 0], v2: [10, 20, 50, 20], i: []}]};
+const morphed = H.morphShape(morph, 0.5);
+check(morphed.k === 'shape' && morphed.b.join() === '5,10,30,35' && morphed.f[0].c.join() === '60,70,80,205' &&
+  morphed.f[0].v.join() === '5,10,30,10,5,35' && morphed.l[0].w === 2, 'morphShape interpolates bounds, colours, vertices and line width');
+const fltList = [{t: 1, bx: 8, by: 8, p: 1}, {t: 0, c: [0, 0, 0, 128], bx: 4, by: 4, an: 0, ds: 6, st: 1, f: 0},
+  {t: 6, m: [0.5, 0, 0, 0, 0, 0, 1, 0, 0, 20, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]}];
+const fcss = H.filterCss(fltList, null);
+check(/blur\(4px\)/.test(fcss) && /drop-shadow\(6px 0px 2px rgba\(0,0,0,0\.502\)\)/.test(fcss), 'filterCss builds blur and drop-shadow');
+const fcx = H.filterColorMatrix(null, fltList);
+check(fcx && near(fcx.m[0], 0.5) && fcx.a[1] === 20, 'filterColorMatrix folds color matrix into cx');
+const richScene = H.makeScene({
+  root: {k: 'sprite', fc: 1, st: [], fr: [[{d: 1, c: 0, ra: 0.5, fl: fltList}, {d: 2, c: 2}]]},
+  chars: [morph, {k: 'font', name: 'tt rich', g: [65, 66]},
+    {k: 'text', b: [0, 0, 100, 30], m: [1, 1, 0, 0, 5, 10], r: [[1, [255, 200, 100, 255], 2, 20, 16, 0, 2]], g: [[0, 12], [1, 10]]}]
+}, {});
+const rst = H.newState(richScene, richScene.root);
+calls.length = 0;
+const rg = context2d();
+H.drawList(rg, richScene, rst, [1, 0, 0, 1, 0, 0], null, 0, 'x');
+check(calls.some(c => c[0] === 'fill' && c[3] === 'rgba(30,90,80,0.804)'), 'morph draws interpolated colour through color-matrix filter');
+check(calls.filter(c => c[0] === 'fillText').map(c => c[1][0]).join('') === 'AB', 'static text resolves font glyph codes and draws them');
+check(rg.depth === 0, 'every filter save is restored');
+
 /* ---- mounted views through the Workbench controller ---- */
 const sent = [], toasts = [], copied = [], jumps = [];
 const hosts = {toolbar: element(), canvas: element(), transport: element()};
@@ -361,16 +388,28 @@ check(/Frame 2 of 3/.test(hosts.transport.kids['[data-media="framenum"]'].textCo
 rel = controller.related();
 check(rel.length === 1 && rel[0].path === 'generated/swf/test.bimage', 'movie related links');
 
-/* Video. */
+/* Video with decoded poster frame and frame scrubber. */
 controller.show(sel('video', 'video/intro/logo.bik', 27));
 check(timers.size === 0, 'unmount stops playback');
 req = lastRequest();
 check(req.action === 'video', 'video mount asks for the header');
+calls.length = 0;
 reply(req, {name: 'video/intro/logo.bik', codec: 'Bink 2', revision: 'j', width: 1920, height: 1080, frames: 300, fps: 29.97, seconds: 10.01,
-  audioTracks: 1, bytes: 2097152, materials: ['gui/video_mat', 'gui/video_mat2']});
+  audioTracks: 1, bytes: 2097152, canDecode: true, frame: 0, frameW: 640, frameH: 360, uri: 'data:image/png;base64,AA',
+  materials: ['gui/video_mat', 'gui/video_mat2']});
 check(/Bink 2/.test(hosts.canvas.innerHTML) && /1920 x 1080/.test(hosts.canvas.innerHTML) && /0:10.01/.test(hosts.canvas.innerHTML) && /2.0 MB/.test(hosts.canvas.innerHTML), 'video card');
+check(/data-media="vcv"/.test(hosts.canvas.innerHTML) && calls.some(c => c[0] === 'drawImage'), 'decoded poster frame draws on the video canvas');
+check(hosts.transport.hidden === false && /data-media="vscrub"/.test(hosts.transport.innerHTML) && /max="300"/.test(hosts.transport.innerHTML), 'video transport scrubs frames');
 check(/data-media-jump="gui\/video_mat2"/.test(hosts.canvas.innerHTML), 'jump buttons for each material');
 check(controller.info().badge === 'Bink 2, 0:10.01' && controller.info().title === 'Video', 'video header');
+const vscrub = hosts.transport.kids['[data-media="vscrub"]'];
+vscrub.value = '42';
+vscrub.events.input();
+req = lastRequest();
+check(req.action === 'video_frame' && JSON.parse(req.args).frame === 41, 'scrubbing asks for video_frame');
+calls.length = 0;
+reply(req, {name: 'video/intro/logo.bik', frame: 41, frames: 300, width: 1920, height: 1080, w: 640, h: 360, uri: 'data:image/png;base64,AA'});
+check(calls.some(c => c[0] === 'drawImage') && /Frame 42 of 300/.test(hosts.transport.kids['[data-media="vframenum"]'].textContent), 'scrubbed video frame draws and updates readout');
 controller.renderInspector(insp, foot);
 check(/data-ab-jump="material" data-ab-path="gui\/video_mat"/.test(insp.innerHTML), 'video inspector links the materials');
 const vidCopy = controller.copyItems();
