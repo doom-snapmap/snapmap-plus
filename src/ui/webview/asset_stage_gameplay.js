@@ -465,9 +465,19 @@
     } else if (g.view === 'source') g.root.innerHTML = declHtml(ctx);
     else g.root.innerHTML = stripHtml(ctx, false) + declHtml(ctx);
   }
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+  function initialView(ctx) {
+    var m = modeOf(ctx.type);
+    var def = m === 'table' ? 'curve' : m === 'tile' ? 'tile' : 'overview';
+    var saved = pref(ctx, 'gameplay.' + m + '.view', def);
+    return (saved === def || saved === 'source') ? saved : def;
+  }
+
   function setView(ctx, view) {
     var g = state(ctx), ui = g.ui || {};
     g.view = view;
+    savePref(ctx, 'gameplay.' + modeOf(ctx.type) + '.view', view);
     (ui.views || []).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-gp-view') === view ? 'true' : 'false'); });
     if (ui.source) ui.source.setAttribute('aria-pressed', view === 'source' ? 'true' : 'false');
     if (ui.play) ui.play.disabled = view !== 'curve' || !(g.data && g.data.table && g.data.table.count);
@@ -504,13 +514,13 @@
     },
     renderToolbar: function (el, ctx) {
       var g = state(ctx), mode = modeOf(ctx.type), h = '';
-      g.view = mode === 'table' ? 'curve' : mode === 'tile' ? 'tile' : 'overview';
+      g.view = initialView(ctx);
       if (mode === 'table') {
         h = '<button type="button" class="btn tl-tool ab-gameplay-play" data-gp="play" aria-pressed="false" disabled'
           + ' title="Play a pulse that walks the curve over time"><span class="ab-gameplay-dot" aria-hidden="true"></span>'
           + '<span data-gp="playLabel">Play</span></button><span class="tl-tool-sep"></span>'
           + '<span class="ab-gameplay-flags" data-gp="flags"></span><span class="tl-tool-sep"></span>'
-          + '<button type="button" class="btn tl-tool" data-gp="source" aria-pressed="false" title="Show the declaration text instead of the plot">View source</button>';
+          + '<button type="button" class="btn tl-tool" data-gp="source" aria-pressed="' + (g.view === 'source' ? 'true' : 'false') + '" title="Show the declaration text instead of the plot">View source</button>';
       } else {
         var views = mode === 'tile' ? [['tile', 'Tile & IDs', 'The tile, its key values and its property IDs'], ['source', 'Source', 'The declaration text']]
           : [['overview', 'Overview + source', 'Key values above the declaration text'], ['source', 'Source only', 'Only the declaration text']];
@@ -555,7 +565,7 @@
     },
     mountStage: function (canvas, transport, ctx) {
       var g = state(ctx);
-      if (!g.view) g.view = modeOf(ctx.type) === 'table' ? 'curve' : modeOf(ctx.type) === 'tile' ? 'tile' : 'overview';
+      if (!g.view) g.view = initialView(ctx);
       g.playing = false;
       canvas.innerHTML = '<div class="ab-gameplay" data-gp="root"></div>';
       g.root = q(canvas, 'root');

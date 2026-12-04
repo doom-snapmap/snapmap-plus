@@ -909,7 +909,9 @@
   .pf-item.selected .pf-mods { color: var(--selText); border-color: transparent; background: rgba(255,255,255,0.14); }
   .pf-drag-ghost { position: fixed; top: -1000px; left: -1000px; display: none; padding: 3px 10px; border-radius: 4px; background: var(--sel); color: var(--selText); font-size: 12px; white-space: nowrap; }
   .pf-folder.drop-target > .pf-folder-head { background: var(--sel); color: var(--selText); }
-  #prefabTree.drop-target-root { outline: 1px dashed var(--accent); outline-offset: -1px; }
+  .pf-folder.drop-target > .pf-folder-head .pf-caret, .pf-folder.drop-target > .pf-folder-head .pf-fcount,
+  .pf-folder.drop-target > .pf-folder-head .tree-icon { color: var(--selText); }
+  #prefabTree.drop-target-root, #timelineList.drop-target-root { outline: 1px dashed var(--accent); outline-offset: -1px; }
   .pf-folder-name { width: 130px; padding: 1px 5px; }
   .pf-item-name { width: 100%; padding: 1px 4px; }
   .prefab-card { flex: 1; display: flex; flex-direction: column; gap: 6px; overflow: auto; }

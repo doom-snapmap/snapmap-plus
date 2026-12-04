@@ -412,7 +412,7 @@ wb.dispatch({kind: 'previewImage', ok: true, name: 'models/test/skinmat', uri: '
 assert(pendingPose !== undefined);
 assert.equal(wb.getApplyState().override, undefined, 'the Apply state clears with the selection');
 
-/* ---- a module: collision is the page's link ---- */
+/* ---- a module: collision is the page's link; persisted Collision toggle auto-requests it ---- */
 wb.show({type: 'module', path: 'maps/modules/palettes/mega_blessed/classic/room.bmodel', kind: 9, assetKind: 0x109, source: 'snapmap'});
 meshReq = requests('mesh');
 answer(meshReq[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
@@ -420,6 +420,7 @@ answer(meshReq[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false,
 assert.deepEqual(jsonOf(wb.related()), []);
 assert.equal(tb('bones').hidden, true);
 assert.equal(transport.hidden, true);
+assert.equal(requests('mesh').length, 1, 'persisted Collision toggle loads the module clipmodel automatically');
 
 /* ---- a clip model is its own wireframe; a failed read says why ---- */
 wb.show({type: 'clipmodel', path: 'models/test/box.lwo', kind: 11, assetKind: 0x10b, source: 'snapmap'});

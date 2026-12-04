@@ -188,12 +188,16 @@ for (const m of [tab, modal]) {
     assert(html.includes('data-split-shared="app"'));
     assert(!html.includes('assets.tab_split'));
     assert(html.includes('class="panel right-pane ab-workbench"') && !html.includes('right-pane ab-insp"'));
-    const order = ['class="tl-toolbar ab-toolbar"', 'data-ab="tools"', 'class="spacer"', 'data-ab="inspBtn" aria-pressed="true"',
+    const order = ['class="panel-body placeholder" data-ab="wbEmpty"', 'class="panel-body ab-wb-body" data-ab="wbBody" hidden',
+      'class="tl-toolbar ab-toolbar"', 'data-ab="tools"', 'class="spacer"', 'data-ab="inspBtn" aria-pressed="true"',
       'class="tl-stage"', 'class="ab-stage-col"', 'class="ab-stage-canvas"', 'class="ab-transport" data-ab="transport" hidden',
       'class="tl-insp-splitter"', '<aside class="tl-inspector ab-inspector"', 'class="ab-insp-scroll" data-ab="insp"',
       'class="tl-insp-foot" data-ab="foot"'];
     let at = -1;
     for (const part of order) { const next = html.indexOf(part); assert(next > at, 'workbench order: ' + part); at = next; }
+    assert(html.includes('Select an asset'), 'workbench empty state invites a selection');
+    assert.equal(m.el('wbEmpty').hidden, false, 'empty state shows before any selection');
+    assert.equal(m.el('wbBody').hidden, true, 'toolbar and stage stay hidden before any selection');
     assert(/aria-valuemin="220" aria-valuemax="640" aria-valuenow="300"/.test(html));
     assert(m.wb && typeof m.wb.show === 'function');
   } else {
@@ -666,6 +670,13 @@ assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'false');
 sandbox.abWorkbenchConfig({key:'assets.inspector_open', valueJson:'true', result:1});
 assert.equal(tab.el('inspBtn').attrs['aria-pressed'], 'true');
 assert.deepEqual(configSets(), [], 'restoring the stored state does not write it back');
+sandbox.abWorkbenchConfig({key:'assets.stage_prefs', valueJson:'{"material.material.surface":"sphere"}', result:1});
+assert.equal(tab.wb.getPref('material.material.surface', 'tile'), 'sphere', 'restored stage preferences load into the workbench');
+tab.wb.setPref('material.material.surface', 'box');
+tick();
+assert.deepEqual(configSets(), ['assets.stage_prefs={"material.material.surface":"box"}'], 'stage preference updates save through configSet');
+assert.equal(src.includes("if (which === 'assets') {\n        abActive = abTabMount;"), true, 'returning to Assets keeps its mounted context');
+assert.equal(src.includes('abForgetPreview(abTabMount)'), false, 'switching away from Assets no longer clears the selection');
 
 /* ---- Sticky footer: target status and Bring Into Game buttons; settings stay in the drawer. ---- */
 loadEntity(20, 'idProp_Physics', 'Crate A');
@@ -678,9 +689,12 @@ assert(tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').
 details = inspect(tab, 'ammo', 'ammo/shells');
 assert.match(tab.el('foot').innerHTML, /Reference only/);
 assert(!/data-ab-apply|data-ab-new/.test(tab.el('foot').innerHTML));
+assert.equal(tab.el('wbEmpty').hidden, true, 'selecting an asset hides the empty state');
+assert.equal(tab.el('wbBody').hidden, false, 'selecting an asset shows the workbench toolbar and stage');
 sandbox.abClearSelection(tab);
 assert.equal(tab.el('foot').innerHTML, '');
-assert(tab.el('canvas').innerHTML.includes('Select an asset'), 'an empty stage invites a selection');
+assert.equal(tab.el('wbEmpty').hidden, false, 'clearing the selection restores the empty state');
+assert.equal(tab.el('wbBody').hidden, true, 'clearing the selection hides the toolbar and stage');
 
 /* ---- Stage plugins: registerStage lifecycle, requests, messages, footer override. ---- */
 const wb = sandbox.assetsWorkbench, calls = [];
@@ -716,8 +730,10 @@ drain();
 inspect(tab, 'ammo', 'ammo/shells');
 assert.deepEqual(calls.slice(0, 2), ['toolbar', 'mount:ammo/shells:' + (28 | 0x100) + ':snapmap']);
 assert(calls.includes('inspector') && calls.includes('footer') && !calls.includes('wrong stage'));
-assert.equal(tab.el('wbTitle').textContent, 'Ammo stage');
-assert.equal(tab.el('wbBadge').textContent, 'Test');
+assert.equal(tab.wb.info().title, 'Ammo stage');
+assert.equal(tab.wb.info().badge, 'Test');
+assert(!tab.host.innerHTML.includes('data-ab="wbBadge"'), 'header has no source/stage pill badge');
+assert(tab.host.innerHTML.includes('data-ab="wbTitle">Asset Workbench</span>'), 'header title stays static Asset Workbench');
 assert.equal(tab.el('transport').hidden, false);
 assert(tab.el('canvas').innerHTML.includes('ammo-stage'));
 assert(tab.el('stageInsp').innerHTML.includes('Ammo params'));
@@ -750,12 +766,12 @@ assert.equal(JSON.stringify(tab.wb.getApplyState()), '{}', 'unmount clears the A
 /* The fallback stage: highlighted declaration text, hex for a binary row, the reason for a miss. */
 let dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');
 assert.equal(dreq.name, 'weapons/shotgun'); assert.equal(dreq.assetKind, 18 | 0x100);
-assert.equal(tab.el('wbTitle').textContent, 'Declaration');
+assert.equal(tab.wb.info().title, 'Declaration');
 sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:true, data:{name:'weapons/shotgun',
   source:'campaign', patched:true, bytes:28, binary:false, encoding:'utf-8', text:'edit = {\n\tdamage = 5;\n}\n'}});
 assert(tab.el('canvas').innerHTML.includes('<pre class="ab-decl-gutter" aria-hidden="true">1\n2\n3\n</pre>'));
 assert(tab.el('canvas').innerHTML.includes('damage = 5;'));
-assert.equal(tab.el('wbBadge').textContent, 'Campaign, patched');
+assert.equal(tab.wb.info().badge, 'Campaign, patched');
 inspect(tab, 'table', 'tables/<odd>');
 dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');
 sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:true, data:{name:'tables/<odd>',
@@ -777,7 +793,7 @@ assert.equal(wb.pickStage('ammo', 'x'), 'decl');
 /* Materials and images preview on the stage with the same asynchronous decode. */
 drain();
 inspect(tab, 'material', 'textures/shop/floor');
-assert.equal(tab.el('wbTitle').textContent, 'Texture preview');
+assert.equal(tab.wb.info().title, 'Texture preview');
 assert(tab.el('canvas').innerHTML.includes('class="ab-stage-preview"'));
 assert(drain().some(m => m.cmd === 'requestPreview' && m.name === 'textures/shop/floor'));
 sandbox.onPreviewImage({name:'textures/shop/floor', ok:true, uri:'data:image/png;base64,AA'});

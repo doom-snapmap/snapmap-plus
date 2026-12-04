@@ -1304,6 +1304,11 @@ static void test_shared_interface_uses_registered_config_service(void)
         CHECK(iface->vtbl->config_set_json(iface, "assets.tab_split", "1.1") == SH_CONFIG_SET_REJECTED);
         CHECK(iface_get(iface, "assets.tab_split", value, sizeof value, NULL) == 5);
         CHECK(strcmp(value, "0.625") == 0);
+        CHECK(iface_get(iface, "assets.stage_prefs", value, sizeof value, NULL) == 2);
+        CHECK(strcmp(value, "{}") == 0);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.stage_prefs", "{\"material.material.surface\":\"sphere\"}") == SH_CONFIG_SET_PERSISTED);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.stage_prefs", "[]") == SH_CONFIG_SET_REJECTED);
+        CHECK(iface_get(iface, "assets.stage_prefs", value, sizeof value, NULL) > 2);
         CHECK(iface_get(iface, "theme", value, sizeof value, &flags) == 7);
         CHECK(strcmp(value, "\"light\"") == 0);
         CHECK(flags == 0);

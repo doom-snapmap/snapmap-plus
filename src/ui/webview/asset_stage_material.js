@@ -672,10 +672,17 @@
       ? 'Tiled texture preview. Drag to slide the tiling, use the mouse wheel to zoom, arrow keys to slide, plus and minus to zoom.'
       : 'Texture on a 3D ' + surfaceLabel(st.surface) + '. Drag to turn it, Shift and drag to slide the tiling, Alt and drag to move the light, use the mouse wheel to zoom.';
   }
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+  function prefKey(ctx, name) { return 'material.' + (ctx && ctx.type ? ctx.type : 'material') + '.' + name; }
+  function validSurface(id) { return SURFACES.some(function (s) { return s.id === id; }); }
+  function validChannel(id) { return CHANNELS.some(function (c) { return c.id === id; }); }
+
   function setSurface(ctx, id) {
     var st = ctx.mat;
     if (id === 'mesh' && !ctx.getTarget()) return;
     st.surface = id;
+    savePref(ctx, prefKey(ctx, 'surface'), id);
     pushState(ctx);
     refresh(ctx);
   }
@@ -683,6 +690,7 @@
     var st = ctx.mat;
     if (!channelAvailable(ctx, id)) return;
     st.channel = id;
+    savePref(ctx, prefKey(ctx, 'channel'), id);
     pushState(ctx);
     refresh(ctx);
   }
@@ -947,19 +955,23 @@
     else pre.textContent = st.declError || (st.declOpen ? 'Reading the declaration...' : '');
     body.appendChild(pre);
     det.appendChild(body);
+    function loadDecl() {
+      if (st.declText !== undefined || st.declPending) return;
+      st.declPending = true;
+      pre.textContent = 'Reading the declaration...';
+      ctx.request('declText', {}, function (res) {
+        if (!ctx.mat) return;
+        st.declPending = false;
+        if (!res.ok || !res.data || res.data.binary) { st.declError = res.error || 'This declaration is not text.'; pre.textContent = st.declError; return; }
+        st.declText = String(res.data.text || '');
+        pre.innerHTML = ctx.highlight(st.declText);
+      });
+    }
+    if (st.declOpen) loadDecl();
     on(ctx, det, 'toggle', function () {
       st.declOpen = !!det.open;
-      if (st.declOpen && st.declText === undefined && !st.declPending) {
-        st.declPending = true;
-        pre.textContent = 'Reading the declaration...';
-        ctx.request('declText', {}, function (res) {
-          if (!ctx.mat) return;
-          st.declPending = false;
-          if (!res.ok || !res.data || res.data.binary) { st.declError = res.error || 'This declaration is not text.'; pre.textContent = st.declError; return; }
-          st.declText = String(res.data.text || '');
-          pre.innerHTML = ctx.highlight(st.declText);
-        });
-      }
+      savePref(ctx, prefKey(ctx, 'declOpen'), st.declOpen);
+      if (st.declOpen) loadDecl();
     });
     card.appendChild(det);
     host.appendChild(card);
@@ -985,6 +997,7 @@
     } else {
       st.loadError = 'This image uses a format the Workbench cannot show yet.';
     }
+    if (!channelAvailable(ctx, st.channel)) st.channel = 'lit';
     ctx.refreshHeader();
     ctx.refreshInspector();
     refresh(ctx);
@@ -996,7 +1009,7 @@
     title: function (ctx) { return ctx.type === 'material' ? 'Material sandbox' : ctx.type === 'decal' ? 'Decal sandbox' : 'Image sandbox'; },
     badge: function () { return ''; },
     renderToolbar: function (host, ctx) {
-      ctx.mat = ctx.mat || newState();
+      ctx.mat = ctx.mat || newState(ctx);
       var st = ctx.mat, ui = {surfaces: []};
       SURFACES.forEach(function (s) {
         var b = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material-surface': s.id,
@@ -1014,9 +1027,9 @@
       ui.channel = sel;
       host.appendChild(sel);
       host.appendChild(el('span', {className: 'tl-tool-sep', 'aria-hidden': 'true'}));
-      var grid = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'grid', 'aria-pressed': 'false',
+      var grid = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'grid', 'aria-pressed': String(st.grid),
         title: 'Outline each repeat of the texture'}, 'Tile Grid');
-      on(ctx, grid, 'click', function () { st.grid = !st.grid; pushState(ctx, {grid: st.grid}); refresh(ctx); });
+      on(ctx, grid, 'click', function () { st.grid = !st.grid; savePref(ctx, prefKey(ctx, 'grid'), st.grid); pushState(ctx, {grid: st.grid}); refresh(ctx); });
       ui.grid = grid;
       host.appendChild(grid);
       var reset = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'reset',
@@ -1027,7 +1040,7 @@
       updateToolbar(ctx);
     },
     mountStage: function (canvasHost, transportHost, ctx) {
-      ctx.mat = ctx.mat || newState();
+      ctx.mat = ctx.mat || newState(ctx);
       var st = ctx.mat;
       var box = el('div', {className: 'ab-stage-preview ab-material-stage'});
       var canvas = el('canvas', {className: 'ab-material-canvas', tabindex: 0, role: 'application'});
@@ -1129,11 +1142,18 @@
     }
   };
 
-  function newState() {
-    return {surface: 'tile', channel: 'lit', grid: false, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
+  function newState(ctx) {
+    var surf = pref(ctx, prefKey(ctx, 'surface'), 'tile');
+    if (!validSurface(surf)) surf = 'tile';
+    if (surf === 'mesh' && (!ctx || !ctx.getTarget || !ctx.getTarget())) surf = 'box';
+    var chan = pref(ctx, prefKey(ctx, 'channel'), 'lit');
+    if (!validChannel(chan)) chan = 'lit';
+    var grid = !!pref(ctx, prefKey(ctx, 'grid'), false);
+    var declOpen = !!pref(ctx, prefKey(ctx, 'declOpen'), false);
+    return {surface: surf, channel: chan, grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
       lightYaw: -0.55, lightPitch: 0.62, rate: undefined, bloom: undefined, rect: null, meta: null,
       tex: {}, info: {}, pending: {}, failed: {}, derived: {}, listeners: [], inspOff: [], frame: 0, draws: 0,
-      dragging: false, declOpen: false, focus: null};
+      dragging: false, declOpen: declOpen, focus: null};
   }
 
   assetsWorkbench.registerStage('material', stage);

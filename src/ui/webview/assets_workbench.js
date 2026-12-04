@@ -83,6 +83,23 @@ var assetsWorkbench = (function () {
     var generation = 0, nextRequest = 0;
     var pending = {};         // request id -> {generation, cb}
     var applyState = {};
+    var prefs = {};           // persistent per-workbench stage/family preferences
+
+    function getPref(key, fallback) {
+      return Object.prototype.hasOwnProperty.call(prefs, key) ? prefs[key] : fallback;
+    }
+    function setPref(key, value) {
+      if (prefs[key] === value) return;
+      prefs[key] = value;
+      if (helpers.savePrefs) helpers.savePrefs(Object.assign({}, prefs));
+    }
+    function loadPrefs(obj) {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+      Object.keys(obj).forEach(function (k) {
+        if (!Object.prototype.hasOwnProperty.call(prefs, k)) prefs[k] = obj[k];
+      });
+    }
+    function getPrefs() { return Object.assign({}, prefs); }
 
     function report(name, e) {
       var msg = (e && e.message) ? e.message : String(e);
@@ -134,7 +151,9 @@ var assetsWorkbench = (function () {
         showTransport: function (on) { if (ctx.alive()) setTransport(!!on); },
         refreshInspector: function () { if (ctx.alive() && opts.refreshInspector) opts.refreshInspector(); },
         /* Re-read title() and badge() after the stage learned something (a decode finished). */
-        refreshHeader: function () { if (ctx.alive() && opts.onChange) opts.onChange(info()); }
+        refreshHeader: function () { if (ctx.alive() && opts.onChange) opts.onChange(info()); },
+        getPref: getPref,
+        setPref: setPref
       };
       if (opts.extendContext) opts.extendContext(ctx);
       return ctx;
@@ -216,7 +235,8 @@ var assetsWorkbench = (function () {
     function current() { return active ? {id: active.id, type: active.ctx.type, path: active.ctx.path} : null; }
     function getApplyState() { return Object.assign({}, applyState); }
     return {show: show, renderInspector: renderInspector, related: related, dispatch: dispatch,
-      resize: resize, current: current, info: info, unmount: unmount, getApplyState: getApplyState};
+      resize: resize, current: current, info: info, unmount: unmount, getApplyState: getApplyState,
+      getPref: getPref, setPref: setPref, loadPrefs: loadPrefs, getPrefs: getPrefs};
   }
 
   /* ---- The fallback stage: the declaration as text, or a hex view when the row is binary. ---- */

@@ -172,6 +172,8 @@ static const config_descriptor g_registry[] = {
     /* The Assets tab Workbench inspector drawer: its width in pixels and whether it is shown. */
     { "assets.inspector_width", SH_JSON_NUMBER, "300", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, validate_inspector_width, NULL, 1 },
     { "assets.inspector_open", SH_JSON_BOOL, "true", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, normalize_bool, 1 },
+    /* The Assets tab Workbench per-family stage tool and view preferences. */
+    { "assets.stage_prefs", SH_JSON_OBJECT, "{}", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL, 1 },
     { "editor.settings", SH_JSON_OBJECT, "{}", SH_CONFIG_BACKEND_READ | SH_CONFIG_BACKEND_WRITE, NULL, NULL, 1 },
     /* The folder each file dialog opens in: the last one the player used for
      * that dialog, "" until then (the WebView host picks the default). */

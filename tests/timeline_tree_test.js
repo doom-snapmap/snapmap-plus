@@ -37,7 +37,7 @@ new Function('api', 'env',
   src.slice(keyBegin, keyEnd) + '\n' + src.slice(pureBegin, pureEnd) +
   src.slice(begin, end).replace('var tlFolders = [];', '').replace('var tlOpenFolders = {};', '').replace('var tlSel = [];', 'var tlSel = [];').replace('var tlLabels = {};', '') +
   src.slice(renBegin, renEnd) +
-  '\napi.split = tlSplitName; api.join = tlJoinName; api.data = function(){ return tlTreeData(); }; api.labels = function(){ return tlLabels; };' +
+  '\napi.split = tlSplitName; api.join = tlJoinName; api.leafForMove = tlLeafForMove; api.data = function(){ return tlTreeData(); }; api.labels = function(){ return tlLabels; };' +
   'api.tags = tlTagMap; api.rows = pfVisibleRows; api.plan = pfPlanMove; api.setFolders = function(f){ tlFolders = f; }; api.folders = function(){ return tlFolders; };' +
   'api.renameFolder = tlRenameFolderTo; api.posted = function(){ return posted; };')(api, env);
 
@@ -85,7 +85,16 @@ api.renameFolder('Omega', '');
 env.allTimelines[0].name = 'Last';
 check(api.posted()[1].names.join() === 'Last' && api.data().folders.map(f => f.name).join() === 'Arena', 'deleting a folder with members moves them to the root');
 
+/* Moving unnamed or slash-corrupted timelines never leaks entity-ID segments into bogus folders. */
+check(api.join('Waves', api.leafForMove({leaf: '0_ind_totally blank room/snapmaps/target_timeline_1', id: '0_ind_totally blank room/snapmaps/target_timeline_1', name: '', folder: ''}, 'Waves')) === 'Waves/target_timeline_1', 'moving an unnamed timeline into a folder uses its short leaf segment');
+check(api.join('', api.leafForMove({leaf: '0_ind_totally blank room/snapmaps/target_timeline_1', id: '0_ind_totally blank room/snapmaps/target_timeline_1', name: 'Waves/0_ind_totally blank room/snapmaps/target_timeline_1', folder: 'Waves'}, '')) === '', 'moving a legacy full-ID timeline to root restores unnamed at root in one step');
+check(api.join('', api.leafForMove({leaf: 'snapmaps/target_timeline_1', id: '0_ind_totally blank room/snapmaps/target_timeline_1', name: '0_ind_totally blank room/snapmaps/target_timeline_1', folder: '0_ind_totally blank room'}, '')) === '', 'moving a partially-peeled entity-ID timeline to root clears it in one step');
+check(api.join('', api.leafForMove({leaf: 'Part 1/Intro', id: 'm/snapmaps/unknown_9', name: 'Act 1/Part 1/Intro', folder: 'Act 1'}, '')) === 'Part 1-Intro', 'custom leaves with slashes flatten before moving to root');
+
 /* Contracts with the host and the engine. */
+const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'webview', 'studio.css'), 'utf8');
+check(css.indexOf('#prefabTree.drop-target-root, #timelineList.drop-target-root') !== -1, 'timelines tree shares the prefabs root drop-target dashed border');
+check(src.indexOf('id="tlDragGhost"') !== -1, 'timelines tree has its own multi-drag ghost pill');
 check(src.indexOf("post({cmd:'setDisplayNames', eids: eids, names: names});") !== -1, 'moves and folder renames post one batch rename');
 check(src.indexOf("neePrefab({cls: 'idTarget_Timeline', inherit: 'snapmaps/unknown'}") !== -1, 'a new timeline is a one-entity prefab on the portable inherit');
 check(src.indexOf("post({cmd:'newEntity', label: 'Timeline', json: tlNewTimelinePrefab(") !== -1, 'creation goes through the New entity staging');

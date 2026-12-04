@@ -946,9 +946,13 @@
     S.ctx.refreshInspector();
   }
 
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+
   /* ------------------------------------------------------------------ toolbar and transport */
   function toggle(S, key) {
     S.view[key] = !S.view[key];
+    savePref(S.ctx, 'model.' + key, S.view[key]);
     setPressed(S.ui['t_' + key], S.view[key]);
     if (key === 'tpose') {
       if (S.view.tpose) { S.playing = false; syncTransport(S); }
@@ -1011,13 +1015,13 @@
         setFrame(S, f);
       }});
     ui.speed = select({'data-ab-model': 'speed', 'aria-label': 'Playback speed', title: 'Playback speed',
-      onchange: function () { S.speed = parseFloat(ui.speed.value) || 1; }},
-      SPEEDS.map(function (s) { return {value: s, label: s + 'x'}; }), '1');
-    ui.loop = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'loop', 'aria-pressed': 'true', title: 'Repeat the clip',
-      text: 'Loop', onclick: function () { S.loop = !S.loop; setPressed(ui.loop, S.loop); }});
-    ui.inPlace = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'inplace', 'aria-pressed': 'true',
+      onchange: function () { S.speed = parseFloat(ui.speed.value) || 1; savePref(S.ctx, 'model.speed', S.speed); }},
+      SPEEDS.map(function (s) { return {value: s, label: s + 'x'}; }), String(S.speed));
+    ui.loop = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'loop', 'aria-pressed': S.loop ? 'true' : 'false', title: 'Repeat the clip',
+      text: 'Loop', onclick: function () { S.loop = !S.loop; savePref(S.ctx, 'model.loop', S.loop); setPressed(ui.loop, S.loop); }});
+    ui.inPlace = h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'inplace', 'aria-pressed': S.inPlace ? 'true' : 'false',
       title: 'Hold the root in place so a run or leap stays in view', text: 'In place',
-      onclick: function () { S.inPlace = !S.inPlace; setPressed(ui.inPlace, S.inPlace); applyPose(S); }});
+      onclick: function () { S.inPlace = !S.inPlace; savePref(S.ctx, 'model.inPlace', S.inPlace); setPressed(ui.inPlace, S.inPlace); applyPose(S); }});
     ui.readout = h('span', {cls: 'ab-model-readout', 'data-ab-model': 'readout', 'aria-live': 'off'});
     [ui.play, ui.clip, ui.scrub, ui.speed, ui.loop, ui.inPlace, ui.readout].forEach(function (e) { host.appendChild(e); });
   }
@@ -1092,6 +1096,7 @@
     if (!S.mesh && !S.rig && S.tags.length) S.view.tags = true;
     if (S.ctx.type === 'skeleton' && S.rig) S.view.bones = true;
     if (S.variants.length && S.ctx.type === 'skin') S.skin = 0;
+    if (S.view.coll && S.collisionPath && !S.collision) loadCollision(S);
     glUpload(S);
     frameCamera(S);
     wantTextures(S);
@@ -1120,7 +1125,7 @@
     fillClips(S);
     S.ctx.showTransport(true);
     syncToolbar(S);
-    selectClip(S, first, true);
+    selectClip(S, first, !S.view.tpose);
   }
   function loadCollision(S) {
     if (S.collision || S.collisionAsked || !S.collisionPath) return;
@@ -1329,13 +1334,18 @@
 
   /* ------------------------------------------------------------------ the stage */
   function newState(ctx) {
+    var spd = parseFloat(pref(ctx, 'model.speed', 1));
+    if (SPEEDS.indexOf(String(spd)) < 0) spd = 1;
     return {ctx: ctx, data: null, error: '', loading: true, dead: false, ui: {}, colors: readColors(),
-      view: {tex: true, wire: false, coll: false, bones: false, tags: false, tpose: false},
+      view: {tex: pref(ctx, 'model.tex', true) !== false, wire: !!pref(ctx, 'model.wire', false),
+        coll: !!pref(ctx, 'model.coll', false), bones: !!pref(ctx, 'model.bones', false),
+        tags: !!pref(ctx, 'model.tags', false), tpose: !!pref(ctx, 'model.tpose', false)},
       cam: {yaw: 0.75, pitch: 0.48, distance: 100, target: [0, 0, 0]}, bounds: null, radius: 32,
       mesh: null, rig: null, pose: null, skinMats: null, tags: [], variants: [], skin: -1, skeleton: '',
       primaryWire: null, collision: null, collisionPath: '', collisionAsked: false, collisionNote: '',
       clips: [], clipIndex: -1, clipGen: 0, clipReady: false, anim: null, animError: '', missingClips: 0,
-      chunks: {}, chunkPending: {}, playing: false, loop: true, inPlace: true, speed: 1, time: 0, frame: 0, lastTick: 0,
+      chunks: {}, chunkPending: {}, playing: false, loop: pref(ctx, 'model.loop', true) !== false,
+      inPlace: pref(ctx, 'model.inPlace', true) !== false, speed: spd, time: 0, frame: 0, lastTick: 0,
       sel: null, filter: '', picker: {open: false, query: '', focus: false}, override: null,
       textures: {}, texQueue: [], texInFlight: 0, previewQueue: [], preview: null, catalog: null, catalogAsked: false,
       gl: null, raf: 0, observers: []};

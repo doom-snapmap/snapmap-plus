@@ -550,15 +550,29 @@
 
   /* ---- shared mount state ---- */
 
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+  function numPref(ctx, key, def, lo, hi) {
+    var v = Number(pref(ctx, key, def));
+    return isFinite(v) ? clamp(v, lo, hi) : def;
+  }
+
   function state(ctx) {
     if (!ctx.env) {
+      var em = pref(ctx, 'env.mode', 'corridor');
+      if (em !== 'corridor' && em !== 'arena' && em !== 'swatch') em = 'corridor';
+      var lm = pref(ctx, 'light.lmode', 'wall');
+      if (lm !== 'wall' && lm !== 'floor' && lm !== 'raw') lm = 'wall';
+      var tint = pref(ctx, 'light.tint', '#ffffff');
+      if (!/^#[0-9a-f]{6}$/i.test(String(tint))) tint = '#ffffff';
       ctx.env = {
         kind: ctx.type === 'env' ? 'env' : 'light',
         info: null, error: '', declText: null,
         /* env */
-        mode: 'corridor', split: false, divider: 0.5, images: null, dragging: false,
+        mode: em, split: !!pref(ctx, 'env.split', false), divider: numPref(ctx, 'env.divider', 0.5, 0, 1), images: null, dragging: false,
         /* light */
-        lmode: 'wall', animate: true, tint: '#ffffff', intensity: 1, beam: 1, flicker: defaultFlicker(null),
+        lmode: lm, animate: pref(ctx, 'light.animate', true) !== false, tint: tint,
+        intensity: numPref(ctx, 'light.intensity', 1, 0, 4), beam: numPref(ctx, 'light.beam', 1, 0.25, 3), flicker: defaultFlicker(null),
         cookie: null, cookieError: '', tableNames: null,
         /* both */
         ui: {}, frame: 0, t0: nowMs(), renderQueued: 0
@@ -588,12 +602,13 @@
       + '<span class="ab-tool-note" data-env="note"></span>';
     var ui = st.ui;
     ['split', 'corridor', 'arena', 'swatch', 'reset', 'note'].forEach(function (k) { ui[k] = el.querySelector('[data-env="' + k + '"]'); });
-    on(ui.split, 'click', function () { st.split = !st.split; envSync(ctx, st); });
+    on(ui.split, 'click', function () { st.split = !st.split; savePref(ctx, 'env.split', st.split); envSync(ctx, st); });
     ['corridor', 'arena', 'swatch'].forEach(function (k) {
-      on(ui[k], 'click', function () { st.mode = k; st.images = null; envSync(ctx, st); });
+      on(ui[k], 'click', function () { st.mode = k; savePref(ctx, 'env.mode', k); st.images = null; envSync(ctx, st); });
     });
     on(ui.reset, 'click', function () {
       st.split = false; st.mode = 'corridor'; st.divider = 0.5; st.images = null;
+      savePref(ctx, 'env.split', false); savePref(ctx, 'env.mode', 'corridor'); savePref(ctx, 'env.divider', 0.5);
       envSync(ctx, st);
     });
   }
@@ -637,6 +652,7 @@
       var r = view.getBoundingClientRect();
       if (!r.width) return;
       st.divider = clamp((clientX - r.left) / r.width, 0, 1);
+      savePref(ctx, 'env.divider', st.divider);
       envCanvasRole(st);
       envCompose(ctx, st);
     }
@@ -658,6 +674,7 @@
       else if (e.key === 'End') st.divider = 1;
       else return;
       if (e.preventDefault) e.preventDefault();
+      savePref(ctx, 'env.divider', st.divider);
       envCanvasRole(st);
       envCompose(ctx, st);
     });
@@ -879,12 +896,14 @@
       + '<span class="ab-tool-note" data-env="note"></span>';
     var ui = st.ui;
     ['wall', 'floor', 'raw', 'animate', 'reset', 'note'].forEach(function (k) { ui[k] = el.querySelector('[data-env="' + k + '"]'); });
-    ['wall', 'floor', 'raw'].forEach(function (k) { on(ui[k], 'click', function () { st.lmode = k; st.scene = null; lightSync(ctx, st); }); });
-    on(ui.animate, 'click', function () { st.animate = !st.animate; st.t0 = nowMs(); lightSync(ctx, st); });
+    ['wall', 'floor', 'raw'].forEach(function (k) { on(ui[k], 'click', function () { st.lmode = k; savePref(ctx, 'light.lmode', k); st.scene = null; lightSync(ctx, st); }); });
+    on(ui.animate, 'click', function () { st.animate = !st.animate; savePref(ctx, 'light.animate', st.animate); st.t0 = nowMs(); lightSync(ctx, st); });
     on(ui.reset, 'click', function () {
       st.lmode = 'wall'; st.tint = '#ffffff'; st.intensity = 1; st.beam = 1; st.scene = null;
       st.flicker = defaultFlicker(st.info);
       st.animate = true; st.t0 = nowMs();
+      savePref(ctx, 'light.lmode', 'wall'); savePref(ctx, 'light.tint', '#ffffff');
+      savePref(ctx, 'light.intensity', 1); savePref(ctx, 'light.beam', 1); savePref(ctx, 'light.animate', true);
       lightSync(ctx, st);
       ctx.refreshInspector();
     });
@@ -1177,14 +1196,16 @@
   }
   function lightWire(el, ctx, st) {
     function q(k) { return el.querySelector('[data-env="' + k + '"]'); }
-    on(q('tint'), 'input', function (e) { st.tint = e.target.value; lightFrame(ctx, st, nowMs()); });
+    on(q('tint'), 'input', function (e) { st.tint = e.target.value; savePref(ctx, 'light.tint', st.tint); lightFrame(ctx, st, nowMs()); });
     on(q('intensity'), 'input', function (e) {
       st.intensity = clamp(parseFloat(e.target.value) || 0, 0, 4);
+      savePref(ctx, 'light.intensity', st.intensity);
       var v = q('intensityVal'); if (v) v.textContent = fmt(st.intensity);
       lightFrame(ctx, st, nowMs());
     });
     on(q('beam'), 'input', function (e) {
       st.beam = clamp(parseFloat(e.target.value) || 1, 0.25, 3);
+      savePref(ctx, 'light.beam', st.beam);
       var v = q('beamVal'); if (v) v.textContent = fmt(st.beam);
       lightFrame(ctx, st, nowMs());
     });

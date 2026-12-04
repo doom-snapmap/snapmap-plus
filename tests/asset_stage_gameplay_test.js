@@ -436,9 +436,11 @@ hosts.toolbar.querySelectorAll('[data-gp-view]').find(b => b.getAttribute('data-
 assert(canvasHtml().includes('Reading the declaration...'));
 wb.dispatch({kind: 'assetResult', id: tileDecl.id, op: 'declText', ok: true, data: {text: '{ inherit = "doors/cap_base"; }'}});
 assert(canvasHtml().includes('ab-decl-text'));
-// A tile with no sheets, and one with no picture.
+// A tile with no sheets, and one with no picture; the Source view choice persists across tiles until changed back.
 select('snapDef', 'doors/bare', 7);
 reply('inspect', true, {type: 'snapEditorEntityDef', stats: [], sheets: [], sheetsNote: 'This tile has no property sheets.'});
+assert(hosts.toolbar.innerHTML.includes('data-gp-view="source" aria-pressed="true"'), 'Source view persists across tiles');
+hosts.toolbar.querySelectorAll('[data-gp-view]').find(b => b.getAttribute('data-gp-view') === 'tile').fire('click');
 assert(canvasHtml().includes('No property sheets.') && canvasHtml().includes('This tile has no property sheets.'));
 assert(canvasHtml().includes('No picture') && !posted.some(m => m.cmd === 'requestPreview'));
 

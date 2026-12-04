@@ -528,11 +528,31 @@
   var UI_FONT = '"Segoe UI", Tahoma, Arial, sans-serif';
   function uiFont() { return UI_FONT; }
 
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+  function iconInit(ctx, s) {
+    if (!s.zoom) { var z = pref(ctx, 'media.icon.zoom', 'fit'); s.zoom = (z === '1' || z === '2') ? z : 'fit'; }
+    if (!s.bg) { var b = pref(ctx, 'media.icon.bg', 'checker'); s.bg = (b === 'dark' || b === 'light') ? b : 'checker'; }
+    if (!s.tint) { var t = pref(ctx, 'media.icon.tint', '#ffffff'); s.tint = /^#[0-9a-f]{6}$/i.test(String(t)) ? t : '#ffffff'; }
+    if (s.guide === undefined) s.guide = !!pref(ctx, 'media.icon.guide', false);
+  }
+  function fontInit(ctx, s) {
+    if (!s.view) { var v = pref(ctx, 'media.font.view', 'tester'); s.view = v === 'atlas' ? 'atlas' : 'tester'; }
+    if (!s.size) { var sz = pref(ctx, 'media.font.size', '1'); s.size = (sz === '1.5' || sz === '2') ? sz : '1'; }
+    if (s.sample === undefined) { var smp = pref(ctx, 'media.font.sample', SAMPLE_TEXT); s.sample = typeof smp === 'string' ? smp : SAMPLE_TEXT; }
+    if (!s.align) { var al = pref(ctx, 'media.font.align', 'left'); s.align = (al === 'center' || al === 'right') ? al : 'left'; }
+    if (!s.color) { var col = pref(ctx, 'media.font.color', ''); s.color = /^#[0-9a-f]{6}$/i.test(String(col)) ? col : (cssToHex(token('--text')) || '#ffffff'); }
+  }
+  function swfInit(ctx, s) {
+    if (!s.view) { var v = pref(ctx, 'media.swf.view', 'overview'); s.view = (v === 'symbols' || v === 'bounds') ? v : 'overview'; }
+    if (s.reveal === undefined) s.reveal = !!pref(ctx, 'media.swf.reveal', false);
+  }
+
   /* ================================================================ icons */
 
   function iconMount(canvas, ctx) {
     var s = media(ctx);
-    s.zoom = s.zoom || 'fit'; s.bg = s.bg || 'checker'; s.tint = s.tint || '#ffffff'; s.guide = !!s.guide;
+    iconInit(ctx, s);
     canvas.innerHTML = '<div class="ab-media-view ab-media-bg-checker" data-media="view" tabindex="0" role="img" aria-label="Icon preview">'
       + '<canvas class="ab-media-canvas" data-media="cv"></canvas>'
       + '<div class="ab-media-guide" data-media="guide" hidden aria-hidden="true"></div>'
@@ -705,7 +725,7 @@
 
   function iconToolbar(el, ctx) {
     var s = media(ctx), reticle = ctx.path && /^weaponreticle\//i.test(ctx.path);
-    s.zoom = s.zoom || 'fit'; s.bg = s.bg || 'checker';
+    iconInit(ctx, s);
     el.innerHTML = toolButton('data-media-zoom', 'fit', 'Fit', 'Scale the icon to the stage', s.zoom === 'fit')
       + toolButton('data-media-zoom', '1', '1:1', 'One texel per pixel', s.zoom === '1')
       + toolButton('data-media-zoom', '2', '2x', 'Two pixels per texel', s.zoom === '2')
@@ -715,10 +735,10 @@
       + toolButton('data-media-bg', 'light', 'Light', 'Draw over a light backdrop', s.bg === 'light')
       + (reticle ? '<span class="tl-tool-sep"></span>' + toolButton('data-media-guide', '1', ctx.iconSvg('crosshair') + '<span>Crosshair guide</span>',
         'Show the screen centre the reticle sits on', !!s.guide) : '');
-    wireToggle(el, 'data-media-zoom', ctx, function (v) { s.zoom = v; iconDraw(ctx); });
-    wireToggle(el, 'data-media-bg', ctx, function (v) { s.bg = v; iconBackdrop(ctx); });
+    wireToggle(el, 'data-media-zoom', ctx, function (v) { s.zoom = v; savePref(ctx, 'media.icon.zoom', v); iconDraw(ctx); });
+    wireToggle(el, 'data-media-bg', ctx, function (v) { s.bg = v; savePref(ctx, 'media.icon.bg', v); iconBackdrop(ctx); });
     var gb = q(el, '[data-media-guide]');
-    on(gb, 'click', function () { s.guide = !s.guide; gb.setAttribute('aria-pressed', String(s.guide)); iconBackdrop(ctx); });
+    on(gb, 'click', function () { s.guide = !s.guide; savePref(ctx, 'media.icon.guide', s.guide); gb.setAttribute('aria-pressed', String(s.guide)); iconBackdrop(ctx); });
   }
   function iconInspector(el, ctx) {
     var s = media(ctx), d = s.info;
@@ -755,8 +775,8 @@
     }
     el.innerHTML = h;
     var tint = q(el, '[data-media="tint"]');
-    on(tint, 'input', function () { s.tint = tint.value; iconDraw(ctx); });
-    on(q(el, '[data-media="tintReset"]'), 'click', function () { s.tint = '#ffffff'; if (tint) tint.value = '#ffffff'; iconDraw(ctx); });
+    on(tint, 'input', function () { s.tint = tint.value; savePref(ctx, 'media.icon.tint', s.tint); iconDraw(ctx); });
+    on(q(el, '[data-media="tintReset"]'), 'click', function () { s.tint = '#ffffff'; savePref(ctx, 'media.icon.tint', '#ffffff'); if (tint) tint.value = '#ffffff'; iconDraw(ctx); });
     qa(el, 'input[name="abMediaRole"]').forEach(function (r) {
       on(r, 'change', function () { if (r.checked && r.value !== s.role) { s.role = r.value; iconShowRole(ctx, r.value); } });
     });
@@ -799,10 +819,7 @@
 
   function fontMount(canvas, ctx) {
     var s = media(ctx);
-    s.view = s.view || 'tester'; s.size = s.size || '1';
-    s.sample = s.sample !== undefined ? s.sample : SAMPLE_TEXT;
-    s.align = s.align || 'left';
-    s.color = s.color || cssToHex(token('--text')) || '#ffffff';
+    fontInit(ctx, s);
     canvas.innerHTML = '<div class="ab-media-view ab-media-scroll" data-media="view" tabindex="0" role="img" aria-label="Font preview">'
       + '<canvas class="ab-media-canvas" data-media="cv"></canvas>'
       + '<div class="ab-media-note" data-media="note">Reading the font...</div></div>'
@@ -902,15 +919,15 @@
   }
   function fontToolbar(el, ctx) {
     var s = media(ctx);
-    s.view = s.view || 'tester'; s.size = s.size || '1';
+    fontInit(ctx, s);
     el.innerHTML = toolButton('data-media-fview', 'tester', ctx.iconSvg('type') + '<span>Live type tester</span>', 'Type text in the inspector and see it in this font', s.view === 'tester')
       + toolButton('data-media-fview', 'atlas', ctx.iconSvg('grid') + '<span>Glyph atlas</span>', 'The glyph image, with each glyph\'s metrics under the pointer', s.view === 'atlas')
       + '<span class="tl-tool-sep"></span>'
       + toolButton('data-media-size', '1', '1x', 'The font\'s own size', s.size === '1')
       + toolButton('data-media-size', '1.5', '1.5x', 'One and a half times the size', s.size === '1.5')
       + toolButton('data-media-size', '2', '2x', 'Twice the size', s.size === '2');
-    wireToggle(el, 'data-media-fview', ctx, function (v) { s.view = v; s.hover = null; fontDraw(ctx); });
-    wireToggle(el, 'data-media-size', ctx, function (v) { s.size = v; fontDraw(ctx); });
+    wireToggle(el, 'data-media-fview', ctx, function (v) { s.view = v; savePref(ctx, 'media.font.view', v); s.hover = null; fontDraw(ctx); });
+    wireToggle(el, 'data-media-size', ctx, function (v) { s.size = v; savePref(ctx, 'media.font.size', v); fontDraw(ctx); });
   }
   function fontInspector(el, ctx) {
     var s = media(ctx), d = s.data;
@@ -930,10 +947,10 @@
     }
     el.innerHTML = h;
     var sample = q(el, '[data-media="sample"]'), color = q(el, '[data-media="color"]');
-    on(sample, 'input', function () { s.sample = sample.value; if (s.view === 'tester') fontDraw(ctx); });
-    on(color, 'input', function () { s.color = color.value; if (s.view === 'tester') fontDraw(ctx); });
+    on(sample, 'input', function () { s.sample = sample.value; savePref(ctx, 'media.font.sample', s.sample); if (s.view === 'tester') fontDraw(ctx); });
+    on(color, 'input', function () { s.color = color.value; savePref(ctx, 'media.font.color', s.color); if (s.view === 'tester') fontDraw(ctx); });
     qa(el, 'input[name="abMediaAlign"]').forEach(function (r) {
-      on(r, 'change', function () { if (r.checked) { s.align = r.value; if (s.view === 'tester') fontDraw(ctx); } });
+      on(r, 'change', function () { if (r.checked) { s.align = r.value; savePref(ctx, 'media.font.align', s.align); if (s.view === 'tester') fontDraw(ctx); } });
     });
   }
   function fontRelated(ctx) {
@@ -948,7 +965,8 @@
 
   function swfMount(canvas, transport, ctx) {
     var s = media(ctx);
-    s.view = s.view || 'overview'; s.filter = s.filter || '';
+    swfInit(ctx, s);
+    s.filter = s.filter || '';
     canvas.innerHTML = '<div class="ab-media-swf" data-media="swf">' + empty('', 'Reading the movie...') + '</div>';
     s.host = q(canvas, '[data-media="swf"]');
     s.transport = transport;
@@ -1137,7 +1155,7 @@
   }
   function swfToolbar(el, ctx) {
     var s = media(ctx);
-    s.view = s.view || 'overview';
+    swfInit(ctx, s);
     el.innerHTML = toolButton('data-media-sview', 'overview', 'Overview &amp; strings', 'The stage and the movie\'s text', s.view === 'overview')
       + toolButton('data-media-sview', 'symbols', 'Exported symbols', 'Named instances and frame labels', s.view === 'symbols')
       + toolButton('data-media-sview', 'bounds', 'Raw bounds', 'Every character\'s size and the atlas image', s.view === 'bounds')
@@ -1146,6 +1164,7 @@
         'Draw every part fully opaque, including the ones the movie\'s scripts fade in', !!s.reveal);
     wireToggle(el, 'data-media-sview', ctx, function (v) {
       s.view = v;
+      savePref(ctx, 'media.swf.view', v);
       if (v === 'bounds') { swfPlay(ctx, false); if (s.data && s.data.atlas && s.data.atlas.present) swfAtlas(ctx); }
       swfRender(ctx);
       swfTransport(ctx);
@@ -1153,6 +1172,7 @@
     var rb = q(el, '[data-media-reveal]');
     on(rb, 'click', function () {
       s.reveal = !s.reveal;
+      savePref(ctx, 'media.swf.reveal', s.reveal);
       rb.setAttribute('aria-pressed', String(s.reveal));
       if (s.scene) { s.scene.reveal = s.reveal; s.scene.tinted = {}; }
       swfDraw(ctx);

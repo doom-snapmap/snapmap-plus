@@ -306,10 +306,18 @@
 
   /* ---- state ---- */
 
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+
   function state(ctx) {
-    if (!ctx.fx) ctx.fx = {type: ctx.type, data: null, error: '', loading: true, playing: false, loop: true, time: 0,
-      duration: 1, raf: 0, last: 0, sel: -1, backdrop: 'dark', blend: '', declText: null, declError: '', declOpen: false,
-      ui: {}, sprite: null, tints: {}, hits: [], flareLight: null, dragging: null, palette: null, paletteKey: '', listeners: []};
+    if (!ctx.fx) {
+      var bg = pref(ctx, 'fx.backdrop', 'dark');
+      var bl = pref(ctx, 'fx.blend', '');
+      ctx.fx = {type: ctx.type, data: null, error: '', loading: true, playing: false, loop: pref(ctx, 'fx.loop', true) !== false, time: 0,
+        duration: 1, raf: 0, last: 0, sel: -1, backdrop: bg === 'light' ? 'light' : 'dark', blend: (bl === 'add' || bl === 'alpha') ? bl : '',
+        declText: null, declError: '', declOpen: !!pref(ctx, 'fx.declOpen', false),
+        ui: {}, sprite: null, tints: {}, hits: [], flareLight: null, dragging: null, palette: null, paletteKey: '', listeners: []};
+    }
     return ctx.fx;
   }
   function reducedMotion() {
@@ -880,17 +888,18 @@
     var ui = st.ui;
     ['play', 'loop', 'restart', 'dark', 'light', 'add', 'alpha', 'note'].forEach(function (k) { ui[k] = el.querySelector('[data-fx="' + k + '"]'); });
     listen(st, ui.play, 'click', function () { setPlaying(ctx, !st.playing); });
-    listen(st, ui.loop, 'click', function () { st.loop = !st.loop; syncControls(ctx); });
+    listen(st, ui.loop, 'click', function () { st.loop = !st.loop; savePref(ctx, 'fx.loop', st.loop); syncControls(ctx); });
     listen(st, ui.restart, 'click', function () { st.time = 0; syncTransport(ctx); draw(ctx); if (!st.playing) setPlaying(ctx, true); });
     listen(st, ui.dark, 'click', function () { setBackdrop(ctx, 'dark'); });
     listen(st, ui.light, 'click', function () { setBackdrop(ctx, 'light'); });
-    listen(st, ui.add, 'click', function () { st.blend = st.blend === 'add' ? '' : 'add'; syncControls(ctx); draw(ctx); });
-    listen(st, ui.alpha, 'click', function () { st.blend = st.blend === 'alpha' ? '' : 'alpha'; syncControls(ctx); draw(ctx); });
+    listen(st, ui.add, 'click', function () { st.blend = st.blend === 'add' ? '' : 'add'; savePref(ctx, 'fx.blend', st.blend); syncControls(ctx); draw(ctx); });
+    listen(st, ui.alpha, 'click', function () { st.blend = st.blend === 'alpha' ? '' : 'alpha'; savePref(ctx, 'fx.blend', st.blend); syncControls(ctx); draw(ctx); });
     syncControls(ctx);
   }
   function setBackdrop(ctx, which) {
     var st = state(ctx);
     st.backdrop = which;
+    savePref(ctx, 'fx.backdrop', which);
     if (st.stageEl && st.stageEl.classList) {
       st.stageEl.classList.toggle('ab-fx-dark', which === 'dark');
       st.stageEl.classList.toggle('ab-fx-light', which === 'light');
@@ -1316,6 +1325,7 @@
     var ctx = this._fxCtx, t = e.target;
     if (!ctx || !ctx.alive() || !ctx.fx || !t || !t.getAttribute || !t.getAttribute('data-fx-decl')) return;
     ctx.fx.declOpen = !!t.open;
+    savePref(ctx, 'fx.declOpen', ctx.fx.declOpen);
   }
 
   function related(ctx) {

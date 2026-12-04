@@ -394,6 +394,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         </div>
       </div>
       <div class="panel-body list" id="timelineList"><div class="list-empty">Waiting for the map...</div></div>
+      <div class="pf-drag-ghost" id="tlDragGhost" aria-hidden="true"></div>
     </div>
     <div class="pane-splitter" role="separator" tabindex="0"
          aria-label="Resize Timelines and Timeline Editor" aria-orientation="vertical"
@@ -1323,6 +1324,28 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return {folder: name.slice(0, i), leaf: name.slice(i + 1)};
   }
   function tlJoinName(folder, leaf) { return folder ? folder + '/' + leaf : leaf; }
+  // Safe leaf name when moving or re-homing a timeline. Unnamed timelines carry slashes in their
+  // entity ID (e.g. "<map>/snapmaps/<id>"); never copy those slashes into displayName or moving
+  // back to root will peel each segment off as a bogus folder.
+  function tlLeafForMove(lab, toFolder) {
+    if (!lab) return '';
+    var id = String(lab.id || '');
+    if (!lab.name || lab.leaf === id) {
+      if (!toFolder) return '';
+      var seg = id.split('/').pop() || id;
+      return seg.replace(/\//g, '-');
+    }
+    var leaf = String(lab.leaf || '');
+    if (leaf.indexOf('/') !== -1) {
+      if (id && id.length > leaf.length && id.slice(-leaf.length) === leaf && id.charAt(id.length - leaf.length - 1) === '/') {
+        if (!toFolder) return '';
+        leaf = leaf.split('/').pop() || leaf;
+      } else {
+        leaf = leaf.replace(/\//g, '-');
+      }
+    }
+    return leaf;
+  }
   function receiveTimelineOpenFolders(d) {
     var names = [];
     if (d.result === 1) { try { var parsed = JSON.parse(d.valueJson); if (Array.isArray(parsed)) names = parsed; } catch (e) {} }
@@ -1477,17 +1500,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var eids = [], names = [];
     for (var i = 0; i < plan.moves.length; i++) {
       var lab = tlLabels[plan.moves[i].name]; if (!lab) continue;
-      eids.push(parseInt(plan.moves[i].name, 10)); names.push(tlJoinName(toFolder, lab.leaf));
+      eids.push(parseInt(plan.moves[i].name, 10)); names.push(tlJoinName(toFolder, tlLeafForMove(lab, toFolder)));
     }
     if (!eids.length) return;
     tlSel = tlSel.filter(function(r){ return !!r.name; }).map(function(r){ return eids.indexOf(parseInt(r.name, 10)) !== -1 ? {folder: toFolder, name: r.name} : r; });
+    if (tlAnchor && tlAnchor.name && eids.indexOf(parseInt(tlAnchor.name, 10)) !== -1) tlAnchor = {folder: toFolder, name: tlAnchor.name};
     if (toFolder) tlSetFolderOpen(toFolder, true);
     post({cmd:'setDisplayNames', eids: eids, names: names});
     toast('Moving ' + eids.length + ' timeline' + (eids.length === 1 ? '' : 's') + (toFolder ? ' to "' + toFolder + '"' : ' to the root'), 'ok');
   }
   function tlRenameFolderTo(oldName, newName) {
     var eids = [], names = [];
-    for (var k in tlLabels) if (tlLabels.hasOwnProperty(k) && tlLabels[k].folder === oldName) { eids.push(parseInt(k, 10)); names.push(tlJoinName(newName, tlLabels[k].leaf)); }
+    for (var k in tlLabels) if (tlLabels.hasOwnProperty(k) && tlLabels[k].folder === oldName) { eids.push(parseInt(k, 10)); names.push(tlJoinName(newName, tlLeafForMove(tlLabels[k], newName))); }
     // a delete drops the folder from the empty-folder list; a rename re-labels it
     tlFolders = tlFolders.filter(function(f){ return f && f !== oldName; });
     if (newName && tlFolders.indexOf(newName) === -1 && !eids.length) tlFolders.push(newName);
@@ -2944,7 +2968,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         } catch (e) {}
       } else if (d.key === 'assets.tab_split' || d.key === 'assets.modal_split') {
         splitRestoreRatio(d);
-      } else if (d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY) {
+      } else if (d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY || d.key === AB_STAGE_PREFS_KEY) {
         abWorkbenchConfig(d);
       } else if (d.key === PREFAB_OPEN_FOLDERS_KEY) {
         receivePrefabOpenFolders(d);
@@ -2960,7 +2984,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       settingsOnConfigValue(d);
     } else if (d.kind === 'configSetResult') {
       var knownSetting = d.key === 'theme' || d.key === 'assets.tab_split' || d.key === 'assets.modal_split' ||
-        d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY ||
+        d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY || d.key === AB_STAGE_PREFS_KEY ||
         d.key === ENTITY_SHOW_HIDDEN_KEY ||
         d.key === ENTITY_SELECTION_MODE_KEY ||
         d.key === PREFAB_OPEN_FOLDERS_KEY ||
@@ -4436,6 +4460,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     configGet(TIMELINE_OPEN_FOLDERS_KEY);
     configGet('assets.inspector_width');   /* Assets tab Workbench drawer */
     configGet('assets.inspector_open');
+    configGet('assets.stage_prefs');
   })();
 
   // Frameless window controls: minimize / maximize, drag on the menu bar, resize on the edge handles.
@@ -5445,10 +5470,20 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       else modsUi.hide();
       syncModsInterest();
       // The selected catalog is cached after its first fetch, so later visits do not cross the bridge.
-      if (which === 'assets') { abActive = abTabMount; abOpenCatalog(); }
-      else if (prevTab === 'assets' && typeof abTabMount !== 'undefined' && abTabMount.sel) {
-        abForgetPreview(abTabMount);
-        abRenderTree(abTabMount); abRenderInsp(abTabMount);
+      if (which === 'assets') {
+        abActive = abTabMount;
+        abOpenCatalog();
+        if (typeof abTabMount !== 'undefined' && abTabMount && abTabMount.wb) {
+          abTabMount.wb.resize();
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function(){ if (activeTabName === 'assets' && abTabMount && abTabMount.wb) abTabMount.wb.resize(); });
+          }
+        }
+      } else if (prevTab === 'assets') {
+        if (abExportMenuState) abExportMenuClose(false);
+        if (typeof abTabMount !== 'undefined' && abTabMount && abTabMount.wb) {
+          abTabMount.wb.dispatch({kind: 'abTabHidden'});
+        }
       }
       /* Keep preview audio only while the browser is visible and this window has focus. */
       if (which === 'assets' || prevTab === 'assets') abSyncSoundSession();
@@ -6462,13 +6497,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    * The tab mirrors Timelines: explorer | stage toolbar + stage + transport | splitter | inspector,
    * whose sticky footer carries Apply, Place in map and Copy. The modal keeps the two-pane picker. */
   var AB_INSP_MIN = 220, AB_INSP_MAX = 640, AB_INSP_DEFAULT = 300, AB_STAGE_MIN = 220;
-  var AB_INSP_WIDTH_KEY = 'assets.inspector_width', AB_INSP_OPEN_KEY = 'assets.inspector_open';
+  var AB_INSP_WIDTH_KEY = 'assets.inspector_width', AB_INSP_OPEN_KEY = 'assets.inspector_open', AB_STAGE_PREFS_KEY = 'assets.stage_prefs';
   function abWorkbenchMarkup() {
     return '<div class="panel right-pane ab-workbench" data-ab="wb">'
       + '<div class="panel-head"><span class="panel-title" data-ab="wbTitle">Asset Workbench</span>'
-      + '<span class="badge" data-ab="wbBadge" hidden></span>'
       + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
-      + '<div class="panel-body ab-wb-body">'
+      + '<div class="panel-body placeholder" data-ab="wbEmpty">'
+      + emptyStateHtml('folder-open', 'Select an asset', EMPTY_ASSETS) + '</div>'
+      + '<div class="panel-body ab-wb-body" data-ab="wbBody" hidden>'
       + '<div class="tl-toolbar ab-toolbar" role="toolbar" aria-label="Asset stage">'
       + '<div class="ab-stage-tools" data-ab="tools"></div><span class="spacer"></span>'
       + '<button type="button" class="btn tl-tool" data-ab="inspBtn" aria-pressed="true" aria-controls="abInspector"'
@@ -6777,7 +6813,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (save) configSet(AB_INSP_WIDTH_KEY, w);
     if (m.wb) m.wb.resize();
   }
-  /* The persisted drawer state, read once at start-up. */
+  /* The persisted drawer and stage preference state, read once at start-up. */
   function abWorkbenchConfig(d) {
     var m = typeof abTabMount !== 'undefined' ? abTabMount : null;
     if (!m || !m.wb || d.result !== 1) return;
@@ -6785,6 +6821,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     try { v = JSON.parse(d.valueJson); } catch (e) { return; }
     if (d.key === AB_INSP_WIDTH_KEY && typeof v === 'number' && isFinite(v)) abSetInspectorWidth(m, v, false);
     else if (d.key === AB_INSP_OPEN_KEY && typeof v === 'boolean') abSetInspectorOpen(m, v, false);
+    else if (d.key === AB_STAGE_PREFS_KEY && v && typeof v === 'object' && !Array.isArray(v) && m.wb.loadPrefs) m.wb.loadPrefs(v);
   }
   /* A stage's sandbox settings become the Apply settings: its ramp and bloom are the Tile every and Bloom
    * mask values Virtual Mapping writes (abVmExtra), so Apply and Place in map carry what the stage shows. */
@@ -6807,10 +6844,25 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     m.inspOpen = true;
     m.inspW = AB_INSP_DEFAULT;
     m.applyState = {};
+    var prefsTimer = 0;
+    function saveStagePrefs(all) {
+      if (prefsTimer) clearTimeout(prefsTimer);
+      prefsTimer = setTimeout(function(){
+        prefsTimer = 0;
+        var out = {};
+        Object.keys(all).forEach(function(k){
+          var v = all[k];
+          if (typeof v === 'boolean' || (typeof v === 'number' && isFinite(v))) out[k] = v;
+          else if (typeof v === 'string' && v.length <= 240) out[k] = v;
+        });
+        configSet(AB_STAGE_PREFS_KEY, out);
+      }, 150);
+    }
     m.wb = assetsWorkbench.createWorkbench({
       hosts: {toolbar: m.el('tools'), canvas: m.el('canvas'), transport: m.el('transport')},
       helpers: {
         post: post, copy: abCopy, toast: toast, iconSvg: iconSvg,
+        savePrefs: saveStagePrefs,
         jumpToAsset: function(type, path){ abJumpToAsset(m, type, path); },
         getTarget: function(){
           return abHasTarget() ? {eid: primaryEid, name: abTargetName(), className: abTargetClass()} : null;
@@ -6827,13 +6879,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         ctx.paintPreview = function(){ abApplyImage(m); };
         ctx.getMapping = function(){ return abStageMapping(m); };
       },
-      refreshInspector: function(){ abRenderInsp(m); },
-      onChange: function(info){
-        m.el('wbTitle').textContent = info.title || 'Asset Workbench';
-        var badge = m.el('wbBadge'), text = info.badge || abSourceLabel(abSelSource(m));
-        badge.textContent = text;
-        badge.hidden = !text;
-      }
+      refreshInspector: function(){ abRenderInsp(m); }
     });
     m.el('inspBtn').addEventListener('click', function(){ abSetInspectorOpen(m, !m.inspOpen, true); });
     var sp = m.el('inspSplit'), drag = null;
@@ -6879,19 +6925,24 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     priority: 0,
     title: function(){ return 'Texture preview'; },
     renderToolbar: function(el, ctx){
-      el.innerHTML = '<button type="button" class="btn tl-tool" data-ab-fit="1" aria-pressed="true" title="Scale the texture to the stage">Fit</button>'
-        + '<button type="button" class="btn tl-tool" data-ab-fit="0" aria-pressed="false" title="Show one texel per pixel">Actual size</button>';
+      var fit = ctx.getPref ? ctx.getPref('image.fit', true) !== false : true;
+      ctx.imageFit = fit;
+      el.innerHTML = '<button type="button" class="btn tl-tool" data-ab-fit="1" aria-pressed="' + String(fit) + '" title="Scale the texture to the stage">Fit</button>'
+        + '<button type="button" class="btn tl-tool" data-ab-fit="0" aria-pressed="' + String(!fit) + '" title="Show one texel per pixel">Actual size</button>';
       var buttons = el.querySelectorAll('[data-ab-fit]');
       buttons.forEach(function(b){
         b.addEventListener('click', function(){
-          var fit = b.getAttribute('data-ab-fit') === '1';
+          var isFit = b.getAttribute('data-ab-fit') === '1';
+          ctx.imageFit = isFit;
+          if (ctx.setPref) ctx.setPref('image.fit', isFit);
           buttons.forEach(function(o){ o.setAttribute('aria-pressed', String(o === b)); });
-          if (ctx.previewBox) ctx.previewBox.classList.toggle('ab-actual', !fit);
+          if (ctx.previewBox) ctx.previewBox.classList.toggle('ab-actual', !isFit);
         });
       });
     },
     mountStage: function(canvas, transport, ctx){
-      canvas.innerHTML = '<div class="ab-stage-preview"><img class="ab-stage-img" data-ab="img" alt="Texture preview" hidden>'
+      var fit = ctx.imageFit !== undefined ? ctx.imageFit : (ctx.getPref ? ctx.getPref('image.fit', true) !== false : true);
+      canvas.innerHTML = '<div class="ab-stage-preview' + (fit ? '' : ' ab-actual') + '"><img class="ab-stage-img" data-ab="img" alt="Texture preview" hidden>'
         + '<div class="ab-preview-note" data-ab="nothumb">Loading a preview...</div>'
         + '<span class="ab-dims" data-ab="dims"></span></div>';
       ctx.previewBox = canvas.querySelector('.ab-stage-preview');
@@ -7823,10 +7874,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         if (typeof assetModalOpen !== 'function' || !assetModalOpen()) abAuditionStop();
         if (abExportMenuState && abExportMenuState.key === 'foot') abExportMenuClose(false);
       }
-      m.wb.show(stageSel, empty);
+      var wbEmpty = m.el('wbEmpty'), wbBody = m.el('wbBody');
+      if (wbEmpty) wbEmpty.hidden = !!stageSel;
+      if (wbBody) wbBody.hidden = !stageSel;
+      m.wb.show(stageSel, '');
     }
     if (!m.sel) {
-      body.innerHTML = m.wb ? '<p class="ab-description ab-insp-empty">Select an asset to see its details.</p>' : empty;
+      body.innerHTML = m.wb ? '' : empty;
       if (m.wb) m.el('foot').innerHTML = '';
       return;
     }
@@ -8416,12 +8470,29 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var row = e.target.closest('.tl-item, .pf-folder-head'); if (!row) return;
       var r = tlRowOf(row);
       if (!tlSelHas(r)) { tlSel = [r]; tlAnchor = r; tlPaintSelection(); }
-      tlDragging = row; e.dataTransfer.effectAllowed = 'move';
-      el.querySelectorAll('.selected').forEach(function(s2){ s2.classList.add('dragging'); });
+      tlDragging = row;
+      el.querySelectorAll('.tl-item.selected, .pf-folder-head.selected').forEach(function(s2){ s2.classList.add('dragging'); });
+      e.dataTransfer.effectAllowed = 'move';
+      var seenDrag = {}, n = 0;
+      for (var di = 0; di < tlSel.length; di++) {
+        if (tlSel[di].name) { if (!seenDrag[tlSel[di].name]) { seenDrag[tlSel[di].name] = true; n++; } }
+        else for (var tk in tlLabels) if (tlLabels.hasOwnProperty(tk) && tlLabels[tk].folder === tlSel[di].folder && !seenDrag[tk]) { seenDrag[tk] = true; n++; }
+      }
+      if (n > 1 && e.dataTransfer.setDragImage) {
+        var ghost = document.getElementById('tlDragGhost');
+        if (ghost) { ghost.textContent = n + ' timelines'; ghost.style.display = 'block'; e.dataTransfer.setDragImage(ghost, 12, 12); }
+      }
     });
     el.addEventListener('dragend', function(){
       tlDragging = null;
       el.querySelectorAll('.dragging').forEach(function(s2){ s2.classList.remove('dragging'); });
+      el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
+      el.classList.remove('drop-target-root');
+      var ghost = document.getElementById('tlDragGhost'); if (ghost) ghost.style.display = 'none';
+    });
+    el.addEventListener('dragleave', function(e){
+      if (!tlDragging) return;
+      if (e.relatedTarget && el.contains(e.relatedTarget)) return;
       el.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
       el.classList.remove('drop-target-root');
     });
@@ -9077,6 +9148,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
       prefabTree.classList.remove('drop-target-root');
       var ghost = document.getElementById('pfDragGhost'); if (ghost) ghost.style.display = 'none';
+    });
+    prefabTree.addEventListener('dragleave', function(e){
+      if (!draggingItem) return;
+      if (e.relatedTarget && prefabTree.contains(e.relatedTarget)) return;
+      prefabTree.querySelectorAll('.drop-target').forEach(function(f){ f.classList.remove('drop-target'); });
+      prefabTree.classList.remove('drop-target-root');
     });
     prefabTree.addEventListener('dragover', function(e){
       if (!draggingItem) return;

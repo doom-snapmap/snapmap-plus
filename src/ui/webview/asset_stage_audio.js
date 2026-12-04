@@ -98,12 +98,20 @@
     return buf;
   }
 
+  function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
+  function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
+  function numPref(ctx, key, def, lo, hi) {
+    var v = Number(pref(ctx, key, def));
+    return isFinite(v) ? clamp(v, lo, hi) : def;
+  }
+
   /* ---- Per-mount state ---- */
   function st(ctx) {
     if (!ctx.au) ctx.au = {info: null, infoError: '', pick: 'auto', current: -1, cache: {}, order: [], seq: 0,
-      mode: null, pos: 0, loop: false, volume: 1, speed: 1, hover: null, drag: false, resume: false,
+      mode: null, pos: 0, loop: !!pref(ctx, 'audio.loop', false), volume: numPref(ctx, 'audio.volume', 1, 0, 1.5),
+      speed: numPref(ctx, 'audio.speed', 1, 0.5, 1.5), hover: null, drag: false, resume: false,
       src: null, gain: null, startCtx: 0, startWall: 0, startPos: 0, frame: null, nativeName: '', nextSeq: 0,
-      declOpen: false, note: '', baseNote: '', played: 0, ui: {}};
+      declOpen: !!pref(ctx, 'audio.declOpen', false), note: '', baseNote: '', played: 0, ui: {}};
     return ctx.au;
   }
   function entry(a) { return a.current >= 0 ? a.cache[a.current] || null : null; }
@@ -541,11 +549,13 @@
     sandbox.appendChild(node('p', 'ab-description', 'These change only how the preview sounds here. Your map and the game\'s sound stay as they are.'));
     sandbox.appendChild(field('Preview volume ', Math.round(a.volume * 100), '', 0, 150, 5, function (v) {
       a.volume = v;
+      savePref(ctx, 'audio.volume', v);
       if (a.gain) a.gain.gain.value = v;
     }));
     sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), 'Changes pitch and speed together, like a tape.', 50, 150, 5, function (v) {
       rebase(ctx);
       a.speed = v;
+      savePref(ctx, 'audio.speed', v);
       if (a.src) a.src.playbackRate.value = v;
     }));
     el.appendChild(sandbox);
@@ -586,7 +596,7 @@
       var det = node('details', 'ab-audio-decl'), sum = node('summary', '', 'Declaration');
       var box = node('div', 'ab-decl'), pre = node('pre', 'ab-decl-text');
       det.open = !!a.declOpen;
-      det.addEventListener('toggle', function () { a.declOpen = det.open; });
+      det.addEventListener('toggle', function () { a.declOpen = det.open; savePref(ctx, 'audio.declOpen', a.declOpen); });
       pre.tabIndex = 0;
       pre.innerHTML = ctx.highlight(info.decl.text);
       box.appendChild(pre);
@@ -626,6 +636,7 @@
       ui.loop.addEventListener('click', function () {
         rebase(ctx);
         a.loop = !a.loop;
+        savePref(ctx, 'audio.loop', a.loop);
         if (a.src) a.src.loop = a.loop;
         sync(ctx);
       });
@@ -709,6 +720,7 @@
     renderFooter: renderFooter,
     onBackendMessage: function (msg, ctx) {
       var a = st(ctx);
+      if (msg.kind === 'abTabHidden') { if (a.mode) stopAll(ctx, true); return; }
       if (msg.kind !== 'soundPreviewResult' || a.mode !== 'native') return;
       if (msg.name === a.nativeName && !msg.playing) {
         stopNative(ctx, false);
