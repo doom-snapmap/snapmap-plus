@@ -4960,22 +4960,32 @@ int sh_modserve_level_hides(const char *name)
     const char *salt, *end;
     size_t n;
     int hidden = 0;
-    if (!name || _strnicmp(name, "mods/", 5)) return 0;
+    if (!name || !*name) return 0;
     if (!InterlockedCompareExchange(&g_scope_on, 0, 0)) return 0;
-    salt = name + 5;
-    end = strchr(salt, '/');
-    if (!end || end == salt) return 0;
-    n = (size_t)(end - salt);
     InterlockedIncrement(&g_readers);
     x = g_index;
-    for (int i = 0; x && i < x->nbundles; ++i) {
-        const ms_bundle *b = &x->bundles[i];
-        if (!b->admitted || !b->id || strlen(b->id) != n || _strnicmp(b->id, salt, n)) continue;
-        if (InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) >= 0) {
-            hidden = (x->refusals || x->has_actor_standins) && ms_actor_unavailable(x, ms_provider(x, "entityDef", name));
-            break;
+    if (!_strnicmp(name, "mods/", 5)) {
+        salt = name + 5;
+        end = strchr(salt, '/');
+        if (end && end != salt) {
+            n = (size_t)(end - salt);
+            for (int i = 0; x && i < x->nbundles; ++i) {
+                const ms_bundle *b = &x->bundles[i];
+                if (!b->admitted || !b->id || strlen(b->id) != n || _strnicmp(b->id, salt, n)) continue;
+                if (InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) >= 0) {
+                    hidden = (x->refusals || x->has_actor_standins) && ms_actor_unavailable(x, ms_provider(x, "entityDef", name));
+                    break;
+                }
+                hidden = 1;
+            }
         }
-        hidden = 1;
+    } else if (x) {
+        /* A mod-added native-path entityDef (not shadowing a stock SnapMap decl) belongs only to the
+         * bundle(s) that provide it; hide it when the current map's scope does not admit any provider
+         * so out-of-scope native mods never build level templates during shell_map or vanilla loads. */
+        int p = ms_provider(x, "entityDef", name);
+        if (p >= 0 && !x->files[p].is_shadow && ms_scoped(x, p) < 0)
+            hidden = 1;
     }
     InterlockedDecrement(&g_readers);
     return hidden;

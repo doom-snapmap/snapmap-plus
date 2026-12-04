@@ -26,6 +26,7 @@
 #ifndef SH_VANILLA_FIXES_PURE
 #include "backend_log.h"
 #include "hook.h"
+#include "near_page.h"
 #include "overrides.h"
 #include "patch.h"
 #endif
@@ -1175,9 +1176,204 @@ static int vf_check_swf_font_site(const uint8_t *fn)
            memcmp(b + 0x2C, exp_epi, sizeof exp_epi) == 0;
 }
 
+/* ---- Clean-console stock noise fixes (pure stock sites + allowlist-guarded relays) ---- */
+
+static int vf_ends_with_ci(const char *s, const char *suffix)
+{
+    size_t sl, fl;
+    if (!s || !suffix) return 0;
+    sl = strlen(s);
+    fl = strlen(suffix);
+    if (sl < fl) return 0;
+    return _stricmp(s + sl - fl, suffix) == 0;
+}
+
+/* 13 removed stock cvar/command names still referenced by size-verified candidate.cfg and encrypted stock MP cfgs. */
+static const char *const g_vf_dead_stock_cmds[] = {
+    "build_packageParent",
+    "build_packageBranch",
+    "build_candidateURL",
+    "build_candidateRecipeDescription",
+    "build_binaryBranch",
+    "build_binaryChange",
+    "p_lowDamageValue",
+    "hackModuleSpeedDemonIncreasePercent",
+    "joy_newCode",
+    "view_screenDamageLowHealthThreshold",
+    "gc_resultsTimeMS",
+    "gc_ignoreNoTeamPlayers",
+    "dp_showOutlineMaxDistance",
+};
+
+int sh_vanilla_fixes_is_dead_stock_cmd(const char *cmd)
+{
+    size_t i;
+    if (!cmd || !*cmd) return 0;
+    for (i = 0; i < sizeof g_vf_dead_stock_cmds / sizeof g_vf_dead_stock_cmds[0]; i++)
+        if (_stricmp(cmd, g_vf_dead_stock_cmds[i]) == 0) return 1;
+    return 0;
+}
+
+int sh_vanilla_fixes_is_dead_stock_swf(const char *swf)
+{
+    if (!swf || !*swf) return 0;
+    return _stricmp(swf, "swf/snapmaps/radial_menu.swf") == 0 ||
+           _stricmp(swf, "swf/snapmaps/radial_menu_old.swf") == 0;
+}
+
+int sh_vanilla_fixes_is_stock_base_editor_def(const char *name)
+{
+    if (!name || !*name) return 0;
+    /* Never silence mod-owned snapEditorEntityDef decls. */
+    if (_strnicmp(name, "mods/", 5) == 0) return 0;
+    return vf_ends_with_ci(name, "_base") || _stricmp(name, "demons/imp") == 0;
+}
+
+int sh_vanilla_fixes_is_stock_missing_foliage(const char *path)
+{
+    if (!path || !*path) return 0;
+    return _stricmp(path, "maps/game/shell_map/shell_map.bfoliage") == 0 ||
+           _stricmp(path, "DynamicSnapMap/DynamicSnapMap.bfoliage") == 0;
+}
+
+typedef struct vf_lea_call_site {
+    sig_entry sig;
+    uint32_t  lea_off; /* offset of 7-byte LEA RCX,[rip+disp32] immediately before 5-byte E8 rel32 */
+} vf_lea_call_site;
+
+/* Pure stock dev/noise print calls: verified on both DOOMx64vk.exe and DOOMx64.exe. */
+static const vf_lea_call_site g_vf_nop_call_sites[] = {
+    /* Razer Chroma SDK success message printed via Warning() ("Found DLL methods!"). */
+    { { "VfChromaDllFound",
+        "4C 8B DC 57 48 83 EC 60 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 89 6B 18 49 89 73 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B E9 49 8D",
+        0x6AE290u, 0x6AD4E0u }, 0x92Bu },
+    /* idResource::~idResource staticResource warning fired 16x when boot intro Bink videos unload. */
+    { { "VfStaticResDtor1",
+        "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83 79 28 04 75 11 48 8B",
+        0x16C55F0u, 0x16C62E0u }, 0x26u },
+    { { "VfStaticResDtor2",
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B FA 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83",
+        0x16C5640u, 0x16C6330u }, 0x2Du },
+    /* FXManager "Client got ahead of FX serialization" printed 17x for stock demons on SnapMap Play. */
+    { { "VfFxClientAhead",
+        "44 88 4C 24 20 48 89 4C 24 08 53 56 57 41 56 41 57 48 83 EC",
+        0x16EC5D0u, 0x16ECF50u }, 0x44Fu },
+    /* idEnvironmentSuit no-health-decl warning on shell_map player_0 (preserves health=0 init). */
+    { { "VfEnvSuitNoHealth",
+        "40 53 48 83 EC 20 48 8B 41 30 48 8B D9 48 8B 88 10 03 00 00",
+        0xB89230u, 0xB88430u }, 0x7Bu },
+    /* CAN'T FIND idInfluenceSpawnSettings warning on SnapMap / shell_map (preserves default spawn). */
+    { { "VfInfluenceMissing",
+        "40 53 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B D9 74 7D 48 8B",
+        0xE83720u, 0xE82BE0u }, 0x3Bu },
+    /* idAmbientLighting::LoadAmbientLighting missing monolithic DynamicSnapMap.ambientsh warning. */
+    { { "VfAmbientShMissing",
+        "40 57 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 C0 40 00 00 48 8B 05 ??",
+        0x18A1F20u, 0x18983E0u }, 0x12Fu },
+    /* PVS loader "failed to open maps/game/shell_map/shell_map.pvs" (preserves bad-version error). */
+    { { "VfPvsOpenFailed",
+        "41 56 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 B8 40 00 00 48 89 B4 24 C0 40 00 00 48 89 BC 24 C8 40 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 40 00 00 48 8B F1 E8 E6 F0 FF FF 48 8D 56 28 48 8D",
+        0x16656F0u, 0x1666270u }, 0x1D9u },
+    /* Missing idBecomeDemonPropSpawner warning on SnapMap maps without a placed Demon Rune spawner. */
+    { { "VfBecomeDemonSpawner",
+        "48 8B C4 57 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 18 48 89 70 20 4C 8B F9 48",
+        0x8BFE20u, 0x8BEEB0u }, 0x325u },
+    /* idHands::Reset "hands webAnimator decl null" printed on shell_map and initial Play spawn. */
+    { { "VfHandsResetNull",
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 40 FE FF FF FF 48 89 9C 24 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A8 00 00 00 45 0F B6 F1 44 88 44 24 30 44",
+        0xD65EB0u, 0xD655B0u }, 0x741u },
+    /* SWF PlaySound "No sound world" printed when snap_scoreboard initializes before sound world. */
+    { { "VfSwfNoSound1",
+        "40 53 48 83 EC 20 48 8B 99 38 05 00 00 44 8B D2 4C 8B C9 48",
+        0x16192D0u, 0x161A5E0u }, 0x1Bu },
+    { { "VfSwfNoSound2",
+        "48 89 6C 24 20 57 41 56 41 57 48 83 EC 40 80 B9 B4 01 00 00",
+        0x1619690u, 0x161A9A0u }, 0x49u },
+    /* Empty-name " is an invalid traversal entity for late addition" during palette scan. */
+    { { "VfTraversalInvalid",
+        "48 8D 0D ?? ?? ?? 01 E8 ?? ?? 0E FF 48 8B 4D 3F 48 33 CC E8",
+        0x11A343Eu, 0x11A266Eu }, 0x0u },
+};
+
+/* RestartRenderThread early-return dev message: tail-jump E9 Printf at +0x22 -> RET. */
+static const sig_entry VF_SIG_RESTART_RENDER = {
+    "VfRestartRenderUnsync",
+    "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
+    0x1900730u, 0x18F9670u
+};
+#define VF_RESTART_RENDER_LEA_OFF 0x15u
+#define VF_RESTART_RENDER_JMP_OFF 0x22u
+
+/* _vmtr_dlc1..5.vmtr loader loop probes unshipped _vmtr_dlc5.vmtr (iVar3 < 6 -> iVar3 < 5). */
+static const sig_entry VF_SIG_VMTR_LOAD_LOOP = {
+    "VfVmtrLoadLoop",
+    "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 70 18 48 8B 05 ?? ?? ?? ?? 48",
+    0x193FB80u, 0x1934540u
+};
+#define VF_VMTR_LOOP_CMP_OFF 0x119u
+#define VF_VMTR_LOOP_IMM_OFF 0x11Bu
+
+/* Allowlist-guarded near-relay print call sites (silences only exact stock entries, never mod/user errors). */
+enum {
+    VF_RELAY_UNKNOWN_CMD = 0,
+    VF_RELAY_SWF_NOT_FOUND,
+    VF_RELAY_GIVE_ITEM_DUP,
+    VF_RELAY_DUP_ENT_PALETTE,
+    VF_RELAY_FOLIAGE_OPEN,
+    VF_RELAY_NULL_ENTDEF,
+    VF_RELAY_COUNT
+};
+
+static const vf_lea_call_site g_vf_relay_sites[VF_RELAY_COUNT] = {
+    { { "VfCmdExecToken",
+        "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
+        0x2985D0u, 0x298830u }, 0x14Fu },
+    { { "VfSwfFileNotFound",
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 45 98 FE FF FF FF 48",
+        0x19C77A0u, 0x19BBBC0u }, 0x6Bu },
+    { { "VfGiveItemDup",
+        "48 8B C4 44 89 48 20 48 89 50 10 48 89 48 08 55 53 56 57 41",
+        0xEEE720u, 0xEEDCD0u }, 0x41Du },
+    { { "VfDupEntPalette",
+        "48 89 6C 24 20 57 48 83 EC 20 BD 01 00 00 00 48 8B F9 39 69",
+        0x11A9E00u, 0x11A8EF0u }, 0xACu },
+    { { "VfFoliageOpen",
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC E0 00 00 00 48 C7 45 9F FE FF FF FF 48 89 9C 24 30 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 17 4C 8B F1 48 8D 4D B7 E8 ?? ??",
+        0x1A2FB70u, 0x1A4B930u }, 0x80u },
+    { { "VfEditorNullEntDef",
+        "48 83 EC 28 48 83 B9 C8 01 00 00 00 48 8B D1 75 17 48 8B 51",
+        0x1159300u, 0x11584F0u }, 0x15u },
+};
+
+static int vf_check_lea_call_site(const uint8_t *fn, uint32_t lea_off)
+{
+    uint8_t b[12];
+    if (!fn || !sh_safe_read(fn + lea_off, b, sizeof b)) return 0;
+    return b[0] == 0x48 && b[1] == 0x8D && b[2] == 0x0D && b[7] == 0xE8;
+}
+
+static int vf_check_restart_render_site(const uint8_t *fn)
+{
+    uint8_t b[18];
+    static const uint8_t exp_epi[6] = { 0x48, 0x83, 0xC4, 0x38, 0x5E, 0x5D };
+    if (!fn || !sh_safe_read(fn + VF_RESTART_RENDER_LEA_OFF, b, sizeof b)) return 0;
+    return b[0] == 0x48 && b[1] == 0x8D && b[2] == 0x0D &&
+           memcmp(b + 7, exp_epi, sizeof exp_epi) == 0 &&
+           b[13] == 0xE9;
+}
+
+static int vf_check_vmtr_loop_site(const uint8_t *fn)
+{
+    uint8_t b[5];
+    static const uint8_t exp[5] = { 0x83, 0xFB, 0x06, 0x7C, 0x92 }; /* CMP EBX, 6; JL -0x6E */
+    if (!fn || !sh_safe_read(fn + VF_VMTR_LOOP_CMP_OFF, b, sizeof b)) return 0;
+    return memcmp(b, exp, sizeof exp) == 0;
+}
+
 int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan_out)
 {
     sig_result r;
+    size_t i;
     int is_vk = 0;
     if (is_vulkan_out) *is_vulkan_out = 0;
     if (!module_base) return 0;
@@ -1200,10 +1396,29 @@ int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan
         !vf_check_threat_sensor_site((const uint8_t *)r.addr)) return 0;
     if (sig_resolve_one(module_base, &VF_SIG_SWF_FONT_LOOKUP, &r) != SIG_OK ||
         !vf_check_swf_font_site((const uint8_t *)r.addr)) return 0;
+
+    if (sig_resolve_one(module_base, &VF_SIG_RESTART_RENDER, &r) != SIG_OK ||
+        !vf_check_restart_render_site((const uint8_t *)r.addr)) return 0;
+    if (sig_resolve_one(module_base, &VF_SIG_VMTR_LOAD_LOOP, &r) != SIG_OK ||
+        !vf_check_vmtr_loop_site((const uint8_t *)r.addr)) return 0;
+
+    for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
+        if (sig_resolve_one(module_base, &g_vf_nop_call_sites[i].sig, &r) != SIG_OK ||
+            !vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_nop_call_sites[i].lea_off))
+            return 0;
+    }
+    for (i = 0; i < VF_RELAY_COUNT; i++) {
+        if (sig_resolve_one(module_base, &g_vf_relay_sites[i].sig, &r) != SIG_OK ||
+            !vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_relay_sites[i].lea_off))
+            return 0;
+    }
     return 1;
 }
 
 #ifndef SH_VANILLA_FIXES_PURE
+typedef void (*vf_print2_fn)(const char *fmt, const char *a1);
+typedef void (*vf_print3_fn)(const char *fmt, const char *a1, const char *a2);
+
 static int g_vf_early_installed = 0;
 static int g_vf_installed = 0;
 static sh_patch_handle g_vf_gm_patch;
@@ -1215,6 +1430,121 @@ static sh_patch_handle g_vf_swf_pre1_patch;
 static sh_patch_handle g_vf_swf_pre2_patch;
 static sh_patch_handle g_vf_threat_patch;
 static sh_patch_handle g_vf_swffont_patch;
+static sh_patch_handle g_vf_restart_render_patch;
+static sh_patch_handle g_vf_vmtr_loop_patch;
+static sh_patch_handle g_vf_nop_call_patches[sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]];
+static sh_patch_handle g_vf_relay_patches[VF_RELAY_COUNT];
+static uint8_t        *g_vf_relay_page = NULL;
+static void           *g_vf_relay_orig[VF_RELAY_COUNT];
+
+static void vf_relay_unknown_cmd(const char *fmt, const char *cmd)
+{
+    if (sh_vanilla_fixes_enabled() && sh_vanilla_fixes_is_dead_stock_cmd(cmd)) return;
+    if (g_vf_relay_orig[VF_RELAY_UNKNOWN_CMD])
+        ((vf_print2_fn)g_vf_relay_orig[VF_RELAY_UNKNOWN_CMD])(fmt, cmd);
+}
+
+static void vf_relay_swf_not_found(const char *fmt, const char *swf)
+{
+    if (sh_vanilla_fixes_enabled() && sh_vanilla_fixes_is_dead_stock_swf(swf)) return;
+    if (g_vf_relay_orig[VF_RELAY_SWF_NOT_FOUND])
+        ((vf_print2_fn)g_vf_relay_orig[VF_RELAY_SWF_NOT_FOUND])(fmt, swf);
+}
+
+static void vf_relay_give_item_dup(const char *fmt, const char *item, const char *ent)
+{
+    if (sh_vanilla_fixes_enabled() && item && ent &&
+        _stricmp(item, "weapon/zion/player/sp/fists") == 0 &&
+        _stricmp(ent, "player_0") == 0) {
+        return;
+    }
+    if (g_vf_relay_orig[VF_RELAY_GIVE_ITEM_DUP])
+        ((vf_print3_fn)g_vf_relay_orig[VF_RELAY_GIVE_ITEM_DUP])(fmt, item, ent);
+}
+
+static void vf_relay_dup_ent_palette(const char *fmt, const char *ent)
+{
+    if (sh_vanilla_fixes_enabled() && ent && _stricmp(ent, "snapmaps/unknown") == 0) return;
+    if (g_vf_relay_orig[VF_RELAY_DUP_ENT_PALETTE])
+        ((vf_print2_fn)g_vf_relay_orig[VF_RELAY_DUP_ENT_PALETTE])(fmt, ent);
+}
+
+static void vf_relay_foliage_open(const char *fmt, const char *path)
+{
+    if (sh_vanilla_fixes_enabled() && sh_vanilla_fixes_is_stock_missing_foliage(path)) return;
+    if (g_vf_relay_orig[VF_RELAY_FOLIAGE_OPEN])
+        ((vf_print2_fn)g_vf_relay_orig[VF_RELAY_FOLIAGE_OPEN])(fmt, path);
+}
+
+static void vf_relay_null_entdef(const char *fmt, const char *name)
+{
+    if (sh_vanilla_fixes_enabled() && sh_vanilla_fixes_is_stock_base_editor_def(name)) return;
+    if (g_vf_relay_orig[VF_RELAY_NULL_ENTDEF])
+        ((vf_print2_fn)g_vf_relay_orig[VF_RELAY_NULL_ENTDEF])(fmt, name);
+}
+
+static int vf_install_relays(const uint8_t *module_base)
+{
+    static void *const handlers[VF_RELAY_COUNT] = {
+        (void *)vf_relay_unknown_cmd,
+        (void *)vf_relay_swf_not_found,
+        (void *)vf_relay_give_item_dup,
+        (void *)vf_relay_dup_ent_palette,
+        (void *)vf_relay_foliage_open,
+        (void *)vf_relay_null_entdef,
+    };
+    uint8_t *call_addrs[VF_RELAY_COUNT];
+    uint8_t  orig_calls[VF_RELAY_COUNT][5];
+    size_t i;
+    int installed = 0;
+    DWORD old_prot = 0;
+
+    memset(call_addrs, 0, sizeof call_addrs);
+    for (i = 0; i < VF_RELAY_COUNT; i++) {
+        sig_result r;
+        uint8_t *call_p;
+        int32_t disp = 0;
+        if (sig_resolve_one(module_base, &g_vf_relay_sites[i].sig, &r) != SIG_OK) continue;
+        if (!vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_relay_sites[i].lea_off)) continue;
+        call_p = (uint8_t *)r.addr + g_vf_relay_sites[i].lea_off + 7u;
+        if (!sh_safe_read(call_p, orig_calls[i], 5u) || orig_calls[i][0] != 0xE8) continue;
+        memcpy(&disp, orig_calls[i] + 1, 4);
+        g_vf_relay_orig[i] = (void *)(call_p + 5 + (ptrdiff_t)disp);
+        call_addrs[i] = call_p;
+    }
+
+    g_vf_relay_page = (uint8_t *)sh_near_page_alloc((uintptr_t)module_base + 0x1000000u);
+    if (!g_vf_relay_page) return 0;
+
+    for (i = 0; i < VF_RELAY_COUNT; i++) {
+        uint8_t *stub = g_vf_relay_page + i * 16u;
+        void *h = handlers[i];
+        stub[0] = 0xFF; stub[1] = 0x25; stub[2] = 0x00; stub[3] = 0x00; stub[4] = 0x00; stub[5] = 0x00;
+        memcpy(stub + 6, &h, 8);
+    }
+    if (!VirtualProtect(g_vf_relay_page, SH_NEAR_PAGE_BYTES, PAGE_EXECUTE_READ, &old_prot)) {
+        VirtualFree(g_vf_relay_page, 0, MEM_RELEASE);
+        g_vf_relay_page = NULL;
+        return 0;
+    }
+    FlushInstructionCache(GetCurrentProcess(), g_vf_relay_page, VF_RELAY_COUNT * 16u);
+
+    for (i = 0; i < VF_RELAY_COUNT; i++) {
+        uint8_t *stub = g_vf_relay_page + i * 16u;
+        intptr_t dist;
+        int32_t rel;
+        uint8_t patch[5];
+        if (!call_addrs[i]) continue;
+        dist = (intptr_t)stub - (intptr_t)(call_addrs[i] + 5);
+        if (dist < INT32_MIN || dist > INT32_MAX) continue;
+        rel = (int32_t)dist;
+        patch[0] = 0xE8;
+        memcpy(patch + 1, &rel, 4);
+        if (code_patch(call_addrs[i], orig_calls[i], patch, 5u, &g_vf_relay_patches[i]) == B2_PATCH_OK)
+            installed++;
+    }
+    return installed;
+}
 
 static int vf_nop_site(uint8_t *addr, size_t n, sh_patch_handle *h)
 {
@@ -1228,8 +1558,10 @@ static int vf_nop_site(uint8_t *addr, size_t n, sh_patch_handle *h)
 int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const uint8_t *module_base)
 {
     int atlas_ok = 0, gm_ok = 0, vk_pipe_ok = 0, upg_ok = 0, dump_ok = 0, swf_ok = 0, threat_ok = 0, font_ok = 0;
-    char line[256];
+    int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0;
+    char line[320];
     sig_result r;
+    size_t i;
 
     if (g_vf_early_installed) return 1;
     if (!sh_vanilla_fixes_enabled()) return 0;
@@ -1353,10 +1685,51 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
                               &g_vf_swffont_patch) == B2_PATCH_OK);
     }
 
+    /* 9. RestartRenderThread early-return dev message: replace tail-jump E9 Printf with RET. */
+    if (sig_resolve_one(module_base, &VF_SIG_RESTART_RENDER, &r) == SIG_OK &&
+        vf_check_restart_render_site((const uint8_t *)r.addr)) {
+        uint8_t orig5[5];
+        static const uint8_t ret5[5] = { 0xC3, 0x90, 0x90, 0x90, 0x90 };
+        if (sh_safe_read((uint8_t *)r.addr + VF_RESTART_RENDER_JMP_OFF, orig5, 5u) && orig5[0] == 0xE9 &&
+            code_patch((uint8_t *)r.addr + VF_RESTART_RENDER_JMP_OFF, orig5, ret5, 5u,
+                       &g_vf_restart_render_patch) == B2_PATCH_OK) {
+            restart_ok = 1;
+        }
+    }
+
+    /* 10. _vmtr loader loop: stop at DLC4 (iVar3 < 5) instead of probing unshipped _vmtr_dlc5.vmtr. */
+    if (sig_resolve_one(module_base, &VF_SIG_VMTR_LOAD_LOOP, &r) == SIG_OK &&
+        vf_check_vmtr_loop_site((const uint8_t *)r.addr)) {
+        static const uint8_t orig1[1] = { 0x06 };
+        static const uint8_t fix1[1]  = { 0x05 };
+        vmtr_ok = (code_patch((uint8_t *)r.addr + VF_VMTR_LOOP_IMM_OFF, orig1, fix1, 1u,
+                              &g_vf_vmtr_loop_patch) == B2_PATCH_OK);
+    }
+
+    /* 11. Pure stock dev/noise single-call NOPs (Chroma "Found DLL methods!", Bink staticResource
+     *     dtor, FX client ahead, shell_map envSuit/PVS, SnapMap ambientsh/influence/demonSpawner,
+     *     hands reset null, scoreboard SWF no sound world, empty traversal entity). */
+    for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
+        if (sig_resolve_one(module_base, &g_vf_nop_call_sites[i].sig, &r) == SIG_OK &&
+            vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_nop_call_sites[i].lea_off) &&
+            vf_nop_site((uint8_t *)r.addr + g_vf_nop_call_sites[i].lea_off + 7u, 5u,
+                        &g_vf_nop_call_patches[i])) {
+            clean_nops++;
+        }
+    }
+
+    /* 12. Allowlist-guarded relays (dead stock cfg commands, deleted radial_menu SWFs, shell_map
+     *     player_0 duplicate fists, stock unknown palette dup, stock missing bfoliage, stock *_base
+     *     editor defs -- all real mod and user errors remain intact). */
+    clean_relays = vf_install_relays(module_base);
+
     g_vf_early_installed = 1;
     _snprintf_s(line, sizeof line, _TRUNCATE,
-                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d)",
-                atlas_ok, vk_pipe_ok, gm_ok, upg_ok, dump_ok, swf_ok, threat_ok, font_ok);
+                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, clean_nops=%d/%u, relays=%d/%u)",
+                atlas_ok, vk_pipe_ok, gm_ok, upg_ok, dump_ok, swf_ok, threat_ok, font_ok,
+                restart_ok, vmtr_ok, clean_nops,
+                (unsigned)(sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]),
+                clean_relays, (unsigned)VF_RELAY_COUNT);
     backend_log(line);
     return 1;
 }

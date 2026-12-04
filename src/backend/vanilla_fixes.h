@@ -46,6 +46,12 @@ void sh_vanilla_fixes_emit_strings(sh_strids_vanilla_emit_cb emit, void *ctx);
 int  sh_vanilla_fixes_resolve_atlas_helpers(const uint8_t *atlas_ctor, int is_vulkan,
                                             void **scratch_out, void ***mgr_slot_out, const float **lod_bias_out);
 
+/* Pure allowlist predicates for targeted console-clutter filters (never match user/mod names). */
+int  sh_vanilla_fixes_is_dead_stock_cmd(const char *cmd);
+int  sh_vanilla_fixes_is_dead_stock_swf(const char *swf);
+int  sh_vanilla_fixes_is_stock_base_editor_def(const char *name);
+int  sh_vanilla_fixes_is_stock_missing_foliage(const char *path);
+
 /* Verify all code-patch sites against a host image (used by install and unit tests). */
 int  sh_vanilla_fixes_check_gamemode_site(const uint8_t *fn);
 int  sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan_out);

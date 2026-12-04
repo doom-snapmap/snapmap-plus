@@ -273,6 +273,30 @@ static void test_strings(void)
     sh_vanilla_fixes_set_enabled(1);
 }
 
+static void test_allowlists(void)
+{
+    printf("-- targeted allowlist predicates (must never swallow user/mod errors)\n");
+    CHECK(sh_vanilla_fixes_is_dead_stock_cmd("build_packageParent") == 1);
+    CHECK(sh_vanilla_fixes_is_dead_stock_cmd("p_lowDamageValue") == 1);
+    CHECK(sh_vanilla_fixes_is_dead_stock_cmd("dp_showOutlineMaxDistance") == 1);
+    CHECK(sh_vanilla_fixes_is_dead_stock_cmd("not_a_real_command") == 0);
+    CHECK(sh_vanilla_fixes_is_dead_stock_cmd("sh_status") == 0);
+
+    CHECK(sh_vanilla_fixes_is_dead_stock_swf("swf/snapmaps/radial_menu.swf") == 1);
+    CHECK(sh_vanilla_fixes_is_dead_stock_swf("swf/snapmaps/radial_menu_old.swf") == 1);
+    CHECK(sh_vanilla_fixes_is_dead_stock_swf("swf/mods/custom/hud.swf") == 0);
+
+    CHECK(sh_vanilla_fixes_is_stock_base_editor_def("doors/cap_base") == 1);
+    CHECK(sh_vanilla_fixes_is_stock_base_editor_def("prop/prop_base") == 1);
+    CHECK(sh_vanilla_fixes_is_stock_base_editor_def("demons/imp") == 1);
+    CHECK(sh_vanilla_fixes_is_stock_base_editor_def("mods/abcd1234/my_base") == 0);
+    CHECK(sh_vanilla_fixes_is_stock_base_editor_def("mods/abcd1234/custom_demon") == 0);
+
+    CHECK(sh_vanilla_fixes_is_stock_missing_foliage("maps/game/shell_map/shell_map.bfoliage") == 1);
+    CHECK(sh_vanilla_fixes_is_stock_missing_foliage("DynamicSnapMap/DynamicSnapMap.bfoliage") == 1);
+    CHECK(sh_vanilla_fixes_is_stock_missing_foliage("maps/mods/custom/custom.bfoliage") == 0);
+}
+
 static void test_image(const char *path)
 {
     size_t sz = 0, total;
@@ -323,6 +347,7 @@ int main(int argc, char **argv)
     test_decl_and_block_patches();
     test_binary_repairs_and_synth();
     test_strings();
+    test_allowlists();
     if (argc < 2) printf("[skip] executables (pass DOOMx64vk.exe and DOOMx64.exe)\n");
     for (i = 1; i < argc; i++) test_image(argv[i]);
     printf("vanilla_fixes_test: %d of %d checks passed\n", g_checks - g_failed, g_checks);
