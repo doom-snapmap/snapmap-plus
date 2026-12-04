@@ -207,23 +207,25 @@
   .ab-stage-insp:empty { display: none; }
   .ab-stage-insp { display: flex; flex-direction: column; gap: 8px; }
   .ab-inspector .tl-insp-foot { flex-direction: column; align-items: stretch; gap: 7px; padding: 8px 10px 10px; }
-  .ab-foot-target { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; }
-  .ab-foot-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--border2); }
-  .ab-foot-dot.linked { background: var(--asset-teal); }
+  .ab-foot-target { display: flex; align-items: center; min-width: 0; color: var(--muted); font-size: 10.5px; }
   .ab-foot-target-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-foot-target strong { color: var(--text); font-weight: 600; }
   .ab-foot-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .ab-foot-row .btn.icon { flex: none; }
   .ab-foot-row .tl-tool-sep { flex: none; height: 18px; }
-  .ab-split-btn { display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; }
-  .ab-split-main { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px;
-    border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 1px solid color-mix(in srgb, var(--accentText) 24%, transparent); }
-  .ab-split-caret.btn.icon { width: 26px; height: 28px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; }
-  .ab-split-caret .ui-icon { width: 12px; height: 12px; }
   .ab-foot-primary { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px; }
   .ab-split-main > span, .ab-foot-primary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-split-main .ui-icon, .ab-foot-primary .ui-icon { width: 13px; height: 13px; flex: none; }
   .ab-inspector .tl-insp-foot .btn:not(.icon) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Tokenized Entities-style dropdown inside inspector cards (Place in map, Virtual Mapping). */
+  .ab-combo { width: 100%; display: flex; }
+  .ab-combo .ab-combo-input { flex: 1 1 auto; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px;
+    font-size: 11px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+  .ab-combo .combo-arrow { height: 26px; box-sizing: border-box; }
+  .ab-combo .combo-list { width: 100%; min-width: 100%; box-sizing: border-box; font-size: 11px; }
+  .ab-place-row { display: flex; align-items: center; gap: 8px; }
+  .ab-place-label { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .ab-place-row .ab-combo { flex: 1 1 0; min-width: 0; }
   .ab-related-link { display: flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
   .ab-related-link > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
   .ab-stage-preview { position: relative; flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 0; margin: 10px;
@@ -315,13 +317,12 @@
   .ab-stage-tools .ab-audio-variant.disabled .ab-audio-variant-input,
   .ab-stage-tools .ab-audio-variant.disabled .combo-arrow { opacity: 0.55; cursor: default; }
   .ab-stage-tools .ab-audio-variant .combo-list { font-size: 11px; }
-  .ab-stage-tools .ab-audio-btn { display: inline-flex; align-items: center; gap: 5px; }
-  .ab-audio-btn .ui-icon, .ab-audio-loop .ui-icon { width: 13px; height: 13px; }
-  .ab-audio-time { flex: none; padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--muted);
+  .ab-audio-play .ui-icon, .ab-audio-loop .ui-icon, .ab-audio-ingame-btn .ui-icon { width: 13px; height: 13px; flex: none; }
+  .ab-audio-time { flex: none; height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 6px;
+    border: 0; border-radius: 4px; background: transparent; color: var(--muted);
     font-family: Consolas, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
   .ab-audio-time:hover:not(:disabled) { color: var(--text); background: var(--panel2); }
   .ab-audio-time:disabled { cursor: default; opacity: 0.6; }
-  .ab-audio-note { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 120px; }
   .ab-audio-stage { flex: 1 1 0; display: flex; min-height: 0; padding: 10px; }
   .ab-audio-wave { position: relative; flex: 1 1 0; min-width: 0; min-height: 120px; border: 1px solid var(--border2);
     border-radius: 5px; background: var(--panel); overflow: hidden; }
@@ -336,11 +337,20 @@
   .ab-audio-cap { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
   .ab-audio-val { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--asset-teal); }
   .ab-audio-range { accent-color: var(--asset-teal); }
-  .ab-audio-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; line-height: 1.45; }
-  .ab-audio-dl dt { color: var(--muted); }
-  .ab-audio-dl dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
-  .ab-audio-mono { font-family: Consolas, monospace; }
-  .ab-audio-decl { padding-top: 8px; border-top: 1px solid var(--border); }
+  .ab-audio-ingame { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
+  .ab-audio-place-slot { display: contents; }
+  .ab-audio-ingame-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 26px; box-sizing: border-box; }
+  .ab-audio-ingame-btn[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--selText); }
+  .ab-audio-note { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+  .ab-audio-note:empty { display: none; }
+  .ab-audio-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 2px 0 0; line-height: 1.4; font-size: 11px; }
+  .ab-audio-dl dt, .ab-audio-dl dd { padding: 4px 0; border-top: 1px solid var(--border); }
+  .ab-audio-dl dt:first-of-type, .ab-audio-dl dd:first-of-type { border-top: 0; padding-top: 2px; }
+  .ab-audio-dl dt { color: var(--muted); padding-right: 12px; font-weight: 500; }
+  .ab-audio-dl dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; text-align: right; }
+  .ab-audio-mono { font-family: Consolas, monospace; font-size: 10.5px; }
+  .ab-audio-foot-note { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+  .ab-audio-decl { padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
   .ab-audio-decl summary { cursor: pointer; color: var(--text); font-weight: 600; }
   .ab-audio-decl .ab-decl { margin: 6px 0 0; max-height: 260px; }
   .ab-audio-decl .ab-decl-text { margin: 0; padding: 6px 8px; font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; }
@@ -624,6 +634,19 @@
   .btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
   .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
   .btn.icon .ui-icon { width: 14px; height: 14px; }
+  /* Primary split button (hybrid of .btn.primary and .combo): one outer rounded shell, crisp inner seam. */
+  .ab-split-btn { display: flex; align-items: stretch; flex: 1 1 0; min-width: 0; height: 28px; box-sizing: border-box;
+    border: 1px solid var(--accent); border-radius: 5px; overflow: hidden; background: var(--accent); }
+  .ab-split-btn .ab-split-main.btn { flex: 1 1 0; min-width: 0; height: 100%; border: 0; border-radius: 0; padding: 0 10px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-weight: 600;
+    background: var(--accent); color: var(--accentText); }
+  .ab-split-btn .ab-split-caret.btn.icon { width: 24px; height: 100%; flex: none; border: 0; border-radius: 0; padding: 0;
+    border-left: 1px solid color-mix(in srgb, var(--accentText) 24%, transparent);
+    background: color-mix(in srgb, var(--accent) 84%, var(--bg)); color: var(--accentText);
+    display: inline-grid; place-items: center; }
+  .ab-split-btn .ab-split-caret.btn.icon:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 74%, var(--text)); filter: none; }
+  .ab-split-btn .ab-split-caret .ui-icon { width: 12px; height: 12px; }
 
   /* Shared empty state for right-pane inspectors, entity sub-tabs, and expanded view. */
   .placeholder { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-style: normal; padding: 20px; }
@@ -737,7 +760,7 @@
   .tl-lane-3 { --lane: var(--tlLane3); } .tl-lane-4 { --lane: var(--tlLane4); } .tl-lane-5 { --lane: var(--tlLane5); }
   .tl-editor { padding: 0; }
   .tl-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
-  .tl-toolbar .btn { padding: 3px 9px; font-size: 10.5px; }
+  .tl-toolbar .btn { height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; font-size: 10.5px; line-height: 1; }
   .tl-toolbar .btn.icon { width: 24px; height: 24px; padding: 0; }
   .tl-toolbar .btn.icon .ui-icon { width: 13px; height: 13px; }
   .tl-toolbar .btn[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--selText); }

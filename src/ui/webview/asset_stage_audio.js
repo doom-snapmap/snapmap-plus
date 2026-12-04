@@ -156,7 +156,7 @@
     a.mode = null;
     if (tell) ctx.post({cmd: 'soundPreview', name: ''});
     a.nativeName = '';
-    note(ctx, a.baseNote);
+    note(ctx, '');
   }
   function stopAll(ctx, keep) {
     var a = st(ctx);
@@ -278,7 +278,6 @@
     a.current = index;
     publishVariants(ctx);
     if (a.cache[index]) { show(ctx); if (then) then(a.cache[index]); return; }
-    note(ctx, 'Decoding' + (variants(a).length > 1 ? ' variant ' + (index + 1) : '') + '...');
     message(ctx, '', 'Decoding the sound...');
     ctx.request('inspect', {action: 'waveform', args: {variant: index, buckets: BUCKETS}}, function (res) {
       var e = res.ok ? {data: res.data || {}} : {data: {decoded: false, why: res.error}};
@@ -306,7 +305,7 @@
       message(ctx, 'No waveform for this variant', (e.data.why || 'It could not be decoded.') + ' Use Play in game to hear it.');
       a.baseNote = '';
     }
-    if (a.mode !== 'native') note(ctx, a.baseNote);
+    if (a.mode !== 'native') note(ctx, '');
     if (ui.badge) ui.badge.textContent = badgeText(a);
     if (ui.badge) ui.badge.hidden = !e.data.decoded;
     if (ui.select && ui.select.value !== String(a.pick === 'auto' ? 'auto' : a.current)) ui.select.value = a.pick === 'auto' ? 'auto' : String(a.current);
@@ -335,8 +334,18 @@
     ui.msgText.textContent = text;
   }
   function note(ctx, text) { var a = st(ctx); a.note = text; if (a.ui.note) a.ui.note.textContent = text; }
+  function syncNative(ctx) {
+    var a = st(ctx), ui = a.ui, nat = a.mode === 'native';
+    if (ui.native) {
+      ui.native.disabled = !a.info && !a.infoError;
+      ui.native.setAttribute('aria-pressed', nat ? 'true' : 'false');
+      ui.native.title = nat ? 'Stop the sound in the game' : 'Play it through the game\'s sound engine, with its own mix and effects';
+      ui.native.innerHTML = ctx.iconSvg(nat ? 'square' : 'volume-2') + '<span>' + (nat ? 'Stop in game' : 'Play in game') + '</span>';
+    }
+    if (ui.note) ui.note.textContent = a.note || '';
+  }
   function sync(ctx) {
-    var a = st(ctx), ui = a.ui, d = duration(a), p = position(ctx), web = a.mode === 'web', nat = a.mode === 'native';
+    var a = st(ctx), ui = a.ui, d = duration(a), p = position(ctx), web = a.mode === 'web';
     var canPlay = variants(a).length > 0;
     function setPlay(b, label) {
       if (!b) return;
@@ -347,14 +356,9 @@
       b.innerHTML = ctx.iconSvg(on ? 'square' : 'play') + (label ? '<span>' + (on ? 'Stop' : 'Play') + '</span>' : '');
       if (!label) b.setAttribute('aria-label', b.title);
     }
-    setPlay(ui.play, true);
+    setPlay(ui.play, false);
     if (ui.loop) { ui.loop.setAttribute('aria-pressed', a.loop ? 'true' : 'false'); ui.loop.disabled = !canPlay; }
-    if (ui.native) {
-      ui.native.disabled = !a.info && !a.infoError;
-      ui.native.setAttribute('aria-pressed', nat ? 'true' : 'false');
-      ui.native.title = nat ? 'Stop the sound in the game' : 'Play it through the game\'s sound engine, with its own mix and effects';
-      ui.native.innerHTML = ctx.iconSvg(nat ? 'square' : 'volume-2') + '<span>' + (nat ? 'Stop in game' : 'Play in game') + '</span>';
-    }
+    syncNative(ctx);
     if (ui.time) {
       ui.time.textContent = secs(p) + ' / ' + secs(d);
       ui.time.disabled = !(d > 0);
@@ -671,7 +675,7 @@
     return l === 0 ? 'Yes (until stopped)' : l > 1 ? l + ' times' : 'No';
   }
   function renderInspector(el, ctx) {
-    var a = st(ctx), info = a.info;
+    var a = st(ctx), info = a.info, ui = a.ui;
     var sandbox = node('section', 'ab-card ab-audio-sandbox');
     sandbox.appendChild(node('h3', '', 'Audition sandbox'));
     sandbox.appendChild(node('p', 'ab-description', 'These change only how the preview sounds here. Your map and the game\'s sound stay as they are.'));
@@ -686,7 +690,22 @@
       savePref(ctx, 'audio.speed', v);
       if (a.src) a.src.playbackRate.value = v;
     }));
+    var ingame = node('div', 'ab-audio-ingame');
+    ui.native = button('btn ab-audio-ingame-btn', 'Play it through the game\'s sound engine', 'Play in game', 'volume-2', ctx);
+    ui.native.addEventListener('click', function () { native(ctx); sync(ctx); });
+    ui.note = node('p', 'ab-audio-note', a.note || '');
+    ingame.appendChild(ui.native);
+    ingame.appendChild(ui.note);
+    sandbox.appendChild(ingame);
     el.appendChild(sandbox);
+    syncNative(ctx);
+
+    var placeHtml = ctx.renderPlaceCard ? ctx.renderPlaceCard() : '';
+    if (placeHtml) {
+      var placeSlot = node('div', 'ab-audio-place-slot');
+      placeSlot.innerHTML = placeHtml;
+      el.appendChild(placeSlot);
+    }
 
     var meta = node('section', 'ab-card ab-audio-meta');
     meta.appendChild(node('h3', '', 'Sound details'));
@@ -700,6 +719,8 @@
     row(dl, 'Event', info.event, true);
     row(dl, 'Event ID', info.found ? String(info.eventId) : 'Not in the sound banks', !!info.found);
     row(dl, info.banks && info.banks.length > 1 ? 'Banks' : 'Bank', info.banks && info.banks.length ? info.banks.join(', ') : '', true);
+    var fmtText = a.baseNote || (v ? (v.codec || '') + (v.bytes ? ', ' + assetsWorkbench.formatBytes(v.bytes) : '') : '');
+    row(dl, 'Format', fmtText);
     var total = info.variantTotal || 0;
     row(dl, 'Recordings', total ? total + (total > 1 ? (info.pick === 'random' ? ', picked at random' : info.pick === 'sequence' ? ', played in order' : '') : '') : '');
     if (att) row(dl, 'Distance', 'Full volume to ' + att.minDistance + ', silent at ' + att.maxDistance);
@@ -731,7 +752,7 @@
       det.appendChild(sum); det.appendChild(box);
       meta.appendChild(det);
     } else if (!info.isDecl) {
-      meta.appendChild(node('p', 'ab-description', 'This row is a Wwise event, so it has no sound declaration.'));
+      meta.appendChild(node('p', 'ab-audio-foot-note', 'This row is a Wwise event, so it has no sound declaration.'));
     }
     el.appendChild(meta);
   }
@@ -751,11 +772,12 @@
     types: ['sound'],
     priority: 10,
     transport: false,
+    inlinePlaceCard: true,
     title: function () { return 'Sound'; },
     badge: function () { return ''; },
     renderToolbar: function (el, ctx) {
       var a = st(ctx), ui = a.ui;
-      ui.play = button('btn tl-tool ab-audio-btn ab-audio-play', 'Play the preview', 'Play', 'play', ctx);
+      ui.play = button('btn icon icon-button tl-tool ab-audio-play', 'Play the preview', '', 'play', ctx);
       ui.loop = button('btn icon icon-button tl-tool ab-audio-loop', 'Loop the preview', '', 'repeat', ctx);
       ui.time = node('button', 'ab-audio-time', '0.00s / 0.00s');
       ui.time.type = 'button';
@@ -769,8 +791,6 @@
         var idx = a.pick === 'auto' ? 0 : Number(val);
         load(ctx, idx, was ? function (e) { if (e.data.decoded) startWeb(ctx, 0); } : null);
       });
-      ui.native = button('btn tl-tool ab-audio-btn', 'Play it through the game\'s sound engine', 'Play in game', 'volume-2', ctx);
-      ui.note = node('span', 'ab-tool-note ab-audio-note', 'Reading the sound banks...');
       ui.play.addEventListener('click', function () { toggle(ctx, false); });
       ui.loop.addEventListener('click', function () {
         rebase(ctx);
@@ -780,15 +800,11 @@
         sync(ctx);
       });
       ui.time.addEventListener('click', function () { seek(ctx, 0); });
-      ui.native.addEventListener('click', function () { native(ctx); sync(ctx); });
       el.appendChild(ui.play);
       el.appendChild(ui.loop);
       el.appendChild(ui.time);
       el.appendChild(node('span', 'tl-tool-sep'));
       el.appendChild(ui.select);
-      el.appendChild(node('span', 'tl-tool-sep'));
-      el.appendChild(ui.native);
-      el.appendChild(ui.note);
       fillVariants(ctx);
     },
     mountStage: function (canvasHost, transportHost, ctx) {

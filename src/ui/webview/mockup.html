@@ -6555,7 +6555,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
     var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
-    var linked = !!(opts.length && name && !reason);
     var copyList = abCopyItems(m);
     var copyHtml = '';
     if (copyList.length > 1) {
@@ -6568,7 +6567,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         + '" aria-label="' + cTitle + '">' + iconSvg(one.icon || 'copy') + '</button>';
     }
     var h = '<div class="ab-foot-target">'
-      + '<span class="ab-foot-dot' + (linked ? ' linked' : '') + '" aria-hidden="true"></span>'
       + '<span class="ab-foot-target-text">' + (opts.length
         ? (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected')
         : 'Reference only: copy its name into your mod.') + '</span></div>'
@@ -6940,6 +6938,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         setApplyState: function(state){ m.applyState = state; abStageApplyState(m, state); abRenderFoot(m); },
         renderIdentity: function(){ var t = abType(m.type); return t ? abIdentity(m, t) : ''; },
         renderDefaultFooter: function(){ return abDefaultFooter(m); },
+        renderPlaceCard: function(){
+          if (!m.sel) return '';
+          var place = abNewOptions(m.type, m.sel);
+          return place ? abPlaceCard(m, place, false, false) : '';
+        },
         highlight: function(text){
           return typeof declLanguage !== 'undefined' && declLanguage.highlight && declLanguage.tokenize
             ? declLanguage.highlight(text, declLanguage.tokenize(text), []) : abEsc(text);
@@ -7187,6 +7190,83 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var au = e.target.closest ? e.target.closest('[data-ab-audition]') : null;
       if (au) abAudition(m.sel);
     }
+    /* Entities-style tokenized .ab-combo dropdowns inside inspector cards (Place in map, Virtual Mapping). */
+    function abCloseCombos(except) {
+      var open = m.el('insp').querySelectorAll ? m.el('insp').querySelectorAll('.ab-combo') : [];
+      for (var i = 0; i < open.length; i++) {
+        if (open[i] === except) continue;
+        var l = open[i].querySelector('.combo-list');
+        if (l) l.style.display = 'none';
+        open[i].setAttribute('aria-expanded', 'false');
+      }
+    }
+    function abCommitCombo(combo, value, label) {
+      var input = combo.querySelector('.ab-combo-input');
+      if (input) input.value = label;
+      var opts = combo.querySelectorAll ? combo.querySelectorAll('.combo-opt') : [];
+      for (var i = 0; i < opts.length; i++) {
+        var on = opts[i].getAttribute('data-value') === String(value);
+        opts[i].classList.toggle('active', on);
+        opts[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      abCloseCombos(null);
+      var key = combo.getAttribute('data-ab');
+      if (key === 'newvariant') { m.variant = String(value); }
+      else if (key === 'ramp') {
+        var rv = String(value);
+        m.ramp = /^\d+$/.test(rv) ? +rv : rv;
+        abStageMappingChanged(m);
+      }
+    }
+    m.el('insp').addEventListener('mousedown', function(e){
+      var opt = e.target && e.target.closest ? e.target.closest('.ab-combo .combo-opt') : null;
+      if (opt) {
+        e.preventDefault();
+        var combo = opt.closest('.ab-combo');
+        if (combo) abCommitCombo(combo, opt.getAttribute('data-value'), opt.textContent);
+        return;
+      }
+      var hit = e.target && e.target.closest ? e.target.closest('.ab-combo .ab-combo-input, .ab-combo .combo-arrow') : null;
+      if (hit) {
+        e.preventDefault();
+        var c = hit.closest('.ab-combo'), list = c ? c.querySelector('.combo-list') : null;
+        if (!c || !list) return;
+        var open = list.style.display === 'block';
+        abCloseCombos(c);
+        list.style.display = open ? 'none' : 'block';
+        c.setAttribute('aria-expanded', open ? 'false' : 'true');
+        if (!open) { var inp = c.querySelector('.ab-combo-input'); if (inp && inp.focus) inp.focus(); }
+      }
+    });
+    m.el('insp').addEventListener('keydown', function(e){
+      var combo = e.target && e.target.closest ? e.target.closest('.ab-combo') : null;
+      if (!combo) return;
+      var list = combo.querySelector('.combo-list'), opts = combo.querySelectorAll ? combo.querySelectorAll('.combo-opt') : [];
+      if (!list || !opts.length) return;
+      var open = list.style.display === 'block', cur = 0;
+      for (var i = 0; i < opts.length; i++) if (opts[i].classList.contains('active')) { cur = i; break; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!open) { abCloseCombos(combo); list.style.display = 'block'; combo.setAttribute('aria-expanded', 'true'); return; }
+        var next = (cur + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        for (var j = 0; j < opts.length; j++) opts[j].classList.toggle('active', j === next);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!open) { abCloseCombos(combo); list.style.display = 'block'; combo.setAttribute('aria-expanded', 'true'); }
+        else abCommitCombo(combo, opts[cur].getAttribute('data-value'), opts[cur].textContent);
+      } else if (e.key === 'Escape' && open) {
+        e.preventDefault();
+        abCloseCombos(null);
+      }
+    });
+    m.el('insp').addEventListener('focusout', function(e){
+      var combo = e.target && e.target.closest ? e.target.closest('.ab-combo') : null;
+      if (combo && !(e.relatedTarget && combo.contains && combo.contains(e.relatedTarget))) abCloseCombos(null);
+    });
+    if (document.addEventListener) document.addEventListener('pointerdown', function(e){
+      if (e.target && e.target.closest && e.target.closest('.ab-combo')) return;
+      abCloseCombos(null);
+    }, true);
     m.el('insp').addEventListener('click', inspClick);
     if (mode === 'tab') {
       m.el('foot').addEventListener('click', inspClick);
@@ -7869,8 +7949,26 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
     return h + '</section>';
   }
+  function abComboHtml(attr, options, current, ariaLabel) {
+    var cur = String(current), shown = options.length ? options[0].label : '';
+    for (var i = 0; i < options.length; i++) if (String(options[i].value) === cur) { shown = options[i].label; break; }
+    var h = '<div class="combo ab-combo" data-ab="' + abEsc(attr) + '" role="combobox" aria-haspopup="listbox" aria-expanded="false">'
+      + '<input type="text" class="ab-combo-input" readonly aria-label="' + abEsc(ariaLabel) + '" value="' + abEsc(shown) + '">'
+      + '<button type="button" class="combo-arrow icon-button" tabindex="-1" aria-label="Show ' + abEsc(ariaLabel) + ' options">'
+      + iconSvg('chevron-down') + '</button><div class="combo-list" role="listbox">';
+    for (var j = 0; j < options.length; j++) {
+      var o = options[j], active = String(o.value) === cur;
+      h += '<div class="combo-opt' + (active ? ' active' : '') + '" role="option" aria-selected="' + (active ? 'true' : 'false')
+        + '" data-value="' + abEsc(o.value) + '">' + abEsc(o.label) + '</div>';
+    }
+    return h + '</div></div>';
+  }
   function abReferenceCard(m, t) {
     var path = m.sel, type = m.type;
+    if (m.wb) {
+      if (type !== 'snapDef') return '';
+      return '<section class="ab-card ab-reference"><h3>Property IDs</h3>' + abEditorBindings(m, path) + '</section>';
+    }
     return '<section class="ab-card ab-reference"><h3>Copy &amp; reference</h3>'
       + (t.guide ? '<p class="ab-description">' + t.guide + '</p>' : '')
       + '<div class="ab-pathrow"><input type="text" readonly data-ab="path" aria-label="Asset path" value="' + abEsc(path) + '">'
@@ -7881,22 +7979,20 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abMappingFields(m) {
     var xpSel = abRectOf(m.sel);
     var rampSel = (m.ramp === undefined) ? AB_RAMP_DEFAULT : m.ramp;
-    var h = '<label class="ab-field"><span>Tile every'
-       + '<select data-ab="ramp">'
-       + '<option value="keep"' + (rampSel === 'keep' ? ' selected' : '') + '>'
-       +   'Keep the entity&rsquo;s own (write ' + AB_RAMP_DEFAULT + ' if it has none)</option>'
-       + '<option value="none"' + (rampSel === 'none' ? ' selected' : '') + '>'
-       +   'No ramp &mdash; leave it unset (one tile per 426 units)</option>';
+    var rampOpts = [
+      {value: 'keep', label: 'Keep the entity\u2019s own (write ' + AB_RAMP_DEFAULT + ' if it has none)'},
+      {value: 'none', label: 'No ramp -- leave it unset (one tile per 426 units)'}
+    ];
     for (var ri = 0; ri < AB_RAMP_RATES.length; ri++) {
       var rr = AB_RAMP_RATES[ri];
-      h += '<option value="' + rr + '"' + (rampSel === rr ? ' selected' : '') + '>'
-         + abRampLabel(xpSel, rr) + '</option>';
+      rampOpts.push({value: String(rr), label: abRampLabel(xpSel, rr)});
     }
-    h += '</select>'
+    var h = '<div class="ab-field"><span>Tile every'
+       + abComboHtml('ramp', rampOpts, String(rampSel), 'Tile every')
        + '<span class="why">' + (xpSel && xpSel.w !== xpSel.h
             ? 'This texture is ' + xpSel.w + '&times;' + xpSel.h + ', so the rate is aspect-corrected '
             + 'to fit one undistorted copy.'
-            : 'Distance between texture repeats on the surface.') + '</span></span></label>'
+            : 'Distance between texture repeats on the surface.') + '</span></span></div>'
        + '<label class="ab-field"><span>Bloom mask'
        + '<input type="number" step="any" min="0" data-ab="bloom" list="abBloom-' + m.mode + '" '
        +   'placeholder="Keep current value" value="'
@@ -7910,9 +8006,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        + 'own setting alone.</span></span></label>';
   }
   function abApplyCard(m, opts, reason, inline) {
+    /* In the Workbench drawer, skip Apply to selection when there are no carrier choices or mapping fields to configure. */
+    if (!inline && opts.length <= 1 && m.carrier !== 'vm') return '';
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
-    var h = '<section class="ab-card ab-apply"><h3>Apply to selection</h3><div class="ab-target">'
-      + (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected') + '</div>';
+    var h = '<section class="ab-card ab-apply"><h3>Apply to selection</h3>'
+      + (inline ? '<div class="ab-target">' + (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected') + '</div>' : '');
     opts.forEach(function(opt) {
       if (opts.length === 1) h += '<div class="ab-method"><b>' + opt.label + '</b> ' + opt.why + '</div>';
       else h += '<label class="ab-opt"><input type="radio" name="abCarrier-' + m.mode + '" value="' + opt.id + '"'
@@ -7920,20 +8018,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         + opt.why + '</span></span></label>';
     });
     if (m.carrier === 'vm') h += abMappingFields(m);
-    if (reason) h += '<p class="ab-description">' + abEsc(reason) + '</p>';
+    if (reason && inline) h += '<p class="ab-description">' + abEsc(reason) + '</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '') + '>'
       + (m.mode === 'modal' ? 'Apply to entity' : name ? 'Apply to ' + name : 'Apply to selection') + '</button></section>';
   }
   function abPlaceCard(m, newOpts, primary, inline) {
+    if (!inline && newOpts.length <= 1) return '';
     var h = '<section class="ab-card ab-place"><h3>Place in map</h3>';
     if (newOpts.length > 1) {
-      var sel = '<label class="ab-field"><span>Create as'
-              + '<select data-ab="newvariant">';
-      for (var v = 0; v < newOpts.length; v++)
-        sel += '<option value="' + newOpts[v].id + '"' + (newOpts[v].id === m.variant ? ' selected' : '')
-          + '>' + newOpts[v].label + '</option>';
-      h += sel + '</select></span></label>';
+      var cur = newOpts.some(function(o){ return o.id === m.variant; }) ? m.variant : newOpts[0].id;
+      var items = newOpts.map(function(o){ return {value: o.id, label: o.label}; });
+      h += '<div class="ab-place-row"><span class="ab-place-label">Create as</span>'
+        + abComboHtml('newvariant', items, cur, 'Create as') + '</div>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
     if (!inline) return h + '</section>';
     return h + '<button class="btn' + (primary ? ' primary' : '') + '" data-ab-new="1">Place in map</button></section>';
@@ -7967,9 +8064,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
     /* The tab's drawer keeps the settings here and the buttons in its sticky footer. */
     var inline = !m.wb;
+    var inlinePlace = !!(m.wb && m.wb.placesOwnCard && m.wb.placesOwnCard());
     body.innerHTML = abIdentity(m, t) + (m.wb ? '<div class="ab-stage-insp" data-ab="stageInsp"></div>' : '')
       + (opts.length ? abApplyCard(m, opts, reason, inline) : '')
-      + (place ? abPlaceCard(m, place, !opts.length || !!reason, inline) : '') + abReferenceCard(m, t)
+      + (place && !inlinePlace ? abPlaceCard(m, place, !opts.length || !!reason, inline) : '') + abReferenceCard(m, t)
       + (m.wb ? abRelatedCard(m, abRelatedItems(m)) : '');
     if (m.wb) abRenderFoot(m);
     abApplyImage(m);

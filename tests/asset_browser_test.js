@@ -526,7 +526,7 @@ loadEntity(9,'idLight','Porch light');
 assert.deepEqual(categories(modal),['pinned','light','entityDef']);
 assert(!inspector(tab).includes('Hall speaker'));
 assert.match(inspector(tab),/Selected: <strong>Porch light/);
-assert.match(inspector(tab),/A sound goes on a Speaker/);
+assert.match(sandbox.abApplyReason(tab),/A sound goes on a Speaker/);
 assert.match(inspector(tab),/btn primary ab-split-main" data-ab-new/);
 sandbox.primaryEid = 10; // The next state has not arrived. The old snapshot cannot be used.
 sandbox.abRefreshSelection();
@@ -539,7 +539,7 @@ for (const m of [tab,modal]) {
   assert.equal(m.el('matchLabel').title,'Select an entity first to filter by compatibility.');
   assert.deepEqual(categories(m),all);
 }
-assert.match(inspector(tab),/Select an entity on the Entities tab/);
+assert.match(sandbox.abApplyReason(tab),/Select an entity on the Entities tab/);
 assert.match(inspector(tab),/data-ab-map-menu="1"/);
 assert.match(inspector(tab),/btn primary ab-split-main" data-ab-new/);
 assert.equal(doc.getElementById('amFor').textContent,'No entity selected');
@@ -547,7 +547,7 @@ assert.equal(doc.getElementById('amFor').textContent,'No entity selected');
 for (const type of ['animation','decal','image','perk','projectile','snapDef','swf','weapon']) {
   details = inspect(tab,type,'example/path');
   assert(!/data-ab-apply|data-ab-new|ab-card ab-(apply|place)/.test(details),type);
-  assert(details.includes('ab-card ab-reference') && details.includes(sandbox.abType(type).guide));
+  assert(details.includes('Reference only: copy its name into your mod.'));
   assert(details.includes(type === 'snapDef' ? 'Show property IDs' : 'title="Copy path"'));
   assert(!details.includes('native()'));
 }
@@ -683,10 +683,11 @@ loadEntity(20, 'idProp_Physics', 'Crate A');
 details = inspect(tab, 'model', 'models/crate.lwo');
 let foot = tab.el('foot').innerHTML;
 assert.match(foot, /class="ab-foot-target-text">Selected: <strong>Crate A<\/strong>/);
-assert.match(foot, /class="ab-foot-dot linked"/);
+assert(!foot.includes('ab-foot-dot'), 'no dot beside the target status');
 assert.match(foot, /data-copy="models\/crate\.lwo" title="Copy path"/);
 assert.match(foot, /class="ab-split-btn">.*data-ab-apply="1"[^>]*><span>Apply to Crate A<\/span><\/button>.*data-ab-map-menu="1"/);
-assert(tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').innerHTML.includes('data-ab-apply'));
+assert(!tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').innerHTML.includes('ab-card ab-reference'),
+  'single-carrier models omit redundant Apply and Copy & reference cards');
 details = inspect(tab, 'ammo', 'ammo/shells');
 assert.match(tab.el('foot').innerHTML, /Reference only/);
 assert(!/data-ab-apply|data-ab-new/.test(tab.el('foot').innerHTML));

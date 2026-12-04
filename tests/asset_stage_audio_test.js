@@ -127,25 +127,30 @@ wb = W.createWorkbench({
   hosts: {toolbar: hosts.toolbar, canvas: hosts.canvas, transport: hosts.transport},
   helpers: {post: m => sent.push(m), copy: t => copied.push(t), toast: (m, k) => toasts.push([m, k]),
     iconSvg: n => '<svg class="ui-icon"><use href="#icon-' + n + '"></use></svg>', highlight: t => '<span class="tk-key">' + t + '</span>',
-    renderDefaultFooter: () => DEFAULT_FOOT},
+    renderDefaultFooter: () => DEFAULT_FOOT,
+    renderPlaceCard: () => '<section class="ab-card ab-place"><h3>Place in map</h3></section>'},
   refreshInspector: refresh
 });
 const SEL = {type: 'sound', path: 'play_test_sound', kind: 3, assetKind: 3, source: 'snapmap', label: 'play_test_sound', typeLabel: 'Sounds'};
 assert.equal(wb.show(SEL), true);
 refresh();
 assert.equal(wb.current().id, 'audio');
+assert.equal(wb.placesOwnCard(), true);
 assert.equal(hosts.transport.hidden, true, 'no redundant bottom transport bar');
 
 const tb = hosts.toolbar.children;
-const [playBtn, loopBtn, timeEl, , variantSel, , nativeBtn, noteEl] = tb;
+const [playBtn, loopBtn, timeEl, , variantSel] = tb;
+assert.equal(tb.length, 5, 'top bar holds only play, loop, timecode, sep, and variant combo');
 assert.equal(playBtn.tagName, 'BUTTON');
-assert(playBtn.innerHTML.includes('#icon-play') && playBtn.innerHTML.includes('Play'));
+assert(playBtn.innerHTML.includes('#icon-play') && playBtn.classList.contains('icon-button'), 'play is an icon button');
 assert.equal(loopBtn.getAttribute('aria-pressed'), 'false');
 assert(loopBtn.innerHTML.includes('#icon-repeat'), 'loop is an icon button');
 assert.equal(timeEl.textContent, '0.00s / 0.00s');
 assert(variantSel.classList.contains('combo') && variantSel.classList.contains('ab-audio-variant'), 'variant uses Entities combo style');
-assert(nativeBtn.innerHTML.includes('#icon-volume-2') && nativeBtn.textContent.includes('Play in game'));
-assert(noteEl.classList.contains('ab-tool-note'));
+const getNativeBtn = () => hosts.insp.find('ab-audio-ingame-btn');
+const getNoteEl = () => hosts.insp.find('ab-audio-note');
+assert(getNativeBtn() && getNativeBtn().innerHTML.includes('#icon-volume-2') && getNativeBtn().textContent.includes('Play in game'), 'Play in game lives in Audition sandbox');
+assert(getNoteEl() && getNoteEl().classList.contains('ab-audio-note'));
 assert.equal(playBtn.disabled, true, 'nothing to play before the info arrives');
 
 const canvas = hosts.canvas.all(c => c.tagName === 'CANVAS')[0];
@@ -213,7 +218,10 @@ assert.equal(msg.hidden, true);
 assert.equal(badge.hidden, false);
 assert.equal(badge.textContent, 'test.bnk  |  8 kHz  |  Mono  |  0.10s  |  Variant 1 of 2');
 assert.equal(timeEl.textContent, '0.00s / 0.10s');
-assert.equal(noteEl.textContent, 'Wwise IMA ADPCM, 300 bytes');
+assert(hosts.insp.textContent.includes('Wwise IMA ADPCM, 300 bytes'), 'format and size live inside Sound details');
+const inspCards = hosts.insp.children;
+assert(inspCards[0].classList.contains('ab-audio-sandbox') && inspCards[1].classList.contains('ab-audio-place-slot') && inspCards[2].classList.contains('ab-audio-meta'),
+  'Place in map sits directly between Audition sandbox and Sound details');
 assert(canvas.ops > 600, 'the waveform is drawn');
 assert.equal(canvas.width, 1200, 'the backing store follows devicePixelRatio');
 assert.equal(canvas.getAttribute('aria-valuemax'), '0.10');
@@ -285,24 +293,24 @@ assert.equal(timeEl.textContent, '0.00s / 0.10s', 'Stop returns to the start');
 
 /* ---- the game's audition ---- */
 const posts = () => sent.filter(m => m.cmd === 'soundPreview').map(m => JSON.parse(JSON.stringify(m)));
-nativeBtn.fire('click');
+getNativeBtn().fire('click');
 assert.deepEqual(posts(), [{cmd: 'soundPreview', name: 'play_test_sound'}]);
-assert.equal(nativeBtn.getAttribute('aria-pressed'), 'true');
-assert(nativeBtn.textContent.includes('Stop in game'));
-assert(noteEl.textContent.includes('Playing in the game'));
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
+assert(getNativeBtn().textContent.includes('Stop in game'));
+assert(getNoteEl().textContent.includes('Playing in the game'));
 wall = 50; runFrames();
 assert.equal(timeEl.textContent, '0.05s / 0.10s', 'the timer drives the playhead');
 wb.dispatch({kind: 'soundPreviewResult', playing: false, name: 'play_test_sound', reason: 'Open a map in the SnapMap editor first.'});
-assert.equal(nativeBtn.getAttribute('aria-pressed'), 'false');
-assert.equal(noteEl.textContent, 'Open a map in the SnapMap editor first.');
-wall = 100; nativeBtn.fire('click');
-nativeBtn.fire('click');
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'false');
+assert.equal(getNoteEl().textContent, 'Open a map in the SnapMap editor first.');
+wall = 100; getNativeBtn().fire('click');
+getNativeBtn().fire('click');
 assert.deepEqual(posts().slice(-2), [{cmd: 'soundPreview', name: 'play_test_sound'}, {cmd: 'soundPreview', name: ''}]);
-assert.equal(noteEl.textContent, 'Wwise IMA ADPCM, 300 bytes');
+assert.equal(getNoteEl().textContent, '');
 /* It ends by itself after the decoded length. */
-nativeBtn.fire('click');
+getNativeBtn().fire('click');
 wall = 300; runFrames();
-assert.equal(nativeBtn.getAttribute('aria-pressed'), 'false');
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'false');
 assert.equal(posts().length, 4, 'a natural end does not post a stop');
 
 /* ---- variants ---- */
@@ -316,7 +324,7 @@ assert(msg.textContent.includes('No waveform for this variant') && msg.textConte
 assert.equal(badge.hidden, true);
 playBtn.fire('click');
 assert.deepEqual(posts().slice(-1), [{cmd: 'soundPreview', name: 'play_test_sound'}], 'an undecodable variant plays in the game');
-nativeBtn.fire('click');
+getNativeBtn().fire('click');
 /* Back to the cached first variant: no new request. */
 const n = sent.length;
 variantSel.value = '0'; variantSel.fire('change');
@@ -334,10 +342,10 @@ playBtn.fire('click');
 const before2 = posts().length;
 playBtn.fire('click');
 assert.equal(posts().length, before2 + 1);
-assert.equal(nativeBtn.getAttribute('aria-pressed'), 'true');
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
 assert.equal(variantSel.value, 'auto');
 assert.equal(badge.hidden, true);
-nativeBtn.fire('click');
+getNativeBtn().fire('click');
 
 /* ---- unmount ---- */
 playBtn.fire('click');
@@ -375,7 +383,7 @@ wb.show(Object.assign({}, SEL, {path: 'play_other'}));
 req = sent[sent.length - 1];
 wb.dispatch({kind: 'assetResult', id: req.id, op: 'inspect', ok: false, error: 'The game\'s sound banks could not be found.'});
 assert(hosts.canvas.find('ab-audio-msg').textContent.includes('could not be found. Use Play in game'));
-assert.equal(hosts.toolbar.children[6].disabled, false, 'the game audition stays available');
+assert.equal(getNativeBtn().disabled, false, 'the game audition stays available');
 wb.show(null);
 
 console.log('asset_stage_audio_test.js: OK');

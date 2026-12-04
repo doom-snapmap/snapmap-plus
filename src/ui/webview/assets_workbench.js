@@ -144,6 +144,7 @@ var assetsWorkbench = (function () {
         },
         renderIdentity: function () { return helpers.renderIdentity ? helpers.renderIdentity() : ''; },
         renderDefaultFooter: function () { return helpers.renderDefaultFooter ? helpers.renderDefaultFooter() : ''; },
+        renderPlaceCard: function () { return helpers.renderPlaceCard ? helpers.renderPlaceCard() : ''; },
         iconSvg: function (name) { return helpers.iconSvg ? helpers.iconSvg(name) : ''; },
         toast: function (msg, kind) { if (helpers.toast) helpers.toast(msg, kind); },
         highlight: function (text) { return helpers.highlight ? helpers.highlight(text) : esc(text); },
@@ -222,6 +223,9 @@ var assetsWorkbench = (function () {
       var list = call(active.stage, 'copyItems', [active.ctx], report);
       return Array.isArray(list) && list.length ? list : null;
     }
+    function placesOwnCard() {
+      return !!(active && active.stage && active.stage.inlinePlaceCard);
+    }
     /* Every backend message. assetResult answers this Workbench's requests; the rest go to the stage. */
     function dispatch(msg) {
       if (!msg) return;
@@ -239,7 +243,7 @@ var assetsWorkbench = (function () {
     function resize() { if (active) call(active.stage, 'onResize', [active.ctx], report); }
     function current() { return active ? {id: active.id, type: active.ctx.type, path: active.ctx.path} : null; }
     function getApplyState() { return Object.assign({}, applyState); }
-    return {show: show, renderInspector: renderInspector, related: related, copyItems: copyItems, dispatch: dispatch,
+    return {show: show, renderInspector: renderInspector, related: related, copyItems: copyItems, placesOwnCard: placesOwnCard, dispatch: dispatch,
       resize: resize, current: current, info: info, unmount: unmount, getApplyState: getApplyState,
       getPref: getPref, setPref: setPref, loadPrefs: loadPrefs, getPrefs: getPrefs};
   }
