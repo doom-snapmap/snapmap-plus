@@ -440,7 +440,7 @@ static void write_fixtures(void)
     make_anim_v25(&anim25);
     buf lwo = { 0 }, big = { 0 }, bcm = { 0 }, skl = { 0 }, mesh = { 0 }, anim = { 0 }, img = { 0 }, part = { 0 };
     make_bmodel(&lwo, "models/test/boxmat", 1, 1);
-    make_bmodel(&big, "models/test/boxmat", 200, 4);   /* 320000 triangles: over the page budget */
+    make_bmodel(&big, "models/test/boxmat", 200, 6);   /* 480000 triangles: over the 400000 page budget */
     make_bcm(&bcm);
     make_skel(&skl);
     make_md6mesh(&mesh);
@@ -569,8 +569,35 @@ static void check_static(void)
     out = inspect(SH_ASSET_MODEL, "models/test/big.lwo", "mesh", NULL, &ok);
     CHECK(ok);
     CHECK(json_has(out, "\"clustered\":true"));
-    CHECK(json_int(out, "sourceTriangles") == 320000);
-    CHECK(json_int(out, "triangleCount") > 1000 && json_int(out, "triangleCount") <= 150000);
+    CHECK(json_int(out, "sourceTriangles") == 480000);
+    CHECK(json_int(out, "triangleCount") > 1000 && json_int(out, "triangleCount") <= 400000);
+    {
+        /* Verify vertex compaction never corrupted vertex coordinates (ascending d <= v invariant). */
+        unsigned char *bpos = NULL, *bidx = NULL;
+        size_t pbytes = json_b64(out, "positions", &bpos);
+        size_t ibytes = json_b64(out, "indices", &bidx);
+        long long nverts = json_int(out, "vertexCount");
+        long long ntris = json_int(out, "triangleCount");
+        CHECK(bpos && bidx && pbytes == (size_t)nverts * 12u && ibytes == (size_t)ntris * 12u);
+        if (bpos && bidx) {
+            int bad_edge = 0;
+            for (long long t = 0; t < ntris && !bad_edge; ++t) {
+                uint32_t ia, ib, ic;
+                memcpy(&ia, bidx + t * 12 + 0, 4);
+                memcpy(&ib, bidx + t * 12 + 4, 4);
+                memcpy(&ic, bidx + t * 12 + 8, 4);
+                if (ia >= (uint32_t)nverts || ib >= (uint32_t)nverts || ic >= (uint32_t)nverts) { bad_edge = 1; break; }
+                float ax = f_at(bpos, ia * 3), ay = f_at(bpos, ia * 3 + 1), az = f_at(bpos, ia * 3 + 2);
+                float bx = f_at(bpos, ib * 3), by = f_at(bpos, ib * 3 + 1), bz = f_at(bpos, ib * 3 + 2);
+                float cx = f_at(bpos, ic * 3), cy = f_at(bpos, ic * 3 + 1), cz = f_at(bpos, ic * 3 + 2);
+                /* Every cell in the 200x200 grid is 1x1; clustered triangles must stay local, never span the room. */
+                if (fabsf(ax - bx) > 20.0f || fabsf(ay - by) > 20.0f || fabsf(az - bz) > 20.0f ||
+                    fabsf(ax - cx) > 20.0f || fabsf(ay - cy) > 20.0f || fabsf(az - cz) > 20.0f) bad_edge = 1;
+            }
+            CHECK(!bad_edge);
+        }
+        free(bpos); free(bidx);
+    }
     sh_iface_text_free(out);
 
     out = inspect(SH_ASSET_MODEL, "models/test/broken.lwo", "mesh", NULL, &ok);
@@ -900,13 +927,17 @@ static void check_installed(const char *doom)
     CHECK(ok && json_has(out, "textures/industrial/") && !json_has(out, "mega.decl"));
     sh_iface_text_free(out);
 
+    out = inspect(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/ind_medium/a_ind_entry_large.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"clustered\":false") && json_int(out, "triangleCount") > 200000);
+    sh_iface_text_free(out);
+
     /* Whole-map _world.bmodel (> 64 MiB): mp_basin (80 MB), mp_cataclysm (177 MB), blood_keep (368 MB). */
     out = inspect(SH_ASSET_BMODEL, "maps/game/mp/mp_basin/mp_basin/_combo/_world.bmodel", "mesh", NULL, &ok);
-    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 1000000 && json_int(out, "triangleCount") <= 150000);
+    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 1000000 && json_int(out, "triangleCount") <= 400000);
     printf("installed mp_basin _world.bmodel: %lld -> %lld tris\n", json_int(out, "sourceTriangles"), json_int(out, "triangleCount"));
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_BMODEL, "maps/game/mp/mp_cataclysm/mp_cataclysm/_combo/_world.bmodel", "mesh", NULL, &ok);
-    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 3000000 && json_int(out, "triangleCount") <= 150000);
+    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 3000000 && json_int(out, "triangleCount") <= 400000);
     printf("installed mp_cataclysm _world.bmodel: %lld -> %lld tris\n", json_int(out, "sourceTriangles"), json_int(out, "triangleCount"));
     sh_iface_text_free(out);
 

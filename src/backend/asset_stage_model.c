@@ -28,7 +28,7 @@
 #define MS_MAX_VERTS      12000000u   /* source vertices read for one model (largest _world.bmodel is ~7.4M) */
 #define MS_MAX_INDICES    36000000u   /* source indices read for one model (blood_keep is 24.1M) */
 #define MS_MAX_SURFACES   65536u
-#define MS_TRI_BUDGET     150000u     /* triangles sent to the page; larger models are clustered */
+#define MS_TRI_BUDGET     400000u     /* triangles sent to the page; larger models are clustered */
 #define MS_MAX_EDGES      400000u     /* clip-model wireframe edges */
 #define MS_MAX_JOINTS     1024u
 #define MS_MAX_CLIPS      2000u
@@ -370,8 +370,10 @@ static int ms_add_vertex(ms_mesh *m, const unsigned char *v, const uint16_t *pal
 }
 
 /* Vertex clustering for a model over the page's triangle budget: on a lattice over the bounds each vertex
- * maps to the first vertex of its cell (keeping that vertex's UV, normal and skin), collapsed triangles are
- * dropped, and the lattice coarsens until the triangles fit. Surfaces keep their order and their ranges. */
+ * maps to the first vertex of its (surface, cell) bucket (keeping that surface's UV, normal and skin so
+ * material seams never bleed), collapsed triangles are dropped, and the lattice coarsens until the triangles
+ * fit. Surfaces keep their order and their ranges, and compaction walks vertices in ascending index order
+ * so d <= v strictly holds and no unvisited vertex is ever overwritten in place. */
 static int ms_cluster(ms_mesh *m, uint32_t budget)
 {
     if (m->ni / 3u <= budget || m->points) return 1;
@@ -383,21 +385,29 @@ static int ms_cluster(ms_mesh *m, uint32_t budget)
     uint64_t *keys = (uint64_t *)malloc(cap * sizeof *keys);
     uint32_t *vals = (uint32_t *)malloc(cap * sizeof *vals);
     uint32_t *rep = (uint32_t *)malloc((size_t)m->nv * sizeof *rep);
+    uint32_t *vsurf = (uint32_t *)calloc((size_t)m->nv, sizeof *vsurf);
     uint32_t *nidx = (uint32_t *)malloc((size_t)budget * 3u * sizeof *nidx);
     uint32_t *first = (uint32_t *)malloc((size_t)(m->ns ? m->ns : 1) * 2u * sizeof *first);
     int ok = 0;
-    if (!keys || !vals || !rep || !nidx || !first) goto done;
+    if (!keys || !vals || !rep || !vsurf || !nidx || !first) goto done;
+    for (uint32_t s = 0; s < m->ns; ++s) {
+        uint32_t end = m->surf[s].first + m->surf[s].count;
+        for (uint32_t t = m->surf[s].first; t < end && t < m->ni; ++t) {
+            uint32_t v = m->idx[t];
+            if (v < m->nv && !vsurf[v]) vsurf[v] = s + 1u;
+        }
+    }
     unsigned start_grid = (m->ni / 3u > budget * 8u) ? 512u : 1024u;
     for (unsigned grid = start_grid; grid >= 6; grid = grid * 3u / 4u) {
         float cell = span / (float)grid;
         int last_try = (grid * 3u / 4u < 6);
         memset(keys, 0, cap * sizeof *keys);
         for (uint32_t v = 0; v < m->nv; ++v) {
-            uint64_t key = 1;
+            uint64_t key = ((uint64_t)(vsurf[v] & 0x1FFFFFu) << 42) | (1ull << 63);
             for (int a = 0; a < 3; ++a) {
                 float q = (m->pos[v * 3 + a] - m->bounds[a]) / cell;
-                uint64_t c = q <= 0 ? 0 : q >= 2097151.0f ? 2097151u : (uint64_t)q;
-                key = (key << 21) | c;
+                uint64_t c = q <= 0 ? 0 : q >= 16383.0f ? 16383u : (uint64_t)q;
+                key |= (c << (a * 14));
             }
             size_t h = (size_t)((key * 0x9E3779B97F4A7C15ull) >> 20) & (cap - 1);
             while (keys[h] && keys[h] != key) h = (h + 1) & (cap - 1);
@@ -434,30 +444,32 @@ static int ms_cluster(ms_mesh *m, uint32_t budget)
         }
     }
     if (ok) {
-        /* Compact to the vertices still referenced. */
+        /* Mark referenced vertices, then compact strictly in ascending index order (d <= v)
+         * so no unvisited vertex is overwritten before its data is copied. */
         uint32_t *map = rep, nv = 0;
-        for (uint32_t v = 0; v < m->nv; ++v) map[v] = UINT32_MAX;
-        for (uint32_t i = 0; i < m->ni; ++i) {
-            uint32_t v = m->idx[i];
-            if (map[v] == UINT32_MAX) {
-                uint32_t d = nv++;
-                map[v] = d;
-                memmove(m->pos + d * 3, m->pos + v * 3, 12);
-                memmove(m->uv + d * 2, m->uv + v * 2, 8);
-                memmove(m->nrm + d * 4, m->nrm + v * 4, 4);
-                if (m->col) memmove(m->col + d * 4, m->col + v * 4, 4);
+        memset(map, 0, (size_t)m->nv * sizeof *map);
+        for (uint32_t i = 0; i < m->ni; ++i) map[m->idx[i]] = 1;
+        for (uint32_t v = 0; v < m->nv; ++v) {
+            if (!map[v]) { map[v] = UINT32_MAX; continue; }
+            uint32_t d = nv++;
+            map[v] = d;
+            if (d != v) {
+                memcpy(m->pos + d * 3, m->pos + v * 3, 12);
+                memcpy(m->uv + d * 2, m->uv + v * 2, 8);
+                memcpy(m->nrm + d * 4, m->nrm + v * 4, 4);
+                if (m->col) memcpy(m->col + d * 4, m->col + v * 4, 4);
                 if (m->piece_id) m->piece_id[d] = m->piece_id[v];
                 if (m->skinned) {
-                    memmove(m->wgt + d * 4, m->wgt + v * 4, 4);
-                    memmove(m->jnt + d * 4, m->jnt + v * 4, 8);
+                    memcpy(m->wgt + d * 4, m->wgt + v * 4, 4);
+                    memcpy(m->jnt + d * 4, m->jnt + v * 4, 8);
                 }
             }
-            m->idx[i] = map[v];
         }
+        for (uint32_t i = 0; i < m->ni; ++i) m->idx[i] = map[m->idx[i]];
         m->nv = nv;
     }
 done:
-    free(keys); free(vals); free(rep); free(nidx); free(first);
+    free(keys); free(vals); free(rep); free(vsurf); free(nidx); free(first);
     return ok;
 }
 
