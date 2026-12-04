@@ -557,6 +557,51 @@ answer(ptexReq, {
   pages: {grid: 4, level: 1, cols: 1, rows: 1, tile: 128, border: 4, core: 120, cells: [1, 2]}
 });
 assert.equal(ctx.mdl.textures['maps/modules/palettes/mega_blessed/mega.decl'].pages.grid, 4);
+
+/* Collision polygon faces: wire.triangles renders faces and displays Faces in details. */
+drain();
+wb.show({type: 'clipmodel', path: 'models/test/quad.bcm', kind: 11, assetKind: 0x10b, source: 'snapmap'});
+glCalls.length = 0;
+answer(requests('mesh')[0], {format: 'cm', bounds: [0, 0, 0, 8, 8, 0], wire: {vertexCount: 4, edgeCount: 4, triangleCount: 2, areas: 1,
+  positions: b64(new Float32Array([0, 0, 0, 8, 0, 0, 8, 8, 0, 0, 8, 0])),
+  edges: b64(new Uint32Array([0, 1, 1, 2, 2, 3, 3, 0])),
+  triangles: b64(new Uint32Array([0, 1, 2, 0, 2, 3]))}});
+assert(ctx.mdl.primaryWire && ctx.mdl.primaryWire.triangleCount === 2);
+assert(/Faces/.test(insp.textContent) && /Edges/.test(insp.textContent));
+runFrames(1);
+assert(glCalls.filter(c => c[0] === 'drawElements').length >= 2, 'collision faces and edges both draw');
+
+/* Breakable dmodel: pieces, Explode Pieces toggle spreads vertices and re-uploads. */
+drain();
+wb.show({type: 'model', path: 'models/test/crate.lwo', kind: 2, assetKind: 0x102, source: 'snapmap'});
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'dmodel', skinned: false, rig: undefined, tags: [], variants: [],
+  joints: undefined, weights: undefined, related: [], bounds: [0, 0, 0, 10, 1, 1],
+  pieceCount: 2, pieces: [{trans: [0, 0, 0], bounds: [0, 0, 0, 1, 1, 1]}, {trans: [10, 0, 0], bounds: [0, 0, 0, 1, 1, 1]}],
+  pieceIds: b64(new Uint16Array([0, 0, 1]))}));
+assert.equal(tb('explode').hidden, false, 'Explode Pieces shows for multi-piece dmodel');
+assert(/Pieces/.test(insp.textContent));
+glCalls.length = 0;
+const origX2 = ctx.mdl.mesh.pos[6];
+tb('explode').click();
+assert.equal(tb('explode').getAttribute('aria-pressed'), 'true');
+assert.notEqual(ctx.mdl.mesh.pos[6], origX2, 'exploding shifts piece vertices outward');
+assert(glCalls.some(c => c[0] === 'bufferSubData'), 'exploded positions upload to GPU');
+tb('explode').click();
+assert.equal(ctx.mdl.mesh.pos[6], origX2, 'un-exploding restores exact positions');
+
+/* Blend shapes and animation metadata (additive, rootMotion, userChannels) in details, plus >16 textures supported. */
+drain();
+const manySurfs = [];
+for (let i = 0; i < 32; i++) manySurfs.push({name: 's' + i, material: 'textures/test/mat_' + i, first: 0, count: 3, hidden: false});
+wb.show({type: 'animation', path: 'md6/test/motion/leap.md6anim', kind: 42, assetKind: 0x12a, source: 'snapmap'});
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'anim', surfaces: manySurfs, blendShapeCount: 3,
+  blendShapes: ['openShape', 'wideShape', 'blink'],
+  anim: {frames: 42, fps: 60, frameSets: 2, animatedJoints: 20, constantJoints: 5, duration: 0.68,
+    additive: true, userChannels: 2, rootMotion: {delta: [120, 0, 0], distance: 120, hasMotion: true}}}));
+assert(/Blend shapes/.test(insp.textContent) && /Additive/.test(insp.textContent) &&
+  /Root motion/.test(insp.textContent) && /User channels/.test(insp.textContent));
+assert.equal(Object.keys(ctx.mdl.textures).length, 32, 'MAX_TEXTURES allows 32+ VMTR patch materials');
+
 wb.unmount();
 
 console.log('asset_stage_model_test: OK');
