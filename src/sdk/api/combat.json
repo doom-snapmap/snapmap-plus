@@ -77,7 +77,7 @@
         { "name": "target", "type": "entity|string", "doc": "an entity (start one of its own effects) or the name of one of this mod's effect entities (spawn it)" },
         { "name": "where", "type": "string|vec3|entity", "doc": "with an entity target: the FX_ condition name; with an effect name: the position, or an entity to attach the effect to" },
         { "name": "direction_or_joint", "type": "vec3|string|table", "optional": true, "doc": "with an effect name: the direction the effect faces, a joint name when attached to an entity, or the options table" },
-        { "name": "options", "type": "table", "optional": true, "doc": "{ colour = { red, green, blue } } tints this play of an effect" }
+        { "name": "options", "type": "table", "optional": true, "doc": "{ colour = { red, green, blue }, owner = entity } tints an SDK effect or binds parent-entity ownership on a spawned func/fx entity (for native FX_HURT_TRIGGER attribution)" }
       ],
       "returns": [
         { "type": "boolean|entity|nil", "name": "result", "doc": "boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name" }
@@ -183,6 +183,44 @@
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity."
+    },
+    {
+      "name": "set_burn", "form": "global", "c": "l_set_burn",
+      "args": [
+        { "name": "target", "type": "entity", "doc": "the AI entity to ignite or extinguish" },
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true registers or updates burning in idFireManager, false extinguishes it; default true" },
+        { "name": "options", "type": "table|number", "optional": true, "doc": "optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity."
+    },
+    {
+      "name": "project_decal", "form": "global", "c": "l_project_decal",
+      "args": [
+        { "name": "material", "type": "string", "doc": "name of a loaded atlas decal material decl (e.g. textures/effects/decals/impacts/mp_mancubus_overheat)" },
+        { "name": "position", "type": "vec3", "doc": "world-space impact point" },
+        { "name": "normal", "type": "vec3", "doc": "surface normal vector (need not be unit length, must not be zero)" },
+        { "name": "options", "type": "table", "optional": true, "doc": "{ size = number|{w,h}, depth = number, angle = deg, opacity = number, lifetime = seconds, fade_out = seconds, fade_in = seconds, emissive_lifetime = seconds, emissive_tint = {r,g,b[,hdr]}, diffuse_tint = {r,g,b[,hdr]}, priority = int, cull = boolean, flip_h = boolean, flip_v = boolean }" }
+      ],
+      "returns": [
+        { "type": "integer|boolean|nil", "name": "handle", "doc": "decal handle >= 0 (or true when cull=true), or nil if the decal could not be projected" }
+      ],
+      "realm": "client", "teardown": "entity", "since": 1,
+      "doc": "Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end."
+    },
+    {
+      "name": "remove_decal", "form": "global", "c": "l_remove_decal",
+      "args": [
+        { "name": "handle", "type": "integer", "doc": "decal handle returned by project_decal" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "client", "teardown": "none", "since": 1,
+      "doc": "Removes a projected world decal by handle."
     },
     {
       "name": "damage", "form": "method", "on": "entity", "c": "l_damage",
@@ -302,6 +340,18 @@
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity."
+    },
+    {
+      "name": "set_burn", "form": "method", "on": "entity", "c": "l_set_burn",
+      "args": [
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true registers or updates burning in idFireManager, false extinguishes it; default true" },
+        { "name": "options", "type": "table|number", "optional": true, "doc": "optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity."
     },
     {
       "name": "twitch_response", "form": "method", "on": "ai", "c": "l_twitch_response",

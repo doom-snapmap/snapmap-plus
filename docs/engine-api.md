@@ -290,6 +290,9 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
 | `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
 | `emp_stun(target [, enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity. |
+| `set_burn(target [, enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity. |
+| `project_decal(material, position, normal [, options])` | `integer\|boolean\|nil` | client | entity | Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end. |
+| `remove_decal(handle)` | `boolean` | client | none | Removes a projected world decal by handle. |
 | `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
 | `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
@@ -300,6 +303,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
 | `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
 | `e:emp_stun([enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. |
+| `e:set_burn([enable [, options]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. |
 | `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
 | `e:can_see_from(other, tag)` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. |
 | `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |

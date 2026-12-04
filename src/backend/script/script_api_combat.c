@@ -324,6 +324,7 @@ void sh_script_combat_reset(void)
     g_fire_id = SH_SCRIPT_SPAWN_ID_NONE;
     ReleaseSRWLockExclusive(&g_rec_lock);
     if (CE(beam_reset)) g_ce.beam_reset();
+    if (CE(decal_reset)) g_ce.decal_reset();
     sh_fx_hard_reset();
     sh_script_handles_on_gone(rec_gone);
 }
@@ -1199,6 +1200,19 @@ static int l_fx(lua_State *L)
             const sh_script_engine *e = eng();
             void *master = sh_script_api_entity(L, 2, "play_effect", NULL);
             const char *joint = lua_type(L, 3) == LUA_TSTRING ? lua_tostring(L, 3) : NULL;
+            void *owner = NULL;
+            int opts_idx = lua_type(L, 3) == LUA_TTABLE ? 3 : (lua_type(L, 4) == LUA_TTABLE ? 4 : 0);
+            if (opts_idx) {
+                lua_getfield(L, opts_idx, "owner");
+                if (!lua_isnil(L, -1)) {
+                    if (!luaL_testudata(L, -1, "entity")) {
+                        lua_pop(L, 1);
+                        sh_script_refuse(L, "\"play_effect\" needs options.owner as an entity");
+                    }
+                    owner = sh_script_api_entity(L, -1, "play_effect", NULL);
+                }
+                lua_pop(L, 1);
+            }
             if (!master || !e || !e->origin || !e->origin(master, pos)) { lua_pushnil(L); return 1; }
             lua_settop(L, 3);
             call_spawn(L, 1, pos, 0.0);
@@ -1207,6 +1221,7 @@ static int l_fx(lua_State *L)
                 void *fx = sh_script_api_entity(L, lua_gettop(L), "play_effect", NULL);
                 if (fx) {
                     sh_script_earg a[4];
+                    if (owner && CE(set_effect_owner)) g_ce.set_effect_owner(fx, owner);
                     if (joint) {
                         a[0] = sh_script_earg_entity(master);
                         a[1] = sh_script_earg_text('s', "");
@@ -1223,13 +1238,56 @@ static int l_fx(lua_State *L)
             return 1;
         }
         sh_script_api_check_vec(L, 2, "play_effect", "where to show the effect", pos);
-        have_dir = sh_script_api_opt_vec(L, 3, "play_effect", "the direction the effect faces", dir);
-        lua_settop(L, 3);
-        call_spawn(L, 1, pos, have_dir ? atan2((double)dir[1], (double)dir[0]) * 180.0 / PI : 0.0);
-        if (lua_isnil(L, -1)) return 1;
-        if (have_dir) place_effect(L, lua_gettop(L), pos, dir);
-        effects_mark(L, lua_gettop(L));
-        return 1;
+        {
+            void *owner = NULL;
+            int opts_idx = 0;
+            have_dir = 0;
+            if (lua_type(L, 3) == LUA_TTABLE) {
+                int looks_like_opts = 0;
+                lua_getfield(L, 3, "x");
+                if (lua_isnil(L, -1) && lua_rawlen(L, 3) == 0) {
+                    lua_getfield(L, 3, "owner");
+                    if (!lua_isnil(L, -1)) looks_like_opts = 1;
+                    lua_pop(L, 1);
+                    if (!looks_like_opts) {
+                        lua_getfield(L, 3, "colour");
+                        if (!lua_isnil(L, -1)) looks_like_opts = 1;
+                        lua_pop(L, 1);
+                    }
+                }
+                lua_pop(L, 1);
+                if (looks_like_opts) {
+                    opts_idx = 3;
+                } else {
+                    have_dir = sh_script_api_opt_vec(L, 3, "play_effect", "the direction the effect faces", dir);
+                    if (lua_type(L, 4) == LUA_TTABLE) opts_idx = 4;
+                }
+            } else {
+                have_dir = sh_script_api_opt_vec(L, 3, "play_effect", "the direction the effect faces", dir);
+                if (lua_type(L, 4) == LUA_TTABLE) opts_idx = 4;
+            }
+            if (opts_idx) {
+                lua_getfield(L, opts_idx, "owner");
+                if (!lua_isnil(L, -1)) {
+                    if (!luaL_testudata(L, -1, "entity")) {
+                        lua_pop(L, 1);
+                        sh_script_refuse(L, "\"play_effect\" needs options.owner as an entity");
+                    }
+                    owner = sh_script_api_entity(L, -1, "play_effect", NULL);
+                }
+                lua_pop(L, 1);
+            }
+            lua_settop(L, 3);
+            call_spawn(L, 1, pos, have_dir ? atan2((double)dir[1], (double)dir[0]) * 180.0 / PI : 0.0);
+            if (lua_isnil(L, -1)) return 1;
+            if (owner && CE(set_effect_owner)) {
+                void *fx = sh_script_api_entity(L, lua_gettop(L), "play_effect", NULL);
+                if (fx) g_ce.set_effect_owner(fx, owner);
+            }
+            if (have_dir) place_effect(L, lua_gettop(L), pos, dir);
+            effects_mark(L, lua_gettop(L));
+            return 1;
+        }
     }
 }
 
@@ -1679,6 +1737,282 @@ static int l_emp_stun(lua_State *L)
     return bool1(L, g_ce.emp_stun(ent, enable, fx));
 }
 
+typedef char sh_decal_off_mat[(offsetof(sh_script_decal_params, decal_mat) == 0x48) ? 1 : -1];
+typedef char sh_decal_off_life[(offsetof(sh_script_decal_params, lifetime_ms) == 0x5C) ? 1 : -1];
+typedef char sh_decal_off_depth[(offsetof(sh_script_decal_params, depth) == 0x74) ? 1 : -1];
+typedef char sh_decal_off_stamp[(offsetof(sh_script_decal_params, stamped) == 0x7D) ? 1 : -1];
+typedef char sh_decal_off_bake[(offsetof(sh_script_decal_params, bake_into_lightmap) == 0x81) ? 1 : -1];
+
+/* set_burn(target, [enable [, options]]) / target:set_burn([enable [, options]]) -> boolean */
+static int l_set_burn(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "set_burn", NULL);
+    void *attacker = NULL;
+    int enable = 1, force_lower = 0;
+    float intensity = 0.75f, rate = 0.0f;
+    if (!lua_isnoneornil(L, 2)) {
+        if (!lua_isboolean(L, 2))
+            return sh_script_refuse(L, "\"set_burn\" needs true or false for enable");
+        enable = lua_toboolean(L, 2);
+    }
+    if (!lua_isnoneornil(L, 3)) {
+        if (lua_type(L, 3) == LUA_TNUMBER) {
+            double v = sh_script_api_check_number(L, 3, "set_burn", "intensity");
+            if (v < 0.0 || v > 1.0)
+                return sh_script_refuse(L, "\"set_burn\" needs intensity between 0 and 1, got %g", v);
+            intensity = (float)v;
+        } else if (lua_istable(L, 3)) {
+            lua_getfield(L, 3, "intensity");
+            if (!lua_isnil(L, -1)) {
+                double v = sh_script_api_check_number(L, -1, "set_burn", "options.intensity");
+                if (v < 0.0 || v > 1.0) {
+                    lua_pop(L, 1);
+                    return sh_script_refuse(L, "\"set_burn\" needs options.intensity between 0 and 1, got %g", v);
+                }
+                intensity = (float)v;
+            }
+            lua_pop(L, 1);
+
+            lua_getfield(L, 3, "rate");
+            if (!lua_isnil(L, -1)) {
+                double v = sh_script_api_check_number(L, -1, "set_burn", "options.rate");
+                rate = (float)v;
+            }
+            lua_pop(L, 1);
+
+            lua_getfield(L, 3, "force_lower");
+            if (!lua_isnil(L, -1)) {
+                if (!lua_isboolean(L, -1)) {
+                    lua_pop(L, 1);
+                    return sh_script_refuse(L, "\"set_burn\" options.force_lower needs true or false");
+                }
+                force_lower = lua_toboolean(L, -1);
+            }
+            lua_pop(L, 1);
+
+            lua_getfield(L, 3, "attacker");
+            if (!lua_isnil(L, -1)) {
+                if (!luaL_testudata(L, -1, "entity")) {
+                    lua_pop(L, 1);
+                    return sh_script_refuse(L, "\"set_burn\" options.attacker needs an entity");
+                }
+                attacker = sh_script_api_entity(L, -1, "set_burn", NULL);
+            }
+            lua_pop(L, 1);
+        } else {
+            return sh_script_refuse(L, "\"set_burn\" options needs a table or number");
+        }
+    }
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_AI || !CE(set_burn)) return bool1(L, 0);
+    return bool1(L, g_ce.set_burn(ent, enable, intensity, rate, force_lower, attacker));
+}
+
+static void parse_decal_tint(lua_State *L, int tbl, const char *field, float out[4], float default_hdr)
+{
+    int i;
+    if (lua_type(L, tbl) != LUA_TTABLE)
+        sh_script_refuse(L, "\"project_decal\" needs %s as {r, g, b [, hdr]}", field);
+    for (i = 0; i < 3; i++) {
+        lua_rawgeti(L, tbl, i + 1);
+        double v = sh_script_api_check_number(L, -1, "project_decal", field);
+        lua_pop(L, 1);
+        if (v < 0.0 || v > 1.0)
+            sh_script_refuse(L, "\"project_decal\" needs %s RGB channels between 0 and 1", field);
+        out[i] = (float)v;
+    }
+    lua_rawgeti(L, tbl, 4);
+    if (!lua_isnil(L, -1)) {
+        double hdr = sh_script_api_check_number(L, -1, "project_decal", field);
+        lua_pop(L, 1);
+        if (hdr < 0.0 || hdr > 16.0)
+            sh_script_refuse(L, "\"project_decal\" needs %s HDR intensity between 0 and 16", field);
+        out[3] = (float)hdr;
+    } else {
+        lua_pop(L, 1);
+        out[3] = default_hdr;
+    }
+}
+
+/* project_decal(material, pos, normal, [options]) -> handle (integer) | true (cull) | nil */
+static int l_project_decal(lua_State *L)
+{
+    const char *name = sh_script_api_check_text(L, 1, "project_decal", "the decal material name", SH_SCRIPT_TEXT_ANY);
+    float pos[3], normal[3];
+    sh_script_decal_params p;
+    void *mat = NULL;
+    int cull = 0, handle = -1;
+
+    sh_script_api_check_vec(L, 2, "project_decal", "the impact position", pos);
+    sh_script_api_check_vec(L, 3, "project_decal", "the surface normal", normal);
+    if (!normalize(normal))
+        return sh_script_refuse(L, "\"project_decal\" needs a non-zero normal vector");
+
+    memset(&p, 0, sizeof p);
+    p.diffuse_tint[0] = 1.0f; p.diffuse_tint[1] = 1.0f; p.diffuse_tint[2] = 1.0f; p.diffuse_tint[3] = 0.0f;
+    p.spec_color[0] = 1.0f;   p.spec_color[1] = 1.0f;   p.spec_color[2] = 1.0f;   p.spec_color[3] = 1.0f;
+    p.opacity_parms[0] = 1.0f; p.opacity_parms[1] = 1.0f; p.opacity_parms[2] = 1.0f; p.opacity_parms[3] = 1.0f;
+    p.size[0] = 32.0f; p.size[1] = 32.0f;
+    p.opacity = 1.0f;
+    p.normal_blend = -1.0f;
+    p.lifetime_ms = 15000;
+    p.fade_out_ms = 3000;
+    p.fade_in_ms = 0;
+    p.emissive_lifetime_ms = 2500;
+    p.priority = 100;
+    p.depth = 16.0f;
+    p.bake_into_lightmap = 1;
+
+    if (!lua_isnoneornil(L, 4)) {
+        if (!lua_istable(L, 4))
+            return sh_script_refuse(L, "\"project_decal\" needs options as a table");
+
+        lua_getfield(L, 4, "size");
+        if (!lua_isnil(L, -1)) {
+            if (lua_type(L, -1) == LUA_TNUMBER) {
+                double s = sh_script_api_check_number(L, -1, "project_decal", "options.size");
+                if (!(s > 0.0)) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs size > 0"); }
+                p.size[0] = (float)s; p.size[1] = (float)s;
+            } else if (lua_istable(L, -1)) {
+                double sx, sy;
+                lua_rawgeti(L, -1, 1); sx = sh_script_api_check_number(L, -1, "project_decal", "options.size[1]"); lua_pop(L, 1);
+                lua_rawgeti(L, -1, 2); sy = sh_script_api_check_number(L, -1, "project_decal", "options.size[2]"); lua_pop(L, 1);
+                if (!(sx > 0.0) || !(sy > 0.0)) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs size > 0"); }
+                p.size[0] = (float)sx; p.size[1] = (float)sy;
+            } else {
+                lua_pop(L, 1);
+                return sh_script_refuse(L, "\"project_decal\" needs options.size as a number or {w, h}");
+            }
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "depth");
+        if (!lua_isnil(L, -1)) {
+            double d = sh_script_api_check_number(L, -1, "project_decal", "options.depth");
+            if (!(d > 0.0)) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs depth > 0"); }
+            if (d > 510.0) d = 510.0;
+            p.depth = (float)d;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "angle");
+        if (!lua_isnil(L, -1)) {
+            double deg = sh_script_api_check_number(L, -1, "project_decal", "options.angle");
+            p.angle = (float)(deg * (PI / 180.0));
+            p.stamped = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "opacity");
+        if (!lua_isnil(L, -1)) {
+            double o = sh_script_api_check_number(L, -1, "project_decal", "options.opacity");
+            if (o < 0.0 || o > 1.0) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs opacity in 0..1"); }
+            p.opacity = (float)o;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "lifetime");
+        if (!lua_isnil(L, -1)) {
+            double s = sh_script_api_check_number(L, -1, "project_decal", "options.lifetime");
+            if (!(s > 0.0)) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs lifetime > 0"); }
+            if (s > 120.0) s = 120.0;
+            p.lifetime_ms = (int32_t)(s * 1000.0 + 0.5);
+            if (p.lifetime_ms < 1) p.lifetime_ms = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "fade_out");
+        if (!lua_isnil(L, -1)) {
+            double s = sh_script_api_check_number(L, -1, "project_decal", "options.fade_out");
+            if (s < 0.0) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs fade_out >= 0"); }
+            if (s > 120.0) s = 120.0;
+            p.fade_out_ms = (int32_t)(s * 1000.0 + 0.5);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "fade_in");
+        if (!lua_isnil(L, -1)) {
+            double s = sh_script_api_check_number(L, -1, "project_decal", "options.fade_in");
+            if (s < 0.0) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs fade_in >= 0"); }
+            if (s > 120.0) s = 120.0;
+            p.fade_in_ms = (int32_t)(s * 1000.0 + 0.5);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "emissive_lifetime");
+        if (!lua_isnil(L, -1)) {
+            double s = sh_script_api_check_number(L, -1, "project_decal", "options.emissive_lifetime");
+            if (s < 0.0) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" needs emissive_lifetime >= 0"); }
+            if (s > 120.0) s = 120.0;
+            p.emissive_lifetime_ms = (int32_t)(s * 1000.0 + 0.5);
+            p.stamped = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "emissive_tint");
+        if (!lua_isnil(L, -1)) {
+            parse_decal_tint(L, lua_gettop(L), "options.emissive_tint", p.emissive_tint, 4.0f);
+            p.stamped = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "diffuse_tint");
+        if (!lua_isnil(L, -1)) {
+            parse_decal_tint(L, lua_gettop(L), "options.diffuse_tint", p.diffuse_tint, 1.0f);
+            p.stamped = 1;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "priority");
+        if (!lua_isnil(L, -1)) {
+            lua_Integer pr = luaL_checkinteger(L, -1);
+            if (pr < -32768) pr = -32768;
+            if (pr > 32767) pr = 32767;
+            p.priority = (int16_t)pr;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "cull");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1)) { lua_pop(L, 1); return sh_script_refuse(L, "\"project_decal\" options.cull needs true or false"); }
+            cull = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "flip_h");
+        if (!lua_isnil(L, -1)) p.flip_h = (uint8_t)(lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+
+        lua_getfield(L, 4, "flip_v");
+        if (!lua_isnil(L, -1)) p.flip_v = (uint8_t)(lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    }
+
+    if (p.fade_out_ms > p.lifetime_ms) p.fade_out_ms = p.lifetime_ms;
+    if (!CE(decl) || !CE(project_decal)) return nil1(L);
+    mat = g_ce.decl("material", name);
+    if (!mat && strncmp(name, "mods/", 5) != 0) {
+        char *salted = sh_textf("mods/%s/%s", sh_script_salt(L), name);
+        if (salted) {
+            mat = g_ce.decl("material", salted);
+            free(salted);
+        }
+    }
+    if (!mat) return nil1(L);
+    p.decal_mat = mat;
+    if (!g_ce.project_decal(mat, pos, normal, &p, cull, &handle)) return nil1(L);
+    if (cull) return bool1(L, 1);
+    lua_pushinteger(L, (lua_Integer)handle);
+    return 1;
+}
+
+/* remove_decal(handle) -> boolean */
+static int l_remove_decal(lua_State *L)
+{
+    lua_Integer h = luaL_checkinteger(L, 1);
+    if (h < 0 || h > 0x7FFFFFFF) return bool1(L, 0);
+    return bool1(L, CE(remove_decal) && g_ce.remove_decal((int)h));
+}
+
 /* ai:can_see_from(other, tag or joint) */
 static int l_can_see_from(lua_State *L)
 {
@@ -2060,6 +2394,14 @@ typedef void  (*actor_damage_fn)(void *actor, void *inflictor, void *attacker, v
 typedef void  (*ai_emp_enter_fn)(void *ai, unsigned char enter);
 typedef void *(*ai_emp_clear_mem_fn)(void *ai, void *scratch, const void *mem_key);
 typedef void *(*ai_emp_exit_fn)(void *ai, void *scratch);
+typedef int  *(*decal_add_fn)(void *decal_model, int *out_handle, const sh_script_decal_params *parms,
+                              int start_time_ms, const float origin[3], const float normal[3], int16_t joint);
+typedef void  (*decal_remove_fn)(void *decal_model, int handle);
+typedef void  (*deferred_add_decal_fn)(void *mgr, const sh_script_decal_params *parms, int start_time_ms,
+                                       const float origin[3], const float normal[3]);
+typedef void  (*fire_add_burning_fn)(void *fire_mgr, void *ent, void *attacker, float intensity,
+                                     unsigned char force_lower, float burn_rate, void *burn_decl, void *detonate_decl);
+typedef void  (*fire_remove_burning_fn)(void *fire_mgr, void *ent);
 
 static const uint8_t *g_base;
 static size_t        g_text_lo, g_text_hi;   /* the image's executable range, RVAs */
@@ -2073,6 +2415,15 @@ static ai_emp_exit_fn      g_emp_exit;
 static const void *const  *g_emp_mem_key;
 static int                 g_fx_plasma_stun = -1;
 static int                 g_fx_bfg_stun = -1;
+static deferred_add_decal_fn  g_deferred_add_decal;
+static fire_add_burning_fn    g_fire_add_burning;
+static fire_remove_burning_fn g_fire_remove_burning;
+
+#define SH_DECAL_RING_MAX 256
+static void *g_decal_gm;
+static int   g_decal_ring[SH_DECAL_RING_MAX];
+static int   g_decal_ring_n;
+static int   g_decal_ring_next;
 
 #define SH_BEAM_POOL_MAX 32
 typedef struct sh_beam_slot {
@@ -2585,6 +2936,172 @@ static int c_emp_stun(void *ai, int enable, int fx)
     return ok;
 }
 
+static void *world_decal_model(void *gm)
+{
+    typedef void *(*get_rw_fn)(void *);
+    typedef void *(*get_dm_fn)(void *);
+    void **gvt, **rvt, *rw, *dm;
+    if (!gm) return NULL;
+    gvt = *(void ***)gm;
+    if (!gvt || !in_text(gvt[9])) return NULL;
+    rw = ((get_rw_fn)gvt[9])(gm);
+    if (!rw) return NULL;
+    rvt = *(void ***)rw;
+    if (!rvt || !in_text(rvt[25])) return NULL;
+    dm = ((get_dm_fn)rvt[25])(rw);
+    return dm;
+}
+
+static int game_time_ms_direct(void *gm)
+{
+    typedef int (*get_time_fn)(void *, int);
+    void **gvt;
+    if (!gm) return 0;
+    gvt = *(void ***)gm;
+    if (!gvt || !in_text(gvt[68])) return 0;
+    return ((get_time_fn)gvt[68])(gm, 1);
+}
+
+static void c_decal_reset(void)
+{
+    void *gm = sh_entity_gamemgr();
+    int i;
+    if (gm && gm == g_decal_gm && g_decal_ring_n > 0) {
+        __try {
+            void *dm = world_decal_model(gm);
+            void **dvt = dm ? *(void ***)dm : NULL;
+            decal_remove_fn rem = (dvt && in_text(dvt[9])) ? (decal_remove_fn)dvt[9] : NULL;
+            if (rem) {
+                for (i = 0; i < g_decal_ring_n; i++) {
+                    if (g_decal_ring[i] >= 0) rem(dm, g_decal_ring[i]);
+                }
+            }
+        } __except (av_only(GetExceptionCode())) { }
+    }
+    g_decal_gm = NULL;
+    g_decal_ring_n = 0;
+    g_decal_ring_next = 0;
+}
+
+static int c_remove_decal(int handle)
+{
+    void *gm = sh_entity_gamemgr();
+    int i, ok = 0;
+    if (!gm || handle < 0) return 0;
+    __try {
+        void *dm = world_decal_model(gm);
+        void **dvt = dm ? *(void ***)dm : NULL;
+        decal_remove_fn rem = (dvt && in_text(dvt[9])) ? (decal_remove_fn)dvt[9] : NULL;
+        if (rem) {
+            rem(dm, handle);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (ok && gm == g_decal_gm) {
+        for (i = 0; i < g_decal_ring_n; i++) {
+            if (g_decal_ring[i] == handle) g_decal_ring[i] = -1;
+        }
+    }
+    return ok;
+}
+
+static int c_project_decal(const void *material, const float pos[3], const float normal[3],
+                           const sh_script_decal_params *parms, int cull, int *out_handle)
+{
+    void *gm = sh_entity_gamemgr();
+    sh_script_decal_params local_p;
+    int ok = 0, handle = -1;
+    if (!gm || !material || !pos || !normal || !parms) return 0;
+    local_p = *parms;
+    local_p.decal_mat = material;
+    if (!local_p.persistent && local_p.lifetime_ms > SH_COMBAT_DECAL_MAX_LIFE_MS)
+        local_p.lifetime_ms = SH_COMBAT_DECAL_MAX_LIFE_MS;
+    if (local_p.lifetime_ms < 1) local_p.lifetime_ms = 1;
+    __try {
+        /* Validate image-atlas decal bit (material + 0x68, bit 0x20) to avoid engine Error3. */
+        uint8_t flags = *((const uint8_t *)material + SH_COMBAT_MAT_DECAL_FLAGS);
+        int now_ms;
+        if (!(flags & SH_COMBAT_MAT_ATLAS_BIT)) return 0;
+        now_ms = game_time_ms_direct(gm);
+        if (cull && g_deferred_add_decal) {
+            g_deferred_add_decal((uint8_t *)gm + SH_COMBAT_GM_DEFERRED_DECAL, &local_p, now_ms, pos, normal);
+            ok = 1;
+        } else {
+            void *dm = world_decal_model(gm);
+            void **dvt = dm ? *(void ***)dm : NULL;
+            decal_add_fn add = (dvt && in_text(dvt[8])) ? (decal_add_fn)dvt[8] : NULL;
+            if (add) {
+                add(dm, &handle, &local_p, now_ms, pos, normal, (int16_t)-1);
+                if (handle >= 0) {
+                    if (g_decal_gm != gm) {
+                        g_decal_gm = gm;
+                        g_decal_ring_n = 0;
+                        g_decal_ring_next = 0;
+                    }
+                    if (g_decal_ring_n < SH_DECAL_RING_MAX) {
+                        g_decal_ring[g_decal_ring_n++] = handle;
+                    } else {
+                        g_decal_ring[g_decal_ring_next] = handle;
+                        g_decal_ring_next = (g_decal_ring_next + 1) % SH_DECAL_RING_MAX;
+                    }
+                    if (out_handle) *out_handle = handle;
+                    ok = 1;
+                }
+            }
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static int c_set_burn(void *ai, int enable, float intensity, float rate, int force_lower, void *attacker)
+{
+    typedef unsigned char (*is_dead_fn)(void *);
+    typedef void *(*get_burn_decl_fn)(void *);
+    void *gm = sh_entity_gamemgr();
+    int ok = 0;
+    if (!gm || !ai) return 0;
+    __try {
+        void *fire_mgr = (uint8_t *)gm + SH_COMBAT_GM_FIRE_MGR;
+        if (enable) {
+            void **vt = *(void ***)ai;
+            is_dead_fn is_dead = (vt && in_text(vt[SH_COMBAT_ACTOR_IS_DEAD / sizeof(void *)]))
+                                 ? (is_dead_fn)vt[SH_COMBAT_ACTOR_IS_DEAD / sizeof(void *)] : NULL;
+            get_burn_decl_fn get_burn = (vt && in_text(vt[65])) ? (get_burn_decl_fn)vt[65] : NULL;
+            void *burn_decl;
+            if (!g_fire_add_burning) return 0;
+            if (is_dead && is_dead(ai)) return 0;
+            burn_decl = get_burn ? get_burn(ai) : NULL;
+            g_fire_add_burning(fire_mgr, ai, attacker, intensity, (unsigned char)(force_lower != 0),
+                               rate, burn_decl, NULL);
+            ok = 1;
+        } else {
+            if (!g_fire_remove_burning) return 0;
+            g_fire_remove_burning(fire_mgr, ai);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static int c_set_effect_owner(void *fx_ent, void *owner)
+{
+    typedef void (*set_parent_fn)(void *, void *);
+    const char *cls;
+    int ok = 0;
+    if (!fx_ent) return 0;
+    cls = sh_script_reflect_class_of(fx_ent);
+    if (!cls || !sh_script_reflect_is_a(cls, "idEntityFx")) return 0;
+    __try {
+        void **vt = *(void ***)fx_ent;
+        set_parent_fn fn = (vt && in_text(vt[69])) ? (set_parent_fn)vt[69] : NULL;
+        if (fn) {
+            fn(fx_ent, owner);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
 /* The FX manager's stop of one action. For an action of a decl named with end_effects_at_once that the rule ends
  * at once, the fading bit is set first, so the game's own stop skips its fade branch and clears the action. */
 typedef void (*fx_action_stop_fn)(void *mgr, int index, int now, unsigned char immediate, unsigned char recycle);
@@ -2747,7 +3264,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     static const sh_script_combat_engine engine = {
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
         c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight,
-        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset
+        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset,
+        c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -2802,6 +3320,12 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_emp_clear_mem = (ai_emp_clear_mem_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_EXIT], &r) == SIG_OK)
         g_emp_exit = (ai_emp_exit_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_DEFERRED_ADD_DECAL], &r) == SIG_OK)
+        g_deferred_add_decal = (deferred_add_decal_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FIRE_ADD_BURNING], &r) == SIG_OK)
+        g_fire_add_burning = (fire_add_burning_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_FIRE_REMOVE_BURNING], &r) == SIG_OK)
+        g_fire_remove_burning = (fire_remove_burning_fn)r.addr;
     g_decl_anchor = (const uint8_t *)clean(results, count, "DeclRegistryAnchor");
     g_decl_register = clean(results, count, "DeclRegisterFile");
     g_decl_type = (type_fn)clean(results, count, "DeclTypeByName");

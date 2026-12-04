@@ -79,6 +79,18 @@ const sig_entry SH_COMBAT_SIGNATURES[] = {
     { "CombatAiEmpExit",
       "48 89 5C 24 08 57 48 83 EC 30 80 B9 E1 AA 02 00 00",
       0x40E5F0u, 0x40D990u },
+    { "CombatDecalAdd",
+      "40 55 56 57 41 56 41 57 48 83 EC 60 48 8B 05",
+      0x15F16C0u, 0x15F2950u },
+    { "CombatDeferredAddDecal",
+      "48 89 5C 24 08 57 48 83 EC 50 83 3D ?? ?? ?? ?? 00 49 8B F9",
+      0x17C4FD0u, 0x17C6090u },
+    { "CombatFireAddBurning",
+      "48 89 5C 24 18 56 57 41 54 41 56 41 57 48 83 EC 30 33 FF",
+      0xCB55E0u, 0xCB4C10u },
+    { "CombatFireRemoveBurning",
+      "48 89 6C 24 18 56 57 41 57 48 83 EC 20 8B 79 50",
+      0xCB5D20u, 0xCB5350u },
     { NULL, NULL, 0, 0 }
 };
 

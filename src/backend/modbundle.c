@@ -2358,6 +2358,8 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
         if (mb_ieq_n(k, kn, "declPrt")) { sc->fn(sc->ctx, "particle", v, vn); return; }
         if (mb_ieq_n(k, kn, "declRibbon")) { sc->fn(sc->ctx, "ribbon", v, vn); return; }
         if (mb_ieq_n(k, kn, "lightMtr") || mb_ieq_n(k, kn, "decalMtr")) { sc->fn(sc->ctx, "material", v, vn); return; }
+        if (mb_ieq_n(k, kn, "triggerDef")) { sc->fn(sc->ctx, "entityDef", v, vn); return; }
+        if (mb_ieq_n(k, kn, "damageDecl")) { sc->fn(sc->ctx, "damage", v, vn); return; }
         /* The tables, flares and envs an effect names, when they are the mod's or the product's (the Graphics SDK's
          * derived ones: snapmapplus_sdk_<hex>, snapmapplus/sdk/<hex>); the game's own stay unscanned. */
         if (mb_sdk_or_mod(v, vn)) {

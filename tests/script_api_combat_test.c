@@ -82,6 +82,7 @@ static fdecl g_decls[] = {
     { "damage", "damage/player/coop/loadout/chainsaw_sp_slash" },
     { "gorebehavior", "gorebehavior/firearm/chainsaw" },
     { "gorebehavior", "gorebehavior/fists_berserk" },
+    { "material", "textures/scorch" },
 };
 
 enum { E_AI = 0, E_STOCK_AI, E_PLAYER, E_PROP, E_WALL };
@@ -1741,6 +1742,111 @@ static void test_damage_hit_and_combat_sdk(void)
     sh_script_combat_set_engine(&k_combat);
 }
 
+static struct {
+    int decal_calls, decal_removed, decal_resets, last_cull, last_handle;
+    sh_script_decal_params last_parms;
+    float last_pos[3], last_normal[3];
+    int burn_calls, last_burn_enable, last_burn_force_lower;
+    float last_burn_intensity, last_burn_rate;
+    void *last_burn_ai, *last_burn_attacker;
+    int owner_calls;
+    void *last_fx_ent, *last_fx_owner;
+} g_fire_decal;
+
+static int c_project_decal_rec(const void *mat, const float pos[3], const float normal[3],
+                               const sh_script_decal_params *parms, int cull, int *out_handle)
+{
+    g_fire_decal.decal_calls++;
+    g_fire_decal.last_cull = cull;
+    g_fire_decal.last_parms = *parms;
+    memcpy(g_fire_decal.last_pos, pos, 12);
+    memcpy(g_fire_decal.last_normal, normal, 12);
+    (void)mat;
+    if (!cull && out_handle) *out_handle = 42;
+    return 1;
+}
+
+static int c_remove_decal_rec(int handle)
+{
+    g_fire_decal.decal_removed++;
+    g_fire_decal.last_handle = handle;
+    return handle == 42;
+}
+
+static void c_decal_reset_rec(void)
+{
+    g_fire_decal.decal_resets++;
+}
+
+static int c_set_burn_rec(void *ai, int enable, float intensity, float rate, int force_lower, void *attacker)
+{
+    g_fire_decal.burn_calls++;
+    g_fire_decal.last_burn_ai = ai;
+    g_fire_decal.last_burn_enable = enable;
+    g_fire_decal.last_burn_intensity = intensity;
+    g_fire_decal.last_burn_rate = rate;
+    g_fire_decal.last_burn_force_lower = force_lower;
+    g_fire_decal.last_burn_attacker = attacker;
+    return 1;
+}
+
+static int c_set_effect_owner_rec(void *fx_ent, void *owner)
+{
+    g_fire_decal.owner_calls++;
+    g_fire_decal.last_fx_ent = fx_ent;
+    g_fire_decal.last_fx_owner = owner;
+    return 1;
+}
+
+static void test_decal_burn_owner(void)
+{
+    sh_script_combat_engine ce = k_combat;
+    ce.project_decal = c_project_decal_rec;
+    ce.remove_decal = c_remove_decal_rec;
+    ce.decal_reset = c_decal_reset_rec;
+    ce.set_burn = c_set_burn_rec;
+    ce.set_effect_owner = c_set_effect_owner_rec;
+    sh_script_combat_set_engine(&ce);
+
+    memset(&g_fire_decal, 0, sizeof g_fire_decal);
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  local ply = ent(2)\n"
+        "  local h = project_decal('textures/scorch', {10, 20, 30}, {0, 0, 2}, {\n"
+        "    size = 64, depth = 24, lifetime = 20, fade_out = 4,\n"
+        "    emissive_lifetime = 3.5, emissive_tint = {1, 0.25, 0, 8},\n"
+        "  })\n"
+        "  assert(h == 42, 'expected handle 42')\n"
+        "  assert(remove_decal(h) == true)\n"
+        "  local c = project_decal('textures/scorch', {1, 2, 3}, {1, 0, 0}, { size = {40, 80}, cull = true })\n"
+        "  assert(c == true)\n"
+        "  assert(set_burn(ai0, true, { intensity = 0.85, rate = -0.1, force_lower = true, attacker = ply }) == true)\n"
+        "  assert(ai0:set_burn(false) == true)\n"
+        "  assert(set_burn(ply, true) == false)\n"
+        "  local fx = play_effect('fx/rock_burst', {10, 20, 0}, { owner = ply })\n"
+        "  assert(fx ~= nil)\n"
+        "  print('decal_burn_owner_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "decal_burn_owner_ok"));
+    CHECK(g_fire_decal.decal_calls == 2);
+    CHECK(g_fire_decal.decal_removed == 1 && g_fire_decal.last_handle == 42);
+    CHECK(g_fire_decal.last_cull == 1);
+    CHECK(fabsf(g_fire_decal.last_parms.size[0] - 40.0f) < 0.01f && fabsf(g_fire_decal.last_parms.size[1] - 80.0f) < 0.01f);
+    CHECK(fabsf(g_fire_decal.last_normal[0] - 1.0f) < 0.001f);
+    CHECK(g_fire_decal.burn_calls == 2 && g_fire_decal.last_burn_enable == 0 && g_fire_decal.last_burn_ai == &g_ents[E_AI]);
+    CHECK(g_fire_decal.owner_calls == 1 && g_fire_decal.last_fx_owner == &g_ents[E_PLAYER]);
+    sh_script_combat_reset();
+    CHECK(g_fire_decal.decal_resets >= 1);
+
+    refused("api = 1\non.map_start(function()\n  project_decal('textures/scorch', {0,0,0}, {0,0,0})\nend)\n",
+            "3", "\"project_decal\" needs a non-zero normal vector");
+    refused("api = 1\non.map_start(function()\n  set_burn(ent(0), true, 1.5)\nend)\n",
+            "3", "\"set_burn\" needs intensity between 0 and 1");
+
+    sh_script_combat_set_engine(&k_combat);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -1758,6 +1864,7 @@ int main(void)
     test_actor_damage();
     test_damage_landed();
     test_damage_hit_and_combat_sdk();
+    test_decal_burn_owner();
     test_hitscan_radius();
     test_effects_sound();
     test_sdk_calls();

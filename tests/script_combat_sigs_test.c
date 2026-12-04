@@ -316,6 +316,26 @@ static void check_image(const char *path)
         if (vt) CHECK(qword_at(base, vt + SH_COMBAT_PROJ_EXPLODE) == image_base + explode);
     }
 
+    /* idRenderModelDecal vtable slot 8 (AddDecal) & slot 9 (RemoveDecal), idEntityFx slot 68/69 */
+    {
+        uint32_t dm_vt = vtable_of(base, size, image_base, ".?AVidRenderModelDecal@@");
+        uint32_t fx_vt = vtable_of(base, size, image_base, ".?AVidEntityFx@@");
+        CHECK(offsetof(sh_script_decal_params, decal_mat) == 0x48u);
+        CHECK(offsetof(sh_script_decal_params, lifetime_ms) == 0x5Cu);
+        CHECK(offsetof(sh_script_decal_params, depth) == 0x74u);
+        CHECK(offsetof(sh_script_decal_params, bake_into_lightmap) == 0x81u);
+        CHECK(dm_vt != 0);
+        if (dm_vt) {
+            CHECK(qword_at(base, dm_vt + 8u * 8u) == image_base + (vk ? 0x15F16C0u : 0x15F2950u));
+            CHECK(qword_at(base, dm_vt + 9u * 8u) == image_base + (vk ? 0x15F2270u : 0x15F3620u));
+        }
+        CHECK(fx_vt != 0);
+        if (fx_vt) {
+            CHECK(qword_at(base, fx_vt + 68u * 8u) == image_base + (vk ? 0x8336C0u : 0x832830u));
+            CHECK(qword_at(base, fx_vt + 69u * 8u) == image_base + (vk ? 0x834770u : 0x8338E0u));
+        }
+    }
+
     /* enum tables */
     {
         static const char *const pain[] = {

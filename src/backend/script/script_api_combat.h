@@ -92,6 +92,35 @@ typedef struct sh_script_damage_hit {
     void *threat_base_decl;  /* optional idDeclDamage* override for parms.baseDamageDecl (+0x618) */
 } sh_script_damage_hit;
 
+/* Exact 132-byte (0x84) DOOM 2016 decalParams_t layout (verified identical on VK and GL build 13954591). */
+typedef struct sh_script_decal_params {
+    float       diffuse_tint[4];     /* +0x00 default {1,1,1,0}; w is HDR brightness scaled by 1/16 */
+    float       emissive_tint[4];    /* +0x10 default {0,0,0,0}; w is HDR emissive scaled by 1/16 */
+    float       spec_color[4];       /* +0x20 default {1,1,1,1} */
+    float       opacity_parms[4];    /* +0x30 default {1,1,1,1} (albedo, spec, power, normal) */
+    float       size[2];             /* +0x40 default {32,32} full width/height */
+    const void *decal_mat;           /* +0x48 idMaterial* (must have atlas bit 0x20 at +0x68) */
+    float       angle;               /* +0x50 radians; 0 with stamped=0 picks random [0, 2pi) */
+    float       opacity;             /* +0x54 default 1.0 */
+    float       normal_blend;        /* +0x58 default -1.0 */
+    int32_t     lifetime_ms;         /* +0x5C default 10000; hard cap 120000 when persistent==0 */
+    int32_t     fade_out_ms;         /* +0x60 default 2000 */
+    int32_t     fade_in_ms;          /* +0x64 default 0 */
+    int32_t     emissive_lifetime_ms;/* +0x68 default 2000 */
+    uint32_t    blending_parms;      /* +0x6C default 0 */
+    int16_t     priority;            /* +0x70 default 100 */
+    uint16_t    pad72;               /* +0x72 */
+    float       depth;               /* +0x74 default 16.0 (halved internally, clamped to 255) */
+    float       threshold_blend;     /* +0x78 default 0.0 */
+    uint8_t     persistent;          /* +0x7C default 0 */
+    uint8_t     stamped;             /* +0x7D 1 preserves caller angle/tints/emissive_lifetime */
+    uint8_t     immutable;           /* +0x7E default 0 */
+    uint8_t     flip_h;              /* +0x7F default 0 */
+    uint8_t     flip_v;              /* +0x80 default 0 */
+    uint8_t     bake_into_lightmap;  /* +0x81 default 1 */
+    uint8_t     pad82[2];            /* +0x82 */
+} sh_script_decal_params;
+
 typedef struct sh_script_combat_engine {
     /* the loaded decl `name` of decl type `type` ("damage", "projectile", "sound"), or NULL */
     void *(*decl)(const char *type, const char *name);
@@ -135,6 +164,17 @@ typedef struct sh_script_combat_engine {
     int (*draw_beam)(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4]);
     /* Release cached standalone ribbon instances on map teardown. */
     void (*beam_reset)(void);
+    /* Project a world decal onto geometry (returns 1 on success, writing handle to *out_handle when !cull). */
+    int (*project_decal)(const void *material, const float pos[3], const float normal[3],
+                         const sh_script_decal_params *parms, int cull, int *out_handle);
+    /* Remove a world decal by handle. */
+    int (*remove_decal)(int handle);
+    /* Remove all script-projected world decals on map teardown. */
+    void (*decal_reset)(void);
+    /* Start, update or extinguish native idFireManager burn FX tiers on an AI entity. */
+    int (*set_burn)(void *ai, int enable, float intensity, float rate, int force_lower, void *attacker);
+    /* Bind parent-entity ownership on an idEntityFx entity (for native FX_HURT_TRIGGER attribution). */
+    int (*set_effect_owner)(void *fx_ent, void *owner);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);
@@ -263,6 +303,10 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_AI_EMP_STUN_ENTER, /* idAI2 EMP stun enter helper (sets stun temp-memory and enters stun_loop) */
     SH_COMBAT_SIG_AI_EMP_CLEAR_MEM,  /* idAI2 EMP temp-memory clear helper */
     SH_COMBAT_SIG_AI_EMP_EXIT,       /* idAI2 EMP stun exit helper */
+    SH_COMBAT_SIG_DECAL_ADD,         /* idRenderModelDecal::AddDecal (vtable slot 8, +0x40) */
+    SH_COMBAT_SIG_DEFERRED_ADD_DECAL,/* idDeferredDecalManager::AddDecalFromPoint */
+    SH_COMBAT_SIG_FIRE_ADD_BURNING,  /* idFireManager::AddBurningEntity */
+    SH_COMBAT_SIG_FIRE_REMOVE_BURNING,/* idFireManager::RemoveBurningEntity */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -354,6 +398,11 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_DECL_NAME       0x008u   /* idDecl: name char* */
 #define SH_COMBAT_EMP_MEM_KEY_LEA 0x08Bu   /* offset of LEA RDX, [rip+disp32] inside CombatAiEmpStunEnter */
 #define SH_COMBAT_ACTOR_IS_DEAD   0x6C8u   /* idActor vtable: IsDead() */
+#define SH_COMBAT_GM_DEFERRED_DECAL 0xB7230u /* idGameLocal: idDeferredDecalManager */
+#define SH_COMBAT_GM_FIRE_MGR     0x47E580u  /* idGameLocal: idFireManager */
+#define SH_COMBAT_MAT_DECAL_FLAGS 0x68u    /* idMaterial: decal/surface flags (bit 0x20 = image atlas decal) */
+#define SH_COMBAT_MAT_ATLAS_BIT   0x20u
+#define SH_COMBAT_DECAL_MAX_LIFE_MS 120000 /* non-persistent idRenderModelDecal hard lifetime cap */
 
 /* Where a ray from `o` along the unit direction `d` enters and leaves a box
  * (center `c`, axis rows forward, left, up, half sizes `h`): 1 with both

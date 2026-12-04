@@ -212,6 +212,13 @@ function Entity:stop_fx(condition) end
 ---@return boolean ok
 function Entity:emp_stun(enable, options) end
 
+---Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity.
+---Realm: server. Leaves behind: entity.
+---@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
+---@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }
+---@return boolean ok
+function Entity:set_burn(enable, options) end
+
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
 ---Realm: server. Leaves behind: none.
 ---@param other Entity the entity to look at; the sight line aims about 40 game units above its origin
@@ -2327,7 +2334,7 @@ function explode(position, damage, effect, attacker) end
 ---@param target Entity|string an entity (start one of its own effects) or the name of one of this mod's effect entities (spawn it)
 ---@param where string|Vec3|Entity with an entity target: the FX_ condition name; with an effect name: the position, or an entity to attach the effect to
 ---@param direction_or_joint? Vec3|string|table with an effect name: the direction the effect faces, a joint name when attached to an entity, or the options table
----@param options? table { colour = { red, green, blue } } tints this play of an effect
+---@param options? table { colour = { red, green, blue }, owner = entity } tints an SDK effect or binds parent-entity ownership on a spawned func/fx entity (for native FX_HURT_TRIGGER attribution)
 ---@return boolean|Entity|nil result # boolean for an entity condition (true when started); the effect entity (nil when it could not be made) for an effect name
 function play_effect(target, where, direction_or_joint, options) end
 
@@ -2389,6 +2396,29 @@ function sound(target, sound, channel) end
 ---@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
 ---@return boolean ok
 function emp_stun(target, enable, options) end
+
+---Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on an AI entity.
+---Realm: server. Leaves behind: entity.
+---@param target Entity the AI entity to ignite or extinguish
+---@param enable? boolean true registers or updates burning in idFireManager, false extinguishes it; default true
+---@param options? table|number optional intensity 0..1 or { intensity = number, rate = number, force_lower = boolean, attacker = entity }
+---@return boolean ok
+function set_burn(target, enable, options) end
+
+---Projects an atlas-backed world decal onto geometry at a position and surface normal, automatically cleaned up on map end.
+---Realm: client. Leaves behind: entity.
+---@param material string name of a loaded atlas decal material decl (e.g. textures/effects/decals/impacts/mp_mancubus_overheat)
+---@param position Vec3 world-space impact point
+---@param normal Vec3 surface normal vector (need not be unit length, must not be zero)
+---@param options? table { size = number|{w,h}, depth = number, angle = deg, opacity = number, lifetime = seconds, fade_out = seconds, fade_in = seconds, emissive_lifetime = seconds, emissive_tint = {r,g,b[,hdr]}, diffuse_tint = {r,g,b[,hdr]}, priority = int, cull = boolean, flip_h = boolean, flip_v = boolean }
+---@return integer|boolean|nil handle # decal handle >= 0 (or true when cull=true), or nil if the decal could not be projected
+function project_decal(material, position, normal, options) end
+
+---Removes a projected world decal by handle.
+---Realm: client. Leaves behind: none.
+---@param handle integer decal handle returned by project_decal
+---@return boolean ok
+function remove_decal(handle) end
 
 ---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
 ---Realm: server. Leaves behind: environment.
