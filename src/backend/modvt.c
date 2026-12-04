@@ -1077,6 +1077,24 @@ int sh_modvt_loader_body_ok(const uint8_t *code, size_t len)
     return 0;
 }
 
+static int mv_has_mods_prefix(const char *s)
+{
+    if (!s) return 0;
+    return (s[0] == 'm' || s[0] == 'M') && (s[1] == 'o' || s[1] == 'O') &&
+           (s[2] == 'd' || s[2] == 'D') && (s[3] == 's' || s[3] == 'S') &&
+           (s[4] == '/' || s[4] == '\\') && s[5] != '\0';
+}
+
+int sh_modvt_is_mod_board_name(const char *land)
+{
+    return mv_has_mods_prefix(land);
+}
+
+int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land)
+{
+    return mv_has_mods_prefix(mat_name) || mv_has_mods_prefix(land);
+}
+
 #ifndef SH_MODVT_PURE
 /* ================================================================== engine */
 #include "signatures.h"
@@ -1100,6 +1118,7 @@ typedef void (*mv_sys_fn)(void *sys);
 typedef void (*mv_waitall_fn)(void *jobs);
 typedef void (*mv_frame_fn)(void *sys);
 typedef void *(*mv_vf_fn)(void *sys, void *material);
+typedef void *(*mv_vmtr_fn)(void *mgr, void *material);
 typedef void (*mv_bind_fn)(void *parms, void *rec);
 typedef void (*mv_copy_fn)(void *material);
 
@@ -1125,6 +1144,7 @@ static mv_bind_fn g_binder;          /* the binder's entry (its detour runs firs
 static mv_copy_fn g_copy;
 static const int32_t *g_vt_off;
 static mv_vf_fn g_vf_tramp;
+static mv_vmtr_fn g_vmtr_tramp;
 static mv_bind_fn g_bind_tramp;
 static mv_frame_fn g_frame_tramp;
 static sh_modvt_bind_ops g_bind_ops;
@@ -1327,20 +1347,54 @@ static void *mv_vf_detour(void *sys, void *material)
 {
     void *rec = NULL;
     int i;
-    if (material && InterlockedCompareExchange(&g_nowned, 0, 0)) {
-        /* The landpagefile name, compared whole in place with each board held. */
+    if (material) {
         const void *slot = (const uint8_t *)material + SH_VT_MAT_LANDPAGE;
-        AcquireSRWLockShared(&g_lock);
-        for (i = 0; i < SH_MODVT_SLOTS && !rec; ++i)
-            if (g_owned[i].used && g_owned[i].rec && g_owned[i].name && mv_cstr_is(slot, g_owned[i].name))
-                rec = g_owned[i].rec;
-        for (i = 0; i < g_nguests && !rec; ++i)
-            if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec && mv_cstr_is(slot, g_guests[i].name))
-                rec = g_guests[i].rec;
-        ReleaseSRWLockShared(&g_lock);
-        if (rec) return rec;
+        if (InterlockedCompareExchange(&g_nowned, 0, 0)) {
+            /* The landpagefile name, compared whole in place with each board held. */
+            AcquireSRWLockShared(&g_lock);
+            for (i = 0; i < SH_MODVT_SLOTS && !rec; ++i)
+                if (g_owned[i].used && g_owned[i].rec && g_owned[i].name && mv_cstr_is(slot, g_owned[i].name))
+                    rec = g_owned[i].rec;
+            for (i = 0; i < g_nguests && !rec; ++i)
+                if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec && mv_cstr_is(slot, g_guests[i].name))
+                    rec = g_guests[i].rec;
+            ReleaseSRWLockShared(&g_lock);
+            if (rec) return rec;
+        }
+        /* Mod boards live in Type-2 mega2 files registered on frame 1 (EndFrame), never loose .pages
+         * files on disk. During boot preload (before EndFrame has run), skip the engine's loose-.pages
+         * open attempt and remember the material so mv_rebind binds it as soon as its board registers. */
+        {
+            char *land = mv_rd_cstr(slot);
+            if (sh_modvt_is_mod_board_name(land)) {
+                AcquireSRWLockExclusive(&g_lock);
+                (void)mv_remember(material, land);
+                ReleaseSRWLockExclusive(&g_lock);
+                free(land);
+                return NULL;
+            }
+            free(land);
+        }
     }
     return g_vf_tramp(sys, material);
+}
+
+static void *mv_vmtr_detour(void *mgr, void *material)
+{
+    if (material) {
+        void *cached = NULL;
+        if (mv_rd_ptr((const uint8_t *)material + SH_VT_MAT_VMTR, &cached) && cached)
+            return cached;
+        {
+            char *name = mv_rd_cstr((const uint8_t *)material + SH_VT_MAT_NAME);
+            char *land = mv_rd_cstr((const uint8_t *)material + SH_VT_MAT_LANDPAGE);
+            int skip = sh_modvt_skip_stock_vmtr(name, land);
+            free(name);
+            free(land);
+            if (skip) return NULL;
+        }
+    }
+    return g_vmtr_tramp(mgr, material);
 }
 
 static void mv_bind_detour(void *parms, void *rec)
@@ -1803,6 +1857,18 @@ int sh_modvt_install(const sig_result *results, size_t count, const uint8_t *mod
         return 0;
     }
     g_bound = 1;
+    /* Guard stock _vmtr.vmtr lookup for mods/ materials so the engine does not emit false
+     * "Cannot create new vmtr for mods/... on the console, operation unsupported" warnings. */
+    {
+        const sig_result *vm = sig_ok(results, count, "VmtrFindOrCreate");
+        if (vm) {
+            g_vmtr_tramp = (mv_vmtr_fn)hook_prepare((void *)vm->addr, (void *)mv_vmtr_detour, 16);
+            if (g_vmtr_tramp && hook_commit((void *)g_vmtr_tramp) != B2_PATCH_OK) {
+                (void)hook_unpatch((void *)g_vmtr_tramp);
+                g_vmtr_tramp = NULL;
+            }
+        }
+    }
     sh_modvt_resident_install(sig_ok(results, count, "VtFrameFeedback"), sig_ok(results, count, "VtCoarseCells"), module_base);
     mv_log("boards bound on %s: SetSource rva 0x%X, VirtualTextureForMaterial rva 0x%X and binder rva 0x%X (detoured), "
            "rebind rva 0x%X, VT system rva 0x%X, record table sys+0x%X",

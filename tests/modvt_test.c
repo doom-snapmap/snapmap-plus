@@ -1158,8 +1158,10 @@ static void image(const char *path)
     jw = find_sig(results, total, "JobsWaitAll");
     fc = find_sig(results, total, "VtFrameCall");
     const sig_result *consume = find_sig(results, total, "VtFrameFeedback"), *cells = find_sig(results, total, "VtCoarseCells");
+    const sig_result *vmtr = find_sig(results, total, "VmtrFindOrCreate");
     CHECK(consume && cells && consume->rva == (vk ? 0x17E35DDu : 0x17E447Du) &&
           cells->rva == (vk ? 0x1859850u : 0x185A8B0u));
+    CHECK(vmtr && vmtr->rva == (vk ? 0x1940040u : 0x1934A00u));
     if (consume) {
         int disp;
         memcpy(&disp, base + consume->rva + 29, 4);
@@ -1264,10 +1266,31 @@ static void families_follow_the_map(void)
     mt_remove_tree(root);
 }
 
+static void mod_board_and_vmtr_rules(void)
+{
+    printf("-- mod board and stock vmtr skip rules\n");
+    CHECK(sh_modvt_is_mod_board_name("mods/waw2016p/surfaces") == 1);
+    CHECK(sh_modvt_is_mod_board_name("MODS/exo5mlm7/body") == 1);
+    CHECK(sh_modvt_is_mod_board_name("mods\\s2qxwib8\\eternal-weapons") == 1);
+    CHECK(sh_modvt_is_mod_board_name("mods/") == 0);
+    CHECK(sh_modvt_is_mod_board_name("_vmtr") == 0);
+    CHECK(sh_modvt_is_mod_board_name("maps/dev/snap_box") == 0);
+    CHECK(sh_modvt_is_mod_board_name("") == 0);
+    CHECK(sh_modvt_is_mod_board_name(NULL) == 0);
+
+    CHECK(sh_modvt_skip_stock_vmtr("mods/waw2016p/surfaces/gun/mc_mtl_weapon_bar", "_vmtr") == 1);
+    CHECK(sh_modvt_skip_stock_vmtr("mods/exo5mlm7/body/surface21", "mods/exo5mlm7/body") == 1);
+    CHECK(sh_modvt_skip_stock_vmtr("textures/custom/mat", "mods/exo5mlm7/body") == 1);
+    CHECK(sh_modvt_skip_stock_vmtr("models/characters/imp/imp_body", "_vmtr") == 0);
+    CHECK(sh_modvt_skip_stock_vmtr("models/characters/imp/imp_body", NULL) == 0);
+    CHECK(sh_modvt_skip_stock_vmtr(NULL, NULL) == 0);
+}
+
 int main(int argc, char **argv)
 {
     int i;
     g_echo_log = GetEnvironmentVariableA("MODVT_ECHO", NULL, 0) != 0;
+    mod_board_and_vmtr_rules();
     feedback_ownership();
     records_sharing_a_key();
     coarse_pages();

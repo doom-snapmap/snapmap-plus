@@ -833,6 +833,11 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
     { "VtFrameFeedback",    /* The ordinary feedback pass starts its cursor at zero and reads the completed frame. */
       "4C 8D 44 24 60 45 33 C9 89 7C 24 60 48 8B CB 40 88 7C 24 20 48 8B 94 D3 ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 ED",
       0x17E35DDu, 0x17E447Du },
+    { "VmtrFindOrCreate",   /* idVirtualMaterialManager::FindOrCreate(mgr, material) -> vmtr row or NULL.
+                             * Hashes material->name in stock _vmtr.vmtr; logs "Cannot create new vmtr for %s
+                             * on the console, operation unsupported" on miss. 16-byte PI prologue on VK & GL. */
+      "40 55 57 48 83 EC 28 48 8B EA 48 8B F9 48 85 D2",
+      0x1940040u, 0x1934A00u },
     { "VtCoarseCells",      /* The lock pass's record provider walks occupied cells from the coarsest mip. */
       "4C 8B DC 56 41 54 41 55 41 57 48 81 EC 98 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 78 45 33 ED "
       "89 54 24 40 45 8B E5 41 8B C0 4D 8B F9 89 44 24 48 48 8B F1 4C 39 A1 E8 02 00 00", 0x1859850u, 0x185A8B0u },
@@ -1568,5 +1573,24 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "40 56 57 41 56 48 83 EC 50 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 70 48 89 AC 24 80 00 00 00 4C 8B F1 "
       "33 DB 89 5C 24 78 48 8B 0D ?? ?? ?? ?? 48 8B 01 33 D2 FF 50 48 90 E8 ?? ?? ?? ?? 48 8B E8 48 85 C0 74 1D",
       0x1209920u, 0x1208C50u },
+    /* Built-in vanilla fixes (vanilla_fixes.c): idImageAtlas constructor and Clear (16-byte PI prologue
+     * steals), idList<uint8_t>::Resize for growing the decal atlas tile grid, and idDeclGameMode
+     * challenge-table builder. */
+    { "ImageAtlasCtor",
+      "48 8B C4 48 89 48 08 55 41 56 41 57 48 8D 68 B9",
+      0x18AAF00u, 0x18A1230u },
+    { "ImageAtlasClear",
+      "48 8B C4 41 54 41 56 41 57 48 81 EC F0 00 00 00 48 C7 44 24 70 FE FF FF FF 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 48 8B F9 45 33 E4",
+      0x18ABA20u, 0x18A1D10u },
+    { "IdListByteResize",
+      "48 89 5C 24 08 48 89 74 24 18 57 48 83 EC 40 48 63 F2 48 8B D9 85 D2 7F 46 "
+      "0F B6 41 13 33 FF 84 C0 74 06 2C 03 3C 01 77 21 48 8B 11 48 85 D2 74 13 "
+      "48 8B 0D ?? ?? ?? ?? 41 B8 10 00 00 00 48 8B 01 FF 50 10 "
+      "48 89 3B 89 7B 0C 89 7B 08 B0 01 48 8B 5C 24 50 48 8B 74 24 60 48 83 C4 40 5F C3 "
+      "8B 41 0C 3B F0 0F 84 EC 00 00 00",
+      0x349D20u, 0x15E3460u },
+    { "GameModeBuildChallengeTable",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 35",
+      0xFDC080u, 0xFDB600u },
     { NULL, NULL, 0 }   /* terminator */
 };

@@ -278,10 +278,12 @@ static const char *strids_owner_name(int owner)
  * the live table; a pass that cannot be planned leaves the table unchanged. */
 
 typedef struct strids_want {
-    char *id;                 /* the key without "#str_" */
+    char *id;                 /* the key without "#str_" (or full key when raw_key != 0) */
     char *text;               /* the text (process heap, handed to the owned row) */
     size_t text_len;
     int owner, layer;
+    int raw_key;              /* 1: id is the exact dictionary key (no "#str_" prefix) */
+    int fallback_only;        /* 1: append only when absent from native dictionary; never adopt */
 } strids_want;
 static strids_want *g_want;
 static size_t g_want_n, g_want_capacity;
@@ -345,7 +347,7 @@ static void want_row(const char *id, const char *text, size_t text_len, int owne
     g_layer_rows[layer]++;
 }
 
-enum { STRIDS_KEEP, STRIDS_UPDATE, STRIDS_ADOPT, STRIDS_APPEND };
+enum { STRIDS_KEEP, STRIDS_UPDATE, STRIDS_ADOPT, STRIDS_APPEND, STRIDS_SKIP };
 
 typedef struct strids_step {
     int action;               /* STRIDS_* */
@@ -428,12 +430,21 @@ static int strids_commit(void)
         } else {
             size_t id_length = strlen(w->id);
             int r;
-            if (!(keys[i] = (char *)malloc(id_length + 6))) goto out;
-            memcpy(keys[i], "#str_", 5);
-            memcpy(keys[i] + 5, w->id, id_length + 1);
+            if (w->raw_key) {
+                if (!(keys[i] = (char *)malloc(id_length + 1))) goto out;
+                memcpy(keys[i], w->id, id_length + 1);
+            } else {
+                if (!(keys[i] = (char *)malloc(id_length + 6))) goto out;
+                memcpy(keys[i], "#str_", 5);
+                memcpy(keys[i] + 5, w->id, id_length + 1);
+            }
             steps[i].hash = g_hash(keys[i]);
             r = find_existing_key(steps[i].hash, keys[i], &steps[i].at);
             if (r < 0) goto out;
+            if (w->fallback_only && r) {
+                steps[i].action = STRIDS_SKIP;
+                continue;
+            }
             steps[i].action = r ? STRIDS_ADOPT : STRIDS_APPEND;
             if (!r) appends++;
             nnew++;
@@ -782,6 +793,25 @@ static void layer_summary(char *out, size_t cap)
                 g_layer_rows[STRIDS_LAYER_BUNDLE], g_layer_rows[STRIDS_LAYER_BAKED]);
 }
 
+static sh_strids_vanilla_source_fn g_vanilla_source = NULL;
+
+void sh_strids_set_vanilla_fallback(sh_strids_vanilla_source_fn source)
+{
+    g_vanilla_source = source;
+}
+
+static void inject_vanilla_cb(const char *id, const char *text, int raw_key, void *ctx)
+{
+    size_t before = g_want_n;
+    (void)ctx;
+    if (!id || !*id || !text) return;
+    want_row(id, text, strlen(text), STRIDS_OWNER_NONE, STRIDS_LAYER_BAKED);
+    if (g_want_n > before) {
+        g_want[g_want_n - 1].raw_key = raw_key ? 1 : 0;
+        g_want[g_want_n - 1].fallback_only = 1;
+    }
+}
+
 /* Inject the bundle and baked layers. Return the appended row count. */
 static long inject_layers(void)
 {
@@ -803,6 +833,10 @@ static long inject_layers(void)
     for (size_t bi = 0; bi < B1_STRIDS_BAKED_COUNT; bi++)
         want_row(g_strids_baked[bi].id, g_strids_baked[bi].text, strlen(g_strids_baked[bi].text), STRIDS_OWNER_NONE,
                  STRIDS_LAYER_BAKED);
+
+    /* Lowest-priority built-in vanilla missing-string fallbacks (never override mods, baked, or stock rows). */
+    if (g_vanilla_source != NULL)
+        g_vanilla_source(inject_vanilla_cb, NULL);
 
     /* The table changes only here, when the whole pass is planned. */
     if (!strids_commit()) g_pass_failed = 1;

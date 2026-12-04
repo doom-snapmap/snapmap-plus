@@ -19,8 +19,10 @@
 #include "../fault_shield/serialized_entities_guard.h"
 #include "../fault_shield/static_model_guard.h"
 #include "../fault_shield/load_screen_stop.h"
+#include "process_heap_scope.h"
 #include "strids.h"
 #include "overrides.h"
+#include "vanilla_fixes.h"
 #include "grid_room_native.h"
 #include "grid_room_editor.h"
 #include "fly_to.h"
@@ -196,8 +198,59 @@ static int preview_module_source(const char *name, unsigned char **out, size_t *
     return sh_grid_asset_open(name, preview_read_installed, preview_release_installed, NULL, out, length);
 }
 
+static int vf_has_mod_renderprog(const char *prog_name)
+{
+    char req[256];
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    if (!prog_name || !*prog_name || !sh_modserve_active()) return 0;
+    _snprintf_s(req, sizeof req, _TRUNCATE, "generated/decls/renderprog/%s.decl", prog_name);
+    if (sh_modserve_open(req, &bytes, &len) > 0) {
+        if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+        return 1;
+    }
+    _snprintf_s(req, sizeof req, _TRUNCATE, "generated/renderprogs/%s.decl", prog_name);
+    if (sh_modserve_open(req, &bytes, &len) > 0) {
+        if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+        return 1;
+    }
+    return 0;
+}
+
 static void install_features(const sig_result *results, size_t db)
 {
+    /* Arm time-critical vanilla engine fixes (_decalsImageAtlas 16K expansion, Vulkan stale pipeline
+     * warning fix, and stock engine patches) first, before idRenderSystemLocal::Init runs on boot. */
+    sh_vanilla_fixes_install_early(results, db, g_doom_base);
+
+    /* Register built-in isolated vanilla fixes, the #str_ injector, and the resource-provider shadow
+     * before mod-bundle indexing runs: indexing many installed mods can take seconds, whereas the
+     * engine starts reading remaplist.md6remap, english.lang, and stock decls right away. The shadow
+     * queries the published mod index dynamically at open time, and mod strings refresh once the boot
+     * index publishes. */
+    sh_vanilla_fixes_install(results, db, g_doom_base, vf_has_mod_renderprog);
+    {
+        static sh_process_heap_api strids_heap;
+        void *sort_body = sig_pointer(results, db, "StridsSortBody");
+        if (sh_process_heap_bind(&strids_heap, results, db, g_doom_base))
+            sh_strids_set_process_heap(&strids_heap);
+        need(sh_strids_install(sort_body,
+                               sig_pointer(results, db, "StridsTableLea"),
+                               sig_pointer(results, db, "StridsInsert"),
+                               sig_pointer(results, db, "StridsHash"),
+                               sig_pointer(results, db, "IdStrAssign")),
+             "the language table cannot be extended", SH_FEATURE_TEXT, NULL, NULL);
+    }
+    void *res_ctor = sig_pointer(results, db, "ResProviderCtor");
+    void *read_string = sig_pointer(results, db, "IdFileReadString");
+    void *compare = sig_pointer(results, db, "IdFileCompare");
+    void *write_string = sig_pointer(results, db, "IdFileWriteString");
+    int overrides_installed = need(sh_overrides_install(g_doom_base, res_ctor,
+                                                        read_string, compare,
+                                                        write_string),
+                                   "the resource provider cannot be extended",
+                                   SH_FEATURE_MODS, SH_FEATURE_GRID_SIZES, SH_FEATURE_TIMELINES);
+
     /* Stock player hands initialize while the editor mod index is still loading. */
     if (sh_script_weapon_install_cook_duration(g_doom_base))
         backend_log("HANDS: optional cook animation duration ready");
@@ -320,30 +373,8 @@ static void install_features(const sig_result *results, size_t db)
     /* The free spawn-type bits' enum members, for the AI Filter's flags (modregistry.h). */
     sh_modserve_set_enum_extend(sh_typeinfo_enum_extend);
 
-    /* Inject custom #str_ entries before the first top-level language-table sort,
-     * after the serving index so the first pass already carries the admitted
-     * bundles' strings. */
-    {
-        void *sort_body = sig_pointer(results, db, "StridsSortBody");
-        need(sh_strids_install(sort_body,
-                               sig_pointer(results, db, "StridsTableLea"),
-                               sig_pointer(results, db, "StridsInsert"),
-                               sig_pointer(results, db, "StridsHash"),
-                               sig_pointer(results, db, "IdStrAssign")),
-             "the language table cannot be extended", SH_FEATURE_TEXT, NULL, NULL);
-    }
-
-    /* Replace resource-provider open-by-name slot +0x148 after validating the provider ABI and all three
-     * idStr helpers. It serves map navigation, Grid Room variants, mods and defaults, else the engine's resources. */
-    void *res_ctor = sig_pointer(results, db, "ResProviderCtor");
-    void *read_string = sig_pointer(results, db, "IdFileReadString");
-    void *compare = sig_pointer(results, db, "IdFileCompare");
-    void *write_string = sig_pointer(results, db, "IdFileWriteString");
-    int overrides_installed = need(sh_overrides_install(g_doom_base, res_ctor,
-                                                        read_string, compare,
-                                                        write_string),
-                                   "the resource provider cannot be extended",
-                                   SH_FEATURE_MODS, SH_FEATURE_GRID_SIZES, SH_FEATURE_TIMELINES);
+    /* Refresh the #str_ table once the boot mod index has published its bundle strings. */
+    sh_strids_request_refresh();
 
     /* Dimension-bearing module names use the same backend resource provider.
      * Construct native variants only when a map actually requests one. */

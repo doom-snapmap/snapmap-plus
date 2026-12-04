@@ -37,6 +37,18 @@ unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_l
  */
 int sh_overrides_uninstall(void);
 
+/* Optional lowest-priority built-in vanilla resource repair callbacks (vanilla_fixes.h).
+ * Called only after user overrides, navigation, Grid Room, installed mods, and built-in product decls did not
+ * match. wants(name) filters rapidly; patch() transforms stock bytes into a HeapAlloc buffer; synth() supplies a
+ * fallback buffer when the stock resource is missing or zero-length. */
+typedef int (*sh_ov_vanilla_wants_fn)(const char *name);
+typedef int (*sh_ov_vanilla_patch_fn)(const char *name, const unsigned char *orig, size_t orig_len,
+                                      unsigned char **out, size_t *out_len);
+typedef int (*sh_ov_vanilla_synth_fn)(const char *name, unsigned char **out, size_t *out_len, int *owns_buf);
+void sh_overrides_set_vanilla_fallback(sh_ov_vanilla_wants_fn wants,
+                                       sh_ov_vanilla_patch_fn patch,
+                                       sh_ov_vanilla_synth_fn synth);
+
 /* Offer built-in decls the game may have parsed before the provider was installed.
  * A visitor returns 0 for a decl still waiting for its first load. */
 int sh_overrides_repair_defaults(int (*visit)(void *, const char *), void *context, int *reads);

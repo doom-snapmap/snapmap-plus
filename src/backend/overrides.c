@@ -39,6 +39,18 @@ typedef void *(*open_fn_t)(void *self, const char *name, unsigned char b1, unsig
 static open_fn_t  g_orig_open  = NULL;   /* the saved engine resource-open (the slot's original value) */
 static void     **g_slot       = NULL;   /* the live vtable slot we patched (for uninstall) */
 static volatile LONG g_shadow_count = 0;
+static sh_ov_vanilla_wants_fn g_vanilla_wants = NULL;
+static sh_ov_vanilla_patch_fn g_vanilla_patch = NULL;
+static sh_ov_vanilla_synth_fn g_vanilla_synth = NULL;
+
+void sh_overrides_set_vanilla_fallback(sh_ov_vanilla_wants_fn wants,
+                                       sh_ov_vanilla_patch_fn patch,
+                                       sh_ov_vanilla_synth_fn synth)
+{
+    g_vanilla_wants = wants;
+    g_vanilla_patch = patch;
+    g_vanilla_synth = synth;
+}
 /* Native idFile stream head (+0x00 vtable, +0x08 FILE*, +0x10 name, +0x18 length, +0x20 short flag), released
  * with HeapFree. fp selects disk backing; otherwise buf is read-only memory read through pos. */
 typedef struct ov_stream {
@@ -754,6 +766,62 @@ static void *ov_open_body(void *self, const char *name, unsigned char b1, unsign
         SH_PERF_BEGIN(t0);
         chained = g_orig_open ? g_orig_open(self, name, (unsigned char)(b1 & 0xff), (unsigned char)(b2 & 0xff), mode) : NULL;
         SH_PERF_END(SH_PERF_ENGINE_OPEN, t0);
+        if (mode < 2 && name != NULL && g_vanilla_wants != NULL && g_vanilla_wants(name)) {
+            typedef long long (*ov_len_fn)(void *);
+            typedef long long (*ov_read_fn)(void *, void *, uint64_t);
+            typedef void      (*ov_close_fn)(void *);
+            ov_stream *repaired = NULL;
+            __try {
+                if (chained != NULL && g_vanilla_patch != NULL) {
+                    void **vt = *(void ***)chained;
+                    long long len = vt ? ((ov_len_fn)vt[SH_IDFILE_SLOT_LENGTH])(chained) : -1;
+                    if (len > 0 && (unsigned long long)len <= 8u * 1024u * 1024u) {
+                        unsigned char *orig = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)len);
+                        if (orig) {
+                            if (((ov_read_fn)vt[SH_IDFILE_SLOT_READ])(chained, orig, (uint64_t)len) == len) {
+                                unsigned char *patched = NULL;
+                                size_t patched_len = 0;
+                                ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(chained);
+                                chained = NULL;
+                                if (g_vanilla_patch(name, orig, (size_t)len, &patched, &patched_len) &&
+                                    patched != NULL && patched_len > 0) {
+                                    HeapFree(GetProcessHeap(), 0, orig);
+                                    repaired = make_mem_stream(patched, (long long)patched_len, name, 1);
+                                    if (!repaired) HeapFree(GetProcessHeap(), 0, patched);
+                                } else {
+                                    if (patched) HeapFree(GetProcessHeap(), 0, patched);
+                                    repaired = make_mem_stream(orig, len, name, 1);
+                                    if (!repaired) HeapFree(GetProcessHeap(), 0, orig);
+                                }
+                            } else {
+                                HeapFree(GetProcessHeap(), 0, orig);
+                            }
+                        }
+                    } else if (len == 0 && g_vanilla_synth != NULL) {
+                        unsigned char *sbuf = NULL;
+                        size_t slen = 0;
+                        int owns = 0;
+                        if (g_vanilla_synth(name, &sbuf, &slen, &owns) && sbuf != NULL && slen > 0) {
+                            ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(chained);
+                            chained = NULL;
+                            repaired = make_mem_stream(sbuf, (long long)slen, name, owns);
+                            if (!repaired && owns) HeapFree(GetProcessHeap(), 0, sbuf);
+                        }
+                    }
+                } else if (chained == NULL && g_vanilla_synth != NULL) {
+                    unsigned char *sbuf = NULL;
+                    size_t slen = 0;
+                    int owns = 0;
+                    if (g_vanilla_synth(name, &sbuf, &slen, &owns) && sbuf != NULL && slen > 0) {
+                        repaired = make_mem_stream(sbuf, (long long)slen, name, owns);
+                        if (!repaired && owns) HeapFree(GetProcessHeap(), 0, sbuf);
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                repaired = NULL;
+            }
+            if (repaired != NULL) return repaired;
+        }
         return chained;
     }
 }

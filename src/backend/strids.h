@@ -40,6 +40,13 @@ int sh_strids_scope_check(void);
  * when nothing ran (the first injection reads the index itself), else sh_strids_rearm's result. */
 int sh_strids_refresh_pending(void);
 
+/* Optional lowest-priority built-in vanilla missing-string fallback (vanilla_fixes.h).
+ * Each emitted (key, text, raw_key) is appended only when neither a mod bundle, baked product default, nor the
+ * native language table already defines that key. */
+typedef void (*sh_strids_vanilla_emit_cb)(const char *id, const char *text, int raw_key, void *ctx);
+typedef void (*sh_strids_vanilla_source_fn)(sh_strids_vanilla_emit_cb emit, void *ctx);
+void sh_strids_set_vanilla_fallback(sh_strids_vanilla_source_fn source);
+
 #ifdef SH_STRIDS_TESTING
 /* The install's table-global decode (the first LEA RCX,[rip+disp32] in StridsTableLea), on a real executable. */
 void *sh_strids_test_decode_table_global(const uint8_t *table_lea_fn);

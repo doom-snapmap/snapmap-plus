@@ -101,10 +101,12 @@ extern "C" {
 #define SH_VT_REC_HOSTPT     0x3F8
 
 /* Material fields (both renderers). */
+#define SH_VT_MAT_NAME       0x008   /* char *: the material decl name */
 #define SH_VT_MAT_PARMS      0x070   /* the parameter set the binder writes */
 #define SH_VT_MAT_RECORD     0x0D8   /* bound record index */
 #define SH_VT_MAT_RECTYPE    0x0DC   /* that record's type */
 #define SH_VT_MAT_LANDPAGE   0x0E0   /* char *: the landpagefile name */
+#define SH_VT_MAT_VMTR       0x170   /* cached stock _vmtr row pointer */
 
 /* ------------------------------------------------------------------ boards */
 
@@ -364,6 +366,16 @@ int sh_modvt_decode_loader(const uint8_t *ss, size_t len, uint32_t rva, sh_modvt
 /* The loader's own constants: operator new(0x3158) at +0x43 and the member magic 0xA63FBB21 in its first 0x400
  * bytes, the layout SH_VT_M2_* reads. */
 int sh_modvt_loader_body_ok(const uint8_t *code, size_t len);
+
+/* Pure classification rules for mod virtual-texture materials:
+ * - sh_modvt_is_mod_board_name: 1 when landpagefile names a mod board ("mods/<salt>/...").
+ *   Used by VtForMaterial before EndFrame registers boards so the engine does not try to open
+ *   nonexistent loose .pages files on disk for Type-2 mega2 mod boards.
+ * - sh_modvt_skip_stock_vmtr: 1 when a material can never exist in DOOM's stock _vmtr.vmtr
+ *   table (name or landpagefile under "mods/"), preventing false "Cannot create new vmtr"
+ *   warnings without affecting any stock material. */
+int sh_modvt_is_mod_board_name(const char *land);
+int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land);
 
 /* ------------------------------------------------------------------ engine */
 #ifndef SH_MODVT_PURE
