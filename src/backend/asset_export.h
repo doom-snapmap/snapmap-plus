@@ -64,20 +64,49 @@ int sh_asset_material_channels(int kind, const char *name, sh_asset_channel_ref 
 /* asset_stage_model.c: a model, module, brush model, clip model or skeleton, decoded whole (never clustered) with
  * its canonical names. Triangles for meshes, line pairs for a clip model, points for a particle mesh. */
 typedef struct sh_export_surface {
-    char     name[256];       /* the md6 mesh's own surface name, or the material for a static model */
-    char     material[256];   /* the exact material name */
-    uint32_t first, count;    /* index range */
-    int      kit;             /* 1: a damage or highlight kit surface the game shows only on demand */
+    char         name[256];       /* the md6 mesh's own surface name, or the material for a static model */
+    char         material[256];   /* the exact material name */
+    uint32_t     first, count;    /* index range */
+    int          kit;             /* 1: a damage or highlight kit surface the game shows only on demand */
+    uint32_t     blend_count;     /* morph targets on this surface */
+    uint32_t     blend_vbase;     /* base vertex index in sh_export_model.pos */
+    uint32_t     blend_nv;        /* vertex count of this surface's blend delta table */
+    const float *blend_pos;       /* blend_count * blend_nv * 3 position deltas (shape-major) */
 } sh_export_surface;
 typedef struct sh_export_tag {
     char  name[96];           /* the attach tag */
     char  parent[64];         /* its joint */
     float trans[3], rot[4];   /* as the md6Def writes them */
 } sh_export_tag;
+typedef struct sh_export_piece {
+    float           trans[3];     /* centre of mass */
+    float           rot[9];       /* 3x3 row-major rotation */
+    float           bounds[6];    /* piece-local hull bounds (min xyz, max xyz) */
+    uint32_t        hull_nv;      /* piece-local convex hull vertices */
+    uint32_t        hull_ni;      /* hull triangle (prim 4) or line (prim 1) indices */
+    int             hull_prim;    /* 4 triangles, 1 lines, 0 none */
+    const float    *hull_pos;     /* 3 per hull vertex (piece-local) */
+    const uint32_t *hull_idx;     /* hull_ni indices */
+} sh_export_piece;
+typedef struct sh_export_anim_track {
+    uint32_t     joint;       /* skeleton joint index [0..nj-1] */
+    int          path;        /* 0 rotation (VEC4 xyzw), 1 scale (VEC3), 2 translation (VEC3) */
+    uint32_t     nkeys;       /* keyframe count (>= 1) */
+    const float *times;       /* nkeys seconds */
+    const float *values;      /* nkeys * (path == 0 ? 4 : 3) floats */
+} sh_export_anim_track;
+typedef struct sh_export_anim {
+    char                        name[256];
+    unsigned                    frames;
+    unsigned                    fps;
+    int                         additive;
+    uint32_t                    ntracks;
+    const sh_export_anim_track *tracks;
+} sh_export_anim;
 typedef struct sh_export_model {
     char     name[256];       /* the selection's canonical name */
     char     type[48];        /* its resource type: model, md6Def, cm, skeleton, ... */
-    char     format[16];      /* lwo, bmodel, md6, dmodel, particle, cm, skeleton */
+    char     format[16];      /* lwo, bmodel, md6, dmodel, particle, cm, skeleton, anim */
     char     mesh[256];       /* the md6mesh an md6Def draws */
     char     skeleton[256];   /* the md6skl it binds to */
     int      prim;            /* 4 triangles, 1 lines, 0 points (glTF primitive modes) */
@@ -85,10 +114,17 @@ typedef struct sh_export_model {
     const float         *pos;   /* 3 per vertex, model space */
     const float         *uv;    /* 2 per vertex */
     const unsigned char *nrm;   /* 4 per vertex: byte = (n + 1) * 127.5, w unused */
+    const unsigned char *col;   /* 4 per vertex RGBA8, when non-default vertex colors exist */
     const uint16_t      *jnt;   /* 4 per vertex, skeleton joint indices, when skinned */
     const unsigned char *wgt;   /* 4 per vertex, summing to 255, when skinned */
     const uint32_t      *idx;
     const sh_export_surface *surf;
+    uint32_t nblends;
+    const char (*blend_names)[96];
+    uint32_t npieces;
+    const sh_export_piece *pieces;
+    uint32_t nanims;
+    const sh_export_anim *anims;
     int      skinned;
     unsigned nj;              /* joints */
     const char (*joint)[64];  /* exact joint names */
@@ -146,6 +182,28 @@ typedef struct sh_pages_info {
 typedef int (*sh_pages_read_fn)(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
                                 int plane, unsigned char *out_tiles, sh_pages_info *out_info);
 void sh_asset_model_set_pages_reader(sh_pages_read_fn fn);
+
+/* Repacked .pages tile atlas built from the UV footprint of surfaces using a landPageFile material. */
+typedef struct sh_pages_atlas {
+    unsigned char *rgba;      /* packed RGBA8 atlas */
+    unsigned       w, h;      /* atlas pixel dimensions (cols * tile, rows * tile) */
+    unsigned       grid;      /* virtual page grid width at chosen mip level */
+    int            level;     /* mip level decoded */
+    unsigned       cols, rows;/* packed tile grid */
+    unsigned       tile;      /* tile pixel edge (128 or 64) */
+    unsigned       border;    /* bilinear border pixels (4 or 2) */
+    unsigned       core;      /* inner usable pixels (120 or 60) */
+    uint32_t      *cells;     /* 2 * ncells: (px, py) pairs */
+    unsigned       ncells;
+} sh_pages_atlas;
+/* Returns 1 on success, 0 when material is not a landPageFile material, -1 when it is a landPageFile material
+ * whose pages could not be decoded. */
+int  sh_asset_model_pages_atlas(const char *material, int flags,
+                                const float *uv, uint32_t nv,
+                                const uint32_t *idx, uint32_t ni,
+                                const sh_export_surface *surf, uint32_t ns,
+                                sh_pages_atlas *out);
+void sh_asset_model_pages_atlas_free(sh_pages_atlas *a);
 
 /* ---- Path helpers (exposed for tests) ---- */
 

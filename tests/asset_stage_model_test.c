@@ -133,6 +133,141 @@ static void make_bmodel_v(buf *b, const char *material, unsigned grid, unsigned 
 }
 static void make_bmodel(buf *b, const char *material, unsigned grid, unsigned surfaces) { make_bmodel_v(b, material, grid, surfaces, 0x1b); }
 
+/* Mega .bmodel with 2 VMTR patches, uv1 != uv0, and non-default vertex colors. */
+static void make_bmodel_mega_vcol(buf *b)
+{
+    b_put(b, "\x1b\x4c\x4d\x42", 4); b_be32(b, 0); b_be32(b, 1);
+    b_idstr(b, "maps/modules/palettes/mega_blessed/mega.decl");
+    b_be32(b, 0); b_be32(b, 0); b_be32(b, 0); b_be32(b, 2);   /* 2 VMTR patches */
+    b_idstr(b, "textures/test/wall_a");
+    b_idstr(b, "textures/test/wall_b");
+    b_be32(b, 6); b_be32(b, 6); b_zero(b, 44);
+    for (int i = 0; i < 6; ++i) {
+        size_t at = b->n;
+        unsigned patch = (unsigned)(i / 3);
+        b_vert(b, (float)(i % 3), (float)patch, 0.0f, 0.1f, 0.1f, 0, 0, NULL);
+        /* +0x1C RGBA vertex color */
+        b->p[at + 0x1C] = 120; b->p[at + 0x1D] = 180; b->p[at + 0x1E] = 240; b->p[at + 0x1F] = 255;
+        /* +0x20 uv1 (BE f32 x2) and +0x28 BE u16 patch_idx */
+        float u1 = patch ? 0.75f : 0.25f, v1 = 0.5f;
+        unsigned uu, vv; memcpy(&uu, &u1, 4); memcpy(&vv, &v1, 4);
+        b_set_be16(b, at + 0x20, uu >> 16); b_set_be16(b, at + 0x22, uu & 0xFFFF);
+        b_set_be16(b, at + 0x24, vv >> 16); b_set_be16(b, at + 0x26, vv & 0xFFFF);
+        b_set_be16(b, at + 0x28, patch);
+    }
+    for (unsigned i = 0; i < 6; ++i) b_be16(b, i);
+    b_zero(b, 32);
+    b_zero(b, 24);
+}
+
+/* BCM8 with table 3 polygon (1 quad = 2 triangles) + table 4 edge refs + table 5 edges + table 6 verts. */
+static void make_bcm_poly(buf *b)
+{
+    b_put(b, "BCM8", 4); b_zero(b, 52); b_u8(b, 0);
+    b_be32(b, 0); b_be32(b, 1);
+    b_be32(b, 224); b_be32(b, 0); b_zero(b, 24);
+    size_t blob = b->n;
+    b_zero(b, 224);
+    /* T6 verts @ 112 (4*16=64 -> 176), T5 edges @ 176 (4*4=16 -> 192), T3 polys @ 192 (1*16 -> 208), T4 refs @ 208 (4*2 -> 216) */
+    unsigned cnt[9] = { 0, 0, 0, 1, 4, 4, 4, 0, 0 }, off[9] = { 0, 0, 0, 192, 208, 176, 112, 0, 0 };
+    for (int t = 0; t < 9; ++t) {
+        unsigned char *p = b->p + blob + 36 + t * 8;
+        p[0] = (unsigned char)(cnt[t] >> 24); p[1] = (unsigned char)(cnt[t] >> 16); p[2] = (unsigned char)(cnt[t] >> 8); p[3] = (unsigned char)cnt[t];
+        p[4] = (unsigned char)(off[t] >> 24); p[5] = (unsigned char)(off[t] >> 16); p[6] = (unsigned char)(off[t] >> 8); p[7] = (unsigned char)off[t];
+    }
+    float v[4][3] = { { 0, 0, 0 }, { 8, 0, 0 }, { 8, 8, 0 }, { 0, 8, 0 } };
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 4; ++c) {
+            float f = c < 3 ? v[i][c] : 0; unsigned u; memcpy(&u, &f, 4);
+            unsigned char *p = b->p + blob + 112 + i * 16 + c * 4;
+            p[0] = (unsigned char)(u >> 24); p[1] = (unsigned char)(u >> 16); p[2] = (unsigned char)(u >> 8); p[3] = (unsigned char)u;
+        }
+    unsigned e[4][2] = { { 0, 1 }, { 1, 2 }, { 3, 2 }, { 3, 0 } };
+    for (int i = 0; i < 4; ++i) { b_set_be16(b, blob + 176 + i * 4, e[i][0]); b_set_be16(b, blob + 176 + i * 4 + 2, e[i][1]); }
+    b->p[blob + 192 + 12] = 0x01; b->p[blob + 192 + 13] = 4; b_set_be16(b, blob + 192 + 14, 0);
+    /* Edge 2 is reversed (3->2 becomes 2->3) */
+    unsigned refs[4] = { 0, 1, 0x8002u, 3 };
+    for (int i = 0; i < 4; ++i) b_set_be16(b, blob + 208 + i * 2, refs[i]);
+    b_put(b, "BCM8", 4);
+}
+
+/* An md6mesh with 2 named blend shapes ("openShape", "wideShape") and non-zero quantized deltas. */
+static void make_md6mesh_blend(buf *b)
+{
+    static const unsigned char j0[4] = { 0, 0, 0, 0 };
+    b_put(b, "\x2b\x02\x4d\x4d", 4); b_be32(b, 1); b_be32(b, 2);
+    b_idstr(b, "md6/test/assets/mesh/rig.md6skl");
+    b_zero(b, 24); b_u8(b, 1); b_idstr(b, "");
+    b_be16(b, 2); b_u8(b, 0); b_u8(b, 1);
+    b_zero(b, 24);
+    /* mid_block: 2 blend shape names + 36-byte bias/invScale/scale trailer */
+    b_be32(b, 2); b_idstr(b, "openShape"); b_idstr(b, "wideShape");
+    b_bef(b, 0.0f); b_bef(b, 0.0f); b_bef(b, 0.0f);       /* bias */
+    b_bef(b, 10.0f); b_bef(b, 10.0f); b_bef(b, 10.0f);    /* invScale */
+    b_bef(b, 0.1f); b_bef(b, 0.1f); b_bef(b, 0.1f);       /* scale */
+    b_be32(b, 1);
+    b_idstr(b, "head"); b_idstr(b, "models/test/skinmat"); b_u8(b, 0);
+    b_be32(b, 1); b_be32(b, 3); b_be32(b, 1); b_zero(b, 24);
+    b_vert(b, 0, 0, 0, 0, 0, 0, 0, j0);
+    b_vert(b, 2, 0, 0, 1, 0, 0, 0, j0);
+    b_vert(b, 0, 2, 0, 0, 1, 0, 0, j0);
+    b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+    b_be32(b, 0); b_be32(b, 2); b_be32(b, 0); b_u8(b, 0);   /* jointOffset, jointCount, checksum, morph=0 */
+    b_be32(b, 2);   /* 2 blend shapes: 2 * 3 * 8 = 48 bytes */
+    for (int s = 0; s < 2; ++s)
+        for (int v = 0; v < 3; ++v) {
+            unsigned char rec[8] = { (unsigned char)(s == 0 ? 10 : 0), (unsigned char)(s == 1 ? 20 : 0), 0, 0, 128, 128, 128, 128 };
+            b_put(b, rec, 8);
+        }
+    b_be32(b, 1); b_idstr(b, "head"); b_zero(b, 12);
+    b_put(b, "\x2b\x02\x4d\x4d", 4);
+}
+
+/* Legacy 25 02 41 4d anim with additive flag, root motion (120, 0, 0), constU[0]=0.75 and animU[1]: 1.0 -> 0.0. */
+static void make_anim_v25(buf *b)
+{
+    buf d = { 0 };
+    b_zero(&d, 0x120);
+    unsigned hdr[13] = { 0x120, 0x0401, 3, 30, 1, 0xC0, 0xC0, 0xB0, 0xB6, 0xB6, 0xB6, 0, 0 };
+    for (int i = 0; i < 13; ++i) b_set_be16(&d, 0x0C + i * 2, hdr[i]);
+    /* endDelta.t at +0x78: (120, 0, 0) */
+    { float rm = 120.0f; unsigned u; memcpy(&u, &rm, 4); b_set_be16(&d, 0x78, u >> 16); b_set_be16(&d, 0x7A, u & 0xFFFF); }
+    b_set_be16(&d, 0x90, 1);
+    /* Maps relative to 0x90: constR=0x14, constS=0x17, constT=0x17, constU=0x18, animR=0x17, animS=0x17, animT=0x1B, animU=0x1E */
+    unsigned maps[8] = { 0x14, 0x17, 0x17, 0x18, 0x17, 0x17, 0x1B, 0x1E };
+    for (int i = 0; i < 8; ++i) b_set_be16(&d, 0x94 + i * 2, maps[i]);
+    d.p[0xA4] = 1; d.p[0xA5] = 1; d.p[0xA6] = 0;      /* constR: joint 0 */
+    d.p[0xA7] = 0;                                     /* empty */
+    d.p[0xA8] = 1; d.p[0xA9] = 1; d.p[0xAA] = 0;      /* constU: channel 0 */
+    d.p[0xAB] = 1; d.p[0xAC] = 1; d.p[0xAD] = 1;      /* animT: joint 1 */
+    d.p[0xAE] = 1; d.p[0xAF] = 1; d.p[0xB0] = 1;      /* animU: channel 1 */
+    /* Place constR at 0xB2, constU at 0xB8, fs_tbl at 0xC0 */
+    b_set_be16(&d, 0x1A, 0xB2); b_set_be16(&d, 0x1C, 0xB8); b_set_be16(&d, 0x1E, 0xB8); b_set_be16(&d, 0x20, 0xB8);
+    for (int i = 0; i < 3; ++i) b_set_be16(&d, 0xB2 + i * 2, 0x4000);
+    { float cu = 0.75f; unsigned u; memcpy(&u, &cu, 4); b_set_be16(&d, 0xB8, u >> 16); b_set_be16(&d, 0xBA, u & 0xFFFF); }
+    b_set_be16(&d, 0xC0, 0x0D); b_set_be16(&d, 0xC2, 0);   /* frameset at 0x0D * 16 = 0xD0 */
+    size_t base = 0xD0;
+    /* firstR=0x28, firstS=0x28, firstT=0x28, firstU=0x34, rangeR=0x38, rangeS=0x38, rangeT=0x38, rangeU=0x44,
+     * RBits=0x48, SBits=0x48, TBits=0x48, UBits=0x49 */
+    unsigned fs[19] = { 0x28, 0x28, 0x28, 0x34, 0x38, 0x38, 0x38, 0x44, 0x48, 0x48, 0x48, 0x49, 0, 0, 0, 0, 0x4C, 0, 3 };
+    for (int i = 0; i < 19; ++i) b_set_be16(&d, base + i * 2, fs[i]);
+    float first_t[3] = { 0, 0, 10 }, key_t[3] = { 0, 0, 20 }, first_u = 1.0f, key_u = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        unsigned u; memcpy(&u, &first_t[i], 4);
+        b_set_be16(&d, base + 0x28 + i * 4, u >> 16); b_set_be16(&d, base + 0x28 + i * 4 + 2, u & 0xFFFF);
+        memcpy(&u, &key_t[i], 4);
+        b_set_be16(&d, base + 0x38 + i * 4, u >> 16); b_set_be16(&d, base + 0x38 + i * 4 + 2, u & 0xFFFF);
+    }
+    { unsigned u; memcpy(&u, &first_u, 4); b_set_be16(&d, base + 0x34, u >> 16); b_set_be16(&d, base + 0x36, u & 0xFFFF); }
+    { unsigned u; memcpy(&u, &key_u, 4); b_set_be16(&d, base + 0x44, u >> 16); b_set_be16(&d, base + 0x46, u & 0xFFFF); }
+    d.p[base + 0x48] = 0x20; /* TBits: key at frame 2 */
+    d.p[base + 0x49] = 0x20; /* UBits: key at frame 2 */
+    b_put(b, "\x25\x02\x41\x4d", 4); b_be32(b, 1); b_be32(b, 2);
+    b_idstr(b, "md6/test/assets/mesh/rig.md6skl");
+    b_zero(b, 24); b_be32(b, (unsigned)d.n); b_put(b, d.p, d.n);
+    free(d.p);
+}
+
 /* A breakable's .dmodel: two tetrahedron pieces, piece 1 moved to x = 10, one surface with a triangle each. */
 static void make_dmodel(buf *b)
 {
@@ -295,9 +430,14 @@ static const char *FIGURE = "{\nsettings {\n\tmodel \"zion/test/rig.md6\"\n\tski
 
 static void write_fixtures(void)
 {
-    buf old = { 0 }, dm = { 0 };
+    buf old = { 0 }, dm = { 0 }, v19 = { 0 }, mega = { 0 }, bcm_poly = { 0 }, blend = { 0 }, anim25 = { 0 };
     make_bmodel_v(&old, "models/test/boxmat", 2, 1, 0x1a);
+    make_bmodel_v(&v19, "models/test/boxmat", 1, 1, 0x19);
+    make_bmodel_mega_vcol(&mega);
     make_dmodel(&dm);
+    make_bcm_poly(&bcm_poly);
+    make_md6mesh_blend(&blend);
+    make_anim_v25(&anim25);
     buf lwo = { 0 }, big = { 0 }, bcm = { 0 }, skl = { 0 }, mesh = { 0 }, anim = { 0 }, img = { 0 }, part = { 0 };
     make_bmodel(&lwo, "models/test/boxmat", 1, 1);
     make_bmodel(&big, "models/test/boxmat", 200, 4);   /* 320000 triangles: over the page budget */
@@ -315,17 +455,24 @@ static void write_fixtures(void)
     add_row("model", "models/test/big.lwo", big.p, big.n);
     add_row("model", "models/test/broken.lwo", "\x1b\x4c\x4d\x42\0\0\0\1\0\0\0\5", 12);
     add_row("cm", "models/test/box.lwo", bcm.p, bcm.n);
+    add_row("cm", "models/test/quad.bcm", bcm_poly.p, bcm_poly.n);
     add_row("cm", "models/test/empty.lwo", "", 0);
     add_row("staticParticleModel", "models/test/spray.lwo", part.p, part.n);
     add_row("model", "maps/test/_combo/old.bmodel", old.p, old.n);
+    add_row("model", "maps/test/_combo/v19.bmodel", v19.p, v19.n);
+    add_row("model", "maps/test/_combo/v19_occ.bmodel", "\x19\x4c\x4d\x42\0\0\0\0\0\0\0\0\0\0\0\0", 16);
+    add_row("model", "maps/test/_combo/mega_room.bmodel", mega.p, mega.n);
     add_row("model", "maps/test/_combo/sky.bmodel", "\x1b\x4c\x4d\x42\0\0\0\0\0\0\0\0\0\0\0\0", 16);
     add_row("discreteAnimation", "models/test/crate.lwo", dm.p, dm.n);
     add_text("md6Def", "zion/test/rig_variant.md6", "{\n\tinit {\n\t\tinherit \"zion/test/rig.md6\"\n\t}\n}\n");
+    add_text("md6Def", "zion/test/blend.md6", "{\n\tinit {\n\t\tmesh \"md6/test/assets/mesh/blend.md6mesh\"\n\t}\n}\n");
     add_row("md6Def", "zion/test/empty.md6", "", 0);
     add_row("skeleton", "md6/test/assets/mesh/rig.md6skl", skl.p, skl.n);
     add_row("baseModel", "md6/test/assets/mesh/rig.md6mesh", mesh.p, mesh.n);
+    add_row("baseModel", "md6/test/assets/mesh/blend.md6mesh", blend.p, blend.n);
     add_row("anim", "md6/test/motion/idle.md6anim", anim.p, anim.n);
     add_row("anim", "md6/test/motion/walk.md6anim", anim.p, anim.n);
+    add_row("anim", "md6/test/motion/legacy25.md6anim", anim25.p, anim25.n);
     add_row("anim", "md6/other/motion/run.md6anim", anim.p, anim.n);
     add_text("md6Def", "zion/test/rig.md6", MD6DEF);
     add_text("skins", "md6/test/assets/mesh/rig", SKINS);
@@ -340,6 +487,7 @@ static void write_fixtures(void)
     CHECK(write_file(L"gameresources.resources", "x", 1));
     write_index(L"gameresources.index", &none, 1);
     free(lwo.p); free(big.p); free(bcm.p); free(skl.p); free(mesh.p); free(anim.p); free(img.p); free(part.p); free(old.p); free(dm.p);
+    free(v19.p); free(mega.p); free(bcm_poly.p); free(blend.p); free(anim25.p);
 }
 
 /* ---- slot and JSON helpers ---- */
@@ -467,6 +615,37 @@ static void check_static(void)
     CHECK(!ok && json_has(out, "empty"));
     sh_iface_text_free(out);
 
+    /* BCM8 with table 3/4 polygon faces: triangleCount == 2 alongside wire edges. */
+    out = inspect(SH_ASSET_CLIPMODEL, "models/test/quad.bcm", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "edgeCount") == 4 && json_int(out, "triangleCount") == 2);
+    unsigned char *tris = NULL;
+    CHECK(json_b64(out, "triangles", &tris) == 24);
+    free(tris);
+    sh_iface_text_free(out);
+
+    /* .bmodel v0x19: both geometry and 0-surface occlusion shell. */
+    out = inspect(SH_ASSET_BMODEL, "maps/test/_combo/v19.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "triangleCount") == 2);
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_BMODEL, "maps/test/_combo/v19_occ.bmodel", "mesh", NULL, &ok);
+    CHECK(!ok && json_has(out, "occlusion or sky shell"));
+    sh_iface_text_free(out);
+
+    /* Mega .bmodel patch splitting (uses uv1 + VMTR patches[]) and non-default vertex colors. */
+    out = inspect(SH_ASSET_BMODEL, "maps/test/_combo/mega_room.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"material\":\"textures/test/wall_a\"") && json_has(out, "\"material\":\"textures/test/wall_b\"") &&
+          !json_has(out, "mega.decl") && json_has(out, "\"hasVertexColors\":true"));
+    unsigned char *uvs = NULL, *cols = NULL;
+    CHECK(json_b64(out, "uvs", &uvs) == 6 * 8 && uvs && close_to(f_at(uvs, 0), 0.25f, 1e-4f) && close_to(f_at(uvs, 6), 0.75f, 1e-4f));
+    CHECK(json_b64(out, "colors", &cols) == 6 * 4 && cols && cols[0] == 120 && cols[1] == 180 && cols[2] == 240 && cols[3] == 255);
+    free(uvs); free(cols);
+    sh_iface_text_free(out);
+
+    /* dmodel breakable piece metadata & pieceIds. */
+    out = inspect(SH_ASSET_MODEL, "models/test/crate.lwo", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "pieceCount") == 2 && json_has(out, "\"pieces\":[") && json_has(out, "\"pieceIds\":\""));
+    sh_iface_text_free(out);
+
     out = inspect(SH_ASSET_MODEL, "models/test/none.lwo", "mesh", NULL, &ok);
     CHECK(!ok && json_has(out, "not in the game's files"));
     sh_iface_text_free(out);
@@ -548,6 +727,27 @@ static void check_md6(void)
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_ANIMATION, "md6/test/motion/walk.md6anim", "anims", NULL, &ok);
     CHECK(ok && json_has(out, "\"clips\":[{\"name\":\"md6/test/motion/walk.md6anim\",\"anim\":\"md6/test/motion/walk.md6anim\"},{\"name\":\"motion/idle.md6anim\""));
+    sh_iface_text_free(out);
+
+    /* md6mesh blend shapes. */
+    out = inspect(SH_ASSET_MODEL, "zion/test/blend.md6", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "blendShapeCount") == 2 && json_has(out, "\"blendShapes\":[\"openShape\",\"wideShape\"]"));
+    sh_iface_text_free(out);
+
+    /* Legacy 25 02 41 4d anim with additive flag, root motion, and constU + animU user channels. */
+    out = inspect(SH_ASSET_ANIMATION, "md6/test/motion/legacy25.md6anim", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"additive\":true") && json_int(out, "userChannels") == 2 &&
+          json_int(out, "constUserChannels") == 1 && json_int(out, "animUserChannels") == 1 &&
+          json_has(out, "\"hasMotion\":true"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MODEL, "zion/test/rig.md6", "pose",
+                  "{\"skeleton\":\"md6/test/assets/mesh/rig.md6skl\",\"anim\":\"md6/test/motion/legacy25.md6anim\"}", &ok);
+    CHECK(ok && json_has(out, "\"additive\":true") && json_int(out, "userChannelCount") == 2);
+    unsigned char *uc = NULL;
+    CHECK(json_b64(out, "userChannelValues", &uc) == 3 * 2 * 4 && uc &&
+          close_to(f_at(uc, 0), 0.75f, 1e-4f) && close_to(f_at(uc, 1), 1.0f, 1e-4f) &&
+          close_to(f_at(uc, 3), 0.5f, 1e-4f) && close_to(f_at(uc, 5), 0.0f, 1e-4f));
+    free(uc);
     sh_iface_text_free(out);
 }
 
@@ -687,7 +887,42 @@ static void check_installed(const char *doom)
     CHECK(ok && json_has(out, "\"collision\":\"models/effects/misc/light_shaft_turbine.lwo\""));
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_CLIPMODEL, "models/effects/misc/light_shaft_turbine.lwo", "mesh", NULL, &ok);
-    CHECK(ok && json_int(out, "edgeCount") > 0);
+    CHECK(ok && json_int(out, "edgeCount") > 0 && json_int(out, "triangleCount") > 0);
+    sh_iface_text_free(out);
+
+    /* SnapMap mega modules split into their real VMTR patch materials with uv1, while direct mega.decl
+     * material_tex still decodes the sparse .pages atlas cleanly. */
+    out = inspect(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/whitecollar/wc_90_incline.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "textures/whitecollar/wc_panel_3") && !json_has(out, "mega.decl"));
+    printf("installed wc_90_incline VMTR split: %lld triangles, %lld vertices\n", json_int(out, "triangleCount"), json_int(out, "vertexCount"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/ind_dlc/ind_big_blank_room_4x.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "textures/industrial/") && !json_has(out, "mega.decl"));
+    sh_iface_text_free(out);
+
+    /* Whole-map _world.bmodel (> 64 MiB): mp_basin (80 MB), mp_cataclysm (177 MB), blood_keep (368 MB). */
+    out = inspect(SH_ASSET_BMODEL, "maps/game/mp/mp_basin/mp_basin/_combo/_world.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 1000000 && json_int(out, "triangleCount") <= 150000);
+    printf("installed mp_basin _world.bmodel: %lld -> %lld tris\n", json_int(out, "sourceTriangles"), json_int(out, "triangleCount"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_BMODEL, "maps/game/mp/mp_cataclysm/mp_cataclysm/_combo/_world.bmodel", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"clustered\":true") && json_int(out, "sourceTriangles") > 3000000 && json_int(out, "triangleCount") <= 150000);
+    printf("installed mp_cataclysm _world.bmodel: %lld -> %lld tris\n", json_int(out, "sourceTriangles"), json_int(out, "triangleCount"));
+    sh_iface_text_free(out);
+
+    /* .bmodel v0x19 (e1m2_occlusion.bmodel), md6mesh blend shapes (cacodemon), and anim rootMotion/additive. */
+    out = inspect(SH_ASSET_BMODEL, "maps/game/classic/e1m2/e1m2_occlusion.bmodel", "mesh", NULL, &ok);
+    CHECK(!ok && json_has(out, "occlusion or sky shell"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/cacodemon/base/cacodemon.md6", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "blendShapeCount") == 1 && json_has(out, "\"blendShapes\":[\"openShape\"]"));
+    printf("installed cacodemon blend shapes: %lld\n", json_int(out, "blendShapeCount"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_ANIMATION, "md6/characters/monsters/imp/base/motion/combat/leapattack.md6anim", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"hasMotion\":true"));
+    sh_iface_text_free(out);
+    out = inspect(SH_ASSET_ANIMATION, "md6/characters/monsters/cacodemon/base/motion/combat/additive/eye_blink.md6anim", "mesh", NULL, &ok);
+    CHECK(ok && json_has(out, "\"additive\":true"));
     sh_iface_text_free(out);
 
     /* Sparse .pages tile-atlas builder against the real ind_big_blank_room_4x.bmodel + mega.decl. */

@@ -484,8 +484,9 @@ static void decl_name(const char *name, char *out, size_t cap)
 
 typedef struct gltf {
     sh_text_buf js;           /* the JSON body built piecewise */
-    sh_text_buf acc, views, meshes, nodes, mats;
-    int nacc, nviews, nmeshes, nnodes, nmats;
+    sh_text_buf acc, views, meshes, nodes, mats, imgs, texs, anims;
+    int nacc, nviews, nmeshes, nnodes, nmats, nimgs, ntexs, nanims;
+    int has_pages_sampler;
     xbuf bin;
 } gltf;
 
@@ -523,7 +524,8 @@ static int gl_accessor(gltf *g, const void *data, size_t count, int ctype, const
 
 static void gl_free(gltf *g)
 {
-    free(g->js.p); free(g->acc.p); free(g->views.p); free(g->meshes.p); free(g->nodes.p); free(g->mats.p); free(g->bin.p);
+    free(g->js.p); free(g->acc.p); free(g->views.p); free(g->meshes.p); free(g->nodes.p); free(g->mats.p);
+    free(g->imgs.p); free(g->texs.p); free(g->anims.p); free(g->bin.p);
     memset(g, 0, sizeof *g);
 }
 
@@ -532,6 +534,27 @@ static void quat_norm(const float *q, float *o)
     double l = sqrt((double)q[0] * q[0] + (double)q[1] * q[1] + (double)q[2] * q[2] + (double)q[3] * q[3]);
     if (!(l > 1e-12) || !isfinite(l)) { o[0] = o[1] = o[2] = 0; o[3] = 1; return; }
     for (int i = 0; i < 4; i++) o[i] = (float)(q[i] / l);
+}
+
+static void mat3_to_quat(const float r[9], float q[4])
+{
+    double tr = (double)r[0] + r[4] + r[8];
+    double x, y, z, w;
+    if (tr > 0.0) {
+        double s = sqrt(tr + 1.0) * 2.0;
+        w = 0.25 * s; x = ((double)r[7] - r[5]) / s; y = ((double)r[2] - r[6]) / s; z = ((double)r[3] - r[1]) / s;
+    } else if (r[0] > r[4] && r[0] > r[8]) {
+        double s = sqrt(1.0 + (double)r[0] - r[4] - r[8]) * 2.0;
+        w = ((double)r[7] - r[5]) / s; x = 0.25 * s; y = ((double)r[1] + r[3]) / s; z = ((double)r[2] + r[6]) / s;
+    } else if (r[4] > r[8]) {
+        double s = sqrt(1.0 + (double)r[4] - r[0] - r[8]) * 2.0;
+        w = ((double)r[2] - r[6]) / s; x = ((double)r[1] + r[3]) / s; y = 0.25 * s; z = ((double)r[5] + r[7]) / s;
+    } else {
+        double s = sqrt(1.0 + (double)r[8] - r[0] - r[4]) * 2.0;
+        w = ((double)r[3] - r[1]) / s; x = ((double)r[2] + r[6]) / s; y = ((double)r[5] + r[7]) / s; z = 0.25 * s;
+    }
+    float tmp[4] = { (float)x, (float)y, (float)z, (float)w };
+    quat_norm(tmp, q);
 }
 
 /* Row-major 3x4 local matrix T * R * S from a unit quaternion (x y z w), scale and translation. */
@@ -595,8 +618,216 @@ static int find_joint(const sh_export_model *m, const char *name)
     return -1;
 }
 
+/* ---- .pages UV-atlas Sutherland-Hodgman clipper & remapper (shared by GLB and OBJ) ---- */
+
+typedef struct pg_vert {
+    float pos[3], nrm[3], gx, gy;
+    float col[4];
+} pg_vert;
+
+typedef struct pg_mesh {
+    float *pos, *nrm, *uv;
+    unsigned char *col;
+    uint32_t *idx;
+    uint32_t nv, vcap, ni, icap;
+    int has_nrm, has_col;
+} pg_mesh;
+
+static void pg_mesh_free(pg_mesh *pm)
+{
+    free(pm->pos); free(pm->nrm); free(pm->uv); free(pm->col); free(pm->idx);
+    memset(pm, 0, sizeof *pm);
+}
+
+static int pg_mesh_push_vert(pg_mesh *pm, const pg_vert *v, float au, float av)
+{
+    if (pm->nv == pm->vcap) {
+        uint32_t nc = pm->vcap ? pm->vcap * 2u : 256u;
+        float *p = (float *)realloc(pm->pos, (size_t)nc * 12u);
+        float *u = (float *)realloc(pm->uv, (size_t)nc * 8u);
+        float *n = pm->has_nrm ? (float *)realloc(pm->nrm, (size_t)nc * 12u) : NULL;
+        unsigned char *c = pm->has_col ? (unsigned char *)realloc(pm->col, (size_t)nc * 4u) : NULL;
+        if (!p || !u || (pm->has_nrm && !n) || (pm->has_col && !c)) {
+            if (p) pm->pos = p; if (u) pm->uv = u; if (n) pm->nrm = n; if (c) pm->col = c;
+            return 0;
+        }
+        pm->pos = p; pm->uv = u; pm->nrm = n; pm->col = c; pm->vcap = nc;
+    }
+    uint32_t i = pm->nv++;
+    pm->pos[i * 3u] = isfinite(v->pos[0]) ? v->pos[0] : 0.0f;
+    pm->pos[i * 3u + 1u] = isfinite(v->pos[1]) ? v->pos[1] : 0.0f;
+    pm->pos[i * 3u + 2u] = isfinite(v->pos[2]) ? v->pos[2] : 0.0f;
+    pm->uv[i * 2u] = isfinite(au) ? au : 0.0f;
+    pm->uv[i * 2u + 1u] = isfinite(av) ? av : 0.0f;
+    if (pm->has_nrm) {
+        float nx = v->nrm[0], ny = v->nrm[1], nz = v->nrm[2];
+        float len = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; } else { nx = 0.0f; ny = 0.0f; nz = 1.0f; }
+        pm->nrm[i * 3u] = nx; pm->nrm[i * 3u + 1u] = ny; pm->nrm[i * 3u + 2u] = nz;
+    }
+    if (pm->has_col) {
+        for (int k = 0; k < 4; ++k) {
+            float cv = v->col[k];
+            if (!isfinite(cv) || cv < 0.0f) cv = 0.0f;
+            if (cv > 255.0f) cv = 255.0f;
+            pm->col[i * 4u + k] = (unsigned char)(cv + 0.5f);
+        }
+    }
+    return 1;
+}
+
+static int pg_mesh_push_tri(pg_mesh *pm, uint32_t a, uint32_t b, uint32_t c)
+{
+    if (pm->ni + 3u > pm->icap) {
+        uint32_t nc = pm->icap ? pm->icap * 2u : 512u;
+        while (nc < pm->ni + 3u) nc *= 2u;
+        uint32_t *ix = (uint32_t *)realloc(pm->idx, (size_t)nc * 4u);
+        if (!ix) return 0;
+        pm->idx = ix; pm->icap = nc;
+    }
+    pm->idx[pm->ni++] = a; pm->idx[pm->ni++] = b; pm->idx[pm->ni++] = c;
+    return 1;
+}
+
+static float pg_clamp01(float v) { return !isfinite(v) || v < 0.0f ? 0.0f : (v > 0.999999f ? 0.999999f : v); }
+static float pg_clamp_unit(float v) { return !isfinite(v) || v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+static int pg_find_cell(const sh_pages_atlas *pa, unsigned px, unsigned py)
+{
+    for (unsigned i = 0; i < pa->ncells; ++i)
+        if (pa->cells[i * 2u] == px && pa->cells[i * 2u + 1u] == py) return (int)i;
+    return -1;
+}
+
+static void pg_lerp(const pg_vert *a, const pg_vert *b, float t, pg_vert *o)
+{
+    for (int k = 0; k < 3; ++k) { o->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * t; o->nrm[k] = a->nrm[k] + (b->nrm[k] - a->nrm[k]) * t; }
+    for (int k = 0; k < 4; ++k) o->col[k] = a->col[k] + (b->col[k] - a->col[k]) * t;
+    o->gx = a->gx + (b->gx - a->gx) * t;
+    o->gy = a->gy + (b->gy - a->gy) * t;
+}
+
+/* Clip a 2D polygon in page-grid space against one half-plane (axis 0=x, 1=y; sign +1: coord >= edge, -1: coord <= edge). */
+static int pg_clip_plane(const pg_vert *in, int nin, int axis, float edge, int sign, pg_vert *out)
+{
+    if (nin < 3) return 0;
+    int nout = 0;
+    for (int i = 0; i < nin && nout < 12; ++i) {
+        const pg_vert *a = &in[i], *b = &in[(i + 1) % nin];
+        float da = ((axis == 0 ? a->gx : a->gy) - edge) * (float)sign;
+        float db = ((axis == 0 ? b->gx : b->gy) - edge) * (float)sign;
+        int ina = da >= -1e-5f, inb = db >= -1e-5f;
+        if (ina) {
+            out[nout++] = *a;
+            if (!inb && nout < 12) {
+                float denom = da - db;
+                float t = fabsf(denom) > 1e-8f ? da / denom : 0.0f;
+                pg_lerp(a, b, pg_clamp_unit(t), &out[nout++]);
+            }
+        } else if (inb) {
+            float denom = da - db;
+            float t = fabsf(denom) > 1e-8f ? da / denom : 0.0f;
+            pg_lerp(a, b, pg_clamp_unit(t), &out[nout++]);
+        }
+    }
+    return nout;
+}
+
+static void pg_map_uv(const sh_pages_atlas *pa, int ti, float lu, float lv, float *au, float *av)
+{
+    unsigned tx = (unsigned)ti % pa->cols, ty = (unsigned)ti / pa->cols;
+    *au = ((float)(tx * pa->tile + pa->border) + pg_clamp_unit(lu) * (float)pa->core) / (float)pa->w;
+    *av = ((float)(ty * pa->tile + pa->border) + pg_clamp_unit(lv) * (float)pa->core) / (float)pa->h;
+}
+
+/* Remap one triangle surface's UVs into its repacked .pages atlas, clipping boundary-crossing triangles cleanly. */
+static int pg_remap_surface(const sh_export_model *m, const sh_export_surface *sf, const sh_pages_atlas *pa, pg_mesh *pm)
+{
+    memset(pm, 0, sizeof *pm);
+    pm->has_nrm = m->nrm != NULL;
+    pm->has_col = m->col != NULL;
+    if (!pa || !pa->grid || !pa->ncells || !pa->w || !pa->h || !m->uv) return 0;
+    uint32_t end = sf->first + sf->count;
+    if (end > m->ni) end = m->ni;
+    for (uint32_t i = sf->first; i + 2u < end; i += 3u) {
+        pg_vert tri[3];
+        for (int k = 0; k < 3; ++k) {
+            uint32_t v = m->idx[i + (uint32_t)k];
+            if (v >= m->nv) { pg_mesh_free(pm); return 0; }
+            memcpy(tri[k].pos, m->pos + (size_t)v * 3u, 12);
+            if (m->nrm) unpack_normal(m->nrm + (size_t)v * 4u, tri[k].nrm);
+            else { tri[k].nrm[0] = 0; tri[k].nrm[1] = 0; tri[k].nrm[2] = 1; }
+            if (m->col) for (int c = 0; c < 4; ++c) tri[k].col[c] = (float)m->col[(size_t)v * 4u + c];
+            else for (int c = 0; c < 4; ++c) tri[k].col[c] = 255.0f;
+            tri[k].gx = pg_clamp01(m->uv[(size_t)v * 2u]) * (float)pa->grid;
+            tri[k].gy = pg_clamp01(m->uv[(size_t)v * 2u + 1u]) * (float)pa->grid;
+        }
+        float minx = tri[0].gx < tri[1].gx ? (tri[0].gx < tri[2].gx ? tri[0].gx : tri[2].gx) : (tri[1].gx < tri[2].gx ? tri[1].gx : tri[2].gx);
+        float maxx = tri[0].gx > tri[1].gx ? (tri[0].gx > tri[2].gx ? tri[0].gx : tri[2].gx) : (tri[1].gx > tri[2].gx ? tri[1].gx : tri[2].gx);
+        float miny = tri[0].gy < tri[1].gy ? (tri[0].gy < tri[2].gy ? tri[0].gy : tri[2].gy) : (tri[1].gy < tri[2].gy ? tri[1].gy : tri[2].gy);
+        float maxy = tri[0].gy > tri[1].gy ? (tri[0].gy > tri[2].gy ? tri[0].gy : tri[2].gy) : (tri[1].gy > tri[2].gy ? tri[1].gy : tri[2].gy);
+        unsigned px0 = (unsigned)minx, px1 = (unsigned)maxx, py0 = (unsigned)miny, py1 = (unsigned)maxy;
+        if (px0 >= pa->grid) px0 = pa->grid - 1u; if (px1 >= pa->grid) px1 = pa->grid - 1u;
+        if (py0 >= pa->grid) py0 = pa->grid - 1u; if (py1 >= pa->grid) py1 = pa->grid - 1u;
+
+        if ((px0 == px1 && py0 == py1) || (px1 - px0 + 1u) * (py1 - py0 + 1u) > 64u) {
+            unsigned cx = (unsigned)((tri[0].gx + tri[1].gx + tri[2].gx) / 3.0f);
+            unsigned cy = (unsigned)((tri[0].gy + tri[1].gy + tri[2].gy) / 3.0f);
+            if (cx >= pa->grid) cx = pa->grid - 1u;
+            if (cy >= pa->grid) cy = pa->grid - 1u;
+            int ti = pg_find_cell(pa, cx, cy);
+            if (ti < 0) ti = 0;
+            uint32_t base = pm->nv;
+            for (int k = 0; k < 3; ++k) {
+                float au, av;
+                pg_map_uv(pa, ti, tri[k].gx - (float)cx, tri[k].gy - (float)cy, &au, &av);
+                if (!pg_mesh_push_vert(pm, &tri[k], au, av)) { pg_mesh_free(pm); return 0; }
+            }
+            if (!pg_mesh_push_tri(pm, base, base + 1u, base + 2u)) { pg_mesh_free(pm); return 0; }
+        } else {
+            int emitted = 0;
+            for (unsigned cy = py0; cy <= py1; ++cy) {
+                for (unsigned cx = px0; cx <= px1; ++cx) {
+                    int ti = pg_find_cell(pa, cx, cy);
+                    if (ti < 0) continue;
+                    pg_vert a[12], b[12];
+                    int na = 3;
+                    memcpy(a, tri, sizeof tri);
+                    na = pg_clip_plane(a, na, 0, (float)cx, 1, b);
+                    na = pg_clip_plane(b, na, 0, (float)(cx + 1u), -1, a);
+                    na = pg_clip_plane(a, na, 1, (float)cy, 1, b);
+                    na = pg_clip_plane(b, na, 1, (float)(cy + 1u), -1, a);
+                    if (na < 3) continue;
+                    uint32_t base = pm->nv;
+                    for (int k = 0; k < na; ++k) {
+                        float au, av;
+                        pg_map_uv(pa, ti, a[k].gx - (float)cx, a[k].gy - (float)cy, &au, &av);
+                        if (!pg_mesh_push_vert(pm, &a[k], au, av)) { pg_mesh_free(pm); return 0; }
+                    }
+                    for (int k = 1; k + 1 < na; ++k)
+                        if (!pg_mesh_push_tri(pm, base, base + (uint32_t)k, base + (uint32_t)(k + 1))) { pg_mesh_free(pm); return 0; }
+                    emitted = 1;
+                }
+            }
+            if (!emitted) {
+                int ti = pg_find_cell(pa, px0, py0);
+                if (ti < 0) ti = 0;
+                uint32_t base = pm->nv;
+                for (int k = 0; k < 3; ++k) {
+                    float au, av;
+                    pg_map_uv(pa, ti, tri[k].gx - (float)px0, tri[k].gy - (float)py0, &au, &av);
+                    if (!pg_mesh_push_vert(pm, &tri[k], au, av)) { pg_mesh_free(pm); return 0; }
+                }
+                if (!pg_mesh_push_tri(pm, base, base + 1u, base + 2u)) { pg_mesh_free(pm); return 0; }
+            }
+        }
+    }
+    return 1;
+}
+
 /* One primitive per surface over that surface's own vertices, so every Blender object holds only its own. */
-static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256], int *nmat, int *mesh_of_surf)
+static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256], int nmat,
+                       const sh_pages_atlas *pages, const unsigned char *has_pages, int *mesh_of_surf)
 {
     uint32_t *loc = (uint32_t *)malloc((size_t)(m->nv ? m->nv : 1) * sizeof *loc);
     uint32_t *stamp = (uint32_t *)calloc(m->nv ? m->nv : 1, sizeof *stamp);
@@ -604,69 +835,120 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
     float *pos = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 12);
     float *nrm = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 12);
     float *uv = (float *)malloc((size_t)(m->nv ? m->nv : 1) * 8);
+    unsigned char *col = m->col ? (unsigned char *)malloc((size_t)(m->nv ? m->nv : 1) * 4) : NULL;
     uint16_t *jn = m->skinned ? (uint16_t *)malloc((size_t)(m->nv ? m->nv : 1) * 8) : NULL;
     unsigned char *wt = m->skinned ? (unsigned char *)malloc((size_t)(m->nv ? m->nv : 1) * 4) : NULL;
     uint32_t *ix = (uint32_t *)malloc((size_t)(m->ni ? m->ni : 1) * 4);
-    int ok = loc && stamp && glob && pos && nrm && uv && ix && (!m->skinned || (jn && wt));
+    int ok = loc && stamp && glob && pos && nrm && uv && ix && (!m->col || col) && (!m->skinned || (jn && wt));
     for (uint32_t s = 0; ok && s < m->ns; s++) {
         const sh_export_surface *sf = &m->surf[s];
         mesh_of_surf[s] = -1;
         uint32_t first = sf->first, count = sf->count, nl = 0;
         if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
         if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
-        for (uint32_t i = 0; i < count; i++) {
-            uint32_t v = m->ni ? m->idx[first + i] : first + i;
-            if (v >= m->nv) { ok = 0; break; }
-            if (stamp[v] != s + 1) {
-                stamp[v] = s + 1; loc[v] = nl; glob[nl] = v;
-                memcpy(pos + nl * 3, m->pos + (size_t)v * 3, 12);
-                if (m->nrm) unpack_normal(m->nrm + (size_t)v * 4, nrm + nl * 3);
-                if (m->uv) memcpy(uv + nl * 2, m->uv + (size_t)v * 2, 8);
-                if (m->skinned) {
-                    unsigned sum = 0, best = 0;
-                    for (int k = 0; k < 4; k++) {
-                        uint16_t j = m->jnt[(size_t)v * 4 + k];
-                        unsigned char wv = m->wgt[(size_t)v * 4 + k];
-                        if (j >= m->nj) { j = 0; wv = 0; }
-                        jn[nl * 4 + k] = j; wt[nl * 4 + k] = wv; sum += wv;
-                        if (wv > wt[nl * 4 + best]) best = (unsigned)k;
-                    }
-                    if (!sum) { jn[nl * 4] = 0; wt[nl * 4] = 255; for (int k = 1; k < 4; k++) wt[nl * 4 + k] = 0; }
-                    else if (sum != 255) {
-                        int fix = (int)wt[nl * 4 + best] + 255 - (int)sum;
-                        if (fix >= 0 && fix <= 255) wt[nl * 4 + best] = (unsigned char)fix;
-                    }
-                }
-                nl++;
-            }
-            if (m->ni) ix[i] = loc[v];
-        }
-        if (!ok) break;
-        float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
-        for (uint32_t i = 0; i < nl; i++)
-            for (int k = 0; k < 3; k++) {
-                float f = pos[i * 3 + k];
-                if (!isfinite(f)) pos[i * 3 + k] = f = 0;
-                if (f < mn[k]) mn[k] = f;
-                if (f > mx[k]) mx[k] = f;
-            }
-        int a_pos = gl_accessor(g, pos, nl, 5126, "VEC3", 3, 0, 34962, mn, mx);
-        int a_nrm = m->nrm && m->prim == 4 ? gl_accessor(g, nrm, nl, 5126, "VEC3", 3, 0, 34962, NULL, NULL) : -1;
-        int a_uv = m->uv && m->prim == 4 ? gl_accessor(g, uv, nl, 5126, "VEC2", 2, 0, 34962, NULL, NULL) : -1;
-        int a_j = m->skinned ? gl_accessor(g, jn, nl, 5123, "VEC4", 4, 0, 34962, NULL, NULL) : -1;
-        int a_w = m->skinned ? gl_accessor(g, wt, nl, 5121, "VEC4", 4, 1, 34962, NULL, NULL) : -1;
-        int a_ix = -1;
-        if (m->ni) {
-            if (nl <= 65535) {
-                uint16_t *i16 = (uint16_t *)ix;   /* in place: each u16 slot lies at or below its u32 source */
-                for (uint32_t i = 0; i < count; i++) i16[i] = (uint16_t)ix[i];
-                a_ix = gl_accessor(g, i16, count, 5123, "SCALAR", 1, 0, 34963, NULL, NULL);
-            } else a_ix = gl_accessor(g, ix, count, 5125, "SCALAR", 1, 0, 34963, NULL, NULL);
-        }
         int mat = -1;
         if (sf->material[0]) {
-            for (int i = 0; i < *nmat && mat < 0; i++) if (!strcmp(mat_names[i], sf->material)) mat = i;
-            if (mat < 0 && *nmat < (int)m->ns) { mat = (*nmat)++; strcpy_s(mat_names[mat], 256, sf->material); }
+            for (int i = 0; i < nmat && mat < 0; i++) if (!strcmp(mat_names[i], sf->material)) mat = i;
+        }
+        int a_pos = -1, a_nrm = -1, a_uv = -1, a_col = -1, a_j = -1, a_w = -1, a_ix = -1;
+        int blend_acc[64];
+        uint32_t nblend_acc = 0;
+        if (mat >= 0 && has_pages && has_pages[mat] && m->prim == 4 && m->ni) {
+            pg_mesh pm;
+            if (!pg_remap_surface(m, sf, &pages[mat], &pm)) { ok = 0; break; }
+            if (!pm.nv || !pm.ni) { pg_mesh_free(&pm); continue; }
+            float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
+            for (uint32_t i = 0; i < pm.nv; i++)
+                for (int k = 0; k < 3; k++) {
+                    float f = pm.pos[i * 3u + k];
+                    if (f < mn[k]) mn[k] = f;
+                    if (f > mx[k]) mx[k] = f;
+                }
+            a_pos = gl_accessor(g, pm.pos, pm.nv, 5126, "VEC3", 3, 0, 34962, mn, mx);
+            if (pm.has_nrm) a_nrm = gl_accessor(g, pm.nrm, pm.nv, 5126, "VEC3", 3, 0, 34962, NULL, NULL);
+            a_uv = gl_accessor(g, pm.uv, pm.nv, 5126, "VEC2", 2, 0, 34962, NULL, NULL);
+            if (pm.has_col) a_col = gl_accessor(g, pm.col, pm.nv, 5121, "VEC4", 4, 1, 34962, NULL, NULL);
+            if (pm.nv <= 65535u) {
+                uint16_t *i16 = (uint16_t *)pm.idx;
+                for (uint32_t i = 0; i < pm.ni; i++) i16[i] = (uint16_t)pm.idx[i];
+                a_ix = gl_accessor(g, i16, pm.ni, 5123, "SCALAR", 1, 0, 34963, NULL, NULL);
+            } else a_ix = gl_accessor(g, pm.idx, pm.ni, 5125, "SCALAR", 1, 0, 34963, NULL, NULL);
+            pg_mesh_free(&pm);
+        } else {
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t v = m->ni ? m->idx[first + i] : first + i;
+                if (v >= m->nv) { ok = 0; break; }
+                if (stamp[v] != s + 1) {
+                    stamp[v] = s + 1; loc[v] = nl; glob[nl] = v;
+                    memcpy(pos + nl * 3, m->pos + (size_t)v * 3, 12);
+                    if (m->nrm) unpack_normal(m->nrm + (size_t)v * 4, nrm + nl * 3);
+                    if (m->uv) memcpy(uv + nl * 2, m->uv + (size_t)v * 2, 8);
+                    if (col) memcpy(col + nl * 4, m->col + (size_t)v * 4, 4);
+                    if (m->skinned) {
+                        unsigned sum = 0, best = 0;
+                        for (int k = 0; k < 4; k++) {
+                            uint16_t j = m->jnt[(size_t)v * 4 + k];
+                            unsigned char wv = m->wgt[(size_t)v * 4 + k];
+                            if (j >= m->nj) { j = 0; wv = 0; }
+                            jn[nl * 4 + k] = j; wt[nl * 4 + k] = wv; sum += wv;
+                            if (wv > wt[nl * 4 + best]) best = (unsigned)k;
+                        }
+                        if (!sum) { jn[nl * 4] = 0; wt[nl * 4] = 255; for (int k = 1; k < 4; k++) wt[nl * 4 + k] = 0; }
+                        else if (sum != 255) {
+                            int fix = (int)wt[nl * 4 + best] + 255 - (int)sum;
+                            if (fix >= 0 && fix <= 255) wt[nl * 4 + best] = (unsigned char)fix;
+                        }
+                    }
+                    nl++;
+                }
+                if (m->ni) ix[i] = loc[v];
+            }
+            if (!ok) break;
+            float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
+            for (uint32_t i = 0; i < nl; i++)
+                for (int k = 0; k < 3; k++) {
+                    float f = pos[i * 3 + k];
+                    if (!isfinite(f)) pos[i * 3 + k] = f = 0;
+                    if (f < mn[k]) mn[k] = f;
+                    if (f > mx[k]) mx[k] = f;
+                }
+            a_pos = gl_accessor(g, pos, nl, 5126, "VEC3", 3, 0, 34962, mn, mx);
+            a_nrm = m->nrm && m->prim == 4 ? gl_accessor(g, nrm, nl, 5126, "VEC3", 3, 0, 34962, NULL, NULL) : -1;
+            a_uv = m->uv && m->prim == 4 ? gl_accessor(g, uv, nl, 5126, "VEC2", 2, 0, 34962, NULL, NULL) : -1;
+            a_col = col && m->prim == 4 ? gl_accessor(g, col, nl, 5121, "VEC4", 4, 1, 34962, NULL, NULL) : -1;
+            a_j = m->skinned ? gl_accessor(g, jn, nl, 5123, "VEC4", 4, 0, 34962, NULL, NULL) : -1;
+            a_w = m->skinned ? gl_accessor(g, wt, nl, 5121, "VEC4", 4, 1, 34962, NULL, NULL) : -1;
+            if (m->ni) {
+                if (nl <= 65535) {
+                    uint16_t *i16 = (uint16_t *)ix;   /* in place: each u16 slot lies at or below its u32 source */
+                    for (uint32_t i = 0; i < count; i++) i16[i] = (uint16_t)ix[i];
+                    a_ix = gl_accessor(g, i16, count, 5123, "SCALAR", 1, 0, 34963, NULL, NULL);
+                } else a_ix = gl_accessor(g, ix, count, 5125, "SCALAR", 1, 0, 34963, NULL, NULL);
+            }
+            if (sf->blend_count && sf->blend_pos && sf->blend_nv && nl) {
+                uint32_t nb = sf->blend_count > 64u ? 64u : sf->blend_count;
+                float *bpos = (float *)malloc((size_t)nl * 12u);
+                if (!bpos) { ok = 0; break; }
+                for (uint32_t bi = 0; bi < nb; ++bi) {
+                    float bmn[3] = { INFINITY, INFINITY, INFINITY }, bmx[3] = { -INFINITY, -INFINITY, -INFINITY };
+                    for (uint32_t li = 0; li < nl; ++li) {
+                        uint32_t gv = glob[li];
+                        float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+                        if (gv >= sf->blend_vbase && gv - sf->blend_vbase < sf->blend_nv) {
+                            const float *dp = sf->blend_pos + ((size_t)bi * sf->blend_nv + (gv - sf->blend_vbase)) * 3u;
+                            dx = isfinite(dp[0]) ? dp[0] : 0.0f;
+                            dy = isfinite(dp[1]) ? dp[1] : 0.0f;
+                            dz = isfinite(dp[2]) ? dp[2] : 0.0f;
+                        }
+                        bpos[li * 3u] = dx; bpos[li * 3u + 1u] = dy; bpos[li * 3u + 2u] = dz;
+                        if (dx < bmn[0]) bmn[0] = dx; if (dx > bmx[0]) bmx[0] = dx;
+                        if (dy < bmn[1]) bmn[1] = dy; if (dy > bmx[1]) bmx[1] = dy;
+                        if (dz < bmn[2]) bmn[2] = dz; if (dz > bmx[2]) bmx[2] = dz;
+                    }
+                    blend_acc[nblend_acc++] = gl_accessor(g, bpos, nl, 5126, "VEC3", 3, 0, 34962, bmn, bmx);
+                }
+                free(bpos);
+            }
         }
         if (g->nmeshes++) sh_text_append(&g->meshes, ",", 1);
         sh_text_append_str(&g->meshes, "{\"name\":");
@@ -674,17 +956,46 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
         tb_printf(&g->meshes, ",\"primitives\":[{\"attributes\":{\"POSITION\":%d", a_pos);
         if (a_nrm >= 0) tb_printf(&g->meshes, ",\"NORMAL\":%d", a_nrm);
         if (a_uv >= 0) tb_printf(&g->meshes, ",\"TEXCOORD_0\":%d", a_uv);
+        if (a_col >= 0) tb_printf(&g->meshes, ",\"COLOR_0\":%d", a_col);
         if (a_j >= 0) tb_printf(&g->meshes, ",\"JOINTS_0\":%d,\"WEIGHTS_0\":%d", a_j, a_w);
         sh_text_append(&g->meshes, "}", 1);
         if (a_ix >= 0) tb_printf(&g->meshes, ",\"indices\":%d", a_ix);
         if (mat >= 0) tb_printf(&g->meshes, ",\"material\":%d", mat);
+        if (nblend_acc) {
+            sh_text_append_str(&g->meshes, ",\"targets\":[");
+            for (uint32_t bi = 0; bi < nblend_acc; ++bi)
+                tb_printf(&g->meshes, bi ? ",{\"POSITION\":%d}" : "{\"POSITION\":%d}", blend_acc[bi]);
+            sh_text_append(&g->meshes, "]", 1);
+        }
         tb_printf(&g->meshes, ",\"mode\":%d}]", m->prim);
-        if (sf->kit) sh_text_append_str(&g->meshes, ",\"extras\":{\"doomKitSurface\":true}");
+        if (nblend_acc) {
+            sh_text_append_str(&g->meshes, ",\"weights\":[");
+            for (uint32_t bi = 0; bi < nblend_acc; ++bi) sh_text_append_str(&g->meshes, bi ? ",0" : "0");
+            sh_text_append(&g->meshes, "]", 1);
+        }
+        if (sf->kit || nblend_acc) {
+            sh_text_append_str(&g->meshes, ",\"extras\":{");
+            int need_comma = 0;
+            if (sf->kit) { sh_text_append_str(&g->meshes, "\"doomKitSurface\":true"); need_comma = 1; }
+            if (nblend_acc) {
+                if (need_comma) sh_text_append(&g->meshes, ",", 1);
+                sh_text_append_str(&g->meshes, "\"targetNames\":[");
+                for (uint32_t bi = 0; bi < nblend_acc; ++bi) {
+                    if (bi) sh_text_append(&g->meshes, ",", 1);
+                    char fallback[32];
+                    const char *bn = (bi < m->nblends && m->blend_names && m->blend_names[bi][0]) ? m->blend_names[bi] : NULL;
+                    if (!bn) { _snprintf_s(fallback, sizeof fallback, _TRUNCATE, "blend_%u", bi); bn = fallback; }
+                    sh_asset_json_string(&g->meshes, bn);
+                }
+                sh_text_append(&g->meshes, "]", 1);
+            }
+            sh_text_append(&g->meshes, "}", 1);
+        }
         sh_text_append(&g->meshes, "}", 1);
         mesh_of_surf[s] = g->nmeshes - 1;
         if (m->prim == 0 && !m->ni) break;
     }
-    free(loc); free(stamp); free(glob); free(pos); free(nrm); free(uv); free(jn); free(wt); free(ix);
+    free(loc); free(stamp); free(glob); free(pos); free(nrm); free(uv); free(col); free(jn); free(wt); free(ix);
     return ok;
 }
 
@@ -711,27 +1022,79 @@ static void tb_vec(sh_text_buf *t, const char *key, const float *v, int n)
 }
 
 /* The whole .glb: root node (the canonical name, turned Z-up to Y-up), one node per surface, the joint tree with
- * the attach tags under their joints, one skin, materials named exactly. */
-static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_len, char *why, size_t why_cap)
+ * the attach tags under their joints, breakable pieces with convex hulls, one skin, materials with embedded
+ * baseColor PNG textures (.bimage, VMTR or repacked .pages atlas) and glTF animations. */
+static int build_glb(const sh_export_model *m, int flags, unsigned char **out, size_t *out_len, char *why, size_t why_cap)
 {
     gltf g;
     memset(&g, 0, sizeof g);
-    int ns = (int)m->ns, nj = (int)m->nj, nt = (int)m->ntags, nmat = 0;
+    int ns = (int)m->ns, nj = (int)m->nj, nt = (int)m->ntags, np = (int)m->npieces, nmat = 0;
     int *mesh_of = (int *)calloc(ns ? ns : 1, sizeof *mesh_of);
+    int *piece_mesh = (int *)malloc((size_t)(np ? np : 1) * sizeof *piece_mesh);
     char (*mat_names)[256] = (char (*)[256])calloc(ns ? ns : 1, 256);
-    int *kids = (int *)malloc((size_t)(ns + nj + nt + 1) * sizeof *kids);
+    int *mat_tex = (int *)malloc((size_t)(ns ? ns : 1) * sizeof *mat_tex);
+    sh_pages_atlas *pages = (sh_pages_atlas *)calloc(ns ? ns : 1, sizeof *pages);
+    unsigned char *has_pages = (unsigned char *)calloc(ns ? ns : 1, 1);
+    int *kids = (int *)malloc((size_t)(ns + nj + nt + np + 1) * sizeof *kids);
     double *world = (double *)malloc((size_t)(nj ? nj : 1) * 12 * sizeof(double));
     signed char *done = (signed char *)calloc(nj ? nj : 1, 1);
     float *ibm = (float *)malloc((size_t)(nj ? nj : 1) * 16 * sizeof(float));
     int *tag_joint = (int *)malloc((size_t)(nt ? nt : 1) * sizeof(int));
-    int ok = mesh_of && mat_names && kids && world && done && ibm && tag_joint;
-    if (ok) ok = gl_surfaces(&g, m, mat_names, &nmat, mesh_of);
+    int ok = mesh_of && piece_mesh && mat_names && mat_tex && pages && has_pages && kids && world && done && ibm && tag_joint;
+
+    /* Collect distinct materials in surface order and resolve any landPageFile (.pages) atlases up front so
+     * gl_surfaces can repack their UVs into [0, 1]^2. */
+    for (int s = 0; ok && s < ns; s++) {
+        const sh_export_surface *sf = &m->surf[s];
+        uint32_t first = sf->first, count = sf->count;
+        if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
+        if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
+        if (sf->material[0]) {
+            int found = 0;
+            for (int i = 0; i < nmat; i++) if (!strcmp(mat_names[i], sf->material)) { found = 1; break; }
+            if (!found && nmat < ns) {
+                strcpy_s(mat_names[nmat], 256, sf->material);
+                mat_tex[nmat] = -1;
+                if (m->prim == 4 && m->uv &&
+                    sh_asset_model_pages_atlas(mat_names[nmat], flags, m->uv, m->nv, m->idx, m->ni, m->surf, m->ns, &pages[nmat]) == 1)
+                    has_pages[nmat] = 1;
+                nmat++;
+            }
+        }
+        if (m->prim == 0 && !m->ni) break;
+    }
+
+    if (ok) ok = gl_surfaces(&g, m, mat_names, nmat, pages, has_pages, mesh_of);
     if (!ok) goto fail;
 
-    /* Node indices: 0 root, then surface nodes, joints, tags. */
+    /* Breakable piece convex hull meshes (piece-local coordinates). */
+    for (int pi = 0; pi < np; pi++) {
+        const sh_export_piece *pc = &m->pieces[pi];
+        piece_mesh[pi] = -1;
+        if (!pc->hull_nv || !pc->hull_ni || !pc->hull_pos || !pc->hull_idx || !pc->hull_prim) continue;
+        float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
+        for (uint32_t vi = 0; vi < pc->hull_nv; vi++)
+            for (int k = 0; k < 3; k++) {
+                float f = pc->hull_pos[vi * 3u + k];
+                if (f < mn[k]) mn[k] = f;
+                if (f > mx[k]) mx[k] = f;
+            }
+        int a_pos = gl_accessor(&g, pc->hull_pos, pc->hull_nv, 5126, "VEC3", 3, 0, 34962, mn, mx);
+        int a_ix = gl_accessor(&g, pc->hull_idx, pc->hull_ni, 5125, "SCALAR", 1, 0, 34963, NULL, NULL);
+        char pname[48];
+        _snprintf_s(pname, sizeof pname, _TRUNCATE, "piece_%d_hull", pi);
+        if (g.nmeshes++) sh_text_append(&g.meshes, ",", 1);
+        sh_text_append_str(&g.meshes, "{\"name\":");
+        sh_asset_json_string(&g.meshes, pname);
+        tb_printf(&g.meshes, ",\"primitives\":[{\"attributes\":{\"POSITION\":%d},\"indices\":%d,\"mode\":%d}],\"extras\":{\"doomCollisionHull\":true,\"doomBreakablePiece\":%d}}",
+                  a_pos, a_ix, pc->hull_prim, pi);
+        piece_mesh[pi] = g.nmeshes - 1;
+    }
+
+    /* Node indices: 0 root, then surface nodes, joints, tags, breakable piece nodes. */
     int first_mesh_node = 1, mesh_nodes = 0;
     for (int s = 0; s < ns; s++) if (mesh_of[s] >= 0) mesh_nodes++;
-    int first_joint = first_mesh_node + mesh_nodes, first_tag = first_joint + nj;
+    int first_joint = first_mesh_node + mesh_nodes, first_tag = first_joint + nj, first_piece = first_tag + nt;
     for (int t = 0; t < nt; t++) tag_joint[t] = m->tags[t].parent[0] ? find_joint(m, m->tags[t].parent) : -1;
 
     /* Joint world matrices from the local TRS chain, so the inverse binds agree with the node tree exactly. */
@@ -765,6 +1128,7 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
     for (int s = 0, node = first_mesh_node; s < ns; s++) if (mesh_of[s] >= 0) { if (!m->skinned) kids[nk++] = node; node++; }
     for (int j = 0; j < nj; j++) { int p = m->parent[j]; if (p < 0 || p >= nj || p == j || !done[j]) kids[nk++] = first_joint + j; }
     for (int t = 0; t < nt; t++) if (tag_joint[t] < 0) kids[nk++] = first_tag + t;
+    for (int pi = 0; pi < np; pi++) kids[nk++] = first_piece + pi;
     gl_children(&g.nodes, kids, nk);
     sh_text_append_str(&g.nodes, ",\"extras\":{\"doomName\":");
     sh_asset_json_string(&g.nodes, m->name);
@@ -807,6 +1171,93 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
         sh_asset_json_string(&g.nodes, m->tags[t].parent);
         sh_text_append_str(&g.nodes, "}}");
     }
+    /* breakable pieces (dmodel): transforms + convex hulls */
+    for (int pi = 0; pi < np; pi++) {
+        const sh_export_piece *pc = &m->pieces[pi];
+        char pname[48];
+        float q[4];
+        _snprintf_s(pname, sizeof pname, _TRUNCATE, "piece_%d", pi);
+        gl_node_name(&g, pname);
+        mat3_to_quat(pc->rot, q);
+        tb_vec(&g.nodes, "translation", pc->trans, 3);
+        tb_vec(&g.nodes, "rotation", q, 4);
+        if (piece_mesh[pi] >= 0) tb_printf(&g.nodes, ",\"mesh\":%d", piece_mesh[pi]);
+        tb_printf(&g.nodes, ",\"extras\":{\"doomBreakablePiece\":%d", pi);
+        tb_vec(&g.nodes, "bounds", pc->bounds, 6);
+        sh_text_append_str(&g.nodes, "}}");
+    }
+
+    /* Embed baseColor PNG textures (pages atlas, .bimage albedo, or VMTR) BEFORE inverseBindMatrices. */
+    if (m->prim == 4 && m->uv) {
+        for (int i = 0; i < nmat; i++) {
+            unsigned char *rgba = NULL, *png = NULL;
+            unsigned tw = 0, th = 0;
+            size_t png_len = 0;
+            int own_rgba = 0, sampler = 0;
+            if (has_pages[i]) {
+                rgba = pages[i].rgba; tw = pages[i].w; th = pages[i].h;
+                sampler = 1;
+            } else {
+                char ignore_why[SH_ASSETS_WHY_MAX];
+                if (asset_rgba(SH_ASSET_MATERIAL | flags, mat_names[i], &rgba, &tw, &th, ignore_why, sizeof ignore_why) == 1)
+                    own_rgba = 1;
+            }
+            if (rgba && tw && th) {
+                png = sh_asset_png_encode(rgba, tw, th, 4, &png_len);
+                if (own_rgba) free(rgba);
+                if (png && png_len && g.bin.n + png_len < (1536u * 1024u * 1024u)) {
+                    int bv = gl_view(&g, png, png_len, 0);
+                    if (g.nimgs++) sh_text_append(&g.imgs, ",", 1);
+                    tb_printf(&g.imgs, "{\"bufferView\":%d,\"mimeType\":\"image/png\",\"name\":", bv);
+                    sh_asset_json_string(&g.imgs, mat_names[i]);
+                    sh_text_append(&g.imgs, "}", 1);
+                    if (g.ntexs++) sh_text_append(&g.texs, ",", 1);
+                    if (sampler == 1) g.has_pages_sampler = 1;
+                    tb_printf(&g.texs, "{\"sampler\":%d,\"source\":%d}", sampler, g.nimgs - 1);
+                    mat_tex[i] = g.ntexs - 1;
+                }
+                free(png);
+            }
+        }
+    }
+
+    /* Embed glTF animations BEFORE inverseBindMatrices so IBM remains at the end of bin. */
+    if (m->nanims && m->anims && nj > 0) {
+        for (uint32_t ai = 0; ai < m->nanims; ++ai) {
+            const sh_export_anim *a = &m->anims[ai];
+            if (!a->ntracks || !a->tracks) continue;
+            sh_text_buf ch = { 0 }, sp = { 0 };
+            int nsp = 0;
+            for (uint32_t ti = 0; ti < a->ntracks; ++ti) {
+                const sh_export_anim_track *tr = &a->tracks[ti];
+                if (!tr->nkeys || !tr->times || !tr->values || tr->joint >= (uint32_t)nj) continue;
+                float tmin = tr->times[0], tmax = tr->times[tr->nkeys - 1u];
+                int a_in = gl_accessor(&g, tr->times, tr->nkeys, 5126, "SCALAR", 1, 0, 0, &tmin, &tmax);
+                const char *path_str = tr->path == 0 ? "rotation" : tr->path == 1 ? "scale" : "translation";
+                int comps = tr->path == 0 ? 4 : 3;
+                const char *vtype = tr->path == 0 ? "VEC4" : "VEC3";
+                int a_out = gl_accessor(&g, tr->values, tr->nkeys, 5126, vtype, comps, 0, 0, NULL, NULL);
+                if (nsp++) { sh_text_append(&sp, ",", 1); sh_text_append(&ch, ",", 1); }
+                tb_printf(&sp, "{\"input\":%d,\"interpolation\":\"LINEAR\",\"output\":%d}", a_in, a_out);
+                tb_printf(&ch, "{\"sampler\":%d,\"target\":{\"node\":%d,\"path\":\"%s\"}}",
+                          nsp - 1, first_joint + (int)tr->joint, path_str);
+            }
+            if (nsp && !ch.oom && !sp.oom) {
+                if (g.nanims++) sh_text_append(&g.anims, ",", 1);
+                sh_text_append_str(&g.anims, "{\"name\":");
+                sh_asset_json_string(&g.anims, a->name);
+                sh_text_append_str(&g.anims, ",\"channels\":[");
+                sh_text_append(&g.anims, ch.p, ch.n);
+                sh_text_append_str(&g.anims, "],\"samplers\":[");
+                sh_text_append(&g.anims, sp.p, sp.n);
+                sh_text_append(&g.anims, "]", 1);
+                if (a->additive) sh_text_append_str(&g.anims, ",\"extras\":{\"doomAdditive\":true}");
+                sh_text_append(&g.anims, "}", 1);
+            }
+            free(ch.p); free(sp.p);
+        }
+    }
+
     int a_ibm = -1;
     if (m->skinned) {
         for (int j = 0; j < nj; j++) inverse_bind(world + j * 12, ibm + j * 16);
@@ -816,7 +1267,11 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
         if (g.nmats++) sh_text_append(&g.mats, ",", 1);
         sh_text_append_str(&g.mats, "{\"name\":");
         sh_asset_json_string(&g.mats, mat_names[i]);
-        sh_text_append_str(&g.mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1],\"metallicFactor\":0,\"roughnessFactor\":1}}");
+        if (mat_tex[i] >= 0) {
+            tb_printf(&g.mats, ",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":%d},\"metallicFactor\":0,\"roughnessFactor\":1}}", mat_tex[i]);
+        } else {
+            sh_text_append_str(&g.mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1],\"metallicFactor\":0,\"roughnessFactor\":1}}");
+        }
     }
 
     /* assemble */
@@ -830,6 +1285,13 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
     sh_text_append(&g.js, "]", 1);
     if (g.nmeshes) { sh_text_append_str(&g.js, ",\"meshes\":["); sh_text_append(&g.js, g.meshes.p, g.meshes.n); sh_text_append(&g.js, "]", 1); }
     if (g.nmats) { sh_text_append_str(&g.js, ",\"materials\":["); sh_text_append(&g.js, g.mats.p, g.mats.n); sh_text_append(&g.js, "]", 1); }
+    if (g.ntexs) {
+        sh_text_append_str(&g.js, ",\"textures\":["); sh_text_append(&g.js, g.texs.p, g.texs.n); sh_text_append(&g.js, "]", 1);
+        sh_text_append_str(&g.js, ",\"images\":["); sh_text_append(&g.js, g.imgs.p, g.imgs.n); sh_text_append(&g.js, "]", 1);
+        sh_text_append_str(&g.js, ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}");
+        if (g.has_pages_sampler) sh_text_append_str(&g.js, ",{\"magFilter\":9729,\"minFilter\":9729,\"wrapS\":33071,\"wrapT\":33071}");
+        sh_text_append(&g.js, "]", 1);
+    }
     if (m->skinned) {
         sh_text_append_str(&g.js, ",\"skins\":[{\"name\":");
         sh_asset_json_string(&g.js, m->skeleton[0] ? m->skeleton : m->name);
@@ -837,16 +1299,21 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
         for (int j = 0; j < nj; j++) tb_printf(&g.js, j ? ",%d" : "%d", first_joint + j);
         sh_text_append_str(&g.js, "]}]");
     }
+    if (g.nanims) { sh_text_append_str(&g.js, ",\"animations\":["); sh_text_append(&g.js, g.anims.p, g.anims.n); sh_text_append(&g.js, "]", 1); }
     if (g.nacc) { sh_text_append_str(&g.js, ",\"accessors\":["); sh_text_append(&g.js, g.acc.p, g.acc.n); sh_text_append(&g.js, "]", 1); }
     if (g.nviews) { sh_text_append_str(&g.js, ",\"bufferViews\":["); sh_text_append(&g.js, g.views.p, g.views.n); sh_text_append(&g.js, "]", 1); }
     if (g.bin.n) tb_printf(&g.js, ",\"buffers\":[{\"byteLength\":%zu}]", g.bin.n);
     sh_text_append(&g.js, "}", 1);
     while (!g.js.oom && g.js.n % 4) sh_text_append(&g.js, " ", 1);
-    if (g.js.oom || g.acc.oom || g.views.oom || g.meshes.oom || g.nodes.oom || g.mats.oom || g.bin.oom) goto fail;
+    if (g.js.oom || g.acc.oom || g.views.oom || g.meshes.oom || g.nodes.oom || g.mats.oom || g.imgs.oom || g.texs.oom || g.anims.oom || g.bin.oom) goto fail;
     {
         size_t total = 12 + 8 + g.js.n + (g.bin.n ? 8 + g.bin.n : 0);
-        if (total > 0xFFFFFFFFu) { gl_free(&g); free(mesh_of); free(mat_names); free(kids); free(world); free(done); free(ibm); free(tag_joint);
-                                   return sh_asset_fail(why, why_cap, "This model is too large for one glTF binary file."); }
+        if (total > 0xFFFFFFFFu) {
+            for (int i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
+            gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
+            free(kids); free(world); free(done); free(ibm); free(tag_joint);
+            return sh_asset_fail(why, why_cap, "This model is too large for one glTF binary file.");
+        }
         unsigned char *o = (unsigned char *)malloc(total);
         if (!o) goto fail;
         uint32_t hdr[5] = { 0x46546C67u, 2u, (uint32_t)total, (uint32_t)g.js.n, 0x4E4F534Au };
@@ -859,10 +1326,14 @@ static int build_glb(const sh_export_model *m, unsigned char **out, size_t *out_
         }
         *out = o; *out_len = total;
     }
-    gl_free(&g); free(mesh_of); free(mat_names); free(kids); free(world); free(done); free(ibm); free(tag_joint);
+    for (int i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
+    gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
+    free(kids); free(world); free(done); free(ibm); free(tag_joint);
     return 1;
 fail:
-    gl_free(&g); free(mesh_of); free(mat_names); free(kids); free(world); free(done); free(ibm); free(tag_joint);
+    for (int i = 0; i < nmat; i++) if (has_pages && has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
+    gl_free(&g); free(mesh_of); free(piece_mesh); free(mat_names); free(mat_tex); free(pages); free(has_pages);
+    free(kids); free(world); free(done); free(ibm); free(tag_joint);
     return sh_asset_fail(why, why_cap, "There was not enough memory to write this model.");
 }
 
@@ -882,6 +1353,30 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     sh_text_buf o = {0}, mt = {0};
     char rel[EXPORT_PATH_MAX], file[EXPORT_NAME_MAX];
     const char *mtl_leaf = leaf_of(stem);
+    int tri = m->prim == 4, has_uv = tri && m->uv, has_n = tri && m->nrm;
+
+    /* Pre-resolve any landPageFile (.pages) atlases so OBJ surfaces using them get repacked [0,1]^2 UVs. */
+    char (*mat_names)[256] = (char (*)[256])calloc(m->ns, 256);
+    sh_pages_atlas *pages = (sh_pages_atlas *)calloc(m->ns, sizeof *pages);
+    unsigned char *has_pages = (unsigned char *)calloc(m->ns, 1);
+    uint32_t nmat = 0;
+    if (!mat_names || !pages || !has_pages) {
+        free(mat_names); free(pages); free(has_pages);
+        return sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
+    }
+    for (uint32_t s = 0; s < m->ns; s++) {
+        const char *mat = m->surf[s].material;
+        if (!mat[0]) continue;
+        int seen = 0;
+        for (uint32_t p = 0; p < nmat; p++) if (!strcmp(mat_names[p], mat)) { seen = 1; break; }
+        if (!seen) {
+            strcpy_s(mat_names[nmat], 256, mat);
+            if (has_uv && sh_asset_model_pages_atlas(mat, flags, m->uv, m->nv, m->idx, m->ni, m->surf, m->ns, &pages[nmat]) == 1)
+                has_pages[nmat] = 1;
+            nmat++;
+        }
+    }
+
     tb_printf(&o, "# %s exported by SnapMap+ from DOOM (2016)\n", m->name);
     sh_text_append_str(&o, "mtllib ");
     obj_token(&o, mtl_leaf);
@@ -893,7 +1388,6 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         sh_text_append_str(&o, "v "); tb_float(&o, p[0]); sh_text_append(&o, " ", 1); tb_float(&o, p[2]);
         sh_text_append(&o, " ", 1); tb_float(&o, -p[1]); sh_text_append(&o, "\n", 1);
     }
-    int tri = m->prim == 4, has_uv = tri && m->uv, has_n = tri && m->nrm;
     if (has_uv) for (uint32_t v = 0; v < m->nv; v++) {
         sh_text_append_str(&o, "vt "); tb_float(&o, m->uv[v * 2]); sh_text_append(&o, " ", 1);
         tb_float(&o, 1.0f - m->uv[v * 2 + 1]); sh_text_append(&o, "\n", 1);
@@ -904,11 +1398,48 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         sh_text_append_str(&o, "vn "); tb_float(&o, n[0]); sh_text_append(&o, " ", 1); tb_float(&o, n[2]);
         sh_text_append(&o, " ", 1); tb_float(&o, -n[1]); sh_text_append(&o, "\n", 1);
     }
+    uint32_t next_v = m->nv;
     for (uint32_t s = 0; s < m->ns; s++) {
         const sh_export_surface *sf = &m->surf[s];
         uint32_t first = sf->first, count = sf->count;
         if (m->prim == 0 && !m->ni) { first = 0; count = m->nv; }
         if (!count || (m->ni && (first > m->ni || count > m->ni - first))) continue;
+        int mi = -1;
+        if (sf->material[0]) for (uint32_t p = 0; p < nmat; p++) if (!strcmp(mat_names[p], sf->material)) { mi = (int)p; break; }
+        if (mi >= 0 && has_pages[mi] && tri && m->ni) {
+            pg_mesh pm;
+            if (!pg_remap_surface(m, sf, &pages[mi], &pm)) { o.oom = 1; break; }
+            if (pm.nv && pm.ni) {
+                for (uint32_t v = 0; v < pm.nv; v++) {
+                    const float *p = pm.pos + (size_t)v * 3;
+                    sh_text_append_str(&o, "v "); tb_float(&o, p[0]); sh_text_append(&o, " ", 1); tb_float(&o, p[2]);
+                    sh_text_append(&o, " ", 1); tb_float(&o, -p[1]); sh_text_append(&o, "\n", 1);
+                }
+                for (uint32_t v = 0; v < pm.nv; v++) {
+                    sh_text_append_str(&o, "vt "); tb_float(&o, pm.uv[v * 2]); sh_text_append(&o, " ", 1);
+                    tb_float(&o, 1.0f - pm.uv[v * 2 + 1]); sh_text_append(&o, "\n", 1);
+                }
+                if (has_n) for (uint32_t v = 0; v < pm.nv; v++) {
+                    const float *n = pm.nrm + (size_t)v * 3;
+                    sh_text_append_str(&o, "vn "); tb_float(&o, n[0]); sh_text_append(&o, " ", 1); tb_float(&o, n[2]);
+                    sh_text_append(&o, " ", 1); tb_float(&o, -n[1]); sh_text_append(&o, "\n", 1);
+                }
+                sh_text_append_str(&o, "g "); obj_token(&o, sf->name); sh_text_append(&o, "\n", 1);
+                sh_text_append_str(&o, "usemtl "); obj_token(&o, sf->material); sh_text_append(&o, "\n", 1);
+                for (uint32_t i = 0; i + 3u <= pm.ni; i += 3u) {
+                    sh_text_append_str(&o, "f");
+                    for (unsigned k = 0; k < 3u; k++) {
+                        uint32_t v = next_v + pm.idx[i + k] + 1u;
+                        if (has_n) tb_printf(&o, " %u/%u/%u", v, v, v);
+                        else tb_printf(&o, " %u/%u", v, v);
+                    }
+                    sh_text_append(&o, "\n", 1);
+                }
+                next_v += pm.nv;
+            }
+            pg_mesh_free(&pm);
+            continue;
+        }
         sh_text_append_str(&o, "g "); obj_token(&o, sf->name); sh_text_append(&o, "\n", 1);
         if (sf->material[0]) { sh_text_append_str(&o, "usemtl "); obj_token(&o, sf->material); sh_text_append(&o, "\n", 1); }
         unsigned per = tri ? 3 : m->prim == 1 ? 2 : 1;
@@ -925,19 +1456,23 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
         }
         if (m->prim == 0 && !m->ni) break;
     }
-    /* .mtl: one entry per distinct material, with its albedo when it decodes */
+    /* .mtl: one entry per distinct material, with its albedo (or repacked .pages atlas) when it decodes */
     tb_printf(&mt, "# materials of %s\n", m->name);
-    for (uint32_t s = 0; s < m->ns; s++) {
-        const char *mat = m->surf[s].material;
-        int seen = !mat[0];
-        for (uint32_t p = 0; p < s && !seen; p++) seen = !strcmp(m->surf[p].material, mat);
-        if (seen) continue;
+    for (uint32_t i = 0; i < nmat; i++) {
+        const char *mat = mat_names[i];
         sh_text_append_str(&mt, "\nnewmtl "); obj_token(&mt, mat);
         sh_text_append_str(&mt, "\nKd 0.8 0.8 0.8\nKs 0 0 0\nd 1\nillum 1\n");
         unsigned char *rgba = NULL;
         unsigned w = 0, h = 0;
-        char why[SH_ASSETS_WHY_MAX];
-        if (tri && m->uv && asset_rgba(SH_ASSET_MATERIAL | flags, mat, &rgba, &w, &h, why, sizeof why) == 1) {
+        int own_rgba = 0;
+        if (has_pages[i]) {
+            rgba = pages[i].rgba; w = pages[i].w; h = pages[i].h;
+        } else {
+            char why[SH_ASSETS_WHY_MAX];
+            if (has_uv && asset_rgba(SH_ASSET_MATERIAL | flags, mat, &rgba, &w, &h, why, sizeof why) == 1)
+                own_rgba = 1;
+        }
+        if (rgba && w && h) {
             char tex[EXPORT_NAME_MAX], trel[EXPORT_PATH_MAX];
             _snprintf_s(tex, sizeof tex, _TRUNCATE, "textures/%s.png", mat);
             if (sh_asset_export_safe_relpath(tex, trel, sizeof trel) && put_png(c, trel, rgba, w, h, 4)) {
@@ -945,8 +1480,10 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
                 sh_text_append_str(&mt, "map_Kd "); obj_token(&mt, trel); sh_text_append(&mt, "\n", 1);
             }
         }
-        free(rgba);
+        if (own_rgba) free(rgba);
     }
+    for (uint32_t i = 0; i < nmat; i++) if (has_pages[i]) sh_asset_model_pages_atlas_free(&pages[i]);
+    free(mat_names); free(pages); free(has_pages);
     int ok = !o.oom && !mt.oom;
     if (!ok) sh_asset_fail(c->why, c->why_cap, "There was not enough memory to write this model.");
     if (ok) { _snprintf_s(file, sizeof file, _TRUNCATE, "%s.obj", mtl_leaf); ok = sh_asset_export_safe_relpath(file, rel, sizeof rel) && put_file(c, rel, o.p, o.n); }
@@ -966,7 +1503,7 @@ static int format_allowed(int kind, const char *format)
     int cl = class_of(kind), k = base_kind(kind);
     if (fmt_is(format, "raw")) return 1;
     if (fmt_is(format, "decl")) return cl != CL_VIDEO && k != SH_ASSET_VTONLY;
-    if (fmt_is(format, "glb")) return cl == CL_MODEL;
+    if (fmt_is(format, "glb")) return cl == CL_MODEL || k == SH_ASSET_ANIMATION;
     if (fmt_is(format, "obj")) return cl == CL_MODEL && k != SH_ASSET_SKELETON;
     if (fmt_is(format, "png")) return cl == CL_IMAGE || cl == CL_MEDIA;
     if (fmt_is(format, "channels")) return k == SH_ASSET_MATERIAL || k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE;
@@ -1117,7 +1654,7 @@ static int export_model(xctx *c, int kind, const char *name, const char *format,
     int ok;
     if (fmt_is(format, "obj")) ok = write_obj(c, &m, rel_name, kind_flags(kind));
     else {
-        ok = build_glb(&m, &glb, &len, c->why, c->why_cap);
+        ok = build_glb(&m, kind_flags(kind), &glb, &len, c->why, c->why_cap);
         if (ok) ok = put_named(c, rel_name, glb, len);
         free(glb);
     }

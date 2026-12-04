@@ -552,6 +552,158 @@ static void make_bim(buf *b, unsigned fmt, unsigned w, unsigned h, const unsigne
     for (unsigned k = 0; k < blocks; ++k) b_put(b, block, 8);
 }
 
+static void make_bmodel_vcol(buf *b, const char *material)
+{
+    b_put(b, "\x1b\x4c\x4d\x42", 4); b_be32(b, 0); b_be32(b, 1);
+    b_idstr(b, material); b_be32(b, 0); b_zero(b, 12);
+    b_be32(b, 3); b_be32(b, 3); b_zero(b, 44);
+    float uv[3][2] = { { 0.1f, 0.1f }, { 0.9f, 0.1f }, { 0.1f, 0.9f } };
+    float pos[3][3] = { { 0, 0, 0 }, { 10, 0, 0 }, { 0, 10, 0 } };
+    for (int i = 0; i < 3; ++i) {
+        size_t at = b->n;
+        b_vert(b, pos[i][0], pos[i][1], pos[i][2], uv[i][0], uv[i][1], 0, 0, NULL);
+        b->p[at + 0x1C] = 64; b->p[at + 0x1D] = 128; b->p[at + 0x1E] = 192; b->p[at + 0x1F] = 255;
+    }
+    b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+    b_zero(b, 32); b_zero(b, 24);
+}
+
+static void make_bcm_poly(buf *b)
+{
+    b_put(b, "BCM8", 4); b_zero(b, 52); b_u8(b, 0);
+    b_be32(b, 0); b_be32(b, 1);
+    b_be32(b, 224); b_be32(b, 0); b_zero(b, 24);
+    size_t blob = b->n;
+    b_zero(b, 224);
+    unsigned cnt[9] = { 0, 0, 0, 1, 4, 4, 4, 0, 0 }, off[9] = { 0, 0, 0, 192, 208, 176, 112, 0, 0 };
+    for (int t = 0; t < 9; ++t) {
+        unsigned char *p = b->p + blob + 36 + t * 8;
+        p[0] = (unsigned char)(cnt[t] >> 24); p[1] = (unsigned char)(cnt[t] >> 16); p[2] = (unsigned char)(cnt[t] >> 8); p[3] = (unsigned char)cnt[t];
+        p[4] = (unsigned char)(off[t] >> 24); p[5] = (unsigned char)(off[t] >> 16); p[6] = (unsigned char)(off[t] >> 8); p[7] = (unsigned char)off[t];
+    }
+    float v[4][3] = { { 0, 0, 0 }, { 8, 0, 0 }, { 8, 8, 0 }, { 0, 8, 0 } };
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 4; ++c) {
+            float f = c < 3 ? v[i][c] : 0; unsigned u; memcpy(&u, &f, 4);
+            unsigned char *p = b->p + blob + 112 + i * 16 + c * 4;
+            p[0] = (unsigned char)(u >> 24); p[1] = (unsigned char)(u >> 16); p[2] = (unsigned char)(u >> 8); p[3] = (unsigned char)u;
+        }
+    unsigned e[4][2] = { { 0, 1 }, { 1, 2 }, { 3, 2 }, { 3, 0 } };
+    for (int i = 0; i < 4; ++i) { b_set_be16(b, blob + 176 + i * 4, e[i][0]); b_set_be16(b, blob + 176 + i * 4 + 2, e[i][1]); }
+    b->p[blob + 192 + 12] = 0x01; b->p[blob + 192 + 13] = 4; b_set_be16(b, blob + 192 + 14, 0);
+    unsigned refs[4] = { 0, 1, 0x8002u, 3 };
+    for (int i = 0; i < 4; ++i) b_set_be16(b, blob + 208 + i * 2, refs[i]);
+    b_put(b, "BCM8", 4);
+}
+
+static void make_dmodel_x(buf *b)
+{
+    b_put(b, "\x02\x02\x4d\x44", 4); b_be32(b, 0); b_bef(b, 1.0f);
+    for (int i = 0; i < 6; ++i) b_bef(b, i < 3 ? 0.0f : 11.0f);
+    b_be32(b, 2);
+    for (int p = 0; p < 2; ++p) {
+        size_t at = b->n;
+        b_zero(b, 0x600);
+        static const float tv[4][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        static const unsigned te[6][2] = { { 0, 1 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 3 }, { 2, 3 } };
+        for (int v = 0; v < 4; ++v)
+            for (int k = 0; k < 3; ++k) { unsigned u; memcpy(&u, &tv[v][k], 4); for (int q = 0; q < 4; ++q) b->p[at + 0x80 * k + 4 * v + q] = (unsigned char)(u >> (24 - 8 * q)); }
+        for (int e = 0; e < 6; ++e) { b_set_be16(b, at + 0x540 + 4 * e, te[e][0]); b_set_be16(b, at + 0x542 + 4 * e, te[e][1]); }
+        b->p[at + 0x5C7] = 4; b->p[at + 0x5CB] = 6;
+    }
+    b_be32(b, 2); b_idstr(b, "models/test/boxmat"); b_idstr(b, "models/test/boxmat");
+    b_be32(b, 2);
+    for (int p = 0; p < 2; ++p)
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) b_bef(b, c == r ? 1.0f : (c == 3 && r == 0 ? 10.0f * (float)p : 0.0f));
+    b_be32(b, 1);
+    b_idstr(b, "models/test/boxmat"); b_be32(b, 0); b_be32(b, 2); b_be32(b, 6); b_be32(b, 6);
+    for (int p = 0; p < 2; ++p) {
+        unsigned char j[4] = { (unsigned char)p, (unsigned char)p, (unsigned char)p, (unsigned char)p };
+        b_vert(b, 0, 0, 0, 0, 0, 0, 0, j); b_vert(b, 1, 0, 0, 1, 0, 0, 0, j); b_vert(b, 0, 1, 0, 0, 1, 0, 0, j);
+    }
+    for (int i = 0; i < 6; ++i) b_be16(b, (unsigned)i);
+    b_be32(b, 2);
+    for (int p = 0; p < 2; ++p) { b_idstr(b, "models/test/boxmat"); b_be32(b, 0); b_be32(b, 0); b_be32(b, (unsigned)p * 3); b_be32(b, (unsigned)p * 3 + 2); }
+    b_u8(b, 0);
+}
+
+static void make_md6mesh_blend_x(buf *b)
+{
+    static const unsigned char j0[4] = { 0, 0, 0, 0 };
+    b_put(b, "\x2b\x02\x4d\x4d", 4); b_be32(b, 1); b_be32(b, 2);
+    b_idstr(b, "md6/test/assets/mesh/rig.md6skl");
+    b_zero(b, 24); b_u8(b, 1); b_idstr(b, "");
+    b_be16(b, 2); b_u8(b, 0); b_u8(b, 1);
+    b_zero(b, 24);
+    b_be32(b, 1); b_idstr(b, "openShape");
+    b_bef(b, 0.0f); b_bef(b, 0.0f); b_bef(b, 0.0f);
+    b_bef(b, 10.0f); b_bef(b, 10.0f); b_bef(b, 10.0f);
+    b_bef(b, 0.1f); b_bef(b, 0.1f); b_bef(b, 0.1f);
+    b_be32(b, 1);
+    b_idstr(b, "head"); b_idstr(b, "models/test/skinmat"); b_u8(b, 0);
+    b_be32(b, 1); b_be32(b, 3); b_be32(b, 1); b_zero(b, 24);
+    b_vert(b, 0, 0, 0, 0, 0, 0, 0, j0);
+    b_vert(b, 2, 0, 0, 1, 0, 0, 0, j0);
+    b_vert(b, 0, 2, 0, 0, 1, 0, 0, j0);
+    b_be16(b, 0); b_be16(b, 1); b_be16(b, 2);
+    b_be32(b, 0); b_be32(b, 2); b_be32(b, 0); b_u8(b, 0);   /* jointOffset, jointCount, checksum, morph=0 */
+    b_be32(b, 1);
+    for (int v = 0; v < 3; ++v) { unsigned char rec[8] = { 10, 0, 0, 0, 128, 128, 128, 128 }; b_put(b, rec, 8); }
+    b_be32(b, 1); b_idstr(b, "head"); b_zero(b, 12);
+    b_put(b, "\x2b\x02\x4d\x4d", 4);
+}
+
+static void make_anim_x(buf *b)
+{
+    buf d = { 0 };
+    b_zero(&d, 0x104);
+    unsigned hdr[13] = { 0x104, 0, 3, 30, 1, 0xB8, 0xB8, 0xB0, 0xB6, 0xB6, 0xB6, 0, 0 };
+    for (int i = 0; i < 13; ++i) b_set_be16(&d, 0x0C + i * 2, hdr[i]);
+    b_set_be16(&d, 0x90, 1);
+    unsigned maps[8] = { 0x14, 0x17, 0x17, 0x17, 0x17, 0x17, 0x18, 0x17 };
+    for (int i = 0; i < 8; ++i) b_set_be16(&d, 0x94 + i * 2, maps[i]);
+    d.p[0xA4] = 1; d.p[0xA5] = 1; d.p[0xA6] = 0;
+    d.p[0xA7] = 0;
+    d.p[0xA8] = 1; d.p[0xA9] = 1; d.p[0xAA] = 1;
+    for (int i = 0; i < 3; ++i) b_set_be16(&d, 0xB0 + i * 2, 0x4000);
+    b_set_be16(&d, 0xB8, 0x0C); b_set_be16(&d, 0xBA, 0);
+    size_t base = 0xC0;
+    unsigned fs[19] = { 0x28, 0x28, 0x28, 0x34, 0x34, 0x34, 0x34, 0x40, 0x40, 0x40, 0x40, 0x41, 0, 0, 0, 0, 0x44, 0, 3 };
+    for (int i = 0; i < 19; ++i) b_set_be16(&d, base + i * 2, fs[i]);
+    float first[3] = { 0, 0, 10 }, key[3] = { 0, 0, 20 };
+    for (int i = 0; i < 3; ++i) {
+        unsigned u; memcpy(&u, &first[i], 4);
+        b_set_be16(&d, base + 0x28 + i * 4, u >> 16); b_set_be16(&d, base + 0x28 + i * 4 + 2, u & 0xFFFF);
+        memcpy(&u, &key[i], 4);
+        b_set_be16(&d, base + 0x34 + i * 4, u >> 16); b_set_be16(&d, base + 0x34 + i * 4 + 2, u & 0xFFFF);
+    }
+    d.p[base + 0x40] = 0x20;
+    b_put(b, "\x26\x02\x41\x4d", 4); b_be32(b, 1); b_be32(b, 2);
+    b_idstr(b, "md6/test/assets/mesh/rig.md6skl");
+    b_zero(b, 24); b_be32(b, (unsigned)d.n); b_put(b, d.p, d.n);
+    free(d.p);
+}
+
+static int mock_pages_reader_x(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
+                               int plane, unsigned char *out_tiles, sh_pages_info *out_info)
+{
+    (void)plane;
+    if (!stem || strcmp(stem, "maps/test/mega") != 0) return 0;
+    if (out_info) { out_info->pages_wide = 2u; out_info->num_levels = 2u; }
+    if (!px_py_pairs || !count) return 1;
+    if (level < 0 || level >= 2 || !out_tiles) return -1;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned char *dst = out_tiles + (size_t)i * 128u * 128u * 4u;
+        for (unsigned p = 0; p < 128u * 128u; ++p) {
+            dst[p * 4u + 0] = (unsigned char)(60 + px_py_pairs[i * 2u] * 80);
+            dst[p * 4u + 1] = (unsigned char)(60 + px_py_pairs[i * 2u + 1u] * 80);
+            dst[p * 4u + 2] = 200;
+            dst[p * 4u + 3] = 255;
+        }
+    }
+    return (int)count;
+}
+
 static buf g_lwo, g_mesh, g_skl;
 static const char *LATIN = "{\n\tname \"caf\xE9\"\n}\n";
 static const char *LIGHT = "{\nlightprojectmap\t\"borderClamp uncompressed lights/test_bc4\"\n}\n";
@@ -563,12 +715,19 @@ static void write_model_fixtures(void)
     static const unsigned char BLUE[8] = { 0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0 };
     static const unsigned char GREY[8] = { 200, 10, 0, 0, 0, 0, 0, 0 };
     buf bm = { 0 }, bcm = { 0 }, hollow = { 0 }, img = { 0 }, imgn = { 0 }, bc4 = { 0 };
+    buf vcol = { 0 }, pgm = { 0 }, bcm_poly = { 0 }, dm = { 0 }, blend = { 0 }, anim = { 0 };
     make_bmodel(&g_lwo, "models/test/boxmat", 1, 1);
     make_bmodel(&bm, "models/test/boxmat", 1, 2);
+    make_bmodel_vcol(&vcol, "models/test/boxmat");
+    make_bmodel_vcol(&pgm, "maps/test/mega.decl");
     make_bcm(&bcm);
+    make_bcm_poly(&bcm_poly);
     make_bcm_hollow(&hollow);
+    make_dmodel_x(&dm);
     make_skel(&g_skl);
     make_md6mesh(&g_mesh);
+    make_md6mesh_blend_x(&blend);
+    make_anim_x(&anim);
     make_bim(&img, 10, 8, 8, RED);
     make_bim(&imgn, 10, 8, 8, BLUE);
     make_bim(&bc4, 24, 8, 8, GREY);
@@ -576,15 +735,23 @@ static void write_model_fixtures(void)
     sh_imgpreview_shutdown();
     g_nrows = 0; g_res.n = 0;
     add_row("model", "models/test/box.lwo", g_lwo.p, g_lwo.n);
+    add_row("model", "models/extra/vcol.lwo", vcol.p, vcol.n);
+    add_row("model", "maps/test/pages_tri.bmodel", pgm.p, pgm.n);
+    add_row("discreteAnimation", "models/extra/crate.lwo", dm.p, dm.n);
     add_text("md6Def", "models/test/box.md6", "{\n\tinit {\n\t\tmesh \"md6/test/assets/mesh/rig.md6mesh\"\n\t}\n}\n");
+    add_text("md6Def", "zion/test/blend.md6", "{\n\tinit {\n\t\tmesh \"md6/test/assets/mesh/blend.md6mesh\"\n\t}\n}\n");
     add_row("model", "models/test/empty.lwo", "", 0);
     add_row("model", "maps/test/_combo/floor.bmodel", bm.p, bm.n);
     add_row("cm", "models/test/box.lwo", bcm.p, bcm.n);
+    add_row("cm", "models/test/quad.bcm", bcm_poly.p, bcm_poly.n);
     add_row("cm", "maps/test/hollow_mover.bcm", hollow.p, hollow.n);
     add_row("skeleton", "md6/test/assets/mesh/rig.md6skl", g_skl.p, g_skl.n);
     add_row("baseModel", "md6/test/assets/mesh/rig.md6mesh", g_mesh.p, g_mesh.n);
+    add_row("baseModel", "md6/test/assets/mesh/blend.md6mesh", blend.p, blend.n);
+    add_row("anim", "md6/test/motion/idle.md6anim", anim.p, anim.n);
     add_text("md6Def", "zion/test/rig.md6", MD6DEF);
     add_text("material", "models/test/boxmat", BOXMAT);
+    add_text("material", "maps/test/mega.decl", "{\n\tlandPageFile \"maps/test/mega.pages\"\n}\n");
     add_text("material", "models/test/skinmat", "{\n\tdiffusemap \"textures/test/box\"\n}\n");
     add_text("material", "models/test/vtonly", "{\n\tusevirtualmapping 1\n}\n");
     add_row("image", "textures/test/box", img.p, img.n);
@@ -601,6 +768,7 @@ static void write_model_fixtures(void)
     CHECK(write_file(L"gameresources.resources", "x", 1));
     write_index(L"gameresources.index", &none, 1);
     free(bm.p); free(bcm.p); free(hollow.p); free(img.p); free(imgn.p); free(bc4.p);
+    free(vcol.p); free(pgm.p); free(bcm_poly.p); free(dm.p); free(blend.p); free(anim.p);
 }
 
 /* ===================================================================================== reading exports back */
@@ -863,7 +1031,20 @@ static void check_glb(void)
     CHECK(js != NULL);
     CHECK(has(js, "\"nodes\":[{\"name\":\"models/test/box.lwo\",\"rotation\":[-0.707106781,0,0,0.707106781]"));
     CHECK(has(js, "\"materials\":[{\"name\":\"models/test/boxmat\""));
+    CHECK(has(js, "\"baseColorTexture\":{\"index\":0}") && has(js, "\"images\":[{\"bufferView\":") &&
+          has(js, "\"mimeType\":\"image/png\"") && has(js, "\"textures\":[{\"sampler\":0,\"source\":0}]") &&
+          has(js, "\"samplers\":[{"));
     CHECK(has(js, "\"meshes\":[{\"name\":\"models/test/boxmat\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0,\"mode\":4}]}"));
+    /* Verify the embedded PNG buffer inside bin is a valid 8x8 red PNG. */
+    {
+        const unsigned char *png_at = NULL;
+        for (size_t i = 0; bin && i + 8 <= bl; ++i)
+            if (memcmp(bin + i, "\x89PNG\r\n\x1a\n", 8) == 0) { png_at = bin + i; break; }
+        unsigned pw = 0, ph = 0; int pch = 0;
+        unsigned char *px = png_at ? png_decode(png_at, bl - (size_t)(png_at - bin), &pw, &ph, &pch) : NULL;
+        CHECK(px && pw == 8 && ph == 8 && pch == 4 && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255);
+        free(px);
+    }
     CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
     {
         char want[64];
@@ -919,6 +1100,88 @@ static void check_glb(void)
     o = export_to(SH_ASSET_CLIPMODEL, "maps/test/hollow_mover.bcm", "glb", "single/hollow.glb", 0, &ok);
     CHECK(!ok && has(o, "holds no collision shape") && !out_exists("single/hollow.glb"));
     sh_iface_text_free(o);
+
+    /* Polygon BCM8 exports as solid triangles (mode 4) with normals. */
+    o = export_to(SH_ASSET_CLIPMODEL, "models/test/quad.bcm", "glb", "single/quad_cm.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/quad_cm.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"mode\":4") && has(js, "\"NORMAL\":1"));
+    free(js); free(f);
+
+    /* Vertex-colored .lwo exports COLOR_0. */
+    o = export_to(SH_ASSET_MODEL, "models/extra/vcol.lwo", "glb", "single/vcol.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/vcol.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"COLOR_0\":"));
+    free(js); free(f);
+
+    /* Blend-shape md6Def exports glTF morph targets + weights + targetNames. */
+    o = export_to(SH_ASSET_MODEL, "zion/test/blend.md6", "glb", "single/blend.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/blend.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"targets\":[{\"POSITION\":") && has(js, "\"weights\":[0]") && has(js, "\"targetNames\":[\"openShape\"]"));
+    free(js); free(f);
+
+    /* dmodel exports breakable piece transform nodes + convex hull meshes. */
+    o = export_to(SH_ASSET_MODEL, "models/extra/crate.lwo", "glb", "single/crate.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/crate.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"name\":\"piece_0\"") && has(js, "\"name\":\"piece_1\"") &&
+          has(js, "\"doomBreakablePiece\":1") && has(js, "\"doomCollisionHull\":true"));
+    free(js); free(f);
+
+    /* Standalone SH_ASSET_ANIMATION exports to GLB with glTF animations. */
+    o = export_to(SH_ASSET_ANIMATION, "md6/test/motion/idle.md6anim", "glb", "single/idle_anim.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/idle_anim.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"animations\":[{\"name\":\"md6/test/motion/idle.md6anim\"") &&
+          has(js, "\"path\":\"translation\"") && has(js, "\"path\":\"rotation\""));
+    free(js); free(f);
+
+    /* .pages UV-atlas repacking for GLB & OBJ: boundary-crossing triangle clipped into packed tiles,
+     * every UV finite & inside [0, 1]^2, and repacked atlas PNG embedded (GLB) / written beside MTL (OBJ). */
+    sh_asset_model_set_pages_reader(mock_pages_reader_x);
+    o = export_to(SH_ASSET_BMODEL, "maps/test/pages_tri.bmodel", "glb", "single/pages_tri.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("single/pages_tri.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"baseColorTexture\":{\"index\":0}") && has(js, "\"wrapS\":33071"));
+    free(js); free(f);
+    o = export_to(SH_ASSET_BMODEL, "maps/test/pages_tri.bmodel", "obj", "objpages", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    sh_asset_model_set_pages_reader(NULL);
+    {
+        char *obj = (char *)read_out("objpages/pages_tri.obj", &n);
+        char *mtl = (char *)read_out("objpages/pages_tri.mtl", &n);
+        CHECK(obj && mtl && has(mtl, "map_Kd textures/maps/test/mega.decl.png\n"));
+        /* Verify every vt in the repacked OBJ is finite and inside [0, 1]^2. */
+        int nvt = 0, bad_uv = 0;
+        for (const char *p = obj; p && (p = strstr(p, "\nvt ")) != NULL; p += 4) {
+            float u = 0, v = 0;
+            if (sscanf_s(p + 4, "%f %f", &u, &v) == 2) {
+                nvt++;
+                if (!isfinite(u) || !isfinite(v) || u < -1e-4f || u > 1.0001f || v < -1e-4f || v > 1.0001f) bad_uv++;
+            }
+        }
+        CHECK(nvt >= 9 && bad_uv == 0);
+        unsigned pw = 0, ph = 0; int pch = 0;
+        unsigned char *png = read_out("objpages/textures/maps/test/mega.decl.png", &n);
+        unsigned char *px = png ? png_decode(png, n, &pw, &ph, &pch) : NULL;
+        CHECK(px && pw == 256 && ph == 256 && pch == 4);
+        free(px); free(png); free(obj); free(mtl);
+    }
 }
 
 static void check_obj(void)
@@ -1238,6 +1501,7 @@ static void check_installed(const char *doom)
     CHECK(has(js, "{\"name\":\"righthandindex1\",\"translation\""));
     CHECK(has(js, "{\"name\":\"right_hand\",\"translation\"") && has(js, "\"doomAttachTag\":true,\"joint\":\"righthandindex1\""));
     CHECK(has(js, "{\"name\":\"models/monsters/imp/imp\""));
+    CHECK(has(js, "\"animations\":["));
     {
         /* surface and material names as written */
         unsigned surfaces = 0;
@@ -1311,6 +1575,47 @@ static void check_installed(const char *doom)
     o = export_to(SH_ASSET_CLIPMODEL, LWO, "glb", "doom/turbine_cm.glb", 0, &ok);
     CHECK(ok);
     sh_iface_text_free(o);
+    f = read_out("doom/turbine_cm.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"mode\":4") && has(js, "\"NORMAL\":1"));
+    free(js); free(f);
+
+    /* Standalone animation GLB, cacodemon morph target GLB, SnapMap module VMTR split GLB, and whole-map _world.bmodel GLB. */
+    o = export_to(SH_ASSET_ANIMATION, "md6/characters/monsters/imp/base/motion/combat/leapattack.md6anim", "glb", "doom/leap.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("doom/leap.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"animations\":[") && has(js, "leapattack.md6anim"));
+    printf("installed leapattack.glb: %zu bytes\n", n);
+    free(js); free(f);
+
+    o = export_to(SH_ASSET_MODEL, "zion/characters/monsters/cacodemon/base/cacodemon.md6", "glb", "doom/caco.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("doom/caco.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "\"targets\":[{\"POSITION\":") && has(js, "\"openShape\"") && has(js, "\"animations\":["));
+    printf("installed cacodemon.glb: %zu bytes (morph targets + animations)\n", n);
+    free(js); free(f);
+
+    o = export_to(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/whitecollar/wc_90_incline.bmodel", "glb", "doom/wc90.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("doom/wc90.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && has(js, "textures/whitecollar/wc_panel_3") && !has(js, "mega.decl"));
+    printf("installed wc_90_incline.glb: %zu bytes (VMTR patch split)\n", n);
+    free(js); free(f);
+
+    o = export_to(SH_ASSET_BMODEL, "maps/game/mp/mp_basin/mp_basin/_combo/_world.bmodel", "glb", "doom/mp_basin.glb", 0, &ok);
+    CHECK(ok);
+    sh_iface_text_free(o);
+    f = read_out("doom/mp_basin.glb", &n);
+    js = f ? glb_parse(f, n, &bin, &bl) : NULL;
+    CHECK(js && n > 10000000);
+    printf("installed mp_basin.glb: %zu bytes (whole-map _world.bmodel)\n", n);
+    free(js); free(f);
 
     /* A material, its albedo image, raw and PNG. */
     unsigned w, h;

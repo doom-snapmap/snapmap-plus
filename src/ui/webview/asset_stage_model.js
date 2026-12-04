@@ -21,7 +21,7 @@
   var SPEEDS = ['0.25', '0.5', '1', '1.5', '2'];
   var RAMP_RATES = [4, 16, 32, 64, 80, 128, 192, 256, 384, 512, 768, 1024], RAMP_DEFAULT = 80;
   var BLOOM_VALUES = [0, 1, 5, 8, 10, 20, 32, 50, 80, 100, 128, 200, 300], BLOOM_DEFAULT = 100;
-  var MAX_TEXTURES = 16, TEX_IN_FLIGHT = 2, TEX_SIZE = 256;
+  var MAX_TEXTURES = 64, TEX_IN_FLIGHT = 2, TEX_SIZE = 256;
   var PREVIEW_TRIES = 12, PREVIEW_MS = 250;
   var PICK_RADIUS = 12, CLICK_SLOP = 4;
   var LIST_ROWS = 400, PICKER_HITS = 60;
@@ -288,7 +288,7 @@
     return new Uint32Array(out);
   }
   function glMesh(R, m) {
-    var gl = R.gl, o = {vao: gl.createVertexArray()}, usage = m.skinned ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
+    var gl = R.gl, o = {vao: gl.createVertexArray()}, usage = (m.skinned || (m.pieces && m.pieces.length > 1 && m.pieceIds)) ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
     gl.bindVertexArray(o.vao);
     o.pos = glBuffer(gl, gl.ARRAY_BUFFER, m.pos, usage);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -311,12 +311,21 @@
     return o;
   }
   function glWire(R, w) {
-    var gl = R.gl, o = {vao: gl.createVertexArray(), count: w.edges.length};
+    var gl = R.gl, o = {vao: gl.createVertexArray(), count: w.edges.length, fvao: null, febo: null, fcount: 0};
     gl.bindVertexArray(o.vao);
     o.pos = glBuffer(gl, gl.ARRAY_BUFFER, w.pos, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     o.ebo = glBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, w.edges, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
+    if (w.triangles && w.triangles.length) {
+      o.fvao = gl.createVertexArray();
+      gl.bindVertexArray(o.fvao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, o.pos);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      o.febo = glBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, w.triangles, gl.STATIC_DRAW);
+      o.fcount = w.triangles.length;
+      gl.bindVertexArray(null);
+    }
     return o;
   }
   function glGrid(R, S) {
@@ -481,6 +490,14 @@
       }
     }
     if (R.wire) {
+      if (R.wire.fvao && R.wire.fcount) {
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+        gl.bindVertexArray(R.wire.fvao); gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1);
+        paint(col.coll, 0.25, true);
+        gl.drawElements(gl.TRIANGLES, R.wire.fcount, gl.UNSIGNED_INT, 0);
+        gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND);
+      }
       gl.bindVertexArray(R.wire.vao); gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1);
       paint(col.coll, 1, true);
       gl.drawElements(gl.LINES, R.wire.count, gl.UNSIGNED_INT, 0);
@@ -540,13 +557,16 @@
   function unpackMesh(d) {
     if (d.positions === undefined || !d.vertexCount) return null;
     var m = {points: !!d.points, skinned: !!d.skinned, surfaces: d.surfaces || [], vertexCount: d.vertexCount | 0,
-      pos: f32(d.positions), nrm: b64(d.normals), uv: f32(d.uvs), idx: u32(d.indices)};
+      pos: f32(d.positions), nrm: b64(d.normals), uv: f32(d.uvs), idx: u32(d.indices),
+      pieces: Array.isArray(d.pieces) ? d.pieces : [], pieceIds: d.pieceIds ? u16(d.pieceIds) : null};
     if (m.nrm.length < m.vertexCount * 4) m.nrm = new Uint8Array(m.vertexCount * 4);
     if (m.uv.length < m.vertexCount * 2) m.uv = new Float32Array(m.vertexCount * 2);
     if (m.skinned) {
       m.jnt = u16(d.joints); m.wgt = b64(d.weights);
       m.basePos = new Float32Array(m.pos); m.baseNrm = new Uint8Array(m.nrm);
       if (m.jnt.length < m.vertexCount * 4 || m.wgt.length < m.vertexCount * 4) m.skinned = false;
+    } else if (m.pieces.length > 1 && m.pieceIds && m.pieceIds.length >= m.vertexCount) {
+      m.basePos = new Float32Array(m.pos);
     }
     return m;
   }
@@ -560,7 +580,8 @@
     return rig;
   }
   function unpackWire(w) {
-    return {pos: f32(w.positions), edges: u32(w.edges), vertexCount: w.vertexCount | 0, edgeCount: w.edgeCount | 0, areas: w.areas | 0};
+    return {pos: f32(w.positions), edges: u32(w.edges), triangles: w.triangles ? u32(w.triangles) : null,
+      vertexCount: w.vertexCount | 0, edgeCount: w.edgeCount | 0, triangleCount: w.triangleCount | 0, areas: w.areas | 0};
   }
   function boundsOf(S, d) {
     var b = d.bounds;
@@ -1028,15 +1049,41 @@
   function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
   function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
 
+  function applyExplode(S) {
+    var m = S.mesh;
+    if (!m || !m.basePos || !m.pieceIds || m.pieces.length < 2) return;
+    var b = S.bounds || [0, 0, 0, 0, 0, 0];
+    var cx = (b[0] + b[3]) * 0.5, cy = (b[1] + b[4]) * 0.5, cz = (b[2] + b[5]) * 0.5;
+    var scale = S.view.explode ? 0.55 : 0;
+    var bp = m.basePos, out = m.pos, pid = m.pieceIds, pcs = m.pieces, n = m.vertexCount;
+    for (var v = 0; v < n; v++) {
+      var p = pid[v], v3 = v * 3;
+      if (scale && p < pcs.length && pcs[p].trans) {
+        var tr = pcs[p].trans;
+        out[v3] = bp[v3] + (tr[0] - cx) * scale;
+        out[v3 + 1] = bp[v3 + 1] + (tr[1] - cy) * scale;
+        out[v3 + 2] = bp[v3 + 2] + (tr[2] - cz) * scale;
+      } else {
+        out[v3] = bp[v3]; out[v3 + 1] = bp[v3 + 1]; out[v3 + 2] = bp[v3 + 2];
+      }
+    }
+    if (S.gl && S.gl.mesh) {
+      var gl = S.gl.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, S.gl.mesh.pos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
+    }
+  }
+
   /* ------------------------------------------------------------------ toolbar and transport */
   function toggle(S, key) {
     S.view[key] = !S.view[key];
-    savePref(S.ctx, 'model.' + key, S.view[key]);
+    if (key !== 'explode') savePref(S.ctx, 'model.' + key, S.view[key]);
     setPressed(S.ui['t_' + key], S.view[key]);
     if (key === 'tpose') {
       if (S.view.tpose) { S.playing = false; syncTransport(S); }
       applyPose(S);
     }
+    if (key === 'explode') applyExplode(S);
     if (key === 'coll' && S.view.coll) loadCollision(S);
     markDirty(S);
   }
@@ -1046,6 +1093,7 @@
     function show(key, on) { var b = S.ui['t_' + key]; if (b) b.hidden = !on; }
     show('tex', tri); show('wire', tri);
     show('coll', S.profile !== 'rig' && !!(S.collisionPath || S.collision));
+    show('explode', !!(m && m.pieces && m.pieces.length > 1 && m.pieceIds));
     show('bones', !isSpace && !!S.rig);
     show('tags', !isSpace && S.tags.length > 0);
     show('tpose', !isSpace && !!S.rig && S.clips.length > 0);
@@ -1063,6 +1111,7 @@
     el.appendChild(tog('wire', 'Wireframe', 'Draw the triangle edges over the model'));
     if (S.profile !== 'rig') {
       el.appendChild(tog('coll', 'Collision (cm)', 'Overlay the collision shape the player and demons collide with'));
+      el.appendChild(tog('explode', 'Explode Pieces', 'Spread breakable pieces apart to inspect each piece'));
     }
     if (S.profile !== 'space') {
       el.appendChild(tog('bones', 'Bones', 'Show the skeleton; click a bone to inspect it'));
@@ -1246,6 +1295,7 @@
       rows.push(stat('Surfaces', String(m.surfaces.length) + (d.hiddenSurfaces ? ' (' + d.hiddenSurfaces + ' damage or highlight, hidden)' : '')));
     } else if (m) rows.push(stat('Points', thousands(m.vertexCount)));
     if (S.primaryWire) {
+      if (S.primaryWire.triangleCount) rows.push(stat('Faces', thousands(S.primaryWire.triangleCount)));
       rows.push(stat('Edges', thousands(S.primaryWire.edgeCount)));
       rows.push(stat('Areas', String(S.primaryWire.areas)));
     }
@@ -1253,15 +1303,20 @@
       var b = S.bounds;
       rows.push(stat('Size', num(b[3] - b[0]) + ' x ' + num(b[4] - b[1]) + ' x ' + num(b[5] - b[2]) + ' u', true));
     }
+    if (d.blendShapeCount) rows.push(stat('Blend shapes', String(d.blendShapeCount)));
     if (S.rig) rows.push(stat('Bones', String(S.rig.nj)));
     if (S.tags.length) rows.push(stat('Attach tags', String(S.tags.length)));
-    if (S.collision && S.mesh && d.format === 'dmodel') rows.push(stat('Pieces', String(S.collision.areas)));
+    if (d.format === 'dmodel' && (d.pieceCount || (S.collision && S.mesh)))
+      rows.push(stat('Pieces', String(d.pieceCount || S.collision.areas)));
     else if (S.collisionPath) rows.push(stat('Collision', leaf(S.collisionPath), true));
     if (S.clips.length) rows.push(stat('Clips', thousands(S.clips.length) + (S.missingClips ? ' (' + S.missingClips + ' not in the game files)' : '')));
     if (d.anim) {
       rows.push(stat('Frames', thousands(d.anim.frames) + ' at ' + d.anim.fps + ' fps'));
       rows.push(stat('Length', num(d.anim.duration) + ' s'));
       rows.push(stat('Animated bones', String(d.anim.animatedJoints)));
+      if (d.anim.additive) rows.push(stat('Blend mode', 'Additive'));
+      if (d.anim.rootMotion && d.anim.rootMotion.hasMotion) rows.push(stat('Root motion', num(d.anim.rootMotion.distance) + ' u'));
+      if (d.anim.userChannels) rows.push(stat('User channels', String(d.anim.userChannels)));
     }
     var kids = [h('dl', {cls: 'ab-model-stats'}, [].concat.apply([], rows))];
     if (d.emptyMesh) kids.push(h('p', {cls: 'ab-model-foot-note', text: 'Its mesh holds no geometry; the game uses it for its tags.'}));
@@ -1469,7 +1524,7 @@
     var prof = profileOf(ctx.type);
     return {ctx: ctx, profile: prof, data: null, error: '', loading: true, dead: false, ui: {}, colors: readColors(),
       view: {tex: pref(ctx, 'model.tex', true) !== false, wire: !!pref(ctx, 'model.wire', false),
-        coll: prof !== 'rig' && !!pref(ctx, 'model.coll', false),
+        coll: prof !== 'rig' && !!pref(ctx, 'model.coll', false), explode: false,
         bones: prof !== 'space' && !!pref(ctx, 'model.bones', false),
         tags: prof !== 'space' && !!pref(ctx, 'model.tags', false),
         tpose: prof !== 'space' && !!pref(ctx, 'model.tpose', false)},
