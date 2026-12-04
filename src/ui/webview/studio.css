@@ -224,9 +224,13 @@
   .ab-combo .combo-arrow { height: 26px; box-sizing: border-box; }
   .ab-combo.disabled .ab-combo-input, .ab-combo.disabled .combo-arrow { opacity: 0.55; cursor: default; }
   .ab-combo .combo-list { width: 100%; min-width: 100%; box-sizing: border-box; font-size: 11px; }
+  .ab-combo .combo-opt.disabled { opacity: 0.45; cursor: default; pointer-events: none; }
   .ab-place-row { display: flex; align-items: center; gap: 8px; }
   .ab-place-label { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
   .ab-place-row .ab-combo { flex: 1 1 0; min-width: 0; }
+  .ab-mode-warn { color: var(--warn, #e2a43b); }
+  .ab-picker-action { display: flex; flex-direction: column; gap: 6px; }
+  .ab-picker-action > .btn { width: 100%; justify-content: center; }
   .ab-related-link { display: flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
   .ab-related-link > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
   .ab-stage-preview { position: relative; flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 0; margin: 10px;
@@ -312,6 +316,11 @@
   .ab-model-surf-more { color: var(--muted); font-style: italic; }
   .ab-model-try-btn { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 26px; box-sizing: border-box; }
   .ab-model-picker { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
+  .ab-model-search { width: 100%; box-sizing: border-box; }
+  .ab-model-active-mat { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border2); border-radius: 5px; background: var(--field); }
+  .ab-model-active-name { font-family: Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-model-active-actions { display: flex; gap: 6px; }
+  .ab-model-active-actions > .btn { flex: 1 1 0; justify-content: center; height: 24px; box-sizing: border-box; }
   .ab-model-hits, .ab-model-list { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto;
     border: 1px solid var(--border2); border-radius: 5px; background: var(--field); padding: 2px; }
   .ab-model-hit.btn, .ab-model-item.btn { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 22px; padding: 2px 6px;

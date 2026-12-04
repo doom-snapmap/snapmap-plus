@@ -179,6 +179,8 @@ typedef void  (*add_command_fn)(void *cmdSys, const char *name, void *cb, void *
 typedef void  (*prefab_ctor_fn)(void *self);
 typedef char  (*prefab_populate_fn)(void *self, void *editor, int *outStatus);
 typedef void  (*prefab_dtor_fn)(void *self);
+typedef void  (*refresh_entity_fn)(void *se, void *optional_map);
+typedef void  (*ae_entity_bounds_fn)(void *se, void *tree);
 
 /* Resolved engine state. */
 static const uint8_t      *g_doom_base   = NULL;
@@ -205,6 +207,9 @@ static add_command_fn      g_add_command = NULL;
 static prefab_ctor_fn      g_prefab_ctor     = NULL;
 static prefab_populate_fn  g_prefab_populate = NULL;
 static prefab_dtor_fn      g_prefab_dtor     = NULL;
+static refresh_entity_fn   g_refresh_entity_from_def = NULL;
+static ae_entity_bounds_fn g_entity_bounds_tramp     = NULL;
+static void * const       *g_render_model_mgr_slot   = NULL;
 /* Load-state transitions drive the staged-prefab lifetime check. */
 #define LOAD_STATE_RUNNING    3
 
@@ -1005,6 +1010,17 @@ static int ae_apply_one(int id, const char *patched_text)
      * bypassed the main-thread dispatch. */
     if (applied) {
 #ifndef SH_APPLY_ENGINE_TESTING
+        /* Rebuild live editor visuals (render model, material/VT, skin, light, FX, bounds)
+         * immediately from the updated defsub so Apply to selection does not need a map reload. */
+        if (g_refresh_entity_from_def) {
+            int r_pushed = ae_push_heap_global();
+            __try {
+                g_refresh_entity_from_def((uint8_t *)ent + ENT_VALID_OFF, NULL);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                backend_log("APPLY refresh: live entity refresh faulted (entity saved; reload map to view)");
+            }
+            if (r_pushed) ae_pop_heap();
+        }
         /* Notify the native SnapMap editor that the open map now has unsaved edits so
          * exiting the editor raises the native "Save Changes?" prompt. */
         (void)sh_editor_mark_modified_no_undo();
@@ -2543,6 +2559,113 @@ void sh_apply_engine_nav_decl_rewritten(int id)
     InterlockedExchange(&g_nav_edit_pending, 1);
 }
 
+/* GridEntityBounds(se, tree): VK 0x119ff40 / GL 0x119f170; 15-byte safe prologue.
+ * When an entity's own defsub overrides renderModelInfo.model (e.g. a prop carrying a module or custom
+ * model), use that render model's bounds instead of the inherited sedef's fixed renderInfo.size box. */
+#define AE_ENTITY_BOUNDS_STOLEN   15
+#define AE_SE_MODEL_LEN_OFF       0x1a8
+#define AE_SE_MODEL_PTR_OFF       0x1b0
+#define AE_DEFSUB_TEXT_LEN_OFF    0x138
+#define AE_DEFSUB_TEXT_PTR_OFF    0x140
+#define AE_MODEL_BOUNDS_OFF       0x48
+#define AE_BOUNDS_MGR_LOAD_OFF    0x1b7
+
+static int ae_text_overrides_model(const char *text, int len)
+{
+    int i, depth, in_str, esc;
+    if (!text || len <= 0) return 0;
+    for (i = 0; i + 15 < len; i++) {
+        if (memcmp(text + i, "renderModelInfo", 15) != 0) continue;
+        if (i > 0 && ((text[i - 1] >= 'a' && text[i - 1] <= 'z') ||
+                      (text[i - 1] >= 'A' && text[i - 1] <= 'Z') ||
+                      (text[i - 1] >= '0' && text[i - 1] <= '9') || text[i - 1] == '_')) continue;
+        {
+            int j = i + 15;
+            while (j < len && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n' ||
+                               text[j] == '=' || text[j] == '!')) j++;
+            if (j >= len || text[j] != '{') continue;
+            depth = 1; in_str = 0; esc = 0;
+            for (j++; j < len && depth > 0; j++) {
+                char c = text[j];
+                if (in_str) {
+                    if (esc) esc = 0;
+                    else if (c == '\\') esc = 1;
+                    else if (c == '"') in_str = 0;
+                    continue;
+                }
+                if (c == '"') { in_str = 1; continue; }
+                if (c == '{') { depth++; continue; }
+                if (c == '}') { depth--; continue; }
+                if (depth == 1 && j + 5 < len && memcmp(text + j, "model", 5) == 0) {
+                    int prev_ok = (j == 0) || !((text[j - 1] >= 'a' && text[j - 1] <= 'z') ||
+                                                (text[j - 1] >= 'A' && text[j - 1] <= 'Z') ||
+                                                (text[j - 1] >= '0' && text[j - 1] <= '9') || text[j - 1] == '_');
+                    if (prev_ok) {
+                        int k = j + 5;
+                        while (k < len && (text[k] == ' ' || text[k] == '\t')) k++;
+                        if (k < len && text[k] == '=') return 1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static void ae_entity_bounds_detour(void *se, void *tree)
+{
+    const uint8_t *s = (const uint8_t *)se;
+    void *defsub = NULL, *mgr = NULL, *model = NULL;
+    const char *text = NULL, *mname = NULL;
+    int tlen = 0, mlen = 0;
+    float b[6];
+    if (g_entity_bounds_tramp) g_entity_bounds_tramp(se, tree);
+    if (!s || !g_render_model_mgr_slot) return;
+    if (!sh_read_ptr(s + ENT_CLONE_DEFSUB_OFF, &defsub) || !defsub) return;
+    if (!ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_TEXT_LEN_OFF, &tlen) ||
+        tlen <= 0 || tlen >= AE_DECL_TEXT_CAP) return;
+    if (!sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_TEXT_PTR_OFF, (void **)&text) || !text) return;
+    __try {
+        if (!ae_text_overrides_model(text, tlen)) return;
+        mlen = *(const int *)(s + AE_SE_MODEL_LEN_OFF);
+        mname = *(const char * const *)(s + AE_SE_MODEL_PTR_OFF);
+        if (mlen <= 0 || !mname || !mname[0] || !strcmp(mname, "_empty")) return;
+        mgr = *g_render_model_mgr_slot;
+        if (!mgr) return;
+        {
+            typedef void *(*find_model_fn)(void *, const char *, int);
+            void **vt = *(void ***)mgr;
+            find_model_fn find_fn = vt ? (find_model_fn)vt[2] : NULL;
+            if (!find_fn) return;
+            model = find_fn(mgr, mname, 0);
+        }
+        if (!model) return;
+        memcpy(b, (const uint8_t *)model + AE_MODEL_BOUNDS_OFF, sizeof b);
+        if (_finite(b[0]) && _finite(b[1]) && _finite(b[2]) &&
+            _finite(b[3]) && _finite(b[4]) && _finite(b[5]) &&
+            b[0] < b[3] && b[1] < b[4] && b[2] < b[5] &&
+            (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]) > 0.0f) {
+            memcpy((uint8_t *)se + BODY_BOUNDS_OFF, b, sizeof b);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        /* Leave native bounds untouched on any fault. */
+    }
+}
+
+static void * const *ae_decode_render_model_mgr(const uint8_t *bounds_fn)
+{
+    unsigned char code[17];
+    int32_t disp = 0;
+    if (!bounds_fn || !sh_safe_read(bounds_fn + AE_BOUNDS_MGR_LOAD_OFF, code, sizeof code)) return NULL;
+    /* 48 8B 0D <disp32> (MOV RCX, [rip+disp32]) ; 45 33 C0 (XOR R8D, R8D) ; 48 8B 97 B0 01 00 00 */
+    if (code[0] != 0x48 || code[1] != 0x8B || code[2] != 0x0D ||
+        code[7] != 0x45 || code[8] != 0x33 || code[9] != 0xC0 ||
+        code[10] != 0x48 || code[11] != 0x8B || code[12] != 0x97 ||
+        code[13] != 0xB0 || code[14] != 0x01 || code[15] != 0x00 || code[16] != 0x00) return NULL;
+    memcpy(&disp, code + 3, sizeof disp);
+    return (void * const *)(bounds_fn + AE_BOUNDS_MGR_LOAD_OFF + 7 + (intptr_t)disp);
+}
+
 static void *ae_detour_named(const sig_result *results, size_t n, const char *name,
                              void *detour, size_t stolen, const char *what)
 {
@@ -2581,6 +2704,16 @@ void sh_apply_engine_install_edit_hook(const sig_result *results, size_t n)
         AE_GRAB_FRAME_STOLEN,
         "PREFAB: grab-frame guard SKIPPED -- Create checks the saved file instead and refuses "
         "a missed grab line");
+    {
+        const uint8_t *bfn = (const uint8_t *)sig_addr_by_name(results, n, "GridEntityBounds");
+        g_render_model_mgr_slot = ae_decode_render_model_mgr(bfn);
+        if (g_render_model_mgr_slot) {
+            g_entity_bounds_tramp = (ae_entity_bounds_fn)ae_detour_named(
+                results, n, "GridEntityBounds", (void *)ae_entity_bounds_detour,
+                AE_ENTITY_BOUNDS_STOLEN,
+                "APPLY: overridden-model selection bounds hook SKIPPED");
+        }
+    }
 }
 
 void sh_apply_engine_nav_request_update(void)
@@ -3196,6 +3329,7 @@ int sh_apply_engine_install(const sig_result *results, size_t n, const uint8_t *
     g_add_command  = (add_command_fn)     sig_addr_by_name(results, n, "AddCommand");
     /* Guards an entity edit that turns Static off; without it the edit applies unguarded. */
     g_budget_update = (budget_update_fn)  sig_addr_by_name(results, n, "EditorBudgetUpdate");
+    g_refresh_entity_from_def = (refresh_entity_fn)sig_addr_by_name(results, n, "GridRefreshEntityFromDef");
 
     /* Resolve prefab helpers through signature-first, exact-build fallbacks. */
     if (module_base) {

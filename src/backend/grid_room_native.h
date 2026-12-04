@@ -28,6 +28,9 @@ void sh_grid_native_set_standins(sh_grid_standin_fn standin);
  * exact name), a Grid Room size this adapter makes, a module a mod serves or one already in a private palette; 0
  * when none applies; -1 with no editor palette. Engine thread. */
 int sh_grid_native_module_known(const char *name);
+/* Resolves the 0x98-byte module palette template record for `name` (stock palette, Grid Room variant
+ * or served bundle module), or NULL when unknown or no editor palette is open. Engine thread. */
+void *sh_grid_native_find_module(const char *name);
 /* "maps/modules/<path>.decl" -> "<path>" (the snapModuleInfo name). 1 ok. */
 int sh_grid_module_logical(const char *name,char *out,size_t cap);
 int sh_grid_native_read(void *edit_data,int instance,sh_grid_size *size);

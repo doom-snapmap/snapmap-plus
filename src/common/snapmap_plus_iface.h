@@ -342,6 +342,11 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
 /* text: the prefab file, or its end when tail is 1. out is the view (empty without details).
  * Returns the source: 1 the block, 2 an earlier shape, 0 neither. */
 #define SH_MODULE_PREFAB_META_READ    13
+/* Place one stock or served Blueprint room module by decl path (text = "maps/modules/<path>.decl",
+ * editor_context = active map). Uses native palette allocation + portal cap population and grabs it
+ * under the Blueprint cursor (Space places as one undo step, Esc cancels). 2 accepted (poll STATUS
+ * with seq), -1 unknown/unusable module, -4 not in Blueprint, -7 map changed, 0 refused. */
+#define SH_MODULE_PREFAB_PLACE_MODULE 14
 typedef struct sh_module_prefab_call {
     int         op;
     const char *path;        /* SAVE, MODS_RECORD, META_WRITE, EXPORT: prefab file; IMPORT: prefabs folder */

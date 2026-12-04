@@ -1190,6 +1190,19 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
       "40 53 48 83 EC 20 44 8B 51 0C 48 8B DA 41 83 EA 01 74 2B 41 83 FA 01 74 11 33 C9 48 8B 01 FF 50 38 48 8B C3 48 83 C4 20", 0x1257640u, 0x1256B40u },
     { "EditorBudgetUpdate", /* void(editor): recompute the editor budget; writes the limits-reached byte editor+0x236d0. VK 118b070, GL 118a1d0. */
       "40 55 B8 50 41 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 F0 40 00 00 83 3D ?? ?? ?? ?? 00", 0x118B070u, 0x118A1D0u },
+    /* Live entity refresh, overridden-model selection bounds, and single-module Blueprint placement. */
+    { "GridRefreshEntityFromDef", /* void(idSnapEntityEdit *se, void *optional_map): rebuilds render model, bounds, light/FX and properties from defsub. VK 11a3750, GL 11a2980. */
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 74 24 58 48 8B F2", 0x11A3750u, 0x11A2980u },
+    { "GridEntityBounds", /* void(idSnapEntityEdit *se, void *tree): computes local hover/selection box at se+0x2c4..+0x2d8; +0x1b7 loads idRenderModelManager**. Detoured (15 bytes). VK 119ff40, GL 119f170. */
+      "48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 60 0F 29 74 24 50 48 8B 05", 0x119FF40u, 0x119F170u },
+    { "ModuleAlloc", /* int(editData): allocates a new Blueprint module instance index. VK 11faf90, GL 11fa1b0. */
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 09 E8", 0x11FAF90u, 0x11FA1B0u },
+    { "ModuleSetFromRecord", /* void(editData, int idx, const void *paletteRecord): copies 0x98 template and sizes portal slots. VK 11fcb60, GL 11fbe00. */
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B F1 48 63 FA", 0x11FCB60u, 0x11FBE00u },
+    { "ModulePopulateCaps", /* void(editData, int idx): spawns native portal cap entities for module idx. VK 11face0, GL 11f9f00. */
+      "48 8B C1 44 8B C2 48 8B 09 48 8B D0 48 81 C1 78 07 00 00", 0x11FACE0u, 0x11F9F00u },
+    { "ModulePositionAt", /* void(editor, int idx, float pos[3]): snaps module idx onto grid centered on pos. VK 118a420, GL 1189580. */
+      "48 89 5C 24 20 55 56 57 48 83 EC 70 0F 29 74 24 60", 0x118A420u, 0x1189580u },
     /* The editor's entity type-info cache (idSnapTypeInfoCache, global snap_typeinfo_cache): one default
      * property tree per registered entityDef. modtypeinfo.c detours Get and Lookup and builds trees for missing
      * types with the engine's own calls. */

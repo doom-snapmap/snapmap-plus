@@ -1230,10 +1230,28 @@
       kids.push(list);
     }
     if (m && !m.points && m.idx.length) {
-      kids.push(h('button', {type: 'button', cls: 'btn ab-model-try-btn', 'data-ab-model': 'try', 'aria-expanded': S.picker.open ? 'true' : 'false',
-        title: 'Wrap another material or virtual texture onto this model', text: 'Try Material / VT...',
-        onclick: function () { S.picker.open = !S.picker.open; if (!S.picker.open) S.picker.focus = false; S.ctx.refreshInspector(); }}));
-      if (S.picker.open) kids.push(pickerBlock(S));
+      var hasModal = typeof S.ctx.openMaterialPicker === 'function';
+      function openTry() {
+        if (hasModal) {
+          S.ctx.openMaterialPicker({
+            targetLabel: leaf(S.ctx.path),
+            current: S.override ? S.override.name : '',
+            onPick: function (name) { if (name) tryMaterial(S, name); }
+          });
+        } else {
+          S.picker.open = !S.picker.open;
+          if (!S.picker.open) S.picker.focus = false;
+          S.ctx.refreshInspector();
+        }
+      }
+      if (!S.override) {
+        kids.push(h('button', {type: 'button', cls: 'btn ab-model-try-btn', 'data-ab-model': 'try',
+          'aria-expanded': (!hasModal && S.picker.open) ? 'true' : 'false',
+          title: 'Wrap another material or virtual texture onto this model', text: 'Try Material / VT...',
+          onclick: openTry}));
+      }
+      if (!hasModal && S.picker.open) kids.push(pickerSearchBlock(S));
+      if (S.override) kids.push(overrideControlsBlock(S, openTry));
     }
     var st = S.ctx.getApplyState(), carry = [];
     if (typeof st.skinIndex === 'number' && st.skinIndex >= 0) carry.push('skin ' + st.skinIndex + (st.skinName ? ' (' + st.skinName + ')' : ''));
@@ -1241,48 +1259,65 @@
     if (carry.length) kids.push(h('p', {cls: 'ab-model-foot-note', 'data-ab-model': 'carry', text: 'Apply and Place also write: ' + carry.join('; ') + '.'}));
     return card('Surface & Material', kids, 'ab-model-card ab-model-sandbox');
   }
-  function pickerBlock(S) {
-    var o = S.override, kids = [];
-    var search = h('input', {type: 'search', 'data-ab-model': 'search', placeholder: 'Search materials and textures',
+  function searchBox(inputEl, ctx) {
+    var ico = ctx && typeof ctx.iconSvg === 'function' ? ctx.iconSvg('search') : '';
+    var wrap = h('div', {cls: 'search-field ab-model-search'});
+    if (ico) wrap.innerHTML = ico;
+    wrap.appendChild(inputEl);
+    return wrap;
+  }
+  function pickerSearchBlock(S) {
+    var search = h('input', {type: 'text', 'data-ab-model': 'search', placeholder: 'Filter materials and textures...',
       'aria-label': 'Search materials and textures', value: S.picker.query,
       oninput: function () { S.picker.query = search.value; renderHits(S); },
       onfocus: function () { S.picker.focus = true; },
       onblur: function () { setTimeout(function () { if (search.isConnected !== false && document.activeElement !== search) S.picker.focus = false; }, 0); }});
     S.ui.search = search;
-    kids.push(field('Find', search, 'Cross-platform textures come first; they look the same on PC and consoles.'));
     S.ui.hits = h('div', {cls: 'ab-model-hits', role: 'list'});
-    kids.push(S.ui.hits);
     renderHits(S);
-    if (o) {
-      var modes = [{value: 'vt', label: 'Virtual Mapping (tiles across the model)', disabled: !o.rect},
-                   {value: 'material', label: 'Custom Material (by name, on its own UVs)', disabled: !o.decl}];
-      kids.push(field('Use as', combo(S, 'inspCombos', {
-        attrs: {'data-ab-model': 'mode'}, ariaLabel: 'Use as', title: 'How the material goes on the model',
-        options: modes, value: o.mode,
-        onChange: function (v) { o.mode = v; publishApply(S); markDirty(S); S.ctx.refreshInspector(); }
-      }),
-        o.rectState === 'asking' ? 'Looking up where this texture lives in the virtual texture...'
-          : !o.rect ? 'This texture has no virtual texture rectangle, so it goes on by name.'
-          : !o.decl ? 'SnapMap cannot load this one by name, so it tiles as a virtual texture.' : null));
-      if (o.mode === 'vt') {
-        kids.push(field('Tile every', combo(S, 'inspCombos', {
-          attrs: {'data-ab-model': 'ramp'}, ariaLabel: 'Tile every', title: 'Tile every',
-          options: RAMP_RATES.map(function (r) { return {value: String(r), label: r + ' units'}; }), value: String(o.period),
-          onChange: function (v) { o.period = +v; publishApply(S); markDirty(S); }
-        }), 'Distance between texture repeats on the surface.'));
-        kids.push(field('Bloom mask', combo(S, 'inspCombos', {
-          attrs: {'data-ab-model': 'bloom'}, ariaLabel: 'Bloom mask', title: 'Bloom mask',
-          options: BLOOM_VALUES.map(function (v) { return {value: String(v), label: String(v)}; }), value: String(o.bloom),
-          onChange: function (v) { o.bloom = +v; publishApply(S); }
-        }), 'How emissive the surface is in game. 100 is a good default.'));
-      }
-      S.ui.offset = h('span', {'data-ab-model': 'offset', text: offsetText(o)});
-      kids.push(h('p', {cls: 'ab-description'}, [S.ui.offset,
-        '. Hold Shift and drag on the model to slide the tile. The offset previews alignment only; the game places a virtual texture by world position.']));
-      kids.push(h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'clear', title: 'Put the model\'s own materials back',
-        text: 'Clear', onclick: function () { clearOverride(S); }}));
-    }
     if (S.picker.focus) setTimeout(function () { if (!S.dead && S.ui.search === search && search.focus) search.focus(); }, 0);
+    return h('div', {cls: 'ab-sect ab-model-picker'}, [
+      searchBox(search, S.ctx),
+      h('span', {cls: 'why', text: 'Cross-platform textures come first; they look the same on PC and consoles.'}),
+      S.ui.hits
+    ]);
+  }
+  function overrideControlsBlock(S, onChangePick) {
+    var o = S.override, kids = [];
+    kids.push(h('div', {cls: 'ab-model-active-mat'}, [
+      h('span', {cls: 'ab-model-active-name', title: o.name, text: o.name}),
+      h('div', {cls: 'ab-model-active-actions'}, [
+        h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'try', title: 'Choose another material or virtual texture',
+          text: 'Change...', onclick: onChangePick}),
+        h('button', {type: 'button', cls: 'btn', 'data-ab-model': 'clear', title: 'Put the model\'s own materials back',
+          text: 'Clear', onclick: function () { clearOverride(S); }})
+      ])
+    ]));
+    var modes = [{value: 'vt', label: 'Virtual Mapping (tiles across the model)', disabled: !o.rect},
+                 {value: 'material', label: 'Custom Material (by name, on its own UVs)', disabled: !o.decl}];
+    kids.push(field('Use as', combo(S, 'inspCombos', {
+      attrs: {'data-ab-model': 'mode'}, ariaLabel: 'Use as', title: 'How the material goes on the model',
+      options: modes, value: o.mode,
+      onChange: function (v) { o.mode = v; publishApply(S); markDirty(S); S.ctx.refreshInspector(); }
+    }),
+      o.rectState === 'asking' ? 'Looking up where this texture lives in the virtual texture...'
+        : !o.rect ? 'This texture has no virtual texture rectangle, so it goes on by name.'
+        : !o.decl ? 'SnapMap cannot load this one by name, so it tiles as a virtual texture.' : null));
+    if (o.mode === 'vt') {
+      kids.push(field('Tile every', combo(S, 'inspCombos', {
+        attrs: {'data-ab-model': 'ramp'}, ariaLabel: 'Tile every', title: 'Tile every',
+        options: RAMP_RATES.map(function (r) { return {value: String(r), label: r + ' units'}; }), value: String(o.period),
+        onChange: function (v) { o.period = +v; publishApply(S); markDirty(S); }
+      }), 'Distance between texture repeats on the surface.'));
+      kids.push(field('Bloom mask', combo(S, 'inspCombos', {
+        attrs: {'data-ab-model': 'bloom'}, ariaLabel: 'Bloom mask', title: 'Bloom mask',
+        options: BLOOM_VALUES.map(function (v) { return {value: String(v), label: String(v)}; }), value: String(o.bloom),
+        onChange: function (v) { o.bloom = +v; publishApply(S); }
+      }), 'How emissive the surface is in game. 100 is a good default.'));
+    }
+    S.ui.offset = h('span', {'data-ab-model': 'offset', text: offsetText(o)});
+    kids.push(h('p', {cls: 'ab-description'}, [S.ui.offset,
+      '. Hold Shift and drag on the model to slide the tile. The offset previews alignment only; the game places a virtual texture by world position.']));
     return h('div', {cls: 'ab-sect ab-model-picker'}, kids);
   }
   function itemRows(S) {
@@ -1297,7 +1332,7 @@
     return rows;
   }
   function skeletonCard(S) {
-    var filter = h('input', {type: 'search', 'data-ab-model': 'filter', placeholder: 'Filter bones and tags',
+    var filter = h('input', {type: 'text', 'data-ab-model': 'filter', placeholder: 'Filter bones and tags...',
       'aria-label': 'Filter bones and tags', value: S.filter,
       oninput: function () { S.filter = filter.value; fillList(); }});
     var list = h('div', {cls: 'ab-model-list', role: 'list', 'data-ab-model': 'list'});
@@ -1317,7 +1352,7 @@
       if (!rows.length) list.appendChild(h('p', {cls: 'ab-description', text: 'Nothing matches that filter.'}));
     }
     fillList();
-    var kids = [field('Find', filter, null), list];
+    var kids = [searchBox(filter, S.ctx), list];
     var det = selectionDetail(S);
     if (det) kids.push(det);
     return card('Skeleton & Attach Tags', kids, 'ab-model-card');

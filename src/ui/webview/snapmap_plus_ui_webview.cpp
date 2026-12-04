@@ -157,6 +157,14 @@ static float         g_sound_preview_speed = 1.0f;
 static volatile bool g_pending_sound_session = false;
 static volatile int  g_sound_session_on = 0;
 static int           g_new_entity_result = -1;
+static bool          g_new_entity_wait = false;
+static int           g_new_entity_wait_seq = 0;
+static ULONGLONG     g_new_entity_wait_deadline = 0;
+static std::string   g_new_entity_wait_label;
+static volatile bool g_pending_place_module_asset = false;
+static std::string   g_place_module_asset_name, g_place_module_asset_label;
+static int           g_place_module_asset_result = 0;
+static std::string   g_place_module_asset_message;
 static int           g_load_result = 0;          /* 1 queued for stage/place (not placement confirmed); 0/-1 failure */
 /* Module prefabs (~type idSnapMap) route Load/Place to the backend's module_prefab slot instead of the
  * entity paste; the result arrives over later frames. */
@@ -166,6 +174,7 @@ static int           g_create_module_result = 0;  /* 1 ok; 0 name exists; -1 fai
 static std::string   g_create_module_summary;     /* the view of the block the backend wrote */
 static std::string   g_create_module_message;     /* the backend's text for a refused save */
 static bool          g_load_prefab_modules = false;  /* the last Load/Place read a module prefab */
+static bool          g_module_place_is_asset = false; /* true when g_module_place_seq came from placeModuleAsset */
 static int           g_module_place_seq = 0;      /* placement being followed, 0 = none */
 static std::string   g_load_message;              /* the backend's text for a refused module placement */
 static ULONGLONG     g_module_place_deadline = 0;
@@ -1127,13 +1136,21 @@ static void ui_poll_module_place()
     bool late = GetTickCount64() > g_module_place_deadline;
     if (r == 2 && !late) return;
     if (r == 2) r = 0;
-    std::wstring m = L"{\"kind\":\"loadPrefabResult\",\"result\":"; m += std::to_wstring(r);
-    m += L",\"name\":\""; m += sh_webview_json::escape_wide(g_module_place_name.c_str());
-    m += L"\",\"prefabKind\":\"modules\",\"message\":\""; m += sh_webview_json::escape_wide(msg.c_str()); m += L"\"}";
+    std::wstring m;
+    if (g_module_place_is_asset) {
+        m = L"{\"kind\":\"placeModuleAssetResult\",\"result\":"; m += std::to_wstring(r);
+        m += L",\"label\":\""; m += sh_webview_json::escape_wide(g_module_place_name.c_str());
+        m += L"\",\"message\":\""; m += sh_webview_json::escape_wide(msg.c_str()); m += L"\"}";
+    } else {
+        m = L"{\"kind\":\"loadPrefabResult\",\"result\":"; m += std::to_wstring(r);
+        m += L",\"name\":\""; m += sh_webview_json::escape_wide(g_module_place_name.c_str());
+        m += L"\",\"prefabKind\":\"modules\",\"message\":\""; m += sh_webview_json::escape_wide(msg.c_str()); m += L"\"}";
+    }
     ui_post_json(m.c_str());
     ui_log(("load-prefab: module placement " + std::to_string(g_module_place_seq) + " finished " + std::to_string(r) +
             " (" + msg + ")").c_str());
     g_module_place_seq = 0;
+    g_module_place_is_asset = false;
 }
 /* Tell the page which editor mode is up: Object Mode gates object prefabs, Blueprint
  * gates module prefabs, and in Blueprint the modules selected gate Create (-1 when
@@ -1270,13 +1287,28 @@ static int ui_apply_sync_seh(const sh_apply_item *it, int count, const char *op)
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+static int ui_is_entity_mode_seh()
+{
+    __try {
+        return (g_iface && g_iface->vtbl && g_iface->vtbl->is_entity_mode &&
+                g_iface->vtbl->is_entity_mode(g_iface)) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
 static void ui_apply_new_entity()
 {
     g_new_entity_result = -1;
+    g_new_entity_wait = false;
     if (g_new_entity_json.empty()) return;
     if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->apply_edit) {
         ui_log("new-entity: ABORT (iface/slot missing)");
         return;
+    }
+    if (g_iface->vtbl->is_entity_mode) {
+        if (!ui_is_entity_mode_seh()) {
+            ui_log("new-entity: REFUSED (editor is not in Object mode)");
+            g_new_entity_result = -4;
+            return;
+        }
     }
     /* Native paste requires no hovered entity and an empty selection (a selection can miswire the
      * old-to-new ID mapping); refuse here so the page can explain the gate. */
@@ -1291,10 +1323,85 @@ static void ui_apply_new_entity()
         g_new_entity_result = -3;
         return;
     }
+    sh_prefab_watch watch;
+    bool watched = ui_prefab_watch(&watch) >= 0;
     sh_apply_item it; it.kind = 2; it.id = 0; it.text = g_new_entity_json.c_str();
     g_new_entity_result = ui_apply_edit_seh(&it, 1, "new-entity");
-    ui_logp("new-entity: '%s' staged=%d (kind=2: stage + auto pick-up), %zu bytes",
+    ui_logp("new-entity: '%s' queued=%d (kind=2: stage + auto pick-up), %zu bytes",
                 g_new_entity_label.c_str(), g_new_entity_result, g_new_entity_json.size());
+    if (g_new_entity_result == 1 && watched) {
+        g_new_entity_wait = true;
+        g_new_entity_wait_seq = watch.place_seq;
+        g_new_entity_wait_deadline = GetTickCount64() + 2500;
+        g_new_entity_wait_label = g_new_entity_label;
+    }
+}
+static void ui_poll_new_entity_outcome()
+{
+    if (!g_new_entity_wait) return;
+    sh_prefab_watch watch;
+    std::string reason;
+    ui_prefab_watch(&watch, &reason);
+    bool decided = watch.place_seq != g_new_entity_wait_seq;
+    if (!decided && GetTickCount64() < g_new_entity_wait_deadline) return;
+    g_new_entity_wait = false;
+    const char *placed = !decided ? "unknown"
+                       : watch.place_result == SH_PREFAB_PLACE_QUEUED ? "queued"
+                       : watch.place_result == SH_PREFAB_PLACE_STAGED ? "staged" : "failed";
+    int res = (!decided || watch.place_result == SH_PREFAB_PLACE_QUEUED) ? 1
+            : (watch.place_result == SH_PREFAB_PLACE_STAGED ? 2 : -1);
+    std::wstring m = L"{\"kind\":\"newEntityResult\",\"result\":"; m += std::to_wstring(res);
+    m += L",\"label\":\""; m += sh_webview_json::escape_wide(g_new_entity_wait_label.c_str());
+    m += L"\",\"placed\":\""; m += sh_webview_json::escape_wide(placed);
+    m += L"\",\"reason\":\""; m += sh_webview_json::escape_wide(decided ? reason.c_str() : "");
+    m += L"\"}";
+    ui_post_json(m.c_str());
+    ui_log(("new-entity: '" + g_new_entity_wait_label + "' " + placed +
+            (decided && !reason.empty() ? ": " + reason : "")).c_str());
+}
+static void ui_apply_place_module_asset()
+{
+    g_place_module_asset_result = -1;
+    g_place_module_asset_message.clear();
+    if (g_place_module_asset_name.empty()) return;
+    if (!SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
+        g_place_module_asset_message = "Blueprint module placement is unavailable in this backend.";
+        return;
+    }
+    sh_module_prefab_call st;
+    memset(&st, 0, sizeof st);
+    st.op = SH_MODULE_PREFAB_STATE;
+    if (ui_module_prefab_call(&st) != 1 || !st.map_open || !st.editor_context) {
+        g_place_module_asset_result = -4;
+        g_place_module_asset_message = "Open a SnapMap in Blueprint mode first.";
+        return;
+    }
+    if (!st.blueprint) {
+        g_place_module_asset_result = -4;
+        g_place_module_asset_message = "Switch to Blueprint mode (Tab in the editor) to place as a room module.";
+        return;
+    }
+    std::string msg;
+    sh_module_prefab_call call;
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODULE_PREFAB_PLACE_MODULE;
+    call.editor_context = st.editor_context;
+    call.text = g_place_module_asset_name.c_str();
+    call.text_len = g_place_module_asset_name.size();
+    int r = ui_module_prefab_call(&call, &msg);
+    ui_log(("place-module-asset: '" + g_place_module_asset_name + "' r=" + std::to_string(r) +
+            " seq=" + std::to_string(call.seq) + " (" + msg + ")").c_str());
+    if (r == 2 && call.seq > 0) {
+        g_module_place_seq = call.seq;
+        g_module_place_is_asset = true;
+        g_module_place_deadline = GetTickCount64() + 10000;
+        g_module_place_name = g_place_module_asset_label.empty() ? g_place_module_asset_name : g_place_module_asset_label;
+        g_module_place_folder.clear();
+        g_place_module_asset_result = 2; /* pending: posted by ui_poll_module_place */
+        return;
+    }
+    g_place_module_asset_result = r;
+    g_place_module_asset_message = msg;
 }
 
 /* Sound names are validated by the backend catalog before live playback. */
@@ -1370,6 +1477,7 @@ static void ui_apply_place_module_prefab(const std::string &body)
     }
     if (r == 2 && call.seq > 0) {
         g_module_place_seq = call.seq;
+        g_module_place_is_asset = false;
         g_module_place_deadline = GetTickCount64() + 10000;
         g_module_place_name = g_load_prefab_name;
         g_module_place_folder = g_load_prefab_folder;
@@ -4460,6 +4568,12 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 sh_webview_json::get_string(json, L"json", js); sh_webview_json::get_string(json, L"label", lab);
                 g_new_entity_json = sh_webview_json::to_utf8(js); g_new_entity_label = sh_webview_json::to_utf8(lab);
                 g_pending_new_entity = true;
+            } else if (cmd == L"placeModuleAsset") {
+                std::wstring mn, lab;
+                sh_webview_json::get_string(json, L"moduleName", mn); sh_webview_json::get_string(json, L"label", lab);
+                g_place_module_asset_name = sh_webview_json::to_utf8(mn);
+                g_place_module_asset_label = sh_webview_json::to_utf8(lab);
+                g_pending_place_module_asset = true;
             } else if (cmd == L"soundSession") {
                 int on = 0; sh_webview_json::get_int(json, L"on", &on);
                 g_sound_session_on = on ? 1 : 0;
@@ -4975,6 +5089,8 @@ static void ui_think_loop()
         if (g_pending_create_module) { ui_apply_create_module_prefab(); g_pending_create_module = false; did_create_module = true; }
         if (g_pending_load_prefab)   { ui_apply_load_prefab();   g_pending_load_prefab = false;   did_load_prefab = true; }
         if (g_pending_new_entity)    { ui_apply_new_entity();    g_pending_new_entity = false;    did_new_entity = true; }
+        bool did_place_module_asset = false;
+        if (g_pending_place_module_asset) { ui_apply_place_module_asset(); g_pending_place_module_asset = false; did_place_module_asset = true; }
         /* A finished file picker. Its thread only carried the dialog; everything that touches the
          * backend happens here, on the UI thread, like every other deferred action above. */
         if (InterlockedCompareExchange(&g_pick_done, 0, 0) != 0) ui_finish_pick();
@@ -5073,7 +5189,15 @@ static void ui_think_loop()
         }
         ui_poll_module_place();
         ui_poll_place_outcome();
+        ui_poll_new_entity_outcome();
         ui_poll_prefab_mods();
+        if (did_place_module_asset && g_place_module_asset_result != 2) {
+            std::wstring m = L"{\"kind\":\"placeModuleAssetResult\",\"result\":";
+            m += std::to_wstring(g_place_module_asset_result);
+            m += L",\"label\":\""; m += sh_webview_json::escape_wide(g_place_module_asset_label.c_str());
+            m += L"\",\"message\":\""; m += sh_webview_json::escape_wide(g_place_module_asset_message.c_str()); m += L"\"}";
+            ui_post_json(m.c_str());
+        }
         if (did_sound_preview) {
             std::wstring m = L"{\"kind\":\"soundPreviewResult\",\"playing\":";
             m += (g_sound_preview_result ? L"true" : L"false");
@@ -5082,7 +5206,7 @@ static void ui_think_loop()
             m += L"\",\"reason\":\""; m += sh_webview_json::escape_wide(g_sound_preview_reason.c_str()); m += L"\"}";
             ui_post_json(m.c_str());
         }
-        if (did_new_entity) {
+        if (did_new_entity && !g_new_entity_wait) {
             std::wstring m = L"{\"kind\":\"newEntityResult\",\"result\":"; m += std::to_wstring(g_new_entity_result);
             m += L",\"label\":\""; m += sh_webview_json::escape_wide(g_new_entity_label.c_str()); m += L"\"}";
             ui_post_json(m.c_str());

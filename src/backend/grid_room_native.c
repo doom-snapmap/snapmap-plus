@@ -518,6 +518,17 @@ int sh_grid_native_templates(void (*print)(const char *line))
     }
     return 1;
 }
+void *sh_grid_native_find_module(const char *name)
+{
+    void *palette,*record,*end;
+    if(!name||!*name||!g_editor||!g_find)return NULL;
+    palette=g_editor+0x206c0;
+    end=end_record(palette);
+    record=palette_find(palette,name);
+    if(record&&record!=end)return record;
+    record=find_variant(palette,name);
+    return record&&record!=end?record:NULL;
+}
 void *sh_grid_native_wrapper(const sh_grid_size *size)
 {
     char name[128],message[400];void *record,*wrapper;sh_grid_size stock;

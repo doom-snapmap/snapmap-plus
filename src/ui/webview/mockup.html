@@ -3124,6 +3124,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       onMaterialRect(d);
     } else if (d.kind === 'newEntityResult') {
       if (tlCreatePending && d.label === 'Timeline') tlOnNewEntityResult(d); else onNewEntityResult(d);
+    } else if (d.kind === 'placeModuleAssetResult') {
+      onPlaceModuleAssetResult(d);
     } else if (d.kind === 'soundPreviewResult') {
       onSoundPreviewResult(d);
     } else if (d.kind === 'assetList') {
@@ -3200,10 +3202,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else if (d.kind === 'exportAssetStarted' || d.kind === 'exportAssetProgress' || d.kind === 'exportAssetResult') {
       abExportHostMessage(d);
     } else if (d.kind === 'editorMode') {
+      var prevEm = edMode.known ? (edMode.entityMode + ',' + edMode.blueprint + ',' + edMode.mapOpen) : '';
       edMode = {known: true, entityMode: d.entityMode ? 1 : 0, blueprint: d.blueprint ? 1 : 0,
                 modules: typeof d.modules === 'number' ? d.modules : -1,
                 mapOpen: typeof d.mapOpen === 'number' ? d.mapOpen : -1, context: d.context || 0};
       pfRefreshModeUi(); updateCreateBtn();
+      var nextEm = edMode.entityMode + ',' + edMode.blueprint + ',' + edMode.mapOpen;
+      if (nextEm !== prevEm && typeof abRefreshInspectors === 'function') abRefreshInspectors();
     } else if (d.kind === 'createModulePrefabResult') {
       var cmMeta = pendingCreateMeta; pendingCreateMeta = null;
       if (d.result === 1) {
@@ -5860,6 +5865,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     var m = /^maps\/modules\/palettes\/mega_blessed\/([^\/]+)\/(.+)\.bmodel$/i.exec(path || '');
     return m ? 'maps/modules/' + m[1] + '/' + m[2] + '/_combo/world.bcm' : null;
   }
+  /* Pair palette module geometry with its SnapMap module decl name for Blueprint placement:
+   * maps/modules/palettes/mega_blessed/<family>/<name>.bmodel -> maps/modules/<family>/<name>.decl */
+  function abModuleDecl(path) {
+    var m = /^maps\/modules\/palettes\/mega_blessed\/([^\/]+)\/(.+)\.bmodel$/i.exec(path || '');
+    return m ? 'maps/modules/' + m[1] + '/' + m[2] + '.decl' : null;
+  }
   function abType(id) {
     for (var i = 0; i < AB_TYPES.length; i++) if (AB_TYPES[i].id === id) return AB_TYPES[i];
     return null;
@@ -6264,18 +6275,21 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return document.getElementById('fDisplayname').value || ('entity ' + primaryEid);
   }
   function abCategoryVisible(m, type) {
+    if (m.picker && Array.isArray(m.picker.types) && m.picker.types.indexOf(type) < 0) return false;
     if (m.xplat && type !== 'material') return false;
     return m.matchClass === null || abCarriers(type, '').some(function(opt){
-      return opt.ok && !abApplyDenied(opt.id, m.matchClass);
+      return opt.ok && !opt.blueprintOnly && !abApplyDenied(opt.id, m.matchClass);
     });
   }
   function abUpdateSelection(m) {
-    var cls = m.matches && abHasTarget() ? abTargetClass() : null;
+    var cls = !m.picker && m.matches && abHasTarget() ? abTargetClass() : null;
     var changed = cls !== m.matchClass;
     m.matchClass = cls;
     if (m.sel && !abCategoryVisible(m, m.type)) abForgetPreview(m);
     if (m.mode === 'modal') {
-      document.getElementById('amFor').textContent = abHasTarget() ? 'for ' + abTargetName() : 'No entity selected';
+      document.getElementById('amFor').textContent = m.picker
+        ? (m.picker.badge || '')
+        : (abHasTarget() ? 'for ' + abTargetName() : 'No entity selected');
     }
     /* A new compatibility filter is a new view: folders fall back to opening on their own. */
     if (changed) { m.groups = {}; abSetQuery(m, m.q, true); }
@@ -6286,10 +6300,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (abMounts) abMounts.forEach(abUpdateSelection);
   }
   function abSyncToolbar(m) {
-    var matches = m.el('matches');
-    matches.disabled = !abHasTarget();
+    var matches = m.el('matches'), matchLabel = m.el('matchLabel');
+    var filtersRow = matchLabel && matchLabel.closest ? matchLabel.closest('.ab-filters') : null;
+    if (filtersRow) filtersRow.hidden = !!m.picker;
+    matches.disabled = !!m.picker || !abHasTarget();
     matches.checked = !matches.disabled && m.matches;
-    m.el('matchLabel').title = matches.disabled ? 'Select an entity first to filter by compatibility.'
+    matchLabel.title = matches.disabled ? 'Select an entity first to filter by compatibility.'
       : 'Show assets you can apply to the selected entity.';
     var curSrc = m.xplat ? 'all' : m.source;
     var srcBtn = m.el('srcBtn'), srcMenu = m.el('srcMenu'), xplatItem = m.el('xplat');
@@ -6464,15 +6480,17 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (type === 'model')    return abQualified(AB_KIND_PARTMESH, path) ? []
                                   : [{id:'m', label:'Model', ok:true,
                                       why:'Use this model for the selected entity.'}];
-    /* A module is the one asset that writes TWO fields. Geometry alone renders but you walk
-     * through it -- collision lives in a separate .bcm, at a different path. */
-    if (type === 'module')   return [{id:'mod', label:'Module (solid)', ok:!!abModuleClip(path),
+    /* A module can be used in Object mode (as a solid prop with paired collision or geometry-only)
+     * or placed directly in Blueprint mode as an actual SnapMap room module. */
+    if (type === 'module')   return [{id:'mod', label:'Solid object', ok:!!abModuleClip(path),
                                       why: abModuleClip(path)
-                                        ? 'Use the room and its collision shape together.'
+                                        ? 'Room geometry and collision together (Object mode).'
                                         : 'The collision shape for this room is unavailable.'},
                                      {id:'m', label:'Geometry only', ok:true,
-                                      why:'Just the render model. It will look right and you will walk '
-                                        + 'straight through it.'}];
+                                      why:'Render model only, walk-through (Object mode).'},
+                                     {id:'bp', label:'Module (Blueprint)', ok:!!abModuleDecl(path),
+                                      why:'Actual SnapMap room module with native portals and snapping (Blueprint mode).',
+                                      blueprintOnly:true}];
     if (type === 'bmodel')   return [{id:'m', label:'Model', ok:true,
                                       why:'Use this piece for the visible surface of a room.'}];
     if (type === 'clipmodel')return [{id:'cl', label:'Clip model', ok:true,
@@ -6549,11 +6567,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (Array.isArray(list) && list.length) return list;
     return [{label:'Copy path', text:m.sel, title:'Copy path', icon:'copy'}];
   }
+  function abEdMode() {
+    return typeof edMode !== 'undefined' && edMode ? edMode : {known: false, entityMode: 0, blueprint: 0, modules: -1, mapOpen: -1};
+  }
   /* Target status plus the single-row compact actions in the inspector's sticky footer. */
   function abDefaultFooter(m) {
     if (!m.sel) return '';
+    var em = abEdMode();
     var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
-    var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
+    var isBp = m.type === 'module' && m.carrier === 'bp';
+    var applyOpts = opts.filter(function(opt){ return !opt.blueprintOnly; });
+    var reason = applyOpts.length ? abApplyReason(m) : null;
+    var place = abNewOptions(m.type, m.sel);
+    var placeReason = place ? abPlaceReason(m) : null;
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
     var copyList = abCopyItems(m);
     var copyHtml = '';
@@ -6566,29 +6592,51 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       copyHtml = '<button type="button" class="btn icon icon-button" data-copy="' + abEsc(one.text) + '" title="' + cTitle
         + '" aria-label="' + cTitle + '">' + iconSvg(one.icon || 'copy') + '</button>';
     }
-    var h = '<div class="ab-foot-target">'
-      + '<span class="ab-foot-target-text">' + (opts.length
-        ? (name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected')
-        : 'Reference only: copy its name into your mod.') + '</span></div>'
+    var statusText;
+    if (isBp) {
+      statusText = !em.known ? 'Blueprint mode'
+        : em.mapOpen === 0 ? 'No map open'
+        : em.blueprint ? 'Blueprint mode'
+        : 'Object mode (Tab for Blueprint)';
+    } else if (applyOpts.length) {
+      statusText = em.known && em.blueprint ? 'Blueprint mode (Tab for Object mode)'
+        : name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected';
+    } else {
+      statusText = 'Reference only: copy its name into your mod.';
+    }
+    var h = '<div class="ab-foot-target"><span class="ab-foot-target-text">' + statusText + '</span></div>'
       + '<div class="ab-foot-row">'
       + copyHtml
       + (m.mode === 'tab' ? '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
         + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('upload') + '</button>' : '');
-    if (place || opts.length) {
+    if (isBp) {
+      h += '<span class="tl-tool-sep" aria-hidden="true"></span>'
+        + '<button type="button" class="btn' + (placeReason ? '' : ' primary') + ' ab-foot-primary" data-ab-new="1"'
+        + (placeReason ? ' disabled title="' + abEsc(placeReason) + '"' : ' title="Place this room module under the Blueprint cursor (Space places, Esc cancels)"')
+        + '>' + iconSvg('plus') + '<span>Place in Blueprint</span></button>';
+    } else if (place || applyOpts.length) {
       h += '<span class="tl-tool-sep" aria-hidden="true"></span>';
       var applyLabel = name ? 'Apply to ' + name : 'Apply to selection';
-      if (place && opts.length) {
+      if (place && applyOpts.length) {
+        var mainApply = !reason;
+        var mainDisabled = mainApply ? false : !!placeReason;
+        var allDisabled = !!reason && !!placeReason;
         h += '<div class="ab-split-btn">';
-        if (!reason) {
+        if (mainApply) {
           h += '<button type="button" class="btn primary ab-split-main" data-ab-apply="1" title="' + applyLabel + '"><span>' + applyLabel + '</span></button>';
         } else {
-          h += '<button type="button" class="btn primary ab-split-main" data-ab-new="1">' + iconSvg('plus') + '<span>Place in map</span></button>';
+          h += '<button type="button" class="btn' + (mainDisabled ? '' : ' primary') + ' ab-split-main" data-ab-new="1"'
+            + (mainDisabled ? ' disabled title="' + abEsc(placeReason) + '"' : '') + '>'
+            + iconSvg('plus') + '<span>Place in map</span></button>';
         }
-        h += '<button type="button" class="btn primary icon icon-button ab-split-caret" data-ab-map-menu="1"'
-          + ' title="More map actions" aria-label="More map actions" aria-haspopup="menu" aria-expanded="false">'
+        h += '<button type="button" class="btn' + (allDisabled ? '' : ' primary') + ' icon icon-button ab-split-caret" data-ab-map-menu="1"'
+          + (allDisabled ? ' disabled title="' + abEsc(placeReason || reason) + '"' : ' title="More map actions"')
+          + ' aria-label="More map actions" aria-haspopup="menu" aria-expanded="false">'
           + iconSvg('chevron-down') + '</button></div>';
       } else if (place) {
-        h += '<button type="button" class="btn primary ab-foot-primary" data-ab-new="1">' + iconSvg('plus') + '<span>Place in map</span></button>';
+        h += '<button type="button" class="btn' + (placeReason ? '' : ' primary') + ' ab-foot-primary" data-ab-new="1"'
+          + (placeReason ? ' disabled title="' + abEsc(placeReason) + '"' : '') + '>'
+          + iconSvg('plus') + '<span>Place in map</span></button>';
       } else {
         h += '<button type="button" class="btn' + (reason ? '' : ' primary') + ' ab-foot-primary" data-ab-apply="1"'
           + (reason ? ' disabled title="' + abEsc(reason) + '"' : '') + '><span>' + applyLabel + '</span></button>';
@@ -6771,11 +6819,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* The footer's split primary caret menu: Place in map + Apply to selection. */
   function abMapMenuOpen(m, trigger, focus) {
     if (!m.sel || m.mode !== 'tab') return;
-    var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
+    var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok && !opt.blueprintOnly; });
     var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
+    var placeReason = place ? abPlaceReason(m) : null;
     var name = abHasTarget() ? abTargetName() : '';
     var items = [];
-    if (place) items.push({action:'new', label:'Place in map', title:'Place a new entity using this asset', icon:'plus'});
+    if (place) items.push({action:'new', label:'Place in map',
+      title:placeReason || 'Place a new entity using this asset', icon:'plus', disabled:!!placeReason});
     if (opts.length) items.push({action:'apply', label:name ? 'Apply to ' + name : 'Apply to selection',
       title:reason || (name ? 'Apply to ' + name : 'Apply to selection'), icon:'check', disabled:!!reason});
     if (!items.length) return;
@@ -6951,6 +7001,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       extendContext: function(ctx){
         ctx.paintPreview = function(){ abApplyImage(m); };
         ctx.getMapping = function(){ return abStageMapping(m); };
+        ctx.openMaterialPicker = function(opts){ abOpenMaterialPicker(opts); };
       },
       refreshInspector: function(){ abRenderInsp(m); }
     });
@@ -7151,6 +7202,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (e.target.closest('[data-copy]')) { abCopy(row.path); return; }
       abActivate(m, row);
     });
+    tree.addEventListener('dblclick', function(e){
+      if (!m.picker) return;
+      var target = e.target.closest('[data-row]');
+      if (!target) return;
+      var row = m.rows[Number(target.dataset.row)];
+      if (row && row.kind === 'file') { abSelect(m, row.type, row.path); abPickAsset(m); }
+    });
     tree.addEventListener('keydown', function(e){ abOnKey(m, e); });
     m.el('q').addEventListener('keydown', function(e){ abOnKey(m, e); });
     m.el('insp').addEventListener('focusin', function(e){
@@ -7185,6 +7243,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
       var ap = e.target.closest ? e.target.closest('[data-ab-apply]') : null;
       if (ap && !ap.disabled) { abApply(m); return; }
+      var pk = e.target.closest ? e.target.closest('[data-ab-pick]') : null;
+      if (pk && !pk.disabled) { abPickAsset(m); return; }
       var ne = e.target.closest ? e.target.closest('[data-ab-new]') : null;
       if (ne && !ne.disabled) { abNewEntity(m); return; }
       var au = e.target.closest ? e.target.closest('[data-ab-audition]') : null;
@@ -7212,6 +7272,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abCloseCombos(null);
       var key = combo.getAttribute('data-ab');
       if (key === 'newvariant') { m.variant = String(value); }
+      else if (key === 'moduleuse') {
+        m.carrier = String(value);
+        m.moduleCarrierPinned = true;
+        abRenderInsp(m);
+      }
       else if (key === 'ramp') {
         var rv = String(value);
         m.ramp = /^\d+$/.test(rv) ? +rv : rv;
@@ -7222,6 +7287,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       var opt = e.target && e.target.closest ? e.target.closest('.ab-combo .combo-opt') : null;
       if (opt) {
         e.preventDefault();
+        if (opt.classList.contains('disabled') || opt.getAttribute('aria-disabled') === 'true') return;
         var combo = opt.closest('.ab-combo');
         if (combo) abCommitCombo(combo, opt.getAttribute('data-value'), opt.textContent);
         return;
@@ -7381,7 +7447,23 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return null;
   }
 
+  function abPlaceReason(m) {
+    var em = abEdMode();
+    if (!m || !m.sel) return 'Select an asset first.';
+    if (m.type === 'module' && m.carrier === 'bp') {
+      if (!abModuleDecl(m.sel)) return 'This module cannot be placed in Blueprint mode.';
+      if (em.known && em.mapOpen === 0) return 'Open a SnapMap in Blueprint mode first.';
+      if (em.known && !em.blueprint) return 'Switch to Blueprint mode (Tab in the editor) to place as a room module.';
+      return null;
+    }
+    if (em.known && em.mapOpen === 0) return 'Open a SnapMap in Object mode first.';
+    if (em.known && !em.entityMode) return 'Switch to Object mode (Tab in the editor) to place in map.';
+    return null;
+  }
   function abApplyReason(m) {
+    var em = abEdMode();
+    if (m.type === 'module' && m.carrier === 'bp') return 'Blueprint room modules cannot be applied to an entity.';
+    if (em.known && !em.entityMode) return 'Switch to Object mode (Tab in the editor) to apply to an entity.';
     if (!abHasTarget()) return 'Select an entity on the Entities tab to apply this asset.';
     if (isDirty()) return 'Save or revert your changes in Entity State first, then apply.';
     var denied = abApplyDenied(m.carrier, abTargetClass());
@@ -7963,9 +8045,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       + '<button type="button" class="combo-arrow icon-button" tabindex="-1" aria-label="Show ' + abEsc(ariaLabel) + ' options">'
       + iconSvg('chevron-down') + '</button><div class="combo-list" role="listbox">';
     for (var j = 0; j < options.length; j++) {
-      var o = options[j], active = String(o.value) === cur;
-      h += '<div class="combo-opt' + (active ? ' active' : '') + '" role="option" aria-selected="' + (active ? 'true' : 'false')
-        + '" data-value="' + abEsc(o.value) + '">' + abEsc(o.label) + '</div>';
+      var o = options[j], active = String(o.value) === cur, dis = !!o.disabled;
+      h += '<div class="combo-opt' + (active ? ' active' : '') + (dis ? ' disabled' : '')
+        + '" role="option" aria-selected="' + (active ? 'true' : 'false') + '"'
+        + (dis ? ' aria-disabled="true"' : '')
+        + ' data-value="' + abEsc(o.value) + '">' + abEsc(o.label) + '</div>';
     }
     return h + '</div></div>';
   }
@@ -8012,7 +8096,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        + 'own setting alone.</span></span></label>';
   }
   function abApplyCard(m, opts, reason, inline) {
-    /* In the Workbench drawer, skip Apply to selection when there are no carrier choices or mapping fields to configure. */
+    /* In the Workbench drawer, modules own their unified "Use in map" card, and single-carrier
+     * types with no mapping controls skip this card because the sticky footer carries Apply. */
+    if (!inline && m.type === 'module') return '';
     if (!inline && opts.length <= 1 && m.carrier !== 'vm') return '';
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
     var h = '<section class="ab-card ab-apply"><h3>Apply to selection</h3>'
@@ -8029,8 +8115,28 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     return h + '<button class="btn' + (reason ? '' : ' primary') + '" data-ab-apply="1"' + (reason ? ' disabled' : '') + '>'
       + (m.mode === 'modal' ? 'Apply to entity' : name ? 'Apply to ' + name : 'Apply to selection') + '</button></section>';
   }
+  function abModuleUseCard(m, inline) {
+    var all = abCarriers('module', m.sel);
+    var items = all.map(function(o){ return {value: o.id, label: o.label, disabled: !o.ok}; });
+    var cur = all.some(function(o){ return o.ok && o.id === m.carrier; }) ? m.carrier
+      : (all.find(function(o){ return o.ok; }) || all[0]).id;
+    var active = all.find(function(o){ return o.id === cur; }) || all[0];
+    var placeReason = abPlaceReason(m);
+    var isBp = cur === 'bp';
+    var hint = placeReason || active.why;
+    var h = '<section class="ab-card ab-place ab-module-use"><h3>Use in map</h3>'
+      + '<div class="ab-place-row"><span class="ab-place-label">Use as</span>'
+      + abComboHtml('moduleuse', items, cur, 'Use as') + '</div>'
+      + '<p class="ab-description' + (placeReason ? ' ab-mode-warn' : '') + '">' + abEsc(hint) + '</p>';
+    if (!inline) return h + '</section>';
+    return h + '<button class="btn' + (placeReason ? '' : ' primary') + '" data-ab-new="1"'
+      + (placeReason ? ' disabled title="' + abEsc(placeReason) + '"' : '') + '>'
+      + (isBp ? 'Place in Blueprint' : 'Place in map') + '</button></section>';
+  }
   function abPlaceCard(m, newOpts, primary, inline) {
+    if (m.type === 'module') return abModuleUseCard(m, inline);
     if (!inline && newOpts.length <= 1) return '';
+    var placeReason = abPlaceReason(m);
     var h = '<section class="ab-card ab-place"><h3>Place in map</h3>';
     if (newOpts.length > 1) {
       var cur = newOpts.some(function(o){ return o.id === m.variant; }) ? m.variant : newOpts[0].id;
@@ -8038,8 +8144,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       h += '<div class="ab-place-row"><span class="ab-place-label">Create as</span>'
         + abComboHtml('newvariant', items, cur, 'Create as') + '</div>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
+    if (placeReason && !inline) h += '<p class="ab-description ab-mode-warn">' + abEsc(placeReason) + '</p>';
     if (!inline) return h + '</section>';
-    return h + '<button class="btn' + (primary ? ' primary' : '') + '" data-ab-new="1">Place in map</button></section>';
+    return h + '<button class="btn' + (primary && !placeReason ? ' primary' : '') + '" data-ab-new="1"'
+      + (placeReason ? ' disabled title="' + abEsc(placeReason) + '"' : '') + '>Place in map</button></section>';
+  }
+  function abPickerActionCard(m) {
+    var pk = m.picker;
+    if (!pk) return '';
+    var label = pk.actionLabel || 'Choose';
+    return '<section class="ab-card ab-picker-action">'
+      + '<button type="button" class="btn primary" data-ab-pick="1">' + abEsc(label) + '</button>'
+      + '<p class="ab-description">Tip: double-click any item in the list to pick it immediately.</p>'
+      + '</section>';
   }
   function abRenderInsp(m) {
     var body = m.el('insp');
@@ -8065,15 +8182,30 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       return;
     }
     var t = abType(m.type) || AB_FAVORITES;
+    if (m.picker) {
+      body.innerHTML = abIdentity(m, t) + abPickerActionCard(m) + abReferenceCard(m, t);
+      abApplyImage(m);
+      return;
+    }
     var opts = abCarriers(m.type, m.sel).filter(function(opt){ return opt.ok; });
-    if (!opts.some(function(opt){ return opt.id === m.carrier; })) m.carrier = opts.length ? opts[0].id : '';
-    var reason = opts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
+    if (m.type === 'module') {
+      var em = abEdMode();
+      var validCarrier = opts.some(function(opt){ return opt.id === m.carrier; });
+      if (!validCarrier || (!m.moduleCarrierPinned && em.known)) {
+        var wantBp = em.known && em.blueprint && opts.some(function(opt){ return opt.id === 'bp'; });
+        m.carrier = wantBp ? 'bp' : (opts.find(function(opt){ return !opt.blueprintOnly; }) || opts[0] || {id:''}).id;
+      }
+    } else if (!opts.some(function(opt){ return opt.id === m.carrier; })) {
+      m.carrier = opts.length ? opts[0].id : '';
+    }
+    var applyOpts = opts.filter(function(opt){ return !opt.blueprintOnly; });
+    var reason = applyOpts.length ? abApplyReason(m) : null, place = abNewOptions(m.type, m.sel);
     /* The tab's drawer keeps the settings here and the buttons in its sticky footer. */
     var inline = !m.wb;
     var inlinePlace = !!(m.wb && m.wb.placesOwnCard && m.wb.placesOwnCard());
     body.innerHTML = abIdentity(m, t) + (m.wb ? '<div class="ab-stage-insp" data-ab="stageInsp"></div>' : '')
-      + (opts.length ? abApplyCard(m, opts, reason, inline) : '')
-      + (place && !inlinePlace ? abPlaceCard(m, place, !opts.length || !!reason, inline) : '') + abReferenceCard(m, t)
+      + (applyOpts.length ? abApplyCard(m, applyOpts, reason, inline) : '')
+      + (place && !inlinePlace ? abPlaceCard(m, place, !applyOpts.length || !!reason, inline) : '') + abReferenceCard(m, t)
       + (m.wb ? abRelatedCard(m, abRelatedItems(m)) : '');
     if (m.wb) abRenderFoot(m);
     abApplyImage(m);
@@ -8542,6 +8674,19 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function abNewEntity(m) {
     var opts = abNewOptions(m.type, m.sel);
     if (!opts || !m.sel) return;
+    var placeReason = abPlaceReason(m);
+    if (placeReason) {
+      toast(placeReason, 'warn');
+      return;
+    }
+    if (m.type === 'module' && m.carrier === 'bp') {
+      var modDecl = abModuleDecl(m.sel);
+      if (!modDecl) { toast('This module cannot be placed in Blueprint mode.', 'warn'); return; }
+      var leaf = m.sel.slice(m.sel.lastIndexOf('/') + 1).replace(/\.bmodel$/i, '');
+      post({cmd:'placeModuleAsset', moduleName: modDecl, label: leaf});
+      abNewFromModal = (m.mode === 'modal');
+      return;
+    }
     /* Refuse a visible selection immediately; the host also checks hover and
      * selection before queueing the native paste action. */
     if (editorSelCount > 0) {
@@ -8550,7 +8695,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
     var sel = m.el('newvariant');
     var opt = opts[0];
-    if (sel) for (var i = 0; i < opts.length; i++) if (opts[i].id === sel.value) opt = opts[i];
+    if (sel) for (var i = 0; i < opts.length; i++) if (opts[i].id === (sel.value || m.variant)) opt = opts[i];
     if (m.type === 'material' && m.carrier === 'vm') {
       /* Same shortcut as abApply: a baked cross-platform entry already knows its rect. */
       var xpn = abRectOf(m.sel);
@@ -8574,11 +8719,28 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   /* Wait for host acceptance before feedback or closing; hover can still refuse the request. */
   var abNewFromModal = false;
   function onNewEntityResult(d) {
+    if (d.result === -4) { toast('Switch to Object mode (Tab in the editor) to place this entity', 'warn'); return; }
     if (d.result === -2) { toast('Move the mouse off that entity first -- the editor will not paste while hovering one', 'warn'); return; }
     if (d.result === -3) { toast('Deselect in the 3D view first -- a new entity cannot be pasted over a selection', 'warn'); return; }
+    if (d.result === 2 || d.placed === 'staged') {
+      toast('Copied to editor clipboard (press Ctrl+V in Object mode): ' + (d.reason || d.label || 'editor could not pick it up'), 'warn');
+      return;
+    }
     if (d.result !== 1)  { toast('Could not start the new entity. ' + EDITOR_NOT_ANSWERED, 'err'); return; }
-    toast('Ready to place: ' + d.label, 'ok');
+    toast('Ready to place: ' + d.label + ' (Space/click to place, Esc to cancel)', 'ok');
     if (abNewFromModal) abCloseModal();
+  }
+  function onPlaceModuleAssetResult(d) {
+    if (d.result === 1) {
+      toast('Ready to place in Blueprint: ' + (d.label || 'module') + ' (Space to place, Esc to cancel)', 'ok');
+      if (abNewFromModal) abCloseModal();
+      return;
+    }
+    if (d.result === -4 || d.result === -5 || d.result === -7) {
+      toast(d.message || 'Switch to Blueprint mode (Tab in the editor) to place as a room module.', 'warn');
+      return;
+    }
+    toast(d.message || 'Could not place module in Blueprint.', 'err');
   }
 
   /* The two browser mounts: the Assets tab and the modal. */
@@ -8597,18 +8759,51 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   function assetModalOpen() { return dialogs.isOpen(document.getElementById('assetModal')); }
   var amOverlay = document.getElementById('assetModal');
-  function abOpenModal() {
-    abModalMount.matches = primaryEid >= 0;
+  function abPickAsset(m) {
+    if (!m || !m.picker || !m.sel) return;
+    var cb = m.picker.onPick, sel = m.sel, type = m.type;
+    abCloseModal();
+    if (typeof cb === 'function') cb(sel, type);
+  }
+  function abOpenPicker(opts) {
+    abModalMount.picker = opts || null;
+    var titleEl = document.getElementById('amTitle');
+    if (titleEl) titleEl.textContent = (opts && opts.title) ? opts.title : 'Apply asset';
+    abModalMount.matches = opts ? false : (primaryEid >= 0);
+    if (opts && Array.isArray(opts.types) && opts.types.length === 1) {
+      var only = opts.types[0];
+      abModalMount.open.add(only);
+      abFetchNames(only);
+    }
     abUpdateSelection(abModalMount);
-    document.getElementById('amPath').textContent = abModalMount.sel || 'Nothing selected.';
+    if (opts && opts.current && opts.types && opts.types.length === 1) {
+      abSelect(abModalMount, opts.types[0], opts.current);
+    } else {
+      document.getElementById('amPath').textContent = abModalMount.sel || 'Nothing selected.';
+    }
     dialogs.open(amOverlay, {onEscape: abCloseModal, focus: abModalMount.el('q')});
     queueSplitConstrain();
     abActive = abModalMount;
     abOpenCatalog();
     abSyncSoundSession();   /* the modal is the browser too -- same mode, same one decision */
   }
+  function abOpenMaterialPicker(opts) {
+    opts = opts || {};
+    abOpenPicker({
+      title: 'Try Material / VT',
+      badge: opts.targetLabel ? 'on ' + opts.targetLabel : '',
+      types: ['material'],
+      actionLabel: 'Try on model',
+      current: opts.current || '',
+      onPick: opts.onPick
+    });
+  }
+  function abOpenModal() {
+    abOpenPicker(null);
+  }
   function abCloseModal() {
     dialogs.close(amOverlay);
+    abModalMount.picker = null;
     abForgetPreview(abModalMount);
     abRenderTree(abModalMount); abRenderInsp(abModalMount);
     abActive = abTabMount;

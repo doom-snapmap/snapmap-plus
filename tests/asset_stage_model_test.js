@@ -524,4 +524,20 @@ const modBody = JSON.parse('{' + pageBox.neEditBody('module', 'm', 'maps/modules
   {x: 0, y: 0, z: 0}, {look: {material: 'models/test/blue'}}) + '}');
 assert.equal(modBody.renderModelInfo.customMaterial, 'models/test/blue');
 
+/* Try Material / VT delegates to ctx.openMaterialPicker when supplied by the host, and shows
+ * active material Change.../Clear controls once picked. */
+wb.show({type: 'module', path: 'maps/modules/palettes/mega_blessed/classic/room.bmodel', kind: 9, assetKind: 0x109, source: 'snapmap'});
+let modalOpts = null;
+ctx.openMaterialPicker = (o) => { modalOpts = o; };
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
+  joints: undefined, weights: undefined}));
+const tryBtn = ins('try');
+assert(tryBtn && tryBtn.textContent === 'Try Material / VT...');
+tryBtn.click();
+assert(modalOpts && modalOpts.targetLabel === 'room.bmodel' && typeof modalOpts.onPick === 'function');
+modalOpts.onPick('textures/shop/floor');
+assert(ins('clear'), 'Clear button shown when override active');
+assert.equal(ins('try').textContent, 'Change...');
+wb.unmount();
+
 console.log('asset_stage_model_test: OK');

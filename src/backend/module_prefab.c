@@ -45,6 +45,8 @@
 #define ED_MODE_OFF          0x212b8   /* Module Mode */
 #define ED_STATE_OFF         0x23618   /* 1 Blueprint, 2 Object Mode */
 #define ED_LIMITS_OFF        0x236d0   /* byte: an editor budget is at or over its limit */
+#define ED_CAM_TARGET_OFF    0x268     /* float[3]: editor Blueprint focus target */
+#define ED_PORTAL_DIRTY_OFF  0x20598   /* editor+0x20550+0x48: cleared after adding a module */
 /* Module Mode */
 #define MODE_CURRENT_OFF     0x28      /* substate running: 1 Empty, 2 Selection, 3 Edit, 4 Add */
 #define MODE_SUBSTATE_OFF    0x2c      /* substate requested; the mode update enters it when it differs */
@@ -85,6 +87,10 @@ typedef void  (*commit_fn)(void *editor, void *idstr);
 typedef void *(*idstr_ctor_fn)(void *s, const char *text);
 typedef void  (*idstr_dtor_fn)(void *s);
 typedef void *(*vcall_fn)(void *self);
+typedef int   (*mod_alloc_fn)(void *edit_data);
+typedef void  (*mod_set_record_fn)(void *edit_data, int idx, const void *palette_rec);
+typedef void  (*mod_populate_caps_fn)(void *edit_data, int idx);
+typedef void  (*mod_position_at_fn)(void *editor, int idx, float pos[3]);
 
 static snapmap_ctor_fn g_map_ctor;
 static snapmap_dtor_fn g_map_dtor;
@@ -100,6 +106,10 @@ static world_bounds_fn g_world_bounds;
 static commit_fn       g_commit;
 static idstr_ctor_fn   g_idstr_ctor;
 static idstr_dtor_fn   g_idstr_dtor;
+static mod_alloc_fn         g_mod_alloc;
+static mod_set_record_fn    g_mod_set_record;
+static mod_populate_caps_fn g_mod_populate_caps;
+static mod_position_at_fn   g_mod_position_at;
 static void           *g_deser;
 static sh_run_on_main_fn g_run_on_main;
 
@@ -108,10 +118,10 @@ static int             g_heap_ok;
 static volatile LONG   g_faulted;
 static void * volatile g_editor;        /* last editor seen by the frame tick */
 
-enum { MP_IDLE = 0, MP_INSTALL, MP_SELECT_WAIT, MP_GRAB_WAIT, MP_GRABBED };
+enum { MP_IDLE = 0, MP_INSTALL, MP_INSTALL_MODULE, MP_SELECT_WAIT, MP_GRAB_WAIT, MP_GRABBED };
 
 /* One placement at a time. The phase moves only on the game thread, except
- * IDLE -> INSTALL, which the slot does under the lock. */
+ * IDLE -> INSTALL / INSTALL_MODULE, which the slot does under the lock. */
 static SRWLOCK         g_lock = SRWLOCK_INIT;
 static volatile LONG   g_phase = MP_IDLE;
 static int g_place_context;
@@ -121,6 +131,9 @@ static int             g_status = 0;     /* g_done_seq's outcome */
 static char           *g_status_msg;      /* malloc'd, whole */
 static char           *g_merged;         /* malloc */
 static char           *g_original;       /* HeapAlloc (process heap), the map before the merge */
+static char            g_place_module[SH_MP_NAME_CAP]; /* MP_INSTALL_MODULE: moduleName to spawn natively */
+static float           g_place_floor[3];
+static int             g_place_have_floor;
 static int             g_first, g_added;
 static void           *g_fp_cursor;      /* undo cursor at capture */
 static int             g_fp_records;
@@ -168,6 +181,10 @@ int sh_module_prefab_install(const sig_result *results, size_t count, const uint
     g_commit    = (commit_fn)mp_clean(results, count, "EditorCommitEdit");
     g_idstr_ctor = (idstr_ctor_fn)mp_clean(results, count, "IdStrCtor");
     g_idstr_dtor = (idstr_dtor_fn)mp_clean(results, count, "IdStrDtor");
+    g_mod_alloc         = (mod_alloc_fn)mp_clean(results, count, "ModuleAlloc");
+    g_mod_set_record    = (mod_set_record_fn)mp_clean(results, count, "ModuleSetFromRecord");
+    g_mod_populate_caps = (mod_populate_caps_fn)mp_clean(results, count, "ModulePopulateCaps");
+    g_mod_position_at   = (mod_position_at_fn)mp_clean(results, count, "ModulePositionAt");
     g_deser     = (void *)mp_clean(results, count, "DeserializeFromJson");
     g_redo      = redo_action ? (redo_fn)sh_mp_redo_target((const unsigned char *)redo_action) : NULL;
     sh_apply_engine_get_run_on_main(&g_run_on_main);
@@ -186,6 +203,42 @@ static int mp_ready_place(void)
 {
     return !InterlockedCompareExchange(&g_faulted, 0, 0) && g_map_ctor && g_map_dtor && g_edit_ctor && g_edit_dtor &&
            g_redo && g_select && g_deser && g_run_on_main && g_heap_ok && sh_rawmap_live_serialize_ready();
+}
+
+static int mp_ready_place_module(void)
+{
+    return mp_ready_place() && g_mod_alloc && g_mod_set_record && g_mod_populate_caps && g_mod_position_at;
+}
+
+/* Pre-check before ModulePopulateCaps (FUN_1411f0530): verify the palette record has a wrapper and
+ * moduleInfo whose portal cap tables are non-empty so native Error6("Missing allowed caps...") cannot fire. */
+static int mp_palette_record_caps_ok(const void *rec)
+{
+    const unsigned char *wrapper = NULL, *mod = NULL, *info = NULL, *entries = NULL, *caps = NULL;
+    unsigned int n_entries = 0, i;
+    int cap_num = 0;
+    if (!rec) return 0;
+    if (!sh_read_ptr(rec, (void **)&wrapper) || !wrapper) return 0;
+    if (!sh_read_ptr(wrapper, (void **)&mod) || !mod) return 0;
+    if (!sh_read_ptr(wrapper + 0x80, (void **)&info) || !info) return 0;
+    if (!sh_read_u32(info + 0x1e0, &n_entries)) return 0;
+    if (n_entries > 64u) return 0;
+    if (n_entries > 0) {
+        if (!sh_read_ptr(info + 0x1d8, (void **)&entries) || !entries) return 0;
+        for (i = 0; i < n_entries; i++) {
+            if (!sh_read_ptr(entries + (size_t)i * 0x20 + 0x18, (void **)&caps) || !caps) return 0;
+            if (!sh_read_i32(caps + 0x70, &cap_num) || cap_num < 1) return 0;
+        }
+    }
+    /* Default fallback slot at info+0x1b8 is used whenever portal index >= n_entries. */
+    if (sh_read_ptr(info + 0x1b8 + 0x18, (void **)&caps) && caps) {
+        if (!sh_read_i32(caps + 0x70, &cap_num) || cap_num < 1) return 0;
+    } else if (n_entries == 0) {
+        /* If the module has portals without per-portal entries, default caps must exist. */
+        int n_portals = 0;
+        if (sh_read_i32(mod + 0xf0, &n_portals) && n_portals > 0) return 0;
+    }
+    return 1;
 }
 
 /* ------------------------------------------------------------ guarded reads */
@@ -476,6 +529,78 @@ void sh_module_prefab_tick(void *editor)
     }
     sh_read_i32(ed + ED_STATE_OFF, &state);
     sh_read_i32(ed + ED_MODE_OFF + MODE_CURRENT_OFF, &current);
+    if (phase == MP_INSTALL_MODULE) {
+        unsigned char limits = 0;
+        void *sel = NULL, *rec = NULL;
+        int idx = -1;
+        float target[3] = { 0.0f, 0.0f, 0.0f };
+        sh_process_heap_scope scope;
+        if (!mp_blueprint_idle(ed, NULL)) {
+            mp_release_buffers(); mp_finish(0, "Blueprint mode was busy; nothing was placed");
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        if (mp_undo_cursor(ed) != g_fp_cursor || mp_record_count(ed) != g_fp_records) {
+            mp_release_buffers(); mp_finish(0, "the map changed before the placement; try again");
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        rec = sh_grid_native_find_module(g_place_module);
+        if (!rec || !mp_palette_record_caps_ok(rec) || !sh_read_ptr(ed + ED_SEL_OFF, &sel) || !sel) {
+            mp_release_buffers(); mp_finish(-1, "this module cannot be placed in Blueprint mode");
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        if (g_place_have_floor) {
+            memcpy(target, g_place_floor, sizeof target);
+        } else if (!sh_safe_read(ed + ED_CAM_TARGET_OFF, target, sizeof target)) {
+            target[0] = target[1] = target[2] = 0.0f;
+        }
+        if (!sh_process_heap_enter(&g_heap, &scope)) {
+            mp_release_buffers(); mp_finish(0, "the placement could not be made; nothing was changed");
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        __try {
+            idx = g_mod_alloc(sel);
+            if (idx >= 0) {
+                g_mod_set_record(sel, idx, rec);
+                g_mod_populate_caps(sel, idx);
+                g_mod_position_at(ed, idx, target);
+                *(unsigned char *)(ed + ED_PORTAL_DIRTY_OFF) = 0;
+                if (g_budget) { g_budget(ed); limits = *(unsigned char *)(ed + ED_LIMITS_OFF); }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            InterlockedExchange(&g_faulted, 1);
+            idx = -1;
+        }
+        if (!sh_process_heap_leave(&scope)) { InterlockedExchange(&g_faulted, 1); idx = -1; }
+        if (idx < 0) {
+            mp_release_buffers(); mp_finish(0, "this module could not be placed; nothing was changed");
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        if (limits) {
+            unsigned char again = 0;
+            int back = g_original && mp_install(ed, g_original, why, (int)sizeof why, &again);
+            const char *text;
+            mp_release_buffers();
+            if (back) text = "This module would put the map over the editor's limits; nothing was placed.";
+            else if (g_commit) {
+                mp_commit(ed, "Place Module");
+                text = "This module put the map over the editor's limits and could not be taken back by itself; press Ctrl+Z to undo it.";
+            } else text = "This module put the map over the editor's limits and could not be taken back. Reload the map without saving.";
+            mp_logf("MODPREFAB: single module over limits; map %s", back ? "was put back" : "could not be put back");
+            mp_finish(-5, text);
+            mp_toast(text);
+            InterlockedExchange(&g_phase, MP_IDLE); return;
+        }
+        mp_release_buffers();
+        g_first = idx;
+        g_added = 1;
+        g_grab_cursor = mp_undo_cursor(ed);
+        g_frames = 0;
+        if (!mp_select_placed_scoped(ed)) { mp_keep_unmoved(ed, "placed; select and move it with the Blueprint tools"); return; }
+        mp_request_substate(ed, 2);
+        mp_logf("MODPREFAB: single module '%s' spawned at index %d; grabbing in Blueprint", g_place_module, idx);
+        InterlockedExchange(&g_phase, MP_SELECT_WAIT);
+        return;
+    }
     if (phase == MP_INSTALL) {
         unsigned char limits = 0;
         if (!mp_blueprint_idle(ed, NULL)) {
@@ -599,6 +724,7 @@ typedef struct mp_capture {
     int    op, editor_context;
     int    result;            /* 1 ok or a refusal code */
     const sh_mp_summary *modules;   /* PLACE / CHECK: the prefab's modules, checked on the engine thread */
+    const char *module_name;        /* PLACE_MODULE: single module decl path to verify on the engine thread */
     const sh_modmanifest_list *rows; /* CHECK: the prefab's mod rows, or NULL */
     sh_mp_module_check check;
     int    checked;           /* sh_mp_check_modules' result: missing count, -1 not checked */
@@ -638,9 +764,11 @@ static int mp_capture_main(void *ctx)
     int state = 0, i, n = 0;
     c->result = -1;
     if (!ed) return 0;
-    if (c->op == SH_MODULE_PREFAB_PLACE && (!c->editor_context || c->editor_context != sh_editor_frame_map_context())) {
-        c->result = -7;
-        return 1;
+    if (c->op == SH_MODULE_PREFAB_PLACE || c->op == SH_MODULE_PREFAB_PLACE_MODULE) {
+        if (!c->editor_context || c->editor_context != sh_editor_frame_map_context()) {
+            c->result = -7;
+            return 1;
+        }
     }
     if (c->op == SH_MODULE_PREFAB_CHECK) {
         c->checked = sh_mp_check_modules(c->modules, mp_module_known, (void *)c->rows, &c->check);
@@ -681,6 +809,23 @@ static int mp_capture_main(void *ctx)
                     module = wrapper ? *(unsigned char **)wrapper : NULL;
                     if (!module) c->have_bounds = 0;
                     else g_world_bounds(rec, c->bounds[i], (const float *)(module + MODULE_LOCAL_BOUNDS));
+                }
+            }
+        } else if (c->op == SH_MODULE_PREFAB_PLACE_MODULE) {
+            void *rec = c->module_name ? sh_grid_native_find_module(c->module_name) : NULL;
+            if (!rec || !mp_palette_record_caps_ok(rec)) {
+                c->result = -1;
+                return 0;
+            }
+            if (g_cursor && g_floor) {
+                int xy[2] = { 0, 0 };
+                float out[3] = { 0, 0, 0 };
+                g_cursor(ed + ED_INPUT_OFF, xy);
+                g_floor(ed + ED_MODE_OFF, out, ed, xy);
+                if (out[0] == out[0] && out[1] == out[1] && out[2] == out[2] &&
+                    fabsf(out[0]) < 1e6f && fabsf(out[1]) < 1e6f && fabsf(out[2]) < 1e6f) {
+                    memcpy(c->floor, out, sizeof out);
+                    c->have_floor = 1;
                 }
             }
         } else if (c->modules && !mp_capture_check(c)) {
@@ -870,6 +1015,64 @@ static int mp_place(sh_module_prefab_call *call)
     return 2;
 }
 
+static int mp_place_module(sh_module_prefab_call *call)
+{
+    mp_capture *c;
+    char logical[160];
+    if (!call->text || !call->text[0] || strlen(call->text) >= sizeof g_place_module ||
+        !sh_grid_module_logical(call->text, logical, sizeof logical)) {
+        mp_out(call, "not a Blueprint module path");
+        return -1;
+    }
+    if (InterlockedCompareExchange(&g_phase, 0, 0) != MP_IDLE) {
+        mp_out(call, "a placement is still in progress");
+        return 0;
+    }
+    c = (mp_capture *)calloc(1, sizeof *c);
+    if (!c) return 0;
+    c->op = SH_MODULE_PREFAB_PLACE_MODULE;
+    c->editor_context = call->editor_context;
+    c->module_name = call->text;
+    if (!mp_capture_run(c)) {
+        mp_out(call, "the game did not answer");
+        free(c);
+        return 0;
+    }
+    if (c->result != 1) {
+        int r = (c->result == -7 || c->result == -4 || c->result == -1) ? c->result : 0;
+        mp_out(call, r == -7 ? SH_PREFAB_MAP_CHANGED
+                   : r == -4 ? "switch to Blueprint mode"
+                   : r == -1 ? "this module is not available in the Blueprint palette"
+                             : "finish the Blueprint action first");
+        if (c->json) HeapFree(GetProcessHeap(), 0, c->json);
+        free(c);
+        return r;
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_phase != MP_IDLE) {
+        ReleaseSRWLockExclusive(&g_lock);
+        if (c->json) HeapFree(GetProcessHeap(), 0, c->json);
+        free(c);
+        mp_out(call, "a placement is still in progress");
+        return 0;
+    }
+    g_place_context = call->editor_context;
+    g_merged = NULL;
+    g_original = c->json;
+    strncpy_s(g_place_module, sizeof g_place_module, call->text, _TRUNCATE);
+    memcpy(g_place_floor, c->floor, sizeof g_place_floor);
+    g_place_have_floor = c->have_floor;
+    g_fp_cursor = c->undo_cursor;
+    g_fp_records = c->records;
+    call->seq = ++g_seq;
+    InterlockedExchange(&g_phase, MP_INSTALL_MODULE);
+    ReleaseSRWLockExclusive(&g_lock);
+    mp_logf("MODPREFAB: single module placement %d staged for '%s'", call->seq, g_place_module);
+    free(c);
+    mp_out(call, "staged");
+    return 2;
+}
+
 /* The Prefabs tab's pre-Load check: the same module check, nothing placed. */
 static int mp_check(sh_module_prefab_call *call)
 {
@@ -936,6 +1139,10 @@ int sh_module_prefab_slot(struct sh_iface *self, sh_module_prefab_call *call)
         if (sh_feature_refusal(SH_FEATURE_PREFABS, refusal, sizeof refusal)) { mp_out(call, refusal); return 0; }
         if (!mp_ready_place()) { mp_out(call, MP_UNAVAILABLE); return 0; }
         return mp_place(call);
+    case SH_MODULE_PREFAB_PLACE_MODULE:
+        if (sh_feature_refusal(SH_FEATURE_PREFABS, refusal, sizeof refusal)) { mp_out(call, refusal); return 0; }
+        if (!mp_ready_place_module()) { mp_out(call, MP_UNAVAILABLE); return 0; }
+        return mp_place_module(call);
     case SH_MODULE_PREFAB_CHECK:
         return mp_check(call);
     case SH_MODULE_PREFAB_MODS_RECORD:

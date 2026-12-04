@@ -817,5 +817,48 @@ details = inspect(tab, 'model', 'models/particles/spark.lwo');
 assert(!/data-ab-apply|data-ab-new/.test(details) && details.includes('particles draw'));
 assert(/data-ab-new/.test(inspect(tab, 'model', 'models/crate.lwo')));
 
+/* ---- Modules: Use in map card (Solid object / Geometry only / Module in Blueprint) + edMode gating ---- */
+const modPath = 'maps/modules/palettes/mega_blessed/hell/room.bmodel';
+assert.equal(sandbox.abModuleDecl(modPath), 'maps/modules/hell/room.decl');
+assert.equal(sandbox.abModuleDecl('geometry/room.bmodel'), null);
+sandbox.edMode = {known: true, entityMode: 1, blueprint: 0, modules: 0, mapOpen: 1};
+tab.moduleCarrierPinned = false;
+details = inspect(tab, 'module', modPath);
+assert.equal(tab.carrier, 'mod');
+assert(details.includes('<h3>Use in map</h3>'), 'module inspector shows Use in map');
+assert(details.includes('Solid object') && details.includes('Geometry only') && details.includes('Module (Blueprint)'));
+assert(!details.includes('<h3>Apply to selection</h3>'), 'module workbench suppresses redundant Apply card');
+assert(details.includes('data-ab-new="1"') && !/data-ab-new="1"[^>]*disabled/.test(details), 'Place in map active in Object mode');
+/* Switch to Blueprint mode: default shifts to Blueprint room module and enables Place in Blueprint. */
+sandbox.edMode = {known: true, entityMode: 0, blueprint: 1, modules: 0, mapOpen: 1};
+details = inspect(tab, 'module', modPath);
+assert.equal(tab.carrier, 'bp');
+assert(details.includes('Place in Blueprint') && !/data-ab-new="1"[^>]*disabled/.test(details));
+drain(); sandbox.abNewEntity(tab);
+assert(drain().some(m => m.cmd === 'placeModuleAsset' && m.moduleName === 'maps/modules/hell/room.decl'),
+  'Place in Blueprint posts placeModuleAsset');
+/* Pin Solid object while in Blueprint mode -> primary button disables and explains Object mode is required. */
+tab.carrier = 'mod'; tab.moduleCarrierPinned = true;
+details = inspect(tab, 'module', modPath);
+assert(/data-ab-new="1"[^>]*disabled/.test(details) && details.includes('Switch to Object mode'));
+/* Pin Blueprint while in Object mode -> Place in Blueprint disables and explains Blueprint mode is required. */
+tab.carrier = 'bp'; tab.moduleCarrierPinned = true;
+sandbox.edMode = {known: true, entityMode: 1, blueprint: 0, modules: 0, mapOpen: 1};
+details = inspect(tab, 'module', modPath);
+assert(details.includes('Place in Blueprint') && /data-ab-new="1"[^>]*disabled/.test(details) && details.includes('Switch to Blueprint mode'));
+/* Reset edMode and test generalized Material Picker modal (abOpenMaterialPicker). */
+sandbox.edMode = {known: false, entityMode: 0, blueprint: 0, modules: -1, mapOpen: -1};
+let pickedMat = null;
+sandbox.abOpenMaterialPicker({targetLabel: 'room.bmodel', onPick: (p) => { pickedMat = p; }});
+assert.equal(sandbox.assetModalOpen(), true);
+assert.equal(doc.getElementById('amTitle').textContent, 'Try Material / VT');
+assert.equal(doc.getElementById('amFor').textContent, 'on room.bmodel');
+assert.deepEqual(categories(modal), ['pinned', 'material']);
+inspect(modal, 'material', 'textures/shop/floor');
+assert(inspector(modal).includes('data-ab-pick="1"') && inspector(modal).includes('Try on model'));
+press(modal, '[data-ab-pick]');
+assert.equal(pickedMat, 'textures/shop/floor');
+assert.equal(sandbox.assetModalOpen(), false);
+
 if (failures) process.exit(1);
 console.log('asset browser tests passed');
