@@ -878,6 +878,18 @@
         return rowHtml({key: k, label: k, value: v, own: (info.own || {})[k] !== undefined,
           base: showBase ? info.baseline.effective[k] : undefined, color: COLOR_KEY.test(k) && Array.isArray(v)}, showBase);
       }).join('') + '</details></section>';
+    if (info.blocks) {
+      Object.keys(info.blocks).forEach(function (blk) {
+        if (blk.toLowerCase() === 'renderparms') return;
+        var bp = info.blocks[blk] || {}, bkeys = Object.keys(bp), obp = (info.ownBlocks && info.ownBlocks[blk]) || {};
+        if (!bkeys.length) return;
+        h += '<section class="ab-card ab-env-card"><h3>' + esc(blk) + '</h3>'
+          + bkeys.map(function (k) {
+            return rowHtml({key: blk + '.' + k, label: k, value: bp[k], own: obp[k] !== undefined,
+              color: COLOR_KEY.test(k) && Array.isArray(bp[k])}, false);
+          }).join('') + '</section>';
+      });
+    }
     h += declCard(ctx, st);
     el.innerHTML = h;
   }
@@ -1037,7 +1049,8 @@
       g.imageSmoothingEnabled = false;
       var dw = ck.w * scale, dh = ck.h * scale;
       g.drawImage(ck.canvas, Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
-      label(g, ck.data.name + '  ' + ck.data.width + ' x ' + ck.data.height + '  ' + ck.data.format, 8, 8, false);
+      label(g, ck.data.name + '  ' + ck.data.width + ' x ' + ck.data.height + '  ' + ck.data.format
+        + (ck.data.cubemap ? '  cubemap' : ''), 8, 8, false);
       lightWave(st, t, f);
       return;
     }
@@ -1132,7 +1145,7 @@
   function lightFacts(st) {
     var i = st.info, rows = [];
     if (!i) return '';
-    function img(m) { return m ? m.name + ' (' + m.width + ' x ' + m.height + ' ' + m.format + ', ' + m.mips + ' mips)' : ''; }
+    function img(m) { return m ? m.name + ' (' + m.width + ' x ' + m.height + ' ' + m.format + ', ' + m.mips + ' mips' + (m.cubemap ? ', cubemap' : '') + ')' : ''; }
     rows.push({key: 'blend', label: 'Blend', value: i.blend === 'blended' ? 'Blended (adds color only)' : 'Standard', own: true});
     if (i.rowKind === 'lightatlas') rows.push({key: 'lightatlas', label: 'Kind', value: 'Atlas image with no light material', own: true});
     if (i.stageProgram) rows.push({key: 'stageprogram', label: 'Program', value: i.stageProgram, own: true});
@@ -1145,7 +1158,8 @@
     }
     if (i.animation) rows.push({key: 'lightcoloranimation_table', label: 'Animation', value: i.animation.table
       + (isNum(i.animation.timescale) ? ' at ' + fmt(i.animation.timescale) + ' per second' : ''), own: true});
-    var color = {animated: 'Animated by its tables', steady: 'Steady', unreadable: 'Uses values the sandbox cannot play', none: 'Fixed'}[i.colorExpression];
+    var color = i.soundDriven ? 'Sound-driven (simulated)'
+      : {animated: 'Animated by its tables', steady: 'Steady', unreadable: 'Uses values the sandbox cannot play', none: 'Fixed'}[i.colorExpression];
     if (i.rowKind !== 'lightatlas' && color) rows.push({key: 'lightcolor', label: 'Color', value: color, own: true});
     if (i.flicker) rows.push({key: 'flicker', label: 'Cycle', value: fmt(i.flicker.duration) + ' s', own: true});
     if (i.animatesTransform) rows.push({key: 'lightrotation', label: 'Motion', value: 'Moves or rotates its projection', own: true});

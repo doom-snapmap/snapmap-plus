@@ -416,6 +416,32 @@ assert(hosts.canvas.children.view.getContext('2d').calls.some(c => c[0] === 'fil
 bench.renderInspector(hosts.inspector, null);
 assert(hosts.inspector.innerHTML.includes('uses values the sandbox cannot play'));
 assert(!/<option value="light"/.test(hosts.inspector.innerHTML));
+
+/* Extra env blocks beyond renderParms render cleanly in the inspector. */
+bench.show({type: 'env', path: 'test/blocks', assetKind: ENV_KIND});
+const blkReq = take(m => m.op === 'inspect');
+take(m => m.op === 'declText');
+reply(blkReq, true, Object.assign({}, info, {
+  blocks: {renderParms: info.effective, sky: {intensity: 2.5}, fog: {heightScale: 0.05}},
+  ownBlocks: {sky: {intensity: 2.5}}
+}));
+bench.renderInspector(hosts.inspector, null);
+assert(hosts.inspector.innerHTML.includes('<h3>sky</h3>') && hosts.inspector.innerHTML.includes('<h3>fog</h3>'));
+
+/* Sound-driven light and cubemap cookie caption. */
+bench.show({type: 'light', path: 'lights/snd_cube', assetKind: LIGHT_KIND});
+const scReq = take(m => m.op === 'inspect');
+take(m => m.op === 'declText');
+reply(scReq, true, Object.assign({}, linfo, {
+  name: 'lights/snd_cube', soundDriven: true,
+  image: {name: 'lights/cube', type: 'lightatlas', source: 'snapmap', width: 64, height: 64, mips: 1, format: 'BC4', faces: 6, cubemap: true}
+}));
+const scCk = take(m => m.op === 'inspect');
+reply(scCk, true, {name: 'lights/cube', type: 'lightatlas', source: 'snapmap', format: 'BC4', width: 64, height: 64,
+  w: 4, h: 3, channels: 1, cubemap: true, faces: 6, layout: 'horizontal_cross', pixels: 'AAAAAAAAAAAAAAAA'});
+bench.renderInspector(hosts.inspector, null);
+assert(hosts.inspector.innerHTML.includes('Sound-driven (simulated)'));
+assert(hosts.inspector.innerHTML.includes(', cubemap'));
 bench.show(null, '');
 
 console.log('asset_stage_env_test.js: OK');

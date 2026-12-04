@@ -168,6 +168,15 @@ static const char FSM[] =
     " subGraph = { object = { object = { name = \"FSM_two\"; } }"
     " nodes = { node = { object = { object = { name = \"c\"; } } } } } } } }";
 static const char BINARY[] = "{\x01\x00\x02}";
+static const char BINARY_RICH[] =
+    "BMDC\x00\x00\x00\x01"
+    "fx/shotgun_muzzle\x00\x00\x00"
+    "models/fx/plane.lwo\x00"
+    "binary_tag_string\x00\x00\x00\x00\x00\x00\x00\x00"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 static const fixture g_snap[] = {
     { "weapon", "weapon/test/shotgun", WEAPON, 0 },
@@ -190,6 +199,7 @@ static const fixture g_snap[] = {
     { "snapAIEncounter", "enc/imps", ENCOUNTER, 0 },
     { "aiFSMManager", "states/test", FSM, 0 },
     { "weapon", "weapon/test/binary", BINARY, sizeof BINARY - 1 },
+    { "weapon", "weapon/test/binary_rich", BINARY_RICH, sizeof BINARY_RICH - 1 },
     { "weaponReticle", "reticle/shotgun", "x", 0 },
     { "md6Def", "models/weapons/shotgun.md6", "x", 0 },
     { "fx", "fx/shotgun_muzzle", "x", 0 },
@@ -329,8 +339,18 @@ static void check_chains(void)
     out = analyze(SH_ASSET_DAMAGE, "damage/test/pellet", &ok);
     CHECK(ok && out && strstr(out, "\"inherit\":null") && strstr(out, "\"chain\":[]") && strstr(out, "\"stats\":[{\"label\":\"Min damage\""));
     sh_iface_text_free(out);
+    /* Binary decls produce structured inspection summaries instead of flat rejections. */
     out = analyze(SH_ASSET_WEAPON, "weapon/test/binary", &ok);
-    CHECK(!ok && out && strcmp(out, "This asset is binary, not a declaration.") == 0);
+    CHECK(ok && out && strstr(out, "\"dialect\":\"binary\"") && strstr(out, "\"binary\":true"));
+    CHECK(out && strstr(out, "\"binaryInfo\":{\"bytes\":5,\"magic\":\"unknown\",\"magicHex\":\"7b 01 00 02 7d\",\"nulCount\":1"));
+    CHECK(out && strstr(out, "\"hexBytesShown\":5,\"hexTruncated\":false,\"hexPreview\":\"0000: 7b 01 00 02 7d"));
+    sh_iface_text_free(out);
+    out = analyze(SH_ASSET_WEAPON, "weapon/test/binary_rich", &ok);
+    CHECK(ok && out && strstr(out, "\"dialect\":\"binary\"") && strstr(out, "\"magic\":\"idBinaryModel (BMDC)\""));
+    CHECK(out && strstr(out, "\"strings\":[\"BMDC\",\"fx/shotgun_muzzle\",\"models/fx/plane.lwo\",\"binary_tag_string\""));
+    CHECK(out && strstr(out, "\"hexBytesShown\":256,\"hexTruncated\":true"));
+    CHECK(out && strstr(out, "{\"type\":\"fx\",\"path\":\"fx/shotgun_muzzle\",\"key\":\"binaryString\"}"));
+    CHECK(out && strstr(out, "{\"type\":\"model\",\"path\":\"models/fx/plane.lwo\",\"key\":\"binaryString\"}"));
     sh_iface_text_free(out);
     out = analyze(SH_ASSET_WEAPON, "weapon/test/none", &ok);
     CHECK(!ok && out && strcmp(out, "This asset is not in the game's files.") == 0);

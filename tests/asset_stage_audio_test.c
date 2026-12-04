@@ -160,14 +160,49 @@ static void ima_wem(buf_t *w, int channels, uint32_t rate, unsigned blocks)
     }
     free(d.p); free(f.p);
 }
-static void pcm_wem(buf_t *w, unsigned frames)
+static void pcm_wem_val(buf_t *w, unsigned frames, int16_t amp)
 {
     buf_t d = {0}, f = {0}, body = {0};
-    for (unsigned i = 0; i < frames; i++) wu16(&d, (unsigned)(uint16_t)(int16_t)(i % 2 ? -16384 : 16384));
+    for (unsigned i = 0; i < frames; i++) wu16(&d, (unsigned)(uint16_t)(int16_t)(i % 2 ? -amp : amp));
     wu16(&f, 1); wu16(&f, 1); wu32(&f, 24000); wu32(&f, 48000); wu16(&f, 2); wu16(&f, 16);
     put(&body, "WAVE", 4); chunk(&body, "fmt ", &f); chunk(&body, "data", &d);
     put(w, "RIFF", 4); wu32(w, (uint32_t)body.n); put(w, body.p, body.n);
     free(d.p); free(f.p); free(body.p);
+}
+static void pcm_wem(buf_t *w, unsigned frames) { pcm_wem_val(w, frames, 16384); }
+
+/* Non-RIFF impulse response blob: 4 float32 header params + float32 payload. */
+static void ir_blob(buf_t *w)
+{
+    wf32(w, 0.5f); wf32(w, 800.0f); wf32(w, 8000.0f); wf32(w, 1.0f);
+    for (int i = 0; i < 12; i++) wf32(w, 0.01f * (float)i);
+}
+
+/* Wwise Vorbis (0xFFFF) WEM: either embedded vorb (fmt 0x42) or standalone vorb (0x34) with packet granule. */
+static void vorbis_wem(buf_t *w, int embedded, uint32_t rate, int channels, uint32_t samples)
+{
+    buf_t f = {0}, v = {0}, d = {0}, body = {0};
+    wu16(&f, 0xFFFF); wu16(&f, (unsigned)channels); wu32(&f, rate); wu32(&f, 16000);
+    wu16(&f, 0); wu16(&f, 0);
+    if (embedded) {
+        wu16(&f, 0x30); wu16(&f, 0); wu32(&f, channels == 1 ? 4u : 3u);
+        wu32(&f, samples); wu32(&f, 0x0000004Au); wu32(&f, 0); wu32(&f, 0);
+        wu32(&f, 0x10u); wu32(&f, 0x40u); wu32(&f, 0); wu32(&f, 0); wu32(&f, 0);
+        wu32(&f, 0x12345678u); wu8(&f, 8); wu8(&f, 11);
+        for (int i = 0; i < 0x50; i++) wu8(&d, 0);
+        put(&body, "WAVE", 4); chunk(&body, "fmt ", &f); chunk(&body, "data", &d);
+    } else {
+        wu16(&f, 6); wu16(&f, 0); wu32(&f, channels == 1 ? 4u : 3u);
+        wu32(&v, samples); wu32(&v, 0); wu32(&v, 0); wu32(&v, 0); wu32(&v, 0); wu32(&v, 0);
+        wu32(&v, 0x08u); wu32(&v, 0x20u); wu32(&v, 0); wu32(&v, 0);
+        wu32(&v, 0x87654321u); wu8(&v, 7); wu8(&v, 10); wu16(&v, 0); wu32(&v, 0);
+        for (int i = 0; i < 0x20; i++) wu8(&d, 0);
+        wu16(&d, 16); wu32(&d, 1024);   /* packet size + first granule */
+        for (int i = 0; i < 16; i++) wu8(&d, 0);
+        put(&body, "WAVE", 4); chunk(&body, "fmt ", &f); chunk(&body, "vorb", &v); chunk(&body, "data", &d);
+    }
+    put(w, "RIFF", 4); wu32(w, (uint32_t)body.n); put(w, body.p, body.n);
+    free(f.p); free(v.p); free(d.p); free(body.p);
 }
 
 static void bank(buf_t *out, const buf_t *hirc, unsigned count, const uint32_t *ids, const buf_t *media, unsigned nmedia)
@@ -250,23 +285,38 @@ static int write_leaf(const wchar_t *leaf, const buf_t *b)
 #define S_LONG  0x1004u
 #define S_SLOW  0x1005u
 #define S_VO    0x1006u
+#define S_VOM   0x1007u
+#define S_IR    0x1008u
+#define S_VORBE 0x1009u
+#define S_VORBS 0x100Au
 #define ATT_ID  0x2000u
 #define W_ONE   0x3001u
 #define W_TWO   0x3002u
 #define W_LONG  0x3004u
 #define W_SLOW  0x3005u
 #define W_VO    0x3006u
+#define W_VO_EN 0x3007u
+#define W_VO_FR 0x3008u
+#define W_VO_AR 0x3009u
+#define W_IR    0x300Au
+#define W_VORBE 0x300Bu
+#define W_VORBS 0x300Cu
 
 static void make_install(void)
 {
     wchar_t p[MAX_PATH];
-    buf_t hirc = {0}, out = {0}, media[1] = {{0}}, pk[3] = {{0}}, cat = {0}, vo = {0}, vohirc = {0}, vomedia[1] = {{0}};
-    unsigned count = 0, vocount = 0;
+    buf_t hirc = {0}, out = {0}, media[4] = {{0}}, pk[3] = {{0}}, cat = {0};
+    buf_t vo = {0}, vohirc = {0}, vomedia[2] = {{0}};
+    buf_t fr = {0}, frhirc = {0}, frmedia[1] = {{0}};
+    buf_t ar = {0}, arhirc = {0}, armedia[1] = {{0}};
+    unsigned count = 0, vocount = 0, frcount = 0, arcount = 0;
     uint32_t kids[2] = { S_ONE, S_TWO }, a;
     node_t n1 = {0}, n2 = {0}, plain = {0};
     const wchar_t *dirs[] = { L"\\base", L"\\base\\sound", L"\\base\\sound\\soundbanks", L"\\base\\sound\\soundbanks\\pc",
-                              L"\\base\\sound\\soundbanks\\pc\\English(US)" };
-    for (int i = 0; i < 5; i++) { _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls%ls", g_root, dirs[i]); CreateDirectoryW(p, NULL); }
+                              L"\\base\\sound\\soundbanks\\pc\\English(US)",
+                              L"\\base\\sound\\soundbanks\\pc\\French(France)",
+                              L"\\base\\sound\\soundbanks\\pc\\Arabic(Test)" };
+    for (int i = 0; i < 7; i++) { _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls%ls", g_root, dirs[i]); CreateDirectoryW(p, NULL); }
 
     n1.vol = 1; n1.v = -3.0f; n1.pitch = 1; n1.p = 100.0f; n1.att = ATT_ID; n1.parent = S_RAN;
     n2.parent = S_RAN;
@@ -277,6 +327,9 @@ static void make_install(void)
     sound(&hirc, &count, S_SIL, 0x00650002u, 0, 0, &plain);
     sound(&hirc, &count, S_LONG, 0x00020001u, 2, W_LONG, &plain);
     sound(&hirc, &count, S_SLOW, 0x00020001u, 2, W_SLOW, &plain);
+    sound(&hirc, &count, S_IR, 0x00020001u, 0, W_IR, &plain);
+    sound(&hirc, &count, S_VORBE, 0x00040001u, 0, W_VORBE, &plain);
+    sound(&hirc, &count, S_VORBS, 0x00040001u, 0, W_VORBS, &plain);
     action(&hirc, &count, 0x4001, 0x0403, S_RAN);  a = 0x4001; event(&hirc, &count, "play_test_sound", &a, 1);
     action(&hirc, &count, 0x4002, 0x0403, S_ONE);  a = 0x4002; event(&hirc, &count, "play_single", &a, 1);
     action(&hirc, &count, 0x4003, 0x0403, S_SIL);  a = 0x4003; event(&hirc, &count, "play_silent", &a, 1);
@@ -284,10 +337,16 @@ static void make_install(void)
     action(&hirc, &count, 0x4005, 0x0403, S_SLOW); a = 0x4005; event(&hirc, &count, "play_slow", &a, 1);
     action(&hirc, &count, 0x4006, 0x0103, S_ONE);  a = 0x4006; event(&hirc, &count, "stop_single", &a, 1);
     action(&hirc, &count, 0x4007, 0x0403, S_ONE);  a = 0x4007; event(&hirc, &count, "pause_all", &a, 1);
+    action(&hirc, &count, 0x4008, 0x0403, S_IR);   a = 0x4008; event(&hirc, &count, "play_plugin_ir", &a, 1);
+    action(&hirc, &count, 0x4009, 0x0403, S_VORBE); a = 0x4009; event(&hirc, &count, "play_vorbis_emb", &a, 1);
+    action(&hirc, &count, 0x400A, 0x0403, S_VORBS); a = 0x400A; event(&hirc, &count, "play_vorbis_sep", &a, 1);
     ima_wem(&media[0], 1, 48000, 2);
+    ir_blob(&media[1]);
+    vorbis_wem(&media[2], 1, 48000, 2, 96000);
+    vorbis_wem(&media[3], 0, 44100, 1, 44100);
     {
-        uint32_t ids[1] = { W_ONE };
-        bank(&out, &hirc, count, ids, media, 1);
+        uint32_t ids[4] = { W_ONE, W_IR, W_VORBE, W_VORBS };
+        bank(&out, &hirc, count, ids, media, 4);
     }
     CHECK(write_leaf(L"test.bnk", &out));
 
@@ -305,26 +364,56 @@ static void make_install(void)
     plain.vol = 1; plain.v = 2.0f;
     sound(&vohirc, &vocount, S_VO, 0x00010001u, 0, W_VO, &plain);
     action(&vohirc, &vocount, 0x4010, 0x0403, S_VO); a = 0x4010; event(&vohirc, &vocount, "play_vo_line", &a, 1);
+    sound(&vohirc, &vocount, S_VOM, 0x00010001u, 0, W_VO_EN, &plain);
+    action(&vohirc, &vocount, 0x4011, 0x0403, S_VOM); a = 0x4011; event(&vohirc, &vocount, "play_vo_multi", &a, 1);
     pcm_wem(&vomedia[0], 2400);
+    pcm_wem_val(&vomedia[1], 1200, 12000);
     {
-        uint32_t ids[1] = { W_VO };
-        bank(&vo, &vohirc, vocount, ids, vomedia, 1);
+        uint32_t ids[2] = { W_VO, W_VO_EN };
+        bank(&vo, &vohirc, vocount, ids, vomedia, 2);
     }
     CHECK(write_leaf(L"English(US)\\vo.bnk", &vo));
 
+    /* French and Arabic (alphabetically before English) copies of play_vo_multi sharing S_VOM with per-locale WEMs. */
+    sound(&frhirc, &frcount, S_VOM, 0x00010001u, 0, W_VO_FR, &plain);
+    action(&frhirc, &frcount, 0x4011, 0x0403, S_VOM); a = 0x4011; event(&frhirc, &frcount, "play_vo_multi", &a, 1);
+    pcm_wem_val(&frmedia[0], 1200, 6000);
+    {
+        uint32_t ids[1] = { W_VO_FR };
+        bank(&fr, &frhirc, frcount, ids, frmedia, 1);
+    }
+    CHECK(write_leaf(L"French(France)\\vo.bnk", &fr));
+
+    sound(&arhirc, &arcount, S_VOM, 0x00010001u, 0, W_VO_AR, &plain);
+    action(&arhirc, &arcount, 0x4011, 0x0403, S_VOM); a = 0x4011; event(&arhirc, &arcount, "play_vo_multi", &a, 1);
+    pcm_wem_val(&armedia[0], 1200, 3000);
+    {
+        uint32_t ids[1] = { W_VO_AR };
+        bank(&ar, &arhirc, arcount, ids, armedia, 1);
+    }
+    CHECK(write_leaf(L"Arabic(Test)\\vo.bnk", &ar));
+
     catalog(&cat);
     CHECK(write_leaf(L"soundbanksinfo.events", &cat));
-    free(hirc.p); free(out.p); free(media[0].p); free(pk[0].p); free(pk[1].p); free(pk[2].p); free(cat.p);
-    free(vo.p); free(vohirc.p); free(vomedia[0].p);
+    free(hirc.p); free(out.p);
+    for (int i = 0; i < 4; i++) free(media[i].p);
+    free(pk[0].p); free(pk[1].p); free(pk[2].p); free(cat.p);
+    free(vo.p); free(vohirc.p); free(vomedia[0].p); free(vomedia[1].p);
+    free(fr.p); free(frhirc.p); free(frmedia[0].p);
+    free(ar.p); free(arhirc.p); free(armedia[0].p);
 }
 static void remove_install(void)
 {
-    const wchar_t *leaves[] = { L"test.bnk", L"streamed.pck", L"English(US)\\vo.bnk", L"soundbanksinfo.events" };
-    const wchar_t *dirs[] = { L"\\base\\sound\\soundbanks\\pc\\English(US)", L"\\base\\sound\\soundbanks\\pc",
+    const wchar_t *leaves[] = { L"test.bnk", L"streamed.pck", L"English(US)\\vo.bnk", L"French(France)\\vo.bnk",
+                                L"Arabic(Test)\\vo.bnk", L"soundbanksinfo.events" };
+    const wchar_t *dirs[] = { L"\\base\\sound\\soundbanks\\pc\\English(US)",
+                              L"\\base\\sound\\soundbanks\\pc\\French(France)",
+                              L"\\base\\sound\\soundbanks\\pc\\Arabic(Test)",
+                              L"\\base\\sound\\soundbanks\\pc",
                               L"\\base\\sound\\soundbanks", L"\\base\\sound", L"\\base", L"" };
     wchar_t p[MAX_PATH];
-    for (int i = 0; i < 4; i++) { path_in(p, MAX_PATH, leaves[i]); DeleteFileW(p); }
-    for (int i = 0; i < 6; i++) { _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls%ls", g_root, dirs[i]); RemoveDirectoryW(p); }
+    for (int i = 0; i < 6; i++) { path_in(p, MAX_PATH, leaves[i]); DeleteFileW(p); }
+    for (int i = 0; i < 8; i++) { _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls%ls", g_root, dirs[i]); RemoveDirectoryW(p); }
 }
 
 /* ---- slot calls ---- */
@@ -485,13 +574,57 @@ static void check_synthetic(void)
     /* A PCM line in the language folder. */
     out = info("play_vo_line", &ok);
     CHECK(ok && out && strstr(out, "\"banks\":[\"English(US)/vo.bnk\"]") && strstr(out, "\"codec\":\"PCM\"") && strstr(out, "\"volume\":2,"));
+    CHECK(out && strstr(out, "\"locale\":\"English(US)\"") && strstr(out, "\"indexedLocales\":[\"English(US)\",\"Arabic(Test)\",\"French(France)\"]"));
     sh_iface_text_free(out);
     out = wave("play_vo_line", NULL, &ok);
     CHECK(ok && out && strstr(out, "\"codec\":\"PCM\"") && num(out, "sampleRate") == 24000 && num(out, "frames") == 2400 && num(out, "duration") == 0.1);
+    CHECK(out && strstr(out, "\"locale\":\"English(US)\"") && strstr(out, "\"kind\":\"audio\""));
     CHECK(out && strstr(out, "\"max\":[0.5,"));
     w = wav_of(out, &wl);
     CHECK(w && sample_at(w, 0) == 16384 && sample_at(w, 1) == -16384);
     free(w);
+    sh_iface_text_free(out);
+
+    /* Multi-locale VO event: English(US) stays default even when Arabic(Test) sorts before it alphabetically. */
+    out = info("play_vo_multi", &ok);
+    CHECK(ok && out && strstr(out, "\"banks\":[\"English(US)/vo.bnk\",\"Arabic(Test)/vo.bnk\",\"French(France)/vo.bnk\"]"));
+    CHECK(out && strstr(out, "\"locale\":\"English(US)\""));
+    CHECK(out && strstr(out, "\"locales\":[\"English(US)\",\"Arabic(Test)\",\"French(France)\"]"));
+    sh_iface_text_free(out);
+    out = wave("play_vo_multi", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"locale\":\"English(US)\"") && strstr(out, "\"container\":\"English(US)/vo.bnk\""));
+    w = wav_of(out, &wl);
+    CHECK(w && sample_at(w, 0) == 12000);
+    free(w);
+    sh_iface_text_free(out);
+    out = wave("play_vo_multi", "{\"variant\":0,\"locale\":\"French(France)\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"locale\":\"French(France)\"") && strstr(out, "\"container\":\"French(France)/vo.bnk\""));
+    w = wav_of(out, &wl);
+    CHECK(w && sample_at(w, 0) == 6000);
+    free(w);
+    sh_iface_text_free(out);
+
+    /* Non-RIFF plugin / impulse-response DIDX blob: structured metadata instead of opaque error. */
+    out = wave("play_plugin_ir", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"kind\":\"plugin_data\"") && strstr(out, "\"decoded\":false"));
+    CHECK(out && strstr(out, "\"pluginData\":{\"kind\":\"plugin_data\",\"subtype\":\"impulse_response\",\"bytes\":64"));
+    CHECK(out && strstr(out, "\"headerFloats\":[0.5,800,8000,1]") && strstr(out, "Reverb impulse response"));
+    sh_iface_text_free(out);
+    out = wave("play_plugin_ir", "{\"wemId\":12298}", &ok);   /* W_IR = 0x300A = 12298 */
+    CHECK(ok && out && strstr(out, "\"kind\":\"plugin_data\"") && strstr(out, "\"subtype\":\"impulse_response\""));
+    sh_iface_text_free(out);
+
+    /* Wwise Vorbis (0xFFFF): embedded vorb in fmt (0x42) and standalone vorb chunk with granule. */
+    out = wave("play_vorbis_emb", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"codec\":\"Wwise Vorbis\"") && strstr(out, "\"decoded\":false"));
+    CHECK(out && num(out, "sampleRate") == 48000 && num(out, "channels") == 2 && num(out, "frames") == 96000 && num(out, "duration") == 2);
+    CHECK(out && strstr(out, "\"vorbis\":{\"sampleCount\":96000,\"setupOffset\":16,\"audioOffset\":64,\"blocksize0\":256,\"blocksize1\":2048"));
+    CHECK(out && strstr(out, "\"hasGranule\":false,\"embedded\":true"));
+    sh_iface_text_free(out);
+    out = wave("play_vorbis_sep", NULL, &ok);
+    CHECK(ok && out && strstr(out, "\"codec\":\"Wwise Vorbis\"") && strstr(out, "\"decoded\":false"));
+    CHECK(out && num(out, "sampleRate") == 44100 && num(out, "channels") == 1 && num(out, "frames") == 44100 && num(out, "duration") == 1);
+    CHECK(out && strstr(out, "\"blocksize0\":128,\"blocksize1\":1024") && strstr(out, "\"hasGranule\":true,\"embedded\":false,\"firstGranule\":1024"));
     sh_iface_text_free(out);
 
     /* The install moves away: the stage says so, then finds it again. */
@@ -518,7 +651,7 @@ static void check_installed(const char *dir)
     wchar_t keep[MAX_PATH], events[MAX_PATH];
     unsigned char *raw = NULL;
     size_t len = 0, at = 4;
-    unsigned count, resolved = 0, decl_dead = 0, with_media = 0, decoded = 0, tried = 0, slow = 0;
+    unsigned count, resolved = 0, decl_dead = 0, with_media = 0, decoded = 0, tried = 0, slow = 0, localized = 0, fr_decoded = 0;
     ULONGLONG t0, worst = 0, first;
     int ok = 0;
     char *out;
@@ -541,7 +674,28 @@ static void check_installed(const char *dir)
     out = info("Play_gl_smoke_recharged_alert", &ok);
     first = GetTickCount64() - t0;
     CHECK(ok && out && strstr(out, "\"found\":true") && strstr(out, "\"catalog\":{"));
+    CHECK(out && num(out, "indexedFiles") >= 107);
+    CHECK(out && strstr(out, "\"indexedLocales\":[\"English(US)\",\"French(France)\",\"German\",\"Italian\",\"Japanese\",\"Polish\",\"Portuguese(Brazil)\",\"Russian\",\"Spanish(Mexico)\",\"Spanish(Spain)\"]"));
     sh_iface_text_free(out);
+
+    /* Inspect all 17 non-RIFF DIDX plugin/impulse blobs shipped in doom_ambience.bnk / doom_effects.bnk. */
+    {
+        static const uint32_t ir_ids[17] = {
+            881213u, 147632110u, 28968810u, 34230949u, 59904618u, 101336029u, 103650773u, 280502388u,
+            320784072u, 468134466u, 549794241u, 606914820u, 810134381u, 858604703u, 873919184u, 875305838u,
+            1003161333u
+        };
+        int ir_ok = 0;
+        for (int k = 0; k < 17; k++) {
+            char args[64];
+            _snprintf_s(args, sizeof args, _TRUNCATE, "{\"wemId\":%u}", ir_ids[k]);
+            char *wv = wave("doom_effects", args, &ok);
+            if (ok && wv && strstr(wv, "\"kind\":\"plugin_data\"") && strstr(wv, "\"subtype\":\"impulse_response\"")) ir_ok++;
+            sh_iface_text_free(wv);
+        }
+        CHECK(ir_ok == 17);
+        printf("installed non-RIFF plugin/IR DIDX blobs: %d of 17 classified cleanly\n", ir_ok);
+    }
 
     count = (unsigned)raw[0] << 24 | (unsigned)raw[1] << 16 | (unsigned)raw[2] << 8 | raw[3];
     for (unsigned i = 0; i < count && at + 4 < len; i++) {
@@ -556,6 +710,14 @@ static void check_installed(const char *dir)
         out = info(name, &ok);
         if (ok && out && strstr(out, "\"found\":true")) resolved++;
         else if (ok && out && strstr(out, "\"isDecl\":true")) decl_dead++;   /* the decl's converted event is not filed */
+        if (ok && out && strstr(out, "\"locale\":\"English(US)\"") && strstr(out, "\"French(France)\"")) {
+            localized++;
+            if (fr_decoded == 0) {
+                char *fwv = wave(name, "{\"variant\":0,\"locale\":\"French(France)\"}", &ok);
+                if (ok && fwv && strstr(fwv, "\"decoded\":true") && strstr(fwv, "\"locale\":\"French(France)\"")) fr_decoded++;
+                sh_iface_text_free(fwv);
+            }
+        }
         if (ok && out && num(out, "variantTotal") > 0) {
             with_media++;
             /* Decode a spread of them: every 40th event with media. */
@@ -579,10 +741,11 @@ static void check_installed(const char *dir)
      * source) resolve to media. */
     CHECK(count > 7000 && resolved + decl_dead == count && decl_dead <= 8 && with_media > 7300);
     CHECK(tried > 150 && decoded == tried);
+    CHECK(localized > 100 && fr_decoded == 1);
     CHECK(slow == 0);
     printf("installed sound banks: %u catalog events, %u filed by a bank, %u decls whose converted event is not "
-           "filed, %u with media; %u of %u decoded (slowest %llu ms); first request with the index build %llu ms\n",
-           count, resolved, decl_dead, with_media, decoded, tried, worst, first);
+           "filed, %u with media, %u multi-locale VO events (French decode %u); %u of %u decoded (slowest %llu ms); first request with the index build %llu ms\n",
+           count, resolved, decl_dead, with_media, localized, fr_decoded, decoded, tried, worst, first);
     free(raw);
     wcscpy_s(g_root, MAX_PATH, keep);
 }

@@ -28,19 +28,22 @@
 #include "bcn.h"
 
 #define ENV_DECL_MAX     (256u * 1024u)   /* env and light decls are a few KB; tables under 4 KB */
-#define ENV_PARMS_MAX    192
+#define ENV_PARMS_MAX    512
 #define ENV_KEY_MAX      64
 #define ENV_STR_MAX      192
-#define ENV_PARENTS_MAX  4
-#define ENV_CHAIN_MAX    6
+#define ENV_PARENTS_MAX  8
+#define ENV_CHAIN_MAX    16
+#define ENV_BLOCKS_MAX   32
 #define TABLE_POINTS_MAX 64
 #define TABLE_SAMPLES_DEF 128
-#define LIGHT_LINES_MAX  256
-#define LIGHT_TABLES_MAX 4
+#define LIGHT_LINES_MAX  512
+#define LIGHT_TABLES_MAX 32
 #define FLICKER_SAMPLES  240
 #define COOKIE_MAX_DEF   128
 #define IMAGE_READ_MAX   (8u * 1024u * 1024u)
 #define BASELINE_ENV     "snapmap/base"
+#define BIM_DIM_MAX      16384u
+#define ENV_PI           3.14159265358979323846f
 
 /* ---- small JSON writers ---- */
 
@@ -185,6 +188,7 @@ static int parse_number(span s, double *v)
 /* ---- env decls ---- */
 
 typedef struct env_parm {
+    char   block[ENV_KEY_MAX]; /* top-level block name: "renderParms", "fog", "sky", "postProcess", ... */
     char   key[ENV_KEY_MAX];
     int    dims;               /* 1..4 numbers, or 0 for a string */
     double v[4];
@@ -200,15 +204,16 @@ typedef struct env_decl {
     int      truncated;
 } env_decl;
 
-static env_parm *env_find(env_decl *d, const char *key)
+static env_parm *env_find(env_decl *d, const char *block, const char *key)
 {
-    for (int i = 0; i < d->count; i++) if (_stricmp(d->parms[i].key, key) == 0) return &d->parms[i];
+    for (int i = 0; i < d->count; i++)
+        if (_stricmp(d->parms[i].block, block) == 0 && _stricmp(d->parms[i].key, key) == 0) return &d->parms[i];
     return NULL;
 }
 
 static void env_put(env_decl *d, const env_parm *p)
 {
-    env_parm *at = env_find(d, p->key);
+    env_parm *at = env_find(d, p->block, p->key);
     if (!at) {
         if (d->count >= ENV_PARMS_MAX) { d->truncated = 1; return; }
         at = &d->parms[d->count++];
@@ -216,12 +221,19 @@ static void env_put(env_decl *d, const env_parm *p)
     *at = *p;
 }
 
-static void env_parse_parm(env_decl *d, span word, span rest)
+static void env_parse_parm(env_decl *d, const char *block, const char *subprefix, span word, span rest)
 {
     env_parm p;
     memset(&p, 0, sizeof p);
-    if (!word.n || word.n >= ENV_KEY_MAX) return;
-    copy_span(p.key, sizeof p.key, word.p, word.n);
+    if (!word.n || !block || !block[0]) return;
+    strncpy_s(p.block, sizeof p.block, block, _TRUNCATE);
+    if (subprefix && subprefix[0]) {
+        if (strlen(subprefix) + 1 + word.n >= ENV_KEY_MAX) return;
+        _snprintf_s(p.key, sizeof p.key, _TRUNCATE, "%s/%.*s", subprefix, (int)word.n, word.p);
+    } else {
+        if (word.n >= ENV_KEY_MAX) return;
+        copy_span(p.key, sizeof p.key, word.p, word.n);
+    }
     if (rest.n && rest.p[0] == '=') rest = trim(rest.p + 1, rest.n - 1);
     if (rest.n && rest.p[rest.n - 1] == ';') rest = trim(rest.p, rest.n - 1);
     if (!rest.n) return;
@@ -246,31 +258,85 @@ static void env_add_parent(env_decl *d, span name)
     copy_span(d->parents[d->parent_count++], sizeof d->parents[0], name.p, name.n);
 }
 
-/* Both dialects the shipped env decls use: `block {` ... `}` with `key value` lines, `inherit { name }`, and the
- * occasional `key = value;`. Only renderParms parms are kept; other blocks are skipped. */
+/* Strips trailing // comments outside quotes. */
+static span env_strip_comment(span line)
+{
+    int in_q = 0;
+    for (size_t i = 0; i + 1 < line.n; i++) {
+        if (line.p[i] == '"') in_q = !in_q;
+        else if (!in_q && line.p[i] == '/' && line.p[i + 1] == '/') return trim(line.p, i);
+    }
+    return line;
+}
+
+/* Builds nested sub-block key prefix for depths >= 3 (e.g. bnames[2]/bnames[3]). */
+static void env_subprefix(char bnames[][ENV_KEY_MAX], int depth, char *out, size_t cap)
+{
+    size_t pos = 0;
+    out[0] = 0;
+    for (int i = 2; i < depth; i++) {
+        if (!bnames[i][0]) continue;
+        if (pos && pos + 1 < cap) out[pos++] = '/';
+        size_t l = strlen(bnames[i]);
+        if (pos + l >= cap) l = cap - pos - 1;
+        memcpy(out + pos, bnames[i], l);
+        pos += l;
+        out[pos] = 0;
+    }
+}
+
+/* Parses all top-level blocks of an env decl (renderParms, fog, sky, postProcess, lighting, etc.),
+ * inherit blocks/assignments, and allowOverride in both key-value and `key = value;` dialects. */
 static void env_parse(const char *text, size_t len, env_decl *d)
 {
-    enum { B_OTHER, B_RENDER, B_INHERIT };
+    enum { B_ROOT, B_INHERIT, B_BLOCK };
     int stack[16], depth = 0;
+    char bnames[16][ENV_KEY_MAX];
+    char pending_block[ENV_KEY_MAX] = {0};
     const char *at = text, *end = text + len;
     span line;
     memset(d, 0, sizeof *d);
+    memset(bnames, 0, sizeof bnames);
     d->allow_override = -1;
     while (next_line(&at, end, &line)) {
-        if (!line.n || (line.n >= 2 && line.p[0] == '/' && line.p[1] == '/')) continue;
-        int top = depth ? stack[depth - 1] : B_OTHER;
-        if (line.n == 1 && line.p[0] == '{') { if (depth < 16) stack[depth] = B_OTHER; depth++; continue; }
-        if (line.p[0] == '}') { if (depth) depth--; continue; }
-        span word, rest;
-        split_word(line, &word, &rest);
-        /* "name {" opens a block, "name { ... }" on one line is a value (or a one-line block). */
-        if (rest.n == 1 && rest.p[0] == '{') {
-            int kind = span_is(word, "renderParms") ? B_RENDER : span_is(word, "inherit") ? B_INHERIT : B_OTHER;
-            if (top == B_RENDER && kind != B_OTHER) kind = B_OTHER;
-            if (depth < 16) stack[depth] = kind;
+        line = env_strip_comment(line);
+        if (!line.n) continue;
+        int top = depth ? stack[depth - 1] : B_ROOT;
+        if (line.n == 1 && line.p[0] == '{') {
+            int kind = B_ROOT;
+            if (depth == 0) kind = B_ROOT;
+            else if (pending_block[0]) kind = _stricmp(pending_block, "inherit") == 0 ? B_INHERIT : B_BLOCK;
+            else kind = top == B_BLOCK ? B_BLOCK : B_ROOT;
+            if (depth < 16) {
+                stack[depth] = kind;
+                strncpy_s(bnames[depth], sizeof bnames[0], pending_block, _TRUNCATE);
+            }
+            pending_block[0] = 0;
             depth++;
             continue;
         }
+        if (line.p[0] == '}') { pending_block[0] = 0; if (depth) depth--; continue; }
+        span word, rest;
+        split_word(line, &word, &rest);
+        /* "name {" or "name = {" opens a block. */
+        span after_eq = rest;
+        if (after_eq.n && after_eq.p[0] == '=') after_eq = trim(after_eq.p + 1, after_eq.n - 1);
+        if (after_eq.n == 1 && after_eq.p[0] == '{') {
+            int kind = (depth == 1 && span_is(word, "inherit")) ? B_INHERIT : B_BLOCK;
+            if (depth < 16) {
+                stack[depth] = kind;
+                copy_span(bnames[depth], sizeof bnames[0], word.p, word.n);
+            }
+            pending_block[0] = 0;
+            depth++;
+            continue;
+        }
+        /* Bare word at depth 1 (not inside inherit) may precede a next-line '{' block header. */
+        if (depth == 1 && !rest.n && !span_is(word, "allowOverride")) {
+            copy_span(pending_block, sizeof pending_block, word.p, word.n);
+            continue;
+        }
+        pending_block[0] = 0;
         if (span_is(word, "inherit") && rest.n && rest.p[0] == '{') {
             span inner = trim(rest.p + 1, rest.n >= 2 ? rest.n - 2 : 0);
             if (inner.n) env_add_parent(d, inner);
@@ -283,11 +349,20 @@ static void env_parse(const char *text, size_t len, env_decl *d)
             continue;
         }
         if (top == B_INHERIT) { env_add_parent(d, line); continue; }
-        if (top == B_RENDER) { env_parse_parm(d, word, rest); continue; }
+        if (top == B_BLOCK && depth >= 2 && bnames[1][0]) {
+            char sub[ENV_KEY_MAX];
+            env_subprefix(bnames, depth, sub, sizeof sub);
+            env_parse_parm(d, bnames[1], sub, word, rest);
+            continue;
+        }
         if (depth <= 1 && span_is(word, "allowOverride")) {
             span v = rest;
             if (v.n && v.p[0] == '=') v = trim(v.p + 1, v.n - 1);
             d->allow_override = v.n >= 4 && _strnicmp(v.p, "true", 4) == 0;
+            continue;
+        }
+        if (depth == 1 && rest.n) {
+            env_parse_parm(d, "root", "", word, rest);
         }
     }
 }
@@ -351,12 +426,36 @@ static void json_parm_value(sh_text_buf *out, const env_parm *p)
     sh_text_append(out, "]", 1);
 }
 
-static void json_parms(sh_text_buf *out, const env_decl *d)
+static void json_parms_block(sh_text_buf *out, const env_decl *d, const char *block)
 {
+    int any = 0;
     sh_text_append(out, "{", 1);
     for (int i = 0; i < d->count; i++) {
-        sh_asset_json_key(out, d->parms[i].key, i > 0);
+        if (_stricmp(d->parms[i].block, block) != 0) continue;
+        sh_asset_json_key(out, d->parms[i].key, any++ > 0);
         json_parm_value(out, &d->parms[i]);
+    }
+    sh_text_append(out, "}", 1);
+}
+
+static void json_parms(sh_text_buf *out, const env_decl *d)
+{
+    json_parms_block(out, d, "renderParms");
+}
+
+static void json_blocks(sh_text_buf *out, const env_decl *d)
+{
+    const char *names[ENV_BLOCKS_MAX];
+    int nb = 0;
+    for (int i = 0; i < d->count && nb < ENV_BLOCKS_MAX; i++) {
+        int seen = 0;
+        for (int b = 0; b < nb; b++) if (_stricmp(names[b], d->parms[i].block) == 0) { seen = 1; break; }
+        if (!seen) names[nb++] = d->parms[i].block;
+    }
+    sh_text_append(out, "{", 1);
+    for (int b = 0; b < nb; b++) {
+        sh_asset_json_key(out, names[b], b > 0);
+        json_parms_block(out, d, names[b]);
     }
     sh_text_append(out, "}", 1);
 }
@@ -447,6 +546,8 @@ static int env_info(const sh_asset_request *req, sh_text_buf *out, char *why, si
     sh_asset_json_key(out, "truncated", 1); json_bool(out, r->effective.truncated);
     sh_asset_json_key(out, "own", 1);       json_parms(out, &r->own);
     sh_asset_json_key(out, "effective", 1); json_parms(out, &r->effective);
+    sh_asset_json_key(out, "ownBlocks", 1); json_blocks(out, &r->own);
+    sh_asset_json_key(out, "blocks", 1);    json_blocks(out, &r->effective);
     sh_asset_json_key(out, "images", 1);    json_env_images(out, &r->effective);
     sh_asset_json_key(out, "baseline", 1);
     if (base) {
@@ -788,43 +889,73 @@ static unsigned le32(const unsigned char *p)
 #define BIM_BC4      24u    /* every lightatlas row of build 13954591 (125 of 125) */
 
 typedef struct bim_info {
-    unsigned format, width, height, mips;
-    size_t   data, size;      /* the chosen face-0 mip */
+    unsigned format, width, height, mips, faces;
+    unsigned chosen_level;
+    size_t   data, size;      /* face-0 of the chosen mip */
+    size_t   face_data[6];    /* per-face offsets for the chosen mip (cubemaps) */
+    size_t   face_size[6];    /* per-face byte sizes for the chosen mip */
+    int      have_face[6];
     unsigned w, h;
 } bim_info;
 
 static const char *bim_format_name(unsigned f)
 {
     switch (f) {
+    case 2:  return "RGBA16F";
+    case 3:  return "RGBA8";
+    case 5:  return "ALPHA8";
+    case 6:  return "L8A8";
     case 10: return "BC1";
     case 11: return "BC3";
+    case 22: return "BC6H";
     case 23: return "BC7";
     case BIM_BC4: return "BC4";
+    case 25: return "BC5";
     default: return "other";
     }
 }
 
-/* Walks the face-0 mips; picks the largest whose longer side is at most `max` (the smallest when none is). */
+/* Walks all mips and faces (up to 16384 px); picks the largest mip whose longer side fits `max` (or `max/4` per
+ * face for a 6-face cubemap horizontal cross), falling back to the smallest mip when none fits. */
 static int bim_parse(const unsigned char *b, size_t n, unsigned max, bim_info *bi)
 {
     memset(bi, 0, sizeof *bi);
     if (n < 0x40 || memcmp(b + 4, "\x07MIB", 4) != 0) return 0;
     bi->format = le32(b + 0x20);
+    /* Pass 1: determine face count, base dimensions, and mip count. */
     size_t at = BIM_MIP0;
-    int picked = 0;
     while (at + BIM_MIP_HEAD <= n) {
         unsigned level = be32(b + at), face = be32(b + at + 4), w = be32(b + at + 8), h = be32(b + at + 12);
         unsigned size = be32(b + at + 16);
         size_t data = at + BIM_MIP_HEAD;
-        if (!w || !h || w > 8192 || h > 8192 || size > n - data) break;
+        if (!w || !h || w > BIM_DIM_MAX || h > BIM_DIM_MAX || size > n - data) break;
+        if (face < 6 && face + 1 > bi->faces) bi->faces = face + 1;
         if (face == 0) {
             if (level == 0) { bi->width = w; bi->height = h; }
             bi->mips++;
-            /* Mips shrink, so keep taking the next one until one fits. */
-            if (!picked || bi->w > max || bi->h > max) {
+        }
+        at = data + size;
+    }
+    if (!bi->width) return 0;
+    /* Pass 2: select the mip level and collect all face offsets for that level. */
+    unsigned face_max = (bi->faces == 6 && max >= 16) ? (max / 4u) : max;
+    int picked = 0;
+    at = BIM_MIP0;
+    while (at + BIM_MIP_HEAD <= n) {
+        unsigned level = be32(b + at), face = be32(b + at + 4), w = be32(b + at + 8), h = be32(b + at + 12);
+        unsigned size = be32(b + at + 16);
+        size_t data = at + BIM_MIP_HEAD;
+        if (!w || !h || w > BIM_DIM_MAX || h > BIM_DIM_MAX || size > n - data) break;
+        if (face == 0) {
+            if (!picked || bi->w > face_max || bi->h > face_max) {
                 bi->w = w; bi->h = h; bi->data = data; bi->size = size;
+                bi->chosen_level = level;
+                memset(bi->have_face, 0, sizeof bi->have_face);
+                bi->face_data[0] = data; bi->face_size[0] = size; bi->have_face[0] = 1;
                 picked = 1;
             }
+        } else if (picked && level == bi->chosen_level && face < 6 && w == bi->w && h == bi->h) {
+            bi->face_data[face] = data; bi->face_size[face] = size; bi->have_face[face] = 1;
         }
         at = data + size;
     }
@@ -927,9 +1058,11 @@ static void light_map_value(const char *val, char *image, size_t icap, char *fla
 
 /* ---- the light colour expression evaluator ----
  * The compiled light materials write their colour as registers: `temp3 time * temp2`, `temp4 table[temp3]`,
- * `lightcolor.x temp4 * lightcolor`. This evaluates them for lightcolor = 1 at a given time: numbers, time,
- * systime, earlier registers, lightcolor (and its swizzles), table[expr] and + - * / with parentheses. Anything
- * else (a parm, a sound, a function) makes the expression unreadable and no flicker is reported. */
+ * `lightcolor.x temp4 * lightcolor`. Evaluates numbers, time, systime, sound (simulated audio envelope),
+ * parm0..parm11 (decl defaults or neutral 1.0), global0..global7, earlier registers, lightcolor (and its
+ * swizzles), archive table decls, built-in tables (sinTable, cosTable, squareTable, sawtoothTable,
+ * triangleTable), math functions (clamp, min, max, abs, sin, cos, lerp, etc.), and arithmetic / comparison
+ * operators with parentheses. */
 
 typedef struct light_eval {
     const light_decl *d;
@@ -938,7 +1071,9 @@ typedef struct light_eval {
     int               flag;
     int               ok;
     int               uses_time;
-    float             rate_max, rate_min;   /* of the table lookups that run on time */
+    int               uses_sound;
+    int               uses_parms;
+    float             rate_max, rate_min;   /* of the table/wave lookups that run on time */
     int               measuring;
 } light_eval;
 
@@ -972,12 +1107,54 @@ static env_table *ex_table(light_eval *e, const char *name)
     return t;
 }
 
+/* Built-in periodic waveform tables (period 1 in x), used when no archive table decl matches the name. */
+static int ex_builtin_table(const char *name, float x, float *out)
+{
+    float f = x - floorf(x);
+    if (_stricmp(name, "sinTable") == 0) { *out = sinf(x * 2.0f * ENV_PI); return 1; }
+    if (_stricmp(name, "cosTable") == 0) { *out = cosf(x * 2.0f * ENV_PI); return 1; }
+    if (_stricmp(name, "squareTable") == 0) { *out = f < 0.5f ? 1.0f : -1.0f; return 1; }
+    if (_stricmp(name, "sawtoothTable") == 0) { *out = f; return 1; }
+    if (_stricmp(name, "triangleTable") == 0) { *out = f < 0.5f ? (2.0f * f) : (2.0f * (1.0f - f)); return 1; }
+    return 0;
+}
+
+/* Returns 1 if `id` is a material parm reference: parm0..parm11 (with optional swizzle), parm_<name>, or global0..7. */
+static int ex_is_parm(const char *id)
+{
+    if (_strnicmp(id, "parm", 4) == 0) {
+        const char *p = id + 4;
+        if (*p >= '0' && *p <= '9') {
+            while (*p >= '0' && *p <= '9') p++;
+            return *p == 0 || *p == '.';
+        }
+        return *p == '_' && p[1] != 0;
+    }
+    if (_strnicmp(id, "global", 6) == 0 && id[6] >= '0' && id[6] <= '7' && (id[7] == 0 || id[7] == '.')) return 1;
+    return 0;
+}
+
+static void ex_measure_rate(light_eval *e, const char *arg_at, int depth, float scale)
+{
+    if (!e->measuring) return;
+    ex_cur a = { arg_at }, b = { arg_at };
+    int was = e->measuring;
+    e->measuring = 0;
+    float i0 = ex_expr(e, &a, 0.0f, depth), i1 = ex_expr(e, &b, 1.0f, depth);
+    e->measuring = was;
+    float rate = fabsf(i1 - i0) * scale;
+    if (rate > 0.0001f) {
+        if (rate > e->rate_max) e->rate_max = rate;
+        if (e->rate_min == 0.0f || rate < e->rate_min) e->rate_min = rate;
+    }
+}
+
 static float ex_register(light_eval *e, const char *name, float t, int depth)
 {
     const char *v = NULL;
     /* The latest assignment before use wins; registers are written once in the compiled form. */
     for (int i = 0; i < e->d->count; i++) if (_stricmp(e->d->lines[i].key, name) == 0) v = e->d->lines[i].val;
-    if (!v || depth > 24) { e->ok = 0; return 0.0f; }
+    if (!v || depth > 48) { e->ok = 0; return 0.0f; }
     ex_cur c = { v };
     float r = ex_expr(e, &c, t, depth + 1);
     ex_skip(&c);
@@ -985,11 +1162,60 @@ static float ex_register(light_eval *e, const char *name, float t, int depth)
     return r;
 }
 
+static int ex_call_builtin(light_eval *e, const char *id, const float *args, int nargs, const char *arg0_at,
+                           int depth, float *out)
+{
+    float v = 0.0f;
+    if (nargs == 1 && ex_builtin_table(id, args[0], &v)) {
+        ex_measure_rate(e, arg0_at, depth, 1.0f);
+        *out = v;
+        return 1;
+    }
+    if (nargs == 1) {
+        float x = args[0];
+        if (_stricmp(id, "abs") == 0 || _stricmp(id, "fabs") == 0) { *out = fabsf(x); return 1; }
+        if (_stricmp(id, "sin") == 0) { ex_measure_rate(e, arg0_at, depth, 1.0f / (2.0f * ENV_PI)); *out = sinf(x); return 1; }
+        if (_stricmp(id, "cos") == 0) { ex_measure_rate(e, arg0_at, depth, 1.0f / (2.0f * ENV_PI)); *out = cosf(x); return 1; }
+        if (_stricmp(id, "tan") == 0) { *out = tanf(x); return 1; }
+        if (_stricmp(id, "sqrt") == 0) { *out = x > 0.0f ? sqrtf(x) : 0.0f; return 1; }
+        if (_stricmp(id, "floor") == 0) { *out = floorf(x); return 1; }
+        if (_stricmp(id, "ceil") == 0) { *out = ceilf(x); return 1; }
+        if (_stricmp(id, "fract") == 0 || _stricmp(id, "frac") == 0) { *out = x - floorf(x); return 1; }
+        if (_stricmp(id, "saturate") == 0) { *out = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; return 1; }
+        if (_stricmp(id, "exp") == 0) { *out = expf(x > 20.0f ? 20.0f : x < -20.0f ? -20.0f : x); return 1; }
+        if (_stricmp(id, "log") == 0) { *out = x > 1e-6f ? logf(x) : -13.8f; return 1; }
+    } else if (nargs == 2) {
+        float a = args[0], b = args[1];
+        if (_stricmp(id, "min") == 0) { *out = a < b ? a : b; return 1; }
+        if (_stricmp(id, "max") == 0) { *out = a > b ? a : b; return 1; }
+        if (_stricmp(id, "pow") == 0) { *out = (a <= 0.0f && floorf(b) != b) ? 0.0f : powf(a, b); return 1; }
+        if (_stricmp(id, "mod") == 0 || _stricmp(id, "fmod") == 0) { *out = b != 0.0f ? fmodf(a, b) : 0.0f; return 1; }
+        if (_stricmp(id, "step") == 0) { *out = b >= a ? 1.0f : 0.0f; return 1; }
+    } else if (nargs == 3) {
+        float a = args[0], b = args[1], c = args[2];
+        if (_stricmp(id, "clamp") == 0) {
+            float lo = b <= c ? b : c, hi = b <= c ? c : b;
+            *out = a < lo ? lo : a > hi ? hi : a;
+            return 1;
+        }
+        if (_stricmp(id, "lerp") == 0 || _stricmp(id, "mix") == 0) { *out = a + (b - a) * c; return 1; }
+        if (_stricmp(id, "smoothstep") == 0) {
+            float s = (b != a) ? (c - a) / (b - a) : (c >= b ? 1.0f : 0.0f);
+            if (s < 0.0f) s = 0.0f; else if (s > 1.0f) s = 1.0f;
+            *out = s * s * (3.0f - 2.0f * s);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static float ex_factor(light_eval *e, ex_cur *c, float t, int depth)
 {
     char id[128];
     ex_skip(c);
+    if (*c->p == '+') { c->p++; return ex_factor(e, c, t, depth); }
     if (*c->p == '-') { c->p++; return -ex_factor(e, c, t, depth); }
+    if (*c->p == '!') { c->p++; return ex_factor(e, c, t, depth) == 0.0f ? 1.0f : 0.0f; }
     if (*c->p == '(') {
         c->p++;
         float v = ex_expr(e, c, t, depth);
@@ -1013,24 +1239,61 @@ static float ex_factor(light_eval *e, ex_cur *c, float t, int depth)
         ex_skip(c);
         if (*c->p == ']') c->p++; else e->ok = 0;
         env_table *tb = ex_table(e, id);
-        if (!tb) { e->ok = 0; return 0.0f; }
-        if (e->measuring) {
-            /* How fast this lookup walks its table: its index at t = 0 and t = 1. */
-            ex_cur a = { index_at }, b = { index_at };
-            int was = e->measuring;
-            e->measuring = 0;
-            float i0 = ex_expr(e, &a, 0.0f, depth), i1 = ex_expr(e, &b, 1.0f, depth);
-            e->measuring = was;
-            float rate = fabsf(i1 - i0);
-            if (rate > 0.0001f) {
-                if (rate > e->rate_max) e->rate_max = rate;
-                if (e->rate_min == 0.0f || rate < e->rate_min) e->rate_min = rate;
+        if (tb) {
+            ex_measure_rate(e, index_at, depth, 1.0f);
+            return table_value(tb, idx);
+        }
+        float bv = 0.0f;
+        if (ex_builtin_table(id, idx, &bv)) {
+            ex_measure_rate(e, index_at, depth, 1.0f);
+            return bv;
+        }
+        e->ok = 0;
+        return 0.0f;
+    }
+    if (*c->p == '(') {
+        float args[4] = {0};
+        int nargs = 0;
+        c->p++;
+        ex_skip(c);
+        const char *arg0_at = c->p;
+        if (*c->p != ')') {
+            for (;;) {
+                if (nargs < 4) args[nargs] = ex_expr(e, c, t, depth + 1);
+                nargs++;
+                ex_skip(c);
+                if (*c->p == ',') { c->p++; ex_skip(c); continue; }
+                break;
             }
         }
-        return table_value(tb, idx);
+        if (*c->p == ')') c->p++; else e->ok = 0;
+        float rv = 0.0f;
+        if (ex_call_builtin(e, id, args, nargs, arg0_at, depth, &rv)) return rv;
+        /* Allow table(expr) syntax for archive tables too. */
+        if (nargs == 1) {
+            env_table *tb = ex_table(e, id);
+            if (tb) { ex_measure_rate(e, arg0_at, depth, 1.0f); return table_value(tb, args[0]); }
+        }
+        e->ok = 0;
+        return 0.0f;
     }
     if (_stricmp(id, "time") == 0 || _stricmp(id, "systime") == 0) { e->uses_time = 1; return t; }
+    if (_stricmp(id, "sound") == 0) {
+        e->uses_sound = 1;
+        e->uses_time = 1;
+        if (e->measuring && e->rate_min == 0.0f) {
+            e->rate_min = 1.0f;
+            if (e->rate_max < 1.0f) e->rate_max = 1.0f;
+        }
+        float sv = 0.6f + 0.25f * sinf(t * 2.0f * ENV_PI * 2.0f) + 0.15f * sinf(t * 2.0f * ENV_PI * 5.0f);
+        return sv < 0.0f ? 0.0f : sv > 1.0f ? 1.0f : sv;
+    }
     if (_strnicmp(id, "lightcolor", 10) == 0 && (id[10] == 0 || id[10] == '.')) return 1.0f;
+    if (ex_is_parm(id)) {
+        if (light_get(e->d, id)) return ex_register(e, id, t, depth);
+        e->uses_parms = 1;
+        return 1.0f;
+    }
     return ex_register(e, id, t, depth);
 }
 
@@ -1041,18 +1304,45 @@ static float ex_term(light_eval *e, ex_cur *c, float t, int depth)
         ex_skip(c);
         if (*c->p == '*') { c->p++; v *= ex_factor(e, c, t, depth); }
         else if (*c->p == '/') { c->p++; float d = ex_factor(e, c, t, depth); v = d != 0.0f ? v / d : 0.0f; }
+        else if (*c->p == '%') { c->p++; float d = ex_factor(e, c, t, depth); v = d != 0.0f ? fmodf(v, d) : 0.0f; }
+        else return v;
+    }
+}
+
+static float ex_add(light_eval *e, ex_cur *c, float t, int depth)
+{
+    float v = ex_term(e, c, t, depth);
+    for (;;) {
+        ex_skip(c);
+        if (*c->p == '+') { c->p++; v += ex_term(e, c, t, depth); }
+        else if (*c->p == '-') { c->p++; v -= ex_term(e, c, t, depth); }
+        else return v;
+    }
+}
+
+static float ex_cmp(light_eval *e, ex_cur *c, float t, int depth)
+{
+    float v = ex_add(e, c, t, depth);
+    for (;;) {
+        ex_skip(c);
+        if (c->p[0] == '<' && c->p[1] == '=') { c->p += 2; v = v <= ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '>' && c->p[1] == '=') { c->p += 2; v = v >= ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '=' && c->p[1] == '=') { c->p += 2; v = v == ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '!' && c->p[1] == '=') { c->p += 2; v = v != ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '<') { c->p++; v = v < ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '>') { c->p++; v = v > ex_add(e, c, t, depth) ? 1.0f : 0.0f; }
         else return v;
     }
 }
 
 static float ex_expr(light_eval *e, ex_cur *c, float t, int depth)
 {
-    if (depth > 24) { e->ok = 0; return 0.0f; }
-    float v = ex_term(e, c, t, depth);
+    if (depth > 48) { e->ok = 0; return 0.0f; }
+    float v = ex_cmp(e, c, t, depth);
     for (;;) {
         ex_skip(c);
-        if (*c->p == '+') { c->p++; v += ex_term(e, c, t, depth); }
-        else if (*c->p == '-') { c->p++; v -= ex_term(e, c, t, depth); }
+        if (c->p[0] == '&' && c->p[1] == '&') { c->p += 2; float r = ex_cmp(e, c, t, depth); v = (v != 0.0f && r != 0.0f) ? 1.0f : 0.0f; }
+        else if (c->p[0] == '|' && c->p[1] == '|') { c->p += 2; float r = ex_cmp(e, c, t, depth); v = (v != 0.0f || r != 0.0f) ? 1.0f : 0.0f; }
         else return v;
     }
 }
@@ -1119,6 +1409,7 @@ static const char *json_flicker(sh_text_buf *out, light_eval *e, const char *ch[
         sh_asset_json_key(out, "g", 1); json_floats(out, s + FLICKER_SAMPLES, FLICKER_SAMPLES);
         sh_asset_json_key(out, "b", 1); json_floats(out, s + 2 * FLICKER_SAMPLES, FLICKER_SAMPLES);
     }
+    if (e->uses_sound) { sh_asset_json_key(out, "soundDriven", 1); json_bool(out, 1); }
     sh_text_append(out, "}", 1);
     free(s);
     return "animated";
@@ -1156,6 +1447,10 @@ static void json_image_meta(sh_text_buf *out, const char *name, int flag, bim_in
     sh_asset_json_key(out, "height", 1);   json_num(out, bi.height);
     sh_asset_json_key(out, "mips", 1);     json_num(out, bi.mips);
     sh_asset_json_key(out, "format", 1);   sh_asset_json_string(out, bim_format_name(bi.format));
+    if (bi.faces > 1) {
+        sh_asset_json_key(out, "faces", 1);   json_num(out, bi.faces);
+        sh_asset_json_key(out, "cubemap", 1); json_bool(out, bi.faces == 6);
+    }
     sh_text_append(out, "}", 1);
     if (keep) *keep = bi;
     free(b);
@@ -1277,6 +1572,8 @@ static int light_info(const sh_asset_request *req, sh_text_buf *out, char *why, 
         json_table(out, &tables[i], TABLE_SAMPLES_DEF);
     }
     sh_text_append(out, "]", 1);
+    if (e.uses_sound) { sh_asset_json_key(out, "soundDriven", 1); json_bool(out, 1); }
+    if (e.uses_parms) { sh_asset_json_key(out, "usesParms", 1);   json_bool(out, 1); }
     sh_text_append(out, "}", 1);
     free(tables);
     free(d);
@@ -1324,18 +1621,41 @@ static int light_cookie(const sh_asset_request *req, sh_text_buf *out, char *why
     }
     unsigned pw = BCN_PAD(bi.w), ph = BCN_PAD(bi.h);
     int gray = bi.format == BIM_BC4;
+    int ch = gray ? 1 : 4;
     size_t px = (size_t)pw * ph;
+    int is_cube = (bi.faces == 6);
+    for (int f = 0; is_cube && f < 6; f++) if (!bi.have_face[f]) is_cube = 0;
+    unsigned out_w = is_cube ? bi.w * 4u : bi.w;
+    unsigned out_h = is_cube ? bi.h * 3u : bi.h;
     unsigned char *dec = (unsigned char *)malloc(gray ? px : bcn_rgba_size(bi.w, bi.h));
-    unsigned char *crop = (unsigned char *)malloc((size_t)bi.w * bi.h * (gray ? 1 : 4));
-    int ok = dec && crop &&
-             (gray ? bc4_decode(b + bi.data, bi.size, bi.w, bi.h, dec) : bcn_decode(bi.format, b + bi.data, bi.size, bi.w, bi.h, dec));
+    unsigned char *crop = (unsigned char *)calloc((size_t)out_w * out_h, (size_t)ch);
+    int ok = dec && crop;
+    if (ok && is_cube) {
+        /* Standard horizontal-cross cubemap layout: +Y on top; -X, +Z, +X, -Z across middle; -Y on bottom. */
+        static const unsigned col[6] = { 2, 0, 1, 1, 1, 3 };
+        static const unsigned row[6] = { 1, 1, 0, 2, 1, 1 };
+        for (int f = 0; f < 6 && ok; f++) {
+            ok = gray ? bc4_decode(b + bi.face_data[f], bi.face_size[f], bi.w, bi.h, dec)
+                      : bcn_decode(bi.format, b + bi.face_data[f], bi.face_size[f], bi.w, bi.h, dec);
+            if (!ok) break;
+            for (unsigned y = 0; y < bi.h; y++) {
+                size_t dy = (size_t)(row[f] * bi.h + y) * out_w + (size_t)col[f] * bi.w;
+                memcpy(crop + dy * (size_t)ch, dec + (size_t)y * pw * (size_t)ch, (size_t)bi.w * (size_t)ch);
+            }
+        }
+    } else if (ok) {
+        ok = gray ? bc4_decode(b + bi.data, bi.size, bi.w, bi.h, dec)
+                  : bcn_decode(bi.format, b + bi.data, bi.size, bi.w, bi.h, dec);
+        if (ok) {
+            for (unsigned y = 0; y < bi.h; y++)
+                memcpy(crop + (size_t)y * bi.w * (size_t)ch, dec + (size_t)y * pw * (size_t)ch, (size_t)bi.w * (size_t)ch);
+        }
+    }
     if (!ok) {
         free(b); free(dec); free(crop);
         return (dec && crop) ? sh_asset_fail(why, why_cap, "This light's image uses a format the Workbench cannot show yet.")
                              : sh_asset_fail(why, why_cap, "There was not enough memory to show this light's image.");
     }
-    int ch = gray ? 1 : 4;
-    for (unsigned y = 0; y < bi.h; y++) memcpy(crop + (size_t)y * bi.w * ch, dec + (size_t)y * pw * ch, (size_t)bi.w * ch);
     sh_text_append(out, "{", 1);
     sh_asset_json_key(out, "name", 0);     sh_asset_json_string(out, rec.name);
     sh_asset_json_key(out, "type", 1);     sh_asset_json_string(out, rec.type);
@@ -1343,10 +1663,17 @@ static int light_cookie(const sh_asset_request *req, sh_text_buf *out, char *why
     sh_asset_json_key(out, "format", 1);   sh_asset_json_string(out, bim_format_name(bi.format));
     sh_asset_json_key(out, "width", 1);    json_num(out, bi.width);
     sh_asset_json_key(out, "height", 1);   json_num(out, bi.height);
-    sh_asset_json_key(out, "w", 1);        json_num(out, bi.w);
-    sh_asset_json_key(out, "h", 1);        json_num(out, bi.h);
+    sh_asset_json_key(out, "w", 1);        json_num(out, out_w);
+    sh_asset_json_key(out, "h", 1);        json_num(out, out_h);
     sh_asset_json_key(out, "channels", 1); json_num(out, ch);
-    sh_asset_json_key(out, "pixels", 1);   json_base64(out, crop, (size_t)bi.w * bi.h * ch);
+    if (is_cube) {
+        sh_asset_json_key(out, "cubemap", 1);    json_bool(out, 1);
+        sh_asset_json_key(out, "faces", 1);      json_num(out, 6);
+        sh_asset_json_key(out, "layout", 1);     sh_asset_json_string(out, "horizontal_cross");
+        sh_asset_json_key(out, "faceWidth", 1);  json_num(out, bi.w);
+        sh_asset_json_key(out, "faceHeight", 1); json_num(out, bi.h);
+    }
+    sh_asset_json_key(out, "pixels", 1);   json_base64(out, crop, (size_t)out_w * out_h * (size_t)ch);
     sh_text_append(out, "}", 1);
     free(b); free(dec); free(crop);
     return 1;

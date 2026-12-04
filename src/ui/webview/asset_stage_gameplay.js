@@ -115,10 +115,26 @@
     if (open) out += '</mark>';
     return out;
   }
+  function binaryHtml(b) {
+    var head = 'Binary resource (' + esc(b.bytes) + ' bytes' + (b.magic && b.magic !== 'unknown' ? ', ' + esc(b.magic) : '') + ')';
+    var body = head + '\n';
+    if (b.magicHex) body += 'Header: ' + b.magicHex + '\n';
+    if (b.strings && b.strings.length) {
+      body += '\nStrings (' + b.strings.length + (b.stringsTruncated ? '+' : '') + '):\n' + b.strings.join('\n') + '\n';
+    }
+    if (b.hexPreview) {
+      body += '\nHex preview (first ' + b.hexBytesShown + ' bytes' + (b.hexTruncated ? ', truncated' : '') + '):\n' + b.hexPreview + '\n';
+    }
+    return '<div class="ab-decl" role="region" aria-label="Binary resource summary">'
+      + '<pre class="ab-decl-text" tabindex="0">' + esc(body) + '</pre></div>';
+  }
   function declHtml(ctx) {
     var g = state(ctx);
     if (g.textErr) return '<div class="ab-stage-empty"><strong>No text view</strong><p>' + esc(g.textErr) + '</p></div>';
-    if (g.binary) return '<div class="ab-stage-empty"><strong>Binary resource</strong><p>This asset is not declaration text.</p></div>';
+    if (g.binary || (g.data && g.data.binary)) {
+      if (g.data && g.data.binaryInfo) return binaryHtml(g.data.binaryInfo);
+      return '<div class="ab-stage-empty"><strong>Binary resource</strong><p>This asset is not declaration text.</p></div>';
+    }
     if (g.text === undefined) return '<div class="ab-stage-empty"><p>Reading the declaration...</p></div>';
     var text = g.text;
     if (g.hl === null) g.hl = text.length <= HIGHLIGHT_MAX ? ctx.highlight(text) : esc(text);
@@ -496,8 +512,9 @@
     var g = state(ctx), ui = g.ui || {}, d = g.data, t = d && d.table;
     if (ui.flags) ui.flags.innerHTML = t ? flagsHtml(t) : '';
     if (ui.play) ui.play.disabled = g.view !== 'curve' || !(t && t.count);
-    if (ui.override) ui.override.disabled = g.text === undefined || g.binary;
+    if (ui.override) ui.override.disabled = g.text === undefined || g.binary || !!(d && d.binary);
     if (ui.note) ui.note.textContent = t ? t.count + (t.count === 1 ? ' point' : ' points') + (t.truncated ? ' (first ' + t.count + ')' : '')
+      : d && d.binaryInfo ? d.binaryInfo.bytes + ' bytes (binary)'
       : d && typeof d.lines === 'number' ? d.lines + (d.lines === 1 ? ' line' : ' lines') : '';
   }
 
@@ -650,6 +667,14 @@
           + fields.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>'
           + '<p class="ab-description">' + (t.form === 'keyed' ? 'Each point is a time and a value.' : 'The points are values in order, without times.')
           + ' The stated fields are shown as written.</p></section>';
+      } else if (d.binary && d.binaryInfo) {
+        var b = d.binaryInfo;
+        var bfields = [['Format', b.magic || 'unknown'], ['Size', String(b.bytes) + ' bytes']];
+        if (b.magicHex) bfields.push(['Header', b.magicHex]);
+        bfields.push(['NUL bytes', String(b.nulCount || 0)],
+          ['Strings', String((b.strings || []).length) + (b.stringsTruncated ? '+' : '')]);
+        h = '<section class="ab-card ab-gameplay-card"><h3>Binary summary</h3><dl class="ab-gameplay-kv">'
+          + bfields.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl></section>';
       } else {
         var stats = d.stats || [], derived = d.derived || [];
         h = '<section class="ab-card ab-gameplay-card"><h3>Key stats</h3>'

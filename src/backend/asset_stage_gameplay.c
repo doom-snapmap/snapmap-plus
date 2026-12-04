@@ -38,6 +38,9 @@
 #define GP_RELATED_MAX   48
 #define GP_LIST_ROWS     64
 #define GP_TABLE_MAX     4096    /* curve points kept */
+#define GP_BIN_STR_MAX   64      /* printable ASCII runs kept for a binary decl */
+#define GP_BIN_STR_LEN   192
+#define GP_BIN_HEX_MAX   256     /* bytes shown in the bounded hex preview */
 
 /* ---- the JS type id of each catalog kind (qualifier kinds name the catalog that lists them) ---- */
 
@@ -1129,6 +1132,151 @@ static void gp_json_sheets(sh_text_buf *out, int flag, const char *name)
     sh_dt_free(tree);
 }
 
+/* ---- binary decl inspection ---- */
+
+static const char *gp_binary_magic(const unsigned char *b, size_t n, char *buf, size_t cap)
+{
+    if (n >= 4 && b[0] == 0x05 && memcmp(b + 1, "SER", 3) == 0) return "idResourceIndex (SER)";
+    if (n >= 8 && memcmp(b + 4, "\x07MIB", 4) == 0) return "idBinaryImage (BIM v7)";
+    if (n >= 4 && memcmp(b, "RIFF", 4) == 0) return "RIFF";
+    if (n >= 4 && memcmp(b, "BKHD", 4) == 0) return "Wwise SoundBank (BKHD)";
+    if (n >= 4 && memcmp(b, "AKPK", 4) == 0) return "Wwise Package (AKPK)";
+    if (n >= 4 && memcmp(b, "ZION", 4) == 0) return "idAAS2 (ZION)";
+    if (n >= 4 && memcmp(b, "BMDC", 4) == 0) return "idBinaryModel (BMDC)";
+    if (n >= 4 && memcmp(b, "MD6M", 4) == 0) return "idMD6Mesh";
+    if (n >= 4 && memcmp(b, "MD6S", 4) == 0) return "idMD6Skel";
+    if (n >= 4 && memcmp(b, "MD6A", 4) == 0) return "idMD6Anim";
+    if (n >= 4 && (memcmp(b, "CWS", 3) == 0 || memcmp(b, "FWS", 3) == 0 || memcmp(b, "ZWS", 3) == 0)) return "SWF";
+    if (n >= 4 && b[0] == 0x89 && memcmp(b + 1, "PNG", 3) == 0) return "PNG";
+    if (n >= 4 && memcmp(b, "DDS ", 4) == 0) return "DDS";
+    if (n >= 4 && memcmp(b, "OggS", 4) == 0) return "Ogg";
+    if (n >= 4 && memcmp(b, "PK\x03\x04", 4) == 0) return "ZIP";
+    if (n >= 4 && b[0] >= 0x21 && b[0] < 0x7F && b[1] >= 0x21 && b[1] < 0x7F &&
+        b[2] >= 0x21 && b[2] < 0x7F && b[3] >= 0x21 && b[3] < 0x7F) {
+        _snprintf_s(buf, cap, _TRUNCATE, "4CC:%c%c%c%c", (char)b[0], (char)b[1], (char)b[2], (char)b[3]);
+        return buf;
+    }
+    return "unknown";
+}
+
+/* Structured inspection for binary payloads (containing NUL bytes): magic/header ID, byte statistics,
+ * extracted printable ASCII strings, verified catalog references from those strings, and bounded hex preview. */
+static void gp_json_binary(sh_text_buf *out, int self_kind, const char *self_name,
+                           const unsigned char *bytes, size_t len)
+{
+    char magic_buf[16] = {0}, magic_hex[32] = {0};
+    const char *magic = gp_binary_magic(bytes, len, magic_buf, sizeof magic_buf);
+    size_t nul_count = 0, printable_count = 0, mh_len = len < 8 ? len : 8, mh_pos = 0;
+    for (size_t i = 0; i < mh_len && mh_pos + 3 < sizeof magic_hex; i++) {
+        if (i) magic_hex[mh_pos++] = ' ';
+        _snprintf_s(magic_hex + mh_pos, sizeof magic_hex - mh_pos, _TRUNCATE, "%02x", bytes[i]);
+        mh_pos += 2;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = bytes[i];
+        if (c == 0) nul_count++;
+        else if ((c >= 0x20 && c < 0x7F) || c == '\t' || c == '\n' || c == '\r') printable_count++;
+    }
+    /* Extract distinct printable ASCII runs (length >= 4). */
+    char (*strs)[GP_BIN_STR_LEN] = (char (*)[GP_BIN_STR_LEN])calloc(GP_BIN_STR_MAX, GP_BIN_STR_LEN);
+    int nstr = 0, str_trunc = 0;
+    if (strs) {
+        size_t i = 0;
+        while (i < len) {
+            if (bytes[i] < 0x20 || bytes[i] >= 0x7F) { i++; continue; }
+            size_t start = i;
+            while (i < len && bytes[i] >= 0x20 && bytes[i] < 0x7F) i++;
+            size_t s = start, e = i;
+            while (s < e && bytes[s] == ' ') s++;
+            while (e > s && bytes[e - 1] == ' ') e--;
+            if (e - s < 4) continue;
+            size_t copy_n = (e - s) < GP_BIN_STR_LEN - 1 ? (e - s) : GP_BIN_STR_LEN - 1;
+            char cand[GP_BIN_STR_LEN];
+            memcpy(cand, bytes + s, copy_n);
+            cand[copy_n] = 0;
+            int dup = 0;
+            for (int k = 0; k < nstr; k++) if (_stricmp(strs[k], cand) == 0) { dup = 1; break; }
+            if (dup) continue;
+            if (nstr >= GP_BIN_STR_MAX) { str_trunc = 1; break; }
+            memcpy(strs[nstr++], cand, copy_n + 1);
+        }
+    }
+    /* Bounded hex + ASCII preview of the opening GP_BIN_HEX_MAX bytes. */
+    size_t hex_shown = len < GP_BIN_HEX_MAX ? len : GP_BIN_HEX_MAX;
+    sh_text_buf hex = {0};
+    for (size_t row = 0; row < hex_shown; row += 16) {
+        char line[96];
+        size_t p = (size_t)_snprintf_s(line, sizeof line, _TRUNCATE, "%04zx: ", row);
+        for (size_t col = 0; col < 16; col++) {
+            if (row + col < hex_shown) p += (size_t)_snprintf_s(line + p, sizeof line - p, _TRUNCATE, "%02x ", bytes[row + col]);
+            else p += (size_t)_snprintf_s(line + p, sizeof line - p, _TRUNCATE, "   ");
+        }
+        if (p + 2 < sizeof line) line[p++] = '|';
+        for (size_t col = 0; col < 16 && row + col < hex_shown && p + 2 < sizeof line; col++) {
+            unsigned char c = bytes[row + col];
+            line[p++] = (c >= 0x20 && c < 0x7F) ? (char)c : '.';
+        }
+        if (p + 2 < sizeof line) line[p++] = '|';
+        line[p] = 0;
+        if (row) sh_text_append(&hex, "\n", 1);
+        sh_text_append(&hex, line, p);
+    }
+
+    sh_asset_json_key(out, "dialect", 1);    sh_asset_json_string(out, "binary");
+    sh_asset_json_key(out, "binary", 1);     sh_text_append_str(out, "true");
+    sh_asset_json_key(out, "inherit", 1);    sh_text_append_str(out, "null");
+    sh_asset_json_key(out, "chain", 1);      sh_text_append_str(out, "[]");
+    sh_asset_json_key(out, "stats", 1);      sh_text_append_str(out, "[]");
+    sh_asset_json_key(out, "derived", 1);    sh_text_append_str(out, "[]");
+    sh_asset_json_key(out, "lists", 1);      sh_text_append_str(out, "[]");
+    sh_asset_json_key(out, "binaryInfo", 1);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "bytes", 0);            gp_json_number(out, (double)len);
+    sh_asset_json_key(out, "magic", 1);            sh_asset_json_string(out, magic);
+    sh_asset_json_key(out, "magicHex", 1);         sh_asset_json_string(out, magic_hex);
+    sh_asset_json_key(out, "nulCount", 1);         gp_json_number(out, (double)nul_count);
+    sh_asset_json_key(out, "printableRatio", 1);   gp_json_number(out, len ? floor((double)printable_count * 1000.0 / (double)len + 0.5) / 1000.0 : 0.0);
+    sh_asset_json_key(out, "strings", 1);
+    sh_text_append(out, "[", 1);
+    for (int i = 0; i < nstr; i++) {
+        if (i) sh_text_append(out, ",", 1);
+        sh_asset_json_string(out, strs[i]);
+    }
+    sh_text_append(out, "]", 1);
+    sh_asset_json_key(out, "stringsTruncated", 1); sh_text_append_str(out, str_trunc ? "true" : "false");
+    sh_asset_json_key(out, "hexBytesShown", 1);    gp_json_number(out, (double)hex_shown);
+    sh_asset_json_key(out, "hexTruncated", 1);     sh_text_append_str(out, len > GP_BIN_HEX_MAX ? "true" : "false");
+    sh_asset_json_key(out, "hexPreview", 1);       sh_json_append_quoted(out, hex.p ? hex.p : "", hex.n);
+    sh_text_append(out, "}", 1);
+    if (hex.oom) out->oom = 1;
+    free(hex.p);
+
+    /* Resolve any extracted strings that name installed assets into Related assets. */
+    gp_ref *seen = (gp_ref *)malloc(GP_RELATED_MAX * sizeof *seen);
+    int nseen = 0, rel_trunc = 0;
+    sh_asset_json_key(out, "related", 1);
+    sh_text_append(out, "[", 1);
+    for (int i = 0; seen && strs && i < nstr && !rel_trunc; i++) {
+        gp_ref r;
+        int dup = 0;
+        if (!gp_resolve("", strs[i], self_kind, self_name, &r)) continue;
+        for (int k = 0; k < nseen && !dup; k++) dup = seen[k].kind == r.kind && _stricmp(seen[k].name, r.name) == 0;
+        if (dup) continue;
+        if (nseen >= GP_RELATED_MAX) { rel_trunc = 1; break; }
+        seen[nseen++] = r;
+        if (nseen > 1) sh_text_append(out, ",", 1);
+        sh_text_append(out, "{", 1);
+        sh_asset_json_key(out, "type", 0); sh_asset_json_string(out, gp_type_id(r.kind));
+        sh_asset_json_key(out, "path", 1); sh_asset_json_string(out, r.name);
+        sh_asset_json_key(out, "key", 1);  sh_asset_json_string(out, "binaryString");
+        sh_text_append(out, "}", 1);
+    }
+    sh_text_append(out, "]", 1);
+    sh_asset_json_key(out, "relatedTruncated", 1); sh_text_append_str(out, rel_trunc ? "true" : "false");
+    free(seen);
+    free(strs);
+}
+
 /* ---- the action ---- */
 
 static int gameplay_analyze(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
@@ -1138,18 +1286,34 @@ static int gameplay_analyze(const sh_asset_request *req, sh_text_buf *out, char 
     size_t len = 0;
     int base = req->kind & SH_ASSET_KIND_MASK, flag = req->kind & ~SH_ASSET_KIND_MASK;
     if (!sh_asset_read(req, SH_ASSETS_DECL_MAX, &rec, &bytes, &len, why, why_cap)) return 0;
+    int is_binary = 0;
+    for (size_t i = 0; i < len; i++) if (bytes[i] == 0) { is_binary = 1; break; }
+    const char *decl_type = rec.type ? rec.type : "";
+    char name[GP_NAME_MAX];
+    gp_copy_name(name, rec.name ? rec.name : req->name);
+    if (is_binary) {
+        sh_text_append(out, "{", 1);
+        sh_asset_json_record(out, &rec);
+        sh_asset_json_key(out, "family", 1); sh_asset_json_string(out, gp_type_id(base));
+        {
+            char *lower = gp_dup_ascii(decl_type, strlen(decl_type));
+            for (char *p = lower; p && *p; p++) *p = (char)tolower((unsigned char)*p);
+            char *path = lower ? sh_textf("native/generated/decls/%s/%s.decl", lower, name) : NULL;
+            sh_asset_json_key(out, "overridePath", 1); sh_asset_json_string(out, path ? path : "");
+            free(path);
+            free(lower);
+        }
+        gp_json_binary(out, base, name, bytes, len);
+        sh_text_append(out, "}", 1);
+        free(bytes);
+        if (out->oom) return sh_asset_fail(why, why_cap, "There was not enough memory to read this declaration.");
+        return 1;
+    }
     const char *text = (const char *)bytes;
     if (len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) { text += 3; len -= 3; }
-    for (size_t i = 0; i < len; i++) if (text[i] == 0) {
-        free(bytes);
-        return sh_asset_fail(why, why_cap, "This asset is binary, not a declaration.");
-    }
-    const char *decl_type = rec.type ? rec.type : "";
     int lines = len ? 1 : 0;
     for (size_t i = 0; i < len; i++) if (text[i] == '\n' && i + 1 < len) lines++;
 
-    char name[GP_NAME_MAX];
-    gp_copy_name(name, rec.name ? rec.name : req->name);
     sh_text_append(out, "{", 1);
     sh_asset_json_record(out, &rec);
     sh_asset_json_key(out, "family", 1);  sh_asset_json_string(out, gp_type_id(base));

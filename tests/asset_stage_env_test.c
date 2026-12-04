@@ -80,7 +80,7 @@ static void remove_file(const wchar_t *leaf)
     DeleteFileW(p);
 }
 
-typedef struct { unsigned char b[16 * 1024]; size_t n; } blob_t;
+typedef struct { unsigned char b[96 * 1024]; size_t n; } blob_t;
 static blob_t g_snap, g_camp;
 
 static unsigned long long put(blob_t *bl, const void *bytes, size_t n)
@@ -114,6 +114,49 @@ static size_t make_bim(unsigned char *out, unsigned top, unsigned w0)
     return o;
 }
 
+/* A 6-face BC4 cubemap: each face f has constant intensity vals[f] at w0 x w0. */
+static size_t make_cube_bim(unsigned char *out, unsigned w0, const unsigned char vals[6])
+{
+    size_t o = 0x2A;
+    unsigned blocks = (w0 / 4) * (w0 / 4);
+    memset(out, 0, 0x2A);
+    memcpy(out + 4, "\x07MIB", 4);
+    put_le32(out + 0x20, 24);
+    for (unsigned face = 0; face < 6; face++) {
+        put_be32(out + o, 0); put_be32(out + o + 4, face); put_be32(out + o + 8, w0); put_be32(out + o + 12, w0);
+        put_be32(out + o + 16, blocks * 8);
+        o += 20;
+        for (unsigned b = 0; b < blocks; b++) {
+            memset(out + o, 0, 8);
+            out[o] = vals[face];
+            o += 8;
+        }
+    }
+    return o;
+}
+
+/* A 16384x4 BC4 mip0 followed by a 4x4 mip1 to verify the 16384 dimension cap. */
+static size_t make_16k_bim(unsigned char *out)
+{
+    size_t o = 0x2A;
+    unsigned blocks0 = (16384u / 4u) * 1u;
+    memset(out, 0, 0x2A);
+    memcpy(out + 4, "\x07MIB", 4);
+    put_le32(out + 0x20, 24);
+    put_be32(out + o, 0); put_be32(out + o + 4, 0); put_be32(out + o + 8, 16384); put_be32(out + o + 12, 4);
+    put_be32(out + o + 16, blocks0 * 8);
+    o += 20;
+    memset(out + o, 0, blocks0 * 8);
+    o += blocks0 * 8;
+    put_be32(out + o, 1); put_be32(out + o + 4, 0); put_be32(out + o + 8, 4); put_be32(out + o + 12, 4);
+    put_be32(out + o + 16, 8);
+    o += 20;
+    memset(out + o, 0, 8);
+    out[o] = 192;
+    o += 8;
+    return o;
+}
+
 #define ENV_DEFAULT \
     "{\n\trenderParms {\n\t\tfogColor\t\t{ 0.0, 0.0, 0.0, 0.0 }\n\t\tfogStart\t\t0.0\n\t\tfogEnd\t\t32000.0\n" \
     "\t\tfogDensity\t\t0.02\n\t\tbloomWeight0\t\t1.0\n\t\tcolorCorrectionMasterGain\t\t1.0\n\t\tfilmGrain\t\t0.014\n\t}\n}"
@@ -129,6 +172,16 @@ static size_t make_bim(unsigned char *out, unsigned top, unsigned w0)
 #define ENV_EMPTY   "{\n}"
 #define ENV_CAMP_DEFAULT "{\n\trenderParms {\n\t\tfogColor\t\t{ 1, 0, 0 }\n\t}\n}"
 #define ENV_CAMP    "{\n\tinherit {\n\t\tdefault\n\t}\n\trenderParms {\n\t\tfilmGrain\t\t0.3\n\t}\n}"
+#define ENV_BLOCKS  "{\n\tinherit {\n\t\tdefault\n\t}\n\trenderParms {\n\t\tfogStart\t\t100.0\n\t}\n\tfog {\n\t\theightScale\t\t0.05\n\t}\n\tsky {\n\t\tskyMap\t\t\"textures/sky/hell\"\n\t\tintensity\t\t2.5\n\t}\n\tpostProcess {\n\t\tbloom {\n\t\t\tthreshold\t\t0.8\n\t\t}\n\t}\n\tlighting {\n\t\tambientScale\t\t0.75\n\t}\n}"
+#define ENV_D0      "{\n\trenderParms {\n\t\tfogStart\t\t10\n\t}\n}"
+#define ENV_D1      "{\n\tinherit {\n\t\ttest/d0\n\t}\n\trenderParms {\n\t\tfogEnd\t\t20\n\t}\n}"
+#define ENV_D2      "{\n\tinherit {\n\t\ttest/d1\n\t}\n}"
+#define ENV_D3      "{\n\tinherit {\n\t\ttest/d2\n\t}\n}"
+#define ENV_D4      "{\n\tinherit {\n\t\ttest/d3\n\t}\n}"
+#define ENV_D5      "{\n\tinherit {\n\t\ttest/d4\n\t}\n}"
+#define ENV_D6      "{\n\tinherit {\n\t\ttest/d5\n\t}\n}"
+#define ENV_D7      "{\n\tinherit {\n\t\ttest/d6\n\t}\n}"
+#define ENV_D8      "{\n\tinherit {\n\t\ttest/d7\n\t}\n\trenderParms {\n\t\tfilmGrain\t\t0.09\n\t}\n}"
 
 #define T_KEYED   "{ min 0.7 max 1 left 0 right 1 {0:0, 0.5:1, 1:0} }"
 #define T_BLINK   "{ { 0, 1 } }"
@@ -151,11 +204,39 @@ static size_t make_bim(unsigned char *out, unsigned top, unsigned w0)
 #define L_STEADY "{\nlightprojectmap\t\"lights/test_cookie\"\ntemp1\t0.5\nlightcolor\ttemp1 * lightcolor\n}\n"
 #define L_PARM \
     "{\nlightprojectmap\t\"lights/test_cookie\"\nlightcolor.x\tparm3 * lightcolor\nlightrotation\ttime * 4\n}\n"
+#define L_SOUND \
+    "{\nlightprojectmap\t\"lights/test_cookie\"\nlightcolor\tsound * lightcolor\n}\n"
+#define L_MATH \
+    "{\nlightprojectmap\t\"lights/test_cookie\"\ntemp1\tsinTable[time * 0.5]\ntemp2\tcosTable[time * 0.5]\n" \
+    "temp3\tsquareTable[time]\ntemp4\tsawtoothTable[time]\n" \
+    "lightcolor.x\tclamp(abs(temp1), min(0.2, 0.5), max(0.8, 0.4)) * parm0\n" \
+    "lightcolor.y\t(0.5 + 0.5 * temp2) * parm11\n" \
+    "lightcolor.z\tclamp(0.5 * (temp3 + 1) * temp4, 0, 1)\n}\n"
+#define L_MANY_TABLES \
+    "{\nlightprojectmap\t\"lights/test_cookie\"\n" \
+    "t1\tflicker_keyed[time]\nt2\tblink[time]\nt3\tsnapper[time]\nt4\tclamped[time]\nt5\tsplined[time]\nt6\tsinTable[time]\n" \
+    "lightcolor\tclamp(t1 + t2 + t3 + t4 + t5 + t6, 0, 1)\n}\n"
+#define L_UNKNOWN \
+    "{\nlightprojectmap\t\"lights/test_cookie\"\nlightcolor.x\tbogusVar * lightcolor\n}\n"
+#define L_CUBE \
+    "{\nlightprojectmap\t\"lights/test_cube\"\n}\n"
 
 static void write_fixtures(void)
 {
-    static unsigned char bim[512], bim2[512];
+    static unsigned char bim[512], bim2[512], cube[512], bim16k[40 * 1024];
+    static const unsigned char cube_vals[6] = { 40, 80, 120, 160, 200, 240 };
+    static char env_big[8192];
     size_t bl = make_bim(bim, 255, 8), bl2 = make_bim(bim2, 64, 4);
+    size_t cbl = make_cube_bim(cube, 4, cube_vals);
+    size_t big16l = make_16k_bim(bim16k);
+    /* Build an env decl with 220 renderParms (> old 192 cap). */
+    {
+        size_t p = 0;
+        p += (size_t)_snprintf_s(env_big + p, sizeof env_big - p, _TRUNCATE, "{\n\trenderParms {\n");
+        for (int i = 0; i < 220; i++)
+            p += (size_t)_snprintf_s(env_big + p, sizeof env_big - p, _TRUNCATE, "\t\tcustomParm%03d\t%d\n", i, i);
+        p += (size_t)_snprintf_s(env_big + p, sizeof env_big - p, _TRUNCATE, "\t}\n}\n");
+    }
     sh_imgpreview_shutdown();
     g_snap.n = g_camp.n = 0;
 #define S(text) put(&g_snap, text, sizeof text - 1), (unsigned)(sizeof text - 1)
@@ -168,6 +249,17 @@ static void write_fixtures(void)
         { "env", "test/cycle", S(ENV_CYCLE) },
         { "env", "test/orphan", S(ENV_ORPHAN) },
         { "env", "test/empty", S(ENV_EMPTY) },
+        { "env", "test/blocks", S(ENV_BLOCKS) },
+        { "env", "test/d0", S(ENV_D0) },
+        { "env", "test/d1", S(ENV_D1) },
+        { "env", "test/d2", S(ENV_D2) },
+        { "env", "test/d3", S(ENV_D3) },
+        { "env", "test/d4", S(ENV_D4) },
+        { "env", "test/d5", S(ENV_D5) },
+        { "env", "test/d6", S(ENV_D6) },
+        { "env", "test/d7", S(ENV_D7) },
+        { "env", "test/d8", S(ENV_D8) },
+        { "env", "test/big", put(&g_snap, env_big, strlen(env_big)), (unsigned)strlen(env_big) },
         { "table", "flicker_keyed", S(T_KEYED) },
         { "table", "blink", S(T_BLINK) },
         { "table", "snapper", S(T_SNAP) },
@@ -179,8 +271,15 @@ static void write_fixtures(void)
         { "material", "lights/test_red", S(L_RED) },
         { "material", "lights/test_parm", S(L_PARM) },
         { "material", "lights/test_steady", S(L_STEADY) },
+        { "material", "lights/test_sound", S(L_SOUND) },
+        { "material", "lights/test_math", S(L_MATH) },
+        { "material", "lights/test_many_tables", S(L_MANY_TABLES) },
+        { "material", "lights/test_unknown", S(L_UNKNOWN) },
+        { "material", "lights/test_cube_mat", S(L_CUBE) },
         { "lightatlas", "lights/test_cookie", put(&g_snap, bim, bl), (unsigned)bl },
-        { "lightatlas", "lights/test_atlasonly", put(&g_snap, bim2, bl2), (unsigned)bl2 }
+        { "lightatlas", "lights/test_atlasonly", put(&g_snap, bim2, bl2), (unsigned)bl2 },
+        { "lightatlas", "lights/test_cube", put(&g_snap, cube, cbl), (unsigned)cbl },
+        { "lightatlas", "lights/test_16k", put(&g_snap, bim16k, big16l), (unsigned)big16l }
     };
     const row_t camp[] = {
         { "env", "default", C(ENV_CAMP_DEFAULT) },
@@ -276,6 +375,25 @@ static void check_env(void)
     o = inspect(SNAP(SH_ASSET_ENV), "test/none", "env_info", "{}", &ok);
     CHECK(!ok && has(o, "not in the game's files"));
     sh_iface_text_free(o);
+
+    /* Multi-block env: fog, sky, postProcess (nested), lighting all parsed and reported alongside renderParms. */
+    o = inspect(SNAP(SH_ASSET_ENV), "test/blocks", "env_info", "{\"baseline\":false}", &ok);
+    CHECK(ok && has(o, "\"blocks\":{") && has(o, "\"fog\":{\"heightScale\":0.05}"));
+    CHECK(has(o, "\"sky\":{\"skyMap\":\"textures/sky/hell\",\"intensity\":2.5}"));
+    CHECK(has(o, "\"postProcess\":{\"bloom/threshold\":0.8}") && has(o, "\"lighting\":{\"ambientScale\":0.75}"));
+    CHECK(has(o, "\"key\":\"skyMap\",\"name\":\"textures/sky/hell\""));
+    sh_iface_text_free(o);
+
+    /* Deep inherit chain (9 levels, past the old 6-level cap). */
+    o = inspect(SNAP(SH_ASSET_ENV), "test/d8", "env_info", "{\"baseline\":false}", &ok);
+    CHECK(ok && has(o, "\"chain\":[\"test/d8\",\"test/d7\",\"test/d6\",\"test/d5\",\"test/d4\",\"test/d3\",\"test/d2\",\"test/d1\",\"test/d0\"]"));
+    CHECK(has(o, "\"fogStart\":10") && has(o, "\"fogEnd\":20") && has(o, "\"filmGrain\":0.09"));
+    sh_iface_text_free(o);
+
+    /* Over 192 renderParms (220 parms): no longer truncated. */
+    o = inspect(SNAP(SH_ASSET_ENV), "test/big", "env_info", "{\"baseline\":false}", &ok);
+    CHECK(ok && has(o, "\"truncated\":false") && has(o, "\"customParm219\":219"));
+    sh_iface_text_free(o);
 }
 
 static void check_tables(void)
@@ -325,6 +443,32 @@ static void check_tables(void)
     sh_iface_text_free(o);
 }
 
+static int b64_dec_val(char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    return c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+static size_t decode_pixels_b64(const char *json, unsigned char *out, size_t cap)
+{
+    const char *p = json ? strstr(json, "\"pixels\":\"") : NULL;
+    size_t n = 0;
+    if (!p) return 0;
+    p += strlen("\"pixels\":\"");
+    while (p[0] && p[1] && p[2] && p[3] && p[0] != '"') {
+        int a = b64_dec_val(p[0]), b = b64_dec_val(p[1]);
+        int c = p[2] == '=' ? 0 : b64_dec_val(p[2]), d = p[3] == '=' ? 0 : b64_dec_val(p[3]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) break;
+        if (n < cap) out[n++] = (unsigned char)((a << 2) | (b >> 4));
+        if (p[2] != '=' && n < cap) out[n++] = (unsigned char)((b << 4) | (c >> 2));
+        if (p[3] != '=' && n < cap) out[n++] = (unsigned char)((c << 6) | d);
+        p += 4;
+    }
+    return n;
+}
+
 static void check_lights(void)
 {
     int ok = 0;
@@ -357,12 +501,58 @@ static void check_lights(void)
     CHECK(ok && has(o, "\"r\":[0,") && has(o, "\"g\":[1,1,"));
     sh_iface_text_free(o);
 
+    /* parm3 now defaults to neutral 1.0 -> steady evaluation with usesParms flagged. */
     o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_parm", "light_info", "{}", &ok);
     CHECK(ok && has(o, "\"flicker\":null") && has(o, "\"tables\":[]") && has(o, "\"animatesTransform\":true"));
-    CHECK(has(o, "\"colorExpression\":\"unreadable\""));
+    CHECK(has(o, "\"colorExpression\":\"steady\"") && has(o, "\"usesParms\":true"));
     sh_iface_text_free(o);
     o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_steady", "light_info", "{}", &ok);
     CHECK(ok && has(o, "\"flicker\":null,\"colorExpression\":\"steady\""));
+    sh_iface_text_free(o);
+
+    /* Sound-driven flicker simulates oscillation instead of failing unreadable. */
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_sound", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"colorExpression\":\"animated\"") && has(o, "\"soundDriven\":true") && has(o, "\"flicker\":{"));
+    sh_iface_text_free(o);
+
+    /* Built-in wave tables (sinTable/cosTable/squareTable/sawtoothTable) + math functions + parm0/parm11. */
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_math", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"colorExpression\":\"animated\"") && has(o, "\"usesParms\":true") && has(o, "\"r\":["));
+    CHECK(close_to(num_at(o, "\"r\"", 0), 0.2) && close_to(num_at(o, "\"g\"", 0), 1.0));
+    sh_iface_text_free(o);
+
+    /* 5 archive tables (> old cap of 4) + built-in sinTable all evaluate cleanly. */
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_many_tables", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"colorExpression\":\"animated\"") && has(o, "\"name\":\"splined\""));
+    sh_iface_text_free(o);
+
+    /* Genuinely unknown identifier still reports unreadable. */
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_unknown", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"flicker\":null,\"colorExpression\":\"unreadable\""));
+    sh_iface_text_free(o);
+
+    /* 6-face cubemap horizontal-cross layout + 16384-px mip cap. */
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_cube_mat", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"faces\":6,\"cubemap\":true"));
+    sh_iface_text_free(o);
+    o = inspect(SNAP(SH_ASSET_LIGHT), "lights/test_cube_mat", "light_cookie", "{\"max\":128}", &ok);
+    CHECK(ok && has(o, "\"cubemap\":true,\"faces\":6,\"layout\":\"horizontal_cross\",\"faceWidth\":4,\"faceHeight\":4"));
+    CHECK(has(o, "\"w\":16,\"h\":12,\"channels\":1"));
+    {
+        unsigned char px[16 * 12];
+        size_t got = decode_pixels_b64(o, px, sizeof px);
+        /* Verify horizontal-cross placement: +Y (120) top; -X (80), +Z (200), +X (40), -Z (240) mid; -Y (160) bottom. */
+        CHECK(got == 16 * 12);
+        CHECK(px[0 * 16 + 0] == 0 && px[0 * 16 + 4] == 120 && px[0 * 16 + 8] == 0);
+        CHECK(px[4 * 16 + 0] == 80 && px[4 * 16 + 4] == 200 && px[4 * 16 + 8] == 40 && px[4 * 16 + 12] == 240);
+        CHECK(px[8 * 16 + 0] == 0 && px[8 * 16 + 4] == 160 && px[8 * 16 + 12] == 0);
+    }
+    sh_iface_text_free(o);
+    o = inspect(SH_ASSET_LIGHT, "lights/test_16k", "light_info", "{}", &ok);
+    CHECK(ok && has(o, "\"width\":16384,\"height\":4,\"mips\":2,\"format\":\"BC4\""));
+    sh_iface_text_free(o);
+    o = inspect(SH_ASSET_LIGHT, "lights/test_16k", "light_cookie", "{\"max\":16}", &ok);
+    CHECK(ok && has(o, "\"width\":16384,\"height\":4,\"w\":4,\"h\":4,\"channels\":1"));
     sh_iface_text_free(o);
 
     /* An atlas-only light (listed under Lights through its qualifier kind). */
@@ -436,7 +626,7 @@ static int each_name(int kind, row_fn fn, void *ctx)
 }
 
 typedef struct {
-    int ok, bad, blended, atlas, flicker, tables, inherits, steady, unreadable, empty;
+    int ok, bad, blended, atlas, flicker, tables, inherits, steady, unreadable, empty, truncated, extra_blocks;
     double worst_ms;
     char worst[256];
 } sweep_t;
@@ -449,9 +639,17 @@ static int sweep_env(int kind, const char *name, void *ctx)
     char *o = inspect(kind, name, "env_info", "{}", &ok);
     double ms = (double)(GetTickCount64() - t0);
     if (ms > s->worst_ms) { s->worst_ms = ms; strncpy_s(s->worst, sizeof s->worst, name, _TRUNCATE); }
-    if (ok && has(o, "\"effective\":{\"") && has(o, "\"baseline\":{\"name\":\"snapmap/base\"") && !has(o, "\"missingParent\":true")) s->ok++;
+    if (ok && has(o, "\"effective\":{\"") && has(o, "\"blocks\":{") && has(o, "\"baseline\":{\"name\":\"snapmap/base\"") && !has(o, "\"missingParent\":true")) s->ok++;
     else { s->bad++; if (s->bad < 6) fprintf(stderr, "env_info failed: %s: %.200s\n", name, o ? o : "(null)"); }
     if (has(o, "\"chain\":[\"") && !has(o, "\"inherits\":[]")) s->inherits++;
+    if (has(o, "\"truncated\":true")) s->truncated++;
+    {
+        const char *bp = o ? strstr(o, "\"blocks\":{\"renderParms\":{") : NULL;
+        if (bp) {
+            const char *end = strstr(bp, "},\"");
+            if (end && strncmp(end, "},\"images\"", 10) != 0) s->extra_blocks++;
+        }
+    }
     sh_iface_text_free(o);
     return 1;
 }
@@ -514,9 +712,9 @@ static void check_installed(const char *doom)
     sweep_t env = {0};
     each_name(SNAP(SH_ASSET_ENV), sweep_env, &env);
     each_name(CAMP(SH_ASSET_ENV), sweep_env, &env);
-    printf("installed env_info: %d ok, %d failed, %d inherit, slowest %.0f ms (%s)\n", env.ok, env.bad, env.inherits,
-           env.worst_ms, env.worst);
-    CHECK(env.ok == 225 && env.bad == 0 && env.inherits > 100);
+    printf("installed env_info: %d ok, %d failed, %d inherit, %d truncated, %d with extra blocks, slowest %.0f ms (%s)\n",
+           env.ok, env.bad, env.inherits, env.truncated, env.extra_blocks, env.worst_ms, env.worst);
+    CHECK(env.ok == 225 && env.bad == 0 && env.truncated == 0 && env.inherits > 100);
 
     int ok = 0;
     char *o = inspect(SNAP(SH_ASSET_ENV), "snapmap/snap_noir", "env_info", "{}", &ok);

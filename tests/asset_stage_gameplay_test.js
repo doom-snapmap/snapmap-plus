@@ -324,6 +324,15 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(wb.related())), []);
 select('damage', 'damage/bin', 30);
 reply('declText', true, {binary: true, bytes: 4});
 assert(canvasHtml().includes('<strong>Binary resource</strong>'));
+reply('inspect', true, {
+  type: 'damage', family: 'damage', dialect: 'binary', binary: true, stats: [], derived: [], lists: [], related: [],
+  binaryInfo: {bytes: 16, magic: 'idBinaryModel (BMDC)', magicHex: '42 4d 44 43 00 00 00 01', nulCount: 3,
+    strings: ['BMDC', 'fx/shotgun_muzzle'], stringsTruncated: false, hexBytesShown: 16, hexTruncated: false,
+    hexPreview: '0000: 42 4d 44 43 00 00 00 01 |BMDC....|'}
+});
+assert(canvasHtml().includes('idBinaryModel (BMDC)') && canvasHtml().includes('fx/shotgun_muzzle') && canvasHtml().includes('0000: 42 4d 44 43'));
+d = drawer();
+assert(d.insp.innerHTML.includes('<h3>Binary summary</h3>') && d.insp.innerHTML.includes('idBinaryModel (BMDC)'));
 
 // ---- a table: the curve, its flags, the pulse, the crosshair, the source ----
 const TABLE_TEXT = '{ clamp snap min 0 max 1 left 0 right 1 {0:0, 0.5:1, 1:0.25} }';
