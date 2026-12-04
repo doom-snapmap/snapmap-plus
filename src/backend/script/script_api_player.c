@@ -44,6 +44,20 @@ typedef struct player_3p_slot {
 static player_3p_slot g_3p_slots[SH_PLAYER_3P_MAX_SLOTS];
 static volatile int   g_3p_active_count;
 
+typedef struct player_kick_slot {
+    int      in_use;
+    int      active;
+    uint32_t spawn_id;
+    void    *last_player;
+    float    pitch;
+    float    yaw;
+    float    roll;
+    float    fov;
+} player_kick_slot;
+
+static player_kick_slot g_kick_slots[SH_PLAYER_3P_MAX_SLOTS];
+static volatile int     g_kick_active_count;
+
 int sh_script_player_blend_frames(double blend_sec)
 {
     double frames;
@@ -373,6 +387,115 @@ static int l_set_view_angles(lua_State *L)
         sh_script_earg angles = sh_script_earg_vec(a);
         angles.type = 'a';
         lua_pushboolean(L, ply ? sh_script_api_event(ply, "setViewAngles", &angles, 1, NULL) : 0);
+    }
+    return 1;
+}
+
+static void recompute_kick_active(void)
+{
+    int i, n = 0;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        if (g_kick_slots[i].in_use && g_kick_slots[i].active) n++;
+    }
+    g_kick_active_count = n;
+}
+
+static player_kick_slot *find_kick_slot(void *player, int create)
+{
+    uint32_t sid = spawn_id_of_player(player);
+    int i, free_idx = -1;
+    if (!player) return NULL;
+    for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
+        if (g_kick_slots[i].in_use) {
+            if (sid != SH_SCRIPT_SPAWN_ID_NONE && g_kick_slots[i].spawn_id == sid) {
+                g_kick_slots[i].last_player = player;
+                return &g_kick_slots[i];
+            }
+            if (sid == SH_SCRIPT_SPAWN_ID_NONE && g_kick_slots[i].last_player == player) {
+                return &g_kick_slots[i];
+            }
+        } else if (free_idx < 0) {
+            free_idx = i;
+        }
+    }
+    if (!create || free_idx < 0) return NULL;
+    memset(&g_kick_slots[free_idx], 0, sizeof g_kick_slots[free_idx]);
+    g_kick_slots[free_idx].in_use = 1;
+    g_kick_slots[free_idx].spawn_id = sid;
+    g_kick_slots[free_idx].last_player = player;
+    return &g_kick_slots[free_idx];
+}
+
+static float clamp_f(double v, float lo, float hi)
+{
+    if (v < (double)lo) return lo;
+    if (v > (double)hi) return hi;
+    return (float)v;
+}
+
+static int l_view_kick(lua_State *L)
+{
+    void *ply = check_player(L, 1, "view_kick");
+    float k[4] = { 0, 0, 0, 0 };
+    if (!ply || !g_pe || !g_pe->get_view_kick || !g_pe->get_view_kick(ply, k)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    lua_pushnumber(L, k[0]); lua_setfield(L, -2, "pitch");
+    lua_pushnumber(L, k[1]); lua_setfield(L, -2, "yaw");
+    lua_pushnumber(L, k[2]); lua_setfield(L, -2, "roll");
+    lua_pushnumber(L, k[3]); lua_setfield(L, -2, "fov");
+    return 1;
+}
+
+static int l_set_view_kick(lua_State *L)
+{
+    void *ply = check_player(L, 1, "set_view_kick");
+    double p = 0.0, y = 0.0, r = 0.0, fov = 0.0;
+    int active = 0;
+    if (lua_isnoneornil(L, 2)) {
+        active = 0;
+    } else if (lua_type(L, 2) == LUA_TTABLE) {
+        lua_getfield(L, 2, "pitch");
+        if (!lua_isnil(L, -1)) p = sh_script_api_check_number(L, -1, "set_view_kick", "pitch");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "yaw");
+        if (!lua_isnil(L, -1)) y = sh_script_api_check_number(L, -1, "set_view_kick", "yaw");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "roll");
+        if (!lua_isnil(L, -1)) r = sh_script_api_check_number(L, -1, "set_view_kick", "roll");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "fov");
+        if (!lua_isnil(L, -1)) fov = sh_script_api_check_number(L, -1, "set_view_kick", "fov");
+        lua_pop(L, 1);
+        active = (p != 0.0 || y != 0.0 || r != 0.0 || fov != 0.0);
+    } else {
+        p = sh_script_api_check_number(L, 2, "set_view_kick", "pitch");
+        y = lua_isnoneornil(L, 3) ? 0.0 : sh_script_api_check_number(L, 3, "set_view_kick", "yaw");
+        r = lua_isnoneornil(L, 4) ? 0.0 : sh_script_api_check_number(L, 4, "set_view_kick", "roll");
+        fov = lua_isnoneornil(L, 5) ? 0.0 : sh_script_api_check_number(L, 5, "set_view_kick", "fov");
+        active = (p != 0.0 || y != 0.0 || r != 0.0 || fov != 0.0);
+    }
+    if (!ply || !g_pe || !g_pe->set_view_kick) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    {
+        float fp = clamp_f(p, -89.0f, 89.0f);
+        float fy = clamp_f(y, -89.0f, 89.0f);
+        float fr = clamp_f(r, -89.0f, 89.0f);
+        float ff = clamp_f(fov, -60.0f, 60.0f);
+        player_kick_slot *slot = find_kick_slot(ply, active);
+        if (slot) {
+            slot->active = active;
+            slot->pitch  = active ? fp : 0.0f;
+            slot->yaw    = active ? fy : 0.0f;
+            slot->roll   = active ? fr : 0.0f;
+            slot->fov    = active ? ff : 0.0f;
+            recompute_kick_active();
+        }
+        lua_pushboolean(L, g_pe->set_view_kick(ply, active, fp, fy, fr, ff));
     }
     return 1;
 }
@@ -884,12 +1007,21 @@ void sh_script_player_3p_reset(void)
         g_pe->reset_3p();
 }
 
+void sh_script_player_kick_reset(void)
+{
+    memset(g_kick_slots, 0, sizeof g_kick_slots);
+    g_kick_active_count = 0;
+    if (g_pe && g_pe->reset_view_kick)
+        g_pe->reset_view_kick();
+}
+
 void sh_script_player_reset(void)
 {
-    /* Clear all scripted 3P clip, root-motion, decoupled body-yaw overrides, and
-     * per-player button-edge state unconditionally on map end / script stop. */
+    /* Clear all scripted 3P clip, root-motion, decoupled body-yaw, weapon-kick overrides,
+     * and per-player button-edge state unconditionally on map end / script stop. */
     memset(g_input_slots, 0, sizeof g_input_slots);
     sh_script_player_3p_reset();
+    sh_script_player_kick_reset();
 }
 
 #include "script_api_player.gen.h"
@@ -918,6 +1050,7 @@ typedef void (*set_3p_delta_flags_fn)(void *body, uint32_t flags);
 typedef void (*aligned_align_fn)(void *body, const float origin[3], const float axis[9], int use_align_node);
 typedef void (*aligned_stop_anim_fn)(void *body);
 typedef uint16_t *(*md6_lookup_alias_fn)(void *md6_def, uint16_t *out_alias, const char *name);
+typedef void (*update_kick_fn)(void *player);
 
 static filter_ucmd_fn        g_fn_filter;
 static phys_eval_fn          g_fn_eval;
@@ -931,16 +1064,25 @@ static set_3p_delta_flags_fn g_fn_set_3p_flags;
 static aligned_align_fn      g_fn_aligned_align;
 static aligned_stop_anim_fn  g_fn_aligned_stop;
 static md6_lookup_alias_fn   g_fn_md6_lookup;
+static update_kick_fn        g_fn_update_kick;
 
 static void *g_tramp_filter;
 static void *g_tramp_eval;
 static void *g_tramp_handle_3p;
 static void *g_tramp_apply_3p_deltas;
+static void *g_tramp_update_kick;
 static int   g_filter_hooked;
 static int   g_eval_hooked;
 static int   g_3p_hooked;
+static int   g_kick_hooked;
 static uint32_t g_phys_off;
 static int      g_phys_off_tried;
+
+static uint32_t g_kick_yaw_off;
+static uint32_t g_kick_pitch_off;
+static uint32_t g_kick_roll_off;
+static uint32_t g_kick_fov_off;
+static int      g_kick_layout_tried;
 
 static uint32_t g_3p_body_off;
 static uint32_t g_3p_cached_anim_off;
@@ -993,6 +1135,86 @@ static void resolve_3p_layout(void)
         g_3p_enabled_off = f.offset;
     else
         g_3p_enabled_off = SH_ALIGNED_ENABLED_OFF;
+}
+
+static void resolve_kick_layout(void)
+{
+    const sh_rf_host *h;
+    sh_rf_field comp, f;
+    uint32_t base_off = SH_PLAYER_KICK_COMP_OFF;
+    if (g_kick_layout_tried) return;
+    g_kick_layout_tried = 1;
+    h = sh_script_reflect_host();
+    if (h && sh_rf_find_field(h, "idPlayer", "weaponKickComponent", &comp))
+        base_off = comp.offset;
+    g_kick_yaw_off   = base_off + ((h && sh_rf_find_field(h, "idWeaponKickComponent", "yawOffset", &f))   ? f.offset : SH_KICK_YAW_REL);
+    g_kick_pitch_off = base_off + ((h && sh_rf_find_field(h, "idWeaponKickComponent", "pitchOffset", &f)) ? f.offset : SH_KICK_PITCH_REL);
+    g_kick_roll_off  = base_off + ((h && sh_rf_find_field(h, "idWeaponKickComponent", "rollOffset", &f))  ? f.offset : SH_KICK_ROLL_REL);
+    g_kick_fov_off   = base_off + ((h && sh_rf_find_field(h, "idWeaponKickComponent", "fovOffset", &f))   ? f.offset : SH_KICK_FOV_REL);
+}
+
+static void detour_update_weapon_kick(void *player)
+{
+    update_kick_fn orig = (update_kick_fn)g_tramp_update_kick;
+    if (orig) orig(player);
+    if (!player || !g_kick_active_count) return;
+    {
+        player_kick_slot *s = find_kick_slot(player, 0);
+        if (!s || !s->active) return;
+        resolve_kick_layout();
+        __try {
+            uint8_t *p = (uint8_t *)player;
+            *(float *)(p + g_kick_yaw_off)   += s->yaw;
+            *(float *)(p + g_kick_pitch_off) += s->pitch;
+            *(float *)(p + g_kick_roll_off)  += s->roll;
+            *(float *)(p + g_kick_fov_off)   += s->fov;
+        } __except (av_only(GetExceptionCode())) { }
+    }
+}
+
+static int want_kick_hook(void)
+{
+    if (g_kick_hooked) return 1;
+    if (!g_fn_update_kick) return 0;
+    g_tramp_update_kick = hook_prepare((void *)g_fn_update_kick, (void *)detour_update_weapon_kick,
+                                       SH_PLAYER_UPDATE_KICK_STOLEN);
+    if (g_tramp_update_kick && hook_commit(g_tramp_update_kick) == B2_PATCH_OK) {
+        g_kick_hooked = 1;
+        backend_log("SCRIPTS: player view-kick hook (idPlayer::UpdateWeaponKick) installed");
+        return 1;
+    }
+    if (g_tramp_update_kick) {
+        hook_unpatch(g_tramp_update_kick);
+        g_tramp_update_kick = NULL;
+    }
+    return 0;
+}
+
+static int pe_set_view_kick(void *player, int active, float pitch, float yaw, float roll, float fov)
+{
+    (void)pitch; (void)yaw; (void)roll; (void)fov;
+    if (!player) return 0;
+    if (active && !want_kick_hook()) return 0;
+    return 1;
+}
+
+static int pe_get_view_kick(void *player, float out[4])
+{
+    if (!player || !out) return 0;
+    resolve_kick_layout();
+    __try {
+        const uint8_t *p = (const uint8_t *)player;
+        out[0] = *(const float *)(p + g_kick_pitch_off);
+        out[1] = *(const float *)(p + g_kick_yaw_off);
+        out[2] = *(const float *)(p + g_kick_roll_off);
+        out[3] = *(const float *)(p + g_kick_fov_off);
+        return 1;
+    } __except (av_only(GetExceptionCode())) { return 0; }
+}
+
+static void pe_reset_view_kick(void)
+{
+    /* Next UpdateWeaponKick tick overwrites offsets cleanly because g_kick_active_count == 0. */
 }
 
 static void *body_of(void *player)
@@ -1643,7 +1865,8 @@ static const sh_script_player_engine k_player_engine = {
     pe_is_crouching, pe_is_on_ground,
     pe_get_view_angles,
     pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
-    pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p
+    pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p,
+    pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick
 };
 
 int sh_script_player_install(const uint8_t *module_base)
@@ -1674,6 +1897,8 @@ int sh_script_player_install(const uint8_t *module_base)
         g_fn_aligned_stop = (aligned_stop_anim_fn)r.addr;
     if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_MD6_LOOKUP_ALIAS], &r) == SIG_OK)
         g_fn_md6_lookup = (md6_lookup_alias_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_PLAYER_SIGNATURES[SH_PLAYER_SIG_UPDATE_WEAPON_KICK], &r) == SIG_OK)
+        g_fn_update_kick = (update_kick_fn)r.addr;
     sh_script_player_set_engine(&k_player_engine);
     sh_script_player_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_PLAYER_INPUT, want_input_hook);

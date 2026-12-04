@@ -289,7 +289,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `draw_beam(ribbon, points [, color])` | `boolean` | client | hud | Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead. |
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
 | `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
-| `emp_stun(target [, enable])` | `boolean` | server | none | Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity. |
+| `emp_stun(target [, enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity. |
 | `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
 | `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
@@ -299,7 +299,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
 | `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
 | `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
-| `e:emp_stun([enable])` | `boolean` | server | none | Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity. |
+| `e:emp_stun([enable [, options]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. |
 | `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
 | `e:can_see_from(other, tag)` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. |
 | `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
@@ -509,6 +509,8 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `ply:is_on_ground()` | `boolean` | server | none | Returns true while the player is standing on the ground. |
 | `ply:view_angles()` | `angles\|nil` | server | none | Returns the direction the player is looking, in degrees. |
 | `ply:set_view_angles(pitch [, yaw [, roll]])` | `boolean` | server | entity | Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event. |
+| `ply:view_kick()` | `table\|nil` | server | none | Returns the player's active native weapon kick offsets. |
+| `ply:set_view_kick([pitch [, yaw [, roll [, fov]]]])` | `boolean` | server | entity | Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim. |
 | `ply:gravity([gravity])` | `vec3\|nil, number` | server | entity | Reads the player's gravity vector and scale, or sets it when given an argument. |
 | `ply:play_third_person_anim(anim [, opts])` | `boolean` | server | entity | Plays a native third-person body animation clip on the player, optionally driving player movement through native root-motion collision. |
 | `ply:stop_third_person_anim([blend_out])` | `boolean` | server | entity | Stops scripted third-person body clip playback on the player and restores normal locomotion state. |

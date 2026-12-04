@@ -98,13 +98,15 @@ static float g_trace_last_from[3];
 static float g_trace_last_to[3];
 static int   g_emp_stun_calls = 0;
 static int   g_emp_stun_last_enable = -1;
+static int   g_emp_stun_last_fx = -1;
 static void *g_emp_stun_last_ai = NULL;
 
-static int c_emp_stun(void *ai, int enable)
+static int c_emp_stun(void *ai, int enable, int fx)
 {
     g_emp_stun_calls++;
     g_emp_stun_last_ai = ai;
     g_emp_stun_last_enable = enable;
+    g_emp_stun_last_fx = fx;
     return 1;
 }
 
@@ -2059,11 +2061,12 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
         CHECK(target == stub + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + rel);
     }
 
-    /* emp_stun Lua API: works on AI, returns false on player. */
+    /* emp_stun Lua API: works on AI, supports optional { fx = false }, returns false on player. */
     {
         sh_script_mod_desc mod = { "weap_emp", "EMP Stun Test" };
         g_emp_stun_calls = 0;
         g_emp_stun_last_enable = -1;
+        g_emp_stun_last_fx = -1;
         g_emp_stun_last_ai = NULL;
         init_fake_world();
         g_src =
@@ -2073,6 +2076,7 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
             "    assert(p and imp)\n"
             "    assert(emp_stun(p, true) == false)\n"
             "    assert(emp_stun(imp) == true)\n"
+            "    assert(emp_stun(imp, true, { fx = false }) == true)\n"
             "    assert(imp:emp_stun(false) == true)\n"
             "end)\n";
         CHECK(sh_script_map_start(&mod, 1, src, 500, 0.0) == 1);
@@ -2085,7 +2089,7 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
         }
         CHECK(sh_script_status("weap_emp") == SH_SCRIPT_RUNNING);
         sh_script_map_end();
-        CHECK(g_emp_stun_calls == 2 && g_emp_stun_last_ai == &g_ents[1] && g_emp_stun_last_enable == 0);
+        CHECK(g_emp_stun_calls == 3 && g_emp_stun_last_ai == &g_ents[1] && g_emp_stun_last_enable == 0);
     }
 }
 

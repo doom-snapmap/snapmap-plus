@@ -205,11 +205,12 @@ function Entity:start_fx(condition) end
 ---@return boolean ok
 function Entity:stop_fx(condition) end
 
----Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity.
+---Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity.
 ---Realm: server. Leaves behind: none.
----@param enable? boolean true starts the native EMP stun loop and FX, false stops it; default true
+---@param enable? boolean true starts the native EMP stun loop, false stops it; default true
+---@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
 ---@return boolean ok
-function Entity:emp_stun(enable) end
+function Entity:emp_stun(enable, options) end
 
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
 ---Realm: server. Leaves behind: none.
@@ -577,6 +578,20 @@ function Player:view_angles() end
 ---@param roll? number Degrees; 0 when left out.
 ---@return boolean # True when the game took the angles.
 function Player:set_view_angles(pitch, yaw, roll) end
+
+---Returns the player's active native weapon kick offsets.
+---Realm: server. Leaves behind: none.
+---@return table|nil # { pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable.
+function Player:view_kick() end
+
+---Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim.
+---Realm: server. Leaves behind: entity.
+---@param pitch? number|table|nil Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear.
+---@param yaw? number Yaw offset in degrees; 0 when omitted.
+---@param roll? number Roll offset in degrees; 0 when omitted.
+---@param fov? number FOV offset in degrees; 0 when omitted.
+---@return boolean # True when the weapon kick offset was accepted.
+function Player:set_view_kick(pitch, yaw, roll, fov) end
 
 ---Reads the player's gravity vector and scale, or sets it when given an argument.
 ---Realm: server. Leaves behind: entity.
@@ -2367,12 +2382,13 @@ function end_effects_at_once(effect) end
 ---@return boolean started
 function sound(target, sound, channel) end
 
----Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity.
+---Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity.
 ---Realm: server. Leaves behind: none.
 ---@param target Entity the AI entity to electrocute or release
----@param enable? boolean true starts the native EMP stun loop and FX, false stops it; default true
+---@param enable? boolean true starts the native EMP stun loop, false stops it; default true
+---@param options? table|boolean optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true
 ---@return boolean ok
-function emp_stun(target, enable) end
+function emp_stun(target, enable, options) end
 
 ---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
 ---Realm: server. Leaves behind: environment.

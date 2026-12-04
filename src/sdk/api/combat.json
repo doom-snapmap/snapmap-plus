@@ -175,13 +175,14 @@
       "name": "emp_stun", "form": "global", "c": "l_emp_stun",
       "args": [
         { "name": "target", "type": "entity", "doc": "the AI entity to electrocute or release" },
-        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop and FX, false stops it; default true" }
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop, false stops it; default true" },
+        { "name": "options", "type": "table|boolean", "optional": true, "doc": "optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true" }
       ],
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
-      "doc": "Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity."
+      "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on an AI entity."
     },
     {
       "name": "damage", "form": "method", "on": "entity", "c": "l_damage",
@@ -293,13 +294,14 @@
     {
       "name": "emp_stun", "form": "method", "on": "entity", "c": "l_emp_stun",
       "args": [
-        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop and FX, false stops it; default true" }
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop, false stops it; default true" },
+        { "name": "options", "type": "table|boolean", "optional": true, "doc": "optional { fx = boolean } or boolean controlling whether stock blue/purple plasma stun FX also play; default true" }
       ],
       "returns": [
         { "type": "boolean", "name": "ok" }
       ],
       "realm": "server", "teardown": "none", "since": 1,
-      "doc": "Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity."
+      "doc": "Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity."
     },
     {
       "name": "twitch_response", "form": "method", "on": "ai", "c": "l_twitch_response",

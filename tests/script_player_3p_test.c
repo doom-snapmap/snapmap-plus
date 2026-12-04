@@ -209,6 +209,32 @@ static int p_clear_body_yaw(void *e)
 }
 static void p_reset_3p(void) { g_reset_3p_calls++; }
 
+static float g_kick_cur[4];
+static int   g_kick_active = 0;
+static int   g_kick_reset_calls = 0;
+static int p_set_view_kick(void *e, int active, float pitch, float yaw, float roll, float fov)
+{
+    (void)e;
+    g_kick_active = active;
+    g_kick_cur[0] = active ? pitch : 0.0f;
+    g_kick_cur[1] = active ? yaw : 0.0f;
+    g_kick_cur[2] = active ? roll : 0.0f;
+    g_kick_cur[3] = active ? fov : 0.0f;
+    return 1;
+}
+static int p_get_view_kick(void *e, float out[4])
+{
+    (void)e;
+    memcpy(out, g_kick_cur, sizeof g_kick_cur);
+    return 1;
+}
+static void p_reset_view_kick(void)
+{
+    memset(g_kick_cur, 0, sizeof g_kick_cur);
+    g_kick_active = 0;
+    g_kick_reset_calls++;
+}
+
 /* Helpers to dispatch before_damage, camera, player_move hooks directly in pure test */
 typedef struct dmg_ctx {
     sh_script_handle victim_h;
@@ -538,6 +564,9 @@ int main(void)
     peng.get_3p_anim_state = p_get_3p_state;
     peng.set_body_yaw = p_set_body_yaw; peng.clear_body_yaw = p_clear_body_yaw;
     peng.reset_3p = p_reset_3p;
+    peng.set_view_kick = p_set_view_kick;
+    peng.get_view_kick = p_get_view_kick;
+    peng.reset_view_kick = p_reset_view_kick;
 
     memset(&ceng, 0, sizeof ceng);
     ceng.decl = c_decl;
@@ -702,6 +731,35 @@ int main(void)
         /* At elapsed=0.2 of 0.4 (u=0.5), falloff=(1-0.5)^2=0.25 -> vy = 2.5 along +Y (yaw=90) */
         CHECK(fabsf(g_ents[0].vel[0]) < 0.05f && fabsf(g_ents[0].vel[1] - 2.5f) < 0.05f);
         sh_script_map_end();
+    }
+
+    /* ---- 3. Native weapon view_kick API + clamping + map_end teardown ---- */
+    {
+        static const char *k_kick =
+            "api = 1\n"
+            "local ply = players()[1]\n"
+            "assert(ply:set_view_kick(-4.5, 1.25, -0.5, 2.0) == true)\n"
+            "local k = ply:view_kick()\n"
+            "assert(k and math.abs(k.pitch + 4.5) < 0.01 and math.abs(k.yaw - 1.25) < 0.01)\n"
+            "assert(math.abs(k.roll + 0.5) < 0.01 and math.abs(k.fov - 2.0) < 0.01)\n"
+            "assert(ply:set_view_kick({ pitch = -200, yaw = 3.0 }) == true)\n"
+            "local k2 = ply:view_kick()\n"
+            "assert(math.abs(k2.pitch + 89.0) < 0.01 and math.abs(k2.yaw - 3.0) < 0.01)\n"
+            "assert(ply:set_view_kick(nil) == true)\n"
+            "local k3 = ply:view_kick()\n"
+            "assert(k3.pitch == 0 and k3.yaw == 0)\n"
+            "assert(ply:set_view_kick(-3.0, 0.5) == true)\n";
+        setup_entities();
+        g_now_ms = 1000;
+        g_kick_reset_calls = 0;
+        g_src = k_kick;
+        CHECK(sh_script_map_start(&mod, 1, &src, 404, 1.0) == 1);
+        sh_script_tick(1.0, 0.016);
+        CHECK(sh_script_status("p1test") == SH_SCRIPT_RUNNING);
+        CHECK(g_kick_active == 1 && fabsf(g_kick_cur[0] + 3.0f) < 0.01f);
+        g_kick_reset_calls = 0;
+        sh_script_map_end();
+        CHECK(g_kick_active == 0 && g_kick_reset_calls == 1);
     }
 
     if (g_fail) return 1;

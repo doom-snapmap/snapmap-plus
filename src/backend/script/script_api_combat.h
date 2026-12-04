@@ -129,8 +129,8 @@ typedef struct sh_script_combat_engine {
     /* Extended actor damage with per-hit temporary idDamageParms overrides (zero stock decl mutation). */
     int (*actor_damage_ex)(void *victim, void *decl, void *inflictor, void *attacker,
                            const float dir[3], const sh_script_damage_hit *hit);
-    /* Start or stop the native EMP/plasma electrocution stun loop and visual FX on an AI actor. */
-    int (*emp_stun)(void *ai, int enable);
+    /* Start or stop the native EMP/plasma electrocution stun loop (and optionally stock visual FX) on an AI actor. */
+    int (*emp_stun)(void *ai, int enable, int fx);
     /* Draw a 3D world-space beam/polyline this frame using any loaded idDeclRibbon2 (zero entity cost). */
     int (*draw_beam)(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4]);
     /* Release cached standalone ribbon instances on map teardown. */

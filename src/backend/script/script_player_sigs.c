@@ -18,7 +18,8 @@
  *   Set3PAnimDeltaFlags      0x140D8F320 / 0x140D8EA20  idPlayerMechanicManager::SetThirdPersonAnimDeltaFlags
  *   AlignedEntityAlign       0x140756AB0 / 0x140756340  idAlignedEntity::Align(body, origin*, axis*, useAlignNode)
  *   AlignedEntityStopAnim    0x14075F9D0 / 0x14075F260  idAlignedEntity::StopAnim(body)
- *   Md6LookupAnimAlias       0x1416D7180 / 0x1416D7C90  idMD6Def alias-by-name lookup(md6Def, outAlias*, name) */
+ *   Md6LookupAnimAlias       0x1416D7180 / 0x1416D7C90  idMD6Def alias-by-name lookup(md6Def, outAlias*, name)
+ *   PlayerUpdateWeaponKick   0x140E47DE0 / 0x140E472C0  idPlayer::UpdateWeaponKick(player); detoured, 18 bytes */
 const sig_entry SH_PLAYER_SIGNATURES[] = {
     { "PlayerFilterUserCmd",
       "48 8B C4 53 41 54 41 57 48 81 EC D0 00 00 00",
@@ -56,5 +57,8 @@ const sig_entry SH_PLAYER_SIGNATURES[] = {
     { "Md6LookupAnimAlias",
       "40 53 48 83 EC 20 48 8B 05 ?? ?? ?? 01 4D 8B C8 4C 8B C1 48 8B DA 48 8B C8 4C 8B 10 41 FF 92 80 00 00 00 48 8B C3 48 83 C4 20 5B C3",
       0x16D7180u, 0x16D7C90u },
+    { "PlayerUpdateWeaponKick",
+      "48 89 5C 24 20 56 48 83 EC 60 48 8B 01 BA 02 00 00 00",
+      0xE47DE0u, 0xE472C0u },
     { NULL, NULL, 0, 0 }
 };

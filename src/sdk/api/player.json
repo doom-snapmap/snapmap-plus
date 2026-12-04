@@ -121,6 +121,29 @@
       "doc": "Turns the player's view to the given angles, in degrees, with the game's own setViewAngles event."
     },
     {
+      "name": "view_kick", "form": "method", "on": "player", "c": "l_view_kick",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "{ pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Returns the player's active native weapon kick offsets."
+    },
+    {
+      "name": "set_view_kick", "form": "method", "on": "player", "c": "l_set_view_kick",
+      "args": [
+        { "name": "pitch", "type": "number|table|nil", "optional": true, "doc": "Pitch offset in degrees (negative pitches up), a table { pitch, yaw, roll, fov }, or nil to clear." },
+        { "name": "yaw", "type": "number", "optional": true, "doc": "Yaw offset in degrees; 0 when omitted." },
+        { "name": "roll", "type": "number", "optional": true, "doc": "Roll offset in degrees; 0 when omitted." },
+        { "name": "fov", "type": "number", "optional": true, "doc": "FOV offset in degrees; 0 when omitted." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the weapon kick offset was accepted." }
+      ],
+      "realm": "server", "teardown": "entity", "since": 1,
+      "doc": "Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim."
+    },
+    {
       "name": "gravity", "form": "method", "on": "player", "c": "l_gravity",
       "args": [
         { "name": "gravity", "type": "number|vec3", "optional": true, "doc": "When given, sets the gravity exactly as set_gravity does." }

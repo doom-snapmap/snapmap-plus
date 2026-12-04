@@ -19,6 +19,8 @@
  *   ply:is_on_ground()                         -> bool
  *   ply:view_angles()                          -> {pitch, yaw, roll}
  *   ply:set_view_angles(pitch, yaw, [roll])    -> bool
+ *   ply:view_kick()                            -> {pitch, yaw, roll, fov}
+ *   ply:set_view_kick(pitch, yaw, [roll, fov]) -> bool
  *   ply:play_third_person_anim(anim [, opts])  -> bool
  *   ply:stop_third_person_anim([blend_out])    -> bool
  *   ply:third_person_anim_state()              -> table|nil
@@ -83,6 +85,10 @@ typedef struct sh_script_player_engine {
     int (*set_body_yaw)(void *player, float yaw_deg);
     int (*clear_body_yaw)(void *player);
     void (*reset_3p)(void);
+    /* Native idPlayer::weaponKickComponent offsets (camera + 1P hands + real bullet aim). */
+    int (*set_view_kick)(void *player, int active, float pitch, float yaw, float roll, float fov);
+    int (*get_view_kick)(void *player, float out[4]);
+    void (*reset_view_kick)(void);
 } sh_script_player_engine;
 
 int sh_script_player_observe_move_command(void (*observer)(void *, int));
@@ -92,6 +98,7 @@ void sh_script_player_set_engine(const sh_script_player_engine *engine);
 void sh_script_player_register(void);
 void sh_script_player_reset(void);
 void sh_script_player_3p_reset(void);
+void sh_script_player_kick_reset(void);
 
 /* Pure helpers for 3P body facing math and blend-frame conversion (testable). */
 int  sh_script_player_blend_frames(double blend_sec);
@@ -124,6 +131,7 @@ enum sh_player_sig {
     SH_PLAYER_SIG_ALIGNED_ALIGN,
     SH_PLAYER_SIG_ALIGNED_STOP_ANIM,
     SH_PLAYER_SIG_MD6_LOOKUP_ALIAS,
+    SH_PLAYER_SIG_UPDATE_WEAPON_KICK,
     SH_PLAYER_SIG_COUNT
 };
 extern const sig_entry SH_PLAYER_SIGNATURES[];
@@ -135,6 +143,14 @@ extern const sig_entry SH_PLAYER_SIGNATURES[];
 #define SH_PLAYER_HANDLE_3P_STOLEN          14
 #define SH_PLAYER_APPLY_3P_DELTAS_STOLEN    16
 #define SH_PLAYER_APPLY_3P_DELTAS_RIP_LOAD  9
+#define SH_PLAYER_UPDATE_KICK_STOLEN        18
+
+/* Verified build 13954591 idPlayer::weaponKickComponent fallback offsets (both renderers). */
+#define SH_PLAYER_KICK_COMP_OFF             0xCED0u
+#define SH_KICK_YAW_REL                     0x188u
+#define SH_KICK_PITCH_REL                   0x18Cu
+#define SH_KICK_ROLL_REL                    0x190u
+#define SH_KICK_FOV_REL                     0x194u
 
 /* Verified build 13954591 idPlayer / idAlignedEntity 3P anim & yaw fallbacks (both renderers). */
 #define SH_PLAYER_3P_BODY_OFF               0xD180u

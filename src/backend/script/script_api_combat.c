@@ -1648,18 +1648,35 @@ static int l_draw_beam(lua_State *L)
     return bool1(L, decl && g_ce.draw_beam(decl, now, points, n, rgba));
 }
 
-/* emp_stun(target, [enable]) / target:emp_stun([enable]) -> boolean */
+/* emp_stun(target, [enable [, options]]) / target:emp_stun([enable [, options]]) -> boolean */
 static int l_emp_stun(lua_State *L)
 {
     void *ent = sh_script_api_entity(L, 1, "emp_stun", NULL);
-    int enable = 1;
+    int enable = 1, fx = 1;
     if (!lua_isnoneornil(L, 2)) {
         if (!lua_isboolean(L, 2))
             return sh_script_refuse(L, "\"emp_stun\" needs true or false for enable");
         enable = lua_toboolean(L, 2);
     }
+    if (!lua_isnoneornil(L, 3)) {
+        if (lua_isboolean(L, 3)) {
+            fx = lua_toboolean(L, 3);
+        } else if (lua_istable(L, 3)) {
+            lua_getfield(L, 3, "fx");
+            if (!lua_isnil(L, -1)) {
+                if (!lua_isboolean(L, -1)) {
+                    lua_pop(L, 1);
+                    return sh_script_refuse(L, "\"emp_stun\" options.fx needs true or false");
+                }
+                fx = lua_toboolean(L, -1);
+            }
+            lua_pop(L, 1);
+        } else {
+            return sh_script_refuse(L, "\"emp_stun\" options needs a table or boolean");
+        }
+    }
     if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_AI || !CE(emp_stun)) return bool1(L, 0);
-    return bool1(L, g_ce.emp_stun(ent, enable));
+    return bool1(L, g_ce.emp_stun(ent, enable, fx));
 }
 
 /* ai:can_see_from(other, tag or joint) */
@@ -2530,7 +2547,7 @@ static int c_draw_beam(void *decl, int time_ms, const float (*points)[3], size_t
     return ok;
 }
 
-static int c_emp_stun(void *ai, int enable)
+static int c_emp_stun(void *ai, int enable, int fx)
 {
     typedef unsigned char (*is_dead_fn)(void *);
     int ok = 0;
@@ -2542,8 +2559,10 @@ static int c_emp_stun(void *ai, int enable)
         if (enable) {
             int pain = *(const int *)((const uint8_t *)ai + SH_COMBAT_AI_PAIN);
             if (dead) return 0;
-            if (g_fx_plasma_stun >= 0) c_start_fx(ai, g_fx_plasma_stun);
-            if (g_fx_bfg_stun >= 0) c_start_fx(ai, g_fx_bfg_stun);
+            if (fx) {
+                if (g_fx_plasma_stun >= 0) c_start_fx(ai, g_fx_plasma_stun);
+                if (g_fx_bfg_stun >= 0) c_start_fx(ai, g_fx_bfg_stun);
+            }
             /* Match idProjectile_BfgArc: preserve active glory-kill stagger instead of overriding it. */
             if (pain == 9 || pain == 10) {
                 *(int *)((uint8_t *)ai + 0x50A4) += 1500;
