@@ -1,15 +1,54 @@
-/* CPU decoders for the public BC1, BC3, BC4 and BC7 formats. Source fetches beyond
- * src_len return zero; callers provide a padded RGBA8 output buffer.
+/* CPU decoders for all DOOM 2016 .bimage formats (RGBA16F, RGBA8, Alpha8, L8A8, BC1, BC3, BC4, BC5,
+ * BC6H UF16, BC7). Source fetches beyond src_len return zero; callers provide a padded RGBA8 output buffer.
  */
 
+#include <math.h>
 #include <string.h>
 #include "bcn.h"
 
 typedef unsigned char      u8;
+typedef unsigned short     u16;
 typedef unsigned int       u32;
 typedef unsigned long long u64;
 
 static u8 clamp8(int v) { return (u8)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
+
+/* IEEE 754 binary16 -> float (NaN -> 0, +/-Inf clamped cleanly by callers). */
+static float half_to_float(u16 h)
+{
+    unsigned sign = (h >> 15) & 1u;
+    unsigned exp  = (h >> 10) & 31u;
+    unsigned mant = h & 1023u;
+    float v;
+    if (exp == 0u) {
+        if (mant == 0u) return 0.0f;
+        v = ldexpf((float)mant, -24);
+    } else if (exp == 31u) {
+        if (mant != 0u) return 0.0f;      /* NaN -> 0 */
+        v = 1e6f;                         /* Inf saturates tone-map to 1.0 */
+    } else {
+        v = ldexpf((float)(1024u + mant), (int)exp - 25);
+    }
+    return sign ? -v : v;
+}
+
+/* Linear HDR -> Reinhard tone-map -> sRGB 8-bit. */
+static u8 hdr_to_srgb8(float v)
+{
+    if (!(v > 0.0f)) return 0u;
+    float y = v / (1.0f + v);
+    float s = (y <= 0.0031308f) ? (12.92f * y) : (1.055f * powf(y, 1.0f / 2.4f) - 0.055f);
+    int q = (int)(s * 255.0f + 0.5f);
+    return clamp8(q);
+}
+
+static u8 half_alpha8(u16 h)
+{
+    float v = half_to_float(h);
+    if (!(v > 0.0f)) return 0u;
+    if (v >= 1.0f) return 255u;
+    return clamp8((int)(v * 255.0f + 0.5f));
+}
 
 /* Safe fetch: past the end of the source reads as 0 rather than faulting. */
 static u8 at(const u8 *s, size_t len, size_t i) { return i < len ? s[i] : 0u; }
@@ -365,14 +404,452 @@ int bcn_decode_bc7(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *ds
     return 1;
 }
 
+int bcn_decode_rgba16f(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    size_t rgba_sz = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, &rgba_sz)) return 0;
+    if (pw != w || ph != h) memset(dst, 0, rgba_sz);
+    for (unsigned y = 0; y < h; ++y) {
+        for (unsigned x = 0; x < w; ++x) {
+            size_t si = ((size_t)y * w + x) * 8u;
+            u16 hr = (u16)((unsigned)at(src, src_len, si + 0) | ((unsigned)at(src, src_len, si + 1) << 8));
+            u16 hg = (u16)((unsigned)at(src, src_len, si + 2) | ((unsigned)at(src, src_len, si + 3) << 8));
+            u16 hb = (u16)((unsigned)at(src, src_len, si + 4) | ((unsigned)at(src, src_len, si + 5) << 8));
+            u16 ha = (u16)((unsigned)at(src, src_len, si + 6) | ((unsigned)at(src, src_len, si + 7) << 8));
+            u8 *o = dst + ((size_t)y * pw + x) * 4u;
+            o[0] = hdr_to_srgb8(half_to_float(hr));
+            o[1] = hdr_to_srgb8(half_to_float(hg));
+            o[2] = hdr_to_srgb8(half_to_float(hb));
+            o[3] = half_alpha8(ha);
+        }
+    }
+    return 1;
+}
+
+int bcn_decode_rgba8(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    size_t rgba_sz = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, &rgba_sz)) return 0;
+    if (pw != w || ph != h) memset(dst, 0, rgba_sz);
+    for (unsigned y = 0; y < h; ++y) {
+        for (unsigned x = 0; x < w; ++x) {
+            size_t si = ((size_t)y * w + x) * 4u;
+            u8 *o = dst + ((size_t)y * pw + x) * 4u;
+            o[0] = at(src, src_len, si + 0);
+            o[1] = at(src, src_len, si + 1);
+            o[2] = at(src, src_len, si + 2);
+            o[3] = at(src, src_len, si + 3);
+        }
+    }
+    return 1;
+}
+
+int bcn_decode_alpha8(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    size_t rgba_sz = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, &rgba_sz)) return 0;
+    if (pw != w || ph != h) memset(dst, 0, rgba_sz);
+    for (unsigned y = 0; y < h; ++y) {
+        for (unsigned x = 0; x < w; ++x) {
+            size_t si = (size_t)y * w + x;
+            u8 *o = dst + ((size_t)y * pw + x) * 4u;
+            o[0] = o[1] = o[2] = 255u;
+            o[3] = at(src, src_len, si);
+        }
+    }
+    return 1;
+}
+
+int bcn_decode_l8a8(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    size_t rgba_sz = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, &rgba_sz)) return 0;
+    if (pw != w || ph != h) memset(dst, 0, rgba_sz);
+    for (unsigned y = 0; y < h; ++y) {
+        for (unsigned x = 0; x < w; ++x) {
+            size_t si = ((size_t)y * w + x) * 2u;
+            u8 lum = at(src, src_len, si);
+            u8 alp = at(src, src_len, si + 1);
+            u8 *o = dst + ((size_t)y * pw + x) * 4u;
+            o[0] = o[1] = o[2] = lum;
+            o[3] = alp;
+        }
+    }
+    return 1;
+}
+
+/* BC5 (unsigned): two 8-byte BC4 blocks per 4x4 pixels (16 bytes). In DOOM 2016 archives,
+ * format 25 is exclusively transsortatlas two-channel particle images storing luminance in
+ * block 0 and opacity in block 1 (compressed L8A8: R = G = B = ch0, A = ch1). */
+int bcn_decode_bc5(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, NULL)) return 0;
+    size_t bi = 0;
+    for (unsigned by = 0; by < ph; by += 4) {
+        for (unsigned bx = 0; bx < pw; bx += 4, bi += 16) {
+            u8 p0[8], p1[8];
+            bc4_palette(src, src_len, bi, p0);
+            bc4_palette(src, src_len, bi + 8, p1);
+            u64 b0 = 0, b1 = 0;
+            for (int i = 0; i < 6; ++i) {
+                b0 |= (u64)at(src, src_len, bi + 2 + i) << (8 * i);
+                b1 |= (u64)at(src, src_len, bi + 10 + i) << (8 * i);
+            }
+            for (unsigned py = 0; py < 4; ++py)
+                for (unsigned px = 0; px < 4; ++px) {
+                    unsigned k = py * 4 + px;
+                    u8 l = p0[(b0 >> (3 * k)) & 7u];
+                    u8 a = p1[(b1 >> (3 * k)) & 7u];
+                    u8 *o = dst + ((size_t)(by + py) * pw + (bx + px)) * 4u;
+                    o[0] = o[1] = o[2] = l;
+                    o[3] = a;
+                }
+        }
+    }
+    return 1;
+}
+
+/* BC6H (UF16): 14 modes over a 128-bit block, decoding unsigned IEEE binary16 RGB via
+ * Direct3D 11 / Khronos unquantization and Reinhard + sRGB tone-mapping to RGBA8 (A = 255).
+ * Two-subset partitions and anchors reuse the first 32 entries of BC7's P2 and A2 tables. */
+static u32 bget_at(const u8 *b, size_t len, unsigned pos, unsigned n)
+{
+    u32 v = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned bit = pos + i;
+        u8 byte = at(b, len, bit >> 3);
+        v |= (u32)((byte >> (bit & 7)) & 1u) << i;
+    }
+    return v;
+}
+
+static u32 bget_rev(const u8 *b, size_t len, unsigned pos, unsigned n)
+{
+    u32 v = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned bit = pos + i;
+        u8 byte = at(b, len, bit >> 3);
+        v |= (u32)((byte >> (bit & 7)) & 1u) << (n - 1u - i);
+    }
+    return v;
+}
+
+static int bc6h_sext(u32 v, unsigned bits)
+{
+    u32 m = 1u << (bits - 1u);
+    return (int)((v ^ m) - m);
+}
+
+static int bc6h_unq_uf16(int comp, unsigned bits)
+{
+    if (bits >= 15u) return comp;
+    if (comp == 0) return 0;
+    if (comp == (1 << bits) - 1) return 0xFFFF;
+    return ((comp << 16) + 0x8000) >> bits;
+}
+
+static void bc6h_decode_block(const u8 *blk, size_t len, u8 out16[16][4])
+{
+    u32 m2 = bget_at(blk, len, 0, 2);
+    u32 m5 = bget_at(blk, len, 0, 5);
+    u32 rw = 0, gw = 0, bw = 0, rx = 0, gx = 0, bx = 0;
+    u32 ry = 0, gy = 0, by = 0, rz = 0, gz = 0, bz = 0;
+    unsigned prec = 0, db[3] = {0, 0, 0};
+    int transformed = 1, two_sub = 1;
+
+    if (m2 == 0u) {
+        /* Mode 1 (00): 10.5.5.5, 2 subsets */
+        prec = 10; db[0] = 5; db[1] = 5; db[2] = 5;
+        rw = bget_at(blk, len, 5, 10);
+        gw = bget_at(blk, len, 15, 10);
+        bw = bget_at(blk, len, 25, 10);
+        rx = bget_at(blk, len, 35, 5);
+        gx = bget_at(blk, len, 45, 5);
+        bx = bget_at(blk, len, 55, 5);
+        ry = bget_at(blk, len, 65, 5);
+        gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 2, 1) << 4);
+        by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 3, 1) << 4);
+        rz = bget_at(blk, len, 71, 5);
+        gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 40, 1) << 4);
+        bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 60, 1) << 1) |
+             (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3) |
+             (bget_at(blk, len, 4, 1) << 4);
+    } else if (m2 == 1u) {
+        /* Mode 2 (01): 7.6.6.6, 2 subsets */
+        prec = 7; db[0] = 6; db[1] = 6; db[2] = 6;
+        rw = bget_at(blk, len, 5, 7);
+        gw = bget_at(blk, len, 15, 7);
+        bw = bget_at(blk, len, 25, 7);
+        rx = bget_at(blk, len, 35, 6);
+        gx = bget_at(blk, len, 45, 6);
+        bx = bget_at(blk, len, 55, 6);
+        ry = bget_at(blk, len, 65, 6);
+        gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4) | (bget_at(blk, len, 2, 1) << 5);
+        by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4) | (bget_at(blk, len, 22, 1) << 5);
+        rz = bget_at(blk, len, 71, 6);
+        gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 3, 1) << 4) | (bget_at(blk, len, 4, 1) << 5);
+        bz = bget_at(blk, len, 12, 1) | (bget_at(blk, len, 13, 1) << 1) |
+             (bget_at(blk, len, 23, 1) << 2) | (bget_at(blk, len, 32, 1) << 3) |
+             (bget_at(blk, len, 34, 1) << 4) | (bget_at(blk, len, 33, 1) << 5);
+    } else {
+        switch (m5) {
+        case 2u: /* Mode 3 (00010): 11.5.4.4, 2 subsets */
+            prec = 11; db[0] = 5; db[1] = 4; db[2] = 4;
+            rw = bget_at(blk, len, 5, 10)  | (bget_at(blk, len, 40, 1) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_at(blk, len, 49, 1) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_at(blk, len, 59, 1) << 10);
+            rx = bget_at(blk, len, 35, 5);
+            gx = bget_at(blk, len, 45, 4);
+            bx = bget_at(blk, len, 55, 4);
+            ry = bget_at(blk, len, 65, 5);
+            gy = bget_at(blk, len, 41, 4);
+            by = bget_at(blk, len, 61, 4);
+            rz = bget_at(blk, len, 71, 5);
+            gz = bget_at(blk, len, 51, 4);
+            bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 60, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3);
+            break;
+        case 6u: /* Mode 4 (00110): 11.4.5.4, 2 subsets */
+            prec = 11; db[0] = 4; db[1] = 5; db[2] = 4;
+            rw = bget_at(blk, len, 5, 10)  | (bget_at(blk, len, 39, 1) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_at(blk, len, 50, 1) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_at(blk, len, 59, 1) << 10);
+            rx = bget_at(blk, len, 35, 4);
+            gx = bget_at(blk, len, 45, 5);
+            bx = bget_at(blk, len, 55, 4);
+            ry = bget_at(blk, len, 65, 4);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 75, 1) << 4);
+            by = bget_at(blk, len, 61, 4);
+            rz = bget_at(blk, len, 71, 4);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 40, 1) << 4);
+            bz = bget_at(blk, len, 69, 1) | (bget_at(blk, len, 60, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3);
+            break;
+        case 10u: /* Mode 5 (01010): 11.4.4.5, 2 subsets */
+            prec = 11; db[0] = 4; db[1] = 4; db[2] = 5;
+            rw = bget_at(blk, len, 5, 10)  | (bget_at(blk, len, 39, 1) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_at(blk, len, 49, 1) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_at(blk, len, 60, 1) << 10);
+            rx = bget_at(blk, len, 35, 4);
+            gx = bget_at(blk, len, 45, 4);
+            bx = bget_at(blk, len, 55, 5);
+            ry = bget_at(blk, len, 65, 4);
+            gy = bget_at(blk, len, 41, 4);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 40, 1) << 4);
+            rz = bget_at(blk, len, 71, 4);
+            gz = bget_at(blk, len, 51, 4);
+            bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 69, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3) |
+                 (bget_at(blk, len, 75, 1) << 4);
+            break;
+        case 14u: /* Mode 6 (01110): 9.5.5.5, 2 subsets */
+            prec = 9; db[0] = 5; db[1] = 5; db[2] = 5;
+            rw = bget_at(blk, len, 5, 9);
+            gw = bget_at(blk, len, 15, 9);
+            bw = bget_at(blk, len, 25, 9);
+            rx = bget_at(blk, len, 35, 5);
+            gx = bget_at(blk, len, 45, 5);
+            bx = bget_at(blk, len, 55, 5);
+            ry = bget_at(blk, len, 65, 5);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4);
+            rz = bget_at(blk, len, 71, 5);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 40, 1) << 4);
+            bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 60, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3) |
+                 (bget_at(blk, len, 34, 1) << 4);
+            break;
+        case 18u: /* Mode 7 (10010): 8.6.5.5, 2 subsets */
+            prec = 8; db[0] = 6; db[1] = 5; db[2] = 5;
+            rw = bget_at(blk, len, 5, 8);
+            gw = bget_at(blk, len, 15, 8);
+            bw = bget_at(blk, len, 25, 8);
+            rx = bget_at(blk, len, 35, 6);
+            gx = bget_at(blk, len, 45, 5);
+            bx = bget_at(blk, len, 55, 5);
+            ry = bget_at(blk, len, 65, 6);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4);
+            rz = bget_at(blk, len, 71, 6);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 13, 1) << 4);
+            bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 60, 1) << 1) |
+                 (bget_at(blk, len, 23, 1) << 2) | (bget_at(blk, len, 33, 1) << 3) |
+                 (bget_at(blk, len, 34, 1) << 4);
+            break;
+        case 22u: /* Mode 8 (10110): 8.5.6.5, 2 subsets */
+            prec = 8; db[0] = 5; db[1] = 6; db[2] = 5;
+            rw = bget_at(blk, len, 5, 8);
+            gw = bget_at(blk, len, 15, 8);
+            bw = bget_at(blk, len, 25, 8);
+            rx = bget_at(blk, len, 35, 5);
+            gx = bget_at(blk, len, 45, 6);
+            bx = bget_at(blk, len, 55, 5);
+            ry = bget_at(blk, len, 65, 5);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4) | (bget_at(blk, len, 23, 1) << 5);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4);
+            rz = bget_at(blk, len, 71, 5);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 40, 1) << 4) | (bget_at(blk, len, 33, 1) << 5);
+            bz = bget_at(blk, len, 13, 1) | (bget_at(blk, len, 60, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3) |
+                 (bget_at(blk, len, 34, 1) << 4);
+            break;
+        case 26u: /* Mode 9 (11010): 8.5.5.6, 2 subsets */
+            prec = 8; db[0] = 5; db[1] = 5; db[2] = 6;
+            rw = bget_at(blk, len, 5, 8);
+            gw = bget_at(blk, len, 15, 8);
+            bw = bget_at(blk, len, 25, 8);
+            rx = bget_at(blk, len, 35, 5);
+            gx = bget_at(blk, len, 45, 5);
+            bx = bget_at(blk, len, 55, 6);
+            ry = bget_at(blk, len, 65, 5);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4) | (bget_at(blk, len, 23, 1) << 5);
+            rz = bget_at(blk, len, 71, 5);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 40, 1) << 4);
+            bz = bget_at(blk, len, 50, 1) | (bget_at(blk, len, 13, 1) << 1) |
+                 (bget_at(blk, len, 70, 1) << 2) | (bget_at(blk, len, 76, 1) << 3) |
+                 (bget_at(blk, len, 34, 1) << 4) | (bget_at(blk, len, 33, 1) << 5);
+            break;
+        case 30u: /* Mode 10 (11110): 6.6.6.6 direct (untransformed), 2 subsets */
+            prec = 6; transformed = 0;
+            rw = bget_at(blk, len, 5, 6);
+            gw = bget_at(blk, len, 15, 6);
+            bw = bget_at(blk, len, 25, 6);
+            rx = bget_at(blk, len, 35, 6);
+            gx = bget_at(blk, len, 45, 6);
+            bx = bget_at(blk, len, 55, 6);
+            ry = bget_at(blk, len, 65, 6);
+            gy = bget_at(blk, len, 41, 4) | (bget_at(blk, len, 24, 1) << 4) | (bget_at(blk, len, 21, 1) << 5);
+            by = bget_at(blk, len, 61, 4) | (bget_at(blk, len, 14, 1) << 4) | (bget_at(blk, len, 22, 1) << 5);
+            rz = bget_at(blk, len, 71, 6);
+            gz = bget_at(blk, len, 51, 4) | (bget_at(blk, len, 11, 1) << 4) | (bget_at(blk, len, 31, 1) << 5);
+            bz = bget_at(blk, len, 12, 1) | (bget_at(blk, len, 13, 1) << 1) |
+                 (bget_at(blk, len, 23, 1) << 2) | (bget_at(blk, len, 32, 1) << 3) |
+                 (bget_at(blk, len, 34, 1) << 4) | (bget_at(blk, len, 33, 1) << 5);
+            break;
+        case 3u: /* Mode 11 (00011): 10.10 direct, 1 subset */
+            prec = 10; transformed = 0; two_sub = 0;
+            rw = bget_at(blk, len, 5, 10);
+            gw = bget_at(blk, len, 15, 10);
+            bw = bget_at(blk, len, 25, 10);
+            rx = bget_at(blk, len, 35, 10);
+            gx = bget_at(blk, len, 45, 10);
+            bx = bget_at(blk, len, 55, 10);
+            break;
+        case 7u: /* Mode 12 (00111): 11.9, 1 subset */
+            prec = 11; db[0] = 9; db[1] = 9; db[2] = 9; two_sub = 0;
+            rw = bget_at(blk, len, 5, 10)  | (bget_at(blk, len, 44, 1) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_at(blk, len, 54, 1) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_at(blk, len, 64, 1) << 10);
+            rx = bget_at(blk, len, 35, 9);
+            gx = bget_at(blk, len, 45, 9);
+            bx = bget_at(blk, len, 55, 9);
+            break;
+        case 11u: /* Mode 13 (01011): 12.8, 1 subset (high bits bit-reversed per spec) */
+            prec = 12; db[0] = 8; db[1] = 8; db[2] = 8; two_sub = 0;
+            rw = bget_at(blk, len, 5, 10)  | (bget_rev(blk, len, 43, 2) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_rev(blk, len, 53, 2) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_rev(blk, len, 63, 2) << 10);
+            rx = bget_at(blk, len, 35, 8);
+            gx = bget_at(blk, len, 45, 8);
+            bx = bget_at(blk, len, 55, 8);
+            break;
+        case 15u: /* Mode 14 (01111): 16.4, 1 subset (high bits bit-reversed per spec) */
+            prec = 16; db[0] = 4; db[1] = 4; db[2] = 4; two_sub = 0;
+            rw = bget_at(blk, len, 5, 10)  | (bget_rev(blk, len, 39, 6) << 10);
+            gw = bget_at(blk, len, 15, 10) | (bget_rev(blk, len, 49, 6) << 10);
+            bw = bget_at(blk, len, 25, 10) | (bget_rev(blk, len, 59, 6) << 10);
+            rx = bget_at(blk, len, 35, 4);
+            gx = bget_at(blk, len, 45, 4);
+            bx = bget_at(blk, len, 55, 4);
+            break;
+        default:
+            /* Reserved modes (19, 23, 27, 31) decode to opaque black. */
+            for (unsigned k = 0; k < 16u; ++k) {
+                out16[k][0] = out16[k][1] = out16[k][2] = 0u;
+                out16[k][3] = 255u;
+            }
+            return;
+        }
+    }
+
+    int ep[4][3];
+    ep[0][0] = (int)rw; ep[0][1] = (int)gw; ep[0][2] = (int)bw;
+    ep[1][0] = (int)rx; ep[1][1] = (int)gx; ep[1][2] = (int)bx;
+    ep[2][0] = (int)ry; ep[2][1] = (int)gy; ep[2][2] = (int)by;
+    ep[3][0] = (int)rz; ep[3][1] = (int)gz; ep[3][2] = (int)bz;
+
+    unsigned nep = two_sub ? 4u : 2u;
+    int mask = (1 << prec) - 1;
+    if (transformed) {
+        for (unsigned e = 1; e < nep; ++e)
+            for (unsigned c = 0; c < 3; ++c)
+                ep[e][c] = (ep[0][c] + bc6h_sext((u32)ep[e][c], db[c])) & mask;
+    }
+    for (unsigned e = 0; e < nep; ++e)
+        for (unsigned c = 0; c < 3; ++c)
+            ep[e][c] = bc6h_unq_uf16(ep[e][c], prec);
+
+    unsigned part = two_sub ? bget_at(blk, len, 77, 5) : 0u;
+    unsigned anchor1 = two_sub ? A2[part] : 0u;
+    bits_t s = { blk, len, two_sub ? 82u : 65u };
+    unsigned ib = two_sub ? 3u : 4u;
+    const int *wt = two_sub ? W3 : W4;
+
+    for (unsigned k = 0; k < 16u; ++k) {
+        unsigned sub = two_sub ? P2[part][k] : 0u;
+        unsigned is_anchor = (k == 0u) || (two_sub && k == anchor1);
+        u32 idx = bget(&s, ib - (is_anchor ? 1u : 0u));
+        int w = wt[idx];
+        const int *e0 = ep[sub * 2u], *e1 = ep[sub * 2u + 1u];
+        for (unsigned c = 0; c < 3u; ++c) {
+            int val = interp(e0[c], e1[c], w);
+            u16 h16 = (u16)((val * 31) >> 6);
+            out16[k][c] = hdr_to_srgb8(half_to_float(h16));
+        }
+        out16[k][3] = 255u;
+    }
+}
+
+int bcn_decode_bc6h(const u8 *src, size_t src_len, unsigned w, unsigned h, u8 *dst)
+{
+    unsigned pw = 0, ph = 0;
+    if (!src || !dst || !bcn_dimensions(w, h, &pw, &ph, NULL)) return 0;
+    for (unsigned by = 0; by < ph; by += 4) {
+        for (unsigned bx = 0; bx < pw; bx += 4) {
+            size_t bi = ((size_t)(by >> 2) * (pw >> 2) + (bx >> 2)) * 16u;
+            const u8 *blk = src + (bi <= src_len ? bi : src_len);
+            size_t rem = bi <= src_len ? src_len - bi : 0u;
+            u8 out16[16][4];
+            bc6h_decode_block(blk, rem, out16);
+            for (unsigned k = 0; k < 16u; ++k) {
+                unsigned px = k & 3u, py = k >> 2;
+                memcpy(dst + ((size_t)(by + py) * pw + (bx + px)) * 4u, out16[k], 4);
+            }
+        }
+    }
+    return 1;
+}
+
 int bcn_decode(unsigned format_code, const u8 *src, size_t src_len,
                unsigned w, unsigned h, u8 *dst)
 {
     switch (format_code) {
+        case 2u:  return bcn_decode_rgba16f(src, src_len, w, h, dst);
+        case 3u:  return bcn_decode_rgba8(src, src_len, w, h, dst);
+        case 5u:  return bcn_decode_alpha8(src, src_len, w, h, dst);
+        case 6u:  return bcn_decode_l8a8(src, src_len, w, h, dst);
         case 10u: return bcn_decode_bc1(src, src_len, w, h, dst);
         case 11u: return bcn_decode_bc3(src, src_len, w, h, dst);
-        case 24u: return bcn_decode_bc4(src, src_len, w, h, dst);
+        case 22u: return bcn_decode_bc6h(src, src_len, w, h, dst);
         case 23u: return bcn_decode_bc7(src, src_len, w, h, dst);
+        case 24u: return bcn_decode_bc4(src, src_len, w, h, dst);
+        case 25u: return bcn_decode_bc5(src, src_len, w, h, dst);
         default:  return 0;
     }
 }

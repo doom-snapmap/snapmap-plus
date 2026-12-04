@@ -39,6 +39,10 @@
     {id: 'specular', label: 'Specular'}, {id: 'smoothness', label: 'Smoothness'}, {id: 'alpha', label: 'Alpha'},
     {id: 'emissive', label: 'Emissive'}
   ];
+  var FACES = [
+    {id: 'cross', label: 'Cross'}, {id: '0', label: '+X'}, {id: '1', label: '-X'},
+    {id: '2', label: '+Y'}, {id: '3', label: '-Y'}, {id: '4', label: '+Z'}, {id: '5', label: '-Z'}
+  ];
 
   /* ---- small helpers ---- */
 
@@ -229,6 +233,9 @@
     var st = ctx.mat;
     if (!st || st.tex[channel] || st.pending[channel] || st.failed[channel]) return;
     var args = {channel: channel, max: CHANNEL_EDGE};
+    if (st.meta && st.meta.cube && channel === 'full') {
+      args.face = st.face === 'cross' ? 'cross' : parseInt(st.face, 10);
+    }
     if (ctx.type === 'decal' && channel !== 'full') {
       var sib = channelEntry(ctx, channel);
       if (!sib) { st.failed[channel] = 'This decal has no ' + channel + ' map.'; return; }
@@ -661,6 +668,10 @@
       for (var i = 0; i < opts.length; i++) opts[i].disabled = !channelAvailable(ctx, opts[i].value);
       st.ui.channel.value = st.channel;
     }
+    if (st.ui.face) {
+      st.ui.face.hidden = !(st.meta && st.meta.cube);
+      st.ui.face.value = st.face;
+    }
     if (st.ui.grid) {
       st.ui.grid.setAttribute('aria-pressed', String(st.grid));
       st.ui.grid.disabled = st.surface !== 'tile';
@@ -692,6 +703,18 @@
     st.channel = id;
     savePref(ctx, prefKey(ctx, 'channel'), id);
     pushState(ctx);
+    refresh(ctx);
+  }
+  function setFace(ctx, id) {
+    var st = ctx.mat;
+    if (!FACES.some(function (f) { return f.id === id; })) return;
+    if (st.face === id) return;
+    st.face = id;
+    delete st.tex.full;
+    delete st.failed.full;
+    delete st.pending.full;
+    st.derived = {};
+    requestChannel(ctx, 'full');
     refresh(ctx);
   }
   function resetView(ctx) {
@@ -989,9 +1012,11 @@
       st.meta = res.data || {};
       if (st.meta.rect) st.rect = st.meta.rect;
     }
-    /* Pixels: the decoded albedo for decl materials, the whole image for images and decals. */
+    /* Pixels: the decoded albedo for decl materials (or VT atlas-only materials with channels),
+       the whole image for images and decals. */
     if (ctx.type === 'material') {
-      if (st.meta && st.meta.decl) requestChannel(ctx, 'full');
+      if (st.meta && (st.meta.decl || (Array.isArray(st.meta.channels) && st.meta.channels.length > 0)))
+        requestChannel(ctx, 'full');
     } else if (!st.meta || st.meta.decodable !== false) {
       requestChannel(ctx, 'full');
     } else {
@@ -1026,6 +1051,13 @@
       on(ctx, sel, 'change', function () { setChannel(ctx, sel.value); });
       ui.channel = sel;
       host.appendChild(sel);
+      var fsel = el('select', {className: 'ab-material-face', 'data-ab-material': 'face', 'aria-label': 'Cubemap face',
+        title: 'Which face of the cube map to show', hidden: true});
+      FACES.forEach(function (f) { fsel.appendChild(el('option', {value: f.id}, f.label)); });
+      fsel.value = st.face;
+      on(ctx, fsel, 'change', function () { setFace(ctx, fsel.value); });
+      ui.face = fsel;
+      host.appendChild(fsel);
       host.appendChild(el('span', {className: 'tl-tool-sep', 'aria-hidden': 'true'}));
       var grid = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'grid', 'aria-pressed': String(st.grid),
         title: 'Outline each repeat of the texture'}, 'Tile Grid');
@@ -1150,7 +1182,7 @@
     if (!validChannel(chan)) chan = 'lit';
     var grid = !!pref(ctx, prefKey(ctx, 'grid'), false);
     var declOpen = !!pref(ctx, prefKey(ctx, 'declOpen'), false);
-    return {surface: surf, channel: chan, grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
+    return {surface: surf, channel: chan, face: 'cross', grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
       lightYaw: -0.55, lightPitch: 0.62, rate: undefined, bloom: undefined, rect: null, meta: null,
       tex: {}, info: {}, pending: {}, failed: {}, derived: {}, listeners: [], inspOff: [], frame: 0, draws: 0,
       dragging: false, declOpen: declOpen, focus: null};

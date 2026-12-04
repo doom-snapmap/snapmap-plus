@@ -24,6 +24,7 @@
 
 #include "asset_inspect.h"
 #include "bcn.h"
+#include "vt_channel.h"
 
 /* ---- Decl tree ---- */
 
@@ -434,14 +435,18 @@ typedef struct {
     char name[256];
     char program[64];
     char image[256];
+    char pages_stem[256];
+    int  image_kind;     /* SH_ASSET_IMAGE or SH_ASSET_LIGHTATLAS */
+    int  is_vt;          /* decoded via vt_channel.h instead of a .bimage record */
     int  found;          /* the material decl exists */
-    int  has_image;      /* its image key names an indexed image */
+    int  has_image;      /* its image key names an indexed image or readable VT */
     const char *blend;   /* "add", "alpha" or "distort" */
 } fx_mat;
 
-/* Image keys a material names, albedo-like first (imgpreview's order). */
+/* Image keys a material names, albedo-like first (imgpreview's order), then light falloff/projection. */
 static const char *const g_mapkeys[] = { "texturemap", "transmap", "transsortmap", "transatlasmap",
-    "virtualtransmap", "basecolormap", "albedomap", "diffusemap", "colormap", "sparediffusemap", NULL };
+    "virtualtransmap", "basecolormap", "albedomap", "diffusemap", "colormap", "sparediffusemap",
+    "lightprojectmap", "lightfalloffmap", NULL };
 
 static const char *blend_of(const char *program)
 {
@@ -456,22 +461,86 @@ static const char *blend_of(const char *program)
     return "alpha";
 }
 
-/* An indexed image for a map value: as written, then without a .tga extension. */
-static int image_resolve(int flags, const char *value, char *out, size_t cap)
+/* Normalizes a map value: strips leading sampler words ("borderClamp uncompressed x"), quotes,
+ * trailing ';', and converts '\' to '/'. Empty for built-ins ("_black", "_transsortimageatlas"). */
+static void fx_map_name(const char *value, char *out, size_t cap)
 {
-    sh_imgpreview_record rec;
+    char tmp[256];
+    size_t n = 0;
+    const char *last = value;
+    for (const char *p = value; *p; ++p)
+        if ((*p == ' ' || *p == '\t') && p[1] && p[1] != ' ' && p[1] != '\t') last = p + 1;
+    for (const char *p = last; *p && n + 1 < sizeof tmp; ++p) {
+        if (*p == '"' || *p == ';') continue;
+        tmp[n++] = *p == '\\' ? '/' : *p;
+    }
+    tmp[n] = 0;
+    if (!tmp[0] || tmp[0] == '_' || tmp[0] == '{') tmp[0] = 0;
+    strncpy_s(out, cap, tmp, _TRUNCATE);
+}
+
+static void fx_pages_stem(const char *value, char *out, size_t cap)
+{
+    char tmp[256];
+    fx_map_name(value, tmp, sizeof tmp);
+    const char *p = tmp;
+    if (_strnicmp(p, "virtualtextures/", 16) == 0) p += 16;
+    size_t n = strlen(p);
+    if (n > 6 && _stricmp(p + n - 6, ".pages") == 0) n -= 6;
+    if (n >= cap) n = cap ? cap - 1 : 0;
+    if (cap) { memcpy(out, p, n); out[n] = 0; }
+}
+
+static int lookup_image_kind(int kind_flags, const char *name, sh_imgpreview_record *rec)
+{
     char alt[256];
-    if (!value[0]) return 0;
-    if (sh_imgpreview_lookup(SH_ASSET_IMAGE | flags, value, &rec)) { strncpy_s(out, cap, rec.name, _TRUNCATE); return 1; }
-    size_t n = strlen(value);
-    if (n > 4 && n < sizeof alt && _stricmp(value + n - 4, ".tga") == 0) {
-        memcpy(alt, value, n - 4); alt[n - 4] = 0;
-        if (sh_imgpreview_lookup(SH_ASSET_IMAGE | flags, alt, &rec)) { strncpy_s(out, cap, rec.name, _TRUNCATE); return 1; }
+    if (!name[0]) return 0;
+    if (sh_imgpreview_lookup(kind_flags, name, rec)) return 1;
+    size_t n = strlen(name);
+    if (n > 4 && n < sizeof alt && _stricmp(name + n - 4, ".tga") == 0) {
+        memcpy(alt, name, n - 4); alt[n - 4] = 0;
+        if (sh_imgpreview_lookup(kind_flags, alt, rec)) return 1;
+    } else if (n + 4 < sizeof alt) {
+        _snprintf_s(alt, sizeof alt, _TRUNCATE, "%s.tga", name);
+        if (sh_imgpreview_lookup(kind_flags, alt, rec)) return 1;
     }
     return 0;
 }
 
-/* Reads a material decl (`key value` lines) for its stage program and image. */
+/* An indexed image (including transsortatlas and file/*.bimage) or lightatlas for a map value. */
+static int image_resolve(int flags, const char *value, char *out, size_t cap, int *out_kind)
+{
+    sh_imgpreview_record rec;
+    char clean[256];
+    fx_map_name(value, clean, sizeof clean);
+    if (!clean[0]) return 0;
+    if (lookup_image_kind(SH_ASSET_IMAGE | flags, clean, &rec)) {
+        strncpy_s(out, cap, rec.name, _TRUNCATE);
+        if (out_kind) *out_kind = SH_ASSET_IMAGE;
+        return 1;
+    }
+    if (lookup_image_kind(SH_ASSET_LIGHTATLAS | flags, clean, &rec)) {
+        strncpy_s(out, cap, rec.name, _TRUNCATE);
+        if (out_kind) *out_kind = SH_ASSET_LIGHTATLAS;
+        return 1;
+    }
+    return 0;
+}
+
+static void material_probe_vt(fx_mat *m)
+{
+    sh_vt_channel_info vti;
+    if (m->has_image) return;
+    if (sh_vt_channel_read(m->name, m->pages_stem[0] ? m->pages_stem : NULL,
+                           SH_VT_PLANE_ALBEDO, 0, NULL, NULL, NULL, &vti) && vti.available) {
+        m->has_image = 1;
+        m->is_vt = 1;
+        if (!m->image[0])
+            strncpy_s(m->image, sizeof m->image, m->pages_stem[0] ? m->pages_stem : m->name, _TRUNCATE);
+    }
+}
+
+/* Reads a compiled material decl (`key<ws>value` per line) for its stage program, image or VT page. */
 static void material_describe(int flags, const char *name, fx_mat *m)
 {
     memset(m, 0, sizeof *m);
@@ -481,40 +550,72 @@ static void material_describe(int flags, const char *name, fx_mat *m)
     size_t len = 0;
     if (sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, name, FX_MAT_READ_MAX, NULL, &bytes, &len)
         != SH_IMGPREVIEW_READ_OK) {
-        /* A direct image name (a flare or ribbon may name one) still has a sprite. */
-        m->has_image = image_resolve(flags, name, m->image, sizeof m->image);
+        /* A direct image name (a flare or ribbon may name one) or atlas-only VT material still has a sprite. */
+        m->has_image = image_resolve(flags, name, m->image, sizeof m->image, &m->image_kind);
+        material_probe_vt(m);
         return;
     }
     m->found = 1;
-    fxd_tree t = { 0 };
-    int top = fxd_parse(&t, (const char *)bytes, len);
     int best = 1000;
-    char value[256];
-    for (int c = (top >= 0 && t.n) ? t.n[top].child : -1; c >= 0; c = t.n[c].next) {
-        fxd_node *nd = &t.n[c];
-        if (!nd->key || !nd->val || nd->block) continue;
-        if (fxd_keyis(nd, "stageprogram") && !m->program[0]) {
-            size_t n = nd->vlen < sizeof m->program - 1 ? nd->vlen : sizeof m->program - 1;
-            memcpy(m->program, nd->val, n); m->program[n] = 0;
+    size_t i = 0;
+    while (i < len) {
+        size_t s = i;
+        while (i < len && bytes[i] != '\n') ++i;
+        size_t e = i;
+        if (i < len) ++i;
+        while (s < e && (bytes[s] == ' ' || bytes[s] == '\t')) ++s;
+        while (e > s && (bytes[e - 1] == '\r' || bytes[e - 1] == ' ' || bytes[e - 1] == '\t')) --e;
+        if (e <= s || bytes[s] == '{' || bytes[s] == '}' || (e - s >= 2 && bytes[s] == '/' && bytes[s + 1] == '/')) continue;
+        size_t k = s;
+        while (k < e && bytes[k] != ' ' && bytes[k] != '\t' && bytes[k] != '=') ++k;
+        size_t v = k;
+        while (v < e && (bytes[v] == ' ' || bytes[v] == '\t' || bytes[v] == '=')) ++v;
+        if (k == s || v >= e) continue;
+        size_t klen = k - s;
+        char key[64];
+        if (klen >= sizeof key) continue;
+        for (size_t c = 0; c < klen; ++c) {
+            char ch = (char)bytes[s + c];
+            key[c] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+        }
+        key[klen] = 0;
+        char raw[256];
+        size_t vlen = e - v;
+        if (vlen >= sizeof raw) vlen = sizeof raw - 1;
+        memcpy(raw, bytes + v, vlen); raw[vlen] = 0;
+        if (strcmp(key, "stageprogram") == 0 && !m->program[0]) {
+            char clean[64];
+            size_t cn = 0;
+            for (const char *p = raw; *p && *p != ' ' && *p != '\t' && *p != ';' && cn + 1 < sizeof clean; ++p)
+                if (*p != '"') clean[cn++] = *p;
+            clean[cn] = 0;
+            strncpy_s(m->program, sizeof m->program, clean, _TRUNCATE);
             continue;
         }
-        if (nd->klen < 4 || _strnicmp(nd->key + nd->klen - 3, "map", 3) != 0) continue;
-        if (!nd->vlen || nd->val[0] == '_' || nd->vlen >= sizeof value) continue;
+        if (strcmp(key, "landpagefile") == 0 && !m->pages_stem[0]) {
+            fx_pages_stem(raw, m->pages_stem, sizeof m->pages_stem);
+            continue;
+        }
+        if (klen < 4 || strcmp(key + klen - 3, "map") != 0) continue;
+        char clean[256];
+        fx_map_name(raw, clean, sizeof clean);
+        if (!clean[0]) continue;
         int rank = 500;
-        for (int k = 0; g_mapkeys[k]; k++) if (fxd_keyis(nd, g_mapkeys[k])) { rank = k; break; }
+        for (int idx = 0; g_mapkeys[idx]; idx++) if (strcmp(key, g_mapkeys[idx]) == 0) { rank = idx; break; }
         if (rank >= best) continue;
-        memcpy(value, nd->val, nd->vlen); value[nd->vlen] = 0;
         char img[256];
-        if (image_resolve(flags, value, img, sizeof img)) {
+        int kind = 0;
+        if (image_resolve(flags, raw, img, sizeof img, &kind)) {
             best = rank;
             strncpy_s(m->image, sizeof m->image, img, _TRUNCATE);
+            m->image_kind = kind;
             m->has_image = 1;
         } else if (!m->image[0]) {
-            strncpy_s(m->image, sizeof m->image, value, _TRUNCATE);   /* named, but packed where we cannot read */
+            strncpy_s(m->image, sizeof m->image, clean, _TRUNCATE);   /* named, but packed where we cannot read */
         }
     }
+    material_probe_vt(m);
     m->blend = blend_of(m->program);
-    free(t.n);
     free(bytes);
 }
 
@@ -610,24 +711,38 @@ static int sprite_json(sh_text_buf *o, int flags, const fx_mat *m, unsigned want
     }
     unsigned char *bim = NULL, *rgba = NULL, *thumb = NULL;
     size_t blen = 0;
+    unsigned w0 = 0, h0 = 0, sw = 0, sh = 0, pitch = 0;
     int ok = 0;
-    if (sh_imgpreview_read_record(SH_ASSET_IMAGE | flags, m->image, FX_IMG_READ_MAX, NULL, &bim, &blen) != SH_IMGPREVIEW_READ_OK)
-        return sh_asset_fail(why, why_cap, "This material's texture could not be read.");
-    fx_mip mip;
-    unsigned w0 = 0, h0 = 0;
-    if (blen < 0x40 || memcmp(bim + 4, "\x07MIB", 4) != 0 || !bim_pick(bim, blen, want, &mip, &w0, &h0)) {
-        free(bim);
-        return sh_asset_fail(why, why_cap, "This material's texture could not be read.");
+    if (m->is_vt) {
+        sh_vt_channel_info vti;
+        if (!sh_vt_channel_read(m->name, m->pages_stem[0] ? m->pages_stem : NULL,
+                                SH_VT_PLANE_ALBEDO, want, &rgba, &sw, &sh, &vti) || !rgba || !sw || !sh) {
+            free(rgba);
+            return sh_asset_fail(why, why_cap, "This material's virtual texture could not be read.");
+        }
+        w0 = vti.rect[2] > 0 ? (unsigned)vti.rect[2] : sw;
+        h0 = vti.rect[3] > 0 ? (unsigned)vti.rect[3] : sh;
+        pitch = sw;
+    } else {
+        int img_kind = m->image_kind ? m->image_kind : SH_ASSET_IMAGE;
+        if (sh_imgpreview_read_record(img_kind | flags, m->image, FX_IMG_READ_MAX, NULL, &bim, &blen) != SH_IMGPREVIEW_READ_OK)
+            return sh_asset_fail(why, why_cap, "This material's texture could not be read.");
+        fx_mip mip;
+        if (blen < 0x40 || memcmp(bim + 4, "\x07MIB", 4) != 0 || !bim_pick(bim, blen, want, &mip, &w0, &h0)) {
+            free(bim);
+            return sh_asset_fail(why, why_cap, "This material's texture could not be read.");
+        }
+        unsigned fmt = le32(bim + 0x20);
+        size_t need = bcn_rgba_size(mip.w, mip.h);
+        rgba = need ? (unsigned char *)malloc(need) : NULL;
+        if (!rgba) { free(bim); return sh_asset_fail(why, why_cap, "There was not enough memory to show this asset."); }
+        if (!bcn_decode(fmt, bim + mip.data, mip.size, mip.w, mip.h, rgba)) {
+            free(rgba); free(bim);
+            return sh_asset_fail(why, why_cap, "This texture uses a format the Workbench cannot read yet.");
+        }
+        sw = mip.w; sh = mip.h; pitch = BCN_PAD(mip.w);
     }
-    unsigned fmt = le32(bim + 0x20);
-    size_t need = bcn_rgba_size(mip.w, mip.h);
-    rgba = need ? (unsigned char *)malloc(need) : NULL;
-    if (!rgba) { free(bim); return sh_asset_fail(why, why_cap, "There was not enough memory to show this asset."); }
-    if (!bcn_decode(fmt, bim + mip.data, mip.size, mip.w, mip.h, rgba)) {
-        free(rgba); free(bim);
-        return sh_asset_fail(why, why_cap, "This texture uses a format the Workbench cannot read yet.");
-    }
-    unsigned pitch = BCN_PAD(mip.w), dw = mip.w, dh = mip.h;
+    unsigned dw = sw, dh = sh;
     if (dw > want || dh > want) {
         if (dw >= dh) { dh = dh * want / dw; dw = want; } else { dw = dw * want / dh; dh = want; }
         if (!dw) dw = 1;
@@ -636,10 +751,10 @@ static int sprite_json(sh_text_buf *o, int flags, const fx_mat *m, unsigned want
     thumb = (unsigned char *)malloc((size_t)dw * dh * 4u);
     if (thumb) {
         for (unsigned y = 0; y < dh; y++) {
-            unsigned y0 = y * mip.h / dh, y1 = (y + 1) * mip.h / dh;
+            unsigned y0 = y * sh / dh, y1 = (y + 1) * sh / dh;
             if (y1 <= y0) y1 = y0 + 1;
             for (unsigned x = 0; x < dw; x++) {
-                unsigned x0 = x * mip.w / dw, x1 = (x + 1) * mip.w / dw;
+                unsigned x0 = x * sw / dw, x1 = (x + 1) * sw / dw;
                 if (x1 <= x0) x1 = x0 + 1;
                 unsigned acc[4] = { 0, 0, 0, 0 }, c = 0;
                 for (unsigned yy = y0; yy < y1; yy++)

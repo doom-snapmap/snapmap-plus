@@ -210,7 +210,10 @@ static void write_containers(int with_pindex, int with_patch, unsigned char bad_
         { "goreGraph", "gore/graph", anyAt, 1, 1, 0 },
         { "faction", "factions/demon", anyAt, 1, 1, 0 },
         { "articulatedFigure", "af/imp", anyAt, 1, 1, 0 },
-        { "snapAIEncounterTable", "enc/table", anyAt, 1, 1, 0 }
+        { "snapAIEncounterTable", "enc/table", anyAt, 1, 1, 0 },
+        { "transsortatlas", "textures/particles/smoke_atlas", anyAt, 1, 1, 0 },
+        { "file", "env/probes/hall.bimage", anyAt, 1, 1, 0 },
+        { "file", "scripts/not_an_image.txt", anyAt, 1, 1, 0 }
     };
     /* The plain index names the pre-patch bytes in .resources only. */
     const row_t snapIndex[] = {
@@ -240,6 +243,7 @@ static void make_dirs(void)
     _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls\\base\\video", g_root);    CreateDirectoryW(p, NULL);
     _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls\\base\\video\\intro", g_root); CreateDirectoryW(p, NULL);
     CHECK(write_file(L"video\\intro\\logo.bik", "BIKi", 4));
+    CHECK(write_file(L"video\\intro\\load.bk2", "KB2j", 4));
     CHECK(write_file(L"video\\notes.txt", "not a video", 11));
 }
 
@@ -336,9 +340,21 @@ static void check_pindex_catalog(void)
     sh_iface_text_free(none);
     CHECK(sh_imgpreview_list(SH_ASSET_COUNT) == NULL);
 
-    /* Videos: loose .bik files only, by catalog name; nothing else resolves to a path. */
+    /* transsortatlas and file/*.bimage are indexed under SH_ASSET_IMAGE; non-.bimage file rows stay out. */
+    {
+        char *imgs = sh_imgpreview_list(SH_ASSET_IMAGE | SH_ASSET_FLAG_SNAPMAP);
+        CHECK(imgs && list_has(imgs, "textures/particles/smoke_atlas") && list_has(imgs, "env/probes/hall.bimage"));
+        CHECK(imgs && !list_has(imgs, "scripts/not_an_image.txt"));
+        sh_iface_text_free(imgs);
+        CHECK(sh_imgpreview_lookup(SH_ASSET_IMAGE, "textures/particles/smoke_atlas", &rec) &&
+              strcmp(rec.type, "transsortatlas") == 0);
+        CHECK(sh_imgpreview_lookup(SH_ASSET_IMAGE, "env/probes/hall.bimage", &rec) &&
+              strcmp(rec.type, "file") == 0);
+    }
+
+    /* Videos: loose .bik and .bk2 files only, by catalog name; nothing else resolves to a path. */
     char *vid = sh_imgpreview_list(SH_ASSET_VIDEO | SH_ASSET_FLAG_SNAPMAP);
-    CHECK(vid && list_has(vid, "video/intro/logo.bik") && list_count(vid) == 1);
+    CHECK(vid && list_has(vid, "video/intro/logo.bik") && list_has(vid, "video/intro/load.bk2") && list_count(vid) == 2);
     sh_iface_text_free(vid);
     vid = sh_imgpreview_list(SH_ASSET_VIDEO | SH_ASSET_FLAG_CAMPAIGN);
     CHECK(vid && list_count(vid) == 0);
@@ -347,6 +363,9 @@ static void check_pindex_catalog(void)
         wchar_t p[MAX_PATH];
         CHECK(sh_imgpreview_loose_path(SH_ASSET_VIDEO, "VIDEO/intro/LOGO.bik", p, MAX_PATH) == 1);
         CHECK(wcsstr(p, L"\\base\\video\\intro\\logo.bik") != NULL);
+        CHECK(GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES);
+        CHECK(sh_imgpreview_loose_path(SH_ASSET_VIDEO, "video/intro/load.bk2", p, MAX_PATH) == 1);
+        CHECK(wcsstr(p, L"\\base\\video\\intro\\load.bk2") != NULL);
         CHECK(GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES);
         CHECK(sh_imgpreview_loose_path(SH_ASSET_VIDEO, "video/notes.txt", p, MAX_PATH) == 0 && p[0] == 0);
         CHECK(sh_imgpreview_loose_path(SH_ASSET_VIDEO, "video/intro/../../snap_gameresources.index", p, MAX_PATH) == 0);
@@ -611,7 +630,7 @@ int main(int argc, char **argv)
     {
         const wchar_t *leaves[] = { L"snap_gameresources.resources", L"snap_gameresources.patch",
             L"snap_gameresources.pindex", L"snap_gameresources.index", L"gameresources.resources",
-            L"gameresources.index", L"video\\intro\\logo.bik", L"video\\notes.txt" };
+            L"gameresources.index", L"video\\intro\\logo.bik", L"video\\intro\\load.bk2", L"video\\notes.txt" };
         wchar_t p[MAX_PATH];
         for (int i = 0; i < (int)(sizeof leaves / sizeof leaves[0]); ++i) remove_file(leaves[i]);
         _snwprintf_s(p, MAX_PATH, _TRUNCATE, L"%ls\\base\\video\\intro", g_root); RemoveDirectoryW(p);

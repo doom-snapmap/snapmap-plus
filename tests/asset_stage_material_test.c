@@ -10,6 +10,7 @@
 
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/vt_channel.h"
 #define PSAPI_VERSION 2
 #include <psapi.h>
 
@@ -207,6 +208,7 @@ static char *slot(int kind, const char *name, const char *action, const char *ar
     "}\n"
 #define ADD_DECL "{\nstageprogram\tparticle_add\ntexturemap\ttextures/test/wide\n}\n"
 #define VT_DECL  "{\nstageprogram\tlitsolid\nvirtualtexturemap\t_vmtr\nvirtualmapping\t{ 0.001, 0.001, 0, 0 }\n}\n"
+#define PAGES_DECL "{\nstageprogram\tlitsolid\nlandPageFile\t\"maps/modules/palettes/mega_blessed/mega.pages\"\n}\n"
 #define CAMP_DECL "{\ndiffusemap\ttextures/test/wall.tga\n}\n"
 
 static unsigned char g_res[2 * 1024 * 1024], g_camp[4096], g_bim[1200 * 1024];
@@ -243,6 +245,7 @@ static void write_archives(void)
     unsigned long long wallAt = add(g_res, &g_resLen, WALL_DECL, sizeof WALL_DECL - 1);
     unsigned long long addAt = add(g_res, &g_resLen, ADD_DECL, sizeof ADD_DECL - 1);
     unsigned long long vtAt = add(g_res, &g_resLen, VT_DECL, sizeof VT_DECL - 1);
+    unsigned long long pagesAt = add(g_res, &g_resLen, PAGES_DECL, sizeof PAGES_DECL - 1);
     unsigned long long anyAt = add(g_res, &g_resLen, "x", 1);
     unsigned long long endAt = g_resLen;
 
@@ -270,22 +273,44 @@ static void write_archives(void)
     n = build_bimage(bim, 0, 2048, 1024, 10, big, 1);
     unsigned long long bigAt = add(g_res, &g_resLen, bim, n); unsigned bigLen = (unsigned)n;
 
-    /* A cube: six faces of one 1x1 RGBA8 level. */
-    static const unsigned char px[4] = { 1, 2, 3, 4 };
+    /* A cube: six faces of one 1x1 RGBA8 level, each with a distinct colour. */
+    static const unsigned char cube_px[6][4] = {
+        { 255,   0,   0, 255 }, /* 0: +X */
+        {   0, 255,   0, 255 }, /* 1: -X */
+        {   0,   0, 255, 255 }, /* 2: +Y */
+        { 255, 255,   0, 255 }, /* 3: -Y */
+        {   0, 255, 255, 255 }, /* 4: +Z */
+        { 255,   0, 255, 255 }  /* 5: -Z */
+    };
     mip_t cube[6];
-    for (unsigned f = 0; f < 6; ++f) { cube[f].level = 0; cube[f].face = f; cube[f].w = 1; cube[f].h = 1; cube[f].data = px; cube[f].size = 4; }
+    for (unsigned f = 0; f < 6; ++f) { cube[f].level = 0; cube[f].face = f; cube[f].w = 1; cube[f].h = 1; cube[f].data = cube_px[f]; cube[f].size = 4; }
     n = build_bimage(bim, 2, 1, 1, 3, cube, 6);
     unsigned long long cubeAt = add(g_res, &g_resLen, bim, n); unsigned cubeLen = (unsigned)n;
 
-    /* An unsupported format (25 here) and a record that is not a bimage at all. */
+    /* An unsupported format (99 here) and a record that is not a bimage at all. */
     mip_t odd[1] = { { 0, 0, 4, 4, RED_BC1, 8 } };
-    n = build_bimage(bim, 0, 4, 4, 25, odd, 1);
+    n = build_bimage(bim, 0, 4, 4, 99, odd, 1);
     unsigned long long oddAt = add(g_res, &g_resLen, bim, n); unsigned oddLen = (unsigned)n;
     /* BC4 (format 24): one block, endpoints 200 and 40, every index 0 -> grey 200. */
     static const unsigned char GREY_BC4[8] = { 200, 40, 0, 0, 0, 0, 0, 0 };
     mip_t bc4[1] = { { 0, 0, 4, 4, GREY_BC4, 8 } };
     n = build_bimage(bim, 0, 4, 4, 24, bc4, 1);
     unsigned long long bc4At = add(g_res, &g_resLen, bim, n); unsigned bc4Len = (unsigned)n;
+    /* BC5 (format 25): LA (ch0=210 lum, ch1=160 alpha, all indices 0). */
+    static const unsigned char LA_BC5[16] = { 210, 40, 0, 0, 0, 0, 0, 0,  160, 20, 0, 0, 0, 0, 0, 0 };
+    mip_t bc5[1] = { { 0, 0, 4, 4, LA_BC5, 16 } };
+    n = build_bimage(bim, 0, 4, 4, 25, bc5, 1);
+    unsigned long long bc5At = add(g_res, &g_resLen, bim, n); unsigned bc5Len = (unsigned)n;
+    /* BC6H (format 22): Mode 11 (00011) bright red HDR (ep0=(1023,0,0), all indices 0). */
+    static const unsigned char RED_BC6H[16] = { 0xE3, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    mip_t bc6h[1] = { { 0, 0, 4, 4, RED_BC6H, 16 } };
+    n = build_bimage(bim, 0, 4, 4, 22, bc6h, 1);
+    unsigned long long bc6hAt = add(g_res, &g_resLen, bim, n); unsigned bc6hLen = (unsigned)n;
+    /* RGBA16F (format 2): 1x1 (1.0, 0.0, 0.0, 1.0). */
+    static const unsigned char RED_F16[8] = { 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3C };
+    mip_t f16[1] = { { 0, 0, 1, 1, RED_F16, 8 } };
+    n = build_bimage(bim, 0, 1, 1, 2, f16, 1);
+    unsigned long long f16At = add(g_res, &g_resLen, bim, n); unsigned f16Len = (unsigned)n;
 
     mip_t hole[1] = { { 0, 0, 2, 1, HOLE_L8A8, 4 } };
     n = build_bimage(bim, 0, 2, 1, 6, hole, 1);
@@ -300,6 +325,7 @@ static void write_archives(void)
         { "material", "textures/test/wall", wallAt, sizeof WALL_DECL - 1, sizeof WALL_DECL - 1, 0 },
         { "material", "textures/test/spark", addAt, sizeof ADD_DECL - 1, sizeof ADD_DECL - 1, 0 },
         { "material", "textures/test/vt", vtAt, sizeof VT_DECL - 1, sizeof VT_DECL - 1, 0 },
+        { "material", "textures/test/pages", pagesAt, sizeof PAGES_DECL - 1, sizeof PAGES_DECL - 1, 0 },
         { "image", "textures/test/wall.tga", wallImgAt, wallImgLen, wallImgLen, 0 },
         { "image", "textures/test/wall_local", localAt, localLen, localLen, 0 },
         { "image", "textures/test/wide", wideAt, wideLen, wideLen, 0 },
@@ -307,6 +333,9 @@ static void write_archives(void)
         { "image", "textures/test/big_sheet", bigAt, bigLen, bigLen, 0 },
         { "image", "textures/test/odd", oddAt, oddLen, oddLen, 0 },
         { "image", "textures/test/bc4", bc4At, bc4Len, bc4Len, 0 },
+        { "transsortatlas", "textures/test/bc5", bc5At, bc5Len, bc5Len, 0 },
+        { "file", "env/test/probe.bimage", bc6hAt, bc6hLen, bc6hLen, 0 },
+        { "image", "textures/test/f16", f16At, f16Len, f16Len, 0 },
         { "image", "textures/test/notbimage", anyAt, 1, 1, 0 },
         { "image", "textures/test/empty", endAt, 0, 0, 0 },
         { "decalatlas", "textures/decals/hole.tga", holeAt, holeLen, holeLen, 0 },
@@ -395,10 +424,19 @@ static void check_meta(void)
           strstr(out, "\"mips\":[{\"level\":0,\"w\":1,\"h\":1,\"bytes\":4}]"));
     sh_iface_text_free(out);
     out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/odd", "meta", "{}", &ok);
-    CHECK(ok && out && strstr(out, "\"decodable\":false") && strstr(out, "\"formatName\":\"\"") && strstr(out, "\"format\":25"));
+    CHECK(ok && out && strstr(out, "\"decodable\":false") && strstr(out, "\"formatName\":\"\"") && strstr(out, "\"format\":99"));
     sh_iface_text_free(out);
     out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/bc4", "meta", "{}", &ok);
     CHECK(ok && out && strstr(out, "\"decodable\":true") && strstr(out, "\"formatName\":\"BC4\"") && strstr(out, "\"format\":24"));
+    sh_iface_text_free(out);
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/bc5", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"decodable\":true") && strstr(out, "\"formatName\":\"BC5\"") && strstr(out, "\"format\":25"));
+    sh_iface_text_free(out);
+    out = slot(SH_ASSET_IMAGE | SNAP, "env/test/probe.bimage", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"decodable\":true") && strstr(out, "\"formatName\":\"BC6H\"") && strstr(out, "\"format\":22"));
+    sh_iface_text_free(out);
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/f16", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"decodable\":true") && strstr(out, "\"formatName\":\"RGBA16F\"") && strstr(out, "\"format\":2"));
     sh_iface_text_free(out);
     out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/notbimage", "meta", "{}", &ok);
     CHECK(ok && out && strstr(out, "\"bimage\":false") && !strstr(out, "\"width\""));
@@ -541,12 +579,144 @@ static void check_channel(void)
         sh_iface_text_free(out);
     }
 
-    /* The cube's face 0 is what decodes. */
-    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/sky_cube", "channel", "{\"channel\":\"full\"}", &ok);
+    /* BC5, BC6H, and RGBA16F decode through bcn_decode. */
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/bc5", "channel", "{\"channel\":\"full\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"formatName\":\"BC5\""));
     px = png_pixels(out, &w, &h);
-    CHECK(ok && px && w == 1 && h == 1 && px[0] == 1 && px[3] == 4);
+    CHECK(px && w == 4 && h == 4 && px[0] == 210 && px[1] == 210 && px[2] == 210 && px[3] == 160);
     free(px);
     sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_IMAGE | SNAP, "env/test/probe.bimage", "channel", "{\"channel\":\"full\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"formatName\":\"BC6H\""));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 4 && h == 4 && px[0] >= 250 && px[1] == 0 && px[2] == 0 && px[3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/f16", "channel", "{\"channel\":\"full\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"formatName\":\"RGBA16F\""));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 1 && h == 1 && px[0] >= 180 && px[0] <= 192 && px[1] == 0 && px[2] == 0 && px[3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    /* Cubemap default ("cross") unwraps all 6 faces into a 4*w x 3*h horizontal cross;
+     * explicit face (0..5 or "+x".."-z") decodes a single face. */
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/sky_cube", "channel", "{\"channel\":\"full\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"face\":\"cross\""));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 4 && h == 3);
+    if (px && w == 4 && h == 3) {
+        CHECK(px[(0 * 4 + 0) * 4 + 3] == 0);                                                      /* empty */
+        CHECK(px[(0 * 4 + 1) * 4 + 0] == 0 && px[(0 * 4 + 1) * 4 + 2] == 255);                    /* +Y blue */
+        CHECK(px[(1 * 4 + 0) * 4 + 0] == 0 && px[(1 * 4 + 0) * 4 + 1] == 255);                    /* -X green */
+        CHECK(px[(1 * 4 + 1) * 4 + 1] == 255 && px[(1 * 4 + 1) * 4 + 2] == 255);                  /* +Z cyan */
+        CHECK(px[(1 * 4 + 2) * 4 + 0] == 255 && px[(1 * 4 + 2) * 4 + 1] == 0);                    /* +X red */
+        CHECK(px[(1 * 4 + 3) * 4 + 0] == 255 && px[(1 * 4 + 3) * 4 + 2] == 255);                  /* -Z magenta */
+        CHECK(px[(2 * 4 + 1) * 4 + 0] == 255 && px[(2 * 4 + 1) * 4 + 1] == 255 && px[(2 * 4 + 1) * 4 + 2] == 0); /* -Y yellow */
+    }
+    free(px);
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/sky_cube", "channel", "{\"channel\":\"full\",\"face\":0}", &ok);
+    CHECK(ok && out && strstr(out, "\"face\":0"));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 1 && h == 1 && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/sky_cube", "channel", "{\"channel\":\"full\",\"face\":\"-z\"}", &ok);
+    CHECK(ok && out && strstr(out, "\"face\":5"));
+    px = png_pixels(out, &w, &h);
+    CHECK(px && w == 1 && h == 1 && px[0] == 255 && px[1] == 0 && px[2] == 255 && px[3] == 255);
+    free(px);
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_IMAGE | SNAP, "textures/test/sky_cube", "channel", "{\"channel\":\"full\",\"face\":9}", &ok);
+    CHECK(!ok && out && strstr(out, "cubemap face"));
+    sh_iface_text_free(out);
+}
+
+/* Mock VT channel reader verifying all 5 PBR planes (albedo/normal/specular/smoothness/emissive)
+ * for VMTR decls, atlas-only VMTRs, and landPageFile (.pages) materials. */
+static int mock_vt_reader(const char *material, const char *pages_stem, int plane,
+                          unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h,
+                          sh_vt_channel_info *info)
+{
+    static const unsigned char plane_col[5][4] = {
+        { 10, 20, 30, 255 },    /* albedo */
+        { 128, 128, 255, 255 }, /* normal */
+        { 60, 70, 80, 255 },    /* specular */
+        { 180, 180, 180, 255 }, /* smoothness */
+        { 220, 220, 220, 255 }  /* emissive */
+    };
+    (void)max_edge;
+    if (info) memset(info, 0, sizeof *info);
+    if (plane < 0 || plane > 4) return 0;
+    int is_pages = pages_stem && strcmp(pages_stem, "maps/modules/palettes/mega_blessed/mega") == 0;
+    int is_vmtr = !pages_stem && material &&
+                  (strcmp(material, "textures/test/vt") == 0 || strcmp(material, "textures/atlas/only") == 0);
+    if (!is_pages && !is_vmtr) return 0;
+    if (info) {
+        info->available = 1;
+        info->is_pages = is_pages ? 1 : 0;
+        info->rect[0] = 0; info->rect[1] = 0;
+        info->rect[2] = is_pages ? 480 : 256;
+        info->rect[3] = is_pages ? 480 : 128;
+    }
+    if (!rgba) return 1;
+    unsigned char *buf = (unsigned char *)malloc(2u * 2u * 4u);
+    if (!buf) return -1;
+    for (int i = 0; i < 4; ++i) memcpy(buf + i * 4, plane_col[plane], 4);
+    *rgba = buf; *w = 2; *h = 2;
+    return 1;
+}
+
+static void check_vt_channels(void)
+{
+    static const char *const names[5] = { "albedo", "normal", "specular", "smoothness", "emissive" };
+    static const unsigned char expect_r[5] = { 10, 128, 60, 180, 220 };
+    sh_vt_channel_set_reader(mock_vt_reader);
+
+    int ok = 0;
+    char *out = slot(SH_ASSET_MATERIAL | SNAP, "textures/test/vt", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"virtual\":true") &&
+          strstr(out, "\"channel\":\"albedo\"") && strstr(out, "\"channel\":\"normal\"") &&
+          strstr(out, "\"channel\":\"specular\"") && strstr(out, "\"channel\":\"smoothness\"") &&
+          strstr(out, "\"channel\":\"emissive\""));
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_MATERIAL | SNAP, "textures/atlas/only", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"atlasOnly\":true") &&
+          strstr(out, "\"channel\":\"normal\"") && strstr(out, "\"rect\":{\"x\":0,\"y\":0,\"w\":256,\"h\":128}"));
+    sh_iface_text_free(out);
+
+    out = slot(SH_ASSET_MATERIAL | SNAP, "textures/test/pages", "meta", "{}", &ok);
+    CHECK(ok && out && strstr(out, "\"virtual\":true") &&
+          strstr(out, "\"channel\":\"albedo\"") && strstr(out, "\"channel\":\"emissive\"") &&
+          strstr(out, "\"rect\":{\"x\":0,\"y\":0,\"w\":480,\"h\":480}"));
+    sh_iface_text_free(out);
+
+    for (int p = 0; p < 5; ++p) {
+        char args[64];
+        _snprintf_s(args, sizeof args, _TRUNCATE, "{\"channel\":\"%s\"}", names[p]);
+        out = slot(SH_ASSET_MATERIAL | SNAP, "textures/test/vt", "channel", args, &ok);
+        unsigned w = 0, h = 0;
+        unsigned char *px = png_pixels(out, &w, &h);
+        CHECK(ok && out && strstr(out, "\"formatName\":\"Virtual Texture (Mega2)\"") && px && w == 2 && h == 2 && px[0] == expect_r[p]);
+        free(px);
+        sh_iface_text_free(out);
+    }
+
+    out = slot(SH_ASSET_MATERIAL | SNAP, "textures/test/pages", "channel", "{\"channel\":\"full\"}", &ok);
+    unsigned w = 0, h = 0;
+    unsigned char *px = png_pixels(out, &w, &h);
+    CHECK(ok && out && strstr(out, "\"formatName\":\"Virtual Texture (.pages)\"") && px && w == 2 && h == 2 && px[0] == 10);
+    free(px);
+    sh_iface_text_free(out);
+
+    sh_vt_channel_set_reader(NULL);
 }
 
 /* Every path frees what it allocates: repeat successes and failures and watch the private bytes. */
@@ -685,6 +855,7 @@ int main(int argc, char **argv)
 
     check_meta();
     check_channel();
+    check_vt_channels();
     check_leaks();
     sh_imgpreview_shutdown();
 

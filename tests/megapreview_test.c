@@ -45,11 +45,15 @@ int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_i
 { (void)kind; (void)name; (void)max_bytes; (void)rec; (void)out_bytes; (void)out_len; return SH_IMGPREVIEW_READ_MISSING; }
 /* The worker lends the exporter its virtual-texture reader once the atlas is open (asset_export.c). */
 #include "../src/backend/asset_export.h"
+#include "../src/backend/vt_channel.h"
 static sh_export_vt_fn registered_vt_reader;
 void sh_asset_export_set_vt_reader(sh_export_vt_fn fn) { registered_vt_reader = fn; }
 static sh_pages_read_fn registered_pages_reader;
 void sh_asset_model_set_pages_reader(sh_pages_read_fn fn) { registered_pages_reader = fn; }
+static sh_vt_channel_fn registered_vt_channel_reader;
+void sh_vt_channel_set_reader(sh_vt_channel_fn fn) { registered_vt_channel_reader = fn; }
 
+#include "../src/backend/bcn.c"
 #include "../src/backend/megapreview.c"
 
 static void put_u32(unsigned char *p, unsigned v)
@@ -122,6 +126,41 @@ static void faulting_decode(const unsigned char *hdr, const unsigned char *paylo
 {
     (void)hdr; (void)payload; (void)unused; (void)out;
     *(volatile int *)0 = 1;
+}
+
+/* Simulates Mega2PageDecode for both:
+ *   - hdr[0x0E] & 0x80 (e.g. 0xF3 on DOOM 2016 .pages): writes 1024 Mode-11 BC6H_UF16 bright-red blocks
+ *     into out + 0x40000 and leaves planes 0..3 all zero;
+ *   - standard VMTR pages: writes distinct PBR channels across physical planes 0, 1, 2. */
+static void fake_decode_pbr_and_bc6h(const unsigned char *hdr, const unsigned char *payload, void *unused,
+                                     unsigned char *out)
+{
+    (void)payload; (void)unused;
+    decoder_calls++;
+    if ((hdr[0x0E] & 0x80u) != 0u) {
+        /* Mode 11 (00011) BC6H_UF16: ep0=(1023, 0, 0) bright red HDR, all indices 0.
+         * Bits [0..4] = 3, bits [5..14] = 0x3FF -> byte0 = 0xE3, byte1 = 0x7F, rest 0. */
+        static const unsigned char red_bc6h[16] = { 0xE3, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        for (unsigned b = 0; b < 1024u; ++b)
+            memcpy(out + 0x40000u + (size_t)b * 16u, red_bc6h, 16u);
+        return;
+    }
+    for (unsigned p = 0; p < 128u * 128u; ++p) {
+        out[0x00000u + p * 4u + 0] = 100; /* albedo R */
+        out[0x00000u + p * 4u + 1] = 120; /* albedo G */
+        out[0x00000u + p * 4u + 2] = 140; /* albedo B */
+        out[0x00000u + p * 4u + 3] = 192; /* normal X */
+
+        out[0x10000u + p * 4u + 0] = 50;  /* specular R */
+        out[0x10000u + p * 4u + 1] = 60;  /* specular G */
+        out[0x10000u + p * 4u + 2] = 70;  /* specular B */
+        out[0x10000u + p * 4u + 3] = 64;  /* normal Y */
+
+        out[0x20000u + p * 4u + 0] = 210; /* emissive mask */
+        out[0x20000u + p * 4u + 1] = 0;
+        out[0x20000u + p * 4u + 2] = 255;
+        out[0x20000u + p * 4u + 3] = 180; /* smoothness */
+    }
 }
 
 static void check_page_preparation(void)
@@ -364,6 +403,115 @@ int main(int argc, char **argv)
             g_atlas = 0;
             CHECK(DeleteFileA(ppath) != 0);
         }
+
+        /* Real DOOM 2016 .pages format: page[0x0E] == 0xF3 (bit 7 set) stores 0x4000 bytes of 128x128
+         * BC6H_UF16 at out + 0x40000 while leaving planes 0..3 zero. Verify pages_decode_tile_ex_locked,
+         * megapreview_read_pages, megapreview_produce_pages, and megapreview_read_vt_channel decode
+         * non-black BC6H pixels instead of zeros. */
+        {
+            const unsigned sc = 8u;
+            const unsigned off_root = 0x50u;
+            const unsigned sz_comp  = 0x50u;
+            const unsigned total_sz = off_root + sz_comp;
+            unsigned char *pbuf = (unsigned char *)calloc(total_sz, 1);
+            CHECK(pbuf != NULL);
+            if (pbuf) {
+                put_u32(pbuf + 0x00, 0x77339906u);
+                put_u32(pbuf + 0x04, 3u);
+                put_u32(pbuf + 0x0C, 1u);
+                pbuf[0x14] = 1; /* 1x1 page at L0 */
+                put_u32(pbuf + 0x18, 1u);
+                put_u32(pbuf + 0x1C, sc);
+                put_u64(pbuf + 0x20, total_sz);
+                put_u32(pbuf + 0x28 + 0x00, 0xCABFED06u);
+                put_u32(pbuf + 0x28 + 0x08, off_root / sc);
+                pbuf[0x28 + 0x18] = (unsigned char)(sz_comp / sc);
+
+                unsigned char *n = pbuf + off_root;
+                put_u32(n + 0x00, 0xCABFED06u);
+                put_u32(n + 0x04, 4u);
+                n[0x24] = 0;
+                n[0x28 + 0x0E] = 0xF3u; /* bit 7 set: BC6H_UF16 in plane 4 */
+
+                char ppath[MAX_PATH];
+                _snprintf_s(ppath, sizeof ppath, _TRUNCATE, "%s\\test_bc6h.pages", tempDir);
+                CHECK(write_bytes(ppath, pbuf, total_sz));
+                free(pbuf);
+
+                g_decode = fake_decode_pbr_and_bc6h;
+                g_atlas = 1;
+                unsigned char *tile = (unsigned char *)calloc(1, 128u * 128u * 4u);
+                CHECK(tile != NULL);
+                if (tile) {
+                    uint32_t pair[2] = { 0, 0 };
+                    sh_pages_info pi = {0, 0};
+                    CHECK(megapreview_read_pages("test_bc6h", 0, pair, 1, 0, tile, &pi) == 1);
+                    CHECK(tile[0] >= 250 && tile[1] == 0 && tile[2] == 0 && tile[3] == 255);
+                    free(tile);
+                }
+
+                sh_vt_channel_info vti;
+                CHECK(megapreview_read_vt_channel(NULL, "test_bc6h", SH_VT_PLANE_ALBEDO, 0, NULL, NULL, NULL, &vti) == 1);
+                CHECK(vti.available == 1 && vti.is_pages == 1 && vti.rect[2] == 120 && vti.rect[3] == 120);
+                unsigned char *rgba = NULL;
+                unsigned vw = 0, vh = 0;
+                CHECK(megapreview_read_vt_channel(NULL, "test_bc6h", SH_VT_PLANE_ALBEDO, 128, &rgba, &vw, &vh, &vti) == 1);
+                CHECK(rgba != NULL && vw == 120 && vh == 120);
+                if (rgba) {
+                    CHECK(rgba[0] >= 250 && rgba[1] == 0 && rgba[2] == 0 && rgba[3] == 255);
+                    free(rgba);
+                }
+
+                AcquireSRWLockExclusive(&g_lock);
+                pages_close_all_locked();
+                megapreview_free_scratch();
+                ReleaseSRWLockExclusive(&g_lock);
+                g_decode = NULL;
+                g_atlas = 0;
+                CHECK(DeleteFileA(ppath) != 0);
+            }
+        }
+    }
+
+    /* Multi-plane VMTR PBR channel decoding via megapreview_read_vt_channel (planes 0..4). */
+    {
+        memset(g_shard, 0, sizeof g_shard);
+        g_decode = fake_decode_pbr_and_bc6h;
+        g_atlas = 1;
+        sh_vt_channel_info vti;
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_ALBEDO, 0, NULL, NULL, NULL, &vti) == 1);
+        CHECK(vti.available == 1 && vti.is_pages == 0 && vti.rect[0] == 1 && vti.rect[1] == 2 &&
+              vti.rect[2] == 120 && vti.rect[3] == 240);
+
+        unsigned char *rgba = NULL;
+        unsigned vw = 0, vh = 0;
+        /* Plane 0: albedo */
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_ALBEDO, 256, &rgba, &vw, &vh, &vti) == 1);
+        CHECK(rgba && vw == 120 && vh == 240 && rgba[0] == 100 && rgba[1] == 120 && rgba[2] == 140 && rgba[3] == 255);
+        free(rgba); rgba = NULL;
+        /* Plane 1: normal (nx from p0.A=192, ny from p1.A=64, nz reconstructed ~217) */
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_NORMAL, 256, &rgba, &vw, &vh, &vti) == 1);
+        CHECK(rgba && rgba[0] == 192 && rgba[1] == 64 && rgba[2] >= 214 && rgba[2] <= 220 && rgba[3] == 255);
+        free(rgba); rgba = NULL;
+        /* Plane 2: specular */
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_SPECULAR, 256, &rgba, &vw, &vh, &vti) == 1);
+        CHECK(rgba && rgba[0] == 50 && rgba[1] == 60 && rgba[2] == 70 && rgba[3] == 255);
+        free(rgba); rgba = NULL;
+        /* Plane 3: smoothness (grayscale from p2.A=180) */
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_SMOOTHNESS, 256, &rgba, &vw, &vh, &vti) == 1);
+        CHECK(rgba && rgba[0] == 180 && rgba[1] == 180 && rgba[2] == 180 && rgba[3] == 255);
+        free(rgba); rgba = NULL;
+        /* Plane 4: emissive (grayscale from p2.R=210) */
+        CHECK(megapreview_read_vt_channel("materials/one", NULL, SH_VT_PLANE_EMISSIVE, 256, &rgba, &vw, &vh, &vti) == 1);
+        CHECK(rgba && rgba[0] == 210 && rgba[1] == 210 && rgba[2] == 210 && rgba[3] == 255);
+        free(rgba); rgba = NULL;
+
+        AcquireSRWLockExclusive(&g_lock);
+        for (int n = 1; n <= 16; ++n) if (g_shard[n].f) { fclose(g_shard[n].f); g_shard[n].f = NULL; }
+        megapreview_free_scratch();
+        ReleaseSRWLockExclusive(&g_lock);
+        g_decode = NULL;
+        g_atlas = 0;
     }
 
     cleanup_rects();

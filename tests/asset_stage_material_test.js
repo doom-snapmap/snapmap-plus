@@ -379,6 +379,41 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(/64 x 32/.test(card.textContent) && /BC3/.test(card.textContent) && /Mips7/.test(card.textContent.replace(/\s/g, '')), 'image facts: ' + card.textContent);
   check(/Preview only/.test(t.insp.textContent), 'images say the sandbox is preview only');
   check(t.wb.related().length === 0, 'an image does not link to itself');
+  const faceSel = t.hosts.toolbar.findAttr('data-ab-material', 'face');
+  check(faceSel && faceSel.hidden === true, 'cubemap face selector stays hidden for 2D images');
+  t.wb.show(null, '');
+}
+
+/* ---- cubemap image: face selector shows and sends args.face ---- */
+{
+  const t = workbench();
+  t.mount('image', 'env/test/probe.bimage', 1);
+  const meta = t.requests(m => m.action === 'meta')[0];
+  t.reply(meta, true, {kind: 'image', bimage: true, width: 128, height: 128, mipCount: 8, format: 22, formatName: 'BC6H', decodable: true,
+    textureType: 2, cube: true, mips: [{level: 0, w: 128, h: 128, bytes: 16384}],
+    channels: [{channel: 'albedo', image: 'env/test/probe.bimage', listed: true}]});
+  const faceSel = t.hosts.toolbar.findAttr('data-ab-material', 'face');
+  check(faceSel && faceSel.hidden === false && faceSel.value === 'cross', 'cubemap reveals face selector defaulting to cross');
+  const first = t.requests(m => m.action === 'channel');
+  check(first.length === 1 && JSON.parse(first[0].args).face === 'cross', 'initial cubemap request asks for cross layout');
+  t.reply(first[0], true, {channel: 'full', face: 'cross', width: 4, height: 2, srcWidth: 512, srcHeight: 384, mip: 0, formatName: 'BC6H', uri: 'data:albedo'});
+  faceSel.value = '2'; faceSel.fire('change'); flush();
+  const second = t.requests(m => m.action === 'channel');
+  check(second.length === 2 && JSON.parse(second[1].args).face === 2, 'selecting a face sends numeric face index');
+  t.wb.show(null, '');
+}
+
+/* ---- atlas-only VT material with backend-exposed PBR channels ---- */
+{
+  const t = workbench({preview: 'data:preview'});
+  t.mount('material', 'textures/atlas/vt_pbr', 0);
+  const meta = t.requests(m => m.action === 'meta')[0];
+  t.reply(meta, true, {kind: 'material', name: 'textures/atlas/vt_pbr', decl: false, atlasOnly: true,
+    channels: [{channel: 'albedo', key: 'virtualtexturemap', image: 'textures/atlas/vt_pbr', listed: false},
+               {channel: 'normal', key: 'virtualtexturemap', image: 'textures/atlas/vt_pbr', listed: false}],
+    refs: [], parms: [], rect: {x: 0, y: 0, w: 256, h: 256}});
+  const reqs = t.requests(m => m.action === 'channel').map(r => JSON.parse(r.args).channel);
+  check(reqs.indexOf('full') >= 0 && reqs.indexOf('normal') >= 0, 'atlas-only VT material with channels requests full and normal decode: ' + reqs.join(','));
   t.wb.show(null, '');
 }
 
