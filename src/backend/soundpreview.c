@@ -2,6 +2,7 @@
 
 #include "rip_slot.h"
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "soundpreview.h"
@@ -15,6 +16,8 @@
 
 /* idSoundWorld PREVIEW: void*(this, uint64 *outHandle, const char *name). Slot +0x30. */
 typedef void *(*snd_preview_fn)(void *world, unsigned long long *out, const char *name);
+/* idSoundWorld::FadeVolume (+0x60) / FadePitch (+0x68): int(this, uint64 handle, float val, float secs). */
+typedef int   (*snd_fade_fn)(void *world, unsigned long long handle, float value, float seconds);
 /* idSoundWorld::StopSound: void(this, uint64 handle). Slot +0x98. */
 typedef void  (*snd_stop_fn)(void *world, unsigned long long handle);
 /* cmdSystem vtbl +0x48 ExecuteCommandText -- the same slot sh_spawninfo uses for `getviewpos`. */
@@ -30,6 +33,8 @@ typedef void  (*snd_add_command_fn)(void *cmdSys, const char *name, void *handle
 static const uint8_t   *g_slot;        /* address OF the sound-world pointer, not the world itself */
 static snd_preview_fn   g_preview;
 static snd_stop_fn      g_stop;        /* from the world's VTABLE, not a signature -- see sp_bind_stop */
+static snd_fade_fn      g_fade_volume; /* vtable +0x60 (dB, seconds) */
+static snd_fade_fn      g_fade_pitch;  /* vtable +0x68 (semitones, seconds) */
 static void            *g_cmdsys;
 static int              g_installed;
 static int              g_stop_bound;  /* 0 = not tried, 1 = bound, -1 = tried and refused */
@@ -40,12 +45,17 @@ static int              g_stop_bound;  /* 0 = not tried, 1 = bound, -1 = tried a
  * world update 0x1857270, emitter update 0x1847670. */
 #define SP_CMD_NAME "sh_sndprev"
 
-typedef enum { SP_OP_PLAY = 0, SP_OP_STOP, SP_OP_SESSION_ON, SP_OP_SESSION_OFF } sp_op;
+typedef enum { SP_OP_PLAY = 0, SP_OP_STOP, SP_OP_SESSION_ON, SP_OP_SESSION_OFF, SP_OP_PARAMS } sp_op;
 
 /* Eight-entry ring in operation order; on overflow the oldest pending operation is dropped and logged. */
 #define SP_QUEUE_MAX 8
 #define SP_NAME_CAP 512
-typedef struct { sp_op op; unsigned long sequence; char name[SP_NAME_CAP]; } sp_item;
+typedef struct {
+    sp_op op;
+    unsigned long sequence;
+    float volume, speed;
+    char name[SP_NAME_CAP];
+} sp_item;
 static sp_item          g_queue[SP_QUEUE_MAX];
 static int              g_qhead, g_qcount;
 static SRWLOCK          g_qlock = SRWLOCK_INIT;
@@ -54,10 +64,28 @@ static volatile LONG    g_post_sequence;
 static snd_buffer_cmd_fn  g_buffer_cmd;
 static snd_add_command_fn g_add_command;
 
-/* Sound-world vtable slots: +0x30 is the PREVIEW entry point (also resolved by signature, which validates the
- * vtable layout before any other slot is trusted); +0x98 is StopSound(handle). */
-#define SP_VSLOT_PREVIEW 0x30
-#define SP_VSLOT_STOP    0x98
+/* Sound-world vtable slots: +0x30 is PREVIEW (validated against signature), +0x60 FadeVolume,
+ * +0x68 FadePitch, +0x98 StopSound. Emitter array sits at world+0x1f70 (count at +0x1f78),
+ * emitter handle at +0x58 and atomic debug name pointer at +0x08 (verified identical on VK and GL). */
+#define SP_VSLOT_PREVIEW     0x30
+#define SP_VSLOT_FADE_VOLUME 0x60
+#define SP_VSLOT_FADE_PITCH  0x68
+#define SP_VSLOT_STOP        0x98
+#define SP_WORLD_EMITTERS    0x1F70
+#define SP_WORLD_EMIT_COUNT  0x1F78
+#define SP_EMIT_NAME         0x08
+#define SP_EMIT_HANDLE       0x58
+
+/* Shared 79-byte prologue of FadeVolume (+0x60) and FadePitch (+0x68), including handle decode
+ * and world+0x1f78 / world+0x1f70 emitter-array lookup (identical on VK and GL build 13954591). */
+static const uint8_t SP_FADE_PROLOGUE[] = {
+    0x48,0x8B,0xC4, 0x48,0x89,0x50,0x10, 0x57, 0x48,0x81,0xEC,0x80,0x00,0x00,0x00,
+    0x48,0xC7,0x40,0xA8,0xFE,0xFF,0xFF,0xFF, 0x48,0x89,0x58,0x08, 0x48,0x89,0x70,0x18,
+    0x0F,0x29,0x70,0xE8, 0x0F,0x29,0x78,0xD8, 0x0F,0x28,0xF3, 0x0F,0x28,0xFA,
+    0x48,0x8B,0xF9, 0x48,0x8B,0xC2, 0x48,0xC1,0xE8,0x20, 0x85,0xC0, 0x78,0x27,
+    0x3B,0x81,0x78,0x1F,0x00,0x00, 0x7D,0x1F, 0x4C,0x63,0xC0,
+    0x48,0x8B,0x81,0x70,0x1F,0x00,0x00, 0x4A,0x8B,0x1C,0xC0
+};
 
 /* Prologue of StopSound at vtable +0x98, with its packed-handle decode. It is checked, never scanned
  * for, because slot +0xa0 holds a byte-identical twin using different globals. */
@@ -70,6 +98,8 @@ static const uint8_t SP_STOP_PROLOGUE[] = {
 
 static unsigned long long g_handle;    /* the one live preview, 0 = nothing playing */
 static void              *g_handle_world;   /* the sound world that handle belongs to */
+static float              g_volume = 1.0f;  /* linear preview gain 0.0..1.5 */
+static float              g_speed  = 1.0f;  /* pitch/speed multiplier 0.5..1.5 */
 
 /* Preview mode: background audio plus solo/forced-listener. g_session holds it while the browser is
  * open (else play enters and stop leaves it); entering saves the player's three settings, leaving restores them. */
@@ -161,10 +191,19 @@ static int sp_bind_stop(void *world)
             }
         g_stop = (snd_stop_fn)stop;
         g_stop_bound = 1;
-        char l[160];
+        /* Optionally bind FadeVolume (+0x60) and FadePitch (+0x68) from the same verified vtable. */
+        {
+            const uint8_t *fv = *(const uint8_t * const *)(vtbl + SP_VSLOT_FADE_VOLUME);
+            const uint8_t *fp = *(const uint8_t * const *)(vtbl + SP_VSLOT_FADE_PITCH);
+            if (fv && memcmp(fv, SP_FADE_PROLOGUE, sizeof SP_FADE_PROLOGUE) == 0)
+                g_fade_volume = (snd_fade_fn)fv;
+            if (fp && memcmp(fp, SP_FADE_PROLOGUE, sizeof SP_FADE_PROLOGUE) == 0)
+                g_fade_pitch = (snd_fade_fn)fp;
+        }
+        char l[200];
         _snprintf_s(l, sizeof l, _TRUNCATE,
-            "soundpreview: stop bound from vtable+0x98 -> %p (vtable verified via +0x30)",
-            (const void *)stop);
+            "soundpreview: stop=%p fadeVol=%p fadePitch=%p (vtable verified via +0x30)",
+            (const void *)stop, (const void *)g_fade_volume, (const void *)g_fade_pitch);
         backend_log(l);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -188,6 +227,25 @@ static void sp_console(const char *text)
 static void sp_do_play(const char *name);       /* the real bodies, main-thread only */
 static void sp_do_stop(void);
 static void sp_do_session(int on);
+static void sp_do_params(float volume, float speed);
+
+static float sp_clampf(float v, float lo, float hi)
+{
+    if (!(v == v)) return lo;
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static float sp_volume_to_db(float volume)
+{
+    if (volume <= 0.0001f) return -96.0f;
+    return 20.0f * log10f(volume);
+}
+
+static float sp_speed_to_semitones(float speed)
+{
+    if (speed <= 0.0001f) return -24.0f;
+    return 12.0f * (logf(speed) / 0.6931471805599453f);
+}
 
 static void __cdecl sp_drain_cmd(void)
 {
@@ -201,10 +259,11 @@ static void __cdecl sp_drain_cmd(void)
         if (!have) return;
 
         switch (it.op) {
-            case SP_OP_PLAY:        sp_do_play(it.name); break;
-            case SP_OP_STOP:        sp_do_stop();        break;
-            case SP_OP_SESSION_ON:  sp_do_session(1);    break;
-            case SP_OP_SESSION_OFF: sp_do_session(0);    break;
+            case SP_OP_PLAY:        sp_do_play(it.name);                break;
+            case SP_OP_STOP:        sp_do_stop();                       break;
+            case SP_OP_SESSION_ON:  sp_do_session(1);                   break;
+            case SP_OP_SESSION_OFF: sp_do_session(0);                   break;
+            case SP_OP_PARAMS:      sp_do_params(it.volume, it.speed);  break;
         }
     }
 }
@@ -228,7 +287,7 @@ static int sp_ensure_command(void)
 }
 
 /* Queue one op and kick the buffer. Returns 1 if it was accepted for main-thread execution. */
-static int sp_post(sp_op op, const char *name)
+static int sp_post_ex(sp_op op, const char *name, float volume, float speed)
 {
     if (name && strnlen_s(name, SP_NAME_CAP) == SP_NAME_CAP) {
         backend_log("soundpreview: REFUSED -- sound name exceeds the queue limit");
@@ -248,6 +307,16 @@ static int sp_post(sp_op op, const char *name)
     int dropped_oldest = 0;
 
     AcquireSRWLockExclusive(&g_qlock);
+    /* Coalesce consecutive SP_OP_PARAMS updates in place so rapid slider drags never flood the queue. */
+    if (op == SP_OP_PARAMS && g_qcount > 0) {
+        sp_item *tail = &g_queue[(g_qhead + g_qcount - 1) % SP_QUEUE_MAX];
+        if (tail->op == SP_OP_PARAMS) {
+            tail->volume = volume;
+            tail->speed = speed;
+            ReleaseSRWLockExclusive(&g_qlock);
+            return 1;
+        }
+    }
     if (g_qcount == SP_QUEUE_MAX) {          /* full: drop the oldest, keep the newest intent */
         dropped = g_queue[g_qhead];
         dropped_oldest = 1;
@@ -257,6 +326,8 @@ static int sp_post(sp_op op, const char *name)
     sp_item *slot = &g_queue[(g_qhead + g_qcount) % SP_QUEUE_MAX];
     slot->op = op;
     slot->sequence = sequence;
+    slot->volume = volume;
+    slot->speed = speed;
     if (name) strncpy_s(slot->name, sizeof slot->name, name, _TRUNCATE);
     else      slot->name[0] = '\0';
     g_qcount++;
@@ -288,6 +359,11 @@ static int sp_post(sp_op op, const char *name)
     if (!enq) backend_log("soundpreview: REFUSED -- main-thread command could not be buffered");
     else if (dropped_oldest) backend_log("soundpreview: queue full -- dropped the oldest pending operation");
     return enq;
+}
+
+static int sp_post(sp_op op, const char *name)
+{
+    return sp_post_ex(op, name, g_volume, g_speed);
 }
 
 int sh_soundpreview_install(const sig_result *results, size_t n,
@@ -402,6 +478,57 @@ static void sp_stop_emitter(void)
     g_handle_world = NULL;
 }
 
+/* Rebind the preview emitter's atomic debug name from "preview" to "sh_preview" and solo on that name.
+ * idSoundObject::Update forces sound_volume = 0 dB whenever s_soloSound == emitter->name == "preview",
+ * which would clobber FadeVolume; renaming keeps solo intact while letting FadeVolume take effect.
+ * Emitter destructor never frees the atomic name pointer. Runs only when FadeVolume is bound. */
+static const char SP_SOLO_NAME[] = "sh_preview";
+
+static void sp_unlock_preview_volume(void *world, unsigned long long handle)
+{
+    int renamed = 0;
+    if (!world || !handle || !g_fade_volume) return;
+    __try {
+        int idx = (int)(handle >> 32);
+        int count = *(const int *)((const uint8_t *)world + SP_WORLD_EMIT_COUNT);
+        if (idx >= 0 && idx < count) {
+            uint8_t * const *emitters = *(uint8_t * const * const *)((const uint8_t *)world + SP_WORLD_EMITTERS);
+            uint8_t *em = emitters ? emitters[idx] : NULL;
+            if (em && *(const unsigned long long *)(em + SP_EMIT_HANDLE) == handle) {
+                const char **name_slot = (const char **)(em + SP_EMIT_NAME);
+                if (*name_slot && strcmp(*name_slot, "preview") == 0) {
+                    *name_slot = SP_SOLO_NAME;
+                    renamed = 1;
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { renamed = 0; }
+    if (renamed) sp_console("s_soloSound \"sh_preview\"");
+}
+
+static void sp_apply_params_to_handle(void *world, unsigned long long handle, float volume, float speed)
+{
+    if (!world || !handle) return;
+    if (g_fade_volume) {
+        float db = sp_volume_to_db(volume);
+        __try { g_fade_volume(world, handle, db, 0.0f); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (g_fade_pitch) {
+        float semi = sp_speed_to_semitones(speed);
+        __try { g_fade_pitch(world, handle, semi, 0.0f); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+}
+
+/* MAIN THREAD ONLY (reached via sp_drain_cmd). */
+static void sp_do_params(float volume, float speed)
+{
+    g_volume = sp_clampf(volume, 0.0f, 1.5f);
+    g_speed  = sp_clampf(speed, 0.5f, 1.5f);
+    void *w = sp_world();
+    if (g_handle && w && w == g_handle_world)
+        sp_apply_params_to_handle(w, g_handle, g_volume, g_speed);
+}
+
 /* MAIN THREAD ONLY (reached via sp_drain_cmd). */
 static void sp_do_session(int on)
 {
@@ -431,6 +558,15 @@ void sh_soundpreview_set_session(int on)
 }
 
 void sh_soundpreview_stop(void) { sp_post(SP_OP_STOP, NULL); }
+
+void sh_soundpreview_set_params(float volume, float speed)
+{
+    float v = sp_clampf(volume, 0.0f, 1.5f);
+    float s = sp_clampf(speed, 0.5f, 1.5f);
+    g_volume = v;
+    g_speed  = s;
+    sp_post_ex(SP_OP_PARAMS, NULL, v, s);
+}
 
 /* MAIN THREAD ONLY (reached via sp_drain_cmd). Everything here touches the live sound world. */
 static void sp_do_play(const char *name)
@@ -464,6 +600,10 @@ static void sp_do_play(const char *name)
 
     g_handle = h;
     g_handle_world = h ? w : NULL;
+    if (h) {
+        sp_unlock_preview_volume(w, h);
+        sp_apply_params_to_handle(w, h, g_volume, g_speed);
+    }
     char l[320];
     _snprintf_s(l, sizeof l, _TRUNCATE, "soundpreview: '%s' -> handle 0x%llx%s",
                 name, h, h ? "" : " (engine declined)");

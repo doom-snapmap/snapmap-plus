@@ -108,6 +108,7 @@
   /* ---- Per-mount state ---- */
   function st(ctx) {
     if (!ctx.au) ctx.au = {info: null, infoError: '', pick: 'auto', current: -1, cache: {}, order: [], seq: 0,
+      playSeq: 0, nativeSeq: 0,
       mode: null, pos: 0, loop: !!pref(ctx, 'audio.loop', false), volume: numPref(ctx, 'audio.volume', 1, 0, 1.5),
       speed: numPref(ctx, 'audio.speed', 1, 0.5, 1.5), hover: null, drag: false, resume: false,
       src: null, gain: null, startCtx: 0, startWall: 0, startPos: 0, frame: null, nativeName: '', nextSeq: 0,
@@ -132,7 +133,7 @@
       return a.loop && len > 0 ? p % len : Math.min(p, len);
     }
     if (a.mode === 'native') {
-      var q = (now() - a.startWall) / 1000;
+      var q = a.startPos + (now() - a.startWall) / 1000 * (a.speed || 1);
       if (d > 0) return a.info && a.info.catalog && a.info.catalog.looping ? q % d : Math.min(q, d);
       return 0;
     }
@@ -154,12 +155,13 @@
     var a = st(ctx);
     if (a.mode !== 'native') return;
     a.mode = null;
-    if (tell) ctx.post({cmd: 'soundPreview', name: ''});
     a.nativeName = '';
+    if (tell) ctx.post({cmd: 'soundPreview', name: '', seq: ++a.nativeSeq});
     note(ctx, '');
   }
   function stopAll(ctx, keep) {
     var a = st(ctx);
+    ++a.playSeq;
     if (a.mode === 'web') a.pos = keep ? position(ctx) : 0;
     stopWeb(a);
     stopNative(ctx, true);
@@ -199,9 +201,13 @@
   /* Rebase the running clock (speed or loop changed mid-play) so the playhead does not jump. */
   function rebase(ctx) {
     var a = st(ctx);
-    if (a.mode !== 'web' || !a.src || !sharedAudio) return;
-    a.startPos = position(ctx);
-    a.startCtx = sharedAudio.currentTime;
+    if (a.mode === 'web' && a.src && sharedAudio) {
+      a.startPos = position(ctx);
+      a.startCtx = sharedAudio.currentTime;
+    } else if (a.mode === 'native') {
+      a.startPos = position(ctx);
+      a.startWall = now();
+    }
   }
   /* In the "auto" choice a play follows the container: random, in order, or the one variant. */
   function nextVariant(a) {
@@ -218,27 +224,35 @@
     var a = st(ctx);
     if (!variants(a).length) { native(ctx); return; }
     var want = fromStart ? nextVariant(a) : (a.current >= 0 ? a.current : 0);
+    var startAt = fromStart ? 0 : a.pos;
+    var pseq = ++a.playSeq;
     if (want !== a.current || !entry(a)) {
-      a.pos = 0;
-      load(ctx, want, function (e) { if (e.data.decoded) startWeb(ctx, 0); else native(ctx); });
+      a.pos = startAt;
+      load(ctx, want, function (e) {
+        if (a.playSeq !== pseq) return;
+        if (e.data.decoded) startWeb(ctx, startAt); else native(ctx);
+      });
       return;
     }
     if (!decoded(a)) { native(ctx); return; }
-    startWeb(ctx, fromStart ? 0 : a.pos);
+    startWeb(ctx, startAt);
     sync(ctx);
   }
   function toggle(ctx, keep) {
     var a = st(ctx);
     if (a.mode) { stopAll(ctx, keep); return; }
-    play(ctx, !keep || a.pos <= 0);
+    var len = playable(a) || duration(a);
+    var fromStart = !(a.pos > 0 && (!len || a.pos < len - 0.005));
+    play(ctx, fromStart);
   }
   function native(ctx) {
     var a = st(ctx);
     if (a.mode === 'native') { stopAll(ctx, false); return; }
+    ++a.playSeq;
     stopWeb(a);
-    a.mode = 'native'; a.nativeName = ctx.path; a.startWall = now(); a.pos = 0;
-    ctx.post({cmd: 'soundPreview', name: ctx.path});
-    note(ctx, 'Playing in the game: volume, speed and loop here do not apply.');
+    a.mode = 'native'; a.nativeName = ctx.path; a.startWall = now(); a.startPos = 0; a.pos = 0;
+    ctx.post({cmd: 'soundPreview', name: ctx.path, volume: a.volume, speed: a.speed, seq: ++a.nativeSeq});
+    note(ctx, '');
     animate(ctx);
     sync(ctx);
   }
@@ -257,7 +271,9 @@
       if (!ctx.alive()) return;
       if (a.mode === 'native') {
         var d = duration(a), looping = a.info && a.info.catalog && a.info.catalog.looping;
-        if (d > 0 && !looping && (now() - a.startWall) / 1000 >= d) { stopNative(ctx, false); a.pos = 0; sync(ctx); return; }
+        var spd = a.speed || 1;
+        var elapsed = a.startPos + (now() - a.startWall) / 1000 * spd;
+        if (d > 0 && !looping && elapsed >= d + 0.35 * spd) { stopNative(ctx, false); a.pos = 0; sync(ctx); return; }
       }
       sync(ctx);
       if (a.mode) a.frame = frame(step);
@@ -340,7 +356,11 @@
       ui.native.disabled = !a.info && !a.infoError;
       ui.native.setAttribute('aria-pressed', nat ? 'true' : 'false');
       ui.native.title = nat ? 'Stop the sound in the game' : 'Play it through the game\'s sound engine, with its own mix and effects';
-      ui.native.innerHTML = ctx.iconSvg(nat ? 'square' : 'volume-2') + '<span>' + (nat ? 'Stop in game' : 'Play in game') + '</span>';
+      var key = nat ? 'stop' : 'play';
+      if (ui.native._shIconKey !== key) {
+        ui.native._shIconKey = key;
+        ui.native.innerHTML = ctx.iconSvg(nat ? 'square' : 'volume-2') + '<span>' + (nat ? 'Stop in game' : 'Play in game') + '</span>';
+      }
     }
     if (ui.note) ui.note.textContent = a.note || '';
   }
@@ -353,7 +373,11 @@
       b.disabled = !canPlay;
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.title = on ? 'Stop the preview' : 'Play the preview';
-      b.innerHTML = ctx.iconSvg(on ? 'square' : 'play') + (label ? '<span>' + (on ? 'Stop' : 'Play') + '</span>' : '');
+      var key = (on ? 'stop:' : 'play:') + (label ? '1' : '0');
+      if (b._shIconKey !== key) {
+        b._shIconKey = key;
+        b.innerHTML = ctx.iconSvg(on ? 'square' : 'play') + (label ? '<span>' + (on ? 'Stop' : 'Play') + '</span>' : '');
+      }
       if (!label) b.setAttribute('aria-label', b.title);
     }
     setPlay(ui.play, false);
@@ -389,7 +413,6 @@
     var k = tokens(c), d = duration(a), top = 26, bottom = h - RULER, mid = (top + bottom) / 2, half = (bottom - top) / 2 - 2;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    if (k.panel) { g.fillStyle = k.panel; g.fillRect(0, 0, w, h); }
     g.font = '10.5px ' + (k.font || 'sans-serif');
     g.textBaseline = 'middle';
     /* Ruler: a tick every "nice" step that leaves room for its label. */
@@ -683,16 +706,19 @@
       a.volume = v;
       savePref(ctx, 'audio.volume', v);
       if (a.gain) a.gain.gain.value = v;
+      if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
     sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), 'Changes pitch and speed together, like a tape.', 50, 150, 5, function (v) {
       rebase(ctx);
       a.speed = v;
       savePref(ctx, 'audio.speed', v);
       if (a.src) a.src.playbackRate.value = v;
+      if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
     var ingame = node('div', 'ab-audio-ingame');
     ui.native = button('btn ab-audio-ingame-btn', 'Play it through the game\'s sound engine', 'Play in game', 'volume-2', ctx);
-    ui.native.addEventListener('click', function () { native(ctx); sync(ctx); });
+    ui.native._shIconKey = 'play';
+    ui.native.addEventListener('click', function () { native(ctx); });
     ui.note = node('p', 'ab-audio-note', a.note || '');
     ingame.appendChild(ui.native);
     ingame.appendChild(ui.note);
@@ -778,6 +804,7 @@
     renderToolbar: function (el, ctx) {
       var a = st(ctx), ui = a.ui;
       ui.play = button('btn icon icon-button tl-tool ab-audio-play', 'Play the preview', '', 'play', ctx);
+      ui.play._shIconKey = 'play:0';
       ui.loop = button('btn icon icon-button tl-tool ab-audio-loop', 'Loop the preview', '', 'repeat', ctx);
       ui.time = node('button', 'ab-audio-time', '0.00s / 0.00s');
       ui.time.type = 'button';
@@ -789,7 +816,8 @@
         a.pick = val === 'auto' ? 'auto' : 'one';
         a.played = 0; a.nextSeq = 0;
         var idx = a.pick === 'auto' ? 0 : Number(val);
-        load(ctx, idx, was ? function (e) { if (e.data.decoded) startWeb(ctx, 0); } : null);
+        var pseq = ++a.playSeq;
+        load(ctx, idx, was ? function (e) { if (a.playSeq === pseq && e.data.decoded) startWeb(ctx, 0); } : null);
       });
       ui.play.addEventListener('click', function () { toggle(ctx, false); });
       ui.loop.addEventListener('click', function () {
@@ -833,6 +861,7 @@
     },
     unmount: function (ctx) {
       var a = st(ctx);
+      ++a.playSeq;
       stopWeb(a);
       if (a.offDoc) { a.offDoc(); a.offDoc = null; }
       /* ctx.post is closed by now; a game audition keeps going until the page replaces or stops it. */
@@ -846,7 +875,9 @@
     onBackendMessage: function (msg, ctx) {
       var a = st(ctx);
       if (msg.kind === 'abTabHidden') { if (a.mode) stopAll(ctx, true); return; }
+      if (msg.kind === 'soundSessionOff') { if (a.mode === 'native') { stopNative(ctx, false); sync(ctx); } return; }
       if (msg.kind !== 'soundPreviewResult' || a.mode !== 'native') return;
+      if (msg.seq !== undefined && msg.seq !== 0 && msg.seq !== a.nativeSeq) return;
       if (msg.name === a.nativeName && !msg.playing) {
         stopNative(ctx, false);
         note(ctx, msg.reason || 'The game could not play it. Open a map in the SnapMap editor and try again.');

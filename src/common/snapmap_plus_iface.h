@@ -221,6 +221,9 @@ typedef int           (*sh_sound_preview_fn)(struct sh_iface *self, const char *
 /* Main thread only: hold audition mode for a browser session. Turning it
  * off stops playback; session scope avoids cvar changes on every click. */
 typedef void          (*sh_sound_session_fn)(struct sh_iface *self, int on);
+/* Set audition volume (linear 0.0..1.5) and pitch/speed multiplier (0.5..1.5);
+ * stored for subsequent previews and applied live to the active preview emitter. */
+typedef void          (*sh_sound_params_fn)(struct sh_iface *self, float volume, float speed);
 
 /* Mesh requests are
  * asynchronous and generation-keyed and empty cancels stale work; get consumes one binary completion into *out
@@ -713,6 +716,7 @@ typedef struct sh_iface_vtbl {
     sh_free_text_fn            free_text;            /* +0x3A0 (ext 39) release text a slot handed over */
     sh_settings_fn             settings;             /* +0x3A8 (ext 40) Settings modal load and apply */
     sh_assets_fn               assets;               /* +0x3B0 (ext 41) Asset Workbench reads */
+    sh_sound_params_fn         sound_params;         /* +0x3B8 (ext 42) sound preview volume/speed */
 } sh_iface_vtbl;
 
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x2B0);
@@ -748,7 +752,8 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_refusal) == 0x398);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x3B0);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_params) == 0x3B8);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3C0);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -892,6 +897,7 @@ typedef struct sh_iface_engine_slots {
     sh_sound_refusal_fn        sound_refusal;               /* +0x398 (ext 38) */
     sh_settings_fn             settings;                    /* +0x3A8 (ext 40) */
     sh_assets_fn               assets;                      /* +0x3B0 (ext 41) */
+    sh_sound_params_fn         sound_params;                /* +0x3B8 (ext 42) */
 } sh_iface_engine_slots;
 
 void sh_iface_bind_engine_slots(const sh_iface_engine_slots *slots);

@@ -179,7 +179,7 @@
   .ab-sect .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin: 2px 0; font-family: Consolas, monospace; }
   .ab-audition { flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); }
   .ab-play.btn { width: 28px; height: 28px; border-radius: 50%; }
-  .ab-play .ui-icon { width: 13px; height: 13px; }
+  .ab-play .ui-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
   .ab-audition.playing { border-color: var(--asset-teal); color: var(--asset-teal); }
   .ab-preview { position: relative; border-radius: 5px; overflow: hidden; border: 1px solid var(--border2);
     background: repeating-conic-gradient(var(--panel2) 0% 25%, var(--border) 0% 50%) 0 0 / 14px 14px; }
@@ -318,21 +318,22 @@
   .ab-stage-tools .ab-audio-variant.disabled .combo-arrow { opacity: 0.55; cursor: default; }
   .ab-stage-tools .ab-audio-variant .combo-list { font-size: 11px; }
   .ab-audio-play .ui-icon, .ab-audio-loop .ui-icon, .ab-audio-ingame-btn .ui-icon { width: 13px; height: 13px; flex: none; }
+  .ab-audio-play .ui-icon, .ab-audio-ingame-btn[aria-pressed="true"] .ui-icon { fill: currentColor; stroke: none; }
   .ab-audio-time { flex: none; height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 6px;
     border: 0; border-radius: 4px; background: transparent; color: var(--muted);
     font-family: Consolas, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
   .ab-audio-time:hover:not(:disabled) { color: var(--text); background: var(--panel2); }
   .ab-audio-time:disabled { cursor: default; opacity: 0.6; }
-  .ab-audio-stage { flex: 1 1 0; display: flex; min-height: 0; padding: 10px; }
-  .ab-audio-wave { position: relative; flex: 1 1 0; min-width: 0; min-height: 120px; border: 1px solid var(--border2);
-    border-radius: 5px; background: var(--panel); overflow: hidden; }
+  .ab-audio-stage { flex: 1 1 0; display: flex; min-height: 0; padding: 0; }
+  .ab-audio-wave { position: relative; flex: 1 1 0; min-width: 0; min-height: 120px; border: 0;
+    border-radius: 0; background: transparent; overflow: hidden; }
   .ab-audio-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: text; outline: none; touch-action: none; }
   .ab-audio-canvas:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
   .ab-audio-badge { position: absolute; top: 6px; left: 6px; max-width: calc(100% - 12px); padding: 2px 6px; border-radius: 4px;
     border: 1px solid var(--border2); background: var(--panel2); color: var(--muted); font-size: 10.5px;
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   .ab-audio-badge[hidden], .ab-audio-msg[hidden], .ab-audio-msg strong[hidden] { display: none; }
-  .ab-audio-msg { position: absolute; inset: 0; background: var(--panel); }
+  .ab-audio-msg { position: absolute; inset: 0; background: var(--bg); }
   .ab-field.ab-audio-field { flex-direction: column; align-items: stretch; gap: 2px; }
   .ab-audio-cap { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
   .ab-audio-val { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--asset-teal); }

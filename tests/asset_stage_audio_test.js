@@ -268,12 +268,29 @@ src = sources[sources.length - 1];
 assert(Math.abs(src.started - 0.03) < 1e-9, 'resumed at ' + src.started);
 assert.equal(src.loop, true);
 canvas.fire('keydown', {key: ' '});
-/* Click on the canvas to move the playhead; hover draws a time. */
+/* Click on the canvas to move the playhead; pressing Play starts from that scrubbed position. */
 canvas.fire('pointerdown', {clientX: 300, button: 0});
 canvas.fire('pointerup', {clientX: 300});
 assert.equal(timeEl.textContent, '0.05s / 0.10s');
 assert.equal(canvas.getAttribute('aria-valuenow'), '0.05');
 assert.equal(focused, canvas);
+const beforeScrubPlay = sources.length;
+playBtn.fire('click');
+assert.equal(sources.length, beforeScrubPlay + 1);
+assert(Math.abs(sources[beforeScrubPlay].started - 0.05) < 1e-9, 'Play starts from scrubbed position');
+/* Animation frames must not rewrite button innerHTML while state is unchanged (prevents click drops). */
+let playHtmlWrites = 0;
+const origHtmlDesc = Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML');
+Object.defineProperty(playBtn, 'innerHTML', {
+  configurable: true,
+  get() { return origHtmlDesc.get.call(this); },
+  set(v) { playHtmlWrites++; origHtmlDesc.set.call(this, v); }
+});
+runFrames();
+assert.equal(playHtmlWrites, 0, 'animation frame does not rewrite play button DOM');
+delete playBtn.innerHTML;
+playBtn.fire('click');
+assert.equal(timeEl.textContent, '0.00s / 0.10s', 'Stop returns to the start');
 canvas.fire('keydown', {key: 'End'});
 assert.equal(timeEl.textContent, '0.10s / 0.10s');
 canvas.fire('keydown', {key: 'Home'});
@@ -293,25 +310,48 @@ assert.equal(timeEl.textContent, '0.00s / 0.10s', 'Stop returns to the start');
 
 /* ---- the game's audition ---- */
 const posts = () => sent.filter(m => m.cmd === 'soundPreview').map(m => JSON.parse(JSON.stringify(m)));
+const paramPosts = () => sent.filter(m => m.cmd === 'soundPreviewParams').map(m => JSON.parse(JSON.stringify(m)));
+volIn.value = '100'; volIn.fire('input');
+speedIn.value = '100'; speedIn.fire('input');
 getNativeBtn().fire('click');
-assert.deepEqual(posts(), [{cmd: 'soundPreview', name: 'play_test_sound'}]);
+assert.deepEqual(posts(), [{cmd: 'soundPreview', name: 'play_test_sound', volume: 1, speed: 1, seq: 1}]);
 assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
 assert(getNativeBtn().textContent.includes('Stop in game'));
-assert(getNoteEl().textContent.includes('Playing in the game'));
+assert.equal(getNoteEl().textContent, '', 'no warning text when playing in game');
+/* Live volume and speed changes while playing in game post soundPreviewParams. */
+volIn.value = '50'; volIn.fire('input');
+speedIn.value = '150'; speedIn.fire('input');
+assert.deepEqual(paramPosts(), [
+  {cmd: 'soundPreviewParams', volume: 0.5, speed: 1},
+  {cmd: 'soundPreviewParams', volume: 0.5, speed: 1.5}
+]);
+speedIn.value = '100'; speedIn.fire('input');
 wall = 50; runFrames();
 assert.equal(timeEl.textContent, '0.05s / 0.10s', 'the timer drives the playhead');
-wb.dispatch({kind: 'soundPreviewResult', playing: false, name: 'play_test_sound', reason: 'Open a map in the SnapMap editor first.'});
+/* Stale seq refusal is ignored; matching seq refusal stops and shows reason. */
+wb.dispatch({kind: 'soundPreviewResult', playing: false, name: 'play_test_sound', seq: 999, reason: 'stale'});
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
+wb.dispatch({kind: 'soundPreviewResult', playing: false, name: 'play_test_sound', seq: 1, reason: 'Open a map in the SnapMap editor first.'});
 assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'false');
 assert.equal(getNoteEl().textContent, 'Open a map in the SnapMap editor first.');
 wall = 100; getNativeBtn().fire('click');
 getNativeBtn().fire('click');
-assert.deepEqual(posts().slice(-2), [{cmd: 'soundPreview', name: 'play_test_sound'}, {cmd: 'soundPreview', name: ''}]);
+assert.deepEqual(posts().slice(-2), [
+  {cmd: 'soundPreview', name: 'play_test_sound', volume: 0.5, speed: 1, seq: 2},
+  {cmd: 'soundPreview', name: '', seq: 3}
+]);
 assert.equal(getNoteEl().textContent, '');
-/* It ends by itself after the decoded length. */
+/* It ends by itself after the decoded length + grace buffer. */
 getNativeBtn().fire('click');
-wall = 300; runFrames();
+wall = 600; runFrames();
 assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'false');
 assert.equal(posts().length, 4, 'a natural end does not post a stop');
+/* Session off resets active in-game state without posting another stop. */
+wall = 700; getNativeBtn().fire('click');
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
+wb.dispatch({kind: 'soundSessionOff'});
+assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'false');
+assert.equal(posts().length, 5);
 
 /* ---- variants ---- */
 variantSel.value = '1'; variantSel.fire('change');
@@ -323,7 +363,7 @@ assert.equal(msg.hidden, false);
 assert(msg.textContent.includes('No waveform for this variant') && msg.textContent.includes('Play in game'));
 assert.equal(badge.hidden, true);
 playBtn.fire('click');
-assert.deepEqual(posts().slice(-1), [{cmd: 'soundPreview', name: 'play_test_sound'}], 'an undecodable variant plays in the game');
+assert.equal(posts().slice(-1)[0].name, 'play_test_sound', 'an undecodable variant plays in the game');
 getNativeBtn().fire('click');
 /* Back to the cached first variant: no new request. */
 const n = sent.length;

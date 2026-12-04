@@ -56,7 +56,9 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
 /* ext 41: Asset Workbench reads. */
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x3B0);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3B8);
+/* ext 42: sound preview volume and pitch/speed parameters. */
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_params) == 0x3B8);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3C0);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);

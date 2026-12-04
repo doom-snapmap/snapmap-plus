@@ -24,6 +24,10 @@ char *sh_soundpreview_refusal(void);
  * next Play); otherwise the mode drops too. Any thread. */
 void sh_soundpreview_stop(void);
 
+/* Set preview volume (linear 0.0..1.5, 1.0 = 0 dB) and pitch/speed multiplier (0.5..1.5, 1.0 = 0 semitones).
+ * Stored for the next audition and applied live on the main thread to any playing preview emitter. Any thread. */
+void sh_soundpreview_set_params(float volume, float speed);
+
 /* Hold preview mode while the browser is open (on=1), avoiding audio-engine suspend/resume between clicks;
  * on=0 stops playback and restores the player's sound settings. Any thread. */
 void sh_soundpreview_set_session(int on);

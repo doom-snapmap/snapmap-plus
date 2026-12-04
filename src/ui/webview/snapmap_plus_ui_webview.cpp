@@ -147,8 +147,12 @@ static int           g_mods_resume_seq = 0;
  * The backend marshals live audio changes to the engine thread. */
 static volatile bool g_pending_sound_preview = false;
 static std::string   g_sound_preview_name;
+static int           g_sound_preview_seq = 0;
 static int           g_sound_preview_result = 0;
 static std::string   g_sound_preview_reason;        /* the refusal reason, '' if none */
+static volatile bool g_pending_sound_params = false;
+static float         g_sound_preview_volume = 1.0f;
+static float         g_sound_preview_speed = 1.0f;
 /* Preview-mode session, held while the asset browser is on screen; its own pending flag keeps open and Play in order. */
 static volatile bool g_pending_sound_session = false;
 static volatile int  g_sound_session_on = 0;
@@ -1299,6 +1303,13 @@ static void ui_apply_sound_session()
 {
     if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->sound_session) return;
     __try { g_iface->vtbl->sound_session(g_iface, g_sound_session_on); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+static void ui_apply_sound_params()
+{
+    if (!SH_IFACE_HAS_SLOT(g_iface, sound_params)) return;
+    __try { g_iface->vtbl->sound_params(g_iface, g_sound_preview_volume, g_sound_preview_speed); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
@@ -4455,8 +4466,23 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 g_pending_sound_session = true;
             } else if (cmd == L"soundPreview") {
                 std::wstring nm; sh_webview_json::get_string(json, L"name", nm);
+                int seq = 0; sh_webview_json::get_int(json, L"seq", &seq);
+                double vol = 0.0, spd = 0.0;
+                bool has_vol = sh_webview_json::get_double(json, L"volume", &vol);
+                bool has_spd = sh_webview_json::get_double(json, L"speed", &spd);
+                if (has_vol || has_spd) {
+                    if (has_vol) g_sound_preview_volume = (float)vol;
+                    if (has_spd) g_sound_preview_speed  = (float)spd;
+                    g_pending_sound_params = true;
+                }
                 g_sound_preview_name = sh_webview_json::to_utf8(nm);   /* empty = stop */
+                g_sound_preview_seq = seq;
                 g_pending_sound_preview = true;
+            } else if (cmd == L"soundPreviewParams") {
+                double vol = 0.0, spd = 0.0;
+                if (sh_webview_json::get_double(json, L"volume", &vol)) g_sound_preview_volume = (float)vol;
+                if (sh_webview_json::get_double(json, L"speed", &spd))  g_sound_preview_speed  = (float)spd;
+                g_pending_sound_params = true;
             } else if (cmd == L"materialRect") {
                 /* The Assets browser asks before offering the Virtual Mapping carrier: only
                  * virtual-textured materials have a rect, and the rect IS the renderParm value. */
@@ -4959,6 +4985,7 @@ static void ui_think_loop()
         /* Asset export dialogs, progress and results. */
         if (InterlockedCompareExchange(&g_export_ready, 0, 0) != 0) ui_export_finish();
         if (g_pending_sound_session) { ui_apply_sound_session(); g_pending_sound_session = false; }
+        if (g_pending_sound_params)  { ui_apply_sound_params();  g_pending_sound_params = false; }
         if (g_pending_sound_preview) { ui_apply_sound_preview(); g_pending_sound_preview = false; did_sound_preview = true; }
         if (g_pending_create_folder) { ui_apply_create_folder(); g_pending_create_folder = false; did_create_folder = true; }
         if (g_pending_rename_folder) { ui_apply_rename_folder(); g_pending_rename_folder = false; did_rename_folder = true; }
@@ -5050,6 +5077,7 @@ static void ui_think_loop()
         if (did_sound_preview) {
             std::wstring m = L"{\"kind\":\"soundPreviewResult\",\"playing\":";
             m += (g_sound_preview_result ? L"true" : L"false");
+            m += L",\"seq\":"; m += std::to_wstring(g_sound_preview_seq);
             m += L",\"name\":\""; m += sh_webview_json::escape_wide(g_sound_preview_name.c_str());
             m += L"\",\"reason\":\""; m += sh_webview_json::escape_wide(g_sound_preview_reason.c_str()); m += L"\"}";
             ui_post_json(m.c_str());

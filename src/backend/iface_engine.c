@@ -379,6 +379,12 @@ static void slot_sound_session(sh_iface *self, int on)
     sh_soundpreview_set_session(on);
 }
 
+static void slot_sound_params(sh_iface *self, float volume, float speed)
+{
+    (void)self;
+    sh_soundpreview_set_params(volume, speed);
+}
+
 /* The entityDef's own model, from decl/installed data. */
 static int prefab_def_model(const char *inherit_name, char *out_model, int out_capacity)
 {
@@ -1625,6 +1631,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.sound_refusal           = slot_sound_refusal;              /* +0x398 ext 38 */
     slots.settings                = slot_settings;                   /* +0x3A8 ext 40 */
     slots.assets                  = sh_assets_slot;                  /* +0x3B0 ext 41 */
+    slots.sound_params            = slot_sound_params;               /* +0x3B8 ext 42 */
     slots.request_prefab_mesh     = slot_request_prefab_mesh;        /* +0x310 ext 21 */
     slots.get_prefab_mesh         = slot_get_prefab_mesh;            /* +0x318 ext 22 */
     slots.resolve_prefab_defaults = slot_resolve_prefab_defaults;    /* +0x320 ext 23 */

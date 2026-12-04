@@ -193,6 +193,87 @@ static void check_bank_prepared_on_drain(void)
     g_stop_bound = g_mode_on = 0;
 }
 
+static float last_fade_vol_db = 999.0f;
+static float last_fade_pitch_semi = 999.0f;
+static int   fade_vol_calls = 0;
+static int   fade_pitch_calls = 0;
+
+static int fake_fade_volume(void *world, unsigned long long handle, float db, float secs)
+{
+    (void)world; (void)handle; (void)secs;
+    last_fade_vol_db = db;
+    fade_vol_calls++;
+    return 1;
+}
+
+static int fake_fade_pitch(void *world, unsigned long long handle, float semi, float secs)
+{
+    (void)world; (void)handle; (void)secs;
+    last_fade_pitch_semi = semi;
+    fade_pitch_calls++;
+    return 1;
+}
+
+static void check_params_and_coalescing(void)
+{
+    static uint8_t fake_world[0x2000];
+    static uint8_t fake_emitter[0x100];
+    static uint8_t *fake_emitters[2];
+    const unsigned long long h = (1ULL << 32) | 42ULL;
+
+    memset(fake_world, 0, sizeof fake_world);
+    memset(fake_emitter, 0, sizeof fake_emitter);
+    *(const char **)(fake_emitter + SP_EMIT_NAME) = "preview";
+    *(unsigned long long *)(fake_emitter + SP_EMIT_HANDLE) = h;
+    fake_emitters[1] = fake_emitter;
+    *(uint8_t ***)(fake_world + SP_WORLD_EMITTERS) = fake_emitters;
+    *(int *)(fake_world + SP_WORLD_EMIT_COUNT) = 2;
+
+    void *world_ptr = fake_world;
+    reset_queue();
+    g_slot = (const uint8_t *)&world_ptr;
+    g_buffer_cmd = buffer_ok;
+    g_fade_volume = fake_fade_volume;
+    g_fade_pitch = fake_fade_pitch;
+    fake_cmd_vtbl[0x48 / sizeof fake_cmd_vtbl[0]] = fake_exec;
+    g_cmdsys = &fake_cmd_object;
+    console_log[0] = '\0';
+
+    /* Rapid parameter updates coalesce to one queue slot. */
+    sh_soundpreview_set_params(0.5f, 1.5f);
+    sh_soundpreview_set_params(0.25f, 0.5f);
+    sh_soundpreview_set_params(0.0f, 1.0f);
+    CHECK(g_qcount == 1);
+    CHECK(queue_at(0)->op == SP_OP_PARAMS);
+    CHECK(queue_at(0)->volume == 0.0f && queue_at(0)->speed == 1.0f);
+
+    /* Unlocking preview emitter renames it from "preview" to "sh_preview" and solos on that name. */
+    sp_unlock_preview_volume(fake_world, h);
+    CHECK(strcmp(*(const char **)(fake_emitter + SP_EMIT_NAME), "sh_preview") == 0);
+    CHECK(strstr(console_log, "s_soloSound \"sh_preview\"") != NULL);
+
+    /* Draining SP_OP_PARAMS while a handle is active applies FadeVolume (dB) and FadePitch (semitones). */
+    g_handle = h;
+    g_handle_world = fake_world;
+    fade_vol_calls = fade_pitch_calls = 0;
+    sp_drain_cmd();
+    CHECK(fade_vol_calls == 1 && last_fade_vol_db <= -90.0f);
+    CHECK(fade_pitch_calls == 1 && last_fade_pitch_semi > -0.01f && last_fade_pitch_semi < 0.01f);
+
+    sh_soundpreview_set_params(0.5f, 0.5f);
+    sp_drain_cmd();
+    CHECK(fade_vol_calls == 2 && last_fade_vol_db < -5.9f && last_fade_vol_db > -6.1f);
+    CHECK(fade_pitch_calls == 2 && last_fade_pitch_semi < -11.9f && last_fade_pitch_semi > -12.1f);
+
+    g_handle = 0;
+    g_handle_world = NULL;
+    g_fade_volume = NULL;
+    g_fade_pitch = NULL;
+    g_slot = NULL;
+    g_volume = 1.0f;
+    g_speed = 1.0f;
+}
+
 int main(void)
 {
     reset_queue();
@@ -247,6 +328,7 @@ int main(void)
     check_settings_restored();
     check_refusals();
     check_bank_prepared_on_drain();
+    check_params_and_coalescing();
 
     if (failures) {
         fprintf(stderr, "%d sound queue test(s) failed\n", failures);
