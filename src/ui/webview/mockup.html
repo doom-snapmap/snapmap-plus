@@ -8027,9 +8027,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         + '<span class="ab-dims" data-ab="dims"></span></div>';
     } else if (type === 'module' || type === 'bmodel' || type === 'clipmodel') {
       var note = type === 'clipmodel' ? 'An invisible shape that makes a model solid.'
-        : type === 'module' && abModuleClip(path) ? 'Includes the room geometry and its collision shape.'
+        : type === 'module' && abModuleClip(path) ? ''
         : 'Geometry only. This piece has no paired collision shape.';
-      h += '<div class="ab-description">' + note + '</div>';
+      if (note) h += '<div class="ab-description">' + note + '</div>';
     } else if (type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path)) {
       h += '<div class="ab-description">A baked light atlas. It has no light material for a light to use.</div>';
     } else if (type === 'model' && abQualified(AB_KIND_PARTMESH, path)) {

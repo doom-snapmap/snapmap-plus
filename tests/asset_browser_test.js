@@ -552,7 +552,7 @@ for (const type of ['animation','decal','image','perk','projectile','snapDef','s
   assert(!details.includes('native()'));
 }
 assert.match(inspect(tab,'module','geometry/room.bmodel'),/Geometry only\. This piece/);
-assert.match(inspect(tab,'module','maps/modules/palettes/mega_blessed/hell/room.bmodel'),/Includes the room geometry and its collision shape/);
+assert(!/Includes the room geometry and its collision shape/.test(inspect(tab,'module','maps/modules/palettes/mega_blessed/hell/room.bmodel')));
 assert(!inspect(tab,'clipmodel','clip/door').includes('data-ab-new'));
 
 const base = 'snapmaps/props/crate';
