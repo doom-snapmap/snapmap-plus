@@ -39,4 +39,8 @@ void sh_mega2_swap_page_header(unsigned char *page16);
  * or size outside 17..SH_MEGA2_PAGE_MAX), -1 on a decoder fault with the code in *fault; needs an 8 MB stack. */
 int sh_mega2_decode_page(unsigned char *page, size_t size, unsigned char *out, unsigned long *fault);
 
+/* Parse a material decl's `landPageFile` stem into `out` (normalized forward slashes, optional ".pages" stripped).
+ * Returns 1 when a safe relative stem was found, 0 otherwise. */
+int sh_megapreview_decl_pages_stem(const char *decl, size_t len, char *out, size_t cap);
+
 #endif /* BACKEND_MEGAPREVIEW_H */

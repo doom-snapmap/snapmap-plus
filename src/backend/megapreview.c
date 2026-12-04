@@ -576,6 +576,440 @@ static int megapreview_extract(const char *material, unsigned max_edge, unsigned
     return job.result;
 }
 
+
+/* ---- Unique virtual texture (.pages v3) quadtree reader ---- */
+
+#define PAGES_MAGIC        0x77339906u
+#define PAGES_NODE_MAGIC   0xCABFED06u
+#define PAGES_HDR_BYTES    0x50u
+#define PAGES_NODE_BYTES   0x28u
+#define PAGES_MAX_OPEN     4
+#define PAGES_CACHE_SLOTS  4096u  /* power of two; ~256 KB per open .pages file */
+
+typedef struct {
+    unsigned magic;
+    unsigned page_format;
+    unsigned child_off[4];
+    unsigned short child_sz[4];
+    unsigned short x, y, level, pad;
+} pages_node_hdr;
+
+typedef struct {
+    unsigned long long key;  /* 0 = empty; ((lv + 1) << 32) | (py << 16) | px */
+    pages_node_hdr hdr;
+} pages_cache_slot;
+
+typedef struct {
+    char               stem[256];
+    FILE              *f;
+    unsigned long long file_bytes;
+    unsigned           pages_wide;
+    unsigned           num_levels;
+    unsigned           disk_scale;
+    unsigned long long root_off;
+    unsigned long long root_sz;
+    unsigned long long last_use;
+    pages_cache_slot  *cache;
+    unsigned           cache_used;
+} pages_file_t;
+
+static pages_file_t       g_pages[PAGES_MAX_OPEN];
+static unsigned long long g_pages_tick;
+
+static unsigned pages_le32(const unsigned char *p)
+{
+    return (unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24);
+}
+static unsigned short pages_le16(const unsigned char *p)
+{
+    return (unsigned short)((unsigned)p[0] | ((unsigned)p[1] << 8));
+}
+static unsigned long long pages_le64(const unsigned char *p)
+{
+    return (unsigned long long)pages_le32(p) | ((unsigned long long)pages_le32(p + 4) << 32);
+}
+
+static void pages_parse_node_hdr(const unsigned char *b, pages_node_hdr *h)
+{
+    h->magic = pages_le32(b + 0x00);
+    h->page_format = pages_le32(b + 0x04);
+    for (int i = 0; i < 4; ++i) h->child_off[i] = pages_le32(b + 0x08 + (size_t)i * 4u);
+    for (int i = 0; i < 4; ++i) h->child_sz[i] = pages_le16(b + 0x18 + (size_t)i * 2u);
+    h->x = pages_le16(b + 0x20);
+    h->y = pages_le16(b + 0x22);
+    h->level = pages_le16(b + 0x24);
+    h->pad = pages_le16(b + 0x26);
+}
+
+int sh_megapreview_decl_pages_stem(const char *decl, size_t len, char *out, size_t cap)
+{
+    if (!decl || !len || !out || cap < 2) return 0;
+    size_t i = 0;
+    while (i < len) {
+        size_t s = i;
+        while (i < len && decl[i] != '\n') ++i;
+        size_t e = i;
+        if (i < len) ++i;
+        while (s < e && (decl[s] == ' ' || decl[s] == '\t')) ++s;
+        while (e > s && (decl[e - 1] == '\r' || decl[e - 1] == ' ' || decl[e - 1] == '\t')) --e;
+        if (e - s < 14) continue;
+        if (decl[s] == '/' && decl[s + 1] == '/') continue;
+        if (_strnicmp(decl + s, "landPageFile", 12) != 0) continue;
+        size_t p = s + 12;
+        if (p >= e || (decl[p] != ' ' && decl[p] != '\t' && decl[p] != '=')) continue;
+        while (p < e && (decl[p] == ' ' || decl[p] == '\t' || decl[p] == '=')) ++p;
+        int quoted = 0;
+        if (p < e && decl[p] == '"') { quoted = 1; ++p; }
+        size_t v0 = p;
+        while (p < e) {
+            char c = decl[p];
+            if (quoted ? (c == '"') : (c == ' ' || c == '\t' || c == ';')) break;
+            ++p;
+        }
+        size_t vn = p - v0;
+        if (!vn || vn >= cap) return 0;
+        char tmp[256];
+        if (vn >= sizeof tmp) return 0;
+        size_t n = 0;
+        for (size_t k = 0; k < vn; ++k) {
+            unsigned char c = (unsigned char)decl[v0 + k];
+            if (c < 0x20 || c == ':' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|') return 0;
+            char ch = (c == '\\') ? '/' : (char)c;
+            if (n == 0 && ch == '/') continue;
+            tmp[n++] = ch;
+        }
+        tmp[n] = 0;
+        if (n >= 6 && _stricmp(tmp + n - 6, ".pages") == 0) { n -= 6; tmp[n] = 0; }
+        if (!n || n >= cap) return 0;
+        /* Reject parent-directory traversal segments. */
+        for (size_t k = 0; k < n; ) {
+            size_t seg = k;
+            while (k < n && tmp[k] != '/') ++k;
+            if (k - seg == 2 && tmp[seg] == '.' && tmp[seg + 1] == '.') return 0;
+            if (k < n) ++k;
+        }
+        memcpy(out, tmp, n + 1);
+        return 1;
+    }
+    return 0;
+}
+
+static void pages_close_slot(pages_file_t *pf)
+{
+    if (pf->f) { fclose(pf->f); pf->f = NULL; }
+    free(pf->cache); pf->cache = NULL;
+    pf->cache_used = 0;
+    pf->stem[0] = 0;
+}
+
+static void pages_close_all_locked(void)
+{
+    for (int i = 0; i < PAGES_MAX_OPEN; ++i) pages_close_slot(&g_pages[i]);
+}
+
+static pages_file_t *pages_open_locked(const char *stem)
+{
+    if (!stem || !stem[0] || !g_vtDir[0]) return NULL;
+    for (int i = 0; i < PAGES_MAX_OPEN; ++i) {
+        if (g_pages[i].f && _stricmp(g_pages[i].stem, stem) == 0) {
+            g_pages[i].last_use = ++g_pages_tick;
+            return &g_pages[i];
+        }
+    }
+    /* Normalize relative path separators to backslashes and open <vtDir>\<stem>.pages. */
+    wchar_t rel[260];
+    size_t sl = strlen(stem);
+    if (sl >= 250) return NULL;
+    for (size_t k = 0; k < sl; ++k) {
+        unsigned char c = (unsigned char)stem[k];
+        if (c < 0x20 || c == ':' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|') return NULL;
+        rel[k] = (c == '/') ? L'\\' : (wchar_t)c;
+    }
+    rel[sl] = 0;
+    if (wcsstr(rel, L"..") != NULL) return NULL;
+
+    static wchar_t path[32768];
+    _snwprintf_s(path, sizeof path / sizeof path[0], _TRUNCATE, L"%ls\\%ls.pages", g_vtDir, rel);
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return NULL;
+
+    unsigned char hdr[PAGES_HDR_BYTES];
+    if (fread(hdr, 1, sizeof hdr, f) != sizeof hdr) { fclose(f); return NULL; }
+    unsigned magic = pages_le32(hdr + 0x00);
+    unsigned ver   = pages_le32(hdr + 0x04);
+    unsigned wide  = pages_le32(hdr + 0x0C);
+    int num_levels = (short)pages_le16(hdr + 0x14);
+    unsigned scale = pages_le32(hdr + 0x1C);
+    if (!scale) scale = 0x40u;
+    unsigned long long hdr_size = pages_le64(hdr + 0x20);
+    if (magic != PAGES_MAGIC || ver != 3u || !wide || wide > 65536u || (wide & (wide - 1u)) != 0 ||
+        num_levels < 1 || num_levels > 17 || (1u << (num_levels - 1)) != wide) {
+        fclose(f);
+        return NULL;
+    }
+    if (_fseeki64(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long long end = _ftelli64(f);
+    if (end < (long long)PAGES_HDR_BYTES) { fclose(f); return NULL; }
+    unsigned long long file_bytes = (unsigned long long)end;
+    if (hdr_size > file_bytes) { fclose(f); return NULL; }
+
+    pages_node_hdr droot;
+    pages_parse_node_hdr(hdr + 0x28, &droot);
+    unsigned long long root_off = (unsigned long long)droot.child_off[0] * scale;
+    unsigned long long root_sz  = (unsigned long long)droot.child_sz[0]  * scale;
+    if (droot.magic != PAGES_NODE_MAGIC || root_sz < PAGES_NODE_BYTES ||
+        root_off > file_bytes || root_sz > file_bytes - root_off) {
+        fclose(f);
+        return NULL;
+    }
+
+    int slot = 0;
+    for (int i = 0; i < PAGES_MAX_OPEN; ++i) {
+        if (!g_pages[i].f) { slot = i; break; }
+        if (g_pages[i].last_use < g_pages[slot].last_use) slot = i;
+    }
+    pages_file_t *pf = &g_pages[slot];
+    pages_close_slot(pf);
+    pf->cache = (pages_cache_slot *)calloc(PAGES_CACHE_SLOTS, sizeof *pf->cache);
+    if (!pf->cache) { fclose(f); return NULL; }
+    strncpy_s(pf->stem, sizeof pf->stem, stem, _TRUNCATE);
+    pf->f = f;
+    pf->file_bytes = file_bytes;
+    pf->pages_wide = wide;
+    pf->num_levels = (unsigned)num_levels;
+    pf->disk_scale = scale;
+    pf->root_off = root_off;
+    pf->root_sz = root_sz;
+    pf->last_use = ++g_pages_tick;
+    return pf;
+}
+
+static int pages_read_node_hdr(pages_file_t *pf, int lv, unsigned px, unsigned py,
+                               unsigned long long off, unsigned long long sz, pages_node_hdr *out)
+{
+    if (sz < PAGES_NODE_BYTES || off > pf->file_bytes || sz > pf->file_bytes - off) return 0;
+    unsigned long long key = ((unsigned long long)(lv + 1) << 32) | ((unsigned long long)py << 16) | px;
+    unsigned idx = (unsigned)((key * 11400714819323198485ull) >> 52) & (PAGES_CACHE_SLOTS - 1u);
+    for (unsigned probe = 0; probe < PAGES_CACHE_SLOTS; ++probe) {
+        pages_cache_slot *s = &pf->cache[(idx + probe) & (PAGES_CACHE_SLOTS - 1u)];
+        if (s->key == key) { *out = s->hdr; return 1; }
+        if (s->key == 0) break;
+    }
+    unsigned char raw[PAGES_NODE_BYTES];
+    if (_fseeki64(pf->f, (long long)off, SEEK_SET) != 0 ||
+        fread(raw, 1, sizeof raw, pf->f) != sizeof raw) return 0;
+    pages_parse_node_hdr(raw, out);
+    if (out->magic != PAGES_NODE_MAGIC) return 0;
+
+    if (pf->cache_used >= (PAGES_CACHE_SLOTS * 3u) / 4u) {
+        memset(pf->cache, 0, PAGES_CACHE_SLOTS * sizeof *pf->cache);
+        pf->cache_used = 0;
+    }
+    for (unsigned probe = 0; probe < PAGES_CACHE_SLOTS; ++probe) {
+        pages_cache_slot *s = &pf->cache[(idx + probe) & (PAGES_CACHE_SLOTS - 1u)];
+        if (s->key == 0) {
+            s->key = key;
+            s->hdr = *out;
+            pf->cache_used++;
+            break;
+        }
+    }
+    return 1;
+}
+
+static int pages_decode_tile_locked(pages_file_t *pf, int target_lv, unsigned px, unsigned py,
+                                    int plane, unsigned char *dst_full)
+{
+    if (!pf || !pf->f || !dst_full || target_lv < 0 || (unsigned)target_lv >= pf->num_levels) return 0;
+    unsigned grid = pf->pages_wide >> target_lv;
+    if (!grid || px >= grid || py >= grid) return 0;
+
+    int cur_lv = (int)pf->num_levels - 1;
+    unsigned cur_x = 0, cur_y = 0;
+    unsigned long long cur_off = pf->root_off, cur_sz = pf->root_sz;
+
+    int best_lv = -1;
+    unsigned best_fmt = 0;
+    unsigned long long best_off = 0, best_sz = 0;
+
+    for (;;) {
+        pages_node_hdr nh;
+        if (!pages_read_node_hdr(pf, cur_lv, cur_x, cur_y, cur_off, cur_sz, &nh)) break;
+        if (nh.page_format == 1u || nh.page_format == 4u) {
+            best_lv = cur_lv; best_fmt = nh.page_format;
+            best_off = cur_off; best_sz = cur_sz;
+        }
+        if (cur_lv <= target_lv) break;
+        int shift = cur_lv - 1 - target_lv;
+        unsigned bx = (px >> shift) & 1u, by = (py >> shift) & 1u;
+        unsigned ci = (by << 1) | bx;
+        if (!nh.child_off[ci] || !nh.child_sz[ci]) break;
+        unsigned long long noff = (unsigned long long)nh.child_off[ci] * pf->disk_scale;
+        unsigned long long nsz  = (unsigned long long)nh.child_sz[ci]  * pf->disk_scale;
+        if (nsz < PAGES_NODE_BYTES || noff > pf->file_bytes || nsz > pf->file_bytes - noff) break;
+        cur_lv--;
+        cur_x = (cur_x << 1) | bx;
+        cur_y = (cur_y << 1) | by;
+        cur_off = noff;
+        cur_sz = nsz;
+    }
+    if (best_lv < 0) return 0;
+
+    unsigned long long pay_off = best_off + PAGES_NODE_BYTES;
+    unsigned long long pay_sz  = best_sz - PAGES_NODE_BYTES;
+    if (best_fmt == 4u) {
+        if (pay_sz < 17u || pay_sz > PAGE_MAX) return 0;
+        if (_fseeki64(pf->f, (long long)pay_off, SEEK_SET) != 0 ||
+            fread(g_page, 1, (size_t)pay_sz, pf->f) != (size_t)pay_sz) return 0;
+        unsigned long fault = 0;
+        int rc = sh_mega2_decode_page(g_page, (size_t)pay_sz, g_out, &fault);
+        if (rc < 0) {
+            char line[120];
+            _snprintf_s(line, sizeof line, _TRUNCATE,
+                        "megapreview: .pages decoder faulted (exception 0x%08lX)", fault);
+            backend_log(line);
+        }
+        if (rc != 1) return 0;
+    } else if (best_fmt == 1u) {
+        if (pay_sz < OUT_SIZE) return 0;
+        if (_fseeki64(pf->f, (long long)pay_off, SEEK_SET) != 0 ||
+            fread(g_out, 1, OUT_SIZE, pf->f) != OUT_SIZE) return 0;
+    } else {
+        return 0;
+    }
+
+    if (plane < 0 || plane > 4) plane = 0;
+    const unsigned char *src = g_out + (size_t)plane * (PAGE_FULL * PAGE_FULL * 4u);
+    if (best_lv == target_lv) {
+        memcpy(dst_full, src, PAGE_FULL * PAGE_FULL * 4u);
+    } else {
+        unsigned d = (unsigned)(best_lv - target_lv);
+        unsigned scale = d < 16u ? (1u << d) : (1u << 16);
+        unsigned sub_x = px & (scale - 1u), sub_y = py & (scale - 1u);
+        for (unsigned oy = 0; oy < PAGE_FULL; ++oy) {
+            double fy = 4.0 + ((double)sub_y + ((double)oy - 4.0) / 120.0) * 120.0 / (double)scale;
+            int ay = (int)fy;
+            if (ay < 0) ay = 0; else if (ay >= (int)PAGE_FULL) ay = (int)PAGE_FULL - 1;
+            for (unsigned ox = 0; ox < PAGE_FULL; ++ox) {
+                double fx = 4.0 + ((double)sub_x + ((double)ox - 4.0) / 120.0) * 120.0 / (double)scale;
+                int ax = (int)fx;
+                if (ax < 0) ax = 0; else if (ax >= (int)PAGE_FULL) ax = (int)PAGE_FULL - 1;
+                memcpy(dst_full + ((size_t)oy * PAGE_FULL + ox) * 4u,
+                       src + ((size_t)ay * PAGE_FULL + (unsigned)ax) * 4u, 4);
+            }
+        }
+    }
+    if (plane == 0) {
+        for (size_t p = 3; p < PAGE_FULL * PAGE_FULL * 4u; p += 4) dst_full[p] = 0xFF;
+    }
+    return 1;
+}
+
+typedef struct {
+    const char    *stem;
+    int            level;
+    const uint32_t *pairs;
+    unsigned       count;
+    int            plane;
+    unsigned char *out_tiles;
+    sh_pages_info  info;
+    int            decoded;
+} pages_read_job;
+
+static DWORD WINAPI megapreview_pages_thread(LPVOID arg)
+{
+    pages_read_job *job = (pages_read_job *)arg;
+    job->decoded = -1;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_atlas && megapreview_alloc_scratch()) {
+        pages_file_t *pf = pages_open_locked(job->stem);
+        if (pf) {
+            job->info.pages_wide = pf->pages_wide;
+            job->info.num_levels = pf->num_levels;
+            int got = 0;
+            for (unsigned i = 0; i < job->count; ++i) {
+                unsigned char *dst = job->out_tiles + (size_t)i * PAGE_FULL * PAGE_FULL * 4u;
+                memset(dst, 0, PAGE_FULL * PAGE_FULL * 4u);
+                if (pages_decode_tile_locked(pf, job->level, job->pairs[i * 2u], job->pairs[i * 2u + 1u],
+                                             job->plane, dst)) {
+                    got++;
+                }
+            }
+            job->decoded = got;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    return 0;
+}
+
+static int megapreview_read_pages(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
+                                  int plane, unsigned char *out_tiles, sh_pages_info *out_info)
+{
+    if (!stem || !stem[0] || !g_atlas) return 0;
+    if (!px_py_pairs || count == 0) {
+        int ok = 0;
+        AcquireSRWLockExclusive(&g_lock);
+        pages_file_t *pf = pages_open_locked(stem);
+        if (pf) {
+            if (out_info) { out_info->pages_wide = pf->pages_wide; out_info->num_levels = pf->num_levels; }
+            ok = 1;
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+        return ok;
+    }
+    if (!out_tiles) return -1;
+    pages_read_job job;
+    memset(&job, 0, sizeof job);
+    job.stem = stem; job.level = level; job.pairs = px_py_pairs;
+    job.count = count; job.plane = plane; job.out_tiles = out_tiles;
+    HANDLE t = CreateThread(NULL, 8u << 20, megapreview_pages_thread, &job, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return -1;
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+    if (out_info && job.decoded >= 0) *out_info = job.info;
+    return job.decoded;
+}
+
+static int megapreview_produce_pages(const char *name, const char *stem, unsigned long generation)
+{
+    ULONGLONG started = GetTickCount64();
+    pages_file_t *pf = pages_open_locked(stem);
+    if (!pf) return SH_PREVIEW_FAILED;
+    int level = pf->num_levels >= 2u ? (int)pf->num_levels - 2 : 0;
+    unsigned grid = pf->pages_wide >> level;
+    if (!grid || grid > 2u) { level = (int)pf->num_levels - 1; grid = 1u; }
+
+    unsigned cw = grid * PAGE_CORE, ch = grid * PAGE_CORE;
+    unsigned char *canvas = (unsigned char *)calloc((size_t)cw * ch, 4);
+    unsigned char *tile = (unsigned char *)malloc(PAGE_FULL * PAGE_FULL * 4u);
+    if (!canvas || !tile) { free(canvas); free(tile); return SH_PREVIEW_FAILED; }
+
+    int got = 0;
+    for (unsigned j = 0; j < grid; ++j) {
+        for (unsigned i = 0; i < grid; ++i) {
+            if (!pages_decode_tile_locked(pf, level, i, j, 0, tile)) continue;
+            for (unsigned row = 0; row < PAGE_CORE; ++row) {
+                const unsigned char *src = tile + ((size_t)(row + PAGE_BORDER) * PAGE_FULL + PAGE_BORDER) * 4u;
+                memcpy(canvas + (((size_t)(j * PAGE_CORE + row) * cw) + i * PAGE_CORE) * 4u,
+                       src, PAGE_CORE * 4u);
+            }
+            got++;
+        }
+    }
+    free(tile);
+    if (!got) { free(canvas); return SH_PREVIEW_FAILED; }
+
+    int published = sh_preview_publish(generation, canvas, cw, ch);
+    char line[360];
+    _snprintf_s(line, sizeof line, _TRUNCATE,
+                "megapreview: .pages '%s' (%s.pages): mip L%d, %ux%u pages, %d decoded -> %ux%u in %llu ms",
+                name, stem, level, grid, grid, got, cw, ch,
+                (unsigned long long)(GetTickCount64() - started));
+    backend_log(line);
+    free(canvas);
+    return published;
+}
+
 /* The one event-driven worker owns the decode scratch, allocating it per atlas request and releasing it after 30 s
  * idle. Returns SH_PREVIEW_* and, on failure, the reason the Assets tab shows in *why. */
 static int megapreview_service_request(const char *want, unsigned long generation, int kind,
@@ -592,6 +1026,21 @@ static int megapreview_service_request(const char *want, unsigned long generatio
         ok = megapreview_produce(want, generation);
     ReleaseSRWLockExclusive(&g_lock);
     if (ok != SH_PREVIEW_FAILED) return ok;
+
+    /* Unique virtual texture (.pages) materials declare `landPageFile "<stem>"` and have no VMTR rect. */
+    if (g_atlas) {
+        unsigned char *decl = NULL;
+        size_t dlen = 0;
+        char stem[256] = "";
+        if (sh_imgpreview_read_record(SH_ASSET_MATERIAL, want, 256u * 1024u, NULL, &decl, &dlen) == SH_IMGPREVIEW_READ_OK &&
+            sh_megapreview_decl_pages_stem((const char *)decl, dlen, stem, sizeof stem)) {
+            AcquireSRWLockExclusive(&g_lock);
+            if (megapreview_alloc_scratch()) ok = megapreview_produce_pages(want, stem, generation);
+            ReleaseSRWLockExclusive(&g_lock);
+        }
+        free(decl);
+        if (ok != SH_PREVIEW_FAILED) return ok;
+    }
 
     /* When the atlas declines, try the ordinary material/image resources outside this lock; that
      * producer owns separate scratch. */
@@ -669,7 +1118,10 @@ int sh_megapreview_install(const sig_result *results, size_t n, const uint8_t *m
     SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);
     CloseHandle(t);
 
-    if (g_atlas) sh_asset_export_set_vt_reader(megapreview_extract);
+    if (g_atlas) {
+        sh_asset_export_set_vt_reader(megapreview_extract);
+        sh_asset_model_set_pages_reader(megapreview_read_pages);
+    }
     backend_log(g_atlas ? "megapreview: preview worker started, atlas route on"
                         : "megapreview: preview worker started, atlas route off");
     return 1;

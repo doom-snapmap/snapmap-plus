@@ -207,25 +207,38 @@
   var FS = ['#version 300 es',
     'precision highp float;',
     'uniform vec3 uColor; uniform float uAlpha; uniform float uUnlit; uniform float uTex; uniform float uTri;',
+    'uniform float uPages; uniform float uPageGrid; uniform vec3 uPageTile; uniform vec2 uPageAtlas;',
     'uniform float uDash; uniform float uRound; uniform float uFade; uniform float uReach;',
     'uniform vec2 uPeriod; uniform vec2 uOffset; uniform vec3 uCenter;',
-    'uniform sampler2D uSampler;',
+    'uniform sampler2D uSampler; uniform sampler2D uPageTable;',
     'in vec3 vN; in vec2 vUv; in vec3 vP; out vec4 outColor;',
     'void main(){',
     ' if(uDash>0.5&&mod(floor((gl_FragCoord.x+gl_FragCoord.y)/5.0),2.0)<1.0) discard;',
     ' if(uRound>0.5){ vec2 c=gl_PointCoord-0.5; if(dot(c,c)>0.25) discard; }',
     ' vec3 base=uColor; float a=uAlpha;',
     ' if(uTex>0.5){',
-    '  vec2 uv=vUv+uOffset;',
-    '  if(uTri>0.5){ vec3 m=abs(vN); vec2 p=(m.z>=m.x&&m.z>=m.y)?vP.xy:((m.x>=m.y)?vP.yz:vP.xz); uv=vec2(p.x,-p.y)/uPeriod+uOffset; }',
-    '  base=texture(uSampler,uv).rgb;',
+    '  if(uPages>0.5&&uTri<0.5){',
+    '   vec2 puv=clamp(vUv,0.0,0.999999);',
+    '   vec2 pg=puv*uPageGrid;',
+    '   vec4 pe=texelFetch(uPageTable,ivec2(floor(pg)),0);',
+    '   if(pe.b>0.5){',
+    '    vec2 tile=floor(pe.rg*255.0+0.5);',
+    '    vec2 px=tile*uPageTile.x+uPageTile.y+fract(pg)*uPageTile.z;',
+    '    base=texture(uSampler,px/uPageAtlas).rgb;',
+    '   }',
+    '  }else{',
+    '   vec2 uv=vUv+uOffset;',
+    '   if(uTri>0.5){ vec3 m=abs(vN); vec2 p=(m.z>=m.x&&m.z>=m.y)?vP.xy:((m.x>=m.y)?vP.yz:vP.xz); uv=vec2(p.x,-p.y)/uPeriod+uOffset; }',
+    '   base=texture(uSampler,uv).rgb;',
+    '  }',
     ' }',
     ' if(uFade>0.5){ float r=length(vP.xy-uCenter.xy)/uReach; a*=r<=0.58?1.0:pow(max(0.0,(1.0-r)/0.42),1.25); }',
     ' float l=0.38+0.62*max(dot(normalize(vN),normalize(vec3(-0.45,0.35,0.82))),0.0);',
     ' outColor=vec4(base*mix(l,1.0,uUnlit),a);',
     '}'].join('\n');
-  var UNIFORMS = ['uVP', 'uPointSize', 'uColor', 'uAlpha', 'uUnlit', 'uTex', 'uTri', 'uDash', 'uRound', 'uFade',
-    'uReach', 'uPeriod', 'uOffset', 'uCenter', 'uSampler'];
+  var UNIFORMS = ['uVP', 'uPointSize', 'uColor', 'uAlpha', 'uUnlit', 'uTex', 'uTri', 'uPages', 'uPageGrid',
+    'uPageTile', 'uPageAtlas', 'uDash', 'uRound', 'uFade', 'uReach', 'uPeriod', 'uOffset', 'uCenter',
+    'uSampler', 'uPageTable'];
 
   function glInit(canvas) {
     var gl = null;
@@ -322,15 +335,46 @@
     gl.bindVertexArray(null);
     return o;
   }
-  function glTexture(R, img) {
+  function glTexture(R, img, clampLinear) {
     var gl = R.gl, t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (clampLinear) {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    } else {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return t;
+  }
+  function glPageTable(R, pages) {
+    if (!pages || !pages.grid || !pages.cols || !Array.isArray(pages.cells)) return null;
+    var gl = R.gl, grid = pages.grid | 0, cols = pages.cols | 0, cells = pages.cells;
+    if (grid <= 0 || grid > 2048 || cols <= 0) return null;
+    var buf = new Uint8Array(grid * grid * 4);
+    for (var i = 0; i * 2 + 1 < cells.length; i++) {
+      var px = cells[i * 2] | 0, py = cells[i * 2 + 1] | 0;
+      if (px < 0 || py < 0 || px >= grid || py >= grid) continue;
+      var off = (py * grid + px) * 4;
+      buf[off] = i % cols;
+      buf[off + 1] = Math.floor(i / cols);
+      buf[off + 2] = 255;
+      buf[off + 3] = 255;
+    }
+    var t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, grid, grid, 0, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_2D, null);
     return t;
   }
@@ -344,7 +388,8 @@
     if (S.bounds) R.grid = glGrid(R, S);
     for (var k in S.textures) {
       var t = S.textures[k];
-      if (t.img) t.tex = glTexture(R, t.img);
+      if (t.img) t.tex = glTexture(R, t.img, !!t.pages);
+      if (t.pages) t.pageTex = glPageTable(R, t.pages);
     }
   }
   function glSkinUpload(S) {
@@ -369,9 +414,9 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(R.prog);
     gl.uniformMatrix4fv(L.uVP, false, camera(S, w, hgt).vp);
-    ['uTex', 'uTri', 'uDash', 'uRound', 'uFade'].forEach(function (u) { gl.uniform1f(L[u], 0); });
+    ['uTex', 'uTri', 'uPages', 'uDash', 'uRound', 'uFade'].forEach(function (u) { gl.uniform1f(L[u], 0); });
     gl.uniform2f(L.uOffset, 0, 0); gl.uniform2f(L.uPeriod, 1, 1); gl.uniform1f(L.uPointSize, 1);
-    gl.uniform1i(L.uSampler, 0);
+    gl.uniform1i(L.uSampler, 0); gl.uniform1i(L.uPageTable, 1);
     gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1); gl.vertexAttrib2f(2, 0, 0);
     function paint(color, alpha, unlit) { gl.uniform3fv(L.uColor, color); gl.uniform1f(L.uAlpha, alpha); gl.uniform1f(L.uUnlit, unlit ? 1 : 0); }
 
@@ -403,18 +448,28 @@
             gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
             gl.uniform1f(L.uTex, 1);
             gl.uniform1f(L.uTri, tri ? 1 : 0);
+            if (!tri && t.pages && t.pageTex) {
+              gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t.pageTex);
+              gl.uniform1f(L.uPages, 1);
+              gl.uniform1f(L.uPageGrid, t.pages.grid);
+              gl.uniform3f(L.uPageTile, t.pages.tile, t.pages.border, t.pages.core);
+              gl.uniform2f(L.uPageAtlas, t.pages.cols * t.pages.tile, t.pages.rows * t.pages.tile);
+            } else {
+              gl.uniform1f(L.uPages, 0);
+            }
             var per = tri ? periods(ov) : {x: 1, y: 1};
             gl.uniform2f(L.uPeriod, per.x, per.y);
             gl.uniform2f(L.uOffset, ov ? ov.offset[0] : 0, ov ? ov.offset[1] : 0);
             paint(col.solid, 1, false);
           } else {
-            gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform2f(L.uOffset, 0, 0);
+            gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
             paint(col.solid, 1, false);
           }
           gl.drawElements(gl.TRIANGLES, s.count, gl.UNSIGNED_INT, s.first * 4);
         }
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform2f(L.uOffset, 0, 0);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
         gl.disable(gl.POLYGON_OFFSET_FILL);
         if (S.view.wire && M.wvao) {
           gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -718,7 +773,7 @@
       (function (entry) {
         var id = S.ctx.request('inspect', {action: 'material_tex', args: {material: entry.name, size: TEX_SIZE}}, function (res) {
           S.texInFlight--;
-          if (res.ok && res.data && res.data.uri) loadImage(S, entry, res.data.uri);
+          if (res.ok && res.data && res.data.uri) loadImage(S, entry, res.data.uri, res.data.pages || null);
           else if (/virtual texture/i.test(res.error || '')) { S.previewQueue.push(entry); nextPreview(S); }
           else { entry.state = 'none'; entry.why = res.error || ''; S.ctx.refreshInspector(); }
           pumpTextures(S);
@@ -727,14 +782,18 @@
       })(entry);
     }
   }
-  function loadImage(S, entry, uri) {
+  function loadImage(S, entry, uri, pages) {
     entry.uri = uri;
+    entry.pages = pages || null;
     if (typeof Image === 'undefined') { entry.state = 'ok'; S.ctx.refreshInspector(); return; }
     var img = new Image();
     img.onload = function () {
       if (S.dead) return;
       entry.img = img; entry.state = 'ok';
-      if (S.gl) entry.tex = glTexture(S.gl, img);
+      if (S.gl) {
+        entry.tex = glTexture(S.gl, img, !!entry.pages);
+        entry.pageTex = entry.pages ? glPageTable(S.gl, entry.pages) : null;
+      }
       markDirty(S); S.ctx.refreshInspector();
     };
     img.onerror = function () { if (!S.dead) { entry.state = 'none'; S.ctx.refreshInspector(); } };

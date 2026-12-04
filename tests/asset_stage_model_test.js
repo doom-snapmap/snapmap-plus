@@ -538,6 +538,25 @@ assert(modalOpts && modalOpts.targetLabel === 'room.bmodel' && typeof modalOpts.
 modalOpts.onPick('textures/shop/floor');
 assert(ins('clear'), 'Clear button shown when override active');
 assert.equal(ins('try').textContent, 'Change...');
+
+/* Sparse .pages tile-atlas reply uploads the page-table texture and enables uPages in draw(). */
+glFactoryOn = true;
+drain();
+wb.show({type: 'module', path: 'maps/modules/palettes/mega_blessed/ind_dlc/room.bmodel', kind: 9, assetKind: 0x109, source: 'snapmap'});
+answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
+  joints: undefined, weights: undefined, related: [],
+  surfaces: [{name: 'surface 0', material: 'maps/modules/palettes/mega_blessed/mega.decl', first: 0, count: 3, hidden: false}]}));
+const ptexReq = requests('material_tex')[0];
+assert(ptexReq && JSON.parse(ptexReq.args).material === 'maps/modules/palettes/mega_blessed/mega.decl');
+glCalls.length = 0;
+answer(ptexReq, {
+  material: 'maps/modules/palettes/mega_blessed/mega.decl',
+  image: 'maps/modules/palettes/mega_blessed/mega.pages',
+  width: 128, height: 128, srcWidth: 245760, srcHeight: 245760,
+  uri: 'data:image/png;base64,iVBORw0KGgo=',
+  pages: {grid: 4, level: 1, cols: 1, rows: 1, tile: 128, border: 4, core: 120, cells: [1, 2]}
+});
+assert.equal(ctx.mdl.textures['maps/modules/palettes/mega_blessed/mega.decl'].pages.grid, 4);
 wb.unmount();
 
 console.log('asset_stage_model_test: OK');

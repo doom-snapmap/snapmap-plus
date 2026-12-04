@@ -39,11 +39,16 @@ int sh_imgpreview_produce_image(const char *name, unsigned long generation, cons
 char *sh_preview_take_request(unsigned long *generation, int *kind)
 { (void)generation; (void)kind; return NULL; }
 int sh_preview_publish(unsigned long generation, const unsigned char *rgba, unsigned w, unsigned h)
-{ (void)generation; (void)rgba; (void)w; (void)h; return SH_PREVIEW_FAILED; }
+{ (void)generation; (void)rgba; (void)w; (void)h; return SH_PREVIEW_PUBLISHED; }
+int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
+                              unsigned char **out_bytes, size_t *out_len)
+{ (void)kind; (void)name; (void)max_bytes; (void)rec; (void)out_bytes; (void)out_len; return SH_IMGPREVIEW_READ_MISSING; }
 /* The worker lends the exporter its virtual-texture reader once the atlas is open (asset_export.c). */
 #include "../src/backend/asset_export.h"
 static sh_export_vt_fn registered_vt_reader;
 void sh_asset_export_set_vt_reader(sh_export_vt_fn fn) { registered_vt_reader = fn; }
+static sh_pages_read_fn registered_pages_reader;
+void sh_asset_model_set_pages_reader(sh_pages_read_fn fn) { registered_pages_reader = fn; }
 
 #include "../src/backend/megapreview.c"
 
@@ -252,6 +257,113 @@ int main(int argc, char **argv)
         CHECK(megapreview_page_entry(s, 2, &off, &size) == 0);
         CHECK(megapreview_page_entry(s, 3, &off, &size) == 0);
         fclose(s->f); s->f = NULL;
+    }
+
+    /* Synthetic .pages v3 quadtree: 4x4 pages (numLevels=3, diskOffsetScale=5). */
+    {
+        char stem[128] = "";
+        static const char good_decl[] = "{\n\tlandPageFile \"maps/modules/palettes/mega_blessed/mega\"\n}\n";
+        static const char bad_decl[] = "{\n\tlandPageFile \"../escape\"\n}\n";
+        CHECK(sh_megapreview_decl_pages_stem(good_decl, sizeof good_decl - 1u, stem, sizeof stem) == 1);
+        CHECK(strcmp(stem, "maps/modules/palettes/mega_blessed/mega") == 0);
+        CHECK(sh_megapreview_decl_pages_stem(bad_decl, sizeof bad_decl - 1u, stem, sizeof stem) == 0);
+
+        /* Layout with diskOffsetScale = 8 (0x50 = 10*8; raw node 0x50028 = 40965*8 fits in u16). */
+        const unsigned sc = 8u;
+        const unsigned off_root = 0x50u;
+        const unsigned sz_comp  = 0x50u;     /* 0x28 node hdr + 0x28 payload = 80 = 10*8 */
+        const unsigned off_l1_0 = off_root + sz_comp;      /* 0xA0 */
+        const unsigned off_l1_3 = off_l1_0 + sz_comp;      /* 0xF0 */
+        const unsigned sz_raw   = 0x50028u;                /* 0x28 node hdr + 0x50000 raw = 40965*8 */
+        const unsigned off_l0_2 = off_l1_3 + sz_raw;       /* 0x50118 */
+        const unsigned total_sz = off_l0_2 + sz_comp;
+        unsigned char *pbuf = (unsigned char *)calloc(total_sz, 1);
+        CHECK(pbuf != NULL);
+        if (pbuf) {
+            put_u32(pbuf + 0x00, 0x77339906u);
+            put_u32(pbuf + 0x04, 3u);
+            put_u32(pbuf + 0x0C, 4u);
+            pbuf[0x14] = 3; /* numLevels = 3 */
+            put_u32(pbuf + 0x18, 21u);
+            put_u32(pbuf + 0x1C, sc);
+            put_u64(pbuf + 0x20, total_sz);
+            /* dummyRoot at 0x28 */
+            put_u32(pbuf + 0x28 + 0x00, 0xCABFED06u);
+            put_u32(pbuf + 0x28 + 0x08, off_root / sc);
+            pbuf[0x28 + 0x18] = (unsigned char)(sz_comp / sc);
+
+            /* L2 root (0,0) */
+            unsigned char *n = pbuf + off_root;
+            put_u32(n + 0x00, 0xCABFED06u); put_u32(n + 0x04, 4u);
+            put_u32(n + 0x08 + 0, off_l1_0 / sc);
+            put_u32(n + 0x08 + 12, off_l1_3 / sc);
+            n[0x18 + 0] = (unsigned char)(sz_comp / sc);
+            n[0x18 + 6] = (unsigned char)((sz_raw / sc) & 0xFF);
+            n[0x18 + 7] = (unsigned char)((sz_raw / sc) >> 8);
+            n[0x24] = 2;
+            n[0x28 + 4] = 0x12; n[0x28 + 5] = 0x34; /* big-endian u16 */
+
+            /* L1 (0,0) -> child[2] = L0(0,1) */
+            n = pbuf + off_l1_0;
+            put_u32(n + 0x00, 0xCABFED06u); put_u32(n + 0x04, 4u);
+            put_u32(n + 0x08 + 8, off_l0_2 / sc);
+            n[0x18 + 4] = (unsigned char)(sz_comp / sc);
+            n[0x24] = 1;
+            n[0x28 + 4] = 0xAA; n[0x28 + 5] = 0xBB;
+
+            /* L1 (1,1) raw uncompressed plane 0 filled with 0x77 */
+            n = pbuf + off_l1_3;
+            put_u32(n + 0x00, 0xCABFED06u); put_u32(n + 0x04, 1u);
+            n[0x20] = 1; n[0x22] = 1; n[0x24] = 1;
+            memset(n + 0x28, 0x77, 0x10000u);
+
+            /* L0 (0,1) compressed */
+            n = pbuf + off_l0_2;
+            put_u32(n + 0x00, 0xCABFED06u); put_u32(n + 0x04, 4u);
+            n[0x20] = 0; n[0x22] = 1; n[0x24] = 0;
+            n[0x28 + 4] = 0x55; n[0x28 + 5] = 0x66;
+
+            char ppath[MAX_PATH];
+            _snprintf_s(ppath, sizeof ppath, _TRUNCATE, "%s\\test_map.pages", tempDir);
+            CHECK(write_bytes(ppath, pbuf, total_sz));
+            free(pbuf);
+
+            g_decode = fake_decode;
+            g_atlas = 1;
+            sh_pages_info pi = {0, 0};
+            CHECK(megapreview_read_pages("test_map", 0, NULL, 0, 0, NULL, &pi) == 1);
+            CHECK(pi.pages_wide == 4u && pi.num_levels == 3u);
+
+            unsigned char *tiles = (unsigned char *)calloc(3, 128u * 128u * 4u);
+            CHECK(tiles != NULL);
+            if (tiles) {
+                /* 1) exact L0 (0,1) compressed, 2) missing L0 (0,0) -> ancestor L1 (0,0), 3) exact L1 (1,1) raw */
+                uint32_t pairs0[4] = { 0, 1,  0, 0 };
+                decoder_calls = 0;
+                CHECK(megapreview_read_pages("test_map", 0, pairs0, 2, 0, tiles, &pi) == 2);
+                CHECK(decoder_calls == 2);
+                CHECK(tiles[0] == 0xAB && tiles[3] == 0xFF);
+                /* Ancestor fallback also sets alpha 0xFF */
+                CHECK(tiles[128u * 128u * 4u + 3] == 0xFF);
+
+                uint32_t pair1[2] = { 1, 1 };
+                decoder_calls = 0;
+                CHECK(megapreview_read_pages("test_map", 1, pair1, 1, 0, tiles, &pi) == 1);
+                CHECK(decoder_calls == 0); /* raw format=1 skips Mega2PageDecode */
+                CHECK(tiles[0] == 0x77 && tiles[3] == 0xFF);
+                free(tiles);
+            }
+
+            AcquireSRWLockExclusive(&g_lock);
+            CHECK(megapreview_alloc_scratch() == 1);
+            CHECK(megapreview_produce_pages("maps/test/mega.decl", "test_map", 42) == SH_PREVIEW_PUBLISHED);
+            pages_close_all_locked();
+            megapreview_free_scratch();
+            ReleaseSRWLockExclusive(&g_lock);
+            g_decode = NULL;
+            g_atlas = 0;
+            CHECK(DeleteFileA(ppath) != 0);
+        }
     }
 
     cleanup_rects();

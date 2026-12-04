@@ -1907,12 +1907,342 @@ static void downscale(const unsigned char *src, unsigned sw, unsigned sh, unsign
 }
 
 #define VT_SENTENCE "This material's pixels live in the virtual texture, which this view reads through the material preview."
+#define MS_PAGES_MAX_TILES 256u
+#define MS_PAGES_MAX_GRID  1024u
+
+static sh_pages_read_fn g_pages_reader;
+
+void sh_asset_model_set_pages_reader(sh_pages_read_fn fn) { g_pages_reader = fn; }
 
 static int mem_has(const unsigned char *p, size_t n, const char *needle)
 {
     size_t k = strlen(needle);
     for (size_t i = 0; i + k <= n; ++i) if (_strnicmp((const char *)p + i, needle, k) == 0) return 1;
     return 0;
+}
+
+static int decl_pages_stem(const char *decl, size_t len, char *out, size_t cap)
+{
+    if (!decl || !len || !out || cap < 2) return 0;
+    size_t i = 0;
+    while (i < len) {
+        size_t s = i;
+        while (i < len && decl[i] != '\n') ++i;
+        size_t e = i;
+        if (i < len) ++i;
+        while (s < e && (decl[s] == ' ' || decl[s] == '\t')) ++s;
+        while (e > s && (decl[e - 1] == '\r' || decl[e - 1] == ' ' || decl[e - 1] == '\t')) --e;
+        if (e - s < 14 || (decl[s] == '/' && decl[s + 1] == '/')) continue;
+        if (_strnicmp(decl + s, "landPageFile", 12) != 0) continue;
+        size_t p = s + 12;
+        if (p >= e || (decl[p] != ' ' && decl[p] != '\t' && decl[p] != '=')) continue;
+        while (p < e && (decl[p] == ' ' || decl[p] == '\t' || decl[p] == '=')) ++p;
+        int quoted = 0;
+        if (p < e && decl[p] == '"') { quoted = 1; ++p; }
+        size_t v0 = p;
+        while (p < e) {
+            char c = decl[p];
+            if (quoted ? (c == '"') : (c == ' ' || c == '\t' || c == ';')) break;
+            ++p;
+        }
+        size_t vn = p - v0;
+        if (!vn || vn >= cap) return 0;
+        size_t n = 0;
+        for (size_t k = 0; k < vn; ++k) {
+            unsigned char c = (unsigned char)decl[v0 + k];
+            if (c < 0x20 || c == ':' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|') return 0;
+            char ch = (c == '\\') ? '/' : (char)c;
+            if (n == 0 && ch == '/') continue;
+            out[n++] = ch;
+        }
+        out[n] = 0;
+        if (n >= 6 && _stricmp(out + n - 6, ".pages") == 0) { n -= 6; out[n] = 0; }
+        if (!n) return 0;
+        for (size_t k = 0; k < n; ) {
+            size_t seg = k;
+            while (k < n && out[k] != '/') ++k;
+            if (k - seg == 2 && out[seg] == '.' && out[seg + 1] == '.') return 0;
+            if (k < n) ++k;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 0.999999f ? 0.999999f : v); }
+
+static int pages_cell_hits_tri(float x, float y, float ax, float ay, float bx, float by, float cx, float cy)
+{
+    float ex[3] = { bx - ax, cx - bx, ax - cx };
+    float ey[3] = { by - ay, cy - by, ay - cy };
+    float px[3] = { ax, bx, cx };
+    float py[3] = { ay, by, cy };
+    for (int k = 0; k < 3; ++k) {
+        float rx = (-ey[k] > 0.0f) ? (x + 1.0f) : x;
+        float ry = (ex[k] > 0.0f) ? (y + 1.0f) : y;
+        if (ex[k] * (ry - py[k]) - ey[k] * (rx - px[k]) < -1e-4f) return 0;
+    }
+    return 1;
+}
+
+static void pages_mark_mesh_uvs(const ms_mesh *m, const char *mat, unsigned grid, unsigned char *bits)
+{
+    if (!m || !m->uv || !m->idx || !grid || !bits) return;
+    for (uint32_t s = 0; s < m->ns; ++s) {
+        if (m->surf[s].hidden || !m->surf[s].count) continue;
+        if (_stricmp(m->surf[s].material, mat) != 0) continue;
+        uint32_t end = m->surf[s].first + m->surf[s].count;
+        if (end > m->ni) end = m->ni;
+        for (uint32_t i = m->surf[s].first; i + 2 < end; i += 3) {
+            uint32_t i0 = m->idx[i], i1 = m->idx[i + 1], i2 = m->idx[i + 2];
+            if (i0 >= m->nv || i1 >= m->nv || i2 >= m->nv) continue;
+            float ax = clamp01(m->uv[i0 * 2u]) * (float)grid, ay = clamp01(m->uv[i0 * 2u + 1u]) * (float)grid;
+            float bx = clamp01(m->uv[i1 * 2u]) * (float)grid, by = clamp01(m->uv[i1 * 2u + 1u]) * (float)grid;
+            float cx = clamp01(m->uv[i2 * 2u]) * (float)grid, cy = clamp01(m->uv[i2 * 2u + 1u]) * (float)grid;
+            float minx = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+            float maxx = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+            float miny = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+            float maxy = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+            unsigned x0 = (unsigned)minx, x1 = (unsigned)maxx;
+            unsigned y0 = (unsigned)miny, y1 = (unsigned)maxy;
+            if (x1 >= grid) x1 = grid - 1u;
+            if (y1 >= grid) y1 = grid - 1u;
+            if ((x1 - x0 + 1u) * (y1 - y0 + 1u) <= 16u) {
+                for (unsigned y = y0; y <= y1; ++y)
+                    for (unsigned x = x0; x <= x1; ++x) {
+                        size_t bit = (size_t)y * grid + x;
+                        bits[bit >> 3] |= (unsigned char)(1u << (bit & 7u));
+                    }
+            } else {
+                float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+                if (area < 0.0f) { float tx = bx; bx = cx; cx = tx; float ty = by; by = cy; cy = ty; }
+                for (unsigned y = y0; y <= y1; ++y)
+                    for (unsigned x = x0; x <= x1; ++x) {
+                        if (pages_cell_hits_tri((float)x, (float)y, ax, ay, bx, by, cx, cy)) {
+                            size_t bit = (size_t)y * grid + x;
+                            bits[bit >> 3] |= (unsigned char)(1u << (bit & 7u));
+                        }
+                    }
+            }
+        }
+    }
+}
+
+static unsigned pages_count_bits(const unsigned char *bits, unsigned grid)
+{
+    size_t total = (size_t)grid * grid;
+    size_t bytes = (total + 7u) >> 3;
+    unsigned n = 0;
+    for (size_t i = 0; i < bytes; ++i) {
+        unsigned char b = bits[i];
+        while (b) { b &= (unsigned char)(b - 1u); n++; }
+    }
+    return n;
+}
+
+static void pages_fold_bits(const unsigned char *src, unsigned grid, unsigned char *dst)
+{
+    unsigned half = grid >> 1;
+    memset(dst, 0, ((size_t)half * half + 7u) >> 3);
+    for (unsigned y = 0; y < grid; ++y) {
+        for (unsigned x = 0; x < grid; ++x) {
+            size_t sb = (size_t)y * grid + x;
+            if (src[sb >> 3] & (1u << (sb & 7u))) {
+                size_t db = (size_t)(y >> 1) * half + (x >> 1);
+                dst[db >> 3] |= (unsigned char)(1u << (db & 7u));
+            }
+        }
+    }
+}
+
+static void pages_downsample_tile_64(const unsigned char *src128, unsigned char *dst64)
+{
+    for (unsigned y = 0; y < 64u; ++y) {
+        for (unsigned x = 0; x < 64u; ++x) {
+            const unsigned char *p00 = src128 + (((size_t)y * 2u) * 128u + x * 2u) * 4u;
+            const unsigned char *p10 = p00 + 4u;
+            const unsigned char *p01 = p00 + 128u * 4u;
+            const unsigned char *p11 = p01 + 4u;
+            unsigned char *d = dst64 + ((size_t)y * 64u + x) * 4u;
+            for (int c = 0; c < 4; ++c)
+                d[c] = (unsigned char)(((unsigned)p00[c] + p10[c] + p01[c] + p11[c] + 2u) >> 2);
+        }
+    }
+}
+
+/* Build a sparse tile-atlas + page-table indirection payload for a unique virtual texture (.pages) surface
+ * of the current model/module. Returns 1 on success, 0 on failure (writing `why`). */
+static int model_pages_tex(const sh_asset_request *req, const char *mat, const char *stem,
+                           sh_text_buf *out, char *why, size_t why_cap)
+{
+    if (!g_pages_reader) return sh_asset_fail(why, why_cap, VT_SENTENCE);
+    sh_pages_info pinfo;
+    memset(&pinfo, 0, sizeof pinfo);
+    if (g_pages_reader(stem, 0, NULL, 0, 0, NULL, &pinfo) != 1 || !pinfo.pages_wide || !pinfo.num_levels)
+        return sh_asset_fail(why, why_cap, VT_SENTENCE);
+
+    /* Load the model's mesh (unclustered) so every triangle's UV footprint is captured cleanly. */
+    target t;
+    memset(&t, 0, sizeof t);
+    ms_mesh m;
+    memset(&m, 0, sizeof m);
+    unsigned char *mb = NULL;
+    size_t mn = 0;
+    int have_mesh = 0;
+    char ignore_why[SH_ASSETS_WHY_MAX] = "";
+    if (req->name && req->name[0] && resolve(req, &t, ignore_why, sizeof ignore_why)) {
+        if (strcmp(t.type, "model") == 0 || strcmp(t.type, "discreteAnimation") == 0) {
+            if (t.rec.usz && t.rec.usz <= SH_ASSETS_READ_MAX &&
+                read_kind(req->kind, t.rec.name, SH_ASSETS_READ_MAX, NULL, &mb, &mn)) {
+                if (mn >= 4 && memcmp(mb, "\x02\x02\x4d\x44", 4) == 0) have_mesh = decode_dmodel(mb, mn, &m, NULL) == 1;
+                else have_mesh = decode_bmodel(mb, mn, &m) == 1;
+            }
+        } else if (t.mesh[0]) {
+            if (read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, t.mesh, SH_ASSETS_READ_MAX, NULL, &mb, &mn))
+                have_mesh = decode_md6mesh(mb, mn, &m, t.have_def ? &t.def.hidden : NULL, 0, NULL, 0) == 1;
+        }
+    }
+    free(mb);
+    target_free(&t);
+
+    /* Start the occupancy bitset at L0 (or L1 if > 2048 wide) and fold coarsening until <= MS_PAGES_MAX_TILES
+     * and grid <= MS_PAGES_MAX_GRID. */
+    int level = 0;
+    unsigned grid = pinfo.pages_wide;
+    while (grid > 2048u && level + 1 < (int)pinfo.num_levels) { grid >>= 1; level++; }
+
+    unsigned char *bits = (unsigned char *)calloc(((size_t)grid * grid + 7u) >> 3, 1);
+    unsigned char *next_bits = NULL;
+    uint32_t *pairs = NULL;
+    unsigned char *raw_tiles = NULL, *atlas = NULL, *png = NULL;
+    size_t pl = 0;
+    int ok = 0;
+    if (!bits) { ms_free(&m); return sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); }
+
+    if (have_mesh) pages_mark_mesh_uvs(&m, mat, grid, bits);
+    ms_free(&m);
+
+    unsigned used = pages_count_bits(bits, grid);
+    if (!used) {
+        /* Fallback when no matching UVs were found: show the 2x2 root overview. */
+        level = pinfo.num_levels >= 2u ? (int)pinfo.num_levels - 2 : 0;
+        grid = pinfo.pages_wide >> level;
+        if (!grid || grid > 2u) { level = (int)pinfo.num_levels - 1; grid = 1u; }
+        memset(bits, 0, ((size_t)grid * grid + 7u) >> 3);
+        for (unsigned y = 0; y < grid; ++y)
+            for (unsigned x = 0; x < grid; ++x) {
+                size_t b = (size_t)y * grid + x;
+                bits[b >> 3] |= (unsigned char)(1u << (b & 7u));
+            }
+        used = grid * grid;
+    } else {
+        while (level + 1 < (int)pinfo.num_levels && (used > MS_PAGES_MAX_TILES || grid > MS_PAGES_MAX_GRID)) {
+            unsigned half = grid >> 1;
+            next_bits = (unsigned char *)calloc(((size_t)half * half + 7u) >> 3, 1);
+            if (!next_bits) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+            pages_fold_bits(bits, grid, next_bits);
+            free(bits);
+            bits = next_bits;
+            next_bits = NULL;
+            grid = half;
+            level++;
+            used = pages_count_bits(bits, grid);
+        }
+    }
+    if (!used || used > MS_PAGES_MAX_TILES) {
+        sh_asset_fail(why, why_cap, VT_SENTENCE);
+        goto done;
+    }
+
+    pairs = (uint32_t *)malloc((size_t)used * 2u * sizeof(uint32_t));
+    raw_tiles = (unsigned char *)malloc((size_t)used * 128u * 128u * 4u);
+    if (!pairs || !raw_tiles) {
+        sh_asset_fail(why, why_cap, "There was not enough memory to show this material.");
+        goto done;
+    }
+    unsigned k = 0;
+    for (unsigned y = 0; y < grid && k < used; ++y) {
+        for (unsigned x = 0; x < grid && k < used; ++x) {
+            size_t b = (size_t)y * grid + x;
+            if (bits[b >> 3] & (1u << (b & 7u))) {
+                pairs[k * 2u] = x;
+                pairs[k * 2u + 1u] = y;
+                k++;
+            }
+        }
+    }
+    used = k;
+
+    int decoded = g_pages_reader(stem, level, pairs, used, 0, raw_tiles, &pinfo);
+    if (decoded <= 0) {
+        sh_asset_fail(why, why_cap, VT_SENTENCE);
+        goto done;
+    }
+
+    unsigned tile_edge = (used <= 64u) ? 128u : 64u;
+    unsigned border = tile_edge / 32u;
+    unsigned core = tile_edge - border * 2u;
+    unsigned cols = 1u;
+    while (cols * cols < used) cols++;
+    unsigned rows = (used + cols - 1u) / cols;
+    unsigned aw = cols * tile_edge, ah = rows * tile_edge;
+
+    atlas = (unsigned char *)calloc((size_t)aw * ah, 4u);
+    if (!atlas) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+
+    unsigned char tile64[64u * 64u * 4u];
+    for (unsigned i = 0; i < used; ++i) {
+        unsigned tx = i % cols, ty = i / cols;
+        const unsigned char *src = raw_tiles + (size_t)i * 128u * 128u * 4u;
+        if (tile_edge == 64u) {
+            pages_downsample_tile_64(src, tile64);
+            src = tile64;
+        }
+        for (unsigned row = 0; row < tile_edge; ++row) {
+            memcpy(atlas + (((size_t)(ty * tile_edge + row) * aw) + (size_t)tx * tile_edge) * 4u,
+                   src + (size_t)row * tile_edge * 4u, (size_t)tile_edge * 4u);
+        }
+    }
+
+    png = sh_asset_png_encode(atlas, aw, ah, 4, &pl);
+    if (!png) { sh_asset_fail(why, why_cap, "There was not enough memory to show this material."); goto done; }
+
+    {
+        char img_label[300];
+        _snprintf_s(img_label, sizeof img_label, _TRUNCATE, "%s.pages", stem);
+        sh_text_append(out, "{", 1);
+        sh_asset_json_key(out, "material", 0); sh_asset_json_string(out, mat);
+        j_str(out, "image", img_label);
+        j_int(out, "width", aw); j_int(out, "height", ah);
+        j_int(out, "srcWidth", (long long)pinfo.pages_wide * 120ll);
+        j_int(out, "srcHeight", (long long)pinfo.pages_wide * 120ll);
+        j_key(out, "pages");
+        sh_text_append(out, "{", 1);
+        sh_asset_json_key(out, "grid", 0);
+        { char num[32]; _snprintf_s(num, sizeof num, _TRUNCATE, "%u", grid); sh_text_append_str(out, num); }
+        j_int(out, "level", level);
+        j_int(out, "cols", cols);
+        j_int(out, "rows", rows);
+        j_int(out, "tile", tile_edge);
+        j_int(out, "border", border);
+        j_int(out, "core", core);
+        j_key(out, "cells");
+        sh_text_append(out, "[", 1);
+        for (unsigned i = 0; i < used; ++i) {
+            char pair[32];
+            _snprintf_s(pair, sizeof pair, _TRUNCATE, "%s%u,%u", i ? "," : "", pairs[i * 2u], pairs[i * 2u + 1u]);
+            sh_text_append_str(out, pair);
+        }
+        sh_text_append(out, "]}", 2);
+        j_key(out, "uri"); sh_text_append_str(out, "\"data:image/png;base64,");
+        b64_raw(out, png, pl);
+        sh_text_append(out, "\"}", 2);
+        ok = 1;
+    }
+
+done:
+    free(bits); free(next_bits); free(pairs); free(raw_tiles); free(atlas); free(png);
+    return ok;
 }
 
 /* args: {"material": name, "size": n (16..512, default 256)}; a direct image name works too. */
@@ -1928,6 +2258,11 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
         return sh_asset_fail(why, why_cap, "Choose a material to show on the model.");
     sh_asset_arg_int(req, "size", 16, 512, &size);
     if (read_kind(SH_ASSET_MATERIAL, mat, SH_ASSETS_DECL_MAX, &rec, &txt, &tl)) {
+        char pages_stem[MS_NAME] = "";
+        if (decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem)) {
+            ok = model_pages_tex(req, mat, pages_stem, out, why, why_cap);
+            goto done;
+        }
         if (!decl_image((const char *)txt, tl, img, sizeof img)) {
             sh_asset_fail(why, why_cap, mem_has(txt, tl, "virtual") ? VT_SENTENCE : "This material names no image the viewer can read.");
             goto done;

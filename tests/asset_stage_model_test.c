@@ -8,6 +8,7 @@
 
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/asset_export.h"
 
 static int failures;
 
@@ -619,6 +620,21 @@ static void check_material_tex(void)
     sh_iface_text_free(out);
 }
 
+static int mock_pages_reader(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
+                             int plane, unsigned char *out_tiles, sh_pages_info *out_info)
+{
+    (void)plane;
+    if (!stem || strcmp(stem, "maps/modules/palettes/mega_blessed/mega") != 0) return 0;
+    if (out_info) { out_info->pages_wide = 2048u; out_info->num_levels = 12u; }
+    if (!px_py_pairs || !count) return 1;
+    if (level < 0 || level >= 12 || !out_tiles) return -1;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned char *dst = out_tiles + (size_t)i * 128u * 128u * 4u;
+        memset(dst, 0x80, 128u * 128u * 4u);
+    }
+    return (int)count;
+}
+
 /* ---- installed archives (read-only) ---- */
 static void check_installed(const char *doom)
 {
@@ -672,6 +688,19 @@ static void check_installed(const char *doom)
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_CLIPMODEL, "models/effects/misc/light_shaft_turbine.lwo", "mesh", NULL, &ok);
     CHECK(ok && json_int(out, "edgeCount") > 0);
+    sh_iface_text_free(out);
+
+    /* Sparse .pages tile-atlas builder against the real ind_big_blank_room_4x.bmodel + mega.decl. */
+    sh_asset_model_set_pages_reader(mock_pages_reader);
+    out = inspect(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/ind_dlc/ind_big_blank_room_4x.bmodel",
+                  "material_tex", "{\"material\":\"maps/modules/palettes/mega_blessed/mega.decl\"}", &ok);
+    sh_asset_model_set_pages_reader(NULL);
+    CHECK(ok && json_has(out, "\"pages\":{") && json_int(out, "grid") == 256 && json_int(out, "level") == 3 &&
+          json_int(out, "tile") == 64 && json_int(out, "border") == 2 && json_int(out, "core") == 60 &&
+          json_has(out, "data:image/png;base64,"));
+    printf("installed ind_big_blank_room_4x .pages atlas: %lldx%lld (L%lld, grid %lld, %zu bytes JSON)\n",
+           json_int(out, "width"), json_int(out, "height"), json_int(out, "level"), json_int(out, "grid"),
+           out ? strlen(out) : 0);
     sh_iface_text_free(out);
     out = inspect(SH_ASSET_MODULE, "maps/modules/palettes/mega_blessed/classic/classic_90.bmodel", "mesh", NULL, &ok);
     CHECK(ok && json_has(out, "\"collision\":\"maps/modules/classic/classic_90/_combo/world.bcm\""));

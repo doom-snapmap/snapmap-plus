@@ -134,6 +134,19 @@ int sh_asset_text_utf8(const unsigned char *p, size_t n, char **owned, const cha
 typedef int (*sh_export_vt_fn)(const char *material, unsigned max_edge, unsigned char **rgba, unsigned *w, unsigned *h);
 void sh_asset_export_set_vt_reader(sh_export_vt_fn fn);
 
+/* Sparse .pages v3 virtual-texture reader (megapreview.c registers it once Mega2PageDecode resolved):
+ * when `px_py_pairs == NULL`, queries header metadata into `out_info` (returns 1 when the .pages file opens as v3,
+ * 0 when absent/unreadable). Otherwise decodes `count` (px, py) pages at mip `level` (0 = finest) into `out_tiles`
+ * (each tile 128x128 RGBA8 including its 4px bilinear border; plane 0..4, 0 = albedo with alpha 0xFF) and returns
+ * the number of decoded tiles (>= 0), or -1 on error. */
+typedef struct sh_pages_info {
+    unsigned pages_wide;
+    unsigned num_levels;
+} sh_pages_info;
+typedef int (*sh_pages_read_fn)(const char *stem, int level, const uint32_t *px_py_pairs, unsigned count,
+                                int plane, unsigned char *out_tiles, sh_pages_info *out_info);
+void sh_asset_model_set_pages_reader(sh_pages_read_fn fn);
+
 /* ---- Path helpers (exposed for tests) ---- */
 
 /* A canonical archive name made safe as a relative Windows path under the export folder: '/' and '\\' separate
