@@ -2662,6 +2662,44 @@ int sh_weapon_ammo_clip_max_count(void *item, int native_max, void *inventory, i
     return native_max;
 }
 
+int sh_weapon_decode_level_stats_resize(const uint8_t *fn, const uint8_t **out_resize)
+{
+    int32_t rel;
+    if (!fn || !out_resize) return 0;
+    if (fn[SH_WEAP_LEVEL_STATS_RESIZE_OFF] != 0xE8u) return 0;
+    memcpy(&rel, fn + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 1, sizeof rel);
+    *out_resize = fn + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + rel;
+    return 1;
+}
+
+int sh_weapon_level_stats_prepare_grow(void *level_stats, const void *weapon_decl,
+                                       sh_weapon_stats_resize_fn resize_fn)
+{
+    uint8_t *ls = (uint8_t *)level_stats;
+    uint8_t *list;
+    int32_t num, size, i;
+    int16_t gran;
+    if (!ls || !weapon_decl || !resize_fn) return 0;
+    list = *(uint8_t **)(ls + 0x10u);
+    num  = *(int32_t *)(ls + 0x18u);
+    size = *(int32_t *)(ls + 0x1Cu);
+    if (num < 0 || size < 0 || num > SH_WEAP_LEVEL_STATS_MAX_CAP || size >= SH_WEAP_LEVEL_STATS_MAX_CAP)
+        return 0;
+    if (num > 0) {
+        if (!list) return 0;
+        for (i = 0; i < num; ++i) {
+            if (*(const void *const *)(list + (size_t)i * SH_WEAP_LEVEL_STATS_ENTRY_STRIDE) == weapon_decl)
+                return 0;
+        }
+    }
+    if (num < size) return 0;
+    if (ls[0x23u] == 1u) ls[0x23u] = 2u;
+    gran = *(int16_t *)(ls + 0x20u);
+    if (gran <= 1) *(int16_t *)(ls + 0x20u) = 16;
+    resize_fn(ls + 0x10u);
+    return (*(int32_t *)(ls + 0x1Cu) > num) ? 1 : 0;
+}
+
 /* ============================================================ engine side */
 #ifndef SH_SCRIPT_PURE
 
@@ -5255,6 +5293,44 @@ int sh_script_weapon_install_cook_duration(const uint8_t *module_base)
     if (!g_cook_length) return 0;
     if (hook_commit((void *)g_cook_length) == B2_PATCH_OK) return 1;
     if (hook_unpatch((void *)g_cook_length)) g_cook_length = NULL;
+    return 0;
+}
+
+typedef void *(*level_stats_find_or_add_fn)(void *level_stats, const void *weapon_decl);
+static level_stats_find_or_add_fn g_orig_level_stats_find_or_add;
+static sh_weapon_stats_resize_fn  g_fn_level_stats_resize;
+
+static void *detour_level_stats_find_or_add(void *level_stats, const void *weapon_decl)
+{
+    if (level_stats && weapon_decl && g_fn_level_stats_resize) {
+        __try {
+            (void)sh_weapon_level_stats_prepare_grow(level_stats, weapon_decl, g_fn_level_stats_resize);
+        } __except (av_only(GetExceptionCode())) { }
+    }
+    return g_orig_level_stats_find_or_add(level_stats, weapon_decl);
+}
+
+int sh_script_weapon_install_level_stats_growth(const uint8_t *module_base)
+{
+    sig_result r;
+    const uint8_t *resize_addr = NULL;
+    void *tramp;
+    if (g_orig_level_stats_find_or_add)
+        return hook_is_installed((void *)g_orig_level_stats_find_or_add);
+    if (!module_base) return 0;
+    if (sig_resolve_one(module_base, &SH_WEAPON_SIGNATURES[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD], &r) != SIG_OK || !r.addr)
+        return 0;
+    if (!sh_weapon_decode_level_stats_resize((const uint8_t *)r.addr, &resize_addr) || !resize_addr)
+        return 0;
+    g_fn_level_stats_resize = (sh_weapon_stats_resize_fn)resize_addr;
+    tramp = hook_prepare((void *)r.addr, (void *)detour_level_stats_find_or_add, SH_WEAP_LEVEL_STATS_STOLEN);
+    if (!tramp) return 0;
+    g_orig_level_stats_find_or_add = (level_stats_find_or_add_fn)tramp;
+    if (hook_commit(tramp) == B2_PATCH_OK) {
+        backend_log("SCRIPTS: weapon level-stats growth hook installed");
+        return 1;
+    }
+    if (hook_unpatch(tramp)) g_orig_level_stats_find_or_add = NULL;
     return 0;
 }
 

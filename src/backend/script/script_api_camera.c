@@ -308,7 +308,8 @@ typedef struct cam_hook_ctx {
     float fov;
     int drawviewer;
     float hands_axis[9];
-    int has_origin, has_axis, has_fov, has_drawviewer, has_hands_axis;
+    float hands_offset[3];
+    int has_origin, has_axis, has_fov, has_drawviewer, has_hands_axis, has_hands_offset;
 } cam_hook_ctx;
 
 static int push_cam(lua_State *L, void *raw)
@@ -364,6 +365,23 @@ static int consume_cam(lua_State *L, int base, int nret, void *raw)
         }
     }
     lua_pop(L, 1);
+    lua_getfield(L, base, "hands_offset");
+    if (lua_type(L, -1) == LUA_TTABLE) {
+        static const char *const names[] = { "x", "y", "z" };
+        float off[3];
+        int i;
+        for (i = 0; i < 3; ++i) {
+            lua_getfield(L, -1, names[i]);
+            off[i] = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        }
+        if (isfinite(off[0]) && isfinite(off[1]) && isfinite(off[2]) &&
+            fabsf(off[0]) <= 64.0f && fabsf(off[1]) <= 64.0f && fabsf(off[2]) <= 64.0f) {
+            memcpy(c->hands_offset, off, sizeof off);
+            c->has_hands_offset = 1;
+        }
+    }
+    lua_pop(L, 1);
     lua_getfield(L, base, "fov");
     if (lua_type(L, -1) == LUA_TNUMBER) {
         double f = lua_tonumber(L, -1);
@@ -410,6 +428,9 @@ static void capture_render_view(void *player, const void *rv)
 static sh_script_handle g_hands_owner;
 static uint32_t g_hands_axis_offset;
 static float g_hands_base[9], g_hands_applied[9];
+static sh_script_handle g_hands_trans_owner;
+static uint32_t g_hands_trans_offset;
+static float g_hands_trans_base[3], g_hands_trans_applied[3];
 
 static void restore_hands_axis(void)
 {
@@ -424,6 +445,42 @@ static void restore_hands_axis(void)
             } __except (av_only(GetExceptionCode())) { }
         }
     }
+    if (g_hands_trans_owner) {
+        uint8_t *p = sh_script_handle_entity(g_hands_trans_owner);
+        g_hands_trans_owner = 0;
+        if (p) {
+            __try {
+                void *trans = p + g_hands_trans_offset;
+                if (!memcmp(trans, g_hands_trans_applied, sizeof g_hands_trans_applied))
+                    memcpy(trans, g_hands_trans_base, sizeof g_hands_trans_base);
+            } __except (av_only(GetExceptionCode())) { }
+        }
+    }
+}
+
+static void apply_hands_offset(void *player, const cam_hook_ctx *ctx)
+{
+    float *base;
+    int k;
+    if (!g_hands_trans_offset) {
+        const sh_rf_host *host = sh_script_reflect_host();
+        sh_rf_field hands, trans;
+        if (!host || !sh_rf_find_field(host, "idPlayer", "hands", &hands) ||
+            !sh_rf_find_field(host, "idHands", "extraWorldTranslation", &trans) ||
+            trans.size != sizeof g_hands_trans_base || hands.size < trans.size || trans.offset > hands.size - trans.size)
+            return;
+        g_hands_trans_offset = hands.offset + trans.offset;
+    }
+    base = (float *)((uint8_t *)player + g_hands_trans_offset);
+    memcpy(g_hands_trans_base, base, sizeof g_hands_trans_base);
+    for (k = 0; k < 3; ++k) {
+        float w = ctx->axis[0 + k] * ctx->hands_offset[0]
+                + ctx->axis[3 + k] * ctx->hands_offset[1]
+                + ctx->axis[6 + k] * ctx->hands_offset[2];
+        g_hands_trans_applied[k] = g_hands_trans_base[k] + w;
+    }
+    memcpy(base, g_hands_trans_applied, sizeof g_hands_trans_applied);
+    g_hands_trans_owner = ctx->ply_h;
 }
 
 static void apply_hands_axis(void *player, const cam_hook_ctx *ctx)
@@ -477,6 +534,7 @@ static void *detour_calc_rv(void *player)
         if (sh_script_hook_dispatch(SH_SCRIPT_HOOK_CAMERA, push_cam, consume_cam, &ctx)) {
             __try {
                 if (ctx.has_hands_axis && !ctx.drawviewer) apply_hands_axis(player, &ctx);
+                if (ctx.has_hands_offset && !ctx.drawviewer) apply_hands_offset(player, &ctx);
                 if (ctx.has_origin) memcpy((uint8_t *)rv + SH_RV_ORIGIN_OFF, ctx.origin, sizeof ctx.origin);
                 if (ctx.has_axis)   memcpy((uint8_t *)rv + SH_RV_AXIS_OFF, ctx.axis, sizeof ctx.axis);
                 if (ctx.has_fov) {

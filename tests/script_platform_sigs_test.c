@@ -180,6 +180,16 @@ static void check_image(const char *path)
         tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_AMMO_GET_MAX_COUNT] + SH_WEAP_AMMO_MAX_CALL_OFF + 5 + d_call);
         CHECK(tgt_rva == (vk ? 0xEF3F60u : 0xEF33E0u));
     }
+    check_clean_detour(base, r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD], SH_WEAP_LEVEL_STATS_STOLEN, "LevelStatsFindOrAddWeapon");
+    if (r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD]) {
+        const uint8_t *entry = base + r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD];
+        int32_t d_call = 0;
+        uint32_t tgt_rva;
+        CHECK(entry[SH_WEAP_LEVEL_STATS_RESIZE_OFF] == 0xE8u);
+        memcpy(&d_call, entry + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 1, sizeof d_call);
+        tgt_rva = (uint32_t)(r_weap[SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD] + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + d_call);
+        CHECK(tgt_rva == (vk ? 0xCA7890u : 0xCA6F80u));
+    }
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_HUD_INTERNAL_UPDATE], SH_HUD_INTERNAL_UPDATE_STOLEN, "PlayerHudInternalUpdate");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_IS_IN_GAME_MENU], SH_HUD_IN_GAME_MENU_STOLEN,  "PlayerIsInGameMenuActive");
     check_clean_detour(base, r_hud[SH_HUD_SIG_PLAYER_SHOULD_SHOW_CURSOR], SH_HUD_SHOW_CURSOR_STOLEN, "PlayerShouldShowCursor");

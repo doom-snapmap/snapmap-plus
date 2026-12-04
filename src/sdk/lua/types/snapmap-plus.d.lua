@@ -193,6 +193,24 @@ function Entity:draw_ribbon_strip(knots, v, flipbook, view_offset) end
 ---@return string|nil reaction # the pain reaction name such as PAIN_FALTER, or nil when none is playing
 function Entity:pain() end
 
+---Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX.
+---Realm: server. Leaves behind: none.
+---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
+---@return boolean ok
+function Entity:start_fx(condition) end
+
+---Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX.
+---Realm: server. Leaves behind: none.
+---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
+---@return boolean ok
+function Entity:stop_fx(condition) end
+
+---Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity.
+---Realm: server. Leaves behind: none.
+---@param enable? boolean true starts the native EMP stun loop and FX, false stops it; default true
+---@return boolean ok
+function Entity:emp_stun(enable) end
+
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
 ---Realm: server. Leaves behind: none.
 ---@param other Entity the entity to look at; the sight line aims about 40 game units above its origin
@@ -1986,7 +2004,7 @@ function on.unhook(hook, key) end
 
 ---Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing.
 ---Realm: client. Handlers combine: exclusive.
----The handler may return table|nil: A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
+---The handler may return table|nil: A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, view: table): table|nil
 function on.camera(key, handler) end
@@ -2313,6 +2331,28 @@ function move_effect(effect, position, direction) end
 ---@return boolean ok
 function stop_effect(target, condition) end
 
+---Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer).
+---Realm: server. Leaves behind: none.
+---@param target Entity any entity (stock demon, player, or mod entity)
+---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
+---@return boolean ok
+function start_fx(target, condition) end
+
+---Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer).
+---Realm: server. Leaves behind: none.
+---@param target Entity any entity (stock demon, player, or mod entity)
+---@param condition string|integer FX_* condition name or non-negative fxCondition_t id
+---@return boolean ok
+function stop_fx(target, condition) end
+
+---Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead.
+---Realm: client. Leaves behind: hud.
+---@param ribbon string name of any loaded ribbon decl (e.g. bfg_beam_arc, arccannon, or a mod ribbon decl)
+---@param points Vec3[] 2 to 128 world-space points along the beam
+---@param color? Color default white; four channels each 0 to 1
+---@return boolean drawn
+function draw_beam(ribbon, points, color) end
+
 ---Makes stopped effects of this mod end at once instead of fading out.
 ---Realm: server. Leaves behind: entity.
 ---@param effect? string name of one of this mod's fx decls; default all of the mod's fx decls
@@ -2326,6 +2366,13 @@ function end_effects_at_once(effect) end
 ---@param channel? string any, voice, body, weapon or item; default any
 ---@return boolean started
 function sound(target, sound, channel) end
+
+---Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity.
+---Realm: server. Leaves behind: none.
+---@param target Entity the AI entity to electrocute or release
+---@param enable? boolean true starts the native EMP stun loop and FX, false stops it; default true
+---@return boolean ok
+function emp_stun(target, enable) end
 
 ---Lays one of this mod's environments over the level's own lighting on every player's view, replacing the mod's previous environment.
 ---Realm: server. Leaves behind: environment.

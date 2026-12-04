@@ -142,5 +142,8 @@ const sig_entry SH_WEAPON_SIGNATURES[] = {
     { "AmmoItemGetMaxCount",
       "40 56 48 83 EC 30 48 8B F1 E8 ?? ?? ?? ?? 48 85 C0",
       0xEF3D80u, 0xEF3200u },
+    { "LevelStatsFindOrAddWeapon",
+      "48 89 74 24 18 57 48 83 EC 20 48 8B F2 48 8B F9 48 85 D2",
+      0xCA70F0u, 0xCA67E0u },
     { NULL, NULL, 0, 0 }
 };

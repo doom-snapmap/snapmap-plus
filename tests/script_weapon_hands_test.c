@@ -96,6 +96,17 @@ static float g_dmg_last_dir[3];
 static int   g_trace_calls = 0;
 static float g_trace_last_from[3];
 static float g_trace_last_to[3];
+static int   g_emp_stun_calls = 0;
+static int   g_emp_stun_last_enable = -1;
+static void *g_emp_stun_last_ai = NULL;
+
+static int c_emp_stun(void *ai, int enable)
+{
+    g_emp_stun_calls++;
+    g_emp_stun_last_ai = ai;
+    g_emp_stun_last_enable = enable;
+    return 1;
+}
 
 static void *f_resolve(uint32_t id)
 {
@@ -1978,6 +1989,106 @@ static void run_zoom_timing_tests(void)
     CHECK(other.duration == 400);
 }
 
+static int g_fake_resize_calls = 0;
+static void fake_level_stats_resize(void *list_hdr)
+{
+    uint8_t *hdr = (uint8_t *)list_hdr;
+    int32_t size = *(int32_t *)(hdr + 0x0Cu);
+    int16_t gran = *(int16_t *)(hdr + 0x10u);
+    g_fake_resize_calls++;
+    if (hdr[0x13u] == 1u) return; /* fixed static refuses growth, matching engine Realloc */
+    if (hdr[0x13u] == 2u) hdr[0x13u] = 0u; /* inline-promotable flips to heap-owned */
+    *(int32_t *)(hdr + 0x0Cu) = size + (gran > 0 ? gran : 1);
+}
+
+static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
+{
+    uint8_t fake_ls[0x28];
+    uint8_t entries[20 * SH_WEAP_LEVEL_STATS_ENTRY_STRIDE];
+    const void *decl_a = (const void *)0x1111;
+    const void *decl_new = (const void *)0x2222;
+    int i;
+    memset(fake_ls, 0, sizeof fake_ls);
+    memset(entries, 0, sizeof entries);
+    for (i = 0; i < 20; ++i)
+        *(const void **)(entries + (size_t)i * SH_WEAP_LEVEL_STATS_ENTRY_STRIDE) = (const void *)(uintptr_t)(0x1000 + i);
+    *(const void **)(entries + 3 * SH_WEAP_LEVEL_STATS_ENTRY_STRIDE) = decl_a;
+
+    *(uint8_t **)(fake_ls + 0x10u) = entries;
+    *(int32_t *)(fake_ls + 0x18u) = 20;
+    *(int32_t *)(fake_ls + 0x1Cu) = 20;
+    *(int16_t *)(fake_ls + 0x20u) = 1;
+    fake_ls[0x23u] = 1u; /* fixed static */
+
+    /* Already-present weapon does not grow. */
+    g_fake_resize_calls = 0;
+    CHECK(!sh_weapon_level_stats_prepare_grow(fake_ls, decl_a, fake_level_stats_resize));
+    CHECK(g_fake_resize_calls == 0 && fake_ls[0x23u] == 1u);
+
+    /* Full 20-entry static list promotes listFlags 1 -> 2 -> 0 and grows by 16. */
+    CHECK(sh_weapon_level_stats_prepare_grow(fake_ls, decl_new, fake_level_stats_resize));
+    CHECK(g_fake_resize_calls == 1 && fake_ls[0x23u] == 0u);
+    CHECK(*(int32_t *)(fake_ls + 0x1Cu) == 36);
+    CHECK(*(int16_t *)(fake_ls + 0x20u) == 16);
+
+    /* Room available -> no resize. */
+    CHECK(!sh_weapon_level_stats_prepare_grow(fake_ls, decl_new, fake_level_stats_resize));
+    CHECK(g_fake_resize_calls == 1);
+
+    /* Post-Clear (0/0) list grows cleanly. */
+    *(uint8_t **)(fake_ls + 0x10u) = NULL;
+    *(int32_t *)(fake_ls + 0x18u) = 0;
+    *(int32_t *)(fake_ls + 0x1Cu) = 0;
+    CHECK(sh_weapon_level_stats_prepare_grow(fake_ls, decl_new, fake_level_stats_resize));
+    CHECK(g_fake_resize_calls == 2 && *(int32_t *)(fake_ls + 0x1Cu) == 16);
+
+    /* Cap at SH_WEAP_LEVEL_STATS_MAX_CAP stops growth. */
+    *(int32_t *)(fake_ls + 0x1Cu) = SH_WEAP_LEVEL_STATS_MAX_CAP;
+    CHECK(!sh_weapon_level_stats_prepare_grow(fake_ls, decl_new, fake_level_stats_resize));
+    CHECK(g_fake_resize_calls == 2);
+
+    /* Decode helper checks E8 relative call. */
+    {
+        uint8_t stub[SH_WEAP_LEVEL_STATS_RESIZE_OFF + 8];
+        const uint8_t *target = NULL;
+        int32_t rel = 0x703;
+        memset(stub, 0x90, sizeof stub);
+        stub[SH_WEAP_LEVEL_STATS_RESIZE_OFF] = 0xE8u;
+        memcpy(stub + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 1, &rel, sizeof rel);
+        CHECK(sh_weapon_decode_level_stats_resize(stub, &target));
+        CHECK(target == stub + SH_WEAP_LEVEL_STATS_RESIZE_OFF + 5 + rel);
+    }
+
+    /* emp_stun Lua API: works on AI, returns false on player. */
+    {
+        sh_script_mod_desc mod = { "weap_emp", "EMP Stun Test" };
+        g_emp_stun_calls = 0;
+        g_emp_stun_last_enable = -1;
+        g_emp_stun_last_ai = NULL;
+        init_fake_world();
+        g_src =
+            "api = 1\n"
+            "on.spawn('ai/imp', function(imp)\n"
+            "    local p = players()[1]\n"
+            "    assert(p and imp)\n"
+            "    assert(emp_stun(p, true) == false)\n"
+            "    assert(emp_stun(imp) == true)\n"
+            "    assert(imp:emp_stun(false) == true)\n"
+            "end)\n";
+        CHECK(sh_script_map_start(&mod, 1, src, 500, 0.0) == 1);
+        CHECK(sh_script_handles_add_named(0, 2, "mods/weap_emp/ai/imp", NULL) != 0);
+        sh_script_tick(1.0, 0.016);
+        if (sh_script_status("weap_emp") != SH_SCRIPT_RUNNING) {
+            char *sl = sh_script_stop_line_dup("weap_emp");
+            printf("FAIL weap_emp stop line: %s\n", sl ? sl : "(none)");
+            free(sl);
+        }
+        CHECK(sh_script_status("weap_emp") == SH_SCRIPT_RUNNING);
+        sh_script_map_end();
+        CHECK(g_emp_stun_calls == 2 && g_emp_stun_last_ai == &g_ents[1] && g_emp_stun_last_enable == 0);
+    }
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -2087,6 +2198,7 @@ int main(void)
 
     ceng.decl = c_decl;
     ceng.actor_damage_ex = c_actor_damage_ex;
+    ceng.emp_stun = c_emp_stun;
 
     sh_script_api_set_engine(&eng);
     sh_script_handles_set_resolver(f_resolve);
@@ -2143,6 +2255,7 @@ int main(void)
     run_zero_ammo_and_dead_swap_tests(&src);
     run_intro_override_and_give_opts_tests(&src);
     run_weapon_props_and_spin_tests(&src);
+    test_level_stats_growth_and_emp_stun(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

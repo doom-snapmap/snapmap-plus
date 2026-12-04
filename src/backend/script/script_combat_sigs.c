@@ -70,6 +70,15 @@ const sig_entry SH_COMBAT_SIGNATURES[] = {
     { "CombatProjCollide",
       "41 55 41 56 48 81 EC F8 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 80 00 00 00 83 B9 50",
       0xF35D00u, 0xF351C0u },
+    { "CombatAiEmpStunEnter",
+      "48 89 5C 24 08 57 48 83 EC 40 0F B6 FA 48 8B D9",
+      0x42F920u, 0x42EBC0u },
+    { "CombatAiEmpClearMem",
+      "4C 8B DC 57 48 83 EC 70 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 8B C0",
+      0x40FB30u, 0x40EED0u },
+    { "CombatAiEmpExit",
+      "48 89 5C 24 08 57 48 83 EC 30 80 B9 E1 AA 02 00 00",
+      0x40E5F0u, 0x40D990u },
     { NULL, NULL, 0, 0 }
 };
 

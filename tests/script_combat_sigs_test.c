@@ -133,6 +133,17 @@ static void check_image(const char *path)
               p[SH_COMBAT_COLLIDE_RIP_LOAD + 1] == 0x8B &&
               (p[SH_COMBAT_COLLIDE_RIP_LOAD + 2] & 0xC7) == 0x05);
     }
+    if (rva[SH_COMBAT_SIG_AI_EMP_STUN_ENTER]) {
+        const uint8_t *fn = base + rva[SH_COMBAT_SIG_AI_EMP_STUN_ENTER];
+        int32_t disp = 0;
+        uint32_t tgt;
+        CHECK(fn[SH_COMBAT_EMP_MEM_KEY_LEA] == 0x48 &&
+              fn[SH_COMBAT_EMP_MEM_KEY_LEA + 1] == 0x8D &&
+              fn[SH_COMBAT_EMP_MEM_KEY_LEA + 2] == 0x15);
+        memcpy(&disp, fn + SH_COMBAT_EMP_MEM_KEY_LEA + 3, sizeof disp);
+        tgt = (uint32_t)(rva[SH_COMBAT_SIG_AI_EMP_STUN_ENTER] + SH_COMBAT_EMP_MEM_KEY_LEA + 7 + disp);
+        CHECK(tgt == (vk ? 0x5B648E0u : 0x4469F60u));
+    }
 
     /* the FX manager's stop of one action: its window, the fields it reads and its fade branch */
     if (rva[SH_COMBAT_SIG_FX_ACTION_STOP]) {

@@ -129,6 +129,12 @@ typedef struct sh_script_combat_engine {
     /* Extended actor damage with per-hit temporary idDamageParms overrides (zero stock decl mutation). */
     int (*actor_damage_ex)(void *victim, void *decl, void *inflictor, void *attacker,
                            const float dir[3], const sh_script_damage_hit *hit);
+    /* Start or stop the native EMP/plasma electrocution stun loop and visual FX on an AI actor. */
+    int (*emp_stun)(void *ai, int enable);
+    /* Draw a 3D world-space beam/polyline this frame using any loaded idDeclRibbon2 (zero entity cost). */
+    int (*draw_beam)(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4]);
+    /* Release cached standalone ribbon instances on map teardown. */
+    void (*beam_reset)(void);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);
@@ -254,6 +260,9 @@ enum sh_combat_sig {
     SH_COMBAT_SIG_AI_DAMAGE_BODY,    /* idAI2::Damage body (pre-calculate entry): detoured */
     SH_COMBAT_SIG_RESOLVE_BASE_DAMAGE, /* ResolveBaseDamageDecl (SnapMap/MP aiThreatOverrideDamageDecl +0x670) */
     SH_COMBAT_SIG_PROJECTILE_COLLIDE,/* idProjectile::Collide: detoured (RIP-load at +0x0B) */
+    SH_COMBAT_SIG_AI_EMP_STUN_ENTER, /* idAI2 EMP stun enter helper (sets stun temp-memory and enters stun_loop) */
+    SH_COMBAT_SIG_AI_EMP_CLEAR_MEM,  /* idAI2 EMP temp-memory clear helper */
+    SH_COMBAT_SIG_AI_EMP_EXIT,       /* idAI2 EMP stun exit helper */
     SH_COMBAT_SIG_COUNT
 };
 extern const sig_entry SH_COMBAT_SIGNATURES[];
@@ -343,6 +352,8 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_TRACE_BODY_ID   0x074u   /* trace_t: int32 hit body id */
 #define SH_COMBAT_ENT_NAME        0x388u   /* idEntity: name char* */
 #define SH_COMBAT_DECL_NAME       0x008u   /* idDecl: name char* */
+#define SH_COMBAT_EMP_MEM_KEY_LEA 0x08Bu   /* offset of LEA RDX, [rip+disp32] inside CombatAiEmpStunEnter */
+#define SH_COMBAT_ACTOR_IS_DEAD   0x6C8u   /* idActor vtable: IsDead() */
 
 /* Where a ray from `o` along the unit direction `d` enters and leaves a box
  * (center `c`, axis rows forward, left, up, half sizes `h`): 1 with both

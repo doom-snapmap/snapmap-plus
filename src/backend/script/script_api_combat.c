@@ -323,6 +323,7 @@ void sh_script_combat_reset(void)
     g_fire_owner = 0;
     g_fire_id = SH_SCRIPT_SPAWN_ID_NONE;
     ReleaseSRWLockExclusive(&g_rec_lock);
+    if (CE(beam_reset)) g_ce.beam_reset();
     sh_fx_hard_reset();
     sh_script_handles_on_gone(rec_gone);
 }
@@ -583,14 +584,19 @@ static void *check_decl(lua_State *L, int arg, const char *call, const char *typ
     return decl;
 }
 
-/* The entity that deals the damage: one of the mod's own, or the world when
- * none is given. NULL when it cannot be had (removed, or no world). */
+/* The entity that deals the damage: one of the mod's own, any alive player
+ * (for weapon mod scripts crediting kills/damage to the shooter), or the world
+ * when none is given. NULL when it cannot be had (removed, or no world). */
 static void *opt_attacker(lua_State *L, int arg, const char *call)
 {
+    void *ent;
     if (lua_isnoneornil(L, arg)) return CE(world) ? g_ce.world() : NULL;
     if (!luaL_testudata(L, arg, "entity"))
         sh_script_refuse(L, "\"%s\" needs the attacker as an entity, got %s", call,
                          lua_type(L, arg) == LUA_TSTRING ? "text" : luaL_typename(L, arg));
+    ent = sh_script_api_entity(L, arg, call, NULL);
+    if (!ent) return NULL;
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) return ent;
     return sh_script_api_owned(L, arg, call, "attack with", NULL);
 }
 
@@ -1084,7 +1090,7 @@ static int play_sdk_effect(lua_State *L, const char *emitter)
     void *master = NULL;
     const char *joint = NULL;
     if (at_entity) {
-        master = sh_script_api_owned(L, 2, "play_effect", "play an effect on", NULL);
+        master = sh_script_api_entity(L, 2, "play_effect", NULL);
         if (!master || !e || !e->origin || !e->origin(master, pos)) { lua_pushnil(L); return 1; }
         if (lua_type(L, 3) == LUA_TSTRING) { joint = lua_tostring(L, 3); opt = 4; }
         else opt = 3;
@@ -1188,6 +1194,33 @@ static int l_fx(lua_State *L)
                     return r;
                 }
             }
+        }
+        if (luaL_testudata(L, 2, "entity")) {
+            const sh_script_engine *e = eng();
+            void *master = sh_script_api_entity(L, 2, "play_effect", NULL);
+            const char *joint = lua_type(L, 3) == LUA_TSTRING ? lua_tostring(L, 3) : NULL;
+            if (!master || !e || !e->origin || !e->origin(master, pos)) { lua_pushnil(L); return 1; }
+            lua_settop(L, 3);
+            call_spawn(L, 1, pos, 0.0);
+            if (lua_isnil(L, -1)) return 1;
+            {
+                void *fx = sh_script_api_entity(L, lua_gettop(L), "play_effect", NULL);
+                if (fx) {
+                    sh_script_earg a[4];
+                    if (joint) {
+                        a[0] = sh_script_earg_entity(master);
+                        a[1] = sh_script_earg_text('s', "");
+                        a[2] = sh_script_earg_text('s', joint);
+                        a[3] = sh_script_earg_int(0);
+                        (void)sh_script_api_event(fx, "bindToJoint", a, 4, NULL);
+                    } else {
+                        a[0] = sh_script_earg_entity(master);
+                        (void)sh_script_api_event(fx, "bind", a, 1, NULL);
+                    }
+                }
+            }
+            effects_mark(L, lua_gettop(L));
+            return 1;
         }
         sh_script_api_check_vec(L, 2, "play_effect", "where to show the effect", pos);
         have_dir = sh_script_api_opt_vec(L, 3, "play_effect", "the direction the effect faces", dir);
@@ -1542,6 +1575,91 @@ static int l_pain(lua_State *L)
     if (r <= SH_COMBAT_PAIN_NONE || !sh_script_combat_pain_name(r)) return nil1(L);
     lua_pushstring(L, sh_script_combat_pain_name(r));
     return 1;
+}
+
+/* start_fx(entity, condition) / entity:start_fx(condition) -> boolean
+ * Works on any alive entity (stock or mod) via virtual idEntity::StartFX (vtable slot 57).
+ * Accepts an FX_* condition name string or non-negative integer fxCondition_t id. */
+static int fx_condition_arg(lua_State *L, int arg, const char *call)
+{
+    if (lua_type(L, arg) == LUA_TNUMBER) {
+        lua_Integer v = luaL_checkinteger(L, arg);
+        if (v < 0 || v >= 1024)
+            sh_script_refuse(L, "\"%s\" needs an fx condition id between 0 and 1023", call);
+        return (int)v;
+    }
+    return fx_condition(L, arg, call);
+}
+
+static int l_start_fx(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "start_fx", NULL);
+    int cond = fx_condition_arg(L, 2, "start_fx");
+    return bool1(L, ent && cond >= 0 && CE(start_fx) && g_ce.start_fx(ent, cond));
+}
+
+static int l_stop_fx(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "stop_fx", NULL);
+    int cond = fx_condition_arg(L, 2, "stop_fx");
+    return bool1(L, ent && cond >= 0 && CE(stop_fx) && g_ce.stop_fx(ent, cond));
+}
+
+/* draw_beam(ribbon_decl, points, [rgba]) -> boolean
+ * Zero-entity standalone 3D beam rendered via idRibbon2 using any loaded ribbon decl. */
+static int l_draw_beam(lua_State *L)
+{
+    const sh_script_engine *engine = eng();
+    const char *name = sh_script_api_check_text(L, 1, "draw_beam", "the ribbon decl name", SH_SCRIPT_TEXT_ANY);
+    void *decl = NULL;
+    float points[128][3], rgba[4] = {1, 1, 1, 1};
+    size_t i, n;
+    int now;
+    luaL_checktype(L, 2, LUA_TTABLE);
+    n = lua_rawlen(L, 2);
+    if (n < 2 || n > 128) return sh_script_refuse(L, "draw_beam needs between 2 and 128 points");
+    for (i = 0; i < n; i++) {
+        lua_rawgeti(L, 2, (lua_Integer)(i + 1));
+        sh_script_api_check_vec(L, -1, "draw_beam", "a point on the beam", points[i]);
+        lua_pop(L, 1);
+        if (!isfinite(points[i][0]) || !isfinite(points[i][1]) || !isfinite(points[i][2]))
+            return sh_script_refuse(L, "draw_beam needs finite point coordinates");
+    }
+    if (!lua_isnoneornil(L, 3)) {
+        luaL_checktype(L, 3, LUA_TTABLE);
+        for (i = 0; i < 4; i++) {
+            lua_rawgeti(L, 3, (lua_Integer)(i + 1));
+            rgba[i] = (float)luaL_checknumber(L, -1);
+            lua_pop(L, 1);
+            if (!isfinite(rgba[i]) || rgba[i] < 0 || rgba[i] > 1)
+                return sh_script_refuse(L, "draw_beam needs four colour channels between zero and one");
+        }
+    }
+    if (!CE(decl) || !CE(draw_beam) || !engine || !engine->game_time_ms || !engine->game_time_ms(&now))
+        return bool1(L, 0);
+    decl = g_ce.decl("ribbon", name);
+    if (!decl && strncmp(name, "mods/", 5) != 0) {
+        char *salted = sh_textf("mods/%s/%s", sh_script_salt(L), name);
+        if (salted) {
+            decl = g_ce.decl("ribbon", salted);
+            free(salted);
+        }
+    }
+    return bool1(L, decl && g_ce.draw_beam(decl, now, points, n, rgba));
+}
+
+/* emp_stun(target, [enable]) / target:emp_stun([enable]) -> boolean */
+static int l_emp_stun(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "emp_stun", NULL);
+    int enable = 1;
+    if (!lua_isnoneornil(L, 2)) {
+        if (!lua_isboolean(L, 2))
+            return sh_script_refuse(L, "\"emp_stun\" needs true or false for enable");
+        enable = lua_toboolean(L, 2);
+    }
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_AI || !CE(emp_stun)) return bool1(L, 0);
+    return bool1(L, g_ce.emp_stun(ent, enable));
 }
 
 /* ai:can_see_from(other, tag or joint) */
@@ -1922,6 +2040,9 @@ typedef void *(*find_decl_fn)(void *manager, const char *name, unsigned char mak
 typedef void  (*ent_fx_fn)(void *entity, int condition, int extra_condition);
 typedef void  (*actor_damage_fn)(void *actor, void *inflictor, void *attacker, void *parms, float scale,
                                   const float *dir, void *hit);
+typedef void  (*ai_emp_enter_fn)(void *ai, unsigned char enter);
+typedef void *(*ai_emp_clear_mem_fn)(void *ai, void *scratch, const void *mem_key);
+typedef void *(*ai_emp_exit_fn)(void *ai, void *scratch);
 
 static const uint8_t *g_base;
 static size_t        g_text_lo, g_text_hi;   /* the image's executable range, RVAs */
@@ -1929,6 +2050,22 @@ static radius_fn     g_radius;
 static ent_fx_fn     g_ent_start_fx, g_ent_stop_fx;   /* idEntity StartFX / StopFX */
 static actor_damage_fn g_player_damage;               /* idPlayer::Damage */
 static actor_damage_fn g_ai_damage;                   /* idAI2's Damage (its vtable slot's function) */
+static ai_emp_enter_fn     g_emp_enter;
+static ai_emp_clear_mem_fn g_emp_clear_mem;
+static ai_emp_exit_fn      g_emp_exit;
+static const void *const  *g_emp_mem_key;
+static int                 g_fx_plasma_stun = -1;
+static int                 g_fx_bfg_stun = -1;
+
+#define SH_BEAM_POOL_MAX 32
+typedef struct sh_beam_slot {
+    void    *decl;
+    void    *gm;
+    int      last_ms;
+    uint8_t  rib[40];   /* idRibbon2 (0x28 bytes, identical VK & GL) */
+} sh_beam_slot;
+static sh_beam_slot g_beam_pool[SH_BEAM_POOL_MAX];
+static int          g_beam_pool_n;
 static const uint8_t *g_decl_anchor;
 static void         *g_decl_register;
 static type_fn       g_decl_type;
@@ -2275,16 +2412,157 @@ static void *c_world(void)
 static int c_start_fx(void *ent, int condition)
 {
     int ok = 0;
-    if (!ent || !g_ent_start_fx) return 0;
-    __try { g_ent_start_fx(ent, condition, 0); ok = 1; } __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (!ent || condition < 0) return 0;
+    __try {
+        void **vt = *(void ***)ent;
+        ent_fx_fn fn = (vt && in_text(vt[57])) ? (ent_fx_fn)vt[57] : g_ent_start_fx;
+        if (fn) {
+            fn(ent, condition, 0);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
 }
 
 static int c_stop_fx(void *ent, int condition)
 {
     int ok = 0;
-    if (!ent || !g_ent_stop_fx) return 0;
-    __try { g_ent_stop_fx(ent, condition, 0); ok = 1; } __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (!ent || condition < 0) return 0;
+    __try {
+        void **vt = *(void ***)ent;
+        ent_fx_fn fn = (vt && in_text(vt[58])) ? (ent_fx_fn)vt[58] : g_ent_stop_fx;
+        if (fn) {
+            fn(ent, condition, 0);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static void c_beam_reset(void)
+{
+    typedef void (*shutdown_fn)(void *);
+    uint32_t shut_rva = SH_RVA(0x17172E0u, 0x1717D40u);
+    int i;
+    if (g_base && shut_rva) {
+        shutdown_fn shut = (shutdown_fn)(g_base + shut_rva);
+        for (i = 0; i < g_beam_pool_n; i++) {
+            __try { shut(g_beam_pool[i].rib); } __except (av_only(GetExceptionCode())) {}
+        }
+    }
+    memset(g_beam_pool, 0, sizeof g_beam_pool);
+    g_beam_pool_n = 0;
+}
+
+static int c_draw_beam(void *decl, int time_ms, const float (*points)[3], size_t count, const float rgba[4])
+{
+    typedef void (*init_fn)(void *, void *, void *, void *);
+    typedef void (*shutdown_fn)(void *);
+    typedef void (*release_fn)(void *);
+    typedef void (*begin_fn)(void *, int, const float *);
+    typedef void (*build_fn)(void *, int, const float *);
+    static const float identity[9] = {1,0,0, 0,1,0, 0,0,1}, zero[3] = {0,0,0};
+    uint32_t init_rva    = SH_RVA(0x1717900u, 0x1718360u);
+    uint32_t shut_rva    = SH_RVA(0x17172E0u, 0x1717D40u);
+    uint32_t release_rva = SH_RVA(0x1717C30u, 0x1718690u);
+    uint32_t begin_rva   = SH_RVA(0x1717BD0u, 0x1718630u);
+    uint32_t add_rva     = SH_RVA(0x1717C70u, 0x17186D0u);
+    uint32_t build_rva   = SH_RVA(0x1717C40u, 0x17186A0u);
+    void *gm = sh_entity_gamemgr();
+    void *render_model = NULL, *model_mgr = NULL;
+    sh_beam_slot *slot = NULL;
+    int i, ok = 0;
+    if (!g_base || !decl || !gm || !init_rva || !release_rva || !begin_rva || !add_rva || !build_rva)
+        return 0;
+    /* If the game manager pointer changed across a map transition, discard stale idRibbon2 handles. */
+    if (g_beam_pool_n > 0 && g_beam_pool[0].gm != gm) {
+        memset(g_beam_pool, 0, sizeof g_beam_pool);
+        g_beam_pool_n = 0;
+    }
+    __try {
+        render_model = read_ptr(gm, 0xB4C38u);
+        model_mgr = (uint8_t *)gm + 0xB9A70u;
+        if (!render_model) return 0;
+        /* Pick a slot matching decl that has not yet been used this frame so multiple beams
+         * of the same decl can coexist in one frame without clobbering each other. */
+        for (i = 0; i < g_beam_pool_n; i++) {
+            if (g_beam_pool[i].decl == decl && g_beam_pool[i].last_ms != time_ms) {
+                slot = &g_beam_pool[i];
+                break;
+            }
+        }
+        if (!slot && g_beam_pool_n < SH_BEAM_POOL_MAX) {
+            slot = &g_beam_pool[g_beam_pool_n++];
+            memset(slot, 0, sizeof *slot);
+            slot->decl = decl;
+            slot->gm = gm;
+            slot->last_ms = -1;
+            ((init_fn)(g_base + init_rva))(slot->rib, decl, render_model, model_mgr);
+        }
+        if (!slot) {
+            /* Pool full: recycle the oldest slot (re-initializing if its decl differs). */
+            sh_beam_slot *oldest = &g_beam_pool[0];
+            for (i = 1; i < g_beam_pool_n; i++) {
+                if (g_beam_pool[i].last_ms < oldest->last_ms) oldest = &g_beam_pool[i];
+            }
+            slot = oldest;
+            if (slot->decl != decl) {
+                if (shut_rva) ((shutdown_fn)(g_base + shut_rva))(slot->rib);
+                memset(slot, 0, sizeof *slot);
+                slot->decl = decl;
+                slot->gm = gm;
+                ((init_fn)(g_base + init_rva))(slot->rib, decl, render_model, model_mgr);
+            }
+        }
+        if (!read_ptr(slot->rib, 8) || !read_ptr(slot->rib, 16)) return 0;
+        int before = sh_ribbon_beam_count(render_model);
+        if (before < 0 || before >= 64) return 0;
+        ((release_fn)(g_base + release_rva))(slot->rib);
+        ((begin_fn)(g_base + begin_rva))(slot->rib, time_ms, points[0]);
+        void *instance = read_ptr(slot->rib, 0);
+        if (!instance) return 0;
+        sh_ribbon_submit_points(slot->rib, instance, time_ms, points, count, identity, zero, rgba,
+                                (sh_ribbon_add_point_fn)(g_base + add_rva));
+        ((build_fn)(g_base + build_rva))(slot->rib, time_ms, identity);
+        slot->last_ms = time_ms;
+        ok = sh_ribbon_segment_count(render_model, before) > 0;
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    return ok;
+}
+
+static int c_emp_stun(void *ai, int enable)
+{
+    typedef unsigned char (*is_dead_fn)(void *);
+    int ok = 0;
+    if (!ai || !g_emp_enter) return 0;
+    __try {
+        void **vt = *(void ***)ai;
+        is_dead_fn is_dead = vt ? (is_dead_fn)vt[SH_COMBAT_ACTOR_IS_DEAD / sizeof(void *)] : NULL;
+        unsigned char dead = is_dead ? is_dead(ai) : 0;
+        if (enable) {
+            int pain = *(const int *)((const uint8_t *)ai + SH_COMBAT_AI_PAIN);
+            if (dead) return 0;
+            if (g_fx_plasma_stun >= 0) c_start_fx(ai, g_fx_plasma_stun);
+            if (g_fx_bfg_stun >= 0) c_start_fx(ai, g_fx_bfg_stun);
+            /* Match idProjectile_BfgArc: preserve active glory-kill stagger instead of overriding it. */
+            if (pain == 9 || pain == 10) {
+                *(int *)((uint8_t *)ai + 0x50A4) += 1500;
+                *(int *)((uint8_t *)ai + 0x50A8) += 1500;
+            } else {
+                *((uint8_t *)ai + 0x2A9F4) = 1;
+                g_emp_enter(ai, 1);
+            }
+            ok = 1;
+        } else {
+            uint64_t tmp1 = 0, tmp2 = 0;
+            if (g_fx_plasma_stun >= 0) c_stop_fx(ai, g_fx_plasma_stun);
+            if (g_fx_bfg_stun >= 0) c_stop_fx(ai, g_fx_bfg_stun);
+            *((uint8_t *)ai + 0x2A9F4) = 0;
+            if (g_emp_clear_mem && g_emp_mem_key) g_emp_clear_mem(ai, &tmp1, *g_emp_mem_key);
+            if (!dead && g_emp_exit) g_emp_exit(ai, &tmp2);
+            ok = 1;
+        }
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
     return ok;
 }
 
@@ -2450,7 +2728,7 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     static const sh_script_combat_engine engine = {
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
         c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, c_draw_ribbon, c_twitch_weight,
-        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex
+        c_draw_ribbon_strip, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -2491,6 +2769,20 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_fx_request_target = (fx_action_request_fn)r.addr;   /* without it sound requests stay the game's */
     if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_MODEL_VECTOR], &r) == SIG_OK)
         g_fx_model_vector = (void (*)(void *, void *, const float *))r.addr;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_STUN_ENTER], &r) == SIG_OK) {
+        const uint8_t *fn = (const uint8_t *)r.addr;
+        g_emp_enter = (ai_emp_enter_fn)fn;
+        if (fn[SH_COMBAT_EMP_MEM_KEY_LEA] == 0x48u && fn[SH_COMBAT_EMP_MEM_KEY_LEA + 1] == 0x8Du &&
+            fn[SH_COMBAT_EMP_MEM_KEY_LEA + 2] == 0x15u) {
+            int32_t disp = 0;
+            memcpy(&disp, fn + SH_COMBAT_EMP_MEM_KEY_LEA + 3, sizeof disp);
+            g_emp_mem_key = (const void *const *)(fn + SH_COMBAT_EMP_MEM_KEY_LEA + 7 + disp);
+        }
+    }
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_CLEAR_MEM], &r) == SIG_OK)
+        g_emp_clear_mem = (ai_emp_clear_mem_fn)r.addr;
+    if (sig_resolve_one(module_base, &SH_COMBAT_SIGNATURES[SH_COMBAT_SIG_AI_EMP_EXIT], &r) == SIG_OK)
+        g_emp_exit = (ai_emp_exit_fn)r.addr;
     g_decl_anchor = (const uint8_t *)clean(results, count, "DeclRegistryAnchor");
     g_decl_register = clean(results, count, "DeclRegisterFile");
     g_decl_type = (type_fn)clean(results, count, "DeclTypeByName");
@@ -2515,6 +2807,9 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_fx_count = 0;
         combat_off("the game's effect conditions were not found in this executable, so play_effect(e, condition) refuses "
                    "every condition");
+    } else {
+        g_fx_plasma_stun = c_fx_condition("FX_PLASMA_STUN");
+        g_fx_bfg_stun = c_fx_condition("FX_BFG_STUN");
     }
     sh_script_combat_set_engine(&engine);
     if (!g_fx_model_vector || !fx_request_hook())

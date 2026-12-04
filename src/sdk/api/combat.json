@@ -111,6 +111,43 @@
       "doc": "Stops an effect condition on an entity, or removes an effect entity spawned at a position."
     },
     {
+      "name": "start_fx", "form": "global", "c": "l_start_fx",
+      "args": [
+        { "name": "target", "type": "entity", "doc": "any entity (stock demon, player, or mod entity)" },
+        { "name": "condition", "type": "string|integer", "doc": "FX_* condition name or non-negative fxCondition_t id" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer)."
+    },
+    {
+      "name": "stop_fx", "form": "global", "c": "l_stop_fx",
+      "args": [
+        { "name": "target", "type": "entity", "doc": "any entity (stock demon, player, or mod entity)" },
+        { "name": "condition", "type": "string|integer", "doc": "FX_* condition name or non-negative fxCondition_t id" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer)."
+    },
+    {
+      "name": "draw_beam", "form": "global", "c": "l_draw_beam",
+      "args": [
+        { "name": "ribbon", "type": "string", "doc": "name of any loaded ribbon decl (e.g. bfg_beam_arc, arccannon, or a mod ribbon decl)" },
+        { "name": "points", "type": "vec3[]", "doc": "2 to 128 world-space points along the beam" },
+        { "name": "color", "type": "color", "optional": true, "doc": "default white; four channels each 0 to 1" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "drawn" }
+      ],
+      "realm": "client", "teardown": "hud", "since": 1,
+      "doc": "Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead."
+    },
+    {
       "name": "end_effects_at_once", "form": "global", "c": "l_fx_hard_stops",
       "args": [
         { "name": "effect", "type": "string", "optional": true, "doc": "name of one of this mod's fx decls; default all of the mod's fx decls" }
@@ -133,6 +170,18 @@
       ],
       "realm": "server", "teardown": "audio", "since": 1,
       "doc": "Plays a sound decl from an entity on one of its sound channels."
+    },
+    {
+      "name": "emp_stun", "form": "global", "c": "l_emp_stun",
+      "args": [
+        { "name": "target", "type": "entity", "doc": "the AI entity to electrocute or release" },
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop and FX, false stops it; default true" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity."
     },
     {
       "name": "damage", "form": "method", "on": "entity", "c": "l_damage",
@@ -218,6 +267,39 @@
       ],
       "realm": "server", "teardown": "none", "since": 1,
       "doc": "Answers the pain reaction a demon is playing now."
+    },
+    {
+      "name": "start_fx", "form": "method", "on": "entity", "c": "l_start_fx",
+      "args": [
+        { "name": "condition", "type": "string|integer", "doc": "FX_* condition name or non-negative fxCondition_t id" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX."
+    },
+    {
+      "name": "stop_fx", "form": "method", "on": "entity", "c": "l_stop_fx",
+      "args": [
+        { "name": "condition", "type": "string|integer", "doc": "FX_* condition name or non-negative fxCondition_t id" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX."
+    },
+    {
+      "name": "emp_stun", "form": "method", "on": "entity", "c": "l_emp_stun",
+      "args": [
+        { "name": "enable", "type": "boolean", "optional": true, "doc": "true starts the native EMP stun loop and FX, false stops it; default true" }
+      ],
+      "returns": [
+        { "type": "boolean", "name": "ok" }
+      ],
+      "realm": "server", "teardown": "none", "since": 1,
+      "doc": "Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity."
     },
     {
       "name": "twitch_response", "form": "method", "on": "ai", "c": "l_twitch_response",

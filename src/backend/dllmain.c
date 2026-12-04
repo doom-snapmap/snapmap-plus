@@ -256,6 +256,10 @@ static void install_features(const sig_result *results, size_t db)
         backend_log("HANDS: optional cook animation duration ready");
     else
         backend_log("HANDS: optional cook animation duration unavailable");
+    if (sh_script_weapon_install_level_stats_growth(g_doom_base))
+        backend_log("WEAPONS: dynamic idLevelStats weapon-stat capacity ready");
+    else
+        backend_log("WEAPONS: dynamic idLevelStats weapon-stat capacity unavailable");
     sh_saved_maps_bind((const void *)glb_resolve(g_doom_base, "cvar_system_slot", NULL), save_account);
     /* Map loading: rawmaps and the map carrier (mods, map settings) run inside
      * the DeserializeFromJson detour. */

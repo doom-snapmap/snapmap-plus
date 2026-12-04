@@ -309,6 +309,7 @@ enum sh_weapon_sig {
     SH_WEAP_SIG_PLAYER_HUD_UPDATE_INFO,
     SH_WEAP_SIG_WEAPON_SELECT_QUICK_FLIP,
     SH_WEAP_SIG_AMMO_GET_MAX_COUNT,
+    SH_WEAP_SIG_LEVEL_STATS_FIND_OR_ADD,
     SH_WEAP_SIG_COUNT
 };
 extern const sig_entry SH_WEAPON_SIGNATURES[];
@@ -363,6 +364,21 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_QUICK_FLIP_STOLEN        14
 #define SH_WEAP_AMMO_MAX_STOLEN          14
 #define SH_WEAP_AMMO_MAX_CALL_OFF        9
+#define SH_WEAP_LEVEL_STATS_STOLEN       16
+#define SH_WEAP_LEVEL_STATS_RESIZE_OFF   0x98u
+#define SH_WEAP_LEVEL_STATS_ENTRY_STRIDE 0x50u
+#define SH_WEAP_LEVEL_STATS_MAX_CAP      1024
+
+typedef void (*sh_weapon_stats_resize_fn)(void *list);
+/* Promote a full idLevelStats weapon list (+0x10) from static inline storage to
+ * heap-backed growth via the engine's own Resize helper when weapon_decl is new. */
+int sh_weapon_level_stats_prepare_grow(void *level_stats, const void *weapon_decl,
+                                       sh_weapon_stats_resize_fn resize_fn);
+/* Decode the relative CALL to idList<weaponStat_t>::Resize inside FindOrAddWeaponStat. */
+int sh_weapon_decode_level_stats_resize(const uint8_t *fn, const uint8_t **out_resize);
+#ifndef SH_SCRIPT_PURE
+int sh_script_weapon_install_level_stats_growth(const uint8_t *module_base);
+#endif
 
 /* Verified QuickFlip internal call/data offsets (identical in VK 0xC5BD90 and GL 0xC5B680). */
 #define SH_WEAP_QF_GET_HANDLER_CALL_OFF  0x1Du

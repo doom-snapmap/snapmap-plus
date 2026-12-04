@@ -267,7 +267,7 @@ The player's view: camera override, third-person body and animation, first-perso
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.camera(key, fn(player, view))` | `table\|nil` A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler. | exclusive | client | Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing. |
+| `on.camera(key, fn(player, view))` | `table\|nil` A table with any of origin, angles, hands_angles (an additive first-person model rotation for this frame), hands_offset (a camera-local {x, y, z} additive first-person model translation for this frame), fov (10 to 170 degrees) and drawviewer to replace those parts of the view; nil leaves the view alone and asks the next handler. | exclusive | client | Calls the handler each frame with the player's view so it can replace the camera position, angles, field of view or third-person drawing. |
 | `on.player_anim(key, fn(player, body))` | `boolean\|nil` false skips the game's own third-person animation update this frame and stops later handlers; anything else lets it run. | exclusive | client | Calls the handler before the game updates the player's third-person animation; returning false takes over that animation. |
 
 ### combat
@@ -284,8 +284,12 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `play_effect(target, where [, direction_or_joint [, options]])` | `boolean\|entity\|nil` | server | entity | Starts a named effect condition on an entity, or spawns one of the mod's effects at a position or on an entity. |
 | `move_effect(effect, position [, direction])` | `boolean` | server | entity | Moves, and optionally turns, an effect entity that play_effect spawned at a position. |
 | `stop_effect(target [, condition])` | `boolean` | server | entity | Stops an effect condition on an entity, or removes an effect entity spawned at a position. |
+| `start_fx(target, condition)` | `boolean` | server | none | Starts a native fxCondition_t action on any entity via virtual idEntity::StartFX (replicated in multiplayer). |
+| `stop_fx(target, condition)` | `boolean` | server | none | Stops a native fxCondition_t action on any entity via virtual idEntity::StopFX (replicated in multiplayer). |
+| `draw_beam(ribbon, points [, color])` | `boolean` | client | hud | Draws a 3D world-space beam through the supplied points this frame using a standalone idRibbon2 instance with zero entity overhead. |
 | `end_effects_at_once([effect])` | `boolean` | server | entity | Makes stopped effects of this mod end at once instead of fading out. |
 | `sound(target, sound [, channel])` | `boolean` | server | audio | Plays a sound decl from an entity on one of its sound channels. |
+| `emp_stun(target [, enable])` | `boolean` | server | none | Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on an AI entity. |
 | `e:damage(damage [, attacker [, from]])` | `boolean` | server | none | Deals damage from a damage decl to this entity, credited to the attacker. |
 | `e:damage_hit(options)` | `boolean` | server | none | Applies weapon-agnostic damage mapped to a stock damage archetype and optional gore, impulse and falter overrides to this entity without mutating any decl. |
 | `e:tag(name)` | `vec3\|nil, vec3\|nil` | server | none | Answers the world position and facing of a model tag or joint of this entity. |
@@ -293,6 +297,9 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `e:draw_ribbon(points [, color])` | `boolean` | client | hud | Draws a ribbon through the supplied points this frame using the emitter entity's ribbon decl for width and material. Returns true when the render model receives at least one segment. |
 | `e:draw_ribbon_strip(knots, v [, flipbook [, view_offset]])` | `boolean` | client | hud | Draws a textured strip made of left and right edge pairs this frame using the emitter entity's ribbon decl. |
 | `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
+| `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
+| `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
+| `e:emp_stun([enable])` | `boolean` | server | none | Starts or stops the native EMP plasma electrocution stun loop and arcing visual FX on this AI entity. |
 | `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
 | `e:can_see_from(other, tag)` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. |
 | `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
