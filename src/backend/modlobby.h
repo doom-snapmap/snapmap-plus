@@ -5,6 +5,14 @@
  * start step) while a peer of a modded map's lobby has not answered. A joiner reports its download state in the ready
  * command's (reliable 0xB6) bytes above 2, which the engine ignores, and while its content is missing clears its start
  * byte and leaves the engine's way. A lobby whose map no gate saw with content rows is never held.
+ *
+ * Admission (rule H1): a Snapmap+ joiner sends its protocol byte and a state code before it answers the map check,
+ * on the same ordered reliable channel. On a hosted modded map a peer that answered with no code does not have
+ * Snapmap+, and one whose protocol differs runs another version: either is removed (reliable 0x1B kick, reason 0;
+ * a forced drop if still connected 5 s later). A code counts only when the peer that sent it owns the user it names.
+ * After a host migration the new host greets every peer (HELLO, product scope of reliable 0x32), holds the start
+ * until each carried-over peer answers again, and removes those silent for 10 s; in a match on a modded map the new
+ * host leaves, since the match's scripts ran on the host that left.
  */
 #ifndef SH_MODLOBBY_H
 #define SH_MODLOBBY_H
@@ -22,6 +30,11 @@ extern "C" {
 #define SH_MODLOBBY_CODE_FAILED   0xF1   /* the content could not be had; the joiner leaves */
 #define SH_MODLOBBY_CODE_STANDS_IN 0xF2  /* some of the content no player can get (removed, never uploaded, another
                                           * DOOM revision): the joiner plays the stand-ins every player composes */
+#define SH_MODLOBBY_CODE_PROTOCOL 0x40   /* + n (0..63): the joiner's co-op protocol, sent ahead of each state code */
+#define SH_MODLOBBY_PROTOCOL      1      /* this build's co-op protocol number */
+
+#define SH_MODLOBBY_KICK_GRACE_MS  5000ull   /* a kicked peer still connected after this is dropped */
+#define SH_MODLOBBY_REPLY_HOLD_MS  10000ull  /* how long a new host waits for a carried-over peer's answer */
 
 enum sh_modlobby_state {
     SH_MODLOBBY_UNKNOWN = 0,   /* no code from this member (no product, or nothing said yet) */
@@ -44,11 +57,78 @@ void sh_modlobby_forget(void);
 /* The state a member sent last (SH_MODLOBBY_UNKNOWN when none), with its percent. */
 int  sh_modlobby_state_of(uint64_t user, int *percent);
 
+/* A received byte as a protocol number: 1 with *protocol set when `code` is 0x40..0x7F, else 0. */
+int  sh_modlobby_decode_protocol(unsigned code, int *protocol);
+/* The host's table: the protocol a member sent last (-1 when none). */
+void sh_modlobby_note_protocol(uint64_t user, int protocol);
+int  sh_modlobby_protocol_of(uint64_t user);
+
+/* A code is the sending peer's to give: 1 when `sender_known` is 0 (no network sender, the host's own apply) or the
+ * user it names belongs to `sender_peer` (idLobbyUser +0x10 == sender), else 0. */
+int  sh_modlobby_sender_owns(int sender_known, int sender_peer, int user_peer);
+
 typedef struct sh_modlobby_member {
     const char *name;     /* the member's name as the lobby shows it */
-    uint64_t user;        /* its lobby user id (the table's key) */
+    uint64_t user;        /* its lobby user id (the table's key); 0 when its peer has no user yet */
     int pending;          /* its peer has not answered the map check (verify state 1) */
+    int peer;             /* its peer index in the host's lobby */
 } sh_modlobby_member;
+
+/* What the host does with one member of a hosted modded map's lobby. */
+enum sh_modlobby_verdict {
+    SH_MODLOBBY_ADMIT = 0,        /* a Snapmap+ peer of this protocol that answered */
+    SH_MODLOBBY_WAIT_MAP,         /* it has not answered the map check (or has no user yet): the start waits */
+    SH_MODLOBBY_WAIT_REPLY,       /* carried over by a migration, not answered the new host yet: the start waits */
+    SH_MODLOBBY_NO_PRODUCT,       /* rule H1, or silent 10 s after a migration: removed */
+    SH_MODLOBBY_OTHER_VERSION     /* a Snapmap+ of another protocol: removed */
+};
+int  sh_modlobby_verdict(const sh_modlobby_member *m, unsigned long long now_ms);
+/* The host's notice for a removed member (verdict NO_PRODUCT or OTHER_VERSION), under 256 bytes. 0 otherwise. */
+int  sh_modlobby_removal_sentence(const sh_modlobby_member *m, int verdict, char *out, size_t cap);
+
+/* A host migration in the lobby: the users carried over must answer the new host within SH_MODLOBBY_REPLY_HOLD_MS.
+ * Begins with the table forgotten (their old answers were the old host's). */
+void sh_modlobby_migration_begin(const uint64_t *users, size_t count, unsigned long long now_ms);
+
+/* Removals in flight, by peer index: 1 when `peer` (now `user`) is not yet being removed and was recorded now. */
+int  sh_modlobby_removal_begin(int peer, uint64_t user, unsigned long long now_ms);
+/* 1 once, when a peer kicked SH_MODLOBBY_KICK_GRACE_MS ago is still connected: drop it. A peer no longer
+ * connected, or now another member's (`user` nonzero and not the removed one), is forgotten. */
+int  sh_modlobby_removal_due(int peer, uint64_t user, int connected, unsigned long long now_ms);
+/* 1 while any removal is recorded (the start waits for the removed peers to be gone). */
+int  sh_modlobby_removals_pending(void);
+void sh_modlobby_removals_clear(void);
+
+/* The joiner's side of a HELLO from its host: 1 when the host's protocol is newer than ours, with the sentence to
+ * show in `out` (under 128 bytes). */
+int  sh_modlobby_hello_newer(int host_protocol, char *out, size_t cap);
+
+/* The join-in-progress guard: refuse (1) when this PC hosts a modded map, the session state is above 4 and the
+ * requester is not on the migration invite list. */
+int  sh_modlobby_refuse_join(int hosting_modded, int session_state, int on_invite_list);
+
+/* The sentence both sides show when a modded map's match ends because its host left. */
+#define SH_MODLOBBY_HOST_LEFT "The host left, so the match ended."
+
+/* What a lobby does after a host migration (idLobby::BecomeHost), from the in-match flag (idLobby +0x4E12) and
+ * whether the lobby's map is modded. */
+enum sh_modlobby_migration_action {
+    SH_MODLOBBY_MIGRATION_NONE = 0,   /* a vanilla map, or not a game lobby: the engine's way */
+    SH_MODLOBBY_MIGRATION_GREET,      /* in the lobby: forget, hold the start, greet every peer */
+    SH_MODLOBBY_MIGRATION_LEAVE       /* in a match: leave, with SH_MODLOBBY_HOST_LEFT */
+};
+int  sh_modlobby_migration_action(int game_lobby, int modded, int in_match);
+
+/* The product's lobby control frames (scope 0 of reliable 0x32, script_api_net.h): body [kind][protocol][flags]. */
+#define SH_MODLOBBY_FRAME_HELLO 0x01   /* host -> peer: the host's protocol; flags bit 0: after a migration */
+size_t sh_modlobby_hello_frame(uint8_t *out, size_t cap, int migrated);
+/* A received frame as a HELLO: 1 with *protocol and *migrated set. */
+int  sh_modlobby_hello_parse(const uint8_t *body, size_t len, int *protocol, int *migrated);
+/* The joiner's handling of a HELLO from `sender` (`host_peer`: its lobby's host peer index): 0 ignores it (not the
+ * host's); else 1 with *notice set when the host is newer (sentence in out) and *reply set when the joiner must send
+ * its protocol and state again (after a migration). */
+int  sh_modlobby_hello_received(int sender, int host_peer, const uint8_t *body, size_t len, int *notice, int *reply,
+                                char *out, size_t cap);
 
 /* The decision for a modded map's lobby: 1 when every member answered the map check, else 0 with the sentence for
  * the native dialog in `out` (under 256 bytes). */
@@ -66,7 +146,7 @@ int sh_modlobby_waiting_line(const sh_modlobby_member *members, size_t count, ch
 /* Send the host this joiner's state (a code above). Main thread; does nothing without the engine binding or off a lobby peer. */
 void sh_modlobby_send(unsigned code);
 
-/* The six engine functions the lobby binds, each at its signature's address in the running image (or in a mapped
+/* The engine functions the lobby binds, each at its signature's address in the running image (or in a mapped
  * executable, for the image test). */
 typedef struct sh_modlobby_sites {
     const uint8_t *try_start;    /* SnapmapLobbyTryToStartMatch (detoured) */
@@ -75,12 +155,25 @@ typedef struct sh_modlobby_sites {
     const uint8_t *peer;         /* SessionStateGameLobbyPeer (detoured) */
     const uint8_t *send;         /* SnapmapLobbySendReadyCommand (called) */
     const uint8_t *confirm;      /* LobbyPeerConfirmsMap (read only) */
+    const uint8_t *kick;         /* LobbyKickPeer: reliable 0x1B sender (lobby, peer, reason) (called) */
+    const uint8_t *drop;         /* LobbySetPeerConnectionState (lobby, peer, state, goodbye, skip, flag) (called) */
+    const uint8_t *become_host;  /* LobbyBecomeHost (lobby) (detoured, post) */
+    const uint8_t *connect;      /* LobbyHandleConnectionRequest (lobby, msg, address, peer) (detoured, pre) */
+    const uint8_t *goodbye;      /* LobbySendGoodbye (lobby, address, message, reason, once) (called) */
+    const uint8_t *kicked;       /* SessionHandleKickedFromLobby (session, reason) (read only: the leave sequence) */
 } sh_modlobby_sites;
 
-/* Checks every byte the detours and the sender rely on in the functions' own code: NULL when each holds (with the
- * session's global slot and the acting-lobby call in *session_slot and *acting_lobby), else the name of the first
- * failed check. No check reads a detour's stolen window, so hooks written or not do not change the result. */
-const char *sh_modlobby_check_sites(const sh_modlobby_sites *sites, void ***session_slot, const void **acting_lobby);
+/* What the binding reads out of the sites' own code. */
+typedef struct sh_modlobby_bound {
+    void **session_slot;         /* the session global (the sender's +0x54) */
+    const void *acting_lobby;    /* the acting game lobby call (the peer state's +0x57) */
+    const void *invite_match;    /* the migration invite entry's address compare (HandleConnectionRequest +0x16D) */
+} sh_modlobby_bound;
+
+/* Checks every byte the detours, the callers and the sender rely on in the functions' own code: NULL when each holds
+ * (with what it read in *bound), else the name of the first failed check. No check reads a detour's stolen window,
+ * so hooks written or not do not change the result. */
+const char *sh_modlobby_check_sites(const sh_modlobby_sites *sites, sh_modlobby_bound *bound);
 
 #ifndef SH_MODLOBBY_PURE
 #include "signatures.h"

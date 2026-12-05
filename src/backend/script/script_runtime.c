@@ -1344,6 +1344,7 @@ static int on_hook_unhook(lua_State *L)
 
 typedef struct shs_hook_req {
     int kind;
+    int compose;          /* SH_API_COMPOSE_*: how the hook's handlers combine */
     sh_script_hook_push_fn push_args;
     sh_script_hook_result_fn consume_result;
     void *ctx;
@@ -1404,7 +1405,10 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
         shs_call_reset(m);
         lua_call(L, is_ent + nargs, LUA_MULTRET);
         nret = lua_gettop(L) - call_base;
-        if (rq->consume_result && rq->consume_result(L, call_base + 1, nret, rq->ctx)) {
+        /* notify: every handler runs and its returns are ignored; filter: a handler that cancels stops the rest (a
+         * transform answers 0 and the next handler sees it); exclusive: the first handler that answers stops it. */
+        if (rq->compose != SH_API_COMPOSE_NOTIFY && rq->consume_result &&
+            sh_script_hook_compose_stops(rq->compose, rq->consume_result(L, call_base + 1, nret, rq->ctx))) {
             rq->handled = 1;
             /* Preserve remaining unvisited keys before breaking */
             for (i = i + 1; i <= n; i++) {
@@ -1434,6 +1438,12 @@ static int hook_dispatch_job(lua_State *L)
 }
 
 static __declspec(thread) int t_hook_depth;
+
+int sh_script_hook_compose_stops(int compose, int answered)
+{
+    if (compose == SH_API_COMPOSE_NOTIFY) return 0;
+    return answered != 0;
+}
 
 static sh_script_hook_choice_fn g_hook_choice;
 static long g_hook_choice_rev;
@@ -1484,6 +1494,7 @@ int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
     if (!already_running && !enter_run()) return 0;
     t_hook_depth++;
     req.kind = kind;
+    req.compose = SH_SCRIPT_HOOKS[kind].compose;
     req.push_args = push_args;
     req.consume_result = consume_result;
     req.ctx = ctx;
@@ -2626,13 +2637,13 @@ static int job_event(lua_State *L)
         return 0;
     }
     if (ev->kind == SH_SCRIPT_EV_KILL) {
-        shs_hook_req rq = { SH_SCRIPT_HOOK_KILL, push_kill_event, NULL, (void *)ev, 0 };
+        shs_hook_req rq = { SH_SCRIPT_HOOK_KILL, SH_API_COMPOSE_NOTIFY, push_kill_event, NULL, (void *)ev, 0 };
         dispatch_hooks_on_state(L, &rq);
         lua_settop(L, base);
         return 0;
     }
     if (ev->kind == SH_SCRIPT_EV_PROJ_IMPACT) {
-        shs_hook_req rq = { SH_SCRIPT_HOOK_PROJECTILE_IMPACT, push_proj_impact_event, NULL, (void *)ev, 0 };
+        shs_hook_req rq = { SH_SCRIPT_HOOK_PROJECTILE_IMPACT, SH_API_COMPOSE_NOTIFY, push_proj_impact_event, NULL, (void *)ev, 0 };
         dispatch_hooks_on_state(L, &rq);
         lua_settop(L, base);
         return 0;

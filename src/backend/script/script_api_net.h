@@ -28,6 +28,9 @@ struct lua_State;
 #define SH_NET_SUBOP_MSG             0x01u  /* net.send -> net.on */
 #define SH_NET_SUBOP_VAR_SET         0x02u  /* net.set_var -> cache + net.on_var */
 #define SH_NET_SUBOP_VAR_SYNC        0x03u  /* host -> peer replicated var sync batch */
+/* Scope 0 (salt length 0) is the product's own: control frames no mod can send or receive. */
+#define SH_NET_SUBOP_PRODUCT         0x10u
+#define SH_NET_PRODUCT_MAX_BODY      32u
 
 #define SH_NET_MAX_CHANNEL_LEN       64u    /* channel / var key max length */
 #define SH_NET_MAX_SALT_LEN          16u    /* mod salt scope max length */
@@ -66,9 +69,24 @@ enum sh_net_val_tag {
 #define SH_NET_MAX_PAYLOAD           1024u
 #define SH_NET_MAX_TEXT_LEN          512u
 #define SH_NET_MAX_HIDE_SHOW_IDS     128
-#define SH_NET_RATE_BUDGET_BYTES     4096u
-#define SH_NET_RATE_WINDOW_MS        250u
 #define SH_NET_ENGINE_MAX_MSG        8000
+
+/* Send-side backpressure. idLobby::QueueReliableMessage (VK 0x1418093E0 / GL 0x14180A070) drops a peer when its
+ * reliable queue cannot take a message: idReliableQueue::Append refuses when queued bytes + 1 + length reach 8000.
+ * A send waits in a local queue while the peer's queued (unacknowledged) bytes plus its own wire cost exceed half of
+ * that, and leaves as acknowledgements free the engine's queue. */
+#define SH_NET_UNACKED_LIMIT         4000u
+#define SH_NET_TX_QUEUE_BYTES        16384u /* most bytes held locally per target; a send past it is refused */
+/* The engine's counters, identical on both renderers: peer record +0x240 is the peer's reliable channel; channel
+ * +0x1F58 is its outgoing idReliableQueue (count +0x8, capacity +0xC, queued bytes +0x310). */
+#define SH_NET_PEER_CHANNEL_OFF      0x240u
+#define SH_NET_CHANNEL_QUEUED_BYTES  0x2268u  /* 0x1F58 + 0x310 */
+#define SH_NET_CHANNEL_QUEUED_COUNT  0x1F60u  /* 0x1F58 + 0x8 */
+#define SH_NET_CHANNEL_QUEUE_CAP     0x1F64u  /* 0x1F58 + 0xC */
+
+/* Receive-side cap: 0x32 bytes accepted per sending peer per window; frames past it are dropped. */
+#define SH_NET_RX_BUDGET_BYTES       16384u
+#define SH_NET_RX_WINDOW_MS          1000u
 
 /* Verified 48-byte DOOM 2016 idBitMsg layout (build 13954591, VK & GL). */
 typedef struct sh_net_bitmsg {
@@ -156,6 +174,12 @@ typedef struct sh_script_net_engine {
     int       (*send_custom)(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
     /* Lazily installs the idLobby::HandleReliableMsg detour (optional). */
     int       (*ensure_recv_hook)(void);
+    /* The host's peer index in this peer's lobby (idLobby +0x1E90), -1 when this peer hosts or there is none.
+     * Replicated-variable writes are accepted only from it. NULL: no write is accepted. */
+    int       (*host_peer)(void);
+    /* A connected peer's queued, unacknowledged reliable bytes (the counter QueueReliableMessage checks), or -1
+     * when that peer is not connected. NULL: sends are not held. */
+    int       (*peer_unacked)(int peer);
 } sh_script_net_engine;
 
 void sh_script_net_set_engine(const sh_script_net_engine *engine);
@@ -171,6 +195,23 @@ int  sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len);
 void sh_script_net_pump(void);
 /* Packs and sends cached replicated variables for `salt` as VAR_SYNC (0x03) packets to `peer_mask`. */
 int  sh_script_net_sync_vars(const char *salt, uint16_t peer_mask);
+/* Sends what the local queue holds as each peer's acknowledgements make room (also run by the per-frame pump). */
+void sh_script_net_drain(void);
+/* Bytes the local queue holds for a peer (0..15), or for the host (SH_NET_MAX_PEERS). */
+uint32_t sh_script_net_queued_bytes(int target);
+/* Effective unacknowledged byte load: queued_bytes, or SH_NET_UNACKED_LIMIT once queued_count reaches half of
+ * queue_cap (idReliableQueue::Append drops on count == capacity as well as on bytes + 1 + len >= 8000). */
+int  sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap);
+/* The receive cap: 1 when `len` more bytes from `peer` fit its window (and are charged), else 0. */
+int  sh_script_net_rx_admit(int peer, size_t len);
+
+/* Product control frames (scope 0). The frame is 'S','H',1,SH_NET_SUBOP_PRODUCT,0, then the body. */
+size_t sh_net_product_frame(uint8_t *out, size_t cap, const uint8_t *body, size_t len);
+/* The body of a product frame (bytes after wire byte 0x32), or NULL. */
+const uint8_t *sh_net_product_body(const uint8_t *pkt, size_t len, size_t *body_len);
+/* Where received product frames go (modlobby.c); NULL drops them. Runs inside the receive call. */
+typedef void (*sh_net_product_fn)(int sender_peer, const uint8_t *body, size_t len);
+void sh_script_net_set_product_receiver(sh_net_product_fn fn);
 
 /* Clean C host-broadcast helpers usable from other backend subsystems and future Phase 6 lanes. */
 int sh_script_net_broadcast_message(uint16_t peer_mask, int also_local, const char *text, int32_t style);
@@ -187,13 +228,25 @@ int sh_script_net_broadcast_hide_show(uint16_t peer_mask, int also_local, const 
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_net_install(const uint8_t *module_base);
+/* The lobby's transport, bound when the co-op lobby binds (not when a script first calls net.*): resolves the
+ * reliable queue and installs the HandleReliableMsg detour. Idempotent; 1 when the detour is in. */
+int sh_script_net_bind_lobby_transport(const uint8_t *module_base);
+/* Inside a HandleReliableMsg call on this thread: the sending peer's index with *lobby set to the lobby it came
+ * through; -1 (and NULL) outside one. */
+int sh_script_net_current_sender(void **lobby);
+/* Sends one product frame to `peer` of `lobby` when that peer's reliable queue has room. 1 when queued. */
+int sh_script_net_send_product(void *lobby, int peer, const uint8_t *body, size_t len);
+/* A peer's queued, unacknowledged reliable bytes in `lobby`, or -1 when it is not connected. */
+int sh_script_net_lobby_peer_unacked(void *lobby, int peer);
 #endif
 
 /* Verified instruction offsets inside NetPlayerPeerMask and NetLobbySendToPeers (VK & GL identical). */
 #define SH_NET_PEERMASK_SESSION_OFF    0x0Du   /* 48 8B 0D <disp32> -> publication_session_slot */
 #define SH_NET_PEERMASK_GAME_OFF       0x26u   /* 48 8B 0D <disp32> -> game_manager_slot */
 #define SH_NET_SENDPEERS_COMMON_OFF    0x1Bu   /* 48 8B 0D <disp32> -> validator_manager (idCommonLocal*) */
-#define SH_NET_HANDLE_RELIABLE_STOLEN  20u     /* Clean PI prologue of idLobby::HandleReliableMsg (VK & GL) */
+#define SH_NET_HANDLE_RELIABLE_STOLEN  20u     /* Clean PI prologue of idLobby::HandleReliableMsg (VK & GL):
+                                                * (lobby rcx, peerIndex edx, idBitMsg *r8); the body keeps
+                                                * rdi = lobby, r12 = movsxd peer, r15 = msg (bytes at +0x48) */
 #define SH_NET_LOBBY_HOST_PEER_OFF     0x1E90u /* idLobby::hostPeer (int) verified in SendToHost (VK & GL) */
 
 enum sh_net_sig {

@@ -121,12 +121,221 @@ static void standins(void)
     sh_modlobby_test_reset();
 }
 
+static void protocol(void)
+{
+    int p = -1;
+    printf("-- the protocol byte: 0x40 + n, apart from the state codes and the engine's bytes\n");
+    for (unsigned b = 0; b <= 2; b++) CHECK(!sh_modlobby_decode_protocol(b, &p));
+    CHECK(sh_modlobby_decode_protocol(SH_MODLOBBY_CODE_PROTOCOL, &p) && p == 0);
+    CHECK(sh_modlobby_decode_protocol(SH_MODLOBBY_CODE_PROTOCOL + SH_MODLOBBY_PROTOCOL, &p) && p == SH_MODLOBBY_PROTOCOL);
+    CHECK(sh_modlobby_decode_protocol(SH_MODLOBBY_CODE_PROTOCOL + 63, &p) && p == 63);
+    CHECK(!sh_modlobby_decode_protocol(SH_MODLOBBY_CODE_PROTOCOL - 1, NULL));
+    CHECK(!sh_modlobby_decode_protocol(SH_MODLOBBY_CODE_PROTOCOL + 64, NULL));
+    for (unsigned b = 0; b < 256; b++)   /* no byte is both a protocol and a state */
+        CHECK(!(sh_modlobby_decode_protocol(b, NULL) && sh_modlobby_decode(b, NULL, NULL)));
+    sh_modlobby_test_reset();
+    CHECK(sh_modlobby_protocol_of(9) == -1);
+    sh_modlobby_note_protocol(9, 1);
+    CHECK(sh_modlobby_protocol_of(9) == 1);
+    sh_modlobby_note(9, SH_MODLOBBY_CODE_HOLDS);   /* the state joins the same row */
+    CHECK(sh_modlobby_protocol_of(9) == 1 && sh_modlobby_state_of(9, NULL) == SH_MODLOBBY_HOLDS);
+    sh_modlobby_note_protocol(9, 64);              /* out of range: ignored */
+    CHECK(sh_modlobby_protocol_of(9) == 1);
+    sh_modlobby_test_reset();
+}
+
+static void rule_h1(void)
+{
+    char out[256];
+    sh_modlobby_member vanilla = { "Pat", 21, 0, 2 }, plus = { "Sam", 22, 0, 3 }, asking = { "Lee", 23, 1, 4 };
+    sh_modlobby_member older = { "Old", 24, 0, 5 }, newer = { "New", 25, 0, 6 }, nobody = { "", 0, 0, 7 };
+    printf("-- rule H1: a member that answered the map check with no Snapmap+ code is removed\n");
+    sh_modlobby_test_reset();
+    /* A Snapmap+ joiner sends its protocol and a state before its answer: admitted. */
+    sh_modlobby_note(22, SH_MODLOBBY_PROTOCOL + SH_MODLOBBY_CODE_PROTOCOL);   /* the engine's ready byte: no state */
+    sh_modlobby_note_protocol(22, SH_MODLOBBY_PROTOCOL);
+    sh_modlobby_note(22, SH_MODLOBBY_CODE_HOLDS);
+    CHECK(sh_modlobby_verdict(&plus, 1000) == SH_MODLOBBY_ADMIT);
+    /* A vanilla joiner answers the map check with no code: removed, with the host's sentence. */
+    CHECK(sh_modlobby_verdict(&vanilla, 1000) == SH_MODLOBBY_NO_PRODUCT);
+    CHECK(sh_modlobby_removal_sentence(&vanilla, SH_MODLOBBY_NO_PRODUCT, out, sizeof out));
+    CHECK(!strcmp(out, "Pat does not have Snapmap+, which this map needs, and was removed from the lobby."));
+    /* Still asked for the map: it waits (the code may still come), never removed. The countdown's end asks again. */
+    CHECK(sh_modlobby_verdict(&asking, 1000) == SH_MODLOBBY_WAIT_MAP);
+    asking.pending = 0;   /* it answered during the countdown, still with no code */
+    CHECK(sh_modlobby_verdict(&asking, 1001) == SH_MODLOBBY_NO_PRODUCT);
+    sh_modlobby_note_protocol(23, SH_MODLOBBY_PROTOCOL);
+    sh_modlobby_note(23, SH_MODLOBBY_CODE_PROGRESS + 50);   /* a Snapmap+ joiner still downloading */
+    CHECK(sh_modlobby_verdict(&asking, 1002) == SH_MODLOBBY_ADMIT);
+    /* Another protocol, either way: another version. A state with no protocol: a Snapmap+ before the protocol. */
+    sh_modlobby_note_protocol(24, 0);
+    sh_modlobby_note(24, SH_MODLOBBY_CODE_HOLDS);
+    CHECK(sh_modlobby_verdict(&older, 1000) == SH_MODLOBBY_OTHER_VERSION);
+    sh_modlobby_note_protocol(25, SH_MODLOBBY_PROTOCOL + 1);
+    CHECK(sh_modlobby_verdict(&newer, 1000) == SH_MODLOBBY_OTHER_VERSION);
+    newer.pending = 1;    /* a known other protocol is removed even before its answer */
+    CHECK(sh_modlobby_verdict(&newer, 1000) == SH_MODLOBBY_OTHER_VERSION);
+    sh_modlobby_note(26, SH_MODLOBBY_CODE_HOLDS);
+    {
+        sh_modlobby_member legacy = { "Leg", 26, 0, 8 };
+        CHECK(sh_modlobby_verdict(&legacy, 1000) == SH_MODLOBBY_OTHER_VERSION);
+    }
+    CHECK(sh_modlobby_removal_sentence(&older, SH_MODLOBBY_OTHER_VERSION, out, sizeof out));
+    CHECK(!strcmp(out, "Old has a different version of Snapmap+."));
+    CHECK(sh_modlobby_removal_sentence(&nobody, SH_MODLOBBY_OTHER_VERSION, out, sizeof out));
+    CHECK(!strcmp(out, "A player has a different version of Snapmap+."));
+    CHECK(!sh_modlobby_removal_sentence(&plus, SH_MODLOBBY_ADMIT, out, sizeof out) && out[0] == 0);
+    /* A peer with no user yet is never removed. */
+    CHECK(sh_modlobby_verdict(&nobody, 1000) == SH_MODLOBBY_WAIT_MAP);
+    sh_modlobby_test_reset();
+}
+
+static void removal(void)
+{
+    printf("-- a removed peer is kicked once; still connected 5 s later it is dropped, once\n");
+    sh_modlobby_test_reset();
+    CHECK(!sh_modlobby_removals_pending());
+    CHECK(sh_modlobby_removal_begin(2, 21, 10000));
+    CHECK(!sh_modlobby_removal_begin(2, 21, 10250));   /* the next tick does not kick again */
+    CHECK(sh_modlobby_removals_pending());              /* the start waits for it to be gone */
+    CHECK(!sh_modlobby_removal_due(2, 21, 1, 10000 + SH_MODLOBBY_KICK_GRACE_MS - 1));
+    CHECK(sh_modlobby_removal_due(2, 21, 1, 10000 + SH_MODLOBBY_KICK_GRACE_MS));
+    CHECK(!sh_modlobby_removal_due(2, 21, 1, 10000 + SH_MODLOBBY_KICK_GRACE_MS + 250));   /* dropped once */
+    CHECK(sh_modlobby_removal_due(2, 0, 0, 20000) == 0 && !sh_modlobby_removals_pending());  /* gone: forgotten */
+    /* A peer that left on its own after the kick is forgotten, never dropped. */
+    CHECK(sh_modlobby_removal_begin(3, 31, 10000));
+    CHECK(!sh_modlobby_removal_due(3, 31, 0, 12000));
+    CHECK(!sh_modlobby_removal_due(3, 31, 1, 20000));
+    /* The slot taken by another member before the grace ends: the newcomer is not dropped. */
+    CHECK(sh_modlobby_removal_begin(4, 41, 10000));
+    CHECK(!sh_modlobby_removal_due(4, 42, 1, 20000));
+    CHECK(!sh_modlobby_removals_pending());
+    /* A kicked peer whose user left the list (user 0) but stays connected is still dropped. */
+    CHECK(sh_modlobby_removal_begin(5, 51, 10000));
+    CHECK(sh_modlobby_removal_due(5, 0, 1, 15000));
+    /* Clock earlier than removal timestamp does not underflow and trigger an early drop. */
+    CHECK(sh_modlobby_removal_begin(6, 61, 10000));
+    CHECK(!sh_modlobby_removal_due(6, 61, 1, 9000));
+    CHECK(!sh_modlobby_removal_begin(-1, 1, 0) && !sh_modlobby_removal_begin(16, 1, 0));
+    sh_modlobby_test_reset();
+    CHECK(!sh_modlobby_removals_pending());
+}
+
+static void attribution(void)
+{
+    printf("-- a code counts only from the peer that owns the user it names\n");
+    CHECK(sh_modlobby_sender_owns(1, 2, 2));       /* peer 2 reports its own user */
+    CHECK(!sh_modlobby_sender_owns(1, 3, 2));      /* peer 3 names peer 2's user: spoofed */
+    CHECK(!sh_modlobby_sender_owns(1, 2, -1));     /* a user the lobby does not have */
+    CHECK(!sh_modlobby_sender_owns(1, 2, -2));     /* a code over another lobby */
+    CHECK(!sh_modlobby_sender_owns(1, -1, -1));
+    CHECK(sh_modlobby_sender_owns(0, -1, -1));     /* no network sender: the host's own apply */
+}
+
+static void migration(void)
+{
+    const uint64_t carried[2] = { 31, 32 };
+    sh_modlobby_member a = { "Ann", 31, 0, 1 }, b = { "Ben", 32, 0, 2 }, c = { "Cy", 33, 0, 3 };
+    uint8_t frame[8];
+    char out[128];
+    int protocol, migrated, notice, reply;
+    printf("-- a host migration in the lobby: forget, greet, hold the start, remove the silent after 10 s\n");
+    sh_modlobby_test_reset();
+    /* Before the migration both had answered the old host. */
+    sh_modlobby_note_protocol(31, SH_MODLOBBY_PROTOCOL);
+    sh_modlobby_note(31, SH_MODLOBBY_CODE_HOLDS);
+    CHECK(sh_modlobby_migration_action(1, 1, 0) == SH_MODLOBBY_MIGRATION_GREET);
+    sh_modlobby_migration_begin(carried, 2, 50000);
+    CHECK(sh_modlobby_state_of(31, NULL) == SH_MODLOBBY_UNKNOWN);   /* the old host's answers are gone */
+    /* H1 is suspended for carried-over peers: they wait (their map check is not asked again). */
+    CHECK(sh_modlobby_verdict(&a, 50000) == SH_MODLOBBY_WAIT_REPLY);
+    CHECK(sh_modlobby_verdict(&b, 59999) == SH_MODLOBBY_WAIT_REPLY);
+    /* Ann answers the HELLO with protocol and state: admitted. Ben stays silent: removed after 10 s. */
+    sh_modlobby_note_protocol(31, SH_MODLOBBY_PROTOCOL);
+    sh_modlobby_note(31, SH_MODLOBBY_CODE_HOLDS);
+    CHECK(sh_modlobby_verdict(&a, 52000) == SH_MODLOBBY_ADMIT);
+    CHECK(sh_modlobby_verdict(&b, 50000 + SH_MODLOBBY_REPLY_HOLD_MS) == SH_MODLOBBY_NO_PRODUCT);
+    /* A protocol alone is not an answer; a state without a protocol identifies a pre-protocol Snapmap+. */
+    sh_modlobby_note_protocol(32, SH_MODLOBBY_PROTOCOL);
+    CHECK(sh_modlobby_verdict(&b, 51000) == SH_MODLOBBY_WAIT_REPLY);
+    CHECK(sh_modlobby_verdict(&b, 49000) == SH_MODLOBBY_WAIT_REPLY);   /* earlier clock never underflows */
+    {
+        const uint64_t legacy_carried[1] = { 34 };
+        sh_modlobby_member leg = { "Leg", 34, 0, 4 };
+        sh_modlobby_migration_begin(legacy_carried, 1, 50000);
+        sh_modlobby_note(34, SH_MODLOBBY_CODE_HOLDS);
+        CHECK(sh_modlobby_verdict(&leg, 51000) == SH_MODLOBBY_OTHER_VERSION);
+        CHECK(sh_modlobby_verdict(&leg, 65000) == SH_MODLOBBY_OTHER_VERSION);
+        sh_modlobby_migration_begin(carried, 2, 50000);
+    }
+    /* A newcomer after the migration is under rule H1 as usual. */
+    CHECK(sh_modlobby_verdict(&c, 51000) == SH_MODLOBBY_NO_PRODUCT);
+    /* The HELLO frame: [kind][protocol][flags], the migrated flag set. */
+    CHECK(sh_modlobby_hello_frame(frame, sizeof frame, 1) == 3);
+    CHECK(frame[0] == SH_MODLOBBY_FRAME_HELLO && frame[1] == SH_MODLOBBY_PROTOCOL && frame[2] == 1);
+    CHECK(sh_modlobby_hello_frame(frame, 2, 1) == 0);
+    CHECK(sh_modlobby_hello_parse(frame, 3, &protocol, &migrated) && protocol == SH_MODLOBBY_PROTOCOL && migrated == 1);
+    /* The joiner answers its host's HELLO after a migration (sends protocol and state again); another peer's is
+     * ignored. */
+    CHECK(sh_modlobby_hello_received(0, 0, frame, 3, &notice, &reply, out, sizeof out) && reply && !notice);
+    CHECK(!sh_modlobby_hello_received(2, 0, frame, 3, &notice, &reply, out, sizeof out) && !reply);
+    CHECK(!sh_modlobby_hello_received(-1, -1, frame, 3, &notice, &reply, out, sizeof out));
+    sh_modlobby_hello_frame(frame, sizeof frame, 0);
+    CHECK(sh_modlobby_hello_received(0, 0, frame, 3, &notice, &reply, out, sizeof out) && !reply && !notice);
+    sh_modlobby_test_reset();
+    CHECK(sh_modlobby_verdict(&b, 51000) == SH_MODLOBBY_NO_PRODUCT);   /* the hold ends with the lobby */
+}
+
+static void skew(void)
+{
+    uint8_t frame[8];
+    char out[128];
+    int notice, reply;
+    printf("-- protocol skew: a joiner told its host is newer, nothing for an older or equal host\n");
+    CHECK(!sh_modlobby_hello_newer(SH_MODLOBBY_PROTOCOL, out, sizeof out) && out[0] == 0);
+    CHECK(!sh_modlobby_hello_newer(SH_MODLOBBY_PROTOCOL - 1, out, sizeof out));
+    CHECK(sh_modlobby_hello_newer(SH_MODLOBBY_PROTOCOL + 1, out, sizeof out));
+    CHECK(!strcmp(out, "This lobby's host uses a newer Snapmap+. Run the installer to update."));
+    frame[0] = SH_MODLOBBY_FRAME_HELLO; frame[1] = SH_MODLOBBY_PROTOCOL + 1; frame[2] = 0; frame[3] = 0xAA;
+    CHECK(sh_modlobby_hello_received(1, 1, frame, 4, &notice, &reply, out, sizeof out) && notice && !reply);
+    CHECK(!strcmp(out, "This lobby's host uses a newer Snapmap+. Run the installer to update."));
+    frame[1] = 64;   /* not a protocol */
+    CHECK(!sh_modlobby_hello_parse(frame, 3, NULL, NULL));
+    frame[0] = 0x02;
+    frame[1] = 1;
+    CHECK(!sh_modlobby_hello_parse(frame, 3, NULL, NULL));
+    CHECK(!sh_modlobby_hello_parse(frame, 2, NULL, NULL));
+}
+
+static void in_match_and_jip(void)
+{
+    printf("-- a host migration in a modded match ends it; a join in progress is refused\n");
+    CHECK(sh_modlobby_migration_action(1, 1, 1) == SH_MODLOBBY_MIGRATION_LEAVE);
+    CHECK(sh_modlobby_migration_action(1, 0, 1) == SH_MODLOBBY_MIGRATION_NONE);   /* a vanilla map's match */
+    CHECK(sh_modlobby_migration_action(0, 1, 1) == SH_MODLOBBY_MIGRATION_NONE);   /* the party lobby */
+    CHECK(sh_modlobby_migration_action(1, 0, 0) == SH_MODLOBBY_MIGRATION_NONE);
+    CHECK(!strcmp(SH_MODLOBBY_HOST_LEFT, "The host left, so the match ended."));
+    /* Session states 5 (loading) and 6 (in a match) refuse a requester not on the migration invite list. */
+    CHECK(sh_modlobby_refuse_join(1, 5, 0));
+    CHECK(sh_modlobby_refuse_join(1, 6, 0));
+    CHECK(!sh_modlobby_refuse_join(1, 6, 1));   /* a peer of the match reconnecting after a migration */
+    CHECK(!sh_modlobby_refuse_join(1, 4, 0));   /* the game lobby: joining is the lobby's business */
+    CHECK(!sh_modlobby_refuse_join(0, 6, 0));   /* a vanilla map: the engine's own rules */
+}
+
 int main(void)
 {
     codes();
     table();
     gate();
     standins();
+    protocol();
+    rule_h1();
+    removal();
+    attribution();
+    migration();
+    skew();
+    in_match_and_jip();
     printf("modlobby_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

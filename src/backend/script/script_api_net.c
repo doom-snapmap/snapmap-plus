@@ -1,7 +1,8 @@
 /* script_api_net.c -- Co-op presentation messages (Phase 2 Lane M1), client
- * presentation realm inspection (Phase 6 Lane M2), and rate-capped mod-scoped
- * custom messaging & replicated variables over vanilla-safe wire byte 0x32
- * (Phase 6 Lane M3).
+ * presentation realm inspection (Phase 6 Lane M2), and mod-scoped custom
+ * messaging & replicated variables over vanilla-safe wire byte 0x32 (Phase 6
+ * Lane M3), held back while a peer's reliable queue is full and capped on
+ * receipt; scope 0 of 0x32 carries the product's own lobby control frames.
  *
  * Pure half builds standalone under SH_SCRIPT_PURE. */
 #include <windows.h>
@@ -36,6 +37,23 @@ typedef struct net_rate_bucket {
     uint32_t bytes;
 } net_rate_bucket;
 
+/* One send held in a target's local queue until the peer's reliable queue has room. */
+typedef struct net_tx_node {
+    struct net_tx_node *next;
+    int      stock;        /* 1: a stock game message (msg_id); 0: a custom 0x32 packet */
+    int      msg_id;
+    uint32_t len;
+    uint8_t  data[1];
+} net_tx_node;
+
+typedef struct net_tx_queue {
+    net_tx_node *head, *tail;
+    uint32_t     bytes;
+} net_tx_queue;
+
+#define NET_TX_HOST     SH_NET_MAX_PEERS           /* the target a client's sends go to */
+#define NET_TX_TARGETS  (SH_NET_MAX_PEERS + 1)
+
 typedef struct net_listener {
     uint32_t   id;
     int        is_var;
@@ -66,9 +84,11 @@ static const sh_script_net_engine *g_ne;
 static int             g_net_registered;
 static SRWLOCK         g_net_lock = SRWLOCK_INIT;
 
-/* Per-peer rate-limit buckets (4096 B / 250 ms) for host->peers and client->host. */
-static net_rate_bucket g_peer_rate[SH_NET_MAX_PEERS];
-static net_rate_bucket g_host_rate;
+/* Sends held per target (the peers, then the host) while its reliable queue is full. */
+static net_tx_queue    g_tx[NET_TX_TARGETS];
+/* Received 0x32 bytes per sending peer in the current window. */
+static net_rate_bucket g_rx_rate[SH_NET_MAX_PEERS];
+static sh_net_product_fn g_product_fn;
 
 /* Mod-scoped net.on / net.on_var listeners. */
 static net_listener   *g_listeners = NULL;
@@ -93,8 +113,12 @@ void sh_script_net_set_engine(const sh_script_net_engine *engine) { g_ne = engin
 void sh_script_net_reset(void)
 {
     AcquireSRWLockExclusive(&g_net_lock);
-    memset(g_peer_rate, 0, sizeof g_peer_rate);
-    memset(&g_host_rate, 0, sizeof g_host_rate);
+    for (int t = 0; t < NET_TX_TARGETS; t++) {
+        net_tx_node *n = g_tx[t].head;
+        while (n) { net_tx_node *next = n->next; free(n); n = next; }
+    }
+    memset(g_tx, 0, sizeof g_tx);
+    memset(g_rx_rate, 0, sizeof g_rx_rate);
 
     free(g_listeners);
     g_listeners = NULL;
@@ -370,50 +394,152 @@ static uint64_t net_now_ms(void)
     return GetTickCount64();
 }
 
-static void rate_refresh(net_rate_bucket *b, uint64_t now)
+/* ---- send-side backpressure ---------------------------------------------------------------------------------
+ * Every remote send goes out at once when its target's local queue is empty and the peer's reliable queue holds
+ * no more than SH_NET_UNACKED_LIMIT bytes with it; otherwise it waits in that target's queue (in order) and leaves
+ * as the peer acknowledges. A target whose queue would pass SH_NET_TX_QUEUE_BYTES refuses the send. Without the
+ * engine's counter (peer_unacked NULL) sends go out as before. Callers hold g_net_lock. */
+
+static int tx_peer_of(int target)
 {
-    if (b->start_ms == 0 || now < b->start_ms ||
-        (now - b->start_ms) >= (uint64_t)SH_NET_RATE_WINDOW_MS) {
-        b->start_ms = now;
-        b->bytes = 0;
+    if (target < NET_TX_HOST) return target;
+    return (g_ne && g_ne->host_peer) ? g_ne->host_peer() : -1;
+}
+
+/* The target's unacknowledged bytes, or -1 when it is not connected. */
+static int tx_unacked(int target)
+{
+    int peer = tx_peer_of(target);
+    if (peer < 0 || peer >= SH_NET_MAX_PEERS || !g_ne || !g_ne->peer_unacked) return -1;
+    return g_ne->peer_unacked(peer);
+}
+
+static int tx_fits(int target, uint32_t len)
+{
+    int unacked = tx_unacked(target);
+    return unacked >= 0 && !g_tx[target].head && (uint32_t)unacked + len + 1u <= SH_NET_UNACKED_LIMIT;
+}
+
+static int tx_wire(int stock, int msg_id, const uint8_t *data, uint32_t len, int also_local, int to_host,
+                   uint16_t mask)
+{
+    if (stock) return g_ne->send_reliable(msg_id, data, len, also_local, mask);
+    return g_ne->send_custom(data, len, to_host, mask);
+}
+
+static int tx_hold(int target, int stock, int msg_id, const uint8_t *data, uint32_t len)
+{
+    net_tx_node *n;
+    if (g_tx[target].bytes + len > SH_NET_TX_QUEUE_BYTES) return 0;
+    n = (net_tx_node *)malloc(sizeof *n + len);
+    if (!n) return 0;
+    n->next = NULL;
+    n->stock = stock;
+    n->msg_id = msg_id;
+    n->len = len;
+    memcpy(n->data, data, len);
+    if (g_tx[target].tail) g_tx[target].tail->next = n; else g_tx[target].head = n;
+    g_tx[target].tail = n;
+    g_tx[target].bytes += len;
+    return 1;
+}
+
+static void tx_drain_locked(void)
+{
+    if (!g_ne || !g_ne->peer_unacked) return;
+    for (int t = 0; t < NET_TX_TARGETS; t++) {
+        while (g_tx[t].head) {
+            net_tx_node *n = g_tx[t].head;
+            int unacked = tx_unacked(t);
+            if (unacked >= 0 && (uint32_t)unacked + n->len + 1u > SH_NET_UNACKED_LIMIT) break;
+            /* Sent, or dropped with a peer that left (a refused send is not retried). */
+            if (unacked >= 0)
+                (void)tx_wire(n->stock, n->msg_id, n->data, n->len, 0, t == NET_TX_HOST,
+                              t == NET_TX_HOST ? 0 : (uint16_t)(1u << (unsigned)t));
+            g_tx[t].head = n->next;
+            if (!g_tx[t].head) g_tx[t].tail = NULL;
+            g_tx[t].bytes -= n->len;
+            free(n);
+        }
     }
 }
 
-/* Enforces 4096 B / 250 ms per targeted peer (or host bucket on client->host sends). */
-static int rate_check_and_charge(uint16_t peer_mask, int to_host, uint32_t wire_cost)
+void sh_script_net_drain(void)
 {
-    uint64_t now = net_now_ms();
-    int p;
-    if (wire_cost > SH_NET_RATE_BUDGET_BYTES) return 0;
     AcquireSRWLockExclusive(&g_net_lock);
+    tx_drain_locked();
+    ReleaseSRWLockExclusive(&g_net_lock);
+}
+
+uint32_t sh_script_net_queued_bytes(int target)
+{
+    uint32_t bytes;
+    if (target < 0 || target >= NET_TX_TARGETS) return 0;
+    AcquireSRWLockShared(&g_net_lock);
+    bytes = g_tx[target].bytes;
+    ReleaseSRWLockShared(&g_net_lock);
+    return bytes;
+}
+
+int sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap)
+{
+    if (queued_bytes < 0) queued_bytes = 0;
+    if (queue_cap > 0 && queued_count >= queue_cap / 2)
+        return queued_bytes < (int)SH_NET_UNACKED_LIMIT ? (int)SH_NET_UNACKED_LIMIT : queued_bytes;
+    return queued_bytes;
+}
+
+/* One remote send (stock or custom) to the host (to_host) or the peers in `mask`, with local delivery for a stock
+ * message. 1 when every connected target took it (on the wire or in its queue). */
+static int net_submit(int stock, int msg_id, const uint8_t *data, size_t len, int also_local, int to_host,
+                      uint16_t mask)
+{
+    uint16_t now_mask = 0;
+    int ok = 1, all_now = 1;
+    if (!g_ne || (stock ? !g_ne->send_reliable : !g_ne->send_custom)) return 0;
+    if (!g_ne->peer_unacked) return tx_wire(stock, msg_id, data, (uint32_t)len, also_local, to_host, mask);
+    AcquireSRWLockExclusive(&g_net_lock);
+    tx_drain_locked();
     if (to_host) {
-        rate_refresh(&g_host_rate, now);
-        if (g_host_rate.bytes + wire_cost > SH_NET_RATE_BUDGET_BYTES) {
+        if (tx_fits(NET_TX_HOST, (uint32_t)len)) {
             ReleaseSRWLockExclusive(&g_net_lock);
-            return 0;
+            return tx_wire(stock, msg_id, data, (uint32_t)len, 0, 1, 0);
         }
-        g_host_rate.bytes += wire_cost;
+        ok = tx_unacked(NET_TX_HOST) >= 0 && tx_hold(NET_TX_HOST, stock, msg_id, data, (uint32_t)len);
         ReleaseSRWLockExclusive(&g_net_lock);
-        return 1;
+        return ok;
     }
-    if (peer_mask == 0) {
-        ReleaseSRWLockExclusive(&g_net_lock);
-        return 1;
-    }
-    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
-        if ((peer_mask & (uint16_t)(1u << (unsigned)p)) == 0) continue;
-        rate_refresh(&g_peer_rate[p], now);
-        if (g_peer_rate[p].bytes + wire_cost > SH_NET_RATE_BUDGET_BYTES) {
-            ReleaseSRWLockExclusive(&g_net_lock);
-            return 0;
-        }
-    }
-    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
-        if ((peer_mask & (uint16_t)(1u << (unsigned)p)) == 0) continue;
-        g_peer_rate[p].bytes += wire_cost;
+    for (int p = 0; p < SH_NET_MAX_PEERS; p++) {
+        if (!(mask & (uint16_t)(1u << (unsigned)p)) || tx_unacked(p) < 0) continue;
+        if (tx_fits(p, (uint32_t)len)) now_mask |= (uint16_t)(1u << (unsigned)p);
+        else { all_now = 0; if (!tx_hold(p, stock, msg_id, data, (uint32_t)len)) ok = 0; }
     }
     ReleaseSRWLockExclusive(&g_net_lock);
-    return 1;
+    /* Every connected target has room: the one call the engine makes for the whole mask. */
+    if (all_now) return tx_wire(stock, msg_id, data, (uint32_t)len, also_local, 0, mask) && ok;
+    if (now_mask || also_local)
+        ok = tx_wire(stock, msg_id, data, (uint32_t)len, also_local, 0, now_mask) && ok;
+    return ok;
+}
+
+/* ---- receive-side cap ------------------------------------------------------------------------------------- */
+
+int sh_script_net_rx_admit(int peer, size_t len)
+{
+    uint64_t now = net_now_ms();
+    int ok;
+    net_rate_bucket *b;
+    if (peer < 0 || peer >= SH_NET_MAX_PEERS) return 1;   /* local loopback is not a network sender */
+    AcquireSRWLockExclusive(&g_net_lock);
+    b = &g_rx_rate[peer];
+    if (b->start_ms == 0 || now < b->start_ms || now - b->start_ms >= (uint64_t)SH_NET_RX_WINDOW_MS) {
+        b->start_ms = now ? now : 1;
+        b->bytes = 0;
+    }
+    ok = (uint64_t)b->bytes + len <= SH_NET_RX_BUDGET_BYTES;
+    if (ok) b->bytes += (uint32_t)len;
+    ReleaseSRWLockExclusive(&g_net_lock);
+    return ok;
 }
 
 static int net_send_verified(int msg_id, const uint8_t *payload, size_t len, int also_local, uint16_t peer_mask)
@@ -430,15 +556,10 @@ static int net_send_verified(int msg_id, const uint8_t *payload, size_t len, int
         if (!also_local) return 1;
     }
 
-    if (peer_mask != 0) {
-        if (!rate_check_and_charge(peer_mask, 0, (uint32_t)(len + 1u))) return 0;
-    }
-
     if (!also_local && peer_mask == 0) return 1;
-    return g_ne->send_reliable(msg_id, payload, len, also_local ? 1 : 0, peer_mask);
+    if (peer_mask == 0) return g_ne->send_reliable(msg_id, payload, len, 1, 0);
+    return net_submit(1, msg_id, payload, len, also_local ? 1 : 0, 0, peer_mask);
 }
-
-/* ============================================================ C broadcast helpers */
 
 int sh_script_net_broadcast_message(uint16_t peer_mask, int also_local, const char *text, int32_t style)
 {
@@ -1343,6 +1464,7 @@ static void dispatch_rx_packet(const net_rx_pkt *pkt)
 void sh_script_net_pump(void)
 {
     uint32_t owner_tid;
+    sh_script_net_drain();
     if (!sh_script_active() || !sh_script_started()) return;
     owner_tid = sh_script_owner_thread();
     if (!owner_tid || GetCurrentThreadId() != owner_tid) return;
@@ -1364,6 +1486,14 @@ void sh_script_net_pump(void)
     }
 }
 
+/* Replicated variables are the host's: a write is accepted only from the host's peer index in this peer's lobby
+ * (a host has none, so it accepts no remote write). */
+static int net_from_host(int sender_peer)
+{
+    int host = (g_ne && g_ne->host_peer) ? g_ne->host_peer() : -1;
+    return host >= 0 && sender_peer == host;
+}
+
 int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
 {
     sh_net_custom_hdr hdr;
@@ -1377,9 +1507,11 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
         r.err = 0;
         if (!validate_typed_val(&r, 0) || r.err || r.pos != r.len) return 0;
         if (hdr.subop == SH_NET_SUBOP_VAR_SET) {
+            if (!net_from_host(sender_peer)) return 0;
             net_var_store_set(hdr.salt, hdr.channel, pkt + hdr.payload_off, len - hdr.payload_off);
         }
     } else if (hdr.subop == SH_NET_SUBOP_VAR_SYNC) {
+        if (!net_from_host(sender_peer)) return 0;
         if (!validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 0)) return 0;
         (void)validate_and_apply_var_sync(hdr.salt, pkt, len, hdr.payload_off, 1);
     } else {
@@ -1420,10 +1552,46 @@ int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
     if (rem < 6u || rem > SH_NET_CUSTOM_MAX_PACKET) return 0;
     if (raw[0] != SH_NET_CUSTOM_MAGIC_0 || raw[1] != SH_NET_CUSTOM_MAGIC_1) return 0;
 
-    (void)sh_script_net_receive_raw(sender_peer, raw, rem);
     msg->read_count = msg->cur_size;
+    /* Past the sender's receive budget the frame is dropped (and still consumed: vanilla ignores 0x32). */
+    if (!sh_script_net_rx_admit(sender_peer, rem + 1u)) return 1;
+    {
+        size_t body_len = 0;
+        const uint8_t *body = sh_net_product_body(raw, rem, &body_len);
+        if (body) {
+            sh_net_product_fn fn = g_product_fn;
+            if (fn) fn(sender_peer, body, body_len);
+            return 1;
+        }
+    }
+    (void)sh_script_net_receive_raw(sender_peer, raw, rem);
     return 1;
 }
+
+size_t sh_net_product_frame(uint8_t *out, size_t cap, const uint8_t *body, size_t len)
+{
+    if (!out || !body || len == 0 || len > SH_NET_PRODUCT_MAX_BODY || cap < len + 5u) return 0;
+    out[0] = SH_NET_CUSTOM_MAGIC_0;
+    out[1] = SH_NET_CUSTOM_MAGIC_1;
+    out[2] = SH_NET_CUSTOM_VERSION;
+    out[3] = SH_NET_SUBOP_PRODUCT;
+    out[4] = 0;   /* scope 0: no mod salt */
+    memcpy(out + 5, body, len);
+    return len + 5u;
+}
+
+const uint8_t *sh_net_product_body(const uint8_t *pkt, size_t len, size_t *body_len)
+{
+    if (body_len) *body_len = 0;
+    if (!pkt || len < 6u || len > 5u + SH_NET_PRODUCT_MAX_BODY) return NULL;
+    if (pkt[0] != SH_NET_CUSTOM_MAGIC_0 || pkt[1] != SH_NET_CUSTOM_MAGIC_1 || pkt[2] != SH_NET_CUSTOM_VERSION ||
+        pkt[3] != SH_NET_SUBOP_PRODUCT || pkt[4] != 0)
+        return NULL;
+    if (body_len) *body_len = len - 5u;
+    return pkt + 5;
+}
+
+void sh_script_net_set_product_receiver(sh_net_product_fn fn) { g_product_fn = fn; }
 
 static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
 {
@@ -1435,8 +1603,7 @@ static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uin
         return 1;
     }
     if (!g_ne || !g_ne->send_custom) return 0;
-    if (!rate_check_and_charge(peer_mask, to_host, (uint32_t)(len + 1u))) return 0;
-    return g_ne->send_custom(pkt, len, to_host ? 1 : 0, peer_mask);
+    return net_submit(0, 0, pkt, len, 0, to_host ? 1 : 0, peer_mask);
 }
 
 int sh_script_net_sync_vars(const char *salt, uint16_t peer_mask)
@@ -1976,6 +2143,7 @@ void sh_script_net_register(void)
 /* Verified build 13954591 engine offsets (VK & GL identical). */
 #define NET_SESSION_ACTING_LOBBY_VOFF 0x340u  /* idSession::GetActingGameStateLobby */
 #define NET_LOBBY_HAS_ACTIVE_VOFF     0x028u  /* idLobby::HasActivePeers */
+#define NET_LOBBY_IS_HOST_VOFF        0x008u  /* idLobby::IsHost */
 #define NET_LOBBY_NUM_USERS_VOFF      0x030u  /* idLobby::GetNumLobbyUsers */
 #define NET_LOBBY_PEERS_OFF           0xB728u /* peer_t* array */
 #define NET_LOBBY_PEER_COUNT_OFF      0xB730u /* int peer count */
@@ -2183,15 +2351,40 @@ static int eng_peer_connected(void *lobby, int peer)
     return connected;
 }
 
+/* The sender of the HandleReliableMsg call running on this thread: idLobby::HandleReliableMsg (lobby, peerIndex,
+ * msg) dispatches a reliable game message (wire > 0x32, so the lobby ready command 0xB6) synchronously through
+ * idCommonLocal +0x3D8 with the same peer index, so a handler further down (SetLobbyUserReady) can ask who sent it. */
+static __declspec(thread) void *t_sender_lobby;
+static __declspec(thread) int   t_sender_peer = -1;
+
+int sh_script_net_current_sender(void **lobby)
+{
+    if (lobby) *lobby = t_sender_lobby;
+    return t_sender_lobby ? t_sender_peer : -1;
+}
+
+/* A custom frame of the product's scope (0): handled whether or not a script runs. */
+static int msg_is_product(const sh_net_bitmsg *msg)
+{
+    const uint8_t *raw = msg->read_data + msg->read_count + 1;
+    size_t rem = (size_t)(msg->cur_size - msg->read_count - 1);
+    return sh_net_product_body(raw, rem, NULL) != NULL;
+}
+
 static void handle_reliable_detour(void *lobby, int peer, sh_net_bitmsg *msg)
 {
     int consumed = 0;
-    if (sh_script_active() && lobby && msg) {
+    void *outer_lobby = t_sender_lobby;
+    int outer_peer = t_sender_peer;
+    if (lobby && msg) {
         __try {
             if (msg->read_data && msg->read_bit == 0 &&
                 msg->read_count >= 0 && msg->read_count < msg->cur_size &&
                 msg->read_data[msg->read_count] == SH_NET_WIRE_CUSTOM &&
-                eng_peer_connected(lobby, peer)) {
+                eng_peer_connected(lobby, peer) &&
+                (msg_is_product(msg) || sh_script_active())) {
+                t_sender_lobby = lobby;
+                t_sender_peer = peer;
                 consumed = sh_script_net_handle_reliable_msg(peer, msg);
             }
         } __except (av_only(GetExceptionCode())) {
@@ -2199,8 +2392,17 @@ static void handle_reliable_detour(void *lobby, int peer, sh_net_bitmsg *msg)
         }
     }
     if (!consumed && g_orig_handle_reliable) {
-        g_orig_handle_reliable(lobby, peer, msg);
+        t_sender_lobby = lobby;
+        t_sender_peer = peer;
+        __try {
+            g_orig_handle_reliable(lobby, peer, msg);
+        } __finally {
+            t_sender_lobby = outer_lobby;
+            t_sender_peer = outer_peer;
+        }
     }
+    t_sender_lobby = outer_lobby;
+    t_sender_peer = outer_peer;
 }
 
 static int eng_ensure_recv_hook(void)
@@ -2241,6 +2443,68 @@ static int eng_ensure_recv_hook(void)
         _snprintf_s(msg, sizeof msg, _TRUNCATE,
                     "SCRIPTS: co-op custom 0x32 reliable receive hook installed at %p", g_target_handle_reliable);
         backend_log(msg);
+    }
+    return 1;
+}
+
+/* The engine's counters QueueReliableMessage checks: peer record +0x240 (the reliable channel), its queued bytes
+ * at +0x2268 and message count / capacity at +0x1F60 / +0x1F64. -1 when the peer is not connected. */
+int sh_script_net_lobby_peer_unacked(void *lobby, int peer)
+{
+    int unacked = -1;
+    if (!lobby || peer < 0) return -1;
+    __try {
+        const uint8_t *lb = (const uint8_t *)lobby;
+        const uint8_t *peers = *(const uint8_t *const *)(lb + NET_LOBBY_PEERS_OFF);
+        int count = *(const int *)(lb + NET_LOBBY_PEER_COUNT_OFF);
+        if (peers && peer < count && count <= 64) {
+            const uint8_t *record = peers + (size_t)peer * NET_LOBBY_PEER_STRIDE;
+            const uint8_t *channel = *(const uint8_t *const *)(record + SH_NET_PEER_CHANNEL_OFF);
+            if (*(const int *)record == 2 && channel) {
+                int qbytes = *(const int *)(channel + SH_NET_CHANNEL_QUEUED_BYTES);
+                int qcount = *(const int *)(channel + SH_NET_CHANNEL_QUEUED_COUNT);
+                int qcap   = *(const int *)(channel + SH_NET_CHANNEL_QUEUE_CAP);
+                unacked = sh_script_net_effective_unacked(qbytes, qcount, qcap);
+            }
+        }
+    } __except (av_only(GetExceptionCode())) {
+        unacked = -1;
+    }
+    return unacked;
+}
+
+static int eng_peer_unacked(int peer)
+{
+    return sh_script_net_lobby_peer_unacked(eng_acting_lobby(), peer);
+}
+
+/* The acting lobby's host peer index; -1 on the host itself (idLobby vtable +0x8, IsHost: HandleConnectionRequest
+ * refuses "since not a host" on it). */
+static int eng_host_peer(void)
+{
+    void *lobby = eng_acting_lobby();
+    int host = -1;
+    if (!lobby) return -1;
+    __try {
+        void **vt = *(void ***)lobby;
+        if (!vt || ((net_lobby_bool_fn)vt[NET_LOBBY_IS_HOST_VOFF / sizeof(void *)])(lobby)) return -1;
+        host = *(const int *)((const uint8_t *)lobby + SH_NET_LOBBY_HOST_PEER_OFF);
+    } __except (av_only(GetExceptionCode())) {
+        host = -1;
+    }
+    return host;
+}
+
+int sh_script_net_send_product(void *lobby, int peer, const uint8_t *body, size_t len)
+{
+    uint8_t pkt[5 + SH_NET_PRODUCT_MAX_BODY];
+    size_t n = sh_net_product_frame(pkt, sizeof pkt, body, len);
+    int unacked = sh_script_net_lobby_peer_unacked(lobby, peer);
+    if (!n || !g_fn_queue_reliable || unacked < 0 || (uint32_t)unacked + n + 1u > SH_NET_UNACKED_LIMIT) return 0;
+    __try {
+        g_fn_queue_reliable(lobby, peer, SH_NET_WIRE_CUSTOM, pkt, (int)n, 0);
+    } __except (av_only(GetExceptionCode())) {
+        return 0;
     }
     return 1;
 }
@@ -2297,7 +2561,9 @@ static const sh_script_net_engine k_net_engine = {
     eng_send_reliable,
     NULL,
     eng_send_custom,
-    eng_ensure_recv_hook
+    eng_ensure_recv_hook,
+    eng_host_peer,
+    eng_peer_unacked
 };
 
 static void **decode_rip_slot(const uint8_t *site)
@@ -2339,6 +2605,28 @@ static void install_voice_capture_guard(const uint8_t *module_base)
     }
 }
 
+/* The reliable queue and the HandleReliableMsg target; 1 when both are known. Idempotent: once the detour is in,
+ * the prologue no longer matches its signature and the recorded bytes are kept. */
+static int net_resolve_lobby_transport(const uint8_t *module_base)
+{
+    sig_result r;
+    if (!g_fn_queue_reliable &&
+        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_QUEUE_RELIABLE], &r) == SIG_OK)
+        g_fn_queue_reliable = (net_queue_reliable_fn)r.addr;
+    if (!g_target_handle_reliable &&
+        sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_HANDLE_RELIABLE], &r) == SIG_OK) {
+        g_target_handle_reliable = (void *)r.addr;
+        memcpy(g_handle_reliable_bytes, (const void *)r.addr, SH_NET_HANDLE_RELIABLE_STOLEN);
+    }
+    return g_fn_queue_reliable && g_target_handle_reliable;
+}
+
+int sh_script_net_bind_lobby_transport(const uint8_t *module_base)
+{
+    if (!module_base || !net_resolve_lobby_transport(module_base)) return 0;
+    return eng_ensure_recv_hook();
+}
+
 int sh_script_net_install(const uint8_t *module_base)
 {
     sig_result r;
@@ -2362,15 +2650,7 @@ int sh_script_net_install(const uint8_t *module_base)
         g_fn_game_is_server = (net_game_is_server_fn)r.addr;
         ok++;
     }
-    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_QUEUE_RELIABLE], &r) == SIG_OK) {
-        g_fn_queue_reliable = (net_queue_reliable_fn)r.addr;
-        custom_ok++;
-    }
-    if (sig_resolve_one(module_base, &SH_NET_SIGNATURES[SH_NET_SIG_LOBBY_HANDLE_RELIABLE], &r) == SIG_OK) {
-        g_target_handle_reliable = (void *)r.addr;
-        memcpy(g_handle_reliable_bytes, (const void *)r.addr, SH_NET_HANDLE_RELIABLE_STOLEN);
-        custom_ok++;
-    }
+    if (net_resolve_lobby_transport(module_base)) custom_ok = 2;
     if (!g_common_slot) {
         g_common_slot = (void **)glb_resolve(module_base, "validator_manager", NULL);
     }
@@ -2382,7 +2662,7 @@ int sh_script_net_install(const uint8_t *module_base)
     sh_script_net_register();
     if (ok >= 3 && g_session_slot && g_game_slot && g_common_slot) {
         backend_log(custom_ok >= 2
-            ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 lazy recv)"
+            ? "SCRIPTS: co-op reliable transport resolved (stock 0x18/0x7D-0x85 + custom 0x32 recv)"
             : "SCRIPTS: host co-op reliable presentation transport (0x18, 0x7D-0x85) resolved");
         return 1;
     }

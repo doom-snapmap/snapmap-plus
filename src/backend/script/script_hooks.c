@@ -1049,6 +1049,8 @@ static int push_before_damage(lua_State *L, void *raw)
     return 2;
 }
 
+/* A filter (docs/engine-api.md): a cancel stops the chain (1); a transform (scale, target) changes what the next
+ * mod's handler sees and lets it run (0). */
 static int consume_before_damage(lua_State *L, int base, int nret, void *raw)
 {
     before_damage_ctx *c = (before_damage_ctx *)raw;
@@ -1064,7 +1066,7 @@ static int consume_before_damage(lua_State *L, int base, int nret, void *raw)
         double mult = lua_tonumber(L, base);
         if (mult != mult || mult <= 0.0) { c->cancel = 1; return 1; }
         c->scale = (float)(c->scale * mult);
-        return 1;
+        return 0;
     }
     if (t == LUA_TTABLE) {
         lua_getfield(L, base, "cancel");
@@ -1081,10 +1083,10 @@ static int consume_before_damage(lua_State *L, int base, int nret, void *raw)
         if (lua_type(L, -1) == LUA_TUSERDATA) {
             sh_script_handle th = (sh_script_handle)sh_script_check_entity(L, -1, "before_damage");
             void *te = th ? sh_script_handle_entity(th) : NULL;
-            if (te) c->redirect = te;
+            if (te) { c->redirect = te; c->victim_h = th; }
         }
         lua_pop(L, 1);
-        return 1;
+        return 0;
     }
     return 0;
 }

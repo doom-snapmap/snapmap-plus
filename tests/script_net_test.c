@@ -16,6 +16,7 @@
 #include "script/script_handles.h"
 
 static int g_fail = 0;
+#define NET_TEST_HOST_TARGET SH_NET_MAX_PEERS   /* sh_script_net_queued_bytes: the host, from a client */
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
 /* ---- fake entities & net engine ---- */
@@ -56,9 +57,21 @@ static int             g_fake_is_mp = 0;
 static int             g_fake_peer_count = 1;
 static int             g_fake_local_peer = -1;
 static uint64_t        g_fake_now_ms = 1000;
+/* The reliable queues: which peers are connected, the host's peer index on a client, each peer's unacknowledged
+ * bytes (grown by every send while g_fake_track, as QueueReliableMessage's counter grows), and every wire call. */
+static uint16_t        g_fake_connected = 0xFFFFu;
+static int             g_fake_host_peer = 0;
+static int             g_fake_unacked[16];
+static int             g_fake_track = 0;
+static int             g_send_calls = 0;
+static uint16_t        g_last_mask = 0;
+static int             g_last_to_host = 0;
 
 static void clear_sends(void)
 {
+    g_send_calls = 0;
+    g_last_mask = 0;
+    g_last_to_host = 0;
     g_nsends = 0;
     memset(g_sends, 0, sizeof g_sends);
     g_ncustoms = 0;
@@ -119,8 +132,27 @@ static int f_net_player_target(void *player, uint16_t *out_mask, int *out_is_loc
     return 1;
 }
 
+static void fake_charge(size_t len, int to_host, uint16_t peer_mask)
+{
+    g_send_calls++;
+    g_last_mask = peer_mask;
+    g_last_to_host = to_host;
+    if (!g_fake_track) return;
+    if (to_host) { g_fake_unacked[g_fake_host_peer] += (int)len + 1; return; }
+    for (int p = 0; p < 16; p++)
+        if ((peer_mask & g_fake_connected) & (1u << p)) g_fake_unacked[p] += (int)len + 1;
+}
+
+static int f_net_host_peer(void) { return g_fake_is_host ? -1 : g_fake_host_peer; }
+static int f_net_peer_unacked(int peer)
+{
+    if (peer < 0 || peer > 15 || !(g_fake_connected & (1u << peer))) return -1;
+    return g_fake_unacked[peer];
+}
+
 static int f_net_send_reliable(int msg_id, const uint8_t *payload, size_t len, int also_local, uint16_t peer_mask)
 {
+    if (peer_mask) fake_charge(len, 0, peer_mask);
     if (g_nsends < 32 && len <= SH_NET_MAX_PAYLOAD) {
         recorded_send *s = &g_sends[g_nsends++];
         s->msg_id = msg_id;
@@ -134,6 +166,7 @@ static int f_net_send_reliable(int msg_id, const uint8_t *payload, size_t len, i
 
 static int f_net_send_custom(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
 {
+    fake_charge(len, to_host, peer_mask);
     if (g_ncustoms < 32 && len <= SH_NET_CUSTOM_MAX_PACKET) {
         recorded_custom *c = &g_customs[g_ncustoms++];
         memcpy(c->pkt, pkt, len);
@@ -159,7 +192,9 @@ static const sh_script_net_engine g_fake_net_eng = {
     f_net_send_reliable,
     f_net_now_ms,
     f_net_send_custom,
-    f_net_ensure_recv_hook
+    f_net_ensure_recv_hook,
+    f_net_host_peer,
+    f_net_peer_unacked
 };
 
 /* Test-only Lua helper to push a fake entity handle by index. */
@@ -548,38 +583,94 @@ static void test_solo_and_coop_routing(void)
     sh_script_map_end();
 }
 
-/* ---- 5. Rate-limit protection & map_end teardown ---- */
+/* ---- 5. Reliable-queue backpressure & map_end teardown ---- */
 
-static void test_rate_limit_and_reset(void)
+static void test_backpressure_and_reset(void)
 {
-    int i, sent = 0;
+    int i, ok = 0, rounds;
     char msg[200];
     memset(msg, 'X', sizeof msg - 1);
     msg[sizeof msg - 1] = '\0';
 
-    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 2;
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3;
     g_fake_now_ms = 5000;
+    g_fake_connected = 0x0007u;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    g_fake_track = 1;
     sh_script_net_set_engine(&g_fake_net_eng);
     sh_script_net_reset();
     clear_sends();
 
-    /* Each message is 199 + 1 + 4 = 204 bytes (+1 header = 205 wire cost).
-     * Budget is 4096 bytes -> floor(4096 / 205) = 19 messages allowed; 20th refused. */
-    for (i = 0; i < 25; i++) {
-        if (sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0)) sent++;
+    /* Each message is 199 + 1 + 4 = 204 bytes; a peer's reliable queue counts 205 for it. 19 fit under the 4000-byte
+     * limit (19 * 205 = 3895); the 20th and later wait in each peer's local queue (16384 bytes: 80 of them), and the
+     * 81st is refused. Nothing is dropped and nothing is sent past the limit. */
+    for (i = 0; i < 120; i++)
+        if (sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0)) ok++;
+    CHECK(ok == 19 + 80);
+    CHECK(g_send_calls == 19);
+    CHECK(g_last_mask == 0xFFFFu);   /* while every peer had room: one call for the whole mask */
+    for (i = 0; i < 3; i++) {
+        CHECK(sh_script_net_queued_bytes(i) == 80u * 204u);
+        CHECK(g_fake_unacked[i] == 19 * 205);
+        CHECK(g_fake_unacked[i] <= (int)SH_NET_UNACKED_LIMIT);
     }
-    CHECK(sent == 19);
-    CHECK(g_nsends == 19);
+    CHECK(sh_script_net_queued_bytes(3) == 0 && sh_script_net_queued_bytes(NET_TEST_HOST_TARGET) == 0);
 
-    /* Advancing clock past SH_NET_RATE_WINDOW_MS reopens the budget cleanly. */
-    g_fake_now_ms += SH_NET_RATE_WINDOW_MS;
-    CHECK(sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0) == 1);
+    /* Peer 0 acknowledges everything: its queue drains in order, one peer at a time, up to the limit again. */
+    g_fake_unacked[0] = 0;
+    sh_script_net_drain();
+    CHECK(g_send_calls == 19 + 19);
+    CHECK(g_last_mask == (1u << 0) && g_last_to_host == 0);
+    CHECK(sh_script_net_queued_bytes(0) == 61u * 204u);
+    CHECK(sh_script_net_queued_bytes(1) == 80u * 204u);
+    CHECK(g_fake_unacked[0] == 19 * 205);
 
-    /* Saturate again, then verify sh_script_map_end() (registered closer) clears budget. */
+    /* Peer 2 leaves: what it was owed is dropped, not sent. */
+    g_fake_connected = 0x0003u;
+    sh_script_net_drain();
+    CHECK(sh_script_net_queued_bytes(2) == 0);
+    CHECK(g_send_calls == 38);
+
+    /* Acknowledgements keep coming: both queues empty with no message lost or reordered. */
+    for (rounds = 0; rounds < 16 && (sh_script_net_queued_bytes(0) || sh_script_net_queued_bytes(1)); rounds++) {
+        g_fake_unacked[0] = g_fake_unacked[1] = 0;
+        sh_script_net_drain();
+    }
+    CHECK(sh_script_net_queued_bytes(0) == 0 && sh_script_net_queued_bytes(1) == 0);
+    CHECK(g_send_calls == 38 + 61 + 80);   /* peer 0's remaining 61 and peer 1's 80, each on its own */
+
+    /* With room everywhere, one call for the whole mask again (local delivery with it). */
+    g_fake_unacked[0] = g_fake_unacked[1] = 0;
+    clear_sends();
+    CHECK(sh_script_net_broadcast_message(0xFFFFu, 1, msg, 0) == 1);
+    CHECK(g_nsends == 1 && g_sends[0].peer_mask == 0xFFFFu && g_sends[0].also_local == 1);
+
+    /* A full peer with a local copy wanted: the local copy is not held back. */
+    g_fake_unacked[1] = 3990;
+    clear_sends();
+    CHECK(sh_script_net_broadcast_message(0xFFFFu, 1, msg, 0) == 1);
+    CHECK(g_nsends == 1 && g_sends[0].also_local == 1 && g_sends[0].peer_mask == (1u << 0));
+    CHECK(sh_script_net_queued_bytes(1) == 204u);
+
+    /* Saturate again, then sh_script_map_end() (the registered closer) frees every held message. */
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
     while (sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0)) {}
-    CHECK(sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0) == 0);
+    CHECK(sh_script_net_queued_bytes(0) > 0);
     sh_script_map_end();
-    CHECK(sh_script_net_broadcast_message(0xFFFFu, 0, msg, 0) == 1);
+    CHECK(sh_script_net_queued_bytes(0) == 0 && sh_script_net_queued_bytes(1) == 0);
+
+    /* Without the engine's counter (no peer_unacked), sends go straight out as before. */
+    /* Message-count backpressure: idReliableQueue::Append also drops on count == capacity (63), so reaching half
+     * capacity clamps the effective unacked load to SH_NET_UNACKED_LIMIT even when byte count is tiny. */
+    CHECK(sh_script_net_effective_unacked(200, 30, 63) == 200);
+    CHECK(sh_script_net_effective_unacked(200, 31, 63) == (int)SH_NET_UNACKED_LIMIT);
+    CHECK(sh_script_net_effective_unacked(4500, 31, 63) == 4500);
+    CHECK(sh_script_net_effective_unacked(-5, 0, 63) == 0);
+    CHECK(sh_script_net_effective_unacked(500, 100, 0) == 500);
+
+    g_fake_track = 0;
+    g_fake_connected = 0xFFFFu;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
 }
 
 /* ---- 6. M3: 0x32 custom binary codec roundtrip, limits & malformed rejection ---- */
@@ -833,6 +924,9 @@ static void test_replicated_vars_and_sync(void)
     CHECK(g_ncustoms == 1 && g_customs[0].pkt[3] == SH_NET_SUBOP_VAR_SYNC);
     captured_sync_len = g_customs[0].len;
     memcpy(captured_sync, g_customs[0].pkt, captured_sync_len);
+    /* The host owns its variables: a peer's VAR_SET or VAR_SYNC changes nothing on it. */
+    CHECK(sh_script_net_receive_raw(1, captured_var_set, captured_var_set_len) == 0);
+    CHECK(sh_script_net_receive_raw(1, captured_sync, captured_sync_len) == 0);
     sh_script_map_end();
 
     /* 8b. Fresh client receives VAR_SET, VAR_SYNC, and VAR_SET(nil) via HandleReliableMsg(0x32). */
@@ -854,6 +948,15 @@ static void test_replicated_vars_and_sync(void)
         "    test_trace('C:' .. k .. '=' .. tostring(val) .. ':' .. tostring(net.get_var('score')))\n"
         "end)\n"
     ));
+
+    /* Another peer (2) sending the same VAR_SET or VAR_SYNC is not the host (peer 0): ignored, and still consumed. */
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, captured_var_set, captured_var_set_len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(captured_var_set_len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(2, &bmsg) == 1);
+    CHECK(sh_script_net_receive_raw(2, captured_sync, captured_sync_len) == 0);
+    CHECK(g_trace_buf[0] == '\0');
 
     /* Deliver VAR_SET(wave = {num=3, boss=true}) */
     wire[0] = SH_NET_WIRE_CUSTOM;
@@ -950,41 +1053,196 @@ static void test_m2_client_realm_enforcement(void)
     sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
-/* ---- 10. M3: Per-peer rate-limit isolation & map_end teardown ---- */
+/* ---- 10. M3: Per-peer backpressure isolation, a client's sends to its host, & map_end teardown ---- */
 
-static void test_per_peer_rate_limit_and_teardown(void)
+static void test_per_peer_backpressure_and_teardown(void)
 {
+    size_t len;
+    int to_one = 0, to_two = 0, i;
     sh_script_set_realm(SH_API_REALM_SERVER);
     g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3; g_fake_local_peer = -1;
     g_fake_now_ms = 40000;
+    g_fake_connected = 0x0007u;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    g_fake_track = 1;
     sh_script_net_reset();
     clear_sends();
 
     CHECK(run_lua(
         "api = 1\n"
         "local big = string.rep('A', 480)\n"
-        "-- Saturate peer 1 (~500B per msg -> 8 messages fit in 4096B window, 9th blocked)\n"
-        "local sent1 = 0\n"
+        "-- Peer 1 fills its reliable queue; every send is still taken (sent or held in order)\n"
         "for i = 1, 12 do\n"
-        "    if net.send(1, 'bulk', big) then sent1 = sent1 + 1 end\n"
+        "    assert(net.send(1, 'bulk', big) == true)\n"
         "end\n"
-        "assert(sent1 == 8, 'expected 8 sends to peer 1, got ' .. tostring(sent1))\n"
-        "-- Peer 2 has its own independent bucket and MUST still succeed!\n"
+        "-- Peer 2's queue is its own: it goes out at once\n"
         "assert(net.send(2, 'bulk', big) == true)\n"
-        "-- Broadcast (nil) touches peer 1 too, so it is safely refused while peer 1 is saturated\n"
-        "assert(net.send(nil, 'bulk', big) == false)\n"
+        "-- A broadcast goes out now to the peers with room and waits for peer 1\n"
+        "assert(net.send(nil, 'bulk', big) == true)\n"
     ));
+    len = g_customs[0].len;
+    for (i = 0; i < g_ncustoms; i++) {
+        if (g_customs[i].peer_mask == (1u << 1)) to_one++;
+        if (g_customs[i].peer_mask == (1u << 2)) to_two++;
+    }
+    CHECK(len > 480 && len < 600);
+    CHECK(to_one == (int)(SH_NET_UNACKED_LIMIT / (len + 1)));
+    CHECK(to_two == 1);
+    CHECK(g_last_mask == ((1u << 0) | (1u << 2)));
+    CHECK(sh_script_net_queued_bytes(1) == (uint32_t)((12 - to_one + 1) * len));
+    CHECK(sh_script_net_queued_bytes(2) == 0 && sh_script_net_queued_bytes(0) == 0);
+    CHECK(g_fake_unacked[1] <= (int)SH_NET_UNACKED_LIMIT);
 
-    /* Advance past 250ms window -> peer 1 budget reopens cleanly. */
-    g_fake_now_ms += SH_NET_RATE_WINDOW_MS;
+    /* The pump drains what peer 1 acknowledged. */
+    g_fake_unacked[1] = 0;
+    sh_script_net_pump();
+    CHECK(sh_script_net_queued_bytes(1) == 0);
+
+    /* Map end clears listeners, vars, the rx state and every held message. */
+    g_fake_unacked[1] = 4000;
+    CHECK(run_lua("api = 1\nassert(net.send(1, 'bulk', string.rep('C', 480)) == true)\n"));
+    CHECK(sh_script_net_queued_bytes(1) > 0);
+    sh_script_map_end();
+    CHECK(sh_script_net_queued_bytes(1) == 0);
+    CHECK(sh_script_bytes_in_use() == 0);
+
+    /* A client's sends go to its host's peer under the same limit. */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_host_peer = 0; g_fake_local_peer = 1;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+    g_fake_unacked[0] = 3990;
+    clear_sends();
+    CHECK(run_lua("api = 1\nassert(net.send('host', 'ping', 1) == true)\n"));
+    CHECK(g_send_calls == 0 && sh_script_net_queued_bytes(NET_TEST_HOST_TARGET) > 0);
+    g_fake_unacked[0] = 0;
+    sh_script_net_drain();
+    CHECK(g_send_calls == 1 && g_last_to_host == 1 && sh_script_net_queued_bytes(NET_TEST_HOST_TARGET) == 0);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_local_peer = -1;
+    g_fake_track = 0;
+    g_fake_connected = 0xFFFFu;
+    memset(g_fake_unacked, 0, sizeof g_fake_unacked);
+}
+
+/* ---- 11. Receive cap: 16 KiB per second per sending peer ---- */
+
+static void test_receive_cap(void)
+{
+    uint8_t wire[SH_NET_CUSTOM_MAX_PACKET + 1];
+    sh_net_bitmsg bmsg;
+    size_t len;
+    int delivered, i, budget;
+
+    g_fake_now_ms = 50000;
+    sh_script_net_reset();
+    /* The admission alone. */
+    CHECK(sh_script_net_rx_admit(3, 10000) == 1);
+    CHECK(sh_script_net_rx_admit(3, 6384) == 1);
+    CHECK(sh_script_net_rx_admit(3, 1) == 0);
+    CHECK(sh_script_net_rx_admit(4, 1000) == 1);    /* another peer's budget is its own */
+    CHECK(sh_script_net_rx_admit(-1, 100000) == 1); /* local loopback is not a network sender */
+    g_fake_now_ms += SH_NET_RX_WINDOW_MS - 1;
+    CHECK(sh_script_net_rx_admit(3, 1) == 0);
+    g_fake_now_ms += 1;
+    CHECK(sh_script_net_rx_admit(3, 16384) == 1);
+
+    /* Through the receive path: a mod's listener hears a flooding peer only up to the cap. */
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 3;
+    g_fake_now_ms = 60000;
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
     CHECK(run_lua(
         "api = 1\n"
-        "assert(net.send(1, 'bulk', string.rep('B', 480)) == true)\n"
+        "n = 0\n"
+        "net.on('flood', function(peer) test_trace(tostring(peer)) end)\n"
+        "assert(net.send(1, 'flood', string.rep('F', 400)) == true)\n"
     ));
-
-    /* Map end clears listeners, vars, rx queue, and rate budgets completely. */
+    CHECK(g_ncustoms == 1);
+    len = g_customs[0].len;
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, g_customs[0].pkt, len);
+    budget = (int)(SH_NET_RX_BUDGET_BYTES / (len + 1));
+    for (i = 0; i < budget + 5; i++) {
+        memset(&bmsg, 0, sizeof bmsg);
+        bmsg.read_data = wire; bmsg.cur_size = (int32_t)(len + 1u);
+        CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 1);   /* consumed either way */
+        CHECK(bmsg.read_count == bmsg.cur_size);
+    }
+    delivered = 0;
+    for (i = 0; g_trace_buf[i]; i++) if (g_trace_buf[i] == '|') delivered++;
+    CHECK(delivered == budget);
+    /* Peer 2 is not limited by peer 1's flood; peer 1 is heard again in the next second. */
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(2, &bmsg) == 1);
+    g_fake_now_ms += SH_NET_RX_WINDOW_MS;
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 1);
+    delivered = 0;
+    for (i = 0; g_trace_buf[i]; i++) if (g_trace_buf[i] == '|') delivered++;
+    CHECK(delivered == budget + 2);
     sh_script_map_end();
-    CHECK(sh_script_bytes_in_use() == 0);
+}
+
+/* ---- 12. The product's control frames (scope 0 of 0x32) ---- */
+
+static int g_product_sender = -9, g_product_calls = 0;
+static uint8_t g_product_body[64];
+static size_t g_product_len = 0;
+static void product_rx(int sender, const uint8_t *body, size_t len)
+{
+    g_product_calls++;
+    g_product_sender = sender;
+    g_product_len = len < sizeof g_product_body ? len : sizeof g_product_body;
+    memcpy(g_product_body, body, g_product_len);
+}
+
+static void test_product_frames(void)
+{
+    uint8_t frame[64], wire[65];
+    const uint8_t body[3] = { 0x01, 0x01, 0x01 };
+    const uint8_t *got;
+    size_t n, blen;
+    sh_net_bitmsg bmsg;
+
+    /* Build and parse: 'S','H', v1, subop 0x10, scope (salt length) 0, then the body. */
+    n = sh_net_product_frame(frame, sizeof frame, body, sizeof body);
+    CHECK(n == 8);
+    CHECK(frame[0] == 'S' && frame[1] == 'H' && frame[2] == 1 && frame[3] == SH_NET_SUBOP_PRODUCT && frame[4] == 0);
+    got = sh_net_product_body(frame, n, &blen);
+    CHECK(got == frame + 5 && blen == 3 && !memcmp(got, body, 3));
+    CHECK(sh_net_product_frame(frame, 7, body, sizeof body) == 0);                         /* no room */
+    CHECK(sh_net_product_frame(frame, sizeof frame, body, 0) == 0);                        /* empty */
+    CHECK(sh_net_product_frame(frame, sizeof frame, frame, SH_NET_PRODUCT_MAX_BODY + 1) == 0);
+    /* A mod's frame (a salt) or another subop is not the product's, and a mod frame never parses as one. */
+    frame[4] = 8;
+    CHECK(sh_net_product_body(frame, n, NULL) == NULL);
+    frame[4] = 0; frame[3] = SH_NET_SUBOP_MSG;
+    CHECK(sh_net_product_body(frame, n, NULL) == NULL);
+    { sh_net_custom_hdr hdr; CHECK(sh_net_custom_parse_header(frame, n, &hdr) == 0); }
+    frame[3] = SH_NET_SUBOP_PRODUCT;
+
+    /* Received: handed to the product's receiver with its sender, whether or not a script runs. */
+    sh_script_map_end();
+    g_fake_now_ms = 70000;
+    sh_script_net_reset();
+    sh_script_net_set_product_receiver(product_rx);
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, frame, n);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(n + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(2, &bmsg) == 1);
+    CHECK(g_product_calls == 1 && g_product_sender == 2 && g_product_len == 3 && !memcmp(g_product_body, body, 3));
+    /* Without a receiver the frame is still consumed (no mod sees it). */
+    sh_script_net_set_product_receiver(NULL);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(n + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(2, &bmsg) == 1);
+    CHECK(g_product_calls == 1);
 }
 
 int main(void)
@@ -993,12 +1251,14 @@ int main(void)
     test_wire_encoders();
     test_bounds_and_truncation();
     test_solo_and_coop_routing();
-    test_rate_limit_and_reset();
+    test_backpressure_and_reset();
     test_custom_packet_codec();
     test_custom_send_on_and_isolation();
     test_replicated_vars_and_sync();
     test_m2_client_realm_enforcement();
-    test_per_peer_rate_limit_and_teardown();
+    test_per_peer_backpressure_and_teardown();
+    test_receive_cap();
+    test_product_frames();
     if (g_fail) return 1;
     printf("script_net_test: ok\n");
     return 0;

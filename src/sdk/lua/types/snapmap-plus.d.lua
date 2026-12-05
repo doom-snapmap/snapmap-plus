@@ -1871,12 +1871,12 @@ function net.deactivate_camera(target, camera) end
 ---@return boolean # True when delivered locally or queued for target peers.
 function net.client_hide_show(target, hide_ids, show_ids) end
 
----Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic).
+---Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic).
 ---Realm: shared. Leaves behind: net.
 ---@param target Player|integer|string|nil On the host: nil or "remote" for all remote peers, "all" for remote peers plus local loopback, "local" or -1 for local loopback, a player handle, or a peer index (0..15). On a client: nil or "host" to send to the host.
 ---@param channel string Mod-scoped channel name (1..64 bytes).
 ---@param payload? any Optional payload (nil, boolean, number, string up to 512 bytes, vec3, or table up to depth 4; total packet at most 1024 bytes).
----@return boolean # True when delivered or queued within the 4096 B / 250 ms per-peer rate budget; false when rate-limited or undeliverable.
+---@return boolean # True when sent, or held in order until the peer has acknowledged enough of its reliable queue (at most 4000 unacknowledged bytes in flight, 16 KiB held per peer); false when that hold is full or the message is undeliverable.
 function net.send(target, channel, payload) end
 
 ---Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32.
@@ -1886,11 +1886,11 @@ function net.send(target, channel, payload) end
 ---@return NetHook # A handle whose :remove() method unregisters this channel listener.
 function net.on(channel, handler) end
 
----Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners.
+---Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only.
 ---Realm: server. Leaves behind: net.
 ---@param key string Mod-scoped variable name (1..64 bytes).
 ---@param value? any Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, and tables up to depth 4 are supported).
----@return boolean # True when stored locally and queued to remote peers within the rate budget; false when rate-limited or not on the host.
+---@return boolean # True when stored locally and sent or held for the remote peers; false when a peer's hold is full or this is not the host.
 function net.set_var(key, value) end
 
 ---Reads the latest cached value of a mod-scoped replicated network variable.

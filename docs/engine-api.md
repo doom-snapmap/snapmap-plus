@@ -38,8 +38,9 @@ disagree.
   registration under the same key replaces the first, and `nil` in place of `fn` (or `on.unhook(hook, key)`)
   removes it. With an entity as the key the handler receives that entity first and is removed when the entity is.
 - `on.<event>(entitydef, fn)` registers a handler for every entity made from one of this mod's entityDefs.
-- Several mods' handlers of one hook combine as its row says. Today the bus stops at the first handler whose answer
-  the hook acts on; it does not yet apply each mode in full.
+- Several mods' handlers of one hook combine as its row says (the modes are under "How hooks combine" below):
+  every `notify` handler runs, each `filter` handler sees what the one before it changed and may cancel the rest, and
+  the first `exclusive` handler that answers is the last one asked.
 
 ### Aiming during a looping fire animation
 
@@ -442,7 +443,7 @@ Drawing over the player's view: 2D shapes, rotated images, vector geometry, text
 
 ### net
 
-Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and rate-capped mod-scoped custom messaging and replicated variables over vanilla-safe wire byte 0x32.
+Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging and host-owned replicated variables over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.
 
 `net`: Co-op realm inspection, stock SnapMap presentation broadcasts, and mod-scoped custom messaging (net.send, net.on) and replicated variables (net.set_var, net.get_var, net.on_var) over wire byte 0x32.
 
@@ -467,9 +468,9 @@ Co-op realm and session inspection, host-driven stock SnapMap presentation messa
 | `net.activate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers. |
 | `net.deactivate_camera(target, camera)` | `boolean` | server | net | Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers. |
 | `net.client_hide_show(target [, hide_ids [, show_ids]])` | `boolean` | server | net | Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers. |
-| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
+| `net.send(target, channel [, payload])` | `boolean` | shared | net | Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, "all" and "local" loop back locally and remote targets succeed without wire traffic). |
 | `net.on(channel, handler)` | `net_hook` | shared | net | Registers a handler for incoming mod-scoped custom messages on a channel over wire byte 0x32. |
-| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners. |
+| `net.set_var(key [, value])` | `boolean` | server | net | Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only. |
 | `net.get_var(key)` | `any` | shared | none | Reads the latest cached value of a mod-scoped replicated network variable. |
 | `net.on_var(key, handler)` | `net_hook` | shared | net | Registers a handler invoked whenever a mod-scoped replicated network variable is updated. |
 | `net_hook:remove()` |  | shared | net | Unregisters this net.on or net.on_var listener; removing twice does nothing. |

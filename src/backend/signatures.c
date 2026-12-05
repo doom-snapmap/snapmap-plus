@@ -1346,6 +1346,32 @@ const sig_entry BACKEND_ENGINE_SIGNATURES[] = {
                                     * only. */
       "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 FA 48 8B F1 48 69 DF B8 04 00 00 48 03 99 28 B7 00 00 "
       "83 3B 02 75 49", 0x18032C0u, 0x1803EC0u },
+    { "LobbyKickPeer",             /* idLobby's RELIABLE_KICK_PLAYER sender (lobby, peerIndex, reason): one 8-bit
+                                    * reason as reliable 0x1B (mov r8b, 0x1b at +0x71) through QueueReliableMessage;
+                                    * the peer leaves through HandleKickedFromLobby. Called, not detoured. */
+      "40 53 56 57 B8 B0 1F 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A0 1F 00 00 "
+      "66 0F 6F 05 ?? ?? ?? ?? 48 8B F9", 0x1986B70u, 0x197B3C0u },
+    { "LobbySetPeerConnectionState", /* idLobby::SetPeerConnectionState (lobby, peerIndex, state, goodbyeMsg,
+                                    * skipGoodbye, flag): state 0 on a connected peer says SendGoodbye (+0x10E) and
+                                    * disconnects it. Called, not detoured. */
+      "48 8B C4 57 41 54 41 55 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 18 48 89 70 20 "
+      "4D 8B E1", 0x180D7C0u, 0x180E5B0u },
+    { "LobbyBecomeHost",           /* idLobby::BecomeHost (lobby): the migration update's host takeover; does not
+                                    * write the in-match flag (+0x4E12, PickNewHost does). Steal 17 (post-hook). */
+      "40 55 57 41 54 41 56 41 57 48 8D AC 24 B0 BB FF FF B8 50 45 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 48 FE "
+      "FF FF FF 48 89 9C 24 88 45 00 00 48 89 B4 24 90 45 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 40 44 00 00 "
+      "48 8B F9", 0x19891D0u, 0x197DA20u },
+    { "LobbyHandleConnectionRequest", /* idLobby::HandleConnectionRequest (lobby, msg, address, peer) -> -1 refused;
+                                    * SnapMap's join-in-progress refusal at +0xE1, the invite list at +0x144. Steal
+                                    * 21 (pre-hook). */
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 88 BC FF FF", 0x1802050u, 0x1802C50u },
+    { "LobbySendGoodbye",          /* idLobby::SendGoodbye (lobby, address, message, reason, once): an empty message
+                                    * sends nothing. Called, not detoured. */
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 A8 F6 FF FF", 0x180C0F0u, 0x180CEE0u },
+    { "SessionHandleKickedFromLobby", /* idSessionLocal's kicked handler (session, reason): dialogs 0xC1..0xC3, then
+                                    * session vtable +0x2B0 (1) and +0x2C8 at +0x124. Read only. */
+      "48 89 5C 24 10 55 48 8D 6C 24 A9 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 47",
+      0x1996640u, 0x198AE90u },
     { "LaunchLocalSnapMapForOfflinePlay", /* (manager, localSavedModel*, idSnapMap*): My Maps play, offline
                                     * only; its caller (VK fd2080) parses into a stack map. Steal 22. */
       "40 55 53 56 57 41 56 48 8D AC 24 50 FF FF FF 48 81 EC B0 01 00 00 48 C7 44 24 28 FE FF FF FF",

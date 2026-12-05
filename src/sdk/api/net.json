@@ -1,7 +1,7 @@
 {
   "module": "net",
   "source": "script_api_net.c",
-  "doc": "Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and rate-capped mod-scoped custom messaging and replicated variables over vanilla-safe wire byte 0x32.",
+  "doc": "Co-op realm and session inspection, host-driven stock SnapMap presentation messages, and mod-scoped custom messaging and host-owned replicated variables over vanilla-safe wire byte 0x32, held back while a peer's reliable queue is full and capped on receipt.",
   "namespaces": [
     {
       "name": "net", "global": true, "call": ".", "lua": "Net",
@@ -211,10 +211,10 @@
         { "name": "payload", "type": "any", "optional": true, "doc": "Optional payload (nil, boolean, number, string up to 512 bytes, vec3, or table up to depth 4; total packet at most 1024 bytes)." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when delivered or queued within the 4096 B / 250 ms per-peer rate budget; false when rate-limited or undeliverable." }
+        { "type": "boolean", "doc": "True when sent, or held in order until the peer has acknowledged enough of its reliable queue (at most 4000 unacknowledged bytes in flight, 16 KiB held per peer); false when that hold is full or the message is undeliverable." }
       ],
       "realm": "shared", "teardown": "net", "since": 1,
-      "doc": "Sends a rate-capped mod-scoped custom message over vanilla-safe wire byte 0x32 (in solo, \"all\" and \"local\" loop back locally and remote targets succeed without wire traffic)."
+      "doc": "Sends a mod-scoped custom message over vanilla-safe wire byte 0x32, holding it while the peer's reliable queue is full; a receiver drops a peer's messages past 16 KiB per second (in solo, \"all\" and \"local\" loop back locally and remote targets succeed without wire traffic)."
     },
     {
       "name": "net.on", "form": "field", "c": "l_net_on",
@@ -235,10 +235,10 @@
         { "name": "value", "type": "any", "optional": true, "doc": "Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, and tables up to depth 4 are supported)." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when stored locally and queued to remote peers within the rate budget; false when rate-limited or not on the host." }
+        { "type": "boolean", "doc": "True when stored locally and sent or held for the remote peers; false when a peer's hold is full or this is not the host." }
       ],
       "realm": "server", "teardown": "net", "since": 1,
-      "doc": "Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners."
+      "doc": "Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only."
     },
     {
       "name": "net.get_var", "form": "field", "c": "l_net_get_var",

@@ -235,14 +235,21 @@ typedef int (*sh_script_hook_choice_fn)(const char *hook, char *salt, size_t cap
 void sh_script_set_hook_choice(sh_script_hook_choice_fn fn);
 
 /* Synchronously invoke the running mods' handlers for `kind`: for an exclusive hook the mod the map chose first,
- * then each mod in the order the map lists it, so every player of the map gets the same answer.
+ * then each mod in the order the map lists it, so every player of the map gets the same answer. The hook's compose
+ * mode (SH_SCRIPT_HOOKS[kind].compose, docs/engine-api.md) says how they combine:
+ *   notify     every handler runs; consume_result is not called and the dispatch returns 0;
+ *   filter     consume_result applies each handler's transform to ctx (which the next handler's push_args shows)
+ *              and returns 0, or returns non-zero to cancel: the handlers after it do not run;
+ *   exclusive  the first handler whose consume_result returns non-zero (an answer) is the last asked.
  * `push_args(L, ctx)` pushes arguments and returns nargs.
- * `consume_result(L, first_ret, nret, ctx)` inspects return values; returning non-zero short-circuits.
- * Returns 1 if any handler short-circuited, 0 otherwise. Re-entrancy guarded (nested depth cap). */
+ * Returns 1 if a handler stopped the chain (a cancel or an answer), 0 otherwise. Re-entrancy guarded (nested depth
+ * cap). */
 typedef int (*sh_script_hook_push_fn)(lua_State *L, void *ctx);
 typedef int (*sh_script_hook_result_fn)(lua_State *L, int first_ret, int nret, void *ctx);
 int sh_script_hook_dispatch(int kind, sh_script_hook_push_fn push_args,
                             sh_script_hook_result_fn consume_result, void *ctx);
+/* The compose rule alone: 1 when a handler whose consume_result returned `answered` stops the chain. */
+int sh_script_hook_compose_stops(int compose, int answered);
 
 /* Queue one event record to every running mod that registered at least one handler for engine-bus hook `kind`.
  * Thread-safe (safe to call from engine detours on worker threads). Returns the number of mods queued. */
