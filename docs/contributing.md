@@ -493,12 +493,13 @@ descriptions, the event catalog/docs, asset lists), `src/backend/class_universe.
 on both shipped executables). They're checked in so the repo builds standalone — treat them as **vendored**.
 Don't hand-edit them in a PR; open an issue describing the change you need instead.
 
-`src/backend/programs/programs_layered.c`, `src/backend/programs/programs_particles.c` and
-`tests/modprog_fixture.c` are generated too, but from sources in this repository: edit
-`src/backend/programs/shaders/layered.rp` or `particles.rp` (each one source in the render program language,
-for both renderers; or `tests/fixtures/modprog/lit.frag` or `particle.frag`) and run `node tools/gen_programs.js`, which needs glslangValidator from the
-Vulkan SDK on `PATH` (or named by `GLSLANG_VALIDATOR`). The JavaScript tests fail when the generated files are
-out of date.
+`src/backend/programs/programs_layered.c`, `src/backend/programs/programs_particles.c`,
+`src/backend/programs/programs_hair.c` and `tests/modprog_fixture.c` are generated too, from sources in this
+repository: edit the render program sources in `src/backend/programs/shaders/` (`layered.rp`, `particles.rp`,
+`hair.rp`, `ribbon.rp`, `modelframes.rp`, `softsurface.rp`, `refraction.rp`, each one source for both renderers;
+or `tests/fixtures/modprog/lit.frag`, `particle.frag` or `hair.frag`) and run `node tools/gen_programs.js`, which
+needs glslangValidator from the Vulkan SDK on `PATH` (or named by `GLSLANG_VALIDATOR`). The JavaScript tests fail
+when the generated files are out of date.
 
 `src/backend/script/script_sdk_lua.c` is generated from `src/sdk/lua/*.lua`: edit the Lua file and run
 `node tools/gen_script_sdk.js` (`--check` exits 1 when the generated file is stale).

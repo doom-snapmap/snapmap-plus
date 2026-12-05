@@ -10,8 +10,9 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | File | Responsibility |
 |---|---|
 | `src/ui/webview/snapmap_plus_ui_webview.cpp` | Window, WebView2 startup, message bridge, file operations and polling. |
-| `src/ui/webview/mockup.html` | Layout, controls, entity and timeline editors, asset browser and every player-facing message. |
+| `src/ui/webview/mockup.html` | Layout, controls, entity and timeline editors, Asset Workbench shell, Settings modal and player-facing messages. |
 | `src/ui/webview/timeline_canvas.js` | The Timelines node canvas: graph model over the open timeline, snap grid, chronological Auto-Layout, wiring, exact time shifts, undo and the canvas view. Node-testable; `tests/timeline_canvas_test.js`. |
+| `src/ui/webview/typed_inspector.js` | Shared typed property inspector for custom logic node fields (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`) and the Settings modal's Editor and Map sections. Node-testable; `tests/typed_inspector_test.js`. |
 | `src/ui/webview/assets_workbench.js` | The Asset Workbench stage registry and controller: `registerStage`, stage choice by type and priority, mount and unmount, `assetRequest` replies and messages routed to the mounted stage, and the built-in declaration stage. Node-testable; `tests/asset_browser_test.js`. |
 | `src/ui/webview/asset_stage_*.js` | One file per Workbench stage (material, model, audio, fx, env, media, gameplay), each registering its own stage with `assetsWorkbench`. |
 | `src/ui/webview/page_keys.js` | Keyboard ownership, the dialog stack (Escape, Tab kept inside, focus restored), menu and tab-strip arrow keys. No page state; `tests/page_keys_test.js`. |
@@ -21,7 +22,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/prefab_viewport.js` | Prefab rendering, mesh transport, framing and orbit controls. |
 | `src/ui/webview/prefab_transform.js` | Sparse saved transforms and inherited scale composition. |
 | `src/ui/webview/publishing_key.js` | Settings' publishing key: its status, the backup and restore dialogs and the backup offer after the first publish; the passphrase is never kept. Node-testable. |
-| `src/ui/webview/mods_message.h` | The host's route of a page's mods action by name to the backend's action number, and back. `tests/publishing_key_dispatch_test`. |
+| `src/ui/webview/mods_message.h` | The host's route of a page's mods action by name to the backend's action number, and back. `tests/publishing_key_dispatch_test.cpp`. |
 | `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods, and Maps on this computer), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
 | `src/ui/webview/prefab_budget.js` | What a prefab adds to the editor's limits: block sums, the five HUD meter ratios, the reached rule, the meter colour levels and a bounded memo. No DOM. |
 | `src/ui/webview/prefab_host.h` | The host's Prefabs tab decisions: Create's precheck, a prefab's kind by its file's `~type`, and the live usage gate. Pure; `tests/prefab_host_test.cpp`. |
@@ -87,10 +88,13 @@ The header defines the complete ABI. These are the main entry points:
 | Prefab limits | `budget` at `+0x370`: TABLE copies the budget table the backend built after the last palette build, USAGE the map's limits, usage and reached byte from the last editor frame. |
 | Persistent settings | `config_get_json` at `+0x2B0` and `config_set_json` at `+0x2B8`. |
 | Prefab geometry | Model lookup and request/completion slots at `+0x308` through `+0x320`. `resolve_prefab_defaults` (`+0x320`) also reports a palette-row model (`SH_PREFAB_DEFAULT_EDITOR`) and, given six floats, that row's `renderInfo.size` (`SH_PREFAB_DEFAULT_SIZE`); see [Prefabs 3D preview](#prefabs-3d-preview). |
-| File menu rawmap I/O | `rawmap_status` at `+0x328`, `rawmap_configure` at `+0x330` and `rawmap_load_now` at `+0x338`. The picker is host-side and touches no engine state; its file types come from `rawmap_picker.h` (Load lists `.json` and `.zip`; Save As puts `.zip` first when the status's `mapMods` is above zero, read on the UI thread before the picker thread starts). Load Rawmap opens the picked file in the editor at once, after the page's confirm; nothing is kept for a later map, and Open <name> Again reopens the last opened file. A file `rawmap_configure` refuses (a prefab's export, an earlier release's `.zip`) is logged by the backend (`RAWMAP: load of <path> refused: <reason>`), printed to the console on the next game tick ("The rawmap was not loaded: <reason>.") and logged by the host (`rawmap load: refused`), besides the page's error toast with the backend's reason (the host marks a refusal with `error` on `rawmapStatus`). The status's `lastZip` fields name the export the last save wrote, and the path readout says to share it. |
-| File dialog folders | Every dialog opens in the last folder the player used for its kind, kept in `config.json`: `dialogs.rawmap_load`, `dialogs.rawmap_save`, `dialogs.prefab_export`, `dialogs.prefab_import` (UI read and write, `""` until first used). Without a kept folder, or when it no longer exists, the prefab dialogs open in Downloads (`SHGetKnownFolderPath(FOLDERID_Downloads)`) and the rawmap dialogs in the rawmaps folder, `%LOCALAPPDATA%\snapmap-plus`. The host reads the folder on the UI thread before the dialog's thread starts and keeps the picked file's folder when the dialog returns. |
-| View menu navigation | `navmesh_view` at `+0x340` reports whether the preview is out of date and, when asked, requests an update on the game's next frame. |
+| File menu rawmap I/O | `rawmap_status` at `+0x328`, `rawmap_configure` at `+0x330` and `rawmap_load_now` at `+0x338`. The picker is host-side and touches no engine state; its file types come from `rawmap_picker.h` (Load lists `.json` and `.zip`; Save As puts `.zip` first when the status's `mapMods` is above zero, read on the UI thread before the picker thread starts). Load Rawmap opens the picked file in the editor at once, after the page's confirm; nothing is kept for a later map. Save destination path and Reset to Default live in **Settings > Rawmaps**. A file `rawmap_configure` refuses (a prefab's export, an earlier release's `.zip`) is logged by the backend (`RAWMAP: load of <path> refused: <reason>`), printed to the console on the next game tick ("The rawmap was not loaded: <reason>.") and logged by the host (`rawmap load: refused`), besides the page's error toast with the backend's reason (the host marks a refusal with `error` on `rawmapStatus`). The status's `lastZip` fields name the export the last save wrote, and the path readout says to share it. |
+| File dialog folders | Every dialog opens in the last folder the player used for its kind, kept in `config.json`: `dialogs.rawmap_load`, `dialogs.rawmap_save`, `dialogs.prefab_export`, `dialogs.prefab_import`, `dialogs.asset_export` (UI read and write, `""` until first used). Without a kept folder, or when it no longer exists, the prefab and asset export dialogs open in Downloads (`SHGetKnownFolderPath(FOLDERID_Downloads)`) and the rawmap dialogs in the rawmaps folder, `%LOCALAPPDATA%\snapmap-plus`. The host reads the folder on the UI thread before the dialog's thread starts and keeps the picked file's folder when the dialog returns. |
+| Map menu navigation | `navmesh_view` at `+0x340` reports whether the preview is out of date and, when asked (**Map > Bake Navmesh**), requests an update on the game's next frame. **Map > Installed Mods** opens the map mods modal (`#modsMapModal`). |
 | Engine edits | `run_on_main` at `+0x348`. Selection, delete, Entity State save, camera writes, Create Prefab's serialize and the entity serialize behind opening a timeline and resolving an event's target run on the game's thread; the window waits up to one second for the game to start the call, then drops it and logs it. |
+| Health, diagnostics & text | `features_off` at `+0x388`, `preview_failure` at `+0x390`, `sound_refusal` at `+0x398`, and `free_text` at `+0x3A0` (releases process-heap strings returned by backend slots). |
+| Settings modal | `settings` at `+0x3A8` (ext 40): lists and commits built-in and mod-declared editor and map settings rendered by `typed_inspector.js` inside `#settingsModal` (**Editor**, **Map**, **Rawmaps**, **Publishing**). |
+| Asset Workbench & Export | `assets` at `+0x3B0` (ext 41) and `sound_params` at `+0x3B8` (ext 42): dispatches read-only declaration/stage inspection (`declText`, `inspect`, `stages`) and single-asset or folder-batch export (`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) on a worker thread, plus live in-game volume/pitch preview parameters. |
 | Install check | At load the window compares the backend's interface-table size with its own and, when the backend passes `--version=`, its release with its own compiled-in `SNAPMAP_PLUS_VERSION` (`dev` for a local build). A mismatch shows one notice, "Reinstall Snapmap+", and the window calls nothing else. |
 
 Prefab files use the path returned by `resolve_prefab_path` (UTF-8); every file call
@@ -115,20 +119,28 @@ behind its own splitter. The drawer is 220 to 640 pixels wide (300 by default, d
 restores it); its width and whether it is shown are saved to `assets.inspector_width` and
 `assets.inspector_open`. The drawer holds the identity card, the stage's own sections, the Apply
 and Place settings, Copy & reference and Related assets; its sticky footer carries the target and
-the Copy, **Place in map** and **Apply** buttons. `assets_workbench.js` picks the stage for the
-selected asset: Materials and Images show their pixels, and every other asset opens in the
-declaration stage, which shows the declaration text highlighted (or the first 256 bytes in hex
-for a binary row) through `assetRequest {id, op, assetKind, name, stage, action, args}`. The host
-answers `assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
+the Copy, Export, **Place in map** and **Apply** buttons. `assets_workbench.js` picks the highest-priority
+stage for the selected asset from the 7 registered Workbench stages (`material` for materials, images and
+decal atlases with 2D/3D PBR channel inspection; `model` for 3D models, modules, brush models, clip models,
+animations, skins and skeletons with clip playback and Try Material/VT; `audio` for sounds with waveform,
+audition and in-game volume/pitch; `fx` for FX, particles, ribbons, flares and electric bolts; `env` for
+environments and lights; `media` for icons, fonts, SWF/Flash and Bink videos; and `gameplay` for gameplay
+and logic declarations), falling back to the built-in `decl` stage (syntax-highlighted declaration text, or
+the first 256 bytes in hex for a binary row). Per-stage preferences persist in `assets.stage_prefs`.
+Single-asset and folder-batch export run through `asset_export.c` on the `+0x3B0` `assets` slot (raw archive
+bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
+remember their destination in `dialogs.asset_export`. Requests use
+`assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
+`assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
 the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
 
 Opening a category requests its catalog. Materials also requests atlas-only names, and
 Sounds requests the soundbank map. Replies and folder indexes are shared across mounts.
 Favorites reads the existing version 1 pin document through `pinsLoad` and `pinsSave`.
 Opening Favorites can request its members' catalogs to identify Campaign-only entries.
-The permanent Favorites folder precedes the top-level categories; Editor defs, Entity defs,
-Weapons, Projectiles, Perks and the other gameplay catalogs sit in the **Gameplay & Logic**
-folder after them. The folder opens by itself while a search or Matches selection narrows its
+The permanent Favorites folder precedes the 21 top-level categories; Editor defs, Entity defs,
+Weapons, Projectiles, Perks and the other 19 gameplay catalogs (24 total) sit in the **Gameplay & Logic**
+folder after them (45 categories in all). The folder opens by itself while a search or Matches selection narrows its
 contents, until it is folded by hand. Lights also requests the lightatlas-only names and Models
 the particle meshes; both stay browsable and copyable with nothing to apply or place. The star beside an asset
 and the star in its inspector update both views when the pin list changes.
@@ -422,14 +434,14 @@ browser. A player who only plays maps never sees the tab: a map's mod content co
 with no question.
 
 `mods_tab.js` renders the tab from the document `backend/modui.c` builds behind the `mods` slot.
-Showing the tab subscribes with `modsWatch` and reads the first document through `modsList`. A later visit reuses the current document and catches up if its generation changed while hidden. The Refresh button sends `modsAction {action: "rescan"}` to build changed files. Each mutation receives its result followed by the updated document. Read-only requests keep their own results. An author's edit shows after the next Refresh, which the empty state, How mods work ("A map
+Showing the tab subscribes with `modsWatch` and reads the first document through `modsList`. A later visit reuses the current document and catches up if its generation changed while hidden. The Refresh button sends `modsAction {action: "rescan"}` to build changed files. Each mutation receives its result followed by the updated document. Read-only requests keep their own results. An author's edit shows after the next Refresh, which the empty state and How mods work ("A map
 carries the mods it uses: the pieces of the objects you place, or the whole of a mod used in the whole
-map. A player who opens the map gets them with it.") and New mod's result say ("After you change a mod's files, press Refresh to see the change.").
+map. A player who opens the map gets them with it.") say.
 The page renders only from the last document and the last dry run, never from its own
 bookkeeping. Every folder's state, conflicts, replaced game files and verification stay in
 `sh_mods doctor [verify]`.
 
-**Builds run off the game's thread.** Install, New mod, Refresh and Add to my mods do their file
+**Builds run off the game's thread.** Install, Refresh and Add to my mods do their file
 work (copies, salts, builds) on the window's worker, never on DOOM's main thread, and nothing calls
 a build failed for taking long. The status line says what is running ("Installing and
 building...", "Reading your mods and building what changed...") and, when the host posts
@@ -478,10 +490,10 @@ document, so it runs beside a job) with `{"kind": "modsScripts", "data": {"mods"
 stop, lines}], salt, log: [...]}}`; the page updates the rows' states and the log in place and draws
 the details again only when the selected mod's state changed.
 
-**The setting for scripts from downloaded maps.** In the Settings menu, under Playing: the checkbox item
-"Play Maps Whose Mods Include Scripts" (`#menuScriptedMaps`, on by default, `mods.scripted_maps`) with
+**The setting for scripts from downloaded maps.** In the **Settings** dialog (`#settingsModal`), under **Editor**: the checkbox
+"Play Maps Whose Mods Include Scripts" (rendered via `typed_inspector.js`, on by default, `mods.scripted_maps`) with
 its sentence, "When this is off, Snapmap+ refuses a map whose mods include scripts before it downloads
-anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`: "This map's mods include scripts, which you turned off. To play it, turn on "Play Maps Whose Mods Include Scripts" in the Settings menu of the Snapmap+ window."), read through
+anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`), read through
 `sh_modui_scripted_maps_allowed`.
 
 **The Entities tab.** For a selected entity of a mod with scripts the editor shows one line under its
@@ -501,23 +513,22 @@ written where it is raised; the window adds the next step only for the causes it
 Files view's paths show; an author never needs it.
 `tests/mods_tab_test.js` and `tests/modui_test.c` check every text a player reads against that list.
 
-**List pane.** The panel head is the Prefabs tab's: the title, the mod count badge, and five icon
-buttons, left to right: the attention filter (a yellow triangle, shown only while a mod needs attention;
-its hover carries the count, "1 mod needs attention: show only these"), This map (`map`), Refresh
-(`refresh-cw`), Install (`download`) and New mod (`plus`, primary), as Prefabs has Import (`download`) and
-Create (`plus`, primary). At the pane's 220 px minimum all five stay inside the pane and the label is
-clipped. The toolbar holds the filter alone; it matches name, folder and organizing folder. Install is
+**List pane.** The panel head matches the Prefabs tab's: the title, the mod count badge, and up to three icon
+buttons, left to right: the attention filter (`modsAttnBtn`, a yellow triangle shown only while a mod needs
+attention; its hover carries the count, "1 mod needs attention: show only these"), Refresh
+(`modsRefreshBtn`, `refresh-cw`), and Install (`modsInstallBtn`, `download`, primary). The map modal
+trigger (`modsMapBtn`) lives in the menu bar under **Map > Installed Mods**. The toolbar holds the filter
+alone; it matches name, folder and organizing folder. Install is
 one step: the host's Open dialog takes mod ZIPs and a mod folder's `mod.json` (which stands for its
 folder), several at once, joined with newlines in the action's argument; a ZIP (a prefab or map export,
 or any ZIP of mod folders) is unpacked and each mod folder in it installed. The result says how many
-were installed and how many were not. The list has no right-click menu: New mod is the head's button
-and the empty list's. The foot holds the status line and the mods folder's path, which opens the folder
+were installed and how many were not. The list has no right-click menu. The foot holds the status line and the mods folder's path, which opens the folder
 in Explorer on a click, Enter or Space; each mod's own folder opens from its About section.
 
 The list has two groups, each a Prefabs folder row (caret, title, count) that closes for the session:
 **Your mods** (the root of `mods\`), holding the organizing folders of `mods\` first (their own caret
-rows, `group`) and then the mods at the top; and **Maps on this computer** (the map content cache,
-SPEC-distribution 2.10), built from the content answer: its storage line ("Map content: 1.3 GB for 14
+rows, `group`) and then the mods at the top; and **Maps on this computer** (the map content cache),
+built from the content answer: its storage line ("Map content: 1.3 GB for 14
 maps."), one row per kept map's mod with the map glyph, its line and **Add to my mods**, and **Remove
 content of maps you only played**. The second group shows when the content is known and no filter is
 on. Inside a group the rows are sorted by display name without case, then by folder. A closed group
@@ -539,13 +550,13 @@ row's glyph, the This map window and the Prefabs tab (`mods_tab.js` `mapState`, 
 (`modui.c` `mu_map_build` over `sh_modmanifest_rows_for` with the live placed names): each mod whose
 objects are placed, a mod reached only through another mod's objects' needs, a row that uses its mod
 map-wide (Use in this map: its roots hold `map`), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
-mod alongside under the D26 overlay, and a row kept for placed objects whose mod is not installed. A mod
+mod alongside in the editor overlay, and a row kept for placed objects whose mod is not installed. A mod
 of editor tweaks only is never a row, and the Snapmap+ entry of a map that uses Snapmap+'s own features
-(D6b) is no mod. A mod is matched to its entry by its namespace (`salt`), then by its folder (`key`),
+(resized modules, navigation, direct actors) is no mod. A mod is matched to its entry by its namespace (`salt`), then by its folder (`key`),
 so every folder of a mod shows the map's use of it. `tests/mods_inmap_test.c` holds `map.mods` equal to
 what `sh_modmanifest_on_save` writes at every step an author takes (placing before any save, a second
 object, a mod reached through needs, Use in this map, deleting the last object, undo, an editor tweak,
-a downloaded map's content beside the installed folder of its mod, Remove from map, a published map's content, Update, the D6b entry, no map), and
+a downloaded map's content beside the installed folder of its mod, Remove from map, a published map's content, Update, the product self-entry, no map), and
 `tests/mods_inmap_test.js` runs the page's rule over the same steps.
 
 **When it moves.** The backend checks the committed editor snapshot for changes in placed mod references. Adding or deleting another copy of the same mod object updates the visible count. The mod's scope changes only when its set of names changes. The native budget includes a temporary Toybox preview. Budget updates feed the Limits view independently of the Mods document. Every action
@@ -597,7 +608,7 @@ are the In this map block's. Refresh is the one action that builds: there is no 
 sends `mapAddMod` (no dry run: it deletes nothing). With nothing selected the pane explains how mods
 work.
 
-**Map modal.** The map button opens the decl editor's focus modal (`#modsMapModal`; the backdrop and
+**Map modal.** **Map > Installed Mods** opens the map mods modal (`#modsMapModal`; the backdrop and
 Escape close it, Tab stays inside, focus returns to the opener) with the open map's details (name,
 published, how many mods and their size, "for a player to download" when every row is the map's
 published copy, last save; for a published map whose content the store has not taken yet, "Snapmap+
@@ -634,14 +645,9 @@ with), and a text file's text in the declaration editor primitive, read-only (`m
 part Snapmap+ writes). The plain cause naming the file is shown in the Entity State problem strip.
 The reads and Open in editor never set the page's busy state.
 
-**New mod.** The header's New mod button and the empty list's card open a small modal (Name, Cancel, Create; Enter creates, Escape cancels) that sends
-`newMod`. Its answer ("Created <name> in your mods folder, as <folder>. Its Example crate is in the Toybox. After you
-change its files, press Refresh to see the change.") selects the new mod and opens the Files modal on
-the example's Toybox row, with one line above the editor: "Place Example crate from the Toybox in
-your map. To change the mod, edit this file in the mod's folder, then press Refresh in the Mods
-tab. Put new files in the mod's folders by kind (materials\, entities\, ...), name them in your
-files by those folders, and write plain string names." How mods work says the same rule. An author never needs the salt: there is no Copy
-mod id, and Refresh builds what is in the folder.
+**Creating a mod.** Authors create mod folders directly under `%LOCALAPPDATA%\snapmap-plus\mods\` (or run
+`sh_mods new "<name>"` in the console to generate a working example crate) and press **Refresh** in the
+Mods tab. An author never needs the salt: there is no Copy mod id, and Refresh builds what is in the folder.
 
 **Uninstall goes to the Windows Recycle Bin.** Its confirmation reads "Undo history is cleared. The
 folder can be restored from the Recycle Bin by hand. Uninstalling:" (with a map open; without one,
@@ -749,13 +755,14 @@ offer answered.
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
 | `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. |
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
+| `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
-| `addToMine` | `arg` is a kept map's mod's token from the content answer's `rows` (SPEC 5.15): the objects that map has of the mod, copied into `mods\<name> (my copy)\` as a mod of the player's own; `data` is `{key}`, the new folder, which the list selects. File work off the game's thread, like Install. |
+| `addToMine` | `arg` is a kept map's mod's token from the content answer's `rows`: the objects that map has of the mod, copied into `mods\<name> (my copy)\` as a mod of the player's own; `data` is `{key}`, the new folder, which the list selects. File work off the game's thread, like Install. |
 | `content` | `arg` empty: the map content on disk, `{storage, lines, rows}`, `rows` parallel to `lines` (a token per kept map's mod, "" for the storage line); `removePlayed`: Remove content of maps you only played, then the same answer. |
 | `mapUpdate` | `arg` is a salt: the Update of the In this map block and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
-| `publishingKey` | Settings' publishing key (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
+| `publishingKey` | Settings modal's Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
-| `newMod` | `arg` is a display name: `mods\<name>\` with `mod.json`, a new salt and a working example (an entityDef and its Toybox row), built at once; `data` is `{key, file}`. |
+| `newMod` | `arg` is a display name: routed by `mods_message.h` (`SH_MODS_ACT_NEW_MOD`), not sent by the Mods tab UI (`sh_mods new "<name>"` provides this from the console). |
 
 An action the host does not know is answered "Unknown mods action."; an action number the
 backend does not know is answered "Unknown action.". `modsScripts {salt}` is not an action: it never
@@ -769,15 +776,15 @@ keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message
 
 | Console verb | Tab equivalent |
 |---|---|
-| `sh_mods map` | the map modal |
+| `sh_mods map` | **Map > Installed Mods** modal |
 | `sh_mods map add "<mod folder>"` | Use in this map (`mapAddMod`) |
 | `sh_mods map remove "<mod folder>" [--yes]` | Remove from map |
 | `sh_mods uninstall "<mod folder>" [--yes]` | Uninstall (the one folder it names, the player's own first, as the tab does) |
 | `sh_mods choose "<slot>" "<mod name>"` (its name or its folder) | Choices between mods (`chooseRegistry`) |
-| `sh_mods rebuild "<folder>"` | Refresh (`rescan`) builds every changed folder |
+| `sh_mods build "<folder>"` | Refresh (`rescan`) builds every changed folder |
 | `sh_mods install "<folder>"` | Install (`install`) |
 | `sh_mods rescan` | Refresh (`rescan`) |
-| `sh_mods new "<name>"` | New mod (`newMod`) |
+| `sh_mods new "<name>"` | none (console-only helper to create an example mod folder) |
 | `sh_mods verify "<folder>"`, `sh_mods doctor [verify]` | none (every folder's state, conflicts, replaced game files, a check of every file) |
 
 ## Timeline events

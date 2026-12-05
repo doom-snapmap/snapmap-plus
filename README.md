@@ -3,7 +3,7 @@
 ## Purpose
 
 Snapmap+ extends DOOM 2016's SnapMap editor with entity and declaration editing,
-prefabs, timelines, asset browsing, mods with Lua scripts and navigation tools. It
+prefabs, timelines, an Asset Workbench (inspection, preview and export), mods with Lua scripts and navigation tools. It
 ships two Windows DLLs and a standalone installer, supporting the Vulkan and
 OpenGL executables.
 
@@ -111,9 +111,9 @@ recovery. Deleting it resets preferences on the next startup. Manual changes
 are read at startup; UI settings use the registered service. The installer
 preserves this file.
 
-Mods live in `%LOCALAPPDATA%\snapmap-plus\mods\`. Authors make, install and
-refresh them in the window's Mods tab or with the `sh_mods` console command; a
-saved map names the mods it uses, and the next load activates them. A map that
+Mods live in `%LOCALAPPDATA%\snapmap-plus\mods\`. Authors create mod folders on disk
+(or with `sh_mods new`), and install and refresh them in the window's Mods tab or with
+the `sh_mods` console command; a saved map names the mods it uses, and the next load activates them. A map that
 names a mod you do not have gets that content from the mod store, with no
 question and verified by hash, into Snapmap+'s content cache (`cache\content\`);
 nothing is installed in your mods folder, and what cannot be had stands in for

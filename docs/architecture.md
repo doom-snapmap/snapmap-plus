@@ -12,9 +12,10 @@ in the snaphak-re findings system.
 
 | Component | Responsibility | Start reading |
 |---|---|---|
-| Backend | Bootstrap, hooks, editor operations and installed-resource access. | `src/backend/dllmain.c` |
-| Shared interface | Matched DLL contract, callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
-| Frontend | Companion window, messages, editor views and preview controls. | [WebView UI](webview-ui.md) |
+| Backend | Bootstrap, hooks, editor operations, built-in vanilla repairs and installed-resource access. | `src/backend/dllmain.c` |
+| Shared interface | Matched DLL contract (43 extension slots, `0x3C0`-byte vtable), callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
+| Frontend | Companion window, messages, editor views, 7-stage Asset Workbench and Settings modal. | [WebView UI](webview-ui.md) |
+| Scripting & SDK | Sandboxed Lua 5.4 runtime (380-call / 21-module Engine API, 14 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
 | Fault shield | Selected engine-fault recovery and local crash evidence. | `src/fault_shield/fault_shield.c` |
 | Installer | Verified deployment, migration, update and uninstall. | [Installer README](../installer/README.md) |
 | Feedback relay | Files in-app reports as GitHub issues. | [Services](services.md), [feedback](feedback.md) |
@@ -87,6 +88,15 @@ patch differs only there.
 The boot pacing sites (`boot_pacing.c`) are resolved and patched right after the
 build check, about 0.1 s after process creation, ahead of the engine's resource
 preload, which starts about two seconds after launch.
+
+Built-in vanilla repairs (`vanilla_fixes.c`) install early during `install_features()`
+ahead of resource preload and wire lowest-priority fallbacks into `overrides.c` and
+`strids.c`. The module expands `_decalsImageAtlas` to 16384x16384 with a safe clear
+detour, patches stock boot console-warning defects, and repairs missing stock decl,
+binary and string entries only when no higher layer (user override, navigation, Grid
+Room, installed mod or product built-in) claims the path. It is strictly internal
+(never listed in Mods or written to manifests) and can be disabled with
+`SNAPMAP_PLUS_NO_VANILLA_FIXES=1`.
 
 Every code write -- a detour's prologue, a call's operand, a single byte -- goes
 through `code_patch` (`patch.c`), which suspends the process's other threads,
@@ -231,7 +241,7 @@ signed-short collision and navigation coordinates, restoring the native 16000
 when a stock map loads. Every client re-validates module placement against its
 own cvar, so an unlocked map is a Snapmap+-only map. Blueprint zoom-out
 (`editor_zoom.c`) raises the orbit camera's dolly and pan height limits to a
-client-side multiple of the native height, default 2x. Object Mode entry
+client-side multiple of the native height, default 2.75x (range 1x to 4x). Object Mode entry
 (`object_entry.c`) repoints the FPS view's one load of its 18364-unit downward
 trace segment at a product float covering the whole coordinate range, so the
 entry drop reaches the floor of a Grid Room taller than that segment. Unrestricted
@@ -326,9 +336,9 @@ still reference them. Save files contain the dimension-bearing module identity;
 players need Snapmap+ to reconstruct its resources. Vanilla loading is unsupported.
 
 The shared object uses an append-only vtable. Its original 77-slot prefix is
-retained, with extensions through `+0x3A0`; the current table occupies `0x3A8`
+retained, with extensions through `+0x3B8` (ext 42); the current table occupies `0x3C0`
 bytes. The File menu's rawmap surface is `rawmap_status` (`+0x328`),
-`rawmap_configure` (`+0x330`) and `rawmap_load_now` (`+0x338`). The last three
+`rawmap_configure` (`+0x330`) and `rawmap_load_now` (`+0x338`). The extensions after it
 are `navmesh_view` (`+0x340`), `run_on_main` (`+0x348`), `delete_entities`
 (`+0x350`), `prefab_grab_status` (`+0x358`), `module_prefab` (`+0x360`, the
 Blueprint module-prefab state, save, place, status and module-check operations),
@@ -342,9 +352,14 @@ gates Create, the Load / Place held in the 3D view, and the game thread's last
 paste decision, from `iface_engine.c`, `apply_engine.c` and `module_prefab.c`), then
 `features_off` (`+0x388`, the one line naming the features that are off this session,
 from `feature_health.c`), `preview_failure` (`+0x390`, why the latest image preview
-failed, `preview.c`) and `sound_refusal` (`+0x398`, why the latest sound audition was
-refused, `soundpreview.c`), and `free_text` (`+0x3A0`, bound by
-`sh_iface_create` itself). The retired
+failed, `preview.c`), `sound_refusal` (`+0x398`, why the latest sound audition was
+refused, `soundpreview.c`), `free_text` (`+0x3A0`, bound by
+`sh_iface_create` itself), `settings` (`+0x3A8`, ext 40, the Settings modal's editor
+and map setting descriptors and commits, backed by `editor_settings.c` and
+`typed_inspector.js`), `assets` (`+0x3B0`, ext 41, the Asset Workbench dispatcher in
+`asset_inspect.c` across all stage backends `asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c`
+plus single-asset and folder-batch export in `asset_export.c`), and `sound_params`
+(`+0x3B8`, ext 42, live volume and pitch parameters for in-game audio audition). The retired
 timeline-inherit normaliser at `+0x298` stays in the table and returns 1. The backend writes a marker and the table's size into the object's
 first reserved cell (`+0x08`); older backends left it zero and had `0x350`
 bytes. Check `SH_IFACE_HAS_SLOT` before calling any slot at or past `+0x350`,
@@ -539,7 +554,7 @@ The installer can migrate recognized loose files from the retired `overrides/` f
 
 ### The mod folder
 
-The author's guide is [authoring.md](authoring.md); this is the contract (`modauthor.c`, R-NM1). A mod folder is
+The author's guide is [authoring.md](authoring.md); this is the contract (`modauthor.c`). A mod folder is
 `mod.json` and top-level folders by kind. Each file's path in the folder maps to one engine request (`sh_ma_request`;
 the inverse, `sh_ma_path`, names a request in causes and the Files view), with the salt inserted after the kind's
 engine root:
@@ -596,8 +611,7 @@ so every open, the look filter and the ledger read the engine's bytes, as for a 
 writes only its block: nothing on disk carries the salt, a copy needs no move, and a text that does spell
 `mods/<old salt>/` is rekeyed in every mod folder (`ms_rk_entry`). Install lower-cases the names of every author
 folder. The offline proof is `tests/served_cli.c`: it builds every folder of a root and lists each served request
-with the SHA-256 of the bytes the engine is handed (R-NM1: the Tyrant and the owner's development lane, 1,302 of
-1,305 and 1,260 of 1,262 requests identical, the rest scripts changed by the script API's renames).
+with the SHA-256 of the bytes the engine is handed.
 
 These backend files share the work:
 
@@ -704,8 +718,8 @@ These backend files share the work:
   `sh_mb_build` takes the salt from the block, or from its caller for a folder
   not salted yet; `sh_mb_salt_modjson` writes the block a first scan gives a
   folder (`{"format": 2, "salt": ...}`); it rewrites no text, because no
-  text carries the salt. The builder returns `SH_MB_EARLIER` for a recognized earlier descriptor. The Mods
-  tab's New mod writes an example that places and plays untouched: an
+  text carries the salt. The builder returns `SH_MB_EARLIER` for a recognized earlier descriptor. The console
+  command `sh_mods new` writes an example that places and plays untouched: an
   entityDef `entities/example_crate` with the game's SnapMap `crate01`
   model, its Toybox row (`snapEditorEntityDef`, nothing binary: the game's
   `prop/new/crate01` row field for field but its names and its `entityDef`,
@@ -769,7 +783,7 @@ These backend files share the work:
   permutation `generated/renderprogs/permutations/<name>_<mask>.decl` the
   installed indexes list (`sh_modstock_list`) with its own `.bin` and
   SPIR-V; the shared includes under `decls/renderprogs/` never come along.
-  This reproduces `archive_renderprog.py`'s closure for all 488
+  This reproduces the full program closure across all 488
   `gameresources` and 435 `snap_gameresources` programs of 13954591 (59
   are campaign-only, `newwater` among them). A program served without its
   permutation files stops the game (0xE06D7363 when the permutation open
@@ -801,13 +815,8 @@ These backend files share the work:
   `gameresources` holds to the closure the same way. Measured on build
   13954591: the owner's SP doors folder gains 29 pointers (the
   wallhealthstation, access panel and desk scanner md6Defs, 8 meshes and 18
-  clips), 40 with whole models (the 8 meshes' skeletons and 3 default clips),
-  through the store's build as through a bare one; of the six
-  campaign-interactables families of fidelity85, `-1` gains
-  `player/crucible_eyes` and `-2` the crucible particles, ribbon and
-  materials, the gauss_beam transparency atlas and the `switch2_up` and
-  `automap_hell` movies with their atlases (11 names, the ones fidelity87
-  added by hand); the other four gain none.
+  clips) and 40 with whole models (the 8 meshes' skeletons and 3 default clips),
+  through the store's build as through a bare one.
 - `modlibrary.c` owns the store: the mod folders, install, verification and the
   rebuild rule. Files are hashed at install and on `sh_mods doctor verify`,
   never at boot.
@@ -905,7 +914,7 @@ These backend files share the work:
   the installer), says when another of the player's mods carries at least
   half of a mod's files at equal bytes (`sameFilesAs`, informational: two
   mods stay two mods), describes the open map and the mods it uses, and runs
-  Install (folders or ZIPs), New mod, Refresh and Add to my mods (a
+  Install (folders or ZIPs), Refresh and Add to my mods (a
   content line's row copied into `mods\<name> (my copy)\` under a new salt:
   `sh_cache_stage_copy`, then `sh_ms_add_copy`), whose file work runs on the
   window's worker with no time limit while only their game part
@@ -924,7 +933,7 @@ These backend files share the work:
   plain cause when the folder's cause names the file; `modFileText` answers
   one text file of at most 1 MiB of UTF-8 inside the folder (`mod.json`
   without the part Snapmap+ writes). Neither is followed by a fresh document.
-  New mod is `newMod`, whose result says Refresh picks up the author's edits.
+  `sh_mods new` (`newMod` in `mods_message.h`) creates an example mod folder from the console.
   The rows a map save writes are resolved through `sh_modserve_row_build`
   (the resolver modui.c binds). The `content` answer (`mu_content`) reports
   the map content on disk: `lines`, one per kept or played map's mod and then
@@ -1031,7 +1040,7 @@ skipped, and so is the top folder `maps`, which is retired (below). The root is
 everything else, and one salt has one folder there.
 
 The scan (`sh_ms_sync`), at boot, on Refresh, and after an install, a download
-or New mod; there is no folder watcher. Under the store lock it:
+or `sh_mods new`; there is no folder watcher. Under the store lock it:
 
 1. salts every root folder with no builder block (`sh_ms_assign_salt`): a new
    salt (`sh_salt_generate_except`, never one a folder of the store holds),
@@ -1064,7 +1073,7 @@ builds a downloaded map brought in per-map folders there; a map's content is its
 units in the content cache now ([The map content
 cache](#the-map-content-cache)). Nothing reads, lists, builds or writes
 `mods\maps\` or the record's `places` section, and "maps" stays a reserved name
-at the top of `mods\`: New mod names a mod called "maps" `maps mod`, and a mod
+at the top of `mods\`: `sh_mods new` names a mod called "maps" `maps mod`, and a mod
 folder given by hand inside `mods\maps\` (an install of it, a salting, a build)
 is refused with one sentence, "This folder is in the "maps" folder of your mods,
 where earlier versions kept the mods of downloaded maps; this version does not
@@ -1076,7 +1085,7 @@ keeping its salt and verified; a root folder of the salt at that very build is
 the install, and one at another build refuses it (the player's own folder of a
 mod stays theirs). No map or prefab path calls it.
 
-Add to my mods (SPEC-distribution 5.15). The Mods tab's `addToMine` takes a
+Add to my mods. The Mods tab's `addToMine` takes a
 content line's row (the `rows` array of the `content` answer: the composition
 hash of a pinned row of a map kept or played here). `sh_cache_stage_copy` makes
 a mod folder of the row's units' files, with their shares of `mod.json` merged,
@@ -1110,7 +1119,7 @@ interrupts an author who rebuilds a mod while iterating. A pinned row is listed
 at its composition, and a build at the root never stands in for it. There is no
 upgrade action and there are no aliases.
 
-New mod (`sh_ms_new_mod_example`): a folder `mods\<the name as a folder
+`sh_mods new` (`sh_ms_new_mod_example`): a folder `mods\<the name as a folder
 name>` (` (2)` when taken; never `maps`) with a new salt in its block, an
 example crate at `entities/example_crate.decl` and its Toybox row, and the row's
 strings in `editor/strings/en.json` keyed `category`, `example_crate_name` and
@@ -1124,14 +1133,14 @@ answers which installed build serves a row of the loaded map
 resolver"), and nothing about the map's origin changes the answer:
 
 - a pinned row resolves to the content cache's composition of its units (named
-  by the composition hash, its build) only (D21): a local mod never stands in for
+  by the composition hash, its build) only: a local mod never stands in for
   a map's units, whatever is installed;
-- a local row (the player's own map, D6a) resolves to the root folder of its
+- a local row (the player's own map) resolves to the root folder of its
   salt; a local row carries no build, so the root's one build of the salt is the
   one;
 - a local row whose folder is not on this computer resolves to the cache's
   stand-in composition of its salt (a row of no units, named by the composition
-  hash of none), which stands in for the map's objects of that mod (D60) with one
+  hash of none), which stands in for the map's objects of that mod with one
   sentence, "This map is playing without the Tyrant from Eternal Demons, which is
   not on this computer." (the gate says it when the map passes with nothing to
   fetch). A local row whose folder is here but no longer has an object the row
@@ -1247,7 +1256,7 @@ again every five seconds.
 
 The mods folder is not watched, and nothing scans it in the background. The
 store is scanned at boot, on Refresh (the Mods tab's button, `sh_mods rescan`),
-and at the end of an install, a download and New mod; an author's edit in a
+and at the end of an install, a download and `sh_mods new`; an author's edit in a
 folder shows after the next Refresh.
 
 A build keeps what it read of each file for the next one (`modbundle.c`, "the file cache"):
@@ -1481,7 +1490,7 @@ by file name in that one folder), the file name letters, digits and `_` only,
 and without `_sp`, `_snapmaps` or
 `initial`, which the engine's listed-bank filter skips in some game mode; its
 BKHD chunk must be version 113. The build does not check the chunk's id
-against the name (R-NM1; the earlier build refused a renamed bank). A bank is
+against the name (an earlier build refused a renamed bank). A bank is
 always carried: never a stock pointer, never a shadow.
 
 Wwise reads banks with its own `CreateFileW`, not through the provider, and
@@ -1615,11 +1624,11 @@ name, which no build lists, from the product's registry once the material that
 spells it has compiled in the process, `sh_modserve_set_product_reader`, in every
 mode; a unit that still points at one is satisfied by this product's compiler,
 `sh_mb_product_hashed`; without the serve the layered program read no numbers
-and the surface drew black, R-HD1), and `SH_MODPROG_ML_PARMS`
+and the surface drew black), and `SH_MODPROG_ML_PARMS`
 names the vectors by the material keys they had. Layer 0's height has no sampler
 of its own: vector 9 says whether it is a constant or the red channel of an
 extra map. A material written with the old keys (the 28 vectors and
-`blendlayer0heightmap`) is no longer converted (R-NM1); write a `type layered`
+`blendlayer0heightmap`) is no longer converted; write a `type layered`
 material. A burning surface (the `isember` materials) also
 burns after the blend, by the wound cap's blood level, and adds embers flickered
 by the view's own `magnificationclouds` noise (the base program's sampler; the
@@ -1723,7 +1732,10 @@ recorded particle program. The resolver also recognises the earlier
 
 A mod describes a surface or a particle stage in plain terms and the product writes the engine's material for it
 ([the guide](graphics-sdk.md)). The compiler is `modlook.c` (`sh_look_compile`, pure text work): a material whose first
-key is `type` selects the layered, particle, ribbon, recolourable or sky compiler.
+key is `type` selects the layered, particle, distortion, ribbon, softsurface, recolourable or sky compiler.
+In addition to `layered.rp`, `particles.rp` and `hair.rp`, `tools/gen_programs.js` generates derived Vulkan
+and OpenGL shader splices from `ribbon.rp`, `modelframes.rp`, `softsurface.rp` and `refraction.rp` under
+`src/backend/programs/shaders/`.
 The compiler writes the engine keys for that look and carries through other material lines. A layered look
 becomes `ambientprogram "snapmapplus/layered/skinvmtr"` (or `skinvmtrwounds`), each layer image under its
 `blendlayer<i>...map` key, the mask as `layerblendmask`, the 28 vectors as the parameter image named by `layerparms`,
@@ -1785,7 +1797,7 @@ gives the same names at build and at serve. An effect's **emitter**, the entityD
 `snapmapplus/effect/<fx name>` (inherit `func/fx`, `fxEffect` the effect), derived from its path alone so it is served
 before anything has compiled the effect. `fxEffect` is the field `idEntityFx` plays when it spawns (unless `startOff`),
 as every stock `func/fx` child names its effect; `fxDecl` is an actor's condition-driven fx, which only an event starts,
-so an emitter written with it spawned and played nothing (R-GS3). The builder reads material, fx and env decls through `sh_sdk_compile`
+so an emitter written with it spawned and played nothing. The builder reads material, fx, env, wound, entity/weapon/enemy/logic_node archetype and speech decls through `sh_sdk_compile` (`sdk.c`, dispatching to `modeffect.c`, `modenv.c`, `modwound.c`, `sdk_archetypes.c`, `sdk_logic_node.c`, `sdk_weapon.c`, `modenemy.c`, `sdk_speech.c`)
 (`sh_mb_set_sdk_compiler`): a mistake fails the build with its sentence, the needs are scanned from the compiled text
 (an effect's tables, flares and envs, a particle decl's `tableDecls`, a material expression's derived table), and
 the needs a compile returns join the file's own (an effect's emitter, an environment's fx and its emitter), so the
@@ -1916,8 +1928,7 @@ on both renderers (`particlemotion_sigs.c`) and returns to the game's code for
 every stage that does not ask. For one that does, the game writes the quad as
 always; the detour asks the game's own origin function where the particle was
 born, its launch velocity and where the game put it, integrates
-(`particlemotion_sim.c`, pure; the same arithmetic as Doomforge's
-`doom2016/effects/particle_motion.py`) and moves the quad, rebuilding one
+(`particlemotion_sim.c`, pure) and moves the quad, rebuilding one
 aligned to its velocity along the simulated velocity. The records it reads
 live on the particle job's stack, so nothing is shared between threads. The
 backend log has one `PARTICLES:` line when it is ready.
@@ -2324,7 +2335,17 @@ the host only, one sandboxed state per mod per map, and only inside one tick
 on the game thread: every engine hook posts a record and the tick delivers it.
 The code is `src/backend/script/` on the vendored Lua 5.4.9 core
 (`src/third_party/lua`, its README records the version, hashes and the one
-local change). This chapter has six parts: this one (the build, the runtime
+local change). The complete 380-call / 21-module Engine API is declared in
+`src/sdk/api/*.json` (generated by `tools/gen_script_api.js` into
+`script_api_*.gen.h` and [engine-api.md](engine-api.md)), and 14 embedded Lua
+Domain Kits (`src/sdk/lua/*.lua`, compiled into `script_sdk_lua.c` by
+`tools/gen_script_sdk.js`) layer reusable gameplay primitives (`world`, `hud`,
+`combat`, `player`, `weapon`, `enemy` and 8 `enemy_*` submodules) on top.
+Supporting backend modules extend engine caps cleanly alongside scripts, including
+`weapon_family.c` (extended weapon family IDs, wheel inclusion and clip caps),
+`direct_actor_iter.c` (direct actor iteration), `encounter_spawn.c`,
+`ribbonmotion.c` (timed/distance trails), `cursor_pick.c`, and `audio_mixer.c` /
+`audio_decode.c` (PCM/speech playback). This chapter has six parts: this one (the build, the runtime
 and the sandbox), the engine side (gates, tick, spawns, queues, console), the
 entity, animation and world calls, the demons a script drives, the combat
 calls with the events of damage, death, pain and animation, and the Script
@@ -2404,7 +2425,7 @@ feature.
   hooks off). `require(name)` loads `scripts/lib/<name>.lua` of the same mod
   once. The registration table `on` and the runtime's own objects cannot be
   edited.
-- **Bounds.** The product imposes none of its own (DECISIONS 26): event texts
+- **Bounds.** The product imposes none of its own: event texts
   (an `ae_notify` row, a damage decl, a Script node's name) and the stop line
   are kept whole, of any length; the names a script's calls take (entityDef,
   decl, decl type, event, signal, cvar, constraint and FSM class names) and the
@@ -3777,7 +3798,7 @@ with the recorded bounds and portals) and its snapModuleInfo (the blank
 room's), and marks the module as standing in (`sh_cache_module_standin`).
 FindModule and HasModule then take the Grid Room route for it, not the bundle
 route (which asked the serving index for `_combo/world.bcm` at the module's own
-name and refused the map, R-LV4): `create_room` loads it into a private
+name and refused the map): `create_room` loads it into a private
 palette under its own name, and every file the loader derives from that name
 (collision, geometry, the light probe, navigation, the palette render model)
 is the Grid Room's file of that size (`sh_grid_asset_standin_name`), while its
@@ -4546,7 +4567,7 @@ the listing and read lock-free (`sv`: names under its salt, shadows, surfaces):
 
 - declared: everything it carries, except, for a local row while the map is played, what its Play
   view withdraws (below);
-- another build of a declared salt: nothing, with one exception (D26): in the
+- another build of a declared salt: nothing, with one exception: in the
   editor, when the declared build is the map's composition (a row that names
   units), the root folder's build of that salt serves the names under its salt
   that the composition does not carry, so the Toybox offers the installed
@@ -4778,10 +4799,10 @@ map's choices).
   or a game text outside the grammar ("does not parse as a decl (line N: ...);
   the product derives the edits from the whole edited copy"); a game text the
   reader cannot supply. A binary at a game name with other bytes is a
-  replacement (`classes.replaces`, SPEC-distribution 3.10), served only to
+  replacement (`classes.replaces`), served only to
   maps that use the mod. The
   retired author keys `player`, `extends` and `replaces` (with `legacy` and the
-  others of ONE-SHAPE rule 6) refuse the folder as an earlier shape.
+  other retired descriptor keys) refuse the folder as an earlier shape.
 - **Applied per map.** The index carries one synthetic file per game file an
   admitted bundle's edits name. For the listing, the sources are the bundles
   that serve and edit a game file,
@@ -5078,9 +5099,9 @@ like a placed mod's.
 ### Published maps and missing mods
 
 A published item's rows are pinned rows, which resolve to their content-cache
-compositions only (D21), so a published item serves the content it was published
+compositions only, so a published item serves the content it was published
 with on every player's machine, its author's included, until the author
-publishes again (the owner, 2026-11-17); the author's edits serve in the editor
+publishes again; the author's edits serve in the editor
 and in a My Maps play.
 
 A lobby joiner whose map names units downloads them in the lobby (see "Co-op
@@ -5174,7 +5195,7 @@ tick (`sh_modpublished_poll`, after every native frame, menus included) the
 hold begins its job with no question: the fetch below when every missing row
 names units, else the refusal below.
 
-The content fetch (SPEC-distribution 5.7). Every hold whose missing rows all
+The content fetch. Every hold whose missing rows all
 name units (the completions, the launch boundary, My Maps, rawmaps, prefabs)
 asks nothing and probes nothing. `pub_hold_begin` marks each row the asset
 rule does not serve as missing; one job on the modnet worker
@@ -5216,7 +5237,7 @@ just played, under RECOMMEND MAP), which the editor never shows: after four
 seconds and 120 idle frames without the editor it is dropped, logged "a map
 read outside the editor (the hub after a play) says nothing and asks nothing".
 The editor object's edit and session byte are no such sign: both outlive the
-editor, so they read the hub as an editor with a map (R-LB1, check 5).
+editor, so they read the hub as an editor with a map.
 
 The progress line. While the job runs the player sees where it is in the
 game's own progress line, the one the game shows while it downloads a published
@@ -5244,13 +5265,13 @@ hidden, and a one-button notice names the mod. Another map load, or a newer
 held launch, abandons the hold silently and cancels its fetch. The engine
 thread never waits: the network runs on the worker and the job is polled.
 
-A row that names no unit. A local row (`"local": true`, D6a) follows its
+A row that names no unit. A local row (`"local": true`) follows its
 author's folder, so the store has nothing for it, and it carries no build. The
 resolver serves it from the root folder of its salt; when no folder of the salt
 is here (the author's map opened on another computer, the folder deleted) it
 serves it from the content cache's stand-in composition of the salt, a row of no
 units named by the composition hash of none, which stands in for every object
-the map places of that mod (D60) so the map, its logic and its saves keep them.
+the map places of that mod so the map, its logic and its saves keep them.
 The load goes on and says once, "This map is playing without the Tyrant from
 Eternal Demons, which is not on this computer." (`SH_CACHE_ABSENT_LOCAL`); the
 gate says it when the map passes with nothing to fetch (`pub_pass_said`).
@@ -5271,7 +5292,7 @@ comes from the mod store, friends who join download that content in the lobby
 and stay in it; the host's Start waits until every player holds it, the host
 sees who is still getting it, and nobody enters the map with part of its
 content. DOOM 2016's SnapMap lobby already carries everything this needs, read
-in the engine on both renderers (R-CO1):
+in the engine on both renderers:
 
 - The map check. The host asks each peer that joins for the lobby's map
   (reliable 4) and records the peer's map-verify state 1 until the peer answers
@@ -5589,7 +5610,7 @@ the placement applies its map requirements, and cancelling releases the temporar
   is full);
 - with every row here, a pinned row joins the open map as one of its own rows,
   composed from the content cache (`sh_cache_prepare_prefab`, `pm_join_pinned`); when
-  the map already uses another version of that mod (one version per map, D23),
+  the map already uses another version of that mod (one version per map),
   the installed version serves the prefab's objects if it carries them all,
   else the placement is refused ("Prefab <name> was not placed: this map uses
   another version of <mod> than the one the prefab carries."). A local row is
@@ -5718,7 +5739,7 @@ answer to `+0x1DC` (0 for the first button, 1 for the second or Back) under
 the flag `+0x1D8`. EditorFrame clears the bit once the flag is set
 (`EditorGdmAnswerCall`).
 
-S7 is asked there, the only shape (proven live on both renderers, R-LV9). At
+The upload confirmation dialog is shown there. At
 the bind the gate call is repointed at a near relay (`mov r9,rsi`, the state).
 The gate runs first, and its refusals stay the game's. Then
 `sh_modpublish_finish_gate` holds a map with mod rows and returns 1, so the
@@ -5758,8 +5779,8 @@ pinned row naming the units of the objects the save places, from the walk the
 preparation did (a lookup, not another walk). That copy is the published copy's
 alone. The open map keeps its own rows, and so does its slot on disk: the
 author's own map follows their local folders, published or not, in the editor
-and in their own Play, and a reopen of it is local too (the owner's ruling,
-R-LB1 F6). Every publish and republish therefore snapshots the folders' current
+and in their own Play, and a reopen of it is local too.
+Every publish and republish therefore snapshots the folders' current
 builds.
 
 The published copy is made where the game reads the slot back to upload it.
@@ -5783,7 +5804,7 @@ build where that read cannot be reached refuses to publish a map with mods
 would otherwise get stand-ins. A row that cannot be pinned is logged, and
 `g_save.local` rows left local are logged at the save ("players get stand-ins
 for them"). Update stays for maps opened pinned: someone else's map, or a kept
-copy, with the mod also installed (D26, D23). A publish whose pin step was not
+copy, with the mod also installed. A publish whose pin step was not
 reached in 30 seconds logs that its rows were not pinned. The editor leaving,
 or a save while a publish is held, abandons the hold.
 
@@ -5994,7 +6015,7 @@ setting defaults. A `version` or a note never moves a hash.
 
 ### The map content cache
 
-Rows (`modmanifest.h`, SPEC-distribution 2.7, D6a): a pinned row names the unit
+Rows (`modmanifest.h`): a pinned row names the unit
 of each of its roots (`"units"`); a local row (`"local": true`) follows the
 local folder of its namespace and names no unit and no build until a publish
 or an export pins it. Format 1 rows (`"mod":"<salt>@<build>"`) are an earlier
@@ -6002,14 +6023,14 @@ shape and are refused. A save
 computes no unit: a pinned row the open map serves through its composition
 keeps its units; a row a local folder serves is written as a local row.
 
-The version rule (D23, `mm_save_version`): a map holds one version of each mod.
+The version rule (`mm_save_version`): a map holds one version of each mod.
 When a save finds a mod both in a pinned row and in a local row (an object
-placed from the installed version, which the editor's overlay offers, D26),
+placed from the installed version, which the editor's overlay offers),
 every placed object of that mod moves to the installed version: the two rows
 become one local row, the open map's rows follow, and the save says "This map
 now uses the version of Eternal Demons you have installed for all 3 of its
-objects." (S9, through `sh_modmanifest_set_notice`). When the installed version
-lacks an object the pinned row places (D23a), nothing moves yet and the notice
+objects." (through `sh_modmanifest_set_notice`). When the installed version
+lacks an object the pinned row places, nothing moves yet and the notice
 names the object; the objects placed from the installed version then show in
 the editor only. The Mods tab's This map view offers the same move without a
 placement: a pinned row of a mod whose installed version would change a unit the row pins (`sh_modpin_row_differs`: the unit of one of its roots, computed from the installed build, differs from the pinned one, the installed build lacks the root, or it now has a map unit the row does not name) says "This
@@ -6038,8 +6059,8 @@ Every file the manifest lists is read from its blob. To make a composition the
 row's files are laid out in a folder of links (`<hash>.tmp-<generation>`), the
 builder runs over it, the view is written and the folder is removed; a unit's
 file found in a local mod's folder is copied into the blob store, checked by
-its SHA-256, so a composition never changes when its author's folder does
-(D21, D51). A view is never changed: replacing the small sidecar publishes a
+its SHA-256, so a composition never changes when its author's folder does.
+A view is never changed: replacing the small sidecar publishes a
 new composition while readers keep the view and blobs they have. Nothing
 reads a folder of files under `served\`: one found there (a composition being
 made that a crash interrupted) is removed by a sweep once nothing has touched
@@ -6053,10 +6074,10 @@ composition only.
 
 Every map load (`sh_cache_on_load`, bound as the manifest's content step)
 composes the pinned rows whose composition is not on disk from what is here;
-an object whose unit is not here stands in (D60): every name the map places
+an object whose unit is not here stands in: every name the map places
 under the namespace that no present unit provides becomes an entityDef
 inheriting `snapmaps/unknown`, so the map, its logic and its saves keep the
-object, and the load gets one notice (S2-S6, `sh_cache_notice_text`). For its first metadata read, a published map can use the saved palette stand-ins while its launch worker prepares and indexes the unit files. The
+object, and the load gets one notice (`sh_cache_notice_text`). For its first metadata read, a published map can use the saved palette stand-ins while its launch worker prepares and indexes the unit files. The
 published-map gate treats a pinned row as missing until its composition is
 complete: it asks no question and probes nothing, fetches the absent units on
 the network worker (`sh_cache_prepare`: the store's status for the row's
@@ -6120,7 +6141,7 @@ every write and derives each map's claim secret. The publish hold, the claim
 and the self-repair are `modpublish.c` and `modclaim.c` (see [Publishing a map
 with mods](#publishing-a-map-with-mods)).
 
-The key's own surface (SPEC-distribution 4.2 to 4.4). `publishing\active`
+The key's own surface. `publishing\active`
 names the active key's file; every other `.key` file there is an inactive key,
 kept so the claims it made keep their secrets: a claim's record
 (`map-claims`) names its key (`key`, 16 hex of the SHA-256 of the public
@@ -6220,16 +6241,16 @@ against the game alone, with the block's `units_of` naming the units.
 
 ### The mod store transport
 
-The store speaks units and nothing else (`modnet.h`, SPEC-distribution 10.2).
+The store speaks units and nothing else (`modnet.h`).
 It keeps units (named by the SHA-256 of their manifest) and their files (blobs,
 named by their own SHA-256); a published map claims the units its rows name.
 Reads are anonymous. Every write is signed by the publishing key through a
 signer (`X-Publisher-Key`, `-Name` and `-Signature` headers, `modkey.c`), and
 the bytes are untrusted: the content cache checks every manifest and blob
-against the hash a map names before anything serves (I10). The routes of
-earlier releases (`/mods/build/*`, `/mods/bundle/*`, `/mods/author/*`, `/mods/claim`,
-`/mods/release`, `/mods/missing` and a whole-file `PUT /mods/blob/<sha>`) are not spoken;
-the store answers them with 410, and `modsync.c` and `modexport_fetch_build` are gone.
+against the hash a map names before anything serves. Earlier pre-unit routes
+(`/mods/build/*`, `/mods/bundle/*`, `/mods/author/*`, `/mods/claim`,
+`/mods/release`, `/mods/missing` and a whole-file `PUT /mods/blob/<sha>`) are
+retired and return 410.
 
 `modnet.c` speaks the routes over WinHTTP, one process-wide session (https
 only, plain http for a loopback host; no redirects). Every request carries the
@@ -6274,8 +6295,25 @@ installer to update." `MODNET_E_GAME` is not a store answer: it names content
 that was obtained but points at game bytes this machine does not hold, and no
 request returns it.
 
-Nothing limits a unit (DECISIONS 26): the request limit is the platform's, which
+Nothing limits a unit: the request limit is the platform's, which
 is why a file larger than one request goes in parts.
+
+## Asset Workbench and export
+
+The Assets tab (`assets_workbench.js` and `asset_stage_*.js`) talks to the backend
+through the `+0x3B0` (`assets`, ext 41) interface slot (`asset_inspect.c`) and the
+`+0x3B8` (`sound_params`, ext 42) slot on frontend worker threads without blocking
+the game thread. Eight statically registered stage backends (`asset_stage_core.c`,
+`asset_stage_material.c`, `asset_stage_model.c`, `asset_stage_audio.c`,
+`asset_stage_fx.c`, `asset_stage_env.c`, `asset_stage_media.c`,
+`asset_stage_gameplay.c`) inspect installed SnapMap and Campaign archives (`.pindex` /
+`.resources` / `.patch`, `soundbanksinfo.xml`, loose `base\video`), decode BC1/3/4/5/6H/7
+and RGBA/L8A8 images (`bcn.c`, `imgpreview.c`) and Mega2 / `.pages` v3 virtual textures
+(`megapreview.c`), decode Bink video frames, `idf*` fonts, SWF movies, and cooked meshes
+with blend shapes and collision polygons, and share those decoders with `asset_export.c`
+(`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) to write raw bytes, PNGs, PBR channel
+sets, textured/animated glTF 2.0 `.glb`, `.obj` + `.mtl`, PCM16 `.wav`, and UTF-8 `.decl`
+files to a user-chosen destination (`dialogs.asset_export`).
 
 ## Module prefabs
 
@@ -6430,7 +6468,7 @@ surface's first 0x60 bytes; the render model's teardown frees the three
 vertex-cache slots of every surface it holds, whoever filled them. A backing
 whose table holds freed memory therefore faults the copy, and the
 half-built copy faults again when the shield's recovery frees the world, the
-redirect is declined and the load screen stays at 95 % (snaphak-re R-CR1: VK
+redirect is declined and the load screen stays at 95 % (VK
 0x15DDDF7 reading 0x69, then 0x17948BA reading 0x5; the same pair on OpenGL).
 The guard detours the update and, only when the engine is about to read the
 table, checks it: the header (count, capacity, readable data) and every
@@ -6453,9 +6491,9 @@ model's load (vtable +0x40) directly, not through `ResourceGenericLoad`, and
 the load takes the surface table and geometry from the current heap. In the
 editor after a map change that is a map heap, which the next Play load
 releases; a level-4 model is not purged, so it stays listed with a freed
-table. Live (R-CR1, Vulkan, fresh boot: Tyrant map Play, Baron map Play,
-Tyrant map, berserk map, Play) it was the door cap
-`models/snapmaps/door_caps/cap_05.lwo`, level 4, refcounted, 11 surfaces. So
+table. For example, on a fresh Vulkan boot across repeated Play transitions,
+the door cap `models/snapmaps/door_caps/cap_05.lwo` (level 4, refcounted, 11 surfaces)
+hit this exact failure. So
 the fault shield detours IncReferenceCount: when the call is about to reload
 the surfaces of a level-4 refcounted model with a map heap selected, it runs
 inside process heap 0, and the model is named once (`static-model-heap:`).

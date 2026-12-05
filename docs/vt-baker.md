@@ -176,7 +176,7 @@ by 245,760, written with at least 8 significant digits. Do not write
 
 | Limit | Value |
 |---|---|
-| Member file | no size of the builder's own (DECISIONS 26). The cell index alone is 1,398,108 bytes and the header 368. |
+| Member file | no size limit of the builder's own. The cell index alone is 1,398,108 bytes and the header 368. |
 | Bundle | no size or file count of the builder's own. |
 | Families per bundle | no limit of its own; each family takes one record, or squares of a shared one (see below). |
 | Records | 31 in the game, shared with its own board, the map's own textures and the engine (see below). A record holds 16 squares, so a family that uses few squares can share one. |
@@ -251,17 +251,12 @@ uses, a single `.pages` file of format version 3 that the engine opens itself)
 is a different format and is not written by this contract. A stock multiplayer
 map's `.pages` file needs nothing from a baker. An authored map would need
 either a `.pages` version 3 writer, or a mega2 family as above, fixed at 2048
-pages and 12 levels. A `.pages` file is also refused by the bundle builder today
-(the file type is not admitted; stock multiplayer maps' are 110 to 516 MB), so
-carrying one needs a builder change for that file type.
+pages and 12 levels. A `.pages` file is admitted by the bundle builder only as a stock pointer to installed game data (stock multiplayer maps' `.pages` files are 110 to 516 MB), never as carried bytes, so carrying an authored `.pages` file would require a builder change for that file type.
 
 ## Evidence
 
-The format and the engine behaviour were established in snaphak-re's
-mod-system-reinstatement campaign: lane RB (static analysis of build 13954591:
-member loader, provider header, page header, material parse, record lookup),
-lane RC (the reference family, `make_family.py`, a sparse copy of stock
-`_vmtr_sq1.mega2` pages for the stock rocket launcher prop, and the in-game
-decoder probe that identified the planes), and lane P5 (this registration).
-The reference family drew identically to the stock prop on Vulkan; OpenGL is
-not yet tested in game.
+The format and engine behaviour were verified on build 13954591 through static
+analysis of the member loader, provider header, page header, material parser and
+record lookup, an in-game decoder probe of stock `_vmtr_sq1.mega2` pages, and
+live registration tests drawing private boards alongside stock virtual textures
+on both Vulkan and OpenGL.

@@ -31,11 +31,9 @@ the setting off removes its key, so the saved map is byte for byte what
 the unmodified game writes. On draws to 200000 with every environment's
 fog kept and stretched by the same factor, in the editor and in Play; it is the
 `render` setting (`4;0`) of the map's `snapmap-plus` member, which a vanilla client
-ignores, keeping native distance and fog. The decoder still reads the older
-value formats (`1;`, `2;`, `3;`, and `4;` with a distance: 8192 reads as off, any
-other distance as on, their fog values ignored, the former disabled mode as off),
-but a map that saved them in its `smp.render.v1` variable is refused as an
-earlier shape. Fog is not a map setting.
+ignores, keeping native distance and fog. The decoder accepts only `4;0`; a map saved
+by an earlier release with a `smp.render.v1` variable is refused as an earlier shape
+with a prompt to run the installer. Fog is not a map setting.
 
 Entity placement is unrestricted. The unmodified editor refuses a held demon,
 player start, encounter spawner, AI point, item hint or pickup unless a floor

@@ -1,6 +1,6 @@
 # Customizing the SnapMap editor
 
-Use the `editor/` folder inside your mod. **New mod** in the Mods tab creates a working example. Press **Refresh** after editing it.
+Use the `editor/` folder inside your mod (create the mod folder under `%LOCALAPPDATA%\snapmap-plus\mods\`, or run `sh_mods new "<name>"` in the console for a working example). Press **Refresh** in the Mods tab after editing it.
 
 ```text
 my-mod/
@@ -20,7 +20,7 @@ You choose the names of the JSON files directly under `editor/`. Give each entry
 
 ## Move a tile
 
-In **Assets → Reference → Editor defs**, select a tile and choose **Copy editor ID**. The stock chainsaw pickup is `weapons/chainsaw_mp_base`. This example moves it to the built-in Custom tab. Its pickup behavior, icon and property bindings come from the original tile.
+In **Assets -> Gameplay & Logic -> Editor defs**, select a tile and choose **Copy editor ID**. The stock chainsaw pickup is `weapons/chainsaw_mp_base`. This example moves it to the built-in Custom tab. Its pickup behavior, icon and property bindings come from the original tile.
 
 ```json
 {

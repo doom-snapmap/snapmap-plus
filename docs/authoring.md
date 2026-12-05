@@ -140,7 +140,7 @@ Other uses of the stock event keep their own settings.
 A crate that throws sparks and glows when it is hit. It draws the game's own SnapMap crate and the game's own sparks,
 so the mod carries no binary file.
 
-1. Make the folder yourself (**New mod** in the Mods tab starts a folder with an example crate of its own):
+1. Make the folder yourself (or run `sh_mods new "<name>"` in the console to start a folder with an example crate of its own):
 
    ```
    %LOCALAPPDATA%\snapmap-plus\mods\spark-crate\
@@ -383,16 +383,19 @@ You do not need Lua to add new world objects or wire them into SnapMap.
   with `audio.play_wav("line.wav")`. Write a `type speech` decl (`text`, optional `voice`, `rate`, `pitch`, `volume`)
   in `sounds/` or `audio/`; Refresh speaks it once into a cached PCM `.wav` shipped inside the map's slice, and
   scripts play it with `audio.play_speech("name")`.
-- **Campaign Asset Browser.** The Studio Asset Browser mounts DOOM's campaign index beside SnapMap's (`All`,
-  `SnapMap`, `Campaign` filter) and copies ready-to-paste `native("...")` paths in one click.
-- **Lua Domain Kits (`require`).** For gameplay mechanics beyond decls, scripts load the bundled kits documented in
-  [engine-api.md](engine-api.md): `world`, `hud` (vector shapes, proportional text, `world_to_screen`, stock HUD hide
-  masks), `combat` (spatial overlaps/sweeps and weapon-agnostic `damage_hit`), `player` (third-person root-motion
-  clips, decoupled body yaw, omni-roll, lock-on, parry), `weapon` (first-person `idHands` actions, submesh toggles,
-  ammo, muzzle position), `enemy`, and `net` (realm-gated co-op messages and variables).
+- **Assets Workbench.** The Studio Assets tab mounts DOOM's campaign index beside SnapMap's (`All`,
+  `SnapMap`, `Campaign` filter) across 7 interactive stages (Materials/Images/Decals, 3D Models/Animations,
+  Audio, FX/Particles/Ribbons, Environments/Lights, Icons/Fonts/SWF/Video, and Gameplay & Logic), with plain
+  path **Copy** and built-in single-asset or folder-batch **Export** (raw archive bytes, PNG, GLB, OBJ+MTL, WAV, decl).
+- **Lua Domain Kits (`require`) and Engine API modules.** For gameplay mechanics beyond decls, scripts load the
+  bundled Lua kits documented in [engine-api.md](engine-api.md): `world`, `hud` (vector shapes, proportional text,
+  `world_to_screen`, stock HUD hide masks), `combat` (spatial overlaps/sweeps and weapon-agnostic `damage_hit`),
+  `player` (third-person root-motion clips, decoupled body yaw, omni-roll, lock-on, parry), `weapon` (first-person
+  `idHands` actions, submesh toggles, ammo, muzzle position), and `enemy` (with its `enemy_*` submodules), alongside
+  built-in Engine API modules such as `net` (realm-gated co-op messages and variables).
 - **Choices between mods.** When two mods in a map claim the same decl field, replaced game file, console setting, or
-  exclusive script hook (`camera`, `player_anim`, `player_move`, `weapon_fire`), **Mods -> This map -> Choices between
-  mods** lists every conflict with its kind badge so the map author pins the winner once.
+  exclusive script hook (`camera`, `player_anim`, `player_move`, `weapon_fire`), **Map > Installed Mods -> Choices
+  between mods** lists every conflict with its kind badge so the map author pins the winner once.
 
 ## What the build checks
 

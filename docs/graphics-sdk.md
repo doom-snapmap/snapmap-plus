@@ -10,7 +10,8 @@ what to write instead.
 The SDK has these parts:
 
 - **Material types in data** use `type` as the first key. Use `layered` for tiled surfaces, `particle` for particle
-  shading, `distortion` for heat haze, `ribbon` for trails and `recolourable` for a model whose colours can change in Play.
+  shading, `distortion` for heat haze, `ribbon` for trails, `softsurface` for depth-faded translucent effect meshes,
+  `recolourable` for a model whose colours can change in Play, and `sky` for a cubemap sky opening.
 - **Effects in data**: an effect (`effects/x.decl`) whose first key is `type effect` names what plays in plain
   items: a light, a decal, a shake, a flash, a screen image, a blur, a focus change, a flare, a trail, a model, a
   sound, a glow, an environment change, wind and particles ([Effects](#effects), [Particles](#particles)). The
@@ -505,7 +506,8 @@ For a typed material, for example:
 - `body.decl line 3: 'wounds' is 'maybe'; write yes or no.`
 - `body.decl line 3: 'type' must be the first key of the material; move it to the top.`
 
-Also a mistake: a `type` other than `layered` or `particle`, a field of the other type (`lighting` in a layered material),
+Also a mistake: an unknown `type` (anything other than `layered`, `particle`, `distortion`, `ribbon`, `softsurface`,
+`recolourable` or `sky`), a field of the wrong type (`lighting` in a layered material),
 and a field written in the wrong shape (a list where one number goes, three numbers where an image goes). A key that is
 not a field of the type and not close to one is left alone: it is the base material's own.
 
@@ -546,6 +548,9 @@ materials, so a hand-made mod and a converted one use one surface.
   program uses `snapmapplus/particles/uberparticles` or `snapmapplus/particles-volume/uberparticles`.
   The SDK selects the volume variant for far fade or for a lit particle with a second glow-mask colour. Both use the game's existing particle keys. See
   [Render programs](architecture.md#render-programs).
+- `type ribbon`, `type softsurface`, `type distortion` and flipbook effect meshes use the platform's derived ribbon,
+  soft-surface, refraction and model-frames programs (`src/backend/programs/shaders/ribbon.rp`, `softsurface.rp`,
+  `refraction.rp`, `modelframes.rp`), compiled from the same single-source `.rp` format for Vulkan and OpenGL.
 - Effects, particles, environments, wounds and values that change are compiled by `src/backend/sdk.c` and the files it calls (`modeffect.c`, `modenv.c`, `modwound.c`, `sdkvalues.c`); what they derive (particle decls, materials, tables, the fx an environment plays, an effect's emitter) is served by the product, and the build carries it as pointers. See [The Graphics SDK: effects, environments, values that change](architecture.md#the-graphics-sdk-effects-environments-values-that-change).
 - The compiler is `src/backend/modlook.c`; the build validates with it and the server serves its output. A material without a `type` is written in the game's own keys and is served as written. A material that compiles to the platform's layered program
   gets `packedspec 0` unless the material writes its own (the program reads the base pages unpacked).

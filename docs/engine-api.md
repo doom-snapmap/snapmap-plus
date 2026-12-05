@@ -3,8 +3,8 @@
 Snapmap+ exposes DOOM 2016's runtime in three explicit layers:
 
 1. **DOOM 2016 Engine API** - the sandboxed C-to-Lua engine surface compiled into `XINPUT1_4.dll`. Every hook, entity method, render overlay, audio playing ID, and reflection write is strictly map-isolated and torn down automatically when a map ends.
-2. **Snapmap+ Archetype Compilers** - plain-text files inside `entities/`, `materials/`, `effects/`, `environments/`, and `particles/` that compile into engine-native decls with DOOM 2016 conventions baked in (`type enemy`, `type entity`, `type weapon`, plus `type layered`, `type particle`, `type effect`, `type environment`, `type wound`).
-3. **Lua Domain Kits** - embedded libraries loaded with `require(...)` from the DLL (`enemy`, `weapon`, `player`, plus `enemy_weapon`, `enemy_target`, `enemy_locomotion`, `enemy_snapmap`, `enemy_probe`, `pose_sync`, `ai_fsm`, `fsm_driver`).
+2. **Snapmap+ Archetype Compilers** - plain-text files inside `entities/`, `materials/`, `effects/`, `environments/`, `particles/`, `sounds/`, and `audio/` that compile into engine-native decls with DOOM 2016 conventions baked in (`type prop`, `type light`, `type trigger`, `type volume`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, `type weapon`, `type logic_node`, `type speech`, plus Graphics SDK `type layered`, `type particle`, `type distortion`, `type ribbon`, `type softsurface`, `type recolourable`, `type sky`, `type effect`, `type environment`, `type wound`).
+3. **Lua Domain Kits** - 14 embedded libraries loaded with `require(...)` from the DLL (`world`, `hud`, `combat`, `player`, `weapon`, `enemy`, and the Enemy SDK submodules `enemy_archetype`, `enemy_locomotion`, `enemy_placement`, `enemy_probe`, `enemy_snapmap`, `enemy_status`, `enemy_target`, `enemy_weapon`).
 
 ---
 
@@ -704,11 +704,25 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 - `type entity` emits a clean `idAnimatedEntity` / `idEntity` prop or actor scaffold ready for `bind(...)` and `mirror_parent_looks(true)`.
 - `type weapon` compiles a full DOOM 2016 weapon decl family: a primary `weapon` decl (`generated/decls/weapon/mods/<salt>/<id>.decl`) with real `idDeclWeapon` fields (`base`, `viewmodel`, `worldmodel`, `pickup_model`, `subweb`, `ammo`, `fire_interval`, `slot`, `family`, `secondary`, `fx`, `fx_3rd`, `reticle`, `icon`, `edit { ... }`), optional `mod <mod_id> { ... }` child variant `weapon` decls, and (unless `toybox false`) a companion pickup chain (`propItem`, static & drop pickup `entityDef`s, `idSnapMapGameEntity_Spawner` spawner, and Toybox `snapEditorEntityDef` row) with `#str_` display names and descriptions.
 - Every Level 1 archetype (`type prop`, `light`, `trigger`, `volume`, `pickup`, `fx_emitter`, `door`, `hazard` and `entity`) also takes the fields of its Toybox tile: `name` (or `label`), an optional `description "..."` shown under the tile's name, `category`, `icon`, and `toybox yes|no`. The description is written to the tile only, never into the entity definition.
+- `type logic_node` (`sdk_logic_node.c`) compiles a custom SnapMap logic node with named `inputs`, `outputs`, and typed `properties` (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`), handled in scripts via `on.node_input`, `node:node_props()`, and `node:fire_output()`.
+- `type speech` (`sdk_speech.c`, in `sounds/` or `audio/`) bakes a text-to-speech line into a cached 16-bit PCM `.wav` at Refresh time, played from scripts via `audio.play_speech("name")`.
 
 ---
 
 ## Lua Domain Kits
 
-- `local enemy = require("enemy")` - enemy brain lifecycle (`enemy.bind(def, brain)`), replacing the previous `enemy_sdk` name cleanly.
-- `local weapon = require("weapon")` - `weapon.register(def_name, { cooldown, on_deploy, on_holster, primary_fire, secondary_fire, draw_hud })`.
-- `local player = require("player")` - `player.third_person_camera(opts)`, `player.water_volume(spec)`, and `player.dodge(spec)`.
+The backend embeds 14 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
+
+- `local world = require("world")` - world interaction, light color/intensity/radius/fade helpers (`set_light_color`, `light_on`, `light_off`, `light_toggle`), and physics impulse/velocity helpers (`impulse`, `set_velocity`).
+- `local hud = require("hud")` - retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
+- `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
+- `local player = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
+- `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`).
+- `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 8 Enemy SDK submodules:
+  - `enemy_archetype` (`ground`, `flight`, `ambush_stationary` presence and locomotion lifecycles),
+  - `enemy_locomotion` (pluggable ground/perch locomotion driver),
+  - `enemy_snapmap` (SnapMap encounter rules, facing, pursuit, Follow Path handoff; `enemy_placement` is an alias for brains requiring it under that name),
+  - `enemy_target` (DOOM 2016 social-relation target selection, aim cones, weapon tags),
+  - `enemy_weapon` (engine fire-control wrapper: `equip`, `fire_mode`, `pull`, `release`, `tick`),
+  - `enemy_status` (shared status, interrupt, and native pain/sync reaction bus),
+  - `enemy_probe` (structured brain telemetry wrapper for `probe` log lines).
