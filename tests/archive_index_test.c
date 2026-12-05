@@ -339,6 +339,26 @@ int main(void)
         }
     }
 
+    /* 4. A .pindex without a companion .patch loads selector-0 rows and rejects selector-1 rows. */
+    {
+        char pat[MAX_PATH * 2];
+        unsigned char *ms_bytes = NULL;
+        size_t ms_len = 0;
+
+        sh_imgpreview_shutdown();
+        _snprintf_s(pat, sizeof pat, _TRUNCATE, "%s\\base\\gameresources.patch", root);
+        DeleteFileA(pat);
+        _snprintf_s(pat, sizeof pat, _TRUNCATE, "%s\\base\\snap_gameresources.patch", root);
+        DeleteFileA(pat);
+
+        sh_modstock_set_install(root);
+        CHECK(sh_modstock_read("generated/decls/material/campaign/pillar.decl", h_camp, &ms_bytes, &ms_len) == SH_MB_STOCK_OK);
+        CHECK(ms_len == sizeof MAT_CAMP - 1u && ms_bytes && memcmp(ms_bytes, MAT_CAMP, ms_len) == 0);
+        if (ms_bytes) HeapFree(GetProcessHeap(), 0, ms_bytes);
+        CHECK(sh_archive_box_loaded(SH_ARCHIVE_CAMPAIGN) == 1);
+        CHECK(sh_archive_box_loaded(SH_ARCHIVE_SNAP) == 0);
+    }
+
     sh_imgpreview_shutdown();
     rm_tree(root);
 

@@ -443,7 +443,6 @@ static void ai_load_locked(void)
                 char *pat_path = ai_base_path(g_root, sh_archive_container_name[c], "patch");
                 patch = pat_path ? ai_open_read(pat_path, 1) : INVALID_HANDLE_VALUE;
                 free(pat_path);
-                if (patch == INVALID_HANDLE_VALUE) continue;
             }
             idx_path = ai_base_path(g_root, sh_archive_container_name[c], pindex ? "pindex" : "index");
             buf = idx_path ? ai_read_whole(idx_path, AI_MAX_PINDEX, &len) : NULL;
@@ -453,7 +452,7 @@ static void ai_load_locked(void)
                 continue;
             }
             ctx.container = c;
-            ok = sh_archive_parse_buffer(buf, len, pindex, ai_row_visit, &ctx);
+            ok = sh_archive_parse_buffer(buf, len, pindex && patch != INVALID_HANDLE_VALUE, ai_row_visit, &ctx);
             free(buf);
             if (ok < 0) {
                 if (patch != INVALID_HANDLE_VALUE) CloseHandle(patch);
