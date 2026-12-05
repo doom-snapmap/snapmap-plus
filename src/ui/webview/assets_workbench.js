@@ -338,6 +338,7 @@ var assetsWorkbench = (function () {
     wrap.setAttribute('role', 'combobox');
     wrap.setAttribute('aria-haspopup', 'listbox');
     wrap.setAttribute('aria-expanded', 'false');
+    wrap.setAttribute('data-ab-combo-owned', '1');
     if (opts.attrs) {
       Object.keys(opts.attrs).forEach(function (k) {
         if (opts.attrs[k] !== undefined && opts.attrs[k] !== null && opts.attrs[k] !== false)
@@ -416,6 +417,7 @@ var assetsWorkbench = (function () {
           if (it.disabled) row.setAttribute('aria-disabled', 'true');
           row.addEventListener('mousedown', function (e) {
             if (e && e.preventDefault) e.preventDefault();
+            if (e && e.stopPropagation) e.stopPropagation();
             if (it.disabled) return;
             choose(it.value);
           });
@@ -432,6 +434,7 @@ var assetsWorkbench = (function () {
     }
     function toggleOpen(e) {
       if (e && e.preventDefault) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
       if (isDisabled) return;
       if (isOpen) close(); else { open(); if (input.focus) input.focus(); }
     }
@@ -441,6 +444,7 @@ var assetsWorkbench = (function () {
       if (isDisabled || !items.length) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
         if (!isOpen) { open(); return; }
         var step = e.key === 'ArrowDown' ? 1 : -1;
         for (var tries = 0; tries < items.length; tries++) {
@@ -451,10 +455,12 @@ var assetsWorkbench = (function () {
         for (var k = 0; k < rows.length; k++) rows[k].className = rowCls(k, items[k]);
       } else if (e.key === 'Enter' || e.key === ' ') {
         if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
         if (!isOpen) open();
         else if (items[active] && !items[active].disabled) choose(items[active].value);
       } else if (e.key === 'Escape' && isOpen) {
         if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
         close();
       }
     });

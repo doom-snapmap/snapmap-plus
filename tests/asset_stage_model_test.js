@@ -379,11 +379,26 @@ assert.equal(S.override.mode, 'vt');
 assert.deepEqual(jsonOf(applyPushed.override), {name: 'textures/snapmaps/hotspots/wc_panel_1b', mode: 'vt',
   rect: {w: 3840, h: 1920, x: 34560, y: 222720}, period: 80, bloom: 100});
 assert(ins('ramp') && ins('bloom') && ins('offset') && ins('clear'));
+assert.equal(ins('mode').getAttribute('data-ab-combo-owned'), '1', 'Try Material combos declare self-ownership so #abInsp does not double-toggle them');
+{
+  const rampCombo = ins('ramp');
+  const rampInput = rampCombo.all(e => e.className.includes('ab-combo-input'))[0];
+  const rampList = rampCombo.all(e => e.className.includes('combo-list'))[0];
+  let stopped = false;
+  rampInput.fire('mousedown', {stopPropagation() { stopped = true; }});
+  assert.equal(stopped, true, 'single mousedown on combo stops propagation');
+  assert.equal(rampCombo.getAttribute('aria-expanded'), 'true', 'single mousedown opens Try Material combo');
+  assert.equal(rampList.style.display, 'block');
+  const opt128 = rampList.all(e => e.getAttribute('data-value') === '128')[0];
+  let optStopped = false;
+  opt128.fire('mousedown', {stopPropagation() { optStopped = true; }});
+  assert.equal(optStopped, true);
+  assert.equal(rampCombo.getAttribute('aria-expanded'), 'false', 'option mousedown closes combo');
+  assert.equal(applyPushed.override.period, 128, 'single option click commits Tile every');
+}
 assert(/Virtual Mapping textures\/snapmaps\/hotspots\/wc_panel_1b/.test(insp.textContent));
 const vtTex = requests('material_tex');
 assert.equal(JSON.parse(vtTex[0].args).material, 'textures/snapmaps/hotspots/wc_panel_1b');
-ins('ramp').value = '128'; ins('ramp').fire('change', {target: ins('ramp')});
-assert.equal(applyPushed.override.period, 128);
 ins('bloom').value = '20'; ins('bloom').fire('change', {target: ins('bloom')});
 assert.equal(applyPushed.override.bloom, 20);
 canvas.fire('pointerdown', {clientX: 100, clientY: 100, shiftKey: true});

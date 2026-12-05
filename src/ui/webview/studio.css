@@ -176,7 +176,8 @@
   .ab-field > span { width: 100%; min-width: 0; }
   .ab-field input, .ab-field select { display: block; width: 100%; margin: 3px 0; }
   .ab-sect { padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-  .ab-sect .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin: 2px 0; font-family: Consolas, monospace; }
+  .ab-sect .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin: 2px 0; }
+  .ab-sect .btn[data-copy] { font-family: Consolas, monospace; }
   .ab-audition { flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); }
   .ab-play.btn { width: 28px; height: 28px; border-radius: 50%; }
   .ab-play .ui-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
@@ -217,14 +218,33 @@
   .ab-split-main > span, .ab-foot-primary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-split-main .ui-icon, .ab-foot-primary .ui-icon { width: 13px; height: 13px; flex: none; }
   .ab-inspector .tl-insp-foot .btn:not(.icon) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Tokenized Entities-style dropdown inside inspector cards (Place in map, Virtual Mapping). */
-  .ab-combo { width: 100%; display: flex; }
-  .ab-combo .ab-combo-input { flex: 1 1 auto; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px;
-    font-size: 11px; cursor: pointer; user-select: none; -webkit-user-select: none; }
-  .ab-combo .combo-arrow { height: 26px; box-sizing: border-box; }
-  .ab-combo.disabled .ab-combo-input, .ab-combo.disabled .combo-arrow { opacity: 0.55; cursor: default; }
-  .ab-combo .combo-list { width: 100%; min-width: 100%; box-sizing: border-box; font-size: 11px; }
-  .ab-combo .combo-opt.disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+  /* Tokenized Entities-style dropdown inside inspector cards (Place in map, Virtual Mapping, Try Material). */
+  .combo.ab-combo { width: 100%; display: flex; align-items: stretch; }
+  .ab-field .combo.ab-combo { margin: 3px 0; }
+  .ab-model-field .combo.ab-combo { margin: 0; }
+  .combo.ab-combo .ab-combo-input { flex: 1 1 auto; min-width: 0; width: auto; height: 26px; margin: 0;
+    box-sizing: border-box; padding: 0 8px; font-family: inherit; font-size: 11px; line-height: 24px;
+    background: var(--field); color: var(--text); border: 1px solid var(--border2); border-right: 0;
+    border-radius: 5px 0 0 5px; cursor: pointer; caret-color: transparent; user-select: none; -webkit-user-select: none; }
+  .combo.ab-combo .combo-arrow { flex: none; width: 24px; height: 26px; margin: 0; box-sizing: border-box;
+    background: var(--panel2); color: var(--muted); border: 1px solid var(--border2);
+    border-radius: 0 5px 5px 0; cursor: pointer; }
+  .combo.ab-combo:not(.disabled):hover .ab-combo-input,
+  .combo.ab-combo:not(.disabled):hover .combo-arrow,
+  .combo.ab-combo:not(.disabled):focus-within .ab-combo-input,
+  .combo.ab-combo:not(.disabled):focus-within .combo-arrow,
+  .combo.ab-combo:not(.disabled)[aria-expanded="true"] .ab-combo-input,
+  .combo.ab-combo:not(.disabled)[aria-expanded="true"] .combo-arrow { border-color: var(--accent); }
+  .combo.ab-combo:not(.disabled):hover .combo-arrow,
+  .combo.ab-combo:not(.disabled):focus-within .combo-arrow,
+  .combo.ab-combo:not(.disabled)[aria-expanded="true"] .combo-arrow { color: var(--text); }
+  .combo.ab-combo.disabled .ab-combo-input,
+  .combo.ab-combo.disabled .combo-arrow { opacity: 0.55; cursor: default; }
+  .combo.ab-combo .combo-list { top: calc(100% + 2px); width: 100%; min-width: 100%; max-width: 100%;
+    box-sizing: border-box; overflow-x: hidden; font-size: 11px; }
+  .combo.ab-combo.combo-up .combo-list { top: auto; bottom: calc(100% + 2px); }
+  .combo.ab-combo .combo-opt { overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .combo.ab-combo .combo-opt.disabled { opacity: 0.45; cursor: default; pointer-events: none; }
   .ab-place-row { display: flex; align-items: center; gap: 8px; }
   .ab-place-label { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
   .ab-place-row .ab-combo { flex: 1 1 0; min-width: 0; }
@@ -293,14 +313,17 @@
   .ab-transport .ab-model-loop .ui-icon { width: 13px; height: 13px; }
   .ab-transport .ab-model-clip { width: 180px; max-width: 240px; min-width: 100px; flex: 0 1 auto; }
   .ab-transport .ab-model-speed { width: 66px; flex: none; }
-  .ab-transport .ab-model-clip .ab-combo-input, .ab-transport .ab-model-speed .ab-combo-input { height: 24px; padding: 0 7px; font-size: 10.5px; }
-  .ab-transport .ab-model-clip .combo-arrow, .ab-transport .ab-model-speed .combo-arrow { height: 24px; }
+  .ab-transport .combo.ab-combo.ab-model-clip .ab-combo-input,
+  .ab-transport .combo.ab-combo.ab-model-speed .ab-combo-input { height: 24px; line-height: 22px; padding: 0 7px; font-size: 10.5px; }
+  .ab-transport .combo.ab-combo.ab-model-clip .combo-arrow,
+  .ab-transport .combo.ab-combo.ab-model-speed .combo-arrow { height: 24px; }
+  .ab-transport .combo.ab-combo.ab-model-clip .combo-list { width: max-content; max-width: 320px; }
   .ab-transport .ab-model-scrub { flex: 1 1 120px; min-width: 60px; accent-color: var(--accent); }
   .ab-model-readout { flex: none; min-width: 120px; color: var(--muted); font-size: 10.5px; font-family: Consolas, monospace;
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ab-model-place-slot { display: contents; }
   .ab-model-field { flex-direction: column; align-items: stretch; gap: 4px; }
-  .ab-model-field-cap { color: var(--text); font-size: 11px; font-weight: 500; }
+  .ab-model-field-cap { color: var(--muted); font-size: 11px; font-weight: 500; }
   .ab-model-stats { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 2px 0 0; line-height: 1.4; font-size: 11px; }
   .ab-model-stats dt, .ab-model-stats dd { padding: 4px 0; border-top: 1px solid var(--border); }
   .ab-model-stats dt:first-of-type, .ab-model-stats dd:first-of-type { border-top: 0; padding-top: 2px; }
@@ -320,7 +343,8 @@
   .ab-model-active-mat { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border2); border-radius: 5px; background: var(--field); }
   .ab-model-active-name { font-family: Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-model-active-actions { display: flex; gap: 6px; }
-  .ab-model-active-actions > .btn { flex: 1 1 0; justify-content: center; height: 24px; box-sizing: border-box; }
+  .ab-model-active-actions > .btn { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center;
+    height: 24px; margin: 0; padding: 0 8px; box-sizing: border-box; font-family: inherit; }
   .ab-model-hits, .ab-model-list { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto;
     border: 1px solid var(--border2); border-radius: 5px; background: var(--field); padding: 2px; }
   .ab-model-hit.btn, .ab-model-item.btn { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 22px; padding: 2px 6px;
