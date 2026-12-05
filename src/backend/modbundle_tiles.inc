@@ -1,8 +1,8 @@
 /* An owned tile produces the same native row as a file in decls/snapeditorentitydef/. */
-static const char *mb_tile_string(const mbj *v, const char *key)
+static const char *mb_tile_string(const mpj *v, const char *key)
 {
-    const mbj *item = mbj_get(v, key);
-    return item && item->t == MBJ_STR && item->n == strlen(item->s) ? item->s : NULL;
+    const mpj *item = mpj_get(v, key);
+    return item && item->type == MPJ_STR && item->len == strlen(item->text) ? item->text : NULL;
 }
 
 static int mb_tile_set(sh_dt *tree, sh_dt_node *parent, const char *key, const char *value, int string_id, int *changed)
@@ -47,17 +47,17 @@ static char *mb_tile_template(const wchar_t *root, const char *rel, size_t *size
     return text;
 }
 
-static int mb_tile_fields(const mbj *tile, const char *id, char **cause)
+static int mb_tile_fields(const mpj *tile, const char *id, char **cause)
 {
-    const int owned = mbj_get(tile, "entity") != NULL;
+    const int owned = mpj_get(tile, "entity") != NULL;
     if (!sh_editor_id_valid(id)) return mb_cause(cause, "invalid editor tile ID %s", id);
-    for (size_t i = 0; i < tile->count; i++) {
+    for (int i = 0; i < tile->n; i++) {
         const char *key = tile->keys[i], *v = mb_tile_string(tile, key);
         int token = !strcmp(key, "title") || !strcmp(key, "description") || !strcmp(key, "tab");
         if (!strcmp(key, "order")) {
-            const mbj *order = tile->items[i];
-            if (order->t != MBJ_NUM || !mb_plain_integer(order->s, order->n) ||
-                _strtoi64(order->s, NULL, 10) < INT32_MIN || _strtoi64(order->s, NULL, 10) > INT32_MAX)
+            const mpj *order = tile->items[i];
+            if (order->type != MPJ_NUM || !mpj_is_plain_int(order->text, order->len) ||
+                _strtoi64(order->text, NULL, 10) < INT32_MIN || _strtoi64(order->text, NULL, 10) > INT32_MAX)
                 return mb_cause(cause, "editor tile %s needs a signed integer order", id);
             continue;
         }
@@ -71,11 +71,11 @@ static int mb_tile_fields(const mbj *tile, const char *id, char **cause)
     return 1;
 }
 
-static int mb_tile_build(mb_walk *w, const char *id, const mbj *tile, char **cause)
+static int mb_tile_build(mb_walk *w, const char *id, const mpj *tile, char **cause)
 {
     static const char empty[] = "{\n edit = { metaCategoryNameTag = \"#str_snapentity_metacategory_toybox\"; categoryNameTag = \"#str_sh_category_1\"; }\n}\n";
     const char *templ = mb_tile_string(tile, "template");
-    const char *initial = mbj_get(tile, "base") ? "{ edit = { } }" : empty;
+    const char *initial = mpj_get(tile, "base") ? "{ edit = { } }" : empty;
     char *native = NULL, *output = NULL, *logical = NULL;
     size_t size = strlen(initial), out_len = 0;
     char parse[SH_DT_CAUSE_CAP] = {0};
@@ -84,7 +84,7 @@ static int mb_tile_build(mb_walk *w, const char *id, const mbj *tile, char **cau
     sh_dt_node *edit;
     int ok = 0, changed = 0;
     if (!mb_tile_fields(tile, id, cause)) return 0;
-    if (!mbj_get(tile, "entity")) return 1;
+    if (!mpj_get(tile, "entity")) return 1;
     if (templ && !(native = mb_tile_template(w->root, templ, &size))) {
         mb_cause(cause, "%s: cannot read %s as an editor/templates/ declaration", id, templ); goto done;
     }
@@ -125,13 +125,13 @@ done:
 
 static void mb_editor_build(mb_walk *w, const char *source, size_t size)
 {
-    mbj *doc = mbj_parse(source, size, NULL), *editor = mbj_get(doc, "editor"), *tiles = mbj_get(editor, "tiles");
+    mpj *doc = mb_json_parse(source, size, NULL), *editor = mpj_get(doc, "editor"), *tiles = mpj_get(editor, "tiles");
     char *cause = NULL;
-    for (size_t i = 0; tiles && i < tiles->count; i++)
+    for (int i = 0; tiles && i < tiles->n; i++)
         if (!mb_tile_build(w, tiles->keys[i], tiles->items[i], &cause)) {
             mb_error(w->b, "%s", cause ? cause : "out of memory"); break;
         }
-    mbj_free(doc); free(cause);
+    mpj_free(doc); free(cause);
 }
 
 

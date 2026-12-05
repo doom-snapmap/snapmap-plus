@@ -18,7 +18,7 @@
 #include "plain_reason.h"
 #include "modzip.h"
 #include "map_carrier.h"
-#include "modui.h"
+#include "modscope.h"
 #include "../common/text.h"
 
 /* Set *cause (malloc'd; any previous one is freed) to the sentence; returns 0. */
@@ -534,7 +534,7 @@ static int me_take(sh_zip_reader *zr, int kind, modexport_stats *st, char **caus
     size_t i;
     /* The player turned off "Play maps whose mods include scripts": an export whose units carry scripts brings
      * nothing in, and the sentence says what to turn on and where (modui.h). */
-    if (!sh_modui_scripted_maps_allowed())
+    if (!sh_modscope_scripted_maps_allowed())
         for (i = 0; i < zr->n; i++) {
             size_t blen = 0;
             unsigned char *bytes;
@@ -553,7 +553,7 @@ static int me_take(sh_zip_reader *zr, int kind, modexport_stats *st, char **caus
             mpj_free(m);
             if (scripts) {
                 me_log("MODS: import: %s carries scripts and the player turned scripts off", zr->e[i].name);
-                return me_cause(cause, "%s", kind == ME_KIND_PREFAB ? SH_MODUI_SCRIPTS_OFF_PREFAB : SH_MODUI_SCRIPTS_OFF);
+                return me_cause(cause, "%s", kind == ME_KIND_PREFAB ? SH_MODSCOPE_SCRIPTS_OFF_PREFAB : SH_MODSCOPE_SCRIPTS_OFF);
             }
         }
     for (i = 0; i < zr->n; i++) {

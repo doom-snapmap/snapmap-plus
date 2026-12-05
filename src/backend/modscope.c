@@ -1,0 +1,935 @@
+/* modscope.c -- see modscope.h. */
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+#include "../common/text.h"
+#include "modscope.h"
+#include "modmanifest.h"
+#include "modserve.h"
+#include "backend_log.h"
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+#include "overrides.h"
+#include "modstock.h"
+#include "editor_undo.h"
+#include "editor_delete.h"
+#include "map_settings.h"
+#include "config.h"
+#include "modsound.h"
+#include "script/script_runtime.h"
+#endif
+
+/* A stock resource every 13954591 SnapMap install ships (as modcmd.c probes):
+ * reading it proves the installed-resource reader works before its answers
+ * are trusted. */
+#define MS_STOCK_PROBE "generated/decls/md6def/zion/characters/monsters/imp/base/imp_snapeditor.md6.decl"
+
+/* ------------------------------------------------------------------ state */
+
+static volatile LONG g_gen = 1;
+static sh_modscope_engine g_engine;
+static int g_engine_bound;
+
+static char *(*g_key_action)(const char *arg);
+static char *(*g_key_status)(void);
+
+static sh_modscope_reasons_fn g_reason_source;
+static void (*g_reason_release)(struct sh_unit_reason *reasons, size_t count);
+
+static sh_modscope_tick_hooks g_tick_hooks;
+static sh_modscope_ui_hooks   g_ui_hooks;
+
+static void ms_scope_log(const char *fmt, ...)
+{
+    char *body, *line;
+    va_list ap;
+    va_start(ap, fmt);
+    body = sh_vtextf(fmt, ap);
+    va_end(ap);
+    line = sh_textf("MODS: ui %s", body ? body : "(out of memory)");
+    free(body);
+    backend_log(line ? line : "MODS: ui (out of memory)");
+    free(line);
+}
+
+/* ------------------------------------------------------------------ name set */
+
+unsigned sh_modscope_hash_ci(const char *s)
+{
+    unsigned h = 2166136261u;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        h = (h ^ c) * 16777619u;
+    }
+    return h;
+}
+
+void sh_modscope_names_add(void *context, const char *name)
+{
+    sh_modscope_names *n = (sh_modscope_names *)context;
+    size_t len, at;
+    char *copy;
+    if (!n || n->oom || !name || !name[0]) return;
+    len = strlen(name);
+    if (!n->slots || (n->count + 1) * 2 > n->mask + 1) {
+        size_t size = n->slots ? (n->mask + 1) * 2 : 256, i;
+        unsigned *ns = (unsigned *)calloc(size, sizeof *ns);
+        if (!ns) { n->oom = 1; return; }
+        for (i = 0; i < n->count; i++) {
+            size_t p = sh_modscope_hash_ci(n->items[i]) & (size - 1);
+            while (ns[p]) p = (p + 1) & (size - 1);
+            ns[p] = (unsigned)i + 1;
+        }
+        free(n->slots);
+        n->slots = ns;
+        n->mask = size - 1;
+    }
+    at = sh_modscope_hash_ci(name) & n->mask;
+    while (n->slots[at]) {
+        if (!_stricmp(n->items[n->slots[at] - 1], name)) return;
+        at = (at + 1) & n->mask;
+    }
+    if (n->count == n->cap) {
+        size_t nc = n->cap ? n->cap * 2 : 256;
+        char **ni = (char **)realloc(n->items, nc * sizeof *ni);
+        if (!ni) { n->oom = 1; return; }
+        n->items = ni;
+        n->cap = nc;
+    }
+    copy = (char *)malloc(len + 1);
+    if (!copy) { n->oom = 1; return; }
+    memcpy(copy, name, len + 1);
+    n->items[n->count] = copy;
+    n->slots[at] = (unsigned)n->count + 1;
+    n->count++;
+}
+
+void sh_modscope_names_free(sh_modscope_names *n)
+{
+    size_t i;
+    for (i = 0; i < n->count; i++) free(n->items[i]);
+    free(n->items);
+    free(n->slots);
+    memset(n, 0, sizeof *n);
+}
+
+/* ------------------------------------------------------------------ product defaults */
+
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+static int ms_default_stock(const char *request)
+{
+    static int probed;   /* 0 unprobed, 1 ok, -1 unavailable */
+    unsigned char *body = NULL;
+    size_t len = 0;
+    /* Off the main thread (a build the window runs on its worker) only the
+     * installed archives answer: the engine's provider is the main thread's. */
+    if (!sh_modscope_on_main()) return sh_modstock_exists(request);
+    if (probed == 0) {
+        __try { body = sh_overrides_read_engine_resource(MS_STOCK_PROBE, &len); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { body = NULL; }
+        probed = body ? 1 : -1;
+        if (body) HeapFree(GetProcessHeap(), 0, body);
+        body = NULL;
+    }
+    /* The installed archives themselves answer what the engine provider
+     * cannot see (campaign-only content in gameresources). */
+    if (probed < 0) return sh_modstock_exists(request);
+    __try { body = sh_overrides_read_engine_resource(request, &len); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return sh_modstock_exists(request); }
+    if (!body) return sh_modstock_exists(request) == 1 ? 1 : 0;
+    HeapFree(GetProcessHeap(), 0, body);
+    return 1;
+}
+
+/* The open map's settings (map_settings.h) follow its manifest: they go when
+ * the map closes and come back when a launch over the editor is refused. */
+static void ms_settings_close(void) { sh_map_settings_reset(); }
+static void ms_settings_restore(void)
+{
+    sh_map_settings s;
+    if (!sh_map_settings_restore_previous()) return;
+    /* The refused map's parse selected its own; the editor map's come back. */
+    sh_map_settings_current(&s);
+    sh_map_render_select(&s.render);
+    sh_map_bounds_select(&s.bounds);
+}
+
+/* The product's script runtime, as the tab reads it (any thread). */
+static int ms_default_script_info(const char *salt, sh_modscope_script_info *out)
+{
+    sh_script_mod_info i;
+    if (!out || !sh_script_mod_info_get(salt, &i)) return 0;
+    memset(out, 0, sizeof *out);
+    out->status = i.status == SH_SCRIPT_STOPPED ? SH_MODSCOPE_SCRIPT_STOPPED
+                : i.waiting ? SH_MODSCOPE_SCRIPT_WAITING
+                : i.status == SH_SCRIPT_RUNNING ? SH_MODSCOPE_SCRIPT_RUNNING
+                : i.status == SH_SCRIPT_ENDED ? SH_MODSCOPE_SCRIPT_ENDED : SH_MODSCOPE_SCRIPT_NONE;
+    out->lines = i.log_lines;
+    out->stop = i.stopped_line ? sh_script_stop_line_dup(salt) : NULL;
+    sh_script_mod_info_free(&i);
+    return 1;
+}
+static int ms_default_script_log(const char *salt, sh_modscope_line_fn fn, void *context)
+{
+    return sh_script_log_read(salt, (sh_script_line_fn)fn, context);
+}
+typedef struct ms_salt_visit { sh_modscope_name_fn fn; void *context; } ms_salt_visit;
+static void ms_salt_visit_one(void *context, const char *salt, const char *name)
+{
+    ms_salt_visit *v = (ms_salt_visit *)context;
+    (void)name;
+    v->fn(v->context, salt);
+}
+static int ms_default_script_mods(sh_modscope_name_fn fn, void *context)
+{
+    ms_salt_visit v;
+    v.fn = fn;
+    v.context = context;
+    return sh_script_mods(ms_salt_visit_one, &v);
+}
+
+int sh_modscope_scripted_maps_allowed(void)
+{
+    int on = 1;
+    if (sh_config_get_bool("mods.scripted_maps", &on, NULL) != 1) return 1;
+    return on != 0;
+}
+#else
+static void ms_settings_close(void) {}
+static void ms_settings_restore(void) {}
+#endif
+
+static void ms_defaults(sh_modscope_engine *e)
+{
+    memset(e, 0, sizeof *e);
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+    e->finish_prefab_actors = sh_modserve_finish_prefab_actors;
+    e->script_info = ms_default_script_info;
+    e->script_log = ms_default_script_log;
+    e->script_mods = ms_default_script_mods;
+    e->restart_banks = sh_modsound_restart_banks;
+    e->rescan = sh_modserve_index_rescan;
+    e->refresh = sh_modserve_refresh_after_rescan;
+    e->palette_rebuild = modserve_palette_rebuild_requested;
+    e->stock_exists = ms_default_stock;
+    e->scope_apply = sh_modserve_scope_apply;
+    e->scope_activate = sh_modserve_scope_activate;
+    e->clear_undo = sh_editor_undo_clear;
+    e->mark_modified = sh_editor_mark_modified;
+    e->undo_pending = sh_editor_delete_native_pending;
+    e->launch_preload = sh_modserve_launch_preload;
+#endif
+}
+
+static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *names, size_t name_count, int when);
+static int  ms_scope_armed(void);
+static int  ms_scope_source(int when);
+static int  ms_resolve_row(const char *build, const char *salt, sh_modmanifest_row *out);
+static int  ms_scope_listed(char (*out)[SH_MODMANIFEST_HASH_CAP], int cap);
+
+void sh_modscope_bind(const sh_modscope_engine *engine)
+{
+    ms_defaults(&g_engine);
+    if (engine) {
+        if (engine->on_main_thread) g_engine.on_main_thread = engine->on_main_thread;
+        if (engine->placed_names) g_engine.placed_names = engine->placed_names;
+        if (engine->placement_revision) g_engine.placement_revision = engine->placement_revision;
+        if (engine->rescan) g_engine.rescan = engine->rescan;
+        if (engine->refresh) g_engine.refresh = engine->refresh;
+        if (engine->palette_rebuild) g_engine.palette_rebuild = engine->palette_rebuild;
+        if (engine->stock_exists) g_engine.stock_exists = engine->stock_exists;
+        if (engine->finish_prefab_actors) g_engine.finish_prefab_actors = engine->finish_prefab_actors;
+        if (engine->map_json) g_engine.map_json = engine->map_json;
+        if (engine->map_info) g_engine.map_info = engine->map_info;
+        if (engine->delete_entities) g_engine.delete_entities = engine->delete_entities;
+        if (engine->remove_tag) g_engine.remove_tag = engine->remove_tag;
+        if (engine->busy) g_engine.busy = engine->busy;
+        if (engine->toast) g_engine.toast = engine->toast;
+        if (engine->print) g_engine.print = engine->print;
+        if (engine->scope_apply) g_engine.scope_apply = engine->scope_apply;
+        if (engine->scope_activate) g_engine.scope_activate = engine->scope_activate;
+        if (engine->map_left) g_engine.map_left = engine->map_left;
+        if (engine->clear_undo) g_engine.clear_undo = engine->clear_undo;
+        if (engine->mark_modified) g_engine.mark_modified = engine->mark_modified;
+        if (engine->undo_pending) g_engine.undo_pending = engine->undo_pending;
+        if (engine->launch_preload) g_engine.launch_preload = engine->launch_preload;
+        if (engine->script_info) g_engine.script_info = engine->script_info;
+        if (engine->script_log) g_engine.script_log = engine->script_log;
+        if (engine->script_mods) g_engine.script_mods = engine->script_mods;
+        if (engine->restart_banks) g_engine.restart_banks = engine->restart_banks;
+    }
+    g_engine_bound = 1;
+    /* The map scope: what the open map lists, and the build a row using its mod map-wide names. */
+    sh_modmanifest_set_scope(ms_scope_hook, ms_scope_armed);
+    sh_modmanifest_set_resolver(ms_resolve_row);
+    sh_modmanifest_set_listed(ms_scope_listed);
+    sh_modmanifest_set_labeler(sh_modserve_placed_labels);
+    sh_modserve_set_scope_source(ms_scope_source);
+}
+
+const sh_modscope_engine *sh_modscope_engine_get(void)
+{
+    if (!g_engine_bound) sh_modscope_bind(NULL);
+    return &g_engine;
+}
+
+int sh_modscope_on_main(void)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    return !e->on_main_thread || e->on_main_thread() == 1;
+}
+
+int sh_modscope_busy(char *cause, size_t cap)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    if (cause && cap) cause[0] = 0;
+    return e->busy && e->busy(cause, cap) == 1;
+}
+
+void sh_modscope_mark_modified(const char *label)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    int r = e->mark_modified ? e->mark_modified(label) : -1;
+    if (r < 0)
+        ms_scope_log("%s: the open map could not be marked modified; save it from the editor's menu to keep the change",
+                     label);
+}
+
+unsigned sh_modscope_generation(void) { return (unsigned)g_gen; }
+void sh_modscope_note_changed(void) { InterlockedIncrement(&g_gen); }
+
+void sh_modscope_set_key(char *(*action)(const char *arg), char *(*status)(void))
+{
+    g_key_action = action;
+    g_key_status = status;
+}
+
+void sh_modscope_get_key(char *(**action)(const char *arg), char *(**status)(void))
+{
+    if (action) *action = g_key_action;
+    if (status) *status = g_key_status;
+}
+
+void sh_modscope_set_reason_source(sh_modscope_reasons_fn source,
+                                   void (*release)(struct sh_unit_reason *reasons, size_t count))
+{
+    g_reason_source = source;
+    g_reason_release = release;
+}
+
+void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
+                                   void (**release)(struct sh_unit_reason *reasons, size_t count))
+{
+    if (source) *source = g_reason_source;
+    if (release) *release = g_reason_release;
+}
+
+void sh_modscope_set_tick_hooks(const sh_modscope_tick_hooks *hooks)
+{
+    if (hooks) g_tick_hooks = *hooks;
+    else memset(&g_tick_hooks, 0, sizeof g_tick_hooks);
+}
+
+void sh_modscope_set_ui_hooks(const sh_modscope_ui_hooks *hooks)
+{
+    if (hooks) g_ui_hooks = *hooks;
+    else memset(&g_ui_hooks, 0, sizeof g_ui_hooks);
+}
+
+int sh_modscope_run_action(int action, const char *arg)
+{
+    return g_ui_hooks.run ? g_ui_hooks.run(action, arg) : -1;
+}
+
+int sh_modscope_command(int argc, const char *const *argv, sh_modscope_line_fn line, void *context)
+{
+    return g_ui_hooks.command ? g_ui_hooks.command(argc, argv, line, context) : 0;
+}
+
+int sh_modscope_doctor(int verify, sh_modscope_line_fn line, void *context)
+{
+    return g_ui_hooks.doctor ? g_ui_hooks.doctor(verify, line, context) : -1;
+}
+
+/* ------------------------------------------------------------------ map scope */
+
+static ULONGLONG g_poll_next;
+
+/* A save changed the listing (applied on the next editor tick), and whether
+ * the editor has shown the map loaded last (the tick clears the listing once
+ * that editor is gone). */
+static volatile LONG g_scope_owed;
+static volatile LONG g_scope_editor;
+static volatile LONG g_scope_has_local;
+static volatile LONG g_scope_rescan_owed;
+static volatile LONG g_placed_reset = 1;
+
+void sh_modscope_poll_now(void) { g_poll_next = 0; }
+
+/* A hub launch's listing and what the product has seen of its Play, so an idle poll between the gate and the level
+ * load is not taken for the end of the Play. NONE -> LAUNCHED (the gate passed; its rows are declared) -> LOADING
+ * (busy seen) -> PLAYING (the Play-begin gate ran: sh_modserve_play_begin asks ms_scope_source at AT_PLAY) -> RUNNING
+ * (busy seen after the Play began) -> ENDED (the first idle poll after RUNNING: the tick clears the listing and the
+ * rows, back to NONE). The editor's return ends a launch without the hub clear; a refused launch
+ * (sh_modscope_launch_refused) clears or restores at once. */
+enum { MS_LAUNCH_NONE, MS_LAUNCH_LAUNCHED, MS_LAUNCH_LOADING, MS_LAUNCH_PLAYING, MS_LAUNCH_RUNNING, MS_LAUNCH_ENDED };
+static volatile LONG g_launch;
+
+#if defined(SH_MODSCOPE_TESTING) || defined(SH_MODUI_TESTING)
+static const char *ms_launch_name(LONG state)
+{
+    switch (state) {
+    case MS_LAUNCH_LAUNCHED: return "launched";
+    case MS_LAUNCH_LOADING: return "loading";
+    case MS_LAUNCH_PLAYING: return "playing";
+    case MS_LAUNCH_RUNNING: return "running";
+    case MS_LAUNCH_ENDED: return "ended";
+    default: return "none";
+    }
+}
+const char *sh_modscope_test_launch_state(void)
+{
+    return ms_launch_name(InterlockedCompareExchange(&g_launch, 0, 0));
+}
+#endif
+
+/* The busy callback answered 1 (Play or a load) while a launch listing holds. */
+static void ms_launch_busy(void)
+{
+    LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
+    if (at == MS_LAUNCH_LAUNCHED) InterlockedCompareExchange(&g_launch, MS_LAUNCH_LOADING, MS_LAUNCH_LAUNCHED);
+    else if (at == MS_LAUNCH_PLAYING) InterlockedCompareExchange(&g_launch, MS_LAUNCH_RUNNING, MS_LAUNCH_PLAYING);
+}
+
+/* The Play-begin gate ran: the launched map's Play is being built. */
+static void ms_launch_play_begin(void)
+{
+    LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
+    if ((at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING) &&
+        InterlockedCompareExchange(&g_launch, MS_LAUNCH_PLAYING, at) == at)
+        ms_scope_log("scope: the launched map's Play began; its rows hold until that Play is over");
+}
+
+/* An idle poll away from the editor: 1 when the launched Play ran and is over (RUNNING becomes ENDED); any other
+ * state is unchanged. */
+static int ms_launch_idle(void)
+{
+    return InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, MS_LAUNCH_RUNNING) == MS_LAUNCH_RUNNING;
+}
+
+/* The build the row resolver (sh_modserve_row_build) names for
+ * `row` when it is not the row's own: 1 with its hash in `out`. */
+int sh_modscope_row_served_by(const sh_modmanifest_row *row, char *out, size_t cap)
+{
+    sh_modserve_bundle_ref ref;
+    int other;
+    memset(&ref, 0, sizeof ref);
+    other = sh_modserve_row_build(row, &ref) && strlen(ref.hash) == SH_MODSERVE_HASH_HEX &&
+            _stricmp(ref.hash, row->build) && strlen(ref.hash) < cap;
+    if (other) strcpy_s(out, cap, ref.hash);
+    sh_modserve_bundle_ref_free(&ref);
+    return other;
+}
+
+/* A Play entry narrows each local row to its view (modserve.h): what a published copy of the map would carry. */
+static sh_modscope_view_fn g_view_source;
+static void (*g_view_release)(char **off, size_t count);
+static int g_views_play;   /* the listing being set is a Play's (main thread) */
+
+void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(char **off, size_t count))
+{
+    g_view_source = source;
+    g_view_release = release;
+}
+
+static void ms_miss_heard(void) { InterlockedIncrement(&g_gen); }
+
+static void ms_views_set(const sh_modmanifest_list *rows)
+{
+    sh_modscope_view_fn source = g_view_source;
+    sh_modserve_view *views = NULL;
+    char ***offs = NULL, (*hashes)[SH_MODSERVE_HASH_HEX + 1] = NULL;
+    size_t *counts = NULL, i;
+    int n = 0, k;
+    if (!g_views_play || !source || !rows || !rows->count) { sh_modserve_scope_views(NULL, 0); return; }
+    views = (sh_modserve_view *)calloc(rows->count, sizeof *views);
+    offs = (char ***)calloc(rows->count, sizeof *offs);
+    counts = (size_t *)calloc(rows->count, sizeof *counts);
+    hashes = calloc(rows->count, sizeof *hashes);
+    for (i = 0; views && offs && counts && hashes && i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        sh_modserve_bundle_ref ref;
+        char *why = NULL;
+        if (row->pinned || !strcmp(row->salt, SH_MODMANIFEST_PRODUCT)) continue;
+        memset(&ref, 0, sizeof ref);
+        if (!sh_modserve_row_build(row, &ref) || (ref.place && ref.place[0]) ||
+            strlen(ref.hash) != SH_MODSERVE_HASH_HEX) {
+            sh_modserve_bundle_ref_free(&ref);
+            continue;   /* no folder here serves the row: its stand-ins do */
+        }
+        if (source(row, ref.hash, &offs[n], &counts[n], &why)) {
+            strcpy_s(hashes[n], sizeof hashes[n], ref.hash);
+            views[n].hash = hashes[n];
+            views[n].off = (const char *const *)offs[n];
+            views[n].noff = counts[n];
+            ms_scope_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
+                         ref.name && ref.name[0] ? ref.name : row->salt, counts[n]);
+            n++;
+        } else {
+            ms_scope_log("scope: play: %s serves its whole folder: what the map places of it could not be traced (%s)",
+                         ref.name && ref.name[0] ? ref.name : row->salt, why ? why : "out of memory");
+        }
+        free(why);
+        sh_modserve_bundle_ref_free(&ref);
+    }
+    sh_modserve_set_miss_listener(ms_miss_heard);
+    sh_modserve_scope_views(views, views ? n : 0);
+    for (k = 0; offs && k < n; k++) if (g_view_release) g_view_release(offs[k], counts[k]);
+    free(views);
+    free(offs);
+    free(counts);
+    free(hashes);
+}
+
+/* The listing from manifest rows and placed names (modmanifest.h sh_modmanifest_listing, the one rule every mode
+ * declares by), set on the serving layer. Returns the bundles that changed. */
+static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *names, size_t name_count, int map_open)
+{
+    char (*hashes)[SH_MODMANIFEST_HASH_CAP] = NULL;
+    const char **list = NULL;
+    int n = sh_modmanifest_listing(rows, names, name_count, &hashes), i, changed;
+    int local = 0;
+    size_t r;
+    if (n < 0 || (n > 0 && !(list = (const char **)malloc((size_t)n * sizeof *list)))) {
+        free(hashes);
+        ms_scope_log("scope: the map's listing could not be computed (out of memory); the listing in force is kept");
+        return -1;
+    }
+    for (i = 0; i < n; i++) list[i] = hashes[i];
+    ms_views_set(map_open ? rows : NULL);
+    changed = sh_modserve_scope_set(list, n, map_open);
+    for (r = 0; rows && r < rows->count && !local; ++r)
+        local = !rows->rows[r].pinned && strcmp(rows->rows[r].salt, SH_MODMANIFEST_PRODUCT);
+    InterlockedExchange(&g_scope_has_local, local);
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+    {
+        int sound_changed = 0;
+        if (map_open && name_count && (!rows || !rows->count)) {
+            sh_modmanifest_list placed;
+            if (sh_modmanifest_rows_for(names, name_count, &placed) >= 0) {
+                sound_changed = sh_modsound_note_rows(&placed);
+                sh_modmanifest_list_free(&placed);
+            }
+        } else sound_changed = sh_modsound_note_rows(map_open ? rows : NULL);
+        if (!changed && sound_changed) changed = sh_modsound_apply_rows();
+    }
+#endif
+    free((void *)list);
+    free(hashes);
+    return changed;
+}
+
+/* The editor uses the same rows its next save would write. */
+static int ms_listing_placed(const sh_modscope_names *placed)
+{
+    const char *const *names = (const char *const *)placed->items;
+    sh_modmanifest_list rows;
+    int changed;
+    if (sh_modmanifest_version_rule(names, placed->count) > 0) InterlockedIncrement(&g_gen);
+    if (sh_modmanifest_rows_for(names, placed->count, &rows) < 0) return -1;
+    changed = ms_listing_set(&rows, NULL, 0, 1);
+    sh_modmanifest_list_free(&rows);
+    return changed;
+}
+
+static int ms_listing_live(void)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modscope_names placed = {0};
+    int changed = 0;
+    if (e->placed_names && e->placed_names(sh_modscope_names_add, &placed) >= 0 && !placed.oom)
+        changed = ms_listing_placed(&placed);
+    sh_modscope_names_free(&placed);
+    return changed > 0 ? changed : 0;
+}
+
+int sh_modscope_apply(const char *phase)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    InterlockedExchange(&g_scope_owed, 0);
+    return e->scope_apply ? e->scope_apply(phase) : 0;
+}
+
+static void ms_scope_activate(const char *phase)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    if (e->scope_activate) {
+        InterlockedExchange(&g_scope_owed, 0);
+        (void)e->scope_activate(phase);
+    } else (void)sh_modscope_apply(phase);
+}
+
+/* After a Mods tab or console change to the open map: applied at once. */
+int sh_modscope_now(const char *phase)
+{
+    int changed;
+    if (!sh_modserve_scope_enabled()) return 0;
+    changed = ms_listing_live();
+    if (changed) (void)sh_modscope_apply(phase);
+    return changed;
+}
+
+/* A mod the author added to the open map: its decls are
+ * registered and its registries served at once, as a load would. */
+int sh_modscope_now_declared(const char *phase)
+{
+    int changed;
+    if (!sh_modserve_scope_enabled()) return 0;
+    changed = ms_listing_live();
+    /* A composition can become ready while the map still lists the same bundle. */
+    ms_scope_activate(phase);
+    return changed;
+}
+
+int sh_modscope_refresh(const char *why) { return sh_modscope_on_main() ? sh_modscope_now_declared(why) : -1; }
+
+void sh_modscope_prefab_finished(void)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    int actors = sh_modserve_actor_prefab_pending();
+    if (!actors && !sh_modserve_prefab_pending()) return;
+    (void)sh_modscope_refresh("prefab placement");
+    (void)sh_modserve_prefab_files(NULL, 0);
+    if (actors && e->finish_prefab_actors) {
+        char *map = NULL;
+        size_t len = 0;
+        int placed = e->map_json && e->map_json(&map, &len) > 0;
+        e->finish_prefab_actors(placed ? map : NULL, placed ? len : 0);
+        if (map) HeapFree(GetProcessHeap(), 0, map);
+    }
+}
+
+static int ms_scope_armed(void) { return sh_modserve_scope_relevant(); }
+
+/* The listing a load's hook just set, for that load's activation
+ * (modmanifest.h sh_modmanifest_set_listed); with the scope off, none. */
+static int ms_scope_listed(char (*out)[SH_MODMANIFEST_HASH_CAP], int cap)
+{
+    if (!sh_modserve_scope_enabled()) return 0;
+    return sh_modserve_scope_hashes(out, cap);
+}
+
+/* The manifest's hook: a load applies at once (before activation), a save on
+ * the next editor tick. */
+static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *names, size_t name_count, int when)
+{
+    int changed;
+    /* A map is opened: an open Mods tab gets a fresh document (the window's pushed refresh). */
+    if (when == SH_MODSERVE_AT_LOAD) {
+        InterlockedExchange(&g_scope_rescan_owed, 0);
+        (void)sh_modserve_prefab_files(NULL, 0);
+        InterlockedIncrement(&g_gen);
+        InterlockedExchange(&g_placed_reset, 1);
+    }
+    if (!sh_modserve_scope_enabled()) return;
+    if (when == SH_MODSERVE_AT_LOAD) InterlockedExchange(&g_scope_editor, 0);
+    changed = ms_listing_set(rows, names, name_count, 1);
+    if (changed <= 0) return;
+    if (when == SH_MODSERVE_AT_LOAD && sh_modscope_on_main()) (void)sh_modscope_apply("map load");
+    else InterlockedExchange(&g_scope_owed, 1);
+}
+
+/* The serving layer's source at the Play entry: only the editor's Play reads the open map live; a hub launch keeps
+ * the listing its gate set (sh_modscope_launch), since the editor's entities and manifest are not the launched
+ * map's. */
+static int ms_scope_source(int when)
+{
+    if (!sh_modserve_scope_enabled() || !sh_modscope_on_main()) return 0;
+    if (when == SH_MODSERVE_AT_RESCAN) {
+        if (!sh_modserve_scope_map_open() || !InterlockedCompareExchange(&g_scope_has_local, 0, 0)) return 0;
+        if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR || sh_modscope_editor_shows_map() != 1) {
+            InterlockedExchange(&g_scope_rescan_owed, 1);
+            return 0;
+        }
+        InterlockedExchange(&g_scope_rescan_owed, 0);
+        return ms_listing_live();
+    }
+    if (when == SH_MODSERVE_AT_PLAY) ms_launch_play_begin();
+    if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
+    {
+        /* the editor's Play: each local row narrows to what the map places of it */
+        int changed;
+        g_views_play = when == SH_MODSERVE_AT_PLAY;
+        changed = ms_listing_live();
+        g_views_play = 0;
+        return changed;
+    }
+}
+
+int sh_modscope_placed_names(char ***names, size_t *count)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modscope_names placed;
+    if (!names || !count) return -1;
+    *names = NULL;
+    *count = 0;
+    if (!sh_modscope_on_main() || !e->placed_names) return -1;
+    memset(&placed, 0, sizeof placed);
+    if (e->placed_names(sh_modscope_names_add, &placed) < 0 || placed.oom) {
+        sh_modscope_names_free(&placed);
+        return -1;
+    }
+    free(placed.slots);
+    *names = placed.items;
+    *count = placed.count;
+    return (int)placed.count;
+}
+
+int sh_modscope_launch(const char *why)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modmanifest_list rows;
+    int changed = 0, moved;
+    const char *at = why && why[0] ? why : "launch";
+    if (!sh_modscope_on_main()) return 0;
+    /* Once per launch, at the gate, before anything else of it is set: the decls the level load would parse are parsed
+     * here at the hub, in editor mode, as an editor entry parses them. A second boundary of the same launch
+     * (launched or loading) does not repeat it. */
+    if (e->launch_preload && InterlockedCompareExchange(&g_launch, 0, 0) != MS_LAUNCH_LAUNCHED &&
+        InterlockedCompareExchange(&g_launch, 0, 0) != MS_LAUNCH_LOADING) {
+        int r = e->launch_preload(at);
+        if (r < 0) ms_scope_log("scope: %s: the pre-load pass was refused; the level load parses the mods' decls", at);
+    }
+    if (!sh_modserve_scope_enabled()) {
+        if (sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0) (void)sh_modscope_apply(at);
+        return 0;
+    }
+    InterlockedExchange(&g_scope_editor, 0);
+    InterlockedExchange(&g_launch, MS_LAUNCH_LAUNCHED);
+    (void)sh_modmanifest_current(&rows);
+    /* The rows alone: a launched map declares what it carries rows for. A local row of it serves its view. */
+    g_views_play = 1;
+    changed = ms_listing_set(&rows, NULL, 0, 1);
+    g_views_play = 0;
+    if (changed < 0) changed = 0;
+    moved = sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0;
+    ms_scope_log("scope: %s: the launched map declares %zu row(s)%s; they hold until its Play has run and ended", at,
+                 rows.count, rows.count ? "; nothing else serves in its Play" : "; no mod serves in its Play");
+    sh_modmanifest_list_free(&rows);
+    if (changed || moved) (void)sh_modscope_apply(at);
+    return changed;
+}
+
+int sh_modscope_editor_shows_map(void)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modscope_map_info info;
+    if (!e->map_info) return -1;
+    return e->map_info(&info) == 1;
+}
+
+int sh_modscope_game_busy(void)
+{
+    char cause[200];
+    return sh_modscope_busy(cause, sizeof cause);
+}
+
+int sh_modscope_launch_refused(const char *why)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modscope_map_info info;
+    const char *at = why && why[0] ? why : "launch";
+    int editor, changed = 0, moved;
+    if (!sh_modscope_on_main()) return 0;
+    InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+    moved = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR &&
+            sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0;
+    if (!sh_modserve_scope_enabled()) {
+        if (moved) (void)sh_modscope_apply("launch refused");
+        return 0;
+    }
+    /* The editor still shows its map (the launch was asked over it): that map's rows, which the launched map's parse
+     * replaced, come back. Elsewhere (the browser, the hub) nothing was launched, so nothing is declared. */
+    editor = e->map_info && e->map_info(&info) == 1;
+    if (editor && sh_modmanifest_current_restore_previous() >= 0) {
+        ms_settings_restore();
+        InterlockedExchange(&g_scope_editor, 1);
+        changed = ms_listing_live();
+        ms_scope_log("scope: %s was refused; nothing was launched, so the editor map's rows are declared again", at);
+    } else {
+        sh_modmanifest_current_close();
+        ms_settings_close();
+        InterlockedExchange(&g_scope_editor, 0);
+        changed = sh_modserve_scope_set(NULL, 0, 0);
+        ms_scope_log("scope: %s was refused; nothing was launched, so nothing is declared", at);
+    }
+    if (changed || moved) (void)sh_modscope_apply("launch refused");
+    return changed;
+}
+
+/* The build that serves a row at save (modmanifest.h
+ * sh_modmanifest_set_resolver): the one sh_modserve_row_build names in the
+ * open map's context. */
+static int ms_resolve_row(const char *build, const char *salt, sh_modmanifest_row *out)
+{
+    sh_modserve_bundle_ref ref;
+    sh_modmanifest_row probe;
+    int ok;
+    /* A salt and a build hash have one width each (modmanifest.h). */
+    if (!out || !salt || !build || strlen(salt) >= sizeof probe.salt || strlen(build) >= sizeof probe.build) return 0;
+    memset(&probe, 0, sizeof probe);
+    memset(&ref, 0, sizeof ref);
+    strcpy_s(probe.salt, sizeof probe.salt, salt);
+    strcpy_s(probe.build, sizeof probe.build, build);
+    ok = sh_modserve_row_build(&probe, &ref) && strlen(ref.id) < sizeof out->salt && strlen(ref.hash) < sizeof out->build;
+    if (ok) {
+        strcpy_s(out->salt, sizeof out->salt, ref.id);
+        strcpy_s(out->build, sizeof out->build, ref.hash);
+        ok = sh_modmanifest_row_set_name(out, ref.name);
+        out->size = ref.size;
+    }
+    sh_modserve_bundle_ref_free(&ref);
+    return ok;
+}
+
+/* The tick's part: in the editor, a save's change is applied and an editor map without a listing gets one; once the
+ * editor has left the map (the hub or the browser) its listing goes. A menu screen over the open map also takes the
+ * editor screen down, so the exit waits for map_left. */
+static void ms_scope_tick(int editor_map)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    if (!sh_modserve_scope_enabled()) return;
+    if (!editor_map) {
+        if (InterlockedCompareExchange(&g_scope_editor, 0, 0) && sh_modserve_scope_map_open() &&
+            !(e->map_left && e->map_left() == 0)) {
+            /* The rows go with the listing: a hub launch or a Play entry must
+             * not read the editor map's manifest as its own. */
+            InterlockedExchange(&g_scope_editor, 0);
+            InterlockedExchange(&g_placed_reset, 1);
+            InterlockedIncrement(&g_gen);
+            sh_modmanifest_current_close();
+            ms_settings_close();
+            if (sh_modserve_scope_set(NULL, 0, 0)) {
+                ms_scope_log("scope: the editor left the map; its mods' rows, shadows and requirements are withdrawn");
+                (void)sh_modscope_apply("map exit");
+            }
+        } else if (ms_launch_idle()) {
+            /* ENDED: the launched Play began, the game was busy with it, then idle, so that Play is over. An idle poll
+             * before it ran (the gap between the gate and the level load) does not end it. */
+            InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+            sh_modmanifest_current_close();
+            ms_settings_close();
+            if (sh_modserve_scope_set(NULL, 0, 0)) {
+                ms_scope_log("scope: the launched map's Play is over; nothing is declared at the hub");
+                (void)sh_modscope_apply("hub");
+            }
+        }
+        return;
+    }
+    InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+    InterlockedExchange(&g_scope_editor, 1);
+    /* Back in the editor (after Play): undeclared bundles offer their names again. */
+    if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR && sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR))
+        (void)sh_modscope_apply("editor");
+    if (InterlockedExchange(&g_scope_rescan_owed, 0) && sh_modserve_scope_map_open()) {
+        if (ms_listing_live()) ms_scope_activate("folder rebuild");
+    } else if (!sh_modserve_scope_map_open() && sh_modserve_scope_relevant()) {
+        if (ms_listing_live()) ms_scope_activate("editor");
+    } else if (InterlockedCompareExchange(&g_scope_owed, 0, 0)) (void)sh_modscope_apply("save");
+}
+
+typedef struct ms_placements {
+    sh_modscope_names names;
+    unsigned long long unique, references;
+} ms_placements;
+
+static void ms_placement_name(void *context, const char *name)
+{
+    ms_placements *p = (ms_placements *)context;
+    const char *s;
+    size_t before = p->names.count;
+    sh_modscope_names_add(&p->names, name);
+    if (name)
+        for (s = name; *s; s++)
+            if (!_strnicmp(s, "mods/", 5)) {
+                unsigned long long key = (unsigned long long)sh_modscope_hash_ci(name) * 2654435761ull + 1;
+                p->references += key;
+                if (p->names.count != before) p->unique += key;
+                break;
+            }
+}
+
+int sh_modscope_poll_due(void)
+{
+    ULONGLONG now;
+    /* Urgent UI ticks (e.g. an owed undo clear or row drop) check after every native frame: an undo clear must
+     * land before the next frame's input can step the history back. */
+    if (g_tick_hooks.urgent && g_tick_hooks.urgent()) return 1;
+    if (!(sh_modserve_scope_enabled() && (InterlockedCompareExchange(&g_scope_owed, 0, 0) ||
+                                          sh_modserve_scope_map_open() || sh_modserve_scope_relevant())))
+        return 0;
+    now = GetTickCount64();
+    if (now < g_poll_next) return 0;
+    g_poll_next = now + 250;
+    return 1;
+}
+
+int sh_modscope_poll_main(void *context)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    sh_modscope_map_info info;
+    char cause[200];
+    (void)context;
+    if (!sh_modscope_on_main()) return 0;
+    if (sh_modscope_busy(cause, sizeof cause)) {                     /* Play or a load: later */
+        ms_launch_busy();
+        return 0;
+    }
+    if (!e->map_info || e->map_info(&info) != 1) {                  /* the editor, with a map */
+        if (g_tick_hooks.on_map_left) g_tick_hooks.on_map_left();
+        ms_scope_tick(0);
+        return 0;
+    }
+    if (g_tick_hooks.on_editor_tick) g_tick_hooks.on_editor_tick();
+    ms_scope_tick(1);
+    {
+        /* Native placement, deletion and undo change scope independently of saves and the Mods tab.
+         * Only a changed set of mod names needs its manifest closure and engine requirements applied. */
+        static ULONGLONG next;
+        static const void *last_snapshot;
+        static unsigned long last_revision;
+        static unsigned long long last, last_references;
+        static int known;
+        ULONGLONG now = GetTickCount64();
+        if (InterlockedExchange(&g_placed_reset, 0)) { known = 0; next = 0; }
+        if (e->placed_names && sh_modserve_active() && now >= next) {
+            ms_placements placed = {0};
+            sh_modscope_names *nm = &placed.names;
+            int r;
+            unsigned long revision = 0;
+            const void *snapshot = e->placement_revision ? e->placement_revision(&revision) : NULL;
+            next = now + 1000;
+            if (known && snapshot && snapshot == last_snapshot && revision == last_revision) return 1;
+            r = e->placed_names(ms_placement_name, &placed);
+            if (r >= 0 && !nm->oom) {
+                if (placed.unique != (known ? last : 0)) {
+                    int changed = sh_modserve_scope_enabled() ? ms_listing_placed(nm) : 0;
+                    if (changed < 0) { sh_modscope_names_free(nm); return 1; }
+                    if (changed > 0) ms_scope_activate("editor placement");
+                }
+                if (placed.references != (known ? last_references : 0) || placed.unique != (known ? last : 0))
+                    InterlockedIncrement(&g_gen);
+                last_references = placed.references;
+                last_snapshot = snapshot;
+                last_revision = revision;
+                last = placed.unique;
+                known = 1;
+            }
+            sh_modscope_names_free(nm);
+        }
+    }
+    return 1;
+}

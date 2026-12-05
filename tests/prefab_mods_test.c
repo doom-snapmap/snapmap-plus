@@ -17,7 +17,7 @@
 #include "../src/backend/modcache.h"
 #include "../src/backend/modpin.h"
 #include "../src/backend/modzip.h"
-#include "../src/backend/modui.h"
+#include "../src/backend/modscope.h"
 
 #include "../src/backend/modexport.h"
 #include "../src/backend/modlibrary.h"
@@ -55,9 +55,9 @@ static int g_failed, g_checks, g_echo;
     }                                                                            \
 } while (0)
 
-/* The player's setting "Play maps whose mods include scripts" (modui.c). */
+/* The player's setting "Play maps whose mods include scripts" (modscope.c). */
 static int g_scripts_on = 1;
-int sh_modui_scripted_maps_allowed(void) { return g_scripts_on; }
+int sh_modscope_scripted_maps_allowed(void) { return g_scripts_on; }
 
 void backend_log(const char *line)
 {
@@ -90,7 +90,7 @@ int sh_modserve_prefab_rows(const char *const *inherits, size_t count, const cha
     return 1;
 }
 
-int sh_modui_scope_refresh(const char *phase)
+int sh_modscope_refresh(const char *phase)
 {
     CHECK(!strcmp(phase, "prefab"));
     g_scope_refreshes++;
@@ -2333,7 +2333,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         use_store(storeH);
         g_scripts_on = 0;
         CHECK(HO2(name, msg, sh_prefab_mods_import(zs, libH, HO_P(0), HO_P(1))) == -1);
-        CHECK(!strcmp(msg, "The prefab was not imported. " SH_MODUI_SCRIPTS_OFF_PREFAB));
+        CHECK(!strcmp(msg, "The prefab was not imported. " SH_MODSCOPE_SCRIPTS_OFF_PREFAB));
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Door.json", libH);
         CHECK(!mt_exists(path));
         cache_counts(storeH, &cu, &cf);

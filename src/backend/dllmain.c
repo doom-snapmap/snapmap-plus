@@ -39,7 +39,7 @@
 #include "modscene_place.h"
 #include "modlibrary.h"
 #include "modunit.h"
-#include "modui.h"
+#include "modscope.h"
 #include "modpin.h"
 #include "modcache.h"
 #include "modmanifest.h"
@@ -342,9 +342,9 @@ static void install_features(const sig_result *results, size_t db)
     /* a Refresh leaves the build's closure graph whole: entering Play and pinning read no file again */
     sh_ms_set_build_listener(sh_unit_warm);
     /* and in Play a map's own mods serve what a published copy would carry (modserve.h, the Play view) */
-    sh_modui_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
+    sh_modscope_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
     /* and the Files view says what each file of a mod travels with */
-    sh_modui_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
+    sh_modscope_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
     /* the mod a map chose for a hook only one handler answers is asked first */
     sh_script_set_hook_choice(script_hook_choice);
     sh_sdk_runtime_install();                         /* the script calls that play them */

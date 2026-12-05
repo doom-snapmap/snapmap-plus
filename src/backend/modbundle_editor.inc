@@ -1,28 +1,27 @@
 /* Author files under editor/ are assembled before normal mod name resolution. */
-static mbj *mb_editor_object(mbj *parent, const char *key)
+static mpj *mb_editor_object(mpj *parent, const char *key)
 {
-    mbj *obj = mbj_get(parent, key);
+    mpj *obj = mpj_get(parent, key);
     char *copy;
-    if (obj) return obj->t == MBJ_OBJ ? obj : NULL;
-    obj = (mbj *)calloc(1, sizeof *obj);
+    if (obj) return obj->type == MPJ_OBJ ? obj : NULL;
+    obj = mpj_new(MPJ_OBJ);
     copy = mb_strdup(key);
-    if (!obj || !copy || !mbj_push(parent, obj, copy, strlen(key))) {
+    if (!obj || !copy || !mpj_obj_append(parent, copy, strlen(key), obj)) {
         free(copy);
         free(obj);
         return NULL;
     }
-    obj->t = MBJ_OBJ;
     return obj;
 }
 
-static int mb_editor_join(mbj *target, mbj *source, const char *file, char **cause)
+static int mb_editor_join(mpj *target, mpj *source, const char *file, char **cause)
 {
-    for (size_t i = 0; i < source->count; i++) {
+    for (int i = 0; i < source->n; i++) {
         const char *key = source->keys[i];
-        if (!*key || strlen(key) != source->klen[i])
+        if (!*key || strlen(key) != source->klens[i])
             return mb_cause(cause, "%s contains an invalid empty or NUL key", file);
-        if (mbj_get(target, key)) return mb_cause(cause, "%s defines %s more than once", file, key);
-        if (!mbj_push(target, source->items[i], source->keys[i], source->klen[i]))
+        if (mpj_get(target, key)) return mb_cause(cause, "%s defines %s more than once", file, key);
+        if (!mpj_obj_append(target, source->keys[i], source->klens[i], source->items[i]))
             return mb_cause(cause, "out of memory");
         source->items[i] = NULL;
         source->keys[i] = NULL;
@@ -47,15 +46,15 @@ static int mb_editor_locale(const char *code)
     return 1;
 }
 
-static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, int catalog, char **cause)
+static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, int catalog, char **cause)
 {
     wchar_t *path = mb_wjoin(dir, leaf);
     char *file = sh_mb_utf8(leaf);
     size_t len = 0;
     char *text = path ? (char *)mb_read_wfile(path, MB_ANY_SIZE, &len) : NULL, *reason = NULL;
-    mbj *doc = text ? mbj_parse(text, len, &reason) : NULL, *target;
+    mpj *doc = text ? mb_json_parse(text, len, &reason) : NULL, *target;
     int ok = 0;
-    if (!file || !doc || doc->t != MBJ_OBJ) {
+    if (!file || !doc || doc->type != MPJ_OBJ) {
         mb_cause(cause, "editor/%s%s must contain a JSON object (%s)", catalog ? "strings/" : "",
                  file ? file : "?", reason ? reason : "missing or invalid file");
         goto done;
@@ -71,35 +70,35 @@ static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, in
         if (target) target = mb_editor_object(target, locale);
         free(locale);
         if (!target) { mb_cause(cause, "%s conflicts with mod.json strings", file); goto done; }
-        for (size_t i = 0; i < doc->count; i++)
-            if (doc->items[i]->t != MBJ_STR || strlen(doc->items[i]->s) != doc->items[i]->n) {
+        for (int i = 0; i < doc->n; i++)
+            if (doc->items[i]->type != MPJ_STR || strlen(doc->items[i]->text) != doc->items[i]->len) {
                 mb_cause(cause, "editor/strings/%s: %s needs a text value", file, doc->keys[i]);
                 goto done;
             }
         ok = mb_editor_join(target, doc, file, cause);
     } else {
-        mbj *editor = mb_editor_object(root, "editor");
+        mpj *editor = mb_editor_object(root, "editor");
         if (!editor) goto done;
-        for (size_t i = 0; i < doc->count; i++) {
+        for (int i = 0; i < doc->n; i++) {
             const char *key = doc->keys[i];
-            mbj *entries = doc->items[i];
+            mpj *entries = doc->items[i];
             if (strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") &&
                 strcmp(key, "settings") && strcmp(key, "entity_properties")) {
                 mb_cause(cause, "editor/%s: unknown section %s", file, key); goto done;
             }
-            if (entries->t != MBJ_OBJ || !(target = mb_editor_object(editor, key))) {
+            if (entries->type != MPJ_OBJ || !(target = mb_editor_object(editor, key))) {
                 mb_cause(cause, "editor/%s: %s needs an object of IDs", file, key); goto done;
             }
-            for (size_t j = 0; j < entries->count; j++)
-                if (entries->items[j]->t != MBJ_OBJ) {
+            for (int j = 0; j < entries->n; j++)
+                if (entries->items[j]->type != MPJ_OBJ) {
                     mb_cause(cause, "editor/%s: %s.%s must be an object", file, key, entries->keys[j]); goto done;
                 }
             if (!strcmp(key, "tabs")) {
-                for (size_t j = 0; j < entries->count; j++) {
-                    const mbj *tab = entries->items[j], *title = mbj_get(tab, "title");
-                    const char *id = entries->keys[j], *value = title && title->t == MBJ_STR ? title->s : NULL;
-                    if (!sh_editor_id_valid(!strncmp(id, "#str_", 5) ? id + 5 : id) || tab->count != 1 ||
-                        !value || strlen(value) != title->n || !sh_editor_id_valid(!strncmp(value, "#str_", 5) ? value + 5 : value)) {
+                for (int j = 0; j < entries->n; j++) {
+                    const mpj *tab = entries->items[j], *title = mpj_get(tab, "title");
+                    const char *id = entries->keys[j], *value = title && title->type == MPJ_STR ? title->text : NULL;
+                    if (!sh_editor_id_valid(!strncmp(id, "#str_", 5) ? id + 5 : id) || tab->n != 1 ||
+                        !value || strlen(value) != title->len || !sh_editor_id_valid(!strncmp(value, "#str_", 5) ? value + 5 : value)) {
                         mb_cause(cause, "editor/%s: tab %s needs a title string key", file, id); goto done;
                     }
                 }
@@ -108,10 +107,10 @@ static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, in
                 int per_target = !strcmp(key, "sheets") || !strcmp(key, "entity_properties");
                 int is_sheets = !strcmp(key, "sheets");
                 int is_eprops = !strcmp(key, "entity_properties");
-                for (size_t j = 0; j < (per_target ? entries->count : 1); j++) {
+                for (int j = 0; j < (per_target ? entries->n : 1); j++) {
                     mb_buf raw = {0};
                     char why[256] = {0};
-                    int valid = mbj_canon(per_target ? entries->items[j] : entries, &raw, NULL) && !raw.oom &&
+                    int valid = mb_json_canon(per_target ? entries->items[j] : entries, &raw, NULL) && !raw.oom &&
                         (is_sheets ? sh_editor_sheets_validate(raw.p, why, sizeof why) :
                          is_eprops ? sh_editor_entity_props_validate(raw.p, why, sizeof why) :
                                      sh_editor_settings_validate(raw.p, why, sizeof why));
@@ -125,12 +124,12 @@ static int mb_editor_file(mbj *root, const wchar_t *dir, const wchar_t *leaf, in
     }
 done:
     if (!ok && cause && !*cause) mb_cause(cause, "out of memory");
-    mbj_free(doc);
+    mpj_free(doc);
     free(reason); free(file); free(path); free(text);
     return ok;
 }
 
-static int mb_editor_scan(mbj *root, const wchar_t *dir, int catalog, char **cause)
+static int mb_editor_scan(mpj *root, const wchar_t *dir, int catalog, char **cause)
 {
     wchar_t *pattern = mb_wjoin(dir, L"*");
     WIN32_FIND_DATAW fd;
@@ -162,17 +161,17 @@ static int mb_editor_scan(mbj *root, const wchar_t *dir, int catalog, char **cau
     return ok;
 }
 
-static int mb_editor_conditions(const mbj *root, char **cause)
+static int mb_editor_conditions(const mpj *root, char **cause)
 {
-    const mbj *editor = mbj_get(root, "editor"), *targets = mbj_get(editor, "sheets"), *settings = mbj_get(editor, "settings");
+    const mpj *editor = mpj_get(root, "editor"), *targets = mpj_get(editor, "sheets"), *settings = mpj_get(editor, "settings");
     mb_buf controls = {0};
     int ok = 1;
     if (!targets) return 1;
-    if (settings && (!mbj_canon(settings, &controls, cause) || controls.oom)) ok = 0;
-    for (size_t i = 0; ok && i < targets->count; i++) {
+    if (settings && (!mb_json_canon(settings, &controls, cause) || controls.oom)) ok = 0;
+    for (int i = 0; ok && i < targets->n; i++) {
         mb_buf pages = {0};
         char why[256] = {0};
-        ok = mbj_canon(targets->items[i], &pages, cause) && !pages.oom &&
+        ok = mb_json_canon(targets->items[i], &pages, cause) && !pages.oom &&
              sh_editor_sheets_check_conditions(pages.p, controls.p ? controls.p : "{}", why, sizeof why);
         free(pages.p);
         if (!ok) mb_cause(cause, "editor sheets for %s: %s", targets->keys[i], *why ? why : "invalid settings");
@@ -186,7 +185,7 @@ static char *mb_editor_source(const wchar_t *folder, const char *source, size_t 
 {
     wchar_t *dir = mb_wjoin(folder, L"editor");
     DWORD attr, err;
-    mbj *root;
+    mpj *root;
     mb_buf json = {0};
     if (!dir) { mb_cause(cause, "out of memory"); return NULL; }
     attr = GetFileAttributesW(dir);
@@ -199,18 +198,18 @@ static char *mb_editor_source(const wchar_t *folder, const char *source, size_t 
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
         mb_cause(cause, "editor must be a real folder"); free(dir); return NULL;
     }
-    root = mbj_parse(source, len, cause);
-    if (root && root->t == MBJ_OBJ) {
-        const mbj *inline_strings = mbj_get(root, "strings");
-        if (inline_strings && inline_strings->t == MBJ_OBJ && inline_strings->count)
+    root = mb_json_parse(source, len, cause);
+    if (root && root->type == MPJ_OBJ) {
+        const mpj *inline_strings = mpj_get(root, "strings");
+        if (inline_strings && inline_strings->type == MPJ_OBJ && inline_strings->n)
             mb_cause(cause, "move mod.json strings into editor/strings/<locale>.json before using the editor folder");
-        else if (mbj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
-        else if (mb_editor_scan(root, dir, 0, cause) && mb_editor_conditions(root, cause) && mbj_canon(root, &json, cause) && !json.oom)
+        else if (mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
+        else if (mb_editor_scan(root, dir, 0, cause) && mb_editor_conditions(root, cause) && mb_json_canon(root, &json, cause) && !json.oom)
             *size = json.n;
         else { free(json.p); json.p = NULL; }
     }
     free(dir);
-    mbj_free(root);
+    mpj_free(root);
     return json.p;
 }
 

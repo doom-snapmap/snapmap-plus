@@ -17,7 +17,7 @@
 #include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modmanifest.h"
-#include "../src/backend/modui.h"
+#include "../src/backend/modscope.h"
 #include "../src/backend/modcache.h"
 #include "../src/backend/modpin.h"
 #include "../src/backend/modunit.h"
@@ -35,9 +35,9 @@ static int g_failed, g_checks;
     }                                                                            \
 } while (0)
 
-/* The player's setting "Play maps whose mods include scripts" (modui.c). */
+/* The player's setting "Play maps whose mods include scripts" (modscope.c). */
 static int g_scripts_on = 1;
-int sh_modui_scripted_maps_allowed(void) { return g_scripts_on; }
+int sh_modscope_scripted_maps_allowed(void) { return g_scripts_on; }
 
 void backend_log(const char *line)
 {
@@ -583,7 +583,7 @@ static void test_store(void)
     g_pin_folder[0] = 0;
     g_scripts_on = 0;
     back = HOT(char *, cause, modexport_read(zip, &len, &es, HO_P(0)));
-    CHECK(!back && !strcmp(cause, SH_MODUI_SCRIPTS_OFF) && es.bundles_installed == 0 && es.files == 0);
+    CHECK(!back && !strcmp(cause, SH_MODSCOPE_SCRIPTS_OFF) && es.bundles_installed == 0 && es.files == 0);
     {
         size_t cu, cf;
         cache_counts(c, &cu, &cf);
@@ -612,7 +612,7 @@ static void test_store(void)
         g_pin_folder[0] = 0;
         g_scripts_on = 0;
         CHECK(!modexport_read_prefab(pzip, NULL, NULL, &text, &pl, &pname, &ps, &pcause) && pcause &&
-              !strcmp(pcause, SH_MODUI_SCRIPTS_OFF_PREFAB) && !text && !pname);
+              !strcmp(pcause, SH_MODSCOPE_SCRIPTS_OFF_PREFAB) && !text && !pname);
         free(pcause);
         cache_counts(c, &cu, &cf);
         CHECK(cu == 0 && cf == 0 && mod_folders(c) == 0);

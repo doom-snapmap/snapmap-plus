@@ -352,7 +352,7 @@ int sh_script_hooks_reload(void)
 #include "script_api_snapmap.h"
 #include "script_event_bus.h"
 #include "script_api_net.h"
-#include "../modui.h"
+#include "../modscope.h"
 #include "../modserve.h"
 
 #define LOAD_SCREEN_RUNNING_BYTE 0x4B2   /* idLoadScreen thread: 1 while it draws (load_screen_stop.c) */
@@ -1590,7 +1590,7 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     if (!sh_companions_spawn_ready())
         sh_feature_off(SH_FEATURE_SCRIPT_SPAWNS, "the game's spawn function is not the expected one in this executable, "
                        "so only entities placed in the map reach scripts");
-    sh_script_source_install(sh_modui_scripted_maps_allowed);
+    sh_script_source_install(sh_modscope_scripted_maps_allowed);
     sh_script_set_enemy_ops(sh_modserve_enemy_behavior, scan_placed_entities);
     sh_companions_set_spawn_subscriber(sh_script_hooks_after_spawn, sh_script_hooks_spawn_wanted);
     (void)sh_load_screen_stop_add_map_end(sh_script_hooks_map_cancel);

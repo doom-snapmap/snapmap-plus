@@ -212,20 +212,6 @@ static int mc_section_save(const char *section, const mpj *m)
     return ok;
 }
 
-static void mc_remove(mpj *obj, const char *key)
-{
-    int i;
-    for (i = 0; obj && obj->type == MPJ_OBJ && i < obj->n; i++) {
-        if (strcmp(obj->keys[i], key)) continue;
-        mpj_free(obj->items[i]);
-        free(obj->keys[i]);
-        memmove(&obj->items[i], &obj->items[i + 1], sizeof(mpj *) * (size_t)(obj->n - i - 1));
-        memmove(&obj->keys[i], &obj->keys[i + 1], sizeof(char *) * (size_t)(obj->n - i - 1));
-        obj->n--;
-        return;
-    }
-}
-
 /* A ref as a record key: plain tokens only (the engine's item ids are), so nothing needs escaping; any length. */
 static int mc_ref_ok(const char *ref)
 {
@@ -314,7 +300,7 @@ static void mc_claim_forget(const char *ref)
     mpj *m;
     AcquireSRWLockExclusive(&g_lock);
     m = mc_section(MODCLAIM_CLAIMS_SECTION);
-    if (m && mpj_get(m, ref)) { mc_remove(m, ref); (void)mc_section_save(MODCLAIM_CLAIMS_SECTION, m); }
+    if (m && mpj_drop(m, ref)) (void)mc_section_save(MODCLAIM_CLAIMS_SECTION, m);
     mpj_free(m);
     ReleaseSRWLockExclusive(&g_lock);
 }
@@ -342,7 +328,7 @@ static void mc_pending_drop(const char *ref)
     mpj *m;
     AcquireSRWLockExclusive(&g_lock);
     m = mc_section(MODCLAIM_PENDING_SECTION);
-    if (m && mpj_get(m, ref)) { mc_remove(m, ref); (void)mc_section_save(MODCLAIM_PENDING_SECTION, m); }
+    if (m && mpj_drop(m, ref)) (void)mc_section_save(MODCLAIM_PENDING_SECTION, m);
     mpj_free(m);
     ReleaseSRWLockExclusive(&g_lock);
 }

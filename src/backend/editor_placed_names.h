@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#include "modui.h"
+#include "modscope.h"
 
 /* idSnapMapEdit and its placed records, build 13954591 on both renderers. */
 #define ARR_ENT_ARRAY_OFF      0x6a0        /* arrObj+0x6a0 -> entity-ptr array (8-byte entries) */
@@ -17,4 +17,4 @@
 
 const char *sh_editor_module_name(const uint8_t *records, int index);
 /* Emit the placed entities and modules from the last committed edit. A failed read leaves the existing scope in force. */
-int sh_editor_placed_names(const uint8_t *editor, sh_modui_name_fn emit, void *context);
+int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context);

@@ -31,7 +31,7 @@
 #include "modexport.h"   /* a .zip rawmap is an export that carries its mods */
 #include "plain_reason.h"
 #include "modpublished.h"
-#include "modui.h"        /* SH_MODUI_SCRIPTS_OFF */
+#include "modscope.h"        /* SH_MODSCOPE_SCRIPTS_OFF */
 #include "signatures.h"
 #include "config.h"
 #include "navmesh.h"
@@ -402,7 +402,7 @@ static int manifest_prepare_guarded(const char *json, size_t len, sh_modmanifest
 {
     __try {
         if (sh_modmanifest_load_rows(json, len, rows, 0)) return 1;
-        if (editor) (void)sh_modui_scope_launch_refused("map open");
+        if (editor) (void)sh_modscope_launch_refused("map open");
         sh_modmanifest_load_refuse(SH_MODSERVE_RIG_RESTART);
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -820,7 +820,7 @@ int sh_rawmap_prepare_reload(char **why)
         sh_modmanifest_list_free(&rows);
         HeapFree(GetProcessHeap(), 0, text);
         rc = rawmap_reload_refused(sh_textf(held < 0 ? "%s was not opened: %s" : "%s was not opened. %s", name,
-                                            held < 0 ? RAWMAP_CHECK_FAULTED : SH_MODUI_SCRIPTS_OFF),
+                                            held < 0 ? RAWMAP_CHECK_FAULTED : SH_MODSCOPE_SCRIPTS_OFF),
                                    "refused", path, len, 0, why);
         free(path);
         return rc;

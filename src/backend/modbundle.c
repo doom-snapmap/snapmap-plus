@@ -443,339 +443,51 @@ int sh_mb_sha256_file(const char *path, unsigned long long *size, char out[SH_MB
 }
 
 /* ----------------------------------------------------------- JSON tree ---- */
-/* Strings are decoded to UTF-8 bytes; numbers keep their text. Input is
- * validated strictly (config_json) before it reaches this parser. */
-
-enum { MBJ_NULL, MBJ_BOOL, MBJ_NUM, MBJ_STR, MBJ_ARR, MBJ_OBJ };
-
-typedef struct mbj {
-    int t;
-    int b;
-    char *s;               /* STR bytes (NUL-terminated, may hold NUL) or NUM text */
-    size_t n;
-    struct mbj **items;
-    char **keys;
-    size_t *klen;
-    size_t count, cap;
-} mbj;
-
-typedef struct mbj_parser {
-    const char *p, *end;
-    unsigned depth;
-    int failed;
-} mbj_parser;
-
-static void mbj_free(mbj *v)
-{
-    size_t i;
-    if (!v) return;
-    for (i = 0; i < v->count; i++) {
-        mbj_free(v->items[i]);
-        if (v->keys) free(v->keys[i]);
-    }
-    free(v->items);
-    free(v->keys);
-    free(v->klen);
-    free(v->s);
-    free(v);
-}
-
-static void mbj_ws(mbj_parser *ps)
-{
-    while (ps->p < ps->end && (*ps->p == ' ' || *ps->p == '\t' || *ps->p == '\r' || *ps->p == '\n')) ps->p++;
-}
-
-static int mbj_hex4(const char *p, unsigned *out)
-{
-    unsigned v = 0;
-    int i;
-    for (i = 0; i < 4; i++) {
-        char c = p[i];
-        v <<= 4;
-        if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
-        else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
-        else return 0;
-    }
-    *out = v;
-    return 1;
-}
-
-static int mbj_string(mbj_parser *ps, char **out, size_t *out_len)
-{
-    mb_buf b = {0};
-    if (ps->p >= ps->end || *ps->p != '"') return 0;
-    ps->p++;
-    while (ps->p < ps->end && *ps->p != '"') {
-        if (*ps->p == '\\') {
-            char c;
-            if (ps->p + 1 >= ps->end) goto fail;
-            c = ps->p[1];
-            ps->p += 2;
-            if (c == 'u') {
-                unsigned cp, lo;
-                char u[4];
-                size_t k = 0;
-                if (ps->end - ps->p < 4 || !mbj_hex4(ps->p, &cp)) goto fail;
-                ps->p += 4;
-                if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (ps->end - ps->p < 6 || ps->p[0] != '\\' || ps->p[1] != 'u' ||
-                        !mbj_hex4(ps->p + 2, &lo) || lo < 0xDC00 || lo > 0xDFFF) goto fail;
-                    ps->p += 6;
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-                    goto fail;   /* a lone surrogate has no UTF-8 spelling */
-                }
-                if (cp < 0x80) u[k++] = (char)cp;
-                else if (cp < 0x800) { u[k++] = (char)(0xC0 | (cp >> 6)); u[k++] = (char)(0x80 | (cp & 63)); }
-                else if (cp < 0x10000) {
-                    u[k++] = (char)(0xE0 | (cp >> 12)); u[k++] = (char)(0x80 | ((cp >> 6) & 63));
-                    u[k++] = (char)(0x80 | (cp & 63));
-                } else {
-                    u[k++] = (char)(0xF0 | (cp >> 18)); u[k++] = (char)(0x80 | ((cp >> 12) & 63));
-                    u[k++] = (char)(0x80 | ((cp >> 6) & 63)); u[k++] = (char)(0x80 | (cp & 63));
-                }
-                mb_put(&b, u, k);
-            } else {
-                char d;
-                switch (c) {
-                case '"': d = '"'; break;
-                case '\\': d = '\\'; break;
-                case '/': d = '/'; break;
-                case 'b': d = '\b'; break;
-                case 'f': d = '\f'; break;
-                case 'n': d = '\n'; break;
-                case 'r': d = '\r'; break;
-                case 't': d = '\t'; break;
-                default: goto fail;
-                }
-                mb_put(&b, &d, 1);
-            }
-        } else {
-            const char *start = ps->p;
-            while (ps->p < ps->end && *ps->p != '"' && *ps->p != '\\') ps->p++;
-            mb_put(&b, start, (size_t)(ps->p - start));
-        }
-    }
-    if (ps->p >= ps->end || b.oom) goto fail;
-    ps->p++;
-    if (!b.p) { b.p = (char *)calloc(1, 1); if (!b.p) return 0; }
-    *out = b.p;
-    *out_len = b.n;
-    return 1;
-fail:
-    free(b.p);
-    return 0;
-}
-
-static int mbj_push(mbj *v, mbj *item, char *key, size_t klen)
-{
-    if (v->count == v->cap) {
-        size_t cap = v->cap ? v->cap * 2 : 8;
-        mbj **items = (mbj **)realloc(v->items, sizeof(mbj *) * cap);
-        if (!items) return 0;
-        v->items = items;
-        if (v->t == MBJ_OBJ) {
-            char **keys = (char **)realloc(v->keys, sizeof(char *) * cap);
-            size_t *kl;
-            if (!keys) return 0;
-            v->keys = keys;
-            kl = (size_t *)realloc(v->klen, sizeof(size_t) * cap);
-            if (!kl) return 0;
-            v->klen = kl;
-        }
-        v->cap = cap;
-    }
-    v->items[v->count] = item;
-    if (v->t == MBJ_OBJ) { v->keys[v->count] = key; v->klen[v->count] = klen; }
-    v->count++;
-    return 1;
-}
-
-static mbj *mbj_value(mbj_parser *ps)
-{
-    mbj *v;
-    mbj_ws(ps);
-    if (ps->p >= ps->end) return NULL;
-    v = (mbj *)calloc(1, sizeof *v);
-    if (!v) return NULL;
-    switch (*ps->p) {
-    case '{':
-    case '[': {
-        int obj = *ps->p == '{';
-        char close = obj ? '}' : ']';
-        v->t = obj ? MBJ_OBJ : MBJ_ARR;
-        if (++ps->depth > MB_JSON_DEPTH) goto fail;
-        ps->p++;
-        mbj_ws(ps);
-        if (ps->p < ps->end && *ps->p == close) { ps->p++; ps->depth--; return v; }
-        for (;;) {
-            char *key = NULL;
-            size_t klen = 0;
-            mbj *item;
-            if (obj) {
-                mbj_ws(ps);
-                if (!mbj_string(ps, &key, &klen)) goto fail;
-                mbj_ws(ps);
-                if (ps->p >= ps->end || *ps->p != ':') { free(key); goto fail; }
-                ps->p++;
-            }
-            item = mbj_value(ps);
-            if (!item || !mbj_push(v, item, key, klen)) { mbj_free(item); free(key); goto fail; }
-            mbj_ws(ps);
-            if (ps->p < ps->end && *ps->p == ',') { ps->p++; continue; }
-            if (ps->p < ps->end && *ps->p == close) { ps->p++; break; }
-            goto fail;
-        }
-        ps->depth--;
-        return v;
-    }
-    case '"':
-        v->t = MBJ_STR;
-        if (!mbj_string(ps, &v->s, &v->n)) goto fail;
-        return v;
-    case 't':
-        if (ps->end - ps->p < 4 || memcmp(ps->p, "true", 4)) goto fail;
-        v->t = MBJ_BOOL; v->b = 1; ps->p += 4;
-        return v;
-    case 'f':
-        if (ps->end - ps->p < 5 || memcmp(ps->p, "false", 5)) goto fail;
-        v->t = MBJ_BOOL; ps->p += 5;
-        return v;
-    case 'n':
-        if (ps->end - ps->p < 4 || memcmp(ps->p, "null", 4)) goto fail;
-        v->t = MBJ_NULL; ps->p += 4;
-        return v;
-    default: {
-        const char *start = ps->p;
-        while (ps->p < ps->end && (strchr("+-.eE", *ps->p) || (*ps->p >= '0' && *ps->p <= '9'))) ps->p++;
-        if (ps->p == start) goto fail;
-        v->t = MBJ_NUM;
-        v->s = mb_strndup(start, (size_t)(ps->p - start));
-        v->n = (size_t)(ps->p - start);
-        if (!v->s) goto fail;
-        return v;
-    }
-    }
-fail:
-    mbj_free(v);
-    return NULL;
-}
-
-/* Strict validation (UTF-8, duplicate keys, syntax) then the tree. */
+/* Strict validation (UTF-8, duplicate keys, syntax) then shared decoded DOM (mp_json.h). */
 static int mb_cause(char **cause, const char *fmt, ...);
 
-static mbj *mbj_parse(const char *text, size_t len, char **cause)
+static mpj *mb_json_parse(const char *text, size_t len, char **cause)
 {
     sh_json_kind kind;
     sh_json_error err = {0};
-    mbj_parser ps;
-    mbj *v;
+    mpj *v;
     if (len >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB &&
         (unsigned char)text[2] == 0xBF) { text += 3; len -= 3; }
     if (!sh_json_validate_ex(text, len, MB_JSON_DEPTH, &kind, &err)) {
         mb_cause(cause, "invalid JSON at byte %zu: %s", err.offset, err.reason ? err.reason : "syntax error");
         return NULL;
     }
-    ps.p = text; ps.end = text + len; ps.depth = 0; ps.failed = 0;
-    v = mbj_value(&ps);
-    if (v) mbj_ws(&ps);
-    if (!v || ps.p != ps.end) {
-        mbj_free(v);
+    v = mpj_parse_decoded(text, len, MB_JSON_DEPTH);
+    if (!v) {
         mb_cause(cause, "JSON could not be read (strings must be valid Unicode)");
         return NULL;
     }
     return v;
 }
 
-static mbj *mbj_get(const mbj *o, const char *key)
+static int mb_json_canon(const mpj *v, mb_buf *b, char **cause)
 {
-    size_t i, n = strlen(key);
-    if (!o || o->t != MBJ_OBJ) return NULL;
-    for (i = 0; i < o->count; i++)
-        if (o->klen[i] == n && memcmp(o->keys[i], key, n) == 0) return o->items[i];
-    return NULL;
+    char bad[128] = "";
+    size_t len = 0;
+    char *text = mpj_dump_canonical(v, &len, bad, sizeof bad);
+    if (!text) {
+        if (bad[0]) mb_cause(cause, "number %s is not a plain integer or fixed decimal", bad);
+        return 0;
+    }
+    mb_put(b, text, len);
+    free(text);
+    return !b->oom;
 }
 
-/* A plain integer -?(0|[1-9][0-9]*) of at most 15 digits (exact in a double). */
-static int mb_plain_integer(const char *s, size_t n)
-{
-    size_t i = 0, digits;
-    if (i < n && s[i] == '-') i++;
-    digits = n - i;
-    if (digits == 0 || digits > 15) return 0;
-    if (s[i] == '0' && digits != 1) return 0;
-    for (; i < n; i++) if (s[i] < '0' || s[i] > '9') return 0;
-    return 1;
-}
-
-/* A plain integer followed by a point and 1 to 17 fraction digits, with no exponent: the canonical spelling
- * of a fixed decimal such as the owner-local transforms in a companions block. The digits are kept verbatim
- * so the canonical text, and the bundle hash, never depend on float formatting. */
-static int mb_plain_decimal(const char *s, size_t n)
-{
-    size_t dot = 0, frac;
-    while (dot < n && s[dot] != '.') dot++;
-    if (dot == 0 || dot >= n) return 0;
-    if (!mb_plain_integer(s, dot)) return 0;
-    frac = n - dot - 1;
-    if (frac == 0 || frac > 17) return 0;
-    for (dot++; dot < n; dot++) if (s[dot] < '0' || s[dot] > '9') return 0;
-    return 1;
-}
-
-/* qsort_s comparator over member indices of the object passed as context. */
+/* qsort_s comparator over member indices of an mpj object passed as context. */
 static int mb_key_cmp(void *ctx, const void *a, const void *b)
 {
-    const mbj *o = (const mbj *)ctx;
-    size_t x = *(const size_t *)a, y = *(const size_t *)b;
-    size_t nx = o->klen[x], ny = o->klen[y];
+    const mpj *o = (const mpj *)ctx;
+    int x = *(const int *)a, y = *(const int *)b;
+    size_t nx = o->klens[x], ny = o->klens[y];
     int c = memcmp(o->keys[x], o->keys[y], nx < ny ? nx : ny);
     if (c) return c;
     return nx < ny ? -1 : nx > ny ? 1 : 0;
-}
-
-/* Canonical text of a value: sorted keys, no whitespace, integer or fixed-decimal numbers kept verbatim. */
-static int mbj_canon(const mbj *v, mb_buf *b, char **cause)
-{
-    size_t i;
-    switch (v->t) {
-    case MBJ_NULL: mb_puts(b, "null"); return 1;
-    case MBJ_BOOL: mb_puts(b, v->b ? "true" : "false"); return 1;
-    case MBJ_STR: mb_put_jstr(b, v->s, v->n); return 1;
-    case MBJ_NUM:
-        if (!mb_plain_integer(v->s, v->n) && !mb_plain_decimal(v->s, v->n)) {
-            mb_cause(cause, "number %s is not a plain integer or fixed decimal", v->s);
-            return 0;
-        }
-        mb_puts(b, strcmp(v->s, "-0") == 0 ? "0" : v->s);
-        return 1;
-    case MBJ_ARR:
-        mb_put(b, "[", 1);
-        for (i = 0; i < v->count; i++) {
-            if (i) mb_put(b, ",", 1);
-            if (!mbj_canon(v->items[i], b, cause)) return 0;
-        }
-        mb_put(b, "]", 1);
-        return 1;
-    case MBJ_OBJ: {
-        size_t *order = (size_t *)malloc(sizeof(size_t) * (v->count ? v->count : 1));
-        if (!order) return 0;
-        for (i = 0; i < v->count; i++) order[i] = i;
-        qsort_s(order, v->count, sizeof(size_t), mb_key_cmp, (void *)v);
-        mb_put(b, "{", 1);
-        for (i = 0; i < v->count; i++) {
-            if (i) mb_put(b, ",", 1);
-            mb_put_jstr(b, v->keys[order[i]], v->klen[order[i]]);
-            mb_put(b, ":", 1);
-            if (!mbj_canon(v->items[order[i]], b, cause)) { free(order); return 0; }
-        }
-        mb_put(b, "}", 1);
-        free(order);
-        return 1;
-    }
-    }
-    return 0;
 }
 
 /* The type sh_mb_scan_needs reports a sound of DOOM's own named by its event with (compared by address): no file
@@ -1922,9 +1634,9 @@ int sh_mb_editor_only(const sh_mb_bundle *bundle)
     size_t i;
     if (!bundle || bundle->requirements) return 0;
     if (!bundle->file_count) {
-        mbj *extra = bundle->extra ? mbj_parse(bundle->extra, strlen(bundle->extra), NULL) : NULL;
-        int layout = mbj_get(extra, "editor") != NULL;
-        mbj_free(extra);
+        mpj *extra = bundle->extra ? mb_json_parse(bundle->extra, strlen(bundle->extra), NULL) : NULL;
+        int layout = mpj_get(extra, "editor") != NULL;
+        mpj_free(extra);
         return layout;
     }
     for (i = 0; i < bundle->file_count; i++)
@@ -2827,16 +2539,16 @@ int sh_mb_rekey_path(const char *rel, const char *folder, const char *key, char 
 
 /* The author keys the build refuses: the first one `root` holds at its top level, or "hud.schema"; NULL when
  * none. */
-static const char *mb_retired_key(const mbj *root)
+static const char *mb_retired_key(const mpj *root)
 {
     static const char *const retired[] = { "id", "key", "shadows", "stock", "scope", "player", "extends", "replaces",
                                            "legacy", "composes", "schema", NULL };
-    const mbj *hud;
+    const mpj *hud;
     int k;
-    if (!root || root->t != MBJ_OBJ) return NULL;
-    for (k = 0; retired[k]; k++) if (mbj_get(root, retired[k])) return retired[k];
-    hud = mbj_get(root, "hud");
-    if (hud && hud->t == MBJ_OBJ && mbj_get(hud, "schema")) return "hud.schema";
+    if (!root || root->type != MPJ_OBJ) return NULL;
+    for (k = 0; retired[k]; k++) if (mpj_get(root, retired[k])) return retired[k];
+    hud = mpj_get(root, "hud");
+    if (hud && hud->type == MPJ_OBJ && mpj_get(hud, "schema")) return "hud.schema";
     return NULL;
 }
 
@@ -2845,8 +2557,8 @@ int sh_mb_descriptor_state_why(const char *folder, char **cause)
     wchar_t *root = folder ? sh_mb_wpath(folder) : NULL, *p;
     unsigned char *text = NULL;
     size_t len = 0;
-    mbj *j;
-    const mbj *block, *fmt, *salt;
+    mpj *j;
+    const mpj *block, *fmt, *salt;
     const char *retired;
     int state, pkg = 0;
     if (!root) { mb_cause(cause, "This mod folder could not be found; press Refresh"); return SH_MB_DESC_UNREADABLE; }
@@ -2864,31 +2576,31 @@ int sh_mb_descriptor_state_why(const char *folder, char **cause)
         return SH_MB_DESC_EARLIER;
     }
     if (!text) { mb_cause(cause, "This mod folder's mod.json is missing or cannot be read; close any program holding it and press Refresh"); return SH_MB_DESC_UNREADABLE; }
-    j = mbj_parse((const char *)text, len, NULL);
+    j = mb_json_parse((const char *)text, len, NULL);
     free(text);
-    if (!j || j->t != MBJ_OBJ) {
-        mbj_free(j);
+    if (!j || j->type != MPJ_OBJ) {
+        mpj_free(j);
         mb_cause(cause, "mod.json is not valid JSON (one object, { ... }); correct it and press Refresh");
         return SH_MB_DESC_UNREADABLE;
     }
-    block = mbj_get(j, SH_MB_BLOCK_KEY);
-    fmt = block && block->t == MBJ_OBJ ? mbj_get(block, "format") : NULL;
-    salt = block && block->t == MBJ_OBJ ? mbj_get(block, "salt") : NULL;
+    block = mpj_get(j, SH_MB_BLOCK_KEY);
+    fmt = block && block->type == MPJ_OBJ ? mpj_get(block, "format") : NULL;
+    salt = block && block->type == MPJ_OBJ ? mpj_get(block, "salt") : NULL;
     retired = mb_retired_key(j);
-    if (block && (block->t != MBJ_OBJ || !fmt || fmt->t != MBJ_NUM || strcmp(fmt->s, "2") != 0)) {
+    if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
         mb_cause(cause, SH_MB_EARLIER);
         state = SH_MB_DESC_EARLIER;
     } else if (retired) {
         (void)retired;
         mb_cause(cause, SH_MB_EARLIER);
         state = SH_MB_DESC_RETIRED_KEY;
-    } else if (block && (!salt || salt->t != MBJ_STR || !sh_salt_valid(salt->s, salt->n))) {
+    } else if (block && (!salt || salt->type != MPJ_STR || !sh_salt_valid(salt->text, salt->len))) {
         mb_cause(cause, "The part of mod.json that Snapmap+ writes (\"" SH_MB_BLOCK_KEY "\") is damaged, so this mod cannot be told apart; put back mod.json from a backup, or make the mod again with New mod");
         state = SH_MB_DESC_UNREADABLE;
     } else {
         state = block ? SH_MB_DESC_BUILT : SH_MB_DESC_FRESH;
     }
-    mbj_free(j);
+    mpj_free(j);
     return state;
 }
 
@@ -3062,12 +2774,12 @@ static void mb_need_cb(void *ctx, const char *type, const char *name, size_t n)
     if (!mb_add_need(c->file, type, name, n)) c->oom = 1;
 }
 
-static char *mb_trimmed_dup(const mbj *v)
+static char *mb_trimmed_dup(const mpj *v)
 {
-    size_t a = 0, z = v->n;
-    while (a < z && strchr(" \t\r\n", v->s[a])) a++;
-    while (z > a && strchr(" \t\r\n", v->s[z - 1])) z--;
-    return mb_strndup(v->s + a, z - a);
+    size_t a = 0, z = v->len;
+    while (a < z && strchr(" \t\r\n", v->text[a])) a++;
+    while (z > a && strchr(" \t\r\n", v->text[z - 1])) z--;
+    return mb_strndup(v->text + a, z - a);
 }
 
 /* ----------------------------------------------------------- descriptor ---- */
@@ -3097,20 +2809,20 @@ static int mb_req_printable(const char *s, size_t n)
 
 /* A cvar value as its canonical string: a string as written, an integer as
  * its digits, a boolean as "1" or "0". NULL with a cause otherwise. */
-static const char *mb_req_value(const mbj *v, const char *name, char *num, size_t num_cap, size_t *len,
+static const char *mb_req_value(const mpj *v, const char *name, char *num, size_t num_cap, size_t *len,
                                 char **cause)
 {
-    if (v->t == MBJ_STR) {
-        if (strlen(v->s) != v->n || !mb_req_printable(v->s, v->n)) {
+    if (v->type == MPJ_STR) {
+        if (strlen(v->text) != v->len || !mb_req_printable(v->text, v->len)) {
             mb_cause(cause, "requirements.cvars.%s must be printable ASCII", name);
             return NULL;
         }
-        *len = v->n;
-        return v->s;
+        *len = v->len;
+        return v->text;
     }
-    if (v->t == MBJ_BOOL) { *len = 1; return v->b ? "1" : "0"; }
-    if (v->t == MBJ_NUM && mb_plain_integer(v->s, v->n)) {
-        strcpy_s(num, num_cap, strcmp(v->s, "-0") == 0 ? "0" : v->s);
+    if (v->type == MPJ_BOOL) { *len = 1; return v->b ? "1" : "0"; }
+    if (v->type == MPJ_NUM && mpj_is_plain_int(v->text, v->len)) {
+        strcpy_s(num, num_cap, strcmp(v->text, "-0") == 0 ? "0" : v->text);
         *len = strlen(num);
         return num;
     }
@@ -3120,53 +2832,53 @@ static const char *mb_req_value(const mbj *v, const char *name, char *num, size_
 }
 
 /* One commands list: an array of single console lines, trimmed of spaces. */
-static int mb_req_lines(const mbj *arr, const char *which, mb_buf *out, char **cause)
+static int mb_req_lines(const mpj *arr, const char *which, mb_buf *out, char **cause)
 {
-    size_t i;
-    if (arr->t != MBJ_ARR) { mb_cause(cause, "requirements.commands.%s must be an array of console lines", which); return 0; }
-    for (i = 0; i < arr->count; i++) {
-        const mbj *v = arr->items[i];
+    int i;
+    if (arr->type != MPJ_ARR) { mb_cause(cause, "requirements.commands.%s must be an array of console lines", which); return 0; }
+    for (i = 0; i < arr->n; i++) {
+        const mpj *v = arr->items[i];
         size_t a = 0, z;
-        if (v->t != MBJ_STR || strlen(v->s) != v->n) {
-            mb_cause(cause, "requirements.commands.%s[%zu] must be a string", which, i);
+        if (v->type != MPJ_STR || strlen(v->text) != v->len) {
+            mb_cause(cause, "requirements.commands.%s[%zu] must be a string", which, (size_t)i);
             return 0;
         }
-        z = v->n;
-        while (a < z && v->s[a] == ' ') a++;
-        while (z > a && v->s[z - 1] == ' ') z--;
-        if (a == z || !mb_req_printable(v->s + a, z - a) || memchr(v->s + a, ';', z - a)) {
+        z = v->len;
+        while (a < z && v->text[a] == ' ') a++;
+        while (z > a && v->text[z - 1] == ' ') z--;
+        if (a == z || !mb_req_printable(v->text + a, z - a) || memchr(v->text + a, ';', z - a)) {
             mb_cause(cause, "requirements.commands.%s[%zu] must be one console command: printable ASCII without ';', "
-                     "not empty", which, i);
+                     "not empty", which, (size_t)i);
             return 0;
         }
         if (out->n) mb_put(out, ",", 1);
-        mb_put_jstr(out, v->s + a, z - a);
+        mb_put_jstr(out, v->text + a, z - a);
     }
     return 1;
 }
 
-static char *mb_requirements(const mbj *req, char **cause)
+static char *mb_requirements(const mpj *req, char **cause)
 {
-    const mbj *cvars, *commands;
+    const mpj *cvars, *commands;
     mb_buf out = {0}, act = {0}, deact = {0};
-    size_t i, *order = NULL;
-    if (req->t != MBJ_OBJ) { mb_cause(cause, "requirements must be an object"); return NULL; }
-    for (i = 0; i < req->count; i++)
-        if (!(req->klen[i] == 5 && memcmp(req->keys[i], "cvars", 5) == 0) &&
-            !(req->klen[i] == 8 && memcmp(req->keys[i], "commands", 8) == 0)) {
+    int i, *order = NULL;
+    if (req->type != MPJ_OBJ) { mb_cause(cause, "requirements must be an object"); return NULL; }
+    for (i = 0; i < req->n; i++)
+        if (!(req->klens[i] == 5 && memcmp(req->keys[i], "cvars", 5) == 0) &&
+            !(req->klens[i] == 8 && memcmp(req->keys[i], "commands", 8) == 0)) {
             mb_cause(cause, "requirements key %s is not supported (cvars, commands)", req->keys[i]);
             return NULL;
         }
-    cvars = mbj_get(req, "cvars");
-    commands = mbj_get(req, "commands");
-    if (cvars && cvars->t != MBJ_OBJ) { mb_cause(cause, "requirements.cvars must be an object"); return NULL; }
-    if (commands && commands->t != MBJ_OBJ) {
+    cvars = mpj_get(req, "cvars");
+    commands = mpj_get(req, "commands");
+    if (cvars && cvars->type != MPJ_OBJ) { mb_cause(cause, "requirements.cvars must be an object"); return NULL; }
+    if (commands && commands->type != MPJ_OBJ) {
         mb_cause(cause, "requirements.commands must be an object of activate and deactivate lists");
         return NULL;
     }
-    for (i = 0; commands && i < commands->count; i++) {
+    for (i = 0; commands && i < commands->n; i++) {
         const char *k = commands->keys[i];
-        size_t n = commands->klen[i];
+        size_t n = commands->klens[i];
         int is_act = n == 8 && memcmp(k, "activate", 8) == 0, is_deact = n == 10 && memcmp(k, "deactivate", 10) == 0;
         if (!is_act && !is_deact) {
             mb_cause(cause, "requirements.commands key %s is not supported (activate, deactivate)", k);
@@ -3184,14 +2896,15 @@ static char *mb_requirements(const mbj *req, char **cause)
         mb_puts(&out, "},");
     }
     mb_puts(&out, "\"cvars\":{");
-    if (cvars && cvars->count) {
-        order = (size_t *)malloc(sizeof(size_t) * cvars->count);
+    if (cvars && cvars->n) {
+        order = (int *)malloc(sizeof(int) * (size_t)cvars->n);
         if (!order) goto fail;
-        for (i = 0; i < cvars->count; i++) order[i] = i;
-        qsort_s(order, cvars->count, sizeof(size_t), mb_key_cmp, (void *)cvars);
-        for (i = 0; i < cvars->count; i++) {
+        for (i = 0; i < cvars->n; i++) order[i] = i;
+        qsort_s(order, (size_t)cvars->n, sizeof(int), mb_key_cmp, (void *)cvars);
+        for (i = 0; i < cvars->n; i++) {
             const char *name = cvars->keys[order[i]];
-            size_t n = cvars->klen[order[i]], len = 0, k;
+            size_t n = cvars->klens[order[i]], len = 0;
+            int k;
             char num[32];
             const char *value;
             if (!mb_req_cvar_name(name, n) || strlen(name) != n) {
@@ -3228,30 +2941,30 @@ fail:
 
 char *sh_mb_requirements_canonical(const char *text, size_t len, char **cause)
 {
-    mbj *root;
+    mpj *root;
     char *out;
     if (!text) return NULL;
-    root = mbj_parse(text, len, cause);
+    root = mb_json_parse(text, len, cause);
     if (!root) return NULL;
     out = mb_requirements(root, cause);
-    mbj_free(root);
+    mpj_free(root);
     return out;
 }
 
 /* The derived "shadows" a manifest or a built block records (already
  * lower-cased and sorted; the caller checks the order). */
-static int mb_set_shadows(sh_mb_bundle *b, const mbj *arr)
+static int mb_set_shadows(sh_mb_bundle *b, const mpj *arr)
 {
-    size_t i;
+    int i;
     char *cause = NULL;
-    if (arr->t != MBJ_ARR) { mb_error(b, "shadows must be an array of request paths"); return 0; }
-    b->shadows = (char **)calloc(arr->count ? arr->count : 1, sizeof(char *));
+    if (arr->type != MPJ_ARR) { mb_error(b, "shadows must be an array of request paths"); return 0; }
+    b->shadows = (char **)calloc(arr->n ? (size_t)arr->n : 1, sizeof(char *));
     if (!b->shadows) { mb_error(b, "out of memory"); return 0; }
-    for (i = 0; i < arr->count; i++) {
-        const mbj *v = arr->items[i];
+    for (i = 0; i < arr->n; i++) {
+        const mpj *v = arr->items[i];
         char *s;
-        if (v->t != MBJ_STR || strlen(v->s) != v->n) { mb_error(b, "shadows entries must be strings"); return 0; }
-        s = mb_strdup(v->s);
+        if (v->type != MPJ_STR || strlen(v->text) != v->len) { mb_error(b, "shadows entries must be strings"); return 0; }
+        s = mb_strdup(v->text);
         if (!s) { mb_error(b, "out of memory"); return 0; }
         if (mb_starts(s, "assets/")) {
             mb_error(b, "shadows entry %s must be a request path", s);
@@ -3371,15 +3084,15 @@ static char *mb_path_dup(const char *s, size_t n)
 }
 
 /* The author's fields of mod.json: name, author, homepage, requirements. */
-static int mb_common_fields(sh_mb_bundle *b, const mbj *root)
+static int mb_common_fields(sh_mb_bundle *b, const mpj *root)
 {
-    const mbj *name = mbj_get(root, "name");
-    const mbj *author = mbj_get(root, "author"), *home = mbj_get(root, "homepage");
-    const mbj *req = mbj_get(root, "requirements");
+    const mpj *name = mpj_get(root, "name");
+    const mpj *author = mpj_get(root, "author"), *home = mpj_get(root, "homepage");
+    const mpj *req = mpj_get(root, "requirements");
     const char *what = "mod.json";
     char *cause = NULL;
 
-    if (!name || name->t != MBJ_STR || strlen(name->s) != name->n) {
+    if (!name || name->type != MPJ_STR || strlen(name->text) != name->len) {
         mb_error(b, "%s is missing its required name", what);
         return 0;
     }
@@ -3388,13 +3101,13 @@ static int mb_common_fields(sh_mb_bundle *b, const mbj *root)
     if (!b->name) { mb_error(b, "out of memory"); return 0; }
     if (!b->name[0]) { mb_error(b, "%s name is empty; give the mod a name and press Refresh", what); return 0; }
     if (author) {
-        if (author->t != MBJ_STR || strlen(author->s) != author->n) { mb_error(b, "%s author must be a string", what); return 0; }
+        if (author->type != MPJ_STR || strlen(author->text) != author->len) { mb_error(b, "%s author must be a string", what); return 0; }
         b->author = mb_trimmed_dup(author);
         if (!b->author) { mb_error(b, "out of memory"); return 0; }
         if (!b->author[0]) { free(b->author); b->author = NULL; }
     }
     if (home) {
-        if (home->t != MBJ_STR || strlen(home->s) != home->n) { mb_error(b, "%s homepage must be a string", what); return 0; }
+        if (home->type != MPJ_STR || strlen(home->text) != home->len) { mb_error(b, "%s homepage must be a string", what); return 0; }
         b->homepage = mb_trimmed_dup(home);
         if (!b->homepage) { mb_error(b, "out of memory"); return 0; }
         if (!b->homepage[0]) { free(b->homepage); b->homepage = NULL; }
@@ -3414,61 +3127,62 @@ static int mb_common_fields(sh_mb_bundle *b, const mbj *root)
 /* The author block of mod.json (the file without its "snapmap-plus" member). `block` is the builder block of
  * the same file, or NULL. A key mb_retired_key names refuses the folder; every other key that is not a known
  * field is kept verbatim in "extra" (strings, hud, companions, description, ...). */
-static int mb_is_hex64(const mbj *v);
+static int mb_is_hex64(const mpj *v);
 
-static int mb_descriptor_root(sh_mb_bundle *b, const mbj *root, const mbj *block, int building)
+static int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int building)
 {
     char *cause = NULL;
     mb_buf extra = {0};
-    size_t i, kept = 0;
+    int i;
+    size_t kept = 0;
     const char *retired;
-    if (root->t != MBJ_OBJ) { mb_error(b, "mod.json must contain one JSON object"); return 0; }
+    if (root->type != MPJ_OBJ) { mb_error(b, "mod.json must contain one JSON object"); return 0; }
     if ((retired = mb_retired_key(root)) != NULL) {
         mb_error(b, SH_MB_EARLIER);
         return 0;
     }
-    if (mbj_get(root, "files") || mbj_get(root, "bundle") || mbj_get(root, "build")) {
+    if (mpj_get(root, "files") || mpj_get(root, "bundle") || mpj_get(root, "build")) {
         mb_error(b, "mod.json has entries at its top level that Snapmap+ writes itself; remove them and press "
                  "Refresh");
         return 0;
     }
-    if (block && block->t != MBJ_OBJ) { mb_error(b, "mod.json \"" SH_MB_BLOCK_KEY "\" must be an object"); return 0; }
+    if (block && block->type != MPJ_OBJ) { mb_error(b, "mod.json \"" SH_MB_BLOCK_KEY "\" must be an object"); return 0; }
     if (!mb_common_fields(b, root)) return 0;
     {
-        mbj tmp;
+        mpj tmp;
         memset(&tmp, 0, sizeof tmp);
-        tmp.t = MBJ_OBJ;
-        for (i = 0; i < root->count; i++) {
+        tmp.type = MPJ_OBJ;
+        for (i = 0; i < root->n; i++) {
             static const char *const known[] = { "name", "author", "homepage", "requirements",
                                                  SH_MB_BLOCK_KEY, NULL };
             int k, is_known = 0;
             for (k = 0; known[k]; k++)
-                if (strlen(known[k]) == root->klen[i] && memcmp(known[k], root->keys[i], root->klen[i]) == 0) is_known = 1;
+                if (strlen(known[k]) == root->klens[i] && memcmp(known[k], root->keys[i], root->klens[i]) == 0) is_known = 1;
             if (is_known) continue;
-            if ((root->klen[i] == 7 && memcmp(root->keys[i], "strings", 7) == 0 && root->items[i]->t != MBJ_OBJ) ||
-                (root->klen[i] == 3 && memcmp(root->keys[i], "hud", 3) == 0 && root->items[i]->t != MBJ_OBJ)) {
+            if ((root->klens[i] == 7 && memcmp(root->keys[i], "strings", 7) == 0 && root->items[i]->type != MPJ_OBJ) ||
+                (root->klens[i] == 3 && memcmp(root->keys[i], "hud", 3) == 0 && root->items[i]->type != MPJ_OBJ)) {
                 mb_error(b, "mod.json %s must be an object", root->keys[i]);
-                free(tmp.items); free(tmp.keys); free(tmp.klen);
+                free(tmp.items); free(tmp.keys); free(tmp.klens);
                 return 0;
             }
-            if (!mbj_push(&tmp, root->items[i], root->keys[i], root->klen[i])) {
-                free(tmp.items); free(tmp.keys); free(tmp.klen);
+            if (!mpj_obj_append(&tmp, root->keys[i], root->klens[i], root->items[i])) {
+                free(tmp.items); free(tmp.keys); free(tmp.klens);
                 mb_error(b, "out of memory");
                 return 0;
             }
             kept++;
         }
         if (kept) {
-            if (!mbj_canon(&tmp, &extra, &cause)) {
+            if (!mb_json_canon(&tmp, &extra, &cause)) {
                 mb_error(b, "mod.json: %s", cause ? cause : "out of memory");
                 free(cause);
-                free(tmp.items); free(tmp.keys); free(tmp.klen);
+                free(tmp.items); free(tmp.keys); free(tmp.klens);
                 free(extra.p);
                 return 0;
             }
             b->extra = extra.p;
         }
-        free(tmp.items); free(tmp.keys); free(tmp.klen);   /* items and keys belong to root */
+        free(tmp.items); free(tmp.keys); free(tmp.klens);   /* items and keys belong to root */
     }
     return 1;
 }
@@ -4522,13 +4236,12 @@ static int mb_ce_text(void *context, const char *name, char **text, size_t *len)
 /* 1 when the author's "animation_events" lists the md6Def `name`. */
 static int mb_ce_listed(const sh_mb_bundle *b, const char *name)
 {
-    mbj *extra = name && b->extra ? mbj_parse(b->extra, strlen(b->extra), NULL) : NULL;
-    const mbj *list = extra ? mbj_get(extra, "animation_events") : NULL;
-    size_t i;
-    int found = 0;
-    for (i = 0; list && list->t == MBJ_ARR && i < list->count && !found; i++)
-        found = list->items[i] && list->items[i]->t == MBJ_STR && mb_ce_name_same(list->items[i]->s, name);
-    mbj_free(extra);
+    mpj *extra = name && b->extra ? mb_json_parse(b->extra, strlen(b->extra), NULL) : NULL;
+    const mpj *list = extra ? mpj_get(extra, "animation_events") : NULL;
+    int i, found = 0;
+    for (i = 0; list && list->type == MPJ_ARR && i < list->n && !found; i++)
+        found = list->items[i] && list->items[i]->type == MPJ_STR && mb_ce_name_same(list->items[i]->text, name);
+    mpj_free(extra);
     return found;
 }
 
@@ -4539,31 +4252,30 @@ static void mb_ce_warn(void *context, const char *line)
 
 /* registries "clipEvents": the author's "animation_events" checked and recorded (clip_events.h). A value that is
  * not a list, or an entry that is not a name, is left out with a warning, never failing the build. */
-static void mb_registry_clip_events(sh_mb_bundle *b, const wchar_t *root, const mbj *extra, mb_buf *o, int *first)
+static void mb_registry_clip_events(sh_mb_bundle *b, const wchar_t *root, const mpj *extra, mb_buf *o, int *first)
 {
-    const mbj *list = extra ? mbj_get(extra, "animation_events") : NULL;
+    const mpj *list = extra ? mpj_get(extra, "animation_events") : NULL;
     const char **names;
     char *json;
-    size_t i;
-    int n = 0, oom = 0;
+    int i, n = 0, oom = 0;
     mb_ce_ctx c;
     if (!list) return;
-    if (list->t != MBJ_ARR) {
+    if (list->type != MPJ_ARR) {
         mb_warn(b, "mod.json \"animation_events\" is not a list, so it was ignored. Write it as a list of this mod's md6Def "
                 "names, like \"animation_events\": [\"mods/<folder name>/<path>.md6\"].");
         return;
     }
-    if (!list->count) return;
-    names = (const char **)calloc(list->count, sizeof *names);
+    if (!list->n) return;
+    names = (const char **)calloc((size_t)list->n, sizeof *names);
     if (!names) { mb_error(b, "out of memory"); return; }
-    for (i = 0; i < list->count; i++) {
-        const mbj *e = list->items[i];
-        if (!e || e->t != MBJ_STR || !e->n || strlen(e->s) != e->n || strchr(e->s, '"') || strchr(e->s, '\\')) {
+    for (i = 0; i < list->n; i++) {
+        const mpj *e = list->items[i];
+        if (!e || e->type != MPJ_STR || !e->len || strlen(e->text) != e->len || strchr(e->text, '"') || strchr(e->text, '\\')) {
             mb_warn(b, "mod.json \"animation_events\" entry %zu is not an md6Def name, so it was ignored. Write each entry "
-                    "as a name in quotes, like \"mods/<folder name>/<path>.md6\".", i + 1);
+                    "as a name in quotes, like \"mods/<folder name>/<path>.md6\".", (size_t)i + 1);
             continue;
         }
-        names[n++] = e->s;
+        names[n++] = e->text;
     }
     c.b = b;
     c.root = root;
@@ -4580,31 +4292,30 @@ static void mb_registry_clip_events(sh_mb_bundle *b, const wchar_t *root, const 
 /* registries "attachmentTags": the author's "attachment_tags" checked and recorded (attach_tags.h), as the
  * "animation_events" are above: a value that is not a list, or an entry that is not a name, is left out with a
  * warning, never failing the build. */
-static void mb_registry_attach_tags(sh_mb_bundle *b, const wchar_t *root, const mbj *extra, mb_buf *o, int *first)
+static void mb_registry_attach_tags(sh_mb_bundle *b, const wchar_t *root, const mpj *extra, mb_buf *o, int *first)
 {
-    const mbj *list = extra ? mbj_get(extra, "attachment_tags") : NULL;
+    const mpj *list = extra ? mpj_get(extra, "attachment_tags") : NULL;
     const char **names;
     char *json;
-    size_t i;
-    int n = 0, oom = 0;
+    int i, n = 0, oom = 0;
     mb_ce_ctx c;
     if (!list) return;
-    if (list->t != MBJ_ARR) {
+    if (list->type != MPJ_ARR) {
         mb_warn(b, "mod.json \"attachment_tags\" is not a list, so it was ignored. Write it as a list of this mod's "
                 "md6Def names, like \"attachment_tags\": [\"mods/<folder name>/<path>.md6\"].");
         return;
     }
-    if (!list->count) return;
-    names = (const char **)calloc(list->count, sizeof *names);
+    if (!list->n) return;
+    names = (const char **)calloc((size_t)list->n, sizeof *names);
     if (!names) { mb_error(b, "out of memory"); return; }
-    for (i = 0; i < list->count; i++) {
-        const mbj *e = list->items[i];
-        if (!e || e->t != MBJ_STR || !e->n || strlen(e->s) != e->n || strchr(e->s, '"') || strchr(e->s, '\\')) {
+    for (i = 0; i < list->n; i++) {
+        const mpj *e = list->items[i];
+        if (!e || e->type != MPJ_STR || !e->len || strlen(e->text) != e->len || strchr(e->text, '"') || strchr(e->text, '\\')) {
             mb_warn(b, "mod.json \"attachment_tags\" entry %zu is not an md6Def name, so it was ignored. Write each "
-                    "entry as a name in quotes, like \"mods/<folder name>/<path>.md6\".", i + 1);
+                    "entry as a name in quotes, like \"mods/<folder name>/<path>.md6\".", (size_t)i + 1);
             continue;
         }
-        names[n++] = e->s;
+        names[n++] = e->text;
     }
     c.b = b;
     c.root = root;
@@ -4649,31 +4360,32 @@ static int mb_hs_read(void *context, const char *author_path, char **text, size_
  * as a handsSubweb need so unit closures and Play views keep the fragment and its animations. */
 static void mb_link_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const char *hs_json)
 {
-    mbj *arr = mbj_parse(hs_json, strlen(hs_json), NULL);
+    mpj *arr = mb_json_parse(hs_json, strlen(hs_json), NULL);
     typedef struct { const char *subweb; const char *req; } hs_pair;
     hs_pair *pairs = NULL;
-    size_t np = 0, cp = 0, i, j, k;
-    if (!arr || arr->t != MBJ_ARR) { mbj_free(arr); return; }
-    for (i = 0; i < arr->count; i++) {
-        const mbj *ent = arr->items[i];
-        const mbj *req = ent && ent->t == MBJ_OBJ ? mbj_get(ent, "request") : NULL;
-        const mbj *sws = ent && ent->t == MBJ_OBJ ? mbj_get(ent, "subwebs") : NULL;
-        if (!req || req->t != MBJ_STR || !req->s || !req->s[0] || !sws || sws->t != MBJ_ARR) continue;
-        for (j = 0; j < sws->count; j++) {
-            const mbj *sw = sws->items[j];
-            if (!sw || sw->t != MBJ_STR || !sw->s || !sw->s[0]) continue;
+    size_t np = 0, cp = 0, i, k;
+    int ai, aj;
+    if (!arr || arr->type != MPJ_ARR) { mpj_free(arr); return; }
+    for (ai = 0; ai < arr->n; ai++) {
+        const mpj *ent = arr->items[ai];
+        const mpj *req = ent && ent->type == MPJ_OBJ ? mpj_get(ent, "request") : NULL;
+        const mpj *sws = ent && ent->type == MPJ_OBJ ? mpj_get(ent, "subwebs") : NULL;
+        if (!req || req->type != MPJ_STR || !req->text || !req->text[0] || !sws || sws->type != MPJ_ARR) continue;
+        for (aj = 0; aj < sws->n; aj++) {
+            const mpj *sw = sws->items[aj];
+            if (!sw || sw->type != MPJ_STR || !sw->text || !sw->text[0]) continue;
             if (np == cp) {
                 size_t nc = cp ? cp * 2 : 8;
                 hs_pair *g = (hs_pair *)realloc(pairs, nc * sizeof *g);
-                if (!g) { free(pairs); mbj_free(arr); mb_error(b, "out of memory"); return; }
+                if (!g) { free(pairs); mpj_free(arr); mb_error(b, "out of memory"); return; }
                 pairs = g; cp = nc;
             }
-            pairs[np].subweb = sw->s;
-            pairs[np].req = req->s;
+            pairs[np].subweb = sw->text;
+            pairs[np].req = req->text;
             np++;
         }
     }
-    if (!np) { free(pairs); mbj_free(arr); return; }
+    if (!np) { free(pairs); mpj_free(arr); return; }
     for (i = 0; i < b->file_count; i++) {
         sh_mb_file *f = &b->files[i];
         wchar_t *full;
@@ -4705,34 +4417,33 @@ static void mb_link_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const ch
         free(text);
     }
     free(pairs);
-    mbj_free(arr);
+    mpj_free(arr);
 }
 
 /* registries "handsSubwebs": the author's "hands_subwebs" checked and recorded (hands_subweb.h). */
-static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const mbj *extra, mb_buf *o, int *first)
+static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const mpj *extra, mb_buf *o, int *first)
 {
-    const mbj *list = extra ? mbj_get(extra, "hands_subwebs") : NULL;
+    const mpj *list = extra ? mpj_get(extra, "hands_subwebs") : NULL;
     const char **paths;
     char *json;
-    size_t i;
-    int n = 0, oom = 0;
+    int i, n = 0, oom = 0;
     mb_ce_ctx c;
     if (!list) return;
-    if (list->t != MBJ_ARR) {
+    if (list->type != MPJ_ARR) {
         mb_warn(b, "mod.json \"hands_subwebs\" is not a list, so it was ignored. Write it as a list of relative "
                 "paths inside this mod, like \"hands_subwebs\": [\"decls/hands_subweb/example.decl\"].");
         return;
     }
-    if (!list->count) return;
-    paths = (const char **)calloc(list->count, sizeof *paths);
+    if (!list->n) return;
+    paths = (const char **)calloc((size_t)list->n, sizeof *paths);
     if (!paths) { mb_error(b, "out of memory"); return; }
-    for (i = 0; i < list->count; i++) {
-        const mbj *e = list->items[i];
-        if (!e || e->t != MBJ_STR || !e->n || strlen(e->s) != e->n || strchr(e->s, '"')) {
-            mb_warn(b, "mod.json \"hands_subwebs\" entry %zu is not a path string, so it was ignored.", i + 1);
+    for (i = 0; i < list->n; i++) {
+        const mpj *e = list->items[i];
+        if (!e || e->type != MPJ_STR || !e->len || strlen(e->text) != e->len || strchr(e->text, '"')) {
+            mb_warn(b, "mod.json \"hands_subwebs\" entry %zu is not a path string, so it was ignored.", (size_t)i + 1);
             continue;
         }
-        paths[n++] = e->s;
+        paths[n++] = e->text;
     }
     c.b = b;
     c.root = root;
@@ -4752,9 +4463,9 @@ static void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     mb_buf o = {0};
     size_t i;
     int any, first = 1;
-    mbj *extra = NULL;
-    const mbj *strings = NULL, *en = NULL;
-    if (b->extra) extra = mbj_parse(b->extra, strlen(b->extra), NULL);
+    mpj *extra = NULL;
+    const mpj *strings = NULL, *en = NULL;
+    if (b->extra) extra = mb_json_parse(b->extra, strlen(b->extra), NULL);
     mb_put(&o, "{", 1);
     mb_registry_attach_tags(b, root, extra, &o, &first);   /* "attachmentTags" sorts first */
     mb_registry_banks(b, &o, &first);   /* then "banks" */
@@ -4768,15 +4479,16 @@ static void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     }
     if (any) { mb_put(&o, "]", 1); first = 0; }
     mb_registry_hands_subwebs(b, root, extra, &o, &first); /* then "handsSubwebs" */
-    strings = extra ? mbj_get(extra, "strings") : NULL;
-    en = strings && strings->t == MBJ_OBJ ? mbj_get(strings, "en") : NULL;
-    if (en && en->t == MBJ_OBJ && en->count) {
+    strings = extra ? mpj_get(extra, "strings") : NULL;
+    en = strings && strings->type == MPJ_OBJ ? mpj_get(strings, "en") : NULL;
+    if (en && en->type == MPJ_OBJ && en->n) {
         /* A key the game or the product defines is an edit of that string ("stringEdits"); every other key
          * is the mod's own, named under its salt ("strings"). */
-        char **keys = (char **)calloc(en->count, sizeof(char *)), **edits = (char **)calloc(en->count, sizeof(char *));
+        char **keys = (char **)calloc((size_t)en->n, sizeof(char *)), **edits = (char **)calloc((size_t)en->n, sizeof(char *));
         size_t n = 0, ne = 0;
-        for (i = 0; keys && edits && i < en->count; i++) {
-            char *k = mb_strndup(en->keys[i], en->klen[i]);
+        int ei;
+        for (ei = 0; keys && edits && ei < en->n; ei++) {
+            char *k = mb_strndup(en->keys[ei], en->klens[ei]);
             if (!k) continue;
             if (sh_strkey_is_edit(k, strlen(k))) edits[ne++] = k;
             else keys[n++] = k;
@@ -4810,7 +4522,7 @@ static void mb_registries(sh_mb_bundle *b, const wchar_t *root)
         free(keys);
         free(edits);
     }
-    mbj_free(extra);
+    mpj_free(extra);
     mb_put(&o, "}", 1);
     free(b->registries);
     b->registries = o.oom ? NULL : o.p;
@@ -6342,16 +6054,16 @@ static void mb_scripts_finish(sh_mb_bundle *b, const mb_req_index *own, mb_scrip
     if (o.oom) { free(o.p); mb_error(b, "out of memory"); goto done; }
     {
         /* Canonical (keys in byte order), as a load of the block reads it. */
-        mbj *parsed = mbj_parse(o.p, o.n, NULL);
+        mpj *parsed = mb_json_parse(o.p, o.n, NULL);
         mb_buf canon = {0};
         free(o.p);
-        if (!parsed || !mbj_canon(parsed, &canon, NULL) || canon.oom) {
-            mbj_free(parsed);
+        if (!parsed || !mb_json_canon(parsed, &canon, NULL) || canon.oom) {
+            mpj_free(parsed);
             free(canon.p);
             mb_error(b, "out of memory");
             goto done;
         }
-        mbj_free(parsed);
+        mpj_free(parsed);
         free(b->scripts);
         b->scripts = canon.p;
     }
@@ -6368,34 +6080,34 @@ done:
 
 static const char *const mb_campaign_cvars[] = { "g_useResourceBlackList", "g_useImageBlackList" };
 
-static size_t mb_cvar_index(const mbj *obj, const char *name)
+static size_t mb_cvar_index(const mpj *obj, const char *name)
 {
-    size_t i;
-    for (i = 0; obj && i < obj->count; i++)
-        if (mb_ieq_n(obj->keys[i], obj->klen[i], name)) return i;
+    int i;
+    for (i = 0; obj && i < obj->n; i++)
+        if (mb_ieq_n(obj->keys[i], obj->klens[i], name)) return (size_t)i;
     return SIZE_MAX;
 }
 
-static int mb_cvar_ownership(const mbj *identity, char **text)
+static int mb_cvar_ownership(const mpj *identity, char **text)
 {
-    const mbj *history = mbj_get(identity, "campaign_cvars");
+    const mpj *history = mpj_get(identity, "campaign_cvars");
     mb_buf json = {0};
     size_t i, found = 0;
     int k;
     *text = NULL;
     if (!history) return 1;
-    if (history->t != MBJ_OBJ || history->count > 2) return 0;
+    if (history->type != MPJ_OBJ || history->n > 2) return 0;
     for (k = 0; k < 2; k++) {
         char number[32];
         size_t len = 0;
         i = mb_cvar_index(history, mb_campaign_cvars[k]);
         if (i == SIZE_MAX) continue;
-        if (history->items[i]->t != MBJ_NULL &&
+        if (history->items[i]->type != MPJ_NULL &&
             !mb_req_value(history->items[i], history->keys[i], number, sizeof number, &len, NULL)) return 0;
         found++;
     }
-    if (found != history->count) return 0;
-    if (found && !mbj_canon(history, &json, NULL)) { free(json.p); return 0; }
+    if ((int)found != history->n) return 0;
+    if (found && !mb_json_canon(history, &json, NULL)) { free(json.p); return 0; }
     *text = json.p;
     return 1;
 }
@@ -6410,25 +6122,24 @@ static int mb_uses_campaign(const sh_mb_bundle *b)
 
 static int mb_missing_legacy_cvars(sh_mb_bundle *b)
 {
-    mbj *req;
-    const mbj *cvars;
-    size_t i;
-    int k, present = 0;
+    mpj *req;
+    const mpj *cvars;
+    int i, k, present = 0;
     if (!mb_uses_campaign(b)) return 0;
     if (!b->requirements) return 1;
-    req = mbj_parse(b->requirements, strlen(b->requirements), NULL);
+    req = mb_json_parse(b->requirements, strlen(b->requirements), NULL);
     if (!req) { mb_error(b, "cannot read the mod's console settings"); return 0; }
-    cvars = mbj_get(req, "cvars");
-    for (i = 0; cvars && i < cvars->count; i++) {
+    cvars = mpj_get(req, "cvars");
+    for (i = 0; cvars && i < cvars->n; i++) {
         for (k = 0; k < 2; k++) {
             const char *key = cvars->keys[i];
-            if (!mb_ieq_n(key, cvars->klen[i], mb_campaign_cvars[k])) continue;
-            if (!strcmp(cvars->items[i]->s, "0")) {
+            if (!mb_ieq_n(key, cvars->klens[i], mb_campaign_cvars[k])) continue;
+            if (!strcmp(cvars->items[i]->text, "0")) {
                 if (!strcmp(key, mb_campaign_cvars[k])) present++;
             }
         }
     }
-    mbj_free(req);
+    mpj_free(req);
     return present != 2;
 }
 
@@ -6436,11 +6147,11 @@ static char *mb_campaign_source(const char *text, size_t len, size_t *written);
 
 static int mb_read_completed_requirements(sh_mb_bundle *b, const char *text, size_t len)
 {
-    mbj *doc = text ? mbj_parse(text, len, NULL) : NULL;
-    const mbj *req = mbj_get(doc, "requirements");
+    mpj *doc = text ? mb_json_parse(text, len, NULL) : NULL;
+    const mpj *req = mpj_get(doc, "requirements");
     char *settings = req ? mb_requirements(req, NULL) : NULL;
     int ok = doc && (!req || settings);
-    mbj_free(doc);
+    mpj_free(doc);
     if (!ok) { mb_error(b, "cannot record the detected console settings in mod.json"); return 0; }
     free(b->requirements);
     b->requirements = settings;
@@ -7846,22 +7557,22 @@ static int mb_write_wfile(const wchar_t *path, const void *data, size_t len)
 
 /* ---------------------------------------------------------------- load ---- */
 
-static int mb_is_hex64(const mbj *v)
+static int mb_is_hex64(const mpj *v)
 {
     size_t i;
-    if (!v || v->t != MBJ_STR || v->n != SH_MB_HASH_HEX) return 0;
+    if (!v || v->type != MPJ_STR || v->len != SH_MB_HASH_HEX) return 0;
     for (i = 0; i < SH_MB_HASH_HEX; i++)
-        if (!((v->s[i] >= '0' && v->s[i] <= '9') || (v->s[i] >= 'a' && v->s[i] <= 'f'))) return 0;
+        if (!((v->text[i] >= '0' && v->text[i] <= '9') || (v->text[i] >= 'a' && v->text[i] <= 'f'))) return 0;
     return 1;
 }
 
-static int mb_only_keys(const mbj *o, const char *const *keys)
+static int mb_only_keys(const mpj *o, const char *const *keys)
 {
-    size_t i;
-    for (i = 0; i < o->count; i++) {
+    int i;
+    for (i = 0; i < o->n; i++) {
         int k, hit = 0;
         for (k = 0; keys[k]; k++)
-            if (strlen(keys[k]) == o->klen[i] && memcmp(keys[k], o->keys[i], o->klen[i]) == 0) hit = 1;
+            if (strlen(keys[k]) == o->klens[i] && memcmp(keys[k], o->keys[i], o->klens[i]) == 0) hit = 1;
         if (!hit) return 0;
     }
     return 1;
@@ -7888,32 +7599,32 @@ static long long mb_now(void)
 static int mb_reading_earlier_assets;
 #endif
 
-static int mb_load_block_file(sh_mb_bundle *b, const mbj *e, size_t index, int pointer)
+static int mb_load_block_file(sh_mb_bundle *b, const mpj *e, size_t index, int pointer)
 {
     static const char *const keys[] = { "needs", "path", "provides", "sha256", "size", NULL };
     static const char *const pkeys[] = { "closure", "needs", "path", "provides", "sha256", "source", NULL };
     const char *list = pointer ? "stock" : "files";
-    const mbj *sha, *needs, *path, *prov, *size, *src, *closure, *pt, *pn;
+    const mpj *sha, *needs, *path, *prov, *size, *src, *closure, *pt, *pn;
     char type[SH_MB_TYPE_CAP], *name = NULL, *expect;
     sh_mb_file *f;
-    size_t k;
+    int k;
     unsigned long long sz = 0;
-    if (e->t != MBJ_OBJ || !mb_only_keys(e, pointer ? pkeys : keys)) {
+    if (e->type != MPJ_OBJ || !mb_only_keys(e, pointer ? pkeys : keys)) {
         mb_error(b, MB_BLOCK_EDITED);
         return 0;
     }
-    sha = mbj_get(e, "sha256");
-    needs = mbj_get(e, "needs");
-    path = mbj_get(e, "path");
-    prov = mbj_get(e, "provides");
-    size = mbj_get(e, "size");
-    src = mbj_get(e, "source");
-    closure = mbj_get(e, "closure");
+    sha = mpj_get(e, "sha256");
+    needs = mpj_get(e, "needs");
+    path = mpj_get(e, "path");
+    prov = mpj_get(e, "provides");
+    size = mpj_get(e, "size");
+    src = mpj_get(e, "source");
+    closure = mpj_get(e, "closure");
     if (!sha || !needs || !path || !prov || (pointer ? !src : !size)) {
         mb_error(b, MB_BLOCK_EDITED);
         return 0;
     }
-    if (path->t != MBJ_STR || strlen(path->s) != path->n) {
+    if (path->type != MPJ_STR || strlen(path->text) != path->len) {
         mb_error(b, MB_BLOCK_EDITED);
         return 0;
     }
@@ -7921,16 +7632,16 @@ static int mb_load_block_file(sh_mb_bundle *b, const mbj *e, size_t index, int p
     expect = NULL;
 #ifdef SH_MB_EARLIER_ASSETS
     if (mb_reading_earlier_assets) {
-        if (!mb_starts(path->s, "assets/") || !(expect = mb_strdup(path->s + 7))) { mb_error(b, MB_BLOCK_EDITED); return 0; }
+        if (!mb_starts(path->text, "assets/") || !(expect = mb_strdup(path->text + 7))) { mb_error(b, MB_BLOCK_EDITED); return 0; }
     } else
 #endif
-    if (!sh_ma_request(b->id, path->s, &expect, NULL)) { mb_error(b, MB_BLOCK_EDITED); return 0; }
+    if (!sh_ma_request(b->id, path->text, &expect, NULL)) { mb_error(b, MB_BLOCK_EDITED); return 0; }
     if (!sh_mb_check_request(expect, NULL)) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
     if (!pointer && !sh_mb_extension_allowed(expect)) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
-    pt = prov->t == MBJ_OBJ ? mbj_get(prov, "type") : NULL;
-    pn = prov->t == MBJ_OBJ ? mbj_get(prov, "name") : NULL;
-    if (!sh_mb_logical_name(expect, type, &name) || !pt || !pn || prov->count != 2 ||
-        pt->t != MBJ_STR || pn->t != MBJ_STR || strcmp(pt->s, type) != 0 || strcmp(pn->s, name) != 0) {
+    pt = prov->type == MPJ_OBJ ? mpj_get(prov, "type") : NULL;
+    pn = prov->type == MPJ_OBJ ? mpj_get(prov, "name") : NULL;
+    if (!sh_mb_logical_name(expect, type, &name) || !pt || !pn || prov->n != 2 ||
+        pt->type != MPJ_STR || pn->type != MPJ_STR || strcmp(pt->text, type) != 0 || strcmp(pn->text, name) != 0) {
         mb_error(b, MB_BLOCK_EDITED);
         free(name);
         free(expect);
@@ -7942,59 +7653,59 @@ static int mb_load_block_file(sh_mb_bundle *b, const mbj *e, size_t index, int p
     if (pointer) {
         char *lower;
         int same;
-        if (src->t != MBJ_STR || strlen(src->s) != src->n || !sh_mb_check_source(src->s, NULL)) {
+        if (src->type != MPJ_STR || strlen(src->text) != src->len || !sh_mb_check_source(src->text, NULL)) {
             mb_error(b, MB_BLOCK_EDITED);
             free(expect);
             return 0;
         }
-        lower = mb_path_dup(src->s, src->n);
-        same = lower && strcmp(lower, src->s) == 0;
+        lower = mb_path_dup(src->text, src->len);
+        same = lower && strcmp(lower, src->text) == 0;
         free(lower);
         if (!same) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
-        if (closure && closure->t != MBJ_BOOL) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
-    } else if (size->t != MBJ_NUM || !mb_plain_integer(size->s, size->n) || size->s[0] == '-' ||
-               (sz = _strtoui64(size->s, NULL, 10)) == 0) {
+        if (closure && closure->type != MPJ_BOOL) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
+    } else if (size->type != MPJ_NUM || !mpj_is_plain_int(size->text, size->len) || size->text[0] == '-' ||
+               (sz = _strtoui64(size->text, NULL, 10)) == 0) {
         mb_error(b, MB_BLOCK_EDITED);
         free(expect);
         return 0;
     }
-    if (needs->t != MBJ_ARR) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
+    if (needs->type != MPJ_ARR) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
     f = mb_add_file(b);
     if (!f) { mb_error(b, "out of memory"); free(expect); return 0; }
-    f->path = mb_strdup(path->s);
+    f->path = mb_strdup(path->text);
     f->request = expect;
-    memcpy(f->blob, sha->s, SH_MB_HASH_HEX + 1);
+    memcpy(f->blob, sha->text, SH_MB_HASH_HEX + 1);
     f->size = sz;
     f->ptype = mb_strdup(type);
-    f->pname = mb_strdup(pn->s);
+    f->pname = mb_strdup(pn->text);
     f->is_decl = mb_starts(expect, "generated/decls/");
     f->is_module = strcmp(type, "snapModule") == 0;
     if (pointer) {
         f->stock = 1;
-        f->stock_source = mb_strdup(src->s);
+        f->stock_source = mb_strdup(src->text);
         f->closure = closure && closure->b;
         f->absent = f->closure;   /* derived each build, never a file in the folder */
         b->stock_count++;
         if (!f->stock_source) { mb_error(b, "out of memory"); return 0; }
     }
     b->total_size += sz;
-    for (k = 0; k < needs->count; k++) {
-        const mbj *n = needs->items[k], *nt = mbj_get(n, "type"), *nn = mbj_get(n, "name");
-        if (n->t != MBJ_OBJ || n->count != 2 || !nt || !nn || nt->t != MBJ_STR || nn->t != MBJ_STR ||
-            !nt->n || !nn->n || strlen(nn->s) != nn->n || strlen(nt->s) != nt->n) {
+    for (k = 0; k < needs->n; k++) {
+        const mpj *n = needs->items[k], *nt = mpj_get(n, "type"), *nn = mpj_get(n, "name");
+        if (n->type != MPJ_OBJ || n->n != 2 || !nt || !nn || nt->type != MPJ_STR || nn->type != MPJ_STR ||
+            !nt->len || !nn->len || strlen(nn->text) != nn->len || strlen(nt->text) != nt->len) {
             mb_error(b, MB_BLOCK_EDITED);
             return 0;
         }
         if (f->need_count) {
             sh_mb_need probe;
-            probe.type = nt->s;
-            probe.name = nn->s;
+            probe.type = nt->text;
+            probe.name = nn->text;
             if (mb_need_cmp(&f->needs[f->need_count - 1], &probe) >= 0) {
                 mb_error(b, MB_BLOCK_EDITED);
                 return 0;
             }
         }
-        if (!mb_add_need(f, nt->s, nn->s, nn->n)) { mb_error(b, "out of memory"); return 0; }
+        if (!mb_add_need(f, nt->text, nn->text, nn->len)) { mb_error(b, "out of memory"); return 0; }
     }
     if (!f->path || !f->ptype || !f->pname) { mb_error(b, "out of memory"); return 0; }
     return 1;
@@ -8002,31 +7713,32 @@ static int mb_load_block_file(sh_mb_bundle *b, const mbj *e, size_t index, int p
 
 /* The block's "units_of" (a composition's unit hashes) into the bundle; 1, or 0 when it is not a list of hashes
  * (or memory runs out). */
-static int mb_units_of_read(sh_mb_bundle *out, const mbj *block)
+static int mb_units_of_read(sh_mb_bundle *out, const mpj *block)
 {
-    const mbj *v = block ? mbj_get(block, "units_of") : NULL;
+    const mpj *v = block ? mpj_get(block, "units_of") : NULL;
     size_t i;
+    int vi;
     if (!v) return 1;
-    if (v->t != MBJ_ARR) return 0;
+    if (v->type != MPJ_ARR) return 0;
     for (i = 0; i < out->units_of_count; i++) free(out->units_of[i]);
     free(out->units_of);
     out->units_of = NULL;
     out->units_of_count = 0;
-    if (!v->count) return 1;
-    if (!(out->units_of = (char **)calloc(v->count, sizeof *out->units_of))) return 0;
-    for (i = 0; i < v->count; i++) {
-        if (!mb_is_hex64(v->items[i]) || !(out->units_of[i] = mb_strndup(v->items[i]->s, v->items[i]->n))) return 0;
+    if (!v->n) return 1;
+    if (!(out->units_of = (char **)calloc((size_t)v->n, sizeof *out->units_of))) return 0;
+    for (vi = 0; vi < v->n; vi++) {
+        if (!mb_is_hex64(v->items[vi]) || !(out->units_of[vi] = mb_strndup(v->items[vi]->text, v->items[vi]->len))) return 0;
         out->units_of_count++;
     }
     return 1;
 }
 
-static const char *mb_identity(const mbj *block)
+static const char *mb_identity(const mpj *block)
 {
-    const mbj *format = mbj_get(block, "format"), *salt = mbj_get(block, "salt");
-    if (!format || format->t != MBJ_NUM || strcmp(format->s, "2") || !salt || salt->t != MBJ_STR ||
-        !sh_salt_valid(salt->s, salt->n)) return NULL;
-    return salt->s;
+    const mpj *format = mpj_get(block, "format"), *salt = mpj_get(block, "salt");
+    if (!format || format->type != MPJ_NUM || strcmp(format->text, "2") || !salt || salt->type != MPJ_STR ||
+        !sh_salt_valid(salt->text, salt->len)) return NULL;
+    return salt->text;
 }
 
 /* Read a mod's own build directory without following links out of its folder. */
@@ -8073,63 +7785,64 @@ char *sh_mb_read_manifest_file(const char *folder, size_t *len)
 #include "modbundle_editor.inc"
 #include "modbundle_tiles.inc"
 
-static mbj *mb_read_manifest(const wchar_t *root, const char *salt)
+static mpj *mb_read_manifest(const wchar_t *root, const char *salt)
 {
     size_t len = 0;
     char *text = salt ? mb_manifest_bytes(root, &len) : NULL;
-    mbj *doc = text ? mbj_parse(text, len, NULL) : NULL;
+    mpj *doc = text ? mb_json_parse(text, len, NULL) : NULL;
     const char *id = mb_identity(doc);
     free(text);
-    if (!id || strcmp(id, salt)) { mbj_free(doc); return NULL; }
+    if (!id || strcmp(id, salt)) { mpj_free(doc); return NULL; }
     return doc;
 }
 
-static int mb_load_root(sh_mb_bundle *out, const mbj *root, const mbj *block, int unbuilt)
+static int mb_load_root(sh_mb_bundle *out, const mpj *root, const mpj *block, int unbuilt)
 {
     static const char *const bkeys[] = { "build", "built", "campaign_cvars", "cause", "classes", "edits", "editor", "files", "format",
                                          "registries", "rules", "salt", "scripts", "shadows", "spelled", "stock", "tree",
                                          "units_of", "warnings", NULL };
-    const mbj *v, *files, *stock, *bundle, *sh;
+    const mpj *v, *files, *stock, *bundle, *sh;
     size_t i;
-    if (root->t != MBJ_OBJ) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    if (!block || block->t != MBJ_OBJ) {
+    int fi;
+    if (root->type != MPJ_OBJ) { mb_error(out, MB_BLOCK_EDITED); return 0; }
+    if (!block || block->type != MPJ_OBJ) {
         mb_error(out, "This mod has not been built yet; press Refresh in the Mods tab");
         return 0;
     }
-    v = mbj_get(block, "format");
-    if (!v || v->t != MBJ_NUM || strcmp(v->s, "2") != 0) {
+    v = mpj_get(block, "format");
+    if (!v || v->type != MPJ_NUM || strcmp(v->text, "2") != 0) {
         mb_error(out, SH_MB_EARLIER);
         return 0;
     }
-    v = mbj_get(block, "salt");
-    if (!v || v->t != MBJ_STR || !sh_salt_valid(v->s, v->n)) {
+    v = mpj_get(block, "salt");
+    if (!v || v->type != MPJ_STR || !sh_salt_valid(v->text, v->len)) {
         mb_error(out, "The part of mod.json that Snapmap+ writes (\"" SH_MB_BLOCK_KEY "\") is damaged, so this mod cannot be told apart; put back mod.json from a backup, or make the mod again with New mod");
         return 0;
     }
-    memcpy(out->id, v->s, SH_SALT_LEN);
+    memcpy(out->id, v->text, SH_SALT_LEN);
     out->id[SH_SALT_LEN] = 0;
     if (unbuilt) { mb_error(out, "not built yet"); return 0; }
     if (!mb_only_keys(block, bkeys)) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    v = mbj_get(block, "built");
-    if (v && (v->t != MBJ_NUM || !mb_plain_integer(v->s, v->n) || v->s[0] == '-')) {
+    v = mpj_get(block, "built");
+    if (v && (v->type != MPJ_NUM || !mpj_is_plain_int(v->text, v->len) || v->text[0] == '-')) {
         mb_error(out, MB_BLOCK_EDITED);
         return 0;
     }
-    out->built = v ? _strtoi64(v->s, NULL, 10) : 0;
-    v = mbj_get(block, "rules");
-    if (v && (v->t != MBJ_NUM || !mb_plain_integer(v->s, v->n) || v->s[0] == '-')) {
+    out->built = v ? _strtoi64(v->text, NULL, 10) : 0;
+    v = mpj_get(block, "rules");
+    if (v && (v->type != MPJ_NUM || !mpj_is_plain_int(v->text, v->len) || v->text[0] == '-')) {
         mb_error(out, MB_BLOCK_EDITED);
         return 0;
     }
-    out->rules = v ? atoi(v->s) : 0;
-    v = mbj_get(block, "tree");
+    out->rules = v ? atoi(v->text) : 0;
+    v = mpj_get(block, "tree");
     if (v && !mb_is_hex64(v)) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    if (v) memcpy(out->tree, v->s, SH_MB_HASH_HEX + 1);
-    v = mbj_get(block, "cause");
-    if (v && v->t != MBJ_STR) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    if (v && !sh_mb_set_state_cause(out, v->s)) { mb_error(out, "out of memory"); return 0; }
+    if (v) memcpy(out->tree, v->text, SH_MB_HASH_HEX + 1);
+    v = mpj_get(block, "cause");
+    if (v && v->type != MPJ_STR) { mb_error(out, MB_BLOCK_EDITED); return 0; }
+    if (v && !sh_mb_set_state_cause(out, v->text)) { mb_error(out, "out of memory"); return 0; }
     out->validated = v == NULL;
-    bundle = mbj_get(block, "build");
+    bundle = mpj_get(block, "build");
     if (!bundle) {
         if (out->state_cause && out->state_cause[0]) mb_error(out, "not built: %s", out->state_cause);
         else mb_error(out, "not built yet");
@@ -8137,42 +7850,42 @@ static int mb_load_root(sh_mb_bundle *out, const mbj *root, const mbj *block, in
     }
     if (!mb_is_hex64(bundle)) { mb_error(out, MB_BLOCK_EDITED); return 0; }
     if (!mb_descriptor_root(out, root, block, 0)) return 0;
-    v = mbj_get(block, "spelled");
-    if (v && (v->t != MBJ_STR || !sh_salt_valid(v->s, v->n))) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    if (v) { memcpy(out->spelled, v->s, SH_SALT_LEN); out->spelled[SH_SALT_LEN] = 0; }
+    v = mpj_get(block, "spelled");
+    if (v && (v->type != MPJ_STR || !sh_salt_valid(v->text, v->len))) { mb_error(out, MB_BLOCK_EDITED); return 0; }
+    if (v) { memcpy(out->spelled, v->text, SH_SALT_LEN); out->spelled[SH_SALT_LEN] = 0; }
     if (!mb_units_of_read(out, block)) { mb_error(out, MB_BLOCK_EDITED); return 0; }
-    v = mbj_get(block, "registries");
+    v = mpj_get(block, "registries");
     if (v) {
         mb_buf rb = {0};
-        if (v->t != MBJ_OBJ || !mbj_canon(v, &rb, NULL)) {
+        if (v->type != MPJ_OBJ || !mb_json_canon(v, &rb, NULL)) {
             free(rb.p);
             mb_error(out, MB_BLOCK_EDITED);
             return 0;
         }
         out->registries = rb.p;
     }
-    v = mbj_get(block, "edits");
+    v = mpj_get(block, "edits");
     if (v) {
         mb_buf eb = {0};
-        if (v->t != MBJ_ARR || !mbj_canon(v, &eb, NULL)) {
+        if (v->type != MPJ_ARR || !mb_json_canon(v, &eb, NULL)) {
             free(eb.p);
             mb_error(out, MB_BLOCK_EDITED);
             return 0;
         }
         out->edits = eb.p;
-        out->edit_files = (unsigned)v->count;
+        out->edit_files = (unsigned)v->n;
     }
-    v = mbj_get(block, "scripts");
+    v = mpj_get(block, "scripts");
     if (v) {
         mb_buf sb = {0};
-        if (v->t != MBJ_OBJ || !mbj_canon(v, &sb, NULL)) {
+        if (v->type != MPJ_OBJ || !mb_json_canon(v, &sb, NULL)) {
             free(sb.p);
             mb_error(out, MB_BLOCK_EDITED);
             return 0;
         }
         out->scripts = sb.p;
     }
-    sh = mbj_get(block, "shadows");
+    sh = mpj_get(block, "shadows");
     if (sh) {
         if (!mb_set_shadows(out, sh)) return 0;
         for (i = 1; i < out->shadow_count; i++)
@@ -8181,14 +7894,14 @@ static int mb_load_root(sh_mb_bundle *out, const mbj *root, const mbj *block, in
                 return 0;
             }
     }
-    files = mbj_get(block, "files");
-    stock = mbj_get(block, "stock");
-    if ((files && files->t != MBJ_ARR) || (stock && stock->t != MBJ_ARR)) {
+    files = mpj_get(block, "files");
+    stock = mpj_get(block, "stock");
+    if ((files && files->type != MPJ_ARR) || (stock && stock->type != MPJ_ARR)) {
         mb_error(out, MB_BLOCK_EDITED);
         return 0;
     }
-    for (i = 0; files && i < files->count; i++) if (!mb_load_block_file(out, files->items[i], i, 0)) return 0;
-    for (i = 0; stock && i < stock->count; i++) if (!mb_load_block_file(out, stock->items[i], i, 1)) return 0;
+    for (fi = 0; files && fi < files->n; fi++) if (!mb_load_block_file(out, files->items[fi], (size_t)fi, 0)) return 0;
+    for (fi = 0; stock && fi < stock->n; fi++) if (!mb_load_block_file(out, stock->items[fi], (size_t)fi, 1)) return 0;
     qsort(out->files, out->file_count, sizeof(sh_mb_file), mb_file_cmp);
     for (i = 1; i < out->file_count; i++) {
         if (strcmp(out->files[i - 1].path, out->files[i].path) == 0) {
@@ -8217,7 +7930,7 @@ static int mb_load_root(sh_mb_bundle *out, const mbj *root, const mbj *block, in
         free(old);
     }
     mb_finish(out);
-    if (!out->errors && strcmp(out->hash, bundle->s) != 0)
+    if (!out->errors && strcmp(out->hash, bundle->text) != 0)
         mb_error(out, "mod.json was edited after its last build; press Refresh in the Mods tab to build it again");
     return out->errors == 0;
 }
@@ -8226,15 +7939,15 @@ static int mb_load_root(sh_mb_bundle *out, const mbj *root, const mbj *block, in
 /* Called only in the installer helper's single-threaded verification process. */
 int sh_mb_verify_earlier_assets_text(const char *text, size_t len, const char *hash)
 {
-    mbj *root = mbj_parse(text, len, NULL);
+    mpj *root = mb_json_parse(text, len, NULL);
     sh_mb_bundle b = {0};
     int ok;
     if (!root) return 0;
     mb_reading_earlier_assets = 1;
-    ok = mb_load_root(&b, root, mbj_get(root, SH_MB_BLOCK_KEY), 0) && b.validated && !strcmp(b.hash, hash);
+    ok = mb_load_root(&b, root, mpj_get(root, SH_MB_BLOCK_KEY), 0) && b.validated && !strcmp(b.hash, hash);
     mb_reading_earlier_assets = 0;
     sh_mb_free(&b);
-    mbj_free(root);
+    mpj_free(root);
     return ok;
 }
 #endif
@@ -8242,42 +7955,42 @@ int sh_mb_verify_earlier_assets_text(const char *text, size_t len, const char *h
 static int mb_load_modjson(const char *text, size_t len, sh_mb_bundle *out, const wchar_t *folder)
 {
     char *cause = NULL;
-    mbj *root;
+    mpj *root;
     int ok;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     if (!text) { mb_error(out, "cannot read mod.json"); return 0; }
-    root = mbj_parse(text, len, &cause);
+    root = mb_json_parse(text, len, &cause);
     if (!root) { mb_error(out, "mod.json: %s", cause ? cause : "out of memory"); free(cause); return 0; }
-    if (!mb_cvar_ownership(mbj_get(root, SH_MB_BLOCK_KEY), &out->campaign_cvars)) {
-        mbj_free(root); mb_error(out, "mod.json has invalid campaign CVar ownership"); return 0;
+    if (!mb_cvar_ownership(mpj_get(root, SH_MB_BLOCK_KEY), &out->campaign_cvars)) {
+        mpj_free(root); mb_error(out, "mod.json has invalid campaign CVar ownership"); return 0;
     }
     {
         /* The author's part read as the engine names it (modauthor.h), as the build read it. */
-        const mbj *block = mbj_get(root, SH_MB_BLOCK_KEY), *salt = block ? mbj_get(block, "salt") : NULL;
-        if (salt && salt->t == MBJ_STR && sh_salt_valid(salt->s, salt->n)) {
+        const mpj *block = mpj_get(root, SH_MB_BLOCK_KEY), *salt = block ? mpj_get(block, "salt") : NULL;
+        if (salt && salt->type == MPJ_STR && sh_salt_valid(salt->text, salt->len)) {
             char id[SH_SALT_LEN + 1], *engine;
             size_t en = 0;
-            mbj *again;
-            memcpy(id, salt->s, SH_SALT_LEN);
+            mpj *again;
+            memcpy(id, salt->text, SH_SALT_LEN);
             id[SH_SALT_LEN] = 0;
             if (!sh_ma_string_keys(text, len, sh_strkey_is_edit, &out->own_keys, &out->own_key_count)) {
-                mbj_free(root);
+                mpj_free(root);
                 mb_error(out, "out of memory");
                 return 0;
             }
             engine = sh_ma_json(id, text, len, sh_strkey_is_edit, &en);
-            if (engine && (again = mbj_parse(engine, en, NULL)) != NULL) { mbj_free(root); root = again; }
+            if (engine && (again = mb_json_parse(engine, en, NULL)) != NULL) { mpj_free(root); root = again; }
             free(engine);
         }
     }
     {
-        const mbj *identity = mbj_get(root, SH_MB_BLOCK_KEY);
-        mbj *manifest = folder ? mb_read_manifest(folder, mb_identity(identity)) : NULL;
+        const mpj *identity = mpj_get(root, SH_MB_BLOCK_KEY);
+        mpj *manifest = folder ? mb_read_manifest(folder, mb_identity(identity)) : NULL;
         ok = mb_load_root(out, root, manifest ? manifest : identity, folder && !manifest);
-        mbj_free(manifest);
+        mpj_free(manifest);
     }
-    mbj_free(root);
+    mpj_free(root);
     return ok;
 }
 
@@ -8420,15 +8133,15 @@ static char *mb_edit_campaign_cvar(const char *text, size_t len, const char *nam
         if (!members) return NULL;
         for (i = 0; i < count; i++) {
             const mb_member *m = &members[i];
-            mbj *key;
+            mpj *key;
             int match;
             if (mb_member_is(obj, m, keys[level])) break;
             if (level != 2 && !memchr(obj + m->key_at, '\\', m->key_end - m->key_at)) continue;
-            key = mbj_parse(obj + m->key_at, m->key_end - m->key_at, NULL);
+            key = mb_json_parse(obj + m->key_at, m->key_end - m->key_at, NULL);
             if (!key) { free(members); return NULL; }
-            match = key->n == strlen(keys[level]) && (level == 2
-                ? mb_ieq_n(key->s, key->n, name) : !memcmp(key->s, keys[level], key->n));
-            mbj_free(key);
+            match = key->len == strlen(keys[level]) && (level == 2
+                ? mb_ieq_n(key->text, key->len, name) : !memcmp(key->text, keys[level], key->len));
+            mpj_free(key);
             if (match) break;
         }
         if (!value && i != count && (!level || count > 1)) {
@@ -8601,21 +8314,21 @@ static char *mb_salt_source(const char *text, size_t n, const char *from, const 
 
 char *sh_mb_salt_modjson(const char *text, size_t n, const char *from, const char *salt, size_t *out_len)
 {
-    mbj *doc = text ? mbj_parse(text, n, NULL) : NULL;
+    mpj *doc = text ? mb_json_parse(text, n, NULL) : NULL;
     char *history = NULL, *result = NULL;
-    if (doc && mb_cvar_ownership(mbj_get(doc, SH_MB_BLOCK_KEY), &history))
+    if (doc && mb_cvar_ownership(mpj_get(doc, SH_MB_BLOCK_KEY), &history))
         result = mb_salt_source(text, n, from, salt, history, out_len);
     free(history);
-    mbj_free(doc);
+    mpj_free(doc);
     return result;
 }
 
 /* A null entry remembers an insertion. A scalar remembers the author's value while the gate is forced off. */
 static int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len, int needed)
 {
-    mbj *doc = mbj_parse(text, len, NULL);
-    const mbj *current = mbj_get(mbj_get(doc, "requirements"), "cvars");
-    const mbj *previous = mbj_get(mbj_get(doc, SH_MB_BLOCK_KEY), "campaign_cvars");
+    mpj *doc = mb_json_parse(text, len, NULL);
+    const mpj *current = mpj_get(mpj_get(doc, "requirements"), "cvars");
+    const mpj *previous = mpj_get(mpj_get(doc, SH_MB_BLOCK_KEY), "campaign_cvars");
     mb_buf history = {0};
     char *edited = NULL;
     size_t size = len;
@@ -8624,20 +8337,20 @@ static int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len,
     for (k = 0; k < 2; k++) {
         const char *gate = mb_campaign_cvars[k], *key = gate, *replacement = NULL, *owner_key = NULL;
         size_t pos = mb_cvar_index(current, gate), prior = mb_cvar_index(previous, gate);
-        const mbj *value = pos == SIZE_MAX ? NULL : current->items[pos];
-        const mbj *original = NULL;
+        const mpj *value = pos == SIZE_MAX ? NULL : current->items[pos];
+        const mpj *original = NULL;
         mb_buf restored = {0};
         int edit = 0;
         int ours = prior != SIZE_MAX && value && !strcmp(current->keys[pos], gate) &&
-                   value->t == MBJ_STR && !strcmp(value->s, "0");
+                   value->type == MPJ_STR && !strcmp(value->text, "0");
         if (ours) {
             original = previous->items[prior];
             key = previous->keys[prior];
             if (needed) owner_key = key;
             else {
                 edit = 1;
-                if (original->t != MBJ_NULL) {
-                    if (!mbj_canon(original, &restored, NULL)) { free(restored.p); goto done; }
+                if (original->type != MPJ_NULL) {
+                    if (!mb_json_canon(original, &restored, NULL)) { free(restored.p); goto done; }
                     replacement = restored.p;
                 }
             }
@@ -8659,7 +8372,7 @@ static int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len,
             mb_put_jcstr(&history, owner_key);
             mb_puts(&history, ":");
             if (original) {
-                if (!mbj_canon(original, &history, NULL)) { free(restored.p); goto done; }
+                if (!mb_json_canon(original, &history, NULL)) { free(restored.p); goto done; }
             } else mb_puts(&history, "null");
         }
         if (edit) {
@@ -8685,7 +8398,7 @@ static int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len,
 done:
     free(history.p);
     free(edited);
-    mbj_free(doc);
+    mpj_free(doc);
     return ok;
 }
 /* ------------------------------------------- a new mod's strings keys ---- */
@@ -8984,14 +8697,14 @@ size_t sh_mb_restr_text(const char *text, size_t n, const sh_mb_strkey *keys, si
 /* The canonical text of `key` in the bundle's extra, or NULL. */
 static char *mb_extra_member(const sh_mb_bundle *b, const char *key)
 {
-    mbj *extra;
-    const mbj *v;
+    mpj *extra;
+    const mpj *v;
     mb_buf o = {0};
     if (!b->extra) return NULL;
-    extra = mbj_parse(b->extra, strlen(b->extra), NULL);
-    v = extra ? mbj_get(extra, key) : NULL;
-    if (v && !mbj_canon(v, &o, NULL)) { free(o.p); o.p = NULL; }
-    mbj_free(extra);
+    extra = mb_json_parse(b->extra, strlen(b->extra), NULL);
+    v = extra ? mpj_get(extra, key) : NULL;
+    if (v && !mb_json_canon(v, &o, NULL)) { free(o.p); o.p = NULL; }
+    mpj_free(extra);
     return v ? o.p : NULL;
 }
 
@@ -9134,22 +8847,22 @@ static char *mb_block_text(const sh_mb_bundle *b, int inline_source)
 static char *mb_author_synth(const sh_mb_bundle *b, size_t *out_len)
 {
     mb_buf o = {0};
-    mbj *extra = NULL;
+    mpj *extra = NULL;
     char *pretty;
-    size_t i;
+    int i;
     mb_puts(&o, "{\"name\":");
     mb_put_jcstr(&o, b->name ? b->name : b->id);
     if (b->author) { mb_puts(&o, ",\"author\":"); mb_put_jcstr(&o, b->author); }
     if (b->homepage) { mb_puts(&o, ",\"homepage\":"); mb_put_jcstr(&o, b->homepage); }
     if (b->requirements) { mb_puts(&o, ",\"requirements\":"); mb_puts(&o, b->requirements); }
-    if (b->extra) extra = mbj_parse(b->extra, strlen(b->extra), NULL);
-    for (i = 0; extra && extra->t == MBJ_OBJ && i < extra->count; i++) {
+    if (b->extra) extra = mb_json_parse(b->extra, strlen(b->extra), NULL);
+    for (i = 0; extra && extra->type == MPJ_OBJ && i < extra->n; i++) {
         mb_put(&o, ",", 1);
-        mb_put_jstr(&o, extra->keys[i], extra->klen[i]);
+        mb_put_jstr(&o, extra->keys[i], extra->klens[i]);
         mb_put(&o, ":", 1);
-        if (!mbj_canon(extra->items[i], &o, NULL)) o.oom = 1;
+        if (!mb_json_canon(extra->items[i], &o, NULL)) o.oom = 1;
     }
-    mbj_free(extra);
+    mpj_free(extra);
     mb_put(&o, "}", 1);
     if (o.oom) { free(o.p); return NULL; }
     pretty = mb_pretty(o.p, o.n);
@@ -9214,19 +8927,19 @@ static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const ch
     char *existing = NULL, *synth = NULL, *source = NULL, *completed = NULL;
     const char *input;
     size_t size = 0, length = 0;
-    mbj *doc = NULL;
-    const mbj *identity;
+    mpj *doc = NULL;
+    const mpj *identity;
     const char *salt;
     int ok = 0;
     if (!block || !root || !(path = mb_wjoin(root, L"mod.json"))) { mb_cause(cause, "out of memory"); goto done; }
     existing = (char *)mb_read_wfile(path, MB_ANY_SIZE, &size);
     if (!existing && GetLastError() != ERROR_FILE_NOT_FOUND) { mb_cause(cause, "cannot read mod.json"); goto done; }
     if (!existing) synth = mb_author_synth(b, &size);
-    if ((!existing && !synth) || !(doc = mbj_parse(existing ? existing : synth, size, NULL)) || doc->t != MBJ_OBJ) {
+    if ((!existing && !synth) || !(doc = mb_json_parse(existing ? existing : synth, size, NULL)) || doc->type != MPJ_OBJ) {
         mb_cause(cause, "mod.json is missing or is not a JSON object");
         goto done;
     }
-    identity = mbj_get(doc, SH_MB_BLOCK_KEY);
+    identity = mpj_get(doc, SH_MB_BLOCK_KEY);
     salt = mb_identity(identity);
     if (identity && (!salt || strcmp(salt, b->id))) { mb_cause(cause, "The mod's identity changed; press Refresh."); goto done; }
     input = existing ? existing : synth;
@@ -9234,7 +8947,7 @@ static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const ch
         if (!mb_source_update(b, existing, size, &completed, &size, cause)) goto done;
         if (completed) input = completed;
     }
-    if (!completed && (!identity || identity->count > (mbj_get(identity, "campaign_cvars") ? 3u : 2u))) {
+    if (!completed && (!identity || identity->n > (mpj_get(identity, "campaign_cvars") ? 3 : 2))) {
         source = existing ? sh_mb_salt_modjson(input, size, NULL, b->id, &length)
                           : mb_salt_source(input, size, NULL, b->id, b->campaign_cvars, &length);
         if (!source) { mb_cause(cause, "cannot prepare mod.json"); goto done; }
@@ -9249,7 +8962,7 @@ static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const ch
     if (ok && b->validated) mb_editor_prune(root, b);
     if (!ok) mb_cause(cause, "cannot save the mod's build: %s", sh_reason_win32(GetLastError(), ".build", strlen(block)));
 done:
-    mbj_free(doc);
+    mpj_free(doc);
     free(existing);
     free(completed);
     free(synth);
@@ -9390,7 +9103,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     char *effective = NULL;
     size_t len = 0, effective_len = 0;
     long long prev_built = 0;
-    mbj *rootj = NULL;
+    mpj *rootj = NULL;
     mb_walk w;
 
     if (!out) return 0;
@@ -9427,26 +9140,26 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
         if (!text) mb_error(out, "cannot read mod.json (missing or unreadable)");
         else if (!from_unit && (effective = mb_editor_source(root, (const char *)text, len, &effective_len, &cause)) == NULL && cause)
             mb_error(out, "%s", cause);
-        else if (!(rootj = mbj_parse(effective ? effective : (const char *)text, effective ? effective_len : len, &cause)))
+        else if (!(rootj = mb_json_parse(effective ? effective : (const char *)text, effective ? effective_len : len, &cause)))
             mb_error(out, "mod.json: %s", cause ? cause : "out of memory");
-        else if (!from_unit && !effective && mbj_get(rootj, "editor"))
+        else if (!from_unit && !effective && mpj_get(rootj, "editor"))
             mb_error(out, "move mod.json editor definitions into editor/*.json");
         else {
-            const mbj *block = mbj_get(rootj, SH_MB_BLOCK_KEY), *fmt = NULL, *bs = NULL, *pt;
-            if (block && block->t == MBJ_OBJ) {
-                fmt = mbj_get(block, "format");
-                bs = mbj_get(block, "salt");
+            const mpj *block = mpj_get(rootj, SH_MB_BLOCK_KEY), *fmt = NULL, *bs = NULL, *pt;
+            if (block && block->type == MPJ_OBJ) {
+                fmt = mpj_get(block, "format");
+                bs = mpj_get(block, "salt");
             }
-            if (block && (block->t != MBJ_OBJ || !fmt || fmt->t != MBJ_NUM || strcmp(fmt->s, "2") != 0)) {
+            if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
                 mb_error(out, SH_MB_EARLIER);
-            } else if (bs && (bs->t != MBJ_STR || !sh_salt_valid(bs->s, bs->n))) {
+            } else if (bs && (bs->type != MPJ_STR || !sh_salt_valid(bs->text, bs->len))) {
                 mb_error(out, "The part of mod.json that Snapmap+ writes (\"" SH_MB_BLOCK_KEY "\") is damaged, so this mod cannot be told apart; put back mod.json from a backup, or make the mod again with New mod");
-            } else if (bs && salt && (strlen(salt) != bs->n || memcmp(salt, bs->s, bs->n) != 0)) {
+            } else if (bs && salt && (strlen(salt) != bs->len || memcmp(salt, bs->text, bs->len) != 0)) {
                 mb_error(out, "This folder's mod.json belongs to another mod; put back this folder's own mod.json from a backup, or make the mod again with New mod");
             } else if (!bs && !(salt && sh_salt_valid(salt, strlen(salt)))) {
                 mb_error(out, "This mod folder has not been scanned yet; press Refresh in the Mods tab");
             } else {
-                const char *id = bs ? bs->s : salt;
+                const char *id = bs ? bs->text : salt;
                 size_t en = 0;
                 char *engine;
                 memcpy(out->id, id, SH_SALT_LEN);
@@ -9461,11 +9174,11 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                     mb_error(out, "out of memory");
                 engine = sh_ma_json(out->id, author, author_len, sh_strkey_is_edit, &en);
                 if (engine) {
-                    mbj *again = mbj_parse(engine, en, NULL);
+                    mpj *again = mb_json_parse(engine, en, NULL);
                     if (again) {
-                        mbj_free(rootj);
+                        mpj_free(rootj);
                         rootj = again;
-                        block = mbj_get(rootj, SH_MB_BLOCK_KEY);
+                        block = mpj_get(rootj, SH_MB_BLOCK_KEY);
                     } else mb_error(out, "out of memory");
                     free(engine);
                 } else if (en == (size_t)-1) mb_error(out, "out of memory");
@@ -9473,20 +9186,20 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                 if (rooted && !from_unit && mb_cache_previous(root, out->id, &prev_built, out->prev_hash)) {
                     /* the folder's last manifest, as the file cache recorded it: not read again */
                 } else if (rooted) {
-                    mbj *previous = mb_read_manifest(root, out->id);
-                    pt = mbj_get(previous, "built");
-                    if (pt && pt->t == MBJ_NUM && mb_plain_integer(pt->s, pt->n) && pt->s[0] != '-')
-                        prev_built = _strtoi64(pt->s, NULL, 10);
-                    pt = mbj_get(previous, "build");
-                    if (mb_is_hex64(pt)) memcpy(out->prev_hash, pt->s, SH_MB_HASH_HEX + 1);
+                    mpj *previous = mb_read_manifest(root, out->id);
+                    pt = mpj_get(previous, "built");
+                    if (pt && pt->type == MPJ_NUM && mpj_is_plain_int(pt->text, pt->len) && pt->text[0] != '-')
+                        prev_built = _strtoi64(pt->text, NULL, 10);
+                    pt = mpj_get(previous, "build");
+                    if (mb_is_hex64(pt)) memcpy(out->prev_hash, pt->text, SH_MB_HASH_HEX + 1);
                     if (!mb_units_of_read(out, previous)) mb_error(out, "the stored unit list is invalid");
-                    mbj_free(previous);
+                    mpj_free(previous);
                 }
             }
         }
         free(cause);
     }
-    mbj_free(rootj);
+    mpj_free(rootj);
     free(desc_mod);
     free(desc_pkg);
     out->built = prev_built;
@@ -9876,11 +9589,11 @@ static wchar_t *mb_record_path(const char *mods_root)
  * scanner) is waited for, up to a second. */
 /* `why` holds a short phrase of its own (no name): MB_REC_WHY bytes. */
 #define MB_REC_WHY 96
-static mbj *mb_record_read(const wchar_t *path, int *state, char why[MB_REC_WHY])
+static mpj *mb_record_read(const wchar_t *path, int *state, char why[MB_REC_WHY])
 {
     unsigned char *text = NULL;
     size_t len = 0;
-    mbj *root;
+    mpj *root;
     DWORD err = 0;
     int attempt;
     *state = 0;
@@ -9900,9 +9613,9 @@ static mbj *mb_record_read(const wchar_t *path, int *state, char why[MB_REC_WHY]
         else _snprintf_s(why, MB_REC_WHY, _TRUNCATE, "Windows error %lu", err);
         return NULL;
     }
-    root = mbj_parse((const char *)text, len, NULL);
+    root = mb_json_parse((const char *)text, len, NULL);
     free(text);
-    if (!root || root->t != MBJ_OBJ) { mbj_free(root); *state = -2; return NULL; }
+    if (!root || root->type != MPJ_OBJ) { mpj_free(root); *state = -2; return NULL; }
     *state = 1;
     return root;
 }
@@ -9971,8 +9684,8 @@ static int mb_rec_failed_at(unsigned long long key)
 int sh_mb_record_get(const char *mods_root, const char *section, char **json_out)
 {
     wchar_t *path = mb_record_path(mods_root);
-    mbj *root;
-    const mbj *v;
+    mpj *root;
+    const mpj *v;
     mb_buf o = {0};
     int state, r = 0, at;
     char why[MB_REC_WHY] = "";
@@ -9994,28 +9707,27 @@ int sh_mb_record_get(const char *mods_root, const char *section, char **json_out
     sh_mb_record_unlock();
     free(path);
     if (state < 0) return -1;
-    v = root ? mbj_get(root, section) : NULL;
-    if (v && mbj_canon(v, &o, NULL) && !o.oom) {
+    v = root ? mpj_get(root, section) : NULL;
+    if (v && mb_json_canon(v, &o, NULL) && !o.oom) {
         r = 1;
         if (json_out) { *json_out = o.p; o.p = NULL; }
     }
     free(o.p);
-    mbj_free(root);
+    mpj_free(root);
     return r;
 }
 
 int sh_mb_record_put(const char *mods_root, const char *section, const char *json)
 {
     wchar_t *path = mb_record_path(mods_root), *dir;
-    mbj *root, *value = NULL;
+    mpj *root, *value = NULL;
     mb_buf o = {0};
     char *pretty = NULL;
-    size_t i;
-    int state, placed = 0, ok = 0;
+    int i, state, placed = 0, ok = 0;
     char why[MB_REC_WHY] = "", *name;
     if (!path || !section || !section[0] || !strcmp(section, "format")) { free(path); return 0; }
-    if (json && !(value = mbj_parse(json, strlen(json), NULL))) { free(path); return 0; }
-    if (!(name = mb_record_name(path))) { mbj_free(value); free(path); return 0; }
+    if (json && !(value = mb_json_parse(json, strlen(json), NULL))) { free(path); return 0; }
+    if (!(name = mb_record_name(path))) { mpj_free(value); free(path); return 0; }
     sh_mb_record_lock(mods_root);
     if (mb_rec_failed_at(mb_rec_key(mods_root, section)) >= 0) {
         /* The caller's text was built from a failed read: writing it would
@@ -10024,7 +9736,7 @@ int sh_mb_record_put(const char *mods_root, const char *section, const char *jso
                    "drop what it holds; it is written once it reads again", section, name);
         if (!g_rec_why) mb_rec_why(name, "it could not be read a moment ago");
         sh_mb_record_unlock();
-        mbj_free(value);
+        mpj_free(value);
         free(path);
         free(name);
         return 0;
@@ -10035,7 +9747,7 @@ int sh_mb_record_put(const char *mods_root, const char *section, const char *jso
                    why);
         mb_rec_why(name, why);
         sh_mb_record_unlock();
-        mbj_free(value);
+        mpj_free(value);
         free(path);
         free(name);
         return 0;
@@ -10065,31 +9777,31 @@ int sh_mb_record_put(const char *mods_root, const char *section, const char *jso
         free(aside);
         if (!moved) {
             sh_mb_record_unlock();
-            mbj_free(value);
+            mpj_free(value);
             free(path);
             free(name);
             return 0;
         }
     }
     mb_puts(&o, "{\"format\":1");
-    for (i = 0; root && i < root->count; i++) {
-        const mbj *v = root->items[i];
-        if (root->klen[i] == 6 && memcmp(root->keys[i], "format", 6) == 0) continue;
-        if (root->klen[i] == strlen(section) && memcmp(root->keys[i], section, root->klen[i]) == 0) {
+    for (i = 0; root && i < root->n; i++) {
+        const mpj *v = root->items[i];
+        if (root->klens[i] == 6 && memcmp(root->keys[i], "format", 6) == 0) continue;
+        if (root->klens[i] == strlen(section) && memcmp(root->keys[i], section, root->klens[i]) == 0) {
             placed = 1;
             if (!value) continue;
             v = value;
         }
         mb_put(&o, ",", 1);
-        mb_put_jstr(&o, root->keys[i], root->klen[i]);
+        mb_put_jstr(&o, root->keys[i], root->klens[i]);
         mb_put(&o, ":", 1);
-        if (!mbj_canon(v, &o, NULL)) o.oom = 1;
+        if (!mb_json_canon(v, &o, NULL)) o.oom = 1;
     }
     if (!placed && value) {
         mb_put(&o, ",", 1);
         mb_put_jcstr(&o, section);
         mb_put(&o, ":", 1);
-        if (!mbj_canon(value, &o, NULL)) o.oom = 1;
+        if (!mb_json_canon(value, &o, NULL)) o.oom = 1;
     }
     mb_put(&o, "}", 1);
     if (!o.oom) pretty = mb_pretty(o.p, o.n);
@@ -10115,8 +9827,8 @@ int sh_mb_record_put(const char *mods_root, const char *section, const char *jso
     sh_mb_record_unlock();
     free(pretty);
     free(o.p);
-    mbj_free(root);
-    mbj_free(value);
+    mpj_free(root);
+    mpj_free(value);
     free(path);
     free(name);
     return ok;

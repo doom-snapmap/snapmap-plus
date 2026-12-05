@@ -19,7 +19,7 @@
 #include "editor_frame.h"
 #include "apply_engine.h"
 #include "modstock.h"
-#include "modui.h"
+#include "modscope.h"
 #include "clip_events.h"
 #include "attach_tags.h"
 #include "sync_clock.h"
@@ -128,7 +128,7 @@ static void mc_rescan(const char *why)
         (void)sh_modserve_refresh_after_rescan(&rf);
         sh_printf("sh_mods: refresh: %s\n", rf.note);
     }
-    sh_modui_note_changed();   /* an open Mods tab gets a fresh document (the window's pushed refresh) */
+    sh_modscope_note_changed();   /* an open Mods tab gets a fresh document (the window's pushed refresh) */
 }
 
 /* 1 when `folder` is inside the store root (a bundle the index will read). */
@@ -638,7 +638,7 @@ void h_sh_mods(idCmdArgs *a)
         const char *argv[8];
         int argc = 0, i, n = cmd_argc(a);
         for (i = 1; i < n && argc < 8; i++) if (cmd_argv(a, i)) argv[argc++] = cmd_argv(a, i);
-        if (sh_modui_command(argc, argv, mc_doctor_line, NULL) < 0)
+        if (sh_modscope_command(argc, argv, mc_doctor_line, NULL) < 0)
             mc_line("MODS: %s: refused (not on the game's main thread)", verb);
         return;
     }
@@ -663,7 +663,7 @@ void h_sh_mods(idCmdArgs *a)
         const char *flag = cmd_argv(a, 2);
         int verify = flag && !_stricmp(flag, "verify");
         if (flag && flag[0] && !verify) { sh_printf("usage: sh_mods doctor [verify]\n"); return; }
-        if (sh_modui_doctor(verify, mc_doctor_line, NULL) < 0)
+        if (sh_modscope_doctor(verify, mc_doctor_line, NULL) < 0)
             mc_line("MODS: doctor: refused (not on the game's main thread, or out of memory)");
         return;
     }

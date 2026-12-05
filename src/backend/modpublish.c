@@ -1329,26 +1329,11 @@ static void mp_link_record(const char *item, const char *cloud, const char *loca
     mpj_free(doc);
 }
 
-/* Remove member `key` of the object `obj`: 1 when it was there. */
-static int mp_obj_drop(mpj *obj, const char *key)
-{
-    for (int i = 0; obj && obj->type == MPJ_OBJ && i < obj->n; i++) {
-        if (!obj->keys[i] || strcmp(obj->keys[i], key)) continue;
-        mpj_free(obj->items[i]);
-        free(obj->keys[i]);
-        memmove(&obj->items[i], &obj->items[i + 1], (size_t)(obj->n - i - 1) * sizeof(*obj->items));
-        memmove(&obj->keys[i], &obj->keys[i + 1], (size_t)(obj->n - i - 1) * sizeof(*obj->keys));
-        obj->n--;
-        return 1;
-    }
-    return 0;
-}
-
 static void mp_link_forget(const char *item)
 {
     mpj *doc;
     if (!mp_link_id(item) || !(doc = mp_links_load())) return;
-    if (mp_obj_drop(mpj_get(doc, "links"), item)) (void)mp_links_save(doc);
+    if (mpj_drop(mpj_get(doc, "links"), item)) (void)mp_links_save(doc);
     mpj_free(doc);
 }
 
@@ -1460,7 +1445,7 @@ static void mp_links_settled(const mp_check *check)
     int changed = 0;
     if (!doc) return;
     links = mpj_get(doc, "links");
-    for (int i = 0; i < check->count; i++) changed |= mp_obj_drop(mpj_get(links, check->items[i]), MP_LINK_DELETED);
+    for (int i = 0; i < check->count; i++) changed |= mpj_drop(mpj_get(links, check->items[i]), MP_LINK_DELETED);
     if (changed && !mp_links_save(doc))
         mp_logf("MODS: delete: the settled check for '%s' could not be written; it is asked again at the next delete",
                 check->cloud);
@@ -1504,7 +1489,7 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
         if (!same && !(mark && mark->type == MPJ_STR && mp_link_id(mark->text))) continue;
         if (same) found++;
         if (!modclaim_known(item)) {   /* released already */
-            marked |= mp_obj_drop(link, MP_LINK_DELETED);
+            marked |= mpj_drop(link, MP_LINK_DELETED);
             continue;
         }
         if (same) {
@@ -2065,7 +2050,7 @@ void sh_modpublish_test_set_cache_root(const char *root)
 #include "engine_dialog.h"
 #include "modpublished.h"   /* sh_modpublished_notice: the one notice queue */
 #include "rawmap.h"
-#include "modui.h"
+#include "modscope.h"
 #include "editor_frame.h"   /* the slot read the cloud save makes */
 
 #define ENG_EDITOR_IN_SESSION 0x8       /* byte: nonzero inside an editor session */
@@ -2279,7 +2264,7 @@ static void eng_busy(void *c, void *editor, const char *text)
 static int eng_placed_names(void *c, char ***names, size_t *count)
 {
     (void)c;
-    return sh_modui_placed_names(names, count);
+    return sh_modscope_placed_names(names, count);
 }
 
 /* The editor toast PublishFail itself uses, with our text under the engine's
@@ -2490,7 +2475,7 @@ static int eng_account_name(void *c, char *out, size_t cap)
     return ok;
 }
 
-static void eng_key_made(void *c) { (void)c; sh_modui_note_changed(); }
+static void eng_key_made(void *c) { (void)c; sh_modscope_note_changed(); }
 
 /* The Snapmap+ window (snapmap_plus_ui_webview.cpp, class SnapmapPlusStudioWebView) of this process, shown and not
  * minimized. */
@@ -3059,7 +3044,7 @@ int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t
     sh_modmanifest_set_notice(sh_modpublished_notice);   /* the version rule's notice */
     sh_modmanifest_set_carries(sh_modserve_root_carries);
     sh_cache_set_held(modclaim_held);   /* the sweep keeps what this computer's published maps claim */
-    sh_modui_set_key(modclaim_key_action, modclaim_key_status_json);   /* Settings: the key's backup and restore */
+    sh_modscope_set_key(modclaim_key_action, modclaim_key_status_json);   /* Settings: the key's backup and restore */
     /* The upload question at FINISH, the only shape: the gate call is relayed now; without it no map with mods is
      * published */
     eng_bind_finish(results, count, module_base);

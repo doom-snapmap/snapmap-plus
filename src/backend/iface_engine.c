@@ -37,6 +37,7 @@
 #include "module_prefab.h"
 #include "timeline_tile.h"
 #include "budget_table.h"
+#include "modscope.h"
 #include "modui.h"
 #include "commands.h"
 #include "process_heap_scope.h"
@@ -1349,7 +1350,7 @@ static const void *ie_mods_placement_revision(unsigned long *revision)
     return sh_apply_engine_edit_revision(revision) ? sh_editor_committed_map(editor_session()) : NULL;
 }
 
-static int ie_mods_placed_names(sh_modui_name_fn emit, void *context)
+static int ie_mods_placed_names(sh_modscope_name_fn emit, void *context)
 {
     return sh_editor_placed_names(editor_session(), emit, context);
 }
@@ -1410,7 +1411,7 @@ static int ie_mods_edit_id(char *out, size_t cap)
     return out[0] != 0;
 }
 
-static int ie_mods_map_info(sh_modui_map_info *out)
+static int ie_mods_map_info(sh_modscope_map_info *out)
 {
     uint8_t *edit = (uint8_t *)ie_mods_edit();
     void *screen = NULL;
@@ -1577,7 +1578,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.prefab_watch           = slot_prefab_watch;
     {
         /* The Mods tab: the store, the serving index and the open map's names. */
-        sh_modui_engine mods;
+        sh_modscope_engine mods;
         memset(&mods, 0, sizeof mods);
         if (module_base) g_mods_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
         mods.on_main_thread = g_mods_main_thread_at ? ie_mods_on_main : NULL;
@@ -1594,7 +1595,8 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
         mods.toast           = ie_mods_toast;
         mods.print           = ie_mods_print;
         mods.map_left        = ie_mods_map_left;
-        sh_modui_bind(&mods);
+        sh_modscope_bind(&mods);
+        sh_modui_attach();
         /* The rawmap save's "share the .zip" line and toast. */
         sh_rawmap_set_notify(ie_mods_toast, ie_mods_print);
         sh_rawmap_set_edit_id_reader(ie_mods_edit_id);

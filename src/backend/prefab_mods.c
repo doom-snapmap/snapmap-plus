@@ -12,7 +12,7 @@
 #include "modpublished.h"
 #include "modexport.h"
 #include "modcache.h"
-#include "modui.h"
+#include "modscope.h"
 #include "modserve.h"
 #include "modsalt.h"
 #include "modlibrary.h"
@@ -223,21 +223,6 @@ int sh_prefab_mods_view_rows(const char *view, size_t len, sh_modmanifest_list *
     return pm_view_rows(view, len, out, 0);
 }
 
-static void pm_obj_remove(mpj *obj, const char *key)
-{
-    int i;
-    if (!obj || obj->type != MPJ_OBJ) return;
-    for (i = 0; i < obj->n; i++) {
-        if (strcmp(obj->keys[i], key)) continue;
-        mpj_free(obj->items[i]);
-        free(obj->keys[i]);
-        memmove(&obj->items[i], &obj->items[i + 1], sizeof(obj->items[0]) * (size_t)(obj->n - i - 1));
-        memmove(&obj->keys[i], &obj->keys[i + 1], sizeof(obj->keys[0]) * (size_t)(obj->n - i - 1));
-        obj->n--;
-        return;
-    }
-}
-
 char *sh_prefab_mods_view_set(const char *view, size_t len, const sh_modmanifest_list *rows, size_t *out_len)
 {
     static const char FRESH[] = "{\"desc\":\"\",\"tags\":[]}";
@@ -248,7 +233,7 @@ char *sh_prefab_mods_view_set(const char *view, size_t len, const sh_modmanifest
     if (!view || !len) { view = FRESH; len = sizeof FRESH - 1; }
     root = mpj_parse(view, len);
     if (!root || root->type != MPJ_OBJ) { mpj_free(root); return NULL; }
-    if (!rows || !rows->count) pm_obj_remove(root, SH_PREFAB_MODS_KEY);
+    if (!rows || !rows->count) (void)mpj_drop(root, SH_PREFAB_MODS_KEY);
     else {
         arr = mpj_new(MPJ_ARR);
         if (!arr) { mpj_free(root); return NULL; }
@@ -995,7 +980,7 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
         if (!pm_palette(text, len, &use, all, cause)) { r = -1; goto done; }
         for (i = 0; i < use.count && r > 0; i++) if (sh_modmanifest_current_add_row(&use.rows[i]) < 0) r = -1;
         if (r > 0) {
-            (void)sh_modui_scope_refresh("prefab");
+            (void)sh_modscope_refresh("prefab");
             pm_logf("PREFABS: %u row(s) of the prefab's own content joined the map", (unsigned)use.count);
         } else {
             (void)sh_modserve_prefab_files(NULL, 0);
@@ -1791,7 +1776,7 @@ static int eng_use_map(const sh_modmanifest_row *row, char **note)
     const char *key = row->salt;
     memset(&ref, 0, sizeof ref);
     if (sh_modserve_row_build(row, &ref) && ref.folder && ref.folder[0]) key = ref.folder;
-    (void)sh_modui_run(SH_MODS_ACT_MAP_ADD, key);
+    (void)sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, key);
     sh_modserve_bundle_ref_free(&ref);
     if (eng_listed(row)) return 1;
     pm_msg(note, "select it in the Mods tab and choose Use in this map");
@@ -1820,7 +1805,7 @@ static int eng_call_main(int (*fn)(void *), void *ctx)
 static int eng_refresh_main(void *ctx)
 {
     (void)ctx;
-    return sh_modui_run(SH_MODS_ACT_RESCAN, "") >= 0;
+    return sh_modscope_run_action(SH_MODS_ACT_RESCAN, "") >= 0;
 }
 static int eng_refresh(void) { return eng_call_main(eng_refresh_main, NULL); }
 

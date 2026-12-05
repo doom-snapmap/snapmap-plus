@@ -13,7 +13,7 @@
 #include "modpublished.h"
 #include "modcache.h"
 #include "modunit.h"     /* sh_unit_root_is_object: which of a row's roots the map places */
-#include "modui.h"
+#include "modscope.h"
 #include "plain_reason.h"
 #include "modmanifest.h"
 #include "modserve.h"
@@ -738,8 +738,8 @@ static int pub_refuse_scripts(int hook, void *owner, const sh_modmanifest_list *
     if (owner && g_ops.hold_ui) g_ops.hold_ui(g_ops.context, hook, owner);
     if (owner && g_ops.drop_ui) g_ops.drop_ui(g_ops.context, hook, owner);
     pub_launch_refused(hook);
-    pub_print(SH_MODUI_SCRIPTS_OFF);
-    pub_notice(SH_MODUI_SCRIPTS_OFF);
+    pub_print(SH_MODSCOPE_SCRIPTS_OFF);
+    pub_notice(SH_MODSCOPE_SCRIPTS_OFF);
     return 1;
 }
 
@@ -1330,8 +1330,8 @@ static void pub_finish(void)
     free(cause);
     /* The player turned off "Play maps whose mods include scripts": content that arrived with scripts is not played. */
     if (pub_scripts_off(h->hook, &h->rows)) {
-        pub_print(SH_MODUI_SCRIPTS_OFF);
-        pub_drop(SH_MODUI_SCRIPTS_OFF, "the map's mods include scripts and the player turned scripts off");
+        pub_print(SH_MODSCOPE_SCRIPTS_OFF);
+        pub_drop(SH_MODSCOPE_SCRIPTS_OFF, "the map's mods include scripts and the player turned scripts off");
         return;
     }
     pub_resume(h->missing_count);
@@ -1881,7 +1881,7 @@ const char *sh_modpub_test_notice(void) { return g_notice ? g_notice : ""; }
 #include "../fault_shield/recovery.h"   /* shield_note_refused_load: a map the editor cannot open is sound */
 #include "modserve.h"
 #include "modlibrary.h"
-#include "modui.h"      /* sh_modui_scope_launch: a hub launch's listing */
+#include "modscope.h"      /* sh_modscope_launch: a hub launch's listing */
 #include "process_heap_scope.h"
 #include "rawmap.h"     /* sh_rawmap_reopen_after_mods: a rawmap hold's resume */
 #include "commands.h"   /* sh_printf: the rawmap refusal's console line */
@@ -2031,8 +2031,8 @@ static int eng_can_ask(void *c) { (void)c; return sh_engine_dialog_can_ask(); }
 
 /* 1 while the editor shows a map, as the Mods tab's tick reads it (its screen over its edit: modui.h map_info), 0 not,
  * -1 unknown. The edit and the session byte alone are not enough: both outlive the editor. */
-static int eng_editor_open(void *c) { (void)c; return sh_modui_editor_shows_map(); }
-static int eng_busy(void *c) { (void)c; return sh_modui_game_busy(); }
+static int eng_editor_open(void *c) { (void)c; return sh_modscope_editor_shows_map(); }
+static int eng_busy(void *c) { (void)c; return sh_modscope_game_busy(); }
 
 /* idMenuManager_Shell: the current screen +0x8, the next +0xC, the shell state +0x910 (SHELL_SCREEN, SHELL_STATE;
  * the same on both renderers). One token for a settled screen, -1 while it moves, 0 unknown. */
@@ -2297,7 +2297,7 @@ static int eng_cold_read(void *manager, const char *id, const char *revision)
 static void eng_scope_play(const char *why)
 {
     __try {
-        (void)sh_modui_scope_launch(why);
+        (void)sh_modscope_launch(why);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("MODS: the launch's serving mode change faulted; the launch continues");
     }
@@ -2374,7 +2374,7 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
 
 static void eng_print(void *c, const char *line) { (void)c; if (line) sh_printf("%s\n", line); }
 
-static int eng_scripted_maps_allowed(void *c) { (void)c; return sh_modui_scripted_maps_allowed(); }
+static int eng_scripted_maps_allowed(void *c) { (void)c; return sh_modscope_scripted_maps_allowed(); }
 
 /* Count the scripts in the pinned compositions when scripts are turned off. */
 static unsigned eng_served_scripts(void *c, const sh_modmanifest_list *rows)
@@ -2408,7 +2408,7 @@ static void eng_launch_refused(void *c, int hook)
 {
     (void)c;
     __try {
-        (void)sh_modui_scope_launch_refused(pub_hook_name(hook));
+        (void)sh_modscope_launch_refused(pub_hook_name(hook));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("MODS: the refused launch's scope clear faulted");
     }

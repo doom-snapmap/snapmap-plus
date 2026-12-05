@@ -15,7 +15,7 @@
 #include "modpublished.h"
 #include "modlobby.h"
 #include "modpublish.h"
-#include "modui.h"
+#include "modscope.h"
 #include "typeinfo.h"
 #include "ui_bridge.h"
 #include "iface_engine.h"
@@ -1366,7 +1366,7 @@ static int ae_run_item(int kind, int id, const char *text)
         int pr = ae_mkcmd_instantiate(text);
         g_place_reason = pr == AE_PASTE_ARMED ? "" : (g_place_why ? g_place_why : "");
         InterlockedExchange(&g_place_decided, pr);
-        if (pr != AE_PASTE_ARMED) sh_modui_prefab_finished();
+        if (pr != AE_PASTE_ARMED) sh_modscope_prefab_finished();
         if (pr == AE_PASTE_ARMED) {
             g_paste_finishing = 1;
             g_nav_place_tick = GetTickCount64();
@@ -3303,7 +3303,7 @@ void sh_apply_prefab_poll_play(void)
         (void)sh_apply_engine_place_watch(NULL, NULL, NULL);
         if (!InterlockedCompareExchange(&g_paste_watch, 0, 0)) {
             g_paste_finishing = 0;
-            sh_modui_prefab_finished();
+            sh_modscope_prefab_finished();
         }
     }
     ae_nav_refresh_poll();
@@ -3316,7 +3316,7 @@ void sh_apply_prefab_poll_play(void)
     sh_rawmap_poll_main();  /* a rawmap save's "share the .zip" toast and console line */
     /* Mods: an uninstalled mod the open map needs again (Ctrl+Z, a load, a
      * save): the owed refresh and its toast, and the undo watch. */
-    if (sh_modui_poll_due()) (void)ae_main_call_invoke(sh_modui_poll_main, NULL);
+    if (sh_modscope_poll_due()) (void)ae_main_call_invoke(sh_modscope_poll_main, NULL);
     if (!g_doom_base) return;
 
 

@@ -31,6 +31,7 @@
 #include "overrides_baked.h"
 #include "direct_actor.h"
 #include "config_json.h"
+#include "mp_json.h"
 #include "backend_log.h"
 #include "text.h"
 #include "script/script_node.h"   /* a scripted mod's Script node row (ms_script_node_row) */
@@ -489,78 +490,8 @@ static int ms_valid_rel(const char *p)
     return 1;
 }
 
-/* ------------------------------------------------------------------ JSON reader
- * The document has passed sh_json_validate, so the reader only walks. */
-
-typedef struct ms_json { const char *p, *e; } ms_json;
-
-static const char *ms_jws(const char *p, const char *e)
-{
-    while (p < e && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
-    return p;
-}
-
-static const char *ms_jskip_string(const char *p, const char *e)
-{
-    for (++p; p < e && *p != '"'; ++p) if (*p == '\\') ++p;
-    return p < e ? p + 1 : e;
-}
-
-static const char *ms_jskip(const char *p, const char *e)
-{
-    int depth = 0;
-    p = ms_jws(p, e);
-    if (p >= e) return e;
-    if (*p == '"') return ms_jskip_string(p, e);
-    if (*p != '{' && *p != '[') {
-        while (p < e && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' &&
-               *p != '\n' && *p != '\r') ++p;
-        return p;
-    }
-    while (p < e) {
-        if (*p == '"') { p = ms_jskip_string(p, e); continue; }
-        if (*p == '{' || *p == '[') ++depth;
-        else if ((*p == '}' || *p == ']') && --depth == 0) return p + 1;
-        ++p;
-    }
-    return e;
-}
-
-/* Enter the container at c->p ('{' or '['). */
-static int ms_jenter(ms_json *c, char open)
-{
-    c->p = ms_jws(c->p, c->e);
-    if (c->p >= c->e || *c->p != open) return 0;
-    ++c->p;
-    return 1;
-}
-
-/* Advance to the next element; 0 at the container's end (consumed). */
-static int ms_jnext(ms_json *c, char close)
-{
-    c->p = ms_jws(c->p, c->e);
-    if (c->p < c->e && *c->p == ',') c->p = ms_jws(c->p + 1, c->e);
-    if (c->p >= c->e) return 0;
-    if (*c->p == close) { ++c->p; return 0; }
-    return 1;
-}
-
-/* Read an object member: the decoded key into `key` and the value span. */
-static int ms_jmember(ms_json *c, char *key, size_t cap, const char **v, const char **ve)
-{
-    const char *ks = c->p, *ke;
-    size_t n = 0;
-    if (*ks != '"') return 0;
-    ke = ms_jskip_string(ks, c->e);
-    if (!sh_json_decode_string(ks, (size_t)(ke - ks), key, cap, &n) || n >= cap) key[0] = 0;
-    c->p = ms_jws(ke, c->e);
-    if (c->p >= c->e || *c->p != ':') return 0;
-    c->p = ms_jws(c->p + 1, c->e);
-    *v = c->p;
-    *ve = ms_jskip(c->p, c->e);
-    c->p = *ve;
-    return 1;
-}
+/* ------------------------------------------------------------------ JSON string into arena
+ * The document has passed sh_json_validate, so the shared mp_json.h cursor only walks. */
 
 /* A JSON string value decoded into the arena; NULL when it is not a string, holds a NUL or is longer than `max`
  * (MS_ANY_SIZE: any length). */
@@ -570,21 +501,9 @@ static char *ms_jstr(ms_index *x, const char *v, const char *ve, size_t max)
     char *out;
     if (v >= ve || *v != '"' || (max != MS_ANY_SIZE && cap > max + 3)) return NULL;
     out = (char *)ms_alloc(x, cap);
-    if (!out || !sh_json_decode_string(v, (size_t)(ve - v), out, cap, &n) || n >= cap || strlen(out) != n)
+    if (!out || !mpj_decode_str(v, (size_t)(ve - v), out, cap, &n) || n >= cap || strlen(out) != n)
         return NULL;
     return out;
-}
-
-static int ms_jnum(const char *v, const char *ve, double *out)
-{
-    char buf[64];
-    size_t n = (size_t)(ve - v);
-    char *end;
-    if (!n || n >= sizeof buf || !((*v >= '0' && *v <= '9') || *v == '-')) return 0;
-    memcpy(buf, v, n);
-    buf[n] = 0;
-    *out = strtod(buf, &end);
-    return end == buf + n;
 }
 
 /* "<type>\x01<name>" lower-cased, the provides key, in the arena; NULL when
@@ -712,7 +631,7 @@ static int ms_rank(const char *type)
 static int ms_str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /* One entry of the product block's "files" (pointer 0) or "stock" (pointer 1). */
-static void ms_parse_file(ms_index *x, ms_bundle *b, ms_json *c, char **shadows, int nshadows, int pointer)
+static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shadows, int nshadows, int pointer)
 {
     char key[64];
     const char *v, *ve;
@@ -721,42 +640,42 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, ms_json *c, char **shadows,
     double size = -1;
     int need_first = x->nneeds, need_count = 0;
     ms_file *f;
-    if (!ms_jenter(c, '{')) { ms_fail(b, MS_DAMAGED, "its file list"); return; }
-    while (ms_jnext(c, '}')) {
-        if (!ms_jmember(c, key, sizeof key, &v, &ve)) { ms_fail(b, MS_DAMAGED, "its file list"); return; }
+    if (!mpj_enter(c, '{')) { ms_fail(b, MS_DAMAGED, "its file list"); return; }
+    while (mpj_next(c, '}')) {
+        if (!mpj_member(c, key, sizeof key, &v, &ve)) { ms_fail(b, MS_DAMAGED, "its file list"); return; }
         if (!strcmp(key, "path")) path = ms_jstr(x, v, ve, MS_ANY_SIZE);
         else if (!strcmp(key, "sha256")) blob = ms_jstr(x, v, ve, 64);
         else if (pointer && !strcmp(key, "source")) stock = ms_jstr(x, v, ve, MS_ANY_SIZE);
         else if (!strcmp(key, "stock")) {
             /* A stock pointer (modbundle.h): installed content, no blob, no size. */
-            ms_json p = { v, ve };
+            mpj_cursor p = { v, ve };
             stock = "";
-            if (ms_jenter(&p, '{')) while (ms_jnext(&p, '}')) {
+            if (mpj_enter(&p, '{')) while (mpj_next(&p, '}')) {
                 const char *pv, *pve;
-                if (!ms_jmember(&p, key, sizeof key, &pv, &pve)) break;
+                if (!mpj_member(&p, key, sizeof key, &pv, &pve)) break;
                 if (!strcmp(key, "source")) stock = ms_jstr(x, pv, pve, MS_ANY_SIZE);
                 else if (!strcmp(key, "sha256")) blob = ms_jstr(x, pv, pve, 64);
             }
         }
         else if (!strcmp(key, "request")) request = ms_jstr(x, v, ve, MS_ANY_SIZE);
-        else if (!strcmp(key, "size")) { if (!ms_jnum(v, ve, &size)) size = -1; }
+        else if (!strcmp(key, "size")) { if (!mpj_parse_num(v, ve, &size)) size = -1; }
         else if (!strcmp(key, "provides")) {
-            ms_json p = { v, ve };
-            if (ms_jenter(&p, '{')) while (ms_jnext(&p, '}')) {
+            mpj_cursor p = { v, ve };
+            if (mpj_enter(&p, '{')) while (mpj_next(&p, '}')) {
                 const char *pv, *pve;
-                if (!ms_jmember(&p, key, sizeof key, &pv, &pve)) break;
+                if (!mpj_member(&p, key, sizeof key, &pv, &pve)) break;
                 if (!strcmp(key, "type")) ptype = ms_jstr(x, pv, pve, 63);
                 else if (!strcmp(key, "name")) pname = ms_jstr(x, pv, pve, MS_ANY_SIZE);
             }
         } else if (!strcmp(key, "needs")) {
-            ms_json a = { v, ve };
-            if (ms_jenter(&a, '[')) while (ms_jnext(&a, ']')) {
-                ms_json o = { a.p, ms_jskip(a.p, a.e) };
+            mpj_cursor a = { v, ve };
+            if (mpj_enter(&a, '[')) while (mpj_next(&a, ']')) {
+                mpj_cursor o = { a.p, mpj_skip_value(a.p, a.e) };
                 char *nt = NULL, *nn = NULL;
                 a.p = o.e;
-                if (ms_jenter(&o, '{')) while (ms_jnext(&o, '}')) {
+                if (mpj_enter(&o, '{')) while (mpj_next(&o, '}')) {
                     const char *nv, *nve;
-                    if (!ms_jmember(&o, key, sizeof key, &nv, &nve)) break;
+                    if (!mpj_member(&o, key, sizeof key, &nv, &nve)) break;
                     if (!strcmp(key, "type")) nt = ms_jstr(x, nv, nve, 63);
                     else if (!strcmp(key, "name")) nn = ms_jstr(x, nv, nve, MS_ANY_SIZE);
                 }
@@ -898,7 +817,7 @@ static void ms_parse_requirements(ms_index *x, ms_bundle *b, const char *v, cons
     char *cause = NULL, *key;
     size_t key_cap;
     char *canon = sh_mb_requirements_canonical(v, (size_t)(ve - v), &cause);
-    ms_json o;
+    mpj_cursor o;
     const char *mv, *mve;
     if (!canon) {
         ms_fail(b, "%s", cause ? cause : "requirements could not be read (out of memory)");
@@ -914,48 +833,48 @@ static void ms_parse_requirements(ms_index *x, ms_bundle *b, const char *v, cons
     if (!key) { ms_fail(b, "out of memory"); return; }
     o.p = b->req_text;
     o.e = b->req_text + strlen(b->req_text);
-    if (!ms_jenter(&o, '{')) { ms_fail(b, "requirements could not be read"); return; }
-    while (!b->cause && ms_jnext(&o, '}')) {
-        ms_json c;
-        if (!ms_jmember(&o, key, key_cap, &mv, &mve)) { ms_fail(b, "requirements could not be read"); return; }
+    if (!mpj_enter(&o, '{')) { ms_fail(b, "requirements could not be read"); return; }
+    while (!b->cause && mpj_next(&o, '}')) {
+        mpj_cursor c;
+        if (!mpj_member(&o, key, key_cap, &mv, &mve)) { ms_fail(b, "requirements could not be read"); return; }
         c.p = mv;
         c.e = mve;
         if (!strcmp(key, "cvars")) {
             int n = 0;
-            ms_json k = c;
-            if (ms_jenter(&k, '{')) while (ms_jnext(&k, '}')) {
-                if (!ms_jmember(&k, key, key_cap, &mv, &mve)) break;
+            mpj_cursor k = c;
+            if (mpj_enter(&k, '{')) while (mpj_next(&k, '}')) {
+                if (!mpj_member(&k, key, key_cap, &mv, &mve)) break;
                 n++;
             }
             if (!n) continue;
             b->req_cvars = (ms_req_cvar *)ms_alloc(x, sizeof(ms_req_cvar) * (size_t)n);
             if (!b->req_cvars) { ms_fail(b, "out of memory"); return; }
-            if (ms_jenter(&c, '{')) while (b->req_ncvars < n && ms_jnext(&c, '}')) {
+            if (mpj_enter(&c, '{')) while (b->req_ncvars < n && mpj_next(&c, '}')) {
                 ms_req_cvar *r = &b->req_cvars[b->req_ncvars];
-                if (!ms_jmember(&c, key, key_cap, &mv, &mve)) break;
+                if (!mpj_member(&c, key, key_cap, &mv, &mve)) break;
                 r->name = ms_strdup(x, key);
                 r->value = ms_jstr(x, mv, mve, MS_ANY_SIZE);
                 if (!r->name || !r->value) { ms_fail(b, "out of memory"); return; }
                 b->req_ncvars++;
             }
         } else if (!strcmp(key, "commands")) {
-            if (!ms_jenter(&c, '{')) continue;
-            while (ms_jnext(&c, '}')) {
+            if (!mpj_enter(&c, '{')) continue;
+            while (mpj_next(&c, '}')) {
                 const char **lines;
                 int *count, n = 0;
-                ms_json a, k;
-                if (!ms_jmember(&c, key, key_cap, &mv, &mve)) break;
+                mpj_cursor a, k;
+                if (!mpj_member(&c, key, key_cap, &mv, &mve)) break;
                 if (!strcmp(key, "activate")) { count = &b->req_nact; }
                 else if (!strcmp(key, "deactivate")) { count = &b->req_ndeact; }
                 else continue;
                 a.p = k.p = mv;
                 a.e = k.e = mve;
-                if (ms_jenter(&k, '[')) while (ms_jnext(&k, ']')) { k.p = ms_jskip(k.p, k.e); n++; }
+                if (mpj_enter(&k, '[')) while (mpj_next(&k, ']')) { k.p = mpj_skip_value(k.p, k.e); n++; }
                 if (!n) continue;
                 lines = (const char **)ms_alloc(x, sizeof(char *) * (size_t)n);
                 if (!lines) { ms_fail(b, "out of memory"); return; }
-                if (ms_jenter(&a, '[')) while (*count < n && ms_jnext(&a, ']')) {
-                    const char *sv = a.p, *se = ms_jskip(a.p, a.e);
+                if (mpj_enter(&a, '[')) while (*count < n && mpj_next(&a, ']')) {
+                    const char *sv = a.p, *se = mpj_skip_value(a.p, a.e);
                     a.p = se;
                     lines[*count] = ms_jstr(x, sv, se, MS_ANY_SIZE);
                     if (!lines[*count]) { ms_fail(b, "out of memory"); return; }
@@ -1027,7 +946,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     size_t len = 0, manifest_len = 0;
     sh_json_kind kind;
     sh_json_error err = { 0, NULL };
-    ms_json c;
+    mpj_cursor c;
     const char *v, *ve, *files_v = NULL, *files_e = NULL, *stock_v = NULL, *stock_e = NULL, *req_v = NULL, *req_e = NULL;
     const char *block_v = NULL, *block_e = NULL, *shadows_v = NULL, *shadows_e = NULL, *retired = NULL;
     const char *editor_member = NULL, *editor_end = NULL;
@@ -1071,10 +990,10 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     c.p = (const char *)text;
     c.e = c.p + len;
     if (len >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF) c.p += 3;
-    ms_jenter(&c, '{');
-    while (ms_jnext(&c, '}')) {
+    mpj_enter(&c, '{');
+    while (mpj_next(&c, '}')) {
         const char *ks = c.p;
-        if (!ms_jmember(&c, key, sizeof key, &v, &ve)) break;
+        if (!mpj_member(&c, key, sizeof key, &v, &ve)) break;
         for (k = 0; !retired && g_ms_retired[k]; ++k) if (!strcmp(key, g_ms_retired[k])) retired = g_ms_retired[k];
         if (!strcmp(key, "name")) name = ms_jstr(x, v, ve, MS_ANY_SIZE);
         else if (!strcmp(key, "requirements")) { req_v = v; req_e = ve; }
@@ -1085,11 +1004,11 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             /* Everything else is the author's, kept for the readers of
              * "extra" (strids.c, modhud.c, companions, scenes). */
             if (!strcmp(key, "hud") && v < ve && *v == '{') {
-                ms_json h = { v, ve };
+                mpj_cursor h = { v, ve };
                 char hk[64];
                 const char *hv, *hve;
-                if (ms_jenter(&h, '{')) while (ms_jnext(&h, '}')) {
-                    if (!ms_jmember(&h, hk, sizeof hk, &hv, &hve)) break;
+                if (mpj_enter(&h, '{')) while (mpj_next(&h, '}')) {
+                    if (!mpj_member(&h, hk, sizeof hk, &hv, &hve)) break;
                     if (!strcmp(hk, "schema") && !retired) retired = "hud.schema";
                 }
             }
@@ -1098,12 +1017,12 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         }
     }
     if (block_v) {
-        ms_json o = { block_v, block_e };
-        if (ms_jenter(&o, '{')) {
+        mpj_cursor o = { block_v, block_e };
+        if (mpj_enter(&o, '{')) {
             block_object = 1;
-            while (ms_jnext(&o, '}')) {
-                if (!ms_jmember(&o, key, sizeof key, &v, &ve)) break;
-                if (!strcmp(key, "format")) { if (!ms_jnum(v, ve, &format)) format = -1; }
+            while (mpj_next(&o, '}')) {
+                if (!mpj_member(&o, key, sizeof key, &v, &ve)) break;
+                if (!strcmp(key, "format")) { if (!mpj_parse_num(v, ve, &format)) format = -1; }
                 else if (!strcmp(key, "salt")) salt = ms_jstr(x, v, ve, 32);
             }
         }
@@ -1116,13 +1035,13 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         }
     }
     if (manifest) {
-        ms_json o = { manifest, manifest + manifest_len };
+        mpj_cursor o = { manifest, manifest + manifest_len };
         if (!sh_json_validate_ex(manifest, manifest_len, MS_JSON_DEPTH, &kind, &err) || kind != SH_JSON_OBJECT) {
             ms_fail(b, "The mod's build data is damaged. Press Refresh to build it again.");
-        } else if (ms_jenter(&o, '{')) {
-            while (ms_jnext(&o, '}')) {
-                if (!ms_jmember(&o, key, sizeof key, &v, &ve)) break;
-                if (!strcmp(key, "format")) { if (!ms_jnum(v, ve, &manifest_format)) manifest_format = -1; }
+        } else if (mpj_enter(&o, '{')) {
+            while (mpj_next(&o, '}')) {
+                if (!mpj_member(&o, key, sizeof key, &v, &ve)) break;
+                if (!strcmp(key, "format")) { if (!mpj_parse_num(v, ve, &manifest_format)) manifest_format = -1; }
                 else if (!strcmp(key, "salt")) manifest_salt = ms_jstr(x, v, ve, 32);
                 else if (!strcmp(key, "build")) b->hash = ms_jstr(x, v, ve, 64);
                 else if (!strcmp(key, "files")) { files_v = v; files_e = ve; }
@@ -1135,20 +1054,20 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                         state_cause = (char *)"The mod's build data is damaged. Press Refresh to build "
                                               "the mod again.";
                 }
-                else if (!strcmp(key, "built")) { if (!ms_jnum(v, ve, &built)) built = 0; }
+                else if (!strcmp(key, "built")) { if (!mpj_parse_num(v, ve, &built)) built = 0; }
                 else if (!strcmp(key, "registries") && v < ve && *v == '{') b->registries = ms_strndup(x, v, (size_t)(ve - v));
                 else if (!strcmp(key, "spelled")) b->spelled = ms_jstr(x, v, ve, 32);
                 else if (!strcmp(key, "units_of") && v < ve && *v == '[') {
                     /* a composition of units (modunit.h): the unit a miss is reported for is its first */
-                    ms_json a = { v, ve };
-                    if (ms_jenter(&a, '[') && ms_jnext(&a, ']')) b->unit = ms_jstr(x, a.p, ms_jskip(a.p, a.e), 64);
+                    mpj_cursor a = { v, ve };
+                    if (mpj_enter(&a, '[') && mpj_next(&a, ']')) b->unit = ms_jstr(x, a.p, mpj_skip_value(a.p, a.e), 64);
                 }
                 else if (!strcmp(key, "scripts") && v < ve && *v == '{') {
                     /* "node": true, a script registers an input: the mod gets its Script node row. */
-                    ms_json s = { v, ve };
+                    mpj_cursor s = { v, ve };
                     const char *sv, *sve;
-                    if (ms_jenter(&s, '{')) while (ms_jnext(&s, '}')) {
-                        if (!ms_jmember(&s, key, sizeof key, &sv, &sve)) break;
+                    if (mpj_enter(&s, '{')) while (mpj_next(&s, '}')) {
+                        if (!mpj_member(&s, key, sizeof key, &sv, &sve)) break;
                         if (!strcmp(key, "node") && sve - sv == 4 && !memcmp(sv, "true", 4)) script_node = 1;
                     }
                 }
@@ -1209,9 +1128,9 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     if (!b->id) b->id = "";
     if (!b->cause && !files_v && !stock_v) ms_fail(b, "The mod's build lists no files. Press Refresh to build it again.");
     if (shadows_v && !b->cause) {
-        ms_json a = { shadows_v, shadows_e };
-        if (ms_jenter(&a, '[')) while (ms_jnext(&a, ']')) {
-            const char *sv = a.p, *se = ms_jskip(a.p, a.e);
+        mpj_cursor a = { shadows_v, shadows_e };
+        if (mpj_enter(&a, '[')) while (mpj_next(&a, ']')) {
+            const char *sv = a.p, *se = mpj_skip_value(a.p, a.e);
             char *s = ms_jstr(x, sv, se, MS_ANY_SIZE);
             a.p = se;
             if (!s) continue;
@@ -1226,12 +1145,12 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         int pass;
         b->first_file = x->nfiles;
         for (pass = 0; pass < 2 && !b->cause; ++pass) {
-            ms_json a;
+            mpj_cursor a;
             a.p = pass ? stock_v : files_v;
             a.e = pass ? stock_e : files_e;
             if (!a.p) continue;
-            if (ms_jenter(&a, '[')) while (!b->cause && ms_jnext(&a, ']')) {
-                ms_json one = { a.p, ms_jskip(a.p, a.e) };
+            if (mpj_enter(&a, '[')) while (!b->cause && mpj_next(&a, ']')) {
+                mpj_cursor one = { a.p, mpj_skip_value(a.p, a.e) };
                 a.p = one.e;
                 ms_parse_file(x, b, &one, shadows, nshadows, pass);
             }
@@ -1337,11 +1256,11 @@ static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
         ms_text_put(&out, ins.p, ins.n);
         ms_text_put(&out, "}}}", 3);
     } else {
-        ms_json c = { e, e + strlen(e) };
+        mpj_cursor c = { e, e + strlen(e) };
         char key[64];
         const char *v, *ve, *sv = NULL, *sve = NULL;
-        if (ms_jenter(&c, '{')) while (ms_jnext(&c, '}')) {
-            if (!ms_jmember(&c, key, sizeof key, &v, &ve)) break;
+        if (mpj_enter(&c, '{')) while (mpj_next(&c, '}')) {
+            if (!mpj_member(&c, key, sizeof key, &v, &ve)) break;
             if (!strcmp(key, "strings")) { sv = v; sve = ve; }
         }
         if (!sv) {
@@ -1349,26 +1268,26 @@ static void ms_extra_add_string_pairs(ms_index *x, ms_bundle *b,
             while (close > e && close[-1] != '}') --close;
             if (close <= e) { free(ins.p); return; }
             at = close - 1;
-            pre = ms_jws(e + 1, at) < at ? ",\"strings\":{\"en\":{" : "\"strings\":{\"en\":{";
+            pre = mpj_ws(e + 1, at) < at ? ",\"strings\":{\"en\":{" : "\"strings\":{\"en\":{";
             post = "}}";
         } else if (*sv != '{') {
             ms_log("bundle '%s': its \"strings\" is not an object, so generated row titles were skipped", b->id);
             free(ins.p);
             return;
         } else {
-            ms_json s = { sv, sve };
+            mpj_cursor s = { sv, sve };
             const char *ev = NULL, *eve = NULL;
-            if (ms_jenter(&s, '{')) while (ms_jnext(&s, '}')) {
-                if (!ms_jmember(&s, key, sizeof key, &v, &ve)) break;
+            if (mpj_enter(&s, '{')) while (mpj_next(&s, '}')) {
+                if (!mpj_member(&s, key, sizeof key, &v, &ve)) break;
                 if (!strcmp(key, "en")) { ev = v; eve = ve; }
             }
             if (ev && *ev == '{') {
                 at = ev + 1;
-                post = *ms_jws(at, eve) == '}' ? "" : ",";
+                post = *mpj_ws(at, eve) == '}' ? "" : ",";
             } else if (!ev) {
                 at = sv + 1;
                 pre = "\"en\":{";
-                post = *ms_jws(at, sve) == '}' ? "}" : "},";
+                post = *mpj_ws(at, sve) == '}' ? "}" : "},";
             } else {
                 ms_log("bundle '%s': its \"strings\".\"en\" is not an object, so generated row titles were skipped", b->id);
                 free(ins.p);
@@ -6769,12 +6688,12 @@ static ms_actor_row *ms_actor_add(ms_actor_row **list, const char *actor)
     return r;
 }
 
-static int ms_actor_member(ms_json object, const char *wanted, ms_json *out)
+static int ms_actor_member(mpj_cursor object, const char *wanted, mpj_cursor *out)
 {
     char key[40];
     const char *v, *end;
-    if (!ms_jenter(&object, '{')) return 0;
-    while (ms_jnext(&object, '}') && ms_jmember(&object, key, sizeof key, &v, &end)) {
+    if (!mpj_enter(&object, '{')) return 0;
+    while (mpj_next(&object, '}') && mpj_member(&object, key, sizeof key, &v, &end)) {
         if (!strcmp(key, wanted)) { out->p = v; out->e = end; return 1; }
     }
     return 0;
@@ -6783,23 +6702,23 @@ static int ms_actor_member(ms_json object, const char *wanted, ms_json *out)
 static ms_actor_row *ms_actor_placements(const char *json, size_t len)
 {
     ms_actor_row *list = NULL;
-    ms_json top, ents;
+    mpj_cursor top, ents;
     if (!json || !len) return NULL;
     top.p = json; top.e = json + len;
     if (len >= 3 && !memcmp(json, "\xef\xbb\xbf", 3)) top.p += 3;
-    if (!ms_actor_member(top, "entities", &ents) || !ms_jenter(&ents, '[')) return NULL;
-    while (ms_jnext(&ents, ']')) {
-        ms_json ent = { ents.p, ms_jskip(ents.p, ents.e) }, def, cls, name;
+    if (!ms_actor_member(top, "entities", &ents) || !mpj_enter(&ents, '[')) return NULL;
+    while (mpj_next(&ents, ']')) {
+        mpj_cursor ent = { ents.p, mpj_skip_value(ents.p, ents.e) }, def, cls, name;
         char type[16], *actor;
         size_t size, n;
         if (ent.e <= ent.p) break;
         ents.p = ent.e;
         if (!ms_actor_member(ent, "entityDef", &def) || !ms_actor_member(def, "className", &cls) ||
-            !sh_json_decode_string(cls.p, cls.e-cls.p, type, sizeof type, &n) || n != 5 || memcmp(type, "idAI2", 5) ||
+            !mpj_decode_str(cls.p, (size_t)(cls.e - cls.p), type, sizeof type, &n) || n != 5 || memcmp(type, "idAI2", 5) ||
             !ms_actor_member(def, "inherit", &name)) continue;
         size = (size_t)(name.e - name.p) + 1;
         if (!(actor = malloc(size))) break;
-        if (sh_json_decode_string(name.p, size-1, actor, size, &n) && strlen(actor) == n)
+        if (mpj_decode_str(name.p, size - 1, actor, size, &n) && strlen(actor) == n)
             (void)ms_actor_add(&list, actor);
         free(actor);
     }
