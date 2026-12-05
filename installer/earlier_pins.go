@@ -32,6 +32,7 @@ type earlierBundle struct {
 	folder, id, version, hash string
 	build                     int64
 	inZIP, assets, inline     bool
+	upgraded                  bool
 	descriptor, block         []byte
 	files                     []earlierBlob
 }

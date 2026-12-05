@@ -19,6 +19,7 @@ import (
 )
 
 var earlierID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var earlierRetiredModKeys = []string{"id", "key", "shadows", "stock", "scope", "player", "extends", "replaces", "legacy", "composes", "schema"}
 var earlierBadKey = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 var earlierCalls = regexp.MustCompile(`[.:]?[a-zA-Z_][a-zA-Z0-9_]*[ \t\r\n]*\(`)
 var earlierAnimationCall = regexp.MustCompile(`(^|[^a-zA-Z0-9_.])on\.anim([ \t\r\n]*\()`)
@@ -439,12 +440,18 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	}
 	if descriptor == "bundle.json" {
 		// The verified earlier build recorded these. Today's build derives the edited game paths from native/.
-		for _, k := range []string{"files", "bundle", "build", "shadows", "legacy"} {
+		for _, k := range []string{"files", "bundle", "build"} {
 			delete(doc, k)
 		}
 	}
-	for _, k := range []string{"id", "scope", "stock", "format", "snapmap-plus"} {
+	for _, k := range earlierRetiredModKeys {
 		delete(doc, k)
+	}
+	for _, k := range []string{"format", "snapmap-plus"} {
+		delete(doc, k)
+	}
+	if hud, ok := doc["hud"].(map[string]any); ok {
+		delete(hud, "schema")
 	}
 	for k, v := range doc {
 		if k != "strings" {

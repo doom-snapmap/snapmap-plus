@@ -90,13 +90,16 @@ func migrateEarlierLook(text string) ([]byte, error) {
 		code := materialLine(line, &depth, &block)
 		words := strings.Fields(code)
 		key := ""
+		if code != "" && earlierLayeredProgram.MatchString(code) {
+			m.lines[i] = earlierLayeredProgram.ReplaceAllString(line, "${1}snapmapplus/layered/${2}${3}")
+		}
 		if outer && len(words) >= 2 && earlierKey.MatchString(words[0]) {
 			key = strings.ToLower(words[0])
 			m.values[key] = strings.TrimSpace(code[len(words[0]):])
 			particle = particle || earlierParticleKey.MatchString(code)
 			layered = layered || earlierLayerKey.MatchString(code)
 			if key == "stageprogram" {
-				m.lines[i] = earlierParticleProgram.ReplaceAllString(line, "${1}snapmapplus/particles/${2}${3}")
+				m.lines[i] = earlierParticleProgram.ReplaceAllString(m.lines[i], "${1}snapmapplus/particles/${2}${3}")
 			}
 			if m.first < 0 {
 				m.first = i

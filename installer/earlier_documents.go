@@ -278,6 +278,10 @@ func earlierMemberValue(text []byte, name string) (json.RawMessage, error) {
 	return json.RawMessage(earlierJSONText(text[begin:end])), nil
 }
 
+type prefabMetadataConflict string
+
+func (e prefabMetadataConflict) Error() string { return string(e) }
+
 // Bring a prefab's sidecar metadata into the block it already carries: each prefab part the block lacks is added
 // (true when one was), and a part both have must agree, rows compared in the current shape.
 func mergePrefabBlock(block, expected earlierObject) (bool, error) {
@@ -305,7 +309,7 @@ func mergePrefabBlock(block, expected earlierObject) (bool, error) {
 		case !have:
 			block[key], added = expected[key], true
 		case !want:
-			return false, fmt.Errorf("inline and sidecar prefab metadata differ")
+			return false, prefabMetadataConflict("inline and sidecar prefab metadata differ")
 		default:
 			left, err := canonical(key, block)
 			if err != nil {
@@ -316,20 +320,55 @@ func mergePrefabBlock(block, expected earlierObject) (bool, error) {
 				return false, err
 			}
 			if left != right {
-				return false, fmt.Errorf("inline and sidecar prefab metadata differ")
+				return false, prefabMetadataConflict("inline and sidecar prefab metadata differ")
 			}
 		}
 	}
 	return added, nil
 }
 
-// A neighboring JSON file belongs to Snapmap+ only when it carries recognizable prefab data.
+// A neighboring JSON file belongs to Snapmap+ when it carries recognizable prefab metadata.
 func knownPrefabSide(raw []byte) bool {
-	var side earlierObject
-	if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &side) != nil {
+	if len(raw) == 0 {
 		return false
 	}
-	return historicalRows(side["mods"])
+	var side earlierObject
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &side) != nil || side == nil {
+		return false
+	}
+	if historicalRows(side["mods"]) {
+		return true
+	}
+	for key, val := range side {
+		switch key {
+		case "desc", "description":
+			var s string
+			if json.Unmarshal(val, &s) == nil {
+				return true
+			}
+		case "tags":
+			var list []string
+			if json.Unmarshal(val, &list) == nil && list != nil {
+				return true
+			}
+		case "summary":
+			var obj earlierObject
+			if json.Unmarshal(val, &obj) == nil && obj != nil {
+				return true
+			}
+		case "mods":
+			var rows []earlierObject
+			if json.Unmarshal(val, &rows) == nil && rows != nil {
+				return true
+			}
+		case "format":
+			var n int
+			if json.Unmarshal(val, &n) == nil && n > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
@@ -346,14 +385,14 @@ func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
 		case "format", "summary":
 		case "desc", "description":
 			if prior, ok := side["description"]; key == "desc" && ok && !bytes.Equal(prior, raw) {
-				return nil, fmt.Errorf("prefab descriptions disagree")
+				return nil, prefabMetadataConflict("prefab descriptions disagree")
 			}
 			block["description"] = raw
 		case "tags", "mods":
 			block[key] = raw
 		default:
 			if prior, ok := summary[key]; ok && !bytes.Equal(prior, raw) {
-				return nil, fmt.Errorf("prefab summary already has a different %q", key)
+				return nil, prefabMetadataConflict(fmt.Sprintf("prefab summary already has a different %q", key))
 			}
 			summary[key] = raw
 		}

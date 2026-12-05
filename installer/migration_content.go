@@ -93,6 +93,14 @@ func documentEvidence(body, metadata []byte) bool {
 					return true
 				}
 			}
+			if version < carrierFormat {
+				for _, key := range []string{"values", "declComments"} {
+					var obj map[string]any
+					if json.Unmarshal(settings[key], &obj) == nil && len(obj) > 0 {
+						return true
+					}
+				}
+			}
 		}
 		var nav []earlierNav
 		if version < carrierFormat && json.Unmarshal(block["nav"], &nav) == nil {
@@ -131,14 +139,11 @@ func documentEvidence(body, metadata []byte) bool {
 		}
 	}
 	var prefab earlierObject
-	if json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && (historicalRows(prefab["mods"]) || retiredRows(prefab["mods"])) {
+	if root[carrierKey] == nil && json.Unmarshal(root[carrierKeyEarlier], &prefab) == nil && prefab != nil {
 		return true
 	}
-	if kind := pinString(root, "~type"); kind == "idSnapMap" || kind == "idSnapEntityPrefab" {
-		var side earlierObject
-		if json.Unmarshal(bytes.TrimPrefix(metadata, []byte{0xef, 0xbb, 0xbf}), &side) == nil && historicalRows(side["mods"]) {
-			return true
-		}
+	if kind := pinString(root, "~type"); (kind == "idSnapMap" || kind == "idSnapEntityPrefab") && knownPrefabSide(metadata) {
+		return true
 	}
 	return earlierPrototypeDependency(body, root) != nil
 }
@@ -186,6 +191,7 @@ func olderArchive(file string, pins *earlierPins) (string, error) {
 func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 	var absent *missingEarlierPins
 	var prototype unavailablePrototype
+	var conflict prefabMetadataConflict
 	var reason error
 	switch {
 	case errors.As(err, &absent):
@@ -201,6 +207,8 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 		}
 	case errors.As(err, &prototype):
 		reason = prototype
+	case errors.As(err, &conflict):
+		reason = conflict
 	default:
 		return false
 	}
@@ -208,6 +216,21 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 	p.Deferred = append(p.Deferred, note)
 	p.skippedName = briefItem(filepath.Base(path))
 	return true
+}
+
+func isSnapMapDocument(raw []byte, stage string) bool {
+	var root earlierObject
+	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})), &root) != nil || root == nil {
+		return false
+	}
+	kind := pinString(root, "~type")
+	if kind == "idSnapEntityPrefab" || kind == "idSnapMap" {
+		return true
+	}
+	if stage == "Maps" && root["instances"] != nil && root["entities"] != nil {
+		return true
+	}
+	return false
 }
 
 func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *earlierPins) (err error) {
@@ -277,6 +300,13 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			}
 		}
 		if !hasHistoricalEvidence(raw, side, pins) {
+			// Copy valid vanilla SnapMap prefabs and maps non-destructively from legacy homes.
+			if legacy && isSnapMapDocument(raw, stage) && !earlierPathExists(dst) {
+				if stage == "" {
+					stage = exportStage(raw, side)
+				}
+				return p.putBytes(dst, raw, stage, false)
+			}
 			return nil
 		}
 		original = fmt.Sprintf("%x", sha256.Sum256(raw))

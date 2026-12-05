@@ -29,6 +29,8 @@ var legacyExtras = []string{
 	"dinput8.dll",
 	"changelog.txt",
 	"XINPUT1_3.dll",
+	"doomlegacymod.ini",
+	"snaphak.ini",
 	filepath.Join("snaphak", "snaphakui.dll"),
 	filepath.Join("platforms", "qwindows.dll"), // some installs carry the Qt plugin here instead
 }

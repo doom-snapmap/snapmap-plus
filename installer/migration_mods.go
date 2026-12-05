@@ -208,8 +208,11 @@ func (p *migrationPlan) authored(dir string) error {
 	}); err != nil {
 		return err
 	}
+	invalidated, err := p.cleanAuthorDescriptor(dir)
+	if err != nil {
+		return err
+	}
 	materialRoot := filepath.Join(dir, "materials")
-	invalidated := false
 	if err := walkLibrary(materialRoot, func(path string, e fs.DirEntry, _ error) error {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(path), ".decl") {
 			return nil
@@ -235,25 +238,175 @@ func (p *migrationPlan) authored(dir string) error {
 	}); err != nil {
 		return err
 	}
+	if !invalidated && needsRule17Rebuild(dir) {
+		if err := p.invalidateBuild(dir); err != nil {
+			return err
+		}
+		invalidated = true
+	}
 	if !invalidated {
 		return p.splitAuthor(dir)
 	}
 	return nil
 }
 
-func (p *migrationPlan) invalidateBuild(dir string) error {
-
-	// Invalidate the generated build before applying edited graphics, including an inline build.
+func (p *migrationPlan) removeSidecarBuild(dir string) error {
 	side := filepath.Join(dir, ".build", "manifest.json")
 	if current, err := os.ReadFile(side); err == nil {
 		_, block, _ := inlineModBuild(append(append([]byte(`{"snapmap-plus":`), current...), '}'))
 		if block == nil {
 			return fmt.Errorf("cannot identify the generated manifest at %s", side)
 		}
-		if err = p.remove(side, "Mods"); err != nil {
-			return err
-		}
+		return p.remove(side, "Mods")
 	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (p *migrationPlan) cleanAuthorDescriptor(dir string) (bool, error) {
+	path := filepath.Join(dir, "mod.json")
+	if !plainPath(path) {
+		return false, fmt.Errorf("linked author manifest %s", path)
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var doc map[string]any
+	r := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	r.UseNumber()
+	if err = r.Decode(&doc); err != nil || doc == nil {
+		return false, nil
+	}
+	dirty := false
+	for _, k := range earlierRetiredModKeys {
+		if _, ok := doc[k]; ok {
+			dirty = true
+			break
+		}
+	}
+	if !dirty {
+		if hud, ok := doc["hud"].(map[string]any); ok {
+			if _, has := hud["schema"]; has {
+				dirty = true
+			}
+		}
+	}
+	if !dirty {
+		if _, has := doc["clip_events"]; has {
+			dirty = true
+		}
+	}
+	if !dirty {
+		return false, nil
+	}
+	id, _ := doc["id"].(string)
+	var salt string
+	var campaignCVars any
+	if block, ok := doc["snapmap-plus"].(map[string]any); ok {
+		if s, ok := block["salt"].(string); ok && modSalt.MatchString(s) {
+			salt = s
+		}
+		campaignCVars = block["campaign_cvars"]
+	}
+	if salt == "" && earlierID.MatchString(id) {
+		salt = earlierSalt(id)
+	}
+	for _, k := range earlierRetiredModKeys {
+		delete(doc, k)
+	}
+	if hud, ok := doc["hud"].(map[string]any); ok {
+		delete(hud, "schema")
+	}
+	if events, ok := doc["clip_events"]; ok {
+		if _, conflict := doc["animation_events"]; conflict {
+			return false, fmt.Errorf("the mod defines both clip_events and animation_events")
+		}
+		doc["animation_events"] = events
+		delete(doc, "clip_events")
+	}
+	if salt != "" {
+		identity := map[string]any{"format": 2, "salt": salt}
+		if campaignCVars != nil {
+			identity["campaign_cvars"] = campaignCVars
+		}
+		doc["snapmap-plus"] = identity
+	}
+	if err = p.removeSidecarBuild(dir); err != nil {
+		return false, err
+	}
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	if err = p.putBytes(path, append(encoded, '\n'), "Mods", true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Pre-rule-17 builds that pull campaign surfaces may lack current blacklist cvar requirements.
+func needsRule17Rebuild(dir string) bool {
+	var block struct {
+		Format int             `json:"format"`
+		Salt   string          `json:"salt"`
+		Rules  int             `json:"rules"`
+		Stock  json.RawMessage `json:"stock"`
+		Files  []struct {
+			Stock json.RawMessage `json:"stock"`
+		} `json:"files"`
+	}
+	side := filepath.Join(dir, ".build", "manifest.json")
+	if raw, err := os.ReadFile(side); err == nil {
+		_ = json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &block)
+	}
+	modRaw, err := os.ReadFile(filepath.Join(dir, "mod.json"))
+	if err != nil {
+		return false
+	}
+	if block.Rules == 0 {
+		if _, inline, _ := inlineModBuild(modRaw); inline != nil {
+			_ = json.Unmarshal(inline, &block)
+		}
+	}
+	if block.Format != 2 || !modSalt.MatchString(block.Salt) || block.Rules <= 0 || block.Rules >= 17 {
+		return false
+	}
+	hasStock := len(bytes.TrimSpace(block.Stock)) > 2
+	if !hasStock {
+		for _, f := range block.Files {
+			if len(bytes.TrimSpace(f.Stock)) > 0 && string(bytes.TrimSpace(f.Stock)) != "null" {
+				hasStock = true
+				break
+			}
+		}
+	}
+	if !hasStock {
+		return false
+	}
+	var doc struct {
+		Requirements struct {
+			CVars map[string]any `json:"cvars"`
+		} `json:"requirements"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(modRaw, []byte{0xef, 0xbb, 0xbf}), &doc) == nil && doc.Requirements.CVars != nil {
+		r, _ := doc.Requirements.CVars["g_useResourceBlackList"].(string)
+		i, _ := doc.Requirements.CVars["g_useImageBlackList"].(string)
+		if r == "0" && i == "0" {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *migrationPlan) invalidateBuild(dir string) error {
+
+	// Invalidate the generated build before applying edited graphics, including an inline build.
+	if err := p.removeSidecarBuild(dir); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, "mod.json")
@@ -453,6 +606,11 @@ func (p *migrationPlan) mods() error {
 			if err := p.modLibrary(filepath.Join(root, "mods"), mods, false); err != nil {
 				return err
 			}
+		}
+	}
+	if !p.keepOverrides && p.Doom != "" {
+		if err := p.looseAt(filepath.Join(p.Doom, "base", "overrides"), ""); err != nil {
+			return err
 		}
 	}
 	for _, dir := range p.editorAuthors {

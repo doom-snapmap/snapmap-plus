@@ -347,13 +347,16 @@ func TestEarlierLocalRowGetsRoots(t *testing.T) {
 	}
 }
 
-// A prefab's earlier "snapmapPlus" block is read as it is, and moved into the "snapmap-plus" member at format 3
-// when its rows are rewritten.
+// Every prefab carrying the earlier "snapmapPlus" block moves into the "snapmap-plus" member at format 3.
 func TestEarlierPrefabBlockMovesToCarrier(t *testing.T) {
 	current := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":[],"mods":[{"mod":"a1234567","local":true,"roots":["door"],"size":0}]}}`)
 	out, changed, err := convertEarlierJSON(current, nil)
-	if err != nil || changed || !bytes.Equal(out, current) {
-		t.Fatalf("current earlier-key prefab changed: %s %v", out, err)
+	wantCurrent := `{"~type":"idSnapEntityPrefab","entities":[],"snapmap-plus":{"description":"d","format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["door"]}],"tags":[]}}`
+	if err != nil || !changed || string(out) != wantCurrent {
+		t.Fatalf("current earlier-key prefab: got %s (%v), want %s", out, err, wantCurrent)
+	}
+	if again, changed, err := convertEarlierJSON(out, nil); err != nil || changed || !bytes.Equal(again, out) {
+		t.Fatalf("converted current prefab changed again: %s %v", again, err)
 	}
 	zero := strings.Repeat("0", 64)
 	old := []byte(`{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"d","tags":["t"],"summary":{"n":1},"mods":[{"mod":"a1234567@` + zero + `","names":["door"],"attached":true}]}}`)

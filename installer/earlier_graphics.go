@@ -9,6 +9,7 @@ import (
 )
 
 var earlierParticleProgram = regexp.MustCompile(`(?im)^([ \t]*stageprogram[ \t]+"?)snapmapplus/eternal/(uberparticles)([ \t\r]*$|"|[ \t]+//)`)
+var earlierLayeredProgram = regexp.MustCompile(`(?im)^([ \t]*(?:ambientprogram|stageprogram|program)[ \t]+"?)snapmapplus/multilayer/([a-z0-9_/-]+)([ \t\r]*$|"|[ \t]+//)`)
 var earlierParticleKey = regexp.MustCompile(`(?im)^[ \t]*eternalparticle(?:fade|color2?|emissivemap)?[ \t]+`)
 
 func earlierVector(text string) ([4]float64, error) {
@@ -32,7 +33,7 @@ func earlierVector(text string) ([4]float64, error) {
 
 // Turn retired material parameters into the same author look as a current emit.
 func upgradeEarlierMaterial(original []byte) ([]byte, error) {
-	if !earlierLookKey.Match(original) && !earlierCompactLook.Match(original) && !earlierParticleProgram.Match(original) && !earlierParticleKey.Match(original) && !earlierLayerKey.Match(original) {
+	if !earlierLookKey.Match(original) && !earlierCompactLook.Match(original) && !earlierParticleProgram.Match(original) && !earlierLayeredProgram.Match(original) && !earlierParticleKey.Match(original) && !earlierLayerKey.Match(original) {
 		return original, nil
 	}
 	return migrateEarlierLook(string(original))

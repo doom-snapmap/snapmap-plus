@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -300,7 +301,37 @@ func cleanDoomFolder(doom string, keep []string, own doomOwnership, rec *install
 			}
 		}
 	}
+
+	// 5) Anything unrecognized left under snaphak\ and any loose files under base\generated\ (which DOOM loads as stock).
+	if entries, err := os.ReadDir(filepath.Join(doom, "snaphak")); err == nil {
+		for _, e := range entries {
+			rel := filepath.Join("snaphak", e.Name())
+			if e.IsDir() {
+				t.addForeign(rel + `\`)
+			} else {
+				t.addForeign(rel)
+			}
+		}
+	}
+	if hasRegularUnder(filepath.Join(doom, "base", "generated")) {
+		t.addForeign(filepath.Join("base", "generated") + `\`)
+	}
 	return t
+}
+
+func hasRegularUnder(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !e.IsDir() && e.Type().IsRegular() {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func dropBackup(rec *installRecord, path string) {

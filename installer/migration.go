@@ -45,7 +45,7 @@ func planPlayerMigration(doom, data, explicit string, held map[string]bool, prog
 	if data == "" || !plainPath(data) {
 		return nil, func() {}, fmt.Errorf("unavailable Snapmap+ data directory")
 	}
-	p := &migrationPlan{progress: progress, data: data, destinations: map[string]int{}, held: held, needed: map[string]bool{}, converting: map[string]bool{}}
+	p := &migrationPlan{Doom: doom, progress: progress, data: data, destinations: map[string]int{}, held: held, needed: map[string]bool{}, converting: map[string]bool{}}
 	for _, home := range p.legacyHomes() {
 		p.Roots = append(p.Roots, home)
 	}
@@ -159,9 +159,26 @@ func (p *migrationPlan) preferences() error {
 		ui.Warn("Skipped linked config.json and its loose overrides.")
 		return nil
 	}
-	f, err := os.Open(file)
+	src := file
+	adopted := false
+	f, err := os.Open(src)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		for _, home := range p.legacyHomes() {
+			if samePath(home, p.data) {
+				continue
+			}
+			cand := filepath.Join(home, "config.json")
+			if !plainPath(cand) || !isRegular(cand) {
+				continue
+			}
+			if lf, lerr := os.Open(cand); lerr == nil {
+				f, err, src, adopted = lf, nil, cand, true
+				break
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 	}
 	var body []byte
 	if err == nil {
@@ -170,15 +187,18 @@ func (p *migrationPlan) preferences() error {
 	}
 	if err != nil {
 		p.keepOverrides = true
-		ui.Warn("Could not read config.json. Kept it and its loose overrides: %v.", err)
+		ui.Warn("Could not read %s. Kept it and its loose overrides: %v.", src, err)
 		return nil
 	}
 	hasLoose := false
 	for _, home := range p.legacyHomes() {
-		if earlierPathExists(filepath.Join(home, "overrides")) || earlierPathExists(filepath.Join(home, "strings", "strids.json")) {
+		if earlierPathExists(filepath.Join(home, "overrides")) || earlierPathExists(filepath.Join(home, "strings")) {
 			hasLoose = true
 			break
 		}
+	}
+	if !hasLoose && p.Doom != "" && earlierPathExists(filepath.Join(p.Doom, "base", "overrides")) {
+		hasLoose = true
 	}
 	next, keepLoose, err := migratePlayerConfig(body, hasLoose)
 	p.keepOverrides = keepLoose
@@ -188,10 +208,10 @@ func (p *migrationPlan) preferences() error {
 		return nil
 	}
 	if keepLoose {
-		ui.Note("Kept loose overrides in place with their existing preferences.")
+		ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json; enable it or move them into mods/ to use them.")
 	}
-	if !bytes.Equal(body, next) {
-		return p.putBytes(file, next, "Mods", true)
+	if adopted || !bytes.Equal(body, next) {
+		return p.putBytes(file, next, "Mods", !adopted)
 	}
 	return nil
 }

@@ -36,44 +36,91 @@ func (p *migrationPlan) retireBuildHistory() error {
 				if !child.IsDir() || !plainPath(folder) || p.needed[folder] || p.held[folder] {
 					continue
 				}
-				if err = p.retireSnapshot(folder, filepath.Base(dir) == "legacy-builds"); err != nil {
+				if _, err = p.retireSnapshotEntry(folder, filepath.Base(dir) == "legacy-builds", false); err != nil {
 					return err
 				}
 			}
 			p.empty(dir)
 		}
 	}
+	return p.retireMapMods()
+}
+
+func (p *migrationPlan) retireMapMods() error {
+	for _, home := range p.legacyHomes() {
+		mapsDir := filepath.Join(home, "mods", "maps")
+		if !plainPath(mapsDir) {
+			continue
+		}
+		if _, err := os.Lstat(mapsDir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		err := walkLibrary(mapsDir, func(dir string, e fs.DirEntry, _ error) error {
+			if !e.IsDir() || dir == mapsDir {
+				return nil
+			}
+			if p.needed[dir] || p.held[dir] {
+				return filepath.SkipDir
+			}
+			hasDesc := isRegular(filepath.Join(dir, "mod.json")) ||
+				isRegular(filepath.Join(dir, "bundle.canonical.json")) ||
+				isRegular(filepath.Join(dir, "bundle.json"))
+			if !hasDesc {
+				p.empty(dir)
+				return nil
+			}
+			retired, err := p.retireSnapshotEntry(dir, false, true)
+			if err != nil {
+				return err
+			}
+			if !retired {
+				p.Deferred = append(p.Deferred, fmt.Sprintf("%s: unverified map mod folder in mods\\maps; kept the folder", dir))
+			}
+			return filepath.SkipDir
+		})
+		if err != nil {
+			return err
+		}
+		p.empty(mapsDir)
+	}
 	return nil
 }
 
 func (p *migrationPlan) retireSnapshot(folder string, cached bool) error {
+	_, err := p.retireSnapshotEntry(folder, cached, false)
+	return err
+}
+
+func (p *migrationPlan) retireSnapshotEntry(folder string, cached, mapCarried bool) (bool, error) {
 	metadata := map[string]string{}
 	for _, rel := range []string{"mod.json", ".build/manifest.json", "bundle.json", "bundle.canonical.json"} {
 		path := filepath.Join(folder, filepath.FromSlash(rel))
 		if !plainPath(path) {
-			return nil
+			return false, nil
 		}
 		if earlierPathExists(path) && !isRegular(path) {
-			return nil
+			return false, nil
 		}
 		hash, err := migrationFileHash(path)
 		if err != nil {
-			return err
+			return false, err
 		}
 		metadata[rel] = hash
 	}
 	b, err := p.pins.inspect(folder, false)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	leaf := filepath.Base(folder)
 	recordOnly := cached && strings.EqualFold(leaf, b.hash)
-	if !recordOnly && !strings.EqualFold(leaf, b.id+"@"+b.hash[:16]) {
-		return nil
+	if !mapCarried && !recordOnly && !strings.EqualFold(leaf, b.id+"@"+b.hash[:16]) {
+		return false, nil
 	}
 	if b.inline {
 		if err = p.pins.verifyInline(b, p.work); err != nil {
-			return nil
+			return false, nil
 		}
 	}
 	expected := map[string]string{}
@@ -86,7 +133,7 @@ func (p *migrationPlan) retireSnapshot(folder string, cached bool) error {
 				err = json.Unmarshal(doc["snapmap-plus"], &header)
 			}
 			if err != nil {
-				return err
+				return false, err
 			}
 			if header.Build == "" {
 				expected[".build/manifest.json"] = ""
@@ -107,18 +154,18 @@ func (p *migrationPlan) retireSnapshot(folder string, cached bool) error {
 		}
 		path := filepath.Join(folder, filepath.FromSlash(file.Path))
 		if !plainPath(path) {
-			return nil
+			return false, nil
 		}
 		actual, err := migrationFileHash(path)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if actual == "" && (file.Stock != nil || recordOnly) {
 			continue
 		}
 		if actual != want {
 			p.Deferred = append(p.Deferred, fmt.Sprintf("%s: historical build file %s is missing or edited; kept the folder", folder, file.Path))
-			return nil
+			return true, nil
 		}
 		expected[file.Path] = want
 	}
@@ -126,19 +173,19 @@ func (p *migrationPlan) retireSnapshot(folder string, cached bool) error {
 		if hash == "" {
 			hash = metadata[rel]
 			if hash == "" {
-				return fmt.Errorf("historical descriptor changed: %s", folder)
+				return false, fmt.Errorf("historical descriptor changed: %s", folder)
 			}
 		}
 		path := filepath.Join(folder, filepath.FromSlash(rel))
 		if err = p.record(path, hash, "", "", "Mods"); err != nil {
-			return err
+			return false, err
 		}
 		for parent := filepath.Dir(path); under(folder, parent); parent = filepath.Dir(parent) {
 			p.empty(parent)
 		}
 	}
 	p.empty(folder)
-	return nil
+	return true, nil
 }
 
 // Keep edited archives and any archive that a skipped map or prefab may still need.

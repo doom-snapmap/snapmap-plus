@@ -98,8 +98,11 @@ func loosePolicy(root, name string) (bool, error) {
 }
 
 func (p *migrationPlan) loose(home string) error {
+	return p.looseAt(filepath.Join(home, "overrides"), filepath.Join(home, "strings"))
+}
+
+func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	start := len(p.Changes)
-	root := filepath.Join(home, "overrides")
 	var files, policies, candidates, wrapped []string
 	var inactive []string
 	requests := map[string][]string{}
@@ -164,18 +167,70 @@ func (p *migrationPlan) loose(home string) error {
 			files = append(files, file)
 		}
 	}
-	stringsFile := filepath.Join(home, "strings", "strids.json")
-	var pairs map[string]string
-	if plainPath(stringsFile) && isRegular(stringsFile) {
-		raw, err := os.ReadFile(stringsFile)
-		if err != nil {
-			return err
+	langPairs := map[string]map[string]string{}
+	var stringFiles []string
+	if stringsDir != "" && plainPath(stringsDir) {
+		addStrings := func(code, path string, words map[string]string) error {
+			if len(words) == 0 {
+				return nil
+			}
+			if langPairs[code] == nil {
+				langPairs[code] = map[string]string{}
+			}
+			for id, val := range words {
+				if current, ok := langPairs[code][id]; ok && current != val {
+					return fmt.Errorf("string %s disagrees in %s", id, path)
+				}
+				langPairs[code][id] = val
+			}
+			stringFiles = append(stringFiles, path)
+			return nil
 		}
-		if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &pairs) != nil {
-			pairs = nil
+		stridsFile := filepath.Join(stringsDir, "strids.json")
+		if plainPath(stridsFile) && isRegular(stridsFile) {
+			raw, err := os.ReadFile(stridsFile)
+			if err != nil {
+				return err
+			}
+			var pairs map[string]string
+			if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &pairs) == nil && len(pairs) > 0 {
+				if err = addStrings("en", stridsFile, pairs); err != nil {
+					return err
+				}
+			}
+		}
+		if entries, err := os.ReadDir(stringsDir); err == nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".json") || strings.EqualFold(e.Name(), "strids.json") {
+					continue
+				}
+				stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+				code := stem
+				if normal, ok := editorLanguageCodes[strings.ToLower(stem)]; ok {
+					code = normal
+				}
+				if !editorLocale.MatchString(code) {
+					continue
+				}
+				path := filepath.Join(stringsDir, e.Name())
+				if !plainPath(path) || !isRegular(path) {
+					continue
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				words, err := editorWords(raw)
+				if err != nil || len(words) == 0 {
+					continue
+				}
+				if err = addStrings(code, path, words); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	if len(files) == 0 && len(policies) == 0 && len(pairs) == 0 {
+	if len(files) == 0 && len(policies) == 0 && len(langPairs) == 0 {
 		return nil
 	}
 	temp, err := os.MkdirTemp(p.work, "overrides-*")
@@ -188,8 +243,8 @@ func (p *migrationPlan) loose(home string) error {
 		return err
 	}
 	desc := map[string]any{"id": "my-overrides", "name": "My overrides"}
-	if len(pairs) > 0 {
-		desc["strings"] = map[string]any{"en": pairs}
+	if len(langPairs) > 0 {
+		desc["strings"] = langPairs
 	}
 	encoded, err := json.Marshal(desc)
 	if err != nil {
@@ -272,7 +327,7 @@ func (p *migrationPlan) loose(home string) error {
 		if salt := pinString(block, "salt"); salt != earlierSalt("my-overrides") {
 			return fmt.Errorf("another mod occupies %s", target)
 		}
-		if len(pairs) > 0 || len(policies) > 0 {
+		if len(langPairs) > 0 || len(policies) > 0 {
 			var normalized earlierObject
 			raw, err := os.ReadFile(filepath.Join(converted, "mod.json"))
 			if err != nil {
@@ -308,7 +363,7 @@ func (p *migrationPlan) loose(home string) error {
 					return err
 				}
 			}
-			if len(pairs) > 0 {
+			if len(langPairs) > 0 {
 				var languages map[string]map[string]string
 				if raw := original["strings"]; raw != nil && json.Unmarshal(raw, &languages) != nil {
 					return fmt.Errorf("invalid strings in %s", descriptor)
@@ -359,11 +414,11 @@ func (p *migrationPlan) loose(home string) error {
 		}
 	}
 	p.empty(root)
-	if len(pairs) > 0 {
-		if err = p.remove(stringsFile, "Mods"); err != nil {
+	for _, sf := range stringFiles {
+		if err = p.remove(sf, "Mods"); err != nil {
 			return err
 		}
-		p.empty(filepath.Dir(stringsFile))
+		p.empty(filepath.Dir(sf))
 	}
 	p.noteModChanges(target, start)
 	p.editorAuthors = append(p.editorAuthors, target)

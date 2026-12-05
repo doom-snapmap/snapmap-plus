@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,12 +236,34 @@ func (p *earlierPins) stage(b *earlierBundle, work string) (string, error) {
 		}
 		return salt, nil
 	}
-	side := filepath.Join(root, ".build")
-	if e := os.Mkdir(side, 0755); e != nil {
-		return "", e
+	if err := walkLibrary(filepath.Join(root, "materials"), func(path string, e fs.DirEntry, _ error) error {
+		if e.IsDir() || !strings.EqualFold(filepath.Ext(path), ".decl") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		next, err := upgradeEarlierMaterial(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if !bytes.Equal(raw, next) {
+			b.upgraded = true
+			return os.WriteFile(path, next, 0644)
+		}
+		return nil
+	}); err != nil {
+		return "", err
 	}
-	if e := os.WriteFile(filepath.Join(side, "manifest.json"), b.block, 0644); e != nil {
-		return "", e
+	if !b.upgraded {
+		side := filepath.Join(root, ".build")
+		if e := os.Mkdir(side, 0755); e != nil {
+			return "", e
+		}
+		if e := os.WriteFile(filepath.Join(side, "manifest.json"), b.block, 0644); e != nil {
+			return "", e
+		}
 	}
 	return b.id, nil
 }
@@ -367,7 +391,7 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 				continue
 			}
 			b.staged, b.salt = work, salt
-			if b.inline && !b.assets {
+			if b.inline && !b.assets && !b.upgraded {
 				b.built = b.hash
 			}
 		}

@@ -97,7 +97,7 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 	for leaf, body := range map[string]string{"maps/stock.json": stock, "maps/current.json": current, "maps/current-settings.json": `{"snapmap-plus":{"format":3,"settings":{"render":"4;8192","bounds":"1;16000"}}}`, "maps/variables.json": vars(rows),
 		"maps/published-stand-in.json": `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","units":{},"unavailable":["mods/a1234567/tyrant"],"size":0}]}}`,
 		"maps/ambiguous.json":          "{\"snapmap-plus\":{\"format\":1,\"settings\":{\"author\":\"me\"},\"mods\":[]}}",
-		"prefabs/vanilla.json":         stock, "prefabs/vanilla.meta.json": "{\"format\":1,\"description\":\"my own notes\"}",
+		"prefabs/vanilla.json":         stock, "prefabs/vanilla.meta.json": "{\"note\":\"unrelated third-party file\"}",
 		"mods/snapmap-plus.json": "{\"format\":1,\"claims\":{\"a1234567\":{}},\"my-note\":3}",
 		"config.json":            "{\"schema_version\":1,\"settings\":{\"overrides.user_enabled\":false}}",
 		"overrides/generated/decls/material/stock/file.decl": "my disabled file"} {
@@ -143,7 +143,7 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tries == 0 && (plan.Maps != 2 || plan.Prefabs != 1) {
+		if tries == 0 && (plan.Maps != 2 || plan.Prefabs != 2) {
 			t.Fatalf("planned %d maps and %d prefabs", plan.Maps, plan.Prefabs)
 		}
 		if (tries == 0) != plan.ready() {
@@ -172,9 +172,13 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 				t.Fatalf("lost author variable %q", n)
 			}
 		}
+		if !exists(filepath.Join(r.data, "prefabs", "neighbor.json")) || readF(t, filepath.Join(r.data, "prefabs", "neighbor.json")) != stock {
+			t.Fatal("missing non-destructive copy of legacy SnapHak prefab")
+		}
 		if tries == 0 {
 			keep(mixed)
 			keep(archive)
+			keep(filepath.Join(r.data, "prefabs", "neighbor.json"))
 		}
 	}
 	copies, err := filepath.Glob(filepath.Join(r.data, "rawmaps", "Updated saves", "*.json"))

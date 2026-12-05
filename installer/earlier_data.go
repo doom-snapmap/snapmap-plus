@@ -197,8 +197,8 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			}
 		}
 	}
-	// A prefab carries the map's member. One saved before format 3 has its block under "snapmapPlus", which is read
-	// as it is and moved into the member when anything in it is rewritten.
+	// A prefab carries the map's member. One saved before format 3 has its block under "snapmapPlus", which is
+	// always moved into the current "snapmap-plus" format 3 member.
 	earlierKey := root[carrierKeyEarlier] != nil && root[carrierKey] == nil
 	if knownPrefabSide(side) || earlierKey {
 		member := carrierKey
@@ -219,7 +219,7 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			var kind string
 			_ = json.Unmarshal(root["~type"], &kind)
 			if kind != "idSnapEntityPrefab" && kind != "idSnapMap" {
-				return nil, false, fmt.Errorf("metadata belongs to an unrecognized prefab; retained both files")
+				return nil, false, prefabMetadataConflict("metadata belongs to an unrecognized prefab; retained both files")
 			}
 			var metadata earlierObject
 			if err := json.Unmarshal(bytes.TrimPrefix(side, []byte{0xef, 0xbb, 0xbf}), &metadata); err != nil || metadata == nil {
@@ -242,12 +242,10 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			}
 		}
 		if earlierKey {
-			retired := retiredRows(block["mods"])
-			old, err := earlierRows(block, resolve, check)
-			if err != nil {
+			if _, err := earlierRows(block, resolve, check); err != nil {
 				return nil, false, err
 			}
-			rewrite = rewrite || old || retired
+			rewrite = true
 		}
 		if rewrite {
 			block["format"] = pinJSON(carrierFormat)

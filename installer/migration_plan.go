@@ -27,6 +27,7 @@ type migrationChange struct {
 
 type migrationPlan struct {
 	Roots                      []string
+	Doom                       string `json:",omitempty"`
 	Export                     string
 	Deferred                   []string `json:",omitempty"`
 	Changes                    []migrationChange
@@ -96,16 +97,22 @@ func (p *migrationPlan) allows(path string) bool {
 		return true
 	}
 	for _, root := range p.Roots {
-		for _, dir := range []string{"mods", "maps", "prefabs", "rawmaps", "overrides"} {
+		for _, dir := range []string{"mods", "maps", "prefabs", "rawmaps", "overrides", "strings"} {
 			base := filepath.Join(root, dir)
 			if under(base, path) || samePath(base, path) {
 				return true
 			}
 		}
-		for _, file := range []string{"rawmap.json", "rawmap.zip", "strings/strids.json"} {
+		for _, file := range []string{"rawmap.json", "rawmap.zip"} {
 			if samePath(path, filepath.Join(root, file)) {
 				return true
 			}
+		}
+	}
+	if p.Doom != "" {
+		base := filepath.Join(p.Doom, "base", "overrides")
+		if under(base, path) || samePath(base, path) {
+			return true
 		}
 	}
 	for _, dir := range []string{"content", "served", "legacy-builds", "migration-units", "migrated-saves"} {
