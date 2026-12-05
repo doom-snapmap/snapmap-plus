@@ -153,7 +153,7 @@ check(/d\.kind === 'deleteResult'\) \{\s*applyDeleteResult\(d\);/.test(page),
   'page does not route deleteResult messages');
 
 /* Host: one guarded batch call, never the per-ID slot, and a result after the main-thread call. */
-const apply = slice(host, 'static void ui_apply_deletes()', '\n}\n');
+const apply = slice(host, 'static void ui_apply_deletes(', '\n}\n');
 check(/SH_IFACE_HAS_SLOT\(g_iface, delete_entities\)/.test(apply), 'host calls ext 29 without the vtable size guard');
 check(!/selection_guard/.test(apply), 'host still deletes through the per-ID slot');
 check(/kind\\":\\"deleteResult\\"/.test(host), 'host never posts deleteResult');

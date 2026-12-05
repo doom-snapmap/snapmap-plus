@@ -6,7 +6,8 @@ const path = require('path');
 
 const web = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const src = fs.readFileSync(path.join(web, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
-const host = fs.readFileSync(path.join(web, 'snapmap_plus_ui_webview.cpp'), 'utf8').replace(/\r\n/g, '\n');
+const hostFixture = require('./host_fixture.js');
+const host = hostFixture.readHostSources();
 const css = fs.readFileSync(path.join(web, 'studio.css'), 'utf8').replace(/\r\n/g, '\n');
 let failures = 0;
 function check(ok, message) {
@@ -135,19 +136,19 @@ const mode = {known: true, context: 27};
 send(mode, msg => { clicked = msg; });
 mode.context++;
 check(clicked.context === 27 && clicked.cmd === 'loadPrefab', 'the queued click keeps the original map');
-check(host.includes('call.editor_context == g_editor_context_last') && host.includes('g_mods_wait_context = g_load_prefab_context;') &&
-      host.includes('g_load_prefab_context = g_mods_wait_context;') && host.includes('it.id = g_load_prefab_context;'),
+check(host.includes('call.editor_context == g_editor_context_last') && host.includes('g_mods_wait_context = context;') &&
+      host.includes('cmd.context = g_mods_wait_context;') && host.includes('it.id = context;'),
       'a same-mode map change is published and worker readiness resumes the original click');
 
 /* The host's side. */
-check(host.indexOf('cmd == L"exportPrefab"') !== -1 && host.indexOf('ui_begin_pick(2)') !== -1, 'host: exportPrefab opens the Save dialog');
-check(host.indexOf('cmd == L"importPrefab"') !== -1 && host.indexOf('ui_begin_pick(3)') !== -1, 'host: importPrefab opens the Open dialog');
+check(hostFixture.hasRoute(host, 'exportPrefab') && host.indexOf('ui_begin_pick(2)') !== -1, 'host: exportPrefab opens the Save dialog');
+check(hostFixture.hasRoute(host, 'importPrefab') && host.indexOf('ui_begin_pick(3)') !== -1, 'host: importPrefab opens the Open dialog');
 check(host.indexOf('for_prefab_dialog(save)') !== -1, 'host: the prefab dialogs offer the prefab ZIP type');
 check(host.indexOf('SH_MODULE_PREFAB_EXPORT') !== -1 && host.indexOf('SH_MODULE_PREFAB_IMPORT') !== -1, 'host: export and import ops');
-const load = host.indexOf('static void ui_apply_load_prefab()');
-check(load !== -1 && host.indexOf('if (!ui_resolve_prefab_mods(body)) return;', load) !== -1 &&
-      host.indexOf('if (!ui_resolve_prefab_mods(body)) return;', load) < host.indexOf('ui_apply_place_module_prefab(body);', load) &&
-      host.indexOf('if (!ui_resolve_prefab_mods(body)) return;', load) < host.indexOf('it.kind = SH_APPLY_PLACE_IN_MAP;', load),
+const load = host.indexOf('static void ui_apply_load_prefab(');
+check(load !== -1 && host.indexOf('if (!ui_resolve_prefab_mods(', load) !== -1 &&
+      host.indexOf('if (!ui_resolve_prefab_mods(', load) < host.indexOf('ui_apply_place_module_prefab(', load) &&
+      host.indexOf('if (!ui_resolve_prefab_mods(', load) < host.indexOf('it.kind = SH_APPLY_PLACE_IN_MAP;', load),
       'host: the mods are resolved before either kind reaches the engine');
 check(host.indexOf('SH_MODULE_PREFAB_MODS_RESOLVE') !== -1 && host.indexOf('SH_MODULE_PREFAB_MODS_POLL') !== -1,
       'host: resolve and poll');
@@ -158,13 +159,13 @@ check(host.indexOf('L"},\\"mods\\":{"') !== -1 && host.indexOf('\\"modsStatus\\"
 
 /* One file per prefab: the host reads details from the block, strips it before the engine, writes no sidecar. */
 const strip = host.indexOf('body.resize(sh_prefab_block_strip(&body[0], body.size()));', load);
-check(strip !== -1 && strip > host.indexOf('if (!ui_resolve_prefab_mods(body)) return;', load) &&
-      strip < host.indexOf('ui_apply_place_module_prefab(body);', load) && strip < host.indexOf('it.kind = SH_APPLY_PLACE_IN_MAP;', load),
+check(strip !== -1 && strip > host.indexOf('if (!ui_resolve_prefab_mods(', load) &&
+      strip < host.indexOf('ui_apply_place_module_prefab(', load) && strip < host.indexOf('it.kind = SH_APPLY_PLACE_IN_MAP;', load),
       'host: Load / Place strips the block after resolving the mods and before either kind reaches the engine');
 const resolve = host.indexOf('static bool ui_resolve_prefab_mods(');
 check(resolve !== -1 && host.indexOf('GetFileAttributesA(meta) == INVALID_FILE_ATTRIBUTES', resolve) === -1,
       'host: the mods are resolved whether or not a sidecar exists (the block holds them)');
-const detail = host.indexOf('static void ui_send_prefab_detail(');
+const detail = host.indexOf('void ui_send_prefab_detail(');
 check(detail !== -1 && host.indexOf('sceneBody.resize(sh_prefab_block_strip(&sceneBody[0], sceneBody.size()));', detail) !== -1,
       'host: the selected prefab\'s scene ships without its block');
 check(host.indexOf('call.op = SH_MODULE_PREFAB_META_READ;') !== -1 && host.indexOf('ui_prefab_view(path.c_str(), nullptr, nullptr, &fileType)') !== -1,
@@ -172,18 +173,18 @@ check(host.indexOf('call.op = SH_MODULE_PREFAB_META_READ;') !== -1 && host.index
 const rec = host.indexOf('call.op = SH_MODULE_PREFAB_MODS_RECORD;');
 check(rec !== -1 && host.indexOf('call.path = path.c_str();', rec) !== -1 && host.indexOf('call.path = path.c_str();', rec) < rec + 200,
       'host: Create has the backend write the block into the prefab file');
-const save = host.indexOf('static void ui_apply_save_prefab_meta(');
+const save = host.indexOf('void ui_apply_save_prefab_meta(');
 const saveEnd = host.indexOf('\n}\n', save);
 check(save !== -1 && host.slice(save, saveEnd).indexOf('fopen_s') === -1 && host.slice(save, saveEnd).indexOf('DeleteFileA') === -1 &&
       host.slice(save, saveEnd).indexOf('call.path = path.c_str();') !== -1,
       'host: description and tag edits go to the file\'s block; no sidecar is written or deleted');
 check(host.indexOf('call.meta_path = meta;\n    call.out = out;') === -1, 'host: the module prefab save writes no sidecar');
 
-const folder = host.slice(host.indexOf('static void ui_apply_delete_folder()'), host.indexOf('/* Run enum_inherits'));
+const folder = host.slice(host.indexOf('static int ui_apply_delete_folder('), host.indexOf('void ui_exec_delete_folder('));
 check(folder.includes('ui_prefab_can_move(dir + item + ".json"') &&
       folder.indexOf('ui_prefab_can_move(') < folder.indexOf('ui_move(') &&
       host.includes('if (!ui_prefab_can_move(path, reason)) return 0;') &&
-      host.includes('if (!ui_prefab_can_move(oldp, &g_rename_reason))') &&
+      host.includes('if (!ui_prefab_can_move(oldp, &reason))') &&
       host.includes('if (!ui_prefab_can_move(oldp, reason)) return 0;'),
       'moves, renames and recycling check the prefab before detaching its details');
 

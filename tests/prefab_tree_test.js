@@ -86,8 +86,9 @@ check(src.indexOf('configGet(PREFAB_OPEN_FOLDERS_KEY);') !== -1, 'the open-folde
 check(src.indexOf("'<div class=\"pf-folder pf-open\"") === -1, 'rendered folders no longer default to open');
 check(src.indexOf("post({cmd:'movePrefabs', names: names, fromFolders: froms, toFolder: toFolder})") !== -1, 'a multi-row drop posts one batch move');
 check(src.indexOf("d.kind === 'movePrefabsResult'") !== -1 && src.indexOf("d.kind === 'deletePrefabsResult'") !== -1, 'batch results are handled');
-const host = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'webview', 'snapmap_plus_ui_webview.cpp'), 'utf8');
-check(host.indexOf('cmd == L"movePrefabs"') !== -1 && host.indexOf('cmd == L"deletePrefabs"') !== -1, 'the host accepts the batch commands');
+const hostFixture = require('./host_fixture.js');
+const host = hostFixture.readHostSources();
+check(hostFixture.hasRoute(host, 'movePrefabs') && hostFixture.hasRoute(host, 'deletePrefabs'), 'the host accepts the batch commands');
 const cfg = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'config.c'), 'utf8');
 check(cfg.indexOf('"prefabs.open_folders", SH_JSON_ARRAY, "[]"') !== -1, 'the settings registry carries the open-folder list as an array');
 const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'webview', 'studio.css'), 'utf8');

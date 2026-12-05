@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, 'src', 'ui', 'webview', f), 'utf8').replace(/\r\n/g, '\n');
-const html = read('mockup.html'), css = read('studio.css'), host = read('snapmap_plus_ui_webview.cpp');
+const html = read('mockup.html'), css = read('studio.css'), host = require('./host_fixture.js').readHostSources();
 const budget = require(path.join(root, 'src', 'ui', 'webview', 'prefab_budget.js'));
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
@@ -72,7 +72,7 @@ const between = (begin, end) => page.between(html, begin, end);
   check(/was sent to the editor; if it is not in hand, press Ctrl\+V/.test(t.text), 'no decision in time: says only what is known');
   check(api.toast({result: -1, name: 'X'}).level === 'err' && api.toast({result: 0, name: 'X'}).level === 'err', 'failures stay errors');
   check(!html.includes("staged -- press Ctrl+V in the 3D view to place it'"), 'the old always-Ctrl+V toast is gone');
-  check(host.includes('static void ui_poll_place_outcome()') && host.includes('ui_poll_place_outcome();') &&
+  check(host.includes('void ui_poll_place_outcome()') && host.includes('ui_poll_place_outcome();') &&
         host.includes('&& !g_place_wait) {'),
         'the host posts an object placement once the game thread has decided it');
 }
@@ -97,7 +97,7 @@ const between = (begin, end) => page.between(html, begin, end);
   check(api.summary({}, doc, 0, reused).moduleCount === 1, 'the summary reuses a module scene the caller already built');
   check(host.includes('json += modules ? L",\\"prefabKind\\":\\"modules\\"" : L",\\"prefabKind\\":\\"objects\\"";'),
         'the host always sends the kind it read');
-  const ls = host.indexOf('static void ui_send_prefabs()\n{'), list = host.slice(ls, host.indexOf('\n}\n', ls));
+  const ls = host.indexOf('void ui_send_prefabs()\n{'), list = host.slice(ls, host.indexOf('\n}\n', ls));
   check(list.includes('sh_prefab_host::kind_of_type(fileType)'), 'the list classifies by ~type too');
 }
 
@@ -135,7 +135,7 @@ const between = (begin, end) => page.between(html, begin, end);
   check(lift('pfLimitsBar').includes('!v.held'), 'a held prefab draws no extra sliver past the bar');
   check(host.includes('ui_send_budget_usage(watch, false);') && host.includes('g_usage_gate.changed(body, sh_webview_json::to_utf8(held))'),
         'the host re-posts usage from the think loop only when it or the held prefab changed');
-  check(!/SetTimer|setInterval/.test(host.slice(host.indexOf('static void ui_send_budget_usage('), host.indexOf('static void ui_send_budget_usage(') + 600)),
+  check(!/SetTimer|setInterval/.test(host.slice(host.indexOf('void ui_send_budget_usage('), host.indexOf('void ui_send_budget_usage(') + 600)),
         'no fixed timer posts unchanged values');
 }
 

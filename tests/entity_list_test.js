@@ -5,8 +5,7 @@ const path = require('path');
 
 const HTML = path.join(__dirname, '..', 'src', 'ui', 'webview', 'mockup.html');
 const src = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
-const HOST = path.join(__dirname, '..', 'src', 'ui', 'webview', 'snapmap_plus_ui_webview.cpp');
-const hostSrc = fs.readFileSync(HOST, 'utf8').replace(/\r\n/g, '\n');
+const hostSrc = require('./host_fixture.js').readHostSources();
 let failures = 0;
 function check(ok, message) {
   if (!ok) { console.error('[FAIL] ' + message); failures++; }

@@ -7,7 +7,7 @@ const path = require('path');
 
 const web = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const page = fs.readFileSync(path.join(web, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
-const host = fs.readFileSync(path.join(web, 'snapmap_plus_ui_webview.cpp'), 'utf8').replace(/\r\n/g, '\n');
+const host = require('./host_fixture.js').readHostSources();
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
 function fn(name) {
@@ -92,7 +92,7 @@ check(mod.create({result: -1, name: 'Hub', message: 'Select the modules again an
       'a save refused: the backend\'s sentence');
 check(/Send feedback/.test(mod.create({result: -1, name: 'Hub', message: 'the prefab file could not be written'}).text), 'a save failed');
 check(/already exists/.test(mod.create({result: 0, name: 'Hub'}).text), 'a taken name');
-check(host.includes('L",\\"message\\":\\""; m += sh_webview_json::escape_wide(g_create_module_message.c_str());'),
+check(host.includes('L",\\"message\\":\\""; m += sh_webview_json::escape_wide(message.c_str());'),
       'the host passes a refused save\'s sentence');
 
 /* No string the player can see sends them to a log, guesses, or names a console command. */

@@ -1,0 +1,394 @@
+/* Mods tab worker thread, generation-based push polling, and Explorer helpers. */
+#include "webview_state.h"
+
+#include <shlobj.h>
+#include <cstring>
+
+#include "mods_message.h"
+
+/* Mods jobs run on the worker. Only native map capture and actions that change the game use run_on_main. */
+#define UI_MODS_START_MS   8000   /* how long a job waits for the game to start a main-thread call */
+#define UI_MODS_PUSH_MS     500   /* refresh interval for a visible subscriber when its generation changes */
+
+struct UiModsJob {
+    int         action = 0;    /* SH_MODS_ACT_*, or 0 for the document only */
+    bool        pick = false;  /* ask for the folder first (install) */
+    std::string arg;
+    int         run_rc = 0;    /* 1 ran, 0 refused, -1 not run in time, -3 the picker was cancelled */
+    int         list_rc = 0;
+    unsigned    list_gen = 0;  /* the backend's generation when the document was built */
+    bool        pushed = false;         /* a document the page did not ask for (ui_mods_push_tick) */
+    bool        apply_pending = false;  /* the file work landed; the game did not start its part in time */
+    std::string run_doc, list_doc;
+};
+
+static UiModsJob     g_mods_job;
+static volatile LONG g_mods_busy = 0;
+static volatile LONG g_mods_done = 0;
+/* The running job's phase for the page: 0 none, 1 the file work, 2 the game's part. */
+static volatile LONG g_mods_phase = 0;
+static LONG          g_mods_phase_posted = 0;
+static bool          g_mods_watched = false;
+static unsigned      g_mods_doc_gen = 0;
+static ULONGLONG     g_mods_push_next = 0;
+
+struct UiModsMain { sh_mods_call call; int rc; };
+
+static int ui_mods_slot_seh(sh_mods_call *call)
+{
+    if (!SH_IFACE_HAS_SLOT(g_iface, mods)) return 0;
+    __try { return g_iface->vtbl->mods(g_iface, call); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+/* The call, with its text (owned by the slot) taken whole into out. */
+static int ui_mods_slot(sh_mods_call *call, std::string *out = nullptr)
+{
+    call->out = nullptr;
+    int r = ui_mods_slot_seh(call);
+    std::string text = ui_take(call->out);
+    call->out = nullptr;
+    if (out) *out = text;
+    return r;
+}
+
+/* Runs on DOOM's main thread inside run_on_main. */
+static int ui_mods_main_call(void *ctx)
+{
+    UiModsMain *m = (UiModsMain *)ctx;
+    m->rc = ui_mods_slot_seh(&m->call);
+    return 1;
+}
+
+/* run_on_main holds one call at a time and refuses another at once, so retry until the game has
+ * started this one or the start budget is spent. Once started, run_on_main waits it out. */
+static int ui_mods_on_main(sh_main_call_fn fn, void *ctx)
+{
+    ULONGLONG until = GetTickCount64() + UI_MODS_START_MS;
+    if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->run_on_main) return false;
+    for (;;) {
+        int r = 0;
+        if (g_iface->vtbl->run_on_main(g_iface, fn, ctx, 1000, &r) == 1) return r;
+        if (GetTickCount64() >= until) return false;
+        Sleep(40);
+    }
+}
+
+/* Copy the backend's current document (FETCH runs on any thread). */
+static bool ui_mods_fetch(std::string &out)
+{
+    sh_mods_call call;
+    out.clear();
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_FETCH;
+    return ui_mods_slot(&call, &out) == 1;
+}
+
+static const wchar_t *ui_mods_action_name(int action) { return sh_mods_message::action_name(action); }
+
+/* The Files view's reads change nothing, so no fresh document follows them. */
+static bool ui_mods_read_only(int action)
+{
+    return action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT ||
+           action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_EDITOR_IDS;
+}
+
+int ui_mods_action_code(const std::wstring &name) { return sh_mods_message::action_code(name); }
+
+/* Splice backend JSON (UTF-8) into an envelope. */
+static void ui_mods_post(const std::wstring &head, const std::string &body, const wchar_t *tail)
+{
+    std::wstring m = head;
+    int wl = body.empty() ? 0 : MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body.c_str(), (int)body.size(), nullptr, 0);
+    if (wl <= 0) m += L"null";
+    else {
+        std::wstring wb((size_t)wl, L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body.c_str(), (int)body.size(), &wb[0], wl);
+        m += wb;
+    }
+    m += tail;
+    ui_post_json(m.c_str());
+}
+
+void ui_mods_post_result(const wchar_t *action, bool ok, const wchar_t *message, const wchar_t *data)
+{
+    ui_post_json(sh_mods_message::result_message(action, ok, message, data).c_str());
+}
+
+static DWORD WINAPI ui_mods_thread(LPVOID)
+{
+    UiModsJob &job = g_mods_job;
+    job.run_rc = 0;
+    job.list_rc = 0;
+    if (job.pick) {
+        std::wstring picked;
+        HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        bool ok = ui_pick_mods(picked);
+        if (SUCCEEDED(init)) CoUninitialize();
+        if (ok) job.arg = sh_webview_json::to_utf8(picked);
+        else job.run_rc = -3;
+    }
+    if (job.action == SH_MODS_ACT_KEY) {
+        /* A backup's or a restore's file comes from the native picker here (mods_message.h key_file_request). */
+        int r = sh_mods_message::key_file_request(job.arg, [](bool save, std::wstring &picked) {
+            HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            bool ok = ui_pick_key_file(save, picked);
+            if (SUCCEEDED(init)) CoUninitialize();
+            return ok;
+        });
+        if (r == -3) job.run_rc = -3;
+    }
+    if (job.action && job.run_rc != -3 && sh_mods_worker_action(job.action)) {
+        sh_mods_call call;
+        memset(&call, 0, sizeof call);
+        call.op = SH_MODS_RUN;
+        call.action = job.action;
+        call.arg = job.arg.c_str();
+        InterlockedExchange(&g_mods_phase, 1);
+        job.run_rc = (ui_mods_slot(&call) == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
+        if (job.action == SH_MODS_ACT_KEY) { SecureZeroMemory(&job.arg[0], job.arg.size()); job.arg.clear(); }   /* the passphrase */
+        if (job.run_rc == 1 && job.run_doc.find("\"apply\":true") != std::string::npos) {
+            /* The game's part: the serving index and the refresh, on DOOM's main thread. */
+            UiModsMain m;
+            std::string done;
+            memset(&m, 0, sizeof m);
+            m.call.op = SH_MODS_RUN;
+            m.call.action = SH_MODS_ACT_APPLY;
+            InterlockedExchange(&g_mods_phase, 2);
+            if (ui_mods_on_main(ui_mods_main_call, &m) && m.rc == 1 && ui_mods_fetch(done)) job.run_doc = done;
+            else job.apply_pending = true;
+        }
+    } else if (job.action && job.run_rc != -3) {
+        UiModsMain m;
+        memset(&m, 0, sizeof m);
+        m.call.op = SH_MODS_RUN;
+        m.call.action = job.action;
+        m.call.arg = job.arg.c_str();
+        if (!ui_mods_on_main(ui_mods_main_call, &m)) job.run_rc = -1;
+        else job.run_rc = (m.rc == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
+    }
+    if (!ui_mods_read_only(job.action)) {
+        sh_mods_call call = {};
+        call.op = SH_MODS_LIST_VIEW;
+        call.capture = ui_mods_on_main;
+        job.list_rc = ui_mods_slot(&call, &job.list_doc);
+        job.list_gen = call.generation;
+    }
+    InterlockedExchange(&g_mods_done, 1);   /* last: publishes the job above */
+    return 0;
+}
+
+void ui_mods_set_watched(bool active)
+{
+    g_mods_watched = active;
+    if (g_mods_watched) g_mods_push_next = 0;
+}
+
+/* Start a job unless one is running. Returns false (and says so) when busy. */
+bool ui_mods_begin(int action, bool pick, const std::string &arg)
+{
+    const wchar_t *name = ui_mods_action_name(action);
+    if (InterlockedCompareExchange(&g_mods_busy, 1, 0) != 0) {
+        /* A running job always ends with a fresh document, so a list request is already answered. */
+        if (action) {
+            ui_logp("mods: %ls turned away: another mods action is still running", name);
+            ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
+        }
+        return false;
+    }
+    g_mods_job.action = action;
+    g_mods_job.pick = pick;
+    g_mods_job.arg = arg;
+    g_mods_job.pushed = false;
+    g_mods_job.apply_pending = false;
+    g_mods_job.list_gen = 0;
+    g_mods_job.run_doc.clear();
+    g_mods_job.list_doc.clear();
+    HANDLE h = CreateThread(nullptr, 0, ui_mods_thread, nullptr, 0, nullptr);
+    if (!h) {
+        InterlockedExchange(&g_mods_busy, 0);
+        if (action) ui_mods_post_result(name, false, L"Could not start the mods action.", nullptr);
+        else ui_post_json(L"{\"kind\":\"mods\",\"data\":null,\"error\":\"Could not read the mods list.\"}");
+        return false;
+    }
+    CloseHandle(h);
+    if (action) {
+        ui_logp("mods: %ls started", name);
+    }
+    return true;
+}
+
+/* The mod scripts' state and one mod's script log (SH_MODS_SCRIPTS), on the UI thread: the op reads the script
+ * runtime on any thread and never touches the job's shared document, so the page may ask while a job runs. */
+void ui_mods_send_scripts(const std::string &salt)
+{
+    std::string doc;
+    sh_mods_call call;
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_SCRIPTS;
+    call.arg = salt.c_str();
+    if (ui_mods_slot(&call, &doc) != 1) doc.clear();
+    ui_mods_post(L"{\"kind\":\"modsScripts\",\"data\":", doc, L"}");
+}
+
+static void ui_mods_finish()
+{
+    UiModsJob &job = g_mods_job;
+    const wchar_t *name = ui_mods_action_name(job.action);
+    if (job.action) {
+        ui_post_json(sh_mods_message::finish_message(job.action, job.run_rc, job.apply_pending, job.run_doc).c_str());
+        ui_logp("mods: %ls finished (run %d, list %d)", name, job.run_rc, job.list_rc);
+    }
+    if (job.list_rc == 1) {
+        g_mods_doc_gen = job.list_gen;
+        ui_mods_post(job.pushed ? L"{\"kind\":\"mods\",\"pushed\":true,\"data\":" : L"{\"kind\":\"mods\",\"data\":",
+                      job.list_doc, L"}");
+    } else if (job.pushed) {
+        /* A pushed refresh the game did not answer: the page keeps its document; asked again later. */
+        g_mods_push_next = GetTickCount64() + 2000;
+    } else if (ui_mods_read_only(job.action)) {
+        /* A Files read: the page keeps its document. */
+    } else ui_post_json(job.list_rc == -1
+        ? L"{\"kind\":\"mods\",\"data\":null,\"error\":\"The game did not answer in time. The list is read while the editor is open.\"}"
+        : L"{\"kind\":\"mods\",\"data\":null,\"error\":\"Snapmap+ could not read your mods. Press Refresh; if it stays, use Send feedback.\"}");
+    job.run_doc.clear();
+    job.list_doc.clear();
+    InterlockedExchange(&g_mods_phase, 0);
+    g_mods_phase_posted = 0;
+    InterlockedExchange(&g_mods_done, 0);
+    InterlockedExchange(&g_mods_busy, 0);
+}
+
+static void ui_mods_progress_tick()
+{
+    LONG phase = InterlockedCompareExchange(&g_mods_phase, 0, 0);
+    if (!phase || phase == g_mods_phase_posted || InterlockedCompareExchange(&g_mods_done, 0, 0)) return;
+    g_mods_phase_posted = phase;
+    std::wstring m = L"{\"kind\":\"modsProgress\",\"action\":\"";
+    m += ui_mods_action_name(g_mods_job.action);
+    m += phase == 1 ? L"\",\"phase\":\"files\"}" : L"\",\"phase\":\"game\"}";
+    ui_post_json(m.c_str());
+}
+
+static void ui_mods_push_tick()
+{
+    ULONGLONG now = GetTickCount64();
+    if (!g_mods_watched || !g_mods_doc_gen || now < g_mods_push_next || !IsWindowVisible(g_hwnd) || IsIconic(g_hwnd)) return;
+    g_mods_push_next = now + UI_MODS_PUSH_MS;
+    if (InterlockedCompareExchange(&g_mods_busy, 0, 0) != 0) return;
+    sh_mods_call call;
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_GENERATION;
+    if (ui_mods_slot(&call) == 0 && !call.generation) return;
+    if (!call.generation || call.generation == g_mods_doc_gen) return;
+    if (!ui_mods_begin(0, false, std::string())) return;
+    g_mods_job.pushed = true;   /* the worker reads only action, pick and arg; finish reads this */
+    ui_logp("mods: the backend changed outside the window (generation %u, page has %u); "
+                "pushing a fresh document", call.generation, g_mods_doc_gen);
+}
+
+void ui_mods_poll()
+{
+    if (InterlockedCompareExchange(&g_mods_done, 0, 0) != 0) ui_mods_finish();
+    ui_mods_progress_tick();
+    ui_mods_push_tick();
+}
+
+/* A mod folder's own name under mods\: no separators, no drive, not "." or "..". */
+static bool ui_mods_plain_folder(const std::wstring &name)
+{
+    if (name.empty() || name.size() > 200 || name == L"." || name == L"..") return false;
+    for (wchar_t c : name)
+        if (c == L'\\' || c == L'/' || c == L':' || c < 0x20 || c == L'*' || c == L'?' || c == L'"' || c == L'<' ||
+            c == L'>' || c == L'|') return false;
+    return true;
+}
+
+static bool ui_mods_relative_path(const std::wstring &path, wchar_t separator)
+{
+    size_t at = 0;
+    for (;;) {
+        size_t cut = path.find(separator, at);
+        if (!ui_mods_plain_folder(path.substr(at, cut - at))) return false;
+        if (cut == std::wstring::npos) return true;
+        at = cut + 1;
+    }
+}
+
+static bool ui_mods_relative_folder(const std::wstring &path)
+{
+    return path.size() <= 400 && ui_mods_relative_path(path, L'\\');
+}
+
+/* Open the store folder in Explorer, creating it when it is not there yet; with `folder`, that mod
+ * folder inside it instead (it must exist), named by its path under mods\. */
+void ui_mods_open_folder(const std::wstring &folder)
+{
+    sh_mods_call call;
+    std::string root;
+    bool ok = false;
+    if (!folder.empty() && !ui_mods_relative_folder(folder)) {
+        ui_mods_post_result(L"openFolder", false, L"That folder is not a mod folder.", nullptr);
+        return;
+    }
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_ROOT;
+    if (ui_mods_slot(&call, &root) == 1) {
+        std::wstring w = ui_widen(root.c_str());
+        if (!w.empty()) {
+            if (folder.empty()) SHCreateDirectoryExW(nullptr, w.c_str(), nullptr);
+            else {
+                w += L"\\";
+                w += folder;
+                DWORD at = GetFileAttributesW(w.c_str());
+                if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+                    ui_mods_post_result(L"openFolder", false, L"That mod folder is no longer there.", nullptr);
+                    return;
+                }
+            }
+            PIDLIST_ABSOLUTE pidl = nullptr;
+            if (SUCCEEDED(SHParseDisplayName(w.c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
+                ok = SUCCEEDED(SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0));
+                CoTaskMemFree(pidl);
+            }
+        }
+    }
+    ui_mods_post_result(L"openFolder", ok, ok ? L"" : L"The mods folder could not be opened.", nullptr);
+}
+
+/* A file's path below its mod folder for Open in editor: '/'-separated plain names, no drive, no "."
+ * or ".." part. */
+static bool ui_mods_relative_file(const std::wstring &path)
+{
+    return ui_mods_relative_path(path, L'/');
+}
+
+/* Open in editor (the Files view): one file of a mod folder, "<folder>\t<path below it>", in the
+ * program Windows opens it with; a kind with none (a .decl) gets Windows' own Open with dialog. */
+void ui_mods_open_file(const std::wstring &arg)
+{
+    size_t tab = arg.find(L'\t');
+    std::wstring folder = tab == std::wstring::npos ? L"" : arg.substr(0, tab), rel = tab == std::wstring::npos ? L"" : arg.substr(tab + 1);
+    sh_mods_call call;
+    std::string root;
+    bool ok = false;
+    if (!ui_mods_relative_folder(folder) || !ui_mods_relative_file(rel)) {
+        ui_mods_post_result(L"openFile", false, L"That file is not inside a mod folder.", nullptr);
+        return;
+    }
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_ROOT;
+    if (ui_mods_slot(&call, &root) == 1) {
+        std::wstring w = ui_widen(root.c_str()) + L"\\" + folder + L"\\" + rel;
+        for (wchar_t &c : w) if (c == L'/') c = L'\\';
+        DWORD at = GetFileAttributesW(w.c_str());
+        if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) {
+            ui_mods_post_result(L"openFile", false, L"That file is no longer in the mod's folder; press Refresh.", nullptr);
+            return;
+        }
+        INT_PTR r = (INT_PTR)ShellExecuteW(g_hwnd, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (r == SE_ERR_NOASSOC) r = (INT_PTR)ShellExecuteW(g_hwnd, L"openas", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        ok = r > 32;
+    }
+    ui_mods_post_result(L"openFile", ok, ok ? L"" : L"Windows could not open the file. Open it from the mod's folder instead.", nullptr);
+}

@@ -7,7 +7,8 @@ const root = path.join(__dirname, '..');
 const budget = require(path.join(root, 'src', 'ui', 'webview', 'prefab_budget.js'));
 const html = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
 const viewport = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'prefab_viewport.js'), 'utf8');
-const host = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'snapmap_plus_ui_webview.cpp'), 'utf8');
+const hostFixture = require('./host_fixture.js');
+const host = hostFixture.readHostSources();
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -224,11 +225,11 @@ check((detail.match(/prefabBudget\.moduleScene\(doc\)/g) || []).length === 2 &&
       'a module prefab\'s scene groups are read once and shared by the preview and Limits');
 check(html.includes("if (pfBudgetSel.kind === 'modules' && s.parts)") && html.includes('s.parts.modules[i]') &&
       html.includes('s.parts.entities[i]'), 'Details splits each field of a module prefab into its modules\' and objects\' shares');
-check(host.includes('cmd == L"budgetTable"') && host.includes('cmd == L"budgetUsage"') && host.includes('ui_budget_poll();'),
+check(hostFixture.hasRoute(host, 'budgetTable') && hostFixture.hasRoute(host, 'budgetUsage') && host.includes('ui_budget_poll();'),
       'host routes budget requests and re-sends the table after a rebuild');
 check(host.includes('\\"sig\\":\\""'), 'prefabDetail carries a content signature');
 
-const budgetPoll = host.match(/static void ui_budget_poll\(\)\s*\{([\s\S]*?)\n\}/)[1];
+const budgetPoll = host.match(/void ui_budget_poll\(\)\s*\{([\s\S]*?)\n\}/)[1];
 check(budgetPoll.includes('SH_BUDGET_GENERATION') && !budgetPoll.includes('SH_BUDGET_TABLE'),
       'polling an unchanged table does not allocate a copy');
 

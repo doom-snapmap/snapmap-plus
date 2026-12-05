@@ -14,7 +14,8 @@ const v4 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'mods_tab
 const html = fs.readFileSync(path.join(web, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
 const standin = fs.readFileSync(path.join(web, 'preview_standin.js'), 'utf8').replace(/\r\n/g, '\n');
 const source = fs.readFileSync(path.join(web, 'mods_tab.js'), 'utf8');
-const host = fs.readFileSync(path.join(web, 'snapmap_plus_ui_webview.cpp'), 'utf8').replace(/\r\n/g, '\n');
+const hostFixture = require('./host_fixture.js');
+const host = hostFixture.readHostSources();
 const iface = fs.readFileSync(path.join(root, 'src', 'common', 'snapmap_plus_iface.h'), 'utf8').replace(/\r\n/g, '\n');
 /* The host reads a page request's route, action and argument through mods_message.h, which holds its action table. */
 const hostMessage = fs.readFileSync(path.join(web, 'mods_message.h'), 'utf8').replace(/\r\n/g, '\n');
@@ -1858,7 +1859,7 @@ test('only visible mod information subscribes to external changes', () => {
 });
 
 test('host and interface contract', () => {
-  assert.ok(host.includes('} else if (cmd == L"modsAction") {'));
+  assert.ok(hostFixture.hasRoute(host, 'modsAction'));
   assert.ok(host.includes('SH_IFACE_HAS_SLOT(g_iface, mods)'), 'an older backend is never called past its table');
   for (const a of modsTab.ACTIONS.filter((x) => x !== 'openFolder' && x !== 'openFile'))
     assert.ok(hostMessage.includes('return L"' + a + '";'), 'every page action reaches the backend: ' + a);
@@ -1869,7 +1870,7 @@ test('host and interface contract', () => {
   assert.ok(host.includes('ui_mods_relative_file(rel)'), 'openFile takes a path below the mod folder');
   assert.ok(host.includes('ui_mods_relative_folder(folder)'), 'openFolder takes a folder under the mods folder by its relative path');
   assert.ok(host.includes('ui_mods_post_result(L"unknown", false, L"Unknown mods action.", nullptr);'));
-  assert.ok(host.includes('} else if (cmd == L"modsScripts") {'), 'the script log request reaches the host');
+  assert.ok(hostFixture.hasRoute(host, 'modsScripts'), 'the script log request reaches the host');
   assert.ok(host.includes('call.op = SH_MODS_SCRIPTS;') && host.includes('ui_mods_post(L"{\\"kind\\":\\"modsScripts\\",\\"data\\":", doc, L"}");'),
             'it is answered from the read-only op, as modsScripts');
   assert.ok(/#define SH_MODS_SCRIPTS 7/.test(iface), 'the interface names the op');
