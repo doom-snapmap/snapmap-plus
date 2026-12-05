@@ -2,7 +2,7 @@
  *
  * Replaces closed hardcoded C field lists with a declarative archetype table
  * (sdk_archetype_defs.inc) covering Level 1 zero-Lua world tiles (prop, light,
- * trigger, volume, weapon, pickup, fx_emitter, door, hazard) plus legacy
+ * trigger, volume, pickup, fx_emitter, door, hazard) plus legacy
  * `type entity`. Every archetype maps author fields to nested DOOM `edit`
  * paths, generates an optional SnapMap Toybox row (`snapEditorEntityDef`),
  * and supports an `edit { ... }` escape hatch that deep-merges raw DOOM decl

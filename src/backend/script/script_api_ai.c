@@ -2960,7 +2960,7 @@ static int l_wound_hides(lua_State *L)
 
 static int l_wound_effect(lua_State *L)
 {
-    void *ent = sh_script_api_owned(L, 1, "wound_effect", "register wound effects on", NULL);
+    void *ent = sh_script_api_entity(L, 1, "wound_effect", NULL);
     const char *condition = sh_script_api_check_text(L, 3, "wound_effect", "an effect condition", SH_SCRIPT_TEXT_ANY);
     const char *wound = sh_script_check_name(L, 2, "wound_effect", 1, NULL);
     int result;
@@ -2982,7 +2982,7 @@ static int l_wound_effect(lua_State *L)
 static int l_wound_disables_hit_group(lua_State *L)
 {
     const char *call = "wound_disables_hit_group";
-    void *actor = sh_script_api_owned(L, 1, call, "register wound hit groups on", NULL);
+    void *actor = sh_script_api_entity(L, 1, call, NULL);
     const char *group = sh_script_api_check_text(L, 3, call, "a hit group name", SH_SCRIPT_TEXT_ANY);
     const char *wound = sh_script_check_name(L, 2, call, 1, NULL);
     int result;

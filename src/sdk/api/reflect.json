@@ -11,7 +11,7 @@
       "returns": [
         { "type": "any", "doc": "The field's value: a number, boolean, string, entity or table, as its type describes" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads one of the entity's engine fields by name."
     },
     {
@@ -34,7 +34,7 @@
       "returns": [
         { "type": "table|nil", "doc": "A list of { name, type, kind } records, one per field; nil when the entity is gone. For a path that is a single value, one { kind, type } record" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Lists the engine fields the entity (or the object at a path in it) has."
     },
     {
@@ -43,7 +43,7 @@
       "returns": [
         { "type": "string|nil", "doc": "the engine class name, such as \"idAI2\"; nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the name of the entity's engine class."
     },
     {
@@ -53,7 +53,7 @@
         { "type": "vec3|nil", "name": "mins", "doc": "the box's lowest corner" },
         { "type": "vec3|nil", "name": "maxs", "doc": "the box's highest corner" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the corners of the entity's bounding box, or nil when it cannot be read."
     },
     {
@@ -64,7 +64,7 @@
       "returns": [
         { "type": "table", "doc": "A table mapping each member's name to its number" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns a game enumeration as a table from member name to number."
     }
   ]

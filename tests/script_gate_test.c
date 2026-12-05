@@ -62,7 +62,6 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
 void sh_script_api_body_set_gravity(sh_body_gravity_fn fn) { (void)fn; }
 void sh_script_body_af_started(void *figure) { (void)figure; }
 void sh_script_api_frame(void) {}
-void sh_script_audio_tick(void) {}
 int sh_script_combat_parse_collision(const uint8_t *collision, sh_proj_collision_info *out)
 { (void)collision; if (out) memset(out, 0, sizeof *out); return 0; }
 int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *decl, sh_script_handle owner,

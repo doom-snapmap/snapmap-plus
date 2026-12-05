@@ -247,7 +247,7 @@
         { "name": "handler", "type": "function", "optional": true, "doc": "The handler; nil removes the handler registered under this key." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "hooks", "since": 1,
       "doc": "Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first."
     },
     {
@@ -257,7 +257,7 @@
         { "name": "key", "type": "string|entity|event_hook", "optional": true, "doc": "The key or event_hook handle the handler was registered under; omitted when hook is an event_hook." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "hooks", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "hooks", "since": 1,
       "doc": "Removes the handler registered on a named hook under a key, or an event_hook from on.event."
     },
     {

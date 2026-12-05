@@ -45,6 +45,7 @@ static function in C++ only.) A function scripts never call keeps another prefix
 | `bus` | `engine`, `entity`, `none` | Hooks only. `engine`: the keyed hook bus (`on.<name>(key, fn)`). `entity`: a handler per entityDef (`on.<name>(entitydef, fn)`). `none`: the row's own `c` registers it. |
 | `compose` | `notify`, `filter`, `exclusive` | Hooks only: how several mods' handlers combine. |
 | `realm` | `server`, `client`, `shared` | Where the call runs in co-op. |
+| `client_callable` | boolean | Optional, on `realm: "server"` non-hook rows: `true` allows co-op clients to call a read-only query or client-safe dispatcher; omitted or `false` refuses on clients. |
 | `teardown` | a teardown class | What the call can leave behind at map end. The leak gate picks its probes by this. |
 | `since` | integer | The `api =` version that introduced the row. |
 | `doc` | one sentence | What the call does, for the reference and the stub comment. |

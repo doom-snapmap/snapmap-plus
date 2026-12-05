@@ -1,4 +1,4 @@
-/* audio_decode.h -- Plain PCM audio file decoder (.wav RIFF/WAVE, pluggable for .ogg).
+/* audio_decode.h -- Plain PCM audio file decoder (.wav RIFF/WAVE only).
  * Pure C, zero external dependencies, fuzz-safe bounds checking. */
 #ifndef SH_AUDIO_DECODE_H
 #define SH_AUDIO_DECODE_H
@@ -13,8 +13,7 @@ extern "C" {
 #define SH_AUDIO_DECODE_OK              1
 #define SH_AUDIO_DECODE_ERR_INVALID     0
 #define SH_AUDIO_DECODE_ERR_UNSUPPORTED (-1)
-#define SH_AUDIO_DECODE_ERR_OGG_UNIMPL  (-2)
-#define SH_AUDIO_DECODE_ERR_OOM         (-3)
+#define SH_AUDIO_DECODE_ERR_OOM         (-2)
 
 /* Hard safety cap on decoded duration (10 minutes at 48 kHz = 28.8M frames)
  * so malformed headers cannot trigger unbounded allocations. */
@@ -38,7 +37,8 @@ typedef int (*sh_audio_decoder_fn)(const uint8_t *bytes, size_t len, sh_audio_pc
  * Returns SH_AUDIO_DECODE_OK (1) on success, <= 0 on failure (out is zeroed). */
 int  sh_audio_decode_wav(const uint8_t *bytes, size_t len, sh_audio_pcm *out);
 
-/* Format-dispatching decoder (WAV now; Ogg/Vorbis cleanly detected and pluggable). */
+/* Decode a custom audio file (.wav RIFF/WAVE only; other formats return
+ * SH_AUDIO_DECODE_ERR_UNSUPPORTED). */
 int  sh_audio_decode(const uint8_t *bytes, size_t len, sh_audio_pcm *out);
 
 /* Release a decoded PCM buffer and zero *pcm. Safe on NULL or already-freed structs. */

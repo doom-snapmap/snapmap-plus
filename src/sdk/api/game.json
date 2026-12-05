@@ -53,7 +53,7 @@
       "returns": [
         { "type": "string[]|nil", "doc": "a word per value, such as \"entity\" or \"number\"; nil when the game has no such event" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Lists the kinds of value an engine event takes."
     },
     {
@@ -76,7 +76,7 @@
       "returns": [
         { "type": "boolean", "doc": "the setting's value for this map; false when unknown" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads one of this mod's true-or-false map settings."
     },
     {
@@ -88,7 +88,7 @@
       "returns": [
         { "type": "decl" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Looks up a decl by type and name and returns an object to read and write it."
     },
     {
@@ -97,7 +97,7 @@
       "returns": [
         { "type": "entity[]", "doc": "every entity of the map, players first" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns every entity in the map."
     },
     {
@@ -108,7 +108,7 @@
       "returns": [
         { "type": "any", "doc": "The field's value" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads one of the decl's fields by name."
     },
     {
@@ -131,7 +131,7 @@
       "returns": [
         { "type": "table", "doc": "A list of { name, type, kind } records, one per field" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Lists the fields the decl (or the object at a path in it) has."
     },
     {
@@ -140,7 +140,7 @@
       "returns": [
         { "type": "string|nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the decl's name."
     },
     {
@@ -149,7 +149,7 @@
       "returns": [
         { "type": "string" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the decl's type, as it was named in the call that made it."
     }
   ]

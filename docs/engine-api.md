@@ -67,7 +67,7 @@ An entity handle has the calls of its own kind and of every kind it descends fro
 
 | Realm | Meaning |
 |---|---|
-| `server` | Reads or changes the game's own state. In co-op it runs on the host. |
+| `server` | Reads or changes the game's own state. In co-op it runs on the host; rows with client_callable: true are also callable on remote clients. |
 | `client` | Presentation on one machine: what its player sees and hears. |
 | `shared` | Touches no game state, or works the same on every machine. |
 

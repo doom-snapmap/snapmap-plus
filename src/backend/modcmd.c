@@ -707,18 +707,9 @@ void h_sh_mods(idCmdArgs *a)
     free(folder);
 }
 
-/* An import builds each carried mod on the importing thread (the WebView host's or a rawmap load's worker), so its
- * stock check is the thread-safe installed-archive bridge, not the engine provider. */
-static int mc_import_stock(void *ctx, const char *request)
-{
-    (void)ctx;
-    return sh_modstock_exists(request);
-}
-
 int sh_modcmd_register(void)
 {
     const char *root = sh_ms_root();
-    modexport_set_stock(mc_import_stock, NULL);
     sh_modserve_set_build_cause(sh_ms_build_cause);
     if (root) mc_line("MODS: sh_mods ready; store %s", root);
     else mc_line("MODS: sh_mods ready; the store folder cannot be resolved");

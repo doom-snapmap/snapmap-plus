@@ -79,9 +79,6 @@ typedef int (*modexport_rows_fn)(void *ctx, const char *prefab, size_t len, sh_m
 int modexport_read_prefab(const char *path, modexport_rows_fn rows_of, void *ctx, char **prefab, size_t *prefab_len,
                           char **name, modexport_stats *st, char **cause);
 
-/* No effect: an import builds nothing; kept for callers that register it. */
-void modexport_set_stock(sh_mb_exists_fn stock, void *ctx);
-
 /* The rawmap layer (rawmap.c) calls these for a UTF-8 path ending in .zip; each logs one MODS: line. */
 
 /* The writer: returns the ZIP's byte count, 0 on failure. */

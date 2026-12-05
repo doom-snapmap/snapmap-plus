@@ -69,7 +69,7 @@
       "returns": [
         { "type": "integer", "doc": "Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns how many milliseconds a Timeline has been playing."
     },
     {

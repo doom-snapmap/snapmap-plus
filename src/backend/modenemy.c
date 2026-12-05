@@ -1,7 +1,7 @@
-/* modenemy.c -- Snapmap+ entityDef Archetype Compilers (`type enemy`,
- * `type entity`, `type weapon`). Pure C; compiles clean author specs into
- * native DOOM 2016 entityDef text and registers derived stock-convention FX
- * and teleport-in decls through sh_modprog_register_decl. */
+/* modenemy.c -- Snapmap+ entityDef Enemy Archetype Compiler (`type enemy`).
+ * Pure C; compiles clean author specs into native DOOM 2016 entityDef text and
+ * registers derived stock-convention FX and teleport-in decls through
+ * sh_modprog_register_decl. */
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -337,96 +337,6 @@ mistake:
     return SH_LOOK_MISTAKE;
 }
 
-static int compile_entity(const char *path, const char *text, size_t len, char **out, size_t *out_len,
-                          char *why, size_t why_len)
-{
-    static const sdk_word_id FIELDS[] = {
-        SDK_A_BASE, SDK_F_MODEL, SDK_F_MATERIAL, SDK_A_HEALTH, SDK_A_FX, SDK_F_SOUND, SDK_A_SCALE
-    };
-    sdk_doc d;
-    sdk_buf b = { 0 };
-    char base[192] = "prop/static", model[192] = "", mat[192] = "", fx[192] = "", snd[192] = "";
-    double health = -1.0, scale = -1.0;
-    int r;
-    size_t i;
-
-    r = sdk_parse(path, text, len, &d, why, why_len);
-    if (r < 0) return SH_LOOK_OOM;
-    if (r == 0) return SH_LOOK_MISTAKE;
-
-    for (i = 1; i < d.root->count; i++) {
-        const sdk_item *it = &d.root->items[i];
-        char w[64];
-        size_t k;
-        int known = 0;
-        if (!it->count) continue;
-        sdk_text(&it->atoms[0], w, sizeof w);
-        for (k = 0; k < sizeof FIELDS / sizeof FIELDS[0]; k++)
-            if (sdk_is(&it->atoms[0], sdk_word(FIELDS[k]))) known = 1;
-        if (!known) {
-            const char *cand[12], *near;
-            for (k = 0; k < sizeof FIELDS / sizeof FIELDS[0]; k++) cand[k] = sdk_word(FIELDS[k]);
-            near = it->atoms[0].kind == SDK_A_WORD ? sdk_nearest(it->atoms[0].p, it->atoms[0].n, cand, k) : NULL;
-            if (near) sdk_say(why, why_len, &d, it->line, "'%s' is not a field of an entity; the nearest is '%s'.", w, near);
-            else sdk_say(why, why_len, &d, it->line, "'%s' is not a field of an entity.", w);
-            goto mistake;
-        }
-        if (sdk_is(&it->atoms[0], SDK_W(A_BASE))) {
-            if (!parse_text_val(it, base, sizeof base, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(F_MODEL))) {
-            if (!parse_text_val(it, model, sizeof model, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(F_MATERIAL))) {
-            if (!parse_text_val(it, mat, sizeof mat, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_FX))) {
-            if (!parse_text_val(it, fx, sizeof fx, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(F_SOUND))) {
-            if (!parse_text_val(it, snd, sizeof snd, &d, why, why_len)) goto mistake;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_HEALTH))) {
-            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0)) {
-                sdk_say(why, why_len, &d, it->line, "'health' needs one positive number.");
-                goto mistake;
-            }
-            health = it->atoms[1].num;
-        } else if (sdk_is(&it->atoms[0], SDK_W(A_SCALE))) {
-            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0)) {
-                sdk_say(why, why_len, &d, it->line, "'scale' needs one positive number.");
-                goto mistake;
-            }
-            scale = it->atoms[1].num;
-        }
-    }
-
-    sdk_printf(&b, "// Snapmap+ entity archetype\n{\n\tinherit = \"%s\";\n\tedit = {\n", base);
-    if (model[0] || mat[0] || scale > 0) {
-        sdk_printf(&b, "\t\trenderModelInfo = {\n");
-        if (model[0]) sdk_printf(&b, "\t\t\tmodel = \"%s\";\n", model);
-        if (mat[0]) sdk_printf(&b, "\t\t\tcustomMaterial = \"%s\";\n", mat);
-        if (scale > 0) {
-            char sbuf[32];
-            sdk_fmt(sbuf, sizeof sbuf, scale);
-            sdk_printf(&b, "\t\t\tscale = {\n\t\t\t\tx = %s;\n\t\t\t\ty = %s;\n\t\t\t\tz = %s;\n\t\t\t}\n", sbuf, sbuf, sbuf);
-        }
-        sdk_printf(&b, "\t\t}\n");
-    }
-    if (fx[0]) sdk_printf(&b, "\t\tfxDecl = \"%s\";\n", fx);
-    if (snd[0]) sdk_printf(&b, "\t\tsoundShader = \"%s\";\n", snd);
-    if (health > 0) {
-        char hbuf[32];
-        sdk_fmt(hbuf, sizeof hbuf, health);
-        sdk_printf(&b, "\t\thealth = %s;\n", hbuf);
-    }
-    sdk_printf(&b, "\t}\n}\n");
-    if (b.oom) { free(b.p); sdk_doc_free(&d); return SH_LOOK_OOM; }
-    *out = b.p;
-    if (out_len) *out_len = b.n;
-    sdk_doc_free(&d);
-    return SH_LOOK_CHANGED;
-mistake:
-    free(b.p);
-    sdk_doc_free(&d);
-    return SH_LOOK_MISTAKE;
-}
-
 int sh_archetype_compile(const char *path, const char *text, size_t len, char **out, size_t *out_len, char *why,
                          size_t why_len, char **needs)
 {
@@ -438,7 +348,5 @@ int sh_archetype_compile(const char *path, const char *text, size_t len, char **
     if (!sdk_first_type(text, len, kind, sizeof kind)) return SH_LOOK_SAME;
     if (!strcmp(kind, SDK_W(KIND_ENEMY)))
         return compile_enemy(path, text, len, out, out_len, why, why_len, needs);
-    if (!strcmp(kind, SDK_W(KIND_ENTITY)))
-        return compile_entity(path, text, len, out, out_len, why, why_len);
     return SH_LOOK_SAME;
 }

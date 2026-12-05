@@ -255,7 +255,7 @@
         { "type": "vec3|nil", "name": "position", "doc": "world position; nil when the entity has no such tag or joint" },
         { "type": "vec3|nil", "name": "forward", "doc": "the direction the tag or joint faces" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Answers the world position and facing of a model tag or joint of this entity."
     },
     {
@@ -269,7 +269,7 @@
         { "type": "vec3", "name": "left" },
         { "type": "vec3", "name": "up" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Answers the world position and the full forward, left and up axes of a demon's model tag."
     },
     {
@@ -304,7 +304,7 @@
       "returns": [
         { "type": "string|nil", "name": "reaction", "doc": "the pain reaction name such as PAIN_FALTER, or nil when none is playing" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Answers the pain reaction a demon is playing now."
     },
     {
@@ -373,7 +373,7 @@
       "returns": [
         { "type": "boolean|nil", "name": "visible", "doc": "nil when either entity is gone or the tag is not found" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether a clear line runs from a tag or joint of this entity to another entity."
     },
     {
@@ -410,7 +410,7 @@
       "returns": [
         { "type": "table", "name": "hits", "doc": "an array, soonest first, of { projectile = projectile, seconds = number }" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive."
     },
     {

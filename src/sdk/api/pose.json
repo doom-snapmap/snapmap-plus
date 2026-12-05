@@ -12,7 +12,7 @@
         { "type": "table|nil", "name": "matrices", "doc": "one 12-number joint matrix (3 rows of 4) per name, in model space; nil on failure" },
         { "type": "integer|string", "name": "ticks", "doc": "the animation tick of the pose when it succeeded; the reason as text when the first value is nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads the final skeletal pose of named joints of an entity."
     },
     {
@@ -21,7 +21,7 @@
       "returns": [
         { "type": "table|nil", "name": "sample", "doc": "{ tick, delta_ticks, completed_tick?, current_uses_completed?, history_uses_completed?, commands = { { kind = \"blend\" or \"leaf\", weight, ... } } }; nil when none is available" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf."
     },
     {
@@ -35,7 +35,7 @@
       "returns": [
         { "type": "pose_program" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Compiles which source joints and cloth each render entity takes so bind_pose can drive them."
     },
     {

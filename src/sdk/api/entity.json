@@ -87,7 +87,7 @@
       "returns": [
         { "type": "player[]", "doc": "every player in the map" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns a list of the players currently in the map."
     },
     {
@@ -96,7 +96,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entity's position in game units."
     },
     {
@@ -114,7 +114,7 @@
       "returns": [
         { "type": "number|nil", "doc": "degrees; nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the direction the entity faces, in degrees around the vertical axis."
     },
     {
@@ -145,7 +145,7 @@
       "returns": [
         { "type": "table|nil", "doc": "{ forward, left, up }, each a vec3; nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entity's orientation as its forward, left and up direction vectors."
     },
     {
@@ -154,7 +154,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "game units per second; nil when it cannot be read" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entity's velocity."
     },
     {
@@ -172,7 +172,7 @@
       "returns": [
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entity's current health."
     },
     {
@@ -181,7 +181,7 @@
       "returns": [
         { "type": "number|nil", "doc": "nil when the entity is gone or has no health" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the maximum health of a player or demon."
     },
     {
@@ -199,7 +199,7 @@
       "returns": [
         { "type": "boolean", "doc": "false when the entity is gone or its health is 0 or less" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the entity still exists and, for a demon or player, has health left."
     },
     {
@@ -208,7 +208,7 @@
       "returns": [
         { "type": "string|nil", "doc": "nil when the entity is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the name of the entity definition the entity was made from, as a script writes it."
     },
     {
@@ -219,7 +219,7 @@
       "returns": [
         { "type": "number|nil", "doc": "game units; nil when either end is gone" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the straight-line distance from the entity to a position or another entity."
     },
     {
@@ -228,7 +228,7 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the entity is a player."
     },
     {
@@ -247,7 +247,7 @@
       "returns": [
         { "type": "number|nil", "doc": "degrees from 0 to 180; nil when it cannot be worked out" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target."
     },
     {
@@ -276,7 +276,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the entity is gone or the game cannot answer" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the animation last requested with animation_state or force_animation has finished."
     },
     {
@@ -285,7 +285,7 @@
       "returns": [
         { "type": "string|nil", "doc": "\"subweb/state\"; nil when the demon has none" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the animWeb node a demon is currently playing, or nil for any other entity."
     },
     {
@@ -296,7 +296,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "true when that event has happened for the requested animation" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether a stage of a demon's requested animation has been reached; nil for any other entity."
     },
     {

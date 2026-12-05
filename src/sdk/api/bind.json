@@ -56,7 +56,7 @@
       "returns": [
         { "type": "entity|nil", "doc": "nil when it is not attached" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entity this one is attached to."
     },
     {
@@ -65,7 +65,7 @@
       "returns": [
         { "type": "entity[]", "doc": "at most 64 entities" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the entities attached to this one."
     },
     {

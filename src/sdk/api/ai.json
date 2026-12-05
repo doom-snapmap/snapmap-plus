@@ -70,7 +70,7 @@
         { "name": "done", "type": "boolean|nil", "doc": "True when no move is running; nil when the demon is gone." },
         { "name": "failed", "type": "boolean|nil", "doc": "True when the move ended without arriving." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reports whether the demon's last move order has finished and whether it failed."
     },
     {
@@ -107,7 +107,7 @@
       "returns": [
         { "type": "entity|nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the demon's current enemy, or nil when it has none."
     },
     {
@@ -118,7 +118,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the game cannot answer." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view."
     },
     {
@@ -129,7 +129,7 @@
       "returns": [
         { "type": "number|nil", "doc": "Degrees from the demon's facing, -180 to 180, positive to its left." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the angle in degrees between the demon's facing and an entity or position."
     },
     {
@@ -138,7 +138,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the demon is aware of its enemy."
     },
     {
@@ -149,7 +149,7 @@
       "returns": [
         { "type": "string|nil", "doc": "\"unaware\", \"lost\", \"suspected\" or \"confirmed\"; nil when there is no one to be aware of." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns how aware the demon is of an entity, or of its enemy when none is named."
     },
     {
@@ -161,7 +161,7 @@
         { "type": "number|nil", "doc": "Length along the route in game units (inches); nil with a reason when unknown." },
         { "type": "string|nil", "doc": "\"searching\", \"no path\" or \"unavailable\" when the length is nil." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns how far the demon would walk to reach an entity or position, asking the game's navigation."
     },
     {
@@ -172,7 +172,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil while the game is still searching." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the game's navigation finds a path from the demon to an entity or position."
     },
     {
@@ -184,7 +184,7 @@
         { "type": "vec3|nil", "doc": "The best position found." },
         { "type": "string|nil", "doc": "\"searching\" or \"none\" when no position is returned." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to."
     },
     {
@@ -205,7 +205,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the trigger of the weapon in a hand is held, as during a burst."
     },
     {
@@ -253,7 +253,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "True when facing the last face target or when no face order stands; nil while the target is gone." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the demon now faces the target of its last face order."
     },
     {
@@ -283,7 +283,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when that hand holds no weapon." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the weapon in a hand may fire again after its wait between bursts."
     },
     {
@@ -318,7 +318,7 @@
         { "type": "boolean|nil", "doc": "True when an animation fits; false when none does; nil when unknown." },
         { "type": "integer|string|nil", "doc": "The index of the animation that fits, or \"searching\" or \"no such node\" when the first value is nil." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands."
     },
     {
@@ -341,7 +341,7 @@
         { "type": "vec3|nil", "doc": "The position found." },
         { "type": "string|nil", "doc": "\"searching\", \"none\" or \"unavailable\" when no position is returned." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Asks the game's own position search for a place from which the demon can fire at a target."
     },
     {
@@ -354,7 +354,7 @@
         { "type": "vec3[]|nil", "doc": "The points of the walking route; nil when unavailable." },
         { "type": "number|string|nil", "doc": "The route length in game units (inches) when with_length is set; else \"searching\", \"no path\" or \"unavailable\" when the points are nil." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the points of the route the demon would walk to an entity or position."
     },
     {
@@ -369,7 +369,7 @@
         { "type": "boolean|nil", "doc": "True when the curve is clear; false when blocked; nil when unknown." },
         { "type": "vec3[]", "doc": "The curve's points, returned only when the first value is true." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tests whether a curved path from the demon to where a target will be is free of world geometry."
     },
     {
@@ -380,7 +380,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the demon or target cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry."
     },
     {
@@ -398,7 +398,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "True when grounded, false when airborne, nil when a different physics body is active." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the demon is standing on the ground."
     },
     {
@@ -418,7 +418,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether a flying demon is in the middle of a flight traversal."
     },
     {
@@ -427,7 +427,7 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether a flying demon is flying level."
     },
     {
@@ -436,7 +436,7 @@
       "returns": [
         { "type": "number|nil", "doc": "The bank the game reports; nil when unavailable." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns how far a flying demon is banked."
     },
     {
@@ -445,7 +445,7 @@
       "returns": [
         { "type": "boolean|nil" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether a flying demon's route still has a traversal ahead."
     },
     {
@@ -454,7 +454,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "The charge's destination; nil when the demon is not charging." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the point a charging demon is heading for."
     },
     {
@@ -486,7 +486,7 @@
       "returns": [
         { "type": "vec3|nil", "doc": "The nearest point of the demon's flight map; nil when none is within max_distance." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Finds the point of a flying demon's flight map nearest to a position."
     },
     {
@@ -495,7 +495,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The game's monster type name such as \"AI_MONSTER_BARON\"; nil for an entity that is not a demon." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the game's monster type of a demon, or nil for any other entity."
     },
     {
@@ -573,7 +573,7 @@
         { "type": "boolean|nil", "doc": "True when the muzzle points at the aim focus; nil when the test cannot run." },
         { "type": "table", "doc": "{ focus_valid = boolean, point = vec3, radius = number, precision = string, require_muzzle = boolean (when known), tracking = boolean, body_rotation = boolean }: the focus state the test read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read."
     },
     {
@@ -706,7 +706,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The held item's decl name as equip takes it; nil when the hand is empty." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the item the demon holds in a hand."
     },
     {
@@ -809,7 +809,7 @@
       "returns": [
         { "type": "table[]|nil", "doc": "A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the demon's relations to the entities it senses, with how aware it is of each."
     },
     {
@@ -818,7 +818,7 @@
       "returns": [
         { "type": "boolean|nil", "doc": "nil when the entity is not an actor or is gone." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is."
     }
   ]

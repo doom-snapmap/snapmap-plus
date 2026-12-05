@@ -35,7 +35,7 @@
       "returns": [
         { "type": "integer|number|boolean|string|nil", "doc": "The variable's value, of the variable's own type; nil when the map's values cannot be read yet." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads a map variable."
     },
     {
@@ -97,7 +97,7 @@
       "returns": [
         { "type": "table", "doc": "A table of the entity's typed sh_props values; empty when none are declared." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads the typed sh_props table stored on a placed custom logic node entity."
     }
   ]

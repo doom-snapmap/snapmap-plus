@@ -112,7 +112,7 @@ static int first_sedef_need(const char *needs, char *out, size_t cap)
 static void test_registry(void)
 {
     static const char *const REQUIRED[] = {
-        "prop", "light", "trigger", "volume", "weapon", "pickup", "fx_emitter", "door", "hazard", "entity"
+        "prop", "light", "trigger", "volume", "pickup", "fx_emitter", "door", "hazard", "entity"
     };
     size_t i;
     CHECK(sh_sdk_archetype_count() >= sizeof(REQUIRED) / sizeof(REQUIRED[0]));
@@ -233,13 +233,8 @@ static void test_level1_archetypes_and_toybox(void)
     CHECK(sedef && has(sedef, "inherit = \"volume/blocking\";"));
     release_res(&x);
 
-    /* 5. type weapon is registered as a first-class archetype and compiled by sdk_weapon */
-    {
-        const sh_sdk_archetype *warch = sh_sdk_archetype_find("weapon");
-        CHECK(warch != NULL);
-        CHECK(warch && strcmp(warch->name, "weapon") == 0);
-        CHECK(warch && warch->class_name && strcmp(warch->class_name, "idSnapMapGameEntity_Spawner") == 0);
-    }
+    /* 5. type weapon is compiled directly by sdk_weapon (not the generic archetype table) */
+    CHECK(sh_sdk_archetype_find("weapon") == NULL);
     clear_regs();
     x = compile_decl("generated/decls/entitydef/mods/abcd1234/pulse_carbine.decl",
         "{\n"

@@ -78,7 +78,7 @@ static int l_set_pos(lua_State *L)
     const sh_script_engine *e = eng();
     void *ent;
     sh_script_api_check_vec(L, 2, "set_position", "the new position", v);
-    ent = sh_script_api_owned(L, 1, "set_position", "move", NULL);
+    ent = sh_script_api_entity(L, 1, "set_position", NULL);
     if (ent && e && e->place) e->place(ent, v, NULL);
     return 0;
 }
@@ -103,7 +103,7 @@ static int l_set_yaw(lua_State *L)
     double deg = sh_script_api_check_number(L, 2, "set_yaw", "the new facing in degrees");
     float ax[9];
     double r;
-    void *ent = sh_script_api_owned(L, 1, "set_yaw", "turn", NULL);
+    void *ent = sh_script_api_entity(L, 1, "set_yaw", NULL);
     if (!ent || !e || !e->place) return 0;
     deg = fmod(deg, 360.0);
     r = deg * (PI / 180.0);
@@ -139,7 +139,7 @@ static int l_face_body(lua_State *L)
     sh_script_api_opt_number(L, 4, "face_body", "the minimum angle in degrees", &min_angle);
     if (factor < 0 || factor > 1)
         sh_script_refuse(L, "\"face_body\" needs the blend fraction between 0 and 1");
-    ent = sh_script_api_owned(L, 1, "face_body", "turn", NULL);
+    ent = sh_script_api_entity(L, 1, "face_body", NULL);
     if (!has_goal || !origin_of(ent, at) || !e->body_axis || !e->place || !e->body_axis(ent, axis))
         goto done;
     for (i = 0; i < 9; i++) if (!isfinite(axis[i])) goto done;
@@ -194,7 +194,7 @@ static int l_set_velocity(lua_State *L)
     sh_script_earg a;
     void *ent;
     sh_script_api_check_vec(L, 2, "set_velocity", "the new velocity", v);
-    ent = sh_script_api_owned(L, 1, "set_velocity", "push", NULL);
+    ent = sh_script_api_entity(L, 1, "set_velocity", NULL);
     if (!ent) return 0;
     if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER &&
         sh_script_api_player_set_velocity(ent, v)) {
@@ -327,7 +327,7 @@ static int l_is_player(lua_State *L)
 
 static int l_remove(lua_State *L)
 {
-    void *ent = sh_script_api_owned(L, 1, "remove", "remove", NULL);
+    void *ent = sh_script_api_entity(L, 1, "remove", NULL);
     if (ent) sh_script_api_post(ent, "remove", NULL, 0);
     return 0;
 }
@@ -407,7 +407,7 @@ static int l_anim_state(lua_State *L)
     const char *via = lua_isnoneornil(L, 3) ? NULL :
                       sh_script_api_check_text(L, 3, "animation_state", "the node to pass through", SH_SCRIPT_TEXT_ANY);
     sh_script_handle h = 0;
-    void *ent = sh_script_api_owned(L, 1, "animation_state", "animate", &h);
+    void *ent = sh_script_api_entity(L, 1, "animation_state", &h);
     char *dest, *vpath = NULL;
     if (!ent) return 0;
     dest = anim_path(ent, node);
@@ -449,7 +449,7 @@ static int l_anim_force(lua_State *L)
     int ms;
     if (sh_script_api_opt_number(L, 3, "force_animation", "the blend time in seconds", &blend) && !(blend >= 0))
         sh_script_refuse(L, "\"force_animation\" needs a blend time of 0 seconds or more, got %g", blend);
-    ent = sh_script_api_owned(L, 1, "force_animation", "animate", &h);
+    ent = sh_script_api_entity(L, 1, "force_animation", &h);
     if (!ent) return 0;
     ms = (int)(blend * 1000.0 + 0.5);
     dest = anim_path(ent, node);
@@ -631,7 +631,7 @@ static int tint_call(lua_State *L, const char *call, int kind)
     void *ent, *decl[SH_TINT_PARMS];
     sh_tint_state from, to;
     sh_tint_parm a[SH_TINT_PARMS], b[SH_TINT_PARMS];
-    ent = sh_script_api_owned(L, 1, call, kind ? "make glow" : "tint", &h);
+    ent = sh_script_api_entity(L, 1, call, &h);
     for (i = 0; i < 3; i++) {
         c = sh_script_api_check_number(L, 2 + i, call, what[i]);
         if (!sh_tint_check_channel(call, what[i], c, max, err, sizeof err)) sh_script_refuse(L, "%s", err);
@@ -730,7 +730,7 @@ static int l_recolour(lua_State *L)
     const char *call = SDK_W(C_RECOLOUR);
     const sh_script_engine *e = eng();
     sh_script_handle h;
-    void *ent = sh_script_api_owned(L, 1, call, "recolour", &h);
+    void *ent = sh_script_api_entity(L, 1, call, &h);
     double seconds = 0;
     int ms, ok = 1, r, i;
     if (!lua_istable(L, 2))

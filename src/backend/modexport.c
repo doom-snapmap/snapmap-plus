@@ -335,8 +335,6 @@ int modexport_write_prefab(const char *name, const char *prefab, size_t len, con
 
 enum { ME_KIND_MAP = 1, ME_KIND_PREFAB = 2 };
 
-void modexport_set_stock(sh_mb_exists_fn stock, void *ctx) { (void)stock; (void)ctx; }
-
 /* The entry is a top-level .json (no folder). */
 static int me_top_json(const char *name)
 {

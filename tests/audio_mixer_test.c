@@ -229,15 +229,20 @@ static void test_wav_decoder(void)
         free(w);
     }
 
-    /* 1g. Malformed / truncated / unsupported / OggS refusals */
+    /* 1g. Malformed / truncated / unsupported (.wav-only) refusals */
     {
         const uint8_t ogg[8] = { 'O', 'g', 'g', 'S', 0, 2, 0, 0 };
+        const uint8_t flac[8] = { 'f', 'L', 'a', 'C', 0, 0, 0, 34 };
+        const uint8_t avi[12] = { 'R', 'I', 'F', 'F', 4, 0, 0, 0, 'A', 'V', 'I', ' ' };
         const uint8_t bad[16] = "NOT_A_WAV_FILE!!";
         int16_t s16[4] = { 1, 2, 3, 4 };
         CHECK(sh_audio_decode(NULL, 0, &pcm) == SH_AUDIO_DECODE_ERR_INVALID);
-        CHECK(sh_audio_decode(bad, sizeof bad, &pcm) == SH_AUDIO_DECODE_ERR_INVALID);
-        CHECK(sh_audio_decode(ogg, sizeof ogg, &pcm) == SH_AUDIO_DECODE_ERR_OGG_UNIMPL);
-        CHECK(sh_audio_decode_reason(SH_AUDIO_DECODE_ERR_OGG_UNIMPL)[0] != '\0');
+        CHECK(sh_audio_decode(bad, 3, &pcm) == SH_AUDIO_DECODE_ERR_INVALID);
+        CHECK(sh_audio_decode(bad, sizeof bad, &pcm) == SH_AUDIO_DECODE_ERR_UNSUPPORTED);
+        CHECK(sh_audio_decode(ogg, sizeof ogg, &pcm) == SH_AUDIO_DECODE_ERR_UNSUPPORTED);
+        CHECK(sh_audio_decode(flac, sizeof flac, &pcm) == SH_AUDIO_DECODE_ERR_UNSUPPORTED);
+        CHECK(sh_audio_decode(avi, sizeof avi, &pcm) == SH_AUDIO_DECODE_ERR_UNSUPPORTED);
+        CHECK(strstr(sh_audio_decode_reason(SH_AUDIO_DECODE_ERR_UNSUPPORTED), ".wav") != NULL);
 
         /* Truncated mid-data chunk */
         w = make_wav(1, 1, 48000, 16, s16, sizeof s16, 0, &len);
@@ -767,12 +772,121 @@ static void test_lua_audio_e2e(void)
     printf("  [lua_audio_e2e] ok\n");
 }
 
+static float g_client_ent_pos[3] = { 10.0f, 20.0f, 30.0f };
+static int   g_client_ent_dummy = 1;
+
+static void *ce_resolve(uint32_t spawn_id)
+{
+    return spawn_id == 777u ? &g_client_ent_dummy : NULL;
+}
+
+static uint32_t ce_spawn_id(void *ent)
+{
+    return ent == &g_client_ent_dummy ? 777u : SH_SCRIPT_SPAWN_ID_NONE;
+}
+
+static int ce_origin(void *ent, float out[3])
+{
+    if (ent != &g_client_ent_dummy) return 0;
+    out[0] = g_client_ent_pos[0];
+    out[1] = g_client_ent_pos[1];
+    out[2] = g_client_ent_pos[2];
+    return 1;
+}
+
+static int l_client_ent(lua_State *L)
+{
+    sh_script_api_push_engine_entity(L, &g_client_ent_dummy);
+    return 1;
+}
+
+static const char *k_client_audio_script =
+    "api = 1\n"
+    "on.map_start(function()\n"
+    "    local e = client_ent()\n"
+    "    assert(e ~= nil)\n"
+    "    local v = audio.play_wav('sound/beep.wav', { entity = e, loop = true })\n"
+    "    assert(v > 0 and audio.is_voice_playing(v) == true)\n"
+    "end)\n";
+
+static int s_read_client(void *ctx, const char *salt, const char *rel, char **text, size_t *len)
+{
+    (void)ctx; (void)salt; (void)rel;
+    *text = _strdup(k_client_audio_script);
+    *len = strlen(k_client_audio_script);
+    return 1;
+}
+
+static void test_client_realm_3d_audio_tick(void)
+{
+    int16_t samples[64];
+    sh_script_engine seng;
+    sh_script_audio_engine aeng;
+    sh_script_source src = { NULL, s_list, s_read_client, s_rel };
+    sh_script_mod_desc mod = { "audiomod", "Audio Mod" };
+    int i;
+
+    for (i = 0; i < 64; i++) samples[i] = (int16_t)(i * 256);
+    g_fixture_wav = make_wav(1, 1, 48000, 16, samples, sizeof samples, 0, &g_fixture_wav_len);
+
+    fake_be_reset();
+    g_client_ent_pos[0] = 10.0f; g_client_ent_pos[1] = 20.0f; g_client_ent_pos[2] = 30.0f;
+
+    memset(&seng, 0, sizeof seng);
+    seng.resolve = ce_resolve;
+    seng.spawn_id = ce_spawn_id;
+    seng.origin = ce_origin;
+    sh_script_api_set_engine(&seng);
+    sh_script_handles_set_resolver(ce_resolve);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "client_ent", l_client_ent);
+
+    memset(&aeng, 0, sizeof aeng);
+    aeng.id_from_string = lua_id_str;
+    aeng.post_event = f_post_event;
+    aeng.stop_playing = f_stop_playing;
+    aeng.register_obj = f_reg_obj;
+    aeng.unregister_obj = f_unreg_obj;
+    aeng.set_position = f_set_pos;
+    aeng.pcm_available = lua_pcm_avail;
+    aeng.load_bank_mem = lua_load_bank_mem;
+    aeng.read_asset = lua_read_asset;
+    aeng.free_asset = lua_free_asset;
+    sh_script_audio_set_engine(&aeng);
+    sh_script_audio_register();
+
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(sh_script_map_start(&mod, 1, &src, 7, 0.0) == 1);
+    CHECK(sh_script_status("audiomod") == SH_SCRIPT_RUNNING);
+    CHECK(sh_audio_mixer_active_count() == 1);
+    /* Initial 3D voice position matches entity origin (10, 20, 30) -> Wwise (10, 30, 20) */
+    CHECK(APPROX(g_fake_last_wwise_pos[0], 10.0f, 1e-5) &&
+          APPROX(g_fake_last_wwise_pos[1], 30.0f, 1e-5) &&
+          APPROX(g_fake_last_wwise_pos[2], 20.0f, 1e-5));
+
+    /* Move entity and advance a client frame tick: sh_script_audio_tick must run via sh_script_tick */
+    g_client_ent_pos[0] = 400.0f; g_client_ent_pos[1] = 500.0f; g_client_ent_pos[2] = 600.0f;
+    sh_script_tick(0.05, 0.05);
+    CHECK(APPROX(g_fake_last_wwise_pos[0], 400.0f, 1e-5) &&
+          APPROX(g_fake_last_wwise_pos[1], 600.0f, 1e-5) &&
+          APPROX(g_fake_last_wwise_pos[2], 500.0f, 1e-5));
+
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    sh_script_handles_set_resolver(NULL);
+    sh_script_api_set_engine(NULL);
+    CHECK(sh_audio_mixer_active_count() == 0);
+    free(g_fixture_wav);
+    g_fixture_wav = NULL;
+    printf("  [client_realm_3d_audio_tick] ok\n");
+}
+
 int main(void)
 {
     test_wav_decoder();
     test_sysbank_v113();
     test_mixer_core();
     test_lua_audio_e2e();
+    test_client_realm_3d_audio_tick();
     if (g_fail) return 1;
     printf("audio_mixer_test: ok\n");
     return 0;

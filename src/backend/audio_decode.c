@@ -1,4 +1,4 @@
-/* audio_decode.c -- RIFF/WAVE PCM & IEEE-float decoder with pluggable format dispatch. */
+/* audio_decode.c -- RIFF/WAVE PCM & IEEE-float decoder (.wav only). */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,10 +35,9 @@ const char *sh_audio_decode_reason(int code)
 {
     switch (code) {
     case SH_AUDIO_DECODE_OK:              return "ok";
-    case SH_AUDIO_DECODE_ERR_UNSUPPORTED: return "unsupported audio encoding";
-    case SH_AUDIO_DECODE_ERR_OGG_UNIMPL:  return "ogg/vorbis decoding is not built in yet (convert to .wav)";
+    case SH_AUDIO_DECODE_ERR_UNSUPPORTED: return "unsupported audio format (only uncompressed PCM or float .wav files are supported)";
     case SH_AUDIO_DECODE_ERR_OOM:         return "out of memory";
-    default:                              return "invalid or truncated audio file";
+    default:                              return "invalid or truncated .wav audio file";
     }
 }
 
@@ -188,36 +187,14 @@ int sh_audio_decode_wav(const uint8_t *bytes, size_t len, sh_audio_pcm *out)
     return SH_AUDIO_DECODE_OK;
 }
 
-static int decode_ogg_stub(const uint8_t *bytes, size_t len, sh_audio_pcm *out)
-{
-    (void)bytes;
-    (void)len;
-    if (out) memset(out, 0, sizeof *out);
-    return SH_AUDIO_DECODE_ERR_OGG_UNIMPL;
-}
-
-typedef struct audio_decoder_entry {
-    const char         *magic;
-    size_t              magic_len;
-    sh_audio_decoder_fn fn;
-} audio_decoder_entry;
-
-static const audio_decoder_entry k_decoders[] = {
-    { "RIFF", 4, sh_audio_decode_wav },
-    { "OggS", 4, decode_ogg_stub     },
-};
-
 int sh_audio_decode(const uint8_t *bytes, size_t len, sh_audio_pcm *out)
 {
-    size_t i;
     if (!out) return SH_AUDIO_DECODE_ERR_INVALID;
     memset(out, 0, sizeof *out);
     if (!bytes || len < 4) return SH_AUDIO_DECODE_ERR_INVALID;
-    for (i = 0; i < sizeof(k_decoders) / sizeof(k_decoders[0]); i++) {
-        if (len >= k_decoders[i].magic_len &&
-            memcmp(bytes, k_decoders[i].magic, k_decoders[i].magic_len) == 0) {
-            return k_decoders[i].fn(bytes, len, out);
-        }
-    }
-    return SH_AUDIO_DECODE_ERR_INVALID;
+    if (memcmp(bytes, "RIFF", 4) != 0)
+        return SH_AUDIO_DECODE_ERR_UNSUPPORTED;
+    if (len >= 12 && memcmp(bytes + 8, "WAVE", 4) != 0)
+        return SH_AUDIO_DECODE_ERR_UNSUPPORTED;
+    return sh_audio_decode_wav(bytes, len, out);
 }

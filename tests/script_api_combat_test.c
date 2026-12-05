@@ -1847,6 +1847,45 @@ static void test_decal_burn_owner(void)
     sh_script_combat_set_engine(&k_combat);
 }
 
+static void test_client_realm_combat_refusals(void)
+{
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    run("api = 1\n"
+        "on.map_start(function()\n"
+        "  local ai0 = ent(0)\n"
+        "  local ply = ent(2)\n"
+        "  local proj = ent(add_projectile(100, 0, 50, 100, 0, 0))\n"
+        "  local function expect_host_only(name, fn)\n"
+        "    local ok, err = pcall(fn)\n"
+        "    assert(not ok, 'expected client refusal for ' .. name)\n"
+        "    local want = '\"' .. name .. '\" runs on the host; this peer is a client'\n"
+        "    assert(string.find(tostring(err), want, 1, true), 'bad error for ' .. name .. ': ' .. tostring(err))\n"
+        "  end\n"
+        "  -- All 6 previously-leaking FX/EMP mutators + all 7 damage mutators MUST refuse on client\n"
+        "  expect_host_only('start_fx', function() start_fx(ai0, 'FX_BURN_1_START') end)\n"
+        "  expect_host_only('start_fx', function() ai0:start_fx('FX_BURN_1_START') end)\n"
+        "  expect_host_only('stop_fx', function() stop_fx(ai0, 'FX_BURN_1_START') end)\n"
+        "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
+        "  expect_host_only('emp_stun', function() emp_stun(ai0, true) end)\n"
+        "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
+        "  expect_host_only('hitscan', function() hitscan({0,0,0}, {1,0,0}, 'dmg/test') end)\n"
+        "  expect_host_only('radius_damage', function() radius_damage({0,0,0}, 'dmg/test') end)\n"
+        "  expect_host_only('damage', function() damage(ai0, 'dmg/test') end)\n"
+        "  expect_host_only('damage', function() ai0:damage('dmg/test') end)\n"
+        "  expect_host_only('damage_hit', function() damage_hit(ai0, { amount = 10 }) end)\n"
+        "  expect_host_only('damage_hit', function() ai0:damage_hit({ amount = 10 }) end)\n"
+        "  expect_host_only('explode', function() proj:explode() end)\n"
+        "  -- Declarative client_callable read-only queries MUST remain allowed on client\n"
+        "  local _ = ai0:pain()\n"
+        "  local _2 = ai0:can_see_from(ply, 'eye')\n"
+        "  local _3 = ai0:tag('muzzle')\n"
+        "  print('client_combat_realm_ok')\n"
+        "end)\n");
+    CHECK(has(log_now(), "client_combat_realm_ok"));
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -1865,6 +1904,7 @@ int main(void)
     test_damage_landed();
     test_damage_hit_and_combat_sdk();
     test_decal_burn_owner();
+    test_client_realm_combat_refusals();
     test_hitscan_radius();
     test_effects_sound();
     test_sdk_calls();

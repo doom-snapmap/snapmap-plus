@@ -34,7 +34,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The full name of the weapon's decl; nil when the player holds none or it cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the name of the weapon the player has equipped."
     },
     {
@@ -68,7 +68,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the player's inventory contains the weapon." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns whether the player has a given weapon in inventory."
     },
     {
@@ -77,7 +77,7 @@
       "returns": [
         { "type": "string[]", "doc": "List of weapon decl names currently in the player's inventory." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns all weapon decl names currently in the player's inventory."
     },
     {
@@ -99,7 +99,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the player has the perk available." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns whether the player has a given perk unlocked or available."
     },
     {
@@ -110,7 +110,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the perk is currently active on the player." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns whether a given perk is currently active on the player."
     },
     {
@@ -157,7 +157,7 @@
         { "name": "max_count", "type": "integer|nil", "doc": "Effective capacity for a separate magazine, or the maximum of the requested ammo item." },
         { "name": "reserve", "type": "integer|nil", "doc": "The reserve pool count for the active weapon when distinct from the clip, or the same count." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads clip or reserve ammo on the player's equipped weapon or inventory."
     },
     {
@@ -168,7 +168,7 @@
         { "name": "capacity", "type": "integer|nil", "doc": "Magazine capacity including active upgrades." },
         { "name": "reserve", "type": "integer|nil", "doc": "Matching rounds in inventory, including zero after the reserve is exhausted." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads the equipped weapon's magazine count, magazine capacity and separate reserve. A mod that authors both a reloadable weapon and its independent ammo can use the native reload animation event to move rounds at its authored frame. The transfer observes effective clip capacity, available reserve and ammo per reload."
     },
     {
@@ -235,7 +235,7 @@
       "returns": [
         { "type": "any", "doc": "The typed custom property value (boolean, number, string, vec3 or color), or nil when unset." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps."
     },
     {
@@ -246,7 +246,7 @@
       "returns": [
         { "type": "table", "doc": "A table of all captured sh_props key/value pairs for that weapon (empty table when none)." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns all custom sh_props values captured when the weapon was picked up or granted."
     },
     {

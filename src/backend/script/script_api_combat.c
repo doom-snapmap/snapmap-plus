@@ -590,15 +590,11 @@ static void *check_decl(lua_State *L, int arg, const char *call, const char *typ
  * when none is given. NULL when it cannot be had (removed, or no world). */
 static void *opt_attacker(lua_State *L, int arg, const char *call)
 {
-    void *ent;
     if (lua_isnoneornil(L, arg)) return CE(world) ? g_ce.world() : NULL;
     if (!luaL_testudata(L, arg, "entity"))
         sh_script_refuse(L, "\"%s\" needs the attacker as an entity, got %s", call,
                          lua_type(L, arg) == LUA_TSTRING ? "text" : luaL_typename(L, arg));
-    ent = sh_script_api_entity(L, arg, call, NULL);
-    if (!ent) return NULL;
-    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) return ent;
-    return sh_script_api_owned(L, arg, call, "attack with", NULL);
+    return sh_script_api_entity(L, arg, call, NULL);
 }
 
 static void origin_of(void *ent, float out[3])
@@ -1169,7 +1165,7 @@ int sh_script_combat_start_owner_fx(void *ent, int condition)
 static int l_fx(lua_State *L)
 {
     if (luaL_testudata(L, 1, "entity")) {
-        void *ent = sh_script_api_owned(L, 1, "play_effect", "start effects on", NULL);
+        void *ent = sh_script_api_entity(L, 1, "play_effect", NULL);
         int cond = fx_condition(L, 2, "play_effect");
         return bool1(L, sh_script_combat_start_owner_fx(ent, cond));
     } else {
@@ -1296,7 +1292,7 @@ static int l_fx_move(lua_State *L)
 {
     float pos[3], dir[3];
     int have_dir;
-    sh_script_api_owned(L, 1, "move_effect", "move", NULL);
+    sh_script_api_entity(L, 1, "move_effect", NULL);
     sh_script_api_check_vec(L, 2, "move_effect", "where to move the effect", pos);
     have_dir = sh_script_api_opt_vec(L, 3, "move_effect", "the direction the effect faces", dir);
     if (!effects_has(L, 1))
@@ -1307,7 +1303,7 @@ static int l_fx_move(lua_State *L)
 /* stop_effect(e, [condition]) */
 static int l_fx_stop(lua_State *L)
 {
-    void *ent = sh_script_api_owned(L, 1, "stop_effect", "stop effects on", NULL);
+    void *ent = sh_script_api_entity(L, 1, "stop_effect", NULL);
     if (lua_isnoneornil(L, 2)) {
         if (!effects_has(L, 1))
             sh_script_refuse(L, "\"stop_effect\" without a condition removes an effect made by play_effect(effect, pos); for an "
@@ -1366,7 +1362,7 @@ static int l_sound(lua_State *L)
 {
     sh_script_earg a[2];
     int channel = 0;
-    void *ent = sh_script_api_owned(L, 1, "sound", "play sounds on", NULL);
+    void *ent = sh_script_api_entity(L, 1, "sound", NULL);
     void *decl = check_decl(L, 2, "sound", "sound", "the sound");
     if (!lua_isnoneornil(L, 3)) {
         const char *c = sh_script_api_check_text(L, 3, "sound", "the channel", SH_SCRIPT_TEXT_ANY);
@@ -1439,7 +1435,7 @@ static int l_tag_frame(lua_State *L)
 static int l_draw_ribbon(lua_State *L)
 {
     const sh_script_engine *engine = eng();
-    void *emitter = sh_script_api_owned(L, 1, "draw_ribbon", "draw with", NULL);
+    void *emitter = sh_script_api_entity(L, 1, "draw_ribbon", NULL);
     float points[128][3], rgba[4] = {1, 1, 1, 1};
     size_t i, n;
     int now;
@@ -1480,7 +1476,7 @@ static float strip_number(lua_State *L, int table, int index)
 static int l_draw_ribbon_strip(lua_State *L)
 {
     const sh_script_engine *engine = eng();
-    void *emitter = sh_script_api_owned(L, 1, "draw_ribbon_strip", "draw with", NULL);
+    void *emitter = sh_script_api_entity(L, 1, "draw_ribbon_strip", NULL);
     sh_ribbon_knot knots[128];
     int now;
     luaL_checktype(L, 2, LUA_TTABLE);
@@ -1558,7 +1554,7 @@ static int l_draw_ribbon_strip(lua_State *L)
 static int l_twitch_response(lua_State *L)
 {
     sh_script_handle h = 0;
-    void *ai = sh_script_api_owned(L, 1, "twitch_response", "set hit reactions on", &h);
+    void *ai = sh_script_api_entity(L, 1, "twitch_response", &h);
     size_t n, i, names = 0, bytes;
     float last = -1, *weight;
     twitch_row *rows;
@@ -2219,7 +2215,7 @@ static int l_fire(lua_State *L)
     sh_script_handle self_h = 0;
     float point[3], origin[3];
     launch_aim how = { NULL, NULL, NULL };
-    void *self = sh_script_api_owned(L, 1, "fire", "fire from", &self_h);
+    void *self = sh_script_api_entity(L, 1, "fire", &self_h);
     void *decl = check_decl(L, 2, "fire", "projectile", "the projectile");
     const char *joint = launch_origin(L, "fire", origin);
     if (luaL_testudata(L, 4, "entity")) {
@@ -2244,7 +2240,7 @@ static int l_launch(lua_State *L)
     sh_script_handle self_h = 0;
     float vel[3], origin[3];
     launch_aim how = { NULL, NULL, NULL };
-    void *self = sh_script_api_owned(L, 1, "launch", "launch from", &self_h);
+    void *self = sh_script_api_entity(L, 1, "launch", &self_h);
     void *decl = check_decl(L, 2, "launch", "projectile", "the projectile");
     const char *joint = launch_origin(L, "launch", origin);
     if (lua_type(L, 4) != LUA_TTABLE)

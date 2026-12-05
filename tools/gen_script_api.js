@@ -108,7 +108,7 @@ function load(root) {
     for (const r of m.api) {
       const where = `${m.file}: ${r.form || '?'} "${r.name}"`;
       if (!FORMS.includes(r.form)) fail(where, `"form" is one of ${FORMS.join(', ')}`);
-      const known = ['name', 'form', 'on', 'c', 'upvalue', 'args', 'returns', 'handler', 'bus', 'compose', 'realm', 'teardown', 'since', 'doc'];
+      const known = ['name', 'form', 'on', 'c', 'upvalue', 'args', 'returns', 'handler', 'bus', 'compose', 'realm', 'client_callable', 'teardown', 'since', 'doc'];
       for (const key of Object.keys(r)) if (!known.includes(key)) fail(where, `has the unknown field "${key}"`);
       let ns = null, leaf = r.name;
       if (r.form === 'field') {
@@ -142,6 +142,11 @@ function load(root) {
       checkValues(where, r.args, 'args', true);
       checkValues(where, r.returns || [], 'returns', false);
       if (!realms.includes(r.realm)) fail(where, `"realm" is one of ${realms.join(', ')}, got "${r.realm}"`);
+      if (r.client_callable !== undefined) {
+        if (typeof r.client_callable !== 'boolean') fail(where, '"client_callable" is true or false');
+        if (r.realm !== 'server') fail(where, '"client_callable" only applies to "server" realm rows');
+        if (r.form === 'hook') fail(where, 'hooks use "realm" directly and do not take "client_callable"');
+      }
       if (!teardowns.includes(r.teardown)) fail(where, `"teardown" is one of ${teardowns.join(', ')}, got "${r.teardown}"`);
       if (!Number.isInteger(r.since) || r.since < 1) fail(where, '"since" is the api version that introduced it, 1 or more');
       checkDoc(where, r.doc);
@@ -289,8 +294,9 @@ function genModuleH(t, m) {
   const line = (r) => {
     const form = r.form === 'global' ? 'SH_SCRIPT_API_GLOBAL' : r.form === 'method' ? 'SH_SCRIPT_API_METHOD' : 'SH_SCRIPT_API_FIELD';
     const where = r.form === 'method' ? 'SH_API_KIND_' + upper(r.on) : r.form === 'global' ? '0' : 'SH_API_NS_' + upper(r.ns);
+    const clientCallable = (r.realm !== 'server' || r.client_callable === true) ? 1 : 0;
     return `    { ${cstr(r.leaf)}, ${r.c}, ${form}, ${where}, SH_API_REALM_${upper(r.realm)}, ` +
-           `SH_API_TEARDOWN_${upper(r.teardown)}, ${r.since}, ${r.upvalue === undefined ? 'SH_API_NO_UPVALUE' : r.upvalue} },`;
+           `SH_API_TEARDOWN_${upper(r.teardown)}, ${r.since}, ${r.upvalue === undefined ? 'SH_API_NO_UPVALUE' : r.upvalue}, ${clientCallable} },`;
   };
   return `/* script_api_${m.module}.gen.h -- ${GEN(`src/sdk/api/${m.file}`)}
  * The rows of ${m.source}, which includes this above its register function. */
@@ -439,7 +445,7 @@ function genStubs(t) {
 function genMerged(t) {
   const row = (r) => {
     const o = { name: r.name, form: r.form, module: r.module };
-    for (const k of ['on', 'bus', 'compose', 'args', 'returns', 'handler', 'realm', 'teardown', 'since', 'doc']) if (r[k] !== undefined) o[k] = r[k];
+    for (const k of ['on', 'bus', 'compose', 'args', 'returns', 'handler', 'realm', 'client_callable', 'teardown', 'since', 'doc']) if (r[k] !== undefined) o[k] = r[k];
     o.signature = signature(t, r);
     return o;
   };
@@ -453,7 +459,7 @@ function genMerged(t) {
 // ---------------------------------------------------------------- canonical JSON layout
 
 function formatModule(m) {
-  const order = ['name', 'form', 'on', 'bus', 'c', 'upvalue', 'args', 'returns', 'handler', 'compose', 'realm', 'teardown', 'since', 'doc'];
+  const order = ['name', 'form', 'on', 'bus', 'c', 'upvalue', 'args', 'returns', 'handler', 'compose', 'realm', 'client_callable', 'teardown', 'since', 'doc'];
   const one = (v) => JSON.stringify(v).replace(/^\{/, '{ ').replace(/\}$/, ' }').replace(/":/g, '": ').replace(/,"/g, ', "');
   const list = (l, pad) => (l.length ? `[\n${l.map((v) => `${pad}  ${one(v)}`).join(',\n')}\n${pad}]` : '[]');
   const row = (r) => {

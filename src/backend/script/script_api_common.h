@@ -259,10 +259,6 @@ int sh_script_api_now_ms(int *ms);
  * just made (not yet delivered) resolves too. */
 void *sh_script_api_entity(lua_State *L, int arg, const char *call, sh_script_handle *h);
 
-/* The entity a call changes. A script is the map's own logic, so it may change any entity of the map: this is
- * sh_script_api_entity (`verb` names what the call does, for readers). */
-void *sh_script_api_owned(lua_State *L, int arg, const char *call, const char *verb, sh_script_handle *h);
-
 /* 1 when `h` is this mod's own entity. */
 int sh_script_api_owns(lua_State *L, sh_script_handle h);
 

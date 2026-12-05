@@ -1641,38 +1641,18 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
     row.where = form == SH_SCRIPT_API_METHOD ? SH_API_KIND_ENTITY : 0;
     row.since = 1;
     row.upvalue = SH_API_NO_UPVALUE;
+    row.client_callable = 1;
     return api_put(&row);
 }
 
 /* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
- * allow client and shared rows plus read-only server queries (teardown == none, excluding
- * instantaneous combat damage mutations); refuse server mutations with one clear sentence. */
-static int is_server_mutation_without_teardown(const sh_script_api_row *row)
-{
-    if (row->form == SH_SCRIPT_API_GLOBAL) {
-        return !strcmp(row->name, "hitscan") ||
-               !strcmp(row->name, "radius_damage") ||
-               !strcmp(row->name, "damage") ||
-               !strcmp(row->name, "damage_hit");
-    }
-    if (row->form == SH_SCRIPT_API_METHOD) {
-        return !strcmp(row->name, "damage") ||
-               !strcmp(row->name, "damage_hit") ||
-               !strcmp(row->name, "explode");
-    }
-    return 0;
-}
-
+ * allow client and shared rows plus server rows explicitly marked client_callable
+ * in src/sdk/api/*.json; refuse all other server rows with one clear sentence. */
 static int row_allowed_in_client(const sh_script_api_row *row)
 {
     if (!row) return 0;
     if (row->realm != SH_API_REALM_SERVER) return 1;
-    if (row->form == SH_SCRIPT_API_FIELD && row->where == SH_API_NS_ON &&
-        (!strcmp(row->name, "add") || !strcmp(row->name, "unhook")))
-        return 1;
-    if (row->teardown == SH_API_TEARDOWN_NONE && !is_server_mutation_without_teardown(row))
-        return 1;
-    return 0;
+    return row->client_callable != 0;
 }
 
 static int realm_refuse_client(lua_State *L)

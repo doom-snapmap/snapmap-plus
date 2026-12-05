@@ -576,7 +576,6 @@ static void run_tick(void)
         g_frame++;
         dt = frame_seconds();
         sh_script_api_frame();
-        sh_script_audio_tick();
         __try {
             sh_script_tick(g_time, dt);
         } __except (av_only(GetExceptionCode())) {
@@ -598,7 +597,8 @@ static void run_tick(void)
     case SH_SCRIPT_TICK_CLIENT: {
         /* M2 Client Presentation Realm: allow co-op clients to run presentation scripts
          * (camera, hud, ui, player_input, player_anim, audio, draw3d, net, read-only queries)
-         * once the level has finished loading and is in Play, refusing server mutations. */
+         * and client-safe frame tickers (including sh_script_audio_tick for 3D entity-attached
+         * PCM/speech voices) via sh_script_tick once loaded and in Play, refusing server mutations. */
         double dt;
         if (s.loading == 1) {
             if (s.started) map_close(0);

@@ -124,12 +124,6 @@ int sh_script_api_owns(lua_State *L, sh_script_handle h)
     return h && sh_script_owns_entity(L, h);
 }
 
-void *sh_script_api_owned(lua_State *L, int arg, const char *call, const char *verb, sh_script_handle *h)
-{
-    (void)verb;
-    return sh_script_api_entity(L, arg, call, h);
-}
-
 sh_script_handle sh_script_api_handle_of(void *ent)
 {
     uint32_t id;

@@ -184,8 +184,8 @@ static int l_test_trace(lua_State *L)
 }
 
 static const sh_script_api_row k_test_rows[] = {
-    { "test_ent",   l_test_ent,   SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE },
-    { "test_trace", l_test_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE }
+    { "test_ent",   l_test_ent,   SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
+    { "test_trace", l_test_trace, SH_SCRIPT_API_GLOBAL, 0, SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 }
 };
 
 /* Minimal multi-mod in-memory script source */

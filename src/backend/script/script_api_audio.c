@@ -820,7 +820,7 @@ void sh_script_audio_register(void)
     g_audio_registered = 1;
     sh_script_api_add_rows(k_api_audio, K_API_AUDIO_COUNT);
     sh_script_api_add_closer(sh_script_audio_reset);
-    sh_script_api_add_ticker(sh_audio_mixer_reclaim);
+    sh_script_api_add_ticker(sh_script_audio_tick);
 }
 
 /* ============================================================ engine side */

@@ -148,3 +148,16 @@ test('the reference and the stubs carry every row', () => {
     assert.match(stubs, new RegExp(`function [\\w.:]*\\b${leaf}\\(`), `the stubs lack ${r.name}`);
   }
 });
+
+test('client_callable is validated and combat mutators stay host-only', () => {
+  refuses(base([row({ client_callable: 'yes' })]), /"client_callable" is true or false/);
+  refuses(base([row({ realm: 'client', client_callable: true })]), /"client_callable" only applies to "server" realm rows/);
+  refuses(base([row({ form: 'hook', bus: 'engine', c: undefined, compose: 'notify', client_callable: true, handler: { args: [], returns: [] } })]),
+    /hooks use "realm" directly/);
+  const t = gen.load(root);
+  const blocked = new Set(['hitscan', 'radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'explode']);
+  for (const r of t.rows.filter((x) => x.module === 'combat' && blocked.has(x.name))) {
+    assert.strictEqual(r.realm, 'server', `${r.form} ${r.name} must be server realm`);
+    assert.notStrictEqual(r.client_callable, true, `${r.form} ${r.name} must not be client_callable`);
+  }
+});

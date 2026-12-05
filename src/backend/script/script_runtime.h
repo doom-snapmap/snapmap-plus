@@ -176,12 +176,13 @@ void sh_script_set_console(sh_script_line_fn fn, void *context);
 typedef struct sh_script_api_row {
     const char   *name;
     lua_CFunction fn;
-    unsigned char form;         /* SH_SCRIPT_API_GLOBAL, _METHOD or _FIELD */
-    unsigned char where;        /* SH_API_KIND_* of a method, SH_API_NS_* of a field */
-    unsigned char realm;        /* SH_API_REALM_* */
-    unsigned char teardown;     /* SH_API_TEARDOWN_* */
-    short         since;        /* the api version that introduced it */
-    short         upvalue;      /* the whole number the function closes over, or SH_API_NO_UPVALUE */
+    unsigned char form;            /* SH_SCRIPT_API_GLOBAL, _METHOD or _FIELD */
+    unsigned char where;           /* SH_API_KIND_* of a method, SH_API_NS_* of a field */
+    unsigned char realm;           /* SH_API_REALM_* */
+    unsigned char teardown;        /* SH_API_TEARDOWN_* */
+    short         since;           /* the api version that introduced it */
+    short         upvalue;         /* the whole number the function closes over, or SH_API_NO_UPVALUE */
+    unsigned char client_callable; /* 1 when callable in SH_API_REALM_CLIENT (client/shared or opt-in server row) */
 } sh_script_api_row;
 
 /* Add a module's rows to every state opened afterwards. Call before sh_script_map_start, from one thread; the rows

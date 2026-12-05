@@ -137,12 +137,8 @@ static void test_full_weapon_family_and_mods(void)
     const char *wpn, *prop, *pk, *drop, *sedef, *m1_wpn, *m1_sedef, *m2_wpn;
     const char *k_name, *k_desc, *k_cat, *k_m1_name, *k_m1_desc;
 
-    /* Weapon archetype must be registered as a first-class parent archetype */
-    {
-        const sh_sdk_archetype *warch = sh_sdk_archetype_find("weapon");
-        CHECK(warch != NULL);
-        CHECK(warch && strcmp(warch->name, "weapon") == 0);
-    }
+    /* type weapon is compiled by sdk_weapon rather than the generic archetype table */
+    CHECK(sh_sdk_archetype_find("weapon") == NULL);
 
     /* sh_sdk_compile on entitydef path emits genuine idSnapMapGameEntity_Spawner */
     r = sh_sdk_compile(req, src, strlen(src), &out, &out_len, why, sizeof why, NULL, &needs);

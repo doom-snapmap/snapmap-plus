@@ -46,7 +46,7 @@
       "returns": [
         { "type": "number", "doc": "0 dry to 1 submerged; 0 when it cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns how deep the player is in water."
     },
     {
@@ -66,7 +66,7 @@
       "returns": [
         { "type": "string|nil", "doc": "The movement mode name, such as \"normal\" or \"noclip\"; nil when it cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the player's movement mode."
     },
     {
@@ -86,7 +86,7 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true while the player is crouching."
     },
     {
@@ -95,7 +95,7 @@
       "returns": [
         { "type": "boolean" }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true while the player is standing on the ground."
     },
     {
@@ -104,7 +104,7 @@
       "returns": [
         { "type": "angles|nil", "doc": "The view angles in degrees; nil when they cannot be read." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the direction the player is looking, in degrees."
     },
     {
@@ -126,7 +126,7 @@
       "returns": [
         { "type": "table|nil", "doc": "{ pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the player's active native weapon kick offsets."
     },
     {
@@ -184,7 +184,7 @@
       "returns": [
         { "type": "table|nil", "doc": "A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player."
     },
     {
@@ -215,7 +215,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when any of the button's bits is held." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true when the button is held in this frame's input."
     },
     {
@@ -226,7 +226,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from up to down on this frame." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true on the rising edge when the button is newly pressed this frame."
     },
     {
@@ -237,7 +237,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when any of the button's bits transitioned from down to up on this frame." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true on the falling edge when the button is released this frame."
     },
     {
@@ -246,7 +246,7 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Presses the button in this frame's input."
     },
     {
@@ -255,7 +255,7 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Presses the button in this frame's input; the short name of cmd:set_button."
     },
     {
@@ -264,7 +264,7 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Releases the button in this frame's input."
     },
     {
@@ -273,14 +273,14 @@
         { "name": "button", "type": "string|integer", "doc": "A button name or bitmask, as for cmd:held." }
       ],
       "returns": [],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Releases the button in this frame's input; the short name of cmd:clear_button."
     },
     {
       "name": "cmd.clear_move", "form": "field", "c": "cmd_clear_move",
       "args": [],
       "returns": [],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Zeroes the forward, right and up movement in this frame's input."
     },
     {
@@ -291,7 +291,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the named keyboard key is held on the active local game window; false otherwise." }
       ],
-      "realm": "server", "teardown": "none", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets."
     },
     {

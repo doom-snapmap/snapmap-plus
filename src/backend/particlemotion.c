@@ -464,7 +464,7 @@ int sh_particlemotion_install(const sig_result *results, size_t count, const uin
                "is not drawn");
         return 0;
     }
-    sh_script_api_on_frame(planes_frame);
+    sh_script_api_add_ticker(planes_frame);
     pm_log("PARTICLES: simulated motion ready for stages that ask (vectorFieldGPU.repeat on a CPU stage); "
            "collision with the scene in maps a mod script runs in");
     return 1;
