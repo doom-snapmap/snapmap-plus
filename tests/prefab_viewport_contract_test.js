@@ -165,8 +165,8 @@ check(backend.includes('pp_decl_render_scale') && backend.includes('scale_have')
 check(iface.indexOf('strstr(inherit_name, "spawner")') < iface.indexOf('sh_typeinfo_inherit_model(inherit_name'),
       'pickup spawners prefer their semantic entityStatic model over a generic resolved editor model');
 check(iface.includes('slots.resolve_prefab_defaults = slot_resolve_prefab_defaults') &&
-      common.includes('offsetof(sh_iface_vtbl, resolve_prefab_defaults) == 0x320'),
-      'model-and-scale resolution is append-only at interface extension 23');
+      common.includes('offsetof(sh_iface_vtbl, resolve_prefab_defaults) == 0x168'),
+      'model-and-scale resolution is pinned in the compacted interface vtable');
 check(fs.readFileSync(path.join(root,'src','ui','webview','preview_standin.js'),'utf8').includes("model:'',scale:[1,1,1]"),
       'browser preview completes model-and-scale requests');
 check(js.includes('var frame = grabFrame(doc);') && js.includes('entityFromJson(list[i], frame)') &&

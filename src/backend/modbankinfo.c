@@ -9,7 +9,13 @@
 
 #define MBI_MAX_FILE (128u << 20)   /* the largest soundbanksinfo.xml read */
 
-typedef struct mbi_bank { char leaf[SH_MBI_LEAF_MAX]; uint32_t id; int skipped; int prepared_only; } mbi_bank;
+typedef struct mbi_bank {
+    char leaf[SH_MBI_LEAF_MAX];
+    char short_name[SH_MBI_LEAF_MAX];
+    uint32_t id;
+    int skipped;
+    int prepared_only;
+} mbi_bank;
 typedef struct mbi_event { const char *name; uint64_t banks; } mbi_event;
 
 enum { MBI_NEW = 0, MBI_READY = 1, MBI_FAILED = 2 };
@@ -23,6 +29,7 @@ static unsigned g_nbanks;
 static mbi_event *g_events;
 static unsigned g_nevents;
 static char *g_names;
+static size_t g_source_bytes;
 static double g_load_ms;
 
 static char mbi_lc(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
@@ -81,15 +88,16 @@ static void mbi_free_table(void)
     memset(g_banks, 0, sizeof g_banks);
 }
 
-typedef struct mbi_pair { uint32_t name; uint32_t len; int bank; } mbi_pair;
+typedef struct mbi_pair { uint32_t name; uint32_t len; uint32_t order; int bank; } mbi_pair;
 static const char *g_sort_names;
 static int mbi_pair_cmp(const void *a, const void *b)
 {
     const mbi_pair *x = (const mbi_pair *)a, *y = (const mbi_pair *)b;
     size_t n = x->len < y->len ? x->len : y->len;
-    int c = memcmp(g_sort_names + x->name, g_sort_names + y->name, n);
+    int c = _strnicmp(g_sort_names + x->name, g_sort_names + y->name, n);
     if (c) return c;
-    return x->len < y->len ? -1 : x->len > y->len ? 1 : 0;
+    if (x->len != y->len) return x->len < y->len ? -1 : 1;
+    return x->order < y->order ? -1 : x->order > y->order ? 1 : 0;
 }
 static int mbi_bank_cmp(const void *a, const void *b) { return strcmp(((const mbi_bank *)a)->leaf, ((const mbi_bank *)b)->leaf); }
 
@@ -99,41 +107,76 @@ static int mbi_parse_locked(const char *xml, size_t len)
     const char *p = xml, *end = xml + len;
     mbi_pair *pairs = NULL;
     size_t npairs = 0, cpairs = 0, names_len = 0, names_cap = 0, i, j;
-    char *names = NULL;
+    char *names = NULL, *compact = NULL;
     int remap[SH_MBI_BANKS_MAX];
     mbi_bank sorted[SH_MBI_BANKS_MAX];
     mbi_free_table();
     while ((p = mbi_find(p, end, "<SoundBank ")) != NULL) {
-        const char *bend = mbi_find(p, end, "</SoundBank>"), *tag_end, *id, *path, *path_end, *q, *leaf;
-        char lf[SH_MBI_LEAF_MAX];
+        const char *bend = mbi_find(p, end, "</SoundBank>"), *tag_end, *meta_end, *id;
+        const char *path, *path_end, *sn, *sn_end, *q, *leaf;
+        const char *inc_ev, *inc_mem, *first_ev;
+        char lf[SH_MBI_LEAF_MAX], sname[SH_MBI_LEAF_MAX];
         unsigned bank, k;
         size_t n;
         if (!bend) bend = end;
         tag_end = (const char *)memchr(p, '>', (size_t)(bend - p));
-        id = tag_end ? mbi_find(p, tag_end, " Id=\"") : NULL;
-        path = mbi_find(p, bend, "<Path>");
-        path_end = path ? mbi_find(path, bend, "</Path>") : NULL;
-        if (!tag_end || !id || !path || !path_end) { p = bend; continue; }
-        path += 6;
-        for (leaf = q = path; q < path_end; q++) if (*q == '\\' || *q == '/') leaf = q + 1;
-        n = (size_t)(path_end - leaf);
-        if (!n || n >= sizeof lf) { p = bend; continue; }
-        for (k = 0; k < n; k++) lf[k] = mbi_lc(leaf[k]);
-        lf[n] = 0;
+        if (!tag_end) { p = bend; continue; }
+        /* Bank-level ShortName and Path appear before nested event/file lists. */
+        meta_end = bend;
+        inc_ev = mbi_find(tag_end, bend, "<IncludedEvents");
+        inc_mem = mbi_find(tag_end, bend, "<IncludedMemoryFiles");
+        first_ev = mbi_find(tag_end, bend, "<Event ");
+        if (inc_ev && inc_ev < meta_end) meta_end = inc_ev;
+        if (inc_mem && inc_mem < meta_end) meta_end = inc_mem;
+        if (first_ev && first_ev < meta_end) meta_end = first_ev;
+
+        id = mbi_find(p, tag_end, " Id=\"");
+        path = mbi_find(tag_end, meta_end, "<Path>");
+        path_end = path ? mbi_find(path, meta_end, "</Path>") : NULL;
+        sn = mbi_find(tag_end, meta_end, "<ShortName>");
+        sn_end = sn ? mbi_find(sn, meta_end, "</ShortName>") : NULL;
+
+        lf[0] = 0;
+        sname[0] = 0;
+        if (sn && sn_end) {
+            sn += 11;
+            n = (size_t)(sn_end - sn);
+            if (n && n < sizeof sname) { memcpy(sname, sn, n); sname[n] = 0; }
+        }
+        if (path && path_end) {
+            path += 6;
+            for (leaf = q = path; q < path_end; q++) if (*q == '\\' || *q == '/') leaf = q + 1;
+            n = (size_t)(path_end - leaf);
+            if (n && n < sizeof lf) {
+                for (k = 0; k < n; k++) lf[k] = mbi_lc(leaf[k]);
+                lf[n] = 0;
+            }
+        } else if (sname[0]) {
+            n = strlen(sname);
+            if (n + 4 < sizeof lf) {
+                for (k = 0; k < n; k++) lf[k] = mbi_lc(sname[k]);
+                memcpy(lf + n, ".bnk", 5);
+            }
+        }
+        if (!lf[0]) { p = bend; continue; }
+        if (!sname[0]) (void)mbi_bank_stem(lf, sname, sizeof sname);
+
         for (bank = 0; bank < g_nbanks && strcmp(g_banks[bank].leaf, lf); bank++) {}
         if (bank == g_nbanks) {
             if (g_nbanks == SH_MBI_BANKS_MAX) { strcpy_s(g_cause, sizeof g_cause, "more than 64 banks in soundbanksinfo.xml"); goto fail; }
-            memcpy(g_banks[bank].leaf, lf, n + 1);
-            g_banks[bank].id = (uint32_t)strtoul(id + 5, NULL, 10);
+            strcpy_s(g_banks[bank].leaf, sizeof g_banks[bank].leaf, lf);
+            strcpy_s(g_banks[bank].short_name, sizeof g_banks[bank].short_name, sname);
+            g_banks[bank].id = id ? (uint32_t)strtoul(id + 5, NULL, 10) : 0u;
             g_banks[bank].skipped = !sh_mbi_snapmap_loads(lf);
             g_banks[bank].prepared_only = mbi_is_prepared_only(lf);
             g_nbanks++;
         }
-        for (q = tag_end; (q = mbi_find(q, bend, "<Event Id=\"")) != NULL; ) {
-            const char *nm = mbi_find(q, bend, "\" Name=\""), *ne, *gt = (const char *)memchr(q, '>', (size_t)(bend - q));
-            q += 11;
-            if (!nm || !gt || nm > gt) continue;
-            nm += 8;
+        for (q = tag_end; (q = mbi_find(q, bend, "<Event ")) != NULL; ) {
+            const char *gt = (const char *)memchr(q, '>', (size_t)(bend - q));
+            const char *nm = gt ? mbi_find(q, gt, "Name=\"") : NULL, *ne;
+            q += 7;
+            if (!nm || !gt) continue;
+            nm += 6;
             ne = (const char *)memchr(nm, '"', (size_t)(gt - nm));
             if (!ne || ne == nm || (size_t)(ne - nm) >= SH_MBI_EVENT_MAX) continue;
             n = (size_t)(ne - nm);
@@ -153,10 +196,11 @@ static int mbi_parse_locked(const char *xml, size_t len)
                 pairs = np;
                 cpairs = nc;
             }
-            for (k = 0; k < n; k++) names[names_len + k] = mbi_lc(nm[k]);
+            memcpy(names + names_len, nm, n);
             names[names_len + n] = 0;
             pairs[npairs].name = (uint32_t)names_len;
             pairs[npairs].len = (uint32_t)n;
+            pairs[npairs].order = (uint32_t)npairs;
             pairs[npairs].bank = (int)bank;
             npairs++;
             names_len += n + 1;
@@ -174,28 +218,49 @@ static int mbi_parse_locked(const char *xml, size_t len)
     if (npairs > 1) qsort(pairs, npairs, sizeof *pairs, mbi_pair_cmp);
     g_events = (mbi_event *)malloc(sizeof *g_events * (npairs ? npairs : 1));
     if (!g_events) goto oom;
-    for (i = 0; i < npairs; i++) {
-        uint64_t bit = 1ull << remap[pairs[i].bank];
-        if (g_nevents && !strcmp(g_events[g_nevents - 1].name, names + pairs[i].name)) {
-            g_events[g_nevents - 1].banks |= bit;
-            continue;
+    {
+        size_t need = 0, at = 0;
+        for (i = 0; i < npairs; i++) {
+            uint64_t bit = 1ull << remap[pairs[i].bank];
+            if (g_nevents && !_stricmp(g_events[g_nevents - 1].name, names + pairs[i].name)) {
+                g_events[g_nevents - 1].banks |= bit;
+                continue;
+            }
+            g_events[g_nevents].name = names + pairs[i].name;
+            g_events[g_nevents].banks = bit;
+            need += (size_t)pairs[i].len + 1u;
+            g_nevents++;
         }
-        g_events[g_nevents].name = names + pairs[i].name;
-        g_events[g_nevents].banks = bit;
-        g_nevents++;
+        /* Shrink retained event array and copy only distinct event names into compact pool. */
+        if (g_nevents) {
+            mbi_event *exact = (mbi_event *)realloc(g_events, (size_t)g_nevents * sizeof *exact);
+            if (exact) g_events = exact;
+        }
+        compact = need ? (char *)malloc(need) : NULL;
+        if (need && !compact) goto oom;
+        for (i = 0; i < g_nevents; i++) {
+            size_t sl = strlen(g_events[i].name) + 1u;
+            memcpy(compact + at, g_events[i].name, sl);
+            g_events[i].name = compact + at;
+            at += sl;
+        }
+        g_names = compact;
+        free(names);
+        names = NULL;
     }
-    g_names = names;
     free(pairs);
     return 1;
 oom:
     strcpy_s(g_cause, sizeof g_cause, "out of memory reading soundbanksinfo.xml");
     free(pairs);
     free(names);
+    free(compact);
     mbi_free_table();
     return -1;
 fail:
     free(pairs);
     free(names);
+    free(compact);
     mbi_free_table();
     return 0;
 }
@@ -206,6 +271,7 @@ int sh_mbi_load_text(const char *xml, size_t len)
     if (!xml) return 0;
     AcquireSRWLockExclusive(&g_lock);
     g_cause[0] = 0;
+    g_source_bytes = 0;
     r = mbi_parse_locked(xml, len);
     InterlockedExchange(&g_state, r == 1 ? MBI_READY : MBI_FAILED);
     ReleaseSRWLockExclusive(&g_lock);
@@ -235,7 +301,7 @@ static char *mbi_read_file(const char *path_utf8, size_t *len)
     *len = 0;
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path_utf8, -1, wpath, (int)(sizeof wpath / sizeof *wpath)))
         return NULL;
-    h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return NULL;
     if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || (unsigned long long)sz.QuadPart > MBI_MAX_FILE) { CloseHandle(h); return NULL; }
     buf = (char *)malloc((size_t)sz.QuadPart + 1);
@@ -275,6 +341,7 @@ int sh_mbi_ready(void)
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\%s", g_root, SH_MBI_INFO_PATH);
         text = mbi_read_file(path, &len);
         g_cause[0] = 0;
+        g_source_bytes = len;
         if (!text) _snprintf_s(g_cause, sizeof g_cause, _TRUNCATE, "%s cannot be read", SH_MBI_INFO_PATH);
         else r = mbi_parse_locked(text, len);
         free(text);
@@ -285,6 +352,20 @@ int sh_mbi_ready(void)
     return InterlockedCompareExchange(&g_state, 0, 0) == MBI_READY;
 }
 
+static int mbi_same_root(const char *a, const char *b)
+{
+    size_t la = strlen(a), lb = strlen(b), i;
+    while (la > 0 && (a[la - 1] == '\\' || a[la - 1] == '/')) la--;
+    while (lb > 0 && (b[lb - 1] == '\\' || b[lb - 1] == '/')) lb--;
+    if (la != lb) return 0;
+    for (i = 0; i < la; i++) {
+        char ca = a[i] == '/' ? '\\' : mbi_lc(a[i]);
+        char cb = b[i] == '/' ? '\\' : mbi_lc(b[i]);
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
 void sh_mbi_set_install(const char *doom_root)
 {
     AcquireSRWLockExclusive(&g_lock);
@@ -292,16 +373,76 @@ void sh_mbi_set_install(const char *doom_root)
     else g_root[0] = 0;
     mbi_free_table();
     g_cause[0] = 0;
+    g_source_bytes = 0;
     InterlockedExchange(&g_state, MBI_NEW);
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-static const mbi_event *mbi_lookup(const char *lower)
+void sh_mbi_set_install_w(const wchar_t *doom_root)
+{
+    char utf8[MAX_PATH * 4];
+    char def[MAX_PATH * 4];
+    const char *cur;
+    utf8[0] = 0;
+    if (doom_root && doom_root[0]) {
+        const wchar_t *p = doom_root;
+        if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
+        if (!WideCharToMultiByte(CP_UTF8, 0, p, -1, utf8, (int)sizeof utf8, NULL, NULL)) utf8[0] = 0;
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    cur = g_root;
+    if (!cur[0]) { mbi_default_root(def, sizeof def); cur = def; }
+    if (utf8[0] && cur[0] && mbi_same_root(cur, utf8)) {
+        ReleaseSRWLockExclusive(&g_lock);
+        return;
+    }
+    if (utf8[0]) strncpy_s(g_root, sizeof g_root, utf8, _TRUNCATE);
+    else g_root[0] = 0;
+    mbi_free_table();
+    g_cause[0] = 0;
+    g_source_bytes = 0;
+    InterlockedExchange(&g_state, MBI_NEW);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+size_t sh_mbi_source_bytes(void)
+{
+    size_t n;
+    AcquireSRWLockShared(&g_lock);
+    n = g_source_bytes;
+    ReleaseSRWLockShared(&g_lock);
+    return n;
+}
+
+int sh_mbi_for_each_event(void (*fn)(void *ctx, const char *name, const char *bank), void *ctx)
+{
+    unsigned k, i;
+    if (!fn) return 0;
+    if (!sh_mbi_ready()) return 0;
+    AcquireSRWLockShared(&g_lock);
+    for (k = 0; k < g_nevents; k++) {
+        const char *best = "";
+        for (i = 0; i < g_nbanks; i++) {
+            if (!(g_events[k].banks & (1ull << i))) continue;
+            if (!best[0]) {
+                best = g_banks[i].short_name;
+            } else if (!_stricmp(best, "doom_initial") && _stricmp(g_banks[i].short_name, "doom_initial") != 0) {
+                best = g_banks[i].short_name;
+                break;
+            }
+        }
+        fn(ctx, g_events[k].name, best);
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return 1;
+}
+
+static const mbi_event *mbi_lookup(const char *name)
 {
     unsigned lo = 0, hi = g_nevents;
     while (lo < hi) {
         unsigned mid = lo + (hi - lo) / 2;
-        int c = strcmp(g_events[mid].name, lower);
+        int c = _stricmp(g_events[mid].name, name);
         if (!c) return &g_events[mid];
         if (c < 0) lo = mid + 1; else hi = mid;
     }
@@ -327,7 +468,12 @@ static const mbi_event *mbi_event_of(const char *decl_name, char *event, size_t 
         lower[5 + i] = 0;
         e = mbi_lookup(lower);
     }
-    if (e && event && cap) strncpy_s(event, cap, e->name, _TRUNCATE);
+    if (e && event && cap) {
+        size_t en = strlen(e->name);
+        if (en >= cap) en = cap - 1;
+        for (i = 0; i < en; i++) event[i] = mbi_lc(e->name[i]);
+        event[en] = 0;
+    }
     return e;
 }
 
@@ -483,6 +629,7 @@ void sh_mbi_reset(void)
     mbi_free_table();
     g_root[0] = 0;
     g_cause[0] = 0;
+    g_source_bytes = 0;
     g_load_ms = 0;
     InterlockedExchange(&g_state, MBI_NEW);
     ReleaseSRWLockExclusive(&g_lock);

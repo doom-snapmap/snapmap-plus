@@ -297,55 +297,108 @@ char *sh_carrier_strip_view(const char *json, size_t len, const sh_carrier_view 
     return owned;
 }
 
-char *sh_carrier_put(const char *json, size_t len, const char *part, const char *value, size_t value_len,
-                     size_t *out_len, char *err, size_t err_cap)
+static __inline char cr_virt_at(const char *json, size_t cut_from, size_t cut_to, size_t idx)
+{
+    return idx < cut_from ? json[idx] : json[idx + (cut_to - cut_from)];
+}
+
+static void cr_emit_virt(char *out, size_t *w, const char *json, size_t cut_from, size_t cut_to,
+                         size_t from_v, size_t to_v)
+{
+    size_t skip = cut_to - cut_from;
+    if (from_v < cut_from) {
+        size_t first_end = to_v < cut_from ? to_v : cut_from;
+        size_t n = first_end - from_v;
+        if (n) { memcpy(out + *w, json + from_v, n); *w += n; }
+    }
+    if (to_v > cut_from) {
+        size_t second_start = from_v > cut_from ? from_v : cut_from;
+        size_t n = to_v - second_start;
+        if (n) { memcpy(out + *w, json + second_start + skip, n); *w += n; }
+    }
+}
+
+char *sh_carrier_put_all(const char *json, size_t len, const sh_carrier_put_spec *spec,
+                         size_t *out_len, char *err, size_t err_cap)
 {
     sh_carrier_view v;
+    const sh_carrier_part_op *ops[CR_PARTS];
     const char *pv[CR_PARTS] = {NULL, NULL, NULL};
     size_t pl[CR_PARTS] = {0, 0, 0}, need, w, close, before, i;
-    int which = -1, any = 0, empty_root;
+    int any_op = 0, any = 0, empty_root;
     char *base = NULL, *out = NULL;
     const char *src;
-    size_t src_len;
+    size_t src_len, cut_from = 0, cut_to = 0;
     if (out_len) *out_len = 0;
     if (err && err_cap) err[0] = 0;
-    for (i = 0; i < CR_PARTS; i++) if (part && !strcmp(part, cr_parts[i])) which = (int)i;
-    if (which < 0) { CR_ERR("unknown part"); return NULL; }
+    if (!spec) return NULL;
+    ops[0] = &spec->mods;
+    ops[1] = &spec->settings;
+    ops[2] = &spec->nav;
+    for (i = 0; i < CR_PARTS; i++) {
+        if (ops[i]->op != SH_CARRIER_PART_KEEP &&
+            ops[i]->op != SH_CARRIER_PART_SET &&
+            ops[i]->op != SH_CARRIER_PART_REMOVE) {
+            CR_ERR("invalid part operation");
+            return NULL;
+        }
+        if (ops[i]->op != SH_CARRIER_PART_KEEP) any_op = 1;
+    }
+    if (!any_op) return NULL;
     if (!json || !len || !sh_carrier_view_read(json, len, &v)) { CR_ERR("the map text did not read"); return NULL; }
     if (v.state == SH_CARRIER_PRESENT) {
         const sh_carrier_span *sp[CR_PARTS] = {&v.mods, &v.settings, &v.nav};
         for (i = 0; i < CR_PARTS; i++)
             if (sp[i]->present) { pv[i] = json + sp[i]->from; pl[i] = sp[i]->to - sp[i]->from; }
     }
-    pv[which] = value;
-    pl[which] = value ? value_len : 0;
-    for (i = 0; i < CR_PARTS; i++) if (pv[i]) any = 1;
+    for (i = 0; i < CR_PARTS; i++) {
+        if (ops[i]->op == SH_CARRIER_PART_SET) {
+            pv[i] = ops[i]->value;
+            pl[i] = ops[i]->value ? ops[i]->value_len : 0;
+        } else if (ops[i]->op == SH_CARRIER_PART_REMOVE) {
+            pv[i] = NULL;
+            pl[i] = 0;
+        }
+        if (pv[i]) any = 1;
+    }
 
-    if (v.state != SH_CARRIER_ABSENT) {
+    if (v.members > 1) {
         base = sh_carrier_strip_view(json, len, &v, &src_len);
         if (!base) { CR_ERR("no memory to rewrite the map"); return NULL; }
         src = base;
+        cut_from = cut_to = src_len;
+    } else if (v.members == 1) {
+        if (!any) {
+            out = cr_cut(json, len, v.cut_from, v.cut_to, out_len);
+            if (!out) CR_ERR("no memory to rewrite the map");
+            return out;
+        }
+        src = json;
+        cut_from = v.cut_from;
+        cut_to = v.cut_to;
+        src_len = len - (cut_to - cut_from);
     } else {
+        if (!any) return NULL;               /* nothing to carry, nothing carried */
         src = json;
         src_len = len;
+        cut_from = cut_to = len;
     }
     if (!any) {
-        if (!base) return NULL;              /* nothing to carry, nothing carried */
         if (out_len) *out_len = src_len;
         return base;
     }
     /* The root's closing brace, and whether the root has any member. */
     close = src_len;
-    while (close > 0 && sh_shard_is_ws(src[close - 1])) close--;
-    if (close == 0 || src[close - 1] != '}') {
+    while (close > 0 && sh_shard_is_ws(cr_virt_at(src, cut_from, cut_to, close - 1))) close--;
+    if (close == 0 || cr_virt_at(src, cut_from, cut_to, close - 1) != '}') {
         if (base) HeapFree(GetProcessHeap(), 0, base);
         CR_ERR("the map text does not end its root object");
         return NULL;
     }
     close--;
     before = close;
-    while (before > 0 && sh_shard_is_ws(src[before - 1])) before--;
-    empty_root = (before > 0 && src[before - 1] == '{');
+    while (before > 0 && sh_shard_is_ws(cr_virt_at(src, cut_from, cut_to, before - 1))) before--;
+    empty_root = (before > 0 && cr_virt_at(src, cut_from, cut_to, before - 1) == '{');
 
     need = src_len + 64 + SH_CARRIER_KEY_LEN;
     for (i = 0; i < CR_PARTS; i++) if (pv[i]) need += pl[i] + 16;
@@ -358,7 +411,7 @@ char *sh_carrier_put(const char *json, size_t len, const char *part, const char 
     w = 0;
 #define CR_EMIT(p, n) do { memcpy(out + w, (p), (n)); w += (n); } while (0)
 #define CR_LIT(s) CR_EMIT((s), sizeof(s) - 1)
-    CR_EMIT(src, before);
+    cr_emit_virt(out, &w, src, cut_from, cut_to, 0, before);
     if (!empty_root) CR_LIT(",");
     CR_LIT("\"" SH_CARRIER_KEY "\":{\"format\":" SH_CARRIER_FORMAT);
     for (i = 0; i < CR_PARTS; i++) {
@@ -369,7 +422,7 @@ char *sh_carrier_put(const char *json, size_t len, const char *part, const char 
         CR_EMIT(pv[i], pl[i]);
     }
     CR_LIT("}");
-    CR_EMIT(src + before, src_len - before);
+    cr_emit_virt(out, &w, src, cut_from, cut_to, before, src_len);
 #undef CR_LIT
 #undef CR_EMIT
     out[w] = 0;
@@ -380,6 +433,26 @@ char *sh_carrier_put(const char *json, size_t len, const char *part, const char 
     }
     if (out_len) *out_len = w;
     return out;
+}
+
+char *sh_carrier_put(const char *json, size_t len, const char *part, const char *value, size_t value_len,
+                     size_t *out_len, char *err, size_t err_cap)
+{
+    sh_carrier_put_spec spec;
+    sh_carrier_part_op *dst = NULL;
+    memset(&spec, 0, sizeof spec);
+    if (part && !strcmp(part, "mods")) dst = &spec.mods;
+    else if (part && !strcmp(part, "settings")) dst = &spec.settings;
+    else if (part && !strcmp(part, "nav")) dst = &spec.nav;
+    if (!dst) {
+        if (out_len) *out_len = 0;
+        CR_ERR("unknown part");
+        return NULL;
+    }
+    dst->op = value ? SH_CARRIER_PART_SET : SH_CARRIER_PART_REMOVE;
+    dst->value = value;
+    dst->value_len = value ? value_len : 0;
+    return sh_carrier_put_all(json, len, &spec, out_len, err, err_cap);
 }
 
 int sh_carrier_array_next(const char **cursor, const char *end, const char **elem, size_t *elem_len)

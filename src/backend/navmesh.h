@@ -64,6 +64,10 @@ void sh_navmesh_build_from_map(const char *json, size_t len, const sh_carrier_sp
  * a new HeapAlloc'd buffer with *out_len set, or NULL to leave the save alone; *failed (may be NULL) is 1 when
  * the map held navigation that could not be written. */
 char *sh_navmesh_embed_all(const char *json, size_t len, size_t *out_len, int *failed);
+/* Build the "nav" carrier part JSON without rewriting the map text: returns SH_CARRIER_PART_SET
+ * (*out_json on process heap, HeapFree), SH_CARRIER_PART_REMOVE, or SH_CARRIER_PART_KEEP.
+ * *sets_out counts baked sets (0 for passthrough g_raw_nav); *failed is 1 on encode/fault error. */
+int sh_navmesh_save_part(char **out_json, size_t *out_len, size_t *sets_out, int *failed);
 
 /* Called from the overrides open hook. Returns 1 when `name` is a resource this map's bake replaces, with
  * *out_bytes a HeapAlloc'd copy the caller owns (the table may be rebuilt while the engine reads a stream) and

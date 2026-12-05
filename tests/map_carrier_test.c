@@ -363,11 +363,116 @@ static void place_retired(void)
     if (c) HeapFree(GetProcessHeap(), 0, c);
 }
 
+/* Exhaustive parity check: sh_carrier_put_all() produces byte-identical output to 3 sequential
+ * sh_carrier_put() calls (settings -> nav -> mods) across all 27 KEEP/SET/REMOVE combinations and
+ * every carrier placement (absent, last, first, middle, pretty, malformed). */
+static void put_all_parity(void)
+{
+    static const char *const inputs[] = {
+        ENGINE,
+        ENGINE_HEAD MEMBER(",\"mods\":" MODS) "}",
+        ENGINE_HEAD MEMBER(",\"settings\":" SETTINGS) "}",
+        ENGINE_HEAD MEMBER(",\"nav\":" NAV) "}",
+        ENGINE_HEAD MEMBER(",\"mods\":" MODS ",\"settings\":" SETTINGS ",\"nav\":" NAV) "}",
+        "{\"snapmap-plus\":{\"format\":3,\"mods\":" MODS "},\"version\":111}",
+        "{\"a\":1,\"snapmap-plus\":{\"format\":3,\"nav\":" NAV "},\"b\":2}",
+        "{\n  \"version\": 111,\n  \"snapmap-plus\" : { \"format\" : 3 ,\n    \"mods\" : [ ] }\n}\n",
+        "{}",
+        "{\"snapmap-plus\":{\"format\":3,\"mods\":[]}}",
+        "{\"version\":111,\"snapmap-plus\":{\"format\":2,\"mods\":[]}}",
+        "{\"version\":111,\"snapmap-plus\":{\"format\":3},\"snapmap-plus\":{\"format\":3}}",
+    };
+    static const char MODS2[] = "[{\"mod\":\"ccccdddd\",\"size\":2,\"roots\":[\"a\"]}]";
+    static const char SETTINGS2[] = "{\"render\":\"4;0\"}";
+    static const char NAV2[] = "[{\"module\":\"x/y\",\"class\":\"monster48\",\"digest\":\"1111111111111111\",\"geom\":\"2222222222222222\",\"data\":[\"QQ==\"]}]";
+    size_t idx;
+    int om, os, on;
+    printf("-- sh_carrier_put_all: byte-identical to sequential 3-pass sh_carrier_put across all 27 op combos\n");
+    for (idx = 0; idx < sizeof inputs / sizeof inputs[0]; idx++) {
+        const char *base = inputs[idx];
+        size_t base_len = strlen(base);
+        for (os = 0; os < 3; os++) {
+            for (on = 0; on < 3; on++) {
+                for (om = 0; om < 3; om++) {
+                    /* Reference: 3 sequential sh_carrier_put passes in save order (settings -> nav -> mods). */
+                    const char *cur = base;
+                    size_t cur_len = base_len;
+                    char *owned = NULL;
+                    char ref_err[128] = "";
+                    const int ops[3] = { os, on, om };
+                    const char *const names[3] = { "settings", "nav", "mods" };
+                    const char *const vals[3] = { SETTINGS2, NAV2, MODS2 };
+                    int step;
+                    for (step = 0; step < 3; step++) {
+                        if (ops[step] == SH_CARRIER_PART_KEEP) continue;
+                        {
+                            size_t next_len = 0;
+                            const char *v = ops[step] == SH_CARRIER_PART_SET ? vals[step] : NULL;
+                            char *next = sh_carrier_put(cur, cur_len, names[step], v, v ? strlen(v) : 0,
+                                                        &next_len, ref_err, sizeof ref_err);
+                            CHECK(!ref_err[0]);
+                            if (next) {
+                                if (owned) HeapFree(GetProcessHeap(), 0, owned);
+                                owned = next;
+                                cur = next;
+                                cur_len = next_len;
+                            }
+                        }
+                    }
+                    /* Single-pass sh_carrier_put_all. */
+                    {
+                        sh_carrier_put_spec spec;
+                        char all_err[128] = "";
+                        size_t all_len = 0;
+                        char *all;
+                        memset(&spec, 0, sizeof spec);
+                        spec.mods.op = om;
+                        if (om == SH_CARRIER_PART_SET) { spec.mods.value = MODS2; spec.mods.value_len = sizeof MODS2 - 1; }
+                        spec.settings.op = os;
+                        if (os == SH_CARRIER_PART_SET) { spec.settings.value = SETTINGS2; spec.settings.value_len = sizeof SETTINGS2 - 1; }
+                        spec.nav.op = on;
+                        if (on == SH_CARRIER_PART_SET) { spec.nav.value = NAV2; spec.nav.value_len = sizeof NAV2 - 1; }
+
+                        all = sh_carrier_put_all(base, base_len, &spec, &all_len, all_err, sizeof all_err);
+                        CHECK(!all_err[0]);
+                        {
+                            const char *got = all ? all : base;
+                            size_t got_len = all ? all_len : base_len;
+                            CHECK(got_len == cur_len && !memcmp(got, cur, cur_len));
+                            /* Must return NULL whenever the final text equals input. */
+                            if (cur_len == base_len && !memcmp(cur, base, base_len))
+                                CHECK(all == NULL);
+                            else
+                                CHECK(all != NULL);
+                        }
+                        if (all) HeapFree(GetProcessHeap(), 0, all);
+                    }
+                    if (owned) HeapFree(GetProcessHeap(), 0, owned);
+                }
+            }
+        }
+    }
+    /* Invalid op and unreadable input errors. */
+    {
+        sh_carrier_put_spec bad;
+        char err[128] = "";
+        size_t n = 99;
+        memset(&bad, 0, sizeof bad);
+        bad.mods.op = 99;
+        CHECK(sh_carrier_put_all(ENGINE, sizeof ENGINE - 1, &bad, &n, err, sizeof err) == NULL && err[0] && n == 0);
+        memset(&bad, 0, sizeof bad);
+        bad.mods.op = SH_CARRIER_PART_SET; bad.mods.value = "[]"; bad.mods.value_len = 2;
+        CHECK(sh_carrier_put_all("not json", 8, &bad, &n, err, sizeof err) == NULL && err[0] && n == 0);
+        CHECK(sh_carrier_put_all(ENGINE, sizeof ENGINE - 1, NULL, &n, err, sizeof err) == NULL && !err[0]);
+    }
+}
+
 int main(void)
 {
     printf("map_carrier_test\n");
     vanilla();
     three_parts();
+    put_all_parity();
     placement();
     malformed();
     readers();

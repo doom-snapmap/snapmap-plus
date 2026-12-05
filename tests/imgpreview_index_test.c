@@ -6,6 +6,7 @@
 #include "../src/backend/imgpreview.c"
 
 static int failures;
+static wchar_t g_test_host[MAX_PATH];
 
 #define CHECK(expr) do { \
     if (!(expr)) { \
@@ -15,7 +16,7 @@ static int failures;
 } while (0)
 
 void backend_log(const char *msg) { (void)msg; }
-const wchar_t *sh_host_dir(void) { return L""; }
+const wchar_t *sh_host_dir(void) { return g_test_host; }
 const char *sh_megapreview_name_at(int index) { (void)index; return NULL; }
 int sh_preview_publish(unsigned long generation, const unsigned char *rgba, unsigned w, unsigned h)
 { (void)generation; (void)rgba; (void)w; (void)h; return SH_PREVIEW_PUBLISHED; }
@@ -137,18 +138,23 @@ static void check_index_file(const char *path)
  * own DOOM base directory, then reports the actual steady-state metadata sizes after compaction. */
 static void check_catalog_root(const char *root)
 {
-    reset_records();
-    memset(g_box, 0, sizeof g_box);
-    _snwprintf_s(g_baseDir, sizeof g_baseDir / sizeof g_baseDir[0], _TRUNCATE, L"%hs", root);
+    sh_imgpreview_shutdown();
+    /* root is <game>\base; derive <game> for sh_host_dir / archive_index / modbankinfo. */
+    size_t rlen = strlen(root);
+    while (rlen > 0 && (root[rlen - 1] == '\\' || root[rlen - 1] == '/')) rlen--;
+    size_t glen = rlen;
+    if (rlen > 5 && (root[rlen - 5] == '\\' || root[rlen - 5] == '/') &&
+        _strnicmp(root + rlen - 4, "base", 4) == 0) {
+        glen = rlen - 5;
+    }
+    _snwprintf_s(g_test_host, sizeof g_test_host / sizeof g_test_host[0], _TRUNCATE, L"%.*hs", (int)glen, root);
 
-    int snap = imgpreview_load_box(0, L"snap_gameresources");
-    int game = imgpreview_load_box(1, L"gameresources");
-    size_t raw = g_box[0].idxLen + g_box[1].idxLen;
-    size_t released = imgpreview_compact_names();
-    CHECK(snap == 1 && game == 1);
-    CHECK(released == raw);
-    CHECK(g_namePoolBytes > 0 && g_namePoolBytes < raw);
-    printf("catalog metadata compacted: %d records, %llu raw index bytes -> %llu name bytes\n",
+    CHECK(imgpreview_load() == 1);
+    size_t raw = sh_archive_raw_index_bytes();
+    CHECK(sh_archive_box_loaded(SH_ARCHIVE_SNAP) == 1 && sh_archive_box_loaded(SH_ARCHIVE_CAMPAIGN) == 1);
+    CHECK(raw > 0);
+    CHECK(g_namePoolBytes < raw);
+    printf("catalog metadata via shared archive_index: %d records, %llu raw index bytes -> %llu SWF name bytes\n",
         g_recCount, (unsigned long long)raw, (unsigned long long)g_namePoolBytes);
 
     char manifest[MAX_PATH];
@@ -162,12 +168,12 @@ static void check_catalog_root(const char *root)
     imgpreview_load_sound_catalog();
     CHECK(g_soundLoaded == 1);
     CHECK(g_wwiseBytes > 0 && (manifestBytes == 0 || g_wwiseBytes < manifestBytes));
-    printf("Wwise metadata compacted: %llu XML bytes -> %llu relevant tag bytes -> %llu string bytes "
+    printf("Wwise metadata compacted (via modbankinfo): %llu XML bytes -> %llu string bytes "
            "(%d added events, %d bank rows)\n",
-        manifestBytes, (unsigned long long)g_wwiseTagBytes,
-        (unsigned long long)g_wwiseBytes, g_evCount, g_sbCount);
+        manifestBytes, (unsigned long long)g_wwiseBytes, g_evCount, g_sbCount);
 
     sh_imgpreview_shutdown();
+    g_test_host[0] = L'\0';
 }
 
 int main(int argc, char **argv)

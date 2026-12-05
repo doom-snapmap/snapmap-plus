@@ -1,19 +1,19 @@
-/* Reads the installed resource containers for image and material previews: decodes DEFLATE and BCn on the
- * CPU and publishes RGBA. Compact catalog metadata stays in memory while payloads stay on disk. */
+/* Reads the installed resource containers for image and material previews via the shared archive_index:
+ * decodes DEFLATE and BCn on the CPU and publishes RGBA. Sound bank metadata is consumed from modbankinfo. */
 
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <share.h>
 
+#include "archive_index.h"
+#include "modbankinfo.h"
 #include "imgpreview.h"
 #include "preview.h"
 #include "bcn.h"
 #include "megapreview.h"   /* the .vmtr atlas: the other half of the material catalog */
 #include "host_image.h"
 #include "backend_log.h"
-#include "raw_deflate.h"
 
 #define MAX_PREVIEW 240u        /* matches megapreview's 2x2-page budget, so both routes agree */
 
@@ -105,13 +105,13 @@ static const struct { const char *type; unsigned len; unsigned char kind; const 
 #undef KS
 #define KIND_COUNT ((int)(sizeof g_kinds / sizeof g_kinds[0]))
 
-/* idx: the raw index until names are compacted. res/patch: the two payload files a row's selector picks
- * between; patch stays NULL when the box was read from a plain .index. pindex: the index was <stem>.pindex. */
+/* Test-only container handles/buffers (imgpreview_index_test / imgpreview_catalog_test).
+ * Production loads go through the shared archive_index HANDLE pool instead. */
 typedef struct { unsigned char *idx; size_t idxLen; HANDLE res, patch; int pindex; } box_t;
 
-/* Union of sound decls and soundbanksinfo.xml events, deduplicated case-insensitively (neither source has
- * every name); path-form decl wrappers need the later play_<leaf> deduplication pass. */
-static unsigned char *g_wwise;           /* compact strings; relevant tag stream only on pool OOM */
+/* Union of sound decls and soundbanksinfo.xml events (supplied by modbankinfo), deduplicated
+ * case-insensitively; path-form decl wrappers need the later play_<leaf> deduplication pass. */
+static unsigned char *g_wwise;           /* compact interned strings for g_ev and g_sb */
 static size_t         g_wwiseBytes;
 static size_t         g_wwiseSourceBytes;
 static size_t         g_wwiseTagBytes;
@@ -127,17 +127,19 @@ static int            g_vtCount;
 typedef struct { const char *name; const char *bank; } sndbank_t;
 static sndbank_t     *g_sb;              /* one row per DISTINCT event; both ptrs into g_wwise      */
 static int            g_sbCount;
-#define SB_BASE_BANK  "doom_initial"     /* the always-loaded bank a specific one should win over   */
 
-static box_t   g_box[2];                 /* 0 = snap_gameresources, 1 = gameresources */
+static box_t   g_box[2];                 /* test-only overrides; production uses archive_index */
 static rec_t  *g_rec;
 static int     g_recCount;
-static char   *g_namePool;               /* compact record names after raw indexes are parsed */
+static char   *g_namePool;               /* compact record names (test buffers or transformed SWF names) */
 static size_t  g_namePoolBytes;
 static int     g_loaded;
+static int     g_usedArchive;            /* 1 when g_rec was populated from shared archive_index */
+static uint32_t g_archiveGen;            /* sh_archive_generation() when g_rec was built */
 static int     g_soundLoaded;            /* optional Wwise union attempted */
 static int     g_vmtrLoaded;             /* optional decl-less material union attempted */
 static int    *g_byName;                 /* record indices sorted by (kind, name, index) */
+static wchar_t g_rootDir[32768];         /* <game>, held whole */
 static wchar_t g_baseDir[32768];         /* <game>\base, held whole */
 /* Loose base\video .bik/.bk2 files, named video/<path>.bik|.bk2, sorted case-insensitively; listed on first use. */
 static char  **g_video;
@@ -146,8 +148,6 @@ static int     g_videoLoaded;
 static SRWLOCK g_lock = SRWLOCK_INIT;
 
 static unsigned be32(const unsigned char *p) { return ((unsigned)p[0]<<24)|((unsigned)p[1]<<16)|((unsigned)p[2]<<8)|p[3]; }
-static unsigned long long be64(const unsigned char *p)
-{ unsigned long long v=0; for (int i=0;i<8;++i) v=(v<<8)|p[i]; return v; }
 static unsigned le32(const unsigned char *p)
 { return (unsigned)p[0]|((unsigned)p[1]<<8)|((unsigned)p[2]<<16)|((unsigned)p[3]<<24); }
 
@@ -160,169 +160,68 @@ static const char *imgpreview_swf_name(char *name, unsigned nl)
     return (_strnicmp(name, "generated/", 10) == 0) ? name + 10 : name;
 }
 
-static int imgpreview_take_field(unsigned char *buf, size_t len, size_t *offset,
-                                 unsigned char **value, unsigned *value_len)
+static int imgpreview_classify(int b, const char *type, unsigned tl, const char *name, unsigned nl,
+                               int *out_kind, int *out_rtype)
 {
-    if (!buf || !offset || !value || !value_len || *offset > len || len - *offset < 4u) return 0;
-    unsigned n = le32(buf + *offset);
-    *offset += 4u;
-    if ((size_t)n > len - *offset) return 0;
-    *value = buf + *offset;
-    *value_len = n;
-    *offset += n;
+    for (int k = 0; k < KIND_COUNT; ++k) {
+        if (tl != g_kinds[k].len || memcmp(type, g_kinds[k].type, tl) != 0) continue;
+        if (g_kinds[k].suffix &&
+            (nl < g_kinds[k].slen ||
+             _strnicmp(name + nl - g_kinds[k].slen, g_kinds[k].suffix, g_kinds[k].slen) != 0))
+            continue;
+        /* Campaign gameresources (box 1) mounts all browser asset kinds except SnapMap's own
+         * editor palette definitions (snapEditorEntityDef). */
+        if (b == 1 && g_kinds[k].kind == SH_ASSET_SNAPDEF) return 0;
+        *out_kind = g_kinds[k].kind;
+        *out_rtype = k;
+        return 1;
+    }
+    return 0;
+}
+
+static int imgpreview_append_rec(const char *name, unsigned long long roff, unsigned usz, unsigned csz,
+                                 int kind, int box, int patch, int rtype)
+{
+    if ((g_recCount & 1023) == 0) {
+        rec_t *bigger = (rec_t *)realloc(g_rec, (size_t)(g_recCount + 1024) * sizeof *bigger);
+        if (!bigger) return 0;
+        g_rec = bigger;
+    }
+    rec_t *r = &g_rec[g_recCount++];
+    r->name = name; r->roff = roff; r->usz = usz; r->csz = csz;
+    r->kind = (unsigned char)kind; r->box = (unsigned char)box; r->hidden = 0;
+    r->patch = (unsigned char)patch; r->rtype = (unsigned char)rtype;
     return 1;
 }
 
-/* Parse one complete index buffer. A malformed record rejects the whole box and rolls back every
- * record appended from it, so callers never expose a partial catalog assembled from corrupt input. */
+typedef struct { int box; } parse_box_ctx_t;
+
+static int imgpreview_parse_box_visit(void *user, const sh_archive_raw_row *raw)
+{
+    parse_box_ctx_t *c = (parse_box_ctx_t *)user;
+    int kind = -1, rtype = -1;
+    if (!imgpreview_classify(c->box, raw->type, raw->type_len, raw->name, raw->name_len, &kind, &rtype))
+        return 1;
+    /* The path-length prefix immediately follows raw->name in the mutable buffer; terminating in place
+     * matches the standalone imgpreview_index_test contract. */
+    ((char *)raw->name)[raw->name_len] = '\0';
+    const char *nm = kind == SH_ASSET_SWF ? imgpreview_swf_name((char *)raw->name, raw->name_len) : raw->name;
+    return imgpreview_append_rec(nm, raw->offset, raw->size, raw->zsize, kind, c->box, raw->selector, rtype) ? 1 : -1;
+}
+
+/* Parse one complete index buffer through the shared archive_index parser (used by imgpreview_index_test).
+ * Rolls back every appended record if any record fails validation. */
 static int imgpreview_parse_box_index(int b, unsigned char *buf, size_t len, int allow_patch)
 {
     if (b < 0 || b >= (int)(sizeof g_box / sizeof g_box[0]) || !buf || len < 0x28u) return 0;
-    if (buf[0] != 0x05 || memcmp(buf + 1, "SER", 3) != 0) return 0;
-
-    unsigned n = be32(buf + 0x20);
-    size_t o = 0x28;
     int first_record = g_recCount;
-    for (unsigned i = 0; i < n; ++i) {
-        unsigned char *type_bytes = NULL, *name_bytes = NULL, *path_bytes = NULL;
-        unsigned tl = 0, nl = 0, pl = 0;
-        if (!imgpreview_take_field(buf, len, &o, &type_bytes, &tl) ||
-            !imgpreview_take_field(buf, len, &o, &name_bytes, &nl) ||
-            !imgpreview_take_field(buf, len, &o, &path_bytes, &pl) ||
-            o > len) {
-            g_recCount = first_record;
-            return 0;
-        }
-        /* Every non-final record carries a 25-byte block. Both shipped indexes omit the final
-         * four inter-record bytes at EOF, leaving a complete 21-byte terminal block. Accept that
-         * exact terminal shape; any other short block is truncation and rejects the whole box. */
-        size_t block_len = 25u;
-        if (i + 1u == n && len - o == 21u) block_len = 21u;
-        if (len - o < block_len) {
-            g_recCount = first_record;
-            return 0;
-        }
-        /* Byte 20 of the fixed block selects the payload file: 0 = .resources, 1 = .patch. A plain
-         * .index always carries 0. Any other value is not a row this reader understands. */
-        if (buf[o + 20u] > 1u || (buf[o + 20u] == 1u && !allow_patch)) {
-            g_recCount = first_record;
-            return 0;
-        }
-        (void)path_bytes; (void)pl;
-        const char *type = (const char *)type_bytes;
-        const char *name = (const char *)name_bytes;
-        const unsigned char *blk = buf + o;
-        o += block_len;
-
-        int kind = -1, rtype = -1;
-        for (int k = 0; k < KIND_COUNT; ++k) {
-            if (tl != g_kinds[k].len || memcmp(type, g_kinds[k].type, tl) != 0) continue;
-            /* Names are not NUL-terminated here (that happens below), so match the suffix against
-             * the known length rather than with strcmp. */
-            /* Continue after a suffix miss: later rows can map the same decl
-             * type to another browser kind.
-             */
-            if (g_kinds[k].suffix &&
-                (nl < g_kinds[k].slen ||
-                 _strnicmp(name + nl - g_kinds[k].slen, g_kinds[k].suffix, g_kinds[k].slen) != 0))
-                continue;
-            kind = g_kinds[k].kind;
-            rtype = k;
-            break;
-        }
-        if (kind < 0) continue;
-
-        /* Campaign gameresources (box 1) mounts all browser asset kinds except SnapMap's own
-         * editor palette definitions (snapEditorEntityDef). */
-        if (b == 1 && kind == SH_ASSET_SNAPDEF)
-            continue;
-
-        if ((g_recCount & 1023) == 0) {
-            rec_t *bigger = (rec_t *)realloc(g_rec, (size_t)(g_recCount + 1024) * sizeof *bigger);
-            if (!bigger) {
-                g_recCount = first_record;
-                return 0;
-            }
-            g_rec = bigger;
-        }
-        rec_t *r = &g_rec[g_recCount++];
-        r->name = name; r->roff = be64(blk); r->usz = be32(blk + 8); r->csz = be32(blk + 12);
-        r->kind = (unsigned char)kind; r->box = (unsigned char)b; r->hidden = 0;
-        r->patch = blk[20]; r->rtype = (unsigned char)rtype;
-        /* The path-length prefix immediately follows the name. It has already been decoded, so its
-         * first byte can safely terminate the retained name in place. */
-        ((char *)name)[nl] = '\0';
-        if (kind == SH_ASSET_SWF) r->name = imgpreview_swf_name((char *)name, nl);
+    parse_box_ctx_t ctx = { b };
+    int ok = sh_archive_parse_buffer(buf, len, allow_patch, imgpreview_parse_box_visit, &ctx);
+    if (ok != 1) {
+        g_recCount = first_record;
+        return 0;
     }
     return 1;
-}
-
-/* Reads a whole index file, or returns NULL. */
-static unsigned char *imgpreview_read_index(const wchar_t *path, size_t *out_len)
-{
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return NULL;
-    LARGE_INTEGER sz;
-    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 ||
-        (unsigned long long)sz.QuadPart > 0xFFFFFFFFull ||
-        (unsigned long long)sz.QuadPart > (size_t)-1) {
-        CloseHandle(f);
-        return NULL;
-    }
-    size_t len = (size_t)sz.QuadPart;
-    unsigned char *buf = (unsigned char *)malloc(len);
-    DWORD got = 0;
-    if (!buf || !ReadFile(f, buf, (DWORD)len, &got, NULL) || got != (DWORD)len) {
-        CloseHandle(f); free(buf); return NULL;
-    }
-    CloseHandle(f);
-    *out_len = len;
-    return buf;
-}
-
-static HANDLE imgpreview_open_payload(const wchar_t *path)
-{
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    return h == INVALID_HANDLE_VALUE ? NULL : h;
-}
-
-/* Loads one container. The game reads <stem>.pindex, whose rows point into <stem>.resources or
- * <stem>.patch (the patched copies of changed records), so that is the index read here. A plain
- * <stem>.index, which names only .resources and carries the pre-patch bytes, is the fallback when the
- * .pindex or its .patch is absent or unreadable. */
-static int imgpreview_load_box(int b, const wchar_t *stem)
-{
-    static wchar_t p[32768];
-    const size_t pcap = sizeof p / sizeof p[0];
-    _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.resources", g_baseDir, stem);
-    HANDLE res = imgpreview_open_payload(p);
-    if (!res) return 0;
-
-    for (int pindex = 1; pindex >= 0; --pindex) {
-        HANDLE patch = NULL;
-        if (pindex) {
-            _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.patch", g_baseDir, stem);
-            if (!(patch = imgpreview_open_payload(p))) continue;
-        }
-        size_t len = 0;
-        _snwprintf_s(p, pcap, _TRUNCATE, L"%ls\\%ls.%ls", g_baseDir, stem, pindex ? L"pindex" : L"index");
-        unsigned char *buf = imgpreview_read_index(p, &len);
-        /* Header: magic "\x05SER", BE count at +0x20, records at +0x28. Each record is three
-         * length-prefixed ASCII strings then a 25-byte fixed block. */
-        if (!buf || !imgpreview_parse_box_index(b, buf, len, pindex)) {
-            free(buf);
-            if (patch) CloseHandle(patch);
-            continue;
-        }
-        g_box[b].idx = buf;
-        g_box[b].idxLen = len;
-        g_box[b].res = res;
-        g_box[b].patch = patch;
-        g_box[b].pindex = pindex;
-        return 1;
-    }
-    CloseHandle(res);
-    return 0;
 }
 
 static const rec_t *g_sortRec;
@@ -537,227 +436,88 @@ static size_t imgpreview_compact_wwise_strings(void)
     return need;
 }
 
-/* Takes ownership of the mutable NUL-padded Wwise tag buffer and keeps the events that have no equal sound
- * decl, compacted. sourceBytes is the manifest size, for diagnostics. */
-static void imgpreview_parse_wwise_buffer_sized(unsigned char *buf, size_t len, size_t sourceBytes)
+typedef struct {
+    const char **decl;
+    int dn;
+    int evCap;
+    int sbCap;
+    int dup;
+    int oom;
+} wwise_mbi_ctx_t;
+
+static void imgpreview_mbi_visit(void *user, const char *name, const char *bank)
 {
-    if (!buf) return;
-    buf[len] = '\0';
-    g_wwise = buf;
-    g_wwiseBytes = len + 1u;
-    g_wwiseSourceBytes = sourceBytes;
-    g_wwiseTagBytes = len + 1u;
-
-    /* Sort decl names case-insensitively for binary-search deduplication. */
-    const char **decl = (const char **)malloc((size_t)g_recCount * sizeof *decl);
-    int dn = 0;
-    if (decl) {
-        for (int i = 0; i < g_recCount; ++i)
-            if (g_rec[i].kind == SH_ASSET_SOUND) decl[dn++] = g_rec[i].name;
-        qsort(decl, (size_t)dn, sizeof *decl, cmp_ci);
+    wwise_mbi_ctx_t *c = (wwise_mbi_ctx_t *)user;
+    if (c->oom) return;
+    if (g_sbCount == c->sbCap) {
+        int nc = c->sbCap ? c->sbCap * 2 : 4096;
+        sndbank_t *bigger = (sndbank_t *)realloc(g_sb, (size_t)nc * sizeof *bigger);
+        if (!bigger) { c->oom = 1; return; }
+        g_sb = bigger; c->sbCap = nc;
     }
+    g_sb[g_sbCount].name = name;
+    g_sb[g_sbCount].bank = bank ? bank : "";
+    g_sbCount++;
 
-    int cap = 1024, dup = 0;
-    g_ev = (const char **)malloc((size_t)cap * sizeof *g_ev);
-    if (!g_ev) {
-        free(decl);
-        free(g_wwise);
-        g_wwise = NULL;
-        g_wwiseBytes = 0;
+    if (c->decl && c->dn > 0 && bsearch(&name, c->decl, (size_t)c->dn, sizeof *c->decl, cmp_ci)) {
+        c->dup++;
         return;
     }
-
-    /* Collect event/bank pairs before collapsing repeated events. */
-    int sbCap = 4096;
-    sndbank_t *sbRaw = (sndbank_t *)malloc((size_t)sbCap * sizeof *sbRaw);
-    int sbRawCount = 0;
-
-    /* Track ShortName only inside SoundBank, not nested streamed-file records. */
-    const char *bank = "";
-
-    for (char *s = (char *)buf; ; ) {
-        char *nb = strstr(s, "<SoundBank ");
-        char *ne = strstr(s, "<Event ");
-        if (!ne) break;                                       /* no events left */
-        if (nb && nb < ne) {                                  /* a new bank starts first */
-            char *sn = strstr(nb, "<ShortName>");
-            char *se = sn ? strstr(sn + 11, "</ShortName>") : NULL;
-            if (sn && se && sn < ne) { *se = '\0'; bank = sn + 11; s = se + 1; }
-            else s = nb + 11;
-            continue;
-        }
-        s = ne;
-        char *nm = strstr(s, "Name=\"");
-        char *end = strchr(s, '>');
-        if (!nm || (end && nm > end)) { s += 7; continue; }   /* no Name on this element */
-        nm += 6;
-        char *q = strchr(nm, '"');
-        if (!q) break;
-        *q = '\0';                                            /* terminate in place */
-        s = q + 1;
-
-        if (sbRaw) {                                          /* record the pair before any dedup */
-            if (sbRawCount == sbCap) {
-                sndbank_t *bigger = (sndbank_t *)realloc(sbRaw, (size_t)(sbCap * 2) * sizeof *bigger);
-                if (bigger) { sbRaw = bigger; sbCap *= 2; }
-            }
-            if (sbRawCount < sbCap) { sbRaw[sbRawCount].name = nm; sbRaw[sbRawCount].bank = bank; sbRawCount++; }
-        }
-
-        if (decl && bsearch(&nm, decl, (size_t)dn, sizeof *decl, cmp_ci)) { dup++; continue; }
-        if (g_evCount == cap) {
-            const char **bigger = (const char **)realloc(g_ev, (size_t)(cap * 2) * sizeof *bigger);
-            if (!bigger) break;
-            g_ev = bigger; cap *= 2;
-        }
-        g_ev[g_evCount++] = nm;
+    if (g_evCount == c->evCap) {
+        int nc = c->evCap ? c->evCap * 2 : 1024;
+        const char **bigger = (const char **)realloc(g_ev, (size_t)nc * sizeof *bigger);
+        if (!bigger) { c->oom = 1; return; }
+        g_ev = bigger; c->evCap = nc;
     }
-    free(decl);
-
-    /* Sort event names case-insensitively and collapse repeated names. */
-    int raw = g_evCount;
-    if (g_evCount > 1) {
-        qsort(g_ev, (size_t)g_evCount, sizeof *g_ev, cmp_ci);
-        int w = 1;
-        for (int i = 1; i < g_evCount; ++i)
-            if (_stricmp(g_ev[i], g_ev[w - 1]) != 0) g_ev[w++] = g_ev[i];
-        g_evCount = w;
-    }
-
-    /* Collapse the raw (event, bank) pairs to one row per event, preferring a specific bank over
-     * the always-loaded base one. Sorting by name groups the repeats; within a group the first
-     * non-base bank wins, and a group that is ONLY the base bank keeps it. */
-    if (sbRaw && sbRawCount > 0) {
-        qsort(sbRaw, (size_t)sbRawCount, sizeof *sbRaw, cmp_sb_name);
-        g_sb = sbRaw;
-        int w = 0;
-        for (int i = 0; i < sbRawCount; ) {
-            int j = i;
-            const char *best = sbRaw[i].bank;
-            while (j < sbRawCount && _stricmp(sbRaw[j].name, sbRaw[i].name) == 0) {
-                if (_stricmp(best, SB_BASE_BANK) == 0 && _stricmp(sbRaw[j].bank, SB_BASE_BANK) != 0)
-                    best = sbRaw[j].bank;
-                j++;
-            }
-            g_sb[w].name = sbRaw[i].name;
-            g_sb[w].bank = best;
-            w++;
-            i = j;
-        }
-        g_sbCount = w;
-    } else {
-        free(sbRaw);
-    }
-
-    size_t retainedBytes = imgpreview_compact_wwise_strings();
-    imgpreview_shrink_wwise_tables();
-    char line[500];
-    _snprintf_s(line, sizeof line, _TRUNCATE,
-        "imgpreview: Wwise manifest: %d distinct event(s) with no decl added to the sound "
-        "catalog (%d bank-repeats collapsed, %d already had a decl); %d event(s) mapped to a bank; "
-        "%llu source bytes streamed through %llu relevant tag bytes to %llu retained string bytes",
-        g_evCount, raw - g_evCount, dup, g_sbCount,
-        (unsigned long long)sourceBytes, (unsigned long long)(len + 1u),
-        (unsigned long long)retainedBytes);
-    backend_log(line);
+    g_ev[g_evCount++] = name;
 }
 
-static void imgpreview_parse_wwise_buffer(unsigned char *buf, size_t len)
+/* Populate g_ev and g_sb from the centralized modbankinfo soundbanksinfo.xml index. */
+static void imgpreview_populate_wwise_from_mbi(void)
 {
-    imgpreview_parse_wwise_buffer_sized(buf, len, len + 1u);
-}
+    wwise_mbi_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
 
-#define WWISE_RELEVANT_MAX (16u * 1024u * 1024u)
+    free(g_wwise); g_wwise = NULL; g_wwiseBytes = 0;
+    free(g_ev); g_ev = NULL; g_evCount = 0;
+    free(g_sb); g_sb = NULL; g_sbCount = 0;
 
-static int imgpreview_append_wwise(unsigned char **buf, size_t *len, size_t *cap,
-                                   const char *value, size_t valueLen)
-{
-    if (!buf || !len || !cap || !value || valueLen > WWISE_RELEVANT_MAX - *len) return 0;
-    size_t need = *len + valueLen + 1u;
-    if (need > *cap) {
-        size_t grown = *cap ? *cap : 65536u;
-        while (grown < need) {
-            if (grown > WWISE_RELEVANT_MAX / 2u) { grown = WWISE_RELEVANT_MAX; break; }
-            grown *= 2u;
-        }
-        if (grown < need) return 0;
-        unsigned char *bigger = (unsigned char *)realloc(*buf, grown);
-        if (!bigger) return 0;
-        *buf = bigger;
-        *cap = grown;
+    ctx.decl = g_recCount ? (const char **)malloc((size_t)g_recCount * sizeof *ctx.decl) : NULL;
+    if (ctx.decl) {
+        for (int i = 0; i < g_recCount; ++i)
+            if (g_rec[i].kind == SH_ASSET_SOUND) ctx.decl[ctx.dn++] = g_rec[i].name;
+        if (ctx.dn > 1) qsort(ctx.decl, (size_t)ctx.dn, sizeof *ctx.decl, cmp_ci);
     }
-    memcpy(*buf + *len, value, valueLen);
-    *len += valueLen;
-    (*buf)[*len] = '\0';
-    return 1;
-}
 
-static int imgpreview_append_wwise_tag(unsigned char **buf, size_t *len, size_t *cap,
-                                       const char *prefix, const char *value, size_t valueLen,
-                                       const char *suffix)
-{
-    return imgpreview_append_wwise(buf, len, cap, prefix, strlen(prefix)) &&
-           imgpreview_append_wwise(buf, len, cap, value, valueLen) &&
-           imgpreview_append_wwise(buf, len, cap, suffix, strlen(suffix));
-}
-
-/* Lazily stream only relevant tags from soundbanksinfo.xml. Failure leaves
- * the decl catalog available.
- */
-static void imgpreview_load_wwise_file(void)
-{
-    static wchar_t p[32768];
-    _snwprintf_s(p, sizeof p / sizeof p[0], _TRUNCATE, L"%ls\\sound\\soundbanks\\pc\\soundbanksinfo.xml",
-                 g_baseDir);
-    FILE *f = _wfsopen(p, L"rb", _SH_DENYNO);
-    if (!f) {
+    if (!sh_mbi_for_each_event(imgpreview_mbi_visit, &ctx)) {
+        free(ctx.decl);
         backend_log("imgpreview: no soundbanksinfo.xml; Wwise events unavailable");
         return;
     }
-    if (_fseeki64(f, 0, SEEK_END) != 0) { fclose(f); return; }
-    long long fileEnd = _ftelli64(f);
-    if (fileEnd < 0 || (unsigned long long)fileEnd > (size_t)-1) {
-        fclose(f);
-        backend_log("imgpreview: soundbanksinfo.xml is too large to read safely");
-        return;
-    }
-    size_t sourceBytes = (size_t)fileEnd;
-    if (_fseeki64(f, 0, SEEK_SET) != 0) { fclose(f); return; }
+    free(ctx.decl);
 
-    unsigned char *buf = NULL;
-    size_t len = 0, cap = 0;
-    char line[4096], bank[256] = {0};
-    int inBank = 0, ok = 1;
-    while (ok && fgets(line, sizeof line, f)) {
-        if (strstr(line, "<SoundBank ")) { inBank = 1; bank[0] = '\0'; }
-        if (inBank && !bank[0]) {
-            char *start = strstr(line, "<ShortName>");
-            char *end = start ? strstr(start + 11, "</ShortName>") : NULL;
-            if (start && end && (size_t)(end - (start + 11)) < sizeof bank) {
-                size_t n = (size_t)(end - (start + 11));
-                memcpy(bank, start + 11, n); bank[n] = '\0';
-                ok = imgpreview_append_wwise_tag(&buf, &len, &cap,
-                    "<SoundBank ><ShortName>", bank, n, "</ShortName>");
-            }
-        }
-        if (inBank && bank[0]) {
-            char *event = strstr(line, "<Event ");
-            char *name = event ? strstr(event, "Name=\"") : NULL;
-            char *end = name ? strchr(name + 6, '\"') : NULL;
-            if (name && end)
-                ok = imgpreview_append_wwise_tag(&buf, &len, &cap,
-                    "<Event Name=\"", name + 6, (size_t)(end - (name + 6)), "\">");
-        }
-        if (strstr(line, "</SoundBank>")) { inBank = 0; bank[0] = '\0'; }
-    }
-    if (ferror(f)) ok = 0;
-    fclose(f);
-    if (!ok || !buf) {
-        free(buf);
-        backend_log("imgpreview: the Wwise event list could not be built");
-        return;
-    }
-    imgpreview_parse_wwise_buffer_sized(buf, len, sourceBytes);
+    g_wwiseSourceBytes = sh_mbi_source_bytes();
+    g_wwiseTagBytes = 0;
+    size_t retainedBytes = imgpreview_compact_wwise_strings();
+    imgpreview_shrink_wwise_tables();
+
+    char line[400];
+    _snprintf_s(line, sizeof line, _TRUNCATE,
+        "imgpreview: Wwise manifest (shared modbankinfo): %d distinct event(s) with no decl added "
+        "to the sound catalog (%d already had a decl); %d event(s) mapped to a bank; "
+        "%llu source bytes -> %llu retained string bytes",
+        g_evCount, ctx.dup, g_sbCount,
+        (unsigned long long)g_wwiseSourceBytes, (unsigned long long)retainedBytes);
+    backend_log(line);
+}
+
+/* Test entry point (imgpreview_catalog_test): parses supplied XML via modbankinfo and takes ownership of buf. */
+static void imgpreview_parse_wwise_buffer(unsigned char *buf, size_t len)
+{
+    if (!buf) return;
+    int ok = sh_mbi_load_text((const char *)buf, len);
+    free(buf);
+    if (ok == 1) imgpreview_populate_wwise_from_mbi();
 }
 
 /* Hides a path-form sound decl when play_<leaf> exists as a Wwise event or visible flat sound decl, so a
@@ -799,7 +559,10 @@ static void imgpreview_load_sound_catalog(void)
     if (g_soundLoaded) return;
     g_soundLoaded = 1;
     ULONGLONG started = GetTickCount64();
-    imgpreview_load_wwise_file();
+    if (g_evCount == 0 && g_sbCount == 0) {
+        if (g_rootDir[0]) sh_mbi_set_install_w(g_rootDir);
+        imgpreview_populate_wwise_from_mbi();
+    }
 
     int wrapped = imgpreview_hide_wrapped_sounds();
     char line[220];
@@ -865,22 +628,87 @@ static void imgpreview_load_vmtr(void)
 
 static const rec_t *find_rec(const char *name, int kind);
 
+static void imgpreview_clear_tables_locked(void)
+{
+    for (int b = 0; b < (int)(sizeof g_box / sizeof g_box[0]); ++b) {
+        if (g_box[b].res) CloseHandle(g_box[b].res);
+        if (g_box[b].patch) CloseHandle(g_box[b].patch);
+        free(g_box[b].idx);
+        memset(&g_box[b], 0, sizeof g_box[b]);
+    }
+    for (int v = 0; v < g_videoCount; ++v) free(g_video[v]);
+    free(g_video); g_video = NULL; g_videoCount = 0; g_videoLoaded = 0;
+    free(g_rec); g_rec = NULL; g_recCount = 0;
+    free(g_namePool); g_namePool = NULL; g_namePoolBytes = 0;
+    free(g_byName); g_byName = NULL;
+    free(g_wwise); g_wwise = NULL; g_wwiseBytes = g_wwiseSourceBytes = g_wwiseTagBytes = 0;
+    free(g_ev); g_ev = NULL; g_evCount = 0;
+    free(g_sb); g_sb = NULL; g_sbCount = 0;
+    free((void *)g_vt); g_vt = NULL; g_vtCount = 0;
+    g_loaded = g_usedArchive = g_soundLoaded = g_vmtrLoaded = 0;
+    g_archiveGen = 0;
+}
+
 static int imgpreview_load(void)
 {
-    if (g_loaded) return g_loaded > 0;
+    if (g_loaded && !g_usedArchive) return g_loaded > 0;
+    const wchar_t *game = sh_host_dir();
+    if (g_loaded && g_usedArchive && game && game[0] &&
+        _wcsicmp(game, g_rootDir) == 0 && g_archiveGen == sh_archive_generation())
+        return g_loaded > 0;
+    if (g_usedArchive) imgpreview_clear_tables_locked();
     g_loaded = -1;
     ULONGLONG started = GetTickCount64();
-    const wchar_t *game = sh_host_dir();
     if (!game || !game[0]) return 0;
+    wcsncpy_s(g_rootDir, sizeof g_rootDir / sizeof g_rootDir[0], game, _TRUNCATE);
     _snwprintf_s(g_baseDir, sizeof g_baseDir / sizeof g_baseDir[0], _TRUNCATE, L"%ls\\base", game);
 
-    int a = imgpreview_load_box(0, L"snap_gameresources");
-    int b = imgpreview_load_box(1, L"gameresources");
-    size_t indexBytes = g_box[0].idxLen + g_box[1].idxLen;
-    size_t releasedIndexBytes = imgpreview_compact_names();
-    size_t retainedIndexBytes =
-        (releasedIndexBytes == indexBytes) ? g_namePoolBytes : indexBytes;
-    const char *indexMode = (releasedIndexBytes == indexBytes) ? "compacted" : "raw retained";
+    sh_archive_set_root_w(game);
+    int archive_ok = sh_archive_ready();
+    int a = sh_archive_box_loaded(SH_ARCHIVE_SNAP);
+    int b = sh_archive_box_loaded(SH_ARCHIVE_CAMPAIGN);
+    size_t indexBytes = sh_archive_raw_index_bytes();
+    size_t swfNeed = 0;
+
+    if (archive_ok) {
+        const sh_archive_row *arows = sh_archive_rows();
+        const char *astr = sh_archive_strings();
+        uint32_t total = sh_archive_row_count();
+        for (uint32_t i = 0; i < total; ++i) {
+            const sh_archive_row *ar = &arows[i];
+            const char *type = sh_archive_type_name(ar->type_id);
+            const char *name = astr + ar->name_off;
+            unsigned tl = (unsigned)strlen(type), nl = (unsigned)strlen(name);
+            int kind = -1, rtype = -1;
+            if (!imgpreview_classify(ar->container, type, tl, name, nl, &kind, &rtype))
+                continue;
+            if (!imgpreview_append_rec(name, ar->offset, ar->size, ar->zsize,
+                                       kind, ar->container, ar->selector, rtype))
+                break;
+            if (kind == SH_ASSET_SWF) swfNeed += (size_t)nl + 1u;
+        }
+        /* Copy only SWF names into g_namePool so generated/swf/*.bswf can rewrite to swf/*.swf
+         * without mutating the shared archive_index string pool. All other names are borrowed directly. */
+        if (swfNeed) {
+            char *pool = (char *)malloc(swfNeed);
+            if (pool) {
+                char *dst = pool;
+                for (int i = 0; i < g_recCount; ++i) {
+                    if (g_rec[i].kind != SH_ASSET_SWF) continue;
+                    unsigned nl = (unsigned)strlen(g_rec[i].name);
+                    memcpy(dst, g_rec[i].name, (size_t)nl + 1u);
+                    g_rec[i].name = imgpreview_swf_name(dst, nl);
+                    dst += (size_t)nl + 1u;
+                }
+                g_namePool = pool;
+                g_namePoolBytes = swfNeed;
+            }
+        }
+        g_usedArchive = 1;
+        g_archiveGen = sh_archive_generation();
+    }
+    size_t retainedIndexBytes = g_namePoolBytes;
+    const char *indexMode = "shared archive_index";
 
     /* Promote the SnapMap palette's module bmodels (.../palettes/mega_blessed/) into Modules. */
     int modules = 0;
@@ -1016,8 +844,8 @@ static int imgpreview_load(void)
         "index metadata %llu raw bytes -> %llu retained bytes (%s); "
         "campaign-exclusive records offered: %d (%d duplicates of SnapMap records dropped); "
         "optional sound and .vmtr catalogs remain unloaded; base catalog ready in %llu ms",
-        g_recCount, a ? (g_box[0].pindex ? "pindex+patch" : "index") : "MISSING",
-        b ? (g_box[1].pindex ? "pindex+patch" : "index") : "missing",
+        g_recCount, a ? (sh_archive_box_pindex(SH_ARCHIVE_SNAP) ? "pindex+patch" : "index") : "MISSING",
+        b ? (sh_archive_box_pindex(SH_ARCHIVE_CAMPAIGN) ? "pindex+patch" : "index") : "missing",
         modules, pieces, lights, atlasOnly, meshOnly, boxdup,
         (unsigned long long)indexBytes, (unsigned long long)retainedIndexBytes, indexMode,
         extra, dup, (unsigned long long)(GetTickCount64() - started));
@@ -1200,23 +1028,13 @@ static const rec_t *find_image(const char *name)
     return NULL;
 }
 
-/* Read a record's payload, inflating if needed. Caller frees. */
+/* Read a record's payload via the shared archive_index HANDLE pool (or a test-injected handle),
+ * inflating if needed. Caller frees with free(). */
 static unsigned char *read_payload(const rec_t *r, size_t *out_len)
 {
     HANDLE h = r->patch ? g_box[r->box].patch : g_box[r->box].res;
-    if (!h || !r->usz) return NULL;
-    LARGE_INTEGER li; li.QuadPart = (LONGLONG)r->roff;
-    if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN)) return NULL;
-    unsigned char *raw = (unsigned char *)malloc(r->csz);
-    DWORD got = 0;
-    if (!raw || !ReadFile(h, raw, r->csz, &got, NULL) || got != r->csz) { free(raw); return NULL; }
-    if (r->csz == r->usz) { *out_len = r->usz; return raw; }
-    unsigned char *out = (unsigned char *)malloc(r->usz);
-    if (!out) { free(raw); return NULL; }
-    size_t n = sh_inflate_raw(raw, r->csz, out, r->usz);
-    free(raw);
-    *out_len = n;
-    return out;
+    if (h) return sh_archive_read_handle(h, r->roff, r->usz, r->csz, 0, out_len);
+    return sh_archive_read_slice(r->box, r->patch, r->roff, r->usz, r->csz, 0, out_len);
 }
 
 int sh_imgpreview_read_payload(int kind, const char *name, size_t max_bytes,
@@ -1715,23 +1533,10 @@ int sh_imgpreview_loose_path(int kind, const char *name, wchar_t *out, size_t ca
 void sh_imgpreview_shutdown(void)
 {
     AcquireSRWLockExclusive(&g_lock);
-    for (int b = 0; b < (int)(sizeof g_box / sizeof g_box[0]); ++b) {
-        if (g_box[b].res) CloseHandle(g_box[b].res);
-        if (g_box[b].patch) CloseHandle(g_box[b].patch);
-        free(g_box[b].idx);
-        memset(&g_box[b], 0, sizeof g_box[b]);
-    }
-    for (int v = 0; v < g_videoCount; ++v) free(g_video[v]);
-    free(g_video); g_video = NULL; g_videoCount = 0; g_videoLoaded = 0;
-    free(g_rec); g_rec = NULL; g_recCount = 0;
-    free(g_namePool); g_namePool = NULL; g_namePoolBytes = 0;
-    free(g_byName); g_byName = NULL;
-    free(g_wwise); g_wwise = NULL; g_wwiseBytes = g_wwiseSourceBytes = g_wwiseTagBytes = 0;
-    free(g_ev); g_ev = NULL; g_evCount = 0;
-    free(g_sb); g_sb = NULL; g_sbCount = 0;
-    free((void *)g_vt); g_vt = NULL; g_vtCount = 0;
-    g_loaded = g_soundLoaded = g_vmtrLoaded = 0;
+    int used = g_usedArchive;
+    imgpreview_clear_tables_locked();
     ReleaseSRWLockExclusive(&g_lock);
+    if (used) sh_archive_shutdown();
 }
 
 int sh_imgpreview_install(void)

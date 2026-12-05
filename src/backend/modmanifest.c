@@ -887,41 +887,60 @@ size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods,
     return read;
 }
 
+static int mm_format_rows_json(const sh_modmanifest_list *rows, mm_text *value,
+                               char *err, size_t err_cap)
+{
+    size_t i, count = rows ? rows->count + (rows->uses ? 1 : 0) : 0;
+    memset(value, 0, sizeof *value);
+    if (!count) return 1;
+    mm_put(value, "[", 1);
+    for (i = 0; i < rows->count; i++) {
+        size_t vlen = 0;
+        char *row = sh_modmanifest_format_value(&rows->rows[i], &vlen);
+        if (!row) {
+            MM_ERR("The mod %s could not be recorded in the map; the map was saved without its mod list",
+                   rows->rows[i].salt);
+            free(value->p);
+            memset(value, 0, sizeof *value);
+            return 0;
+        }
+        if (i) mm_put(value, ",", 1);
+        mm_put(value, row, vlen);
+        free(row);
+    }
+    if (rows->uses) {
+        size_t k, words = 0;
+        if (rows->count) mm_put(value, ",", 1);
+        static const char head[] = "{\"mod\":\"" SH_MODMANIFEST_PRODUCT "\",\"name\":\"Snapmap+\",\"uses\":[";
+        mm_put(value, head, sizeof head - 1);
+        for (k = 0; k < sizeof MM_USES / sizeof MM_USES[0]; k++) {
+            if (!(rows->uses & MM_USES[k].bit)) continue;
+            if (words++) mm_put(value, ",", 1);
+            mm_put_quoted(value, MM_USES[k].word);
+        }
+        mm_put(value, "]}", 2);
+    }
+    mm_put(value, "]", 1);
+    if (value->failed) {
+        MM_ERR("Out of memory while recording the map's mods; the map was saved without its mod list");
+        free(value->p);
+        memset(value, 0, sizeof *value);
+        return 0;
+    }
+    return 1;
+}
+
 char *sh_modmanifest_write(const char *json, size_t length, const sh_modmanifest_list *rows,
                            size_t *out_length, char *err, size_t err_cap)
 {
     char *out = NULL;
     const char *src = json;
-    size_t src_len = length, i, count = rows ? rows->count + (rows->uses ? 1 : 0) : 0, w = 0;
+    size_t src_len = length, count = rows ? rows->count + (rows->uses ? 1 : 0) : 0, w = 0;
     mm_text value = {0};
     if (out_length) *out_length = 0;
     if (err && err_cap) err[0] = 0;
     if (!json || !length) { MM_ERR("no map text"); return NULL; }
-    if (count) {
-        mm_put(&value, "[", 1);
-        for (i = 0; i < rows->count; i++) {
-            size_t vlen = 0;
-            char *row = sh_modmanifest_format_value(&rows->rows[i], &vlen);
-            if (!row) { MM_ERR("The mod %s could not be recorded in the map; the map was saved without its mod list", rows->rows[i].salt); goto done; }
-            if (i) mm_put(&value, ",", 1);
-            mm_put(&value, row, vlen);
-            free(row);
-        }
-        if (rows->uses) {
-            size_t k, words = 0;
-            if (rows->count) mm_put(&value, ",", 1);
-            static const char head[] = "{\"mod\":\"" SH_MODMANIFEST_PRODUCT "\",\"name\":\"Snapmap+\",\"uses\":[";
-            mm_put(&value, head, sizeof head - 1);
-            for (k = 0; k < sizeof MM_USES / sizeof MM_USES[0]; k++) {
-                if (!(rows->uses & MM_USES[k].bit)) continue;
-                if (words++) mm_put(&value, ",", 1);
-                mm_put_quoted(&value, MM_USES[k].word);
-            }
-            mm_put(&value, "]}", 2);
-        }
-        mm_put(&value, "]", 1);
-        if (value.failed) { MM_ERR("Out of memory while recording the map's mods; the map was saved without its mod list"); goto done; }
-    }
+    if (count && !mm_format_rows_json(rows, &value, err, err_cap)) goto done;
     out = sh_carrier_put(src, src_len, "mods", count ? value.p : NULL, value.n, &w, err, err_cap);
     if (out) {
         if (out_length) *out_length = w;
@@ -2467,53 +2486,72 @@ static void mm_save_keep_absent(mm_save_ctx *ctx)
 
 /* A save step failed (why): the save keeps the rows the open map has, and the product features it uses, so a map is
  * never written without its declaration. NULL when it has none or they could not be written either. */
-static char *mm_save_fallback(const char *json, size_t length, size_t *out_length, unsigned uses, const char *why)
+static void mm_save_prepare_fallback(sh_modmanifest_save_state *state, unsigned uses, const char *why)
 {
-    sh_modmanifest_list rows;
-    char err[192] = "", *out = NULL, *line;
-    size_t written = 0;
-    memset(&rows, 0, sizeof rows);
-    (void)sh_modmanifest_current(&rows);
-    rows.uses = uses;
-    if (rows.count || rows.uses) out = sh_modmanifest_write(json, length, &rows, &written, err, sizeof err);
-    if (out) line = sh_textf("MODS: save manifest: %s; the save keeps the %zu row(s) the open map has", why, rows.count);
-    else if (rows.count) line = sh_textf("MODS: save manifest FAILED: %s, and the open map's %zu row(s) could not be written (%s)", why, rows.count, err[0] ? err : "unknown");
-    else line = sh_textf("MODS: save manifest: %s; the open map has no rows", why);
-    backend_log(line ? line : "MODS: save manifest: a step failed");
-    free(line);
-    if (out && out_length) *out_length = written;
-    sh_modmanifest_list_free(&rows);
-    return out;
+    mm_text value = {0};
+    char err[192] = "";
+    size_t count;
+    free(state->part_json);
+    state->part_json = NULL;
+    state->part_len = 0;
+    sh_modmanifest_list_free(&state->rows);
+    memset(&state->rows, 0, sizeof state->rows);
+    (void)sh_modmanifest_current(&state->rows);
+    state->rows.uses = uses;
+    state->fallback = 1;
+    strncpy_s(state->fallback_why, sizeof state->fallback_why, why ? why : "a step failed", _TRUNCATE);
+    count = state->rows.count + (state->rows.uses ? 1 : 0);
+    if (count && mm_format_rows_json(&state->rows, &value, err, sizeof err)) {
+        state->op = SH_CARRIER_PART_SET;
+        state->part_json = value.p;
+        state->part_len = value.n;
+    } else {
+        char *line;
+        if (state->rows.count)
+            line = sh_textf("MODS: save manifest FAILED: %s, and the open map's %zu row(s) could not be written (%s)",
+                            state->fallback_why, state->rows.count, err[0] ? err : "unknown");
+        else
+            line = sh_textf("MODS: save manifest: %s; the open map has no rows", state->fallback_why);
+        backend_log(line ? line : "MODS: save manifest: a step failed");
+        free(line);
+        state->op = SH_CARRIER_PART_KEEP;
+        state->fallback = 0;
+        sh_modmanifest_list_free(&state->rows);
+    }
 }
 
-char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length)
+void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest_save_state *state)
 {
     char **names = NULL;
-    size_t count, i, written = 0;
+    size_t count, i;
     int failed = 0, stale;
     mm_save_ctx ctx;
     sh_modmanifest_list map_rows;
     sh_modmanifest_scope_fn scope = g_scope;
     sh_modmanifest_uses_fn uses_fn = g_uses;
-    char *out = NULL;
-    char err[192] = "", *line, *described;
+    mm_text value = {0};
+    char err[192] = "";
 
-    if (out_length) *out_length = 0;
-    if (!json || !length) return NULL;
+    if (!state) return;
+    memset(state, 0, sizeof *state);
+    state->op = SH_CARRIER_PART_KEEP;
+    if (!json || !length) return;
     memset(&ctx, 0, sizeof ctx);
     stale = mm_carries_rows(json, length);
+    state->stale = stale;
     /* No installed bundle serves anything, the map carries no rows and uses no
      * mod map-wide, and nothing asks what it uses of the product: the save is
      * the engine's own bytes, without walking the map. */
     (void)sh_modmanifest_current_map_rows(&map_rows);
     if (!stale && !map_rows.count && !sh_modserve_active() && !uses_fn && !g_uses_actors) {
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
-        return NULL;
+        return;
     }
     count = sh_modmanifest_placed_names(json, length, &names, &failed);
     if (failed) {
         sh_modmanifest_list_free(&map_rows);
-        return mm_save_fallback(json, length, out_length, 0, "the saved map's JSON did not read cleanly");
+        mm_save_prepare_fallback(state, 0, "the saved map's JSON did not read cleanly");
+        return;
     }
     /* What the map uses of Snapmap+ itself (a resized module, its own navigation) flags it as modded: a game without
      * Snapmap+ cannot load it. */
@@ -2523,7 +2561,7 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
         sh_modmanifest_names_free(names, count);
         sh_modmanifest_list_free(&map_rows);
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
-        return NULL;
+        return;
     }
     if (count) modserve_roots_for_names_visit((const char *const *)names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
@@ -2538,21 +2576,19 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
     if (ctx.failed) {
         unsigned uses = ctx.list.uses;
         sh_modmanifest_list_free(&ctx.list);
-        return mm_save_fallback(json, length, out_length, uses, "the serving layer reported an invalid mod, or memory ran out");
+        mm_save_prepare_fallback(state, uses, "the serving layer reported an invalid mod, or memory ran out");
+        return;
     }
     /* What the map lists: placed entities may have been added since the load. */
     mm_save_order(&ctx.list);
     if (scope) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
-    if (ctx.list.count == 0 && !ctx.list.uses && !stale) return NULL;
+    if (ctx.list.count == 0 && !ctx.list.uses && !stale) return;
 
     mm_choices_save(&ctx.list);
     for (i = 0; i < ctx.list.count; i++)
         if (ctx.list.rows[i].name_count > 1)
             qsort(ctx.list.rows[i].names, ctx.list.rows[i].name_count, sizeof(char *), mm_cstr_cmp);
     {
-        /* A publish's save hands a copy of its rows to the pin step (modpin.h, bound by modpublish.c while a publish is
-         * armed), which pins them for the published copy alone; the slot and the open map keep the map's own rows, so
-         * the author's map follows their local folders. */
         sh_modmanifest_pin_fn pin = g_pin;
         if (pin) {
             sh_modmanifest_list copy;
@@ -2563,26 +2599,105 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
             if (k == ctx.list.count) (void)pin(&copy, json, length);
             sh_modmanifest_list_free(&copy);
         }
-        out = sh_modmanifest_write(json, length, &ctx.list, &written, err, sizeof err);
     }
-    described = mm_describe(&ctx.list);
-    if (out) {
-        line = sh_textf("MODS: save manifest wrote %zu row(s) into the snapmap-plus member%s%s%s; %zu -> %zu bytes",
-                        ctx.list.count, ctx.list.count ? ": " : "", described ? described : "",
-                        stale ? " (stale rows replaced)" : "", length, written);
-        if (out_length) *out_length = written;
-    } else {
-        line = sh_textf("MODS: save manifest: the rows for %s could not be written (%s)",
-                        described && described[0] ? described : "its mods", err[0] ? err : "unknown");
+    if (ctx.list.count == 0 && !ctx.list.uses) {
+        state->op = SH_CARRIER_PART_REMOVE;
+        state->rows = ctx.list;
+        return;
     }
-    backend_log(line ? line : out ? "MODS: save manifest wrote its rows" : "MODS: save manifest FAILED");
-    free(line);
-    free(described);
-    /* The open map's record is what it saves: the Mods tab, `sh_mods map` and the next listing read these rows, not the
-     * ones it was loaded with. */
-    if (out) mm_set_current(&ctx.list);
-    sh_modmanifest_list_free(&ctx.list);
-    if (!out) out = mm_save_fallback(json, length, out_length, ctx.list.uses, "the new rows could not be written");
+    if (!mm_format_rows_json(&ctx.list, &value, err, sizeof err)) {
+        char *described = mm_describe(&ctx.list);
+        char *line = sh_textf("MODS: save manifest: the rows for %s could not be written (%s)",
+                              described && described[0] ? described : "its mods", err[0] ? err : "unknown");
+        backend_log(line ? line : "MODS: save manifest FAILED");
+        free(line);
+        free(described);
+        {
+            unsigned uses = ctx.list.uses;
+            sh_modmanifest_list_free(&ctx.list);
+            mm_save_prepare_fallback(state, uses, "the new rows could not be written");
+        }
+        return;
+    }
+    state->op = SH_CARRIER_PART_SET;
+    state->part_json = value.p;
+    state->part_len = value.n;
+    state->rows = ctx.list;
+}
+
+void sh_modmanifest_save_finish(sh_modmanifest_save_state *state, size_t old_len, size_t new_len,
+                                int carrier_ok, const char *carrier_err)
+{
+    if (!state) return;
+    if (state->op != SH_CARRIER_PART_KEEP) {
+        char *line = NULL;
+        if (state->fallback) {
+            if (carrier_ok)
+                line = sh_textf("MODS: save manifest: %s; the save keeps the %zu row(s) the open map has",
+                                state->fallback_why, state->rows.count);
+            else if (state->rows.count)
+                line = sh_textf("MODS: save manifest FAILED: %s, and the open map's %zu row(s) could not be written (%s)",
+                                state->fallback_why, state->rows.count,
+                                carrier_err && carrier_err[0] ? carrier_err : "unknown");
+            else
+                line = sh_textf("MODS: save manifest: %s; the open map has no rows", state->fallback_why);
+            backend_log(line ? line : "MODS: save manifest: a step failed");
+        } else {
+            char *described = mm_describe(&state->rows);
+            if (carrier_ok) {
+                line = sh_textf("MODS: save manifest wrote %zu row(s) into the snapmap-plus member%s%s%s; %zu -> %zu bytes",
+                                state->rows.count, state->rows.count ? ": " : "", described ? described : "",
+                                state->stale ? " (stale rows replaced)" : "", old_len, new_len);
+                mm_set_current(&state->rows);
+            } else {
+                line = sh_textf("MODS: save manifest: the rows for %s could not be written (%s)",
+                                described && described[0] ? described : "its mods",
+                                carrier_err && carrier_err[0] ? carrier_err : "unknown");
+            }
+            backend_log(line ? line : carrier_ok ? "MODS: save manifest wrote its rows" : "MODS: save manifest FAILED");
+            free(described);
+        }
+        free(line);
+    }
+    free(state->part_json);
+    state->part_json = NULL;
+    state->part_len = 0;
+    sh_modmanifest_list_free(&state->rows);
+}
+
+char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length)
+{
+    sh_modmanifest_save_state state;
+    char err[192] = "";
+    char *out = NULL;
+    size_t written = 0;
+    int ok = 1;
+
+    if (out_length) *out_length = 0;
+    if (!json || !length) return NULL;
+    sh_modmanifest_save_prepare(json, length, &state);
+    if (state.op != SH_CARRIER_PART_KEEP) {
+        out = sh_carrier_put(json, length, "mods",
+                             state.op == SH_CARRIER_PART_SET ? state.part_json : NULL,
+                             state.op == SH_CARRIER_PART_SET ? state.part_len : 0,
+                             &written, err, sizeof err);
+        if (!out && err[0]) {
+            ok = 0;
+        } else if (!out && state.op == SH_CARRIER_PART_SET) {
+            /* Already exactly this: return a copy so callers always get the text they asked for. */
+            out = (char *)HeapAlloc(GetProcessHeap(), 0, length + 1);
+            if (!out) {
+                ok = 0;
+                strcpy_s(err, sizeof err, "Out of memory while recording the map's mods; the map was saved without its mod list");
+            } else {
+                memcpy(out, json, length);
+                out[length] = 0;
+                written = length;
+            }
+        }
+    }
+    sh_modmanifest_save_finish(&state, length, written ? written : length, ok, err);
+    if (out && out_length) *out_length = written;
     return out;
 }
 

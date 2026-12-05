@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../src/backend/imgpreview.c"
+#include "../src/backend/raw_deflate.h"
 #include "../src/backend/asset_inspect.h"
 
 static int failures;
@@ -258,7 +259,8 @@ static void check_pindex_catalog(void)
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/patched", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_OK);
     CHECK(strcmp(text, NEW_DECL) == 0);
     CHECK(rec.patched == 1 && rec.box == 0 && strcmp(rec.type, "material") == 0);
-    CHECK(g_box[0].pindex == 1 && g_box[0].patch != NULL && g_box[1].pindex == 0 && g_box[1].patch == NULL);
+    CHECK(sh_archive_box_pindex(SH_ARCHIVE_SNAP) == 1 && sh_archive_handle(SH_ARCHIVE_SNAP, 1) != INVALID_HANDLE_VALUE &&
+          sh_archive_box_pindex(SH_ARCHIVE_CAMPAIGN) == 0 && sh_archive_handle(SH_ARCHIVE_CAMPAIGN, 1) == INVALID_HANDLE_VALUE);
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/plain", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_OK);
     CHECK(strcmp(text, PLAIN_DECL) == 0 && rec.patched == 0);
     /* Compressed patch rows inflate, in both the final-block and the sync-flush form. */
@@ -447,19 +449,19 @@ static void check_fallbacks(void)
     write_containers(0, 1, 0);
     sh_imgpreview_shutdown();
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/patched", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_OK);
-    CHECK(strcmp(text, OLD_DECL) == 0 && rec.patched == 0 && g_box[0].pindex == 0);
+    CHECK(strcmp(text, OLD_DECL) == 0 && rec.patched == 0 && sh_archive_box_pindex(SH_ARCHIVE_SNAP) == 0);
 
     /* A .pindex without its .patch cannot be read; the plain index is used. */
     write_containers(1, 0, 0);
     sh_imgpreview_shutdown();
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/patched", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_OK);
-    CHECK(strcmp(text, OLD_DECL) == 0 && g_box[0].pindex == 0);
+    CHECK(strcmp(text, OLD_DECL) == 0 && sh_archive_box_pindex(SH_ARCHIVE_SNAP) == 0);
 
     /* A row selecting an unknown file rejects the whole .pindex. */
     write_containers(1, 1, 2);
     sh_imgpreview_shutdown();
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/patched", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_OK);
-    CHECK(strcmp(text, OLD_DECL) == 0 && g_box[0].pindex == 0);
+    CHECK(strcmp(text, OLD_DECL) == 0 && sh_archive_box_pindex(SH_ARCHIVE_SNAP) == 0);
     CHECK(read_text(SH_ASSET_MATERIAL, "materials/synced", text, sizeof text, &rec) == SH_IMGPREVIEW_READ_MISSING);
 
     /* A plain .index row may not select .patch. */
@@ -478,13 +480,37 @@ static void check_fallbacks(void)
 
 typedef struct { char name[256]; int kind; unsigned long long off; unsigned usz, csz; } plain_row;
 
+static unsigned long long test_be64(const unsigned char *p)
+{
+    unsigned long long v = 0;
+    for (int i = 0; i < 8; ++i) v = (v << 8) | p[i];
+    return v;
+}
+
+static unsigned char *test_read_index_file(const wchar_t *path, size_t *out_len)
+{
+    *out_len = 0;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || sz.QuadPart > (64ll << 20)) { CloseHandle(h); return NULL; }
+    unsigned char *buf = (unsigned char *)malloc((size_t)sz.QuadPart);
+    DWORD got = 0;
+    if (!buf || !ReadFile(h, buf, (DWORD)sz.QuadPart, &got, NULL) || got != (DWORD)sz.QuadPart) {
+        free(buf); CloseHandle(h); return NULL;
+    }
+    CloseHandle(h);
+    *out_len = (size_t)got;
+    return buf;
+}
+
 /* An independent reader for the plain .index, the oracle for "patched rows read their patched bytes": its
  * image and clip-model rows (on 13954591 the patch changes image bytes and clip-model sizes; patched
  * materials are byte-identical). */
 static plain_row *read_plain_rows(const wchar_t *path, int *count)
 {
     size_t len = 0;
-    unsigned char *d = imgpreview_read_index(path, &len);
+    unsigned char *d = test_read_index_file(path, &len);
     plain_row *rows = NULL;
     int n = 0, cap = 0;
     *count = 0;
@@ -502,7 +528,7 @@ static plain_row *read_plain_rows(const wchar_t *path, int *count)
             if (n == cap) { cap = cap ? cap * 2 : 4096; rows = (plain_row *)realloc(rows, (size_t)cap * sizeof *rows); }
             memcpy(rows[n].name, f[1], l[1]); rows[n].name[l[1]] = 0;
             rows[n].kind = kind;
-            rows[n].off = be64(d + o); rows[n].usz = be32(d + o + 8); rows[n].csz = be32(d + o + 12);
+            rows[n].off = test_be64(d + o); rows[n].usz = be32(d + o + 8); rows[n].csz = be32(d + o + 12);
             n++;
         }
         o += 21;
@@ -541,7 +567,9 @@ static void check_installed(const char *doom)
     char *mods = sh_imgpreview_list(SH_ASSET_MODULE);
     CHECK(mods != NULL);
     sh_iface_text_free(mods);
-    CHECK(g_box[0].pindex == 1 && g_box[1].pindex == 1 && g_box[0].patch && g_box[1].patch);
+    CHECK(sh_archive_box_pindex(SH_ARCHIVE_SNAP) == 1 && sh_archive_box_pindex(SH_ARCHIVE_CAMPAIGN) == 1 &&
+          sh_archive_handle(SH_ARCHIVE_SNAP, 1) != INVALID_HANDLE_VALUE &&
+          sh_archive_handle(SH_ARCHIVE_CAMPAIGN, 1) != INVALID_HANDLE_VALUE);
 
     /* Every patched row reads and decodes to its recorded size. */
     int patched = 0, compressed = 0, bad = 0;
@@ -571,7 +599,7 @@ static void check_installed(const char *doom)
         for (int i = 0; plain && i < plainCount && compared < 800 && differ < 40; ++i) {
             const rec_t *r = find_rec_box(plain[i].name, plain[i].kind, b);
             if (!r || !r->patch || plain[i].usz > (16u << 20) || r->usz > (16u << 20)) continue;
-            unsigned char *before = read_at(g_box[b].res, plain[i].off, plain[i].csz, plain[i].usz);
+            unsigned char *before = read_at(sh_archive_handle((uint8_t)b, 0), plain[i].off, plain[i].csz, plain[i].usz);
             unsigned char *after = NULL;
             size_t n = 0;
             sh_imgpreview_record rec;

@@ -38,8 +38,32 @@ void sh_map_render_loaded(void *map) { (void)map; render_loaded_calls++; }
 void shield_note_refused_load(void) {}
 void sh_map_settings_prepare_load(const char *json, size_t len) { (void)json; (void)len; }
 void  sh_map_settings_loaded(int ok) { (void)ok; }
+static const char *g_stub_settings_json;
+static int g_stub_settings_op;
+static const char *g_stub_nav_json;
+static int g_stub_nav_op;
+static size_t g_stub_nav_sets;
+
 char *sh_map_settings_on_save(const char *json, size_t len, size_t *out_len)
 { (void)json; (void)len; if (out_len) *out_len = 0; return NULL; }
+int sh_map_settings_save_part(char **out_json, size_t *out_len, unsigned *written)
+{
+    if (out_json) *out_json = NULL;
+    if (out_len) *out_len = 0;
+    if (written) *written = 0;
+    if (g_stub_settings_op == SH_CARRIER_PART_SET && g_stub_settings_json) {
+        size_t n = strlen(g_stub_settings_json);
+        char *copy = (char *)malloc(n + 1);
+        if (!copy) return SH_CARRIER_PART_KEEP;
+        memcpy(copy, g_stub_settings_json, n + 1);
+        if (out_json) *out_json = copy; else free(copy);
+        if (out_len) *out_len = n;
+        if (written) *written = 1;
+        return SH_CARRIER_PART_SET;
+    }
+    return g_stub_settings_op;
+}
+void sh_map_settings_save_log(unsigned written, int failed) { (void)written; (void)failed; }
 
 void *install_inline_hook(void *target, void *detour, size_t stolen)
 { (void)target; (void)detour; (void)stolen; return NULL; }
@@ -50,6 +74,24 @@ char *sh_navmesh_strip(const char *json, size_t len, size_t *out_len)
 { (void)json; (void)len; if (out_len) *out_len = 0; return NULL; }
 char *sh_navmesh_embed_all(const char *json, size_t len, size_t *out_len, int *failed)
 { (void)json; (void)len; if (out_len) *out_len = 0; if (failed) *failed = 0; return NULL; }
+int sh_navmesh_save_part(char **out_json, size_t *out_len, size_t *sets_out, int *failed)
+{
+    if (out_json) *out_json = NULL;
+    if (out_len) *out_len = 0;
+    if (sets_out) *sets_out = 0;
+    if (failed) *failed = 0;
+    if (g_stub_nav_op == SH_CARRIER_PART_SET && g_stub_nav_json) {
+        size_t n = strlen(g_stub_nav_json);
+        char *copy = (char *)HeapAlloc(GetProcessHeap(), 0, n + 1);
+        if (!copy) { if (failed) *failed = 1; return SH_CARRIER_PART_KEEP; }
+        memcpy(copy, g_stub_nav_json, n + 1);
+        if (out_json) *out_json = copy; else HeapFree(GetProcessHeap(), 0, copy);
+        if (out_len) *out_len = n;
+        if (sets_out) *sets_out = g_stub_nav_sets;
+        return SH_CARRIER_PART_SET;
+    }
+    return g_stub_nav_op;
+}
 void  sh_nav_bake_set_map(const char *json, size_t len) { (void)json; (void)len; }
 static int g_maps_opened;
 void  sh_nav_bake_map_opened(void) { g_maps_opened++; }
@@ -835,6 +877,71 @@ static void a_rawmap_open_is_unsaved_until_its_first_save(void)
     clean_state();
 }
 
+static int g_single_pass_assigns;
+static char g_single_pass_buf[4096];
+static void *single_pass_idstr_assign(void *dst, const void *src)
+{
+    const unsigned char *s = (const unsigned char *)src;
+    int len = *(const int *)(s + IDSTR_LEN_OFF);
+    const char *data = *(const char *const *)(s + IDSTR_DATA_OFF);
+    size_t n = (len > 0 && data) ? (size_t)len : 0;
+    g_single_pass_assigns++;
+    if (n >= sizeof g_single_pass_buf) n = sizeof g_single_pass_buf - 1;
+    if (n) memcpy(g_single_pass_buf, data, n);
+    g_single_pass_buf[n] = 0;
+    *(int *)((unsigned char *)dst + IDSTR_LEN_OFF) = (int)n;
+    *(const char **)((unsigned char *)dst + IDSTR_DATA_OFF) = g_single_pass_buf;
+    return dst;
+}
+
+static void saves_embed_all_parts_in_one_pass(void)
+{
+    unsigned char str[IDSTR_SIZE] = {0};
+    sh_modmanifest_row r;
+    static const char WANT[] =
+        "{\"entities\":[],\"snapmap-plus\":{\"format\":3,"
+        "\"mods\":[{\"mod\":\"testalph\",\"name\":\"test.alpha\",\"size\":1024,\"local\":true,\"roots\":[\"map\"]}],"
+        "\"settings\":{\"render\":\"4;0\"},"
+        "\"nav\":[{\"module\":\"a/b\",\"class\":\"monster48\",\"digest\":\"0123456789abcdef\","
+        "\"geom\":\"fedcba9876543210\",\"data\":[\"QUJD\"]}]}}";
+    printf("\n-- sh_ser_detour embeds settings, nav, and mods in a single sh_carrier_put_all pass\n");
+    clean_state();
+    memset(&r, 0, sizeof r);
+    strcpy_s(r.salt, sizeof r.salt, "testalph");
+    r.name = "test.alpha";
+    strcpy_s(r.build, sizeof r.build, SH_MODMANIFEST_LOCAL_BUILD);
+    r.size = 1024;
+    r.uses_map = 1;
+    CHECK(sh_modmanifest_current_use_map(&r));
+
+    g_stub_settings_op = SH_CARRIER_PART_SET;
+    g_stub_settings_json = "{\"render\":\"4;0\"}";
+    g_stub_nav_op = SH_CARRIER_PART_SET;
+    g_stub_nav_json = "[{\"module\":\"a/b\",\"class\":\"monster48\",\"digest\":\"0123456789abcdef\","
+                      "\"geom\":\"fedcba9876543210\",\"data\":[\"QUJD\"]}]";
+    g_stub_nav_sets = 1;
+    g_single_pass_assigns = 0;
+    g_single_pass_buf[0] = 0;
+    g_idstr_assign = single_pass_idstr_assign;
+    g_ser_orig = fixture_serialize;
+
+    CHECK(sh_ser_detour((void *)1, str, 1) == 1);
+    CHECK(g_single_pass_assigns == 1);
+    if (strcmp(g_single_pass_buf, WANT) != 0)
+        fprintf(stderr, "  got:  %s\n  want: %s\n", g_single_pass_buf, WANT);
+    CHECK(!strcmp(g_single_pass_buf, WANT));
+
+    g_ser_orig = NULL;
+    g_idstr_assign = NULL;
+    g_stub_settings_op = SH_CARRIER_PART_KEEP;
+    g_stub_settings_json = NULL;
+    g_stub_nav_op = SH_CARRIER_PART_KEEP;
+    g_stub_nav_json = NULL;
+    g_stub_nav_sets = 0;
+    sh_modmanifest_reset();
+    clean_state();
+}
+
 /* A save never embeds a package: the serializer's bytes reach the caller unchanged. */
 static void saves_carry_no_package_payload(void)
 {
@@ -847,6 +954,7 @@ static void saves_carry_no_package_payload(void)
     CHECK(*(const int *)(str + IDSTR_LEN_OFF) == (int)(sizeof BODY - 1));
     g_ser_orig = NULL;
     clean_state();
+    saves_embed_all_parts_in_one_pass();
 }
 
 /* ---- the mods a rawmap names ------------------------------------------------------------------

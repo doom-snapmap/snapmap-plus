@@ -177,6 +177,22 @@ size_t sh_modmanifest_read_member(const char *json, const sh_carrier_span *mods,
  * failure (logged); the engine's bytes are then saved unchanged. */
 char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length);
 
+/* Single-pass save helpers: prepare computes the "mods" carrier part JSON without rewriting the map text;
+ * finish logs the outcome, commits the saved rows to the open map on carrier_ok, and releases state. */
+typedef struct sh_modmanifest_save_state {
+    int op;                   /* SH_CARRIER_PART_KEEP, _SET, or _REMOVE */
+    char *part_json;          /* malloc'd JSON array for _SET, else NULL */
+    size_t part_len;
+    int stale;
+    int fallback;
+    char fallback_why[128];
+    sh_modmanifest_list rows;
+} sh_modmanifest_save_state;
+
+void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest_save_state *state);
+void sh_modmanifest_save_finish(sh_modmanifest_save_state *state, size_t old_len, size_t new_len,
+                                int carrier_ok, const char *carrier_err);
+
 /* The map scope's hook (modui.c): called at every load with the rows just read and, when `armed` answers above 0,
  * the placed names (`when` SH_MODSERVE_AT_LOAD), before activation; at every save with the rows written (names NULL,
  * SH_MODSERVE_AT_SAVE). NULL unbinds. */

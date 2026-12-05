@@ -71,4 +71,9 @@ void sh_map_settings_reset(void);
 int sh_map_settings_restore_previous(void);
 /* At a save: put() with the current settings, logged. */
 char *sh_map_settings_on_save(const char *json, size_t len, size_t *out_len);
+/* Build the "settings" carrier part JSON without rewriting the map text: returns SH_CARRIER_PART_SET
+ * (*out_json malloc'd), SH_CARRIER_PART_REMOVE (all off / empty), or SH_CARRIER_PART_KEEP on serialization
+ * failure (already logged). Call sh_map_settings_save_log after sh_carrier_put_all. */
+int sh_map_settings_save_part(char **out_json, size_t *out_len, unsigned *written);
+void sh_map_settings_save_log(unsigned written, int failed);
 #endif

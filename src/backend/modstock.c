@@ -1,6 +1,6 @@
-/* modstock.c -- see modstock.h. Parses the installed game's two pindex files into one row table; a row's bytes are
- * one positional read, inflated when stored smaller than decoded, and loose files come from <doom>\base\<path>,
- * then <doom>\<path>. Nothing here writes a file. */
+/* modstock.c -- see modstock.h. Builds stock-matching indices over the shared archive_index
+ * (base\snap_gameresources and gameresources) and loose files under <doom>\base\ and <doom>\.
+ * Nothing here writes a file. */
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,46 +9,35 @@
 
 #include "../common/text.h"
 #include "../common/wide_path.h"
+#include "archive_index.h"
 #include "modstock.h"
 #include "modbundle.h"
 #include "modprog.h"
-#include "raw_deflate.h"
 #include "backend_log.h"
 
-#define MST_CONTAINERS     2
-#define MST_MAX_PINDEX     (64u << 20)
-#define MST_MAX_ROWS       1000000u
-#define MST_MAX_FIELD      4096u
-#define MST_HEAD_STORED    2048u   /* stored bytes read first to decode a compressed row's head */
+#define MST_CONTAINERS     SH_ARCHIVE_CONTAINERS
+#define MST_MAX_FIELD      SH_ARCHIVE_MAX_FIELD
 #define MST_FETCH_THREADS  16      /* readers of a build's candidate heads; a disk answers them together */
 #define MST_FETCH_MIN      64u     /* fewer unread heads than this are left to the match itself */
 
-/* Container order: SnapMap's own archive first, so a path both hold is named
- * by what SnapMap mounts; content found in either is accepted by its hash. */
-static const char *const MST_CONTAINER[MST_CONTAINERS] = { "snap_gameresources", "gameresources" };
-
 typedef struct mst_row {
-    uint64_t hash;          /* FNV-1a 64 of the folded name */
-    uint64_t offset;
-    uint32_t name;          /* offset of the folded name in g_names */
-    uint32_t size, zsize;   /* decoded and stored */
+    uint64_t hash;          /* FNV-1a 64 of the folded path */
+    uint32_t archive_idx;   /* index into sh_archive_rows() */
     uint32_t ext;           /* FNV-1a 32 of the folded extension */
-    uint8_t container, selector;
 } mst_row;
 
 enum { MST_NEW = 0, MST_READY = 1, MST_FAILED = -1 };
 
-static SRWLOCK g_lock = SRWLOCK_INIT;           /* the table and the root */
+static SRWLOCK g_lock = SRWLOCK_INIT;           /* the derived tables */
 static volatile LONG g_state = MST_NEW;
-static char *g_root;                            /* the game's folder (malloc'd), or NULL */
+static uint32_t g_archive_gen;                  /* sh_archive_generation() when derived tables were built */
+static const sh_archive_row *g_arows;           /* borrowed from archive_index while g_archive_gen matches */
+static const char *g_astr;                      /* borrowed from archive_index */
 static mst_row *g_rows;
 static uint32_t g_nrows;
-static char *g_names;
-static size_t g_names_len;
 static uint32_t *g_by_name;                     /* row indices sorted by hash */
 static uint32_t *g_by_size;                     /* row indices sorted by (size, ext, container, name) */
 static unsigned char *g_slice_dup;              /* 1: an earlier row of g_by_size names the same slice */
-static HANDLE g_files[MST_CONTAINERS][2];
 static double g_load_ms;
 static char *g_cause;                           /* why the table is unavailable (malloc'd), or NULL */
 
@@ -59,6 +48,9 @@ static uint64_t *g_head;                        /* FNV-1a 64 of a row's first mi
 static unsigned char *g_head_done;              /* 1 known, 2 the head could not be read */
 static volatile LONG g_slices_hashed, g_heads_read, g_reads;
 static volatile LONG64 g_bytes_hashed;
+
+static __inline const sh_archive_row *mst_ar(uint32_t idx) { return &g_arows[g_rows[idx].archive_idx]; }
+static __inline const char *mst_path(uint32_t idx) { return g_astr + g_arows[g_rows[idx].archive_idx].path_off; }
 
 static __inline char mst_fold(char c)
 {
@@ -92,16 +84,6 @@ static int mst_name_eq(const char *folded, const char *s)
     }
 }
 
-static unsigned mst_be32(const unsigned char *p)
-{
-    return ((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
-}
-
-static unsigned mst_le32(const unsigned char *p)
-{
-    return (unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24);
-}
-
 static double mst_now_ms(void)
 {
     LARGE_INTEGER f, c;
@@ -132,38 +114,6 @@ static int mst_unhex(const char *s, unsigned char d[32])
     return 1;
 }
 
-/* The folder of the running executable (malloc'd UTF-8), or NULL. */
-static char *mst_default_root(void)
-{
-    DWORD cap = MAX_PATH, n;
-    wchar_t *exe = NULL, *slash;
-    char *out;
-    /* GetModuleFileNameW fills the buffer when the path does not fit: grow
-     * until it does (a long-path executable). */
-    for (;;) {
-        wchar_t *grown = (wchar_t *)realloc(exe, (size_t)cap * sizeof *exe);
-        if (!grown) { free(exe); return NULL; }
-        exe = grown;
-        n = GetModuleFileNameW(NULL, exe, cap);
-        if (!n) { free(exe); return NULL; }
-        if (n < cap) break;
-        if (cap >= (DWORD)SH_WPATH_MAX) { free(exe); return NULL; }
-        cap *= 2;
-    }
-    slash = wcsrchr(exe, L'\\');
-    if (!slash) { free(exe); return NULL; }
-    *slash = 0;
-    out = sh_mb_utf8(exe);
-    free(exe);
-    return out;
-}
-
-/* <root>\base\<name> (malloc'd), or NULL. */
-static char *mst_base_path(const char *name, const char *ext)
-{
-    return sh_textf("%s\\base\\%s.%s", g_root ? g_root : "", name, ext);
-}
-
 static HANDLE mst_open_read(const char *path_utf8, int random)
 {
     wchar_t *w = sh_mb_wpath(path_utf8);
@@ -173,25 +123,6 @@ static HANDLE mst_open_read(const char *path_utf8, int random)
                     random ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     free(w);
     return h;
-}
-
-/* One positional read; safe on a handle shared by threads. */
-static int mst_pread(HANDLE h, uint64_t offset, void *buf, uint32_t n)
-{
-    OVERLAPPED ov;
-    DWORD got = 0;
-    unsigned char *p = (unsigned char *)buf;
-    while (n) {
-        DWORD want = n > (1u << 30) ? (1u << 30) : n;
-        memset(&ov, 0, sizeof ov);
-        ov.Offset = (DWORD)offset;
-        ov.OffsetHigh = (DWORD)(offset >> 32);
-        if (!ReadFile(h, p, want, &got, &ov) || got != want) return 0;
-        p += got;
-        offset += got;
-        n -= got;
-    }
-    return 1;
 }
 
 /* Buffers handed to a caller live on the process heap (modbundle.h read);
@@ -210,14 +141,8 @@ static void mst_free(void *p, int heap)
 
 static void mst_free_table(void)
 {
-    int c, s;
-    for (c = 0; c < MST_CONTAINERS; c++)
-        for (s = 0; s < 2; s++) {
-            if (g_files[c][s] && g_files[c][s] != INVALID_HANDLE_VALUE) CloseHandle(g_files[c][s]);
-            g_files[c][s] = NULL;
-        }
     free(g_rows); g_rows = NULL; g_nrows = 0;
-    free(g_names); g_names = NULL; g_names_len = 0;
+    g_arows = NULL; g_astr = NULL;
     free(g_by_name); g_by_name = NULL;
     free(g_by_size); g_by_size = NULL;
     free(g_slice_dup); g_slice_dup = NULL;
@@ -231,22 +156,26 @@ static void mst_free_table(void)
 
 static int __cdecl mst_name_order(const void *a, const void *b)
 {
-    const mst_row *x = &g_rows[*(const uint32_t *)a], *y = &g_rows[*(const uint32_t *)b];
+    uint32_t ia = *(const uint32_t *)a, ib = *(const uint32_t *)b;
+    const mst_row *x = &g_rows[ia], *y = &g_rows[ib];
+    const sh_archive_row *ax = &g_arows[x->archive_idx], *ay = &g_arows[y->archive_idx];
     if (x->hash != y->hash) return x->hash < y->hash ? -1 : 1;
-    if (x->container != y->container) return x->container < y->container ? -1 : 1;
-    return *(const uint32_t *)a < *(const uint32_t *)b ? -1 : 1;
+    if (ax->container != ay->container) return ax->container < ay->container ? -1 : 1;
+    return ia < ib ? -1 : 1;
 }
 
 static int __cdecl mst_size_order(const void *a, const void *b)
 {
-    const mst_row *x = &g_rows[*(const uint32_t *)a], *y = &g_rows[*(const uint32_t *)b];
+    uint32_t ia = *(const uint32_t *)a, ib = *(const uint32_t *)b;
+    const mst_row *x = &g_rows[ia], *y = &g_rows[ib];
+    const sh_archive_row *ax = &g_arows[x->archive_idx], *ay = &g_arows[y->archive_idx];
     int c;
-    if (x->size != y->size) return x->size < y->size ? -1 : 1;
+    if (ax->size != ay->size) return ax->size < ay->size ? -1 : 1;
     if (x->ext != y->ext) return x->ext < y->ext ? -1 : 1;
-    if (x->container != y->container) return x->container < y->container ? -1 : 1;
-    c = strcmp(g_names + x->name, g_names + y->name);
+    if (ax->container != ay->container) return ax->container < ay->container ? -1 : 1;
+    c = strcmp(g_astr + ax->path_off, g_astr + ay->path_off);
     if (c) return c;
-    return *(const uint32_t *)a < *(const uint32_t *)b ? -1 : 1;
+    return ia < ib ? -1 : 1;
 }
 
 /* Rows naming one slice (same archive, store and offset) under one
@@ -270,9 +199,10 @@ static int mst_mark_slice_dups(void)
     g_slice_dup = (unsigned char *)calloc(g_nrows ? g_nrows : 1, 1);
     if (!k || !g_slice_dup) { free(k); return 0; }
     for (i = 0; i < g_nrows; i++) {
-        const mst_row *r = &g_rows[g_by_size[i]];
-        k[i].offset = r->offset; k[i].ext = r->ext; k[i].pos = i;
-        k[i].container = r->container; k[i].selector = r->selector;
+        uint32_t r = g_by_size[i];
+        const sh_archive_row *ar = mst_ar(r);
+        k[i].offset = ar->offset; k[i].ext = g_rows[r].ext; k[i].pos = i;
+        k[i].container = ar->container; k[i].selector = ar->selector;
     }
     qsort(k, g_nrows, sizeof *k, mst_slice_order);
     for (i = 1; i < g_nrows; i++)
@@ -281,75 +211,6 @@ static int mst_mark_slice_dups(void)
             g_slice_dup[g_by_size[k[i].pos]] = 1;
     free(k);
     return 1;
-}
-
-static int mst_grow(void **p, size_t *cap, size_t need, size_t elem)
-{
-    size_t nc;
-    void *g;
-    if (need <= *cap) return 1;
-    nc = *cap ? *cap : 4096;
-    while (nc < need) nc *= 2;
-    g = realloc(*p, nc * elem);
-    if (!g) return 0;
-    *p = g;
-    *cap = nc;
-    return 1;
-}
-
-/* pindex layout (13954591): 0x05 "SER", a big-endian length of the rest past 0x20, a big-endian row count at 0x20,
- * then per row 4 bytes, three length-prefixed (little-endian) ASCII strings (type, name, path) and 21 fixed bytes:
- * offset (be64), decoded size (be32), stored size (be32), four flag bytes, the selector (0 .resources, 1 .patch).
- * A row's name is its path, or its name when the path is empty. */
-static int mst_parse_pindex(int container, const unsigned char *d, size_t len, size_t *rows_cap, size_t *names_cap)
-{
-    unsigned rows, r;
-    size_t pos = 0x24;
-    if (len < 0x24 || d[0] != 0x05 || memcmp(d + 1, "SER", 3) != 0 || mst_be32(d + 4) != len - 0x20) return 0;
-    rows = mst_be32(d + 0x20);
-    if (rows > MST_MAX_ROWS) return 0;
-    for (r = 0; r < rows; r++) {
-        const unsigned char *s[3];
-        unsigned n[3], k, i;
-        const unsigned char *fixed;
-        const char *nm;
-        unsigned nl;
-        mst_row *row;
-        if (len - pos < 4) return 0;
-        pos += 4;
-        for (k = 0; k < 3; k++) {
-            if (len - pos < 4) return 0;
-            n[k] = mst_le32(d + pos);
-            pos += 4;
-            if (n[k] > MST_MAX_FIELD || n[k] > len - pos) return 0;
-            for (i = 0; i < n[k]; i++) if (d[pos + i] == 0 || d[pos + i] > 0x7e) return 0;
-            s[k] = d + pos;
-            pos += n[k];
-        }
-        if (len - pos < 21) return 0;
-        fixed = d + pos;
-        pos += 21;
-        nm = (const char *)(n[2] ? s[2] : s[1]);
-        nl = n[2] ? n[2] : n[1];
-        if (!nl || fixed[20] > 1) continue;
-        if (!mst_be32(fixed + 8)) continue;          /* no bytes: nothing a bundle file can equal */
-        if (!mst_grow((void **)&g_rows, rows_cap, (size_t)g_nrows + 1, sizeof(mst_row)) ||
-            !mst_grow((void **)&g_names, names_cap, g_names_len + nl + 1, 1) || g_names_len + nl + 1 > 0xffffffffu)
-            return -1;
-        row = &g_rows[g_nrows++];
-        row->hash = mst_fnv64(nm, nl);
-        row->ext = mst_ext_hash(nm, nl);
-        row->name = (uint32_t)g_names_len;
-        for (i = 0; i < nl; i++) g_names[g_names_len + i] = mst_fold(nm[i]);
-        g_names[g_names_len + nl] = 0;
-        g_names_len += nl + 1;
-        row->offset = ((uint64_t)mst_be32(fixed) << 32) | mst_be32(fixed + 4);
-        row->size = mst_be32(fixed + 8);
-        row->zsize = mst_be32(fixed + 12);
-        row->container = (uint8_t)container;
-        row->selector = fixed[20];
-    }
-    return pos == len;
 }
 
 static unsigned char *mst_read_whole(const char *path, size_t max, size_t *len, int heap)
@@ -361,7 +222,7 @@ static unsigned char *mst_read_whole(const char *path, size_t max, size_t *len, 
     if (h == INVALID_HANDLE_VALUE) return NULL;
     if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || (unsigned long long)sz.QuadPart > max) { CloseHandle(h); return NULL; }
     buf = (unsigned char *)mst_alloc((size_t)sz.QuadPart, heap);
-    if (!buf || !mst_pread(h, 0, buf, (uint32_t)sz.QuadPart)) { mst_free(buf, heap); CloseHandle(h); return NULL; }
+    if (!buf || !sh_archive_pread(h, 0, buf, (uint32_t)sz.QuadPart)) { mst_free(buf, heap); CloseHandle(h); return NULL; }
     CloseHandle(h);
     *len = (size_t)sz.QuadPart;
     return buf;
@@ -370,49 +231,56 @@ static unsigned char *mst_read_whole(const char *path, size_t max, size_t *len, 
 /* Called with g_lock held exclusively. */
 static void mst_load_locked(void)
 {
-    char *path;
-    size_t rows_cap = 0, names_cap = 0;
     double t0 = mst_now_ms();
-    int c, any = 0;
-    uint32_t i;
-    if (!g_root || !g_root[0]) { free(g_root); g_root = mst_default_root(); }
-    for (c = 0; c < MST_CONTAINERS; c++) {
-        size_t len = 0;
-        unsigned char *d;
-        int ok;
-        path = mst_base_path(MST_CONTAINER[c], "pindex");
-        d = path ? mst_read_whole(path, MST_MAX_PINDEX, &len, 0) : NULL;
-        free(path);
-        if (!d) continue;
-        ok = mst_parse_pindex(c, d, len, &rows_cap, &names_cap);
-        free(d);
-        if (ok < 0) { sh_text_set(&g_cause, "out of memory reading the installed indexes"); goto fail; }
-        if (!ok) { sh_text_set(&g_cause, "%s.pindex does not read as an index", MST_CONTAINER[c]); goto fail; }
-        any = 1;
-    }
-    if (!any) {
-        sh_text_set(&g_cause, "no installed index under %s\\base", g_root ? g_root : "the game's folder");
+    uint32_t total, i, keep = 0;
+    mst_free_table();
+    free(g_cause); g_cause = NULL;
+    if (!sh_archive_ready()) {
+        const char *why = sh_archive_cause();
+        sh_text_set(&g_cause, "%s", why && why[0] ? why : "no installed index");
         goto fail;
     }
-    g_by_name = (uint32_t *)malloc(sizeof(uint32_t) * (g_nrows ? g_nrows : 1));
-    g_by_size = (uint32_t *)malloc(sizeof(uint32_t) * (g_nrows ? g_nrows : 1));
-    if (!g_by_name || !g_by_size) { sh_text_set(&g_cause, "out of memory sorting the installed indexes"); goto fail; }
-    for (i = 0; i < g_nrows; i++) g_by_name[i] = g_by_size[i] = i;
+    g_arows = sh_archive_rows();
+    g_astr = sh_archive_strings();
+    total = sh_archive_row_count();
+    for (i = 0; i < total; i++) {
+        if (g_arows[i].size && g_astr[g_arows[i].path_off]) keep++;
+    }
+    g_rows = (mst_row *)malloc(sizeof(mst_row) * (keep ? keep : 1));
+    g_by_name = (uint32_t *)malloc(sizeof(uint32_t) * (keep ? keep : 1));
+    g_by_size = (uint32_t *)malloc(sizeof(uint32_t) * (keep ? keep : 1));
+    if (!g_rows || !g_by_name || !g_by_size) { sh_text_set(&g_cause, "out of memory sorting the installed indexes"); goto fail; }
+    g_nrows = 0;
+    for (i = 0; i < total; i++) {
+        const char *p;
+        size_t plen;
+        if (!g_arows[i].size) continue;
+        p = g_astr + g_arows[i].path_off;
+        if (!p[0]) continue;
+        plen = strlen(p);
+        g_rows[g_nrows].hash = mst_fnv64(p, plen);
+        g_rows[g_nrows].archive_idx = i;
+        g_rows[g_nrows].ext = mst_ext_hash(p, plen);
+        g_by_name[g_nrows] = g_by_size[g_nrows] = g_nrows;
+        g_nrows++;
+    }
     qsort(g_by_name, g_nrows, sizeof(uint32_t), mst_name_order);
     qsort(g_by_size, g_nrows, sizeof(uint32_t), mst_size_order);
     if (!mst_mark_slice_dups()) { sh_text_set(&g_cause, "out of memory sorting the installed indexes"); goto fail; }
-    g_load_ms = mst_now_ms() - t0;
+    g_archive_gen = sh_archive_generation();
+    g_load_ms = sh_archive_load_ms() + (mst_now_ms() - t0);
     InterlockedExchange(&g_state, MST_READY);
     {
         char line[256];
         _snprintf_s(line, sizeof line, _TRUNCATE,
                     "MODS: stock: installed indexes read in %.1f ms (%u rows with bytes, %llu KiB held)", g_load_ms,
-                    g_nrows, (unsigned long long)(g_nrows * (sizeof(mst_row) + 8ull) + g_names_len) >> 10);
+                    g_nrows, (unsigned long long)(g_nrows * (sizeof(mst_row) + 8ull) + sh_archive_strings_len()) >> 10);
         backend_log(line);
     }
     return;
 fail:
     mst_free_table();
+    g_archive_gen = sh_archive_generation();
     InterlockedExchange(&g_state, MST_FAILED);
     {
         char *line = sh_textf("MODS: stock: installed content unavailable: %s", g_cause ? g_cause : "out of memory");
@@ -424,59 +292,26 @@ fail:
 static int mst_ready(void)
 {
     LONG s = InterlockedCompareExchange(&g_state, 0, 0);
-    if (s != MST_NEW) return s == MST_READY;
+    uint32_t gen = sh_archive_generation();
+    if (s != MST_NEW && g_archive_gen == gen) return s == MST_READY;
     AcquireSRWLockExclusive(&g_lock);
-    if (InterlockedCompareExchange(&g_state, 0, 0) == MST_NEW) mst_load_locked();
+    s = InterlockedCompareExchange(&g_state, 0, 0);
+    if (s == MST_NEW || g_archive_gen != sh_archive_generation()) mst_load_locked();
     ReleaseSRWLockExclusive(&g_lock);
     return InterlockedCompareExchange(&g_state, 0, 0) == MST_READY;
 }
 
-static HANDLE mst_archive(const mst_row *r)
+/* The decoded bytes of one row, or NULL. */
+static unsigned char *mst_slice(const sh_archive_row *ar, int heap)
 {
-    HANDLE h = g_files[r->container][r->selector];
-    if (h) return h;
-    AcquireSRWLockExclusive(&g_lock);
-    h = g_files[r->container][r->selector];
-    if (!h) {
-        char *path = mst_base_path(MST_CONTAINER[r->container], r->selector ? "patch" : "resources");
-        h = path ? mst_open_read(path, 1) : INVALID_HANDLE_VALUE;
-        free(path);
-        g_files[r->container][r->selector] = h;
-    }
-    ReleaseSRWLockExclusive(&g_lock);
-    return h;
-}
-
-/* The decoded bytes of one row (malloc'd), or NULL. */
-static unsigned char *mst_slice(const mst_row *r, int heap)
-{
-    HANDLE h;
-    unsigned char *out, *stored;
-    if (r->size > SH_MODSTOCK_MAX_SLICE || r->zsize > SH_MODSTOCK_MAX_SLICE || !r->zsize) return NULL;
-    h = mst_archive(r);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    out = (unsigned char *)mst_alloc(r->size, heap);
-    if (!out) return NULL;
-    if (r->zsize == r->size) {
-        if (!mst_pread(h, r->offset, out, r->size)) { mst_free(out, heap); return NULL; }
-        return out;
-    }
-    stored = (unsigned char *)malloc(r->zsize);
-    if (!stored || !mst_pread(h, r->offset, stored, r->zsize) ||
-        sh_inflate_raw(stored, r->zsize, out, r->size) != r->size) {
-        free(stored);
-        mst_free(out, heap);
-        return NULL;
-    }
-    free(stored);
-    return out;
+    return sh_archive_read_slice(ar->container, ar->selector, ar->offset, ar->size, ar->zsize, heap, NULL);
 }
 
 /* Remember a row's SHA-256. */
 static void mst_memo_put(uint32_t index, const unsigned char sha[32])
 {
     InterlockedIncrement(&g_slices_hashed);
-    InterlockedAdd64(&g_bytes_hashed, g_rows[index].size);
+    InterlockedAdd64(&g_bytes_hashed, mst_ar(index)->size);
     AcquireSRWLockExclusive(&g_memo_lock);
     if (!g_sha) {
         g_sha = (unsigned char (*)[32])malloc((size_t)g_nrows * 32u);
@@ -501,10 +336,11 @@ static int mst_row_sha(uint32_t index, unsigned char out[32])
 {
     unsigned char *bytes;
     char hex[SH_MB_HASH_HEX + 1];
+    const sh_archive_row *ar = mst_ar(index);
     if (mst_memo_get(index, out)) return 1;
-    bytes = mst_slice(&g_rows[index], 0);
+    bytes = mst_slice(ar, 0);
     if (!bytes) return 0;
-    sh_mb_sha256_hex(bytes, g_rows[index].size, hex);
+    sh_mb_sha256_hex(bytes, ar->size, hex);
     free(bytes);
     mst_unhex(hex, out);
     mst_memo_put(index, out);
@@ -521,24 +357,13 @@ static uint64_t mst_head_hash(const unsigned char *p, size_t n)
 
 /* The hash of a row's head (its first min(size, SH_MB_STOCK_HEAD) decoded bytes), read through `h` from as little
  * of the archive as decodes them: 1, or 0 when they cannot be read. */
-static int mst_read_head(HANDLE h, const mst_row *r, uint64_t *hash)
+static int mst_read_head(HANDLE h, const sh_archive_row *ar, uint64_t *hash)
 {
     unsigned char out[SH_MB_STOCK_HEAD];
-    uint32_t want = r->size < SH_MB_STOCK_HEAD ? r->size : SH_MB_STOCK_HEAD, take;
-    if (r->size > SH_MODSTOCK_MAX_SLICE || r->zsize > SH_MODSTOCK_MAX_SLICE || !r->zsize) return 0;
-    if (!h || h == INVALID_HANDLE_VALUE) return 0;
-    if (r->zsize == r->size) {
-        if (!mst_pread(h, r->offset, out, want)) return 0;
-        *hash = mst_head_hash(out, want);
-        return 1;
-    }
-    for (take = r->zsize < MST_HEAD_STORED ? r->zsize : MST_HEAD_STORED;; take = r->zsize) {
-        unsigned char *stored = (unsigned char *)malloc(take);
-        size_t got = stored && mst_pread(h, r->offset, stored, take) ? sh_inflate_raw_head(stored, take, out, want) : 0;
-        free(stored);
-        if (got == want) { *hash = mst_head_hash(out, want); return 1; }
-        if (take == r->zsize) return 0;
-    }
+    size_t got = sh_archive_read_head(h, ar->offset, ar->size, ar->zsize, out, sizeof out);
+    if (!got) return 0;
+    *hash = mst_head_hash(out, got);
+    return 1;
 }
 
 /* Remember rows' heads: `state` 1 with the hash, 2 for a head that could not be read. */
@@ -567,7 +392,8 @@ static int mst_head_agrees(uint32_t index, uint64_t head)
     if (state == 1) mine = g_head[index];
     ReleaseSRWLockShared(&g_memo_lock);
     if (!state) {
-        state = mst_read_head(mst_archive(&g_rows[index]), &g_rows[index], &mine) ? 1 : 2;
+        const sh_archive_row *ar = mst_ar(index);
+        state = mst_read_head(sh_archive_handle(ar->container, ar->selector), ar, &mine) ? 1 : 2;
         InterlockedIncrement(&g_heads_read);
         mst_head_put(&index, &mine, &state, 1);
     }
@@ -580,8 +406,9 @@ static uint32_t mst_size_first(unsigned long long size, uint32_t ext)
     uint32_t lo = 0, hi = g_nrows;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        const mst_row *m = &g_rows[g_by_size[mid]];
-        if (m->size < size || (m->size == size && m->ext < ext)) lo = mid + 1;
+        uint32_t r = g_by_size[mid];
+        const sh_archive_row *ar = mst_ar(r);
+        if (ar->size < size || (ar->size == size && g_rows[r].ext < ext)) lo = mid + 1;
         else hi = mid;
     }
     return lo;
@@ -603,15 +430,12 @@ static DWORD WINAPI mst_fetch_run(LPVOID param)
     int c, s;
     for (;;) {
         LONG i = InterlockedIncrement(&f->next) - 1;
-        const mst_row *r;
+        const sh_archive_row *ar;
         if (i < 0 || (uint32_t)i >= f->count) break;
-        r = &g_rows[f->rows[i]];
-        if (!files[r->container][r->selector]) {
-            char *path = mst_base_path(MST_CONTAINER[r->container], r->selector ? "patch" : "resources");
-            files[r->container][r->selector] = path ? mst_open_read(path, 1) : INVALID_HANDLE_VALUE;
-            free(path);
-        }
-        f->state[i] = mst_read_head(files[r->container][r->selector], r, &f->hash[i]) ? 1 : 2;
+        ar = mst_ar(f->rows[i]);
+        if (!files[ar->container][ar->selector])
+            files[ar->container][ar->selector] = sh_archive_open_container_file(ar->container, ar->selector);
+        f->state[i] = mst_read_head(files[ar->container][ar->selector], ar, &f->hash[i]) ? 1 : 2;
     }
     for (c = 0; c < MST_CONTAINERS; c++)
         for (s = 0; s < 2; s++)
@@ -621,7 +445,7 @@ static DWORD WINAPI mst_fetch_run(LPVOID param)
 
 static int __cdecl mst_offset_order(const void *a, const void *b)
 {
-    const mst_row *x = &g_rows[*(const uint32_t *)a], *y = &g_rows[*(const uint32_t *)b];
+    const sh_archive_row *x = mst_ar(*(const uint32_t *)a), *y = mst_ar(*(const uint32_t *)b);
     if (x->container != y->container) return x->container < y->container ? -1 : 1;
     if (x->selector != y->selector) return x->selector < y->selector ? -1 : 1;
     if (x->offset != y->offset) return x->offset < y->offset ? -1 : 1;
@@ -649,7 +473,7 @@ void sh_modstock_expect(const char *const *requests, const unsigned long long *s
         ext = mst_ext_hash(requests[k], strlen(requests[k]));
         for (i = mst_size_first(sizes[k], ext); i < g_nrows; i++) {
             uint32_t r = g_by_size[i];
-            if (g_rows[r].size != sizes[k] || g_rows[r].ext != ext) break;
+            if (mst_ar(r)->size != sizes[k] || g_rows[r].ext != ext) break;
             if (seen[r]) break;                      /* an earlier file of this size and extension listed them */
             seen[r] = 1;
             if (!g_slice_dup[r] && !(g_head_done && g_head_done[r])) rows[n++] = r;
@@ -760,12 +584,13 @@ static int mst_folder_there(const char *path, size_t len, size_t floor)
 
 static char *mst_loose_path(const char *source, int which)
 {
+    const char *root = sh_archive_root_utf8();
     char *out, *p, *leaf;
     if (!sh_mb_check_source(source, NULL)) return NULL;
-    if (!(out = sh_textf(which ? "%s\\%s" : "%s\\base\\%s", g_root ? g_root : "", source))) return NULL;
+    if (!(out = sh_textf(which ? "%s\\%s" : "%s\\base\\%s", root, source))) return NULL;
     for (p = out; *p; p++) if (*p == '/') *p = '\\';
     if (t_scope && (leaf = strrchr(out, '\\')) != NULL &&
-        !mst_folder_there(out, (size_t)(leaf - out), g_root ? strlen(g_root) : 0)) {
+        !mst_folder_there(out, (size_t)(leaf - out), strlen(root))) {
         free(out);
         return NULL;
     }
@@ -811,9 +636,9 @@ static int mst_match_at(const char *name, unsigned long long size, const unsigne
     first = mst_name_range(name, &count);
     for (i = first; i < first + count; i++) {
         uint32_t r = g_by_name[i];
-        if (g_rows[r].size != size || !mst_name_eq(g_names + g_rows[r].name, name)) continue;
+        if (mst_ar(r)->size != size || !mst_name_eq(mst_path(r), name)) continue;
         if (mst_row_sha(r, got) && !memcmp(got, want, 32))
-            return mst_copy_source(g_names + g_rows[r].name, source);
+            return mst_copy_source(mst_path(r), source);
     }
     for (which = 0; which < 2; which++) {
         char hex[SH_MB_HASH_HEX + 1], *path = mst_loose_path(name, which);
@@ -856,12 +681,13 @@ int sh_modstock_match(const char *request, unsigned long long size, const char *
     if (size > 0xffffffffull) return SH_MB_STOCK_ABSENT;
     ext = mst_ext_hash(request, strlen(request));
     for (i = mst_size_first(size, ext); i < g_nrows; i++) {
-        const mst_row *m = &g_rows[g_by_size[i]];
-        if (m->size != size || m->ext != ext) break;
+        uint32_t r = g_by_size[i];
+        const sh_archive_row *ar = mst_ar(r);
+        if (ar->size != size || g_rows[r].ext != ext) break;
         /* One slice can be named by several rows; hash it once. */
-        if (g_slice_dup[g_by_size[i]]) continue;
-        if (filter && !mst_head_agrees(g_by_size[i], head_hash)) continue;
-        if (mst_row_sha(g_by_size[i], got) && !memcmp(got, want, 32) && mst_copy_source(g_names + m->name, source))
+        if (g_slice_dup[r]) continue;
+        if (filter && !mst_head_agrees(r, head_hash)) continue;
+        if (mst_row_sha(r, got) && !memcmp(got, want, 32) && mst_copy_source(mst_path(r), source))
             return SH_MB_STOCK_OK;
     }
     return SH_MB_STOCK_ABSENT;
@@ -895,10 +721,10 @@ int sh_modstock_identify(const char *source, char sha256[SH_MB_HASH_HEX + 1], un
     for (i = first; i < first + count; i++) {
         uint32_t r = g_by_name[i];
         unsigned char d[32];
-        if (!mst_name_eq(g_names + g_rows[r].name, source)) continue;
+        if (!mst_name_eq(mst_path(r), source)) continue;
         if (!mst_row_sha(r, d)) continue;
         mst_hex(d, sha256);
-        *size = g_rows[r].size;
+        *size = mst_ar(r)->size;
         return SH_MB_STOCK_OK;
     }
     for (which = 0; which < 2; which++) {
@@ -923,9 +749,9 @@ static long long mst_locate(const char *source, const unsigned char want[32], co
     for (i = first; i < first + count; i++) {
         uint32_t r = g_by_name[i];
         unsigned char d[32];
-        if (!mst_name_eq(g_names + g_rows[r].name, source)) continue;
+        if (!mst_name_eq(mst_path(r), source)) continue;
         *exists = 1;
-        if (mst_row_sha(r, d) && !memcmp(d, want, 32)) { *size = g_rows[r].size; return r; }
+        if (mst_row_sha(r, d) && !memcmp(d, want, 32)) { *size = mst_ar(r)->size; return r; }
     }
     for (which = 0; which < 2; which++) {
         char hex[SH_MB_HASH_HEX + 1], *loose = mst_loose_path(source, which);
@@ -1001,22 +827,23 @@ int sh_modstock_read(const char *source, const char *sha256, unsigned char **byt
     first = mst_name_range(source, &count);
     for (i = first; i < first + count; i++) {
         uint32_t r = g_by_name[i];
+        const sh_archive_row *ar = mst_ar(r);
         unsigned char *plain;
         int known;
-        if (!mst_name_eq(g_names + g_rows[r].name, source)) continue;
+        if (!mst_name_eq(mst_path(r), source)) continue;
         exists = 1;
         known = mst_memo_get(r, got);
         if (known && memcmp(got, want, 32) != 0) continue;
-        plain = mst_slice(&g_rows[r], 1);
+        plain = mst_slice(ar, 1);
         if (!plain) continue;
         if (!known) {
-            sh_mb_sha256_hex(plain, g_rows[r].size, hex);
+            sh_mb_sha256_hex(plain, ar->size, hex);
             mst_unhex(hex, got);
             mst_memo_put(r, got);
             if (memcmp(got, want, 32) != 0) { mst_free(plain, 1); continue; }
         }
         *bytes = plain;
-        *len = g_rows[r].size;
+        *len = ar->size;
         InterlockedIncrement(&g_reads);
         return SH_MB_STOCK_OK;
     }
@@ -1055,7 +882,7 @@ int sh_modstock_exists(const char *path)
     if (!mst_ready()) return -1;
     first = mst_name_range(path, &count);
     for (i = first; i < first + count; i++)
-        if (mst_name_eq(g_names + g_rows[g_by_name[i]].name, path)) return 1;
+        if (mst_name_eq(mst_path(g_by_name[i]), path)) return 1;
     for (which = 0; which < 2; which++) {
         char *loose = mst_loose_path(path, which);
         int here = loose && mst_loose_size(loose) >= 0;
@@ -1093,20 +920,21 @@ int sh_modstock_container(const char *source, const char *sha256, char *out, siz
     first = mst_name_range(source, &count);
     for (i = first; i < first + count; i++) {
         uint32_t r = g_by_name[i];
-        if (!mst_name_eq(g_names + g_rows[r].name, source) || seen[g_rows[r].container]) continue;
-        seen[g_rows[r].container] = 1;
+        uint8_t c = mst_ar(r)->container;
+        if (!mst_name_eq(mst_path(r), source) || seen[c]) continue;
+        seen[c] = 1;
         kinds++;
     }
     for (i = first; kinds > 1 && sha256 && mst_unhex(sha256, want) && i < first + count; i++) {
         uint32_t r = g_by_name[i];
         unsigned char d[32];
-        if (mst_name_eq(g_names + g_rows[r].name, source) && mst_row_sha(r, d) && !memcmp(d, want, 32)) {
-            strncpy_s(out, cap, MST_CONTAINER[g_rows[r].container], _TRUNCATE);
+        if (mst_name_eq(mst_path(r), source) && mst_row_sha(r, d) && !memcmp(d, want, 32)) {
+            strncpy_s(out, cap, sh_archive_container_name[mst_ar(r)->container], _TRUNCATE);
             return SH_MB_STOCK_OK;
         }
     }
     for (c = 0; c < MST_CONTAINERS; c++)
-        if (seen[c]) { strncpy_s(out, cap, MST_CONTAINER[c], _TRUNCATE); return SH_MB_STOCK_OK; }
+        if (seen[c]) { strncpy_s(out, cap, sh_archive_container_name[c], _TRUNCATE); return SH_MB_STOCK_OK; }
     for (which = 0; which < 2; which++) {
         char *loose = mst_loose_path(source, which);
         int here = loose && mst_loose_size(loose) >= 0;
@@ -1130,7 +958,7 @@ int sh_modstock_list(const char *prefix, void (*fn)(void *context, const char *p
     folded[n] = 0;
     if (!mst_ready()) return SH_MB_STOCK_UNAVAILABLE;
     for (r = 0; r < g_nrows; r++)
-        if (!strncmp(g_names + g_rows[r].name, folded, n)) fn(context, g_names + g_rows[r].name);
+        if (!strncmp(mst_path(r), folded, n)) fn(context, mst_path(r));
     sh_modprog_list(folded, fn, context);
     return SH_MB_STOCK_OK;
 }
@@ -1169,12 +997,12 @@ void sh_modstock_register(void)
 
 void sh_modstock_set_install(const char *doom_root)
 {
+    sh_archive_set_root_utf8(doom_root);
     AcquireSRWLockExclusive(&g_lock);
     mst_free_table();
-    free(g_root);
-    g_root = doom_root && doom_root[0] ? sh_text(doom_root) : NULL;
     free(g_cause);
     g_cause = NULL;
+    g_archive_gen = 0;
     InterlockedExchange(&g_state, MST_NEW);
     ReleaseSRWLockExclusive(&g_lock);
 }
@@ -1188,7 +1016,7 @@ void sh_modstock_get_stats(sh_modstock_stats *out)
     out->loaded = s == MST_READY ? 1 : s == MST_FAILED ? -1 : 0;
     if (s == MST_READY) {
         out->rows = g_nrows;
-        out->table_bytes = (unsigned long long)g_nrows * (sizeof(mst_row) + 8u) + g_names_len;
+        out->table_bytes = (unsigned long long)g_nrows * (sizeof(mst_row) + 8u) + sh_archive_strings_len();
         out->load_ms = g_load_ms;
     }
     out->slices_hashed = (unsigned)InterlockedCompareExchange(&g_slices_hashed, 0, 0);

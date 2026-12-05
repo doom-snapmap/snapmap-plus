@@ -6,59 +6,37 @@
 
 #include "snapmap_plus_iface.h"
 
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x2B0);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_set_json) == 0x2B8);
-/* Pin append-only interface offsets so adding slots cannot move existing callbacks. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, manipulation_in_progress) == 0x2C0);
-/* Cached material lookup. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, reserved_2c8) == 0x2C8);
-/* Consume the decoded preview as a PNG data URI. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, get_preview) == 0x2D0);
-/* Queue preview decoding for a named material. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, request_preview) == 0x2D8);
-/* Page the material catalog. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, reserved_2e0) == 0x2E0);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, list_assets) == 0x2E8);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, material_rect) == 0x2F0);
-/* Audition a soundshader; NULL stops playback. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_preview) == 0x2F8);
-/* Hold audition mode for the browser session. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_session) == 0x300);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, reserved_308) == 0x308);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, request_prefab_mesh) == 0x310);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, get_prefab_mesh) == 0x318);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, resolve_prefab_defaults) == 0x320);
-/* ext 24/25: the File menu's RAWMAP surface -- report the staged load/save paths, set either to a chosen file. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_status) == 0x328);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_configure) == 0x330);
-/* ext 26: reload the editor map now, so a staged rawmap actually opens. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_load_now) == 0x338);
-/* ext 27: the navigation view the View menu updates. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, navmesh_view) == 0x340);
-/* ext 28: run a call on DOOM's main thread and wait for it. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, run_on_main) == 0x348);
-/* ext 29: delete entities through the native Delete Selection action. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, delete_entities) == 0x350);
-/* ext 30: what the Create grab-frame guard did on the last serialize_selection. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_grab_status) == 0x358);
-/* ext 31: Blueprint module prefabs (state, save, place, status). */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, module_prefab) == 0x360);
-/* ext 32: the Timeline palette tile (status). */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, reserved_368) == 0x368);
-/* ext 33: the editor budget table (table, usage). */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, budget) == 0x370);
-/* ext 34: the Mods tab (list, run, fetch, root). */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, mods) == 0x378);
-/* ext 35: the Prefabs tab's editor watch (module selection, held prefab, paste decision). */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_watch) == 0x380);
-/* ext 39: text a slot hands over is released through free_text. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x3A0);
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x3A8);
-/* ext 41: Asset Workbench reads. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x3B0);
-/* ext 42: sound preview volume and pitch/speed parameters. */
-SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_params) == 0x3B8);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x3C0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_get_json) == 0x110);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, config_set_json) == 0x118);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, manipulation_in_progress) == 0x120);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, get_preview) == 0x128);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, request_preview) == 0x130);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, list_assets) == 0x138);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, material_rect) == 0x140);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_preview) == 0x148);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_session) == 0x150);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, request_prefab_mesh) == 0x158);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, get_prefab_mesh) == 0x160);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, resolve_prefab_defaults) == 0x168);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_status) == 0x170);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_configure) == 0x178);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, rawmap_load_now) == 0x180);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, navmesh_view) == 0x188);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, run_on_main) == 0x190);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, delete_entities) == 0x198);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_grab_status) == 0x1A0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, module_prefab) == 0x1A8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, budget) == 0x1B0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, mods) == 0x1B8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, prefab_watch) == 0x1C0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, features_off) == 0x1C8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, preview_failure) == 0x1D0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_refusal) == 0x1D8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x1E0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x1E8);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x1F0);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_params) == 0x1F8);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x200);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -145,33 +123,26 @@ static int check_vtable_size_contract(sh_iface *iface)
     if (SH_IFACE_HAS_SLOT(&legacy, prefab_watch)) return 0;
     if (SH_IFACE_HAS_SLOT(&legacy, run_on_main)) return 0;
     {
-        /* A backend from before ext 35 ends its table at +0x380: no watch, even with filler past it. */
-        static sh_iface ext34;
-        uint32_t *cell = (uint32_t *)(void *)ext34.mtx;
-        memset(&ext34, 0, sizeof ext34);
-        ext34.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
-        cell[0] = SH_IFACE_VTBL_MARK; cell[1] = 0x380u;
-        if (!SH_IFACE_HAS_SLOT(&ext34, mods) || SH_IFACE_HAS_SLOT(&ext34, prefab_watch)) return 0;
+        /* A pre-compaction backend with the old "SHVT" marker is rejected even if its table is larger. */
+        static sh_iface old_mark;
+        uint32_t *cell = (uint32_t *)(void *)old_mark.mtx;
+        memset(&old_mark, 0, sizeof old_mark);
+        old_mark.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
+        cell[0] = 0x53485654u; cell[1] = 0x3C0u;
+        if (sh_iface_vtbl_bytes(&old_mark) != 0) return 0;
+        if (SH_IFACE_HAS_SLOT(&old_mark, mods) || SH_IFACE_HAS_SLOT(&old_mark, free_text)) return 0;
     }
     {
-        /* A backend from before free_text (ext 39) ends its table at +0x3A0: the window's
-         * load-time check (its table size against the backend's) refuses the pair. */
-        static sh_iface ext38;
-        uint32_t *cell = (uint32_t *)(void *)ext38.mtx;
-        memset(&ext38, 0, sizeof ext38);
-        ext38.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
-        cell[0] = SH_IFACE_VTBL_MARK; cell[1] = 0x3A0u;
-        if (SH_IFACE_HAS_SLOT(&ext38, free_text)) return 0;
-        if (sh_iface_vtbl_bytes(&ext38) == (uint32_t)sizeof(sh_iface_vtbl)) return 0;
-    }
-    {
-        /* A backend from before ext 41 ends its table at +0x3B0: settings, but no Asset Workbench. */
-        static sh_iface ext40;
-        uint32_t *cell = (uint32_t *)(void *)ext40.mtx;
-        memset(&ext40, 0, sizeof ext40);
-        ext40.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
-        cell[0] = SH_IFACE_VTBL_MARK; cell[1] = 0x3B0u;
-        if (!SH_IFACE_HAS_SLOT(&ext40, settings) || SH_IFACE_HAS_SLOT(&ext40, assets)) return 0;
+        /* A mismatched compacted table size (shorter or longer) is refused across every slot. */
+        static sh_iface wrong_size;
+        uint32_t *cell = (uint32_t *)(void *)wrong_size.mtx;
+        memset(&wrong_size, 0, sizeof wrong_size);
+        wrong_size.vtbl = (const sh_iface_vtbl *)(const void *)old_vtbl;
+        cell[0] = SH_IFACE_VTBL_MARK; cell[1] = (uint32_t)sizeof(sh_iface_vtbl) - 8u;
+        if (SH_IFACE_HAS_SLOT(&wrong_size, mods) || SH_IFACE_HAS_SLOT(&wrong_size, sound_params)) return 0;
+        if (sh_iface_vtbl_bytes(&wrong_size) == (uint32_t)sizeof(sh_iface_vtbl)) return 0;
+        cell[1] = (uint32_t)sizeof(sh_iface_vtbl) + 8u;
+        if (SH_IFACE_HAS_SLOT(&wrong_size, mods) || SH_IFACE_HAS_SLOT(&wrong_size, free_text)) return 0;
     }
     if (sh_iface_vtbl_bytes(NULL) != 0) return 0;
     if (sh_iface_vtbl_bytes(iface) != (uint32_t)sizeof(sh_iface_vtbl)) return 0;

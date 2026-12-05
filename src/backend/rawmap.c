@@ -1722,12 +1722,10 @@ int sh_rawmap_live_serialize_ready(void)
     return (g_map_to_json != NULL && g_idstr_ctor != NULL && g_idstr_dtor != NULL) ? 1 : 0;
 }
 
-/* Defined below, beside the save detour: both writers use the same encoders, so a rawmap carries what an
- * engine save carries. */
-static void settings_on_save(void *out_idstr);
-static void nav_embed_on_save(void *out_idstr);
+/* Defined below, beside the save detour: both writers use the same single-pass encoder, so a rawmap carries
+ * what an engine save carries. */
+static void carrier_on_save(void *out_idstr);
 static void nav_regions_on_save(void *out_idstr);
-static void manifest_on_save(void *out_idstr);
 
 /* Serialize `map` and write it to the rawmap destination. MAIN THREAD ONLY (editor-frame hook): it reads
  * engine state and allocates through the engine's allocator. */
@@ -1767,11 +1765,9 @@ int sh_rawmap_write_from_live(void *map, const char *destination, char **msg, un
         __try { rc = g_map_to_json(map, blk, 1); }
         __finally { g_snapshot_depth--; }
         if (rc) {
-            /* The save detour's encoders, in its order: the engine's map state has the nav shards stripped at
-             * load, so writing the buffer as is would drop the baked navigation. Each no-ops if unresolved. */
-            settings_on_save(blk);
-            nav_embed_on_save(blk);
-            manifest_on_save(blk);
+            /* The save detour's single-pass carrier encoder: updates settings, nav, and mods in one
+             * pass over the serialized map JSON and one idStr assignment. */
+            carrier_on_save(blk);
             nav_regions_on_save(blk);
 
             len  = *(const int *)(blk + IDSTR_LEN_OFF);
@@ -2053,72 +2049,93 @@ static void nav_regions_on_save(void *out_idstr)
     sh_nav_bake_set_map(data, (size_t)len);
 }
 
-static void nav_embed_on_save(void *out_idstr)
+/* Embed settings, navigation, and mod manifest parts into the root "snapmap-plus" member in one
+ * sh_carrier_put_all() pass and one idStr assignment. */
+static void carrier_on_save(void *out_idstr)
 {
     const char *data = NULL;
     int len = 0;
+    sh_carrier_put_spec spec;
+    char *settings_part = NULL;
+    size_t settings_len = 0;
+    unsigned settings_written = 0;
+    char *nav_part = NULL;
+    size_t nav_len = 0, nav_sets = 0;
+    int nav_failed = 0;
+    sh_modmanifest_save_state mm;
     char *body = NULL;
     size_t body_len = 0;
-    int failed = 0;
+    char err[192] = "";
+    int carrier_ok = 1;
 
     if (!g_idstr_assign || out_idstr == NULL) return;
     if (!read_out_idstr(out_idstr, &data, &len)) return;
 
-    body = sh_navmesh_embed_all(data, (size_t)len, &body_len, &failed);
-    if (body != NULL) {
-        failed = !replace_out_idstr(out_idstr, body, body_len);
-        HeapFree(GetProcessHeap(), 0, body);
-    }
-    if (failed)
-        tell_titled("Navigation", "This save does not carry the map's AI navigation. "
-                    "Save again to retry.");
-}
+    memset(&spec, 0, sizeof spec);
+    memset(&mm, 0, sizeof mm);
 
-/* Put the open map's settings into the map's member (map_settings.h). */
-static void settings_on_save(void *out_idstr)
-{
-    const char *data = NULL;
-    int len = 0;
-    char *body = NULL;
-    size_t body_len = 0;
-
-    if (!g_idstr_assign || out_idstr == NULL) return;
-    if (!read_out_idstr(out_idstr, &data, &len)) return;
     __try {
-        body = sh_map_settings_on_save(data, (size_t)len, &body_len);
+        spec.settings.op = sh_map_settings_save_part(&settings_part, &settings_len, &settings_written);
+        spec.settings.value = settings_part;
+        spec.settings.value_len = settings_len;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        body = NULL;
+        spec.settings.op = SH_CARRIER_PART_KEEP;
+        settings_written = 0;
         backend_log("SETTINGS: save FAULTED; the save carries the settings rows it had");
     }
-    if (body == NULL) return;
-    if (!replace_out_idstr(out_idstr, body, body_len))
-        backend_log("SETTINGS: the saved map could not be written back; its settings are not in "
-                    "this save");
-    HeapFree(GetProcessHeap(), 0, body);
-}
 
-/* Put the map manifest into the map's member: one row per bundle that
- * provides a placed name, plus the rows that use their mod map-wide (modmanifest.h). */
-static void manifest_on_save(void *out_idstr)
-{
-    const char *data = NULL;
-    int len = 0;
-    char *body = NULL;
-    size_t body_len = 0;
+    spec.nav.op = sh_navmesh_save_part(&nav_part, &nav_len, &nav_sets, &nav_failed);
+    spec.nav.value = nav_part;
+    spec.nav.value_len = nav_len;
 
-    if (!g_idstr_assign || out_idstr == NULL) return;
-    if (!read_out_idstr(out_idstr, &data, &len)) return;
     __try {
-        body = sh_modmanifest_on_save(data, (size_t)len, &body_len);
+        sh_modmanifest_save_prepare(data, (size_t)len, &mm);
+        spec.mods.op = mm.op;
+        spec.mods.value = mm.part_json;
+        spec.mods.value_len = mm.part_len;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        body = NULL;
+        spec.mods.op = SH_CARRIER_PART_KEEP;
+        mm.op = SH_CARRIER_PART_KEEP;
         backend_log("MODS: save manifest FAULTED; the save carries no manifest rows");
     }
-    if (body == NULL) return;
-    if (!replace_out_idstr(out_idstr, body, body_len))
-        backend_log("MODS: the saved map could not be written back; its manifest rows are not in "
-                    "this save");
-    HeapFree(GetProcessHeap(), 0, body);
+
+    if (spec.mods.op != SH_CARRIER_PART_KEEP ||
+        spec.settings.op != SH_CARRIER_PART_KEEP ||
+        spec.nav.op != SH_CARRIER_PART_KEEP) {
+        body = sh_carrier_put_all(data, (size_t)len, &spec, &body_len, err, sizeof err);
+        if (body != NULL) {
+            if (!replace_out_idstr(out_idstr, body, body_len)) {
+                carrier_ok = 0;
+                if (!err[0]) strcpy_s(err, sizeof err, "the saved map could not be written back");
+            }
+            HeapFree(GetProcessHeap(), 0, body);
+        } else if (err[0]) {
+            carrier_ok = 0;
+        }
+    }
+
+    if (spec.settings.op != SH_CARRIER_PART_KEEP)
+        sh_map_settings_save_log(settings_written, !carrier_ok);
+    if (spec.nav.op != SH_CARRIER_PART_KEEP && nav_sets > 0) {
+        if (carrier_ok) {
+            char line[224];
+            _snprintf_s(line, sizeof line, _TRUNCATE,
+                        "NAV: the saved map CARRIES its baked navigation again -- %zu module/class "
+                        "set(s) in the snapmap-plus member, %d -> %zu bytes",
+                        nav_sets, len, body_len ? body_len : (size_t)len);
+            backend_log(line);
+        } else {
+            nav_failed = 1;
+        }
+    }
+    if (nav_failed)
+        tell_titled("Navigation", "This save does not carry the map's AI navigation. "
+                    "Save again to retry.");
+    sh_modmanifest_save_finish(&mm, (size_t)len, body_len ? body_len : (size_t)len,
+                               carrier_ok, err);
+
+    free(settings_part);
+    if (nav_part) HeapFree(GetProcessHeap(), 0, nav_part);
 }
 
 /* Serialize, then embed the Snapmap+ payloads into the output; returns the native bool result on every path. */
@@ -2136,12 +2153,9 @@ static unsigned char sh_ser_detour(void *map, void *out_idstr, unsigned char com
 
     if (!rc) return rc;
 
-    /* Each puts its part into the one "snapmap-plus" member appended last at the root (map_carrier.h);
-     * nothing to carry leaves the engine's bytes as they are. */
-    settings_on_save(out_idstr);
-    /* Restore retained navigation so ordinary saves preserve it. */
-    nav_embed_on_save(out_idstr);
-    manifest_on_save(out_idstr);
+    /* Put settings, navigation and mod manifest into the one "snapmap-plus" member in one pass
+     * (map_carrier.h); nothing to carry leaves the engine's bytes as they are. */
+    carrier_on_save(out_idstr);
     /* A save of a rawmap-opened map makes it a saved map of its own, with the edit's id and name. */
     open_identity_set(NULL);
     {

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "../src/backend/imgpreview.c"
+#include "../src/backend/raw_deflate.h"
 #include "../src/backend/asset_inspect.h"
 #include "../src/backend/vt_channel.h"
 #define PSAPI_VERSION 2

@@ -13,7 +13,7 @@ in the snaphak-re findings system.
 | Component | Responsibility | Start reading |
 |---|---|---|
 | Backend | Bootstrap, hooks, editor operations, built-in vanilla repairs and installed-resource access. | `src/backend/dllmain.c` |
-| Shared interface | Matched DLL contract (43 extension slots, `0x3C0`-byte vtable), callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
+| Shared interface | Matched DLL contract (64 live slots, `0x200`-byte compacted vtable), callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
 | Frontend | Companion window, messages, editor views, 7-stage Asset Workbench and Settings modal. | [WebView UI](webview-ui.md) |
 | Scripting & SDK | Sandboxed Lua 5.4 runtime (380-call / 21-module Engine API, 14 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
 | Fault shield | Selected engine-fault recovery and local crash evidence. | `src/fault_shield/fault_shield.c` |
@@ -169,12 +169,12 @@ does not read (not an object, a format this version does not read, a part of
 the wrong type, two members) is logged as refused, read as absent and still
 removed, and the map loads. One `CARRIER: map read:` line names the parts a map carries.
 
-Save: after the engine serializes (`sh_ser_detour`, and the rawmap export), the
-settings, navigation and manifest steps each put their part with
-`sh_carrier_put`; the member is written compact and last at the root, with its
-parts in the order mods, settings, nav. No step writes a variable or touches
-`variables.allocCount`. A map with nothing to carry has no member and saves as
-exactly the engine's bytes.
+Save: after the engine serializes (`sh_ser_detour`, and the rawmap export),
+`carrier_on_save` prepares the settings, navigation and manifest parts and writes
+them in one `sh_carrier_put_all` pass and one `idStr` assignment; the member is
+written compact and last at the root, with its parts in the order mods, settings,
+nav. No step writes a variable or touches `variables.allocCount`. A map with
+nothing to carry has no member and saves as exactly the engine's bytes.
 
 The installer preflights recognized earlier mods, maps and prefabs and asks once before applying
 the changes. A temporary transaction supports resuming an interrupted conversion. A native DOOM save
@@ -335,37 +335,32 @@ distinct size/type variants, avoiding eviction while maps or undo records may
 still reference them. Save files contain the dimension-bearing module identity;
 players need Snapmap+ to reconstruct its resources. Vanilla loading is unsupported.
 
-The shared object uses an append-only vtable. Its original 77-slot prefix is
-retained, with extensions through `+0x3B8` (ext 42); the current table occupies `0x3C0`
-bytes. The File menu's rawmap surface is `rawmap_status` (`+0x328`),
-`rawmap_configure` (`+0x330`) and `rawmap_load_now` (`+0x338`). The extensions after it
-are `navmesh_view` (`+0x340`), `run_on_main` (`+0x348`), `delete_entities`
-(`+0x350`), `prefab_grab_status` (`+0x358`), `module_prefab` (`+0x360`, the
-Blueprint module-prefab state, save, place, status and module-check operations),
-`timeline_tile` (`+0x368`, the Timeline palette tile's status) and `budget`
-(`+0x370`, the editor budget table and usage for the Prefabs tab's Limits
-section, built on the game thread after each palette build by
-`budget_table.c`), `mods` (`+0x378`, the Mods tab's document and actions,
-`modui.c`, run on the game thread through `run_on_main`) and `prefab_watch`
-(`+0x380`, the Prefabs tab's guarded reads: the Blueprint module selection that
-gates Create, the Load / Place held in the 3D view, and the game thread's last
-paste decision, from `iface_engine.c`, `apply_engine.c` and `module_prefab.c`), then
-`features_off` (`+0x388`, the one line naming the features that are off this session,
-from `feature_health.c`), `preview_failure` (`+0x390`, why the latest image preview
-failed, `preview.c`), `sound_refusal` (`+0x398`, why the latest sound audition was
-refused, `soundpreview.c`), `free_text` (`+0x3A0`, bound by
-`sh_iface_create` itself), `settings` (`+0x3A8`, ext 40, the Settings modal's editor
-and map setting descriptors and commits, backed by `editor_settings.c` and
-`typed_inspector.js`), `assets` (`+0x3B0`, ext 41, the Asset Workbench dispatcher in
-`asset_inspect.c` across all stage backends `asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c`
-plus single-asset and folder-batch export in `asset_export.c`), and `sound_params`
-(`+0x3B8`, ext 42, live volume and pitch parameters for in-game audio audition). The retired
-timeline-inherit normaliser at `+0x298` stays in the table and returns 1. The backend writes a marker and the table's size into the object's
-first reserved cell (`+0x08`); older backends left it zero and had `0x350`
-bytes. Check `SH_IFACE_HAS_SLOT` before calling any slot at or past `+0x350`,
-so a frontend never reads past an older backend's table.
-Static assertions pin the layout. Do not insert, reorder or repurpose
-existing slots. Add new capability slots at the end and update both DLLs.
+The shared object uses a compacted 64-slot vtable (`+0x000..+0x1F8`, total size
+`0x200` bytes); both DLLs always build and ship together from the same header.
+Key capability slots include the File menu's rawmap surface (`rawmap_status`,
+`rawmap_configure`, `rawmap_load_now`), `navmesh_view`, `run_on_main`,
+`delete_entities`, `prefab_grab_status`, `module_prefab` (the Blueprint
+module-prefab state, save, place, status and module-check operations), `budget`
+(the editor budget table and usage for the Prefabs tab's Limits section, built
+on the game thread after each palette build by `budget_table.c`), `mods` (the
+Mods tab's document and actions, `modui.c`, run on the game thread through
+`run_on_main`), `prefab_watch` (the Prefabs tab's guarded reads: the Blueprint
+module selection that gates Create, the Load / Place held in the 3D view, and
+the game thread's last paste decision, from `iface_engine.c`, `apply_engine.c`
+and `module_prefab.c`), `features_off` (the one line naming the features that
+are off this session, from `feature_health.c`), `preview_failure` (why the
+latest image preview failed, `preview.c`), `sound_refusal` (why the latest sound
+audition was refused, `soundpreview.c`), `free_text` (bound by `sh_iface_create`
+itself), `settings` (the Settings modal's editor and map setting descriptors and
+commits, backed by `editor_settings.c` and `typed_inspector.js`), `assets` (the
+Asset Workbench dispatcher in `asset_inspect.c` across all stage backends
+`asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c` plus
+single-asset and folder-batch export in `asset_export.c`), and `sound_params`
+(live volume and pitch parameters for in-game audio audition). The backend
+writes `SH_IFACE_VTBL_MARK` (`"SHV2"`) and the exact table size (`sizeof(sh_iface_vtbl)`)
+into the object's first reserved cell (`+0x08`). `SH_IFACE_HAS_SLOT` requires an
+exact size match under that marker, so a mismatched DLL pair refuses every call.
+Static assertions pin the layout; update both DLLs together when changing slots.
 
 Text crosses the interface as owned strings, never in a buffer the caller sized:
 every slot that hands text or bytes to the window returns it, or stores it in
@@ -1306,13 +1301,11 @@ copy-of-stock mod uploads only its authored and edited files. An install keeps
 every file of the folder it installs, a copy of a game file included (the
 builder decides what is a borrow; nothing is dropped at install), and the
 folder's own copy answers when the player's game lacks those bytes. `modstock.c` answers them from the player's own
-install, read-only: it parses `base\snap_gameresources.pindex` and
-`base\gameresources.pindex` once, on the first question (about 171,000 rows
-with bytes, 20 MB held, 125 ms on build 13954591; an empty `mods\` never loads
-it), reads a row's slice from `.resources` or `.patch` with one positional
-read, inflates the engine's sync-flush raw DEFLATE (`raw_deflate.c`), and
-falls back to loose files under `base\` and the install root (a `.pages`
-virtual texture). It reads the archives directly rather than through the
+install, read-only, over the shared `archive_index.c` module: `archive_index.c` parses
+`base\snap_gameresources.pindex` and `base\gameresources.pindex` once on the first question (shared with
+`imgpreview.c` along with one `HANDLE` pool per container), reads a row's slice from `.resources` or `.patch` with one
+positional read, inflates the engine's sync-flush raw DEFLATE (`raw_deflate.c`), and `modstock.c` falls back to loose
+files under `base\` and the install root (a `.pages` virtual texture). It reads the archives directly rather than through the
 engine provider because SnapMap's provider does not see campaign-only
 content in `gameresources`, which is what the boss packs copy. Identity is
 size first: the builder hashes only entries whose decoded size equals the
@@ -1548,8 +1541,9 @@ every bank whose name holds `_sp`; on build 13954591 that is
 `doom_weapon_sp.bnk`, the only bank filing 4 of the game's 7,649 events (the
 plasma fly-by and whiz-by among them). `modbankinfo.c` reads the game's
 `base\sound\soundbanks\pc\soundbanksinfo.xml` once, on the first question,
-and answers which skipped bank a sound decl's event needs (its name, else
-`play_` plus its last path component). The builder lists those banks as the
+answers which skipped bank a sound decl's event needs (its name, else
+`play_` plus its last path component), and supplies the same event-to-bank
+catalog to `imgpreview.c` so the XML is never parsed twice. The builder lists those banks as the
 product block's registries `"banks"` (the game's builds and the store
 tool's conversion alike), each checked against the game's index. At
 the map pass `modsound.c` loads each bank a declared bundle needs, once per
@@ -6301,13 +6295,14 @@ is why a file larger than one request goes in parts.
 ## Asset Workbench and export
 
 The Assets tab (`assets_workbench.js` and `asset_stage_*.js`) talks to the backend
-through the `+0x3B0` (`assets`, ext 41) interface slot (`asset_inspect.c`) and the
-`+0x3B8` (`sound_params`, ext 42) slot on frontend worker threads without blocking
+through the `+0x1F0` (`assets`) interface slot (`asset_inspect.c`) and the
+`+0x1F8` (`sound_params`) slot on frontend worker threads without blocking
 the game thread. Eight statically registered stage backends (`asset_stage_core.c`,
 `asset_stage_material.c`, `asset_stage_model.c`, `asset_stage_audio.c`,
 `asset_stage_fx.c`, `asset_stage_env.c`, `asset_stage_media.c`,
-`asset_stage_gameplay.c`) inspect installed SnapMap and Campaign archives (`.pindex` /
-`.resources` / `.patch`, `soundbanksinfo.xml`, loose `base\video`), decode BC1/3/4/5/6H/7
+`asset_stage_gameplay.c`) inspect installed SnapMap and Campaign archives through the
+shared `archive_index.c` (`.pindex` / `.resources` / `.patch`) and `modbankinfo.c`
+(`soundbanksinfo.xml`) plus loose `base\video`, decode BC1/3/4/5/6H/7
 and RGBA/L8A8 images (`bcn.c`, `imgpreview.c`) and Mega2 / `.pages` v3 virtual textures
 (`megapreview.c`), decode Bink video frames, `idf*` fonts, SWF movies, and cooked meshes
 with blend shapes and collision polygons, and share those decoders with `asset_export.c`

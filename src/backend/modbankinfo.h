@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <wchar.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,9 +18,19 @@ extern "C" {
 #define SH_MBI_BANKS_MAX  64     /* distinct bank leaves the index holds */
 #define SH_MBI_INFO_PATH  "base\\sound\\soundbanks\\pc\\soundbanksinfo.xml"
 
-/* The install folder (the one holding base\), UTF-8. NULL or "" restores the
- * default, the host executable's folder. Drops a loaded index. */
+/* The install folder (the one holding base\), UTF-8 or wide. NULL or "" restores the
+ * default, the host executable's folder. sh_mbi_set_install always drops a loaded index;
+ * sh_mbi_set_install_w is a no-op when already configured to the same folder. */
 void sh_mbi_set_install(const char *doom_root);
+void sh_mbi_set_install_w(const wchar_t *doom_root);
+
+/* Visit every distinct event in soundbanksinfo.xml in case-insensitive sorted order.
+ * `name` is the event's original spelling; `bank` is its preferred bank ShortName (a specific
+ * bank over "doom_initial" when multiple banks contain the event). Returns 1 if ready, 0 if not. */
+int sh_mbi_for_each_event(void (*fn)(void *ctx, const char *name, const char *bank), void *ctx);
+
+/* Byte size of the last soundbanksinfo.xml read from disk (0 for sh_mbi_load_text). */
+size_t sh_mbi_source_bytes(void);
 
 /* Replaces the index with a parse of `xml`. Returns 1 when it parsed (at least one SoundBank with a Path),
  * 0 when not (the index is then unavailable with a cause), -1 out of memory. */

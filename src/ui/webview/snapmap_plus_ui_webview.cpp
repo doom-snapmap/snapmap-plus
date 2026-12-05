@@ -710,7 +710,7 @@ static void ui_apply_save()
         } else g_save_result = r == 0 ? 0 : -2;
     } __except (EXCEPTION_EXECUTE_HANDLER) { g_save_result = -2; }
 }
-/* Window deletion runs DOOM's own Delete Selection through one backend call (ext 29); a backend without
+/* Window deletion runs DOOM's own Delete Selection through one backend call (delete_entities); a backend without
  * that slot refuses. Runs on the main thread inside ui_main_edits. */
 static void ui_apply_deletes()
 {
@@ -904,7 +904,7 @@ static int ui_hovered_id_seh()
     __try { return g_iface->vtbl->hovered_id(g_iface); }
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
-/* The Prefabs tab's watch (+0x380): the Blueprint module selection, what is held and the last
+/* The Prefabs tab's watch (prefab_watch): the Blueprint module selection, what is held and the last
  * paste decision. A backend without the slot reads as unknown (modules_selected -1, nothing held). */
 static int ui_prefab_watch_seh(sh_prefab_watch *w)
 {
@@ -1741,7 +1741,7 @@ static void ui_apply_delete_folder()
     ui_strip_trailing_sep(dir);
     g_delete_folder_result = RemoveDirectoryW(ui_wpath(dir.c_str()).c_str()) ? 1 : 0;
 }
-/* Run enum_inherits (+0x278) or enum_valid_classes (+0x270): the packed list, owned by the slot.
+/* Run enum_inherits or enum_valid_classes: the packed list, owned by the slot.
  * SEH-guarded, no C++ objects. */
 static char *ui_run_enum(int classes, const char *inherit)
 {
@@ -1905,7 +1905,7 @@ static void ui_send_desc(const char *inherit, const char *classname)
     g_webview->PostWebMessageAsJson(json.c_str());
 }
 
-/* The File menu's rawmap I/O, the only caller of the +0x328/+0x330 slots; paths cross as UTF-8. The picker runs
+/* The File menu's rawmap I/O (rawmap_status/rawmap_configure); paths cross as UTF-8. The picker runs
  * on its own thread because a modal Show() in the message dispatch would stop polling and the queued-work drain;
  * the result returns by pending flag, so every backend call stays on the UI thread. */
 
@@ -2115,7 +2115,7 @@ static void ui_pick_keep_folder(int kind, const std::wstring &picked)
 {
     const char *key = sh_rawmap_picker::folder_config_key(kind);
     std::wstring folder = sh_rawmap_picker::folder_of(picked);
-    if (!key || folder.empty() || !g_iface || !g_iface->vtbl || !g_iface->vtbl->config_set_json) return;
+    if (!key || folder.empty() || !SH_IFACE_HAS_SLOT(g_iface, config_set_json)) return;
     std::string value = sh_rawmap_picker::folder_to_config(folder);
     int r = g_iface->vtbl->config_set_json(g_iface, key, value.c_str());
     if (r == SH_CONFIG_SET_REJECTED) {
@@ -2353,7 +2353,7 @@ static void ui_send_asset_list(int kind)
 
 /* Asset Workbench requests (assetRequest -> assetResult). Decl text and stage actions read and decode installed
  * archive records, which can take a moment, so one worker thread runs them in arrival order and the think loop
- * posts each answer. The ext 41 slot touches no engine state. At most ASSET_QUEUE_MAX wait; a newer request
+ * posts each answer. The assets slot touches no engine state. At most ASSET_QUEUE_MAX wait; a newer request
  * supersedes the oldest waiting one, which is answered at once. */
 struct UiAssetJob {
     int id = 0, op = 0, kind = 0;
@@ -2485,7 +2485,7 @@ static void ui_asset_finish()
 }
 
 /* Asset export (exportAsset / exportAssetFolder -> exportAssetStarted, exportAssetProgress, exportAssetResult). One
- * worker at a time, on its own 8 MB stack: it asks the ext 41 slot for the file name the export writes (the plan),
+ * worker at a time, on its own 8 MB stack: it asks the assets slot for the file name the export writes (the plan),
  * opens the Save dialog (one file) or the folder picker (OBJ + MTL, channels, every variant, folders) in its own
  * apartment, then runs the export -- a folder in slices of SH_EXPORT_FOLDER_SLICE names, so progress reaches the page
  * between slices. Its messages queue here and the think loop posts them, keeping the chosen folder for the next open
@@ -2805,7 +2805,7 @@ static void ui_export_finish()
     msgs.swap(g_export_msgs);
     ReleaseSRWLockExclusive(&g_export_lock);
     for (const UiExportMsg &m : msgs) {
-        if (!m.keep_dir.empty() && g_iface && g_iface->vtbl && g_iface->vtbl->config_set_json) {
+        if (!m.keep_dir.empty() && SH_IFACE_HAS_SLOT(g_iface, config_set_json)) {
             const char *key = sh_rawmap_picker::folder_config_key(sh_rawmap_picker::KIND_ASSET_EXPORT);
             std::string value = sh_rawmap_picker::folder_to_config(m.keep_dir);
             if (g_iface->vtbl->config_set_json(g_iface, key, value.c_str()) == SH_CONFIG_SET_REJECTED)
@@ -2931,7 +2931,7 @@ static void ui_post_window_state(HWND hwnd)
         : L"{\"kind\":\"windowState\",\"maximized\":false}");
 }
 
-/* The two append-only config slots transport canonical JSON fragments, whole. */
+/* The two config slots transport canonical JSON fragments, whole. */
 static int ui_config_get_json(const std::string &key, std::string &value,
                                unsigned int *out_flags)
 {
@@ -2939,7 +2939,7 @@ static int ui_config_get_json(const std::string &key, std::string &value,
     char *json = nullptr;
     value.clear();
     if (out_flags) *out_flags = 0;
-    if (key.empty() || !g_iface || !g_iface->vtbl || !g_iface->vtbl->config_get_json)
+    if (key.empty() || g_pair_mismatch || !SH_IFACE_HAS_SLOT(g_iface, config_get_json))
         return -1;
     int got = g_iface->vtbl->config_get_json(g_iface, key.c_str(), &json, &flags);
     if (out_flags) *out_flags = flags;
@@ -4282,8 +4282,7 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
                 ui_post_config_value(key);
             } else {
                 int result = SH_CONFIG_SET_REJECTED;
-                if (fields_valid && g_iface && g_iface->vtbl &&
-                    g_iface->vtbl->config_set_json) {
+                if (fields_valid && SH_IFACE_HAS_SLOT(g_iface, config_set_json)) {
                     result = g_iface->vtbl->config_set_json(
                         g_iface, key.c_str(), value.c_str());
                 }

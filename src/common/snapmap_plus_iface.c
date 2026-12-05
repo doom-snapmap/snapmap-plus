@@ -136,19 +136,19 @@ static void iface_free_text(sh_iface *self, void *text)
     sh_iface_text_free(text);
 }
 
-/* The shared vtable: registry, drain and free_text slots bind here; config and engine slots bind separately and
+/* The shared vtable: registry and free_text slots bind here; config and engine slots bind separately and
  * optional ones may stay null. */
 static sh_iface_vtbl g_iface_vtbl_live = {
-    .register_cmd     = iface_register_cmd,     /* +0x188 */
-    .free_text        = iface_free_text,        /* +0x3a0 */
+    .register_cmd     = iface_register_cmd,
+    .free_text        = iface_free_text,
 };
 
 /* Config is available before engine installation, so its cells bind separately from the engine slots. */
 void sh_iface_bind_config_slots(const sh_iface_config_slots *slots)
 {
     if (!slots) return;
-    g_iface_vtbl_live.config_get_json = slots->config_get_json; /* +0x2B0 */
-    g_iface_vtbl_live.config_set_json = slots->config_set_json; /* +0x2B8 */
+    g_iface_vtbl_live.config_get_json = slots->config_get_json;
+    g_iface_vtbl_live.config_set_json = slots->config_set_json;
 }
 
 /* Copy engine callbacks into the shared vtable without linking this module
@@ -156,80 +156,70 @@ void sh_iface_bind_config_slots(const sh_iface_config_slots *slots)
 void sh_iface_bind_engine_slots(const sh_iface_engine_slots *s)
 {
     if (!s) return;
-    g_iface_vtbl_live.set_editor_vec3   = s->set_editor_vec3;    /* +0x00  (camera) */
-    g_iface_vtbl_live.get_editor_vec3   = s->get_editor_vec3;    /* +0x08  (camera) */
-    g_iface_vtbl_live.entity_count      = s->entity_count;       /* +0x10  */
-    g_iface_vtbl_live.id_to_string      = s->id_to_string;       /* +0x18  */
-    g_iface_vtbl_live.is_valid_id       = s->is_valid_id;        /* +0x28  */
-    g_iface_vtbl_live.editor_ready_poll = s->editor_ready_poll;  /* +0x88  (window gate) */
-    g_iface_vtbl_live.get_classname_copy= s->get_classname_copy; /* +0x48  */
-    g_iface_vtbl_live.get_inherit_copy  = s->get_inherit_copy;   /* +0x50  */
-    g_iface_vtbl_live.add_to_selection  = s->add_to_selection;   /* +0x138 */
-    g_iface_vtbl_live.clear_selection   = s->clear_selection;    /* +0x148 */
-    g_iface_vtbl_live.get_selection     = s->get_selection;      /* +0x150 */
-    g_iface_vtbl_live.hovered_id        = s->hovered_id;         /* +0x198 */
-    g_iface_vtbl_live.is_entity_mode    = s->is_entity_mode;     /* +0x1c0 (Create-New-Timeline gate) */
-    g_iface_vtbl_live.toast             = s->toast;              /* +0x1b8 */
+    g_iface_vtbl_live.set_editor_vec3          = s->set_editor_vec3;
+    g_iface_vtbl_live.get_editor_vec3          = s->get_editor_vec3;
+    g_iface_vtbl_live.entity_count             = s->entity_count;
+    g_iface_vtbl_live.id_to_string             = s->id_to_string;
+    g_iface_vtbl_live.is_valid_id              = s->is_valid_id;
+    g_iface_vtbl_live.editor_ready_poll        = s->editor_ready_poll;
+    g_iface_vtbl_live.get_classname_copy       = s->get_classname_copy;
+    g_iface_vtbl_live.get_inherit_copy         = s->get_inherit_copy;
+    g_iface_vtbl_live.add_to_selection         = s->add_to_selection;
+    g_iface_vtbl_live.clear_selection          = s->clear_selection;
+    g_iface_vtbl_live.get_selection            = s->get_selection;
+    g_iface_vtbl_live.hovered_id               = s->hovered_id;
+    g_iface_vtbl_live.is_entity_mode           = s->is_entity_mode;
+    g_iface_vtbl_live.toast                    = s->toast;
 
-    g_iface_vtbl_live.serialize_entity  = s->serialize_entity;   /* +0xc8 */
-    g_iface_vtbl_live.apply_edit        = s->apply_edit;         /* +0xd0 */
-    g_iface_vtbl_live.read_prefab       = s->read_prefab;        /* +0xb8 */
+    g_iface_vtbl_live.serialize_entity         = s->serialize_entity;
+    g_iface_vtbl_live.apply_edit               = s->apply_edit;
+    g_iface_vtbl_live.read_prefab              = s->read_prefab;
 
-    g_iface_vtbl_live.get_declsource_copy    = s->get_declsource_copy;    /* +0x30  */
-    g_iface_vtbl_live.rebuild_set_declsource = s->rebuild_set_declsource; /* +0x40  */
-    g_iface_vtbl_live.get_displayname        = s->get_displayname;        /* +0x58  */
-    g_iface_vtbl_live.set_classname          = s->set_classname;          /* +0x78  */
-    g_iface_vtbl_live.set_inherit            = s->set_inherit;            /* +0x80  */
-    g_iface_vtbl_live.set_entity_0x170       = s->set_displayname;        /* +0x128 */
-    g_iface_vtbl_live.serialize_selection    = s->serialize_selection;    /* +0xb0  */
-    g_iface_vtbl_live.resolve_prefab_path    = s->resolve_prefab_path;    /* +0xc0  */
+    g_iface_vtbl_live.get_declsource_copy      = s->get_declsource_copy;
+    g_iface_vtbl_live.rebuild_set_declsource   = s->rebuild_set_declsource;
+    g_iface_vtbl_live.get_displayname          = s->get_displayname;
+    g_iface_vtbl_live.set_classname            = s->set_classname;
+    g_iface_vtbl_live.set_inherit              = s->set_inherit;
+    g_iface_vtbl_live.set_entity_0x170         = s->set_displayname;
+    g_iface_vtbl_live.serialize_selection      = s->serialize_selection;
+    g_iface_vtbl_live.resolve_prefab_path      = s->resolve_prefab_path;
 
-    g_iface_vtbl_live.enum_decls_of_resclass = s->enum_decls_of_resclass; /* +0x110 */
+    g_iface_vtbl_live.enum_decls_of_resclass   = s->enum_decls_of_resclass;
+    g_iface_vtbl_live.apply_class_inherit      = s->apply_class_inherit;
+    g_iface_vtbl_live.enum_valid_classes       = s->enum_valid_classes;
+    g_iface_vtbl_live.enum_inherits            = s->enum_inherits;
+    g_iface_vtbl_live.id_dev_layer_hidden      = s->id_dev_layer_hidden;
+    g_iface_vtbl_live.apply_sync               = s->apply_sync;
+    g_iface_vtbl_live.push_to_stack            = s->push_to_stack;
+    g_iface_vtbl_live.clear_stack              = s->clear_stack;
+    g_iface_vtbl_live.manipulation_in_progress = s->manipulation_in_progress;
 
-    g_iface_vtbl_live.apply_class_inherit    = s->apply_class_inherit;    /* +0x268 */
-
-    g_iface_vtbl_live.enum_valid_classes     = s->enum_valid_classes;     /* +0x270 */
-
-    g_iface_vtbl_live.enum_inherits          = s->enum_inherits;          /* +0x278 */
-
-    g_iface_vtbl_live.id_dev_layer_hidden    = s->id_dev_layer_hidden;    /* +0x280 */
-
-
-    g_iface_vtbl_live.apply_sync             = s->apply_sync;             /* +0x290 */
-
-
-    g_iface_vtbl_live.push_to_stack          = s->push_to_stack;          /* +0x2A0 */
-
-    g_iface_vtbl_live.clear_stack            = s->clear_stack;            /* +0x2A8 */
-    g_iface_vtbl_live.manipulation_in_progress = s->manipulation_in_progress; /* +0x2C0 */
-
-    g_iface_vtbl_live.get_preview             = s->get_preview;             /* +0x2D0 */
-    g_iface_vtbl_live.request_preview         = s->request_preview;         /* +0x2D8 */
-    g_iface_vtbl_live.list_assets             = s->list_assets;             /* +0x2E8 */
-    g_iface_vtbl_live.material_rect           = s->material_rect;           /* +0x2F0 */
-    g_iface_vtbl_live.sound_preview           = s->sound_preview;           /* +0x2F8 */
-    g_iface_vtbl_live.sound_session           = s->sound_session;           /* +0x300 */
-    g_iface_vtbl_live.request_prefab_mesh     = s->request_prefab_mesh;     /* +0x310 */
-    g_iface_vtbl_live.get_prefab_mesh         = s->get_prefab_mesh;         /* +0x318 */
-    g_iface_vtbl_live.resolve_prefab_defaults = s->resolve_prefab_defaults; /* +0x320 */
-    /* the File menu's rawmap load/save file surface. */
-    g_iface_vtbl_live.rawmap_status           = s->rawmap_status;           /* +0x328 */
-    g_iface_vtbl_live.rawmap_configure        = s->rawmap_configure;        /* +0x330 */
-    g_iface_vtbl_live.rawmap_load_now         = s->rawmap_load_now;         /* +0x338 */
-    g_iface_vtbl_live.navmesh_view            = s->navmesh_view;            /* +0x340 */
-    g_iface_vtbl_live.run_on_main             = s->run_on_main;             /* +0x348 */
-    g_iface_vtbl_live.delete_entities         = s->delete_entities;         /* +0x350 */
-    g_iface_vtbl_live.prefab_grab_status      = s->prefab_grab_status;      /* +0x358 */
-    g_iface_vtbl_live.module_prefab           = s->module_prefab;           /* +0x360 */
-    g_iface_vtbl_live.budget                  = s->budget;                  /* +0x370 */
-    g_iface_vtbl_live.mods                    = s->mods;                    /* +0x378 */
-    g_iface_vtbl_live.prefab_watch            = s->prefab_watch;            /* +0x380 */
-    g_iface_vtbl_live.features_off            = s->features_off;            /* +0x388 */
-    g_iface_vtbl_live.preview_failure         = s->preview_failure;         /* +0x390 */
-    g_iface_vtbl_live.sound_refusal           = s->sound_refusal;           /* +0x398 */
-    g_iface_vtbl_live.settings                = s->settings;                /* +0x3A8 */
-    g_iface_vtbl_live.assets                  = s->assets;                  /* +0x3B0 */
-    g_iface_vtbl_live.sound_params            = s->sound_params;            /* +0x3B8 */
+    g_iface_vtbl_live.get_preview              = s->get_preview;
+    g_iface_vtbl_live.request_preview          = s->request_preview;
+    g_iface_vtbl_live.list_assets              = s->list_assets;
+    g_iface_vtbl_live.material_rect            = s->material_rect;
+    g_iface_vtbl_live.sound_preview            = s->sound_preview;
+    g_iface_vtbl_live.sound_session            = s->sound_session;
+    g_iface_vtbl_live.request_prefab_mesh      = s->request_prefab_mesh;
+    g_iface_vtbl_live.get_prefab_mesh          = s->get_prefab_mesh;
+    g_iface_vtbl_live.resolve_prefab_defaults  = s->resolve_prefab_defaults;
+    g_iface_vtbl_live.rawmap_status            = s->rawmap_status;
+    g_iface_vtbl_live.rawmap_configure         = s->rawmap_configure;
+    g_iface_vtbl_live.rawmap_load_now          = s->rawmap_load_now;
+    g_iface_vtbl_live.navmesh_view             = s->navmesh_view;
+    g_iface_vtbl_live.run_on_main              = s->run_on_main;
+    g_iface_vtbl_live.delete_entities          = s->delete_entities;
+    g_iface_vtbl_live.prefab_grab_status       = s->prefab_grab_status;
+    g_iface_vtbl_live.module_prefab            = s->module_prefab;
+    g_iface_vtbl_live.budget                   = s->budget;
+    g_iface_vtbl_live.mods                     = s->mods;
+    g_iface_vtbl_live.prefab_watch             = s->prefab_watch;
+    g_iface_vtbl_live.features_off             = s->features_off;
+    g_iface_vtbl_live.preview_failure          = s->preview_failure;
+    g_iface_vtbl_live.sound_refusal            = s->sound_refusal;
+    g_iface_vtbl_live.settings                 = s->settings;
+    g_iface_vtbl_live.assets                   = s->assets;
+    g_iface_vtbl_live.sound_params             = s->sound_params;
 }
 
 /* Allocate the fixed object and private subobject with an empty registry/queue. */

@@ -1545,36 +1545,36 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     /* Bind callbacks even when some engine dependencies are unavailable. */
     sh_iface_engine_slots slots;
     memset(&slots, 0, sizeof slots);
-    slots.set_editor_vec3    = slot_set_editor_vec3;          /* +0x00  (camera) */
-    slots.get_editor_vec3    = slot_get_editor_vec3;          /* +0x08  (camera) */
+    slots.set_editor_vec3    = slot_set_editor_vec3;
+    slots.get_editor_vec3    = slot_get_editor_vec3;
     slots.entity_count       = slot_entity_count;
     slots.id_to_string       = slot_id_to_string;
     slots.is_valid_id        = slot_is_valid_id;
-    slots.editor_ready_poll  = slot_editor_ready;            /* +0x88  (window gate) */
+    slots.editor_ready_poll  = slot_editor_ready;
     slots.get_classname_copy = slot_get_classname;
     slots.get_inherit_copy   = slot_get_inherit;
     slots.add_to_selection   = slot_add_to_selection;
     slots.clear_selection    = slot_clear_selection;
     slots.get_selection      = slot_get_selection;
     slots.hovered_id         = slot_hovered_id;
-    slots.is_entity_mode     = slot_is_entity_mode;          /* +0x1c0 (Create-New-Timeline gate / button gray-out) */
+    slots.is_entity_mode     = slot_is_entity_mode;
     slots.toast              = slot_toast;
 
-    slots.get_declsource_copy    = slot_get_declsource;       /* +0x30  */
-    slots.rebuild_set_declsource = slot_rebuild_declsource;   /* +0x40  */
-    slots.get_displayname        = slot_get_displayname;      /* +0x58  */
-    slots.set_classname          = slot_set_classname;        /* +0x78  */
-    slots.set_inherit            = slot_set_inherit;          /* +0x80  */
-    slots.set_displayname        = slot_set_displayname;      /* +0x128 */
-    slots.resolve_prefab_path    = slot_resolve_prefab_path;  /* +0xc0  */
+    slots.get_declsource_copy    = slot_get_declsource;
+    slots.rebuild_set_declsource = slot_rebuild_declsource;
+    slots.get_displayname        = slot_get_displayname;
+    slots.set_classname          = slot_set_classname;
+    slots.set_inherit            = slot_set_inherit;
+    slots.set_displayname        = slot_set_displayname;
+    slots.resolve_prefab_path    = slot_resolve_prefab_path;
     /* Deletion runs DOOM's Delete Selection; product selection writes wait
      * while its commit is pending. */
     sh_editor_delete_install(results, n, module_base, g_editor, manipulation_in_progress);
-    slots.delete_entities        = slot_delete_entities;      /* +0x350 ext 29 */
-    slots.prefab_grab_status     = slot_prefab_grab_status;   /* +0x358 ext 30 */
-    slots.module_prefab          = sh_module_prefab_slot;     /* +0x360 ext 31 */
-    slots.budget                 = sh_budget_table_slot;      /* +0x370 ext 33 */
-    slots.prefab_watch           = slot_prefab_watch;         /* +0x380 ext 35 */
+    slots.delete_entities        = slot_delete_entities;
+    slots.prefab_grab_status     = slot_prefab_grab_status;
+    slots.module_prefab          = sh_module_prefab_slot;
+    slots.budget                 = sh_budget_table_slot;
+    slots.prefab_watch           = slot_prefab_watch;
     {
         /* The Mods tab: the store, the serving index and the open map's names. */
         sh_modui_engine mods;
@@ -1601,52 +1601,46 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
         /* A refused or limited Grid Room size edit. */
         sh_grid_native_set_toast(ie_mods_toast);
     }
-    slots.mods                   = sh_modui_slot;             /* +0x378 ext 34 */
+    slots.mods                   = sh_modui_slot;
 
-    slots.enum_decls_of_resclass = slot_enum_decls_of_resclass;/* +0x110 */
-
-    slots.apply_class_inherit    = slot_apply_class_inherit;  /* +0x268 ext 0 */
-
-    slots.enum_valid_classes     = slot_enum_valid_classes;   /* +0x270 ext 1 */
-
-    slots.enum_inherits          = slot_enum_inherits;        /* +0x278 ext 2 */
-
-    slots.id_dev_layer_hidden    = slot_id_dev_layer_hidden;  /* +0x280 ext 3 */
+    slots.enum_decls_of_resclass = slot_enum_decls_of_resclass;
+    slots.apply_class_inherit    = slot_apply_class_inherit;
+    slots.enum_valid_classes     = slot_enum_valid_classes;
+    slots.enum_inherits          = slot_enum_inherits;
+    slots.id_dev_layer_hidden    = slot_id_dev_layer_hidden;
 
     /* Apply installation runs first; collect its checked callbacks into this binding. */
     sh_apply_engine_get_slots(&slots.serialize_entity, &slots.apply_edit, &slots.read_prefab,
                               &slots.apply_sync);
 
     sh_apply_engine_get_serialize_selection(&slots.serialize_selection);
-    sh_apply_engine_get_run_on_main(&slots.run_on_main);         /* +0x348 ext 28 */
+    sh_apply_engine_get_run_on_main(&slots.run_on_main);
 
-    slots.push_to_stack          = slot_push_to_stack;        /* +0x2A0 ext 7 */
+    slots.push_to_stack            = slot_push_to_stack;
+    slots.clear_stack              = slot_clear_stack;
+    slots.manipulation_in_progress = slot_manipulation_in_progress;
 
-    slots.clear_stack            = slot_clear_stack;          /* +0x2A8 ext 8 */
-
-    slots.manipulation_in_progress = slot_manipulation_in_progress;  /* +0x2C0 ext 11 */
-
-    slots.get_preview             = slot_get_preview;                /* +0x2D0 ext 13 */
-    slots.request_preview         = slot_request_preview;            /* +0x2D8 ext 14 */
-    slots.list_assets             = slot_list_assets;                /* +0x2E8 ext 16 */
-    slots.material_rect           = slot_material_rect;              /* +0x2F0 ext 17 */
-    slots.sound_preview           = slot_sound_preview;              /* +0x2F8 ext 18 */
-    slots.sound_session           = slot_sound_session;              /* +0x300 ext 19 */
-    slots.features_off            = sh_feature_health_slot;          /* +0x388 ext 36 */
-    slots.preview_failure         = slot_preview_failure;            /* +0x390 ext 37 */
-    slots.sound_refusal           = slot_sound_refusal;              /* +0x398 ext 38 */
-    slots.settings                = slot_settings;                   /* +0x3A8 ext 40 */
-    slots.assets                  = sh_assets_slot;                  /* +0x3B0 ext 41 */
-    slots.sound_params            = slot_sound_params;               /* +0x3B8 ext 42 */
-    slots.request_prefab_mesh     = slot_request_prefab_mesh;        /* +0x310 ext 21 */
-    slots.get_prefab_mesh         = slot_get_prefab_mesh;            /* +0x318 ext 22 */
-    slots.resolve_prefab_defaults = slot_resolve_prefab_defaults;    /* +0x320 ext 23 */
+    slots.get_preview             = slot_get_preview;
+    slots.request_preview         = slot_request_preview;
+    slots.list_assets             = slot_list_assets;
+    slots.material_rect           = slot_material_rect;
+    slots.sound_preview           = slot_sound_preview;
+    slots.sound_session           = slot_sound_session;
+    slots.features_off            = sh_feature_health_slot;
+    slots.preview_failure         = slot_preview_failure;
+    slots.sound_refusal           = slot_sound_refusal;
+    slots.settings                = slot_settings;
+    slots.assets                  = sh_assets_slot;
+    slots.sound_params            = slot_sound_params;
+    slots.request_prefab_mesh     = slot_request_prefab_mesh;
+    slots.get_prefab_mesh         = slot_get_prefab_mesh;
+    slots.resolve_prefab_defaults = slot_resolve_prefab_defaults;
     /* the File menu's rawmap load/save file surface. These bodies live in rawmap.c beside the path
      * state they act on and touch no engine memory, so they bind unconditionally. */
-    slots.navmesh_view            = slot_navmesh_view;               /* +0x340 ext 27 */
-    sh_rawmap_get_slots(&slots.rawmap_status,        /* +0x328 ext 24 */
-                        &slots.rawmap_configure,     /* +0x330 ext 25 */
-                        &slots.rawmap_load_now);     /* +0x338 ext 26 */
+    slots.navmesh_view            = slot_navmesh_view;
+    sh_rawmap_get_slots(&slots.rawmap_status,
+                        &slots.rawmap_configure,
+                        &slots.rawmap_load_now);
     sh_iface_bind_engine_slots(&slots);
 
     char line[200];

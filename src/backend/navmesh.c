@@ -914,6 +914,84 @@ static char *nav_embed_locked(const char *json, size_t len,
     return out;
 }
 
+/* Guarded, with the lock already held: builds the "nav" part without rewriting the map. */
+static int nav_save_part_locked(char **out_json, size_t *out_len, size_t *sets_out, int *failed)
+{
+    char *part = NULL;
+    size_t part_len = 0, sets = 0;
+    char err[SH_SMNAV_REASON_CAP] = "";
+    int op = SH_CARRIER_PART_KEEP;
+
+    *out_json = NULL;
+    *out_len = 0;
+    *sets_out = 0;
+    *failed = 0;
+    __try {
+        part = nav_part_locked(&part_len, &sets, err, sizeof err);
+        if (!part) {
+            char warn[SH_SMNAV_REASON_CAP + 96];
+            _snprintf_s(warn, sizeof warn, _TRUNCATE,
+                        "NAV: the navigation could NOT be written into this save (%s)", err);
+            backend_log(warn);
+            *failed = 1;
+        } else if (sets > 0) {
+            *out_json = part;
+            *out_len = part_len;
+            *sets_out = sets;
+            part = NULL;
+            op = SH_CARRIER_PART_SET;
+        } else {
+            op = SH_CARRIER_PART_REMOVE;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        nav_fault("the save-time re-embed");
+        *failed = 1;
+        op = SH_CARRIER_PART_KEEP;
+    }
+    if (part) HeapFree(GetProcessHeap(), 0, part);
+    return op;
+}
+
+int sh_navmesh_save_part(char **out_json, size_t *out_len, size_t *sets_out, int *failed)
+{
+    int op = SH_CARRIER_PART_KEEP;
+    size_t len = 0, sets = 0;
+    int err_flag = 0;
+    char *part = NULL;
+
+    if (out_json) *out_json = NULL;
+    if (out_len) *out_len = 0;
+    if (sets_out) *sets_out = 0;
+    if (failed) *failed = 0;
+
+    if (nav_held_count() == 0 || !nav_config_on(NAV_CONFIG_EMBED)) {
+        AcquireSRWLockShared(&g_nav_lock);
+        if (g_raw_nav && g_raw_nav_len) {
+            part = (char *)HeapAlloc(GetProcessHeap(), 0, g_raw_nav_len + 1);
+            if (part) {
+                memcpy(part, g_raw_nav, g_raw_nav_len);
+                part[g_raw_nav_len] = 0;
+                len = g_raw_nav_len;
+                op = SH_CARRIER_PART_SET;
+            }
+        }
+        ReleaseSRWLockShared(&g_nav_lock);
+        if (out_json) *out_json = part; else if (part) HeapFree(GetProcessHeap(), 0, part);
+        if (out_len) *out_len = len;
+        return op;
+    }
+
+    AcquireSRWLockExclusive(&g_nav_lock);
+    op = nav_save_part_locked(&part, &len, &sets, &err_flag);
+    ReleaseSRWLockExclusive(&g_nav_lock);
+
+    if (out_json) *out_json = part; else if (part) HeapFree(GetProcessHeap(), 0, part);
+    if (out_len) *out_len = len;
+    if (sets_out) *sets_out = sets;
+    if (failed) *failed = err_flag;
+    return op;
+}
+
 char *sh_navmesh_embed_all(const char *json, size_t len, size_t *out_len, int *failed)
 {
     char *cur;
