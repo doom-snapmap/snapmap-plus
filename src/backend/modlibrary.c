@@ -1890,8 +1890,8 @@ static int ms_in_retired(const char *folder)
     return in;
 }
 #define MS_RETIRED_SENTENCE "This folder is in the \"" SH_MS_RETIRED_PLACES "\" folder of your mods, where earlier " \
-    "versions kept the mods of downloaded maps; this version does not read it. Move it to the top of your mods folder " \
-    "and press Refresh"
+    "versions kept the mods of downloaded maps; this version does not read it. Run the Snapmap+ installer or move it " \
+    "to the top of your mods folder and press Refresh"
 
 int sh_ms_assign_salt(const char *folder, const char *from, char salt_out[SH_SALT_LEN + 1], char **cause)
 {

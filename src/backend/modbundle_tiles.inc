@@ -123,7 +123,7 @@ done:
     return ok;
 }
 
-static void mb_editor_build(mb_walk *w, const char *source, size_t size)
+void mb_editor_build(mb_walk *w, const char *source, size_t size)
 {
     mpj *doc = mb_json_parse(source, size, NULL), *editor = mpj_get(doc, "editor"), *tiles = mpj_get(editor, "tiles");
     char *cause = NULL;
@@ -140,7 +140,7 @@ static int mb_tile_hash_cmp(const void *left, const void *right)
     return strcmp((const char *)left, (const char *)right);
 }
 
-static void mb_editor_prune(const wchar_t *root, const sh_mb_bundle *b)
+void mb_editor_prune(const wchar_t *root, const sh_mb_bundle *b)
 {
     wchar_t *manifest = mb_manifest_path(root, 0), *pattern;
     WIN32_FIND_DATAW fd;

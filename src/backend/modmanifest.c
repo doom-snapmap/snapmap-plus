@@ -587,7 +587,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
     /* An earlier-shape row is refused, and so is one with a retired member: reading it without that member would
      * read another row than the one that was saved. */
     if (mm_earlier_shape(&object)) {
-        MM_ERR("the map was saved by an earlier Snapmap+; which this version does not read yet");
+        MM_ERR("This map was saved by an earlier Snapmap+; run the Snapmap+ installer to update it.");
         goto done;
     }
     if (mm_retired_member(&object)) {

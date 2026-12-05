@@ -651,7 +651,7 @@ static void test_campaign_closure(const char *tmp)
                 CHECK(rules != NULL);
             }
             mt_write(legacy, SH_MB_BUILD_MANIFEST, (const char *)text);
-            CHECK(sh_mb_load_folder(legacy, &b) && !strcmp(b.hash, hash));
+            CHECK(!sh_mb_load_folder(legacy, &b));
             sh_mb_free(&b);
             again = read_descriptor(legacy);
             CHECK(again && !strcmp(again, source));

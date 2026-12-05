@@ -480,7 +480,8 @@ static int prefab_rows_of(void *ctx, const char *prefab, size_t len, sh_modmanif
     mpj *block, *mods;
     int i, n = 0, earlier = 0;
     (void)ctx;
-    if (sh_prefab_block_find(prefab, len, &span) != 1) return 0;
+    if (sh_prefab_block_find(prefab, len, &span) != 1)
+        return sh_prefab_block_has_earlier(prefab, len) ? -2 : 0;
     block = mpj_parse(prefab + span.value_at, span.value_len);
     mods = block ? mpj_get(block, "mods") : NULL;
     for (i = 0; mods && mods->type == MPJ_ARR && i < mods->n; i++) {

@@ -584,10 +584,12 @@ char *sh_prefab_mods_view_of(const char *text, size_t len, int tail, const char 
         if (source) *source = SH_PREFAB_META_BLOCK;
         return view;
     }
-    /* A <name>.meta.json sidecar with no block is reported, never read. */
-    if (found != 1 && pm_earlier_file(path)) {
+    /* A <name>.meta.json sidecar or an earlier "snapmapPlus" block with no current block is reported, never read. */
+    if (found != 1 && (pm_earlier_file(path) ||
+                       (text && len && (tail ? sh_prefab_block_has_earlier_tail(text, len)
+                                             : sh_prefab_block_has_earlier(text, len))))) {
         if (source) *source = SH_PREFAB_META_EARLIER;
-        pm_logf("PREFABS: %s: " SH_PREFAB_EARLIER_TEXT, path);
+        pm_logf("PREFABS: %s: " SH_PREFAB_EARLIER_TEXT, path ? path : "(prefab)");
     }
     return NULL;
 }

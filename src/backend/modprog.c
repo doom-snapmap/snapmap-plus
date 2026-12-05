@@ -68,7 +68,6 @@ const float SH_MODPROG_ML_DEFAULTS[28][4] = {
     { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 },
     { 0, 0, 0, 0 }, { 4, 4, 0, 0 }, { 1, 4, 0.7f, 0.4f }, { 1, 0.07f, 0, 0 },
 };
-#define ML_DEFAULTS SH_MODPROG_ML_DEFAULTS
 /* The layered program adds nothing to the fragment stage's material uniforms. */
 static const char *const ML_BLOCK_PARMS[] = { NULL };
 static const unsigned ML_NBLOCK_PARMS = 0;
@@ -1937,19 +1936,6 @@ static uint16_t mp_half(float f)
     return (uint16_t)(sign | half);
 }
 
-static float mp_half_float(uint16_t h)
-{
-    int e = (h >> 10) & 31, m = h & 1023;
-    float v;
-    if (e == 0) v = (float)m * (1.0f / 16777216.0f);
-    else if (e == 31) { uint32_t x = 0x7f800000u | ((uint32_t)m << 13); memcpy(&v, &x, 4); }
-    else {
-        uint32_t x = (uint32_t)(e - 15 + 127) << 23 | (uint32_t)m << 13;
-        memcpy(&v, &x, 4);
-    }
-    return (h & 0x8000u) ? -v : v;
-}
-
 int sh_modprog_bimage_rgba16f(unsigned width, unsigned height, const float texel[][4], unsigned char **bytes,
                               size_t *len)
 {
@@ -2251,25 +2237,8 @@ static int mp_base_of(const char *path)
     return -1;
 }
 
-#define MP_EARLIER_PARTICLE_PREFIX "snapmapplus/eternal/"
-
-static char *mp_reprefix(const char *path, const char *old, const char *current)
-{
-    const char *name = sh_renderprog_name(path);
-    size_t n = strlen(old);
-    if (name && !_strnicmp(name, old, n))
-        return sh_textf("%.*s%s%s", (int)(name-path), path, current, name+n);
-    return NULL;
-}
-
-char *sh_modprog_pinned_path(const char *path)
-{
-    return path ? mp_reprefix(path, MP_EARLIER_PARTICLE_PREFIX, SH_MODPROG_EP_PREFIX) : NULL;
-}
-
 int sh_modprog_owns(const char *path)
 {
-    char *c;
     int r;
     if (!path) return 0;
     if (mp_parm_of(path) >= 0) return 1;
@@ -2283,10 +2252,7 @@ int sh_modprog_owns(const char *path)
         ReleaseSRWLockExclusive(&g_lock);
         return r;
     }
-    c = mp_reprefix(path, SH_MODPROG_OLD_PREFIX, SH_MODPROG_PREFIX);
-    r = mp_base_of(c ? c : path) >= 0;
-    free(c);
-    return r;
+    return mp_base_of(path) >= 0;
 }
 
 static unsigned char *mp_heap_copy(const void *p, size_t n)
@@ -2300,15 +2266,10 @@ static int mp_read_new(const char *path, unsigned char **bytes, size_t *len);
 
 int sh_modprog_read(const char *path, unsigned char **bytes, size_t *len)
 {
-    char *c;
-    int r;
     if (bytes) *bytes = NULL;
     if (len) *len = 0;
     if (!path || !bytes || !len) return SH_MB_STOCK_ABSENT;
-    c = mp_reprefix(path, SH_MODPROG_OLD_PREFIX, SH_MODPROG_PREFIX);
-    r = mp_read_new(c ? c : path, bytes, len);
-    free(c);
-    return r;
+    return mp_read_new(path, bytes, len);
 }
 
 static int mp_read_new(const char *path, unsigned char **bytes, size_t *len)
@@ -2433,382 +2394,78 @@ void sh_modprog_reset(void)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-/* Rewrites the old keys (the 28 layered vectors, blendlayer0heightmap and the eternalparticle* keys) into the current
- * storage so the material draws the same. A material is a braced list of lines, `key<blanks>value`. */
-
-typedef struct mp_ln {
-    const char *a;          /* the line, without its terminator */
-    size_t an;
-    const char *eol;        /* its terminator ("" for a last line without one) */
-    size_t en;
-    size_t ks, kn;          /* the key's offset and length in the line (kn 0: not a key line: a brace, a comment, blank) */
-    size_t v0, vn;          /* the value's offset and length in the line */
-    int drop;
-    char *text;             /* the replacement line, without its terminator (malloc'd), or NULL */
-} mp_ln;
-
-typedef struct mp_new { size_t before; char *text; } mp_new;   /* a new line, put before line `before` */
-typedef struct mp_mat {
-    mp_ln *l;
-    size_t n;
-    size_t closing;         /* the line of the closing brace: where a line is appended */
-    mp_new q[16];
-    size_t nq;
-    const char *eol;
-} mp_mat;
-
+/* Read-only refusal detector for earlier Snapmap+ material syntax migrated by the installer. */
 static int mp_blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 
-static void mp_mat_free(mp_mat *m)
+int sh_modprog_is_earlier_material(const char *text, size_t len)
 {
-    size_t i;
-    for (i = 0; i < m->n; i++) free(m->l[i].text);
-    for (i = 0; i < m->nq; i++) free(m->q[i].text);
-    free(m->l);
-    memset(m, 0, sizeof *m);
-}
-
-/* The text split into lines. 0 on no memory. */
-static int mp_split(mp_mat *m, const char *text, size_t len)
-{
-    size_t count = 1, i, at = 0;
-    memset(m, 0, sizeof *m);
-    m->eol = (len && memchr(text, '\r', len)) ? "\r\n" : "\n";
-    for (i = 0; i < len; i++) if (text[i] == '\n') count++;
-    if (!(m->l = (mp_ln *)calloc(count, sizeof *m->l))) return 0;
-    for (;;) {
-        mp_ln *x = &m->l[m->n++];
-        size_t e = at, k = 0;
-        while (e < len && text[e] != '\n') e++;
-        x->a = text + at;
-        x->an = e - at;
-        x->eol = text + e;
-        x->en = e < len ? 1 : 0;
-        if (x->an && x->a[x->an - 1] == '\r') { x->an--; x->eol = text + e - 1; x->en = e < len ? 2 : 1; }
-        while (k < x->an && mp_blank(x->a[k])) k++;
-        if (k < x->an && x->a[k] != '{' && x->a[k] != '}' && x->a[k] != '/') {
-            x->ks = k;
-            while (k < x->an && !mp_blank(x->a[k])) k++;
-            x->kn = k - x->ks;
-            while (k < x->an && mp_blank(x->a[k])) k++;
-            x->v0 = k;
-            x->vn = x->an - k;
-            while (x->vn && mp_blank(x->a[x->v0 + x->vn - 1])) x->vn--;
-        } else if (k < x->an && x->a[k] == '}') {
-            m->closing = m->n - 1;
-        }
-        if (e >= len) break;
-        at = e + 1;
-    }
-    return 1;
-}
-
-static int mp_is_key(const mp_ln *x, const char *key)
-{
-    size_t k = strlen(key);
-    return x->kn == k && !_strnicmp(x->a + x->ks, key, k);
-}
-
-/* The last line of the key (case-insensitive), or -1. */
-static long mp_key_at(const mp_mat *m, const char *key)
-{
-    size_t i;
-    long hit = -1;
-    for (i = 0; i < m->n; i++) if (mp_is_key(&m->l[i], key)) hit = (long)i;
-    return hit;
-}
-
-/* A vector value: `{ a, b, c, d }` (missing components 0) or a scalar (all four components). 1 on success. */
-static int mp_parse_vec(const char *v, size_t n, float out[4])
-{
-    char t[256], *p, *e;
-    int k = 0;
-    if (!n || n >= sizeof t) return 0;
-    memcpy(t, v, n);
-    t[n] = 0;
-    p = t;
-    while (mp_blank(*p)) p++;
-    out[0] = out[1] = out[2] = out[3] = 0.0f;
-    if (*p == '{') {
-        p++;
-        while (k < 4) {
-            while (mp_blank(*p) || *p == ',') p++;
-            if (!*p || *p == '}') break;
-            out[k] = strtof(p, &e);
-            if (e == p) return 0;
-            k++;
-            p = e;
-        }
-        return k > 0;
-    }
-    out[0] = strtof(p, &e);
-    if (e == p) return 0;
-    out[1] = out[2] = out[3] = out[0];
-    return 1;
-}
-
-/* The shortest text that reads back as the same float. */
-static void mp_fmt_float(char *out, size_t cap, float v)
-{
-    int p;
-    for (p = 1; p <= 9; p++) {
-        snprintf(out, cap, "%.*g", p, (double)v);
-        if (strtof(out, NULL) == v) return;
-    }
-}
-
-/* A key's value as a vector (`def` when the material does not set it or sets it unreadably). */
-static void mp_get_vec(const mp_mat *m, const char *key, const float def[4], float out[4])
-{
-    long at = mp_key_at(m, key);
-    if (at < 0 || !mp_parse_vec(m->l[at].a + m->l[at].v0, m->l[at].vn, out)) memcpy(out, def, 4 * sizeof(float));
-}
-
-/* Every line of a key dropped. */
-static void mp_drop_key(mp_mat *m, const char *key)
-{
-    size_t i;
-    for (i = 0; i < m->n; i++) if (mp_is_key(&m->l[i], key)) m->l[i].drop = 1;
-}
-
-/* A key set to `value` (`vn` characters): in place where the material has it (its other lines of the key dropped), else
- * as a new line before line `before`. 0 on no memory. */
-static int mp_set_text(mp_mat *m, size_t before, const char *key, const char *value, size_t vn)
-{
-    long at = mp_key_at(m, key);
-    char *t = sh_textf("%s\t%.*s", key, (int)vn, value);
-    if (!t) return 0;
-    if (at < 0) {
-        char *u = sh_textf("%s%s", t, m->eol);
-        free(t);
-        if (!u || m->nq == sizeof m->q / sizeof m->q[0]) { free(u); return 0; }
-        m->q[m->nq].before = before;
-        m->q[m->nq++].text = u;
-        return 1;
-    }
-    mp_drop_key(m, key);
-    m->l[at].drop = 0;
-    free(m->l[at].text);
-    m->l[at].text = t;
-    return 1;
-}
-
-static int mp_set_vec(mp_mat *m, size_t before, const char *key, const float v[4])
-{
-    char c[4][40], t[200];
-    int k;
-    for (k = 0; k < 4; k++) mp_fmt_float(c[k], sizeof c[k], v[k]);
-    snprintf(t, sizeof t, "{ %s, %s, %s, %s }", c[0], c[1], c[2], c[3]);
-    return mp_set_text(m, before, key, t, strlen(t));
-}
-
-/* The earliest of two lines (-1 for none). */
-static long mp_first(long a, long b) { return a < 0 ? b : (b < 0 || a < b) ? a : b; }
-
-/* The eternalparticle* keys and eternalparticleemissivemap become the stock keys particles.rp reads (particleuberparms1..3,
- * emissive, smokebrightness) and particleemissivemap. 1 rewritten, 0 no old key, -1 no memory. */
-static int mp_legacy_particle(mp_mat *m)
-{
-    static const char *const old[] = { "eternalparticle", "eternalparticlefade", "eternalparticlecolor",
-                                       "eternalparticlecolor2" };
-    static const float z4[4] = { 0, 0, 0, 0 }, o4[4] = { 1, 1, 1, 1 };
-    float ep[4], fade[4], col[4], col2[4], u1[4], u2[4], u3[4], em[4], sb[4];
-    long first = -1, sheet = mp_key_at(m, "eternalparticleemissivemap");
-    long stage = mp_key_at(m, "stageprogram");
-    int renamed = 0;
-    size_t k;
-    if (stage >= 0) {
-        const mp_ln *line = &m->l[stage];
-        const char *v = line->a + line->v0;
-        size_t n = line->vn;
-        static const char old_stage[] = MP_EARLIER_PARTICLE_PREFIX "uberparticles";
-        static const char new_stage[] = "\"" SH_MODPROG_EP_PREFIX "uberparticles\"";
-        if (n && *v == '"') { v++; n--; }
-        size_t token = 0;
-        while (token < n && !mp_blank(v[token]) && v[token] != '"') token++;
-        n = token;
-        if (n == sizeof old_stage - 1 && !_strnicmp(v, old_stage, n)) {
-            if (!mp_set_text(m, (size_t)stage, "stageprogram", new_stage, sizeof new_stage - 1)) return -1;
-            renamed = 1;
-        }
-    }
-    for (k = 0; k < 4; k++) first = mp_first(first, mp_key_at(m, old[k]));
-    first = mp_first(first, sheet);
-    if (first < 0) return renamed;
-    mp_get_vec(m, "eternalparticle", z4, ep);
-    mp_get_vec(m, "eternalparticlefade", z4, fade);
-    mp_get_vec(m, "eternalparticlecolor", o4, col);
-    mp_get_vec(m, "eternalparticlecolor2", o4, col2);
-    /* particleuberparms1: x and y 0; z the mode, + 16 with the emissive sheet; w the depth offset scale */
-    u1[0] = 0.0f; u1[1] = 0.0f; u1[2] = ep[0] + (fade[3] != 0.0f ? 16.0f : 0.0f); u1[3] = ep[3];
-    u2[0] = col[0]; u2[1] = col[1]; u2[2] = col[2]; u2[3] = fade[0];
-    u3[0] = col2[0]; u3[1] = col2[1]; u3[2] = col2[2]; u3[3] = ep[1];
-    /* emissive: x the material's own (a scalar or a vector), y the near fade's end, z the soft distance, w the lit scale */
-    mp_get_vec(m, "emissive", o4, em);
-    em[1] = fade[1]; em[2] = fade[2]; em[3] = col2[3];
-    mp_get_vec(m, "smokebrightness", z4, sb);
-    sb[0] = ep[2];
-    sb[1] = sb[2] = sb[3] = 0;
-    for (k = 0; k < 4; k++) mp_drop_key(m, old[k]);
-    if (sheet >= 0) {
-        mp_ln *x = &m->l[sheet];
-        char *t = sh_textf("particleemissivemap\t%.*s", (int)x->vn, x->a + x->v0);
-        if (!t) return -1;
-        free(x->text);
-        x->text = t;
-        mp_drop_key(m, "eternalparticleemissivemap");
-        x->drop = 0;
-    }
-    return mp_set_vec(m, (size_t)first, "particleuberparms1", u1) && mp_set_vec(m, (size_t)first, "particleuberparms2", u2) &&
-           mp_set_vec(m, (size_t)first, "particleuberparms3", u3) && mp_set_vec(m, (size_t)first, "emissive", em) &&
-           mp_set_vec(m, (size_t)first, "smokebrightness", sb) ? 1 : -1;
-}
-
-/* 1 when the image name is a constant colour image (the path's last component const_<h>_<h>_<h>_<h>, four half floats),
- * with its first channel in *value. */
-static int mp_const_image(const char *v, size_t n, float *value)
-{
-    size_t i = n, k, d;
-    unsigned h = 0;
-    const char *s;
-    while (i && v[i - 1] != '/') i--;
-    s = v + i;
-    n -= i;
-    if (n < 6 + 19 || _strnicmp(s, "const_", 6)) return 0;
-    s += 6;
-    for (k = 0; k < 4; k++) {
-        for (d = 0; d < 4; d++) {
-            char c = (char)(s[k * 5 + d] | 32);
-            unsigned x;
-            if (c >= '0' && c <= '9') x = (unsigned)(c - '0');
-            else if (c >= 'a' && c <= 'f') x = (unsigned)(c - 'a' + 10);
-            else return 0;
-            if (k == 0) h = h << 4 | x;
-        }
-        if (k < 3 && s[k * 5 + 4] != '_') return 0;
-    }
-    *value = mp_half_float((uint16_t)h);
-    return 1;
-}
-
-/* The base height's neutral value: half of the 8-bit range. */
-#define MP_FLAT_HEIGHT 0.498046875f
-
-/* The 1 or 2 an extra-map reference holds (the extra map 0 or 1 it names), else 0. */
-static int mp_extra_use(float v) { return v == 1.0f ? 1 : v == 2.0f ? 2 : 0; }
-
-/* The 28 vectors and blendlayer0heightmap become the `layerparms` image, vector 9 saying where layer 0's height comes
- * from. 1 rewritten, 0 no old key, -1 no memory. */
-static int mp_legacy_layered(mp_mat *m)
-{
-    float v[28][4];
-    long first = mp_key_at(m, "blendlayer0heightmap"), hm = first;
-    unsigned k;
-    int used[3] = { 0, 0, 0 };
-    const char *path;
-    char name[96];
-    float y = 0.0f, z = MP_FLAT_HEIGHT, c;
-    size_t pn;
-    for (k = 0; k < SH_MODPROG_ML_PARM_COUNT; k++) {
-        mp_get_vec(m, SH_MODPROG_ML_PARMS[k], ML_DEFAULTS[k], v[k]);
-        first = mp_first(first, mp_key_at(m, SH_MODPROG_ML_PARMS[k]));
-    }
-    if (first < 0) return 0;
-    /* the extra maps in use: a layer's specular or glow image (w of 16..23), layer 0's glow image, the burn's tile and
-     * the wound cap's blood (y, z, w of 24) */
-    for (k = 16; k < 24; k++) used[mp_extra_use(v[k][3])] = 1;
-    for (k = 1; k < 4; k++) used[mp_extra_use(v[24][k])] = 1;
-    if (hm >= 0) {
-        const char *val = m->l[hm].a + m->l[hm].v0;
-        size_t vn = m->l[hm].vn;
-        if (vn >= 2 && val[0] == '"' && val[vn - 1] == '"') { val++; vn -= 2; }
-        if (mp_const_image(val, vn, &c)) {
-            z = c;                                   /* a constant image: its value */
-        } else if (!used[1] || !used[2]) {
-            char key[24];                            /* a free extra map takes the image */
-            int slot = used[1] ? 1 : 0;
-            snprintf(key, sizeof key, "multilayerextramap%d", slot);
-            if (!mp_set_text(m, m->closing, key, val, vn)) return -1;
-            y = (float)(slot + 1);
-            z = 0.0f;
-        }                                            /* else its neutral value: its own mean is not known here */
-    }
-    v[9][1] = y;
-    v[9][2] = z;
-    v[9][3] = 0.0f;
-    if (!(path = sh_modprog_register_param_image((const float (*)[4])v, SH_MODPROG_ML_PARM_COUNT))) return -1;
-    /* the material names the image by its name: the path without generated/image/ and its extension, as .tga */
-    pn = strlen(path) - strlen("generated/image/") - strlen(".bimage");
-    snprintf(name, sizeof name, "%.*s.tga", (int)pn, path + strlen("generated/image/"));
-    for (k = 0; k < SH_MODPROG_ML_PARM_COUNT; k++) mp_drop_key(m, SH_MODPROG_ML_PARMS[k]);
-    mp_drop_key(m, "blendlayer0heightmap");
-    return mp_set_text(m, (size_t)first, "layerparms", name, strlen(name)) ? 1 : -1;
-}
-
-static int mp_earlier_material(const char *text, size_t len, char **out, size_t *out_len, int particle_only)
-{
-    mp_mat m;
-    mp_buf b = { 0 };
-    size_t i, j;
-    int p, ml;
-    if (out) *out = NULL;
-    if (out_len) *out_len = 0;
-    if (!text || !out) return -1;
-    if (!mp_split(&m, text, len)) return -1;
-    p = mp_legacy_particle(&m);
-    ml = particle_only || p < 0 ? 0 : mp_legacy_layered(&m);
-    if (p < 0 || ml < 0) { mp_mat_free(&m); return -1; }
-    if (!p && !ml) { mp_mat_free(&m); return 0; }
-    for (i = 0; i <= m.n; i++) {
-        for (j = 0; j < m.nq; j++) if (m.q[j].before == i) mp_puts(&b, m.q[j].text);
-        if (i == m.n || m.l[i].drop) continue;
-        if (m.l[i].text) mp_puts(&b, m.l[i].text);
-        else mp_put(&b, m.l[i].a, m.l[i].an);
-        mp_put(&b, m.l[i].eol, m.l[i].en);
-    }
-    mp_mat_free(&m);
-    *out = mp_take(&b, out_len);
-    return *out ? 1 : -1;
-}
-
-int sh_modprog_legacy_material(const char *text, size_t len, char **out, size_t *out_len)
-{
-    return mp_earlier_material(text, len, out, out_len, 0);
-}
-
-int sh_modprog_pinned_material(const char *text, size_t len, char **out, size_t *out_len)
-{
-    const char *end = text + len, *p = text;
-    *out = NULL;
-    *out_len = 0;
+    static const char OLD_PARTICLE[] = "snapmapplus/eternal/";
+    static const char OLD_LAYERED[] = "snapmapplus/multilayer/";
+    const char *end, *p;
+    int in_block = 0;
+    if (!text || !len) return 0;
+    end = text + len;
+    p = text;
     while (p < end) {
         const char *next = memchr(p, '\n', (size_t)(end - p));
-        const char *line = next ? next : end, *key = p, *value;
-        while (key < line && (mp_blank(*key) || *key == '{')) key++;
+        const char *line = next ? next : end, *s = p, *key, *value;
+        size_t n;
+        if (in_block) {
+            const char *close = NULL;
+            while (s + 1 < line) {
+                if (s[0] == '*' && s[1] == '/') { close = s + 2; break; }
+                s++;
+            }
+            if (!close) { p = next ? next + 1 : end; continue; }
+            in_block = 0;
+            s = close;
+        }
+        while (s < line) {
+            while (s < line && (mp_blank(*s) || *s == '{' || *s == '}')) s++;
+            if (s + 1 < line && s[0] == '/' && s[1] == '*') {
+                const char *close = NULL;
+                s += 2;
+                while (s + 1 < line) {
+                    if (s[0] == '*' && s[1] == '/') { close = s + 2; break; }
+                    s++;
+                }
+                if (!close) { in_block = 1; s = line; break; }
+                s = close;
+                continue;
+            }
+            break;
+        }
+        if (s >= line || (s + 1 < line && s[0] == '/' && s[1] == '/')) {
+            p = next ? next + 1 : end;
+            continue;
+        }
+        key = s;
         value = key;
         while (value < line && !mp_blank(*value)) value++;
-        size_t n = (size_t)(value - key);
+        n = (size_t)(value - key);
         while (value < line && mp_blank(*value)) value++;
-        if (n == 4 && !_strnicmp(key, "look", n)) {
+        if (n == 4 && !_strnicmp(key, "look", 4)) {
             size_t size = 0;
             while (value + size < line && !mp_blank(value[size]) && value[size] != '}') size++;
-            if ((size == 8 && !_strnicmp(value, "particle", size)) || (size == 7 && !_strnicmp(value, "layered", size))) {
-                char *copy = (char *)malloc(len + 1);
-                if (!copy) return -1;
-                memcpy(copy, text, len);
-                memcpy(copy + (key - text), "type", 4);
-                copy[len] = 0;
-                *out = copy;
-                *out_len = len;
+            if ((size == 8 && !_strnicmp(value, "particle", 8)) || (size == 7 && !_strnicmp(value, "layered", 7)))
                 return 1;
-            }
         }
-        if (n >= 15 && !_strnicmp(key, "eternalparticle", 15)) return mp_earlier_material(text, len, out, out_len, 1);
-        if (n == 12 && !_strnicmp(key, "stageprogram", n)) {
+        if (n >= 15 && !_strnicmp(key, "eternalparticle", 15)) return 1;
+        if (n == 20 && !_strnicmp(key, "blendlayer0heightmap", 20)) return 1;
+        for (unsigned k = 0; k < SH_MODPROG_ML_PARM_COUNT; k++) {
+            size_t pk = strlen(SH_MODPROG_ML_PARMS[k]);
+            if (n == pk && !_strnicmp(key, SH_MODPROG_ML_PARMS[k], pk)) return 1;
+        }
+        if ((n == 12 && !_strnicmp(key, "stageprogram", 12)) ||
+            (n == 14 && !_strnicmp(key, "ambientprogram", 14)) ||
+            (n == 7 && !_strnicmp(key, "program", 7))) {
             if (value < line && *value == '"') value++;
-            if (line - value >= sizeof MP_EARLIER_PARTICLE_PREFIX - 1 &&
-                !_strnicmp(value, MP_EARLIER_PARTICLE_PREFIX, sizeof MP_EARLIER_PARTICLE_PREFIX - 1))
-                return mp_earlier_material(text, len, out, out_len, 1);
+            if ((size_t)(line - value) >= sizeof OLD_PARTICLE - 1 &&
+                !_strnicmp(value, OLD_PARTICLE, sizeof OLD_PARTICLE - 1))
+                return 1;
+            if ((size_t)(line - value) >= sizeof OLD_LAYERED - 1 &&
+                !_strnicmp(value, OLD_LAYERED, sizeof OLD_LAYERED - 1))
+                return 1;
         }
         p = next ? next + 1 : end;
     }

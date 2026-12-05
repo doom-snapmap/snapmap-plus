@@ -1,9 +1,9 @@
 /* prefab_block.h -- the product's block inside a prefab file: the "snapmap-plus" member a map carries
  * (map_carrier.h: the same key, format and "mods" rows), written after the last engine member, which every reader
  * strips to restore the engine's bytes exactly. A prefab the engine serialized has comments and the Prefabs list
- * reads only a file's end, so the member is found here. A prefab saved before format 3 holds the block under
- * "snapmapPlus": it is read the same, and the next write replaces it. Pure C, so the backend and the WebView host
- * link it; prefab_mods.c composes and reads the block. */
+ * reads only a file's end, so the member is found here. Prefabs carrying an earlier "snapmapPlus" key are refused
+ * (the installer migrates them to "snapmap-plus" format 3). Pure C, so the backend and the WebView host link it;
+ * prefab_mods.c composes and reads the block. */
 #ifndef SH_PREFAB_BLOCK_H
 #define SH_PREFAB_BLOCK_H
 
@@ -14,7 +14,6 @@ extern "C" {
 #endif
 
 #define SH_PREFAB_BLOCK_KEY         "snapmap-plus"   /* map_carrier.h SH_CARRIER_KEY */
-#define SH_PREFAB_BLOCK_KEY_EARLIER "snapmapPlus"    /* read only */
 #define SH_PREFAB_BLOCK_FORMAT      3                /* map_carrier.h SH_CARRIER_FORMAT */
 
 /* The part every prefab's block holds and no map's member does: what tells a module prefab's file, which the engine
@@ -27,22 +26,25 @@ typedef struct sh_prefab_block_span {
 } sh_prefab_block_span;
 
 /* Find the block among the top-level members of a complete JSON object (comments and a UTF-8 BOM are skipped;
- * the last member under the current key wins, else the last under the earlier key). Returns 1 found, 0 none,
- * -1 not a complete top-level object. */
+ * the last member under SH_PREFAB_BLOCK_KEY wins). Returns 1 found, 0 none, -1 not a complete top-level object. */
 int    sh_prefab_block_find(const char *text, size_t len, sh_prefab_block_span *out);
 
-/* Whether a complete JSON object is a prefab's by its block: 1 when it has a block under the earlier key, or one
- * under the current key that holds SH_PREFAB_BLOCK_PART; 0 when it has none or its member is a map's; -1 not a
- * complete top-level object. A file the engine types idSnapEntityPrefab is a prefab with or without a block. */
+/* Read-only refusal detectors for an earlier top-level "snapmapPlus" member (without reading or rewriting it). */
+int    sh_prefab_block_has_earlier(const char *text, size_t len);
+int    sh_prefab_block_has_earlier_tail(const char *tail, size_t len);
+
+/* Whether a complete JSON object is a prefab's by its block: 1 when it has a block under SH_PREFAB_BLOCK_KEY that
+ * holds SH_PREFAB_BLOCK_PART; 0 when it has none or its member is a map's; -1 not a complete top-level object. A
+ * file the engine types idSnapEntityPrefab is a prefab with or without a block. */
 int    sh_prefab_block_is_prefab(const char *text, size_t len);
 
 /* The same for the end of a file whose start was not read (the Prefabs list reads a tail of a large file): finds
- * the last block member, under either key, that closes the top-level object. Prefer sh_prefab_block_find on a
- * complete text. */
+ * the last SH_PREFAB_BLOCK_KEY member that closes the top-level object. Prefer sh_prefab_block_find on a complete
+ * text. */
 int    sh_prefab_block_find_tail(const char *tail, size_t len, sh_prefab_block_span *out);
 
-/* Remove the block in place: every member under either key. Returns the new length (len when there is none or
- * the text is not an object) and NUL-terminates when there is room. */
+/* Remove the block in place: every member under SH_PREFAB_BLOCK_KEY. Returns the new length (len when there is none
+ * or the text is not an object) and NUL-terminates when there is room. */
 size_t sh_prefab_block_strip(char *text, size_t len);
 
 /* The text with `block` (a JSON object's text) as its block under the current key: every block there is removed

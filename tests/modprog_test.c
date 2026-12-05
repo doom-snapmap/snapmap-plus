@@ -207,21 +207,18 @@ static void check_module(const uint32_t *w, size_t n, const uint32_t *stock, siz
     for (k = 0; k < 4; k++) (void)k;
 }
 
-/* The original layered path resolves to the same bytes. */
-static void alias_same(const char *head, const char *new_prefix, const char *old_prefix, const char *tail)
+/* Retired program prefixes are not aliased or served at runtime (the installer upgrades them). */
+static void retired_prefix_absent(const char *head, const char *old_prefix, const char *tail)
 {
-    char *np = sh_textf("%s%s%s", head, new_prefix, tail), *op = sh_textf("%s%s%s", head, old_prefix, tail);
-    unsigned char *nb = NULL, *ob = NULL;
-    size_t nn = 0, on = 0;
-    int nr = sh_modprog_read(np, &nb, &nn), orr = sh_modprog_read(op, &ob, &on);
-    CHECK(sh_modprog_owns(op));
-    CHECK(nr == SH_MB_STOCK_OK && orr == SH_MB_STOCK_OK && nn == on && nn > 0 && !memcmp(nb, ob, nn));
-    if (nb) HeapFree(GetProcessHeap(), 0, nb);
-    if (ob) HeapFree(GetProcessHeap(), 0, ob);
-    free(np); free(op);
+    char *op = sh_textf("%s%s%s", head, old_prefix, tail);
+    unsigned char *ob = NULL;
+    size_t on = 0;
+    CHECK(!sh_modprog_owns(op));
+    CHECK(sh_modprog_read(op, &ob, &on) == SH_MB_STOCK_ABSENT && ob == NULL);
+    free(op);
 }
 
-static void pinned_particle(const char *head, const char *tail)
+static void retired_particle_absent(const char *head, const char *tail)
 {
     char *current = sh_textf("%s" SH_MODPROG_EP_PREFIX "%s", head, tail);
     char *old = sh_textf("%ssnapmapplus/eternal/%s", head, tail);
@@ -231,11 +228,8 @@ static void pinned_particle(const char *head, const char *tail)
     unsigned char *bytes = NULL;
     CHECK(!sh_modprog_owns(old) && sh_modprog_read(old, &bytes, &n) == SH_MB_STOCK_ABSENT);
     CHECK(sh_modstock_identify(current, sha, &size) == SH_MB_STOCK_OK && size);
-    CHECK(sh_modstock_verify(old, sha, &size) == SH_MB_STOCK_OK);
-    CHECK(sh_modstock_read(old, sha, &bytes, &n) == SH_MB_STOCK_OK && bytes && n == size);
-    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
-    sha[0] = sha[0] == '0' ? '1' : '0';
-    CHECK(sh_modstock_verify(old, sha, &size) == SH_MB_STOCK_MISMATCH);
+    CHECK(sh_modstock_verify(old, sha, &size) != SH_MB_STOCK_OK);
+    CHECK(sh_modstock_read(old, sha, &bytes, &n) != SH_MB_STOCK_OK && bytes == NULL);
     free(current);
     free(old);
 }
@@ -422,11 +416,11 @@ static void test_derivation(void)
         check_unit(bases[i], pd, pb, pv, pf, g_vspv.p, g_vspv.n, g_fspv.p, g_fspv.n);
         free(d); free(b); free(v); free(f); free(pd); free(pb); free(pv); free(pf);
     }
-    /* the names the programs had before the rename are served until 1.0: the same bytes as the new name */
-    alias_same("generated/decls/renderprog/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtr.decl");
-    alias_same("generated/renderprogs/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtrwounds_pc_vulkan.bin");
-    alias_same("generated/spirv/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtr.fspv");
-    alias_same("generated/renderprogs/permutations/", SH_MODPROG_PREFIX, SH_MODPROG_OLD_PREFIX, "skinvmtr_0000000000000001.decl");
+    /* the retired multilayer prefix is not aliased at runtime */
+    retired_prefix_absent("generated/decls/renderprog/", "snapmapplus/multilayer/", "skinvmtr.decl");
+    retired_prefix_absent("generated/renderprogs/", "snapmapplus/multilayer/", "skinvmtrwounds_pc_vulkan.bin");
+    retired_prefix_absent("generated/spirv/", "snapmapplus/multilayer/", "skinvmtr.fspv");
+    retired_prefix_absent("generated/renderprogs/permutations/", "snapmapplus/multilayer/", "skinvmtr_0000000000000001.decl");
     /* The layered shader keeps its vectors in the parameter texture. */
     for (i = 0; i < (int)SH_MODPROG_ML_PARM_COUNT; i++) {
         char *r = sh_textf("generated/decls/renderparm/%s.decl", SH_MODPROG_ML_PARMS[i]);
@@ -1102,9 +1096,9 @@ static void test_real_ep(const char *prefix)
         if (sfb) HeapFree(GetProcessHeap(), 0, sfb);
         free(sd); free(sv); free(sf); free(d); free(b); free(v); free(f);
     }
-    pinned_particle("generated/decls/renderprog/", "uberparticles.decl");
-    pinned_particle("generated/renderprogs/", "uberparticles_pc_vulkan.bin");
-    pinned_particle("generated/spirv/", "uberparticles.fspv");
+    retired_particle_absent("generated/decls/renderprog/", "uberparticles.decl");
+    retired_particle_absent("generated/renderprogs/", "uberparticles_pc_vulkan.bin");
+    retired_particle_absent("generated/spirv/", "uberparticles.fspv");
     /* the sheet is the product's texture parm; every vector the shading reads is the game's */
     CHECK(sh_modprog_owns("generated/decls/renderparm/particleemissivemap.decl"));
     CHECK(!sh_modprog_owns("generated/decls/renderparm/eternalparticle.decl"));
@@ -1282,309 +1276,49 @@ static char *read_fixture(const char *name, size_t *n)
     return t;
 }
 
-/* The value of a key line of a material (a pointer to it), or NULL; `nth` counts the lines of the key. */
-static const char *mat_value(const char *text, const char *key, int nth)
+static void test_earlier_material_predicate(void)
 {
-    size_t k = strlen(key);
-    const char *p = text;
-    while (*p) {
-        const char *e = strchr(p, '\n'), *q = p;
-        while (*q == ' ' || *q == '\t') q++;
-        if (!strncmp(q, key, k) && (q[k] == ' ' || q[k] == '\t')) {
-            if (!nth--) { q += k; while (*q == ' ' || *q == '\t') q++; return q; }
-        }
-        if (!e) break;
-        p = e + 1;
-    }
-    return NULL;
-}
-static int mat_count(const char *text, const char *key)
-{
-    int n = 0;
-    while (mat_value(text, key, n)) n++;
-    return n;
-}
-/* A value as up to four floats, `{ a, b, c, d }` or a scalar; the count read. */
-static int mat_floats(const char *v, float out[4])
-{
-    int k = 0;
-    char *e;
-    if (!v) return 0;
-    if (*v == '{') v++;
-    while (k < 4) {
-        while (*v == ' ' || *v == ',') v++;
-        out[k] = strtof(v, &e);
-        if (e == v) break;
-        v = e;
-        k++;
-    }
-    return k;
-}
-/* The text of a key's value up to its line's end (no terminator), in a static buffer. */
-static const char *mat_line(const char *text, const char *key)
-{
-    static char t[512];
-    const char *v = mat_value(text, key, 0);
-    size_t n = 0;
-    if (!v) return "";
-    while (v[n] && v[n] != '\r' && v[n] != '\n' && n < sizeof t - 1) n++;
-    memcpy(t, v, n);
-    t[n] = 0;
-    return t;
-}
-
-/* A particle material's rewrite: each stock key holds exactly the floats the mapping says, bit for bit. */
-static void check_particle(const char *label, const char *text, size_t len, const float want[5][4], int sheet)
-{
-    static const char *const keys[5] = { "particleuberparms1", "particleuberparms2", "particleuberparms3", "emissive",
-                                         "smokebrightness" };
-    static const char *const old[] = { "eternalparticle", "eternalparticlefade", "eternalparticlecolor",
-                                       "eternalparticlecolor2", "eternalparticleemissivemap" };
-    char *out = NULL;
-    size_t on = 0;
-    int k, c, r = sh_modprog_legacy_material(text, len, &out, &on);
-    CHECK(r == 1 && out && on == strlen(out));
-    if (!out) return;
-    for (k = 0; k < 5; k++) {
-        float got[4];
-        int cnt = mat_floats(mat_value(out, keys[k], 0), got);
-        if (cnt != 4 || mat_count(out, keys[k]) != 1) { CHECK(cnt == 4 && mat_count(out, keys[k]) == 1); continue; }
-        for (c = 0; c < 4; c++) {
-            if (memcmp(&got[c], &want[k][c], 4)) fprintf(stderr, "%s: %s[%d] = %.9g, want %.9g\n", label, keys[k], c, got[c], want[k][c]);
-            CHECK(!memcmp(&got[c], &want[k][c], 4));
-        }
-    }
-    for (k = 0; k < 5; k++) CHECK(mat_count(out, old[k]) == 0);
-    CHECK(sheet ? mat_count(out, "particleemissivemap") == 1 : mat_count(out, "particleemissivemap") == 0);
-    /* nothing else changed: the stage's other keys stay and a second pass finds nothing to do */
-    CHECK(!strcmp(mat_line(out, "transmap"), mat_line(text, "transmap")) &&
-          !strcmp(mat_line(out, "texanimdims"), mat_line(text, "texanimdims")) &&
-          !strcmp(mat_line(out, "virtualtexturefeedbackfloat"), mat_line(text, "virtualtexturefeedbackfloat")));
-    if (sheet) CHECK(!strcmp(mat_line(out, "particleemissivemap"), mat_line(text, "eternalparticleemissivemap")));
-    {
-        char *again = NULL;
-        size_t an = 0;
-        CHECK(sh_modprog_legacy_material(out, on, &again, &an) == 0 && again == NULL);
-    }
-    free(out);
-}
-
-static void test_legacy_particle(void)
-{
-    size_t n = 0;
-    char *t;
-    printf("-- old particle keys\n");
-    /* an explosion stage with an emissive sheet (the tyrant's exp_m_02): mode 4 + 16, near fade 52.49 to 26.25, soft
-     * distance 21, gradients (1, 0.0999, 0) and (1, 0.1119, 0.0222), emissive multiplier 10, mask multiplier 1 */
-    t = read_fixture("legacy_particle_explosion.decl", &n);
-    if (t) {
-        static const float want[5][4] = {
-            { 0.0f, 0.0f, 20.0f, 0.0f },
-            { 1.0f, 0.099899f, 0.0f, 52.493438f },
-            { 1.0f, 0.111932f, 0.022174f, 10.0f },
-            { 1.0f, 26.246719f, 20.997376f, 1.0f },
-            { 1.0f, 0.0f, 0.0f, 0.0f },
+    static const char *const EARLIER[] = {
+        "{\n\tlook particle\n\tlighting lit\n}\n",
+        "{\n\tlook layered\n\tlayermask m.tga\n}\n",
+        "{\n\tstageprogram \"snapmapplus/eternal/uberparticles\"\n}\n",
+        "{\n\tambientprogram \"snapmapplus/multilayer/skinvmtr\"\n}\n",
+        "{\n\tprogram snapmapplus/multilayer/skinvmtr\n}\n",
+        "{\n\teternalparticle { 1, 2, 3, 4 }\n}\n",
+        "{\n\teternalparticlefade { 1, 2, 3, 4 }\n}\n",
+        "{\n\tblendlayer0heightmap \"h.tga\"\n}\n",
+        "{\n\tmultiblendsoftness { 0.25, 0.25, 0.25, 0.25 }\n}\n",
+    };
+    static const char *const CURRENT[] = {
+        "{\n\ttype particle\n\tlighting lit\n}\n",
+        "{\n\ttype layered\n\tlayermask m.tga\n}\n",
+        "{\n\tstageprogram \"snapmapplus/particles/uberparticles\"\n}\n",
+        "{\n\tambientprogram \"snapmapplus/layered/skinvmtr\"\n}\n",
+        "{\n\tdiffusemap\tx.tga\n\t// eternalparticle { 1, 2, 3, 4 }\n}\n",
+        "{\n\t/*\n\tlook particle\n\tstageprogram snapmapplus/eternal/uberparticles\n\t*/\n\tdiffusemap x.tga\n}\n",
+    };
+    size_t i;
+    printf("-- earlier material format detector\n");
+    for (i = 0; i < sizeof EARLIER / sizeof EARLIER[0]; i++)
+        CHECK(sh_modprog_is_earlier_material(EARLIER[i], strlen(EARLIER[i])) == 1);
+    for (i = 0; i < sizeof CURRENT / sizeof CURRENT[0]; i++)
+        CHECK(sh_modprog_is_earlier_material(CURRENT[i], strlen(CURRENT[i])) == 0);
+    if (g_fixtures) {
+        static const char *const FIXTURES[] = {
+            "legacy_particle_explosion.decl",
+            "legacy_particle_unlit.decl",
+            "legacy_head.decl",
+            "legacy_wounds.decl",
         };
-        check_particle("explosion", t, n, want, 1);
-        free(t);
-    }
-    /* an unlit stage with no sheet (fir_l): mode 0, emissive multiplier 1 */
-    t = read_fixture("legacy_particle_unlit.decl", &n);
-    if (t) {
-        static const float want[5][4] = {
-            { 0.0f, 0.0f, 0.0f, 0.0f },
-            { 1.0f, 1.0f, 1.0f, 5.249344f },
-            { 0.0f, 0.0f, 0.0f, 1.0f },
-            { 1.0f, 0.524934f, 5.249344f, 1.0f },
-            { 0.0f, 0.0f, 0.0f, 0.0f },
-        };
-        check_particle("unlit", t, n, want, 0);
-        free(t);
-    }
-    /* a lit stage that names only some old keys and has none of the stock ones: defaults fill the rest, the new lines
-     * stand in the old keys' place, in the material's own line ends */
-    {
-        static const char LIT[] = "{\r\n\tstageprogram\t\"snapmapplus/eternal/uberparticles\"\r\n"
-            "\teternalparticle\t{ 1, 2.5, 3, 0.75 }\r\n\teternalparticlefade\t{ 5, 6, 7, 1 }\r\n\ttransmap\tx.tga\r\n}\r\n";
-        static const float want[5][4] = {
-            { 0.0f, 0.0f, 17.0f, 0.75f },
-            { 1.0f, 1.0f, 1.0f, 5.0f },
-            { 1.0f, 1.0f, 1.0f, 2.5f },
-            { 1.0f, 6.0f, 7.0f, 1.0f },
-            { 3.0f, 0.0f, 0.0f, 0.0f },
-        };
-        char *out = NULL;
-        size_t on = 0, i;
-        check_particle("lit", LIT, strlen(LIT), want, 0);
-        CHECK(sh_modprog_legacy_material(LIT, strlen(LIT), &out, &on) == 1 && out);
-        if (out) {
-            const char *a = strstr(out, "particleuberparms1"), *tm = strstr(out, "transmap");
-            int bare = 0;
-            for (i = 0; i < on; i++) if (out[i] == '\n' && (i == 0 || out[i - 1] != '\r')) bare = 1;
-            CHECK(a && tm && a < tm && !bare);
-            free(out);
-        }
-    }
-    /* a material with no old key is left alone */
-    {
-        char *out = (char *)1;
-        size_t on = 5;
-        CHECK(sh_modprog_legacy_material("{\n\tdiffusemap\tx.tga\n}\n", 22, &out, &on) == 0 && out == NULL && on == 0);
-    }
-}
-
-/* The 28 vectors a layered material gives, from its text (every key set), in the table's order. */
-static int read_vectors(const char *text, float v[28][4])
-{
-    unsigned k;
-    for (k = 0; k < SH_MODPROG_ML_PARM_COUNT; k++)
-        if (mat_floats(mat_value(text, SH_MODPROG_ML_PARMS[k], 0), v[k]) < 1) { fprintf(stderr, "no %s\n", SH_MODPROG_ML_PARMS[k]); return 0; }
-    return 1;
-}
-
-/* A layered material's rewrite: `layerparms` names a registered image, vector k of the image (within half
- * precision) is the vector the material gave, and the extra map the height took (if one) holds its image. Prints
- * the largest relative error of each vector. */
-static void check_layered(const char *label, const char *text, size_t len, float src, float cst, const char *extra_key,
-                          const char *extra_value)
-{
-    char *out = NULL, *path = NULL;
-    size_t on = 0, in = 0;
-    float want[28][4], worst[28], overall = 0.0f;
-    unsigned k, c;
-    const char *lp;
-    unsigned char *img = NULL;
-    int r = sh_modprog_legacy_material(text, len, &out, &on);
-    CHECK(r == 1 && out);
-    if (!out) return;
-    CHECK(read_vectors(text, want));
-    for (k = 0; k < SH_MODPROG_ML_PARM_COUNT; k++) CHECK(mat_count(out, SH_MODPROG_ML_PARMS[k]) == 0);
-    CHECK(mat_count(out, "blendlayer0heightmap") == 0 && mat_count(out, "layerparms") == 1);
-    lp = mat_line(out, "layerparms");
-    /* its name: snapmapplus/look/<16 hex>.tga, the path of the registered image */
-    CHECK(strlen(lp) == 17 + 16 + 4 && !strncmp(lp, "snapmapplus/look/", 17) && !strcmp(lp + 33, ".tga"));
-    path = sh_textf("generated/image/%.*s.bimage", 33, lp);
-    CHECK(sh_modprog_owns(path) && sh_modprog_read(path, &img, &in) == SH_MB_STOCK_OK && in == IMG_DATA + 256);
-    want[9][1] = src;
-    want[9][2] = cst;
-    want[9][3] = 0.0f;
-    if (img) {
-        for (k = 0; k < 28; k++) {
-            worst[k] = 0.0f;
-            for (c = 0; c < 4; c++) {
-                float got = half_value(rd_le16(img + IMG_DATA + k * 8 + c * 2)), w = want[k][c], rel;
-                if (w == 0.0f) { CHECK(got == 0.0f); continue; }
-                rel = (float)fabs((double)(got - w) / (double)w);
-                if (rel > worst[k]) worst[k] = rel;
-                if (rel > 4.89e-4f) fprintf(stderr, "%s: vector %u[%u] = %.9g in the image, %.9g given\n", label, k, c, got, w);
-                CHECK(rel <= 4.89e-4f);
+        for (i = 0; i < sizeof FIXTURES / sizeof FIXTURES[0]; i++) {
+            size_t n = 0;
+            char *t = read_fixture(FIXTURES[i], &n);
+            if (t) {
+                CHECK(sh_modprog_is_earlier_material(t, n) == 1);
+                free(t);
             }
-            if (worst[k] > overall) overall = worst[k];
         }
-        for (k = 28; k < 32; k++) for (c = 0; c < 4; c++) CHECK(rd_le16(img + IMG_DATA + k * 8 + c * 2) == 0);
-        printf("   %s: largest relative error per vector (0..27):", label);
-        for (k = 0; k < 28; k++) printf(" %.2e", worst[k]);
-        printf("\n   %s: largest overall %.3e (half precision: 4.88e-04)\n", label, overall);
-        HeapFree(GetProcessHeap(), 0, img);
     }
-    /* where the new line stands, and what stays */
-    {
-        const char *a = strstr(out, "layerparms"), *w = strstr(out, "usewoundclip"), *m = strstr(out, "layerblendmask");
-        CHECK(a && w && m && w < a && a < m);
-        CHECK(!strcmp(mat_line(out, "layerblendmask"), mat_line(text, "layerblendmask")));
-        CHECK(!strcmp(mat_line(out, "blendlayer1albedomap"), mat_line(text, "blendlayer1albedomap")));
-        CHECK(!strcmp(mat_line(out, "diffusemap"), mat_line(text, "diffusemap")));
-        CHECK(!strcmp(mat_line(out, "ambientprogram"), mat_line(text, "ambientprogram")));
-        CHECK(!strcmp(mat_line(out, "landpagefile"), mat_line(text, "landpagefile")));
-    }
-    /* the pool */
-    CHECK(mat_count(out, "multilayerextramap0") == 1 && mat_count(out, "multilayerextramap1") == 1);
-    if (extra_key) {
-        CHECK(!strcmp(mat_line(out, extra_key), extra_value));
-        CHECK(!strcmp(mat_line(out, !strcmp(extra_key, "multilayerextramap0") ? "multilayerextramap1" : "multilayerextramap0"),
-                      mat_line(text, !strcmp(extra_key, "multilayerextramap0") ? "multilayerextramap1" : "multilayerextramap0")));
-    } else {
-        CHECK(!strcmp(mat_line(out, "multilayerextramap0"), mat_line(text, "multilayerextramap0")));
-        CHECK(!strcmp(mat_line(out, "multilayerextramap1"), mat_line(text, "multilayerextramap1")));
-    }
-    /* a second pass has nothing left to rewrite; the same material rewrites to the same text */
-    {
-        char *again = NULL, *same = NULL;
-        size_t an = 0, sn = 0;
-        CHECK(sh_modprog_legacy_material(out, on, &again, &an) == 0 && again == NULL);
-        CHECK(sh_modprog_legacy_material(text, len, &same, &sn) == 1 && same && sn == on && !memcmp(same, out, on));
-        free(same);
-    }
-    free(path);
-    free(out);
-}
-
-/* A copy of `text` with the line of `key` replaced by `line` (no terminator), or with `line` put before the closing brace. */
-static char *with_line(const char *text, const char *key, const char *line)
-{
-    const char *v = key ? mat_value(text, key, 0) : NULL, *ls, *le;
-    size_t head, tail_at;
-    char *o;
-    if (v) {
-        ls = v;
-        while (ls > text && ls[-1] != '\n') ls--;
-        le = strchr(v, '\n');
-        head = (size_t)(ls - text);
-        tail_at = le ? (size_t)(le - text) : strlen(text);
-    } else {
-        le = strrchr(text, '}');
-        head = (size_t)(le - text);
-        tail_at = head;
-    }
-    o = (char *)malloc(strlen(text) + strlen(line) + 8);
-    memcpy(o, text, head);
-    strcpy(o + head, line);
-    strcat(o, v ? "" : "\n");
-    strcat(o, text + tail_at);
-    return o;
-}
-
-static void test_legacy_layered(void)
-{
-    size_t n = 0;
-    char *head, *wounds, *t;
-    printf("-- old layered keys\n");
-    sh_modprog_reset();
-    head = read_fixture("legacy_head.decl", &n);
-    if (head) {
-        /* the tyrant's head: a constant height image (0x37f8 = 0.498046875), both extra maps unused */
-        check_layered("tyrant head", head, n, 0.0f, 0.498046875f, NULL, NULL);
-        /* a real height image takes a free extra map, the lowest one */
-        t = with_line(head, "blendlayer0heightmap", "blendlayer0heightmap\t\"mods/x/ml/base_h.tga\"");
-        check_layered("height in extra map 0", t, strlen(t), 1.0f, 0.0f, "multilayerextramap0", "mods/x/ml/base_h.tga");
-        /* a layer's specular image holds map 0: the height takes map 1 */
-        {
-            char *u = with_line(t, "blendlayer2specular", "blendlayer2specular\t{ 0, 0, 0, 1 }");
-            check_layered("height in extra map 1", u, strlen(u), 2.0f, 0.0f, "multilayerextramap1", "mods/x/ml/base_h.tga");
-            free(u);
-        }
-        /* both maps held (a burn's tile and cap blood): no room, the neutral height as the constant */
-        {
-            char *u = with_line(t, "multilayerember", "multilayerember\t{ 1, 0, 1, 2 }");
-            check_layered("both extra maps held", u, strlen(u), 0.0f, 0.498046875f, NULL, NULL);
-            free(u);
-        }
-        /* a material that names no height image: the neutral constant */
-        {
-            char *u = with_line(head, "blendlayer0heightmap", "// no base height");
-            check_layered("no height image", u, strlen(u), 0.0f, 0.498046875f, NULL, NULL);
-            free(u);
-        }
-        free(t);
-        free(head);
-    }
-    /* the tyrant's wounds: the specular images of layers 1 to 3 hold the other defaults; its constants as the head's */
-    wounds = read_fixture("legacy_wounds.decl", &n);
-    if (wounds) {
-        check_layered("tyrant wounds", wounds, n, 0.0f, 0.498046875f, NULL, NULL);
-        free(wounds);
-    }
-    sh_modprog_reset();
 }
 
 static void test_real(const char *doom)
@@ -1676,8 +1410,7 @@ int main(int argc, char **argv)
     test_hr_splice();
     test_image();
     test_registry();
-    if (g_fixtures) { test_legacy_particle(); test_legacy_layered(); }
-    else printf("-- old material keys: no fixtures given (fixtures=<dir>); skipped\n");
+    test_earlier_material_predicate();
     if (doom) test_real(doom);
     else printf("-- the installed game's programs: no install given (doom=<root>); skipped\n");
     printf("%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);

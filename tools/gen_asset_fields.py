@@ -29,7 +29,7 @@ ALIASES = {
 # The compiler resolves these by their containing record.
 CONTEXTUAL = {"decl", "inventoryDecl", "componentDecl", "animWebs"}
 def field_rows(schema):
-    raw = (BACKEND / "modbundle.c").read_text(encoding="utf8").split("MB_DECL_TYPES[] = {", 1)[1].split("};", 1)[0]
+    raw = (BACKEND / "modbundle_scan.c").read_text(encoding="utf8").split("MB_DECL_TYPES[] = {", 1)[1].split("};", 1)[0]
     archive = dict(re.findall(r'\{"([^"]+)","([^"]+)"\}', raw))
     native = {("idDecl" + k).lower(): v for k, v in archive.items()}
     native.update({k.lower(): v for k, v in ALIASES.items()})
@@ -55,7 +55,7 @@ def field_rows(schema):
                   key=lambda row: (row[0], row[1].lower(), row[2]))
 
 def component_types(enum):
-    raw = (BACKEND / "modbundle.c").read_text(encoding="utf8").split("MB_DECL_TYPES[] = {", 1)[1].split("};", 1)[0]
+    raw = (BACKEND / "modbundle_scan.c").read_text(encoding="utf8").split("MB_DECL_TYPES[] = {", 1)[1].split("};", 1)[0]
     decls = {name.lower().replace("_", ""): name for name in re.findall(r'\{"aicomponent_[^"]+","([^"]+)"\}', raw)}
     slots = [None] * enum["constants"]["AICOMPONENT_MAX"]["value"]
     for k, val in enum["constants"].items():

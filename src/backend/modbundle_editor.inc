@@ -181,7 +181,7 @@ static int mb_editor_conditions(const mpj *root, char **cause)
 }
 
 /* NULL with no cause means the untouched mod.json is already the effective source. */
-static char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
+char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
 {
     wchar_t *dir = mb_wjoin(folder, L"editor");
     DWORD attr, err;

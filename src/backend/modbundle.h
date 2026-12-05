@@ -77,7 +77,6 @@ typedef struct sh_mb_bundle {
     char *requirements;    /* canonical JSON object text, or NULL */
     char *campaign_cvars;  /* source ownership: prior author value, or null for a generated setting */
     char *updated_source;  /* complete mod.json awaiting a successful write */
-    int legacy_cvars;      /* a pre-rule-17 descriptor omitted settings included in its build hash */
     char cvar_source_hash[SH_MB_HASH_HEX + 1]; /* guard against overwriting edits made during the build */
     char *unit_source;     /* author-spelled descriptor assembled from editor files for slicing */
     char *extra;           /* canonical JSON object of preserved author keys, or NULL */

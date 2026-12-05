@@ -340,43 +340,6 @@ static void test_serve(const char *tmp)
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\" GOOD_SALT, root);
     CHECK(CreateDirectoryA(root, NULL));
     CHECK(mt_copy_tree(fixture_path("looks-good", src, sizeof src), folder));
-    /* a material written with the old keys, copied in under its own name; its images are the mod's */
-    {
-        char lp[MAX_PATH], dst[MAX_PATH];
-        unsigned char *t;
-        size_t n = 0;
-        char *w;
-        _snprintf_s(lp, sizeof lp, _TRUNCATE, "%s\\legacy_head.decl", g_fixtures_prog);
-        t = read_whole(lp, &n);
-        CHECK(t != NULL);
-        if (t) {
-            /* the fixture names another mod's salt; this folder's own, the images beside it */
-            while ((w = strstr((char *)t, "wuahwfly")) != NULL) memcpy(w, GOOD_SALT, 8);
-            _snprintf_s(dst, sizeof dst, _TRUNCATE, "%s\\materials\\legacy_head.decl", folder);
-            for (w = dst; *w; w++) if (*w == '/') *w = '\\';
-            mt_mkdirs_for(dst);
-            {
-                FILE *f = NULL;
-                if (!fopen_s(&f, dst, "wb") && f) { fwrite(t, 1, strlen((char *)t), f); fclose(f); }
-            }
-            /* each image it names is the mod's own, a copy of the fixture's */
-            for (w = (char *)t; (w = strstr(w, "mods/" GOOD_SALT "/")) != NULL;) {
-                char img[300], from[MAX_PATH], to[MAX_PATH], *e = w, *q;
-                while (*e && *e != '"' && *e != '\r' && *e != '\n' && *e != ' ' && *e != '\t') e++;
-                if (e - w > 4 && !_strnicmp(e - 4, ".tga", 4) && (size_t)(e - w) < sizeof img - 16) {
-                    memcpy(img, w, (size_t)(e - w) - 4);
-                    img[e - w - 4] = 0;
-                    _snprintf_s(to, sizeof to, _TRUNCATE, "%s\\images\\%s.bimage", folder, img + sizeof "mods/" GOOD_SALT "/" - 1);
-                    for (q = to; *q; q++) if (*q == '/') *q = '\\';
-                    _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\images\\plain.bimage", folder);
-                    mt_mkdirs_for(to);
-                    CopyFileA(from, to, TRUE);
-                }
-                w = e;
-            }
-            free(t);
-        }
-    }
     sh_mb_set_look_compiler(sh_look_compile_notes);
     CHECK(sh_mb_build(folder, NULL, &g_resolver, &b));
     if (b.errors) fprintf(stderr, "serve folder refused: %s\n", sh_mb_first_cause(&b));
@@ -474,15 +437,6 @@ static void test_serve(const char *tmp)
     _snprintf_s(req, sizeof req, _TRUNCATE, MAT_DIR "plain.decl");
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\materials\\plain.decl", folder);
     file = engine_whole(path, &fn);
-    CHECK(file && open_text(req, &served, &sn) == 1 && served && sn == fn && !memcmp(served, file, fn));
-    free(file);
-    if (served) { HeapFree(GetProcessHeap(), 0, served); served = NULL; }
-
-    /* a material written with the old keys has no type: it is served byte for byte, as written */
-    _snprintf_s(req, sizeof req, _TRUNCATE, MAT_DIR "legacy_head.decl");
-    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\materials\\legacy_head.decl", folder);
-    file = engine_whole(path, &fn);
-    CHECK(file && has((const char *)file, "snapmapplus/multilayer/skinvmtr"));
     CHECK(file && open_text(req, &served, &sn) == 1 && served && sn == fn && !memcmp(served, file, fn));
     free(file);
     if (served) { HeapFree(GetProcessHeap(), 0, served); served = NULL; }
@@ -747,14 +701,15 @@ static void check_pinned_composition(const char *tmp, const char *folder, const 
     mt_remove_tree(root);
 }
 
-/* Historical units keep their original material text. */
+/* Earlier material formats are refused in author builds (directing to the installer) and not rewritten at runtime. */
 static void test_pinned_particle(const char *tmp)
 {
     const char *req = "generated/decls/material/mods/abcdefgh/fire.decl";
     const char native[] = "{\n\tstageprogram \"snapmapplus/eternal/uberparticles\"\n\teternalparticle {1,2,3,4}\n}\n";
     const char authored[] = "{\n\tlook particle\n\tlighting lit\n\tnearfade {16, 8}\n}\n";
     const char parms[] = "{\n\teternalparticlefade {1,2,3,4}\n}\n";
-    const char *samples[] = { native, authored, parms };
+    const char layered[] = "{\n\tambientprogram \"snapmapplus/multilayer/skinvmtr\"\n\tdiffusemap x.tga\n}\n";
+    const char *samples[] = { native, authored, parms, layered };
     const char *reason = "fire.decl uses an earlier material format. Run the Snapmap+ installer to update it.";
     char folder[MAX_PATH];
     sh_mb_bundle bundle;
@@ -768,17 +723,14 @@ static void test_pinned_particle(const char *tmp)
         CHECK(!sh_mb_build(folder, NULL, &g_resolver, &bundle));
         CHECK(bundle.errors == 1 && !strcmp(sh_mb_first_cause(&bundle), reason));
         sh_mb_free(&bundle);
-        CHECK(sh_sdk_serve_compile(req, samples[i], strlen(samples[i]), &out, &n, why, sizeof why) == SH_LOOK_CHANGED);
-        CHECK(out && n && !strstr(out, "eternal"));
-        if (samples[i] != parms) CHECK(out && strstr(out, "snapmapplus/particles/uberparticles"));
-        CHECK(out && strstr(out, "particleuberparms1"));
-        if (out && (g_doom_registered || samples[i] == parms))
-            check_pinned_composition(tmp, folder, req, samples[i], out, n);
+        CHECK(sh_sdk_serve_compile(req, samples[i], strlen(samples[i]), &out, &n, why, sizeof why) == SH_LOOK_SAME);
+        CHECK(out == NULL && n == 0);
         free(out);
     }
     mt_write(folder, "materials\\fire.decl", "{\n\tsort particle\n\t// eternalparticle is part of this comment\n}\n");
     CHECK(sh_mb_build(folder, NULL, &g_resolver, &bundle));
     sh_mb_free(&bundle);
+    (void)check_pinned_composition;
 }
 
 static void test_sdk(const char *tmp)

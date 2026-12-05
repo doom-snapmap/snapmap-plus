@@ -587,11 +587,25 @@ static int cr_old_setting(const char *v, size_t n, int bounds)
     return digit;
 }
 
+static int cr_hex(const char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!sh_shard_is_digit(s[i]) && !(s[i] >= 'a' && s[i] <= 'f')) return 0;
+    return 1;
+}
+
 static int cr_old_variable(const char *name, size_t n, const char *v, size_t vn)
 {
     const char *end = name+n, *start, *dot;
     if (cr_word(name,n,"smp.render.v1") || cr_word(name,n,"smp.bounds.v1"))
         return cr_old_setting(v,vn,cr_word(name,n,"smp.bounds.v1"));
+    if (n==97 && !memcmp(name,"smpref.delivery.",16) && name[80]=='.' && vn)
+        return cr_hex(name+16,64) && cr_hex(name+81,16);
+    if (n>8 && !memcmp(name,"smpbind.",8) && vn) {
+        start = name+8;
+        if (!cr_suffix(start,&end,1) || !cr_suffix(start,&end,0)) return 0;
+        return cr_number(start,(size_t)(end-start));
+    }
     if (n>8 && !memcmp(name,"smpmod1.",8)) {
         size_t decoded;
         char *row;

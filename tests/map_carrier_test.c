@@ -306,6 +306,26 @@ static void old_shapes(void)
         CHECK(sh_map_old_shape(fmt2_settings, sizeof fmt2_settings - 1) == SH_MAP_OLD_FORMAT);
         CHECK(sh_map_old_shape(fmt2_empty, sizeof fmt2_empty - 1) == SH_MAP_OLD_NONE);
     }
+    /* Prototype delivery/binding string variables (G9d): refused as SH_MAP_OLD_VARIABLES. */
+    {
+        static const char proto_ref[] =
+            "{\"entities\":[],\"variables\":{\"string\":[{\"info\":{\"~type\":\"snapVarInfo_t\","
+            "\"name\":\"smpref.delivery.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.0123456789abcdef\"},"
+            "\"initialValue\":\"e30=\"}]}}";
+        static const char proto_bind[] =
+            "{\"entities\":[],\"variables\":{\"string\":[{\"info\":{\"~type\":\"snapVarInfo_t\","
+            "\"name\":\"smpbind.0.1.0123456789abcdef\"},\"initialValue\":\"e30=\"}]}}";
+        static const char proto_bad[] =
+            "{\"entities\":[],\"variables\":{\"string\":[{\"info\":{\"~type\":\"snapVarInfo_t\","
+            "\"name\":\"smpbind.bad.1.0123456789abcdef\"},\"initialValue\":\"e30=\"}]}}";
+        static const char proto_empty[] =
+            "{\"entities\":[],\"variables\":{\"string\":[{\"info\":{\"~type\":\"snapVarInfo_t\","
+            "\"name\":\"smpbind.0.1.0123456789abcdef\"},\"initialValue\":\"\"}]}}";
+        CHECK(sh_map_old_shape(proto_ref, sizeof proto_ref - 1) == SH_MAP_OLD_VARIABLES);
+        CHECK(sh_map_old_shape(proto_bind, sizeof proto_bind - 1) == SH_MAP_OLD_VARIABLES);
+        CHECK(sh_map_old_shape(proto_bad, sizeof proto_bad - 1) == SH_MAP_OLD_NONE);
+        CHECK(sh_map_old_shape(proto_empty, sizeof proto_empty - 1) == SH_MAP_OLD_NONE);
+    }
     CHECK(!strcmp(SH_MAP_OLD_REFUSAL, "This map was saved by an earlier Snapmap+; run the Snapmap+ installer to update it."));
 }
 

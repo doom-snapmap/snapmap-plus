@@ -393,30 +393,19 @@ static void block(void)
         n = sh_prefab_block_strip(first, sizeof first - 1);
         CHECK(!strcmp(first, "{\"a\":1}") && n == 7);
     }
-    /* The block an earlier version wrote, under its own key: found and read, stripped, and replaced by a put, which
-     * writes the current key and leaves one block. */
+    /* An earlier "snapmapPlus" key is detected for refusal, never read or rewritten as a current block. */
     {
         static const char EARLIER[] = "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmapPlus\":{\"format\":1,\"mods\":[]}}";
         static const char BOTH[] = "{\"a\":1,\"snapmapPlus\":{\"format\":1},\"snapmap-plus\":{\"format\":3},\"snapmapPlus\":{\"old\":2}}";
-        char copy[sizeof BOTH];
-        CHECK(sh_prefab_block_find(EARLIER, sizeof EARLIER - 1, &span) == 1 && span.value_len == 22 &&
-              !memcmp(EARLIER + span.value_at, "{\"format\":1,\"mods\":[]}", 22));
-        CHECK(sh_prefab_block_find_tail(EARLIER + 8, sizeof EARLIER - 9, &span) == 1 && span.value_len == 22);
-        put = sh_prefab_block_put(EARLIER, sizeof EARLIER - 1, "{\"format\":3}", 12, &pl);
-        CHECK(put && !strcmp(put, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\",\n\"snapmap-plus\":{\"format\":3}}"));
-        free(put);
-        memcpy(copy, EARLIER, sizeof EARLIER);
-        n = sh_prefab_block_strip(copy, sizeof EARLIER - 1);
-        CHECK(!strcmp(copy, "{\"a\":1,\"~type\":\"idSnapEntityPrefab\"}") && n == strlen(copy));
-        /* Both keys in one file: the current one is the block, wherever the earlier ones stand; a strip takes all. */
+        CHECK(sh_prefab_block_find(EARLIER, sizeof EARLIER - 1, &span) == 0);
+        CHECK(sh_prefab_block_find_tail(EARLIER + 8, sizeof EARLIER - 9, &span) == 0);
+        CHECK(sh_prefab_block_has_earlier(EARLIER, sizeof EARLIER - 1) == 1);
+        CHECK(sh_prefab_block_has_earlier_tail(EARLIER + 8, sizeof EARLIER - 9) == 1);
+        CHECK(sh_prefab_block_has_earlier(WITH, sizeof WITH - 1) == 0);
+        /* When a current "snapmap-plus" block is present alongside "snapmapPlus", the current block is found. */
         CHECK(sh_prefab_block_find(BOTH, sizeof BOTH - 1, &span) == 1 && span.value_len == 12 &&
               !memcmp(BOTH + span.value_at, "{\"format\":3}", 12));
-        memcpy(copy, BOTH, sizeof BOTH);
-        n = sh_prefab_block_strip(copy, sizeof BOTH - 1);
-        CHECK(!strcmp(copy, "{\"a\":1}") && n == 7);
-        put = sh_prefab_block_put(BOTH, sizeof BOTH - 1, "{}", 2, &pl);
-        CHECK(put && !strcmp(put, "{\"a\":1,\n\"snapmap-plus\":{}}"));
-        free(put);
+        CHECK(sh_prefab_block_has_earlier(BOTH, sizeof BOTH - 1) == 1);
     }
     CHECK(sh_prefab_block_find("[1]", 3, &span) == -1 && sh_prefab_block_find("{\"a\":", 5, &span) == -1);
     CHECK(sh_prefab_block_put("not json", 8, "{}", 2, &pl) == NULL);
@@ -622,20 +611,16 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
         free(file);
     }
 
-    printf("-- a prefab saved with the block under its earlier key (\"snapmapPlus\") is read; its next write is current\n");
+    printf("-- a prefab saved with the earlier \"snapmapPlus\" key is refused with SH_PREFAB_META_EARLIER (installer upgrades it)\n");
     {
         static const char OLD_BLOCK[] =
             ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[\"old\"],\"mods\":["
-            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]},"
-            "{\"mod\":\"fardemon\",\"name\":\"Far Demons\",\"size\":9,\"units\":{\"entities/tyrant\":\"" GHOST "\","
-            "\"map\":\"" HASH_UNIT "\"},\"roots\":[\"map\"]}]}}";
-        /* a row with a member no row has any more ("names", "attached", "objects", "whole"): the prefab is refused whole */
-        static const char RETIRED_BLOCK[] =
-            ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[],\"mods\":["
-            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"names\":[\"mods/testdoor/door\"],\"attached\":true}]}}";
+            "{\"mod\":\"testdoor\",\"name\":\"test.door\",\"size\":7,\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]}]}}";
+        static const char VANILLA_OLD_BLOCK[] =
+            ",\n\"snapmapPlus\":{\"format\":1,\"description\":\"Old door\",\"tags\":[],\"mods\":[]}}";
         static const char EDIT[] = "{\"desc\":\"New door\",\"tags\":[\"new\"],\"mods\":[]}";
-        char old_path[MAX_PATH * 2], *old_text, *now;
-        size_t ol = sizeof OBJECT_PREFAB - 2 + sizeof OLD_BLOCK - 1, nl = 0;
+        char old_path[MAX_PATH * 2], *old_text;
+        size_t ol = sizeof OBJECT_PREFAB - 2 + sizeof OLD_BLOCK - 1;
         sh_modmanifest_list old_rows;
         int old_source = 0;
         _snprintf_s(old_path, sizeof old_path, _TRUNCATE, "%s\\OldBlock.json", lib);
@@ -645,50 +630,33 @@ static void recording(const char *lib, const sh_modmanifest_row *door)
             memcpy(old_text, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
             memcpy(old_text + sizeof OBJECT_PREFAB - 2, OLD_BLOCK, sizeof OLD_BLOCK);
             CHECK(put_file(old_path, old_text));
-            /* read: the details, and both rows as the current reader sees them */
+            /* read: refused as earlier, both whole-file and tail */
             view = sh_prefab_mods_view_of(old_text, ol, 0, old_path, &old_source, NULL);
-            CHECK(view && strstr(view, "\"desc\":\"Old door\"") && strstr(view, "\"tags\":[\"old\"]"));
-            free(view);
+            CHECK(!view && old_source == SH_PREFAB_META_EARLIER);
+            view = sh_prefab_mods_view_of(old_text + 8, ol - 8, 1, old_path, &old_source, NULL);
+            CHECK(!view && old_source == SH_PREFAB_META_EARLIER);
             memset(&old_rows, 0, sizeof old_rows);
-            CHECK(sh_prefab_mods_rows_of(old_text, ol, NULL, &old_rows) == 2);
-            if (old_rows.count == 2) {
-                CHECK(!old_rows.rows[0].pinned && old_rows.rows[0].uses_map && old_rows.rows[0].name_count == 1 &&
-                      !strcmp(old_rows.rows[0].names[0], "mods/testdoor/door"));
-                CHECK(old_rows.rows[1].pinned && old_rows.rows[1].unit_count == 2 && old_rows.rows[1].uses_map &&
-                      !strcmp(old_rows.rows[1].roots[0], "entities/tyrant") && !strcmp(old_rows.rows[1].units[0], GHOST) &&
-                      !strcmp(old_rows.rows[1].roots[1], "map") && !strcmp(old_rows.rows[1].units[1], HASH_UNIT));
-            }
+            CHECK(sh_prefab_mods_rows_of(old_text, ol, old_path, &old_rows) == SH_PREFAB_ROWS_EARLIER);
             sh_modmanifest_list_free(&old_rows);
-            CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
-            {
-                size_t rl = sizeof OBJECT_PREFAB - 2 + sizeof RETIRED_BLOCK - 1;
-                char *retired = (char *)malloc(rl + 1);
-                CHECK(retired != NULL);
-                if (retired) {
-                    memcpy(retired, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
-                    memcpy(retired + sizeof OBJECT_PREFAB - 2, RETIRED_BLOCK, sizeof RETIRED_BLOCK);
-                    memset(&old_rows, 0, sizeof old_rows);
-                    CHECK(sh_prefab_mods_rows_of(retired, rl, NULL, &old_rows) == SH_PREFAB_ROWS_EARLIER);
-                    sh_modmanifest_list_free(&old_rows);
-                    free(retired);
-                }
-            }
-            /* any write of the block makes it the current one: one member, the current key and format, current rows */
-            CHECK(sh_prefab_mods_meta_write(EDIT, sizeof EDIT - 1, old_path) == 1);
-            now = slurp(old_path, &nl);
-            CHECK(now && !strstr(now, "snapmapPlus") && strstr(now, ",\n\"snapmap-plus\":{\"format\":3,\"description\":\"New door\",\"tags\":[\"new\"],"));
-            CHECK(now && strstr(now, "\"local\":true,\"roots\":[\"map\",\"mods/testdoor/door\"]"));
-            CHECK(now && strstr(now, "\"units\":{\"entities/tyrant\":\"" GHOST "\",\"map\":\"" HASH_UNIT "\"},\"roots\":[\"map\"]"));
-            CHECK(now && !strstr(now, "\"names\"") && !strstr(now, "\"objects\"") && !strstr(now, "\"whole\"") && !strstr(now, "\"attached\""));
-            CHECK(engine_bytes_are(old_path, OBJECT_PREFAB));
-            if (now) {
-                memset(&old_rows, 0, sizeof old_rows);
-                CHECK(sh_prefab_mods_rows_of(now, nl, NULL, &old_rows) == 2 && old_rows.rows[0].uses_map && old_rows.rows[1].uses_map &&
-                      old_rows.rows[1].unit_count == 2);
-                sh_modmanifest_list_free(&old_rows);
-            }
-            free(now);
+            /* meta write also refuses so earlier details are never overwritten */
+            CHECK(sh_prefab_mods_meta_write(EDIT, sizeof EDIT - 1, old_path) == -1);
             free(old_text);
+        }
+        {
+            size_t vl = sizeof OBJECT_PREFAB - 2 + sizeof VANILLA_OLD_BLOCK - 1;
+            char *vanilla_old = (char *)malloc(vl + 1);
+            CHECK(vanilla_old != NULL);
+            if (vanilla_old) {
+                memcpy(vanilla_old, OBJECT_PREFAB, sizeof OBJECT_PREFAB - 2);
+                memcpy(vanilla_old + sizeof OBJECT_PREFAB - 2, VANILLA_OLD_BLOCK, sizeof VANILLA_OLD_BLOCK);
+                old_source = 0;
+                view = sh_prefab_mods_view_of(vanilla_old, vl, 0, NULL, &old_source, NULL);
+                CHECK(!view && old_source == SH_PREFAB_META_EARLIER);
+                memset(&old_rows, 0, sizeof old_rows);
+                CHECK(sh_prefab_mods_rows_of(vanilla_old, vl, NULL, &old_rows) == SH_PREFAB_ROWS_EARLIER);
+                sh_modmanifest_list_free(&old_rows);
+                free(vanilla_old);
+            }
         }
         DeleteFileA(old_path);
     }
@@ -2119,7 +2087,7 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
         CHECK(HO2(name, msg, sh_prefab_mods_import(zipA, nested, HO_P(0), HO_P(1))) == 1);
         CHECK(sh_cache_sweep(0, NULL, 0, &sweep) && !sweep.unreadable && sweep.units_kept == 1);
         CHECK(sh_cache_sweep(1, NULL, 0, &sweep) && !sweep.units_removed && sh_cache_unit_state(unit, NULL, NULL, NULL) == 1);
-        mt_write(gc_lib, "Broken.json", "{\"snapmapPlus\":{\"mods\":[{}]}}");
+        mt_write(gc_lib, "Broken.json", "{\"snapmap-plus\":{\"mods\":[{}]}}");
         CHECK(DeleteFileA(file));
         CHECK(sh_cache_sweep(0, NULL, 0, &sweep) && sweep.unreadable && sh_cache_unit_state(unit, NULL, NULL, NULL) == 1);
         _snprintf_s(file, sizeof file, _TRUNCATE, "%s\\Broken.json", gc_lib);

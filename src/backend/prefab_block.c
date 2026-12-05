@@ -5,16 +5,18 @@
 #include "prefab_block.h"
 
 static const char PB_KEY[] = "\"" SH_PREFAB_BLOCK_KEY "\"";
-static const char PB_KEY_EARLIER[] = "\"" SH_PREFAB_BLOCK_KEY_EARLIER "\"";
-#define PB_KEY_LEN         (sizeof PB_KEY - 1)
-#define PB_KEY_EARLIER_LEN (sizeof PB_KEY_EARLIER - 1)
+static const char PB_EARLIER[] = "\"snapmapPlus\"";
+#define PB_KEY_LEN     (sizeof PB_KEY - 1)
+#define PB_EARLIER_LEN (sizeof PB_EARLIER - 1)
 
-/* Whether the quoted key of n bytes at s is the block's: 2 the current key, 1 the earlier one, 0 neither. */
-static int pb_key(const char *s, size_t n)
+static int pb_is_key(const char *s, size_t n)
 {
-    if (n == PB_KEY_LEN && !memcmp(s, PB_KEY, PB_KEY_LEN)) return 2;
-    if (n == PB_KEY_EARLIER_LEN && !memcmp(s, PB_KEY_EARLIER, PB_KEY_EARLIER_LEN)) return 1;
-    return 0;
+    return n == PB_KEY_LEN && !memcmp(s, PB_KEY, PB_KEY_LEN);
+}
+
+static int pb_is_earlier_key(const char *s, size_t n)
+{
+    return n == PB_EARLIER_LEN && !memcmp(s, PB_EARLIER, PB_EARLIER_LEN);
 }
 
 static int pb_ws(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
@@ -72,7 +74,8 @@ static size_t pb_value_end(const char *s, size_t len, size_t i)
 }
 
 typedef struct pb_scan {
-    int found;                 /* pb_key of the member in `span`: a current-key block is read over an earlier one */
+    int found;                 /* 1 when SH_PREFAB_BLOCK_KEY was found */
+    int has_earlier;           /* 1 when the retired "snapmapPlus" key was seen at top level */
     sh_prefab_block_span span;
     size_t members;
     size_t last_value_end;     /* after the last member that is not the block, else after '{' */
@@ -108,11 +111,9 @@ static int pb_walk(const char *s, size_t len, pb_scan *sc)
         val_end = pb_value_end(s, len, val_at);
         if (!val_end || val_end == val_at) return 0;
         sc->members++;
-        block = pb_key(s + key_at, key_end - key_at);
-        if (block && block < sc->found) {
-            /* an earlier-key block after a current one: not the block read, and nothing is inserted after it */
-        } else if (block) {
-            sc->found = block;
+        block = pb_is_key(s + key_at, key_end - key_at);
+        if (block) {
+            sc->found = 1;
             sc->span.value_at = val_at;
             sc->span.value_len = val_end - val_at;
             if (prev_sep != (size_t)-1) {
@@ -126,6 +127,7 @@ static int pb_walk(const char *s, size_t len, pb_scan *sc)
                 sc->span.cut_len = k - key_at;
             }
         } else {
+            if (pb_is_earlier_key(s + key_at, key_end - key_at)) sc->has_earlier = 1;
             sc->last_value_end = val_end;
             if (key_end - key_at == 7 && !memcmp(s + key_at, "\"~type\"", 7) && s[val_at] == '"') {
                 sc->has_type = 1;
@@ -149,6 +151,54 @@ int sh_prefab_block_find(const char *text, size_t len, sh_prefab_block_span *out
     if (!sc.found) return 0;
     if (out) *out = sc.span;
     return 1;
+}
+
+int sh_prefab_block_has_earlier(const char *text, size_t len)
+{
+    pb_scan sc;
+    return pb_walk(text, len, &sc) && sc.has_earlier;
+}
+
+static int pb_find_tail_key(const char *s, size_t len, const char *key, size_t kl, sh_prefab_block_span *out)
+{
+    size_t at = len;
+    if (out) memset(out, 0, sizeof *out);
+    if (!s) return 0;
+    while (at-- > 0) {
+        size_t p, v, e, k;
+        if (at + kl > len || memcmp(s + at, key, kl) != 0) continue;
+        if (at > 0 && s[at - 1] == '\\') continue;          /* inside a string */
+        p = at;
+        while (p > 0 && pb_ws(s[p - 1])) p--;
+        if (p == 0 || (s[p - 1] != ',' && s[p - 1] != '{')) continue;
+        k = pb_skip(s, len, at + kl);
+        if (k >= len || s[k] != ':') continue;
+        v = pb_skip(s, len, k + 1);
+        if (v >= len || s[v] != '{') continue;
+        e = pb_value_end(s, len, v);
+        if (!e) continue;
+        k = pb_skip(s, len, e);
+        if (k >= len || s[k] != '}') continue;
+        {
+            /* Only whitespace or NULs may follow the top-level object. */
+            size_t q = k + 1;
+            while (q < len && (pb_ws(s[q]) || s[q] == 0)) q++;
+            if (q < len) continue;
+        }
+        if (out) {
+            out->value_at = v;
+            out->value_len = e - v;
+            if (s[p - 1] == ',') { out->cut_at = p - 1; out->cut_len = e - (p - 1); }
+            else { out->cut_at = at; out->cut_len = e - at; }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int sh_prefab_block_has_earlier_tail(const char *tail, size_t len)
+{
+    return pb_find_tail_key(tail, len, PB_EARLIER, PB_EARLIER_LEN, NULL);
 }
 
 /* Whether the object at s (n bytes) has the top-level member `key` (quoted, klen bytes). */
@@ -182,46 +232,12 @@ int sh_prefab_block_is_prefab(const char *text, size_t len)
     pb_scan sc;
     if (!pb_walk(text, len, &sc)) return -1;
     if (!sc.found) return 0;
-    return sc.found == 1 || pb_has_member(text + sc.span.value_at, sc.span.value_len, PART, sizeof PART - 1);
+    return pb_has_member(text + sc.span.value_at, sc.span.value_len, PART, sizeof PART - 1);
 }
 
 int sh_prefab_block_find_tail(const char *s, size_t len, sh_prefab_block_span *out)
 {
-    size_t at = len;
-    if (out) memset(out, 0, sizeof *out);
-    if (!s) return 0;
-    while (at-- > 0) {
-        size_t p, v, e, k, kl;
-        if (at + PB_KEY_LEN <= len && !memcmp(s + at, PB_KEY, PB_KEY_LEN)) kl = PB_KEY_LEN;
-        else if (at + PB_KEY_EARLIER_LEN <= len && !memcmp(s + at, PB_KEY_EARLIER, PB_KEY_EARLIER_LEN)) kl = PB_KEY_EARLIER_LEN;
-        else continue;
-        if (at > 0 && s[at - 1] == '\\') continue;          /* inside a string */
-        p = at;
-        while (p > 0 && pb_ws(s[p - 1])) p--;
-        if (p == 0 || (s[p - 1] != ',' && s[p - 1] != '{')) continue;
-        k = pb_skip(s, len, at + kl);
-        if (k >= len || s[k] != ':') continue;
-        v = pb_skip(s, len, k + 1);
-        if (v >= len || s[v] != '{') continue;
-        e = pb_value_end(s, len, v);
-        if (!e) continue;
-        k = pb_skip(s, len, e);
-        if (k >= len || s[k] != '}') continue;
-        {
-            /* Only whitespace or NULs may follow the top-level object. */
-            size_t q = k + 1;
-            while (q < len && (pb_ws(s[q]) || s[q] == 0)) q++;
-            if (q < len) continue;
-        }
-        if (out) {
-            out->value_at = v;
-            out->value_len = e - v;
-            if (s[p - 1] == ',') { out->cut_at = p - 1; out->cut_len = e - (p - 1); }
-            else { out->cut_at = at; out->cut_len = e - at; }
-        }
-        return 1;
-    }
-    return 0;
+    return pb_find_tail_key(s, len, PB_KEY, PB_KEY_LEN, out);
 }
 
 size_t sh_prefab_block_strip(char *text, size_t len)
