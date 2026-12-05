@@ -12,16 +12,18 @@ const assert = require('node:assert/strict');
 const WEB = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const HTML = path.join(WEB, 'mockup.html');
 const src = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
+const AB_SRC = fs.readFileSync(path.join(WEB, 'assets_browser.js'), 'utf8').replace(/\r\n/g, '\n');
 const CSS = fs.readFileSync(path.join(WEB, 'studio.css'), 'utf8').replace(/\r\n/g, '\n');
 const AUDIO = fs.readFileSync(path.join(WEB, 'asset_stage_audio.js'), 'utf8');
 
 /* ---- every file this feature touches is pure ASCII and keeps no browser storage ---- */
-for (const [name, text] of [['mockup.html', src], ['studio.css', CSS], ['asset_stage_audio.js', AUDIO],
+for (const [name, text] of [['mockup.html', src], ['assets_browser.js', AB_SRC], ['studio.css', CSS], ['asset_stage_audio.js', AUDIO],
   ['asset_export_test.js', fs.readFileSync(__filename, 'utf8')]]) {
   const at = text.search(/[^\x00-\x7f]/);
   assert.equal(at, -1, name + ' is pure ASCII (first non-ASCII at ' + at + ')');
 }
-assert(!src.includes('localStorage') && !src.includes('sessionStorage'), 'the page keeps no browser storage');
+assert(!src.includes('localStorage') && !src.includes('sessionStorage') &&
+  !AB_SRC.includes('localStorage') && !AB_SRC.includes('sessionStorage'), 'the page keeps no browser storage');
 
 /* ---- a small DOM ---- */
 let focused = null;
@@ -120,19 +122,20 @@ const sandbox = vm.createContext({
   setTimeout(fn) { timers.set(++clock, fn); return clock; }, clearTimeout(id) { timers.delete(id); },
   requestAnimationFrame: fn => fn()
 });
+const ENT_SRC = fs.readFileSync(path.join(WEB, 'entities_editor.js'), 'utf8').replace(/\r\n/g, '\n');
 vm.runInContext(fs.readFileSync(path.join(WEB, 'page_keys.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(WEB, 'assets_workbench.js'), 'utf8'), sandbox);
-function include(from, until) {
-  const a = src.indexOf(from), b = src.indexOf(until, a);
+vm.runInContext(AB_SRC, sandbox);
+function include(from, until, fromSrc) {
+  const text = fromSrc || src;
+  const a = text.indexOf(from), b = text.indexOf(until, a);
   assert(a >= 0 && b > a, 'slice ' + from);
-  vm.runInContext(src.slice(a, b), sandbox);
+  vm.runInContext(text.slice(a, b), sandbox);
 }
-include('  var AB_KIND_VTONLY =', '  var abTabMount =');
 include('  function emptyStateHtml(', '  function hideEditor(');
-include('  function showState(', '  function requestDesc(');
-include('  function curState(', '  function doRevert(');
-include('  function onMessage(d)', '  // prefabs: root');
-include('  function abRefreshInspectors()', "  document.getElementById('browseAssetsBtn').addEventListener");
+include('  function showState(', '  function requestDesc(', ENT_SRC);
+include('  function curState(', '  function doRevert(', ENT_SRC);
+include('  function onMessage(d)', '  // ---- end onMessage ----');
 const drain = () => JSON.parse(JSON.stringify(sent.splice(0)));   /* plain objects of this realm */
 const tab = sandbox.abMount(host(), 'tab'), modal = sandbox.abMount(host(), 'modal');
 sandbox.abTabMount = tab; sandbox.abModalMount = modal;

@@ -10,6 +10,9 @@ const webDir = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const inspector = require(path.join(webDir, 'typed_inspector.js'));
 const SnapmapDecl = require(path.join(webDir, 'decl_language.js'));
 const mockupHtml = fs.readFileSync(path.join(webDir, 'mockup.html'), 'utf8');
+const entitiesJs = fs.readFileSync(path.join(webDir, 'entities_editor.js'), 'utf8');
+const settingsJs = fs.readFileSync(path.join(webDir, 'settings_modal.js'), 'utf8');
+const prefabsJs = fs.readFileSync(path.join(webDir, 'prefabs_tab.js'), 'utf8');
 
 let passed = 0;
 function test(name, fn) {
@@ -374,9 +377,10 @@ test('mockup.html wires the ONE shared inspector into Entities tab and Settings 
   assert.ok(mockupHtml.includes('id="settingsModal"'));
   assert.ok(mockupHtml.includes('id="mapSettingsHost"'));
   assert.ok(mockupHtml.includes('id="editorSettingsHost"'));
-  assert.ok(mockupHtml.includes('SnapmapTypedInspector.declProps.updateShPropKey'));
-  assert.ok(mockupHtml.includes('SnapmapTypedInspector.declProps.extractShProps'));
-  assert.strictEqual((mockupHtml.match(/SnapmapTypedInspector\.mount\(/g) || []).length, 3,
+  const pageWiring = mockupHtml + '\n' + entitiesJs + '\n' + settingsJs + '\n' + prefabsJs;
+  assert.ok(pageWiring.includes('SnapmapTypedInspector.declProps.updateShPropKey'));
+  assert.ok(pageWiring.includes('SnapmapTypedInspector.declProps.extractShProps'));
+  assert.strictEqual((pageWiring.match(/SnapmapTypedInspector\.mount\(/g) || []).length, 3,
     'Entities sh_props, Map Settings, and Editor Settings all mount the shared inspector');
   const settingsModal = mockupHtml.slice(mockupHtml.indexOf('id="settingsModal"'), mockupHtml.indexOf('id="pubKeyModal"'));
   assert.ok(!settingsModal.includes('pane-splitter'), 'Settings modal preserves the 4-splitter contract');
@@ -386,15 +390,15 @@ test('mockup.html wires the ONE shared inspector into Entities tab and Settings 
   assert.ok(settingsModal.includes('data-settings-section="publishing"'));
   assert.ok(!settingsModal.includes('id="editorSettingsBadge"'), 'no category count badge on Editor settings');
   assert.ok(!settingsModal.includes('id="mapSettingsBadge"'), 'no category count badge on Map settings');
-  assert.ok(mockupHtml.includes("'__map.render_unlocked'"), 'Map settings include Unlock View Distance');
-  assert.ok(mockupHtml.includes("'__map.bounds_unlocked'"), 'Map settings include Unlock Map Bounds');
+  assert.ok(pageWiring.includes("'__map.render_unlocked'"), 'Map settings include Unlock View Distance');
+  assert.ok(pageWiring.includes("'__map.bounds_unlocked'"), 'Map settings include Unlock Map Bounds');
   assert.ok(mockupHtml.includes('id="entSubtabsBar"'), 'Entity State renders 3-way subtab bar');
   assert.ok(mockupHtml.includes('id="entTabBtnDecl"') && mockupHtml.includes('id="entTabBtnProps"') && mockupHtml.includes('id="entTabBtnDesc"'),
     'Entity State includes Declaration, Properties, and Description tabs');
   assert.ok(mockupHtml.includes('id="entityPropsEmpty"'), 'Properties tab has a clean empty state');
   assert.ok(mockupHtml.includes('id="descEmpty"'), 'Description tab has a clean empty state');
   assert.ok(mockupHtml.includes('Discard unsaved changes to this entity'), 'Entities Revert button carries a tooltip');
-  assert.ok(mockupHtml.includes('Export this prefab and its mod content as a ZIP'), 'Prefabs Export button carries a tooltip');
+  assert.ok(pageWiring.includes('Export this prefab and its mod content as a ZIP'), 'Prefabs Export button carries a tooltip');
   // normalizeField accepts sdk_logic_node's `name` + `description` schema shape directly.
   const norm = inspector.normalizeField({ name: 'speed', label: 'Speed', description: 'Voice speed', type: 'int', default: 0, min: -10, max: 10 });
   assert.strictEqual(norm.key, 'speed');

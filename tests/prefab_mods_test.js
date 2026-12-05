@@ -6,6 +6,8 @@ const path = require('path');
 
 const web = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const src = fs.readFileSync(path.join(web, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const pfSrc = fs.readFileSync(path.join(web, 'prefabs_tab.js'), 'utf8').replace(/\r\n/g, '\n');
+const allSrc = src + '\n' + pfSrc;
 const hostFixture = require('./host_fixture.js');
 const host = hostFixture.readHostSources();
 const css = fs.readFileSync(path.join(web, 'studio.css'), 'utf8').replace(/\r\n/g, '\n');
@@ -14,11 +16,11 @@ function check(ok, message) {
   if (!ok) { console.error('[FAIL] ' + message); failures++; }
 }
 
-const begin = src.indexOf('  // --- prefab mods (pure) ---');
-const end = src.indexOf('  // --- prefab mods (pure) end ---', begin);
+const begin = pfSrc.indexOf('  // --- prefab mods (pure) ---');
+const end = pfSrc.indexOf('  // --- prefab mods (pure) end ---', begin);
 if (begin < 0 || end < 0) throw new Error('could not extract the prefab mods logic');
 const api = {};
-new Function('api', src.slice(begin, end) +
+new Function('api', pfSrc.slice(begin, end) +
   '\napi.parse = pfModsParse; api.badge = pfModsBadge; api.detail = pfModsDetail; api.loadToast = pfModsLoadToast;' +
   ' api.fileToast = pfFileResultToast; api.label = pfModLabel;')(api);
 
@@ -91,13 +93,13 @@ check(t && t.level === 'err' && t.text === 'The prefab was not imported', 'impor
 
 /* The page wiring. */
 check(/id="prefabExportBtn"[^>]*disabled/.test(src) && /id="prefabImportBtn"/.test(src), 'Export and Import buttons exist');
-check(src.indexOf("post({cmd:'exportPrefab', name: name, folder: selectedPrefabFolder})") !== -1, 'Export posts exportPrefab');
-check(src.indexOf("post({cmd:'importPrefab'})") !== -1, 'Import posts importPrefab');
-check(src.indexOf("['prefabExportBtn', 'prefabLoadBtn']") !== -1, 'Export follows the selection');
+check(allSrc.indexOf("post({cmd:'exportPrefab', name: name, folder: selectedPrefabFolder})") !== -1, 'Export posts exportPrefab');
+check(allSrc.indexOf("post({cmd:'importPrefab'})") !== -1, 'Import posts importPrefab');
+check(allSrc.indexOf("['prefabExportBtn', 'prefabLoadBtn']") !== -1, 'Export follows the selection');
 check(/id="pcMods"[\s\S]*id="pcModsRows"[\s\S]*id="pcModsNote"/.test(src), 'Prefab Details has the Mods section');
-check(src.indexOf('pfModsShown = pfModsParse(d.modsStatus);') !== -1 && src.indexOf('pfShowMods(pfModsShown)') !== -1, 'details render the mods status');
-check(src.indexOf('var mbadge = pfModsBadge(prefabMods[') !== -1, 'the list row shows the pill');
-check(src.indexOf('var dmods = d.mods && typeof d.mods') !== -1 && src.indexOf("['mods', 'needs mods']") !== -1,
+check(allSrc.indexOf('pfModsShown = pfModsParse(d.modsStatus);') !== -1 && allSrc.indexOf('pfShowMods(pfModsShown)') !== -1, 'details render the mods status');
+check(allSrc.indexOf('var mbadge = pfModsBadge(prefabMods[') !== -1, 'the list row shows the pill');
+check(allSrc.indexOf('var dmods = d.mods && typeof d.mods') !== -1 && allSrc.indexOf("['mods', 'needs mods']") !== -1,
       'the list reads the mods map and the filter finds them');
 const lp = src.indexOf("d.kind === 'loadPrefabResult'");
 check(lp !== -1 && src.indexOf('var pml = pfModsLoadToast(d);', lp) !== -1 &&
@@ -125,11 +127,11 @@ check(observed.length === 2 && observed[1].rows[0].state === 'Content ready' && 
 check(/if \(kind == 3 && r >= 0\) ui_send_prefabs\(\);/.test(host),
       'host refreshes even when an identical prefab gains only its cached content');
 /* A module prefab's missing-module warning is shown. */
-check(src.indexOf("pfShowModuleCheck(selectedPrefabKind === 'modules' ? d.moduleCheck : null)") !== -1 && /id="pcNeeds"/.test(src),
+check(pfSrc.indexOf("pfShowModuleCheck(selectedPrefabKind === 'modules' ? d.moduleCheck : null)") !== -1 && /id="pcNeeds"/.test(src),
       'the module check warning is kept');
 
 /* Load / Place carries the map that the page displayed at the click. */
-const placeFn = src.slice(src.indexOf('  function pfLoadPlace('), src.indexOf('  if (prefabLoadBtn)'));
+const placeFn = pfSrc.slice(pfSrc.indexOf('  function pfLoadPlace('), pfSrc.indexOf('\n  // Description and tags live'));
 const send = new Function('edMode', 'post', placeFn + '\npfLoadPlace("Door", "", "objects");');
 let clicked;
 const mode = {known: true, context: 27};

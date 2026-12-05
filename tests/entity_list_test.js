@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 const HTML = path.join(__dirname, '..', 'src', 'ui', 'webview', 'mockup.html');
+const ENT_JS = path.join(__dirname, '..', 'src', 'ui', 'webview', 'entities_editor.js');
 const src = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
+const entSrc = fs.readFileSync(ENT_JS, 'utf8').replace(/\r\n/g, '\n');
 const hostSrc = require('./host_fixture.js').readHostSources();
 let failures = 0;
 function check(ok, message) {
@@ -16,10 +18,10 @@ function sourceNumber(name) {
   return Number(m[1]);
 }
 
-const begin = src.indexOf('  function isFilterUtilityEntity(e)');
-const end = src.indexOf('\n  function renderTimelineList()', begin);
+const begin = entSrc.indexOf('  function isFilterUtilityEntity(e)');
+const end = entSrc.indexOf('\n  function updateSelDom()', begin);
 if (begin < 0 || end < 0) throw new Error('could not extract Entities list logic');
-const logic = src.slice(begin, end);
+const logic = entSrc.slice(begin, end);
 
 const nodes = {
   entityList: {scrollTop:0, clientHeight:600, innerHTML:''},
@@ -128,11 +130,11 @@ check(nodes.entityList.innerHTML.indexOf('0_start_room') >= 0 &&
 check(nodes.entityList.innerHTML.indexOf('1_maps/modules/hell/arena_01.decl/snapmaps/ai/imp_10') >= 0,
   'full entity ID is preserved inside module container');
 
-check(src.indexOf("items[j].addEventListener('mousedown', onRowMouseDown)") < 0,
+check(entSrc.indexOf("items[j].addEventListener('mousedown', onRowMouseDown)") < 0,
   'per-row mousedown listener rebinding returned');
-check((src.match(/entityListEl\.addEventListener\('mousedown'/g) || []).length === 1,
+check((entSrc.match(/entityListEl\.addEventListener\('mousedown'/g) || []).length === 1,
   'Entities mousedown delegation is missing or duplicated');
-check(src.indexOf('ensureEntityIndexVisible(next);') >= 0,
+check(entSrc.indexOf('ensureEntityIndexVisible(next);') >= 0,
   'keyboard selection no longer mounts its destination window');
 check(src.indexOf("post({cmd:'perfList'") >= 0,
   'list-publication performance acknowledgement is missing');

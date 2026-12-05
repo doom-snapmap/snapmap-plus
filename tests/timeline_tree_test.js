@@ -4,22 +4,26 @@ const fs = require('fs');
 const path = require('path');
 
 const HTML = path.join(__dirname, '..', 'src', 'ui', 'webview', 'mockup.html');
+const TL_JS = path.join(__dirname, '..', 'src', 'ui', 'webview', 'timelines_editor.js');
+const PF_JS = path.join(__dirname, '..', 'src', 'ui', 'webview', 'prefabs_tab.js');
 const src = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
+const tlSrc = fs.readFileSync(TL_JS, 'utf8').replace(/\r\n/g, '\n');
+const pfSrc = fs.readFileSync(PF_JS, 'utf8').replace(/\r\n/g, '\n');
 let failures = 0;
 function check(ok, message) {
   if (!ok) { console.error('[FAIL] ' + message); failures++; }
 }
 
 /* tlSplitName / tlJoinName / tlTreeData / tlTagMap, with the page globals they read stubbed. */
-const begin = src.indexOf('  function tlSplitName(name)');
-const end = src.indexOf('  function tlSelKey(r)', begin);
+const begin = tlSrc.indexOf('  function tlSplitName(name)');
+const end = tlSrc.indexOf('  function tlSelKey(r)', begin);
 if (begin < 0 || end < 0) throw new Error('could not extract the timelines tree logic');
-const pureBegin = src.indexOf('  // --- prefab tree (pure) ---');
-const pureEnd = src.indexOf('  // --- prefab tree (pure) end ---', pureBegin);
-const keyBegin = src.indexOf('  function pfSelKey(r)');
-const keyEnd = src.indexOf('\n', keyBegin);
-const renBegin = src.indexOf('  function tlRenameFolderTo(');
-const renEnd = src.indexOf('  // Move through visible timeline rows', renBegin);
+const pureBegin = pfSrc.indexOf('  // --- prefab tree (pure) ---');
+const pureEnd = pfSrc.indexOf('  // --- prefab tree (pure) end ---', pureBegin);
+const keyBegin = pfSrc.indexOf('  function pfSelKey(r)');
+const keyEnd = pfSrc.indexOf('\n', keyBegin);
+const renBegin = tlSrc.indexOf('  function tlRenameFolderTo(');
+const renEnd = tlSrc.indexOf('  // Move through visible timeline rows', renBegin);
 if (renBegin < 0 || renEnd < 0) throw new Error('could not extract tlRenameFolderTo');
 const api = {};
 const env = {
@@ -34,9 +38,9 @@ const env = {
 new Function('api', 'env',
   'var allTimelines = env.allTimelines, tlFolders = env.tlFolders, tlOpenFolders = env.tlOpenFolders, tlLabels = {}, PREVIEW = true;' +
   'function configSet(){} function renderTimelineList(){} var posted = []; function post(m){ posted.push(m); }' +
-  src.slice(keyBegin, keyEnd) + '\n' + src.slice(pureBegin, pureEnd) +
-  src.slice(begin, end).replace('var tlFolders = [];', '').replace('var tlOpenFolders = {};', '').replace('var tlSel = [];', 'var tlSel = [];').replace('var tlLabels = {};', '') +
-  src.slice(renBegin, renEnd) +
+  pfSrc.slice(keyBegin, keyEnd) + '\n' + pfSrc.slice(pureBegin, pureEnd) +
+  tlSrc.slice(begin, end).replace('var tlFolders = [];', '').replace('var tlOpenFolders = {};', '').replace('var tlSel = [];', 'var tlSel = [];').replace('var tlLabels = {};', '') +
+  tlSrc.slice(renBegin, renEnd) +
   '\napi.split = tlSplitName; api.join = tlJoinName; api.leafForMove = tlLeafForMove; api.data = function(){ return tlTreeData(); }; api.labels = function(){ return tlLabels; };' +
   'api.tags = tlTagMap; api.rows = pfVisibleRows; api.plan = pfPlanMove; api.setFolders = function(f){ tlFolders = f; }; api.folders = function(){ return tlFolders; };' +
   'api.renameFolder = tlRenameFolderTo; api.posted = function(){ return posted; };')(api, env);
@@ -95,16 +99,16 @@ check(api.join('', api.leafForMove({leaf: 'Part 1/Intro', id: 'm/snapmaps/unknow
 const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'webview', 'studio.css'), 'utf8');
 check(css.indexOf('#prefabTree.drop-target-root, #timelineList.drop-target-root') !== -1, 'timelines tree shares the prefabs root drop-target dashed border');
 check(src.indexOf('id="tlDragGhost"') !== -1, 'timelines tree has its own multi-drag ghost pill');
-check(src.indexOf("post({cmd:'setDisplayNames', eids: eids, names: names});") !== -1, 'moves and folder renames post one batch rename');
-check(src.indexOf("neePrefab({cls: 'idTarget_Timeline', inherit: 'snapmaps/unknown'}") !== -1, 'a new timeline is a one-entity prefab on the portable inherit');
-check(src.indexOf("post({cmd:'newEntity', label: 'Timeline', json: tlNewTimelinePrefab(") !== -1, 'creation goes through the New entity staging');
+check(tlSrc.indexOf("post({cmd:'setDisplayNames', eids: eids, names: names});") !== -1, 'moves and folder renames post one batch rename');
+check(tlSrc.indexOf("neePrefab({cls: 'idTarget_Timeline', inherit: 'snapmaps/unknown'}") !== -1, 'a new timeline is a one-entity prefab on the portable inherit');
+check(tlSrc.indexOf("post({cmd:'newEntity', label: 'Timeline', json: tlNewTimelinePrefab(") !== -1, 'creation goes through the New entity staging');
 check(src.indexOf("var TIMELINE_OPEN_FOLDERS_KEY = 'timelines.open_folders';") !== -1 && src.indexOf('configGet(TIMELINE_OPEN_FOLDERS_KEY);') !== -1, 'open folders are a setting');
-check(src.indexOf('startNewTimelineFolder') !== -1 && src.indexOf('id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first"') !== -1, 'New folder is available via context menu and Create is only gated by a map');
+check(tlSrc.indexOf('startNewTimelineFolder') !== -1 && src.indexOf('id="createTimelineBtn" disabled title="Create New Timeline: open a map in the editor first"') !== -1, 'New folder is available via context menu and Create is only gated by a map');
 check(src.indexOf("d.kind === 'setDisplayNamesResult'") !== -1, 'the rename result is handled');
-check(src.indexOf('doc = prefabTransform.parseScene(entityJson);') !== -1 && src.indexOf('doc = prefabTransform.parseScene(freshEntityJson);') !== -1, 'the timeline open and save paths strip the build 13954591 block comments before parsing');
+check(tlSrc.indexOf('doc = prefabTransform.parseScene(entityJson);') !== -1 && tlSrc.indexOf('doc = prefabTransform.parseScene(freshEntityJson);') !== -1, 'the timeline open and save paths strip the build 13954591 block comments before parsing');
 check(src.indexOf("t.closest('#prefabTree, #timelineList')") !== -1, 'the document drag guard lets the timelines tree drag');
-check(src.indexOf("tlSetFolderOpen(fname, !fel.classList.contains('pf-open'));\n        renderTimelineList();") !== -1, 'a folder click re-renders the list (its rows exist only while open)');
-check(src.indexOf("if (tlListSeen) for (var on in tlOpenFolders)") !== -1 && src.indexOf("tlListSeen = true;") !== -1, 'open folders are pruned only once a list has arrived');
+check(tlSrc.indexOf("tlSetFolderOpen(fname, !fel.classList.contains('pf-open'));\n        renderTimelineList();") !== -1, 'a folder click re-renders the list (its rows exist only while open)');
+check(tlSrc.indexOf("if (tlListSeen) for (var on in tlOpenFolders)") !== -1 && src.indexOf("tlListSeen = true;") !== -1, 'open folders are pruned only once a list has arrived');
 const cfg = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'config.c'), 'utf8');
 check(cfg.indexOf('"timelines.open_folders", SH_JSON_ARRAY, "[]"') !== -1, 'the settings registry carries the timelines open-folder list');
 const hostFixture = require('./host_fixture.js');

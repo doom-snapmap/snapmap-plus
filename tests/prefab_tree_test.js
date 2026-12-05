@@ -4,7 +4,10 @@ const fs = require('fs');
 const path = require('path');
 
 const HTML = path.join(__dirname, '..', 'src', 'ui', 'webview', 'mockup.html');
-const src = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
+const PF_JS = path.join(__dirname, '..', 'src', 'ui', 'webview', 'prefabs_tab.js');
+const htmlOnly = fs.readFileSync(HTML, 'utf8').replace(/\r\n/g, '\n');
+const pfSrc = fs.readFileSync(PF_JS, 'utf8').replace(/\r\n/g, '\n');
+const src = htmlOnly + '\n' + pfSrc;
 let failures = 0;
 function check(ok, message) {
   if (!ok) { console.error('[FAIL] ' + message); failures++; }

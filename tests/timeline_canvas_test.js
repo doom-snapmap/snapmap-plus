@@ -12,6 +12,8 @@ const WEB = path.join(ROOT, 'src', 'ui', 'webview');
 const tc = require(path.join(WEB, 'timeline_canvas.js'));
 const prefabTransform = require(path.join(WEB, 'prefab_transform.js'));
 const page = fs.readFileSync(path.join(WEB, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const tlPage = fs.readFileSync(path.join(WEB, 'timelines_editor.js'), 'utf8').replace(/\r\n/g, '\n');
+const pfPage = fs.readFileSync(path.join(WEB, 'prefabs_tab.js'), 'utf8').replace(/\r\n/g, '\n');
 const css = fs.readFileSync(path.join(WEB, 'studio.css'), 'utf8').replace(/\r\n/g, '\n');
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
@@ -224,15 +226,15 @@ function layoutModel() {
 }
 
 /* ---- Save: vanilla JSON from canvas edits ---- */
-const begin = page.indexOf('  // Timeline parsing and rendering.');
-const end = page.indexOf('  // Fetch fresh entity JSON for Save.', begin);
+const begin = tlPage.indexOf('  // Timeline parsing and rendering.');
+const end = tlPage.indexOf('  // Fetch fresh entity JSON for Save.', begin);
 if (begin < 0 || end < 0) throw new Error('could not extract the timeline commit path');
 const api = {};
 new Function('api', 'prefabTransform',
   'var tlModel = null, allEntities = [], eventCatalogByName = {}, eventDocsByName = {}, argResclassCache = {},' +
   ' argResclassRequested = {}, entityAssetsBySlug = {}, entityInheritCache = {}, entityInheritRequested = {};' +
   ' function post(){} function esc(s){ return String(s); } function iconSvg(){ return ""; } function isFilterUtilityEntity(){ return false; }' +
-  page.slice(begin, end) +
+  tlPage.slice(begin, end) +
   '\napi.setModel = function(m){ tlModel = m; }; api.patch = tlBuildPatchedEntityJson; api.parse = parseTimeline;' +
   ' api.setCatalog = function(c){ eventCatalogByName = c; };')(api, prefabTransform);
 const EXTRA = ['cid', 'x', 'y', 'loose', 'root', 'active', 'name', 'eid', 'isEncounter', 'time', 'tabs', 'events[', 'args['];
@@ -302,10 +304,10 @@ function openOnCanvas(eid, json) {
 
 /* ---- page wiring ---- */
 {
-  const save = lift(page, 'doSaveTimeline');
+  const save = lift(tlPage, 'doSaveTimeline');
   const confirms = [], posts = [];
   const run = new Function('tlModel', 'showConfirm', 'post', 'api',
-    'var tlSavePendingEid = -1;' + save + lift(page, 'tlSaveNow') + '\napi.save = doSaveTimeline; api.pending = function(){ return tlSavePendingEid; };');
+    'var tlSavePendingEid = -1;' + save + lift(tlPage, 'tlSaveNow') + '\napi.save = doSaveTimeline; api.pending = function(){ return tlSavePendingEid; };');
   const w = {};
   run({ eid: 5, loose: [{}, {}], tabs: [] }, (msg, ok, title, verb) => confirms.push({ msg, ok, title, verb }), o => posts.push(o), w);
   w.save();
@@ -325,14 +327,14 @@ function openOnCanvas(eid, json) {
         'the timeline inspector drawer has no pane splitter');
   for (const id of ['tlUndoBtn', 'tlRedoBtn', 'tlSnapBtn', 'tlLayoutBtn', 'tlFitBtn', 'tlInspectorBtn', 'tlCanvas', 'tlWorld', 'tlOverlay', 'tlMarquee', 'tlInspSplitter', 'tlInspector', 'tlBody', 'tlInspFoot'])
     check(page.indexOf('id="' + id + '"') > 0, 'the editor has #' + id);
-  check(page.indexOf('class="ev-del icon-button"') < 0, 'top-right X delete button removed from Event Call inspector');
-  check(page.indexOf('id="tlSetTime"') > 0 && page.indexOf('placeholder="e.g. +500 or -250"') > 0,
+  check(tlPage.indexOf('class="ev-del icon-button"') < 0, 'top-right X delete button removed from Event Call inspector');
+  check(tlPage.indexOf('id="tlSetTime"') > 0 && tlPage.indexOf('placeholder="e.g. +500 or -250"') > 0,
         'multi-select has both Set time field and +500/-250 Shift time field');
-  check(page.indexOf('tlDisconnectWires') > 0 && page.indexOf('tlAddEventToSel') > 0,
+  check(tlPage.indexOf('tlDisconnectWires') > 0 && tlPage.indexOf('tlAddEventToSel') > 0,
         'multi-wire and multi-entity inspector actions are wired');
-  check(page.indexOf("id=\"tlRunsOn\"") > 0 && page.indexOf("id=\"tlUseSelection\"") > 0 && page.indexOf('class="combo grow"><input type="text" id="tlRunsOn"') > 0,
+  check(tlPage.indexOf("id=\"tlRunsOn\"") > 0 && tlPage.indexOf("id=\"tlUseSelection\"") > 0 && tlPage.indexOf('class="combo grow"><input type="text" id="tlRunsOn"') > 0,
         'the entity inspector keeps the Runs on combo and Use current selection');
-  check(page.indexOf("tlRevertPending = true;") > 0, 'Revert replaces the model and its history');
+  check(tlPage.indexOf("tlRevertPending = true;") > 0, 'Revert replaces the model and its history');
 
   // setTimes pure helper: exact set, blank Immediate, negative and NaN refusal.
   const ms = model([{ entity: 'a', events: [ev('100'), ev('250')] }], {});
@@ -393,10 +395,10 @@ function openOnCanvas(eid, json) {
   }
   const els = { timelineList: el('timelineList'), timelineFilter: el('timelineFilter'), tlBadge: el('tlBadge'), createTimelineBtn: el('createTimelineBtn'),
                 saveTimelineBtn: el('saveTimelineBtn'), revertTimelineBtn: el('revertTimelineBtn') };
-  const listBegin = page.indexOf('  function tlSplitName(name)'), listEnd = page.indexOf('  function tlSelKey(r)', listBegin);
-  const pureBegin = page.indexOf('  // --- prefab tree (pure) ---'), pureEnd = page.indexOf('  // --- prefab tree (pure) end ---', pureBegin);
-  const keyBegin = page.indexOf('  function pfSelKey(r)'), keyEnd = page.indexOf('\n', keyBegin);
-  const rowsBegin = listEnd, rowsEnd = page.indexOf('  function tlOpen(eid)', rowsBegin);
+  const listBegin = tlPage.indexOf('  function tlSplitName(name)'), listEnd = tlPage.indexOf('  function tlSelKey(r)', listBegin);
+  const pureBegin = pfPage.indexOf('  // --- prefab tree (pure) ---'), pureEnd = pfPage.indexOf('  // --- prefab tree (pure) end ---', pureBegin);
+  const keyBegin = pfPage.indexOf('  function pfSelKey(r)'), keyEnd = pfPage.indexOf('\n', keyBegin);
+  const rowsBegin = listEnd, rowsEnd = tlPage.indexOf('  function tlOpen(eid)', rowsBegin);
   check(listBegin > 0 && pureBegin > 0 && keyBegin > 0 && rowsEnd > rowsBegin, 'the timelines list code is where the test expects it');
   const L = {};
   new Function('L', 'document',
@@ -404,9 +406,9 @@ function openOnCanvas(eid, json) {
     'var tlFolders = [], tlOpenFolders = {}, tlLabels = {}, tlListSeen = true, visibleTlEids = [], selectedTlEid = 101, tlModel = null, tlDirty = false, tlCleanKey = "", tlSel = [], tlAnchor = null;' +
     'var tlCanvas = null; function configSet(){} function esc(s){ return String(s); } function iconSvg(n){ return "<svg>" + n + "</svg>"; }' +
     'var timelineCanvas = L.tc;' +
-    page.slice(keyBegin, keyEnd) + '\n' + page.slice(pureBegin, pureEnd) +
-    page.slice(listBegin, listEnd).replace('var tlFolders = [];', '').replace('var tlOpenFolders = {};', '').replace('var tlLabels = {};', '') +
-    page.slice(rowsBegin, rowsEnd) +
+    pfPage.slice(keyBegin, keyEnd) + '\n' + pfPage.slice(pureBegin, pureEnd) +
+    tlPage.slice(listBegin, listEnd).replace('var tlFolders = [];', '').replace('var tlOpenFolders = {};', '').replace('var tlLabels = {};', '') +
+    tlPage.slice(rowsBegin, rowsEnd) +
     lift(page, 'tlMarkDirty') + lift(page, 'tlSetDirty') + lift(page, 'tlRecomputeDirty') +
     '\nL.render = renderTimelineList; L.paint = tlPaintDirty; L.mark = tlMarkDirty; L.recompute = tlRecomputeDirty;' +
     'L.set = function(o){ if ("model" in o) tlModel = o.model; if ("clean" in o) tlCleanKey = o.clean; if ("sel" in o) selectedTlEid = o.sel; };' +

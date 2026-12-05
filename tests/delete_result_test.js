@@ -8,6 +8,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const read = function (rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n'); };
 const page = read('src/ui/webview/mockup.html');
+const entJs = read('src/ui/webview/entities_editor.js');
 const host = read('src/ui/webview/snapmap_plus_ui_webview.cpp');
 const abi = read('src/common/snapmap_plus_iface.h');
 let failures = 0;
@@ -32,7 +33,7 @@ abi.replace(/#define (SH_DELETE_[A-Z_]+)\s+\(?(-?[0-9]+)\)?/g, function (_, name
   check(typeof codes['SH_DELETE_' + n] === 'number', 'ABI header lacks SH_DELETE_' + n);
 });
 
-const logic = slice(page, '  var DELETE_STATUS = {', '\n  // ---- context menu ----');
+const logic = slice(entJs, '  var DELETE_STATUS = {', '\n  // The state editor edits ONE decl');
 let posts = [], toasts = [], refreshes = [], domUpdates = 0;
 /* A controllable clock: any time-based expiry in the page would see it move. */
 let clockMs = 1000000;

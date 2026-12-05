@@ -3,6 +3,8 @@
 const fs=require('fs'), path=require('path');
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'src','ui','webview','mockup.html'),'utf8');
+const pfJs=fs.readFileSync(path.join(root,'src','ui','webview','prefabs_tab.js'),'utf8');
+const pageAll=html+'\n'+pfJs;
 const css=fs.readFileSync(path.join(root,'src','ui','webview','studio.css'),'utf8');
 const transform=fs.readFileSync(path.join(root,'src','ui','webview','prefab_transform.js'),'utf8');
 const js=fs.readFileSync(path.join(root,'src','ui','webview','prefab_viewport.js'),'utf8');
@@ -22,7 +24,7 @@ check(!html.includes('id="pcChips"') && !html.includes('class="pc-chip"'),'per-t
 check(html.indexOf('id="pcEntityCount"') > html.indexOf('id="pcCanvas"') &&
       html.indexOf('id="pcEntityCount"') < html.indexOf('for="pcName"'),
       'aggregate entity count appears inside the preview above Name');
-check(html.includes("d.count + (d.count === 1 ? ' entity' : ' entities')"),'aggregate count uses singular/plural text');
+check(pageAll.includes("d.count + (d.count === 1 ? ' entity' : ' entities')"),'aggregate count uses singular/plural text');
 check(/\.pc-preview-count\s*\{[^}]*right:\s*8px;[^}]*bottom:\s*7px;/s.test(css),
       'aggregate count is bottom-right preview metadata');
 check(!html.includes('pc-preview-help') && !html.includes('Drag to orbit') && !css.includes('.pc-preview-help'),
@@ -47,10 +49,10 @@ check(/\.pc-legend\s*\{[^}]*left:\s*6px;[^}]*bottom:\s*6px;[^}]*flex-direction:\
       'the legend opens upwards from the bottom-left corner');
 /* The legend control, lifted from the page and run against stand-in elements. */
 {
-  const b = html.indexOf('  // --- preview legend ---'), e = html.indexOf('  // --- preview legend end ---');
+  const b = pfJs.indexOf('  // --- preview legend ---'), e = pfJs.indexOf('  // --- preview legend end ---');
   check(b > 0 && e > b, 'the legend control is marked for extraction');
   const api = {};
-  new Function('api', html.slice(b, e).replace(/\r\n/g, '\n') +
+  new Function('api', pfJs.slice(b, e).replace(/\r\n/g, '\n') +
     '\napi.setOpen = pfLegendSetOpen; api.isOpen = pfLegendIsOpen; api.action = pfLegendAction;')(api);
   function node(parent) {
     const n = {parent, attrs: {}, hidden: false, title: '',
@@ -91,8 +93,8 @@ check(html.includes('id="pcShellBtn" aria-pressed="false"') && html.includes('<u
       'the wall toggle sits beside the legend key, hidden for object prefabs');
 {
   /* The page's module-only chrome and the wall toggle's state, against stand-in elements. */
-  const hn = html.replace(/\r\n/g, '\n');
-  const b = hn.indexOf('  function pfPreviewChrome(modules) {'), e = hn.indexOf('  (function(){\n    var btn = document.getElementById(\'pcShellBtn\');', b);
+  const hn = pfJs.replace(/\r\n/g, '\n');
+  const b = hn.indexOf('  function pfPreviewChrome(modules) {'), e = hn.indexOf('  // --- preview legend ---', b);
   check(b > 0 && e > b, 'the preview chrome helpers are present');
   const els = {pcKindPill: {style: {}}, pcShellBtn: {attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }}, pcLegendModule: {}};
   const api = {};
@@ -177,7 +179,7 @@ check(js.includes('color:nav.marked?NAVIGATION_COLOR:roleColor(role,className)')
       html.includes('<i class="pc-legend-dot navigation"></i>AI Navigation') &&
       /\.pc-legend-dot\.navigation\s*\{\s*background:\s*#5cb86b;/.test(css),
       'AI Navigation boxes are tinted and explained in the legend');
-check(html.includes('prefabTransform.countNavigationBoxes(doc)') && html.includes("' AI Navigation boxes'"),
+check(pfJs.includes('prefabTransform.countNavigationBoxes(doc)') && pfJs.includes("' AI Navigation boxes'"),
       'Prefab Details counts AI Navigation boxes beside the entity count');
 check(js.includes("if (!info.scale && entity.role === 'blocker') updateEntityTransform(entity,BLOCKING_DEFAULT_SIZE,true)"),
       'an unresolved blocking decl keeps its 16/128/64 default instead of 1-unit slabs');

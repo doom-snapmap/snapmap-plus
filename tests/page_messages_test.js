@@ -7,18 +7,20 @@ const path = require('path');
 
 const web = path.join(__dirname, '..', 'src', 'ui', 'webview');
 const page = fs.readFileSync(path.join(web, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const pageAll = [page, 'entities_editor.js', 'settings_modal.js', 'timelines_editor.js', 'prefabs_tab.js', 'assets_browser.js']
+  .map((x, i) => i === 0 ? x : fs.readFileSync(path.join(web, x), 'utf8').replace(/\r\n/g, '\n')).join('\n');
 const host = require('./host_fixture.js').readHostSources();
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
 function fn(name) {
-  const at = page.indexOf('\n  function ' + name + '(');
+  const at = pageAll.indexOf('\n  function ' + name + '(');
   if (at < 0) throw new Error('no function ' + name);
-  let i = page.indexOf('{', at), depth = 0;
-  for (; i < page.length; i++) {
-    if (page[i] === '{') depth++;
-    else if (page[i] === '}' && --depth === 0) break;
+  let i = pageAll.indexOf('{', at), depth = 0;
+  for (; i < pageAll.length; i++) {
+    if (pageAll[i] === '{') depth++;
+    else if (pageAll[i] === '}' && --depth === 0) break;
   }
-  return page.slice(at, i + 1);
+  return pageAll.slice(at, i + 1);
 }
 
 const api = {};
@@ -96,7 +98,7 @@ check(host.includes('L",\\"message\\":\\""; m += sh_webview_json::escape_wide(me
       'the host passes a refused save\'s sentence');
 
 /* No string the player can see sends them to a log, guesses, or names a console command. */
-const shown = (page.match(/'[^'\n]*'/g) || []).concat(host.match(/L"[^"\n]*"/g) || []);
+const shown = (pageAll.match(/'[^'\n]*'/g) || []).concat(host.match(/L"[^"\n]*"/g) || []);
 const banned = [/\(see (the )?log\)/i, /see the log/i, /editor down\?/i, /most likely\)/i, /\bRun sh_/, /`sh /,
                 /This build's backend/, /engine hook/i, /reverse-engineered/i, / evidence, /];
 for (const text of shown) for (const b of banned) check(!b.test(text), 'shown text: ' + text);

@@ -1625,7 +1625,8 @@ test('page contract', () => {
   /* the mods folder: the foot's path is a button */
   assert.match(panel, /<div class="mods-root" id="modsRoot" role="button" tabindex="0" aria-label="Open the mods folder in Explorer"><\/div>/);
   /* the scripts setting lives in the Settings modal under Editor Settings */
-  assert.ok(html.includes('key: modsTab.SCRIPTED_MAPS_KEY'), 'the scripts setting is wired in the Settings modal');
+  const settingsJs = fs.readFileSync(path.join(web, 'settings_modal.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(settingsJs.includes('modsTab.SCRIPTED_MAPS_KEY'), 'the scripts setting is wired in the Settings modal');
   assert.ok(!/modsScripted/.test(html + standin), 'the old checkbox is gone from the page');
   assert.match(panel, /id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game"/);
   const detailHead = panel.slice(panel.indexOf('<span class="panel-title">Mod Details</span>'), panel.indexOf('id="modsDetail"'));

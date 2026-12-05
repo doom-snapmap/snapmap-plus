@@ -53,20 +53,20 @@ const sandbox = vm.createContext({
   setTimeout(fn){ timers.set(++clock, fn); return clock; }, clearTimeout(id){ timers.delete(id); }
 });
 const WORKBENCH = path.join(path.dirname(HTML), 'assets_workbench.js');
+const BROWSER = path.join(path.dirname(HTML), 'assets_browser.js');
+const ENT_JS = fs.readFileSync(path.join(path.dirname(HTML), 'entities_editor.js'), 'utf8').replace(/\r\n/g, '\n');
 vm.runInContext(fs.readFileSync(WORKBENCH, 'utf8'), sandbox);
-const start = src.indexOf('  var AB_KIND_VTONLY ='), end = src.indexOf('  var abTabMount =', start);
-assert(start >= 0 && end > start);
-vm.runInContext(src.slice(start, end), sandbox);
-function include(from, until) {
-  const a = src.indexOf(from), b = src.indexOf(until, a);
+vm.runInContext(fs.readFileSync(BROWSER, 'utf8'), sandbox);
+function include(from, until, fromSrc) {
+  const text = fromSrc || src;
+  const a = text.indexOf(from), b = text.indexOf(until, a);
   assert(a >= 0 && b > a);
-  vm.runInContext(src.slice(a,b), sandbox);
+  vm.runInContext(text.slice(a,b), sandbox);
 }
 include('  function emptyStateHtml(', '  function hideEditor(');
-include('  function showState(', '  function requestDesc(');
-include('  function curState(', '  function doRevert(');
-include('  function onMessage(d)', '  // prefabs: root');
-include('  function abRefreshInspectors()', "  document.getElementById('browseAssetsBtn').addEventListener");
+include('  function showState(', '  function requestDesc(', ENT_JS);
+include('  function curState(', '  function doRevert(', ENT_JS);
+include('  function onMessage(d)', '  // ---- end onMessage ----');
 const drain = () => sent.splice(0);
 function listKinds() { return drain().filter(m => m.cmd === 'listAssets').map(m => m.assetKind); }
 const receive = (kind, names, campaignNames) => sandbox.onAssetList({assetKind:kind, names, campaignNames});

@@ -6,6 +6,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const budget = require(path.join(root, 'src', 'ui', 'webview', 'prefab_budget.js'));
 const html = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const pfJs = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'prefabs_tab.js'), 'utf8').replace(/\r\n/g, '\n');
 const viewport = fs.readFileSync(path.join(root, 'src', 'ui', 'webview', 'prefab_viewport.js'), 'utf8');
 const hostFixture = require('./host_fixture.js');
 const host = hostFixture.readHostSources();
@@ -193,7 +194,7 @@ check(html.includes('>Limits</div>') && html.includes('id="pcLimitsDetails"') &&
         sect.indexOf('id="pcLimitsHead"') < sect.indexOf('>This prefab<') && sect.indexOf('>This prefab<') < sect.indexOf('>Map after<') &&
         sect.indexOf('>Map after<') < sect.indexOf('id="pcLimitsRows"'),
         'the Limits head is the first column head, on the line of This prefab and Map after');
-  const render = html.slice(html.indexOf('function pfLimitsCell('), html.indexOf('function pfShowMods('));
+  const render = pfJs.slice(pfJs.indexOf('function pfLimitsCell('), pfJs.indexOf('function pfShowMods('));
   check(render.includes("'pcl-num pcl-after pcl-' + v.level") && render.includes("'pcl-bar pcl-' + v.level"),
         'Map after and its bar take the meter level class');
   check(render.includes('prefabBudget.rawText(name, s.block)') && render.includes("'Now ' + prefabBudget.formatPercent(v.before)"),
@@ -211,20 +212,20 @@ check(html.includes('>Limits</div>') && html.includes('id="pcLimitsDetails"') &&
         'Details lays the raw fields out in columns, in the muted colour');
 }
 check(html.indexOf('src="prefab_budget.js"') > html.indexOf('src="prefab_transform.js"'), 'the module is loaded');
-const detail = html.slice(html.indexOf('function renderPrefabDetail(d)'), html.indexOf('function pfRenderLimits()'));
+const detail = pfJs.slice(pfJs.indexOf('function renderPrefabDetail(d)'), pfJs.indexOf('function pfRenderLimits()'));
 check((detail.match(/parseScene\(/g) || []).length === 1, 'the selected scene is parsed once');
 check(detail.includes('prefabViewport.load(d.scene || \'\', doc)') && detail.includes('countNavigationBoxes(doc)'),
       'the preview and the AI Navigation count reuse the parsed scene');
 check(detail.includes("post({cmd:'budgetUsage'})"), 'usage is asked for on each selection');
 check(html.includes("if (!pfBudgetAsked) { pfBudgetAsked = true; post({cmd:'budgetTable'}); }"), 'the table is asked for once');
-check((html.match(/prefabBudget\.sum\(/g) || []).length === 1 &&
-      html.indexOf('prefabBudget.sum(') > html.indexOf('function pfRenderLimits()'), 'only the selected prefab is summed');
+check((pfJs.match(/prefabBudget\.sum\(/g) || []).length === 1 &&
+      pfJs.indexOf('prefabBudget.sum(') > pfJs.indexOf('function pfRenderLimits()'), 'only the selected prefab is summed');
 check(viewport.includes('function load(sceneText, parsedDoc, opts)'), 'the viewport accepts a parsed scene');
 check((detail.match(/prefabBudget\.moduleScene\(doc\)/g) || []).length === 2 &&
       detail.includes('pfBudgetSelect(d, doc, meta, scene);') && detail.includes('var ms = scene ||'),
       'a module prefab\'s scene groups are read once and shared by the preview and Limits');
-check(html.includes("if (pfBudgetSel.kind === 'modules' && s.parts)") && html.includes('s.parts.modules[i]') &&
-      html.includes('s.parts.entities[i]'), 'Details splits each field of a module prefab into its modules\' and objects\' shares');
+check(pfJs.includes("if (pfBudgetSel.kind === 'modules' && s.parts)") && pfJs.includes('s.parts.modules[i]') &&
+      pfJs.includes('s.parts.entities[i]'), 'Details splits each field of a module prefab into its modules\' and objects\' shares');
 check(hostFixture.hasRoute(host, 'budgetTable') && hostFixture.hasRoute(host, 'budgetUsage') && host.includes('ui_budget_poll();'),
       'host routes budget requests and re-sends the table after a rebuild');
 check(host.includes('\\"sig\\":\\""'), 'prefabDetail carries a content signature');

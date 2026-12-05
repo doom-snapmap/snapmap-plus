@@ -447,22 +447,15 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(h.tilePreview(c, img, {rate: 64}) === true && c.getContext('2d').calls.some(x => x[0] === 'createPattern'), 'tilePreview draws a pattern');
 }
 
-/* ---- the page's carrier hook (mockup.html): sandbox state -> abVmExtra ---- */
+/* ---- the page's carrier hook (assets_browser.js): sandbox state -> abVmExtra ---- */
 {
-  const HTML = fs.readFileSync(path.join(WEB, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
   const fields = new Map();
   const pdoc = {getElementById(id) { if (!fields.has(id)) fields.set(id, {value: ''}); return fields.get(id); }};
   const page = vm.createContext({window: {addEventListener() {}}, document: pdoc, primaryEid: 1, loadedEid: 1,
     loaded: {classname: 'idProp_Physics'}, iconSvg: () => '', toast() {}, post() {}, console});
+  const AB_SRC = fs.readFileSync(path.join(WEB, 'assets_browser.js'), 'utf8').replace(/\r\n/g, '\n');
   vm.runInContext(fs.readFileSync(path.join(WEB, 'assets_workbench.js'), 'utf8'), page);
-  function slice(from, until) {
-    const a = HTML.indexOf(from), b = HTML.indexOf(until, a);
-    if (a < 0 || b <= a) throw new Error('mockup slice not found: ' + from);
-    return HTML.slice(a, b);
-  }
-  vm.runInContext(slice('  var AB_KIND_VTONLY =', '  var abTabMount ='), page);
-  vm.runInContext(slice('  function abStageApplyState(', '  function abWorkbenchInit('), page);
-  vm.runInContext(slice('  function abVmExtra(', '  function abApplyNow('), page);
+  vm.runInContext(AB_SRC, page);
   const m = {carrier: 'vm', type: 'material', sel: 'textures/test/wall', ramp: undefined, bloom: undefined, wb: null};
   page.abStageApplyState(m, {ramp: 256, bloom: 20, surface: 'box', uvOffset: {u: 0.5, v: 0}});
   check(m.ramp === 256 && m.bloom === 20, 'abStageApplyState copies ramp and bloom into the Apply settings');
@@ -484,10 +477,10 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   let dispatched = null;
   page.abStageMappingChanged({wb: {dispatch: d => { dispatched = d; }}});
   check(dispatched && dispatched.kind === 'abMapping', 'drawer edits notify the stage');
-  check(/abStageMappingChanged\(m\); return; \}/.test(HTML) && /m\.bloom = \(bvv[^\n]*\n\s*abStageMappingChanged\(m\);/.test(HTML),
+  check(/abStageMappingChanged\(m\); return; \}/.test(AB_SRC) && /m\.bloom = \(bvv[^\n]*\n\s*abStageMappingChanged\(m\);/.test(AB_SRC),
     'the drawer Tile every and Bloom mask handlers notify the stage');
-  check(/setApplyState: function\(state\)\{ m\.applyState = state; abStageApplyState\(m, state\);/.test(HTML), 'the page routes setApplyState through abStageApplyState');
-  check(/ctx\.getMapping = function\(\)\{ return abStageMapping\(m\); \};/.test(HTML), 'the page gives stages getMapping');
+  check(/setApplyState: function\(state\)\{ m\.applyState = state; abStageApplyState\(m, state\);/.test(AB_SRC), 'the page routes setApplyState through abStageApplyState');
+  check(/ctx\.getMapping = function\(\)\{ return abStageMapping\(m\); \};/.test(AB_SRC), 'the page gives stages getMapping');
 }
 
 /* ---- pure ASCII ---- */

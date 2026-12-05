@@ -5,14 +5,15 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, 'src', 'ui', 'webview', f), 'utf8').replace(/\r\n/g, '\n');
-const html = read('mockup.html'), css = read('studio.css'), host = require('./host_fixture.js').readHostSources();
+const html = read('mockup.html'), pfJs = read('prefabs_tab.js'), css = read('studio.css'), host = require('./host_fixture.js').readHostSources();
+const pageAll = html + '\n' + pfJs;
 const budget = require(path.join(root, 'src', 'ui', 'webview', 'prefab_budget.js'));
 let failures = 0;
 function check(ok, message) { if (!ok) { console.error('[FAIL] ' + message); failures++; } }
 
 const page = require('./page_fixture.js');
-const lift = name => page.lift(html, name);
-const between = (begin, end) => page.between(html, begin, end);
+const lift = name => page.lift(pageAll, name);
+const between = (begin, end) => page.between(pageAll, begin, end);
 
 /* Create follows the live selection */
 {
@@ -41,9 +42,9 @@ const between = (begin, end) => page.between(html, begin, end);
         'the Create dialog confirm follows the same gate with the same tooltip');
   check(html.includes("modules: typeof d.modules === 'number' ? d.modules : -1") && /else if \(d\.kind === 'selCount'\)[\s\S]{0,120}updateCreateBtn\(\)/.test(html),
         'editorMode carries the module count and selCount re-gates Create');
-  const click = html.slice(html.indexOf("if (pcCreateBtn) pcCreateBtn.addEventListener('click'"), html.indexOf("var npCancel = document.getElementById('npCancel')"));
+  const click = pfJs.slice(pfJs.indexOf("if (pcCreateBtn) pcCreateBtn.addEventListener('click'"), pfJs.indexOf("var npCancel = document.getElementById('npCancel')"));
   check(click.includes('if (!pfCreateGate(edMode, editorSelCount).enabled) return;'), 'a disabled Create opens nothing');
-  check(html.includes('if (npCreate.disabled) return;'), 'a disabled confirm creates nothing');
+  check(pfJs.includes('if (npCreate.disabled) return;'), 'a disabled confirm creates nothing');
 }
 
 /* Create's refusals name the true cause */
@@ -71,7 +72,7 @@ const between = (begin, end) => page.between(html, begin, end);
   t = api.toast({result: 1, name: 'Stairs', placed: 'unknown'});
   check(/was sent to the editor; if it is not in hand, press Ctrl\+V/.test(t.text), 'no decision in time: says only what is known');
   check(api.toast({result: -1, name: 'X'}).level === 'err' && api.toast({result: 0, name: 'X'}).level === 'err', 'failures stay errors');
-  check(!html.includes("staged -- press Ctrl+V in the 3D view to place it'"), 'the old always-Ctrl+V toast is gone');
+  check(!pageAll.includes("staged -- press Ctrl+V in the 3D view to place it'"), 'the old always-Ctrl+V toast is gone');
   check(host.includes('void ui_poll_place_outcome()') && host.includes('ui_poll_place_outcome();') &&
         host.includes('&& !g_place_wait) {'),
         'the host posts an object placement once the game thread has decided it');
@@ -90,8 +91,8 @@ const between = (begin, end) => page.between(html, begin, end);
   check(s.moduleCount === 2 && s.entityCount === 3, 'a module prefab without a summary counts its modules and objects from the scene');
   const kept = {moduleCount: 4, entityCount: 9, modules: [{}]};
   check(api.summary(kept, doc, 0) === kept, 'a saved summary is used as it is');
-  check(html.includes('selectedPrefabKind = pfKindOfDetail(d, meta);') &&
-        html.includes("pfShowModulePreview(pfModuleSummary(meta, doc, d.count, scene), doc, scene, d.scene || '');"),
+  check(pfJs.includes('selectedPrefabKind = pfKindOfDetail(d, meta);') &&
+        pfJs.includes("pfShowModulePreview(pfModuleSummary(meta, doc, d.count, scene), doc, scene, d.scene || '');"),
         'Prefab Details decides the kind and the module preview counts through them');
   const reused = {modules: [{name: 'x'}], entityModule: []};
   check(api.summary({}, doc, 0, reused).moduleCount === 1, 'the summary reuses a module scene the caller already built');

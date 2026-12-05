@@ -6,6 +6,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'webview', 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
+const tlSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'webview', 'timelines_editor.js'), 'utf8').replace(/\r\n/g, '\n');
 const catalog = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'sh_event_catalog.h'), 'utf8');
 let failures = 0;
 function check(ok, message) {
@@ -40,8 +41,8 @@ const count = (catalog.match(/^ {4}\{ "[^"\n]+", \d+, (SH_EVT_A_\d+|0) \},\r?$/m
 check(count === 1611, 'catalog lists the 1611 events of the build 13954591 registry: ' + count);
 
 /* Extract the commit path: argument classification through the patched entity builder, plus the parser. */
-const begin = src.indexOf('  // Timeline parsing and rendering.');
-const end = src.indexOf('  // Fetch fresh entity JSON for Save.', begin);
+const begin = tlSrc.indexOf('  // Timeline parsing and rendering.');
+const end = tlSrc.indexOf('  // Fetch fresh entity JSON for Save.', begin);
 if (begin < 0 || end < 0) throw new Error('could not extract the timeline commit path');
 const api = {};
 new Function('api', 'catalog',
@@ -49,7 +50,7 @@ new Function('api', 'catalog',
   ' argResclassRequested = {}, entityAssetsBySlug = {}, entityInheritCache = {}, entityInheritRequested = {};' +
   ' var prefabTransform = { parseScene: function(t){ return JSON.parse(t); } };' +
   ' function post(){} function esc(s){ return String(s); } function iconSvg(){ return ""; } function isFilterUtilityEntity(){ return false; }' +
-  src.slice(begin, end) +
+  tlSrc.slice(begin, end) +
   '\napi.setModel = function(m){ tlModel = m; }; api.setEntities = function(e){ allEntities = e; };' +
   ' api.patch = tlBuildPatchedEntityJson; api.parse = parseTimeline; api.defaultArg = tlDefaultArgValue;' +
   ' api.setCatalog = tlSetEventCatalog; api.label = tlArgLabel;')(api,
@@ -125,9 +126,9 @@ check(reopened.tabs[0].events[0].eventDef === 'forcePraetorHandsAndBody' && reop
 
 /* --emit <entity.json>: print the patch the tab's Save sends for the forcePraetorHandsAndBody model. */
 /* The Runs on note: player targets are flagged, map entities and empty values are not. */
-const nb = src.indexOf('  function tlRuntimeTargetNote(ref)');
-const ne = src.indexOf('  // Show both ID and display name', nb);
-const note = new Function(src.slice(nb, ne) + ' return tlRuntimeTargetNote;')();
+const nb = tlSrc.indexOf('  function tlRuntimeTargetNote(ref)');
+const ne = tlSrc.indexOf('  // Show both ID and display name', nb);
+const note = new Function(tlSrc.slice(nb, ne) + ' return tlRuntimeTargetNote;')();
 check(note('player1').indexOf('never run') >= 0 && note(' Player8 ').indexOf('Player8') >= 0, 'player1..player8 targets carry the note');
 check(note('player9') === '' && note('m/snapmaps/unknown_95') === '' && note('') === '' && note(null) === '', 'other targets carry no note');
 

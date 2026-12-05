@@ -482,20 +482,9 @@ insp.q('data-ab-model-item', 'bone:0').click();
 assert.deepEqual(jsonOf(ctx.mdl.sel), {kind: 'bone', index: 0});
 wb.show(null);
 
-/* ---- the page's Apply / Place carrier for the stage's look (mockup.html) ---- */
-const page = fs.readFileSync(path.join(WEB, 'mockup.html'), 'utf8').replace(/\r\n/g, '\n');
-function slice(from, until) {
-  const a = page.indexOf(from), b = page.indexOf(until, a);
-  assert(a >= 0 && b > a, 'mockup slice ' + from);
-  return page.slice(a, b);
-}
+/* ---- the page's Apply / Place carrier for the stage's look (assets_browser.js) ---- */
 const pageBox = vm.createContext({});
-vm.runInContext([
-  slice('  function dpMatchBrace(', '  /* Shared asset catalogs back two independent views'),
-  slice('  var AB_RAMP_CONST =', '  var AB_FAVORITES ='),
-  slice('  function abModelLook(', '  function abApplyNow('),
-  slice('  function neNum(', '  function nePersistentInts(')
-].join('\n'), pageBox);
+vm.runInContext(fs.readFileSync(path.join(WEB, 'assets_browser.js'), 'utf8'), pageBox);
 const stageState = {skinIndex: 2, skinName: 'red', override: {name: 'textures/snapmaps/hotspots/wc_panel_1b', mode: 'vt',
   rect: {w: 3840, h: 1920, x: 34560, y: 222720}, period: 128, bloom: 20}};
 const tab = {carrier: 'm', wb: {current: () => ({id: 'model', type: 'model', path: 'zion/test/rig.md6'}), getApplyState: () => stageState}};
