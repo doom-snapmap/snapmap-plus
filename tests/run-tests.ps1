@@ -442,7 +442,16 @@ foreach ($test in $tests) {
     if ($test.src -match '\\script_api_common\.c(?: |$)') {
         $test.src += ' ..\src\backend\script\script_pose.c ..\src\backend\script\cloth\cloth.c'
     }
-    if ($test.src -match '\\script_api_ai\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_wound_spheres.c' }
+    if ($test.src -match '\\script_api_ai\.c(?: |$)') {
+        foreach ($file in @('script_ai_state.c', 'script_ai_hooks.c', 'script_wound_spheres.c')) {
+            $path = "..\src\backend\script\$file"
+            if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
+        }
+    }
+    if ($test.src -match '\\script_api_weapon\.c(?: |$)') {
+        $path = '..\src\backend\script\script_weapon_hooks.c'
+        if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
+    }
     # The runtime registers what the script API table generates (tools\gen_script_api.js).
     if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c' }
 }

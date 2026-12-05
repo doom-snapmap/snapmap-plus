@@ -57,7 +57,7 @@ param(
                            "script/script_pose.c", "script/cloth/cloth.c",
                            "script/script_node.c", "script/script_node_row.c",
                            # Mod scripts' AI calls and the demon park.
-                           "script/script_api_ai.c", "script/script_ai_sigs.c", "script/script_wound_spheres.c",
+                           "script/script_api_ai.c", "script/script_ai_state.c", "script/script_ai_hooks.c", "script/script_ai_sigs.c", "script/script_wound_spheres.c",
                            # Mod scripts: the combat calls (damage, projectiles, effects, sounds, joints, pain).
                            "script/script_api_combat.c", "script/script_summon.c", "script/script_combat_sigs.c",
                            # Mod scripts: any field of any entity by name (get, set, fields, enum).
@@ -70,7 +70,7 @@ param(
                            "script/script_api_bind.c", "script/script_bind_sigs.c",
                            "script/script_api_player.c", "script/script_player_sigs.c",
                            "script/script_api_camera.c", "script/script_camera_sigs.c",
-                           "script/script_api_weapon.c", "script/script_weapon_sigs.c",
+                           "script/script_api_weapon.c", "script/script_weapon_hooks.c", "script/script_weapon_sigs.c",
                            "script/script_api_hud.c", "script/script_hud_sigs.c",
                            "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
                            "script/script_api_audio.c", "script/script_audio_sigs.c",
