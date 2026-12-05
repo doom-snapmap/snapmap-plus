@@ -68,6 +68,7 @@ static struct {
     int queries, query_start;
     unsigned query_ticket;
     char query_cloud[64];
+    char query_cursor[256];
 } F;
 
 static void *const EDITOR = (void *)(uintptr_t)0x1000;
@@ -120,6 +121,16 @@ static int f_remove_tag(void *c, void *model, const char *tag)
     F.tags_present = 0;
     return 1;
 }
+static char g_account[64];
+static int f_account_name(void *c, char *out, size_t cap) { (void)c; strcpy_s(out, cap, g_account); return 1; }
+static int f_editor_ids(void *c, void *editor, char *cloud, size_t ccap, char *local, size_t lcap)
+{
+    (void)c;
+    if (editor != EDITOR) return 0;
+    strcpy_s(cloud, ccap, F.cloud);
+    strcpy_s(local, lcap, F.local);
+    return 1;
+}
 static int f_edit_ids(void *c, void *edit, char *cloud, size_t ccap, char *local, size_t lcap)
 {
     (void)c; (void)edit;
@@ -127,10 +138,11 @@ static int f_edit_ids(void *c, void *edit, char *cloud, size_t ccap, char *local
     strcpy_s(local, lcap, F.local);
     return F.cloud[0] || F.local[0];
 }
-static int f_published_query(void *c, const char *cloud, unsigned ticket)
+static int f_published_query(void *c, const char *cloud, const char *cursor, unsigned ticket)
 {
     (void)c;
     F.queries++;
+    strcpy_s(F.query_cursor, sizeof F.query_cursor, cursor ? cursor : "");
     F.query_ticket = ticket;
     strcpy_s(F.query_cloud, sizeof F.query_cloud, cloud);
     return F.query_start;
@@ -502,34 +514,48 @@ int main(int argc, char **argv)
         g_fc.why[0] = 0;
     }
 
-    printf("-- a busy store past the wait: the publish goes on, its claim queued, one notice after\n");
+    printf("-- Claim First: a store that does not answer stops the publish; a claim that fails after it is queued\n");
     {
-        int starts = F.starts;
+        int starts = F.starts, protects, qf;
         g_menu_notice[0] = 0;
+        /* the upload did not finish: nothing is published, the sentence is the store's (unreachable stops it) */
         g_fc.upload_code = MODNET_E_UNAVAILABLE;
         publish(1);
-        CHECK(F.starts == starts + 1);
-        CHECK(!strcmp(g_menu_notice, "The map is published, but its mod content could not reach the mod store yet; "
-                                     "Snapmap+ sends it the next time DOOM starts."));
+        CHECK(F.starts == starts && !strncmp(F.toast, "The map was not published: ", 27));
+        CHECK(g_fc.nprov == 0 && !sh_modpublish_test_provisional()[0]);
+        /* the preparation got no answer: the same */
+        g_fc.plan_code = MODNET_E_TIMEOUT;
+        publish(0);
+        CHECK(F.starts == starts && !strncmp(F.toast, "The map was not published: ", 27));
+        fc_set_unit(UNIT_M, MODCLAIM_HELD, 0);
+        /* the provisional claim got no acknowledgement: the same, and nothing is left recorded */
+        protects = g_fc.protects;
+        g_fc.protect_code = MODNET_E_NET;
+        publish(0);
+        CHECK(g_fc.protects == protects + 1 && F.starts == starts && !strncmp(F.toast, "The map was not published: ", 27));
+        CHECK(g_fc.nprov == 0);
+        /* the key's quota: its own sentence */
+        g_fc.protect_code = MODNET_E_QUOTA;
+        publish(0);
+        CHECK(F.starts == starts && strstr(F.toast, "publishing key has used all of its storage") != NULL);
+        /* acknowledged: the engine publishes, and the provisional claim travels with the publish */
+        publish(0);
+        CHECK(F.starts == starts + 1 && g_fc.nprov == 1 && g_fc.prov[0].claimed && g_fc.prov[0].n == 2);
+        CHECK(!strcmp(sh_modpublish_test_provisional(), g_fc.prov[0].ref));
         CHECK(engine_save() == 1);
         g_fc.claim_code = MODNET_E_UNAVAILABLE;
         g_menu_notice[0] = 0;
+        qf = g_fc.queued_failed;
         sh_modpublish_feed_post((void *)(uintptr_t)F.token, "bbbbbbbbbbbbbbbbbbbbbbb2", "rev1");
         PUMP_UNTIL(idle_all());
-        /* the claim that fails after the publish tells the author the queued sentence (P2-12) */
-        CHECK(!strcmp(g_menu_notice, "The map is published, but its mod content could not reach the mod store yet; "
-                                     "Snapmap+ sends it the next time DOOM starts."));
-        CHECK(g_fc.queued == 1 && !strcmp(g_fc.queued_ref, "bbbbbbbbbbbbbbbbbbbbbbb2") && g_fc.queued_n == 2);
+        /* the claim that fails after the publish is queued with its cause; the content stays protected */
+        CHECK(!strcmp(g_menu_notice, "The map is published and its mod content is in the mod store; Snapmap+ finishes "
+                                     "linking them the next time DOOM starts."));
+        CHECK(g_fc.queued_failed == qf + 1 && g_fc.last_queued_code == MODNET_E_UNAVAILABLE);
+        CHECK(!strcmp(g_fc.queued_ref, "bbbbbbbbbbbbbbbbbbbbbbb2") && g_fc.queued_n == 2);
+        CHECK(g_fc.promotes >= 1 && g_fc.nprov == 1 && !strcmp(g_fc.prov[0].item, "bbbbbbbbbbbbbbbbbbbbbbb2"));
         CHECK(strstr(g_log, "(queued; retried at the next start)") != NULL);
-        /* the store did not answer the preparation either: the same */
-        g_menu_notice[0] = 0;
-        g_fc.plan_code = MODNET_E_TIMEOUT;
-        publish(0);
-        CHECK(F.starts == starts + 2 && strstr(g_menu_notice, "could not reach the mod store yet") != NULL);
-        CHECK(engine_save() == 1);
-        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "bbbbbbbbbbbbbbbbbbbbbbb2", "rev2");
-        PUMP_UNTIL(idle_all());
-        fc_set_unit(UNIT_M, MODCLAIM_HELD, 0);
+        g_fc.nprov = 0;
     }
 
     printf("-- a retired client and a key that cannot be made refuse with one sentence\n");
@@ -555,10 +581,12 @@ int main(int argc, char **argv)
         g_fc.claim_code = MODNET_E_FORBIDDEN;
         sh_modpublish_feed_post((void *)(uintptr_t)F.token, "bbbbbbbbbbbbbbbbbbbbbbb3", "rev1");
         PUMP_UNTIL(idle_all());
-        CHECK(!strcmp(g_menu_notice, "The map is published, but its mod content could not reach the mod store: the mod store "
-                                     "did not accept your publishing key for this map; restore the key that published it from "
-                                     "its backup (Settings menu)."));
+        CHECK(!strcmp(g_menu_notice, "The map is published and its mod content is in the mod store, but Snapmap+ could "
+                                     "not link them: the mod store did not accept your publishing key for this map; restore "
+                                     "the key that published it from its backup (Settings menu)."));
         CHECK(strlen(g_menu_notice) < 255);
+        CHECK(strstr(g_log, "(queued; asked again in a day)") != NULL && g_fc.last_queued_code == MODNET_E_FORBIDDEN);
+        g_fc.nprov = 0;
     }
 
     printf("-- an object neither here nor in the store, and one moderation removed: said after the publish\n");
@@ -577,12 +605,12 @@ int main(int argc, char **argv)
         {
             /* the claim names only what the store holds; the absent Tyrant is left out, so it succeeds, nothing
              * is queued, and the only notice is S8's */
-            int claims = g_fc.claims, refused = g_fc.claims_refused, queued = g_fc.queued;
+            int claims = g_fc.claims, refused = g_fc.claims_refused, queued = g_fc.queued_failed;
             size_t mark = g_log_n;
             g_menu_notice[0] = 0;
             sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc3", "rev1");
             PUMP_UNTIL(idle_all());
-            CHECK(g_fc.claims == claims + 1 && g_fc.claims_refused == refused && g_fc.queued == queued);
+            CHECK(g_fc.claims == claims + 1 && g_fc.claims_refused == refused && g_fc.queued_failed == queued);
             CHECK(g_fc.claim_n == 1 && !strcmp(g_fc.claim_units[0], UNIT_M));
             CHECK(g_menu_notice[0] == 0 && !strstr(g_log + mark, "does not hold every unit"));
         }
@@ -687,7 +715,7 @@ int main(int argc, char **argv)
         PUMP_UNTIL(idle_all());
         g_fc.signer_fails = 0;
 
-        /* beside a pinned row, a store that does not answer: the publish goes on queued, and S8 is still said */
+        /* beside a pinned row, a store that does not answer: Claim First stops the publish, nothing is said after it */
         {
             sh_modmanifest_row row;
             rows_pinned(1);
@@ -702,13 +730,7 @@ int main(int argc, char **argv)
         g_menu_notice[0] = 0;
         g_fc.plan_code = MODNET_E_TIMEOUT;
         publish(0);
-        CHECK(F.starts == starts + 3 && !F.toast[0]);
-        CHECK(strstr(g_menu_notice, "Players will see this map without the Hellguard from Hell Guards: its content is "
-                                    "not on this computer or in the mod store.") != NULL);
-        CHECK(strstr(g_menu_notice, "could not reach the mod store yet") != NULL);
-        CHECK(engine_save() == 1);
-        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "ccccccccccccccccccccccc6", "rev1");
-        PUMP_UNTIL(idle_all());
+        CHECK(F.starts == starts + 2 && !strncmp(F.toast, "The map was not published: ", 27) && !g_menu_notice[0]);
         rows_pinned(1);
     }
 
@@ -1139,7 +1161,8 @@ int main(int argc, char **argv)
         g_fc.release_code = MODNET_E_NET;
         sh_modpublish_unpublished("bbbbbbbbbbbbbbbbbbbbbbb2");
         PUMP_UNTIL(idle_all());
-        CHECK(g_fc.queued == 2 && !strcmp(g_fc.queued_ref, "bbbbbbbbbbbbbbbbbbbbbbb2") && g_fc.queued_n == 0);
+        CHECK(g_fc.last_queued_code == MODNET_E_NET && !strcmp(g_fc.queued_ref, "bbbbbbbbbbbbbbbbbbbbbbb2") &&
+              g_fc.queued_n == 0);
         rows_pinned(1);
     }
 
@@ -1229,7 +1252,7 @@ int main(int argc, char **argv)
             sh_modpublish_poll();
             sh_modpublish_published_result(F.query_ticket, 1, page, 30);
             sh_modpublish_poll();
-            CHECK(strstr(g_log, "answered a full page of 30 published item(s); 1 claim(s) kept") != NULL);
+            CHECK(strstr(g_log, "did not complete (1 item(s) over 1 page(s)); 1 claim(s) kept") != NULL);
             CHECK(section_contains(store, "links", "\"deleted\":\"cloud-g\""));   /* a full page judges nothing */
         }
         {
@@ -1418,6 +1441,210 @@ int main(int argc, char **argv)
         PUMP_UNTIL(idle_all());
         CHECK(g_fc.launches == launches + 1);
         CHECK(strstr(g_log, "MODS: launch: the queue: 1 retried") != NULL);
+    }
+
+    printf("-- Claim First: the provisional claim through refusals, the feed post, a lost context, and the launch's reconcile\n");
+    {
+        sh_modpublish_ops ops;
+        int abandons, starts, reconciles;
+        char prov[MODCLAIM_PROVISIONAL_CAP];
+        memset(&ops, 0, sizeof ops);
+        ops.on_main = f_on_main;
+        ops.editor_token = f_token; ops.publish_fail = f_fail; ops.start = f_start; ops.busy = f_busy;
+        ops.placed_names = f_placed_names; ops.editor_notice = f_notice; ops.log = f_log;
+        ops.add_tag = f_add_tag; ops.remove_tag = f_remove_tag; ops.edit_ids = f_edit_ids;
+        ops.editor_ids = f_editor_ids; ops.account_name = f_account_name;
+        ops.published_query = f_published_query; ops.notice = f_menu_notice;
+        ops.finish_can_ask = f_finish_can_ask; ops.finish_ask = f_finish_ask; ops.finish_poll = f_finish_poll;
+        ops.finish_close = f_finish_close; ops.finish_clear = f_finish_clear; ops.finish_done = f_finish_done;
+        ops.cloud_ready = f_cloud_ready;
+        sh_modpublish_test_set_ops(&ops);
+        g_fc.nprov = 0;
+        rows_pinned(1);
+        fc_set_unit(UNIT_T, MODCLAIM_HELD, 0);
+        fc_set_unit(UNIT_M, MODCLAIM_HELD, 0);
+        strcpy_s(F.cloud, sizeof F.cloud, "cloud-cf");
+        strcpy_s(F.local, sizeof F.local, LOCAL_ID);
+        strcpy_s(g_account, sizeof g_account, "Author");
+
+        /* the provisional claim records the map's ids and the account; the engine takes the publish only after it */
+        starts = F.starts;
+        publish(0);
+        CHECK(F.starts == starts + 1 && g_fc.nprov == 1 && g_fc.prov[0].n == 2);
+        CHECK(!strcmp(g_fc.prov[0].cloud, "cloud-cf") && !strcmp(g_fc.prov[0].local, LOCAL_ID) &&
+              !strcmp(g_fc.prov[0].account, "Author"));
+        CHECK(!strncmp(g_fc.prov[0].ref, MODCLAIM_PROVISIONAL_PREFIX, 8));
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        /* PublishAfterSave refuses (the service is not contacted): the provisional claim is released at once */
+        abandons = g_fc.abandons;
+        rows_pinned(0);   /* the save's rows are not the prepared ones */
+        CHECK(engine_save() == 0);
+        rows_pinned(1);
+        PUMP_UNTIL(idle_all());
+        CHECK(g_fc.abandon_records >= 1 && g_fc.abandons == abandons + 1 && fc_prov(prov) < 0);
+        CHECK(!sh_modpublish_test_provisional()[0]);
+
+        /* the editor leaves while the publish waits for its frame: the acknowledged claim is released */
+        abandons = g_fc.abandons;
+        F.answer = 0;
+        CHECK(sh_modpublish_finish_gate(EDITOR, 1) == 1);
+        PUMP_UNTIL(sh_modpublish_test_state() == 5);
+        CHECK(sh_modpublish_test_state() == 5 && g_fc.nprov == 1);
+        F.token = 0;
+        sh_modpublish_poll();
+        PUMP_UNTIL(idle_all());
+        CHECK(!sh_modpublish_holding() && g_fc.abandons == abandons + 1 && g_fc.nprov == 0);
+        F.token = 0x5000;
+
+        /* the feed post promotes it: the item's claim is recorded naming it, then made, and it settles */
+        publish(0);
+        CHECK(g_fc.nprov == 1);
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        CHECK(engine_save() == 1);
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "cfcfcfcfcfcfcfcfcfcfcf01", "rev1");
+        PUMP_UNTIL(idle_all());
+        CHECK(!strcmp(g_fc.claim_ref, "cfcfcfcfcfcfcfcfcfcfcf01") && g_fc.claim_n == 2 && fc_prov(prov) < 0);
+        CHECK(!sh_modpublish_test_provisional()[0]);
+
+        /* the promote's record cannot be written: the claim is still sent; the provisional claim stays for the
+         * next start (more kept, never less) */
+        publish(0);
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        CHECK(engine_save() == 1);
+        g_fc.promote_fails = 1;
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "cfcfcfcfcfcfcfcfcfcfcf02", "rev1");
+        PUMP_UNTIL(idle_all());
+        CHECK(!strcmp(g_fc.claim_ref, "cfcfcfcfcfcfcfcfcfcfcf02") && fc_prov(prov) >= 0);
+        CHECK(strstr(g_log, "could not be recorded; it is sent now only") != NULL);
+        g_fc.nprov = 0;
+
+        /* the session's context is gone before the feed post (the editor left during a long publish): the durable
+         * record of the provisional claim names the units (defect 8) */
+        publish(0);
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        CHECK(engine_save() == 1);
+        {
+            unsigned long long token = F.token;
+            F.token = 0x6000;   /* the editor moved on: the context ends */
+            sh_modpublish_poll();
+            CHECK(sh_modpublish_test_context_units() == 0);
+            g_fc.claims = 0;
+            sh_modpublish_feed_post((void *)(uintptr_t)token, "cfcfcfcfcfcfcfcfcfcfcf03", "rev1");
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.claims == 1 && !strcmp(g_fc.claim_ref, "cfcfcfcfcfcfcfcfcfcfcf03") && g_fc.claim_n == 2);
+            CHECK(fc_prov(prov) < 0 && strstr(g_log, "after its publish's context ended") != NULL);
+            F.token = 0x5000;
+        }
+
+        /* the launch: each provisional claim's map is listed page by page, then reconciled on the worker */
+        g_fc.nprov = 0;
+        publish(0);
+        CHECK(engine_save() == 1);   /* no feed post: the engine's publish ended unseen */
+        CHECK(g_fc.nprov == 1);
+        strcpy_s(prov, sizeof prov, g_fc.prov[0].ref);
+        reconciles = g_fc.reconciles;
+        {
+            const char *page1[2] = { "cfcfcfcfcfcfcfcfcfcfcf04", "cfcfcfcfcfcfcfcfcfcfcf05" };
+            const char *page2[1] = { "cfcfcfcfcfcfcfcfcfcfcf06" };
+            int queries = F.queries;
+            strcpy_s(g_account, sizeof g_account, "");   /* not signed in yet: it waits */
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries && sh_modpublish_test_reconcile_wanted());
+            strcpy_s(g_account, sizeof g_account, "Author");
+            sh_modpublish_test_reset_reconcile_wait();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 1 && !strcmp(F.query_cloud, "cloud-cf") && !F.query_cursor[0]);
+            sh_modpublish_published_page(F.query_ticket, 1, page1, 2, "next-1");
+            sh_modpublish_poll();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 2 && !strcmp(F.query_cursor, "next-1"));
+            sh_modpublish_published_page(F.query_ticket, 1, page2, 1, "");
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.reconciles == reconciles + 1 && !strcmp(g_fc.recon_ref, prov) && g_fc.recon_n == 3 &&
+                  g_fc.recon_complete);
+            CHECK(!strcmp(g_fc.recon_items[2], "cfcfcfcfcfcfcfcfcfcfcf06"));
+        }
+        /* a page the engine's cursor could not be read for, a full page without a token, and a repeated token are
+         * incomplete; a failed listing leaves the claim alone and asks again later */
+        {
+            const char *full[30];
+            int i, queries;
+            for (i = 0; i < 30; i++) full[i] = "cfcfcfcfcfcfcfcfcfcfcf07";
+            queries = F.queries;
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries + 1);
+            sh_modpublish_published_page(F.query_ticket, 1, full, 30, "");
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.reconciles == reconciles + 2 && !g_fc.recon_complete);
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            sh_modpublish_published_page(F.query_ticket, 1, full, 2, NULL);
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.reconciles == reconciles + 3 && !g_fc.recon_complete);
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            sh_modpublish_published_page(F.query_ticket, 1, full, 2, "same");
+            sh_modpublish_poll();
+            sh_modpublish_poll();
+            sh_modpublish_published_page(F.query_ticket, 1, full, 2, "same");
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.reconciles == reconciles + 4 && !g_fc.recon_complete);
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            sh_modpublish_published_page(F.query_ticket, 0, NULL, 0, "");
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(g_fc.reconciles == reconciles + 4 && sh_modpublish_test_reconcile_wanted());
+            CHECK(strstr(g_log, "failed; provisional claim") != NULL);
+        }
+        /* another account's provisional claim, and one whose map has no cloud-saved id, are kept unlisted */
+        {
+            int queries = F.queries;
+            strcpy_s(g_fc.prov[0].account, sizeof g_fc.prov[0].account, "Someone");
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries && strstr(g_log, "was made under another account") != NULL);
+            strcpy_s(g_fc.prov[0].account, sizeof g_fc.prov[0].account, "Author");
+            g_fc.prov[0].cloud[0] = 0;
+            strcpy_s(g_fc.prov[0].local, sizeof g_fc.prov[0].local, "NO-SUCH-SLOT");
+            sh_modpublish_test_reconcile();
+            sh_modpublish_poll();
+            CHECK(F.queries == queries && strstr(g_log, "has no cloud-saved id to list") != NULL);
+        }
+        /* a delete of the map gives its provisional claim the cloud-saved id it lacked */
+        sh_modpublish_deleted("NO-SUCH-SLOT", "cloud-late");
+        CHECK(!strcmp(g_fc.prov[0].cloud, "cloud-late"));
+        g_fc.nprov = 0;
+        PUMP_UNTIL(idle_all());
+
+        /* delete: a listing follows the pages to the end before it releases anything (defect 15) */
+        {
+            const char *p1[1] = { "zzzzzzzzzzzzzzzzzzzzzzz9" };
+            const char *p2[1] = { "yyyyyyyyyyyyyyyyyyyyyyy8" };
+            int releases = g_fc.releases;
+            size_t mark;
+            sh_modpublish_test_set_link_min_age(0);
+            mark = g_log_n;
+            sh_modpublish_deleted(LOCAL_ID, "cloud-cf");
+            sh_modpublish_poll();
+            sh_modpublish_published_page(F.query_ticket, 1, p1, 1, "page-2");
+            sh_modpublish_poll();
+            sh_modpublish_poll();
+            CHECK(!strcmp(F.query_cursor, "page-2") && g_fc.releases == releases);
+            sh_modpublish_published_page(F.query_ticket, 1, p2, 1, "");
+            sh_modpublish_poll();
+            PUMP_UNTIL(idle_all());
+            CHECK(strstr(g_log + mark, "'cloud-cf' has 2 published item(s) now") != NULL);
+            CHECK(g_fc.releases > releases);
+            sh_modpublish_test_set_link_min_age(3600);
+        }
+        set_ops();
     }
 
     printf("-- the publish that makes the key: with the Snapmap+ window closed, the notice says where its backup is\n");

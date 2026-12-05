@@ -57,7 +57,7 @@ int main(void)
           MODNET_E_TOO_LARGE == -10 && MODNET_E_NOT_FOUND == -11 && MODNET_E_FORBIDDEN == -12 &&
           MODNET_E_CONFLICT == -13 && MODNET_E_REFUSED == -14 && MODNET_E_RATE == -15 && MODNET_E_BLOCKED == -16 &&
           MODNET_E_UNAVAILABLE == -17 && MODNET_E_ARG == -1 && MODNET_E_GAME == -18 && MODNET_E_RETIRED == -19 &&
-          MODNET_E_KEY == -20);
+          MODNET_E_KEY == -20 && MODNET_E_QUOTA == -21 && MODNET_E_LOCAL == -22);
 
     /* Every row: words, a next step, no bare "error <n>". */
     for (i = 0; i < sizeof SH_REASON_TABLE / sizeof SH_REASON_TABLE[0]; i++) {

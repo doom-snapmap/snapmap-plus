@@ -87,6 +87,9 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id);
  * ops.published_query: ok with the item ids published from that cloud-saved
  * item, or !ok. Any thread; consumed on the main tick. */
 void sh_modpublish_published_result(unsigned ticket, int ok, const char *const *item_ids, int count);
+/* The same with the answer's next-page token: "" when the listing ends here, NULL when it could not be read (the
+ * listing is then incomplete). A listing follows the tokens; sh_modpublish_published_result is a page with "". */
+void sh_modpublish_published_page(unsigned ticket, int ok, const char *const *item_ids, int count, const char *cursor);
 
 /* Copy to My Maps of (item id, revision): 1 to call the original, 0 when it was refused (a notice is queued). */
 int  sh_modpublish_copy_allowed(const char *item_id, const char *revision);
@@ -94,7 +97,9 @@ int  sh_modpublish_copy_allowed(const char *item_id, const char *revision);
 /* Main-thread tick, after every native frame. Idle cost: a few reads. */
 void sh_modpublish_poll(void);
 
-/* At backend start: retry queued claims and releases and repair claims whose units the store lost, on the worker. */
+/* At backend start: retry queued claims and releases and repair claims whose units the store lost, on the worker;
+ * then, once an account is signed in, list the items published from each map a provisional claim protects (paged to
+ * the end) and reconcile the claim against them (modclaim_reconcile). */
 void sh_modpublish_launch(void);
 
 /* 1 while a publish is held (preparing, asking or uploading). */
@@ -134,10 +139,14 @@ typedef struct sh_modpublish_ops {
     /* The published edit's cloud-saved item id and local id at the feed post
      * (either may come back ""). 0 when neither could be read. */
     int  (*edit_ids)(void *c, void *edit, char *cloud, size_t cloud_cap, char *local, size_t local_cap);
-    /* Start the engine's query of the items published from this cloud-saved
-     * item; its answer arrives through sh_modpublish_published_result with
-     * `ticket`. 1 started, 0 not. NULL: delete never releases. */
-    int  (*published_query)(void *c, const char *cloud_id, unsigned ticket);
+    /* The open editor's map ids at FINISH (as edit_ids reads them), kept with the publish's provisional claim. NULL:
+     * none are kept. */
+    int  (*editor_ids)(void *c, void *editor, char *cloud, size_t cloud_cap, char *local, size_t local_cap);
+    /* Start the engine's query of one page of the items the signed-in account published from this cloud-saved item
+     * (`cursor` NULL the first page, else the token the last page answered); its answer arrives through
+     * sh_modpublish_published_page with `ticket`. 1 started, 0 not. NULL: delete never releases, and a provisional
+     * claim is never reconciled. */
+    int  (*published_query)(void *c, const char *cloud_id, const char *cursor, unsigned ticket);
     /* Remove `tag` from a saved-map model's tags: 1 removed, 0 absent, -1
      * failed. Called from a local save write whose save carries no mod rows,
      * so the search tag matches the save. NULL: the tag is never removed. */
@@ -174,7 +183,14 @@ typedef struct sh_modpublish_ops {
 #ifdef SH_MODPUBLISH_TESTING
 void sh_modpublish_test_set_ops(const sh_modpublish_ops *ops);
 void sh_modpublish_test_reset(void);
-/* 0 idle, 1 preparing, 2 raise, 3 asking, 4 uploading, 5 waiting for the editor frame to resume the hold */
+/* The provisional claim of the publish handed to the engine ("" none). */
+const char *sh_modpublish_test_provisional(void);
+/* Ask for the launch's reconcile of provisional claims (as a launch with some to reconcile does); 1 while asked. */
+void sh_modpublish_test_reconcile(void);
+int  sh_modpublish_test_reconcile_wanted(void);
+void sh_modpublish_test_reset_reconcile_wait(void);   /* its wait for a signed-in account or a retry ends now */
+/* 0 idle, 1 preparing, 2 raise, 3 asking, 4 uploading, 5 waiting for the editor frame to resume the hold, 6 protecting
+ * (the provisional claim on its way to the store) */
 int  sh_modpublish_test_state(void);
 int  sh_modpublish_test_pin_armed(void);          /* the next save pins its rows */
 /* The rows a publish finds (NULL: the save's own rule, modmanifest.h sh_modmanifest_rows_for). */

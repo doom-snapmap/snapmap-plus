@@ -3,7 +3,17 @@
  * "snapmap-plus/claim/1\n" + the item id) and signed by that key, each change carrying the next `rev`. Claims
  * and queued claims are sections of mods\snapmap-plus.json written only here; secrets are never stored. A claim
  * or release the store could not take is queued and retried at every start (modclaim_launch). A claim's record
- * names its key, so a map claimed under an inactive key still derives its secret. */
+ * names its key, so a map claimed under an inactive key still derives its secret.
+ *
+ * Claim First: a publish claims its units under a provisional ref (MODCLAIM_PROVISIONAL_PREFIX + 128 random bits)
+ * before the game publishes anything, so a publish the game makes is never left without a claim. The provisional
+ * claim is recorded before it is sent (modclaim_protect), the item's claim is recorded before it is sent and then
+ * replaces it (modclaim_promote, modclaim_claim), and a publish the game never made releases it (modclaim_abandon).
+ * A provisional claim whose publish ended without either is reconciled at a start against the account's published
+ * maps (modclaim_reconcile): released only after a complete listing in which every one of the account's items is
+ * claimed, and no sooner than MODCLAIM_MARGIN_SECONDS after it was made. Every change to a record is written
+ * under the mods folder's named lock before the store is asked, and a write that fails stops the step that needed
+ * it (MODNET_E_LOCAL). */
 #ifndef SNAPMAP_PLUS_MODCLAIM_H
 #define SNAPMAP_PLUS_MODCLAIM_H
 
@@ -12,6 +22,13 @@
 
 #define MODCLAIM_CLAIMS_SECTION  "map-claims"
 #define MODCLAIM_PENDING_SECTION "map-pending"
+
+#define MODCLAIM_PROVISIONAL_PREFIX "pending:"
+#define MODCLAIM_PROVISIONAL_CAP    48            /* "pending:" + 32 hex + NUL, rounded */
+#define MODCLAIM_ID_CAP             64            /* a cloud or local id kept with a provisional claim */
+#define MODCLAIM_ACCOUNT_CAP        128
+#define MODCLAIM_MARGIN_SECONDS     (7LL * 86400) /* L1: a provisional claim outlives its publish this long at least */
+#define MODCLAIM_RETRY_SECONDS      86400LL       /* a refused queued claim or release is asked again after this */
 
 /* What the store answered for each unit of a publish. */
 #define MODCLAIM_HELD     1   /* the store holds it */
@@ -53,12 +70,75 @@ int  modclaim_claim(const char *ref, const char *const *units, size_t n, char (*
 /* Release the claim of `ref`. MODNET_OK, also when the store or this computer has no such claim. */
 int  modclaim_release(const char *ref, const modnet_io *io, char **why);
 
-/* Queue a claim (units) or release (units NULL) of `ref` that could not reach the store; replaces the item's
- * queued entry. 1 queued. */
+/* Queue a claim (units) or release (units NULL) of the published item `ref` that could not reach the store;
+ * replaces the item's queued entry (a queued claim keeps the provisional claim it settles). 1 queued.
+ * modclaim_queue_failed records the refusal `code` too: a busy or unreachable store (modnet_transient) is asked
+ * again at the next start, any other refusal (a quota, a wrong secret) after MODCLAIM_RETRY_SECONDS. */
 int  modclaim_queue(const char *ref, const char *const *units, size_t n);
-/* Retry the queue, then repair this computer's claims. The counts of what was settled. MODNET_OK. */
-typedef struct modclaim_launch_stats { unsigned retried, settled, repaired, uploaded; int left; } modclaim_launch_stats;
+int  modclaim_queue_failed(const char *ref, const char *const *units, size_t n, int code);
+/* Retry the queue (each entry read again as it is now), release the provisional claims whose item's claim has
+ * landed, then repair this computer's claims. The provisional claims still to reconcile are counted in
+ * `provisional` (modpublish.c lists the account's published maps for them and calls modclaim_reconcile). */
+typedef struct modclaim_launch_stats {
+    unsigned retried, settled, repaired, uploaded;
+    int left;
+    unsigned deferred;        /* refused entries waiting out MODCLAIM_RETRY_SECONDS */
+    unsigned quota;           /* entries the store refused for the key's quota */
+    unsigned provisional;     /* provisional claims to reconcile against a listing */
+    unsigned released;        /* provisional claims released */
+} modclaim_launch_stats;
 int  modclaim_launch(const modnet_io *io, modclaim_launch_stats *out);
+
+/* ---- Claim First ---- */
+
+/* A new provisional ref: MODCLAIM_PROVISIONAL_PREFIX + 32 hex from BCryptGenRandom. 1, or 0 (no randomness). */
+int  modclaim_provisional_ref(char out[MODCLAIM_PROVISIONAL_CAP]);
+/* The map a provisional claim protects: its cloud (Bethesda.net item) and local slot ids and the account. Any may
+ * be NULL or "". */
+typedef struct modclaim_map { const char *cloud, *local, *account; } modclaim_map;
+/* Record the provisional claim of `units` under `ref` (checked; MODNET_E_LOCAL when it cannot be written) and claim
+ * it at the store. MODNET_OK when the store acknowledged it: only then may the game publish. Any other code: the
+ * publish must stop; its release has been sent, or recorded for the next start. */
+int  modclaim_protect(const char *ref, const char *const *units, size_t n, const modclaim_map *map,
+                      char (**removed)[MODNET_HASH_HEX + 1], size_t *nremoved, const modnet_io *io, char **why);
+/* The game published `item` from the publish that `provisional` protects: record the item's claim (to be made) and
+ * link the two. 1 written; 0 when the item's claim could not be recorded (the provisional claim keeps protecting the
+ * units and a start reconciles it). No request; modclaim_claim(item) then makes the claim and, on success, releases
+ * the provisional one. */
+int  modclaim_promote(const char *provisional, const char *item, const char *const *units, size_t n);
+/* The publish `provisional` protects did not happen (refused, cancelled, failed before the game sent it): its
+ * release is recorded and sent. MODNET_OK released; otherwise it is queued for the next start. */
+int  modclaim_abandon(const char *provisional, const modnet_io *io, char **why);
+/* Only the record of that release (no request), so it outlives the process before modclaim_abandon sends it. 1
+ * written. */
+int  modclaim_abandon_record(const char *provisional);
+/* The cloud-saved id of the map a provisional claim protects, learnt after it was made (a delete, the slot's
+ * details): what its reconcile lists. 1 written. */
+int  modclaim_provisional_set_cloud(const char *provisional, const char *cloud);
+/* The units a provisional claim names (*out malloc'd). 1 when it is recorded as provisional. */
+int  modclaim_provisional_units(const char *provisional, char (**out)[MODNET_HASH_HEX + 1], size_t *n);
+/* The provisional claims recorded now (*out malloc'd; the count). */
+typedef struct modclaim_provisional {
+    char ref[MODCLAIM_PROVISIONAL_CAP];
+    char cloud[MODCLAIM_ID_CAP], local[MODCLAIM_ID_CAP], account[MODCLAIM_ACCOUNT_CAP];
+    char item[MODCLAIM_ID_CAP];                  /* the item it was promoted to ("" none yet) */
+    long long created;                           /* seconds since 1970 */
+    int claimed;                                 /* the store acknowledged it */
+} modclaim_provisional;
+size_t modclaim_provisionals(modclaim_provisional **out);
+/* The newest acknowledged, unpromoted provisional claim of the map with this cloud or local id (a publish whose
+ * in-memory context is gone). 1 found. */
+int  modclaim_provisional_find(const char *cloud, const char *local, char out[MODCLAIM_PROVISIONAL_CAP]);
+/* Reconcile `provisional` against the account's published items (`items`, as the game listed them; `complete` 0
+ * when the listing may have left some out). Each item whose claim (here or at the store) does not cover the
+ * provisional units is claimed with them added; an item whose claim cannot be judged counts as unaccounted. The
+ * provisional claim is released only when the listing is complete, nothing is unaccounted, and it is at least
+ * MODCLAIM_MARGIN_SECONDS old at `now`. MODNET_OK, or the code that stopped it (the claim is kept). */
+typedef struct modclaim_reconcile_stats { unsigned listed, accounted, claimed, unaccounted; int released, held; } modclaim_reconcile_stats;
+int  modclaim_reconcile(const char *provisional, const char *const *items, size_t nitems, int complete, long long now,
+                        const modnet_io *io, modclaim_reconcile_stats *out, char **why);
+/* Tests: the clock the records use (seconds since 1970; NULL: time()). */
+void modclaim_set_clock(long long (*now)(void));
 
 /* Record which namespaces the claim of `ref` serves (the salts of the rows whose units it names), for the Mods tab's
  * published maps (modui.c). Kept across later claims of the item. */

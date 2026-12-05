@@ -6,6 +6,8 @@
 #include "../src/backend/modnet.h"
 #include "../src/backend/modsalt.h"
 #include "mod_test_util.h"
+#include "../src/backend/modbundle.h"
+#include "../src/common/text.h"
 
 static int g_failed, g_checks;
 #define CHECK(expr) do {                                                         \
@@ -24,6 +26,79 @@ void backend_log(const char *line)
     size_t n = line ? strlen(line) : 0;
     if (n && g_log_n + n + 2 < sizeof g_log) { memcpy(g_log + g_log_n, line, n); g_log_n += n; g_log[g_log_n++] = '\n'; g_log[g_log_n] = 0; }
 }
+
+/* ---- Claim First's store calls: signed parts, quota against rate, the claim read ---- */
+
+static struct {
+    int n;
+    char method[8][8], route[8][200], sha[8][MODNET_HASH_HEX + 1];
+} g_sig;
+
+static int t_sign(void *c, const char *method, const char *route, const char *body_sha, wchar_t **headers)
+{
+    (void)c;
+    if (g_sig.n < 8) {
+        strcpy_s(g_sig.method[g_sig.n], sizeof g_sig.method[0], method);
+        strncpy_s(g_sig.route[g_sig.n], sizeof g_sig.route[0], route, _TRUNCATE);
+        strcpy_s(g_sig.sha[g_sig.n], sizeof g_sig.sha[0], body_sha);
+    }
+    g_sig.n++;
+    *headers = sh_wtextf(L"X-Publisher-Key: test\r\nX-Publisher-Name: tester\r\nX-Publisher-Signature: %S\r\n", body_sha);
+    return *headers != NULL;
+}
+
+static int g_claim_mode, g_read_mode, g_puts;
+static char g_put_heads[4][1024];
+
+static int cf_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
+{
+    (void)body;
+    (void)len;
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/map/claim") && g_claim_mode) {
+        switch (g_claim_mode) {
+        case 1: stub_json(s, 403, "{\"error\":\"quota\",\"claimedBytes\":1048576000,\"limitBytes\":1073741824}"); break;
+        case 2: stub_json(s, 403, "{\"error\":\"quota\",\"message\":\"Your publishing key holds 1 GB of 1 GB.\"}"); break;
+        case 3: stub_json(s, 429, "{\"error\":\"too many claims; try again later\"}"); break;
+        default: stub_json(s, 403, "{\"error\":\"the claim secret does not match\"}"); break;
+        }
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/mods/map/claim?ref=", 20)) {
+        int secret = g_stub.head && strstr(g_stub.head, "X-Claim-Secret: " "abababababababababababababababababababababababababababababababab");
+        int signed_ = g_stub.head && strstr(g_stub.head, "X-Publisher-Signature: ");
+        if (strcmp(path + 20, "pending%3A0123abcd") || !secret || !signed_) { stub_json(s, 400, "{\"error\":\"bad read\"}"); return 1; }
+        switch (g_read_mode) {
+        case 1:
+            stub_json(s, 200, "{\"ref\":\"pending:0123abcd\",\"rev\":4,\"state\":\"active\",\"units\":["
+                              "\"2222222222222222222222222222222222222222222222222222222222222222\","
+                              "\"1111111111111111111111111111111111111111111111111111111111111111\"]}");
+            break;
+        case 2:
+            stub_json(s, 200, "{\"ref\":\"pending:0123abcd\",\"rev\":7,\"state\":\"released\",\"digest\":"
+                              "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}");
+            break;
+        case 3: stub_json(s, 404, "{\"error\":\"no such claim\"}"); break;
+        default: stub_json(s, 200, "{\"ref\":\"pending:0123abcd\",\"state\":\"active\"}"); break;
+        }
+        return 1;
+    }
+    if (!strcmp(method, "POST") && strstr(path, "/parts") && !strncmp(path, "/mods/blob/", 11) && !strstr(path, "/parts/")) {
+        stub_json(s, 200, "{\"partSize\":4,\"parts\":3,\"have\":[2]}");
+        return 1;
+    }
+    if (!strcmp(method, "PUT") && strstr(path, "/parts/")) {
+        if (g_puts < 4) strncpy_s(g_put_heads[g_puts], sizeof g_put_heads[0], g_stub.head ? g_stub.head : "", _TRUNCATE);
+        g_puts++;
+        stub_json(s, 200, "{}");
+        return 1;
+    }
+    if (!strcmp(method, "POST") && strstr(path, "/complete") && !strncmp(path, "/mods/blob/", 11)) {
+        stub_json(s, 200, "{}");
+        return 1;
+    }
+    return 0;
+}
+
 
 /* ---- job helper ---- */
 
@@ -393,6 +468,103 @@ int main(int argc, char **argv)
         CHECK(code == MODNET_E_NET || code == MODNET_E_TIMEOUT);
         CHECK(modnet_transient(code) && modnet_unreachable(code) && r.status == 0);
         CHECK(modnet_set_base_url(url));
+    }
+
+    /* ---- Claim First's store calls ---- */
+    {
+        modnet_signer signer = { t_sign, NULL };
+        long long rev = 0;
+        char (*removed)[MODNET_HASH_HEX + 1] = NULL;
+        size_t nremoved = 0;
+        const char *units[1] = { "1111111111111111111111111111111111111111111111111111111111111111" };
+        const char *secret = "abababababababababababababababababababababababababababababababab";
+        g_stub.route = cf_route;
+        /* 403 quota is its own code with the store's numbers or sentence; never transient, never a rate */
+        g_claim_mode = 1;
+        code = modnet_map_claim("item-q", units, 1, secret, 1, &signer, &rev, &removed, &nremoved, NULL, &r);
+        CHECK(code == MODNET_E_QUOTA && r.status == 403 && r.quota_used == 1048576000ull && r.quota_limit == 1073741824ull);
+        CHECK(r.message && strstr(r.message, "1000 MB of the 1024 MB") != NULL);
+        CHECK(!modnet_transient(code) && !modnet_unreachable(code));
+        g_claim_mode = 2;
+        code = modnet_map_claim("item-q", units, 1, secret, 1, &signer, &rev, &removed, &nremoved, NULL, &r);
+        CHECK(code == MODNET_E_QUOTA && r.message && !strcmp(r.message, "Your publishing key holds 1 GB of 1 GB."));
+        /* 429 is the rate: transient, retried after its wait */
+        g_claim_mode = 3;
+        code = modnet_map_claim("item-q", units, 1, secret, 1, &signer, &rev, &removed, &nremoved, NULL, &r);
+        CHECK(code == MODNET_E_RATE && modnet_transient(code));
+        /* any other 403 stays a forbidden claim */
+        g_claim_mode = 4;
+        code = modnet_map_claim("item-q", units, 1, secret, 1, &signer, &rev, &removed, &nremoved, NULL, &r);
+        CHECK(code == MODNET_E_FORBIDDEN);
+        g_claim_mode = 0;
+        CHECK(strcmp(modnet_code_text(MODNET_E_QUOTA), "error") != 0 && strcmp(modnet_code_text(MODNET_E_LOCAL), "error") != 0);
+
+        /* the claim read: signed over the path and the empty body, the secret in its header, the ref escaped */
+        {
+            modnet_claim_info info;
+            char digest[MODNET_HASH_HEX + 1];
+            const char *both[2] = { "1111111111111111111111111111111111111111111111111111111111111111",
+                                    "2222222222222222222222222222222222222222222222222222222222222222" };
+            const char *again[3] = { both[1], both[0], both[1] };
+            g_sig.n = 0;
+            g_read_mode = 1;
+            code = modnet_map_claim_read("pending:0123abcd", secret, &signer, &info, NULL, &r);
+            CHECK(code == MODNET_OK && info.rev == 4 && info.active && info.has_units && info.nunits == 2);
+            CHECK(g_sig.n == 1 && !strcmp(g_sig.method[0], "GET") &&
+                  !strcmp(g_sig.route[0], "/mods/map/claim?ref=pending%3A0123abcd") &&
+                  !strcmp(g_sig.sha[0], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+            /* the digest is the sorted distinct set joined by LF without trailing LF, whatever the order and repeats */
+            {
+                char expect1[MODNET_HASH_HEX + 1], expect2[MODNET_HASH_HEX + 1];
+                char joined[MODNET_HASH_HEX * 2 + 2];
+                sh_mb_sha256_hex(both[0], MODNET_HASH_HEX, expect1);
+                _snprintf_s(joined, sizeof joined, _TRUNCATE, "%s\n%s", both[0], both[1]);
+                sh_mb_sha256_hex(joined, strlen(joined), expect2);
+                CHECK(modnet_units_digest(both, 1, digest) && !strcmp(digest, expect1));
+                CHECK(modnet_units_digest(both, 2, digest) && !strcmp(digest, expect2) && !strcmp(digest, info.digest));
+                CHECK(modnet_units_digest(again, 3, digest) && !strcmp(digest, info.digest));
+            }
+            modnet_claim_info_free(&info);
+            g_read_mode = 2;
+            code = modnet_map_claim_read("pending:0123abcd", secret, &signer, &info, NULL, &r);
+            CHECK(code == MODNET_OK && info.rev == 7 && !info.active && !info.has_units &&
+                  !strcmp(info.digest, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+            CHECK(modnet_units_digest(NULL, 0, digest) && !strcmp(digest, info.digest));
+            modnet_claim_info_free(&info);
+            g_read_mode = 3;
+            CHECK(modnet_map_claim_read("pending:0123abcd", secret, &signer, &info, NULL, &r) == MODNET_E_NOT_FOUND);
+            g_read_mode = 4;
+            CHECK(modnet_map_claim_read("pending:0123abcd", secret, &signer, &info, NULL, &r) == MODNET_E_PROTOCOL);
+            CHECK(modnet_map_claim_read("pending:0123abcd", "short", &signer, &info, NULL, &r) == MODNET_E_ARG);
+            CHECK(!strstr(g_log, secret));   /* the secret is never logged */
+        }
+
+        /* every part of a multipart upload is signed over its own bytes (defect 6) */
+        {
+            char path[MAX_PATH * 2], sha[MODNET_HASH_HEX + 1], p1[MODNET_HASH_HEX + 1], p3[MODNET_HASH_HEX + 1];
+            const char *bytes = "abcdefghij";   /* parts of 4: "abcd" "efgh" "ij"; the store has part 2 */
+            FILE *f;
+            _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\parts.bin", tmp);
+            CHECK(fopen_s(&f, path, "wb") == 0 && f);
+            if (f) { fwrite(bytes, 1, 10, f); fclose(f); }
+            sh_mb_sha256_hex(bytes, 10, sha);
+            sh_mb_sha256_hex(bytes, 4, p1);
+            sh_mb_sha256_hex(bytes + 8, 2, p3);
+            g_sig.n = 0;
+            g_puts = 0;
+            code = modnet_put_blob(sha, path, 10, &signer, NULL, &r);
+            CHECK(code == MODNET_OK && g_puts == 2 && r.parts == 2);
+            CHECK(g_sig.n == 4 && !strcmp(g_sig.method[1], "PUT") && !strcmp(g_sig.method[2], "PUT"));
+            CHECK(strstr(g_sig.route[1], "/parts/1") && !strcmp(g_sig.sha[1], p1));
+            CHECK(strstr(g_sig.route[2], "/parts/3") && !strcmp(g_sig.sha[2], p3));
+            CHECK(strstr(g_put_heads[0], "X-Publisher-Signature: ") && strstr(g_put_heads[0], p1) &&
+                  strstr(g_put_heads[0], "X-Blob-Size: 10"));
+            CHECK(strstr(g_put_heads[1], p3) != NULL);
+            /* no signer: no part is sent unsigned */
+            g_puts = 0;
+            CHECK(modnet_put_blob(sha, path, 10, NULL, NULL, &r) != MODNET_OK && g_puts == 0);
+        }
+        g_stub.route = NULL;
     }
 
     /* ---- the job helper ---- */

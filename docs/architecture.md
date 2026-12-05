@@ -1201,9 +1201,11 @@ The player reads the same failure where they acted: install and uninstall in
 the Mods tab (and their console verbs) add "Snapmap+'s record of your mods
 could not be saved; close any program that holds files in your mods folder,
 then try again." to their result (`sh_mb_record_why`; the log line names the
-file and why). A claim the publish could
-not record is a log line (`MODS: publish: the claim of '<item>' could not be
-recorded`).
+file and why). A publish whose provisional claim could not be recorded is not
+published (`MODNET_E_LOCAL`: "Snapmap+ could not write its record of your
+published maps"); a claim the store took that could not be recorded is a log
+line (`MODS: publish: the claim of '<item>' could not be recorded on this
+computer`) and fails as `MODNET_E_LOCAL`, retried at the next start.
 
 Removal goes to the Windows Recycle Bin. Uninstall, Remove and the removal of
 covered builds move the folder there (`sh_ms_delete_mod_folder`: a mod
@@ -5709,9 +5711,10 @@ have is absent (S8); one moderation removed is removed.
   was removed from the mod store." when only moderation removed units.
 - A busy store (429, 5xx, no answer) is waited out within two minutes
   (`MP_STORE_WAIT_MS`, `modclaim_set_budget`, the store's Retry-After honoured).
-  Past that the publish goes on and what could not be sent is queued (N27): "The
-  map is published, but its mod content could not reach the mod store yet;
-  Snapmap+ sends it the next time DOOM starts." A refusal that will recur ends
+  Past that the publish is refused with the store's sentence ("The map was not
+  published: the mod store could not be reached." and the like): under
+  Claim First (below) nothing is published that the store has not first
+  agreed to keep. A refusal that will recur ends
   the publish with the store's own sentence ("The map was not published." and
   the store's cause); a store that retired this version (410) says "This version
   of Snapmap+ cannot use the mod store; run the Snapmap+ installer to update."
@@ -5845,21 +5848,60 @@ held (a refused upload, a question that cannot be shown, a busy worker) clears t
 editor's toast (`mp_refuse`); the engine's `PublishStart` never ran, so nothing
 reached the map service. A No clears the pacifier and says nothing.
 
-The claim and its secret (`modclaim.c`). The claim is made at
+Claim First (`modclaim.h`, `mp_protect`). Nothing is published that the store
+has not first agreed to keep, and every failure after that leaves too much
+kept, never too little. When the units are ready (after the upload, or at once
+when the store holds them all), a job on the worker protects them
+(`modclaim_protect`): it draws a provisional ref, `pending:` and 32 hex digits
+from `BCryptGenRandom` (`modclaim_provisional_ref`), records it in `map-pending`
+as `{do: "provisional", units, cloud, local, account, created}` with a checked
+write under the record's lock, and only then claims the units under that ref.
+A record that cannot be written stops the publish before the store is asked
+(`MODNET_E_LOCAL`, "Snapmap+ could not write its record of your published
+maps"). The store's acknowledgement is recorded in the same entry (`rev`,
+`key`, `claimed`); a store that does not acknowledge stops the publish with its
+sentence, and a release of whatever it may have taken is recorded and sent. The
+held `PublishStart` runs only after that (the editor's pacifier still reads
+"Preparing this map's mod content."). A refusal after it and before the engine
+contacts Bethesda (the editor leaving, a save while held, the after-save
+checks, a save that names a unit the publish did not protect) releases the
+provisional claim in the session, or records the release for the next start
+when the store does not answer (`modclaim_abandon`). A native publish that
+fails after the engine contacted Bethesda is left to the launch's reconcile
+(below), since an item may exist. A provisional claim is never listed as a
+published map: it lives in `map-pending`, not `map-claims`, and the sweep keeps
+its units (`modclaim_held`).
+
+The claim and its secret (`modclaim.c`). The item's claim is made at
 `PublishFeedPost`, the one function both success paths reach, which carries the
-item id and revision (`sh_modpublish_feed_post`): there is no claim under a
-provisional ref before it. The units are those the publish's save named
-(`sh_modpublish_after_save` keeps them as the context of that save). The claim
-is queued on the worker and never delays the engine; the item's link is
-recorded with it (below). `modclaim_claim` claims the units under the item id,
-replacing the set an earlier publish of the item claimed; units moderation
-removed are left out of the claim (the store answers 451 and names them). Each
-change of a claim carries the next `rev` (D33): the stored rev plus one, and
-when the store answers 409 with its own rev a stale one is raised to it and
-tried again (twice at most); a 409 that names a unit the store lacks (deleted
-after its delay, or a queued upload) uploads what this computer has of it first
-and claims again once. A busy store's Retry-After is waited out within the
-caller's budget (`modclaim_set_budget`; two minutes for the publish's jobs).
+item id and revision (`sh_modpublish_feed_post`). There the item's claim is
+recorded first (`modclaim_promote`: a queued claim of the item naming its
+provisional claim, and the provisional entry marked with the item), and only
+then sent on the worker; once it has landed the provisional claim is released
+(`mc_settle`). The units are those the publish's save named
+(`sh_modpublish_after_save` keeps them as the context of that save, and refuses
+a save naming units the publish did not protect). That context has no expiry:
+the publish's state is the durable provisional entry, so a feed post after a
+long dialog or upload whose in-memory context is gone finds its provisional
+claim by cloud-saved or local id (`modclaim_provisional_find`) and claims its
+units; a feed post nothing here can match claims nothing and leaves the
+provisional claim to the reconcile. The claim never delays the engine; the
+item's link is recorded with it (below). `modclaim_claim` claims the units
+under the item id, replacing the set an earlier publish of the item claimed;
+units moderation removed are left out of the claim (the store answers 451 and
+names them). Each change of a claim carries the next `rev` (D33): the stored
+rev plus one. A 409 with the store's own rev is never rebased blindly: the
+claim is read back (`GET /mods/map/claim?ref=`, `modnet_map_claim_read`). The
+same set at the store is recorded as done; a publish made now claims again
+after the store's rev; a queued claim older than a newer set the store holds
+claims both (the union), or stays queued when the store names only the set's
+digest, since neither may replace the other; a queued release whose item was
+claimed again since is dropped unsent. A 409 that names a unit the store lacks
+(deleted after its delay, or a queued upload) uploads what this computer has of
+it first and claims again once. A busy store's Retry-After is waited out within
+the caller's budget (`modclaim_set_budget`; two minutes for the publish's
+jobs). A claim the store took but this computer could not record is
+`MODNET_E_LOCAL`, never reported as done.
 A republish without rows releases the item's claim. The claim's secret is not
 stored: it derives from the publishing key's claim seed and the item id
 (`sh_key_claim_secret`, HMAC-SHA256 of "snapmap-plus/claim/1\n" and the item
@@ -5868,7 +5910,10 @@ id), and every write is signed by the key (`modkey.c`, kept in
 the game's folders). The record keeps, in the `map-claims` section, per item
 `{rev, units, key, mods, at}` (`mods` the salts the units serve, kept across
 later claims, which the Mods tab reads) and, in `map-pending`, per item the
-queued `{do: "claim"|"release", units}`; the `links` section is the
+queued `{do: "claim"|"release", units, base, at}` (`base` the rev it was made
+after; `provisional` the provisional claim a claim releases once it lands;
+`error` and `retry_at` after a refusal) and per provisional ref its entry
+(above); the `links` section is the
 publish's own. All of them live in `mods\snapmap-plus.json`. Nothing here
 touches a map other people published.
 
@@ -5885,14 +5930,19 @@ model links to a published item (their reflected fields hold only the local
 id, the cloud-saved id and branch parents), so the feed post records the link
 itself in the record's `links` section (item id to cloud-saved id and local id).
 At delete, the linked items that still hold a claim are checked with the
-engine's own `maps_pub_prev_pub` search (`PublishedPrevQuery`, by parent
-cloud-saved item and owner), issued on the main tick with two callback objects
-the engine's request context invokes and destroys; only an item missing from a
-successful answer is released. Every linked item that holds a claim is
-checked; the search page (30 items) bounds only the answer, and an answer that
-long may be partial. No link, no stored claim, no cloud-saved id, a link
-younger than an hour (a fresh item may not be searchable yet), a full page, a
-failed answer or none within 60 seconds keeps every claim. The delete marks
+engine's own `maps_pub_prev_pub` search (`PublishedPrevQuery`, VK
+0x1411C4160 / GL 0x1411C3530, `(ctx, parentItemId, cursor, ok, fail)`, by
+parent cloud-saved item and owner), issued on the main tick with two callback
+objects the engine's request context invokes and destroys; only an item
+missing from a complete answer is released. The search is paged: the engine
+asks for 30 items a page (200 when its one-shot flag is set), and the answer
+carries a `ResultCursor` token (an idStr, read inside the callback) that the
+next page passes back; every page is followed (`mp_check`, at most 64, a
+repeated token ending it). The listing is complete only when the last page's
+token is empty and the page is shorter than the page size. No link, no stored
+claim, no cloud-saved id, a link younger than an hour (a fresh item may not be
+searchable yet), an incomplete listing, a failed page or none within 60
+seconds keeps every claim. The delete marks
 each claimed link of the deleted map with the cloud-saved id to ask about
 (`deleted` in the link), and every later delete asks again about the marked
 links old enough, grouped by that id; an answer that settles an item clears its
@@ -5911,10 +5961,32 @@ store could not take for a reason a later try could cure (a busy store past the
 wait, no connection) stays in the record's `map-pending` section under its ref,
 with the units of a claim, replacing an earlier entry of that item, since a
 leaked claim keeps its units on the store. At every start
-(`sh_modpublish_launch`, one job on the worker) the queue is retried: a queued
-claim first uploads the units the store lacks, then claims; a queued release
-releases. What the store took leaves the queue; the rest stays and the worker
-logs the counts (retried, settled, left). The same pass then repairs
+(`sh_modpublish_launch`, one job on the worker) the queue is retried, each entry
+read again under the record's lock just before it is acted on (another thread
+or process may have settled it), never from a snapshot: a queued claim first
+uploads the units the store lacks, then claims; a queued release releases. A
+failure is recorded in the entry: a busy or unreachable store is asked again at
+the next start, any other refusal a day later (`retry_at`,
+`MODCLAIM_RETRY_SECONDS`). A key's quota (403 `{"error":"quota"}`,
+`MODNET_E_QUOTA`) is such a refusal, never a rate: the start says once "A
+published map's mod content is waiting for room on the mod store: your
+publishing key has used all of its storage. Unpublish maps you no longer need;
+Snapmap+ asks again in a day." A 429 is the rate and is asked again at the next
+start. Entries are never dropped by age. What the store took leaves the queue;
+the rest stays and the worker logs the counts (retried, settled, left,
+deferred, quota). Provisional claims: one never acknowledged is released (the
+game publishes only after the acknowledgement is recorded, so no item names its
+units through it); one promoted is released once its item's claim has landed;
+every other one is reconciled against the owner's published maps
+(`mp_reconcile_poll`, `modclaim_reconcile`): the paged `PublishedPrevQuery`
+listing of its cloud-saved map, under the account that published it. Each
+listed item is accounted for: recorded here with every provisional unit, read
+back from the store with them (and recorded now), or claimed now with them
+(the union with any set the store names). The provisional claim is released
+only when the listing is complete, no listed item is left unaccounted, and it
+is older than seven days (`MODCLAIM_MARGIN_SECONDS`); otherwise it stays, and
+so does one of another signed-in account or with no cloud-saved id. The same
+pass then repairs
 (`modclaim_launch`, 5.21): for every claim this computer made, the units the
 store lost are uploaded again from this computer's files and the claim is made
 again. A unit whose files this computer no longer holds is not repaired. The
@@ -6267,13 +6339,23 @@ User-Agent `snapmap-plus/<version>` ("dev" for a local build).
   part it lacks, `POST .../complete` joins them (the answer waits up to 15
   minutes while the store reads the archive back to check it), and a failed part
   starts the upload again, up to four starts in one call, each sending only what
-  the store lacks. `sh_cache_publish_unit` drives these.
+  the store lacks. Each part's `PUT` is signed over that part's own SHA-256
+  (route `/mods/blob/<sha>/parts/<n>`), so the store meters it to the key that
+  sent it. `sh_cache_publish_unit` drives these.
 - Claims, signed: `POST /mods/map/claim {ref, units, secret, rev}` answers the
   claim's rev (409 with the stored rev when `rev` was stale, or without one when
   a unit is missing; 451 with the units moderation removed, the claim holding the
-  rest), and `POST /mods/map/release {ref, secret, rev}`.
+  rest; 403 `{"error":"quota", "claimedBytes", "limitBytes"}` when the key has
+  used its storage, `MODNET_E_QUOTA`, its sentence naming the numbers), `POST
+  /mods/map/release {ref, secret, rev}`, and `GET /mods/map/claim?ref=<ref>`
+  (signed over the path with query and the empty body, the claim's secret in
+  `X-Claim-Secret`), which answers `{rev, state: "active"|"released", digest,
+  units?}`, the digest the SHA-256 of the sorted distinct unit hashes joined by
+  a newline with no trailing newline (`modnet_units_digest`). A ref is an item
+  id or a provisional `pending:<32 hex>`.
 
-Answers the client acts on. A busy store (429, 5xx, a timeout, no answer)
+Answers the client acts on. A 403 is a quota only when its body says so; any
+other 403 stays a refused write. A busy store (429, 5xx, a timeout, no answer)
 carries its Retry-After in the result (`retry_after_ms`), and the callers that
 wait (`modclaim.c`, within the budget the caller sets) honour it; the cache
 retries a unit file's broken transfer four times with a doubling pause

@@ -57,6 +57,8 @@ static const sh_reason_row SH_REASON_TABLE[] = {
     { SH_REASON_STORE, -19, "this version of Snapmap+ is too old for the mod store", "run the Snapmap+ installer to update" },
     { SH_REASON_STORE, -20, "Snapmap+ could not use your publishing key", "restore it from your backup in the Settings menu" },
     { SH_REASON_STORE, -10, "it is over the mod store's size limit", "make it smaller" },
+    { SH_REASON_STORE, -21, "your publishing key has used all of its storage on the mod store", "unpublish maps you no longer need, then publish again" },
+    { SH_REASON_STORE, -22, "Snapmap+ could not write its record of your published maps", "check that the drive holding DOOM is not full or read-only, then try again" },
 };
 
 static __inline char *sh_reason(int kind, long code, const char *subject, unsigned long long bytes)

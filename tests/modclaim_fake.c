@@ -25,6 +25,8 @@ void fc_set_unit(const char *hash, int state, unsigned long long bytes)
     g_fc.units[i].bytes = bytes;
 }
 
+static void fc_prov_drop(int i);
+
 static int fc_take(int *code)
 {
     int c = *code;
@@ -144,6 +146,8 @@ int modclaim_claim(const char *ref, const char *const *units, size_t n, char (**
             }
     }
     fc_know(ref, 1);
+    for (int p = 0; p < g_fc.nprov; p++)
+        if (!strcmp(g_fc.prov[p].item, ref)) { fc_prov_drop(p); break; }   /* the provisional claim it settles */
     return MODNET_OK;
 }
 
@@ -157,6 +161,152 @@ int modclaim_release(const char *ref, const modnet_io *io, char **why)
     fc_know(ref, 0);
     return MODNET_OK;
 }
+
+int fc_prov(const char *ref)
+{
+    for (int i = 0; i < g_fc.nprov; i++) if (ref && !strcmp(g_fc.prov[i].ref, ref)) return i;
+    return -1;
+}
+
+static void fc_prov_drop(int i)
+{
+    if (i < 0) return;
+    memmove(&g_fc.prov[i], &g_fc.prov[i + 1], (size_t)(g_fc.nprov - i - 1) * sizeof g_fc.prov[0]);
+    g_fc.nprov--;
+}
+
+int modclaim_queue_failed(const char *ref, const char *const *units, size_t n, int code)
+{
+    g_fc.queued_failed++;
+    g_fc.last_queued_code = code;
+    return modclaim_queue(ref, units, n);
+}
+
+int modclaim_provisional_ref(char out[MODCLAIM_PROVISIONAL_CAP])
+{
+    static unsigned serial;
+    _snprintf_s(out, MODCLAIM_PROVISIONAL_CAP, _TRUNCATE, "pending:%032x", ++serial);
+    return 1;
+}
+
+int modclaim_protect(const char *ref, const char *const *units, size_t n, const modclaim_map *map,
+                     char (**removed)[MODNET_HASH_HEX + 1], size_t *nremoved, const modnet_io *io, char **why)
+{
+    int code, i;
+    size_t k;
+    (void)io;
+    if (removed) *removed = NULL;
+    if (nremoved) *nremoved = 0;
+    g_fc.protects++;
+    if (g_fc.nprov == FC_MAX) return MODNET_E_NOMEM;
+    i = g_fc.nprov++;
+    memset(&g_fc.prov[i], 0, sizeof g_fc.prov[i]);
+    strcpy_s(g_fc.prov[i].ref, sizeof g_fc.prov[i].ref, ref);
+    for (k = 0; k < n && k < FC_MAX; k++) strcpy_s(g_fc.prov[i].units[k], MODNET_HASH_HEX + 1, units[k]);
+    g_fc.prov[i].n = n;
+    if (map && map->cloud) strcpy_s(g_fc.prov[i].cloud, sizeof g_fc.prov[i].cloud, map->cloud);
+    if (map && map->local) strcpy_s(g_fc.prov[i].local, sizeof g_fc.prov[i].local, map->local);
+    if (map && map->account) strcpy_s(g_fc.prov[i].account, sizeof g_fc.prov[i].account, map->account);
+    g_fc.prov[i].created = 1000;
+    if ((code = fc_take(&g_fc.protect_code)) != 0) {
+        fc_why(why);
+        fc_prov_drop(i);   /* released at once (as modclaim_protect sends the release) */
+        return code;
+    }
+    g_fc.prov[i].claimed = 1;
+    return MODNET_OK;
+}
+
+int modclaim_promote(const char *provisional, const char *item, const char *const *units, size_t n)
+{
+    int i = fc_prov(provisional);
+    g_fc.promotes++;
+    if (g_fc.promote_fails) { g_fc.promote_fails = 0; return 0; }
+    if (i >= 0) strcpy_s(g_fc.prov[i].item, sizeof g_fc.prov[i].item, item);
+    return modclaim_queue(item, units, n);
+}
+
+int modclaim_abandon_record(const char *provisional)
+{
+    int i = fc_prov(provisional);
+    g_fc.abandon_records++;
+    if (i >= 0) g_fc.prov[i].releasing = 1;
+    return 1;
+}
+
+int modclaim_abandon(const char *provisional, const modnet_io *io, char **why)
+{
+    (void)io; (void)why;
+    g_fc.abandons++;
+    fc_prov_drop(fc_prov(provisional));
+    return MODNET_OK;
+}
+
+int modclaim_provisional_units(const char *provisional, char (**out)[MODNET_HASH_HEX + 1], size_t *n)
+{
+    int i = fc_prov(provisional);
+    *out = NULL;
+    *n = 0;
+    if (i < 0) return 0;
+    if (g_fc.prov[i].n && !(*out = calloc(g_fc.prov[i].n, sizeof **out))) return 0;
+    if (g_fc.prov[i].n) memcpy(*out, g_fc.prov[i].units, g_fc.prov[i].n * sizeof **out);
+    *n = g_fc.prov[i].n;
+    return 1;
+}
+
+size_t modclaim_provisionals(modclaim_provisional **out)
+{
+    size_t n = 0;
+    *out = g_fc.nprov ? calloc((size_t)g_fc.nprov, sizeof **out) : NULL;
+    for (int i = 0; *out && i < g_fc.nprov; i++) {
+        if (g_fc.prov[i].releasing) continue;
+        strcpy_s((*out)[n].ref, sizeof (*out)[n].ref, g_fc.prov[i].ref);
+        strcpy_s((*out)[n].cloud, sizeof (*out)[n].cloud, g_fc.prov[i].cloud);
+        strcpy_s((*out)[n].local, sizeof (*out)[n].local, g_fc.prov[i].local);
+        strcpy_s((*out)[n].account, sizeof (*out)[n].account, g_fc.prov[i].account);
+        strcpy_s((*out)[n].item, sizeof (*out)[n].item, g_fc.prov[i].item);
+        (*out)[n].created = g_fc.prov[i].created;
+        (*out)[n].claimed = g_fc.prov[i].claimed;
+        n++;
+    }
+    return n;
+}
+
+int modclaim_provisional_find(const char *cloud, const char *local, char out[MODCLAIM_PROVISIONAL_CAP])
+{
+    out[0] = 0;
+    for (int i = 0; i < g_fc.nprov; i++) {
+        int same = (cloud && cloud[0] && !strcmp(g_fc.prov[i].cloud, cloud)) ||
+                   (local && local[0] && !strcmp(g_fc.prov[i].local, local));
+        if (same && !g_fc.prov[i].item[0] && g_fc.prov[i].claimed && !g_fc.prov[i].releasing)
+            strcpy_s(out, MODCLAIM_PROVISIONAL_CAP, g_fc.prov[i].ref);
+    }
+    return out[0] != 0;
+}
+
+int modclaim_provisional_set_cloud(const char *provisional, const char *cloud)
+{
+    int i = fc_prov(provisional);
+    if (i < 0) return 0;
+    strcpy_s(g_fc.prov[i].cloud, sizeof g_fc.prov[i].cloud, cloud);
+    return 1;
+}
+
+int modclaim_reconcile(const char *provisional, const char *const *items, size_t nitems, int complete, long long now,
+                       const modnet_io *io, modclaim_reconcile_stats *out, char **why)
+{
+    size_t i;
+    (void)now; (void)io; (void)why;
+    g_fc.reconciles++;
+    strcpy_s(g_fc.recon_ref, sizeof g_fc.recon_ref, provisional);
+    g_fc.recon_n = nitems;
+    g_fc.recon_complete = complete;
+    for (i = 0; i < nitems && i < 64; i++) strcpy_s(g_fc.recon_items[i], 64, items[i]);
+    if (out) { memset(out, 0, sizeof *out); out->listed = (unsigned)nitems; out->held = 1; }
+    return MODNET_OK;
+}
+
+void modclaim_set_clock(long long (*now)(void)) { (void)now; }
 
 int modclaim_queue(const char *ref, const char *const *units, size_t n)
 {

@@ -335,16 +335,27 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   the map without them ("Players will see this map without the Marauder from Eternal Demons: its
   content is not on this computer or in the mod store.", or "..., which was removed from the mod
   store.").
-  A busy store is waited out for two minutes; after that the publish goes on and the content is
-  queued ("The map is published, but its mod content could not reach the mod store yet; Snapmap+
-  sends it the next time DOOM starts."). A map over the map service's 10 MB limit, its Snapmap+ data
+  Before the map is published, the store is asked to keep its content under a provisional claim,
+  and the map is published only once the store agrees, so a map is never public without its
+  content. A busy store is waited out for two minutes; after that, or when the store cannot be
+  reached, the map is not published ("The map was not published: the mod store could not be
+  reached."), and so it is when Snapmap+ cannot write its own record of published maps. A publish
+  stopped or cancelled after that releases the provisional claim (at the next start when the store
+  does not answer). A map over the map service's 10 MB limit, its Snapmap+ data
   counted, is refused before anything is sent (any map that carries Snapmap+ data: mods, settings
   or navigation). A published map that uses mods carries the search tag `mods`, written into the
   map's tags by the publish's own save when it is missing, because players without Snapmap+ cannot
   play it.
-  Once the map is published, its content is claimed for the published map. A claim the store could
-  not take is retried every time DOOM starts, and a start also sends again any unit of a claim of
-  yours that the store lost, from the files on this computer. Unpublishing a map releases its claim
+  Once the map is published, its content is claimed for the published map and the provisional claim
+  is released. A claim the store could not take is retried every time DOOM starts ("The map is
+  published and its mod content is in the mod store; Snapmap+ finishes linking them the next time
+  DOOM starts."); a refusal that would recur, such as a publishing key that has used all of its
+  storage on the store, is asked again a day later and said once. A start also settles any
+  provisional claim a publish left (a crash, or a publish the game did not finish): it reads your
+  published maps, claims any that lacks its content, and releases the provisional claim only when
+  the whole list was read, every map in it is accounted for, and the claim is more than seven days
+  old. A start also sends again any unit of a claim of yours that the store lost, from the files on
+  this computer. Unpublishing a map releases its claim
   on the store; deleting a map from My Maps does not while its published copy stays available, and
   releases it only when the game reports that copy is no longer published (for example after an
   unpublish from another machine). Console: `sh_mods release "<published item id>"` releases the

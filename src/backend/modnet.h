@@ -28,16 +28,20 @@ enum {
     MODNET_E_HASH        =  -9,   /* an archive did not match the build it was fetched for */
     MODNET_E_TOO_LARGE   = -10,   /* over a cap (local check or 413) */
     MODNET_E_NOT_FOUND   = -11,   /* 404 */
-    MODNET_E_FORBIDDEN   = -12,   /* 403: wrong claim secret */
+    MODNET_E_FORBIDDEN   = -12,   /* 403: wrong claim secret (a 403 {"error":"quota"} is MODNET_E_QUOTA) */
     MODNET_E_CONFLICT    = -13,   /* 409: a claim names a build the store does not hold */
     MODNET_E_REFUSED     = -14,   /* 400, 411, 415, 422: the store refused the content */
-    MODNET_E_RATE        = -15,   /* 429 */
+    MODNET_E_RATE        = -15,   /* 429: rate limited only; retried after its Retry-After */
     MODNET_E_BLOCKED     = -16,   /* 451: on the takedown list */
     MODNET_E_UNAVAILABLE = -17,   /* 5xx */
     /* Not a store answer: fetched content names game bytes this machine does not hold (a different game revision). */
     MODNET_E_GAME        = -18,
     MODNET_E_RETIRED     = -19,   /* 410: the store no longer serves this version of the product */
-    MODNET_E_KEY         = -20    /* not a store answer: the publishing key could not be made or used */
+    MODNET_E_KEY         = -20,   /* not a store answer: the publishing key could not be made or used */
+    /* 403 {"error":"quota", ...}: the publishing key's byte quota is used up. Never retried in a loop: a refused
+     * claim waits a day (modclaim.c). */
+    MODNET_E_QUOTA       = -21,
+    MODNET_E_LOCAL       = -22    /* not a store answer: this computer's record of its claims could not be written */
 };
 
 /* The codes that mean the store could not be asked or did not answer:
@@ -57,6 +61,7 @@ typedef struct modnet_result {
     unsigned parts;               /* an upload in parts: parts sent by this call */
     unsigned long long retry_after_ms;   /* a busy store's Retry-After, 0 when it gave none */
     int  offline;                 /* the store's name did not resolve: this computer is not connected */
+    unsigned long long quota_used, quota_limit;   /* MODNET_E_QUOTA: the bytes the key holds and may hold (0 unknown) */
     const char *message;          /* the cause, whole (the store's own sentence when it gave one), never a
                                      body; valid until this thread's next modnet call */
 } modnet_result;
@@ -137,7 +142,7 @@ int  modnet_begin_unit(const char *hash, const char *manifest, size_t len, const
 int  modnet_put_unit_archive(const char *hash, const char *path, unsigned long long size, const modnet_signer *signer,
                              int *held, const modnet_io *io, modnet_result *r);
 /* One blob larger than one request, in parts: POST .../parts (signed), PUT .../parts/<n> for the parts the store
- * lacks, POST .../complete (signed); a later call resumes. */
+ * lacks (each signed over the SHA-256 of its own bytes), POST .../complete (signed); a later call resumes. */
 int  modnet_put_blob(const char *sha, const char *path, unsigned long long size, const modnet_signer *signer,
                      const modnet_io *io, modnet_result *r);
 /* POST /mods/unit/<hash>/complete (signed): MODNET_OK when the store holds every file; MODNET_E_CONFLICT. */
@@ -152,6 +157,26 @@ int  modnet_map_claim(const char *ref, const char *const *units, size_t n, const
  * the stored rev in *rev_out). */
 int  modnet_map_release(const char *ref, const char *secret, long long rev, const modnet_signer *signer, long long *rev_out,
                         const modnet_io *io, modnet_result *r);
+
+/* A claim as the store holds it. `digest` is modnet_units_digest of its set; `units` (malloc'd) is the set itself when
+ * the store sent it (has_units). */
+typedef struct modnet_claim_info {
+    long long rev;
+    int active;                                  /* 1 active, 0 released */
+    char digest[MODNET_HASH_HEX + 1];
+    int has_units;
+    char (*units)[MODNET_HASH_HEX + 1];
+    size_t nunits;
+} modnet_claim_info;
+void modnet_claim_info_free(modnet_claim_info *info);
+/* GET /mods/map/claim?ref=<ref> with X-Claim-Secret (signed over the path with query and the empty body): MODNET_OK
+ * with *info, MODNET_E_NOT_FOUND when the store has no claim of `ref` under this secret. */
+int  modnet_map_claim_read(const char *ref, const char *secret, const modnet_signer *signer, modnet_claim_info *info,
+                           const modnet_io *io, modnet_result *r);
+/* The digest of a unit set the store and this client both compute: the lowercase hex SHA-256 of the set's distinct
+ * hashes, sorted and joined by "\n" without a trailing newline (the empty set: SHA-256 of nothing). 1, or 0 on a bad
+ * hash or no memory. */
+int  modnet_units_digest(const char *const *units, size_t n, char out[MODNET_HASH_HEX + 1]);
 
 /* A job body: runs on the worker thread with the io the helper owns (its
  * cancel flag and the progress callback given to modnet_job_start). Returns

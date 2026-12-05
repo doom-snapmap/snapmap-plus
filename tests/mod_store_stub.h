@@ -33,6 +33,7 @@ typedef struct stub_state {
     int fail_status;              /* ... gets this status and a JSON error */
     void (*stream)(SOCKET, const char *);
     int (*route)(SOCKET, const char *method, const char *path, const char *body, size_t body_len);
+    const char *head;             /* while `route` runs: the request's head (request line and headers) */
 } stub_state;
 
 static stub_state g_stub;
@@ -106,7 +107,9 @@ static void stub_serve_one(SOCKET s)
             g_stub.requests++;
             strcpy_s(g_stub.last_method, sizeof g_stub.last_method, method);
             strncpy_s(g_stub.last_path, sizeof g_stub.last_path, path, _TRUNCATE);
+            g_stub.head = head;
             answered = g_stub.route(s, method, path, body, have);
+            g_stub.head = NULL;
             if (answered && (!strcmp(method, "GET") || !strcmp(method, "HEAD")))
                 strncpy_s(g_stub.last_get, sizeof g_stub.last_get, path, _TRUNCATE);
             if (!answered) g_stub.requests--;

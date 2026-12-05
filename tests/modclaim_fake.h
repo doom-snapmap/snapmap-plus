@@ -32,10 +32,30 @@ typedef struct fc_state {
     /* the claims this computer holds */
     char known[FC_MAX][64];
     int nknown;
+    /* Claim First: the provisional claims (modclaim_protect), as the record holds them */
+    int protect_code;              /* the next protect's answer (taken once) */
+    int protects, promotes, abandons, abandon_records, reconciles, queued_failed, last_queued_code;
+    int promote_fails;             /* the next promote cannot write (taken once) */
+    struct {
+        char ref[MODCLAIM_PROVISIONAL_CAP];
+        char units[FC_MAX][MODNET_HASH_HEX + 1];
+        size_t n;
+        char cloud[MODCLAIM_ID_CAP], local[MODCLAIM_ID_CAP], account[MODCLAIM_ACCOUNT_CAP], item[MODCLAIM_ID_CAP];
+        long long created;
+        int claimed, releasing;
+    } prov[FC_MAX];
+    int nprov;
+    /* the last reconcile */
+    char recon_ref[MODCLAIM_PROVISIONAL_CAP];
+    char recon_items[64][64];
+    size_t recon_n;
+    int recon_complete;
 } fc_state;
 
 extern fc_state g_fc;
 void fc_reset(void);
 void fc_set_unit(const char *hash, int state, unsigned long long bytes);
+/* The provisional claim `ref` as the record holds it (-1 none). */
+int  fc_prov(const char *ref);
 
 #endif

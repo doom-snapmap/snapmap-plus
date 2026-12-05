@@ -11,6 +11,7 @@
 #include "mp_json.h"
 #include "text.h"
 #include "config.h"
+#include "sha256.h"
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -112,6 +113,8 @@ const char *modnet_code_text(int code)
     case MODNET_E_GAME:        return "it needs game content this game does not hold";
     case MODNET_E_RETIRED:     return "this version of Snapmap+ is retired by the mod store";
     case MODNET_E_KEY:         return "the publishing key could not be used";
+    case MODNET_E_QUOTA:       return "the publishing key's storage quota is used up";
+    case MODNET_E_LOCAL:       return "the local claim record could not be written";
     default:                   return "error";
     }
 }
@@ -819,6 +822,45 @@ static char *mn_error_text(const unsigned char *body, size_t len)
     return out;
 }
 
+/* A 403 the store gave for its quota: {"error":"quota", "message"?, and the bytes as "claimedBytes"/"limitBytes"
+ * (or "used"/"limit")}. 1 with r->quota_used and r->quota_limit (0 when not given) and *cause the sentence to show
+ * (the store's "message", else one made of the numbers; malloc'd). */
+static int mn_quota(modnet_result *r, const unsigned char *body, size_t len, char **cause)
+{
+    mpj *root = body && len ? mpj_parse((const char *)body, len) : NULL;
+    const mpj *e = root && root->type == MPJ_OBJ ? mpj_get(root, "error") : NULL, *m, *u, *l;
+    int quota = e && e->type == MPJ_STR && e->text && !strcmp(e->text, "quota");
+    if (quota) {
+        u = mpj_get(root, "claimedBytes");
+        if (!u) u = mpj_get(root, "used");
+        l = mpj_get(root, "limitBytes");
+        if (!l) l = mpj_get(root, "limit");
+        r->quota_used = u && mpj_is_num(u) && mpj_int(u) > 0 ? (unsigned long long)mpj_int(u) : 0;
+        r->quota_limit = l && mpj_is_num(l) && mpj_int(l) > 0 ? (unsigned long long)mpj_int(l) : 0;
+        m = mpj_get(root, "message");
+        free(*cause);
+        *cause = NULL;
+        if (m && m->type == MPJ_STR && m->text && m->text[0]) {
+            /* printable ASCII only, as every store sentence */
+            size_t i, w = 0;
+            if ((*cause = (char *)malloc(strlen(m->text) + 1)) != NULL) {
+                for (i = 0; m->text[i]; i++)
+                    if ((unsigned char)m->text[i] >= 0x20 && (unsigned char)m->text[i] < 0x7f) (*cause)[w++] = m->text[i];
+                (*cause)[w] = 0;
+                if (!w) { free(*cause); *cause = NULL; }
+            }
+        }
+        if (!*cause && r->quota_limit)
+            *cause = sh_textf("This publishing key holds %.0f MB of the %.0f MB the mod store keeps for one key; unpublish "
+                              "maps you no longer need", (double)r->quota_used / 1048576.0,
+                              (double)r->quota_limit / 1048576.0);
+        if (!*cause) *cause = sh_text("This publishing key has used all of its storage on the mod store; unpublish maps you "
+                                      "no longer need");
+    }
+    mpj_free(root);
+    return quota;
+}
+
 /* Map a refusal status onto a code with the store's cause. */
 static int mn_status_fail(modnet_result *r, const unsigned char *body, size_t len, const char *what)
 {
@@ -827,6 +869,7 @@ static int mn_status_fail(modnet_result *r, const unsigned char *body, size_t le
     int s = r->status;
     cause = mn_error_text(body, len);
     if (s == 400 || s == 411 || s == 415 || s == 422) code = MODNET_E_REFUSED;
+    else if (s == 403 && mn_quota(r, body, len, &cause)) code = MODNET_E_QUOTA;   /* never 429: that is the rate */
     else if (s == 403) code = MODNET_E_FORBIDDEN;
     else if (s == 404) code = MODNET_E_NOT_FOUND;
     else if (s == 409) code = MODNET_E_CONFLICT;
@@ -1220,6 +1263,27 @@ int modnet_put_unit_archive(const char *hash, const char *path, unsigned long lo
     return mn_end(r, t0, code);
 }
 
+/* The SHA-256 of `len` bytes of `h` from `off` (the file pointer moves). 1 when every byte was read. */
+static int mn_file_range_sha(HANDLE h, unsigned long long off, unsigned long long len, char out[MODNET_HASH_HEX + 1])
+{
+    sh_sha256 s;
+    LARGE_INTEGER at;
+    unsigned char *buf = (unsigned char *)malloc(MN_CHUNK);
+    if (!buf) return 0;
+    at.QuadPart = (LONGLONG)off;
+    if (!SetFilePointerEx(h, at, NULL, FILE_BEGIN)) { free(buf); return 0; }
+    sh_sha256_init(&s);
+    while (len) {
+        DWORD want = (DWORD)(len > MN_CHUNK ? MN_CHUNK : len), rd = 0;
+        if (!ReadFile(h, buf, want, &rd, NULL) || rd != want) { free(buf); return 0; }
+        sh_sha256_update(&s, buf, rd);
+        len -= rd;
+    }
+    free(buf);
+    sh_sha256_hex(&s, out, MODNET_HASH_HEX);
+    return 1;
+}
+
 int modnet_put_blob(const char *sha, const char *path, unsigned long long size, const modnet_signer *signer,
                     const modnet_io *io, modnet_result *r)
 {
@@ -1271,9 +1335,15 @@ int modnet_put_blob(const char *sha, const char *path, unsigned long long size, 
         unsigned long long off = (n - 1) * part_size, len = n < parts ? part_size : size - off;
         wchar_t *extra;
         mn_req q;
+        char part_sha[MODNET_HASH_HEX + 1];
+        wchar_t *sig;
         if (have[n]) continue;
         _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/blob/%s/parts/%llu", sha, n);
-        extra = sh_wtextf(L"X-Blob-Size: %llu\r\n", size);
+        /* Every part is signed over its own bytes, so the store meters it to the key that sent it. */
+        if (!mn_file_range_sha(h, off, len, part_sha)) { code = mn_fail(r, MODNET_E_ARG, "the file cannot be read"); break; }
+        if (!(sig = mn_sign(signer, "PUT", route, part_sha, r))) { code = r->code ? r->code : MODNET_E_ARG; break; }
+        extra = sh_wtextf(L"X-Blob-Size: %llu\r\n%s", size, sig);
+        free(sig);
         if (!extra) { code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
         memset(&q, 0, sizeof q);
         q.verb = L"PUT";
@@ -1410,6 +1480,122 @@ int modnet_map_release(const char *ref, const char *secret, long long rev, const
         if (r->status == 409 && rv && mpj_is_num(rv) && rev_out) *rev_out = mpj_int(rv);
         mpj_free(root);
         code = mn_status_fail(r, resp, rlen, "release");
+    }
+    free(resp);
+    return mn_end(r, t0, code);
+}
+
+static int mn_hash_cmp(const void *a, const void *b) { return memcmp(a, b, MODNET_HASH_HEX); }
+
+int modnet_units_digest(const char *const *units, size_t n, char out[MODNET_HASH_HEX + 1])
+{
+    char (*v)[MODNET_HASH_HEX + 1] = n ? calloc(n, sizeof *v) : NULL;
+    sh_sha256 s;
+    size_t i, k = 0, wrote = 0;
+    out[0] = 0;
+    if (n && !v) return 0;
+    for (i = 0; i < n; i++) {
+        if (!modnet_valid_hash(units[i])) { free(v); return 0; }
+        memcpy(v[k++], units[i], MODNET_HASH_HEX + 1);
+    }
+    if (k) qsort(v, k, sizeof *v, mn_hash_cmp);
+    sh_sha256_init(&s);
+    for (i = 0; i < k; i++) {
+        if (i && !memcmp(v[i], v[i - 1], MODNET_HASH_HEX)) continue;
+        if (wrote++) sh_sha256_update(&s, "\n", 1);
+        sh_sha256_update(&s, v[i], MODNET_HASH_HEX);
+    }
+    free(v);
+    sh_sha256_hex(&s, out, MODNET_HASH_HEX);
+    return 1;
+}
+
+void modnet_claim_info_free(modnet_claim_info *info)
+{
+    if (!info) return;
+    free(info->units);
+    memset(info, 0, sizeof *info);
+}
+
+/* `ref` for a query: unreserved characters as they are, every other byte %XX. */
+static void mn_put_query(mn_buf *b, const char *ref)
+{
+    static const char hexd[] = "0123456789ABCDEF";
+    for (; *ref; ref++) {
+        unsigned char c = (unsigned char)*ref;
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' ||
+            c == '~') mn_put(b, (const char *)&c, 1);
+        else {
+            char e[3] = { '%', hexd[c >> 4], hexd[c & 15] };
+            mn_put(b, e, 3);
+        }
+    }
+}
+
+int modnet_map_claim_read(const char *ref, const char *secret, const modnet_signer *signer, modnet_claim_info *info,
+                          const modnet_io *io, modnet_result *r)
+{
+    /* SHA-256 of the empty body: a GET is signed over its path with query and no bytes */
+    static const char EMPTY_SHA[] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    modnet_result local;
+    mn_buf route = {0};
+    unsigned char *resp = NULL;
+    size_t rlen = 0;
+    wchar_t *sig, *headers;
+    mn_req q;
+    double t0;
+    int code;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (info) memset(info, 0, sizeof *info);
+    if (!info || !modnet_valid_ref(ref) || !modnet_valid_hash(secret)) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    mn_puts(&route, "/mods/map/claim?ref=");
+    mn_put_query(&route, ref);
+    if (route.bad) { free(route.p); return mn_end(r, t0, mn_fail(r, MODNET_E_NOMEM, NULL)); }
+    if (!(sig = mn_sign(signer, "GET", route.p, EMPTY_SHA, r))) { free(route.p); return mn_end(r, t0, r->code ? r->code : MODNET_E_ARG); }
+    headers = sh_wtextf(L"X-Claim-Secret: %S\r\n%s", secret, sig);
+    free(sig);
+    if (!headers) { free(route.p); return mn_end(r, t0, mn_fail(r, MODNET_E_NOMEM, NULL)); }
+    memset(&q, 0, sizeof q);
+    q.verb = L"GET";
+    q.route = route.p;
+    q.headers = headers;
+    q.max_response = MN_SMALL_BODY * 64;
+    code = mn_exchange(&q, &resp, &rlen, io, r);
+    SecureZeroMemory(headers, wcslen(headers) * sizeof *headers);
+    free(headers);
+    free(route.p);
+    if (code == MODNET_OK && r->status != 200) code = mn_status_fail(r, resp, rlen, "claim read");
+    else if (code == MODNET_OK) {
+        mpj *root = mpj_parse((const char *)resp, rlen);
+        const mpj *rv = root && root->type == MPJ_OBJ ? mpj_get(root, "rev") : NULL;
+        const mpj *st = rv ? mpj_get(root, "state") : NULL, *dg = rv ? mpj_get(root, "digest") : NULL;
+        const mpj *un = rv ? mpj_get(root, "units") : NULL;
+        if (!rv || !mpj_is_num(rv) || mpj_int(rv) < 0 || !st || st->type != MPJ_STR ||
+            (!mpj_str_is(st, "active") && !mpj_str_is(st, "released")))
+            code = mn_fail(r, MODNET_E_PROTOCOL, "claim read: the answer is not a claim");
+        else {
+            info->rev = mpj_int(rv);
+            info->active = mpj_str_is(st, "active");
+            if (un && !mn_hash_list(root, "units", &info->units, &info->nunits))
+                code = mn_fail(r, MODNET_E_PROTOCOL, "claim read: the answer's units are not hashes");
+            else if (un) {
+                const char **list = info->nunits ? (const char **)calloc(info->nunits, sizeof *list) : NULL;
+                size_t i;
+                info->has_units = 1;
+                for (i = 0; list && i < info->nunits; i++) list[i] = info->units[i];
+                if ((info->nunits && !list) || !modnet_units_digest(list, info->nunits, info->digest))
+                    code = mn_fail(r, MODNET_E_NOMEM, NULL);
+                free((void *)list);
+            }
+            if (code == MODNET_OK && !info->has_units) {
+                if (!dg || dg->type != MPJ_STR || !modnet_valid_hash(dg->text))
+                    code = mn_fail(r, MODNET_E_PROTOCOL, "claim read: the answer has neither units nor digest");
+                else memcpy(info->digest, dg->text, MODNET_HASH_HEX + 1);
+            }
+            if (code != MODNET_OK) modnet_claim_info_free(info);
+        }
+        mpj_free(root);
     }
     free(resp);
     return mn_end(r, t0, code);

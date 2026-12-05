@@ -28,7 +28,6 @@
 #define MP_RAISE_TICKS     600     /* about ten seconds at 60 Hz */
 #define MP_SAVE_FRESH_MS   5000ull /* the Save state saves and calls back in one frame */
 #define MP_PIN_ARM_MS      30000ull /* PublishStart to its save is about 60 frames */
-#define MP_CONTEXT_MS      (15ull * 60ull * 1000ull)
 #define MP_STORE_WAIT_MS   120000ull   /* a busy store is waited out this long */
 #define MP_TEXT_CAP        256     /* the game's dialog body (engine_dialog.c: 255 bytes of text) */
 /* A saved-map or item id the links file keeps: the engine's own ids, which
@@ -40,12 +39,15 @@ static void mp_link_forget(const char *item);
 
 enum { MP_DIALOG_PENDING = 0, MP_DIALOG_ACCEPTED = 1 };
 /* HOLD_RESUME: a publish held at FINISH is ready; the EditorFrame detour closes the screens and starts it. */
-enum { HOLD_IDLE = 0, HOLD_PREPARING, HOLD_RAISE, HOLD_ASKING, HOLD_UPLOADING, HOLD_RESUME };
+/* HOLD_PROTECTING: the provisional claim of the publish (Claim First, modclaim.h) is on its way to the store; the game
+ * publishes only once the store has acknowledged it. */
+enum { HOLD_IDLE = 0, HOLD_PREPARING, HOLD_RAISE, HOLD_ASKING, HOLD_UPLOADING, HOLD_RESUME, HOLD_PROTECTING };
 #define MP_RESUME_TICKS    120     /* no editor frame in two seconds: the tick resumes it itself */
 #define MP_QUESTION_TITLE  "Mod content to upload"
 /* CTX_KEEP: the map names mods but no unit of them can be claimed: the item's claim stays as it is. */
 enum { CTX_NONE = 0, CTX_ROWS, CTX_NO_ROWS, CTX_UNKNOWN, CTX_KEEP };
-enum { JOB_PREPARE = 1, JOB_UPLOAD, JOB_CLAIM, JOB_RELEASE, JOB_LAUNCH, JOB_FETCH };
+enum { JOB_PREPARE = 1, JOB_UPLOAD, JOB_CLAIM, JOB_RELEASE, JOB_LAUNCH, JOB_FETCH, JOB_PROTECT, JOB_ABANDON,
+       JOB_RECONCILE };
 
 static sh_modpublish_ops g_ops;
 static int g_ops_set;
@@ -433,6 +435,8 @@ int sh_modpublish_save_tag(const char *local_id, void *model)
     return tagged;
 }
 
+static void mp_reconcile_want(void);
+
 typedef struct mp_job {
     struct mp_job *next;
     int kind;
@@ -453,6 +457,13 @@ typedef struct mp_job {
     char (*removed)[MODNET_HASH_HEX + 1];      /* claim: units moderation removed */
     size_t nremoved;
     modclaim_launch_stats launch;
+    char prov[MODCLAIM_PROVISIONAL_CAP];       /* claim: the provisional claim it settles */
+    char cloud[MP_ID_CAP], local[MP_ID_CAP];   /* protect: the map's ids */
+    char account[MODCLAIM_ACCOUNT_CAP];        /* protect: the signed-in account */
+    char (*items)[MP_ID_CAP];                  /* reconcile: the account's items the listing found */
+    size_t nitems;
+    int complete;                              /* reconcile: the listing was whole */
+    modclaim_reconcile_stats recon;
 } mp_job;
 
 static mp_job *volatile g_running;     /* the job on the worker, or NULL */
@@ -469,6 +480,7 @@ static void mp_job_free(mp_job *job)
     free(job->after);
     free(job->removed);
     free(job->salts);
+    free(job->items);
     sh_modmanifest_list_free(&job->rows);
     modclaim_plan_free(&job->plan);
     free(job);
@@ -621,8 +633,10 @@ static int mp_job_run(void *context, const modnet_io *io)
         if (!list) { job->code = MODNET_E_NOMEM; break; }
         for (i = 0; i < job->nunits; i++) list[i] = job->units[i];
         job->code = modclaim_claim(job->ref, list, job->nunits, &job->removed, &job->nremoved, io, &job->why);
-        if (job->code != MODNET_OK && modnet_transient(job->code)) (void)modclaim_queue(job->ref, list, job->nunits);
-        if (job->code == MODNET_OK || modnet_transient(job->code)) {
+        /* every failure is queued with its cause: a busy store is asked again at the next start, a refusal in a day;
+         * the provisional claim keeps protecting the units meanwhile */
+        if (job->code != MODNET_OK) (void)modclaim_queue_failed(job->ref, list, job->nunits, job->code);
+        {
             const char **salts = (const char **)calloc(job->nsalts ? job->nsalts : 1, sizeof *salts);
             for (i = 0; salts && i < job->nsalts; i++) salts[i] = job->salts[i];
             if (salts) modclaim_set_mods(job->ref, salts, job->nsalts);
@@ -632,7 +646,31 @@ static int mp_job_run(void *context, const modnet_io *io)
     case JOB_RELEASE:
         modclaim_set_budget(MP_STORE_WAIT_MS);
         job->code = modclaim_release(job->ref, io, &job->why);
-        if (job->code != MODNET_OK && modnet_transient(job->code)) (void)modclaim_queue(job->ref, NULL, 0);
+        if (job->code != MODNET_OK) (void)modclaim_queue_failed(job->ref, NULL, 0, job->code);
+        break;
+    case JOB_PROTECT: {
+        modclaim_map map;
+        modclaim_set_budget(MP_STORE_WAIT_MS);
+        list = (const char **)calloc(job->nunits ? job->nunits : 1, sizeof *list);
+        if (!list) { job->code = MODNET_E_NOMEM; break; }
+        for (i = 0; i < job->nunits; i++) list[i] = job->units[i];
+        map.cloud = job->cloud;
+        map.local = job->local;
+        map.account = job->account;
+        job->code = modclaim_protect(job->ref, list, job->nunits, &map, &job->removed, &job->nremoved, io, &job->why);
+        break;
+    }
+    case JOB_ABANDON:
+        modclaim_set_budget(MP_STORE_WAIT_MS);
+        job->code = modclaim_abandon(job->ref, io, &job->why);
+        break;
+    case JOB_RECONCILE:
+        modclaim_set_budget(MP_STORE_WAIT_MS);
+        list = (const char **)calloc(job->nitems ? job->nitems : 1, sizeof *list);
+        if (!list) { job->code = MODNET_E_NOMEM; break; }
+        for (i = 0; i < job->nitems; i++) list[i] = job->items[i];
+        job->code = modclaim_reconcile(job->ref, list, job->nitems, job->complete, (long long)time(NULL), io, &job->recon,
+                                       &job->why);
         break;
     case JOB_LAUNCH:
         modclaim_set_budget(MP_STORE_WAIT_MS);
@@ -671,6 +709,9 @@ static const char *mp_job_name(int kind)
     case JOB_RELEASE: return "publish release";
     case JOB_LAUNCH: return "publish launch retry";
     case JOB_FETCH: return "kept map content";
+    case JOB_PROTECT: return "publish protection";
+    case JOB_ABANDON: return "publish protection release";
+    case JOB_RECONCILE: return "publish reconcile";
     default: return "publish";
     }
 }
@@ -700,13 +741,33 @@ static int mp_queue_release(const char *ref, const char *why)
 {
     mp_job *job;
     if (!ref || !ref[0]) return 0;
+    /* Recorded before it is sent, so a release this session decided outlives the process (defect 7). */
+    if (!modclaim_queue(ref, NULL, 0))
+        mp_logf("MODS: publish: the release of '%s' could not be recorded; it is sent now only", ref);
     if (!(job = mp_job_new(JOB_RELEASE, ref, NULL, 0))) {
-        mp_logf("MODS: publish: no memory to queue the release of '%s'", ref);
+        mp_logf("MODS: publish: no memory to send the release of '%s'; it is sent at the next start", ref);
         return 0;
     }
     mp_queue_push(job);
     mp_logf("MODS: publish: release of the claim for '%s' queued (%s)", ref, why);
     return 1;
+}
+
+/* The provisional claim of a publish the game never made is released: its release is recorded now and sent on the
+ * worker (or at the next start). */
+static void mp_abandon_prov(const char *prov, const char *why)
+{
+    mp_job *job;
+    if (!prov || !prov[0]) return;
+    if (!modclaim_abandon_record(prov))
+        mp_logf("MODS: publish: the release of provisional claim %.16s... could not be recorded; the next start "
+                "reconciles it", prov);
+    if (!(job = mp_job_new(JOB_ABANDON, prov, NULL, 0))) {
+        mp_logf("MODS: publish: no memory to send the release of provisional claim %.16s...", prov);
+        return;
+    }
+    mp_queue_push(job);
+    mp_logf("MODS: publish: provisional claim %.16s... released (%s)", prov, why);
 }
 
 /* A menu notice goes to the mod system's one notice queue (the notice op:
@@ -727,10 +788,10 @@ static void mp_editor_notice(void *editor, const char *text)
     if (g_ops.editor_notice) g_ops.editor_notice(g_ops.context, editor, text);
 }
 
-/* The store stayed busy or out of reach past the wait: the publish goes on; the claim at the feed post queues what
- * it could not send, and the next start sends it. */
-#define MP_QUEUED_SENTENCE "The map is published, but its mod content could not reach the mod store yet; Snapmap+ " \
-                           "sends it the next time DOOM starts."
+/* The item's claim could not be made at the feed post: the provisional claim taken before the publish keeps its
+ * content in the mod store, and the next start makes the item's claim. */
+#define MP_QUEUED_SENTENCE "The map is published and its mod content is in the mod store; Snapmap+ finishes linking " \
+                           "them the next time DOOM starts."
 
 /* The finished background job: its result lines and, for a claim, what players will miss. */
 static void mp_job_report(mp_job *job)
@@ -740,15 +801,19 @@ static void mp_job_report(mp_job *job)
     case JOB_CLAIM:
         if (job->code == MODNET_OK) mp_logf("MODS: publish: item '%s' claims its %zu unit(s)", job->ref, job->nunits);
         else {
-            mp_logf("MODS: publish: the claim of item '%s' failed: %s%s", job->ref, cause,
-                    modnet_transient(job->code) ? " (queued; retried at the next start)" : "");
-            /* The map is published by now: the author reads what players will miss, once (an older Snapmap+ reads the
-             * newer-version notice below). */
+            mp_logf("MODS: publish: the claim of item '%s' failed: %s (queued; %s)", job->ref, cause,
+                    modnet_transient(job->code) || job->code == MODNET_E_LOCAL ? "retried at the next start"
+                                                                               : "asked again in a day");
+            /* The map is published by now: the author reads it once (an older Snapmap+ reads the newer-version notice
+             * below). With a provisional claim the content stays in the store whatever this claim answered. */
             if (modnet_transient(job->code)) mp_menu_notice(MP_QUEUED_SENTENCE);
             else if (job->code != MODNET_E_RETIRED) {
                 char *reason = sh_reason(SH_REASON_STORE, job->code, NULL, 0);
-                char *line = sh_textf("The map is published, but its mod content could not reach the mod store: %s.",
-                                      reason ? reason : "the mod store refused it");
+                char *line = job->prov[0]
+                    ? sh_textf("The map is published and its mod content is in the mod store, but Snapmap+ could not "
+                               "link them: %s.", reason ? reason : "the mod store refused it")
+                    : sh_textf("The map is published, but its mod content could not reach the mod store: %s.",
+                               reason ? reason : "the mod store refused it");
                 free(reason);
                 mp_menu_notice(line);
                 free(line);
@@ -764,9 +829,27 @@ static void mp_job_report(mp_job *job)
         mp_logf("MODS: copy: the content of %zu row(s) of the copied map %s", job->nunits,
                 job->code == MODNET_OK ? "is here" : "did not all arrive; it comes when the map is opened");
         break;
+    case JOB_ABANDON:
+        if (job->code != MODNET_OK)
+            mp_logf("MODS: publish: the release of provisional claim %.16s... failed: %s (queued; retried at the next "
+                    "start)", job->ref, cause);
+        break;
+    case JOB_RECONCILE:
+        mp_logf("MODS: launch: provisional claim %.16s...: %u listed item(s) (%s listing), %u accounted, %u claimed now, "
+                "%u unaccounted; %s", job->ref, job->recon.listed, job->complete ? "a complete" : "an incomplete",
+                job->recon.accounted, job->recon.claimed, job->recon.unaccounted,
+                job->recon.released ? "released" : "kept");
+        break;
     case JOB_LAUNCH:
-        mp_logf("MODS: launch: the queue: %u retried, %u settled, %d left; %u published map(s) repaired, %u unit(s) sent",
-                job->launch.retried, job->launch.settled, job->launch.left, job->launch.repaired, job->launch.uploaded);
+        mp_logf("MODS: launch: the queue: %u retried, %u settled, %d left; %u published map(s) repaired, %u unit(s) sent; "
+                "%u waiting a day after a refusal (%u for the key's quota); %u provisional claim(s) released, %u to "
+                "reconcile", job->launch.retried, job->launch.settled, job->launch.left, job->launch.repaired,
+                job->launch.uploaded, job->launch.deferred, job->launch.quota, job->launch.released,
+                job->launch.provisional);
+        if (job->launch.quota)
+            mp_menu_notice("A published map's mod content is waiting for room on the mod store: your publishing key has "
+                           "used all of its storage. Unpublish maps you no longer need; Snapmap+ asks again in a day.");
+        if (job->launch.provisional) mp_reconcile_want();
         break;
     default:
         break;
@@ -788,6 +871,10 @@ typedef struct mp_hold {
     modclaim_plan plan;                        /* what the store lacks, kept from the prepare */
     sh_modmanifest_list prepared;              /* the exact rows for which upload was authorized */
     char *after;                               /* a notice for after the publish (absent, removed, queued), malloc'd */
+    char account[MODCLAIM_ACCOUNT_CAP];        /* the signed-in account at FINISH */
+    char prov[MODCLAIM_PROVISIONAL_CAP];       /* the acknowledged provisional claim, until the resume hands it on */
+    char (*prot)[MODNET_HASH_HEX + 1];         /* its units */
+    size_t nprot;
 } mp_hold;
 
 typedef struct mp_context {
@@ -803,6 +890,23 @@ typedef struct mp_context {
 
 static mp_hold g_hold;
 static mp_context g_ctx;
+/* The provisional claim of the publish handed to the engine (the resume) until its feed post promotes it or a refusal
+ * before the map service was contacted releases it. A publish that ends otherwise leaves it to the next start's
+ * reconcile (modclaim_reconcile): the engine may have published the item. */
+static struct { char prov[MODCLAIM_PROVISIONAL_CAP]; char (*units)[MODNET_HASH_HEX + 1]; size_t n; } g_flight;
+
+static void mp_flight_clear(void)
+{
+    free(g_flight.units);
+    memset(&g_flight, 0, sizeof g_flight);
+}
+
+/* The publish handed to the engine was refused before the map service was contacted: its provisional claim goes. */
+static void mp_flight_abandon(const char *why)
+{
+    if (g_flight.prov[0]) mp_abandon_prov(g_flight.prov, why);
+    mp_flight_clear();
+}
 /* The units the last prepared publish found neither here nor in the store, or removed from it: left out of its claim.
  * Set at the resume, cleared when a publish begins. */
 static struct { char (*v)[MODNET_HASH_HEX + 1]; size_t n; } g_left_out;
@@ -835,6 +939,9 @@ static void mp_hold_free(void)
     sh_modmanifest_list_free(&h->prepared);
     modclaim_plan_free(&h->plan);
     free(h->after);
+    /* an acknowledged provisional claim whose publish never reached the engine (the editor left, a refusal) */
+    if (h->prov[0]) mp_abandon_prov(h->prov, "the held publish did not start");
+    free(h->prot);
     memset(h, 0, sizeof(*h));
 }
 
@@ -904,6 +1011,16 @@ static void mp_resume(void)
     sh_modmanifest_list_free(&g_pin.rows);
     g_pin.rows = h->prepared;
     memset(&h->prepared, 0, sizeof h->prepared);
+    mp_flight_clear();
+    if (h->prov[0]) {
+        /* the engine takes the publish now: the provisional claim goes with it */
+        strcpy_s(g_flight.prov, sizeof g_flight.prov, h->prov);
+        g_flight.units = h->prot;
+        g_flight.n = h->nprot;
+        h->prov[0] = 0;
+        h->prot = NULL;
+        h->nprot = 0;
+    }
     mp_hold_free();
     mp_busy(editor, NULL);
     g_pin.required = g_pin.armed = 1;
@@ -984,9 +1101,16 @@ static int mp_hold_begin(void *editor, unsigned char overwrite)
     if (g_ops.account_name) {
         /* The name the key's requests present: read from the signed-in game at each publish, never typed. */
         char name[256];
-        if (g_ops.account_name(g_ops.context, name, sizeof name)) modclaim_set_account_name(name);
+        if (g_ops.account_name(g_ops.context, name, sizeof name)) {
+            modclaim_set_account_name(name);
+            strncpy_s(h->account, sizeof h->account, name, _TRUNCATE);
+        }
     }
     if (g_ctx.kind != CTX_NONE) mp_ctx_clear();
+    if (g_flight.prov[0])
+        mp_logf("MODS: publish: provisional claim %.16s... of an earlier publish had no feed post; the next start "
+                "reconciles it", g_flight.prov);
+    mp_flight_clear();
     sh_modmanifest_list_free(&g_pin.rows);
     memset(&g_pin, 0, sizeof g_pin);
     mp_upload_clear();
@@ -1008,7 +1132,12 @@ static int mp_hold_begin(void *editor, unsigned char overwrite)
                                  "version. Use Send feedback in the Snapmap+ window.");
         return 0;
     }
-    memset(h, 0, sizeof *h);
+    {
+        char account[MODCLAIM_ACCOUNT_CAP];
+        strcpy_s(account, sizeof account, h->account);
+        memset(h, 0, sizeof *h);
+        strcpy_s(h->account, sizeof h->account, account);
+    }
     h->editor = editor;
     h->overwrite = overwrite;
     h->token = mp_token(editor);
@@ -1073,8 +1202,10 @@ int sh_modpublish_after_save(void *editor)
 {
     unsigned long long token;
     char line[MP_TEXT_CAP], size[32], over[32];
+    int held;
     if (!g_ops_set) return 1;
     if (!mp_on_main()) return 1;
+    held = g_pin.required;
     token = mp_token(editor);
     if (g_ctx.kind != CTX_NONE) mp_ctx_clear();
     g_ctx.editor = editor;
@@ -1090,6 +1221,7 @@ int sh_modpublish_after_save(void *editor)
             if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
             mp_editor_notice(editor, "The map was not published because its prepared mod list changed or could not be saved. Save and publish again.");
             memset(&g_ctx, 0, sizeof g_ctx);
+            mp_flight_abandon("the prepared mod list changed or could not be saved");
             return 0;
         }
     }
@@ -1110,6 +1242,7 @@ int sh_modpublish_after_save(void *editor)
         if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
         mp_editor_notice(editor, line);
         memset(&g_ctx, 0, sizeof g_ctx);
+        mp_flight_abandon("the map is over the size limit");
         return 0;
     }
     if (g_save.unreadable) {
@@ -1124,12 +1257,14 @@ int sh_modpublish_after_save(void *editor)
         mp_editor_notice(editor, text);
         free(said);
         memset(&g_ctx, 0, sizeof g_ctx);
+        mp_flight_abandon("the map's mod list cannot be read");
         return 0;
     }
     if (g_save.local) {
         if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
         mp_editor_notice(editor, "The map was not published because its mod list still refers to local folders. Save and publish again.");
         memset(&g_ctx, 0, sizeof g_ctx);
+        mp_flight_abandon("the map's mod list refers to local folders");
         return 0;
     }
     if (!g_save.nunits) {
@@ -1161,6 +1296,25 @@ int sh_modpublish_after_save(void *editor)
             return 1;
         }
     }
+    if (held && g_ctx.units) {
+        /* Claim First: every unit the item will claim was protected before the engine took the publish; one that
+         * was not stops it before the map service is contacted. */
+        size_t i, k, bad = 0;
+        for (i = 0; i < g_ctx.nunits; i++) {
+            int found = 0;
+            for (k = 0; k < g_flight.n && !found; k++) found = !strcmp(g_flight.units[k], g_ctx.units[i]);
+            if (!found) bad++;
+        }
+        if (bad) {
+            mp_logf("MODS: publish refused: %zu unit(s) of the save were not protected before the publish", bad);
+            mp_upload_clear();
+            if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
+            mp_editor_notice(editor, "The map was not published because its prepared mod list changed or could not be saved. Save and publish again.");
+            mp_ctx_clear();
+            mp_flight_abandon("the save names units the publish did not protect");
+            return 0;
+        }
+    }
     if (g_save.nsalts && (g_ctx.salts = calloc(g_save.nsalts, sizeof *g_ctx.salts)) != NULL) {
         memcpy(g_ctx.salts, g_save.salts, g_save.nsalts * sizeof *g_ctx.salts);
         g_ctx.nsalts = g_save.nsalts;
@@ -1172,13 +1326,46 @@ int sh_modpublish_after_save(void *editor)
     return 1;
 }
 
-void sh_modpublish_feed_post(void *edit, const char *item_id, const char *revision)
+/* The item's claim, queued on the worker after its record (modclaim_promote) names it and the provisional claim it
+ * settles. */
+static void mp_claim_item(const char *item_id, const char *revision, const char *prov,
+                          const char (*units)[MODNET_HASH_HEX + 1], size_t n, const char (*salts)[SH_MODMANIFEST_SALT_CAP],
+                          size_t nsalts)
 {
     mp_job *job;
+    const char **list = (const char **)calloc(n ? n : 1, sizeof *list);
+    size_t i;
+    int recorded;
+    for (i = 0; list && i < n; i++) list[i] = units[i];
+    /* recorded before it is sent (checked): a crash from here on leaves the claim queued for the next start */
+    recorded = list && prov && prov[0] ? modclaim_promote(prov, item_id, list, n) : 0;
+    if (list && !recorded && !(prov && prov[0])) recorded = modclaim_queue(item_id, list, n);
+    free((void *)list);
+    if (!recorded)
+        mp_logf("MODS: publish: the claim of item '%s' could not be recorded; it is sent now only%s", item_id,
+                prov && prov[0] ? " (its provisional claim keeps the content until the next start reconciles it)" : "");
+    if (!(job = mp_job_new(JOB_CLAIM, item_id, units, n))) {
+        mp_logf("MODS: publish: no memory to send the claim of item '%s'; it is sent at the next start", item_id);
+        return;
+    }
+    if (prov && prov[0]) strcpy_s(job->prov, sizeof job->prov, prov);
+    if (nsalts && (job->salts = calloc(nsalts, sizeof *job->salts)) != NULL) {
+        memcpy(job->salts, salts, nsalts * sizeof *job->salts);
+        job->nsalts = nsalts;
+    }
+    mp_queue_push(job);
+    mp_logf("MODS: publish: item '%s' revision '%s' published with %zu unit(s); claim queued", item_id,
+            revision ? revision : "", n);
+}
+
+void sh_modpublish_feed_post(void *edit, const char *item_id, const char *revision)
+{
+    char cloud[MP_ID_CAP] = "", local[MP_ID_CAP] = "", prov[MODCLAIM_PROVISIONAL_CAP] = "";
+    int ours, kind, unread;
     if (!g_ops_set || !mp_on_main()) return;
     {
         AcquireSRWLockShared(&g_upload_lock);
-        int unread = g_upload.armed && !g_upload.served;
+        unread = g_upload.armed && !g_upload.served;
         ReleaseSRWLockShared(&g_upload_lock);
         if (unread) {
             mp_log("MODS: publish: the cloud save's read of the slot never reached Snapmap+; the previous published content could not be verified. Its claim is kept.");
@@ -1187,43 +1374,52 @@ void sh_modpublish_feed_post(void *edit, const char *item_id, const char *revisi
     }
     mp_upload_clear();   /* the published copy is uploaded */
     if (!item_id || !modnet_valid_ref(item_id)) {
-        mp_logf("MODS: publish: the published item id '%s' is not a usable claim ref; no claim change",
-                item_id ? item_id : "");
+        mp_logf("MODS: publish: the published item id '%s' is not a usable claim ref; no claim change%s",
+                item_id ? item_id : "", g_flight.prov[0] ? " (its provisional claim is reconciled at the next start)" : "");
+        mp_flight_clear();
         return;
     }
-    if (g_ctx.kind == CTX_NONE || g_ctx.token != (unsigned long long)(uintptr_t)edit) {
+    /* The engine keeps no link from the saved map to this item; the delete check and the durable fallback need one. */
+    if (!g_ops.edit_ids || !g_ops.edit_ids(g_ops.context, edit, cloud, sizeof cloud, local, sizeof local))
+        cloud[0] = local[0] = 0;
+    ours = g_ctx.kind != CTX_NONE && g_ctx.token == (unsigned long long)(uintptr_t)edit;
+    kind = ours ? g_ctx.kind : CTX_NONE;
+    if (ours && g_flight.prov[0]) strcpy_s(prov, sizeof prov, g_flight.prov);
+    else if (!ours && modclaim_provisional_find(cloud, local, prov)) {
+        /* The session's context of this publish is gone (the editor left during a long publish): the durable record
+         * of its provisional claim names its units (defect 8). */
+        char (*units)[MODNET_HASH_HEX + 1] = NULL;
+        size_t n = 0;
+        if (modclaim_provisional_units(prov, &units, &n) && n) {
+            mp_logf("MODS: publish: item '%s' was posted after its publish's context ended; its provisional claim "
+                    "%.16s... names its %zu unit(s)", item_id, prov, n);
+            mp_claim_item(item_id, revision, prov, (const char (*)[MODNET_HASH_HEX + 1])units, n, NULL, 0);
+            mp_link_record(item_id, cloud, local);
+        }
+        free(units);
+        if (!strcmp(g_flight.prov, prov)) mp_flight_clear();
+        return;
+    }
+    if (!ours) {
         mp_logf("MODS: publish: item '%s' revision '%s' posted without a publish this session decided; "
                 "no claim change", item_id, revision ? revision : "");
         return;
     }
-    switch (g_ctx.kind) {
+    if (kind == CTX_UNKNOWN && prov[0] && g_flight.n) {
+        /* the save was not seen: the item claims everything the publish protected (more, never less) */
+        mp_log("MODS: publish: the saved text was not seen; the item claims every unit its publish protected");
+        mp_claim_item(item_id, revision, prov, (const char (*)[MODNET_HASH_HEX + 1])g_flight.units, g_flight.n, NULL, 0);
+        mp_link_record(item_id, cloud, local);
+        mp_flight_clear();
+        mp_ctx_clear();
+        return;
+    }
+    switch (kind) {
     case CTX_ROWS:
-        job = mp_job_new(JOB_CLAIM, item_id, (const char (*)[MODNET_HASH_HEX + 1])g_ctx.units, g_ctx.nunits);
-        if (!job) {
-            mp_log("MODS: publish: no memory to queue the claim");
-            const char **units = calloc(g_ctx.nunits, sizeof *units);
-            if (units) {
-                for (size_t i = 0; i < g_ctx.nunits; i++) units[i] = g_ctx.units[i];
-                (void)modclaim_queue(item_id, units, g_ctx.nunits);
-                free(units);
-            }
-            mp_ctx_clear();
-            return;
-        }
-        if (g_ctx.nsalts && (job->salts = calloc(g_ctx.nsalts, sizeof *job->salts)) != NULL) {
-            memcpy(job->salts, g_ctx.salts, g_ctx.nsalts * sizeof *job->salts);
-            job->nsalts = g_ctx.nsalts;
-        }
-        mp_queue_push(job);
-        mp_logf("MODS: publish: item '%s' revision '%s' published with %zu unit(s); claim queued", item_id,
-                revision ? revision : "", g_ctx.nunits);
-        {
-            /* The engine keeps no link from the saved map to this item; the delete check needs one. */
-            char cloud[MP_ID_CAP] = "", local[MP_ID_CAP] = "";
-            if (!g_ops.edit_ids || !g_ops.edit_ids(g_ops.context, edit, cloud, sizeof cloud, local, sizeof local))
-                cloud[0] = local[0] = 0;
-            mp_link_record(item_id, cloud, local);
-        }
+        mp_claim_item(item_id, revision, prov, (const char (*)[MODNET_HASH_HEX + 1])g_ctx.units, g_ctx.nunits,
+                      (const char (*)[SH_MODMANIFEST_SALT_CAP])g_ctx.salts, g_ctx.nsalts);
+        mp_link_record(item_id, cloud, local);
+        prov[0] = 0;   /* settled by the item's claim */
         break;
     case CTX_NO_ROWS:
         /* A republish without mods: the item's claimed set (if any) is released. */
@@ -1238,6 +1434,12 @@ void sh_modpublish_feed_post(void *edit, const char *item_id, const char *revisi
         mp_logf("MODS: publish: item '%s' published without the mod check; no claim change", item_id);
         break;
     }
+    /* a provisional claim the item does not take over protects nothing the item claims; when what the published copy
+     * carries is unknown (its read was not seen), the next start's reconcile judges it instead */
+    if (prov[0] && unread)
+        mp_logf("MODS: publish: provisional claim %.16s... is kept for the next start's reconcile", prov);
+    else if (prov[0]) mp_abandon_prov(prov, "the published item claims none of its units");
+    mp_flight_clear();
     mp_ctx_clear();
 }
 
@@ -1355,6 +1557,14 @@ static long long g_link_min_age = 3600;
  * no answer, is asked about again at every later delete. */
 #define MP_LINK_DELETED "deleted"
 
+/* The engine's listing of the items published from one cloud-saved map is paged: each answer carries a cursor token
+ * for the next page (PublishedPrevQuery, VK 0x1411C4160 / GL 0x1411C3530, takes it as its third argument). A listing
+ * follows the tokens to the end and is complete only when it ends without doubt (defect 15). */
+#define MP_ANSWER_FIRST 200     /* the page size of the first query of a session */
+#define MP_LIST_PAGES   64      /* the pages one listing follows at most */
+#define MP_CURSOR_CAP   1024
+enum { MP_LIST_DELETE = 0, MP_LIST_RECONCILE };
+
 typedef struct mp_check {
     struct mp_check *next;
     unsigned ticket;
@@ -1362,7 +1572,13 @@ typedef struct mp_check {
     ULONGLONG at;
     char cloud[MP_ID_CAP];
     int count, cap;
-    char (*items)[MP_ID_CAP];
+    char (*items)[MP_ID_CAP];                  /* delete: the claimed items asked about */
+    int purpose;                               /* MP_LIST_* */
+    char prov[MODCLAIM_PROVISIONAL_CAP];       /* reconcile: the provisional claim */
+    char cursor[MP_CURSOR_CAP];                /* the page to ask for ("" the first) */
+    int pages;
+    int nlisted, caplisted;
+    char (*listed)[MP_ID_CAP];                 /* the items every page so far listed */
 } mp_check;
 
 typedef struct mp_answer {
@@ -1370,6 +1586,7 @@ typedef struct mp_answer {
     unsigned ticket;
     int ok, count;
     char (*items)[MP_ID_CAP];
+    char *cursor;                              /* the next page's token ("" none), NULL when it could not be read */
 } mp_answer;
 
 static mp_check *g_checks;                 /* main thread */
@@ -1379,14 +1596,25 @@ static volatile LONG g_ticket;
 
 void sh_modpublish_published_result(unsigned ticket, int ok, const char *const *item_ids, int count)
 {
+    sh_modpublish_published_page(ticket, ok, item_ids, count, "");
+}
+
+void sh_modpublish_published_page(unsigned ticket, int ok, const char *const *item_ids, int count, const char *cursor)
+{
     mp_answer *a = calloc(1, sizeof(*a));
     if (!a) return;
     a->ticket = ticket;
     a->ok = ok;
+    a->cursor = cursor && strlen(cursor) < MP_CURSOR_CAP ? sh_text(cursor) : NULL;
+    if (ok && count > MP_ANSWER_ITEMS) {
+        /* more than one page can hold: the listing cannot be whole */
+        count = MP_ANSWER_ITEMS;
+        free(a->cursor);
+        a->cursor = NULL;
+    }
     if (ok && count > 0 && item_ids) {
-        if (count > MP_ANSWER_ITEMS) count = MP_ANSWER_ITEMS;
         a->items = calloc((size_t)count, sizeof(*a->items));
-        if (!a->items) { free(a); return; }
+        if (!a->items) { free(a->cursor); free(a); return; }
         /* An answer id that is not a plain id of the links' form names no
          * linked item: it is left out, never cut. */
         for (int i = 0; i < count; i++)
@@ -1402,7 +1630,35 @@ static void mp_check_free(mp_check *check)
 {
     if (!check) return;
     free(check->items);
+    free(check->listed);
     free(check);
+}
+
+static void mp_answer_free(mp_answer *a)
+{
+    if (!a) return;
+    free(a->items);
+    free(a->cursor);
+    free(a);
+}
+
+/* Add a page's items to the listing (each once). 0 without memory. */
+static int mp_check_list(mp_check *check, const mp_answer *a)
+{
+    for (int i = 0; i < a->count; i++) {
+        int seen = 0;
+        for (int k = 0; k < check->nlisted && !seen; k++) seen = !strcmp(check->listed[k], a->items[i]);
+        if (seen) continue;
+        if (check->nlisted == check->caplisted) {
+            int cap = check->caplisted ? check->caplisted * 2 : 32;
+            char (*grown)[MP_ID_CAP] = realloc(check->listed, (size_t)cap * sizeof(*grown));
+            if (!grown) return 0;
+            check->listed = grown;
+            check->caplisted = cap;
+        }
+        strcpy_s(check->listed[check->nlisted++], MP_ID_CAP, a->items[i]);
+    }
+    return 1;
 }
 
 /* The check of `cloud` in `list`, made when there is none; NULL without memory. */
@@ -1438,6 +1694,14 @@ static int mp_check_pending(const char *item)
     return 0;
 }
 
+/* 1 when a reconcile listing of provisional claim `prov` is in flight. */
+static int mp_check_reconciling(const char *prov)
+{
+    for (const mp_check *check = g_checks; check; check = check->next)
+        if (check->purpose == MP_LIST_RECONCILE && !strcmp(check->prov, prov)) return 1;
+    return 0;
+}
+
 /* An answer settled the check's items: their links lose the delete mark. */
 static void mp_links_settled(const mp_check *check)
 {
@@ -1465,6 +1729,15 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
         return;
     }
     if (!mp_link_id(cloud_id) && !mp_link_id(local_id)) return;
+    if (mp_link_id(cloud_id) && mp_link_id(local_id)) {
+        /* A provisional claim of this map made before it had a cloud-saved id learns it now: its reconcile lists the
+         * items published from it, even once the map is gone. */
+        modclaim_provisional *v = NULL;
+        size_t nv = modclaim_provisionals(&v);
+        for (size_t i = 0; i < nv; i++)
+            if (!v[i].cloud[0] && !strcmp(v[i].local, local_id)) (void)modclaim_provisional_set_cloud(v[i].ref, cloud_id);
+        free(v);
+    }
     {
         /* Nothing published from this installation: no links, nothing to do. */
         const char *root = sh_ms_root();
@@ -1538,23 +1811,161 @@ void sh_modpublish_deleted(const char *local_id, const char *cloud_id)
     }
 }
 
+/* A listing ended (`complete` 1 when it is whole): a delete releases the claims of its items no longer listed; a
+ * reconcile hands the list to modclaim_reconcile on the worker. */
+static void mp_list_done(mp_check *check, int complete)
+{
+    if (check->purpose == MP_LIST_RECONCILE) {
+        mp_job *job = mp_job_new(JOB_RECONCILE, check->prov, NULL, 0);
+        if (!job || (check->nlisted && !(job->items = calloc((size_t)check->nlisted, sizeof *job->items)))) {
+            mp_job_free(job);
+            mp_logf("MODS: launch: no memory to reconcile provisional claim %.16s...; it is kept", check->prov);
+            return;
+        }
+        if (check->nlisted) memcpy(job->items, check->listed, (size_t)check->nlisted * sizeof *job->items);
+        job->nitems = (size_t)check->nlisted;
+        job->complete = complete;
+        mp_queue_push(job);
+        return;
+    }
+    if (!complete) {
+        mp_logf("MODS: delete: the listing of '%s' did not complete (%d item(s) over %d page(s)); %d claim(s) kept "
+                "until a later delete", check->cloud, check->nlisted, check->pages + 1, check->count);
+        return;
+    }
+    {
+        int released = 0, kept = 0;
+        for (int i = 0; i < check->count; i++) {
+            int listed = 0;
+            for (int k = 0; k < check->nlisted && !listed; k++) listed = !strcmp(check->listed[k], check->items[i]);
+            if (listed) { kept++; continue; }
+            if (mp_queue_release(check->items[i], "the deleted map's item is no longer published")) released++;
+        }
+        mp_logf("MODS: delete: '%s' has %d published item(s) now; %d claim(s) released, %d kept (still published)",
+                check->cloud, check->nlisted, released, kept);
+        mp_links_settled(check);
+    }
+}
+
+/* The launch's reconcile of provisional claims (modclaim_reconcile): it waits for a signed-in account (the listing is
+ * the signed-in owner's), lists the items published from each claim's map, and hands each listing to the worker. */
+#define MP_RECON_WAIT_MS   30000ull
+#define MP_RECON_RETRY_MS  60000ull
+#define MP_RECON_TRIES     5
+static struct { int wanted, tries; ULONGLONG next; } g_recon;
+
+static void mp_reconcile_want(void)
+{
+    g_recon.wanted = 1;
+    g_recon.next = 0;
+}
+
+static void mp_reconcile_retry(void)
+{
+    if (++g_recon.tries > MP_RECON_TRIES) {
+        mp_log("MODS: launch: the provisional claims' listings did not answer; they are kept until the next start");
+        return;
+    }
+    g_recon.wanted = 1;
+    g_recon.next = GetTickCount64() + MP_RECON_RETRY_MS;
+}
+
+/* The itemId= of a saved map's game.details (the cloud-saved id), or "". */
+static void mp_details_item(const char *local, char *out, size_t cap)
+{
+    char *details = local && local[0] ? sh_saved_map_details(local) : NULL, *c;
+    out[0] = 0;
+    for (c = details; c && *c;) {
+        char *end = strchr(c, '\n');
+        size_t len = end ? (size_t)(end - c) : strlen(c);
+        if (len > 7 && !strncmp(c, "itemId=", 7)) {
+            size_t v = len - 7;
+            while (v && (c[7 + v - 1] == '\r' || c[7 + v - 1] == ' ')) v--;
+            if (v < cap) { memcpy(out, c + 7, v); out[v] = 0; }
+            break;
+        }
+        c = end ? end + 1 : NULL;
+    }
+    free(details);
+    if (!mp_link_id(out)) out[0] = 0;
+}
+
+static void mp_reconcile_poll(void)
+{
+    modclaim_provisional *v = NULL;
+    char name[MODCLAIM_ACCOUNT_CAP] = "";
+    size_t n, i;
+    if (!g_recon.wanted || GetTickCount64() < g_recon.next) return;
+    if (!g_ops.published_query) {
+        g_recon.wanted = 0;
+        mp_log("MODS: launch: the published-items listing is not hooked on this build; provisional claims are kept");
+        return;
+    }
+    if (!g_ops.account_name || !g_ops.account_name(g_ops.context, name, sizeof name) || !name[0]) {
+        g_recon.next = GetTickCount64() + MP_RECON_WAIT_MS;   /* not signed in yet */
+        return;
+    }
+    g_recon.wanted = 0;
+    n = modclaim_provisionals(&v);
+    for (i = 0; i < n; i++) {
+        mp_check *check;
+        char cloud[MP_ID_CAP];
+        if (!v[i].claimed || mp_check_reconciling(v[i].ref)) continue;
+        if (strcmp(v[i].account, name)) {
+            /* another account's publish: this account's listing cannot account for its items */
+            mp_logf("MODS: launch: provisional claim %.16s... was made under another account; it is kept until that "
+                    "account is signed in", v[i].ref);
+            continue;
+        }
+        strcpy_s(cloud, sizeof cloud, mp_link_id(v[i].cloud) ? v[i].cloud : "");
+        if (!cloud[0]) {
+            mp_details_item(v[i].local, cloud, sizeof cloud);
+            if (cloud[0]) (void)modclaim_provisional_set_cloud(v[i].ref, cloud);
+        }
+        if (!cloud[0]) {
+            mp_logf("MODS: launch: provisional claim %.16s...: its map has no cloud-saved id to list; it is kept",
+                    v[i].ref);
+            continue;
+        }
+        if (!(check = calloc(1, sizeof *check))) break;
+        check->purpose = MP_LIST_RECONCILE;
+        strcpy_s(check->cloud, sizeof check->cloud, cloud);
+        strcpy_s(check->prov, sizeof check->prov, v[i].ref);
+        check->ticket = (unsigned)InterlockedIncrement(&g_ticket);
+        check->at = GetTickCount64();
+        check->next = g_checks;
+        g_checks = check;
+    }
+    free(v);
+}
+
 static void mp_start_checks(void)
 {
     mp_check **link = &g_checks;
     while (*link) {
         mp_check *check = *link;
         if (check->started) { link = &check->next; continue; }
-        if (!g_ops.published_query || !g_ops.published_query(g_ops.context, check->cloud, check->ticket)) {
-            mp_logf("MODS: delete: the published-items check for '%s' could not start; %d claim(s) kept until a "
-                    "later delete", check->cloud, check->count);
+        if (!g_ops.published_query ||
+            !g_ops.published_query(g_ops.context, check->cloud, check->cursor[0] ? check->cursor : NULL, check->ticket)) {
+            if (check->purpose == MP_LIST_RECONCILE) {
+                mp_logf("MODS: launch: the listing of the items published from '%s' could not start; provisional claim "
+                        "%.16s... is kept", check->cloud, check->prov);
+                mp_reconcile_retry();
+            } else
+                mp_logf("MODS: delete: the published-items check for '%s' could not start; %d claim(s) kept until a "
+                        "later delete", check->cloud, check->count);
             *link = check->next;
             mp_check_free(check);
             continue;
         }
         check->started = 1;
         check->at = GetTickCount64();
-        mp_logf("MODS: delete: checking whether the %d claimed item(s) published from '%s' are still published",
-                check->count, check->cloud);
+        if (!check->pages && check->purpose == MP_LIST_DELETE)
+            mp_logf("MODS: delete: checking whether the %d claimed item(s) published from '%s' are still published",
+                    check->count, check->cloud);
+        else if (!check->pages)
+            mp_logf("MODS: launch: listing the items published from '%s' for provisional claim %.16s...", check->cloud,
+                    check->prov);
         link = &check->next;
     }
 }
@@ -1575,33 +1986,48 @@ static void mp_poll_checks(void)
         for (link = &g_checks; *link; link = &(*link)->next)
             if ((*link)->ticket == a->ticket) { check = *link; *link = check->next; break; }
         if (check && !a->ok) {
-            mp_logf("MODS: delete: the published-items check for '%s' failed; %d claim(s) kept until a later delete",
-                    check->cloud, check->count);
-        } else if (check && a->count >= MP_ANSWER_PAGE) {
-            mp_logf("MODS: delete: '%s' answered a full page of %d published item(s); %d claim(s) kept until a "
-                    "later delete", check->cloud, a->count, check->count);
+            if (check->purpose == MP_LIST_RECONCILE) {
+                mp_logf("MODS: launch: the listing of the items published from '%s' failed; provisional claim %.16s... "
+                        "is kept", check->cloud, check->prov);
+                mp_reconcile_retry();
+            } else
+                mp_logf("MODS: delete: the published-items check for '%s' failed; %d claim(s) kept until a later delete",
+                        check->cloud, check->count);
         } else if (check) {
-            int released = 0, kept = 0;
-            for (int i = 0; i < check->count; i++) {
-                int listed = 0;
-                for (int k = 0; k < a->count && !listed; k++) listed = !strcmp(a->items[k], check->items[i]);
-                if (listed) { kept++; continue; }
-                if (mp_queue_release(check->items[i], "the deleted map's item is no longer published")) released++;
+            int listed = mp_check_list(check, a);
+            int more = listed && a->cursor && a->cursor[0] && a->count > 0;
+            if (more && check->pages + 1 < MP_LIST_PAGES && strcmp(a->cursor, check->cursor)) {
+                /* the next page, on the next tick */
+                strcpy_s(check->cursor, sizeof check->cursor, a->cursor);
+                check->pages++;
+                check->started = 0;
+                check->ticket = (unsigned)InterlockedIncrement(&g_ticket);
+                check->at = GetTickCount64();
+                check->next = g_checks;
+                g_checks = check;
+                mp_answer_free(a);
+                continue;
             }
-            mp_logf("MODS: delete: '%s' has %d published item(s) now; %d claim(s) released, %d kept (still published)",
-                    check->cloud, a->count, released, kept);
-            mp_links_settled(check);
+            /* The last page: complete when nothing is left to doubt. A page shorter than the page size with no token
+             * is the end; an empty page is the end; a full page with no token, a token past the page bound or
+             * repeated, an unreadable token, or no memory leave it incomplete. */
+            mp_list_done(check, listed && !more && a->cursor &&
+                                   (a->count < MP_ANSWER_PAGE || (a->count > MP_ANSWER_PAGE && a->count < MP_ANSWER_FIRST)));
         }
         mp_check_free(check);
-        free(a->items);
-        free(a);
+        mp_answer_free(a);
     }
     for (link = &g_checks; *link;) {
         mp_check *check = *link;
         if (GetTickCount64() - check->at <= SH_MODPUBLISH_DELETE_CHECK_MS) { link = &check->next; continue; }
         *link = check->next;
-        mp_logf("MODS: delete: no published-items answer for '%s' within %llu s; %d claim(s) kept until a later "
-                "delete", check->cloud, SH_MODPUBLISH_DELETE_CHECK_MS / 1000ull, check->count);
+        if (check->purpose == MP_LIST_RECONCILE) {
+            mp_logf("MODS: launch: no listing answer for '%s' within %llu s; provisional claim %.16s... is kept",
+                    check->cloud, SH_MODPUBLISH_DELETE_CHECK_MS / 1000ull, check->prov);
+            mp_reconcile_retry();
+        } else
+            mp_logf("MODS: delete: no published-items answer for '%s' within %llu s; %d claim(s) kept until a later "
+                    "delete", check->cloud, SH_MODPUBLISH_DELETE_CHECK_MS / 1000ull, check->count);
         mp_check_free(check);
     }
 }
@@ -1715,6 +2141,8 @@ static void mp_orphans_retire(void)
         mp_job *job = *link;
         if (!InterlockedCompareExchange(&job->done, 0, 0)) { link = &job->next; continue; }
         *link = job->next;
+        if (job->kind == JOB_PROTECT && job->code == MODNET_OK)
+            mp_abandon_prov(job->ref, "its publish was abandoned while the store protected it");
         mp_job_free(job);
     }
 }
@@ -1748,6 +2176,73 @@ static void mp_after_add(mp_hold *h, const char *line)
     if ((joined = sh_textf("%s %s", h->after, line)) != NULL) { free(h->after); h->after = joined; }
 }
 
+/* Claim First: the units the store holds now (the plan's, less those on no computer or removed) are claimed under a
+ * new provisional ref, on the worker; the publish goes on only once the store has acknowledged it (mp_protected). */
+static void mp_protect(void)
+{
+    mp_hold *h = &g_hold;
+    char prov[MODCLAIM_PROVISIONAL_CAP];
+    mp_job *job;
+    size_t i, n = 0;
+    for (i = 0; i < h->plan.n; i++)
+        if (h->plan.state[i] != MODCLAIM_ABSENT && h->plan.state[i] != MODCLAIM_REMOVED) n++;
+    if (!n) { mp_resume(); return; }   /* nothing the store holds: nothing to protect or claim */
+    if (!modclaim_provisional_ref(prov)) {
+        mp_refuse("The map was not published: Snapmap+ could not protect its mod content. Publish it again.",
+                  "no random provisional ref");
+        return;
+    }
+    if (!(job = mp_job_new(JOB_PROTECT, prov, NULL, 0)) || !(job->units = calloc(n, sizeof *job->units))) {
+        mp_job_free(job);
+        mp_refuse("The map was not published: Snapmap+ ran out of memory. Restart DOOM and publish again.",
+                  "no memory for the protect job");
+        return;
+    }
+    for (i = 0; i < h->plan.n; i++)
+        if (h->plan.state[i] != MODCLAIM_ABSENT && h->plan.state[i] != MODCLAIM_REMOVED)
+            strcpy_s(job->units[job->nunits++], MODNET_HASH_HEX + 1, h->plan.units[i]);
+    if (!g_ops.editor_ids || !g_ops.editor_ids(g_ops.context, h->editor, job->cloud, sizeof job->cloud, job->local,
+                                               sizeof job->local))
+        job->cloud[0] = job->local[0] = 0;
+    strcpy_s(job->account, sizeof job->account, h->account);
+    h->job = job;
+    h->state = HOLD_PROTECTING;
+    h->started = 0;
+    h->waited = 0;
+    mp_busy(h->editor, "Preparing this map's mod content.");
+    mp_logf("MODS: publish: protecting %zu unit(s) under a provisional claim before the publish starts", n);
+}
+
+/* The provisional claim answered: the publish goes on, or stops with the store's sentence. */
+static void mp_protected(void)
+{
+    mp_hold *h = &g_hold;
+    mp_job *job = h->job;
+    size_t i, k;
+    h->job = NULL;
+    h->started = 0;
+    h->waited = 0;
+    if (job->code != MODNET_OK) {
+        char *line = mp_store_sentence(job);
+        mp_logf("MODS: publish: the provisional claim failed: %s", job->why ? job->why : modnet_code_text(job->code));
+        mp_job_free(job);
+        mp_refuse(line ? line : "The map was not published.", "the mod store did not protect its content");
+        free(line);
+        return;
+    }
+    /* units moderation removed meanwhile are left out of the claim, as the plan's removed units are */
+    for (i = 0; i < job->nremoved; i++)
+        for (k = 0; k < h->plan.n; k++)
+            if (!strcmp(h->plan.units[k], job->removed[i])) h->plan.state[k] = MODCLAIM_REMOVED;
+    strcpy_s(h->prov, sizeof h->prov, job->ref);
+    h->prot = job->units;
+    h->nprot = job->nunits;
+    job->units = NULL;
+    job->nunits = 0;
+    mp_job_free(job);
+    mp_resume();
+}
+
 /* The preparation finished: refuse, ask, upload or go on. */
 static void mp_prepared(void)
 {
@@ -1759,15 +2254,8 @@ static void mp_prepared(void)
     h->prepared = job->rows;
     memset(&job->rows, 0, sizeof job->rows);
     if (job->code != MODNET_OK) {
-        if (modnet_transient(job->code)) {
-            mp_logf("MODS: publish: the mod store did not answer (%s); the publish goes on and its claim is queued",
-                    job->why ? job->why : modnet_code_text(job->code));
-            if (job->after) mp_after_add(h, job->after);   /* the absent-unit notice for the rows on no computer */
-            mp_after_add(h, MP_QUEUED_SENTENCE);
-            mp_job_free(job);
-            mp_resume();
-            return;
-        }
+        /* Claim First: nothing is published before the store protects the content, so a store that does not answer
+         * stops the publish as a refusal does. */
         {
             char *line = mp_store_sentence(job);
             mp_logf("MODS: publish: the preparation failed: %s", job->why ? job->why : modnet_code_text(job->code));
@@ -1793,7 +2281,7 @@ static void mp_prepared(void)
             h->plan.n, h->plan.n - h->plan.missing - h->plan.absent - h->plan.removed, h->plan.missing,
             h->plan.missing_bytes, h->plan.absent, h->plan.removed);
     mp_job_free(job);
-    if (!h->plan.missing) { mp_resume(); return; }
+    if (!h->plan.missing) { mp_protect(); return; }
     /* The question is the game's own dialog, over the editor. Held at FINISH, the pacifier stays until the tick that
      * raises the dialog, so the publish screens never take input in between (the game's profanity check clears and
      * shows in one frame too). */
@@ -1815,15 +2303,7 @@ static void mp_uploaded(void)
         mp_logf("MODS: publish: uploaded %zu unit(s), %.1f MB (%llu bytes)", h->plan.missing,
                 (double)h->plan.missing_bytes / 1048576.0, h->plan.missing_bytes);
         mp_job_free(job);
-        mp_resume();
-        return;
-    }
-    if (modnet_transient(job->code)) {
-        mp_logf("MODS: publish: the upload stopped (%s); the publish goes on and its claim is queued",
-                job->why ? job->why : modnet_code_text(job->code));
-        mp_after_add(h, MP_QUEUED_SENTENCE);
-        mp_job_free(job);
-        mp_resume();
+        mp_protect();
         return;
     }
     {
@@ -1925,6 +2405,11 @@ static void mp_poll_hold(void)
             }
         }
         break;
+    case HOLD_PROTECTING:
+        if (mp_hold_start(h) != 1) break;
+        if (!InterlockedCompareExchange(&h->job->done, 0, 0)) break;
+        mp_protected();
+        break;
     case HOLD_RESUME:
         /* the EditorFrame detour resumes it; without an editor frame (its hook not installed) the tick does */
         if (++h->waited > MP_RESUME_TICKS) {
@@ -1950,7 +2435,8 @@ static void mp_poll_background(void)
     ReleaseSRWLockExclusive(&g_queue_lock);
     if (job) { mp_job_report(job); mp_job_free(job); }
     /* Start the next one when the worker is free and the hold does not need it. */
-    if (g_hold.state == HOLD_PREPARING || g_hold.state == HOLD_UPLOADING || g_running) return;
+    if (g_hold.state == HOLD_PREPARING || g_hold.state == HOLD_UPLOADING || g_hold.state == HOLD_PROTECTING || g_running)
+        return;
     AcquireSRWLockShared(&g_queue_lock);
     job = g_queue;
     ReleaseSRWLockShared(&g_queue_lock);
@@ -1968,18 +2454,20 @@ void sh_modpublish_poll(void)
 {
     if (!g_ops_set) return;
     if (g_hold.state == HOLD_IDLE && g_ctx.kind == CTX_NONE && !g_queue && !g_orphans && !g_checks && !g_answers &&
-        !g_pin.armed)
+        !g_pin.armed && !g_recon.wanted)
         return;
     if (!mp_on_main()) return;
     mp_orphans_retire();
+    mp_reconcile_poll();
     mp_poll_checks();
     mp_poll_hold();
     if (g_pin.armed && GetTickCount64() - g_pin.at > MP_PIN_ARM_MS) {
         g_pin.armed = 0;
         mp_log("MODS: publish: the publish's save was not seen; its rows were not pinned");
     }
-    if (g_ctx.kind != CTX_NONE && g_hold.state == HOLD_IDLE &&
-        (mp_token(g_ctx.editor) != g_ctx.token || GetTickCount64() - g_ctx.at > MP_CONTEXT_MS)) {
+    /* The context lasts while its editor holds the map; no clock ends it (defect 8): a feed post after it ends finds
+     * its publish through the durable provisional claim (modclaim_provisional_find). */
+    if (g_ctx.kind != CTX_NONE && g_hold.state == HOLD_IDLE && mp_token(g_ctx.editor) != g_ctx.token) {
         mp_ctx_clear();
         mp_upload_clear();   /* the publish this context was for is over */
     }
@@ -2008,9 +2496,15 @@ void sh_modpublish_test_reset(void)
     memset(&g_pin, 0, sizeof g_pin);
     while (g_checks) { mp_check *c = g_checks; g_checks = c->next; mp_check_free(c); }
     AcquireSRWLockExclusive(&g_answer_lock);
-    while (g_answers) { mp_answer *a = g_answers; g_answers = a->next; free(a->items); free(a); }
+    while (g_answers) { mp_answer *a = g_answers; g_answers = a->next; mp_answer_free(a); }
     ReleaseSRWLockExclusive(&g_answer_lock);
+    mp_flight_clear();
+    memset(&g_recon, 0, sizeof g_recon);
 }
+const char *sh_modpublish_test_provisional(void) { return g_flight.prov; }
+void sh_modpublish_test_reconcile(void) { mp_reconcile_want(); }
+int sh_modpublish_test_reconcile_wanted(void) { return g_recon.wanted; }
+void sh_modpublish_test_reset_reconcile_wait(void) { g_recon.next = 0; }
 int sh_modpublish_test_delete_checks(void)
 {
     int n = 0;
@@ -2382,6 +2876,16 @@ static int eng_edit_ids(void *c, void *edit, char *cloud, size_t cloud_cap, char
     return a || b;
 }
 
+/* The open editor's map ids (its edit at editor+0x204C8): what a provisional claim records at FINISH. */
+static int eng_editor_ids(void *c, void *editor, char *cloud, size_t cloud_cap, char *local, size_t local_cap)
+{
+    void *edit = NULL;
+    if (!editor) return 0;
+    __try { edit = *(void *const *)((const uint8_t *)editor + ENG_EDITOR_EDIT); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    return eng_edit_ids(c, edit, cloud, cloud_cap, local, local_cap);
+}
+
 /* The published-items query's result callbacks: engine callback objects (vtable slot 0 deleting destructor, +8 invoke,
  * +0x10 clone) that the engine's request context invokes and destroys. They only post the answer for the main tick. */
 typedef struct eng_callback { void *const *vtable; unsigned ticket; } eng_callback;
@@ -2397,13 +2901,17 @@ static void eng_cb_ok(eng_callback *self, void *context, const void *list, const
 {
     const char *ids[MP_ANSWER_ITEMS];
     char (*text)[MP_ID_CAP] = NULL;
-    int n = 0, ok = 0;
-    (void)context; (void)cursor;
+    char token[MP_CURSOR_CAP];
+    int n = 0, ok = 0, token_ok;
+    (void)context;
+    /* The ResultCursor is the wrapper's temporary (VK 0x1411ED490 / GL 0x1411EC7C0), destroyed when this returns: its
+     * next-page token (an idStr at +0) is copied now. */
+    token_ok = cursor && eng_string(cursor, token, sizeof token);
     __try {
         const uint8_t *data = *(const uint8_t *const *)list;
         int num = *(const int *)((const uint8_t *)list + 8);
+        if (num > MP_ANSWER_ITEMS) num = -1;   /* more than a page can hold: no answer rather than a short one */
         if (num >= 0 && (!num || data)) {
-            if (num > MP_ANSWER_ITEMS) num = MP_ANSWER_ITEMS;
             text = num ? calloc((size_t)num, sizeof(*text)) : NULL;
             ok = !num || text != NULL;
             for (int i = 0; ok && i < num; i++)
@@ -2411,7 +2919,7 @@ static void eng_cb_ok(eng_callback *self, void *context, const void *list, const
                 else ok = 0;   /* an unreadable entry: no answer rather than a short one */
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
-    sh_modpublish_published_result(self->ticket, ok, ids, ok ? n : 0);
+    sh_modpublish_published_page(self->ticket, ok, ids, ok ? n : 0, token_ok ? token : NULL);
     free(text);
 }
 static void eng_cb_fail(eng_callback *self, void *context, int code)
@@ -2426,7 +2934,7 @@ static void *const ENG_CB_OK_VTABLE[4] = { (void *)eng_cb_destroy, (void *)eng_c
 static void *const ENG_CB_FAIL_VTABLE[4] = { (void *)eng_cb_destroy, (void *)eng_cb_fail, (void *)eng_cb_clone,
                                              (void *)eng_cb_unused };
 
-static int eng_published_query(void *c, const char *cloud_id, unsigned ticket)
+static int eng_published_query(void *c, const char *cloud_id, const char *cursor, unsigned ticket)
 {
     eng_callback *ok = malloc(sizeof(*ok)), *fail = malloc(sizeof(*fail));
     (void)c;
@@ -2438,7 +2946,7 @@ static int eng_published_query(void *c, const char *cloud_id, unsigned ticket)
     __try {
         /* The engine owns both objects from here (its context destroys them),
          * also when it answers at once without a signed-in session. */
-        (void)g_eng.published_query(NULL, cloud_id, NULL, ok, fail);
+        (void)g_eng.published_query(NULL, cloud_id, cursor && cursor[0] ? cursor : NULL, ok, fail);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         backend_log("MODS: delete: the published-items query faulted");
         return 0;
@@ -2674,7 +3182,7 @@ static const sh_modpublish_ops ENG_OPS = {
     .on_main = eng_on_main,
     .editor_token = eng_editor_token, .publish_fail = eng_publish_fail, .start = eng_start, .busy = eng_busy,
     .placed_names = eng_placed_names, .editor_notice = eng_editor_notice, .log = eng_log, .add_tag = eng_add_tag,
-    .edit_ids = eng_edit_ids, .published_query = eng_published_query, .remove_tag = eng_remove_tag,
+    .edit_ids = eng_edit_ids, .editor_ids = eng_editor_ids, .published_query = eng_published_query, .remove_tag = eng_remove_tag,
     .notice = eng_notice, .account_name = eng_account_name, .key_made = eng_key_made,
     .window_open = eng_window_open,
     .finish_can_ask = eng_finish_can_ask, .finish_ask = eng_finish_ask, .finish_poll = eng_finish_poll,

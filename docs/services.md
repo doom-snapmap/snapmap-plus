@@ -5,8 +5,9 @@ credentials, and fork setup requirements. The website and its Community API are
 inventoried in the [snapmap-web](https://github.com/doom-snapmap/snapmap-web/blob/main/docs/services.md) repository,
 among them the mod store the product uploads published maps' mods to and downloads them from
 (`https://api.snapmapplus.com`, the `mods.store` setting). The store sets no size or count of its own on a
-mod: a build larger than one request goes in parts, and its per-address hourly limits only protect the
-bucket and its bill from abuse. Hosting charges depend on the account plan and usage;
+mod: a build larger than one request goes in parts, and its per-address hourly limits (429) only protect the
+bucket and its bill from abuse. Each publishing key's total storage is capped; a claim over it is refused with
+403 `{"error":"quota"}`, which the product reports and asks again a day later. Hosting charges depend on the account plan and usage;
 release drafting makes a paid API call when its key is configured.
 
 | Service | Purpose | Credentials or bindings | Without it |
