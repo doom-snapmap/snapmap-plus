@@ -1,8 +1,11 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,4 +268,226 @@ func TestRunningGameRefusesInstallAndUninstall(t *testing.T) {
 	if got := readF(t, filepath.Join(doom, "XINPUT1_4.dll")); got != "original" {
 		t.Fatalf("guard changed game files: %q", got)
 	}
+}
+
+func migratingRelease(t *testing.T, tag string, prerelease bool) *mockRelease {
+	t.Helper()
+	files := map[string]string{
+		"XINPUT1_4.dll": "backend-" + tag + " " + modBuildManifest,
+		"snapmap-plus/snapmap-plus-ui-13954591.dll": "ui-" + tag,
+	}
+	manifest := ""
+	for _, rel := range []string{"XINPUT1_4.dll", "snapmap-plus/snapmap-plus-ui-13954591.dll"} {
+		sum := sha256Hex([]byte(files[rel]))
+		manifest += strings.ToUpper(sum) + "  " + strings.ReplaceAll(rel, "/", `\`) + "\r\n"
+	}
+	files["MANIFEST.sha256"] = manifest
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"MANIFEST.sha256", "XINPUT1_4.dll", "snapmap-plus/snapmap-plus-ui-13954591.dll"} {
+		f, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write([]byte(files[name]))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	z, exe := buf.Bytes(), installerBytes(tag)
+	return &mockRelease{tag: tag, prerelease: prerelease, assets: map[string]*mockAsset{
+		releaseAsset: {body: z, digest: "sha256:" + sha256Hex(z)},
+		selfExeAsset: {body: exe, digest: "sha256:" + sha256Hex(exe)},
+	}}
+}
+
+func TestInstallDoesNotCommitMigrationBeforeSelfInstallAndSwap(t *testing.T) {
+	origConfig := `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"theme":"dark"}}`
+
+	t.Run("older_selfInstall_refusal_leaves_pre10_data_untouched", func(t *testing.T) {
+		r := newUpdateRig(t, "v1.0.0-beta.2")
+		m := newMockGitHub(t)
+		m.publish(migratingRelease(t, "v1.0.0-beta.2", true))
+		if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+			t.Fatalf("seed install: %v", err)
+		}
+		cfgPath := filepath.Join(r.data, "config.json")
+		writeF(t, cfgPath, origConfig)
+
+		// Run an older installer without --force: selfInstall refuses before migration commits.
+		writeF(t, r.exe, string(installerBytes("v1.0.0-beta.1")))
+		version = "v1.0.0-beta.1"
+		err := cmdInstall(flags{yes: true, doom: r.doom})
+		if err == nil || !strings.Contains(err.Error(), "older than") {
+			t.Fatalf("expected older installer refusal, got %v", err)
+		}
+		if got := readF(t, cfgPath); got != origConfig {
+			t.Fatalf("config.json was migrated despite selfInstall refusal:\n got: %s\nwant: %s", got, origConfig)
+		}
+		if exists(pre10BackupsDir(r.data)) || exists(migrationJournal(r.data)) {
+			t.Fatal("migration left backup or journal after selfInstall refusal")
+		}
+	})
+
+	t.Run("swap_failure_leaves_pre10_data_untouched", func(t *testing.T) {
+		r := newUpdateRig(t, "v1.0.0-beta.2")
+		m := newMockGitHub(t)
+		m.publish(migratingRelease(t, "v1.0.0-beta.2", true))
+		writeF(t, filepath.Join(r.doom, "XINPUT1_4.dll"), "pre10-dll snapmap-plus")
+		cfgPath := filepath.Join(r.data, "config.json")
+		writeF(t, cfgPath, origConfig)
+
+		savedRename := pairRename
+		pairRename = func(src, dst string) error {
+			if strings.HasPrefix(filepath.Base(src), stagedPrefix) {
+				return errors.New("injected swap failure")
+			}
+			return os.Rename(src, dst)
+		}
+		t.Cleanup(func() { pairRename = savedRename })
+
+		err := cmdInstall(flags{yes: true, doom: r.doom})
+		if err == nil || !strings.Contains(err.Error(), "injected swap failure") {
+			t.Fatalf("expected swap failure, got %v", err)
+		}
+		if got := readF(t, cfgPath); got != origConfig {
+			t.Fatalf("config.json was migrated despite DLL swap failure:\n got: %s\nwant: %s", got, origConfig)
+		}
+		if exists(pre10BackupsDir(r.data)) || exists(migrationJournal(r.data)) {
+			t.Fatal("migration left backup or journal after swap failure")
+		}
+		if got := readF(t, filepath.Join(r.doom, "XINPUT1_4.dll")); got != "pre10-dll snapmap-plus" {
+			t.Fatalf("existing DLL changed on swap failure: %q", got)
+		}
+
+		// Once swap succeeds, migration commits cleanly.
+		pairRename = os.Rename
+		if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+			t.Fatalf("install after recovery: %v", err)
+		}
+		if strings.Contains(readF(t, cfgPath), "mods.upload_confirmed") {
+			t.Fatalf("config.json did not migrate after successful swap: %s", readF(t, cfgPath))
+		}
+	})
+}
+
+func TestReadOnlyFilesRemovedAcrossSwapRollbackUninstallLegacyAndSelfUpdate(t *testing.T) {
+	syntheticProcessGuard(t, false)
+
+	t.Run("uninstall_removes_readonly_dlls_leftovers_and_backups", func(t *testing.T) {
+		tmp := t.TempDir()
+		doom := filepath.Join(tmp, "DOOM")
+		t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "appdata"))
+		writeF(t, filepath.Join(doom, "DOOMx64vk.exe"), "exe")
+		dist := synthDist(t, tmp, "ro")
+		if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		leftover := filepath.Join(doom, replacePrefix+"stale")
+		ourBak := filepath.Join(doom, "XINPUT1_4.dll.snapmap-plus-bak")
+		writeF(t, leftover, "stale")
+		writeF(t, ourBak, ourStandIn("old"))
+		for _, p := range []string{
+			filepath.Join(doom, currentProxy),
+			filepath.Join(doom, currentUIDll),
+			leftover,
+			ourBak,
+		} {
+			if err := os.Chmod(p, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := cmdUninstall(flags{yes: true}); err != nil {
+			t.Fatalf("uninstall with read-only files: %v", err)
+		}
+		for _, p := range []string{
+			filepath.Join(doom, currentProxy),
+			filepath.Join(doom, currentUIDll),
+			leftover,
+			ourBak,
+		} {
+			if exists(p) {
+				t.Errorf("read-only file remained after uninstall: %s", p)
+			}
+		}
+	})
+
+	t.Run("swap_and_rollback_remove_readonly_files", func(t *testing.T) {
+		doom, root, files := pairRig(t)
+		for _, rel := range []string{currentProxy, currentUIDll} {
+			if err := os.Chmod(filepath.Join(doom, rel), 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		staged, err := stagePair(doom, root, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := swapPair(staged); err != nil {
+			t.Fatalf("swapPair with read-only existing files: %v", err)
+		}
+		if got := pairContents(t, doom); got[0] != "new "+currentProxy || got[1] != "new "+currentUIDll {
+			t.Fatalf("pair = %q", got)
+		}
+
+		// Rollback when the newly placed first file is read-only.
+		doom2, root2, files2 := pairRig(t)
+		staged2, err := stagePair(doom2, root2, files2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(staged2[0].staged, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		saved := pairRename
+		pairRename = func(src, dst string) error {
+			if strings.HasPrefix(filepath.Base(src), stagedPrefix) && strings.EqualFold(filepath.Base(dst), filepath.Base(currentUIDll)) {
+				return errors.New("injected rollback failure")
+			}
+			return os.Rename(src, dst)
+		}
+		t.Cleanup(func() { pairRename = saved })
+		err = swapPair(staged2)
+		discardStaged(staged2)
+		if err == nil || !strings.Contains(err.Error(), "injected rollback failure") {
+			t.Fatalf("expected rollback failure, got %v", err)
+		}
+		if got := pairContents(t, doom2); got[0] != "old "+currentProxy || got[1] != "old "+currentUIDll {
+			t.Fatalf("pair after read-only rollback = %q", got)
+		}
+	})
+
+	t.Run("legacy_and_replaceExe_remove_readonly_files", func(t *testing.T) {
+		tmp := t.TempDir()
+		doom := filepath.Join(tmp, "DOOM")
+		t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "appdata"))
+		legacyFile := filepath.Join(doom, "snaphak_algo.dll")
+		writeF(t, legacyFile, "legacy")
+		if err := os.Chmod(legacyFile, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		removeLegacy(doom, []string{"snaphak_algo.dll"})
+		if exists(legacyFile) {
+			t.Fatal("read-only legacy file was not removed")
+		}
+
+		exeDir := filepath.Join(tmp, "bin")
+		oldExe := filepath.Join(exeDir, selfExeAsset)
+		newExe := filepath.Join(tmp, "new.exe")
+		writeF(t, oldExe, "old-exe")
+		writeF(t, newExe, "new-exe")
+		if err := os.Chmod(oldExe, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceExe(oldExe, newExe); err != nil {
+			t.Fatalf("replaceExe with read-only exe: %v", err)
+		}
+		if readF(t, oldExe) != "new-exe" {
+			t.Fatalf("replaced exe = %q", readF(t, oldExe))
+		}
+		entries, _ := os.ReadDir(exeDir)
+		if len(entries) != 1 {
+			t.Fatalf("leftover files beside replaced read-only exe: %v", entries)
+		}
+	})
 }

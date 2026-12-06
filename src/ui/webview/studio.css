@@ -1403,15 +1403,20 @@
   .mods-row.selected .mods-row-sub { color: var(--selText); opacity: 0.85; }
   .mods-status-icon { flex: 0 0 14px; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
   .mods-status-icon .ui-icon { width: 14px; height: 14px; }
-  .mods-status-icon.ok { color: var(--muted); opacity: 0.45; }
-  .mods-row.selected .mods-status-icon.ok { color: var(--selText); opacity: 0.85; }
+  .mods-status-icon.ok { color: var(--ok); }
+  .mods-row.selected .mods-status-icon.ok { color: var(--okText); }
   .mods-status-icon.warn { color: var(--sqWarn); }
   .mods-status-icon.map { color: var(--accent); }
-  .mods-row.selected .mods-status-icon.map { color: var(--selText); }
-  .mods-status-icon.stop { color: var(--danger); }
-  .btn.mods-ws-btn { height: 22px; padding: 0 8px; font-size: 11px; gap: 5px; display: inline-flex; align-items: center; }
-  .mods-ws-btn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .mods-row.selected .mods-status-icon.map { color: var(--accentStrongText); }
+  .mods-status-icon.stop, .mods-status-icon.err { color: var(--sqErr); }
+  .btn.icon.mods-ws-btn { position: relative; }
+  .mods-ws-btn-dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); pointer-events: none; }
   .mods-ws-btn-dot[hidden] { display: none; }
+  /* Inline missing-mod Workshop recovery bar on the Mods tab. */
+  .mods-missing-banner { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 18px 0; }
+  .mods-missing-banner[hidden] { display: none; }
+  .mods-missing-item { align-items: center; }
+  .mods-missing-item .st-banner-text { flex: 1 1 auto; }
   .mods-detail-sentence.stop, .mods-script-run.stop, .mods-log-stop { color: var(--danger); }
   .mods-log { max-height: 220px; overflow: auto; margin: 4px 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); font-family: Consolas, "Courier New", monospace; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .mods-log:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -1764,6 +1769,7 @@
   .mods-hero-path { color: var(--muted); font-size: 10.5px; line-height: 1.4; opacity: 0.85; user-select: text; -webkit-user-select: text; }
   .mods-hero-actions { gap: 6px; margin-top: 4px; }
   .mods-hero-actions .btn { max-width: 100%; }
+  .mods-hero-actions .btn.ghost.danger.mods-uninstall { color: var(--dangerText); }
   .mods-btn-label { min-width: 0; }
   /* Hoisted warnings: calm tinted callout with zero outer double-border. */
   .mods-insp .mods-warncard { margin: 10px 0 4px; padding: 9px 12px; border: 0; border-radius: 6px; background: var(--warnBg); color: var(--warnText); gap: 4px; }
@@ -1872,7 +1878,12 @@
   .modal.st-modal.mods-ws-modal { width: min(780px, calc(100vw - 32px)); height: min(640px, calc(100vh - 36px)); }
   .mods-ws-host { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .mods-ws-modal .st-modal-head { padding: 16px 20px 10px; }
-  .mods-ws-modal .st-modal-tabs { padding: 0 20px; }
+  .mods-ws-tabrow { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
+    padding: 0 20px; border-bottom: 1px solid var(--border); }
+  .mods-ws-modal .st-modal-tabs { padding: 0; border-bottom: 0; }
+  .mods-ws-sync-btn { flex: none; width: 26px; height: 26px; margin-bottom: 4px; }
+  .mods-ws-sync-btn.spinning .ui-icon { animation: mods-ws-spin 0.9s linear infinite; }
+  @keyframes mods-ws-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .mods-ws-modal .st-modal-body { padding: 14px 20px 16px; }
   .mods-ws-modal .st-modal-foot { padding: 10px 20px; }
   .mods-ws-modal .st-modal-title { flex: 0 1 auto; }
@@ -1882,8 +1893,9 @@
   .mods-ws-modal .btn > .ui-icon { order: -1; }
   .mods-ws-modal .btn:disabled { opacity: 0.55; }
   .mods-ws-modal .st-tabs .tab { flex: none; }
-  .mods-ws-modal .st-tabs .tab:not(.active) .st-pill { background: var(--panel2); }
+  .mods-ws-modal .mods-ws-tab-count { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1; }
   .mods-ws-modal .mods-ws-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+  .mods-ws-update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
   .mods-ws-modal input[type=text]:focus-visible, .mods-ws-modal textarea:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
   .mods-ws-muted { padding: 18px 4px; color: var(--muted); text-align: center; line-height: 1.45; }
 
@@ -1903,6 +1915,7 @@
   .mods-ws-row[data-state="affects"] .mods-ws-sentence, .mods-ws-row[data-state="removed"] .mods-ws-sentence,
   .mods-ws-row[data-state="newer"] .mods-ws-sentence { color: var(--warnText); }
   .mods-ws-sub-side { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: center; }
+  .mods-ws-act-btn { width: 26px; height: 26px; padding: 0; flex: none; }
   .mods-ws-more-wrap { position: relative; display: inline-flex; }
   .mods-ws-more-btn { width: 26px; height: 26px; padding: 0; }
   .mods-ws-more-menu { position: absolute; right: 0; left: auto; top: 28px; min-width: 196px; z-index: 40; }
@@ -1910,7 +1923,7 @@
   .mods-ws-more-menu button[role="menuitem"]::before { content: ""; width: 12px; flex: 0 0 12px; }
   .mods-ws-more-menu button.danger { color: var(--dangerText); }
   .mods-ws-more-menu button.danger:hover, .mods-ws-more-menu button.danger:focus-visible { background: var(--dangerBg); color: var(--dangerText); }
-  .mods-ws-empty { flex: none; display: flex; justify-content: center; padding: 30px 0 18px; }
+  .mods-ws-empty { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 4px 0 28px; min-height: 160px; }
   .mods-ws-empty .empty-state { text-align: center; }
   .mods-ws-empty-btn { margin-top: 12px; }
   .mods-ws-published-card .st-row-copy { flex-basis: 260px; color: var(--text); }
@@ -1938,7 +1951,9 @@
   .mods-ws-res-summary { color: var(--muted); font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden; }
   .mods-ws-res-side { flex: none; display: inline-flex; align-items: center; }
-  .mods-ws-subbed { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .mods-ws-modal .btn.mods-ws-subbed, .mods-ws-modal .btn.mods-ws-subbed:disabled {
+    background: var(--panel2); border-color: var(--border); color: var(--muted); opacity: 1; cursor: default; }
+  .mods-ws-modal .btn.mods-ws-subbed .ui-icon { color: var(--ok); }
   .mods-ws-more { flex: none; display: flex; justify-content: center; padding: 4px 0; }
 
   /* Workshop Mod Detail sub-page: 16:9 screenshot stage, prev/next chevrons, filmstrip, summary. */
@@ -2025,6 +2040,17 @@
   .mods-ws-foot.quiet { display: none; }
   .mods-ws-unlinked { align-items: center; }
   .mods-ws-unlinked .st-banner-text { flex: 1 1 auto; }
+  /* Publish modal upload progress block: stage label, tabular-nums readout, smooth bar. */
+  .mods-ws-progress { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--panel2); min-width: 0; }
+  .mods-ws-prog-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; min-width: 0; }
+  .mods-ws-prog-stage { font-size: 11.5px; font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+  .mods-ws-prog-meta { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .mods-ws-prog-track { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+  .mods-ws-prog-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease-out; }
+  .mods-ws-prog-fill.indeterminate { position: absolute; left: 0; top: 0; width: 36%; transition: none;
+    animation: mods-ws-indet 1.25s ease-in-out infinite; }
+  @keyframes mods-ws-indet { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
   /* ==== end Workshop window ==== */
 
   /* ==== Settings: Mods, and Workshop & Publishing (settings_modal.js, publishing_key.js) ==== */

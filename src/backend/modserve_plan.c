@@ -250,14 +250,16 @@ oom:
 
 int sh_modserve_plan_editor(sh_modserve_plan *out)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     unsigned char *mark;
     int i, r;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if (!x) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     mark = (unsigned char *)calloc((size_t)x->nfiles + 1, 1);
-    if (!mark) return -1;
+    if (!mark) { sh_modserve_read_end(); return -1; }
     /* With map scope on, the rows whose path the listing serves: the root
      * folder's build of each undeclared salt, the declared build of a
      * declared one (a composition serves its names only for its map). */
@@ -266,6 +268,7 @@ int sh_modserve_plan_editor(sh_modserve_plan *out)
                                   ms_scoped(x, i) >= 0);
     r = ms_plan_from(x, mark, 1, out);
     free(mark);
+    sh_modserve_read_end();
     return r;
 }
 
@@ -300,15 +303,18 @@ int ms_bundle_describe(const ms_index *x, const char *hash, int admitted_only)
 
 int sh_modserve_plan_bundles(const char *const *bundle_hashes, int n, sh_modserve_plan *out, int *unknown)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     unsigned char *mark;
     int i, r, missing = 0;
     if (unknown) *unknown = 0;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if (!x || n <= 0 || !bundle_hashes) { if (unknown && n > 0) *unknown = n; return 0; }
+    if (n <= 0 || !bundle_hashes) { if (unknown && n > 0) *unknown = n; return 0; }
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); if (unknown && n > 0) *unknown = n; return 0; }
     mark = (unsigned char *)calloc((size_t)x->nfiles + 1, 1);
-    if (!mark) return -1;
+    if (!mark) { sh_modserve_read_end(); return -1; }
     for (i = 0; i < n; ++i) {
         int b = ms_bundle_by_hash(x, bundle_hashes[i], 1), k;
         if (b < 0) { missing++; continue; }
@@ -329,6 +335,7 @@ int sh_modserve_plan_bundles(const char *const *bundle_hashes, int n, sh_modserv
     }
     r = ms_plan_from(x, mark, 0, out);
     free(mark);
+    sh_modserve_read_end();
     if (unknown) *unknown = missing;
     return r;
 }
@@ -553,12 +560,16 @@ int sh_modserve_animweb_check(const char *request, const sh_modserve_engine_ops 
 {
     const ms_index *x = NULL;
     const ms_file *f;
+    int r = -1;
     if (!model) return -1;
     *model = NULL;
     if (!ops || !ops->source_registered) return -1;
+    sh_modserve_read_begin();
     f = ms_lookup_file(&x, request);
-    if (!f || !f->is_decl || !f->ptype || _stricmp(f->ptype, "animWeb")) return -1;
-    return ms_animweb_unresolved(x, f, ops, 1, model);
+    if (f && f->is_decl && f->ptype && !_stricmp(f->ptype, "animWeb"))
+        r = ms_animweb_unresolved(x, f, ops, 1, model);
+    sh_modserve_read_end();
+    return r;
 }
 
 static void ms_refuse_file(ms_index *x, ms_file *f)
@@ -612,15 +623,21 @@ static int ms_refusal_notice(const ms_index *x, const ms_file *f)
 int sh_modserve_withdraw(const char *request, const char *type, const char *name, const char *why)
 {
     const ms_index *x = NULL;
-    ms_file *f = (ms_file *)ms_lookup_file(&x, request);
+    ms_file *f;
     const char *bundle;
-    if (!f) return 0;
-    bundle = x->bundles[f->bundle].id;
-    ms_refuse_file((ms_index *)x, f);
-    ms_log("withdrawn: %s '%s' (%s): %s", type ? type : "?", name ? name : request, bundle, why ? why : "");
-    if (!ms_refusal_notice(x, f)) ms_console("%s: %s was not loaded: %s. Fix the file and press Refresh in the Mods tab.",
-               ms_label(&x->bundles[f->bundle]), f->path ? f->path : f->request, why ? why : "the game could not use it");
-    return (int)f->withdrawn;
+    int res = 0;
+    sh_modserve_read_begin();
+    f = (ms_file *)ms_lookup_file(&x, request);
+    if (f) {
+        bundle = x->bundles[f->bundle].id;
+        ms_refuse_file((ms_index *)x, f);
+        ms_log("withdrawn: %s '%s' (%s): %s", type ? type : "?", name ? name : request, bundle, why ? why : "");
+        if (!ms_refusal_notice(x, f)) ms_console("%s: %s was not loaded: %s. Fix the file and press Refresh in the Mods tab.",
+                   ms_label(&x->bundles[f->bundle]), f->path ? f->path : f->request, why ? why : "the game could not use it");
+        res = (int)f->withdrawn;
+    }
+    sh_modserve_read_end();
+    return res;
 }
 
 int sh_modserve_error_names_decl(const char *text, const char *type, const char *name)
@@ -1741,17 +1758,20 @@ static int ms_raise_names(const void *head_slot, const ms_hold *set, size_t ns, 
 
 int sh_modserve_holds_raise(const void *head_slot, sh_modserve_holds *out)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     sh_modserve_holds local;
     ms_hold *set = NULL;
     size_t ns = 0;
-    int ok;
+    int ok = 0;
     if (!out) out = &local;
     memset(out, 0, sizeof *out);
-    if (!x || !head_slot || !x->nfiles) return 0;
-    if (!ms_holds_closure(x, head_slot, &set, &ns, out, NULL)) return 0;
-    ok = ms_raise_names(head_slot, set, ns, out);
+    if (!head_slot) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x && x->nfiles && ms_holds_closure(x, head_slot, &set, &ns, out, NULL))
+        ok = ms_raise_names(head_slot, set, ns, out);
     free(set);
+    sh_modserve_read_end();
     return ok;
 }
 
@@ -1915,9 +1935,12 @@ int sh_modserve_load_left_to_engine(unsigned lifetime, unsigned state, int persi
 
 int sh_modserve_editor_refs(const sh_modserve_plan *plan, sh_modserve_ref_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, calls = 0;
-    if (!plan || !fn || !x) return 0;
+    if (!plan || !fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     for (i = 0; i < plan->count; ++i) {
         const sh_modserve_step *s = &plan->steps[i];
         size_t len = 0;
@@ -1961,19 +1984,23 @@ int sh_modserve_editor_refs(const sh_modserve_plan *plan, sh_modserve_ref_fn fn,
         }
         HeapFree(GetProcessHeap(), 0, text);
     }
+    sh_modserve_read_end();
     return calls;
 }
 
 int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *ops, const char *phase)
 {
-    ms_index *x = g_index;
+    ms_index *x;
     int i, k, ready = 0;
     unsigned char *failed, *stock;
-    if (!plan || !ops || !ops->source_registered || !ops->register_file || !ops->load || !x) return -1;
+    if (!plan || !ops || !ops->source_registered || !ops->register_file || !ops->load) return -1;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return -1; }
     if (!phase) phase = "plan";
     failed = (unsigned char *)calloc((size_t)plan->count + 1, 1);
     stock = (unsigned char *)calloc((size_t)plan->count + 1, 1);
-    if (!failed || !stock) { free(failed); free(stock); return -1; }
+    if (!failed || !stock) { free(failed); free(stock); sh_modserve_read_end(); return -1; }
     /* 1: publish every source, so a parse that names another mod decl finds it. */
     for (i = 0; i < plan->count; ++i) {
         sh_modserve_step *s = &plan->steps[i];
@@ -2150,23 +2177,29 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
             InterlockedExchange((volatile LONG *)&ms_serving_file(x, plan->steps[i].file)->plan_seen, 1);
     free(failed);
     free(stock);
+    sh_modserve_read_end();
     return ready;
 }
 
 int sh_modserve_plan_unvisited(const sh_modserve_plan *plan)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, n = 0;
-    if (!plan || !x) return 0;
-    for (i = 0; i < plan->count; ++i) {
-        const ms_file *f;
-        if (plan->steps[i].file < 0 || plan->steps[i].file >= x->nfiles) continue;
-        f = ms_serving_file(x, plan->steps[i].file);
-        if (InterlockedCompareExchange((volatile LONG *)&f->reg_state, 0, 0) == -1 ||
-            (f->withdrawn && f->withdrawn != 3))
-            continue;   /* failed or withdrawn: no pass parses it again */
-        if (!InterlockedCompareExchange((volatile LONG *)&f->plan_seen, 0, 0)) n++;
+    if (!plan) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x) {
+        for (i = 0; i < plan->count; ++i) {
+            const ms_file *f;
+            if (plan->steps[i].file < 0 || plan->steps[i].file >= x->nfiles) continue;
+            f = ms_serving_file(x, plan->steps[i].file);
+            if (InterlockedCompareExchange((volatile LONG *)&f->reg_state, 0, 0) == -1 ||
+                (f->withdrawn && f->withdrawn != 3))
+                continue;   /* failed or withdrawn: no pass parses it again */
+            if (!InterlockedCompareExchange((volatile LONG *)&f->plan_seen, 0, 0)) n++;
+        }
     }
+    sh_modserve_read_end();
     return n;
 }
 
@@ -2483,10 +2516,11 @@ void ms_req_index(ms_index *x, const ms_index *old)
 
 int sh_modserve_requirements(void)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, k, n = 0, j, dup;
-    if (!x) return 0;
-    for (i = 0; i < x->nbundles; ++i) {
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         if (!ms_req_accepted(b)) continue;
         for (k = 0; k < b->req_ncvars; ++k) {
@@ -2504,17 +2538,21 @@ int sh_modserve_requirements(void)
             n += !dup;
         }
     }
+    sh_modserve_read_end();
     return n;
 }
 
 int sh_modserve_requirements_held(void)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, any;
+    sh_modserve_read_begin();
+    x = g_index;
     AcquireSRWLockShared(&g_req_lock);
     any = g_nheld > 0 || g_nactive > 0;
     ReleaseSRWLockShared(&g_req_lock);
     for (i = 0; !any && x && i < x->nbundles; ++i) any = ms_req_accepted(&x->bundles[i]);
+    sh_modserve_read_end();
     return any;
 }
 
@@ -2558,7 +2596,7 @@ static const char *ms_refusal(int code)
 
 int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *phase, sh_modserve_gates *out)
 {
-    ms_index *x = g_index;
+    ms_index *x;
     sh_modserve_gates r;
     unsigned char *changed = NULL, *queued = NULL, *restoring = NULL, *refused = NULL;
     char **target = NULL;
@@ -2566,6 +2604,8 @@ int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *
     int i, k, result, slots = 0;
     memset(&r, 0, sizeof r);
     if (!phase) phase = "plan";
+    sh_modserve_read_begin();
+    x = g_index;
     AcquireSRWLockExclusive(&g_req_lock);
     for (i = 0; i < g_nheld; ++i) g_held[i].needed = 0;
     /* What the accepted bundles ask, the first in decision order (the open
@@ -2610,6 +2650,7 @@ int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *
     if (!r.needed && !g_nheld && !g_nactive) {
         for (i = 0; x && i < x->nbundles; ++i) if (x->bundles[i].admitted && ms_req_needs(&x->bundles[i])) ms_req_mark_bundle(x, &x->bundles[i]);
         ReleaseSRWLockExclusive(&g_req_lock);
+        sh_modserve_read_end();
         if (out) *out = r;
         return 0;
     }
@@ -2809,6 +2850,7 @@ finish:
     for (i = 0; target && i < slots; ++i) free(target[i]);
     free(target);
     if (out) *out = r;
+    sh_modserve_read_end();
     result = !r.needed ? 0 : r.not_live ? -1 : 1;
     return result;
 }
@@ -2831,28 +2873,33 @@ int sh_modserve_requirements_check(const sh_modserve_gate_ops *ops, const char *
 
 int sh_modserve_plan_block_unmet(sh_modserve_plan *plan, const sh_modserve_gates *gates)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, n = 0;
     (void)gates;
-    if (!plan || !x) return 0;
-    for (i = 0; i < plan->count; ++i) {
-        sh_modserve_step *s = &plan->steps[i];
-        /* The gates of the build that serves the step's path for the open map (ms_scoped), not of the static
-         * winner, which with two builds installed can be the build the map does not use (req_off). */
-        int g = ms_scoped(x, s->file);
-        const ms_bundle *b = ms_gate_of(x, &x->files[g >= 0 ? g : s->file]);
-        /* A step registered while its requirements were live stays ready. A mod whose cvar lost to another mod
-         * the map uses is still served (only its value is not applied), and a mod the map does not declare
-         * registers its rows without its requirements (req_off): nothing of it waits. */
-        if (ms_req_needs(b) && !InterlockedCompareExchange((volatile LONG *)&b->req_lost_to, 0, 0) &&
-            !InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0) &&
-            !InterlockedCompareExchange((volatile LONG *)&b->req_live, 0, 0) && !s->blocked &&
-            ms_serving_file(x, s->file)->reg_state != 1) {
-            s->blocked = b->req_cause && b->req_cause[0] ? b->req_cause : "requirements are not live";
-            plan->blocked++;
-            n++;
+    if (!plan) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x) {
+        for (i = 0; i < plan->count; ++i) {
+            sh_modserve_step *s = &plan->steps[i];
+            /* The gates of the build that serves the step's path for the open map (ms_scoped), not of the static
+             * winner, which with two builds installed can be the build the map does not use (req_off). */
+            int g = ms_scoped(x, s->file);
+            const ms_bundle *b = ms_gate_of(x, &x->files[g >= 0 ? g : s->file]);
+            /* A step registered while its requirements were live stays ready. A mod whose cvar lost to another mod
+             * the map uses is still served (only its value is not applied), and a mod the map does not declare
+             * registers its rows without its requirements (req_off): nothing of it waits. */
+            if (ms_req_needs(b) && !InterlockedCompareExchange((volatile LONG *)&b->req_lost_to, 0, 0) &&
+                !InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0) &&
+                !InterlockedCompareExchange((volatile LONG *)&b->req_live, 0, 0) && !s->blocked &&
+                ms_serving_file(x, s->file)->reg_state != 1) {
+                s->blocked = b->req_cause && b->req_cause[0] ? b->req_cause : "requirements are not live";
+                plan->blocked++;
+                n++;
+            }
         }
     }
+    sh_modserve_read_end();
     return n;
 }
 
@@ -2860,22 +2907,29 @@ int sh_modserve_plan_run_gated(sh_modserve_plan *plan, const sh_modserve_engine_
                                const sh_modserve_gate_ops *gates, const char *phase, sh_modserve_gates *out)
 {
     sh_modserve_gates r;
+    int res;
     if (out) memset(out, 0, sizeof *out);
-    if (!plan || !g_index) return -1;
-    if (!plan->count) return 0;
+    if (!plan) return -1;
+    sh_modserve_read_begin();
+    if (!g_index) { sh_modserve_read_end(); return -1; }
+    if (!plan->count) { sh_modserve_read_end(); return 0; }
     /* Phases 1 and 2 (set, then verify after any drain) finish before the
      * plan's first DeclRegisterFile. */
     sh_modserve_requirements_apply(gates, phase, &r);
     sh_modserve_plan_block_unmet(plan, &r);
     if (out) *out = r;
-    return sh_modserve_plan_run(plan, ops, phase);
+    res = sh_modserve_plan_run(plan, ops, phase);
+    sh_modserve_read_end();
+    return res;
 }
 
 int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, k, lines = 0, any = 0;
     if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
     AcquireSRWLockShared(&g_req_lock);
     for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
@@ -2951,6 +3005,7 @@ int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
     }
     ReleaseSRWLockShared(&g_req_lock);
     if (!any && !lines) { fn(context, "requirements: none (no installed mod sets a cvar or runs a command)"); lines++; }
+    sh_modserve_read_end();
     return lines;
 }
 

@@ -108,6 +108,13 @@ void sh_ms_set_build_listener(sh_ms_build_listener fn);
  * refusal in mods\maps\); takes the store lock. */
 int  sh_ms_assign_salt(const char *folder, const char *from, char salt_out[SH_SALT_LEN + 1], char **cause);
 
+/* Gives an already-salted folder a fresh salt (e.g., on Workshop salt collision with another author): strips its
+ * builder block in memory without modifying mod.json on disk beforehand, rekeys text references and paths from
+ * `old_salt` to the new salt (with from_name=0 so binaries spelling mods/<old_salt>/ are kept and mapped by serving),
+ * stages into "<name>.staging-<pid>", and swaps atomically. Returns 1 with the new salt, -1 with *cause; takes the
+ * store lock. */
+int  sh_ms_resalt_folder(const char *folder, const char *old_salt, char salt_out[SH_SALT_LEN + 1], char **cause);
+
 /* Add to my mods: the folder `staged` (outside the store, its files under `salt`'s namespace) becomes a new
  * mod at mods\<sh_ms_title_segment(name)> (" (2)" when taken) with `modjson` as its descriptor and a new salt:
  * its files move from mods\<salt>\ to the new salt and text references follow, as a copied folder's do

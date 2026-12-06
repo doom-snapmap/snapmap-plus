@@ -120,7 +120,7 @@ func TestMergeSubscriptionIntoAbsentRecord(t *testing.T) {
 func TestMergeSubscriptionKeepsOtherSectionsAndFields(t *testing.T) {
 	in := `{"format":1,"claims":{"a1234567":{"x":[1, 2.50, "\u00e9"]}},"links":{},` +
 		`"subscriptions":{"zzzzzzzz":{"state":"subscribed","name":"Other"},` +
-		`"abcdefgh":{"state":"unsubscribed","active":"v3","previous":"v2","staged":{"v":"v4"},"updates":"manual","paused":true}},` +
+		`"abcdefgh":{"state":"unsubscribed","active":{"seq":3,"unit":"0000000000000000000000000000000000000000000000000000000000000003"},"previous":{"seq":2,"unit":"0000000000000000000000000000000000000000000000000000000000000002"},"staged":{"seq":4,"unit":"0000000000000000000000000000000000000000000000000000000000000004"},"turn_off":1,"listing":"removed","breaking":1,"paused_seq":3,"removed_roots":["a"],"changed_roots":["b"],"updates":"ask","owned":1,"published":{"local":2},"custom":true}},` +
 		`"my-note":3}`
 	out, changed, err := mergeSubscription([]byte(in), "abcdefgh", "Gun", 42)
 	if err != nil || !changed {
@@ -139,8 +139,50 @@ func TestMergeSubscriptionKeepsOtherSectionsAndFields(t *testing.T) {
 	}
 	e := subscriptionEntry(t, out, "abcdefgh")
 	if e["state"] != "subscribed" || e["changed_at"] != float64(42) || e["name"] != "Gun" ||
-		e["active"] != "v3" || e["previous"] != "v2" || e["updates"] != "manual" || e["paused"] != true || e["staged"] == nil {
+		e["updates"] != "ask" || e["owned"] != float64(1) || e["published"] == nil || e["custom"] != true {
 		t.Fatalf("entry = %#v", e)
+	}
+	for _, cleared := range staleResetKeys {
+		if _, present := e[cleared]; present {
+			t.Errorf("stale key %q was not cleared on re-subscribe: %#v", cleared, e)
+		}
+	}
+}
+
+func TestMergeSubscriptionResetsStaleTurnOffAndRemovedListing(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "subscribed_taken_down",
+			in:   `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","name":"Old","turn_off":1,"listing":"removed","active":{"seq":1,"unit":"0000000000000000000000000000000000000000000000000000000000000001"},"updates":"ask"}}}`,
+		},
+		{
+			name: "subscribed_turn_off_only",
+			in:   `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","name":"Old","turn_off":1,"active":{"seq":1,"unit":"0000000000000000000000000000000000000000000000000000000000000001"}}}}`,
+		},
+		{
+			name: "subscribed_listing_removed_only",
+			in:   `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","name":"Old","listing":"removed","paused_seq":2}}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, changed, err := mergeSubscription([]byte(tc.in), "abcdefgh", "Restored", 99)
+			if err != nil || !changed {
+				t.Fatalf("changed=%v err=%v", changed, err)
+			}
+			e := subscriptionEntry(t, out, "abcdefgh")
+			if e["state"] != "subscribed" || e["name"] != "Restored" || e["changed_at"] != float64(99) {
+				t.Fatalf("entry = %#v", e)
+			}
+			for _, cleared := range staleResetKeys {
+				if _, present := e[cleared]; present {
+					t.Errorf("stale key %q was not cleared: %#v", cleared, e)
+				}
+			}
+		})
 	}
 }
 
@@ -375,4 +417,131 @@ func TestURLCommandOwnership(t *testing.T) {
 	if got := installedExePath(); !samePath(got, ours) || !filepath.IsAbs(got) {
 		t.Fatalf("installedExePath = %q", got)
 	}
+}
+
+func TestCmdURLSurfacesErrorsViaDialog(t *testing.T) {
+	var shown []string
+	saved := notifySubscribeError
+	notifySubscribeError = func(text string) { shown = append(shown, text) }
+	t.Cleanup(func() { notifySubscribeError = saved })
+
+	// Invalid link -> dialog receives the error.
+	subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, true)
+	if err := runCommand("url", []string{"snapmapplus://other/abcdefgh"}, false); err == nil {
+		t.Fatal("expected error for invalid link")
+	}
+	if len(shown) != 1 || !strings.Contains(shown[0], "not a Snapmap+ Subscribe link") {
+		t.Fatalf("dialog errors = %q", shown)
+	}
+
+	// Missing mod (404) -> dialog receives the error.
+	shown = nil
+	subscribeScene(t, 404, `{"error":"not found"}`, true)
+	if err := runCommand("url", []string{"snapmapplus://subscribe/abcdefgh"}, false); err == nil {
+		t.Fatal("expected error for 404 mod")
+	}
+	if len(shown) != 1 || !strings.Contains(shown[0], "not on the Workshop") {
+		t.Fatalf("dialog errors = %q", shown)
+	}
+
+	// Corrupt snapmap-plus.json -> dialog receives the error.
+	shown = nil
+	record, _, _ := subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, true)
+	writeF(t, record, "not json")
+	if err := runCommand("url", []string{"snapmapplus://subscribe/abcdefgh"}, false); err == nil {
+		t.Fatal("expected error for corrupt record")
+	}
+	if len(shown) != 1 || !strings.Contains(shown[0], "left as it is") {
+		t.Fatalf("dialog errors = %q", shown)
+	}
+
+	// Successful subscribe and user decline do not show an error dialog.
+	shown = nil
+	subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, true)
+	if err := runCommand("url", []string{"snapmapplus://subscribe/abcdefgh"}, false); err != nil {
+		t.Fatal(err)
+	}
+	subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, false)
+	if err := runCommand("url", []string{"snapmapplus://subscribe/abcdefgh"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(shown) != 0 {
+		t.Fatalf("unexpected error dialogs on success/decline: %q", shown)
+	}
+}
+
+func TestLocalInstallURLHandlerRegistration(t *testing.T) {
+	syntheticProcessGuard(t, false)
+	savedReg := registerURLHandler
+	savedExe := executablePath
+	t.Cleanup(func() {
+		registerURLHandler = savedReg
+		executablePath = savedExe
+	})
+
+	setupLocal := func(t *testing.T) (tmp, doom, dist, data string) {
+		t.Helper()
+		tmp = t.TempDir()
+		doom = filepath.Join(tmp, "DOOM")
+		t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "appdata"))
+		writeF(t, filepath.Join(doom, "DOOMx64vk.exe"), "exe")
+		dist = synthDist(t, tmp, "local")
+		data = filepath.Join(tmp, "appdata", "snapmap-plus")
+		return
+	}
+
+	t.Run("fresh_pc_skips_registration_with_notice", func(t *testing.T) {
+		tmp, doom, dist, _ := setupLocal(t)
+		devExe := filepath.Join(tmp, "dev", "snapmap-plus.exe")
+		writeF(t, devExe, "dev-exe")
+		executablePath = func() (string, error) { return devExe, nil }
+		var registered []string
+		registerURLHandler = func(exe string) error { registered = append(registered, exe); return nil }
+
+		out := allOutput(t, func() {
+			if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
+				t.Fatalf("install: %v", err)
+			}
+		})
+		if len(registered) != 0 {
+			t.Fatalf("--local registered %q on fresh PC", registered)
+		}
+		if !strings.Contains(out, "snapmapplus:// links were not registered") {
+			t.Fatalf("expected skip notice in output:\n%s", out)
+		}
+	})
+
+	t.Run("upgrade_from_pre10_does_not_register_stale_exe", func(t *testing.T) {
+		tmp, doom, dist, data := setupLocal(t)
+		staleExe := filepath.Join(data, selfExeAsset)
+		writeF(t, staleExe, "old pre-1.0 binary")
+		devExe := filepath.Join(tmp, "dev", "snapmap-plus.exe")
+		writeF(t, devExe, "new dev binary")
+		executablePath = func() (string, error) { return devExe, nil }
+		var registered []string
+		registerURLHandler = func(exe string) error { registered = append(registered, exe); return nil }
+
+		if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		if len(registered) != 0 {
+			t.Fatalf("--local registered stale exe %q", registered)
+		}
+	})
+
+	t.Run("running_from_installed_copy_registers_it", func(t *testing.T) {
+		_, doom, dist, data := setupLocal(t)
+		installedExe := filepath.Join(data, selfExeAsset)
+		writeF(t, installedExe, "installed binary")
+		executablePath = func() (string, error) { return installedExe, nil }
+		var registered []string
+		registerURLHandler = func(exe string) error { registered = append(registered, exe); return nil }
+
+		if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		if len(registered) != 1 || !samePath(registered[0], installedExe) {
+			t.Fatalf("registered = %q, want %q", registered, installedExe)
+		}
+	})
 }

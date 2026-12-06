@@ -299,14 +299,15 @@ static int archive_reply(SOCKET s, int rel, const char *want)
 }
 
 static int g_browse_gets, g_detail_gets, g_media_posts, g_media_fail;
+static int g_account_forbid, g_sync_delay_ms;
 static size_t g_media_len;
-static char g_browse_path[256], g_media_ct[128];
+static char g_browse_path[256], g_media_ct[128], g_release_body[2048], g_live_progress[512];
 
 static int srv_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
 {
     char out[4096];
-    (void)len;
     if (!strcmp(method, "POST") && !strcmp(path, "/workshop/heads")) {
+        if (g_sync_delay_ms > 0) Sleep((DWORD)g_sync_delay_ms);
         g_heads_requests++;
         /* public: the client sends no key for heads */
         if (strstr(g_stub.head, "X-Publisher-Signature: ")) { stub_json(s, 400, "{\"error\":\"signed heads\"}"); return 1; }
@@ -359,8 +360,10 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
         return 1;
     }
     if (!strcmp(path, "/account/subscriptions")) {
-        if (!strcmp(method, "GET")) stub_json(s, 200, g_account);
-        else { strncpy_s(g_account_post, sizeof g_account_post, body, _TRUNCATE); stub_json(s, 200, "{\"merged\":1}"); }
+        if (!strcmp(method, "GET")) {
+            if (g_account_forbid) stub_json(s, 403, "{\"error\":\"link_required\"}");
+            else stub_json(s, 200, g_account);
+        } else { strncpy_s(g_account_post, sizeof g_account_post, body, _TRUNCATE); stub_json(s, 200, "{\"merged\":1}"); }
         return 1;
     }
     if (!strcmp(method, "GET") && !strncmp(path, "/workshop/mods?", 15)) {
@@ -412,6 +415,20 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
     if (!strcmp(method, "POST") && !strncmp(path, "/workshop/mods/", 15) && strstr(path, "/releases")) {
         g_release_posts++;
         strncpy_s(g_release_salt, sizeof g_release_salt, path + 15, 8);
+        {
+            size_t cp = len < sizeof g_release_body - 1 ? len : sizeof g_release_body - 1;
+            memcpy(g_release_body, body, cp);
+            g_release_body[cp] = 0;
+        }
+        /* Probe live publishProgress from another thread while publish is in flight. */
+        {
+            char *pmsg = NULL, *pmem = NULL;
+            int pch = 0;
+            if (sh_ws_ui(SH_WS_UI_READ, "publishProgress", &pmsg, &pmem, &pch) == 1 && pmem)
+                strncpy_s(g_live_progress, sizeof g_live_progress, pmem, _TRUNCATE);
+            free(pmsg);
+            free(pmem);
+        }
         if (g_collide) { g_collide = 0; stub_json(s, 409, "{\"error\":\"This salt belongs to another author.\"}"); return 1; }
         if (g_unlinked) { stub_json(s, 403, "{\"error\":\"link_required\"}"); return 1; }
         if (g_quota_scope) {
@@ -1135,8 +1152,25 @@ static void test_copies(void)
     if (why) { fprintf(stderr, "copy: %s\n", why); free(why); why = NULL; }
     CHECK(name && !strcmp(name, "Crates (my copy)"));
     if (name) {
-        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\%s\\mod.json", g_mods, name);
+        sh_mb_bundle cb;
+        char cdir[MAX_PATH * 2], cfile[MAX_PATH * 2];
+        BY_HANDLE_FILE_INFORMATION fi;
+        HANDLE hf;
+        DWORD attrs;
+        _snprintf_s(cdir, sizeof cdir, _TRUNCATE, "%s\\%s", g_mods, name);
+        _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\mod.json", cdir);
         CHECK(mt_exists(p));
+        /* #103 #5: copied mod folder is built immediately so it serves without manual Refresh */
+        memset(&cb, 0, sizeof cb);
+        CHECK(sh_mb_load_folder(cdir, &cb) && !cb.errors);
+        sh_mb_free(&cb);
+        /* #103 #1: copied files are independent writable copies (NOT hardlinked to cache\content\files\) */
+        _snprintf_s(cfile, sizeof cfile, _TRUNCATE, "%s\\entities\\crate.decl", cdir);
+        attrs = GetFileAttributesA(cfile);
+        CHECK(attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_READONLY));
+        hf = CreateFileA(cfile, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(hf != INVALID_HANDLE_VALUE && GetFileInformationByHandle(hf, &fi) && fi.nNumberOfLinks == 1);
+        if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
     }
     free(name); name = NULL;
     /* not the author's computer: refused */
@@ -1296,6 +1330,164 @@ static void test_media_and_detail(void)
     free(members); members = NULL;
 }
 
+static void test_regressions_and_progress(void)
+{
+    char *msg = NULL, *mem = NULL, *why = NULL, *t = NULL;
+    int changed = 0;
+    sh_ws_sync_stats st;
+    printf("-- regressions: publishProgress, sync verb, multiline notes, g_sync_again, rollback, cross-PC unsub, ask=0, recheck\n");
+
+    /* 1. publishProgress when idle reports active:false with exact schema */
+    CHECK(ui(SH_WS_UI_READ, "publishProgress", &msg, &mem, &changed) == 1 && !changed);
+    CHECK(msg && msg[0] == 0 && mem && strstr(mem, "\"progress\":{\"active\":false") &&
+          strstr(mem, "\"doneBytes\":0") && strstr(mem, "\"totalBytes\":0") &&
+          strstr(mem, "\"doneFiles\":0") && strstr(mem, "\"totalFiles\":0") &&
+          strstr(mem, "\"mediaDone\":0") && strstr(mem, "\"mediaTotal\":0"));
+    free(msg); free(mem); msg = mem = NULL;
+
+    /* 2. Multiline release notes unescape \\n, \\t, \\\\ while leaving paths untouched + live publishProgress active:true */
+    g_release_body[0] = 0;
+    g_live_progress[0] = 0;
+    CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\tv1.5\tLine 1\\n\\tLine 2\\\\end", &msg, &mem, &changed) == 1);
+    CHECK(strstr(g_release_body, "\"notes\":\"Line 1\\u000a\\u0009Line 2\\\\end\"") != NULL);
+    CHECK(strstr(g_live_progress, "\"active\":true") && strstr(g_live_progress, "\"stage\":\"finalizing\"") &&
+          strstr(g_live_progress, "\"label\":\"v1.5\""));
+    free(msg); free(mem); msg = mem = NULL;
+    /* After publish returns, publishProgress is unconditionally inactive */
+    CHECK(ui(SH_WS_UI_READ, "publishProgress", &msg, &mem, &changed) == 1 && mem && strstr(mem, "\"active\":false"));
+    free(msg); free(mem); msg = mem = NULL;
+
+    /* 3. publishProgress also resets to active:false on publish failure */
+    CHECK(ui(SH_WS_UI_CHANGE, "publish\tNoSuchFolder\tV0\tNotes", &msg, &mem, &changed) == 0);
+    free(msg); free(mem); msg = mem = NULL;
+    CHECK(ui(SH_WS_UI_READ, "publishProgress", &msg, &mem, &changed) == 1 && mem && strstr(mem, "\"active\":false"));
+    free(msg); free(mem); msg = mem = NULL;
+
+    /* 4. Manual "sync" verb triggers background sync and returns exact message + syncing:true */
+    CHECK(ui(SH_WS_UI_READ, "sync", &msg, &mem, &changed) == 1 && !changed);
+    CHECK(msg && !strcmp(msg, "Checking the Workshop for updates.") && mem && !strcmp(mem, ",\"syncing\":true"));
+    free(msg); free(mem); msg = mem = NULL;
+    CHECK(modnet_bg_wait(10000));
+
+    /* 5. g_sync_again: calling sh_ws_sync_start while a sync is already running queues a follow-up sync */
+    CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
+    g_head = 0;
+    g_sync_delay_ms = 120;
+    g_heads_requests = 0;
+    CHECK(sh_ws_sync_start() == 1);
+    Sleep(20);
+    CHECK(sh_ws_sync_start() == 0); /* in flight -> sets g_sync_again */
+    CHECK(modnet_bg_wait(15000));
+    g_sync_delay_ms = 0;
+    CHECK(g_heads_requests >= 2);
+    CHECK(sh_ws_boot() >= 0 && load() && g_sub.active.seq == 1);
+
+    /* 6. sh_ws_set_ask(id, 0) sets g_sync_done so sh_ws_poll promotes an already-staged release immediately */
+    CHECK(sh_ws_set_ask(SALT, 1) == 1);
+    g_head = 1;
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(load() && g_sub.active.seq == 1 && g_sub.staged.seq == 2 && g_sub.ask);
+    g_where = SH_WS_SAFE_MENU;
+    CHECK(sh_ws_poll() == 0 && load() && g_sub.active.seq == 1);
+    CHECK(sh_ws_set_ask(SALT, 0) == 1);
+    CHECK(sh_ws_poll() == 1 && load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && !g_sub.staged.seq);
+
+    /* 7. sh_ws_roll_back: (a) does not lock out newer staged release; (b) rolling forward clears paused_seq */
+    g_head = 2; /* release 3 (breaking against Warehouse) */
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 &&
+          g_sub.staged.seq == 3);
+    CHECK(sh_ws_roll_back(SALT, &why) == 1 && !why);
+    /* paused_seq must be 2 (old active), NOT 3 (staged/head), so release 3 is NOT permanently locked out */
+    CHECK(load() && g_sub.active.seq == 1 && g_sub.previous.seq == 2 && g_sub.paused_seq == 2);
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.staged.seq == 3);
+    /* Rolling forward back to 2 clears paused_seq */
+    CHECK(sh_ws_roll_back(SALT, &why) == 1 && !why);
+    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && g_sub.paused_seq == 0);
+
+    /* 8. Cross-PC unsubscribe: boot clears turn_off without false takedown notice, and re-subscribe works cleanly */
+    g_now += 5000;
+    _snprintf_s(g_account, sizeof g_account, _TRUNCATE,
+                "{\"subscriptions\":[{\"mod\":\"" SALT "\",\"state\":\"unsubscribed\",\"changed_at\":%lld}]}", g_now + 100);
+    CHECK(sync_now(&st) == MODNET_OK && st.merged_in == 1);
+    CHECK(load() && !g_sub.subscribed && g_sub.turn_off && g_sub.active.seq == 2);
+    t = notices(); free(t);
+    CHECK(sh_ws_boot() == 1);
+    CHECK(load() && !g_sub.subscribed && !g_sub.turn_off && !g_sub.active.seq);
+    t = notices();
+    CHECK(!t || !strstr(t, "removed from the Workshop"));
+    free(t);
+    g_now += 5000;
+    strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
+    CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
+    g_head = 0;
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1 && load() && g_sub.staged.seq == 1 && !g_sub.turn_off);
+
+    /* 9. Post-key-restore workshop.recheck updates sh_ws_linked() on sh_ws_sync() */
+    sh_mb_record_lock(g_mods);
+    CHECK(sh_mb_record_put(g_mods, SH_WS_ACCOUNT, "{\"linked\":false,\"recheck\":true}"));
+    sh_mb_record_unlock();
+    CHECK(!sh_ws_linked());
+    g_account_forbid = 0;
+    CHECK(sync_now(&st) == MODNET_OK && st.linked && sh_ws_linked());
+    sh_mb_record_lock(g_mods);
+    CHECK(sh_mb_record_put(g_mods, SH_WS_ACCOUNT, "{\"linked\":true,\"recheck\":true}"));
+    sh_mb_record_unlock();
+    g_account_forbid = 1;
+    CHECK(sync_now(&st) == MODNET_OK && !sh_ws_linked());
+    g_account_forbid = 0;
+
+    /* 10. Resalting a colliding mod with a binary spelling mods/<old_salt>/ succeeds via sh_ms_resalt_folder (from_name=0) */
+    {
+        char bfolder[MAX_PATH * 2], bpath[MAX_PATH * 2];
+        const char *bsalt = "binsalt1";
+        sh_mb_bundle bb;
+        sh_ws_publish_result bres;
+        unsigned char bin[64];
+        memset(bin, 0, sizeof bin);
+        memcpy(bin + 4, "mods/binsalt1/box_mat", 21);
+        _snprintf_s(bfolder, sizeof bfolder, _TRUNCATE, "%s\\BinMod", g_mods);
+        add_object(bfolder, bsalt, "box", NULL);
+        _snprintf_s(bpath, sizeof bpath, _TRUNCATE, "%s\\meshes\\box.bmodel", bfolder);
+        write_raw(bpath, bin, sizeof bin, sizeof bin);
+        write_modjson(bfolder, bsalt, "BinMod", NULL);
+        memset(&bb, 0, sizeof bb);
+        CHECK(sh_mb_build(bfolder, bsalt, &g_game, &bb) && !bb.errors && sh_mb_write(&bb, bfolder, NULL));
+        sh_mb_free(&bb);
+        g_collide = 1;
+        g_release_posts = 0;
+        CHECK(sh_ws_publish(bfolder, "B1", "Binary resalt", NULL, &bres, &why) == 1);
+        if (why) { fprintf(stderr, "bin publish: %s\n", why); free(why); why = NULL; }
+        CHECK(g_release_posts == 2 && bres.resalted && strcmp(bres.id, bsalt) != 0);
+    }
+
+    /* 11. Open unsaved map + case-insensitive root match in sh_ws_maps_placing */
+    {
+        sh_modmanifest_row orow;
+        sh_ws_impacts oim;
+        const char *uroots[] = { "ENTITIES/CRATE" };
+        CHECK(sh_ws_boot() >= 0);
+        memset(&orow, 0, sizeof orow);
+        strcpy_s(orow.salt, sizeof orow.salt, SALT);
+        strcpy_s(orow.build, sizeof orow.build, SH_MODMANIFEST_LOCAL_BUILD);
+        CHECK(sh_modmanifest_row_add_name(&orow, "mods/" SALT "/crate"));
+        sh_modmanifest_reset();
+        CHECK(sh_modmanifest_current_add_row(&orow) == 1);
+        sh_modmanifest_row_free(&orow);
+        CHECK(sh_ws_maps_placing(SALT, uroots, 1, uroots, 1, &oim) >= 1);
+        {
+            size_t mi;
+            int saw_open = 0;
+            for (mi = 0; mi < oim.count; mi++)
+                if (!strcmp(oim.maps[mi].map, "Current open map") && oim.maps[mi].removed) saw_open = 1;
+            CHECK(saw_open);
+        }
+        sh_ws_impacts_free(&oim);
+        sh_modmanifest_reset();
+    }
+
+    CHECK(sh_ws_unsubscribe(SALT) >= 0);
+}
+
 int main(void)
 {
     char url[64], cache[MAX_PATH * 2], saved[MAX_PATH * 2], played[MAX_PATH * 2];
@@ -1361,6 +1553,7 @@ int main(void)
     test_publish();
     test_media_and_detail();
     test_outside_subscription();
+    test_regressions_and_progress();
 
     g_stub.route = NULL;
     modnet_bg_cancel();

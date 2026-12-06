@@ -8,9 +8,13 @@ import "os"
 
 func lockStore(string) (func(), error) { return func() {}, nil }
 
+func readFileWithSharingRetry(path string) ([]byte, error) { return os.ReadFile(path) }
+
 func replaceFileWriteThrough(src, dst string) error { return os.Rename(src, dst) }
 
 func showSubscribeDialog(string) bool { return false }
+
+func showSubscribeErrorDialog(string) {}
 
 func registerURLHandlerAt(string, string) error { return nil }
 

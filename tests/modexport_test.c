@@ -1213,6 +1213,39 @@ int main(int argc, char **argv)
         use_root(p_root);
     }
 
+    printf("-- modpin #108 #14: re-pinning an unavailable rule clears row->missing/unavailable\n");
+    {
+        sh_modmanifest_row pr;
+        sh_modpin_row_result res = {0};
+        const char *roots[1] = { "entities/crate" };
+        char uhash[SH_MOD_HASH_CHARS + 1];
+        const char *units[1] = { uhash };
+        sh_modmanifest_list list = {0};
+        use_root(a_root);
+        g_nserve = 2;
+        CHECK(sh_modmanifest_read(map, strlen(map), &list, NULL) >= 1);
+        /* Pin crate once to get a valid unit hash, then simulate a pinned row whose "map" rule was unavailable. */
+        pr = list.rows[0];
+        memset(&list.rows[0], 0, sizeof list.rows[0]);
+        sh_modmanifest_list_free(&list);
+        CHECK(sh_modpin_row(&pr, NULL, 0, NULL, &res) == SH_MODPIN_PINNED);
+        free(res.why); memset(&res, 0, sizeof res);
+        CHECK(pr.unit_count >= 1);
+        strcpy_s(uhash, sizeof uhash, pr.units[0]);
+        sh_modmanifest_row_free(&pr);
+        memset(&pr, 0, sizeof pr);
+        strcpy_s(pr.salt, sizeof pr.salt, SA);
+        CHECK(sh_modmanifest_row_set_name(&pr, "Crates") &&
+              sh_modmanifest_row_add_missing(&pr, "map") &&
+              sh_modmanifest_row_pin(&pr, roots, units, 1));
+        CHECK(pr.unavailable == 1 && pr.missing_count == 1 && pr.uses_map == 1);
+        CHECK(sh_modpin_row(&pr, NULL, 0, NULL, &res) == SH_MODPIN_PINNED);
+        free(res.why);
+        /* "map" is now pinned in units[], removed from missing[], and unavailable cleared! */
+        CHECK(pr.unavailable == 0 && pr.missing_count == 0 && pr.unit_count == 2);
+        sh_modmanifest_row_free(&pr);
+    }
+
     free(z1);
     free(map);
     sh_cache_set_mods_root(NULL);

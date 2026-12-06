@@ -687,7 +687,12 @@ int sh_modscope_apply_current(const char *phase)
     if (!sh_modserve_scope_enabled()) return 0;
     memset(&cur, 0, sizeof cur);
     if (sh_modmanifest_current(&cur) > 0) {
-        sh_modmanifest_content_for(NULL, 0, &cur);
+        const sh_modscope_engine *e = sh_modscope_engine_get();
+        char *map = NULL;
+        size_t map_len = 0;
+        int have_map = e->map_json && e->map_json(&map, &map_len) > 0;
+        sh_modmanifest_content_for(have_map ? map : NULL, have_map ? map_len : 0, &cur);
+        if (map) HeapFree(GetProcessHeap(), 0, map);
         (void)ms_listing_set(&cur, NULL, 0, 1);
     }
     sh_modmanifest_list_free(&cur);
@@ -865,7 +870,8 @@ int sh_modscope_launch_refused(const char *why)
         sh_modmanifest_current_close();
         ms_settings_close();
         InterlockedExchange(&g_scope_editor, 0);
-        changed = sh_modserve_scope_set(NULL, 0, 0);
+        changed = ms_listing_set(NULL, NULL, 0, 0);
+        if (changed < 0) changed = 0;
         ms_scope_log("scope: %s was refused; nothing was launched, so nothing is declared", at);
     }
     if (changed || moved) (void)sh_modscope_apply("launch refused");
@@ -914,17 +920,21 @@ static void ms_scope_tick(int editor_map)
             InterlockedIncrement(&g_gen);
             sh_modmanifest_current_close();
             ms_settings_close();
-            if (sh_modserve_scope_set(NULL, 0, 0)) {
+            if (ms_listing_set(NULL, NULL, 0, 0) > 0) {
                 ms_scope_log("scope: the editor left the map; its mods' rows, shadows and requirements are withdrawn");
                 (void)sh_modscope_apply("map exit");
             }
         } else if (ms_launch_idle()) {
             /* ENDED: the launched Play began, the game was busy with it, then idle, so that Play is over. An idle poll
              * before it ran (the gap between the gate and the level load) does not end it. */
+            int cleared, moved;
             InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
             sh_modmanifest_current_close();
             ms_settings_close();
-            if (sh_modserve_scope_set(NULL, 0, 0)) {
+            cleared = ms_listing_set(NULL, NULL, 0, 0) > 0;
+            moved = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR &&
+                    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0;
+            if (cleared || moved) {
                 ms_scope_log("scope: the launched map's Play is over; nothing is declared at the hub");
                 (void)sh_modscope_apply("hub");
             }

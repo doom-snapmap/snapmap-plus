@@ -79,7 +79,7 @@ func swapPair(files []stagedFile) error {
 		f.staged = ""
 	}
 	for _, f := range files {
-		if f.aside != "" && os.Remove(f.aside) != nil {
+		if f.aside != "" && removeFile(f.aside) != nil {
 			ui.Warn("couldn't remove the replaced copy of %s at %s; delete it once DOOM is closed", f.rel, f.aside)
 		}
 	}
@@ -92,7 +92,7 @@ func rollbackPair(done []stagedFile, cause error) error {
 	for i := len(done) - 1; i >= 0; i-- {
 		f := done[i]
 		if f.staged == "" {
-			os.Remove(f.target)
+			removeFile(f.target)
 		}
 		if f.aside != "" {
 			if err := os.Rename(f.aside, f.target); err != nil {
@@ -107,7 +107,7 @@ func rollbackPair(done []stagedFile, cause error) error {
 func discardStaged(files []stagedFile) {
 	for _, f := range files {
 		if f.staged != "" {
-			os.Remove(f.staged)
+			removeFile(f.staged)
 		}
 	}
 }

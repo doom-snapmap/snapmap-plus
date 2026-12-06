@@ -74,6 +74,9 @@ static struct {
     int send_units;              /* the claim read names the set (else only its digest) */
     /* the next `n` claims or releases answer `status` */
     int claim_fail, claim_fail_n, release_fail, release_fail_n;
+    int bump_on_conflict;        /* >0: advance stored rev with U3 on 409 stale to force a second merge */
+    int missing_409;             /* >0: 409 missing unit + report missing on /mods/units */
+    int empty_claims;            /* count of claims sent with empty units:[] */
     int claims, releases, reads, others;
 } S;
 
@@ -119,7 +122,8 @@ static int s_route(SOCKET s, const char *method, const char *path, const char *b
         const mpj *u = root ? mpj_get(root, "units") : NULL;
         size_t o = (size_t)_snprintf_s(out, sizeof out, _TRUNCATE, "{");
         for (int i = 0; u && u->type == MPJ_ARR && i < u->n; i++)
-            o += (size_t)_snprintf_s(out + o, sizeof out - o, _TRUNCATE, "%s\"%s\":\"held\"", i ? "," : "", u->items[i]->text);
+            o += (size_t)_snprintf_s(out + o, sizeof out - o, _TRUNCATE, "%s\"%s\":\"%s\"", i ? "," : "",
+                                     u->items[i]->text, S.missing_409 ? "missing" : "held");
         _snprintf_s(out + o, sizeof out - o, _TRUNCATE, "}");
         stub_json(s, 200, out);
         S.others++;
@@ -127,10 +131,17 @@ static int s_route(SOCKET s, const char *method, const char *path, const char *b
         const mpj *ref = mpj_get(root, "ref"), *rev = mpj_get(root, "rev"), *u = mpj_get(root, "units");
         s_claim *c = ref ? s_find(ref->text) : NULL;
         S.claims++;
+        if (u && u->type == MPJ_ARR && u->n == 0) S.empty_claims++;
         if (S.claim_fail_n > 0) { S.claim_fail_n--; s_fail(s, S.claim_fail); }
+        else if (S.missing_409) stub_json(s, 409, "{\"error\":\"missing unit\"}");
         else if (!ref || !rev) stub_json(s, 400, "{\"error\":\"bad claim\"}");
         else if (c && mpj_int(rev) != c->rev + 1) {
             _snprintf_s(out, sizeof out, _TRUNCATE, "{\"error\":\"stale\",\"rev\":%lld}", c->rev);
+            if (S.bump_on_conflict > 0) {
+                S.bump_on_conflict--;
+                c->rev++;
+                if (c->n < S_UNITS && !s_has(c, U3)) strcpy_s(c->units[c->n++], MODNET_HASH_HEX + 1, U3);
+            }
             stub_json(s, 409, out);
         } else {
             if (!c) c = s_put(ref->text, 0, 0, NULL, NULL);
@@ -630,6 +641,46 @@ int main(void)
         /* a provisional claim settled meanwhile: nothing to do */
         CHECK(modclaim_abandon(ref, NULL, &why) == MODNET_OK);
         CHECK(modclaim_reconcile(ref, items, 1, 1, g_now + 8 * DAY, NULL, &rs, &why) == MODNET_OK && !rs.listed);
+        free(why); why = NULL;
+    }
+
+    printf("-- double stale 409 merge without UAF, empty-units guard, and promoted provisional isolation\n");
+    {
+        modclaim_launch_stats st;
+        modclaim_reconcile_stats rs;
+        char ref[MODCLAIM_PROVISIONAL_CAP];
+        const char *items[2];
+        /* (1) Two consecutive 409 stale conflicts during merge=1 claim: value-copies hashes and retains all 3 units */
+        fresh();
+        s_put("item50", 2, 1, U2, NULL);
+        S.bump_on_conflict = 1;
+        CHECK(modclaim_queue("item50", ONE, 1));
+        CHECK(modclaim_launch(NULL, &st) == MODNET_OK && st.settled == 1);
+        CHECK(s_find("item50") && s_find("item50")->rev == 4 && s_has(s_find("item50"), U1) &&
+              s_has(s_find("item50"), U2) && s_has(s_find("item50"), U3));
+        /* (2) When all units are absent locally and missing at the store, never send an empty "units":[] claim */
+        fresh();
+        S.missing_409 = 1;
+        CHECK(modclaim_claim("item51", ONE, 1, NULL, NULL, NULL, &why) == MODNET_E_CONFLICT);
+        CHECK(S.empty_claims == 0 && why && why[0]);
+        S.missing_409 = 0;
+        free(why); why = NULL;
+        /* (3) Promoted provisional whose item is still queued: launch does not trigger reconcile,
+         * and reconcile never attaches its units to another item in the same cloud slot. */
+        fresh();
+        protect(ref, "C20");
+        CHECK(modclaim_promote(ref, "item52", BOTH, 2));
+        CHECK(modclaim_queue_failed("item52", BOTH, 2, MODNET_E_QUOTA));
+        CHECK(modclaim_launch(NULL, &st) == MODNET_OK && st.provisional == 0 && st.deferred == 1);
+        s_put("item51_other", 1, 1, U3, NULL);
+        items[0] = "item51_other";
+        items[1] = "item52";
+        CHECK(modclaim_reconcile(ref, items, 2, 1, g_now + 8 * DAY, NULL, &rs, &why) == MODNET_OK);
+        CHECK(rs.listed == 1 && rs.unaccounted == 1 && rs.held && !rs.released);
+        CHECK(s_find("item51_other")->n == 1 && !s_has(s_find("item51_other"), U1));
+        /* Queuing a release over a queued claim carrying a provisional converts the provisional to release. */
+        CHECK(modclaim_queue("item52", NULL, 0));
+        CHECK(str_is(MODCLAIM_PENDING_SECTION, ref, "do", "release"));
         free(why); why = NULL;
     }
 

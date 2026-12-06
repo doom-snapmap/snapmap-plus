@@ -19,6 +19,7 @@
 #include "grid_room.h"
 #include "modcache.h"
 #include "mp_json.h"
+#include "decl_tree.h"
 #include "modkey.h"
 #include "saved_map_fixture.h"
 #include "mod_test_util.h"
@@ -2529,6 +2530,291 @@ static void test_view_only(const char *top)
     sh_mb_free(&b);
 }
 
+static void test_audit_regressions(const char *top)
+{
+    char root[MAX_PATH * 2], mods[MAX_PATH * 2], nested[MAX_PATH * 2], dup1[MAX_PATH * 2], dup2[MAX_PATH * 2];
+    char path[MAX_PATH * 3], why_buf[256];
+    sh_mb_bundle b1, b2;
+    sh_unit u;
+
+    printf("-- audit #109/#108/#103/#102 regressions\n");
+
+    /* 1. #109 Part I: Stand-in decl safety across hazardous stock bases. */
+    {
+        static const struct { const char *cls; int er, vr; } cases[] = {
+            { "idInteractable_Obstacle_SnapDoor", 0, 0 },
+            { "idInteractable_WorldCache", 0, 0 },
+            { "idInteractable_EliteGuard_Coop", 0, 0 },
+            { "idInteractable", 1, 4 },
+            { "idFuncRotate", 0, 0 },
+            { "idSnapMapGameEntity_ComboStart", 0, 0 },
+            { "idDynamicStampEntity_Coop", 0, 0 },
+            { "idSnapMapGameEntity_WorldText", 0, 0 },
+            { "idSnapMapGameEntity_Spawner_Ammo", 0, 0 },
+            { "idAnimated_AnimWeb_Coop", 0, 0 },
+        };
+        size_t i;
+        for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            char *row = sh_cache_standin_row_text("entities/test_standin", cases[i].cls, cases[i].er, cases[i].vr);
+            sh_dt *dt = row ? sh_dt_parse(row, strlen(row), why_buf, sizeof why_buf) : NULL;
+            CHECK(row != NULL && dt != NULL);
+            if (row) {
+                CHECK(strstr(row, "isSWFObject = false;") != NULL);
+                CHECK(strstr(row, "isPhysicsObject = false;") != NULL);
+                CHECK(strstr(row, "isPlayer = false;") != NULL);
+                CHECK(strstr(row, "isDecal = false;") != NULL);
+                CHECK(strstr(row, "isWorldText = false;") != NULL);
+                CHECK(strstr(row, "isLaser = false;") != NULL);
+                CHECK(strstr(row, "isLight = false;") != NULL);
+                CHECK(strstr(row, "isParticle = false;") != NULL);
+                CHECK(strstr(row, "isFx = false;") != NULL);
+                CHECK(strstr(row, "isLaunchPad = false;") != NULL);
+                CHECK(strstr(row, "alwaysBillboard = false;") != NULL);
+                CHECK(strstr(row, "renderModelName = \"\";") != NULL);
+                CHECK(strstr(row, "interactRenderModel = \"\";") != NULL);
+                CHECK(strstr(row, "renderModelAttachments = {") != NULL);
+                CHECK(strstr(row, "fxInfo = {") != NULL && strstr(row, "fxDecl = NULL;") != NULL);
+                CHECK(strstr(row, "propertySheets = {") != NULL);
+                CHECK(strstr(row, "animWebDecl = NULL;") != NULL);
+                CHECK(strstr(row, "idleEvent = {") != NULL);
+                CHECK(strstr(row, "hoveredEvent = {") != NULL);
+                CHECK(strstr(row, "selectedEvent = {") != NULL);
+                CHECK(strstr(row, "placedEvent = {") != NULL);
+                CHECK(strstr(row, "inspectedEvent = {") != NULL);
+            }
+            if (dt) {
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/propertySheets"), "num") != NULL);
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/eventInfo/idleEvent/animInfo"), "animHandle") != NULL);
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/eventInfo/hoveredEvent/animInfo"), "animHandle") != NULL);
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/eventInfo/selectedEvent/animInfo"), "animHandle") != NULL);
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/eventInfo/placedEvent/animInfo"), "animHandle") != NULL);
+                CHECK(sh_dt_child(sh_dt_at(sh_dt_root(dt), "edit/eventInfo/inspectedEvent/animInfo"), "animHandle") != NULL);
+                sh_dt_free(dt);
+            }
+            free(row);
+        }
+    }
+
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\audit-reg", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\mods", root);
+    CreateDirectoryA(root, NULL);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_set_local(NULL, NULL);
+
+    /* 2. #102 #3 & #108 #15: recursive local mod discovery under organizing subfolders + duplicate SHA scan. */
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Enemies", mods);
+    CreateDirectoryA(path, NULL);
+    _snprintf_s(nested, sizeof nested, _TRUNCATE, "%s\\Enemies\\NestedMod", mods);
+    CreateDirectoryA(nested, NULL);
+    mt_write(nested, "mod.json", "{\"name\":\"Nested\",\"snapmap-plus\":{\"format\":2,\"salt\":\"nest1234\"}}");
+    mt_write(nested, "entities\\imp.decl", "{\n\tinherit = \"snapmaps/unknown\";\n}\n");
+    memset(&b1, 0, sizeof b1);
+    CHECK(sh_mb_build(nested, "nest1234", &g_game, &b1) && !b1.errors && sh_mb_write(&b1, nested, NULL));
+
+    /* Two folders with an identical file SHA: modify copy 1 on disk; lookup must still find copy 2. */
+    _snprintf_s(dup1, sizeof dup1, _TRUNCATE, "%s\\DupA", mods);
+    _snprintf_s(dup2, sizeof dup2, _TRUNCATE, "%s\\DupB", mods);
+    CreateDirectoryA(dup1, NULL);
+    CreateDirectoryA(dup2, NULL);
+    mt_write(dup1, "mod.json", "{\"name\":\"DupA\",\"snapmap-plus\":{\"format\":2,\"salt\":\"dupa1234\"}}");
+    mt_write(dup2, "mod.json", "{\"name\":\"DupB\",\"snapmap-plus\":{\"format\":2,\"salt\":\"dupb1234\"}}");
+    mt_write(dup1, "entities\\shared.decl", "{\n\tinherit = \"snapmaps/unknown\";\n\t// dup\n}\n");
+    mt_write(dup2, "entities\\shared.decl", "{\n\tinherit = \"snapmaps/unknown\";\n\t// dup\n}\n");
+    memset(&b2, 0, sizeof b2);
+    CHECK(sh_mb_build(dup1, "dupa1234", &g_game, &b2) && !b2.errors && sh_mb_write(&b2, dup1, NULL));
+    sh_mb_free(&b2);
+    memset(&b2, 0, sizeof b2);
+    CHECK(sh_mb_build(dup2, "dupb1234", &g_game, &b2) && !b2.errors && sh_mb_write(&b2, dup2, NULL));
+
+    sh_cache_local_changed();
+    /* Nested mod file found by sh_cache_file_source */
+    {
+        size_t i;
+        const sh_mb_file *nf = NULL, *df = NULL;
+        char *found;
+        for (i = 0; i < b1.file_count && !nf; i++) if (b1.files[i].path && !strcmp(b1.files[i].path, "entities/imp.decl")) nf = &b1.files[i];
+        CHECK(nf != NULL);
+        found = nf ? sh_cache_file_source(nf->blob, nf->size) : NULL;
+        CHECK(found != NULL && strstr(found, "NestedMod") != NULL);
+        free(found);
+
+        for (i = 0; i < b2.file_count && !df; i++) if (b2.files[i].path && !strcmp(b2.files[i].path, "entities/shared.decl")) df = &b2.files[i];
+        CHECK(df != NULL);
+        /* Corrupt DupA's copy on disk without rebuilding; DupB's copy must still be returned. */
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\shared.decl", dup1);
+        write_file(path, "tampered", 8);
+        found = df ? sh_cache_file_source(df->blob, df->size) : NULL;
+        CHECK(found != NULL && strstr(found, "DupB") != NULL);
+        free(found);
+    }
+
+    /* 3. #103 #3: wrong-size & same-size corrupt cached blobs are evicted / overwritten instead of livelocking. */
+    {
+        const char *good = "hello-valid-blob-bytes!";
+        size_t glen = strlen(good);
+        char sha[SH_MB_HASH_HEX + 1], *bp, *tmpf;
+        int damaged = 0;
+        sh_mb_sha256_hex(good, glen, sha);
+        CHECK(sh_cache_import_blob(sha, good, glen, &damaged) && !damaged);
+        bp = sh_cache_blob_path(sha);
+        CHECK(bp != NULL);
+        /* Truncate cached blob (wrong size) -> sh_cache_file_source evicts it and returns NULL. */
+        if (bp) {
+            SetFileAttributesA(bp, FILE_ATTRIBUTE_NORMAL);
+            write_file(bp, "short", 5);
+        }
+        CHECK(sh_cache_file_source(sha, glen) == NULL);
+        CHECK(sh_cache_blob_path(sha) == NULL);
+        /* Re-import, then corrupt same-size bytes in place -> sh_cache_put_blob overwrites corrupt dest. */
+        CHECK(sh_cache_import_blob(sha, good, glen, &damaged) && !damaged);
+        if (bp) {
+            SetFileAttributesA(bp, FILE_ATTRIBUTE_NORMAL);
+            write_file(bp, "XXXXX-corrupt-same-len!", glen);
+        }
+        tmpf = sh_textf("%s\\good.tmp", root);
+        write_file(tmpf, good, glen);
+        CHECK(sh_cache_put_blob(tmpf, sha, glen));
+        {
+            char *check = bp ? read_text(bp) : NULL;
+            CHECK(check != NULL && !strcmp(check, good));
+            free(check);
+        }
+        /* #103 #4: mc_rmtree must NOT strip FILE_ATTRIBUTE_READONLY from shared hardlinked cache blobs. */
+        if (bp) {
+            char linkdir[MAX_PATH * 2], linkfile[MAX_PATH * 2];
+            sh_cache_copy fake_copy;
+            _snprintf_s(linkdir, sizeof linkdir, _TRUNCATE, "%s\\hl-rm", root);
+            _snprintf_s(linkfile, sizeof linkfile, _TRUNCATE, "%s\\linked.bin", linkdir);
+            CreateDirectoryA(linkdir, NULL);
+            if (CreateHardLinkA(linkfile, bp, NULL)) {
+                memset(&fake_copy, 0, sizeof fake_copy);
+                fake_copy.dir = sh_text(linkdir);
+                sh_cache_copy_free(&fake_copy);
+                CHECK(!mt_exists(linkdir));
+                CHECK((GetFileAttributesA(bp) & FILE_ATTRIBUTE_READONLY) != 0);
+            }
+        }
+        free(tmpf);
+        free(bp);
+    }
+
+    /* 4. #103 #2: sh_cache_hold_unit pins an unreferenced unit + its blobs against sh_cache_sweep. */
+    {
+        char saved[MAX_PATH * 2], played[MAX_PATH * 2], saves[MAX_PATH * 2];
+        sh_cache_sweep_stats st;
+        memset(&u, 0, sizeof u);
+        CHECK(unit(&b1, nested, "entities/imp", &u));
+        CHECK(sh_cache_put_manifest(u.hash, u.manifest, u.manifest_len));
+        _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\sw-saved", root);
+        _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\sw-played", root);
+        _snprintf_s(saves, sizeof saves, _TRUNCATE, "%s\\sw-saves", root);
+        CreateDirectoryA(saved, NULL);
+        CreateDirectoryA(played, NULL);
+        CreateDirectoryA(saves, NULL);
+        sh_cache_set_map_folders(saved, played);
+        sh_saved_maps_set_root(saves);
+        sh_modmanifest_reset();
+
+        sh_cache_hold_unit(u.hash);
+        CHECK(sh_cache_sweep(0, NULL, 0, &st) && st.units_removed == 0 && sh_cache_manifest_exists(u.hash));
+        sh_cache_release_unit(u.hash);
+        CHECK(sh_cache_sweep(0, NULL, 0, &st) && st.units_removed == 1 && !sh_cache_manifest_exists(u.hash));
+
+        sh_saved_maps_set_root(NULL);
+        sh_cache_set_map_folders(NULL, NULL);
+        sh_unit_free(&u);
+    }
+
+    /* 5. #108 #2, #3, #4, #5, #11: note_rows preservation, standin_modules_clear, MC_PUBLISHED_PROBE module marks,
+     * non-unavailable moduleLayout invalidation, and sidecar JSON escaping + bogus edit string filtering. */
+    {
+        sh_modmanifest_list list = {0};
+        sh_modmanifest_row r;
+        char chash[SH_CACHE_HASH_HEX + 1], chash2[SH_CACHE_HASH_HEX + 1];
+        const char *u1 = "1111111111111111111111111111111111111111111111111111111111111111";
+        const char *u2 = "2222222222222222222222222222222222222222222222222222222222222222";
+        const char *roots1[1] = { "entities/crate" };
+        const char *units1[1] = { u1 };
+        const char *roots2[2] = { "entities/crate", "map" };
+        const char *units2[2] = { u1, u2 };
+        const char *mod_a = "[{\"name\":\"maps/modules/mods/regmod01/room_a.decl\",\"bounds\":[0,0,0,512,512,256],\"portals\":[]}]";
+        const char *mod_b = "[{\"name\":\"maps/modules/mods/regmod01/room_b.decl\",\"bounds\":[0,0,0,1024,1024,432],\"portals\":[]}]";
+        static const char MAP_WITH_BAD_EDIT[] =
+            "{\"entities\":[{\"entityDef\":{\"className\":\"idProp_Coop\",\"inherit\":\"mods/regmod01/crate\","
+            "\"edit\":{\"weird\":\"mods/regmod01/bad\\\"quote\\\\path:..\"}},\"uniqueId\":0}]}";
+        int complete = 0;
+
+        memset(&r, 0, sizeof r);
+        strcpy_s(r.salt, sizeof r.salt, "regmod01");
+        CHECK(sh_modmanifest_row_set_name(&r, "RegMod") &&
+              sh_modmanifest_row_pin(&r, roots1, units1, 1));
+        r.modules = sh_text(mod_a);
+        strcpy_s(chash, sizeof chash, r.build);
+        CHECK(sh_modmanifest_list_add(&list, &r));
+
+        /* Compose via content_for with map JSON containing both valid entity and ugly non-entity edit string (#108 #11). */
+        sh_modmanifest_set_content(sh_cache_on_load);
+        sh_modmanifest_content_for(MAP_WITH_BAD_EDIT, sizeof MAP_WITH_BAD_EDIT - 1, &list);
+        sh_modmanifest_set_content(NULL);
+        CHECK(sh_cache_composed(chash, &complete) && !complete);
+        /* Sidecar must be valid JSON despite quotes/backslashes in placed[]. */
+        {
+            char *sp = sh_textf("%s\\content\\served\\%s.json", mt_cache_dir(mods), chash);
+            size_t sl = 0;
+            unsigned char *sb = sp ? sh_mb_read_file(sp, 1u << 20, &sl) : NULL;
+            mpj *sj = sb ? mpj_parse((const char *)sb, sl) : NULL;
+            CHECK(sj != NULL && mpj_get(sj, "moduleLayout") != NULL);
+            mpj_free(sj);
+            free(sb);
+            free(sp);
+        }
+        /* #108 #3: room_a is marked standing in; clearing clears it. */
+        CHECK(sh_cache_module_standin("mods/regmod01/room_a", NULL) == 1);
+        sh_cache_standin_modules_clear();
+        CHECK(sh_cache_module_standin("mods/regmod01/room_a", NULL) == 0);
+
+        /* #108 #4: MC_PUBLISHED_PROBE on already-cached incomplete composition restores room_a stand-in mark! */
+        sh_cache_published_probe(1);
+        sh_cache_on_load(&list, NULL, 0);
+        sh_cache_published_probe(0);
+        CHECK(sh_cache_module_standin("mods/regmod01/room_a", NULL) == 1);
+
+        /* #108 #2: calling sh_cache_on_load(&list, NULL, 0) preserves placed/pinfo (stand-in row still present). */
+        CHECK(mt_exists(mt_composed(mods, chash, "decls\\snapeditorentitydef\\snapmapplus_standin\\crate.decl")));
+        /* New chash for same salt with NULL placed/text inherits placed/pinfo too! */
+        sh_modmanifest_list_free(&list);
+        CHECK(sh_modmanifest_row_pin(&r, roots2, units2, 2));
+        strcpy_s(chash2, sizeof chash2, r.build);
+        CHECK(strcmp(chash, chash2) != 0);
+        CHECK(sh_modmanifest_list_add(&list, &r));
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(sh_cache_composed(chash2, &complete) && !complete);
+        CHECK(mt_exists(mt_composed(mods, chash2, "decls\\snapeditorentitydef\\snapmapplus_standin\\crate.decl")));
+
+        /* #108 #5: changing moduleLayout on non-unavailable incomplete row rebuilds composition for room_b. */
+        free(list.rows[0].modules);
+        list.rows[0].modules = sh_text(mod_b);
+        sh_cache_on_load(&list, NULL, 0);
+        CHECK(sh_cache_module_standin("mods/regmod01/room_b", NULL) == 1);
+        CHECK(sh_cache_module_standin("mods/regmod01/room_a", NULL) == 0);
+        CHECK(mt_exists(mt_composed(mods, chash2, "map-modules\\room_b.decl")));
+
+        /* #108 #3: empty load / map close clears g_standin_modules. */
+        sh_modmanifest_set_content(sh_cache_on_load);
+        sh_modmanifest_current_close();
+        sh_modmanifest_set_content(NULL);
+        CHECK(sh_cache_module_standin("mods/regmod01/room_b", NULL) == 0);
+
+        sh_modmanifest_list_free(&list);
+        sh_modmanifest_row_free(&r);
+    }
+
+    sh_mb_free(&b1);
+    sh_mb_free(&b2);
+    sh_cache_set_mods_root(NULL);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -2562,6 +2848,7 @@ int main(void)
               strstr(row, "isEchoModel = false;") != NULL && strstr(row, "animWebDecl = NULL;") != NULL);
         free(row);
     }
+    test_audit_regressions(top);
     (void)g_current_rows;
     mt_remove_tree(top);
     if (failures) { fprintf(stderr, "modcache_test: %d check(s) failed\n", failures); return 1; }

@@ -368,7 +368,7 @@ func (p *earlierPins) checkRows(rows []earlierObject) error {
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
-const modBuildRules = 22
+const modBuildRules = 24
 
 func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	id, candidates, err := p.candidatesForRow(row)

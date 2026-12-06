@@ -6,10 +6,14 @@ import (
 	"path/filepath"
 )
 
-// appDataDir holds installer metadata and player content under LOCALAPPDATA.
-// The backend owns config.json. An unset LOCALAPPDATA returns an empty path.
+// localAppDataDir resolves the user's local app-data folder; on Windows it prefers
+// SHGetKnownFolderPath(FOLDERID_LocalAppData) to match the C backend. Tests override it.
+var localAppDataDir = resolveLocalAppData
+
+// appDataDir holds installer metadata and player content under the local app-data folder.
+// The backend owns config.json.
 func appDataDir() string {
-	base := os.Getenv("LOCALAPPDATA")
+	base := localAppDataDir()
 	if base == "" {
 		return ""
 	}

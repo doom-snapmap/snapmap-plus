@@ -125,14 +125,17 @@ var publishingKey = (function () {
 
     function onResult(d) {
       var data = d.data || {};
+      var op = typeof data.op === 'string' ? data.op : '';
       if (data.key) noteKey(data.key);
       if (later.pending) {
         if (data.key && !data.key.offer) later.pending = false;           /* answered and saved */
         else if (!d.data && later.tries < LATER_TRIES)                     /* turned away: another action ran */
           after(function () { if (later.pending) sendLater(); }, LATER_RETRY_MS);
       }
+      if (op === 'status' || op === 'later') return;
       if (data.cancelled) { st.busy = false; render(); return; }   /* the picker was closed */
-      if (!st.open || (st.page !== 'backup' && st.page !== 'restore')) return;
+      if (!st.open || (st.page !== 'backup' && st.page !== 'restore') || !st.busy) return;
+      if (!op && data.ok && !String(data.message || '').trim()) return;
       st.busy = false;
       if (data.ok) { close(); toast(String(data.message || ''), 'ok'); return; }
       st.error = String(data.message || d.message || 'Snapmap+ could not do that.');
@@ -154,7 +157,13 @@ var publishingKey = (function () {
         on('pubKeyOk', 'click', confirm);
         on('pubKeyModal', 'keydown', function (e) {
           if (e.key === 'Escape') { e.preventDefault(); cancel(); }
-          else if (e.key === 'Enter') { e.preventDefault(); confirm(); }
+          else if (e.key === 'Enter') {
+            var t = e.target;
+            var tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+            if (tag === 'BUTTON' || (t && t.id === 'pubKeyCancel')) return;
+            e.preventDefault();
+            confirm();
+          }
         });
       },
       /* true when the message was this page's (a publishingKey result); a mods document is read, not taken */

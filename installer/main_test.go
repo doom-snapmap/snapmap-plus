@@ -15,5 +15,8 @@ func TestMain(m *testing.M) {
 	// No test changes the player's snapmapplus:// registration; registry tests use a scratch key.
 	registerURLHandler = func(string) error { return nil }
 	unregisterURLHandler = func(func(string) bool) error { return nil }
+	// Keep tests isolated from the real user profile and native dialogs; dedicated tests restore these.
+	localAppDataDir = func() string { return os.Getenv("LOCALAPPDATA") }
+	notifySubscribeError = func(string) {}
 	os.Exit(m.Run())
 }

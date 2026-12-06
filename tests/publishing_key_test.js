@@ -111,6 +111,59 @@ check(pk.checkPassphrase('restore', 'longenough', '') === '', 'a restore needs n
   check(!ui2.state().laterPending && timers.length === 0, 'the backend answered: no more sends');
 }
 
+/* #100 #2 & #100 #12: queued status/later responses must NOT slam Backup/Restore modal shut,
+ * and pressing Enter while focused on Cancel must NOT submit confirm() */
+{
+  const sent3 = [], toasts3 = [], ids3 = {};
+  const mk3 = function (id) {
+    const e = {id: id, style: {}, value: '', textContent: '', disabled: false, attrs: {}, handlers: {}};
+    e.setAttribute = function (n, v) { e.attrs[n] = String(v); };
+    e.addEventListener = function (ev, fn) { (e.handlers[ev] = e.handlers[ev] || []).push(fn); };
+    e.focus = function () {};
+    e.fire = function (ev, arg) { (e.handlers[ev] || []).forEach(function (fn) { fn(arg || {preventDefault: function () {}}); }); };
+    ids3[id] = e;
+    return e;
+  };
+  ['pubKeyModal', 'pubKeyTitle', 'pubKeyNote', 'pubKeyPassRow', 'pubKeyPass2Row', 'pubKeyPass', 'pubKeyPass2',
+   'pubKeyError', 'pubKeyCancel', 'pubKeyOk', 'menuKeyBackup', 'menuKeyRestore', 'menuKeyNote'].forEach(mk3);
+  const ui3 = pk.create({byId: function (id) { return ids3[id] || null; }, post: function (m) { sent3.push(m); },
+                         toast: function (t, k) { toasts3.push([t, k]); }, closeMenus: function () {}});
+  ui3.bind();
+  ui3.onMessage({kind: 'mods', data: {publishingKey: {exists: true, id: '1a2b3c4d5e6f7081', offer: false}}});
+  ids3.menuKeyBackup.fire('click');
+  check(ui3.state().open && ui3.state().page === 'backup' && !ui3.state().busy, 'backup modal opened');
+  ids3.pubKeyPass.value = 'still typing';
+  /* queued status returns while user is typing (st.busy === false) */
+  ui3.onMessage({kind: 'modsActionResult', action: 'publishingKey',
+                 data: {ok: true, message: '', key: {exists: true, id: '1a2b3c4d5e6f7081', offer: false}}});
+  check(ui3.state().open && ui3.state().page === 'backup' && ids3.pubKeyPass.value === 'still typing',
+        'queued status while typing does not close modal or clear passphrase');
+  /* user submits backup, then an earlier queued status (empty message or op:'status') returns first */
+  ids3.pubKeyPass.value = 'correct horse battery';
+  ids3.pubKeyPass2.value = 'correct horse battery';
+  ids3.pubKeyOk.fire('click');
+  check(ui3.state().busy === true, 'backup submitted');
+  ui3.onMessage({kind: 'modsActionResult', action: 'publishingKey',
+                 data: {ok: true, message: '', key: {exists: true, id: '1a2b3c4d5e6f7081', offer: false}}});
+  check(ui3.state().open && ui3.state().busy === true, 'status with empty message while busy does not close modal');
+  ui3.onMessage({kind: 'modsActionResult', action: 'publishingKey',
+                 data: {op: 'status', ok: true, message: 'ignored', key: {exists: true, id: '1a2b3c4d5e6f7081', offer: false}}});
+  check(ui3.state().open && ui3.state().busy === true, 'op:status while busy does not close modal');
+  /* real backup result closes it */
+  ui3.onMessage({kind: 'modsActionResult', action: 'publishingKey',
+                 data: {ok: true, message: 'Your publishing key is saved in k.snapmap-plus-key.', key: {exists: true, id: '1a2b3c4d5e6f7081', offer: false}}});
+  check(!ui3.state().open && !ui3.state().busy, 'real backup response closes modal');
+
+  /* #100 #12: pressing Enter on Cancel button must NOT submit confirm() */
+  ids3.menuKeyRestore.fire('click');
+  ids3.pubKeyPass.value = 'short';
+  const beforePosts = sent3.length;
+  ids3.pubKeyModal.fire('keydown', {key: 'Enter', target: {id: 'pubKeyCancel', tagName: 'BUTTON'}, preventDefault: function () {}});
+  check(ids3.pubKeyError.textContent === '' && sent3.length === beforePosts,
+        'Enter while focused on Cancel does not call confirm()');
+  ui3.cancel();
+}
+
 /* every request names the host's route as the window reads it ("cmd", mods_message.h): a message routed any other
  * way is dropped by the host without a word */
 check(posts.length > 0 && posts.every(function (m) { return m.cmd === 'modsAction' && !('kind' in m); }),

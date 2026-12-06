@@ -138,3 +138,232 @@ func regHasValue(t *testing.T, path, name string) bool {
 	var typ, size uint32
 	return syscall.RegQueryValueEx(h, n, nil, &typ, nil, &size) == nil && typ == syscall.REG_SZ
 }
+
+func TestSharingRetryOnReadAndReplace(t *testing.T) {
+	savedDelay := sharingRetryDelay
+	savedRead := readFileFunc
+	savedMove := moveFileExFunc
+	sharingRetryDelay = time.Millisecond
+	t.Cleanup(func() {
+		sharingRetryDelay = savedDelay
+		readFileFunc = savedRead
+		moveFileExFunc = savedMove
+	})
+
+	t.Run("read_retries_transient_sharing_errors", func(t *testing.T) {
+		errs := []error{errorSharingViolation, errorAccessDenied, errorLockViolation}
+		attempts := 0
+		readFileFunc = func(path string) ([]byte, error) {
+			attempts++
+			if attempts <= len(errs) {
+				return nil, errs[attempts-1]
+			}
+			return []byte(`{"format":1}`), nil
+		}
+		got, err := readFileWithSharingRetry("dummy.json")
+		if err != nil || string(got) != `{"format":1}` || attempts != 4 {
+			t.Fatalf("got=%q err=%v attempts=%d", got, err, attempts)
+		}
+	})
+
+	t.Run("read_does_not_retry_non_sharing_error", func(t *testing.T) {
+		attempts := 0
+		readFileFunc = func(path string) ([]byte, error) {
+			attempts++
+			return nil, os.ErrNotExist
+		}
+		if _, err := readFileWithSharingRetry("missing.json"); !os.IsNotExist(err) || attempts != 1 {
+			t.Fatalf("err=%v attempts=%d", err, attempts)
+		}
+	})
+
+	t.Run("replace_retries_transient_sharing_errors", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "tmp.json")
+		dst := filepath.Join(dir, "snapmap-plus.json")
+		writeF(t, src, `{"format":1,"v":2}`)
+		writeF(t, dst, `{"format":1,"v":1}`)
+
+		errs := []error{errorSharingViolation, errorAccessDenied, errorLockViolation}
+		attempts := 0
+		moveFileExFunc = func(s, d string) error {
+			attempts++
+			if attempts <= len(errs) {
+				return errs[attempts-1]
+			}
+			return moveFileExWriteThrough(s, d)
+		}
+		if err := replaceFileWriteThrough(src, dst); err != nil {
+			t.Fatalf("replaceFileWriteThrough: %v", err)
+		}
+		if attempts != 4 || readF(t, dst) != `{"format":1,"v":2}` || exists(src) {
+			t.Fatalf("attempts=%d dst=%q srcExists=%v", attempts, readF(t, dst), exists(src))
+		}
+	})
+
+	t.Run("replace_gives_up_after_max_attempts", func(t *testing.T) {
+		attempts := 0
+		moveFileExFunc = func(s, d string) error {
+			attempts++
+			return errorSharingViolation
+		}
+		if err := replaceFileWriteThrough("a", "b"); err != errorSharingViolation || attempts != sharingRetryAttempts {
+			t.Fatalf("err=%v attempts=%d, want %d", err, attempts, sharingRetryAttempts)
+		}
+	})
+
+	t.Run("recordSubscription_waits_out_real_handle_lock", func(t *testing.T) {
+		readFileFunc = os.ReadFile
+		moveFileExFunc = moveFileExWriteThrough
+		sharingRetryDelay = 10 * time.Millisecond
+
+		mods := filepath.Join(t.TempDir(), "mods")
+		path := filepath.Join(mods, modsRecordFile)
+		writeF(t, path, `{"format":1}`)
+		// Hold the file open without FILE_SHARE_DELETE so MoveFileExW fails with sharing violation until released.
+		wpath, err := syscall.UTF16PtrFromString(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := syscall.CreateFile(wpath, syscall.GENERIC_READ, syscall.FILE_SHARE_READ, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(35 * time.Millisecond)
+			syscall.CloseHandle(h)
+		}()
+		written, err := recordSubscription(mods, "abcdefgh", "Gun", 123)
+		if err != nil || !written {
+			t.Fatalf("recordSubscription under brief handle lock: written=%v err=%v", written, err)
+		}
+		e := subscriptionEntry(t, []byte(readF(t, path)), "abcdefgh")
+		if e["state"] != "subscribed" {
+			t.Fatalf("entry = %#v", e)
+		}
+	})
+}
+
+func TestResolveLocalAppDataUsesKnownFolder(t *testing.T) {
+	savedDir := localAppDataDir
+	savedKnown := localAppDataKnownFolder
+	savedProfile := profileKnownFolder
+	t.Cleanup(func() {
+		localAppDataDir = savedDir
+		localAppDataKnownFolder = savedKnown
+		profileKnownFolder = savedProfile
+	})
+	localAppDataDir = resolveLocalAppData
+
+	realKnown, err := winLocalAppDataDir()
+	if err != nil || realKnown == "" {
+		t.Fatalf("winLocalAppDataDir failed: %q, %v", realKnown, err)
+	}
+
+	t.Run("stripped_env_uses_known_folder", func(t *testing.T) {
+		t.Setenv("LOCALAPPDATA", "")
+		t.Setenv("USERPROFILE", "")
+		if got := resolveLocalAppData(); !samePath(got, realKnown) {
+			t.Fatalf("resolveLocalAppData = %q, want %q", got, realKnown)
+		}
+		if got := appDataDir(); !samePath(got, filepath.Join(realKnown, "snapmap-plus")) {
+			t.Fatalf("appDataDir = %q", got)
+		}
+	})
+
+	t.Run("mismatched_env_prefers_known_folder", func(t *testing.T) {
+		t.Setenv("LOCALAPPDATA", t.TempDir())
+		t.Setenv("USERPROFILE", "")
+		if got := resolveLocalAppData(); !samePath(got, realKnown) {
+			t.Fatalf("resolveLocalAppData = %q, want %q", got, realKnown)
+		}
+	})
+
+	t.Run("falls_back_to_env_when_known_folder_fails", func(t *testing.T) {
+		fallback := t.TempDir()
+		t.Setenv("LOCALAPPDATA", fallback)
+		t.Setenv("USERPROFILE", "")
+		localAppDataKnownFolder = func() (string, error) { return "", fmt.Errorf("shell failure") }
+		t.Cleanup(func() { localAppDataKnownFolder = winLocalAppDataDir })
+		if got := resolveLocalAppData(); !samePath(got, fallback) {
+			t.Fatalf("resolveLocalAppData fallback = %q, want %q", got, fallback)
+		}
+	})
+
+	t.Run("sandboxed_userprofile_honors_localappdata", func(t *testing.T) {
+		sandboxLocal := t.TempDir()
+		sandboxProfile := t.TempDir()
+		t.Setenv("LOCALAPPDATA", sandboxLocal)
+		t.Setenv("USERPROFILE", sandboxProfile)
+		if got := resolveLocalAppData(); !samePath(got, sandboxLocal) {
+			t.Fatalf("sandboxed resolveLocalAppData = %q, want %q", got, sandboxLocal)
+		}
+	})
+}
+
+func TestUninstallDoesNotClaimVanillaWhenRemovalFails(t *testing.T) {
+	syntheticProcessGuard(t, false)
+	tmp := t.TempDir()
+	doom := filepath.Join(tmp, "DOOM")
+	t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "appdata"))
+	writeF(t, filepath.Join(doom, "DOOMx64vk.exe"), "exe")
+	writeF(t, filepath.Join(doom, "XINPUT1_4.dll"), "ORIGINAL")
+	dist := synthDist(t, tmp, "lock-test")
+	if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	unregistered := false
+	savedUnreg := unregisterURLHandler
+	unregisterURLHandler = func(func(string) bool) error { unregistered = true; return nil }
+	t.Cleanup(func() { unregisterURLHandler = savedUnreg })
+
+	// Hold XINPUT1_4.dll open without FILE_SHARE_DELETE so removal fails.
+	dllPath := filepath.Join(doom, "XINPUT1_4.dll")
+	wpath, err := syscall.UTF16PtrFromString(dllPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.CreateFile(wpath, syscall.GENERIC_READ, syscall.FILE_SHARE_READ, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			syscall.CloseHandle(h)
+		}
+	}()
+
+	var uninstallErr error
+	out := allOutput(t, func() {
+		uninstallErr = cmdUninstall(flags{yes: true})
+	})
+	if uninstallErr == nil || !strings.Contains(uninstallErr.Error(), "XINPUT1_4.dll") {
+		t.Fatalf("expected uninstall error naming XINPUT1_4.dll, got %v", uninstallErr)
+	}
+	if strings.Contains(out, "DOOM restored to vanilla") {
+		t.Fatalf("uninstall claimed vanilla restoration despite failed DLL removal:\n%s", out)
+	}
+	if unregistered {
+		t.Fatal("uninstall unregistered URL handler despite failed DLL removal")
+	}
+	state := statePath(appDataDir())
+	if !exists(state) {
+		t.Fatal("uninstall deleted install.json despite failed DLL removal")
+	}
+	rec, err := loadRecord()
+	if err != nil || len(rec.Files) != 1 || rec.Files[0] != "XINPUT1_4.dll" || len(rec.Backups) != 1 {
+		t.Fatalf("remaining record after failed uninstall = %+v, %v", rec, err)
+	}
+
+	// Release lock and retry uninstall: now it must succeed cleanly and restore ORIGINAL.
+	syscall.CloseHandle(h)
+	closed = true
+	if err := cmdUninstall(flags{yes: true}); err != nil {
+		t.Fatalf("retry uninstall: %v", err)
+	}
+	if readF(t, dllPath) != "ORIGINAL" || exists(state) || !unregistered {
+		t.Fatalf("retry uninstall incomplete: dll=%q stateExists=%v unregistered=%v", readF(t, dllPath), exists(state), unregistered)
+	}
+}

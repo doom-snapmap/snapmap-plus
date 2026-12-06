@@ -72,7 +72,7 @@ func removeLeftovers(doom, data, running string) {
 			return
 		}
 		scanned[key] = true
-		if update := exe + retiredUpdatesSuffix; plainPath(update) && os.Remove(update) == nil {
+		if update := exe + retiredUpdatesSuffix; plainPath(update) && removeFile(update) == nil {
 			startupTidy = append(startupTidy, filepath.Base(update)+" (retired installer record)")
 		}
 		if st, err := os.Lstat(exe); err != nil || !st.Mode().IsRegular() {
@@ -84,7 +84,7 @@ func removeLeftovers(doom, data, running string) {
 				continue
 			}
 			old := filepath.Join(filepath.Dir(exe), entry.Name())
-			if plainPath(old) && os.Remove(old) == nil {
+			if plainPath(old) && removeFile(old) == nil {
 				startupTidy = append(startupTidy, entry.Name()+" (replaced installer)")
 			}
 		}
@@ -118,7 +118,7 @@ func removeLeftovers(doom, data, running string) {
 			}
 			if info != nil {
 				if ownsExecutable(p, digest) {
-					if os.Remove(p) != nil {
+					if removeFile(p) != nil {
 						keepProof = true
 						continue
 					}
@@ -132,7 +132,7 @@ func removeLeftovers(doom, data, running string) {
 				changed = true
 			}
 		case bookkeeping:
-			if !keepProof && info.Mode().IsRegular() && os.Remove(p) == nil {
+			if !keepProof && info.Mode().IsRegular() && removeFile(p) == nil {
 				startupTidy = append(startupTidy, rule.name+" (retired installer record)")
 			}
 		case emptyDir:

@@ -39,6 +39,51 @@ static SRWLOCK g_library_lock = SRWLOCK_INIT;
 static const char *(*g_store_root)(void);
 static __declspec(thread) int t_published_probe;
 
+typedef struct mc_inflight { char hash[SH_CACHE_HASH_HEX + 1]; unsigned refs; } mc_inflight;
+static mc_inflight *g_inflight_units;
+static size_t g_ninflight_units;
+static mc_inflight *g_inflight_comps;
+static size_t g_ninflight_comps;
+
+static int mc_hex64(const char *s);
+
+static void mc_inflight_add(mc_inflight **list, size_t *n, const char *hash)
+{
+    size_t i;
+    if (!mc_hex64(hash)) return;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < *n; i++) {
+        if (!strcmp((*list)[i].hash, hash)) { (*list)[i].refs++; ReleaseSRWLockExclusive(&g_lock); return; }
+    }
+    {
+        mc_inflight *grown = (mc_inflight *)realloc(*list, (*n + 1) * sizeof *grown);
+        if (grown) {
+            *list = grown;
+            strcpy_s((*list)[*n].hash, sizeof (*list)[*n].hash, hash);
+            (*list)[*n].refs = 1;
+            (*n)++;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+static void mc_inflight_drop(mc_inflight **list, size_t *n, const char *hash)
+{
+    size_t i;
+    if (!mc_hex64(hash)) return;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < *n; i++) {
+        if (strcmp((*list)[i].hash, hash)) continue;
+        if ((*list)[i].refs > 1) (*list)[i].refs--;
+        else (*list)[i] = (*list)[--(*n)];
+        break;
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+void sh_cache_hold_unit(const char *hash) { mc_inflight_add(&g_inflight_units, &g_ninflight_units, hash); }
+void sh_cache_release_unit(const char *hash) { mc_inflight_drop(&g_inflight_units, &g_ninflight_units, hash); }
+
 static void mc_log(const char *line) { backend_log(line); }
 static void mc_logf(const char *fmt, ...)
 {
@@ -162,11 +207,44 @@ static int mc_dir_exists(const char *path)
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
+#ifndef FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE
+#define FILE_DISPOSITION_FLAG_DELETE                   0x00000001
+#define FILE_DISPOSITION_FLAG_POSIX_SEMANTICS          0x00000002
+#define FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE 0x00000010
+#endif
+typedef struct mc_disposition_ex { DWORD Flags; } mc_disposition_ex;
+#define MC_FILE_DISPOSITION_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS)21)
+
+/* Unlink one file or hard link without stripping FILE_ATTRIBUTE_READONLY from shared cache blob inodes. */
+static int mc_unlink_w(const wchar_t *path)
+{
+    HANDLE h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    int shared = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        h = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    }
+    if (h != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION fi;
+        mc_disposition_ex d;
+        BOOL done;
+        if (GetFileInformationByHandle(h, &fi) && fi.nNumberOfLinks > 1) shared = 1;
+        d.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS |
+                  FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+        done = SetFileInformationByHandle(h, MC_FILE_DISPOSITION_INFO_EX, &d, sizeof d);
+        CloseHandle(h);
+        if (done) return 1;
+    }
+    if (!shared) SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    return DeleteFileW(path) != 0;
+}
+
 static int mc_delete(const char *path)
 {
     wchar_t *w = sh_mb_wpath(path);
-    int ok = 0;
-    if (w) { SetFileAttributesW(w, FILE_ATTRIBUTE_NORMAL); ok = DeleteFileW(w) != 0; }
+    int ok = w ? mc_unlink_w(w) : 0;
     free(w);
     return ok;
 }
@@ -184,7 +262,7 @@ static void mc_rmtree_w(const wchar_t *top)
             if (child) {
                 if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
                     mc_rmtree_w(child);
-                else { SetFileAttributesW(child, FILE_ATTRIBUTE_NORMAL); DeleteFileW(child); }
+                else (void)mc_unlink_w(child);
                 free(child);
             }
         }
@@ -259,12 +337,46 @@ static char *mc_path(const char *fmt, ...)
     return out;
 }
 
+static int mc_blob_verified(const char *path, const char *sha, unsigned long long size)
+{
+    char have[SH_MB_HASH_HEX + 1];
+    unsigned long long got = 0;
+    return path && mc_hex64(sha) && sh_mb_sha256_file(path, &got, have) && got == size && !strcmp(have, sha);
+}
+
 static char *mc_blob_path(const char *sha, unsigned long long *size)
 {
     char *p;
     if (!mc_hex64(sha)) return NULL;
     p = mc_path("files\\%.2s\\%s", sha, sha);
     if (p && !mc_exists(p, size)) { free(p); p = NULL; }
+    return p;
+}
+
+/* Cached blob path when its size matches `size`; evicts wrong-size blobs so fetches recover instead of livelocking. */
+static char *mc_blob_sized_path(const char *sha, unsigned long long size)
+{
+    unsigned long long got = 0;
+    char *p = mc_blob_path(sha, &got);
+    if (p && got != size) {
+        mc_logf("MODS: content: cached file %.16s has size %llu (expected %llu); evicted", sha, got, size);
+        mc_delete(p);
+        free(p);
+        return NULL;
+    }
+    return p;
+}
+
+/* Cached blob path verified by size and SHA-256; evicts corrupt blobs so fetches/repairs recover. */
+static char *mc_blob_verified_path(const char *sha, unsigned long long size)
+{
+    char *p = mc_blob_sized_path(sha, size);
+    if (p && !mc_blob_verified(p, sha, size)) {
+        mc_logf("MODS: content: cached file %.16s failed SHA-256 check; evicted", sha);
+        mc_delete(p);
+        free(p);
+        return NULL;
+    }
     return p;
 }
 
@@ -285,8 +397,18 @@ int sh_cache_put_blob(const char *from, const char *sha, unsigned long long size
     dir = mc_path("files\\%.2s", sha);
     dest = mc_path("files\\%.2s\\%s", sha, sha);
     ok = dir && dest && mc_mkdirs(dir);
-    if (ok && mc_exists(dest, NULL)) mc_delete(from);
-    else if (ok && !(ok = mc_move(from, dest)) && mc_exists(dest, NULL)) {
+    if (ok && mc_exists(dest, NULL)) {
+        if (mc_blob_verified(dest, sha, size)) {
+            mc_delete(from);
+        } else {
+            mc_logf("MODS: content: replacing corrupt cached file %.16s", sha);
+            mc_delete(dest);
+            if (!(ok = mc_move(from, dest)) && mc_blob_verified(dest, sha, size)) {
+                mc_delete(from);
+                ok = 1;
+            }
+        }
+    } else if (ok && !(ok = mc_move(from, dest)) && mc_blob_verified(dest, sha, size)) {
         /* another fetch stored the same file meanwhile (units share files; four fetch at once) */
         mc_delete(from);
         ok = 1;
@@ -308,7 +430,16 @@ int sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *da
     if (strcmp(have, sha)) { *damaged = 1; return 0; }
     dir = mc_path("files\\%.2s", sha);
     dest = dir ? sh_textf("%s\\%s", dir, sha) : NULL;
-    ok = dest && mc_mkdirs(dir) && (mc_exists(dest, NULL) || mc_write(dest, bytes, len) || mc_exists(dest, NULL));
+    ok = dest && mc_mkdirs(dir);
+    if (ok && mc_exists(dest, NULL)) {
+        if (!mc_blob_verified(dest, sha, (unsigned long long)len)) {
+            mc_logf("MODS: content: replacing corrupt cached file %.16s on import", sha);
+            mc_delete(dest);
+            ok = mc_write(dest, bytes, len) || mc_blob_verified(dest, sha, (unsigned long long)len);
+        }
+    } else if (ok) {
+        ok = mc_write(dest, bytes, len) || mc_blob_verified(dest, sha, (unsigned long long)len);
+    }
     if (ok && (w = sh_mb_wpath(dest)) != NULL) { SetFileAttributesW(w, FILE_ATTRIBUTE_READONLY); free(w); }
     free(dest);
     free(dir);
@@ -384,54 +515,89 @@ void sh_cache_local_changed(void)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-/* Every built mod folder at the top of the mods root (never a dot folder or maps\): its carried files, by SHA-256.
- * Called with the lock held exclusively. */
-static void mc_local_build_locked(void)
+/* 1 when `folder` carries a mod descriptor (mod.json or package.json), matching ms_find_mods. */
+static int mc_has_descriptor(const char *folder)
 {
-    char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
-    char *pattern = root ? sh_textf("%s\\*", root) : NULL;
+    char *mj = sh_textf("%s\\mod.json", folder);
+    int has = mj && mc_exists(mj, NULL);
+    free(mj);
+    if (has) return 1;
+    mj = sh_textf("%s\\package.json", folder);
+    has = mj && mc_exists(mj, NULL);
+    free(mj);
+    return has;
+}
+
+/* Recursively discover mod folders under `dir` (matching ms_find_mods: stop at folders with mod.json/package.json,
+ * skip dot folders, reparse points, and top-level maps\). */
+static void mc_walk_mods(const char *dir, int at_root, int depth,
+                         int (*visit)(const char *folder, void *ctx), void *ctx)
+{
+    char *pattern = dir ? sh_textf("%s\\*", dir) : NULL;
     wchar_t *wp = pattern ? sh_mb_wpath(pattern) : NULL;
     WIN32_FIND_DATAW fd;
     HANDLE h = wp ? FindFirstFileW(wp, &fd) : INVALID_HANDLE_VALUE;
-    size_t cap = 0;
-    g_local_ready = 1;
-    GetSystemTimeAsFileTime(&g_local_built_at);
-    while (h != INVALID_HANDLE_VALUE) {
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.' && _wcsicmp(fd.cFileName, L"maps")) {
-            char *leaf = sh_mb_utf8(fd.cFileName), *folder = leaf ? sh_textf("%s\\%s", root, leaf) : NULL;
-            sh_mb_bundle b;
-            memset(&b, 0, sizeof b);
-            if (folder && sh_mb_load_folder(folder, &b) && b.validated) {
-                size_t i;
-                for (i = 0; i < b.file_count; i++) {
-                    const sh_mb_file *f = &b.files[i];
-                    if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
-                    if (g_nlocal == cap) {
-                        size_t next = cap ? cap * 2 : 1024;
-                        mc_local *grown = (mc_local *)realloc(g_local, next * sizeof *grown);
-                        if (!grown) break;
-                        g_local = grown;
-                        cap = next;
-                    }
-                    strcpy_s(g_local[g_nlocal].sha, sizeof g_local[g_nlocal].sha, f->blob);
-                    g_local[g_nlocal].size = f->size;
-                    memset(&g_local[g_nlocal], 0, sizeof g_local[g_nlocal]);
-                    strcpy_s(g_local[g_nlocal].sha, sizeof g_local[g_nlocal].sha, f->blob);
-                    g_local[g_nlocal].size = f->size;
-                    g_local[g_nlocal].path = sh_mb_payload_path(folder, f->path);
-                    mc_slashes(g_local[g_nlocal].path);
-                    if (g_local[g_nlocal].path) g_nlocal++;
-                }
+    int stop = 0;
+    while (h != INVALID_HANDLE_VALUE && !stop) {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            fd.cFileName[0] != L'.' && !(at_root && !_wcsicmp(fd.cFileName, L"maps"))) {
+            char *leaf = sh_mb_utf8(fd.cFileName);
+            char *folder = leaf ? sh_textf("%s\\%s", dir, leaf) : NULL;
+            if (folder) {
+                if (mc_has_descriptor(folder)) stop = visit(folder, ctx);
+                else if (depth < 16) mc_walk_mods(folder, 0, depth + 1, visit, ctx);
             }
-            sh_mb_free(&b);
             free(folder);
             free(leaf);
         }
         if (!FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
     }
-    if (g_nlocal) qsort(g_local, g_nlocal, sizeof *g_local, mc_local_cmp);
+    if (h != INVALID_HANDLE_VALUE) FindClose(h);
     free(wp);
     free(pattern);
+}
+
+typedef struct mc_local_build_ctx { size_t cap; } mc_local_build_ctx;
+
+static int mc_local_build_visit(const char *folder, void *context)
+{
+    mc_local_build_ctx *ctx = (mc_local_build_ctx *)context;
+    sh_mb_bundle b;
+    memset(&b, 0, sizeof b);
+    if (sh_mb_load_folder(folder, &b) && b.validated) {
+        size_t i;
+        for (i = 0; i < b.file_count; i++) {
+            const sh_mb_file *f = &b.files[i];
+            if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
+            if (g_nlocal == ctx->cap) {
+                size_t next = ctx->cap ? ctx->cap * 2 : 1024;
+                mc_local *grown = (mc_local *)realloc(g_local, next * sizeof *grown);
+                if (!grown) break;
+                g_local = grown;
+                ctx->cap = next;
+            }
+            memset(&g_local[g_nlocal], 0, sizeof g_local[g_nlocal]);
+            strcpy_s(g_local[g_nlocal].sha, sizeof g_local[g_nlocal].sha, f->blob);
+            g_local[g_nlocal].size = f->size;
+            g_local[g_nlocal].path = sh_mb_payload_path(folder, f->path);
+            mc_slashes(g_local[g_nlocal].path);
+            if (g_local[g_nlocal].path) g_nlocal++;
+        }
+    }
+    sh_mb_free(&b);
+    return 0;
+}
+
+/* Every built mod folder under the mods root (including organizing subfolders; never a dot folder or mods\maps\):
+ * its carried files, by SHA-256. Called with the lock held exclusively. */
+static void mc_local_build_locked(void)
+{
+    char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
+    mc_local_build_ctx ctx = { 0 };
+    g_local_ready = 1;
+    GetSystemTimeAsFileTime(&g_local_built_at);
+    if (root) mc_walk_mods(root, 1, 0, mc_local_build_visit, &ctx);
+    if (g_nlocal) qsort(g_local, g_nlocal, sizeof *g_local, mc_local_cmp);
     free(root);
 }
 
@@ -454,32 +620,26 @@ static int mc_local_verified(mc_local *l)
     return l->checked > 0;
 }
 
+static int mc_local_stale_visit(const char *folder, void *context)
+{
+    int *stale = (int *)context;
+    char *json = sh_textf("%s\\" SH_MB_BUILD_MANIFEST, folder);
+    wchar_t *wj = json ? sh_mb_wpath(json) : NULL;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (wj && GetFileAttributesExW(wj, GetFileExInfoStandard, &a) &&
+        CompareFileTime(&a.ftLastWriteTime, &g_local_built_at) >= 0)
+        *stale = 1;
+    free(wj);
+    free(json);
+    return *stale;
+}
+
 /* A new build manifest can make more local files available by hash. Lock held exclusively. */
 static int mc_local_stale_locked(void)
 {
     char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
-    char *pattern = root ? sh_textf("%s\\*", root) : NULL;
-    wchar_t *wp = pattern ? sh_mb_wpath(pattern) : NULL;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = wp ? FindFirstFileW(wp, &fd) : INVALID_HANDLE_VALUE;
     int stale = 0;
-    while (h != INVALID_HANDLE_VALUE && !stale) {
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.' && _wcsicmp(fd.cFileName, L"maps")) {
-            char *leaf = sh_mb_utf8(fd.cFileName), *json = leaf ? sh_textf("%s\\%s\\" SH_MB_BUILD_MANIFEST, root, leaf) : NULL;
-            wchar_t *wj = json ? sh_mb_wpath(json) : NULL;
-            WIN32_FILE_ATTRIBUTE_DATA a;
-            if (wj && GetFileAttributesExW(wj, GetFileExInfoStandard, &a) &&
-                CompareFileTime(&a.ftLastWriteTime, &g_local_built_at) >= 0)
-                stale = 1;
-            free(wj);
-            free(json);
-            free(leaf);
-        }
-        if (!FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
-    }
-    if (h != INVALID_HANDLE_VALUE) FindClose(h);
-    free(wp);
-    free(pattern);
+    if (root) mc_walk_mods(root, 1, 0, mc_local_stale_visit, &stale);
     free(root);
     return stale;
 }
@@ -489,9 +649,17 @@ static char *mc_local_lookup_locked(const char *sha, unsigned long long size)
 {
     mc_local key;
     const mc_local *hit;
+    size_t idx;
     strcpy_s(key.sha, sizeof key.sha, sha);
     hit = g_nlocal ? (const mc_local *)bsearch(&key, g_local, g_nlocal, sizeof *g_local, mc_local_cmp) : NULL;
-    return hit && hit->size == size && mc_local_verified((mc_local *)hit) ? sh_text(hit->path) : NULL;
+    if (!hit) return NULL;
+    idx = (size_t)(hit - g_local);
+    while (idx > 0 && !strcmp(g_local[idx - 1].sha, sha)) idx--;
+    for (; idx < g_nlocal && !strcmp(g_local[idx].sha, sha); idx++) {
+        if (g_local[idx].size == size && mc_local_verified(&g_local[idx]))
+            return sh_text(g_local[idx].path);
+    }
+    return NULL;
 }
 
 static char *mc_local_find(const char *sha, unsigned long long size)
@@ -522,10 +690,10 @@ static char *mc_local_find(const char *sha, unsigned long long size)
     return out;
 }
 
-/* Where a file's bytes are here: a blob, else a local mod's file (malloc'd), else NULL. */
+/* Where a file's bytes are here: a blob of the right size, else a local mod's file (malloc'd), else NULL. */
 static char *mc_source_of(const char *sha, unsigned long long size)
 {
-    char *p = sh_cache_blob_path(sha);
+    char *p = mc_blob_sized_path(sha, size);
     return p ? p : mc_local_find(sha, size);
 }
 
@@ -611,13 +779,9 @@ static void mc_unit_load(mc_unit *u, const char *hash)
     u->state = 1;
     for (i = 0; i < u->nfiles; i++) {
         mc_file *f = &u->files[i];
-        unsigned long long disk_size = 0;
-        f->source = mc_blob_path(f->sha, &disk_size);
-        f->cached = f->source && disk_size == f->size;
-        if (!f->cached) {
-            free(f->source);
-            f->source = mc_local_find(f->sha, f->size);
-        }
+        f->source = mc_blob_sized_path(f->sha, f->size);
+        f->cached = f->source != NULL;
+        if (!f->cached) f->source = mc_local_find(f->sha, f->size);
         if (!f->source) { u->state = 0; u->nmissing++; u->bytes_missing += f->size; }
     }
 }
@@ -648,6 +812,8 @@ typedef struct mc_row {
     char **roots;
     char **placed; size_t nplaced;     /* names the map places under mods/<salt>/ */
     mc_placed_info *pinfo;             /* per placed name, when the map text was read */
+    char **placed_modules; size_t nplaced_modules; /* modules the map places under maps/modules/mods/<salt>/ */
+    int map_read;                      /* 1 when the map JSON was read during note_rows */
     char *modules;                     /* the row's module records, JSON, or NULL */
     char *labels;                      /* the row's labels: each placed object's name as the author sees it, or NULL */
     mc_absent *absent; size_t nabsent; /* what its last composition stood in for */
@@ -674,6 +840,7 @@ static void mc_row_clear(mc_row *r)
     }
     free(r->placed);
     free(r->pinfo);
+    sh_modmanifest_names_free(r->placed_modules, r->nplaced_modules);
     sh_modmanifest_names_free(r->missing, r->missing_count);
     free(r->modules);
     free(r->labels);
@@ -743,6 +910,7 @@ void sh_cache_note_rows(const sh_modmanifest_list *rows, char *const *placed, si
     mc_map_ents ents;
     size_t text_len = 0;
     const char *text = sh_modmanifest_content_text(&text_len);
+    int preserve = !placed && !placed_count && !text;
     if (!rows) return;
     /* Read once, outside the lock: what the map saved of its mod objects, for their stand-ins. */
     mc_map_ents_read(&ents, text, text_len);
@@ -750,8 +918,9 @@ void sh_cache_note_rows(const sh_modmanifest_list *rows, char *const *placed, si
     for (i = 0; i < rows->count; i++) {
         const sh_modmanifest_row *row = &rows->rows[i];
         mc_row *r;
-        char prefix[SH_MODMANIFEST_SALT_CAP + 8];
-        size_t pl;
+        char prefix[SH_MODMANIFEST_SALT_CAP + 8], mprefix[SH_MODMANIFEST_SALT_CAP + 32];
+        size_t pl, mpl;
+        int is_new = 0;
         if (!row->pinned) continue;
         r = mc_row_find_locked(row->build);
         if (!r) {
@@ -760,16 +929,38 @@ void sh_cache_note_rows(const sh_modmanifest_list *rows, char *const *placed, si
             g_rows = grown;
             r = &g_rows[g_nrows++];
             memset(r, 0, sizeof *r);
+            is_new = 1;
         } else {
             mc_absent *keep = r->absent;
             size_t nkeep = r->nabsent;
             int notice = r->notice;
+            char **keep_placed = preserve ? r->placed : NULL;
+            size_t keep_nplaced = preserve ? r->nplaced : 0;
+            mc_placed_info *keep_pinfo = preserve ? r->pinfo : NULL;
+            char **keep_pmods = preserve ? r->placed_modules : NULL;
+            size_t keep_npmods = preserve ? r->nplaced_modules : 0;
+            int keep_map_read = preserve ? r->map_read : 0;
             r->absent = NULL;
             r->nabsent = 0;
+            if (preserve) {
+                r->placed = NULL;
+                r->nplaced = 0;
+                r->pinfo = NULL;
+                r->placed_modules = NULL;
+                r->nplaced_modules = 0;
+            }
             mc_row_clear(r);
             r->absent = keep;
             r->nabsent = nkeep;
             r->notice = notice;
+            if (preserve) {
+                r->placed = keep_placed;
+                r->nplaced = keep_nplaced;
+                r->pinfo = keep_pinfo;
+                r->placed_modules = keep_pmods;
+                r->nplaced_modules = keep_npmods;
+                r->map_read = keep_map_read;
+            }
         }
         strcpy_s(r->chash, sizeof r->chash, row->build);
         strcpy_s(r->salt, sizeof r->salt, row->salt);
@@ -790,16 +981,57 @@ void sh_cache_note_rows(const sh_modmanifest_list *rows, char *const *placed, si
             strcpy_s(r->units[k], sizeof r->units[k], row->units[k]);
             r->roots[k] = sh_text(row->roots[k]);
         }
+        if (preserve) {
+            /* When re-applying without map JSON (e.g. Workshop Keep or map-rule toggle), a new composition hash for
+             * the same salt inherits the placed entities/shapes from the prior row of that salt. */
+            if (is_new && g_nrows >= 2) {
+                size_t j;
+                for (j = g_nrows - 1; j-- > 0;) {
+                    const mc_row *src = &g_rows[j];
+                    if (strcmp(src->salt, row->salt) || (!src->nplaced && !src->nplaced_modules)) continue;
+                    r->map_read = src->map_read;
+                    if (src->nplaced) {
+                        r->placed = (char **)calloc(src->nplaced, sizeof *r->placed);
+                        for (k = 0; r->placed && k < src->nplaced; k++) r->placed[k] = sh_text(src->placed[k]);
+                        r->nplaced = r->placed ? src->nplaced : 0;
+                        if (r->nplaced && src->pinfo &&
+                            (r->pinfo = (mc_placed_info *)calloc(r->nplaced, sizeof *r->pinfo)) != NULL) {
+                            for (k = 0; k < r->nplaced; k++) {
+                                r->pinfo[k] = src->pinfo[k];
+                                r->pinfo[k].cls = src->pinfo[k].cls ? sh_text(src->pinfo[k].cls) : NULL;
+                            }
+                        }
+                    }
+                    if (src->nplaced_modules) {
+                        r->placed_modules = (char **)calloc(src->nplaced_modules, sizeof *r->placed_modules);
+                        for (k = 0; r->placed_modules && k < src->nplaced_modules; k++)
+                            r->placed_modules[k] = sh_text(src->placed_modules[k]);
+                        r->nplaced_modules = r->placed_modules ? src->nplaced_modules : 0;
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+        r->map_read = ents.doc != NULL;
         _snprintf_s(prefix, sizeof prefix, _TRUNCATE, "mods/%s/", row->salt);
         pl = strlen(prefix);
+        _snprintf_s(mprefix, sizeof mprefix, _TRUNCATE, "maps/modules/mods/%s/", row->salt);
+        mpl = strlen(mprefix);
         for (k = 0; placed && k < placed_count; k++) {
-            if (!placed[k] || _strnicmp(placed[k], prefix, pl)) continue;
-            {
+            if (!placed[k]) continue;
+            if (!_strnicmp(placed[k], prefix, pl)) {
                 char **grown = (char **)realloc(r->placed, (r->nplaced + 1) * sizeof *grown);
                 if (!grown) break;
                 r->placed = grown;
                 r->placed[r->nplaced] = sh_text(placed[k]);
                 if (r->placed[r->nplaced]) r->nplaced++;
+            } else if (!_strnicmp(placed[k], mprefix, mpl)) {
+                char **grown = (char **)realloc(r->placed_modules, (r->nplaced_modules + 1) * sizeof *grown);
+                if (!grown) break;
+                r->placed_modules = grown;
+                r->placed_modules[r->nplaced_modules] = sh_text(placed[k]);
+                if (r->placed_modules[r->nplaced_modules]) r->nplaced_modules++;
             }
         }
         if (r->nplaced && ents.n && (r->pinfo = (mc_placed_info *)calloc(r->nplaced, sizeof *r->pinfo)) != NULL) {
@@ -905,7 +1137,17 @@ static char *mc_object_label(const mc_row *r, const char *name, int root)
     if (root) engine = sh_ma_engine_name(r->salt, name, strlen(name));
     label = sh_modmanifest_row_label(&probe, engine ? engine : name);
     free(engine);
-    return label ? label : sh_cache_object_name(name);
+    if (label) return label;
+    {
+        size_t nl = strlen(name);
+        if (nl > 5 && !_stricmp(name + nl - 5, ".decl")) {
+            char *trimmed = sh_textn(name, nl - 5);
+            char *out = trimmed ? sh_cache_object_name(trimmed) : NULL;
+            free(trimmed);
+            return out;
+        }
+    }
+    return sh_cache_object_name(name);
 }
 
 /* A mod's name in a player sentence: a row with no name is kept under its salt, which is never shown. */
@@ -1186,13 +1428,40 @@ char *sh_cache_standin_row_text(const char *def_source, const char *cls, int ent
                                      "\t\t\tisDeletable = true;\n"
                                      "\t\t\tallowsDecals = false;\n"
                                      "\t\t\tisEchoModel = false;\n"
+                                     "\t\t\tisPlayer = false;\n"
+                                     "\t\t\tisSWFObject = false;\n"
+                                     "\t\t\tisPhysicsObject = false;\n"
+                                     "\t\t\tisDecal = false;\n"
+                                     "\t\t\tisWorldText = false;\n"
+                                     "\t\t\tisLaser = false;\n"
+                                     "\t\t\tisLight = false;\n"
+                                     "\t\t\tisParticle = false;\n"
+                                     "\t\t\tisFx = false;\n"
+                                     "\t\t\tisLaunchPad = false;\n"
+                                     "\t\t\talwaysBillboard = false;\n"
                                      "\t\t}\n"
                                      "\t\trenderInfo = {\n"
                                      "\t\t\talwaysDrawBounds = true;\n"
                                      "\t\t\talwaysDrawLabel = true;\n"
+                                     "\t\t\trenderModelName = \"\";\n"
+                                     "\t\t\tinteractRenderModel = \"\";\n"
+                                     "\t\t\trenderModelAttachments = {\n"
+                                     "\t\t\t\tnum = 0;\n"
+                                     "\t\t\t}\n"
+                                     "\t\t}\n"
+                                     "\t\tfxInfo = {\n"
+                                     "\t\t\tfxDecl = NULL;\n"
+                                     "\t\t}\n"
+                                     "\t\tpropertySheets = {\n"
+                                     "\t\t\tnum = 0;\n"
                                      "\t\t}\n"
                                      "\t\teventInfo = {\n"
                                      "\t\t\tanimWebDecl = NULL;\n"
+                                     "\t\t\tidleEvent = {\n\t\t\t\tanimInfo = {\n\t\t\t\t\tanimHandle = \"\";\n\t\t\t\t}\n\t\t\t}\n"
+                                     "\t\t\thoveredEvent = {\n\t\t\t\tanimInfo = {\n\t\t\t\t\tanimHandle = \"\";\n\t\t\t\t}\n\t\t\t}\n"
+                                     "\t\t\tselectedEvent = {\n\t\t\t\tanimInfo = {\n\t\t\t\t\tanimHandle = \"\";\n\t\t\t\t}\n\t\t\t}\n"
+                                     "\t\t\tplacedEvent = {\n\t\t\t\tanimInfo = {\n\t\t\t\t\tanimHandle = \"\";\n\t\t\t\t}\n\t\t\t}\n"
+                                     "\t\t\tinspectedEvent = {\n\t\t\t\tanimInfo = {\n\t\t\t\t\tanimHandle = \"\";\n\t\t\t\t}\n\t\t\t}\n"
                                      "\t\t}\n"
                                      "%s"
                                      "\t}\n"
@@ -1377,6 +1646,17 @@ int sh_cache_module_standin(const char *logical, sh_grid_size *size)
     return found;
 }
 
+void sh_cache_standin_modules_clear(void)
+{
+    size_t i;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < g_nstandin_modules; i++) free(g_standin_modules[i].logical);
+    free(g_standin_modules);
+    g_standin_modules = NULL;
+    g_nstandin_modules = 0;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 static char *mc_module_standin(const char *record_json, size_t len, char **room, sh_grid_size *size_out)
 {
     mpj *r = mpj_parse(record_json, len);
@@ -1437,6 +1717,27 @@ static int mc_carried(const mc_unit *units, size_t n, const char *path)
     for (u = 0; u < n; u++) {
         if (units[u].state != 1) continue;
         for (f = 0; f < units[u].nfiles; f++) if (!_stricmp(units[u].files[f].path, path)) return 1;
+    }
+    return 0;
+}
+
+/* 1 when a present unit carries any author file for logical relative name `lower` (e.g. effects/<lower>.decl or
+ * materials/<lower>.decl), so a non-entity edit ref never gets a bogus entityDef stand-in when its asset is present. */
+static int mc_carried_any(const mc_unit *units, size_t n, const char *lower)
+{
+    size_t u, f, ll = strlen(lower);
+    for (u = 0; u < n; u++) {
+        if (units[u].state != 1) continue;
+        for (f = 0; f < units[u].nfiles; f++) {
+            const char *p = units[u].files[f].path;
+            const char *slash;
+            size_t pl;
+            if (!p || !(slash = strchr(p, '/'))) continue;
+            slash++;
+            pl = strlen(slash);
+            if (pl == ll && !_stricmp(slash, lower)) return 1;
+            if (pl == ll + 5 && !_strnicmp(slash, lower, ll) && !_stricmp(slash + ll, ".decl")) return 1;
+        }
     }
     return 0;
 }
@@ -1552,6 +1853,45 @@ static void mc_module_marks(const mc_unit *units, size_t nunits, const char *sal
     mpj_free(a);
 }
 
+/* Append a JSON-escaped string (with surrounding quotes) to `t`. */
+static void mc_append_json_str(sh_text_buf *t, const char *s)
+{
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    char esc[8];
+    sh_text_append(t, "\"", 1);
+    for (; *p; p++) {
+        if (*p == '"') sh_text_append(t, "\\\"", 2);
+        else if (*p == '\\') sh_text_append(t, "\\\\", 2);
+        else if (*p == '\b') sh_text_append(t, "\\b", 2);
+        else if (*p == '\f') sh_text_append(t, "\\f", 2);
+        else if (*p == '\n') sh_text_append(t, "\\n", 2);
+        else if (*p == '\r') sh_text_append(t, "\\r", 2);
+        else if (*p == '\t') sh_text_append(t, "\\t", 2);
+        else if (*p < 0x20) { snprintf(esc, sizeof esc, "\\u%04x", (unsigned)*p); sh_text_append_str(t, esc); }
+        else sh_text_append(t, (const char *)p, 1);
+    }
+    sh_text_append(t, "\"", 1);
+}
+
+/* 1 when `s` is a safe relative decl path segment (no traversal, drive/separator, or invalid filename chars). */
+static int mc_safe_rel_path(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    size_t len = 0;
+    if (!s || !s[0] || s[0] == '/') return 0;
+    for (; *p; p++, len++) {
+        if (len >= 240 || *p < 0x20 || *p == '\\' || *p == ':' || *p == '*' || *p == '?' ||
+            *p == '"' || *p == '<' || *p == '>' || *p == '|')
+            return 0;
+        if (*p == '/' && (p[1] == '/' || p[1] == 0)) return 0;
+        if (*p == '.' && (p == (const unsigned char *)s || p[-1] == '/')) {
+            if (p[1] == 0 || p[1] == '/') return 0;
+            if (p[1] == '.' && (p[2] == 0 || p[2] == '/')) return 0;
+        }
+    }
+    return 1;
+}
+
 /* The sidecar beside a composition: what it holds. */
 static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, int complete,
                       const char *generation, const mpj *prior_shapes)
@@ -1584,14 +1924,12 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
     }
     sh_text_append_str(&t, "]");
     if (!complete) {
-        if (r->unavailable) {
-            sh_text_append_str(&t, ",\"unavailable\":true");
-            if (r->modules) {
-                char hash[SH_CACHE_HASH_HEX + 1];
-                sh_mb_sha256_hex(r->modules, strlen(r->modules), hash);
-                snprintf(field, sizeof field, ",\"moduleLayout\":\"%s\"", hash);
-                sh_text_append_str(&t, field);
-            }
+        if (r->unavailable) sh_text_append_str(&t, ",\"unavailable\":true");
+        if (r->modules && r->modules[0] && strcmp(r->modules, "[]")) {
+            char hash[SH_CACHE_HASH_HEX + 1];
+            sh_mb_sha256_hex(r->modules, strlen(r->modules), hash);
+            snprintf(field, sizeof field, ",\"moduleLayout\":\"%s\"", hash);
+            sh_text_append_str(&t, field);
         }
         sh_text_append_str(&t, ",\"placements\":");
         if (prior_shapes) {
@@ -1603,12 +1941,12 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
             sh_text_append_str(&t, "{");
             for (i = 0; i < r->nplaced; i++) {
                 const mc_placed_info *p = r->pinfo ? &r->pinfo[i] : NULL;
-                sh_text_append_str(&t, i ? ",\"" : "\"");
-                sh_text_append_str(&t, r->placed[i]);
-                if (!p || !p->known) { sh_text_append_str(&t, "\":null"); continue; }
-                sh_text_append_str(&t, "\":[\"");
-                sh_text_append_str(&t, p->cls ? p->cls : "");
-                snprintf(field, sizeof field, "\",%d,%d]", p->entrefs, p->varrefs);
+                if (i) sh_text_append_str(&t, ",");
+                mc_append_json_str(&t, r->placed[i]);
+                if (!p || !p->known) { sh_text_append_str(&t, ":null"); continue; }
+                sh_text_append_str(&t, ":[");
+                mc_append_json_str(&t, p->cls ? p->cls : "");
+                snprintf(field, sizeof field, ",%d,%d]", p->entrefs, p->varrefs);
                 sh_text_append_str(&t, field);
             }
             sh_text_append_str(&t, "}");
@@ -1624,16 +1962,14 @@ static int mc_sidecar(const char *path, const mc_row *r, const mc_unit *units, i
 static int mc_side_shapes_same(const mpj *j, const mc_row *r)
 {
     const mpj *placements = mpj_get(j, "placements");
+    const mpj *layout = mpj_get(j, "moduleLayout");
     size_t i;
     if (!placements || placements->type != MPJ_OBJ || (size_t)placements->n != r->nplaced) return 0;
-    if (r->unavailable) {
-        const mpj *layout = mpj_get(j, "moduleLayout");
-        if (r->modules) {
-            char hash[SH_CACHE_HASH_HEX + 1];
-            sh_mb_sha256_hex(r->modules, strlen(r->modules), hash);
-            if (!mpj_str_is(layout, hash)) return 0;
-        } else if (layout) return 0;
-    }
+    if (r->modules && r->modules[0] && strcmp(r->modules, "[]")) {
+        char hash[SH_CACHE_HASH_HEX + 1];
+        sh_mb_sha256_hex(r->modules, strlen(r->modules), hash);
+        if (!mpj_str_is(layout, hash)) return 0;
+    } else if (layout) return 0;
     for (i = 0; i < r->nplaced; ++i) {
         const mc_placed_info *p = r->pinfo ? &r->pinfo[i] : NULL;
         const mpj *old = mpj_get(placements, r->placed[i]);
@@ -1728,12 +2064,11 @@ static int mc_view_write(const char *chash, const char *generation, const char *
         sh_text_append_str(&t, "\n");
         for (i = 0; i < b->file_count; i++) {
             const sh_mb_file *f = &b->files[i];
-            unsigned long long size = 0;
             char *blob, *source;
             int have;
             if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
-            blob = mc_blob_path(f->blob, &size);
-            have = blob && size == f->size;
+            blob = mc_blob_sized_path(f->blob, f->size);
+            have = blob != NULL;
             free(blob);
             source = src ? mc_compose_source((void *)src, f->path) : NULL;
             if (!have) {
@@ -1812,7 +2147,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     mpj *initial = NULL, *current = NULL;
     sh_mb_bundle out;
     sh_mb_resolver resolver, inner;
-    int ok = 0, complete = 1, had_complete = 0, here, modules = 0, viewed = 0, stock;
+    int ok = 0, complete = 1, had_complete = 0, here, modules = 0, viewed = 0, stock, pinned_inflight = 0;
     mc_src src;
 
     if (why) *why = NULL;
@@ -1830,6 +2165,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
             snapshot.labels = r->labels ? sh_text(r->labels) : NULL;
             snapshot.broken = r->broken;
             snapshot.unavailable = r->unavailable;
+            snapshot.map_read = r->map_read;
             if (r->missing_count) snapshot.missing = calloc(r->missing_count, sizeof *snapshot.missing);
             for (i = 0; snapshot.missing && i < r->missing_count; i++) {
                 if (!(snapshot.missing[i] = sh_text(r->missing[i]))) break;
@@ -1852,19 +2188,45 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
                     snapshot.pinfo[i].cls = r->pinfo[i].cls ? sh_text(r->pinfo[i].cls) : NULL;
                 }
             }
+            snapshot.placed_modules = r->nplaced_modules ? (char **)calloc(r->nplaced_modules, sizeof *snapshot.placed_modules) : NULL;
+            for (i = 0; snapshot.placed_modules && i < r->nplaced_modules; i++)
+                snapshot.placed_modules[i] = sh_text(r->placed_modules[i]);
+            snapshot.nplaced_modules = snapshot.placed_modules ? r->nplaced_modules : 0;
         }
     }
     ReleaseSRWLockShared(&g_lock);
     if (!snapshot.chash[0]) { if (why) *why = sh_text("the map's row is not known"); return 0; }
     if (snapshot.n && (!snapshot.units || !snapshot.roots)) { reason = sh_text("out of memory"); goto done; }
+    mc_inflight_add(&g_inflight_comps, &g_ninflight_comps, chash);
+    for (i = 0; i < snapshot.n; i++) sh_cache_hold_unit(snapshot.units[i]);
+    pinned_inflight = 1;
 
     initial = mc_composition_info(chash);
     here = initial != NULL;
     had_complete = here && mpj_get(initial, "complete")->b;
-    int check_modules = snapshot.modules && strcmp(snapshot.modules, "[]");
+    int check_modules = snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]");
     if (here && had_complete && !check_modules) { ok = 1; goto record; }
     if (here && !had_complete && mode == MC_PUBLISHED_PROBE) {
-        if (!snapshot.unavailable || mc_side_shapes_same(initial, &snapshot)) { ok = 1; goto done; }
+        if ((!snapshot.unavailable && !check_modules) || mc_side_shapes_same(initial, &snapshot)) {
+            if (check_modules) {
+                const mpj *uarr = mpj_get(initial, "units");
+                mc_unit *probe_u = snapshot.n ? (mc_unit *)calloc(snapshot.n, sizeof *probe_u) : NULL;
+                if (!snapshot.n || probe_u) {
+                    for (i = 0; i < snapshot.n; i++) {
+                        int m, in_side = 0;
+                        for (m = 0; uarr && uarr->type == MPJ_ARR && m < uarr->n && !in_side; m++)
+                            in_side = mpj_str_is(uarr->items[m], snapshot.units[i]);
+                        if (in_side) mc_unit_load(&probe_u[i], snapshot.units[i]);
+                        else { strcpy_s(probe_u[i].hash, sizeof probe_u[i].hash, snapshot.units[i]); probe_u[i].state = -1; }
+                    }
+                    mc_module_marks(probe_u, snapshot.n, snapshot.salt, snapshot.modules);
+                    for (i = 0; probe_u && i < snapshot.n; i++) mc_unit_free(&probe_u[i]);
+                    free(probe_u);
+                }
+            }
+            ok = 1;
+            goto done;
+        }
         mode = MC_LOAD;
     }
 
@@ -1947,12 +2309,17 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     /* Stand-ins for what is absent: every name the map places under the namespace that no present unit
      * provides (first, so a placed name keeps its class and row), then the absent roots that are entities. */
     if (!complete) {
+        int read = snapshot.map_read;
+        for (k = 0; !read && snapshot.pinfo && k < snapshot.nplaced; k++) read |= snapshot.pinfo[k].known;
         for (k = 0; k < snapshot.nplaced; k++) {
             const char *rest = snapshot.placed[k] + strlen("mods/") + strlen(snapshot.salt) + 1;
             const mc_placed_info *pi = snapshot.pinfo && snapshot.pinfo[k].known ? &snapshot.pinfo[k] : NULL;
-            char *lower = sh_text(rest), *c, *def_path, *def_source, *row_path;
+            char *lower, *c, *def_path, *def_source, *row_path;
+            if (!mc_safe_rel_path(rest)) continue;
+            lower = sh_text(rest);
             for (c = lower; c && *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
             if (!lower) continue;
+            if (read && !pi && mc_carried_any(units, snapshot.n, lower)) { free(lower); continue; }
             def_path = sh_textf("entities/%s.decl", lower);
             def_source = sh_textf("entities/%s", lower);
             /* What the map saved of the entity decides both stand-ins: the definition keeps its class, and a palette
@@ -1997,7 +2364,10 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     if (!nm && !extras.n) {
         /* Nothing of the row is here and nothing stands in (an absent module): the row serves nothing. */
         complete = 0;
-        if (!(viewed = mc_view_write(chash, generation, NULL, NULL, NULL, &reason))) goto done;
+        AcquireSRWLockShared(&g_disk);
+        viewed = mc_view_write(chash, generation, NULL, NULL, NULL, &reason);
+        ReleaseSRWLockShared(&g_disk);
+        if (!viewed) goto done;
         goto publish;
     }
     memset(&resolver, 0, sizeof resolver);
@@ -2012,10 +2382,25 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     src.n = snapshot.n;
     if (!sh_unit_compose_ex(manifests, lens, nm, mc_compose_source, &src, extras.v, extras.n, 1, snapshot.salt,
                             snapshot.name, &resolver, staging, &out, &reason)) {
+        /* Evict any same-size corrupt cached blob so the next fetch or compose recovers instead of livelocking. */
+        for (i = 0; i < snapshot.n; i++) {
+            size_t f;
+            if (units[i].state != 1) continue;
+            for (f = 0; f < units[i].nfiles; f++) {
+                if (units[i].files[f].cached && units[i].files[f].source &&
+                    !mc_blob_verified(units[i].files[f].source, units[i].files[f].sha, units[i].files[f].size)) {
+                    mc_logf("MODS: content: cached file %.16s failed SHA-256 during compose; evicted",
+                            units[i].files[f].sha);
+                    mc_delete(units[i].files[f].source);
+                }
+            }
+        }
         goto done;
     }
     /* The composition is its view: the build just made, over the cache's own files. The laid-out copy goes. */
+    AcquireSRWLockShared(&g_disk);
     viewed = mc_view_write(chash, generation, staging, &out, &src, &reason);
+    ReleaseSRWLockShared(&g_disk);
     sh_mb_free(&out);
     mc_rmtree(staging);
     if (!viewed) goto done;
@@ -2079,20 +2464,34 @@ record:
                     r->nabsent++;
                 }
                 r->notice = r->nabsent > 0;
-            } else if (!snapshot.n && snapshot.nplaced) {
+            } else if (!snapshot.n && (snapshot.nplaced || snapshot.nplaced_modules ||
+                                       (snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]")))) {
                 /* A local row whose folder is not here: each object the map places of it, an entity's inherit
                  * (a name only a value spells, a skin, is no object); every name when the map text was not read. */
-                int read = 0;
-                for (i = 0; snapshot.pinfo && i < snapshot.nplaced; i++) read |= snapshot.pinfo[i].known;
-                r->absent = (mc_absent *)calloc(snapshot.nplaced, sizeof *r->absent);
+                int read = snapshot.map_read;
+                int local_cause = snapshot.broken == SH_MODMANIFEST_LOCAL_REFUSED ? SH_CACHE_ABSENT_REFUSED :
+                                  snapshot.broken == SH_MODMANIFEST_LOCAL_STALE ? SH_CACHE_ABSENT_STALE :
+                                  snapshot.broken == SH_MODMANIFEST_LOCAL_LACKS ? SH_CACHE_ABSENT_LACKED
+                                  : snapshot.broken ? SH_CACHE_ABSENT_BROKEN : SH_CACHE_ABSENT_LOCAL;
+                for (i = 0; !read && snapshot.pinfo && i < snapshot.nplaced; i++) read |= snapshot.pinfo[i].known;
+                r->absent = (mc_absent *)calloc(snapshot.nplaced + snapshot.nplaced_modules + 1, sizeof *r->absent);
                 for (i = 0; r->absent && i < snapshot.nplaced; i++) {
                     if (read && !snapshot.pinfo[i].known) continue;
                     r->absent[r->nabsent].object = mc_object_label(&snapshot, snapshot.placed[i], 0);
                     r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
-                    r->absent[r->nabsent].cause = snapshot.broken == SH_MODMANIFEST_LOCAL_REFUSED ? SH_CACHE_ABSENT_REFUSED :
-                                                  snapshot.broken == SH_MODMANIFEST_LOCAL_STALE ? SH_CACHE_ABSENT_STALE :
-                                                  snapshot.broken == SH_MODMANIFEST_LOCAL_LACKS ? SH_CACHE_ABSENT_LACKED
-                                                  : snapshot.broken ? SH_CACHE_ABSENT_BROKEN : SH_CACHE_ABSENT_LOCAL;
+                    r->absent[r->nabsent].cause = local_cause;
+                    r->nabsent++;
+                }
+                for (i = 0; r->absent && i < snapshot.nplaced_modules; i++) {
+                    r->absent[r->nabsent].object = mc_object_label(&snapshot, snapshot.placed_modules[i], 0);
+                    r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
+                    r->absent[r->nabsent].cause = local_cause;
+                    r->nabsent++;
+                }
+                if (r->absent && !r->nabsent && snapshot.modules && snapshot.modules[0] && strcmp(snapshot.modules, "[]")) {
+                    r->absent[r->nabsent].object = sh_text("");
+                    r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
+                    r->absent[r->nabsent].cause = local_cause;
                     r->nabsent++;
                 }
                 r->notice = r->nabsent > 0;
@@ -2102,6 +2501,10 @@ record:
     ReleaseSRWLockExclusive(&g_lock);
 
 done:
+    if (pinned_inflight) {
+        for (i = 0; i < snapshot.n; i++) sh_cache_release_unit(snapshot.units[i]);
+        mc_inflight_drop(&g_inflight_comps, &g_ninflight_comps, chash);
+    }
     if (staging && mc_dir_exists(staging)) mc_rmtree(staging);
     if (viewed) mc_view_drop(chash, generation);   /* a view no sidecar came to name */
     if (!ok && reason) mc_logf("MODS: content: %s could not be composed: %s", snapshot.name ? snapshot.name : snapshot.salt, reason);
@@ -2451,6 +2854,7 @@ int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_st
     int cause = 0;
     if (st) memset(st, 0, sizeof *st);
     if (!mc_hex64(hash)) return SH_CACHE_ABSENT_NOT_IN_STORE;
+    sh_cache_hold_unit(hash);
     mc_unit_load(&u, hash);
     if (u.state == -1) {
         /* The manifest first, by two ranges of the unit's archive: what follows asks only for what is not here. */
@@ -2458,27 +2862,27 @@ int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_st
         size_t len = 0;
         modnet_result r;
         int code = modnet_get_unit_manifest(hash, &m, &len, io, &r);
-        if (code == MODNET_E_CANCELLED) { mc_unit_free(&u); return -1; }
+        if (code == MODNET_E_CANCELLED) { cause = -1; goto done; }
         if (code != MODNET_OK || !sh_cache_put_manifest(hash, m, len)) {
             if (code == MODNET_OK) code = MODNET_E_HASH;
             mc_logf("MODS: workshop: unit %.16s's manifest did not download (%s; HTTP %d)", hash,
                     r.message ? r.message : modnet_code_text(code), r.status);
             free(m);
-            mc_unit_free(&u);
-            return code == MODNET_E_HASH ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(code, &r);
+            cause = code == MODNET_E_HASH ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(code, &r);
+            goto done;
         }
         free(m);
         mc_unit_free(&u);
         mc_unit_load(&u, hash);
         if (st) st->manifest = 1;
     }
-    if (u.state == -2 || (u.state >= 0 && !mc_product_ok(&u))) { mc_unit_free(&u); return SH_CACHE_ABSENT_NEWER; }
-    if (u.state < 0) { mc_unit_free(&u); return SH_CACHE_ABSENT_UNREACHABLE; }
-    if (!mc_game_ok(&u)) { mc_unit_free(&u); return SH_CACHE_ABSENT_GAME; }
+    if (u.state == -2 || (u.state >= 0 && !mc_product_ok(&u))) { cause = SH_CACHE_ABSENT_NEWER; goto done; }
+    if (u.state < 0) { cause = SH_CACHE_ABSENT_UNREACHABLE; goto done; }
+    if (!mc_game_ok(&u)) { cause = SH_CACHE_ABSENT_GAME; goto done; }
     memset(&pr, 0, sizeof pr);
     pr.outer = io;
     for (f = 0; f < u.nfiles; f++) {
-        char *have = sh_cache_blob_path(u.files[f].sha);
+        char *have = mc_blob_verified_path(u.files[f].sha, u.files[f].size);
         pr.total += u.files[f].size;
         if (have) { free(have); pr.base += u.files[f].size; continue; }
         if (mc_import_local(&u.files[f])) { pr.base += u.files[f].size; if (st) st->imported++; continue; }
@@ -2492,10 +2896,10 @@ int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_st
     if (lacking && lacking <= SH_CACHE_PER_BLOB_MAX) {
         /* A few files: each alone, resumed from partial\ and checked (the request a published map's row makes). */
         for (f = 0; f < u.nfiles && !cause; f++) {
-            char *have = sh_cache_blob_path(u.files[f].sha);
+            char *have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
             if (have) { free(have); continue; }
             AcquireSRWLockExclusive(&g_blob_fetch);
-            have = sh_cache_blob_path(u.files[f].sha);
+            have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
             cause = have ? 0 : mc_fetch_blob(u.files[f].sha, u.files[f].size, &one);
             ReleaseSRWLockExclusive(&g_blob_fetch);
             if (!have && !cause && st) { st->fetched++; st->bytes += u.files[f].size; }
@@ -2510,11 +2914,13 @@ int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_st
     }
     /* Every file of the unit in files\, each checked as it arrived. */
     for (f = 0; !cause && f < u.nfiles; f++) {
-        char *have = sh_cache_blob_path(u.files[f].sha);
+        char *have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
         if (!have) cause = SH_CACHE_ABSENT_UNREACHABLE;
         free(have);
     }
+done:
     mc_unit_free(&u);
+    sh_cache_release_unit(hash);
     return cause;
 }
 
@@ -2634,6 +3040,7 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
     size_t i, w = 0, nwant = 0, *todo = NULL, ntodo = 0;
     modnet_result r;
     if (!snapshot->n) return MODNET_OK;
+    for (i = 0; i < snapshot->n; i++) sh_cache_hold_unit(snapshot->units[i]);
     want = (const char **)calloc(snapshot->n, sizeof *want);
     states = (int *)calloc(snapshot->n, sizeof *states);
     todo = (size_t *)calloc(snapshot->n, sizeof *todo);
@@ -2682,6 +3089,7 @@ static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes
         if (pool.cancelled) code = MODNET_E_CANCELLED;
     }
 done:
+    for (i = 0; i < snapshot->n; i++) sh_cache_release_unit(snapshot->units[i]);
     free((void *)want);
     free(states);
     free(todo);
@@ -2724,8 +3132,9 @@ done:
 void sh_cache_on_load(const sh_modmanifest_list *rows, char *const *placed, size_t count)
 {
     size_t i, made = 0;
-    if (!rows) return;
+    sh_cache_standin_modules_clear();
     sh_cache_notice_drop();   /* only this load's rows say what it plays without */
+    if (!rows || !rows->count) return;
     sh_cache_local_changed(); /* the local mods' files as they are now (a Refresh may have rebuilt them) */
     sh_cache_note_rows(rows, placed, count);
     for (i = 0; i < rows->count; i++) {
@@ -2975,7 +3384,10 @@ static void mc_kept_read(mc_kept *k, int drop_played)
 
 #define MC_PARTIAL_IDLE_S 3600ull   /* a partial download nobody wrote for this long is not running */
 
-int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
+static sh_cache_held_fn g_held, g_held_releases;
+
+static int mc_sweep_run(int drop_played, const char *const *held, size_t held_count, int include_providers,
+                        sh_cache_sweep_stats *out)
 {
     mc_kept kept;
     mc_set blobs = { 0 };
@@ -3026,6 +3438,20 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
     }
 
     AcquireSRWLockExclusive(&g_disk);
+    /* Re-read held providers and union in-flight units/compositions under g_disk so concurrent downloads, publishes,
+     * and Workshop syncs never have manifests or blobs swept mid-flight. */
+    if (include_providers) {
+        char (*pheld)[SH_CACHE_HASH_HEX + 1] = NULL, (*prel)[SH_CACHE_HASH_HEX + 1] = NULL;
+        size_t nh = g_held ? g_held(&pheld) : 0, nr = g_held_releases ? g_held_releases(&prel) : 0;
+        for (i = 0; pheld && i < nh; i++) mc_set_add(&kept.units, pheld[i]);
+        for (i = 0; prel && i < nr; i++) mc_set_add(&kept.units, prel[i]);
+        free(pheld);
+        free(prel);
+    }
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_ninflight_units; i++) mc_set_add(&kept.units, g_inflight_units[i].hash);
+    for (i = 0; i < g_ninflight_comps; i++) mc_set_add(&kept.comps, g_inflight_comps[i].hash);
+    ReleaseSRWLockShared(&g_lock);
     /* The files no unit carries that a kept composition's view names (a stand-in's text) stay in the blob store. */
     names = sdir ? mc_list(sdir, "*", 1, &n) : NULL;
     for (i = 0; names && i < n; i++) {
@@ -3044,6 +3470,25 @@ int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, 
         free(view_path);
         mpj_free(side);
         free(base);
+    }
+    mc_list_free(names, names ? n : 0);
+    /* Also keep stand-in T blobs referenced by any fresh or in-flight .v-* view (written before its sidecar publishes). */
+    names = sdir ? mc_list(sdir, "*.v-*", 0, &n) : NULL;
+    for (i = 0; names && i < n; i++) {
+        char hash[SH_CACHE_HASH_HEX + 1], *vpath;
+        sh_composition_view view;
+        size_t k;
+        if (strlen(names[i]) != 99 || strncmp(names[i] + 64, ".v-", 3)) continue;
+        memcpy(hash, names[i], 64);
+        hash[64] = 0;
+        if (!mc_hex64(hash)) continue;
+        vpath = sh_textf("%s\\%s", sdir, names[i]);
+        if (vpath && (mc_set_has(&kept.comps, hash) || !mc_untouched_for(vpath, MC_PARTIAL_IDLE_S)) &&
+            sh_composition_view_read(vpath, &view)) {
+            for (k = 0; k < view.ntexts; k++) mc_set_add(&blobs, view.texts[k]);
+            sh_composition_view_free(&view);
+        }
+        free(vpath);
     }
     mc_list_free(names, names ? n : 0);
     /* Manifests no reference names; the blobs every remaining manifest names. */
@@ -3550,28 +3995,17 @@ done:
 
 /* The units this computer's published maps claim (modclaim.h modclaim_held), kept by every sweep: a claim's
  * units serve its self-repair after its map left this computer. Bound at install. */
-static sh_cache_held_fn g_held, g_held_releases;
 void sh_cache_set_held(sh_cache_held_fn fn) { g_held = fn; }
 void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
 
+int sh_cache_sweep(int drop_played, const char *const *held, size_t held_count, sh_cache_sweep_stats *out)
+{
+    return mc_sweep_run(drop_played, held, held_count, 0, out);
+}
+
 int sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out)
 {
-    char (*held)[SH_CACHE_HASH_HEX + 1] = NULL, (*rel)[SH_CACHE_HASH_HEX + 1] = NULL;
-    const char **list = NULL;
-    size_t n = g_held ? g_held(&held) : 0, m = g_held_releases ? g_held_releases(&rel) : 0, i;
-    int r;
-    if (!held) n = 0;
-    if (!rel) m = 0;
-    if (n + m && (list = (const char **)calloc(n + m, sizeof *list)) != NULL) {
-        for (i = 0; i < n; i++) list[i] = held[i];
-        /* the Workshop's releases this computer keeps (active, previous, staged): never swept */
-        for (i = 0; i < m; i++) list[n + i] = rel[i];
-    }
-    r = sh_cache_sweep(drop_played, list, list ? n + m : 0, out);
-    free((void *)list);
-    free(held);
-    free(rel);
-    return r;
+    return mc_sweep_run(drop_played, NULL, 0, 1, out);
 }
 
 /* The sweep at start and after a map is deleted or a mod uninstalled, off the calling thread. */
@@ -3605,8 +4039,15 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
     char *dir = mc_path("partial");
     memset(&st, 0, sizeof st);
     if (why) *why = NULL;
+    sh_cache_hold_unit(hash);
     mc_unit_load(&u, hash);
-    if (u.state == -1 || u.state == -2) { mc_unit_free(&u); free(dir); if (why) *why = sh_text("the unit's manifest is not here"); return MODNET_E_ARG; }
+    if (u.state == -1 || u.state == -2) {
+        sh_cache_release_unit(hash);
+        mc_unit_free(&u);
+        free(dir);
+        if (why) *why = sh_text("the unit's manifest is not here");
+        return MODNET_E_ARG;
+    }
     code = modnet_begin_unit(hash, u.bytes, u.len, signer, &held, &missing, &nmissing, io, &r);
     st.requests += r.requests;
     if (code != MODNET_OK) goto done;
@@ -3616,6 +4057,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
     {
         sh_zip_writer w;
         char *zpath = NULL;
+        unsigned long long base = 30ull + 9ull + (unsigned long long)u.len + 46ull + 9ull + 256ull;
         unsigned long long in_zip = 0;
         int open = 0;
         memset(&w, 0, sizeof w);
@@ -3623,6 +4065,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
         for (i = 0; i <= nmissing && code == MODNET_OK; i++) {
             const mc_file *file = NULL;
             char *src = NULL;
+            unsigned long long entry = 0;
             int flush = i == nmissing;
             if (!flush) {
                 for (f = 0; f < u.nfiles && !file; f++) if (!strcmp(u.files[f].sha, missing[i])) file = &u.files[f];
@@ -3632,7 +4075,8 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
                     free(src);
                     break;
                 }
-                if (file->size > MODNET_ONE_REQUEST_MAX - (1u << 20)) {
+                entry = file->size + 76ull + 2ull * (unsigned long long)(file->path ? strlen(file->path) : 0) + 64ull;
+                if (base + entry > MODNET_ONE_REQUEST_MAX) {
                     code = modnet_put_blob(file->sha, src, file->size, signer, io, &r);
                     st.requests += r.requests;
                     st.bytes_sent += r.sent;
@@ -3640,7 +4084,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
                     free(src);
                     continue;
                 }
-                flush = open && in_zip + file->size + 65536 > MODNET_ONE_REQUEST_MAX - (1u << 20);
+                flush = open && (in_zip + entry > MODNET_ONE_REQUEST_MAX);
             }
             if (flush && open) {
                 unsigned long long size = w.off;
@@ -3672,6 +4116,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
                     break;
                 }
                 free(wz);
+                in_zip = base;
                 open = 1;
             }
             {
@@ -3681,7 +4126,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
                     code = MODNET_E_ARG;
                     if (why) *why = sh_textf("%s could not be read", file->path);
                 }
-                in_zip += file->size;
+                in_zip += entry;
                 free(bytes);
             }
             free(src);
@@ -3695,6 +4140,7 @@ int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const m
         if (code == MODNET_OK) st.held = 1;
     }
 done:
+    sh_cache_release_unit(hash);
     if (code != MODNET_OK && why && !*why) *why = sh_text(r.message ? r.message : modnet_code_text(code));
     if (stats) *stats = st;
     free(missing);

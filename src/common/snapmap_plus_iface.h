@@ -404,6 +404,7 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_SCRIPTS 7
 #define SH_MODS_GENERATION 8   /* any thread: 1 with generation set, nothing else */
 #define SH_MODS_LIST_VIEW 9    /* worker: build the document in out; capture the open map on the game thread */
+#define SH_MODS_PUBLISH_PROGRESS 10 /* any thread: live Workshop publish upload progress JSON in out */
 /* SH_MODS_SCRIPTS answers a log's tail; an arg of this prefix and the salt asks for the whole log (Copy log). */
 #define SH_MODS_SCRIPTS_FULL "full:"
 /* Op 5 and actions 2, 5 to 9, 14, 15, 17 and 19 are unassigned; the slot answers them "Unknown action.". */

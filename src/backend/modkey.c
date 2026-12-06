@@ -21,6 +21,7 @@
 #endif
 
 struct sh_key {
+    SRWLOCK lock;                     /* guards `name` against concurrent set_name + sign/save */
     BCRYPT_ALG_HANDLE alg;
     BCRYPT_KEY_HANDLE key;
     unsigned char point[65];          /* 0x04 || X || Y */
@@ -147,11 +148,14 @@ const char *sh_key_public(const sh_key *k) { return k ? k->pub : ""; }
 
 int sh_key_set_name(sh_key *k, const char *name)
 {
-    char *copy = NULL;
+    char *copy = NULL, *old;
     if (!k) return 0;
     if (name && name[0] && !(copy = sh_text(name))) return 0;
-    free(k->name);
+    AcquireSRWLockExclusive(&k->lock);
+    old = k->name;
     k->name = copy;
+    ReleaseSRWLockExclusive(&k->lock);
+    free(old);
     return 1;
 }
 
@@ -214,7 +218,9 @@ static int mk_sign(void *context, const char *method, const char *route, const c
     if (headers) *headers = NULL;
     if (!k || !k->key || !method || !route || !body_sha || !headers) return 0;
     if (timestamp && !mk_timestamp_ok(timestamp)) return 0;
+    AcquireSRWLockShared(&k->lock);
     name = sh_key_name_header(k->name ? k->name : "");
+    ReleaseSRWLockShared(&k->lock);
     if (name && timestamp)
         message = sh_textf("snapmap-plus/request/2\n%s\n%s\n%s\n%s\n%s", method, route, name, timestamp, body_sha);
     else if (name)
@@ -282,7 +288,9 @@ int sh_key_save(const sh_key *k, const char *folder, char **why)
     LocalFree(out.pbData);
     if (!ok) { free(b64); return mk_fail(why, "out of memory"); }
     ok = 0;
+    AcquireSRWLockShared(&((sh_key *)k)->lock);
     nm = sh_key_name_header(k->name ? k->name : "");   /* stored percent-encoded: plain ASCII JSON */
+    ReleaseSRWLockShared(&((sh_key *)k)->lock);
     doc = nm ? sh_textf("{\"created\":%lld,\"format\":1,\"name\":\"%s\",\"protected\":\"%s\",\"public\":\"%s\"}", k->created, nm, b64, k->pub) : NULL;
     path = mk_fingerprint_path(k, folder);
     if ((wf = sh_mb_wpath(folder)) != NULL) { CreateDirectoryW(wf, NULL); free(wf); }

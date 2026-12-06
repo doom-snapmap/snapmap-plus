@@ -119,6 +119,20 @@ type doomTidy struct {
 	removed []string // files of ours removed
 	moved   []string // backups of files that were not ours, moved into cache\installer
 	foreign []string // files that are not ours, left in place
+	failed  []string // files of ours that could not be removed
+}
+
+// removeFile deletes a regular file, clearing the read-only attribute and retrying once if the first
+// attempt fails (on Windows, DeleteFileW refuses read-only files with ERROR_ACCESS_DENIED).
+func removeFile(path string) error {
+	err := os.Remove(path)
+	if err == nil || os.IsNotExist(err) {
+		return err
+	}
+	if st, lerr := os.Lstat(path); lerr == nil && st.Mode().IsRegular() && os.Chmod(path, 0o644) == nil {
+		return os.Remove(path)
+	}
+	return err
 }
 
 func (t *doomTidy) addForeign(rel string) {
@@ -160,12 +174,13 @@ func cleanDoomFolder(doom string, keep []string, own doomOwnership, rec *install
 		rec.Files = kept
 	}
 	remove := func(rel string) {
-		if err := os.Remove(filepath.Join(doom, rel)); err == nil {
+		if err := removeFile(filepath.Join(doom, rel)); err == nil {
 			gone(rel)
 			if dir := filepath.Dir(rel); dir != "." && !strings.EqualFold(dir, "snapmap-plus") {
 				removeIfEmpty(filepath.Join(doom, dir)) // a folder a previous install placed that this release does not ship, once empty
 			}
 		} else if !os.IsNotExist(err) {
+			t.failed = append(t.failed, rel)
 			ui.Warn("couldn't remove %s (%v) -- is DOOM still running?", rel, err)
 		}
 	}
@@ -205,8 +220,12 @@ func cleanDoomFolder(doom string, keep []string, own doomOwnership, rec *install
 				continue
 			}
 			if pairLeftover(e.Name()) {
-				if os.Remove(filepath.Join(doom, dir, e.Name())) == nil {
-					t.removed = append(t.removed, filepath.Join(dir, e.Name()))
+				rel := filepath.Join(dir, e.Name())
+				if err := removeFile(filepath.Join(doom, rel)); err == nil {
+					t.removed = append(t.removed, rel)
+				} else if !os.IsNotExist(err) {
+					t.failed = append(t.failed, rel)
+					ui.Warn("couldn't remove %s (%v)", rel, err)
 				}
 				continue
 			}
@@ -223,10 +242,11 @@ func cleanDoomFolder(doom string, keep []string, own doomOwnership, rec *install
 			baseRel := filepath.Join(dir, base)
 			bakPath := filepath.Join(doom, bakRel)
 			if own.byContent(bakPath) {
-				if err := os.Remove(bakPath); err == nil {
+				if err := removeFile(bakPath); err == nil {
 					t.removed = append(t.removed, bakRel)
 					dropBackup(rec, bakPath)
-				} else {
+				} else if !os.IsNotExist(err) {
+					t.failed = append(t.failed, bakRel)
 					ui.Warn("couldn't remove %s (%v)", bakRel, err)
 				}
 				continue
@@ -386,15 +406,15 @@ func moveFile(src, dst string) error {
 		return nil
 	}
 	if err := copyFile(src, dst); err != nil {
-		os.Remove(dst)
+		removeFile(dst)
 		return err
 	}
 	if !identicalFiles(src, dst) {
-		os.Remove(dst)
+		removeFile(dst)
 		return fmt.Errorf("the copy of %s could not be verified", src)
 	}
-	if err := os.Remove(src); err != nil {
-		os.Remove(dst)
+	if err := removeFile(src); err != nil {
+		removeFile(dst)
 		return err
 	}
 	return nil

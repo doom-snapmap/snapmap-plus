@@ -138,6 +138,8 @@ const char *sh_apply_engine_block_heap_name(const void *p) { (void)p; return "";
 static sh_run_on_main_fn fe_dispatch;
 void sh_apply_engine_get_run_on_main(sh_run_on_main_fn *run_on_main) { if (run_on_main) *run_on_main = fe_dispatch; }
 void sh_modvt_before_pass(const char *phase) { (void)phase; }
+static unsigned vt_sync_requests;
+void sh_modvt_request_sync(void) { vt_sync_requests++; }
 void sh_modvt_print_status(void) {}
 void sh_modsound_before_pass(const char *phase) { (void)phase; }
 static unsigned audio_scope_checks;
@@ -747,8 +749,23 @@ int main(void)
 {
     test_model_scope();
     fe_reset();
+    vt_sync_requests = 0;
     (void)sh_modserve_scope_apply("map exit");
-    CHECK(audio_scope_checks == 1);
+    CHECK(audio_scope_checks == 1 && vt_sync_requests == 1);
+    CHECK(modserve_activate_bundles(NULL, 0) == 0 && vt_sync_requests == 2);
+    /* Static model matching in me_held_find_request (#107 #6). */
+    {
+        me_held items[1];
+        me_held_set hs;
+        memset(items, 0, sizeof items);
+        items[0].type = "model";
+        items[0].cls = "idStaticModel";
+        items[0].name = "art/props/box.lwo";
+        items[0].obj = (void *)0x1234;
+        hs.v = items; hs.n = 1; hs.cap = 1; hs.lists = 1; hs.ok = 1;
+        CHECK(me_held_find_request(&hs, "model", "generated/model/art/props/box.bmodel",
+                                   "generated/model/art/props/box.bmodel") == &items[0]);
+    }
     test_raw_names_grow();
     test_op_load_levels();
     test_reparse_drops_type_info();

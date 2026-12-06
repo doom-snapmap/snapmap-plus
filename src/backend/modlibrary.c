@@ -1789,7 +1789,8 @@ static int ms_assign_to(const char *folder, const char *given, size_t given_len,
             free(to);
             goto done;
         }
-        if (!ms_rk_stage(&r, src, to, 1, modjson, mlen)) {
+        /* Copy (link=0) when writing to a new editable destination so edits never mutate shared cache blobs. */
+        if (!ms_rk_stage(&r, src, to, 0, modjson, mlen)) {
             wchar_t *tp = _wcsdup(to), *ts = tp ? wcsrchr(tp, L'\\') : NULL;
             if (ts) { *ts = 0; ms_rmtree(to, tp); }
             free(tp);
@@ -1921,6 +1922,43 @@ int sh_ms_assign_salt(const char *folder, const char *from, char salt_out[SH_SAL
     else if (r > 0) ms_note_cause(folder, NULL);
     modlibrary_unlock();
     free(why);
+    return r;
+}
+
+int sh_ms_resalt_folder(const char *folder, const char *old_salt, char salt_out[SH_SALT_LEN + 1], char **cause)
+{
+    wchar_t *src = NULL, *mj = NULL;
+    char *raw = NULL, *plain = NULL;
+    size_t rlen = 0, plen = 0;
+    mpj *doc = NULL;
+    int r = -1;
+    if (salt_out) salt_out[0] = 0;
+    if (!folder || !folder[0] || !old_salt || !sh_salt_valid(old_salt, strlen(old_salt)))
+        return ms_cause(cause, "no folder or mod ID named") - 1;
+    modlibrary_lock();
+    if (ms_in_retired(folder)) {
+        ms_cause(cause, MS_RETIRED_SENTENCE);
+    } else if ((src = sh_mb_wpath(folder)) == NULL || (mj = ms_wjoin(src, L"mod.json")) == NULL) {
+        ms_cause(cause, "out of memory");
+    } else if ((raw = ms_read_text(mj, 1u << 22, &rlen)) == NULL) {
+        ms_cause(cause, "mod.json could not be read (%s); the folder is unchanged",
+                 ms_why(GetLastError(), "mod.json", 0, 0));
+    } else if ((doc = mpj_parse(raw, rlen)) == NULL || doc->type != MPJ_OBJ) {
+        ms_cause(cause, "mod.json is not one JSON object { ... }; correct it and press Refresh");
+    } else {
+        (void)mpj_drop(doc, SH_MB_BLOCK_KEY);
+        plain = mpj_dump(doc, &plen);
+        if (!plain) ms_cause(cause, "out of memory");
+        else r = ms_assign_to(folder, plain, plen, old_salt, 0, NULL, NULL, salt_out, cause);
+    }
+    if (r < 0) ms_note_cause(folder, cause && *cause ? *cause : "the folder could not be given a new ID");
+    else if (r > 0) ms_note_cause(folder, NULL);
+    modlibrary_unlock();
+    free(plain);
+    mpj_free(doc);
+    free(raw);
+    free(mj);
+    free(src);
     return r;
 }
 

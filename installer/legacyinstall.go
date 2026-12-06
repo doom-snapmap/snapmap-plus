@@ -137,7 +137,7 @@ func dropLegacyCopy(digest string) {
 	if err != nil {
 		return
 	}
-	if ownsExecutable(path, digest) && os.Remove(path) == nil {
+	if ownsExecutable(path, digest) && removeFile(path) == nil {
 		delete(rec, legacyExeName)
 	} else if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
 		delete(rec, legacyExeName)

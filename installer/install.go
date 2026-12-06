@@ -90,9 +90,6 @@ func cmdInstall(f flags) error {
 			ui.Skip("Cancelled.")
 			return errInstallDeclined
 		}
-		if err = migration.commit(); err != nil {
-			return fmt.Errorf("could not finish updating earlier content: %w; run the same command again", err)
-		}
 	} else if !confirm(f.yes, confirmMsg) {
 		ui.Skip("Cancelled -- nothing was changed.")
 		return errInstallDeclined
@@ -164,7 +161,16 @@ func cmdInstall(f flags) error {
 	if err := saveInstall(b.version, doom, build.build, rec); err != nil {
 		return fmt.Errorf("installed the files, but couldn't write the install record (%v) -- run: snapmap-plus update", err)
 	}
-	registerInstalledURLHandler() // the website's Subscribe button opens snapmapplus:// links
+	if migration != nil && migration.ready() {
+		if err = migration.commit(); err != nil {
+			return fmt.Errorf("could not finish updating earlier content: %w; run the same command again", err)
+		}
+	}
+	if f.local == "" {
+		registerInstalledURLHandler() // the website's Subscribe button opens snapmapplus:// links
+	} else {
+		registerLocalURLHandler()
+	}
 	ui.Blank()
 	ui.OK("Snapmap+ %s installed.", b.version)
 	ensureWebView2Runtime(f) // the HTML UI renders in the WebView2 runtime -- ensure it's present (never fails the install)
@@ -332,22 +338,36 @@ func cmdUninstall(f flags) error {
 	// back where they were.
 	t := cleanDoomFolder(doom, nil, newOwnership(doom, rec, nil), rec)
 	printDoomTidy(doomTidy{removed: t.removed}, appDataDir())
+	var remainingBackups []backup
 	if samePath(rec.DoomPath, doom) {
 		for _, bk := range rec.Backups {
 			target := filepath.Join(doom, bk.Rel)
 			if isRegular(target) {
 				ui.Warn("kept the saved %s at %s because another file is already in its place; copy it over that file if you want the original back", bk.Rel, bk.Backup)
+				remainingBackups = append(remainingBackups, bk)
 				continue
 			}
 			os.MkdirAll(filepath.Dir(target), 0o755)
 			if err := moveFile(bk.Backup, target); err != nil {
 				ui.Warn("couldn't put back %s (%v); it is kept at %s -- copy it into your DOOM folder", bk.Rel, err, bk.Backup)
+				remainingBackups = append(remainingBackups, bk)
 				continue
 			}
 			ui.OK("restored %s, which was there before Snapmap+", bk.Rel)
 		}
+	} else {
+		remainingBackups = rec.Backups
 	}
 	printForeign(t.foreign)
+	if len(t.failed) > 0 {
+		if dir := appDataDir(); dir != "" && stateExists(dir) {
+			_ = updateStateAt(dir, func(r *installRecord) {
+				r.Files = rec.Files
+				r.Backups = remainingBackups
+			})
+		}
+		return fmt.Errorf("could not remove %s from %s -- close DOOM or any program using those files and run: snapmap-plus uninstall", joinAnd(t.failed), doom)
+	}
 	// Remove the runtime log and crash trees. Remove overlay and plugin directories only if empty.
 	os.RemoveAll(filepath.Join(doom, "snapmap-plus", "logs"))
 	os.RemoveAll(filepath.Join(doom, "snapmap-plus", "crash"))

@@ -72,7 +72,7 @@ func detectLegacy(doom string) []string {
 func removeLegacy(doom string, files []string) {
 	list := ui.List("Removed files")
 	for _, rel := range files {
-		if err := os.Remove(filepath.Join(doom, rel)); err != nil {
+		if err := removeFile(filepath.Join(doom, rel)); err != nil {
 			if !os.IsNotExist(err) {
 				ui.Warn("couldn't remove the original SnapHak's %s (%v) -- is DOOM still running?", rel, err)
 			}
@@ -100,7 +100,7 @@ func dropLegacyBackups(doom string, baks []backup) []backup {
 			for _, bk := range baks {
 				recorded = recorded || samePath(bk.Backup, p)
 			}
-			if !recorded && isRegular(p) && os.Remove(p) == nil {
+			if !recorded && isRegular(p) && removeFile(p) == nil {
 				list.Add(rel + suf)
 			}
 		}
@@ -110,7 +110,7 @@ func dropLegacyBackups(doom string, baks []backup) []backup {
 			kept = append(kept, bk)
 			continue
 		}
-		if err := os.Remove(bk.Backup); err != nil && !os.IsNotExist(err) {
+		if err := removeFile(bk.Backup); err != nil && !os.IsNotExist(err) {
 			ui.Warn("couldn't remove the original SnapHak's saved-aside %s (%v)", bk.Rel, err)
 			kept = append(kept, bk) // couldn't delete it -> keep the record entry so nothing dangles
 			continue

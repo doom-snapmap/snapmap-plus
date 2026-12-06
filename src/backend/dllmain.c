@@ -178,7 +178,17 @@ static int boot_ws_shadow(const char *id) { return sh_modserve_salt_area(id) == 
 static void boot_on_load(const struct sh_modmanifest_list *rows, char *const *placed, size_t count)
 {
     sh_cache_on_load(rows, placed, count);
-    (void)sh_ws_map_loaded(rows, (const char *const *)placed, count);
+    if (rows && rows->count) (void)sh_ws_map_loaded(rows, (const char *const *)placed, count);
+}
+
+/* Run the boot cache sweep before starting Workshop sync so boot sweep never deletes in-flight
+ * manifests or blobs from ws_stage_head before they commit to mods\snapmap-plus.json. */
+static DWORD WINAPI boot_sweep_and_sync(LPVOID unused)
+{
+    (void)unused;
+    (void)sh_cache_sweep_kept(0, NULL);
+    (void)sh_ws_sync_start();
+    return 0;
 }
 
 static int boot_composition_whole(const char *build)
@@ -429,9 +439,12 @@ static void install_features(const sig_result *results, size_t db)
         sh_modmanifest_set_content(boot_on_load);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
-        sh_cache_sweep_async();
-        /* after the boot scan: heads, downloads and the account's list on the background lane */
-        (void)sh_ws_sync_start();
+        {
+            /* Sweep unused cache entries before starting the background Workshop sync. */
+            HANDLE h = CreateThread(NULL, 0, boot_sweep_and_sync, NULL, 0, NULL);
+            if (h) CloseHandle(h);
+            else (void)sh_ws_sync_start();
+        }
     }
     /* What a map uses of Snapmap+ itself flags it at every save (map_uses.h). */
     sh_modmanifest_set_uses(sh_map_uses);

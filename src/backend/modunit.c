@@ -3136,6 +3136,65 @@ int sh_unit_store(const sh_unit *u, const char *content_root, char **why)
     return ok;
 }
 
+#ifndef FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE
+#define FILE_DISPOSITION_FLAG_DELETE                   0x00000001
+#define FILE_DISPOSITION_FLAG_POSIX_SEMANTICS          0x00000002
+#define FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE 0x00000010
+#endif
+typedef struct uw_disposition_ex { DWORD Flags; } uw_disposition_ex;
+#define UW_FILE_DISPOSITION_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS)21)
+
+/* Unlink one file without stripping FILE_ATTRIBUTE_READONLY from shared hardlinked cache inodes. */
+static void uw_delete_file(const wchar_t *path)
+{
+    HANDLE h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    DWORD links = 1;
+    if (h != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION fi;
+        uw_disposition_ex d;
+        BOOL done;
+        if (GetFileInformationByHandle(h, &fi)) links = fi.nNumberOfLinks;
+        d.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS |
+                  FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+        done = SetFileInformationByHandle(h, UW_FILE_DISPOSITION_INFO_EX, &d, sizeof d);
+        if (!done) {
+            d.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+            done = SetFileInformationByHandle(h, UW_FILE_DISPOSITION_INFO_EX, &d, sizeof d);
+        }
+        CloseHandle(h);
+        if (done) return;
+    }
+    if (links <= 1) SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(path) && links > 1) {
+        /* Last-resort fallback on filesystems without FileDispositionInfoEx: avoid leaving stale files. */
+        SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(path);
+    }
+}
+
+/* 1 when `p` is a clean relative POSIX path without traversal, backslashes, drive prefixes, or control characters. */
+static int uw_safe_rel_path(const char *p)
+{
+    const char *seg;
+    if (!p || !p[0] || p[0] == '/') return 0;
+    for (seg = p; *seg; ) {
+        const char *slash = strchr(seg, '/');
+        size_t slen = slash ? (size_t)(slash - seg) : strlen(seg);
+        size_t i;
+        if (!slen || (slen == 1 && seg[0] == '.') || (slen == 2 && seg[0] == '.' && seg[1] == '.')) return 0;
+        for (i = 0; i < slen; i++) {
+            unsigned char c = (unsigned char)seg[i];
+            if (c < 0x20 || c == '\\' || c == ':') return 0;
+        }
+        if (!slash) break;
+        seg = slash + 1;
+        if (!*seg) return 0;
+    }
+    return 1;
+}
+
 static void uw_rmtree(const wchar_t *top)
 {
     WIN32_FIND_DATAW fd;
@@ -3148,10 +3207,10 @@ static void uw_rmtree(const wchar_t *top)
             if (child) {
                 if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
                     uw_rmtree(child);
-                else {
-                    SetFileAttributesW(child, FILE_ATTRIBUTE_NORMAL);
-                    DeleteFileW(child);
-                }
+                else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    RemoveDirectoryW(child);
+                else
+                    uw_delete_file(child);
                 free(child);
             }
         }
@@ -3418,8 +3477,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
             char *from, *to, have[SH_MB_HASH_HEX + 1];
             unsigned long long size = 0;
             wchar_t *wf, *wt, *slash;
-            if (!p || p->type != MPJ_STR || !sha || sha->type != MPJ_STR || strstr(p->text, "..") || strchr(p->text, '\\') ||
-                p->text[0] == '/' || strchr(p->text, ':')) {
+            if (!p || p->type != MPJ_STR || !sha || sha->type != MPJ_STR || !uw_safe_rel_path(p->text)) {
                 sh_text_set(&reason, "unit %.16s names a file at no valid path", hash);
                 break;
             }
@@ -3472,7 +3530,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
             unsigned long long size = 0;
             if (!at) continue;  /* A derived game reference has no file in the author's folder. */
             if (at->type != MPJ_STR || !p || p->type != MPJ_STR || !sha || sha->type != MPJ_STR ||
-                !at->text[0] || strstr(at->text, "..") || strchr(at->text, '\\') || at->text[0] == '/' || strchr(at->text, ':')) {
+                !uw_safe_rel_path(at->text)) {
                 sh_text_set(&reason, "unit %.16s names a file at no valid path", hash);
                 break;
             }
@@ -3493,8 +3551,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
         char *to, have[SH_MB_HASH_HEX + 1];
         unsigned long long size = 0;
         wchar_t *wt, *slash;
-        if (!extras[u].path || strstr(extras[u].path, "..") || strchr(extras[u].path, '\\') || extras[u].path[0] == '/' ||
-            strchr(extras[u].path, ':')) { sh_text_set(&reason, "a stand-in names no valid path"); break; }
+        if (!uw_safe_rel_path(extras[u].path)) { sh_text_set(&reason, "a stand-in names no valid path"); break; }
         if (!(to = sh_textf("%s\\%s", dest, extras[u].path))) { oom = 1; break; }
         for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
         if (!sh_mb_sha256_file(to, &size, have)) {

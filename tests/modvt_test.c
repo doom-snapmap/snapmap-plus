@@ -1286,6 +1286,126 @@ static void mod_board_and_vmtr_rules(void)
     CHECK(sh_modvt_skip_stock_vmtr(NULL, NULL) == 0);
 }
 
+static int g_dead_rebind_mat_skip;
+static void *g_dead_rebind_target;
+
+static int sm_rebind_with_dead(void *c, void *material, int k, const char *name)
+{
+    if (g_dead_rebind_target && material == g_dead_rebind_target) {
+        g_dead_rebind_mat_skip++;
+        return -1;
+    }
+    return sm_rebind(c, material, k, name);
+}
+
+static void test_audit_107_vt(void)
+{
+    char root[MAX_PATH], mods[MAX_PATH], a[MAX_PATH], b[MAX_PATH];
+    fake f;
+    sh_modvt_result res;
+    sh_modvt_bind_ops bops;
+    sh_modvt_ops ops;
+    shared_material mb, mb_dead;
+    float v[4];
+    int k;
+
+    printf("-- audit #107 regressions: guest-to-dedicated mapping restore, guest rebuild rebind, g_mats pruning\n");
+    CHECK(mt_temp_dir("sh_vt_107", root, sizeof root));
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\mods", root);
+    _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\a", mods);
+    _snprintf_s(b, sizeof b, _TRUNCATE, "%s\\b", mods);
+    put_mod(a, "vt107aa0");
+    mt_write(a, "virtual-textures\\fam_sq1.mega2", "host square one");
+    put_mod(b, "vt107bb0");
+    mt_write(b, "virtual-textures\\fam_sq1.mega2", "guest build h1");
+    CHECK(build_folder(a, NULL) && build_folder(b, NULL));
+    CHECK(sh_modserve_index_build(mods) == 2);
+
+    sh_modvt_reset();
+    fake_init(&f);
+    for (k = 2; k <= 29; ++k) {
+        _snprintf_s(f.name[k], sizeof f.name[k], _TRUNCATE, "maps/stock/%d", k);
+        _snprintf_s(f.path[k], sizeof f.path[k], _TRUNCATE, "virtualtextures/maps/stock/%d.pages", k);
+    }
+    bops = g_bops;
+    bops.mapping_handle = (void *)(uintptr_t)H_MAPPING;
+    bops.get_vec4 = sm_get;
+    memset(&ops, 0, sizeof ops);
+    ops.context = &f;
+    ops.ready = f_ready; ops.find = f_find; ops.is_free = f_is_free;
+    ops.set_source = f_set; ops.adopt_cache = f_adopt; ops.release = f_release;
+    ops.record = f_record; ops.rebind = sm_rebind_with_dead; ops.notice = f_notice; ops.join = f_join;
+
+    /* Host takes record 30 (sq 1); guest B (H1) joins record 30 at sq 2 (x shifted by +0.25). */
+    g_dead_rebind_target = NULL;
+    g_dead_rebind_mat_skip = 0;
+    {
+        sh_modvt_family *fams = NULL;
+        int n = sh_modvt_collect(&fams);
+        CHECK(sh_modvt_sync(fams, n, &ops, "frame", 1, &res) == 1 && res.registered == 1 && res.shared == 1);
+        sh_modvt_families_free(fams, n);
+    }
+    sm_init(&mb, "mods/vt107bb0/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    sm_init(&mb_dead, "mods/vt107bb0/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    CHECK(sh_modvt_rebind_guest(&ops, &mb, 30, "mods/vt107bb0/fam") == 1);
+    CHECK(sh_modvt_rebind_guest(&ops, &mb_dead, 30, "mods/vt107bb0/fam") == 1);
+    CHECK(sh_modvt_material_count("mods/vt107bb0/fam") == 2);
+    sm_mapping(&mb, v);
+    CHECK(v[2] == 0.375f && v[3] == 0.0f); /* shifted from sq1 (0.125) to sq2 (0.375) */
+
+    /* #10 & #11: Update guest B to build H2 on the SAME record 30 while mb_dead is purged.
+     * H2 moves to sq 3 (x shifted to 0.625), mb is rebound immediately, and mb_dead is pruned from g_mats. */
+    mt_write(b, "virtual-textures\\fam_sq1.mega2", "guest build h2 updated bytes");
+    CHECK(build_folder(b, NULL));
+    CHECK(sh_modserve_index_build(mods) == 2);
+    g_dead_rebind_target = &mb_dead;
+    {
+        sh_modvt_family *fams = NULL;
+        int n = sh_modvt_collect(&fams);
+        CHECK(sh_modvt_sync(fams, n, &ops, "frame", 1, &res) == 1 && res.shared == 1 && res.rebound == 1);
+        sh_modvt_families_free(fams, n);
+    }
+    CHECK(g_dead_rebind_mat_skip == 1 && sh_modvt_material_count("mods/vt107bb0/fam") == 1);
+    sm_mapping(&mb, v);
+    CHECK(v[2] == 0.625f && v[3] == 0.0f); /* shifted from base 0.125 to sq3 (0.625) */
+
+    /* Also verify sh_modvt_rebind_guest itself rebinds when guest_gen advances on the same record. */
+    mt_write(b, "virtual-textures\\fam_sq1.mega2", "guest build h3 more bytes");
+    CHECK(build_folder(b, NULL));
+    CHECK(sh_modserve_index_build(mods) == 2);
+    {
+        sh_modvt_ops no_rebind = ops;
+        sh_modvt_family *fams = NULL;
+        int n = sh_modvt_collect(&fams);
+        no_rebind.rebind = NULL; /* simulate mv_scan_guests doing the rebind later */
+        CHECK(sh_modvt_sync(fams, n, &no_rebind, "frame", 1, &res) == 1 && res.shared == 1);
+        sh_modvt_families_free(fams, n);
+    }
+    CHECK(*(int *)(mb.bytes + SH_VT_MAT_RECORD) == 30 && *(int *)(mb.bytes + SH_VT_MAT_RECTYPE) == 2);
+    CHECK(sh_modvt_rebind_guest(&ops, &mb, 30, "mods/vt107bb0/fam") == 1);
+    sm_mapping(&mb, v);
+    CHECK(v[2] == 0.875f && v[3] == 0.0f); /* sq4 (0.875) */
+
+    /* #9: Transition guest B to a dedicated record (free record 29, release host 30):
+     * virtualMapping must restore from shifted 0.875 back to base 0.125. */
+    f.name[29][0] = f.path[29][0] = 0;
+    f.name[30][0] = f.path[30][0] = 0; /* host record 30 lost -> guest B gets dedicated record 29 */
+    mt_remove_tree(a);
+    CHECK(sh_modserve_index_build(mods) == 1);
+    {
+        sh_modvt_family *fams = NULL;
+        int n = sh_modvt_collect(&fams);
+        CHECK(sh_modvt_sync(fams, n, &ops, "frame", 1, &res) == 1 && res.registered == 1 && res.rebound == 1);
+        sh_modvt_families_free(fams, n);
+    }
+    sm_mapping(&mb, v);
+    CHECK(v[2] == 0.125f && v[3] == 0.0f);
+
+    g_dead_rebind_target = NULL;
+    sh_modvt_reset();
+    mt_remove_tree(root);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1302,6 +1422,7 @@ int main(int argc, char **argv)
     shared_helpers();
     detours();
     families_follow_the_map();
+    test_audit_107_vt();
     if (argc < 2) printf("[skip] the executables (pass DOOMx64vk.exe and DOOMx64.exe)\n");
     for (i = 1; i < argc; ++i) image(argv[i]);
     printf("modvt_test: %d of %d checks passed\n", g_checks - g_failed, g_checks);

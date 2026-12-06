@@ -616,6 +616,39 @@ int sh_modserve_engine_decl_held(const char *type, const char *name, void **out,
     return me_decl_held(type, name, 1, out, state, lifetime);
 }
 
+int sh_modserve_engine_decl_live(const char *type, const void *obj, unsigned *state)
+{
+    unsigned char *m = NULL;
+    CRITICAL_SECTION *cs;
+    int found = 0;
+    unsigned s = 0;
+    if (state) *state = 0;
+    if (!type || !obj || !g_bound) return -1;
+    __try { m = me_manager(type); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    if (!m) return -1;
+    cs = me_lock();
+    __try {
+        unsigned char *const *entries = *(unsigned char *const *const *)(m + ME_LIST_ENTRIES);
+        int count = *(const int *)(m + ME_LIST_COUNT);
+        if (count < 0 || count > (1 << 22) || (count && !entries)) found = -1;
+        else {
+            for (int i = 0; i < count; ++i) {
+                const unsigned char *r = entries[i];
+                if (r != (const unsigned char *)obj) continue;
+                if (*(const unsigned char *const *)(r + ME_RES_LIST) == m) {
+                    s = r[RES_STATE_OFF];
+                    found = 1;
+                }
+                break;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { found = -1; }
+    me_unlock(cs);
+    if (found == 1 && state) *state = s;
+    return found;
+}
+
 /* Every resource of every list (decl_resource_head; list +0x08 type, +0x10
  * class, +0x18 next, +0x20 entries, +0x28 count), copied under the resource
  * lock; the caller works on the copy after it is released. */
@@ -702,6 +735,19 @@ static const me_held *me_held_find(const me_held_set *s, const char *type, const
         if (!c) return &s->v[mid];
         if (c < 0) hi = mid - 1; else lo = mid + 1;
     }
+    return NULL;
+}
+
+static const me_held *me_held_find_request(const me_held_set *s, const char *type, const char *name,
+                                           const char *request)
+{
+    const me_held *h = me_held_find(s, type, name);
+    int j;
+    if (h || !type || _stricmp(type, "model") || !request) return h;
+    for (j = 0; j < s->n; ++j)
+        if (s->v[j].cls && !_stricmp(s->v[j].cls, "idStaticModel") && s->v[j].name &&
+            sh_modserve_static_model_same(request, s->v[j].name))
+            return &s->v[j];
     return NULL;
 }
 
@@ -1298,7 +1344,7 @@ static void me_ensure_lookup(void)
     sh_modserve_stats st;
     if (g_lookup_orig || !g_lookup_sig_ok) return;
     sh_modserve_get_stats(&st);
-    if (!st.files) return;
+    if (!st.files && !sh_modserve_has_actor_rows()) return;
     tramp = sh_prepare_detour_sig(&g_lookup_sig, (void *)me_lookup_hook, LOOKUP_STOLEN);
     if (!tramp) {
         me_log("resource lookup detour refused; what a mod pass looks up is kept only by name");
@@ -1325,7 +1371,7 @@ static void me_ensure_probe(void)
     me_ensure_load();
     if (g_probe_orig || !g_probe_sig_ok) return;
     sh_modserve_get_stats(&st);
-    if (!st.files) return;
+    if (!st.files && !sh_modserve_has_actor_rows()) return;
     tramp = sh_prepare_detour_sig(&g_probe_sig, (void *)me_probe_hook, PROBE_STOLEN);
     if (!tramp) { me_log("existence probe detour refused; new decl identities cannot load"); g_probe_sig_ok = 0; return; }
     g_probe_orig = (probe_fn)tramp;
@@ -2122,7 +2168,7 @@ static DWORD WINAPI me_refresh_watcher(LPVOID unused)
             sh_modserve_diff d;
             Sleep(500);
             sh_modserve_last_diff(&d);
-            if (!d.pending && !me_palette_pending()) break;
+            if (!d.pending && !sh_modserve_refresh_new_pending() && !me_palette_pending()) break;
             if (me_in_play() == 1 || sh_editor_delete_native_pending()) continue;
             tries++;
             if (run(NULL, me_refresh_main, NULL, 1000, &result) == 1 && result == 1) break;
@@ -2198,7 +2244,7 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
         me_refresh_editor("rescan", &r);
         sh_modserve_last_diff(&d);
     }
-    r.pending = d.pending + (why ? d.added_active : 0) + (why && me_palette_pending() ? 1 : 0);
+    r.pending = d.pending + (why ? sh_modserve_refresh_new_pending() : 0) + (why && me_palette_pending() ? 1 : 0);
     r.needs_map_reload = d.changed_map + d.changed_anims + (r.palette < 0 ? rows : 0);
     /* A removed decl name stays registered (the engine cannot unregister a
      * name) but nothing serves it: said as such, not as a needed restart. */
@@ -2281,6 +2327,7 @@ int sh_modserve_scope_apply(const char *phase)
     if (held) (void)sh_modserve_requirements_apply(me_gate_ops(), phase, &g);
     if (me_rig_conflict(NULL, 0, 0)) return SH_MODSERVE_RESTART_REQUIRED;
     if (sh_modserve_scope_map_open() && me_in_play() != 1) me_rebuild_actor_rows(me_refresh_direct_actors());
+    sh_modvt_request_sync();
     (void)sh_modsound_apply_rows();
     /* The stock banks the declared bundles' borrowed sound events need: a mod
      * added to the open map (Use in this map) has its sounds at the next Play
@@ -3048,6 +3095,7 @@ static void me_ledger_sweep(const char *phase)
     }
     __try {
         char *name = NULL;
+        int smodel_started = 0;
         for (i = 0; i < s->n; ++i) {
             char type[SH_MB_TYPE_CAP];
             const me_held *h;
@@ -3056,13 +3104,18 @@ static void me_ledger_sweep(const char *phase)
             free(name);
             name = NULL;
             if (!sh_mb_logical_name(rq, type, &name)) continue;
-            h = me_held_find(&held, type, name);
+            h = me_held_find_request(&held, type, name, rq);
             if (!h || (h->state & 2)) continue;   /* not held loaded: its next load reads the current bytes */
             if (!strncmp(rq, "generated/decls/", 16)) {
                 if (sh_modserve_lookup(rq, &hit)) (void)me_reparse_one(&decls, type, name, rq, hit.bundle_id);
                 continue;
             }
-            if (!_stricmp(type, "baseModel") || !_stricmp(type, "image") || (!_stricmp(type, "anim") && g_anim_pass)) {
+            if (!_stricmp(type, "baseModel") || !_stricmp(type, "model") || !_stricmp(type, "image") ||
+                (!_stricmp(type, "anim") && g_anim_pass)) {
+                if (!_stricmp(type, "model") && !smodel_started) {
+                    sh_static_model_reload_begin();
+                    smodel_started = 1;
+                }
                 raw.names[raw.n].name = h->name;
                 raw.names[raw.n].request = rq;
                 raw.names[raw.n].kind = me_raw_kind(type);
@@ -3106,6 +3159,8 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     if (main == 1) sh_pose_driver_map_end();
     /* Companions follow the index at every map load, a map with no rows included. */
     if (main == 1) (void)sh_companions_ensure("map");
+    /* Request a VT sync even for vanilla maps so exited boards release VT records and resident locks. */
+    if (main == 1) sh_modvt_request_sync();
     /* A map without manifest rows: nothing to do, nothing logged. */
     if (n <= 0 || !bundle_hashes) return 0;
     if (main != 1) { me_log("activation refused: not on the main thread"); return -1; }
@@ -3202,7 +3257,7 @@ static void me_census_visit(void *context, const sh_modledger_rec *rec)
     const me_held *h = NULL;
     c->records++;
     if (rec->request && sh_mb_logical_name(rec->request, type, &name))
-        h = me_held_find(c->held, type, name);
+        h = me_held_find_request(c->held, type, name, rec->request);
     if (h) {
         (void)sh_modledger_bind(rec->request, h->obj);
         if (h->lifetime == 4) {

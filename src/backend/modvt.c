@@ -151,9 +151,11 @@ typedef struct mv_guest {
     char bundle_hash[65];
     unsigned squares;     /* the squares it occupies in the record's family */
     unsigned char to[16]; /* its own square j -> to[j] - 1 */
+    unsigned gen;         /* placement generation, incremented on every mv_share */
 } mv_guest;
 static mv_guest *g_guests;
 static int g_nguests, g_capguests;
+static unsigned g_guest_gen;
 static volatile LONG g_nguests_live;   /* placed and not stale: the detours' idle test */
 
 /* The detours read the boards and write the material list on whatever
@@ -170,6 +172,7 @@ typedef struct mv_material {
     void *material;
     char *name;           /* malloc'd */
     int moved;            /* a shared board's material: its mapping was moved from base to applied */
+    unsigned guest_gen;   /* guest placement generation last bound, or 0 for dedicated */
     float base[4], applied[4];
 } mv_material;
 static mv_material *g_mats;
@@ -260,6 +263,20 @@ static void mv_set_used(mv_owned *o, int used, void *rec)
     InterlockedExchangeAdd(&g_nowned, used ? 1 : -1);
 }
 
+static void mv_forget_mat(void *material, const char *name)
+{
+    int i;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; i < g_nmats; ++i) {
+        if (g_mats[i].material == material && !strcmp(g_mats[i].name, name)) {
+            free(g_mats[i].name);
+            g_mats[i] = g_mats[--g_nmats];
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 /* Bind every material remembered for `name` again to record k. */
 static int mv_rebind(const sh_modvt_ops *ops, const char *name, int k)
 {
@@ -273,7 +290,11 @@ static int mv_rebind(const sh_modvt_ops *ops, const char *name, int k)
             if (!strcmp(g_mats[i].name, name)) list[n++] = g_mats[i].material;
     ReleaseSRWLockShared(&g_lock);
     if (!list) return 0;
-    for (i = 0; i < n; ++i) done += ops->rebind(ops->context, list[i], k, name) == 1;
+    for (i = 0; i < n; ++i) {
+        int r = ops->rebind(ops->context, list[i], k, name);
+        if (r == 1) done++;
+        else if (r < 0) mv_forget_mat(list[i], name);
+    }
     free(list);
     return done;
 }
@@ -448,12 +469,28 @@ int sh_modvt_guest_count(void) { return (int)InterlockedCompareExchange(&g_ngues
 int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name)
 {
     uint8_t *m = (uint8_t *)material, *r = (uint8_t *)ops->record(ops->context, k);
+    unsigned live_gen = 0, mat_gen = 0;
+    int i;
     if (!m || !r) return 0;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; name && i < g_nguests; ++i)
+        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].record == k && !strcmp(g_guests[i].name, name)) {
+            live_gen = g_guests[i].gen;
+            break;
+        }
+    for (i = 0; i < g_nmats; ++i)
+        if (g_mats[i].material == material && (!name || !strcmp(g_mats[i].name, name))) {
+            mat_gen = g_mats[i].guest_gen;
+            break;
+        }
+    ReleaseSRWLockShared(&g_lock);
     /* An unmatched landpagefile can select record 2, type 1. If record 2 hosts the guest,
-     * only the type distinguishes that parser fallback from the material-format provider. */
+     * only the type distinguishes that parser fallback from the material-format provider.
+     * Also rebind when the guest moved to new squares on the same record (live_gen != mat_gen). */
     __try {
         if (*(const int *)(m + SH_VT_MAT_RECORD) == k &&
-            *(const int *)(m + SH_VT_MAT_RECTYPE) == *(const int *)(r + SH_VT_REC_TYPE)) return 0;
+            *(const int *)(m + SH_VT_MAT_RECTYPE) == *(const int *)(r + SH_VT_REC_TYPE) &&
+            (!live_gen || mat_gen == live_gen)) return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     return ops->rebind(ops->context, material, k, name) == 1;
 }
@@ -521,6 +558,7 @@ static int mv_share(const sh_modvt_family *f, const sh_modvt_ops *ops, const cha
             strcpy_s(g->bundle_hash, sizeof g->bundle_hash, f->bundle_hash);
             g->squares = squares;
             memcpy(g->to, to, sizeof g->to);
+            g->gen = ++g_guest_gen;
             name = bundle = NULL;
         }
         ReleaseSRWLockExclusive(&g_lock);
@@ -538,6 +576,12 @@ static int mv_share(const sh_modvt_family *f, const sh_modvt_ops *ops, const cha
                "materials are bound at the next frame", phase, f->name, f->bundle, mv_members(f->members),
                mv_members(f->members) == 1 ? "" : "s", o->record, o->name);
         InterlockedIncrement(&g_source_version);
+        {
+            int again = mv_rebind(ops, f->name, o->record);
+            if (again) mv_log("%s: %d material%s of board '%s' bound again to shared record %d", phase, again,
+                              again == 1 ? "" : "s", f->name, o->record);
+            res->rebound += again;
+        }
         res->shared++;
         return 1;
     }
@@ -755,6 +799,7 @@ void sh_modvt_reset(void)
     free(g_guests);
     g_guests = NULL;
     g_nguests = g_capguests = 0;
+    g_guest_gen = 0;
     ReleaseSRWLockExclusive(&g_lock);
     InterlockedExchange(&g_nowned, 0);
     InterlockedExchange(&g_nguests_live, 0);
@@ -797,6 +842,7 @@ static mv_material *mv_remember(void *material, const char *name)
                 free(g_mats[i].name);
                 g_mats[i].name = copy;
                 g_mats[i].moved = 0;
+                g_mats[i].guest_gen = 0;
             }
             return &g_mats[i];
         }
@@ -833,6 +879,7 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
     float word[4];
     const float *fb;
     unsigned char to[16];
+    unsigned guest_gen = 0;
     int i, held = 0, guest = 0;
     if (!parms || !record || !InterlockedCompareExchange(&g_nowned, 0, 0)) return 0;
     if (InterlockedCompareExchange(&g_nguests_live, 0, 0)) land = mv_landpage(parms);
@@ -842,6 +889,7 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
         if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec == record && !strcmp(g_guests[i].name, land)) {
             name = sh_text(g_guests[i].name);
             memcpy(to, g_guests[i].to, sizeof to);
+            guest_gen = g_guests[i].gen;
             held = guest = 1;
         }
     for (i = 0; i < SH_MODVT_SLOTS && !held; ++i)
@@ -866,22 +914,51 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
         /* The mapping its text gave names its own square; it is moved to the square the board was placed in. A
          * second bind finds the moved value and starts again from the text's. */
         float cur[4], base[4], moved[4];
-        mv_material *m;
+        int do_shift = 0;
         if (ops->get_vec4(parms, ops->mapping_handle, cur) == 1) {
+            mv_material *m;
             AcquireSRWLockExclusive(&g_lock);
             m = mv_remember((uint8_t *)parms - SH_VT_MAT_PARMS, name);
             memcpy(base, m && m->moved && !memcmp(cur, m->applied, sizeof cur) ? m->base : cur, sizeof base);
             if (sh_modvt_mapping_shift(to, base, moved)) {
-                ops->set_vec4(parms, ops->mapping_handle, moved);
+                do_shift = 1;
                 if (m) { m->moved = 1; memcpy(m->base, base, sizeof base); memcpy(m->applied, moved, sizeof moved); }
             }
+            if (m) m->guest_gen = guest_gen;
             ReleaseSRWLockExclusive(&g_lock);
+            if (do_shift) ops->set_vec4(parms, ops->mapping_handle, moved);
+            free(name);
+            return 1;
+        }
+    } else if (!guest && ops->mapping_handle && ops->get_vec4) {
+        /* Transitioning from a shared guest record to a dedicated record: restore the unshifted virtualMapping. */
+        float cur[4], restore[4];
+        int do_restore = 0;
+        if (ops->get_vec4(parms, ops->mapping_handle, cur) == 1) {
+            mv_material *m;
+            AcquireSRWLockExclusive(&g_lock);
+            m = mv_remember((uint8_t *)parms - SH_VT_MAT_PARMS, name);
+            if (m) {
+                if (m->moved) {
+                    if (!memcmp(cur, m->applied, sizeof cur)) {
+                        memcpy(restore, m->base, sizeof restore);
+                        do_restore = 1;
+                    }
+                    m->moved = 0;
+                }
+                m->guest_gen = 0;
+            }
+            ReleaseSRWLockExclusive(&g_lock);
+            if (do_restore) ops->set_vec4(parms, ops->mapping_handle, restore);
             free(name);
             return 1;
         }
     }
     AcquireSRWLockExclusive(&g_lock);
-    (void)mv_remember((uint8_t *)parms - SH_VT_MAT_PARMS, name);
+    {
+        mv_material *m = mv_remember((uint8_t *)parms - SH_VT_MAT_PARMS, name);
+        if (m) m->guest_gen = guest ? guest_gen : 0;
+    }
     ReleaseSRWLockExclusive(&g_lock);
     free(name);
     return 1;
@@ -1522,16 +1599,29 @@ static int op_release(void *c, int k)
 
 static void *op_record(void *c, int k) { (void)c; return sh_modvt_engine_record(k); }
 
+static int mv_material_live(const void *material, unsigned *state)
+{
+    int r = sh_modserve_engine_decl_live("material2", material, state);
+    if (r == -1) r = sh_modserve_engine_decl_live("material", material, state);
+    return r;
+}
+
 /* The engine's own rebind without its lookup: index and type, the binder
- * (through its detour, which adds the board's parameters), the block copy. */
+ * (through its detour, which adds the board's parameters), the block copy.
+ * Returns 1 rebound, 0 skipped, -1 dead/retargeted (prune from g_mats). */
 static int op_rebind(void *c, void *material, int k, const char *name)
 {
     sh_process_heap_scope heap = { 0 };
     uint8_t *m = (uint8_t *)material, *r = sh_modvt_engine_record(k);
-    int type = 0, ok = 0;
+    unsigned state = 0;
+    int live, type = 0, ok = 0;
     (void)c;
     if (!m || !r || sh_modvt_engine_on_main() != 1) return 0;
-    if (!mv_cstr_is(m + SH_VT_MAT_LANDPAGE, name) || !mv_rd_i32(r + SH_VT_REC_TYPE, &type)) return 0;
+    live = mv_material_live(m, &state);
+    if (live == 0) return -1;
+    if (live != 1 || (state & 3)) return 0;
+    if (!mv_cstr_is(m + SH_VT_MAT_LANDPAGE, name)) return -1;
+    if (!mv_rd_i32(r + SH_VT_REC_TYPE, &type)) return 0;
     if (!mv_quiesce()) return 0;
     if (!sh_process_heap_enter(&g_heap, &heap)) return 0;
     __try {
@@ -1698,6 +1788,11 @@ static void mv_sync_now(const char *phase, int release_now)
 
 /* The serving index listener: any thread. The next frame boundary syncs. */
 static void mv_index_changed(void)
+{
+    if (g_bound) InterlockedExchange(&g_pending, 1);
+}
+
+void sh_modvt_request_sync(void)
 {
     if (g_bound) InterlockedExchange(&g_pending, 1);
 }

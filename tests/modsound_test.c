@@ -1063,6 +1063,63 @@ static void test_image(const char *path)
     free(base);
 }
 
+static int g_fail_opnew;
+
+static void *fake_new_fallible(size_t sz)
+{
+    if (g_fail_opnew) return NULL;
+    return fake_new(sz);
+}
+
+static void test_audit_107_sound(void)
+{
+    unsigned char hw[16] = {0};
+    char a[MAX_PATH];
+    sh_modsound_table t = {0};
+    void *vt[] = {NULL, NULL, NULL, queue_view_later}, **manager = vt, *object = &manager;
+    hw[8] = 2; n_view_jobs = 0; answer_loads = 0; g_fail_opnew = 0;
+    CHECK(make_event_bank(&t, "aud107s", a));
+    sh_modsound_test_bind_stock(fake_new_fallible, fake_ctor, fake_lb, fake_ecb, NULL, 0);
+    sh_modsound_test_manager(&object);
+    sh_modsound_test_bind(fake_open, fake_loadbanks, fake_submit, hw, &t);
+
+    /* #14(c): g_opnew failure must not link an unready view into g_views or poison submitted_gen. */
+    g_fail_opnew = 1;
+    sh_modsound_test_select("aud107s");
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 0);
+    /* Unselecting after alloc failure must not try to unload an unloaded view. */
+    sh_modsound_test_select(NULL);
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 0);
+    g_fail_opnew = 0;
+
+    /* #14(b): failed load on a fresh view (result != 1) clears v->generation and submitted_gen so next pass retries. */
+    sh_modsound_test_select("aud107s");
+    CHECK(sh_modsound_test_pass() == 1 && n_view_jobs == 1 && !view_jobs[0].op);
+    answer_view(0, 69); /* AK_BankAlreadyLoaded on a never-loaded view must clear generation */
+    CHECK(sh_modsound_test_pass() == 1 && n_view_jobs == 2 && !view_jobs[1].op);
+    answer_view(1, 2); /* AK_Fail must also clear generation */
+    CHECK(sh_modsound_test_pass() == 1 && n_view_jobs == 3 && !view_jobs[2].op);
+    answer_view(2, 1); /* succeeds */
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 3);
+
+    /* #14(a): failed unload moves v1 to g_unload_retry; re-selecting before retry succeeds reclaims v1 cleanly
+     * with no duplicate LoadBank and no destructive UnloadBank. */
+    sh_modsound_test_select(NULL);
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 4 && view_jobs[3].op);
+    answer_view(3, 2); /* active voice rejects unload -> v1 moves to g_unload_retry */
+    sh_modsound_test_select("aud107s");
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 4); /* v1 reclaimed, still loaded at g_gen! */
+    /* Cleanly unload v1 at the end. */
+    sh_modsound_test_select(NULL);
+    CHECK(sh_modsound_test_pass() == 0 && n_view_jobs == 5 && view_jobs[4].op &&
+          view_jobs[4].bytes == view_jobs[2].bytes);
+    answer_view(4, 1);
+
+    sh_modsound_test_manager(NULL);
+    sh_modsound_table_free(&t);
+    DeleteFileA(a);
+}
+
 int main(int argc, char **argv)
 {
     test_view();
@@ -1076,6 +1133,7 @@ int main(int argc, char **argv)
     test_filtered_submit();
     test_scoped_view_lifetime();
     test_reselection_and_audition();
+    test_audit_107_sound();
     test_builder();
     for (int i = 1; i < argc; i++) test_image(argv[i]);
     if (getenv("SH_MODSOUND_FIXTURE")) test_fixture(getenv("SH_MODSOUND_FIXTURE"));

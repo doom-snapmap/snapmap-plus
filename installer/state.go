@@ -267,7 +267,7 @@ func sweepSetAside() {
 		if !ownsExecutable(e.Path, e.SHA256) {
 			continue // gone, or no longer the bytes we moved: forget it
 		}
-		if os.Remove(e.Path) != nil {
+		if removeFile(e.Path) != nil {
 			kept = append(kept, e) // still running: retried next start
 		}
 	}

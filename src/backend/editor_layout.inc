@@ -416,7 +416,10 @@ static int ml_select_row(ms_index *x, ms_layout_row *r, int scoped, int play, in
     InterlockedExchange(&f->scope_alt, best);
     if (was >= 0 && was != best)
         InterlockedExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL);
-    if (best >= 0) InterlockedExchange(&f->scope_last, best);
+    if (best >= 0) {
+        InterlockedExchange(&f->scope_last, best);
+        f->scope_last_body = body;
+    }
     if (mark && !ms_pick_same(x, was, was_body, best, body)) {
         InterlockedExchange(&f->refresh_gen, 0);
         InterlockedExchange(&f->refresh, 1);

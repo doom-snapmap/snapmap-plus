@@ -2291,6 +2291,7 @@ int ms_resolve(ms_index *x)
         x->files[i].alt_of = -1;
         x->files[i].scope_alt = -1;
         x->files[i].scope_last = -1;
+        x->files[i].scope_last_body = NULL;
         x->files[i].scope_body = NULL;
         x->files[i].scope_composed = NULL;
         x->files[i].scope_why = 0;

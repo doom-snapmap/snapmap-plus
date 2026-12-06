@@ -1516,6 +1516,55 @@ static void test_release(const char *top)
         CHECK(!sh_unit_materialize_release(u.manifest, u.manifest_len, source_of, &ctx, &g_game, dest, &twice, &why) && why);
         free(why); why = NULL;
     }
+    /* failed uw_compose cleanup (uw_rmtree) must not strip FILE_ATTRIBUTE_READONLY from shared hardlinked source blobs */
+    {
+        char ro_src[MAX_PATH * 2], ro_dest[MAX_PATH * 2], *bad_m = NULL;
+        sh_mb_bundle fail_out;
+        DWORD attrs;
+        _snprintf_s(ro_src, sizeof ro_src, _TRUNCATE, "%s\\images\\crate_d.bimage", folder);
+        _snprintf_s(ro_dest, sizeof ro_dest, _TRUNCATE, "%s\\ro_fail_dest", top);
+        SetFileAttributesA(ro_src, FILE_ATTRIBUTE_READONLY);
+        /* Corrupt one expected SHA so uw_compose hardlinks files, fails verification, and calls uw_rmtree. */
+        bad_m = (char *)malloc(u.manifest_len + 1);
+        if (bad_m) {
+            char *at;
+            memcpy(bad_m, u.manifest, u.manifest_len + 1);
+            at = strstr(bad_m, "\"path\":\"entities/crate.decl\",\"sha256\":\"");
+            if (at) {
+                at += strlen("\"path\":\"entities/crate.decl\",\"sha256\":\"");
+                at[0] = at[0] == '0' ? '1' : '0';
+                memset(&fail_out, 0, sizeof fail_out);
+                CHECK(!sh_unit_materialize_release(bad_m, u.manifest_len, source_of, &ctx, &g_game, ro_dest, &fail_out, &why));
+                free(why); why = NULL;
+                CHECK(!mt_exists(ro_dest));
+                attrs = GetFileAttributesA(ro_src);
+                CHECK(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY));
+            }
+            free(bad_m);
+        }
+        SetFileAttributesA(ro_src, FILE_ATTRIBUTE_NORMAL);
+    }
+    /* path validation rejects dot segments, double slashes, and trailing slashes */
+    {
+        static const char *const bad_paths[] = { "./entities/a.decl", "entities//a.decl", "entities/", "entities/./a.decl" };
+        size_t bi;
+        for (bi = 0; bi < sizeof bad_paths / sizeof bad_paths[0]; bi++) {
+            char bad_doc[256], p_dest[MAX_PATH * 2];
+            const char *ms[1];
+            size_t ls[1];
+            sh_mb_bundle bout;
+            _snprintf_s(bad_doc, sizeof bad_doc, _TRUNCATE,
+                        "{\"files\":[{\"path\":\"%s\",\"sha256\":\"%064d\"}],\"format\":2,\"mod\":{}}",
+                        bad_paths[bi], 0);
+            _snprintf_s(p_dest, sizeof p_dest, _TRUNCATE, "%s\\badpath_%zu", top, bi);
+            ms[0] = bad_doc;
+            ls[0] = strlen(bad_doc);
+            memset(&bout, 0, sizeof bout);
+            CHECK(!sh_unit_compose(ms, ls, 1, source_of, &ctx, SALT, "Bad", &g_game, p_dest, &bout, &why));
+            CHECK(why && strstr(why, "no valid path"));
+            free(why); why = NULL;
+        }
+    }
     sh_mb_free(&out);
     sh_unit_free(&u);
     sh_mb_free(&b);

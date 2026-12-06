@@ -394,6 +394,9 @@ int sh_modvt_install(const sig_result *results, size_t count, const uint8_t *mod
  * palette build, map activation), on the main thread: registers boards. */
 void sh_modvt_before_pass(const char *phase);
 
+/* Queue a VT sync for the next EndFrame boundary (safe from any thread). */
+void sh_modvt_request_sync(void);
+
 /* One status line through sh_printf (sh_mods status, sh_vt status). */
 void sh_modvt_print_status(void);
 

@@ -32,6 +32,7 @@ static LONG          g_mods_phase_posted = 0;
 static bool          g_mods_watched = false;
 static unsigned      g_mods_doc_gen = 0;
 static ULONGLONG     g_mods_push_next = 0;
+static ULONGLONG     g_mods_pub_prog_next = 0;
 
 struct UiModsMain { sh_mods_call call; int rc; };
 
@@ -96,15 +97,15 @@ static bool ui_mods_read_only(int action)
 
 int ui_mods_action_code(const std::wstring &name) { return sh_mods_message::action_code(name); }
 
-/* Splice backend JSON (UTF-8) into an envelope. */
+/* Splice backend JSON (UTF-8) into an envelope (invalid bytes replaced with U+FFFD). */
 static void ui_mods_post(const std::wstring &head, const std::string &body, const wchar_t *tail)
 {
     std::wstring m = head;
-    int wl = body.empty() ? 0 : MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body.c_str(), (int)body.size(), nullptr, 0);
+    int wl = body.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, body.c_str(), (int)body.size(), nullptr, 0);
     if (wl <= 0) m += L"null";
     else {
         std::wstring wb((size_t)wl, L'\0');
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, body.c_str(), (int)body.size(), &wb[0], wl);
+        MultiByteToWideChar(CP_UTF8, 0, body.c_str(), (int)body.size(), &wb[0], wl);
         m += wb;
     }
     m += tail;
@@ -147,7 +148,6 @@ static DWORD WINAPI ui_mods_thread(LPVOID)
         call.arg = job.arg.c_str();
         InterlockedExchange(&g_mods_phase, 1);
         job.run_rc = (ui_mods_slot(&call) == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
-        if (job.action == SH_MODS_ACT_KEY) { SecureZeroMemory(&job.arg[0], job.arg.size()); job.arg.clear(); }   /* the passphrase */
         if (job.run_rc == 1 && job.run_doc.find("\"apply\":true") != std::string::npos) {
             /* The game's part: the serving index and the refresh, on DOOM's main thread. */
             UiModsMain m;
@@ -167,6 +167,10 @@ static DWORD WINAPI ui_mods_thread(LPVOID)
         m.call.arg = job.arg.c_str();
         if (!ui_mods_on_main(ui_mods_main_call, &m)) job.run_rc = -1;
         else job.run_rc = (m.rc == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
+    }
+    if (job.action == SH_MODS_ACT_KEY && !job.arg.empty()) {
+        SecureZeroMemory(&job.arg[0], job.arg.size());
+        job.arg.clear();
     }
     if (!ui_mods_read_only(job.action)) {
         sh_mods_call call = {};
@@ -232,6 +236,7 @@ bool ui_mods_begin(int action, bool pick, const std::string &arg)
     g_mods_job.list_gen = 0;
     g_mods_job.run_doc.clear();
     g_mods_job.list_doc.clear();
+    g_mods_pub_prog_next = 0;
     HANDLE h = CreateThread(nullptr, 0, ui_mods_thread, nullptr, 0, nullptr);
     if (!h) {
         InterlockedExchange(&g_mods_busy, 0);
@@ -284,6 +289,7 @@ static void ui_mods_finish()
     job.list_doc.clear();
     InterlockedExchange(&g_mods_phase, 0);
     g_mods_phase_posted = 0;
+    g_mods_pub_prog_next = 0;
     InterlockedExchange(&g_mods_done, 0);
     InterlockedExchange(&g_mods_busy, 0);
     if (g_mods_list_pending) {
@@ -299,13 +305,29 @@ static void ui_mods_finish()
 
 static void ui_mods_progress_tick()
 {
+    if (InterlockedCompareExchange(&g_mods_done, 0, 0)) return;
     LONG phase = InterlockedCompareExchange(&g_mods_phase, 0, 0);
-    if (!phase || phase == g_mods_phase_posted || InterlockedCompareExchange(&g_mods_done, 0, 0)) return;
-    g_mods_phase_posted = phase;
-    std::wstring m = L"{\"kind\":\"modsProgress\",\"action\":\"";
-    m += ui_mods_action_name(g_mods_job.action);
-    m += phase == 1 ? L"\",\"phase\":\"files\"}" : L"\",\"phase\":\"game\"}";
-    ui_post_json(m.c_str());
+    if (phase && phase != g_mods_phase_posted) {
+        g_mods_phase_posted = phase;
+        std::wstring m = L"{\"kind\":\"modsProgress\",\"action\":\"";
+        m += ui_mods_action_name(g_mods_job.action);
+        m += phase == 1 ? L"\",\"phase\":\"files\"}" : L"\",\"phase\":\"game\"}";
+        ui_post_json(m.c_str());
+    }
+    if (InterlockedCompareExchange(&g_mods_busy, 0, 0) &&
+        g_mods_job.action == SH_MODS_ACT_WORKSHOP &&
+        g_mods_job.arg.rfind("publish\t", 0) == 0) {
+        ULONGLONG now = GetTickCount64();
+        if (now >= g_mods_pub_prog_next) {
+            g_mods_pub_prog_next = now + 200;
+            std::string doc;
+            sh_mods_call call;
+            memset(&call, 0, sizeof call);
+            call.op = SH_MODS_PUBLISH_PROGRESS;
+            if (ui_mods_slot(&call, &doc) == 1 && !doc.empty())
+                ui_mods_post(L"{\"kind\":\"workshopPublishProgress\",\"data\":", doc, L"}");
+        }
+    }
 }
 
 static void ui_mods_push_tick()

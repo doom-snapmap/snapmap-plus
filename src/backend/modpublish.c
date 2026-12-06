@@ -1991,6 +1991,7 @@ static void mp_reconcile_poll(void)
         mp_check *check;
         char cloud[MP_ID_CAP];
         if (!v[i].claimed || mp_check_reconciling(v[i].ref)) continue;
+        if (v[i].item[0] && modclaim_known(v[i].item)) continue;
         if (strcmp(v[i].account, name)) {
             /* another account's publish: this account's listing cannot account for its items */
             mp_logf("MODS: launch: provisional claim %.16s... was made under another account; it is kept until that "

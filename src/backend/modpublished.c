@@ -31,6 +31,7 @@
 #define PUB_BUTTONS_ACCEPT  0u
 #define PUB_NOTICE_JOIN_CAP 250     /* bytes: what one notice may hold when two are joined */
 #define PUB_RAISE_TICKS     600     /* about ten seconds at 60 Hz */
+#define PUB_WORKER_TICKS    600     /* wait for an active foreground worker job to finish (~10 s at 60 Hz) */
 #define PUB_PROGRESS_MS     2000ull
 #define PUB_SEEN_MAX        16
 /* The engine's dialog holds 255 bytes of text (engine_dialog.c); a longer notice is said whole on the console and
@@ -597,7 +598,7 @@ void sh_modpublished_parse_seen(int kind, const char *text, void *out_map, int p
     g_notes_frame = g_frame;
     /* The same map launched again while its hold asks or downloads: the hold goes on and this launch is held with
      * it; another map abandons the hold. */
-    if (g_hold.state != HOLD_IDLE && text && g_hold.text && !pub_is_local(g_hold.hook) &&
+    if (g_hold.state != HOLD_IDLE && !g_hold.left_lobby && text && g_hold.text && !pub_is_local(g_hold.hook) &&
         g_hold.length == strlen(text) && !memcmp(g_hold.text, text, g_hold.length)) {
         g_record.repeat = 1;
         g_record.kind = kind;
@@ -830,19 +831,16 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
             pub_joiner_ready(hook, id, revision, seen->rows.count > 0);
             return 1;
         }
-        begun = pub_hold_begin(hook, owner, NULL, NULL, id, revision, &seen->rows, NULL);
-        if (begun <= 0) {
-            if (begun < 0) {
-                pub_log("MODS: the cached lobby map needs mods and could not be held; it is refused");
-                pub_launch_refused(hook);
-                pub_leave_lobby(NULL, hook, owner);
-                pub_notice("This map was not loaded: Snapmap+ ran out of memory preparing its mods. Restart DOOM and open it again.");
-            }
-            return begun == 0;
+        /* Warm-cache lobby join with missing/incomplete content (including shared stand-ins): delegate directly to
+         * cold_read so CacheReady fetches once, reports once, and resumes without double-fetching or flapping codes. */
+        if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
+            pub_logf("MODS: lobby map '%s' revision '%s' (cached) needs missing mod content; reading again for CacheReady",
+                     pub_s(id), pub_s(revision));
+        } else {
+            pub_launch_refused(hook);
+            pub_leave_lobby(NULL, hook, owner);
+            pub_notice("This cached map could not be read to check its mods. Join the lobby again.");
         }
-        pub_logf("MODS: lobby map '%s' (cached) needs %u missing mod(s); held for the player's answer",
-                 id, (unsigned)g_hold.missing_count);
-        if (g_ops.hold_ui) g_ops.hold_ui(g_ops.context, hook, owner);
         return 0;
     }
 
@@ -1138,9 +1136,18 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
 static void pub_start_fetch(void)
 {
     pub_hold *h = &g_hold;
-    pub_job *job = calloc(1, sizeof(*job));
+    pub_job *job;
+    if (!g_ops.worker_run) {
+        char line[PUB_TEXT_CAP];
+        if (h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_FAILED);
+        _snprintf_s(line, sizeof line, _TRUNCATE, "Snapmap+ is busy with another upload or download. %s Try again in a moment.", pub_not_done(h->hook));
+        pub_drop(line, "the worker is unavailable");
+        return;
+    }
+    job = calloc(1, sizeof(*job));
     if (!job || !pub_job_rows(job, h)) {
         char line[PUB_TEXT_CAP];
+        if (h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_FAILED);
         _snprintf_s(line, sizeof line, _TRUNCATE, "This %s's mods could not be downloaded: Snapmap+ ran out of memory. %s Restart DOOM and try again.",
                     pub_thing(h->hook), pub_not_done(h->hook));
         pub_job_free(job);
@@ -1151,14 +1158,20 @@ static void pub_start_fetch(void)
     h->state = HOLD_FETCHING;
     h->fetch_at = GetTickCount64();
     h->progress_shown = 0;
-    if (!g_ops.worker_run || !g_ops.worker_run(g_ops.context, pub_job_main, job)) {
-        char line[PUB_TEXT_CAP];
-        _snprintf_s(line, sizeof line, _TRUNCATE, "Snapmap+ is busy with another upload or download. %s Try again in a moment.", pub_not_done(h->hook));
+    if (!g_ops.worker_run(g_ops.context, pub_job_main, job)) {
         h->job = NULL;
+        h->state = HOLD_BEGUN;
         pub_job_free(job);
-        pub_drop(line, "the worker refused the job");
+        if (++h->waited > PUB_WORKER_TICKS) {
+            char line[PUB_TEXT_CAP];
+            if (h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_FAILED);
+            _snprintf_s(line, sizeof line, _TRUNCATE, "Snapmap+ is busy with another upload or download. %s Try again in a moment.", pub_not_done(h->hook));
+            pub_drop(line, "the worker stayed busy");
+        }
         return;
     }
+    h->waited = 0;
+    if (h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_PROGRESS);
     pub_logf("MODS: downloading %u mod(s) for '%s'", (unsigned)job->count, h->id && h->id[0] ? h->id : "local map");
 }
 
@@ -1413,8 +1426,12 @@ static void pub_resume(size_t installed)
     pub_logf("MODS: the held %s of '%s' resumed with %u mod(s) installed", pub_hook_name(h->hook),
              h->id && h->id[0] ? h->id : "local map", (unsigned)installed);
     {
-        /* A rawmap opens again on a later editor frame, whose load says its notice (sh_modpublished_poll). */
-        char *said = h->hook != SH_MODPUB_RAWMAP_LOAD ? pub_content_said() : NULL;
+        /* A rawmap opens again on a later editor frame, whose load says its notice (sh_modpublished_poll).
+         * A joiner that already reported STANDS_IN said its stand-in notice in pub_joiner_content_whole; drop the
+         * duplicate notice the resumed parse queued. */
+        int skip_notice = h->hook == SH_MODPUB_RAWMAP_LOAD || h->reported == SH_MODLOBBY_CODE_STANDS_IN;
+        char *said = !skip_notice ? pub_content_said() : NULL;
+        if (h->reported == SH_MODLOBBY_CODE_STANDS_IN && g_ops.content_drop) g_ops.content_drop(g_ops.context);
         if (h->hook == SH_MODPUB_RAWMAP_LOAD) g_reopen_asked = 1;
         pub_hold_free();
         if (said) pub_notice(said);
@@ -1647,7 +1664,7 @@ static int pub_lobby_check(pub_hold *h)
     }
     where = g_ops.lobby_state ? g_ops.lobby_state(g_ops.context, pub_s(h->id), pub_s(h->revision)) : SH_MODPUB_LOBBY_SAME;
     if (where == SH_MODPUB_LOBBY_SAME) return 0;
-    h->job->cancel = 1;
+    if (h->job) h->job->cancel = 1;
     pub_progress_hide(h);
     if (where == SH_MODPUB_LOBBY_GONE) {
         pub_logf("MODS: the joiner is no longer in the lobby of '%s'; its download stops and resumes the next time",
@@ -1811,15 +1828,12 @@ void sh_modpublished_poll(void)
     switch (h->state) {
     case HOLD_BEGUN:
         if (!h->units) { pub_hold_local(); break; }
-        if (!h->job) {
-            /* A joiner downloads in the lobby: it does not answer the host's map check until the content is here, so
-             * the host's start waits for it (modlobby.h); the host sees its progress. */
-            if (pub_is_joiner(h->hook)) {
-                h->in_lobby = 1;
-                pub_report(h, SH_MODLOBBY_CODE_PROGRESS);
-            }
-            pub_start_fetch();
-        }
+        /* A joiner downloads in the lobby: it does not answer the host's map check until the content is here, so
+         * the host's start waits for it (modlobby.h); CODE_PROGRESS is sent once the fetch starts. */
+        if (pub_is_joiner(h->hook) && !h->left_lobby) h->in_lobby = 1;
+        if (h->in_lobby && pub_lobby_check(h)) break;
+        if (pub_left_screen(h)) break;
+        if (!h->job) pub_start_fetch();
         break;
     case HOLD_FETCHING: {
         pub_job *job = h->job;

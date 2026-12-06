@@ -366,6 +366,33 @@ static int ws_route(SOCKET s, const char *method, const char *path, const char *
         stub_json(s, 403, "{\"error\":\"link_required\",\"message\":\"Link this computer to an account first.\"}");
         return 1;
     }
+    if (!strcmp(method, "GET") && !strcmp(path, "/workshop/big-error")) {
+        /* > 64 KiB 409 error response: must not wrap cap_bytes + 1 -> realloc(buf, 0) double-free. */
+        size_t pad = 90000;
+        char *big = (char *)malloc(pad + 128);
+        if (big) {
+            size_t o = (size_t)snprintf(big, pad + 128, "{\"error\":\"large 409 body\",\"pad\":\"");
+            memset(big + o, 'a', pad);
+            o += pad;
+            memcpy(big + o, "\"}", 3);
+            stub_send_ex(s, 409, "application/json", big, o + 2, 0);
+            free(big);
+        }
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/workshop/big-media")) {
+        /* Drain the rest of the large upload body since mod_store_stub.h buffers only 16 KiB. */
+        const char *cl = g_stub.head ? strstr(g_stub.head, "Content-Length:") : NULL;
+        size_t want = cl ? (size_t)strtoul(cl + 15, NULL, 10) : 0, rem = want > len ? want - len : 0;
+        char sink[4096];
+        while (rem) {
+            int got = recv(s, sink, (int)(rem > sizeof sink ? sizeof sink : rem), 0);
+            if (got <= 0) break;
+            rem -= (size_t)got;
+        }
+        stub_json(s, 201, "{\"ok\":true}");
+        return 1;
+    }
     if (!strcmp(method, "GET") && !strncmp(path, "/workshop/mods/", 15)) {
         stub_json(s, 200, "{\"id\":\"abcd1234\",\"name\":\"Demons\",\"state\":\"listed\"}");
         return 1;
@@ -448,6 +475,24 @@ static void test_workshop_transport(void)
     /* a refusal is the status's code with the store's sentence */
     code = modnet_json("GET", "/account/subscriptions", NULL, 0, &signer, 5000, &resp, NULL, NULL, &r);
     CHECK(code == MODNET_E_FORBIDDEN && r.status == 403 && !resp);
+    /* a > 64 KiB HTTP error response must parse cleanly without double-free */
+    code = modnet_json("GET", "/workshop/big-error", NULL, 0, NULL, 5000, &resp, NULL, NULL, &r);
+    CHECK(code == MODNET_E_CONFLICT && r.status == 409 && !resp && r.message && strstr(r.message, "large 409 body"));
+    /* modnet_post_bytes reports incremental upload byte progress across 64 KiB chunks */
+    {
+        size_t mlen = 160000;
+        unsigned char *media = (unsigned char *)malloc(mlen);
+        modnet_io mio = { NULL, progress, NULL };
+        if (media) {
+            memset(media, 0x42, mlen);
+            g_pr_calls = 0;
+            g_pr_done = g_pr_total = 0;
+            code = modnet_post_bytes("/workshop/big-media", "image/png", media, mlen, &signer, 5000, &resp, &rlen, &mio, &r);
+            CHECK(code == MODNET_OK && r.status == 201 && g_pr_calls >= 3 && g_pr_done == mlen && g_pr_total == mlen);
+            free(resp); resp = NULL;
+            free(media);
+        }
+    }
     CHECK(modnet_json("PUT", "/workshop/heads", NULL, 0, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
     CHECK(modnet_json("GET", "/x", "a", 1, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
     modnet_set_clock(NULL);

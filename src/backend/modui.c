@@ -119,20 +119,44 @@ static void mu_putn(mu_buf *b, const char *s, size_t n)
 
 static void mu_puts(mu_buf *b, const char *s) { mu_putn(b, s, strlen(s)); }
 
-/* A JSON string: '"' and '\\' escaped, control bytes as \u00xx, other bytes
- * (UTF-8 from the store) copied. */
+/* A JSON string: '"' and '\\' escaped, control bytes as \u00xx, valid UTF-8
+ * copied verbatim, and invalid UTF-8 bytes replaced with \ufffd so one bad
+ * byte never invalidates the entire IPC JSON payload. */
 static void mu_str(mu_buf *b, const char *s)
 {
     static const char hex[] = "0123456789abcdef";
     const unsigned char *p = (const unsigned char *)(s ? s : "");
     mu_putn(b, "\"", 1);
-    for (; *p; p++) {
+    while (*p) {
+        unsigned char c = *p;
         char e[7];
-        if (*p == '"' || *p == '\\') { e[0] = '\\'; e[1] = (char)*p; mu_putn(b, e, 2); }
-        else if (*p < 0x20) {
-            e[0] = '\\'; e[1] = 'u'; e[2] = '0'; e[3] = '0'; e[4] = hex[*p >> 4]; e[5] = hex[*p & 15];
+        if (c == '"' || c == '\\') {
+            e[0] = '\\'; e[1] = (char)c;
+            mu_putn(b, e, 2);
+            p++;
+        } else if (c < 0x20) {
+            e[0] = '\\'; e[1] = 'u'; e[2] = '0'; e[3] = '0'; e[4] = hex[c >> 4]; e[5] = hex[c & 15];
             mu_putn(b, e, 6);
-        } else mu_putn(b, (const char *)p, 1);
+            p++;
+        } else if (c < 0x80) {
+            mu_putn(b, (const char *)p, 1);
+            p++;
+        } else if ((c & 0xE0) == 0xC0 && c >= 0xC2 && (p[1] & 0xC0) == 0x80) {
+            mu_putn(b, (const char *)p, 2);
+            p += 2;
+        } else if ((c & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 &&
+                   (c != 0xE0 || p[1] >= 0xA0) && (c != 0xED || p[1] < 0xA0)) {
+            mu_putn(b, (const char *)p, 3);
+            p += 3;
+        } else if ((c & 0xF8) == 0xF0 && c <= 0xF4 && (p[1] & 0xC0) == 0x80 &&
+                   (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80 &&
+                   (c != 0xF0 || p[1] >= 0x90) && (c != 0xF4 || p[1] <= 0x8F)) {
+            mu_putn(b, (const char *)p, 4);
+            p += 4;
+        } else {
+            mu_putn(b, "\\ufffd", 6);
+            p++;
+        }
     }
     mu_putn(b, "\"", 1);
 }
@@ -5318,6 +5342,25 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
     case SH_MODS_SCRIPTS:
         /* Read only and on any thread: the runtime's own state, not the shared buffer. */
         return mu_owned(mu_read_scripts, (void *)(call->arg ? call->arg : ""), &call->out);
+    case SH_MODS_PUBLISH_PROGRESS: {
+        /* Read only and on any thread: Workshop upload progress without touching g_doc. */
+        char *message = NULL, *members = NULL;
+        int changed = 0, ok;
+        mu_buf b;
+        if (!g_ws_ui) return 0;
+        ok = g_ws_ui(1, "publishProgress", &message, &members, &changed);
+        free(message);
+        if (ok != 1) { free(members); return 0; }
+        memset(&b, 0, sizeof b);
+        mu_puts(&b, "{\"ok\":true");
+        if (members) mu_puts(&b, members);
+        mu_putn(&b, "}", 1);
+        free(members);
+        if (b.oom || !b.p) { free(b.p); return 0; }
+        call->out = sh_iface_text(b.p);
+        free(b.p);
+        return call->out != NULL;
+    }
     case SH_MODS_STORE: {
         unsigned gen = 0;
         call->busy = modlibrary_lock_busy(&gen) ? 1 : 0;

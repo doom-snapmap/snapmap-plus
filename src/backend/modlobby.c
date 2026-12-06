@@ -747,6 +747,19 @@ static int lb_admit(void *lobby, sh_modlobby_member *members, size_t n, unsigned
     return clear;
 }
 
+/* Reset member states and pending removals when the hosted (item, rev) changes. */
+static void lb_host_epoch_sync(const char *item, const char *rev)
+{
+    if (strcmp(item, g_lb.item) || strcmp(rev, g_lb.rev)) {
+        /* Another map: what members said was about the last one. */
+        sh_modlobby_forget();
+        sh_modlobby_removals_clear();
+        strcpy_s(g_lb.item, sizeof g_lb.item, item);
+        strcpy_s(g_lb.rev, sizeof g_lb.rev, rev);
+        g_lb.hello_lobby = NULL;
+    }
+}
+
 /* The host's decision: 1 when the start may run (not a modded map's lobby we host, or everyone answered). */
 static int lb_host_may_start(const char *where)
 {
@@ -756,6 +769,7 @@ static int lb_host_may_start(const char *where)
     size_t n;
     int content, admitted;
     if (!lb_hosting_modded(lobby, item, sizeof item, rev, sizeof rev)) return 1;
+    lb_host_epoch_sync(item, rev);
     /* Every player plays the same bytes. A host whose copy stands in for content some player could get waits for it
      * (its cause's sentence); one that stands in only for content nobody can get starts, solo or with joiners that
      * compose the same stand-ins. */
@@ -1079,14 +1093,7 @@ void sh_modlobby_poll(void)
         if (g_lb.line_shown) { sh_modpublished_lobby_line(NULL); g_lb.line_shown = 0; g_lb.line[0] = 0; }
         return;
     }
-    if (strcmp(item, g_lb.item) || strcmp(rev, g_lb.rev)) {
-        /* Another map: what members said was about the last one. */
-        sh_modlobby_forget();
-        sh_modlobby_removals_clear();
-        strcpy_s(g_lb.item, sizeof g_lb.item, item);
-        strcpy_s(g_lb.rev, sizeof g_lb.rev, rev);
-        g_lb.hello_lobby = NULL;
-    }
+    lb_host_epoch_sync(item, rev);
     __try { lb_host_tick(lobby, now); }
     __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: lobby: the host's admission tick faulted"); }
     n = lb_members(lobby, members, names, 8);

@@ -32,6 +32,7 @@
 #define MN_WIDEN(x)     MN_WIDEN2(x)
 #define MN_AGENT        L"snapmap-plus/" MN_WIDEN(SNAPMAP_PLUS_VERSION)
 #define MN_CHUNK        (256u * 1024u)
+#define MN_UPLOAD_CHUNK (64u * 1024u)
 #define MN_ERROR_BODY   (64u * 1024u)
 #define MN_SMALL_BODY   (64u * 1024u)
 #define MN_RESOLVE_MS   15000
@@ -383,6 +384,7 @@ typedef struct mn_req {
     unsigned long long retained;
     unsigned long long *range_total;
     int head;                      /* HEAD: no body is read */
+    int progress_upload;           /* report upload byte progress even for an in-memory body */
     unsigned long long *length;    /* the response's declared Content-Length, when it has one */
 } mn_req;
 
@@ -613,7 +615,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         if (q->body_file) {
             LARGE_INTEGER from;
             from.QuadPart = (LONGLONG)q->body_offset;
-            chunkbuf = (unsigned char *)malloc(MN_CHUNK);
+            chunkbuf = (unsigned char *)malloc(MN_UPLOAD_CHUNK);
             if (!chunkbuf) { code = mn_fail(r, MODNET_E_NOMEM, NULL); goto done; }
             if (!SetFilePointerEx(q->body_file, from, NULL, FILE_BEGIN)) {
                 free(chunkbuf);
@@ -622,7 +624,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
             }
         }
         while (off < q->body_len) {
-            DWORD chunk = (DWORD)((q->body_len - off) > MN_CHUNK ? MN_CHUNK : (q->body_len - off)), wrote = 0;
+            DWORD chunk = (DWORD)((q->body_len - off) > MN_UPLOAD_CHUNK ? MN_UPLOAD_CHUNK : (q->body_len - off)), wrote = 0;
             const unsigned char *from = q->body + off;
             if (mn_cancelled(io)) { free(chunkbuf); code = mn_fail(r, MODNET_E_CANCELLED, NULL); goto done; }
             if (chunkbuf) {
@@ -641,8 +643,8 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
             }
             off += wrote;
             r->sent += wrote;
-            /* Progress follows an archive's bytes, never a small JSON body. */
-            if (io && io->progress && q->body_file) io->progress(io->context, off, q->body_len);
+            /* Progress follows an archive's or media upload's bytes, never a small JSON body. */
+            if (io && io->progress && (q->body_file || q->progress_upload)) io->progress(io->context, off, q->body_len);
         }
         free(chunkbuf);
     }
@@ -718,9 +720,8 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
         buf = NULL;
         goto done;
     }
-    /* A refusal's JSON error is read whole: its sentence may name a path of
-     * any length. */
-    cap_bytes = status >= 300 ? (unsigned long long)-1 : q->max_response;
+    /* A refusal's JSON error is read up to a finite cap so large error bodies cannot wrap or exhaust memory. */
+    cap_bytes = status >= 300 ? (4ull << 20) : q->max_response;
     if (status < 300 && have_declared && declared > cap_bytes) {
         code = mn_fail(r, MODNET_E_TOO_LARGE, "the response is larger than %llu bytes", cap_bytes);
         goto done;
@@ -761,10 +762,13 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
             continue;
         }
         if (got + avail + 1 > cap) {
-            size_t want = cap * 2;
+            size_t need = got + avail + 1;
+            size_t want = cap <= ((size_t)-1) / 2 ? cap * 2 : need;
             unsigned char *grown;
-            if (want < got + avail + 1) want = got + avail + 1;
-            if ((unsigned long long)want > cap_bytes + 1) want = (size_t)cap_bytes + 1;
+            if (want < need) want = need;
+            if (cap_bytes < (unsigned long long)-1 && (unsigned long long)want > cap_bytes + 1)
+                want = (size_t)(cap_bytes + 1);
+            if (!want) { code = mn_fail(r, MODNET_E_NOMEM, NULL); goto done; }
             grown = (unsigned char *)realloc(buf, want);
             if (!grown) { code = mn_fail(r, MODNET_E_NOMEM, NULL); goto done; }
             buf = grown;
@@ -1725,8 +1729,8 @@ void modnet_set_clock(long long (*now)(void)) { g_clock = now ? now : mn_time_no
 long long modnet_unix_now(void) { return g_clock(); }
 
 static int mn_request_bytes(const char *method, const char *route, const char *content_type, const void *body,
-                            size_t len, const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
-                            const modnet_io *io, modnet_result *r)
+                            size_t len, const modnet_signer *signer, unsigned timeout_ms, int progress_upload,
+                            char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
 {
     modnet_result local;
     char sha[MODNET_HASH_HEX + 1], ts[24];
@@ -1760,6 +1764,7 @@ static int mn_request_bytes(const char *method, const char *route, const char *c
     q.body_len = len;
     q.headers = headers;
     q.receive_ms = timeout_ms;
+    q.progress_upload = progress_upload;
     q.max_response = MN_SMALL_BODY * 256;
     code = mn_exchange(&q, &answer, &got, io, r);
     free(headers);
@@ -1777,7 +1782,7 @@ int modnet_json(const char *method, const char *route, const char *body, size_t 
                 unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
 {
     int post = method && !strcmp(method, "POST");
-    return mn_request_bytes(method, route, post ? "application/json" : NULL, body, len, signer, timeout_ms,
+    return mn_request_bytes(method, route, post ? "application/json" : NULL, body, len, signer, timeout_ms, 0,
                             resp, rlen, io, r);
 }
 
@@ -1785,7 +1790,7 @@ int modnet_post_bytes(const char *route, const char *content_type, const void *b
                       const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
                       const modnet_io *io, modnet_result *r)
 {
-    return mn_request_bytes("POST", route, content_type, body, len, signer, timeout_ms, resp, rlen, io, r);
+    return mn_request_bytes("POST", route, content_type, body, len, signer, timeout_ms, 1, resp, rlen, io, r);
 }
 
 static unsigned mn_u16(const unsigned char *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }

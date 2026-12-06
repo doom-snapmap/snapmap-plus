@@ -1948,6 +1948,117 @@ static void save_keeps_unserved_when_nothing_served(void)
     sh_modmanifest_reset();
 }
 
+static void regressions_audit_108(void)
+{
+    printf("-- audit #108 regressions: malformed mods array, last-mod save clear, missing rule off, module-only, version rule\n");
+    /* #108 #12: malformed "mods" array syntax after a valid row increments rejected. */
+    {
+        static const char BAD_ARR[] =
+            "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":["
+            "{\"mod\":\"alexpink\",\"name\":\"Pink\",\"size\":10,\"local\":true,\"roots\":[\"mods/alexpink/crate\"]}"
+            " GARBAGE]}}";
+        sh_modmanifest_list rows = {0};
+        unsigned rejected = 0;
+        (void)sh_modmanifest_read(BAD_ARR, sizeof BAD_ARR - 1, &rows, &rejected);
+        CHECK(rejected > 0);
+        sh_modmanifest_list_free(&rows);
+    }
+
+    /* #108 #7: deleting the last mod and saving (with stale == 0, as after carrier strip) clears g_current. */
+    {
+        static const char VANILLA[] = "{\"entities\":[]}";
+        sh_modmanifest_row r;
+        size_t out_len = 0;
+        char *saved;
+        sh_modmanifest_reset();
+        memset(&r, 0, sizeof r);
+        strcpy_s(r.salt, sizeof r.salt, "alexpink");
+        strcpy_s(r.build, sizeof r.build, SH_MODMANIFEST_LOCAL_BUILD);
+        CHECK(sh_modmanifest_row_set_name(&r, "Alex Pink") &&
+              sh_modmanifest_row_add_name(&r, "mods/alexpink/crate") &&
+              sh_modmanifest_current_add_row(&r) == 1);
+        CHECK(sh_modmanifest_current(NULL) == 1);
+        saved = sh_modmanifest_on_save(VANILLA, sizeof VANILLA - 1, &out_len);
+        CHECK(saved == NULL);
+        CHECK(sh_modmanifest_current(NULL) == 0);
+        sh_modmanifest_row_free(&r);
+        sh_modmanifest_reset();
+    }
+
+    /* #108 #9: turning off "map" rule on a pinned row with unit_count==0 && missing_count>0 keeps the row. */
+    {
+        sh_modmanifest_row r;
+        sh_modmanifest_list cur = {0};
+        const char *roots[1] = { "map" };
+        const char *units[1] = { HASH_A };
+        sh_modmanifest_reset();
+        memset(&r, 0, sizeof r);
+        strcpy_s(r.salt, sizeof r.salt, "rulemod2");
+        CHECK(sh_modmanifest_row_set_name(&r, "RuleMod2") &&
+              sh_modmanifest_row_add_missing(&r, "mods/rulemod2/demon") &&
+              sh_modmanifest_row_pin(&r, roots, units, 1));
+        CHECK(sh_modmanifest_current_add_row(&r) == 1);
+        CHECK(sh_modmanifest_current_set_rule(&r, "map", 0) == 1);
+        CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned &&
+              cur.rows[0].unit_count == 0 && cur.rows[0].missing_count == 1 && cur.rows[0].unavailable == 1);
+        sh_modmanifest_list_free(&cur);
+        sh_modmanifest_row_free(&r);
+        sh_modmanifest_reset();
+    }
+
+    /* #108 #6: module-only unserved row is kept on save and frozen at published read boundary. */
+    {
+        static const char MOD_MAP[] =
+            "{\"entities\":[],\"instances\":[{\"moduleName\":\"maps/modules/mods/alexpink/hall.decl\"}]}";
+        sh_modmanifest_row r;
+        sh_modmanifest_list back = {0}, freeze_list = {0};
+        size_t out_len = 0;
+        char *saved;
+        sh_modmanifest_reset();
+        memset(&r, 0, sizeof r);
+        strcpy_s(r.salt, sizeof r.salt, "alexpink");
+        strcpy_s(r.build, sizeof r.build, SH_MODMANIFEST_LOCAL_BUILD);
+        CHECK(sh_modmanifest_row_set_name(&r, "Alex Pink") &&
+              sh_modmanifest_current_add_row(&r) == 1);
+        g_modserve_active = 0;
+        saved = sh_modmanifest_on_save(MOD_MAP, sizeof MOD_MAP - 1, &out_len);
+        g_modserve_active = 1;
+        CHECK(saved != NULL && sh_modmanifest_read(saved, out_len, &back, NULL) == 1 &&
+              back.count == 1 && !strcmp(back.rows[0].salt, "alexpink"));
+        if (saved) HeapFree(GetProcessHeap(), 0, saved);
+        sh_modmanifest_list_free(&back);
+        CHECK(sh_modmanifest_list_add(&freeze_list, &r));
+        CHECK(sh_modmanifest_freeze_local_rows(&freeze_list, MOD_MAP, sizeof MOD_MAP - 1) == 1);
+        CHECK(freeze_list.rows[0].pinned && freeze_list.rows[0].unavailable &&
+              freeze_list.rows[0].missing_count == 1 &&
+              !strcmp(freeze_list.rows[0].missing[0], "maps/modules/mods/alexpink/hall.decl"));
+        sh_modmanifest_list_free(&freeze_list);
+        sh_modmanifest_row_free(&r);
+        sh_modmanifest_reset();
+    }
+
+    /* #108 #10: sh_modmanifest_version_rule must not silently convert an unserved pinned row to local. */
+    {
+        sh_modmanifest_row r;
+        sh_modmanifest_list cur = {0};
+        const char *roots[1] = { "entities/other" };
+        const char *units[1] = { HASH_C };
+        const char *placed[1] = { "mods/alexpink/imp" };
+        sh_modmanifest_reset();
+        memset(&r, 0, sizeof r);
+        strcpy_s(r.salt, sizeof r.salt, "alexpink");
+        CHECK(sh_modmanifest_row_set_name(&r, "Alex Pink") &&
+              sh_modmanifest_row_pin(&r, roots, units, 1));
+        CHECK(sh_modmanifest_current_add_row(&r) == 1);
+        /* Local mod serves mods/alexpink/imp, while the pinned row's composition is NOT served: must stay pinned. */
+        CHECK(sh_modmanifest_version_rule(placed, 1) == 0);
+        CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned && !strcmp(cur.rows[0].build, r.build));
+        sh_modmanifest_list_free(&cur);
+        sh_modmanifest_row_free(&r);
+        sh_modmanifest_reset();
+    }
+}
+
 int main(void)
 {
     sound_scope();
@@ -1975,6 +2086,7 @@ int main(void)
     version_rule();
     map_rules();
     save_keeps_unserved_when_nothing_served();
+    regressions_audit_108();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

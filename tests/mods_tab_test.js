@@ -74,7 +74,7 @@ class FakeNode {
     return out;
   }
 }
-const IDS = ['modsList', 'modsStatus', 'modsBadge', 'modsAttnBtn', 'modsRoot', 'modsDetail', 'modsFilter', 'modsInstallBtn',
+const IDS = ['modsList', 'modsStatus', 'modsBadge', 'modsAttnBtn', 'modsRoot', 'modsDetail', 'modsMissingBanner', 'modsFilter', 'modsInstallBtn',
              'modsRefreshBtn',
              'modsMapBtn', 'modsMapModal', 'modsMapHost', 'modsFilesModal', 'modsFilesHost',
              'menuScriptedMaps', 'menuScriptedMapsLabel', 'menuScriptedMapsNote'];
@@ -1671,15 +1671,15 @@ test('page contract', () => {
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
-  for (const id of ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn'])
-    assert.match(actions, new RegExp('<button type="button" class="btn icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a neutral panel icon button');
-  assert.match(actions, /<button type="button" class="btn mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog"[^>]*><span>Workshop<\/span>/, 'Workshop is a clear labeled button');
+  for (const id of ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn'])
+    assert.match(actions, new RegExp('<button type="button" class="btn icon icon-button( mods-attn| mods-ws-btn)?" id="' + id + '"'), id + ' is a panel icon button');
+  assert.match(actions, /<button type="button" class="btn icon icon-button mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" title="Workshop" aria-label="Workshop">/, 'Workshop is an icon button with Workshop title/aria-label');
+  assert.match(actions, /<button type="button" class="btn primary icon icon-button" id="modsInstallBtn"/, 'Install is a primary blue icon button');
   assert.deepEqual((actions.match(/id="(mods\w+Btn)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn', 'modsInstallBtn'],
                    'the header\'s buttons, in order: Install last, map mods moved to Map menu');
-  for (const [id, ic] of [['modsInstallBtn', 'plus'], ['modsRefreshBtn', 'refresh-cw']])
+  for (const [id, ic] of [['modsWorkshopBtn', 'package'], ['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
     assert.match(panel, new RegExp('id="' + id + '"[^>]*>(<svg class="ui-icon"[^>]*><use href="#icon-' + ic + '">)'), id + ' is the ' + ic + ' icon');
   assert.match(html, /id="modsMapBtn"[^>]*><span>Installed Mods<\/span><span class="menu-count" id="modsMapCount">\(0\)<\/span><\/button>/, 'Installed Mods row lives in the Map dropdown');
-  assert.ok(!/class="btn primary[^"]*" id="modsInstallBtn"/.test(actions), 'Install is calm neutral, not bright blue primary');
   assert.ok(!/id="modsInstallBtn"[^>]*aria-haspopup="menu"/.test(actions), 'Install opens no menu');
   /* the mods folder: the foot's path is a button */
   assert.match(panel, /<div class="mods-root" id="modsRoot" role="button" tabindex="0" aria-label="Open the mods folder in Explorer"><\/div>/);
@@ -2155,6 +2155,8 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   h.ui.select('alex.r2-imp');
   const pub = h.nodes.modsPublishBtn;
   assert.ok(pub, 'a ready mod of yours has Publish in its hero');
+  assert.match(pub.className, /\bprimary\b/, 'Publish button is primary blue');
+  assert.match(h.nodes.modsUninstallBtn.className, /\bmods-uninstall\b/, 'Uninstall carries danger-at-rest class');
   assert.equal(pub.textContent, 'Publish to the Workshop');
   assert.equal(h.nodes.modsDetail.all('mods-hero-actions')[0].tags('button')[0], pub, 'Publish leads the hero\'s buttons');
   pub.click();
@@ -2173,6 +2175,52 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   /* the Workshop's answers go to its window, not the tab's status */
   assert.equal(h.ui.onMessage({kind: 'modsActionResult', action: 'workshop', data: {ok: true, message: 'x'}}), true);
   assert.deepEqual(calls.pop(), ['result']);
+});
+
+test('inline missing-mod recovery banner, off-tab repaint (#100 #4), and unnamed missing mod never sends sentinel', () => {
+  let subbed = false, wsBusy = false;
+  const calls = [];
+  const workshop = {
+    onResult: () => false,
+    ownedRelease: () => 0,
+    publish: () => {},
+    subscribe: (id, name) => { calls.push(['subscribe', id, name]); subbed = true; return true; },
+    open: (page) => calls.push(['open', page]),
+    subscribed: id => subbed && id === 'joguards',
+    isBusy: () => wsBusy,
+    publishedLines: () => [],
+    republishText: 'x'
+  };
+  const h = harness({workshop});
+  shown(h);
+  /* inline banner renders right on the Mods tab for missing mods with valid 8-char salts */
+  assert.equal(h.nodes.modsMissingBanner.hidden, false);
+  const inlineBtn = h.nodes.modsMissingBanner.tags('button')[0];
+  assert.equal(inlineBtn.textContent, 'Get Spiked Walls from the Workshop');
+  assert.match(inlineBtn.className, /\bprimary\b/);
+  inlineBtn.click();
+  assert.deepEqual(calls, [['subscribe', 'joguards', 'Spiked Walls'], ['open', 'subscribed']]);
+  /* after subscribing, repaint hides the banner */
+  h.ui.repaint();
+  assert.equal(h.nodes.modsMissingBanner.hidden, true);
+
+  /* off the Mods tab (hide), open This map modal with an unnamed missing mod */
+  subbed = false;
+  calls.length = 0;
+  const unnamedDoc = JSON.parse(JSON.stringify(v4));
+  unnamedDoc.map.mods.push({key: '', salt: 'ab12cd34', name: '', state: 'missing', placedEntities: ['X'], size: 100});
+  h.ui.hide();
+  h.ui.onMessage({kind: 'mods', data: unnamedDoc});
+  h.ui.openMap();
+  const unnamedBtn = modalButtons(h).find(b => b.textContent === 'Get from the Workshop');
+  assert.ok(unnamedBtn, 'unnamed missing mod uses clean label without sentinel text');
+  unnamedBtn.click();
+  assert.deepEqual(calls.pop(), ['subscribe', 'ab12cd34', ''], 'never persists sentinel name');
+  /* repaint while off Mods tab still repaints open This map modal */
+  wsBusy = true;
+  h.ui.repaint();
+  const unnamedAfter = modalButtons(h).find(b => b.textContent === 'Get from the Workshop');
+  assert.equal(unnamedAfter.disabled, true, 'off-tab repaint updates open This map modal buttons');
 });
 
 console.log('mods_tab_test: OK (' + passed + ' tests)');

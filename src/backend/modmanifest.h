@@ -228,6 +228,7 @@ typedef struct sh_modmanifest_save_state {
     size_t part_len;
     int stale;
     int fallback;
+    int commit;               /* 1 when carrier_ok commits state->rows to g_current (even on _KEEP) */
     char fallback_why[128];
     sh_modmanifest_list rows;
 } sh_modmanifest_save_state;

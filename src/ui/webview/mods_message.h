@@ -86,14 +86,14 @@ inline int key_file_request(std::string &arg, Pick pick)
     return 1;
 }
 
-/* A UTF-8 text as the page's message text (invalid UTF-8: "null"). */
+/* A UTF-8 text as the page's message text (invalid bytes replaced with U+FFFD, empty: "null"). */
 inline std::wstring wide(const std::string &utf8)
 {
     if (utf8.empty()) return L"null";
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), (int)utf8.size(), nullptr, 0);
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), nullptr, 0);
     if (n <= 0) return L"null";
     std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), (int)utf8.size(), &w[0], n);
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), &w[0], n);
     return w;
 }
 

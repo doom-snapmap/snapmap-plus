@@ -43,6 +43,29 @@ static void record_claim(const char *root, const char *item, const char *id)
     free(t);
 }
 
+typedef struct sign_race_ctx {
+    modnet_signer signer;
+    volatile LONG stop;
+    volatile LONG signed_ok;
+    volatile LONG signed_fail;
+} sign_race_ctx;
+
+static DWORD WINAPI sign_race_thread(LPVOID arg)
+{
+    sign_race_ctx *c = (sign_race_ctx *)arg;
+    static const char sha[] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    while (!InterlockedCompareExchange(&c->stop, 0, 0)) {
+        wchar_t *hdr = NULL;
+        if (c->signer.sign(c->signer.context, "GET", "/account/subscriptions", "1767225600", sha, &hdr) && hdr) {
+            InterlockedIncrement(&c->signed_ok);
+            free(hdr);
+        } else {
+            InterlockedIncrement(&c->signed_fail);
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
     char top[MAX_PATH], keys[MAX_PATH * 2], mods[MAX_PATH * 2], backup[MAX_PATH * 2];
@@ -106,6 +129,12 @@ int main(void)
     free(why); why = NULL;
     CHECK(modclaim_key_restore(backup, "correct horse battery", &why) == SH_KEY_RESTORE_OK);
     CHECK(modclaim_signer_loaded(used) == 0 || !strcmp(used, ida));
+    /* restoring a key marks workshop.recheck so Workshop sync refreshes link status for the restored key */
+    {
+        char *ws = NULL;
+        CHECK(sh_mb_record_get(mods, "workshop", &ws) == 1 && ws && strstr(ws, "\"recheck\":true"));
+        free(ws);
+    }
     {
         char rec[512];
         _snprintf_s(rec, sizeof rec, _TRUNCATE, "{\"item1\":{\"rev\":1,\"units\":[],\"key\":\"%s\",\"mods\":[],\"at\":1},"
@@ -115,6 +144,47 @@ int main(void)
     CHECK(modclaim_secret_for("item1", sa2, used) && !strcmp(used, ida) && !strcmp(sa2, sa));
     CHECK(modclaim_secret_for("item2", s, used) && !strcmp(used, idb) && !strcmp(s, sb));
     CHECK(modclaim_secret_for("item3", s, used) && !strcmp(used, ida));
+
+    /* concurrent signing while restoring keys and changing account names must never UAF g_key or g_key->name */
+    {
+        sign_race_ctx rc;
+        HANDLE th;
+        int iter;
+        memset(&rc, 0, sizeof rc);
+        CHECK(modclaim_signer(&rc.signer, NULL, &why));
+        th = CreateThread(NULL, 0, sign_race_thread, &rc, 0, NULL);
+        CHECK(th != NULL);
+        for (iter = 0; iter < 40; iter++) {
+            modclaim_set_account_name(iter & 1 ? "Slayer Alpha" : "Slayer Beta");
+            if (iter == 10 || iter == 25) {
+                /* Trigger key drop + reload under lock while signer thread signs concurrently. */
+                modclaim_set_key_folder(keys);
+            }
+            Sleep(1);
+        }
+        InterlockedExchange(&rc.stop, 1);
+        if (th) { WaitForSingleObject(th, 10000); CloseHandle(th); }
+        CHECK(rc.signed_ok > 0 && rc.signed_fail == 0);
+    }
+
+    /* non-ASCII UTF-8 user profile path: key discovery and backup must use wide Win32 APIs */
+    {
+        char ukeys[MAX_PATH * 2], ubackup[MAX_PATH * 2], *ust = NULL, *uwhy = NULL;
+        _snprintf_s(ukeys, sizeof ukeys, _TRUNCATE, "%s\\caf\xc3\xa9_\xd0\xaf_keys", top);
+        _snprintf_s(ubackup, sizeof ubackup, _TRUNCATE, "%s\\caf\xc3\xa9_bak" SH_KEY_BACKUP_EXT, top);
+        modclaim_set_key_folder(ukeys);
+        {
+            int made = 0;
+            CHECK(modclaim_signer(NULL, &made, &uwhy) && made == 1);
+        }
+        modclaim_set_key_folder(ukeys);   /* drop in-memory key so mc_key_exists must scan disk */
+        ust = modclaim_key_status_json();
+        CHECK(ust && strstr(ust, "\"exists\":true"));
+        free(ust);
+        CHECK(modclaim_key_backup(ubackup, "unicode passphrase", &uwhy));
+        free(uwhy);
+        modclaim_set_key_folder(keys);
+    }
 
     /* the account name the game shows is kept with the key and presented by its requests */
     modclaim_set_account_name("Doom Slayer");

@@ -32,13 +32,16 @@ int sh_modserve_module_served(const char *module_name)
     const ms_index *x = NULL;
     const ms_file *f;
     char prefix[14];
-    int i;
+    int i, served;
     if (!module_name) return 0;
     for (i = 0; i < 13 && module_name[i]; ++i) prefix[i] = module_name[i] == '\\' ? '/' : module_name[i];
     prefix[i] = 0;
     if (_stricmp(prefix, "maps/modules/") != 0) return 0;
+    sh_modserve_read_begin();
     f = ms_lookup_file(&x, module_name);
-    return f && f->ptype && !strcmp(f->ptype, "snapModule");
+    served = f && f->ptype && !strcmp(f->ptype, "snapModule");
+    sh_modserve_read_end();
+    return served;
 }
 
 static int ms_lookup_hit(const char *request, sh_modserve_hit *out, int scoped)
@@ -544,12 +547,16 @@ static unsigned char *ms_actor_source(const char *name, const char *owner, const
     if (!_strnicmp(name, "mods/", 5)) {
         const ms_index *x = NULL;
         char salt[SH_MODSERVE_HASH_HEX + 1];
-        const ms_file *f = ms_lookup_file(&x, request);
-        const ms_bundle *b = f ? &x->bundles[f->bundle] : NULL;
+        const ms_file *f;
+        const ms_bundle *b;
+        sh_modserve_read_begin();
+        f = ms_lookup_file(&x, request);
+        b = f ? &x->bundles[f->bundle] : NULL;
         if (ms_request_salt(request, salt) && !strcmp(owner, salt) && f && f->path && !f->withdrawn && !f->actor_standin &&
             !strcmp(b->id, salt) && (b->rank >= 0 || (preview_build && !strcmp(b->hash, preview_build)))) {
             (void)sh_modserve_open(request, &bytes, len);
         }
+        sh_modserve_read_end();
     } else {
         char sha[SH_MB_HASH_HEX + 1];
         unsigned long long size;
@@ -969,14 +976,17 @@ int sh_modserve_refusal_version(void)
 
 int sh_modserve_root_lacks(const char *salt, const char *name)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     char lower_salt[SH_MODMANIFEST_SALT_CAP], *lower;
     int at, lacks;
-    if (!x || !salt || !salt[0] || !name || !name[0]) return 0;
+    if (!salt || !salt[0] || !name || !name[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     strncpy_s(lower_salt, sizeof lower_salt, salt, _TRUNCATE);
     ms_lower(lower_salt);
-    if ((at = ms_salt_in(x, lower_salt, NULL, "")) < 0) return 0;   /* no folder here: the whole row stands in */
-    if (!(lower = _strdup(name))) return 0;
+    if ((at = ms_salt_in(x, lower_salt, NULL, "")) < 0) { sh_modserve_read_end(); return 0; }   /* no folder here: the whole row stands in */
+    if (!(lower = _strdup(name))) { sh_modserve_read_end(); return 0; }
     ms_lower(lower);
     /* The asset rule's own test (sh_modserve_row_served_for: the folder carries it or the index resolves it), with
      * the stand-ins left out: they are what a lacking name is given, never what it has. */
@@ -1001,31 +1011,40 @@ int sh_modserve_root_lacks(const char *salt, const char *name)
         }
     }
     free(lower);
+    sh_modserve_read_end();
     return lacks;
 }
 
 int sh_modserve_salt_installed(const char *salt)
 {
-    const ms_index *x = g_index;
-    int i;
-    if (!x || !salt || !salt[0]) return 0;
-    for (i = 0; i < x->nbundles; ++i)
-        if (!x->bundles[i].place && x->bundles[i].id && !_stricmp(x->bundles[i].id, salt))
-            return x->bundles[i].stale_files ? SH_MODMANIFEST_LOCAL_STALE : 1;
-    return 0;
+    const ms_index *x;
+    int i, res = 0;
+    if (!salt || !salt[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i)
+        if (!x->bundles[i].place && x->bundles[i].id && !_stricmp(x->bundles[i].id, salt)) {
+            res = x->bundles[i].stale_files ? SH_MODMANIFEST_LOCAL_STALE : 1;
+            break;
+        }
+    sh_modserve_read_end();
+    return res;
 }
 
 int sh_modserve_salt_area(const char *salt)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, area = 0;
-    if (!x || !salt || !salt[0]) return 0;
-    for (i = 0; i < x->nbundles; ++i) {
+    if (!salt || !salt[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         if (b->place || !b->admitted || !b->id || _stricmp(b->id, salt)) continue;
-        if (!b->workshop) return SH_MODSERVE_AREA_MODS;
+        if (!b->workshop) { area = SH_MODSERVE_AREA_MODS; break; }
         area = SH_MODSERVE_AREA_WORKSHOP;
     }
+    sh_modserve_read_end();
     return area;
 }
 
@@ -1038,15 +1057,23 @@ char *sh_modserve_ref_dir(const sh_modserve_bundle_ref *ref, const char *mods_ro
 
 int sh_modserve_bundle_state(const char *bundle_hash, char **cause)
 {
-    const ms_index *x = g_index;
-    int b;
-    if (!x) return 0;
-    b = ms_bundle_describe(x, bundle_hash, 1);
-    if (b >= 0) return 1;
-    b = ms_bundle_describe(x, bundle_hash, 0);
-    if (b < 0) return 0;
-    if (cause) { free(*cause); *cause = _strdup(x->bundles[b].cause ? x->bundles[b].cause : ""); }
-    return -1;
+    const ms_index *x;
+    int b, res = 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x) {
+        b = ms_bundle_describe(x, bundle_hash, 1);
+        if (b >= 0) res = 1;
+        else {
+            b = ms_bundle_describe(x, bundle_hash, 0);
+            if (b >= 0) {
+                if (cause) { free(*cause); *cause = _strdup(x->bundles[b].cause ? x->bundles[b].cause : ""); }
+                res = -1;
+            }
+        }
+    }
+    sh_modserve_read_end();
+    return res;
 }
 
 /* The served file a placed name (lowercase) resolves to: an entityDef of that name, else any served decl of
@@ -1220,11 +1247,15 @@ static int ms_ref_fill(const ms_bundle *b, sh_modserve_bundle_ref *out)
 
 int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref *out)
 {
-    const ms_index *x = g_index;
-    int at = ms_row_build(x, row);
+    const ms_index *x;
+    int at, ok = 0;
     if (out) memset(out, 0, sizeof *out);
-    if (at < 0) return 0;
-    return ms_ref_fill(&x->bundles[at], out);
+    sh_modserve_read_begin();
+    x = g_index;
+    at = ms_row_build(x, row);
+    if (at >= 0) ok = ms_ref_fill(&x->bundles[at], out);
+    sh_modserve_read_end();
+    return ok;
 }
 
 /* The asset rule (modserve.h): a row is served by the build sh_modserve_row_build
@@ -1232,10 +1263,10 @@ int sh_modserve_row_build(const sh_modmanifest_row *row, sh_modserve_bundle_ref 
  * serving index. */
 int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subject, char **cause)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     char salt[SH_MODMANIFEST_SALT_CAP];
     const char *what = subject && subject[0] ? subject : "map", *title;
-    int i, declared, skipped = -1, absent = 0;
+    int i, declared, skipped = -1, absent = 0, res;
     size_t k;
     ms_text missing = { NULL, 0, 0, 0 };
     if (!row || !sh_salt_valid(row->salt, strlen(row->salt))) {
@@ -1244,6 +1275,8 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
     }
     strcpy_s(salt, sizeof salt, row->salt);
     ms_lower(salt);
+    sh_modserve_read_begin();
+    x = g_index;
     declared = ms_row_build(x, row);
     /* A folder of the salt that was skipped: the one at the row's hash, else,
      * when no folder of the salt serves at all, any. */
@@ -1272,6 +1305,7 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
                          x->bundles[skipped].cause ? x->bundles[skipped].cause : "its folder was skipped");
         else if (title[0]) ms_set_cause(cause, "This %s uses %s, which is not installed.", what, title);
         else ms_set_cause(cause, "This %s uses a mod that is not installed.", what);
+        sh_modserve_read_end();
         return SH_MODSERVE_ROW_MISSING;
     }
     for (k = 0; k < row->name_count; ++k) {
@@ -1294,16 +1328,18 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
         }
         absent++;
     }
-    if (!absent) { free(missing.p); return SH_MODSERVE_ROW_SERVED; }
-    ms_text_put(&missing, "", 1);
-    {
+    if (!absent) { free(missing.p); res = SH_MODSERVE_ROW_SERVED; }
+    else {
         char more[48] = "";
+        ms_text_put(&missing, "", 1);
         if (absent > 3) _snprintf_s(more, sizeof more, _TRUNCATE, " and %d more", absent - 3);
         ms_set_cause(cause, "%s is installed but does not provide %s%s, which this %s uses.", title,
                      missing.p && !missing.oom ? missing.p : "some of its names", more, what);
+        free(missing.p);
+        res = SH_MODSERVE_ROW_INCOMPLETE;
     }
-    free(missing.p);
-    return SH_MODSERVE_ROW_INCOMPLETE;
+    sh_modserve_read_end();
+    return res;
 }
 
 int sh_modserve_row_served(const sh_modmanifest_row *row, char **cause)
@@ -1341,31 +1377,38 @@ static int ms_placed_need(const ms_index *x, int provider, int bundle)
 
 int sh_modserve_root_carries(const char *salt, const char *name)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     char *lower;
     int b, hit = 0;
-    if (!x || !salt || !name) return -1;
-    if (!(lower = _strdup(name))) return -1;
+    if (!salt || !name) return -1;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return -1; }
+    if (!(lower = _strdup(name))) { sh_modserve_read_end(); return -1; }
     ms_lower(lower);
     for (b = 0; b < x->nbundles && !hit; ++b)
         hit = x->bundles[b].admitted && x->bundles[b].root_build && x->bundles[b].id && !strcmp(x->bundles[b].id, salt) &&
               ms_bundle_carries(x, b, lower);
     free(lower);
+    sh_modserve_read_end();
     return hit;
 }
 
 static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve_closure_fn visit, void *context,
                              char (*hashes)[SH_MODSERVE_HASH_HEX + 1], int cap, int needed_roots)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     unsigned char *seen_file, *seen_bundle;
     int *queue, nq = 0, qh = 0, roots, k, found = 0;
     size_t i;
-    if (!x || !names || !count) return 0;
+    if (!names || !count) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     seen_file = (unsigned char *)calloc((size_t)x->nfiles + 1, 1);
     seen_bundle = (unsigned char *)calloc((size_t)x->nbundles + 1, 1);
     queue = (int *)malloc(sizeof(int) * ((size_t)x->nfiles + 1));
-    if (!seen_file || !seen_bundle || !queue) { free(seen_file); free(seen_bundle); free(queue); return -1; }
+    if (!seen_file || !seen_bundle || !queue) { free(seen_file); free(seen_bundle); free(queue); sh_modserve_read_end(); return -1; }
     /* The placed names, each reported with the bundle that provides it. */
     for (i = 0; i < count; ++i) {
         char *lower;
@@ -1404,6 +1447,7 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
         }
     }
     free(seen_file); free(seen_bundle); free(queue);
+    sh_modserve_read_end();
     return found;
 }
 
@@ -1429,10 +1473,11 @@ size_t modserve_roots_for_names_visit(const char *const *names, size_t count,
 
 void sh_modserve_get_stats(sh_modserve_stats *out)
 {
-
-    const ms_index *x = g_index;
+    const ms_index *x;
     if (!out) return;
     memset(out, 0, sizeof *out);
+    sh_modserve_read_begin();
+    x = g_index;
     if (x) {
         out->bundles_seen = x->nbundles;
         out->bundles_admitted = x->admitted;
@@ -1443,6 +1488,7 @@ void sh_modserve_get_stats(sh_modserve_stats *out)
         out->shadows = x->shadows;
         out->build_ms = x->build_ms;
     }
+    sh_modserve_read_end();
     out->opens_served = (unsigned long)g_opens_served;
     out->open_failures = (unsigned long)g_open_failures;
     out->probe_claims = (unsigned long)g_probe_claims;
@@ -1453,18 +1499,21 @@ void sh_modserve_get_stats(sh_modserve_stats *out)
 
 int sh_modserve_conflict_info(const char *request, sh_modserve_conflict *out)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     char *key;
     const char *k;
     const ms_conflict *c;
     const ms_file *f;
     if (out) memset(out, 0, sizeof *out);
-    if (!x || !request || !x->nconflict_list || !(key = _strdup(request))) return 0;
+    if (!request) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x || !x->nconflict_list || !(key = _strdup(request))) { sh_modserve_read_end(); return 0; }
     ms_lower(key);
     k = key;
     c = (const ms_conflict *)bsearch(&k, x->conflict_list, (size_t)x->nconflict_list, sizeof *c, ms_conflict_cmp);
     free(key);
-    if (!c) return 0;
+    if (!c) { sh_modserve_read_end(); return 0; }
     if (out) {
         int p = ms_scoped(x, c->winner);
         f = &x->files[p >= 0 ? p : c->winner];
@@ -1482,19 +1531,23 @@ int sh_modserve_conflict_info(const char *request, sh_modserve_conflict *out)
         } else out->composed = c->composed;
         out->withdrawn = f->withdrawn != 0;
     }
+    sh_modserve_read_end();
     return 1;
 }
 
 void sh_modserve_each_bundle(sh_modserve_bundle_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i;
-    if (!x || !fn) return;
-    for (i = 0; i < x->nbundles; ++i) {
+    if (!fn) return;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         fn(context, b->id && b->id[0] ? b->id : b->folder, b->hash ? b->hash : "",
            b->admitted, b->cause, b->file_count, b->place != NULL);
     }
+    sh_modserve_read_end();
 }
 
 /* Root folders before compositions, then salt, then folder. */
@@ -1513,11 +1566,14 @@ static int ms_extra_order(const void *a, const void *b)
 static int ms_each_extra(sh_modserve_extra_fn fn, void *context, int local)
 {
     static SRWLOCK order_lock = SRWLOCK_INIT;
-    const ms_index *x = g_index;
+    const ms_index *x;
     int *order, n = 0, i;
-    if (!x || !fn) return 0;
+    if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     order = (int *)malloc(sizeof(int) * (size_t)(x->nbundles ? x->nbundles : 1));
-    if (!order) return -1;
+    if (!order) { sh_modserve_read_end(); return -1; }
     for (i = 0; i < x->nbundles; ++i)
         if (x->bundles[i].admitted && x->bundles[i].extra && (!local || !x->bundles[i].place)) order[n++] = i;
     /* qsort has no context argument; the lock keeps the comparator's index
@@ -1532,6 +1588,7 @@ static int ms_each_extra(sh_modserve_extra_fn fn, void *context, int local)
         fn(context, b->id ? b->id : b->folder, b->hash ? b->hash : "", b->place != NULL, b->extra);
     }
     free(order);
+    sh_modserve_read_end();
     return n;
 }
 
@@ -1547,38 +1604,46 @@ int sh_modserve_each_local_editor(sh_modserve_extra_fn fn, void *context)
 
 int sh_modserve_each_bundle_registries(sh_modserve_registries_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, n = 0;
-    if (!x || !fn) return 0;
-    for (i = 0; i < x->nbundles; ++i) {
+    if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         if (!b->admitted || !b->hash) continue;
         fn(context, b->id ? b->id : b->folder, b->hash, b->registries);
         n++;
     }
+    sh_modserve_read_end();
     return n;
 }
 
 void sh_modserve_each_served(sh_modserve_file_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i;
-    if (!x || !fn) return;
-    for (i = 0; i < x->nfiles; ++i) {
+    if (!fn) return;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
         const ms_bundle *b = &x->bundles[f->bundle];
         if (!f->served || f->withdrawn || !b->admitted) continue;
         fn(context, f->request, f->size, b->id ? b->id : b->folder, b->hash ? b->hash : "");
     }
+    sh_modserve_read_end();
 }
 
 /* Each path's file as the open map serves it (sh_modserve_each_served_here). */
 void sh_modserve_each_served_here(sh_modserve_file_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, s;
-    if (!x || !fn) return;
-    for (i = 0; i < x->nfiles; ++i) {
+    if (!fn) return;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nfiles; ++i) {
         const ms_file *f;
         const ms_bundle *b;
         if (!x->files[i].served || x->files[i].withdrawn || !x->bundles[x->files[i].bundle].admitted) continue;
@@ -1587,15 +1652,19 @@ void sh_modserve_each_served_here(sh_modserve_file_fn fn, void *context)
         b = &x->bundles[f->bundle];
         fn(context, f->request, f->size, b->id ? b->id : b->folder, b->hash ? b->hash : "");
     }
+    sh_modserve_read_end();
 }
 
 int sh_modserve_script_files(const char *salt, sh_modserve_script_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     char prefix[64];
     size_t pl;
     int i, n = 0;
-    if (!x || !salt || !salt[0] || strlen(salt) > 32) return 0;
+    if (!salt || !salt[0] || strlen(salt) > 32) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     _snprintf_s(prefix, sizeof prefix, _TRUNCATE, "mods/%s/scripts/", salt);
     ms_lower(prefix);
     pl = strlen(prefix);
@@ -1610,6 +1679,7 @@ int sh_modserve_script_files(const char *salt, sh_modserve_script_fn fn, void *c
         if (fn) fn(context, e->request + pl, e->request, e->size, e->blob, x->bundles[e->bundle].hash ? x->bundles[e->bundle].hash : "");
         n++;
     }
+    sh_modserve_read_end();
     return n;
 }
 
@@ -1633,9 +1703,12 @@ int ms_stale(const ms_index *x, const ms_file *f)
  * withdrawn; restored stock decls are not offered. */
 int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int rank, i, visited = 0;
-    if (!x || !fn) return 0;
+    if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     for (rank = 0; rank <= SH_MODSERVE_RANK_MAX; ++rank)
         for (i = 0; i < x->nfiles; ++i) {
             ms_file *f = (ms_file *)&x->files[i], *ef;
@@ -1654,6 +1727,7 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
             if (fn(context, f->ptype, f->pname, f->request, x->bundles[ef->bundle].id) == 1)
                 InterlockedExchange(&ef->reparse_tried, 1);
         }
+    sh_modserve_read_end();
     return visited;
 }
 
@@ -1662,9 +1736,12 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
  * surfaces included. */
 int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, visited = 0;
-    if (!x || !fn) return 0;
+    if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = (ms_file *)&x->files[i], *ef;
         int eff;
@@ -1685,6 +1762,7 @@ int sh_modserve_each_ungated_raw(sh_modserve_unopened_fn fn, void *context)
         if (fn(context, f->ptype, f->pname, f->request, x->bundles[ef->bundle].id) == 1)
             InterlockedExchange(&ef->reparse_tried, 1);
     }
+    sh_modserve_read_end();
     return visited;
 }
 
@@ -1738,11 +1816,13 @@ static int ms_parent_type_cmp(const void *type, const void *key)
 /* Each generation contains only changed parents. The engine caches inherited values on the child. */
 int sh_modserve_refresh_expand(void)
 {
-    ms_index *x = (ms_index *)g_index;
+    ms_index *x;
     ms_parent_key *parents = NULL, *frontier = NULL;
     char **temporary = NULL;
     int count = 0, marked = 0, i;
-    if (!x || InterlockedExchange(&x->expanded, 1)) return 0;
+    sh_modserve_read_begin();
+    x = (ms_index *)g_index;
+    if (!x || InterlockedExchange(&x->expanded, 1)) { sh_modserve_read_end(); return 0; }
     frontier = malloc(((size_t)x->nfiles + x->ngone + 1) * sizeof *frontier);
     if (!frontier) goto retry;
     for (i = 0; i < x->nfiles; ++i) {
@@ -1795,6 +1875,7 @@ done:
     free(temporary);
     free(parents);
     free(frontier);
+    sh_modserve_read_end();
     return marked;
 }
 
@@ -1862,18 +1943,21 @@ int sh_modserve_each_refresh(sh_modserve_refresh_fn fn, void *context)
 
 int sh_modserve_each_refresh_part(sh_modserve_refresh_fn fn, void *context, int part)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int pass, i, visited = 0, pending = 0, depth = 0;
-    if (!x || !fn) return 0;
+    if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     for (i = 0; i < x->nfiles; ++i)
         if (x->files[i].refresh && ms_in_part(&x->files[i], part)) {
             pending = 1;
             if (x->files[i].refresh_gen > depth) depth = x->files[i].refresh_gen;
         }
     if (!pending) {
-        if (part == SH_MODSERVE_PART_EDITOR) return 0;
+        if (part == SH_MODSERVE_PART_EDITOR) { sh_modserve_read_end(); return 0; }
         for (i = 0; i < x->ngone; ++i) if (x->gone[i].pending) break;
-        if (i == x->ngone) return 0;
+        if (i == x->ngone) { sh_modserve_read_end(); return 0; }
     }
     /* Changed decls in plan rank order (passes 0 to SH_MODSERVE_RANK_MAX, a
      * renderParm first), then gone shadows, then the decls that inherit from
@@ -1921,19 +2005,22 @@ int sh_modserve_each_refresh_part(sh_modserve_refresh_fn fn, void *context, int 
             visited += ms_refresh_one(x, f, kind, fn, context);
         }
     }
+    sh_modserve_read_end();
     return visited;
 }
 
 int sh_modserve_plan_refresh(sh_modserve_plan *out)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     unsigned char *mark;
     int i, r, any = 0;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if (!x) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     mark = (unsigned char *)calloc((size_t)x->nfiles + 1, 1);
-    if (!mark) return -1;
+    if (!mark) { sh_modserve_read_end(); return -1; }
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = (ms_file *)&x->files[i];
         if (!InterlockedExchange(&f->refresh_new, 0)) continue;
@@ -1944,15 +2031,17 @@ int sh_modserve_plan_refresh(sh_modserve_plan *out)
     }
     r = any ? ms_plan_from(x, mark, 0, out) : 0;
     free(mark);
+    sh_modserve_read_end();
     return r;
 }
 
 int sh_modserve_refresh_editor_pending(void)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, n = 0;
-    if (!x) return 0;
-    for (i = 0; i < x->nfiles; ++i) {
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
         int eff;
         if (!f->editor_closure || !ms_live(x, f) || f->withdrawn || !f->ptype || !f->pname)
@@ -1964,21 +2053,40 @@ int sh_modserve_refresh_editor_pending(void)
         if (eff < 0 && !f->is_shadow) continue;   /* a withdrawn name waits for a map that serves it */
         n++;
     }
+    sh_modserve_read_end();
     return n;
 }
 
 int sh_modserve_refresh_pending_anims(void)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, n = 0;
-    if (!x) return 0;
-    for (i = 0; i < x->nfiles; ++i) {
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
         if (!InterlockedCompareExchange((volatile LONG *)&f->refresh, 0, 0) || !ms_live(x, f) || f->withdrawn ||
             !f->ptype || !f->pname || ms_kind(f) != SH_MODSERVE_RF_ANIM)
             continue;
         n++;
     }
+    sh_modserve_read_end();
+    return n;
+}
+
+int sh_modserve_refresh_new_pending(void)
+{
+    const ms_index *x;
+    int i, n = 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nfiles; ++i) {
+        const ms_file *f = &x->files[i];
+        if (!InterlockedCompareExchange((volatile LONG *)&f->refresh_new, 0, 0)) continue;
+        if (f->served && !f->withdrawn && x->bundles[f->bundle].admitted && ms_plannable(x, f) && !f->is_sedef)
+            n++;
+    }
+    sh_modserve_read_end();
     return n;
 }
 
@@ -1993,20 +2101,27 @@ static int ms_split_keeps(const ms_index *x, const sh_modserve_step *s)
 
 int sh_modserve_plan_split(const sh_modserve_plan *plan, sh_modserve_plan *kept, sh_modserve_plan *rest)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, nk = 0;
     if (kept) memset(kept, 0, sizeof *kept);
     if (rest) memset(rest, 0, sizeof *rest);
     if (!plan || !kept || !rest) return -1;
+    sh_modserve_read_begin();
+    x = g_index;
     for (i = 0; i < plan->count; ++i) {
         const sh_modserve_step *s = &plan->steps[i];
         /* A step already registered needs no watermark: plan_run skips it. */
         if (ms_split_keeps(x, s)) nk++;
     }
-    if (!nk) return 0;
+    if (!nk) { sh_modserve_read_end(); return 0; }
     kept->steps = ms_steps_alloc(nk);
     rest->steps = ms_steps_alloc(plan->count - nk);
-    if (!kept->steps || !rest->steps) { sh_modserve_plan_free(kept); sh_modserve_plan_free(rest); return -1; }
+    if (!kept->steps || !rest->steps) {
+        sh_modserve_plan_free(kept);
+        sh_modserve_plan_free(rest);
+        sh_modserve_read_end();
+        return -1;
+    }
     for (i = 0; i < plan->count; ++i) {
         const sh_modserve_step *s = &plan->steps[i];
         int keep = ms_split_keeps(x, s);
@@ -2014,6 +2129,7 @@ int sh_modserve_plan_split(const sh_modserve_plan *plan, sh_modserve_plan *kept,
         to->steps[to->count++] = *s;
         if (s->blocked) to->blocked++;
     }
+    sh_modserve_read_end();
     return kept->count;
 }
 
@@ -2028,9 +2144,12 @@ void sh_modserve_plan_merge_ready(sh_modserve_plan *plan, const sh_modserve_plan
 
 int sh_modserve_plan_block_failed_needs(sh_modserve_plan *plan)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, k, n = 0;
-    if (!plan || !x) return 0;
+    if (!plan) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x) { sh_modserve_read_end(); return 0; }
     for (i = 0; i < plan->count; ++i) {
         sh_modserve_step *s = &plan->steps[i];
         const ms_file *f;
@@ -2047,21 +2166,27 @@ int sh_modserve_plan_block_failed_needs(sh_modserve_plan *plan)
             }
         }
     }
+    sh_modserve_read_end();
     return n;
 }
 
 void sh_modserve_plan_mark_registered(sh_modserve_plan *plan)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i;
-    if (!plan || !x) return;
-    for (i = 0; i < plan->count; ++i) {
-        sh_modserve_step *s = &plan->steps[i];
-        if (s->file >= 0 && s->file < x->nfiles) {
-            const ms_file *f = ms_serving_file(x, s->file);
-            s->ready = f->withdrawn == 1 ? -1 : f->reg_state == 1 || f->withdrawn == 2;
-        } else s->ready = 0;
+    if (!plan) return;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x) {
+        for (i = 0; i < plan->count; ++i) {
+            sh_modserve_step *s = &plan->steps[i];
+            if (s->file >= 0 && s->file < x->nfiles) {
+                const ms_file *f = ms_serving_file(x, s->file);
+                s->ready = f->withdrawn == 1 ? -1 : f->reg_state == 1 || f->withdrawn == 2;
+            } else s->ready = 0;
+        }
     }
+    sh_modserve_read_end();
 }
 
 void sh_modserve_last_diff(sh_modserve_diff *out)
@@ -2089,46 +2214,69 @@ void sh_modserve_last_diff(sh_modserve_diff *out)
 
 int sh_modserve_is_restore(const char *request)
 {
-    const ms_file *f = ms_lookup_file(NULL, request);
-    return f && f->is_restore;
+    const ms_file *f;
+    int r;
+    sh_modserve_read_begin();
+    f = ms_lookup_file(NULL, request);
+    r = f && f->is_restore;
+    sh_modserve_read_end();
+    return r;
 }
 
 int sh_modserve_is_surface(const char *request)
 {
-    const ms_index *x = g_index;
-    int f;
-    if (!x || !x->nkeys || !request) return 0;
-    /* ms_find folds the name itself (case and separators). */
-    __try { f = ms_find(x->slots, x->mask, request); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { f = -1; }
-    /* Any build at the path: a surface is the game's file whoever carries it. */
-    return f >= 0 && ms_surface(&x->files[f]);
+    const ms_index *x;
+    int f, r = 0;
+    if (!request) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (x && x->nkeys) {
+        /* ms_find folds the name itself (case and separators). */
+        __try { f = ms_find(x->slots, x->mask, request); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { f = -1; }
+        /* Any build at the path: a surface is the game's file whoever carries it. */
+        r = f >= 0 && ms_surface(&x->files[f]);
+    }
+    sh_modserve_read_end();
+    return r;
 }
 
 long sh_modserve_open_count(const char *request)
 {
-    const ms_file *f = ms_lookup_file(NULL, request);
-    return f ? InterlockedCompareExchange((volatile LONG *)&f->opens, 0, 0) : 0;
+    const ms_file *f;
+    long n;
+    sh_modserve_read_begin();
+    f = ms_lookup_file(NULL, request);
+    n = f ? InterlockedCompareExchange((volatile LONG *)&f->opens, 0, 0) : 0;
+    sh_modserve_read_end();
+    return n;
 }
 
 int sh_modserve_is_mod_sedef(const char *name)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
+    int r;
     if (sh_modserve_actor_enabled(name)) return 1;
-    if (!x || !name) return 0;
+    if (!name) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
     /* ms_provider folds the key itself. */
-    return ms_provider(x, "snapeditorentitydef", name) >= 0;
+    r = x && ms_provider(x, "snapeditorentitydef", name) >= 0;
+    sh_modserve_read_end();
+    return r;
 }
 
 /* A mod the open map uses, named as a player names it (sh_modserve_listed_mod). */
 int sh_modserve_listed_mod(const char *name, char *salt, size_t salt_cap, char **label)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, found = -1;
     if (salt && salt_cap) salt[0] = 0;
     if (label) *label = NULL;
-    if (!x || !name || !name[0]) return 0;
-    for (i = 0; i < x->nbundles && found < 0; ++i) {
+    if (!name || !name[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles && found < 0; ++i) {
         const ms_bundle *b = &x->bundles[i];
         const char *seg = b->folder ? strrchr(b->folder, '\\') : NULL;
         if (!b->admitted || InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) < 0) continue;
@@ -2136,40 +2284,54 @@ int sh_modserve_listed_mod(const char *name, char *salt, size_t salt_cap, char *
             (b->folder && !_stricmp(b->folder, name)) || (seg && !_stricmp(seg + 1, name)))
             found = i;
     }
-    if (found < 0) return 0;
-    if (salt && salt_cap) strncpy_s(salt, salt_cap, x->bundles[found].id, _TRUNCATE);
-    if (label) *label = _strdup(ms_label(&x->bundles[found]));
-    return 1;
+    if (found >= 0) {
+        if (salt && salt_cap) strncpy_s(salt, salt_cap, x->bundles[found].id, _TRUNCATE);
+        if (label) *label = _strdup(ms_label(&x->bundles[found]));
+    }
+    sh_modserve_read_end();
+    return found >= 0;
 }
 
 /* A bundle as a status line names it: "<name> (mods\<folder>)". */
 char *sh_modserve_bundle_label(const char *bundle_hash)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
+    char *out = NULL;
     int i;
+    sh_modserve_read_begin();
+    x = g_index;
     for (i = 0; x && bundle_hash && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         if (!b->hash || _stricmp(b->hash, bundle_hash)) continue;
-        if (b->place) return sh_text(b->name && b->name[0] ? b->name : "map content");
-        if (b->name && b->name[0] && b->folder && b->folder[0]) return sh_textf("%s (mods\\%s)", b->name, b->folder);
-        return sh_textf("mods\\%s", b->folder && b->folder[0] ? b->folder : "?");
+        if (b->place) out = sh_text(b->name && b->name[0] ? b->name : "map content");
+        else if (b->name && b->name[0] && b->folder && b->folder[0]) out = sh_textf("%s (mods\\%s)", b->name, b->folder);
+        else out = sh_textf("mods\\%s", b->folder && b->folder[0] ? b->folder : "?");
+        break;
     }
-    return sh_text("a mod");
+    sh_modserve_read_end();
+    return out ? out : sh_text("a mod");
 }
 
 char *sh_modserve_bundle_name(const char *bundle_hash)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
+    char *out = NULL;
     int i;
+    sh_modserve_read_begin();
+    x = g_index;
     for (i = 0; x && bundle_hash && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         const char *leaf;
         if (!b->hash || _stricmp(b->hash, bundle_hash)) continue;
-        if (b->name && b->name[0] && !(b->place && b->id && !_stricmp(b->name, b->id))) return sh_text(b->name);
-        if (b->place) return sh_text("a mod");
-        leaf = b->folder ? strrchr(b->folder, '\\') : NULL;
-        leaf = leaf ? leaf + 1 : b->folder;
-        return sh_text(leaf && leaf[0] ? leaf : "a mod");
+        if (b->name && b->name[0] && !(b->place && b->id && !_stricmp(b->name, b->id))) out = sh_text(b->name);
+        else if (b->place) out = sh_text("a mod");
+        else {
+            leaf = b->folder ? strrchr(b->folder, '\\') : NULL;
+            leaf = leaf ? leaf + 1 : b->folder;
+            out = sh_text(leaf && leaf[0] ? leaf : "a mod");
+        }
+        break;
     }
-    return sh_text("a mod");
+    sh_modserve_read_end();
+    return out ? out : sh_text("a mod");
 }

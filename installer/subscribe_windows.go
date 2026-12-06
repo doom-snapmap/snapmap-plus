@@ -5,8 +5,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -24,19 +26,54 @@ var (
 )
 
 const (
-	lcmapLowercase       = 0x00000100
-	waitAbandoned        = 0x00000080
-	storeLockWaitMillis  = 30000
-	moveFileReplace      = 0x1
-	moveFileWriteThrough = 0x8
-	mbYesNo              = 0x00000004
-	mbIconQuestion       = 0x00000020
-	mbSetForeground      = 0x00010000
-	idYes                = 6
-	keyReadWrite         = 0x20019 | 0x20006 // KEY_READ | KEY_WRITE
-	regSZ                = 1
-	errorFileNotFound    = syscall.Errno(2)
+	lcmapLowercase        = 0x00000100
+	waitAbandoned         = 0x00000080
+	storeLockWaitMillis   = 30000
+	moveFileReplace       = 0x1
+	moveFileWriteThrough  = 0x8
+	mbOK                  = 0x00000000
+	mbYesNo               = 0x00000004
+	mbIconError           = 0x00000010
+	mbIconQuestion        = 0x00000020
+	mbSetForeground       = 0x00010000
+	idYes                 = 6
+	keyReadWrite          = 0x20019 | 0x20006 // KEY_READ | KEY_WRITE
+	regSZ                 = 1
+	errorFileNotFound     = syscall.Errno(2)
+	errorAccessDenied     = syscall.Errno(5)
+	errorSharingViolation = syscall.Errno(32)
+	errorLockViolation    = syscall.Errno(33)
+	sharingRetryAttempts  = 20
 )
+
+var (
+	sharingRetryDelay = 50 * time.Millisecond
+	moveFileExFunc    = moveFileExWriteThrough
+	readFileFunc      = os.ReadFile
+)
+
+func isTransientSharingError(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	return errno == errorSharingViolation || errno == errorAccessDenied || errno == errorLockViolation
+}
+
+func readFileWithSharingRetry(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	for attempt := 0; attempt < sharingRetryAttempts; attempt++ {
+		data, err = readFileFunc(path)
+		if err == nil || !isTransientSharingError(err) {
+			return data, err
+		}
+		if attempt+1 < sharingRetryAttempts {
+			time.Sleep(sharingRetryDelay)
+		}
+	}
+	return nil, err
+}
 
 // storeLockName is the name of the mods folder's named mutex, computed as src/common/store_lock.h does:
 // "Local\snapmap-plus-mods-" and the 64-bit FNV-1a, as 16 lowercase hex digits, of the UTF-16LE bytes (low
@@ -122,8 +159,7 @@ func lockStore(mods string) (func(), error) {
 	}, nil
 }
 
-// replaceFileWriteThrough moves src over dst in one step and returns once the move is on disk.
-func replaceFileWriteThrough(src, dst string) error {
+func moveFileExWriteThrough(src, dst string) error {
 	from, err := syscall.UTF16PtrFromString(src)
 	if err != nil {
 		return err
@@ -138,6 +174,22 @@ func replaceFileWriteThrough(src, dst string) error {
 	return nil
 }
 
+// replaceFileWriteThrough moves src over dst in one step and returns once the move is on disk,
+// retrying transient sharing/access/lock errors from AV, the indexer, or a concurrent reader.
+func replaceFileWriteThrough(src, dst string) error {
+	var err error
+	for attempt := 0; attempt < sharingRetryAttempts; attempt++ {
+		err = moveFileExFunc(src, dst)
+		if err == nil || !isTransientSharingError(err) {
+			return err
+		}
+		if attempt+1 < sharingRetryAttempts {
+			time.Sleep(sharingRetryDelay)
+		}
+	}
+	return err
+}
+
 // showSubscribeDialog is the native Yes/No question; only Yes returns true.
 func showSubscribeDialog(text string) bool {
 	body, err := syscall.UTF16PtrFromString(text)
@@ -147,6 +199,20 @@ func showSubscribeDialog(text string) bool {
 	title, _ := syscall.UTF16PtrFromString("Snapmap+")
 	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), mbYesNo|mbIconQuestion|mbSetForeground)
 	return r == idYes
+}
+
+// showSubscribeErrorDialog displays a link-handler error in a native dialog so it stays visible after
+// Windows closes the transient protocol-handler console.
+func showSubscribeErrorDialog(text string) {
+	if text == "" {
+		return
+	}
+	body, err := syscall.UTF16PtrFromString(text)
+	if err != nil {
+		return
+	}
+	title, _ := syscall.UTF16PtrFromString("Snapmap+")
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), mbOK|mbIconError|mbSetForeground)
 }
 
 // regCreateKey opens or creates HKCU\path for reading and writing.

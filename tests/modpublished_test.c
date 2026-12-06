@@ -66,6 +66,7 @@ typedef struct fake {
     long long screen;                /* ops.screen: the shell's screen token, -1 between screens, 0 unknown */
     int editor_open;                 /* ops.editor_open: 1 (the default after reset) while the editor shows a map */
     int busy;                        /* ops.busy: 1 while a map loads or Play runs */
+    int worker_busy_ticks;           /* worker_run returns 0 this many times before succeeding */
     int ticks;
     int asks, ask_gdm, ask_buttons, releases;
     char last_ask[256];
@@ -269,8 +270,10 @@ static DWORD WINAPI f_thread(void *p)
 }
 static int f_worker_run(void *c, void (*job)(void *), void *ctx)
 {
-    job_thread *t = malloc(sizeof *t);
+    job_thread *t;
     (void)c;
+    if (F.worker_busy_ticks > 0) { F.worker_busy_ticks--; return 0; }
+    t = malloc(sizeof *t);
     if (!t) return 0;
     t->job = job; t->ctx = ctx;
     if (F.worker) CloseHandle(F.worker);
@@ -1152,14 +1155,13 @@ static void warm_cache_joiner(void)
     tick_until_idle();
     CHECK(F.resumes == 1 && F.resume_hook == SH_MODPUB_BROWSER_PLAY && !sh_modpublished_holding());
     /* Joining that item's lobby with the map cached, seen with its content gone from the cache, and its rows the
-     * ones last read: held; the joiner downloads in the lobby (it does not leave) and answers when it is here. */
+     * ones last read: delegates directly to cold_read so CacheReady fetches once without double-fetching or flapping
+     * protocol codes (#106 #6). */
     g_content.complete = 0;
     g_cold_reads = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0);
-    CHECK(sh_modpublished_holding() && g_cold_reads == 0);
-    tick_until_idle();
-    CHECK(g_leaves == 0 && F.asks == 0 && F.fetch_calls == 2);
-    CHECK(F.resumes == 2 && F.resume_hook == SH_MODPUB_CACHE_LOBBY);
+    CHECK(!sh_modpublished_holding() && g_cold_reads == 1 && g_leaves == 0);
+    g_content.complete = 1;
     /* Seen, nothing missing now, but another map was loaded since: read again. */
     parse(SH_MODPUB_PARSE_OTHER, VANILLA, MAP);
     g_cold_reads = 0;
@@ -2193,6 +2195,64 @@ static void the_refusal(void)
     CHECK(strlen(text) < 256 && strstr(text, "could not be reached") != NULL);
 }
 
+static void regression_lobby_rejoin_busy_and_shared_standin(void)
+{
+    printf("-- regressions: left_lobby rejoin (#106 #4), worker busy retry (#106 #5), shared stand-in single notice (#106 #6)\n");
+    /* #106 #5: transient worker busy does not drop the map or kick the joiner; CODE_PROGRESS sent once fetch starts. */
+    reset();
+    use_lobby();
+    F.worker_busy_ticks = 5;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    CHECK(sh_modpublished_holding());
+    tick(3);
+    CHECK(sh_modpublished_holding() && g_leaves == 0 && g_lobby.count == 0);   /* waiting for worker: no PROGRESS yet */
+    tick_until_idle();
+    CHECK(!sh_modpublished_holding() && g_leaves == 0 && F.fetch_calls == 1 && F.resumes == 1);
+    CHECK(g_lobby.count >= 2 && g_lobby.codes[0] == SH_MODLOBBY_CODE_PROGRESS &&
+          g_lobby.codes[g_lobby.count - 1] == SH_MODLOBBY_CODE_HOLDS);
+
+    /* #106 #4: rejoining the same map while a post-leave download (left_lobby == 1) is running replaces the hold
+     * cleanly instead of setting repeat=1 and softlocking. */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick(1);   /* fetch starts */
+    CHECK(sh_modpub_joiner_start_held() == 1);
+    tick(1);   /* pub_lobby_check leaves lobby and sets left_lobby = 1 */
+    CHECK(g_leaves == 1 && sh_modpublished_holding());
+    /* Player rejoins the same lobby before old download finishes */
+    F.worker_busy_ticks = 2;   /* simulate old worker briefly unwinding */
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    CHECK(sh_modpublished_holding());
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CHECK(!sh_modpublished_holding() && F.resumes == 1 && g_lobby.count > 0 &&
+          g_lobby.codes[g_lobby.count - 1] == SH_MODLOBBY_CODE_HOLDS);
+
+    /* #106 #6: shared stand-ins on CACHE_READY post the stand-in notice ONCE (no duplicate from pub_resume). */
+    reset();
+    use_lobby();
+    g_content.complete = 0;
+    g_content.absent_after_fetch = 1;
+    g_content.causes = 1u << SH_CACHE_ABSENT_REMOVED;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick_until_idle();
+    CHECK(!sh_modpublished_holding() && F.resumes == 1 && g_lobby.count > 0 &&
+          g_lobby.codes[g_lobby.count - 1] == SH_MODLOBBY_CODE_STANDS_IN);
+    CHECK(g_content.said == 1 && g_content.drops >= 1);
+    tick(2);
+    CHECK(F.asks == 1);
+    {
+        const char *first = strstr(F.last_ask, "Tyrant from Eternal Demons");
+        CHECK(first != NULL && strstr(first + 1, "Tyrant from Eternal Demons") == NULL);
+    }
+}
+
 int main(void)
 {
     classification();
@@ -2232,6 +2292,7 @@ int main(void)
     coop_lobby_joiner_follows_its_lobby();
     coop_lobby_map_is_modded();
     units_download_without_a_question();
+    regression_lobby_rejoin_busy_and_shared_standin();
     reset();
     sh_modpub_test_set_ops(NULL);
     printf("modpublished_test: %d checks, %d failed\n", g_checks, g_failed);

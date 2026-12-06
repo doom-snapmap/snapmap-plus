@@ -985,6 +985,46 @@ var modsTab = (function () {
       var mc = byId('modsMapCount');
       if (mc) mc.textContent = '(' + (mm >= 0 ? mm : 0) + ')';
     }
+    function workshopBusy() {
+      return !!(env.workshop && typeof env.workshop.isBusy === 'function' && env.workshop.isBusy());
+    }
+    function missingGetLabel(r) {
+      var name = str(r && r.name).trim();
+      return name ? 'Get ' + name + ' from the Workshop' : 'Get from the Workshop';
+    }
+    function recoverableMissingMods() {
+      if (!loaded || !model.map || !model.map.open || !model.map.mods || !env.workshop) return [];
+      return model.map.mods.filter(function (r) {
+        return r.state === 'missing' && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt);
+      });
+    }
+    function renderMissingBanner() {
+      var box = byId('modsMissingBanner');
+      if (!box) return;
+      clear(box);
+      var missing = recoverableMissingMods();
+      if (!missing.length) { box.hidden = true; return; }
+      box.hidden = false;
+      var wsBusy = workshopBusy();
+      missing.forEach(function (r) {
+        var rawName = str(r.name).trim();
+        var item = el('div', 'st-banner warn mods-missing-item');
+        item.setAttribute('data-id', r.salt);
+        item.appendChild(icon('triangle-alert'));
+        item.appendChild(el('span', 'st-banner-text',
+          'This map is missing ' + (rawName ? rawName : 'a mod') + '.'));
+        var btn = textButton('btn primary st-btn small mods-missing-get', missingGetLabel(r),
+          'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
+        btn.disabled = !!busy || wsBusy;
+        btn.addEventListener('click', function () {
+          if (env.workshop.subscribe(r.salt, rawName) && typeof env.workshop.open === 'function') {
+            env.workshop.open('subscribed', btn);
+          }
+        });
+        item.appendChild(btn);
+        box.appendChild(item);
+      });
+    }
     function renderButtons() {
       var b = selectedMod(), sel = !!b;
       ['modsInstallBtn', 'modsRefreshBtn', 'modsUninstallBtn'].forEach(function (id) {
@@ -998,8 +1038,9 @@ var modsTab = (function () {
       var pb = byId('modsPublishBtn');
       if (pb) pb.disabled = !!busy;
       syncMapMenuItem();
+      renderMissingBanner();
       renderInMap();
-      modalButtons.forEach(function (n) { n.disabled = !!busy; });
+      modalButtons.forEach(function (n) { n.disabled = !!busy || (n.getAttribute('data-ws-action') === '1' && workshopBusy()); });
     }
     /* The open map's entry of a mod, and its one state (mapState, above). */
     function mapUses(b) { return mapEntry(model.map, b); }
@@ -1714,7 +1755,7 @@ var modsTab = (function () {
 
       var bar = el('div', 'st-toolbar mods-hero-actions');
       if (env.workshop && b.state === 'ready') {
-        var pub = textButton('btn st-btn mods-publish', release ? 'Publish update' : 'Publish to the Workshop',
+        var pub = textButton('btn primary st-btn mods-publish', release ? 'Publish update' : 'Publish to the Workshop',
           release ? 'Publish your changes as the next release; only the files that changed are sent'
                   : 'Publish this mod to the Workshop so anyone can subscribe to it');
         pub.id = 'modsPublishBtn';
@@ -1731,7 +1772,7 @@ var modsTab = (function () {
       ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
       bar.appendChild(ob);
       bar.appendChild(el('span', 'st-grow'));
-      var ub = textButton('btn st-btn ghost danger', 'Uninstall',
+      var ub = textButton('btn st-btn ghost danger mods-uninstall', 'Uninstall',
         'Uninstall the selected mod; you see everything it changes before you decide');
       ub.id = 'modsUninstallBtn';
       ub.disabled = !!busy;
@@ -1999,11 +2040,16 @@ var modsTab = (function () {
       if (r.update) text.appendChild(el('div', 'mods-map-uses', r.update));
       row.appendChild(text);
       var name = modName(r.key, r.name);
+      var rawName = str(r.name).trim();
       /* A mod the map uses that is on no folder here: the row offers the Workshop (the id is the mod's own). */
-      if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt))
-        row.appendChild(modalButton('Get ' + name + ' from the Workshop', 'primary', function () {
-          env.workshop.subscribe(r.salt, r.name || name);
-        }, 'Subscribe to ' + name + '; it downloads in the background and the map uses it at its next load'));
+      if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt)) {
+        var getBtn = modalButton(missingGetLabel(r), 'primary', function () {
+          env.workshop.subscribe(r.salt, rawName);
+        }, 'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
+        getBtn.setAttribute('data-ws-action', '1');
+        if (workshopBusy()) getBtn.disabled = true;
+        row.appendChild(getBtn);
+      }
       if (r.update) row.appendChild(modalButton('Update', '', function () { act('mapUpdate', r.salt); },
         'Use the version of ' + name + ' you have installed for every object of it in this map'));
       /* Remove from map where the block offers it: a mod the map uses as a whole, or whose objects it places. */
@@ -2689,8 +2735,8 @@ var modsTab = (function () {
       closeFiles: closeFiles,
       selectFile: selectFile,
       openNewMod: function () { openNewMod(); },
-      /* the Workshop's list changed: the details pane's Publish button and the published maps' lines follow it */
-      repaint: function () { if (loaded && windowVisible && sl.visible) renderAll(); else needsPaint = true; },
+      /* the Workshop's list changed: the details pane's Publish button, inline recovery banner, and open This map modal follow it */
+      repaint: function () { if (loaded && windowVisible && (sl.visible || modal.open)) renderAll(); else needsPaint = true; },
       onMessage: function (d) {
         if (!d || typeof d !== 'object') return false;
         if (d.kind === 'mods') { onMods(d); return true; }

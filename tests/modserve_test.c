@@ -7848,6 +7848,137 @@ static void test_hands_subweb_modserve(void)
     printf("-- additive hands_subwebs: builds, composes across mods onto fp_hands_mp/d1, zero vanilla bleed\n");
 }
 
+static void audit107_retire_in_file_cb(void *ctx, const char *req, uint64_t sz, const char *id, const char *hash)
+{
+    int *blocked = (int *)ctx;
+    (void)req; (void)sz; (void)id; (void)hash;
+    if (sh_modserve_index_retire() == 0) (*blocked)++;
+}
+
+static void audit107_retire_in_line_cb(void *ctx, const char *line)
+{
+    int *blocked = (int *)ctx;
+    (void)line;
+    if (sh_modserve_index_retire() == 0) (*blocked)++;
+}
+
+static void test_audit_107_serving(void)
+{
+    static const fx_file f_a[] = {
+        { "generated/decls/entitydef/stock/shared_enemy.decl",
+          "entityDef stock/shared_enemy {\n\tlist = {\n\t\titem[0] = \"from_a\";\n\t}\n}\n",
+          -1, "entityDef", "stock/shared_enemy", NULL, 'a' },
+    };
+    static const fx_file f_b1[] = {
+        { "generated/decls/entitydef/stock/shared_enemy.decl",
+          "entityDef stock/shared_enemy {\n\tlist = {\n\t\titem[0] = \"from_b_v1\";\n\t}\n}\n",
+          -1, "entityDef", "stock/shared_enemy", NULL, 'b' },
+        { "generated/decls/entitydef/mods/aud107b0/extra.decl",
+          "entityDef mods/aud107b0/extra {}", -1, "entityDef", "mods/aud107b0/extra", NULL, 'e' },
+    };
+    static const fx_file f_b2[] = {
+        { "generated/decls/entitydef/stock/shared_enemy.decl",
+          "entityDef stock/shared_enemy {\n\tlist = {\n\t\titem[0] = \"from_b_v2\";\n\t}\n}\n",
+          -1, "entityDef", "stock/shared_enemy", NULL, 'c' },
+        { "generated/decls/entitydef/mods/aud107b0/extra.decl",
+          "entityDef mods/aud107b0/extra {}", -1, "entityDef", "mods/aud107b0/extra", NULL, 'e' },
+    };
+    static const fx_file f_b3[] = {
+        { "generated/decls/entitydef/mods/aud107b0/extra.decl",
+          "entityDef mods/aud107b0/extra {}", -1, "entityDef", "mods/aud107b0/extra", NULL, 'e' },
+    };
+    static const fx_file f_b4[] = {
+        { "generated/decls/entitydef/mods/aud107b0/extra.decl",
+          "entityDef mods/aud107b0/extra {}", -1, "entityDef", "mods/aud107b0/extra", NULL, 'e' },
+        { "generated/decls/entitydef/mods/aud107b0/added_during_play.decl",
+          "entityDef mods/aud107b0/added_during_play {}", -1, "entityDef", "mods/aud107b0/added_during_play", NULL, 'd' },
+    };
+    static const char sh_shadow[] = "\"generated/decls/entitydef/stock/shared_enemy.decl\"";
+    char top[MAX_PATH], root[MAX_PATH], *slash, *t;
+    char hash_a[65], hash_b[65];
+    const char *list_b[1];
+    const char *list_ab[2];
+    sh_modserve_diff d;
+    rf_seen seen;
+    sh_modserve_plan plan;
+    unsigned char *bytes = NULL;
+    size_t len = 0;
+    int blocked = 0, i;
+
+    printf("-- audit #107 regressions: reader guards, scoped ms_diff, refresh_new pending, composed rescan carryover\n");
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s%s", top, "/audit107/mods");
+    for (t = root; *t; ++t) if (*t == '/') *t = '\\';
+    mkdirs(root);
+    hash64('a', hash_a);
+    hash64('b', hash_b);
+    make_bundle(root, "mod_a", "aud107a0", 'a', sh_shadow, f_a, 1, "{\"installedAt\": 200}");
+    make_bundle(root, "mod_b", "aud107b0", 'b', sh_shadow, f_b1, 2, "{\"installedAt\": 100}");
+
+    /* #1: public index iterators/reports hold g_readers so sh_modserve_index_retire cannot UAF them. */
+    sh_modserve_scope_enable(1);
+    for (i = 0; i < 4; ++i) CHECK(sh_modserve_index_build(root) == 2);
+    blocked = 0;
+    sh_modserve_each_served(audit107_retire_in_file_cb, &blocked);
+    CHECK(blocked > 0);
+    blocked = 0;
+    sh_modserve_each_served_here(audit107_retire_in_file_cb, &blocked);
+    CHECK(blocked > 0);
+    blocked = 0;
+    CHECK(sh_modserve_scope_report(audit107_retire_in_line_cb, &blocked) > 0 && blocked > 0);
+    blocked = 0;
+    CHECK(sh_modserve_requirements_report(audit107_retire_in_line_cb, &blocked) > 0 && blocked > 0);
+    CHECK(sh_modserve_index_retire() >= 2);
+
+    /* #8(a): composed shadow (scope_body != NULL) preserves opens across unchanged rescan. */
+    list_ab[0] = hash_a; list_ab[1] = hash_b;
+    (void)sh_modserve_scope_set(list_ab, 2, 1);
+    CHECK(sh_modserve_open("generated/decls/entitydef/stock/shared_enemy.decl", &bytes, &len) == 1);
+    if (bytes) { HeapFree(GetProcessHeap(), 0, bytes); bytes = NULL; }
+    CHECK(sh_modserve_open_count("generated/decls/entitydef/stock/shared_enemy.decl") == 1);
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(sh_modserve_open_count("generated/decls/entitydef/stock/shared_enemy.decl") == 1);
+
+    /* #4: static winner is mod_a, map declares only mod_b; editing mod_b's shadow must mark changed & refresh. */
+    list_b[0] = hash_b;
+    (void)sh_modserve_scope_set(list_b, 1, 1);
+    memset(&seen, 0, sizeof seen);
+    (void)sh_modserve_each_refresh(rf_visit, &seen); /* settle any prior scope marks */
+    make_bundle(root, "mod_b", "aud107b0", 'b', sh_shadow, f_b2, 2, "{\"installedAt\": 100}");
+    CHECK(sh_modserve_index_build(root) == 2);
+    sh_modserve_last_diff(&d);
+    CHECK(d.changed >= 1 && d.changed_decls >= 1 && d.pending >= 1);
+    memset(&seen, 0, sizeof seen);
+    CHECK(sh_modserve_each_refresh(rf_visit, &seen) >= 1 && strstr(seen.order, "stock/shared_enemy") != NULL);
+
+    /* #4 deletion case: removing mod_b's shadow while undeclared mod_a remains must refresh back to stock (gone=1). */
+    make_bundle(root, "mod_b", "aud107b0", 'b', NULL, f_b3, 1, "{\"installedAt\": 100}");
+    CHECK(sh_modserve_index_build(root) == 2);
+    sh_modserve_last_diff(&d);
+    CHECK(d.changed >= 1 && d.pending >= 1);
+    memset(&seen, 0, sizeof seen);
+    CHECK(sh_modserve_each_refresh(rf_visit, &seen) >= 1 && strstr(seen.order, "stock/shared_enemy") != NULL);
+
+    /* #7: adding a new gameplay decl to a registered mod sets sh_modserve_refresh_new_pending() > 0 until planned. */
+    {
+        CHECK(sh_modserve_plan_bundles(list_b, 1, &plan, NULL) >= 0);
+        CHECK(sh_modserve_plan_run(&plan, &g_fake, "audit107") >= 1);
+        sh_modserve_plan_free(&plan);
+    }
+    make_bundle(root, "mod_b", "aud107b0", 'b', NULL, f_b4, 2, "{\"installedAt\": 100}");
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(sh_modserve_refresh_new_pending() == 1);
+    CHECK(sh_modserve_plan_refresh(&plan) == 1 && plan.count == 1);
+    sh_modserve_plan_free(&plan);
+    CHECK(sh_modserve_refresh_new_pending() == 0);
+
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    sh_modserve_attrib_reset();
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -7934,6 +8065,7 @@ int main(void)
     test_placed_captions();
     test_plan_cycle();
     test_hands_subweb_modserve();
+    test_audit_107_serving();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

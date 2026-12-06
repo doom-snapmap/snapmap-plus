@@ -963,6 +963,8 @@ int sh_modserve_refresh_editor_pending(void);
  * which reloads them in place (or finds the bytes already held) and settles
  * them. The engine side says so once they are all settled. */
 int sh_modserve_refresh_pending_anims(void);
+/* New gameplay decls of active mods queued for registration on return to the editor. */
+int sh_modserve_refresh_new_pending(void);
 
 /* Split a plan into the steps that keep their decls (persist) and are not registered yet, and the rest, both in
  * plan order. Returns the number of kept steps (0: nothing to keep, both outputs empty), or -1. The parts own their
@@ -1157,6 +1159,9 @@ void *sh_modserve_engine_decl(const char *type, const char *name);
  * the engine's resource lock). */
 int sh_modserve_engine_decl_held(const char *type, const char *name, void **out, unsigned *state,
                                  unsigned *lifetime);
+/* 1 when `obj` is a live entry in the engine's resource list for `type` (returning its state byte in `*state`),
+ * 0 when not in that list, -1 when the list cannot be read. Takes the engine's resource lock. */
+int sh_modserve_engine_decl_live(const char *type, const void *obj, unsigned *state);
 
 /* A scope change (sh_modserve_scope_set) brought into the running game, at a map load, the map exit, the Play entry
  * and in the editor after a save or a Use in this map change: the requirements pass first, then the pending re-parses and

@@ -144,6 +144,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <symbol id="icon-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
   <symbol id="icon-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
   <symbol id="icon-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
 </svg>
 <div class="app">
   <div class="menubar">
@@ -470,9 +471,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <span class="mods-head-label"><span class="panel-title">Mods</span><span class="badge" id="modsBadge" title="Installed mods">0</span></span>
         <div class="panel-actions">
           <button type="button" class="btn icon icon-button mods-attn" id="modsAttnBtn" aria-pressed="false" style="display:none" title="Show only the mods that need attention" aria-label="Show only the mods that need attention"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-triangle-alert"></use></svg></button>
-          <button type="button" class="btn mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" title="Workshop: your subscriptions, mods to subscribe to, and Link this PC"><span>Workshop</span><span class="mods-ws-btn-dot" id="modsWorkshopDot" hidden></span></button>
+          <button type="button" class="btn icon icon-button mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" title="Workshop" aria-label="Workshop"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg><span class="mods-ws-btn-dot" id="modsWorkshopDot" hidden></span></button>
           <button type="button" class="btn icon icon-button" id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game" aria-label="Refresh: build changed mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-refresh-cw"></use></svg></button>
-          <button type="button" class="btn icon icon-button" id="modsInstallBtn" aria-haspopup="dialog" title="Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them" aria-label="Install mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg></button>
+          <button type="button" class="btn primary icon icon-button" id="modsInstallBtn" aria-haspopup="dialog" title="Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them" aria-label="Install mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg></button>
         </div>
       </div>
       <div class="panel-toolbar">
@@ -497,6 +498,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-head">
         <span class="panel-title">Mod Details</span>
       </div>
+      <div class="mods-missing-banner" id="modsMissingBanner" hidden></div>
       <div class="panel-body placeholder" id="modsDetail"></div>
     </div>
     </div>
@@ -1230,6 +1232,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (typeof keyUi !== 'undefined' && keyUi.onMessage(d)) return;
     if (d.kind === 'workshopImagesPicked' && typeof wsUi !== 'undefined' && typeof wsUi.onImagesPicked === 'function') {
       wsUi.onImagesPicked(d);
+      return;
+    }
+    if (d.kind === 'workshopPublishProgress' && typeof wsUi !== 'undefined' && typeof wsUi.onPublishProgress === 'function') {
+      wsUi.onPublishProgress(d);
       return;
     }
     if (d.kind === 'modsActionResult' && d.action === 'editorIds') { abEditorIdsResult(d); return; }

@@ -390,11 +390,37 @@ static int32_t __fastcall ms_open_name(void *self, const wchar_t *name, int32_t 
     return 1;   /* AK_Success */
 }
 
-static int ms_submit_view(sh_modsound_bank *b, int *result);
+static SRWLOCK g_table_lock = SRWLOCK_INIT;
+static SRWLOCK g_needs_lock = SRWLOCK_INIT;
 
-static int ms_submit_one(void *hw, sh_modsound_bank *b, LONG gen, const char *phase)
+static void ms_set_submitted_gen(sh_modsound_table *t, const char *leaf, LONG gen, LONG expect_gen)
 {
-    int r = 0, ok = 0;
+    sh_modsound_table *cur;
+    int i;
+    AcquireSRWLockExclusive(&g_table_lock);
+    cur = g_table;
+    if (t) {
+        for (i = 0; i < t->count; i++)
+            if (!strcmp(t->banks[i].leaf, leaf)) {
+                if (expect_gen < 0) InterlockedExchange(&t->banks[i].submitted_gen, gen);
+                else InterlockedCompareExchange(&t->banks[i].submitted_gen, gen, expect_gen);
+            }
+    }
+    if (cur && cur != t) {
+        for (i = 0; i < cur->count; i++)
+            if (!strcmp(cur->banks[i].leaf, leaf)) {
+                if (expect_gen < 0) InterlockedExchange(&cur->banks[i].submitted_gen, gen);
+                else InterlockedCompareExchange(&cur->banks[i].submitted_gen, gen, expect_gen);
+            }
+    }
+    ReleaseSRWLockExclusive(&g_table_lock);
+}
+
+static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, int *result);
+
+static int ms_submit_one(void *hw, sh_modsound_table *t, sh_modsound_bank *b, LONG gen, const char *phase)
+{
+    int r = 0, ok = 0, view_r = 0;
     ms_scope heap;
     memset(&heap, 0, sizeof heap);
     if (!ms_heap_enter(&heap)) {
@@ -402,13 +428,22 @@ static int ms_submit_one(void *hw, sh_modsound_bank *b, LONG gen, const char *ph
         return 0;
     }
     __try {
-        __try { if (!ms_submit_view(b, &r)) r = g_submit(hw, b->leaf); ok = 1; }
+        __try {
+            view_r = ms_submit_view(t, b, gen, &r);
+            if (view_r == 0) r = g_submit(hw, b->leaf);
+            ok = 1;
+        }
         __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
     } __finally {
         if (!ms_heap_leave(&heap)) ms_log("%s: the process heap scope did not balance", phase);
     }
-    if (!ok) { ms_log("%s: submit of %s FAULTED; not retried", phase, b->leaf); InterlockedExchange(&b->submitted_gen, gen); return 0; }
-    InterlockedExchange(&b->submitted_gen, gen);
+    if (!ok) {
+        ms_log("%s: submit of %s FAULTED; not retried", phase, b->leaf);
+        ms_set_submitted_gen(t, b->leaf, gen, -1);
+        return 0;
+    }
+    if (view_r < 0) return -1;
+    if (view_r == 0) ms_set_submitted_gen(t, b->leaf, gen, -1);
     InterlockedIncrement(&g_submits);
     /* The wrapper answers AK_Success (1) when the async load was queued (its callback prints the outcome), and also
      * for a name its listed-bank filter excludes, which loads nothing; the builder refuses such stems for a mod's
@@ -440,7 +475,8 @@ typedef struct ms_view {
     char leaf[SH_MODSOUND_LEAF_MAX];
     sh_sound_view view;
     HANDLE ready;
-    LONG generation;
+    volatile LONG generation;
+    volatile LONG loaded;
     volatile LONG refs;
     int preview;
 } ms_view;
@@ -448,7 +484,7 @@ static ms_view *g_views;
 static SRWLOCK g_retry_lock = SRWLOCK_INIT;
 static ms_view *g_unload_retry;
 
-typedef struct ms_view_result { ms_view *bank; void *native; } ms_view_result;
+typedef struct ms_view_result { ms_view *bank; void *native; LONG gen; } ms_view_result;
 
 static void ms_view_drop(ms_view *v)
 {
@@ -461,8 +497,18 @@ static void ms_view_drop(ms_view *v)
 static void ms_view_callback(uint32_t id, const void *bytes, int32_t result, int32_t pool, void *cookie)
 {
     ms_view_result *c = cookie;
-    if (result != 1)
+    if (result == 1) {
+        InterlockedExchange(&c->bank->loaded, 1);
+    } else {
         ms_log("sound bank %s (id %u) finished loading with Wwise result %d", c->bank->leaf, (unsigned)id, (int)result);
+        /* Clear the generation when the load did not succeed (keep only a 69 already-loaded confirmation on a
+         * view whose prior load already succeeded, e.g. s_loadBanks rerun). */
+        if (result != 69 || !InterlockedCompareExchange(&c->bank->loaded, 0, 0)) {
+            if (result != 69) InterlockedExchange(&c->bank->loaded, 0);
+            InterlockedCompareExchange(&c->bank->generation, 0, c->gen);
+            ms_set_submitted_gen(NULL, c->bank->leaf, 0, c->gen);
+        }
+    }
     g_engine_cb(id, bytes, result, pool, c->native);
     SetEvent(c->bank->ready);
     ms_view_drop(c->bank);
@@ -487,17 +533,33 @@ static void ms_unload_callback(uint32_t id, const void *bytes, int32_t result, i
 
 static void ms_unload_unused(sh_modsound_table *t)
 {
-    ms_view **link = &g_views, *v, *retire;
+    ms_view **link = &g_views, *v, *pending, *retire = NULL;
+    LONG gen = InterlockedCompareExchange(&g_gen, 0, 0);
     int i;
     if (!g_bank_manager || !*g_bank_manager) return;
     AcquireSRWLockExclusive(&g_retry_lock);
-    retire = g_unload_retry;
+    pending = g_unload_retry;
     g_unload_retry = NULL;
     ReleaseSRWLockExclusive(&g_retry_lock);
+    /* Reclaim any retried-unload view that is wanted again before queueing another UnloadBank. */
+    while ((v = pending) != NULL) {
+        pending = v->next;
+        for (i = 0; t && i < t->count; i++)
+            if (!strcmp(v->leaf, t->banks[i].leaf) && v->view.size == t->banks[i].size) break;
+        if (t && i < t->count && (t->banks[i].wanted || v->preview)) {
+            v->next = g_views;
+            g_views = v;
+            if (InterlockedCompareExchange(&v->generation, 0, 0) == gen)
+                ms_set_submitted_gen(t, v->leaf, gen, -1);
+            continue;
+        }
+        v->next = retire;
+        retire = v;
+    }
     while ((v = *link) != NULL) {
         for (i = 0; t && i < t->count; i++) if (!strcmp(v->leaf, t->banks[i].leaf)) break;
         if (t && i < t->count && (t->banks[i].wanted || v->preview)) { link = &v->next; continue; }
-        if (t && i < t->count) InterlockedExchange(&t->banks[i].submitted_gen, 0);
+        if (t && i < t->count) ms_set_submitted_gen(t, v->leaf, 0, -1);
         *link = v->next;
         v->next = retire;
         retire = v;
@@ -506,6 +568,7 @@ static void ms_unload_unused(sh_modsound_table *t)
         int result = 2;
         ms_scope heap = {0};
         retire = v->next;
+        v->next = NULL;
         if (ms_heap_enter(&heap)) {
             __try {
                 result = sh_sound_view_queue(*g_bank_manager, &v->view, 1, ms_unload_callback, v);
@@ -517,37 +580,74 @@ static void ms_unload_unused(sh_modsound_table *t)
     }
 }
 
-static int ms_submit_view(sh_modsound_bank *b, int *result)
+static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, int *result)
 {
     ms_view *v;
     void *cookie;
     ms_view_result *c;
+    uint32_t bid;
+    int created = 0;
     if (!g_bank_manager || !*g_bank_manager || !g_cookie_ctor || !g_engine_cb ||
         !sh_mbi_snapmap_loads(b->leaf)) return 0;
+    bid = sh_mb_fnv1_lower(b->leaf, strlen(b->leaf) - 4);
     for (v = g_views; v && _stricmp(v->leaf, b->leaf); v = v->next) {}
+    if (!v) {
+        /* Never submit a duplicate view while a matching bank ID is still loaded on g_unload_retry:
+         * reclaim it if it is the exact same bank, else defer until the unload retry succeeds. */
+        ms_view **p;
+        int blocked = 0;
+        AcquireSRWLockExclusive(&g_retry_lock);
+        for (p = &g_unload_retry; *p; p = &(*p)->next) {
+            if ((*p)->view.id != bid) continue;
+            if (!_stricmp((*p)->leaf, b->leaf) && (*p)->view.size == b->size) {
+                v = *p;
+                *p = v->next;
+                v->next = NULL;
+            } else {
+                blocked = 1;
+            }
+            break;
+        }
+        ReleaseSRWLockExclusive(&g_retry_lock);
+        if (blocked) return -1;
+        if (v) {
+            v->next = g_views;
+            g_views = v;
+        }
+    }
     if (!v) {
         v = calloc(1, sizeof *v);
         if (!v) return 0;
         if (!sh_sound_view_open(b->disk_path, b->size, &v->view)) { free(v); return 0; }
-        if (v->view.id != sh_mb_fnv1_lower(b->leaf, strlen(b->leaf) - 4)) {
+        if (v->view.id != bid) {
             sh_sound_view_close(&v->view); free(v); return 0;
         }
         v->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
         if (!v->ready) { sh_sound_view_close(&v->view); free(v); return 0; }
         strcpy_s(v->leaf, sizeof v->leaf, b->leaf);
         v->refs = 1;
+        created = 1;
+    }
+    if (InterlockedCompareExchange(&v->generation, 0, 0) == gen) {
+        if (created) { v->next = g_views; g_views = v; }
+        ms_set_submitted_gen(t, b->leaf, gen, -1);
+        *result = 1;
+        return 1;
+    }
+    c = malloc(sizeof *c);
+    if (!c) { if (created) ms_view_drop(v); return -1; }
+    cookie = g_opnew(SH_MODSOUND_COOKIE_SIZE);
+    if (!cookie) { free(c); if (created) ms_view_drop(v); return -1; }
+    if (created) {
         v->next = g_views;
         g_views = v;
     }
-    if (v->generation == g_gen) { *result = 1; return 1; }
-    c = malloc(sizeof *c);
-    if (!c) return 0;
-    cookie = g_opnew(SH_MODSOUND_COOKIE_SIZE);
-    if (!cookie) { free(c); return 0; }
     c->native = g_cookie_ctor(cookie, b->leaf);
     c->bank = v;
+    c->gen = gen;
     ResetEvent(v->ready);
-    v->generation = g_gen;
+    InterlockedExchange(&v->generation, gen);
+    ms_set_submitted_gen(t, b->leaf, gen, -1);
     InterlockedIncrement(&v->refs);
     *result = sh_sound_view_queue(*g_bank_manager, &v->view, 0, ms_view_callback, c);
     /* The queue delivers no callback on immediate refusal. The native result callback owns the cookie. */
@@ -592,7 +692,8 @@ static void ms_prepare_preview(sh_modsound_table *t, const char *sound)
     if (selected >= 0) {
         sh_modsound_bank *b = &t->banks[selected];
         ms_view *v;
-        if (b->submitted_gen != g_gen) (void)ms_submit_one(hw, b, g_gen, "preview");
+        LONG gen = InterlockedCompareExchange(&g_gen, 0, 0);
+        if (InterlockedCompareExchange(&b->submitted_gen, 0, 0) != gen) (void)ms_submit_one(hw, t, b, gen, "preview");
         for (v = g_views; v; v = v->next) if (!strcmp(v->leaf, b->leaf)) {
             v->preview = 1;
             (void)WaitForSingleObject(v->ready, SH_MODSOUND_STOCK_WAIT_MS);
@@ -784,10 +885,10 @@ static int ms_stock_pass(const char *const *hashes, int n)
  * generation. Main thread only. */
 static int ms_pass(const char *phase)
 {
-    sh_modsound_table *t = g_table;
+    sh_modsound_table *t = (sh_modsound_table *)InterlockedCompareExchangePointer((void *volatile *)&g_table, NULL, NULL);
     void *hw;
-    LONG gen = g_gen;
-    int i, n = 0;
+    LONG gen = InterlockedCompareExchange(&g_gen, 0, 0);
+    int i, n = 0, deferred = 0;
     if (!g_submit || ((!t || !t->count) && !g_views &&
         !InterlockedCompareExchangePointer((void *volatile *)&g_unload_retry, NULL, NULL))) {
         InterlockedExchange(&g_pending, 0); return 0;
@@ -805,8 +906,12 @@ static int ms_pass(const char *phase)
 #endif
     ms_unload_unused(t);
     for (i = 0; t && i < t->count; i++)
-        if (t->banks[i].wanted && t->banks[i].submitted_gen != gen) n += ms_submit_one(hw, &t->banks[i], gen, phase);
-    InterlockedExchange(&g_pending, 0);
+        if (t->banks[i].wanted && InterlockedCompareExchange(&t->banks[i].submitted_gen, 0, 0) != gen) {
+            int sub = ms_submit_one(hw, t, &t->banks[i], gen, phase);
+            if (sub > 0) n += sub;
+            else if (sub < 0) deferred = 1;
+        }
+    InterlockedExchange(&g_pending, deferred ? 1 : 0);
     return n;
 }
 
@@ -903,10 +1008,9 @@ static int ms_same_table(const sh_modsound_table *a, const sh_modsound_table *b)
     return 1;
 }
 
-/* Publish a rebuilt table; one that serves what the current one serves is
- * dropped, so the passes that rebuild it publish only a change. Returns 1
- * when published. */
-static int ms_publish(sh_modsound_table *nt)
+/* Publish a rebuilt table under g_table_lock (exclusive); one that serves what the current one serves is
+ * dropped, so the passes that rebuild it publish only a change. Returns 1 when published. */
+static int ms_publish_locked(sh_modsound_table *nt)
 {
     sh_modsound_table *old = g_table;
     if (ms_same_table(nt, old)) {
@@ -918,6 +1022,15 @@ static int ms_publish(sh_modsound_table *nt)
     InterlockedExchangePointer((void *volatile *)&g_table, nt);
     /* `old` is retired, never freed: an open on Wwise's thread may hold it. */
     return 1;
+}
+
+static int ms_publish(sh_modsound_table *nt)
+{
+    int published;
+    AcquireSRWLockExclusive(&g_table_lock);
+    published = ms_publish_locked(nt);
+    ReleaseSRWLockExclusive(&g_table_lock);
+    return published;
 }
 
 #ifdef SH_MODSOUND_TESTING
@@ -1018,17 +1131,18 @@ static void ms_need_registries(void *context, const char *id, const char *hash, 
 static void ms_rebuild_needs(void)
 {
     sh_modsound_needs *t = (sh_modsound_needs *)calloc(1, sizeof *t);
-    int i, banks = 0;
+    int i, banks = 0, log_change = 0, bcount = 0;
+    char list[400];
     if (!t) { ms_log("stock-bank needs refused (out of memory); the previous ones stay"); return; }
+    AcquireSRWLockExclusive(&g_needs_lock);
     /* The game's bank index is read only when a build lists a bank. */
     (void)sh_modserve_each_bundle_registries(ms_need_registries, t);
     InterlockedExchangePointer((void *volatile *)&g_needs, t);   /* the old table is retired, never freed */
     for (i = 0; i < t->count; i++) banks += t->bundles[i].count;
+    list[0] = 0;
     if (banks) {
-        char list[400];
         size_t at = 0;
         int k;
-        list[0] = 0;
         for (i = 0; i < t->count && at < sizeof list - 1; i++)
             for (k = 0; k < t->bundles[i].count && at < sizeof list - 1; k++) {
                 int w = _snprintf_s(list + at, sizeof list - at, _TRUNCATE, "%s%s for %s", at ? ", " : "",
@@ -1040,10 +1154,14 @@ static void ms_rebuild_needs(void)
         static char last[400];
         if (strcmp(last, list)) {
             strcpy_s(last, sizeof last, list);
-            ms_log("stock banks needed by %d bundle(s): %s; each loads at the first map load that declares it%s", t->count,
-                   list, g_stock_live ? "" : " (the stock-bank route is unavailable on this build)");
+            bcount = t->count;
+            log_change = 1;
         }
     }
+    ReleaseSRWLockExclusive(&g_needs_lock);
+    if (log_change)
+        ms_log("stock banks needed by %d bundle(s): %s; each loads at the first map load that declares it%s", bcount,
+               list, g_stock_live ? "" : " (the stock-bank route is unavailable on this build)");
 }
 
 /* The banks the open map serves: each served bank name and the file of the build serving it
@@ -1052,13 +1170,16 @@ static void ms_rebuild_banks(void)
 {
     sh_modsound_table *t = (sh_modsound_table *)calloc(1, sizeof *t);
     ms_collect c;
-    int count;
+    int count, published;
     if (!t) { ms_log("bank table refused (out of memory); the previous one stays"); return; }
     c.t = t;
     c.banks = 0;
+    AcquireSRWLockExclusive(&g_table_lock);
     sh_modserve_each_served(ms_collect_file, &c);
     count = t->count;
-    if (ms_publish(t) && count) ms_log("%d bank(s) indexed", count);
+    published = ms_publish_locked(t);
+    ReleaseSRWLockExclusive(&g_table_lock);
+    if (published && count) ms_log("%d bank(s) indexed", count);
 }
 
 static void ms_rebuild(void)
@@ -1095,6 +1216,7 @@ int sh_modsound_apply_rows(void)
 {
     if (!g_live) return 0;
     if (ms_on_main() != 1) return g_table && g_table->count > 0;
+    ms_rebuild_banks();
     (void)ms_pass("map sounds");
     return 0;
 }

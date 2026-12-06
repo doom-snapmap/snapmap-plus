@@ -1008,7 +1008,8 @@ static size_t mm_read_member(const char *from, const char *to, sh_modmanifest_li
 {
     const char *cursor = from, *elem;
     size_t elem_len, read = 0;
-    while (sh_carrier_array_next(&cursor, to, &elem, &elem_len) == 1) {
+    int r;
+    while ((r = sh_carrier_array_next(&cursor, to, &elem, &elem_len)) == 1) {
         sh_modmanifest_row row;
         if (*elem == '{' && mm_product_entry(elem, elem_len, out, bad)) continue;
         if (*elem != '{' || !sh_modmanifest_parse_value(elem, elem_len, &row, NULL, 0)) {
@@ -1019,6 +1020,7 @@ static size_t mm_read_member(const char *from, const char *to, sh_modmanifest_li
         if (!mm_merge_row(out, &row)) (*bad)++;
         read++;
     }
+    if (r < 0) (*bad)++;
     return read;
 }
 
@@ -1504,6 +1506,7 @@ static void mm_pin_one(void *context, const char *salt, const char *slot)
 }
 
 static int mm_local_absent(const sh_modmanifest_row *r);
+static int mm_local_lacks(const sh_modmanifest_row *r);
 
 /* Whether a pinned row's composition is on disk whole (modcache.h sh_cache_composed), bound by the product; unbound
  * (tests that do not bind it) a pinned row counts as whole. */
@@ -1511,11 +1514,11 @@ static int (*g_whole)(const char *build);
 void sh_modmanifest_set_whole(int (*fn)(const char *build)) { g_whole = fn; }
 
 /* 1 when the listing cannot say which types a row's ported demons have: a local row whose folder no local root serves
- * (it stands in), or a pinned row whose units are not all here. Its recorded pins are then kept. */
+ * (or lacks placed names that stand in), or a pinned row whose units are not all here. Its recorded pins are then kept. */
 static int mm_row_cannot_pin(const sh_modmanifest_row *r)
 {
     if (r->pinned) return g_whole && !g_whole(r->build);
-    return mm_local_absent(r);
+    return mm_local_absent(r) || mm_local_lacks(r);
 }
 
 /* The encounter a pin names (SH_MR_PIN "<bit>/<encounter>"), NULL for another slot. */
@@ -1608,12 +1611,15 @@ void sh_modmanifest_reset(void)
 }
 
 static void mm_subst_load(const sh_modmanifest_list *list, const char *json, size_t length);
+static sh_modmanifest_content_fn volatile g_content;
 
 void sh_modmanifest_current_close(void)
 {
+    sh_modmanifest_content_fn content = g_content;
     if (g_actor_rows) g_actor_rows(NULL, 0);
     sh_modmanifest_reset();
     mm_subst_load(NULL, NULL, 0);
+    if (content) { sh_modmanifest_list empty = {0}; content(&empty, NULL, 0); }
 }
 
 static void mm_subst_drop(const char *from);
@@ -1820,7 +1826,8 @@ int sh_modmanifest_current_set_rule(const sh_modmanifest_row *row, const char *r
             if (!k) { r = -1; break; }
         }
         r = 1;
-        if (!x->name_count && !sh_modmanifest_row_rules_on(x) && (!x->pinned || mm_places_nothing(x) || !x->unit_count)) {
+        if (!x->name_count && !sh_modmanifest_row_rules_on(x) &&
+            (!x->pinned || mm_places_nothing(x) || (!x->unit_count && !x->missing_count))) {
             sh_modmanifest_row_free(x);
             memmove(x, x + 1, (g_current.count - i - 1) * sizeof *x);
             g_current.count--;
@@ -1966,17 +1973,19 @@ int sh_modmanifest_load_notes_flush(int say)
     return n;
 }
 
-/* 1 when a placed name lies in the row's namespace "mods/<salt>/" (a salt has
+/* 1 when a placed name lies in the row's namespace "mods/<salt>/" or "maps/modules/mods/<salt>/" (a salt has
  * one spelling: no '-' for the engine to cook). */
 static int mm_row_placed(const sh_modmanifest_row *r, char **names, size_t count)
 {
-    char a[SH_MODMANIFEST_SALT_CAP + 8];
-    size_t i, n;
+    char a[SH_MODMANIFEST_SALT_CAP + 8], m[SH_MODMANIFEST_SALT_CAP + 32];
+    size_t i, n, mn;
     if (!r->salt[0] || !names) return 0;
     _snprintf_s(a, sizeof a, _TRUNCATE, "mods/%s/", r->salt);
+    _snprintf_s(m, sizeof m, _TRUNCATE, "maps/modules/mods/%s/", r->salt);
     n = strlen(a);
+    mn = strlen(m);
     for (i = 0; i < count; i++)
-        if (names[i] && !_strnicmp(names[i], a, n)) return 1;
+        if (names[i] && (!_strnicmp(names[i], a, n) || !_strnicmp(names[i], m, mn))) return 1;
     return 0;
 }
 
@@ -2054,7 +2063,6 @@ void sh_modmanifest_set_scope(sh_modmanifest_scope_fn scope, int (*armed)(void))
 }
 
 void sh_modmanifest_set_resolver(sh_modmanifest_resolve_fn resolve) { g_resolve = resolve; }
-static sh_modmanifest_content_fn volatile g_content;
 void sh_modmanifest_set_content(sh_modmanifest_content_fn fn) { g_content = fn; }
 static int (*g_uses_actors)(const char *, size_t);
 void sh_modmanifest_set_actor_rows(void (*fn)(const char *, size_t), int (*uses)(const char *, size_t), void (*restore)(void))
@@ -2253,8 +2261,12 @@ int sh_modmanifest_freeze_local_rows(sh_modmanifest_list *rows, const char *json
         if (!changed && json) count = sh_modmanifest_placed_names(json, len, &placed, &failed);
         for (size_t k = 0; !failed && k < count; k++) {
             const char *name = placed[k];
-            if (!_strnicmp(name, "mods/", 5) && !_strnicmp(name + 5, r->salt, SH_MODMANIFEST_SALT_LEN) &&
-                name[5 + SH_MODMANIFEST_SALT_LEN] == '/' && !sh_modmanifest_row_add_name(r, name)) failed = 1;
+            int match = (!_strnicmp(name, "mods/", 5) && !_strnicmp(name + 5, r->salt, SH_MODMANIFEST_SALT_LEN) &&
+                         name[5 + SH_MODMANIFEST_SALT_LEN] == '/') ||
+                        (!_strnicmp(name, "maps/modules/mods/", 18) &&
+                         !_strnicmp(name + 18, r->salt, SH_MODMANIFEST_SALT_LEN) &&
+                         name[18 + SH_MODMANIFEST_SALT_LEN] == '/');
+            if (match && !sh_modmanifest_row_add_name(r, name)) failed = 1;
         }
         if (!failed && !sh_modmanifest_freeze_local(r)) failed = 1;
         changed = 1;
@@ -2357,7 +2369,11 @@ void sh_modmanifest_content_for(const char *json, size_t length, const sh_modman
             (void)sh_modmanifest_list_add(&rows_here, &none);
         }
     }
-    if (!rows_here.count) { sh_modmanifest_list_free(&rows_here); return; }
+    if (!rows_here.count) {
+        content(&rows_here, NULL, 0);
+        sh_modmanifest_list_free(&rows_here);
+        return;
+    }
     placed_count = sh_modmanifest_placed_names(json, length, &placed, &failed);
     if (lacks && !failed) {
         /* Beside a folder that is here, only the names it lacks stand in: a name it carries is the folder's. */
@@ -2367,7 +2383,8 @@ void sh_modmanifest_content_for(const char *json, size_t length, const sh_modman
             for (i = 0; i < rows_here.count && !theirs; i++) {
                 const sh_modmanifest_row *r = &rows_here.rows[i];
                 size_t sl = strlen(r->salt);
-                theirs = r->local_broken >= SH_MODMANIFEST_LOCAL_LACKS && !_strnicmp(placed[k], "mods/", 5) &&
+                theirs = (r->local_broken == SH_MODMANIFEST_LOCAL_LACKS || r->local_broken == SH_MODMANIFEST_LOCAL_REFUSED) &&
+                         !_strnicmp(placed[k], "mods/", 5) &&
                          !_strnicmp(placed[k] + 5, r->salt, sl) && placed[k][5 + sl] == '/' &&
                          !sh_modserve_root_lacks(r->salt, placed[k]);
             }
@@ -2540,6 +2557,8 @@ static int mm_load_rows(const char *json, size_t length, sh_modmanifest_list *li
 
     mm_prev_take();
     if (!list) {
+        sh_modmanifest_content_fn content = g_content;
+        if (content) { sh_modmanifest_list empty = {0}; content(&empty, NULL, 0); }
         mm_set_current(NULL);
         mm_subst_load(NULL, NULL, 0);
         mm_choices_load(NULL);
@@ -2921,7 +2940,11 @@ static void mm_save_keep_absent(mm_save_ctx *ctx)
     if (!sh_modmanifest_current(&cur)) { sh_modmanifest_list_free(&cur); return; }
     for (i = 0; i < ctx->list.count; i++) {
         sh_modmanifest_row *r = &ctx->list.rows[i];
-        if (r->pinned || !mm_local_absent(r)) continue;
+        char none[SH_MODMANIFEST_HASH_CAP] = "";
+        int standin_only;
+        if (r->pinned) continue;
+        standin_only = sh_modmanifest_composition_hash(r->salt, NULL, 0, none) && !strcmp(r->build, none);
+        if (!mm_local_absent(r) && !standin_only) continue;
         for (k = 0; k < cur.count; k++) {
             const sh_modmanifest_row *c = &cur.rows[k];
             if (c->pinned || strcmp(c->salt, r->salt)) continue;
@@ -3049,7 +3072,10 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
         if (scope) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
         if ((at = mm_stock_at(&ctx.list)) >= 0) mm_list_remove(&ctx.list, (size_t)at);
     }
-    if (ctx.list.count == 0 && !ctx.list.uses && !stale) return;
+    if (ctx.list.count == 0 && !ctx.list.uses && !stale) {
+        state->commit = 1;
+        return;
+    }
 
     mm_choices_save(&ctx.list);
     for (i = 0; i < ctx.list.count; i++)
@@ -3069,6 +3095,7 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
     }
     if (ctx.list.count == 0 && !ctx.list.uses) {
         state->op = SH_CARRIER_PART_REMOVE;
+        state->commit = 1;
         state->rows = ctx.list;
         return;
     }
@@ -3087,6 +3114,7 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
         return;
     }
     state->op = SH_CARRIER_PART_SET;
+    state->commit = 1;
     state->part_json = value.p;
     state->part_len = value.n;
     state->rows = ctx.list;
@@ -3125,6 +3153,8 @@ void sh_modmanifest_save_finish(sh_modmanifest_save_state *state, size_t old_len
             free(described);
         }
         free(line);
+    } else if (state->commit && carrier_ok) {
+        mm_set_current(&state->rows);
     }
     free(state->part_json);
     state->part_json = NULL;
@@ -3221,25 +3251,46 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
 int sh_modmanifest_version_rule(const char *const *names, size_t count)
 {
     mm_save_ctx ctx;
-    sh_modmanifest_list cur;
-    size_t i, k;
+    sh_modmanifest_list cur, map_rows;
+    char (*paired)[SH_MODMANIFEST_SALT_CAP] = NULL;
+    size_t i, k, npaired = 0;
     int moved = 0;
     if (!names || !count) return 0;
     memset(&ctx, 0, sizeof ctx);
     memset(&cur, 0, sizeof cur);
+    memset(&map_rows, 0, sizeof map_rows);
     (void)sh_modmanifest_current(&cur);
     for (i = 0, k = 0; i < cur.count && !k; i++) k = cur.rows[i].pinned;
     if (!k) { sh_modmanifest_list_free(&cur); return 0; }   /* nothing pinned: nothing to move */
+    (void)sh_modmanifest_current_map_rows(&map_rows);
     modserve_roots_for_names_visit(names, count, mm_save_visit, &ctx);
     if (!ctx.failed) mm_save_names(&ctx);
+    if (!ctx.failed && map_rows.count && !mm_save_map_rows(&ctx, &map_rows)) ctx.failed = 1;
+    if (!ctx.failed && !mm_save_keep_unserved(&ctx, (char **)names, count)) ctx.failed = 1;
     if (!ctx.failed && !mm_save_pins(&ctx)) ctx.failed = 1;
+    /* Record which salts actually had both a pinned and a local row before mm_save_version runs, so an unserved
+     * pinned row that never entered mm_save_version is never silently converted to local. */
+    if (!ctx.failed && ctx.list.count) {
+        paired = calloc(ctx.list.count, sizeof *paired);
+        if (!paired) ctx.failed = 1;
+        for (i = 0; !ctx.failed && i < ctx.list.count; i++) {
+            size_t j;
+            int has_local = 0;
+            if (!ctx.list.rows[i].pinned) continue;
+            for (j = 0; j < ctx.list.count && !has_local; j++)
+                has_local = !ctx.list.rows[j].pinned && !strcmp(ctx.list.rows[j].salt, ctx.list.rows[i].salt);
+            if (has_local) strcpy_s(paired[npaired++], sizeof paired[0], ctx.list.rows[i].salt);
+        }
+    }
     if (!ctx.failed && !mm_save_version(&ctx, 1)) ctx.failed = 1;
-    /* A salt the open map has pinned and the rule made local: the open map's row follows. */
+    /* A salt the open map has pinned and the rule explicitly merged into local: the open map's row follows. */
     for (i = 0; !ctx.failed && i < ctx.list.count; i++) {
         const sh_modmanifest_row *r = &ctx.list.rows[i];
         size_t j;
-        int still = 0;
+        int still = 0, was_paired = 0;
         if (r->pinned) continue;
+        for (j = 0; j < npaired && !was_paired; j++) was_paired = !strcmp(paired[j], r->salt);
+        if (!was_paired) continue;
         /* the rule merged this salt only when no pinned row of it is left */
         for (j = 0; j < ctx.list.count && !still; j++) still = ctx.list.rows[j].pinned && !strcmp(ctx.list.rows[j].salt, r->salt);
         if (still) continue;
@@ -3250,6 +3301,8 @@ int sh_modmanifest_version_rule(const char *const *names, size_t count)
                 break;
             }
     }
+    free(paired);
+    sh_modmanifest_list_free(&map_rows);
     sh_modmanifest_list_free(&ctx.list);
     sh_modmanifest_list_free(&cur);
     return ctx.failed ? -1 : moved;

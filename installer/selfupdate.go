@@ -113,7 +113,7 @@ type replaceExeOps struct {
 // replaceExe stages complete bytes before moving the current image aside. A failed rollback reports
 // the old image's recovery path and never removes that image.
 func replaceExe(path, newExe string) error {
-	return replaceExeWithOps(path, newExe, replaceExeOps{copyFile, os.Rename, os.Remove})
+	return replaceExeWithOps(path, newExe, replaceExeOps{copyFile, os.Rename, removeFile})
 }
 
 // replaceExeWithOps moves the current image into the data folder's cache\installer (beside it when

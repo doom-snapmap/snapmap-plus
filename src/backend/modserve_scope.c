@@ -269,6 +269,8 @@ static void ms_diff(ms_index *x, const ms_index *old)
         o = old->nkeys ? ms_find(old->slots, old->mask, f->request) : -1;
         if (o >= 0 && !old->files[o].served && !old->files[o].layout_anchor) o = -1;
         if (o < 0) {
+            int cur = ms_scoped(x, i);
+            const ms_file *cf = cur >= 0 ? &x->files[cur] : NULL;
             d->added++;
             if (f->ptype && !strcmp(f->ptype, "script")) d->changed_scripts++;
             /* A new editor row that shadows a stock one is a palette change too; the palette is built again
@@ -278,12 +280,12 @@ static void ms_diff(ms_index *x, const ms_index *old)
                 d->added_decls++;
                 if (f->is_sedef) d->added_rows++;
                 else if (!ms_surface(f) && ms_id_registered(old, x->bundles[f->bundle].id)) { f->refresh_new = 1; d->added_active++; }
-            } else if (f->is_shadow && ms_scoped(x, i) >= 0) {
+            } else if (f->is_shadow && cf) {
                 /* A shadow the previous table did not serve replaces a stock file the engine may already hold
                  * parsed: pending like a changed file, so the refresh re-parses or reloads it. A shadow the
                  * map scope withdraws changes nothing yet. */
-                kind = ms_kind(f);
-                if (kind && f->ptype && f->pname && !ms_surface(f)) f->refresh = 1;
+                kind = ms_kind(cf);
+                if (kind && f->ptype && f->pname && !ms_surface(cf)) f->refresh = 1;
                 if (kind == SH_MODSERVE_RF_DECL) d->changed_decls++;
                 else if (kind == SH_MODSERVE_RF_MODEL) d->changed_models++;
                 else if (kind == SH_MODSERVE_RF_IMAGE) d->changed_images++;
@@ -291,17 +293,27 @@ static void ms_diff(ms_index *x, const ms_index *old)
             }
             continue;
         }
-        if (ms_same_bytes(f, &old->files[o])) {
-            f->refresh = old->files[o].refresh;
-            f->refresh_gen = old->files[o].refresh_gen;
-            f->refresh_new = old->files[o].refresh_new && f->reg_state != 1;
-            continue;
+        {
+            int cur = ms_scoped(x, i);
+            int prev = ms_scoped(old, o);
+            const ms_file *cf = cur >= 0 ? &x->files[cur] : NULL;
+            const ms_file *pf = prev >= 0 ? &old->files[prev] : NULL;
+            int same = (!cf && !pf) ? 1 : (cf && pf) ? ms_same_bytes(cf, pf) : 0;
+            if (same) {
+                f->refresh = old->files[o].refresh;
+                f->refresh_gen = old->files[o].refresh_gen;
+                f->refresh_new = old->files[o].refresh_new && (cf ? cf->reg_state : f->reg_state) != 1;
+                continue;
+            }
+            d->changed++;
+            if (f->is_sedef) d->changed_rows++;
+            kind = ms_kind(cf ? cf : pf);
+            /* A withdrawn shadow's new bytes are read when a map that uses it opens; one that was served
+             * before and reverted to stock (prev >= 0 -> cur < 0) needs refresh so DOOM reloads stock. */
+            if (kind && f->ptype && f->pname) {
+                if (cf ? !ms_surface(cf) : (f->is_shadow && !ms_surface(pf))) f->refresh = 1;
+            }
         }
-        d->changed++;
-        if (f->is_sedef) d->changed_rows++;
-        kind = ms_kind(f);
-        /* A withdrawn shadow's new bytes are read when a map that uses it opens. */
-        if (kind && f->ptype && f->pname && !ms_surface(f) && !(f->is_shadow && ms_scoped(x, i) < 0)) f->refresh = 1;
         if (kind == SH_MODSERVE_RF_DECL) d->changed_decls++;
         else if (kind == SH_MODSERVE_RF_MODEL) d->changed_models++;
         else if (kind == SH_MODSERVE_RF_IMAGE) d->changed_images++;
@@ -1001,6 +1013,7 @@ static int ms_registry_files(ms_index *x)
         f->alt_of = -1;
         f->scope_alt = -1;
         f->scope_last = -1;
+        f->scope_last_body = NULL;
         for (j = 0; j < x->nfiles && w < 0; ++j)
             if (x->files[j].served && x->bundles[x->files[j].bundle].admitted && !strcmp(x->files[j].request, f->request)) w = j;
         if (w >= 0) x->files[w].registry_of = x->nfiles + 1;
@@ -1852,33 +1865,36 @@ int ms_scope_compute(ms_index *x, int mark)
         was = InterlockedCompareExchange(&f->scope_alt, 0, 0);
         was_body = was >= 0 && was < x->nfiles ?
             (ms_body *)InterlockedCompareExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL, NULL) : NULL;
-        /* The text first, then the pick: a reader sees the new pick with its own text. */
+        /* The text first, then the pick, then clear the replaced pick: a reader sees the new pick with its own text
+         * and never observes the old pick after its composed text was cleared. */
         if (best >= 0) (void)InterlockedExchangePointer((PVOID volatile *)&x->files[best].scope_body, body);
+        (void)InterlockedExchange(&f->scope_alt, best);
         if (was >= 0 && was < x->nfiles && was != best)
             (void)InterlockedExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL);
-        (void)InterlockedExchange(&f->scope_alt, best);
         if (mark && was != best && f->ptype && !_stricmp(f->ptype, "skeleton"))
             InterlockedIncrement(&g_skeleton_revision);
         f->scope_why = why;
         if (!mark) {
-            if (best >= 0) (void)InterlockedExchange(&f->scope_last, best);
+            if (best >= 0) { (void)InterlockedExchange(&f->scope_last, best); f->scope_last_body = body; }
             continue;
         }
         if (!ms_kind(f) || !f->ptype || !f->pname || f->is_restore) {
-            if (best >= 0) (void)InterlockedExchange(&f->scope_last, best);
+            if (best >= 0) { (void)InterlockedExchange(&f->scope_last, best); f->scope_last_body = body; }
             continue;
         }
         if (f->is_shadow) {
             if (ms_pick_same(x, (int)was, was_body, best, body)) continue;
         } else {
             /* A name: withdrawn, the engine keeps what it parsed; served again, it is read again only when
-             * other bytes than the last served ones serve it (another build of its salt). */
+             * other bytes than the last served ones serve it (another build of its salt or rewritten text). */
             LONG last = InterlockedCompareExchange(&f->scope_last, 0, 0);
+            const ms_body *last_body = f->scope_last_body;
             if (best < 0) continue;
             (void)InterlockedExchange(&f->scope_last, best);
-            if (last < 0 || ms_pick_same(x, (int)last, last == was ? was_body : NULL, best, body)) continue;
+            f->scope_last_body = body;
+            if (last < 0 || ms_pick_same(x, (int)last, last_body, best, body)) continue;
         }
-        if (best >= 0) (void)InterlockedExchange(&f->scope_last, best);
+        if (best >= 0) { (void)InterlockedExchange(&f->scope_last, best); f->scope_last_body = body; }
         InterlockedExchange(&f->refresh_gen, 0);
         InterlockedExchange(&f->refresh, 1);
         marked++;
@@ -1900,10 +1916,11 @@ int ms_scope_compute(ms_index *x, int mark)
         }
         was = InterlockedCompareExchange(&f->scope_alt, 0, 0);
         was_body = was >= 0 ? (ms_body *)InterlockedCompareExchangePointer((PVOID volatile *)&f->scope_body, NULL, NULL) : NULL;
-        (void)InterlockedExchangePointer((PVOID volatile *)&f->scope_body, body);
+        if (best >= 0) (void)InterlockedExchangePointer((PVOID volatile *)&f->scope_body, body);
         (void)InterlockedExchange(&f->scope_alt, best);
+        if (best < 0 && was >= 0) (void)InterlockedExchangePointer((PVOID volatile *)&f->scope_body, NULL);
         f->scope_why = body ? MS_WHY_REGISTRY : MS_WHY_NONE;
-        if (best >= 0) (void)InterlockedExchange(&f->scope_last, best);
+        if (best >= 0) { (void)InterlockedExchange(&f->scope_last, best); f->scope_last_body = body; }
         if (!mark || ms_pick_same(x, (int)was, was_body, best, body)) continue;
         InterlockedExchange(&f->refresh_gen, 0);
         InterlockedExchange(&f->refresh, 1);
@@ -2060,10 +2077,12 @@ int sh_modserve_scope_set_choices(const char *const *slots, const char *const *k
 
 int sh_modserve_registry_report(sh_modserve_line_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     const ms_reg_memo *m;
     int i, n = 0;
     if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
     AcquireSRWLockShared(&g_scope_lock);
     m = x ? (const ms_reg_memo *)x->reg_cur : NULL;
     if (!x || !x->reg_count) fn(context, "registries: no index");
@@ -2101,6 +2120,7 @@ int sh_modserve_registry_report(sh_modserve_line_fn fn, void *context)
         }
     }
     ReleaseSRWLockShared(&g_scope_lock);
+    sh_modserve_read_end();
     return n;
 }
 
@@ -2162,14 +2182,18 @@ int sh_modserve_level_hides(const char *name)
 
 int sh_modserve_scope_relevant(void)
 {
-    const ms_index *x = g_index;
-    int any;
+    const ms_index *x;
+    int any, res;
     if (!InterlockedCompareExchange(&g_scope_on, 0, 0)) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
     AcquireSRWLockShared(&g_scope_lock);
     any = g_scope_n > 0;
     ReleaseSRWLockShared(&g_scope_lock);
     /* Every admitted bundle is scoped: a map serves only what it declares. */
-    return any || (x && x->admitted > 0);
+    res = any || (x && x->admitted > 0);
+    sh_modserve_read_end();
+    return res;
 }
 
 int sh_modserve_bundle_edits_live(const char *bundle_hash)
@@ -2182,14 +2206,22 @@ int sh_modserve_bundle_edits_live(const char *bundle_hash)
 
 int sh_modserve_bundle_scope(const char *bundle_hash, sh_modserve_scope_info *out)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     const ms_bundle *b;
     int at, k;
     LONG sv;
     if (out) memset(out, 0, sizeof *out);
-    if (!x || !bundle_hash || (at = ms_bundle_describe(x, bundle_hash, 1)) < 0) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x || !bundle_hash || (at = ms_bundle_describe(x, bundle_hash, 1)) < 0) {
+        sh_modserve_read_end();
+        return 0;
+    }
     b = &x->bundles[at];
-    if (!out) return 1;
+    if (!out) {
+        sh_modserve_read_end();
+        return 1;
+    }
     out->scope = ms_scope_always(b) ? SH_MODSERVE_SCOPE_ALWAYS : SH_MODSERVE_SCOPE_MAP;
     out->automatic = b->scope_editor != NULL;
     out->rank = (int)InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0);
@@ -2213,6 +2245,7 @@ int sh_modserve_bundle_scope(const char *bundle_hash, sh_modserve_scope_info *ou
     out->requirements_live = out->requirements && !b->req_lost_to &&
                              !InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0);
     out->editor_path = b->scope_editor;
+    sh_modserve_read_end();
     return 1;
 }
 
@@ -2309,9 +2342,11 @@ static int ms_layer_lines(const ms_index *x, sh_modserve_line_fn fn, void *conte
 
 int sh_modserve_scope_report(sh_modserve_line_fn fn, void *context)
 {
-    const ms_index *x = g_index;
+    const ms_index *x;
     int i, k, lines = 0, on = sh_modserve_scope_enabled();
     if (!fn) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
     for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         sh_modserve_scope_info si;
@@ -2352,6 +2387,7 @@ int sh_modserve_scope_report(sh_modserve_line_fn fn, void *context)
     }
     if (!on) { fn(context, "scope: map scope is off; every bundle serves in every map"); lines++; }
     if (x) lines += ms_layer_lines(x, fn, context);
+    sh_modserve_read_end();
     return lines;
 }
 
@@ -2628,15 +2664,18 @@ static int ms_u32_cmp(const void *a, const void *b)
 
 int sh_modserve_own_event(const char *salt, uint32_t event)
 {
-    const ms_index *x = g_index;
-    int i;
-    if (!x || !salt || !salt[0]) return 0;
-    for (i = 0; i < x->nbundles; ++i) {
+    const ms_index *x;
+    int i, found = 0;
+    if (!salt || !salt[0]) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    for (i = 0; x && i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
         if (!b->admitted || !b->id || !b->nbank_events || _stricmp(b->id, salt)) continue;
-        if (bsearch(&event, b->bank_events, (size_t)b->nbank_events, sizeof event, ms_u32_cmp)) return 1;
+        if (bsearch(&event, b->bank_events, (size_t)b->nbank_events, sizeof event, ms_u32_cmp)) { found = 1; break; }
     }
-    return 0;
+    sh_modserve_read_end();
+    return found;
 }
 
 /* Create every directory of `path` (a file path) below the mods root. */
@@ -3133,7 +3172,7 @@ int sh_modserve_index_build(const char *mods_root)
         b->rank = -1;
     }
     x->build_ms = ms_now_ms() - t0;
-    /* Previously registered decls keep their state across a rescan. */
+    /* Previously refused decls carry over before scope computation so refusal closure applies to the new table. */
     old = g_index;
     if (old) {
         for (i = 0; i < x->nfiles; ++i) {
@@ -3151,10 +3190,6 @@ int sh_modserve_index_build(const char *mods_root)
                     (!b->place || !strcmp(b->hash, ob->hash))) break;
             }
             if (k == old->files[w].alt_count) continue;
-            if (!old->files[o].withdrawn && (old->files[o].reg_state == 1 || ms_same_bytes(f, &old->files[o]))) {
-                f->reg_state = old->files[o].reg_state;
-                f->plan_seen = old->files[o].plan_seen;
-            }
             if (old->files[o].refused && f->blob && old->files[o].blob && !strcmp(f->blob, old->files[o].blob)) {
                 if (old->files[o].refused_body) {
                     size_t len = old->files[o].refused_len;
@@ -3167,6 +3202,35 @@ int sh_modserve_index_build(const char *mods_root)
                 f->refused = 1;
                 x->refusals++;
             }
+        }
+    }
+    /* The new table's map scope, from the current listing, before carry-over and the diff
+     * compare composed/rewritten/layout scope_body bytes. */
+    AcquireSRWLockShared(&g_scope_lock);
+    (void)ms_scope_compute(x, 0);
+    ReleaseSRWLockShared(&g_scope_lock);
+    /* Previously registered decls and open/reparse state keep their state across a rescan. */
+    if (old) {
+        for (i = 0; i < x->nfiles; ++i) {
+            ms_file *f = &x->files[i];
+            int o, k, w;
+            if (!f->is_decl || (!f->served && f->alt_of < 0)) continue;
+            o = ms_find(old->slots, old->mask, f->request);
+            if (o < 0) continue;
+            w = o;
+            for (k = -1; k < old->files[w].alt_count; ++k) {
+                const ms_bundle *b = &x->bundles[f->bundle], *ob;
+                o = k < 0 ? w : old->alts[old->files[w].alt_first + k];
+                ob = &old->bundles[old->files[o].bundle];
+                if (!strcmp(b->id, ob->id) && ms_same_area(b, ob) &&
+                    (!b->place || !strcmp(b->hash, ob->hash))) break;
+            }
+            if (k == old->files[w].alt_count) continue;
+            if (!f->withdrawn && !old->files[o].withdrawn &&
+                (old->files[o].reg_state == 1 || ms_same_bytes(f, &old->files[o]))) {
+                f->reg_state = old->files[o].reg_state;
+                f->plan_seen = old->files[o].plan_seen;
+            }
             /* The engine holds what an earlier table served: a shadow whose
              * bytes did not change is not offered to the early-decl pass again. */
             if (o >= 0 && ms_same_bytes(f, &old->files[o])) {
@@ -3175,8 +3239,6 @@ int sh_modserve_index_build(const char *mods_root)
                 f->opened_ungated = old->files[o].opened_ungated;
             }
         }
-    }
-    if (old)
         for (i = 0; i < x->nfiles; ++i) {
             ms_file *f = &x->files[i];
             int o;
@@ -3188,11 +3250,7 @@ int sh_modserve_index_build(const char *mods_root)
                 f->opened_ungated = old->files[o].opened_ungated;
             }
         }
-    /* The new table's map scope, from the current listing, before the diff
-     * decides what the engine must read again. */
-    AcquireSRWLockShared(&g_scope_lock);
-    (void)ms_scope_compute(x, 0);
-    ReleaseSRWLockShared(&g_scope_lock);
+    }
     /* The log lines of the requirements the scope's conflicts left standing, and what is live already. */
     ms_req_index(x, old);
     ms_scope_log(x, old);
@@ -3268,7 +3326,12 @@ int sh_modserve_index_rescan(void)
 
 int sh_modserve_active(void)
 {
-    const ms_index *x = g_index;
-    return x && (x->served_files > 0 || x->installed_layouts > 0);   /* a registry's synthetic file is not a mod's */
+    const ms_index *x;
+    int active;
+    sh_modserve_read_begin();
+    x = g_index;
+    active = x && (x->served_files > 0 || x->installed_layouts > 0);   /* a registry's synthetic file is not a mod's */
+    sh_modserve_read_end();
+    return active;
 }
 

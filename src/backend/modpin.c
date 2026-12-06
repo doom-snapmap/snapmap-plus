@@ -507,9 +507,9 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
 {
     sh_mb_bundle b;
     sh_unit *units = NULL;
-    const char **roots = NULL, **hashes = NULL, **all = NULL;
+    const char **roots = NULL, **hashes = NULL, **all = NULL, **staged_missing = NULL;
     char *folder = NULL, *why = NULL, *display = NULL;
-    size_t n = 0, cap = 0, i, keep = 0;
+    size_t n = 0, cap = 0, i, keep = 0, nstaged_missing = 0;
     int state = -1, append_rules = 0;
     if (!row) return -1;
     if (!_stricmp(row->salt, SH_MODMANIFEST_PRODUCT) || (row->pinned && !mpn_pinned_needs_rules(row))) {
@@ -544,7 +544,8 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     units = (sh_unit *)calloc(cap + 1, sizeof *units);
     roots = (const char **)calloc(keep + cap + 1, sizeof *roots);
     hashes = (const char **)calloc(keep + cap + 1, sizeof *hashes);
-    if (!all || !units || !roots || !hashes) goto done;
+    staged_missing = (const char **)calloc(cap + 1, sizeof *staged_missing);
+    if (!all || !units || !roots || !hashes || !staged_missing) goto done;
     for (i = 0; i < cap; i++) {
         const char *name = all[i];
         size_t k;
@@ -558,14 +559,16 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
                 state = SH_MODPIN_UNPROVED;
                 goto done;
             }
-            if (!sh_modmanifest_row_add_missing(row, name)) goto done;
+            staged_missing[nstaged_missing++] = name;
             free(why);
             why = NULL;
             continue;
         }
         /* An empty support unit stays out of a row that names something else; a rule the map turned on is named
          * even when it gives the map nothing, so the row keeps saying it. */
-        if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty && (n || row->missing_count || i + 1 < cap)) dup = 1;
+        if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty &&
+            (n || row->missing_count || nstaged_missing || i + 1 < cap))
+            dup = 1;
         for (k = 0; k < n && !dup; k++) dup = !strcmp(units[k].hash, units[n].hash);
         if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
         n++;
@@ -579,6 +582,24 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         roots[keep + i] = units[i].root;
         hashes[keep + i] = units[i].hash;
     }
+    /* Commit missing/unavailable changes only after all units are proved and stored, before row_pin hashes them. */
+    if (append_rules && n && row->missing_count) {
+        size_t k;
+        for (i = 0; i < n; i++) {
+            for (k = 0; k < row->missing_count; k++) {
+                if (!_stricmp(row->missing[k], units[i].root)) {
+                    free(row->missing[k]);
+                    memmove(row->missing + k, row->missing + k + 1, (row->missing_count - k - 1) * sizeof *row->missing);
+                    row->missing_count--;
+                    break;
+                }
+            }
+        }
+    }
+    for (i = 0; i < nstaged_missing; i++) {
+        if (!sh_modmanifest_row_add_missing(row, staged_missing[i])) goto done;
+    }
+    if (!row->missing_count) row->unavailable = 0;
     display = sh_text(sh_modmanifest_row_name(row)[0] ? sh_modmanifest_row_name(row) : (b.name ? b.name : ""));
     if (!sh_modmanifest_row_pin(row, roots, hashes, keep + n)) goto done;
     if (display && display[0]) (void)sh_modmanifest_row_set_name(row, display);
@@ -593,6 +614,7 @@ done:
     free(units);
     free((void *)roots);
     free((void *)hashes);
+    free((void *)staged_missing);
     free((void *)all);
     free(display);
     free(folder);

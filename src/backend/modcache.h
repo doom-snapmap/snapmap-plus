@@ -188,6 +188,7 @@ char *sh_cache_module_standin_text(const char *record_json, size_t len, char **r
  * whole. Any thread. */
 struct sh_grid_size;
 int   sh_cache_module_standin(const char *logical, struct sh_grid_size *size);
+void  sh_cache_standin_modules_clear(void);
 char *sh_cache_standin_row_text(const char *def_source, const char *cls, int entrefs, int varrefs);
 
 typedef struct sh_cache_sweep_stats {
@@ -210,6 +211,9 @@ int   sh_cache_sweep(int drop_played, const char *const *held, size_t held_count
 
 /* The sweep at start (dllmain.c), on a thread of its own. */
 void  sh_cache_sweep_async(void);
+/* Pin an in-flight unit hash against concurrent sh_cache_sweep until released (refcounted, any thread). */
+void  sh_cache_hold_unit(const char *hash);
+void  sh_cache_release_unit(const char *hash);
 
 /* Map content on disk: one call per kept map with what its rows hold, then the storage line ("Map content: 1.3
  * GB for 14 maps."). Lines are plain text, never a hash, salt or path. `row` is the line's row, its composition

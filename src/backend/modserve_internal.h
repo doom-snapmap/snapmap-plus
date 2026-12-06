@@ -97,6 +97,7 @@ typedef struct ms_file {
     int alt_of;                           /* an alternate's winner, or -1 */
     volatile LONG scope_alt;              /* a winner's path: the file serving it for the listing, or -1 (the game's) */
     volatile LONG scope_last;             /* a winner's path: the last file that served it under scope, or -1 */
+    struct ms_body *scope_last_body;      /* a winner's path: the body served with scope_last (build lock), or NULL */
     struct ms_body *volatile scope_body;  /* the picked file: the text composed from the declared providers, or NULL */
     struct ms_body *scope_composed;       /* a winner: the texts composed so far (memo, build lock) */
     int scope_why;                        /* a winner: why its path is served as it is (MS_WHY_*) */

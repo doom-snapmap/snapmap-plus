@@ -215,12 +215,24 @@ func bidiControl(r rune) bool {
 // confirmSubscribe shows the Yes/No question and reports whether the player chose Yes. Tests replace it.
 var confirmSubscribe = showSubscribeDialog
 
+// notifySubscribeError shows a link-handler error in a native dialog so it does not vanish when
+// Windows closes the transient protocol-handler console. Tests replace it.
+var notifySubscribeError = showSubscribeErrorDialog
+
 func subscribeQuestion(name string) string {
 	return "Subscribe to " + name + " on this computer?\n\nSnapmap+ gets it the next time DOOM starts, or now if it is running."
 }
 
 // cmdURL handles `snapmap-plus url "<link>"`, the command the snapmapplus:// registration runs.
 func cmdURL(args []string) error {
+	err := runURL(args)
+	if err != nil {
+		notifySubscribeError(err.Error())
+	}
+	return err
+}
+
+func runURL(args []string) error {
 	if len(args) != 1 {
 		return errNotSubscribeLink
 	}
@@ -276,7 +288,7 @@ func recordSubscription(mods, id, name string, changedAt int64) (bool, error) {
 	}
 	defer unlock()
 	path := filepath.Join(mods, modsRecordFile)
-	current, err := os.ReadFile(path)
+	current, err := readFileWithSharingRetry(path)
 	if os.IsNotExist(err) {
 		current, err = []byte(`{"format":1}`), nil
 	}
@@ -348,6 +360,48 @@ func setMember(ms []jsonMember, name string, raw []byte) []jsonMember {
 	return append(ms, jsonMember{name, raw})
 }
 
+// deleteMember removes name from ms while keeping the remaining members in order.
+func deleteMember(ms []jsonMember, name string) []jsonMember {
+	out := ms[:0]
+	for _, m := range ms {
+		if m.name != name {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// staleResetKeys are the release/takedown fields cleared when re-subscribing to an unsubscribed or
+// turned-off/removed entry so the game downloads fresh state instead of staying stuck off.
+var staleResetKeys = []string{
+	"turn_off",
+	"listing",
+	"active",
+	"previous",
+	"staged",
+	"breaking",
+	"paused_seq",
+	"removed_roots",
+	"changed_roots",
+}
+
+func entryStaleOff(entry []jsonMember) bool {
+	if raw, ok := memberValue(entry, "turn_off"); ok {
+		var n int64
+		var b bool
+		if (json.Unmarshal(raw, &n) == nil && n != 0) || (json.Unmarshal(raw, &b) == nil && b) {
+			return true
+		}
+	}
+	if raw, ok := memberValue(entry, "listing"); ok {
+		var l string
+		if json.Unmarshal(raw, &l) == nil && l == "removed" {
+			return true
+		}
+	}
+	return false
+}
+
 func encodeMembers(ms []jsonMember) []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -393,11 +447,18 @@ func mergeSubscription(record []byte, id, name string, changedAt int64) (next []
 		if entry, err = objectMembers(raw); err != nil {
 			return nil, false, fmt.Errorf("its subscription to %s: %v", id, err)
 		}
+		alreadySubscribed := false
 		if state, ok := memberValue(entry, "state"); ok {
 			var s string
 			if json.Unmarshal(state, &s) == nil && s == "subscribed" {
-				return record, false, nil
+				alreadySubscribed = true
 			}
+		}
+		if alreadySubscribed && !entryStaleOff(entry) {
+			return record, false, nil
+		}
+		for _, key := range staleResetKeys {
+			entry = deleteMember(entry, key)
 		}
 	}
 	entry = setMember(entry, "state", jsonText("subscribed"))
@@ -426,7 +487,7 @@ func writeRecordAtomic(path string, data []byte) error {
 		err = replaceFileWriteThrough(tmp, path)
 	}
 	if err != nil {
-		os.Remove(tmp)
+		removeFile(tmp)
 	}
 	return err
 }
@@ -441,6 +502,21 @@ func registerInstalledURLHandler() {
 	if err := registerURLHandler(exe); err != nil {
 		ui.Warn("couldn't register snapmapplus:// links (%v); the website's Subscribe button will not open Snapmap+", err)
 	}
+}
+
+// registerLocalURLHandler registers snapmapplus:// for a --local install only when already running from
+// the installed copy in app data; otherwise --local did not install a stable executable, so registering
+// a missing, temporary, or older pre-1.0 binary would break links.
+func registerLocalURLHandler() {
+	exe := installedExePath()
+	running, err := executablePath()
+	if err == nil && exe != "" && sameFile(running, exe) {
+		if err := registerURLHandler(exe); err != nil {
+			ui.Warn("couldn't register snapmapplus:// links (%v); the website's Subscribe button will not open Snapmap+", err)
+		}
+		return
+	}
+	ui.Skip("snapmapplus:// links were not registered (--local does not install a stable snapmap-plus.exe).")
 }
 
 // installedExePath is the absolute path of the copy of snapmap-plus.exe in the data folder, or "" when there

@@ -115,7 +115,7 @@ func cleanupOwnedExecutables(dir, running string) {
 			delete(rec, name)
 			continue
 		}
-		if os.Remove(path) == nil {
+		if removeFile(path) == nil {
 			delete(rec, name)
 		}
 	}
