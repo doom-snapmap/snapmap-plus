@@ -1107,6 +1107,16 @@ var modsTab = (function () {
           list.appendChild(row);
         });
         if (content.rows.length) body.appendChild(list);
+        (env.workshop ? env.workshop.publishedLines() : []).forEach(function (line) {
+          var row = el('div', 'mods-content-line mods-content-release');
+          row.appendChild(el('span', 'mods-content-text', line));
+          var again = el('button', 'btn mods-content-add', 'Republish');
+          again.type = 'button';
+          again.title = 'How to publish the map again with the release you have now';
+          again.addEventListener('click', function () { setStatus(env.workshop.republishText, 'ok'); env.toast(env.workshop.republishText, 'ok'); });
+          row.appendChild(again);
+          body.appendChild(row);
+        });
         var b = el('button', 'btn mods-content-remove', 'Remove content of maps you only played');
         b.type = 'button';
         b.title = 'Maps you kept are not touched; playing one of the others again gets its content back';
@@ -1352,6 +1362,20 @@ var modsTab = (function () {
       box.appendChild(inmap);
       renderInMap();
       if (b.sameFilesAs) box.appendChild(el('div', 'mods-note mods-same', sameFilesText(b.sameFilesAs)));
+      if (env.workshop && b.state === 'ready') {
+        /* Your mods: Publish to the Workshop, and after a publish from this computer, Publish update. */
+        var wsBox = section(box, 'workshop', 'Workshop');
+        var release = env.workshop.ownedRelease(b.salt);
+        if (release) wsBox.appendChild(el('div', 'mods-note', 'You published release ' + release + ' of this mod.'));
+        var pub = el('button', 'btn mods-publish', release ? 'Publish update' : 'Publish to the Workshop');
+        pub.type = 'button';
+        pub.id = 'modsPublishBtn';
+        pub.title = release ? 'Publish your changes as the next release; only the files that changed are sent'
+                            : 'Publish this mod to the Workshop so anyone can subscribe to it';
+        pub.disabled = !!busy;
+        pub.addEventListener('click', function () { env.workshop.publish({key: b.key, salt: b.salt, name: title(b)}, pub); });
+        wsBox.appendChild(pub);
+      }
 
       var about = section(box, 'about', 'About');
       if (b.description) field(about, 'Description', b.description).className += ' mods-field-long';
@@ -1690,6 +1714,11 @@ var modsTab = (function () {
       if (r.update) text.appendChild(el('div', 'mods-map-uses', r.update));
       row.appendChild(text);
       var name = modName(r.key, r.name);
+      /* A mod the map uses that is on no folder here: the row offers the Workshop (the id is the mod's own). */
+      if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt))
+        row.appendChild(modalButton('Get ' + name + ' from the Workshop', 'primary', function () {
+          env.workshop.subscribe(r.salt, r.name || name);
+        }, 'Subscribe to ' + name + '; it downloads in the background and the map uses it at its next load'));
       if (r.update) row.appendChild(modalButton('Update', '', function () { act('mapUpdate', r.salt); },
         'Use the version of ' + name + ' you have installed for every object of it in this map'));
       /* Remove from map where the block offers it: a mod the map uses as a whole, or whose objects it places. */
@@ -2355,9 +2384,13 @@ var modsTab = (function () {
       closeFiles: closeFiles,
       selectFile: selectFile,
       openNewMod: function () { openNewMod(); },
+      /* the Workshop's list changed: the details pane's Publish button and the published maps' lines follow it */
+      repaint: function () { if (loaded && windowVisible && sl.visible) renderAll(); else needsPaint = true; },
       onMessage: function (d) {
         if (!d || typeof d !== 'object') return false;
         if (d.kind === 'mods') { onMods(d); return true; }
+        /* the Workshop window's answers are its own (mods_workshop.js) */
+        if (d.kind === 'modsActionResult' && env.workshop && env.workshop.onResult(d)) return true;
         if (d.kind === 'modsActionResult') { onResult(d); return true; }
         if (d.kind === 'modsProgress') { if (busy && d.phase === 'game') setStatus(GAME_PHASE_TEXT, 'busy'); return true; }
         if (d.kind === 'modsScripts') { onScripts(d); return true; }

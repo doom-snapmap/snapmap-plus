@@ -744,7 +744,22 @@ typedef struct sh_modserve_bundle_ref {
     char *folder;                      /* its folder below the mods root, or below cache/content for a composition (malloc'd) */
     char *place;                       /* SH_MODSERVE_CONTENT for a composition, "" at the root (malloc'd) */
     unsigned long long size;           /* carried bytes, as a manifest row's size */
+    int workshop;                      /* a Workshop release: `folder` is its absolute path */
 } sh_modserve_bundle_ref;
+/* The folder of a filled ref (malloc'd): below `mods_root`, or a Workshop release's own path. */
+char *sh_modserve_ref_dir(const sh_modserve_bundle_ref *ref, const char *mods_root);
+
+/* The third serving area (modworkshop.h sh_ws_each_active): each subscribed Workshop mod's active release folder,
+ * read only and never salted or built here. It serves as a mods\ folder does (Toybox rows, a local map row of its
+ * salt), except that a folder of the same salt in mods\ serves instead (the author's own copy, Edit this mod here).
+ * The source visits `fn(context, id, folder)` per folder; NULL: no Workshop area. */
+typedef void (*sh_modserve_workshop_fn)(void *context, const char *id, const char *folder);
+typedef size_t (*sh_modserve_workshop_source)(sh_modserve_workshop_fn fn, void *context);
+void sh_modserve_set_workshop_source(sh_modserve_workshop_source source);
+/* Where `salt` serves from in the current index: SH_MODSERVE_AREA_MODS, SH_MODSERVE_AREA_WORKSHOP, or 0 not at all. */
+#define SH_MODSERVE_AREA_MODS     1
+#define SH_MODSERVE_AREA_WORKSHOP 2
+int sh_modserve_salt_area(const char *salt);
 /* Filled refs hold malloc'd text: release each with sh_modserve_bundle_ref_free. */
 int sh_modserve_row_build(const struct sh_modmanifest_row *row, sh_modserve_bundle_ref *out);
 

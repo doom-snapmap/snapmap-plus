@@ -68,6 +68,18 @@ int   sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *
 /* Where a file with this SHA-256 and size is on this computer: its blob, else a local mod's file with those bytes (D21);
  * malloc'd, NULL when neither. An export reads a unit's files from it (SPEC 5.16). */
 char *sh_cache_file_source(const char *sha, unsigned long long size);
+/* One unit into the cache for the Workshop's background lane: its manifest (two ranges of its archive) when it is not
+ * here, then the files this computer lacks, each alone when SH_CACHE_PER_BLOB_MAX or fewer, else one archive of
+ * them (a mask), each resumed from partial\ and checked by its SHA-256 before its rename into files\; a file a
+ * local mod holds is copied in. 0 when every file is in files\, -1 cancelled, else an SH_CACHE_ABSENT_ cause. */
+#define SH_CACHE_PER_BLOB_MAX 64
+typedef struct sh_cache_fetch_stats {
+    int manifest;                /* the manifest was fetched */
+    int archive;                 /* the lacking files came in one archive */
+    size_t lacking, fetched, imported;
+    unsigned long long bytes;
+} sh_cache_fetch_stats;
+int   sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st);
 /* Write a manifest whose SHA-256 is `hash`. 1 written or already there; 0 when the bytes are not the unit's. */
 int   sh_cache_put_manifest(const char *hash, const void *bytes, size_t len);
 /* A cheap presence check before scheduling a verified read. */
@@ -228,6 +240,9 @@ char *sh_cache_storage_line(void);
  * the sweep at start keeps as `held`. NULL: none. */
 typedef size_t (*sh_cache_held_fn)(char (**out)[SH_CACHE_HASH_HEX + 1]);
 void  sh_cache_set_held(sh_cache_held_fn fn);
+/* The units of the Workshop releases this computer keeps (modworkshop.h: each subscription's active, previous and
+ * staged release), which the sweep at start keeps beside what published maps claim. NULL: none. */
+void  sh_cache_set_held_releases(sh_cache_held_fn fn);
 /* sh_cache_sweep with what this computer's published maps claim kept (sh_cache_set_held). */
 int   sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out);
 

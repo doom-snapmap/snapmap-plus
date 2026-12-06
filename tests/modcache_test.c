@@ -1938,7 +1938,7 @@ static void test_key(const char *top)
     CHECK(!strcmp(s1, s2) && strcmp(s1, s3));
     signer = sh_key_signer(k);
     CHECK(sh_key_set_name(k, "\xc3\x85lice B"));
-    CHECK(signer.sign(signer.context, "POST", "/mods/map/claim", s1, &headers) && headers &&
+    CHECK(signer.sign(signer.context, "POST", "/mods/map/claim", NULL, s1, &headers) && headers &&
           wcsstr(headers, L"X-Publisher-Name: %C3%85lice%20B\r\n") && wcsstr(headers, L"X-Publisher-Signature: "));
     free(headers);
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\publishing", top);

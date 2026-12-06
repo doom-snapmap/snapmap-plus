@@ -1777,7 +1777,7 @@ static int eng_use_map(const sh_modmanifest_row *row, char **note)
     sh_modserve_bundle_ref ref;
     const char *key = row->salt;
     memset(&ref, 0, sizeof ref);
-    if (sh_modserve_row_build(row, &ref) && ref.folder && ref.folder[0]) key = ref.folder;
+    if (sh_modserve_row_build(row, &ref) && !ref.workshop && ref.folder && ref.folder[0]) key = ref.folder;
     (void)sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, key);
     sh_modserve_bundle_ref_free(&ref);
     if (eng_listed(row)) return 1;

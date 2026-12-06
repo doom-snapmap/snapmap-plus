@@ -191,7 +191,19 @@ int sh_key_claim_secret(const sh_key *k, const char *ref, char out[MODNET_HASH_H
     return 1;
 }
 
-static int mk_sign(void *context, const char *method, const char *route, const char *body_sha, wchar_t **headers)
+/* 1 when `ts` is the canonical Unix seconds the v2 transcript carries: a positive integer without sign or leading zero. */
+static int mk_timestamp_ok(const char *ts)
+{
+    size_t n = ts ? strlen(ts) : 0, i;
+    if (!n || n > 12 || ts[0] == '0') return 0;
+    for (i = 0; i < n; i++) if (ts[i] < '0' || ts[i] > '9') return 0;
+    return 1;
+}
+
+/* The transcript (modnet.h modnet_signer): v1 when `timestamp` is NULL, else v2 with X-SP-Timestamp beside the
+ * signature. Lines are joined by one LF and the last has none. */
+static int mk_sign(void *context, const char *method, const char *route, const char *timestamp, const char *body_sha,
+                   wchar_t **headers)
 {
     sh_key *k = (sh_key *)context;
     char *name = NULL, *message = NULL;
@@ -201,14 +213,23 @@ static int mk_sign(void *context, const char *method, const char *route, const c
     int ok;
     if (headers) *headers = NULL;
     if (!k || !k->key || !method || !route || !body_sha || !headers) return 0;
+    if (timestamp && !mk_timestamp_ok(timestamp)) return 0;
     name = sh_key_name_header(k->name ? k->name : "");
-    message = name ? sh_textf("snapmap-plus/request/1\n%s\n%s\n%s\n%s", method, route, name, body_sha) : NULL;
+    if (name && timestamp)
+        message = sh_textf("snapmap-plus/request/2\n%s\n%s\n%s\n%s\n%s", method, route, name, timestamp, body_sha);
+    else if (name)
+        message = sh_textf("snapmap-plus/request/1\n%s\n%s\n%s\n%s", method, route, name, body_sha);
     ok = message && mk_sha256(message, strlen(message), digest) &&
          NT_SUCCESS(BCryptSignHash(k->key, NULL, digest, 32, sig, 64, &got, 0)) && got == 64;
     if (ok) {
+        wchar_t *signed_lines;
         mk_b64url(sig, 64, sig64);
-        *headers = name[0] ? sh_wtextf(L"X-Publisher-Key: %hs\r\nX-Publisher-Name: %hs\r\nX-Publisher-Signature: %hs\r\n", k->pub, name, sig64)
-                           : sh_wtextf(L"X-Publisher-Key: %hs\r\nX-Publisher-Signature: %hs\r\n", k->pub, sig64);
+        signed_lines = name[0] ? sh_wtextf(L"X-Publisher-Key: %hs\r\nX-Publisher-Name: %hs\r\nX-Publisher-Signature: %hs\r\n", k->pub, name, sig64)
+                               : sh_wtextf(L"X-Publisher-Key: %hs\r\nX-Publisher-Signature: %hs\r\n", k->pub, sig64);
+        if (signed_lines && timestamp) {
+            *headers = sh_wtextf(L"%sX-SP-Timestamp: %hs\r\n", signed_lines, timestamp);
+            free(signed_lines);
+        } else *headers = signed_lines;
         ok = *headers != NULL;
     }
     free(name);

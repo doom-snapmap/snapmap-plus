@@ -25,10 +25,10 @@ var relaunchSelf = func(exe string, args []string) (int, error) {
 }
 
 // selfUpdateSkipsCommand reports the commands that never need a current installer first: reading the
-// version or help, storing a token, and removing the install (any installer removes what it placed).
+// version or help, storing a token, following a website link, and removing the install (any installer removes what it placed).
 func selfUpdateSkipsCommand(cmd string) bool {
 	switch cmd {
-	case "", "version", "--version", "-v", "help", "--help", "-h", "set-token", "uninstall":
+	case "", "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall":
 		return cmd != ""
 	}
 	return false

@@ -2404,6 +2404,115 @@ static int mc_game_ok(const mc_unit *u)
     return ok;
 }
 
+/* sh_cache_fetch_unit's progress: one transfer's bytes on top of what the earlier ones of the unit brought. */
+typedef struct mc_unit_progress {
+    const modnet_io *outer;
+    unsigned long long base, total;
+} mc_unit_progress;
+
+static void mc_unit_progress_fn(void *context, unsigned long long done, unsigned long long total)
+{
+    mc_unit_progress *p = (mc_unit_progress *)context;
+    (void)total;
+    if (p->outer && p->outer->progress) p->outer->progress(p->outer->context, p->base + done, p->total);
+}
+
+/* A file the cache lacks that a local mod holds with those bytes: copied into files\ (checked as any blob), so a
+ * release folder links the cache's bytes and never a mod folder's. 1 held. */
+static int mc_import_local(const mc_file *f)
+{
+    char *from = mc_local_find(f->sha, f->size), *part = NULL, *dir = mc_path("partial");
+    wchar_t *wf = NULL, *wp = NULL;
+    int ok = 0;
+    if (from && dir && mc_mkdirs(dir) && (part = mc_path("partial\\%s.%lu.local", f->sha, GetCurrentThreadId())) != NULL &&
+        (wf = sh_mb_wpath(from)) != NULL && (wp = sh_mb_wpath(part)) != NULL && CopyFileW(wf, wp, FALSE)) {
+        SetFileAttributesW(wp, FILE_ATTRIBUTE_NORMAL);
+        ok = sh_cache_put_blob(part, f->sha, f->size);
+    }
+    free(from);
+    free(dir);
+    free(part);
+    free(wf);
+    free(wp);
+    return ok;
+}
+
+int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st)
+{
+    mc_unit u;
+    mc_unit_progress pr;
+    modnet_io one;
+    size_t f, lacking = 0;
+    int cause = 0;
+    if (st) memset(st, 0, sizeof *st);
+    if (!mc_hex64(hash)) return SH_CACHE_ABSENT_NOT_IN_STORE;
+    mc_unit_load(&u, hash);
+    if (u.state == -1) {
+        /* The manifest first, by two ranges of the unit's archive: what follows asks only for what is not here. */
+        char *m = NULL;
+        size_t len = 0;
+        modnet_result r;
+        int code = modnet_get_unit_manifest(hash, &m, &len, io, &r);
+        if (code == MODNET_E_CANCELLED) { mc_unit_free(&u); return -1; }
+        if (code != MODNET_OK || !sh_cache_put_manifest(hash, m, len)) {
+            if (code == MODNET_OK) code = MODNET_E_HASH;
+            mc_logf("MODS: workshop: unit %.16s's manifest did not download (%s; HTTP %d)", hash,
+                    r.message ? r.message : modnet_code_text(code), r.status);
+            free(m);
+            mc_unit_free(&u);
+            return code == MODNET_E_HASH ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(code, &r);
+        }
+        free(m);
+        mc_unit_free(&u);
+        mc_unit_load(&u, hash);
+        if (st) st->manifest = 1;
+    }
+    if (u.state == -2 || (u.state >= 0 && !mc_product_ok(&u))) { mc_unit_free(&u); return SH_CACHE_ABSENT_NEWER; }
+    if (u.state < 0) { mc_unit_free(&u); return SH_CACHE_ABSENT_UNREACHABLE; }
+    if (!mc_game_ok(&u)) { mc_unit_free(&u); return SH_CACHE_ABSENT_GAME; }
+    memset(&pr, 0, sizeof pr);
+    pr.outer = io;
+    for (f = 0; f < u.nfiles; f++) {
+        char *have = sh_cache_blob_path(u.files[f].sha);
+        pr.total += u.files[f].size;
+        if (have) { free(have); pr.base += u.files[f].size; continue; }
+        if (mc_import_local(&u.files[f])) { pr.base += u.files[f].size; if (st) st->imported++; continue; }
+        lacking++;
+    }
+    if (st) st->lacking = lacking;
+    memset(&one, 0, sizeof one);
+    if (io) one.cancel = io->cancel;
+    one.progress = mc_unit_progress_fn;
+    one.context = &pr;
+    if (lacking && lacking <= SH_CACHE_PER_BLOB_MAX) {
+        /* A few files: each alone, resumed from partial\ and checked (the request a published map's row makes). */
+        for (f = 0; f < u.nfiles && !cause; f++) {
+            char *have = sh_cache_blob_path(u.files[f].sha);
+            if (have) { free(have); continue; }
+            AcquireSRWLockExclusive(&g_blob_fetch);
+            have = sh_cache_blob_path(u.files[f].sha);
+            cause = have ? 0 : mc_fetch_blob(u.files[f].sha, u.files[f].size, &one);
+            ReleaseSRWLockExclusive(&g_blob_fetch);
+            if (!have && !cause && st) { st->fetched++; st->bytes += u.files[f].size; }
+            free(have);
+            pr.base += u.files[f].size;
+        }
+    } else if (lacking) {
+        /* Many files: one archive of those this computer lacks (a mask), resumed from partial\. */
+        unsigned long long lacking_bytes = pr.total >= pr.base ? pr.total - pr.base : 0;
+        cause = mc_fetch_archive(&u, hash, &one);
+        if (!cause && st) { st->archive = 1; st->fetched = lacking; st->bytes += lacking_bytes; }
+    }
+    /* Every file of the unit in files\, each checked as it arrived. */
+    for (f = 0; !cause && f < u.nfiles; f++) {
+        char *have = sh_cache_blob_path(u.files[f].sha);
+        if (!have) cause = SH_CACHE_ABSENT_UNREACHABLE;
+        free(have);
+    }
+    mc_unit_free(&u);
+    return cause;
+}
+
 /* The held units of a row fetched on up to four threads: each takes the next unit, fetches its archive (and
  * alone any file the archive lacked) and records its cause. Progress is the sum of every transfer, reported to the
  * caller's callback under one lock. */
@@ -3436,20 +3545,27 @@ done:
 
 /* The units this computer's published maps claim (modclaim.h modclaim_held), kept by every sweep: a claim's
  * units serve its self-repair after its map left this computer. Bound at install. */
-static sh_cache_held_fn g_held;
+static sh_cache_held_fn g_held, g_held_releases;
 void sh_cache_set_held(sh_cache_held_fn fn) { g_held = fn; }
+void sh_cache_set_held_releases(sh_cache_held_fn fn) { g_held_releases = fn; }
 
 int sh_cache_sweep_kept(int drop_played, sh_cache_sweep_stats *out)
 {
-    char (*held)[SH_CACHE_HASH_HEX + 1] = NULL;
+    char (*held)[SH_CACHE_HASH_HEX + 1] = NULL, (*rel)[SH_CACHE_HASH_HEX + 1] = NULL;
     const char **list = NULL;
-    size_t n = g_held ? g_held(&held) : 0, i;
+    size_t n = g_held ? g_held(&held) : 0, m = g_held_releases ? g_held_releases(&rel) : 0, i;
     int r;
-    if (n && (list = (const char **)calloc(n, sizeof *list)) != NULL)
+    if (!held) n = 0;
+    if (!rel) m = 0;
+    if (n + m && (list = (const char **)calloc(n + m, sizeof *list)) != NULL) {
         for (i = 0; i < n; i++) list[i] = held[i];
-    r = sh_cache_sweep(drop_played, list, list ? n : 0, out);
+        /* the Workshop's releases this computer keeps (active, previous, staged): never swept */
+        for (i = 0; i < m; i++) list[n + i] = rel[i];
+    }
+    r = sh_cache_sweep(drop_played, list, list ? n + m : 0, out);
     free((void *)list);
     free(held);
+    free(rel);
     return r;
 }
 

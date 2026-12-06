@@ -615,6 +615,21 @@ static int lb_session_state(void *lobby)
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
+int sh_modlobby_in_lobby(void)
+{
+    void *lobby;
+    int in = 0;
+    if (!InterlockedCompareExchange(&g_lb.ready, 0, 0)) return 0;
+    lobby = lb_game_lobby();
+    if (!lobby) return 0;
+    if (lb_in_match(lobby)) return 1;
+    __try {
+        int count = *(const int *)((const uint8_t *)lobby + LB_PEER_COUNT);
+        in = count > 0 && count <= 64;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { in = 0; }
+    return in;
+}
+
 static int lb_peer_connected(void *lobby, int p)
 {
     __try {

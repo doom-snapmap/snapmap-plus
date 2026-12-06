@@ -177,6 +177,8 @@ typedef struct ms_bundle {
     volatile LONG rank;                   /* its row's position among the bundles the open map declares, or -1 */
     volatile LONG inert;                  /* the open map declares another build of its salt */
     int root_build;                       /* the root folder's admitted build of its salt: it serves with no map open */
+    int workshop;                         /* a Workshop release folder (modworkshop.h): read-only, outside mods\; `folder`
+                                           * is its absolute path; a mods\ folder of the same salt serves instead */
     int reg_relevant;                     /* registries: it states intent, carries a registry file, encounter or weapon */
     int has_weapon_decls;                 /* carries weapon or weaponComponentFromEntity inspector decls */
     const char *registries;               /* the product block's "registries" object (JSON), or NULL */

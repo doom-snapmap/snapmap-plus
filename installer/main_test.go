@@ -12,5 +12,8 @@ func TestMain(m *testing.M) {
 	confirmationInput = func() io.ReadCloser { return nil }
 	// No test reaches GitHub: an unmocked release lookup goes to a closed loopback port.
 	os.Setenv(apiBaseEnv, "http://127.0.0.1:1")
+	// No test changes the player's snapmapplus:// registration; registry tests use a scratch key.
+	registerURLHandler = func(string) error { return nil }
+	unregisterURLHandler = func(func(string) bool) error { return nil }
 	os.Exit(m.Run())
 }

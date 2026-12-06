@@ -163,6 +163,9 @@ char *sh_ms_title_segment(const char *title);
  * folder name under mods\, else 0 with the plain cause. Any thread; takes the store lock. */
 int  sh_ms_install_to_root(const char *folder, const sh_mb_resolver *resolver, char **name_out,
                            sh_ms_install_stats *stats, sh_mb_bundle *bundle_out, char **cause);
+/* The same, the folder named mods\<sh_ms_title_segment(title)> (" (2)" when taken) instead of after `folder`. */
+int  sh_ms_install_to_root_as(const char *folder, const char *title, const sh_mb_resolver *resolver, char **name_out,
+                              sh_ms_install_stats *stats, sh_mb_bundle *bundle_out, char **cause);
 
 typedef struct sh_ms_verify_stats {
     unsigned files, bytes_mb, entries;

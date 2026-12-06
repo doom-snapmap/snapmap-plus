@@ -53,6 +53,10 @@
 #include "modpublished.h"
 #include "modlobby.h"
 #include "modpublish.h"
+#include "modworkshop.h"
+#include "modclaim.h"
+#include "modui.h"
+#include "modnet.h"
 #include "budget_table.h"
 #include "map_render.h"
 #include "settings_tab.h"
@@ -142,6 +146,41 @@ static int boot_stock_exists(void *context, const char *request)
 }
 
 /* A pinned row's composition on disk with every unit present (modmanifest.h sh_modmanifest_set_whole). */
+/* Where a Workshop swap may happen now: never in Play, a lobby or a match; "ready" while the editor shows a map;
+ * in the menus at once (modworkshop.h sh_ws_poll). Main thread. */
+static int boot_ws_safe_point(void)
+{
+    int shows;
+    if (sh_modlobby_in_lobby()) return SH_WS_SAFE_NEVER;
+    if (sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY || sh_modscope_game_busy()) return SH_WS_SAFE_NEVER;
+    shows = sh_modscope_editor_shows_map();
+    if (shows < 0) return SH_WS_SAFE_NEVER;
+    return shows ? SH_WS_SAFE_EDITOR : SH_WS_SAFE_MENU;
+}
+
+/* The publishing key as the Workshop's signer (made now when there is none, as a publish makes it). */
+static int boot_ws_signer(modnet_signer *out, char **why)
+{
+    int made = 0;
+    return modclaim_signer(out, &made, why);
+}
+
+/* The Workshop's folders as the serving index's third area. */
+static size_t boot_ws_source(sh_modserve_workshop_fn fn, void *context)
+{
+    return sh_ws_each_active((sh_ws_folder_fn)fn, context);
+}
+
+/* A subscription the mods folder serves instead (your own copy, or Edit this mod here). */
+static int boot_ws_shadow(const char *id) { return sh_modserve_salt_area(id) == SH_MODSERVE_AREA_MODS; }
+
+/* Every map load: the content cache's step, then the Workshop's renames (one notice). */
+static void boot_on_load(const struct sh_modmanifest_list *rows, char *const *placed, size_t count)
+{
+    sh_cache_on_load(rows, placed, count);
+    (void)sh_ws_map_loaded(rows, (const char *const *)placed, count);
+}
+
 static int boot_composition_whole(const char *build)
 {
     int complete = 0;
@@ -353,6 +392,25 @@ static void install_features(const sig_result *results, size_t db)
     /* A new serving table may change a module's shipped navigation. */
     sh_modserve_set_index_listener(sh_nav_bake_invalidate_sources);
     sh_editor_settings_prepare();
+    /* The Workshop (modworkshop.h): with no network, a harmless staged release is promoted and each active release's
+     * folder is relinked from the cache, then the serving index reads mods\ and workshop\ (mods\ first). */
+    {
+        sh_mb_resolver ws_r;
+        memset(&ws_r, 0, sizeof ws_r);
+        ws_r.stock = boot_stock_exists;
+        sh_cache_set_store_root(sh_ms_root);
+        sh_ws_set_product_version(modnet_version());
+        sh_ws_set_resolver(&ws_r);
+        sh_ws_set_safe_point(boot_ws_safe_point);
+        sh_ws_set_signer(boot_ws_signer);
+        sh_ws_set_rescan(sh_modui_refresh_now);
+        sh_ws_set_shadow(boot_ws_shadow);
+        sh_modui_set_workshop(sh_ws_ui);
+        sh_modpublish_set_published_listener(sh_ws_note_published);
+        sh_modserve_set_workshop_source(boot_ws_source);
+        sh_cache_set_held_releases(sh_ws_held);
+        (void)sh_ws_boot();
+    }
     (void)sh_modserve_index_boot();
     /* Folders not built yet are built off this thread as a rescan builds
      * them, then indexed, once this install has released the store
@@ -368,10 +426,12 @@ static void install_features(const sig_result *results, size_t db)
         sh_cache_set_library(sh_prefab_mods_kept);
         sh_cache_set_resolver(&boot_r);
         sh_cache_set_rescan(sh_modserve_index_rescan);
-        sh_modmanifest_set_content(sh_cache_on_load);
+        sh_modmanifest_set_content(boot_on_load);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
         sh_cache_sweep_async();
+        /* after the boot scan: heads, downloads and the account's list on the background lane */
+        (void)sh_ws_sync_start();
     }
     /* What a map uses of Snapmap+ itself flags it at every save (map_uses.h). */
     sh_modmanifest_set_uses(sh_map_uses);

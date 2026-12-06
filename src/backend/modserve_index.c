@@ -1282,6 +1282,7 @@ typedef struct ms_scan_item {
     const char *place;       /* its area (SH_MODSERVE_CONTENT for compositions; index arena), NULL at the root */
     int kind;                /* MS_SCAN_FOLDER: list it; MS_SCAN_CHILD: a folder found in a listing */
     int top;                 /* a child of the store root itself */
+    int workshop;            /* a Workshop release folder (absolute `rel`) */
 } ms_scan_item;
 #define MS_SCAN_FOLDER 0
 #define MS_SCAN_CHILD  1
@@ -1301,8 +1302,21 @@ static int ms_scan_push(ms_scan_list *l, char *dir, char *rel, const char *place
     l->d[l->n].place = place;
     l->d[l->n].kind = kind;
     l->d[l->n].top = top;
+    l->d[l->n].workshop = 0;
     l->n++;
     return 1;
+}
+
+static sh_modserve_workshop_source g_workshop_source;
+void sh_modserve_set_workshop_source(sh_modserve_workshop_source source) { g_workshop_source = source; }
+
+static void ms_workshop_push(void *context, const char *id, const char *folder)
+{
+    ms_scan_list *l = (ms_scan_list *)context;
+    char *dir = folder ? _strdup(folder) : NULL, *rel = folder ? _strdup(folder) : NULL;
+    (void)id;
+    if (!dir || !rel) { free(dir); free(rel); return; }
+    if (ms_scan_push(l, dir, rel, NULL, MS_SCAN_CHILD, 0)) l->d[l->n - 1].workshop = 1;
 }
 
 /* Push every child folder of `at` as MS_SCAN_CHILD items, last first, so they
@@ -1362,6 +1376,7 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     }
     /* The top-level mods\maps\ folder is never read. */
     if (at->top && !_stricmp(leaf, SH_MODSERVE_RETIRED_PLACES)) return;
+    if (at->workshop) goto bundle;   /* a release folder: built where it was made, read as it is */
     probe = sh_textf("%s\\mod.json", at->dir);
     is_mod = probe && ms_file_size(probe) >= 0;
     free(probe);
@@ -1385,6 +1400,7 @@ bundle:
     b->dir = ms_strdup(x, at->dir);
     b->folder = ms_strdup(x, at->rel);
     b->place = at->place;
+    b->workshop = at->workshop;
     b->first_file = x->nfiles;
     b->view = virtual_row ? &view : NULL;
     if (!b->dir || !b->folder) { ms_fail(b, "out of memory"); }
@@ -1436,6 +1452,16 @@ void ms_scan_folder(ms_index *x, const char *top)
         free(served.dir);
         free(served.rel);
     }
+    /* The Workshop's release folders (modworkshop.h): one per subscribed mod, beside the store's own folders. */
+    if (g_workshop_source) {
+        size_t first = stack.n, a, z;
+        (void)g_workshop_source(ms_workshop_push, &stack);
+        for (a = first, z = stack.n; z > a + 1; a++, z--) {
+            ms_scan_item t = stack.d[a];
+            stack.d[a] = stack.d[z - 1];
+            stack.d[z - 1] = t;
+        }
+    }
     while (stack.n) {
         ms_scan_item at = stack.d[--stack.n];
         if (at.kind == MS_SCAN_FOLDER) ms_scan_list_folder(&at, &stack);
@@ -1467,6 +1493,15 @@ void ms_one_per_area(ms_index *x)
             int first;
             if (k == i || !o->admitted || strcmp(o->id, b->id) || !ms_same_area(o, b)) continue;
             if (b->place && !strcmp(b->place, SH_MODSERVE_CONTENT)) break;   /* compositions: one per map row */
+            if (b->workshop != o->workshop) {
+                /* mods\ before the Workshop: the player's own folder of the salt serves; the release waits */
+                if (!b->workshop) continue;
+                ms_fail(b, "your folder %s of this mod serves instead of its Workshop release", o->folder);
+                b->admitted = 0;
+                b->file_count = 0;
+                ms_log("workshop release '%s' shadowed: %s", b->folder, b->cause);
+                break;
+            }
             first = o->installed_at != b->installed_at ? o->installed_at < b->installed_at : _stricmp(o->folder, b->folder) < 0;
             if (!first) continue;
             ms_fail(b, "it is a copy of your folder %s; Refresh in the Mods tab makes it a new mod",

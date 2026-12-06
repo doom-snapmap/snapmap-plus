@@ -1015,6 +1015,27 @@ int sh_modserve_salt_installed(const char *salt)
     return 0;
 }
 
+int sh_modserve_salt_area(const char *salt)
+{
+    const ms_index *x = g_index;
+    int i, area = 0;
+    if (!x || !salt || !salt[0]) return 0;
+    for (i = 0; i < x->nbundles; ++i) {
+        const ms_bundle *b = &x->bundles[i];
+        if (b->place || !b->admitted || !b->id || _stricmp(b->id, salt)) continue;
+        if (!b->workshop) return SH_MODSERVE_AREA_MODS;
+        area = SH_MODSERVE_AREA_WORKSHOP;
+    }
+    return area;
+}
+
+char *sh_modserve_ref_dir(const sh_modserve_bundle_ref *ref, const char *mods_root)
+{
+    if (!ref || !ref->folder || !ref->folder[0]) return NULL;
+    if (ref->workshop) return _strdup(ref->folder);
+    return mods_root ? sh_textf("%s\\%s", mods_root, ref->folder) : NULL;
+}
+
 int sh_modserve_bundle_state(const char *bundle_hash, char **cause)
 {
     const ms_index *x = g_index;
@@ -1191,6 +1212,7 @@ static int ms_ref_fill(const ms_bundle *b, sh_modserve_bundle_ref *out)
     out->folder = _strdup(b->folder ? b->folder : "");
     out->place = _strdup(b->place ? b->place : "");
     out->size = (unsigned long long)b->total;
+    out->workshop = b->workshop;
     if (out->name && out->folder && out->place) return 1;
     sh_modserve_bundle_ref_free(out);
     return 0;

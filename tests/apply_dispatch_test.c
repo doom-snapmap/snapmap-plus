@@ -8,6 +8,11 @@
 /* The published-map gates poll from the same frame; tested in modpublished_test. */
 void sh_modpublished_poll(void) {}
 void sh_modpublish_poll(void) {}
+/* The Workshop's swap and notices poll from the same frame; tested in modworkshop_test. */
+int sh_ws_poll(void) { return 0; }
+char *sh_ws_take_notices(void) { return NULL; }
+void sh_modpublished_notice(const char *text) { (void)text; }
+int sh_modscope_game_busy(void) { return 0; }
 void sh_modlobby_poll(void) {}
 void sh_script_game_cvar_recover_poll(void) {}
 void sh_rawmap_poll_main(void) {}

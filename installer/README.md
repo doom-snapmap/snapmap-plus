@@ -18,6 +18,7 @@ The runtime uses only Go's standard library.
 | `legacy.go`, `legacyinstall.go`, `userdata.go` | The original SnapHak, the 2018 build's release, and player data. |
 | `selfinstall*.go`, `selfupdate*.go`, `webview2.go` | Installer copies, self-updates and WebView2 runtime setup. |
 | `changelog*.go` | Release-note retrieval and terminal rendering. |
+| `subscribe*.go` | The `snapmapplus://` link handler: registration, the `url` command and the mods record write. |
 | `*_test.go`, `testdata/` | Installer and rendering regressions. |
 | `sim/` | The simulation harness: `run.ps1` and its helper (never shipped). |
 | `build.ps1`, `versioninfo.json`, `snapmap-plus.manifest` | Windows build metadata. |
@@ -55,6 +56,7 @@ snapmap-plus changelog [<version>|latest|all]
 snapmap-plus status
 snapmap-plus version
 snapmap-plus set-token <token>
+snapmap-plus url "snapmapplus://subscribe/<id>"
 snapmap-plus help
 ```
 
@@ -79,7 +81,7 @@ that DOOM folder unless `--release` names it; they say so and change nothing.
 Every Releases API request has a 30-second limit and a download a 15-minute one.
 A stale installer
 refreshes itself before it touches the game: at start, every run except
-`version`, `help`, `set-token`, `uninstall`, an offline `--local` run and
+`version`, `help`, `set-token`, `url`, `uninstall`, an offline `--local` run and
 `--no-self` resolves the release, replaces `snapmap-plus.exe` when the release
 is a newer version (never an older one, `--release` included), and starts the new image with the same arguments, so the mod
 work is always done by the current installer. `update` still refreshes the
@@ -116,6 +118,39 @@ variable. The Go suite runs install, update, self-update and uninstall against s
 mock, including corrupt, mismatched and interrupted downloads, and
 [the simulation harness](#simulation-harness) runs the real executables against one.
 
+## Website Subscribe links
+
+Install and update register the `snapmapplus://` scheme for the current user
+(`HKCU\Software\Classes\snapmapplus`, no administrator needed), whose open
+command is `"<data folder>\snapmap-plus.exe" url "%1"`. Registration repeats on
+every install and a failure is only a warning. Uninstall removes the key only
+while its command still runs a `snapmap-plus.exe` from the data folder (or the
+running one), so another program's registration is left alone.
+
+`snapmap-plus url "<link>"` accepts exactly `snapmapplus://subscribe/<id>`,
+with one optional trailing `/`, where `<id>` is a lowercase letter and seven
+lowercase letters or digits. Any other link is refused with a sentence and a
+non-zero exit, before any network request or dialog. A valid link then:
+
+1. Reads the store address: `SNAPMAP_PLUS_STORE` when set (tests and a local
+   Worker), else the `mods.store` setting in `config.json`, else
+   `https://api.snapmapplus.com`. Only https, or http to `127.0.0.1` or
+   `localhost`, is used.
+2. Asks `GET <store>/workshop/mods/<id>` (10-second limit, no redirects). A 404,
+   or a state other than `listed` or `unlisted`, is "This mod is not on the
+   Workshop."; a 451 or the `removed` state is "This mod was removed from the
+   Workshop."; any other failure is a sentence. None of these writes anything.
+3. Shows a Windows Yes/No dialog naming the mod (control characters removed, at
+   most 100 characters). Only **Yes** continues.
+4. Under the mods folder's named lock (the one `src/common/store_lock.h`
+   describes), sets `subscriptions.<id>` in `mods\snapmap-plus.json` to
+   `"state":"subscribed"`, `"changed_at"` (Unix milliseconds) and `"name"`,
+   adds `"updates":"auto"` when absent, and keeps the entry's other fields and
+   every other section unchanged. An entry already subscribed is not rewritten.
+   A record that is not a JSON object is refused and left as it is. The new record
+   is written beside the old one, flushed and moved over it in one step.
+
+Snapmap+ fetches the mod the next time DOOM starts, or at once when it is running.
 ## Output
 
 Everything the installer prints goes through `out.go`. Each phase (detecting DOOM,

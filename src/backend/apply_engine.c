@@ -16,6 +16,7 @@
 #include "modlobby.h"
 #include "modpublish.h"
 #include "modscope.h"
+#include "modworkshop.h"
 #include "typeinfo.h"
 #include "ui_bridge.h"
 #include "iface_engine.h"
@@ -3313,6 +3314,17 @@ void sh_apply_prefab_poll_play(void)
     sh_script_game_cvar_recover_poll();   /* once: cvars a script left in the saved settings by a quit or crash mid-map */
     sh_modlobby_poll();     /* a modded map's lobby: the host's line of who is still getting its content */
     sh_modpublish_poll();   /* held publishes, their uploads and claims */
+    /* the Workshop: a finished sync's releases swap at a safe point; its notices once the dialogs are idle */
+    (void)sh_ws_poll();
+    if (sh_modscope_game_busy() == 0) {
+        char *notes = sh_ws_take_notices(), *line, *next;
+        for (line = notes; line && *line; line = next) {
+            next = strchr(line, '\n');
+            if (next) *next++ = 0;
+            sh_modpublished_notice(line);
+        }
+        free(notes);
+    }
     sh_rawmap_poll_main();  /* a rawmap save's "share the .zip" toast and console line */
     /* Mods: an uninstalled mod the open map needs again (Ctrl+Z, a load, a
      * save): the owed refresh and its toast, and the undo watch. */

@@ -1204,6 +1204,66 @@ int main(int argc, char **argv)
         }
         free(doc);
         free(run_doc(SH_MODS_ACT_UNINSTALL, "zipped"));
+        /* mod.json at the ZIP's root (a Workshop download): the folder is named from its "name", never from the
+         * temporary folder it was unpacked into */
+        {
+            static const char *const rnames[] = { "mod.json", "entities/rooted.decl" };
+            static const char *const rtexts[] = { "{\"name\":\"Rooted: Demons?\",\"author\":\"tester\"}",
+                                                  "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\trooted = 1;\r\n}\r\n" };
+            char probe[MAX_PATH * 2];
+            _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\authoring\\rooted.zip", tmp);
+            CHECK(put_zip(zip, rnames, rtexts, 2));
+            doc = run_doc(SH_MODS_ACT_INSTALL, zip);
+            CHECK(has(doc, "\"ok\":true") && !has(doc, "snapmap-plus-zip-"));
+            free(doc);
+            free(run_doc(SH_MODS_ACT_APPLY, NULL));
+            _snprintf_s(probe, sizeof probe, _TRUNCATE, "%s\\Rooted Demons\\mod.json", g_root);
+            CHECK(GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES);
+            doc = list_doc();
+            CHECK(!has(doc, "snapmap-plus-zip-"));
+            free(doc);
+            free(run_doc(SH_MODS_ACT_UNINSTALL, "Rooted Demons"));
+        }
+        /* reserved Windows device name, path traversal, and punctuation-only name at ZIP root */
+        {
+            static const char *const cnames[] = { "mod.json", "entities/dev.decl" };
+            static const char *const ctexts[] = { "{\"name\":\"CON\",\"author\":\"tester\"}",
+                                                  "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tdev = 1;\r\n}\r\n" };
+            static const char *const ttexts[] = { "{\"name\":\"../../evil/mod..\",\"author\":\"tester\"}",
+                                                  "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tdev = 2;\r\n}\r\n" };
+            static const char *const etexts[] = { "{\"name\":\"...\",\"author\":\"tester\"}",
+                                                  "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n\tdev = 3;\r\n}\r\n" };
+            char probe[MAX_PATH * 2];
+            _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\authoring\\con_mod.zip", tmp);
+            CHECK(put_zip(zip, cnames, ctexts, 2));
+            doc = run_doc(SH_MODS_ACT_INSTALL, zip);
+            CHECK(has(doc, "\"ok\":true") && !has(doc, "snapmap-plus-zip-"));
+            free(doc);
+            free(run_doc(SH_MODS_ACT_APPLY, NULL));
+            _snprintf_s(probe, sizeof probe, _TRUNCATE, "%s\\CON_\\mod.json", g_root);
+            CHECK(GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES);
+            free(run_doc(SH_MODS_ACT_UNINSTALL, "CON_"));
+
+            _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\authoring\\trav_mod.zip", tmp);
+            CHECK(put_zip(zip, cnames, ttexts, 2));
+            doc = run_doc(SH_MODS_ACT_INSTALL, zip);
+            CHECK(has(doc, "\"ok\":true") && !has(doc, "snapmap-plus-zip-"));
+            free(doc);
+            free(run_doc(SH_MODS_ACT_APPLY, NULL));
+            _snprintf_s(probe, sizeof probe, _TRUNCATE, "%s\\evil mod\\mod.json", g_root);
+            CHECK(GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES);
+            free(run_doc(SH_MODS_ACT_UNINSTALL, "evil mod"));
+
+            _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\authoring\\FallbackPack.zip", tmp);
+            CHECK(put_zip(zip, cnames, etexts, 2));
+            doc = run_doc(SH_MODS_ACT_INSTALL, zip);
+            CHECK(has(doc, "\"ok\":true") && !has(doc, "snapmap-plus-zip-"));
+            free(doc);
+            free(run_doc(SH_MODS_ACT_APPLY, NULL));
+            _snprintf_s(probe, sizeof probe, _TRUNCATE, "%s\\FallbackPack\\mod.json", g_root);
+            CHECK(GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES);
+            free(run_doc(SH_MODS_ACT_UNINSTALL, "FallbackPack"));
+        }
         _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\authoring\\empty.zip", tmp);
         CHECK(put_zip(zip, names + 2, texts + 2, 1));
         doc = run_doc(SH_MODS_ACT_INSTALL, zip);

@@ -775,6 +775,17 @@ offer answered.
 | `publishingKey` | Settings modal's Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
 | `newMod` | `arg` is a display name: routed by `mods_message.h` (`SH_MODS_ACT_NEW_MOD`), not sent by the Mods tab UI (`sh_mods new "<name>"` provides this from the console). |
+| `workshop` | The Workshop window's changes (`mods_workshop.js`, `modworkshop.c` `sh_ws_ui`), `arg` `"<verb>	<fields>"`: `subscribe	<id>	<name>`, `unsubscribe	<id>`, `update	<id>`, `rollback	<id>`, `ask	<id>	<1|0>`, `copy	<id>` (Make my own copy), `edit	<id>` (Edit this mod here, the author's own), `publish	<key>	<label>	<notes>` (Publish to the Workshop / Publish update). Off the game's thread; one that changes what serves finishes with Refresh's game part (`apply`). |
+| `workshopRead` | The window's reads, answered with no fresh document: `list` (`{linked, notices, subs, published, owned}`: each subscription's release, state word and one sentence; the published maps that use an older release than the one available; the mods this computer published), `browse	<words>	<cursor>` (`{browse}`, the store's page), `linkStart` (`{code, interval}`; the device code stays in the backend), `linkPoll` (`{pending}` or `{linked}`), `impact	<id>` and `unsubscribePreview	<id>` (`{id, name, maps: [{map, removed, objects}]}`). |
+| `workshopMap` | `keep	<id>`, on the game's thread: the open map's row of the mod is pinned to the release it uses now (Keep the open map on release N, the breaking-release choice). |
+
+The Workshop window (the head's Workshop button) keeps one request outstanding at a time and has three pages:
+Subscribed (one row per subscription with its sentence and Update now, Roll back, Ask before updating, Make my own
+copy, Edit this mod here, Unsubscribe; a breaking release's See the list opens its impact with Update, Keep the open
+map on release N and Roll back; Unsubscribe lists the maps that place the mod first; the published maps that use an
+older release, with Republish), Workshop (search and Subscribe) and This PC (Link this PC: the code, then a poll at
+the store's interval until the browser finished). The details pane of a ready mod has Publish to the Workshop, or
+Publish update once this computer published it; a missing mod of the open map offers Get <name> from the Workshop.
 
 An action the host does not know is answered "Unknown mods action."; an action number the
 backend does not know is answered "Unknown action.". `modsScripts {salt}` is not an action: it never

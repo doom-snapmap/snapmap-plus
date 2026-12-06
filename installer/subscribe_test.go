@@ -1,0 +1,378 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestParseSubscribeURL(t *testing.T) {
+	valid := map[string]string{
+		"snapmapplus://subscribe/abcdefgh":  "abcdefgh",
+		"snapmapplus://subscribe/a1234567/": "a1234567",
+		"snapmapplus://subscribe/z0z0z0z0":  "z0z0z0z0",
+	}
+	for in, want := range valid {
+		if got, err := parseSubscribeURL(in); err != nil || got != want {
+			t.Errorf("parseSubscribeURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	invalid := []string{
+		"",
+		"snapmapplus://subscribe/",
+		"snapmapplus://subscribe//",
+		"https://subscribe/abcdefgh",
+		"snapmap://subscribe/abcdefgh",
+		"SNAPMAPPLUS://subscribe/abcdefgh",
+		"snapmapplus:subscribe/abcdefgh",
+		"snapmapplus:/subscribe/abcdefgh",
+		"snapmapplus:///subscribe/abcdefgh",
+		"snapmapplus://Subscribe/abcdefgh",
+		"snapmapplus://unsubscribe/abcdefgh",
+		"snapmapplus://install/abcdefgh",
+		"snapmapplus://subscribe/x",
+		"snapmapplus://subscribe/abc",
+		"snapmapplus://subscribe/abcdefg",
+		"snapmapplus://subscribe/abcdefghi",
+		"snapmapplus://subscribe/1bcdefgh",
+		"snapmapplus://subscribe/Abcdefgh",
+		"snapmapplus://subscribe/abcdEfgh",
+		"snapmapplus://subscribe/abcdefgh?a=b",
+		"snapmapplus://subscribe/abcdefgh/?a=b",
+		"snapmapplus://subscribe/abcdefgh#x",
+		"snapmapplus://subscribe/%61bcdefgh",
+		"snapmapplus://subscribe/abcdefg%68",
+		"snapmapplus://subscribe/../x",
+		"snapmapplus://subscribe/../abcdefgh",
+		"snapmapplus://subscribe/abcdefgh/..",
+		"snapmapplus://subscribe/abcdefgh/extra",
+		"snapmapplus://subscribe/abcdefgh//",
+		"snapmapplus://subscribe/abcd-fgh",
+		"snapmapplus://subscribe/abcd_fgh",
+		"snapmapplus://subscribe/abcd.fgh",
+		" snapmapplus://subscribe/abcdefgh",
+		"snapmapplus://subscribe/abcdefgh ",
+		"snapmapplus://subscribe/abcd efg",
+		"snapmapplus://subscribe/abcdefgh\n",
+		"snapmapplus://subscribe/abcdefgh\x00",
+		"snapmapplus://subscribe/abcd\u00e9fgh",
+		"snapmapplus://subscribe/abcdefg\u0131",
+		"snapmapplus://subscribe/\uff41bcdefgh",
+		"snapmapplus://user@subscribe/abcdefgh",
+		"snapmapplus://subscribe:80/abcdefgh",
+		"snapmapplus://subscribe/abcdefgh/" + strings.Repeat("a", 40),
+		strings.Repeat("snapmapplus://subscribe/abcdefgh", 3),
+	}
+	for _, in := range invalid {
+		if got, err := parseSubscribeURL(in); err == nil {
+			t.Errorf("parseSubscribeURL(%q) accepted %q", in, got)
+		}
+	}
+}
+
+func TestShownModNameStripsControlsAndTruncates(t *testing.T) {
+	if got := shownModName("Big\x00 \x1b[31mGun\u202e\n", "abcdefgh"); got != "Big [31mGun" {
+		t.Fatalf("got %q", got)
+	}
+	long := strings.Repeat("\u00e9", 150)
+	if got := shownModName(long, "abcdefgh"); len([]rune(got)) != 100 {
+		t.Fatalf("kept %d runes", len([]rune(got)))
+	}
+	if got := shownModName("\x01\x02 ", "abcdefgh"); got != "abcdefgh" {
+		t.Fatalf("empty name fell back to %q", got)
+	}
+}
+
+func decodeRecord(t *testing.T, data []byte) map[string]json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("record is not an object: %v\n%s", err, data)
+	}
+	return m
+}
+
+func subscriptionEntry(t *testing.T, data []byte, id string) map[string]any {
+	t.Helper()
+	var subs map[string]map[string]any
+	if err := json.Unmarshal(decodeRecord(t, data)["subscriptions"], &subs); err != nil {
+		t.Fatalf("subscriptions: %v\n%s", err, data)
+	}
+	return subs[id]
+}
+
+func TestMergeSubscriptionIntoAbsentRecord(t *testing.T) {
+	out, changed, err := mergeSubscription([]byte(`{"format":1}`), "abcdefgh", "Big & <Gun>", 1700000000123)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	want := `{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","changed_at":1700000000123,"name":"Big & <Gun>","updates":"auto"}}}`
+	if string(out) != want {
+		t.Fatalf("got  %s\nwant %s", out, want)
+	}
+}
+
+func TestMergeSubscriptionKeepsOtherSectionsAndFields(t *testing.T) {
+	in := `{"format":1,"claims":{"a1234567":{"x":[1, 2.50, "\u00e9"]}},"links":{},` +
+		`"subscriptions":{"zzzzzzzz":{"state":"subscribed","name":"Other"},` +
+		`"abcdefgh":{"state":"unsubscribed","active":"v3","previous":"v2","staged":{"v":"v4"},"updates":"manual","paused":true}},` +
+		`"my-note":3}`
+	out, changed, err := mergeSubscription([]byte(in), "abcdefgh", "Gun", 42)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	rec := decodeRecord(t, out)
+	if string(rec["claims"]) != `{"a1234567":{"x":[1, 2.50, "\u00e9"]}}` || string(rec["links"]) != `{}` ||
+		string(rec["my-note"]) != `3` || string(rec["format"]) != `1` {
+		t.Fatalf("other sections changed: %s", out)
+	}
+	if !strings.HasPrefix(string(out), `{"format":1,"claims":`) || !strings.HasSuffix(string(out), `,"my-note":3}`) {
+		t.Fatalf("section order changed: %s", out)
+	}
+	if !strings.Contains(string(out), `"zzzzzzzz":{"state":"subscribed","name":"Other"}`) {
+		t.Fatalf("another subscription changed: %s", out)
+	}
+	e := subscriptionEntry(t, out, "abcdefgh")
+	if e["state"] != "subscribed" || e["changed_at"] != float64(42) || e["name"] != "Gun" ||
+		e["active"] != "v3" || e["previous"] != "v2" || e["updates"] != "manual" || e["paused"] != true || e["staged"] == nil {
+		t.Fatalf("entry = %#v", e)
+	}
+}
+
+func TestMergeSubscriptionAddsFormatAndSection(t *testing.T) {
+	out, changed, err := mergeSubscription([]byte(`{"claims":{}}`), "abcdefgh", "Gun", 1)
+	if err != nil || !changed || !strings.HasPrefix(string(out), `{"format":1,"claims":{},"subscriptions":`) {
+		t.Fatalf("got %s changed=%v err=%v", out, changed, err)
+	}
+}
+
+func TestMergeSubscriptionAlreadySubscribedIsUnchanged(t *testing.T) {
+	in := []byte(`{"format":1,"subscriptions":{"abcdefgh":{"state":"subscribed","changed_at":5,"name":"Old"}}}`)
+	out, changed, err := mergeSubscription(in, "abcdefgh", "New", 9)
+	if err != nil || changed || string(out) != string(in) {
+		t.Fatalf("got %s changed=%v err=%v", out, changed, err)
+	}
+}
+
+func TestMergeSubscriptionRefusesUnreadableRecords(t *testing.T) {
+	for _, in := range []string{
+		``, `[]`, `"text"`, `3`, `null`, `{"format":1`, `not json`, `{"a":1}{"b":2}`,
+		`{"format":1,"format":1}`,
+		`{"format":1,"subscriptions":[]}`,
+		`{"format":1,"subscriptions":{"abcdefgh":"subscribed"}}`,
+	} {
+		if out, _, err := mergeSubscription([]byte(in), "abcdefgh", "Gun", 1); err == nil {
+			t.Errorf("accepted %q -> %s", in, out)
+		}
+	}
+}
+
+func TestRecordSubscriptionWritesAndRefuses(t *testing.T) {
+	mods := filepath.Join(t.TempDir(), "mods")
+	written, err := recordSubscription(mods, "abcdefgh", "Gun", 7)
+	if err != nil || !written {
+		t.Fatalf("written=%v err=%v", written, err)
+	}
+	path := filepath.Join(mods, modsRecordFile)
+	if e := subscriptionEntry(t, []byte(readF(t, path)), "abcdefgh"); e["state"] != "subscribed" {
+		t.Fatalf("entry = %#v", e)
+	}
+	before, _ := os.Stat(path)
+	if written, err = recordSubscription(mods, "abcdefgh", "Gun", 8); err != nil || written {
+		t.Fatalf("second subscribe rewrote: written=%v err=%v", written, err)
+	}
+	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("record was rewritten")
+	}
+	writeF(t, path, `["not", "an", "object"]`)
+	if _, err := recordSubscription(mods, "abcdefgh", "Gun", 9); err == nil || !strings.Contains(err.Error(), "left as it is") {
+		t.Fatalf("err = %v", err)
+	}
+	if readF(t, path) != `["not", "an", "object"]` {
+		t.Fatal("an unreadable record was overwritten")
+	}
+	entries, _ := os.ReadDir(mods)
+	if len(entries) != 1 {
+		t.Fatalf("temporary files left behind: %v", entries)
+	}
+}
+
+func TestStoreBase(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("LOCALAPPDATA", data)
+	t.Setenv(storeEnv, "")
+	if got, err := storeBase(); err != nil || got != defaultStoreBase {
+		t.Fatalf("default = %q, %v", got, err)
+	}
+	writeF(t, filepath.Join(data, "snapmap-plus", "config.json"), `{"schema_version":1,"settings":{"mods.store":"https://store.example/base/"}}`)
+	if got, err := storeBase(); err != nil || got != "https://store.example/base" {
+		t.Fatalf("configured = %q, %v", got, err)
+	}
+	for base, ok := range map[string]bool{
+		"http://127.0.0.1:8787":       true,
+		"http://localhost:8787/":      true,
+		"https://api.snapmapplus.com": true,
+		"http://store.example":        false,
+		"http://127.0.0.2":            false,
+		"ftp://127.0.0.1":             false,
+		"https://user@store.example":  false,
+		"https://store.example/?a=b":  false,
+		"https://store.example/#x":    false,
+		"store.example":               false,
+		"file:///C:/store":            false,
+	} {
+		t.Setenv(storeEnv, base)
+		if _, err := storeBase(); (err == nil) != ok {
+			t.Errorf("storeBase(%q) err = %v", base, err)
+		}
+	}
+}
+
+// workshopStub serves GET /workshop/mods/<id> with one fixed answer and counts the requests.
+func workshopStub(t *testing.T, status int, body string) (*httptest.Server, *int32) {
+	t.Helper()
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		if r.Method != http.MethodGet || r.URL.Path != "/workshop/mods/abcdefgh" ||
+			r.Header.Get("User-Agent") != "snapmap-plus-installer/"+version {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+// subscribeScene points the data folder, the store and the dialog at test doubles.
+func subscribeScene(t *testing.T, status int, body string, answer bool) (record string, hits *int32, asked *[]string) {
+	t.Helper()
+	data := t.TempDir()
+	t.Setenv("LOCALAPPDATA", data)
+	srv, hits := workshopStub(t, status, body)
+	t.Setenv(storeEnv, srv.URL)
+	var questions []string
+	saved := confirmSubscribe
+	confirmSubscribe = func(text string) bool { questions = append(questions, text); return answer }
+	t.Cleanup(func() { confirmSubscribe = saved })
+	return filepath.Join(data, "snapmap-plus", "mods", modsRecordFile), hits, &questions
+}
+
+func TestSubscribeLinkYesWritesTheSubscription(t *testing.T) {
+	record, hits, asked := subscribeScene(t, 200, `{"id":"abcdefgh","name":"Big\u0007 Gun","state":"listed"}`, true)
+	if err := runCommand("url", []string{"snapmapplus://subscribe/abcdefgh/"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if *hits != 1 || len(*asked) != 1 {
+		t.Fatalf("hits=%d asked=%v", *hits, *asked)
+	}
+	want := "Subscribe to Big Gun on this computer?\n\nSnapmap+ gets it the next time DOOM starts, or now if it is running."
+	if (*asked)[0] != want {
+		t.Fatalf("dialog text %q", (*asked)[0])
+	}
+	e := subscriptionEntry(t, []byte(readF(t, record)), "abcdefgh")
+	if e["state"] != "subscribed" || e["name"] != "Big Gun" || e["updates"] != "auto" || e["changed_at"] == nil {
+		t.Fatalf("entry = %#v", e)
+	}
+}
+
+func TestSubscribeLinkUnlistedIsAllowed(t *testing.T) {
+	record, _, _ := subscribeScene(t, 200, `{"name":"Hidden","state":"unlisted"}`, true)
+	if err := subscribeFromLink("snapmapplus://subscribe/abcdefgh"); err != nil || !exists(record) {
+		t.Fatalf("err=%v written=%v", err, exists(record))
+	}
+}
+
+func TestSubscribeLinkNoWritesNothing(t *testing.T) {
+	record, _, asked := subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, false)
+	if err := subscribeFromLink("snapmapplus://subscribe/abcdefgh"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*asked) != 1 || exists(record) || exists(filepath.Dir(record)) {
+		t.Fatal("declining still wrote")
+	}
+}
+
+func TestSubscribeLinkRefusals(t *testing.T) {
+	for _, c := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"missing", `{"error":"not found"}`, "This mod is not on the Workshop.", 404},
+		{"legal", `{}`, "This mod was removed from the Workshop.", 451},
+		{"removed", `{"name":"Gun","state":"removed"}`, "This mod was removed from the Workshop.", 200},
+		{"unpublished", `{"name":"Gun","state":"unpublished"}`, "This mod is not on the Workshop.", 200},
+		{"server", `oops`, "HTTP 500", 500},
+		{"redirect", ``, "HTTP 302", 302},
+		{"garbled", `{"state":"listed"}`, "could not be read", 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			record, hits, asked := subscribeScene(t, c.status, c.body, true)
+			err := subscribeFromLink("snapmapplus://subscribe/abcdefgh")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+			if *hits != 1 || len(*asked) != 0 || exists(record) {
+				t.Fatalf("hits=%d asked=%v written=%v", *hits, *asked, exists(record))
+			}
+		})
+	}
+}
+
+func TestSubscribeLinkRejectsBadLinksOffline(t *testing.T) {
+	record, hits, asked := subscribeScene(t, 200, `{"name":"Gun","state":"listed"}`, true)
+	for _, args := range [][]string{
+		{"snapmapplus://subscribe/abcdefgh?x=1"},
+		{"snapmapplus://other/abcdefgh"},
+		{},
+		{"snapmapplus://subscribe/abcdefgh", "snapmapplus://subscribe/abcdefgh"},
+	} {
+		if err := runCommand("url", args, false); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+	if *hits != 0 || len(*asked) != 0 || exists(record) {
+		t.Fatalf("a rejected link reached the network or the dialog: hits=%d asked=%v", *hits, *asked)
+	}
+}
+
+func TestSubscribeLinkNetworkFailure(t *testing.T) {
+	record, _, asked := subscribeScene(t, 200, `{}`, true)
+	t.Setenv(storeEnv, "http://127.0.0.1:1")
+	if err := subscribeFromLink("snapmapplus://subscribe/abcdefgh"); err == nil || !strings.Contains(err.Error(), "could not reach") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*asked) != 0 || exists(record) {
+		t.Fatal("a failed request asked or wrote")
+	}
+}
+
+func TestURLCommandOwnership(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("LOCALAPPDATA", data)
+	ours := filepath.Join(data, "snapmap-plus", "snapmap-plus.exe")
+	if got := urlCommandExe(urlCommandFor(ours)); got != ours {
+		t.Fatalf("urlCommandExe = %q", got)
+	}
+	if !ourURLCommand(urlCommandFor(ours)) {
+		t.Fatal("our own command was not recognized")
+	}
+	if ourURLCommand(`"C:\Other\tool.exe" url "%1"`) || ourURLCommand(``) || ourURLCommand(`"unterminated`) {
+		t.Fatal("another program's command was claimed")
+	}
+	if installedExePath() != "" {
+		t.Fatal("a missing copy was registered")
+	}
+	writeF(t, ours, "exe")
+	if got := installedExePath(); !samePath(got, ours) || !filepath.IsAbs(got) {
+		t.Fatalf("installedExePath = %q", got)
+	}
+}

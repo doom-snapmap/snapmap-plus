@@ -5654,6 +5654,90 @@ static void test_salt_and_root(void)
     CHECK(sh_modserve_index_build(g_root) >= 0);
 }
 
+/* The Workshop's area: its release folders, outside mods\, read after the mods folder. A salt with a folder in mods\
+ * serves from there (your own copy, Edit this mod here); a salt only the Workshop holds serves from its release. */
+static char g_ws_folders[2][MAX_PATH];
+static size_t ws_source(sh_modserve_workshop_fn fn, void *context)
+{
+    fn(context, "kown0000", g_ws_folders[0]);
+    fn(context, "wsonly00", g_ws_folders[1]);
+    return 2;
+}
+
+static void test_workshop_area(void)
+{
+    static const fx_file mine[] = {
+        { SP_THING, "entityDef thing { mine }", -1, "entityDef", "mods/kown0000/thing", NULL, '1' },
+    };
+    static const fx_file release[] = {
+        { SP_THING, "entityDef thing { release }", -1, "entityDef", "mods/kown0000/thing", NULL, '2' },
+    };
+    static const fx_file only[] = {
+        { "generated/decls/entitydef/mods/wsonly00/crate.decl", "entityDef crate { workshop }", -1, "entityDef",
+          "mods/wsonly00/crate", NULL, '3' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], ws[MAX_PATH], path[MAX_PATH], hw[65], *dir, *slash;
+    sh_modserve_bundle_ref ref;
+    sh_modmanifest_row row;
+    printf("-- the Workshop's area: read after mods\\, a folder of the same mod there serves instead\n");
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\wsarea\\mods", top);
+    _snprintf_s(ws, sizeof ws, _TRUNCATE, "%s\\wsarea\\workshop", top);
+    mkdirs(root);
+    mkdirs(ws);
+    g_bundle_name = "Doors Pack";
+    make_bundle(root, "My doors", "kown0000", 'a', NULL, mine, 1, NULL);
+    make_bundle(ws, "kown0000\\r-bbbbbbbbbbbbbbbb", "kown0000", 'b', NULL, release, 1, NULL);
+    g_bundle_name = "Crates";
+    make_bundle(ws, "wsonly00\\r-cccccccccccccccc", "wsonly00", 'c', NULL, only, 1, NULL);
+    g_bundle_name = NULL;
+    _snprintf_s(g_ws_folders[0], sizeof g_ws_folders[0], _TRUNCATE, "%s\\kown0000\\r-bbbbbbbbbbbbbbbb", ws);
+    _snprintf_s(g_ws_folders[1], sizeof g_ws_folders[1], _TRUNCATE, "%s\\wsonly00\\r-cccccccccccccccc", ws);
+    sh_modserve_set_workshop_source(ws_source);
+    sh_modserve_scope_enable(0);
+    log_clear();
+    CHECK(sh_modserve_index_build(root) == 2);
+    CHECK(log_has("your folder My doors of this mod serves instead of its Workshop release"));
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    CHECK(!strcmp(ad_served(SP_THING), "entityDef thing { mine }"));
+    CHECK(!strcmp(ad_served("generated/decls/entitydef/mods/wsonly00/crate.decl"), "entityDef crate { workshop }"));
+    CHECK(sh_modserve_salt_area("kown0000") == SH_MODSERVE_AREA_MODS);
+    CHECK(sh_modserve_salt_area("WSONLY00") == SH_MODSERVE_AREA_WORKSHOP);
+    CHECK(sh_modserve_salt_area("nobody00") == 0);
+    /* a local row of the Workshop's mod resolves to its release folder, by its absolute path */
+    memset(&row, 0, sizeof row);
+    strcpy_s(row.salt, sizeof row.salt, "wsonly00");
+    row.name = (char *)"Crates";
+    strcpy_s(row.build, sizeof row.build, hash64('c', hw));
+    CHECK(sh_modserve_row_build(&row, &ref) && ref.workshop && !ref.place[0] && !strcmp(ref.folder, g_ws_folders[1]));
+    dir = sh_modserve_ref_dir(&ref, root);
+    CHECK(dir && !strcmp(dir, g_ws_folders[1]));
+    free(dir);
+    strcpy_s(row.salt, sizeof row.salt, "kown0000");
+    CHECK(sh_modserve_row_build(&row, &ref) && !ref.workshop && !strcmp(ref.folder, "My doors"));
+    dir = sh_modserve_ref_dir(&ref, root);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\My doors", root);
+    CHECK(dir && !strcmp(dir, path));
+    free(dir);
+    /* the folder in mods\ goes: the Workshop's release serves */
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\My doors", root);
+    remove_tree(path);
+    sh_modserve_scope_enable(0);
+    CHECK(sh_modserve_index_build(root) == 2);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    CHECK(!strcmp(ad_served(SP_THING), "entityDef thing { release }"));
+    CHECK(sh_modserve_salt_area("kown0000") == SH_MODSERVE_AREA_WORKSHOP);
+    sh_modserve_set_workshop_source(NULL);
+    sh_modserve_scope_enable(0);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\wsarea", top);
+    remove_tree(path);
+    CHECK(sh_modserve_index_build(g_root) >= 0);
+}
+
 /* mods\maps\ holds per-map downloads the index never reads: a folder holding a mod.json
  * below it yields no bundle and nothing in the listing, while a mod below another organizing folder (mapsets\)
  * indexes as any other. */
@@ -7828,6 +7912,7 @@ int main(void)
     test_serving_build_needs();
     test_additive_compose();
     test_salt_and_root();
+    test_workshop_area();
     test_retired_places_not_read();
     test_local_row_standin();
     test_resource_lock();

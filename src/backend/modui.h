@@ -39,6 +39,13 @@ void sh_modui_attach(void);
 /* Bind the engine operations via sh_modscope_bind and attach the Mods tab's handlers. */
 void sh_modui_bind(const sh_modui_engine *engine);
 
+/* The Workshop's Mods tab requests (modworkshop.h sh_ws_ui), bound at install; without it they are refused. */
+typedef int (*sh_modui_workshop_fn)(int kind, const char *arg, char **message, char **members, int *changed);
+void sh_modui_set_workshop(sh_modui_workshop_fn fn);
+/* Refresh's game part now (the rescan, then the refresh), for a Workshop swap at a safe point. Main thread: the
+ * mods in use, -1 off it or when the folder cannot be read. */
+int  sh_modui_refresh_now(void);
+
 /* Build the document into the shared buffer. Returns its length, or -1 when
  * refused (off the main thread) or out of memory. */
 int  sh_modui_list(void);

@@ -1024,6 +1024,9 @@ static void test_named_locks(const char *tmp)
     CHECK(sh_store_lock_name(L"\\\\?\\c:/users/a/appdata/local/snapmap-plus/MODS\\", b, 64));
     CHECK(!wcscmp(a, b) && !wcsncmp(a, L"Local\\snapmap-plus-mods-", 24) && wcslen(a) == 24 + 16);
     CHECK(sh_store_lock_name(L"C:\\Users\\A\\AppData\\Local\\snapmap-plus\\mods2", b, 64) && wcscmp(a, b) != 0);
+    /* The literal vector the installer's Go lock name is checked against (installer/subscribe_windows_test.go). */
+    CHECK(sh_store_lock_name(L"C:\\Users\\Player\\AppData\\Local\\snapmap-plus\\mods", b, 64) &&
+          !wcscmp(b, L"Local\\snapmap-plus-mods-f10b5a05a51ec3b3"));
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\named\\mods", tmp);
     CHECK(sh_ms_set_root(root));
     MultiByteToWideChar(CP_UTF8, 0, root, -1, wroot, MAX_PATH);

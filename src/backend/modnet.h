@@ -118,12 +118,20 @@ int  modnet_valid_ref(const char *ref);
 #define MODNET_UNIT_HELD     1
 #define MODNET_UNIT_REMOVED (-1)
 
-/* Signs one write: fills *headers (malloc'd, the X-Publisher-Key, -Name and -Signature header lines, each ending in
- * CRLF) for `method` `route` whose body's SHA-256 is `body_sha` (64 lowercase hex). 1 on success. */
+/* Signs one request: fills *headers (malloc'd, the X-Publisher-Key, -Name and -Signature header lines, each ending in
+ * CRLF) for `method` `route` (the path with its query, as sent) whose body's SHA-256 is `body_sha` (64 lowercase hex).
+ * `timestamp` NULL signs the store's v1 transcript ("snapmap-plus/request/1", the /mods/ routes); a canonical Unix
+ * seconds text signs v2 ("snapmap-plus/request/2", the /account/ and /workshop/ routes: method, path and query, name
+ * header, timestamp, body hash) and adds its X-SP-Timestamp line. 1 on success. */
 typedef struct modnet_signer {
-    int (*sign)(void *context, const char *method, const char *route, const char *body_sha, wchar_t **headers);
+    int (*sign)(void *context, const char *method, const char *route, const char *timestamp, const char *body_sha,
+                wchar_t **headers);
     void *context;
 } modnet_signer;
+
+/* The clock the v2 transcript signs (Unix seconds); tests set their own (NULL restores time()). */
+void modnet_set_clock(long long (*now)(void));
+long long modnet_unix_now(void);
 
 /* POST /mods/units: each hash's state (MODNET_UNIT_*), in batches of MODNET_UNITS_MAX. */
 int  modnet_unit_status(const char *const *hashes, size_t n, int *states, const modnet_io *io, modnet_result *r);
@@ -178,6 +186,16 @@ int  modnet_map_claim_read(const char *ref, const char *secret, const modnet_sig
  * hash or no memory. */
 int  modnet_units_digest(const char *const *units, size_t n, char out[MODNET_HASH_HEX + 1]);
 
+/* The account and Workshop routes (docs: the store's product connector contract). These carry JSON both ways and
+ * return the answer's body whole (malloc'd, NUL-terminated) in *resp for any 2xx status (r->status says which);
+ * any other status is the MODNET_E_ code of mn_status_fail with the store's sentence. A signed request (`signer` not
+ * NULL) signs the v2 transcript with modnet_unix_now(). `route` is the path with its query. GET and POST only. */
+int  modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
+                 unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r);
+/* The manifest of a held unit without its files: the first entry of its archive (unit.json, stored), read with HTTP
+ * Range requests, checked against `hash`. *out malloc'd. MODNET_E_HASH when the bytes are not the unit's. */
+int  modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const modnet_io *io, modnet_result *r);
+
 /* A job body: runs on the worker thread with the io the helper owns (its
  * cancel flag and the progress callback given to modnet_job_start). Returns
  * the job's result code. */
@@ -198,5 +216,28 @@ int  modnet_job_busy(char *name, size_t cap);
 /* Wait for the running job (and its done callback) to finish. Returns 1 when
  * idle within timeout_ms. */
 int  modnet_job_wait(unsigned timeout_ms);
+
+/* The background network lane: the Workshop's heads check and downloads, the launch claim retry and prefetch run
+ * here, at most MODNET_BG_LANES jobs at once, beside the foreground job above (a map open, a publish), which never
+ * waits for them. Every request a background job makes first waits while a foreground job runs or is wanted
+ * (modnet_foreground_want), so the lane yields between two transfers; a blob it fetches is verified and renamed
+ * into the cache, so the two lanes never write one file. */
+#define MODNET_BG_LANES 2
+/* Queue `run` (then `done`, both on the lane's thread; see modnet_bg_cancel for a dropped job). 1 queued; 0 out of
+ * memory or no lane thread could start. */
+int  modnet_bg_submit(const char *name, modnet_job_fn run, modnet_job_done_fn done, void *context);
+/* Jobs queued or running on the lane. */
+int  modnet_bg_busy(void);
+/* Wait until the lane is idle. 1 when idle within timeout_ms. */
+int  modnet_bg_wait(unsigned timeout_ms);
+/* Ask every background job running now to stop (their requests return MODNET_E_CANCELLED); queued ones are dropped
+ * (their `done` runs with MODNET_E_CANCELLED on the caller's thread). A job submitted afterwards runs. */
+void modnet_bg_cancel(void);
+/* A foreground job is about to be queued (+1) or no longer is (-1): background requests wait meanwhile. */
+void modnet_foreground_want(int delta);
+/* How many times a background request waited for the foreground (tests, diagnostics). */
+unsigned modnet_bg_yields(void);
+/* 1 on a background lane thread. */
+int  modnet_on_bg_lane(void);
 
 #endif /* SNAPMAP_PLUS_MODNET_H */

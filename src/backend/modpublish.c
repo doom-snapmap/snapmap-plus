@@ -467,6 +467,7 @@ typedef struct mp_job {
     sh_modmanifest_list rows;                  /* prepare: the rows the save will write, pinned by the job */
     modclaim_plan plan;                        /* prepare: what the store holds and lacks; upload: what to send */
     volatile LONG done;
+    int on_lane;                               /* started on the background lane (modnet.h modnet_bg_submit) */
     int code;                                  /* MODNET_OK or the failure */
     char *why;                                 /* the failure, for the log (malloc'd) */
     size_t nunbuilt;                           /* rows with unavailable selections */
@@ -737,10 +738,29 @@ static const char *mp_job_name(int kind)
     }
 }
 
+/* A job on the background lane: done, without the foreground worker's slot. */
+static void mp_lane_done(void *context, int result)
+{
+    mp_job *job = context;
+    (void)result;
+    MemoryBarrier();
+    InterlockedExchange(&job->done, 1);
+}
+
+/* 1 when the job goes on the background lane: the launch claim retry and the prefetch of kept maps' content. They
+ * never hold the foreground worker a map open or a publish needs, and every request they make waits while one runs. */
+static int mp_job_on_lane(int kind) { return kind == JOB_LAUNCH || kind == JOB_FETCH; }
+
 /* 1 started, 0 the worker is busy, -1 it could not start. */
 static int mp_job_start(mp_job *job)
 {
     int rc;
+    if (mp_job_on_lane(job->kind)) {
+        if (job->on_lane) return 0;   /* already on the lane */
+        if (!modnet_bg_submit(mp_job_name(job->kind), mp_job_run, mp_lane_done, job)) return -1;
+        job->on_lane = 1;
+        return 1;
+    }
     if (g_running) return 0;
     g_running = job;
     rc = modnet_job_start(mp_job_name(job->kind), mp_job_run, mp_job_done, NULL, NULL, job);
@@ -932,6 +952,8 @@ static void mp_flight_abandon(const char *why)
  * Set at the resume, cleared when a publish begins. */
 static struct { char (*v)[MODNET_HASH_HEX + 1]; size_t n; } g_left_out;
 static int g_editor_ticking;            /* inside sh_modpublish_editor_tick */
+static sh_modpublish_published_fn g_published_fn;   /* sh_modpublish_set_published_listener */
+void sh_modpublish_set_published_listener(sh_modpublish_published_fn fn) { g_published_fn = fn; }
 static struct { int armed, required; ULONGLONG at; sh_modmanifest_list rows; } g_pin;   /* the resumed PublishStart's save pins its rows */
 
 static void mp_ctx_clear(void)
@@ -1461,6 +1483,13 @@ void sh_modpublish_feed_post(void *edit, const char *item_id, const char *revisi
                       (const char (*)[SH_MODMANIFEST_SALT_CAP])g_ctx.salts, g_ctx.nsalts);
         mp_link_record(item_id, cloud, local);
         prov[0] = 0;   /* settled by the item's claim */
+        if (g_published_fn && local[0] && g_ctx.nsalts) {
+            const char **salts = (const char **)calloc(g_ctx.nsalts, sizeof *salts);
+            size_t k;
+            for (k = 0; salts && k < g_ctx.nsalts; k++) salts[k] = g_ctx.salts[k];
+            if (salts) (void)g_published_fn(local, salts, g_ctx.nsalts);
+            free((void *)salts);
+        }
         break;
     case CTX_NO_ROWS:
         /* A republish without mods: the item's claimed set (if any) is released. */
@@ -2475,13 +2504,15 @@ static void mp_poll_background(void)
     else job = NULL;
     ReleaseSRWLockExclusive(&g_queue_lock);
     if (job) { mp_job_report(job); mp_job_free(job); }
-    /* Start the next one when the worker is free and the hold does not need it. */
-    if (g_hold.state == HOLD_PREPARING || g_hold.state == HOLD_UPLOADING || g_hold.state == HOLD_PROTECTING || g_running)
-        return;
     AcquireSRWLockShared(&g_queue_lock);
     job = g_queue;
     ReleaseSRWLockShared(&g_queue_lock);
-    if (!job || InterlockedCompareExchange(&job->done, 0, 0)) return;
+    if (!job || InterlockedCompareExchange(&job->done, 0, 0) || job->on_lane) return;
+    /* A foreground job starts when the worker is free and the hold does not need it; a lane job at once (its requests
+     * yield to the foreground on their own). */
+    if (!mp_job_on_lane(job->kind) &&
+        (g_hold.state == HOLD_PREPARING || g_hold.state == HOLD_UPLOADING || g_hold.state == HOLD_PROTECTING || g_running))
+        return;
     if (mp_job_start(job) < 0) {
         AcquireSRWLockExclusive(&g_queue_lock);
         g_queue = job->next;
@@ -2527,6 +2558,7 @@ void sh_modpublish_test_reset(void)
     mp_ctx_clear();
     mp_upload_clear();
     (void)modnet_job_wait(30000);
+    (void)modnet_bg_wait(30000);
     while (g_orphans) { mp_job *j = g_orphans; g_orphans = j->next; mp_job_free(j); }
     while (g_queue) { mp_job *j = g_queue; g_queue = j->next; mp_job_free(j); }
     g_running = NULL;

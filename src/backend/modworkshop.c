@@ -1,0 +1,2727 @@
+/* modworkshop.c -- the Workshop on this computer (modworkshop.h). */
+#include <windows.h>
+#include <shellapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "backend_log.h"
+#include "modworkshop.h"
+#include "modunit.h"
+#include "modcache.h"
+#include "modlibrary.h"
+#include "modmanifest.h"
+#include "modpin.h"
+#include "modsalt.h"
+#include "saved_maps.h"
+#include "mp_json.h"
+#include "../common/text.h"
+
+#ifndef SNAPMAP_PLUS_VERSION
+#define SNAPMAP_PLUS_VERSION "dev"
+#endif
+
+/* ------------------------------------------------------------------ state */
+
+static SRWLOCK g_lock = SRWLOCK_INIT;          /* the settings below and the notices */
+static char *g_root;                           /* sh_ws_set_root */
+static char *g_version;                        /* sh_ws_set_product_version */
+static sh_mb_resolver g_resolver;
+static int g_resolver_set;
+static sh_ws_signer_fn g_signer;
+static int (*g_safe)(void);
+static int (*g_rescan)(void);
+static void (*g_browser)(const char *url);
+static long long (*g_clock_ms)(void);
+static char *g_notices;                        /* newline-separated sentences for the Mods tab */
+static volatile LONG g_sync_running, g_sync_done, g_sync_rescan;
+static volatile LONG g_ready_said;               /* the editor's "ready" notice for this sync's releases was said */
+static SRWLOCK g_known_lock = SRWLOCK_INIT;
+static char *g_known;                            /* ",<id>,<id>,"; NULL before the first sync */
+static long long g_known_checked;
+/* The release the sync downloads (g_lock): its transfers' bytes, the finished ones in base. */
+static struct { int on; char id[SH_WS_ID_LEN + 1]; long long seq; unsigned long long base, cur, total; } g_dl;
+
+static void ws_logf(const char *fmt, ...)
+{
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf_s(line, sizeof line, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    backend_log(line);
+}
+
+static void ws_notice(const char *sentence)
+{
+    char *next;
+    if (!sentence || !sentence[0]) return;
+    AcquireSRWLockExclusive(&g_lock);
+    if (!g_notices || !strstr(g_notices, sentence)) {
+        next = g_notices ? sh_textf("%s\n%s", g_notices, sentence) : sh_text(sentence);
+        if (next) { free(g_notices); g_notices = next; }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    ws_logf("MODS: workshop: %s", sentence);
+}
+
+char *sh_ws_take_notices(void)
+{
+    char *n;
+    AcquireSRWLockExclusive(&g_lock);
+    n = g_notices;
+    g_notices = NULL;
+    ReleaseSRWLockExclusive(&g_lock);
+    return n;
+}
+
+void sh_ws_reset(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    free(g_notices);
+    g_notices = NULL;
+    ReleaseSRWLockExclusive(&g_lock);
+    AcquireSRWLockExclusive(&g_known_lock);
+    free(g_known);
+    g_known = NULL;
+    g_known_checked = 0;
+    ReleaseSRWLockExclusive(&g_known_lock);
+    InterlockedExchange(&g_sync_done, 0);
+    InterlockedExchange(&g_sync_rescan, 0);
+    InterlockedExchange(&g_ready_said, 0);
+}
+
+int sh_ws_id_valid(const char *id)
+{
+    size_t i;
+    if (!id || !(id[0] >= 'a' && id[0] <= 'z')) return 0;
+    for (i = 1; i < SH_WS_ID_LEN; i++)
+        if (!((id[i] >= 'a' && id[i] <= 'z') || (id[i] >= '0' && id[i] <= '9'))) return 0;
+    return id[SH_WS_ID_LEN] == 0;
+}
+
+static int ws_hex64(const char *s)
+{
+    size_t i;
+    if (!s) return 0;
+    for (i = 0; i < MODNET_HASH_HEX; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
+    return s[MODNET_HASH_HEX] == 0;
+}
+
+void sh_ws_set_root(const char *root)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    free(g_root);
+    g_root = root ? sh_text(root) : NULL;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+char *sh_ws_root(void)
+{
+    char *r = NULL, *cache, *cut;
+    AcquireSRWLockShared(&g_lock);
+    if (g_root) r = sh_text(g_root);
+    ReleaseSRWLockShared(&g_lock);
+    if (r) return r;
+    /* <data>\cache\content -> <data>\workshop */
+    if (!(cache = sh_cache_root())) return NULL;
+    if ((cut = strrchr(cache, '\\')) != NULL) *cut = 0;
+    if ((cut = strrchr(cache, '\\')) != NULL) *cut = 0;
+    r = sh_textf("%s\\workshop", cache);
+    free(cache);
+    return r;
+}
+
+char *sh_ws_release_dir(const char *id, const char *unit)
+{
+    char *root, *dir;
+    if (!sh_ws_id_valid(id) || !ws_hex64(unit) || !(root = sh_ws_root())) return NULL;
+    dir = sh_textf("%s\\%s\\r-%.16s", root, id, unit);
+    free(root);
+    return dir;
+}
+
+void sh_ws_set_product_version(const char *version)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    free(g_version);
+    g_version = version ? sh_text(version) : NULL;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+/* "v1.2.3" or "1.2.3" into four numbers; 0 when it is no version (a local "dev" build). */
+static int ws_version(const char *v, unsigned long parts[4])
+{
+    int n = 0;
+    memset(parts, 0, 4 * sizeof *parts);
+    if (!v) return 0;
+    if (*v == 'v' || *v == 'V') v++;
+    while (n < 4 && *v >= '0' && *v <= '9') {
+        char *end;
+        parts[n++] = strtoul(v, &end, 10);
+        v = end;
+        if (*v != '.') break;
+        v++;
+    }
+    return n;
+}
+
+int sh_ws_product_ok(const char *product_min)
+{
+    unsigned long need[4], have[4];
+    char *mine;
+    int ok = 1, i;
+    if (!product_min || !product_min[0] || !ws_version(product_min, need)) return 1;
+    AcquireSRWLockShared(&g_lock);
+    mine = sh_text(g_version ? g_version : SNAPMAP_PLUS_VERSION);
+    ReleaseSRWLockShared(&g_lock);
+    if (mine && ws_version(mine, have)) {
+        for (i = 0; i < 4; i++) {
+            if (have[i] > need[i]) break;
+            if (have[i] < need[i]) { ok = 0; break; }
+        }
+    }
+    /* a build without a release tag ("dev") is newer than every release */
+    free(mine);
+    return ok;
+}
+
+void sh_ws_set_resolver(const sh_mb_resolver *resolver)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    if (resolver) { g_resolver = *resolver; g_resolver_set = 1; }
+    else { memset(&g_resolver, 0, sizeof g_resolver); g_resolver_set = 0; }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+static sh_mb_resolver ws_resolver(void)
+{
+    sh_mb_resolver r;
+    AcquireSRWLockShared(&g_lock);
+    r = g_resolver;
+    ReleaseSRWLockShared(&g_lock);
+    return r;
+}
+
+void sh_ws_set_signer(sh_ws_signer_fn fn) { g_signer = fn; }
+void sh_ws_set_safe_point(int (*fn)(void)) { g_safe = fn; }
+void sh_ws_set_rescan(int (*fn)(void)) { g_rescan = fn; }
+void sh_ws_set_browser(void (*open)(const char *url)) { g_browser = open; }
+void sh_ws_set_clock_ms(long long (*now)(void)) { g_clock_ms = now; }
+
+static long long ws_now_ms(void)
+{
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    if (g_clock_ms) return g_clock_ms();
+    GetSystemTimeAsFileTime(&ft);
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (long long)((u.QuadPart - 116444736000000000ull) / 10000ull);
+}
+
+/* ------------------------------------------------------------------ JSON text */
+
+static void ws_put(sh_text_buf *b, const char *s) { sh_text_append_str(b, s); }
+
+static void ws_putf(sh_text_buf *b, const char *fmt, ...)
+{
+    char *s;
+    va_list ap;
+    va_start(ap, fmt);
+    s = sh_vtextf(fmt, ap);
+    va_end(ap);
+    if (!s) { b->oom = 1; return; }
+    sh_text_append_str(b, s);
+    free(s);
+}
+
+/* A JSON string of UTF-8 `s`. */
+static void ws_put_str(sh_text_buf *b, const char *s)
+{
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    sh_text_append(b, "\"", 1);
+    for (; *p; p++) {
+        if (*p == '"' || *p == '\\') { char e[2] = { '\\', (char)*p }; sh_text_append(b, e, 2); }
+        else if (*p < 0x20) { char e[8]; _snprintf_s(e, sizeof e, _TRUNCATE, "\\u%04x", *p); sh_text_append_str(b, e); }
+        else sh_text_append(b, (const char *)p, 1);
+    }
+    sh_text_append(b, "\"", 1);
+}
+
+/* The decoded UTF-8 of an mpj_parse string (its escaped body), malloc'd. */
+static char *ws_dec(const mpj *v)
+{
+    char *quoted, *out;
+    size_t got = 0;
+    if (!v || v->type != MPJ_STR) return NULL;
+    if (!(quoted = sh_textf("\"%s\"", v->text))) return NULL;
+    out = (char *)malloc(v->len + 1);
+    if (out && !mpj_decode_str(quoted, strlen(quoted), out, v->len + 1, &got)) { free(out); out = NULL; }
+    if (out) out[got] = 0;
+    free(quoted);
+    return out;
+}
+
+static long long ws_int(const mpj *o, const char *key)
+{
+    const mpj *v = o ? mpj_get(o, key) : NULL;
+    return v && mpj_is_num(v) ? mpj_int(v) : 0;
+}
+
+/* The store's error as a player reads it: its few codes (accounts.js, workshop.js) said in words, a sentence as it is,
+ * and anything else as the network's own words. */
+static const char *ws_store_words(const char *message, int code)
+{
+    static const struct { const char *code, *words; } known[] = {
+        { "link_required", "this PC is not linked to a Workshop account. Use Link this PC first." },
+        { "sign_in_required", "this PC is not linked to a Workshop account. Use Link this PC first." },
+        { "account_inactive", "your Workshop account is not active." },
+        { "quota", "you reached the Workshop's limit for this. Try again later." },
+        { "removed", "this mod was removed from the Workshop." },
+        { "code_unavailable", "the link code is no longer available. Start the link again." },
+        { "device_code_expired", "the link code expired. Start the link again." },
+        { "provider_unconfigured", "the Workshop cannot sign in right now. Try again later." },
+    };
+    size_t i;
+    if (message && message[0]) {
+        for (i = 0; i < sizeof known / sizeof known[0]; i++)
+            if (!strcmp(message, known[i].code)) return known[i].words;
+        if (strchr(message, ' ')) return message;
+    }
+    return modnet_code_text(code);
+}
+
+static const char *ws_str(const mpj *o, const char *key)
+{
+    const mpj *v = o ? mpj_get(o, key) : NULL;
+    return v && v->type == MPJ_STR ? v->text : NULL;
+}
+
+/* ------------------------------------------------------------------ the record */
+
+static const char *const g_listing_words[] = { "listed", "unlisted", "unpublished", "removed", "missing" };
+
+static int ws_listing_of(const char *word)
+{
+    int i;
+    for (i = 0; word && i < 5; i++) if (!strcmp(word, g_listing_words[i])) return i;
+    return SH_WS_LISTED;
+}
+
+static void ws_roots_add(char ***roots, size_t *n, const char *root, int *oom)
+{
+    char **grown = (char **)realloc(*roots, (*n + 1) * sizeof **roots);
+    char *copy = sh_text(root);
+    if (!grown || !copy) { free(copy); if (grown) *roots = grown; *oom = 1; return; }
+    *roots = grown;
+    (*roots)[(*n)++] = copy;
+}
+
+void sh_ws_roots_free(char **roots, size_t n)
+{
+    size_t i;
+    for (i = 0; roots && i < n; i++) free(roots[i]);
+    free(roots);
+}
+
+static void ws_sub_free(sh_ws_sub *s)
+{
+    free(s->name);
+    free(s->published);
+    sh_ws_roots_free(s->removed_roots, s->nremoved);
+    sh_ws_roots_free(s->changed_roots, s->nchanged);
+    memset(s, 0, sizeof *s);
+}
+
+void sh_ws_list_free(sh_ws_list *l)
+{
+    size_t i;
+    if (!l) return;
+    for (i = 0; i < l->count; i++) ws_sub_free(&l->subs[i]);
+    free(l->subs);
+    memset(l, 0, sizeof *l);
+}
+
+const sh_ws_sub *sh_ws_find(const sh_ws_list *l, const char *id)
+{
+    size_t i;
+    for (i = 0; l && id && i < l->count; i++) if (!strcmp(l->subs[i].id, id)) return &l->subs[i];
+    return NULL;
+}
+
+static sh_ws_sub *ws_find(sh_ws_list *l, const char *id) { return (sh_ws_sub *)sh_ws_find(l, id); }
+
+static void ws_release_read(const mpj *o, sh_ws_release *r)
+{
+    const char *unit = ws_str(o, "unit");
+    memset(r, 0, sizeof *r);
+    if (!o || o->type != MPJ_OBJ || !ws_hex64(unit)) return;
+    r->seq = ws_int(o, "seq");
+    if (r->seq <= 0) r->seq = 1;
+    strcpy_s(r->unit, sizeof r->unit, unit);
+    r->bytes = (unsigned long long)ws_int(o, "bytes");
+}
+
+static void ws_roots_read(const mpj *a, char ***roots, size_t *n, int *oom)
+{
+    int i;
+    for (i = 0; a && a->type == MPJ_ARR && i < a->n; i++) {
+        char *d = ws_dec(a->items[i]);
+        if (d) ws_roots_add(roots, n, d, oom);
+        free(d);
+    }
+}
+
+/* Parse the section's text into `out` (appended). 1, 0 not an object. */
+static int ws_parse(const char *json, sh_ws_list *out)
+{
+    mpj *m = json ? mpj_parse(json, strlen(json)) : NULL;
+    int i, oom = 0;
+    if (!m || m->type != MPJ_OBJ) { mpj_free(m); return 0; }
+    for (i = 0; i < m->n && !oom; i++) {
+        const mpj *e = m->items[i];
+        sh_ws_sub s, *grown;
+        const char *pm;
+        if (!e || e->type != MPJ_OBJ || !sh_ws_id_valid(m->keys[i])) continue;
+        memset(&s, 0, sizeof s);
+        strcpy_s(s.id, sizeof s.id, m->keys[i]);
+        s.name = ws_dec(mpj_get(e, "name"));
+        if (!s.name || !s.name[0]) { free(s.name); s.name = sh_text(s.id); }
+        s.subscribed = !mpj_str_is(mpj_get(e, "state"), "unsubscribed");
+        s.changed_at = ws_int(e, "changed_at");
+        s.ask = mpj_str_is(mpj_get(e, "updates"), "ask");
+        s.owned = ws_int(e, "owned") != 0;
+        ws_release_read(mpj_get(e, "active"), &s.active);
+        ws_release_read(mpj_get(e, "previous"), &s.previous);
+        ws_release_read(mpj_get(e, "staged"), &s.staged);
+        s.breaking = ws_int(e, "breaking") != 0;
+        ws_roots_read(mpj_get(e, "removed_roots"), &s.removed_roots, &s.nremoved, &oom);
+        ws_roots_read(mpj_get(e, "changed_roots"), &s.changed_roots, &s.nchanged, &oom);
+        s.paused_seq = ws_int(e, "paused_seq");
+        s.head_seq = ws_int(e, "head_seq");
+        pm = ws_str(e, "product_min");
+        if (pm && strlen(pm) < sizeof s.product_min) strcpy_s(s.product_min, sizeof s.product_min, pm);
+        s.listing = ws_listing_of(ws_str(e, "listing"));
+        s.turn_off = ws_int(e, "turn_off") != 0;
+        {
+            const mpj *pub = mpj_get(e, "published");
+            int k;
+            for (k = 0; pub && pub->type == MPJ_OBJ && k < pub->n && !oom; k++) {
+                const mpj *v = pub->items[k];
+                const char *key = pub->keys[k];
+                sh_ws_published *g;
+                size_t kl = key ? strlen(key) : 0, c;
+                if (!kl || kl >= sizeof g->local || !v || v->type != MPJ_NUM) continue;
+                for (c = 0; c < kl && ((key[c] >= '0' && key[c] <= '9') || (key[c] >= 'a' && key[c] <= 'z') ||
+                                        (key[c] >= 'A' && key[c] <= 'Z')); c++) {}
+                if (c != kl) continue;
+                if (!(g = (sh_ws_published *)realloc(s.published, (s.npublished + 1) * sizeof *g))) { oom = 1; break; }
+                s.published = g;
+                strcpy_s(g[s.npublished].local, sizeof g->local, key);
+                g[s.npublished++].seq = ws_int(pub, key);
+            }
+        }
+        if (!s.name || !(grown = (sh_ws_sub *)realloc(out->subs, (out->count + 1) * sizeof *grown))) {
+            ws_sub_free(&s);
+            oom = 1;
+            break;
+        }
+        out->subs = grown;
+        out->subs[out->count++] = s;
+    }
+    mpj_free(m);
+    return !oom;
+}
+
+static void ws_put_release(sh_text_buf *b, const char *key, const sh_ws_release *r)
+{
+    if (!r->seq || !ws_hex64(r->unit)) return;
+    ws_putf(b, ",\"%s\":{\"bytes\":%llu,\"seq\":%lld,\"unit\":\"%s\"}", key, r->bytes, r->seq, r->unit);
+}
+
+static void ws_put_roots(sh_text_buf *b, const char *key, char **roots, size_t n)
+{
+    size_t i;
+    if (!n) return;
+    ws_putf(b, ",\"%s\":[", key);
+    for (i = 0; i < n; i++) { if (i) ws_put(b, ","); ws_put_str(b, roots[i]); }
+    ws_put(b, "]");
+}
+
+static int ws_id_cmp(const void *a, const void *b) { return strcmp(((const sh_ws_sub *)a)->id, ((const sh_ws_sub *)b)->id); }
+
+/* The section's text (malloc'd), entries by id, keys sorted. */
+static char *ws_format(sh_ws_list *l)
+{
+    sh_text_buf b = { NULL, 0, 0, 0 };
+    size_t i;
+    if (l->count > 1) qsort(l->subs, l->count, sizeof *l->subs, ws_id_cmp);
+    ws_put(&b, "{");
+    for (i = 0; i < l->count; i++) {
+        const sh_ws_sub *s = &l->subs[i];
+        if (i) ws_put(&b, ",");
+        ws_putf(&b, "\"%s\":{", s->id);
+        ws_putf(&b, "\"changed_at\":%lld", s->changed_at);
+        ws_put_release(&b, "active", &s->active);
+        if (s->breaking && s->staged.seq) ws_put(&b, ",\"breaking\":1");
+        if (s->staged.seq) ws_put_roots(&b, "changed_roots", s->changed_roots, s->nchanged);
+        if (s->head_seq) ws_putf(&b, ",\"head_seq\":%lld", s->head_seq);
+        if (s->listing != SH_WS_LISTED) ws_putf(&b, ",\"listing\":\"%s\"", g_listing_words[s->listing]);
+        ws_put(&b, ",\"name\":");
+        ws_put_str(&b, s->name ? s->name : s->id);
+        if (s->owned) ws_put(&b, ",\"owned\":1");
+        if (s->paused_seq) ws_putf(&b, ",\"paused_seq\":%lld", s->paused_seq);
+        ws_put_release(&b, "previous", &s->previous);
+        if (s->product_min[0]) { ws_put(&b, ",\"product_min\":"); ws_put_str(&b, s->product_min); }
+        if (s->npublished) {
+            size_t k;
+            ws_put(&b, ",\"published\":{");
+            for (k = 0; k < s->npublished; k++) ws_putf(&b, "%s\"%s\":%lld", k ? "," : "", s->published[k].local, s->published[k].seq);
+            ws_put(&b, "}");
+        }
+        if (s->staged.seq) ws_put_roots(&b, "removed_roots", s->removed_roots, s->nremoved);
+        ws_put_release(&b, "staged", &s->staged);
+        ws_putf(&b, ",\"state\":\"%s\"", s->subscribed ? "subscribed" : "unsubscribed");
+        if (s->turn_off) ws_put(&b, ",\"turn_off\":1");
+        ws_putf(&b, ",\"updates\":\"%s\"}", s->ask ? "ask" : "auto");
+    }
+    ws_put(&b, "}");
+    if (b.oom) { free(b.p); return NULL; }
+    return b.p;
+}
+
+/* Under the store lock (the caller holds it): the section into `l`. 1, -1 the record cannot be read. */
+static int ws_load_locked(const char *mods, sh_ws_list *l)
+{
+    char *json = NULL;
+    int got;
+    memset(l, 0, sizeof *l);
+    got = sh_mb_record_get(mods, SH_WS_SECTION, &json);
+    if (got < 0) return -1;
+    if (got > 0 && !ws_parse(json, l)) {
+        /* a section that does not read is never overwritten by an empty one */
+        free(json);
+        sh_ws_list_free(l);
+        return -1;
+    }
+    free(json);
+    return 1;
+}
+
+static int ws_save_locked(const char *mods, sh_ws_list *l)
+{
+    char *json = ws_format(l);
+    int ok = json && sh_mb_record_put(mods, SH_WS_SECTION, json);
+    free(json);
+    return ok;
+}
+
+int sh_ws_read(sh_ws_list *out)
+{
+    const char *mods = sh_ms_root();
+    int r;
+    memset(out, 0, sizeof *out);
+    if (!mods) return -1;
+    sh_mb_record_lock(mods);
+    r = ws_load_locked(mods, out);
+    sh_mb_record_unlock();
+    return r < 0 ? -1 : out->count ? 1 : 0;
+}
+
+/* One read-modify-write of the record: `fn` changes the list (returns >0 changed, 0 nothing, <0 refuse). */
+typedef int (*ws_edit_fn)(sh_ws_list *l, void *context);
+static int ws_edit(ws_edit_fn fn, void *context)
+{
+    const char *mods = sh_ms_root();
+    sh_ws_list l;
+    int r;
+    if (!mods) return -1;
+    sh_mb_record_lock(mods);
+    if (ws_load_locked(mods, &l) < 0) { sh_mb_record_unlock(); return -1; }
+    r = fn(&l, context);
+    if (r > 0 && !ws_save_locked(mods, &l)) r = -1;
+    sh_mb_record_unlock();
+    sh_ws_list_free(&l);
+    return r;
+}
+
+static sh_ws_sub *ws_add(sh_ws_list *l, const char *id)
+{
+    sh_ws_sub *grown, *s;
+    if ((s = ws_find(l, id)) != NULL) return s;
+    if (!(grown = (sh_ws_sub *)realloc(l->subs, (l->count + 1) * sizeof *grown))) return NULL;
+    l->subs = grown;
+    s = &l->subs[l->count];
+    memset(s, 0, sizeof *s);
+    strcpy_s(s->id, sizeof s->id, id);
+    if (!(s->name = sh_text(id))) return NULL;
+    l->count++;
+    return s;
+}
+
+/* ------------------------------------------------------------------ folders */
+
+static wchar_t *ws_w(const char *p) { return p ? sh_mb_wpath(p) : NULL; }
+
+static void ws_rmtree_w(const wchar_t *top)
+{
+    WIN32_FIND_DATAW fd;
+    wchar_t *pat;
+    HANDLE h;
+    DWORD a = GetFileAttributesW(top);
+    if (a == INVALID_FILE_ATTRIBUTES) return;
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT) { RemoveDirectoryW(top); return; }
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { SetFileAttributesW(top, FILE_ATTRIBUTE_NORMAL); DeleteFileW(top); return; }
+    if ((pat = sh_wtextf(L"%s\\*", top)) == NULL) return;
+    h = FindFirstFileW(pat, &fd);
+    free(pat);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            wchar_t *child;
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            if ((child = sh_wtextf(L"%s\\%s", top, fd.cFileName)) == NULL) continue;
+            ws_rmtree_w(child);
+            free(child);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    SetFileAttributesW(top, FILE_ATTRIBUTE_NORMAL);
+    RemoveDirectoryW(top);
+}
+
+static void ws_rmtree(const char *dir)
+{
+    wchar_t *w = ws_w(dir);
+    if (w) ws_rmtree_w(w);
+    free(w);
+}
+
+static int ws_exists(const char *path)
+{
+    wchar_t *w = ws_w(path);
+    int ok = w && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    free(w);
+    return ok;
+}
+
+static int ws_mkdirs(const char *dir)
+{
+    wchar_t *w = ws_w(dir), *p;
+    int ok;
+    if (!w) return 0;
+    for (p = w + 3; *p; p++) {
+        if (*p != L'\\') continue;
+        *p = 0;
+        CreateDirectoryW(w, NULL);
+        *p = L'\\';
+    }
+    ok = CreateDirectoryW(w, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+    free(w);
+    return ok;
+}
+
+/* 1 when the release folder is built: mod.json and .build\ there and the build loads. */
+static int ws_built(const char *dir)
+{
+    sh_mb_bundle b;
+    char *mj = dir ? sh_textf("%s\\mod.json", dir) : NULL, *bd = dir ? sh_textf("%s\\.build", dir) : NULL;
+    int ok = mj && bd && ws_exists(mj) && ws_exists(bd);
+    free(mj);
+    free(bd);
+    if (!ok) return 0;
+    memset(&b, 0, sizeof b);
+    ok = sh_mb_load_folder(dir, &b) && !b.errors;
+    sh_mb_free(&b);
+    return ok;
+}
+
+/* The release's files from the cache by their hashes (a materialize's source). */
+typedef struct ws_src { mpj *m; } ws_src;
+
+static char *ws_source(void *context, const char *path)
+{
+    ws_src *s = (ws_src *)context;
+    const mpj *files = s->m ? mpj_get(s->m, "files") : NULL;
+    int i;
+    for (i = 0; files && files->type == MPJ_ARR && i < files->n; i++) {
+        const mpj *p = mpj_get(files->items[i], "path"), *sha = mpj_get(files->items[i], "sha256");
+        if (p && p->type == MPJ_STR && sha && sha->type == MPJ_STR && !strcmp(p->text, path)) return sh_cache_blob_path(sha->text);
+    }
+    return NULL;
+}
+
+/* The release `unit` of `id` as its folder, from the cache alone: 1 built (now or already), 0 the cache lacks the
+ * manifest or a file, -1 the folder could not be made (*why). A half-made folder is never left: it is made beside
+ * and renamed in. */
+static int ws_materialize(const char *id, const char *unit, char **why)
+{
+    char *dir = sh_ws_release_dir(id, unit), *tmp = NULL, *manifest = NULL;
+    size_t len = 0;
+    ws_src src;
+    sh_mb_bundle out;
+    sh_mb_resolver r = ws_resolver();
+    wchar_t *wt = NULL, *wd = NULL;
+    int rc = -1;
+    memset(&src, 0, sizeof src);
+    memset(&out, 0, sizeof out);
+    if (why) *why = NULL;
+    if (!dir) { if (why) *why = sh_text("out of memory"); return -1; }
+    if (ws_built(dir)) { free(dir); return 1; }
+    if (sh_cache_unit_state(unit, NULL, NULL, NULL) != 1 || !(manifest = sh_cache_manifest(unit, &len))) {
+        free(dir);
+        return 0;
+    }
+    src.m = mpj_parse(manifest, len);
+    tmp = sh_textf("%s.part-%lu", dir, GetCurrentProcessId());
+    if (!src.m || !tmp) { if (why) *why = sh_text("out of memory"); goto done; }
+    ws_rmtree(tmp);
+    {
+        char *parent = sh_text(tmp), *cut;
+        if (parent && (cut = strrchr(parent, '\\')) != NULL) { *cut = 0; ws_mkdirs(parent); }
+        free(parent);
+    }
+    if (!sh_unit_materialize_release(manifest, len, ws_source, &src, g_resolver_set ? &r : NULL, tmp, &out, why)) goto done;
+    sh_mb_free(&out);
+    ws_rmtree(dir);   /* a folder that did not load is made again */
+    wt = ws_w(tmp);
+    wd = ws_w(dir);
+    if (!wt || !wd || !MoveFileExW(wt, wd, MOVEFILE_WRITE_THROUGH)) {
+        if (why && !*why) *why = sh_textf("the release folder could not be put in place (error %lu)", GetLastError());
+        ws_rmtree(tmp);
+        goto done;
+    }
+    rc = 1;
+done:
+    if (rc < 0 && tmp) ws_rmtree(tmp);
+    mpj_free(src.m);
+    free(manifest);
+    free(tmp);
+    free(dir);
+    free(wt);
+    free(wd);
+    return rc;
+}
+
+/* Every folder of `id` but those of `keep` (`n` units). */
+static void ws_prune(const char *id, const char *const *keep, size_t n)
+{
+    char *root = sh_ws_root(), *dir = root ? sh_textf("%s\\%s", root, id) : NULL, *pat = dir ? sh_textf("%s\\r-*", dir) : NULL;
+    wchar_t *wpat = ws_w(pat);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = wpat ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            char *leaf = sh_mb_utf8(fd.cFileName), *full;
+            size_t k;
+            int kept = 0;
+            for (k = 0; leaf && k < n; k++)
+                if (keep[k] && ws_hex64(keep[k]) && !strncmp(leaf + 2, keep[k], 16) && strlen(leaf) == 18) kept = 1;
+            if (leaf && !kept && (full = sh_textf("%s\\%s", dir, leaf)) != NULL) { ws_rmtree(full); free(full); }
+            free(leaf);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (!n && dir) ws_rmtree(dir);
+    free(wpat);
+    free(pat);
+    free(dir);
+    free(root);
+}
+
+static void ws_prune_sub(const sh_ws_sub *s)
+{
+    const char *keep[3];
+    size_t n = 0;
+    if (s->subscribed) {
+        if (s->active.seq) keep[n++] = s->active.unit;
+        if (s->previous.seq) keep[n++] = s->previous.unit;
+        if (s->staged.seq) keep[n++] = s->staged.unit;
+    }
+    ws_prune(s->id, keep, n);
+}
+
+/* ------------------------------------------------------------------ subscribe */
+
+typedef struct ws_sub_ctx { const char *id, *name; int on, ask; } ws_sub_ctx;
+
+static int ws_subscribe_edit(sh_ws_list *l, void *context)
+{
+    ws_sub_ctx *c = (ws_sub_ctx *)context;
+    sh_ws_sub *s = ws_find(l, c->id);
+    if (c->on) {
+        if (s && s->subscribed) return 0;
+        if (!s && !(s = ws_add(l, c->id))) return -1;
+        s->subscribed = 1;
+        s->changed_at = ws_now_ms();
+        if (c->name && c->name[0]) { char *n = sh_text(c->name); if (n) { free(s->name); s->name = n; } }
+        return 1;
+    }
+    if (!s || !s->subscribed) return 0;
+    s->subscribed = 0;
+    s->changed_at = ws_now_ms();
+    memset(&s->active, 0, sizeof s->active);
+    memset(&s->previous, 0, sizeof s->previous);
+    memset(&s->staged, 0, sizeof s->staged);
+    s->breaking = 0;
+    s->turn_off = 0;
+    s->paused_seq = 0;
+    return 1;
+}
+
+int sh_ws_subscribe(const char *id, const char *name)
+{
+    ws_sub_ctx c = { id, name, 1, 0 };
+    if (!sh_ws_id_valid(id)) return -1;
+    return ws_edit(ws_subscribe_edit, &c);
+}
+
+int sh_ws_unsubscribe(const char *id)
+{
+    ws_sub_ctx c = { id, NULL, 0, 0 };
+    int r;
+    if (!sh_ws_id_valid(id)) return -1;
+    r = ws_edit(ws_subscribe_edit, &c);
+    if (r > 0) {
+        ws_prune(id, NULL, 0);
+        if (g_rescan) (void)g_rescan();
+    }
+    return r;
+}
+
+static int ws_ask_edit(sh_ws_list *l, void *context)
+{
+    ws_sub_ctx *c = (ws_sub_ctx *)context;
+    sh_ws_sub *s = ws_find(l, c->id);
+    if (!s) return -1;
+    if (s->ask == c->ask) return 0;
+    s->ask = c->ask;
+    return 1;
+}
+
+int sh_ws_set_ask(const char *id, int ask)
+{
+    ws_sub_ctx c = { id, NULL, 0, ask ? 1 : 0 };
+    return sh_ws_id_valid(id) ? ws_edit(ws_ask_edit, &c) : -1;
+}
+
+/* ------------------------------------------------------------------ the brake */
+
+/* The Workshop's roots of a release manifest (api/workshop.js rootsOf): author paths of entities/,
+ * decls/snapeditorentitydef/ and map-modules/ decls without ".decl", rules/<id>; each with its file's hash. */
+typedef struct ws_root { char *name; char sha[MODNET_HASH_HEX + 1]; } ws_root;
+
+static int ws_root_cmp(const void *a, const void *b) { return strcmp(((const ws_root *)a)->name, ((const ws_root *)b)->name); }
+
+static int ws_roots_of(const char *manifest, size_t len, ws_root **out, size_t *n, mpj **renamed_doc)
+{
+    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
+    static const char *const lists[] = { "files", "game" };
+    size_t l;
+    int i, oom = 0;
+    *out = NULL;
+    *n = 0;
+    if (!m) return 0;
+    for (l = 0; l < 2 && !oom; l++) {
+        const mpj *a = mpj_get(m, lists[l]);
+        for (i = 0; a && a->type == MPJ_ARR && i < a->n && !oom; i++) {
+            const char *at = ws_str(a->items[i], "at"), *path = at ? at : ws_str(a->items[i], "path"),
+                       *sha = ws_str(a->items[i], "sha256");
+            size_t pl = path ? strlen(path) : 0;
+            char *name = NULL;
+            if (!path || !sha) continue;
+            if ((!strncmp(path, "entities/", 9) || !strncmp(path, "decls/snapeditorentitydef/", 26) ||
+                 (!strncmp(path, "map-modules/", 12) && strncmp(path, "map-modules/palettes/", 21))) &&
+                pl > 5 && !strcmp(path + pl - 5, ".decl") &&
+                !(path[0] == 'e' ? pl == 9 + 5 : path[0] == 'd' ? pl == 26 + 5 : pl == 12 + 5))
+                name = sh_textn(path, pl - 5);
+            else if (!strncmp(path, "rules/", 6) && pl > 16 && !strcmp(path + pl - 10, "/rule.json") &&
+                     !memchr(path + 6, '/', pl - 16))
+                name = sh_textn(path, pl - 10);
+            if (!name) continue;
+            {
+                ws_root *grown = (ws_root *)realloc(*out, (*n + 1) * sizeof *grown);
+                if (!grown) { free(name); oom = 1; break; }
+                *out = grown;
+                (*out)[*n].name = name;
+                strncpy_s((*out)[*n].sha, sizeof (*out)[*n].sha, sha, _TRUNCATE);
+                (*n)++;
+            }
+        }
+    }
+    if (*n > 1) qsort(*out, *n, sizeof **out, ws_root_cmp);
+    if (renamed_doc) *renamed_doc = m;
+    else mpj_free(m);
+    return !oom;
+}
+
+static void ws_roots_list_free(ws_root *r, size_t n)
+{
+    size_t i;
+    for (i = 0; r && i < n; i++) free(r[i].name);
+    free(r);
+}
+
+static const ws_root *ws_root_find(const ws_root *r, size_t n, const char *name)
+{
+    ws_root key;
+    key.name = (char *)name;
+    return n ? (const ws_root *)bsearch(&key, r, n, sizeof *r, ws_root_cmp) : NULL;
+}
+
+static int ws_str_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+int sh_ws_compare(const char *old_manifest, size_t old_len, const char *new_manifest, size_t new_len,
+                  char ***removed, size_t *nremoved, char ***changed, size_t *nchanged)
+{
+    ws_root *before = NULL, *after = NULL;
+    size_t nb = 0, na = 0, i;
+    mpj *doc = NULL;
+    const mpj *mod, *ren;
+    int oom = 0;
+    *removed = *changed = NULL;
+    *nremoved = *nchanged = 0;
+    if (old_manifest && !ws_roots_of(old_manifest, old_len, &before, &nb, NULL)) return 0;
+    if (!ws_roots_of(new_manifest, new_len, &after, &na, &doc)) { ws_roots_list_free(before, nb); return 0; }
+    mod = doc ? mpj_get(doc, "mod") : NULL;
+    ren = mod ? mpj_get(mod, "renamed") : NULL;
+    for (i = 0; i < nb && !oom; i++) {
+        const ws_root *a = ws_root_find(after, na, before[i].name);
+        const mpj *to = ren && ren->type == MPJ_OBJ ? mpj_get(ren, before[i].name) : NULL;
+        if (a) { if (strcmp(a->sha, before[i].sha)) ws_roots_add(changed, nchanged, before[i].name, &oom); }
+        else if (to && to->type == MPJ_STR && ws_root_find(after, na, to->text)) ws_roots_add(changed, nchanged, before[i].name, &oom);
+        else ws_roots_add(removed, nremoved, before[i].name, &oom);
+    }
+    if (*nremoved > 1) qsort(*removed, *nremoved, sizeof **removed, ws_str_cmp);
+    if (*nchanged > 1) qsort(*changed, *nchanged, sizeof **changed, ws_str_cmp);
+    ws_roots_list_free(before, nb);
+    ws_roots_list_free(after, na);
+    mpj_free(doc);
+    if (oom) {
+        sh_ws_roots_free(*removed, *nremoved);
+        sh_ws_roots_free(*changed, *nchanged);
+        *removed = *changed = NULL;
+        *nremoved = *nchanged = 0;
+    }
+    return !oom;
+}
+
+void sh_ws_impacts_free(sh_ws_impacts *im)
+{
+    size_t i, k;
+    if (!im) return;
+    for (i = 0; i < im->count; i++) {
+        free(im->maps[i].map);
+        free(im->maps[i].local_id);
+        for (k = 0; k < im->maps[i].nobjects; k++) free(im->maps[i].objects[k]);
+        free(im->maps[i].objects);
+    }
+    free(im->maps);
+    memset(im, 0, sizeof *im);
+}
+
+/* The map's name from its game.details ("metadata={...,"name":...}"), malloc'd; NULL when it has none. */
+static char *ws_map_name(const char *local_id)
+{
+    char *details = sh_saved_map_details(local_id), *name = NULL;
+    const char *meta = details ? strstr(details, "metadata=") : NULL;
+    if (meta) {
+        const char *end = strchr(meta, '\n');
+        size_t n = end ? (size_t)(end - meta - 9) : strlen(meta + 9);
+        mpj *m;
+        while (n && (meta[9 + n - 1] == '\r' || meta[9 + n - 1] == ' ')) n--;
+        if ((m = mpj_parse(meta + 9, n)) != NULL) {
+            name = ws_dec(mpj_get(m, "name"));
+            mpj_free(m);
+        }
+    }
+    free(details);
+    if (name && !name[0]) { free(name); name = NULL; }
+    return name;
+}
+
+typedef struct ws_scan {
+    const char *id;
+    const sh_mb_bundle *b;             /* the active release's build */
+    const char *const *roots;          /* NULL: any object */
+    size_t n;
+    const char *const *removed;
+    size_t nremoved;
+    sh_ws_impacts *out;
+    int oom;
+} ws_scan;
+
+static int ws_in(const char *const *list, size_t n, const char *s)
+{
+    size_t i;
+    for (i = 0; list && i < n; i++) if (!strcmp(list[i], s)) return 1;
+    return 0;
+}
+
+static void ws_scan_map(void *context, const char *local_id, const char *item_id, const char *text, size_t len)
+{
+    ws_scan *sc = (ws_scan *)context;
+    sh_modmanifest_list rows;
+    unsigned rejected = 0;
+    size_t r, k;
+    sh_ws_impact im;
+    (void)item_id;
+    memset(&rows, 0, sizeof rows);
+    memset(&im, 0, sizeof im);
+    sh_modmanifest_read(text, len, &rows, &rejected);
+    for (r = 0; r < rows.count && !sc->oom; r++) {
+        const sh_modmanifest_row *row = &rows.rows[r];
+        if (strcmp(row->salt, sc->id) || row->pinned) continue;   /* a pinned row keeps its own release */
+        for (k = 0; k < row->name_count && !sc->oom; k++) {
+            char *root = sc->b ? sh_unit_object_root(sc->b, row->names[k]) : NULL, *label;
+            if (!root || (sc->roots && !ws_in(sc->roots, sc->n, root))) { free(root); continue; }
+            if (ws_in(sc->removed, sc->nremoved, root)) im.removed = 1;
+            label = sh_modmanifest_row_label(row, row->names[k]);
+            {
+                char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);
+                if (!grown) { sc->oom = 1; free(label); free(root); break; }
+                im.objects = grown;
+                im.objects[im.nobjects++] = label ? label : sh_text(root);
+                if (label) free(root);
+                else free(root);
+            }
+        }
+        /* Named map rules ("rule/<id>") map to release roots "rules/<id>". */
+        for (k = 0; k < row->rule_count && !sc->oom; k++) {
+            const char *rn = row->rules[k];
+            char *root = NULL;
+            if (!rn || strncmp(rn, "rule/", 5) || !rn[5]) continue;
+            root = sh_textf("rules/%s", rn + 5);
+            if (!root) { sc->oom = 1; break; }
+            if (sc->roots && !ws_in(sc->roots, sc->n, root)) { free(root); continue; }
+            if (ws_in(sc->removed, sc->nremoved, root)) im.removed = 1;
+            {
+                char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);
+                if (!grown) { sc->oom = 1; free(root); break; }
+                im.objects = grown;
+                im.objects[im.nobjects++] = root;
+            }
+        }
+    }
+    sh_modmanifest_list_free(&rows);
+    if (!im.nobjects) { free(im.objects); return; }
+    im.local_id = sh_text(local_id);
+    im.map = ws_map_name(local_id);
+    if (!im.map) im.map = sh_text("A map without a name");
+    {
+        sh_ws_impact *grown = (sh_ws_impact *)realloc(sc->out->maps, (sc->out->count + 1) * sizeof *grown);
+        if (!grown || !im.local_id || !im.map) {
+            sh_ws_impacts tmp = { &im, 1 };
+            sh_ws_impacts_free(&tmp);
+            if (grown) sc->out->maps = grown;
+            sc->oom = 1;
+            return;
+        }
+        sc->out->maps = grown;
+        sc->out->maps[sc->out->count++] = im;
+    }
+}
+
+int sh_ws_maps_placing(const char *id, const char *const *roots, size_t n, const char *const *removed,
+                       size_t nremoved, sh_ws_impacts *out)
+{
+    sh_ws_list l;
+    const sh_ws_sub *s;
+    sh_mb_bundle b;
+    char *dir = NULL;
+    ws_scan sc;
+    size_t bad = 0;
+    int got;
+    memset(out, 0, sizeof *out);
+    memset(&b, 0, sizeof b);
+    if (!sh_ws_id_valid(id) || sh_ws_read(&l) < 0) return -1;
+    s = sh_ws_find(&l, id);
+    if (s && s->active.seq && (dir = sh_ws_release_dir(id, s->active.unit)) != NULL && !sh_mb_load_folder(dir, &b))
+        sh_mb_free(&b), memset(&b, 0, sizeof b);
+    memset(&sc, 0, sizeof sc);
+    sc.id = id;
+    sc.b = b.id[0] ? &b : NULL;
+    sc.roots = roots;
+    sc.n = n;
+    sc.removed = removed;
+    sc.nremoved = nremoved;
+    sc.out = out;
+    got = sh_saved_maps_each(ws_scan_map, &sc, &bad);
+    sh_mb_free(&b);
+    free(dir);
+    sh_ws_list_free(&l);
+    if (got < 0 || sc.oom) { sh_ws_impacts_free(out); return -1; }
+    return (int)out->count;
+}
+
+/* ------------------------------------------------------------------ boot */
+
+/* A staged release that may become active without asking: complete, harmless, automatic, not paused, and one this
+ * product serves. */
+static int ws_may_promote(const sh_ws_sub *s, int built)
+{
+    return s->subscribed && s->staged.seq && !s->breaking && !s->ask && !s->turn_off &&
+           !(s->paused_seq && s->staged.seq <= s->paused_seq) && built;
+}
+
+static void ws_promote(sh_ws_sub *s)
+{
+    if (s->active.seq && strcmp(s->active.unit, s->staged.unit)) s->previous = s->active;
+    s->active = s->staged;
+    memset(&s->staged, 0, sizeof s->staged);
+    s->breaking = 0;
+    sh_ws_roots_free(s->removed_roots, s->nremoved);
+    sh_ws_roots_free(s->changed_roots, s->nchanged);
+    s->removed_roots = s->changed_roots = NULL;
+    s->nremoved = s->nchanged = 0;
+}
+
+static int ws_turn_off(sh_ws_sub *s)
+{
+    char *line;
+    if (!s->turn_off) return 0;
+    memset(&s->active, 0, sizeof s->active);
+    memset(&s->previous, 0, sizeof s->previous);
+    memset(&s->staged, 0, sizeof s->staged);
+    s->breaking = 0;
+    s->turn_off = 0;
+    line = sh_textf("%s was removed from the Workshop and turned off on this computer.", s->name ? s->name : s->id);
+    ws_notice(line);
+    free(line);
+    return 1;
+}
+
+static int ws_boot_edit(sh_ws_list *l, void *context)
+{
+    size_t i;
+    int changed = 0;
+    (void)context;
+    for (i = 0; i < l->count; i++) {
+        sh_ws_sub *s = &l->subs[i];
+        char *dir = NULL, *why = NULL;
+        if (!s->subscribed) continue;
+        if (ws_turn_off(s)) { changed++; continue; }
+        if (s->staged.seq) {
+            int built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
+            if (!built && ws_materialize(s->id, s->staged.unit, &why) > 0) built = 1;
+            free(why);
+            why = NULL;
+            free(dir);
+            dir = NULL;
+            if (ws_may_promote(s, built)) {
+                if (s->active.seq)
+                    ws_logf("MODS: workshop: %s release %lld becomes active at start (release %lld kept to roll back)", s->id,
+                            s->staged.seq, s->active.seq);
+                else ws_logf("MODS: workshop: %s release %lld becomes active at start", s->id, s->staged.seq);
+                ws_promote(s);
+                changed++;
+            }
+        }
+        /* An active folder deleted on disk is linked again from the cache, without the network. */
+        if (s->active.seq) {
+            int r = ws_materialize(s->id, s->active.unit, &why);
+            if (r == 0) ws_logf("MODS: workshop: %s release %lld is not in the cache; the background lane gets it", s->id,
+                                s->active.seq);
+            else if (r < 0) ws_logf("MODS: workshop: %s release %lld could not be linked: %s", s->id, s->active.seq,
+                                    why ? why : "?");
+            free(why);
+        }
+    }
+    return changed;
+}
+
+int sh_ws_boot(void)
+{
+    sh_ws_list l;
+    size_t i;
+    int r = ws_edit(ws_boot_edit, NULL);
+    /* Folders of what is no longer kept go (unsubscribed, rolled past, taken down). */
+    if (sh_ws_read(&l) >= 0) {
+        for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]);
+        sh_ws_list_free(&l);
+    }
+    return r;
+}
+
+size_t sh_ws_each_active(sh_ws_folder_fn fn, void *context)
+{
+    sh_ws_list l;
+    size_t i, n = 0;
+    if (sh_ws_read(&l) <= 0) return 0;
+    for (i = 0; i < l.count; i++) {
+        const sh_ws_sub *s = &l.subs[i];
+        char *dir;
+        if (!s->subscribed || !s->active.seq || s->turn_off) continue;
+        if ((dir = sh_ws_release_dir(s->id, s->active.unit)) != NULL && ws_built(dir)) {
+            if (fn) fn(context, s->id, dir);
+            n++;
+        }
+        free(dir);
+    }
+    sh_ws_list_free(&l);
+    return n;
+}
+
+size_t sh_ws_held(char (**out)[MODNET_HASH_HEX + 1])
+{
+    sh_ws_list l;
+    size_t i, n = 0;
+    *out = NULL;
+    if (sh_ws_read(&l) <= 0) return 0;
+    if ((*out = calloc(l.count * 3 + 1, sizeof **out)) != NULL)
+        for (i = 0; i < l.count; i++) {
+            const sh_ws_sub *s = &l.subs[i];
+            if (!s->subscribed) continue;
+            if (s->active.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->active.unit);
+            if (s->previous.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->previous.unit);
+            if (s->staged.seq) strcpy_s((*out)[n++], MODNET_HASH_HEX + 1, s->staged.unit);
+        }
+    sh_ws_list_free(&l);
+    return n;
+}
+
+/* ------------------------------------------------------------------ network */
+
+static int ws_signer(modnet_signer *s, char **why)
+{
+    if (!g_signer) { if (why) *why = sh_text("this computer has no publishing key"); return 0; }
+    return g_signer(s, why);
+}
+
+int sh_ws_linked(void)
+{
+    const char *mods = sh_ms_root();
+    char *json = NULL;
+    int linked = 0;
+    if (!mods) return 0;
+    sh_mb_record_lock(mods);
+    if (sh_mb_record_get(mods, SH_WS_ACCOUNT, &json) > 0 && json) {
+        mpj *m = mpj_parse(json, strlen(json));
+        const mpj *v = m && m->type == MPJ_OBJ ? mpj_get(m, "linked") : NULL;
+        linked = v && v->type == MPJ_BOOL && v->b;
+        mpj_free(m);
+    }
+    sh_mb_record_unlock();
+    free(json);
+    return linked;
+}
+
+static void ws_set_linked(int linked)
+{
+    const char *mods = sh_ms_root();
+    if (!mods) return;
+    sh_mb_record_lock(mods);
+    (void)sh_mb_record_put(mods, SH_WS_ACCOUNT, linked ? "{\"linked\":true}" : "{\"linked\":false}");
+    sh_mb_record_unlock();
+}
+
+void sh_ws_link_free(sh_ws_link *l)
+{
+    if (!l) return;
+    free(l->verification_uri);
+    memset(l, 0, sizeof *l);
+}
+
+int sh_ws_link_start(const char *device_name, sh_ws_link *out, const modnet_io *io, char **why)
+{
+    modnet_signer s;
+    sh_text_buf b = { NULL, 0, 0, 0 };
+    char *resp = NULL;
+    modnet_result r;
+    mpj *m;
+    const char *code, *dev, *uri;
+    int rc;
+    memset(out, 0, sizeof *out);
+    if (why) *why = NULL;
+    if (!ws_signer(&s, why)) return -1;
+    ws_put(&b, "{\"name\":");
+    ws_put_str(&b, device_name && device_name[0] ? device_name : "Desktop PC");
+    ws_put(&b, "}");
+    if (b.oom) { free(b.p); if (why) *why = sh_text("out of memory"); return -1; }
+    rc = modnet_json("POST", "/account/device/start", b.p, b.n, &s, 15000, &resp, NULL, io, &r);
+    free(b.p);
+    if (rc != MODNET_OK) {
+        if (why) *why = sh_textf("The link could not start: %s", ws_store_words(r.message, rc));
+        return -1;
+    }
+    m = mpj_parse(resp, strlen(resp));
+    free(resp);
+    code = ws_str(m, "user_code");
+    dev = ws_str(m, "device_code");
+    uri = ws_str(m, "verification_uri");
+    if (!code || strlen(code) >= sizeof out->user_code || !ws_hex64(dev) || !uri) {
+        mpj_free(m);
+        if (why) *why = sh_text("The store's answer to the link was not understood.");
+        return -1;
+    }
+    strcpy_s(out->user_code, sizeof out->user_code, code);
+    strcpy_s(out->device_code, sizeof out->device_code, dev);
+    out->verification_uri = ws_dec(mpj_get(m, "verification_uri"));
+    out->expires = ws_int(m, "expires");
+    out->interval = (int)ws_int(m, "interval");
+    if (out->interval <= 0) out->interval = 5;
+    mpj_free(m);
+    if (!out->verification_uri) { if (why) *why = sh_text("out of memory"); return -1; }
+    if (g_browser) g_browser(out->verification_uri);
+    else {
+        wchar_t *w = ws_w(out->verification_uri);
+        if (w && (!wcsncmp(w, L"https://", 8) || !wcsncmp(w, L"http://127.0.0.1", 16)))
+            ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL);
+        free(w);
+    }
+    ws_logf("MODS: workshop: link started (code %s); the browser confirms it", out->user_code);
+    return 1;
+}
+
+int sh_ws_link_poll(const sh_ws_link *l, const modnet_io *io, char **why)
+{
+    modnet_signer s;
+    char body[128], *resp = NULL;
+    modnet_result r;
+    int rc, linked;
+    if (why) *why = NULL;
+    if (!l || !ws_hex64(l->device_code) || !ws_signer(&s, why)) return -1;
+    _snprintf_s(body, sizeof body, _TRUNCATE, "{\"device_code\":\"%s\"}", l->device_code);
+    rc = modnet_json("POST", "/account/device/poll", body, strlen(body), &s, 15000, &resp, NULL, io, &r);
+    if (rc != MODNET_OK) {
+        if (why) *why = r.status == 410 ? sh_text("The link code expired. Start the link again.")
+                                        : sh_textf("The link could not be checked: %s", ws_store_words(r.message, rc));
+        return -1;
+    }
+    {
+        mpj *m = mpj_parse(resp, strlen(resp));
+        linked = m && m->type == MPJ_OBJ && mpj_str_is(mpj_get(m, "state"), "linked");
+        mpj_free(m);
+    }
+    free(resp);
+    if (linked) { ws_set_linked(1); ws_logf("MODS: workshop: this computer is linked to an account"); }
+    return linked ? 1 : 0;
+}
+
+int sh_ws_mod_info(const char *id, char **name, int *listing, const modnet_io *io)
+{
+    char route[64], *resp = NULL;
+    modnet_result r;
+    mpj *m;
+    int rc;
+    if (name) *name = NULL;
+    if (!sh_ws_id_valid(id)) return MODNET_E_ARG;
+    _snprintf_s(route, sizeof route, _TRUNCATE, "/workshop/mods/%s", id);
+    rc = modnet_json("GET", route, NULL, 0, NULL, 15000, &resp, NULL, io, &r);
+    if (rc != MODNET_OK) return rc;
+    m = mpj_parse(resp, strlen(resp));
+    if (name) *name = ws_dec(mpj_get(m, "name"));
+    if (listing) *listing = ws_listing_of(ws_str(m, "state"));
+    mpj_free(m);
+    free(resp);
+    return MODNET_OK;
+}
+
+static void ws_put_query(sh_text_buf *b, const char *s)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~') sh_text_append(b, (const char *)&c, 1);
+        else { char e[3] = { '%', hex[c >> 4], hex[c & 15] }; sh_text_append(b, e, 3); }
+    }
+}
+
+int sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io)
+{
+    sh_text_buf b = { NULL, 0, 0, 0 };
+    modnet_result r;
+    int rc;
+    *json = NULL;
+    ws_put(&b, "/workshop/mods?sort=");
+    ws_put(&b, query && query[0] ? "updated" : "subscribers");
+    if (query && query[0]) { ws_put(&b, "&q="); ws_put_query(&b, query); }
+    if (cursor && cursor[0]) { ws_put(&b, "&cursor="); ws_put_query(&b, cursor); }
+    if (b.oom) { free(b.p); return MODNET_E_NOMEM; }
+    rc = modnet_json("GET", b.p, NULL, 0, NULL, 15000, json, NULL, io, &r);
+    free(b.p);
+    return rc;
+}
+
+/* ------------------------------------------------------------------ sync */
+
+/* The account's subscriptions merged with this computer's: last writer wins per mod, an unsubscribe winning a tie;
+ * what this computer changed more recently goes back, at most 256 per request. */
+static int ws_sync_account(const modnet_io *io, sh_ws_sync_stats *st)
+{
+    modnet_signer s;
+    char *resp = NULL, *why = NULL;
+    modnet_result r;
+    mpj *m;
+    const mpj *list;
+    const char *mods = sh_ms_root();
+    sh_ws_list l;
+    int rc, i, changed = 0;
+    size_t k;
+    if (!ws_signer(&s, &why)) { free(why); return MODNET_OK; }
+    rc = modnet_json("GET", "/account/subscriptions", NULL, 0, &s, 15000, &resp, NULL, io, &r);
+    if (rc == MODNET_E_FORBIDDEN) { ws_set_linked(0); return MODNET_OK; }   /* the link was removed */
+    if (rc != MODNET_OK) return rc;
+    m = mpj_parse(resp, strlen(resp));
+    free(resp);
+    list = m ? mpj_get(m, "subscriptions") : NULL;
+    if (!mods) { mpj_free(m); return MODNET_E_LOCAL; }
+    sh_mb_record_lock(mods);
+    if (ws_load_locked(mods, &l) < 0) { sh_mb_record_unlock(); mpj_free(m); return MODNET_E_LOCAL; }
+    for (i = 0; list && list->type == MPJ_ARR && i < list->n; i++) {
+        const char *id = ws_str(list->items[i], "mod");
+        int on = mpj_str_is(mpj_get(list->items[i], "state"), "subscribed");
+        long long at = ws_int(list->items[i], "changed_at");
+        sh_ws_sub *sub;
+        if (!sh_ws_id_valid(id)) continue;
+        sub = ws_find(&l, id);
+        if (sub && (sub->changed_at > at || (sub->changed_at == at && (!sub->subscribed || on)))) continue;
+        if (!sub && !(sub = ws_add(&l, id))) break;
+        if (sub->subscribed == on && sub->changed_at == at) continue;
+        sub->subscribed = on;
+        sub->changed_at = at;
+        if (!on) {
+            if (sub->active.seq) InterlockedExchange(&g_sync_rescan, 1);
+            memset(&sub->active, 0, sizeof sub->active);
+            memset(&sub->staged, 0, sizeof sub->staged);
+            memset(&sub->previous, 0, sizeof sub->previous);
+            sub->breaking = 0;
+            sub->turn_off = 0;
+            sub->paused_seq = 0;
+        }
+        changed++;
+        st->merged_in++;
+    }
+    if (changed && !ws_save_locked(mods, &l)) rc = MODNET_E_LOCAL;
+    sh_mb_record_unlock();
+    /* what this computer knows newer than the account */
+    for (k = 0; rc == MODNET_OK && k < l.count;) {
+        sh_text_buf b = { NULL, 0, 0, 0 };
+        size_t sent = 0;
+        ws_put(&b, "{\"subscriptions\":[");
+        for (; k < l.count && sent < 256; k++) {
+            const sh_ws_sub *sub = &l.subs[k];
+            int newer = 1;
+            for (i = 0; list && list->type == MPJ_ARR && i < list->n; i++) {
+                const char *id = ws_str(list->items[i], "mod");
+                if (id && !strcmp(id, sub->id)) {
+                    long long at = ws_int(list->items[i], "changed_at");
+                    int on = mpj_str_is(mpj_get(list->items[i], "state"), "subscribed");
+                    newer = sub->changed_at > at || (sub->changed_at == at && !sub->subscribed && on);
+                    break;
+                }
+            }
+            if (!newer || !sub->changed_at) continue;
+            if (sent) ws_put(&b, ",");
+            ws_putf(&b, "{\"changed_at\":%lld,\"mod\":\"%s\",\"state\":\"%s\"}", sub->changed_at, sub->id,
+                    sub->subscribed ? "subscribed" : "unsubscribed");
+            sent++;
+        }
+        ws_put(&b, "]}");
+        if (sent && !b.oom) {
+            rc = modnet_json("POST", "/account/subscriptions", b.p, b.n, &s, 15000, &resp, NULL, io, &r);
+            free(resp);
+            resp = NULL;
+            if (rc == MODNET_OK) st->merged_out += sent;
+        }
+        free(b.p);
+    }
+    sh_ws_list_free(&l);
+    mpj_free(m);
+    if (rc == MODNET_OK) st->linked = 1;
+    return rc;
+}
+
+typedef struct ws_head {
+    char id[SH_WS_ID_LEN + 1];
+    int listing;
+    long long seq;
+    char unit[MODNET_HASH_HEX + 1];    /* "" for none */
+    unsigned long long bytes;
+    char product_min[41];
+    char *name;
+    char **removed_roots, **changed_roots;
+    size_t nremoved, nchanged;
+} ws_head;
+
+/* One staged release's verdict and record: under the store lock, re-read, so a choice made meanwhile stays. */
+typedef struct ws_stage_ctx {
+    const ws_head *h;
+    int breaking;
+    char **removed, **changed;
+    size_t nremoved, nchanged;
+} ws_stage_ctx;
+
+static int ws_stage_edit(sh_ws_list *l, void *context)
+{
+    ws_stage_ctx *c = (ws_stage_ctx *)context;
+    sh_ws_sub *s = ws_find(l, c->h->id);
+    size_t i;
+    int oom = 0;
+    if (!s || !s->subscribed) return 0;
+    if (s->staged.seq && !strcmp(s->staged.unit, c->h->unit)) return 0;
+    s->staged.seq = c->h->seq;
+    strcpy_s(s->staged.unit, sizeof s->staged.unit, c->h->unit);
+    s->staged.bytes = c->h->bytes;
+    s->breaking = c->breaking;
+    sh_ws_roots_free(s->removed_roots, s->nremoved);
+    sh_ws_roots_free(s->changed_roots, s->nchanged);
+    s->removed_roots = s->changed_roots = NULL;
+    s->nremoved = s->nchanged = 0;
+    for (i = 0; i < c->nremoved; i++) ws_roots_add(&s->removed_roots, &s->nremoved, c->removed[i], &oom);
+    for (i = 0; i < c->nchanged; i++) ws_roots_add(&s->changed_roots, &s->nchanged, c->changed[i], &oom);
+    return oom ? -1 : 1;
+}
+
+typedef struct ws_heads_ctx { ws_head *heads; size_t n; } ws_heads_ctx;
+
+/* The heads' facts that need no download: names, listings, product_min, takedowns. */
+static int ws_heads_edit(sh_ws_list *l, void *context)
+{
+    ws_heads_ctx *c = (ws_heads_ctx *)context;
+    size_t i;
+    int changed = 0;
+    for (i = 0; i < c->n; i++) {
+        const ws_head *h = &c->heads[i];
+        sh_ws_sub *s = ws_find(l, h->id);
+        if (!s || !s->subscribed) continue;
+        if (h->name && h->name[0] && strcmp(s->name ? s->name : "", h->name)) {
+            char *n = sh_text(h->name);
+            if (n) { free(s->name); s->name = n; changed++; }
+        }
+        if (s->listing != h->listing) {
+            s->listing = h->listing;
+            changed++;
+            if (h->listing == SH_WS_UNPUBLISHED && s->active.seq) {
+                char *line = sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+                ws_notice(line);
+                free(line);
+            }
+        }
+        if (h->listing == SH_WS_REMOVED && (s->active.seq || s->staged.seq || s->previous.seq) && !s->turn_off) {
+            s->turn_off = 1;
+            changed++;
+        } else if (h->listing != SH_WS_REMOVED && s->turn_off) {
+            s->turn_off = 0;
+            changed++;
+        }
+        if (h->seq && s->head_seq != h->seq) { s->head_seq = h->seq; changed++; }
+        if (strcmp(s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min)) {
+            strcpy_s(s->product_min, sizeof s->product_min, sh_ws_product_ok(h->product_min) ? "" : h->product_min);
+            changed++;
+        }
+    }
+    return changed;
+}
+
+static int ws_heads(const char *const *ids, size_t n, ws_head **out, size_t *count, const modnet_io *io)
+{
+    sh_text_buf b = { NULL, 0, 0, 0 };
+    char *resp = NULL;
+    modnet_result r;
+    mpj *m;
+    size_t i;
+    int rc;
+    *out = NULL;
+    *count = 0;
+    ws_put(&b, "{\"mods\":[");
+    for (i = 0; i < n; i++) { if (i) ws_put(&b, ","); ws_putf(&b, "\"%s\"", ids[i]); }
+    ws_put(&b, "]}");
+    if (b.oom) { free(b.p); return MODNET_E_NOMEM; }
+    /* the store's heads are public: no key is made or used for them */
+    rc = modnet_json("POST", "/workshop/heads", b.p, b.n, NULL, SH_WS_HEADS_MS, &resp, NULL, io, &r);
+    free(b.p);
+    if (rc != MODNET_OK) return rc;
+    m = mpj_parse(resp, strlen(resp));
+    free(resp);
+    if (!m || m->type != MPJ_OBJ) { mpj_free(m); return MODNET_E_PROTOCOL; }
+    if (!(*out = (ws_head *)calloc(n ? n : 1, sizeof **out))) { mpj_free(m); return MODNET_E_NOMEM; }
+    for (i = 0; i < n; i++) {
+        const mpj *e = mpj_get(m, ids[i]);
+        ws_head *h = &(*out)[(*count)++];
+        const char *unit = ws_str(e, "unit"), *pm = ws_str(e, "product_min");
+        strcpy_s(h->id, sizeof h->id, ids[i]);
+        h->listing = ws_listing_of(ws_str(e, "state"));
+        if (!e) h->listing = SH_WS_MISSING;
+        h->seq = ws_int(e, "seq");
+        if (ws_hex64(unit)) strcpy_s(h->unit, sizeof h->unit, unit);
+        h->bytes = (unsigned long long)ws_int(e, "bytes");
+        if (pm && strlen(pm) < sizeof h->product_min) strcpy_s(h->product_min, sizeof h->product_min, pm);
+        h->name = ws_dec(mpj_get(e, "name"));
+        {
+            int oom = 0;
+            ws_roots_read(mpj_get(e, "removed_roots"), &h->removed_roots, &h->nremoved, &oom);
+            ws_roots_read(mpj_get(e, "changed_roots"), &h->changed_roots, &h->nchanged, &oom);
+        }
+    }
+    mpj_free(m);
+    return MODNET_OK;
+}
+
+static void ws_heads_free(ws_head *h, size_t n)
+{
+    size_t i;
+    for (i = 0; h && i < n; i++) {
+        free(h[i].name);
+        sh_ws_roots_free(h[i].removed_roots, h[i].nremoved);
+        sh_ws_roots_free(h[i].changed_roots, h[i].nchanged);
+    }
+    free(h);
+}
+
+/* One new head: download, materialize, brake, stage. MODNET_OK, MODNET_E_CANCELLED, or a failure. */
+/* One transfer's progress into the release's: a transfer that starts again from fewer bytes is a new one. */
+static void ws_dl_progress(void *context, unsigned long long done, unsigned long long total)
+{
+    const modnet_io *outer = (const modnet_io *)context;
+    AcquireSRWLockExclusive(&g_lock);
+    if (done < g_dl.cur) g_dl.base += g_dl.cur;
+    g_dl.cur = done;
+    if (g_dl.base + g_dl.cur > g_dl.total) g_dl.total = g_dl.base + g_dl.cur;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (outer && outer->progress) outer->progress(outer->context, done, total);
+}
+
+static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *io, sh_ws_sync_stats *st)
+{
+    sh_cache_fetch_stats fs;
+    ws_stage_ctx c;
+    char *why = NULL, *old = NULL, *now = NULL;
+    size_t olen = 0, nlen = 0;
+    int cause, rc = MODNET_OK;
+    modnet_io dio;
+    memset(&c, 0, sizeof c);
+    c.h = h;
+    memset(&dio, 0, sizeof dio);
+    if (io) dio = *io;
+    dio.progress = ws_dl_progress;
+    dio.context = (void *)io;
+    AcquireSRWLockExclusive(&g_lock);
+    memset(&g_dl, 0, sizeof g_dl);
+    g_dl.on = 1;
+    strcpy_s(g_dl.id, sizeof g_dl.id, s->id);
+    g_dl.seq = h->seq;
+    g_dl.total = h->bytes;
+    ReleaseSRWLockExclusive(&g_lock);
+    cause = sh_cache_fetch_unit(h->unit, &dio, &fs);
+    AcquireSRWLockExclusive(&g_lock);
+    g_dl.on = 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (cause < 0) return MODNET_E_CANCELLED;
+    if (cause) {
+        if (cause == SH_CACHE_ABSENT_DISK) {
+            char *line = sh_textf("Not enough disk space to download %s release %lld.", s->name ? s->name : s->id, h->seq);
+            ws_notice(line);
+            free(line);
+            return MODNET_E_LOCAL;
+        }
+        if (cause == SH_CACHE_ABSENT_REMOVED) {
+            ws_head rem;
+            ws_heads_ctx hc = { &rem, 1 };
+            memset(&rem, 0, sizeof rem);
+            strcpy_s(rem.id, sizeof rem.id, s->id);
+            rem.listing = SH_WS_REMOVED;
+            (void)ws_edit(ws_heads_edit, &hc);
+            st->removed++;
+            return MODNET_E_BLOCKED;
+        }
+        ws_logf("MODS: workshop: %s release %lld did not download (absence cause %d)", s->id, h->seq, cause);
+        return MODNET_E_NET;
+    }
+    st->downloaded_units++;
+    st->bytes += fs.bytes;
+    ws_logf("MODS: workshop: %s release %lld: %zu file(s) fetched (%s), %zu from local mods, %llu bytes", s->id, h->seq,
+            fs.fetched, fs.archive ? "one archive" : "file by file", fs.imported, fs.bytes);
+    if (ws_materialize(s->id, h->unit, &why) <= 0) {
+        ws_logf("MODS: workshop: %s release %lld could not be made: %s", s->id, h->seq, why ? why : "?");
+        free(why);
+        return MODNET_E_LOCAL;
+    }
+    /* The brake: what the release changes or removes against the active one, and the local maps placing it.
+     * Prefer comparing the active and new manifests directly (covers multi-release jumps); fall back to the
+     * store's removed_roots/changed_roots if the active manifest was swept from the cache. */
+    now = sh_cache_manifest(h->unit, &nlen);
+    if (s->active.seq) old = sh_cache_manifest(s->active.unit, &olen);
+    if (s->active.seq && !old && (h->nremoved || h->nchanged)) {
+        size_t k;
+        int oom = 0;
+        for (k = 0; k < h->nremoved; k++) ws_roots_add(&c.removed, &c.nremoved, h->removed_roots[k], &oom);
+        for (k = 0; k < h->nchanged; k++) ws_roots_add(&c.changed, &c.nchanged, h->changed_roots[k], &oom);
+    } else if (now && old) {
+        (void)sh_ws_compare(old, olen, now, nlen, &c.removed, &c.nremoved, &c.changed, &c.nchanged);
+    }
+    if (s->active.seq && (c.nremoved || c.nchanged)) {
+        sh_ws_impacts im;
+        char **all = (char **)calloc(c.nremoved + c.nchanged + 1, sizeof *all);
+        size_t k, n = 0;
+        for (k = 0; all && k < c.nremoved; k++) all[n++] = c.removed[k];
+        for (k = 0; all && k < c.nchanged; k++) all[n++] = c.changed[k];
+        if (all && sh_ws_maps_placing(s->id, (const char *const *)all, n, (const char *const *)c.removed, c.nremoved, &im) > 0) {
+            c.breaking = 1;
+            st->breaking++;
+            sh_ws_impacts_free(&im);
+        }
+        free(all);
+    }
+    if (ws_edit(ws_stage_edit, &c) < 0) rc = MODNET_E_LOCAL;
+    else st->staged++;
+    sh_ws_roots_free(c.removed, c.nremoved);
+    sh_ws_roots_free(c.changed, c.nchanged);
+    free(old);
+    free(now);
+    return rc;
+}
+
+int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
+{
+    sh_ws_sync_stats local;
+    sh_ws_list l;
+    const char **ids = NULL;
+    size_t i, n = 0, at;
+    int rc = MODNET_OK;
+    if (!st) st = &local;
+    memset(st, 0, sizeof *st);
+    if (sh_ws_linked()) {
+        int a = ws_sync_account(io, st);
+        if (a == MODNET_E_CANCELLED) return a;
+        if (a != MODNET_OK && rc == MODNET_OK) rc = a;
+    }
+    if (sh_ws_read(&l) < 0) return MODNET_E_LOCAL;
+    ids = (const char **)calloc(l.count + 1, sizeof *ids);
+    for (i = 0; ids && i < l.count; i++) if (l.subs[i].subscribed) ids[n++] = l.subs[i].id;
+    for (at = 0; ids && at < n;) {
+        ws_head *heads = NULL;
+        size_t count = 0, chunk = n - at > SH_WS_HEADS_MAX ? SH_WS_HEADS_MAX : n - at, k;
+        ws_heads_ctx hc;
+        int h = ws_heads(ids + at, chunk, &heads, &count, io);
+        at += chunk;
+        if (h != MODNET_OK) { if (rc == MODNET_OK) rc = h; ws_heads_free(heads, count); break; }
+        st->heads += count;
+        hc.heads = heads;
+        hc.n = count;
+        (void)ws_edit(ws_heads_edit, &hc);
+        for (k = 0; k < count; k++) {
+            const ws_head *hd = &heads[k];
+            const sh_ws_sub *s = sh_ws_find(&l, hd->id);
+            if (!s) continue;
+            if (hd->listing == SH_WS_UNPUBLISHED) st->unpublished++;
+            if (hd->listing == SH_WS_REMOVED) st->removed++;
+            if (!hd->unit[0] || hd->listing == SH_WS_REMOVED) continue;
+            if (!strcmp(hd->unit, s->active.unit) || !strcmp(hd->unit, s->staged.unit)) continue;
+            if (s->paused_seq && hd->seq <= s->paused_seq) continue;   /* rolled back: wait for a newer release */
+            if (!sh_ws_product_ok(hd->product_min)) {
+                char *line = sh_textf("%s release %lld needs a newer Snapmap+. Run the installer to update.", s->name, hd->seq);
+                ws_notice(line);
+                free(line);
+                st->too_new++;
+                continue;
+            }
+            {
+                int one = ws_stage_head(s, hd, io, st);
+                if (one == MODNET_E_CANCELLED) { rc = one; break; }
+                if (one != MODNET_OK && rc == MODNET_OK) rc = one;
+            }
+        }
+        ws_heads_free(heads, count);
+        if (rc == MODNET_E_CANCELLED) break;
+    }
+    /* An active release this computer lacks (a deleted folder whose cache was swept): downloaded again.
+     * Re-read the record so a mod just marked removed or unsubscribed is never re-downloaded. */
+    if (rc != MODNET_E_CANCELLED) {
+        sh_ws_list fresh;
+        if (sh_ws_read(&fresh) > 0) {
+            for (i = 0; i < fresh.count; i++) {
+                const sh_ws_sub *s = &fresh.subs[i];
+                char *why = NULL;
+                if (!s->subscribed || !s->active.seq || s->turn_off || s->listing == SH_WS_REMOVED ||
+                    ws_materialize(s->id, s->active.unit, &why) != 0) { free(why); continue; }
+                if (sh_cache_fetch_unit(s->active.unit, io, NULL) == 0 && ws_materialize(s->id, s->active.unit, &why) > 0) {
+                    InterlockedExchange(&g_sync_rescan, 1);
+                    ws_logf("MODS: workshop: %s release %lld was downloaded again", s->id, s->active.seq);
+                }
+                free(why);
+            }
+            sh_ws_list_free(&fresh);
+        }
+    }
+    free((void *)ids);
+    sh_ws_list_free(&l);
+    ws_logf("MODS: workshop: sync: %zu head(s), %zu staged (%zu breaking), %zu unpublished, %zu removed, %zu too new, "
+            "%llu bytes%s", st->heads, st->staged, st->breaking, st->unpublished, st->removed, st->too_new, st->bytes,
+            st->linked ? ", account merged" : "");
+    st->code = rc;
+    return rc;
+}
+
+static int ws_sync_job(void *context, const modnet_io *io)
+{
+    (void)context;
+    return sh_ws_sync(io, NULL);
+}
+
+static void ws_sync_done(void *context, int result)
+{
+    (void)context;
+    (void)result;
+    InterlockedExchange(&g_ready_said, 0);
+    InterlockedExchange(&g_sync_done, 1);
+    InterlockedExchange(&g_sync_running, 0);
+}
+
+/* The subscriptions the last sync was started for: a subscription recorded since (the installer's snapmapplus://
+ * link, while DOOM runs) starts a sync of its own from the frame's poll. */
+static char *ws_subscribed_ids(void)
+{
+    sh_ws_list l;
+    size_t i, n = 1;
+    char *out, *at;
+    if (sh_ws_read(&l) < 0) return NULL;
+    for (i = 0; i < l.count; i++) if (l.subs[i].subscribed) n += SH_WS_ID_LEN + 1;
+    if ((out = (char *)malloc(n + 1)) != NULL) {
+        at = out;
+        *at++ = ',';
+        for (i = 0; i < l.count; i++)
+            if (l.subs[i].subscribed) { memcpy(at, l.subs[i].id, strlen(l.subs[i].id)); at += strlen(l.subs[i].id); *at++ = ','; }
+        *at = 0;
+    }
+    sh_ws_list_free(&l);
+    return out;
+}
+
+/* 1 when the record holds a subscription the last sync was not started for. */
+static int ws_new_subscription(void)
+{
+    char *now = ws_subscribed_ids(), *id, *end, key[SH_WS_ID_LEN + 3];
+    int fresh = 0;
+    if (!now) return 0;
+    AcquireSRWLockShared(&g_known_lock);
+    for (id = now + 1; g_known && *id && !fresh; id = end + 1) {
+        if (!(end = strchr(id, ','))) break;
+        _snprintf_s(key, sizeof key, _TRUNCATE, ",%.*s,", (int)(end - id), id);
+        if (!strstr(g_known, key)) fresh = 1;
+    }
+    ReleaseSRWLockShared(&g_known_lock);
+    free(now);
+    return fresh;
+}
+
+int sh_ws_sync_start(void)
+{
+    char *ids;
+    if (InterlockedCompareExchange(&g_sync_running, 1, 0)) return 0;
+    if ((ids = ws_subscribed_ids()) != NULL) {
+        AcquireSRWLockExclusive(&g_known_lock);
+        free(g_known);
+        g_known = ids;
+        ReleaseSRWLockExclusive(&g_known_lock);
+    }
+    if (!modnet_bg_submit("workshop sync", ws_sync_job, ws_sync_done, NULL)) {
+        InterlockedExchange(&g_sync_running, 0);
+        return 0;
+    }
+    return 1;
+}
+
+int sh_ws_sync_running(void) { return InterlockedCompareExchange(&g_sync_running, 0, 0) != 0; }
+
+/* ------------------------------------------------------------------ safe swaps */
+
+static int ws_poll_edit(sh_ws_list *l, void *context)
+{
+    size_t i;
+    int changed = 0, *editor = (int *)context;
+    for (i = 0; i < l->count; i++) {
+        sh_ws_sub *s = &l->subs[i];
+        char *dir;
+        int built;
+        if (!s->subscribed) continue;
+        if (!*editor && ws_turn_off(s)) { changed++; continue; }
+        if (!s->staged.seq) continue;
+        built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
+        free(dir);
+        if (!ws_may_promote(s, built)) continue;
+        if (*editor) {
+            char *line = sh_textf("%s release %lld is ready. It is used the next time you start DOOM.", s->name, s->staged.seq);
+            ws_notice(line);
+            free(line);
+            continue;
+        }
+        ws_promote(s);
+        changed++;
+    }
+    return changed;
+}
+
+int sh_ws_poll(void)
+{
+    int where, editor, r;
+    long long now = ws_now_ms();
+    /* every 15 s outside Play: a subscription recorded since the last sync (the website's link) is fetched now */
+    if (now - g_known_checked >= 15000 && !InterlockedCompareExchange(&g_sync_running, 0, 0)) {
+        int known;
+        g_known_checked = now;
+        AcquireSRWLockShared(&g_known_lock);
+        known = g_known != NULL;
+        ReleaseSRWLockShared(&g_known_lock);
+        if (known && g_safe && g_safe() != SH_WS_SAFE_NEVER && ws_new_subscription()) {
+            ws_logf("MODS: workshop: a subscription was added outside the game; it downloads now");
+            (void)sh_ws_sync_start();
+        }
+    }
+    if (!InterlockedCompareExchange(&g_sync_done, 0, 0)) return 0;
+    where = g_safe ? g_safe() : SH_WS_SAFE_NEVER;
+    if (where == SH_WS_SAFE_NEVER) return 0;          /* Play, a lobby, a match: the swap waits */
+    editor = where == SH_WS_SAFE_EDITOR;
+    if (editor) {
+        /* the editor shows a map: the releases wait for the menus; "ready" is said once per sync */
+        if (InterlockedExchange(&g_ready_said, 1)) return 0;
+    } else {
+        InterlockedExchange(&g_sync_done, 0);
+        InterlockedExchange(&g_ready_said, 0);
+    }
+    r = ws_edit(ws_poll_edit, &editor);
+    {
+        int need_rescan = r > 0 || (!editor && InterlockedExchange(&g_sync_rescan, 0) != 0);
+        if (need_rescan) {
+            sh_ws_list l;
+            size_t i;
+            if (sh_ws_read(&l) >= 0) { for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]); sh_ws_list_free(&l); }
+            if (g_rescan) (void)g_rescan();
+        }
+    }
+    return r < 0 ? 0 : r;
+}
+
+/* ------------------------------------------------------------------ choices */
+
+typedef struct ws_choice_ctx { const char *id; int kind; char *why; } ws_choice_ctx;
+enum { WS_UPDATE = 1, WS_ROLLBACK };
+
+static int ws_choice_edit(sh_ws_list *l, void *context)
+{
+    ws_choice_ctx *c = (ws_choice_ctx *)context;
+    sh_ws_sub *s = ws_find(l, c->id);
+    if (!s || !s->subscribed) { c->why = sh_text("You are not subscribed to this mod."); return -1; }
+    if (c->kind == WS_UPDATE) {
+        char *dir = s->staged.seq ? sh_ws_release_dir(s->id, s->staged.unit) : NULL;
+        int built = dir && ws_built(dir);
+        free(dir);
+        if (!s->staged.seq) { c->why = sh_textf("%s has no newer release here yet.", s->name); return -1; }
+        if (!built) { c->why = sh_textf("%s release %lld is still downloading.", s->name, s->staged.seq); return -1; }
+        ws_promote(s);
+        s->paused_seq = 0;
+        return 1;
+    }
+    if (!s->previous.seq) { c->why = sh_textf("%s has no earlier release on this computer.", s->name); return -1; }
+    {
+        sh_ws_release t = s->active;
+        long long from = s->active.seq > s->staged.seq ? s->active.seq : s->staged.seq;
+        s->active = s->previous;
+        s->previous = t;
+        /* automatic updates wait for a release newer than the one rolled back from */
+        if (s->head_seq > from) from = s->head_seq;
+        s->paused_seq = from;
+        memset(&s->staged, 0, sizeof s->staged);
+        s->breaking = 0;
+    }
+    return 1;
+}
+
+static int ws_choice(const char *id, int kind, char **why)
+{
+    ws_choice_ctx c = { id, kind, NULL };
+    int r;
+    if (why) *why = NULL;
+    if (!sh_ws_id_valid(id)) { if (why) *why = sh_text("That is not a Workshop mod."); return -1; }
+    r = ws_edit(ws_choice_edit, &c);
+    if (r < 0 && !c.why) c.why = sh_text("Snapmap+ could not write its record of your mods.");
+    if (why) *why = c.why;
+    else free(c.why);
+    if (r > 0 && g_rescan) (void)g_rescan();
+    return r;
+}
+
+int sh_ws_update_now(const char *id, char **why) { return ws_choice(id, WS_UPDATE, why); }
+int sh_ws_roll_back(const char *id, char **why) { return ws_choice(id, WS_ROLLBACK, why); }
+
+int sh_ws_keep_open_map(const char *id, char **why)
+{
+    sh_modmanifest_list rows;
+    sh_modpin_row_result res;
+    size_t i;
+    int rc = 0;
+    if (why) *why = NULL;
+    memset(&rows, 0, sizeof rows);
+    memset(&res, 0, sizeof res);
+    if (!sh_ws_id_valid(id)) return -1;
+    sh_modmanifest_current(&rows);
+    for (i = 0; i < rows.count; i++) {
+        sh_modmanifest_row *row = &rows.rows[i];
+        int st;
+        if (strcmp(row->salt, id) || row->pinned) continue;
+        /* the active release serves the row now: its units are what the map keeps */
+        st = sh_modpin_row(row, NULL, 0, NULL, &res);
+        if (st != SH_MODPIN_PINNED) {
+            if (why) *why = sh_text("This map could not be kept on the current release of the mod.");
+            free(res.why);
+            rc = -1;
+            break;
+        }
+        free(res.why);
+        res.why = NULL;
+        if (sh_modmanifest_current_replace_local(id, row) <= 0) {
+            if (why) *why = sh_text("out of memory");
+            rc = -1;
+            break;
+        }
+        rc = 1;
+    }
+    sh_modmanifest_list_free(&rows);
+    return rc;
+}
+
+static char *ws_active_dir(const char *id, char **name, char **why)
+{
+    sh_ws_list l;
+    const sh_ws_sub *s;
+    char *dir = NULL;
+    if (name) *name = NULL;
+    if (!sh_ws_id_valid(id) || sh_ws_read(&l) < 0) { if (why) *why = sh_text("That is not a Workshop mod."); return NULL; }
+    s = sh_ws_find(&l, id);
+    if (!s || !s->subscribed || !s->active.seq) { if (why) *why = sh_text("No release of this mod is on this computer."); }
+    else if (!(dir = sh_ws_release_dir(id, s->active.unit)) || !ws_built(dir)) {
+        free(dir);
+        dir = NULL;
+        if (why) *why = sh_textf("%s is still downloading.", s->name);
+    } else if (name) *name = sh_text(s->name);
+    sh_ws_list_free(&l);
+    return dir;
+}
+
+int sh_ws_make_copy(const char *id, char **name_out, char **why)
+{
+    char *name = NULL, *dir = ws_active_dir(id, &name, why), *mj = NULL, *copyname = NULL;
+    unsigned char *text = NULL;
+    size_t len = 0;
+    int ok = 0;
+    if (name_out) *name_out = NULL;
+    if (!dir) { free(name); return 0; }
+    mj = sh_textf("%s\\mod.json", dir);
+    text = mj ? sh_mb_read_file(mj, 1u << 22, &len) : NULL;
+    copyname = name ? sh_textf("%s (my copy)", name) : NULL;
+    if (!text || !copyname) { if (why) *why = sh_text("The release's mod.json could not be read."); }
+    else ok = sh_ms_add_copy(dir, (const char *)text, len, id, copyname, name_out, why) == 1;
+    free(text);
+    free(mj);
+    free(copyname);
+    free(name);
+    free(dir);
+    return ok;
+}
+
+int sh_ws_edit_here(const char *id, char **name_out, char **why)
+{
+    sh_ws_list l;
+    const sh_ws_sub *s;
+    char *dir, *name = NULL;
+    int owned = 0, ok;
+    if (name_out) *name_out = NULL;
+    if (sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, id)) != NULL) owned = s->owned;
+    sh_ws_list_free(&l);
+    if (!owned) {
+        if (why) *why = sh_text("Only the author's own computer can edit this mod here; make your own copy instead.");
+        return 0;
+    }
+    if (!(dir = ws_active_dir(id, &name, why))) return 0;
+    {
+        sh_mb_resolver r = ws_resolver();
+        sh_ms_install_stats st;
+        memset(&st, 0, sizeof st);
+        ok = sh_ms_install_to_root_as(dir, name, g_resolver_set ? &r : NULL, name_out, &st, NULL, why);
+    }
+    free(name);
+    free(dir);
+    if (ok && g_rescan) (void)g_rescan();
+    return ok;
+}
+
+/* ------------------------------------------------------------------ published maps */
+
+typedef struct ws_pub_ctx { const char *local; const char *const *salts; size_t n; } ws_pub_ctx;
+
+static int ws_pub_edit(sh_ws_list *l, void *context)
+{
+    ws_pub_ctx *c = (ws_pub_ctx *)context;
+    size_t i, k;
+    int changed = 0;
+    for (i = 0; i < c->n; i++) {
+        sh_ws_sub *s = ws_find(l, c->salts[i]);
+        sh_ws_published *g;
+        if (!s || !s->subscribed || !s->active.seq) continue;
+        for (k = 0; k < s->npublished && _stricmp(s->published[k].local, c->local); k++) {}
+        if (k < s->npublished) {
+            if (s->published[k].seq != s->active.seq) { s->published[k].seq = s->active.seq; changed++; }
+            continue;
+        }
+        if (!(g = (sh_ws_published *)realloc(s->published, (s->npublished + 1) * sizeof *g))) return -1;
+        s->published = g;
+        strcpy_s(g[s->npublished].local, sizeof g->local, c->local);
+        g[s->npublished++].seq = s->active.seq;
+        changed++;
+    }
+    return changed;
+}
+
+int sh_ws_note_published(const char *local_id, const char *const *salts, size_t n)
+{
+    ws_pub_ctx c = { local_id, salts, n };
+    size_t i;
+    if (!local_id || !local_id[0] || strlen(local_id) >= sizeof(((sh_ws_published *)0)->local) || !salts || !n) return 0;
+    for (i = 0; local_id[i]; i++)
+        if (!((local_id[i] >= '0' && local_id[i] <= '9') || (local_id[i] >= 'a' && local_id[i] <= 'z') ||
+              (local_id[i] >= 'A' && local_id[i] <= 'Z'))) return 0;
+    {
+        int r = ws_edit(ws_pub_edit, &c);
+        return r < 0 ? -1 : r > 0;
+    }
+}
+
+/* ------------------------------------------------------------------ renames at load */
+
+int sh_ws_map_loaded(const struct sh_modmanifest_list *rows, const char *const *names, size_t count)
+{
+    sh_ws_list l;
+    size_t r, k, i;
+    int found = 0;
+    (void)names;
+    (void)count;
+    if (!rows || !rows->count || sh_ws_read(&l) <= 0) return 0;
+    for (r = 0; r < rows->count; r++) {
+        const sh_modmanifest_row *row = &rows->rows[r];
+        const sh_ws_sub *s = sh_ws_find(&l, row->salt);
+        char *dir, *mj;
+        unsigned char *text;
+        size_t len = 0;
+        mpj *m;
+        const mpj *ren;
+        int here = 0;
+        if (!s || !s->subscribed || !s->active.seq || row->pinned) continue;
+        if (!(dir = sh_ws_release_dir(s->id, s->active.unit))) continue;
+        mj = sh_textf("%s\\mod.json", dir);
+        text = mj ? sh_mb_read_file(mj, 1u << 22, &len) : NULL;
+        m = text ? mpj_parse((const char *)text, len) : NULL;
+        ren = m ? mpj_get(m, "renamed") : NULL;
+        for (k = 0; ren && ren->type == MPJ_OBJ && k < row->name_count; k++) {
+            /* a placed engine name mods/<salt>/<rest> is the author root entities/<rest>, a module's map-modules/<rest> */
+            const char *n = row->names[k], *rest = NULL;
+            char *roots[2] = { NULL, NULL };
+            size_t pre = 5 + SH_WS_ID_LEN + 1;
+            if (!_strnicmp(n, "mods/", 5) && !_strnicmp(n + 5, s->id, SH_WS_ID_LEN) && n[pre - 1] == '/') rest = n + pre;
+            else if (!_strnicmp(n, "maps/modules/mods/", 18) && !_strnicmp(n + 18, s->id, SH_WS_ID_LEN) &&
+                     n[18 + SH_WS_ID_LEN] == '/') rest = n + 18 + SH_WS_ID_LEN + 1;
+            if (!rest) continue;
+            roots[0] = sh_textf("entities/%s", rest);
+            roots[1] = sh_textf("map-modules/%s", rest);
+            for (i = 0; i < 2; i++)
+                if (roots[i] && mpj_get(ren, roots[i])) { here++; break; }
+            free(roots[0]);
+            free(roots[1]);
+        }
+        if (here) {
+            char *line = here == 1
+                ? sh_textf("%s renamed 1 object this map places; it loads as the renamed object.", s->name)
+                : sh_textf("%s renamed %d objects this map places; they load as the renamed objects.", s->name, here);
+            ws_notice(line);
+            free(line);
+            found += here;
+        }
+        mpj_free(m);
+        free(text);
+        free(mj);
+        free(dir);
+    }
+    sh_ws_list_free(&l);
+    return found;
+}
+
+/* ------------------------------------------------------------------ publish */
+
+static int ws_game_where(void *context, const char *request, char sha[SH_MB_HASH_HEX + 1], char *source, size_t cap)
+{
+    (void)context;
+    return sh_modpin_game_installed(NULL, request, sha, source, cap);
+}
+
+static sh_unit_game_fn g_unit_game = ws_game_where;
+void sh_ws_test_set_game(sh_unit_game_fn fn) { g_unit_game = fn ? fn : ws_game_where; }
+
+/* The release unit of the built folder, stored in the cache. 1, 0 with *why. */
+static int ws_release_of(const char *folder, sh_unit *u, char *salt, char **why)
+{
+    sh_mb_bundle b;
+    sh_unit_env env;
+    int ok;
+    memset(&b, 0, sizeof b);
+    if (!sh_mb_load_folder(folder, &b) || b.errors || !sh_salt_valid(b.id, strlen(b.id))) {
+        sh_mb_free(&b);
+        if (why) *why = sh_text("Build the mod first: press Refresh in the Mods tab.");
+        return 0;
+    }
+    strcpy_s(salt, SH_WS_ID_LEN + 1, b.id);
+    memset(&env, 0, sizeof env);
+    env.game = g_unit_game;
+    ok = sh_unit_release(&b, folder, &env, u, why);
+    sh_mb_free(&b);
+    if (ok && !sh_cache_put_manifest(u->hash, u->manifest, u->manifest_len)) {
+        sh_unit_free(u);
+        if (why) *why = sh_text("The release could not be written to the content cache.");
+        return 0;
+    }
+    return ok;
+}
+
+typedef struct ws_owned_ctx { const char *id; const char *name; } ws_owned_ctx;
+
+static int ws_owned_edit(sh_ws_list *l, void *context)
+{
+    ws_owned_ctx *c = (ws_owned_ctx *)context;
+    sh_ws_sub *s = ws_find(l, c->id);
+    if (!s) {
+        if (!(s = ws_add(l, c->id))) return -1;
+        s->subscribed = 0;   /* the author's own: served from mods\, never subscribed by publishing */
+        s->changed_at = 0;
+    }
+    if (s->owned) return 0;
+    s->owned = 1;
+    if (c->name && c->name[0]) { char *n = sh_text(c->name); if (n) { free(s->name); s->name = n; } }
+    return 1;
+}
+
+int sh_ws_publish(const char *folder, const char *label, const char *notes, const modnet_io *io,
+                  sh_ws_publish_result *out, char **why)
+{
+    modnet_signer s;
+    sh_unit u;
+    char salt[SH_WS_ID_LEN + 1] = "";
+    int attempt, rc = -1;
+    memset(out, 0, sizeof *out);
+    if (why) *why = NULL;
+    if (!folder || !ws_signer(&s, why)) return 0;
+    for (attempt = 0; attempt < 2; attempt++) {
+        sh_cache_upload_stats ust;
+        sh_text_buf b = { NULL, 0, 0, 0 };
+        char route[80], *resp = NULL, *up = NULL;
+        modnet_result r;
+        mpj *m;
+        int code;
+        memset(&u, 0, sizeof u);
+        if (!ws_release_of(folder, &u, salt, why)) return 0;
+        memset(&ust, 0, sizeof ust);
+        code = sh_cache_publish_unit(u.hash, &s, io, &ust, &up);
+        if (code != MODNET_OK) {
+            if (why) *why = sh_textf("The release could not be uploaded: %s", up ? up : modnet_code_text(code));
+            free(up);
+            sh_unit_free(&u);
+            return 0;
+        }
+        free(up);
+        ws_put(&b, "{");
+        if (label && label[0]) { ws_put(&b, "\"label\":"); ws_put_str(&b, label); ws_put(&b, ","); }
+        if (notes && notes[0]) { ws_put(&b, "\"notes\":"); ws_put_str(&b, notes); ws_put(&b, ","); }
+        ws_putf(&b, "\"unit\":\"%s\"}", u.hash);
+        _snprintf_s(route, sizeof route, _TRUNCATE, "/workshop/mods/%s/releases", salt);
+        code = b.oom ? MODNET_E_NOMEM : modnet_json("POST", route, b.p, b.n, &s, 30000, &resp, NULL, io, &r);
+        free(b.p);
+        if (code == MODNET_E_CONFLICT && attempt == 0 && r.message && strstr(r.message, "belongs to another author")) {
+            /* The salt is another author's on the Workshop: this mod takes a new one, builds, and goes again. */
+            char fresh[SH_SALT_LEN + 1], *cause = NULL, *mj = sh_textf("%s\\mod.json", folder);
+            size_t tlen = 0, plen = 0;
+            unsigned char *text = mj ? sh_mb_read_file(mj, 1u << 22, &tlen) : NULL;
+            mpj *doc = text ? mpj_parse((const char *)text, tlen) : NULL;
+            char *plain = NULL;
+            sh_unit_free(&u);
+            if (doc && mpj_drop(doc, SH_MB_BLOCK_KEY) && (plain = mpj_dump(doc, &plen)) != NULL) {
+                char *tmp = sh_textf("%s.tmp-%lu", mj, GetCurrentProcessId());
+                wchar_t *wt = ws_w(tmp), *wm = ws_w(mj);
+                HANDLE hf = wt ? CreateFileW(wt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
+                               : INVALID_HANDLE_VALUE;
+                DWORD wrote = 0;
+                int okw = hf != INVALID_HANDLE_VALUE &&
+                          (!plen || (WriteFile(hf, plain, (DWORD)plen, &wrote, NULL) && wrote == (DWORD)plen)) &&
+                          FlushFileBuffers(hf);
+                if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+                if (okw && wm) okw = MoveFileExW(wt, wm, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+                if (!okw && wt) DeleteFileW(wt);
+                free(wt);
+                free(wm);
+                free(tmp);
+            }
+            free(plain);
+            mpj_free(doc);
+            free(text);
+            free(mj);
+            if (sh_ms_assign_salt(folder, salt, fresh, &cause) != 1) {
+                if (why) *why = sh_textf("This mod's name on the Workshop belongs to another author, and it could not take a new one: %s",
+                                         cause ? cause : "");
+                free(cause);
+                return 0;
+            }
+            free(cause);
+            {
+                sh_mb_bundle nb;
+                sh_mb_resolver rr = ws_resolver();
+                memset(&nb, 0, sizeof nb);
+                if (!sh_mb_build(folder, fresh, g_resolver_set ? &rr : NULL, &nb) || nb.errors ||
+                    !sh_mb_write(&nb, folder, NULL)) {
+                    sh_mb_free(&nb);
+                    if (why) *why = sh_text("The mod took a new name for the Workshop but did not build; press Refresh and publish again.");
+                    return 0;
+                }
+                sh_mb_free(&nb);
+            }
+            ws_logf("MODS: workshop: salt %s belongs to another author; the mod took %s and publishes again", salt, fresh);
+            out->resalted = 1;
+            continue;
+        }
+        if (code != MODNET_OK) {
+            if (why) *why = sh_textf("The Workshop refused the release: %s", ws_store_words(r.message, code));
+            sh_unit_free(&u);
+            return 0;
+        }
+        m = mpj_parse(resp, strlen(resp));
+        out->seq = ws_int(m, "seq");
+        out->bytes = (unsigned long long)ws_int(m, "bytes");
+        out->created = r.status == 201;
+        strcpy_s(out->unit, sizeof out->unit, u.hash);
+        strcpy_s(out->id, sizeof out->id, salt);
+        mpj_free(m);
+        free(resp);
+        {
+            sh_mb_bundle b2;
+            ws_owned_ctx oc;
+            memset(&b2, 0, sizeof b2);
+            oc.id = salt;
+            oc.name = sh_mb_load_folder(folder, &b2) ? b2.name : NULL;
+            (void)ws_edit(ws_owned_edit, &oc);
+            sh_mb_free(&b2);
+        }
+        ws_logf("MODS: workshop: published %s release %lld (unit %.16s, %s)", salt, out->seq, u.hash,
+                out->created ? "new" : "the store had it");
+        sh_unit_free(&u);
+        rc = 1;
+        break;
+    }
+    return rc > 0;
+}
+
+/* ------------------------------------------------------------------ the Mods tab */
+
+static int (*g_shadow)(const char *id);
+void sh_ws_set_shadow(int (*fn)(const char *id)) { g_shadow = fn; }
+
+int sh_ws_downloading(char id[SH_WS_ID_LEN + 1], long long *seq, unsigned long long *done, unsigned long long *total)
+{
+    int on;
+    AcquireSRWLockShared(&g_lock);
+    on = g_dl.on;
+    if (on) {
+        if (id) strcpy_s(id, SH_WS_ID_LEN + 1, g_dl.id);
+        if (seq) *seq = g_dl.seq;
+        if (done) *done = g_dl.base + g_dl.cur;
+        if (total) *total = g_dl.total;
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return on;
+}
+
+static unsigned long long ws_mb(unsigned long long bytes) { return (bytes + (1u << 20) - 1) >> 20; }
+
+/* The objects the staged release changes and removes that local maps place (distinct names). */
+static void ws_affect_counts(const sh_ws_sub *s, size_t *changed, size_t *removed)
+{
+    sh_ws_impacts im;
+    size_t i, k, j;
+    *changed = *removed = 0;
+    for (j = 0; j < 2; j++) {
+        char **roots = j ? s->removed_roots : s->changed_roots;
+        size_t n = j ? s->nremoved : s->nchanged, count = 0;
+        char **seen = NULL;
+        if (!n || sh_ws_maps_placing(s->id, (const char *const *)roots, n, NULL, 0, &im) <= 0) continue;
+        seen = (char **)calloc(1, sizeof *seen);
+        for (i = 0; i < im.count; i++)
+            for (k = 0; k < im.maps[i].nobjects; k++) {
+                size_t m;
+                char **grown;
+                for (m = 0; m < count && strcmp(seen[m], im.maps[i].objects[k]); m++) {}
+                if (m < count) continue;
+                if (!(grown = (char **)realloc(seen, (count + 1) * sizeof *grown))) continue;
+                seen = grown;
+                seen[count++] = im.maps[i].objects[k];
+            }
+        free(seen);
+        if (j) *removed = count;
+        else *changed = count;
+        sh_ws_impacts_free(&im);
+    }
+}
+
+char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
+{
+    char dl_id[SH_WS_ID_LEN + 1];
+    long long dl_seq = 0;
+    unsigned long long done = 0, total = 0;
+    const char *st;
+    char *out;
+    if (!s) return NULL;
+    if (s->turn_off || s->listing == SH_WS_REMOVED) {
+        st = "removed";
+        out = sh_textf("%s was removed from the Workshop and turned off on this computer.", s->name);
+    } else if (g_shadow && g_shadow(s->id) == 1) {
+        st = "shadowed";
+        out = sh_textf("You have your own copy of %s in your mods folder. Snapmap+ uses your copy.", s->name);
+    } else if (sh_ws_downloading(dl_id, &dl_seq, &done, &total) && !strcmp(dl_id, s->id)) {
+        st = "downloading";
+        out = total ? sh_textf("Getting %s release %lld: %llu of %llu MB.", s->name, dl_seq, ws_mb(done), ws_mb(total))
+                    : sh_textf("Getting %s release %lld.", s->name, dl_seq);
+    } else if (s->product_min[0] && s->head_seq > s->active.seq) {
+        st = "newer";
+        out = sh_textf("%s release %lld needs a newer Snapmap+. Run the installer to update.", s->name, s->head_seq);
+    } else if (s->staged.seq && s->breaking) {
+        size_t c = 0, r = 0;
+        ws_affect_counts(s, &c, &r);
+        st = "affects";
+        if (c && r)
+            out = sh_textf("%s release %lld changes %zu object%s and removes %zu that your maps place. See the list.",
+                           s->name, s->staged.seq, c, c == 1 ? "" : "s", r);
+        else if (r)
+            out = sh_textf("%s release %lld removes %zu object%s that your maps place. See the list.", s->name,
+                           s->staged.seq, r, r == 1 ? "" : "s");
+        else
+            out = sh_textf("%s release %lld changes %zu object%s that your maps place. See the list.", s->name,
+                           s->staged.seq, c ? c : 1, c == 1 || !c ? "" : "s");
+    } else if (s->staged.seq) {
+        st = "ready";
+        out = s->ask ? sh_textf("%s release %lld is ready. Press Update now to use it.", s->name, s->staged.seq)
+                     : sh_textf("%s release %lld is ready. It is used the next time you start DOOM.", s->name, s->staged.seq);
+    } else if (s->listing == SH_WS_UNPUBLISHED && s->active.seq) {
+        st = "unpublished";
+        out = sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
+    } else if (s->paused_seq && s->active.seq) {
+        st = "paused";
+        out = sh_textf("%s is rolled back to release %lld. Automatic updates wait for a newer release.", s->name,
+                       s->active.seq);
+    } else if (s->active.seq) {
+        st = "current";
+        out = sh_textf("%s is up to date (release %lld).", s->name, s->active.seq);
+    } else {
+        st = "waiting";
+        out = s->listing == SH_WS_UNPUBLISHED || s->listing == SH_WS_MISSING
+            ? sh_textf("%s is no longer on the Workshop.", s->name)
+            : sh_textf("%s downloads the next time Snapmap+ reaches the Workshop.", s->name);
+    }
+    if (state) *state = st;
+    return out;
+}
+
+/* The fields of a request, split at tabs (at most 4). */
+static size_t wsu_fields(const char *arg, char **f, size_t cap)
+{
+    size_t n = 0;
+    const char *p = arg ? arg : "";
+    while (n < cap) {
+        const char *tab = strchr(p, '\t');
+        size_t len = tab ? (size_t)(tab - p) : strlen(p);
+        if (!(f[n] = sh_textn(p, len))) break;
+        n++;
+        if (!tab) break;
+        p = tab + 1;
+    }
+    return n;
+}
+
+static void wsu_say(char **message, const char *sentence)
+{
+    free(*message);
+    *message = sh_text(sentence ? sentence : "");
+}
+
+static void wsu_impacts(sh_text_buf *b, const char *key, const sh_ws_impacts *im)
+{
+    size_t i, k;
+    ws_putf(b, ",\"%s\":[", key);
+    for (i = 0; im && i < im->count; i++) {
+        if (i) ws_put(b, ",");
+        ws_put(b, "{\"map\":");
+        ws_put_str(b, im->maps[i].map);
+        ws_putf(b, ",\"removed\":%s,\"objects\":[", im->maps[i].removed ? "true" : "false");
+        for (k = 0; k < im->maps[i].nobjects; k++) { if (k) ws_put(b, ","); ws_put_str(b, im->maps[i].objects[k]); }
+        ws_put(b, "]}");
+    }
+    ws_put(b, "]");
+}
+
+static void wsu_list(sh_text_buf *b)
+{
+    sh_ws_list l;
+    size_t i, k, n = 0;
+    char *notices = sh_ws_take_notices();
+    ws_putf(b, ",\"linked\":%s", sh_ws_linked() ? "true" : "false");
+    ws_put(b, ",\"notices\":[");
+    if (notices) {
+        char *p = notices, *nl;
+        for (; p && *p; p = nl ? nl + 1 : NULL) {
+            nl = strchr(p, '\n');
+            if (nl) *nl = 0;
+            if (n++) ws_put(b, ",");
+            ws_put_str(b, p);
+            if (!nl) break;
+        }
+        free(notices);
+    }
+    ws_put(b, "],\"subs\":[");
+    if (sh_ws_read(&l) < 0) memset(&l, 0, sizeof l);
+    for (i = 0, n = 0; i < l.count; i++) {
+        const sh_ws_sub *s = &l.subs[i];
+        const char *state = "";
+        char *sentence;
+        if (!s->subscribed) continue;
+        sentence = sh_ws_state_sentence(s, &state);
+        if (n++) ws_put(b, ",");
+        ws_put(b, "{\"id\":");
+        ws_put_str(b, s->id);
+        ws_put(b, ",\"name\":");
+        ws_put_str(b, s->name);
+        ws_putf(b, ",\"release\":%lld,\"staged\":%lld,\"previous\":%lld,\"size\":%llu", s->active.seq, s->staged.seq,
+                s->previous.seq, s->active.bytes ? s->active.bytes : s->staged.bytes);
+        ws_putf(b, ",\"state\":\"%s\",\"sentence\":", state);
+        ws_put_str(b, sentence ? sentence : "");
+        ws_putf(b, ",\"ask\":%s,\"owned\":%s,\"breaking\":%s,\"paused\":%s,\"canUpdate\":%s,\"canRollBack\":%s}",
+                s->ask ? "true" : "false", s->owned ? "true" : "false", s->breaking && s->staged.seq ? "true" : "false",
+                s->paused_seq ? "true" : "false", s->staged.seq ? "true" : "false", s->previous.seq ? "true" : "false");
+        free(sentence);
+    }
+    /* Published maps that pin an older release than the one available: "uses release 6; release 8 is available". */
+    ws_put(b, "],\"published\":[");
+    for (i = 0, n = 0; i < l.count; i++) {
+        const sh_ws_sub *s = &l.subs[i];
+        long long latest = s->active.seq;
+        if (!s->subscribed || s->turn_off || s->listing >= SH_WS_UNPUBLISHED) continue;
+        if (s->staged.seq > latest) latest = s->staged.seq;
+        if (s->head_seq > latest) latest = s->head_seq;
+        for (k = 0; k < s->npublished; k++) {
+            char *map;
+            if (!s->published[k].seq || s->published[k].seq >= latest) continue;
+            map = ws_map_name(s->published[k].local);
+            if (n++) ws_put(b, ",");
+            ws_put(b, "{\"map\":");
+            ws_put_str(b, map ? map : "A map without a name");
+            ws_put(b, ",\"mod\":");
+            ws_put_str(b, s->name);
+            ws_putf(b, ",\"uses\":%lld,\"latest\":%lld}", s->published[k].seq, latest);
+            free(map);
+        }
+    }
+    /* Your mods that this computer published: Publish update instead of Publish to the Workshop. */
+    ws_put(b, "],\"owned\":[");
+    for (i = 0, n = 0; i < l.count; i++) {
+        if (!l.subs[i].owned) continue;
+        if (n++) ws_put(b, ",");
+        ws_putf(b, "{\"id\":\"%s\",\"release\":%lld}", l.subs[i].id,
+                l.subs[i].head_seq > l.subs[i].active.seq ? l.subs[i].head_seq : l.subs[i].active.seq);
+    }
+    ws_put(b, "]");
+    sh_ws_list_free(&l);
+}
+
+/* The link of this computer the page started: its code shows on the page, the device code stays here. */
+static SRWLOCK g_link_lock = SRWLOCK_INIT;
+static sh_ws_link g_link;
+static int g_link_on;
+
+static char *wsu_folder(const char *key)
+{
+    const char *mods = sh_ms_root();
+    if (!key || !key[0] || strstr(key, "..")) return NULL;
+    if ((key[0] && key[1] == ':') || (key[0] == '\\' && key[1] == '\\')) return sh_text(key);
+    return mods ? sh_textf("%s\\%s", mods, key) : NULL;
+}
+
+int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *changed)
+{
+    char *f[4] = { NULL, NULL, NULL, NULL }, *why = NULL;
+    size_t nf = wsu_fields(arg, f, 4);
+    const char *verb = nf ? f[0] : "", *id = nf > 1 ? f[1] : "";
+    sh_text_buf b = { NULL, 0, 0, 0 };
+    int ok = 0, r;
+    *message = NULL;
+    *members = NULL;
+    *changed = 0;
+    if (kind == SH_WS_UI_READ && !strcmp(verb, "list")) {
+        wsu_list(&b);
+        ok = 1;
+    } else if (kind == SH_WS_UI_READ && !strcmp(verb, "browse")) {
+        char *json = NULL;
+        r = sh_ws_browse(id, nf > 2 && f[2][0] ? f[2] : NULL, &json, NULL);
+        if (r == MODNET_OK && json && json[0] == '{') {
+            ws_put(&b, ",\"browse\":");
+            ws_put(&b, json);
+            ok = 1;
+        } else wsu_say(message, "The Workshop could not be reached. Check your connection and try again.");
+        free(json);
+    } else if (kind == SH_WS_UI_READ && !strcmp(verb, "linkStart")) {
+        sh_ws_link l;
+        char host[MAX_COMPUTERNAME_LENGTH + 1];
+        DWORD hn = sizeof host;
+        if (!GetComputerNameA(host, &hn)) strcpy_s(host, sizeof host, "Desktop PC");
+        if (sh_ws_link_start(host, &l, NULL, &why) > 0) {
+            AcquireSRWLockExclusive(&g_link_lock);
+            if (g_link_on) sh_ws_link_free(&g_link);
+            g_link = l;
+            g_link_on = 1;
+            ReleaseSRWLockExclusive(&g_link_lock);
+            ws_put(&b, ",\"code\":");
+            ws_put_str(&b, l.user_code);
+            ws_putf(&b, ",\"interval\":%d", l.interval > 0 ? l.interval : 5);
+            wsu_say(message, "Your browser opened the Workshop. Sign in there and enter this code.");
+            ok = 1;
+        } else wsu_say(message, why ? why : "This computer could not be linked. Try again.");
+    } else if (kind == SH_WS_UI_READ && !strcmp(verb, "linkPoll")) {
+        sh_ws_link l;
+        int on;
+        AcquireSRWLockShared(&g_link_lock);
+        on = g_link_on;
+        if (on) {
+            l = g_link;
+            l.verification_uri = NULL;
+        }
+        ReleaseSRWLockShared(&g_link_lock);
+        if (!on) wsu_say(message, "Press Link this PC to start.");
+        else if ((r = sh_ws_link_poll(&l, NULL, &why)) > 0) {
+            AcquireSRWLockExclusive(&g_link_lock);
+            if (g_link_on) sh_ws_link_free(&g_link);
+            g_link_on = 0;
+            ReleaseSRWLockExclusive(&g_link_lock);
+            ws_put(&b, ",\"linked\":true");
+            wsu_say(message, "This computer is linked to your Workshop account.");
+            (void)sh_ws_sync_start();
+            ok = 1;
+        } else if (r == 0) {
+            ws_put(&b, ",\"pending\":true");
+            ok = 1;
+        } else {
+            AcquireSRWLockExclusive(&g_link_lock);
+            if (g_link_on) sh_ws_link_free(&g_link);
+            g_link_on = 0;
+            ReleaseSRWLockExclusive(&g_link_lock);
+            wsu_say(message, why ? why : "The code expired. Press Link this PC to get a new one.");
+        }
+    } else if (kind == SH_WS_UI_READ && (!strcmp(verb, "unsubscribePreview") || !strcmp(verb, "impact"))) {
+        sh_ws_list l;
+        const sh_ws_sub *s;
+        sh_ws_impacts im;
+        memset(&im, 0, sizeof im);
+        if (sh_ws_read(&l) < 0 || !(s = sh_ws_find(&l, id)) || !s->subscribed) {
+            wsu_say(message, "You are not subscribed to this mod.");
+        } else {
+            int got;
+            if (!strcmp(verb, "impact")) {
+                char **all = (char **)calloc(s->nremoved + s->nchanged + 1, sizeof *all);
+                size_t k, n = 0;
+                for (k = 0; all && k < s->nremoved; k++) all[n++] = s->removed_roots[k];
+                for (k = 0; all && k < s->nchanged; k++) all[n++] = s->changed_roots[k];
+                got = all && n ? sh_ws_maps_placing(id, (const char *const *)all, n, (const char *const *)s->removed_roots,
+                                                    s->nremoved, &im) : 0;
+                free(all);
+                ws_putf(&b, ",\"release\":%lld,\"staged\":%lld", s->active.seq, s->staged.seq);
+            } else got = sh_ws_maps_placing(id, NULL, 0, NULL, 0, &im);
+            if (got < 0) wsu_say(message, "Snapmap+ could not read your maps. Try again.");
+            else {
+                ws_putf(&b, ",\"id\":\"%s\",\"name\":", s->id);
+                ws_put_str(&b, s->name);
+                wsu_impacts(&b, "maps", &im);
+                ok = 1;
+            }
+        }
+        sh_ws_impacts_free(&im);
+        sh_ws_list_free(&l);
+    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "subscribe")) {
+        if (!sh_ws_id_valid(id)) wsu_say(message, "That is not a Workshop mod.");
+        else if ((r = sh_ws_subscribe(id, nf > 2 && f[2][0] ? f[2] : id)) < 0)
+            wsu_say(message, "Snapmap+ could not write its record of your mods.");
+        else {
+            char *line;
+            (void)sh_ws_sync_start();
+            line = sh_textf("Subscribed to %s. It downloads in the background.", nf > 2 && f[2][0] ? f[2] : "the mod");
+            wsu_say(message, line);
+            free(line);
+            ok = 1;
+        }
+    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "unsubscribe")) {
+        if ((r = sh_ws_unsubscribe(id)) < 0) wsu_say(message, "Snapmap+ could not write its record of your mods.");
+        else {
+            wsu_say(message, r ? "Unsubscribed. Maps that place its objects show stand-ins until you subscribe again." : "");
+            *changed = r > 0;
+            ok = 1;
+        }
+    } else if (kind == SH_WS_UI_CHANGE && (!strcmp(verb, "update") || !strcmp(verb, "rollback"))) {
+        r = !strcmp(verb, "update") ? sh_ws_update_now(id, &why) : sh_ws_roll_back(id, &why);
+        if (r < 0) wsu_say(message, why ? why : "That could not be done. Try again.");
+        else {
+            wsu_say(message, !strcmp(verb, "update") ? "Updated." : "Rolled back. Automatic updates of this mod wait for a newer release.");
+            *changed = r > 0;
+            ok = 1;
+        }
+    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "ask")) {
+        if (sh_ws_set_ask(id, nf > 2 && f[2][0] == '1') < 0) wsu_say(message, "Snapmap+ could not write its record of your mods.");
+        else ok = 1;
+    } else if (kind == SH_WS_UI_CHANGE && (!strcmp(verb, "copy") || !strcmp(verb, "edit"))) {
+        char *name = NULL;
+        r = !strcmp(verb, "copy") ? sh_ws_make_copy(id, &name, &why) : sh_ws_edit_here(id, &name, &why);
+        if (r <= 0) wsu_say(message, why ? why : "That could not be done. Try again.");
+        else {
+            char *line = !strcmp(verb, "copy")
+                ? sh_textf("%s is in your mods now, as a mod of your own.", name ? name : "Your copy")
+                : sh_textf("%s is in your mods now. Your folder serves instead of the Workshop's release.", name ? name : "The mod");
+            wsu_say(message, line);
+            free(line);
+            if (name) { ws_put(&b, ",\"key\":"); ws_put_str(&b, name); }
+            *changed = 1;
+            ok = 1;
+        }
+        free(name);
+    } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "publish")) {
+        char *folder = wsu_folder(id);
+        sh_ws_publish_result res;
+        if (!folder) wsu_say(message, "Choose one of your mods to publish.");
+        else if (!sh_ws_publish(folder, nf > 2 ? f[2] : "", nf > 3 ? f[3] : "", NULL, &res, &why))
+            wsu_say(message, why ? why : "The mod could not be published. Try again.");
+        else {
+            char *line = res.created
+                ? sh_textf("Published release %lld to the Workshop.%s", res.seq,
+                           res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
+                : sh_textf("The Workshop already has this release (release %lld).", res.seq);
+            wsu_say(message, line);
+            free(line);
+            ws_putf(&b, ",\"release\":%lld,\"id\":\"%s\"", res.seq, res.id);
+            *changed = res.resalted;
+            ok = 1;
+        }
+        free(folder);
+    } else if (kind == SH_WS_UI_MAP && !strcmp(verb, "keep")) {
+        r = sh_ws_keep_open_map(id, &why);
+        if (r < 0) wsu_say(message, why ? why : "The map could not be kept on this release.");
+        else {
+            wsu_say(message, r ? "This map keeps the release it uses now, whatever you update." : "This map does not place that mod.");
+            *changed = r > 0;
+            ok = 1;
+        }
+    } else wsu_say(message, "Unknown Workshop request.");
+    free(why);
+    while (nf) free(f[--nf]);
+    if (!*message) *message = sh_text("");
+    if (b.oom) { free(b.p); free(*message); *message = NULL; return -1; }
+    *members = b.p;
+    return ok;
+}

@@ -1976,7 +1976,12 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     if (!root || root->type != MPJ_OBJ) { mpj_free(root); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
     share = mpj_new(MPJ_OBJ);
     if (share && kind == SH_UNIT_SUPPORT) uw_setting_defaults(w, share, root);
-    for (i = 0; share && i < root->n; i++) {
+    /* A release carries the whole mod.json but the block Snapmap+ writes: its name, description, an author's
+     * "renamed" map and every key that serves, so a materialized release rebuilds as the author's folder does. */
+    for (i = 0; share && kind == SH_UNIT_RELEASE && i < root->n; i++)
+        if (root->items[i] && strcmp(root->keys[i], SH_MB_BLOCK_KEY) && !mpj_set(share, root->keys[i], mpj_clone(root->items[i])))
+            w->oom = 1;
+    for (i = 0; share && kind != SH_UNIT_RELEASE && i < root->n; i++) {
         const char *key = root->keys[i];
         mpj *v = root->items[i], *kept = NULL;
         int skip = 0;
@@ -2044,7 +2049,7 @@ static const char *uw_kind_word(int kind)
 {
     return kind == SH_UNIT_TOYBOX ? "toybox" : kind == SH_UNIT_MODULE ? "module" : kind == SH_UNIT_ASSET ? "asset" :
            kind == SH_UNIT_MAP ? "map" : kind == SH_UNIT_SUPPORT ? "support" : kind == SH_UNIT_RULE ? "rule" :
-           kind == SH_UNIT_STOCK ? "stock" : "entity";
+           kind == SH_UNIT_STOCK ? "stock" : kind == SH_UNIT_RELEASE ? "release" : "entity";
 }
 
 static void uw_manifest(uw *w, sh_unit *u)
@@ -2860,6 +2865,65 @@ done:
     return ok;
 }
 
+int sh_unit_release(const sh_mb_bundle *b, const char *folder, const sh_unit_env *env, sh_unit *out, char **why)
+{
+    uw w;
+    size_t i;
+    int ok = 0;
+    if (why) *why = NULL;
+    if (out) memset(out, 0, sizeof *out);
+    if (!b || !folder || !env || !env->game || !out || !sh_salt_valid(b->id, strlen(b->id))) {
+        if (why) *why = sh_text("no mod was given");
+        return 0;
+    }
+    if (!uw_open(&w, b, folder, env, NULL)) goto done;
+    out->kind = SH_UNIT_RELEASE;
+    if (!(out->root = sh_text(b->id))) { w.oom = 1; goto done; }
+    /* The old names an author renamed (mod.json "renamed"): a release folder serves each through an alias it writes
+     * itself (sh_unit_rename_aliases), which is no file of the release. */
+    {
+        size_t len = 0;
+        char *text = sh_mb_read_unit_source(b, folder, &len);
+        mpj *m = text ? mpj_parse(text, len) : NULL;
+        const mpj *ren = m ? mpj_get(m, "renamed") : NULL;
+        free(text);
+        for (i = 0; ren && ren->type == MPJ_OBJ && i < b->file_count; i++) {
+            char *author = uw_author_name(&b->files[i]);
+            int k;
+            for (k = 0; author && k < ren->n; k++)
+                if (!_stricmp(ren->keys[k], author)) { w.keep[i] = 2; break; }
+            free(author);
+        }
+        mpj_free(m);
+    }
+    /* Every file of the build, each checked against the build: no closure, the release is the whole mod. */
+    for (i = 0; i < b->file_count && !w.fail; i++) {
+        const sh_mb_file *f = &b->files[i];
+        if (w.keep[i] == 2) { w.keep[i] = 0; continue; }
+        w.keep[i] = 1;
+        w.from[i] = -1;
+        if (!f->stock && !f->absent) (void)uw_verify(&w, i);
+    }
+    if (w.fail || w.oom) goto done;
+    if (b->spelled[0]) w.spelled = 1;
+    uw_manifest(&w, out);
+    if (w.fail || w.oom) goto done;
+    out->keep = w.keep;
+    out->from = w.from;
+    w.keep = NULL;
+    w.from = NULL;
+    ok = 1;
+done:
+    if (!ok) {
+        if (why) *why = w.fail ? w.fail : sh_text("out of memory");
+        else free(w.fail);
+        w.fail = NULL;
+        sh_unit_free(out);
+    }
+    uw_close(&w);
+    return ok;
+}
+
 int sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
                  unsigned char **keep, char **why)
 {
@@ -3151,10 +3215,167 @@ static int uw_verified_file(const sh_mb_bundle *built, const char *dir, const uw
     return ok;
 }
 
+/* Mark a carried file read-only: a release folder is never written, and its hard links share the cache's bytes. */
+static void uw_read_only(const char *dest, const char *path)
+{
+    char *to = sh_textf("%s\\%s", dest, path);
+    wchar_t *wt;
+    if (!to) return;
+    for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
+    if ((wt = sh_mb_wpath(to)) != NULL) SetFileAttributesW(wt, FILE_ATTRIBUTE_READONLY);
+    free(wt);
+    free(to);
+}
+
+static int uw_compose(const char *const *manifests, const size_t *lens, size_t count, sh_unit_source_fn source,
+                      void *source_context, const sh_unit_extra *extras, size_t extra_count, int link,
+                      const char *salt, const char *name, const sh_mb_resolver *resolver, const char *dest,
+                      int release, sh_mb_bundle *out, char **why);
+
 int sh_unit_compose_ex(const char *const *manifests, const size_t *lens, size_t count, sh_unit_source_fn source,
                        void *source_context, const sh_unit_extra *extras, size_t extra_count, int link,
                        const char *salt, const char *name, const sh_mb_resolver *resolver, const char *dest,
                        sh_mb_bundle *out, char **why)
+{
+    return uw_compose(manifests, lens, count, source, source_context, extras, extra_count, link, salt, name, resolver,
+                      dest, 0, out, why);
+}
+
+char *sh_unit_object_root(const sh_mb_bundle *b, const char *name)
+{
+    uw w;
+    long i;
+    int kind = 0;
+    if (!b || !name || !sh_salt_valid(b->id, strlen(b->id))) return NULL;
+    memset(&w, 0, sizeof w);
+    w.b = b;
+    w.salt = b->id;
+    w.sl = strlen(b->id);
+    w.spell = b->spelled[0] ? b->spelled : b->id;
+    i = uw_object_file(&w, name, &kind);
+    return i >= 0 ? uw_author_name(&b->files[i]) : NULL;
+}
+
+void sh_unit_aliases_free(sh_unit_extra *a, size_t n)
+{
+    size_t i;
+    for (i = 0; a && i < n; i++) { free((char *)a[i].path); free((char *)a[i].text); }
+    free(a);
+}
+
+int sh_unit_rename_aliases(const char *manifest, size_t len, sh_unit_extra **out, size_t *count)
+{
+    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
+    const mpj *mod = m ? mpj_get(m, "mod") : NULL, *ren = mod ? mpj_get(mod, "renamed") : NULL,
+              *root = m ? mpj_get(m, "root") : NULL, *salt = root ? mpj_get(root, "name") : NULL,
+              *files = m ? mpj_get(m, "files") : NULL;
+    sh_unit_extra *a = NULL;
+    size_t n = 0;
+    int k, ok = 1;
+    *out = NULL;
+    *count = 0;
+    if (!m) return 0;
+    if (!ren || ren->type != MPJ_OBJ || !salt || salt->type != MPJ_STR || !sh_salt_valid(salt->text, strlen(salt->text)) ||
+        !files || files->type != MPJ_ARR) { mpj_free(m); return 1; }
+    for (k = 0; ok && k < ren->n; k++) {
+        static const struct { const char *folder; const char *engine; } kinds[] = {
+            { "entities/", "mods/%s/%s" }, { "map-modules/", "maps/modules/mods/%s/%s" } };
+        const mpj *to = ren->items[k];
+        const char *from = ren->keys[k];
+        char *path = NULL, *target = NULL;
+        size_t t;
+        int j, have_new = 0, have_old = 0;
+        if (!to || to->type != MPJ_STR || strchr(from, '\\') || strchr(to->text, '\\') || strstr(from, "..") ||
+            strstr(to->text, "..")) continue;
+        /* Only what a map places by name: an entityDef or a module. A Toybox row is the palette's, a rule the map's. */
+        for (t = 0; t < sizeof kinds / sizeof kinds[0]; t++)
+            if (!strncmp(from, kinds[t].folder, strlen(kinds[t].folder)) && !strncmp(to->text, kinds[t].folder, strlen(kinds[t].folder)))
+                break;
+        if (t == sizeof kinds / sizeof kinds[0]) continue;
+        /* Reject empty suffixes, map-modules/palettes/, and characters a mod path may not carry. */
+        {
+            const char *suffix = from + strlen(kinds[t].folder), *p;
+            int bad = !suffix[0] || (t == 1 && !strncmp(from, "map-modules/palettes/", 21));
+            for (p = suffix; !bad && *p; p++) {
+                unsigned char c = (unsigned char)*p;
+                if (c == '/') {
+                    if (p == suffix || p[-1] == '/' || p[-1] == '.' || p[-1] == ' ' || !p[1] || p[1] == ' ') bad = 1;
+                } else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                             strchr("._$+@~() -", (int)c))) {
+                    bad = 1;
+                }
+            }
+            if (!bad && (suffix[0] == ' ' || p[-1] == '.' || p[-1] == ' ')) bad = 1;
+            if (bad) continue;
+        }
+        for (j = 0; j < files->n; j++) {
+            const mpj *fp = mpj_get(files->items[j], "path");
+            size_t fl;
+            if (!fp || fp->type != MPJ_STR || (fl = strlen(fp->text)) < 6 || _stricmp(fp->text + fl - 5, ".decl")) continue;
+            if (fl - 5 == strlen(to->text) && !_strnicmp(fp->text, to->text, fl - 5)) have_new = 1;
+            if (fl - 5 == strlen(from) && !_strnicmp(fp->text, from, fl - 5)) have_old = 1;
+        }
+        if (!have_new || have_old) continue;
+        path = sh_textf("%s.decl", from);
+        target = sh_textf(kinds[t].engine, salt->text, to->text + strlen(kinds[t].folder));
+        if (path && target) {
+            sh_unit_extra *grown = (sh_unit_extra *)realloc(a, (n + 1) * sizeof *a);
+            char *text = sh_textf("{\n\tinherit = \"%s\";\n}\n", target);
+            if (!grown || !text) { free(text); ok = 0; }
+            else {
+                a = grown;
+                a[n].path = path;
+                a[n].text = text;
+                a[n].len = strlen(text);
+                n++;
+                path = NULL;
+            }
+        } else ok = 0;
+        free(path);
+        free(target);
+    }
+    mpj_free(m);
+    if (!ok) { sh_unit_aliases_free(a, n); return 0; }
+    *out = a;
+    *count = n;
+    return 1;
+}
+
+int sh_unit_materialize_release(const char *manifest, size_t len, sh_unit_source_fn source, void *source_context,
+                                const sh_mb_resolver *resolver, const char *dest, sh_mb_bundle *out, char **why)
+{
+    sh_unit_extra *aliases = NULL;
+    size_t naliases = 0;
+    mpj *m = manifest ? mpj_parse(manifest, len) : NULL;
+    const mpj *root = m ? mpj_get(m, "root") : NULL, *kind = root ? mpj_get(root, "kind") : NULL,
+              *name = root ? mpj_get(root, "name") : NULL;
+    char salt[SH_SALT_LEN + 1];
+    int ok;
+    if (why) *why = NULL;
+    if (out) memset(out, 0, sizeof *out);
+    if (!kind || kind->type != MPJ_STR || strcmp(kind->text, "release") || !name || name->type != MPJ_STR ||
+        !sh_salt_valid(name->text, strlen(name->text))) {
+        mpj_free(m);
+        if (why) *why = sh_text("it is not a release of a mod");
+        return 0;
+    }
+    strcpy_s(salt, sizeof salt, name->text);
+    mpj_free(m);
+    /* An author's renamed objects: the old names a map placed serve the new objects. */
+    if (!sh_unit_rename_aliases(manifest, len, &aliases, &naliases)) {
+        if (why) *why = sh_text("out of memory");
+        return 0;
+    }
+    ok = uw_compose(&manifest, &len, 1, source, source_context, aliases, naliases, 1, salt, NULL, resolver, dest, 1,
+                    out, why);
+    sh_unit_aliases_free(aliases, naliases);
+    return ok;
+}
+
+static int uw_compose(const char *const *manifests, const size_t *lens, size_t count, sh_unit_source_fn source,
+                      void *source_context, const sh_unit_extra *extras, size_t extra_count, int link,
+                      const char *salt, const char *name, const sh_mb_resolver *resolver, const char *dest,
+                      int release, sh_mb_bundle *out, char **why)
 {
     wchar_t *wdest = NULL;
     mpj *share = NULL, *doc = NULL;
@@ -3284,7 +3505,11 @@ int sh_unit_compose_ex(const char *const *manifests, const size_t *lens, size_t 
         free(to);
     }
     if (reason || oom || !share) goto done;
-    if (!mpj_set(share, "name", mpj_new_str(name && name[0] ? name : salt))) { oom = 1; goto done; }
+    /* A release keeps the name its mod.json gave it; a composition is named by its caller. */
+    if ((!release || !mpj_get(share, "name")) && !mpj_set(share, "name", mpj_new_str(name && name[0] ? name : salt))) {
+        oom = 1;
+        goto done;
+    }
     doc = share;
     share = NULL;
     {
@@ -3304,7 +3529,8 @@ int sh_unit_compose_ex(const char *const *manifests, const size_t *lens, size_t 
     }
     memset(&r, 0, sizeof r);
     if (resolver) { r.stock = resolver->stock; r.stock_context = resolver->stock_context; }
-    if (!sh_mb_build_composition(dest, salt, &r, out)) {
+    /* A release builds as the author's folder does (sh_mb_build), so its unit is the one the author published. */
+    if (!(release ? sh_mb_build(dest, salt, &r, out) : sh_mb_build_composition(dest, salt, &r, out))) {
         sh_text_set(&reason, "it does not build on its own: %s", sh_mb_first_cause(out));
         goto done;
     }
@@ -3323,6 +3549,7 @@ int sh_unit_compose_ex(const char *const *manifests, const size_t *lens, size_t 
         out->units_of_count++;
     }
     if (!sh_mb_write(out, dest, &one)) { sh_text_set(&reason, "its build could not be saved: %s", one ? one : ""); goto done; }
+    for (size_t i = 0; release && i < nexpected; i++) uw_read_only(dest, expected[i].path);
     ok = 1;
 done:
     if (!ok) {

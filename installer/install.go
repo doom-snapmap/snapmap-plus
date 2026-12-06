@@ -166,6 +166,7 @@ func cmdInstall(f flags) error {
 	if err := saveInstall(b.version, doom, build.build, rec); err != nil {
 		return fmt.Errorf("installed the files, but couldn't write the install record (%v) -- run: snapmap-plus update", err)
 	}
+	registerInstalledURLHandler() // the website's Subscribe button opens snapmapplus:// links
 	ui.Blank()
 	ui.OK("Snapmap+ %s installed.", b.version)
 	ensureWebView2Runtime(f) // the HTML UI renders in the WebView2 runtime -- ensure it's present (never fails the install)
@@ -356,6 +357,7 @@ func cmdUninstall(f flags) error {
 	removeIfEmpty(filepath.Join(doom, "snaphak"))
 	// Remove the installer's record and the executable copies it placed; preserve runtime
 	// configuration and the player's content.
+	unregisterInstalledURLHandler()
 	cleanupAppData()
 	ui.OK("DOOM restored to vanilla. (Your Snapmap+ modding data was left untouched.)")
 	return nil

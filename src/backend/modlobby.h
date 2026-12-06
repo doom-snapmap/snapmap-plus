@@ -182,6 +182,9 @@ const char *sh_modlobby_check_sites(const sh_modlobby_sites *sites, sh_modlobby_
 int  sh_modlobby_install(const sig_result *results, size_t count, const uint8_t *module_base);
 /* Main-thread tick: the host's waiting line. */
 void sh_modlobby_poll(void);
+/* 1 while this computer is in a game lobby or its match (a peer is listed), 0 in the menus, the editor or solo
+ * Play, or when the lobby's sites are not bound. Main thread. */
+int  sh_modlobby_in_lobby(void);
 #endif
 
 #ifdef SH_MODLOBBY_TESTING

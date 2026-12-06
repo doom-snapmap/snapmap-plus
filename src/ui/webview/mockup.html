@@ -456,6 +456,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <span class="mods-head-label"><span class="panel-title">Mods</span><span class="badge" id="modsBadge" title="Installed mods">0</span></span>
         <div class="panel-actions">
           <button type="button" class="btn icon icon-button mods-attn" id="modsAttnBtn" aria-pressed="false" style="display:none" title="Show only the mods that need attention" aria-label="Show only the mods that need attention"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-triangle-alert"></use></svg></button>
+          <button type="button" class="btn icon icon-button" id="modsWorkshopBtn" aria-haspopup="dialog" title="Workshop: your subscriptions, mods to subscribe to, and Link this PC" aria-label="Workshop"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg></button>
           <button type="button" class="btn icon icon-button" id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game" aria-label="Refresh: build changed mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-refresh-cw"></use></svg></button>
           <button type="button" class="btn primary icon icon-button" id="modsInstallBtn" aria-haspopup="dialog" title="Install mods: mod ZIPs, or the mod.json of a mod folder; Snapmap+ copies them into your mods and builds them" aria-label="Install mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg></button>
         </div>
@@ -530,6 +531,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <div class="modal-overlay" id="modsMapModal" style="display:none;" aria-hidden="true">
   <div class="modal decl-focus-modal mods-map-modal" role="dialog" aria-modal="true" aria-labelledby="modsMapTitle">
     <div class="decl-focus-host mods-map-host" id="modsMapHost"></div>
+  </div>
+</div>
+
+<!-- The Mods tab's Workshop window (mods_workshop.js): the same standard modal host as the map modal. Its pages
+     (Subscribed, Workshop, This PC, a release's impact, Unsubscribe, Publish) render into #modsWorkshopHost. -->
+<div class="modal-overlay" id="modsWorkshopModal" style="display:none;" aria-hidden="true">
+  <div class="modal decl-focus-modal mods-map-modal" role="dialog" aria-modal="true" aria-labelledby="modsWorkshopTitle">
+    <div class="decl-focus-host mods-map-host" id="modsWorkshopHost"></div>
   </div>
 </div>
 
@@ -727,6 +736,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <script src="prefab_transform.js"></script>
 <script src="prefab_viewport.js"></script>
 <script src="prefab_budget.js"></script>
+<script src="mods_workshop.js"></script>
 <script src="mods_tab.js"></script>
 <script src="publishing_key.js"></script>
 <script src="page_keys.js"></script>
@@ -2212,8 +2222,18 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     window.addEventListener('resize', queueSplitConstrain);
   }
 
-  // ---- Mods tab (mods_tab.js) ----
+  // ---- Mods tab (mods_tab.js) and its Workshop window (mods_workshop.js) ----
+  var wsUi = modsWorkshop.create({
+    document: document,
+    byId: function(id){ return document.getElementById(id); },
+    post: post, toast: toast,
+    // Link this PC asks whether the browser finished, every few seconds while the window shows its code.
+    every: function(fn, ms){ return window.setInterval(fn, ms); },
+    cancel: function(t){ window.clearInterval(t); },
+    changed: function(){ if (typeof modsUi !== 'undefined') modsUi.repaint(); }
+  });
   var modsUi = modsTab.create({
+    workshop: wsUi,
     document: document,
     byId: function(id){ return document.getElementById(id); },
     // Organizing folders close for the session only; no setting stores them.
@@ -2231,6 +2251,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     changed: function(){ scriptNoteRefresh(); pfModsMapChanged(); }
   });
   modsUi.bind();
+  wsUi.bind();
   configGet(modsTab.SCRIPTED_MAPS_KEY);
   post({cmd: 'modsList'});
   post({cmd: 'settingsLoad'});

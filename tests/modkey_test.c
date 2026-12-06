@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <bcrypt.h>
 
 #include "modkey.h"
 #include "modbundle.h"
@@ -30,6 +31,114 @@ static void write_all(const char *path, const char *text)
     fclose(f);
 }
 
+static int b64url_val(char ch)
+{
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+    if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+    if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+    if (ch == '-') return 62;
+    if (ch == '_') return 63;
+    return -1;
+}
+
+static size_t b64url_decode(const char *in, size_t n, unsigned char *out, size_t cap)
+{
+    unsigned acc = 0;
+    int bits = 0;
+    size_t got = 0, i;
+    for (i = 0; i < n; i++) {
+        int v = b64url_val(in[i]);
+        if (v < 0) return 0;
+        acc = (acc << 6) | (unsigned)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (got >= cap) return 0;
+            out[got++] = (unsigned char)(acc >> bits);
+        }
+    }
+    return got;
+}
+
+/* One header's value from the signer's CRLF lines (ASCII), into out. */
+static int header_value(const wchar_t *headers, const wchar_t *name, char *out, size_t cap)
+{
+    const wchar_t *at = wcsstr(headers, name);
+    size_t n = 0;
+    if (!at) return 0;
+    at += wcslen(name);
+    while (*at && *at != L'\r' && n + 1 < cap) out[n++] = (char)*at++;
+    out[n] = 0;
+    return 1;
+}
+
+/* 1 when the signer's headers carry a P-256 signature of exactly `transcript` under their X-Publisher-Key: the
+ * check the store runs (api/mods_publisher.js). */
+static int verify_transcript(const wchar_t *headers, const char *transcript)
+{
+    char pub64[128], sig64[128];
+    unsigned char point[65], sig[64], digest[32], blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
+    BCRYPT_ALG_HANDLE alg = NULL, sha = NULL;
+    BCRYPT_KEY_HANDLE key = NULL;
+    BCRYPT_ECCKEY_BLOB *hdr = (BCRYPT_ECCKEY_BLOB *)blob;
+    int ok = 0;
+    if (!header_value(headers, L"X-Publisher-Key: ", pub64, sizeof pub64) ||
+        !header_value(headers, L"X-Publisher-Signature: ", sig64, sizeof sig64)) return 0;
+    if (b64url_decode(pub64, strlen(pub64), point, sizeof point) != 65 || point[0] != 4) return 0;
+    if (b64url_decode(sig64, strlen(sig64), sig, sizeof sig) != 64) return 0;
+    if (BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0) return 0;
+    ok = BCryptHash(sha, NULL, 0, (PUCHAR)transcript, (ULONG)strlen(transcript), digest, 32) >= 0;
+    BCryptCloseAlgorithmProvider(sha, 0);
+    if (!ok) return 0;
+    hdr->dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    hdr->cbKey = 32;
+    memcpy(blob + sizeof *hdr, point + 1, 64);
+    ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0) >= 0 &&
+         BCryptImportKeyPair(alg, NULL, BCRYPT_ECCPUBLIC_BLOB, &key, blob, (ULONG)sizeof blob, 0) >= 0 &&
+         BCryptVerifySignature(key, NULL, digest, 32, sig, 64, 0) >= 0;
+    if (key) BCryptDestroyKey(key);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    return ok;
+}
+
+/* The two transcripts: v1 on /mods/ (no timestamp), v2 on /account/ and /workshop/ with X-SP-Timestamp; each
+ * signature verifies against exactly its transcript and not the other's. */
+static void test_transcripts(sh_key *k)
+{
+    modnet_signer s = sh_key_signer(k);
+    const char *empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    wchar_t *h = NULL;
+    char ts[32];
+    CHECK(sh_key_set_name(k, ""));
+    CHECK(s.sign(s.context, "POST", "/mods/map/claim", NULL, empty, &h) && h);
+    if (h) {
+        CHECK(!wcsstr(h, L"X-SP-Timestamp"));
+        CHECK(verify_transcript(h, "snapmap-plus/request/1\nPOST\n/mods/map/claim\n\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+        CHECK(!verify_transcript(h, "snapmap-plus/request/1\nPOST\n/mods/map/claim\n\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"));
+    }
+    free(h); h = NULL;
+    CHECK(s.sign(s.context, "GET", "/account/subscriptions", "1767225600", empty, &h) && h);
+    if (h) {
+        CHECK(header_value(h, L"X-SP-Timestamp: ", ts, sizeof ts) && !strcmp(ts, "1767225600"));
+        CHECK(verify_transcript(h, "snapmap-plus/request/2\nGET\n/account/subscriptions\n\n1767225600\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+        CHECK(!verify_transcript(h, "snapmap-plus/request/1\nGET\n/account/subscriptions\n\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    }
+    free(h); h = NULL;
+    /* the name is signed as its exact header text, the query with the path */
+    CHECK(sh_key_set_name(k, "\xc3\x85lice B"));
+    CHECK(s.sign(s.context, "GET", "/workshop/mods?q=demons&cursor=2", "1767225601", empty, &h) && h);
+    if (h) {
+        CHECK(wcsstr(h, L"X-Publisher-Name: %C3%85lice%20B\r\n") != NULL);
+        CHECK(verify_transcript(h, "snapmap-plus/request/2\nGET\n/workshop/mods?q=demons&cursor=2\n%C3%85lice%20B\n1767225601\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    }
+    free(h); h = NULL;
+    /* a timestamp the store would not read as canonical seconds is refused before signing */
+    CHECK(!s.sign(s.context, "GET", "/account/subscriptions", "0123", empty, &h) && !h);
+    CHECK(!s.sign(s.context, "GET", "/account/subscriptions", "-5", empty, &h) && !h);
+    CHECK(!s.sign(s.context, "GET", "/account/subscriptions", "", empty, &h) && !h);
+    CHECK(!s.sign(s.context, "GET", "/account/subscriptions", "12a", empty, &h) && !h);
+}
+
 int main(void)
 {
     char top[MAX_PATH], folder[MAX_PATH * 2], backup[MAX_PATH * 2], bad[MAX_PATH * 2], s1[65], s2[65], id[17], id2[17];
@@ -48,6 +157,8 @@ int main(void)
     CHECK(sh_key_claim_secret(a, "item1", s1) && sh_key_claim_secret(b, "item1", s2) && !strcmp(s1, s2));
     sh_key_free(b);
     b = NULL;
+    test_transcripts(a);
+    CHECK(sh_key_set_name(a, ""));
 
     /* the backup: too short a passphrase is refused; then written, and opened only with its passphrase */
     CHECK(!sh_key_backup(a, "short", backup, &why) && why && strstr(why, "at least 8 characters"));

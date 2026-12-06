@@ -25,6 +25,7 @@ Usage:
   snapmap-plus status
   snapmap-plus version
   snapmap-plus set-token <token>
+  snapmap-plus url "snapmapplus://subscribe/<id>"
   snapmap-plus help
 
 Options:
@@ -48,6 +49,9 @@ With "changelog", a bare version shows just that release (the leading v is optio
   snapmap-plus changelog latest           the newest stable release
   snapmap-plus changelog all              every release in full
 With no argument it shows the newest release and lists the earlier ones.
+
+With "url", a website Subscribe link asks you once, then subscribes this computer to that mod;
+install registers snapmapplus:// links to run it, and uninstall removes that registration.
 
 With no --local, install/update download from GitHub. Uninstall restores any files it
 replaced and leaves your Snapmap+ modding data untouched; with --doom it also works when
@@ -133,6 +137,8 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		return cmdChangelog(f, args)
 	case "set-token":
 		return cmdSetToken(args)
+	case "url":
+		return cmdURL(args)
 	case "version", "--version", "-v":
 		cmdVersion()
 		return nil

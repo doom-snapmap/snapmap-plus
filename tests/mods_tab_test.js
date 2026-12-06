@@ -329,7 +329,7 @@ function harness(opts) {
     /* the tab uses no menu of its own any more; one that is passed in and called shows in menus */
     tokens: opts.tokens, menu: (x, y, items) => menus.push({x, y, items}), copy: opts.copy,
     every: opts.every, cancel: opts.cancel, saveSetting: opts.saveSetting, changed: opts.changed,
-    watch: opts.watch
+    watch: opts.watch, workshop: opts.workshop
   });
   ui.bind();
   return {ui, nodes, sent, toasts, saved, menus, doc};
@@ -1362,8 +1362,8 @@ test('the header fits at the minimum pane width', () => {
   const inset = px(css, /--pane-inline: (\d+)px/);
   const min = Number(panel.match(/data-min-before="(\d+)"[^>]*data-split-label="Mods"/)[1]);
   const buttons = (head.match(/<button /g) || []).length;
-  assert.equal(buttons, 3, 'attention, Refresh, Install; map mods live in the Map menu');
-  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'three buttons fit in a ' + min + ' px pane');
+  assert.equal(buttons, 4, 'attention, Workshop, Refresh, Install; map mods live in the Map menu');
+  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'four buttons fit in a ' + min + ' px pane');
 });
 /* ---- mod scripts ------------------------------------------------------------------------------ */
 const DOORS = 'campaign-interactables\\doors';
@@ -1641,11 +1641,11 @@ test('page contract', () => {
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
-  for (const id of ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn'])
+  for (const id of ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn', 'modsInstallBtn'])
     assert.match(actions, new RegExp('<button type="button" class="btn (primary )?icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a panel icon button');
-  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsRefreshBtn', 'modsInstallBtn'],
+  assert.deepEqual((actions.match(/id="(\w+)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn', 'modsInstallBtn'],
                    'the header\'s buttons, in order: Install last, map mods moved to Map menu');
-  for (const [id, ic] of [['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
+  for (const [id, ic] of [['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw'], ['modsWorkshopBtn', 'package']])
     assert.match(panel, new RegExp('id="' + id + '"[^>]*>(<svg class="ui-icon"[^>]*><use href="#icon-' + ic + '">)'), id + ' is the ' + ic + ' icon');
   assert.match(html, /id="modsMapBtn"[^>]*><span>Installed Mods<\/span><span class="menu-count" id="modsMapCount">\(0\)<\/span><\/button>/, 'Installed Mods row lives in the Map dropdown');
   assert.match(actions, /class="btn primary icon icon-button" id="modsInstallBtn"/, 'Install is the primary button');
@@ -2026,6 +2026,43 @@ test('In this map: a named map rule turned on with nothing placed shows the rule
   assert.equal(s.state, 'map');
   assert.equal(s.head, 'In this map: 1 map rule on');
   assert.equal(s.action, 'remove');
+});
+
+test('the Workshop: Publish in the details pane, Get <name> from the Workshop on a missing mod of the open map', () => {
+  const calls = [];
+  const workshop = {
+    onResult: d => d.action === 'workshop' ? (calls.push(['result']), true) : false,
+    ownedRelease: salt => salt === 'gatesk2m' ? 4 : 0,
+    publish: (mod) => calls.push(['publish', mod.key, mod.salt]),
+    subscribe: (id, name) => { calls.push(['subscribe', id, name]); return true; },
+    subscribed: () => false,
+    publishedLines: () => [],
+    republishText: 'x'
+  };
+  const h = harness({workshop});
+  shown(h);
+  h.ui.select('alex.r2-imp');
+  let ws = section(h, 'workshop');
+  assert.ok(ws, 'a ready mod of yours has the Workshop section');
+  const pub = ws.tags('button').find(b => b.textContent === 'Publish to the Workshop');
+  assert.ok(pub);
+  pub.click();
+  assert.deepEqual(calls.pop(), ['publish', 'alex.r2-imp', 'alexrimp']);
+  h.ui.select('Arena Gates');
+  ws = section(h, 'workshop');
+  assert.ok(ws.textContent.indexOf('You published release 4 of this mod.') >= 0);
+  assert.ok(ws.tags('button').some(b => b.textContent === 'Publish update'));
+  h.ui.select('Broken Barrels');
+  assert.ok(!section(h, 'workshop'), 'a mod that needs attention is not published');
+  h.ui.openMap();
+  const get = modalButtons(h).find(b => b.textContent === 'Get Spiked Walls from the Workshop');
+  assert.ok(get, 'the missing mod offers the Workshop');
+  get.click();
+  assert.deepEqual(calls.pop(), ['subscribe', 'joguards', 'Spiked Walls']);
+  assert.ok(!modalButtons(h).some(b => /from the Workshop/.test(b.textContent) && b !== get), 'only the missing mod offers it');
+  /* the Workshop's answers go to its window, not the tab's status */
+  assert.equal(h.ui.onMessage({kind: 'modsActionResult', action: 'workshop', data: {ok: true, message: 'x'}}), true);
+  assert.deepEqual(calls.pop(), ['result']);
 });
 
 console.log('mods_tab_test: OK (' + passed + ' tests)');

@@ -24,7 +24,7 @@ $html = Replace-Asset $html '<script src="preview_standin.js" data-preview-only>
 $css = Read-PageAsset 'studio.css'
 if ($css -match '</style') { throw 'studio.css contains a closing style tag' }
 $html = Replace-Asset $html '<link rel="stylesheet" href="studio.css">' "<style>`n$css</style>"
-foreach ($name in @('schema_slice.js', 'decl_language.js', 'typed_inspector.js', 'prefab_transform.js', 'prefab_viewport.js', 'prefab_budget.js', 'mods_tab.js', 'publishing_key.js', 'page_keys.js', 'assets_workbench.js', 'asset_stage_material.js', 'asset_stage_model.js', 'asset_stage_audio.js', 'asset_stage_fx.js', 'asset_stage_env.js', 'asset_stage_media.js', 'asset_stage_gameplay.js', 'entities_editor.js', 'settings_modal.js', 'timelines_editor.js', 'prefabs_tab.js', 'assets_browser.js', 'timeline_canvas.js')) {
+foreach ($name in @('schema_slice.js', 'decl_language.js', 'typed_inspector.js', 'prefab_transform.js', 'prefab_viewport.js', 'prefab_budget.js', 'mods_workshop.js', 'mods_tab.js', 'publishing_key.js', 'page_keys.js', 'assets_workbench.js', 'asset_stage_material.js', 'asset_stage_model.js', 'asset_stage_audio.js', 'asset_stage_fx.js', 'asset_stage_env.js', 'asset_stage_media.js', 'asset_stage_gameplay.js', 'entities_editor.js', 'settings_modal.js', 'timelines_editor.js', 'prefabs_tab.js', 'assets_browser.js', 'timeline_canvas.js')) {
     $script = Read-PageAsset $name
     if ($script -match '</script') { throw "$name contains a closing script tag" }
     $tag = '<script src="' + $name + '"></script>'

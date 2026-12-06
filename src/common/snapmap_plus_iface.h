@@ -426,11 +426,15 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_ACT_EDITOR_IDS         28    /* arg: native Toybox tile ID */
 #define SH_MODS_ACT_MAP_RULE           29    /* arg: "<folder>\t<rule root>\t<1|0>": turn a map rule of the mod on or off in the open map */
 #define SH_MODS_ACT_CONTENT            25    /* arg: "" map content on disk; "removePlayed": Remove content of maps you only played, then it (any thread) */
+#define SH_MODS_ACT_WORKSHOP           30    /* arg: "<verb>\t<fields>": subscribe, unsubscribe, update, rollback, ask, copy, edit, publish (any thread) */
+#define SH_MODS_ACT_WORKSHOP_READ      31    /* arg: "<verb>\t<fields>": list, browse, linkStart, linkPoll, impact, unsubscribePreview (any thread, no list follows) */
+#define SH_MODS_ACT_WORKSHOP_MAP       32    /* arg: "keep\t<id>": the open map keeps the release it uses (main thread) */
 static inline int sh_mods_worker_action(int action)
 {
     return action == SH_MODS_ACT_INSTALL || action == SH_MODS_ACT_NEW_MOD || action == SH_MODS_ACT_RESCAN ||
            action == SH_MODS_ACT_ADD_MINE || action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_FILES ||
-           action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT;
+           action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT || action == SH_MODS_ACT_WORKSHOP ||
+           action == SH_MODS_ACT_WORKSHOP_READ;
 }
 
 typedef struct sh_mods_call {

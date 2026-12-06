@@ -12,7 +12,7 @@ const root = path.join(__dirname, '..', 'src', 'backend');
 const SINKS = ['pub_notice', 'pub_print', 'pub_drop', 'pub_single_notice', 'sh_modpublished_notice', 'mu_msg',
     'mu_simple_result', 'mu_file_result', 'pm_msg', 'pm_print', 'pm_toast', 'ms_entry_cause', 'rawmap_tell',
     'mp_menu_notice', 'sh_modmanifest_load_refuse', 'ms_cause', 'ms_set_cause', 'ms_fail', 'ms_rk_fail', 'me_cause',
-    'mc_why', 'pub_textf', 'mu_sentence_end'];
+    'mc_why', 'pub_textf', 'mu_sentence_end', 'ws_notice', 'wsu_say'];
 const DEFINE = /#define\s+(SH_[A-Z0-9_]*(?:TEXT|SENTENCE|REFUSAL|EARLIER|SCRIPTS_OFF[A-Z_]*)|MODEXPORT_EARLIER|MS_RETIRED_SENTENCE|MP_[A-Z_]*SENTENCE)\b((?:[^\n]*\\\r?\n)*[^\n]*)/g;
 const BANNED = [
     [/\bsalts?\b/i, 'salt'], [/\bhash(es)?\b/i, 'hash'], [/\bunits?\b/i, 'unit'], [/\bcompositions?\b/i, 'composition'],

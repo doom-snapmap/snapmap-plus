@@ -1360,6 +1360,19 @@
   .mods-consequence-names { color: var(--muted); font-size: 10px; padding-top: 1px; }
   .mods-paths-list.mods-names { font-family: inherit; font-size: 11px; }
   .modal-actions.mods-map-foot { flex: none; margin-top: 0; padding-top: 10px; border-top: 1px solid var(--border); }
+  /* The Workshop window (mods_workshop.js): the map modal's host, a row of pages, one row per subscription. */
+  .mods-ws-tabs { display: flex; gap: 6px; flex: none; }
+  .mods-ws-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+  .mods-ws-ask { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .mods-ws-sentence { color: var(--text); }
+  .mods-ws-row[data-state="affects"] .mods-ws-sentence, .mods-ws-row[data-state="removed"] .mods-ws-sentence,
+  .mods-ws-row[data-state="newer"] .mods-ws-sentence { color: var(--warn, #e2a43b); }
+  .mods-ws-badge { flex: none; color: var(--ok); }
+  .mods-ws-code { font-size: 22px; font-weight: 600; letter-spacing: 3px; user-select: text; -webkit-user-select: text; }
+  .mods-ws-search { flex: none; }
+  .mods-map-body textarea, .mods-map-body > input[type="text"] { width: 100%; box-sizing: border-box; }
+  .mods-map-body textarea { min-height: 80px; resize: vertical; }
+  .mods-ws-notice { border-left: 3px solid var(--accent); padding-left: 8px; }
   /* Organizing folders in the Mods list: the Prefabs tab's folder rows. */
   .mods-folder > .pf-folder-head .mods-status-icon { margin: 0 0 0 auto; }
   .mods-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

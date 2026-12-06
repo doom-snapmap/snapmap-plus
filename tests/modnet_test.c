@@ -31,19 +31,21 @@ void backend_log(const char *line)
 
 static struct {
     int n;
-    char method[8][8], route[8][200], sha[8][MODNET_HASH_HEX + 1];
+    char method[8][8], route[8][200], sha[8][MODNET_HASH_HEX + 1], ts[8][24];
 } g_sig;
 
-static int t_sign(void *c, const char *method, const char *route, const char *body_sha, wchar_t **headers)
+static int t_sign(void *c, const char *method, const char *route, const char *ts, const char *body_sha, wchar_t **headers)
 {
     (void)c;
     if (g_sig.n < 8) {
+        strcpy_s(g_sig.ts[g_sig.n], sizeof g_sig.ts[0], ts ? ts : "");
         strcpy_s(g_sig.method[g_sig.n], sizeof g_sig.method[0], method);
         strncpy_s(g_sig.route[g_sig.n], sizeof g_sig.route[0], route, _TRUNCATE);
         strcpy_s(g_sig.sha[g_sig.n], sizeof g_sig.sha[0], body_sha);
     }
     g_sig.n++;
-    *headers = sh_wtextf(L"X-Publisher-Key: test\r\nX-Publisher-Name: tester\r\nX-Publisher-Signature: %S\r\n", body_sha);
+    *headers = ts ? sh_wtextf(L"X-Publisher-Key: test\r\nX-Publisher-Name: tester\r\nX-Publisher-Signature: %S\r\nX-SP-Timestamp: %S\r\n", body_sha, ts)
+                  : sh_wtextf(L"X-Publisher-Key: test\r\nX-Publisher-Name: tester\r\nX-Publisher-Signature: %S\r\n", body_sha);
     return *headers != NULL;
 }
 
@@ -345,6 +347,205 @@ static void test_slow_progress(const char *tmp)
     g_stub.stream = NULL;
 }
 
+/* ---- the account and Workshop routes, the manifest by range, the background lane ---- */
+
+static unsigned char g_zip[256];
+static size_t g_zip_len;
+static volatile LONG g_ws_requests;
+
+static int ws_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
+{
+    InterlockedIncrement(&g_ws_requests);
+    if (!strcmp(method, "POST") && !strcmp(path, "/workshop/heads")) {
+        int signed_ = g_stub.head && strstr(g_stub.head, "X-SP-Timestamp: 1767225600\r\n") && strstr(g_stub.head, "X-Publisher-Signature: ");
+        if (!signed_ || len != 21 || memcmp(body, "{\"mods\":[\"abcd1234\"]}", 21)) { stub_json(s, 400, "{\"error\":\"bad heads\"}"); return 1; }
+        stub_json(s, 200, "{\"abcd1234\":{\"state\":\"missing\"}}");
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strcmp(path, "/account/subscriptions")) {
+        stub_json(s, 403, "{\"error\":\"link_required\",\"message\":\"Link this computer to an account first.\"}");
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/workshop/mods/", 15)) {
+        stub_json(s, 200, "{\"id\":\"abcd1234\",\"name\":\"Demons\",\"state\":\"listed\"}");
+        return 1;
+    }
+    return 0;
+}
+
+static void zip_range_reply(SOCKET s, const char *headers)
+{
+    const char *range = strstr(headers, "Range: bytes=");
+    int a = 0, b = 0;
+    char head[256];
+    if (!range || sscanf_s(range, "Range: bytes=%d-%d", &a, &b) != 2 || a < 0 || b < a || (size_t)a >= g_zip_len) {
+        stub_json(s, 416, "{}");
+        return;
+    }
+    if ((size_t)b >= g_zip_len) b = (int)g_zip_len - 1;
+    snprintf(head, sizeof head, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %d-%d/%d\r\nContent-Length: %d\r\n"
+             "Connection: close\r\n\r\n", a, b, (int)g_zip_len, b - a + 1);
+    send(s, head, (int)strlen(head), 0);
+    send(s, (const char *)g_zip + a, b - a + 1, 0);
+}
+
+static void put16(unsigned char *p, unsigned v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); }
+static void put32(unsigned char *p, unsigned long v) { put16(p, (unsigned)(v & 0xffff)); put16(p + 2, (unsigned)(v >> 16)); }
+
+static long long fixed_clock(void) { return 1767225600; }
+
+static volatile LONG g_bg_now, g_bg_max, g_bg_done_calls;
+
+static int bg_sleep_body(void *ctx, const modnet_io *io)
+{
+    LONG now = InterlockedIncrement(&g_bg_now), seen;
+    (void)ctx;
+    while ((seen = g_bg_max) < now && InterlockedCompareExchange(&g_bg_max, now, seen) != seen) {}
+    CHECK(modnet_on_bg_lane());
+    Sleep(80);
+    InterlockedDecrement(&g_bg_now);
+    return io && io->cancel ? MODNET_OK : MODNET_E_ARG;
+}
+
+static int bg_request_body(void *ctx, const modnet_io *io)
+{
+    char *resp = NULL;
+    modnet_result r;
+    int code = modnet_json("GET", "/workshop/mods/abcd1234", NULL, 0, NULL, 5000, &resp, NULL, io, &r);
+    (void)ctx;
+    free(resp);
+    return code;
+}
+
+static void bg_done(void *ctx, int result)
+{
+    (void)ctx;
+    (void)result;
+    InterlockedIncrement(&g_bg_done_calls);
+}
+
+static void test_workshop_transport(void)
+{
+    char *resp = NULL;
+    size_t rlen = 0;
+    modnet_result r;
+    modnet_signer signer = { t_sign, NULL };
+    int code;
+    g_stub.route = ws_route;
+    modnet_set_clock(fixed_clock);
+    g_sig.n = 0;
+    code = modnet_json("POST", "/workshop/heads", "{\"mods\":[\"abcd1234\"]}", 21, &signer, 5000, &resp, &rlen, NULL, &r);
+    CHECK(code == MODNET_OK && r.status == 200 && resp && strstr(resp, "\"missing\"") && rlen == strlen(resp));
+    CHECK(g_sig.n == 1 && !strcmp(g_sig.ts[0], "1767225600") && !strcmp(g_sig.route[0], "/workshop/heads") &&
+          !strcmp(g_sig.method[0], "POST"));
+    free(resp); resp = NULL;
+    /* a signed GET signs its path with the query, and the empty body */
+    g_sig.n = 0;
+    (void)modnet_json("GET", "/workshop/mods?q=demons&cursor=x", NULL, 0, &signer, 5000, &resp, NULL, NULL, &r);
+    CHECK(g_sig.n == 1 && !strcmp(g_sig.route[0], "/workshop/mods?q=demons&cursor=x") &&
+          !strcmp(g_sig.sha[0], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    free(resp); resp = NULL;
+    /* a refusal is the status's code with the store's sentence */
+    code = modnet_json("GET", "/account/subscriptions", NULL, 0, &signer, 5000, &resp, NULL, NULL, &r);
+    CHECK(code == MODNET_E_FORBIDDEN && r.status == 403 && !resp);
+    CHECK(modnet_json("PUT", "/workshop/heads", NULL, 0, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
+    CHECK(modnet_json("GET", "/x", "a", 1, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
+    modnet_set_clock(NULL);
+    CHECK(modnet_unix_now() > 1700000000);
+
+    /* ---- the manifest of a unit: two ranges of its archive, checked against the unit's hash ---- */
+    {
+        static const char manifest[] = "{\"files\":[],\"format\":2}";
+        char hash[MODNET_HASH_HEX + 1], *m = NULL;
+        size_t mlen = 0, n = sizeof manifest - 1;
+        memset(g_zip, 0, sizeof g_zip);
+        put32(g_zip, 0x04034b50ul);
+        put16(g_zip + 4, 20);
+        put32(g_zip + 18, (unsigned long)n);
+        put32(g_zip + 22, (unsigned long)n);
+        put16(g_zip + 26, 9);
+        memcpy(g_zip + 30, "unit.json", 9);
+        memcpy(g_zip + 39, manifest, n);
+        memcpy(g_zip + 39 + n, "PK\x01\x02trailing", 12);
+        g_zip_len = 39 + n + 12;
+        sh_mb_sha256_hex(manifest, n, hash);
+        g_stub.stream = zip_range_reply;
+        g_stub.route = NULL;
+        CHECK(modnet_get_unit_manifest(hash, &m, &mlen, NULL, &r) == MODNET_OK && m && mlen == n && !memcmp(m, manifest, n));
+        free(m); m = NULL;
+        CHECK(strstr(g_stub.last_get, "/mods/unit/") && strstr(g_stub.last_get, "/archive"));
+        /* another unit's bytes are refused */
+        CHECK(modnet_get_unit_manifest("1111111111111111111111111111111111111111111111111111111111111111", &m, &mlen, NULL, &r) == MODNET_E_HASH && !m);
+        /* an archive that does not begin with unit.json is refused */
+        g_zip[30] = 'x';
+        CHECK(modnet_get_unit_manifest(hash, &m, &mlen, NULL, &r) == MODNET_E_PROTOCOL && !m);
+        g_stub.stream = NULL;
+    }
+
+    /* ---- the background lane: two at a time, and every request waits while the foreground has work ---- */
+    g_stub.route = ws_route;
+    {
+        int i;
+        g_bg_max = 0;
+        g_bg_done_calls = 0;
+        for (i = 0; i < 5; i++) CHECK(modnet_bg_submit("sleep", bg_sleep_body, bg_done, NULL));
+        CHECK(modnet_bg_wait(10000));
+        CHECK(g_bg_done_calls == 5 && g_bg_max >= 1 && g_bg_max <= MODNET_BG_LANES);
+        CHECK(!modnet_bg_busy());
+    }
+    {
+        unsigned before = modnet_bg_yields();
+        LONG asked;
+        /* a foreground job about to start: the background request waits, then goes */
+        modnet_foreground_want(1);
+        asked = g_ws_requests;
+        g_bg_done_calls = 0;
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        Sleep(200);
+        CHECK(g_ws_requests == asked && g_bg_done_calls == 0 && modnet_bg_busy() == 1);
+        CHECK(modnet_bg_yields() == before + 1);
+        modnet_foreground_want(-1);
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 1 && g_bg_done_calls == 1);
+        /* a running foreground job does the same */
+        CHECK(modnet_job_start("fg", job_body, NULL, NULL, NULL, NULL) == 1);
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        Sleep(200);
+        CHECK(g_ws_requests == asked + 1 && modnet_bg_busy() == 1);
+        CHECK(modnet_job_cancel() == 1 && modnet_job_wait(5000));
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 2 && g_bg_done_calls == 2);
+        /* a cancelled lane stops a waiting request */
+        modnet_foreground_want(1);
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        Sleep(100);
+        modnet_bg_cancel();
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 2 && g_bg_done_calls == 3);
+        modnet_foreground_want(-1);
+        /* the lane runs again after a cancel */
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 3 && g_bg_done_calls == 4);
+        /* a job submitted while a cancelled one is still returning runs: the cancel was the earlier job's alone */
+        modnet_foreground_want(1);
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        Sleep(100);
+        modnet_bg_cancel();
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        modnet_foreground_want(-1);
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 4 && g_bg_done_calls == 6);
+        /* a queued job a cancel drops is answered without running */
+        modnet_foreground_want(1);
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        CHECK(modnet_bg_submit("request", bg_request_body, bg_done, NULL));
+        Sleep(100);
+        modnet_bg_cancel();
+        modnet_foreground_want(-1);
+        CHECK(modnet_bg_wait(5000) && g_ws_requests == asked + 4 && g_bg_done_calls == 9);
+        /* the foreground never waits for the background */
+        CHECK(!modnet_on_bg_lane());
+    }
+    g_stub.route = NULL;
+}
+
 int main(int argc, char **argv)
 {
     char url[64], tmp[MAX_PATH];
@@ -566,6 +767,8 @@ int main(int argc, char **argv)
         }
         g_stub.route = NULL;
     }
+
+    test_workshop_transport();
 
     /* ---- the job helper ---- */
     CHECK(modnet_job_start("slow", job_body, job_done, job_progress, NULL, NULL) == 1);

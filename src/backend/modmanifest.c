@@ -1665,6 +1665,30 @@ int sh_modmanifest_current_add_row(const sh_modmanifest_row *row)
     return r;
 }
 
+int sh_modmanifest_current_replace_local(const char *salt, const sh_modmanifest_row *pinned)
+{
+    size_t i;
+    int r = 0;
+    sh_modmanifest_list copy;
+    if (!salt || !mm_salt_ok(salt) || !pinned || !pinned->pinned || strcmp(pinned->salt, salt)) return -1;
+    memset(&copy, 0, sizeof copy);
+    if (!sh_modmanifest_list_add(&copy, pinned)) return -1;
+    AcquireSRWLockExclusive(&g_current_lock);
+    for (i = 0; i < g_current.count; i++) {
+        if (!g_current.rows[i].pinned && !strcmp(g_current.rows[i].salt, salt)) {
+            sh_modmanifest_row_free(&g_current.rows[i]);
+            g_current.rows[i] = copy.rows[0];
+            memset(&copy.rows[0], 0, sizeof copy.rows[0]);
+            copy.count = 0;
+            r = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_current_lock);
+    sh_modmanifest_list_free(&copy);
+    return r;
+}
+
 int sh_modmanifest_current_make_local(const char *salt, const char *build, const char *const *names, size_t n)
 {
     size_t i, k;

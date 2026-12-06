@@ -195,8 +195,8 @@ static char *mpn_folder_served(void *context, const sh_modmanifest_row *row)
     char *out = NULL;
     (void)context;
     memset(&ref, 0, sizeof ref);
-    if (root && sh_modserve_row_build(row, &ref) && ref.folder && ref.folder[0] && !(ref.place && ref.place[0]))
-        out = sh_textf("%s\\%s", root, ref.folder);
+    if (sh_modserve_row_build(row, &ref) && ref.folder && ref.folder[0] && !(ref.place && ref.place[0]))
+        out = sh_modserve_ref_dir(&ref, root);
     sh_modserve_bundle_ref_free(&ref);
     return out;
 }

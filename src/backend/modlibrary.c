@@ -2001,6 +2001,7 @@ char *sh_ms_title_segment(const char *title)
         while ((p = strstr(seg, ".staging-")) != NULL || (p = strstr(seg, ".old-")) != NULL) *p = '_';
     }
     stem = strcspn(seg, ".");
+    while (stem && seg[stem - 1] == ' ') stem--;
     if (stem == 3 && (!_strnicmp(seg, "con", 3) || !_strnicmp(seg, "prn", 3) || !_strnicmp(seg, "aux", 3) ||
                       !_strnicmp(seg, "nul", 3)))
         device = 1;
@@ -2699,7 +2700,7 @@ static int ms_swap_in(const wchar_t *staging, const wchar_t *final, const wchar_
 /* `to_root`: sh_ms_install_to_root. The source is a built folder from outside the store (a received build); it
  * keeps its salt at the root, and a root folder of that salt is the install only when it holds this very
  * build. */
-static int ms_install_locked(const char *folder, int to_root,
+static int ms_install_locked(const char *folder, int to_root, const char *as,
                              const sh_mb_resolver *resolver, char **name_out,
                              sh_ms_install_stats *st, sh_mb_bundle *bundle_out, char **cause)
 {
@@ -2750,7 +2751,8 @@ static int ms_install_locked(const char *folder, int to_root,
     }
     {
         const wchar_t *s = wcsrchr(src, L'\\');
-        leaf = sh_mb_utf8(s ? s + 1 : src);
+        /* the folder's own name, or the name the caller gives (a Workshop release folder is named by its unit) */
+        leaf = as && as[0] ? sh_ms_title_segment(as) : sh_mb_utf8(s ? s + 1 : src);
         if (!leaf) { ms_cause(cause, "out of memory"); goto done; }
     }
     state = sh_mb_descriptor_state_why(folder, &why);
@@ -2922,7 +2924,7 @@ int sh_ms_install_from_folder(const char *folder, const sh_mb_resolver *resolver
     sh_ms_install_stats local;
     int ok;
     modlibrary_lock();
-    ok = ms_install_locked(folder, 0, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    ok = ms_install_locked(folder, 0, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
     modlibrary_unlock();
     return ok;
 }
@@ -2933,7 +2935,18 @@ int sh_ms_install_to_root(const char *folder, const sh_mb_resolver *resolver, ch
     sh_ms_install_stats local;
     int ok;
     modlibrary_lock();
-    ok = ms_install_locked(folder, 1, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    ok = ms_install_locked(folder, 1, NULL, resolver, name_out, stats ? stats : &local, bundle_out, cause);
+    modlibrary_unlock();
+    return ok;
+}
+
+int sh_ms_install_to_root_as(const char *folder, const char *title, const sh_mb_resolver *resolver, char **name_out,
+                             sh_ms_install_stats *stats, sh_mb_bundle *bundle_out, char **cause)
+{
+    sh_ms_install_stats local;
+    int ok;
+    modlibrary_lock();
+    ok = ms_install_locked(folder, 1, title, resolver, name_out, stats ? stats : &local, bundle_out, cause);
     modlibrary_unlock();
     return ok;
 }

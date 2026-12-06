@@ -65,6 +65,8 @@ static __inline int sh_unit_root_is_object(const char *root)
 #define SH_UNIT_SUPPORT 6
 #define SH_UNIT_RULE    7
 #define SH_UNIT_STOCK   8
+/* The Workshop's release of a whole mod: root {"kind":"release","name":<salt>} (the Workshop mod id is the salt) */
+#define SH_UNIT_RELEASE 9
 
 /* 1 when DOOM or the product holds `request` (lower case), with its SHA-256 and its archive ("gameresources",
  * "snap_gameresources", "loose" or "product") in `source`; 0 when neither does; -1 when the game's files cannot be read. */
@@ -99,6 +101,13 @@ typedef struct sh_unit {
 int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
                 char **why);
 void sh_unit_free(sh_unit *u);
+
+/* The release unit of the built mod `b` in `folder`, as the Workshop publishes it: every file of the build (each
+ * checked against the build), every pointer, and the whole mod.json but the block Snapmap+ writes (its name,
+ * description, an optional "renamed" {"<old root>": "<new root>"} map); root {"kind":"release","name":<salt>}.
+ * The same mod gives the same unit from the author's folder and from a release folder materialized from it. 1 with
+ * *out (sh_unit_free); 0 with *why (malloc'd). */
+int  sh_unit_release(const sh_mb_bundle *b, const char *folder, const sh_unit_env *env, sh_unit *out, char **why);
 
 /* The stock unit of a name a map spells (docs/authoring.md, "Stock content"): no file, every DOOM file the name reaches
  * that SnapMap does not offer as a pointer (sh_mb_stock_closure, at its own path below native/), and the campaign
@@ -192,6 +201,25 @@ int  sh_unit_compose_ex(const char *const *manifests, const size_t *lens, size_t
                         void *source_context, const sh_unit_extra *extras, size_t extra_count, int link,
                         const char *salt, const char *name, const sh_mb_resolver *resolver, const char *dest,
                         sh_mb_bundle *out, char **why);
+
+/* A release folder at `dest` (it must not exist) from the release unit `manifest`: each file hard-linked from
+ * `source` (a checked copy where the volume refuses), then marked read-only; DOOM's bytes where the author's folder
+ * held them; mod.json as the release's share with the block {"format":2,"salt":<the release's salt>}; built as an
+ * author's folder (sh_mb_build) and saved (.build\). 1 with *out (sh_mb_free); 0 with *why and `dest` removed. */
+int  sh_unit_materialize_release(const char *manifest, size_t len, sh_unit_source_fn source, void *source_context,
+                                 const sh_mb_resolver *resolver, const char *dest, sh_mb_bundle *out, char **why);
+
+/* The author name of the object a map places as `name` in the built mod `b` (an entityDef, a Toybox row or a module:
+ * entities/crate, decls/snapeditorentitydef/crate_row, map-modules/rooms/hall), as the Workshop names a release's roots;
+ * malloc'd, NULL when the mod has no such object. No file is read. */
+char *sh_unit_object_root(const sh_mb_bundle *b, const char *name);
+
+/* The aliases a release folder serves for an author's renames (mod.json "renamed" {"<old root>": "<new root>"}):
+ * for each old entities/ or map-modules/ root whose new root the release carries and whose old one it does not, a decl
+ * at the old author path inheriting the new object, so a map that placed the old name loads the new object. 1 with
+ * *out (sh_unit_aliases_free; NULL and 0 when none), 0 out of memory or not a manifest. */
+int  sh_unit_rename_aliases(const char *manifest, size_t len, sh_unit_extra **out, size_t *count);
+void sh_unit_aliases_free(sh_unit_extra *a, size_t n);
 
 /* 1 when `type` (a decl type, any case) is one the game finds by enumeration, never by a name a file spells (the
  * conductor numbers the AI scores and encounters). */

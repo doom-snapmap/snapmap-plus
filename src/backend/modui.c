@@ -2415,6 +2415,9 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_CONTENT: return "content";
     case SH_MODS_ACT_MAP_UPDATE: return "mapUpdate";
     case SH_MODS_ACT_KEY: return "publishingKey";
+    case SH_MODS_ACT_WORKSHOP: return "workshop";
+    case SH_MODS_ACT_WORKSHOP_READ: return "workshopRead";
+    case SH_MODS_ACT_WORKSHOP_MAP: return "workshopMap";
     default: return "unknown";
     }
 }
@@ -2657,6 +2660,37 @@ static int mu_file_result(int action, int ok, const char *msg, mu_buf *extra, in
     return r;
 }
 
+/* ---- the Workshop (modworkshop.h sh_ws_ui, bound at install) */
+
+static sh_modui_workshop_fn g_ws_ui;
+void sh_modui_set_workshop(sh_modui_workshop_fn fn) { g_ws_ui = fn; }
+
+static int mu_workshop(int action, const char *arg)
+{
+    int kind = action == SH_MODS_ACT_WORKSHOP_READ ? 1 : action == SH_MODS_ACT_WORKSHOP_MAP ? 2 : 0;
+    char *message = NULL, *members = NULL;
+    int changed = 0, ok;
+    mu_buf extra;
+    if (!g_ws_ui) return mu_simple_result(action, 0, "The Workshop is not available in this game.");
+    ok = g_ws_ui(kind, arg ? arg : "", &message, &members, &changed);
+    if (ok < 0) { free(message); free(members); return -1; }
+    memset(&extra, 0, sizeof extra);
+    if (members) mu_puts(&extra, members);
+    free(members);
+    if (changed) sh_modscope_note_changed();
+    ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
+    free(message);
+    return ok;
+}
+
+int sh_modui_refresh_now(void)
+{
+    sh_modserve_refresh rf;
+    char why[200] = "";
+    if (!mu_on_main()) return -1;
+    return mu_apply(&rf, why, sizeof why);
+}
+
 /* SH_MODS_ACT_APPLY, on the main thread: the game's part of the file action
  * that ran on the worker. */
 static int mu_apply_owed(void)
@@ -2810,20 +2844,70 @@ static int mu_zip_name(const char *path)
 }
 
 
+/* The folder a ZIP whose mod.json sits at its root unpacks into: its mod.json's "name" as a folder name
+ * (sh_ms_title_segment), else the ZIP file's own stem (or "mod"), so the mod installs under a readable name and
+ * never under the temporary folder's name. NULL when the root holds no mod.json (malloc'd). */
+static char *mu_zip_root_name(sh_zip_reader *r, const char *zip)
+{
+    long idx = sh_zip_reader_find(r, "mod.json");
+    size_t len = 0;
+    char *why = NULL, *seg = NULL;
+    unsigned char *bytes;
+    mpj *m;
+    const mpj *name;
+    if (idx < 0) return NULL;
+    bytes = sh_zip_reader_read(r, idx, (size_t)1 << 20, &len, &why);
+    m = bytes ? mpj_parse((const char *)bytes, len) : NULL;
+    name = m ? mpj_get(m, "name") : NULL;
+    if (name && name->type == MPJ_STR && name->text[0]) {
+        /* decode JSON escapes so titles with quotes or unicode sanitize cleanly */
+        char *quoted = sh_textf("\"%s\"", name->text);
+        char *dec = (char *)malloc(name->len + 1);
+        size_t got = 0;
+        if (quoted && dec && mpj_decode_str(quoted, strlen(quoted), dec, name->len + 1, &got)) {
+            dec[got] = 0;
+            seg = sh_ms_title_segment(dec);
+        } else {
+            seg = sh_ms_title_segment(name->text);
+        }
+        free(dec);
+        free(quoted);
+    }
+    if (!seg && zip && zip[0]) {
+        const char *slash = strrchr(zip, '\\'), *fwd = strrchr(zip, '/');
+        const char *leaf = slash && fwd ? (slash > fwd ? slash + 1 : fwd + 1) : slash ? slash + 1 : fwd ? fwd + 1 : zip;
+        size_t ll = strlen(leaf);
+        if (ll > 4 && !_stricmp(leaf + ll - 4, ".zip")) ll -= 4;
+        if (ll) {
+            char *stem = sh_textn(leaf, ll);
+            if (stem) { seg = sh_ms_title_segment(stem); free(stem); }
+        }
+    }
+    if (!seg) seg = sh_text("mod");
+    mpj_free(m);
+    free(bytes);
+    free(why);
+    return seg;
+}
+
 /* Unpack the ZIP at `zip` into a new folder under %TEMP% (`dir`), every
- * entry at its own path (the reader refuses an unsafe name). 1, else 0 with
- * the plain cause and nothing left behind. */
-static int mu_unzip(const char *zip, char **dir, char **cause)
+ * entry at its own path (the reader refuses an unsafe name). A ZIP whose
+ * mod.json is at its root unpacks one folder down, `dir`\<its mod.json name>,
+ * given in *mod (malloc'd; NULL otherwise). 1, else 0 with the plain cause and
+ * nothing left behind. */
+static int mu_unzip(const char *zip, char **dir, char **mod, char **cause)
 {
     sh_zip_reader r;
     DWORD need;
     wchar_t *tmp;
-    char *tmpu = NULL, *why = NULL;
+    char *tmpu = NULL, *why = NULL, *root = NULL;
+    const char *at;
     size_t i;
     int ok = 1;
     wchar_t *wdir;
     memset(&r, 0, sizeof r);
     *dir = NULL;
+    if (mod) *mod = NULL;
     if (!sh_zip_reader_open(&r, zip, &why)) {
         sh_text_set(cause, "it cannot be read as a ZIP (%s)", why ? why : "out of memory");
         free(why);
@@ -2849,6 +2933,16 @@ static int mu_unzip(const char *zip, char **dir, char **cause)
         sh_text_set(cause, "the temporary folder cannot be written");
         return 0;
     }
+    /* A mod at the ZIP's root: its files go one folder down, named as the mod names itself. */
+    at = *dir;
+    if (mod && (root = mu_zip_root_name(&r, zip)) != NULL) {
+        char *inner = sh_textf("%s\\%s", *dir, root);
+        wchar_t *winner = inner ? sh_mb_wpath(inner) : NULL;
+        if (winner && CreateDirectoryW(winner, NULL)) { *mod = inner; at = inner; inner = NULL; }
+        free(winner);
+        free(inner);
+    }
+    free(root);
     for (i = 0; ok && i < r.n; i++) {
         const char *name = r.e[i].name;
         size_t nl = strlen(name), len = 0, k;
@@ -2858,8 +2952,8 @@ static int mu_unzip(const char *zip, char **dir, char **cause)
         HANDLE h;
         DWORD put = 0;
         if (!nl || name[nl - 1] == '/') continue;   /* a folder entry */
-        if (!(path = sh_textf("%s\\%s", *dir, name))) { sh_text_set(cause, "out of memory"); ok = 0; break; }
-        for (k = strlen(*dir); path[k]; k++) {
+        if (!(path = sh_textf("%s\\%s", at, name))) { sh_text_set(cause, "out of memory"); ok = 0; break; }
+        for (k = strlen(at); path[k]; k++) {
             if (path[k] != '/') continue;
             path[k] = 0;
             wp = sh_mb_wpath(path);
@@ -2893,7 +2987,12 @@ static int mu_unzip(const char *zip, char **dir, char **cause)
     }
     sh_zip_reader_close(&r);
     free(why);
-    if (!ok) { mu_remove_tree(wdir); free(*dir); *dir = NULL; }
+    if (!ok) {
+        mu_remove_tree(wdir);
+        free(*dir);
+        *dir = NULL;
+        if (mod) { free(*mod); *mod = NULL; }
+    }
     free(wdir);
     return ok;
 }
@@ -2928,13 +3027,14 @@ static int mu_install(const char *arg)
         if (!mu_absolute(folder)) { mu_bulk_add(&items, &n, &cap, folder, 0); free(folder); continue; }
         if (mu_zip_name(folder)) {
             /* A ZIP: unpacked under %TEMP%, then every mod folder in it, as a folder of mods. */
-            char *dir = NULL, *why = NULL, **mods = NULL, **grown;
+            char *dir = NULL, *why = NULL, **mods = NULL, **grown, *rooted = NULL;
             size_t count = 0, k;
-            if (!mu_unzip(folder, &dir, &why) ||
+            if (!mu_unzip(folder, &dir, &rooted, &why) ||
                 !(grown = (char **)realloc(unpacked, (zips + 1) * sizeof *unpacked))) {
                 if (mu_bulk_add(&items, &n, &cap, folder, -1)) items[n - 1].why = _strdup(why ? why : "out of memory");
                 if (dir) { wchar_t *w = sh_mb_wpath(dir); if (w) mu_remove_tree(w); free(w); }
                 free(dir);
+                free(rooted);
                 free(why);
                 free(folder);
                 single_mod = 0;
@@ -2942,8 +3042,12 @@ static int mu_install(const char *arg)
             }
             free(why);
             unpacked = grown;
-            unpacked[zips++] = dir;
-            if (sh_ms_folder_is_mod(dir)) {
+            unpacked[zips++] = dir;   /* removed after the install, with everything in it */
+            if (rooted && sh_ms_folder_is_mod(rooted)) {
+                /* mod.json at the ZIP's root: the folder is named from its "name" (mu_unzip) */
+                mu_bulk_add(&items, &n, &cap, rooted, 1);
+                count = 1;
+            } else if (sh_ms_folder_is_mod(dir)) {
                 mu_bulk_add(&items, &n, &cap, dir, 1);
                 count = 1;
             } else if (sh_ms_find_mods(dir, &mods, &count) && count)
@@ -2953,6 +3057,7 @@ static int mu_install(const char *arg)
             if (!count && mu_bulk_add(&items, &n, &cap, folder, -1))
                 items[n - 1].why = _strdup("it holds no mod: a mod is a folder with a mod.json");
             single_mod = picked == 1 && count == 1;
+            free(rooted);
             free(folder);
             continue;
         }
@@ -5087,6 +5192,10 @@ int sh_modui_run(int action, const char *arg)
         return mu_content(arg);
     case SH_MODS_ACT_MAP_UPDATE:
         return mu_map_update(arg, NULL);
+    case SH_MODS_ACT_WORKSHOP:
+    case SH_MODS_ACT_WORKSHOP_READ:
+    case SH_MODS_ACT_WORKSHOP_MAP:
+        return mu_workshop(action, arg);
     default:
         return mu_simple_result(action, 0, "Unknown action.");
     }

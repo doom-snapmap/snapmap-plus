@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <time.h>
 
 #include "modnet.h"
 #include "modbundle.h"
@@ -294,6 +295,9 @@ int modnet_set_base_url(const char *url)
 
 void modnet_shutdown(void)
 {
+    /* The background lane's requests stop before their sessions close. */
+    modnet_bg_cancel();
+    (void)modnet_bg_wait(5000);
     AcquireSRWLockExclusive(&g_lock);
     mn_close_session_locked();
     ReleaseSRWLockExclusive(&g_lock);
@@ -386,6 +390,10 @@ static int mn_cancelled(const modnet_io *io)
 {
     return io && io->cancel && InterlockedCompareExchange(io->cancel, 0, 0) != 0;
 }
+
+/* The background lane (below): set on its threads, whose every request first yields to the foreground. */
+static __declspec(thread) int t_mn_bg;
+static int mn_bg_gate(const modnet_io *io);
 
 static int mn_range_number(const wchar_t **at, unsigned long long *value)
 {
@@ -554,6 +562,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
     *resp_len = 0;
     r->status = 0;
     if (mn_cancelled(io)) return mn_fail(r, MODNET_E_CANCELLED, NULL);
+    if (t_mn_bg && mn_bg_gate(io) != MODNET_OK) return mn_fail(r, MODNET_E_CANCELLED, NULL);
     units = MultiByteToWideChar(CP_UTF8, 0, q->route, -1, NULL, 0);
     if (units <= 0 || !(wroute = (wchar_t *)malloc(sizeof(wchar_t) * (size_t)units)) ||
         !MultiByteToWideChar(CP_UTF8, 0, q->route, -1, wroute, units)) {
@@ -831,6 +840,7 @@ static int mn_quota(modnet_result *r, const unsigned char *body, size_t len, cha
     const mpj *e = root && root->type == MPJ_OBJ ? mpj_get(root, "error") : NULL, *m, *u, *l;
     int quota = e && e->type == MPJ_STR && e->text && !strcmp(e->text, "quota");
     if (quota) {
+        const mpj *sc = mpj_get(root, "scope");
         u = mpj_get(root, "claimedBytes");
         if (!u) u = mpj_get(root, "used");
         l = mpj_get(root, "limitBytes");
@@ -849,6 +859,23 @@ static int mn_quota(modnet_result *r, const unsigned char *body, size_t len, cha
                 (*cause)[w] = 0;
                 if (!w) { free(*cause); *cause = NULL; }
             }
+        }
+        if (!*cause && sc && sc->type == MPJ_STR && sc->text && sc->text[0]) {
+            /* Workshop caps (api/workshop.js): scope is "release", "mod" or "account", limit in bytes. */
+            if (!strcmp(sc->text, "release") && r->quota_limit)
+                *cause = sh_textf("This release is larger than the Workshop's %.0f MB limit for one release",
+                                  (double)r->quota_limit / 1048576.0);
+            else if (!strcmp(sc->text, "mod") && r->quota_limit)
+                *cause = sh_textf("This mod reached the Workshop's %.0f MB storage limit for one mod",
+                                  (double)r->quota_limit / 1048576.0);
+            else if (!strcmp(sc->text, "account") && r->quota_limit)
+                *cause = sh_textf("Your Workshop account reached its %.0f MB storage limit",
+                                  (double)r->quota_limit / 1048576.0);
+            else if (r->quota_limit)
+                *cause = sh_textf("This reached the Workshop's %.0f MB storage limit",
+                                  (double)r->quota_limit / 1048576.0);
+            else
+                *cause = sh_text("This reached the Workshop's storage limit");
         }
         if (!*cause && r->quota_limit)
             *cause = sh_textf("This publishing key holds %.0f MB of the %.0f MB the mod store keeps for one key; unpublish "
@@ -972,7 +999,7 @@ static wchar_t *mn_sign(const modnet_signer *signer, const char *method, const c
 {
     wchar_t *headers = NULL;
     if (!signer || !signer->sign) { mn_fail(r, MODNET_E_ARG, "no publishing key signs this request"); return NULL; }
-    if (!signer->sign(signer->context, method, route, body_sha, &headers) || !headers) {
+    if (!signer->sign(signer->context, method, route, NULL, body_sha, &headers) || !headers) {
         free(headers);
         mn_fail(r, MODNET_E_ARG, "the publishing key could not sign the request");
         return NULL;
@@ -1688,4 +1715,279 @@ int modnet_job_wait(unsigned timeout_ms)
     ReleaseSRWLockShared(&g_job_lock);
     if (!ev) return 1;
     return WaitForSingleObject(ev, timeout_ms) == WAIT_OBJECT_0;
+}
+
+/* ------------------------------------------------------------ account and Workshop ---- */
+
+static long long mn_time_now(void) { return (long long)time(NULL); }
+static long long (*volatile g_clock)(void) = mn_time_now;
+void modnet_set_clock(long long (*now)(void)) { g_clock = now ? now : mn_time_now; }
+long long modnet_unix_now(void) { return g_clock(); }
+
+int modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
+                unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
+{
+    modnet_result local;
+    char sha[MODNET_HASH_HEX + 1], ts[24];
+    wchar_t *headers = NULL;
+    unsigned char *answer = NULL;
+    size_t got = 0;
+    mn_req q;
+    double t0;
+    int code, post;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (resp) *resp = NULL;
+    if (rlen) *rlen = 0;
+    post = method && !strcmp(method, "POST");
+    if (!method || (!post && strcmp(method, "GET")) || !route || route[0] != '/' || !resp || (len && !body) || (!post && len))
+        return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    if (signer) {
+        sh_mb_sha256_hex(body ? body : "", len, sha);
+        _snprintf_s(ts, sizeof ts, _TRUNCATE, "%lld", modnet_unix_now());
+        if (!signer->sign || !signer->sign(signer->context, method, route, ts, sha, &headers) || !headers) {
+            free(headers);
+            return mn_end(r, t0, mn_fail(r, MODNET_E_KEY, "the publishing key could not sign the request"));
+        }
+    }
+    memset(&q, 0, sizeof q);
+    q.verb = post ? L"POST" : L"GET";
+    q.route = route;
+    q.content_type = post ? "application/json" : NULL;
+    q.body = (const unsigned char *)(body ? body : "");
+    q.body_len = len;
+    q.headers = headers;
+    q.receive_ms = timeout_ms;
+    q.max_response = MN_SMALL_BODY * 256;
+    code = mn_exchange(&q, &answer, &got, io, r);
+    free(headers);
+    if (code == MODNET_OK && (r->status < 200 || r->status >= 300)) code = mn_status_fail(r, answer, got, route);
+    if (code == MODNET_OK) {
+        *resp = (char *)answer;
+        if (rlen) *rlen = got;
+        answer = NULL;
+    }
+    free(answer);
+    return mn_end(r, t0, code);
+}
+
+static unsigned mn_u16(const unsigned char *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+static unsigned long mn_u32(const unsigned char *p)
+{
+    return (unsigned long)p[0] | (unsigned long)p[1] << 8 | (unsigned long)p[2] << 16 | (unsigned long)p[3] << 24;
+}
+
+/* Bytes [from, from + n) of the unit's archive into *out (malloc'd, *got bytes). */
+static int mn_archive_range(const char *route, unsigned long long from, unsigned long long n, unsigned char **out,
+                            size_t *got, const modnet_io *io, modnet_result *r)
+{
+    wchar_t *range = sh_wtextf(L"Range: bytes=%llu-%llu\r\n", from, from + n - 1);
+    mn_req q;
+    int code;
+    if (!range) return mn_fail(r, MODNET_E_NOMEM, NULL);
+    memset(&q, 0, sizeof q);
+    q.verb = L"GET";
+    q.route = route;
+    q.headers = range;
+    q.max_response = n + MN_SMALL_BODY;   /* a store that ignores the range and sends the whole archive is refused */
+    code = mn_exchange(&q, out, got, io, r);
+    free(range);
+    if (code == MODNET_OK && r->status != 206 && r->status != 200) code = mn_status_fail(r, *out, *got, "manifest");
+    if (code != MODNET_OK) { free(*out); *out = NULL; *got = 0; }
+    return code;
+}
+
+int modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const modnet_io *io, modnet_result *r)
+{
+    modnet_result local;
+    char route[112], have[MODNET_HASH_HEX + 1];
+    unsigned char *head = NULL, *body = NULL;
+    size_t got = 0, bgot = 0;
+    unsigned long long size, start;
+    double t0;
+    int code;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (out) *out = NULL;
+    if (len) *len = 0;
+    if (!modnet_valid_hash(hash) || !out || !len) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/unit/%s/archive", hash);
+    /* The local header of the archive's first entry: 30 bytes and the name "unit.json"; its data follows, stored. */
+    code = mn_archive_range(route, 0, 30 + 9, &head, &got, io, r);
+    if (code != MODNET_OK) return mn_end(r, t0, code);
+    if (got < 39 || mn_u32(head) != 0x04034b50ul || mn_u16(head + 8) != 0 || mn_u16(head + 26) != 9 ||
+        memcmp(head + 30, "unit.json", 9) || mn_u32(head + 18) != mn_u32(head + 22) || !mn_u32(head + 18)) {
+        free(head);
+        return mn_end(r, t0, mn_fail(r, MODNET_E_PROTOCOL, "the unit's archive does not begin with its manifest"));
+    }
+    size = mn_u32(head + 18);
+    start = 30ull + 9 + mn_u16(head + 28);
+    free(head);
+    if (size > (64ull << 20)) return mn_end(r, t0, mn_fail(r, MODNET_E_TOO_LARGE, "the unit's manifest is too large"));
+    code = mn_archive_range(route, start, size, &body, &bgot, io, r);
+    if (code != MODNET_OK) return mn_end(r, t0, code);
+    if (bgot != size) { free(body); return mn_end(r, t0, mn_fail(r, MODNET_E_PROTOCOL, "the store sent a different byte range")); }
+    sh_mb_sha256_hex(body, bgot, have);
+    if (strcmp(have, hash)) { free(body); return mn_end(r, t0, mn_fail(r, MODNET_E_HASH, NULL)); }
+    *out = (char *)body;
+    *len = bgot;
+    return mn_end(r, t0, MODNET_OK);
+}
+
+/* ------------------------------------------------------------ the background lane ---- */
+
+typedef struct mn_bg_job {
+    struct mn_bg_job *next;
+    struct mn_bg_job *active_next;   /* the running jobs, which a cancel stops */
+    volatile long cancel;            /* this job's own flag: a job queued after a cancel never sees an earlier one */
+    char name[64];
+    modnet_job_fn run;
+    modnet_job_done_fn done;
+    void *context;
+} mn_bg_job;
+
+static SRWLOCK g_bg_lock = SRWLOCK_INIT;
+static mn_bg_job *g_bg_queue, *g_bg_active;
+static int g_bg_threads, g_bg_running;
+static volatile long g_fg_wanted;
+static volatile LONG g_bg_yields;
+static HANDLE g_bg_idle;                     /* manual-reset, signalled while nothing is queued or running */
+
+int modnet_on_bg_lane(void) { return t_mn_bg; }
+unsigned modnet_bg_yields(void) { return (unsigned)InterlockedCompareExchange(&g_bg_yields, 0, 0); }
+
+void modnet_foreground_want(int delta)
+{
+    if (InterlockedExchangeAdd(&g_fg_wanted, delta) + delta < 0) InterlockedExchange(&g_fg_wanted, 0);
+}
+
+static int mn_foreground_busy(void)
+{
+    return InterlockedCompareExchange(&g_fg_wanted, 0, 0) > 0 || modnet_job_busy(NULL, 0);
+}
+
+/* A background request waits here while the foreground has work: it yields between two transfers. */
+static int mn_bg_gate(const modnet_io *io)
+{
+    int counted = 0;
+    while (mn_foreground_busy()) {
+        if (!counted) { InterlockedIncrement(&g_bg_yields); counted = 1; }
+        if (mn_cancelled(io)) return MODNET_E_CANCELLED;
+        Sleep(20);
+    }
+    /* a cancel that came while it waited holds even when the foreground finished in the same moment */
+    return mn_cancelled(io) ? MODNET_E_CANCELLED : MODNET_OK;
+}
+
+static DWORD WINAPI mn_bg_thread(LPVOID unused)
+{
+    (void)unused;
+    t_mn_bg = 1;
+    for (;;) {
+        mn_bg_job *job;
+        modnet_io io;
+        int result;
+        AcquireSRWLockExclusive(&g_bg_lock);
+        job = g_bg_queue;
+        if (job) { g_bg_queue = job->next; g_bg_running++; job->active_next = g_bg_active; g_bg_active = job; }
+        else {
+            g_bg_threads--;
+            if (!g_bg_threads) SetEvent(g_bg_idle);
+            ReleaseSRWLockExclusive(&g_bg_lock);
+            return 0;
+        }
+        ReleaseSRWLockExclusive(&g_bg_lock);
+        memset(&io, 0, sizeof io);
+        io.cancel = &job->cancel;
+        result = InterlockedCompareExchange(&job->cancel, 0, 0) ? MODNET_E_CANCELLED : job->run(job->context, &io);
+        AcquireSRWLockExclusive(&g_bg_lock);
+        {
+            mn_bg_job **a;
+            for (a = &g_bg_active; *a; a = &(*a)->active_next) if (*a == job) { *a = job->active_next; break; }
+        }
+        ReleaseSRWLockExclusive(&g_bg_lock);
+        if (job->done) job->done(job->context, result);
+        free(job);
+        AcquireSRWLockExclusive(&g_bg_lock);
+        g_bg_running--;
+        ReleaseSRWLockExclusive(&g_bg_lock);
+    }
+}
+
+int modnet_bg_submit(const char *name, modnet_job_fn run, modnet_job_done_fn done, void *context)
+{
+    mn_bg_job *job, **link;
+    HANDLE t = NULL;
+    if (!run || !(job = (mn_bg_job *)calloc(1, sizeof *job))) return 0;
+    strncpy_s(job->name, sizeof job->name, name ? name : "background", _TRUNCATE);
+    job->run = run;
+    job->done = done;
+    job->context = context;
+    AcquireSRWLockExclusive(&g_bg_lock);
+    if (!g_bg_idle && !(g_bg_idle = CreateEventW(NULL, TRUE, TRUE, NULL))) {
+        ReleaseSRWLockExclusive(&g_bg_lock);
+        free(job);
+        return 0;
+    }
+    {
+        int pending = g_bg_running;
+        for (link = &g_bg_queue; *link; link = &(*link)->next) pending++;
+        *link = job;
+        pending++;
+        ResetEvent(g_bg_idle);
+        /* one thread per job, up to the lane's limit; a thread takes the next queued job when it finishes one */
+        if (g_bg_threads < MODNET_BG_LANES && g_bg_threads < pending) {
+            t = CreateThread(NULL, 0, mn_bg_thread, NULL, 0, NULL);
+            if (t) g_bg_threads++;
+        }
+    }
+    if (!t && !g_bg_threads) {
+        /* No lane thread could start and none runs: the job is not queued. */
+        *link = NULL;
+        SetEvent(g_bg_idle);
+        ReleaseSRWLockExclusive(&g_bg_lock);
+        free(job);
+        return 0;
+    }
+    ReleaseSRWLockExclusive(&g_bg_lock);
+    if (t) CloseHandle(t);
+    return 1;
+}
+
+int modnet_bg_busy(void)
+{
+    int n = 0;
+    mn_bg_job *j;
+    AcquireSRWLockShared(&g_bg_lock);
+    n = g_bg_running;
+    for (j = g_bg_queue; j; j = j->next) n++;
+    ReleaseSRWLockShared(&g_bg_lock);
+    return n;
+}
+
+int modnet_bg_wait(unsigned timeout_ms)
+{
+    HANDLE ev;
+    AcquireSRWLockShared(&g_bg_lock);
+    ev = g_bg_idle;
+    ReleaseSRWLockShared(&g_bg_lock);
+    if (!ev) return 1;
+    return WaitForSingleObject(ev, timeout_ms) == WAIT_OBJECT_0;
+}
+
+/* Stop the lane's work as it stands now: each running job is told to stop, and each queued job is answered cancelled
+ * without running. A job submitted after this call runs. */
+void modnet_bg_cancel(void)
+{
+    mn_bg_job *queued, *a, *next;
+    AcquireSRWLockExclusive(&g_bg_lock);
+    for (a = g_bg_active; a; a = a->active_next) InterlockedExchange(&a->cancel, 1);
+    queued = g_bg_queue;
+    g_bg_queue = NULL;   /* answered below; the running jobs keep the lane busy until they return */
+    ReleaseSRWLockExclusive(&g_bg_lock);
+    for (a = queued; a; a = next) {
+        next = a->next;
+        if (a->done) a->done(a->context, MODNET_E_CANCELLED);
+        free(a);
+    }
 }

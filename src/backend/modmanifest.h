@@ -296,6 +296,10 @@ int    sh_modmanifest_current_set_rule(const sh_modmanifest_row *row, const char
 /* Add `row` (its names kept) to the current manifest, or merge its names into the row of the same salt and build.
  * 1 added or merged, -1 invalid or out of memory. The next save writes it (a placed prefab's pinned row). */
 int    sh_modmanifest_current_add_row(const sh_modmanifest_row *row);
+/* Replace the open map's local (unpinned) row of `salt` with `pinned` in place, keeping every other mod's local
+ * row untouched (Workshop Keep the open map on release N). 1 replaced, 0 no local row of `salt`, -1 invalid or out
+ * of memory. */
+int    sh_modmanifest_current_replace_local(const char *salt, const sh_modmanifest_row *pinned);
 /* A copy of the current manifest's rows that turn on a map rule of their mod (sh_modmanifest_row_rules_on). Returns
  * the row count. */
 size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out);

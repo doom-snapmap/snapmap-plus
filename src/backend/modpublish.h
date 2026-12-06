@@ -111,6 +111,10 @@ int  sh_modpublish_copy_allowed(const char *item_id, const char *revision);
 
 /* Main-thread tick, after every native frame. Idle cost: a few reads. */
 void sh_modpublish_poll(void);
+/* Told of each map published with mods from this computer: its local id and the mods its rows name (modworkshop.h
+ * sh_ws_note_published). Main thread. */
+typedef int (*sh_modpublish_published_fn)(const char *local_id, const char *const *salts, size_t n);
+void sh_modpublish_set_published_listener(sh_modpublish_published_fn fn);
 
 /* At backend start: retry queued claims and releases and repair claims whose units the store lost, on the worker;
  * then, once an account is signed in, list the items published from each map a provisional claim protects (paged to

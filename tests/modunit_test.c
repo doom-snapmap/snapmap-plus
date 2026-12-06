@@ -1411,6 +1411,116 @@ static void test_unowned_scripts(const char *top)
     sh_mb_set_stock_ops(NULL);
 }
 
+/* T6: the Workshop's release unit of a mod is the same from the author's folder in mods\ and from the release folder
+ * materialized from it (hard links to the cache, a real mod.json, .build\): one hash names one release anywhere. */
+static void test_release(const char *top)
+{
+    char folder[MAX_PATH * 2], cache[MAX_PATH * 2], dest[MAX_PATH * 2], path[MAX_PATH * 2], *why = NULL, *text;
+    sh_mb_bundle b, out;
+    sh_unit u, again, obj;
+    sh_unit_env env = make_env();
+    src_ctx ctx;
+    size_t i, len = 0, plain = 0;
+    memset(&ctx, 0, sizeof ctx);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\rel_author", top);
+    _snprintf_s(cache, sizeof cache, _TRUNCATE, "%s\\rel_cache", top);
+    _snprintf_s(dest, sizeof dest, _TRUNCATE, "%s\\rel_workshop\\" SALT "\\r-0123456789abcdef", top);
+    add_object(folder, "crate", 200, NULL);
+    add_object(folder, "barrel", 3000, NULL);
+    mt_write(folder, "mod.json",
+             "{\n  \"name\": \"Crates and barrels\",\n  \"description\": \"Props.\",\n  \"author\": \"tester\",\n"
+             "  \"renamed\": { \"entities/old_crate\": \"entities/crate\" },\n"
+             "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\" } },\n"
+             "  \"snapmap-plus\": { \"format\": 2, \"salt\": \"" SALT "\" }\n}\n");
+    if (!build(folder, &b)) return;
+    CHECK(sh_unit_release(&b, folder, &env, &u, &why));
+    if (why) { fprintf(stderr, "release: %s\n", why); free(why); why = NULL; }
+    if (!u.manifest) { sh_mb_free(&b); return; }
+    CHECK(u.kind == SH_UNIT_RELEASE && !strcmp(u.root, SALT));
+    CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"release\",\"name\":\"" SALT "\"}") != NULL);
+    /* the whole mod.json but the block: presentation keys and the author's renames travel */
+    CHECK(strstr(u.manifest, "\"name\":\"Crates and barrels\"") && strstr(u.manifest, "\"description\":\"Props.\"") &&
+          strstr(u.manifest, "\"renamed\":{\"entities/old_crate\":\"entities/crate\"}") && strstr(u.manifest, "\"author\":\"tester\""));
+    CHECK(!strstr(u.manifest, "\"snapmap-plus\"") && !strstr(u.manifest, "\"salt\""));
+    /* every file of the build: more than any one object's unit */
+    for (i = 0; i < b.file_count; i++) if (!b.files[i].stock && !b.files[i].absent) plain++;
+    CHECK(u.files == plain && u.files >= 10);
+    CHECK(unit(&b, folder, "mods/" SALT "/crate", &obj) && obj.files < u.files);
+    sh_unit_free(&obj);
+    /* not a release: refused */
+    memset(&out, 0, sizeof out);
+    CHECK(unit(&b, folder, "mods/" SALT "/crate", &obj));
+    CHECK(!sh_unit_materialize_release(obj.manifest, obj.manifest_len, source_of, &ctx, &g_game, dest, &out, &why) && why);
+    free(why); why = NULL;
+    sh_unit_free(&obj);
+
+    /* the cache: every file by its own path, as content\files would hold it by hash */
+    for (i = 0; i < b.file_count; i++) {
+        unsigned char *bytes;
+        char from[MAX_PATH * 2], *q;
+        size_t n = 0;
+        if (b.files[i].stock || b.files[i].absent) continue;
+        _snprintf_s(from, sizeof from, _TRUNCATE, "%s\\%s", folder, b.files[i].path);
+        for (q = from; *q; q++) if (*q == '/') *q = '\\';
+        bytes = sh_mb_read_file(from, 1u << 26, &n);
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\%s", cache, b.files[i].path);
+        for (q = path; *q; q++) if (*q == '/') *q = '\\';
+        mt_mkdirs_for(path);
+        if (bytes) { FILE *f = NULL; if (!fopen_s(&f, path, "wb") && f) { fwrite(bytes, 1, n, f); fclose(f); } }
+        free(bytes);
+    }
+    ctx.folder = cache;
+    ctx.swap_path = NULL;
+    ctx.swap_file = NULL;
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\rel_workshop\\" SALT, top);
+    mt_mkdirs_for(dest);
+    memset(&out, 0, sizeof out);
+    CHECK(sh_unit_materialize_release(u.manifest, u.manifest_len, source_of, &ctx, &g_game, dest, &out, &why));
+    if (why) { fprintf(stderr, "materialize: %s\n", why); free(why); why = NULL; }
+    CHECK(!strcmp(out.id, SALT) && !out.errors);
+    /* a real mod.json with the release's salt in the block; the carried files are read-only links */
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\mod.json", dest);
+    text = (char *)sh_mb_read_file(path, 1u << 20, &len);
+    CHECK(text && strstr(text, "\"salt\":\"" SALT "\"") && strstr(text, "\"name\":\"Crates and barrels\"") &&
+          strstr(text, "\"renamed\""));
+    free(text);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\entities\\crate.decl", dest);
+    CHECK((GetFileAttributesA(path) & FILE_ATTRIBUTE_READONLY) != 0);
+    {
+        BY_HANDLE_FILE_INFORMATION info;
+        HANDLE h = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        CHECK(h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &info) && info.nNumberOfLinks == 2);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\.build", dest);
+    CHECK(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES);
+    /* T6: the release folder's own build gives the author's release unit */
+    CHECK(sh_unit_release(&out, dest, &env, &again, &why));
+    if (why) { fprintf(stderr, "release again: %s\n", why); free(why); why = NULL; }
+    CHECK(again.manifest && !strcmp(again.hash, u.hash));
+    if (again.manifest && strcmp(again.hash, u.hash))
+        fprintf(stderr, "author:   %s\nworkshop: %s\n", u.manifest, again.manifest);
+    sh_unit_free(&again);
+    /* and its objects' units are the author's: a map placing one serves the same bytes from either folder */
+    {
+        sh_unit a1, a2;
+        CHECK(unit(&b, folder, "mods/" SALT "/barrel", &a1) && unit(&out, dest, "mods/" SALT "/barrel", &a2) &&
+              !strcmp(a1.hash, a2.hash));
+        sh_unit_free(&a1);
+        sh_unit_free(&a2);
+    }
+    /* a folder already there is never written into */
+    {
+        sh_mb_bundle twice;
+        memset(&twice, 0, sizeof twice);
+        CHECK(!sh_unit_materialize_release(u.manifest, u.manifest_len, source_of, &ctx, &g_game, dest, &twice, &why) && why);
+        free(why); why = NULL;
+    }
+    sh_mb_free(&out);
+    sh_unit_free(&u);
+    sh_mb_free(&b);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -1433,6 +1543,7 @@ int main(void)
     test_scripts(top);
     test_mod_share(top);
     test_compose(top);
+    test_release(top);
     test_store(top);
     test_refs_and_view(top);
     mt_remove_tree(top);
