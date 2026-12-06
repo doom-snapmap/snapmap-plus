@@ -29,7 +29,9 @@ type migrationPlan struct {
 	Roots                      []string
 	Doom                       string `json:",omitempty"`
 	Export                     string
-	Deferred                   []string `json:",omitempty"`
+	Scope                      migrationScope `json:",omitempty"`
+	BackupDir                  string         `json:",omitempty"`
+	Deferred                   []string       `json:",omitempty"`
 	Changes                    []migrationChange
 	Empty                      []string
 	Maps, Prefabs              int      `json:",omitempty"`
@@ -75,6 +77,9 @@ func (p *migrationPlan) allows(path string) bool {
 		return false
 	}
 	if p.Export != "" {
+		if under(pre10BackupsDir(p.data), path) {
+			return true
+		}
 		if strings.EqualFold(filepath.Ext(p.Export), ".json") {
 			if samePath(path, companionPath(p.Export, 0)) {
 				return true
@@ -121,6 +126,9 @@ func (p *migrationPlan) allows(path string) bool {
 		}
 	}
 	if samePath(path, filepath.Join(p.data, "config.json")) {
+		return true
+	}
+	if under(pre10BackupsDir(p.data), path) {
 		return true
 	}
 	return false
@@ -393,8 +401,190 @@ func (p *migrationPlan) persist() error {
 	return nil
 }
 
+func (p *migrationPlan) backupDest(path string) string {
+	if p.BackupDir == "" || path == "" {
+		return ""
+	}
+	if under(filepath.Join(p.data, "cache"), path) || under(backupsDir(p.data), path) {
+		return ""
+	}
+	if under(p.data, path) {
+		rel, err := filepath.Rel(p.data, path)
+		if err == nil && filepath.IsLocal(rel) && rel != "." {
+			return filepath.Join(p.BackupDir, rel)
+		}
+	}
+	for _, root := range p.Roots {
+		if samePath(root, p.data) {
+			continue
+		}
+		if under(root, path) {
+			rel, err := filepath.Rel(root, path)
+			if err == nil && filepath.IsLocal(rel) && rel != "." {
+				return filepath.Join(p.BackupDir, "legacy", filepath.Base(root), rel)
+			}
+		}
+	}
+	if p.Doom != "" && under(p.Doom, path) {
+		rel, err := filepath.Rel(p.Doom, path)
+		if err == nil && filepath.IsLocal(rel) && rel != "." {
+			return filepath.Join(p.BackupDir, "doom", rel)
+		}
+	}
+	return filepath.Join(p.BackupDir, "exports", filepath.Base(path))
+}
+
+func (p *migrationPlan) needsBackup() bool {
+	for _, c := range p.Changes {
+		if c.Before == "" || c.Move != "" {
+			continue
+		}
+		if under(filepath.Join(p.data, "cache"), c.Path) || under(backupsDir(p.data), c.Path) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// compactNoopChanges drops any staged entry whose net effect reverted to Before (for example when
+// loose strings were spliced into mod.json and then extracted into editor/strings/*.json), keeping
+// new-<i> files and destinations aligned so inspect() never rejects a Before == After item.
+func (p *migrationPlan) compactNoopChanges() error {
+	hasNoop := false
+	for _, c := range p.Changes {
+		if c.Before == c.After {
+			hasNoop = true
+			break
+		}
+	}
+	if !hasNoop {
+		return nil
+	}
+	kept := make([]migrationChange, 0, len(p.Changes))
+	dests := make(map[string]int, len(p.Changes))
+	for i, c := range p.Changes {
+		src := filepath.Join(p.work, fmt.Sprintf("new-%d", i))
+		if c.Before == c.After {
+			if c.After != "" && c.Move == "" {
+				_ = os.Remove(src)
+			}
+			continue
+		}
+		newIdx := len(kept)
+		if newIdx != i && c.After != "" && c.Move == "" {
+			dst := filepath.Join(p.work, fmt.Sprintf("new-%d", newIdx))
+			if err := os.Rename(src, dst); err != nil {
+				return err
+			}
+		}
+		dests[strings.ToLower(c.Path)] = newIdx
+		kept = append(kept, c)
+	}
+	p.Changes = kept
+	p.destinations = dests
+	return nil
+}
+
+func (p *migrationPlan) prepareBackupDir() error {
+	if p.BackupDir != "" || !p.needsBackup() {
+		return nil
+	}
+	root := pre10BackupsDir(p.data)
+	if !plainPath(root) {
+		return fmt.Errorf("linked backup folder %s", root)
+	}
+	stamp := time.Now().Format("20060102-150405")
+	cand := filepath.Join(root, stamp)
+	for i := 2; ; i++ {
+		if !earlierPathExists(cand) {
+			p.BackupDir = cand
+			return nil
+		}
+		if i > 1000 {
+			return fmt.Errorf("no free pre-1.0 backup folder under %s", root)
+		}
+		cand = filepath.Join(root, fmt.Sprintf("%s-%d", stamp, i))
+	}
+}
+
+func (p *migrationPlan) backupOriginals() error {
+	if p.BackupDir == "" {
+		return nil
+	}
+	if !under(pre10BackupsDir(p.data), p.BackupDir) || !plainPath(p.BackupDir) {
+		return fmt.Errorf("unsafe pre-1.0 backup folder %s", p.BackupDir)
+	}
+	var items []struct {
+		src, dst, before, after string
+	}
+	seenDst := map[string]string{}
+	for _, c := range p.Changes {
+		if c.Before == "" || c.Move != "" {
+			continue
+		}
+		dst := p.backupDest(c.Path)
+		if dst == "" {
+			continue
+		}
+		key := strings.ToLower(dst)
+		if prev, ok := seenDst[key]; ok && !samePath(prev, c.Path) {
+			ext := filepath.Ext(dst)
+			stem := strings.TrimSuffix(dst, ext)
+			for i := 2; ; i++ {
+				alt := fmt.Sprintf("%s-%d%s", stem, i, ext)
+				if _, used := seenDst[strings.ToLower(alt)]; !used {
+					dst = alt
+					key = strings.ToLower(dst)
+					break
+				}
+			}
+		}
+		seenDst[key] = c.Path
+		items = append(items, struct{ src, dst, before, after string }{c.Path, dst, c.Before, c.After})
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	p.progress.step("Backing up pre-1.0 files")
+	for i, it := range items {
+		p.progress.position(i+1, len(items))
+		existing, err := migrationFileHash(it.dst)
+		if err != nil {
+			return err
+		}
+		if existing == it.before {
+			continue
+		}
+		if existing != "" {
+			return fmt.Errorf("pre-1.0 backup %s already holds different content", it.dst)
+		}
+		current, err := migrationFileHash(it.src)
+		if err != nil {
+			return err
+		}
+		if current == it.after {
+			continue
+		}
+		if current != it.before {
+			return fmt.Errorf("%s changed before backup", it.src)
+		}
+		if err := copyMigrationFile(it.src, it.dst, ""); err != nil {
+			return fmt.Errorf("could not back up %s: %w", it.src, err)
+		}
+		got, err := migrationFileHash(it.dst)
+		if err != nil || got != it.before {
+			return fmt.Errorf("could not verify backup of %s", it.src)
+		}
+	}
+	return nil
+}
+
 func (p *migrationPlan) apply() error {
 	if err := p.inspect(true); err != nil {
+		return err
+	}
+	if err := p.backupOriginals(); err != nil {
 		return err
 	}
 	counts := p.counts()
@@ -464,7 +654,11 @@ func (p *migrationPlan) apply() error {
 	if err := p.finish(); err != nil {
 		return err
 	}
-	ui.OK("Migration complete.")
+	if p.BackupDir != "" {
+		ui.OK("Migration complete. Pre-1.0 originals were backed up to %s.", p.BackupDir)
+	} else {
+		ui.OK("Migration complete.")
+	}
 	return nil
 }
 

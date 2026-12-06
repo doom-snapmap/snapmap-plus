@@ -105,10 +105,8 @@ func cmdInstall(f flags) error {
 	ensureUserDataTree()
 
 	rec := &installRecord{}
-	if prior != nil {
-		if samePath(prior.DoomPath, doom) {
-			rec.Files = append(rec.Files, prior.Files...) // files in another DOOM folder are not here
-		}
+	if prior != nil && samePath(prior.DoomPath, doom) {
+		rec.Files = append(rec.Files, prior.Files...) // files and backups in another DOOM folder are not here
 		rec.Backups = append(rec.Backups, prior.Backups...)
 	}
 	if len(legacy) > 0 {
@@ -334,18 +332,20 @@ func cmdUninstall(f flags) error {
 	// back where they were.
 	t := cleanDoomFolder(doom, nil, newOwnership(doom, rec, nil), rec)
 	printDoomTidy(doomTidy{removed: t.removed}, appDataDir())
-	for _, bk := range rec.Backups {
-		target := filepath.Join(doom, bk.Rel)
-		if isRegular(target) {
-			ui.Warn("kept the saved %s at %s because another file is already in its place; copy it over that file if you want the original back", bk.Rel, bk.Backup)
-			continue
+	if samePath(rec.DoomPath, doom) {
+		for _, bk := range rec.Backups {
+			target := filepath.Join(doom, bk.Rel)
+			if isRegular(target) {
+				ui.Warn("kept the saved %s at %s because another file is already in its place; copy it over that file if you want the original back", bk.Rel, bk.Backup)
+				continue
+			}
+			os.MkdirAll(filepath.Dir(target), 0o755)
+			if err := moveFile(bk.Backup, target); err != nil {
+				ui.Warn("couldn't put back %s (%v); it is kept at %s -- copy it into your DOOM folder", bk.Rel, err, bk.Backup)
+				continue
+			}
+			ui.OK("restored %s, which was there before Snapmap+", bk.Rel)
 		}
-		os.MkdirAll(filepath.Dir(target), 0o755)
-		if err := moveFile(bk.Backup, target); err != nil {
-			ui.Warn("couldn't put back %s (%v); it is kept at %s -- copy it into your DOOM folder", bk.Rel, err, bk.Backup)
-			continue
-		}
-		ui.OK("restored %s, which was there before Snapmap+", bk.Rel)
 	}
 	printForeign(t.foreign)
 	// Remove the runtime log and crash trees. Remove overlay and plugin directories only if empty.

@@ -43,10 +43,10 @@ func TestInstallUninstallRoundTrip(t *testing.T) {
 	if err := cmdInstall(flags{yes: true, doom: doom, local: dist}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	// The pre-existing XINPUT1_4.dll is not ours: it is kept in the data folder, never in DOOM.
-	saved := filepath.Join(installerCacheDir(filepath.Join(tmp, "appdata", "snapmap-plus")), "backup", "XINPUT1_4.dll")
+	// The pre-existing XINPUT1_4.dll is not ours: it is kept in backups\installer, never in DOOM.
+	saved := filepath.Join(installerBackupsDir(filepath.Join(tmp, "appdata", "snapmap-plus")), "XINPUT1_4.dll")
 	if readF(t, saved) != "ORIGINAL" || exists(filepath.Join(doom, "XINPUT1_4.dll.snapmap-plus-bak")) {
-		t.Error("expected the pre-existing XINPUT1_4.dll kept in cache, installer, backup")
+		t.Error("expected the pre-existing XINPUT1_4.dll kept in backups\\installer")
 	}
 	if exists(filepath.Join(doom, "platforms")) {
 		t.Error("a file outside the pair was installed")

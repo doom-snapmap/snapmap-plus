@@ -47,8 +47,8 @@ func TestEarlierParticleSourceAndCache(t *testing.T) {
 	if !bytes.Equal(again, got) {
 		t.Fatal("second conversion changed the source")
 	}
-	if exists(filepath.Join(data, "backups")) {
-		t.Fatal("unexpected permanent author backup")
+	if !exists(pre10BackupsDir(data)) {
+		t.Fatal("missing pre-1.0 author backup")
 	}
 	if side, _ := filepath.Glob(filepath.Join(mod, ".build", "before-graphics-*.json")); len(side) > 0 {
 		t.Fatal("unexpected generated manifest duplicate")

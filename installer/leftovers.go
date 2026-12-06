@@ -34,7 +34,6 @@ var earlierFiles = []leftover{
 	{"package-staging", emptyDir, false},
 	{filepath.Join("backups", "earlier-data", "mod-folders"), emptyDir, false},
 	{filepath.Join("backups", "earlier-data"), emptyDir, false},
-	{"backups", emptyDir, false},
 	{"removed-mods", emptyDir, false},
 	{"snaphak_logs", logTree, true},
 	{filepath.Join("snaphak", "logs"), logTree, true},
@@ -150,6 +149,7 @@ func removeLeftovers(doom, data, running string) {
 			}
 		}
 	}
+	removeIfEmpty(backupsDir(data))
 	for name := range rec.Executables {
 		if executableName(name) {
 			images(filepath.Join(data, name))

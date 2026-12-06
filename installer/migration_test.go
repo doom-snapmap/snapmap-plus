@@ -158,8 +158,11 @@ func TestMixedMigrationKeepsVanillaAndCurrentBytesAndTimes(t *testing.T) {
 				t.Fatalf("changed %s: %v", file, err)
 			}
 		}
-		if exists(filepath.Join(r.data, "backups")) || exists(migrationJournal(r.data)) {
+		if exists(migrationJournal(r.data)) {
 			t.Fatal("transaction leftovers")
+		}
+		if !exists(pre10BackupsDir(r.data)) {
+			t.Fatal("missing pre-1.0 backup")
 		}
 		if exists(filepath.Join(r.data, "mods", "my-overrides")) {
 			t.Fatal("activated a disabled loose override")
@@ -252,6 +255,15 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 	}
 	if readF(t, notes) != "these are mine" {
 		t.Fatal("discarded author extras")
+	}
+	// With backups/pre-1.0 present, a later external export can still recover from the backed-up original.
+	pWithBackup := tinyResolver(t, data, nil)
+	if recovered, err := pWithBackup.row(tinyPin("mods/alex.tiny/a")); err != nil || recovered == nil {
+		t.Fatalf("later export should recover from pre-1.0 backup: %s %v", pinJSON(recovered), err)
+	}
+	// Once the pre-1.0 backup is removed, a later export without its exact original is refused.
+	if err = os.RemoveAll(pre10BackupsDir(data)); err != nil {
+		t.Fatal(err)
 	}
 	p := tinyResolver(t, data, nil)
 	out, err := p.row(tinyPin("mods/alex.tiny/a"))

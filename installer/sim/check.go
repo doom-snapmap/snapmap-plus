@@ -172,6 +172,8 @@ func cmdCheck(args []string, w io.Writer) (bool, error) {
 		}
 	}
 	cache := filepath.Join(data, "cache", "installer")
+	instBackups := filepath.Join(data, "backups", "installer")
+	pre10Backups := filepath.Join(data, "backups", "pre-1.0")
 	for _, rel := range listFiles(data) {
 		top := topName(rel)
 		label, isPlayer := playerData[top]
@@ -193,8 +195,18 @@ func cmdCheck(args []string, w io.Writer) (bool, error) {
 				label = unexpected
 				fail("cache\\installer holds %s, which install.json does not record", rel)
 			}
+		case strings.HasPrefix(strings.ToLower(abs), strings.ToLower(instBackups)+`\`):
+			if why, ok := recorded[strings.ToLower(filepath.Clean(abs))]; ok {
+				label = why
+			} else {
+				label = unexpected
+				fail("backups\\installer holds %s, which install.json does not record", rel)
+			}
+		case strings.HasPrefix(strings.ToLower(abs), strings.ToLower(pre10Backups)+`\`):
+			label = "pre-1.0 migration backup"
 		case strings.EqualFold(top, "backups"):
-			fail("the installer created a permanent player backup at %s", rel)
+			label = unexpected
+			fail("backups holds %s outside backups\\installer or backups\\pre-1.0", rel)
 		case isPlayer:
 		default:
 			label = unexpected
@@ -237,8 +249,13 @@ func cmdCheck(args []string, w io.Writer) (bool, error) {
 			}
 			fmt.Fprintln(w)
 		}
-	} else if exists(cache) {
-		fail("uninstall left cache\\installer")
+	} else {
+		if exists(cache) {
+			fail("uninstall left cache\\installer")
+		}
+		if exists(instBackups) {
+			fail("uninstall left backups\\installer")
+		}
 	}
 	for _, rel := range o["keep"] {
 		if !exists(filepath.Join(data, rel)) {

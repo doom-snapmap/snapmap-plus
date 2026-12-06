@@ -75,6 +75,8 @@ func TestCheckFailsOnEveryLeftover(t *testing.T) {
 		{"retired executable", "data", "snapmap-plus-store.exe", "the data folder holds snapmap-plus-store.exe"},
 		{"override-backups", "data", `override-backups\x`, `the data folder holds override-backups\x`},
 		{"unrecorded cache", "data", `cache\installer\snapmap-plus.exe.old`, "which install.json does not record"},
+		{"unrecorded installer backup", "data", `backups\installer\XINPUT1_4.dll`, "which install.json does not record"},
+		{"stray backup", "data", `backups\stray.txt`, `outside backups\installer or backups\pre-1.0`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			doom, data := installedLayout(t)

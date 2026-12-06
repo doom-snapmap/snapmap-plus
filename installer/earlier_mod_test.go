@@ -50,8 +50,8 @@ func TestEarlierModFolder(t *testing.T) {
 	if lua := readF(t, filepath.Join(mod, "scripts/entry.lua")); !strings.Contains(lua, "self:position()") || !strings.Contains(lua, "on.animation()") || !strings.Contains(lua, "play_effect('mods/"+salt+"/door')") {
 		t.Fatal(lua)
 	}
-	if exists(filepath.Join(data, "backups")) {
-		t.Fatal("created a permanent mod backup")
+	if !exists(pre10BackupsDir(data)) {
+		t.Fatal("missing pre-1.0 mod backup")
 	}
 	writeF(t, filepath.Join(mod, "entities", "door.decl"), "author edited after upgrade")
 	if err := convertEarlierData(rig.doom, data); err != nil || readF(t, filepath.Join(mod, "entities", "door.decl")) != "author edited after upgrade" {

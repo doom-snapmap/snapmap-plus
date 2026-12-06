@@ -348,8 +348,19 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 }
 
 func (p *migrationPlan) documents(pins *earlierPins) error {
+	scope := p.Scope.normalized()
+	var dirs []string
+	if scope.Maps {
+		dirs = append(dirs, "maps")
+	}
+	if scope.Rawmaps {
+		dirs = append(dirs, "rawmaps")
+	}
+	if scope.Prefabs {
+		dirs = append(dirs, "prefabs")
+	}
 	for _, home := range p.legacyHomes() {
-		for _, sub := range []string{"maps", "rawmaps", "prefabs"} {
+		for _, sub := range dirs {
 			root := filepath.Join(home, sub)
 			stage := "Maps"
 			if sub == "prefabs" {
@@ -376,11 +387,13 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				return err
 			}
 		}
-		for _, name := range []string{"rawmap.json", "rawmap.zip"} {
-			src := filepath.Join(home, name)
-			if plainPath(src) && isRegular(src) {
-				if err := p.document(src, filepath.Join(p.data, name), "Maps", strings.HasSuffix(name, ".zip"), pins); err != nil {
-					return err
+		if scope.Rawmaps {
+			for _, name := range []string{"rawmap.json", "rawmap.zip"} {
+				src := filepath.Join(home, name)
+				if plainPath(src) && isRegular(src) {
+					if err := p.document(src, filepath.Join(p.data, name), "Maps", strings.HasSuffix(name, ".zip"), pins); err != nil {
+						return err
+					}
 				}
 			}
 		}

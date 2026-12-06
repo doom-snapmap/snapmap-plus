@@ -31,6 +31,7 @@ type earlierBundle struct {
 	staged, salt, built       string
 	folder, id, version, hash string
 	build                     int64
+	rules                     int
 	inZIP, assets, inline     bool
 	upgraded                  bool
 	descriptor, block         []byte
@@ -190,6 +191,7 @@ func (p *earlierPins) inspect(folder string, inZIP bool) (*earlierBundle, error)
 		var info struct {
 			Salt, Build  string
 			Format       int
+			Rules        int
 			Files, Stock []earlierBlob
 			Cause        *string
 		}
@@ -213,7 +215,7 @@ func (p *earlierPins) inspect(folder string, inZIP bool) (*earlierBundle, error)
 			s.Stock = &struct{ SHA256, Source string }{s.SHA256, s.Source}
 			info.Files = append(info.Files, s)
 		}
-		b.id, b.hash, b.block, b.descriptor, b.inline, b.files = info.Salt, info.Build, block, doc, true, info.Files
+		b.id, b.hash, b.block, b.descriptor, b.inline, b.files, b.rules = info.Salt, info.Build, block, doc, true, info.Files, info.Rules
 		for _, f := range b.files {
 			if strings.HasPrefix(f.Path, "assets/") {
 				b.assets = true
@@ -294,7 +296,7 @@ func (p *earlierPins) find() error {
 		}
 	}
 	roots := append([]string{}, p.libraries...)
-	for _, sub := range []string{"mods", "overrides", "cache/content/served", "cache/served", "cache/legacy-builds", "backups/earlier-data/mod-folders"} {
+	for _, sub := range []string{"mods", "overrides", "cache/content/served", "cache/served", "cache/legacy-builds", "backups/pre-1.0", "backups/earlier-data/mod-folders"} {
 		roots = append(roots, filepath.Join(p.data, filepath.FromSlash(sub)))
 	}
 	for _, root := range roots {

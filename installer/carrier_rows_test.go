@@ -29,7 +29,7 @@ func TestRowRootsAndUnitsReadBothShapes(t *testing.T) {
 		{`{"mod":"a1234567","local":true,"names":["door"],"attached":true}`, []string{"door"}, true, map[string]string{}},
 		{`{"mod":"a1234567","local":true,"roots":["map","door"]}`, []string{"door"}, true, map[string]string{}},
 		{`{"mod":"a1234567","local":true,"roots":["door"]}`, []string{"door"}, false, map[string]string{}},
-		{`{"mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `"}`, []string{}, false, map[string]string{"entities/a": a, "map": b}},
+		{`{"mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `"}`, []string{}, false, map[string]string{"entities/a": a, "support": b}},
 		{`{"mod":"a1234567","units":{"entities/a":"` + a + `","map":"` + b + `"}}`, []string{}, false, map[string]string{"entities/a": a, "map": b}},
 		{`{"mod":"a1234567","objects":{}}`, []string{}, false, map[string]string{}},
 	} {
@@ -65,16 +65,17 @@ func TestCurrentRowShape(t *testing.T) {
 		`{"mod":"a1234567","objects":{"entities/a":"` + a + `"},"unavailable":["*"],"size":1}`:           `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `"},"unavailable":["map"]}`,
 		`{"mod":"a1234567","whole":"` + a + `","size":1}`:                                                `{"mod":"a1234567","size":1,"units":{"map":"` + a + `"}}`,
 		`{"mod":"a1234567","units":{"map":"` + a + `"},"unavailable":["asset/x"],"size":1,"choices":{}}`: `{"mod":"a1234567","size":1,"units":{"map":"` + a + `"},"unavailable":["asset/x"],"choices":{}}`,
-		// A legacy whole beside objects, not attached: the map unit, not a map-wide choice.
-		`{"name":"N","mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `","size":1}`: `{"mod":"a1234567","name":"N","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"}}`,
-		// Attached with an object: the choice is said beside the units.
-		`{"mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `","attached":true,"names":["x"],"size":1}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"roots":["map"]}`,
+		// A legacy whole beside objects, not attached: support unit (must not activate uses_map=1).
+		`{"name":"N","mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `","size":1}`: `{"mod":"a1234567","name":"N","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"}}`,
+		// Attached with an object: "map" in units itself turns the default map rule on (no redundant "roots":["map"]).
+		`{"mod":"a1234567","objects":{"entities/a":"` + a + `"},"whole":"` + b + `","attached":true,"names":["x"],"size":1}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"}}`,
 		// Attached and placing nothing: the map root alone says it.
 		`{"mod":"a1234567","whole":"` + b + `","attached":true,"size":1}`: `{"mod":"a1234567","size":1,"units":{"map":"` + b + `"}}`,
 		// Attached, its only placed name unavailable.
 		`{"mod":"a1234567","objects":{},"unavailable":["entities/a"],"attached":true,"size":0}`: `{"mod":"a1234567","size":0,"units":{},"unavailable":["entities/a"],"roots":["map"]}`,
-		// Already current.
-		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"roots":["map"],"labels":{}}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"roots":["map"],"labels":{}}`,
+		// Already current: "map" in units carries uses_map without needing "roots":["map"], while named rules without units stay in "roots".
+		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"roots":["map"],"labels":{}}`:           `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"labels":{}}`,
+		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"roots":["rule/fast"],"labels":{}}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"roots":["rule/fast"],"labels":{}}`,
 	} {
 		row, err := currentRowShape(rowOf(t, in))
 		if err != nil || string(orderedRowJSON(row)) != want {

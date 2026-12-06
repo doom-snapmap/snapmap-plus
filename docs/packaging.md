@@ -56,8 +56,8 @@ both files are written beside their targets under temporary names and checked ag
 swapped in, and a failed swap puts back what it replaced, so the folder never holds one release's backend
 beside another's frontend. It never backs up a file of ours:
 neither XInput name exists in vanilla DOOM, so uninstall restores vanilla by deleting the pair. A file that
-is not ours and is replaced is kept in `%LOCALAPPDATA%\snapmap-plus\cache\installer\backup\`, never in
-DOOM, and uninstall puts it back. The data folder holds `snapmap-plus.exe`,
+is not ours and is replaced is kept in `%LOCALAPPDATA%\snapmap-plus\backups\installer\`, never in
+DOOM, and uninstall puts it back (pre-1.0 migration originals are backed up under `%LOCALAPPDATA%\snapmap-plus\backups\pre-1.0\`). The data folder holds `snapmap-plus.exe`,
 `install.json` (the installer's only record) and the player's data. [installer/README.md](../installer/README.md#layout-contract)
 gives the rule for what is ours, the `install.json` schema and each migration path, and its simulation
 harness (`installer/sim/run.ps1`) checks the contract on every path.

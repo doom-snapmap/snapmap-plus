@@ -29,7 +29,7 @@ type installRecord struct {
 	DoomBuild   string   `json:"doom_build,omitempty"` // build2024 or build2018
 	InstalledAt string   `json:"installed_at"`
 	Files       []string `json:"files"`   // DOOM-relative paths of the pair placed under DoomPath
-	Backups     []backup `json:"backups"` // files that were not ours and were replaced, kept in cache\installer
+	Backups     []backup `json:"backups"` // files that were not ours and were replaced, kept in backups\installer
 	// Executables: the executables this installer placed in the data folder, by file name.
 	Executables map[string]exeEntry `json:"executables,omitempty"`
 	SelfUpdate  *selfUpdateState    `json:"self_update,omitempty"`
@@ -65,9 +65,17 @@ type setAside struct {
 
 func statePath(dir string) string { return filepath.Join(dir, stateName) }
 
-// installerCacheDir is where the installer keeps what must outlive a run but not clutter the data
-// folder: replaced images that were still running, and backups of files that were not ours.
+// installerCacheDir is where the installer keeps transient data that must outlive a run
+// without cluttering the data folder: replaced images that were still running and the
+// active migration journal.
 func installerCacheDir(dir string) string { return filepath.Join(dir, "cache", "installer") }
+
+// backupsDir is the single root for all backups written under %LOCALAPPDATA%\snapmap-plus:
+// backups\installer holds third-party DOOM files replaced by install/update (restored on
+// uninstall) and backups\pre-1.0 holds untouched pre-1.0 player data copied before migration.
+func backupsDir(dir string) string          { return filepath.Join(dir, "backups") }
+func installerBackupsDir(dir string) string { return filepath.Join(backupsDir(dir), "installer") }
+func pre10BackupsDir(dir string) string     { return filepath.Join(backupsDir(dir), "pre-1.0") }
 
 // loadStateAt reads dir's install.json. A missing file is an empty record.
 func loadStateAt(dir string) (*installRecord, error) {
@@ -268,12 +276,15 @@ func sweepSetAside() {
 	tidyInstallerCache()
 }
 
-// tidyInstallerCache removes cache\installer, and cache, when they are empty.
+// tidyInstallerCache removes empty installer cache and installer-backup folders.
+// backups\pre-1.0 is player data and is never removed here.
 func tidyInstallerCache() {
 	dir := appDataDir()
 	if dir == "" {
 		return
 	}
+	pruneEmptyDirs(installerBackupsDir(dir))
+	removeIfEmpty(backupsDir(dir))
 	pruneEmptyDirs(filepath.Join(installerCacheDir(dir), "backup"))
 	removeIfEmpty(installerCacheDir(dir))
 	removeIfEmpty(filepath.Dir(installerCacheDir(dir)))

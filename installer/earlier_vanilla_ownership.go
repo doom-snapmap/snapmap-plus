@@ -21,6 +21,9 @@ type vanillaOwners struct {
 func (o *vanillaOwners) row(r earlierObject) error {
 	id := pinString(r, "id")
 	m := pinString(r, "mod")
+	if m == carrierKey {
+		return nil
+	}
 	if id != "" || r["bundle"] != nil {
 		if !earlierID.MatchString(id) || !pinHash(pinString(r, "bundle")) {
 			return fmt.Errorf("invalid earlier mod identity")
@@ -43,7 +46,9 @@ func (o *vanillaOwners) row(r earlierObject) error {
 		if strings.TrimSpace(s) == "" {
 			return fmt.Errorf("invalid empty selected name")
 		}
-		o.names[strings.ToLower(s)] = true
+		if !isNonObjectRoot(s) {
+			o.names[strings.ToLower(s)] = true
+		}
 	}
 	units, err := rowUnits(r)
 	if err != nil {
@@ -53,8 +58,8 @@ func (o *vanillaOwners) row(r earlierObject) error {
 		if !pinHash(h) {
 			return fmt.Errorf("invalid saved object hash")
 		}
-		// The map root names no placed object.
-		if s != mapRoot {
+		// Support and map-rule roots name no placed object.
+		if !isNonObjectRoot(s) {
 			o.names[strings.ToLower(s)] = true
 		}
 	}

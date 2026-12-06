@@ -48,15 +48,15 @@ func wantDoom(t *testing.T, stage, doom string, extra ...string) {
 }
 
 // dataAllowed are the data folder's entries the contract allows: the installer's two, and the
-// player's data.
+// player's data (including the unified backups folder).
 var dataAllowed = map[string]bool{
 	selfExeAsset: true, stateName: true,
 	"config.json": true, "prefabs": true, "strings": true, "mods": true, "rawmap.json": true, "test-maps": true,
-	"cache": true, "token": true, "pinned.json": true, "overrides": true,
+	"cache": true, "backups": true, "token": true, "pinned.json": true, "overrides": true,
 }
 
 // wantData fails on any data-folder entry outside the contract, and on anything in cache\installer
-// but the recorded backups of files that were not ours.
+// or backups\installer that install.json does not record.
 func wantData(t *testing.T, stage, data string) {
 	t.Helper()
 	entries, _ := os.ReadDir(data)
@@ -71,16 +71,21 @@ func wantData(t *testing.T, stage, data string) {
 			recorded[strings.ToLower(bk.Backup)] = true
 		}
 	}
-	if exists(installerCacheDir(data)) {
-		var left []string
-		filepath.WalkDir(installerCacheDir(data), func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && !recorded[strings.ToLower(path)] {
-				left = append(left, path)
+	for _, check := range []struct{ label, dir string }{
+		{`cache\installer`, installerCacheDir(data)},
+		{`backups\installer`, installerBackupsDir(data)},
+	} {
+		if exists(check.dir) {
+			var left []string
+			filepath.WalkDir(check.dir, func(path string, d fs.DirEntry, err error) error {
+				if err == nil && !d.IsDir() && !recorded[strings.ToLower(path)] {
+					left = append(left, path)
+				}
+				return nil
+			})
+			if len(left) > 0 {
+				t.Errorf("%s: %s holds %v", stage, check.label, left)
 			}
-			return nil
-		})
-		if len(left) > 0 {
-			t.Errorf("%s: cache\\installer holds %v", stage, left)
 		}
 	}
 }
@@ -225,9 +230,9 @@ func TestContractFromBeta20Layout(t *testing.T) {
 	}
 	wantDoom(t, "beta.20 update", r.doom, "XINPUT1_4.dll", currentUIDll, "dinput8.dll.doomforge.rollback")
 	wantData(t, "beta.20 update", filepath.Join(r.data))
-	saved := filepath.Join(installerCacheDir(r.data), "backup", legacyProxy)
+	saved := filepath.Join(installerBackupsDir(r.data), legacyProxy)
 	if readF(t, saved) != "a controller tool's XInput proxy" {
-		t.Fatal("the backup of a file that was not ours was not kept in cache, installer, backup")
+		t.Fatal("the backup of a file that was not ours was not kept in backups\\installer")
 	}
 	rec, err := loadRecord()
 	if err != nil || len(rec.Backups) != 1 || rec.Backups[0].Rel != legacyProxy || rec.Backups[0].Backup != saved {
@@ -245,8 +250,8 @@ func TestContractFromBeta20Layout(t *testing.T) {
 		t.Error("uninstall did not put back the file that was there before Snapmap+")
 	}
 	wantData(t, "uninstall", r.data)
-	if exists(statePath(r.data)) || exists(filepath.Join(r.data, "cache")) {
-		t.Error("uninstall left install.json or the installer cache")
+	if exists(statePath(r.data)) || exists(filepath.Join(r.data, "cache")) || exists(backupsDir(r.data)) {
+		t.Error("uninstall left install.json, the installer cache or empty backups folder")
 	}
 }
 

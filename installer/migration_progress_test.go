@@ -35,7 +35,7 @@ func TestMigrationShowsCurrentWorkAndStopsBeforeConsent(t *testing.T) {
 	if !strings.Contains(screen, fieldLabel("Maps and rawmaps")+"1") ||
 		!strings.Contains(screen, "Skipped Room.json.") ||
 		!strings.Contains(screen, "Missing versions: doors\n") ||
-		!strings.HasSuffix(strings.TrimSpace(screen), "Back up your data before migrating. Continue? [Y/N]") ||
+		!strings.HasSuffix(strings.TrimSpace(screen), "Continue with migration? [Y/N]") ||
 		strings.Contains(screen, "file change") || strings.Contains(screen, p.data) ||
 		strings.Contains(screen, strings.Repeat("a", 64)) || strings.ContainsAny(screen, "\r\x1b") {
 		t.Fatal(screen)

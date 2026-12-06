@@ -52,6 +52,9 @@ embed the Windows resources. Use `build.ps1` for distributable executables.
 snapmap-plus install   [--doom <path>] [--local <dist-dir>] [--release <tag>] [--beta] [--force] [--yes]
 snapmap-plus update    [--doom <path>] [--release <tag>] [--beta] [--no-self] [--force] [--yes]
 snapmap-plus uninstall [--doom <path>] [--yes]
+snapmap-plus migrate   [--mods] [--maps] [--rawmaps] [--prefabs] [--doom <path>] [--yes]
+snapmap-plus migrate   <map or prefab.json|export.zip> [--yes]
+snapmap-plus convert   <map or prefab.json|export.zip> [--yes]
 snapmap-plus changelog [<version>|latest|all]
 snapmap-plus status
 snapmap-plus version
@@ -199,29 +202,29 @@ After any install, update or migration:
   failure puts back every target already replaced, so the folder never holds one
   release's backend beside another's frontend. Leftovers of a stopped install are
   removed by the next one.
-- **No backup of our own files.** Neither XInput name exists in a vanilla DOOM
-  folder, so uninstall restores vanilla by deleting the pair. The only file ever
-  backed up is one that is not ours and that the pair replaces (another tool's
-  `XINPUT1_4.dll`, say). Its backup is kept under the data folder's
-  `cache\installer\backup`, never in DOOM, and uninstall puts it back. A backup an
-  earlier installer kept in DOOM is deleted when it is a copy of our own file, and
-  moved into `cache\installer\backup` and recorded when it is not.
+- **Single backups folder (`backups\`).** Neither XInput name exists in a vanilla DOOM
+  folder, so uninstall restores vanilla by deleting the pair. A third-party file replaced
+  by the pair (another tool's `XINPUT1_4.dll`, say) is kept under `backups\installer`,
+  never in DOOM, and uninstall puts it back (existing `cache\installer\backup` entries in
+  older `install.json` files continue to restore cleanly). Pre-1.0 data migration copies
+  untouched originals into `backups\pre-1.0\<timestamp>\` before overwriting or projecting
+  any file; `uninstall` leaves `backups\pre-1.0` untouched.
 - **The data folder**, `%LOCALAPPDATA%\snapmap-plus`, holds `snapmap-plus.exe`,
   `install.json` and the player's own data (`config.json`,
-  `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, and the
+  `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, `backups`, and the
   `pinned.json` file when present), and the saved GitHub `token` when present.
-  Recognized earlier `overrides` packages become mod folders during install or update.
+  Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
   [Updating earlier maps, prefabs and mods](#updating-earlier-mods-maps-and-prefabs)
   Empty `override-backups`, `package-cache` and `package-staging` folders are
   removed; one that holds files is kept and listed.
 - **Uninstall** removes every file of ours from DOOM, restores any backup from
-  `cache\installer\backup`, removes the runtime log and crash folders, the
+  `backups\installer` (or legacy `cache\installer\backup`), removes the runtime log and crash folders, the
   data folder's installer copy, `install.json` and the saved `token`, and leaves
-  the player's data. An installer copy that is the one running cannot be removed: it
+  the player's data (including `backups\pre-1.0`). An installer copy that is the one running cannot be removed: it
   stays, and `install.json` then records that copy alone. Without an install
   record, `uninstall --doom <path>` cleans that folder by content: it removes the
   files whose bytes show they are Snapmap+'s (the rule above) and nothing else. A
-  backup that cannot be put back stays in `cache\installer\backup`, and the
+  backup that cannot be put back stays in `backups\installer`, and the
   warning names its path.
 - **An unreadable `install.json`** (not valid JSON) is renamed to
   `install.json.unreadable` with a warning, and a new record is started, so the
@@ -243,7 +246,7 @@ carry the version in the DLLs themselves (`SNAPMAP_PLUS_VERSION`, see
   "doom_build": "13954591",
   "installed_at": "2026-10-31T12:00:00Z",
   "files": ["XINPUT1_4.dll", "snapmap-plus\\snapmap-plus-ui-13954591.dll"],
-  "backups": [{"rel": "XINPUT1_4.dll", "backup": "C:\\Users\\me\\AppData\\Local\\snapmap-plus\\cache\\installer\\backup\\XINPUT1_4.dll"}],
+  "backups": [{"rel": "XINPUT1_4.dll", "backup": "C:\\Users\\me\\AppData\\Local\\snapmap-plus\\backups\\installer\\XINPUT1_4.dll"}],
   "executables": {
     "snapmap-plus.exe": {"sha256": "<hex>", "version": "v0.3.0"}
   },

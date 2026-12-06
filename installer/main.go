@@ -20,7 +20,9 @@ Usage:
   snapmap-plus install   [--doom <path>] [--local <dist-dir>] [--release <tag>] [--beta] [--force] [--yes]
   snapmap-plus update    [--doom <path>] [--release <tag>] [--beta] [--no-self] [--force] [--yes]
   snapmap-plus uninstall [--doom <path>] [--yes]
-  snapmap-plus convert <map or prefab.json|export.zip> [--yes]
+  snapmap-plus migrate   [--mods] [--maps] [--rawmaps] [--prefabs] [--doom <path>] [--yes]
+  snapmap-plus migrate   <map or prefab.json|export.zip> [--yes]
+  snapmap-plus convert   <map or prefab.json|export.zip> [--yes]
   snapmap-plus changelog [<version>|latest|all]
   snapmap-plus status
   snapmap-plus version
@@ -36,6 +38,10 @@ Options:
   --release <tag>     Install that release version, older ones included.
   --beta              Install the newest release, beta or stable (without it, the newest stable).
   --no-self           With "update": don't also update snapmap-plus.exe itself (overlay only).
+  --mods              With "migrate": migrate only mods, overrides, strings and settings.
+  --maps              With "migrate": migrate only maps/ and DOOM native save slots.
+  --rawmaps           With "migrate": migrate only rawmaps/, rawmap.json and rawmap.zip.
+  --prefabs           With "migrate": migrate only prefabs/.
   --force             Let this snapmap-plus.exe replace a newer copy kept in %LOCALAPPDATA%\snapmap-plus.
   --token <token>     A GitHub access token for this command only (set-token saves one).
   --yes, -y           Skip the "are you sure?" confirmation (for scripts / automation).
@@ -120,6 +126,8 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		err = cmdUpdate(f)
 	case "uninstall":
 		return cmdUninstall(f)
+	case "migrate":
+		return cmdMigrate(f, args)
 	case "convert":
 		files := []string{}
 		for _, a := range args {
@@ -167,6 +175,10 @@ type flags struct {
 	yes     bool
 	noSelf  bool // with `update`: skip refreshing snapmap-plus.exe itself
 	force   bool // replace a newer stable copy of snapmap-plus.exe with this older one
+	mods    bool // with `migrate`: migrate mods, overrides, strings and settings
+	maps    bool // with `migrate`: migrate maps/ and DOOM save slots
+	rawmaps bool // with `migrate`: migrate rawmaps/, rawmap.json and rawmap.zip
+	prefabs bool // with `migrate`: migrate prefabs/
 }
 
 // parseFlags is a tiny "--key value" parser (the tool's option surface is small + fixed).
@@ -195,6 +207,14 @@ func parseFlags(a []string) flags {
 			f.noSelf = true
 		case "--force":
 			f.force = true
+		case "--mods":
+			f.mods = true
+		case "--maps":
+			f.maps = true
+		case "--rawmaps":
+			f.rawmaps = true
+		case "--prefabs":
+			f.prefabs = true
 		case "--yes", "-y":
 			f.yes = true
 		case "--token":

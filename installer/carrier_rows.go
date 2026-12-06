@@ -6,18 +6,30 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // The "snapmap-plus" member a map or prefab carries. The product reads and writes format 3 only, whose rows name
-// units by root: an object or asset root, or mapRoot for what a mod gives every map that uses it. The installer
-// brings a file of format 1 (releases), of format 2 (unreleased builds) or with a prefab's "snapmapPlus" block to
-// format 3; a format 2 member is earlier by its format alone, whatever its rows say.
+// units by root: an object or asset root, supportRoot for what travels with placed objects, mapRoot for the
+// default map rule, or rule/<id> for a named map rule. The installer brings a file of format 1 (releases), of
+// format 2 (unreleased builds) or with a prefab's "snapmapPlus" block to format 3; a format 2 member is earlier
+// by its format alone, whatever its rows say.
 const (
 	carrierKey        = "snapmap-plus"
 	carrierKeyEarlier = "snapmapPlus" // a prefab's block before format 3, read only
 	carrierFormat     = 3
 	mapRoot           = "map"
+	supportRoot       = "support"
+	ruleRootPrefix    = "rule/"
 )
+
+func isRuleRoot(root string) bool {
+	return root == mapRoot || strings.HasPrefix(root, ruleRootPrefix)
+}
+
+func isNonObjectRoot(root string) bool {
+	return isRuleRoot(root) || root == supportRoot
+}
 
 func currentCarrierFormat(format int) bool { return format == 2 || format == carrierFormat }
 
@@ -86,19 +98,28 @@ func rowUnits(row earlierObject) (map[string]string, error) {
 		if json.Unmarshal(raw, &h) != nil {
 			return nil, fmt.Errorf("invalid saved whole-mod unit")
 		}
-		if units[mapRoot] == "" {
-			units[mapRoot] = h
+		// A legacy "whole" beside placed objects without "attached":true carried shared support content
+		// without opting into the map rule; mapping it to "map" would activate uses_map=1 in the backend.
+		attached := false
+		if ar := row["attached"]; ar != nil {
+			_ = json.Unmarshal(ar, &attached)
+		}
+		target := mapRoot
+		if len(units) > 0 && !attached {
+			target = supportRoot
+		}
+		if units[target] == "" {
+			units[target] = h
 		}
 	}
 	return units, nil
 }
 
-// The row in the format 3 shape. A local row lists its placed names in "roots", "map" first when the map uses the
-// mod map-wide (format 2 said "names" and "attached"). A pinned row names its units by root in "units" (format 2
-// said "objects", and "whole" for the unit read as the map root's), with "map" for the whole mod's "*" in
-// "unavailable"; it says "roots":["map"] only when the map uses the mod map-wide and the row also has another
-// root, since a pin gives every row of a mod its map unit when that is not empty. A legacy "whole" without
-// "attached" is the map unit, not that choice.
+// The row in the format 3 shape. A local row lists its placed names and rules in "roots", "map" first when the map
+// uses the default map rule (format 2 said "names" and "attached"). A pinned row names its units by root in "units"
+// (format 2 said "objects", and "whole" for the shared/map unit), with "map" for the whole mod's "*" in
+// "unavailable". Under Support vs. Map Rules, "map" or "rule/<id>" in "units" turns that rule on; "roots" lists
+// only rules turned on without a unit of their own (matching modmanifest.c).
 func currentRowShape(row earlierObject) (earlierObject, error) {
 	names, usesMap, err := rowRoots(row)
 	if err != nil {
@@ -147,16 +168,27 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 		}
 		places := false
 		for root := range units {
-			places = places || root != mapRoot
+			places = places || !isNonObjectRoot(root)
 		}
 		for _, s := range missing {
-			places = places || s != mapRoot
+			places = places || !isNonObjectRoot(s)
+		}
+		var extraRules []string
+		for _, s := range names {
+			if strings.HasPrefix(s, ruleRootPrefix) && units[s] == "" && !slices.Contains(extraRules, s) {
+				extraRules = append(extraRules, s)
+			}
 		}
 		delete(row, "names")
 		delete(row, "attached")
 		delete(row, "roots")
-		if usesMap && places {
-			row["roots"] = pinJSON([]string{mapRoot})
+		var outRoots []string
+		if usesMap && units[mapRoot] == "" && (places || len(extraRules) > 0) {
+			outRoots = append(outRoots, mapRoot)
+		}
+		outRoots = append(outRoots, extraRules...)
+		if len(outRoots) > 0 {
+			row["roots"] = pinJSON(outRoots)
 		}
 	}
 	return row, nil

@@ -11,7 +11,7 @@ import (
 
 // The DOOM folder contract: after any install or update the folder holds exactly the detected build's
 // pair and nothing else of ours. The only file ever backed up is one that is not ours and that the
-// pair replaces; it is kept in the data folder's cache\installer\backup, never in DOOM.
+// pair replaces; it is kept in the data folder's backups\installer, never in DOOM.
 
 // legacyProxy and legacyUIDll are the 2018 build's pair (v0.2.1-beta.19).
 const (
@@ -353,14 +353,14 @@ func hasBackupFor(rec *installRecord, rel string) bool {
 	return false
 }
 
-// keepBackup moves a file that is not ours into cache\installer\backup\<rel> (a free name when one is
+// keepBackup moves a file that is not ours into backups\installer\<rel> (a free name when one is
 // already there) and returns where it went.
 func keepBackup(src, rel string) (string, error) {
 	dir := appDataDir()
 	if dir == "" {
 		return "", fmt.Errorf("the LOCALAPPDATA environment variable is not set")
 	}
-	base := filepath.Join(installerCacheDir(dir), "backup", rel)
+	base := filepath.Join(installerBackupsDir(dir), rel)
 	dst := base
 	for i := 2; ; i++ {
 		if _, err := os.Lstat(dst); os.IsNotExist(err) {
@@ -408,7 +408,7 @@ func printDoomTidy(t doomTidy, dataDir string) {
 	}
 	list.Close()
 	if len(t.moved) > 0 {
-		moved := ui.List("Other programs' files Snapmap+ had replaced, moved to " + filepath.Join(installerCacheDir(dataDir), "backup") + " (uninstall puts them back)")
+		moved := ui.List("Other programs' files Snapmap+ had replaced, moved to " + installerBackupsDir(dataDir) + " (uninstall puts them back)")
 		for _, rel := range t.moved {
 			moved.Add(rel)
 		}

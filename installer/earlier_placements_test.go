@@ -86,7 +86,7 @@ func TestUnembeddedEarlierPlacedEntity(t *testing.T) {
 		}
 		var objects map[string]string
 		r := b.Mods[0]
-		if err := json.Unmarshal(r["units"], &objects); err != nil || !pinHash(objects["entities/"+leaf]) || len(objects) > 2 || len(objects) == 2 && !pinHash(objects["map"]) || pinString(r, "mod") != earlierSalt(id) || r["unavailable"] != nil || b.Format != 3 {
+		if err := json.Unmarshal(r["units"], &objects); err != nil || !pinHash(objects["entities/"+leaf]) || len(objects) > 2 || len(objects) == 2 && !pinHash(objects["support"]) || pinString(r, "mod") != earlierSalt(id) || r["unavailable"] != nil || b.Format != 3 {
 			t.Fatalf("unexpected pin: %s", pinJSON(r))
 		}
 		if !strings.Contains(text, "\"inherit\":\"mods/"+earlierSalt(id)+"/"+leaf+"\"") || !strings.Contains(text, "\"displayName\":\"boss\"") {

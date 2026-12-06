@@ -13,13 +13,66 @@ import (
 	"strings"
 )
 
+type migrationScope struct {
+	Mods    bool `json:"mods,omitempty"`
+	Maps    bool `json:"maps,omitempty"`
+	Rawmaps bool `json:"rawmaps,omitempty"`
+	Prefabs bool `json:"prefabs,omitempty"`
+}
+
+func (s migrationScope) normalized() migrationScope {
+	if !s.Mods && !s.Maps && !s.Rawmaps && !s.Prefabs {
+		return migrationScope{Mods: true, Maps: true, Rawmaps: true, Prefabs: true}
+	}
+	return s
+}
+
+func (s migrationScope) all() bool {
+	return s.Mods && s.Maps && s.Rawmaps && s.Prefabs
+}
+
+func (s migrationScope) anyDocuments() bool {
+	return s.Maps || s.Rawmaps || s.Prefabs
+}
+
+func (s migrationScope) label() string {
+	s = s.normalized()
+	if s.all() {
+		return "mods, maps, rawmaps and prefabs"
+	}
+	var parts []string
+	if s.Mods {
+		parts = append(parts, "mods")
+	}
+	if s.Maps {
+		parts = append(parts, "maps")
+	}
+	if s.Rawmaps {
+		parts = append(parts, "rawmaps")
+	}
+	if s.Prefabs {
+		parts = append(parts, "prefabs")
+	}
+	return joinAnd(parts)
+}
+
 func preparePlayerMigration(doom, data, explicit string) (*migrationPlan, func(), error) {
+	return preparePlayerMigrationWithScope(doom, data, explicit, migrationScope{})
+}
+
+func preparePlayerMigrationWithScope(doom, data, explicit string, scope migrationScope) (*migrationPlan, func(), error) {
 	ui.Section("Checking earlier content")
+	if explicit == "" {
+		scope = scope.normalized()
+		if !scope.all() {
+			ui.Field("Scope", scope.label())
+		}
+	}
 	progress := startMigrationProgress()
 	defer progress.stop()
 	held := map[string]bool{}
 	for {
-		p, cleanup, err := planPlayerMigration(doom, data, explicit, held, progress)
+		p, cleanup, err := planPlayerMigration(doom, data, explicit, scope, held, progress)
 		if err != nil {
 			return p, cleanup, err
 		}
@@ -41,11 +94,16 @@ func preparePlayerMigration(doom, data, explicit string) (*migrationPlan, func()
 	}
 }
 
-func planPlayerMigration(doom, data, explicit string, held map[string]bool, progress *migrationProgress) (*migrationPlan, func(), error) {
+func planPlayerMigration(doom, data, explicit string, scope migrationScope, held map[string]bool, progress *migrationProgress) (*migrationPlan, func(), error) {
 	if data == "" || !plainPath(data) {
 		return nil, func() {}, fmt.Errorf("unavailable Snapmap+ data directory")
 	}
-	p := &migrationPlan{Doom: doom, progress: progress, data: data, destinations: map[string]int{}, held: held, needed: map[string]bool{}, converting: map[string]bool{}}
+	if explicit == "" {
+		scope = scope.normalized()
+	} else {
+		scope = migrationScope{}
+	}
+	p := &migrationPlan{Doom: doom, Scope: scope, progress: progress, data: data, destinations: map[string]int{}, held: held, needed: map[string]bool{}, converting: map[string]bool{}}
 	for _, home := range p.legacyHomes() {
 		p.Roots = append(p.Roots, home)
 	}
@@ -71,7 +129,7 @@ func planPlayerMigration(doom, data, explicit string, held map[string]bool, prog
 			return nil, func() {}, fmt.Errorf("could not read the previous migration: %w", err)
 		}
 		var existing migrationPlan
-		if json.Unmarshal(body, &existing) != nil || !slices.Equal(existing.Roots, p.Roots) || existing.Export != p.Export {
+		if json.Unmarshal(body, &existing) != nil || !slices.Equal(existing.Roots, p.Roots) || existing.Export != p.Export || existing.Scope != p.Scope {
 			return nil, func() {}, fmt.Errorf("another migration is pending; run its original command to finish")
 		}
 		existing.data, existing.work = data, pending
@@ -123,27 +181,35 @@ func planPlayerMigration(doom, data, explicit string, held map[string]bool, prog
 			}
 		}
 	} else {
-		if err = p.preferences(); err == nil {
-			err = p.mods()
+		if scope.Mods {
+			if err = p.preferences(); err == nil {
+				err = p.mods()
+			}
+			if err == nil {
+				err = p.pins.placements.save()
+			}
 		}
-		if err == nil {
-			err = p.pins.placements.save()
-		}
-		if err == nil {
+		if err == nil && scope.anyDocuments() {
 			progress.step("Checking maps, rawmaps and prefabs")
 			err = p.documents(pins)
 		}
-		if err == nil && doom != "" {
+		if err == nil && scope.Maps && doom != "" {
 			progress.step("Checking DOOM save slots")
 			err = p.native(pins)
 		}
 	}
-	if err == nil && explicit == "" {
+	if err == nil && explicit == "" && scope.all() {
 		progress.step("Checking earlier mod builds")
 		err = p.retireBuildHistory()
 	}
 	if err == nil && earlierPathExists(pins.output) {
 		err = p.transferTree(pins.output, data, "Mods", false)
+	}
+	if err == nil {
+		err = p.compactNoopChanges()
+	}
+	if err == nil {
+		err = p.prepareBackupDir()
 	}
 	if err != nil {
 		cleanup()
@@ -252,10 +318,19 @@ func (p *migrationPlan) consent(yes bool) bool {
 		ui.field("Make vanilla", strings.Join(p.VanillaMaps, "\n"), ansiYellow)
 		ui.Note("Earlier mod files are missing. These maps will lose their mod content and keep their stock content.")
 	}
-	if yes {
-		ui.Note("Back up your data before migrating.")
+	if p.BackupDir != "" {
+		ui.PathField("Pre-1.0 backup", p.BackupDir)
 	}
-	return confirm(yes, "Back up your data before migrating. Continue?")
+	if yes {
+		if p.BackupDir != "" {
+			ui.Note("Untouched pre-1.0 files will be backed up to %s before anything changes.", p.BackupDir)
+		}
+	}
+	prompt := "Continue with migration?"
+	if p.BackupDir != "" {
+		prompt = fmt.Sprintf("Untouched pre-1.0 files will be backed up to\n  %s\nbefore anything changes. Continue?", p.BackupDir)
+	}
+	return confirm(yes, prompt)
 }
 
 func (p *migrationPlan) commit() error {
@@ -299,6 +374,65 @@ func convertWithConsent(data, file string, yes bool) error {
 		return nil
 	}
 	if !plan.consent(yes) {
+		ui.Skip("Migration cancelled.")
+		return nil
+	}
+	return plan.commit()
+}
+
+// cmdMigrate runs pre-1.0 data migration directly, for players already on 1.0 or wanting to
+// migrate one category (--mods, --maps, --rawmaps, --prefabs) or one file in isolation.
+func cmdMigrate(f flags, args []string) error {
+	var files []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--doom", "--local", "--release", "--token":
+			i++
+		case "--mods", "--maps", "--rawmaps", "--prefabs", "--yes", "-y", "--no-self", "--force", "--beta", "--plain":
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				return fmt.Errorf("unknown migrate option %q (use --mods, --maps, --rawmaps, --prefabs, --doom or --yes)", args[i])
+			}
+			files = append(files, args[i])
+		}
+	}
+	scope := migrationScope{Mods: f.mods, Maps: f.maps, Rawmaps: f.rawmaps, Prefabs: f.prefabs}
+	if len(files) > 1 {
+		return fmt.Errorf("choose at most one map, prefab or export file to migrate")
+	}
+	if len(files) == 1 {
+		if scope.Mods || scope.Maps || scope.Rawmaps || scope.Prefabs {
+			return fmt.Errorf("cannot combine a file path with --mods, --maps, --rawmaps or --prefabs")
+		}
+		if checkDoomRunning() {
+			return fmt.Errorf("DOOM is running -- close it and run this again")
+		}
+		return convertWithConsent(appDataDir(), files[0], f.yes)
+	}
+	if checkDoomRunning() {
+		return fmt.Errorf("DOOM is running -- close it and run this again (Snapmap+'s data can't be migrated while the game has it open)")
+	}
+	data := appDataDir()
+	if data == "" {
+		return fmt.Errorf("couldn't find your local app-data folder (the LOCALAPPDATA environment variable is not set)")
+	}
+	doom := f.doom
+	if doom == "" {
+		if rec, err := loadRecord(); err == nil && rec.DoomPath != "" {
+			doom = rec.DoomPath
+		} else if found, err := resolveDoom(""); err == nil {
+			doom = found
+		}
+	}
+	plan, done, err := preparePlayerMigrationWithScope(doom, data, "", scope)
+	defer done()
+	if err != nil {
+		return err
+	}
+	if !plan.ready() {
+		return nil
+	}
+	if !plan.consent(f.yes) {
 		ui.Skip("Migration cancelled.")
 		return nil
 	}

@@ -131,15 +131,15 @@ func TestEarlierPinExactObjectAndMapUnit(t *testing.T) {
 	if u := units(row); len(u) != 1 || u["entities/a"] == "" || row["unavailable"] != nil || row["roots"] != nil || string(row["size"]) != "17" || row["choices"] == nil {
 		t.Fatalf("wrong object row: %s", pinJSON(row))
 	}
-	// A row used in the map ("attached") carries the map unit even when it is empty, and says the choice in "roots"
-	// since it also places an object.
+	// A row used in the map ("attached") carries the map unit even when it is empty; "map" in units itself
+	// marks uses_map=1 so no redundant "roots":["map"] is written.
 	req := tinyPin("mods/alex.tiny/a")
 	req["attached"] = pinJSON(true)
 	row, e = p.row(req)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if u := units(row); len(u) != 2 || u["entities/a"] == "" || u["map"] == "" || string(row["roots"]) != `["map"]` || string(row["size"]) != "17" {
+	if u := units(row); len(u) != 2 || u["entities/a"] == "" || u["map"] == "" || row["roots"] != nil || string(row["size"]) != "17" {
 		t.Fatalf("wrong attached row: %s", pinJSON(row))
 	}
 	// A name the build does not have is unavailable; nothing stands in for it.
@@ -159,12 +159,12 @@ func TestEarlierPinExactObjectAndMapUnit(t *testing.T) {
 	if u := units(row); len(u) != 0 || string(row["unavailable"]) != `["mods/`+earlierSalt("alex.tiny")+`/absent"]` || string(row["size"]) != "0" {
 		t.Fatalf("wrong row of only an unavailable name: %s", pinJSON(row))
 	}
-	// A row that names nothing still carries the map unit, so it names something.
+	// A row that names nothing carries the support unit when the mod has no rule-scope map unit, so it names something without activating map rules.
 	row, e = p.row(tinyPin())
 	if e != nil {
 		t.Fatal(e)
 	}
-	if u := units(row); len(u) != 1 || u["map"] == "" || row["unavailable"] != nil || row["roots"] != nil {
+	if u := units(row); len(u) != 1 || u["support"] == "" || row["unavailable"] != nil || row["roots"] != nil {
 		t.Fatalf("wrong row of no names: %s", pinJSON(row))
 	}
 	// Attached with no names: the map root alone, no "roots".

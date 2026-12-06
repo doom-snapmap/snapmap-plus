@@ -86,8 +86,8 @@ func TestEarlierFolderOnLongProfilePath(t *testing.T) {
 		if err := convertEarlierData(rig.doom, data); err != nil {
 			t.Fatalf("conversion %d: %v", pass, err)
 		}
-		if exists(filepath.Join(data, "backups")) || !isRegular(filepath.Join(source, "mod.json")) {
-			t.Fatal("missing converted folder or unexpected backup")
+		if !exists(pre10BackupsDir(data)) || !isRegular(filepath.Join(source, "mod.json")) {
+			t.Fatal("missing converted folder or pre-1.0 backup")
 		}
 		if got, _ := earlierTreeHash(source); got == want {
 			t.Fatal("earlier folder not converted")
@@ -185,8 +185,8 @@ func TestEarlierExport(t *testing.T) {
 	if err := runCommand("convert", []string{file}, false); err != nil || readF(t, file) != before {
 		t.Fatalf("retry: %v", err)
 	}
-	if exists(filepath.Join(appDataDir(), "backups")) {
-		t.Fatal("created a permanent content backup")
+	if !exists(pre10BackupsDir(appDataDir())) {
+		t.Fatal("missing pre-1.0 backup for converted export")
 	}
 }
 
@@ -280,7 +280,7 @@ func TestFormat2MemberBecomesFormat3(t *testing.T) {
 	b, c := strings.Repeat("b", 64), strings.Repeat("c", 64)
 	for src, want := range map[string]string{
 		`{"snapmap-plus":{"format":2,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}}}`:                                                                                                                           `{"snapmap-plus":{"format":3,"mods":[],"settings":{"bounds":"1;32671","render":"4;0"}}}`,
-		`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},{"mod":"b1234567","name":"B","objects":{"entities/b":"` + b + `"},"whole":"` + c + `","size":1}]}}`: `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["map","door"]},{"mod":"b1234567","name":"B","size":1,"units":{"entities/b":"` + b + `","map":"` + c + `"}}]}}`,
+		`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"names":["door"],"attached":true,"size":0},{"mod":"b1234567","name":"B","objects":{"entities/b":"` + b + `"},"whole":"` + c + `","size":1}]}}`: `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["map","door"]},{"mod":"b1234567","name":"B","size":1,"units":{"entities/b":"` + b + `","support":"` + c + `"}}]}}`,
 		`{"snapmap-plus":{"format":2,"mods":[{"mod":"a1234567","local":true,"roots":["door"],"size":0}]}}`:                                                                                                                 `{"snapmap-plus":{"format":3,"mods":[{"mod":"a1234567","size":0,"local":true,"roots":["door"]}]}}`,
 	} {
 		if !documentEvidence([]byte(src), nil) {
@@ -323,7 +323,7 @@ func TestEarlierSettingRewritesFormat2Rows(t *testing.T) {
 	if string(local["roots"]) != `["map","door"]` || local["names"] != nil || local["attached"] != nil {
 		t.Fatalf("local row %s", pinJSON(local))
 	}
-	if string(pinned["units"]) != `{"entities/b":"`+h+`","map":"`+h[:63]+`c"}` || string(pinned["unavailable"]) != `["map","asset/x"]` || pinned["objects"] != nil || pinned["whole"] != nil {
+	if string(pinned["units"]) != `{"entities/b":"`+h+`","support":"`+h[:63]+`c"}` || string(pinned["unavailable"]) != `["map","asset/x"]` || pinned["objects"] != nil || pinned["whole"] != nil {
 		t.Fatalf("pinned row %s", pinJSON(pinned))
 	}
 }

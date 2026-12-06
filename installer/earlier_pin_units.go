@@ -366,6 +366,10 @@ func (p *earlierPins) checkRows(rows []earlierObject) error {
 	return nil
 }
 
+// Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
+// number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
+const modBuildRules = 22
+
 func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	id, candidates, err := p.candidatesForRow(row)
 	if err != nil {
@@ -391,7 +395,7 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 				continue
 			}
 			b.staged, b.salt = work, salt
-			if b.inline && !b.assets && !b.upgraded {
+			if b.inline && !b.assets && !b.upgraded && b.rules == modBuildRules {
 				b.built = b.hash
 			}
 		}
@@ -514,12 +518,13 @@ func copyEarlierPinTree(src, dst string) error {
 	})
 }
 
-// Pin a built mod's units for the names a map places, the way the product pins a row: the unit of each name's object
-// or asset root, then the mod's map unit when the row uses the map root, when the mod gives every map something, or
-// when the row would otherwise name nothing. A name no unit has is recorded as unavailable.
+// Pin a built mod's units for the names a map places, matching modpin.c: each placed object/rule root,
+// the mod's support unit (always requested; included when non-empty or when nothing else is selected),
+// and the default map rule unit only when the row opted into it (usesMap) or is a legacy whole-mod row
+// placing no individual objects and no named rules. A name no unit has is recorded as unavailable.
 func (p *earlierPins) slice(work, salt, display string, names []string, usesMap bool, expected string) (earlierObject, error) {
 	var roots []string
-	seen := map[string]bool{mapRoot: true}
+	seen := map[string]bool{mapRoot: true, supportRoot: true}
 	for _, name := range names {
 		if name == mapRoot {
 			usesMap = true
@@ -534,7 +539,13 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 		seen[name] = true
 		roots = append(roots, name)
 	}
-	if err := os.WriteFile(filepath.Join(work, "roots.txt"), []byte(strings.Join(append(slices.Clone(roots), mapRoot), "\n")), 0600); err != nil {
+	wholeMod := !usesMap && len(roots) == 0
+	wantMap := usesMap || wholeMod
+	request := append(slices.Clone(roots), supportRoot)
+	if wantMap {
+		request = append(request, mapRoot)
+	}
+	if err := os.WriteFile(filepath.Join(work, "roots.txt"), []byte(strings.Join(request, "\n")), 0600); err != nil {
 		return nil, err
 	}
 	args := []string{"mod=mod", "out=out", "names=@lines"}
@@ -564,13 +575,23 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 	if !built {
 		return nil, fmt.Errorf("the earlier build could not be verified and sliced: %s", strings.TrimSpace(output))
 	}
-	shared, ok := found[mapRoot]
-	if !ok || shared.root != mapRoot {
-		// Every build has a map unit, empty or not: without it the tool did not finish.
+	support, ok := found[supportRoot]
+	if !ok || support.root != supportRoot {
+		// Every build has a support unit, empty or not: without it the tool did not finish.
 		if runErr == nil {
-			runErr = fmt.Errorf("no map unit")
+			runErr = fmt.Errorf("no support unit")
 		}
-		return nil, fmt.Errorf("the earlier build cannot supply what it gives every map: %s (%w)", strings.TrimSpace(output), runErr)
+		return nil, fmt.Errorf("the earlier build cannot supply its support unit: %s (%w)", strings.TrimSpace(output), runErr)
+	}
+	var mapUnit madeUnit
+	if wantMap {
+		mapUnit, ok = found[mapRoot]
+		if !ok || mapUnit.root != mapRoot {
+			if runErr == nil {
+				runErr = fmt.Errorf("no map unit")
+			}
+			return nil, fmt.Errorf("the earlier build cannot supply its map rule unit: %s (%w)", strings.TrimSpace(output), runErr)
+		}
 	}
 	var selected []madeUnit
 	unavailable := []string{}
@@ -581,8 +602,11 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			unavailable = append(unavailable, name)
 		}
 	}
-	if usesMap || !shared.empty || len(selected) == 0 && len(unavailable) == 0 {
-		selected = append(selected, shared)
+	if wantMap && (usesMap || !mapUnit.empty) {
+		selected = append(selected, mapUnit)
+	}
+	if !support.empty || (len(selected) == 0 && len(unavailable) == 0) {
+		selected = append(selected, support)
 	}
 	row := earlierObject{"mod": pinJSON(salt), "name": pinJSON(display)}
 	units := map[string]string{}
@@ -633,8 +657,8 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 	if len(unavailable) > 0 {
 		row["unavailable"] = pinJSON(unavailable)
 	}
-	// The map unit alone does not say the map chose the mod map-wide; a row that also places something says so.
-	if usesMap && len(roots) > 0 {
+	// Under Support vs. Map Rules, "map" in "units" itself turns the default map rule on (modmanifest.c:169).
+	if usesMap && units[mapRoot] == "" && len(roots) > 0 {
 		row["roots"] = pinJSON([]string{mapRoot})
 	}
 	return row, nil
