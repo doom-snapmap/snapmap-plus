@@ -90,13 +90,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install the drafter's dependencies
-        run: python3 -m pip install --require-hashes -r tools/requirements.txt
-
       - name: Draft the entry
         env:
           # Step-level, not job-level: no other step in this job sees the key.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VERSION: ${{ steps.base.outputs.version }}
           BASE: ${{ steps.base.outputs.base }}
         run: |

@@ -3,16 +3,23 @@
 Use --dry-run to print a local preview without writing files. A separate workflow
 job opens the pull request. validate() enforces content and length
 limits before rendering; contributor-controlled text must not introduce Markdown
-structure. Import optional API dependencies inside draft() so offline tests work."""
+structure. Uses the Python standard library only so offline tests and CI need no
+third-party packages."""
 
 import argparse
 import dataclasses
 import datetime
+import json
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
-MODEL = "claude-opus-5"
+MODEL = "gemini-4-neon"
+API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+API_TIMEOUT_SECONDS = 180
 MAX_TOKENS = 16000
 MAX_BODY_CHARS = 800       # one commit body; git permits megabyte messages
 MAX_PROMPT_CHARS = 240000  # the assembled prompt; a release of 150 commits fits
@@ -109,8 +116,7 @@ Grounding -- this is what makes the entry TRUE rather than merely plausible:
 
 @dataclasses.dataclass
 class ChangelogDraft:
-    """The drafted entry. A plain dataclass on purpose -- the renderer and its
-    tests must work without pydantic installed."""
+    """The drafted entry."""
 
     headline: str
     summary: str
@@ -347,21 +353,96 @@ def system_prompt(max_items=MAX_ITEMS, max_summary=MAX_SUMMARY):
                   .replace("{MAX_SUMMARY}", str(int(max_summary))))
 
 
+RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "added": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "improved": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "fixed": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "collapsed_count": {"type": "INTEGER"},
+        "sources": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": [
+        "headline",
+        "summary",
+        "added",
+        "improved",
+        "fixed",
+        "collapsed_count",
+        "sources",
+    ],
+}
+
+
+def _api_post(endpoint, payload, api_key):
+    """POST JSON to a Gemini API model endpoint and return the decoded response."""
+    url = "%s/%s:%s" % (API_BASE, MODEL, endpoint)
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
+            raw = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            err_json = json.loads(err_body)
+            detail = err_json.get("error", {}).get("message") or err_body
+        except Exception:
+            detail = exc.reason or ""
+        raise RuntimeError(
+            "API %s HTTP %d: %s" % (endpoint, exc.code, _one_line(str(detail), 180))
+        ) from None
+    return json.loads(raw)
+
+
+def _parse_draft_payload(text):
+    """Decode and type-check the model's JSON draft payload."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise DraftRejected("model output is not valid JSON: %s" % exc) from None
+    if not isinstance(data, dict):
+        raise DraftRejected("model output is not a JSON object")
+
+    for field in ("headline", "summary"):
+        if not isinstance(data.get(field), str):
+            raise DraftRejected("%s must be a string" % field)
+    for field in ("added", "improved", "fixed", "sources"):
+        value = data.get(field)
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            raise DraftRejected("%s must be a list of strings" % field)
+    collapsed = data.get("collapsed_count")
+    if isinstance(collapsed, bool) or not isinstance(collapsed, int):
+        raise DraftRejected("collapsed_count must be an integer")
+
+    return ChangelogDraft(
+        headline=data["headline"],
+        summary=data["summary"],
+        added=list(data["added"]),
+        improved=list(data["improved"]),
+        fixed=list(data["fixed"]),
+        collapsed_count=collapsed,
+        sources=list(data["sources"]),
+    )
+
+
 def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_SUMMARY):
-    """The one API call. pydantic and anthropic are imported here, not above."""
-    import anthropic
-    from pydantic import BaseModel
+    """Draft the changelog entry through the Gemini REST API using stdlib only."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
 
-    class ChangelogDraftSchema(BaseModel):
-        headline: str
-        summary: str
-        added: list[str]
-        improved: list[str]
-        fixed: list[str]
-        collapsed_count: int
-        sources: list[str]
-
-    client = anthropic.Anthropic()
     prompt = (
         "Commits in this release:\n\n" + commits
         + "\n\nCommits not shown -- internal changes, or trimmed for length. "
@@ -377,7 +458,7 @@ def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_
     prompt += (
         "\nFinal editing pass before returning the structured entry:\n"
         "- Treat the material above as evidence, not prose to copy. Write for a player.\n"
-"- Keep only distinct, supported outcomes a player can understand; do not fill the "
+        "- Keep only distinct, supported outcomes a player can understand; do not fill the "
         "slots for their own sake, but do not collapse distinct outcomes of a large release "
         "into the unnamed count either.\n"
         "- Delete bullets about compiler internals, list counts, numbering or duplicate-entry repairs.\n"
@@ -391,42 +472,83 @@ def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_
     )
 
     system = system_prompt(max_items, max_summary)
-    counted = client.messages.count_tokens(
-        model=MODEL, system=system, messages=[{"role": "user", "content": prompt}]
-    )
-    if counted.input_tokens > MAX_INPUT_TOKENS:
-        raise DraftRejected("input is %d tokens (max %d)"
-                            % (counted.input_tokens, MAX_INPUT_TOKENS))
+    system_instruction = {"parts": [{"text": system}]}
+    contents = [{"role": "user", "parts": [{"text": prompt}]}]
 
-    messages = [{"role": "user", "content": prompt}]
+    counted = _api_post(
+        "countTokens",
+        {
+            "generateContentRequest": {
+                "model": "models/" + MODEL,
+                "systemInstruction": system_instruction,
+                "contents": contents,
+            }
+        },
+        api_key,
+    )
+    input_tokens = counted.get("totalTokens")
+    if not isinstance(input_tokens, int):
+        raise DraftRejected("token count response omitted totalTokens")
+    if input_tokens > MAX_INPUT_TOKENS:
+        raise DraftRejected("input is %d tokens (max %d)"
+                            % (input_tokens, MAX_INPUT_TOKENS))
+
     for attempt in range(2):
-        response = client.messages.parse(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            thinking={"type": "adaptive"},
-            output_config={"effort": "medium"},
-            system=system,
-            messages=messages,
-            output_format=ChangelogDraftSchema,
+        response = _api_post(
+            "generateContent",
+            {
+                "systemInstruction": system_instruction,
+                "contents": contents,
+                "generationConfig": {
+                    "maxOutputTokens": MAX_TOKENS,
+                    "thinkingConfig": {"thinkingLevel": "medium"},
+                    "responseMimeType": "application/json",
+                    "responseSchema": RESPONSE_SCHEMA,
+                },
+            },
+            api_key,
         )
-        if response.stop_reason == "refusal":
-            raise DraftRejected("the model declined this request")
-        if response.stop_reason == "max_tokens":
+        feedback = response.get("promptFeedback") or {}
+        if feedback.get("blockReason"):
+            raise DraftRejected("the model declined this request (%s)"
+                                % feedback["blockReason"])
+        candidates = response.get("candidates") or []
+        if not candidates:
+            raise DraftRejected("no candidate returned in the response")
+        candidate = candidates[0]
+        finish_reason = candidate.get("finishReason")
+        if finish_reason == "MAX_TOKENS":
             raise DraftRejected("the response hit the token cap and is incomplete")
-        if response.parsed_output is None:
+        if finish_reason and finish_reason != "STOP":
+            raise DraftRejected("the model declined this request (%s)" % finish_reason)
+
+        parts = (candidate.get("content") or {}).get("parts") or []
+        output_text = "".join(
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought")
+        ).strip()
+        if not output_text:
             raise DraftRejected("no structured output in the response")
-        parsed = ChangelogDraft(**response.parsed_output.model_dump())
+
+        parsed = _parse_draft_payload(output_text)
         total = len(parsed.added) + len(parsed.improved) + len(parsed.fixed)
         if total <= max_items or attempt == 1:
             return parsed
         # One retry: the draft ran over the ceiling; ask for it to be merged down.
-        messages = messages + [
-            {"role": "assistant", "content": response.parsed_output.model_dump_json()},
-            {"role": "user", "content":
-                "That draft has %d named bullets; the ceiling is %d. Merge related bullets "
-                "until there are at most %d, keeping every player-visible outcome and the "
-                "theme labels, and return the structured entry again."
-                % (total, prompt_items(max_items), prompt_items(max_items))},
+        contents = contents + [
+            {"role": "model", "parts": parts},
+            {
+                "role": "user",
+                "parts": [{
+                    "text": (
+                        "That draft has %d named bullets; the ceiling is %d. Merge related bullets "
+                        "until there are at most %d, keeping every player-visible outcome and the "
+                        "theme labels, and return the structured entry again."
+                        % (total, prompt_items(max_items), prompt_items(max_items))
+                    )
+                }],
+            },
         ]
     return parsed
 

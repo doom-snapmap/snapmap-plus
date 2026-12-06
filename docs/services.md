@@ -14,7 +14,7 @@ release drafting makes a paid API call when its key is configured.
 |---|---|---|---|
 | GitHub Actions | Builds, checks and releases | Per-run `GITHUB_TOKEN` | Automated checks and publishing stop. |
 | Feedback Worker and GitHub App | Files reports as issues | Worker secrets `APP_ID`, `APP_PRIVATE_KEY`; optional `GITHUB_TOKEN` fallback | In-app reports cannot reach GitHub. |
-| Anthropic API | Drafts release notes for review | GitHub Environment `changelog`: `ANTHROPIC_API_KEY` | The workflow proposes a commit-list skeleton. |
+| Gemini API | Drafts release notes for review | GitHub Environment `changelog`: `GEMINI_API_KEY` | The workflow proposes a commit-list skeleton. |
 
 ## Feedback relay
 
@@ -41,7 +41,7 @@ blocks a release.
 The drafting key authorizes billable requests. Keep its spending controls
 separate from the repository's write permissions. The intended deployment uses:
 
-1. **A monthly spend limit on a dedicated Anthropic workspace**, set in the Console. This is the only control
+1. **A spend limit or budget cap on a dedicated Google Cloud project**, set in Google AI Studio / Cloud Billing. This is the only control
    that bounds the financial exposure, and it is deliberately outside GitHub.
 2. **The `changelog` environment's deployment branch policy, restricted to the release branch**
    (`main`). A GitHub Environment
@@ -52,23 +52,23 @@ separate from the repository's write permissions. The intended deployment uses:
    declares no environment and so cannot read the key. They never share a process.
 4. The key is set as step-level `env:`, not job-wide, so no other step in that job sees it.
 5. `persist-credentials: false` on that job's checkout.
-6. `pip install --require-hashes` against [`tools/requirements.txt`](../tools/requirements.txt).
+6. Zero third-party Python dependencies: `tools/draft_changelog.py` calls the REST API with Python's standard library only.
 7. A ruleset on `main` requiring code-owner review, so a drafted entry cannot merge itself.
 
 ### Setting it up
 
-1. In the Anthropic Console, create a workspace for this project and set a **monthly spend limit** on it.
-2. Create an API key scoped to that workspace.
+1. In Google AI Studio / Google Cloud, create a dedicated project for release drafting and set a **monthly budget or spend cap** on it.
+2. Create an API key scoped to that project.
 3. In GitHub: **Settings → Environments → New environment**, named `changelog`.
 4. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`. This step is
    load-bearing — see control 2 above.
-5. Add the environment secret `ANTHROPIC_API_KEY`.
+5. Add the environment secret `GEMINI_API_KEY`.
 6. **Settings → Actions → General → Workflow permissions**: enable **Allow GitHub Actions to create and
    approve pull requests**, or the workflow cannot open its pull request.
 
 ### Rotation
 
-Revoke the key in the Anthropic Console, create a replacement in the same workspace, and update the
+Revoke the key in Google AI Studio / Google Cloud, create a replacement in the same project, and update the
 `changelog` environment secret. No code change.
 
 ### Removal

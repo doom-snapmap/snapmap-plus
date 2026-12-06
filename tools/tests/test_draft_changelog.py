@@ -1,11 +1,15 @@
-"""Offline renderer and validation tests. Optional API dependencies stay lazy;
-this suite runs in CI without credentials or network calls."""
+"""Offline renderer, validation and API-client tests. draft_changelog uses only
+the Python standard library; this suite runs in CI without credentials or
+network calls."""
 
 import contextlib
 import io
+import json
+import os
 import pathlib
 import sys
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -28,15 +32,16 @@ def make(**overrides):
     return dc.ChangelogDraft(**fields)
 
 
-class TestImportsWithoutPydantic(unittest.TestCase):
-    def test_module_has_no_module_level_pydantic(self):
-        """Importing the module must not require optional API dependencies."""
+class TestStdlibOnly(unittest.TestCase):
+    def test_module_uses_stdlib_only_and_targets_gemini_4_neon(self):
+        """The drafter must require no third-party Python packages."""
         source = pathlib.Path(dc.__file__).read_text(encoding="utf-8")
         for line in source.splitlines():
-            if line.startswith("import pydantic") or line.startswith("from pydantic"):
-                self.fail("pydantic imported at module scope: " + line)
-            if line.startswith("import anthropic"):
-                self.fail("anthropic imported at module scope: " + line)
+            stripped = line.strip()
+            for banned in ("anthropic", "pydantic", "google"):
+                if stripped.startswith(("import " + banned, "from " + banned)):
+                    self.fail("third-party package imported: " + line)
+        self.assertEqual(dc.MODEL, "gemini-4-neon")
 
 
 class TestLocalPreview(unittest.TestCase):
@@ -412,6 +417,160 @@ class TestBudgets(unittest.TestCase):
         self.assertNotIn("{MAX_ITEMS}", text)
         self.assertNotIn("{MAX_SUMMARY}", text)
         self.assertNotIn("At most 6 ", dc.SYSTEM)
+
+
+class TestGeminiDraftApi(unittest.TestCase):
+    @staticmethod
+    def _fake_response(payload):
+        body = json.dumps(payload).encode("utf-8")
+        resp = mock.MagicMock()
+        resp.read.return_value = body
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    @staticmethod
+    def _draft_payload(**overrides):
+        data = {
+            "headline": "One-prompt map installs",
+            "summary": "Installing a community map now pulls down everything it needs.",
+            "added": ["Install everything a map needs from one prompt."],
+            "improved": [],
+            "fixed": [],
+            "collapsed_count": 3,
+            "sources": ["abc1234"],
+        }
+        data.update(overrides)
+        return data
+
+    def test_missing_api_key_raises(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(RuntimeError) as cm:
+                dc.draft("commit abc1234\nAdd thing\n", 0)
+        self.assertIn("GEMINI_API_KEY", str(cm.exception))
+
+    def test_happy_path_skips_thought_parts_and_uses_medium_thinking(self):
+        requests = []
+
+        def fake_urlopen(req, timeout=0):
+            requests.append((req.full_url, dict(req.header_items()), json.loads(req.data.decode("utf-8"))))
+            if req.full_url.endswith(":countTokens"):
+                return self._fake_response({"totalTokens": 1234})
+            return self._fake_response({
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {
+                        "role": "model",
+                        "parts": [
+                            {"thought": True, "text": "internal reasoning"},
+                            {"text": json.dumps(self._draft_payload())},
+                        ],
+                    },
+                }]
+            })
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-secret-key"}, clear=True), \
+                mock.patch.object(dc.urllib.request, "urlopen", side_effect=fake_urlopen):
+            out = dc.draft("commit abc1234\nAdd thing\n", 3, docs="+docs diff")
+
+        self.assertEqual(out.headline, "One-prompt map installs")
+        self.assertEqual(out.collapsed_count, 3)
+        self.assertEqual(len(requests), 2)
+        count_url, count_hdrs, count_body = requests[0]
+        self.assertTrue(count_url.endswith("/gemini-4-neon:countTokens"))
+        self.assertEqual(count_hdrs.get("X-goog-api-key"), "test-secret-key")
+        self.assertEqual(count_body["generateContentRequest"]["model"], "models/gemini-4-neon")
+        self.assertIn("systemInstruction", count_body["generateContentRequest"])
+
+        gen_url, _, gen_body = requests[1]
+        self.assertTrue(gen_url.endswith("/gemini-4-neon:generateContent"))
+        cfg = gen_body["generationConfig"]
+        self.assertEqual(cfg["thinkingConfig"], {"thinkingLevel": "medium"})
+        self.assertEqual(cfg["responseMimeType"], "application/json")
+        self.assertEqual(cfg["responseSchema"], dc.RESPONSE_SCHEMA)
+
+    def test_token_limit_rejects_before_generation(self):
+        calls = []
+
+        def fake_urlopen(req, timeout=0):
+            calls.append(req.full_url)
+            return self._fake_response({"totalTokens": dc.MAX_INPUT_TOKENS + 1})
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                mock.patch.object(dc.urllib.request, "urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(dc.DraftRejected) as cm:
+                dc.draft("commit abc1234\nBig release\n", 0)
+        self.assertIn("tokens", str(cm.exception))
+        self.assertEqual(len(calls), 1)
+
+    def test_retries_once_when_bullets_exceed_ceiling(self):
+        overflow = self._draft_payload(added=["Item %d." % i for i in range(8)])
+        trimmed = self._draft_payload(added=["Merged item."])
+        gen_bodies = []
+
+        def fake_urlopen(req, timeout=0):
+            if req.full_url.endswith(":countTokens"):
+                return self._fake_response({"totalTokens": 500})
+            gen_bodies.append(json.loads(req.data.decode("utf-8")))
+            payload = overflow if len(gen_bodies) == 1 else trimmed
+            return self._fake_response({
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {
+                        "role": "model",
+                        "parts": [
+                            {"thought": True, "text": "thinking", "thoughtSignature": "sig1"},
+                            {"text": json.dumps(payload)},
+                        ],
+                    },
+                }]
+            })
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                mock.patch.object(dc.urllib.request, "urlopen", side_effect=fake_urlopen):
+            out = dc.draft("commit abc1234\nMany changes\n", 0, max_items=6)
+
+        self.assertEqual(len(gen_bodies), 2)
+        self.assertEqual(out.added, ["Merged item."])
+        self.assertEqual(gen_bodies[1]["contents"][1]["role"], "model")
+        self.assertEqual(gen_bodies[1]["contents"][1]["parts"][0]["thoughtSignature"], "sig1")
+        self.assertIn("Merge related bullets", gen_bodies[1]["contents"][2]["parts"][0]["text"])
+
+    def test_rejects_max_tokens_and_safety_blocks(self):
+        for body, needle in [
+            ({"promptFeedback": {"blockReason": "SAFETY"}}, "SAFETY"),
+            ({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]}, "token cap"),
+            ({"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]}, "SAFETY"),
+        ]:
+            with self.subTest(needle=needle):
+                responses = iter([
+                    self._fake_response({"totalTokens": 100}),
+                    self._fake_response(body),
+                ])
+                with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                        mock.patch.object(dc.urllib.request, "urlopen", side_effect=lambda *a, **kw: next(responses)):
+                    with self.assertRaises(dc.DraftRejected) as cm:
+                        dc.draft("commit abc1234\nChange\n", 0)
+                self.assertIn(needle, str(cm.exception))
+
+    def test_parse_payload_rejects_bool_collapsed_count(self):
+        bad = json.dumps(self._draft_payload(collapsed_count=True))
+        with self.assertRaises(dc.DraftRejected):
+            dc._parse_draft_payload(bad)
+
+    def test_http_error_surfaces_api_message_without_key(self):
+        err_stream = io.BytesIO(json.dumps({"error": {"message": "Quota exceeded"}}).encode("utf-8"))
+        http_err = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:countTokens",
+            429, "Too Many Requests", {}, err_stream,
+        )
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "super-secret-value"}, clear=True), \
+                mock.patch.object(dc.urllib.request, "urlopen", side_effect=http_err):
+            with self.assertRaises(RuntimeError) as cm:
+                dc.draft("commit abc1234\nChange\n", 0)
+        self.assertIn("429", str(cm.exception))
+        self.assertIn("Quota exceeded", str(cm.exception))
+        self.assertNotIn("super-secret-value", str(cm.exception))
 
 
 if __name__ == "__main__":

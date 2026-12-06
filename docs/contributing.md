@@ -333,9 +333,8 @@ to say whatever is useful. The canonical list is `INTERNAL_PREFIX_RE` in
 
 ### Cutting a release (maintainer)
 
-For a local preview, install `tools/requirements.txt` in your existing Python environment with
-`python -m pip install --require-hashes -r tools/requirements.txt` and supply `ANTHROPIC_API_KEY`
-through your local environment or secret manager. Do not put the key in tracked files.
+For a local preview, supply `GEMINI_API_KEY` through your local environment or secret manager (no extra Python
+packages are needed). Do not put the key in tracked files.
 Run `python tools/draft_changelog.py --dry-run --tag v1.0.1 --base <previous-tag>`
 from the repository root. This reads local commits and documentation through `HEAD`, including local
 prompt edits but not uncommitted product changes. It prints notes to stdout and supporting commits
