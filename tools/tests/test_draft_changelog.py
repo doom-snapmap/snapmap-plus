@@ -573,5 +573,151 @@ class TestGeminiDraftApi(unittest.TestCase):
         self.assertNotIn("super-secret-value", str(cm.exception))
 
 
+class TestDeepAndLocalModes(unittest.TestCase):
+    @staticmethod
+    def _sample_entries(count=10, body_pad=0):
+        entries = []
+        areas = ("mods", "ui", "coop", "installer")
+        for i in range(count):
+            area = areas[i % len(areas)]
+            sha = "%07x" % (0x1000000 + i)
+            subj = "%s: feature %d" % (area, i)
+            body = "x" * body_pad
+            entries.append({
+                "sha": sha,
+                "subject": subj,
+                "area": area,
+                "block": "commit %s\n%s\n%s" % (sha, subj, body),
+            })
+        return entries
+
+    def test_partition_entries_keeps_every_commit_grouped_by_area(self):
+        entries = self._sample_entries(count=12, body_pad=400)
+        slices = dc.partition_entries(entries, slice_chars=1500)
+        self.assertGreater(len(slices), 1)
+        self.assertEqual(sum(s["commit_count"] for s in slices), 12)
+        combined = "\n".join(s["text"] for s in slices)
+        for e in entries:
+            self.assertIn(e["sha"], combined)
+
+    def test_draft_deep_runs_map_workers_then_high_thinking_synthesis(self):
+        entries = self._sample_entries(count=8, body_pad=300)
+        calls = []
+
+        def fake_post(endpoint, payload, api_key):
+            calls.append((endpoint, payload))
+            if endpoint == "countTokens":
+                return {"totalTokens": 2500}
+            schema = payload["generationConfig"]["responseSchema"]
+            if schema is dc.SLICE_SCHEMA:
+                return {
+                    "candidates": [{
+                        "finishReason": "STOP",
+                        "content": {
+                            "role": "model",
+                            "parts": [{
+                                "text": json.dumps({
+                                    "slice_summary": "Mods and UI updates",
+                                    "outcomes": [{
+                                        "category": "added",
+                                        "theme": "Mods",
+                                        "description": "Install mods from one dialog.",
+                                        "sources": ["1000000"],
+                                    }],
+                                    "minor_count": 2,
+                                })
+                            }],
+                        },
+                    }]
+                }
+            return {
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {
+                        "role": "model",
+                        "parts": [{
+                            "text": json.dumps(TestGeminiDraftApi._draft_payload(
+                                headline="Big milestone release",
+                                collapsed_count=10,
+                            ))
+                        }],
+                    },
+                }]
+            }
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"}, clear=True), \
+                mock.patch.object(dc, "DEEP_SLICE_CHARS", 900), \
+                mock.patch.object(dc, "_api_post", side_effect=fake_post):
+            out = dc.draft_deep(entries, 5, docs="+docs", max_items=12, max_summary=400)
+
+        self.assertEqual(out.headline, "Big milestone release")
+        slice_calls = [
+            p for ep, p in calls
+            if ep == "generateContent" and p["generationConfig"]["responseSchema"] is dc.SLICE_SCHEMA
+        ]
+        synth_calls = [
+            p for ep, p in calls
+            if ep == "generateContent" and p["generationConfig"]["responseSchema"] is dc.RESPONSE_SCHEMA
+        ]
+        self.assertGreater(len(slice_calls), 1)
+        self.assertEqual(len(synth_calls), 1)
+        self.assertEqual(synth_calls[0]["generationConfig"]["thinkingConfig"], {"thinkingLevel": "high"})
+
+    def test_export_brief_and_from_json_roundtrip(self):
+        import tempfile
+
+        entries = self._sample_entries(count=4, body_pad=50)
+        with tempfile.TemporaryDirectory() as tmp:
+            brief_dir = pathlib.Path(tmp) / "brief"
+            with mock.patch.object(dc, "collect_all", return_value=(entries, [e["subject"] for e in entries], 3)), \
+                    mock.patch.object(dc, "collect_docs", return_value="+Added dialog option"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = dc.main(["--tag", "v1.0.0", "--base", "v0.2.1-beta.26",
+                              "--export-brief", str(brief_dir)])
+            self.assertEqual(rc, 0)
+            meta = json.loads((brief_dir / "brief.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["user_facing_commits"], 4)
+            self.assertEqual(meta["internal_omitted_count"], 3)
+            self.assertTrue((brief_dir / "docs_diff.txt").is_file())
+            self.assertTrue((brief_dir / meta["slices"][0]["path"]).is_file())
+
+            draft_json = pathlib.Path(tmp) / "draft.json"
+            draft_json.write_text(
+                "```json\n" + json.dumps(TestGeminiDraftApi._draft_payload(
+                    added=["Install mods from the dialog."],
+                    collapsed_count=3,
+                )) + "\n```\n",
+                encoding="utf-8",
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                    mock.patch.object(dc, "collect_all", return_value=(entries, [e["subject"] for e in entries], 3)), \
+                    mock.patch.object(dc, "collect_docs", return_value="+Added dialog option"), \
+                    mock.patch.object(dc, "render_sources", return_value="sources\n"):
+                rc = dc.main(["--dry-run", "--tag", "v1.0.0", "--base", "v0.2.1-beta.26",
+                              "--from-json", str(draft_json)])
+            self.assertEqual(rc, 0)
+            self.assertIn("## v1.0.0 --", stdout.getvalue())
+            self.assertEqual(stderr.getvalue(), "sources\n")
+
+    def test_draft_local_delegates_to_installed_cli_and_errors_when_missing(self):
+        entries = self._sample_entries(count=2)
+        with mock.patch.object(dc.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError) as cm:
+                dc.draft_local("gemini", "v1.0.0", "v0.2.1-beta.26", entries, 0, "", 6, 320)
+        self.assertIn("not found on PATH", str(cm.exception))
+
+        fake_proc = mock.MagicMock(
+            returncode=0,
+            stdout=json.dumps(TestGeminiDraftApi._draft_payload(headline="Local sub draft")),
+            stderr="",
+        )
+        with mock.patch.object(dc.shutil, "which", return_value="/usr/bin/claude"), \
+                mock.patch.object(dc.subprocess, "run", return_value=fake_proc) as run_mock:
+            out = dc.draft_local("claude", "v1.0.0", "v0.2.1-beta.26", entries, 0, "", 6, 320)
+        self.assertEqual(out.headline, "Local sub draft")
+        self.assertEqual(run_mock.call_args[0][0][0], "/usr/bin/claude")
+
+
 if __name__ == "__main__":
     unittest.main()

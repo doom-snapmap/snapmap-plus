@@ -7,23 +7,31 @@ structure. Uses the Python standard library only so offline tests and CI need no
 third-party packages."""
 
 import argparse
+import concurrent.futures
 import dataclasses
 import datetime
 import json
 import os
+import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
 MODEL = "gemini-4-neon"
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 API_TIMEOUT_SECONDS = 180
+LOCAL_CLI_TIMEOUT_SECONDS = 600
 MAX_TOKENS = 16000
 MAX_BODY_CHARS = 800       # one commit body; git permits megabyte messages
-MAX_PROMPT_CHARS = 240000  # the assembled prompt; a release of 150 commits fits
+MAX_PROMPT_CHARS = 240000  # single-pass prompt cap; --deep lifts this via slicing
 MAX_INPUT_TOKENS = 160000  # counted before spending
+AUTO_DEEP_COMMITS = 150    # auto-enable map-reduce fan-out on huge releases
+DEEP_SLICE_CHARS = 80000   # target commit text per map worker slice
+DEEP_MAX_WORKERS = 6       # concurrent map workers in --deep mode
 
 # Include changed feature documentation so drafts can describe how users reach a
 # feature.
@@ -283,20 +291,38 @@ def render_sources(draft):
     return "\n".join(lines) + "\n"
 
 
+def _git_commits(base):
+    """Return list of (sha, subject, body) tuples for non-merge commits in base..HEAD."""
+    rev_range = "HEAD" if not base else base + "..HEAD"
+    raw = subprocess.run(
+        ["git", "log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", rev_range],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    ).stdout
+    rows = []
+    for record in raw.split("\x1e"):
+        record = record.strip("\r\n")
+        if not record:
+            continue
+        parts = record.split("\x1f", 2)
+        if len(parts) < 2:
+            continue
+        sha = parts[0].strip()
+        subject = parts[1].strip()
+        body = parts[2] if len(parts) > 2 else ""
+        rows.append((sha, subject, body))
+    return rows
+
+
 def collect(base):
     """Return (prompt_block, user_facing_subjects, omitted_count) for base..HEAD.
     The release tag does not exist yet. Count internal commits and prompt-cap
     omissions."""
-    rev_range = "HEAD" if not base else base + "..HEAD"
-    shas = _git("rev-list", "--no-merges", rev_range).split()
-
     blocks, subjects, omitted, used = [], [], 0, 0
-    for sha in shas:
-        subject = _git("show", "-s", "--format=%s", sha)
+    for sha, subject, raw_body in _git_commits(base):
         if not is_user_facing(subject):
             omitted += 1
             continue
-        body = scrub_body(_git("show", "-s", "--format=%b", sha))
+        body = scrub_body(raw_body)
         block = "commit %s\n%s\n%s" % (sha[:7], subject, body)
         if used + len(block) > MAX_PROMPT_CHARS:
             omitted += 1          # user-facing, but did not fit
@@ -305,6 +331,68 @@ def collect(base):
         blocks.append(block)
         subjects.append(subject)
     return "\n\n".join(blocks), subjects, omitted
+
+
+AREA_PREFIX_RE = re.compile(r"^([a-z0-9_-]{2,20}):\s+", re.I)
+
+
+def _commit_area(subject):
+    m = AREA_PREFIX_RE.match(subject)
+    return m.group(1).lower() if m else "general"
+
+
+def collect_all(base):
+    """Collect every user-facing commit without prompt-cap truncation.
+    Returns (entries, subjects, internal_omitted_count)."""
+    entries, subjects, omitted = [], [], 0
+    for sha, subject, raw_body in _git_commits(base):
+        if not is_user_facing(subject):
+            omitted += 1
+            continue
+        body = scrub_body(raw_body)
+        entries.append({
+            "sha": sha[:7],
+            "subject": subject,
+            "area": _commit_area(subject),
+            "block": "commit %s\n%s\n%s" % (sha[:7], subject, body),
+        })
+        subjects.append(subject)
+    return entries, subjects, omitted
+
+
+def partition_entries(entries, slice_chars=None):
+    """Group user-facing commits by area and pack them into bounded worker slices."""
+    if slice_chars is None:
+        slice_chars = DEEP_SLICE_CHARS
+    by_area = {}
+    for entry in entries:
+        by_area.setdefault(entry["area"], []).append(entry)
+
+    ordered_areas = sorted(by_area.keys(), key=lambda a: (-len(by_area[a]), a))
+    slices = []
+    cur_areas, cur_blocks, cur_len = [], [], 0
+
+    def flush():
+        nonlocal cur_areas, cur_blocks, cur_len
+        if cur_blocks:
+            slices.append({
+                "index": len(slices) + 1,
+                "areas": list(dict.fromkeys(cur_areas)),
+                "commit_count": len(cur_blocks),
+                "text": "\n\n".join(cur_blocks),
+            })
+            cur_areas, cur_blocks, cur_len = [], [], 0
+
+    for area in ordered_areas:
+        for entry in by_area[area]:
+            block = entry["block"]
+            if cur_blocks and cur_len + len(block) + 2 > slice_chars:
+                flush()
+            cur_areas.append(area)
+            cur_blocks.append(block)
+            cur_len += len(block) + 2
+    flush()
+    return slices
 
 
 def collect_docs(base):
@@ -406,10 +494,64 @@ def _api_post(endpoint, payload, api_key):
     return json.loads(raw)
 
 
+SLICE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "slice_summary": {"type": "STRING"},
+        "outcomes": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "category": {"type": "STRING"},
+                    "theme": {"type": "STRING"},
+                    "description": {"type": "STRING"},
+                    "sources": {"type": "ARRAY", "items": {"type": "STRING"}},
+                },
+                "required": ["category", "theme", "description", "sources"],
+            },
+        },
+        "minor_count": {"type": "INTEGER"},
+    },
+    "required": ["slice_summary", "outcomes", "minor_count"],
+}
+
+SLICE_SYSTEM = """\
+You are one explorer worker analyzing a slice of commits from a large Snapmap+ \
+(DOOM 2016 SnapMap mod) release. Distill only distinct, player-visible outcomes \
+supported by these commits.
+
+Rules:
+- category must be one of: added, improved, fixed.
+- theme: one or two words such as Mods, Workshop, Editor, Co-op, Scripting, Installer.
+- description: one plain-language sentence describing the visible outcome, not internal mechanics.
+- sources: exact 7-character lowercase hex commit hashes from the "commit" lines supporting that outcome.
+- Count internal repairs, tiny fixes, or implementation-only commits in minor_count instead of listing them.
+- Never invent UI locations (tab, panel, button, menu, dialog, window, etc.) not present in the commits.
+- Never use newlines, square brackets, angle brackets, or backticks in any string.
+"""
+
+
+def _extract_json_text(raw):
+    """Strip optional markdown code fences around a JSON object."""
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    if text and not text.startswith("{"):
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start:end + 1]
+    return text
+
+
 def _parse_draft_payload(text):
     """Decode and type-check the model's JSON draft payload."""
+    cleaned = _extract_json_text(text)
     try:
-        data = json.loads(text)
+        data = json.loads(cleaned)
     except json.JSONDecodeError as exc:
         raise DraftRejected("model output is not valid JSON: %s" % exc) from None
     if not isinstance(data, dict):
@@ -437,40 +579,35 @@ def _parse_draft_payload(text):
     )
 
 
-def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_SUMMARY):
-    """Draft the changelog entry through the Gemini REST API using stdlib only."""
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not set")
+def _extract_candidate_parts(response):
+    """Validate a Gemini generateContent response and return (parts, output_text)."""
+    feedback = response.get("promptFeedback") or {}
+    if feedback.get("blockReason"):
+        raise DraftRejected("the model declined this request (%s)"
+                            % feedback["blockReason"])
+    candidates = response.get("candidates") or []
+    if not candidates:
+        raise DraftRejected("no candidate returned in the response")
+    candidate = candidates[0]
+    finish_reason = candidate.get("finishReason")
+    if finish_reason == "MAX_TOKENS":
+        raise DraftRejected("the response hit the token cap and is incomplete")
+    if finish_reason and finish_reason != "STOP":
+        raise DraftRejected("the model declined this request (%s)" % finish_reason)
 
-    prompt = (
-        "Commits in this release:\n\n" + commits
-        + "\n\nCommits not shown -- internal changes, or trimmed for length. "
-        "Count these in collapsed_count and do not describe them: %d\n"
-        % omitted_count
-    )
-    if docs:
-        prompt += (
-            "\nThe diff of the user-facing documentation over the same range. "
-            "This is what a user can now do and where; explain it under the ELI5 "
-            "policy, and do not name any part of the interface it does not name:\n\n"
-            + docs + "\n")
-    prompt += (
-        "\nFinal editing pass before returning the structured entry:\n"
-        "- Treat the material above as evidence, not prose to copy. Write for a player.\n"
-        "- Keep only distinct, supported outcomes a player can understand; do not fill the "
-        "slots for their own sake, but do not collapse distinct outcomes of a large release "
-        "into the unnamed count either.\n"
-        "- Delete bullets about compiler internals, list counts, numbering or duplicate-entry repairs.\n"
-        "- Delete optional diagnostic commands and troubleshooting procedures.\n"
-        "- Rewrite unfamiliar developer terms as the behavior they describe, or omit the detail "
-        "if the sources do not support a clear explanation.\n"
-        "- Shorten each bullet toward 25 words and one main idea without dropping factual limits.\n"
-        "- Check the headline and summary too: compatible changes combining does not mean "
-        "conflicting changes work together, and skipping conflicting packages does not mean "
-        "only one or exactly two are skipped.\n"
-    )
+    parts = (candidate.get("content") or {}).get("parts") or []
+    output_text = "".join(
+        part.get("text", "")
+        for part in parts
+        if isinstance(part, dict) and not part.get("thought")
+    ).strip()
+    if not output_text:
+        raise DraftRejected("no structured output in the response")
+    return parts, output_text
 
+
+def _run_synthesis(prompt, max_items, max_summary, api_key, thinking_level="medium"):
+    """Count tokens and call Gemini generateContent with the 1-retry bullet-merge loop."""
     system = system_prompt(max_items, max_summary)
     system_instruction = {"parts": [{"text": system}]}
     contents = [{"role": "user", "parts": [{"text": prompt}]}]
@@ -501,41 +638,18 @@ def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_
                 "contents": contents,
                 "generationConfig": {
                     "maxOutputTokens": MAX_TOKENS,
-                    "thinkingConfig": {"thinkingLevel": "medium"},
+                    "thinkingConfig": {"thinkingLevel": thinking_level},
                     "responseMimeType": "application/json",
                     "responseSchema": RESPONSE_SCHEMA,
                 },
             },
             api_key,
         )
-        feedback = response.get("promptFeedback") or {}
-        if feedback.get("blockReason"):
-            raise DraftRejected("the model declined this request (%s)"
-                                % feedback["blockReason"])
-        candidates = response.get("candidates") or []
-        if not candidates:
-            raise DraftRejected("no candidate returned in the response")
-        candidate = candidates[0]
-        finish_reason = candidate.get("finishReason")
-        if finish_reason == "MAX_TOKENS":
-            raise DraftRejected("the response hit the token cap and is incomplete")
-        if finish_reason and finish_reason != "STOP":
-            raise DraftRejected("the model declined this request (%s)" % finish_reason)
-
-        parts = (candidate.get("content") or {}).get("parts") or []
-        output_text = "".join(
-            part.get("text", "")
-            for part in parts
-            if isinstance(part, dict) and not part.get("thought")
-        ).strip()
-        if not output_text:
-            raise DraftRejected("no structured output in the response")
-
+        parts, output_text = _extract_candidate_parts(response)
         parsed = _parse_draft_payload(output_text)
         total = len(parsed.added) + len(parsed.improved) + len(parsed.fixed)
         if total <= max_items or attempt == 1:
             return parsed
-        # One retry: the draft ran over the ceiling; ask for it to be merged down.
         contents = contents + [
             {"role": "model", "parts": parts},
             {
@@ -553,6 +667,213 @@ def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_
     return parsed
 
 
+def _summarize_slice(sl, api_key):
+    """Map worker: distill one commit slice into structured player-visible outcomes."""
+    prompt = (
+        "Slice %d (areas: %s; %d commits):\n\n%s\n"
+        % (sl["index"], ", ".join(sl["areas"]), sl["commit_count"], sl["text"])
+    )
+    response = _api_post(
+        "generateContent",
+        {
+            "systemInstruction": {"parts": [{"text": SLICE_SYSTEM}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "maxOutputTokens": 8000,
+                "thinkingConfig": {"thinkingLevel": "medium"},
+                "responseMimeType": "application/json",
+                "responseSchema": SLICE_SCHEMA,
+            },
+        },
+        api_key,
+    )
+    _, output_text = _extract_candidate_parts(response)
+    try:
+        digest = json.loads(_extract_json_text(output_text))
+    except json.JSONDecodeError as exc:
+        raise DraftRejected("slice %d output is not valid JSON: %s" % (sl["index"], exc)) from None
+    return {
+        "slice": sl["index"],
+        "areas": sl["areas"],
+        "commit_count": sl["commit_count"],
+        "digest": digest,
+    }
+
+
+def _editing_pass_block():
+    return (
+        "\nFinal editing pass before returning the structured entry:\n"
+        "- Treat the material above as evidence, not prose to copy. Write for a player.\n"
+        "- Keep only distinct, supported outcomes a player can understand; do not fill the "
+        "slots for their own sake, but do not collapse distinct outcomes of a large release "
+        "into the unnamed count either.\n"
+        "- Delete bullets about compiler internals, list counts, numbering or duplicate-entry repairs.\n"
+        "- Delete optional diagnostic commands and troubleshooting procedures.\n"
+        "- Rewrite unfamiliar developer terms as the behavior they describe, or omit the detail "
+        "if the sources do not support a clear explanation.\n"
+        "- Shorten each bullet toward 25 words and one main idea without dropping factual limits.\n"
+        "- Check the headline and summary too: compatible changes combining does not mean "
+        "conflicting changes work together, and skipping conflicting packages does not mean "
+        "only one or exactly two are skipped.\n"
+    )
+
+
+def draft(commits, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_SUMMARY):
+    """Draft the changelog entry through the Gemini REST API using stdlib only."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+
+    prompt = (
+        "Commits in this release:\n\n" + commits
+        + "\n\nCommits not shown -- internal changes, or trimmed for length. "
+        "Count these in collapsed_count and do not describe them: %d\n"
+        % omitted_count
+    )
+    if docs:
+        prompt += (
+            "\nThe diff of the user-facing documentation over the same range. "
+            "This is what a user can now do and where; explain it under the ELI5 "
+            "policy, and do not name any part of the interface it does not name:\n\n"
+            + docs + "\n")
+    prompt += _editing_pass_block()
+    return _run_synthesis(prompt, max_items, max_summary, api_key, thinking_level="medium")
+
+
+def draft_deep(entries, omitted_count, docs="", max_items=MAX_ITEMS, max_summary=MAX_SUMMARY):
+    """Map-reduce fan-out over every commit slice for large releases, then synthesize."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+
+    slices = partition_entries(entries)
+    if len(slices) <= 1:
+        commits = slices[0]["text"] if slices else ""
+        return draft(commits, omitted_count, docs, max_items, max_summary)
+
+    workers = min(DEEP_MAX_WORKERS, len(slices))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        digests = list(pool.map(lambda sl: _summarize_slice(sl, api_key), slices))
+
+    digests_json = json.dumps(digests, indent=2)
+    prompt = (
+        "This large release contains %d user-facing commits analyzed across %d explorer slices.\n"
+        "Use the slice digests below as your complete inventory of what changed:\n\n%s\n\n"
+        "Additional internal commits not shown (include these plus any unnamed minor changes "
+        "in collapsed_count): %d\n"
+        % (len(entries), len(slices), digests_json, omitted_count)
+    )
+    if docs:
+        prompt += (
+            "\nThe diff of the user-facing documentation over the same range. "
+            "This is what a user can now do and where; explain it under the ELI5 "
+            "policy, and do not name any part of the interface it does not name:\n\n"
+            + docs + "\n")
+    prompt += _editing_pass_block()
+    return _run_synthesis(prompt, max_items, max_summary, api_key, thinking_level="high")
+
+
+def export_brief(out_dir, tag, base, entries, omitted_count, docs, max_items, max_summary):
+    """Write an un-truncated release brief bundle for local agent or subagent drafting."""
+    root = pathlib.Path(out_dir)
+    slices_dir = root / "slices"
+    slices_dir.mkdir(parents=True, exist_ok=True)
+    slices = partition_entries(entries)
+    slice_files = []
+    for sl in slices:
+        rel = "slices/slice_%02d.txt" % sl["index"]
+        header = "# Slice %d | areas: %s | commits: %d\n\n" % (
+            sl["index"], ", ".join(sl["areas"]), sl["commit_count"]
+        )
+        (root / rel).write_text(header + sl["text"] + "\n", encoding="utf-8", newline="\n")
+        slice_files.append({
+            "path": rel,
+            "areas": sl["areas"],
+            "commit_count": sl["commit_count"],
+        })
+    (root / "docs_diff.txt").write_text(docs, encoding="utf-8", newline="\n")
+    meta = {
+        "tag": tag,
+        "base": base,
+        "user_facing_commits": len(entries),
+        "internal_omitted_count": omitted_count,
+        "max_items": max_items,
+        "prompt_items": prompt_items(max_items),
+        "max_summary": max_summary,
+        "slices": slice_files,
+        "docs_diff_path": "docs_diff.txt",
+        "system_prompt": system_prompt(max_items, max_summary),
+        "editing_pass": _editing_pass_block().strip(),
+        "response_schema": RESPONSE_SCHEMA,
+    }
+    (root / "brief.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    return root
+
+
+def draft_local(provider, tag, base, entries, omitted_count, docs, max_items, max_summary, deep=False):
+    """Delegate changelog drafting to a locally installed subscription CLI."""
+    exe = shutil.which(provider)
+    if not exe:
+        raise RuntimeError(
+            "local CLI %r was not found on PATH; install it or use --export-brief with --from-json"
+            % provider
+        )
+    with tempfile.TemporaryDirectory(prefix="snapmap-changelog-") as tmp:
+        brief_dir = export_brief(
+            tmp, tag, base, entries, omitted_count, docs, max_items, max_summary
+        )
+        slices = partition_entries(entries)
+        subagent_hint = (
+            "There are %d commit slices in slices/. Use parallel subagents to explore each slice "
+            "and docs_diff.txt before synthesizing the final entry.\n" % len(slices)
+            if (deep or len(slices) > 1) else ""
+        )
+        prompt = (
+            "Read brief.json, docs_diff.txt, and every file under slices/ in %s.\n"
+            "%s"
+            "Follow brief.json's system_prompt and editing_pass strictly. "
+            "Return ONLY one valid JSON object matching brief.json's response_schema, "
+            "with no surrounding prose."
+            % (str(brief_dir), subagent_hint)
+        )
+        if provider == "codex":
+            out_file = brief_dir / "draft.json"
+            cmd = [exe, "exec", "--output-last-message", str(out_file), prompt]
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=LOCAL_CLI_TIMEOUT_SECONDS,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError("local codex exited %d: %s" % (
+                    proc.returncode, _one_line(proc.stderr or proc.stdout, 180)))
+            raw = out_file.read_text(encoding="utf-8") if out_file.is_file() else proc.stdout
+        elif provider == "claude":
+            cmd = [exe, "-p", prompt]
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=LOCAL_CLI_TIMEOUT_SECONDS,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError("local claude exited %d: %s" % (
+                    proc.returncode, _one_line(proc.stderr or proc.stdout, 180)))
+            raw = proc.stdout
+        elif provider == "gemini":
+            cmd = [exe, "-p", prompt]
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=LOCAL_CLI_TIMEOUT_SECONDS,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError("local gemini exited %d: %s" % (
+                    proc.returncode, _one_line(proc.stderr or proc.stdout, 180)))
+            raw = proc.stdout
+        else:
+            raise RuntimeError("unsupported local provider: %s" % provider)
+        return _parse_draft_payload(raw)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tag", required=True)
@@ -561,7 +882,33 @@ def main(argv=None):
     ap.add_argument("--sources-out")
     ap.add_argument("--dry-run", action="store_true",
                     help="print notes to stdout and sources to stderr; write no files")
+    ap.add_argument("--deep", action="store_true", default=None,
+                    help="fan out over all commit slices without truncation before synthesizing")
+    ap.add_argument("--no-deep", dest="deep", action="store_false",
+                    help="force single-pass drafting even on releases over %d commits"
+                    % AUTO_DEEP_COMMITS)
+    ap.add_argument("--local", choices=("claude", "codex", "gemini"),
+                    help="delegate drafting to a locally installed subscription CLI instead of the API")
+    ap.add_argument("--export-brief",
+                    help="write an un-truncated release brief directory for local agent/subagent drafting")
+    ap.add_argument("--from-json",
+                    help="validate and render a ChangelogDraft JSON file (or '-' for stdin)")
     args = ap.parse_args(argv)
+
+    if args.local and args.from_json:
+        ap.error("--local cannot be combined with --from-json")
+    if args.export_brief:
+        if args.dry_run or args.out or args.sources_out or args.local or args.from_json:
+            ap.error("--export-brief cannot be combined with drafting or output flags")
+        entries, subjects, omitted = collect_all(args.base)
+        docs = collect_docs(args.base)
+        max_items, max_summary = item_budget(len(subjects)), summary_budget(len(subjects))
+        out_path = export_brief(
+            args.export_brief, args.tag, args.base, entries, omitted, docs, max_items, max_summary
+        )
+        print(str(out_path))
+        return 0
+
     if args.dry_run:
         if args.out or args.sources_out:
             ap.error("--dry-run cannot be combined with output file options")
@@ -573,19 +920,54 @@ def main(argv=None):
     try:
         # collect() is inside the try on purpose: a git failure must degrade to
         # a skeleton like every other failure, not kill the workflow.
-        commits, subjects, omitted = collect(args.base)
         docs = collect_docs(args.base)
-        max_items, max_summary = item_budget(len(subjects)), summary_budget(len(subjects))
-        if not args.dry_run:   # the preview's stderr carries only the sources table
-            print("::notice::%d user-facing commits in range: up to %d bullets, summary up to %d "
-                  "characters" % (len(subjects), max_items, max_summary), file=sys.stderr)
-        parsed = draft(commits, omitted, docs, max_items, max_summary)
+        if args.from_json or args.local or args.deep is True:
+            entries, subjects, omitted = collect_all(args.base)
+            commits = "\n\n".join(e["block"] for e in entries)
+            max_items, max_summary = item_budget(len(subjects)), summary_budget(len(subjects))
+            if not args.dry_run:
+                print("::notice::%d user-facing commits in range: up to %d bullets, summary up to %d "
+                      "characters" % (len(subjects), max_items, max_summary), file=sys.stderr)
+            if args.from_json:
+                raw_json = (
+                    sys.stdin.read() if args.from_json == "-"
+                    else pathlib.Path(args.from_json).read_text(encoding="utf-8")
+                )
+                parsed = _parse_draft_payload(raw_json)
+            elif args.local:
+                parsed = draft_local(
+                    args.local, args.tag, args.base, entries, omitted, docs,
+                    max_items, max_summary, deep=bool(args.deep),
+                )
+            else:
+                parsed = draft_deep(entries, omitted, docs, max_items, max_summary)
+        else:
+            commits, subjects, omitted = collect(args.base)
+            use_deep = (
+                args.deep is None
+                and (len(subjects) >= AUTO_DEEP_COMMITS or len(commits) >= MAX_PROMPT_CHARS - 2000)
+            )
+            if use_deep:
+                entries, subjects, omitted = collect_all(args.base)
+                commits = "\n\n".join(e["block"] for e in entries)
+                max_items, max_summary = item_budget(len(subjects)), summary_budget(len(subjects))
+                if not args.dry_run:
+                    print("::notice::%d user-facing commits in range (deep fan-out): up to %d "
+                          "bullets, summary up to %d characters"
+                          % (len(subjects), max_items, max_summary), file=sys.stderr)
+                parsed = draft_deep(entries, omitted, docs, max_items, max_summary)
+            else:
+                max_items, max_summary = item_budget(len(subjects)), summary_budget(len(subjects))
+                if not args.dry_run:   # the preview's stderr carries only the sources table
+                    print("::notice::%d user-facing commits in range: up to %d bullets, summary up to %d "
+                          "characters" % (len(subjects), max_items, max_summary), file=sys.stderr)
+                parsed = draft(commits, omitted, docs, max_items, max_summary)
         validate(parsed, omitted, max_items, max_summary)
         check_grounded(parsed, _corpus(commits, docs))
         section, sources = render(args.tag, date, parsed), render_sources(parsed)
     except Exception as exc:            # noqa: BLE001 -- file mode retains its fallback
         reason = _one_line("%s: %s" % (type(exc).__name__, exc))
-        if args.dry_run:
+        if args.dry_run or args.from_json or args.local:
             print("Draft preview failed: " + reason, file=sys.stderr)
             return 1
         print("::warning::drafting failed, falling back to a skeleton -- " + reason,

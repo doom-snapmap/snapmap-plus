@@ -17,6 +17,10 @@ on:
         description: 'Save a draft artifact without creating a branch or pull request'
         type: boolean
         default: false
+      deep:
+        description: 'Fan out across all commit slices before synthesizing (auto-enabled on large releases)'
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -96,11 +100,17 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VERSION: ${{ steps.base.outputs.version }}
           BASE: ${{ steps.base.outputs.base }}
+          DEEP: ${{ inputs.deep }}
         run: |
           set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "$DEEP" = "true" ]; then
+            EXTRA_ARGS+=(--deep)
+          fi
           python3 tools/draft_changelog.py \
             --tag "$VERSION" --base "$BASE" \
-            --out section.md --sources-out sources.md
+            --out section.md --sources-out sources.md \
+            "${EXTRA_ARGS[@]}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

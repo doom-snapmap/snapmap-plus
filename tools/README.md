@@ -23,5 +23,7 @@ From the root, run `python tools/changelog.py --lint` and `python -m unittest di
 
 For local prompt testing, use `python tools/draft_changelog.py --dry-run --tag <next-tag> --base <previous-tag>`.
 With `GEMINI_API_KEY` supplied locally (no extra Python packages are needed), this prints the draft
-and its sources without contacting GitHub or writing output files. It uses the paid drafting API;
-see the contributing guide for setup and input scope.
+and its sources without contacting GitHub or writing output files (add `--deep` for explicit map-reduce
+slicing across large releases). For local subscription drafting without an API key, pass `--local <claude|codex|gemini>`,
+or export an un-truncated brief with `--export-brief <dir>` and render validated JSON with `--from-json <file>`.
+See the contributing guide for setup and input scope.

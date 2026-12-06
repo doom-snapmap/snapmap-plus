@@ -339,6 +339,11 @@ Run `python tools/draft_changelog.py --dry-run --tag v1.0.1 --base <previous-tag
 from the repository root. This reads local commits and documentation through `HEAD`, including local
 prompt edits but not uncommitted product changes. It prints notes to stdout and supporting commits
 to stderr, without creating files or contacting GitHub. It still calls the paid drafting API.
+For large releases (more than 150 user-facing commits, or when `--deep` is passed), the drafter automatically
+slices every commit by area, summarizes slices in parallel, and synthesizes the final entry with no prompt truncation.
+To draft locally with an installed subscription CLI instead of the API, pass `--local claude`, `--local codex`, or
+`--local gemini`. To drive drafting with external subagents, export the un-truncated brief with
+`--export-brief <dir>`, then validate and render the resulting JSON with `--from-json <file> --dry-run`.
 A failed or rejected draft exits nonzero rather than printing a fallback as a successful preview.
 
 For a GitHub-hosted preview, run `gh workflow run prepare-release.yml -f version=v1.0.1 -F dry_run=true`.
