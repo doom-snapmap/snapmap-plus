@@ -1,6 +1,7 @@
 /* modsalt.c -- see modsalt.h. */
 #include <windows.h>
 #include <bcrypt.h>
+#include <string.h>
 #pragma comment(lib, "bcrypt.lib")   /* BCryptGenRandom */
 
 #include "modsalt.h"
@@ -36,6 +37,7 @@ int sh_salt_generate(char out[SH_SALT_LEN + 1])
         k++;
     }
     out[SH_SALT_LEN] = 0;
+    if (!strcmp(out, SH_SALT_STOCK)) return sh_salt_generate(out);   /* reserved for a map's stock content */
     return 1;
 }
 

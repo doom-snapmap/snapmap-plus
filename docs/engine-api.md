@@ -220,6 +220,7 @@ The game clock, references to DOOM's own decls, and timers and coroutines that r
 | `now()` | `number` | shared | none | Returns the game time in seconds since the map started. |
 | `native(name)` | `game_name` | shared | none | Refers to one of DOOM's own decls by name, as opposed to a name from this mod. |
 | `uses(prefix)` |  | shared | none | Says that the script builds names beginning with a prefix while it runs, so a published map carries every file of the mod under that prefix; calling it does nothing. |
+| `owns(name)` |  | shared | none | Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing. |
 | `after(seconds, fn)` | `timer` | shared | time | Calls a function once, after a number of game seconds. |
 | `every(seconds, fn)` | `timer` | shared | time | Calls a function again and again, every number of game seconds, until the timer is cancelled. |
 | `run(fn)` | `timer` | shared | time | Starts a function that can pause itself with wait and carry on later. |

@@ -2261,6 +2261,11 @@ function native(name) end
 ---@param prefix string The start of a path in the mod's folder, such as "effects/boss_" or "sounds/"; write it out in quotes, because Snapmap+ reads it without running the script.
 function uses(prefix) end
 
+---Says that the script belongs to an object, so the script travels with every map that places it; a script that belongs to no object, and that no such script requires, is a map rule a mapper turns on. Calling it does nothing.
+---Realm: shared. Leaves behind: none.
+---@param name string An object of this mod a map places, as its file is named in the mod's folder, such as "entities/tyrant"; write it out in quotes, because Snapmap+ reads it without running the script.
+function owns(name) end
+
 ---Calls a function once, after a number of game seconds.
 ---Realm: shared. Leaves behind: time.
 ---@param seconds number Game seconds to wait; 0 or more.

@@ -9,13 +9,45 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           21
+#define SH_MB_RULES           22
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
+
+/* The build's Map Rules report (docs/authoring.md, "Map rules"): what travels with what a map places, and what a
+ * mapper turns on per map. Each is one sentence of the build's report and of the Mods tab. */
+#define SH_MB_SCOPE_SUPPORT_TEXT "Travels with what a map places: %u addition%s to DOOM's files."
+#define SH_MB_SCOPE_RULE_TEXT "Applies only when a mapper turns it on: %u edit%s (%s)."
+#define SH_MB_SCOPE_REPLACE_TEXT "Applies only when a mapper turns it on: %s replaces DOOM's %s."
+/* 1 when the console setting `name` (n bytes) is one the build sets for the mod's campaign content (the resource and
+ * image blacklists): a requirement that travels with whatever a map places of the mod. */
+int sh_mb_campaign_cvar(const char *name, size_t n);
+
+
+/* The refusal of a descriptor written by a later Snapmap+ (a block "format" above SH_MB_DESCRIPTOR_FORMAT). */
+#define SH_MB_NEWER_SENTENCE "This mod was made with a newer Snapmap+; update Snapmap+ to use it."
+/* The block "format" this Snapmap+ reads and writes. */
+#define SH_MB_DESCRIPTOR_FORMAT 2
 #define SH_MB_ID_MAX          64u
 /* A mod has no count or size limit: each file, path and text is heap-sized, bounded only by the platform
  * (Windows paths, wide_path.h; ZIP entry paths, modzip.h). */
 #define SH_MB_HASH_HEX        64u
+
+/* A DOOM file a name a map spells reaches that SnapMap's own set does not offer (only the campaign's archive, or the
+ * product's derived render programs, holds it): its request path, SHA-256, size and the part of the install that
+ * holds it (sh_mb_stock_container). */
+typedef struct sh_mb_stock_ptr {
+    char *path;
+    char sha256[SH_MB_HASH_HEX + 1];
+    char source[32];
+    unsigned long long size;
+} sh_mb_stock_ptr;
+/* The campaign closure of `name` (docs/authoring.md, "Stock content"): every DOOM file SnapMap does not load on its own
+ * that the name reaches, as any kind a map's entity can name it (an entityDef, a material, a model, a sound, ...), and
+ * every such file those files need in turn, exactly as a build's campaign closure finds them. Sorted by path; none
+ * when SnapMap offers the name (or no archive holds it). 1 with *out (sh_mb_stock_ptrs_free), 0 with *why
+ * (malloc'd): the installed game cannot be read, or out of memory. */
+int  sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why);
+void sh_mb_stock_ptrs_free(sh_mb_stock_ptr *p, size_t count);
 #define SH_MB_BUILD_MANIFEST  ".build\\manifest.json"
 #define SH_MB_BLOCK_KEY       "snapmap-plus"   /* the source descriptor's identity */
 
@@ -115,6 +147,13 @@ typedef struct sh_mb_bundle {
      * with other bytes (decl_tree.h), or NULL; edit_files elements. */
     char *edits;
     unsigned edit_files;
+    /* Map rules (docs/authoring.md, "Map rules"): the block's "map_rules", a JSON array with one
+     * {"description","id","name"} per rules/<id>/ folder that holds files, by id; NULL for none. */
+    char *map_rules;
+    /* builder: the derived edits' operations by scope (decl_tree.h sh_dt_classify): those that travel with what a
+     * map places, and those that apply only when a mapper turns their rule on, said once each in scope_edits. */
+    unsigned scope_support, scope_rule;
+    char *scope_edits;
     char **notes;          /* builder: report lines (replacements, closure, edits) */
     size_t note_count, note_cap;
     /* builder: the mod's own strings keys as the author writes them (sh_ma_string_keys), sorted; a decl's
@@ -347,8 +386,14 @@ void sh_mb_free(sh_mb_bundle *bundle);
 #define SH_MB_DESC_EARLIER     3   /* package.json, or a block of an earlier format */
 #define SH_MB_DESC_RETIRED_KEY 4   /* an author key this version does not read */
 #define SH_MB_DESC_UNREADABLE  5   /* no mod.json, not a JSON object, or a format-2 block without a salt */
+#define SH_MB_DESC_NEWER       6   /* a block of a later format than this Snapmap+ reads (SH_MB_NEWER_SENTENCE) */
 int  sh_mb_descriptor_state(const char *folder);
-/* The state with the refusal sentence (SH_MB_EARLIER) for EARLIER, RETIRED_KEY and UNREADABLE; "" for FRESH and
+/* The refusal of a block "format" member `fmt` that is not SH_MB_DESCRIPTOR_FORMAT: SH_MB_NEWER_SENTENCE when it is a
+ * whole number above it (a later Snapmap+ wrote it), SH_MB_EARLIER otherwise (missing, not a number, or below). */
+const char *sh_mb_format_refusal(const char *number_text, int is_number);
+
+/* The state with the refusal sentence (SH_MB_EARLIER, or SH_MB_NEWER_SENTENCE for NEWER) for EARLIER, NEWER,
+ * RETIRED_KEY and UNREADABLE; "" for FRESH and
  * BUILT. */
 int  sh_mb_descriptor_state_why(const char *folder, char **cause);
 
@@ -469,6 +514,8 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_HOOK     7
 /* on.map_start / on.map_end: map-lifecycle hooks reported for closure classification; not listed in scripts.hooks. */
 #define SH_MB_SCRIPT_MAP      8
+/* owns("<name>"): the script belongs to the object of that name (modunit.h, "Map rules"); `event` is "owns". */
+#define SH_MB_SCRIPT_OWNS     9
 #define SH_MB_SCRIPT_DYNAMIC  0x100
 #define SH_MB_SCRIPT_NATIVE   0x200
 typedef void (*sh_mb_script_call_fn)(void *context, int what, const char *event, const char *name, size_t name_len,

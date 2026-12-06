@@ -396,6 +396,21 @@ void sh_modpublish_publish_started(const char *local_id)
     if (local_id && strlen(local_id) < sizeof g_tag.local) strcpy_s(g_tag.local, sizeof g_tag.local, local_id);
 }
 
+char *sh_modpublish_with_notice(const char *description)
+{
+    const char *d = description ? description : "";
+    size_t n = sizeof SH_MODPUBLISH_NOTICE_LINE - 1;
+    size_t keep = strlen(d);
+    if (!strncmp(d, SH_MODPUBLISH_NOTICE_LINE, n) && (d[n] == 0 || d[n] == '\n' || d[n] == '\r')) return NULL;
+    if (keep > SH_MODPUBLISH_NOTICE_ROOM) {
+        keep = SH_MODPUBLISH_NOTICE_ROOM;
+        /* never cut inside a UTF-8 sequence: back up over its continuation bytes to its lead */
+        while (keep && ((unsigned char)d[keep] & 0xC0) == 0x80) keep--;
+        while (keep && (d[keep - 1] == ' ' || d[keep - 1] == '\n' || d[keep - 1] == '\r')) keep--;
+    }
+    return sh_textf("%s%.*s", SH_MODPUBLISH_NOTICE, (int)keep, d);
+}
+
 int sh_modpublish_save_tag(const char *local_id, void *model)
 {
     int tagged, armed = 0;
@@ -422,6 +437,12 @@ int sh_modpublish_save_tag(const char *local_id, void *model)
         else if (tagged < 0)
             mp_log("MODS: save: the search tag '" SH_MODPUBLISH_TAG "' could not be removed from the saved map's tags");
         return tagged > 0 ? 2 : tagged;
+    }
+    /* A publish's save of a modded map: its description's first line says where to get Snapmap+ (once). */
+    if (armed && g_ops.description_notice) {
+        int noted = g_ops.description_notice(g_ops.context, model);
+        if (noted > 0) mp_log("MODS: publish: the description now begins \"" SH_MODPUBLISH_NOTICE_LINE "\"");
+        else if (noted < 0) mp_log("MODS: publish: the description notice could not be written; the map publishes without it");
     }
     if (!g_ops.add_tag) return 0;
     tagged = g_ops.add_tag(g_ops.context, model, SH_MODPUBLISH_TAG);
@@ -1158,24 +1179,40 @@ static int mp_hold_begin(void *editor, unsigned char overwrite)
 /* The local save keeps its rows. Only its cloud copy receives the exact units approved at FINISH. */
 int sh_modpublish_pin_save(sh_modmanifest_list *rows, const char *json, size_t length)
 {
-    size_t i;
+    size_t i, p, prepared_rows = 0;
     int ok, pinned = 0;
+    const sh_modmanifest_row *stock = NULL;
     if (!g_pin.armed) return 0;
     g_pin.armed = 0;
     mp_upload_clear();
-    ok = rows && rows->count == g_pin.rows.count && GetTickCount64() - g_pin.at <= MP_PIN_ARM_MS;
+    /* The save leaves the stock row out (the product's entry names its units); the prepared rows carry it, made at
+     * FINISH from the names the map places, and the published copy names its units. */
+    for (p = 0; p < g_pin.rows.count; p++) {
+        if (sh_modmanifest_row_is_stock(&g_pin.rows.rows[p])) stock = &g_pin.rows.rows[p];
+        else prepared_rows++;
+    }
+    ok = rows && rows->count == prepared_rows && GetTickCount64() - g_pin.at <= MP_PIN_ARM_MS;
+    if (ok && stock && !(rows->uses & SH_MODMANIFEST_USES_STOCK_CONTENT)) ok = 0;   /* the map changed since FINISH */
     AcquireSRWLockExclusive(&g_upload_lock);
-    for (i = 0; ok && i < rows->count; i++) {
-        const sh_modmanifest_row *saved = &rows->rows[i], *prepared = &g_pin.rows.rows[i];
+    for (i = 0, p = 0; ok && i < rows->count; i++, p++) {
+        const sh_modmanifest_row *saved = &rows->rows[i], *prepared;
+        while (sh_modmanifest_row_is_stock(&g_pin.rows.rows[p])) p++;
+        prepared = &g_pin.rows.rows[p];
         sh_modmanifest_row view = *prepared;
         ok = prepared->pinned && !strcmp(saved->salt, prepared->salt);
         if (ok && saved->pinned) ok = !strcmp(saved->build, prepared->build);
         if (ok && !saved->pinned) {
-            ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map;
+            ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map &&
+                 saved->rule_count == prepared->rule_count;
             for (size_t j = 0; ok && j < saved->name_count; j++) {
                 size_t k = 0;
                 while (k < prepared->name_count && _stricmp(saved->names[j], prepared->names[k])) k++;
                 ok = k < prepared->name_count;
+            }
+            for (size_t j = 0; ok && j < saved->rule_count; j++) {
+                size_t k = 0;
+                while (k < prepared->rule_count && _stricmp(saved->rules[j], prepared->rules[k])) k++;
+                ok = k < prepared->rule_count;
             }
             pinned++;
         }
@@ -1185,6 +1222,10 @@ int sh_modpublish_pin_save(sh_modmanifest_list *rows, const char *json, size_t l
         if (ok) ok = sh_modmanifest_list_add(&g_upload.rows, &view);
         if (ok && !saved->pinned)
             sh_modpin_record_modules(&g_upload.rows.rows[i], json, length);
+    }
+    if (ok && stock) {
+        ok = sh_modmanifest_list_add(&g_upload.rows, stock);
+        pinned++;
     }
     if (ok) {
         g_upload.rows.uses = rows->uses;
@@ -2862,6 +2903,38 @@ static int eng_remove_tag(void *c, void *model, const char *tag)
     return eng_list_tag((uint8_t *)model + ENG_MODEL_TAGS, tag, 1);
 }
 
+/* The model's description: idLocalSavedMapModel name +0x30, description +0x60 (the publish completion's equality checks
+ * read them 0x30 apart: VK 0x1411E96D0, GL 0x1411E8A00; edit+0x828 and edit+0x858 for the model at edit+0x7F8). */
+#define ENG_MODEL_DESCRIPTION 0x60
+static int eng_description_notice(void *c, void *model)
+{
+    __declspec(align(16)) uint8_t text[ENG_IDSTR_SIZE];
+    char *have, *want;
+    int built = 0, result = -1;
+    (void)c;
+    if (!model || !InterlockedCompareExchange(&g_eng.ready, 0, 0) || !g_eng.idstr_ctor || !g_eng.idstr_assign || !g_eng.idstr_dtor)
+        return -1;
+    if (!(have = eng_string_dup((uint8_t *)model + ENG_MODEL_DESCRIPTION))) return -1;
+    want = sh_modpublish_with_notice(have);
+    free(have);
+    if (!want) return 0;
+    __try {
+        g_eng.idstr_ctor(text, want);
+        built = 1;
+        g_eng.idstr_assign((uint8_t *)model + ENG_MODEL_DESCRIPTION, text);
+        result = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        backend_log("MODS: publish: the description write faulted");
+        result = -1;
+    }
+    if (built) {
+        __try { g_eng.idstr_dtor(text); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
+    free(want);
+    return result;
+}
+
 /* The published edit's saved-map ids, read at the feed post (the cloud save
  * of this publish has completed, so the cloud-saved id is set). */
 static int eng_edit_ids(void *c, void *edit, char *cloud, size_t cloud_cap, char *local, size_t local_cap)
@@ -3183,6 +3256,7 @@ static const sh_modpublish_ops ENG_OPS = {
     .editor_token = eng_editor_token, .publish_fail = eng_publish_fail, .start = eng_start, .busy = eng_busy,
     .placed_names = eng_placed_names, .editor_notice = eng_editor_notice, .log = eng_log, .add_tag = eng_add_tag,
     .edit_ids = eng_edit_ids, .editor_ids = eng_editor_ids, .published_query = eng_published_query, .remove_tag = eng_remove_tag,
+    .description_notice = eng_description_notice,
     .notice = eng_notice, .account_name = eng_account_name, .key_made = eng_key_made,
     .window_open = eng_window_open,
     .finish_can_ask = eng_finish_can_ask, .finish_ask = eng_finish_ask, .finish_poll = eng_finish_poll,

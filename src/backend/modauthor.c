@@ -59,7 +59,7 @@ static const struct { const char *type; const char *folder; } MA_NAMED[] = {
 
 static const char MA_FOLDERS_SENTENCE[] =
     "materials, images, meshes, collision, animations, effects, environments, particles, entities, sounds, audio, movies, "
-    "scripts, map-modules, virtual-textures, atlases, programs, decls and native";
+    "scripts, map-modules, virtual-textures, atlases, programs, decls and native, and rules/<rule>/ for a map rule";
 
 static int ma_starts(const char *s, const char *p) { return _strnicmp(s, p, strlen(p)) == 0; }
 
@@ -90,7 +90,7 @@ int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
                                        "entities", "sounds", "audio", "movies", "scripts", "map-modules", "virtual-textures",
-                                       "atlases", "programs", "decls", "native", NULL };
+                                       "atlases", "programs", "decls", "native", SH_MA_RULES_DIR, NULL };
     size_t i;
     for (i = 0; top[i]; ++i)
         if (strlen(top[i]) == n && _strnicmp(top[i], name, n) == 0) return 1;
@@ -177,6 +177,32 @@ static int ma_sound_own(const char *salt, const char *rest, size_t rn, size_t *s
     return 1;
 }
 
+int sh_ma_rule_slug(const char *s, size_t n)
+{
+    size_t i;
+    if (!s || !n || n > SH_MA_RULE_MAX) return 0;
+    if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return 0;
+    for (i = 1; i < n; ++i)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-')) return 0;
+    return s[n - 1] != '-';
+}
+
+int sh_ma_rule_of(const char *path, char *id, size_t cap)
+{
+    const char *p = path ? path : "", *s;
+    size_t n = sizeof SH_MA_RULES_DIR;   /* "rules/" */
+    if (id && cap) id[0] = 0;
+    if (_strnicmp(p, SH_MA_RULES_DIR "/", n)) return 0;
+    s = strchr(p + n, '/');
+    if (!s || !s[1] || !sh_ma_rule_slug(p + n, (size_t)(s - (p + n)))) return 0;
+    if (id && cap) {
+        if ((size_t)(s - (p + n)) >= cap) return 0;
+        memcpy(id, p + n, (size_t)(s - (p + n)));
+        id[s - (p + n)] = 0;
+    }
+    return 1;
+}
+
 int sh_ma_request(const char *salt, const char *path, char **request, char **cause)
 {
     char *p = NULL, *slash, *rest;
@@ -186,6 +212,32 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
     if (cause) *cause = NULL;
     if (!salt || !path || !request) return 0;
     if (!(p = ma_lower(path))) return ma_fail(cause, "out of memory", NULL, NULL);
+    if (ma_starts(p, SH_MA_RULES_DIR "/")) {
+        /* a map rule's file: rules/<rule>/<a mod folder>/..., the request of the same path outside rules/<rule>/;
+         * rules/<rule>/rule.json names and describes the rule and is no file of the mod */
+        char *id = p + sizeof SH_MA_RULES_DIR, *s = strchr(id, '/');
+        int ok;
+        if (!s || !sh_ma_rule_slug(id, (size_t)(s - id))) {
+            free(p);
+            return ma_fail(cause, "%s: a map rule's folder is named in lower-case letters, digits and dashes "
+                           "(rules/hardcore-ammo/); rename it", path, NULL);
+        }
+        if (!s[1] || !strcmp(s + 1, SH_MA_RULE_JSON)) { free(p); return 0; }
+        if (!strchr(s + 1, '/')) {
+            free(p);
+            return ma_fail(cause, "%s: a map rule holds the mod's folders (rules/<rule>/native/, rules/<rule>/scripts/, "
+                           "rules/<rule>/decls/) and its rule.json; move it into one", path, NULL);
+        }
+        if (ma_starts(s + 1, SH_MA_RULES_DIR "/")) {
+            free(p);
+            return ma_fail(cause, "%s: a map rule cannot hold another rule; move it to rules/ itself", path, NULL);
+        }
+        ok = sh_ma_request(salt, s + 1, request, cause);
+        if (!ok && cause && !*cause) ma_fail(cause, "%s: a map rule holds the mod's folders and its rule.json only; move "
+                                             "it into one", path, NULL);
+        free(p);
+        return ok;
+    }
     slash = strchr(p, '/');
     if (!slash) { free(p); return 0; }                       /* beside mod.json: not part of the mod */
     n = strlen(p);
@@ -328,7 +380,7 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
     }
     ma_fail(cause, "%s: '%s' is not one of a mod's folders; a mod's files go in materials, images, meshes, collision, "
             "animations, effects, environments, particles, entities, sounds, audio, movies, scripts, map-modules, "
-            "virtual-textures, atlases, programs, decls or native", path, p);
+            "virtual-textures, atlases, programs, decls or native, or a map rule's rules/<rule>/", path, p);
     free(p);
     return 0;
 }

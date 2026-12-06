@@ -340,11 +340,13 @@ static void install_features(const sig_result *results, size_t db)
     /* a speech decl is spoken once, when its mod is built: a played map holds the recorded line */
     sh_mb_set_speech_baker(sh_sdk_speech_build);
     /* a Refresh leaves the build's closure graph whole: entering Play and pinning read no file again */
-    sh_ms_set_build_listener(sh_unit_warm);
+    sh_ms_set_build_listener(sh_unit_built);
     /* and in Play a map's own mods serve what a published copy would carry (modserve.h, the Play view) */
     sh_modscope_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
+    sh_modscope_set_rule_view_source(sh_modpin_row_rule_view);
     /* and the Files view says what each file of a mod travels with */
     sh_modscope_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
+    sh_modscope_set_rules_source(sh_unit_rules, sh_unit_rules_free);
     /* the mod a map chose for a hook only one handler answers is asked first */
     sh_script_set_hook_choice(script_hook_choice);
     sh_sdk_runtime_install();                         /* the script calls that play them */
@@ -367,6 +369,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_cache_set_resolver(&boot_r);
         sh_cache_set_rescan(sh_modserve_index_rescan);
         sh_modmanifest_set_content(sh_cache_on_load);
+        sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
         sh_modmanifest_set_whole(boot_composition_whole);
         sh_cache_sweep_async();
     }

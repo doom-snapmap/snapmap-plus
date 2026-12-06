@@ -1478,9 +1478,10 @@ static void test_campaign_actor_unit(const char *tmp)
     f = find(&b,"generated/decls/entitydef/mods/tident07/second.decl");
     CHECK(f && !has_need(f,"entityDef","ai/ordinary"));
     CHECK(!find(&b,"generated/decls/entitydef/ai/ordinary.decl"));
-    /* What the mod requires of the game is the mod's as a whole: its map unit carries it, and that unit goes with
+    /* The settings the mod's campaign content needs travel with whatever a map places of it: the support unit carries
+     * them, and that unit goes with
      * every row of the mod (modpin.h), so no object's unit repeats it. */
-    if (sh_unit_of(&b,folder,SH_UNIT_ROOT_MAP,&env,&u,&cause)) {
+    if (sh_unit_of(&b,folder,SH_UNIT_ROOT_SUPPORT,&env,&u,&cause)) {
         CHECK(u.manifest && strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}}"));
         CHECK(u.manifest && !strstr(u.manifest, "\"campaign_cvars\"") && !u.empty && u.files == 0);
         sh_unit_free(&u);

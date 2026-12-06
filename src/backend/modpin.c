@@ -237,15 +237,34 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
     return found;
 }
 
+/* What a row asks of its mod's build (modunit.h): each placed root, the mod's support unit, which every row of the
+ * mod carries, then the default map rule when the row turns it on and each named rule it turns on. A borrowed list
+ * (malloc'd array of the row's strings); *n its length. NULL when memory ran out. */
+static const char **mpn_row_roots(const sh_modmanifest_row *row, size_t *n)
+{
+    const char **r = (const char **)calloc(row->name_count + row->rule_count + 3, sizeof *r);
+    size_t i, k = 0;
+    *n = 0;
+    if (!r) return NULL;
+    for (i = 0; i < row->name_count; i++) r[k++] = row->names[i];
+    r[k++] = SH_UNIT_ROOT_SUPPORT;
+    if (row->uses_map) r[k++] = SH_UNIT_ROOT_MAP;
+    for (i = 0; i < row->rule_count; i++) r[k++] = row->rules[i];
+    *n = k;
+    return r;
+}
+
 int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context)
 {
     sh_mb_bundle b = {0};
     char *folder = NULL;
+    const char **all;
+    size_t nall = 0;
     int ok = 1;
     if (!row || !build || !visit) return 0;
-    /* each placed root, then the mod's map unit, which every row of the mod carries */
-    for (size_t i = 0; i <= row->name_count && ok; ++i) {
-        const char *name = i < row->name_count ? row->names[i] : SH_UNIT_ROOT_MAP;
+    if (!(all = mpn_row_roots(row, &nall))) return 0;
+    for (size_t i = 0; i < nall && ok; ++i) {
+        const char *name = all[i];
         sh_unit u = {0};
         char *why = NULL;
         if (!name || !name[0]) { ok = 0; break; }
@@ -261,6 +280,7 @@ int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_mod
         sh_unit_free(&u);
         free(why);
     }
+    free((void *)all);
     free(folder);
     sh_mb_free(&b);
     return ok;
@@ -271,11 +291,72 @@ static sh_mb_bundle g_view_bundle;
 static char *g_view_folder;
 static SRWLOCK g_view_lock = SRWLOCK_INIT;
 
+/* The view of the row's roots and the rules it turns on (the support unit is always in a view). */
+static int mpn_view_of(const sh_modmanifest_row *row, const char *folder, unsigned char **keep, char **why)
+{
+    size_t n = 0;
+    const char **all = mpn_row_roots(row, &n);
+    int ok;
+    if (!all) { if (why) *why = sh_text("out of memory"); return 0; }
+    ok = sh_unit_view(&g_view_bundle, folder, all, n, keep, why);
+    free((void *)all);
+    return ok;
+}
+
 void sh_modpin_view_free(char **off, size_t count)
 {
     size_t i;
     for (i = 0; off && i < count; i++) free(off[i]);
     free(off);
+}
+
+int sh_modpin_row_rule_view(const sh_modmanifest_row *row, const char *build, char ***off, size_t *count, char **why)
+{
+    char *folder = NULL, **list = NULL;
+    unsigned char *withdraw = NULL;
+    const char **on = NULL;
+    size_t i, n = 0, non = 0;
+    int ok = 0;
+    if (why) *why = NULL;
+    if (off) *off = NULL;
+    if (count) *count = 0;
+    if (!row || !build || !off || !count) return 0;
+    on = (const char **)calloc(row->rule_count + 2, sizeof *on);
+    if (!on) { if (why) *why = sh_text("out of memory"); return 0; }
+    if (row->uses_map) on[non++] = SH_UNIT_ROOT_MAP;
+    for (i = 0; i < row->rule_count; i++) on[non++] = row->rules[i];
+    AcquireSRWLockExclusive(&g_view_lock);
+    folder = mpn_folder(row);
+    if (folder && (!g_view_folder || _stricmp(g_view_folder, folder) || strcmp(g_view_bundle.hash, build))) {
+        sh_mb_free(&g_view_bundle);
+        free(g_view_folder);
+        g_view_folder = NULL;
+        if (sh_mb_load_folder(folder, &g_view_bundle) && g_view_bundle.validated) g_view_folder = sh_text(folder);
+        else sh_mb_free(&g_view_bundle);
+    }
+    if (!folder || !g_view_folder || strcmp(g_view_bundle.hash, build) || _stricmp(g_view_bundle.id, row->salt)) {
+        if (why) *why = sh_text("no built folder of that build serves the row here");
+    } else if (sh_unit_rules_off(&g_view_bundle, folder, on, non, &withdraw, why)) {
+        const sh_mb_bundle *b = &g_view_bundle;
+        list = (char **)calloc(b->file_count + 1, sizeof *list);
+        ok = list != NULL;
+        for (i = 0; ok && i < b->file_count; i++) {
+            if (!withdraw[i] || !b->files[i].request) continue;
+            if (!(list[n] = sh_text(b->files[i].request))) ok = 0;
+            else n++;
+        }
+        if (!ok) {
+            sh_modpin_view_free(list, n);
+            list = NULL;
+            if (why) *why = sh_text("out of memory");
+        }
+    }
+    ReleaseSRWLockExclusive(&g_view_lock);
+    free(withdraw);
+    free(folder);
+    free((void *)on);
+    if (ok) { *off = list; *count = n; }
+    return ok;
 }
 
 int sh_modpin_row_view(const sh_modmanifest_row *row, const char *build, char ***off, size_t *count, char **why)
@@ -299,7 +380,7 @@ int sh_modpin_row_view(const sh_modmanifest_row *row, const char *build, char **
     }
     if (!folder || !g_view_folder || strcmp(g_view_bundle.hash, build) || _stricmp(g_view_bundle.id, row->salt)) {
         if (why) *why = sh_text("no built folder of that build serves the row here");
-    } else if (sh_unit_view(&g_view_bundle, folder, (const char *const *)row->names, row->name_count, &keep, why)) {
+    } else if (mpn_view_of(row, folder, &keep, why)) {
         const sh_mb_bundle *b = &g_view_bundle;
         list = (char **)calloc(b->file_count + 1, sizeof *list);
         ok = list != NULL;
@@ -398,18 +479,18 @@ static void mpn_result(sh_modpin_row_result *out, const sh_modmanifest_row *row,
     out->why = why ? sh_text(why) : NULL;
 }
 
-/* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's map unit, which
- * a row carries when it asks for it (uses_map) or when it holds anything. A root no file of the build has is
- * frozen as unavailable. A root whose unit does not prove is frozen the same on a publish; an export stops there
- * and the row stays local. */
+/* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's support unit,
+ * which a row carries when it holds anything, then the unit of each map rule the row turns on (the default "map"
+ * and "rule/<id>"). A root no file of the build has is frozen as unavailable. A root whose unit does not prove is
+ * frozen the same on a publish; an export stops there and the row stays local. */
 static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len, const char *content_root,
                        sh_modpin_row_result *out, int publish)
 {
     sh_mb_bundle b;
     sh_unit *units = NULL;
-    const char **roots = NULL, **hashes = NULL;
+    const char **roots = NULL, **hashes = NULL, **all = NULL;
     char *folder = NULL, *why = NULL, *display = NULL;
-    size_t n = 0, cap, i;
+    size_t n = 0, cap = 0, i;
     int state = -1;
     if (!row) return -1;
     if (row->pinned || !_stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) {
@@ -429,13 +510,13 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         if (publish && !sh_modmanifest_freeze_local(row)) return -1;
         return SH_MODPIN_ABSENT;
     }
-    cap = row->name_count + 1;
-    units = (sh_unit *)calloc(cap, sizeof *units);
-    roots = (const char **)calloc(cap, sizeof *roots);
-    hashes = (const char **)calloc(cap, sizeof *hashes);
-    if (!units || !roots || !hashes) goto done;
-    for (i = 0; i <= row->name_count; i++) {
-        const char *name = i < row->name_count ? row->names[i] : SH_UNIT_ROOT_MAP;
+    all = mpn_row_roots(row, &cap);
+    units = (sh_unit *)calloc(cap + 1, sizeof *units);
+    roots = (const char **)calloc(cap + 1, sizeof *roots);
+    hashes = (const char **)calloc(cap + 1, sizeof *hashes);
+    if (!all || !units || !roots || !hashes) goto done;
+    for (i = 0; i < cap; i++) {
+        const char *name = all[i];
         size_t k;
         int dup = 0;
         if (!name || !name[0]) continue;
@@ -452,9 +533,9 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
             why = NULL;
             continue;
         }
-        /* A mod that gives a map nothing puts no map unit in a row that did not ask for one, unless the row would
-         * then name nothing at all. */
-        if (i == row->name_count && units[n].empty && !row->uses_map && (n || row->missing_count)) dup = 1;
+        /* An empty support unit stays out of a row that names something else; a rule the map turned on is named
+         * even when it gives the map nothing, so the row keeps saying it. */
+        if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty && (n || row->missing_count || i + 1 < cap)) dup = 1;
         for (k = 0; k < n && !dup; k++) dup = !strcmp(units[k].hash, units[n].hash);
         if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
         n++;
@@ -477,6 +558,7 @@ done:
     free(units);
     free((void *)roots);
     free((void *)hashes);
+    free((void *)all);
     free(display);
     free(folder);
     free(why);
@@ -549,14 +631,15 @@ int sh_modpin_row_differs(const sh_modmanifest_row *row)
         }
     }
     if (!differs) {
-        /* A row pinned when the mod gave a map nothing carries no map unit: the installed version may give one. */
-        int has_map = 0;
-        for (k = 0; k < row->unit_count && !has_map; k++) has_map = !strcmp(row->roots[k], SH_UNIT_ROOT_MAP);
-        for (k = 0; k < row->missing_count && !has_map; k++) has_map = !strcmp(row->missing[k], SH_UNIT_ROOT_MAP);
-        if (!has_map) {
+        /* A row pinned when the mod's support gave a map nothing carries no support unit: the installed version may
+         * give one. */
+        int has_support = 0;
+        for (k = 0; k < row->unit_count && !has_support; k++) has_support = !strcmp(row->roots[k], SH_UNIT_ROOT_SUPPORT);
+        for (k = 0; k < row->missing_count && !has_support; k++) has_support = !strcmp(row->missing[k], SH_UNIT_ROOT_SUPPORT);
+        if (!has_support) {
             sh_unit u = {0};
             char *why = NULL;
-            differs = !mpn_unit_of(&b, folder, SH_UNIT_ROOT_MAP, &u, NULL, &why) || !u.empty;
+            differs = !mpn_unit_of(&b, folder, SH_UNIT_ROOT_SUPPORT, &u, NULL, &why) || !u.empty;
             sh_unit_free(&u);
             free(why);
         }

@@ -853,16 +853,24 @@ static int mbs_arg(const char *t, size_t n, size_t i, const char **s, size_t *le
 /* The local a script gave an SDK library: `<name> = require("<lib>")`, for the calls made through it. */
 typedef struct mbs_alias { const char *name; size_t len; char lib; } mbs_alias;
 typedef struct mbs_scan {
-    mbs_alias alias[8];
+    mbs_alias alias[32];
     int naliases;
     size_t native_done;        /* a native(...) reported as its call's argument: not reported again by itself */
 } mbs_scan;
 
-/* require("<lib>") at `at` is assigned to a name: remember it for enemy and weapon. */
+/* The kind of a required module for the asset calls made through it: weapon ('w': register takes a weapon decl's
+ * name); any other ('e': bind takes an entity's name, as the Enemy SDK's enemy.bind and the kits and libraries that
+ * wrap it do). */
+static char mbs_lib_kind(const char *lib, size_t lib_len)
+{
+    return lib_len == 6 && !memcmp(lib, "weapon", 6) ? 'w' : lib_len ? 'e' : 0;
+}
+
+/* require("<lib>") at `at` is assigned to a name: remember it for its asset calls. */
 static void mbs_note_alias(mbs_scan *st, const char *t, size_t at, const char *lib, size_t lib_len)
 {
     size_t e = at, s;
-    char which = lib_len == 5 && !memcmp(lib, "enemy", 5) ? 'e' : lib_len == 6 && !memcmp(lib, "weapon", 6) ? 'w' : 0;
+    char which = mbs_lib_kind(lib, lib_len);
     if (!which || st->naliases == (int)(sizeof st->alias / sizeof st->alias[0])) return;
     while (e && (t[e - 1] == ' ' || t[e - 1] == '\t' || t[e - 1] == '\r' || t[e - 1] == '\n')) e--;
     if (!e || t[e - 1] != '=' || (e > 1 && strchr("=~<>", t[e - 2]))) return;
@@ -879,21 +887,22 @@ static void mbs_note_alias(mbs_scan *st, const char *t, size_t at, const char *l
 /* The word [s, s + wl) is no field of anything: when it starts a call that takes an asset's name, report it
  * (modbundle.h SH_MB_SCRIPT_ASSET, SH_MB_SCRIPT_USES). `i` is past the word. */
 static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size_t wl, size_t i, int line,
-                           sh_mb_script_call_fn fn, void *context)
+                           sh_mb_script_call_fn fn, void *context, char forced)
 {
     static const struct { const char *word; int arg; } plain[] = {
-        { "spawn", 1 }, { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 } };
+        { "spawn", 1 }, { "native", 1 }, { "play_effect", 1 }, { "sound", 2 }, { "decl", 2 }, { "uses", 1 }, { "owns", 1 } };
     static const char *const audio[] = { "post_event", "play_wav", "play_speech" };
     const char *call = NULL, *name = NULL, *first = NULL;
     char callee[96];
     size_t nlen = 0, flen = 0, native_at = (size_t)-1, next = 0, k, j;
     int which = 1, l2 = 0, got, what = SH_MB_SCRIPT_ASSET;
-    char lib = 0;
-    for (k = 0; k < sizeof plain / sizeof plain[0] && !call; k++)
+    char lib = forced;
+    for (k = 0; !forced && k < sizeof plain / sizeof plain[0] && !call; k++)
         if (strlen(plain[k].word) == wl && !memcmp(t + s, plain[k].word, wl)) { call = plain[k].word; which = plain[k].arg; }
     if (!call) {
         size_t e;
-        if (wl == 5 && !memcmp(t + s, "audio", 5)) lib = 'a';
+        if (lib) {}
+        else if (wl == 5 && !memcmp(t + s, "audio", 5)) lib = 'a';
         else if (wl == 3 && !memcmp(t + s, "hud", 3)) lib = 'h';
         for (k = 0; !lib && k < (size_t)st->naliases; k++)
             if (st->alias[k].len == wl && !memcmp(st->alias[k].name, t + s, wl)) lib = st->alias[k].lib;
@@ -934,6 +943,9 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
         what |= SH_MB_SCRIPT_NATIVE;
     } else if (!strcmp(call, "uses")) {
         what = SH_MB_SCRIPT_USES;
+        if (got == 2) got = 0;
+    } else if (!strcmp(call, "owns")) {
+        what = SH_MB_SCRIPT_OWNS;
         if (got == 2) got = 0;
     } else if (got == 2) {
         what |= SH_MB_SCRIPT_NATIVE;
@@ -1019,7 +1031,23 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
                         fn(context, got ? SH_MB_SCRIPT_REQUIRE : SH_MB_SCRIPT_REQUIRE | SH_MB_SCRIPT_DYNAMIC, "",
                            got ? name : NULL, got ? nlen : 0, line);
                     if (got == 1) mbs_note_alias(&st, t, s, name, nlen);
-                } else mbs_asset_call(&st, t, n, s, wl, i, line, fn, context);
+                    if (got == 1) {
+                        /* require("<lib>").bind(<name>, ...) and require("weapon").register(<name>, ...), no local
+                         * between: the call takes the asset's name as through an alias */
+                        char lib = mbs_lib_kind(name, nlen);
+                        int l3 = 0;
+                        size_t j = mbs_skip_space(t, n, i, &l3);
+                        if (lib && j < n && t[j] == '(') {
+                            const char *lit = NULL;
+                            size_t ll = 0, end = 0;
+                            j = mbs_skip_space(t, n, j + 1, &l3);
+                            if (j < n && mbs_literal(t, n, j, &l3, &lit, &ll, &end)) {
+                                j = mbs_skip_space(t, n, end, &l3);
+                                if (j < n && t[j] == ')') mbs_asset_call(&st, t, n, s, wl, j + 1, line, fn, context, lib);
+                            }
+                        }
+                    }
+                } else mbs_asset_call(&st, t, n, s, wl, i, line, fn, context, 0);
             }
             field = 0;
             continue;

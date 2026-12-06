@@ -10,6 +10,18 @@
 /* The folder that holds DOOM's own files the mod changes, at DOOM's own paths. */
 #define SH_MA_NATIVE "native/"
 
+/* Map rules (docs/authoring.md, "Map rules"): rules/<rule>/ holds the mod's folders (native/, scripts/, decls/, any
+ * other) for whole-map behavior a mapper turns on per map, and an optional rules/<rule>/rule.json
+ * {"name": "...", "description": "..."}. A file there stands for the same engine name as the same path outside
+ * rules/<rule>/. <rule> is lower-case letters, digits and dashes, at most SH_MA_RULE_MAX characters. */
+#define SH_MA_RULES_DIR "rules"
+#define SH_MA_RULE_JSON "rule.json"
+#define SH_MA_RULE_MAX  40
+/* 1 when the n bytes at s are a rule's name. */
+int sh_ma_rule_slug(const char *s, size_t n);
+/* 1 when the author path `path` is a file of a map rule's folder, with the rule's name in id (cap bytes; may be NULL). */
+int sh_ma_rule_of(const char *path, char *id, size_t cap);
+
 /* The engine request path of the author path `path` (relative to the mod folder, any case) of the mod with `salt`.
  * Returns 1 with *request (malloc'd, lower case); 0 with *cause (malloc'd sentence) when no folder takes the path,
  * or 0 with *cause NULL for a file beside mod.json. */

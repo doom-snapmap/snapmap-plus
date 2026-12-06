@@ -562,6 +562,195 @@ static void test_real(const char *const *mods, int nmods)
     printf("   %d real edited copies diffed and applied\n", copies_seen);
 }
 
+/* ------------------------------------------------------------------ Map Rules scope */
+
+#define SC_REQ "generated/decls/entitydef/ai/conductor/coop/snapmap_default.decl"
+static const char sc_stock[] =
+    "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tstartingInventory = \"weapon/player/pistol\";\n"
+    "\t\tspeed = 10;\n\t\taiTypeList = {\n\t\t\tnum = 1;\n"
+    "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n\t\t}\n\t}\n}\n";
+
+/* The element of one edited copy, classified for the mod "mods/kscope00/" under `root`. */
+static char *sc_element(const char *copy, const char *root, sh_dt_scope *sc)
+{
+    char cause[300], *one = sh_dt_diff(SC_REQ, sc_stock, strlen(sc_stock), copy, strlen(copy), NULL, cause, sizeof cause), *out;
+    if (!one) { fprintf(stderr, "  diff: %s\n", cause); return NULL; }
+    out = sh_dt_classify(one, strlen(one), sc_stock, strlen(sc_stock), "mods/kscope00/", root, sc);
+    free(one);
+    return out;
+}
+
+/* The same against another stock text. */
+static char *sc_element_from(const char *stock, const char *copy, const char *root, sh_dt_scope *sc)
+{
+    char cause[300], *one = sh_dt_diff(SC_REQ, stock, strlen(stock), copy, strlen(copy), NULL, cause, sizeof cause), *out;
+    if (!one) { fprintf(stderr, "  diff: %s\n", cause); return NULL; }
+    out = sh_dt_classify(one, strlen(one), stock, strlen(stock), "mods/kscope00/", root, sc);
+    free(one);
+    return out;
+}
+
+static void test_scope(void)
+{
+    /* an addition naming the mod's own entityDef: support */
+    static const char own[] =
+        "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tstartingInventory = \"weapon/player/pistol\";\n"
+        "\t\tspeed = 10;\n\t\taiTypeList = {\n\t\t\tnum = 2;\n"
+        "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n"
+        "\t\t\titem[1] = {\n\t\t\t\taiType = \"524288\";\n\t\t\t\tentityDef = \"mods/kscope00/tyrant\";\n\t\t\t}\n\t\t}\n\t}\n}\n";
+    /* a changed value, a removed field, an addition naming DOOM's, a new field naming nothing */
+    static const char rule[] =
+        "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tspeed = 20;\n\t\taiTypeList = {\n\t\t\tnum = 2;\n"
+        "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n"
+        "\t\t\titem[1] = {\n\t\t\t\taiType = \"2\";\n\t\t\t\tentityDef = \"ai/demon/baron\";\n\t\t\t}\n\t\t}\n"
+        "\t\tgravity = 3;\n\t}\n}\n";
+    /* an addition naming the mod's own and DOOM's at once */
+    static const char mixed[] =
+        "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tstartingInventory = \"weapon/player/pistol\";\n"
+        "\t\tspeed = 10;\n\t\taiTypeList = {\n\t\t\tnum = 2;\n"
+        "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n"
+        "\t\t\titem[1] = {\n\t\t\t\tentityDef = \"mods/kscope00/tyrant\";\n\t\t\t\tdeclName = \"ai/demon/baron\";\n\t\t\t}\n"
+        "\t\t}\n\t}\n}\n";
+    sh_dt_scope sc;
+    char *e;
+    printf("-- Map Rules: what adds the mod's own names travels with a placement; every other change is a rule's\n");
+    e = sc_element(own, "map", &sc);
+    CHECK(e && sc.support >= 1 && sc.rule == 0 && !sc.edits);
+    CHECK(e && strstr(e, "\"rule\":\"map\"") && !strstr(e, "\"rule\":1"));
+    free(e);
+    sh_dt_scope_free(&sc);
+    e = sc_element(rule, "map", &sc);
+    CHECK(e && sc.support == 0 && sc.rule >= 4);
+    CHECK(sc.edits && strstr(sc.edits, "speed changed") && strstr(sc.edits, "startingInventory removed"));
+    CHECK(sc.edits && strstr(sc.edits, "added (names DOOM's ai/demon/baron)") && strstr(sc.edits, "gravity set (DOOM's decl leaves it at its default)"));
+    if (sc.edits) printf("   rule edits: %s\n", sc.edits);
+    free(e);
+    sh_dt_scope_free(&sc);
+    e = sc_element(mixed, "map", &sc);
+    CHECK(e && sc.support == 0 && sc.rule >= 1 && sc.edits && strstr(sc.edits, "names DOOM's ai/demon/baron"));
+    free(e);
+    sh_dt_scope_free(&sc);
+    /* An added list entry that spells no name (a conductor row of the mod's aiType mask, as the Eternal and Dark
+     * Ages demon mods add to globalAIMods) registers the mod's objects: support. */
+    {
+        static const char mask_stock[] =
+            "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tglobalAIMods = {\n\t\t\tnum = 1;\n"
+            "\t\t\titem[0] = {\n\t\t\t\taiType = \"SPAWN_AI_TYPE_IMP\";\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        static const char mask_mod[] =
+            "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tglobalAIMods = {\n\t\t\tnum = 2;\n"
+            "\t\t\titem[0] = {\n\t\t\t\taiType = \"SPAWN_AI_TYPE_IMP\";\n\t\t\t}\n"
+            "\t\t\titem[1] = {\n\t\t\t\thealthMod = 1;\n\t\t\t\tdamageMod = 1;\n\t\t\t\taiType = \"524288\";\n\t\t\t}\n"
+            "\t\t}\n\t}\n}\n";
+        char *el = sc_element_from(mask_stock, mask_mod, "map", &sc);
+        CHECK(el && sc.support >= 1 && sc.rule == 0 && !sc.edits);
+        if (sc.edits) printf("   unexpected rule edits: %s\n", sc.edits);
+        free(el);
+        sh_dt_scope_free(&sc);
+    }
+    /* a rules/<id>/ copy is that rule's whole: even its own-name additions */
+    e = sc_element(own, "rule/tyrant-swap", &sc);
+    CHECK(e && sc.support == 0 && sc.rule >= 1 && strstr(e, "\"rule\":\"rule/tyrant-swap\""));
+    free(e);
+    sh_dt_scope_free(&sc);
+    /* an element already classified is classified again, never twice marked */
+    {
+        char *once = sc_element(rule, "map", &sc), *twice;
+        sh_dt_scope sc2;
+        sh_dt_scope_free(&sc);
+        twice = once ? sh_dt_classify(once, strlen(once), sc_stock, strlen(sc_stock), "mods/kscope00/", "map", &sc2) : NULL;
+        CHECK(once && twice && !strcmp(once, twice));
+        sh_dt_scope_free(&sc2);
+        free(once);
+        free(twice);
+    }
+    CHECK(sh_dt_rules_has("map\nrule/double-jump\n", "rule/double-jump") && sh_dt_rules_has("map\n", "MAP") &&
+          !sh_dt_rules_has("map\nrule/double-jump\n", "rule/double") && !sh_dt_rules_has("", "map") &&
+          !sh_dt_rules_has(NULL, "map"));
+}
+
+/* At apply: support always, rule operations only for the rules the map turns on, and nothing of an element derived
+ * from another text of the game's file. */
+static void test_scope_apply(void)
+{
+    static const char copy[] =
+        "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tstartingInventory = \"weapon/player/pistol\";\n"
+        "\t\tspeed = 99;\n\t\taiTypeList = {\n\t\t\tnum = 2;\n"
+        "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n"
+        "\t\t\titem[1] = {\n\t\t\t\taiType = \"524288\";\n\t\t\t\tentityDef = \"mods/kscope00/tyrant\";\n\t\t\t}\n\t\t}\n\t}\n}\n";
+    sh_dt_scope sc;
+    sh_dt_source src;
+    sh_dt_report rep;
+    sh_dt *t;
+    char *e = sc_element(copy, "map", &sc), *arr = NULL, *text;
+    size_t el = e ? strlen(e) : 0;
+    printf("-- Map Rules at apply: a rule's operations wait for the map to turn the rule on\n");
+    sh_dt_scope_free(&sc);
+    if (!e) { CHECK(0); return; }
+    arr = (char *)malloc(el + 3);
+    if (!arr) { free(e); CHECK(0); return; }
+    arr[0] = '[';
+    memcpy(arr + 1, e, el);
+    arr[el + 1] = ']';
+    arr[el + 2] = 0;
+    memset(&src, 0, sizeof src);
+    src.key = "kscope00";
+    src.who = "kscope00@test";
+    src.edits = arr;
+    src.edits_len = strlen(arr);
+    src.rule_filter = 1;
+    src.rules = "";
+    memset(&rep, 0, sizeof rep);
+    t = sh_dt_apply(SC_REQ, sc_stock, strlen(sc_stock), &src, 1, NULL, 0, &rep);
+    text = t ? sh_dt_text(t, NULL) : NULL;
+    CHECK(text && strstr(text, "mods/kscope00/tyrant") && strstr(text, "speed = 10") && !strstr(text, "speed = 99"));
+    CHECK(rep.held >= 1 && rep.stale == 0);
+    free(text);
+    sh_dt_free(t);
+    src.rules = "rule/other\nmap\n";
+    memset(&rep, 0, sizeof rep);
+    t = sh_dt_apply(SC_REQ, sc_stock, strlen(sc_stock), &src, 1, NULL, 0, &rep);
+    text = t ? sh_dt_text(t, NULL) : NULL;
+    CHECK(text && strstr(text, "mods/kscope00/tyrant") && strstr(text, "speed = 99"));
+    CHECK(rep.held == 0);
+    free(text);
+    sh_dt_free(t);
+    /* an editor tweak or an unclassified element: every operation */
+    src.rule_filter = 0;
+    src.rules = NULL;
+    memset(&rep, 0, sizeof rep);
+    t = sh_dt_apply(SC_REQ, sc_stock, strlen(sc_stock), &src, 1, NULL, 0, &rep);
+    text = t ? sh_dt_text(t, NULL) : NULL;
+    CHECK(text && strstr(text, "speed = 99"));
+    free(text);
+    sh_dt_free(t);
+    /* the game's file changed since the mod was built: none of the element applies, and a line says which file */
+    {
+        static const char moved[] =
+            "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\tstartingInventory = \"weapon/player/pistol\";\n"
+            "\t\tspeed = 11;\n\t\taiTypeList = {\n\t\t\tnum = 1;\n"
+            "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        memset(&rep, 0, sizeof rep);
+        rep.line = line_cb;
+        g_lines[0] = 0;
+        t = sh_dt_apply(SC_REQ, moved, strlen(moved), &src, 1, NULL, 0, &rep);
+        text = t ? sh_dt_text(t, NULL) : NULL;
+        CHECK(rep.stale == 1 && rep.applied == 0);
+        CHECK(!text || (!strstr(text, "mods/kscope00/tyrant") && strstr(text, "speed = 11")));
+        CHECK(strstr(g_lines, "were made from another version of DOOM's") && strstr(g_lines, "ai/conductor/coop/snapmap_default"));
+        if (!strstr(g_lines, "another version")) fprintf(stderr, "  lines: %s\n", g_lines);
+        free(text);
+        sh_dt_free(t);
+    }
+    /* sh_dt_edits_slots_rules: rule-scope slots stay out when their rule is off and surface when it is on. */
+    {
+        int n_off = sh_dt_edits_slots_rules(SC_REQ, arr, strlen(arr), "", NULL, NULL);
+        int n_on = sh_dt_edits_slots_rules(SC_REQ, arr, strlen(arr), "map\n", NULL, NULL);
+        CHECK(n_off == 0 && n_on > 0);
+    }
+    free(arr);
+    free(e);
+}
+
 int main(int argc, char **argv)
 {
     const char *doom = NULL, *mods[8];
@@ -583,6 +772,8 @@ int main(int argc, char **argv)
     test_diff();
     test_apply();
     test_scripted_enemy_route();
+    test_scope();
+    test_scope_apply();
     if (doom) {
         sh_modstock_set_install(doom);
         sh_modstock_register();

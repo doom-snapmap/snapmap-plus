@@ -92,6 +92,12 @@ int   sh_cache_unit_state(const char *hash, size_t *missing, unsigned long long 
  * names the map places under its namespace (`placed`, the map's placed names), so a later step (the gate's fetch,
  * the editor's stand-ins) composes it. Any thread. */
 void  sh_cache_note_rows(const struct sh_modmanifest_list *rows, char *const *placed, size_t placed_count);
+/* A map's stock content (modmanifest.h sh_modmanifest_set_stock): the stock unit of `name` made from the installed
+ * game (modunit.h sh_unit_stock, once per name), its manifest put in the cache. 1 with its hash in `unit`, 0 when
+ * SnapMap offers the name, -1 when the game cannot be read. */
+int   sh_cache_stock_unit(const char *name, char unit[65]);
+/* A stock row made outside a load: noted and composed, the composition indexed when it was built. */
+void  sh_cache_stock_ready(const struct sh_modmanifest_list *rows);
 /* 1 when `chash` is a pinned row noted from a map. */
 int   sh_cache_row_known(const char *chash);
 /* 1 when a unit's pointer from `source` (its "game" entry) is checked against this install's bytes before the unit

@@ -116,6 +116,8 @@ void sh_mb_free(sh_mb_bundle *b)
     free(b->registries);
     free(b->scripts);
     free(b->edits);
+    free(b->map_rules);
+    free(b->scope_edits);
     for (i = 0; i < b->note_count; i++) free(b->notes[i]);
     free(b->notes);
     for (i = 0; i < b->warning_list_count; i++) free(b->warning_list[i]);
@@ -304,6 +306,17 @@ static const char *mb_retired_key(const mpj *root)
     return NULL;
 }
 
+const char *sh_mb_format_refusal(const char *number_text, int is_number)
+{
+    const char *p = number_text;
+    unsigned long long v = 0;
+    int digits = 0;
+    if (!is_number || !p) return SH_MB_EARLIER;
+    for (; *p >= '0' && *p <= '9'; p++, digits++) v = v < 100000000ull ? v * 10 + (unsigned)(*p - '0') : v;
+    /* a whole number only: "3", never "2.5" or "-1" */
+    return digits && !*p && v > SH_MB_DESCRIPTOR_FORMAT ? SH_MB_NEWER_SENTENCE : SH_MB_EARLIER;
+}
+
 int sh_mb_descriptor_state_why(const char *folder, char **cause)
 {
     wchar_t *root = folder ? sh_mb_wpath(folder) : NULL, *p;
@@ -340,8 +353,9 @@ int sh_mb_descriptor_state_why(const char *folder, char **cause)
     salt = block && block->type == MPJ_OBJ ? mpj_get(block, "salt") : NULL;
     retired = mb_retired_key(j);
     if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
-        mb_cause(cause, SH_MB_EARLIER);
-        state = SH_MB_DESC_EARLIER;
+        const char *refusal = sh_mb_format_refusal(fmt ? fmt->text : NULL, fmt && fmt->type == MPJ_NUM);
+        mb_cause(cause, refusal);
+        state = refusal == SH_MB_EARLIER ? SH_MB_DESC_EARLIER : SH_MB_DESC_NEWER;
     } else if (retired) {
         (void)retired;
         mb_cause(cause, SH_MB_EARLIER);
@@ -1070,6 +1084,98 @@ static void mb_walk_dir(mb_walk *w, const wchar_t *top, const char *top_rel)
         cur = stack[--n];
     }
     free(stack);
+}
+
+/* ------------------------------------------------------------ map rules ---- */
+
+/* The map rules of the folder (b->map_rules): one entry per rules/<id>/ folder that holds a file of the build, with
+ * its rule.json's name and description. A rule's file standing for the same engine name as another file of the
+ * mod is refused: one name, one file. */
+static int mb_rule_cmp(const void *a, const void *b)
+{
+    const sh_mb_file *x = *(const sh_mb_file *const *)a, *y = *(const sh_mb_file *const *)b;
+    return strcmp(x->request ? x->request : "", y->request ? y->request : "");
+}
+
+static char *mb_rule_text(sh_mb_bundle *b, const mpj *v, const char *rule, const char *key, size_t max)
+{
+    if (!v) return NULL;
+    if (v->type != MPJ_STR || v->len > max || memchr(v->text, 0, v->len)) {
+        mb_error(b, "rules/%s/" SH_MA_RULE_JSON ": \"%s\" is text of at most %u characters", rule, key, (unsigned)max);
+        return NULL;
+    }
+    return mb_strdup(v->text);
+}
+
+static void mb_map_rules(mb_walk *w)
+{
+    sh_mb_bundle *b = w->b;
+    const sh_mb_file **by = NULL;
+    char (*ids)[SH_MA_RULE_MAX + 1] = NULL;
+    size_t i, n = 0, nid = 0;
+    mb_buf o = {0};
+    if (!b->file_count) return;
+    by = (const sh_mb_file **)malloc(b->file_count * sizeof *by);
+    ids = calloc(b->file_count, sizeof *ids);
+    if (!by || !ids) { free((void *)by); free(ids); mb_error(b, "out of memory"); return; }
+    for (i = 0; i < b->file_count; i++) {
+        char id[SH_MA_RULE_MAX + 1];
+        size_t k;
+        if (b->files[i].request) by[n++] = &b->files[i];
+        if (!sh_ma_rule_of(b->files[i].path, id, sizeof id)) continue;
+        for (k = 0; k < nid && strcmp(ids[k], id); k++) {}
+        if (k == nid) strcpy_s(ids[nid++], sizeof ids[0], id);
+    }
+    qsort((void *)by, n, sizeof *by, mb_rule_cmp);
+    for (i = 1; i < n; i++)
+        if (!strcmp(by[i - 1]->request, by[i]->request) &&
+            (sh_ma_rule_of(by[i - 1]->path, NULL, 0) || sh_ma_rule_of(by[i]->path, NULL, 0)))
+            mb_error(b, "%s and %s stand for the same file of the game; a map rule changes a file only one place of "
+                     "the mod changes, so keep one", by[i - 1]->path, by[i]->path);
+    free((void *)by);
+    if (nid > 1) qsort(ids, nid, sizeof *ids, (int (*)(const void *, const void *))strcmp);
+    mb_puts(&o, "[");
+    for (i = 0; i < nid; i++) {
+        wchar_t *dir = NULL, *json = NULL, *wid = NULL;
+        char *text = NULL, *path = NULL, *name = NULL, *description = NULL;
+        size_t len = 0;
+        mpj *doc = NULL;
+        path = sh_textf("rules/%s/" SH_MA_RULE_JSON, ids[i]);
+        if (path && (json = mb_file_wpath(w->root, path)) != NULL && GetFileAttributesW(json) != INVALID_FILE_ATTRIBUTES) {
+            char *cause = NULL;
+            text = (char *)mb_read_wfile(json, 64 * 1024, &len);
+            doc = text ? mb_json_parse(text, len, &cause) : NULL;
+            if (!doc || doc->type != MPJ_OBJ) {
+                mb_error(b, "rules/%s/" SH_MA_RULE_JSON " is not a JSON object%s%s; write it as {\"name\": \"...\", "
+                         "\"description\": \"...\"}", ids[i], cause ? ": " : "", cause ? cause : "");
+            } else {
+                int k;
+                for (k = 0; k < doc->n; k++)
+                    if (strcmp(doc->keys[k], "name") && strcmp(doc->keys[k], "description"))
+                        mb_error(b, "rules/%s/" SH_MA_RULE_JSON " has \"%s\"; a rule.json has \"name\" and \"description\" "
+                                 "only", ids[i], doc->keys[k]);
+                name = mb_rule_text(b, mpj_get(doc, "name"), ids[i], "name", 80);
+                description = mb_rule_text(b, mpj_get(doc, "description"), ids[i], "description", 400);
+            }
+            free(cause);
+        }
+        if (i) mb_puts(&o, ",");
+        mb_puts(&o, "{\"description\":");
+        mb_put_jcstr(&o, description ? description : "");
+        mb_puts(&o, ",\"id\":");
+        mb_put_jcstr(&o, ids[i]);
+        mb_puts(&o, ",\"name\":");
+        mb_put_jcstr(&o, name ? name : "");
+        mb_puts(&o, "}");
+        mpj_free(doc);
+        free(text); free(path); free(name); free(description); free(dir); free(json); free(wid);
+    }
+    mb_puts(&o, "]");
+    free(ids);
+    if (o.oom) { free(o.p); mb_error(b, "out of memory"); return; }
+    free(b->map_rules);
+    b->map_rules = nid ? o.p : NULL;
+    if (!nid) free(o.p);
 }
 
 static void mb_walk_top(mb_walk *w)
@@ -2211,7 +2317,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                 bs = mpj_get(block, "salt");
             }
             if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
-                mb_error(out, SH_MB_EARLIER);
+                mb_error(out, sh_mb_format_refusal(fmt ? fmt->text : NULL, fmt && fmt->type == MPJ_NUM));
             } else if (bs && (bs->type != MPJ_STR || !sh_salt_valid(bs->text, bs->len))) {
                 mb_error(out, "The part of mod.json that Snapmap+ writes (\"" SH_MB_BLOCK_KEY "\") is damaged, so this mod cannot be told apart; put back mod.json from a backup, or make the mod again with New mod");
             } else if (bs && salt && (strlen(salt) != bs->len || memcmp(salt, bs->text, bs->len) != 0)) {
@@ -2277,6 +2383,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     w.outside = 0;
     w.editor_native = 0;
     mb_walk_top(&w);
+    if (!out->errors) mb_map_rules(&w);
     if (!from_unit && effective && !out->errors) {
         wchar_t *native = mb_file_wpath(root, "editor/native");
         DWORD attr = native ? GetFileAttributesW(native) : INVALID_FILE_ATTRIBUTES;

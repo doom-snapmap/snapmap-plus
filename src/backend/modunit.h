@@ -4,18 +4,26 @@
  * serves under any namespace. Roots are derived, never declared by the author:
  *   an object   the entityDef, Toybox row or module a map places; the unit is that object's own closure
  *   an asset    a file of the mod an entity's edit names that is no object; the closure from that file
- *   the map     the mod itself, once: what it gives every map that uses it, whatever the map places: the DOOM
- *               files it changes or holds, the enumerated decls naming none of its defs, the md6Defs mod.json
- *               lists for the player, the entry scripts no single object owns, the files mod.json's hud, scenes
- *               and companions name that no object's unit carries, its requirements and its map setting defaults
+ *   support     what travels with whatever a map places of the mod (docs/authoring.md, "Map rules"): the DOOM
+ *               files it holds unchanged (surfaces), its edited copies of DOOM decls that add the mod's own names
+ *               (decl_tree.h sh_dt_classify), the enumerated decls naming none of its defs, the md6Defs mod.json
+ *               lists for the player, the files mod.json's hud, scenes and companions name that no object's unit
+ *               carries, the console settings its campaign content needs and its map setting defaults
+ *   the map     the mod's default map rule, which a mapper turns on per map ("Use in this map"): the DOOM files
+ *               it replaces, its edited copies that change DOOM's values only, the entry scripts that own no
+ *               object, and its other requirements
+ *   a rule      rule/<id>: everything in the mod's rules/<id>/ folder, a named map rule a mapper turns on per map
  * A closure grows through the build's needs, the names a file spells, a script's calls and strings, and
  * whole-asset rules, with no size rule. A script reaches what it names: the asset of each call that takes one
  * (modbundle.h SH_MB_SCRIPT_ASSET), the file of exactly the name any string literal spells, and, for the names it
  * builds while it runs, every file under a prefix it declares with uses("<prefix>"), the prefix being a path in the
  * mod's folder ("effects/boss_"). A sound bank comes with the kept files that post one of its events, and brings
  * nothing else. Every carried file is the build's own bytes and every need resolves inside the unit, so an object's unit
- * does not change when the mod changes something the object does not reach. A map that uses any of a mod composes
- * the mod's map unit beside the units of what it places (modpin.h). Pure file work, any thread. */
+ * does not change when the mod changes something the object does not reach. An entry script belongs to the objects
+ * its on.<event> binds, its entity-taking asset calls (spawn, play_effect, enemy.bind) and its owns("<name>") calls
+ * name; one that belongs to none is the default map rule's. A map that uses any of a mod composes the mod's support
+ * unit beside the units of what it places, and its map and rule units only when the mapper turned them on
+ * (modpin.h). Pure file work, any thread. */
 #ifndef SNAPMAP_PLUS_MODUNIT_H
 #define SNAPMAP_PLUS_MODUNIT_H
 
@@ -29,21 +37,34 @@
 /* A root's name, as a map's row keys its unit: an object's is the author name of the file that provides it
  * (entities/tyrant), an asset's is SH_UNIT_ROOT_ASSET and its file's author name (asset/materials/rust), and the
  * map root is SH_UNIT_ROOT_MAP. No author folder is named "asset" or "map", so the three never collide. */
-#define SH_UNIT_ROOT_MAP   "map"
-#define SH_UNIT_ROOT_ASSET "asset/"
+#define SH_UNIT_ROOT_MAP     "map"
+#define SH_UNIT_ROOT_ASSET   "asset/"
+#define SH_UNIT_ROOT_SUPPORT "support"
+#define SH_UNIT_ROOT_RULE    "rule/"
+
+/* 1 when a root's name is a map rule's: "map" (the default rule) or "rule/<id>". */
+static __inline int sh_unit_root_is_rule(const char *root)
+{
+    return root && (!strcmp(root, SH_UNIT_ROOT_MAP) || !strncmp(root, SH_UNIT_ROOT_RULE, sizeof SH_UNIT_ROOT_RULE - 1));
+}
 
 /* 1 when a root's name is an object's: something a map places, which stands in when its unit is absent. */
 static __inline int sh_unit_root_is_object(const char *root)
 {
-    return root && strcmp(root, SH_UNIT_ROOT_MAP) && strncmp(root, SH_UNIT_ROOT_ASSET, sizeof SH_UNIT_ROOT_ASSET - 1);
+    return root && !sh_unit_root_is_rule(root) && strcmp(root, SH_UNIT_ROOT_SUPPORT) &&
+           strncmp(root, SH_UNIT_ROOT_ASSET, sizeof SH_UNIT_ROOT_ASSET - 1);
 }
 
-/* Root kinds, as the manifest's root.kind spells them: "entity", "toybox", "module", "asset", "map". */
-#define SH_UNIT_ENTITY 1
-#define SH_UNIT_TOYBOX 2
-#define SH_UNIT_MODULE 3
-#define SH_UNIT_ASSET  4
-#define SH_UNIT_MAP    5
+/* Root kinds, as the manifest's root.kind spells them: "entity", "toybox", "module", "asset", "map", "support",
+ * "rule", "stock". */
+#define SH_UNIT_ENTITY  1
+#define SH_UNIT_TOYBOX  2
+#define SH_UNIT_MODULE  3
+#define SH_UNIT_ASSET   4
+#define SH_UNIT_MAP     5
+#define SH_UNIT_SUPPORT 6
+#define SH_UNIT_RULE    7
+#define SH_UNIT_STOCK   8
 
 /* 1 when DOOM or the product holds `request` (lower case), with its SHA-256 and its archive ("gameresources",
  * "snap_gameresources", "loose" or "product") in `source`; 0 when neither does; -1 when the game's files cannot be read. */
@@ -58,7 +79,7 @@ typedef struct sh_unit_env {
 typedef struct sh_unit {
     int kind;                    /* SH_UNIT_* */
     int absent_root;             /* failed lookup: the built mod has no file providing the selected name */
-    int empty;                   /* a map unit of a mod that gives a map nothing: no file, pointer or mod.json share */
+    int empty;                   /* a support, map or rule unit that gives a map nothing: no file, pointer or share */
     char *root;                  /* the root's name (above) */
     char hash[SH_MB_HASH_HEX + 1];   /* SHA-256 of the manifest: the unit's identity */
     char *manifest;              /* the canonical bytes, NUL-terminated */
@@ -79,8 +100,15 @@ int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, con
                 char **why);
 void sh_unit_free(sh_unit *u);
 
-/* The files of `b` a map is served when it places `roots` (`count` names, each as sh_unit_of takes one): per file
- * of the bundle, 1 when the unit of one of the roots, or the mod's map unit, carries it or points to it. It is the
+/* The stock unit of a name a map spells (docs/authoring.md, "Stock content"): no file, every DOOM file the name reaches
+ * that SnapMap does not offer as a pointer (sh_mb_stock_closure, at its own path below native/), and the campaign
+ * settings; root {"kind":"stock","name":<name>}. 1 with *out (sh_unit_free); `empty` (no pointer) when SnapMap offers
+ * the name, so the map needs no unit for it. 0 with *why (malloc'd) when the installed game cannot be read. */
+int  sh_unit_stock(const char *name, sh_unit *out, char **why);
+
+/* The files of `b` a map is served when it places `roots` (`count` names, each as sh_unit_of takes one, a rule's
+ * "map" or "rule/<id>" when the map turned it on): per file of the bundle, 1 when the unit of one of the roots, or
+ * the mod's support unit, carries it or points to it. It is the
  * union of those units' files, found without making a unit: no manifest, no proof, no question to the game, and
  * no file read that an earlier walk of the build has read. A name the mod does not have adds nothing. 1 with
  * *keep (malloc'd, b->file_count bytes); 0 with *why (malloc'd) when a file the closure reads does not read or is
@@ -108,6 +136,35 @@ void sh_unit_reasons_free(sh_unit_reason *r, size_t count);
  * for `b` after a build (it reads the files whose refs the cache lacks, and takes from the build that each file
  * is unchanged); sh_unit_forget drops every graph in memory. Neither changes what a unit or a view is. */
 void sh_unit_warm(const sh_mb_bundle *b, const char *folder);
+
+/* The map rules a mapper turns on per map (docs/authoring.md, "Map rules"): the default rule ("map") when the mod
+ * has content of that scope, then each rules/<id>/ folder ("rule/<id>") with its rule.json's name and description.
+ * The default rule's name is "" and its description says what it changes (SH_UNIT_MAP_RULE_TEXT). 1 with *out
+ * (sh_unit_rules_free); 0 with *why (malloc'd). */
+typedef struct sh_unit_rule {
+    char *root;                  /* "map" or "rule/<id>" */
+    char *name;                  /* the rule's name, "" when it has none */
+    char *description;           /* its description, "" when it has none */
+} sh_unit_rule;
+#define SH_UNIT_MAP_RULE_TEXT "Changes for the whole map: %s."
+/* The build's sentence for an entry script that belongs to no object: it is the default map rule's. */
+#define SH_UNIT_SCRIPT_RULE_TEXT "%s runs only when a mapper turns on a rule; to make it travel with an object, write owns(\"<object>\") in it."
+int  sh_unit_rules(const sh_mb_bundle *b, const char *folder, sh_unit_rule **out, size_t *count, char **why);
+void sh_unit_rules_free(sh_unit_rule *r, size_t count);
+/* Visit the author path of each entry script outside rules/ that belongs to no object. Returns how many, -1 when the
+ * build's files could not be traced. */
+int  sh_unit_unowned_scripts(const sh_mb_bundle *b, const char *folder, void (*fn)(void *context, const char *path),
+                             void *context);
+/* What the editor withdraws of a build while a map is open (modserve.h, "rule view"): per file, 1 when only map rules
+ * the map does not turn on carry it: a rule's unit keeps it and neither the support unit, the unit of any object the
+ * mod offers, nor a rule among `on` ("map", "rule/<id>", `count` of them) does. 1 with *off (malloc'd); 0 with *why. */
+int  sh_unit_rules_off(const sh_mb_bundle *b, const char *folder, const char *const *on, size_t count,
+                       unsigned char **off, char **why);
+/* 1 when `root` is one of `on` (`count` roots). */
+int  sh_unit_rules_on_has(const char *const *on, size_t count, const char *root);
+/* After a build (modlibrary.h sh_ms_set_build_listener): sh_unit_warm, then the build's Map Rules report said once
+ * (what travels with what a map places, what a mapper turns on, each script that belongs to no object). */
+void sh_unit_built(const sh_mb_bundle *b, const char *folder);
 void sh_unit_forget(void);
 
 /* Write the unit's manifest at <content root>\units\<hash>.json (a file already there with those bytes is kept).

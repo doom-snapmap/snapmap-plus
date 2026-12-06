@@ -2245,12 +2245,20 @@ static void ms_stopped_set(const char *id, int stopped)
     strncpy_s(g_stopped[g_nstopped++], sizeof *g_stopped, id, _TRUNCATE);
 }
 
+/* 1 when bundle b has at least one cvar active under the open map's rule state. */
+static int ms_req_has_active_cvars(const ms_bundle *b)
+{
+    int k;
+    for (k = 0; b && k < b->req_ncvars; ++k) if (ms_req_cvar_active(b, k)) return 1;
+    return 0;
+}
+
 /* Accepted: admitted, not lost a conflict (ms_req_conflicts), and in scope for
  * the current map (modserve.h, map scope). */
 static int ms_req_accepted(const ms_bundle *b)
 {
     return b->admitted && b->req_text && !InterlockedCompareExchange((volatile LONG *)&b->req_lost_to, 0, 0) &&
-           (b->req_ncvars || b->req_nact || b->req_ndeact) &&
+           (ms_req_has_active_cvars(b) || (ms_req_cmds_active(b) && (b->req_nact || b->req_ndeact))) &&
            !InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0);
 }
 
@@ -2279,25 +2287,27 @@ static int ms_req_order(const ms_index *x, int *order, int (*keep)(const ms_bund
     return n;
 }
 
-/* Its requirements apply for the current listing: admitted, asks cvars, in scope. */
+/* Its requirements apply for the current listing: admitted, asks active cvars, in scope. */
 static int ms_req_contends(const ms_bundle *b)
 {
-    return b->admitted && b->req_text && b->req_ncvars > 0 &&
+    return b->admitted && b->req_text && ms_req_has_active_cvars(b) &&
            !InterlockedCompareExchange((volatile LONG *)&b->req_off, 0, 0);
 }
 
-/* The first cvar of `b` that `w` asks at another value: its index in each. */
+/* The first active cvar of `b` that `w` asks at another value: its index in each. */
 static int ms_req_clash(const ms_bundle *b, const ms_bundle *w, int *bk, int *wm)
 {
     int k, m;
-    for (k = 0; k < b->req_ncvars; ++k)
+    for (k = 0; k < b->req_ncvars; ++k) {
+        if (!ms_req_cvar_active(b, k)) continue;
         for (m = 0; m < w->req_ncvars; ++m)
-            if (!_stricmp(w->req_cvars[m].name, b->req_cvars[k].name) &&
+            if (ms_req_cvar_active(w, m) && !_stricmp(w->req_cvars[m].name, b->req_cvars[k].name) &&
                 !sh_map_cvar_same(w->req_cvars[m].value, b->req_cvars[k].value)) {
                 *bk = k;
                 *wm = m;
                 return 1;
             }
+    }
     return 0;
 }
 
@@ -2419,7 +2429,9 @@ static void ms_req_mark_bundle(ms_index *x, ms_bundle *b)
         return;
     }
     for (k = 0; k < b->req_ncvars; ++k) {
-        const ms_held *h = ms_held_find(b->req_cvars[k].name);
+        const ms_held *h;
+        if (!ms_req_cvar_active(b, k)) continue;
+        h = ms_held_find(b->req_cvars[k].name);
         if (h && h->state == 1 && sh_map_cvar_same(h->want, b->req_cvars[k].value)) continue;
         if (names.n) ms_text_put(&names, ", ", 2);
         ms_text_put(&names, b->req_cvars[k].name, strlen(b->req_cvars[k].name));
@@ -2478,14 +2490,17 @@ int sh_modserve_requirements(void)
         const ms_bundle *b = &x->bundles[i];
         if (!ms_req_accepted(b)) continue;
         for (k = 0; k < b->req_ncvars; ++k) {
+            if (!ms_req_cvar_active(b, k)) continue;
             dup = 0;
             for (j = 0; j < i && !dup; ++j) {
                 const ms_bundle *e = &x->bundles[j];
                 int m;
                 if (!ms_req_accepted(e)) continue;
-                for (m = 0; m < e->req_ncvars && !dup; ++m) dup = !_stricmp(e->req_cvars[m].name, b->req_cvars[k].name);
+                for (m = 0; m < e->req_ncvars && !dup; ++m)
+                    dup = ms_req_cvar_active(e, m) && !_stricmp(e->req_cvars[m].name, b->req_cvars[k].name);
             }
-            for (j = 0; j < k && !dup; ++j) dup = !_stricmp(b->req_cvars[j].name, b->req_cvars[k].name);
+            for (j = 0; j < k && !dup; ++j)
+                dup = ms_req_cvar_active(b, j) && !_stricmp(b->req_cvars[j].name, b->req_cvars[k].name);
             n += !dup;
         }
     }
@@ -2562,7 +2577,9 @@ int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *
             for (i = 0; i < n; ++i) {
                 const ms_bundle *b = &x->bundles[order[i]];
                 for (k = 0; k < b->req_ncvars; ++k) {
-                    ms_held *h = ms_held_find(b->req_cvars[k].name);
+                    ms_held *h;
+                    if (!ms_req_cvar_active(b, k)) continue;
+                    h = ms_held_find(b->req_cvars[k].name);
                     if (h && h->needed) continue;
                     if (!h) {
                         char *name = _strdup(b->req_cvars[k].name);
@@ -2601,7 +2618,7 @@ int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *
     for (i = g_nactive - 1; i >= 0; --i) {
         int still = 0, b;
         for (b = 0; x && b < x->nbundles && !still; ++b)
-            still = ms_req_accepted(&x->bundles[b]) && !strcmp(x->bundles[b].id, g_active[i].id);
+            still = ms_req_accepted(&x->bundles[b]) && ms_req_cmds_active(&x->bundles[b]) && !strcmp(x->bundles[b].id, g_active[i].id);
         if (still) continue;
         if (g_active[i].ndeact && (!ops || !ops->command)) continue;   /* kept until a pass can run its lines */
         ms_log("%s: requirements of %s stopped%s", phase, g_active[i].who,
@@ -2749,7 +2766,7 @@ finish:
     for (i = 0; x && i < x->nbundles; ++i) {
         ms_bundle *b = &x->bundles[i];
         ms_active *a;
-        if (!ms_req_accepted(b)) continue;
+        if (!ms_req_accepted(b) || !ms_req_cmds_active(b)) continue;
         a = ms_active_find(b->id);
         if (!a) {
             int ran = 0;
@@ -2879,17 +2896,19 @@ int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
             const ms_held *h = ms_held_find(b->req_cvars[k].name);
             const char *state;
             char *why;
+            int roff = !off && !ms_req_cvar_active(b, k);
             if (b->req_lost_to) state = "refused", why = sh_textf(" (%s)", lost ? lost : "a cvar lost a conflict");
-            else if (off) {
+            else if (off || roff) {
+                const char *rwhy = roff ? "its map rule is off" : scope_why;
                 state = "not active for this map";
                 if (h && h->needed && h->state == 1 && sh_map_cvar_same(h->want, b->req_cvars[k].value))
-                    why = sh_textf(" (%s; the cvar has this value because %s asks it)", scope_why, h->owner ? h->owner : "");
+                    why = sh_textf(" (%s; the cvar has this value because %s asks it)", rwhy, h->owner ? h->owner : "");
                 else if (h && h->owned && !h->needed)
-                    why = sh_textf(" (%s; restored to \"%s\" at the next editor pass or map load)", scope_why,
+                    why = sh_textf(" (%s; restored to \"%s\" at the next editor pass or map load)", rwhy,
                                    h->original ? h->original : "");
                 else if (stopped)
-                    why = sh_textf(" (%s; restored: the cvar is back at the value it displaced)", scope_why);
-                else why = sh_textf(" (%s)", scope_why);
+                    why = sh_textf(" (%s; restored: the cvar is back at the value it displaced)", rwhy);
+                else why = sh_textf(" (%s)", rwhy);
             } else if (!h || !h->needed || !sh_map_cvar_same(h->want, b->req_cvars[k].value) || h->state == 0)
                 state = "not applied yet", why = _strdup(" (the next editor pass or map load applies it)");
             else if (h->state == 1) state = "live", why = _strdup("");
@@ -2902,7 +2921,7 @@ int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
         for (k = 0; k < b->req_nact; ++k) {
             const char *state = b->req_lost_to ? "not run (a cvar lost a conflict)"
                               : a ? (k < a->act_ran ? "ran" : "NOT run")
-                              : off ? (stopped ? "ran, then stopped (not active for this map)" : "not run (not active for this map)")
+                              : (off || !ms_req_cmds_active(b)) ? (stopped ? "ran, then stopped (not active for this map)" : "not run (not active for this map)")
                               : "runs at the next editor pass or map load";
             ms_say(fn, context, "requirements: %s: activate command \"%s\": %s", ms_label(b),
                         b->req_act[k], state);
@@ -2924,7 +2943,7 @@ int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
     for (i = 0; i < g_nactive; ++i) {
         int still = 0, b;
         for (b = 0; x && b < x->nbundles && !still; ++b)
-            still = ms_req_accepted(&x->bundles[b]) && !strcmp(x->bundles[b].id, g_active[i].id);
+            still = ms_req_accepted(&x->bundles[b]) && ms_req_cmds_active(&x->bundles[b]) && !strcmp(x->bundles[b].id, g_active[i].id);
         if (still) continue;
         ms_say(fn, context, "requirements: %s stopped; its %d deactivate command(s) run at the next "
                     "editor pass or map load", g_active[i].who, g_active[i].ndeact);

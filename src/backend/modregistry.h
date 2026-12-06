@@ -105,6 +105,10 @@ typedef struct sh_mr_source {
     const sh_mr_decl *decls;   /* its encounters, scores, weapons and ammo decls */
     int ndecls;
     int editor_only;           /* 1 for undeclared editor-time bundles (family/picker preview only, not Play ammo) */
+    /* With rule_filter 1, an operation of rule scope applies only when `rules` (one root a line) turns its rule on
+     * (decl_tree.h sh_dt_source). */
+    int rule_filter;
+    const char *rules;
     int (*entity_unavailable)(void *context, const char *name);
     void (*single_actor)(void *context, int encounter, const char *actor);
     void *context;

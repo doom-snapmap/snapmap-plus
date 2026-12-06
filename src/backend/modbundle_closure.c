@@ -1227,6 +1227,9 @@ void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absen
     free(b->edits);
     b->edits = NULL;
     b->edit_files = 0;
+    free(b->scope_edits);
+    b->scope_edits = NULL;
+    b->scope_support = b->scope_rule = 0;
     for (i = 0; i < b->file_count; i++) {
         sh_mb_file *f = &b->files[i];
         unsigned char *copy = NULL, *stock = NULL;
@@ -1263,10 +1266,10 @@ void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absen
             continue;
         }
         json = sh_dt_diff(f->request, (const char *)stock, slen, (const char *)copy, clen, &counts, cause, sizeof cause);
-        HeapFree(GetProcessHeap(), 0, stock);
         free(copy);
 
         if (!json) {
+            HeapFree(GetProcessHeap(), 0, stock);
             if (!strncmp(cause, "the game's text", 15))
                 mb_error(b, "%s: %s, so the edits this copy makes cannot be derived", f->path, cause);
             else
@@ -1286,6 +1289,30 @@ void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absen
                         dropped, dropped == 1 ? "y" : "ies", dropped == 1 ? "s" : "", dropped == 1 ? "is" : "are");
             } else free(kept);
         }
+        {
+            /* Map Rules scope (decl_tree.h sh_dt_classify): an addition naming the mod's own things travels with what
+             * a map places; every other operation applies only when a mapper turns its rule on */
+            char ns[SH_MB_ID_MAX + 16], rule[SH_MA_RULE_MAX + 8] = "map", id[SH_MA_RULE_MAX + 1];
+            sh_dt_scope scope;
+            char *scoped;
+            _snprintf_s(ns, sizeof ns, _TRUNCATE, "mods/%s/", b->id);
+            if (sh_ma_rule_of(f->path, id, sizeof id)) _snprintf_s(rule, sizeof rule, _TRUNCATE, "rule/%s", id);
+            scoped = sh_dt_classify(json, strlen(json), (const char *)stock, slen, ns, rule, &scope);
+            if (!scoped) { mb_error(b, "out of memory"); sh_dt_scope_free(&scope); }
+            else {
+                free(json);
+                json = scoped;
+                b->scope_support += (unsigned)scope.support;
+                b->scope_rule += (unsigned)scope.rule;
+                if (scope.edits) {
+                    char *all = b->scope_edits ? sh_textf("%s; %s: %s", b->scope_edits, f->request, scope.edits)
+                                               : sh_textf("%s: %s", f->request, scope.edits);
+                    if (all) { free(b->scope_edits); b->scope_edits = all; }
+                }
+                sh_dt_scope_free(&scope);
+            }
+        }
+        HeapFree(GetProcessHeap(), 0, stock);
         f->edit = json;
         mb_put(&o, b->edit_files ? "," : "[", 1);
         mb_puts(&o, json);
@@ -1327,8 +1354,16 @@ void mb_report(sh_mb_bundle *b)
                     ops == 1 ? "" : "s", c.set, c.remove, c.list, c.list == 1 ? "y" : "ies", c.keyed, c.bag,
                     c.bag == 1 ? "y" : "ies", c.drop, c.drop == 1 ? "y" : "ies");
             declared++;
-        } else if (f->cls == SH_MB_CLASS_REPLACE) mb_note(b, "replaces %s", f->request);
+        } else if (f->cls == SH_MB_CLASS_REPLACE) {
+            mb_note(b, "replaces %s", f->request);
+            mb_note(b, SH_MB_SCOPE_REPLACE_TEXT, f->path, f->request);
+        }
     }
+    if (b->scope_support)
+        mb_note(b, SH_MB_SCOPE_SUPPORT_TEXT, b->scope_support, b->scope_support == 1 ? "" : "s");
+    if (b->scope_rule)
+        mb_note(b, SH_MB_SCOPE_RULE_TEXT, b->scope_rule, b->scope_rule == 1 ? "" : "s",
+                b->scope_edits ? b->scope_edits : "");
     if (b->classes.surfaces) mb_note(b, "surfaces %u game file%s", b->classes.surfaces, b->classes.surfaces == 1 ? "" : "s");
     if (b->edit_files)
         mb_note(b, "edits %u game file%s: maps that declare this mod get the game's text with these edits", b->edit_files,
@@ -2158,33 +2193,121 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
     sh_mb_requests_free(cand, n);
 }
 
+/* The walk itself: every need of every file, the files it adds walked in turn. 0 when the stock operations are not
+ * bound (nothing walked). `estimate` 1 counts the build's manifest toward its size bound. */
+static int mb_closure_walk(mb_closure *c, sh_mb_bundle *b, const sh_mb_resolver *r, const wchar_t *root, int estimate)
+{
+    size_t i, k, len = 0;
+    char *text;
+    memset(c, 0, sizeof *c);
+    c->b = b;
+    c->r = r;
+    c->root = root;
+    c->ops = mb_stock();
+    if (!c->ops || !c->ops->container || !c->ops->identify || !c->ops->read) return 0;
+    c->cap = b->file_count + 64;
+    c->by_req = (size_t *)malloc(sizeof(size_t) * c->cap);
+    if (!c->by_req) { mb_error(b, "out of memory"); return 0; }
+    for (i = 0; i < b->file_count; i++) c->by_req[c->n++] = i;
+    qsort_s(c->by_req, c->n, sizeof *c->by_req, mb_by_request_cmp, b);
+    if (estimate) {
+        text = mb_emit(b, 1, &len);
+        c->manifest = len + SH_MB_HASH_HEX + 20;
+        free(text);
+    }
+    /* The bundle grows while it is walked: every file added is walked too. */
+    for (i = 0; i < b->file_count && !c->stopped; i++)
+        for (k = 0; k < b->files[i].need_count && !c->stopped; k++) mb_closure_need(c, i, k);
+    free(c->by_req);
+    c->by_req = NULL;
+    for (i = 0; i < c->vt_n; i++) free(c->vt_rows[i]);
+    free(c->vt_rows);
+    c->vt_rows = NULL;
+    for (i = 0; i < c->nprograms; i++) free(c->programs[i]);
+    free(c->programs);
+    c->programs = NULL;
+    return 1;
+}
+
+/* The probes of a name a map spells: every kind of DOOM file a map's entity can name (its inherit, and the values
+ * the Assets tab writes: a material, a model, a sound, a particle system, an effect, a light's material). */
+static const char *const mb_stock_probe_types[] = { "entityDef", "material", "model", "md6Def", "discreteAnimation",
+                                                     "particle", "fx", "sound", "image", "swf", "env", NULL };
+
+void sh_mb_stock_ptrs_free(sh_mb_stock_ptr *p, size_t count)
+{
+    size_t i;
+    for (i = 0; p && i < count; i++) free(p[i].path);
+    free(p);
+}
+
+static int mb_stock_ptr_cmp(const void *a, const void *b)
+{
+    return strcmp(((const sh_mb_stock_ptr *)a)->path, ((const sh_mb_stock_ptr *)b)->path);
+}
+
+int sh_mb_stock_closure(const char *name, sh_mb_stock_ptr **out, size_t *count, char **why)
+{
+    sh_mb_bundle b;
+    sh_mb_file *seed;
+    sh_mb_stock_ptr *p = NULL;
+    mb_closure c;
+    size_t i, n = 0, cap = 0;
+    int t, ok = 0;
+    if (why) *why = NULL;
+    if (out) *out = NULL;
+    if (count) *count = 0;
+    if (!name || !name[0] || !out || !count) { if (why) *why = sh_text("no name was given"); return 0; }
+    memset(&b, 0, sizeof b);
+    strcpy_s(b.id, sizeof b.id, "stock");
+    /* One file of no path the game knows, needing the name as every kind it can be: the walk adds what only the
+     * campaign's archive holds and walks its needs in turn, exactly as a build's campaign closure does. */
+    if (!(seed = mb_add_file(&b)) || !(seed->path = mb_strdup("stock")) || !(seed->request = mb_strdup(""))) goto oom;
+    for (t = 0; mb_stock_probe_types[t]; t++)
+        if (!mb_add_need(&b.files[0], mb_stock_probe_types[t], name, strlen(name))) goto oom;
+    if (!mb_closure_walk(&c, &b, NULL, NULL, 0)) {
+        if (why) *why = sh_text(b.errors ? sh_mb_first_cause(&b) : "the game's files cannot be read");
+        goto done;
+    }
+    if (b.errors) { if (why) *why = sh_text(sh_mb_first_cause(&b)); goto done; }
+    for (i = 0; i < b.file_count; i++) {
+        const sh_mb_file *f = &b.files[i];
+        char where[32] = "";
+        if (!f->closure || !f->request || strlen(f->blob) != SH_MB_HASH_HEX) continue;
+        if (c.ops->container(c.ops->context, f->request, f->blob, where, sizeof where) != SH_MB_STOCK_OK) {
+            if (why) *why = sh_textf("the game's file %s cannot be read", f->request);
+            goto done;
+        }
+        if (n == cap) {
+            size_t next = cap ? cap * 2 : 16;
+            sh_mb_stock_ptr *g = (sh_mb_stock_ptr *)realloc(p, next * sizeof *g);
+            if (!g) goto oom;
+            p = g;
+            cap = next;
+        }
+        memset(&p[n], 0, sizeof p[n]);
+        if (!(p[n].path = mb_strdup(f->request))) goto oom;
+        strcpy_s(p[n].sha256, sizeof p[n].sha256, f->blob);
+        strcpy_s(p[n].source, sizeof p[n].source, where);
+        p[n].size = f->size;
+        n++;
+    }
+    if (n > 1) qsort(p, n, sizeof *p, mb_stock_ptr_cmp);
+    ok = 1;
+    goto done;
+oom:
+    if (why) { free(*why); *why = sh_text("out of memory"); }
+done:
+    sh_mb_free(&b);
+    if (ok) { *out = p; *count = n; }
+    else sh_mb_stock_ptrs_free(p, n);
+    return ok;
+}
+
 void mb_close_campaign(sh_mb_bundle *b, const sh_mb_resolver *r, const wchar_t *root)
 {
     mb_closure c;
-    size_t i, k, len = 0;
-    char *text;
-    memset(&c, 0, sizeof c);
-    c.b = b;
-    c.r = r;
-    c.root = root;
-    c.ops = mb_stock();
-    if (!c.ops || !c.ops->container || !c.ops->identify || !c.ops->read) return;
-    c.cap = b->file_count + 64;
-    c.by_req = (size_t *)malloc(sizeof(size_t) * c.cap);
-    if (!c.by_req) { mb_error(b, "out of memory"); return; }
-    for (i = 0; i < b->file_count; i++) c.by_req[c.n++] = i;
-    qsort_s(c.by_req, c.n, sizeof *c.by_req, mb_by_request_cmp, b);
-    text = mb_emit(b, 1, &len);
-    c.manifest = len + SH_MB_HASH_HEX + 20;
-    free(text);
-    /* The bundle grows while it is walked: every file added is walked too. */
-    for (i = 0; i < b->file_count && !c.stopped; i++)
-        for (k = 0; k < b->files[i].need_count && !c.stopped; k++) mb_closure_need(&c, i, k);
-    free(c.by_req);
-    for (i = 0; i < c.vt_n; i++) free(c.vt_rows[i]);
-    free(c.vt_rows);
-    for (i = 0; i < c.nprograms; i++) free(c.programs[i]);
-    free(c.programs);
+    if (!mb_closure_walk(&c, b, r, root, 1)) return;
     if (c.borrowed > c.derived)
         mb_note(b, "%u game file%s borrowed for completeness: campaign content a served decl needs, which SnapMap does "
                 "not load on its own (first %s)", c.borrowed - c.derived, c.borrowed - c.derived == 1 ? "" : "s", c.first);
@@ -2231,7 +2354,7 @@ static void mb_script_use_cb(void *context, int what, const char *event, const c
     }
     /* A name computed while running is the runtime's to check; a computed uses() is said (mb_scripts_finish). */
     if ((what & SH_MB_SCRIPT_DYNAMIC) && kind == SH_MB_SCRIPT_ASSET) return;
-    if ((what & SH_MB_SCRIPT_DYNAMIC) && kind != SH_MB_SCRIPT_USES) {
+    if ((what & SH_MB_SCRIPT_DYNAMIC) && kind != SH_MB_SCRIPT_USES && kind != SH_MB_SCRIPT_OWNS) {
         /* A module chosen while running is the runtime's to check. */
         if (kind != SH_MB_SCRIPT_REQUIRE) s->dynamic++;
         return;
@@ -2471,6 +2594,14 @@ void mb_scripts_finish(sh_mb_bundle *b, const mb_req_index *own, mb_scripts *s)
                         u->line);
             continue;
         }
+        if (u->what == SH_MB_SCRIPT_OWNS) {
+            /* the object a script belongs to (modunit.c); one the build cannot read owns nothing, which is said */
+            if (!u->name || !u->name[0])
+                mb_warn(b, "%s line %d: owns() does nothing here, because its object is not written out: Snapmap+ reads "
+                        "it without running the script. Write the object's name in quotes, as owns(\"entities/tyrant\")",
+                        file, u->line);
+            continue;
+        }
         if (u->what == SH_MB_SCRIPT_REQUIRE) {
             size_t n = strlen(u->name), c;
             int ok = n > 0;
@@ -2590,6 +2721,14 @@ done:
 }
 
 const char *const mb_campaign_cvars[] = { "g_useResourceBlackList", "g_useImageBlackList" };
+
+int sh_mb_campaign_cvar(const char *name, size_t n)
+{
+    size_t k;
+    for (k = 0; name && k < sizeof mb_campaign_cvars / sizeof *mb_campaign_cvars; k++)
+        if (strlen(mb_campaign_cvars[k]) == n && !_strnicmp(mb_campaign_cvars[k], name, n)) return 1;
+    return 0;
+}
 
 size_t mb_cvar_index(const mpj *obj, const char *name)
 {

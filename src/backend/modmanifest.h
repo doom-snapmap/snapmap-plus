@@ -5,6 +5,7 @@
 #define SNAPMAP_PLUS_MODMANIFEST_H
 
 #include <stddef.h>
+#include <string.h>
 #include "map_carrier.h"
 /* Build hash text: 64 lowercase hex characters. */
 #define SH_MOD_HASH_CHARS 64
@@ -37,6 +38,11 @@ typedef struct sh_modmanifest_row {
      * the mod. A pin gives every row of a mod its map unit, chosen or not, when the mod changes something for the
      * whole map; that unit alone does not set this. */
     int uses_map;
+    /* The mod's named map rules the map turns on (docs/authoring.md, "Map rules"): "rule/<id>" each, malloc'd, owned
+     * by the row. A local row lists them among its roots; a pinned row names each one's unit. Like uses_map, they
+     * keep the row when the map places nothing of the mod. */
+    char **rules;
+    size_t rule_count;
     char *choices;         /* its "choices": "<slot>\t<salt>\n" per entry, in text order; malloc'd, NULL for none */
     /* "labels": "<placed name>\t<label>\n" per entry, each placed object's name as its Toybox row shows it; malloc'd,
      * NULL for none. Display only: a notice names an object by it. */
@@ -85,6 +91,36 @@ typedef struct sh_modmanifest_list {
 #define SH_MODMANIFEST_USES_MODULE_SIZES    1u   /* "module-sizes": a module resized past its stock size (grid_room.h) */
 #define SH_MODMANIFEST_USES_NAVIGATION      2u   /* "navigation": a Blocking Box marked for AI navigation (nav_regions.h) */
 #define SH_MODMANIFEST_USES_DIRECT_ACTORS   4u   /* named stock actors requiring a derived editor row */
+#define SH_MODMANIFEST_USES_STOCK_CONTENT   8u   /* "stock-content": a name the map spells reaches a DOOM file SnapMap's
+                                                  * own set does not offer (docs/authoring.md, "Stock content") */
+
+/* A map's stock content (docs/authoring.md, "Stock content"). The product's entry of a published map names one unit
+ * per stock name ("units":{"<name>":"<unit hash>"}); read, they are one pinned row under this reserved salt (modsalt.h
+ * SH_SALT_STOCK), whose roots are the names, so the content cache fetches, checks, composes and serves them as it
+ * does a mod's units, and stands in for the one whose DOOM files differ. The row is never written as a row: the
+ * product's entry carries its units. */
+#define SH_MODMANIFEST_STOCK_SALT "zzstock0"
+#define SH_MODMANIFEST_STOCK_NAME "DOOM campaign content"
+static __inline int sh_modmanifest_row_is_stock(const sh_modmanifest_row *row)
+{
+    return row && !strcmp(row->salt, SH_MODMANIFEST_STOCK_SALT);
+}
+
+/* The stock unit of `name` (bound at install to modcache.h sh_cache_stock_unit): 1 with its hash in `unit` when the
+ * name reaches DOOM files SnapMap does not offer (the unit's manifest is then in the content cache), 0 when it does not,
+ * -1 when the installed game cannot be read. */
+typedef int (*sh_modmanifest_stock_fn)(const char *name, char unit[SH_MODMANIFEST_HASH_CAP]);
+/* After a stock row is made outside a load (the editor's listing, a publish): the content cache composes it. */
+typedef void (*sh_modmanifest_stock_ready_fn)(const struct sh_modmanifest_list *rows);
+void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready);
+/* What a map text uses of Snapmap+ itself, as its save would record it (SH_MODMANIFEST_USES_*): the bound uses step,
+ * the direct actors and its stock content. With a mod row or any of these the map needs Snapmap+ (its audience). */
+unsigned sh_modmanifest_uses_of(const char *json, size_t length);
+/* The word of each bit set in `uses`, in the product entry's order, into out[0..cap): their count. */
+size_t sh_modmanifest_use_words(unsigned uses, const char **out, size_t cap);
+/* The stock row of placed names `names` (names under mods/ are a mod's, never stock): 1 with *out (sh_modmanifest_row_free)
+ * when a name is stock content, 0 when none is (or nothing is bound), -1 when one could not be read or memory ran out. */
+int sh_modmanifest_stock_row(const char *const *names, size_t count, sh_modmanifest_row *out);
 
 /* The product features a map text uses (bound at install to map_uses.h sh_map_uses): `names` are its placed names
  * (sh_modmanifest_placed_names). Returns SH_MODMANIFEST_USES_* bits. */
@@ -106,6 +142,13 @@ int  sh_modmanifest_list_add(sh_modmanifest_list *list, const sh_modmanifest_row
 int  sh_modmanifest_row_add_name(sh_modmanifest_row *row, const char *name);
 /* Make `row` a pinned row of `n` units (roots[i] -> units[i]), and its build their composition hash. 1 on success. */
 int  sh_modmanifest_row_pin(sh_modmanifest_row *row, const char *const *roots, const char *const *units, size_t n);
+/* Turn a map rule of the row on: "map" (the default rule, uses_map) or "rule/<id>". 1 on success, 0 when the root is
+ * no rule's or memory ran out. */
+int  sh_modmanifest_row_add_rule(sh_modmanifest_row *row, const char *root);
+/* 1 when the row turns on `root` ("map" or "rule/<id>"). */
+int  sh_modmanifest_row_has_rule(const sh_modmanifest_row *row, const char *root);
+/* 1 when the row turns on any map rule of its mod (the default one or a named one). */
+int  sh_modmanifest_row_rules_on(const sh_modmanifest_row *row);
 /* The composition hash of `units` under `salt` (modcache.h): SHA-256 of "snapmap-plus/composition/1\n1\n", the salt
  * and "\n", then each distinct unit hash in byte order followed by "\n". 1 on success. */
 int  sh_modmanifest_composition_hash(const char *salt, const char *const *units, size_t count,
@@ -245,10 +288,16 @@ size_t sh_modmanifest_current_remove(const char *build);
  * with that root alone (names dropped); the next save writes it. Returns 1 now used, 0 already, -1 invalid or out of
  * memory. */
 int    sh_modmanifest_current_use_map(const sh_modmanifest_row *row);
+/* Turn a map rule of the mod on or off in the open map: `root` is "map" (the default rule) or "rule/<id>". On: as
+ * sh_modmanifest_current_use_map, for that rule. Off: the current row of `row->salt` drops the rule, and the row
+ * goes when it then places nothing and turns no rule on. Returns 1 changed, 0 already so, -1 invalid or out of
+ * memory. The next save writes it. */
+int    sh_modmanifest_current_set_rule(const sh_modmanifest_row *row, const char *root, int on);
 /* Add `row` (its names kept) to the current manifest, or merge its names into the row of the same salt and build.
  * 1 added or merged, -1 invalid or out of memory. The next save writes it (a placed prefab's pinned row). */
 int    sh_modmanifest_current_add_row(const sh_modmanifest_row *row);
-/* A copy of the current manifest's rows that use their mod map-wide (uses_map). Returns the row count. */
+/* A copy of the current manifest's rows that turn on a map rule of their mod (sh_modmanifest_row_rules_on). Returns
+ * the row count. */
 size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out);
 /* The open map's pinned row of `salt` becomes a local row of the installed build `build` naming `names` (the Mods tab's
  * Update). 1 changed, 0 no pinned row of that salt, -1 bad arguments or no memory. */

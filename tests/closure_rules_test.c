@@ -229,7 +229,7 @@ static void test_scan(void)
         "5:sound:crate/creak|5:sound!:play_alarm|5:sound?:|"
         "6:decl damage:claw|6:decl fx!:fx/boom|6:decl:x|"
         "7:audio.post_event:play_boom|7:audio.play_wav:hit.wav|8:audio.play_speech:lines/hello|"
-        "10:enemy.bind:ai/imp|10:weapon.register:weapon/player/blade|"
+        "10:enemy.bind:ai/imp|10:weapon.register:weapon/player/blade|10:enemy.bind:no|"   /* a library's bind binds an entity */
         "11:uses:effects/boss_|11:uses?:|11:uses:sounds/|"
         "13:native!:fx/later|14:sound:second|15:hook camera:|15:hook weapon_fire:|";
     printf("-- the static pass: the calls that take an asset's name, uses() and the engine's hooks\n");

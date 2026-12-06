@@ -424,6 +424,7 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_ACT_MAP_UPDATE         26    /* arg: a salt: move the open map's row of that mod to the installed version */
 #define SH_MODS_ACT_KEY                27    /* arg: the publishing key's Settings request (modclaim.h modclaim_key_action; any thread, no list follows) */
 #define SH_MODS_ACT_EDITOR_IDS         28    /* arg: native Toybox tile ID */
+#define SH_MODS_ACT_MAP_RULE           29    /* arg: "<folder>\t<rule root>\t<1|0>": turn a map rule of the mod on or off in the open map */
 #define SH_MODS_ACT_CONTENT            25    /* arg: "" map content on disk; "removePlayed": Remove content of maps you only played, then it (any thread) */
 static inline int sh_mods_worker_action(int action)
 {

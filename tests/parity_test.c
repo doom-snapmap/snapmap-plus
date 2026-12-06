@@ -1219,7 +1219,7 @@ static void kinds_world(const char *author)
     put_bin(author, "props", "meshes\\models\\rock.bmodel", "mods/" SP "/rock_skin", 11);
     put_text(author, "props", "materials\\rock_skin.decl", "{\ndiffusemap\t\"models/rock_kit_d.tga\"\n}\n");
     put_text(author, "props", "native\\generated\\image\\models\\rock_kit_d.bimage", k_rock_img);
-    /* a DOOM image it changes: wherever the mod is used */
+    /* a DOOM image it changes: the mod's default map rule, wherever the map turns it on */
     put_text(author, "props", "native\\generated\\image\\guis\\hud\\ammo.bimage", "HUDIMAGE-PROPS-CHANGED");
     /* interactable */
     write_mod(author, "panel", SI, "Panel");
@@ -1265,18 +1265,30 @@ static size_t kinds_run(const char *label, const char *author, const char *playe
     return bad;
 }
 
+static void forget_current_rows(void)
+{
+    sh_modmanifest_list cur;
+    size_t r;
+    memset(&cur, 0, sizeof cur);
+    sh_modmanifest_current(&cur);
+    for (r = 0; r < cur.count; r++) sh_modmanifest_current_remove(cur.rows[r].build);
+    sh_modmanifest_list_free(&cur);
+}
+
 static void case_kinds(void)
 {
-    static const struct { const char *label, *json; } placed[] = {
-        { "an entityDef placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"}],\"instances\":[]}" },
-        { "a Toybox row placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate_row\"}],\"instances\":[]}" },
-        { "a prop drawn with a DOOM image the mod surfaces", "{\"entities\":[{\"inherit\":\"mods/" SP "/rock\"}],\"instances\":[]}" },
+    /* Own play here serves the whole local build; the props mod's DOOM image change is its default map rule, so a
+     * map that places its props turns that rule on (attach) to have it in every mode. */
+    static const struct { const char *label, *json, *attach; } placed[] = {
+        { "an entityDef placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"}],\"instances\":[]}", SP },
+        { "a Toybox row placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate_row\"}],\"instances\":[]}", SP },
+        { "a prop drawn with a DOOM image the mod surfaces", "{\"entities\":[{\"inherit\":\"mods/" SP "/rock\"}],\"instances\":[]}", SP },
         { "the interactable's row and the script that binds its entity",
-          "{\"entities\":[{\"inherit\":\"mods/" SI "/panel_row\"}],\"instances\":[]}" },
-        { "a module placed alone", "{\"entities\":[],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}" },
+          "{\"entities\":[{\"inherit\":\"mods/" SI "/panel_row\"}],\"instances\":[]}", NULL },
+        { "a module placed alone", "{\"entities\":[],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}", NULL },
         { "the props placed together, the interactable and the module",
           "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"},{\"inherit\":\"mods/" SP "/lamp\"},{\"inherit\":\"mods/" SP "/rock\"},"
-          "{\"inherit\":\"mods/" SI "/panel\"}],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}" },
+          "{\"inherit\":\"mods/" SI "/panel\"}],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}", SP },
     };
     char work[MAX_PATH], author[MAX_PATH * 2], player[MAX_PATH * 2];
     size_t i;
@@ -1303,8 +1315,11 @@ static void case_kinds(void)
         sh_mb_free(&b);
     }
     for (i = 0; i < sizeof placed / sizeof placed[0]; i++) {
+        g_attach = placed[i].attach;
         CHECK(kinds_run(placed[i].label, author, player, placed[i].json) == 0);
         CHECK(g_last_q6 == 0);
+        g_attach = NULL;
+        forget_current_rows();
     }
     CHECK(ps_has(&g_last_served, K_ROCK_IMG));    /* the surface serves where its name is reached */
     /* A player and HUD mod used as a whole (a map-level row): its DOOM files and what they name serve in every mode. */

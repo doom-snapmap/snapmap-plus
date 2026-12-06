@@ -3,6 +3,7 @@
 #include "decl_tree.h"
 #include "script/script_sdk.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <limits.h>
 #include <stdio.h>
@@ -1491,8 +1492,28 @@ static unsigned long long dt_op_digest(const dt_op *op)
     return h;
 }
 
-/* A source's operations for `request`. 1 with ops (possibly none). */
-static int dt_src_load(const sh_dt_source *s, const char *request, const char *game, dt_src_ops *out)
+static void dt_line(sh_dt_report *r, const char *fmt, ...);
+
+int sh_dt_rules_has(const char *rules, const char *root)
+{
+    size_t rl = root ? strlen(root) : 0;
+    const char *p = rules;
+    if (!rules || !rl) return 0;
+    while (*p) {
+        const char *e = strchr(p, 0x0a);
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n == rl && !_strnicmp(p, root, rl)) return 1;
+        if (!e) break;
+        p = e + 1;
+    }
+    return 0;
+}
+
+/* A source's operations for `request`. 1 with ops (possibly none). With `stock`, an element derived from another
+ * text of the game's file (its "stock" digest differs) gives none, and the report says which file changed; with the
+ * source's rule filter, a rule operation whose rule the map does not turn on is left out. */
+static int dt_src_load(const sh_dt_source *s, const char *request, const char *game, const char *stock,
+                       size_t stock_len, dt_src_ops *out, sh_dt_report *report)
 {
     const dj *arr;
     int i, k;
@@ -1503,8 +1524,21 @@ static int dt_src_load(const sh_dt_source *s, const char *request, const char *g
     arr = out->json;
     for (i = 0; i < arr->count; ++i) {
         const dj *e = arr->items[i], *ops;
-        const char *file = dj_str(e, "file");
+        const char *file = dj_str(e, "file"), *base = dj_str(e, "stock"), *rule = dj_str(e, "rule");
+        int held;
         if (!file || _stricmp(file, request)) continue;
+        if (stock && base) {
+            char now[32];
+            _snprintf_s(now, sizeof now, _TRUNCATE, "%016llx", sh_text_hash(stock, stock_len));
+            if (_stricmp(now, base)) {
+                dt_line(report, "%s: %s's edits were made from another version of DOOM's %s, which changed since the mod "
+                        "was built; none of them apply until the mod is built again", game, s->who ? s->who : "?",
+                        request);
+                if (report) report->stale++;
+                break;
+            }
+        }
+        held = s->rule_filter && !(rule && sh_dt_rules_has(s->rules, rule));
         ops = dj_get(e, "ops");
         if (!ops || ops->t != DJ_ARR) return 0;
         out->ops = (dt_op *)calloc((size_t)ops->count + 1, sizeof(dt_op));
@@ -1513,6 +1547,7 @@ static int dt_src_load(const sh_dt_source *s, const char *request, const char *g
             const dj *o = ops->items[k], *path = dj_get(o, "path");
             dt_op *op = &out->ops[out->n];
             int p;
+            if (held && dj_int(o, "rule")) { if (report) report->held++; continue; }
             op->kind = dt_op_kind(dj_str(o, "op"));
             if (op->kind == OP_BAD || !path || path->t != DJ_ARR || path->count > DT_PATH) continue;
             for (p = 0; p < path->count; ++p) {
@@ -1897,11 +1932,12 @@ sh_dt *sh_dt_apply(const char *request, const char *stock, size_t stock_len, con
     sh_dt_report none;
     if (!report) { memset(&none, 0, sizeof none); report = &none; }
     report->applied = report->merged = report->skipped = report->clashes = report->sources = 0;
+    report->stale = report->held = 0;
     if (!request || !stock || !(game = sh_dt_game_name(request))) return NULL;
     so = (dt_src_ops *)calloc((size_t)(n > 0 ? n : 1), sizeof *so);
     if (!so) { free(game); return NULL; }
     for (s = 0; s < n; ++s) {
-        if (!dt_src_load(&src[s], request, game, &so[s]))
+        if (!dt_src_load(&src[s], request, game, stock, stock_len, &so[s], report))
             dt_line(report, "%s: %s's edits do not read; nothing taken from them", game, src[s].who ? src[s].who : "?");
         if (so[s].n) { any = 1; report->sources++; }
     }
@@ -2161,8 +2197,8 @@ int sh_dt_edits_files(const char *edits, size_t len,
     return n;
 }
 
-int sh_dt_edits_slots(const char *request, const char *edits, size_t len,
-                      void (*fn)(void *context, const char *slot, unsigned long long digest), void *context)
+static int dt_edits_slots_in(const char *request, const char *edits, size_t len, int rule_filter, const char *rules,
+                             void (*fn)(void *context, const char *slot, unsigned long long digest), void *context)
 {
     sh_dt_source s;
     dt_src_ops so;
@@ -2172,8 +2208,10 @@ int sh_dt_edits_slots(const char *request, const char *edits, size_t len,
     memset(&so, 0, sizeof so);
     s.edits = edits;
     s.edits_len = len;
+    s.rule_filter = rule_filter;
+    s.rules = rules;
     if (!(game = sh_dt_game_name(request))) return -1;
-    if (!dt_src_load(&s, request, game, &so)) { dt_src_ops_free(&so); free(game); return -1; }
+    if (!dt_src_load(&s, request, game, NULL, 0, &so, NULL)) { dt_src_ops_free(&so); free(game); return -1; }
     for (k = 0; k < so.n; ++k) {
         dt_op *op = &so.ops[k];
         if (!(op->kind == OP_SET || op->kind == OP_REMOVE || op->kind == OP_KEYED || op->kind == OP_UNKEY)) continue;
@@ -2183,4 +2221,195 @@ int sh_dt_edits_slots(const char *request, const char *edits, size_t len,
     dt_src_ops_free(&so);
     free(game);
     return n;
+}
+
+int sh_dt_edits_slots(const char *request, const char *edits, size_t len,
+                      void (*fn)(void *context, const char *slot, unsigned long long digest), void *context)
+{
+    return dt_edits_slots_in(request, edits, len, 0, NULL, fn, context);
+}
+
+int sh_dt_edits_slots_rules(const char *request, const char *edits, size_t len, const char *rules,
+                            void (*fn)(void *context, const char *slot, unsigned long long digest), void *context)
+{
+    return dt_edits_slots_in(request, edits, len, 1, rules, fn, context);
+}
+
+/* ---------------------------------------------------------------- Map Rules scope (sh_dt_classify) ---- */
+
+/* The names an entry spells (a quoted string or a bare word with a '/' in it): *own counts those under `ns`,
+ * *other the rest, the first of which goes to `first` (cap bytes). */
+static void dt_scope_names(const char *entry, const char *ns, int *own, int *other, char *first, size_t cap)
+{
+    const char *p = entry ? entry : "";
+    size_t nl = ns ? strlen(ns) : 0;
+    while (*p) {
+        const char *s, *e;
+        if (*p == '"') {
+            s = ++p;
+            while (*p && *p != '"') p += (*p == '\\' && p[1]) ? 2 : 1;
+            e = p;
+            if (*p) p++;
+        } else if (isalnum((unsigned char)*p) || strchr("_/.-:#$", *p)) {
+            s = p;
+            while (*p && (isalnum((unsigned char)*p) || strchr("_/.-:#$", *p))) p++;
+            e = p;
+        } else { p++; continue; }
+        if (!memchr(s, '/', (size_t)(e - s))) continue;
+        if (nl && (size_t)(e - s) > nl && !_strnicmp(s, ns, nl)) (*own)++;
+        else {
+            if (!*other && first && cap) _snprintf_s(first, cap, _TRUNCATE, "%.*s", (int)(e - s), s);
+            (*other)++;
+        }
+    }
+}
+
+/* A path segment as a reader names it: its key, without a named block's name. */
+static void dt_scope_word(char *out, size_t cap, const char *seg)
+{
+    const char *sp = seg ? strchr(seg, ' ') : NULL;
+    if (!seg || !*seg) { _snprintf_s(out, cap, _TRUNCATE, "an entry"); return; }
+    _snprintf_s(out, cap, _TRUNCATE, "%.*s", (int)(sp ? (size_t)(sp - seg) : strlen(seg)), seg);
+}
+
+static void dt_scope_say(sh_text_buf *said, int *nsaid, const char *what)
+{
+    const char *p = said->p;
+    size_t wl = strlen(what);
+    /* each once */
+    while (p && *p) {
+        const char *e = strstr(p, ", ");
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n == wl && !memcmp(p, what, wl)) return;
+        if (!e) break;
+        p = e + 2;
+    }
+    if ((*nsaid)++) sh_text_append_str(said, ", ");
+    sh_text_append_str(said, what);
+}
+
+/* 1 when the op is rule scope; `what` (cap bytes) says what it does, for the report. */
+static int dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_t cap)
+{
+    const dj *path = dj_get(o, "path");
+    const char *segs[DT_PATH], *entry = dj_str(o, "entry"), *why = NULL;
+    char word[96], other[160] = "";
+    int kind = dt_op_kind(dj_str(o, "op")), npath = 0, own = 0, others = 0, exists = 0, i;
+    sh_dt_node *box;
+    for (i = 0; path && path->t == DJ_ARR && i < path->count && i < DT_PATH; ++i)
+        if (path->items[i]->t == DJ_STR) segs[npath++] = path->items[i]->s;
+    dt_scope_word(word, sizeof word, npath ? segs[npath - 1] : NULL);
+    switch (kind) {
+    case OP_REMOVE: _snprintf_s(what, cap, _TRUNCATE, "%s removed", word); return 1;
+    case OP_UNLIST: case OP_UNBAG: _snprintf_s(what, cap, _TRUNCATE, "%s entry removed", word); return 1;
+    case OP_UNKEY:
+        _snprintf_s(what, cap, _TRUNCATE, "%s %s removed", dj_str(o, "word") ? dj_str(o, "word") : word,
+                    dj_str(o, "name") ? dj_str(o, "name") : "");
+        return 1;
+    case OP_SET:
+        box = st && npath ? dt_nav(st->root, segs, npath - 1, &why) : NULL;
+        exists = box && dt_find_seg(box, segs[npath - 1]) != -1;
+        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1; }
+        break;
+    case OP_KEYED:
+        box = st ? dt_nav(st->root, segs, npath, &why) : NULL;
+        for (i = 0; box && dj_str(o, "word") && dj_str(o, "name") && i < box->nkids && !exists; ++i) {
+            const char *np;
+            size_t nn;
+            const char *w = dj_str(o, "word"), *n = dj_str(o, "name");
+            if (!dt_ieq(box->kids[i]->key, box->kids[i]->key_n, w, strlen(w))) continue;
+            exists = box->kids[i]->block && dt_name_field(box->kids[i], &np, &nn) && dt_ieq(np, nn, n, strlen(n));
+        }
+        if (exists) {
+            _snprintf_s(what, cap, _TRUNCATE, "%s %s changed", dj_str(o, "word"), dj_str(o, "name"));
+            return 1;
+        }
+        if (dj_str(o, "word")) _snprintf_s(word, sizeof word, _TRUNCATE, "%s", dj_str(o, "word"));
+        break;
+    case OP_BAG: {
+        sh_dt_node *e = st && entry ? dt_entry_stmt(st, entry) : NULL;
+        box = st ? dt_nav(st->root, segs, npath, &why) : NULL;
+        for (i = 0; e && e->name && box && i < box->nkids && !exists; ++i)
+            exists = dt_word_eq(box->kids[i], e) && box->kids[i]->name &&
+                     dt_ieq(box->kids[i]->name, box->kids[i]->name_n, e->name, e->name_n);
+        if (e) _snprintf_s(word, sizeof word, _TRUNCATE, "%.*s", (int)e->key_n, e->key);
+        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1; }
+        break;
+    }
+    case OP_LIST: break;
+    default: _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1;
+    }
+    /* An addition is support when every name it spells is the mod's own (TARGET-ARCHITECTURE 8.2). An added entry
+     * that spells no name at all (a conductor row of the mod's aiType mask, a flag in a list) is support too: it
+     * registers the mod's objects and leaves DOOM's own entries as they were. A new field that spells no name
+     * gives a stock decl a value it otherwise leaves at its default, a change to the whole map: a rule's. */
+    dt_scope_names(entry, ns, &own, &others, other, sizeof other);
+    if (!others && (own || kind != OP_SET)) { what[0] = 0; return 0; }
+    if (others) _snprintf_s(what, cap, _TRUNCATE, "%s added (names DOOM's %s)", word, other);
+    else _snprintf_s(what, cap, _TRUNCATE, "%s set (DOOM's decl leaves it at its default)", word);
+    return 1;
+}
+
+void sh_dt_scope_free(sh_dt_scope *scope)
+{
+    if (!scope) return;
+    free(scope->edits);
+    memset(scope, 0, sizeof *scope);
+}
+
+char *sh_dt_classify(const char *element, size_t len, const char *stock, size_t stock_len, const char *ns,
+                     const char *rule_root, sh_dt_scope *scope)
+{
+    dj *e = dj_parse(element, len);
+    const dj *ops = e ? dj_get(e, "ops") : NULL;
+    sh_dt *st = stock ? sh_dt_parse(stock, stock_len, NULL, 0) : NULL;
+    sh_text_buf o = { NULL, 0, 0, 0 }, said = { NULL, 0, 0, 0 };
+    const char *root = rule_root && rule_root[0] ? rule_root : "map";
+    int whole = !_strnicmp(root, "rule/", 5), i, k, nsaid = 0, support = 0, rule = 0;
+    if (scope) memset(scope, 0, sizeof *scope);
+    if (!e || e->t != DJ_OBJ || !ops || ops->t != DJ_ARR) { dj_free(e); sh_dt_free(st); return NULL; }
+    sh_text_append_str(&o, "{");
+    for (i = 0; i < e->count; ++i) {
+        if (!strcmp(e->keys[i], "rule")) continue;
+        if (i && o.n > 1) sh_text_append_str(&o, ",");
+        dt_jcstr(&o, e->keys[i]);
+        sh_text_append_str(&o, ":");
+        if (strcmp(e->keys[i], "ops")) { dt_jvalue(&o, e->items[i]); continue; }
+        sh_text_append_str(&o, "[");
+        for (k = 0; k < ops->count; ++k) {
+            const dj *op = ops->items[k];
+            char what[320];
+            int r, m, first = 1;
+            what[0] = 0;
+            r = dt_scope_op(st, op, ns, what, sizeof what) || whole;
+            if (whole && !what[0]) _snprintf_s(what, sizeof what, _TRUNCATE, "an addition");
+            if (k) sh_text_append_str(&o, ",");
+            sh_text_append_str(&o, "{");
+            for (m = 0; op->t == DJ_OBJ && m < op->count; ++m) {
+                if (!strcmp(op->keys[m], "rule")) continue;
+                if (!first) sh_text_append_str(&o, ",");
+                first = 0;
+                dt_jcstr(&o, op->keys[m]);
+                sh_text_append_str(&o, ":");
+                dt_jvalue(&o, op->items[m]);
+            }
+            if (r) sh_text_append_str(&o, first ? "\"rule\":1" : ",\"rule\":1");
+            sh_text_append_str(&o, "}");
+            if (r) { rule++; dt_scope_say(&said, &nsaid, what); }
+            else support++;
+        }
+        sh_text_append_str(&o, "]");
+    }
+    sh_text_append_str(&o, ",\"rule\":");
+    dt_jcstr(&o, root);
+    sh_text_append_str(&o, "}");
+    dj_free(e);
+    sh_dt_free(st);
+    if (o.oom || said.oom) { free(o.p); free(said.p); return NULL; }
+    if (scope) {
+        scope->support = support;
+        scope->rule = rule;
+        scope->edits = said.p ? dt_done(&said, NULL) : NULL;
+    } else free(said.p);
+    return dt_done(&o, NULL);
 }

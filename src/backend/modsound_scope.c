@@ -18,8 +18,9 @@ static int same_rows(const sh_modmanifest_list *a, const sh_modmanifest_list *b)
     for (i = 0; i < a->count; i++) {
         const sh_modmanifest_row *x = &a->rows[i], *y = &b->rows[i];
         if (strcmp(x->salt, y->salt) || strcmp(x->build, y->build) || x->uses_map != y->uses_map ||
-            x->pinned != y->pinned || x->name_count != y->name_count) return 0;
+            x->pinned != y->pinned || x->name_count != y->name_count || x->rule_count != y->rule_count) return 0;
         for (j = 0; j < x->name_count; j++) if (strcmp(x->names[j], y->names[j])) return 0;
+        for (j = 0; j < x->rule_count; j++) if (strcmp(x->rules[j], y->rules[j])) return 0;
     }
     return 1;
 }

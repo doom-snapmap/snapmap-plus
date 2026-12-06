@@ -347,7 +347,7 @@ static const ms_file *ms_view_miss(const ms_index **out_index, const char *reque
     if (f < 0) return NULL;
     for (k = -1; !hit && k < x->files[f].alt_count; ++k) {
         const ms_file *c = &x->files[k < 0 ? f : x->alts[x->files[f].alt_first + k]];
-        if (!InterlockedCompareExchange((volatile LONG *)&c->view_off, 0, 0) || c->edit || c->withdrawn) continue;
+        if (InterlockedCompareExchange((volatile LONG *)&c->view_off, 0, 0) != 1 || c->edit || c->withdrawn) continue;   /* rule content: no miss */
         if (InterlockedCompareExchange((volatile LONG *)&x->bundles[c->bundle].rank, 0, 0) < 0) continue;
         hit = c;
     }

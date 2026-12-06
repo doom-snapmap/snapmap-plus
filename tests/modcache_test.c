@@ -364,7 +364,7 @@ static void test_composition_hash(void)
 
 static void test_rows(void)
 {
-    const char *roots[] = { "entities/crate", "asset/materials/rock", SH_UNIT_ROOT_MAP };
+    const char *roots[] = { "entities/crate", "asset/materials/rock", SH_UNIT_ROOT_SUPPORT };
     const char *units[] = { "1111111111111111111111111111111111111111111111111111111111111111",
                             "2222222222222222222222222222222222222222222222222222222222222222",
                             "4444444444444444444444444444444444444444444444444444444444444444" };
@@ -379,10 +379,10 @@ static void test_rows(void)
     v = sh_modmanifest_format_value(&r, &len);
     CHECK(v && !strcmp(v, "{\"mod\":\"" SALT "\",\"name\":\"Eternal Demons\",\"size\":42,\"units\":{\"entities/crate\":\""
                           "1111111111111111111111111111111111111111111111111111111111111111\",\"asset/materials/rock\":\""
-                          "2222222222222222222222222222222222222222222222222222222222222222\",\"map\":\""
+                          "2222222222222222222222222222222222222222222222222222222222222222\",\"support\":\""
                           "4444444444444444444444444444444444444444444444444444444444444444\"}}"));
     CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err));
-    /* It places an object: the mod's map unit came with the pin, and the map did not choose the mod map-wide. */
+    /* It places an object: the mod's support unit came with the pin, and the map did not turn its rule on. */
     CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map);
     free(v);
     sh_modmanifest_row_free(&back);
@@ -1479,6 +1479,168 @@ static void test_product_pointer(const char *top)
                         "\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"snapmapplus\"}]", 0);
 }
 
+/* Stock content (docs/authoring.md, "Stock content"): a fake install whose campaign archive holds an entity and a
+ * material with its image, and whose SnapMap archive holds an entity of SnapMap's own. */
+#define SG_THING "generated/decls/entitydef/campaign/thing.decl"
+#define SG_ROCK  "generated/decls/material/art/campaign/rock.decl"
+#define SG_ROCKD "generated/image/art/campaign/rock_d.bimage"
+#define SG_SNAP  "generated/decls/entitydef/snap/stock_thing.decl"
+static int g_sg_mismatch;   /* this computer's campaign entity is another text than the author's */
+static const char *sg_bytes(const char *source, const char **where)
+{
+    if (!_stricmp(source, SG_THING)) { *where = "gameresources"; return g_sg_mismatch ? "{\n\tinherit = \"other\";\n}\n" : "{\n\tinherit = \"campaign/base\";\n}\n"; }
+    if (!_stricmp(source, SG_ROCK)) { *where = "gameresources"; return "{\ndiffusemap\t\"art/campaign/rock_d\"\n}\n"; }
+    if (!_stricmp(source, SG_ROCKD)) { *where = "gameresources"; return "BIMAGE-campaign-rock"; }
+    if (!_stricmp(source, SG_SNAP)) { *where = "snap_gameresources"; return "{\n\tinherit = \"snap/base\";\n}\n"; }
+    return NULL;
+}
+static int sg_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
+{
+    const char *where, *b = sg_bytes(source, &where);
+    (void)c;
+    if (!b) return SH_MB_STOCK_ABSENT;
+    sh_mb_sha256_hex(b, strlen(b), sha);
+    *size = strlen(b);
+    return SH_MB_STOCK_OK;
+}
+static int sg_verify(void *c, const char *source, const char *sha256, unsigned long long *size)
+{
+    char have[SH_MB_HASH_HEX + 1];
+    if (sg_identify(c, source, have, size) != SH_MB_STOCK_OK) return SH_MB_STOCK_ABSENT;
+    return _stricmp(have, sha256) ? SH_MB_STOCK_MISMATCH : SH_MB_STOCK_OK;
+}
+static int sg_read(void *c, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    char have[SH_MB_HASH_HEX + 1];
+    unsigned long long size;
+    const char *where, *b = sg_bytes(source, &where);
+    if (!b || sg_identify(c, source, have, &size) != SH_MB_STOCK_OK) return SH_MB_STOCK_ABSENT;
+    if (sha && sha[0] && _stricmp(have, sha)) return SH_MB_STOCK_MISMATCH;
+    *len = strlen(b);
+    *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len + 1);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, b, *len);
+    return SH_MB_STOCK_OK;
+}
+static int sg_container(void *c, const char *source, const char *sha256, char *out, size_t cap)
+{
+    const char *where, *b = sg_bytes(source, &where);
+    (void)c; (void)sha256;
+    if (!b) return SH_MB_STOCK_ABSENT;
+    if (out) strcpy_s(out, cap, where);
+    return SH_MB_STOCK_OK;
+}
+static const sh_mb_stock_ops g_sg_ops = { NULL, NULL, sg_identify, sg_verify, sg_read, sg_container };
+
+/* The composition's build manifest (what the serving layer serves for the row), malloc'd, or NULL. */
+static char *sg_build_text(const char *mods_root, const char *hash)
+{
+    char *base = sh_textf("%s\\content\\served\\%s", mt_cache_dir(mods_root), hash), *out = NULL, *vp;
+    mpj *side = base ? sh_composition_side(base) : NULL;
+    sh_composition_view v;
+    if (side && sh_composition_virtual(side) && (vp = sh_composition_view_path(base, side)) != NULL) {
+        if (sh_composition_view_read(vp, &v)) {
+            if (v.build) out = sh_textn(v.build, v.build_len);
+            sh_composition_view_free(&v);
+        }
+        free(vp);
+    }
+    mpj_free(side);
+    free(base);
+    return out;
+}
+
+static void test_stock_content(const char *top)
+{
+    char mods[MAX_PATH * 2], unit_a[65] = "", unit_b[65] = "", *t;
+    const char *placed[] = { "campaign/thing", "art/campaign/rock" };
+    sh_unit thing, again, rock, snap, none;
+    char *why = NULL;
+    sh_modmanifest_row row;
+    sh_modmanifest_list list;
+    int complete = 0;
+    printf("-- stock content: one unit per stock name, its DOOM files checked, one that differs stands in alone\n");
+    sh_mb_set_stock_ops(&g_sg_ops);
+    g_sg_mismatch = 0;
+
+    /* The unit: no file, DOOM's files as pointers at their own path, the campaign settings, the stock root. */
+    CHECK(sh_unit_stock("campaign/thing", &thing, &why) && !thing.empty && thing.pointers == 1 && thing.files == 0);
+    CHECK(thing.kind == SH_UNIT_STOCK && thing.root && !strcmp(thing.root, "campaign/thing"));
+    CHECK(thing.manifest && !strncmp(thing.manifest, "{\"files\":[],\"format\":2,\"game\":[{\"at\":\"native/" SG_THING
+                                     "\",\"path\":\"" SG_THING "\",\"sha256\":\"", 140));
+    CHECK(thing.manifest && strstr(thing.manifest, "\"source\":\"gameresources\"}],\"mod\":{\"requirements\":{\"cvars\":"
+                                                   "{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}}},"
+                                                   "\"root\":{\"kind\":\"stock\",\"name\":\"campaign/thing\"}}"));
+    if (thing.manifest) printf("  %s\n", thing.manifest);
+    CHECK(sh_unit_stock("campaign/thing", &again, &why) && !strcmp(again.hash, thing.hash));   /* deterministic */
+    sh_unit_free(&again);
+    /* The material reaches its image: both pointers, by path. */
+    CHECK(sh_unit_stock("art/campaign/rock", &rock, &why) && rock.pointers == 2);
+    CHECK(rock.manifest && strstr(rock.manifest, "\"path\":\"" SG_ROCKD "\"") && strstr(rock.manifest, "\"path\":\"" SG_ROCK "\"") &&
+          strstr(rock.manifest, SG_ROCK) < strstr(rock.manifest, SG_ROCKD));
+    /* SnapMap's own name, and a name no archive holds: no unit. */
+    CHECK(sh_unit_stock("snap/stock_thing", &snap, &why) && snap.empty && snap.pointers == 0);
+    CHECK(sh_unit_stock("nothing/at/all", &none, &why) && none.empty);
+    sh_unit_free(&snap);
+    sh_unit_free(&none);
+
+    /* The cache's step: the manifest goes into the cache; SnapMap's own name is no stock content. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\stock_player\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    CHECK(sh_cache_stock_unit("campaign/thing", unit_a) == 1 && !strcmp(unit_a, thing.hash) && sh_cache_manifest_exists(unit_a));
+    CHECK(sh_cache_stock_unit("art/campaign/rock", unit_b) == 1 && !strcmp(unit_b, rock.hash));
+    {
+        char u[65];
+        CHECK(sh_cache_stock_unit("snap/stock_thing", u) == 0);
+    }
+
+    /* The row composes whole: DOOM's own bytes at DOOM's own path. */
+    sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
+    CHECK(sh_modmanifest_stock_row(placed, 2, &row) == 1 && row.unit_count == 2);
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &row));
+    (void)sh_cache_take_notice();
+    sh_cache_on_load(&list, NULL, 0);
+    CHECK(sh_cache_composed(row.build, &complete) && complete);
+    t = sg_build_text(mods, row.build);
+    CHECK(t && strstr(t, SG_THING) && strstr(t, SG_ROCK) && strstr(t, SG_ROCKD));
+    free(t);
+    t = sh_cache_take_notice();
+    CHECK(!t);
+    free(t);
+
+    /* Another computer whose campaign entity is not the author's: that object alone stands in; the material plays. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\stock_other\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    CHECK(sh_cache_put_manifest(thing.hash, thing.manifest, thing.manifest_len));
+    CHECK(sh_cache_put_manifest(rock.hash, rock.manifest, rock.manifest_len));
+    g_sg_mismatch = 1;
+    sh_cache_on_load(&list, NULL, 0);
+    CHECK(sh_cache_composed(row.build, &complete) && !complete);
+    t = read_text(mt_composed(mods, row.build, "native\\" SG_THING));
+    CHECK(t && strstr(t, "snapmaps/unknown") && !strstr(t, "other"));
+    free(t);
+    t = sg_build_text(mods, row.build);
+    CHECK(t && strstr(t, SG_ROCK) && strstr(t, SG_ROCKD));
+    free(t);
+    t = sh_cache_take_notice();
+    CHECK(t != NULL);
+    if (t) printf("  %s\n", t);
+    free(t);
+    g_sg_mismatch = 0;
+
+    sh_modmanifest_set_stock(NULL, NULL);
+    sh_modmanifest_list_free(&list);
+    sh_modmanifest_row_free(&row);
+    sh_unit_free(&thing);
+    sh_unit_free(&rock);
+    sh_mb_set_stock_ops(NULL);
+}
+
 /* What this computer's published maps claim is kept by the sweep through a bound provider; a composition
  * folder still being built ("<chash>.staging-...") is removed only when nothing wrote it for an hour. */
 static char g_held_hash[SH_CACHE_HASH_HEX + 1];
@@ -2391,6 +2553,7 @@ int main(void)
     test_store_fetch(top);
     test_unit_format(top);
     test_view_only(top);
+    test_stock_content(top);
     printf("-- the publishing key\n");
     test_key(top);
     (void)g_current_rows;

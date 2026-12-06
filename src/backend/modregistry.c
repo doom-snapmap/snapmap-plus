@@ -1971,6 +1971,8 @@ int sh_modregistry_generate_ex(const sh_mr_source *src, int n, const sh_mr_targe
         ds[i].who = src[i].who;
         ds[i].edits = src[i].edits;
         ds[i].edits_len = src[i].edits_len;
+        ds[i].rule_filter = src[i].rule_filter;
+        ds[i].rules = src[i].rules;
     }
     for (i = 0; i < nchoices; ++i) { dc[i].slot = choices[i].slot; dc[i].key = choices[i].key; }
     /* The types first: the conductor with the sources' own edits assigns them (its lines are said once, below). */

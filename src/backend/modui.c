@@ -38,6 +38,8 @@
 #include "script/script_api_table.gen.h"   /* SH_API_EXCLUSIVE_HOOKS */
 
 #define MU_TAG               "mods" /* the search tag a map with mods carries (modpublish.h) */
+#define MU_NOTICE_LINE       "Needs Snapmap+: snapmapplus.com" /* a modded map's published description begins so (modpublish.h SH_MODPUBLISH_NOTICE_LINE) */
+#define MU_NOTICE_ROOM       96 /* bytes of the mapper's own description kept after it (modpublish.h SH_MODPUBLISH_NOTICE_ROOM) */
 
 /* ------------------------------------------------------------------ state */
 
@@ -912,6 +914,8 @@ static void mu_put_edit_file(void *context, const char *file, const sh_dt_counts
     mu_putn(e->b, "}", 1);
 }
 
+static void mu_put_rules_of(mu_buf *b, const sh_ms_entry *e, const sh_modmanifest_row *row, int with_on);
+
 static void mu_put_facts(mu_buf *b, const sh_mb_bundle *bd)
 {
     size_t k;
@@ -1034,6 +1038,8 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
     if (e->loaded) {
         mu_put_facts(b, bd);
         mu_put_borrows(b, bd);
+        /* its map rules (docs/authoring.md, "Map rules"): what a mapper can turn on in a map */
+        mu_put_rules_of(b, e, NULL, 0);
     }
     /* The builder's warnings, in plain words: what the page shows beside the row. */
     mu_key(b, "warnings", 0);
@@ -1314,6 +1320,8 @@ typedef struct mu_map {
      * are exactly these, so the tab never says a map uses a mod the save would drop, or misses one it would add. */
     sh_modmanifest_list save;
     int have_save;
+    int stock;                /* the rows name the map's stock content (modmanifest.h SH_MODMANIFEST_STOCK_SALT) */
+    unsigned uses;            /* what the map uses of Snapmap+ itself (sh_modmanifest_uses_of), with `stock` */
     mu_closure closure;
     int entities;             /* entities read, -1 no editor map, -2 not available */
     size_t names;
@@ -1533,6 +1541,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             mp->entities = (int)mp->mm.ent_count;
             count = sh_modmanifest_placed_names(input.json, input.len, &names, &failed);
             if (failed) { count = 0; names = NULL; }
+            mp->uses = sh_modmanifest_uses_of(input.json, input.len);
         } else if (input.serialized > 0) {
             mu_log("map: the open map's JSON could not be read (%s)", err);
             if (!capture(mu_capture_names, &input)) { HeapFree(GetProcessHeap(), 0, input.json); return 0; }
@@ -1563,6 +1572,8 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
         for (i = 0; i < src->count; i++) {
             const sh_modmanifest_row *row = &src->rows[i];
             char sub_ok[SH_MODMANIFEST_HASH_CAP];
+            /* DOOM's own content the map spells is no mod: the tab says it as the map's audience. */
+            if (sh_modmanifest_row_is_stock(row)) { mp->stock = 1; continue; }
             int mod = -1;
             sh_modserve_bundle_ref ref;
             memset(&ref, 0, sizeof ref);
@@ -1707,7 +1718,14 @@ typedef struct mu_slot {
     int n, cap;
 } mu_slot;
 
-typedef struct mu_slot_ctx { mu_slot *slots; int ns, cap, oom; const char *key; const sh_mb_bundle *bd; } mu_slot_ctx;
+typedef struct mu_slot_ctx {
+    mu_slot *slots;
+    int ns, cap, oom;
+    const char *key;
+    const sh_mb_bundle *bd;
+    const sh_modmanifest_row *row;
+    const char *rules;
+} mu_slot_ctx;
 
 static void mu_slots_free(mu_slot_ctx *c)
 {
@@ -1777,8 +1795,17 @@ static void mu_slots_other(mu_slot_ctx *c)
     mpj *root;
     for (i = 0; i < bd->file_count && !c->oom; i++) {
         const sh_mb_file *f = &bd->files[i];
-        char *slot, head[17];
+        char *slot, head[17], rid[SH_MA_RULE_MAX + 1];
         if (f->cls != SH_MB_CLASS_REPLACE || f->edited || f->edit || f->is_decl || f->stock || !f->request) continue;
+        if (c->row) {
+            if (f->path && sh_ma_rule_of(f->path, rid, sizeof rid)) {
+                char rroot[SH_MA_RULE_MAX + 8];
+                _snprintf_s(rroot, sizeof rroot, _TRUNCATE, SH_UNIT_ROOT_RULE "%s", rid);
+                if (!sh_modmanifest_row_has_rule(c->row, rroot)) continue;
+            } else if (!c->row->uses_map) {
+                continue;
+            }
+        }
         if (!(slot = sh_textf(SH_MR_SLOT_BINARY "%s", f->request))) { c->oom = 1; break; }
         memcpy(head, f->blob, 16);
         head[16] = 0;
@@ -1792,6 +1819,7 @@ static void mu_slots_other(mu_slot_ctx *c)
         for (k = 0; cvars && cvars->type == MPJ_OBJ && k < cvars->n && !c->oom; k++) {
             char *slot;
             if (cvars->items[k]->type != MPJ_STR) continue;
+            if (c->row && !c->row->uses_map && !sh_mb_campaign_cvar(cvars->keys[k], strlen(cvars->keys[k]))) continue;
             if (!(slot = sh_textf(SH_MR_SLOT_CVAR "%s", cvars->keys[k]))) { c->oom = 1; break; }
             mu_slot_add_value(c, slot, 0, cvars->items[k]->text);
             free(slot);
@@ -1833,7 +1861,7 @@ static void mu_slot_file(void *context, const char *file, const sh_dt_counts *co
 {
     mu_slot_ctx *c = (mu_slot_ctx *)context;
     (void)counts;
-    (void)sh_dt_edits_slots(file, c->bd->edits, strlen(c->bd->edits), mu_slot_add, c);
+    (void)sh_dt_edits_slots_rules(file, c->bd->edits, strlen(c->bd->edits), c->rules ? c->rules : "", mu_slot_add, c);
 }
 
 /* The entry that serves a declared row's edits, as serving resolves it
@@ -1853,6 +1881,104 @@ static int mu_row_serving_entry(const mu_model *m, const sh_modmanifest_row *row
     return -1;
 }
 
+/* ---- Map rules (docs/authoring.md, "Map rules") */
+
+/* The map rules of recent builds by hash (a build's files never change under its hash), so a list costs no trace. */
+#define MU_RULES_CACHE 16
+typedef struct mu_rules_memo {
+    char hash[SH_MODSERVE_HASH_HEX + 1];
+    sh_unit_rule *rules;
+    size_t count;
+} mu_rules_memo;
+static mu_rules_memo g_mu_rules[MU_RULES_CACHE];
+static unsigned g_mu_rules_next;
+static SRWLOCK g_mu_rules_lock = SRWLOCK_INIT;
+
+/* The memo of `e`'s build, filled when absent (under g_mu_rules_lock, held exclusive); NULL when it cannot be read. */
+static const mu_rules_memo *mu_rules_of(const sh_ms_entry *e)
+{
+    mu_rules_memo *slot;
+    sh_unit_rule *r = NULL;
+    size_t n = 0, i;
+    char *why = NULL;
+    sh_modscope_rules_fn source = NULL;
+    void (*release)(struct sh_unit_rule *, size_t) = NULL;
+    sh_modscope_get_rules_source(&source, &release);
+    if (!source || !release) return NULL;
+    if (!e || !e->loaded || !e->folder || strlen(e->bundle.hash) != SH_MODSERVE_HASH_HEX) return NULL;
+    for (i = 0; i < MU_RULES_CACHE; i++)
+        if (!strcmp(g_mu_rules[i].hash, e->bundle.hash)) return &g_mu_rules[i];
+    if (!source(&e->bundle, e->folder, &r, &n, &why)) {
+        mu_log("map rules of %s: %s", e->salt, why ? why : "not read");
+        free(why);
+        return NULL;
+    }
+    slot = &g_mu_rules[g_mu_rules_next++ % MU_RULES_CACHE];
+    if (slot->rules) release(slot->rules, slot->count);
+    strcpy_s(slot->hash, sizeof slot->hash, e->bundle.hash);
+    slot->rules = r;
+    slot->count = n;
+    return slot;
+}
+
+/* The row the open map has for the mod of `x`, or NULL. */
+static const sh_modmanifest_row *mu_rules_row(const mu_map *mp, const mu_mapmod *x)
+{
+    size_t k;
+    if (x->row) return x->row;
+    for (k = 0; k < mp->rows.count; k++)
+        if (!_stricmp(mp->rows.rows[k].salt, x->id)) return &mp->rows.rows[k];
+    return NULL;
+}
+
+/* "rules": each map rule of the mod's build, with whether the open map turns it on: one toggle each in the tab. */
+static void mu_put_rules(mu_buf *b, const mu_map *mp, const mu_mapmod *x, const sh_ms_entry *e)
+{
+    mu_put_rules_of(b, e, mu_rules_row(mp, x), 1);
+}
+
+static void mu_put_rules_of(mu_buf *b, const sh_ms_entry *e, const sh_modmanifest_row *row, int with_on)
+{
+    const mu_rules_memo *memo;
+    size_t i;
+    mu_key(b, "rules", 0);
+    mu_putn(b, "[", 1);
+    AcquireSRWLockExclusive(&g_mu_rules_lock);
+    memo = mu_rules_of(e);
+    for (i = 0; memo && i < memo->count; i++) {
+        const sh_unit_rule *r = &memo->rules[i];
+        if (i) mu_putn(b, ",", 1);
+        mu_putn(b, "{", 1);
+        mu_kstr(b, "root", r->root, 1);
+        mu_kstr(b, "name", r->name, 0);
+        mu_kstr(b, "description", r->description, 0);
+        if (with_on) mu_kbool(b, "on", row && sh_modmanifest_row_has_rule(row, r->root), 0);
+        mu_putn(b, "}", 1);
+    }
+    ReleaseSRWLockExclusive(&g_mu_rules_lock);
+    mu_putn(b, "]", 1);
+}
+
+/* The name a rule of `e` shows ("the map's changes" for the default rule), malloc'd; NULL when the build has no such
+ * rule. */
+static char *mu_rule_title(const sh_ms_entry *e, const char *root)
+{
+    const mu_rules_memo *memo;
+    char *out = NULL;
+    size_t i;
+    AcquireSRWLockExclusive(&g_mu_rules_lock);
+    memo = mu_rules_of(e);
+    for (i = 0; memo && i < memo->count && !out; i++) {
+        const sh_unit_rule *r = &memo->rules[i];
+        if (_stricmp(r->root, root)) continue;
+        if (r->name && r->name[0]) out = sh_text(r->name);
+        else if (!_stricmp(root, SH_UNIT_ROOT_MAP)) out = sh_text("its changes for the whole map");
+        else out = sh_text(root + strlen(SH_UNIT_ROOT_RULE));
+    }
+    ReleaseSRWLockExclusive(&g_mu_rules_lock);
+    return out;
+}
+
 static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
 {
     mu_slot_ctx c;
@@ -1861,14 +1987,27 @@ static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
     memset(&c, 0, sizeof c);
     mu_puts(b, ",\"registryClashes\":[");
     for (r = 0; r < mp->rows.count; r++) {
-        int at = mu_row_serving_entry(m, &mp->rows.rows[r]);
+        const sh_modmanifest_row *row = &mp->rows.rows[r];
+        int at = mu_row_serving_entry(m, row);
         const sh_mb_bundle *bd;
+        sh_text_buf rt = { NULL, 0, 0, 0 };
+        size_t rk;
         if (at < 0) continue;
         bd = &m->list.items[at].bundle;
+        if (row->uses_map) sh_text_append_str(&rt, SH_UNIT_ROOT_MAP "\n");
+        for (rk = 0; rk < row->rule_count; rk++) {
+            sh_text_append_str(&rt, row->rules[rk]);
+            sh_text_append_str(&rt, "\n");
+        }
         c.key = bd->id;
         c.bd = bd;
+        c.row = row;
+        c.rules = rt.p && !rt.oom ? rt.p : "";
         if (bd->edits) (void)sh_dt_edits_files(bd->edits, strlen(bd->edits), mu_slot_file, &c);
         mu_slots_other(&c);
+        free(rt.p);
+        c.row = NULL;
+        c.rules = NULL;
     }
     for (i = 0; c.slots && i < c.ns; i++) {
         char chosen[SH_MB_ID_MAX + 1] = "";
@@ -2159,6 +2298,7 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
                 mu_putn(b, "]", 1);
             }
             mu_kstr(b, "build", x->hash, 0);
+            if (at >= 0) mu_put_rules(b, mp, x, &m->list.items[at]);
             {
                 /* 5.10: a row of another version than the installed mod offers Update. */
                 const char *other = mu_update_name(m, mp, x->id);
@@ -2170,7 +2310,24 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_putn(b, "}", 1);
         }
         mu_putn(b, "]", 1);
-        mu_kbool(b, "vanilla", mp->mod_count == 0, 0);
+        {
+            /* The audience (docs/authoring.md, "Who can play a map"): a map with no mod and no Snapmap+ feature plays
+             * in SnapMap; any of them needs Snapmap+, and its published description begins with the notice. */
+            const char *words[8];
+            unsigned uses = mp->uses | (mp->stock ? SH_MODMANIFEST_USES_STOCK_CONTENT : 0);
+            size_t n = sh_modmanifest_use_words(uses, words, 8), w;
+            int vanilla = mp->mod_count == 0 && !uses;
+            mu_kbool(b, "vanilla", vanilla, 0);
+            mu_kstr(b, "audience", vanilla ? "snapmap" : "snapmapplus", 0);
+            mu_key(b, "uses", 0);
+            mu_putn(b, "[", 1);
+            for (w = 0; w < n; w++) { if (w) mu_putn(b, ",", 1); mu_str(b, words[w]); }
+            mu_putn(b, "]", 1);
+            if (!vanilla) {
+                mu_kstr(b, "notice", MU_NOTICE_LINE, 0);
+                mu_kint(b, "noticeRoom", MU_NOTICE_ROOM, 0);
+            }
+        }
         mu_put_clashes(b, m, mp);
     }
     mu_putn(b, "}", 1);
@@ -2248,6 +2405,7 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_MAP_REMOVE: return "mapRemoveMod";
     case SH_MODS_ACT_MAP_REMOVE_PREVIEW: return "mapRemoveModPreview";
     case SH_MODS_ACT_MAP_ADD: return "mapAddMod";
+    case SH_MODS_ACT_MAP_RULE: return "mapRule";
     case SH_MODS_ACT_CHOOSE: return "chooseRegistry";
     case SH_MODS_ACT_FILES: return "modFiles";
     case SH_MODS_ACT_FILE_TEXT: return "modFileText";
@@ -3264,7 +3422,7 @@ static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, 
     for (i = 0; i < mp->mod_count; i++) if ((int)i != p->mod && !mu_mapmod_follows(&mp->mods[i])) others++;
     p->manifest_row = x->in_rows;
     p->uses_map = x->uses_map;
-    p->vanilla_after = others == 0;
+    p->vanilla_after = others == 0 && !(mp->uses | (mp->stock ? SH_MODMANIFEST_USES_STOCK_CONTENT : 0));
     p->tag_removed = p->vanilla_after && mp->have_info && mp->info.tagged == 1;
     p->published = mp->link != NULL;
 }
@@ -3814,6 +3972,112 @@ static int mu_map_add(const char *key, const mu_out *o)
     mu_record_free(&rec);
     mu_model_free(&m);
     return mu_result_tail(&b);
+}
+
+/* ---- map rule: one toggle of the Mods tab */
+
+/* Turn the map rule `root` ("map" or "rule/<id>") of the mod `key` (a folder or a salt) on or off in the open map
+ * (docs/authoring.md, "Map rules"): its row records it, the serving layer applies it at once, the next save writes
+ * it, and a published map pins the rule's unit. A row that places nothing and turns no rule on goes. */
+static int mu_map_rule(const char *key, const char *root, int on, const mu_out *o)
+{
+    const int action = SH_MODS_ACT_MAP_RULE;
+    mu_model m;
+    mu_map mp;
+    mu_record rec;
+    mu_buf b;
+    char *msg = NULL, cause[300], *rule = NULL;
+    const char *where, *title;
+    int entry = -1, ok = 0, r;
+    size_t i;
+    memset(&b, 0, sizeof b);
+    if (!key || !key[0] || !root || !root[0]) {
+        mu_line(o, "map rule: no mod or rule named");
+        return mu_simple_result(action, 0, "Select a mod's rule first.");
+    }
+    if (mu_busy(cause, sizeof cause)) {
+        mu_msg(&msg, "Not now: %s.", cause);
+        mu_line(o, "map rule %s %s: refused: %s", key, root, cause);
+        r = mu_simple_result(action, 0, msg ? msg : "Not now.");
+        free(msg);
+        return r;
+    }
+    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
+    mu_record_load(&m, &rec);
+    mu_map_build(&mp, &m, &rec);
+    for (i = 0; i < m.list.count && entry < 0; i++)
+        if (!strcmp(m.list.items[i].name, key) && m.list.items[i].loaded) entry = (int)i;
+    for (i = 0; i < m.list.count && entry < 0; i++)
+        if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
+    title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
+    where = mp.name && mp.name[0] ? mp.name : "the open map";
+    if (entry >= 0) rule = mu_rule_title(&m.list.items[entry], root);
+    if (mp.entities < 0)
+        mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
+                                       : "Snapmap+ cannot read this map in this game version; use Send feedback.");
+    else if (entry < 0) mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
+    else if (on && !rule) mu_msg(&msg, "%s has no rule %s; press Refresh.", title, root);
+    else {
+        const sh_ms_entry *e = &m.list.items[entry];
+        sh_modmanifest_row row;
+        int found = 0;
+        memset(&row, 0, sizeof row);
+        /* The row the map already has for this mod (another build of it) is the one changed. */
+        for (i = 0; i < mp.rows.count && !found; i++)
+            if (mu_same_bundle(&m, mp.rows.rows[i].build, e->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, e->salt)) {
+                row = mp.rows.rows[i];
+                found = 1;
+            }
+        if (!found) {
+            strncpy_s(row.salt, sizeof row.salt, e->salt, _TRUNCATE);
+            strncpy_s(row.build, sizeof row.build, e->bundle.hash, _TRUNCATE);
+            row.name = e->bundle.name;   /* borrowed: the row added copies it */
+            row.size = e->bundle.total_size;
+        }
+        row.names = NULL;
+        row.name_count = 0;
+        row.choices = NULL;
+        row.rules = NULL;
+        row.rule_count = 0;
+        r = sh_modmanifest_current_set_rule(&row, root, on);
+        if (r < 0) mu_msg(&msg, "%s could not be changed in %s; press Refresh and try again.", title, where);
+        else if (r == 0) {
+            ok = 1;
+            mu_msg(&msg, on ? "%s: %s is already on in %s." : "%s: %s is already off in %s.", title, rule ? rule : root, where);
+        } else {
+            ok = 1;
+            (void)sh_modscope_now_declared(on ? "map rule on" : "map rule off");
+            sh_modscope_note_changed();
+            mu_mark_modified(on ? "Turn On Map Rule" : "Turn Off Map Rule");
+            mu_log("map rule %s %s %s: %s (%.16s) in %s", on ? "on" : "off", key, root, row.salt, row.build, where);
+            mu_msg(&msg, on ? "%s: %s is on in %s; save the map to keep it." : "%s: %s is off in %s; save the map to keep it.",
+                   title, rule ? rule : root, where);
+        }
+    }
+    mu_line(o, "map rule %s %s: %s", key, root, msg ? msg : "");
+    mu_result_head(&b, action, ok, msg ? msg : "");
+    free(msg);
+    free(rule);
+    mu_map_free(&mp);
+    mu_record_free(&rec);
+    mu_model_free(&m);
+    return mu_result_tail(&b);
+}
+
+/* The page's argument "<mod>\t<rule root>\t<1|0>". */
+static int mu_map_rule_arg(const char *arg)
+{
+    const char *t1 = arg ? strchr(arg, '\t') : NULL, *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+    char *key, *root;
+    int r;
+    if (!t1 || !t2 || (t2[1] != '0' && t2[1] != '1') || t2[2])
+        return mu_simple_result(SH_MODS_ACT_MAP_RULE, 0, "Select a mod's rule first.");
+    key = sh_textn(arg, (size_t)(t1 - arg));
+    root = sh_textn(t1 + 1, (size_t)(t2 - t1 - 1));
+    r = key && root ? mu_map_rule(key, root, t2[1] == '1', NULL) : -1;
+    free(key);
+    free(root);
+    return r;
 }
 
 /* ---- update: the version rule by hand */
@@ -4641,14 +4905,22 @@ int sh_modui_command(int argc, const char *const *argv, sh_modui_line_fn line, v
     }
     if (!_stricmp(verb, "map") && argc == 1) { mu_say_map(&o); return 1; }
     first = !_stricmp(verb, "map") ? 2 : 1;
+    if (!_stricmp(verb, "map") && !_stricmp(argv[1], "rule")) {
+        if (argc != 5 || !argv[2][0] || !argv[3][0] || (_stricmp(argv[4], "on") && _stricmp(argv[4], "off"))) {
+            mu_line(&o, "map: usage: sh_mods map rule \"<mod folder>\" \"<map | rule/<id>>\" on|off");
+            return 1;
+        }
+        (void)mu_map_rule(argv[2], argv[3], !_stricmp(argv[4], "on"), &o);
+        return 1;
+    }
     if (!_stricmp(verb, "map") && !_stricmp(argv[1], "add")) {
         if (argc != 3 || !argv[2][0]) { mu_line(&o, "map: usage: sh_mods map add \"<mod folder>\""); return 1; }
         (void)mu_map_add(argv[2], &o);
         return 1;
     }
     if (!_stricmp(verb, "map") && _stricmp(argv[1], "remove")) {
-        mu_line(&o, "map: usage: sh_mods map, sh_mods map add \"<mod folder>\", or sh_mods map "
-                    "remove \"<mod folder>\" [--yes]");
+        mu_line(&o, "map: usage: sh_mods map, sh_mods map add \"<mod folder>\", sh_mods map rule \"<mod folder>\" "
+                    "\"<rule>\" on|off, or sh_mods map remove \"<mod folder>\" [--yes]");
         return 1;
     }
     for (i = first; i < argc; i++) {
@@ -4789,6 +5061,8 @@ int sh_modui_run(int action, const char *arg)
         return mu_map_action(action, arg, NULL, 0);
     case SH_MODS_ACT_MAP_ADD:
         return mu_map_add(arg, NULL);
+    case SH_MODS_ACT_MAP_RULE:
+        return mu_map_rule_arg(arg);
     case SH_MODS_ACT_CHOOSE: {
         const char *tab = arg ? strchr(arg, '\t') : NULL;
         char *slot;

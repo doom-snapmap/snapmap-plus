@@ -730,6 +730,150 @@ static void product_entry(void)
     sh_modmanifest_reset();
 }
 
+/* Stock content (docs/authoring.md, "Stock content"): a name the map spells that reaches DOOM files SnapMap does not
+ * offer. A save says "stock-content" and names no unit; a published copy's entry names one unit per stock name, read
+ * back as the stock row; a load of a local map makes the row from its names; the editor's rows carry it. */
+#define STOCK_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define STOCK_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+static int g_stock_ready_calls, g_stock_fail;
+static int fake_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    if (g_stock_fail) return -1;
+    if (!strcmp(name, "campaign/thing")) { strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, STOCK_A); return 1; }
+    if (!strcmp(name, "art/campaign/rock")) { strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, STOCK_B); return 1; }
+    return 0;
+}
+static void fake_stock_ready(const sh_modmanifest_list *rows)
+{
+    if (rows && rows->count == 1 && sh_modmanifest_row_is_stock(&rows->rows[0])) g_stock_ready_calls++;
+}
+static sh_modmanifest_list g_stock_content;
+static void stock_content_step(const sh_modmanifest_list *rows, char *const *placed, size_t count)
+{
+    size_t i;
+    (void)placed; (void)count;
+    sh_modmanifest_list_free(&g_stock_content);
+    for (i = 0; rows && i < rows->count; i++) (void)sh_modmanifest_list_add(&g_stock_content, &rows->rows[i]);
+}
+
+static void stock_entry(void)
+{
+    static const char thing[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"Campaign/Thing\"}},"
+                                "{\"entityDef\":{\"inherit\":\"snap/stock_thing\",\"edit\":{\"customMaterial\":\"art/campaign/rock\"}}}]}";
+    static const char vanilla[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"snap/stock_thing\"}}]}";
+    const char *names[] = { "Campaign/Thing", "snap/stock_thing", "mods/abcdefgh/campaign/thing", "art/campaign/rock",
+                            "campaign/thing" };
+    sh_modmanifest_list back = {0}, rows = {0}, cur = {0};
+    sh_modmanifest_row stock;
+    unsigned rejected = 9;
+    size_t n = 0, wlen = 0, i;
+    char *out, err[192] = "", *written;
+    int found;
+    printf("-- stock content: the save's word, the published entry's units, the load's and the editor's stock row\n");
+    g_installed_count = 0;
+    sh_modmanifest_reset();
+    sh_modmanifest_set_stock(fake_stock_unit, fake_stock_ready);
+
+    /* The row: one unit per distinct stock name, by name, lower case; a mod's names and SnapMap's own are none. */
+    CHECK(sh_modmanifest_stock_row(names, 5, &stock) == 1);
+    CHECK(sh_modmanifest_row_is_stock(&stock) && stock.pinned && stock.unit_count == 2);
+    CHECK(stock.unit_count == 2 && !strcmp(stock.roots[0], "art/campaign/rock") && !strcmp(stock.roots[1], "campaign/thing"));
+    CHECK(stock.unit_count == 2 && !strcmp(stock.units[0], STOCK_B) && !strcmp(stock.units[1], STOCK_A));
+    CHECK(stock.name && !strcmp(stock.name, SH_MODMANIFEST_STOCK_NAME));
+    {
+        sh_modmanifest_row again;
+        const char *reversed[] = { "art/campaign/rock", "campaign/thing" };
+        CHECK(sh_modmanifest_stock_row(reversed, 2, &again) == 1 && !strcmp(again.build, stock.build));   /* deterministic */
+        sh_modmanifest_row_free(&again);
+    }
+    {
+        sh_modmanifest_row none;
+        const char *plain[] = { "snap/stock_thing", "mods/abcdefgh/campaign/thing" };
+        CHECK(sh_modmanifest_stock_row(plain, 2, &none) == 0 && !none.unit_count);
+        g_stock_fail = 1;
+        CHECK(sh_modmanifest_stock_row(plain, 2, &none) == -1);
+        g_stock_fail = 0;
+    }
+
+    /* A save: the word, no unit, no row. */
+    out = sh_modmanifest_on_save(thing, sizeof thing - 1, &n);
+    CHECK(out && strstr(out, "{\"mod\":\"snapmap-plus\",\"name\":\"Snapmap+\",\"uses\":[\"stock-content\"]}"));
+    CHECK(out && !strstr(out, "\"units\"") && !strstr(out, SH_MODMANIFEST_STOCK_SALT));
+    if (out) {
+        CHECK(sh_modmanifest_read(out, n, &back, &rejected) == 0 && rejected == 0 && back.count == 0 &&
+              back.uses == SH_MODMANIFEST_USES_STOCK_CONTENT);
+        sh_modmanifest_list_free(&back);
+        HeapFree(GetProcessHeap(), 0, out);
+    }
+    /* A map of SnapMap's own names: the engine's bytes, unchanged. */
+    CHECK(sh_modmanifest_on_save(vanilla, sizeof vanilla - 1, &n) == NULL);
+
+    /* The published copy: the entry names each stock name's unit, and reads back as the same stock row. */
+    rows.uses = SH_MODMANIFEST_USES_STOCK_CONTENT;
+    CHECK(sh_modmanifest_list_add(&rows, &stock));
+    written = sh_modmanifest_write(thing, sizeof thing - 1, &rows, &wlen, err, sizeof err);
+    CHECK(written && strstr(written, "{\"mod\":\"snapmap-plus\",\"name\":\"Snapmap+\",\"units\":{\"art/campaign/rock\":\""
+                                     STOCK_B "\",\"campaign/thing\":\"" STOCK_A "\"},\"uses\":[\"stock-content\"]}"));
+    CHECK(written && !strstr(written, "\"mod\":\"" SH_MODMANIFEST_STOCK_SALT "\""));
+    if (written) {
+        CHECK(sh_modmanifest_read(written, wlen, &back, &rejected) == 0 && rejected == 0 && back.count == 1);
+        CHECK(back.count == 1 && sh_modmanifest_row_is_stock(&back.rows[0]) && back.rows[0].pinned &&
+              !strcmp(back.rows[0].build, stock.build) && back.uses == SH_MODMANIFEST_USES_STOCK_CONTENT);
+        sh_modmanifest_list_free(&back);
+        /* Loaded, the published units are what it plays with, whatever this computer's game gives. */
+        sh_modmanifest_set_content(stock_content_step);
+        g_stock_fail = 1;
+        sh_modmanifest_prepare_load(written, wlen);
+        g_stock_fail = 0;
+        CHECK(g_stock_content.count == 1 && sh_modmanifest_row_is_stock(&g_stock_content.rows[0]) &&
+              !strcmp(g_stock_content.rows[0].build, stock.build));
+        /* A units member that does not read is refused, not taken. */
+        {
+            char *bad = (char *)malloc(wlen + 1), *at;
+            if (bad) {
+                memcpy(bad, written, wlen);
+                bad[wlen] = 0;
+                if ((at = strstr(bad, STOCK_B)) != NULL) at[0] = 'Z';
+                CHECK(at && sh_modmanifest_read(bad, wlen, &back, &rejected) == 0 && rejected == 1 && back.count == 0);
+                sh_modmanifest_list_free(&back);
+                free(bad);
+            }
+        }
+        HeapFree(GetProcessHeap(), 0, written);
+    }
+    /* A local map's load: its stock row from the names it places, in the content step and the current rows. */
+    sh_modmanifest_list_free(&g_stock_content);
+    sh_modmanifest_prepare_load(thing, sizeof thing - 1);
+    CHECK(g_stock_content.count == 1 && !strcmp(g_stock_content.rows[0].build, stock.build));
+    CHECK(sh_modmanifest_current(&cur));
+    for (i = 0, found = 0; i < cur.count; i++) found |= sh_modmanifest_row_is_stock(&cur.rows[i]);
+    CHECK(found);
+    sh_modmanifest_list_free(&cur);
+    /* The editor's rows carry it; the same names keep the map's own (nothing composed again), another set is composed. */
+    g_stock_ready_calls = 0;
+    {
+        sh_modmanifest_list ed = {0};
+        const char *one[] = { "campaign/thing" };
+        CHECK(sh_modmanifest_rows_for(names, 5, &ed) >= 0);
+        for (i = 0, found = 0; i < ed.count; i++)
+            if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = !strcmp(ed.rows[i].build, stock.build);
+        CHECK(found && g_stock_ready_calls == 0);
+        sh_modmanifest_list_free(&ed);
+        CHECK(sh_modmanifest_rows_for(one, 1, &ed) >= 0);
+        for (i = 0, found = 0; i < ed.count; i++)
+            if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = ed.rows[i].unit_count == 1;
+        CHECK(found && g_stock_ready_calls == 1);
+        sh_modmanifest_list_free(&ed);
+    }
+    sh_modmanifest_set_content(NULL);
+    sh_modmanifest_list_free(&g_stock_content);
+    sh_modmanifest_list_free(&rows);
+    sh_modmanifest_row_free(&stock);
+    sh_modmanifest_set_stock(NULL, NULL);
+    g_installed = INSTALLED;
+    sh_modmanifest_reset();
+}
+
 static void load_step(void)
 {
     sh_modmanifest_list rows = {0}, current = {0};
@@ -1565,14 +1709,26 @@ static void sound_scope(void)
     row.uses_map = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 3);
+    /* Toggling a named map rule also changes the row and re-selects banks. */
+    {
+        char *rule_names[] = {"rule/hardcore"};
+        row.uses_map = 0;
+        row.rules = rule_names;
+        row.rule_count = 1;
+        CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
+        CHECK(bank_queries == 4);
+        CHECK(!sh_modsound_note_rows(&wanted));
+        row.rules = NULL;
+        row.rule_count = 0;
+    }
     /* A pinned row is a composition: every bank it holds is one of its units'. */
     row.uses_map = 0; row.pinned = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
-    CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 3);
+    CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 4);
     /* A root whose banks cannot be told: the build's banks all load, so nothing placed goes silent. */
     row.pinned = 0; row.name_count = 1; names[0] = "entities/missing";
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
-    CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 4);
+    CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 5);
     sound_open = 0; sh_modsound_select_banks(&t);
     CHECK(!banks[0].wanted && !banks[1].wanted && !banks[2].wanted && !banks[3].wanted);
     sh_modsound_note_rows(NULL);
@@ -1667,6 +1823,102 @@ static void unavailable_wire(void)
     sh_modmanifest_list_free(&list);
 }
 
+/* Map rules a row turns on (docs/authoring.md, "Map rules"): a local row lists them among its roots, a pinned row
+ * names their units, and the Mods tab turns each on and off. */
+static void map_rules(void)
+{
+    static const char local_text[] =
+        "{\"mod\":\"rulemod1\",\"name\":\"Rules\",\"size\":5,\"local\":true,"
+        "\"roots\":[\"map\",\"rule/double-jump\",\"rule/Bad_Id\",\"mods/rulemod1/crate\"]}";
+    const char *roots[] = { "mods/rulemod1/crate", "support", "rule/double-jump" };
+    const char *units[] = { HASH_A, HASH_B, HASH_C };
+    sh_modmanifest_row r, back;
+    sh_modmanifest_list cur;
+    char err[160], *v;
+    size_t len = 0;
+    printf("-- map rules: turned on per row, listed by a local row, pinned by unit\n");
+    memset(&r, 0, sizeof r);
+    CHECK(sh_modmanifest_parse_value(local_text, sizeof local_text - 1, &r, err, sizeof err));
+    CHECK(r.uses_map && r.rule_count == 1 && !strcmp(r.rules[0], "rule/double-jump") && r.name_count == 1);
+    CHECK(sh_modmanifest_row_has_rule(&r, "map") && sh_modmanifest_row_has_rule(&r, "rule/double-jump") &&
+          !sh_modmanifest_row_has_rule(&r, "rule/other") && sh_modmanifest_row_rules_on(&r));
+    v = sh_modmanifest_format_value(&r, &len);
+    CHECK(v && strstr(v, "\"roots\":[\"map\",\"rule/double-jump\",\"mods/rulemod1/crate\"]"));
+    free(v);
+    CHECK(!sh_modmanifest_row_add_rule(&r, "rule/../x") && !sh_modmanifest_row_add_rule(&r, "support") &&
+          sh_modmanifest_row_add_rule(&r, "rule/double-jump") && r.rule_count == 1);
+    sh_modmanifest_row_free(&r);
+
+    /* a pinned row: its rule's unit says the map turns it on; the support unit says nothing of rules */
+    memset(&r, 0, sizeof r);
+    strcpy_s(r.salt, sizeof r.salt, "rulemod1");
+    CHECK(sh_modmanifest_row_pin(&r, roots, units, 3));
+    CHECK(!r.uses_map && r.rule_count == 1 && !strcmp(r.rules[0], "rule/double-jump"));
+    v = sh_modmanifest_format_value(&r, &len);
+    CHECK(v && strstr(v, "\"rule/double-jump\":\"" HASH_C "\"") && !strstr(v, "\"roots\""));
+    memset(&back, 0, sizeof back);
+    CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && back.pinned && !back.uses_map &&
+          back.rule_count == 1 && back.unit_count == 3);
+    sh_modmanifest_row_free(&back);
+    free(v);
+    sh_modmanifest_row_free(&r);
+
+    /* the Mods tab's toggles on the open map */
+    sh_modmanifest_reset();
+    make_row(&r, "rulemod1", "1", HASH_D, 7);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 1);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 0);
+    CHECK(sh_modmanifest_current_set_rule(&r, "map", 1) == 1);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/BAD", 1) == -1 && sh_modmanifest_current_set_rule(&r, "support", 1) == -1);
+    CHECK(sh_modmanifest_current_map_rows(&cur) == 1 && cur.rows[0].uses_map && cur.rows[0].rule_count == 1);
+    sh_modmanifest_list_free(&cur);
+    CHECK(sh_modmanifest_current_set_rule(&r, "map", 0) == 1);
+    CHECK(sh_modmanifest_current_map_rows(&cur) == 1 && !cur.rows[0].uses_map && cur.rows[0].rule_count == 1);
+    sh_modmanifest_list_free(&cur);
+    /* the last rule off, and nothing placed: the row goes */
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
+    CHECK(sh_modmanifest_current(&cur) == 0);
+    sh_modmanifest_list_free(&cur);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 0);
+    /* a placing row keeps its names when its rule goes */
+    sh_modmanifest_row_add_name(&r, "mods/rulemod1/crate");
+    CHECK(sh_modmanifest_current_add_row(&r) == 1);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 1);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
+    CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].name_count == 1 && !sh_modmanifest_row_rules_on(&cur.rows[0]));
+    sh_modmanifest_list_free(&cur);
+    sh_modmanifest_row_free(&r);
+
+    /* a pinned row drops the rule's unit and re-pins what remains */
+    sh_modmanifest_reset();
+    memset(&r, 0, sizeof r);
+    strcpy_s(r.salt, sizeof r.salt, "rulemod1");
+    CHECK(sh_modmanifest_row_pin(&r, roots, units, 3) && sh_modmanifest_row_set_name(&r, "Rules"));
+    CHECK(sh_modmanifest_current_add_row(&r) == 1);
+    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
+    CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned && cur.rows[0].unit_count == 2 &&
+          cur.rows[0].rule_count == 0 && strcmp(cur.rows[0].build, r.build));
+    sh_modmanifest_list_free(&cur);
+    sh_modmanifest_row_free(&r);
+    /* making a pinned row local keeps only object roots from missing[], never "rule/<id>" or "support" */
+    sh_modmanifest_reset();
+    memset(&r, 0, sizeof r);
+    strcpy_s(r.salt, sizeof r.salt, "rulemod1");
+    CHECK(sh_modmanifest_row_set_name(&r, "Rules") &&
+          sh_modmanifest_row_add_missing(&r, "entities/crate") &&
+          sh_modmanifest_row_add_missing(&r, "rule/double-jump") &&
+          sh_modmanifest_row_add_missing(&r, "support") &&
+          sh_modmanifest_row_pin(&r, roots, units, 1));
+    CHECK(sh_modmanifest_current_add_row(&r) == 1);
+    CHECK(sh_modmanifest_current_make_local("rulemod1", HASH_D, NULL, 0) == 1);
+    CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].pinned && cur.rows[0].name_count == 1 &&
+          !strcmp(cur.rows[0].names[0], "entities/crate") &&
+          sh_modmanifest_row_has_rule(&cur.rows[0], "rule/double-jump"));
+    sh_modmanifest_list_free(&cur);
+    sh_modmanifest_row_free(&r);
+    sh_modmanifest_reset();
+}
+
 int main(void)
 {
     sound_scope();
@@ -1682,6 +1934,7 @@ int main(void)
     placed_names();
     save_closure();
     product_entry();
+    stock_entry();
     editor_substitution();
     activate_by_id();
     load_step();
@@ -1691,6 +1944,7 @@ int main(void)
     standin_pins();
     attached_pin_keeps_one_row();
     version_rule();
+    map_rules();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

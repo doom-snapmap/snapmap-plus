@@ -9,6 +9,7 @@
 #include "modscope.h"
 #include "modmanifest.h"
 #include "modserve.h"
+#include "modunit.h"     /* SH_UNIT_ROOT_MAP: the default map rule's root */
 #include "backend_log.h"
 #if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
 #include "overrides.h"
@@ -327,6 +328,21 @@ void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
     if (release) *release = g_reason_release;
 }
 
+static sh_modscope_rules_fn g_rules_source;
+static void (*g_rules_release)(struct sh_unit_rule *rules, size_t count);
+
+void sh_modscope_set_rules_source(sh_modscope_rules_fn source, void (*release)(struct sh_unit_rule *rules, size_t count))
+{
+    g_rules_source = source;
+    g_rules_release = release;
+}
+
+void sh_modscope_get_rules_source(sh_modscope_rules_fn *source, void (**release)(struct sh_unit_rule *rules, size_t count))
+{
+    if (source) *source = g_rules_source;
+    if (release) *release = g_rules_release;
+}
+
 void sh_modscope_set_tick_hooks(const sh_modscope_tick_hooks *hooks)
 {
     if (hooks) g_tick_hooks = *hooks;
@@ -434,8 +450,9 @@ int sh_modscope_row_served_by(const sh_modmanifest_row *row, char *out, size_t c
     return other;
 }
 
-/* A Play entry narrows each local row to its view (modserve.h): what a published copy of the map would carry. */
-static sh_modscope_view_fn g_view_source;
+/* A Play entry narrows each local row to its view (modserve.h): what a published copy of the map would carry. Every
+ * listing of an open map, in the editor too, withdraws the rule content the map does not turn on (its rule view). */
+static sh_modscope_view_fn g_view_source, g_rule_view_source;
 static void (*g_view_release)(char **off, size_t count);
 static int g_views_play;   /* the listing being set is a Play's (main thread) */
 
@@ -445,24 +462,33 @@ void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(cha
     g_view_release = release;
 }
 
+void sh_modscope_set_rule_view_source(sh_modscope_view_fn source)
+{
+    g_rule_view_source = source;
+}
+
 static void ms_miss_heard(void) { InterlockedIncrement(&g_gen); }
 
 static void ms_views_set(const sh_modmanifest_list *rows)
 {
-    sh_modscope_view_fn source = g_view_source;
+    sh_modscope_view_fn source = g_views_play ? g_view_source : NULL, rules = g_rule_view_source;
     sh_modserve_view *views = NULL;
-    char ***offs = NULL, (*hashes)[SH_MODSERVE_HASH_HEX + 1] = NULL;
-    size_t *counts = NULL, i;
+    char ***offs = NULL, ***roffs = NULL, (*hashes)[SH_MODSERVE_HASH_HEX + 1] = NULL;
+    size_t *counts = NULL, *rcounts = NULL, i;
     int n = 0, k;
-    if (!g_views_play || !source || !rows || !rows->count) { sh_modserve_scope_views(NULL, 0); return; }
+    if ((!source && !rules) || !rows || !rows->count) { sh_modserve_scope_views(NULL, 0); return; }
     views = (sh_modserve_view *)calloc(rows->count, sizeof *views);
     offs = (char ***)calloc(rows->count, sizeof *offs);
+    roffs = (char ***)calloc(rows->count, sizeof *roffs);
     counts = (size_t *)calloc(rows->count, sizeof *counts);
+    rcounts = (size_t *)calloc(rows->count, sizeof *rcounts);
     hashes = calloc(rows->count, sizeof *hashes);
-    for (i = 0; views && offs && counts && hashes && i < rows->count; i++) {
+    for (i = 0; views && offs && roffs && counts && rcounts && hashes && i < rows->count; i++) {
         const sh_modmanifest_row *row = &rows->rows[i];
         sh_modserve_bundle_ref ref;
+        const char *label;
         char *why = NULL;
+        int have = 0;
         if (row->pinned || !strcmp(row->salt, SH_MODMANIFEST_PRODUCT)) continue;
         memset(&ref, 0, sizeof ref);
         if (!sh_modserve_row_build(row, &ref) || (ref.place && ref.place[0]) ||
@@ -470,28 +496,84 @@ static void ms_views_set(const sh_modmanifest_list *rows)
             sh_modserve_bundle_ref_free(&ref);
             continue;   /* no folder here serves the row: its stand-ins do */
         }
-        if (source(row, ref.hash, &offs[n], &counts[n], &why)) {
+        label = ref.name && ref.name[0] ? ref.name : row->salt;
+        if (rules) {
+            if (rules(row, ref.hash, &roffs[n], &rcounts[n], &why)) {
+                have = 1;
+                if (rcounts[n])
+                    ms_scope_log("scope: %s: %s: %zu of its files belong to map rules this map does not turn on and stay out",
+                                 g_views_play ? "play" : "editor", label, rcounts[n]);
+            } else ms_scope_log("scope: %s: the map rules of %s could not be traced (%s); its rule content serves",
+                                g_views_play ? "play" : "editor", label, why ? why : "out of memory");
+            free(why);
+            why = NULL;
+        }
+        if (source) {
+            if (source(row, ref.hash, &offs[n], &counts[n], &why)) {
+                have = 1;
+                views[n].play = 1;
+                ms_scope_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
+                             label, counts[n]);
+            } else {
+                ms_scope_log("scope: play: %s serves its whole folder: what the map places of it could not be traced (%s)",
+                             label, why ? why : "out of memory");
+            }
+            free(why);
+        }
+        if (have) {
             strcpy_s(hashes[n], sizeof hashes[n], ref.hash);
             views[n].hash = hashes[n];
             views[n].off = (const char *const *)offs[n];
             views[n].noff = counts[n];
-            ms_scope_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
-                         ref.name && ref.name[0] ? ref.name : row->salt, counts[n]);
+            views[n].rule_off = (const char *const *)roffs[n];
+            views[n].nrule_off = rcounts[n];
             n++;
-        } else {
-            ms_scope_log("scope: play: %s serves its whole folder: what the map places of it could not be traced (%s)",
-                         ref.name && ref.name[0] ? ref.name : row->salt, why ? why : "out of memory");
         }
-        free(why);
         sh_modserve_bundle_ref_free(&ref);
     }
-    sh_modserve_set_miss_listener(ms_miss_heard);
+    if (source) sh_modserve_set_miss_listener(ms_miss_heard);
     sh_modserve_scope_views(views, views ? n : 0);
-    for (k = 0; offs && k < n; k++) if (g_view_release) g_view_release(offs[k], counts[k]);
+    for (k = 0; offs && roffs && k < n; k++) {
+        if (g_view_release && offs[k]) g_view_release(offs[k], counts[k]);
+        if (g_view_release && roffs[k]) g_view_release(roffs[k], rcounts[k]);
+    }
     free(views);
     free(offs);
+    free(roffs);
     free(counts);
+    free(rcounts);
     free(hashes);
+}
+
+/* The map rules each row turns on (docs/authoring.md, "Map rules"), set on the serving layer before its listing:
+ * a mod's derived edits of rule scope apply only for these. */
+static void ms_rules_set(const sh_modmanifest_list *rows)
+{
+    const char **salts = NULL, **rules = NULL;
+    char **texts = NULL;
+    size_t i, k;
+    int n = 0;
+    if (rows && rows->count) {
+        salts = (const char **)calloc(rows->count, sizeof *salts);
+        rules = (const char **)calloc(rows->count, sizeof *rules);
+        texts = (char **)calloc(rows->count, sizeof *texts);
+    }
+    for (i = 0; salts && rules && texts && i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        sh_text_buf t = { NULL, 0, 0, 0 };
+        if (!sh_modmanifest_row_rules_on(row)) continue;
+        if (row->uses_map) sh_text_append_str(&t, SH_UNIT_ROOT_MAP "\n");
+        for (k = 0; k < row->rule_count; k++) { sh_text_append_str(&t, row->rules[k]); sh_text_append_str(&t, "\n"); }
+        if (t.oom || !t.p) { free(t.p); continue; }
+        texts[n] = t.p;
+        salts[n] = row->salt;
+        rules[n++] = t.p;
+    }
+    (void)sh_modserve_scope_set_rules(salts, rules, n, 0);
+    for (i = 0; texts && i < (size_t)n; i++) free(texts[i]);
+    free((void *)salts);
+    free((void *)rules);
+    free(texts);
 }
 
 /* The listing from manifest rows and placed names (modmanifest.h sh_modmanifest_listing, the one rule every mode
@@ -509,6 +591,7 @@ static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *na
         return -1;
     }
     for (i = 0; i < n; i++) list[i] = hashes[i];
+    ms_rules_set(map_open ? rows : NULL);
     ms_views_set(map_open ? rows : NULL);
     changed = sh_modserve_scope_set(list, n, map_open);
     for (r = 0; rows && r < rows->count && !local; ++r)

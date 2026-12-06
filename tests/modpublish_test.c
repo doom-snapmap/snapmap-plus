@@ -112,6 +112,17 @@ static int f_add_tag(void *c, void *model, const char *tag)
     if (F.tag_result > 0) F.tags_present = 1;
     return F.tag_result;
 }
+static char g_description[512];   /* the saved-map model's description */
+static int f_description_notice(void *c, void *model)
+{
+    char *want;
+    (void)c;
+    if (model != MODEL) return -1;
+    if (!(want = sh_modpublish_with_notice(g_description))) return 0;
+    strcpy_s(g_description, sizeof g_description, want);
+    free(want);
+    return 1;
+}
 static int f_remove_tag(void *c, void *model, const char *tag)
 {
     (void)c;
@@ -185,6 +196,7 @@ static void set_ops(void)
     ops.editor_token = f_token; ops.publish_fail = f_fail; ops.start = f_start; ops.busy = f_busy;
     ops.placed_names = f_placed_names; ops.editor_notice = f_notice; ops.log = f_log;
     ops.add_tag = f_add_tag; ops.remove_tag = f_remove_tag; ops.edit_ids = f_edit_ids;
+    ops.description_notice = f_description_notice;
     ops.published_query = f_published_query; ops.notice = f_menu_notice;
     ops.finish_can_ask = f_finish_can_ask; ops.finish_ask = f_finish_ask; ops.finish_poll = f_finish_poll;
     ops.finish_close = f_finish_close; ops.finish_clear = f_finish_clear; ops.finish_done = f_finish_done;
@@ -302,8 +314,12 @@ static int engine_save(void)
     memset(&rows, 0, sizeof rows);
     memset(&copy, 0, sizeof copy);
     (void)t_rows_for(NULL, 0, &rows);
-    for (i = 0; i < rows.count; i++) (void)sh_modmanifest_list_add(&copy, &rows.rows[i]);
-    text = rows_text(&rows, &len);
+    /* As the save writes them: the stock row is left out, the product's entry says "stock-content". */
+    for (i = 0; i < rows.count; i++) {
+        if (sh_modmanifest_row_is_stock(&rows.rows[i])) { copy.uses |= SH_MODMANIFEST_USES_STOCK_CONTENT; continue; }
+        (void)sh_modmanifest_list_add(&copy, &rows.rows[i]);
+    }
+    text = rows_text(&copy, &len);
     (void)sh_modpublish_pin_save(&copy, text, len);   /* the slot keeps the rows as they are */
     sh_modmanifest_list_free(&copy);
     sh_modpublish_save_seen(text, len);
@@ -411,6 +427,59 @@ int main(int argc, char **argv)
         CHECK(!strcmp(q, "512 bytes"));
     }
 
+    printf("-- the description notice: one first line, written once; a vanilla map's description untouched\n");
+    {
+        char *t;
+        t = sh_modpublish_with_notice("Fight!");
+        CHECK(t && !strcmp(t, "Needs Snapmap+: snapmapplus.com\nFight!"));
+        CHECK(t && sh_modpublish_with_notice(t) == NULL);
+        free(t);
+        t = sh_modpublish_with_notice("");
+        CHECK(t && !strcmp(t, SH_MODPUBLISH_NOTICE));
+        CHECK(t && sh_modpublish_with_notice(t) == NULL);
+        free(t);
+        t = sh_modpublish_with_notice(NULL);
+        CHECK(t && !strcmp(t, SH_MODPUBLISH_NOTICE));
+        free(t);
+        CHECK(sh_modpublish_with_notice("Needs Snapmap+: snapmapplus.com") == NULL);
+        CHECK(sh_modpublish_with_notice("Needs Snapmap+: snapmapplus.com\r\nFight!") == NULL);
+        t = sh_modpublish_with_notice("Needs Snapmap+: snapmapplus.community");
+        CHECK(t && !strncmp(t, SH_MODPUBLISH_NOTICE, sizeof SH_MODPUBLISH_NOTICE - 1));
+        free(t);
+        /* DOOM's publish page takes 128 bytes: a long text keeps its first 96 after the notice, never half a character */
+        {
+            char longd[300];
+            size_t k;
+            CHECK(SH_MODPUBLISH_NOTICE_ROOM == 96);
+            for (k = 0; k < 200; k++) longd[k] = (char)('a' + k % 26);
+            longd[200] = 0;
+            t = sh_modpublish_with_notice(longd);
+            CHECK(t && strlen(t) == SH_MODPUBLISH_DESCRIPTION_MAX && !strncmp(t + 32, longd, 96));
+            CHECK(t && sh_modpublish_with_notice(t) == NULL);
+            free(t);
+            /* a two-byte character straddling byte 96 is left out whole */
+            memset(longd, 'x', 95);
+            longd[95] = (char)0xC3;
+            longd[96] = (char)0xA9;
+            strcpy_s(longd + 97, sizeof longd - 97, " and more text past the bound");
+            t = sh_modpublish_with_notice(longd);
+            CHECK(t && strlen(t) == 32 + 95 && (unsigned char)t[strlen(t) - 1] == 'x');
+            free(t);
+            /* exactly 96 bytes is kept whole */
+            memset(longd, 'y', 96);
+            longd[96] = 0;
+            t = sh_modpublish_with_notice(longd);
+            CHECK(t && strlen(t) == SH_MODPUBLISH_DESCRIPTION_MAX);
+            free(t);
+        }
+        /* a publish's save of a map with no row and no product use */
+        strcpy_s(g_description, sizeof g_description, "Plain map.");
+        sh_modpublish_publish_started(LOCAL_ID);
+        sh_modpublish_save_seen(EMPTY_MAP, strlen(EMPTY_MAP));
+        (void)sh_modpublish_save_tag(LOCAL_ID, MODEL);
+        CHECK(!strcmp(g_description, "Plain map."));
+    }
+
     printf("-- a map without mod rows publishes as the engine would\n");
     {
         sh_modmanifest_list_free(&g_rows);
@@ -452,6 +521,42 @@ int main(int argc, char **argv)
         CHECK(sh_modpublish_pin_save(&g_rows, EMPTY_MAP, strlen(EMPTY_MAP)) == 0);
     }
 
+    printf("-- stock content: its units are claimed first and named by the published copy alone\n");
+    {
+        sh_modmanifest_row row;
+        const char *roots[2] = { "art/campaign/rock", "campaign/thing" };
+        const char *units[2] = { UNIT_M, UNIT_T };
+        int claims = g_fc.claims;
+        sh_modmanifest_list_free(&g_rows);
+        memset(&row, 0, sizeof row);
+        strcpy_s(row.salt, sizeof row.salt, SH_MODMANIFEST_STOCK_SALT);
+        CHECK(sh_modmanifest_row_set_name(&row, SH_MODMANIFEST_STOCK_NAME));
+        CHECK(sh_modmanifest_row_pin(&row, roots, units, 2));
+        CHECK(sh_modmanifest_list_add(&g_rows, &row));
+        sh_modmanifest_row_free(&row);
+        CHECK(sh_modpublish_finish_gate(EDITOR, 1) == 1 && sh_modpublish_holding());
+        PUMP_FRAMES_UNTIL(!sh_modpublish_holding());
+        CHECK(sh_modpublish_test_pin_armed());
+        strcpy_s(g_description, sizeof g_description, "Fight through the foundry.");
+        sh_modpublish_publish_started(LOCAL_ID);
+        CHECK(engine_save() == 1);
+        CHECK(sh_modpublish_test_context_units() == 2);
+        /* a modded map's published description begins with the notice, once */
+        CHECK(!strcmp(g_description, "Needs Snapmap+: snapmapplus.com\nFight through the foundry."));
+        sh_modpublish_publish_started(LOCAL_ID);
+        sh_modpublish_save_seen(g_slot, strlen(g_slot));
+        (void)sh_modpublish_save_tag(LOCAL_ID, MODEL);
+        CHECK(!strcmp(g_description, "Needs Snapmap+: snapmapplus.com\nFight through the foundry."));
+        /* the slot: the word, no unit; the published copy: one unit per stock name */
+        CHECK(strstr(g_slot, "\"uses\":[\"stock-content\"]") && !strstr(g_slot, "\"units\""));
+        CHECK(strstr(g_uploaded, "\"units\":{\"art/campaign/rock\":\"" UNIT_M "\",\"campaign/thing\":\"" UNIT_T "\"}"));
+        CHECK(!strstr(g_uploaded, "\"mod\":\"" SH_MODMANIFEST_STOCK_SALT "\""));
+        sh_modpublish_feed_post((void *)(uintptr_t)F.token, "aaaaaaaaaaaaaaaaaaaaaaa3", "rev3");
+        PUMP_UNTIL(idle_all());
+        CHECK(g_fc.claims == claims + 1 && g_fc.claim_n == 2);
+        rows_pinned(1);
+    }
+
     printf("-- units the store lacks: asked once; No leaves the map unpublished\n");
     {
         int starts = F.starts, fails = F.fails;
@@ -482,7 +587,7 @@ int main(int argc, char **argv)
         CHECK(engine_save() == 1);
         sh_modpublish_feed_post((void *)(uintptr_t)F.token, "aaaaaaaaaaaaaaaaaaaaaaa1", "rev2");
         PUMP_UNTIL(idle_all());
-        CHECK(g_fc.claims == 2 && g_fc.claim_n == 2);
+        CHECK(g_fc.claims == 3 && g_fc.claim_n == 2);
         g_fc.upload_delay_ms = 0;
         /* held now: the next publish asks nothing */
         publish(0);

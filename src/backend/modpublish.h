@@ -18,6 +18,21 @@ extern "C" {
 #define SH_MODPUBLISH_TEXT_BOUND  10485760ull
 /* The search tag a publish with mods carries. */
 #define SH_MODPUBLISH_TAG "mods"
+/* The first line of a modded map's published description (docs/authoring.md, "Who can play a map"): a player
+ * without Snapmap+ reads where to get it. A map with no mod row and no product use is untouched. */
+#define SH_MODPUBLISH_NOTICE_LINE "Needs Snapmap+: snapmapplus.com"
+#define SH_MODPUBLISH_NOTICE SH_MODPUBLISH_NOTICE_LINE "\n"
+/* The longest description DOOM's publish page takes (idMenuWidget_Publish_Info::MAX_MAP_DESCRIPTION_SIZE, 128 on
+ * 13954591 in both renderers). The publish check itself (VK 0x141207880 / GL 0x141206c80) refuses only an empty
+ * or default description, so the bound is the page's: a published description never exceeds it. */
+#define SH_MODPUBLISH_DESCRIPTION_MAX 128u
+/* What is left of that bound for the mapper's own text after the notice: the first this many bytes are kept. */
+#define SH_MODPUBLISH_NOTICE_ROOM (SH_MODPUBLISH_DESCRIPTION_MAX - (sizeof SH_MODPUBLISH_NOTICE - 1))
+/* `description` with the notice as its first line (malloc'd), or NULL when its first line is the notice already
+ * (whatever line ending follows it): writing it twice changes nothing. The result stays within
+ * SH_MODPUBLISH_DESCRIPTION_MAX bytes: a longer text keeps its first SH_MODPUBLISH_NOTICE_ROOM bytes, cut before a
+ * UTF-8 sequence, never inside one. */
+char *sh_modpublish_with_notice(const char *description);
 /* Item -> saved-map links written at the feed post, in the store root. */
 #define SH_MODPUBLISH_LINKS_SECTION "links"   /* the section of mods\snapmap-plus.json */
 
@@ -151,6 +166,10 @@ typedef struct sh_modpublish_ops {
      * failed. Called from a local save write whose save carries no mod rows,
      * so the search tag matches the save. NULL: the tag is never removed. */
     int  (*remove_tag)(void *c, void *model, const char *tag);
+    /* Make a saved-map model's description (the idStr at model+0x60, beside the name at +0x30) begin with
+     * SH_MODPUBLISH_NOTICE (sh_modpublish_with_notice): 1 written, 0 there already, -1 failed. Called from a publish's
+     * local save write of a modded map, so the cloud copy the save feeds carries it. NULL: never written. */
+    int  (*description_notice)(void *c, void *model);
     /* A one-button notice in the menus (a copy refused): the mod system's
      * one notice queue, modpublished.h sh_modpublished_notice. */
     void (*notice)(void *c, const char *text);

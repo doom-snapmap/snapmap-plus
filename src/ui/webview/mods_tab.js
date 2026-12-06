@@ -26,6 +26,9 @@ var modsTab = (function () {
   var NOT_IN_MAP_GLYPH = {tone: 'mapoff', icon: 'map', label: 'Not in this map'};
   /* There is no folder watcher: Refresh is how a changed mod is read again. */
   var REFRESH_TEXT = "After you change a mod's files, press Refresh to see the change.";
+  /* The Map rules block (docs/authoring.md, "Map rules"). */
+  var RULES_LINE = 'Placing its objects never turns a rule on; a rule travels with the map only while it is on.';
+  var RULES_NO_MAP = 'Open a map in the editor to turn its rules on or off.';
   /* An action whose files landed while the game did not take its part (the host's applyPending). */
   var APPLY_PENDING_TEXT = 'The game has not taken the change yet; press Refresh to bring it in.';
   var EMPTY_TEXT = 'No mods yet. Add a mod folder or ZIP you have with Install.';
@@ -33,7 +36,7 @@ var modsTab = (function () {
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
   var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod', 'addToMine',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
-                 'modFiles', 'modFileText', 'content', 'mapUpdate'];
+                 'modFiles', 'modFileText', 'content', 'mapUpdate', 'mapRule'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
   /* What each file of a mod is to the game, as one phrase (the backend's "class"). */
@@ -314,6 +317,19 @@ var modsTab = (function () {
       return {file: str(m.file), request: str(m.request), fix: str(m.fix)};
     }).filter(function (m) { return m.file; });
   }
+  /* A mod's map rules (docs/authoring.md, "Map rules"): the default rule "map" and each rules/<id>/ rule, with its name
+     and description; on, in a map's entry, when the open map turns it on. */
+  function normRules(v) {
+    return arr(v).map(function (r) {
+      r = obj(r) || {};
+      return {root: str(r.root), name: str(r.name), description: str(r.description), on: bool(r.on)};
+    }).filter(function (r) { return r.root === 'map' || /^rule\/[a-z0-9][a-z0-9-]*$/.test(r.root); });
+  }
+  /* The name a rule shows: its own, else the default rule's words, else its id. */
+  function ruleTitle(r) {
+    if (r.name) return r.name;
+    return r.root === 'map' ? 'Changes for the whole map' : r.root.slice(5);
+  }
   function normMod(b) {
     b = b && typeof b === 'object' ? b : {};
     var state = has(STATES, b.state) ? b.state : 'attention';
@@ -326,6 +342,7 @@ var modsTab = (function () {
             editorRowNames: normNames(b.editorRowNames),
             publishedMaps: b.publishedMaps === undefined || b.publishedMaps === null ? -1 : num(b.publishedMaps),
             facts: normFacts(b.facts), borrows: normBorrows(b.borrows), sameFilesAs: normSame(b.sameFilesAs),
+            rules: normRules(b.rules),
             /* the builder's warnings in plain words; a warning is not attention */
             warnings: normNames(b.warnings),
             scripts: normScripts(b.scripts), scriptRun: normRun(b.scriptRun),
@@ -381,7 +398,7 @@ var modsTab = (function () {
             nothingPlaced: bool(m.nothingPlaced), update: str(m.update),
             /* the objects of it the map places, as the Toybox names them; placed modules; written with units */
             objects: normNames(m.objects), placedModules: num(m.placedModules), pinned: bool(m.pinned),
-            viaNeeds: bool(m.viaNeeds)};
+            viaNeeds: bool(m.viaNeeds), rules: normRules(m.rules)};
   }
   /* What two mods of a map cannot both have, by kind: its badge, what the row names, and the badge's hover. */
   var CLASH_KINDS = {
@@ -408,6 +425,28 @@ var modsTab = (function () {
   }
   /* A mod as a choice: its name, with the value it asks for a console setting. */
   function clashOption(c, p) { return c.kind === 'cvar' && p.value ? p.name + ' (' + p.value + ')' : p.name; }
+  /* What a map uses of Snapmap+ itself, as the product's entry words it. */
+  var USE_TEXTS = {
+    'module-sizes': 'a module resized past its stock size',
+    'navigation': 'a Blocking Box marked for AI navigation',
+    'direct-actors': 'an actor placed directly',
+    'stock-content': "DOOM campaign content SnapMap does not offer"
+  };
+  /* The map's audience: SnapMap when it has no mod and uses no Snapmap+ feature, else Snapmap+ (search tag, notice). */
+  function audienceText(m) {
+    if (m.audience !== 'snapmapplus') {
+      return {head: 'Plays in SnapMap',
+              line: 'It uses no mod and no Snapmap+ feature, so players without Snapmap+ can play it. Publishing leaves its description and tags as you wrote them.'};
+    }
+    var why = m.uses.map(function (w) { return USE_TEXTS[w] || w; });
+    var parts = [];
+    if (m.mods && m.mods.length) parts.push(m.mods.length === 1 ? 'a mod' : m.mods.length + ' mods');
+    parts = parts.concat(why);
+    var reason = parts.length ? 'It uses ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + '. ' : '';
+    return {head: 'Needs Snapmap+',
+            line: reason + 'Publishing gives it the mods search tag, and its description begins with this line' +
+                  (m.noticeRoom > 0 ? ', followed by the first ' + m.noticeRoom + ' characters of yours:' : ':')};
+  }
   function normMap(m) {
     m = obj(m);
     if (!m) return null;
@@ -418,6 +457,8 @@ var modsTab = (function () {
             uploaded: up ? {claimed: bool(up.claimed), at: num(up.at)} : null,
             mods: Array.isArray(m.mods) ? m.mods.map(normMapMod) : null,
             vanilla: typeof m.vanilla === 'boolean' ? m.vanilla : null,
+            audience: str(m.audience), uses: arr(m.uses).map(str).filter(Boolean), notice: str(m.notice),
+            noticeRoom: num(m.noticeRoom),
             clashes: arr(m.registryClashes).map(normClash).filter(function (c) { return c.slot && c.providers.length > 1; })};
   }
   /* A dry run's consequence list (mapRemoveModPreview, uninstallPreview). */
@@ -484,16 +525,22 @@ var modsTab = (function () {
     return plural(n, 'object') + ' placed' + (names.length ? ' (' + joinWords(names) + ')' : '');
   }
   function placedObjects(e) { return e.objects.length || e.placedCount || e.placedModules; }
+  function activeRules(e) { return (e && e.rules ? e.rules : []).filter(function (r) { return r.on; }); }
   /* What the map uses of the mod, as a phrase after "In this map: " (and, capitalised, in the This map window). */
   function usesText(e) {
+    var named = activeRules(e).filter(function (r) { return r.root !== 'map'; });
     if (e.usesMap) return placedObjects(e) ? 'the whole map uses it, and ' + objectsText(e) : 'the whole map uses it';
+    if (named.length) {
+      var rtext = plural(named.length, 'map rule') + ' on';
+      return placedObjects(e) ? objectsText(e) + ', and ' + rtext : rtext;
+    }
     if (placedObjects(e)) return objectsText(e);
     return 'needed by other objects in the map';
   }
   function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   /* The one state of a mod and the open map: {state, head, line, action ('use', 'remove' or ''), entry, glyph}. */
   function mapState(map, b) {
-    var e, out;
+    var e, out, hasRules;
     if (b && b.facts && b.facts.editorOnly)
       return {state: 'editorOnly', head: MAP_STATE.editorOnly, line: MAP_LINES.editorOnly, action: '', entry: null};
     if (!map || !map.open)
@@ -506,9 +553,10 @@ var modsTab = (function () {
       else { out.line = MAP_LINES.whole; out.action = 'use'; }
       return out;
     }
-    return {state: e.usesMap ? 'map' : placedObjects(e) ? 'objects' : 'needed', head: MAP_STATE.inPrefix + usesText(e),
-            line: e.usesMap ? MAP_LINES.carriesMap : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.carriesNeeded,
-            action: e.usesMap || placedObjects(e) ? 'remove' : '', entry: e};
+    hasRules = e.usesMap || activeRules(e).length > 0;
+    return {state: hasRules ? 'map' : placedObjects(e) ? 'objects' : 'needed', head: MAP_STATE.inPrefix + usesText(e),
+            line: hasRules ? MAP_LINES.carriesMap : placedObjects(e) ? MAP_LINES.carriesObjects : MAP_LINES.carriesNeeded,
+            action: hasRules || placedObjects(e) ? 'remove' : '', entry: e};
   }
   function inMapState(s) { return s.state === 'map' || s.state === 'objects' || s.state === 'needed'; }
   function refText(r) { return REF_KINDS[r.kind] + ': ' + r.name; }
@@ -730,8 +778,10 @@ var modsTab = (function () {
               chain: [], missing: true};
     }
     var more = w.roots > 1 ? ', and with ' + (w.roots - 1) + ' more of the mod\'s objects' : '';
-    var text = w.root === 'map' ? 'Every map that uses this mod gets this file.'
-                                : 'A map gets this file when it places ' + w.root + more + '.';
+    var text = w.root === 'support' ? "A map gets this file when it places any of the mod's objects."
+             : w.root === 'map' ? "A map gets this file when it turns on the mod's changes for the whole map."
+             : w.root.indexOf('rule/') === 0 ? 'A map gets this file when it turns on the rule ' + w.root.slice(5) + '.'
+             : 'A map gets this file when it places ' + w.root + more + '.';
     return {text: text, chain: w.via.concat([f.path]), missing: false};
   }
   function fileLeaf(path) { var s = str(path); return s.slice(s.lastIndexOf('/') + 1); }
@@ -898,7 +948,7 @@ var modsTab = (function () {
                      mapRemoveModPreview: 'Reading what removing it changes...', uninstallPreview: 'Reading what uninstalling it changes...',
                      mapRemoveMod: 'Removing the mod from the map...', uninstall: 'Uninstalling...',
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
-                     mapUpdate: 'Updating the map to your version...',
+                     mapUpdate: 'Updating the map to your version...', mapRule: 'Changing the map rule...',
                      addToMine: 'Copying it into your mods...',
                      content: 'Removing the content of maps you only played...'};
 
@@ -981,6 +1031,35 @@ var modsTab = (function () {
         acts.appendChild(btn);
       }
       if (acts.firstChild) box.appendChild(acts);
+      renderRules(box, b, e);
+    }
+    /* The mod's map rules in the open map: one switch each with its name and what it does. Placing the mod's
+       objects never turns one on; a rule travels with the map only while it is on. */
+    function renderRules(box, b, e) {
+      var rules = b.rules || [], list, open = !!(loaded && model.map && model.map.open);
+      if (!rules.length || editorOnly(b)) return;
+      box.appendChild(el('div', 'mods-section-head mods-rules-head', 'Map rules'));
+      box.appendChild(el('div', 'mods-line muted', open ? RULES_LINE : RULES_NO_MAP));
+      list = el('div', 'mods-rules');
+      rules.forEach(function (r) {
+        var on = false, row = el('div', 'mods-rule'), sw = el('button', 'mods-switch'), text = el('div', 'mods-rule-text');
+        if (e) e.rules.forEach(function (x) { if (x.root === r.root) on = x.on; });
+        sw.setAttribute('role', 'switch');
+        sw.setAttribute('aria-checked', on ? 'true' : 'false');
+        sw.setAttribute('data-root', r.root);
+        sw.title = (on ? 'Turn off ' : 'Turn on ') + ruleTitle(r) + ' in this map';
+        sw.disabled = !!busy || !open || needsAttention(b);
+        sw.addEventListener('click', function () {
+          if (busy) return;
+          act('mapRule', b.key + '\t' + r.root + '\t' + (on ? '0' : '1'));
+        });
+        text.appendChild(el('div', 'mods-rule-name', ruleTitle(r)));
+        if (r.description) text.appendChild(el('div', 'mods-line muted', r.description));
+        row.appendChild(sw);
+        row.appendChild(text);
+        list.appendChild(row);
+      });
+      box.appendChild(list);
     }
     function setBusy(action) {
       busy = action || '';
@@ -1577,6 +1656,13 @@ var modsTab = (function () {
           if (used && c.serving !== expected) value.appendChild(el('span', 'mods-clash-used', 'Used now: ' + used.name));
           field(cs, clashText(c), value);
         });
+      }
+      if (m.audience) {
+        var who = section(body, 'mapAudience', 'Who can play it');
+        var aud = audienceText(m);
+        who.appendChild(el('div', 'mods-audience-head', aud.head));
+        who.appendChild(el('div', 'mods-line muted', aud.line));
+        if (m.notice) who.appendChild(el('div', 'mods-audience-notice', m.notice));
       }
       if (!m.mods) return;
       var list = section(body, 'mapMods', 'Mods in this map');
@@ -2300,7 +2386,7 @@ var modsTab = (function () {
           inMapState: inMapState, usesText: usesText, placeable: placeable, NOT_IN_MAP_GLYPH: NOT_IN_MAP_GLYPH,
           EDITOR_TWEAKS_TEXT: EDITOR_TWEAKS_TEXT, NOTHING_CHANGED_TEXT: NOTHING_CHANGED_TEXT,
           changeLines: changeLines, slotText: slotText, CLASH_KINDS: CLASH_KINDS, normClash: normClash, clashText: clashText,
-          clashOption: clashOption, whyIncluded: whyIncluded, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
+          clashOption: clashOption, whyIncluded: whyIncluded, normRules: normRules, ruleTitle: ruleTitle, audienceText: audienceText, normMap: normMap, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
           PATH_TITLES: PATH_TITLES,
           FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, normFiles: normFiles,
           fileTree: fileTree, fileMeta: fileMeta,

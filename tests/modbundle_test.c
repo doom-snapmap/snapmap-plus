@@ -722,6 +722,16 @@ static void test_identity(const char *fixture, const char *tmp)
     mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"format\":1,\"key\":\"alex.r2-imp\",\"build\":3}}");
     CHECK(HO(cause, sh_mb_descriptor_state_why(folder, HO_P(0))) == SH_MB_DESC_EARLIER);
     CHECK(!strcmp(cause, SH_MB_EARLIER));
+    /* a descriptor a later Snapmap+ wrote says so, not that it is older */
+    mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"format\":3,\"salt\":\"xxxxxxxx\"}}");
+    CHECK(HO(cause, sh_mb_descriptor_state_why(folder, HO_P(0))) == SH_MB_DESC_NEWER);
+    CHECK(!strcmp(cause, SH_MB_NEWER_SENTENCE));
+    CHECK(!strcmp(sh_mb_format_refusal("3", 1), SH_MB_NEWER_SENTENCE));
+    CHECK(!strcmp(sh_mb_format_refusal("12", 1), SH_MB_NEWER_SENTENCE));
+    CHECK(!strcmp(sh_mb_format_refusal("1", 1), SH_MB_EARLIER));
+    CHECK(!strcmp(sh_mb_format_refusal("2.5", 1), SH_MB_EARLIER));
+    CHECK(!strcmp(sh_mb_format_refusal("3", 0), SH_MB_EARLIER));
+    CHECK(!strcmp(sh_mb_format_refusal(NULL, 0), SH_MB_EARLIER));
     mt_write(folder, "mod.json", "{\"name\":\"x\",\"id\":\"alex.r2-imp\"}");
     CHECK(HO(cause, sh_mb_descriptor_state_why(folder, HO_P(0))) == SH_MB_DESC_RETIRED_KEY);
     CHECK(!strcmp(cause, SH_MB_EARLIER));

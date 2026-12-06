@@ -577,6 +577,15 @@ another adds the backend's "This map uses another version of X than the one you 
 (`mapUpdate`). The block's head is "This map", and it sits in the same place for every mod: right under
 the details pane's sentence. The button never moves to the pane's head and never comes and goes there.
 
+**Map rules.** A mod whose build has map rules (the installed entry's `rules`: `[{root, name, description}]`,
+`root` being `map` for its changes for the whole map or `rule/<id>` for a `rules/<id>/` folder) adds a "Map rules"
+part to the block: "Placing its objects never turns a rule on; a rule travels with the map only while it is on."
+(with no map open, "Open a map in the editor to turn its rules on or off."), then one switch per rule
+(`button.mods-switch`, `role="switch"`, `aria-checked`), its name ("Changes for the whole map" for `map` without
+one, else the id) and its description. Whether a switch is on comes from the map's entry of the mod (`rules`, each
+with `on`). A click sends `mapRule` with `"<key>\t<root>\t1"` or `"...\t0"`. A switch is disabled while the tab is
+busy, with no map open, or while the mod needs attention. A folder of editor tweaks only shows no rules.
+
 **Details pane.** The selected mod's name, glyph and one sentence: "Ready to use." or the backend's one
 plain sentence saying what is wrong and what to do (`cause`, for example "This mod could not be built:
 ...; fix that in its folder and press Refresh."), then the In this map block (above). A mod that
@@ -721,7 +730,10 @@ nameCount, names}`), and while a map is open in the editor adds `name`, `saved`,
 placedCount, placedModules, "references", size, inManifest, viaNeeds, "usesMap", nothingPlaced, pinned,
 "objects", build, update}` per row the open map's save would write now; `key` the installed folder of
 the mod, also for a pinned row its composition serves; `objects` the placed objects as the Toybox names
-them; `pinned` a row the save writes with units), `"vanilla"` and `registryClashes`
+them; `pinned` a row the save writes with units; the map's stock content is no row), `"vanilla"` (no mod and no
+Snapmap+ feature), `audience` (`snapmap` or `snapmapplus`), `uses` (the product entry's words: `module-sizes`,
+`navigation`, `direct-actors`, `stock-content`), `notice` (for `snapmapplus`, the first line its publish gives the
+description, and `noticeRoom`, how many characters of the mapper's own description follow it; the map window shows both under **Who can play it**) and `registryClashes`
 (`{slot, kind, what, providers: [{id: salt, name, value?}], chosen, serving}`; `kind` is `decl`, `binary`,
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).
@@ -749,7 +761,8 @@ offer answered.
 | `rescan` | Refresh: the scan (new folders get their salt, copies a salt of their own, changed folders are built), the serving index, and what changed brought into the running game. Its message is only the sentence a change still needs ("Some of the changes take effect only after you restart DOOM.", "... when you next open the map.", "... when you are back in the editor."), shown even though Refresh is otherwise quiet. |
 | `install` | Install mod ZIPs and mod folders (the host's one Open dialog; a picked `mod.json` stands for its folder); a ZIP is unpacked and every mod folder in it installed. File work off the game's thread. |
 | `openFolder` | The host's own: opens the mods folder, or with `arg` that folder under it. |
-| `mapAddMod` | Use the mod in the whole open map without placing anything (the row for the build of its folder at the root names the map root); the next save writes it, and a publish carries the mod's map unit: what it changes for the whole map. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
+| `mapAddMod` | Use the mod in the whole open map without placing anything: turns on its changes for the whole map, the default map rule (the row for the build of its folder at the root names the map root); the next save writes it, and a publish carries the mod's map unit. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
+| `mapRule` | `"<key>\t<root>\t<1|0>"`: turn the mod's map rule `root` (`map` or `rule/<id>`) on or off in the open map. On adds the mod's row with that rule when the map has none; off drops the rule, and the row goes when it then places nothing and turns no rule on. Applies at once; the next save writes it and a publish pins each rule that is on as its own unit. A malformed `arg` is answered "Select a mod's rule first.". |
 | `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of the mod that decides that slot, of any kind (a field, `binary/<path>`, `cvar/<name>`, `hook/<name>`). |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
 | `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. |
@@ -777,6 +790,7 @@ keptBuild?}`. A refused dry run is `ok: false` with the plain reason in `message
 |---|---|
 | `sh_mods map` | **Map > Installed Mods** modal |
 | `sh_mods map add "<mod folder>"` | Use in this map (`mapAddMod`) |
+| `sh_mods map rule "<mod folder>" "<map \| rule/<id>>" on\|off` | a Map rules switch (`mapRule`) |
 | `sh_mods map remove "<mod folder>" [--yes]` | Remove from map |
 | `sh_mods uninstall "<mod folder>" [--yes]` | Uninstall (the one folder it names, the player's own first, as the tab does) |
 | `sh_mods choose "<slot>" "<mod name>"` (its name or its folder) | Choices between mods (`chooseRegistry`) |

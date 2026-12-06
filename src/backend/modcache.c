@@ -881,7 +881,7 @@ char *sh_cache_object_name(const char *root)
     size_t i;
     int up = 1;
     leaf = leaf ? leaf + 1 : (root ? root : "");
-    if (!root || !strcmp(root, SH_UNIT_ROOT_MAP)) return sh_text("");   /* the mod's own name stands for its map unit */
+    if (!root || !strcmp(root, SH_UNIT_ROOT_MAP) || !strcmp(root, SH_UNIT_ROOT_SUPPORT)) return sh_text("");   /* the mod's own name stands for its map and support units */
     if (!(out = sh_text(leaf))) return NULL;
     for (i = 0; out[i]; i++) {
         if (out[i] == '_' || out[i] == '-' || out[i] == '.') { out[i] = ' '; up = 1; continue; }
@@ -899,7 +899,7 @@ static char *mc_object_label(const mc_row *r, const char *name, int root)
     sh_modmanifest_row probe;
     char *engine = NULL, *label;
     if (!name) return sh_text("");
-    if (!strcmp(name, SH_UNIT_ROOT_MAP)) return sh_text("");   /* the mod's own name stands for its map unit */
+    if (!strcmp(name, SH_UNIT_ROOT_MAP) || !strcmp(name, SH_UNIT_ROOT_SUPPORT)) return sh_text("");   /* the mod's own name stands for its map and support units */
     memset(&probe, 0, sizeof probe);
     probe.labels = r->labels;
     if (root) engine = sh_ma_engine_name(r->salt, name, strlen(name));
@@ -1784,6 +1784,16 @@ static void mc_view_drop(const char *chash, const char *generation)
     free(path);
 }
 
+static int mc_game_ok(const mc_unit *u);
+/* 1 when stock unit `u` (its manifest here) points at DOOM's entityDef `root`: an entity the map places by name. */
+static int mc_stock_entity(const mc_unit *u, const char *root)
+{
+    char *path = sh_textf("\"generated/decls/entitydef/%s.decl\"", root);
+    int is = path && u->bytes && strstr(u->bytes, path) != NULL;
+    free(path);
+    return is;
+}
+
 static int mc_compose_once(const char *chash, const int *causes, int cause, char **why, int *built,
                            enum mc_compose_mode mode, int *changed)
 {
@@ -1797,7 +1807,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     mpj *initial = NULL, *current = NULL;
     sh_mb_bundle out;
     sh_mb_resolver resolver, inner;
-    int ok = 0, complete = 1, had_complete = 0, here, modules = 0, viewed = 0;
+    int ok = 0, complete = 1, had_complete = 0, here, modules = 0, viewed = 0, stock;
     mc_src src;
 
     if (why) *why = NULL;
@@ -1853,6 +1863,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         mode = MC_LOAD;
     }
 
+    stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
     units = snapshot.n ? (mc_unit *)calloc(snapshot.n, sizeof *units) : NULL;
     manifests = snapshot.n ? (const char **)calloc(snapshot.n, sizeof *manifests) : NULL;
     lens = snapshot.n ? (size_t *)calloc(snapshot.n, sizeof *lens) : NULL;
@@ -1865,9 +1876,12 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
             units[i].state = -1;
         } else mc_unit_load(&units[i], snapshot.units[i]);
         if (units[i].state == 1 && !mc_product_ok(&units[i])) units[i].state = -2;
+        /* A stock unit is DOOM's own files: one whose files differ on this computer stands in, the others play. */
+        if (units[i].state == 1 && stock && !mc_game_ok(&units[i])) units[i].state = -3;
         if (units[i].state == 1) { manifests[nm] = units[i].bytes; lens[nm] = units[i].len; nm++; continue; }
         complete = 0;
-        units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : (causes && causes[i]) ? causes[i] : 0;
+        units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : units[i].state == -3 ? SH_CACHE_ABSENT_GAME :
+                         (causes && causes[i]) ? causes[i] : 0;
         if (!units[i].root) units[i].root = sh_text(snapshot.roots[i]);
     }
     /* A row of no units (a local row whose folder is not here): every object the map places under its namespace
@@ -1955,6 +1969,10 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         for (i = 0; i < snapshot.n; i++) {
             if (units[i].state == 1 || !snapshot.roots[i]) continue;
             if (!strncmp(snapshot.roots[i], "entities/", 9)) mc_extra_add(&extras, units, snapshot.n, sh_textf("%s.decl", snapshot.roots[i]));
+            /* A stock entity whose DOOM files are not this computer's: a stand-in of its name at DOOM's own path. */
+            if (stock && mc_stock_entity(&units[i], snapshot.roots[i]))
+                mc_extra_add(&extras, units, snapshot.n,
+                             sh_textf(SH_MA_NATIVE "generated/decls/entitydef/%s.decl", snapshot.roots[i]));
         }
         modules = mc_module_standins(&extras, units, snapshot.n, snapshot.salt, snapshot.modules);
     }
@@ -2603,6 +2621,93 @@ void sh_cache_on_load(const sh_modmanifest_list *rows, char *const *placed, size
         /* Cheap when nothing changed; a stand-in composition whose units are all here now is composed in full. */
         enum mc_compose_mode mode = t_published_probe && rows->rows[i].unit_count ? MC_PUBLISHED_PROBE : MC_LOAD;
         if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, mode) && built) made++;
+        free(why);
+    }
+    if (made && g_rescan) (void)g_rescan();
+}
+
+/* ------------------------------------------------------------ stock content ---- */
+
+/* What each stock name gives on this computer (the installed game does not change while the game runs): its unit's
+ * manifest, or none when SnapMap offers the name. */
+typedef struct mc_stock_memo { char *name; int stock; char unit[SH_MB_HASH_HEX + 1]; char *manifest; size_t len; } mc_stock_memo;
+static mc_stock_memo *g_stock_memo;
+static size_t g_nstock_memo;
+static SRWLOCK g_stock_lock = SRWLOCK_INIT;
+
+int sh_cache_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    size_t i;
+    int stock = -1;
+    char *manifest = NULL, *why = NULL;
+    size_t len = 0;
+    sh_unit u;
+    if (!name || !name[0] || !unit) return -1;
+    unit[0] = 0;
+    AcquireSRWLockShared(&g_stock_lock);
+    for (i = 0; i < g_nstock_memo; i++) {
+        if (strcmp(g_stock_memo[i].name, name)) continue;
+        stock = g_stock_memo[i].stock;
+        strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, g_stock_memo[i].unit);
+        if (stock == 1) manifest = sh_textn(g_stock_memo[i].manifest, g_stock_memo[i].len), len = g_stock_memo[i].len;
+        break;
+    }
+    ReleaseSRWLockShared(&g_stock_lock);
+    if (stock < 0) {
+        if (!sh_unit_stock(name, &u, &why)) {
+            char *line = sh_textf("MODS: stock content: %s could not be read from the installed game (%s)", name,
+                                  why ? why : "unknown");
+            backend_log(line ? line : "MODS: stock content: a name could not be read from the installed game");
+            free(line);
+            free(why);
+            return -1;
+        }
+        stock = u.empty ? 0 : 1;
+        if (stock) {
+            strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, u.hash);
+            manifest = sh_textn(u.manifest, u.manifest_len);
+            len = u.manifest_len;
+        }
+        sh_unit_free(&u);
+        if (stock && !manifest) return -1;
+        AcquireSRWLockExclusive(&g_stock_lock);
+        {
+            int dup = 0;
+            for (i = 0; i < g_nstock_memo && !dup; i++) dup = !strcmp(g_stock_memo[i].name, name);
+            if (!dup) {
+                mc_stock_memo *grown = (mc_stock_memo *)realloc(g_stock_memo, (g_nstock_memo + 1) * sizeof *grown);
+                if (grown) {
+                    mc_stock_memo *m = &(g_stock_memo = grown)[g_nstock_memo];
+                    memset(m, 0, sizeof *m);
+                    m->name = sh_text(name);
+                    m->stock = stock;
+                    strcpy_s(m->unit, sizeof m->unit, unit);
+                    m->manifest = stock ? sh_textn(manifest, len) : NULL;
+                    m->len = len;
+                    if (m->name && (!stock || m->manifest)) g_nstock_memo++;
+                    else { free(m->name); free(m->manifest); }
+                }
+            }
+        }
+        ReleaseSRWLockExclusive(&g_stock_lock);
+    }
+    /* The unit's manifest is in the cache whenever a row names it: a sweep may have removed an earlier copy. */
+    if (stock == 1 && !sh_cache_put_manifest(unit, manifest, len)) stock = -1;
+    free(manifest);
+    return stock;
+}
+
+void sh_cache_stock_ready(const sh_modmanifest_list *rows)
+{
+    size_t i;
+    int made = 0;
+    if (!rows) return;
+    sh_cache_note_rows(rows, NULL, 0);
+    for (i = 0; i < rows->count; i++) {
+        char *why = NULL;
+        int built = 0;
+        if (!rows->rows[i].pinned) continue;
+        if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, MC_LOAD) && built) made = 1;
         free(why);
     }
     if (made && g_rescan) (void)g_rescan();

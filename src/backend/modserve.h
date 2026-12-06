@@ -571,10 +571,18 @@ int  sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open)
  * of the last one. */
 typedef struct sh_modserve_view {
     const char *hash;            /* the row's build */
-    const char *const *off;      /* requests (lower case) of its files the closure does not reach */
+    const char *const *off;      /* requests (lower case) of its files the closure does not reach (Play only) */
     size_t noff;
+    /* A rule view (docs/authoring.md, "Map rules"): requests (lower case) of its files only map rules the map does
+     * not turn on carry. They take no part in the listing in the editor and in Play alike, and a read of one is no
+     * closure miss: the game's own file serves. */
+    const char *const *rule_off;
+    size_t nrule_off;
+    int play;                    /* a Play's view (setting one begins a Play); 0 the editor's rule view */
 } sh_modserve_view;
 void sh_modserve_scope_views(const sh_modserve_view *views, int n);
+/* 1 when the view in force withdraws `request` of the build `hash` as rule content the map does not turn on. */
+int  sh_modserve_rule_withdrawn(const char *hash, const char *request);
 
 typedef struct sh_modserve_miss {
     const char *salt, *hash;     /* the mod and its build */
@@ -682,6 +690,10 @@ int  sh_modserve_scope_report(sh_modserve_line_fn fn, void *context);
  * copied; with `recompute` the listing is recomputed as sh_modserve_scope_set does and the bundles whose serving
  * changed are returned. Cleared when a listing with no map open is set. */
 int  sh_modserve_scope_set_choices(const char *const *slots, const char *const *keys, int n, int recompute);
+/* Set the map rules the open map turns on (docs/authoring.md, "Map rules"): for each of `n` mods, its salt and the
+ * roots of the rules it turns on, one a line ("map", "rule/<id>"). A declared bundle's edits of rule scope apply only
+ * for a rule listed here; its support edits always apply. Returns how many bundles changed when `recompute`. */
+int  sh_modserve_scope_set_rules(const char *const *salts, const char *const *rules, int n, int recompute);
 /* The key the open map chose for `slot`: 1 with it in `key`, 0 when the map made no choice there. Beside a decl
  * field's slot a choice decides which mod's copy of a DOOM file serves, whose requirements are decided first for a
  * cvar, and whose handler answers a hook (modregistry.h, the slot kinds). */

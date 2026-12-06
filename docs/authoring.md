@@ -28,6 +28,7 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `editor/` | Toybox tiles and tabs, property sheets, settings and translated labels | SnapMap editor |
 | `decls/<kind>/` | other declarations in a folder named for their type, such as `decls/damage/` or `decls/breakable/` | |
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
+| `rules/<rule>/` | a [map rule](#map-rules): the mod's folders again (`native/`, `scripts/`, `decls/` and the rest) and a `rule.json`, for changes a mapper turns on | |
 
 An articulated figure can name a custom collision shape with `model custom( "collision/<path>.lwo", ... )`.
 Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.
@@ -79,9 +80,16 @@ any other top-level folder (`assets/` and `game/` included) is a mistake the bui
 changing them are found by the build and never copied; a copy that is the same as DOOM's own file is not needed, and
 the build says so. A binary in `native/` (a model, an image) replaces DOOM's file only in the maps that use the mod.
 
-Two installed mods can edit different fields of the same stock Toybox row or editor settings declaration. Both
-changes apply. If both set the same field differently, the mod whose salt sorts first supplies the value.
-Removing that mod reveals the remaining mod's value.
+Two mods can change different fields of the same file. Both changes apply. When both set the same field differently,
+one value wins, and which one depends on where the change lives:
+
+- **A change in `native/`, in a map.** The mod listed first in the map's list of mods supplies the value. The Mods tab
+  shows the clash under the map's mods, and the mapper can pick the other mod's value there, or with
+  `sh_mods choose "<setting>" "<mod name>"`; the choice is saved with the map. Clearing the choice returns to the
+  first mod in the list. Only the changes the map uses can clash: a map rule that is off changes nothing.
+- **A change in `editor/`, on this computer.** The mod whose identity (its salt) sorts first supplies the value.
+  Editor tweaks belong to this computer's editor, not to a map, so there is no map list to order them. Removing that
+  mod reveals the remaining mod's value.
 
 Put your editor changes in `editor/`. Snapmap+ discovers each JSON file directly in that folder.
 You can keep everything in `editor/toybox.json` or group tiles, sheets and settings into separate files.
@@ -287,18 +295,76 @@ inline reference names.
 **For Each AI** visits both named and inline demons. Its iterated actor can receive **Set Point of Interest**,
 **Clear Point of Interest** or **Kill** through an **AI Proxy**.
 
-## A mod with nothing to place
+## Map rules
+
+Everything a mod holds belongs to one of four scopes. The build sorts it; you choose only where a change lives.
+
+| Scope | What it is | When a map gets it |
+|---|---|---|
+| **Object** | an object you place (a Toybox row, a module) and every file it reaches | when the map places it |
+| **Support** | what the mod's objects need from DOOM's own files: an addition naming the mod's own things, such as a new entry in DOOM's encounter list for the mod's demon, or a new entry that names nothing, such as the conductor's row for the mod's demon type | when the map places any of the mod's objects |
+| **Rule** | a change to the game itself: a DOOM file's value changed or removed, a value set that DOOM's file leaves at its default, an addition naming DOOM's own content, a script that belongs to no object, a console setting | only when the mapper turns the rule on |
+| **Editor** | `editor/`: Toybox tiles, property sheets, settings | always, in this computer's editor; a map never records it |
+
+**Placing an object never changes the game for the whole map.** It brings the object and the mod's support, nothing
+more. A change to the whole map is a map rule, and a map has it only while the mapper turns it on.
+
+A mod has two kinds of map rule:
+
+- **Its changes for the whole map.** Every rule-scope change outside `rules/` is this one rule, the default: the edited
+  DOOM files in `native/`, the scripts no object owns, the console settings and commands of `mod.json`. It has no
+  name; the Mods tab calls it "Changes for the whole map" and describes it from what it holds.
+- **A named rule.** A folder `rules/<rule>/` holds one rule: the mod's folders again, below it
+  (`rules/double-jump/scripts/jump.lua`, `rules/hardcore-ammo/native/generated/decls/...`), and a `rule.json` that
+  names and describes it. `<rule>` is lower-case letters, digits and dashes, at most 40 characters, starting and
+  ending with a letter or a digit. Everything in the folder is the rule's, even an addition naming the mod's own
+  things, and a file in it keeps the name it would have outside `rules/<rule>/`.
+
+```json
+{ "name": "Double jump", "description": "Players jump again in the air." }
+```
+
+`name` is at most 80 characters and `description` at most 400; both are optional, and any other key is a mistake the
+build names. A rule's file may not stand for the same name as another file of the mod: one name, one file.
+
+The build says where every change went:
+
+```
+Travels with what a map places: 2 additions to DOOM's files.
+Applies only when a mapper turns it on: 3 edits (startingInventory removed, speed changed, item added (names DOOM's ai/demon/baron)).
+```
+
+and, for each entry script that no object owns, `scripts/director.lua runs only when a mapper turns on a rule; to make
+it travel with an object, write owns("<object>") in it.`
+
+**Turning rules on.** With a map open in the editor, select the mod in the Mods tab. Its **This map** block lists its
+rules, one switch each, with the rule's name and description. Turn a rule on and the map uses it at once, in the
+editor and in its Play; save the map to keep it. Turn it off and the game's own files serve again. A rule that is off
+changes nothing, so it never clashes with another mod. **Use in this map** turns on the mod's changes for the whole map;
+`sh_mods map rule "<mod folder>" "<map | rule/<rule>>" on|off` does the same from the console. When you publish the
+map, each rule that is on goes with it, and a player who opens the map gets it with the map, in that map only. A rule
+that is off is not published.
 
 Some mods change the game and give the author nothing to place: no Toybox row, no module. A player-side change is one
 (different hands, a console setting, a change to a DOOM file), and so is a set of scripts that run when the map starts.
-A map uses such a mod as a whole: in the Mods tab, select the mod with the map open in the editor and press **Use in
-this map** in its In this map block, which then reads "In this map: the whole map uses it". Save the map. In the
-editor's own Play the mod applies at once. When you publish the map, what the mod changes for the whole map goes with
-it (its changes to DOOM's files, its scripts that belong to no one object, its requirements and settings), and a player
-who opens the map gets it with the map, in that map only. **Remove from map** in the same block takes it out again.
+Such a mod is all map rules: turn on what you want. **Remove from map** in the same block takes the mod and its rules
+out again.
 
-A mod that has something to place never needs the button: place its objects from the Toybox, and the map carries the
-pieces of the objects you placed and nothing else.
+**Which script belongs to which object.** A script belongs to an object when it binds to the object
+(`enemy.bind("<name>")` and the other binds, through a required library too), when it names one of the mod's own
+entity or weapon decls in an asset call, or when it says so with `owns("<object>")`:
+
+```lua
+owns("entities/crate")          -- this script travels with every map that places the crate
+```
+
+A script that belongs to an object travels with it. A script that belongs to none is the mod's changes for the whole
+map. A script that answers the whole map (`on.map_start`, `on.tick`, `hud_paint` and the other map-wide hooks) also
+belongs to the default rule, so it runs when that rule is on even if no owner is placed. A name that merely appears
+in a script's text no longer makes the script an object's: write `owns()`.
+
+A mod that has something to place rarely needs a rule: place its objects from the Toybox, and the map carries the
+pieces of the objects you placed, the mod's support, and nothing else.
 
 The editor's Play shows you the map as a player will get it. While you play, your mod serves only the pieces the map
 carries: what the placed objects reach, and what the mod gives the whole map. If the game asks for another file of
@@ -366,6 +432,45 @@ would then take it from `player/mp`, its starting inventory and weapon list incl
 in the game" lists what the build found ("entitydef/player/coop: 3 fields set"); a count of removed fields you did not
 mean is the sign of a partial copy. Your own names work inside a `native/` file too: `entities/player_tp_body_bare` is
 the mod's entity, whatever the mod's identity on this computer.
+
+## Stock content
+
+A map can name DOOM's own content that SnapMap does not offer: an entity, a material, a model or a sound that only the
+campaign's files hold, typed into an entity's fields in the Assets tab or placed by a prefab. Such a name is the map's
+stock content. It needs no mod: every player who owns DOOM has the files. What it needs is Snapmap+, which serves those
+files to SnapMap and turns off the two settings that keep SnapMap from loading them (`g_useResourceBlackList 0` and
+`g_useImageBlackList 0`).
+
+The build's campaign closure decides it, the same walk that finds what a mod borrows from DOOM's files: a name is stock
+content when it reaches at least one file that only the campaign's archive holds, as any kind a map's entity can name
+(an entity, a material, a model, an animation, a particle, an effect, a sound, an image or a movie), together with
+every such file those files need in turn. A name SnapMap's own archive holds is not stock content, and neither is a
+name under `mods/`.
+
+- **Save.** The map's Snapmap+ entry says `"uses":["stock-content"]`. A save names no unit for it.
+- **Publish.** Each stock name gets one unit: no file, each DOOM file it reaches as a pointer by path and SHA-256 at its
+  own path, and the two settings. The published copy's entry names them, `"units":{"<stock name>":"<unit hash>"}`, and
+  the publish claims them with the map's other units before the item exists (Claim First).
+- **Play.** The editor, its Play and a published map's Play serve stock content the same way: the map's units (a local
+  map's made from its names on this computer) are composed and served as a mod's are. Each pointer is checked against
+  the player's own file by its hash. When a player's DOOM files differ, only that object is replaced by a stand-in, the
+  rest of the map plays, and the map says "This map is playing without the <object> from DOOM campaign content, which
+  needs a different version of DOOM's own files."
+
+## Who can play a map
+
+A map that has no mod row and uses no Snapmap+ feature plays in SnapMap, and publishing leaves it exactly as you wrote
+it. A map with a mod row, or that uses a Snapmap+ feature (a module resized past its stock size, a Blocking Box marked
+for AI navigation, an actor placed directly, stock content), needs Snapmap+. Publishing it:
+
+- gives it the search tag `mods`, so players can find or skip maps that need Snapmap+;
+- makes the first line of its description `Needs Snapmap+: snapmapplus.com`, so a player without Snapmap+ reads where
+  to get it. The line is written once: publishing again leaves a description that already begins with it unchanged.
+  DOOM's publish page takes descriptions of up to 128 characters, and the published one stays within that: after
+  the line, the first 96 characters of your description are kept.
+
+The Mods tab's map window (**Map > Installed Mods**) shows which of the two the open map is, under **Who can play it**,
+with what makes it need Snapmap+ and the description line its publish will carry.
 
 ## Zero-Lua objects, custom logic nodes, audio and kits
 

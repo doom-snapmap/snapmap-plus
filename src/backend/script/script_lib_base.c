@@ -257,6 +257,13 @@ static int sb_uses(lua_State *L)
     return 0;
 }
 
+/* owns("<name>") is for the build likewise (modbundle.h SH_MB_SCRIPT_OWNS): the script belongs to that object. */
+static int sb_owns(lua_State *L)
+{
+    (void)L;
+    return 0;
+}
+
 const sh_script_sdk_lib *sh_script_sdk_find(const char *name)
 {
     const sh_script_sdk_lib *lib;

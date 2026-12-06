@@ -89,6 +89,7 @@ int  sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call);
 #define sh_modui_set_key              sh_modscope_set_key
 #define sh_modui_set_view_source      sh_modscope_set_view_source
 #define sh_modui_set_reason_source    sh_modscope_set_reason_source
+#define sh_modui_set_rules_source     sh_modscope_set_rules_source
 #define sh_modui_scope_refresh        sh_modscope_refresh
 #define sh_modui_prefab_finished      sh_modscope_prefab_finished
 #define sh_modui_scripted_maps_allowed sh_modscope_scripted_maps_allowed

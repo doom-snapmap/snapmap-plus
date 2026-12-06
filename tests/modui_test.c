@@ -778,6 +778,33 @@ static void load_map_naming(const char *salt, const char *build, const char *nam
     sh_modmanifest_list_free(&rows);
 }
 
+/* A source of a mod's map rules (modunit.h sh_unit_rules): the default rule and one rules/<id>/ rule, for every mod. */
+static int fake_rules(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_rule **out, size_t *count,
+                      char **why)
+{
+    sh_unit_rule *r = (sh_unit_rule *)calloc(2, sizeof *r);
+    (void)bundle;
+    (void)folder;
+    *why = NULL;
+    if (!r) return 0;
+    r[0].root = _strdup("map");
+    r[0].name = _strdup("");
+    r[0].description = _strdup("Changes for the whole map: sets g_gravity to 300.");
+    r[1].root = _strdup("rule/double-jump");
+    r[1].name = _strdup("Double jump");
+    r[1].description = _strdup("Players jump again in the air.");
+    *out = r;
+    *count = 2;
+    return 1;
+}
+
+static void fake_rules_free(struct sh_unit_rule *r, size_t count)
+{
+    size_t i;
+    for (i = 0; r && i < count; i++) { free(r[i].root); free(r[i].name); free(r[i].description); }
+    free(r);
+}
+
 /* A source for why each file travels (modunit.h sh_unit_reasons): entities/twin.decl is its own root, and nothing
  * reaches any other file. */
 static int fake_reasons(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_reason **out, char **why)
@@ -1613,7 +1640,7 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"mods\":[{\"key\":\"alex.r2-imp\",\"salt\":\"alexrimp\",\"name\":\"R2 Imp copy\","
                    "\"state\":\"installed\",\"placedEntities\":["));
     CHECK(has(doc, "\"placedCount\":2,"));
-    CHECK(has(doc, "\"vanilla\":false"));
+    CHECK(has(doc, "\"vanilla\":false,\"audience\":\"snapmapplus\",\"uses\":[],\"notice\":\"Needs Snapmap+: snapmapplus.com\",\"noticeRoom\":96"));
     CHECK(doc_prose_ok(doc));
     union_add(doc);
     free(doc);
@@ -1637,6 +1664,41 @@ int main(int argc, char **argv)
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "twin_a");
     CHECK(has(doc, "\"ok\":true,\"message\":\"Removed Twin A from Imp Arena; nothing placed used it.\""));
     free(doc);
+    /* Map rules: each of a mod's rules is one switch; turning one on adds the mod's row with that rule only, turning
+     * the last off drops a row that places nothing. Unbound, no rule is shown. */
+    doc = list_doc();
+    CHECK(row_has(doc, "twin_a", "\"rules\":[]"));
+    free(doc);
+    sh_modui_set_rules_source(fake_rules, fake_rules_free);
+    doc = list_doc();
+    CHECK(row_has(doc, "twin_a", "\"rules\":[{\"root\":\"map\",\"name\":\"\",\"description\":\"Changes for the whole map: sets "
+                                 "g_gravity to 300.\"},{\"root\":\"rule/double-jump\",\"name\":\"Double jump\","));
+    free(doc);
+    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t1");
+    CHECK(has(doc, "\"action\":\"mapRule\",\"ok\":true,\"message\":\"Twin A: Double jump is on in Imp Arena; save the map to keep it.\""));
+    CHECK(doc_prose_ok(doc));
+    free(doc);
+    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t1");
+    CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A: Double jump is already on in Imp Arena.\""));
+    free(doc);
+    doc = list_doc();
+    CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"usesMap\":false") &&
+          has(doc, "{\"root\":\"map\",\"name\":\"\",\"description\":\"Changes for the whole map: sets g_gravity to 300.\",\"on\":false}") &&
+          has(doc, "\"name\":\"Double jump\",\"description\":\"Players jump again in the air.\",\"on\":true}"));
+    free(doc);
+    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/nope\t1");
+    CHECK(has(doc, "\"ok\":false,\"message\":\"Twin A has no rule rule/nope; press Refresh.\""));
+    free(doc);
+    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump");
+    CHECK(has(doc, "\"ok\":false,\"message\":\"Select a mod's rule first.\""));
+    free(doc);
+    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t0");
+    CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A: Double jump is off in Imp Arena; save the map to keep it.\""));
+    free(doc);
+    doc = list_doc();
+    CHECK(!has(doc, "\"key\":\"twin_a\",\"salt\":\"") || !has(doc, "\"on\":true}"));
+    free(doc);
+    sh_modui_set_rules_source(NULL, NULL);
     /* Remove from map never leaves objects without a row: the row goes once the delete has committed and
      * the map holds none of the mod's objects; objects still there keep it. */
     g_delete_keeps = 1;

@@ -180,6 +180,10 @@ int  sh_modscope_row_served_by(const struct sh_modmanifest_row *row, char *out, 
 typedef int (*sh_modscope_view_fn)(const struct sh_modmanifest_row *row, const char *build, char ***off,
                                    size_t *count, char **why);
 void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(char **off, size_t count));
+/* Where every listing of an open map finds the rule view of a local row (modserve.h sh_modserve_view rule_off): the
+ * product binds sh_modpin_row_rule_view (modpin.h), released as the view source releases. Unbound, a local row serves
+ * its rule content whether the map turns its rules on or not. */
+void sh_modscope_set_rule_view_source(sh_modscope_view_fn source);
 
 /* Where the Files view finds why each file of a mod travels with a map (modunit.h sh_unit_reasons): the product
  * binds sh_unit_reasons and sh_unit_reasons_free. Unbound, the view says nothing of it. */
@@ -189,6 +193,13 @@ void sh_modscope_set_reason_source(sh_modscope_reasons_fn source,
                                    void (*release)(struct sh_unit_reason *reasons, size_t count));
 void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
                                    void (**release)(struct sh_unit_reason *reasons, size_t count));
+/* Where the Mods tab finds a mod's map rules (modunit.h sh_unit_rules): the product binds sh_unit_rules and
+ * sh_unit_rules_free. Unbound, the tab shows no rule. */
+struct sh_unit_rule;
+typedef int (*sh_modscope_rules_fn)(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_rule **out,
+                                    size_t *count, char **why);
+void sh_modscope_set_rules_source(sh_modscope_rules_fn source, void (*release)(struct sh_unit_rule *rules, size_t count));
+void sh_modscope_get_rules_source(sh_modscope_rules_fn *source, void (**release)(struct sh_unit_rule *rules, size_t count));
 
 /* The publishing key's Settings requests (SH_MODS_ACT_KEY) and its state in the list document ("publishingKey"),
  * modclaim.h modclaim_key_action and modclaim_key_status_json: each answer malloc'd. Unbound, neither is offered. */

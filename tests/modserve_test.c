@@ -1464,6 +1464,21 @@ static void test_requirements_by_map(void)
         CHECK(sh_modserve_requirements_apply(&g_gates, "choice", &r) == 1 && !strcmp(g_text_val[0], "60"));
     }
 
+    /* Map rules gate non-campaign cvars on local root builds: when rules are set and "map" is off for bmine000,
+     * its com_showFPS=60 stays off (not applied and does not clash with cmine000 whose "map" rule is on); turning
+     * bmine000's "map" rule on restores row-order priority. */
+    {
+        const char *rsalts[1] = { "cmine000" }, *rrules[1] = { "map\n" };
+        const char *rsalts2[2] = { "bmine000", "cmine000" }, *rrules2[2] = { "map\n", "map\n" };
+        CHECK(sh_modserve_scope_set_rules(rsalts, rrules, 1, 1) >= 1);
+        CHECK(sh_modserve_requirements_apply(&g_gates, "rule off", &r) == 1 && !strcmp(g_text_val[0], "30"));
+        g_report[0] = 0;
+        (void)sh_modserve_requirements_report(report_line, NULL);
+        CHECK(strstr(g_report, "requirements: bmine000: cvar com_showFPS=60: not active for this map (its map rule is off") != NULL);
+        CHECK(sh_modserve_scope_set_rules(rsalts2, rrules2, 2, 1) >= 1);
+        CHECK(sh_modserve_requirements_apply(&g_gates, "rule on", &r) == 1 && !strcmp(g_text_val[0], "60"));
+    }
+
     /* No map open: no undeclared mod's requirements apply, so none of the three asks the cvar. */
     (void)sh_modserve_scope_set(NULL, 0, 0);
     CHECK(sh_modserve_requirements_apply(&g_gates, "hub", &r) == 0 && strcmp(g_text_val[0], "120") &&
@@ -1590,6 +1605,8 @@ char *sh_modserve_test_compose(const char *const *texts, int n, int *added);
 #define CONDUCTOR_TAIL "\t\t}\r\n\t\tglobalAIMods = {\r\n\t\t\tnum = 1;\r\n\t\t\titem[0] = {\r\n\t\t\t\taiType = \"SPAWN_AI_TYPE_IMP\";\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n}"
 #define ITEM(n, type, def) "\t\t\titem[" #n "] = {\r\n\t\t\t\taiType = \"" type "\";\r\n\t\t\t\tentityDef = \"" def "\";\r\n\t\t\t}\r\n"
 
+/* The game's conductor, the text the edits apply to (modregistry.h). */
+#define CONDUCTOR_BASE CONDUCTOR_HEAD "\t\t\tnum = 2;\r\n" CONDUCTOR_STOCK_ITEMS CONDUCTOR_TAIL
 #define CONDUCTOR_CYBER CONDUCTOR_HEAD "\t\t\tnum = 3;\r\n" CONDUCTOR_STOCK_ITEMS \
     ITEM(2, "524288", "ai/demon/cyberdem_hell") CONDUCTOR_TAIL
 #define CONDUCTOR_GUARD CONDUCTOR_HEAD "\t\t\tnum = 4;\r\n" CONDUCTOR_STOCK_ITEMS \
@@ -3900,10 +3917,11 @@ static void test_refused_dependency(void)
                                       SH_MODSERVE_STANDIN_DIR "/arachnotron.decl";
     sh_modserve_scope_info scope_info;
     char text[4096], edits[4096], cause[256], *one;
-    static const char base[] = CONDUCTOR_HEAD "num = 2;" CONDUCTOR_STOCK_ITEMS CONDUCTOR_TAIL;
-    static const char copy[] = CONDUCTOR_HEAD "num = 4;" CONDUCTOR_STOCK_ITEMS
-        "item[2] = { aiType = \"SPAWN_AI_TYPE_IMP 1048576\"; entityDef = \"mods/isolated/arachnotron\"; }"
-        "item[3] = { aiType = \"SPAWN_AI_TYPE_BARON 524288\"; entityDef = \"mods/isolated/tyrant\"; }" CONDUCTOR_TAIL;
+    /* derived against the game's text the fake reader serves: an edit derived from other text applies nothing */
+    static const char base[] = CONDUCTOR_BASE;
+    static const char copy[] = CONDUCTOR_HEAD "\t\t\tnum = 4;\r\n" CONDUCTOR_STOCK_ITEMS
+        ITEM(2, "SPAWN_AI_TYPE_IMP 1048576", "mods/isolated/arachnotron")
+        ITEM(3, "SPAWN_AI_TYPE_BARON 524288", "mods/isolated/tyrant") CONDUCTOR_TAIL;
     sh_mb_stock_ops stock_ops = { 0 };
     sh_modserve_plan p;
     int unknown, scope = sh_modserve_scope_enabled();
@@ -5295,8 +5313,6 @@ static void test_two_builds_requirements(void)
 
 /* Derived edits among the declared bundles only: each bundle's edited copy of the conductor is never served; the
  * game's text with the declared bundles' edits is, never an undeclared local mod's. */
-/* The game's conductor, the text the edits apply to (modregistry.h). */
-#define CONDUCTOR_BASE CONDUCTOR_HEAD "\t\t\tnum = 2;\r\n" CONDUCTOR_STOCK_ITEMS CONDUCTOR_TAIL
 /* The game's whitelist, for a bundle that carries its own copy (a registry file, its diff the bundle's edits). */
 #define WL_BASE "{\n\tedit = {\n\t\tvalidEncounters = {\n\t\t\tnum = 2;\n\t\t\titem[0] = \"single_archvile\";\n" \
     "\t\t\titem[1] = \"single_zombie\";\n\t\t}\n\t}\n}\n"

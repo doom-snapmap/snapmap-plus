@@ -283,12 +283,14 @@ int main(void)
     (void)sh_modserve_scope_set(hashes, 1, 1);
     CHECK(served(CRATE_REQUEST, local_hash) && served(BARREL_REQUEST, local_hash) && served(LOOSE_REQUEST, local_hash));
 
-    printf("-- in Play it serves what the map places of it, and the mod's map unit\n");
+    printf("-- in Play it serves what the map places of it, and the mod's support unit\n");
     CHECK(sh_modpin_row_view(&rows.rows[0], local_hash, &off, &noff, &why) && noff > 0);
     if (why) fprintf(stderr, "view: %s\n", why);
     free(why);
     {
         sh_modserve_view view;
+        memset(&view, 0, sizeof view);
+        view.play = 1;
         view.hash = local_hash;
         view.off = (const char *const *)off;
         view.noff = noff;

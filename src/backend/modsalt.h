@@ -9,6 +9,9 @@
 
 #define SH_SALT_LEN 8
 
+/* The salt a map's stock content is composed under (modmanifest.h SH_MODMANIFEST_STOCK_SALT): never drawn for a mod. */
+#define SH_SALT_STOCK "zzstock0"
+
 /* 1 when the first n bytes of s are a salt (exactly SH_SALT_LEN characters). */
 int sh_salt_valid(const char *s, size_t n);
 

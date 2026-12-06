@@ -951,6 +951,34 @@ test('In this map: a copy of the mod the map holds as published says so; another
   assert.deepEqual(inMap(u).buttons, []);
   assert.ok(!inMap(u).box.textContent.includes('published copy'));
 });
+test('Map rules: one switch per rule with its name and description; a switch turns only its rule on or off', () => {
+  const d = clone(v4);
+  const rules = [{root: 'map', name: '', description: 'Changes for the whole map: sets g_gravity to 300.'},
+                 {root: 'rule/double-jump', name: 'Double jump', description: 'Players jump again in the air.'},
+                 {root: 'rule/BAD', name: 'refused'}];
+  d.mods.filter(b => b.salt === 'alexrimp').forEach(b => { b.rules = rules; });
+  d.map.mods[0].rules = [{root: 'map', on: false}, {root: 'rule/double-jump', on: true}];
+  const h = live(d);
+  h.ui.select('alex.r2-imp');
+  const box = inMap(h).box;
+  const sw = box.all('mods-switch');
+  assert.equal(sw.length, 2, 'an id the grammar refuses is no rule');
+  assert.deepEqual(sw.map(n => n.getAttribute('aria-checked')), ['false', 'true']);
+  assert.deepEqual(sw.map(n => n.getAttribute('role')), ['switch', 'switch']);
+  assert.deepEqual(box.all('mods-rule-name').map(n => n.textContent), ['Changes for the whole map', 'Double jump']);
+  assert.ok(box.textContent.includes('Players jump again in the air.') && box.textContent.includes('sets g_gravity to 300'));
+  assert.ok(box.textContent.includes('Placing its objects never turns a rule on'));
+  assert.equal(sw[1].title, 'Turn off Double jump in this map');
+  sw[1].click();
+  const key = modsTab.normalize(d).mods.filter(b => b.salt === 'alexrimp')[0].key;
+  assert.deepEqual(h.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0],
+                   {cmd: 'modsAction', action: 'mapRule', arg: key + '\trule/double-jump\t0'});
+  /* a mod without rules shows no block */
+  h.ui.select('Arena Gates');
+  assert.equal(inMap(h).box.all('mods-switch').length, 0);
+  assert.equal(modsTab.normRules([{root: 'rule/x-1', on: 1}, {root: 'support'}, null])[0].root, 'rule/x-1');
+  assert.equal(modsTab.normRules([{root: 'support'}]).length, 0);
+});
 test('the open map follows the document: placing, deleting and undoing move every glyph and block at once', () => {
   const h = live();
   h.ui.select('alex.r2-imp');
@@ -1955,9 +1983,49 @@ test('the Files view: why a file is included, the files that lead to it, and a f
   h.ui.selectFile('mod.json');
   assert.equal(host.all('mf-why').length, 0, 'a file that is no part of a build says nothing');
   /* the model: what every map gets, and a document that says nothing */
-  assert.equal(modsTab.whyIncluded({path: 'scripts/all.lua', why: {root: 'map', roots: 1, via: []}}).text, 'Every map that uses this mod gets this file.');
+  assert.equal(modsTab.whyIncluded({path: 'scripts/all.lua', why: {root: 'map', roots: 1, via: []}}).text,
+               "A map gets this file when it turns on the mod's changes for the whole map.");
+  assert.equal(modsTab.whyIncluded({path: 'decls/a.decl', why: {root: 'support', roots: 1, via: []}}).text,
+               "A map gets this file when it places any of the mod's objects.");
+  assert.equal(modsTab.whyIncluded({path: 'rules/double-jump/scripts/j.lua', why: {root: 'rule/double-jump', roots: 1, via: []}}).text,
+               'A map gets this file when it turns on the rule double-jump.');
   assert.equal(modsTab.whyIncluded({path: 'a.decl', why: null}), null);
   assert.equal(modsTab.normFiles({files: [{path: 'a.decl'}]}).files[0].why, null);
+});
+
+
+test('Who can play it: SnapMap without a mod or a Snapmap+ feature, else Snapmap+ with the description notice', () => {
+  const vanilla = modsTab.normMap({entities: 3, name: 'Plain', mods: [], vanilla: true, audience: 'snapmap', uses: []});
+  assert.equal(vanilla.audience, 'snapmap');
+  assert.equal(vanilla.notice, '');
+  assert.equal(modsTab.audienceText(vanilla).head, 'Plays in SnapMap');
+  assert.ok(modsTab.audienceText(vanilla).line.includes('leaves its description and tags as you wrote them'));
+  const stock = modsTab.normMap({entities: 3, name: 'Foundry', mods: [], vanilla: false, audience: 'snapmapplus',
+                                 uses: ['stock-content', 7], notice: 'Needs Snapmap+: snapmapplus.com', noticeRoom: 96});
+  assert.deepEqual(stock.uses, ['stock-content', '7']);
+  const t = modsTab.audienceText(stock);
+  assert.equal(t.head, 'Needs Snapmap+');
+  assert.ok(t.line.startsWith('It uses DOOM campaign content SnapMap does not offer and 7. '));
+  assert.ok(t.line.endsWith('its description begins with this line, followed by the first 96 characters of yours:'));
+  assert.equal(stock.notice, 'Needs Snapmap+: snapmapplus.com');
+  const modded = modsTab.normMap({entities: 3, mods: [{salt: 'alexrimp'}, {salt: 'eterndem'}], vanilla: false,
+                                  audience: 'snapmapplus', uses: ['navigation'], notice: 'Needs Snapmap+: snapmapplus.com'});
+  assert.ok(modsTab.audienceText(modded).line.startsWith('It uses 2 mods and a Blocking Box marked for AI navigation. '));
+});
+test('In this map: a named map rule turned on with nothing placed shows the rule state and offers Remove from map', () => {
+  const map = modsTab.normMap({
+    entities: 1,
+    mods: [{
+      key: 'rules-mod', salt: 'rulemod1', name: 'Rules', state: 'installed',
+      placedCount: 0, placedModules: 0, objects: [], usesMap: false,
+      rules: [{root: 'rule/double-jump', name: 'Double jump', description: 'Jump twice.', on: true}]
+    }]
+  });
+  const mod = {key: 'rules-mod', salt: 'rulemod1', editorRows: 0, modules: 0, facts: null};
+  const s = modsTab.mapState(map, mod);
+  assert.equal(s.state, 'map');
+  assert.equal(s.head, 'In this map: 1 map rule on');
+  assert.equal(s.action, 'remove');
 });
 
 console.log('mods_tab_test: OK (' + passed + ' tests)');

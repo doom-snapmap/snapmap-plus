@@ -115,7 +115,9 @@ typedef struct ms_file {
     char *volatile look;
     size_t look_len;
     volatile LONG look_state;
-    /* The Play view of a local row (modserve.h): 1 while the played map's closure does not reach this file. */
+    /* The view of a local row (modserve.h): 1 while the played map's closure does not reach this file (a read of it
+     * is a closure miss, served all the same); 2 while only map rules the map does not turn on carry it (in the
+     * editor too: the game's own file serves, never this one). */
     volatile LONG view_off;
     volatile LONG miss_logged;            /* the game asked for it all the same: recorded once */
 } ms_file;
@@ -170,6 +172,7 @@ typedef struct ms_bundle {
     int has_rows, has_shadows;            /* adds Toybox rows; serves shadow files */
     volatile LONG shadows_off;            /* its shadows are withdrawn: the current map does not declare it */
     volatile LONG req_off;                /* its requirements are not accepted for the current map */
+    volatile LONG req_rules_off;          /* rule-scope requirements (non-campaign cvars, commands) held off while map rule is off */
     volatile LONG sv;                     /* MS_SV_*: what it serves for the current listing */
     volatile LONG rank;                   /* its row's position among the bundles the open map declares, or -1 */
     volatile LONG inert;                  /* the open map declares another build of its salt */
@@ -191,6 +194,21 @@ static __inline const char *ms_label(const ms_bundle *b)
     if (b->name && b->name[0]) return b->name;
     if (b->folder && b->folder[0]) return b->folder;
     return b->id ? b->id : "";
+}
+
+/* 1 when cvar k of bundle b is active for the current map's rule state: campaign cvars travel with support,
+ * every other cvar travels only when the default map rule is on (or no rule filter is active). */
+static __inline int ms_req_cvar_active(const ms_bundle *b, int k)
+{
+    if (!b || k < 0 || k >= b->req_ncvars) return 0;
+    if (!InterlockedCompareExchange((volatile LONG *)&b->req_rules_off, 0, 0)) return 1;
+    return sh_mb_campaign_cvar(b->req_cvars[k].name, strlen(b->req_cvars[k].name));
+}
+
+/* 1 when bundle b's activate/deactivate commands are active (rule scope: default map rule on). */
+static __inline int ms_req_cmds_active(const ms_bundle *b)
+{
+    return b && !InterlockedCompareExchange((volatile LONG *)&b->req_rules_off, 0, 0);
 }
 
 #define MS_SV_NEW     1                   /* names under its salt */

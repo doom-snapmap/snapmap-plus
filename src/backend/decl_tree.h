@@ -79,13 +79,38 @@ char *sh_dt_diff(const char *request, const char *stock, size_t stock_len, const
 char *sh_dt_edits_keep(const char *element, size_t len, int (*keep)(void *context, const char *entry), void *context,
                        sh_dt_counts *counts, int *dropped);
 
+/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An operation is support when it adds an
+ * entry or a field, at least one name its value spells is under the mod's namespace `ns` ("mods/<salt>/") and no
+ * name it spells is another (a name is a value with a '/' in it); every other operation (a changed or removed
+ * value, a removed entry, an addition naming DOOM's content or naming nothing) is rule scope. An element whose
+ * `rule` root names a rules/<id>/ rule ("rule/<id>") is rule scope whole. */
+typedef struct sh_dt_scope {
+    int support, rule;                 /* operations of each scope */
+    char *edits;                       /* malloc'd "startingInventory removed, item added (names art/x)": the rule
+                                        * operations, each once, for the build's report; NULL for none */
+} sh_dt_scope;
+/* The element `element` with its scope written in: "rule":"<rule root>" on the element and "rule":1 on each rule
+ * operation (malloc'd; NULL when it does not read). `stock` is the game's text the element was derived from. The
+ * counts and the rule operations' words go to *scope (sh_dt_scope_free). */
+char *sh_dt_classify(const char *element, size_t len, const char *stock, size_t stock_len, const char *ns,
+                     const char *rule_root, sh_dt_scope *scope);
+void  sh_dt_scope_free(sh_dt_scope *scope);
+
 /* One declared bundle's edits for the apply, in row order. */
 typedef struct sh_dt_source {
     const char *key;                   /* its key (a choice names it) */
     const char *who;                   /* key@version (hash16), for lines */
     const char *edits;                 /* its product block's "edits" array (JSON), or NULL */
     size_t edits_len;
+    /* The map's rules of this source: with rule_filter 1, an operation marked rule scope (sh_dt_classify) applies
+     * only when its element's rule root is a line of `rules` (one root a line: "map", "rule/<id>"); support operations always
+     * apply. rule_filter 0 applies every operation (an editor tweak, an unclassified text). */
+    int rule_filter;
+    const char *rules;
 } sh_dt_source;
+
+/* 1 when the newline-separated root list `rules` holds `root` (any case). */
+int sh_dt_rules_has(const char *rules, const char *root);
 
 typedef struct sh_dt_choice { const char *slot, *key; } sh_dt_choice;
 
@@ -97,11 +122,15 @@ typedef struct sh_dt_report {
     void (*clash)(void *context, const char *slot, const int *sources, int n, int serving, int by_choice);
     void *context;
     int applied, merged, skipped, clashes;   /* operations */
+    int stale;                         /* sources whose edits were derived from another text of the game's file
+                                        * (their "stock" digest differs): none of their operations applied */
+    int held;                          /* rule operations left out: the map does not turn their rule on */
     int sources;                       /* sources with operations for the file */
     unsigned char *used;               /* optional, one per source: set when its operations changed the text */
 } sh_dt_report;
 
-/* The game's `stock` text of `request` with every source's operations applied in row order: identical
+/* The game's `stock` text of `request` with every source's operations applied in row order (a source whose element
+ * was derived from another text of the file, by its "stock" digest, applies nothing and a line says so): identical
  * ones merge, additions union, a slot set differently is the choice's (slot "<type>/<decl name>/<path>",
  * key) else the first source's. NULL when stock does not parse or no source has operations. */
 sh_dt *sh_dt_apply(const char *request, const char *stock, size_t stock_len, const sh_dt_source *src, int n,
@@ -115,6 +144,10 @@ int sh_dt_edits_files(const char *edits, size_t len,
  * unkey), with a digest of the value it sets: fn(slot, digest). */
 int sh_dt_edits_slots(const char *request, const char *edits, size_t len,
                       void (*fn)(void *context, const char *slot, unsigned long long digest), void *context);
+/* Same as sh_dt_edits_slots, keeping rule-scope operations only when their
+ * element's rule root is listed in `rules` (one root a line, sh_dt_rules_has). */
+int sh_dt_edits_slots_rules(const char *request, const char *edits, size_t len, const char *rules,
+                            void (*fn)(void *context, const char *slot, unsigned long long digest), void *context);
 /* "<type>/<decl name>" of a generated/decls/<type>/<name>.decl request, else
  * the request itself (malloc'd), or NULL. */
 char *sh_dt_game_name(const char *request);
