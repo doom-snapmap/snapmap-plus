@@ -653,6 +653,20 @@ static char *ws_source(void *context, const char *path)
     return NULL;
 }
 
+static int ws_move_dir(const wchar_t *src, const wchar_t *dst, DWORD *err_out)
+{
+    int tries;
+    DWORD err = ERROR_SUCCESS;
+    for (tries = 0; tries < 30; tries++) {
+        if (MoveFileW(src, dst)) return 1;
+        err = GetLastError();
+        if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION && err != ERROR_ALREADY_EXISTS) break;
+        Sleep(100);
+    }
+    if (err_out) *err_out = err;
+    return 0;
+}
+
 /* The release `unit` of `id` as its folder, from the cache alone: 1 built (now or already), 0 the cache lacks the
  * manifest or a file, -1 the folder could not be made (*why). A half-made folder is never left: it is made beside
  * and renamed in. */
@@ -664,6 +678,7 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     sh_mb_bundle out;
     sh_mb_resolver r = ws_resolver();
     wchar_t *wt = NULL, *wd = NULL;
+    DWORD merr = 0;
     int rc = -1;
     memset(&src, 0, sizeof src);
     memset(&out, 0, sizeof out);
@@ -688,8 +703,8 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     ws_rmtree(dir);   /* a folder that did not load is made again */
     wt = ws_w(tmp);
     wd = ws_w(dir);
-    if (!wt || !wd || !MoveFileExW(wt, wd, MOVEFILE_WRITE_THROUGH)) {
-        if (why && !*why) *why = sh_textf("the release folder could not be put in place (error %lu)", GetLastError());
+    if (!wt || !wd || !ws_move_dir(wt, wd, &merr)) {
+        if (why && !*why) *why = sh_textf("the release folder could not be put in place (error %lu)", merr);
         ws_rmtree(tmp);
         goto done;
     }
@@ -2040,9 +2055,151 @@ static char *ws_active_dir(const char *id, char **name, char **why)
     return dir;
 }
 
+static int ws_write_bytes(const char *path, const char *data, size_t len)
+{
+    wchar_t *w = ws_w(path);
+    HANDLE h;
+    DWORD wrote = 0;
+    int ok = 0;
+    if (!w) return 0;
+    SetFileAttributesW(w, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(w); /* break any hardlink to a read-only Workshop release file before writing */
+    h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        ok = !len || (WriteFile(h, data, (DWORD)len, &wrote, NULL) && wrote == (DWORD)len);
+        CloseHandle(h);
+    }
+    free(w);
+    return ok;
+}
+
+/* Unfold a Workshop release's folded mod.json ("editor" and locale "strings") into editor/*.json and
+ * editor/strings/<locale>.json so an editable copy in mods\ builds cleanly under from_unit=0.
+ * Owned tiles (with "entity") are already compiled into decls/snapeditorentitydef/*.decl and are dropped
+ * from editor/editor.json because their author templates are not shipped in release units. */
+static int ws_unfold_editor(const char *dir, const char *rename_to)
+{
+    char *mj = dir ? sh_textf("%s\\mod.json", dir) : NULL;
+    size_t len = 0;
+    unsigned char *raw = mj ? sh_mb_read_file(mj, 1u << 22, &len) : NULL;
+    mpj *doc = raw ? mpj_parse((const char *)raw, len) : NULL;
+    mpj *ed, *ed_out = NULL;
+    int dirty = 0, ok = 1;
+    free(raw);
+    if (!doc || doc->type != MPJ_OBJ) { mpj_free(doc); free(mj); return 0; }
+    if (rename_to && rename_to[0]) {
+        sh_text_buf enc = { NULL, 0, 0, 0 };
+        ws_put_str(&enc, rename_to);
+        if (!enc.oom && enc.p && enc.n >= 2) {
+            enc.p[enc.n - 1] = 0; /* strip trailing quote; mpj_new_str expects escaped body without quotes */
+            if (mpj_set(doc, "name", mpj_new_str(enc.p + 1))) dirty = 1;
+        }
+        free(enc.p);
+    }
+    ed = mpj_get(doc, "editor");
+    if (ed && ed->type == MPJ_OBJ) {
+        int i;
+        ed_out = mpj_new(MPJ_OBJ);
+        for (i = 0; ed_out && i < ed->n; i++) {
+            const char *k = ed->keys[i];
+            const mpj *v = ed->items[i];
+            if (!strcmp(k, "tiles") && v && v->type == MPJ_OBJ) {
+                mpj *kept = mpj_new(MPJ_OBJ);
+                int j;
+                for (j = 0; kept && j < v->n; j++) {
+                    if (v->items[j] && v->items[j]->type == MPJ_OBJ && !mpj_get(v->items[j], "entity")) {
+                        mpj *cl = mpj_clone(v->items[j]);
+                        if (cl) mpj_set(kept, v->keys[j], cl);
+                    }
+                }
+                if (kept && kept->n > 0) mpj_set(ed_out, "tiles", kept);
+                else mpj_free(kept);
+            } else if (v) {
+                mpj *cl = mpj_clone(v);
+                if (cl) mpj_set(ed_out, k, cl);
+            }
+        }
+        mpj_drop(doc, "editor");
+        dirty = 1;
+        if (ed_out && ed_out->n > 0) {
+            char *ed_dir = sh_textf("%s\\editor", dir), *ed_file = sh_textf("%s\\editor\\editor.json", dir);
+            size_t elen = 0;
+            char *etext = mpj_dump(ed_out, &elen);
+            if (!ed_dir || !ed_file || !etext || !ws_mkdirs(ed_dir) || !ws_write_bytes(ed_file, etext, elen)) ok = 0;
+            free(etext);
+            free(ed_file);
+            free(ed_dir);
+            /* When editor/ exists, locale strings must also live under editor/strings/<locale>.json. */
+            if (ok) {
+                mpj *strs = mpj_get(doc, "strings");
+                if (strs && strs->type == MPJ_OBJ && strs->n > 0) {
+                    char *sdir = sh_textf("%s\\editor\\strings", dir);
+                    if (!sdir || !ws_mkdirs(sdir)) ok = 0;
+                    for (i = 0; ok && i < strs->n; i++) {
+                        if (!strs->items[i] || strs->items[i]->type != MPJ_OBJ) continue;
+                        size_t slen = 0;
+                        char *stext = mpj_dump(strs->items[i], &slen);
+                        char *sf = sh_textf("%s\\%s.json", sdir, strs->keys[i]);
+                        if (!stext || !sf || !ws_write_bytes(sf, stext, slen)) ok = 0;
+                        free(sf);
+                        free(stext);
+                    }
+                    free(sdir);
+                    if (ok) mpj_drop(doc, "strings");
+                }
+            }
+        }
+        mpj_free(ed_out);
+    }
+    if (ok && dirty) {
+        size_t dlen = 0;
+        char *dtext = mpj_dump(doc, &dlen);
+        if (!dtext || !ws_write_bytes(mj, dtext, dlen)) ok = 0;
+        free(dtext);
+        /* Remove any copied .build so the editable folder builds fresh from its unfolded layout. */
+        if (ok) {
+            char *bd = sh_textf("%s\\.build", dir);
+            if (bd) ws_rmtree(bd);
+            free(bd);
+        }
+    }
+    mpj_free(doc);
+    free(mj);
+    return ok;
+}
+
+static int ws_stage_tree_w(const wchar_t *src, const wchar_t *dst)
+{
+    WIN32_FIND_DATAW fd;
+    wchar_t *pat;
+    HANDLE h;
+    int ok = 1;
+    if (!CreateDirectoryW(dst, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return 0;
+    if (!(pat = sh_wtextf(L"%s\\*", src))) return 0;
+    h = FindFirstFileW(pat, &fd);
+    free(pat);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        wchar_t *cs, *cd;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || !_wcsicmp(fd.cFileName, L".build")) continue;
+        cs = sh_wtextf(L"%s\\%s", src, fd.cFileName);
+        cd = sh_wtextf(L"%s\\%s", dst, fd.cFileName);
+        if (!cs || !cd) { ok = 0; }
+        else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { ok = ws_stage_tree_w(cs, cd); }
+        else if (!CreateHardLinkW(cd, cs, NULL)) {
+            ok = CopyFileW(cs, cd, FALSE) != 0;
+            if (ok) SetFileAttributesW(cd, FILE_ATTRIBUTE_NORMAL);
+        }
+        free(cs);
+        free(cd);
+    } while (ok && FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
 int sh_ws_make_copy(const char *id, char **name_out, char **why)
 {
-    char *name = NULL, *dir = ws_active_dir(id, &name, why), *mj = NULL, *copyname = NULL;
+    char *name = NULL, *dir = ws_active_dir(id, &name, why), *mj = NULL, *copyname = NULL, *leaf = NULL;
     unsigned char *text = NULL;
     size_t len = 0;
     int ok = 0;
@@ -2052,7 +2209,15 @@ int sh_ws_make_copy(const char *id, char **name_out, char **why)
     text = mj ? sh_mb_read_file(mj, 1u << 22, &len) : NULL;
     copyname = name ? sh_textf("%s (my copy)", name) : NULL;
     if (!text || !copyname) { if (why) *why = sh_text("The release's mod.json could not be read."); }
-    else ok = sh_ms_add_copy(dir, (const char *)text, len, id, copyname, name_out, why) == 1;
+    else ok = sh_ms_add_copy(dir, (const char *)text, len, id, copyname, &leaf, why) == 1;
+    if (ok && leaf) {
+        const char *mods = sh_ms_root();
+        char *dest = mods ? sh_textf("%s\\%s", mods, leaf) : NULL;
+        if (dest) (void)ws_unfold_editor(dest, copyname);
+        free(dest);
+        if (name_out) { *name_out = leaf; leaf = NULL; }
+    }
+    free(leaf);
     free(text);
     free(mj);
     free(copyname);
@@ -2065,8 +2230,9 @@ int sh_ws_edit_here(const char *id, char **name_out, char **why)
 {
     sh_ws_list l;
     const sh_ws_sub *s;
-    char *dir, *name = NULL;
-    int owned = 0, ok;
+    char *dir, *name = NULL, *stage = NULL, *root = NULL;
+    wchar_t *ws = NULL, *wd = NULL;
+    int owned = 0, ok = 0;
     if (name_out) *name_out = NULL;
     if (sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, id)) != NULL) owned = s->owned;
     sh_ws_list_free(&l);
@@ -2075,12 +2241,28 @@ int sh_ws_edit_here(const char *id, char **name_out, char **why)
         return 0;
     }
     if (!(dir = ws_active_dir(id, &name, why))) return 0;
-    {
-        sh_mb_resolver r = ws_resolver();
-        sh_ms_install_stats st;
-        memset(&st, 0, sizeof st);
-        ok = sh_ms_install_to_root_as(dir, name, g_resolver_set ? &r : NULL, name_out, &st, NULL, why);
+    root = sh_ws_root();
+    stage = root ? sh_textf("%s\\_edit-%lu", root, GetCurrentProcessId()) : NULL;
+    if (stage) {
+        ws_rmtree(stage);
+        ws = ws_w(dir);
+        wd = ws_w(stage);
+        if (ws && wd && ws_stage_tree_w(ws, wd) && ws_unfold_editor(stage, NULL)) {
+            sh_mb_resolver r = ws_resolver();
+            sh_ms_install_stats st;
+            memset(&st, 0, sizeof st);
+            ok = sh_ms_install_to_root_as(stage, name, g_resolver_set ? &r : NULL, name_out, &st, NULL, why);
+        } else if (why && !*why) {
+            *why = sh_text("The release could not be prepared for editing.");
+        }
+        ws_rmtree(stage);
+    } else if (why) {
+        *why = sh_text("out of memory");
     }
+    free(ws);
+    free(wd);
+    free(stage);
+    free(root);
     free(name);
     free(dir);
     if (ok && g_rescan) (void)g_rescan();
@@ -2222,21 +2404,26 @@ static int ws_release_of(const char *folder, sh_unit *u, char *salt, char **why)
     return ok;
 }
 
-typedef struct ws_owned_ctx { const char *id; const char *name; } ws_owned_ctx;
+typedef struct ws_owned_ctx { const char *id; const char *name; long long seq; } ws_owned_ctx;
 
 static int ws_owned_edit(sh_ws_list *l, void *context)
 {
     ws_owned_ctx *c = (ws_owned_ctx *)context;
     sh_ws_sub *s = ws_find(l, c->id);
+    int changed = 0;
     if (!s) {
         if (!(s = ws_add(l, c->id))) return -1;
         s->subscribed = 0;   /* the author's own: served from mods\, never subscribed by publishing */
         s->changed_at = 0;
+        changed = 1;
     }
-    if (s->owned) return 0;
-    s->owned = 1;
-    if (c->name && c->name[0]) { char *n = sh_text(c->name); if (n) { free(s->name); s->name = n; } }
-    return 1;
+    if (!s->owned) { s->owned = 1; changed = 1; }
+    if (c->seq > s->head_seq) { s->head_seq = c->seq; changed = 1; }
+    if (c->name && c->name[0] && (!s->name || strcmp(s->name, c->name))) {
+        char *n = sh_text(c->name);
+        if (n) { free(s->name); s->name = n; changed = 1; }
+    }
+    return changed;
 }
 
 int sh_ws_publish(const char *folder, const char *label, const char *notes, const modnet_io *io,
@@ -2344,6 +2531,7 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
             memset(&b2, 0, sizeof b2);
             oc.id = salt;
             oc.name = sh_mb_load_folder(folder, &b2) ? b2.name : NULL;
+            oc.seq = out->seq;
             (void)ws_edit(ws_owned_edit, &oc);
             sh_mb_free(&b2);
         }
@@ -2824,6 +3012,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
     } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "unsubscribe")) {
         if ((r = sh_ws_unsubscribe(id)) < 0) wsu_say(message, "Snapmap+ could not write its record of your mods.");
         else {
+            if (r > 0) (void)sh_ws_sync_start();
             wsu_say(message, r ? "Unsubscribed. Maps that place its objects show stand-ins until you subscribe again." : "");
             *changed = r > 0;
             ok = 1;

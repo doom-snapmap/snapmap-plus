@@ -135,6 +135,7 @@ var modsWorkshop = (function () {
               pubLabel: '', pubNotes: '', pubImages: [], openMenuId: '', storeOrigin: '',
               detailId: '', detailSeed: null, detail: null, detailFailed: false, detailIdx: 0};
     var pollTimer = null;
+    var dlTimer = null;
     var fkCtx = '';
     var pending = null, queue = [];
 
@@ -269,6 +270,7 @@ var modsWorkshop = (function () {
       st.open = false;
       st.openMenuId = '';
       stopPoll();
+      stopDlPoll();
       st.link = null;
       st.publishMod = null;
       st.pubImages = [];
@@ -306,6 +308,9 @@ var modsWorkshop = (function () {
       if (st.page === 'detail') {
         var det = st.detail || st.detailSeed;
         return {title: det && det.name ? det.name : 'Workshop mod', sub: ''};
+      }
+      if (st.page === 'account' && st.list.linked) {
+        return {title: 'Workshop', sub: 'This PC is linked to your Workshop account.'};
       }
       return {title: 'Workshop', sub: PAGE_SUB[st.page] || ''};
     }
@@ -797,6 +802,17 @@ var modsWorkshop = (function () {
 
     /* ---- This PC: flat body flow + centered code box + single hairline publishing key row */
     function stopPoll() { if (pollTimer !== null && env.cancel) env.cancel(pollTimer); pollTimer = null; }
+    function stopDlPoll() { if (dlTimer !== null && env.cancel) env.cancel(dlTimer); dlTimer = null; }
+    function syncDlPoll() {
+      var downloading = st.open && st.list.subs.some(function (s) { return s.state === 'downloading'; });
+      if (!downloading) { stopDlPoll(); return; }
+      if (dlTimer === null && env.every) {
+        dlTimer = env.every(function () {
+          if (!st.open) { stopDlPoll(); return; }
+          if (!pending) send('list', [], true);
+        }, 2000);
+      }
+    }
     function startPoll(seconds) {
       stopPoll();
       var deadline = Date.now() + 600000;
@@ -1135,6 +1151,7 @@ var modsWorkshop = (function () {
         if (has(data, 'subs')) {
           st.list = normList(data);
           st.known = true;
+          syncDlPoll();
           if (st.tone === 'err') { st.status = ''; st.tone = ''; }
           if (env.changed) env.changed();
         }

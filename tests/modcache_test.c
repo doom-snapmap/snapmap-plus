@@ -2556,6 +2556,12 @@ int main(void)
     test_stock_content(top);
     printf("-- the publishing key\n");
     test_key(top);
+    {
+        char *row = sh_cache_standin_row_text("entities/eldritch_altar", "idAnimated_AnimWeb_Coop", 0, 0);
+        CHECK(row != NULL && strstr(row, "allowsDecals = false;") != NULL &&
+              strstr(row, "isEchoModel = false;") != NULL && strstr(row, "animWebDecl = NULL;") != NULL);
+        free(row);
+    }
     (void)g_current_rows;
     mt_remove_tree(top);
     if (failures) { fprintf(stderr, "modcache_test: %d check(s) failed\n", failures); return 1; }

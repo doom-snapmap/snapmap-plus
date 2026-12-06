@@ -3529,8 +3529,9 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     }
     memset(&r, 0, sizeof r);
     if (resolver) { r.stock = resolver->stock; r.stock_context = resolver->stock_context; }
-    /* A release builds as the author's folder does (sh_mb_build), so its unit is the one the author published. */
-    if (!(release ? sh_mb_build(dest, salt, &r, out) : sh_mb_build_composition(dest, salt, &r, out))) {
+    /* Unit-materialized folders (both releases and map compositions) already carry their effective mod.json
+     * (including folded editor/ and strings/ sections) and compiled decls/assets, so build with from_unit=1. */
+    if (!sh_mb_build_composition(dest, salt, &r, out)) {
         sh_text_set(&reason, "it does not build on its own: %s", sh_mb_first_cause(out));
         goto done;
     }

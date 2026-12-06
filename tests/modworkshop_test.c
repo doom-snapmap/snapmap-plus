@@ -1188,11 +1188,13 @@ static void test_publish(void)
     if (why) { fprintf(stderr, "publish: %s\n", why); free(why); why = NULL; }
     CHECK(g_release_posts == 2 && res.resalted && res.created && res.seq == 1);
     CHECK(sh_ws_id_valid(res.id) && strcmp(res.id, salt2) && !strcmp(g_release_salt, res.id));
-    CHECK(sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, res.id)) && s->owned && !s->subscribed);
+    CHECK(sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, res.id)) && s->owned && !s->subscribed && s->head_seq == 1);
     sh_ws_list_free(&l);
     /* Publish update: the same salt, no collision */
     g_release_posts = 0;
     CHECK(sh_ws_publish(folder, NULL, NULL, NULL, &res, &why) == 1 && g_release_posts == 1 && !res.resalted);
+    CHECK(sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, res.id)) && s->owned && s->head_seq == res.seq && res.seq >= 1);
+    sh_ws_list_free(&l);
     free(why);
     why = NULL;
     /* the store's code for a key no account holds is said in words */
