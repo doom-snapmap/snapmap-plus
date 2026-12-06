@@ -292,4 +292,14 @@ test('the page: one window, one module tag before the Mods tab, embedded', () =>
   lits.forEach(l => assert.ok(!/\b(salt|hash|unit|manifest|bundle|composition)s?\b/i.test(l), l));
 });
 
+test('a failed startup refresh before open does not leave a stale error banner', () => {
+  const t = make();
+  answer(t, false, 'Snapmap+ could not do that.', {});
+  assert.equal(t.ui.state().status, '');
+  t.ui.open('subscribed');
+  answer(t, true, '', LIST);
+  assert.equal(t.ui.state().status, '');
+  assert.equal(t.ui.state().tone, '');
+});
+
 console.log('mods_workshop_test: ' + passed + ' tests passed');

@@ -153,6 +153,8 @@ var modsWorkshop = (function () {
     }
     function open(page, opener) {
       st.open = true;
+      st.status = '';
+      st.tone = '';
       if (page && (PAGES[page] || page === 'impact' || page === 'unsubscribe' || page === 'publish')) st.page = page;
       if (opener !== undefined) st.opener = opener;
       overlay(true);
@@ -449,12 +451,20 @@ var modsWorkshop = (function () {
       if (!r.quiet) { verb = r.verb; st.busy = ''; }
       if (r.quiet) {
         /* a quiet read: the list, a page of the Workshop, the impact, a link poll */
-        if (has(data, 'subs')) { st.list = normList(data); st.known = true; if (env.changed) env.changed(); }
-        else if (has(data, 'browse')) st.browse = normBrowse(data);
+        if (has(data, 'subs')) {
+          st.list = normList(data);
+          st.known = true;
+          if (st.tone === 'err') { st.status = ''; st.tone = ''; }
+          if (env.changed) env.changed();
+        }
+        else if (has(data, 'browse')) {
+          st.browse = normBrowse(data);
+          if (st.tone === 'err') { st.status = ''; st.tone = ''; }
+        }
         else if (has(data, 'maps') && st.page === 'impact') st.impact = normImpact(data);
         else if (data.linked === true) { stopPoll(); st.link = null; st.status = message; st.tone = 'ok'; refreshList(); }
         else if (!ok && pollTimer !== null) { stopPoll(); st.link = null; st.status = message; st.tone = 'err'; }
-        else if (!ok && message) { st.status = message; st.tone = 'err'; }
+        else if (!ok && message && st.open) { st.status = message; st.tone = 'err'; }
         render();
         return true;
       }
