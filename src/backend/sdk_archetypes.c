@@ -1,7 +1,7 @@
 /* sdk_archetypes.c -- Data-driven Snapmap+ entityDef Archetype Registry & Compiler (sdk_archetypes.h).
  * Pure text compiler: maps concise author fields via sdk_archetype_defs.inc into a hierarchical DOOM
- * `edit` tree, merges raw `edit { ... }` escape-hatch blocks cleanly, and emits optional SnapMap
- * Toybox `snapEditorEntityDef` rows through sdk_register. */
+ * `edit` tree, merges raw `edit { ... }` escape-hatch blocks cleanly, and builds SnapMap Toybox
+ * `snapEditorEntityDef` rows at serve time via sh_sdk_archetype_build_toybox_row. */
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -11,7 +11,6 @@
 #include "sdk_archetypes.h"
 #include "sdk.h"
 #include "sdkparse.h"
-#include "sdkvalues.h"
 #include "modlook.h"
 #include "sha256.h"
 
@@ -701,8 +700,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     arch_node *root = NULL;
     sdk_buf outb = { 0 }, nb = { 0 };
     char inherit_def[256] = "";
-    char title[128] = "", desc[512] = "", cat_override[128] = "", icon_override[256] = "";
-    int toybox_on = 0, solid_explicit = 0, is_water = 0;
+    int solid_explicit = 0, is_water = 0;
     int r;
 
     *out = NULL;
@@ -727,7 +725,6 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     if (!root) { free(cleaned); free(edit_slices); sdk_doc_free(&d); return SH_LOOK_OOM; }
 
     snprintf(inherit_def, sizeof inherit_def, "%s", arch->base_decl ? arch->base_decl : "");
-    toybox_on = arch->toybox.auto_toybox;
 
     /* 1. Populate archetype field defaults first. */
     for (k = 0; k < arch->field_count; k++) {
@@ -783,18 +780,6 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
             sdk_text(&it->atoms[1], val, sizeof val);
             if (f->flags & SH_ARCH_FF_INHERIT) {
                 snprintf(inherit_def, sizeof inherit_def, "%s", val);
-            }
-            if (f->flags & SH_ARCH_FF_META_TITLE) {
-                snprintf(title, sizeof title, "%s", val);
-            }
-            if (f->flags & SH_ARCH_FF_META_DESC) {
-                snprintf(desc, sizeof desc, "%s", val);
-            }
-            if (f->flags & SH_ARCH_FF_META_CATEGORY) {
-                snprintf(cat_override, sizeof cat_override, "%s", val);
-            }
-            if (f->flags & SH_ARCH_FF_META_ICON) {
-                snprintf(icon_override, sizeof icon_override, "%s", val);
             }
             if (f->decl_path) {
                 if (!node_set_quoted_path(root, f->decl_path, val)) goto oom;
@@ -861,7 +846,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
             int bv = 0;
             if (!read_bool_atom(it, &bv, &d, why, why_len)) goto mistake;
             if (f->flags & SH_ARCH_FF_META_TOYBOX) {
-                toybox_on = bv;
+                /* Validated here; Toybox row emission happens once at serve time via sh_sdk_entity_rows. */
             } else if (f->flags & SH_ARCH_FF_WATER) {
                 is_water = bv;
                 if (bv) {
@@ -929,27 +914,10 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
         }
     }
 
-    /* 4. Optional Toybox `snapEditorEntityDef` registration for Level 1 zero-Lua world tiles. */
-    if (toybox_on) {
-        char *def_name = sh_sdk_decl_name(path);
-        if (def_name && def_name[0]) {
-            char *sedef = NULL;
-            size_t sedef_len = 0;
-            if (!sh_sdk_archetype_emit_toybox(arch, def_name, title, desc, cat_override, icon_override,
-                                              &sedef, &sedef_len)) {
-                free(def_name);
-                goto oom;
-            }
-            {
-                const char *reg = sdk_register("snapEditorEntityDef", sedef);
-                if (reg) append_need(&nb, "snapEditorEntityDef", reg);
-            }
-            free(sedef);
-        }
-        free(def_name);
-    }
-
-    /* 5. Emit the final DOOM 2016 entityDef text. */
+    /* 4. Emit the final DOOM 2016 entityDef text.
+     * Toybox `snapEditorEntityDef` rows are synthesized once at serve time via
+     * sh_sdk_entity_rows -> sh_sdk_archetype_build_toybox_row so the editor palette
+     * never sees duplicate rows for the same entityDef. */
     sdk_printf(&outb, "// Snapmap+ %s archetype\n{\n", arch->name);
     if (inherit_def[0]) sdk_printf(&outb, "\tinherit = \"%s\";\n", inherit_def);
     if (arch->class_name && arch->class_name[0])

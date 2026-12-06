@@ -92,6 +92,28 @@ static void test_sdk_logic_node_compiler(void)
     free(needs);
     sh_sdk_logic_node_free(&res);
 
+    /* sh_sdk_logic_node_compile must not register duplicate hashed snapEditorEntityDef decls;
+     * it records provides for canonical pin entityDefs and populates runtime pin lookups. */
+    {
+        char *compiled = NULL, *cneeds = NULL;
+        size_t clen = 0;
+        char nt[160] = {0}, pn[64] = {0};
+        sh_sdk_logic_node_registry_reset();
+        rc = sh_sdk_logic_node_compile("generated/decls/entitydef/mods/abcd1234/logic/boss_gate.decl",
+                                       k_src, strlen(k_src), &compiled, &clen, why, sizeof why, &cneeds);
+        CHECK(rc == SH_LOOK_CHANGED && compiled != NULL && clen > 0);
+        CHECK(cneeds != NULL && strstr(cneeds, "snapEditorEntityDef") == NULL);
+        CHECK(cneeds != NULL && strstr(cneeds, "snapmapplus/sdk/") == NULL);
+        CHECK(cneeds != NULL && strstr(cneeds, "provides entityDef mods/abcd1234/logic/boss_gate/in/start\n") != NULL);
+        CHECK(cneeds != NULL && strstr(cneeds, "provides entityDef mods/abcd1234/logic/boss_gate/out/on_clear\n") != NULL);
+        CHECK(sh_sdk_logic_node_find_input_pin("mods/abcd1234/logic/boss_gate/in/start", nt, sizeof nt, pn, sizeof pn) == 1);
+        CHECK(strcmp(nt, "mods/abcd1234/logic/boss_gate") == 0 && strcmp(pn, "start") == 0);
+        CHECK(sh_sdk_logic_node_find_output_pin("mods/abcd1234/logic/boss_gate/out/on_clear", nt, sizeof nt, pn, sizeof pn) == 1);
+        CHECK(strcmp(nt, "mods/abcd1234/logic/boss_gate") == 0 && strcmp(pn, "on_clear") == 0);
+        free(compiled);
+        free(cneeds);
+    }
+
     /* Pin-path parser check */
     {
         char nt[128] = {0}, pin[64] = {0};

@@ -10,9 +10,11 @@
 
 #include "sdk.h"
 #include "sdk_archetypes.h"
+#include "sdk_logic_node.h"
 #include "sdkparse.h"
 #include "sdkvalues.h"
 #include "modprog.h"
+#include "modserve.h"
 
 static int g_failed, g_checks;
 #define CHECK(expr) do {                                                         \
@@ -54,13 +56,87 @@ static const char *capture_reg(const char *type, const char *text)
     return name;
 }
 
-static const char *find_reg(const char *type, const char *name)
+typedef struct rec_decl {
+    char  request[288];
+    char *text;
+    int   need_count;
+} rec_decl;
+
+typedef struct rec_str {
+    char  key[128];
+    char *text;
+} rec_str;
+
+typedef struct rec_ctx {
+    rec_decl decls[32];
+    int      ndecls;
+    rec_str  strs[32];
+    int      nstrs;
+} rec_ctx;
+
+static int rec_add_decl(void *vctx, const sh_modserve_gen_decl *d)
+{
+    rec_ctx *c = (rec_ctx *)vctx;
+    if (c->ndecls >= 32) return 0;
+    snprintf(c->decls[c->ndecls].request, sizeof c->decls[0].request, "%s", d->request);
+    c->decls[c->ndecls].text = _strdup(d->text);
+    c->decls[c->ndecls].need_count = d->need_count;
+    c->ndecls++;
+    return 1;
+}
+
+static int rec_add_str(void *vctx, const char *key, const char *text)
+{
+    rec_ctx *c = (rec_ctx *)vctx;
+    if (c->nstrs >= 32) return 0;
+    snprintf(c->strs[c->nstrs].key, sizeof c->strs[0].key, "%s", key);
+    c->strs[c->nstrs].text = _strdup(text);
+    c->nstrs++;
+    return 1;
+}
+
+static void rec_free(rec_ctx *c)
 {
     int i;
-    for (i = 0; i < g_nregs; i++)
-        if (!_stricmp(g_regs[i].type, type) && !strcmp(g_regs[i].name, name))
-            return g_regs[i].text;
+    for (i = 0; i < c->ndecls; i++) free(c->decls[i].text);
+    for (i = 0; i < c->nstrs; i++) free(c->strs[i].text);
+    memset(c, 0, sizeof *c);
+}
+
+static const char *rec_find_decl(const rec_ctx *c, const char *req)
+{
+    int i;
+    for (i = 0; i < c->ndecls; i++)
+        if (!_stricmp(c->decls[i].request, req)) return c->decls[i].text;
     return NULL;
+}
+
+static int rec_count_sedefs_for_entity(const rec_ctx *c, const char *entity_def)
+{
+    char needle[256];
+    int i, count = 0;
+    snprintf(needle, sizeof needle, "entityDef = \"%s\";", entity_def);
+    for (i = 0; i < c->ndecls; i++) {
+        if (!_strnicmp(c->decls[i].request, "generated/decls/snapeditorentitydef/", 36) &&
+            c->decls[i].text && strstr(c->decls[i].text, needle))
+            count++;
+    }
+    return count;
+}
+
+static const char *rec_find_str_text(const rec_ctx *c, const char *text)
+{
+    int i;
+    for (i = 0; i < c->nstrs; i++)
+        if (c->strs[i].text && !strcmp(c->strs[i].text, text)) return c->strs[i].key;
+    return NULL;
+}
+
+static void count_modprog_cb(void *ctx, const char *path)
+{
+    int *count = (int *)ctx;
+    (void)path;
+    (*count)++;
 }
 
 typedef struct res {
@@ -93,20 +169,9 @@ static int has(const char *text, const char *needle)
     return text && needle && strstr(text, needle) != NULL;
 }
 
-/* Extracts the first registered snapEditorEntityDef name from `needs`. */
-static int first_sedef_need(const char *needs, char *out, size_t cap)
+static int has_sedef_need(const char *needs)
 {
-    const char *p = needs ? strstr(needs, "snapEditorEntityDef ") : NULL;
-    const char *e;
-    size_t n;
-    if (!p) return 0;
-    p += 20;
-    e = strchr(p, '\n');
-    n = e ? (size_t)(e - p) : strlen(p);
-    if (n >= cap) n = cap - 1;
-    memcpy(out, p, n);
-    out[n] = 0;
-    return n > 0;
+    return needs && strstr(needs, "snapEditorEntityDef ") != NULL;
 }
 
 static void test_registry(void)
@@ -131,107 +196,144 @@ static void test_registry(void)
 
 static void test_level1_archetypes_and_toybox(void)
 {
-    char sedef_name[96];
     const char *sedef;
+    rec_ctx rc;
     res x;
 
     sdk_set_register(capture_reg);
 
     /* 1. type light (5-line zero-Lua world tile) */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/torch_light.decl",
-        "{\n"
-        "\ttype light\n"
-        "\tname \"Torch Light\"\n"
-        "\tcolor { 1, 0.55, 0.2 }\n"
-        "\tintensity 3.5\n"
-        "\tradius 320\n"
-        "\tcast_shadows yes\n"
-        "}\n");
-    if (x.r != SH_LOOK_CHANGED) fprintf(stderr, "  light compile r=%d why='%s'\n", x.r, x.why);
-    CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "inherit = \"snapmaps/light/user_dynamic_point\";"));
-    CHECK(has(x.out, "class = \"idSnapMapGameEntity_Light\";"));
-    CHECK(has(x.out, "displayName = \"Torch Light\";"));
-    CHECK(has(x.out, "lightColorParam = {"));
-    CHECK(has(x.out, "r = 1;") && has(x.out, "g = 0.55;") && has(x.out, "b = 0.2;") && has(x.out, "a = 1;"));
-    CHECK(has(x.out, "lightIntensity = 3.5;"));
-    CHECK(has(x.out, "lightRadius = {") && has(x.out, "x = 320;") && has(x.out, "z = 320;"));
-    CHECK(has(x.out, "castShadows = true;"));
-    CHECK(has(x.out, "startOn = true;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef != NULL);
-    CHECK(has(sedef, "inherit = \"light/user_point\";"));
-    CHECK(has(sedef, "entityDef = \"mods/abcd1234/torch_light\";"));
-    CHECK(has(sedef, "displayNameTag = \"Torch Light\";"));
-    CHECK(has(sedef, "categoryNameTag = \"#str_snapentity_category_fx\";"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/torch_light.decl";
+        const char *src =
+            "{\n"
+            "\ttype light\n"
+            "\tname \"Torch Light\"\n"
+            "\tcolor { 1, 0.55, 0.2 }\n"
+            "\tintensity 3.5\n"
+            "\tradius 320\n"
+            "\tcast_shadows yes\n"
+            "}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        if (x.r != SH_LOOK_CHANGED) fprintf(stderr, "  light compile r=%d why='%s'\n", x.r, x.why);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(has(x.out, "inherit = \"snapmaps/light/user_dynamic_point\";"));
+        CHECK(has(x.out, "class = \"idSnapMapGameEntity_Light\";"));
+        CHECK(has(x.out, "displayName = \"Torch Light\";"));
+        CHECK(has(x.out, "lightColorParam = {"));
+        CHECK(has(x.out, "r = 1;") && has(x.out, "g = 0.55;") && has(x.out, "b = 0.2;") && has(x.out, "a = 1;"));
+        CHECK(has(x.out, "lightIntensity = 3.5;"));
+        CHECK(has(x.out, "lightRadius = {") && has(x.out, "x = 320;") && has(x.out, "z = 320;"));
+        CHECK(has(x.out, "castShadows = true;"));
+        CHECK(has(x.out, "startOn = true;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/torch_light") == 1);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/torch_light.decl");
+        CHECK(sedef != NULL);
+        CHECK(has(sedef, "inherit = \"light/user_point\";"));
+        CHECK(has(sedef, "entityDef = \"mods/abcd1234/torch_light\";"));
+        CHECK(has(sedef, "displayNameTag = \"#str_sh_arch_"));
+        CHECK(has(sedef, "categoryNameTag = \"#str_snapentity_category_fx\";"));
+        CHECK(rec_find_str_text(&rc, "Torch Light") != NULL);
+        rec_free(&rc);
+    }
 
     /* 2. type prop */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/hell_pillar.decl",
-        "{\n"
-        "\ttype prop\n"
-        "\tname \"Hell Pillar\"\n"
-        "\tmodel native(\"models/mapobjects/hell/pillar_01.lwo\")\n"
-        "\tscale { 1.5, 1.5, 2 }\n"
-        "\tcollision yes\n"
-        "\tphysics CLIPMODEL_BOX\n"
-        "}\n");
-    CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "class = \"idProp_Coop\";"));
-    CHECK(has(x.out, "model = \"models/mapobjects/hell/pillar_01.lwo\";"));
-    CHECK(has(x.out, "x = 1.5;") && has(x.out, "z = 2;"));
-    CHECK(has(x.out, "isSolid = true;"));
-    CHECK(has(x.out, "type = \"CLIPMODEL_BOX\";"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef && has(sedef, "inherit = \"prop/prop_base\";") && has(sedef, "entityDef = \"mods/abcd1234/hell_pillar\";"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/hell_pillar.decl";
+        const char *src =
+            "{\n"
+            "\ttype prop\n"
+            "\tname \"Hell Pillar\"\n"
+            "\tmodel native(\"models/mapobjects/hell/pillar_01.lwo\")\n"
+            "\tscale { 1.5, 1.5, 2 }\n"
+            "\tcollision yes\n"
+            "\tphysics CLIPMODEL_BOX\n"
+            "}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(has(x.out, "class = \"idProp_Coop\";"));
+        CHECK(has(x.out, "model = \"models/mapobjects/hell/pillar_01.lwo\";"));
+        CHECK(has(x.out, "x = 1.5;") && has(x.out, "z = 2;"));
+        CHECK(has(x.out, "isSolid = true;"));
+        CHECK(has(x.out, "type = \"CLIPMODEL_BOX\";"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/hell_pillar") == 1);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/hell_pillar.decl");
+        CHECK(sedef && has(sedef, "inherit = \"prop/prop_base\";") && has(sedef, "entityDef = \"mods/abcd1234/hell_pillar\";"));
+        rec_free(&rc);
+    }
 
     /* 3. type trigger */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/arena_gate.decl",
-        "{\n"
-        "\ttype trigger\n"
-        "\tname \"Arena Gate Trigger\"\n"
-        "\tbounds { 256, 64, 128 }\n"
-        "\tfilter players\n"
-        "\tvisible no\n"
-        "}\n");
-    CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "inherit = \"snapmaps/triggers/box/box\";"));
-    CHECK(has(x.out, "class = \"idVolume_Trigger_Editable\";"));
-    CHECK(has(x.out, "clipModelInfo = {") && has(x.out, "x = 256;") && has(x.out, "y = 64;") && has(x.out, "z = 128;"));
-    CHECK(has(x.out, "renderModelInfo = {") && has(x.out, "scale = {"));
-    CHECK(has(x.out, "snapUserFilter = \"players\";"));
-    CHECK(has(x.out, "isVisible = false;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef && has(sedef, "inherit = \"triggers/box/box\";"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/arena_gate.decl";
+        const char *src =
+            "{\n"
+            "\ttype trigger\n"
+            "\tname \"Arena Gate Trigger\"\n"
+            "\tbounds { 256, 64, 128 }\n"
+            "\tfilter players\n"
+            "\tvisible no\n"
+            "}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(has(x.out, "inherit = \"snapmaps/triggers/box/box\";"));
+        CHECK(has(x.out, "class = \"idVolume_Trigger_Editable\";"));
+        CHECK(has(x.out, "clipModelInfo = {") && has(x.out, "x = 256;") && has(x.out, "y = 64;") && has(x.out, "z = 128;"));
+        CHECK(has(x.out, "renderModelInfo = {") && has(x.out, "scale = {"));
+        CHECK(has(x.out, "snapUserFilter = \"players\";"));
+        CHECK(has(x.out, "isVisible = false;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/arena_gate") == 1);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/arena_gate.decl");
+        CHECK(sedef && has(sedef, "inherit = \"triggers/box/box\";"));
+        rec_free(&rc);
+    }
 
     /* 4. type volume (water + low gravity) */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/acid_pool.decl",
-        "{\n"
-        "\ttype volume\n"
-        "\tname \"Acid Pool\"\n"
-        "\tbounds { 512, 512, 160 }\n"
-        "\tgravity 0.4\n"
-        "\twater yes\n"
-        "}\n");
-    CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "inherit = \"snapmaps/volume/blocking\";"));
-    CHECK(has(x.out, "class = \"idVolume_Blocking\";"));
-    CHECK(has(x.out, "gravityScale = 0.4;"));
-    CHECK(has(x.out, "overrideClipMaterial = \"surfaceonly/liquid\";"));
-    CHECK(has(x.out, "isSolid = false;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef && has(sedef, "inherit = \"volume/blocking\";"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/acid_pool.decl";
+        const char *src =
+            "{\n"
+            "\ttype volume\n"
+            "\tname \"Acid Pool\"\n"
+            "\tbounds { 512, 512, 160 }\n"
+            "\tgravity 0.4\n"
+            "\twater yes\n"
+            "}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(has(x.out, "inherit = \"snapmaps/volume/blocking\";"));
+        CHECK(has(x.out, "class = \"idVolume_Blocking\";"));
+        CHECK(has(x.out, "gravityScale = 0.4;"));
+        CHECK(has(x.out, "overrideClipMaterial = \"surfaceonly/liquid\";"));
+        CHECK(has(x.out, "isSolid = false;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/acid_pool") == 1);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/acid_pool.decl");
+        CHECK(sedef && has(sedef, "inherit = \"volume/blocking\";"));
+        rec_free(&rc);
+    }
 
     /* 5. type weapon is compiled directly by sdk_weapon (not the generic archetype table) */
     CHECK(sh_sdk_archetype_find("weapon") == NULL);
@@ -252,51 +354,85 @@ static void test_level1_archetypes_and_toybox(void)
     CHECK(has(x.out, "entityPinata = \"mods/abcd1234/pulse_carbine_drop\";"));
     CHECK(has(x.out, "renderModelToUse = \"mods/abcd1234/pulse_world.md6\";"));
     CHECK(has(x.needs, "ammo ammo/player/coop/loadout/pistol_mp_base"));
+    CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
     release_res(&x);
 
     /* 6. type fx_emitter (also tests underscore in `sdk_first_type`!) */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/sparks.decl",
-        "{\n"
-        "\ttype fx_emitter\n"
-        "\tname \"Arc Sparks\"\n"
-        "\tfx native(\"fx/snapmaps/fx/ambient_embers_fire\")\n"
-        "\tstart_on yes\n"
-        "\tscale 1.25\n"
-        "}\n");
-    CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "inherit = \"func/fx\";"));
-    CHECK(has(x.out, "class = \"idEntityFx\";"));
-    CHECK(has(x.out, "fxEffect = \"fx/snapmaps/fx/ambient_embers_fire\";"));
-    CHECK(has(x.out, "startOn = true;"));
-    CHECK(has(x.out, "x = 1.25;"));
-    CHECK(has(x.needs, "fx fx/snapmaps/fx/ambient_embers_fire"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef && has(sedef, "inherit = \"fx/fx_base\";"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/sparks.decl";
+        const char *src =
+            "{\n"
+            "\ttype fx_emitter\n"
+            "\tname \"Arc Sparks\"\n"
+            "\tfx native(\"fx/snapmaps/fx/ambient_embers_fire\")\n"
+            "\tstart_on yes\n"
+            "\tscale 1.25\n"
+            "}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED);
+        CHECK(has(x.out, "inherit = \"func/fx\";"));
+        CHECK(has(x.out, "class = \"idEntityFx\";"));
+        CHECK(has(x.out, "fxEffect = \"fx/snapmaps/fx/ambient_embers_fire\";"));
+        CHECK(has(x.out, "startOn = true;"));
+        CHECK(has(x.out, "x = 1.25;"));
+        CHECK(has(x.needs, "fx fx/snapmaps/fx/ambient_embers_fire"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/sparks") == 1);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/sparks.decl");
+        CHECK(sedef && has(sedef, "inherit = \"fx/fx_base\";"));
+        rec_free(&rc);
+    }
 
     /* 7. type pickup, door, hazard */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/mega_pack.decl",
-        "{\n\ttype pickup\n\tname \"Mega Pack\"\n\titem coop/health/mega\n\trespawn_time 15\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "entityStatic = \"coop/health/mega\";") && has(x.out, "respawnDelay = 15;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/mega_pack.decl";
+        const char *src = "{\n\ttype pickup\n\tname \"Mega Pack\"\n\titem coop/health/mega\n\trespawn_time 15\n}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "entityStatic = \"coop/health/mega\";") && has(x.out, "respawnDelay = 15;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
 
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/boss_door.decl",
-        "{\n\ttype door\n\tname \"Boss Gate\"\n\tmodel zion/objects/props_set/doors/snapdoors/hell_basic.md6\n\tlocked yes\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "class = \"idInteractable_Obstacle_SnapDoor\";") && has(x.out, "startLocked = true;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    release_res(&x);
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/mega_pack") == 1);
+        rec_free(&rc);
+    }
 
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/lava_jet.decl",
-        "{\n\ttype hazard\n\tname \"Lava Jet\"\n\tdamage damage/zion/player/coop/hazard_fire\n\tdamage_scale 25\n\tinterval 500\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "damageScale = 25;") && has(x.out, "damageInterval = 500;"));
-    CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/boss_door.decl";
+        const char *src = "{\n\ttype door\n\tname \"Boss Gate\"\n\tmodel zion/objects/props_set/doors/snapdoors/hell_basic.md6\n\tlocked yes\n}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "class = \"idInteractable_Obstacle_SnapDoor\";") && has(x.out, "startLocked = true;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/boss_door") == 1);
+        rec_free(&rc);
+    }
+
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/lava_jet.decl";
+        const char *src = "{\n\ttype hazard\n\tname \"Lava Jet\"\n\tdamage damage/zion/player/coop/hazard_fire\n\tdamage_scale 25\n\tinterval 500\n}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED && has(x.out, "damageScale = 25;") && has(x.out, "damageInterval = 500;"));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rec_count_sedefs_for_entity(&rc, "mods/abcd1234/lava_jet") == 1);
+        rec_free(&rc);
+    }
 
     clear_regs();
     sdk_set_register(NULL);
@@ -380,15 +516,16 @@ static void test_edit_escape_hatch(void)
     release_res(&x);
 }
 
-/* Every Level 1 archetype takes an optional `description`: the text its Toybox row shows, written as the row's
- * displayDescriptionTag and never into the entityDef. */
+/* Every Level 1 archetype takes an optional `description`: the text its Toybox row shows, written via
+ * sh_sdk_entity_rows as a `#str_` displayDescriptionTag (with registered English string) and never into the entityDef. */
 static void test_description(void)
 {
     static const char *const KINDS[] = {
         "prop", "light", "trigger", "volume", "pickup", "fx_emitter", "door", "hazard", "entity"
     };
-    char sedef_name[96], text[400], path[160];
-    const char *sedef;
+    char text[400], path[160], sedef_req[192], expect_str[128], expect_tag[160];
+    const char *sedef, *desc_key;
+    rec_ctx rc;
     size_t i;
     res x;
 
@@ -396,38 +533,183 @@ static void test_description(void)
     for (i = 0; i < sizeof KINDS / sizeof KINDS[0]; i++) {
         clear_regs();
         snprintf(path, sizeof path, "generated/decls/entitydef/mods/abcd1234/described_%s.decl", KINDS[i]);
-        /* an SDK string runs to the next quote, so a backslash is the one character the row's text must escape */
+        snprintf(sedef_req, sizeof sedef_req, "generated/decls/snapeditorentitydef/mods/abcd1234/described_%s.decl", KINDS[i]);
+        snprintf(expect_str, sizeof expect_str, "The mod's %s: 50\\50.", KINDS[i]);
         snprintf(text, sizeof text, "{\n\ttype %s\n\tdescription \"The mod's %s: 50\\50.\"\n\ttoybox yes\n}\n",
                  KINDS[i], KINDS[i]);
         x = compile_decl(path, text);
         if (x.r != SH_LOOK_CHANGED) fprintf(stderr, "  %s description r=%d why='%s'\n", KINDS[i], x.r, x.why);
         CHECK(x.r == SH_LOOK_CHANGED);
         CHECK(!has(x.out, "escription"));
-        CHECK(first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-        sedef = find_reg("snapEditorEntityDef", sedef_name);
-        CHECK(sedef != NULL);
-        snprintf(text, sizeof text, "\t\tdisplayDescriptionTag = \"The mod's %s: 50\\\\50.\";\n", KINDS[i]);
-        CHECK(has(sedef, text));
+        CHECK(g_nregs == 0 && !has_sedef_need(x.needs));
         release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", path, text, strlen(text), rec_add_decl, rec_add_str, &rc);
+        CHECK(rc.ndecls == 1);
+        sedef = rec_find_decl(&rc, sedef_req);
+        CHECK(sedef != NULL);
+        desc_key = rec_find_str_text(&rc, expect_str);
+        CHECK(desc_key != NULL);
+        if (sedef && desc_key) {
+            snprintf(expect_tag, sizeof expect_tag, "\t\tdisplayDescriptionTag = \"#str_%s\";\n", desc_key);
+            CHECK(has(sedef, expect_tag));
+        }
+        rec_free(&rc);
+    }
+
+    /* Direct sh_sdk_archetype_emit_toybox escapes backslashes in literal fields. */
+    {
+        char *raw_sedef = NULL;
+        const sh_sdk_archetype *arch = sh_sdk_archetype_find("prop");
+        CHECK(arch && sh_sdk_archetype_emit_toybox(arch, "mods/abcd1234/esc", "Esc", "50\\50", NULL, NULL, &raw_sedef, NULL));
+        CHECK(raw_sedef && has(raw_sedef, "\t\tdisplayDescriptionTag = \"50\\\\50\";\n"));
+        free(raw_sedef);
     }
 
     /* Without one the row has no description line, and a row that is off takes the field and writes nothing. */
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/plain_light.decl", "{\n\ttype light\n\tname \"Plain\"\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && first_sedef_need(x.needs, sedef_name, sizeof sedef_name));
-    sedef = find_reg("snapEditorEntityDef", sedef_name);
-    CHECK(sedef != NULL && !has(sedef, "displayDescriptionTag") && has(sedef, "\t\tdisplayNameTag = \"Plain\";\n"));
-    release_res(&x);
-    clear_regs();
-    x = compile_decl("generated/decls/entitydef/mods/abcd1234/hidden_light.decl",
-                     "{\n\ttype light\n\tdescription \"Not listed.\"\n\ttoybox no\n}\n");
-    CHECK(x.r == SH_LOOK_CHANGED && g_nregs == 0 && !has(x.out, "Not listed"));
-    release_res(&x);
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/plain_light.decl";
+        const char *src = "{\n\ttype light\n\tname \"Plain\"\n}\n";
+        const char *name_key;
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED && g_nregs == 0 && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/abcd1234/plain_light.decl");
+        name_key = rec_find_str_text(&rc, "Plain");
+        CHECK(sedef != NULL && !has(sedef, "displayDescriptionTag") && name_key != NULL);
+        if (sedef && name_key) {
+            snprintf(expect_tag, sizeof expect_tag, "\t\tdisplayNameTag = \"#str_%s\";\n", name_key);
+            CHECK(has(sedef, expect_tag));
+        }
+        rec_free(&rc);
+    }
+    {
+        const char *req = "generated/decls/entitydef/mods/abcd1234/hidden_light.decl";
+        const char *src = "{\n\ttype light\n\tdescription \"Not listed.\"\n\ttoybox no\n}\n";
+        clear_regs();
+        x = compile_decl(req, src);
+        CHECK(x.r == SH_LOOK_CHANGED && g_nregs == 0 && !has(x.out, "Not listed") && !has_sedef_need(x.needs));
+        release_res(&x);
+
+        memset(&rc, 0, sizeof rc);
+        sh_sdk_entity_rows("abcd1234", "TestMod", "#str_cat", req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
+        CHECK(rc.ndecls == 0 && rc.nstrs == 0);
+        rec_free(&rc);
+    }
 
     /* It takes one string. */
     x = compile_decl("generated/decls/entitydef/mods/abcd1234/bad_desc.decl", "{\n\ttype prop\n\tdescription 4\n}\n");
     CHECK(x.r == SH_LOOK_MISTAKE && has(x.why, "'description' needs one name or quoted string."));
     release_res(&x);
+
+    sdk_set_register(NULL);
+}
+
+/* Regression test: sh_sdk_build_compile + sh_sdk_entity_rows must never emit duplicate
+ * snapEditorEntityDef palette rows (neither hashed snapmapplus/sdk/* copies in modprog/needs
+ * nor duplicate entityDef references) for type logic_node or toybox: true Level 1 archetypes. */
+static void test_no_duplicate_palette_rows(void)
+{
+    const char *ln_req = "generated/decls/entitydef/mods/n7pw91at/speech_speaker.decl";
+    const char *ln_src =
+        "{\n"
+        "\ttype logic_node\n"
+        "\tlabel \"Speech Speaker\"\n"
+        "\tdescription \"Plays a baked speech line.\"\n"
+        "\tinputs {\n"
+        "\t\tplay \"Play\"\n"
+        "\t\tstop \"Stop\"\n"
+        "\t}\n"
+        "\toutputs {\n"
+        "\t\ton_played \"On Played\"\n"
+        "\t\ton_stopped \"On Stopped\"\n"
+        "\t}\n"
+        "}\n";
+    const char *arch_req = "generated/decls/entitydef/mods/n7pw91at/jump_light.decl";
+    const char *arch_src =
+        "{\n"
+        "\ttype light\n"
+        "\tname \"Jump Light\"\n"
+        "\ttoybox true\n"
+        "}\n";
+    char *out = NULL, *notes = NULL, *needs = NULL;
+    size_t out_len = 0;
+    char why[400] = "";
+    int r, mp_sedefs = 0, mp_ents = 0;
+    char nt[160] = "", pn[64] = "";
+    rec_ctx rc;
+    const char *row_sedef, *in_sedef, *out_sedef;
+
+    sh_modprog_reset();
+    sh_sdk_logic_node_registry_reset();
+    clear_regs();
+    sdk_set_register(capture_reg);
+
+    /* 1. Build-compile both logic_node and toybox: true archetype. */
+    r = sh_sdk_build_compile(ln_req, ln_src, strlen(ln_src), &out, &out_len, why, sizeof why, &notes, &needs, 0);
+    CHECK(r == SH_LOOK_CHANGED && out != NULL);
+    CHECK(!has_sedef_need(needs));
+    CHECK(!has(needs, "snapmapplus/sdk/"));
+    CHECK(has(needs, "provides entityDef mods/n7pw91at/speech_speaker/in/play\n"));
+    CHECK(has(needs, "provides entityDef mods/n7pw91at/speech_speaker/in/stop\n"));
+    CHECK(has(needs, "provides entityDef mods/n7pw91at/speech_speaker/out/on_played\n"));
+    CHECK(has(needs, "provides entityDef mods/n7pw91at/speech_speaker/out/on_stopped\n"));
+    /* Runtime pin registry already holds canonical unhashed pin names after build_compile. */
+    CHECK(sh_sdk_logic_node_find_input_pin("mods/n7pw91at/speech_speaker/in/play", nt, sizeof nt, pn, sizeof pn) == 1);
+    CHECK(!strcmp(nt, "mods/n7pw91at/speech_speaker") && !strcmp(pn, "play"));
+    CHECK(sh_sdk_logic_node_find_output_pin("mods/n7pw91at/speech_speaker/out/on_played", nt, sizeof nt, pn, sizeof pn) == 1);
+    CHECK(!strcmp(nt, "mods/n7pw91at/speech_speaker") && !strcmp(pn, "on_played"));
+    free(out); free(notes); free(needs);
+    out = notes = needs = NULL;
+
+    r = sh_sdk_build_compile(arch_req, arch_src, strlen(arch_src), &out, &out_len, why, sizeof why, &notes, &needs, 0);
+    CHECK(r == SH_LOOK_CHANGED && out != NULL);
+    CHECK(!has_sedef_need(needs));
+    CHECK(!has(needs, "snapmapplus/sdk/"));
+    free(out); free(notes); free(needs);
+    out = notes = needs = NULL;
+
+    /* Zero modprog registrations from either build_compile. */
+    CHECK(g_nregs == 0);
+    sh_modprog_list("generated/decls/snapeditorentitydef/", count_modprog_cb, &mp_sedefs);
+    sh_modprog_list("generated/decls/entitydef/", count_modprog_cb, &mp_ents);
+    CHECK(mp_sedefs == 0 && mp_ents == 0);
+
+    /* 2. Serve-time sh_sdk_entity_rows emits each palette row and pin decl exactly once. */
+    memset(&rc, 0, sizeof rc);
+    sh_sdk_entity_rows("n7pw91at", "SpeechMod", "#str_cat", ln_req, ln_src, strlen(ln_src), rec_add_decl, rec_add_str, &rc);
+    sh_sdk_entity_rows("n7pw91at", "SpeechMod", "#str_cat", arch_req, arch_src, strlen(arch_src), rec_add_decl, rec_add_str, &rc);
+
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/speech_speaker") == 1);
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/speech_speaker/in/play") == 1);
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/speech_speaker/in/stop") == 1);
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/speech_speaker/out/on_played") == 1);
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/speech_speaker/out/on_stopped") == 1);
+    CHECK(rec_count_sedefs_for_entity(&rc, "mods/n7pw91at/jump_light") == 1);
+
+    row_sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/n7pw91at/speech_speaker.decl");
+    in_sedef  = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/n7pw91at/speech_speaker/in/play.decl");
+    out_sedef = rec_find_decl(&rc, "generated/decls/snapeditorentitydef/mods/n7pw91at/speech_speaker/out/on_played.decl");
+    CHECK(row_sedef && !has(row_sedef, "snapmapplus/sdk/"));
+    CHECK(in_sedef && has(in_sedef, "entityDef = \"mods/n7pw91at/speech_speaker/in/play\";"));
+    CHECK(out_sedef && has(out_sedef, "entityDef = \"mods/n7pw91at/speech_speaker/out/on_played\";"));
+    CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/n7pw91at/speech_speaker/in/play.decl") != NULL);
+    CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/n7pw91at/speech_speaker/out/on_played.decl") != NULL);
+
+    /* Still zero modprog registrations after serve-time row synthesis. */
+    mp_sedefs = mp_ents = 0;
+    sh_modprog_list("generated/decls/snapeditorentitydef/", count_modprog_cb, &mp_sedefs);
+    sh_modprog_list("generated/decls/entitydef/", count_modprog_cb, &mp_ents);
+    CHECK(g_nregs == 0 && mp_sedefs == 0 && mp_ents == 0);
+
+    rec_free(&rc);
+    clear_regs();
+    sdk_set_register(NULL);
 }
 
 static void test_diagnostics_and_refusals(void)
@@ -494,6 +776,7 @@ int main(void)
     test_level1_archetypes_and_toybox();
     test_edit_escape_hatch();
     test_description();
+    test_no_duplicate_palette_rows();
     test_diagnostics_and_refusals();
     printf("sdk_archetypes_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

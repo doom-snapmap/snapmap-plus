@@ -1129,6 +1129,7 @@ int sh_sdk_logic_node_build(const char *path, const char *text, size_t len, int 
             if (needs) sdk_printf(&nb, "entityDef %s\n", pin->def_name);
         } else {
             snprintf(pin->def_name, sizeof pin->def_name, "%s/in/%s", out->node_type, pin->name);
+            if (needs) sdk_printf(&nb, "provides entityDef %s\n", pin->def_name);
         }
 
         pin->sedef_text = build_input_sedef(pin);
@@ -1163,6 +1164,7 @@ int sh_sdk_logic_node_build(const char *path, const char *text, size_t len, int 
             if (needs) sdk_printf(&nb, "entityDef %s\n", pin->def_name);
         } else {
             snprintf(pin->def_name, sizeof pin->def_name, "%s/out/%s", out->node_type, pin->name);
+            if (needs) sdk_printf(&nb, "provides entityDef %s\n", pin->def_name);
         }
 
         pin->sedef_text = build_output_sedef(pin);
@@ -1244,11 +1246,14 @@ int sh_sdk_logic_node_compile(const char *path, const char *text, size_t len, ch
     int r;
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
-    r = sh_sdk_logic_node_build(path, text, len, 1, &res, why, why_len, needs);
+    /* Toybox row and pin decls are synthesized once at serve time by sh_sdk_entity_rows under
+     * canonical mods/<salt>/... names; do not also register hashed snapmapplus/sdk/ copies here. */
+    r = sh_sdk_logic_node_build(path, text, len, 0, &res, why, why_len, needs);
     if (r != SH_LOOK_CHANGED) {
         sh_sdk_logic_node_free(&res);
         return r;
     }
+    sh_sdk_logic_node_register_runtime(&res);
     if (out) {
         *out = res.entity_def_text;
         res.entity_def_text = NULL;
