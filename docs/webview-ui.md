@@ -12,7 +12,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/snapmap_plus_ui_webview.cpp` | Window, WebView2 startup, message bridge, file operations and polling. |
 | `src/ui/webview/mockup.html` | Layout, controls, entity and timeline editors, Asset Workbench shell, Settings modal and player-facing messages. |
 | `src/ui/webview/timeline_canvas.js` | The Timelines node canvas: graph model over the open timeline, snap grid, chronological Auto-Layout, wiring, exact time shifts, undo and the canvas view. Node-testable; `tests/timeline_canvas_test.js`. |
-| `src/ui/webview/typed_inspector.js` | Shared typed property inspector for custom logic node fields (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`) and the Settings modal's Editor and Map sections. Node-testable; `tests/typed_inspector_test.js`. |
+| `src/ui/webview/typed_inspector.js` | Shared typed property inspector for custom logic node fields (`bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `decl`) and the Settings modal's Editor, Map and Mods sections. Node-testable; `tests/typed_inspector_test.js`. |
 | `src/ui/webview/assets_workbench.js` | The Asset Workbench stage registry and controller: `registerStage`, stage choice by type and priority, mount and unmount, `assetRequest` replies and messages routed to the mounted stage, and the built-in declaration stage. Node-testable; `tests/asset_browser_test.js`. |
 | `src/ui/webview/asset_stage_*.js` | One file per Workbench stage (material, model, audio, fx, env, media, gameplay), each registering its own stage with `assetsWorkbench`. |
 | `src/ui/webview/page_keys.js` | Keyboard ownership, the dialog stack (Escape, Tab kept inside, focus restored), menu and tab-strip arrow keys. No page state; `tests/page_keys_test.js`. |
@@ -21,7 +21,7 @@ operations use the interface in `src/common/snapmap_plus_iface.h`.
 | `src/ui/webview/decl_language.js` | Declaration tokens, parsing, schema checks, highlighting and completion; each instance owns its schema cache. |
 | `src/ui/webview/prefab_viewport.js` | Prefab rendering, mesh transport, framing and orbit controls. |
 | `src/ui/webview/prefab_transform.js` | Sparse saved transforms and inherited scale composition. |
-| `src/ui/webview/publishing_key.js` | Settings' publishing key: its status, the backup and restore dialogs and the backup offer after the first publish; the passphrase is never kept. Node-testable. |
+| `src/ui/webview/publishing_key.js` | Settings' publishing key (**Workshop & Publishing**): its status, the backup and restore dialogs and the backup offer after the first publish; the passphrase is never kept. Node-testable. |
 | `src/ui/webview/mods_message.h` | The host's route of a page's mods action by name to the backend's action number, and back. `tests/publishing_key_dispatch_test.cpp`. |
 | `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods, and Maps on this computer), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
 | `src/ui/webview/prefab_budget.js` | What a prefab adds to the editor's limits: block sums, the five HUD meter ratios, the reached rule, the meter colour levels and a bounded memo. No DOM. |
@@ -92,7 +92,7 @@ The header defines the complete ABI. These are the main entry points:
 | Map menu navigation | `navmesh_view` reports whether the preview is out of date and, when asked (**Map > Bake Navmesh**), requests an update on the game's next frame. **Map > Installed Mods** opens the map mods modal (`#modsMapModal`). |
 | Engine edits | `run_on_main`. Selection, delete, Entity State save, camera writes, Create Prefab's serialize and the entity serialize behind opening a timeline and resolving an event's target run on the game's thread; the window waits up to one second for the game to start the call, then drops it and logs it. |
 | Health, diagnostics & text | `features_off`, `preview_failure`, `sound_refusal`, and `free_text` (releases process-heap strings returned by backend slots). |
-| Settings modal | `settings`: lists and commits built-in and mod-declared editor and map settings rendered by `typed_inspector.js` inside `#settingsModal` (**Editor**, **Map**, **Rawmaps**, **Publishing**). |
+| Settings modal | `settings`: lists and commits built-in and mod-declared editor and map settings rendered by `typed_inspector.js` inside `#settingsModal` (**Editor**, **Map**, **Mods**, **Workshop & Publishing**, **Rawmaps**; each with a Lucide icon in the nav, arrows move between them). The filter searches every section's row titles, descriptions and `data-keywords`, and hides a group, card or section with no match. |
 | Asset Workbench & Export | `assets` and `sound_params`: dispatches read-only declaration/stage inspection (`declText`, `inspect`, `stages`) and single-asset or folder-batch export (`SH_ASSETS_EXPORT`, `SH_ASSETS_EXPORT_FOLDER`) on a worker thread, plus live in-game volume/pitch preview parameters. |
 | Install check | At load the window compares the backend's interface-table size with its own and, when the backend passes `--version=`, its release with its own compiled-in `SNAPMAP_PLUS_VERSION` (`dev` for a local build). A mismatch shows one notice, "Reinstall Snapmap+", and the window calls nothing else. |
 
@@ -489,11 +489,22 @@ document, so it runs beside a job) with `{"kind": "modsScripts", "data": {"mods"
 stop, lines}], salt, log: [...]}}`; the page updates the rows' states and the log in place and draws
 the details again only when the selected mod's state changed.
 
-**The setting for scripts from downloaded maps.** In the **Settings** dialog (`#settingsModal`), under **Editor**: the checkbox
-"Play Maps Whose Mods Include Scripts" (rendered via `typed_inspector.js`, on by default, `mods.scripted_maps`) with
-its sentence, "When this is off, Snapmap+ refuses a map whose mods include scripts before it downloads
+**The setting for scripts from downloaded maps.** In the **Settings** dialog (`#settingsModal`), under **Mods > Playing**
+(`#modsSettingsHost`): the switch "Play maps whose mods include scripts" (rendered via `typed_inspector.js`, on by default,
+`mods.scripted_maps`) with its sentence, "When this is off, Snapmap+ refuses a map whose mods include scripts before it downloads
 anything." The refusal is the download gate's (`SH_MODUI_SCRIPTS_OFF`), read through
 `sh_modui_scripted_maps_allowed`.
+
+**Settings > Mods > Storage.** Two rows the Mods tab keeps in step (`settings_modal.js`
+`settingsSyncExternalRows`, refreshed each time the dialog opens): **Mods folder**, its path in Consolas with
+Open folder (`openFolder` with no argument); and **Content of maps on this computer**, its storage line, View maps
+(selects Maps on this computer in the Mods tab) and Remove content of maps you only played (the same `sweepContent`
+as the content view; "Removing..." while it runs).
+
+**Settings > Workshop & Publishing.** **This PC**: a status pill (Checking..., Linked, Linking..., Not linked, from
+`wsUi.linkState()`) and Link this PC... (or Open Workshop once linked), which open the Workshop window's This PC page.
+**Publishing key > Backup and restore**: the key's note ("Publishing key 1a2b3c4d" or "No publishing key yet"),
+Save backup... and Restore... (`publishing_key.js`), then the note "When to back it up".
 
 **The Entities tab.** For a selected entity of a mod with scripts the editor shows one line under its
 fields (`#fScriptNote`, from `modsTab` `scriptInfo`): a Script node (entityDef `mods/<salt>/script`)
@@ -522,15 +533,20 @@ one step: the host's Open dialog takes mod ZIPs and a mod folder's `mod.json` (w
 folder), several at once, joined with newlines in the action's argument; a ZIP (a prefab or map export,
 or any ZIP of mod folders) is unpacked and each mod folder in it installed. The result says how many
 were installed and how many were not. The list has no right-click menu. The foot holds the status line and the mods folder's path, which opens the folder
-in Explorer on a click, Enter or Space; each mod's own folder opens from its About section.
+in Explorer on a click, Enter or Space; each mod's own folder opens from its details' Open folder.
 
-The list has two groups, each a Prefabs folder row (caret, title, count) that closes for the session:
-**Your mods** (the root of `mods\`), holding the organizing folders of `mods\` first (their own caret
-rows, `group`) and then the mods at the top; and **Maps on this computer** (the map content cache),
-built from the content answer: its storage line ("Map content: 1.3 GB for 14
-maps."), one row per kept map's mod with the map glyph, its line and **Add to my mods**, and **Remove
-content of maps you only played**. The second group shows when the content is known and no filter is
-on. Inside a group the rows are sorted by display name without case, then by folder. A closed group
+The list has **Your mods** (the root of `mods\`), a Prefabs folder row (caret, title, count) that closes for
+the session, holding the organizing folders of `mods\` first (their own caret rows, `group`) and then the mods
+at the top; and, under the heading **On this computer**, one entry, **Maps on this computer** (the map content
+cache; `hard-drive` glyph, its total and map count from the storage line). The entry shows when the content is
+known and no filter is on; `modsUi.showContent()` (Settings' View maps) clears the filters and selects it.
+Selected, the details pane shows the content view: a summary card ("Maps you kept or played brought their mods'
+content to this computer.", the two kinds Kept maps and Maps you only played, each with its pill, and a foot with
+the storage line, "N played" and **Remove content of maps you only played**), then **Mods that maps brought**, one
+row per map's mod laid out from the backend's line (`parseContentLine`, kept in step with `modcache.c` by
+`mods_tab_test`: name, Kept or Played pill, objects, size, the part shared with other maps, and its note, a
+missing-content note with the triangle) with **Add to my mods** where the row carries a token; the backend's own
+line stays for a screen reader. The published maps that use an older release follow, each with Republish. Inside a group the rows are sorted by display name without case, then by folder. A closed group
 with a mod that needs attention shows the triangle on its row; a filter, the attention filter and
 selecting a mod inside open it. Each row is one status glyph, the mod's name and its size (a mod has no
 version). The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
@@ -541,7 +557,7 @@ the selection over the rows shown.
 ### A mod and the open map
 
 One rule says whether, and how, the open map uses a mod, and it is said with the same words and the
-same glyph wherever a mod's relation to the map shows: the details pane's In this map block, the list
+same glyph wherever a mod's relation to the map shows: the details pane's This map card, the list
 row's glyph, the This map window and the Prefabs tab (`mods_tab.js` `mapState`, `MAP_STATE`,
 `MAP_LINES`; `modsUi.mapStateOf(salt)` for the Prefabs tab).
 
@@ -574,8 +590,9 @@ a downloaded map's content beside the installed folder of its mod, Remove from m
 
 A pinned row adds "The map holds its own published copy of this mod."; a row whose installed version is
 another adds the backend's "This map uses another version of X than the one you have." with **Update**
-(`mapUpdate`). The block's head is "This map", and it sits in the same place for every mod: right under
-the details pane's sentence. The button never moves to the pane's head and never comes and goes there.
+(`mapUpdate`, in an info banner, offered first). The card's head is "This map" with the state as a pill, and it sits
+in the same place for every mod: right under the hero card. Use in this map is the primary button; Remove from map
+is a danger button. The button never moves to the hero and never comes and goes there.
 
 **Map rules.** A mod whose build has map rules (the installed entry's `rules`: `[{root, name, description}]`,
 `root` being `map` for its changes for the whole map or `rule/<id>` for a `rules/<id>/` folder) adds a "Map rules"
@@ -586,15 +603,23 @@ one, else the id) and its description. Whether a switch is on comes from the map
 with `on`). A click sends `mapRule` with `"<key>\t<root>\t1"` or `"...\t0"`. A switch is disabled while the tab is
 busy, with no map open, or while the mod needs attention. A folder of editor tweaks only shows no rules.
 
-**Details pane.** The selected mod's name, glyph and one sentence: "Ready to use." or the backend's one
+**Details pane.** The panel head is the title alone. A selection starts at the top. The hero card
+(`data-section="identity"`) holds the mod's glyph, name and pills (its state: Ready, Needs attention or
+Script stopped; In this map when the open map uses it), one sentence: "Ready to use." or the backend's one
 plain sentence saying what is wrong and what to do (`cause`, for example "This mod could not be built:
-...; fix that in its folder and press Refresh."), then the In this map block (above). A mod that
-carries at least half of its files at the same bytes as another of the player's mods shows the
-informational hint "Carries N files that <name> also carries. They stay two separate mods."
-(`sameFilesAs`); nothing is merged and it is never attention. Then the sections:
+...; fix that in its folder and press Refresh."), a restart banner per sound bank, and the same-files
+banner: a mod that carries at least half of its files at the same bytes as another of the player's mods
+shows "Carries N files that <name> also carries. They stay two separate mods." (`sameFilesAs`); nothing is
+merged and it is never attention. Then a meta line (Author, Toybox rows, Runs scripts, Workshop release N),
+the description, and the folder (`data-section="files"`: "In its folder N files, SIZE" and the folder path
+in Consolas). The hero's foot holds the mod's actions: Publish to the Workshop or Publish update
+(`modsPublishBtn`, a ready mod), Browse files (`modsFilesBtn`, `folder-tree`), Open folder (`openFolder`
+with the row's `key`) and, apart on the right, Uninstall (`modsUninstallBtn`, a quiet danger button). Then the
+This map card (above), and the cards, each an `st-card` with an icon and its `data-section`:
 
-- **About**: Description, Author, Folder (opens it in Explorer: `openFolder` with the row's `key`).
 - **What it adds**: its Toybox rows by name (`editorRowNames`), or "Adds no Toybox rows.".
+- **Scripts** (a mod with scripts): its state and Open scripts (the Files view at `scripts/`), then the
+  **Script log** card.
 - **What it changes in the game** (`facts`, only for a built mod): the game files it edits, in
   words ("Edits 2 game files; a map that uses this mod gets the game's text with these edits.", one
   line per file: fields set and removed, list entries added, named entries added or replaced,
@@ -606,13 +631,12 @@ informational hint "Carries N files that <name> also carries. They stay two sepa
 - **Console settings**: the cvars it needs and the commands run when it is used and no longer used,
   then "Every player needs Snapmap+ to play a map that uses this mod." (for a folder of editor tweaks
   only, `facts.editorOnly`, "Changes only this computer's editor; maps made with it need nothing.").
-- **Files**: its file count and size; the head's Files button opens the Files view.
-- **Warnings**: the builder's warnings in plain words (`warnings`); a warning never makes a mod
-  need attention.
+- **Warnings** (a warn-tinted card): the builder's warnings in plain words (`warnings`); a warning never
+  makes a mod need attention. **Not carried by a published map** lists what a published map's content lacks.
 - **Sharing**: how many of the player's published maps use it.
 
-The head actions are Files (`folder-tree`) and Uninstall. Use in this map, Remove from map and Update
-are the In this map block's. Refresh is the one action that builds: there is no Rebuild. Use in this map
+The hero's actions are Publish, Browse files, Open folder and Uninstall. Use in this map, Remove from map
+and Update are the This map card's. Refresh is the one action that builds: there is no Rebuild. Use in this map
 sends `mapAddMod` (no dry run: it deletes nothing). With nothing selected the pane explains how mods
 work.
 
@@ -621,7 +645,7 @@ Escape close it, Tab stays inside, focus returns to the opener) with the open ma
 published, how many mods and their size, "for a player to download" when every row is the map's
 published copy, last save; for a published map whose content the store has not taken yet, "Snapmap+
 sends its mod content to the mod store the next time DOOM starts."; the search tag is kept in step by
-the product and not shown) and one row per mod the map uses, in the words of the In this map block: the
+the product and not shown) and one row per mod the map uses, in the words of the This map card: the
 map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R2))", "The whole map uses it",
 "Needed by other objects in the map"), the wires and Timelines pointing at its entities, the published
 copy's line, the update line with Update, and Remove from map where the block offers it. A mod the map
@@ -771,21 +795,33 @@ offer answered.
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
 | `addToMine` | `arg` is a kept map's mod's token from the content answer's `rows`: the objects that map has of the mod, copied into `mods\<name> (my copy)\` as a mod of the player's own; `data` is `{key}`, the new folder, which the list selects. File work off the game's thread, like Install. |
 | `content` | `arg` empty: the map content on disk, `{storage, lines, rows}`, `rows` parallel to `lines` (a token per kept map's mod, "" for the storage line); `removePlayed`: Remove content of maps you only played, then the same answer. |
-| `mapUpdate` | `arg` is a salt: the Update of the In this map block and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
-| `publishingKey` | Settings modal's Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
+| `mapUpdate` | `arg` is a salt: the Update of the This map card and the map modal; every placed object of the mod moves to the installed version's files, unless that version lacks one of them, and then nothing moves and the message says which. Nothing is saved until the author saves. |
+| `publishingKey` | Settings modal's Workshop & Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
 | `newMod` | `arg` is a display name: routed by `mods_message.h` (`SH_MODS_ACT_NEW_MOD`), not sent by the Mods tab UI (`sh_mods new "<name>"` provides this from the console). |
 | `workshop` | The Workshop window's changes (`mods_workshop.js`, `modworkshop.c` `sh_ws_ui`), `arg` `"<verb>	<fields>"`: `subscribe	<id>	<name>`, `unsubscribe	<id>`, `update	<id>`, `rollback	<id>`, `ask	<id>	<1|0>`, `copy	<id>` (Make my own copy), `edit	<id>` (Edit this mod here, the author's own), `publish	<key>	<label>	<notes>` (Publish to the Workshop / Publish update). Off the game's thread; one that changes what serves finishes with Refresh's game part (`apply`). |
 | `workshopRead` | The window's reads, answered with no fresh document: `list` (`{linked, notices, subs, published, owned}`: each subscription's release, state word and one sentence; the published maps that use an older release than the one available; the mods this computer published), `browse	<words>	<cursor>` (`{browse}`, the store's page), `linkStart` (`{code, interval}`; the device code stays in the backend), `linkPoll` (`{pending}` or `{linked}`), `impact	<id>` and `unsubscribePreview	<id>` (`{id, name, maps: [{map, removed, objects}]}`). |
 | `workshopMap` | `keep	<id>`, on the game's thread: the open map's row of the mod is pinned to the release it uses now (Keep the open map on release N, the breaking-release choice). |
 
-The Workshop window (the head's Workshop button) keeps one request outstanding at a time and has three pages:
-Subscribed (one row per subscription with its sentence and Update now, Roll back, Ask before updating, Make my own
-copy, Edit this mod here, Unsubscribe; a breaking release's See the list opens its impact with Update, Keep the open
-map on release N and Roll back; Unsubscribe lists the maps that place the mod first; the published maps that use an
-older release, with Republish), Workshop (search and Subscribe) and This PC (Link this PC: the code, then a poll at
-the store's interval until the browser finished). The details pane of a ready mod has Publish to the Workshop, or
-Publish update once this computer published it; a missing mod of the open map offers Get <name> from the Workshop.
+The Workshop window (the head's Workshop button; `.st-modal`) keeps one request outstanding at a time. Its head
+has the title, a link pill (This PC is linked, or Not linked) and Close; three tabs (`role="tab"`, arrows, Home and
+End move between them; Tab stays inside; Escape closes; focus comes back to the control it was on after a redraw)
+and a pinned foot with the status line (busy, ok or error) and the page's buttons; a foot with neither takes no
+room. **Subscribed** (with the count): one card per subscription with its state pill (Up to date, Update ready,
+Breaking update, Paused and the others, and Yours for the author's own), its sentence, Update now, and a foot with the Ask before
+updating switch, Roll back, Edit this mod here, Make my own copy and Unsubscribe; a breaking release's See the
+list opens its impact (the maps and objects it changes, with Update, Keep the open map on release N and Roll back
+in the foot; Back is the page head's); Unsubscribe lists the maps that place the mod first, with Cancel and
+Unsubscribe; the published maps that use an older release follow, with Republish. **Browse**: search, one card
+per mod with its release and subscribers, Subscribe or Subscribed, and Load more. **This PC**: what linking does
+and Link this PC; once the store answers, the code (large, Consolas) with Copy code and Copy link and the link
+page's address ("If no browser opened, open the link page in any browser, sign in, and enter the code. The code
+works for 10 minutes."), polled at the store's interval until the browser finished; closing the window ends the
+link. Below it the publishing key card, whose Publishing key settings opens **Settings > Workshop & Publishing**.
+The publish page (Publish to the Workshop or Publish update) has Release name and What changed (both optional,
+kept while the window is open) and says first when this PC is not linked, with Link this PC. The details pane
+of a ready mod has Publish to the Workshop, or Publish update once this computer published it; a missing mod of
+the open map offers Get <name> from the Workshop.
 
 An action the host does not know is answered "Unknown mods action."; an action number the
 backend does not know is answered "Unknown action.". `modsScripts {salt}` is not an action: it never

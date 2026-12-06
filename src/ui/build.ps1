@@ -91,6 +91,7 @@ $libArgs = @(
     "`"$wvLib`"",
     "ole32.lib", "oleaut32.lib", "shell32.lib", "shlwapi.lib",
     "version.lib", "advapi32.lib", "user32.lib", "gdi32.lib",
+    "windowscodecs.lib",
     "dwmapi.lib",  # one-pixel frame extension preserves the captionless window's shadow/rounded corners
     "winhttp.lib"   # the feedback dialog's single user-initiated POST (see the capability note in snapmap_plus_ui_webview.cpp)
 ) -join " "

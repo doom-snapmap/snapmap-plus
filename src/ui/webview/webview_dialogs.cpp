@@ -3,6 +3,8 @@
 
 #include <knownfolders.h>
 #include <shlobj.h>
+#include <shlwapi.h>
+#include <wincodec.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -387,9 +389,22 @@ static void ui_finish_pick()
     }
 }
 
+static volatile LONG g_ws_img_done = 0;
+static std::wstring  g_ws_img_json;
+
+static void ui_finish_workshop_images_pick()
+{
+    std::wstring msg = std::move(g_ws_img_json);
+    g_ws_img_json.clear();
+    InterlockedExchange(&g_ws_img_done, 0);
+    InterlockedExchange(&g_pick_busy, 0);
+    if (!msg.empty()) ui_post_json(msg.c_str());
+}
+
 void ui_poll_pick()
 {
     if (InterlockedCompareExchange(&g_pick_done, 0, 0) != 0) ui_finish_pick();
+    if (InterlockedCompareExchange(&g_ws_img_done, 0, 0) != 0) ui_finish_workshop_images_pick();
 }
 
 /* ---- Mods install and publishing-key COM file pickers ------------------------------------------ */
@@ -453,6 +468,242 @@ bool ui_pick_mods(std::wstring &out)
     }
     dlg->Release();
     return ok;
+}
+
+/* ---- Workshop screenshots multi-image picker with WIC thumbnail previews ----------------------- */
+
+static std::string ui_base64_encode(const unsigned char *data, size_t len)
+{
+    static const char kTab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((len + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 3 <= len) {
+        unsigned v = ((unsigned)data[i] << 16) | ((unsigned)data[i + 1] << 8) | (unsigned)data[i + 2];
+        out.push_back(kTab[(v >> 18) & 63]);
+        out.push_back(kTab[(v >> 12) & 63]);
+        out.push_back(kTab[(v >> 6) & 63]);
+        out.push_back(kTab[v & 63]);
+        i += 3;
+    }
+    if (i < len) {
+        unsigned v = (unsigned)data[i] << 16;
+        if (i + 1 < len) v |= (unsigned)data[i + 1] << 8;
+        out.push_back(kTab[(v >> 18) & 63]);
+        out.push_back(kTab[(v >> 12) & 63]);
+        out.push_back(i + 1 < len ? kTab[(v >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+static const char *ui_image_mime(const unsigned char *buf, size_t len)
+{
+    if (len >= 8 && buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47 &&
+        buf[4] == 0x0D && buf[5] == 0x0A && buf[6] == 0x1A && buf[7] == 0x0A)
+        return "image/png";
+    if (len >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[2] == 0xFF)
+        return "image/jpeg";
+    if (len >= 12 && memcmp(buf, "RIFF", 4) == 0 && memcmp(buf + 8, "WEBP", 4) == 0)
+        return "image/webp";
+    return nullptr;
+}
+
+/* Resize a picked screenshot to at most 320 px wide JPEG via WIC so the WebView preview JSON stays
+ * tiny even for eight 4K screenshots; falls back to raw base64 when WIC lacks a codec (e.g. WebP). */
+static std::string ui_make_image_thumb_data_url(const unsigned char *buf, size_t len, const char *mime)
+{
+    std::string out;
+    IWICImagingFactory *factory = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+        factory) {
+        IStream *in_stream = SHCreateMemStream(buf, (UINT)len);
+        IWICBitmapDecoder *decoder = nullptr;
+        IWICBitmapFrameDecode *frame = nullptr;
+        IWICBitmapSource *source = nullptr;
+        IWICBitmapScaler *scaler = nullptr;
+        IWICFormatConverter *conv = nullptr;
+        IStream *out_stream = nullptr;
+        IWICBitmapEncoder *encoder = nullptr;
+        IWICBitmapFrameEncode *enc_frame = nullptr;
+        if (in_stream &&
+            SUCCEEDED(factory->CreateDecoderFromStream(in_stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+            decoder && SUCCEEDED(decoder->GetFrame(0, &frame)) && frame) {
+            UINT w = 0, h = 0;
+            if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0) {
+                source = frame;
+                if (w > 320) {
+                    UINT tw = 320;
+                    UINT th = (UINT)(((unsigned long long)h * tw + w / 2) / w);
+                    if (th < 1) th = 1;
+                    if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && scaler &&
+                        SUCCEEDED(scaler->Initialize(frame, tw, th, WICBitmapInterpolationModeFant))) {
+                        source = scaler;
+                    }
+                }
+                if (SUCCEEDED(factory->CreateFormatConverter(&conv)) && conv &&
+                    SUCCEEDED(conv->Initialize(source, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr,
+                                               0.0, WICBitmapPaletteTypeCustom)) &&
+                    SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &out_stream)) && out_stream &&
+                    SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder)) && encoder &&
+                    SUCCEEDED(encoder->Initialize(out_stream, WICBitmapEncoderNoCache)) &&
+                    SUCCEEDED(encoder->CreateNewFrame(&enc_frame, nullptr)) && enc_frame &&
+                    SUCCEEDED(enc_frame->Initialize(nullptr)) &&
+                    SUCCEEDED(enc_frame->WriteSource(conv, nullptr)) &&
+                    SUCCEEDED(enc_frame->Commit()) &&
+                    SUCCEEDED(encoder->Commit())) {
+                    STATSTG st = {};
+                    if (SUCCEEDED(out_stream->Stat(&st, STATFLAG_NONAME)) && st.cbSize.QuadPart > 0 &&
+                        st.cbSize.QuadPart <= (1u << 20)) {
+                        HGLOBAL hg = nullptr;
+                        if (SUCCEEDED(GetHGlobalFromStream(out_stream, &hg)) && hg) {
+                            const unsigned char *p = (const unsigned char *)GlobalLock(hg);
+                            if (p) {
+                                out = "data:image/jpeg;base64," + ui_base64_encode(p, (size_t)st.cbSize.QuadPart);
+                                GlobalUnlock(hg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (enc_frame) enc_frame->Release();
+        if (encoder) encoder->Release();
+        if (out_stream) out_stream->Release();
+        if (conv) conv->Release();
+        if (scaler) scaler->Release();
+        if (frame) frame->Release();
+        if (decoder) decoder->Release();
+        if (in_stream) in_stream->Release();
+        factory->Release();
+    }
+    if (out.empty() && mime && len <= 256u * 1024u)
+        out = std::string("data:") + mime + ";base64," + ui_base64_encode(buf, len);
+    return out;
+}
+
+static DWORD WINAPI ui_ws_images_thread(LPVOID param)
+{
+    const int max_count = (int)(intptr_t)param;
+    static const unsigned long long kMaxBytes = 4ull * 1024u * 1024u;
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    std::wstring result = L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"cancelled\":true}";
+
+    IFileOpenDialog *dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
+        FILEOPENDIALOGOPTIONS opt = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opt)))
+            dlg->SetOptions(opt | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM |
+                            FOS_NOCHANGEDIR | FOS_DONTADDTORECENT | FOS_PATHMUSTEXIST);
+        static const COMDLG_FILTERSPEC kImg[] = {
+            { L"Images (*.png;*.jpg;*.jpeg;*.webp)", L"*.png;*.jpg;*.jpeg;*.webp" }
+        };
+        dlg->SetFileTypes(1, kImg);
+        dlg->SetFileTypeIndex(1);
+        dlg->SetTitle(L"Add screenshots");
+        dlg->SetOkButtonLabel(L"Add");
+        {
+            static const GUID kWsImagesPickerGuid =
+                { 0x8a4d2c19, 0x3b71, 0x4f05, { 0x92, 0x1e, 0x6c, 0x88, 0x4a, 0xd0, 0x51, 0x3f } };
+            dlg->SetClientGuid(kWsImagesPickerGuid);
+        }
+        {
+            PWSTR pics = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pics)) && pics) {
+                IShellItem *folder = nullptr;
+                if (SUCCEEDED(SHCreateItemFromParsingName(pics, nullptr, IID_PPV_ARGS(&folder))) && folder) {
+                    dlg->SetDefaultFolder(folder);
+                    folder->Release();
+                }
+            }
+            if (pics) CoTaskMemFree(pics);
+        }
+        if (SUCCEEDED(dlg->Show(g_hwnd))) {
+            IShellItemArray *items = nullptr;
+            std::wstring json = L"{\"kind\":\"workshopImagesPicked\",\"ok\":true,\"images\":[";
+            int added = 0, skipped = 0;
+            if (SUCCEEDED(dlg->GetResults(&items)) && items) {
+                DWORD count = 0;
+                items->GetCount(&count);
+                for (DWORD i = 0; i < count; i++) {
+                    IShellItem *item = nullptr;
+                    if (FAILED(items->GetItemAt(i, &item)) || !item) continue;
+                    PWSTR wpath = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &wpath)) && wpath) {
+                        if (added >= max_count) {
+                            skipped++;
+                        } else {
+                            HANDLE hf = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+                            LARGE_INTEGER fsz = {};
+                            if (hf == INVALID_HANDLE_VALUE || !GetFileSizeEx(hf, &fsz) || fsz.QuadPart <= 0 ||
+                                (unsigned long long)fsz.QuadPart > kMaxBytes) {
+                                if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+                                skipped++;
+                            } else {
+                                std::vector<unsigned char> bytes((size_t)fsz.QuadPart);
+                                DWORD rd = 0;
+                                bool ok_read = ReadFile(hf, bytes.data(), (DWORD)bytes.size(), &rd, nullptr) &&
+                                               rd == (DWORD)bytes.size();
+                                CloseHandle(hf);
+                                const char *mime = ok_read ? ui_image_mime(bytes.data(), bytes.size()) : nullptr;
+                                if (!mime) {
+                                    skipped++;
+                                } else {
+                                    std::wstring wp(wpath);
+                                    size_t cut = wp.find_last_of(L"\\/");
+                                    std::wstring wname = cut == std::wstring::npos ? wp : wp.substr(cut + 1);
+                                    std::string p8 = sh_webview_json::to_utf8(wp);
+                                    std::string n8 = sh_webview_json::to_utf8(wname);
+                                    std::string data_url = ui_make_image_thumb_data_url(bytes.data(), bytes.size(), mime);
+                                    if (added++) json += L",";
+                                    json += L"{\"path\":\"";
+                                    json += sh_webview_json::escape_wide(p8.c_str());
+                                    json += L"\",\"name\":\"";
+                                    json += sh_webview_json::escape_wide(n8.c_str());
+                                    json += L"\",\"bytes\":";
+                                    json += std::to_wstring(bytes.size());
+                                    json += L",\"dataUrl\":\"";
+                                    json += sh_webview_json::escape_wide(data_url.c_str());
+                                    json += L"\"}";
+                                }
+                            }
+                        }
+                        CoTaskMemFree(wpath);
+                    }
+                    item->Release();
+                }
+                items->Release();
+            }
+            json += L"],\"skipped\":";
+            json += std::to_wstring(skipped);
+            json += L"}";
+            result = std::move(json);
+        }
+        dlg->Release();
+    }
+
+    if (SUCCEEDED(init)) CoUninitialize();
+    g_ws_img_json = std::move(result);
+    InterlockedExchange(&g_ws_img_done, 1);
+    return 0;
+}
+
+void ui_begin_workshop_images_pick(int max_count)
+{
+    if (max_count < 1) max_count = 1;
+    if (max_count > 8) max_count = 8;
+    if (InterlockedExchange(&g_pick_busy, 1) != 0) {
+        ui_post_json(L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"message\":\"A file dialog is already open.\"}");
+        return;
+    }
+    HANDLE h = CreateThread(nullptr, 0, ui_ws_images_thread, (LPVOID)(intptr_t)max_count, 0, nullptr);
+    if (!h) {
+        InterlockedExchange(&g_pick_busy, 0);
+        ui_post_json(L"{\"kind\":\"workshopImagesPicked\",\"ok\":false,\"message\":\"Windows could not open the file dialog. Try again.\"}");
+        return;
+    }
+    CloseHandle(h);
 }
 
 /* The publishing key's backup file: Save a backup writes one, Restore reads one. Opens in Documents, not the

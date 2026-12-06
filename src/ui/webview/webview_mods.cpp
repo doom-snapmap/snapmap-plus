@@ -3,6 +3,7 @@
 
 #include <shlobj.h>
 #include <cstring>
+#include <deque>
 
 #include "mods_message.h"
 
@@ -184,21 +185,43 @@ void ui_mods_set_watched(bool active)
     if (g_mods_watched) g_mods_push_next = 0;
 }
 
-/* Start a job unless one is running. Returns false (and says so) when busy. */
+/* Start a job unless one is running. Read-only queries queue in FIFO order so concurrent Settings/Workshop
+ * refreshes never turn each other away; mutating actions return false (and say so) when busy. */
+struct UiModsPendingRead { int action; std::string arg; };
 static bool g_mods_list_pending = false;
+static std::deque<UiModsPendingRead> g_mods_read_queue;
+
+static bool ui_mods_queueable_read(int action, const std::string &arg)
+{
+    if (action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
+        action == SH_MODS_ACT_EDITOR_IDS || action == SH_MODS_ACT_WORKSHOP_READ)
+        return true;
+    if (action == SH_MODS_ACT_CONTENT) return arg.empty();
+    if (action == SH_MODS_ACT_KEY) return arg == "status" || arg == "later";
+    return false;
+}
 
 bool ui_mods_begin(int action, bool pick, const std::string &arg)
 {
     const wchar_t *name = ui_mods_action_name(action);
     if (InterlockedCompareExchange(&g_mods_busy, 1, 0) != 0) {
         /* Read-only jobs (workshopRead, files, key, etc.) do not emit a fresh mods document, so
-         * remember a pending modsList request and dispatch it once the current job completes. */
-        if (action) {
-            ui_logp("mods: %ls turned away: another mods action is still running", name);
-            ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
-        } else {
+         * remember pending modsList and read-only queries and dispatch them once the current job completes. */
+        if (action == 0) {
             g_mods_list_pending = true;
+            return false;
         }
+        if (!pick && ui_mods_queueable_read(action, arg)) {
+            for (const auto &q : g_mods_read_queue) {
+                if (q.action == action && q.arg == arg) return true;
+            }
+            if (g_mods_read_queue.size() < 16) {
+                g_mods_read_queue.push_back(UiModsPendingRead{action, arg});
+                return true;
+            }
+        }
+        ui_logp("mods: %ls turned away: another mods action is still running", name);
+        ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
         return false;
     }
     g_mods_job.action = action;
@@ -265,7 +288,12 @@ static void ui_mods_finish()
     InterlockedExchange(&g_mods_busy, 0);
     if (g_mods_list_pending) {
         g_mods_list_pending = false;
-        if (!had_list) ui_mods_begin(0, false, std::string());
+        if (!had_list && ui_mods_begin(0, false, std::string())) return;
+    }
+    while (!g_mods_read_queue.empty()) {
+        UiModsPendingRead next = std::move(g_mods_read_queue.front());
+        g_mods_read_queue.pop_front();
+        if (ui_mods_begin(next.action, false, next.arg)) break;
     }
 }
 

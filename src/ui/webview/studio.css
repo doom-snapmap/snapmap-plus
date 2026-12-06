@@ -9,6 +9,8 @@
     /* --accent and --danger as small text on --panel, at least 4.5:1 in both themes. */
     --infoText:#2a6dc0; --dangerText:#a3352f;
     --tkKey:#0550ae; --tkStr:#9a3b22; --tkNum:#116329; --tkBool:#8250df; --sqErr:#d1372c; --sqWarn:#b58a1f;
+    /* Tinted status fills for pills and banners; each pairs with its *Text color at 4.5:1 or better. */
+    --okBg:#e5f1e1; --okText:#2c6624; --dangerBg:#f8e4e2; --accentBg:#e6effa; --accentStrongText:#1f5ea8;
     color-scheme: light;
   }
   :root.dark {
@@ -18,6 +20,7 @@
     --ok:#6aa84f; --warnBg:#3d3420; --warnText:#e0b552;
     --infoText:#4a9eff; --dangerText:#f07a6e;
     --tkKey:#7cb5ff; --tkStr:#ce9178; --tkNum:#9fd394; --tkBool:#c39ce8; --sqErr:#f14c4c; --sqWarn:#d7a944;
+    --okBg:#223322; --okText:#93cf7b; --dangerBg:#3b2422; --accentBg:#1e3247; --accentStrongText:#8cc2ff;
     color-scheme: dark;
   }
   /* Fit the WebView client rectangle; only inner panes should scroll. */
@@ -1233,6 +1236,154 @@
   .menu-note { width: 296px; padding: 3px 8px 2px; color: var(--textDim, var(--text)); font-size: 11px; line-height: 1.5; opacity: .85; overflow-wrap: anywhere; }
   .menu-note > div + div { margin-top: 1px; }
   .menu-note b { font-weight: 600; opacity: .8; }
+  /* Studio inspector primitives (st-*): cards, pills, banners, key-value grids, meta chips, toolbars, disclosures,
+     underline tabs and a sectioned modal shell. Shared by Mod Details, Maps on this computer, the Workshop window and
+     the Settings modal; any later inspector can reuse them. Colors come only from the theme tokens above. */
+  .st-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .st-card { flex: none; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border);
+    border-radius: 7px; background: var(--panel2); overflow: hidden; overflow-wrap: anywhere; }
+  .st-card.st-plain { background: var(--panel); }
+  .st-card-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 7px 12px;
+    border-bottom: 1px solid var(--border); }
+  .st-card-head > .ui-icon, .st-card-head > .st-card-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+  .st-card-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 11.5px; font-weight: 600; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st-card-head .st-pill, .st-card-head .btn, .st-card-actions { flex: none; }
+  .st-card-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+  .st-card-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-width: 0; }
+  .st-card-body > p, .st-card-body > .st-note { margin: 0; }
+  .st-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px;
+    border-top: 1px solid var(--border); background: var(--panel); }
+  .st-card-head:last-child, .st-card-body + .st-card-body { border-bottom: 0; }
+  .st-card-body + .st-card-body { border-top: 1px solid var(--border); }
+  /* A card row in the Settings row's ergonomics: copy left, control right, wrapping under at narrow widths. */
+  .st-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 14px;
+    row-gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); min-width: 0; }
+  .st-card-head + .st-row, .st-row:first-child { border-top: 0; }
+  .st-row-copy { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .st-row-title { font-size: 11.5px; font-weight: 500; color: var(--text); line-height: 1.35; }
+  .st-row-desc, .st-note { font-size: 10.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+  .st-row-control { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  .st-mono { font-family: Consolas, "Courier New", monospace; font-size: 10.5px; overflow-wrap: anywhere; }
+
+  /* Pills: a status or a count in a word or two. */
+  .st-pill { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 18px; padding: 0 7px;
+    border: 1px solid var(--border2); border-radius: 999px; background: var(--panel); color: var(--muted);
+    font-size: 10px; font-weight: 600; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .st-pill .ui-icon { width: 11px; height: 11px; }
+  .st-pill.ok { border-color: transparent; background: var(--okBg); color: var(--okText); }
+  .st-pill.warn { border-color: transparent; background: var(--warnBg); color: var(--warnText); }
+  .st-pill.danger { border-color: transparent; background: var(--dangerBg); color: var(--dangerText); }
+  .st-pill.accent { border-color: transparent; background: var(--accentBg); color: var(--accentStrongText); }
+  .st-pill.solid { border-color: var(--accent); background: var(--accent); color: var(--accentText); }
+
+  /* Banners: one calm sentence with an icon, tinted by tone. */
+  .st-banner { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--panel); color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
+  .st-banner > .ui-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--muted); }
+  .st-banner-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .st-banner-text strong { font-weight: 600; }
+  .st-banner > .btn { flex: none; align-self: center; }
+  .st-banner.info { border-color: transparent; background: var(--accentBg); color: var(--text); }
+  .st-banner.info > .ui-icon { color: var(--infoText); }
+  .st-banner.warn { border-color: transparent; background: var(--warnBg); color: var(--warnText); }
+  .st-banner.warn > .ui-icon { color: var(--warnText); }
+  .st-banner.danger { border-color: transparent; background: var(--dangerBg); color: var(--dangerText); }
+  .st-banner.danger > .ui-icon { color: var(--dangerText); }
+  .st-banner.ok { border-color: transparent; background: var(--okBg); color: var(--okText); }
+  .st-banner.ok > .ui-icon { color: var(--okText); }
+
+  /* Key-value grid: muted labels, values that wrap. */
+  .st-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; line-height: 1.45; }
+  .st-kv > dt { color: var(--muted); }
+  .st-kv > dd { margin: 0; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+
+  /* Meta chips: author, size, counts in one muted wrapping line. */
+  .st-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; min-width: 0; color: var(--muted);
+    font-size: 10.5px; line-height: 1.5; }
+  .st-meta-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
+  .st-meta-item .ui-icon { width: 12px; height: 12px; }
+  .st-meta-item strong { color: var(--text); font-weight: 600; }
+
+  /* Toolbars: icon + label buttons in groups; .st-grow pushes what follows (a destructive action) to the end. */
+  .st-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .st-toolbar .st-grow, .st-grow { flex: 1 1 auto; min-width: 0; }
+  .st-toolbar-sep { flex: none; width: 1px; height: 18px; background: var(--border2); }
+  .btn.st-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 10px;
+    white-space: nowrap; }
+  .btn.st-btn .ui-icon { width: 13px; height: 13px; flex: none; }
+  .btn.st-btn.small { height: 22px; padding: 0 8px; font-size: 10.5px; }
+  .btn.st-btn.small .ui-icon { width: 12px; height: 12px; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text); }
+  .btn.ghost:hover:not(:disabled) { background: var(--panel2); border-color: var(--border2); }
+  /* Destructive row actions are quiet at rest and reveal danger tint only on hover or focus. */
+  .btn.danger, .btn.ghost.danger { color: var(--muted); }
+  .btn.danger:hover:not(:disabled), .btn.danger:focus-visible,
+  .btn.ghost.danger:hover:not(:disabled), .btn.ghost.danger:focus-visible {
+    background: var(--dangerBg); border-color: transparent; color: var(--dangerText);
+  }
+  .btn:focus-visible, .st-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .st-link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; cursor: pointer; }
+  .st-link:hover { text-decoration: underline; }
+
+  /* Flat hairline sections and flat hairline lists (zero nested cards). */
+  .st-section { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid var(--border); min-width: 0; }
+  .st-section:first-child { padding-top: 0; border-top: 0; }
+  .st-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+  .st-section-title { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--text); line-height: 1.35; }
+  .st-section-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+  .st-list { display: flex; flex-direction: column; min-width: 0; }
+  .st-list-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); min-width: 0; }
+  .st-list-row:first-child { border-top: 0; }
+  /* Muted inline metadata separated by quiet middle dots (CSS content keeps DOM text ASCII). */
+  .st-dot-meta { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+  .st-dot-meta > span { min-width: 0; overflow-wrap: anywhere; }
+  .st-dot-meta > span + span::before { content: "\00b7"; margin: 0 6px; color: var(--muted); opacity: 0.6; }
+
+  /* Disclosures: a summary row with a chevron that turns, the detail below. */
+  .st-disclosure { min-width: 0; }
+  .st-disclosure > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
+    padding: 3px 0; color: var(--text); border-radius: 4px; }
+  .st-disclosure > summary::-webkit-details-marker { display: none; }
+  .st-disclosure > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 3px 0 2px;
+    border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg);
+    transition: transform .12s ease; }
+  .st-disclosure[open] > summary::before { transform: rotate(45deg); margin-top: -3px; }
+  .st-disclosure > summary:hover { color: var(--text); background: var(--panel); }
+  .st-disclosure > summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .st-disclosure-body { padding: 4px 0 2px 17px; min-width: 0; }
+
+  /* Underline tabs inside a modal or card (role=tablist; .tab is the shared tab button). */
+  .st-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; border-bottom: 1px solid var(--border); }
+  .st-tabs .tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 12px; font-size: 11.5px; }
+  .st-tabs .tab .ui-icon { width: 13px; height: 13px; }
+  .st-tabs .tab .st-pill { height: 16px; padding: 0 6px; font-size: 9.5px; line-height: 14px; }
+
+  /* A sectioned modal: pinned head (title, subtitle, status, close), optional tabs, a scrolling body, pinned foot. */
+  .modal.st-modal { width: min(760px, calc(100vw - 32px)); height: min(640px, calc(100vh - 36px));
+    max-width: calc(100vw - 32px); max-height: calc(100vh - 36px); padding: 0; gap: 0; overflow: hidden; border-radius: 8px; }
+  .st-modal-head { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px 10px; }
+  .st-modal-heading { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .st-modal-titlerow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .st-modal-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.25; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st-modal-sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .st-modal-head .btn.icon { flex: none; }
+  .st-modal-tabs { flex: none; padding: 0 18px; }
+  .st-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 18px 16px; display: flex; flex-direction: column;
+    gap: 10px; user-select: text; -webkit-user-select: text; }
+  .st-modal-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px;
+    border-top: 1px solid var(--border); background: var(--chrome); }
+  .st-modal-foot .st-modal-status { flex: 1 1 200px; min-width: 0; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+  .st-modal-foot .st-modal-status:empty { visibility: hidden; }
+  .st-modal-foot .st-modal-status.ok { color: var(--okText); }
+  .st-modal-foot .st-modal-status.err { color: var(--dangerText); }
+  .st-modal-foot .st-modal-status.busy { font-style: italic; }
+  .st-modal-foot-actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
+  /* A sub-page's back row inside the modal body. */
+  .st-subhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .st-subhead .st-card-title { font-size: 12.5px; }
+
   /* Mods tab (mods_tab.js): one flat name-sorted list that #modsList scrolls natively; each row carries one status glyph. */
   /* The header keeps every icon button inside the pane down to 220 px: the label area clips first, the buttons never shrink. */
   .mods-head-label { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; overflow: hidden; }
@@ -1246,17 +1397,21 @@
   .mods-row:hover { background: var(--panel2); }
   .mods-row.selected { background: var(--sel); }
   .mods-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 1px; }
-  .mods-row-name { flex: 1 1 0; min-width: 0; font-weight: 500; line-height: 16px; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mods-row-name { flex: 1 1 0; min-width: 0; font-weight: 500; line-height: 16px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mods-row.selected .mods-row-name { color: var(--selText); }
   .mods-row-sub { flex: 0 1 auto; margin-left: auto; max-width: 55%; color: var(--muted); font-size: 10px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .mods-row.selected .mods-row-sub { color: var(--selText); opacity: 0.85; }
   .mods-status-icon { flex: 0 0 14px; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }
   .mods-status-icon .ui-icon { width: 14px; height: 14px; }
-  .mods-status-icon.ok { color: var(--ok); }
+  .mods-status-icon.ok { color: var(--muted); opacity: 0.45; }
+  .mods-row.selected .mods-status-icon.ok { color: var(--selText); opacity: 0.85; }
   .mods-status-icon.warn { color: var(--sqWarn); }
   .mods-status-icon.map { color: var(--accent); }
   .mods-row.selected .mods-status-icon.map { color: var(--selText); }
   .mods-status-icon.stop { color: var(--danger); }
+  .btn.mods-ws-btn { height: 22px; padding: 0 8px; font-size: 11px; gap: 5px; display: inline-flex; align-items: center; }
+  .mods-ws-btn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .mods-ws-btn-dot[hidden] { display: none; }
   .mods-detail-sentence.stop, .mods-script-run.stop, .mods-log-stop { color: var(--danger); }
   .mods-log { max-height: 220px; overflow: auto; margin: 4px 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); font-family: Consolas, "Courier New", monospace; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .mods-log:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -1360,19 +1515,8 @@
   .mods-consequence-names { color: var(--muted); font-size: 10px; padding-top: 1px; }
   .mods-paths-list.mods-names { font-family: inherit; font-size: 11px; }
   .modal-actions.mods-map-foot { flex: none; margin-top: 0; padding-top: 10px; border-top: 1px solid var(--border); }
-  /* The Workshop window (mods_workshop.js): the map modal's host, a row of pages, one row per subscription. */
-  .mods-ws-tabs { display: flex; gap: 6px; flex: none; }
-  .mods-ws-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-  .mods-ws-ask { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-  .mods-ws-sentence { color: var(--text); }
-  .mods-ws-row[data-state="affects"] .mods-ws-sentence, .mods-ws-row[data-state="removed"] .mods-ws-sentence,
-  .mods-ws-row[data-state="newer"] .mods-ws-sentence { color: var(--warn, #e2a43b); }
-  .mods-ws-badge { flex: none; color: var(--ok); }
-  .mods-ws-code { font-size: 22px; font-weight: 600; letter-spacing: 3px; user-select: text; -webkit-user-select: text; }
-  .mods-ws-search { flex: none; }
   .mods-map-body textarea, .mods-map-body > input[type="text"] { width: 100%; box-sizing: border-box; }
   .mods-map-body textarea { min-height: 80px; resize: vertical; }
-  .mods-ws-notice { border-left: 3px solid var(--accent); padding-left: 8px; }
   /* Organizing folders in the Mods list: the Prefabs tab's folder rows. */
   .mods-folder > .pf-folder-head .mods-status-icon { margin: 0 0 0 auto; }
   .mods-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -1597,3 +1741,307 @@
   .ti-seg-btn.active { background: var(--sel); color: var(--selText); font-weight: 600; }
   .ti-seg-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .ti-seg-btn:disabled { opacity: 0.5; cursor: default; }
+
+  /* ==== Mod Details inspector (mods_tab.js renderDetail, renderInMap, renderRules, the script log) ==== */
+  /* Calm flat hairline sections directly on --panel (zero stacked bordered cards). Scoped to .mods-insp so
+     the map modal's sections keep their own layout. */
+  .mods-insp { gap: 0; padding: 14px 18px 20px; overflow-x: hidden; }
+  .mods-insp > * { flex: none; min-width: 0; }
+  .mods-insp .mods-section-head { margin: 0; color: var(--text); font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+  .mods-insp .mods-line { padding: 0; line-height: 1.45; overflow-wrap: anywhere; }
+  .mods-insp .mods-line.muted { color: var(--muted); }
+  .mods-insp .mods-note { margin: 0; }
+  .mods-insp .st-note { font-size: 10.5px; }
+  /* Hero: clean 15px title, status pill ONLY when broken/stopped, quiet dot metadata, plain-text action bar. */
+  .mods-hero { gap: 8px; }
+  .mods-insp .mods-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+  .mods-insp .mods-detail-name { flex: 0 1 auto; min-width: 0; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.3; overflow-wrap: anywhere; }
+  .mods-detail-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .mods-insp .mods-detail-sentence { margin-top: 0; line-height: 1.45; }
+  .mods-insp .mods-detail-sentence.stop { color: var(--dangerText); }
+  .mods-insp .mods-same { margin-top: 0; padding: 7px 10px; border-radius: 6px; }
+  .mods-detail-desc { margin: 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .mods-hero-path { color: var(--muted); font-size: 10.5px; line-height: 1.4; opacity: 0.85; user-select: text; -webkit-user-select: text; }
+  .mods-hero-actions { gap: 6px; margin-top: 4px; }
+  .mods-hero-actions .btn { max-width: 100%; }
+  .mods-btn-label { min-width: 0; }
+  /* Hoisted warnings: calm tinted callout with zero outer double-border. */
+  .mods-insp .mods-warncard { margin: 10px 0 4px; padding: 9px 12px; border: 0; border-radius: 6px; background: var(--warnBg); color: var(--warnText); gap: 4px; }
+  .mods-insp .mods-warncard .st-section-title, .mods-insp .mods-warncard .mods-section-head { color: var(--warnText); display: inline-flex; align-items: center; gap: 6px; }
+  .mods-insp .mods-warncard .st-section-title > .ui-icon { width: 13px; height: 13px; flex: none; }
+  .mods-insp .mods-warncard .st-note, .mods-insp .mods-warncard .mods-warning { color: var(--warnText); }
+  /* This map & Map rules: single calm flat section. */
+  .mods-insp .mods-inmap { gap: 6px; }
+  .mods-inmap-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-width: 0; }
+  .mods-inmap-status { min-width: 0; color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
+  .mods-inmap-status.muted { color: var(--muted); }
+  .mods-inmap-update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+    padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); color: var(--text); font-size: 11px; line-height: 1.4; }
+  .mods-inmap-update-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+  .mods-rules-block { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .mods-insp .mods-rules-head { margin: 0; color: var(--muted); font-size: 10.5px; font-weight: 600; }
+  .mods-insp .mods-rules { display: flex; flex-direction: column; gap: 0; margin: 0; }
+  .mods-insp .mods-rules .st-row { flex-wrap: nowrap; align-items: flex-start; column-gap: 12px; padding: 7px 0; }
+  .mods-insp .mods-rules .st-row:first-child { padding-top: 2px; }
+  .mods-insp .mods-rules .st-row-copy { flex: 1 1 0; }
+  .mods-insp .mods-rules .st-row-control { padding-top: 1px; }
+  .mods-insp .mods-rule-name { color: var(--text); font-weight: 500; }
+  /* The map-rule switch looks like the Settings toggle: a 32x18 pill, a 14px knob, accent when on. */
+  .mods-insp .mods-switch { flex: none; position: relative; width: 32px; height: 18px; margin: 0; padding: 0; border: 0;
+    border-radius: 999px; background: var(--border2); cursor: pointer; transition: background .12s ease; }
+  .mods-insp .mods-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #ffffff; transition: transform .12s ease; }
+  .mods-insp .mods-switch[aria-checked="true"] { background: var(--accent); border-color: transparent; }
+  .mods-insp .mods-switch[aria-checked="true"]::after { left: 2px; background: #ffffff; transform: translateX(14px); }
+  .mods-insp .mods-switch:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .mods-insp .mods-switch:disabled { opacity: 0.5; cursor: default; }
+  /* What it adds: calm neutral Toybox chips. */
+  .mods-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  .mods-chips .mods-rows-item { padding: 2px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel2);
+    color: var(--text); font-size: 10.5px; line-height: 1.4; overflow-wrap: anywhere; }
+  /* Scripts & Script log merged into one calm flat section. */
+  .mods-scripts-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
+  .mods-insp .mods-script-run { color: var(--muted); }
+  .mods-insp .mods-script-run.stop { color: var(--dangerText); }
+  .mods-insp .mods-log { max-height: 200px; margin: 4px 0 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--field); font-size: 10.5px; }
+  .mods-insp .mods-log-stop { color: var(--dangerText); }
+  .mods-insp .mods-log-copy { align-self: auto; }
+  /* Technical details: single collapsed disclosure holding changes, borrows, console settings, sharing. */
+  .mods-tech-details > summary { font-size: 11.5px; font-weight: 600; color: var(--text); padding: 4px 0; }
+  .mods-tech-details > summary .mods-tech-summary { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .mods-tech-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 2px 14px; }
+  .mods-tech-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .mods-tech-label { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+  .mods-insp .mods-paths > summary { margin-top: 0; overflow-wrap: anywhere; }
+  .mods-insp .mods-paths-list { padding: 4px 0 2px 17px; }
+  .mods-insp .mods-kv { grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr); gap: 4px 12px; }
+  .mods-insp .mods-kv .mods-rows-list { gap: 1px; }
+  /* ==== end Mod Details inspector ==== */
+
+  /* ==== Maps on this computer (mods_tab.js content entry and content view) ==== */
+  .mods-content-head { display: flex; align-items: center; height: 24px; padding: 0 8px; box-sizing: border-box; }
+  .mods-status-icon.content { color: var(--muted); }
+  .mods-row.selected .mods-status-icon.content { color: var(--selText); }
+  .mods-content-entry .mods-row-text { flex-direction: column; flex-wrap: nowrap; align-items: stretch; row-gap: 0; }
+  .mods-content-entry .mods-row-name { flex: none; }
+  .mods-content-entry .mods-row-sub { flex: none; margin-left: 0; max-width: 100%; }
+
+  .mods-content-view { min-width: 0; }
+  .mods-content-loading { padding: 4px 0; color: var(--muted); line-height: 1.45; }
+  .mods-content-headrow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .mods-content-title { font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.3; }
+  .mods-content-total { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mods-content-intro { margin: 0; color: var(--muted); line-height: 1.45; }
+  .mods-content-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+  .mods-content-played { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .mods-content-list-card { margin-top: 4px; }
+  /* Flat hairline rows inside ONE outer card (zero nested boxes, no repeated icons). */
+  .mods-content-lines { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+  .mods-content-line { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0;
+    padding: 10px 12px; border-top: 1px solid var(--border); color: var(--text); line-height: 1.4; }
+  .mods-content-line:first-child { border-top: 0; }
+  .mods-content-body { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .mods-content-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-width: 0; }
+  .mods-content-name { min-width: 0; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .mods-content-tag { font-size: 10.5px; color: var(--muted); }
+  .mods-content-note { display: flex; align-items: flex-start; gap: 5px; font-size: 10.5px; line-height: 1.45; color: var(--muted);
+    overflow-wrap: anywhere; margin-top: 2px; }
+  .mods-content-note.warn { color: var(--warnText); }
+  .mods-content-note .ui-icon { flex: none; width: 12px; height: 12px; margin-top: 1px; }
+  .mods-content-text { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+  .mods-content-text.mods-content-sr { position: absolute; flex: none; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .mods-content-line .mods-content-add { flex: none; align-self: center; margin-left: auto; }
+  .mods-content-empty { max-width: none; padding: 14px 12px; align-items: flex-start; }
+  .mods-content-empty p { margin: 0; }
+
+  /* The left pane's foot: the folder as a calm one-line chip that opens it. */
+  .mods-root { position: relative; display: block; box-sizing: border-box; min-width: 0; padding: 3px 8px 3px 24px;
+    border: 1px solid var(--border); border-radius: 5px; background: var(--panel2); line-height: 16px; }
+  .mods-root::before { content: ""; position: absolute; left: 8px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .mods-root:empty { display: none; }
+  .mods-root:hover { border-color: var(--accent); }
+  .mods-root:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  /* ==== end Maps on this computer ==== */
+
+  /* ==== Workshop window (mods_workshop.js) ==== */
+  .modal.st-modal.mods-ws-modal { width: min(780px, calc(100vw - 32px)); height: min(640px, calc(100vh - 36px)); }
+  .mods-ws-host { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .mods-ws-modal .st-modal-head { padding: 16px 20px 10px; }
+  .mods-ws-modal .st-modal-tabs { padding: 0 20px; }
+  .mods-ws-modal .st-modal-body { padding: 14px 20px 16px; }
+  .mods-ws-modal .st-modal-foot { padding: 10px 20px; }
+  .mods-ws-modal .st-modal-title { flex: 0 1 auto; }
+  .mods-ws-modal .st-modal-sub { overflow-wrap: anywhere; }
+  .mods-ws-close { flex: none; }
+  .mods-ws-modal .st-modal-foot-actions:empty { display: none; }
+  .mods-ws-modal .btn > .ui-icon { order: -1; }
+  .mods-ws-modal .btn:disabled { opacity: 0.55; }
+  .mods-ws-modal .st-tabs .tab { flex: none; }
+  .mods-ws-modal .st-tabs .tab:not(.active) .st-pill { background: var(--panel2); }
+  .mods-ws-modal .mods-ws-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+  .mods-ws-modal input[type=text]:focus-visible, .mods-ws-modal textarea:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
+  .mods-ws-muted { padding: 18px 4px; color: var(--muted); text-align: center; line-height: 1.45; }
+
+  /* Subscribed: ONE hairline-divided card list with clean per-row More (...) popup menu. */
+  .mods-ws-subs-card { overflow: visible; }
+  .mods-ws-subs { flex: none; display: flex; flex-direction: column; min-width: 0; }
+  .mods-ws-row { display: flex; align-items: flex-start; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--border); min-width: 0; }
+  .mods-ws-row:first-child { border-top: 0; }
+  .mods-ws-row[data-state="affects"] { box-shadow: inset 3px 0 0 var(--dangerText); }
+  .mods-ws-row[data-state="newer"], .mods-ws-row[data-state="removed"] { box-shadow: inset 3px 0 0 var(--warnText); }
+  .mods-ws-sub-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .mods-ws-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+  .mods-ws-name { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .mods-ws-yours, .mods-ws-manual { font-size: 10.5px; color: var(--muted); }
+  .mods-ws-sentence { color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+  .mods-ws-row[data-state="affects"] .mods-ws-sentence, .mods-ws-row[data-state="removed"] .mods-ws-sentence,
+  .mods-ws-row[data-state="newer"] .mods-ws-sentence { color: var(--warnText); }
+  .mods-ws-sub-side { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: center; }
+  .mods-ws-more-wrap { position: relative; display: inline-flex; }
+  .mods-ws-more-btn { width: 26px; height: 26px; padding: 0; }
+  .mods-ws-more-menu { position: absolute; right: 0; left: auto; top: 28px; min-width: 196px; z-index: 40; }
+  .mods-ws-more-menu.mods-ws-more-up { top: auto; bottom: 28px; }
+  .mods-ws-more-menu button[role="menuitem"]::before { content: ""; width: 12px; flex: 0 0 12px; }
+  .mods-ws-more-menu button.danger { color: var(--dangerText); }
+  .mods-ws-more-menu button.danger:hover, .mods-ws-more-menu button.danger:focus-visible { background: var(--dangerBg); color: var(--dangerText); }
+  .mods-ws-empty { flex: none; display: flex; justify-content: center; padding: 30px 0 18px; }
+  .mods-ws-empty .empty-state { text-align: center; }
+  .mods-ws-empty-btn { margin-top: 12px; }
+  .mods-ws-published-card .st-row-copy { flex-basis: 260px; color: var(--text); }
+  .mods-ws-published-card .st-card-body { padding-bottom: 8px; }
+
+  /* Browse: single hairline-divided list with 112x63 (16:9) cover thumbnail on left. */
+  .mods-ws-searchbar { flex: none; flex-wrap: nowrap; }
+  .mods-ws-search { flex: 1 1 auto; }
+  .mods-ws-searchbar .btn { flex: none; }
+  .mods-ws-results { flex: none; display: flex; flex-direction: column; min-width: 0; }
+  .mods-ws-mod { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-top: 1px solid var(--border); min-width: 0; }
+  .mods-ws-mod:first-child { border-top: 0; }
+  .mods-ws-thumb-btn { flex: none; width: 112px; height: 63px; padding: 0; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--panel2); overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .mods-ws-thumb-btn:hover { border-color: var(--border2); }
+  .mods-ws-thumb-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .mods-ws-thumb-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mods-ws-thumb-empty { color: var(--muted); opacity: 0.45; display: inline-flex; align-items: center; justify-content: center; }
+  .mods-ws-thumb-empty .ui-icon { width: 20px; height: 20px; }
+  .mods-ws-res-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .mods-ws-res-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+    font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mods-ws-res-name:hover { color: var(--link); text-decoration: underline; }
+  .mods-ws-res-name:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 2px; }
+  .mods-ws-res-summary { color: var(--muted); font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden; }
+  .mods-ws-res-side { flex: none; display: inline-flex; align-items: center; }
+  .mods-ws-subbed { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .mods-ws-more { flex: none; display: flex; justify-content: center; padding: 4px 0; }
+
+  /* Workshop Mod Detail sub-page: 16:9 screenshot stage, prev/next chevrons, filmstrip, summary. */
+  .mods-ws-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .mods-ws-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 360px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--field); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .mods-ws-stage-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .mods-ws-stage-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0;
+    border-radius: 999px; background: var(--panel); border: 1px solid var(--border2); opacity: 0.88; }
+  .mods-ws-stage-nav:hover { opacity: 1; }
+  .mods-ws-stage-prev { left: 10px; }
+  .mods-ws-stage-next { right: 10px; }
+  .mods-ws-stage-count { position: absolute; right: 10px; bottom: 8px; padding: 1px 7px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .mods-ws-filmstrip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .mods-ws-film-item { width: 56px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--panel2); overflow: hidden; cursor: pointer; flex: none; }
+  .mods-ws-film-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mods-ws-film-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mods-ws-detail-summary { margin: 0; color: var(--text); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* This PC: flat body flow (zero nested boxes), centered code box, single hairline publishing key footer row. */
+  .mods-ws-account { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .mods-ws-account-intro { margin: 0; color: var(--text); line-height: 1.5; }
+  .mods-ws-perks { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; color: var(--muted);
+    line-height: 1.45; }
+  .mods-ws-code-panel { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 7px; background: var(--panel2); text-align: center; }
+  .mods-ws-code-head { font-weight: 500; color: var(--text); line-height: 1.4; overflow-wrap: anywhere; }
+  .mods-ws-code { min-width: 220px; max-width: 100%; box-sizing: border-box; padding: 10px 20px; text-align: center;
+    border: 1px solid var(--border2); border-radius: 6px; background: var(--field); color: var(--text);
+    font-family: Consolas, "Courier New", monospace; font-size: 24px; font-weight: 600; letter-spacing: 3px;
+    overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .mods-ws-code-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+  .mods-ws-link-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
+  .mods-ws-link-url { min-width: 0; color: var(--muted); user-select: text; -webkit-user-select: text; }
+  .mods-ws-key-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+    margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .mods-ws-key-copy { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .mods-ws-key-title { font-size: 11.5px; font-weight: 600; color: var(--text); }
+
+  /* Sub-pages: impact, unsubscribe, publish (with optional 8-slot screenshots strip). */
+  .mods-ws-subtext { flex: 1 1 auto; min-width: 0; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+  .mods-ws-impact-list { display: flex; flex-direction: column; }
+  .mods-ws-impact-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); min-width: 0; }
+  .mods-ws-impact-row:first-child { border-top: 0; }
+  .mods-ws-map-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .mods-ws-map-name { font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+  .mods-ws-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .mods-ws-chip { padding: 1px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel2);
+    color: var(--text); font-size: 10.5px; line-height: 16px; overflow-wrap: anywhere; }
+  .mods-ws-intro { color: var(--text); line-height: 1.45; }
+  .mods-ws-form-flat { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .mods-ws-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .mods-ws-field-head { display: flex; align-items: baseline; gap: 6px; }
+  .mods-ws-label { font-size: 11.5px; font-weight: 600; color: var(--text); }
+  .mods-ws-opt { font-size: 10.5px; color: var(--muted); }
+  .mods-ws-field input[type=text], .mods-ws-field textarea { width: 100%; box-sizing: border-box; }
+  .mods-ws-field textarea { min-height: 76px; resize: vertical; }
+  /* Publish screenshots strip: up to 8 x 88x50 (16:9) slots + dashed + Add tile. */
+  .mods-ws-shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .mods-ws-shot-slot { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 88px; flex: none; }
+  .mods-ws-shot { position: relative; width: 88px; height: 50px; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--panel2); overflow: hidden; }
+  .mods-ws-shot-pick { width: 100%; height: 100%; padding: 0; border: 0; background: none; display: block; cursor: pointer; }
+  .mods-ws-shot-pick:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .mods-ws-shot-pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mods-ws-shot-fallback { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 4px;
+    font-size: 9.5px; color: var(--muted); text-align: center; overflow: hidden; text-overflow: ellipsis; word-break: break-all; }
+  .mods-ws-shot-del { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border2);
+    border-radius: 4px; background: var(--panel); color: var(--text); display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; opacity: 0; transition: opacity .12s ease; }
+  .mods-ws-shot:hover .mods-ws-shot-del, .mods-ws-shot:focus-within .mods-ws-shot-del,
+  .mods-ws-shot-del:focus-visible { opacity: 0.95; }
+  .mods-ws-shot-del:hover { background: var(--dangerBg); color: var(--dangerText); border-color: transparent; }
+  .mods-ws-shot-del .ui-icon { width: 11px; height: 11px; }
+  .mods-ws-shot-cap { font-size: 10px; color: var(--muted); line-height: 1.2; }
+  .mods-ws-shot-add { width: 88px; height: 50px; padding: 0; border: 1px dashed var(--border2); border-radius: 5px;
+    background: transparent; color: var(--muted); font: inherit; font-size: 11px; display: inline-flex; align-items: center;
+    justify-content: center; gap: 4px; cursor: pointer; flex: none; }
+  .mods-ws-shot-add:hover:not(:disabled) { border-color: var(--accent); color: var(--text); background: var(--panel2); }
+  .mods-ws-shot-add:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .mods-ws-shot-add:disabled { opacity: 0.5; cursor: default; }
+  .mods-ws-foot.quiet { display: none; }
+  .mods-ws-unlinked { align-items: center; }
+  .mods-ws-unlinked .st-banner-text { flex: 1 1 auto; }
+  /* ==== end Workshop window ==== */
+
+  /* ==== Settings: Mods, and Workshop & Publishing (settings_modal.js, publishing_key.js) ==== */
+  .settings-nav-item { gap: 8px; }
+  .settings-nav-item > .ui-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+  .settings-nav-item:hover > .ui-icon { color: var(--text); }
+  .settings-nav-item.active > .ui-icon { color: var(--selText); }
+  .settings-nav-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-section.settings-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .settings-section.settings-stack[hidden] { display: none; }
+  .settings-stack > .settings-search-cat-head { margin-bottom: -8px; }
+  [data-settings-host][hidden] { display: none; }
+  .settings-row-meta.plain { font-family: inherit; }
+  #settingsModsRoot, #settingsContentNote, #menuKeyNote { user-select: text; -webkit-user-select: text; }
+  .settings-row-actions { max-width: 100%; }
+  .settings-ws-status { font-size: 11px; color: var(--muted); margin-right: 4px; white-space: nowrap; }
+  .settings-ws-status.ok { color: var(--okText); }
+  .settings-ws-status.accent { color: var(--accentStrongText); }
+  #settingsModal [hidden] { display: none !important; }
+  /* ==== end Settings: Mods, and Workshop & Publishing ==== */

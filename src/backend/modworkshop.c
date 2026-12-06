@@ -1353,6 +1353,16 @@ static void ws_put_query(sh_text_buf *b, const char *s)
     }
 }
 
+int sh_ws_detail(const char *id, char **json, const modnet_io *io)
+{
+    char route[64];
+    modnet_result r;
+    if (json) *json = NULL;
+    if (!json || !sh_ws_id_valid(id)) return MODNET_E_ARG;
+    _snprintf_s(route, sizeof route, _TRUNCATE, "/workshop/mods/%s", id);
+    return modnet_json("GET", route, NULL, 0, NULL, 15000, json, NULL, io, &r);
+}
+
 int sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io)
 {
     sh_text_buf b = { NULL, 0, 0, 0 };
@@ -2346,6 +2356,94 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
     return rc > 0;
 }
 
+static const char *ws_media_content_type(const unsigned char *buf, size_t len)
+{
+    if (len >= 8 && buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47 &&
+        buf[4] == 0x0D && buf[5] == 0x0A && buf[6] == 0x1A && buf[7] == 0x0A)
+        return "image/png";
+    if (len >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[2] == 0xFF)
+        return "image/jpeg";
+    if (len >= 12 && !memcmp(buf, "RIFF", 4) && !memcmp(buf + 8, "WEBP", 4))
+        return "image/webp";
+    return NULL;
+}
+
+int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, char **why)
+{
+    modnet_signer s;
+    wchar_t *wpath = NULL;
+    HANDLE hf = INVALID_HANDLE_VALUE;
+    LARGE_INTEGER fsz;
+    unsigned char *buf = NULL;
+    size_t len = 0;
+    DWORD rd = 0;
+    const char *ct;
+    char route[80], *resp = NULL;
+    modnet_result r;
+    int code;
+    if (why) *why = NULL;
+    if (!sh_ws_id_valid(id)) {
+        if (why) *why = sh_text("That is not a Workshop mod.");
+        return 0;
+    }
+    if (!path || !path[0]) {
+        if (why) *why = sh_text("Choose a screenshot file to upload.");
+        return 0;
+    }
+    if (!ws_signer(&s, why)) return 0;
+    wpath = ws_w(path);
+    if (!wpath) {
+        if (why) *why = sh_text("The screenshot file path could not be read.");
+        return 0;
+    }
+    hf = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wpath);
+    if (hf == INVALID_HANDLE_VALUE) {
+        if (why) *why = sh_text("The screenshot file could not be opened.");
+        return 0;
+    }
+    if (!GetFileSizeEx(hf, &fsz) || fsz.QuadPart <= 0) {
+        CloseHandle(hf);
+        if (why) *why = sh_text("The screenshot file is empty.");
+        return 0;
+    }
+    if ((unsigned long long)fsz.QuadPart > SH_WS_MEDIA_MAX_BYTES) {
+        CloseHandle(hf);
+        if (why) *why = sh_text("Screenshots must be 4 MB or smaller.");
+        return 0;
+    }
+    len = (size_t)fsz.QuadPart;
+    buf = (unsigned char *)malloc(len);
+    if (!buf) {
+        CloseHandle(hf);
+        if (why) *why = sh_text("Out of memory.");
+        return 0;
+    }
+    if (!ReadFile(hf, buf, (DWORD)len, &rd, NULL) || rd != (DWORD)len) {
+        CloseHandle(hf);
+        free(buf);
+        if (why) *why = sh_text("The screenshot file could not be read.");
+        return 0;
+    }
+    CloseHandle(hf);
+    ct = ws_media_content_type(buf, len);
+    if (!ct) {
+        free(buf);
+        if (why) *why = sh_text("Screenshots must be PNG, JPEG, or WebP images.");
+        return 0;
+    }
+    _snprintf_s(route, sizeof route, _TRUNCATE, "/workshop/mods/%s/media", id);
+    code = modnet_post_bytes(route, ct, buf, len, &s, 30000, &resp, NULL, io, &r);
+    free(buf);
+    free(resp);
+    if (code != MODNET_OK) {
+        if (why) *why = sh_textf("The Workshop refused the screenshot: %s", ws_store_words(r.message, code));
+        return 0;
+    }
+    ws_logf("MODS: workshop: uploaded media for %s (%s, %zu bytes)", id, ct, len);
+    return 1;
+}
+
 /* ------------------------------------------------------------------ the Mods tab */
 
 static int (*g_shadow)(const char *id);
@@ -2455,7 +2553,8 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
     return out;
 }
 
-/* The fields of a request, split at tabs (at most 4). */
+/* The fields of a request, split at tabs (publish carries up to SH_WS_MEDIA_MAX_COUNT screenshot paths). */
+#define WSU_FIELDS_MAX (4 + SH_WS_MEDIA_MAX_COUNT)
 static size_t wsu_fields(const char *arg, char **f, size_t cap)
 {
     size_t n = 0;
@@ -2580,25 +2679,52 @@ static char *wsu_folder(const char *key)
 
 int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *changed)
 {
-    char *f[4] = { NULL, NULL, NULL, NULL }, *why = NULL;
-    size_t nf = wsu_fields(arg, f, 4);
-    const char *verb = nf ? f[0] : "", *id = nf > 1 ? f[1] : "";
+    char *f[WSU_FIELDS_MAX];
+    char *why = NULL;
+    size_t nf;
+    const char *verb, *id;
     sh_text_buf b = { NULL, 0, 0, 0 };
     int ok = 0, r;
+    memset(f, 0, sizeof f);
+    nf = wsu_fields(arg, f, WSU_FIELDS_MAX);
+    verb = nf ? f[0] : "";
+    id = nf > 1 ? f[1] : "";
     *message = NULL;
     *members = NULL;
     *changed = 0;
     if (kind == SH_WS_UI_READ && !strcmp(verb, "list")) {
+        char *base = modnet_base_url();
+        if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }
+        free(base);
         wsu_list(&b);
         ok = 1;
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "browse")) {
         char *json = NULL;
         r = sh_ws_browse(id, nf > 2 && f[2][0] ? f[2] : NULL, &json, NULL);
         if (r == MODNET_OK && json && json[0] == '{') {
+            char *base = modnet_base_url();
+            if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }
+            free(base);
             ws_put(&b, ",\"browse\":");
             ws_put(&b, json);
             ok = 1;
         } else wsu_say(message, "The Workshop could not be reached. Check your connection and try again.");
+        free(json);
+    } else if (kind == SH_WS_UI_READ && !strcmp(verb, "detail")) {
+        char *json = NULL;
+        if (!sh_ws_id_valid(id)) wsu_say(message, "That is not a Workshop mod.");
+        else {
+            r = sh_ws_detail(id, &json, NULL);
+            if (r == MODNET_OK && json && json[0] == '{') {
+                char *base = modnet_base_url();
+                if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }
+                free(base);
+                ws_put(&b, ",\"detail\":");
+                ws_put(&b, json);
+                ok = 1;
+            } else if (r == MODNET_E_NOT_FOUND) wsu_say(message, "That mod is no longer on the Workshop.");
+            else wsu_say(message, "The Workshop could not be reached. Check your connection and try again.");
+        }
         free(json);
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "linkStart")) {
         sh_ws_link l;
@@ -2735,13 +2861,44 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         else if (!sh_ws_publish(folder, nf > 2 ? f[2] : "", nf > 3 ? f[3] : "", NULL, &res, &why))
             wsu_say(message, why ? why : "The mod could not be published. Try again.");
         else {
-            char *line = res.created
-                ? sh_textf("Published release %lld to the Workshop.%s", res.seq,
-                           res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
-                : sh_textf("The Workshop already has this release (release %lld).", res.seq);
+            size_t mi, total_imgs = 0, uploaded = 0, failed = 0;
+            char *first_err = NULL;
+            char *line;
+            for (mi = 4; mi < nf; mi++) {
+                char *mwhy = NULL;
+                if (!f[mi] || !f[mi][0]) continue;
+                total_imgs++;
+                if (sh_ws_upload_media(res.id, f[mi], NULL, &mwhy) > 0) uploaded++;
+                else {
+                    failed++;
+                    if (!first_err && mwhy) { first_err = mwhy; mwhy = NULL; }
+                }
+                free(mwhy);
+            }
+            if (total_imgs == 0) {
+                line = res.created
+                    ? sh_textf("Published release %lld to the Workshop.%s", res.seq,
+                               res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
+                    : sh_textf("The Workshop already has this release (release %lld).", res.seq);
+            } else if (failed == 0) {
+                line = res.created
+                    ? sh_textf("Published release %lld to the Workshop (%zu screenshot%s uploaded).%s",
+                               res.seq, uploaded, uploaded == 1 ? "" : "s",
+                               res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
+                    : sh_textf("The Workshop already has this release (release %lld); uploaded %zu screenshot%s.",
+                               res.seq, uploaded, uploaded == 1 ? "" : "s");
+            } else {
+                line = res.created
+                    ? sh_textf("Published release %lld (%zu of %zu screenshots uploaded: %s).",
+                               res.seq, uploaded, total_imgs, first_err ? first_err : "upload failed")
+                    : sh_textf("The Workshop already has this release (release %lld) (%zu of %zu screenshots uploaded: %s).",
+                               res.seq, uploaded, total_imgs, first_err ? first_err : "upload failed");
+            }
+            free(first_err);
             wsu_say(message, line);
             free(line);
             ws_putf(&b, ",\"release\":%lld,\"id\":\"%s\"", res.seq, res.id);
+            if (total_imgs > 0) ws_putf(&b, ",\"imagesUploaded\":%zu", uploaded);
             *changed = res.resalted;
             ok = 1;
         }

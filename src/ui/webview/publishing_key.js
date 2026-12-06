@@ -74,13 +74,23 @@ var publishingKey = (function () {
       st.open = true; st.page = page; st.error = ''; st.busy = false;
       clearFields();
       render();
+      var ov = byId('pubKeyModal');
       var f = byId(page === 'offer' ? 'pubKeyOk' : 'pubKeyPass');
-      if (f && f.focus) f.focus();
+      if (env.dialogs && ov && typeof env.dialogs.open === 'function') {
+        env.dialogs.open(ov, { onEscape: cancel, focus: f });
+      } else if (f && f.focus) {
+        f.focus();
+      }
     }
 
     function close() {
+      var wasOpen = st.open;
       st.open = false; st.busy = false; st.error = '';
       clearFields();
+      var ov = byId('pubKeyModal');
+      if (wasOpen && env.dialogs && ov && typeof env.dialogs.close === 'function') {
+        env.dialogs.close(ov);
+      }
       render();
     }
 

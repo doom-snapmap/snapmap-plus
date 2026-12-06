@@ -192,6 +192,11 @@ int  modnet_units_digest(const char *const *units, size_t n, char out[MODNET_HAS
  * NULL) signs the v2 transcript with modnet_unix_now(). `route` is the path with its query. GET and POST only. */
 int  modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
                  unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r);
+/* Signed or unsigned raw-bytes POST (e.g. Workshop screenshots): identical v2 signing and JSON response handling
+ * as modnet_json, sending `body` (`len` bytes) with caller-supplied `content_type`. */
+int  modnet_post_bytes(const char *route, const char *content_type, const void *body, size_t len,
+                       const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
+                       const modnet_io *io, modnet_result *r);
 /* The manifest of a held unit without its files: the first entry of its archive (unit.json, stored), read with HTTP
  * Range requests, checked against `hash`. *out malloc'd. MODNET_E_HASH when the bytes are not the unit's. */
 int  modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const modnet_io *io, modnet_result *r);

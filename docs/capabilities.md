@@ -326,7 +326,7 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   The first publish makes this computer's publishing key, which signs what it uploads and claims
   (it is kept in `%LOCALAPPDATA%\snapmap-plus\publishing\`), with the SnapMap account name the game
   shows as signed in. The Snapmap+ window then offers once to save a backup of it, and **Settings >
-  Publishing** has **Save Backup...** and **Restore...**: a `.snapmap-plus-key`
+  Workshop & Publishing** has **Save backup...** and **Restore...**: a `.snapmap-plus-key`
   file sealed with a passphrase, which brings the key back on another computer so the maps it
   published can still be republished and unpublished (the earlier key stays, for the maps it
   published). A mod the map uses that is not on this

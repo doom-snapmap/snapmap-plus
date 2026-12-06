@@ -27,11 +27,13 @@
 #include "modnet.h"
 #include "modbundle.h"
 
-#define SH_WS_ID_LEN       8
-#define SH_WS_SECTION      "subscriptions"
-#define SH_WS_ACCOUNT      "workshop"
-#define SH_WS_HEADS_MAX    256
-#define SH_WS_HEADS_MS     5000u
+#define SH_WS_ID_LEN          8
+#define SH_WS_SECTION         "subscriptions"
+#define SH_WS_ACCOUNT         "workshop"
+#define SH_WS_HEADS_MAX       256
+#define SH_WS_HEADS_MS        5000u
+#define SH_WS_MEDIA_MAX_BYTES (4u * 1024u * 1024u)
+#define SH_WS_MEDIA_MAX_COUNT 8
 
 /* 1 when `id` is a Workshop mod id: [a-z][a-z0-9]{7}. */
 int sh_ws_id_valid(const char *id);
@@ -243,8 +245,13 @@ int  sh_ws_publish(const char *folder, const char *label, const char *notes, con
 
 /* GET /workshop/mods/<id>: the listing's name (decoded) and state. MODNET_OK, MODNET_E_NOT_FOUND, MODNET_E_BLOCKED. */
 int  sh_ws_mod_info(const char *id, char **name, int *listing, const modnet_io *io);
+/* GET /workshop/mods/<id>: the listing's full JSON (summary, media gallery, releases; malloc'd). */
+int  sh_ws_detail(const char *id, char **json, const modnet_io *io);
 /* GET /workshop/mods?q=&cursor=: the store's JSON, as the Mods tab shows it (malloc'd). */
 int  sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io);
+/* POST /workshop/mods/<id>/media: upload a PNG, JPEG or WebP screenshot (at most SH_WS_MEDIA_MAX_BYTES).
+ * Returns 1 on success, 0 on refusal/failure with *why (malloc'd) in player words. */
+int  sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, char **why);
 
 /* ------------------------------------------------------------------ the Mods tab */
 

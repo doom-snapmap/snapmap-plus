@@ -1,4 +1,4 @@
-/* settings_modal.js -- Settings modal: Editor, Map, Rawmaps and Publishing sections,
+/* settings_modal.js -- Settings modal: Editor, Map, Mods, Workshop & Publishing and Rawmaps sections,
  * search filtering, typed-inspector mounting, apply/revert/reset and live sync polling.
  * Loaded into the WebView page and Node test sandboxes. Pure ASCII. */
   var BUILTIN_EDITOR_SETTINGS = [
@@ -37,7 +37,13 @@
       group: 'Navigation',
       type: 'bool',
       defaultValue: true
-    },
+    }
+  ];
+  var BUILTIN_EDITOR_KEYS = {};
+  BUILTIN_EDITOR_SETTINGS.forEach(function (f) { BUILTIN_EDITOR_KEYS[f.key] = true; });
+
+  /* The Mods page's typed inspector: the one setting, saved through the existing mods.scripted_maps config key. */
+  var BUILTIN_MODS_SETTINGS = [
     {
       key: (typeof modsTab !== 'undefined' ? modsTab.SCRIPTED_MAPS_KEY : 'mods.scripted_maps'),
       label: 'Play maps whose mods include scripts',
@@ -47,8 +53,8 @@
       defaultValue: true
     }
   ];
-  var BUILTIN_EDITOR_KEYS = {};
-  BUILTIN_EDITOR_SETTINGS.forEach(function (f) { BUILTIN_EDITOR_KEYS[f.key] = true; });
+  var BUILTIN_MODS_KEYS = {};
+  BUILTIN_MODS_SETTINGS.forEach(function (f) { BUILTIN_MODS_KEYS[f.key] = true; });
 
   var BUILTIN_MAP_SETTINGS = [
     {
@@ -72,19 +78,23 @@
   var SETTINGS_SECTIONS = {
     editor: {
       title: 'Editor',
-      subtitle: 'Configure window appearance, custom navigation, and mod script permissions.'
+      subtitle: 'Configure window appearance and custom navigation.'
     },
     map: {
       title: 'Map',
       subtitle: 'Configure view distance, buildable bounds, and mod settings saved with the open map.'
     },
+    mods: {
+      title: 'Mods',
+      subtitle: 'Choose which maps may run mod scripts, and manage the mods folder and the content maps bring.'
+    },
+    publishing: {
+      title: 'Workshop & Publishing',
+      subtitle: 'Link this PC to your Workshop account and keep the key that proves what you published is yours.'
+    },
     rawmaps: {
       title: 'Rawmaps',
       subtitle: 'Choose where Save Rawmap writes exported map files.'
-    },
-    publishing: {
-      title: 'Publishing',
-      subtitle: 'Manage the signing key that proves you own the maps and mods you publish.'
     }
   };
 
@@ -106,6 +116,7 @@
   var settingsActiveSection = 'editor';
   var mapSettingsInspector = null;
   var editorSettingsInspector = null;
+  var modsSettingsInspector = null;
 
   function settingsSetSection(section, keepQuery) {
     if (!SETTINGS_SECTIONS[section]) section = 'editor';
@@ -128,6 +139,17 @@
       panes[j].hidden = panes[j].getAttribute('data-settings-pane') !== section;
     }
     if (!keepQuery) settingsApplySearch();
+    settingsSyncExternalRows();
+  }
+
+  /* An inspector host whose groups are all filtered away is hidden too, so the pane's spacing does not leave a gap. */
+  function settingsSyncHostVisibility(pane) {
+    pane.querySelectorAll('[data-settings-host]').forEach(function (h) {
+      var groups = h.querySelectorAll('.ti-group-section');
+      var any = groups.length === 0;
+      for (var i = 0; i < groups.length; i++) if (!groups[i].hidden) { any = true; break; }
+      h.hidden = !any;
+    });
   }
 
   function settingsApplySearch() {
@@ -153,6 +175,7 @@
           r.hidden = false;
           r.classList.remove('settings-row-last');
         });
+        settingsSyncHostVisibility(pane);
       }
       if (mapNote) mapNote.hidden = !!settingsMapOpen;
       if (emptyEl) emptyEl.hidden = true;
@@ -175,7 +198,8 @@
         for (var r = 0; r < rows.length; r++) {
           var row = rows[r];
           row.classList.remove('settings-row-last');
-          var hay = (secTitle + ' ' + gText + ' ' + (row.getAttribute('data-field-key') || '') + ' ' + (row.textContent || '')).toLowerCase();
+          var hay = (secTitle + ' ' + gText + ' ' + (row.getAttribute('data-field-key') || row.getAttribute('data-ti-key') || '') + ' ' +
+                     (row.getAttribute('data-keywords') || '') + ' ' + (row.textContent || '')).toLowerCase();
           var hit = true;
           for (var t = 0; t < tokens.length; t++) {
             if (hay.indexOf(tokens[t]) < 0) { hit = false; break; }
@@ -188,6 +212,7 @@
         secMatches += grpMatches;
       }
       sec.hidden = secMatches === 0;
+      settingsSyncHostVisibility(sec);
       var head = sec.querySelector('.settings-search-cat-head');
       if (head) head.hidden = secMatches === 0;
       if (secKey === 'map' && mapNote) mapNote.hidden = !!settingsMapOpen || secMatches === 0;
@@ -203,10 +228,11 @@
   function settingsUpdateButtons() {
     var mapModel = mapSettingsInspector ? mapSettingsInspector.getModel() : null;
     var edModel = editorSettingsInspector ? editorSettingsInspector.getModel() : null;
-    var dirty = (mapModel && mapModel.isDirty()) || (edModel && edModel.isDirty());
-    var hasErr = (mapModel && mapModel.hasErrors()) || (edModel && edModel.hasErrors());
+    var modsModel = modsSettingsInspector ? modsSettingsInspector.getModel() : null;
+    var dirty = (mapModel && mapModel.isDirty()) || (edModel && edModel.isDirty()) || (modsModel && modsModel.isDirty());
+    var hasErr = (mapModel && mapModel.hasErrors()) || (edModel && edModel.hasErrors()) || (modsModel && modsModel.hasErrors());
     var anyNotDefault = false;
-    [mapModel, edModel].forEach(function (m) {
+    [mapModel, edModel, modsModel].forEach(function (m) {
       if (!m) return;
       m.getFields().forEach(function (f) {
         if (!f.readOnly && !m.isFieldAtDefault(f.key)) anyNotDefault = true;
@@ -226,6 +252,7 @@
     if (typeof SnapmapTypedInspector === 'undefined') return;
     var mapHost = document.getElementById('mapSettingsHost');
     var edHost = document.getElementById('editorSettingsHost');
+    var modsHost = document.getElementById('modsSettingsHost');
     var mapNote = document.getElementById('mapSettingsNote');
 
     var allMapFields = BUILTIN_MAP_SETTINGS.map(function (f) {
@@ -248,6 +275,8 @@
     settingsModEditorFields.forEach(function (f) {
       if (f.value !== undefined) edValues[f.key] = f.value;
     });
+
+    var modsValues = Object.assign({}, settingsBuiltinValues);
 
     if (mapNote) {
       if (!settingsMapOpen) {
@@ -293,21 +322,39 @@
         editorSettingsInspector.setState(allEditorFields, edValues, resetBase !== false);
       }
     }
+    if (modsHost) {
+      if (!modsSettingsInspector) {
+        modsSettingsInspector = SnapmapTypedInspector.mount(modsHost, {
+          document: document,
+          fields: BUILTIN_MODS_SETTINGS,
+          values: modsValues,
+          layout: 'settings',
+          showReset: false,
+          showGroups: true,
+          emptyText: 'No mod settings available.',
+          onChange: function () { settingsUpdateButtons(); },
+          onDirtyChange: function () { settingsUpdateButtons(); }
+        });
+      } else {
+        modsSettingsInspector.setState(BUILTIN_MODS_SETTINGS, modsValues, resetBase !== false);
+      }
+    }
     settingsApplySearch();
     settingsUpdateButtons();
   }
 
   function settingsOnConfigValue(d) {
-    if (!d || d.result !== 1 || !BUILTIN_EDITOR_KEYS[d.key]) return;
+    if (!d || d.result !== 1 || (!BUILTIN_EDITOR_KEYS[d.key] && !BUILTIN_MODS_KEYS[d.key])) return;
     try {
       var parsed = JSON.parse(d.valueJson);
       settingsBuiltinValues[d.key] = parsed;
-      if (editorSettingsInspector && !editorSettingsInspector.getModel().isFieldDirty(d.key)) {
+      var insp = BUILTIN_MODS_KEYS[d.key] ? modsSettingsInspector : editorSettingsInspector;
+      if (insp && !insp.getModel().isFieldDirty(d.key)) {
         var patch = {};
         patch[d.key] = parsed;
-        editorSettingsInspector.syncValues(patch);
-        editorSettingsInspector.getModel().commit();
-        editorSettingsInspector.refreshAll();
+        insp.syncValues(patch);
+        insp.getModel().commit();
+        insp.refreshAll();
         settingsUpdateButtons();
       }
     } catch (e) {}
@@ -352,11 +399,12 @@
         }
       }
     }
-    if (nextSig && nextSig === settingsLastSyncSig && mapSettingsInspector && editorSettingsInspector) return;
+    if (nextSig && nextSig === settingsLastSyncSig && mapSettingsInspector && editorSettingsInspector && modsSettingsInspector) return;
     settingsLastSyncSig = nextSig;
 
     var prevMapDirty = mapSettingsInspector ? mapSettingsInspector.getModel().getDirtyChanges() : {};
     var prevEdDirty = editorSettingsInspector ? editorSettingsInspector.getModel().getDirtyChanges() : {};
+    var prevModsDirty = modsSettingsInspector ? modsSettingsInspector.getModel().getDirtyChanges() : {};
     settingsMapOpen = !!d.mapOpen;
     if (typeof d.mapRenderUnlocked === 'boolean') settingsMapBuiltinValues['__map.render_unlocked'] = d.mapRenderUnlocked;
     if (typeof d.mapBoundsUnlocked === 'boolean') settingsMapBuiltinValues['__map.bounds_unlocked'] = d.mapBoundsUnlocked;
@@ -365,6 +413,7 @@
     settingsRebuildInspectors(true);
     if (mapSettingsInspector && Object.keys(prevMapDirty).length) mapSettingsInspector.syncValues(prevMapDirty);
     if (editorSettingsInspector && Object.keys(prevEdDirty).length) editorSettingsInspector.syncValues(prevEdDirty);
+    if (modsSettingsInspector && Object.keys(prevModsDirty).length) modsSettingsInspector.syncValues(prevModsDirty);
     settingsApplySearch();
     settingsUpdateButtons();
   }
@@ -404,6 +453,9 @@
     if (section) settingsSetSection(section);
     settingsModalOpen = true;
     refreshSettingsTab();
+    if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.refreshStorage === 'function') modsUi.refreshStorage();
+    if (typeof wsUi !== 'undefined' && wsUi && typeof wsUi.refresh === 'function') wsUi.refresh();
+    settingsSyncExternalRows();
     if (!settingsSyncTimer) {
       settingsSyncTimer = setInterval(function () {
         if (settingsModalOpen) post({ cmd: 'settingsLoad' });
@@ -465,6 +517,66 @@
     post({ cmd: 'rawmapStatus' });
   }
 
+  /* The rows that mirror the mods folder, the map content and the Workshop link: their texts follow the Mods tab and the
+   * Workshop window, which own the data. Each part is guarded, so the rows stay quiet where those are absent. */
+  function settingsSetText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+  function settingsSyncExternalRows() {
+    if (typeof document === 'undefined') return;
+    var byId = function (id) { return document.getElementById(id); };
+    var mods = (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.storage === 'function') ? modsUi.storage() : null;
+    var ws = (typeof wsUi !== 'undefined' && wsUi && typeof wsUi.linkState === 'function') ? wsUi.linkState() : null;
+
+    settingsSetText(byId('settingsModsRoot'), (mods && mods.root) ? String(mods.root) : 'Open the Mods tab once to read it.');
+    var content = mods && mods.content;
+    settingsSetText(byId('settingsContentNote'),
+      (content && content.known && content.storage) ? String(content.storage) : 'Reading the map content...');
+    var openBtn = byId('settingsModsOpenFolder');
+    if (openBtn) openBtn.disabled = !mods;
+    var viewBtn = byId('settingsContentView');
+    if (viewBtn) viewBtn.disabled = !mods;
+    var sweepBtn = byId('settingsContentSweep');
+    if (sweepBtn) {
+      settingsSetText(sweepBtn, (mods && mods.sweeping) ? 'Clearing...' : 'Clear played maps');
+      sweepBtn.disabled = !mods || !!mods.busy || !!(content && content.loading) || !!(content && content.known && content.played === 0);
+    }
+
+    var statusEl = byId('settingsWsStatus');
+    var linked = !!(ws && ws.known && ws.linked);
+    var tone = linked ? ' ok' : ((ws && ws.known && ws.linking) ? ' accent' : '');
+    var label = !ws || !ws.known ? 'Checking...' : (linked ? 'Linked' : (ws.linking ? 'Linking...' : 'Not linked'));
+    if (statusEl) statusEl.className = 'settings-ws-status' + tone;
+    settingsSetText(byId('settingsWsStatusText'), label);
+    var linkBtn = byId('settingsWsLink');
+    if (linkBtn) {
+      settingsSetText(linkBtn, linked ? 'Open Workshop' : 'Link this PC...');
+      linkBtn.disabled = !ws;
+    }
+  }
+
+  function bindSettingsExternalRows() {
+    var on = function (id, fn) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function () { fn(el); });
+    };
+    on('settingsModsOpenFolder', function () {
+      if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.openFolder === 'function') modsUi.openFolder();
+    });
+    on('settingsContentView', function () {
+      closeSettingsModal();
+      if (typeof showModsContent === 'function') showModsContent();
+    });
+    on('settingsContentSweep', function () {
+      if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.sweepContent === 'function') modsUi.sweepContent();
+    });
+    on('settingsWsLink', function () {
+      closeSettingsModal();
+      var opener = document.getElementById('menuSettingsBtn') || document.getElementById('modsWorkshopBtn');
+      if (typeof openWorkshopAccount === 'function') openWorkshopAccount(opener);
+    });
+  }
+
   function bindSettingsActions() {
     var applyBtn = document.getElementById('settingsApplyBtn');
     var revertBtn = document.getElementById('settingsRevertBtn');
@@ -472,23 +584,26 @@
     if (applyBtn) applyBtn.addEventListener('click', function () {
       var mapChanges = mapSettingsInspector ? mapSettingsInspector.getModel().getDirtyChanges() : {};
       var edChanges = editorSettingsInspector ? editorSettingsInspector.getModel().getDirtyChanges() : {};
+      var modsChanges = modsSettingsInspector ? modsSettingsInspector.getModel().getDirtyChanges() : {};
       var modEditorChanges = {};
       var builtinChanged = false;
-      for (var k in edChanges) {
-        if (!Object.prototype.hasOwnProperty.call(edChanges, k)) continue;
-        var v = edChanges[k];
-        if (BUILTIN_EDITOR_KEYS[k]) {
-          builtinChanged = true;
-          settingsBuiltinValues[k] = v;
-          if (typeof applyBuiltinEditorSetting === 'function') {
-            applyBuiltinEditorSetting(k, v);
+      [edChanges, modsChanges].forEach(function (changes) {
+        for (var k in changes) {
+          if (!Object.prototype.hasOwnProperty.call(changes, k)) continue;
+          var v = changes[k];
+          if (BUILTIN_EDITOR_KEYS[k] || BUILTIN_MODS_KEYS[k]) {
+            builtinChanged = true;
+            settingsBuiltinValues[k] = v;
+            if (typeof applyBuiltinEditorSetting === 'function') {
+              applyBuiltinEditorSetting(k, v);
+            } else {
+              configSet(k, v);
+            }
           } else {
-            configSet(k, v);
+            modEditorChanges[k] = v;
           }
-        } else {
-          modEditorChanges[k] = v;
         }
-      }
+      });
       var hasMapChanges = Object.keys(mapChanges).length > 0;
       var hasModEdChanges = Object.keys(modEditorChanges).length > 0;
       if (hasMapChanges) {
@@ -503,19 +618,23 @@
       }
       if (mapSettingsInspector) { mapSettingsInspector.getModel().commit(); mapSettingsInspector.refreshAll(); }
       if (editorSettingsInspector) { editorSettingsInspector.getModel().commit(); editorSettingsInspector.refreshAll(); }
+      if (modsSettingsInspector) { modsSettingsInspector.getModel().commit(); modsSettingsInspector.refreshAll(); }
       settingsUpdateButtons();
       if (builtinChanged && !hasMapChanges && !hasModEdChanges) toast('Settings saved.', 'ok');
     });
     if (revertBtn) revertBtn.addEventListener('click', function () {
       if (mapSettingsInspector) { mapSettingsInspector.getModel().revert(); mapSettingsInspector.refreshAll(); }
       if (editorSettingsInspector) { editorSettingsInspector.getModel().revert(); editorSettingsInspector.refreshAll(); }
+      if (modsSettingsInspector) { modsSettingsInspector.getModel().revert(); modsSettingsInspector.refreshAll(); }
       settingsUpdateButtons();
     });
     if (resetBtn) resetBtn.addEventListener('click', function () {
       if (mapSettingsInspector) { mapSettingsInspector.getModel().resetAll(); mapSettingsInspector.refreshAll(); }
       if (editorSettingsInspector) { editorSettingsInspector.getModel().resetAll(); editorSettingsInspector.refreshAll(); }
+      if (modsSettingsInspector) { modsSettingsInspector.getModel().resetAll(); modsSettingsInspector.refreshAll(); }
       settingsUpdateButtons();
     });
+    bindSettingsExternalRows();
     settingsSetSection('editor');
     settingsRebuildInspectors(true);
   }
@@ -535,6 +654,8 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     BUILTIN_EDITOR_SETTINGS: BUILTIN_EDITOR_SETTINGS,
     BUILTIN_EDITOR_KEYS: BUILTIN_EDITOR_KEYS,
+    BUILTIN_MODS_SETTINGS: BUILTIN_MODS_SETTINGS,
+    BUILTIN_MODS_KEYS: BUILTIN_MODS_KEYS,
     BUILTIN_MAP_SETTINGS: BUILTIN_MAP_SETTINGS,
     SETTINGS_SECTIONS: SETTINGS_SECTIONS,
     settingsBuiltinValues: settingsBuiltinValues,
@@ -544,6 +665,7 @@ if (typeof module !== 'undefined' && module.exports) {
     settingsUpdateButtons: settingsUpdateButtons,
     settingsRebuildInspectors: settingsRebuildInspectors,
     settingsOnConfigValue: settingsOnConfigValue,
+    settingsSyncExternalRows: settingsSyncExternalRows,
     settingsReceiveState: settingsReceiveState,
     settingsReceiveApplyResult: settingsReceiveApplyResult,
     openSettingsModal: openSettingsModal,

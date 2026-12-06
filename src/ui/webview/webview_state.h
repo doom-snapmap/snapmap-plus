@@ -112,6 +112,7 @@ void ui_send_rawmap_status(const wchar_t *note, const wchar_t *confirm_file = nu
 void ui_rawmap_configure(const char *load_path, const char *save_path, int arm, const wchar_t *ok_note);
 void ui_begin_pick(int kind);
 void ui_begin_export_prefab_pick(const std::wstring &name, const std::wstring &folder);
+void ui_begin_workshop_images_pick(int max_count);
 void ui_poll_pick();
 void ui_begin_export(const std::wstring &json, bool folder);
 void ui_poll_export();

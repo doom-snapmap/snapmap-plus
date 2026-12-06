@@ -1724,8 +1724,9 @@ static long long (*volatile g_clock)(void) = mn_time_now;
 void modnet_set_clock(long long (*now)(void)) { g_clock = now ? now : mn_time_now; }
 long long modnet_unix_now(void) { return g_clock(); }
 
-int modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
-                unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
+static int mn_request_bytes(const char *method, const char *route, const char *content_type, const void *body,
+                            size_t len, const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
+                            const modnet_io *io, modnet_result *r)
 {
     modnet_result local;
     char sha[MODNET_HASH_HEX + 1], ts[24];
@@ -1740,7 +1741,8 @@ int modnet_json(const char *method, const char *route, const char *body, size_t 
     if (resp) *resp = NULL;
     if (rlen) *rlen = 0;
     post = method && !strcmp(method, "POST");
-    if (!method || (!post && strcmp(method, "GET")) || !route || route[0] != '/' || !resp || (len && !body) || (!post && len))
+    if (!method || (!post && strcmp(method, "GET")) || !route || route[0] != '/' || !resp || (len && !body) ||
+        (!post && len) || (post && (!content_type || !content_type[0])))
         return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
     if (signer) {
         sh_mb_sha256_hex(body ? body : "", len, sha);
@@ -1753,7 +1755,7 @@ int modnet_json(const char *method, const char *route, const char *body, size_t 
     memset(&q, 0, sizeof q);
     q.verb = post ? L"POST" : L"GET";
     q.route = route;
-    q.content_type = post ? "application/json" : NULL;
+    q.content_type = post ? content_type : NULL;
     q.body = (const unsigned char *)(body ? body : "");
     q.body_len = len;
     q.headers = headers;
@@ -1769,6 +1771,21 @@ int modnet_json(const char *method, const char *route, const char *body, size_t 
     }
     free(answer);
     return mn_end(r, t0, code);
+}
+
+int modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
+                unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
+{
+    int post = method && !strcmp(method, "POST");
+    return mn_request_bytes(method, route, post ? "application/json" : NULL, body, len, signer, timeout_ms,
+                            resp, rlen, io, r);
+}
+
+int modnet_post_bytes(const char *route, const char *content_type, const void *body, size_t len,
+                      const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
+                      const modnet_io *io, modnet_result *r)
+{
+    return mn_request_bytes("POST", route, content_type, body, len, signer, timeout_ms, resp, rlen, io, r);
 }
 
 static unsigned mn_u16(const unsigned char *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }

@@ -535,6 +535,15 @@ static void cmd_mods_action(const std::wstring &json)
     }
 }
 
+static void cmd_mods_workshop_pick_images(const std::wstring &json)
+{
+    int max_count = 8;
+    sh_webview_json::get_int(json, L"maxCount", &max_count);
+    if (max_count < 1) max_count = 1;
+    if (max_count > 8) max_count = 8;
+    ui_begin_workshop_images_pick(max_count);
+}
+
 /* ---- Domain 5: Assets, Workbench, previews, pins and audio ------------------------------------- */
 
 static void cmd_place_module_asset(const std::wstring &json)
@@ -837,6 +846,7 @@ static const CmdRoute kCmdRoutes[] = {
     { L"modsList",             cmd_mods_list },
     { L"modsScripts",          cmd_mods_scripts },
     { L"modsAction",           cmd_mods_action },
+    { L"modsWorkshopPickImages", cmd_mods_workshop_pick_images },
 
     /* Assets, Workbench, previews, pins and audio */
     { L"placeModuleAsset",     cmd_place_module_asset },

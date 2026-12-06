@@ -298,8 +298,9 @@ static int archive_reply(SOCKET s, int rel, const char *want)
     return 1;
 }
 
-static int g_browse_gets;
-static char g_browse_path[256];
+static int g_browse_gets, g_detail_gets, g_media_posts, g_media_fail;
+static size_t g_media_len;
+static char g_browse_path[256], g_media_ct[128];
 
 static int srv_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
 {
@@ -382,6 +383,30 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
     }
     if (!strcmp(method, "POST") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/begin")) {
         stub_json(s, 200, "{\"held\":true}");
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/workshop/mods/", 15) && !strchr(path + 15, '/')) {
+        g_detail_gets++;
+        stub_json(s, 200, "{\"id\":\"" SALT "\",\"name\":\"Crates\",\"author\":\"jo\",\"summary\":\"Boxes.\","
+                          "\"head_seq\":3,\"subscribers\":2,\"cover\":\"/media/" SALT "/1.png\","
+                          "\"media\":[{\"key\":\"k1\",\"url\":\"/media/" SALT "/1.png\",\"position\":0}]}");
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strncmp(path, "/workshop/mods/", 15) && strstr(path, "/media")) {
+        const char *ct = strstr(g_stub.head, "Content-Type: ");
+        g_media_posts++;
+        g_media_len = len;
+        g_media_ct[0] = 0;
+        if (ct) {
+            const char *eol = strstr(ct, "\r\n");
+            size_t n = eol ? (size_t)(eol - (ct + 14)) : strlen(ct + 14);
+            if (n >= sizeof g_media_ct) n = sizeof g_media_ct - 1;
+            memcpy(g_media_ct, ct + 14, n);
+            g_media_ct[n] = 0;
+        }
+        if (!strstr(g_stub.head, "X-Publisher-Signature: ")) { stub_json(s, 401, "{\"error\":\"unsigned\"}"); return 1; }
+        if (g_media_fail) { stub_json(s, 413, "{\"error\":\"too_large\"}"); return 1; }
+        stub_send_ex(s, 201, "application/json", "{\"key\":\"k1\",\"url\":\"/media/x.png\",\"position\":0}", 46, 0);
         return 1;
     }
     if (!strcmp(method, "POST") && !strncmp(path, "/workshop/mods/", 15) && strstr(path, "/releases")) {
@@ -1185,6 +1210,90 @@ static void test_publish(void)
     free(why);
 }
 
+static void write_raw(const char *path, const unsigned char *head, size_t hlen, size_t total)
+{
+    FILE *f = NULL;
+    size_t i;
+    mt_mkdirs_for(path);
+    if (fopen_s(&f, path, "wb") || !f) return;
+    if (hlen) fwrite(head, 1, hlen, f);
+    for (i = hlen; i < total; i++) fputc(0x55, f);
+    fclose(f);
+}
+
+static void test_media_and_detail(void)
+{
+    static const unsigned char PNG_HDR[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+    static const unsigned char JPG_HDR[4] = { 0xff, 0xd8, 0xff, 0xe0 };
+    static const unsigned char WEBP_HDR[12] = { 'R', 'I', 'F', 'F', 0x20, 0, 0, 0, 'W', 'E', 'B', 'P' };
+    static const unsigned char BAD_HDR[8] = { 'n', 'o', 't', ' ', 'i', 'm', 'g', '!' };
+    char png[MAX_PATH * 2], jpg[MAX_PATH * 2], webp[MAX_PATH * 2], bad[MAX_PATH * 2], huge[MAX_PATH * 2];
+    char arg[MAX_PATH * 6];
+    char *why = NULL, *body = NULL, *msg = NULL, *members = NULL;
+    int changed = 0;
+
+    printf("-- Workshop media upload, detail fetch, and partial-failure publish tolerance\n");
+    _snprintf_s(png, sizeof png, _TRUNCATE, "%s\\shot.png", g_top);
+    _snprintf_s(jpg, sizeof jpg, _TRUNCATE, "%s\\shot.jpg", g_top);
+    _snprintf_s(webp, sizeof webp, _TRUNCATE, "%s\\shot.webp", g_top);
+    _snprintf_s(bad, sizeof bad, _TRUNCATE, "%s\\bad.txt", g_top);
+    _snprintf_s(huge, sizeof huge, _TRUNCATE, "%s\\huge.png", g_top);
+    write_raw(png, PNG_HDR, sizeof PNG_HDR, 64);
+    write_raw(jpg, JPG_HDR, sizeof JPG_HDR, 64);
+    write_raw(webp, WEBP_HDR, sizeof WEBP_HDR, 64);
+    write_raw(bad, BAD_HDR, sizeof BAD_HDR, 32);
+    write_raw(huge, PNG_HDR, sizeof PNG_HDR, SH_WS_MEDIA_MAX_BYTES + 16);
+
+    g_media_posts = 0;
+    g_media_fail = 0;
+    CHECK(sh_ws_upload_media(SALT, png, NULL, &why) == 1 && !why);
+    CHECK(g_media_posts == 1 && !strcmp(g_media_ct, "image/png") && g_media_len == 64);
+    CHECK(sh_ws_upload_media(SALT, jpg, NULL, &why) == 1 && !why);
+    CHECK(g_media_posts == 2 && !strcmp(g_media_ct, "image/jpeg") && g_media_len == 64);
+    CHECK(sh_ws_upload_media(SALT, webp, NULL, &why) == 1 && !why);
+    CHECK(g_media_posts == 3 && !strcmp(g_media_ct, "image/webp") && g_media_len == 64);
+
+    /* invalid magic and oversized files are refused before hitting the network */
+    CHECK(sh_ws_upload_media(SALT, bad, NULL, &why) == 0 && why && strstr(why, "PNG, JPEG, or WebP"));
+    CHECK(g_media_posts == 3);
+    free(why); why = NULL;
+    CHECK(sh_ws_upload_media(SALT, huge, NULL, &why) == 0 && why && strstr(why, "4 MB"));
+    CHECK(g_media_posts == 3);
+    free(why); why = NULL;
+
+    /* detail fetch directly and via sh_ws_ui */
+    g_detail_gets = 0;
+    CHECK(sh_ws_detail(SALT, &body, NULL) == MODNET_OK && body && strstr(body, "\"media\""));
+    CHECK(g_detail_gets == 1);
+    free(body); body = NULL;
+
+    CHECK(ui(SH_WS_UI_READ, "detail\t" SALT, &msg, &members, NULL) == 1 && members && strstr(members, "\"detail\":{"));
+    free(msg); msg = NULL;
+    free(members); members = NULL;
+
+    /* publish with 1 valid + 1 invalid image: release succeeds, 1 image uploaded, warning reported */
+    g_media_posts = 0;
+    _snprintf_s(arg, sizeof arg, _TRUNCATE, "publish\tMine\tV2\tNotes\t%s\t%s", png, bad);
+    CHECK(ui(SH_WS_UI_CHANGE, arg, &msg, &members, &changed) == 1 && !changed);
+    CHECK(g_media_posts == 1);
+    CHECK(members && strstr(members, "\"imagesUploaded\":1"));
+    CHECK(msg && strstr(msg, "1 of 2 screenshots uploaded"));
+    free(msg); msg = NULL;
+    free(members); members = NULL;
+
+    /* server upload refusal still keeps the published release ok */
+    g_media_posts = 0;
+    g_media_fail = 1;
+    _snprintf_s(arg, sizeof arg, _TRUNCATE, "publish\tMine\tV3\tNotes\t%s", png);
+    CHECK(ui(SH_WS_UI_CHANGE, arg, &msg, &members, &changed) == 1 && !changed);
+    CHECK(g_media_posts == 1);
+    CHECK(members && strstr(members, "\"imagesUploaded\":0"));
+    CHECK(msg && strstr(msg, "0 of 1 screenshots uploaded"));
+    g_media_fail = 0;
+    free(msg); msg = NULL;
+    free(members); members = NULL;
+}
+
 int main(void)
 {
     char url[64], cache[MAX_PATH * 2], saved[MAX_PATH * 2], played[MAX_PATH * 2];
@@ -1248,6 +1357,7 @@ int main(void)
     test_account();
     test_copies();
     test_publish();
+    test_media_and_detail();
     test_outside_subscription();
 
     g_stub.route = NULL;
