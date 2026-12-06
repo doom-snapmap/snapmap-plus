@@ -347,10 +347,15 @@ var modsWorkshop = (function () {
       if (st.list.linked) { body.appendChild(el('div', 'mods-note', LINKED_TEXT)); return; }
       body.appendChild(el('div', 'mods-note', LINK_TEXT));
       if (st.link && st.link.code) {
-        body.appendChild(el('div', 'mods-section-head', 'Enter this code on the Workshop page your browser opened'));
+        body.appendChild(el('div', 'mods-section-head', st.link.opened
+          ? 'Confirm this code on the Workshop page your browser opened'
+          : 'Enter this code at ' + (st.link.url || 'https://www.snapmapplus.com/link')));
         var code = el('div', 'mods-ws-code', st.link.code);
         code.id = 'modsWorkshopCode';
         body.appendChild(code);
+        if (st.link.url) {
+          body.appendChild(el('div', 'mods-note', 'Link page: ' + st.link.url));
+        }
       }
       body.appendChild(button('Link this PC', 'primary', function () { send('linkStart', []); },
         'Open the Workshop in your browser to link this computer to your account'));
@@ -483,7 +488,10 @@ var modsWorkshop = (function () {
         }
       }
       else if (verb === 'linkStart') {
-        if (ok) { st.link = {code: str(data.code)}; startPoll(num(data.interval) || 5); }
+        if (ok) {
+          st.link = {code: str(data.code), url: str(data.url), opened: data.opened !== false};
+          startPoll(num(data.interval) || 5);
+        }
       } else if (verb === 'unsubscribePreview') {
         if (ok) {
           var imp = normImpact(data);

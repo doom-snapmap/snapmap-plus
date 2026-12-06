@@ -217,6 +217,7 @@ typedef struct sh_ws_link {
     char *verification_uri;
     long long expires;                 /* Unix seconds */
     int interval;
+    int browser_opened;
 } sh_ws_link;
 void sh_ws_link_free(sh_ws_link *l);
 /* Link this PC: POST /account/device/start, then the browser at its verification page. */

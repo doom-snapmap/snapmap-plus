@@ -1,5 +1,6 @@
 /* modworkshop.c -- the Workshop on this computer (modworkshop.h). */
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1268,14 +1269,32 @@ int sh_ws_link_start(const char *device_name, sh_ws_link *out, const modnet_io *
     if (out->interval <= 0) out->interval = 5;
     mpj_free(m);
     if (!out->verification_uri) { if (why) *why = sh_text("out of memory"); return -1; }
-    if (g_browser) g_browser(out->verification_uri);
-    else {
-        wchar_t *w = ws_w(out->verification_uri);
-        if (w && (!wcsncmp(w, L"https://", 8) || !wcsncmp(w, L"http://127.0.0.1", 16)))
-            ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL);
+    if (g_browser) {
+        g_browser(out->verification_uri);
+        out->browser_opened = 1;
+    } else if (!strncmp(out->verification_uri, "https://", 8) ||
+               !strncmp(out->verification_uri, "http://127.0.0.1", 16)) {
+        int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, out->verification_uri, -1, NULL, 0);
+        wchar_t *w = wn > 0 ? (wchar_t *)malloc(sizeof(wchar_t) * (size_t)wn) : NULL;
+        if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, out->verification_uri, -1, w, wn) > 0) {
+            HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            SHELLEXECUTEINFOW sei;
+            memset(&sei, 0, sizeof sei);
+            sei.cbSize = sizeof sei;
+            sei.fMask = SEE_MASK_NOASYNC;
+            sei.lpVerb = L"open";
+            sei.lpFile = w;
+            sei.nShow = SW_SHOWNORMAL;
+            out->browser_opened = ShellExecuteExW(&sei) != 0;
+            if (!out->browser_opened)
+                ws_logf("MODS: workshop: browser open failed (err %lu) for %s",
+                        (unsigned long)GetLastError(), out->verification_uri);
+            if (SUCCEEDED(hr)) CoUninitialize();
+        }
         free(w);
     }
-    ws_logf("MODS: workshop: link started (code %s); the browser confirms it", out->user_code);
+    ws_logf("MODS: workshop: link started (code %s); %s", out->user_code,
+            out->browser_opened ? "the browser confirms it" : "open the link page in a browser to confirm it");
     return 1;
 }
 
@@ -2594,8 +2613,15 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             ReleaseSRWLockExclusive(&g_link_lock);
             ws_put(&b, ",\"code\":");
             ws_put_str(&b, l.user_code);
-            ws_putf(&b, ",\"interval\":%d", l.interval > 0 ? l.interval : 5);
-            wsu_say(message, "Your browser opened the Workshop. Sign in there and enter this code.");
+            if (l.verification_uri) {
+                ws_put(&b, ",\"url\":");
+                ws_put_str(&b, l.verification_uri);
+            }
+            ws_putf(&b, ",\"opened\":%s,\"interval\":%d", l.browser_opened ? "true" : "false",
+                    l.interval > 0 ? l.interval : 5);
+            wsu_say(message, l.browser_opened
+                ? "Your browser opened the Workshop. Sign in there and confirm this code."
+                : "Open the Workshop link page in your browser, sign in, and enter this code.");
             ok = 1;
         } else wsu_say(message, why ? why : "This computer could not be linked. Try again.");
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "linkPoll")) {
