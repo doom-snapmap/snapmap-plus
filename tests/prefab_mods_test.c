@@ -2442,12 +2442,36 @@ static void zip(const char *tmp, const char *libA, const char *storeA, const sh_
     free(zip_door);
 }
 
+static void pinned_row_provides_and_conflict(void)
+{
+    static const char PINNED_MODULE[] =
+        "{\"mod\":\"testdoor\",\"name\":\"Custom Rooms\",\"size\":128,"
+        "\"units\":{\"mods/testdoor/map-modules/room_a\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+        "\"support\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}}";
+    sh_modmanifest_list list;
+    sh_modmanifest_row row;
+    memset(&list, 0, sizeof list);
+    memset(&row, 0, sizeof row);
+    CHECK(sh_modmanifest_parse_value(PINNED_MODULE, sizeof PINNED_MODULE - 1, &row, NULL, 0) == 1);
+    CHECK(row.pinned == 1 && row.name_count == 0 && row.unit_count == 2);
+    CHECK(sh_modmanifest_list_add(&list, &row));
+    /* Pinned rows carry placed object/module roots in roots[], not names[]; sh_prefab_mods_row_provides must match them. */
+    CHECK(sh_prefab_mods_row_provides(&list, "mods/testdoor/map-modules/room_a") == 1);
+    CHECK(sh_prefab_mods_row_provides(&list, "map-modules/room_a") == 1);
+    CHECK(sh_prefab_mods_row_provides(&list, "support") == 0);
+    CHECK(sh_prefab_mods_row_provides(&list, "mods/testdoor/map-modules/missing") == 0);
+    sh_modmanifest_row_free(&row);
+    sh_modmanifest_list_free(&list);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH], src[MAX_PATH * 2], storeA[MAX_PATH * 2], libA[MAX_PATH * 2];
     sh_modmanifest_row door;
     g_echo = argc > 1 && !strcmp(argv[argc - 1], "-v");
     setvbuf(stdout, NULL, _IONBF, 0);   /* a crash keeps what was said */
+
+    pinned_row_provides_and_conflict();
 
     CHECK(mt_temp_dir("prefabmods", tmp, sizeof tmp));
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\src\\door", tmp);

@@ -300,6 +300,9 @@ int    sh_modmanifest_current_add_row(const sh_modmanifest_row *row);
  * row untouched (Workshop Keep the open map on release N). 1 replaced, 0 no local row of `salt`, -1 invalid or out
  * of memory. */
 int    sh_modmanifest_current_replace_local(const char *salt, const sh_modmanifest_row *pinned);
+/* Replace the open map's pinned row of `salt` with `pinned` in place (after pinning an added rule onto a pinned
+ * row). 1 replaced, 0 no pinned row of `salt`, -1 invalid or out of memory. */
+int    sh_modmanifest_current_replace_pinned(const char *salt, const sh_modmanifest_row *pinned);
 /* A copy of the current manifest's rows that turn on a map rule of their mod (sh_modmanifest_row_rules_on). Returns
  * the row count. */
 size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out);

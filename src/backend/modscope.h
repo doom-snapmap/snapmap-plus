@@ -173,6 +173,7 @@ void sh_modscope_prefab_finished(void);
 int  sh_modscope_apply(const char *phase);
 int  sh_modscope_now(const char *phase);
 int  sh_modscope_now_declared(const char *phase);
+int  sh_modscope_apply_current(const char *phase);
 int  sh_modscope_row_served_by(const struct sh_modmanifest_row *row, char *out, size_t cap);
 
 /* Where a Play entry finds the view of a local row (modserve.h sh_modserve_view): the product binds

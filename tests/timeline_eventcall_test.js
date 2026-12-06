@@ -81,6 +81,15 @@ check(ev.eventCall.args['\nnum'] === 1 && JSON.stringify(ev.eventCall.args['item
 check(patched.entityDef.className === 'idTarget_Timeline' && patched.entityDef.inherit === 'snapmaps/unknown',
       'the vanilla class and inherit are kept');
 
+/* Sibling fields on componentTimeLine / encounterComponent survive a timeline Save. */
+{
+  const withSiblings = JSON.parse(JSON.stringify(fresh));
+  withSiblings.entityDef.state.edit.componentTimeLine = { allowOnClients: true, editorTimeMS: 5000, entityEvents: { num: 0 } };
+  const kept = JSON.parse(api.patch(JSON.stringify(withSiblings))).entityDef.state.edit.componentTimeLine;
+  check(kept.allowOnClients === true && kept.editorTimeMS === 5000 && kept.entityEvents.num === 1,
+        'sibling componentTimeLine fields survive timeline save: ' + JSON.stringify(kept));
+}
+
 /* Several typed arguments keep signature order and the numeric conversion. */
 api.setModel({ eid: 95, isEncounter: false, active: 0,
   tabs: [{ entity: 'player1', events: [{ time: '250', eventDef: 'spawnSingleAI',

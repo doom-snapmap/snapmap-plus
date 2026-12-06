@@ -54,6 +54,15 @@ static int src_read(void *ctx, const char *salt, const char *rel, char **out, si
     *len = strlen(text);
     return 1;
 }
+static int src_read_literal(void *ctx, const char *salt, const char *rel, char **out, size_t *len)
+{
+    const char *text = (const char *)ctx;
+    (void)salt;
+    if (!rel || strcmp(rel, "main.lua") != 0 || !text) return 0;
+    *out = _strdup(text);
+    *len = strlen(text);
+    return 1;
+}
 static void src_release(void *ctx, char *p) { (void)ctx; free(p); }
 
 typedef struct probe { int pushes, consumes, value; } probe;
@@ -148,6 +157,37 @@ int main(void)
     CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_value, NULL, &p) == 0 && p.pushes == 3);
     sh_script_map_end();
 
+    /* Regression: unhooking handler 'a' then having 'b' register 'c' inside dispatch must never lose 'c' behind a nil hole. */
+    {
+        sh_script_mod_desc one[1] = { { "modreent", "Reent" } };
+        static const char REENT_LUA[] =
+            "api = 1\n"
+            "local added = false\n"
+            "on.add('snapmap_action', 'a', function(v) return v + 1 end)\n"
+            "on.add('snapmap_action', 'b', function(v)\n"
+            "  if not added then\n"
+            "    added = true\n"
+            "    on.add('snapmap_action', 'c', function(x) return x + 100 end)\n"
+            "  end\n"
+            "  return v + 10\n"
+            "end)\n"
+            "on.unhook('snapmap_action', 'a')\n";
+        sh_script_source rsrc = { (void *)REENT_LUA, src_list, src_read_literal, src_release };
+        CHECK(sh_script_map_start(one, 1, &rsrc, 43, 0.0) == 1);
+        sh_script_tick(0.016, 0.016);
+        CHECK(sh_script_status("modreent") == SH_SCRIPT_RUNNING);
+        /* First dispatch runs 'b' (+10), which registers 'c' while compacting dead 'a'. */
+        memset(&p, 0, sizeof p);
+        p.value = 0;
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+        CHECK(p.value == 10);
+        /* Second dispatch must invoke both 'b' (+10) and newly registered 'c' (+100) = 110. */
+        memset(&p, 0, sizeof p);
+        p.value = 0;
+        CHECK(sh_script_hook_dispatch(SH_SCRIPT_HOOK_SNAPMAP_ACTION, push_value, take_filter, &p) == 0);
+        CHECK(p.value == 110);
+        sh_script_map_end();
+    }
     if (g_fail) return 1;
     printf("script_hook_compose_test: ok\n");
     return 0;

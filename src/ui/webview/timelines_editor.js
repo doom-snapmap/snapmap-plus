@@ -168,6 +168,7 @@
   }
   function tlOpen(eid) {
     if (eid === selectedTlEid && tlModel) return;   // already open -- don't silently discard unsaved edits on a re-click; use Revert for that
+    tlSavePendingEid = -1;
     selectedTlEid = eid;
     renderTimelineList();
     post({cmd:'openTimeline', eid: selectedTlEid});
@@ -618,7 +619,10 @@
     if (typeof doc.entityDef.state !== 'object' || doc.entityDef.state === null) doc.entityDef.state = {};
     if (typeof doc.entityDef.state.edit !== 'object' || doc.entityDef.state.edit === null) doc.entityDef.state.edit = {};
     var compKey = tlModel.isEncounter ? 'encounterComponent' : 'componentTimeLine';
-    doc.entityDef.state.edit[compKey] = tlBuildComponentJson();
+    var existingComp = doc.entityDef.state.edit[compKey];
+    if (typeof existingComp !== 'object' || existingComp === null) existingComp = {};
+    existingComp.entityEvents = tlBuildComponentJson().entityEvents;
+    doc.entityDef.state.edit[compKey] = existingComp;
     return JSON.stringify(doc);
   }
   // Fetch fresh entity JSON for Save. Mark the pending response so it patches and
@@ -645,7 +649,7 @@
   function tlSaveNow() {
     if (!tlModel) return;
     tlSavePendingEid = tlModel.eid;
-    post({cmd:'openTimeline', eid: tlModel.eid});
+    post({cmd:'openTimeline', eid: tlModel.eid, forSave: 1});
   }
   // A timeline resolves each "Runs on" entity once, when the map starts. Players spawn later, so a
   // player1..player8 target is reported as a bad entity and its events never run. Entity-typed
@@ -783,6 +787,7 @@
   }
   function tlCloseEditor() {
     tlStashLayout();
+    tlSavePendingEid = -1;
     tlModel = null;
     selectedTlEid = -1;
     tlSetDirty(false);

@@ -77,6 +77,7 @@ struct UiPendingCommand {
 
     bool has_volume = false;
     bool has_speed = false;
+    bool for_save = false;  /* OpenTimeline readback for Save must not coalesce */
     float volume = 1.0f;
     float speed = 1.0f;
 };
@@ -182,9 +183,10 @@ private:
             return false;
 
         case UiCmdKind::OpenTimeline:
-            /* Latest timeline open wins unless a timeline save is queued ahead of it. */
+            /* Save readbacks never coalesce; latest timeline browse open wins unless a save or save readback is ahead. */
+            if (cmd.for_save) return false;
             for (auto it = queue_.rbegin(); it != queue_.rend(); ++it) {
-                if (it->kind == UiCmdKind::SaveTimeline) break;
+                if (it->kind == UiCmdKind::SaveTimeline || (it->kind == UiCmdKind::OpenTimeline && it->for_save)) break;
                 if (it->kind == UiCmdKind::OpenTimeline) {
                     it->eid = cmd.eid;
                     return true;

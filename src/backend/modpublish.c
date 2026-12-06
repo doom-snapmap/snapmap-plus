@@ -308,11 +308,18 @@ void sh_modpublish_save_seen(const char *text, size_t length)
     if (!mp_on_main()) { g_save.valid = 0; return; }
     /* a publish's save: what is published is the slot's text with the pinned rows */
     if (text && length) {
-        /* only the save whose pin step armed it: a later plain save is the slot's own */
-        AcquireSRWLockShared(&g_upload_lock);
-        if (mp_upload_live_locked() && g_upload.sequence == sequence)
-            upload = mp_upload_text_locked(text, length, &upload_length);
-        ReleaseSRWLockShared(&g_upload_lock);
+        /* only the save whose pin step armed it: a later plain save is the slot's own and clears any stale upload */
+        AcquireSRWLockExclusive(&g_upload_lock);
+        if (mp_upload_live_locked()) {
+            if (g_upload.sequence == sequence)
+                upload = mp_upload_text_locked(text, length, &upload_length);
+            else if (sequence > g_upload.sequence) {
+                sh_modmanifest_list_free(&g_upload.rows);
+                memset(&g_upload, 0, sizeof g_upload);
+                memset(&g_cloud_sum, 0, sizeof g_cloud_sum);
+            }
+        }
+        ReleaseSRWLockExclusive(&g_upload_lock);
     }
     if (upload) { text = upload; length = upload_length; }
     mp_save_seen_text(text, length, sequence);
@@ -1302,6 +1309,7 @@ int sh_modpublish_after_save(void *editor)
                     "This map is %s, over the map service's 10.0 MB limit by %s. It was not published.", size, over);
         mp_logf("MODS: publish refused: the saved text is %zu bytes, over the %llu-byte bound", g_save.length,
                 SH_MODPUBLISH_TEXT_BOUND);
+        mp_upload_clear();
         if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
         mp_editor_notice(editor, line);
         memset(&g_ctx, 0, sizeof g_ctx);
@@ -1316,6 +1324,7 @@ int sh_modpublish_after_save(void *editor)
         const char *text = said ? said : "The map was not published: its list of mods cannot be read. Save the map "
                                          "again, then publish it.";
         mp_logf("MODS: publish refused: %s", text);
+        mp_upload_clear();
         if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
         mp_editor_notice(editor, text);
         free(said);
@@ -1324,6 +1333,7 @@ int sh_modpublish_after_save(void *editor)
         return 0;
     }
     if (g_save.local) {
+        mp_upload_clear();
         if (g_ops.publish_fail) g_ops.publish_fail(g_ops.context, editor);
         mp_editor_notice(editor, "The map was not published because its mod list still refers to local folders. Save and publish again.");
         memset(&g_ctx, 0, sizeof g_ctx);

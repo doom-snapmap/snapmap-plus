@@ -185,14 +185,19 @@ void ui_mods_set_watched(bool active)
 }
 
 /* Start a job unless one is running. Returns false (and says so) when busy. */
+static bool g_mods_list_pending = false;
+
 bool ui_mods_begin(int action, bool pick, const std::string &arg)
 {
     const wchar_t *name = ui_mods_action_name(action);
     if (InterlockedCompareExchange(&g_mods_busy, 1, 0) != 0) {
-        /* A running job always ends with a fresh document, so a list request is already answered. */
+        /* Read-only jobs (workshopRead, files, key, etc.) do not emit a fresh mods document, so
+         * remember a pending modsList request and dispatch it once the current job completes. */
         if (action) {
             ui_logp("mods: %ls turned away: another mods action is still running", name);
             ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
+        } else {
+            g_mods_list_pending = true;
         }
         return false;
     }
@@ -251,12 +256,17 @@ static void ui_mods_finish()
     } else ui_post_json(job.list_rc == -1
         ? L"{\"kind\":\"mods\",\"data\":null,\"error\":\"The game did not answer in time. The list is read while the editor is open.\"}"
         : L"{\"kind\":\"mods\",\"data\":null,\"error\":\"Snapmap+ could not read your mods. Press Refresh; if it stays, use Send feedback.\"}");
+    bool had_list = job.list_rc == 1;
     job.run_doc.clear();
     job.list_doc.clear();
     InterlockedExchange(&g_mods_phase, 0);
     g_mods_phase_posted = 0;
     InterlockedExchange(&g_mods_done, 0);
     InterlockedExchange(&g_mods_busy, 0);
+    if (g_mods_list_pending) {
+        g_mods_list_pending = false;
+        if (!had_list) ui_mods_begin(0, false, std::string());
+    }
 }
 
 static void ui_mods_progress_tick()

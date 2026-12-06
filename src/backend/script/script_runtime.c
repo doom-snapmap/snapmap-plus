@@ -1351,12 +1351,14 @@ typedef struct shs_hook_req {
     int handled;
 } shs_hook_req;
 
+static __declspec(thread) int t_hook_depth;
+
 static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
 {
     shs_mod *m = shs_mod_of(L);
     int base = lua_gettop(L);
-    int t_bucket, t_fns, t_order;
-    lua_Integer i, n, write_i = 0;
+    int t_bucket, t_fns, t_order, t_snap;
+    lua_Integer i, n, nsnap = 0;
 
     if (lua_getfield(L, LUA_REGISTRYINDEX, SHS_REG_HOOKS) != LUA_TTABLE) { lua_settop(L, base); return; }
     if (lua_rawgeti(L, -1, rq->kind + 1) != LUA_TTABLE) { lua_settop(L, base); return; }
@@ -1364,16 +1366,26 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
     lua_getfield(L, t_bucket, "fns"); t_fns = lua_gettop(L);
     lua_getfield(L, t_bucket, "order"); t_order = lua_gettop(L);
     n = (lua_Integer)lua_rawlen(L, t_order);
+    if (n <= 0) { lua_settop(L, base); return; }
 
+    /* Snapshot keys before entering Lua so callbacks that register/unhook or trigger nested
+     * dispatches never see duplicate slots or leave newly appended keys behind a nil hole. */
+    lua_createtable(L, (int)n, 0);
+    t_snap = lua_gettop(L);
     for (i = 1; i <= n; i++) {
+        lua_rawgeti(L, t_order, i);
+        lua_rawseti(L, t_snap, ++nsnap);
+    }
+
+    for (i = 1; i <= nsnap; i++) {
         shs_entity_ud *ent_key;
         int key_idx, fn_idx, is_ent = 0, nargs = 0, call_base, nret;
-        lua_rawgeti(L, t_order, i);
+        lua_rawgeti(L, t_snap, i);
         key_idx = lua_gettop(L);
         lua_pushvalue(L, key_idx);
         if (lua_rawget(L, t_fns) != LUA_TFUNCTION) {
             lua_pop(L, 2);
-            continue; /* unhooked: compact out */
+            continue;
         }
         fn_idx = lua_gettop(L);
         ent_key = (shs_entity_ud *)luaL_testudata(L, key_idx, SHS_MT_ENTITY);
@@ -1392,12 +1404,6 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
             }
             is_ent = 1;
         }
-        /* Keep live key in compacted order */
-        write_i++;
-        if (write_i != i) {
-            lua_pushvalue(L, key_idx);
-            lua_rawseti(L, t_order, write_i);
-        }
         call_base = lua_gettop(L);
         lua_pushvalue(L, fn_idx);
         if (is_ent) lua_pushvalue(L, key_idx);
@@ -1410,22 +1416,31 @@ static void dispatch_hooks_on_state(lua_State *L, shs_hook_req *rq)
         if (rq->compose != SH_API_COMPOSE_NOTIFY && rq->consume_result &&
             sh_script_hook_compose_stops(rq->compose, rq->consume_result(L, call_base + 1, nret, rq->ctx))) {
             rq->handled = 1;
-            /* Preserve remaining unvisited keys before breaking */
-            for (i = i + 1; i <= n; i++) {
-                write_i++;
-                if (write_i != i) {
-                    lua_rawgeti(L, t_order, i);
-                    lua_rawseti(L, t_order, write_i);
-                }
-            }
             break;
         }
         lua_settop(L, key_idx - 1);
     }
-    /* Clear any compacted tail slots */
-    for (i = write_i + 1; i <= n; i++) {
-        lua_pushnil(L);
-        lua_rawseti(L, t_order, i);
+
+    /* Compact dead entries across the full current t_order only on the outermost dispatch. */
+    if (t_hook_depth <= 1) {
+        lua_Integer cur_n = (lua_Integer)lua_rawlen(L, t_order);
+        lua_Integer write_i = 0;
+        for (i = 1; i <= cur_n; i++) {
+            lua_rawgeti(L, t_order, i);
+            lua_pushvalue(L, -1);
+            if (lua_rawget(L, t_fns) == LUA_TFUNCTION) {
+                lua_pop(L, 1); /* pop fn, keep key */
+                write_i++;
+                if (write_i != i) lua_rawseti(L, t_order, write_i);
+                else lua_pop(L, 1);
+            } else {
+                lua_pop(L, 2);
+            }
+        }
+        for (i = write_i + 1; i <= cur_n; i++) {
+            lua_pushnil(L);
+            lua_rawseti(L, t_order, i);
+        }
     }
     lua_settop(L, base);
 }
@@ -1436,8 +1451,6 @@ static int hook_dispatch_job(lua_State *L)
     dispatch_hooks_on_state(L, rq);
     return 0;
 }
-
-static __declspec(thread) int t_hook_depth;
 
 int sh_script_hook_compose_stops(int compose, int answered)
 {

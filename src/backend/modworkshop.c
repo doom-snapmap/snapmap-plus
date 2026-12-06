@@ -784,8 +784,13 @@ int sh_ws_unsubscribe(const char *id)
     if (!sh_ws_id_valid(id)) return -1;
     r = ws_edit(ws_subscribe_edit, &c);
     if (r > 0) {
-        ws_prune(id, NULL, 0);
-        if (g_rescan) (void)g_rescan();
+        /* Rescan before pruning so live g_index never points at a deleted folder; off-main calls defer
+         * pruning to sh_ws_poll at the next safe menu point. */
+        if (!g_rescan || g_rescan() >= 0) ws_prune(id, NULL, 0);
+        else {
+            InterlockedExchange(&g_sync_rescan, 1);
+            InterlockedExchange(&g_sync_done, 1);
+        }
     }
     return r;
 }
@@ -1383,12 +1388,15 @@ static int ws_sync_account(const modnet_io *io, sh_ws_sync_stats *st)
         sub->subscribed = on;
         sub->changed_at = at;
         if (!on) {
-            if (sub->active.seq) InterlockedExchange(&g_sync_rescan, 1);
-            memset(&sub->active, 0, sizeof sub->active);
+            /* Keep sub->active intact until sh_ws_poll reaches a safe menu point (matching takedown handling),
+             * so background account sync never drops an active Workshop release mid-Play or mid-Editor. */
+            if (sub->active.seq) {
+                sub->turn_off = 1;
+                InterlockedExchange(&g_sync_rescan, 1);
+            }
             memset(&sub->staged, 0, sizeof sub->staged);
             memset(&sub->previous, 0, sizeof sub->previous);
             sub->breaking = 0;
-            sub->turn_off = 0;
             sub->paused_seq = 0;
         }
         changed++;
@@ -1836,8 +1844,8 @@ static int ws_poll_edit(sh_ws_list *l, void *context)
         sh_ws_sub *s = &l->subs[i];
         char *dir;
         int built;
-        if (!s->subscribed) continue;
         if (!*editor && ws_turn_off(s)) { changed++; continue; }
+        if (!s->subscribed) continue;
         if (!s->staged.seq) continue;
         built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
         free(dir);
@@ -1887,8 +1895,8 @@ int sh_ws_poll(void)
         if (need_rescan) {
             sh_ws_list l;
             size_t i;
-            if (sh_ws_read(&l) >= 0) { for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]); sh_ws_list_free(&l); }
             if (g_rescan) (void)g_rescan();
+            if (sh_ws_read(&l) >= 0) { for (i = 0; i < l.count; i++) ws_prune_sub(&l.subs[i]); sh_ws_list_free(&l); }
         }
     }
     return r < 0 ? 0 : r;
@@ -1948,12 +1956,13 @@ int sh_ws_roll_back(const char *id, char **why) { return ws_choice(id, WS_ROLLBA
 
 int sh_ws_keep_open_map(const char *id, char **why)
 {
-    sh_modmanifest_list rows;
+    sh_modmanifest_list rows, pinned;
     sh_modpin_row_result res;
     size_t i;
     int rc = 0;
     if (why) *why = NULL;
     memset(&rows, 0, sizeof rows);
+    memset(&pinned, 0, sizeof pinned);
     memset(&res, 0, sizeof res);
     if (!sh_ws_id_valid(id)) return -1;
     sh_modmanifest_current(&rows);
@@ -1971,13 +1980,15 @@ int sh_ws_keep_open_map(const char *id, char **why)
         }
         free(res.why);
         res.why = NULL;
-        if (sh_modmanifest_current_replace_local(id, row) <= 0) {
+        if (sh_modmanifest_current_replace_local(id, row) <= 0 || !sh_modmanifest_list_add(&pinned, row)) {
             if (why) *why = sh_text("out of memory");
             rc = -1;
             break;
         }
         rc = 1;
     }
+    if (rc > 0 && pinned.count) sh_modmanifest_content_for(NULL, 0, &pinned);
+    sh_modmanifest_list_free(&pinned);
     sh_modmanifest_list_free(&rows);
     return rc;
 }

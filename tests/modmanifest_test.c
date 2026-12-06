@@ -36,8 +36,9 @@ void backend_log(const char *line)
     if (!strncmp(line, "MODS:", 5)) g_mods_lines++;
 }
 
-/* The serving index holds bundles (the save closure runs). */
-int sh_modserve_active(void) { return 1; }
+/* The serving index holds bundles (the save closure runs) unless a test flips it to 0. */
+static int g_modserve_active = 1;
+int sh_modserve_active(void) { return g_modserve_active; }
 
 static int g_activate_calls;
 static int g_restart_on_activation;
@@ -1919,6 +1920,34 @@ static void map_rules(void)
     sh_modmanifest_reset();
 }
 
+static void save_keeps_unserved_when_nothing_served(void)
+{
+    static const char ENGINE_MAP[] =
+        "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/alexpink/door\"}}]}";
+    sh_modmanifest_row r;
+    sh_modmanifest_list back;
+    size_t out_len = 0;
+    char *saved;
+    sh_modmanifest_reset();
+    memset(&r, 0, sizeof r);
+    memset(&back, 0, sizeof back);
+    strcpy_s(r.salt, sizeof r.salt, "alexpink");
+    strcpy_s(r.build, sizeof r.build, SH_MODMANIFEST_LOCAL_BUILD);
+    CHECK(sh_modmanifest_row_set_name(&r, "Alex Pink") &&
+          sh_modmanifest_row_add_name(&r, "mods/alexpink/door") &&
+          sh_modmanifest_current_add_row(&r) == 1);
+    g_modserve_active = 0;
+    saved = sh_modmanifest_on_save(ENGINE_MAP, sizeof ENGINE_MAP - 1, &out_len);
+    g_modserve_active = 1;
+    /* Saving while no bundle is served must preserve the unserved current row instead of writing a vanilla map. */
+    CHECK(saved != NULL && sh_modmanifest_read(saved, out_len, &back, NULL) == 1 &&
+          back.count == 1 && !strcmp(back.rows[0].salt, "alexpink"));
+    if (saved) HeapFree(GetProcessHeap(), 0, saved);
+    sh_modmanifest_list_free(&back);
+    sh_modmanifest_row_free(&r);
+    sh_modmanifest_reset();
+}
+
 int main(void)
 {
     sound_scope();
@@ -1945,6 +1974,7 @@ int main(void)
     attached_pin_keeps_one_row();
     version_rule();
     map_rules();
+    save_keeps_unserved_when_nothing_served();
     printf("\n%s -- %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

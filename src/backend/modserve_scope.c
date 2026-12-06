@@ -787,7 +787,7 @@ static int ms_registry_grown(ms_index *x)
                     _stricmp(e->pname, spawn)) continue;
                 f->placeable_encounter = 1;
                 f->encounter_need = (e->served ? q : e->alt_of) + 1;
-                if (b->place || !e->served || !f->served) break;
+                if (b->place || (!e->served && e->alt_of < 0) || (!f->served && f->alt_of < 0)) break;
                 for (d = 0; d < n && !held; ++d) held = !_stricmp(names[d], e->pname);
                 if (held) break;
                 if (!ms_grow((void **)&names, &cap, n + 1, sizeof(char *))) { free(names); return 0; }
@@ -838,7 +838,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             char sedef_ent[512] = "", disp[256] = "", desc[256] = "";
             char ent_static[512] = "", ent_pinata[512] = "", prop_name[512] = "", wep_name[512] = "";
             int d, held = 0;
-            if (!sf->served || sf->edit || sf->is_shadow || !ms_is_type(sf->ptype, "snapEditorEntityDef")) continue;
+            if ((!sf->served && sf->alt_of < 0) || sf->edit || sf->is_shadow || !ms_is_type(sf->ptype, "snapEditorEntityDef")) continue;
             if (!(st = ms_reg_text(sf, &slen))) continue;
             if (!sh_modregistry_decl_string(st, slen, "entityDef", sedef_ent, sizeof sedef_ent) || !sedef_ent[0]) {
                 HeapFree(GetProcessHeap(), 0, st);
@@ -874,7 +874,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             if (!wep_name[0]) continue;
 
             wf = ms_bundle_find_decl(x, b, "weapon", wep_name);
-            if (!wf || !wf->served) continue;
+            if (!wf || (!wf->served && wf->alt_of < 0)) continue;
             for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wf->pname);
             if (held) continue;
 
@@ -1232,11 +1232,11 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 char *t;
                 if (want_decls && ms_is_type(f->ptype, "snapAiScore")) kind = SH_MR_DECL_SCORE;
                 else if (want_decls && ms_is_type(f->ptype, "snapAiEncounter")) kind = SH_MR_DECL_ENCOUNTER;
-                else if (b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                else if (b->has_weapon_decls && (f->served || f->alt_of >= 0) && !f->edit && !f->is_shadow &&
                          ms_is_type(f->ptype, "weapon")) kind = SH_MR_DECL_WEAPON;
-                else if (b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                else if (b->has_weapon_decls && (f->served || f->alt_of >= 0) && !f->edit && !f->is_shadow &&
                          ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity")) kind = SH_MR_DECL_WEAPON_INSP;
-                else if (declared && b->has_weapon_decls && f->served && !f->edit && !f->is_shadow &&
+                else if (declared && b->has_weapon_decls && (f->served || f->alt_of >= 0) && !f->edit && !f->is_shadow &&
                          ms_is_type(f->ptype, "ammo")) kind = SH_MR_DECL_AMMO;
                 if (kind < 0) continue;
                 t = ms_reg_text(f, &len);

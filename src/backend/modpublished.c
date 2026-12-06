@@ -749,7 +749,7 @@ static int pub_current_is(const sh_modmanifest_list *rows)
     sh_modmanifest_list now;
     int same;
     memset(&now, 0, sizeof now);
-    if (!sh_modmanifest_current(&now)) { sh_modmanifest_list_free(&now); return 0; }
+    (void)sh_modmanifest_current(&now);
     same = now.count == rows->count;
     for (size_t i = 0; same && i < rows->count; i++)
         same = !strcmp(now.rows[i].salt, rows->rows[i].salt) && !_stricmp(now.rows[i].build, rows->rows[i].build);
@@ -812,8 +812,9 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
     if (hook == SH_MODPUB_CACHE_LOBBY) {
         pub_seen *seen = pub_seen_find(id, revision);
         /* A warm answer no gate of this process saw, or a seen map whose rows are not the ones last listed and
-         * activated: the cold read runs instead, and its CacheReady gate checks and activates the mods. */
-        if (!seen || (seen->rows.count && !pub_current_is(&seen->rows))) {
+         * activated (including switching from a modded map back to a cached vanilla map): the cold read runs
+         * instead, and its CacheReady gate checks and activates the mods. */
+        if (!seen || !pub_current_is(&seen->rows)) {
             if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
                 pub_logf("MODS: lobby map '%s' revision '%s' is cached; %s, so it is read again and gated", pub_s(id),
                          pub_s(revision), seen ? "the mods last activated are another map's" : "this session never saw its manifest");
@@ -1407,6 +1408,8 @@ static void pub_resume(size_t installed)
                  "the resume did not reach the original");
         return;
     }
+    if (h->hook == SH_MODPUB_CACHE_READY && g_ops.scope_play)
+        g_ops.scope_play(g_ops.context, "lobby join");
     pub_logf("MODS: the held %s of '%s' resumed with %u mod(s) installed", pub_hook_name(h->hook),
              h->id && h->id[0] ? h->id : "local map", (unsigned)installed);
     {
@@ -2325,8 +2328,8 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
         __try { sh_modmanifest_prepare_load(r->text, r->length); }
         __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: the held launch's manifest step faulted"); }
     }
-    if (r && (r->hook == SH_MODPUB_LOBBY_LAUNCH || r->hook == SH_MODPUB_LOCAL_OFFLINE))
-        eng_scope_play(r->hook == SH_MODPUB_LOBBY_LAUNCH ? "published launch" : "My Maps play");
+    if (r && r->hook == SH_MODPUB_LOBBY_LAUNCH)
+        eng_scope_play("published launch");
     if (!r || !sh_process_heap_enter(&g_eng.heap, &scope)) return 0;
     __try {
         if (r->hook == SH_MODPUB_CACHE_LOBBY) {
@@ -2338,9 +2341,11 @@ static int eng_resume(void *c, const sh_modpub_resume *r)
             g_eng.map_ctor(map); constructed = 1;
             if (g_eng.parse(r->text, map)) {
                 ran = 1;
-                if (r->hook == SH_MODPUB_LOCAL_OFFLINE)
+                if (r->hook == SH_MODPUB_LOCAL_OFFLINE) {
+                    /* Call eng_scope_play after g_eng.parse so AT_LOAD does not clear the Play views. */
+                    eng_scope_play("My Maps play");
                     ((eng_local_fn)g_eng.original[ENG_LOCAL])(r->owner, r->extra, map);
-                else if (r->hook == SH_MODPUB_FEED_PLAY) {
+                } else if (r->hook == SH_MODPUB_FEED_PLAY) {
                     /* The feed completion reads only the action int at
                      * request+8 and frees it with the engine's sized delete,
                      * so it gets a new one from the engine's operator new. */

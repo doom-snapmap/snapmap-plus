@@ -2665,19 +2665,76 @@ static int mu_file_result(int action, int ok, const char *msg, mu_buf *extra, in
 static sh_modui_workshop_fn g_ws_ui;
 void sh_modui_set_workshop(sh_modui_workshop_fn fn) { g_ws_ui = fn; }
 
+/* Pin any unpinned rule roots on a pinned row of `salt` in g_current (after mu_map_add or
+ * mu_map_rule turns a rule on for a pinned row) so the new composition hash carries the rule unit. */
+static int mu_pin_current_rule(const char *salt)
+{
+#ifdef SH_MODUI_PURE
+    (void)salt;
+    return 0;
+#else
+    sh_modmanifest_list cur;
+    size_t i;
+    int r = 0;
+    memset(&cur, 0, sizeof cur);
+    (void)sh_modmanifest_current(&cur);
+    for (i = 0; i < cur.count; i++) {
+        sh_modmanifest_row *row = &cur.rows[i];
+        sh_modpin_row_result res;
+        int st;
+        if (!row->pinned || strcmp(row->salt, salt)) continue;
+        memset(&res, 0, sizeof res);
+        st = sh_modpin_row(row, NULL, 0, NULL, &res);
+        free(res.why);
+        if (st != SH_MODPIN_PINNED) { r = -1; break; }
+        r = sh_modmanifest_current_replace_pinned(salt, row) > 0 ? 1 : -1;
+        break;
+    }
+    sh_modmanifest_list_free(&cur);
+    return r;
+#endif
+}
+
 static int mu_workshop(int action, const char *arg)
 {
     int kind = action == SH_MODS_ACT_WORKSHOP_READ ? 1 : action == SH_MODS_ACT_WORKSHOP_MAP ? 2 : 0;
-    char *message = NULL, *members = NULL;
+    char *message = NULL, *members = NULL, cause[300];
     int changed = 0, ok;
     mu_buf extra;
     if (!g_ws_ui) return mu_simple_result(action, 0, "The Workshop is not available in this game.");
+    if (action != SH_MODS_ACT_WORKSHOP_READ && mu_busy(cause, sizeof cause)) {
+        char *msg = sh_textf("Not now: %s.", cause);
+        ok = mu_simple_result(action, 0, msg ? msg : "Not now.");
+        free(msg);
+        return ok;
+    }
+    if (action == SH_MODS_ACT_WORKSHOP_MAP) {
+        /* Sync any entities placed since the last save into g_current before pinning the open map's row. */
+        mu_model m;
+        mu_map mp;
+        mu_record rec;
+        size_t i;
+        if (mu_model_build(&m)) {
+            mu_record_load(&m, &rec);
+            mu_map_build(&mp, &m, &rec);
+            for (i = 0; i < mp.rows.count; i++)
+                if (!mp.rows.rows[i].pinned) (void)sh_modmanifest_current_add_row(&mp.rows.rows[i]);
+            mu_map_free(&mp);
+            mu_record_free(&rec);
+        }
+        mu_model_free(&m);
+    }
     ok = g_ws_ui(kind, arg ? arg : "", &message, &members, &changed);
     if (ok < 0) { free(message); free(members); return -1; }
     memset(&extra, 0, sizeof extra);
     if (members) mu_puts(&extra, members);
     free(members);
-    if (changed) sh_modscope_note_changed();
+    if (action == SH_MODS_ACT_WORKSHOP_MAP && ok == 1 && changed) {
+        (void)sh_modscope_apply_current("workshop keep");
+        sh_modscope_note_changed();
+        mu_mark_modified("Keep Workshop Release");
+        changed = 0;   /* applied on main thread directly; no deferred apply pass needed */
+    } else if (changed) sh_modscope_note_changed();
     ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
     free(message);
     return ok;
@@ -4056,13 +4113,14 @@ static int mu_map_add(const char *key, const mu_out *o)
         row.choices = NULL;
         for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(&m, mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
         r = sh_modmanifest_current_use_map(&row);
+        if (r > 0 && row.pinned && mu_pin_current_rule(row.salt) < 0) r = -1;
         if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
         else if (r == 0) {
             ok = 1;
             mu_msg(&msg, "%s is already used by the whole of %s.", title, where);
         } else {
             ok = 1;
-            (void)sh_modscope_now_declared("map add");
+            (void)(row.pinned ? sh_modscope_apply_current("map add") : sh_modscope_now_declared("map add"));
             sh_modscope_note_changed();
             mu_mark_modified("Add Mod To Map");
             mu_log("map add %s: %s (%.16s) the whole of %s uses it now%s", key, row.salt, row.build,
@@ -4145,13 +4203,15 @@ static int mu_map_rule(const char *key, const char *root, int on, const mu_out *
         row.rules = NULL;
         row.rule_count = 0;
         r = sh_modmanifest_current_set_rule(&row, root, on);
+        if (r > 0 && on && row.pinned && mu_pin_current_rule(row.salt) < 0) r = -1;
         if (r < 0) mu_msg(&msg, "%s could not be changed in %s; press Refresh and try again.", title, where);
         else if (r == 0) {
             ok = 1;
             mu_msg(&msg, on ? "%s: %s is already on in %s." : "%s: %s is already off in %s.", title, rule ? rule : root, where);
         } else {
             ok = 1;
-            (void)sh_modscope_now_declared(on ? "map rule on" : "map rule off");
+            (void)(row.pinned ? sh_modscope_apply_current(on ? "map rule on" : "map rule off")
+                              : sh_modscope_now_declared(on ? "map rule on" : "map rule off"));
             sh_modscope_note_changed();
             mu_mark_modified(on ? "Turn On Map Rule" : "Turn Off Map Rule");
             mu_log("map rule %s %s %s: %s (%.16s) in %s", on ? "on" : "off", key, root, row.salt, row.build, where);

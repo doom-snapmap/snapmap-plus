@@ -9,6 +9,7 @@
 
 #include "prefab_mods.h"
 #include "modmanifest.h"
+#include "modunit.h"
 #include "modpublished.h"
 #include "modexport.h"
 #include "modcache.h"
@@ -140,6 +141,90 @@ static void pm_sort(sh_modmanifest_list *list)
             qsort(list->rows[i].names, list->rows[i].name_count, sizeof(char *), pm_cstr_cmp);
 }
 
+/* 1 when `root` names a placed object or asset (not a map rule or support unit). */
+static int pm_root_places(const char *root)
+{
+    return root && root[0] && !sh_unit_root_is_rule(root) && strcmp(root, SH_UNIT_ROOT_SUPPORT);
+}
+
+/* 1 when a placed name `name` matches a pinned unit root `root` of `salt` (either directly or after
+ * stripping a "mods/<salt>/" prefix). */
+static int pm_name_matches_root(const char *name, const char *salt, const char *root)
+{
+    const char *n = name, *r = root;
+    size_t sl;
+    if (!n || !r || !n[0] || !r[0]) return 0;
+    if (!_stricmp(n, r)) return 1;
+    if (!salt || !salt[0]) return 0;
+    sl = strlen(salt);
+    if (!_strnicmp(n, "mods/", 5) && !_strnicmp(n + 5, salt, sl) && n[5 + sl] == '/') n += 6 + sl;
+    if (!_strnicmp(r, "mods/", 5) && !_strnicmp(r + 5, salt, sl) && r[5 + sl] == '/') r += 6 + sl;
+    return !_stricmp(n, r);
+}
+
+/* 1 when `row` carries placed root `root` (in `roots[]` when pinned, or `names[]` when local). */
+static int pm_row_carries_root(const sh_modmanifest_row *row, const char *root)
+{
+    size_t k;
+    if (!row || !root || !root[0]) return 0;
+    if (row->pinned) {
+        for (k = 0; k < row->unit_count; k++)
+            if (pm_root_places(row->roots[k]) && pm_name_matches_root(root, row->salt, row->roots[k])) return 1;
+        return 0;
+    }
+    for (k = 0; k < row->name_count; k++)
+        if (row->names[k] && pm_name_matches_root(root, row->salt, row->names[k])) return 1;
+    return 0;
+}
+
+/* Preserve pinned units when a prefab is saved from a map whose current rows carry pinned content
+ * (mirroring mm_save_pins in modmanifest.c, sliced to the roots the prefab actually uses). */
+static int pm_preserve_pins(sh_modmanifest_list *list)
+{
+    sh_modmanifest_list cur;
+    size_t i, k, u, m;
+    int ok = 1;
+    memset(&cur, 0, sizeof cur);
+    (void)sh_modmanifest_current(&cur);
+    for (i = 0; ok && i < list->count; i++) {
+        sh_modmanifest_row *r = &list->rows[i];
+        for (k = 0; k < cur.count; k++) {
+            const sh_modmanifest_row *c = &cur.rows[k];
+            const char **roots = NULL, **units = NULL;
+            size_t n = 0, matched_placed = 0;
+            if (!c->pinned || strcmp(c->salt, r->salt) || strcmp(c->build, r->build)) continue;
+            roots = c->unit_count ? (const char **)calloc(c->unit_count, sizeof *roots) : NULL;
+            units = c->unit_count ? (const char **)calloc(c->unit_count, sizeof *units) : NULL;
+            if (c->unit_count && (!roots || !units)) { free((void *)roots); free((void *)units); ok = 0; break; }
+            for (u = 0; u < c->unit_count; u++) {
+                int take = !strcmp(c->roots[u], SH_UNIT_ROOT_SUPPORT);
+                if (!take && pm_root_places(c->roots[u])) {
+                    for (m = 0; m < r->name_count && !take; m++)
+                        take = pm_name_matches_root(r->names[m], c->salt, c->roots[u]);
+                    if (take) matched_placed++;
+                }
+                if (take) { roots[n] = c->roots[u]; units[n++] = c->units[u]; }
+            }
+            /* Fallback: if placed names used an alias root not spelling the exact unit key, keep all
+             * non-rule units of the open map's pinned row so no required asset is ever dropped. */
+            if (!matched_placed && c->unit_count) {
+                n = 0;
+                for (u = 0; u < c->unit_count; u++)
+                    if (!sh_unit_root_is_rule(c->roots[u])) { roots[n] = c->roots[u]; units[n++] = c->units[u]; }
+            }
+            if (n && !sh_modmanifest_row_pin(r, roots, units, n)) ok = 0;
+            free((void *)roots);
+            free((void *)units);
+            if (ok && !sh_modmanifest_row_name(r)[0] && c->name) ok = sh_modmanifest_row_set_name(r, c->name);
+            if (ok && c->modules && !r->modules) ok = (r->modules = sh_text(c->modules)) != NULL;
+            if (ok && !r->size && c->size) r->size = c->size;
+            break;
+        }
+    }
+    sh_modmanifest_list_free(&cur);
+    return ok;
+}
+
 int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *out)
 {
     char **names = NULL, *engine;
@@ -158,7 +243,7 @@ int sh_prefab_mods_closure(const char *text, size_t len, sh_modmanifest_list *ou
     if (failed) return -1;
     if (count) modserve_roots_for_names_visit((const char *const *)names, count, pm_visit, &c);
     sh_modmanifest_names_free(names, count);
-    if (c.failed) { sh_modmanifest_list_free(&c.list); return -1; }
+    if (c.failed || !pm_preserve_pins(&c.list)) { sh_modmanifest_list_free(&c.list); return -1; }
     pm_names(&c.list);
     pm_sort(&c.list);
     *out = c.list;
@@ -255,9 +340,15 @@ int sh_prefab_mods_row_provides(const sh_modmanifest_list *rows, const char *nam
 {
     size_t i, k;
     if (!rows || !name || !name[0]) return 0;
-    for (i = 0; i < rows->count; i++)
-        for (k = 0; k < rows->rows[i].name_count; k++)
-            if (rows->rows[i].names[k] && !_stricmp(rows->rows[i].names[k], name)) return 1;
+    for (i = 0; i < rows->count; i++) {
+        const sh_modmanifest_row *row = &rows->rows[i];
+        for (k = 0; k < row->name_count; k++)
+            if (row->names[k] && !_stricmp(row->names[k], name)) return 1;
+        if (row->pinned) {
+            for (k = 0; k < row->unit_count; k++)
+                if (pm_root_places(row->roots[k]) && pm_name_matches_root(name, row->salt, row->roots[k])) return 1;
+        }
+    }
     return 0;
 }
 
@@ -940,15 +1031,31 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
     (void)sh_modmanifest_current(&cur);
     for (i = 0; i < pinned->count && r > 0; i++) {
         const sh_modmanifest_row *p = &pinned->rows[i];
-        int other = 0, same = 0;
+        int other = 0, same = 0, cur_pinned = 0;
+        size_t other_idx = 0;
         for (c = 0; c < cur.count; c++) {
             if (strcmp(cur.rows[c].salt, p->salt)) continue;
-            if (!strcmp(cur.rows[c].build, p->build)) same = 1; else other = 1;
+            if (!strcmp(cur.rows[c].build, p->build)) same = 1;
+            else { other = 1; other_idx = c; cur_pinned = cur.rows[c].pinned; }
         }
         if (other && !same) {
-            /* one version per map: the installed version takes the prefab's objects when it has them all */
+            /* one version per map: the map's version takes the prefab's objects only when it carries them all */
             int carries = 1;
-            for (k = 0; k < p->name_count && carries; k++) carries = sh_modserve_root_carries(p->salt, p->names[k]) == 1;
+            size_t checked = 0;
+            for (k = 0; k < p->name_count && carries; k++) {
+                checked++;
+                carries = cur_pinned ? pm_row_carries_root(&cur.rows[other_idx], p->names[k])
+                                     : sh_modserve_root_carries(p->salt, p->names[k]) == 1;
+            }
+            if (p->pinned) {
+                for (k = 0; k < p->unit_count && carries; k++) {
+                    if (!pm_root_places(p->roots[k])) continue;
+                    checked++;
+                    carries = cur_pinned ? pm_row_carries_root(&cur.rows[other_idx], p->roots[k])
+                                         : sh_modserve_root_carries(p->salt, p->roots[k]) == 1;
+                }
+            }
+            if (!checked && cur_pinned) carries = 0;
             if (carries) { pm_logf("PREFABS: %s: the map's own version serves the prefab's objects", sh_prefab_mods_label(p)); continue; }
             pm_msg(cause, "this map uses another version of %s than the one the prefab carries", sh_prefab_mods_label(p));
             r = -1;
@@ -964,6 +1071,19 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
                 cap = next;
             }
             names[n++] = p->names[k];
+        }
+        if (p->pinned && r > 0) {
+            for (k = 0; k < p->unit_count; k++) {
+                if (!pm_root_places(p->roots[k])) continue;
+                if (n == cap) {
+                    size_t next = cap ? cap * 2 : 16;
+                    char **g = (char **)realloc(names, next * sizeof *g);
+                    if (!g) { r = -1; break; }
+                    names = g;
+                    cap = next;
+                }
+                names[n++] = p->roots[k];
+            }
         }
     }
     if (r > 0 && use.count) {

@@ -479,6 +479,25 @@ static void mpn_result(sh_modpin_row_result *out, const sh_modmanifest_row *row,
     out->why = why ? sh_text(why) : NULL;
 }
 
+static int mpn_row_has_unit_root(const sh_modmanifest_row *row, const char *root)
+{
+    size_t i;
+    if (!row || !root) return 0;
+    for (i = 0; i < row->unit_count; i++)
+        if (row->roots[i] && !strcmp(row->roots[i], root)) return 1;
+    return 0;
+}
+
+static int mpn_pinned_needs_rules(const sh_modmanifest_row *row)
+{
+    size_t i;
+    if (!row || !row->pinned) return 0;
+    if (row->uses_map && !mpn_row_has_unit_root(row, SH_UNIT_ROOT_MAP)) return 1;
+    for (i = 0; i < row->rule_count; i++)
+        if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) return 1;
+    return 0;
+}
+
 /* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's support unit,
  * which a row carries when it holds anything, then the unit of each map rule the row turns on (the default "map"
  * and "rule/<id>"). A root no file of the build has is frozen as unavailable. A root whose unit does not prove is
@@ -490,13 +509,14 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     sh_unit *units = NULL;
     const char **roots = NULL, **hashes = NULL, **all = NULL;
     char *folder = NULL, *why = NULL, *display = NULL;
-    size_t n = 0, cap = 0, i;
-    int state = -1;
+    size_t n = 0, cap = 0, i, keep = 0;
+    int state = -1, append_rules = 0;
     if (!row) return -1;
-    if (row->pinned || !_stricmp(row->salt, SH_MODMANIFEST_PRODUCT)) {
+    if (!_stricmp(row->salt, SH_MODMANIFEST_PRODUCT) || (row->pinned && !mpn_pinned_needs_rules(row))) {
         mpn_result(out, row, SH_MODPIN_PINNED, row->unit_count, row->size, NULL);
         return SH_MODPIN_PINNED;
     }
+    append_rules = row->pinned != 0;
     memset(&b, 0, sizeof b);
     folder = mpn_folder(row);
     if (!folder || !sh_mb_load_folder(folder, &b) || !b.validated || _stricmp(b.id, row->salt)) {
@@ -507,13 +527,23 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         free(reason);
         sh_mb_free(&b);
         free(folder);
-        if (publish && !sh_modmanifest_freeze_local(row)) return -1;
+        if (publish && !append_rules && !sh_modmanifest_freeze_local(row)) return -1;
         return SH_MODPIN_ABSENT;
     }
-    all = mpn_row_roots(row, &cap);
+    if (append_rules) {
+        all = (const char **)calloc(row->rule_count + 2, sizeof *all);
+        if (all) {
+            if (row->uses_map && !mpn_row_has_unit_root(row, SH_UNIT_ROOT_MAP)) all[cap++] = SH_UNIT_ROOT_MAP;
+            for (i = 0; i < row->rule_count; i++)
+                if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) all[cap++] = row->rules[i];
+        }
+        keep = row->unit_count;
+    } else {
+        all = mpn_row_roots(row, &cap);
+    }
     units = (sh_unit *)calloc(cap + 1, sizeof *units);
-    roots = (const char **)calloc(cap + 1, sizeof *roots);
-    hashes = (const char **)calloc(cap + 1, sizeof *hashes);
+    roots = (const char **)calloc(keep + cap + 1, sizeof *roots);
+    hashes = (const char **)calloc(keep + cap + 1, sizeof *hashes);
     if (!all || !units || !roots || !hashes) goto done;
     for (i = 0; i < cap; i++) {
         const char *name = all[i];
@@ -540,18 +570,23 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
         n++;
     }
+    for (i = 0; i < keep; i++) {
+        roots[i] = row->roots[i];
+        hashes[i] = row->units[i];
+    }
     for (i = 0; i < n; i++) {
         if (!mpn_store(&units[i], content_root)) goto done;
-        roots[i] = units[i].root;
-        hashes[i] = units[i].hash;
+        roots[keep + i] = units[i].root;
+        hashes[keep + i] = units[i].hash;
     }
     display = sh_text(sh_modmanifest_row_name(row)[0] ? sh_modmanifest_row_name(row) : (b.name ? b.name : ""));
-    if (!sh_modmanifest_row_pin(row, roots, hashes, n)) goto done;
+    if (!sh_modmanifest_row_pin(row, roots, hashes, keep + n)) goto done;
     if (display && display[0]) (void)sh_modmanifest_row_set_name(row, display);
-    row->size = mpn_bytes(units, n);
+    if (!append_rules) row->size = mpn_bytes(units, n);
+    else row->size += mpn_bytes(units, n);
     if (map_json && len) (void)sh_cache_row_record_modules(row, map_json, len, mpn_read, NULL);
     state = SH_MODPIN_PINNED;
-    mpn_result(out, row, state, n, row->size, NULL);
+    mpn_result(out, row, state, keep + n, row->size, NULL);
 done:
     if (state < 0 && out) mpn_result(out, row, SH_MODPIN_ABSENT, 0, 0, "the content cache could not be written");
     for (i = 0; units && i < cap; i++) sh_unit_free(&units[i]);
@@ -669,7 +704,8 @@ int sh_modpin_rows(sh_modmanifest_list *rows, const char *map_json, size_t len, 
     for (i = 0; i < rows->count; i++) {
         sh_modpin_row_result r;
         int s;
-        if (rows->rows[i].pinned || !_stricmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT)) continue;
+        if (!_stricmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT) ||
+            (rows->rows[i].pinned && !mpn_pinned_needs_rules(&rows->rows[i]))) continue;
         memset(&r, 0, sizeof r);
         s = sh_modpin_row(&rows->rows[i], map_json, len, content_root, &r);
         if (s < 0) {

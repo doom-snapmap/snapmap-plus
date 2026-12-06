@@ -1309,7 +1309,7 @@ static void ui_think_loop()
                 _snwprintf_s(m, _countof(m), _TRUNCATE, L"{\"kind\":\"saveResult\",\"result\":%d}", edits.save_result);
                 ui_post_json(m);
                 ui_send_list("save");
-                if (cmd.eid >= 0) ui_send_state(cmd.eid, false);
+                if (edits.save_result == 1 && cmd.eid >= 0) ui_send_state(cmd.eid, false);
                 break;
             }
             case UiCmdKind::DeleteEntities: {
@@ -1355,7 +1355,14 @@ static void ui_think_loop()
                 ui_logp("set-display-names: applied=%d failed=%d", edits.set_names_applied, edits.set_names_failed);
                 g_last_list_sig = 0;
                 ui_send_list("set-names");
-                if (g_displayed_eid >= 0) ui_send_state(g_displayed_eid, false);
+                if (g_displayed_eid >= 0) {
+                    for (int eid : cmd.eids) {
+                        if (eid == g_displayed_eid) {
+                            ui_send_state(g_displayed_eid, true);
+                            break;
+                        }
+                    }
+                }
                 break;
             }
             case UiCmdKind::CamSet: {

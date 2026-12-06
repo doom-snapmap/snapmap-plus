@@ -178,15 +178,29 @@ static void test_timeline_and_resolve_inherit()
     o3.eid = 8;
     q.push(std::move(o3));
 
+    /* Save readback (for_save = true) must never coalesce with browse opens before or after it. */
+    UiPendingCommand osave;
+    osave.kind = UiCmdKind::OpenTimeline;
+    osave.eid = 8;
+    osave.for_save = true;
+    q.push(std::move(osave));
+
+    UiPendingCommand o4;
+    o4.kind = UiCmdKind::OpenTimeline;
+    o4.eid = 9;
+    q.push(std::move(o4));
+
     std::deque<UiPendingCommand> out;
     q.drain(out);
-    assert(out.size() == 6);
+    assert(out.size() == 8);
     assert(out[0].kind == UiCmdKind::ResolveEntityInherit && out[0].eid == 11);
     assert(out[1].kind == UiCmdKind::ResolveEntityInherit && out[1].eid == 22);
     assert(out[2].kind == UiCmdKind::ResolveEntityInherit && out[2].eid == 33);
-    assert(out[3].kind == UiCmdKind::OpenTimeline && out[3].eid == 7);
+    assert(out[3].kind == UiCmdKind::OpenTimeline && out[3].eid == 7 && !out[3].for_save);
     assert(out[4].kind == UiCmdKind::SaveTimeline && out[4].eid == 7);
-    assert(out[5].kind == UiCmdKind::OpenTimeline && out[5].eid == 8);
+    assert(out[5].kind == UiCmdKind::OpenTimeline && out[5].eid == 8 && !out[5].for_save);
+    assert(out[6].kind == UiCmdKind::OpenTimeline && out[6].eid == 8 && out[6].for_save);
+    assert(out[7].kind == UiCmdKind::OpenTimeline && out[7].eid == 9 && !out[7].for_save);
 }
 
 static void test_concurrent_push_and_drain()

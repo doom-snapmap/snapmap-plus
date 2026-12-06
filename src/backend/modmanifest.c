@@ -828,7 +828,8 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
          * (none was made) is listed in "roots". */
         {
             size_t nr = 0;
-            int need_map = row->uses_map && !mm_places_nothing(row) && !mm_has_root(row, SH_UNIT_ROOT_MAP);
+            int need_map = row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
+                           (!mm_places_nothing(row) || row->rule_count > 0);
             for (i = 0; i < row->rule_count; i++) if (!mm_has_root(row, row->rules[i])) nr++;
             if (need_map || nr) {
                 size_t out = 0;
@@ -1367,7 +1368,12 @@ static void mm_set_current(sh_modmanifest_list *list)
 size_t sh_modmanifest_current(sh_modmanifest_list *out)
 {
     size_t i, n;
-    if (!out) return 0;
+    if (!out) {
+        AcquireSRWLockShared(&g_current_lock);
+        n = g_current.count;
+        ReleaseSRWLockShared(&g_current_lock);
+        return n;
+    }
     memset(out, 0, sizeof *out);
     AcquireSRWLockShared(&g_current_lock);
     for (i = 0; i < g_current.count; i++)
@@ -1676,6 +1682,30 @@ int sh_modmanifest_current_replace_local(const char *salt, const sh_modmanifest_
     AcquireSRWLockExclusive(&g_current_lock);
     for (i = 0; i < g_current.count; i++) {
         if (!g_current.rows[i].pinned && !strcmp(g_current.rows[i].salt, salt)) {
+            sh_modmanifest_row_free(&g_current.rows[i]);
+            g_current.rows[i] = copy.rows[0];
+            memset(&copy.rows[0], 0, sizeof copy.rows[0]);
+            copy.count = 0;
+            r = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_current_lock);
+    sh_modmanifest_list_free(&copy);
+    return r;
+}
+
+int sh_modmanifest_current_replace_pinned(const char *salt, const sh_modmanifest_row *pinned)
+{
+    size_t i;
+    int r = 0;
+    sh_modmanifest_list copy;
+    if (!salt || !mm_salt_ok(salt) || !pinned || !pinned->pinned || strcmp(pinned->salt, salt)) return -1;
+    memset(&copy, 0, sizeof copy);
+    if (!sh_modmanifest_list_add(&copy, pinned)) return -1;
+    AcquireSRWLockExclusive(&g_current_lock);
+    for (i = 0; i < g_current.count; i++) {
+        if (g_current.rows[i].pinned && !strcmp(g_current.rows[i].salt, salt)) {
             sh_modmanifest_row_free(&g_current.rows[i]);
             g_current.rows[i] = copy.rows[0];
             memset(&copy.rows[0], 0, sizeof copy.rows[0]);
@@ -2962,10 +2992,11 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
     stale = mm_carries_rows(json, length);
     state->stale = stale;
     /* No installed bundle serves anything, the map carries no rows and uses no
-     * mod map-wide, and nothing asks what it uses of the product: the save is
-     * the engine's own bytes, without walking the map. */
+     * mod map-wide, no current rows need preserving, and nothing asks what it uses of
+     * the product: the save is the engine's own bytes, without walking the map. */
     (void)sh_modmanifest_current_map_rows(&map_rows);
-    if (!stale && !map_rows.count && !sh_modserve_active() && !uses_fn && !g_uses_actors && !g_stock_unit) {
+    if (!stale && !map_rows.count && !sh_modserve_active() && !sh_modmanifest_current(NULL) &&
+        !uses_fn && !g_uses_actors && !g_stock_unit) {
         if (scope && g_scope_armed && g_scope_armed() > 0) scope(&ctx.list, NULL, 0, SH_MODSERVE_AT_SAVE);
         return;
     }
@@ -2983,7 +3014,7 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
      * units are made at publish (sh_modpublish_pin_save), never by a save. */
     if (mm_stock_refresh(&stock_now, (const char *const *)names, count, 1) > 0)
         ctx.list.uses |= SH_MODMANIFEST_USES_STOCK_CONTENT;
-    if (!stale && !map_rows.count && !sh_modserve_active() && !ctx.list.uses) {
+    if (!stale && !map_rows.count && !sh_modserve_active() && !sh_modmanifest_current(NULL) && !ctx.list.uses) {
         sh_modmanifest_list_free(&stock_now);
         sh_modmanifest_names_free(names, count);
         sh_modmanifest_list_free(&map_rows);

@@ -188,9 +188,11 @@ static void cmd_open_timeline(const std::wstring &json)
 {
     int eid = -1;
     if (sh_webview_json::get_int(json, L"eid", &eid) && eid >= 0) {
+        int for_save = 0;
         UiPendingCommand cmd;
         cmd.kind = UiCmdKind::OpenTimeline;
         cmd.eid = eid;
+        cmd.for_save = sh_webview_json::get_int(json, L"forSave", &for_save) && for_save != 0;
         g_cmd_queue.push(std::move(cmd));
     }
 }

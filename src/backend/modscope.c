@@ -677,6 +677,25 @@ int sh_modscope_now_declared(const char *phase)
     return changed;
 }
 
+/* After changing a pinned row in g_current (Workshop Keep or toggling a map rule on a pinned row):
+ * compose the updated composition, switch the active scope to g_current so placed-name attribution
+ * resolves to the new composition hash, then re-declare live rows and activate. */
+int sh_modscope_apply_current(const char *phase)
+{
+    sh_modmanifest_list cur;
+    int changed = 0;
+    if (!sh_modserve_scope_enabled()) return 0;
+    memset(&cur, 0, sizeof cur);
+    if (sh_modmanifest_current(&cur) > 0) {
+        sh_modmanifest_content_for(NULL, 0, &cur);
+        (void)ms_listing_set(&cur, NULL, 0, 1);
+    }
+    sh_modmanifest_list_free(&cur);
+    changed = ms_listing_live();
+    ms_scope_activate(phase);
+    return changed;
+}
+
 int sh_modscope_refresh(const char *why) { return sh_modscope_on_main() ? sh_modscope_now_declared(why) : -1; }
 
 void sh_modscope_prefab_finished(void)
