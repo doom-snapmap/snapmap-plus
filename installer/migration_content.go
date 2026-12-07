@@ -444,12 +444,7 @@ func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migrate
 			return err
 		}
 		if result.vanilla {
-			record, err := p.vanillaSlotFile(slot, sourceSHA)
-			if err != nil {
-				return err
-			}
-			body := pinJSON(vanillaSlot{Format: 1, Source: sourceSHA, Map: name, SHA256: hash})
-			if err := p.putBytes(record, body, "Maps", true); err != nil {
+			if err := p.writeLocalSlotRecord(slot, sourceSHA, name, hash); err != nil {
 				return err
 			}
 			if len(p.Changes) > start {
@@ -457,6 +452,14 @@ func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migrate
 				p.VanillaMaps = append(p.VanillaMaps, title)
 			}
 			return nil
+		}
+		if slot != "" {
+			// Also link modded format-3 copies so My Maps opens the migrated copy directly instead of the untouched pre-1.0 slot.
+			if _, slotErr := p.vanillaSlotFile(slot, sourceSHA); slotErr == nil {
+				if err := p.writeLocalSlotRecord(slot, sourceSHA, name, hash); err != nil {
+					return err
+				}
+			}
 		}
 		if len(p.Changes) > start {
 			p.countDocument("Maps")

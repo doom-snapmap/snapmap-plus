@@ -142,11 +142,27 @@ func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins)
 		return nil
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(original))
-	if known, err := p.knownVanillaSlot(slot, digest); err != nil || known {
+	knownLocal, err := p.knownVanillaSlot(slot, digest)
+	if err != nil {
 		return err
 	}
-	if known, err := p.knownNativeCopy(slot, digest); err != nil || known {
-		return err
+	if knownLocal {
+		if _, ok := p.knownNativeCopyRecord(slot, digest); ok || !p.hasNativeCopyRecord(slot, digest) {
+			p.alreadyUpdatedSaves++
+			return nil
+		}
+	}
+	if rec, ok := p.knownNativeCopyRecord(slot, digest); ok {
+		// Backfill the .local My Maps redirect for modded saves migrated by earlier beta builds.
+		if !knownLocal {
+			if err := p.writeLocalSlotRecord(slot, digest, rec.Map, rec.MapSHA); err != nil {
+				return err
+			}
+			p.countDocument("Maps")
+			return nil
+		}
+		p.alreadyUpdatedSaves++
+		return nil
 	}
 	result, err := pins.migrateDocument(original, nil, "Maps")
 	if err != nil || !result.changed {
@@ -174,6 +190,15 @@ func (p *migrationPlan) vanillaSlotFile(slot, source string) (string, error) {
 		return "", fmt.Errorf("invalid local map ID")
 	}
 	return filepath.Join(p.data, "rawmaps", "Updated saves", ".local", account, name[8:], source+".json"), nil
+}
+
+func (p *migrationPlan) writeLocalSlotRecord(slot, source, mapName, mapSHA string) error {
+	record, err := p.vanillaSlotFile(slot, source)
+	if err != nil {
+		return err
+	}
+	body := pinJSON(vanillaSlot{Format: 1, Source: source, Map: mapName, SHA256: mapSHA})
+	return p.putBytes(record, body, "Maps", true)
 }
 
 func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {

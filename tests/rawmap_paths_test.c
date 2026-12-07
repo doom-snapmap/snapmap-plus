@@ -1702,6 +1702,16 @@ static int vanilla_trial(const char *root)
          "{\"~type\":\"idSnapMap\",\"entities\":[{\"uniqueId\":4,\"customIcon\":{\"value\":null}}]}", 1},
         {"{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"room/a\",\"origin\":1}]" PREVIOUS "}",
          "{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"room/a\",\"origin\":2}]}", 0},
+        {"{\"~type\":\"idSnapMap\",\"variables\":{\"string\":[{\"info\":{\"name\":\"smp.render.v1\",\"~type\":\"snapVarInfo_t\"},\"initialValue\":\"4;0\"}]}}",
+         "{\"~type\":\"idSnapMap\",\"variables\":{\"string\":[]},\"snapmap-plus\":{\"format\":3,\"settings\":{\"render\":\"4;0\"}}}", 1},
+        {"{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"maps/modules/mods/old_id/room\",\"origin\":1}]" PREVIOUS "}",
+         "{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"maps/modules/mods/a1234567/room\",\"origin\":1}],\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"a1234567\",\"local\":true,\"roots\":[\"map\"],\"size\":0}]}}", 1},
+        {"{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"room/a\",\"origin\":1}]" PREVIOUS "}",
+         "{\"~type\":\"idSnapMap\",\"instances\":[{\"moduleName\":\"room/b\",\"origin\":1}],\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"a1234567\",\"local\":true,\"roots\":[\"map\"],\"size\":0}]}}", 0},
+        {old, "{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":1,\"mods\":[]}}", 0},
+        {old, "{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"id\":\"tiny\",\"bundle\":\"old\"}]}}", 0},
+        {"{\"~type\":\"idSnapMap\",\"entities\":[{\"name\":\"Stock\"}]}",
+         "{\"~type\":\"idSnapMap\",\"entities\":[{\"name\":\"Stock\"}],\"snapmap-plus\":{\"format\":3,\"mods\":[]}}", 0},
 #undef PREVIOUS
     };
     for (size_t i = 0; i < ARRAYSIZE(cases); i++) {

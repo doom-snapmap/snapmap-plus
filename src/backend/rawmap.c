@@ -90,12 +90,48 @@ static int take_local_read(const void *caller, const char *text, int kind)
     return matched;
 }
 
+static char *find_account_for_slot(const char *slot)
+{
+    char *saves = sh_saved_maps_root();
+    wchar_t *wroot = saves ? sh_mb_wpath(saves) : NULL;
+    free(saves);
+    if (!wroot) return NULL;
+    wchar_t *pat = sh_wtextf(L"%s\\*", wroot);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = pat ? FindFirstFileW(pat, &fd) : INVALID_HANDLE_VALUE;
+    free(pat);
+    char *found = NULL;
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+            size_t len = wcslen(fd.cFileName);
+            if (!len || len > 20) continue;
+            int digits = 1;
+            for (size_t i = 0; i < len; i++) {
+                if (fd.cFileName[i] < L'0' || fd.cFileName[i] > L'9') { digits = 0; break; }
+            }
+            if (!digits) continue;
+            wchar_t *probe = sh_wtextf(L"%s\\%s\\SNAPMAPS%S\\map.decl", wroot, fd.cFileName, slot);
+            DWORD attrs = probe ? GetFileAttributesW(probe) : INVALID_FILE_ATTRIBUTES;
+            free(probe);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            if (found) { free(found); found = NULL; break; }
+            found = sh_mb_utf8(fd.cFileName);
+            if (!found) break;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    free(wroot);
+    return found;
+}
+
 static char *local_copy_for_parse(const void *caller, const char *text, int kind)
 {
     if (!take_local_read(caller, text, kind)) return NULL;
     wchar_t *profile = sh_saved_map_profile();
     const wchar_t *leaf = profile ? wcsrchr(profile, L'\\') : NULL;
     char *account = leaf ? sh_mb_utf8(leaf + 1) : NULL;
+    if (!account) account = find_account_for_slot(local_read.slot);
     char *copy = sh_local_map_copy(sh_mb_user_root(), account, local_read.slot, text, (size_t)local_read.length, NULL);
     free(account);
     free(profile);
@@ -996,8 +1032,8 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
         } __finally {
             free(copy);
         }
-        backend_log(result ? "MAP: opened the updated vanilla copy of this local save" :
-                             "MAP: the updated vanilla copy failed to open");
+        backend_log(result ? "MAP: opened the updated copy of this local save" :
+                             "MAP: the updated copy of this local save failed to open");
     }
     if (result) {
         InterlockedExchange(&g_open_is_rawmap, 0);   /* the engine's own map: let the engine answer */

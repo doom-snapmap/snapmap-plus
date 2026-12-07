@@ -64,6 +64,7 @@ type migrationPlan struct {
 	Empty                      []string
 	Maps, Prefabs              int      `json:",omitempty"`
 	VanillaMaps                []string `json:",omitempty"`
+	alreadyUpdatedSaves        int
 	modFolders                 map[string]migrationMod
 	editorAuthors              []string
 	authorEdits                []authorFileEdit

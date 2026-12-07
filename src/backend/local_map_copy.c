@@ -118,8 +118,19 @@ static int early_delivery(const char *vars)
     return 0;
 }
 
-/* Surviving placements keep their native identities and order. Room identity includes its transform. */
-static int same_placement(const char *a, size_t an, const char *b, size_t bn, int room)
+static int is_mod_module_path(const char *val, size_t len)
+{
+    static const char prefix[] = "\"maps/modules/mods/";
+    size_t plen = sizeof(prefix) - 1;
+    if (len < plen + 2 || val[0] != '"' || val[len - 1] != '"') return 0;
+    for (size_t i = 0; i < plen; i++)
+        if (tolower((unsigned char)val[i]) != prefix[i]) return 0;
+    return 1;
+}
+
+/* Surviving placements keep their native identities and order. Room identity includes its transform.
+ * A migrated modded copy may rewrite a custom room's moduleName under maps/modules/mods/. */
+static int same_placement(const char *a, size_t an, const char *b, size_t bn, int room, int modded)
 {
     static const char *const room_keys[] = {"moduleName", "origin", "orientation"};
     const size_t count = room ? ARRAYSIZE(room_keys) : 1;
@@ -128,13 +139,15 @@ static int same_placement(const char *a, size_t an, const char *b, size_t bn, in
         const char *key = room ? room_keys[i] : "uniqueId", *av, *bv;
         size_t al, bl;
         int has = sh_carrier_object_member(a, a + an, key, &av, &al);
-        if (has < 0 || (!i && !has) || sh_carrier_object_member(b, b + bn, key, &bv, &bl) != has ||
-            (has && (al != bl || memcmp(av, bv, al)))) return 0;
+        if (has < 0 || (!i && !has) || sh_carrier_object_member(b, b + bn, key, &bv, &bl) != has) return 0;
+        if (has && (al != bl || memcmp(av, bv, al))) {
+            if (!(room && modded && i == 0 && is_mod_module_path(av, al) && is_mod_module_path(bv, bl))) return 0;
+        }
     }
     return 1;
 }
 
-static int surviving_placements(const char *a, const char *b, int room)
+static int surviving_placements(const char *a, const char *b, int room, int modded)
 {
     const char *ae = a + strlen(a), *be = b + strlen(b), *av, *bv;
     size_t an, bn;
@@ -143,35 +156,48 @@ static int surviving_placements(const char *a, const char *b, int room)
     while ((rc = sh_carrier_array_next(&b, be, &bv, &bn)) == 1) {
         do {
             if (sh_carrier_array_next(&a, ae, &av, &an) != 1) return 0;
-        } while (!same_placement(av, an, bv, bn, room));
+        } while (!same_placement(av, an, bv, bn, room, modded));
     }
     return rc == 0;
 }
 
-static int vanilla(const char *source, size_t src_len, const char *body, size_t n)
+static int valid_local_copy(const char *source, size_t src_len, const char *body, size_t n)
 {
     sh_json_object src = {0}, dst = {0};
+    sh_carrier_view cv = {0};
+    int modded = 0;
     if (memchr(source, 0, src_len) || memchr(body, 0, n)) return 0;
     char *original = map_view(source, &src_len), *copy = map_view(body, &n);
     const char *a = original, *b = copy;
     if (a && src_len >= 3 && !memcmp(a, "\xef\xbb\xbf", 3)) { a += 3; src_len -= 3; }
     if (b && n >= 3 && !memcmp(b, "\xef\xbb\xbf", 3)) { b += 3; n -= 3; }
     int valid = a && b && map_document(a, src_len, &src) && map_document(b, n, &dst) &&
-        !sh_json_object_get(&dst, "snapmap-plus") && !sh_json_object_get(&dst, "snapmapPlus") &&
-        sh_map_old_shape(b, n) == SH_MAP_OLD_NONE;
+        !sh_json_object_get(&dst, "snapmapPlus");
+    if (valid) {
+        if (sh_json_object_get(&dst, "snapmap-plus")) {
+            modded = 1;
+            valid = sh_carrier_view_read(b, n, &cv) && cv.state == SH_CARRIER_PRESENT &&
+                    sh_map_old_shape_view(b, n, &cv) == SH_MAP_OLD_NONE;
+        } else {
+            valid = sh_map_old_shape(b, n) == SH_MAP_OLD_NONE;
+        }
+    }
     if (valid && sh_map_old_shape(a, src_len) == SH_MAP_OLD_NONE && !early_delivery(sh_json_object_get(&src, "variables")))
         valid = 0;
     for (size_t i = 0; valid && i < src.count; i++) {
         const char *key = src.members[i].key, *old = src.members[i].value_json, *next = sh_json_object_get(&dst, key);
-        if (!strcmp(key, "snapmap-plus")) continue;
+        if (!strcmp(key, "snapmap-plus") || !strcmp(key, "snapmapPlus")) continue;
         if (!next) { valid = 0; break; }
         if (!strcmp(old, next)) continue;
         if (!strcmp(key, "instances") || !strcmp(key, "entities"))
-            valid = surviving_placements(old, next, !strcmp(key, "instances"));
+            valid = surviving_placements(old, next, !strcmp(key, "instances"), modded);
         else valid = !strcmp(key, "variables") || !strcmp(key, "instanceEntities") || !strcmp(key, "references") ||
                      !strcmp(key, "targets") || !strcmp(key, "doorsAndCaps");
     }
-    for (size_t i = 0; valid && i < dst.count; i++) valid = sh_json_object_get(&src, dst.members[i].key) != NULL;
+    for (size_t i = 0; valid && i < dst.count; i++) {
+        if (modded && !strcmp(dst.members[i].key, "snapmap-plus")) continue;
+        valid = sh_json_object_get(&src, dst.members[i].key) != NULL;
+    }
     free(copy); free(original);
     sh_json_object_free(&dst); sh_json_object_free(&src);
     return valid;
@@ -222,7 +248,7 @@ char *sh_local_map_copy(const char *root, const char *account, const char *slot,
     body = (char *)sh_mb_read_file(path, INT_MAX, &n);
     if (body) {
         sh_mb_sha256_hex(body, n, digest);
-        if (strcmp(expected, digest) || !vanilla(source, length, body, n)) {
+        if (strcmp(expected, digest) || !valid_local_copy(source, length, body, n)) {
             free(body);
             body = NULL;
         } else if (out_length) *out_length = n;

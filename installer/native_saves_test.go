@@ -210,3 +210,67 @@ func TestNativeSaveSkipsMissingRootAndCorruptVanillaCache(t *testing.T) {
 		t.Fatalf("unreadable vanilla slot record returned (%v, %v), want (false, nil)", known, err)
 	}
 }
+
+func TestModdedNativeSaveWritesAndBackfillsLocalSlotRedirect(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	slot := filepath.Join(root, "701", "SNAPMAPS0000000000000000b401")
+	body := `{"~type":"idSnapMap","entities":[],"snapmap-plus":{"format":1,"settings":{"bounds":"1;99999"}}}`
+	slotBody(t, filepath.Join(slot, "map.decl"), body)
+	writeF(t, filepath.Join(slot, "game.details"), "metadata={\"localId\":\"0000000000000000B401\",\"name\":\"Modded Save\"}\n")
+	source := sha256Hex([]byte(body))
+
+	// 1. Fresh migration of a non-vanilla (format-3) native save writes both Updated saves/<Title>.json and .local redirect.
+	out, err := applyNativeMaps(t, data, root)
+	if err != nil || len(out) != 1 || filepath.Base(out[0]) != "Modded Save.json" {
+		t.Fatalf("initial migration: out=%v err=%v", out, err)
+	}
+	check := &migrationPlan{data: data}
+	if ok, err := check.knownVanillaSlot(slot, source); err != nil || !ok {
+		t.Fatalf("missing .local redirect for format-3 native save: ok=%v err=%v", ok, err)
+	}
+	if ok, err := check.knownNativeCopy(slot, source); err != nil || !ok {
+		t.Fatalf("missing cache/migrated-saves record: ok=%v err=%v", ok, err)
+	}
+
+	// 2. Simulate an earlier beta.1-beta.4 migration where Updated saves + cache record exist but .local redirect is missing.
+	localRec, err := check.vanillaSlotFile(slot, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(localRec); err != nil {
+		t.Fatal(err)
+	}
+	p := &migrationPlan{data: data, work: t.TempDir(), Roots: []string{data}, destinations: map[string]int{}}
+	pins := newEarlierPins(data, "", nil)
+	p.pins = pins
+	if err := p.nativeFrom(root, pins); err != nil {
+		pins.close()
+		t.Fatalf("backfill scan: %v", err)
+	}
+	pins.close()
+	if !p.ready() || p.Maps != 1 {
+		t.Fatalf("expected backfill plan to stage 1 map redirect, got ready=%v maps=%d", p.ready(), p.Maps)
+	}
+	if err := p.commit(); err != nil {
+		t.Fatalf("backfill commit: %v", err)
+	}
+	if ok, err := check.knownVanillaSlot(slot, source); err != nil || !ok {
+		t.Fatalf("backfill did not restore .local redirect: ok=%v err=%v", ok, err)
+	}
+	if exists(filepath.Join(data, "rawmaps", "Updated saves", "Modded Save (2).json")) {
+		t.Fatal("backfill duplicated Modded Save.json")
+	}
+
+	// 3. Subsequent migration run is a clean no-op and counts the already-linked save.
+	p2 := &migrationPlan{data: data, work: t.TempDir(), Roots: []string{data}, destinations: map[string]int{}}
+	pins2 := newEarlierPins(data, "", nil)
+	p2.pins = pins2
+	if err := p2.nativeFrom(root, pins2); err != nil {
+		pins2.close()
+		t.Fatalf("repeat scan: %v", err)
+	}
+	pins2.close()
+	if p2.ready() || p2.alreadyUpdatedSaves != 1 {
+		t.Fatalf("repeat run: ready=%v alreadyUpdatedSaves=%d", p2.ready(), p2.alreadyUpdatedSaves)
+	}
+}

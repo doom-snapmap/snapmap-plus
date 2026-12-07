@@ -86,6 +86,10 @@ func preparePlayerMigrationWithScope(doom, data, explicit string, scope migratio
 			p.reportDeferred()
 			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 {
 				ui.OK("No earlier content needs migration.")
+				if p.alreadyUpdatedSaves > 0 {
+					ui.Note("%d earlier My Maps save(s) already have updated copies in %s (My Maps opens them automatically).",
+						p.alreadyUpdatedSaves, filepath.Join(data, "rawmaps", "Updated saves"))
+				}
 			}
 			return p, cleanup, nil
 		}
