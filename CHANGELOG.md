@@ -3,6 +3,16 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.3 -- 2026-12-06 (beta)
+
+**Skip leftover override copies and isolate failing mods**
+
+Leftover mod folders in the old overrides folder that already exist in your mods folder are skipped cleanly instead of stopping migration, and individual broken legacy mod folders, loose overrides, or catalogs no longer block the rest of your library.
+
+### Fixed
+- Leftover folders in overrides that already exist in your mods folder are skipped with a notice instead of cancelling migration.
+- One broken or conflicting legacy mod folder, loose override set, or string catalog is skipped cleanly while the rest of your mods, maps, rawmaps, and prefabs still migrate.
+
 ## v1.0.0-beta.2 -- 2026-12-06 (beta)
 
 **Fix pre-1.0 map migration caps, overrides, and isolation**
