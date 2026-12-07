@@ -147,7 +147,12 @@ static int ms_default_stock(const char *request)
 
 /* The open map's settings (map_settings.h) follow its manifest: they go when
  * the map closes and come back when a launch over the editor is refused. */
-static void ms_settings_close(void) { sh_map_settings_reset(); }
+static void ms_settings_close(void)
+{
+    sh_map_settings_reset();
+    sh_map_render_loaded(NULL);
+    sh_map_bounds_loaded(NULL);
+}
 static void ms_settings_restore(void)
 {
     sh_map_settings s;

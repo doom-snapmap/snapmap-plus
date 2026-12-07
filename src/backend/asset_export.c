@@ -983,7 +983,7 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, char (*mat_names)[256]
                 for (uint32_t bi = 0; bi < nblend_acc; ++bi) {
                     if (bi) sh_text_append(&g->meshes, ",", 1);
                     char fallback[32];
-                    const char *bn = (bi < m->nblends && m->blend_names && m->blend_names[bi][0]) ? m->blend_names[bi] : NULL;
+                    const char *bn = (m->blend_names != NULL && bi < m->nblends && m->blend_names[bi][0]) ? m->blend_names[bi] : NULL;
                     if (!bn) { _snprintf_s(fallback, sizeof fallback, _TRUNCATE, "blend_%u", bi); bn = fallback; }
                     sh_asset_json_string(&g->meshes, bn);
                 }

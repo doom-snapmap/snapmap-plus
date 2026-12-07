@@ -554,7 +554,7 @@ static int decl_fields(const char *t, size_t n, decl_field *f, int max)
         if (i >= n || t[i] != '=') continue;
         i = skip_space(t, n, i + 1);
         if (i < n && t[i] == '{') {
-            if (depth < 8) strcpy_s(path[depth], sizeof path[depth], key);
+            if (depth < 8) strncpy_s(path[depth], sizeof path[depth], key, _TRUNCATE);
             depth++;
             i++;
             continue;
@@ -565,12 +565,12 @@ static int decl_fields(const char *t, size_t n, decl_field *f, int max)
         char full[96] = "";
         for (int d = 0; d < depth && d < 8; d++) {
             if (d == 0 && strcmp(path[0], "edit") == 0) continue;
-            strcat_s(full, sizeof full, path[d]);
-            strcat_s(full, sizeof full, ".");
+            strncat_s(full, sizeof full, path[d], _TRUNCATE);
+            strncat_s(full, sizeof full, ".", _TRUNCATE);
         }
-        strcat_s(full, sizeof full, key);
-        strcpy_s(f[count].key, sizeof f[count].key, full);
-        strcpy_s(f[count].value, sizeof f[count].value, value);
+        strncat_s(full, sizeof full, key, _TRUNCATE);
+        strncpy_s(f[count].key, sizeof f[count].key, full, _TRUNCATE);
+        strncpy_s(f[count].value, sizeof f[count].value, value, _TRUNCATE);
         count++;
     }
     return count;
@@ -611,8 +611,8 @@ static int material_image(const char *t, size_t n, char *out, size_t cap, int *v
         }
         while (i < n && t[i] != '\n') i++;
     }
-    if (best[0]) { strcpy_s(out, cap, best); return 1; }
-    if (vtname[0]) { strcpy_s(out, cap, vtname); *vt = 1; return 1; }
+    if (best[0]) { strncpy_s(out, cap, best, _TRUNCATE); return 1; }
+    if (vtname[0]) { strncpy_s(out, cap, vtname, _TRUNCATE); *vt = 1; return 1; }
     return 0;
 }
 
@@ -620,13 +620,19 @@ static int material_image(const char *t, size_t n, char *out, size_t cap, int *v
 static int find_image_name(const sh_asset_request *req, const char *name, char *out, size_t cap)
 {
     sh_imgpreview_record rec;
-    if (sh_imgpreview_lookup(related_kind(req, SH_ASSET_IMAGE), name, &rec)) { strcpy_s(out, cap, rec.name); return 1; }
+    if (sh_imgpreview_lookup(related_kind(req, SH_ASSET_IMAGE), name, &rec)) {
+        strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
+        return 1;
+    }
     size_t l = strlen(name);
     if (l > 4 && _stricmp(name + l - 4, ".tga") == 0 && l - 4 < cap) {
         char stem[256];
         if (l - 4 >= sizeof stem) return 0;
         memcpy(stem, name, l - 4); stem[l - 4] = 0;
-        if (sh_imgpreview_lookup(related_kind(req, SH_ASSET_IMAGE), stem, &rec)) { strcpy_s(out, cap, rec.name); return 1; }
+        if (sh_imgpreview_lookup(related_kind(req, SH_ASSET_IMAGE), stem, &rec)) {
+            strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
+            return 1;
+        }
     }
     return 0;
 }
@@ -640,6 +646,8 @@ static int media_icon(const sh_asset_request *req, sh_text_buf *out, char *why, 
     sh_imgpreview_record rec;
     unsigned char *bytes = NULL;
     size_t len = 0;
+    if ((req->kind & SH_ASSET_KIND_MASK) != SH_ASSET_ICON)
+        return sh_asset_fail(why, why_cap, "This asset is not an icon.");
     if (!sh_asset_read(req, 256u * 1024u, &rec, &bytes, &len, why, why_cap)) return 0;
     decl_field *f = (decl_field *)calloc(ICON_FIELDS, sizeof *f);
     if (!f) { free(bytes); return sh_asset_fail(why, why_cap, "There was not enough memory to show this asset."); }
@@ -714,7 +722,7 @@ static int media_icon(const sh_asset_request *req, sh_text_buf *out, char *why, 
                 if (rgba) {
                     size_t mark = out->n;
                     j_key(out, "uri", 1);
-                    if (!j_pixels(out, rgba, img.w, img.h, 4)) { out->n = mark; out->p[mark] = 0; }
+                    if (!j_pixels(out, rgba, img.w, img.h, 4)) { out->n = mark; if (out->p) out->p[mark] = 0; }
                     else decoded = 1;
                 }
                 if (rgba != img.px) free(rgba);
@@ -769,7 +777,7 @@ static int media_font(const sh_asset_request *req, sh_text_buf *out, char *why, 
 
     /* The loader's file stem: the font name with spaces and hyphens as underscores. */
     char stem[160];
-    strcpy_s(stem, sizeof stem, rec.name ? rec.name : req->name);
+    strncpy_s(stem, sizeof stem, rec.name ? rec.name : (req->name ? req->name : ""), _TRUNCATE);
     for (char *c = stem; *c; c++) if (*c == ' ' || *c == '-') *c = '_';
     char atlas[256] = "", tried[256];
     static const char *const FORMS[] = { "fonts/%s/%d_df.tga", "fonts/%s/%d.tga", NULL };
@@ -855,7 +863,7 @@ static int media_font(const sh_asset_request *req, sh_text_buf *out, char *why, 
                 j_key(out, "format", 1); j_int(out, img.fmt);
                 size_t mark = out->n;
                 j_key(out, "uri", 1);
-                if (!j_pixels(out, img.px, img.w, img.h, 1)) { out->n = mark; out->p[mark] = 0; }
+                if (!j_pixels(out, img.px, img.w, img.h, 1)) { out->n = mark; if (out->p) out->p[mark] = 0; }
                 sh_text_append(out, "}", 1);
                 free(img.px);
             }
@@ -2019,29 +2027,34 @@ static int bink_decode_seh(const char *path_a, unsigned frame_idx, unsigned char
     unsigned char *rgba = NULL;
     int ok = 0;
     __try {
-        g_bink_set_sound_track(0, NULL);
-        bnk = g_bink_open(path_a, BINK_SNDTRACK);
-        if (bnk) {
-            const bink_hdr_t *bh = (const bink_hdr_t *)bnk;
-            unsigned w = bh->Width, h = bh->Height, frames = bh->Frames;
-            if (w > 0 && h > 0 && w <= 8192u && h <= 8192u && frames > 0) {
-                unsigned target = frame_idx < frames ? frame_idx : frames - 1u;
-                if (target > 0) g_bink_goto(bnk, target + 1u, 0);
-                g_bink_do_frame(bnk);
-                size_t bytes = (size_t)w * (size_t)h * 4u;
-                rgba = (unsigned char *)malloc(bytes);
-                if (rgba) {
-                    g_bink_copy_to_buffer(bnk, rgba, (int)(w * 4u), h, 0, 0, BINK_SURFACE32RA | BINK_COPYALL);
-                    *out_rgba = rgba;
-                    *out_w = w;
-                    *out_h = h;
-                    *out_frames = frames;
-                    rgba = NULL;
-                    ok = 1;
+        __try {
+            g_bink_set_sound_track(0, NULL);
+            bnk = g_bink_open(path_a, BINK_SNDTRACK);
+            if (bnk) {
+                const bink_hdr_t *bh = (const bink_hdr_t *)bnk;
+                unsigned w = bh->Width, h = bh->Height, frames = bh->Frames;
+                if (w > 0 && h > 0 && w <= 8192u && h <= 8192u && frames > 0) {
+                    unsigned target = frame_idx < frames ? frame_idx : frames - 1u;
+                    if (target > 0) g_bink_goto(bnk, target + 1u, 0);
+                    g_bink_do_frame(bnk);
+                    size_t bytes = (size_t)w * (size_t)h * 4u;
+                    rgba = (unsigned char *)malloc(bytes);
+                    if (rgba) {
+                        g_bink_copy_to_buffer(bnk, rgba, (int)(w * 4u), h, 0, 0, BINK_SURFACE32RA | BINK_COPYALL);
+                        *out_rgba = rgba;
+                        *out_w = w;
+                        *out_h = h;
+                        *out_frames = frames;
+                        rgba = NULL;
+                        ok = 1;
+                    }
                 }
             }
-            g_bink_close(bnk);
-            bnk = NULL;
+        } __finally {
+            if (bnk) {
+                g_bink_close(bnk);
+                bnk = NULL;
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ok = 0;

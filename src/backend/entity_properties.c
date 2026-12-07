@@ -19,6 +19,7 @@
 #include "grid_room_editor.h"
 #include "modserve.h"
 #include "editor_undo.h"
+#include "apply_engine.h"
 #include "iface_engine.h"
 #include "safe_read.h"
 #include "strids.h"
@@ -668,6 +669,7 @@ char *sh_entity_props_patch_decl(const char *decl_text, const sh_node_prop_bag *
 #define EP_ED_MAP_OFF        0x204C8u
 #define EP_ED_GRID_MGR_OFF   0x204D0u
 #define EP_MAP_ENTS_OFF      0x6A0u
+#define EP_MAP_ENTS_COUNT_OFF 0x6A8u
 #define EP_ENT_SEDEF_OFF     0x08u
 #define EP_SEDEF_NAME_OFF    0x08u
 #define EP_ENT_DEFSUB_OFF    0x158u
@@ -822,11 +824,14 @@ static char *ep_read_defsub_text(void *defsub)
     return buf;
 }
 
-static void *ep_resolve_defsub_by_id(void *map, int eid)
+static void *ep_deshare_defsub_by_id(void *map, int eid)
 {
     void *ents = NULL, *ent = NULL, *defsub = NULL;
+    uint32_t count = 0;
     if (!map || eid < 0 || eid >= 1000000) return NULL;
     if (!sh_read_ptr((const uint8_t *)map + EP_MAP_ENTS_OFF, &ents) || !ents) return NULL;
+    if (!sh_read_u32((const uint8_t *)map + EP_MAP_ENTS_COUNT_OFF, &count) || (uint32_t)eid >= count) return NULL;
+    if (!sh_apply_engine_deshare((void **)ents + eid)) return NULL;
     if (!sh_read_ptr((const uint8_t *)ents + (size_t)eid * sizeof(void *), &ent) || !ent) return NULL;
     if (!sh_read_ptr((const uint8_t *)ent + EP_ENT_DEFSUB_OFF, &defsub) || !defsub) return NULL;
     return defsub;
@@ -1114,7 +1119,7 @@ static void detour_obj_props_apply(void *prop_editor)
         }
 
         if (saved_bag.count > 0 || (session_match && any_changed)) {
-            void *live_defsub = ep_resolve_defsub_by_id(map, eid);
+            void *live_defsub = ep_deshare_defsub_by_id(map, eid);
             ep_write_defsub_bag(live_defsub, &saved_bag);
         }
         if (session_match && (any_changed || g_session.dirty_ever)) {
@@ -1162,9 +1167,9 @@ static void detour_obj_props_revert_all(void *prop_editor)
             if (session_match) {
                 ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
             }
-            {
-                void *live_defsub = ep_resolve_defsub_by_id(map, eid);
-                if (live_defsub && (restore_bag.count > 0 || session_match)) {
+            if (restore_bag.count > 0 || session_match) {
+                void *live_defsub = ep_deshare_defsub_by_id(map, eid);
+                if (live_defsub) {
                     ep_write_defsub_bag(live_defsub, &restore_bag);
                 }
             }
@@ -1193,7 +1198,7 @@ static void detour_obj_props_cancel(void *prop_editor)
                 /* If a sheet switch wrote draft sh_props before cancel, restore original snapshot. */
                 if (g_session.applied) {
                     ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
-                    ep_write_defsub_bag(ep_resolve_defsub_by_id(map, eid), &g_session.orig_bag);
+                    ep_write_defsub_bag(ep_deshare_defsub_by_id(map, eid), &g_session.orig_bag);
                 }
                 ep_session_clear();
             }

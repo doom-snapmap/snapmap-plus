@@ -1008,7 +1008,7 @@ static int ae_apply_one(int id, const char *patched_text)
             applied = 0;
         }
     }
-    free(original);
+    sh_iface_text_free(original);
 
     /* Logs once the thread and heap class of the rebuilt source; off-main or unknown identity means a caller
      * bypassed the main-thread dispatch. */

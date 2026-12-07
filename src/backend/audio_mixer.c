@@ -241,27 +241,31 @@ uint32_t sh_audio_mixer_play_pcm_take(float *samples, uint32_t frame_count,
 
     if (need_2d_bus) {
         int reg_ok = 1;
+        int did_reg = 0;
         if (be->register_obj) {
             reg_ok = be->register_obj(SH_AUDIO_MIXER_2D_OBJ, 1u);
-            if (reg_ok) g_bus_2d_obj_reg = 1;
+            did_reg = reg_ok ? 1 : 0;
         }
         pid = reg_ok ? be->post_event(SH_AUDIO_EVENT_PCM_2D, SH_AUDIO_MIXER_2D_OBJ) : 0;
         mixer_lock();
+        if (did_reg) g_bus_2d_obj_reg = 1;
         g_bus_2d_starting = 0;
-        if (pid != 0) {
+        if (pid != 0 && g_voices[slot].voice_id == voice_id) {
             g_bus_2d_playing_id = pid;
             mixer_unlock();
             return voice_id;
         }
-        /* Failed to open 2D bus: roll back this voice cleanly. */
+        /* Failed to open 2D bus or stop/reset raced in: roll back cleanly. */
         if (g_voices[slot].voice_id == voice_id) {
             float *buf = g_voices[slot].samples;
             memset(&g_voices[slot], 0, sizeof g_voices[slot]);
             mixer_unlock();
+            if (pid != 0 && be->stop_playing) be->stop_playing(pid, 0);
             free(buf);
             return 0;
         }
         mixer_unlock();
+        if (pid != 0 && be->stop_playing) be->stop_playing(pid, 0);
         return 0;
     }
 

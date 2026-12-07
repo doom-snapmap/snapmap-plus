@@ -854,6 +854,26 @@ static void *defsub_for_id(int id)
     return defsub;
 }
 
+/* Copy-on-write deshare entity `id`'s holder before mutating it or its defsub,
+ * so undo snapshots that share the holder are not silently rewritten. */
+static void *deshare_entity_for_id(int id)
+{
+    void *array = NULL; uint32_t count = 0;
+    if (!entity_array(&array, &count)) return NULL;
+    if (id < 0 || (uint32_t)id >= count) return NULL;
+    if (!sh_apply_engine_deshare((void **)array + id)) return NULL;
+    return entity_ptr(array, count, id);
+}
+
+static void *deshare_defsub_for_id(int id)
+{
+    void *ent = deshare_entity_for_id(id);
+    if (!ent) return NULL;
+    void *defsub = NULL;
+    if (!sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &defsub) || defsub == NULL) return NULL;
+    return defsub;
+}
+
 /* Read the pooled classname directly so morphs appear before resolved
  * source blobs refresh. Owned; NULL for an invalid id. */
 static char *slot_get_classname(sh_iface *self, int id)
@@ -1009,9 +1029,10 @@ static void slot_set_classname(sh_iface *self, int id, const char *cstr)
 {
     (void)self;
     if (!g_idstr_assign || !cstr || !cstr[0]) return;
-    void *defsub = defsub_for_id(id);
-    if (!defsub) return;
+    if (!defsub_for_id(id)) return;
     if (!sh_iface_class_inherit_ok(id, cstr, NULL)) return;
+    void *defsub = deshare_defsub_for_id(id);
+    if (!defsub) return;
     __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, cstr); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
     sh_apply_engine_refresh_entity(id);
@@ -1022,9 +1043,10 @@ static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
 {
     (void)self;
     if (!g_idstr_assign || !cstr || !cstr[0]) return;
-    void *defsub = defsub_for_id(id);
-    if (!defsub) return;
+    if (!defsub_for_id(id)) return;
     if (!sh_iface_class_inherit_ok(id, NULL, cstr)) return;
+    void *defsub = deshare_defsub_for_id(id);
+    if (!defsub) return;
     sh_apply_engine_note_edit();
     __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, cstr); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -1037,12 +1059,13 @@ static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, con
 {
     (void)self;
     if (!g_idstr_assign) return 0;
-    void *defsub = defsub_for_id(id);
-    if (!defsub) return 0;
+    if (!defsub_for_id(id)) return 0;
     const char *c = (cls && cls[0]) ? cls : NULL;
     const char *h = (inh && inh[0]) ? inh : NULL;
     if (!c && !h) return 0;
     if (!sh_iface_class_inherit_ok(id, c, h)) return 0;
+    void *defsub = deshare_defsub_for_id(id);
+    if (!defsub) return 0;
     int result = sh_edit_pair_apply((uint8_t *)defsub + DEFSUB_CLASS_OFF,
                                     (uint8_t *)defsub + DEFSUB_INHERIT_OFF,
                                     c, h, g_idstr_assign);
@@ -1062,9 +1085,7 @@ static void slot_set_displayname(sh_iface *self, int id, const char *cstr)
 {
     (void)self;
     if (!g_idstr_opassign) return;
-    void *array = NULL; uint32_t count = 0;
-    if (!entity_array(&array, &count)) return;
-    void *ent = entity_ptr(array, count, id);
+    void *ent = deshare_entity_for_id(id);
     if (!ent) return;
     __try { g_idstr_opassign((uint8_t *)ent + ENT_DISPLAYNAME_FIELD, cstr ? cstr : ""); }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -1075,7 +1096,7 @@ static void slot_rebuild_declsource(sh_iface *self, int id, const char *cstr)
 {
     (void)self;
     if (!g_decl_rebuild || !cstr) return;
-    void *defsub = defsub_for_id(id);
+    void *defsub = deshare_defsub_for_id(id);
     if (!defsub) return;
     sh_apply_engine_note_edit();
     __try { g_decl_rebuild(defsub, cstr, 1); }

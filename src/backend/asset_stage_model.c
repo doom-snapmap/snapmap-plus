@@ -387,7 +387,7 @@ static int ms_cluster(ms_mesh *m, uint32_t budget)
     uint32_t *rep = (uint32_t *)malloc((size_t)m->nv * sizeof *rep);
     uint32_t *vsurf = (uint32_t *)calloc((size_t)m->nv, sizeof *vsurf);
     uint32_t *nidx = (uint32_t *)malloc((size_t)budget * 3u * sizeof *nidx);
-    uint32_t *first = (uint32_t *)malloc((size_t)(m->ns ? m->ns : 1) * 2u * sizeof *first);
+    uint32_t *first = (uint32_t *)calloc((size_t)(m->ns ? m->ns : 1) * 2u, sizeof *first);
     int ok = 0;
     if (!keys || !vals || !rep || !vsurf || !nidx || !first) goto done;
     for (uint32_t s = 0; s < m->ns; ++s) {
@@ -416,7 +416,12 @@ static int ms_cluster(ms_mesh *m, uint32_t budget)
         }
         uint32_t n = 0;
         int exceeded = 0;
-        for (uint32_t s = 0; s < m->ns && !exceeded; ++s) {
+        for (uint32_t s = 0; s < m->ns; ++s) {
+            if (exceeded) {
+                first[s * 2] = n;
+                first[s * 2 + 1] = 0;
+                continue;
+            }
             first[s * 2] = n;
             uint32_t end = m->surf[s].first + m->surf[s].count;
             for (uint32_t t = m->surf[s].first; t + 2 < end; t += 3) {
@@ -432,7 +437,7 @@ static int ms_cluster(ms_mesh *m, uint32_t budget)
                 /* Even at coarsest grid, clamp cleanly to budget so we never OOB nidx. */
                 for (uint32_t s = 0; s < m->ns; ++s) {
                     if (first[s * 2] > n) { first[s * 2] = n; first[s * 2 + 1] = 0; }
-                    else if (first[s * 2] + first[s * 2 + 1] > n) first[s * 2 + 1] = n - first[s * 2];
+                    else if (first[s * 2 + 1] > n - first[s * 2]) first[s * 2 + 1] = n - first[s * 2];
                 }
             }
             memcpy(m->idx, nidx, (size_t)n * sizeof *nidx);
@@ -958,7 +963,13 @@ static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hi
                     }
                 }
             }
-            if (blends > m->nblends) m->nblends = blends;
+            if (blends > m->nblends) {
+                char (*nb)[96] = (char (*)[96])realloc(m->blend_names, (size_t)blends * sizeof *nb);
+                if (!nb) return 0;
+                memset(nb + m->nblends, 0, (size_t)(blends - m->nblends) * sizeof *nb);
+                m->blend_names = nb;
+                m->nblends = blends;
+            }
         }
     }
     if (!mr_u32(&r, &count) || count > MS_MAX_SURFACES) return 0;
@@ -1446,7 +1457,7 @@ static int md6def_parse(const char *txt, size_t len, md6def *d)
                     d->nclips < MS_MAX_CLIPS && grow((void **)&d->clips, &clip_cap, d->nclips + 1u, sizeof(clip), MS_MAX_CLIPS)) {
                     int dup = 0;
                     for (unsigned i = 0; i < d->nclips && !dup; ++i) dup = _stricmp(d->clips[i].anim, cur_clip.anim) == 0;
-                    if (!dup) { if (!cur_clip.name[0]) strcpy_s(cur_clip.name, sizeof cur_clip.name, cur_clip.anim); d->clips[d->nclips++] = cur_clip; }
+                    if (!dup) { if (!cur_clip.name[0]) strncpy_s(cur_clip.name, sizeof cur_clip.name, cur_clip.anim, _TRUNCATE); d->clips[d->nclips++] = cur_clip; }
                 }
                 if (w.depth == 4 && wk_at(&w, 1, "props") && wk_at(&w, 2, "prop") && wk_at(&w, 3, "tag") && cur_tag.name[0] &&
                     d->ntags < MS_MAX_TAGS && grow((void **)&d->tags, &tag_cap, d->ntags + 1u, sizeof(tag_def), MS_MAX_TAGS))
@@ -1530,7 +1541,7 @@ static int skins_parse(const char *txt, size_t len, skins *s)
             else {
                 pending = 0;
                 if (s->np < MS_MAX_PAIRS && grow((void **)&s->pairs, &s->pcap, s->np + 1u, sizeof(skin_pair), MS_MAX_PAIRS)) {
-                    strcpy_s(s->pairs[s->np].from, MS_NAME, from);
+                    strncpy_s(s->pairs[s->np].from, MS_NAME, from, _TRUNCATE);
                     tk_copy(&t, s->pairs[s->np].to, MS_NAME);
                     s->np++;
                     s->v[s->nv - 1].count++;
@@ -1569,7 +1580,7 @@ static int read_text(int kind, const char *name, char **txt, size_t *len, sh_img
 /* "a/b/c.md6mesh" -> "a/b/c" in out. */
 static void strip_ext(const char *s, char *out, size_t cap)
 {
-    strcpy_s(out, cap, s);
+    strncpy_s(out, cap, s ? s : "", _TRUNCATE);
     char *dot = strrchr(out, '.'), *slash = strrchr(out, '/');
     if (dot && (!slash || dot > slash)) *dot = 0;
 }
@@ -1577,7 +1588,7 @@ static void strip_ext(const char *s, char *out, size_t cap)
 /* The clip folder for a skeleton: md6/<x>/assets/mesh/<n>.md6skl -> md6/<x>/; else the skeleton's folder. */
 static void skeleton_clip_root(const char *skeleton, char *out, size_t cap)
 {
-    strcpy_s(out, cap, skeleton);
+    strncpy_s(out, cap, skeleton ? skeleton : "", _TRUNCATE);
     char *p = strstr(out, "/assets/");
     if (p) { p[1] = 0; return; }
     char *slash = strrchr(out, '/');
@@ -1593,7 +1604,7 @@ static int find_animweb(const char *md6, char *out, size_t cap)
     strip_ext(md6, cand, sizeof cand);
     for (int up = 0; up < 4 && cand[0]; ++up) {
         if (sh_imgpreview_lookup(SH_ASSET_ANIMATION, cand, &rec) && rec.type && strcmp(rec.type, "animWeb") == 0) {
-            strcpy_s(out, cap, rec.name);
+            strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
             return 1;
         }
         char *slash = strrchr(cand, '/');
@@ -1614,12 +1625,21 @@ static int find_collision(const char *model, char *out, size_t cap)
     if (_strnicmp(model, palette, pl) == 0 && ends_with(model, ".bmodel") && strchr(model + pl, '/')) {
         _snprintf_s(cand, sizeof cand, _TRUNCATE, "maps/modules/%.*s/_combo/world.bcm",
                     (int)(strlen(model) - pl - 7u), model + pl);
-        if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+        if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
+            strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
+            return 1;
+        }
     }
-    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, model, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, model, &rec) && rec.usz > 61) {
+        strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
+        return 1;
+    }
     strip_ext(model, cand, sizeof cand);
-    strcat_s(cand, sizeof cand, ".bcm");
-    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) { strcpy_s(out, cap, rec.name); return 1; }
+    strncat_s(cand, sizeof cand, ".bcm", _TRUNCATE);
+    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
+        strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
+        return 1;
+    }
     return 0;
 }
 
@@ -1646,7 +1666,7 @@ static void md6def_inherit(md6def *d, int depth)
     free(txt);
     if (!ok) { md6def_free(&p); return; }
     md6def_inherit(&p, depth + 1);
-    strcpy_s(d->mesh, sizeof d->mesh, p.mesh);
+    strncpy_s(d->mesh, sizeof d->mesh, p.mesh, _TRUNCATE);
     if (!d->nclips) { clip *c = d->clips; d->clips = p.clips; d->nclips = p.nclips; p.clips = c; p.nclips = 0; }
     if (!d->ntags) { tag_def *g = d->tags; d->tags = p.tags; d->ntags = p.ntags; p.tags = g; p.ntags = 0; }
     if (!d->hidden.n) d->hidden = p.hidden;
@@ -1662,8 +1682,8 @@ static int load_md6def(target *t, const char *name)
     if (ok) md6def_inherit(&t->def, 0);
     if (ok && !t->def.mesh[0]) ok = 0;
     if (!ok) { md6def_free(&t->def); return 0; }
-    strcpy_s(t->md6, sizeof t->md6, name);
-    strcpy_s(t->mesh, sizeof t->mesh, t->def.mesh);
+    strncpy_s(t->md6, sizeof t->md6, name, _TRUNCATE);
+    strncpy_s(t->mesh, sizeof t->mesh, t->def.mesh, _TRUNCATE);
     t->have_def = 1;
     return 1;
 }
@@ -1687,7 +1707,7 @@ static void fill_rig(target *t)
     if (t->mesh[0] && !t->skins[0]) {
         char stem[MS_NAME];
         strip_ext(t->mesh, stem, sizeof stem);
-        if (sh_imgpreview_has(SH_ASSET_SKIN, stem)) strcpy_s(t->skins, sizeof t->skins, stem);
+        if (sh_imgpreview_has(SH_ASSET_SKIN, stem)) strncpy_s(t->skins, sizeof t->skins, stem, _TRUNCATE);
     }
     if (t->md6[0] && !t->animweb[0]) find_animweb(t->md6, t->animweb, sizeof t->animweb);
 }
@@ -1698,7 +1718,7 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
     memset(t, 0, sizeof *t);
     if (!sh_imgpreview_lookup(req->kind, req->name, &t->rec))
         return sh_asset_fail(why, why_cap, "This asset is not in the game's files.");
-    strcpy_s(t->type, sizeof t->type, t->rec.type ? t->rec.type : "");
+    strncpy_s(t->type, sizeof t->type, t->rec.type ? t->rec.type : "", _TRUNCATE);
     const char *name = t->rec.name;
     char *txt = NULL; size_t len = 0;
     if (strcmp(t->type, "_defaulted_") == 0 || strcmp(name, "_defaulted_") == 0)
@@ -1710,13 +1730,13 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
         if (!load_md6def(t, name)) return sh_asset_fail(why, why_cap, "This model's declaration names no mesh the viewer can read.");
     } else if (strcmp(t->type, "skeleton") == 0) {
         char stem[MS_NAME];
-        strcpy_s(t->skeleton, sizeof t->skeleton, name);
+        strncpy_s(t->skeleton, sizeof t->skeleton, name, _TRUNCATE);
         strip_ext(name, stem, sizeof stem);
-        strcat_s(stem, sizeof stem, ".md6mesh");
-        if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strcpy_s(t->mesh, sizeof t->mesh, stem);
+        strncat_s(stem, sizeof stem, ".md6mesh", _TRUNCATE);
+        if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
     } else if (strcmp(t->type, "anim") == 0) {
         unsigned char *b = NULL; size_t n = 0;
-        strcpy_s(t->clip, sizeof t->clip, name);
+        strncpy_s(t->clip, sizeof t->clip, name, _TRUNCATE);
         /* The clip's rig is named right after the container's two timestamps. */
         if (read_kind(SH_ASSET_ANIMATION, name, SH_ASSETS_READ_MAX, NULL, &b, &n)) {
             mr r = { b, n, 12 };
@@ -1727,16 +1747,16 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
         if (t->skeleton[0]) {
             char stem[MS_NAME];
             strip_ext(t->skeleton, stem, sizeof stem);
-            strcat_s(stem, sizeof stem, ".md6mesh");
-            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strcpy_s(t->mesh, sizeof t->mesh, stem);
+            strncat_s(stem, sizeof stem, ".md6mesh", _TRUNCATE);
+            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
         }
     } else if (strcmp(t->type, "animWeb") == 0 || strcmp(t->type, "articulatedFigure") == 0 || strcmp(t->type, "skins") == 0) {
         if (!read_text(req->kind, name, &txt, &len, NULL)) return sh_asset_fail(why, why_cap, "This asset could not be read from the game's files.");
         if (strcmp(t->type, "skins") == 0) {
             char mesh[MS_NAME];
-            strcpy_s(t->skins, sizeof t->skins, name);
+            strncpy_s(t->skins, sizeof t->skins, name, _TRUNCATE);
             _snprintf_s(mesh, sizeof mesh, _TRUNCATE, "%s.md6mesh", name);
-            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, mesh)) strcpy_s(t->mesh, sizeof t->mesh, mesh);
+            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, mesh)) strncpy_s(t->mesh, sizeof t->mesh, mesh, _TRUNCATE);
         } else {
             char md6[MS_NAME] = "";
             lx l = { txt, len, 0 };
@@ -1746,7 +1766,7 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
                 if (k.k == TK_END) break;
                 if (k.k == TK_STR && k.n > 4 && _strnicmp(k.s + k.n - 4, ".md6", 4) == 0) { tk_copy(&k, md6, sizeof md6); break; }
             }
-            if (strcmp(t->type, "animWeb") == 0) strcpy_s(t->animweb, sizeof t->animweb, name);
+            if (strcmp(t->type, "animWeb") == 0) strncpy_s(t->animweb, sizeof t->animweb, name, _TRUNCATE);
             if (md6[0]) load_md6def(t, md6);
         }
         free(txt);
@@ -1790,7 +1810,7 @@ static void emit_mesh(sh_text_buf *o, const ms_mesh *m)
         j_key(o, "blendShapes"); sh_text_append(o, "[", 1);
         for (uint32_t i = 0; i < m->nblends; ++i) {
             if (i) sh_text_append(o, ",", 1);
-            sh_asset_json_string(o, m->blend_names[i]);
+            sh_asset_json_string(o, m->blend_names ? m->blend_names[i] : "");
         }
         sh_text_append(o, "]", 1);
     }
@@ -2231,11 +2251,11 @@ static int model_pose(const sh_asset_request *req, sh_text_buf *out, char *why, 
         if (!read_kind(SH_ASSET_ANIMATION, aname, SH_ASSETS_READ_MAX, NULL, &b, &n))
             return sh_asset_fail(why, why_cap, "This clip is not in the game's files.");
         if (!decode_anim(b, n, &a)) { const char *m = anim_why(b, n); free(b); return sh_asset_fail(why, why_cap, "%s", m); }
-        if (!sname[0]) strcpy_s(sname, sizeof sname, a.skeleton);
+        if (!sname[0]) strncpy_s(sname, sizeof sname, a.skeleton, _TRUNCATE);
     }
     if (!sname[0]) {
         target t;
-        if (resolve(req, &t, why, why_cap)) { strcpy_s(sname, sizeof sname, t.skeleton); target_free(&t); }
+        if (resolve(req, &t, why, why_cap)) { strncpy_s(sname, sizeof sname, t.skeleton, _TRUNCATE); target_free(&t); }
     }
     if (!sname[0] || !read_skel(sname, &k)) { sh_asset_fail(why, why_cap, "This model's skeleton could not be read from the game's files."); goto done; }
 
@@ -2349,7 +2369,7 @@ static int decl_image(const char *txt, size_t len, char *out, size_t cap)
         while (i < len && txt[i] != '\n') ++i;
     }
     if (!best[0]) return 0;
-    strcpy_s(out, cap, best);
+    strncpy_s(out, cap, best, _TRUNCATE);
     return 1;
 }
 
@@ -2914,7 +2934,7 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
             sh_asset_fail(why, why_cap, mem_has(txt, tl, "virtual") ? VT_SENTENCE : "This material names no image the viewer can read.");
             goto done;
         }
-    } else strcpy_s(img, sizeof img, mat);
+    } else strncpy_s(img, sizeof img, mat, _TRUNCATE);
     if (!sh_imgpreview_lookup(SH_ASSET_IMAGE, img, &rec) ||
         !read_kind(SH_ASSET_IMAGE, rec.name, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
         /* Model materials in the SnapMap files are virtual-textured: their images were baked into the
@@ -3244,7 +3264,7 @@ int sh_asset_model_export(int kind, const char *name, sh_export_model *out, char
         }
         if (!decode_bcm(b, n, &p->w)) { sh_asset_fail(why, why_cap, "This clip model uses a layout the exporter cannot read."); goto done; }
         if (!p->w.ne && !p->w.ntri) { skip = 1; sh_asset_fail(why, why_cap, BCM_NO_SHAPE); goto done; }
-        strcpy_s(out->format, sizeof out->format, "cm");
+        strncpy_s(out->format, sizeof out->format, "cm", _TRUNCATE);
         if (p->w.ntri > 0 && p->w.ntri <= MS_MAX_VERTS / 3u) {
             uint32_t nv = p->w.ntri * 3u;
             p->cm_pos = (float *)malloc((size_t)nv * 12u);
@@ -3305,7 +3325,7 @@ int sh_asset_model_export(int kind, const char *name, sh_export_model *out, char
         free(b); b = NULL;
         if (have == 2) { skip = 1; sh_asset_fail(why, why_cap, "This model holds no drawable surface: it is an occlusion or sky shell the game never shows."); goto done; }
         if (have != 1) { sh_asset_fail(why, why_cap, p->m.over ? "This model is too large to export here." : "This model uses a layout the exporter cannot read."); goto done; }
-        strcpy_s(out->format, sizeof out->format, format);
+        strncpy_s(out->format, sizeof out->format, format, _TRUNCATE);
     } else {
         strncpy_s(out->format, sizeof out->format, t->have_def ? "md6" : t->type, _TRUNCATE);
         if (t->mesh[0]) {

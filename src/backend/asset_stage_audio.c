@@ -1426,9 +1426,9 @@ static void au_parse_vorbis(const uint8_t *fmt, size_t fmt_len, const uint8_t *v
             bs0 = v[0x2C];
             bs1 = v[0x2D];
         }
-        if (data && vi->audio_off + 6u <= data_len) {
+        if (data && data_len >= 6u && (size_t)vi->audio_off <= data_len - 6u) {
             vi->has_first_granule = 1;
-            vi->first_granule = au_le32(data + vi->audio_off + 2u);
+            vi->first_granule = au_le32(data + (size_t)vi->audio_off + 2u);
         }
     }
     if (bs0 >= 6 && bs0 <= 13) vi->blocksize0 = 1u << bs0;

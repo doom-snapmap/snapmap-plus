@@ -225,7 +225,7 @@ static int g_held_ready;
 /* 1 when the last read returned a resumed hold's text: that load has had its fetch, so it is never held
  * again (a pinned row that cannot be fetched would otherwise hold every resume). */
 static int g_read_resumed;
-static int g_held_fetched;            /* the held text is a hold's, resumed after its fetch (not an import's) */
+static volatile LONG g_held_fetched;  /* the held text is a hold's, resumed after its fetch (not an import's) */
 
 /* Hold `text` (process heap, taken) read from `path`. When the path cannot be
  * kept for want of memory, nothing is held: the resume reads the file again. */
@@ -240,7 +240,7 @@ static void held_keep(char *text, size_t len, const char *path)
     g_held_len = len;
     g_held_path = kept;
     g_held_ready = 0;
-    g_held_fetched = 0;
+    InterlockedExchange(&g_held_fetched, 0);
     ReleaseSRWLockExclusive(&g_held_lock);
     if (old) HeapFree(GetProcessHeap(), 0, old);
     free(old_path);
@@ -255,19 +255,22 @@ static void held_mark_ready(const char *path)
 
 /* The held text of `path` once its hold resumed (owned by the caller); any
  * other held text is dropped: this read is a new load. */
-static char *held_take(const char *path, size_t *out_len)
+static char *held_take(const char *path, size_t *out_len, int *out_fetched)
 {
     char *p, *drop = NULL, *old_path;
+    int fetched = 0;
     AcquireSRWLockExclusive(&g_held_lock);
     p = g_held;
+    fetched = InterlockedExchange(&g_held_fetched, 0) != 0;
     if (p && g_held_ready && g_held_path && path && !_stricmp(g_held_path, path)) *out_len = g_held_len;
-    else { drop = p; p = NULL; }
+    else { drop = p; p = NULL; fetched = 0; }
     old_path = g_held_path;
     g_held = NULL;
     g_held_len = 0;
     g_held_path = NULL;
     g_held_ready = 0;
     ReleaseSRWLockExclusive(&g_held_lock);
+    if (out_fetched) *out_fetched = fetched;
     if (drop) HeapFree(GetProcessHeap(), 0, drop);
     free(old_path);
     return p;
@@ -296,8 +299,8 @@ static char *read_source_file_why(size_t *out_len, char **why, int *importing)
         return NULL;
     }
     {
-        int fetched = g_held_fetched;
-        held = held_take(path, out_len);
+        int fetched = 0;
+        held = held_take(path, out_len, &fetched);
         g_read_resumed = held != NULL && fetched;
     }
     if (held) {
@@ -882,8 +885,8 @@ int sh_rawmap_reopen_after_mods(char **note)
     char *path = resolve_source_path(), *msg = NULL, *line;
     const char *name = rawmap_base_name(path);
     if (note) *note = NULL;
+    InterlockedExchange(&g_held_fetched, 1);
     held_mark_ready(path);   /* the reload below parses the bytes the hold checked */
-    g_held_fetched = 1;
     if (sh_editor_frame_request_reload(&msg)) {
         line = sh_textf("RAWMAP: resuming the held open of %s", rawmap_s(path));
         backend_log(line ? line : "RAWMAP: resuming the held rawmap");
@@ -930,9 +933,17 @@ static int deser_prepared(const char *json, void *out_map)
     sh_map_settings_loaded(rc);
     /* Record which read this was, the map it filled and its text for the published-map and offline-play gates. */
     sh_modpublished_parse_seen(g_parse_kind, json, out_map, rc);
-    if (rc) sh_map_render_loaded(out_map);
-    if (rc) sh_map_bounds_loaded(out_map);
-    if (rc) sh_world_area_cell_map_opened();
+    if (rc) {
+        /* A new map actually loaded: invalidate the previous map's save target and cut grid models,
+         * and select the newly loaded map's render/bounds settings. Refused or failed parses leave
+         * the currently open map's state intact. */
+        InterlockedIncrement(&g_load_generation);
+        sh_rawmap_clear_save_target_for_new_map();
+        sh_nav_bake_map_opened();
+        sh_map_render_loaded(out_map);
+        sh_map_bounds_loaded(out_map);
+        sh_world_area_cell_map_opened();
+    }
     if (prepared) HeapFree(GetProcessHeap(), 0, prepared);
     if (published) HeapFree(GetProcessHeap(), 0, published);
     return rc;
@@ -950,14 +961,6 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
     /* The return address is the engine caller's: PublishedMapRead+0x12A or SnapMapReadSizeLimit+0x5D for a
      * published read. */
     g_parse_kind = sh_modpublished_classify(caller);
-    sh_map_render_loaded(NULL);
-    sh_map_bounds_loaded(NULL);
-
-    /* A map is being opened, so the last map's save file stops applying. */
-    InterlockedIncrement(&g_load_generation);
-    sh_rawmap_clear_save_target_for_new_map();
-    /* The editor may reuse the map object, so the placement grid's cut models reset on every parse. */
-    sh_nav_bake_map_opened();
 
     if (rawmap_parse_is_reload(g_parse_kind)) {
         local_read.text = NULL;
@@ -975,24 +978,31 @@ static int rawmap_parse_from(const char *json, void *out_map, const void *caller
         free(line);
         /* The checked text stays held until the reload ends, so a second parse in the same LoadMap sees it. */
         rc = deser_prepared(g_prepared, out_map);
-        /* The open map came from a rawmap, which is what the branch answer keys off. */
-        open_borrow_reset();
-        InterlockedExchange(&g_open_is_rawmap, 1);
-        open_identity_set(rc ? rawmap_base_name(g_prepared_path) : NULL);
+        if (rc) {
+            /* The open map came from a rawmap, which is what the branch answer keys off. */
+            open_borrow_reset();
+            InterlockedExchange(&g_open_is_rawmap, 1);
+            open_identity_set(rawmap_base_name(g_prepared_path));
+        }
         return rc;
     }
-    InterlockedExchange(&g_open_is_rawmap, 0);   /* the engine's own map: let the engine answer */
-    open_identity_set(NULL);
     char *copy = local_copy_for_parse(caller, json, g_parse_kind);
-    if (!copy) return deser_prepared(json, out_map);
     int result;
-    __try {
-        result = deser_prepared(copy, out_map);
-    } __finally {
-        free(copy);
+    if (!copy) {
+        result = deser_prepared(json, out_map);
+    } else {
+        __try {
+            result = deser_prepared(copy, out_map);
+        } __finally {
+            free(copy);
+        }
+        backend_log(result ? "MAP: opened the updated vanilla copy of this local save" :
+                             "MAP: the updated vanilla copy failed to open");
     }
-    backend_log(result ? "MAP: opened the updated vanilla copy of this local save" :
-                         "MAP: the updated vanilla copy failed to open");
+    if (result) {
+        InterlockedExchange(&g_open_is_rawmap, 0);   /* the engine's own map: let the engine answer */
+        open_identity_set(NULL);
+    }
     return result;
 }
 

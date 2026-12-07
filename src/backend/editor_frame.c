@@ -442,6 +442,10 @@ int sh_editor_frame_request_rawmap_save_to(const char *destination, char **msg)
     request.generation = sh_rawmap_load_generation();
     request.map = ef_live_map((void *)g_editor_obj);
     if (!request.map) { why = EF_OPEN_A_MAP; goto done; }
+    if (msg) {
+        free(*msg);
+        *msg = sh_textf("Saving the open map to %s.", request.destination);
+    }
     free(g_save_request.destination);
     g_save_request = request;
     InterlockedExchange(&g_save_pending, 1);
@@ -449,7 +453,6 @@ int sh_editor_frame_request_rawmap_save_to(const char *destination, char **msg)
 done:
     ReleaseSRWLockExclusive(&g_save_lock);
     if (why) ef_msg(msg, why);
-    else if (msg && accepted) *msg = sh_textf("Saving the open map to %s.", request.destination);
     if (!accepted) free(request.destination);
     return accepted;
 }
