@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -47,6 +49,36 @@ func loosePackageRequest(rel string) string {
 	return ""
 }
 
+func loosePolicyRowValid(bank, line string) bool {
+	v := strings.Split(line, "\t")
+	if len(v) != 3 {
+		return false
+	}
+	if bank == "resources" {
+		provider := v[2]
+		if provider == "" {
+			provider = v[1]
+		}
+		return (earlierResource{v[0], v[1], provider, v[2] == ""}).valid()
+	}
+	return v[0] == "cvar" && (v[1] == "g_useResourceBlackList" || v[1] == "g_useImageBlackList") && v[2] == "0"
+}
+
+func filterLoosePolicy(name string, data []byte) []byte {
+	bank := strings.ToLower(filepath.Base(filepath.Dir(name)))
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSuffix(line, "\r")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if loosePolicyRowValid(bank, trimmed) {
+			lines = append(lines, trimmed)
+		}
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
 // Only typed manifests and requirements at the historical package root establish policy.
 func loosePolicy(root, name string) (bool, error) {
 	rel, err := filepath.Rel(root, name)
@@ -72,29 +104,85 @@ func loosePolicy(root, name string) (bool, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		v := strings.Split(line, "\t")
-		good := false
-		if len(v) == 3 {
-			if bank == "resources" {
-				provider := v[2]
-				if provider == "" {
-					provider = v[1]
-				}
-				good = (earlierResource{v[0], v[1], provider, v[2] == ""}).valid()
-			} else {
-				good = v[0] == "cvar" && (v[1] == "g_useResourceBlackList" || v[1] == "g_useImageBlackList") && v[2] == "0"
-			}
-		}
-		if good {
+		if loosePolicyRowValid(bank, line) {
 			seen = true
 		} else {
 			bad = true
 		}
 	}
 	if seen && bad {
-		return false, fmt.Errorf("earlier policy contains unrecognized rows in %s", name)
+		ui.Warn("Dropped unrecognized rows in earlier policy %s.", name)
 	}
 	return seen, nil
+}
+
+func (p *migrationPlan) pickOverridesTarget() (string, string, bool, error) {
+	modsDir := filepath.Join(p.data, "mods")
+	warned := false
+	for i := 1; i <= 1000; i++ {
+		name := "my-overrides"
+		if i > 1 {
+			name = fmt.Sprintf("my-overrides-%d", i)
+		}
+		cand := filepath.Join(modsDir, name)
+		if !plainPath(cand) {
+			if !warned {
+				ui.Warn("Folder %s is linked; selecting another folder for loose overrides.", cand)
+				warned = true
+			}
+			continue
+		}
+		descriptor := filepath.Join(cand, "mod.json")
+		source, err := p.plannedAuthorFile(descriptor)
+		if err == nil && isRegular(source) {
+			old, rerr := os.ReadFile(source)
+			if rerr == nil {
+				var original earlierObject
+				if json.Unmarshal(bytes.TrimPrefix(old, []byte{0xef, 0xbb, 0xbf}), &original) == nil {
+					block := earlierObject{}
+					_ = json.Unmarshal(original["snapmap-plus"], &block)
+					if pinString(block, "salt") == earlierSalt(name) {
+						return name, cand, true, nil
+					}
+				}
+			}
+			if !warned {
+				ui.Warn("Another mod occupies %s; selecting another folder for loose overrides.", cand)
+				warned = true
+			}
+			continue
+		}
+		info, statErr := os.Lstat(cand)
+		if os.IsNotExist(statErr) {
+			return name, cand, false, nil
+		}
+		if statErr == nil && info.IsDir() {
+			if entries, rerr := os.ReadDir(cand); rerr == nil && len(entries) == 0 {
+				return name, cand, false, nil
+			}
+		}
+		if !warned {
+			ui.Warn("An existing folder occupies %s; selecting another folder for loose overrides.", cand)
+			warned = true
+		}
+	}
+	return "", "", false, fmt.Errorf("no free my-overrides folder under %s", modsDir)
+}
+
+func (p *migrationPlan) targetConflicts(dst, src string) (bool, error) {
+	next, err := migrationFileHash(src)
+	if err != nil {
+		return false, err
+	}
+	key := strings.ToLower(filepath.Clean(dst))
+	if i, ok := p.destinations[key]; ok {
+		return p.Changes[i].After != next, nil
+	}
+	old, err := migrationFileHash(dst)
+	if err != nil {
+		return false, err
+	}
+	return old != "" && old != next, nil
 }
 
 func (p *migrationPlan) loose(home string) error {
@@ -119,7 +207,8 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
-			return err
+			ui.Warn("Skipped loose override %s: %v.", path, err)
+			return nil
 		}
 		rel = filepath.ToSlash(rel)
 		if looseGameRequest(rel) && !strings.HasPrefix(strings.ToLower(rel), "shader_includes/") {
@@ -129,7 +218,7 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 			requests[path] = []string{request}
 			wrapped = append(wrapped, path)
 		} else if policy, err := loosePolicy(root, path); err != nil {
-			return err
+			ui.Warn("Skipped unreadable policy %s: %v.", path, err)
 		} else if policy {
 			policies = append(policies, path)
 		} else if pinRelative(rel) {
@@ -143,13 +232,14 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	if len(candidates) > 0 {
 		exact, err := earlierLooseCatalog(p.pins.doom, candidates)
 		if err != nil {
-			return err
-		}
-		for _, rel := range candidates {
-			if names := exact[rel]; len(names) > 0 {
-				file := filepath.Join(root, filepath.FromSlash(rel))
-				requests[file] = names
-				files = append(files, file)
+			ui.Warn("Could not inspect loose override catalog: %v; skipping catalog-only loose files.", err)
+		} else {
+			for _, rel := range candidates {
+				if names := exact[rel]; len(names) > 0 {
+					file := filepath.Join(root, filepath.FromSlash(rel))
+					requests[file] = names
+					files = append(files, file)
+				}
 			}
 		}
 	}
@@ -170,46 +260,32 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	langPairs := map[string]map[string]string{}
 	var stringFiles []string
 	if stringsDir != "" && plainPath(stringsDir) {
-		addStrings := func(code, path string, words map[string]string) error {
+		addStrings := func(code, path string, words map[string]string) {
 			if len(words) == 0 {
-				return nil
+				return
 			}
 			if langPairs[code] == nil {
 				langPairs[code] = map[string]string{}
 			}
-			for id, val := range words {
+			for _, id := range slices.Sorted(maps.Keys(words)) {
+				val := words[id]
 				if current, ok := langPairs[code][id]; ok && current != val {
-					return fmt.Errorf("string %s disagrees in %s", id, path)
+					ui.Warn("String %q in %s differs from higher-priority catalog; keeping higher-priority value.", id, path)
+					continue
 				}
 				langPairs[code][id] = val
 			}
 			stringFiles = append(stringFiles, path)
-			return nil
 		}
-		stridsFile := filepath.Join(stringsDir, "strids.json")
-		if plainPath(stridsFile) && isRegular(stridsFile) {
-			raw, err := os.ReadFile(stridsFile)
-			if err != nil {
-				return err
-			}
-			var pairs map[string]string
-			if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &pairs) == nil && len(pairs) > 0 {
-				if err = addStrings("en", stridsFile, pairs); err != nil {
-					return err
-				}
-			}
-		}
+		// Read locale files (e.g. en.json) before strids.json so en.json takes precedence.
 		if entries, err := os.ReadDir(stringsDir); err == nil {
 			for _, e := range entries {
 				if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".json") || strings.EqualFold(e.Name(), "strids.json") {
 					continue
 				}
 				stem := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-				code := stem
-				if normal, ok := editorLanguageCodes[strings.ToLower(stem)]; ok {
-					code = normal
-				}
-				if !editorLocale.MatchString(code) {
+				code, ok := normalizeEditorLocale(stem)
+				if !ok {
 					continue
 				}
 				path := filepath.Join(stringsDir, e.Name())
@@ -218,102 +294,234 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 				}
 				raw, err := os.ReadFile(path)
 				if err != nil {
-					return err
-				}
-				words, err := editorWords(raw)
-				if err != nil || len(words) == 0 {
+					ui.Warn("Skipped unreadable string file %s: %v.", path, err)
 					continue
 				}
-				if err = addStrings(code, path, words); err != nil {
-					return err
+				words, err := editorWords(raw)
+				if err != nil {
+					ui.Warn("Skipped invalid string file %s: %v.", path, err)
+					continue
 				}
+				if len(words) == 0 {
+					continue
+				}
+				addStrings(code, path, words)
+			}
+		} else if !os.IsNotExist(err) {
+			ui.Warn("Could not read strings folder %s: %v.", stringsDir, err)
+		}
+		stridsFile := filepath.Join(stringsDir, "strids.json")
+		if plainPath(stridsFile) && isRegular(stridsFile) {
+			raw, err := os.ReadFile(stridsFile)
+			if err != nil {
+				ui.Warn("Skipped unreadable string file %s: %v.", stridsFile, err)
+			} else if words, werr := editorWords(raw); werr != nil {
+				ui.Warn("Skipped invalid string file %s: %v.", stridsFile, werr)
+			} else if len(words) > 0 {
+				addStrings("en", stridsFile, words)
 			}
 		}
 	}
 	if len(files) == 0 && len(policies) == 0 && len(langPairs) == 0 {
 		return nil
 	}
+	overrideID, target, _, err := p.pickOverridesTarget()
+	if err != nil {
+		return err
+	}
 	temp, err := os.MkdirTemp(p.work, "overrides-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(temp)
+
+	stageInput := func(inputDir string, activeFiles, activePolicies []string) ([]string, map[string][]string, error) {
+		if err := os.MkdirAll(filepath.Join(inputDir, "assets"), 0755); err != nil {
+			return nil, nil, err
+		}
+		desc := map[string]any{"id": overrideID, "name": "My overrides"}
+		if len(langPairs) > 0 {
+			desc["strings"] = langPairs
+		}
+		encoded, err := json.Marshal(desc)
+		if err != nil {
+			return nil, nil, err
+		}
+		marker := "mod.json"
+		if len(activePolicies) > 0 {
+			marker = "package.json"
+		}
+		if err := os.WriteFile(filepath.Join(inputDir, marker), encoded, 0600); err != nil {
+			return nil, nil, err
+		}
+		var staged []string
+		authorToSource := map[string][]string{}
+		for _, file := range activeFiles {
+			okFile := true
+			for _, request := range requests[file] {
+				if _, aerr := earlierAuthorPath(overrideID, request); aerr != nil {
+					ui.Warn("Skipped untranslatable loose override %s: %v.", file, aerr)
+					okFile = false
+					break
+				}
+			}
+			if !okFile {
+				continue
+			}
+			collided := false
+			for _, request := range requests[file] {
+				dst := filepath.Join(inputDir, "assets", filepath.FromSlash(request))
+				if earlierPathExists(dst) && !identicalFiles(file, dst) {
+					ui.Warn("Duplicate loose override for %s at %s; keeping higher-priority file and leaving duplicate untouched.", request, file)
+					collided = true
+					break
+				}
+			}
+			if collided {
+				continue
+			}
+			copied := true
+			for _, request := range requests[file] {
+				dst := filepath.Join(inputDir, "assets", filepath.FromSlash(request))
+				if earlierPathExists(dst) {
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+					ui.Warn("Skipped loose override %s: %v.", file, err)
+					copied = false
+					break
+				}
+				if err := copyFile(file, dst); err != nil {
+					ui.Warn("Skipped loose override %s: %v.", file, err)
+					copied = false
+					break
+				}
+			}
+			if !copied {
+				continue
+			}
+			staged = append(staged, file)
+			for _, request := range requests[file] {
+				if author, aerr := earlierAuthorPath(overrideID, request); aerr == nil {
+					low := strings.ToLower(author)
+					authorToSource[low] = append(authorToSource[low], file)
+					if rest, ok := strings.CutPrefix(low, "decls/snapeditorentitydef/"); ok {
+						authorToSource["editor/templates/"+rest] = append(authorToSource["editor/templates/"+rest], file)
+					} else if rest, ok := strings.CutPrefix(low, "native/"); ok {
+						authorToSource["editor/native/"+rest] = append(authorToSource["editor/native/"+rest], file)
+					}
+				}
+			}
+		}
+		for _, file := range activePolicies {
+			rel, _ := filepath.Rel(filepath.Join(root, "generated"), file)
+			dst := filepath.Join(inputDir, rel)
+			raw, rerr := os.ReadFile(file)
+			if rerr != nil {
+				ui.Warn("Skipped unreadable policy %s: %v.", file, rerr)
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+				return nil, nil, err
+			}
+			if err := os.WriteFile(dst, filterLoosePolicy(file, raw), 0600); err != nil {
+				return nil, nil, err
+			}
+		}
+		return staged, authorToSource, nil
+	}
+
 	input := filepath.Join(temp, "source")
-	if err = os.MkdirAll(filepath.Join(input, "assets"), 0755); err != nil {
-		return err
-	}
-	desc := map[string]any{"id": "my-overrides", "name": "My overrides"}
-	if len(langPairs) > 0 {
-		desc["strings"] = langPairs
-	}
-	encoded, err := json.Marshal(desc)
+	stagedFiles, authorToSource, err := stageInput(input, files, policies)
 	if err != nil {
 		return err
 	}
-	marker := "mod.json"
-	if len(policies) > 0 {
-		marker = "package.json"
-	}
-	if err = os.WriteFile(filepath.Join(input, marker), encoded, 0600); err != nil {
-		return err
-	}
-	for _, file := range files {
-		for _, request := range requests[file] {
-			dst := filepath.Join(input, "assets", filepath.FromSlash(request))
-			if earlierPathExists(dst) {
-				if !identicalFiles(file, dst) {
-					return fmt.Errorf("different loose overrides provide %s", request)
-				}
-				continue
-			}
-			if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-				return err
-			}
-			if err = copyFile(file, dst); err != nil {
-				return err
-			}
-		}
-	}
-	for _, file := range policies {
-		rel, _ := filepath.Rel(filepath.Join(root, "generated"), file)
-		dst := filepath.Join(input, rel)
-		if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			return err
-		}
-		if err = copyFile(file, dst); err != nil {
-			return err
-		}
+	if len(stagedFiles) == 0 && len(policies) == 0 && len(langPairs) == 0 {
+		return nil
 	}
 	converted := filepath.Join(temp, "converted")
-	target := filepath.Join(p.data, "mods", "my-overrides")
 	if _, err = p.translateLocalAuthor(input, converted, target, nil, nil, nil); err != nil {
-		return err
+		// Isolate individual failing loose files so all valid loose files and strings still migrate.
+		var goodFiles []string
+		for idx, file := range stagedFiles {
+			probeIn := filepath.Join(temp, fmt.Sprintf("probe-in-%d", idx))
+			probeOut := filepath.Join(temp, fmt.Sprintf("probe-out-%d", idx))
+			if err := os.MkdirAll(filepath.Join(probeIn, "assets"), 0755); err != nil {
+				continue
+			}
+			probeDesc, _ := json.Marshal(map[string]any{"id": overrideID, "name": "My overrides"})
+			_ = os.WriteFile(filepath.Join(probeIn, "mod.json"), probeDesc, 0600)
+			for _, request := range requests[file] {
+				dst := filepath.Join(probeIn, "assets", filepath.FromSlash(request))
+				_ = os.MkdirAll(filepath.Dir(dst), 0755)
+				_ = copyFile(file, dst)
+			}
+			if _, perr := p.translateLocalAuthor(probeIn, probeOut, target, nil, nil, nil); perr != nil {
+				ui.Warn("Skipped loose override %s (%v); leaving it untouched.", file, perr)
+				continue
+			}
+			goodFiles = append(goodFiles, file)
+		}
+		var goodPolicies []string
+		for idx, file := range policies {
+			probeIn := filepath.Join(temp, fmt.Sprintf("probe-pol-in-%d", idx))
+			probeOut := filepath.Join(temp, fmt.Sprintf("probe-pol-out-%d", idx))
+			if err := os.MkdirAll(filepath.Join(probeIn, "assets"), 0755); err != nil {
+				continue
+			}
+			probeDesc, _ := json.Marshal(map[string]any{"id": overrideID, "name": "My overrides"})
+			_ = os.WriteFile(filepath.Join(probeIn, "package.json"), probeDesc, 0600)
+			rel, _ := filepath.Rel(filepath.Join(root, "generated"), file)
+			dst := filepath.Join(probeIn, rel)
+			if raw, rerr := os.ReadFile(file); rerr == nil {
+				_ = os.MkdirAll(filepath.Dir(dst), 0755)
+				_ = os.WriteFile(dst, filterLoosePolicy(file, raw), 0600)
+				if _, perr := p.translateLocalAuthor(probeIn, probeOut, target, nil, nil, nil); perr != nil {
+					ui.Warn("Skipped loose policy %s (%v); leaving it untouched.", file, perr)
+					continue
+				}
+				goodPolicies = append(goodPolicies, file)
+			}
+		}
+		if len(goodFiles) == 0 && len(goodPolicies) == 0 && len(langPairs) == 0 {
+			ui.Warn("No loose overrides could be translated from %s: %v.", root, err)
+			return nil
+		}
+		input = filepath.Join(temp, "source-filtered")
+		converted = filepath.Join(temp, "converted-filtered")
+		stagedFiles, authorToSource, err = stageInput(input, goodFiles, goodPolicies)
+		if err != nil {
+			return err
+		}
+		policies = goodPolicies
+		if _, err = p.translateLocalAuthor(input, converted, target, nil, nil, nil); err != nil {
+			return err
+		}
 	}
 	if err = stageEditorTiles(converted); err != nil {
-		return err
+		ui.Warn("Could not stage editor tiles for %s: %v.", target, err)
 	}
 	for _, file := range append(inactive, policies...) {
 		rel, _ := filepath.Rel(root, file)
 		dst := filepath.Join(converted, rel)
 		if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			return err
+			ui.Warn("Could not copy %s: %v.", file, err)
+			continue
 		}
 		if err = copyFile(file, dst); err != nil {
-			return err
+			ui.Warn("Could not copy %s: %v.", file, err)
+			continue
 		}
+		low := strings.ToLower(filepath.ToSlash(rel))
+		authorToSource[low] = append(authorToSource[low], file)
 	}
 	descriptor := filepath.Join(target, "mod.json")
 	source, err := p.plannedAuthorFile(descriptor)
 	if err != nil {
 		return err
 	}
-	if !isRegular(source) {
-		if entries, e := os.ReadDir(target); e == nil && len(entries) > 0 {
-			return fmt.Errorf("an existing folder already uses %s", target)
-		} else if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-	} else {
+	mergedExisting := isRegular(source)
+	if mergedExisting {
 		old, err := os.ReadFile(source)
 		if err != nil {
 			return err
@@ -321,11 +529,6 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 		var original earlierObject
 		if json.Unmarshal(bytes.TrimPrefix(old, []byte{0xef, 0xbb, 0xbf}), &original) != nil {
 			return fmt.Errorf("could not read %s", descriptor)
-		}
-		block := earlierObject{}
-		json.Unmarshal(original["snapmap-plus"], &block)
-		if salt := pinString(block, "salt"); salt != earlierSalt("my-overrides") {
-			return fmt.Errorf("another mod occupies %s", target)
 		}
 		if len(langPairs) > 0 || len(policies) > 0 {
 			var normalized earlierObject
@@ -342,54 +545,57 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 				a = map[string]any{}
 				if v := original["requirements"]; v != nil {
 					if err = json.Unmarshal(v, &a); err != nil || a == nil {
-						return fmt.Errorf("invalid requirements in %s", descriptor)
+						ui.Warn("Skipped merging requirements into %s: invalid existing requirements.", descriptor)
+						a = nil
 					}
 				}
-				if err = json.Unmarshal(normalized["requirements"], &b); err != nil {
-					return err
-				}
-				dst, err := earlierSection(a, "cvars")
-				if err != nil {
-					return err
-				}
-				src, _ := b["cvars"].(map[string]any)
-				for key, value := range src {
-					if err = earlierAddSetting(dst, key, value); err != nil {
-						return err
+				if a != nil && json.Unmarshal(normalized["requirements"], &b) == nil {
+					if dst, serr := earlierSection(a, "cvars"); serr == nil {
+						src, _ := b["cvars"].(map[string]any)
+						for _, key := range slices.Sorted(maps.Keys(src)) {
+							if _, exists := dst[key]; exists {
+								if err = earlierAddSetting(dst, key, src[key]); err != nil {
+									ui.Warn("Kept higher-priority requirement %q in %s.", key, descriptor)
+								}
+							} else {
+								dst[key] = src[key]
+							}
+						}
+						if updated, serr := earlierSetMember(newRaw, "requirements", pinJSON(a)); serr == nil {
+							newRaw = updated
+						}
 					}
-				}
-				newRaw, err = earlierSetMember(newRaw, "requirements", pinJSON(a))
-				if err != nil {
-					return err
 				}
 			}
 			if len(langPairs) > 0 {
 				var languages map[string]map[string]string
 				if raw := original["strings"]; raw != nil && json.Unmarshal(raw, &languages) != nil {
-					return fmt.Errorf("invalid strings in %s", descriptor)
-				}
-				if languages == nil {
-					languages = map[string]map[string]string{}
-				}
-				var additions map[string]map[string]string
-				if err = json.Unmarshal(normalized["strings"], &additions); err != nil {
-					return err
-				}
-				for lang, words := range additions {
-					if languages[lang] == nil {
-						languages[lang] = map[string]string{}
+					ui.Warn("Skipped merging strings into %s: invalid existing strings.", descriptor)
+				} else {
+					if languages == nil {
+						languages = map[string]map[string]string{}
 					}
-					for id, val := range words {
-						if current, ok := languages[lang][id]; ok && current != val {
-							return fmt.Errorf("string %s is already different in %s", id, descriptor)
+					var additions map[string]map[string]string
+					if json.Unmarshal(normalized["strings"], &additions) == nil {
+						for _, lang := range slices.Sorted(maps.Keys(additions)) {
+							words := additions[lang]
+							if languages[lang] == nil {
+								languages[lang] = map[string]string{}
+							}
+							for _, id := range slices.Sorted(maps.Keys(words)) {
+								val := words[id]
+								if current, ok := languages[lang][id]; ok && current != val {
+									ui.Warn("String %q differs from existing %s; keeping higher-priority value.", id, descriptor)
+									continue
+								}
+								languages[lang][id] = val
+							}
 						}
-						languages[lang][id] = val
+						val, _ := json.Marshal(languages)
+						if updated, serr := earlierSetMember(newRaw, "strings", val); serr == nil {
+							newRaw = updated
+						}
 					}
-				}
-				val, _ := json.Marshal(languages)
-				newRaw, err = earlierSetMember(newRaw, "strings", val)
-				if err != nil {
-					return err
 				}
 			}
 			if !bytes.Equal(newRaw, old) {
@@ -402,12 +608,84 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 			return err
 		}
 	}
-	if err = p.transferTree(converted, target, "Mods", false); err != nil {
+	keepSource := map[string]bool{}
+	transferred := 0
+	var deferredDescriptor string
+	if err = filepath.WalkDir(converted, func(path string, e fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if !plainPath(path) {
+			return fmt.Errorf("linked content at %s", path)
+		}
+		if e.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(converted, path)
+		if err != nil {
+			return err
+		}
+		slashRel := strings.ToLower(filepath.ToSlash(rel))
+		if !mergedExisting && slashRel == "mod.json" {
+			deferredDescriptor = path
+			return nil
+		}
+		dst := filepath.Join(target, rel)
+		if slashRel == "editor/imported-tiles.json" {
+			current, cerr := p.plannedAuthorFile(dst)
+			if cerr == nil && isRegular(current) {
+				existingRaw, r1 := os.ReadFile(current)
+				incomingRaw, r2 := os.ReadFile(path)
+				if r1 == nil && r2 == nil {
+					if merged, merr := mergeImportedTilesJSON(existingRaw, incomingRaw); merr == nil {
+						if err := p.updateAuthorFile(dst, current, merged); err != nil {
+							return err
+						}
+						transferred++
+						return nil
+					}
+				}
+			}
+		}
+		conflicts, cerr := p.targetConflicts(dst, path)
+		if cerr != nil {
+			ui.Warn("Skipped loose override %s: %v.", rel, cerr)
+			for _, sf := range authorToSource[slashRel] {
+				keepSource[sf] = true
+			}
+			return nil
+		}
+		if conflicts {
+			ui.Warn("Loose override %s conflicts with higher-priority %s; keeping higher-priority file and leaving source untouched.", rel, dst)
+			for _, sf := range authorToSource[slashRel] {
+				keepSource[sf] = true
+			}
+			return nil
+		}
+		if err := p.put(dst, path, "Mods", false); err != nil {
+			ui.Warn("Skipped loose override %s: %v.", rel, err)
+			for _, sf := range authorToSource[slashRel] {
+				keepSource[sf] = true
+			}
+			return nil
+		}
+		transferred++
+		return nil
+	}); err != nil {
 		return err
 	}
-	for _, file := range append(append(files, policies...), inactive...) {
-		if err = p.remove(file, "Mods"); err != nil {
+	if deferredDescriptor != "" && (transferred > 0 || len(langPairs) > 0 || len(policies) > 0) {
+		if err = p.put(descriptor, deferredDescriptor, "Mods", false); err != nil {
 			return err
+		}
+	}
+	for _, file := range append(append(stagedFiles, policies...), inactive...) {
+		if keepSource[file] {
+			continue
+		}
+		if err = p.remove(file, "Mods"); err != nil {
+			ui.Warn("Could not remove migrated loose file %s: %v.", file, err)
+			continue
 		}
 		for d := filepath.Dir(file); under(root, d); d = filepath.Dir(d) {
 			p.empty(d)
@@ -416,11 +694,14 @@ func (p *migrationPlan) looseAt(root, stringsDir string) error {
 	p.empty(root)
 	for _, sf := range stringFiles {
 		if err = p.remove(sf, "Mods"); err != nil {
-			return err
+			ui.Warn("Could not remove migrated string file %s: %v.", sf, err)
+			continue
 		}
 		p.empty(filepath.Dir(sf))
 	}
-	p.noteModChanges(target, start)
-	p.editorAuthors = append(p.editorAuthors, target)
+	if len(p.Changes) > start {
+		p.noteModChanges(target, start)
+		p.editorAuthors = append(p.editorAuthors, target)
+	}
 	return nil
 }

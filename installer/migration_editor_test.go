@@ -70,19 +70,93 @@ func TestEditorMigrationKeepsBindingsCatalogsAndCachedMapBytes(t *testing.T) {
 	}
 }
 
-func TestEditorMigrationRejectsConflictingCatalogBeforeChangingSource(t *testing.T) {
+func TestEditorMigrationKeepsExistingCatalogOnKeyConflict(t *testing.T) {
 	r := newUpdateRig(t, "dev")
 	dir := filepath.Join(r.data, "mods", "test")
 	file := filepath.Join(dir, "mod.json")
-	const doc = `{"strings":{"en":{"a":"old"}},"name":"My mod"}`
+	const doc = `{"strings":{"en":{"a":"old","b":"added"}},"name":"My mod"}`
 	writeF(t, file, doc)
 	writeF(t, filepath.Join(dir, "editor", "strings", "en.json"), `{"a":"new"}`)
 	plan, done, err := preparePlayerMigration("", r.data, "")
 	defer done()
-	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "different translations") || plan.ready() || readF(t, file) != doc {
-		t.Fatalf("conflicting catalog: err=%v skipped=%+v", err, plan.Skipped)
+	if err != nil || len(plan.Skipped) != 0 {
+		t.Fatalf("conflicting catalog should resolve gracefully: err=%v skipped=%+v", err, plan.Skipped)
+	}
+	if err := plan.commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := readF(t, filepath.Join(dir, "editor", "strings", "en.json"))
+	if !strings.Contains(got, `"a": "new"`) || !strings.Contains(got, `"b": "added"`) {
+		t.Fatalf("expected existing key kept and new key merged, got: %s", got)
+	}
+	if strings.Contains(readF(t, file), `"strings"`) {
+		t.Fatal("strings member was not removed from mod.json")
 	}
 	if _, err = os.Stat(filepath.Join(dir, "editor", "imported-tiles.json")); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestEditorLocaleNormalizationMetadataAndAtomicStaging(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"en_US", "en-US", true},
+		{"en-us", "en-US", true},
+		{"EN", "en", true},
+		{"zh_hant", "zh-Hant", true},
+		{"es_419", "es-419", true},
+		{"English", "en", true},
+		{"../evil", "", false},
+	} {
+		got, ok := normalizeEditorLocale(tc.in)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("normalizeEditorLocale(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	words, err := editorWords([]byte(`{"hello":"world","_meta":{"v":1},"count":42}`))
+	if err != nil || len(words) != 1 || words["hello"] != "world" {
+		t.Fatalf("editorWords did not skip non-string metadata cleanly: %v %v", words, err)
+	}
+
+	// mod.json with duplicate non-strings key and normalized locale en_US still migrates cleanly.
+	r := newUpdateRig(t, "dev")
+	dir := filepath.Join(r.data, "mods", "locale-mod")
+	writeF(t, filepath.Join(dir, "mod.json"), `{"name":"A","name":"B","strings":{"en_US":{"k":"Hello","_note":1}}}`)
+	if err := convertEarlierData("", r.data); err != nil {
+		t.Fatal(err)
+	}
+	got := readF(t, filepath.Join(dir, "editor", "strings", "en-US.json"))
+	if !strings.Contains(got, `"k": "Hello"`) || strings.Contains(got, "_note") {
+		t.Fatalf("unexpected en-US catalog: %s", got)
+	}
+}
+
+func TestEditorTilesMergeExistingAndSkipCollidingTemplates(t *testing.T) {
+	r := newUpdateRig(t, "dev")
+	dir := filepath.Join(r.data, "mods", "tiles-mod")
+	writeF(t, filepath.Join(dir, "mod.json"), `{"name":"Tiles","snapmap-plus":{"format":2,"salt":"a1234567"}}`)
+	writeF(t, filepath.Join(dir, "editor", "imported-tiles.json"), `{"tiles":{"existing":{"entity":"entities/existing","template":"editor/templates/existing.decl"}}}`)
+	writeF(t, filepath.Join(dir, "editor", "templates", "collide.decl"), "existing template")
+	writeF(t, filepath.Join(dir, "decls", "snapeditorentitydef", "collide.decl"), `{ edit = { entityDef = "entities/collide"; } }`)
+	writeF(t, filepath.Join(dir, "decls", "snapeditorentitydef", "fresh.decl"), `{ edit = { entityDef = "entities/fresh"; } }`)
+	writeF(t, filepath.Join(dir, "editor", "native", "generated", "decls", "snapeditorentitydef", "func", "dup.decl"), "existing native")
+	writeF(t, filepath.Join(dir, "native", "generated", "decls", "snapeditorentitydef", "func", "dup.decl"), "incoming native")
+
+	if err := convertEarlierData("", r.data); err != nil {
+		t.Fatalf("convertEarlierData failed: %v", err)
+	}
+	imported := readF(t, filepath.Join(dir, "editor", "imported-tiles.json"))
+	if !strings.Contains(imported, `"existing"`) || !strings.Contains(imported, `"fresh"`) || strings.Contains(imported, `"collide"`) {
+		t.Fatalf("imported-tiles.json not merged cleanly: %s", imported)
+	}
+	if readF(t, filepath.Join(dir, "editor", "templates", "collide.decl")) != "existing template" {
+		t.Fatal("colliding template was overwritten")
+	}
+	if readF(t, filepath.Join(dir, "editor", "native", "generated", "decls", "snapeditorentitydef", "func", "dup.decl")) != "existing native" {
+		t.Fatal("colliding native decl was overwritten")
 	}
 }

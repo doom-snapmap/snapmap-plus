@@ -12,9 +12,7 @@ import (
 
 // The original snapshot remains an input until every recognized map and prefab has been inspected.
 func (p *migrationPlan) retireBuildHistory() error {
-	if err := p.retireRecovery(); err != nil {
-		return err
-	}
+	_ = p.retireRecovery()
 	for _, home := range p.legacyHomes() {
 		dirs := []string{filepath.Join(home, "mods", ".builds")}
 		if samePath(home, p.data) {
@@ -29,21 +27,26 @@ func (p *migrationPlan) retireBuildHistory() error {
 				continue
 			}
 			if err != nil {
-				return err
+				ui.Warn("Could not read earlier mod builds in %s: %v.", dir, err)
+				continue
 			}
 			for _, child := range entries {
 				folder := filepath.Join(dir, child.Name())
 				if !child.IsDir() || !plainPath(folder) || p.needed[folder] || p.held[folder] {
 					continue
 				}
+				cp := p.checkpoint()
 				if _, err = p.retireSnapshotEntry(folder, filepath.Base(dir) == "legacy-builds", false); err != nil {
-					return err
+					p.rollback(cp)
+					ui.Warn("Kept earlier mod build %s: %v.", folder, err)
+					continue
 				}
 			}
 			p.empty(dir)
 		}
 	}
-	return p.retireMapMods()
+	_ = p.retireMapMods()
+	return nil
 }
 
 func (p *migrationPlan) retireMapMods() error {
@@ -55,7 +58,8 @@ func (p *migrationPlan) retireMapMods() error {
 		if _, err := os.Lstat(mapsDir); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return err
+			ui.Warn("Could not inspect %s: %v.", mapsDir, err)
+			continue
 		}
 		err := walkLibrary(mapsDir, func(dir string, e fs.DirEntry, _ error) error {
 			if !e.IsDir() || dir == mapsDir {
@@ -71,9 +75,12 @@ func (p *migrationPlan) retireMapMods() error {
 				p.empty(dir)
 				return nil
 			}
+			cp := p.checkpoint()
 			retired, err := p.retireSnapshotEntry(dir, false, true)
 			if err != nil {
-				return err
+				p.rollback(cp)
+				ui.Warn("Kept map mod folder %s: %v.", dir, err)
+				return filepath.SkipDir
 			}
 			if !retired {
 				p.Deferred = append(p.Deferred, fmt.Sprintf("%s: unverified map mod folder in mods\\maps; kept the folder", dir))
@@ -81,7 +88,8 @@ func (p *migrationPlan) retireMapMods() error {
 			return filepath.SkipDir
 		})
 		if err != nil {
-			return err
+			ui.Warn("Could not finish checking %s: %v.", mapsDir, err)
+			continue
 		}
 		p.empty(mapsDir)
 	}
@@ -199,7 +207,8 @@ func (p *migrationPlan) retireRecovery() error {
 		return nil
 	}
 	if err != nil {
-		return err
+		ui.Warn("Could not read migration recovery cache %s: %v.", dir, err)
+		return nil
 	}
 	for _, entry := range files {
 		name := entry.Name()
@@ -211,34 +220,39 @@ func (p *migrationPlan) retireRecovery() error {
 		if !ok || !pinHash(key) || !pinHash(hash) {
 			continue
 		}
+		cp := p.checkpoint()
 		if !p.usedRecovery[file] {
-			if len(p.Deferred) > 0 {
+			if len(p.Deferred) > 0 || len(p.Skipped) > 0 {
 				continue
 			}
 			actual, err := migrationFileHash(file)
 			if err != nil {
-				return err
+				ui.Warn("Kept migration recovery archive %s: %v.", file, err)
+				continue
 			}
 			if actual != hash {
 				continue
 			}
 			tmp, err := os.MkdirTemp(p.work, "unused-retry-*")
 			if err != nil {
-				return err
+				ui.Warn("Kept migration recovery archive %s: %v.", file, err)
+				continue
 			}
 			inspect := newEarlierPins(p.data, p.pins.doom, nil)
 			inspect.output = tmp
 			var names earlierGlobalNames
 			_, verified := inspect.readRetry(file, key, &names)
 			if err = os.RemoveAll(tmp); err != nil {
-				return err
+				ui.Warn("Could not remove temporary directory %s: %v.", tmp, err)
 			}
 			if verified != nil {
 				continue
 			}
 		}
 		if err = p.record(file, hash, "", "", "Mods"); err != nil {
-			return err
+			p.rollback(cp)
+			ui.Warn("Kept migration recovery archive %s: %v.", file, err)
+			continue
 		}
 	}
 	p.empty(dir)

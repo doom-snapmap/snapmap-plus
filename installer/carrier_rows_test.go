@@ -48,7 +48,10 @@ func TestRowRootsAndUnitsReadBothShapes(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	for _, bad := range []string{`{"units":[]}`, `{"objects":"x"}`, `{"whole":1}`} {
+	if units, err := rowUnits(rowOf(t, `{"units":[]}`)); err != nil || len(units) != 0 {
+		t.Errorf("empty array units: got %v, %v", units, err)
+	}
+	for _, bad := range []string{`{"units":"x"}`, `{"objects":"x"}`, `{"whole":1}`} {
 		if _, err := rowUnits(rowOf(t, bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
@@ -102,8 +105,11 @@ func TestVanillaOwnersReadBothRowShapes(t *testing.T) {
 		}
 	}
 	o := vanillaOwners{names: map[string]bool{}, ids: map[string]bool{}}
-	if err := o.row(rowOf(t, `{"mod":"a1234567","units":{"map":"not a hash"}}`)); err == nil {
-		t.Error("accepted an invalid unit hash")
+	if err := o.row(rowOf(t, `{"mod":"a1234567","units":{"map":"not a hash"}}`)); err != nil {
+		t.Errorf("malformed unit hash aborted vanilla ownership scan: %v", err)
+	}
+	if !o.ids["a1234567"] || o.names["map"] {
+		t.Errorf("unexpected ownership from malformed hash row: ids=%v names=%v", o.ids, o.names)
 	}
 }
 
@@ -140,9 +146,9 @@ func TestPrefabSidecarJoinsCurrentMember(t *testing.T) {
 	if again, changed, err := convertEarlierJSON(out, side); err != nil || changed || !bytes.Equal(again, out) {
 		t.Fatalf("agreeing member rewritten: %s %v", again, err)
 	}
-	// It disagrees: both files stay.
-	if _, _, err := convertEarlierJSON(out, []byte(`{"desc":"Other","mods":`+old+`}`)); err == nil {
-		t.Fatal("accepted disagreeing prefab metadata")
+	// Inline metadata wins over a disagreeing stale sidecar.
+	if kept, changed, err := convertEarlierJSON(out, []byte(`{"desc":"Other","mods":`+old+`}`)); err != nil || changed || !bytes.Equal(kept, out) {
+		t.Fatalf("inline metadata did not win over stale sidecar: changed=%v err=%v out=%s", changed, err, kept)
 	}
 }
 

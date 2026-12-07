@@ -156,11 +156,7 @@ func (p *migrationPlan) companion(path string, body []byte, stage string) (strin
 		}
 		if earlierPathExists(dst) {
 			if isRegular(dst) {
-				c, e := migrationFileHash(dst)
-				if e != nil {
-					return "", e
-				}
-				if c == h {
+				if c, e := migrationFileHash(dst); e == nil && c == h {
 					return dst, nil
 				}
 			}
@@ -194,39 +190,45 @@ func (p *migrationPlan) nativeCopyRecord(slot, h string) (string, error) {
 func (p *migrationPlan) knownNativeCopy(slot, sourceSHA string) (bool, error) {
 	file, err := p.nativeCopyRecord(slot, sourceSHA)
 	if err != nil {
-		return false, err
+		return false, nil
 	}
 	if !plainPath(file) || !isRegular(file) {
 		return false, nil
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		return false, err
+		ui.Warn("Ignoring unreadable migrated save record %s: %v.", file, err)
+		return false, nil
 	}
 	var record migratedNative
 	if json.Unmarshal(raw, &record) != nil || record.Source != sourceSHA || !pinHash(record.MapSHA) {
 		return false, nil
 	}
-	check := func(name, want, ext string) (bool, error) {
+	check := func(name, want, ext string) bool {
 		if strings.ToLower(filepath.Ext(name)) != ext || filepath.Base(name) != name || !pinRelative(name) || !pinHash(want) {
-			return false, nil
+			return false
 		}
-		h, e := migrationFileHash(filepath.Join(p.data, "rawmaps", "Updated saves", name))
-		return h == want, e
+		target := filepath.Join(p.data, "rawmaps", "Updated saves", name)
+		h, e := migrationFileHash(target)
+		if e != nil {
+			ui.Warn("Ignoring unreadable migrated save copy %s: %v.", target, e)
+			return false
+		}
+		return h == want
 	}
-	match, err := check(record.Map, record.MapSHA, ".json")
-	if !match || err != nil {
-		return false, err
+	if !check(record.Map, record.MapSHA, ".json") {
+		return false, nil
 	}
 	if record.Archive != "" {
-		return check(record.Archive, record.ArchiveSHA, ".zip")
+		return check(record.Archive, record.ArchiveSHA, ".zip"), nil
 	}
 	if record.ArchiveSHA != "" {
 		return false, nil
 	}
 	body, err := os.ReadFile(filepath.Join(p.data, "rawmaps", "Updated saves", record.Map))
 	if err != nil {
-		return false, err
+		ui.Warn("Ignoring unreadable migrated save copy %s: %v.", record.Map, err)
+		return false, nil
 	}
 	rows, err := currentRows(body)
 	if err != nil {
@@ -240,6 +242,14 @@ func (p *migrationPlan) knownNativeCopy(slot, sourceSHA string) (bool, error) {
 	return true, nil
 }
 func (p *migrationPlan) rememberNativeCopy(slot, sourceSHA, file, hash, archive string) error {
+	cp := p.checkpoint()
+	if err := p.recordNativeCopy(slot, sourceSHA, file, hash, archive); err != nil {
+		p.rollback(cp)
+		ui.Warn("Could not record migrated save cache for %s: %v.", filepath.Base(file), err)
+	}
+	return nil
+}
+func (p *migrationPlan) recordNativeCopy(slot, sourceSHA, file, hash, archive string) error {
 	dst, err := p.nativeCopyRecord(slot, sourceSHA)
 	if err != nil {
 		return err

@@ -81,7 +81,7 @@ func main() {
 	}
 	if len(args) < 1 {
 		// No arguments opens the interactive prompt used when double-clicking the executable.
-		interactiveMain()
+		interactiveMain(checked)
 		restoreConsole()
 		return
 	}
@@ -138,6 +138,9 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		if len(files) != 1 {
 			return fmt.Errorf("choose one map, prefab or export file to update")
 		}
+		if checkDoomRunning() {
+			return fmt.Errorf("DOOM is running -- close it and run this again")
+		}
 		return convertWithConsent(appDataDir(), files[0], f.yes)
 	case "status":
 		return cmdStatus(f)
@@ -155,6 +158,9 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		return nil
 	default:
 		if len(args) == 0 && (strings.EqualFold(filepath.Ext(cmd), ".json") || strings.EqualFold(filepath.Ext(cmd), ".zip")) {
+			if checkDoomRunning() {
+				return fmt.Errorf("DOOM is running -- close it and run this again")
+			}
 			return convertWithConsent(appDataDir(), cmd, false)
 		}
 		return errUnknownCommand

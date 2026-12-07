@@ -49,6 +49,7 @@ func earlierBundleEntry(name string) bool {
 }
 
 func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err error) {
+	var sides []*zip.File
 	for _, f := range z.File {
 		name := strings.ToLower(f.Name)
 		if earlierBundleEntry(name) {
@@ -58,31 +59,27 @@ func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err 
 			continue
 		}
 		if strings.HasSuffix(name, ".meta.json") {
-			if side != nil {
-				return nil, nil, nil, fmt.Errorf("export has multiple prefab metadata files")
-			}
-			side = f
+			sides = append(sides, f)
 			continue
 		}
-		if name == "export.json" {
-			body, err := earlierEntry(f)
-			if err != nil {
-				return nil, nil, nil, err
-			}
+		body, err := earlierEntry(f)
+		if err != nil {
+			continue
+		}
+		if name == "export.json" && !isSnapMapDocument(body, "Maps") {
 			var info earlierObject
-			if err = json.Unmarshal(body, &info); err != nil {
-				return nil, nil, nil, err
-			}
-			if info["~type"] == nil {
+			if json.Unmarshal(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf}), &info) == nil && info != nil && info["~type"] == nil {
 				var version int
 				var bundles []earlierObject
-				if index != nil || json.Unmarshal(info["format"], &version) != nil || version != 1 ||
-					json.Unmarshal(info["bundles"], &bundles) != nil {
-					return nil, nil, nil, fmt.Errorf("unrecognized or unresolved earlier export index")
+				if index == nil && json.Unmarshal(info["format"], &version) == nil && version == 1 &&
+					json.Unmarshal(info["bundles"], &bundles) == nil {
+					index = f
 				}
-				index = f
-				continue
 			}
+			continue
+		}
+		if !isSnapMapDocument(body, "Maps") {
+			continue
 		}
 		if doc != nil {
 			return nil, nil, nil, fmt.Errorf("export has multiple documents")
@@ -92,9 +89,15 @@ func earlierArchiveDocument(z *zip.ReadCloser) (doc, side, index *zip.File, err 
 	if doc == nil {
 		return nil, nil, nil, errNotSnapmapExport
 	}
-	if side != nil && !strings.EqualFold(side.Name, strings.TrimSuffix(doc.Name, path.Ext(doc.Name))+".meta.json") &&
-		!strings.EqualFold(side.Name, "prefab.meta.json") {
-		return nil, nil, nil, fmt.Errorf("the metadata does not belong to the prefab")
+	wantSide := strings.TrimSuffix(doc.Name, path.Ext(doc.Name)) + ".meta.json"
+	for _, candidate := range sides {
+		if strings.EqualFold(candidate.Name, wantSide) {
+			side = candidate
+			break
+		}
+		if side == nil && strings.EqualFold(candidate.Name, "prefab.meta.json") {
+			side = candidate
+		}
 	}
 	return doc, side, index, nil
 }
@@ -152,10 +155,13 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 		if result.vanilla && (strings.HasPrefix(name, "units/") || strings.HasPrefix(name, "files/")) {
 			continue
 		}
-		if existing[f.Name] {
-			return migratedDocument{}, fmt.Errorf("duplicate export entry %s", f.Name)
+		if !result.vanilla && pins.content[name] != "" {
+			continue
 		}
-		existing[f.Name] = true
+		if existing[name] {
+			continue
+		}
+		existing[name] = true
 		if f != doc || bytes.Equal(result.body, body) {
 			if err = out.Copy(f); err != nil {
 				return migratedDocument{}, err

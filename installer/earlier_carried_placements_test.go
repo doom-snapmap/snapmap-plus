@@ -120,17 +120,80 @@ func TestDamagedPackageDoesNotClaimRetailPlacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan, done, err := preparePlayerMigration(r.doom, r.data, in)
-		if actor == "actual-custom" {
-			if err == nil || !strings.Contains(err.Error(), "missing file") {
-				t.Fatalf("damaged owner of actual addition: %v", err)
-			}
-		} else if err != nil || plan.ready() {
-			t.Fatalf("retail/unrelated placement %s: %v", actor, err)
+		if err != nil || plan.ready() {
+			done()
+			t.Fatalf("damaged sibling should be skipped cleanly for %s: %v", actor, err)
 		}
 		done()
 		st, err := os.Stat(in)
 		if err != nil || !st.ModTime().Equal(stamp) || readF(t, in) != original {
 			t.Fatal("changed source", err)
 		}
+	}
+	// A healthy sibling owner still stages and migrates when a damaged sibling sits beside it.
+	healthy := filepath.Join(r.data, "overrides", "healthy")
+	writeF(t, filepath.Join(healthy, "package.json"), `{"id":"healthy","name":"Healthy"}`)
+	writeF(t, filepath.Join(healthy, "decls/entitydef/good-custom.decl"), `{ class = "idAI2"; edit = {} }`)
+	goodDoc := filepath.Join(t.TempDir(), "good-placed.json")
+	writeF(t, goodDoc, placedBetaDoc("idSnapMap", "good-custom"))
+	plan, done, err = preparePlayerMigration(r.doom, r.data, goodDoc)
+	if err != nil {
+		t.Fatalf("healthy sibling blocked by damaged sibling: %v", err)
+	}
+	if err = plan.commit(); err != nil {
+		done()
+		t.Fatal(err)
+	}
+	done()
+	if !strings.Contains(readF(t, goodDoc), earlierSalt("healthy")) {
+		t.Fatalf("healthy owner was not migrated: %s", readF(t, goodDoc))
+	}
+}
+
+func TestCarriedDeliveryPerModIsolation(t *testing.T) {
+	useEarlierUnitTool(t)
+	r := newUpdateRig(t, "dev")
+	stock := "snapmaps/props/stock_crate"
+	oneStockRequest(t, r.doom, "generated/decls/entitydef/"+stock+".decl")
+	writeF(t, filepath.Join(r.doom, "base/snap_gameresources.pindex"), readF(t, filepath.Join(r.doom, "base/gameresources.pindex")))
+
+	goodRaw := zipFiles(t, map[string]string{
+		"package.json": `{"id":"local.door","name":"Door"}`,
+		"assets/generated/decls/entitydef/mods/local.door/a.decl": `{ inherit = "` + stock + `"; }`,
+	})
+	goodSum := sha256.Sum256(goodRaw)
+	variables := []any{
+		map[string]any{"info": map[string]any{"~type": "snapVarInfo_t", "name": fmt.Sprintf("smpkg.local.door.0.1.%x", goodSum[:8])}, "initialValue": base64.StdEncoding.EncodeToString(goodRaw)},
+		// Conflicting/corrupt chunks for local.broken: same chunk index twice with different digest.
+		map[string]any{"info": map[string]any{"~type": "snapVarInfo_t", "name": "smpkg.local.broken.0.1.0123456789abcdef"}, "initialValue": "bm90YXppcA=="},
+		map[string]any{"info": map[string]any{"~type": "snapVarInfo_t", "name": "smpkg.local.broken.0.1.fedcba9876543210"}, "initialValue": "b3RoZXI="},
+	}
+	doc := pinJSON(map[string]any{
+		"~type": "idSnapMap",
+		"variables": map[string]any{
+			"allocCount": []int{0, 0, 0, 0, len(variables)},
+			"string":     variables,
+		},
+		"entities": []any{
+			recoverySnapEntity(0, stock),
+			recoverySnapEntity(1, "mods/local.door/a"),
+			recoverySnapEntity(2, "mods/local.broken/ghost"),
+		},
+	})
+
+	p := newEarlierPins(r.data, r.doom, nil)
+	defer p.close()
+	res, err := p.migrateDocument(doc, nil, "Maps")
+	if err != nil {
+		t.Fatalf("migrateDocument with corrupt sibling delivery: %v", err)
+	}
+	if !res.changed || res.vanilla {
+		t.Fatalf("expected partial modded migration keeping local.door, got changed=%v vanilla=%v", res.changed, res.vanilla)
+	}
+	if bytes.Contains(res.body, []byte("smpkg.")) || bytes.Contains(res.body, []byte("local.broken")) {
+		t.Fatalf("corrupt delivery variables or entity remained: %s", res.body)
+	}
+	if !bytes.Contains(res.body, []byte("mods/"+earlierSalt("local.door")+"/a")) {
+		t.Fatalf("healthy carried delivery was not migrated: %s", res.body)
 	}
 }

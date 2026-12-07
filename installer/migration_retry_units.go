@@ -32,7 +32,8 @@ func (p *earlierPins) retryFile(row earlierObject) (string, error) {
 		return "", nil
 	}
 	if err != nil {
-		return "", err
+		ui.Warn("Ignoring unreadable migration recovery cache %s: %v.", root, err)
+		return "", nil
 	}
 	for _, entry := range files {
 		name := entry.Name()
@@ -46,7 +47,8 @@ func (p *earlierPins) retryFile(row earlierObject) (string, error) {
 		}
 		actual, e := migrationFileHash(f)
 		if e != nil {
-			return "", e
+			ui.Warn("Ignoring unreadable migration recovery archive %s: %v.", f, e)
+			continue
 		}
 		if actual == suffix {
 			return f, nil
@@ -57,9 +59,30 @@ func (p *earlierPins) retryFile(row earlierObject) (string, error) {
 func (p *earlierPins) restoreRetry(row earlierObject, added *earlierGlobalNames) (earlierObject, error) {
 	path, err := p.retryFile(row)
 	if err != nil || path == "" {
-		return nil, err
+		return nil, nil
 	}
-	return p.readRetry(path, retryKey(row), added)
+	savedContent := make(map[string]string, len(p.content))
+	for k, v := range p.content {
+		savedContent[k] = v
+	}
+	var tempAdded earlierGlobalNames
+	restored, err := p.readRetry(path, retryKey(row), &tempAdded)
+	if err != nil {
+		p.content = savedContent
+		ui.Warn("Ignoring unreadable migration recovery archive %s: %v.", path, err)
+		return nil, nil
+	}
+	for _, f := range tempAdded.files {
+		if err := added.add(f); err != nil {
+			p.content = savedContent
+			if p.placements != nil && p.placements.plan.usedRecovery != nil {
+				delete(p.placements.plan.usedRecovery, path)
+			}
+			ui.Warn("Ignoring incompatible migration recovery archive %s: %v.", path, err)
+			return nil, nil
+		}
+	}
+	return restored, nil
 }
 
 func (p *earlierPins) readRetry(path, key string, added *earlierGlobalNames) (earlierObject, error) {
@@ -149,7 +172,8 @@ func (p *earlierPins) preserveAvailable(rows []earlierObject, missing *missingEa
 	for _, r := range rows {
 		path, err := p.retryFile(r)
 		if err != nil {
-			return err
+			ui.Warn("Could not inspect migration recovery cache: %v.", err)
+			continue
 		}
 		if path != "" {
 			plan.keepRecovery[path] = true
@@ -161,7 +185,8 @@ func (p *earlierPins) preserveAvailable(rows []earlierObject, missing *missingEa
 		}
 		tmp, err := os.MkdirTemp(plan.work, "row-*")
 		if err != nil {
-			return err
+			ui.Warn("Could not stage migration recovery unit: %v.", err)
+			continue
 		}
 		output, content := p.output, p.content
 		p.output, p.content = tmp, map[string]string{}
@@ -172,6 +197,7 @@ func (p *earlierPins) preserveAvailable(rows []earlierObject, missing *missingEa
 		}
 		p.output, p.content = output, content
 		if err != nil {
+			_ = os.RemoveAll(tmp)
 			for _, b := range choices {
 				if !b.inZIP {
 					missing.sources = append(missing.sources, b.folder)
@@ -192,20 +218,33 @@ func (p *earlierPins) preserveAvailable(rows []earlierObject, missing *missingEa
 		sort.Slice(rec.Aliases, func(i, j int) bool { return slices.Compare(rec.Aliases[i][:], rec.Aliases[j][:]) < 0 })
 		file, err := os.CreateTemp(plan.work, "recovery-*.zip")
 		if err != nil {
-			return err
+			_ = os.RemoveAll(tmp)
+			ui.Warn("Could not create migration recovery archive: %v.", err)
+			continue
 		}
 		err = writeUnitArchive(file, "pin.json", pinJSON(rec), files)
-		if err = errors.Join(err, file.Close()); err != nil {
-			return err
+		err = errors.Join(err, file.Close())
+		_ = os.RemoveAll(tmp)
+		if err != nil {
+			_ = os.Remove(file.Name())
+			ui.Warn("Could not write migration recovery archive: %v.", err)
+			continue
 		}
 		h, err := fileSHA256(file.Name())
 		if err != nil {
-			return err
+			_ = os.Remove(file.Name())
+			ui.Warn("Could not hash migration recovery archive: %v.", err)
+			continue
 		}
 		dst := filepath.Join(p.data, "cache", "migration-units", retryKey(r)+"-"+h+".zip")
+		cp := plan.checkpoint()
 		if err = plan.put(dst, file.Name(), "Mods", false); err != nil {
-			return err
+			plan.rollback(cp)
+			_ = os.Remove(file.Name())
+			ui.Warn("Could not stage migration recovery archive %s: %v.", dst, err)
+			continue
 		}
+		_ = os.Remove(file.Name())
 		plan.keepRecovery[dst] = true
 	}
 	return nil

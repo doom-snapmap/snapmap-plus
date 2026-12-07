@@ -214,13 +214,13 @@ func TestMigrationConsentAndRecovery(t *testing.T) {
 	if err := copyMigrationFile(filepath.Join(plan.work, "new-0"), plan.Changes[0].Path, plan.Changes[0].Before); err != nil {
 		t.Fatal(err)
 	}
-	oldFile := readF(t, file)
-	writeF(t, file, "independent edit")
 	resumed, done, err := preparePlayerMigration("", data, "")
 	defer done()
 	if err != nil {
 		t.Fatal(err)
 	}
+	oldFile := readF(t, file)
+	writeF(t, file, "independent edit")
 	if err := resumed.commit(); err == nil || readF(t, file) != "independent edit" {
 		t.Fatal("overwrote concurrent edit")
 	}
@@ -277,6 +277,7 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 }
 
 func TestMigrationDeclinesConflictingMyOverridesFolder(t *testing.T) {
+	useEarlierUnitTool(t)
 	data := t.TempDir()
 	current := filepath.Join(data, "mods", "my-overrides", "mod.json")
 	writeF(t, current, `{"name":"This is my own unrelated mod"}`)
@@ -284,8 +285,17 @@ func TestMigrationDeclinesConflictingMyOverridesFolder(t *testing.T) {
 	writeF(t, loose, "original")
 	p, done, err := preparePlayerMigration("", data, "")
 	defer done()
-	if err != nil || len(p.Skipped) != 1 || p.ready() || readF(t, loose) != "original" || readF(t, current) != `{"name":"This is my own unrelated mod"}` || exists(migrationJournal(data)) {
-		t.Fatalf("unrelated mod collides: err=%v skipped=%+v", err, p.Skipped)
+	if err != nil || !p.ready() {
+		t.Fatalf("unrelated mod collides: err=%v ready=%v", err, p != nil && p.ready())
+	}
+	if err := p.commit(); err != nil {
+		t.Fatalf("commit fallback my-overrides-2: %v", err)
+	}
+	if readF(t, current) != `{"name":"This is my own unrelated mod"}` {
+		t.Fatal("unrelated my-overrides mod was modified")
+	}
+	if !exists(filepath.Join(data, "mods", "my-overrides-2", "mod.json")) {
+		t.Fatal("loose overrides were not migrated into fallback mods\\my-overrides-2")
 	}
 }
 
@@ -402,5 +412,176 @@ func TestResumingMigrationChecksTheSamePlanAfterConsent(t *testing.T) {
 	writeF(t, filepath.Join(p.work, "old-0"), original)
 	if err := resuming.commit(); err != nil || exists(p.work) {
 		t.Fatal("interrupted update did not finish", err)
+	}
+}
+
+func TestStaleJournalArchivedAndReplanned(t *testing.T) {
+	t.Run("corrupt_plan_json", func(t *testing.T) {
+		data := t.TempDir()
+		writeF(t, filepath.Join(migrationJournal(data), "plan.json"), "{not valid json")
+		rawmap := filepath.Join(data, "rawmap.json")
+		writeF(t, rawmap, `{"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+		p, done, err := preparePlayerMigration("", data, "")
+		defer done()
+		if err != nil || !p.ready() {
+			t.Fatalf("failed to recover from corrupt plan.json: err=%v ready=%v", err, p != nil && p.ready())
+		}
+		matches, _ := filepath.Glob(filepath.Join(installerCacheDir(data), "content-migration.stale-*"))
+		if len(matches) != 1 {
+			t.Fatalf("expected 1 archived stale journal, got %v", matches)
+		}
+		if err := p.commit(); err != nil {
+			t.Fatalf("commit after archiving corrupt journal: %v", err)
+		}
+		if !strings.Contains(readF(t, rawmap), `"format":3`) {
+			t.Fatalf("rawmap not migrated: %s", readF(t, rawmap))
+		}
+	})
+
+	t.Run("edited_file_after_interrupted_migration", func(t *testing.T) {
+		data := t.TempDir()
+		cfg := filepath.Join(data, "config.json")
+		writeF(t, cfg, `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"theme":"dark"}}`)
+		rawmap := filepath.Join(data, "rawmap.json")
+		writeF(t, rawmap, `{"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+		p, done, err := preparePlayerMigration("", data, "")
+		defer done()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.persist(); err != nil {
+			t.Fatal(err)
+		}
+		// User independently edits rawmap.json before re-running migrate.
+		writeF(t, rawmap, "user edited map")
+		fresh, done2, err := preparePlayerMigration("", data, "")
+		defer done2()
+		if err != nil || !fresh.ready() {
+			t.Fatalf("failed to archive stale journal and replan: err=%v", err)
+		}
+		if err := fresh.commit(); err != nil {
+			t.Fatalf("commit fresh plan: %v", err)
+		}
+		if readF(t, rawmap) != "user edited map" {
+			t.Fatal("fresh plan overwrote user's independent edit")
+		}
+		if strings.Contains(readF(t, cfg), "mods.upload_confirmed") {
+			t.Fatal("remaining valid config.json did not migrate")
+		}
+	})
+
+	t.Run("case_insensitive_roots_match", func(t *testing.T) {
+		data := t.TempDir()
+		cfg := filepath.Join(data, "config.json")
+		writeF(t, cfg, `{"schema_version":1,"settings":{"mods.upload_confirmed":true}}`)
+		p, done, err := preparePlayerMigration("", data, "")
+		defer done()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.persist(); err != nil {
+			t.Fatal(err)
+		}
+		planPath := filepath.Join(migrationJournal(data), "plan.json")
+		var saved migrationPlan
+		if err := json.Unmarshal([]byte(readF(t, planPath)), &saved); err != nil {
+			t.Fatal(err)
+		}
+		saved.Roots[0] = strings.ToUpper(saved.Roots[0])
+		b, err := json.Marshal(&saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeF(t, planPath, string(b))
+		resumed, done2, err := preparePlayerMigration("", data, "")
+		defer done2()
+		if err != nil || !samePath(resumed.work, migrationJournal(data)) {
+			t.Fatalf("case-differing Roots failed to resume: err=%v", err)
+		}
+	})
+}
+
+func TestMigrationCheckpointAndRollback(t *testing.T) {
+	data := t.TempDir()
+	work := t.TempDir()
+	p := &migrationPlan{
+		Roots:        []string{data},
+		data:         data,
+		work:         work,
+		destinations: map[string]int{},
+		keepRecovery: map[string]bool{"keep-a": true},
+		converting:   map[string]bool{"mod-a": true},
+	}
+	f0 := filepath.Join(data, "mods", "a", "mod.json")
+	if err := p.putBytes(f0, []byte("initial"), "Mods", true); err != nil {
+		t.Fatal(err)
+	}
+	origAfter := p.Changes[0].After
+
+	cp := p.checkpoint()
+	if err := p.snapshotAuthorFile(0); err != nil {
+		t.Fatal(err)
+	}
+	new0 := filepath.Join(work, "new-0")
+	writeF(t, new0, "mutated")
+	p.Changes[0].After = sha256Hex([]byte("mutated"))
+
+	f1 := filepath.Join(data, "maps", "m.json")
+	if err := p.putBytes(f1, []byte("second"), "Maps", true); err != nil {
+		t.Fatal(err)
+	}
+	p.empty(filepath.Join(data, "maps"))
+	p.Maps++
+	p.Prefabs++
+	p.VanillaMaps = append(p.VanillaMaps, "m.json")
+	p.Deferred = append(p.Deferred, "deferred-item")
+	p.keepRecovery["keep-b"] = true
+	p.converting["mod-b"] = true
+
+	p.rollback(cp)
+	if len(p.Changes) != 1 || p.Changes[0].After != origAfter || readF(t, new0) != "initial" {
+		t.Fatalf("rollback did not restore author file: changes=%+v new0=%q", p.Changes, readF(t, new0))
+	}
+	if exists(filepath.Join(work, "new-1")) || len(p.Empty) != 0 || p.Maps != 0 || p.Prefabs != 0 ||
+		len(p.VanillaMaps) != 0 || len(p.Deferred) != 0 || p.keepRecovery["keep-b"] || !p.keepRecovery["keep-a"] ||
+		p.converting["mod-b"] || !p.converting["mod-a"] {
+		t.Fatalf("rollback leaked state: maps=%d prefabs=%d vanilla=%v deferred=%v empty=%v",
+			p.Maps, p.Prefabs, p.VanillaMaps, p.Deferred, p.Empty)
+	}
+	if _, ok := p.destinations[strings.ToLower(f1)]; ok {
+		t.Fatal("rollback did not clear destination index")
+	}
+}
+
+func TestMigrationIsolatesCorruptPlacementsAndExtraneousFinishFiles(t *testing.T) {
+	data := t.TempDir()
+	writeF(t, filepath.Join(data, "cache", "legacy-placements.json"), "{corrupt")
+	rawmap := filepath.Join(data, "rawmap.json")
+	writeF(t, rawmap, `{"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+
+	p, done, err := preparePlayerMigration("", data, "")
+	defer done()
+	if err != nil {
+		t.Fatalf("corrupt legacy-placements.json aborted preflight: %v", err)
+	}
+	if len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0].Name, "placement") {
+		t.Fatalf("expected skipped placement inventory, got %+v", p.Skipped)
+	}
+	if err := p.persist(); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(migrationJournal(data), "Thumbs.db")
+	writeF(t, stray, "stray explorer file")
+	if err := p.apply(); err != nil {
+		t.Fatalf("extraneous journal file failed verified migration: %v", err)
+	}
+	if !strings.Contains(readF(t, rawmap), `"format":3`) {
+		t.Fatalf("rawmap not migrated: %s", readF(t, rawmap))
+	}
+	if exists(filepath.Join(migrationJournal(data), "plan.json")) {
+		t.Fatal("plan.json was not removed by finish()")
+	}
+	if readF(t, stray) != "stray explorer file" {
+		t.Fatal("finish() deleted an unrelated file in journal dir")
 	}
 }

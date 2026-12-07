@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -59,6 +61,44 @@ func campaignTabOwner(salt string) bool {
 	return false
 }
 
+func mergeImportedTilesJSON(existingRaw, incomingRaw []byte) ([]byte, error) {
+	var existing, incoming map[string]any
+	if err := json.Unmarshal(bytes.TrimPrefix(existingRaw, []byte{0xef, 0xbb, 0xbf}), &existing); err != nil || existing == nil {
+		return nil, fmt.Errorf("unreadable existing editor/imported-tiles.json")
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(incomingRaw, []byte{0xef, 0xbb, 0xbf}), &incoming); err != nil || incoming == nil {
+		return nil, fmt.Errorf("unreadable incoming editor/imported-tiles.json")
+	}
+	merged := maps.Clone(existing)
+	mergeSection := func(section string) {
+		incMap, ok := incoming[section].(map[string]any)
+		if !ok || len(incMap) == 0 {
+			return
+		}
+		dstMap, ok := merged[section].(map[string]any)
+		if !ok || dstMap == nil {
+			dstMap = map[string]any{}
+		} else {
+			dstMap = maps.Clone(dstMap)
+		}
+		for _, k := range slices.Sorted(maps.Keys(incMap)) {
+			if _, exists := dstMap[k]; exists {
+				ui.Warn("Kept existing %s entry %q in editor/imported-tiles.json.", section, k)
+				continue
+			}
+			dstMap[k] = incMap[k]
+		}
+		merged[section] = dstMap
+	}
+	mergeSection("tiles")
+	mergeSection("tabs")
+	data, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 func editorTiles(dir string, put func(string, []byte) error, remove func(string) error) error {
 	if err := editorNativeDecls(dir, put, remove); err != nil {
 		return err
@@ -83,12 +123,14 @@ func editorTiles(dir string, put func(string, []byte) error, remove func(string)
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
-			return err
+			ui.Warn("Skipped editor tile %s: %v.", path, err)
+			return nil
 		}
 		name := filepath.ToSlash(strings.TrimSuffix(rel, filepath.Ext(rel)))
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			ui.Warn("Skipped unreadable editor tile %s: %v.", path, err)
+			return nil
 		}
 		fields := legacyTileFields(raw)
 		entity := fields["entityDef"]
@@ -97,6 +139,19 @@ func editorTiles(dir string, put func(string, []byte) error, remove func(string)
 			return nil
 		}
 		template := "editor/templates/" + name + ".decl"
+		templatePath := filepath.Join(dir, filepath.FromSlash(template))
+		if !plainPath(templatePath) {
+			ui.Warn("Skipped editor tile %s: linked template path %s.", path, templatePath)
+			return nil
+		}
+		if existing, rerr := os.ReadFile(templatePath); rerr == nil && !bytes.Equal(existing, raw) {
+			ui.Warn("Template %s already exists with different content; keeping existing template and skipping %s.", templatePath, path)
+			return nil
+		}
+		if err = put(templatePath, raw); err != nil {
+			ui.Warn("Skipped colliding editor template %s: %v.", path, err)
+			return nil
+		}
 		tile := map[string]string{"entity": entity, "template": template}
 		for native, key := range map[string]string{"displayNameTag": "title", "displayDescriptionTag": "description"} {
 			if tag, ok := strings.CutPrefix(fields[native], "#str_"); ok && editorNativeID.MatchString(tag) {
@@ -112,9 +167,6 @@ func editorTiles(dir string, put func(string, []byte) error, remove func(string)
 			out["tabs"] = map[string]any{id: map[string]string{"title": "ci_tab"}}
 		}
 		tiles[name] = tile
-		if err = put(filepath.Join(dir, filepath.FromSlash(template)), raw); err != nil {
-			return err
-		}
 		return remove(path)
 	})
 	if err != nil || len(tiles) == 0 {
@@ -124,21 +176,33 @@ func editorTiles(dir string, put func(string, []byte) error, remove func(string)
 	if err != nil {
 		return err
 	}
-	return put(filepath.Join(dir, "editor", "imported-tiles.json"), append(data, '\n'))
+	data = append(data, '\n')
+	importedPath := filepath.Join(dir, "editor", "imported-tiles.json")
+	if existingRaw, rerr := os.ReadFile(importedPath); rerr == nil {
+		merged, merr := mergeImportedTilesJSON(existingRaw, data)
+		if merr != nil {
+			ui.Warn("Could not merge into existing %s: %v; keeping existing file.", importedPath, merr)
+			return nil
+		}
+		data = merged
+	}
+	return put(importedPath, data)
 }
 
 func editorNativeDecls(dir string, put func(string, []byte) error, remove func(string) error) error {
 	native := filepath.Join(dir, "native")
 	decls := filepath.Join(native, "generated", "decls")
 	if !plainPath(decls) {
-		return fmt.Errorf("linked native editor source %s", decls)
+		ui.Warn("Skipped linked native editor source %s.", decls)
+		return nil
 	}
 	kinds, err := os.ReadDir(decls)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return err
+		ui.Warn("Could not read native editor decls %s: %v.", decls, err)
+		return nil
 	}
 	for _, kind := range kinds {
 		name := strings.ToLower(kind.Name())
@@ -157,14 +221,26 @@ func editorNativeDecls(dir string, put func(string, []byte) error, remove func(s
 			}
 			rel, err := filepath.Rel(native, path)
 			if err != nil {
-				return err
+				ui.Warn("Skipped native editor decl %s: %v.", path, err)
+				return nil
 			}
 			raw, err := os.ReadFile(path)
 			if err != nil {
-				return err
+				ui.Warn("Skipped unreadable native editor decl %s: %v.", path, err)
+				return nil
 			}
-			if err = put(filepath.Join(dir, "editor", "native", rel), raw); err != nil {
-				return err
+			dst := filepath.Join(dir, "editor", "native", rel)
+			if !plainPath(dst) {
+				ui.Warn("Skipped linked native editor destination %s.", dst)
+				return nil
+			}
+			if existing, rerr := os.ReadFile(dst); rerr == nil && !bytes.Equal(existing, raw) {
+				ui.Warn("Native editor decl %s already exists with different content; keeping existing file and skipping %s.", dst, path)
+				return nil
+			}
+			if err = put(dst, raw); err != nil {
+				ui.Warn("Skipped colliding native editor decl %s: %v.", path, err)
+				return nil
 			}
 			return remove(path)
 		})
@@ -177,6 +253,7 @@ func editorNativeDecls(dir string, put func(string, []byte) error, remove func(s
 
 // This folder is private installer staging. The journal handles all writes to the player folder.
 func stageEditorTiles(dir string) error {
+	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
 	return editorTiles(dir, func(path string, body []byte) error {
 		if !plainPath(path) {
 			return fmt.Errorf("linked editor file %s", path)
@@ -186,9 +263,10 @@ func stageEditorTiles(dir string) error {
 			if bytes.Equal(current, body) {
 				return nil
 			}
-			return fmt.Errorf("different editor content at %s", path)
-		}
-		if !os.IsNotExist(err) {
+			if !samePath(path, importedTiles) {
+				return fmt.Errorf("different editor content at %s", path)
+			}
+		} else if !os.IsNotExist(err) {
 			return err
 		}
 		if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {

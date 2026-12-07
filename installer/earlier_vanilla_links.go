@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 )
@@ -13,29 +14,47 @@ type vanillaLinks struct {
 }
 
 func (g vanillaLinks) multimap(raw []byte, kind string) ([]byte, error) {
+	trimmed := bytes.TrimSpace(earlierJSONText(raw))
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
+		return raw, nil
+	}
 	var offsets, vals []int
-	var err error
+	hasOffsets, hasVals := false, false
 	for _, field := range []string{"keyValues", "values"} {
 		a, b, _, e := earlierMemberSpan(raw, field)
-		if e != nil || a == b {
+		if e != nil {
 			return nil, fmt.Errorf("incomplete %s table", kind)
 		}
-		if field == "keyValues" {
-			offsets, err = vanillaInts(raw[a:b])
-		} else {
-			vals, err = vanillaInts(raw[a:b])
+		if a == b {
+			continue
 		}
+		valTrim := bytes.TrimSpace(earlierJSONText(raw[a:b]))
+		if bytes.Equal(valTrim, []byte("null")) {
+			continue
+		}
+		n, err := vanillaInts(raw[a:b])
 		if err != nil {
 			return nil, err
 		}
+		if field == "keyValues" {
+			offsets, hasOffsets = n, true
+		} else {
+			vals, hasVals = n, true
+		}
 	}
-	if len(offsets) == 0 && len(vals) == 0 && kind != "instanceEntities" {
+	if !hasOffsets && !hasVals {
+		return raw, nil
+	}
+	if !hasOffsets || !hasVals {
+		return nil, fmt.Errorf("incomplete %s table", kind)
+	}
+	if len(offsets) == 0 && len(vals) == 0 {
 		return raw, nil
 	}
 	if len(offsets) == 0 || offsets[0] != 0 || offsets[len(offsets)-1] != len(vals) || !slices.IsSorted(offsets) {
 		return nil, fmt.Errorf("invalid %s offsets", kind)
 	}
-	if kind == "instanceEntities" && g.modules >= 0 && len(offsets) != g.modules+2 {
+	if kind == "instanceEntities" && len(g.removedModules) > 0 && g.modules >= 0 && len(offsets) != g.modules+2 {
 		return nil, fmt.Errorf("module membership does not match the instances")
 	}
 	newOffsets := []int{0}
@@ -44,7 +63,17 @@ func (g vanillaLinks) multimap(raw []byte, kind string) ([]byte, error) {
 		if kind == "instanceEntities" && g.removedModules[uid] {
 			continue
 		}
-		for _, v := range vals[offsets[uid]:offsets[uid+1]] {
+		lo, hi := offsets[uid], offsets[uid+1]
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > len(vals) {
+			hi = len(vals)
+		}
+		if lo > hi {
+			lo = hi
+		}
+		for _, v := range vals[lo:hi] {
 			switch kind {
 			case "instanceEntities":
 				if g.removed[v] {
@@ -63,18 +92,15 @@ func (g vanillaLinks) multimap(raw []byte, kind string) ([]byte, error) {
 				}
 				if len(g.variables) > 0 && v>>24 == 4 && v&0xffffff != 0xffffff {
 					i := v & 0xffffff
-					if i >= len(g.variables) {
-						return nil, fmt.Errorf("invalid string variable index %d", i)
-					}
-					j := g.variables[i]
-					if j < 0 {
-						j = 0xffffff
+					j := 0xffffff
+					if i >= 0 && i < len(g.variables) && g.variables[i] >= 0 {
+						j = g.variables[i]
 					}
 					v = 4<<24 | j
 				}
 			case "entitySources", "entityTargets":
 				if g.removed[uid] || g.removed[v] {
-					return nil, fmt.Errorf("cannot project an affected native %s cache", kind)
+					continue
 				}
 			}
 			newVals = append(newVals, v)
@@ -96,6 +122,9 @@ func (g vanillaLinks) multimap(raw []byte, kind string) ([]byte, error) {
 }
 
 func (g vanillaLinks) connections(raw []byte) ([]byte, error) {
+	if bytes.Equal(bytes.TrimSpace(earlierJSONText(raw)), []byte("null")) {
+		return raw, nil
+	}
 	vals, err := vanillaInts(raw)
 	if err != nil {
 		return nil, err
@@ -131,6 +160,9 @@ func (g vanillaLinks) table(k string, v []byte) ([]byte, error) {
 	if len(g.removed) == 0 && len(g.removedModules) == 0 && k != "references" {
 		return v, nil
 	}
+	if bytes.Equal(bytes.TrimSpace(earlierJSONText(v)), []byte("null")) {
+		return v, nil
+	}
 	switch k {
 	case "instanceEntities":
 		return g.multimap(v, k)
@@ -142,6 +174,9 @@ func (g vanillaLinks) table(k string, v []byte) ([]byte, error) {
 			case k == "targets" && name == "connections":
 				return g.connections(raw)
 			case k == "doorsAndCaps" && (name == "portalDoors" || name == "portalFrames"):
+				if bytes.Equal(bytes.TrimSpace(earlierJSONText(raw)), []byte("null")) {
+					return raw, nil
+				}
 				values, err := vanillaInts(raw)
 				if err != nil {
 					return nil, err

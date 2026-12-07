@@ -107,20 +107,20 @@ func TestEarlierTypedRetailManifest(t *testing.T) {
 			writeF(t, filepath.Join(stock.doom, "base/gameresources.patch"), string(payload))
 			writeF(t, filepath.Join(src, "resources/example.manifest"), line+"\n")
 			got, err := earlierPackageFiles(src, map[string]any{}, &stock)
-			if tc == "exact" || tc == "same-bytes" || tc == "physical-override" || tc == "blank-alias" {
-				if err != nil {
-					t.Fatal(err)
-				}
+			if err != nil {
+				t.Fatalf("%s unexpectedly failed: %v", tc, err)
+			}
+			if tc == "exact" || tc == "same-bytes" || tc == "physical-override" || tc == "blank-alias" || tc == "different-size" || tc == "case-conflict" {
 				want := raw
 				if tc == "physical-override" {
 					want = []byte("author takes precedence")
 				}
 				b, e := os.ReadFile(got[req])
 				if e != nil || !bytes.Equal(want, b) {
-					t.Fatalf("wanted %d bytes: %v", len(want), e)
+					t.Fatalf("%s wanted %d bytes: %v", tc, len(want), e)
 				}
-			} else if err == nil {
-				t.Fatalf("accepted %s", tc)
+			} else if got[req] != "" {
+				t.Fatalf("unresolvable %s should have been skipped, got %q", tc, got[req])
 			}
 		})
 	}
@@ -198,18 +198,20 @@ func TestEarlierDerivedCollisionModel(t *testing.T) {
 			writeResourceIndex(t, stock.doom, cm, md)
 			writeF(t, filepath.Join(stock.doom, "base/gameresources.patch"), "{}")
 			got, err := earlierPackageFiles(src, map[string]any{}, &stock)
-			if mode == "authored" || mode == "matched" {
-				if err != nil || readF(t, got[def]) != "{}" {
-					t.Fatalf("missing original MD6 def: %v", err)
-				}
-				if mode == "matched" && got[cm.name] != "" {
-					t.Fatal("emitted a nonexistent physical CM")
-				}
-				if mode == "authored" && readF(t, got[cm.name]) != "author owns this" {
+			if err != nil {
+				t.Fatalf("%s unexpectedly failed: %v", mode, err)
+			}
+			if mode == "authored" {
+				if readF(t, got[cm.name]) != "author owns this" {
 					t.Fatal("lost authored override")
 				}
-			} else if err == nil {
-				t.Fatalf("accepted empty %s", mode)
+			} else if got[cm.name] != "" {
+				t.Fatalf("mode %s emitted a nonexistent physical CM", mode)
+			}
+			if mode == "matched" || mode == "authored" {
+				if readF(t, got[def]) != "{}" {
+					t.Fatalf("missing original MD6 def")
+				}
 			}
 		})
 	}
@@ -342,5 +344,63 @@ func TestPartiallyConvertedPackageKeepsNativeNamespaces(t *testing.T) {
 				t.Fatal("changed the author's disabled file")
 			}
 		})
+	}
+}
+
+func TestEarlierResourceSnapIndexPatchAndPackageResilience(t *testing.T) {
+	root := t.TempDir()
+	doom := filepath.Join(root, "doom")
+	src := filepath.Join(root, "pkg")
+	const baseReq = "generated/decls/entitydef/test/patched.decl"
+	const snapReq = "generated/decls/entitydef/test/snap_only.decl"
+
+	baseBytes := []byte("{ base = 1; }")
+	patchBytes := []byte("{ patch = 2; }")
+	snapBytes := []byte("{ snap = 3; }")
+
+	writeLooseIndexes(t, doom,
+		[]testResource{
+			{kind: "entityDef", name: "test/patched", alias: baseReq, offset: 0, size: uint32(len(baseBytes)), stored: uint32(len(baseBytes)), selector: 0},
+			{kind: "entityDef", name: "test/patched", alias: baseReq, offset: 0, size: uint32(len(patchBytes)), stored: uint32(len(patchBytes)), selector: 1},
+		},
+		[]testResource{
+			{kind: "entityDef", name: "test/snap_only", alias: snapReq, offset: 0, size: uint32(len(snapBytes)), stored: uint32(len(snapBytes)), selector: 0},
+		},
+	)
+	writeF(t, filepath.Join(doom, "base", "gameresources.resources"), string(baseBytes))
+	writeF(t, filepath.Join(doom, "base", "gameresources.patch"), string(patchBytes))
+	writeF(t, filepath.Join(doom, "base", "snap_gameresources.resources"), string(snapBytes))
+
+	writeF(t, filepath.Join(src, "resources", "all.manifest"),
+		"entityDef\ttest/patched\t"+baseReq+"\n"+
+			"entityDef\ttest/snap_only\t"+snapReq+"\n"+
+			"entityDef\ttest/missing\tgenerated/decls/entitydef/test/missing.decl\n")
+	writeF(t, filepath.Join(src, "strings", "fr.json"), `{"hi":"Bonjour"}`)
+	writeF(t, filepath.Join(src, "strings", "en_US.json"), `{"hi":"Howdy"}`)
+	writeF(t, filepath.Join(src, "strings", "de.json"), `{malformed`)
+	writeF(t, filepath.Join(src, "hud", "weapons.json"), `{malformed`)
+	writeF(t, filepath.Join(src, "decls", "material", "dup.decl"), "legacy decl")
+	writeF(t, filepath.Join(src, "assets", "generated", "decls", "material", "dup.decl"), "assets decl")
+
+	doc := map[string]any{}
+	stock := earlierResourceRoot{doom: doom, work: root}
+	files, err := earlierPackageFiles(src, doc, &stock)
+	if err != nil {
+		t.Fatalf("earlierPackageFiles failed: %v", err)
+	}
+	if readF(t, files[baseReq]) != string(patchBytes) {
+		t.Fatalf("did not prefer patch (archive==1) over base: %q", readF(t, files[baseReq]))
+	}
+	if readF(t, files[snapReq]) != string(snapBytes) {
+		t.Fatalf("did not recover resource from snap_gameresources.pindex: %q", readF(t, files[snapReq]))
+	}
+	if readF(t, files["generated/decls/material/dup.decl"]) != "assets decl" {
+		t.Fatalf("did not prefer assets/ over legacy decls/: %q", readF(t, files["generated/decls/material/dup.decl"]))
+	}
+	langs, _ := doc["strings"].(map[string]any)
+	fr, _ := langs["fr"].(map[string]any)
+	enUS, _ := langs["en-US"].(map[string]any)
+	if fr["hi"] != "Bonjour" || enUS["hi"] != "Howdy" {
+		t.Fatalf("strings/<lang>.json were not mapped by locale: %+v", langs)
 	}
 }

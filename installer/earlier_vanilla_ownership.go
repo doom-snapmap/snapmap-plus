@@ -2,16 +2,23 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+type vanillaStockError struct {
+	err error
+}
+
+func (e vanillaStockError) Error() string { return e.err.Error() }
+func (e vanillaStockError) Unwrap() error { return e.err }
+
 // Only recorded names or a recorded owning namespace implicate a placement or a typed override.
 type vanillaOwners struct {
-	historical   map[string]vanillaBinding
-	sites        map[int][]vanillaSite
+	byAlias      map[string]vanillaBinding
 	names        map[string]bool
 	ids          map[string]bool
 	protected    map[string]bool
@@ -20,81 +27,130 @@ type vanillaOwners struct {
 	doom         string
 }
 
+func (o *vanillaOwners) addID(id string) {
+	if id == "" {
+		return
+	}
+	low := strings.ToLower(id)
+	o.ids[low] = true
+	o.ids[strings.ReplaceAll(low, "-", "_")] = true
+}
+
+func (o *vanillaOwners) addName(s string) {
+	s = strings.TrimSpace(s)
+	if s == "" || isNonObjectRoot(s) || s == "*" {
+		return
+	}
+	o.names[strings.ToLower(s)] = true
+}
+
+func isModNamespacePath(name string) bool {
+	parts := strings.Split(strings.ToLower(name), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "mods" && parts[i+1] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *vanillaOwners) row(r earlierObject) error {
-	id := pinString(r, "id")
+	if r == nil {
+		return nil
+	}
 	m := pinString(r, "mod")
 	if m == carrierKey {
 		return nil
 	}
-	if id != "" || r["bundle"] != nil {
-		if !earlierID.MatchString(id) || !pinHash(pinString(r, "bundle")) {
-			return fmt.Errorf("invalid earlier mod identity")
+	if id := pinString(r, "id"); earlierID.MatchString(id) {
+		o.addID(id)
+	}
+	if m != "" {
+		prefix, _, _ := strings.Cut(m, "@")
+		if modSalt.MatchString(prefix) {
+			o.addID(prefix)
+		}
+	}
+	if names, _, err := rowRoots(r); err == nil {
+		for _, s := range names {
+			o.addName(s)
 		}
 	} else {
-		var h string
-		var old bool
-		id, h, old = strings.Cut(m, "@")
-		if !modSalt.MatchString(id) || old && !pinHash(h) {
-			return fmt.Errorf("invalid saved mod identity")
+		for _, key := range []string{"roots", "names"} {
+			var list []string
+			if raw := r[key]; raw != nil && json.Unmarshal(raw, &list) == nil {
+				for _, s := range list {
+					o.addName(s)
+				}
+			}
 		}
 	}
-	o.ids[strings.ToLower(id)] = true
-	o.ids[strings.ReplaceAll(strings.ToLower(id), "-", "_")] = true
-	names, _, err := rowRoots(r)
-	if err != nil {
-		return fmt.Errorf("invalid earlier selected names")
-	}
-	for _, s := range names {
-		if strings.TrimSpace(s) == "" {
-			return fmt.Errorf("invalid empty selected name")
+	if units, err := rowUnits(r); err == nil {
+		for s := range units {
+			// Support and map-rule roots name no placed object.
+			o.addName(s)
 		}
-		if !isNonObjectRoot(s) {
-			o.names[strings.ToLower(s)] = true
+	} else {
+		for _, key := range []string{"units", "objects"} {
+			var entries map[string]json.RawMessage
+			if raw := r[key]; raw != nil && json.Unmarshal(raw, &entries) == nil {
+				for s := range entries {
+					o.addName(s)
+				}
+			}
 		}
 	}
-	units, err := rowUnits(r)
-	if err != nil {
-		return fmt.Errorf("invalid saved object units")
-	}
-	for s, h := range units {
-		if !pinHash(h) {
-			return fmt.Errorf("invalid saved object hash")
-		}
-		// Support and map-rule roots name no placed object.
-		if !isNonObjectRoot(s) {
-			o.names[strings.ToLower(s)] = true
+	if raw := r["unavailable"]; raw != nil {
+		var missing []string
+		if json.Unmarshal(raw, &missing) == nil {
+			for _, s := range missing {
+				o.addName(s)
+			}
 		}
 	}
 	return nil
 }
 
+func (o *vanillaOwners) addCarrierFallback(key, digest string) {
+	if !strings.HasPrefix(key, "delivery.") && earlierID.MatchString(key) {
+		o.addID(key)
+	} else if digest != "" {
+		o.addID("legacy-" + digest)
+	}
+}
+
+func (o *vanillaOwners) carriedOne(c *earlierCarrier) {
+	if c == nil {
+		return
+	}
+	tmp, e := os.MkdirTemp("", "snapmap-plus-vanilla-*")
+	if e != nil {
+		o.addCarrierFallback(c.key, c.digest)
+		return
+	}
+	m, e := c.readSource(tmp)
+	_ = os.RemoveAll(tmp)
+	if e != nil {
+		o.addCarrierFallback(c.key, c.digest)
+		return
+	}
+	o.addID(m.id)
+	for _, request := range m.requests {
+		r := strings.ToLower(request)
+		if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
+			_, name, ok := strings.Cut(rest, "/")
+			if ok {
+				o.names[strings.TrimSuffix(name, ".decl")] = true
+			}
+		} else {
+			o.names[r] = true
+		}
+	}
+}
+
 func (o *vanillaOwners) carried(root earlierObject, sets map[string]*earlierCarrier, _ map[string]string) ([]json.RawMessage, error) {
 	for _, c := range sets {
-		tmp, e := os.MkdirTemp("", "snapmap-plus-vanilla-*")
-		if e != nil {
-			return nil, e
-		}
-		m, e := c.readSource(tmp)
-		removeErr := os.RemoveAll(tmp)
-		if e != nil {
-			return nil, e
-		}
-		if removeErr != nil {
-			return nil, removeErr
-		}
-		o.ids[strings.ToLower(m.id)] = true
-		o.ids[strings.ReplaceAll(strings.ToLower(m.id), "-", "_")] = true
-		for _, request := range m.requests {
-			r := strings.ToLower(request)
-			if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
-				_, name, ok := strings.Cut(rest, "/")
-				if ok {
-					o.names[strings.TrimSuffix(name, ".decl")] = true
-				}
-			} else {
-				o.names[r] = true
-			}
-		}
+		o.carriedOne(c)
 	}
 	return nil, nil
 }
@@ -131,7 +187,7 @@ func (o *vanillaOwners) ensureStock() error {
 		var err error
 		doom, err = resolveDoom("")
 		if err != nil {
-			return fmt.Errorf("need the installed SnapMap resource catalog: %w", err)
+			return vanillaStockError{fmt.Errorf("need the installed SnapMap resource catalog: %w", err)}
 		}
 	}
 	index := map[string]map[string]bool{}
@@ -151,7 +207,7 @@ func (o *vanillaOwners) ensureStock() error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("cannot check the SnapMap resource catalog: %w", err)
+		return vanillaStockError{fmt.Errorf("cannot check the SnapMap resource catalog: %w", err)}
 	}
 	o.stock = index
 	return nil
@@ -160,6 +216,9 @@ func (o *vanillaOwners) ensureStock() error {
 func (o *vanillaOwners) unavailable(kind, name string) (bool, error) {
 	if !o.implicated(name) {
 		return false, nil
+	}
+	if isModNamespacePath(name) {
+		return true, nil
 	}
 	if err := o.ensureStock(); err != nil {
 		return false, err
@@ -184,6 +243,9 @@ func (o *vanillaOwners) edit(raw []byte, container string) ([]byte, error) {
 }
 
 func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
 	switch raw[0] {
 	case '{':
 		return o.edit(raw, key)
@@ -197,9 +259,9 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		if err != nil {
 			return nil, err
 		}
-		// Keep the native element positions and other authored fields within each element.
+		// Omit the whole sparse array override so the entity inherits its stock default without shifting indices.
 		if incomplete {
-			return nil, fmt.Errorf("cannot remove a typed native array slot without changing later indices")
+			return nil, nil
 		}
 		return out, nil
 	case '"':
@@ -207,7 +269,20 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		return raw, nil
 	}
 	var name string
-	if json.Unmarshal(raw, &name) != nil || !o.implicated(name) {
+	if json.Unmarshal(raw, &name) != nil {
+		return raw, nil
+	}
+	if isVanillaAlias(name) {
+		orig, ok, err := o.resolveAlias(name, "")
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, nil
+		}
+		return pinJSON(orig), nil
+	}
+	if !o.implicated(name) {
 		return raw, nil
 	}
 	baseKey := key
@@ -287,6 +362,9 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 		if !strings.Contains(name, "/") {
 			return raw, nil
 		}
+		if isModNamespacePath(name) {
+			return nil, nil
+		}
 		if err := o.ensureStock(); err != nil {
 			return nil, err
 		}
@@ -303,73 +381,100 @@ func (o *vanillaOwners) editValue(raw []byte, key, container string) ([]byte, er
 	return raw, nil
 }
 
+func (o *vanillaOwners) entityResilient(index int, raw []byte, g *vanillaLinks, seen map[int]bool) ([]byte, error) {
+	out, err := o.entity(index, raw, g, seen)
+	if err == nil {
+		return out, nil
+	}
+	var stockErr vanillaStockError
+	if errors.As(err, &stockErr) {
+		return nil, err
+	}
+	var partial struct {
+		UniqueID *int
+	}
+	if json.Unmarshal(earlierJSONText(raw), &partial) == nil && partial.UniqueID != nil && *partial.UniqueID >= 0 {
+		g.removed[*partial.UniqueID] = true
+	}
+	return nil, nil
+}
+
 func (o *vanillaOwners) entity(index int, raw []byte, g *vanillaLinks, seen map[int]bool) ([]byte, error) {
 	var e struct {
-		Type      string `json:"~type"`
 		UniqueID  *int
 		EntityDef struct {
-			Type    string `json:"~type"`
 			Inherit string
 		}
 	}
 	if err := json.Unmarshal(earlierJSONText(raw), &e); err != nil {
 		return nil, err
 	}
-	if e.UniqueID != nil {
+	if e.UniqueID != nil && *e.UniqueID >= 0 {
 		id := *e.UniqueID
-		if id < 0 || seen[id] {
-			return nil, fmt.Errorf("invalid or duplicate entity ID %d", id)
-		}
 		seen[id] = true
 		if g.removed[id] {
 			return nil, nil
 		}
 	}
-	name := e.EntityDef.Inherit
-	if (o.sites != nil || o.historical != nil) && strings.HasPrefix(name, "smp/") && pinHash(strings.TrimPrefix(name, "smp/")) {
-		matches := o.historical[name].alias == name
-		for _, site := range o.sites[index] {
-			if len(site.path) == 2 && site.path[1] == "inherit" && site.binding.alias == name {
-				matches = true
-			}
+	dropEntity := func() ([]byte, error) {
+		if e.UniqueID != nil && *e.UniqueID >= 0 {
+			g.removed[*e.UniqueID] = true
 		}
-		if !matches {
-			return nil, fmt.Errorf("no matching bound site for %s", name)
-		}
+		return nil, nil
 	}
-	if o.implicated(name) {
-		if e.Type != "idSnapEntity" || e.EntityDef.Type != "idDeclEntityDef" {
-			return nil, fmt.Errorf("unknown placed definition for %s", name)
+	var replaceInherit []byte
+	name := e.EntityDef.Inherit
+	if isVanillaAlias(name) {
+		orig, ok, err := o.resolveAlias(name, "entitydef")
+		if err != nil {
+			return nil, err
 		}
+		if !ok {
+			return dropEntity()
+		}
+		replaceInherit = pinJSON(orig)
+	} else if o.implicated(name) {
 		missing, err := o.unavailable("entitydef", name)
 		if err != nil {
 			return nil, err
 		}
 		if missing {
-			if e.UniqueID == nil {
-				return nil, fmt.Errorf("placed mod entity %s has no uniqueId", name)
-			}
-			g.removed[*e.UniqueID] = true
-			return nil, nil
+			return dropEntity()
 		}
 	}
-	raw, err := vanillaObject(raw, func(k string, v []byte) ([]byte, error) {
+	return vanillaObject(raw, func(k string, v []byte) ([]byte, error) {
 		if k == "customIcon" {
 			var icon struct {
-				Type       string `json:"~type"`
-				TargetType string
-				Value      string
+				Value string
 			}
-			if json.Unmarshal(earlierJSONText(v), &icon) == nil && o.implicated(icon.Value) {
-				if icon.Type != "|pointer" || icon.TargetType != "idDeclSnapCustomIcon" {
-					return nil, fmt.Errorf("unknown custom icon type")
+			if json.Unmarshal(earlierJSONText(v), &icon) == nil {
+				if isVanillaAlias(icon.Value) {
+					orig, ok, err := o.resolveAlias(icon.Value, "snapcustomicon")
+					if err != nil {
+						return nil, err
+					}
+					replacement := []byte("null")
+					if ok {
+						replacement = pinJSON(orig)
+					}
+					next, setErr := earlierSetMember(v, "value", replacement)
+					if setErr != nil {
+						return nil, nil
+					}
+					return next, nil
 				}
-				missing, err := o.unavailable("snapcustomicon", icon.Value)
-				if err != nil {
-					return nil, err
-				}
-				if missing {
-					return earlierSetMember(v, "value", []byte("null"))
+				if o.implicated(icon.Value) {
+					missing, err := o.unavailable("snapcustomicon", icon.Value)
+					if err != nil {
+						return nil, err
+					}
+					if missing {
+						next, setErr := earlierSetMember(v, "value", []byte("null"))
+						if setErr != nil {
+							return nil, nil
+						}
+						return next, nil
+					}
 				}
 			}
 		}
@@ -377,6 +482,9 @@ func (o *vanillaOwners) entity(index int, raw []byte, g *vanillaLinks, seen map[
 			return v, nil
 		}
 		return vanillaObject(v, func(k string, v []byte) ([]byte, error) {
+			if k == "inherit" && replaceInherit != nil {
+				return replaceInherit, nil
+			}
 			if k != "state" {
 				return v, nil
 			}
@@ -388,15 +496,4 @@ func (o *vanillaOwners) entity(index int, raw []byte, g *vanillaLinks, seen map[
 			})
 		})
 	})
-	if err != nil {
-		return nil, err
-	}
-	raw, drop, err := o.boundEntity(index, raw, name)
-	if drop {
-		if e.UniqueID == nil {
-			return nil, fmt.Errorf("bound placement has no uniqueId")
-		}
-		g.removed[*e.UniqueID] = true
-	}
-	return raw, err
 }

@@ -25,6 +25,7 @@ type earlierCarrier struct {
 	key, digest string
 	total       int
 	parts       map[int]string
+	corrupt     bool
 }
 
 func addEarlierCarrier(all map[string]*earlierCarrier, name, value string) error {
@@ -32,25 +33,26 @@ func addEarlierCarrier(all map[string]*earlierCarrier, name, value string) error
 	if fields == nil {
 		return fmt.Errorf("unrecognized embedded package row %s", name)
 	}
+	key := fields[1]
 	i, _ := strconv.Atoi(fields[2])
 	n, _ := strconv.Atoi(fields[3])
-	if n == 0 || i >= n || value == "" {
-		return fmt.Errorf("invalid package chunk %s", name)
-	}
-	key := fields[1]
 	c := all[key]
 	if c == nil {
 		c = &earlierCarrier{key: key, digest: fields[4], total: n, parts: map[int]string{}}
 		all[key] = c
 	}
-	if c.digest != fields[4] || c.total != n || c.parts[i] != "" {
-		return fmt.Errorf("conflicting chunks for package %s", key)
+	if n == 0 || i >= n || value == "" || c.digest != fields[4] || c.total != n || c.parts[i] != "" {
+		c.corrupt = true
+		return nil
 	}
 	c.parts[i] = value
 	return nil
 }
 
 func (c *earlierCarrier) unpack(root string) error {
+	if c.corrupt {
+		return fmt.Errorf("embedded package %s has damaged or conflicting chunks", c.key)
+	}
 	chunks := make([]io.Reader, c.total)
 	for i := 0; i < c.total; i++ {
 		value := c.parts[i]
@@ -194,7 +196,7 @@ func (c *earlierCarrier) readSource(work string) (carriedMod, error) {
 	if err != nil {
 		return carriedMod{}, err
 	}
-	files, err := earlierSourceFiles(src, name, doc, nil)
+	files, err := earlierSourceFiles(src, name, doc, nil, nil)
 	if err != nil {
 		return carriedMod{}, err
 	}
@@ -275,4 +277,200 @@ func (p *earlierPins) pinEarlierDeliveries(root earlierObject, deliveries map[st
 		rows = append(rows, raw)
 	}
 	return rows, nil
+}
+
+type carriedRecoveryResult struct {
+	rows          []json.RawMessage
+	droppedRows   []earlierObject
+	droppedRoots  []string
+	resolvedIDs   []string
+	resolvedNames []string
+	hadDrop       bool
+}
+
+func syntheticCarrierUnavailable(id, salt, key string) earlierObject {
+	for _, cand := range []string{id, key} {
+		if cand != "" && !strings.HasPrefix(cand, "delivery.") && earlierID.MatchString(cand) {
+			return earlierObject{"id": pinJSON(cand), "bundle": pinJSON(strings.Repeat("0", 64))}
+		}
+	}
+	if salt != "" && modSalt.MatchString(salt) {
+		return earlierObject{"mod": pinJSON(salt)}
+	}
+	if key != "" && modSalt.MatchString(key) {
+		return earlierObject{"mod": pinJSON(key)}
+	}
+	return nil
+}
+
+func carriedRequestNames(requests []string) []string {
+	var out []string
+	for _, req := range requests {
+		r := strings.ToLower(req)
+		if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
+			if _, name, ok := strings.Cut(rest, "/"); ok {
+				name = strings.TrimSuffix(name, ".decl")
+				if name != "" && !isNonObjectRoot(name) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// Recoverable per-delivery and per-mod-salt isolation for embedded smpkg.* packages.
+func (p *earlierPins) pinEarlierDeliveriesRecoverable(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string, placed *earlierGlobalNames) (carriedRecoveryResult, error) {
+	var res carriedRecoveryResult
+	work, err := os.MkdirTemp("", "snapmap-plus-carried-*")
+	if err != nil {
+		return res, err
+	}
+	defer os.RemoveAll(work)
+	mods := map[string][]carriedMod{}
+	var order []string
+	for _, key := range slices.Sorted(maps.Keys(deliveries)) {
+		c := deliveries[key]
+		if c == nil || c.corrupt {
+			res.hadDrop = true
+			if c != nil {
+				if row := syntheticCarrierUnavailable("", "", c.key); row != nil {
+					res.droppedRows = append(res.droppedRows, row)
+				}
+			}
+			continue
+		}
+		part, err := os.MkdirTemp(work, "delivery-*")
+		if err != nil {
+			res.hadDrop = true
+			if row := syntheticCarrierUnavailable("", "", c.key); row != nil {
+				res.droppedRows = append(res.droppedRows, row)
+			}
+			continue
+		}
+		m, err := c.readSource(part)
+		if err != nil {
+			res.hadDrop = true
+			if row := syntheticCarrierUnavailable("", "", c.key); row != nil {
+				res.droppedRows = append(res.droppedRows, row)
+			}
+			continue
+		}
+		prior := mods[m.salt]
+		if len(prior) == 0 {
+			order = append(order, m.salt)
+		} else if prior[0].id != m.id {
+			res.hadDrop = true
+			if row := syntheticCarrierUnavailable(m.id, "", c.key); row != nil {
+				res.droppedRows = append(res.droppedRows, row)
+			}
+			res.droppedRoots = append(res.droppedRoots, carriedRequestNames(m.requests)...)
+			continue
+		}
+		mods[m.salt] = append(prior, m)
+	}
+	for _, salt := range order {
+		parts := mods[salt]
+		m := parts[0]
+		var requests []string
+		for _, part := range parts {
+			requests = append(requests, part.requests...)
+		}
+		sort.Strings(requests)
+		requests = slices.Compact(requests)
+		dropMod := func() {
+			res.hadDrop = true
+			if row := syntheticCarrierUnavailable(m.id, salt, ""); row != nil {
+				res.droppedRows = append(res.droppedRows, row)
+			}
+			res.droppedRoots = append(res.droppedRoots, carriedRequestNames(requests)...)
+		}
+		attempt, stageErr := p.beginContentStage("carried-*")
+		if stageErr != nil {
+			dropMod()
+			continue
+		}
+		saltWork, err := os.MkdirTemp(work, "mod-*")
+		if err != nil {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		added, err := p.sourceGlobalNames(m.id, saltWork, requests)
+		if err != nil {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		trialPlaced := cloneGlobalNames(placed)
+		collide := false
+		for _, f := range added.files {
+			if err := trialPlaced.add(f); err != nil {
+				collide = true
+				break
+			}
+		}
+		if collide {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		joined := filepath.Join(saltWork, salt)
+		partFailed := false
+		for _, part := range parts {
+			folder := filepath.Join(filepath.Dir(part.source), "author")
+			if _, err = translateEarlierFiles(part.source, folder, added, nil, nil, nil, p.doom); err != nil {
+				partFailed = true
+				break
+			}
+			if err = copyEarlierPinTree(folder, joined); err != nil {
+				partFailed = true
+				break
+			}
+		}
+		if partFailed {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		names := earlierPlacedNames(root, strings.ToLower(m.id), added)
+		row, err := p.pinCarried(joined, m.id, m.display, names)
+		if err != nil {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		raw, err := json.Marshal(row)
+		if err != nil {
+			attempt.discard()
+			dropMod()
+			continue
+		}
+		if err := attempt.promote(); err != nil {
+			dropMod()
+			continue
+		}
+		*placed = trialPlaced
+		if m.id != salt {
+			ids[m.id] = salt
+		}
+		res.resolvedIDs = append(res.resolvedIDs, m.id, salt)
+		for _, n := range names {
+			if !isNonObjectRoot(n) {
+				res.resolvedNames = append(res.resolvedNames, n)
+			}
+		}
+		for _, f := range added.files {
+			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
+		}
+		if units, e := rowUnits(row); e == nil {
+			for k := range units {
+				if !isNonObjectRoot(k) {
+					res.resolvedNames = append(res.resolvedNames, k)
+				}
+			}
+		}
+		res.rows = append(res.rows, raw)
+	}
+	return res, nil
 }

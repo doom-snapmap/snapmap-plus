@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -37,22 +39,38 @@ func earlierSection(doc map[string]any, keys ...string) (map[string]any, error) 
 
 func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceRoot) (map[string]string, error) {
 	files := map[string]string{}
+	fromAssets := map[string]bool{}
 	listed := map[string]bool{}
 	resources := map[string]earlierResource{}
 	component := map[string]bool{}
 	var paths []string
 	err := filepath.WalkDir(src, func(filename string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if filename == src {
+				return err
+			}
+			ui.Warn("Skipped unreadable package file %s: %v.", filename, err)
+			if entry != nil && entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !plainPath(filename) {
-			return fmt.Errorf("linked package file %s", filename)
+			ui.Warn("Skipped linked package file %s.", filename)
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if entry.IsDir() {
 			return nil
 		}
+		if isOSJunkFile(entry.Name()) {
+			return nil
+		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("unreadable package file %s", filename)
+			ui.Warn("Skipped non-regular package file %s.", filename)
+			return nil
 		}
 		rel, err := filepath.Rel(src, filename)
 		if err != nil {
@@ -90,7 +108,8 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 				case folder == "resources" && strings.HasSuffix(leaf, ".manifest") && !strings.Contains(leaf, "/"):
 					text, err := os.ReadFile(filename)
 					if err != nil {
-						return nil, err
+						ui.Warn("Skipped unreadable manifest %s: %v.", filename, err)
+						continue
 					}
 					for _, line := range strings.Split(string(text), "\n") {
 						parts := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
@@ -102,14 +121,16 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 							provider = parts[2]
 						}
 						if !filepath.IsLocal(filepath.FromSlash(provider)) {
-							return nil, fmt.Errorf("invalid manifest file %s", provider)
+							ui.Warn("Skipped invalid manifest row %q in %s.", provider, filename)
+							continue
 						}
 						key := path.Join(dir, provider)
 						listed[key] = true
 						if len(parts) == 3 {
 							item := earlierResource{parts[0], parts[1], provider, parts[2] == ""}
 							if prior, found := resources[key]; found && item != prior {
-								return nil, fmt.Errorf("conflicting package resources for %s", provider)
+								ui.Warn("Conflicting package resource row for %s in %s; keeping earlier entry.", provider, filename)
+								continue
 							}
 							resources[key] = item
 						}
@@ -117,7 +138,8 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 				case folder == "requirements" && strings.HasSuffix(leaf, ".requirements") && !strings.Contains(leaf, "/"):
 					text, err := os.ReadFile(filename)
 					if err != nil {
-						return nil, err
+						ui.Warn("Skipped unreadable requirements %s: %v.", filename, err)
+						continue
 					}
 					for _, line := range strings.Split(string(text), "\n") {
 						parts := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
@@ -126,25 +148,38 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 						}
 						target, err := earlierSection(doc, "requirements", "cvars")
 						if err != nil {
-							return nil, err
+							ui.Warn("Skipped requirement in %s: %v.", filename, err)
+							continue
 						}
 						if err = earlierAddSetting(target, parts[1], "0"); err != nil {
-							return nil, err
+							ui.Warn("Kept existing requirement %s (conflict in %s).", parts[1], filename)
 						}
 					}
 				case folder == "strings" && strings.HasSuffix(leaf, ".json") && !strings.Contains(leaf, "/"), low == "hud/weapons.json", low == "package.json" && dir != ".":
 					text, err := os.ReadFile(filename)
 					if err != nil {
-						return nil, err
+						ui.Warn("Skipped unreadable optional file %s: %v.", filename, err)
+						continue
 					}
 					var policy map[string]any
 					if err = json.Unmarshal(bytes.TrimPrefix(text, []byte{0xef, 0xbb, 0xbf}), &policy); err != nil {
-						return nil, err
+						ui.Warn("Skipped malformed optional JSON %s: %v.", filename, err)
+						continue
 					}
 					var keys []string
 					switch {
 					case folder == "strings":
-						keys = []string{"strings", "en"}
+						code := "en"
+						if !strings.EqualFold(leaf, "strids.json") {
+							stem := strings.TrimSuffix(path.Base(inner), path.Ext(inner))
+							var ok bool
+							code, ok = normalizeEditorLocale(stem)
+							if !ok {
+								ui.Warn("Skipped unrecognized string catalog locale %s.", filename)
+								continue
+							}
+						}
+						keys = []string{"strings", code}
 					case folder == "hud":
 						keys = []string{"hud", "weapons"}
 						policy, _ = policy["weapons"].(map[string]any)
@@ -158,23 +193,33 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 					}
 					target, err := earlierSection(doc, keys...)
 					if err != nil {
-						return nil, err
+						ui.Warn("Skipped optional settings in %s: %v.", filename, err)
+						continue
 					}
-					for key, val := range policy {
+					for _, key := range slices.Sorted(maps.Keys(policy)) {
+						val := policy[key]
+						if folder == "strings" {
+							if _, isStr := val.(string); !isStr {
+								ui.Warn("Skipped non-string entry %q in %s.", key, filename)
+								continue
+							}
+						}
 						if err = earlierAddSetting(target, key, val); err != nil {
-							return nil, err
+							ui.Warn("Kept earlier setting for %q (conflict in %s).", key, filename)
 						}
 					}
 				}
 				continue
 			}
 			req := ""
+			isAssets := false
 			for _, prefix := range []struct{ old, next string }{{"assets/", ""}, {"decls/", "generated/decls/"}, {"images/", "generated/image/"}, {"shaders/generated/spirv/", "generated/spirv/"}, {"shaders/generated/renderprogs/", "generated/renderprogs/"}} {
 				if strings.HasPrefix(low, prefix.old) {
 					if prefix.old != "assets/" && !listed[rel] && !looseGameRequest(prefix.next+inner[len(prefix.old):]) {
 						continue
 					}
 					req = prefix.next + inner[len(prefix.old):]
+					isAssets = prefix.old == "assets/"
 					break
 				}
 			}
@@ -192,25 +237,43 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 				continue
 			}
 			key := strings.ToLower(req)
-			if prev := files[key]; prev != "" && !identicalFiles(prev, filename) {
-				return nil, fmt.Errorf("different package files provide %s", key)
+			if prev := files[key]; prev != "" {
+				if identicalFiles(prev, filename) {
+					if isAssets {
+						fromAssets[key] = true
+					}
+					continue
+				}
+				if isAssets && !fromAssets[key] {
+					ui.Warn("Package provides %s from both %s and %s; preferring assets/ copy.", key, prev, filename)
+					files[key] = filename
+					fromAssets[key] = true
+				} else if !isAssets && fromAssets[key] {
+					ui.Warn("Package provides %s from both %s and %s; keeping assets/ copy.", key, prev, filename)
+				} else {
+					ui.Warn("Package provides %s from multiple files (%s and %s); keeping earlier copy.", key, prev, filename)
+				}
+				continue
 			}
 			files[key] = filename
+			fromAssets[key] = isAssets
 		}
 	}
 	missing := map[string]earlierResource{}
 	providers := map[string]earlierResource{}
-	for file := range listed {
+	for _, file := range slices.Sorted(maps.Keys(listed)) {
 		if isRegular(filepath.Join(src, filepath.FromSlash(file))) {
 			continue
 		}
 		item, ok := resources[file]
 		if !ok || !item.valid() {
-			return nil, fmt.Errorf("package manifest refers to missing file %s", file)
+			ui.Warn("Skipped unresolvable package manifest entry %s.", file)
+			continue
 		}
 		key := strings.ToLower(item.request)
 		if prior, found := providers[key]; found && prior != item {
-			return nil, fmt.Errorf("conflicting installed-game resources for %s", item.request)
+			ui.Warn("Conflicting installed-game providers for %s; keeping earlier entry.", item.request)
+			continue
 		}
 		providers[key] = item
 		missing[item.request] = item

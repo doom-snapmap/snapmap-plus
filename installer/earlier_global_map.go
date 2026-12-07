@@ -105,7 +105,7 @@ func (g earlierGlobalNames) placedReferences(src []byte) ([]byte, error) {
 					switch strings.ToLower(key) {
 					case "displayname", "name", "label", "description", "text", "value":
 					default:
-						return fmt.Errorf("cannot establish the type of the saved %s reference %s", key, v)
+						ui.Warn("Leaving unrecognized saved %s reference %s untouched.", key, v)
 					}
 				}
 				record(item, kind)

@@ -40,6 +40,7 @@ type earlierResourceSlice struct {
 	size, stored uint32
 	archive      byte
 	implicit     bool
+	prefix       string
 }
 
 func earlierIndexWord(b *bytes.Buffer) ([]byte, bool) {
@@ -95,7 +96,13 @@ func walkEarlierResourceIndex(index []byte, visit func(kind, name, provider []by
 		if implicit {
 			alias = name
 		}
-		row := earlierResourceSlice{binary.BigEndian.Uint64(fixed), binary.BigEndian.Uint32(fixed[8:]), binary.BigEndian.Uint32(fixed[12:]), fixed[20], implicit}
+		row := earlierResourceSlice{
+			offset:   binary.BigEndian.Uint64(fixed),
+			size:     binary.BigEndian.Uint32(fixed[8:]),
+			stored:   binary.BigEndian.Uint32(fixed[12:]),
+			archive:  fixed[20],
+			implicit: implicit,
+		}
 		if err := visit(kind, name, alias, row); err != nil {
 			return err
 		}
@@ -108,22 +115,36 @@ func walkEarlierResourceIndex(index []byte, visit func(kind, name, provider []by
 
 func earlierResourceRows(index []byte, wanted map[string]earlierResource) (map[string][]earlierResourceSlice, error) {
 	found := map[string][]earlierResourceSlice{}
-	err := walkEarlierResourceIndex(index, func(kind, name, alias []byte, row earlierResourceSlice) error {
+	if err := earlierResourceRowsFrom(index, "gameresources", wanted, found); err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+func earlierResourceRowsFrom(index []byte, prefix string, wanted map[string]earlierResource, found map[string][]earlierResourceSlice) error {
+	return walkEarlierResourceIndex(index, func(kind, name, alias []byte, row earlierResourceSlice) error {
 		r, ok := wanted[string(alias)]
 		if !ok || string(name) != r.name || string(kind) != r.kind {
 			return nil
 		}
+		row.prefix = prefix
 		old := found[r.request]
-		if len(old) >= 16 || (len(old) > 0 && (row.size != old[0].size || row.stored != old[0].stored || row.archive != old[0].archive)) {
-			return fmt.Errorf("conflicting installed-game rows for %s", r.request)
+		if len(old) > 0 {
+			if row.archive == 1 && old[0].archive == 0 {
+				found[r.request] = []earlierResourceSlice{row}
+				return nil
+			}
+			if row.archive == 0 && old[0].archive == 1 {
+				return nil
+			}
+			if len(old) >= 16 || row.size != old[0].size || row.stored != old[0].stored || row.archive != old[0].archive {
+				ui.Warn("Conflicting installed-game rows for %s; keeping earlier row.", r.request)
+				return nil
+			}
 		}
 		found[r.request] = append(old, row)
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return found, nil
 }
 
 func (s earlierResourceSlice) packed(base string) ([]byte, error) {
@@ -136,9 +157,13 @@ func (s earlierResourceSlice) packed(base string) ([]byte, error) {
 	if s.stored == 0 || s.size == 0 {
 		return nil, errors.New("invalid empty installed-game resource")
 	}
-	file := "gameresources.resources"
+	prefix := s.prefix
+	if prefix == "" {
+		prefix = "gameresources"
+	}
+	file := prefix + ".resources"
 	if s.archive == 1 {
-		file = "gameresources.patch"
+		file = prefix + ".patch"
 	}
 	f, err := os.Open(filepath.Join(base, file))
 	if err != nil {
@@ -159,21 +184,42 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 		}
 	}
 	base := filepath.Join(doom, "base")
-	name := filepath.Join(base, "gameresources.pindex")
-	index, err := os.Open(name)
-	if err != nil {
-		return err
+	found := map[string][]earlierResourceSlice{}
+	loaded := false
+	var firstErr error
+	for _, prefix := range []string{"gameresources", "snap_gameresources"} {
+		name := filepath.Join(base, prefix+".pindex")
+		data, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			ui.Warn("Could not read installed-game index %s: %v.", name, err)
+			continue
+		}
+		if err = earlierResourceRowsFrom(data, prefix, wanted, found); err != nil {
+			ui.Warn("Could not parse installed-game index %s: %v.", name, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		loaded = true
 	}
-	defer index.Close()
-	data, err := io.ReadAll(index)
-	if err != nil {
-		return err
+	if !loaded {
+		if firstErr != nil {
+			return firstErr
+		}
+		return os.ErrNotExist
 	}
-	found, err := earlierResourceRows(data, wanted)
-	if err != nil {
-		return err
-	}
-	for key, rows := range found {
+	for _, key := range slices.Sorted(maps.Keys(found)) {
+		rows := found[key]
 		row := rows[0]
 		if row.size != 0 || row.stored != 0 {
 			continue
@@ -188,12 +234,21 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 		if item.kind != "cm" || !item.implicit || !strings.HasSuffix(item.name, ".md6") || item.name != key ||
 			!declared || !strings.EqualFold(decl.kind, "md6Def") || decl.name != item.name ||
 			len(found[declKey]) == 0 || found[declKey][0].size == 0 {
-			return fmt.Errorf("no supported installed-game payload for empty resource %s", key)
+			ui.Warn("Skipped empty installed-game resource %s with no supported payload.", key)
+			delete(wanted, key)
+			continue
 		}
+		validCM := true
 		for _, entry := range rows {
 			if !entry.implicit || entry.offset != 0 || entry.archive > 1 {
-				return fmt.Errorf("invalid derived collision model %s", key)
+				ui.Warn("Skipped invalid derived collision model %s.", key)
+				validCM = false
+				break
 			}
+		}
+		if !validCM {
+			delete(wanted, key)
+			continue
 		}
 		delete(wanted, key)
 	}
@@ -204,24 +259,33 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 	for _, key := range slices.Sorted(maps.Keys(wanted)) {
 		rows := found[key]
 		if len(rows) == 0 {
-			return fmt.Errorf("installed game has no exact %s resource %q for %s", wanted[key].kind, wanted[key].name, key)
+			ui.Warn("Skipped unresolvable %s resource %q for %s (not found in installed game).", wanted[key].kind, wanted[key].name, key)
+			continue
 		}
 		first := rows[0]
 		stored, err := first.packed(base)
 		if err != nil {
-			return fmt.Errorf("%s: %w", key, err)
+			ui.Warn("Skipped installed-game resource %s: %v.", key, err)
+			continue
 		}
+		mismatch := false
 		for _, dup := range rows[1:] {
-			if dup.offset == first.offset {
+			if dup.offset == first.offset && dup.prefix == first.prefix {
 				continue
 			}
 			other, err := dup.packed(base)
 			if err != nil {
-				return fmt.Errorf("%s: %w", key, err)
+				ui.Warn("Could not verify duplicate row for %s: %v.", key, err)
+				continue
 			}
 			if !bytes.Equal(stored, other) {
-				return fmt.Errorf("conflicting installed-game bytes for %s", key)
+				ui.Warn("Conflicting installed-game bytes for %s; skipping resource.", key)
+				mismatch = true
+				break
 			}
+		}
+		if mismatch {
+			continue
 		}
 		if first.stored != first.size {
 			// Retail Z_SYNC_FLUSH slices end at an empty non-final block. Supply only the final empty block.
@@ -234,7 +298,8 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 			stored, err = io.ReadAll(io.LimitReader(reader, int64(first.size)+1))
 			reader.Close()
 			if err != nil || uint64(len(stored)) != uint64(first.size) || (input.Len() != 0 && !(sync && input.Len() == 5)) {
-				return fmt.Errorf("could not decode installed-game resource %s", key)
+				ui.Warn("Could not decode installed-game resource %s; skipping.", key)
+				continue
 			}
 		}
 		// The earlier bridge served a physical authored override before the matching retail row.

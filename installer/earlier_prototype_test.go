@@ -106,3 +106,59 @@ func TestArchivedPrivatePlacementAndPackageReference(t *testing.T) {
 		t.Fatalf("wrong projected map or neighboring conversion in %s", r.data)
 	}
 }
+
+func TestMixedPrototypeAndValidModMapRecoversValidMod(t *testing.T) {
+	data := t.TempDir()
+	doom := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
+	).doom
+	keepHash := makePreSaltBundle(t, filepath.Join(data, "mods", ".builds", "keep.mod@1"), "keep.mod", "1.0.0", 1, map[string]string{
+		"mods/keep.mod/crate": `entityDef mods/keep.mod/crate { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+	alias := "smp/" + strings.Repeat("a", 64)
+	external := []byte(`{"id":"proto.gone","name":"Proto Gone","packed":1234,"sha256":"` + strings.Repeat("e", 64) + `"}`)
+	extSum := sha256.Sum256(external)
+	bindPayload := []byte("SMPBIND\x02dummy")
+	bindSum := sha256.Sum256(bindPayload)
+	keepRow := earlierObject{
+		"id": pinJSON("keep.mod"), "version": pinJSON("1.0.0"), "build": pinJSON(1),
+		"bundle": pinJSON(keepHash), "names": pinJSON([]string{"mods/keep.mod/crate"}),
+	}
+	vars := []map[string]any{
+		{"info": map[string]any{"~type": "snapVarInfo_t", "name": "smpmod1.0.1"}, "initialValue": string(pinJSON(keepRow))},
+		{"info": map[string]any{"~type": "snapVarInfo_t", "name": "smpref.delivery." + strings.Repeat("1", 64) + "." + hex.EncodeToString(extSum[:8])}, "initialValue": base64.StdEncoding.EncodeToString(external)},
+		{"info": map[string]any{"~type": "snapVarInfo_t", "name": "smpbind.0.1." + hex.EncodeToString(bindSum[:8])}, "initialValue": base64.StdEncoding.EncodeToString(bindPayload)},
+		{"info": map[string]any{"~type": "snapVarInfo_t", "name": "AuthorVar"}, "initialValue": "keep me"},
+	}
+	raw := pinJSON(map[string]any{
+		"~type": "idSnapMap",
+		"variables": map[string]any{
+			"allocCount": []int{0, 0, 0, 0, len(vars)},
+			"string":     vars,
+		},
+		"entities": []any{
+			recoverySnapEntity(0, "snapmaps/props/stock_crate"),
+			recoverySnapEntity(1, "mods/keep.mod/crate"),
+			recoverySnapEntity(2, alias),
+			recoverySnapEntity(3, "mods/proto.gone/ghost"),
+		},
+	})
+
+	p := tinyResolver(t, data, nil)
+	p.doom = doom
+	res, err := p.migrateDocument(raw, nil, "Maps")
+	if err != nil {
+		t.Fatalf("mixed prototype + valid mod failed: %v", err)
+	}
+	if !res.changed || res.vanilla {
+		t.Fatalf("expected modded recovery keeping keep.mod, got changed=%v vanilla=%v", res.changed, res.vanilla)
+	}
+	for _, forbidden := range []string{"smpref.", "smpbind.", alias, "proto.gone"} {
+		if bytes.Contains(res.body, []byte(forbidden)) {
+			t.Fatalf("prototype artifact %q remained in output: %s", forbidden, res.body)
+		}
+	}
+	if !bytes.Contains(res.body, []byte("mods/"+earlierSalt("keep.mod")+"/crate")) || !bytes.Contains(res.body, []byte(`"AuthorVar"`)) {
+		t.Fatalf("valid mod or authored variable lost: %s", res.body)
+	}
+}

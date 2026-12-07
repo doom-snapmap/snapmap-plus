@@ -4,9 +4,61 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
+
+func (o *vanillaOwners) harvestVariables(root earlierObject) {
+	raw := root["variables"]
+	if raw == nil {
+		return
+	}
+	var variables earlierObject
+	if json.Unmarshal(raw, &variables) != nil || variables["string"] == nil {
+		return
+	}
+	var rows []json.RawMessage
+	if json.Unmarshal(variables["string"], &rows) != nil {
+		return
+	}
+	carriers := map[string]*earlierCarrier{}
+	for _, rawRow := range rows {
+		var row earlierVariable
+		if json.Unmarshal(rawRow, &row) != nil || row.Info.Type != "snapVarInfo_t" {
+			continue
+		}
+		name := row.Info.Name
+		switch {
+		case earlierRowName.MatchString(name):
+			var modRow earlierObject
+			if json.Unmarshal([]byte(row.InitialValue), &modRow) == nil && modRow != nil {
+				_ = o.row(modRow)
+			}
+		case strings.HasPrefix(name, "smpkg."):
+			if err := addEarlierCarrier(carriers, name, row.InitialValue); err != nil {
+				if fields := earlierCarrierName.FindStringSubmatch(name); fields != nil {
+					o.addCarrierFallback(fields[1], fields[4])
+				}
+			}
+		}
+	}
+	if len(carriers) > 0 {
+		_, _ = o.carried(root, carriers, nil)
+	}
+}
+
+func isVanillaModRowVariable(name, value string) bool {
+	if !earlierRowName.MatchString(name) {
+		return false
+	}
+	var row earlierObject
+	if json.Unmarshal([]byte(value), &row) != nil || row == nil {
+		return false
+	}
+	return earlierID.MatchString(pinString(row, "id")) || pinString(row, "mod") != ""
+}
 
 // Project only a recognized earlier map. The caller decides where to keep the separate copy.
 func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
@@ -32,21 +84,19 @@ func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
 			}
 		}
 	}
-	// Use the same released carrier, manifest count and navigation checks as the modded conversion.
-	if _, err := earlierVariables(raw, root, owners.carried, nil, nil); err != nil {
-		return nil, err
-	}
+	owners.harvestVariables(root)
 	if member := root["snapmap-plus"]; member != nil {
 		var block struct {
 			Format int
-			Mods   []earlierObject
+			Mods   []json.RawMessage
 		}
 		if json.Unmarshal(member, &block) != nil || (block.Format != 1 && !currentCarrierFormat(block.Format)) {
 			return nil, fmt.Errorf("unsupported map mod metadata")
 		}
-		for _, r := range block.Mods {
-			if err := owners.row(r); err != nil {
-				return nil, err
+		for _, rawRow := range block.Mods {
+			var r earlierObject
+			if json.Unmarshal(rawRow, &r) == nil && r != nil {
+				_ = owners.row(r)
 			}
 		}
 	}
@@ -85,20 +135,11 @@ func projectVanillaMap(original []byte, pins *earlierPins) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if entities == nil && len(owners.sites) > 0 {
-		return nil, fmt.Errorf("recorded placements are absent")
-	}
 	if entities != nil {
 		seen := map[int]bool{}
-		size := 0
-		value, err := vanillaArray(entities, func(i int, row []byte) ([]byte, error) { size++; return owners.entity(i, row, &g, seen) })
+		value, err := vanillaArray(entities, func(i int, row []byte) ([]byte, error) { return owners.entityResilient(i, row, &g, seen) })
 		if err != nil {
 			return nil, err
-		}
-		for i := range owners.sites {
-			if i >= size {
-				return nil, fmt.Errorf("recorded placement %d is absent", i)
-			}
 		}
 		changes["entities"] = value
 	}
@@ -145,9 +186,7 @@ func stripUnavailableFromMap(doc []byte, unavailableRows []earlierObject, missin
 		owners.doom = pins.doom
 	}
 	for _, r := range unavailableRows {
-		if err := owners.row(r); err != nil {
-			return nil, err
-		}
+		_ = owners.row(r)
 		if id := pinString(r, "id"); earlierID.MatchString(id) {
 			salt := strings.ToLower(earlierSalt(id))
 			if !protectedIDs[salt] {
@@ -189,7 +228,7 @@ func stripUnavailableFromMap(doc []byte, unavailableRows []earlierObject, missin
 	}
 	if entities != nil {
 		seen := map[int]bool{}
-		value, err := vanillaArray(entities, func(i int, row []byte) ([]byte, error) { return owners.entity(i, row, &g, seen) })
+		value, err := vanillaArray(entities, func(i int, row []byte) ([]byte, error) { return owners.entityResilient(i, row, &g, seen) })
 		if err != nil {
 			return nil, err
 		}
@@ -218,69 +257,68 @@ func stripUnavailableFromMap(doc []byte, unavailableRows []earlierObject, missin
 	return out, nil
 }
 
-// A prototype row is removable only if its payload authenticates the matching serialized identity.
-func vanillaPrototype(vars []earlierVariable, original []byte, owners *vanillaOwners) (map[string]bool, error) {
+// Always mark all smpbind.* and smpref.* prototype variables for removal, and tolerantly harvest
+// any intact binding records into owners.byAlias without ever failing recovery.
+func vanillaPrototype(vars []earlierVariable, _ []byte, owners *vanillaOwners) (map[string]bool, error) {
 	active := map[string]bool{}
-	var chunks []string
-	var binderNames []string
-	var hash string
-	seenBind, damaged := false, false
+	type bindSet struct {
+		chunks  []string
+		count   int
+		damaged bool
+	}
+	sets := map[string]*bindSet{}
 	for _, v := range vars {
 		if v.Info.Type != "snapVarInfo_t" {
 			continue
 		}
 		if m := prototypeReference.FindStringSubmatch(v.Info.Name); m != nil {
+			active[v.Info.Name] = true
 			var r struct {
-				ID, Name, SHA256 string
-				Packed           int64
+				ID string
 			}
-			if json.Unmarshal(prototypeBody(v.InitialValue, m[1]), &r) == nil && earlierID.MatchString(r.ID) && r.Name != "" && pinHash(r.SHA256) && r.Packed > 0 {
-				owners.ids[strings.ToLower(r.ID)] = true
-				active[v.Info.Name] = true
+			if json.Unmarshal(prototypeBody(v.InitialValue, m[1]), &r) == nil && earlierID.MatchString(r.ID) {
+				owners.addID(r.ID)
 			}
+			continue
+		}
+		if strings.HasPrefix(v.Info.Name, "smpref.") {
+			active[v.Info.Name] = true
+			continue
 		}
 		if m := prototypeBinding.FindStringSubmatch(v.Info.Name); m != nil {
-			seenBind = true
+			active[v.Info.Name] = true
 			i, ei := strconv.Atoi(m[1])
 			n, en := strconv.Atoi(m[2])
+			hash := m[3]
 			if ei != nil || en != nil || n <= 0 || n > len(vars) || i < 0 || i >= n {
-				damaged = true
 				continue
 			}
-			if chunks == nil {
-				chunks = make([]string, n)
-				hash = m[3]
+			s := sets[hash]
+			if s == nil {
+				s = &bindSet{chunks: make([]string, n)}
+				sets[hash] = s
 			}
-			if n != len(chunks) || hash != m[3] || chunks[i] != "" {
-				damaged = true
+			if len(s.chunks) != n || s.chunks[i] != "" {
+				s.damaged = true
 				continue
 			}
-			chunks[i] = v.InitialValue
-			binderNames = append(binderNames, v.Info.Name)
+			s.chunks[i] = v.InitialValue
+			s.count++
+			continue
+		}
+		if strings.HasPrefix(v.Info.Name, "smpbind.") {
+			active[v.Info.Name] = true
 		}
 	}
-	if !seenBind {
-		return active, nil
-	}
-	var body []byte
-	if !damaged && len(chunks) > 0 && len(binderNames) == len(chunks) {
-		body = prototypeBody(strings.Join(chunks, ""), hash)
-	}
-	var doc earlierObject
-	if err := json.Unmarshal(earlierJSONText(original), &doc); err != nil {
-		return nil, err
-	}
-	if len(body) < 8 || string(body[:7]) != "SMPBIND" || body[7] > 2 {
-		if err := earlierPrototypeDependency(original, doc); err != nil {
-			return nil, err
+	for _, hash := range slices.Sorted(maps.Keys(sets)) {
+		s := sets[hash]
+		if s.damaged || s.count != len(s.chunks) || len(s.chunks) == 0 {
+			continue
 		}
-		return active, nil
-	}
-	if err := owners.bindings(body); err != nil {
-		return nil, err
-	}
-	for _, n := range binderNames {
-		active[n] = true
+		body := prototypeBody(strings.Join(s.chunks, ""), hash)
+		if len(body) >= 8 && string(body[:7]) == "SMPBIND" && body[7] <= 2 {
+			owners.bindings(body)
+		}
 	}
 	return active, nil
 }
@@ -308,7 +346,7 @@ func vanillaVariables(raw, original []byte, owners *vanillaOwners, g *vanillaLin
 	count := 0
 	next := make([]int, len(vars))
 	for i, v := range vars {
-		drop := v.Info.Type == "snapVarInfo_t" && (historicalVariable(v.Info.Name, v.InitialValue) || earlierStampName.MatchString(v.Info.Name) && v.InitialValue == "" || proto[v.Info.Name])
+		drop := v.Info.Type == "snapVarInfo_t" && (historicalVariable(v.Info.Name, v.InitialValue) || isVanillaModRowVariable(v.Info.Name, v.InitialValue) || earlierStampName.MatchString(v.Info.Name) && v.InitialValue == "" || proto[v.Info.Name])
 		if drop {
 			next[i] = -1
 		} else {
@@ -331,8 +369,11 @@ func vanillaVariables(raw, original []byte, owners *vanillaOwners, g *vanillaLin
 			})
 		case "allocCount":
 			counts, err := vanillaInts(v)
-			if err != nil || len(counts) <= 4 {
-				return nil, fmt.Errorf("invalid string-variable counts")
+			if err != nil {
+				return v, nil
+			}
+			for len(counts) <= 4 {
+				counts = append(counts, 0)
 			}
 			counts[4] = count
 			return pinJSON(counts), nil

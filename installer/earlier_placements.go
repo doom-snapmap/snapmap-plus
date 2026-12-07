@@ -40,26 +40,26 @@ func (p *migrationPlan) readPlacements() (*earlierPlacements, error) {
 		return a, nil
 	}
 	if err != nil {
-		return nil, err
+		p.skipItem("legacy placement inventory", file, err)
+		return a, nil
 	}
 	var inv struct {
 		Format int
 		Owners []earlierOwner
 	}
 	if json.Unmarshal(body, &inv) != nil || inv.Format != 1 {
-		return nil, fmt.Errorf("unrecognized earlier placement inventory")
+		p.skipItem("legacy placement inventory", file, fmt.Errorf("unreadable legacy placement inventory"))
+		return a, nil
 	}
 	for _, o := range inv.Owners {
 		if !modSalt.MatchString(o.Salt) || !pinRelative(o.Folder) || strings.HasPrefix(o.Folder, ".") {
-			return nil, fmt.Errorf("invalid earlier placement owner")
+			continue
 		}
 		for name, ref := range o.Entities {
 			if !pinRelative(name) || !strings.HasPrefix(ref, "entities/") || !pinRelative(ref) {
-				return nil, fmt.Errorf("invalid earlier entity reference")
+				continue
 			}
-			if err := a.add(o.Salt, o.Folder, name, ref); err != nil {
-				return nil, err
-			}
+			_ = a.add(o.Salt, o.Folder, name, ref)
 		}
 	}
 	return a, nil
@@ -273,7 +273,80 @@ func (a *earlierPlacements) source(o *earlierOwner) (string, error) {
 	return work, nil
 }
 
+func mergePlacementRow(prior, row earlierObject) earlierObject {
+	if string(prior["local"]) == "true" {
+		names, usesMap, err := rowRoots(prior)
+		if err != nil {
+			return row
+		}
+		seen := map[string]bool{}
+		for _, n := range names {
+			seen[strings.ToLower(n)] = true
+		}
+		if newUnits, err := rowUnits(row); err == nil {
+			for _, k := range slices.Sorted(maps.Keys(newUnits)) {
+				if isNonObjectRoot(k) || seen[strings.ToLower(k)] {
+					continue
+				}
+				seen[strings.ToLower(k)] = true
+				names = append(names, k)
+			}
+		}
+		roots := make([]string, 0, len(names)+1)
+		if usesMap {
+			roots = append(roots, mapRoot)
+		}
+		roots = append(roots, names...)
+		prior["roots"] = pinJSON(roots)
+		return prior
+	}
+	priorUnits, err := rowUnits(prior)
+	if err != nil {
+		return row
+	}
+	newUnits, err := rowUnits(row)
+	if err != nil {
+		return prior
+	}
+	added := false
+	for k, h := range newUnits {
+		if priorUnits[k] == "" {
+			priorUnits[k] = h
+			added = true
+		}
+	}
+	prior["units"] = pinJSON(priorUnits)
+	if raw := prior["unavailable"]; raw != nil {
+		var unavail []string
+		if json.Unmarshal(raw, &unavail) == nil {
+			kept := make([]string, 0, len(unavail))
+			for _, u := range unavail {
+				if priorUnits[u] == "" {
+					kept = append(kept, u)
+				}
+			}
+			if len(kept) == 0 {
+				delete(prior, "unavailable")
+			} else {
+				prior["unavailable"] = pinJSON(kept)
+			}
+		}
+	}
+	if added {
+		var priorSize, newSize int64
+		_ = json.Unmarshal(prior["size"], &priorSize)
+		_ = json.Unmarshal(row["size"], &newSize)
+		prior["size"] = pinJSON(priorSize + newSize)
+	}
+	return prior
+}
+
 func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) {
+	next, _, err := p.translatePlacementsMode(original, out, false)
+	return next, err
+}
+
+func (p *earlierPins) translatePlacementsMode(original, out []byte, recoverable bool) ([]byte, int, error) {
 	a := p.placements
 	var kind string
 	var names []string
@@ -283,7 +356,7 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 		kind, names = a.matches(original)
 	}
 	if len(names) == 0 {
-		return out, nil
+		return out, 0, nil
 	}
 	if !bytes.Equal(original, out) {
 		_, remaining := earlierEntityPlacements(out, nil, true)
@@ -291,12 +364,14 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 	}
 	if a.preview != nil {
 		if err := a.preview(names); err != nil {
-			return nil, err
+			if !recoverable {
+				return nil, 0, err
+			}
 		}
 		names = slices.DeleteFunc(names, func(name string) bool { return len(a.byName[name]) == 0 })
 	}
 	if len(names) == 0 {
-		return out, nil
+		return out, 0, nil
 	}
 	var requests []string
 	for _, name := range names {
@@ -304,65 +379,164 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 	}
 	stock, err := p.classifyRequests(a.plan.work, requests)
 	if err != nil {
-		return nil, err
+		if recoverable {
+			return out, 0, nil
+		}
+		return nil, 0, err
 	}
 	byOwner := map[string][]string{}
-	var g earlierGlobalNames
+	ownerGlobals := map[string][]earlierGlobalName{}
 	for _, name := range names {
 		if stock["generated/decls/entitydef/"+name+".decl"] {
 			continue
 		}
 		owners := a.byName[name]
 		if len(owners) != 1 {
-			return nil, fmt.Errorf("multiple earlier mods provided the placed entity %s; kept the original", name)
+			if recoverable {
+				continue
+			}
+			return nil, 0, fmt.Errorf("multiple earlier mods provided the placed entity %s; kept the original", name)
 		}
 		o := a.owners[owners[0]]
+		if o == nil {
+			if recoverable {
+				continue
+			}
+			return nil, 0, fmt.Errorf("missing earlier placement owner for %s", name)
+		}
 		ref := o.Entities[name]
 		f := earlierGlobalName{"entitydef", name, ref + ".decl", ref, "mods/" + o.Salt + "/" + strings.TrimPrefix(ref, "entities/"), ""}
-		if err := g.add(f); err != nil {
-			return nil, err
-		}
+		ownerGlobals[o.Salt] = append(ownerGlobals[o.Salt], f)
 		byOwner[o.Salt] = append(byOwner[o.Salt], ref)
 	}
 	if len(byOwner) == 0 {
-		return out, nil
+		return out, 0, nil
 	}
+	var g earlierGlobalNames
 	var rows []earlierObject
 	for _, salt := range slices.Sorted(maps.Keys(byOwner)) {
 		o := a.owners[salt]
+		var attempt *contentStage
+		if recoverable {
+			var stageErr error
+			attempt, stageErr = p.beginContentStage("placement-owner-*")
+			if stageErr != nil {
+				continue
+			}
+		}
+		discardAttempt := func() {
+			if attempt != nil {
+				attempt.discard()
+			}
+		}
 		w, err := a.source(o)
 		if err != nil {
-			return nil, err
+			discardAttempt()
+			if recoverable {
+				continue
+			}
+			return nil, 0, err
 		}
 		var doc struct{ Name string }
 		raw, err := os.ReadFile(filepath.Join(w, "mod", "mod.json"))
 		if err != nil {
-			return nil, err
+			discardAttempt()
+			if recoverable {
+				continue
+			}
+			return nil, 0, err
 		}
 		if err = json.Unmarshal(raw, &doc); err != nil {
-			return nil, err
+			discardAttempt()
+			if recoverable {
+				continue
+			}
+			return nil, 0, err
 		}
+		validRefs := make([]string, 0, len(byOwner[salt]))
+		validRefSet := map[string]bool{}
 		for _, ref := range byOwner[salt] {
 			if !isRegular(filepath.Join(w, "mod", filepath.FromSlash(ref+".decl"))) {
-				return nil, fmt.Errorf("the mod no longer provides %s", ref)
+				if recoverable {
+					continue
+				}
+				return nil, 0, fmt.Errorf("the mod no longer provides %s", ref)
+			}
+			validRefs = append(validRefs, ref)
+			validRefSet[strings.ToLower(ref)] = true
+		}
+		if len(validRefs) == 0 {
+			discardAttempt()
+			continue
+		}
+		row, err := p.slice(w, salt, doc.Name, validRefs, false, "")
+		if err != nil {
+			discardAttempt()
+			if recoverable {
+				continue
+			}
+			return nil, 0, err
+		}
+		unavailSet := map[string]bool{}
+		if row["unavailable"] != nil {
+			if !recoverable {
+				return nil, 0, fmt.Errorf("could not resolve the exact placed entity in %s", o.Folder)
+			}
+			var unavail []string
+			_ = json.Unmarshal(row["unavailable"], &unavail)
+			for _, u := range unavail {
+				unavailSet[strings.ToLower(u)] = true
+			}
+			units, _ := rowUnits(row)
+			resolvedObj := 0
+			for k := range units {
+				if !isNonObjectRoot(k) {
+					resolvedObj++
+				}
+			}
+			if resolvedObj == 0 {
+				discardAttempt()
+				continue
+			}
+			delete(row, "unavailable")
+		}
+		trialG := cloneGlobalNames(&g)
+		var addErr error
+		for _, f := range ownerGlobals[salt] {
+			lowRef := strings.ToLower(f.reference)
+			if !validRefSet[lowRef] || unavailSet[lowRef] {
+				continue
+			}
+			if e := trialG.add(f); e != nil {
+				addErr = e
+				break
 			}
 		}
-		row, err := p.slice(w, salt, doc.Name, byOwner[salt], false, "")
-		if err != nil {
-			return nil, err
+		if addErr != nil {
+			discardAttempt()
+			if recoverable {
+				continue
+			}
+			return nil, 0, addErr
 		}
-		if row["unavailable"] != nil {
-			return nil, fmt.Errorf("could not resolve the exact placed entity in %s", o.Folder)
+		if attempt != nil {
+			if err := attempt.promote(); err != nil {
+				continue
+			}
 		}
+		g = trialG
 		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return out, 0, nil
 	}
 	next, err := g.placedReferences(out)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var root earlierObject
 	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(next, []byte{0xef, 0xbb, 0xbf})), &root) != nil {
-		return nil, fmt.Errorf("invalid earlier placement document")
+		return nil, 0, fmt.Errorf("invalid earlier placement document")
 	}
 	// A map and a prefab carry the same member; a prefab's earlier "snapmapPlus" block is moved into it.
 	prefab := kind == "idSnapEntityPrefab" || isPrefabRoot(root)
@@ -373,37 +547,46 @@ func (p *earlierPins) translatePlacements(original, out []byte) ([]byte, error) 
 	}
 	if r != nil {
 		if err = json.Unmarshal(r, &block); err != nil || block == nil {
-			return nil, fmt.Errorf("invalid earlier placement document")
+			return nil, 0, fmt.Errorf("invalid earlier placement document")
 		}
 	}
 	block["format"] = pinJSON(carrierFormat)
 	var existing []earlierObject
 	if r := block["mods"]; r != nil {
 		if err = json.Unmarshal(r, &existing); err != nil {
-			return nil, err
+			if !recoverable {
+				return nil, 0, err
+			}
+			existing = nil
 		}
 	}
 	for _, row := range rows {
-		for _, prior := range existing {
+		merged := false
+		for i, prior := range existing {
 			if pinString(row, "mod") == pinString(prior, "mod") {
-				return nil, fmt.Errorf("the placed entity already has a different recorded mod requirement")
+				existing[i] = mergePlacementRow(prior, row)
+				merged = true
+				break
 			}
 		}
-		existing = append(existing, row)
+		if !merged {
+			existing = append(existing, row)
+		}
 	}
 	block["mods"] = pinJSON(existing)
-	if err = currentBlockRows(block); err != nil {
-		return nil, err
+	if err = currentBlockRowsMode(block, recoverable); err != nil {
+		return nil, 0, err
 	}
 	if prefab {
 		prefabParts(block)
 	}
 	if root[carrierKeyEarlier] != nil {
 		if next, err = earlierDeleteMember(next, carrierKeyEarlier); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
-	return earlierSetMember(next, carrierKey, pinJSON(block))
+	finalOut, err := earlierSetMember(next, carrierKey, pinJSON(block))
+	return finalOut, len(rows), err
 }
 
 // A dropped export can precede the full profile update. Stage only installed owners named by its placements.
@@ -480,7 +663,13 @@ func (p *migrationPlan) stagePlacementOwners(names []string) error {
 				continue
 			}
 			base := filepath.Join(home, group)
-			err = walkLibrary(base, func(dir string, e fs.DirEntry, _ error) error {
+			_ = walkLibrary(base, func(dir string, e fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					if dir != base && e != nil && e.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
 				if !e.IsDir() || dir == base {
 					return nil
 				}
@@ -499,34 +688,11 @@ func (p *migrationPlan) stagePlacementOwners(names []string) error {
 					}
 					files, e := earlierPackageFiles(dir, doc, &earlierResourceRoot{doom: p.pins.doom, namesOnly: true})
 					if e != nil {
-						// A damaged sibling cannot identify a placed object it does not contain.
-						possible := map[string]bool{}
-						walkErr := walkLibrary(dir, func(f string, entry fs.DirEntry, _ error) error {
-							if entry.Type().IsRegular() {
-								path := strings.ToLower(filepath.ToSlash(f))
-								for req := range requests {
-									if strings.HasSuffix(path, "/"+req) || strings.HasSuffix(path, "/"+strings.TrimPrefix(req, "generated/")) {
-										possible[req] = true
-									}
-								}
-							}
-							return nil
-						})
-						if walkErr != nil {
-							return walkErr
-						}
-						implicated, err := hasAddition(func(req string) bool { return possible[req] })
-						if err != nil {
-							return err
-						}
-						if implicated {
-							return e
-						}
 						return filepath.SkipDir
 					}
 					found, e := hasAddition(func(req string) bool { return files[req] != "" })
 					if e != nil {
-						return e
+						return filepath.SkipDir
 					}
 					if !found {
 						return filepath.SkipDir
@@ -537,39 +703,42 @@ func (p *migrationPlan) stagePlacementOwners(names []string) error {
 					}
 					found, e := hasAddition(func(req string) bool { return isRegular(filepath.Join(dir, "assets", filepath.FromSlash(req))) })
 					if e != nil {
-						return e
+						return filepath.SkipDir
 					}
 					if !found {
 						return filepath.SkipDir
 					}
 					doc, _, err = earlierDescriptor(dir)
 					if err != nil {
-						return err
+						return filepath.SkipDir
 					}
 				} else {
 					return nil
 				}
+				if name, _ := doc["name"].(string); strings.TrimSpace(name) == "" {
+					return filepath.SkipDir
+				}
 				rel, err := filepath.Rel(base, dir)
 				if err != nil {
-					return err
+					return filepath.SkipDir
 				}
+				start, startEmpty := len(stage.Changes), len(stage.Empty)
 				if err = stage.convertMod(dir, filepath.Join(mods, rel), prunedAuthorPaths(doc)); err != nil {
-					return err
+					stage.rollbackTo(start, startEmpty)
+					return filepath.SkipDir
 				}
 				return filepath.SkipDir
 			})
-			if err != nil {
-				return err
-			}
 		}
 		if !stage.keepOverrides {
 			found, err := hasAddition(func(req string) bool { return isRegular(filepath.Join(home, "overrides", filepath.FromSlash(req))) })
 			if err != nil {
-				return err
+				continue
 			}
 			if found {
+				start, startEmpty := len(stage.Changes), len(stage.Empty)
 				if err = stage.loose(home); err != nil {
-					return err
+					stage.rollbackTo(start, startEmpty)
 				}
 			}
 		}

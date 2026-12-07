@@ -158,3 +158,219 @@ func TestEarlierCookedSpellingsAndBorrowedSound(t *testing.T) {
 		t.Fatal("claimed another mod's file")
 	}
 }
+
+func TestModLibraryResilience(t *testing.T) {
+	useEarlierUnitTool(t)
+	data := t.TempDir()
+
+	// 1. ID-less package.json inside mods/ with spaces/parens folder name converts cleanly.
+	pkgDir := filepath.Join(data, "mods", "My Pack (v2)")
+	writeF(t, filepath.Join(pkgDir, "package.json"), `{"name":"Pack V2","contents":"retired-format"}`)
+	writeF(t, filepath.Join(pkgDir, "decls", "entitydef", "custom", "item.decl"), "{}\n")
+
+	// 2. Corrupt package.json with recognized decls/ subdir is reported in Skipped, not silently dropped or fatal.
+	corruptPkg := filepath.Join(data, "mods", "BrokenPkg")
+	writeF(t, filepath.Join(corruptPkg, "package.json"), `{bad json`)
+	writeF(t, filepath.Join(corruptPkg, "decls", "entitydef", "x.decl"), "{}\n")
+
+	// 3. Regular file named "assets" inside a current mod does not trigger pre-1.0 asset conversion.
+	assetsFileMod := filepath.Join(data, "mods", "FileNamedAssets")
+	writeF(t, filepath.Join(assetsFileMod, "mod.json"), `{"name":"NotOld","snapmap-plus":{"format":2,"salt":"a1234567"}}`)
+	writeF(t, filepath.Join(assetsFileMod, "assets"), "plain file")
+
+	// 4. Authored mod with BOM sidecar manifest, conflicting clip_events/animation_events, and one bad + one good material.
+	authoredMod := filepath.Join(data, "mods", "AuthoredResilient")
+	writeF(t, filepath.Join(authoredMod, "mod.json"), `{"name":"Authored","clip_events":[{"old":1}],"animation_events":[{"keep":2}],"snapmap-plus":{"format":2,"salt":"b1234567"}}`)
+	writeF(t, filepath.Join(authoredMod, ".build", "manifest.json"), "\xef\xbb\xbf"+`{"not":"recognized"}`)
+	writeF(t, filepath.Join(authoredMod, "materials", "good.decl"), "{\nstageprogram snapmapplus/eternal/uberparticles\n}\n")
+	writeF(t, filepath.Join(authoredMod, "materials", "bad.decl"), "{\neternalparticle {1, broken}\n}\n")
+
+	// 5. Stale inline build (edited after building, no pruned stock) falls back to translating disk files.
+	staleBuildMod := filepath.Join(data, "mods", "StaleBuild")
+	writeF(t, filepath.Join(staleBuildMod, "mod.json"), `{"id":"stale.mod","name":"Stale","snapmap-plus":{"format":2,"salt":"c1234567","build":"`+strings.Repeat("a", 64)+`","files":[{"path":"assets/generated/decls/entitydef/mods/stale.mod/a.decl","sha256":"`+strings.Repeat("b", 64)+`"}]}}`)
+	writeF(t, filepath.Join(staleBuildMod, "assets", "generated", "decls", "entitydef", "mods", "stale.mod", "a.decl"), "{ edited = 1; }\n")
+
+	// 6. Conflicting cache entries keep existing cache/ and drop stale .content/.
+	writeF(t, filepath.Join(data, "cache", "content", "conflict.dat"), "current cache")
+	writeF(t, filepath.Join(data, "mods", ".content", "conflict.dat"), "stale cache")
+
+	// 7. Previous transactions: corrupt plan is skipped, original-only abandoned folder is warned+ignored, valid one recovers.
+	badTx := filepath.Join(data, "backups", "earlier-data", "mod-folders", "bad-tx")
+	writeF(t, filepath.Join(badTx, "plan.json"), `{corrupt`)
+	abandonedTx := filepath.Join(data, "backups", "earlier-data", "mod-folders", "abandoned-tx")
+	abandonedOrig := filepath.Join(abandonedTx, "original")
+	writeF(t, filepath.Join(abandonedOrig, "mod.json"), `{"id":"abandoned"}`)
+	abandonedHash, err := earlierTreeHash(abandonedOrig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abandonedPlan, _ := json.Marshal(earlierModPlan{filepath.Join("mods", "Abandoned"), filepath.Join("mods", "Abandoned"), abandonedHash})
+	writeF(t, filepath.Join(abandonedTx, "plan.json"), string(abandonedPlan))
+
+	plan, done, err := preparePlayerMigration("", data, "")
+	if err != nil {
+		t.Fatalf("preparePlayerMigration aborted: %v", err)
+	}
+	defer done()
+	if len(plan.Skipped) != 2 {
+		t.Fatalf("expected 2 skipped items (BrokenPkg + bad-tx), got %+v", plan.Skipped)
+	}
+	if err := plan.commit(); err != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if !exists(filepath.Join(pkgDir, "mod.json")) || !exists(filepath.Join(pkgDir, "entities", "custom", "item.decl")) {
+		t.Fatal("ID-less package.json in mods/ did not migrate")
+	}
+	if readF(t, filepath.Join(assetsFileMod, "assets")) != "plain file" {
+		t.Fatal("regular file named assets was altered")
+	}
+	authJSON := readF(t, filepath.Join(authoredMod, "mod.json"))
+	if strings.Contains(authJSON, "clip_events") || !strings.Contains(authJSON, `"keep": 2`) {
+		t.Fatalf("did not prefer animation_events over clip_events: %s", authJSON)
+	}
+	if exists(filepath.Join(authoredMod, ".build", "manifest.json")) {
+		t.Fatal("unrecognized BOM sidecar manifest was not removed")
+	}
+	if !strings.Contains(readF(t, filepath.Join(authoredMod, "materials", "good.decl")), "snapmapplus/particles/uberparticles") {
+		t.Fatal("good material was not upgraded")
+	}
+	if !strings.Contains(readF(t, filepath.Join(authoredMod, "materials", "bad.decl")), "broken") {
+		t.Fatal("bad material was not preserved untouched")
+	}
+	if !exists(filepath.Join(staleBuildMod, "entities", "a.decl")) {
+		t.Fatal("stale inline build did not fall back to editable disk files")
+	}
+	if readF(t, filepath.Join(data, "cache", "content", "conflict.dat")) != "current cache" || exists(filepath.Join(data, "mods", ".content", "conflict.dat")) {
+		t.Fatal("cache conflict did not keep existing cache and remove stale copy")
+	}
+}
+
+func TestEarlierModTranslationResilience(t *testing.T) {
+	// earlierAuthorPath supports uppercase ID and both hyphen/underscore forms for soundbanks and sound decls.
+	for _, tc := range []struct{ id, req, want string }{
+		{"My-Pack", "sound/soundbanks/pc/my-pack_sfx.bnk", "sounds/sfx.bnk"},
+		{"My-Pack", "sound/soundbanks/pc/my_pack_sfx.bnk", "sounds/sfx.bnk"},
+		{"My-Pack", "generated/decls/sound/mods/my-pack/my-pack_boom.decl", "sounds/boom.decl"},
+		{"My-Pack", "generated/decls/sound/mods/my-pack/my_pack_boom.decl", "sounds/boom.decl"},
+	} {
+		if got, err := earlierAuthorPath(tc.id, tc.req); err != nil || got != tc.want {
+			t.Errorf("earlierAuthorPath(%q, %q) = (%q, %v), want %q", tc.id, tc.req, got, err, tc.want)
+		}
+	}
+
+	// translateEarlierFiles: OS junk, *.materials.txt, unrecognized extra under assets/, colliding string keys,
+	// empty string keys, identical JSON keys, campaign_cvars, text file rewrite, malformed sound bank, colliding extra file.
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	writeF(t, filepath.Join(src, "mod.json"), `{
+		"id": "demo-mod",
+		"name": "Demo",
+		"clip_events": [{"old": 1}],
+		"animation_events": [{"keep": 2}],
+		"snapmap-plus": {"format": 2, "salt": "`+earlierSalt("demo-mod")+`", "campaign_cvars": {"g_test": "1"}},
+		"strings": {"en": {"": "drop", "   ": "drop2", "demo-mod_greet": "First", "greet": "Second"}},
+		"companions": {"mods/demo-mod/a": [{"x": 1}], "mods/demo_mod/a": [{"x": 1}]}
+	}`)
+	writeF(t, filepath.Join(src, "assets", "Thumbs.db"), "junk")
+	writeF(t, filepath.Join(src, "assets", "desktop.ini"), "junk")
+	writeF(t, filepath.Join(src, "assets", ".DS_Store"), "junk")
+	writeF(t, filepath.Join(src, "assets", "cooked", "model", "mods", "demo-mod", "m.materials.txt"), "mat list")
+	writeF(t, filepath.Join(src, "assets", "mods", "other-mod", "note.bin"), "keep extra")
+	writeF(t, filepath.Join(src, "assets", "generated", "decls", "entitydef", "mods", "demo-mod", "a.decl"), "{}\n")
+	writeF(t, filepath.Join(src, "assets", "generated", "decls", "material", "mods", "demo-mod", "bad.decl"), "{\neternalparticle {bad}\n}\n")
+	writeF(t, filepath.Join(src, "assets", "generated", "decls", "sound", "mods", "demo-mod", "demo_mod_hit.decl"), "{}\n")
+	writeF(t, filepath.Join(src, "assets", "sound", "soundbanks", "pc", "demo_mod_hit.bnk"), "BADBNK")
+	writeF(t, filepath.Join(src, "assets", "shader_includes", "custom.inc"), `// mods/demo-mod/test and mods/demo_mod/test`)
+	writeF(t, filepath.Join(src, "entities", "a.decl"), "colliding extra file")
+
+	consumed := map[string]bool{}
+	salt, err := translateEarlierFiles(src, dst, earlierGlobalNames{}, consumed, nil, nil, "")
+	if err != nil {
+		t.Fatalf("translateEarlierFiles failed: %v", err)
+	}
+	if err := earlierExtraFiles(src, dst, consumed); err != nil {
+		t.Fatalf("earlierExtraFiles failed: %v", err)
+	}
+	if exists(filepath.Join(dst, "assets")) {
+		t.Fatal("assets/ should not exist in converted mod")
+	}
+	if readF(t, filepath.Join(dst, "extra", "mods", "other-mod", "note.bin")) != "keep extra" {
+		t.Fatal("unrecognized asset was not preserved under extra/")
+	}
+	if readF(t, filepath.Join(dst, "entities", "a.decl")) != "{}\n" {
+		t.Fatal("translated asset did not take precedence over colliding extra file")
+	}
+	if readF(t, filepath.Join(dst, "sounds", "hit.bnk")) != "BADBNK" {
+		t.Fatal("malformed sound bank bytes were not preserved")
+	}
+	inc := readF(t, filepath.Join(dst, "native", "shader_includes", "custom.inc"))
+	if !strings.Contains(inc, "mods/"+salt+"/test") || strings.Contains(inc, "demo-mod") || strings.Contains(inc, "demo_mod") {
+		t.Fatalf("text include was not rewritten: %s", inc)
+	}
+	modRaw := readF(t, filepath.Join(dst, "mod.json"))
+	if !strings.Contains(modRaw, `"campaign_cvars"`) || strings.Contains(modRaw, "clip_events") || !strings.Contains(modRaw, `"keep": 2`) {
+		t.Fatalf("descriptor missing campaign_cvars or animation_events: %s", modRaw)
+	}
+}
+
+func TestLooseOverridesResilienceAndPrecedence(t *testing.T) {
+	useEarlierUnitTool(t)
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	doom := t.TempDir()
+	data := t.TempDir()
+
+	// Test earlierLooseCatalog: missing snap_gameresources.pindex keeps gameresources.pindex matches; archive > 1 skipped.
+	font := testResource{kind: "font", name: "courier", alias: "fonts/courier/64_df.dat", size: 100, stored: 45, selector: 0}
+	badArch := testResource{kind: "font", name: "future", alias: "fonts/future/64_df.dat", size: 100, stored: 45, selector: 3}
+	writeResourceIndex(t, doom, font, badArch)
+	found, err := earlierLooseCatalog(doom, []string{font.alias, badArch.alias})
+	if err != nil || len(found[font.alias]) != 1 || len(found[badArch.alias]) != 0 {
+		t.Fatalf("earlierLooseCatalog: found=%v err=%v", found, err)
+	}
+	// Populate both indexes and archive marker with the stock materials so loose overrides classify cleanly as native overrides.
+	wallStock := testResource{kind: "material", name: "generated/decls/material/shared/wall.decl", alias: "generated/decls/material/shared/wall.decl", size: 100, stored: 45, selector: 0}
+	floorStock := testResource{kind: "material", name: "generated/decls/material/onlybase/floor.decl", alias: "generated/decls/material/onlybase/floor.decl", size: 100, stored: 45, selector: 0}
+	writeLooseIndexes(t, doom, []testResource{font, wallStock, floorStock}, []testResource{font, wallStock, floorStock})
+	writeF(t, filepath.Join(doom, "base", "gameresources.resources"), "{}")
+
+	// Occupy mods/my-overrides with an unrelated folder so loose migration selects mods/my-overrides-2.
+	writeF(t, filepath.Join(data, "mods", "my-overrides", "unrelated.txt"), "do not touch")
+
+	// AppData overrides (higher priority) vs DOOM\base\overrides (lower priority), plus en.json > strids.json and bad files.
+	writeF(t, filepath.Join(data, "overrides", "generated", "decls", "material", "shared", "wall.decl"), "from appdata")
+	writeF(t, filepath.Join(data, "overrides", "generated", "requirements", "mixed.requirements"), "cvar\tg_useResourceBlackList\t0\nbad row here\n")
+	writeF(t, filepath.Join(data, "strings", "en.json"), `{"hello":"FromEnJson","only_en":"Yes"}`)
+	writeF(t, filepath.Join(data, "strings", "strids.json"), `{"hello":"FromStrids","only_strids":"AlsoYes"}`)
+	writeF(t, filepath.Join(data, "strings", "de.json"), `{corrupt json`)
+
+	writeF(t, filepath.Join(doom, "base", "overrides", "generated", "decls", "material", "shared", "wall.decl"), "from doom base")
+	writeF(t, filepath.Join(doom, "base", "overrides", "generated", "decls", "material", "onlybase", "floor.decl"), "only base")
+
+	if err := convertEarlierData(doom, data); err != nil {
+		t.Fatalf("convertEarlierData failed: %v", err)
+	}
+	target := filepath.Join(data, "mods", "my-overrides-2")
+	if !exists(filepath.Join(target, "mod.json")) {
+		t.Fatal("did not select my-overrides-2 when my-overrides was occupied")
+	}
+	if readF(t, filepath.Join(data, "mods", "my-overrides", "unrelated.txt")) != "do not touch" {
+		t.Fatal("unrelated my-overrides folder was modified")
+	}
+	if got := readF(t, filepath.Join(target, "native", "generated", "decls", "material", "shared", "wall.decl")); got != "from appdata" {
+		t.Fatalf("AppData/overrides did not win over DOOM/base/overrides: %q", got)
+	}
+	if got := readF(t, filepath.Join(target, "native", "generated", "decls", "material", "onlybase", "floor.decl")); got != "only base" {
+		t.Fatalf("non-colliding DOOM/base/overrides file was not migrated: %q", got)
+	}
+	if !exists(filepath.Join(doom, "base", "overrides", "generated", "decls", "material", "shared", "wall.decl")) {
+		t.Fatal("colliding lower-priority loose file should be left untouched in source")
+	}
+	if !exists(filepath.Join(data, "strings", "de.json")) {
+		t.Fatal("malformed string file should be left untouched in source")
+	}
+	enCatalog := readF(t, filepath.Join(target, "editor", "strings", "en.json"))
+	if !strings.Contains(enCatalog, `"FromEnJson"`) || strings.Contains(enCatalog, `"FromStrids"`) || !strings.Contains(enCatalog, `"AlsoYes"`) {
+		t.Fatalf("en.json > strids.json precedence failed: %s", enCatalog)
+	}
+}

@@ -43,8 +43,10 @@ func earlierOwnSpelling(id, name string) string {
 }
 
 func earlierAuthorPath(id, request string) (string, error) {
-	r := earlierOwnSpelling(id, strings.ToLower(request))
-	own := "mods/" + strings.ToLower(id) + "/"
+	lowID := strings.ToLower(id)
+	cookedID := strings.ReplaceAll(lowID, "-", "_")
+	r := earlierOwnSpelling(lowID, strings.ToLower(request))
+	own := "mods/" + lowID + "/"
 	for _, prefix := range []string{"generated/maps/modules/", "maps/modules/"} {
 		if rest, ok := strings.CutPrefix(r, prefix+own); ok {
 			return "map-modules/" + rest, nil
@@ -59,8 +61,15 @@ func earlierAuthorPath(id, request string) (string, error) {
 	if rest, ok := strings.CutPrefix(r, own+"scripts/"); ok {
 		return "scripts/" + rest, nil
 	}
-	if rest, ok := strings.CutPrefix(r, "sound/soundbanks/pc/"+id+"_"); ok && !strings.Contains(rest, "/") && strings.HasSuffix(rest, ".bnk") {
-		return "sounds/" + rest, nil
+	if rest, ok := strings.CutPrefix(r, "sound/soundbanks/pc/"); ok && !strings.Contains(rest, "/") && strings.HasSuffix(rest, ".bnk") {
+		if tail, ok := strings.CutPrefix(rest, lowID+"_"); ok {
+			return "sounds/" + tail, nil
+		}
+		if cookedID != lowID {
+			if tail, ok := strings.CutPrefix(rest, cookedID+"_"); ok {
+				return "sounds/" + tail, nil
+			}
+		}
 	}
 	if rest, ok := strings.CutPrefix(r, "generated/decls/"); ok {
 		kind, rest, _ := strings.Cut(rest, "/")
@@ -71,7 +80,10 @@ func earlierAuthorPath(id, request string) (string, error) {
 			}
 			if kind == "sound" {
 				dir, leaf := path.Split(inner)
-				stem, ok := strings.CutPrefix(leaf, id+"_")
+				stem, ok := strings.CutPrefix(leaf, lowID+"_")
+				if !ok && cookedID != lowID {
+					stem, ok = strings.CutPrefix(leaf, cookedID+"_")
+				}
 				if !ok {
 					return "decls/sound/" + inner, nil
 				}
@@ -143,6 +155,9 @@ func (n earlierModNames) add(request, author string) {
 		stem = strings.TrimSuffix(stem, ext)
 		dir, leaf := path.Split(stem)
 		n.sounds[dir+n.id+"_"+leaf] = "sounds/" + stem
+		if cooked := strings.ReplaceAll(n.id, "-", "_"); cooked != n.id {
+			n.sounds[dir+cooked+"_"+leaf] = "sounds/" + stem
+		}
 		return
 	}
 	if top == "native" || top == "atlases" || top == "scripts" || top == "map-modules" || strings.HasPrefix(author, "programs/permutations/") {

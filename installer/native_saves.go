@@ -21,16 +21,21 @@ import (
 // Read the local slots in each native account. Service caches may contain someone else's map or an old revision.
 func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 	if saveRoot == "" || !plainPath(saveRoot) {
-		return fmt.Errorf("could not locate the native save folder")
+		reason := fmt.Errorf("could not locate the native save folder")
+		if saveRoot != "" {
+			reason = fmt.Errorf("linked native save folder %s", saveRoot)
+		}
+		p.skipItem("DOOM save slots", saveRoot, reason)
+		return nil
 	}
 	profiles, err := os.ReadDir(saveRoot)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return err
+		p.skipItem("DOOM save slots", saveRoot, err)
+		return nil
 	}
-	var failures []error
 	for _, profile := range profiles {
 		dir := filepath.Join(saveRoot, profile.Name())
 		if _, err := strconv.ParseUint(profile.Name(), 10, 64); err != nil || !profile.IsDir() || !plainPath(dir) {
@@ -38,7 +43,7 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 		}
 		slots, err := os.ReadDir(dir)
 		if err != nil {
-			failures = append(failures, err)
+			p.skipItem("DOOM profile "+profile.Name(), dir, err)
 			continue
 		}
 		for _, slot := range slots {
@@ -54,14 +59,14 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 			if !plainPath(slotDir) {
 				continue
 			}
-			start, startEmpty := len(p.Changes), len(p.Empty)
+			cp := p.checkpoint()
 			title, err := nativeSlotTitle(slotDir, id)
 			if err == nil && title != "" {
 				p.progress.detail(title)
 				err = p.convertNativeSave(slotDir, title, pins)
 			}
 			if err != nil && !(pins != nil && pins.keepMissing != nil && pins.keepMissing(title, err)) {
-				p.rollbackTo(start, startEmpty)
+				p.rollback(cp)
 				label := title
 				if label == "" {
 					label = name
@@ -70,7 +75,7 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 			}
 		}
 	}
-	return errors.Join(failures...)
+	return nil
 }
 
 func (p *migrationPlan) convertNativeSave(slot, title string, pins *earlierPins) error {
@@ -177,14 +182,16 @@ func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {
 		return false, err
 	}
 	if !plainPath(file) {
-		return false, fmt.Errorf("linked migrated map record")
+		ui.Warn("Ignoring linked migrated map record %s.", file)
+		return false, nil
 	}
 	raw, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		ui.Warn("Ignoring unreadable migrated map record %s: %v.", file, err)
+		return false, nil
 	}
 	var record vanillaSlot
 	if json.Unmarshal(raw, &record) != nil || !bytes.Equal(raw, pinJSON(record)) || record.Format != 1 ||
@@ -192,8 +199,13 @@ func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {
 		!pinRelative(record.Map) || filepath.Base(record.Map) != record.Map || !strings.EqualFold(filepath.Ext(record.Map), ".json") {
 		return false, nil
 	}
-	hash, err := migrationFileHash(filepath.Join(p.data, "rawmaps", "Updated saves", record.Map))
-	return hash == record.SHA256, err
+	target := filepath.Join(p.data, "rawmaps", "Updated saves", record.Map)
+	hash, err := migrationFileHash(target)
+	if err != nil {
+		ui.Warn("Ignoring unreadable migrated map %s: %v.", target, err)
+		return false, nil
+	}
+	return hash == record.SHA256, nil
 }
 
 // Scan stock maps without allocating their uncompressed size.

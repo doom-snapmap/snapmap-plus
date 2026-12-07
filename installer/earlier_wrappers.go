@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -27,7 +29,8 @@ func earlierWrappedFiles(src string, paths []string, components map[string]bool,
 		if _, seen := legacy[dir]; !seen {
 			doc, marker, err := earlierDescriptor(filepath.Join(src, filepath.FromSlash(dir)))
 			if err != nil {
-				return nil, err
+				legacy[dir] = false
+				continue
 			}
 			legacy[dir] = marker == "package.json" && (doc["id"] == nil || doc["schema"] == "snapmap-plus.override-package.v1")
 		}
@@ -67,6 +70,7 @@ func earlierWrappedFiles(src string, paths []string, components map[string]bool,
 			return nil, fmt.Errorf("locate the game to identify partially converted package paths: %w", err)
 		}
 	}
+	loaded := false
 	for _, name := range []string{"gameresources.pindex", "snap_gameresources.pindex"} {
 		err := visitEarlierResourceFile(filepath.Join(doom, "base", name), func(_, _, provider []byte, _ earlierResourceSlice) error {
 			parts := strings.SplitN(strings.ToLower(string(provider)), "/", 3)
@@ -78,9 +82,16 @@ func earlierWrappedFiles(src string, paths []string, components map[string]bool,
 			}
 			return nil
 		})
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
+		loaded = true
+	}
+	if !loaded {
+		return nil, fmt.Errorf("missing game resource indexes in %s", filepath.Join(doom, "base"))
 	}
 	for rel, group := range groups {
 		if retail[group] {

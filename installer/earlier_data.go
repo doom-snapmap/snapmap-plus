@@ -29,38 +29,110 @@ type migratedDocument struct {
 	vanilla bool
 }
 
+func extractDocumentRows(original, side []byte) []earlierObject {
+	var rows []earlierObject
+	addFrom := func(raw json.RawMessage) {
+		if raw == nil {
+			return
+		}
+		var block earlierObject
+		if json.Unmarshal(raw, &block) != nil || block == nil || block["mods"] == nil {
+			return
+		}
+		var list []json.RawMessage
+		if json.Unmarshal(block["mods"], &list) != nil {
+			return
+		}
+		for _, item := range list {
+			var row earlierObject
+			if json.Unmarshal(item, &row) == nil && row != nil {
+				rows = append(rows, row)
+			}
+		}
+	}
+	var root earlierObject
+	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(original, []byte{0xef, 0xbb, 0xbf})), &root) == nil && root != nil {
+		addFrom(root[carrierKey])
+		addFrom(root[carrierKeyEarlier])
+	}
+	if knownPrefabSide(side) {
+		var meta earlierObject
+		if json.Unmarshal(bytes.TrimPrefix(side, []byte{0xef, 0xbb, 0xbf}), &meta) == nil && meta != nil && meta["mods"] != nil {
+			var list []json.RawMessage
+			if json.Unmarshal(meta["mods"], &list) == nil {
+				for _, item := range list {
+					var row earlierObject
+					if json.Unmarshal(item, &row) == nil && row != nil {
+						rows = append(rows, row)
+					}
+				}
+			}
+		}
+	}
+	return rows
+}
+
+func sanitizeUnavailableRow(row earlierObject) (earlierObject, []string) {
+	var extra []string
+	if names, _, err := rowRoots(row); err == nil {
+		for _, s := range names {
+			if strings.TrimSpace(s) != "" && !isNonObjectRoot(s) {
+				extra = append(extra, s)
+			}
+		}
+	}
+	if units, err := rowUnits(row); err == nil {
+		for k := range units {
+			if strings.TrimSpace(k) != "" && !isNonObjectRoot(k) {
+				extra = append(extra, k)
+			}
+		}
+	}
+	id := pinString(row, "id")
+	mod := pinString(row, "mod")
+	salt, _, _ := strings.Cut(mod, "@")
+	switch {
+	case earlierID.MatchString(id):
+		return earlierObject{"id": pinJSON(id), "bundle": pinJSON(strings.Repeat("0", 64))}, extra
+	case modSalt.MatchString(salt):
+		return earlierObject{"mod": pinJSON(salt)}, extra
+	case earlierID.MatchString(salt):
+		return earlierObject{"id": pinJSON(salt), "bundle": pinJSON(strings.Repeat("0", 64))}, extra
+	default:
+		return nil, extra
+	}
+}
+
 func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (migratedDocument, error) {
 	out, changed, err := convertEarlierPinnedJSON(original, side, pins)
 	if err == nil {
 		return migratedDocument{body: out, changed: changed}, nil
 	}
-	var missing *missingEarlierPins
-	var prototype unavailablePrototype
-	if !errors.As(err, &missing) && !errors.As(err, &prototype) {
-		return migratedDocument{}, err
-	}
 	if stage == "Maps" && exportStage(original, side) == "Maps" {
-		if missing != nil && missing.cause != nil && !errors.Is(missing.cause, os.ErrNotExist) && !errors.Is(missing.cause, errEarlierBlobMismatch) {
-			return migratedDocument{}, missing.cause
-		}
-		if missing != nil && pins != nil {
-			recovered, ok, rerr := convertRecoverableMap(original, side, pins)
-			if rerr != nil {
-				return migratedDocument{}, rerr
-			}
-			if ok {
+		if pins != nil {
+			if recovered, ok, rerr := convertRecoverableMap(original, side, pins); rerr == nil && ok {
 				return migratedDocument{body: recovered, changed: true, vanilla: false}, nil
 			}
 		}
-		out, err = projectVanillaMap(original, pins)
-		if err != nil {
-			return migratedDocument{}, err
+		if vout, verr := projectVanillaMap(original, pins); verr == nil {
+			return migratedDocument{body: vout, changed: true, vanilla: true}, nil
 		}
-		return migratedDocument{body: out, changed: true, vanilla: true}, nil
+		return migratedDocument{}, err
 	}
-	if missing != nil {
-		if e := pins.preserveAvailable(missing.rows, missing); e != nil {
-			return migratedDocument{}, e
+	var missing *missingEarlierPins
+	if errors.As(err, &missing) {
+		if pins != nil {
+			rows := missing.rows
+			if len(rows) == 0 {
+				rows = extractDocumentRows(original, side)
+			}
+			if e := pins.preserveAvailable(rows, missing); e != nil {
+				return migratedDocument{}, e
+			}
+		}
+	} else if pins != nil {
+		if rows := extractDocumentRows(original, side); len(rows) > 0 {
+			_ = pins.preserveAvailable(rows, &missingEarlierPins{})
 		}
 	}
 	return migratedDocument{}, err
@@ -154,25 +226,27 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		return staged
 	}
 
+	protoRows, protoRoots, hasProto := collectPrototypeOwnership(original)
 	var added earlierGlobalNames
 	var unavailableRows []earlierObject
 	var missingRoots []string
 	protectedNames := map[string]bool{}
 	protectedIDs := map[string]bool{}
-	resolvedAny := false
 	usedFallback := false
+	hadModLoss := false
 
 	resolve := func(row earlierObject) (earlierObject, error) {
 		res, err := pins.resolveRowRecoverable(row, &added)
 		if err != nil {
-			var missing *missingEarlierPins
-			if errors.As(err, &missing) && (missing.cause == nil || errors.Is(missing.cause, os.ErrNotExist) || errors.Is(missing.cause, errEarlierBlobMismatch)) {
-				unavailableRows = append(unavailableRows, row)
-				return earlierObject{dropRowSentinelKey: pinJSON(true)}, nil
+			hadModLoss = true
+			if san, extra := sanitizeUnavailableRow(row); san != nil || len(extra) > 0 {
+				if san != nil {
+					unavailableRows = append(unavailableRows, san)
+				}
+				missingRoots = append(missingRoots, extra...)
 			}
-			return nil, err
+			return earlierObject{dropRowSentinelKey: pinJSON(true)}, nil
 		}
-		resolvedAny = true
 		if res.fallback {
 			usedFallback = true
 		}
@@ -193,14 +267,31 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		return res.row, nil
 	}
 	carried := func(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string) ([]json.RawMessage, error) {
-		rows, err := pins.pinEarlierDeliveries(root, deliveries, ids, &added)
-		if err == nil && len(rows) > 0 {
-			resolvedAny = true
+		res, err := pins.pinEarlierDeliveriesRecoverable(root, deliveries, ids, &added)
+		if err != nil {
+			return nil, err
 		}
-		return rows, err
+		if res.hadDrop {
+			hadModLoss = true
+		}
+		unavailableRows = append(unavailableRows, res.droppedRows...)
+		missingRoots = append(missingRoots, res.droppedRoots...)
+		for _, id := range res.resolvedIDs {
+			low := strings.ToLower(id)
+			if low != "" {
+				protectedIDs[low] = true
+				protectedIDs[strings.ReplaceAll(low, "-", "_")] = true
+			}
+		}
+		for _, n := range res.resolvedNames {
+			if low := strings.ToLower(strings.TrimSpace(n)); low != "" {
+				protectedNames[low] = true
+			}
+		}
+		return res.rows, nil
 	}
 
-	out, _, err := convertEarlierMapContent(original, side, resolve, carried, nil)
+	out, _, err := convertEarlierMapContentMode(original, side, resolve, carried, nil, true)
 	if err != nil {
 		restore()
 		return nil, false, err
@@ -244,9 +335,9 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 					}
 				}
 			}
-			if surviving > 0 && len(kept) != len(rows) {
+			if len(kept) != len(rows) {
 				block["mods"] = pinJSON(kept)
-				if err = currentBlockRows(block); err != nil {
+				if err = currentBlockRowsMode(block, true); err != nil {
 					restore()
 					return nil, false, err
 				}
@@ -259,12 +350,11 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		}
 	}
 
-	if !resolvedAny && surviving == 0 {
-		restore()
-		return nil, false, nil
-	}
-	if surviving == 0 {
-		// Every mod row was unavailable; let the caller project a clean vanilla map.
+	unavailableRows = append(unavailableRows, protoRows...)
+	missingRoots = append(missingRoots, protoRoots...)
+
+	hasPlacements := pins.placements != nil && (len(pins.placements.byName) > 0 || pins.placements.preview != nil)
+	if surviving == 0 && !hasPlacements && (hadModLoss || hasProto) {
 		restore()
 		return nil, false, nil
 	}
@@ -282,10 +372,22 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		}
 	}
 	if pins.placements != nil {
-		next, err = pins.translatePlacements(original, next)
+		var addedOwners int
+		next, addedOwners, err = pins.translatePlacementsMode(original, next, true)
 		if err != nil {
 			restore()
 			return nil, false, err
+		}
+		if addedOwners > 0 {
+			surviving += addedOwners
+		}
+	}
+
+	if surviving == 0 {
+		if hadModLoss || hasProto || bytes.Equal(next, original) {
+			// Every mod row was unavailable or nothing changed; let the caller project a clean vanilla map.
+			restore()
+			return nil, false, nil
 		}
 	}
 
@@ -295,7 +397,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 			return nil, false, err
 		}
 	}
-	if len(unavailableRows) > 0 || usedFallback {
+	if hadModLoss || usedFallback || hasProto || len(unavailableRows) > 0 || len(missingRoots) > 0 {
 		pins.partialRecovery = true
 	}
 	return next, true, nil
@@ -356,6 +458,10 @@ func convertEarlierJSONWithRows(original, side []byte, resolve earlierRowResolve
 }
 
 func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver, carried earlierCarriedResolver, check earlierRowCheck) ([]byte, bool, error) {
+	return convertEarlierMapContentMode(original, side, resolve, carried, check, false)
+}
+
+func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResolver, carried earlierCarriedResolver, check earlierRowCheck, recoverable bool) ([]byte, bool, error) {
 	ids := map[string]string{}
 	if resolve != nil {
 		convert := resolve
@@ -380,15 +486,17 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 		}
 		return nil, false, fmt.Errorf("unreadable player document")
 	}
-	if err := earlierPrototypeDependency(original, root); err != nil {
-		return nil, false, err
+	if !recoverable {
+		if err := earlierPrototypeDependency(original, root); err != nil {
+			return nil, false, err
+		}
 	}
-	out, err := earlierVariables(original, root, carried, ids, check)
+	out, err := earlierVariablesMode(original, root, carried, ids, check, recoverable)
 	if err != nil {
 		return nil, false, err
 	}
 	if raw, ok := root["snapmap-plus"]; ok {
-		converted, changed, err := earlierMapBlock(raw, resolve, check)
+		converted, changed, err := earlierMapBlockMode(raw, resolve, check, recoverable)
 		if err != nil {
 			return nil, false, err
 		}
@@ -431,15 +539,20 @@ func convertEarlierMapContent(original, side []byte, resolve earlierRowResolver,
 			if err != nil {
 				return nil, false, err
 			}
-			if _, err = earlierRows(expected, resolve, check); err != nil {
-				return nil, false, err
-			}
 			if block == nil {
+				if _, err = earlierRows(expected, resolve, check); err != nil {
+					return nil, false, err
+				}
 				block, rewrite = expected, true
 			} else {
-				// An interrupted update can leave both copies. Retire the sidecar only when they agree.
+				hadMods := block["mods"] != nil
 				if rewrite, err = mergePrefabBlock(block, expected); err != nil {
 					return nil, false, err
+				}
+				if !hadMods && block["mods"] != nil && !earlierKey {
+					if _, err = earlierRows(block, resolve, check); err != nil {
+						return nil, false, err
+					}
 				}
 			}
 		}

@@ -12,6 +12,8 @@ import (
 
 var errInstallDeclined = errors.New("installation declined")
 
+var resolveDoomFn = resolveDoom
+
 func cmdInstall(f flags) error {
 	doom, err := resolveDoom(f.doom)
 	if err != nil {
@@ -80,15 +82,27 @@ func cmdInstall(f flags) error {
 	if carriesMarker(filepath.Join(b.root, currentProxy), []byte(modBuildManifest)) {
 		var cleanup func()
 		migration, cleanup, err = preparePlayerMigration(doom, appDataDir(), "")
-		defer cleanup()
+		if cleanup != nil {
+			defer cleanup()
+		}
 		if err != nil {
-			return fmt.Errorf("before installing: %w", err)
+			ui.Warn("Could not prepare earlier content migration (%v). Continuing with Snapmap+ installation; run `snapmap-plus migrate` afterwards.", err)
+			migration = nil
 		}
 	}
 	if migration != nil && migration.ready() {
 		if !migration.consent(f.yes) {
-			ui.Skip("Cancelled.")
-			return errInstallDeclined
+			migration = nil
+			skipMsg := fmt.Sprintf("Install Snapmap+ %s into\n  %s\nwithout migrating earlier content now? (You can run `snapmap-plus migrate` later.)",
+				b.version, doom)
+			if len(legacy) > 0 {
+				skipMsg = fmt.Sprintf("Remove the original SnapHak and install Snapmap+ %s into\n  %s\nwithout migrating earlier content now? (You can run `snapmap-plus migrate` later.)",
+					b.version, doom)
+			}
+			if !confirm(f.yes, skipMsg) {
+				ui.Skip("Cancelled -- nothing was changed.")
+				return errInstallDeclined
+			}
 		}
 	} else if !confirm(f.yes, confirmMsg) {
 		ui.Skip("Cancelled -- nothing was changed.")
@@ -96,7 +110,7 @@ func cmdInstall(f flags) error {
 	}
 	if f.local == "" {
 		if err := selfInstall(f.force); err != nil {
-			return err
+			ui.Warn("%v", err)
 		}
 	}
 	ensureUserDataTree()
@@ -161,10 +175,9 @@ func cmdInstall(f flags) error {
 	if err := saveInstall(b.version, doom, build.build, rec); err != nil {
 		return fmt.Errorf("installed the files, but couldn't write the install record (%v) -- run: snapmap-plus update", err)
 	}
+	var migrationErr error
 	if migration != nil && migration.ready() {
-		if err = migration.commit(); err != nil {
-			return fmt.Errorf("could not finish updating earlier content: %w; run the same command again", err)
-		}
+		migrationErr = migration.commit()
 	}
 	if f.local == "" {
 		registerInstalledURLHandler() // the website's Subscribe button opens snapmapplus:// links
@@ -173,6 +186,9 @@ func cmdInstall(f flags) error {
 	}
 	ui.Blank()
 	ui.OK("Snapmap+ %s installed.", b.version)
+	if migrationErr != nil {
+		ui.Warn("Could not finish migrating earlier content: %v. Run `snapmap-plus migrate` to finish.", migrationErr)
+	}
 	ensureWebView2Runtime(f) // the HTML UI renders in the WebView2 runtime -- ensure it's present (never fails the install)
 	ui.Blank()
 	ui.Note("Launch DOOM and open the SnapMap editor.")
@@ -286,10 +302,17 @@ func cmdUpdate(f flags) error {
 		return cmdInstall(f)
 	}
 	if f.doom == "" {
-		f.doom = rec.DoomPath
+		if hasDoomExe(rec.DoomPath) {
+			f.doom = rec.DoomPath
+		} else if found, derr := resolveDoomFn(""); derr == nil {
+			ui.Warn("Previously recorded DOOM folder %s is no longer available; using %s.", rec.DoomPath, found)
+			f.doom = found
+		} else {
+			f.doom = rec.DoomPath
+		}
 	}
 	ui.Field("Current version", rec.Version)
-	ui.PathField("Folder", rec.DoomPath)
+	ui.PathField("Folder", f.doom)
 	if err := cmdInstall(f); err != nil {
 		return err
 	}

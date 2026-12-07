@@ -19,7 +19,14 @@ func walkLibrary(root string, fn fs.WalkDirFunc) error {
 			return nil
 		}
 		if err != nil {
-			return err
+			if path == root {
+				return err
+			}
+			ui.Warn("Skipped unreadable path %s: %v.", path, err)
+			if e != nil && e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !plainPath(path) {
 			if e.IsDir() {
@@ -65,10 +72,10 @@ func (p *migrationPlan) transferTree(source, dest, stage string, replace bool) e
 }
 
 // Verify the original record before translating the editable folder.
-func (p *migrationPlan) originalBuild(src, work string, consumed map[string]bool) (*earlierBundle, error) {
+func (p *migrationPlan) originalBuild(src, work string, consumed map[string]bool, pruned prunedStock) (*earlierBundle, error) {
 	var doc, block earlierObject
 	for _, name := range []string{"mod.json", "bundle.json"} {
-		if b, err := os.ReadFile(filepath.Join(src, name)); err == nil && json.Unmarshal(b, &doc) == nil {
+		if b, err := os.ReadFile(filepath.Join(src, name)); err == nil && json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), &doc) == nil {
 			json.Unmarshal(doc["snapmap-plus"], &block)
 			break
 		}
@@ -76,31 +83,38 @@ func (p *migrationPlan) originalBuild(src, work string, consumed map[string]bool
 	if !isRegular(filepath.Join(src, "bundle.canonical.json")) && !pinHash(pinString(block, "bundle")) && !pinHash(pinString(block, "build")) {
 		return nil, nil
 	}
+	fallback := func(err error) (*earlierBundle, error) {
+		if len(pruned.paths) == 0 {
+			ui.Warn("Build verification failed for %s (%v); translating from editable files on disk.", src, err)
+			return nil, nil
+		}
+		return nil, err
+	}
 	b, err := p.pins.inspect(src, false)
 	if err != nil {
-		return nil, err
+		return fallback(err)
 	}
 	if !b.assets {
 		return nil, nil
 	}
 	if b.inline {
 		if err = p.pins.verifyInline(b, work); err != nil {
-			return nil, err
+			return fallback(err)
 		}
 	} else {
-		for _, name := range []string{"bundle.canonical.json", "bundle.json"} {
-			consumed[filepath.Join(src, name)] = true
-		}
 		var old struct{ Extra earlierObject }
 		json.Unmarshal(b.descriptor, &old)
 		if old.Extra["legacy"] != nil {
 			if err = p.pins.ready(); err != nil {
-				return nil, err
+				return fallback(err)
 			}
 			b.added, err = p.pins.globalNames(b, work)
 			if err != nil {
-				return nil, err
+				return fallback(err)
 			}
+		}
+		for _, name := range []string{"bundle.canonical.json", "bundle.json"} {
+			consumed[filepath.Join(src, name)] = true
 		}
 	}
 	return b, nil
@@ -124,7 +138,7 @@ func (p *migrationPlan) convertMod(src, dst string, pruned prunedStock) error {
 	}
 	target := filepath.Join(tmp, "converted")
 	consumed := map[string]bool{}
-	bundle, err := p.originalBuild(src, tmp, consumed)
+	bundle, err := p.originalBuild(src, tmp, consumed, pruned)
 	if err != nil {
 		return err
 	}
@@ -200,8 +214,9 @@ func (p *migrationPlan) splitAuthor(dir string) error {
 }
 
 func (p *migrationPlan) authored(dir string) error {
+	importedTiles := filepath.Join(dir, "editor", "imported-tiles.json")
 	if err := editorTiles(dir, func(path string, data []byte) error {
-		return p.putBytes(path, data, "Mods", false)
+		return p.putBytes(path, data, "Mods", samePath(path, importedTiles))
 	}, func(path string) error {
 		p.empty(filepath.Dir(path))
 		return p.remove(path, "Mods")
@@ -219,11 +234,13 @@ func (p *migrationPlan) authored(dir string) error {
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			ui.Warn("Could not read material %s: %v; leaving it untouched.", path, err)
+			return nil
 		}
 		next, err := upgradeEarlierMaterial(raw)
 		if err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			ui.Warn("Could not upgrade material %s: %v; leaving it untouched.", path, err)
+			return nil
 		}
 		if !bytes.Equal(raw, next) {
 			if !invalidated {
@@ -252,16 +269,26 @@ func (p *migrationPlan) authored(dir string) error {
 
 func (p *migrationPlan) removeSidecarBuild(dir string) error {
 	side := filepath.Join(dir, ".build", "manifest.json")
-	if current, err := os.ReadFile(side); err == nil {
-		_, block, _ := inlineModBuild(append(append([]byte(`{"snapmap-plus":`), current...), '}'))
-		if block == nil {
-			return fmt.Errorf("cannot identify the generated manifest at %s", side)
+	if !plainPath(side) || !isRegular(side) {
+		if earlierPathExists(side) {
+			ui.Warn("Skipped non-regular generated manifest at %s.", side)
 		}
-		return p.remove(side, "Mods")
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil
 	}
-	return nil
+	current, err := os.ReadFile(side)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		ui.Warn("Could not read generated manifest at %s: %v; leaving it untouched.", side, err)
+		return nil
+	}
+	trimmed := bytes.TrimPrefix(current, []byte{0xef, 0xbb, 0xbf})
+	_, block, _ := inlineModBuild(append(append([]byte(`{"snapmap-plus":`), trimmed...), '}'))
+	if block == nil {
+		ui.Warn("Removing unrecognized generated manifest at %s so the mod can rebuild.", side)
+	}
+	return p.remove(side, "Mods")
 }
 
 func (p *migrationPlan) cleanAuthorDescriptor(dir string) (bool, error) {
@@ -324,9 +351,10 @@ func (p *migrationPlan) cleanAuthorDescriptor(dir string) (bool, error) {
 	}
 	if events, ok := doc["clip_events"]; ok {
 		if _, conflict := doc["animation_events"]; conflict {
-			return false, fmt.Errorf("the mod defines both clip_events and animation_events")
+			ui.Warn("Mod %s defines both clip_events and animation_events; keeping animation_events and dropping clip_events.", dir)
+		} else {
+			doc["animation_events"] = events
 		}
-		doc["animation_events"] = events
 		delete(doc, "clip_events")
 	}
 	if salt != "" {
@@ -424,6 +452,22 @@ func (p *migrationPlan) invalidateBuild(dir string) error {
 	return nil
 }
 
+var earlierPackageSubdirs = []string{"decls", "images", "resources", "strings", "shaders", "hud", "requirements", "assets"}
+
+func earlierDirExists(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
+}
+
+func hasEarlierPackageSubdir(dir string) bool {
+	for _, leaf := range earlierPackageSubdirs {
+		if earlierDirExists(filepath.Join(dir, leaf)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *migrationPlan) modLibrary(root, destination string, overrides bool) error {
 	return walkLibrary(root, func(dir string, e fs.DirEntry, _ error) error {
 		if !e.IsDir() || dir == root {
@@ -435,7 +479,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		}
 		doc, descriptor, err := earlierDescriptor(dir)
 		if err != nil {
-			if !earlierPathExists(filepath.Join(dir, "assets")) {
+			if !hasEarlierPackageSubdir(dir) {
 				return filepath.SkipDir
 			}
 			if p.Export == "" {
@@ -450,18 +494,11 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 		p.progress.detail(e.Name())
 		_, hasID := doc["id"].(string)
 		_, build := doc["snapmap-plus"].(map[string]any)
-		assets := earlierPathExists(filepath.Join(dir, "assets"))
+		assets := earlierDirExists(filepath.Join(dir, "assets"))
 		pruned := prunedAuthorPaths(doc)
 		previous := (assets || len(pruned.paths) != 0) && (hasID || build)
 		if descriptor == "package.json" {
-			recognized := false
-			for _, leaf := range []string{"decls", "images", "resources", "strings", "shaders", "hud", "requirements", "assets"} {
-				if earlierPathExists(filepath.Join(dir, leaf)) {
-					recognized = true
-					break
-				}
-			}
-			previous = recognized && (hasID || overrides)
+			previous = hasEarlierPackageSubdir(dir)
 		}
 		start, startEmpty := len(p.Changes), len(p.Empty)
 		target := dir
@@ -489,7 +526,12 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			}
 		} else if descriptor == "mod.json" && !overrides && samePath(root, destination) {
 			if err = p.authored(dir); err != nil {
-				return err
+				p.rollbackTo(start, startEmpty)
+				if p.Export == "" {
+					p.skipItem(e.Name(), dir, err)
+					return filepath.SkipDir
+				}
+				return fmt.Errorf("%s: %w", dir, err)
 			}
 		}
 		if previous && !p.held[dir] || descriptor == "mod.json" && !overrides && samePath(root, destination) {
@@ -502,103 +544,164 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 
 func (p *migrationPlan) moveCache(src, dst string) error {
 	if !plainPath(src) || !plainPath(dst) {
-		return fmt.Errorf("linked cache path %s", src)
+		ui.Warn("Skipped linked cache path %s.", src)
+		return nil
 	}
 	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return err
+		ui.Warn("Skipped unreadable cache folder %s: %v.", src, err)
+		return nil
 	}
 	return filepath.WalkDir(src, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			ui.Warn("Skipped unreadable cache entry %s: %v.", path, err)
+			if e != nil && e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !plainPath(path) {
-			return fmt.Errorf("linked cache entry %s", path)
+			ui.Warn("Skipped linked cache entry %s.", path)
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
-			return err
+			ui.Warn("Skipped cache entry %s: %v.", path, err)
+			return nil
 		}
 		target := filepath.Join(dst, rel)
+		if !plainPath(target) {
+			ui.Warn("Skipped linked cache destination %s.", target)
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if e.IsDir() {
 			if stat, e := os.Lstat(target); e == nil && !stat.IsDir() {
-				return fmt.Errorf("a file occupies the cache directory %s", target)
+				ui.Warn("Cache directory %s is occupied by a file; skipping %s.", target, path)
+				return filepath.SkipDir
 			} else if e != nil && !os.IsNotExist(e) {
-				return e
+				ui.Warn("Could not inspect cache directory %s: %v; skipping %s.", target, e, path)
+				return filepath.SkipDir
 			}
 			p.empty(path)
+			return nil
+		}
+		if !e.Type().IsRegular() {
+			ui.Warn("Skipped non-regular cache entry %s.", path)
 			return nil
 		}
 		if filepath.Base(path) == "mod.json" && strings.EqualFold(filepath.Base(filepath.Dir(dst)), "cache") && strings.EqualFold(filepath.Base(dst), "content") && strings.HasPrefix(strings.ToLower(filepath.ToSlash(rel)), "served/") {
 			data, err := os.ReadFile(path)
 			if err != nil {
-				return err
+				ui.Warn("Skipped unreadable cache manifest %s: %v.", path, err)
+				return nil
 			}
 			start, block, identity := inlineModBuild(data)
 			if block != nil {
+				cStart, cEmpty := len(p.Changes), len(p.Empty)
 				if err = p.putBytes(filepath.Join(filepath.Dir(target), ".build", "manifest.json"), block, "Mods", false); err != nil {
-					return err
+					p.rollbackTo(cStart, cEmpty)
+					ui.Warn("Kept existing cache manifest at %s and removed stale %s: %v.", target, path, err)
+					if rerr := p.remove(path, "Mods"); rerr != nil {
+						ui.Warn("Could not remove stale cache file %s: %v.", path, rerr)
+					}
+					return nil
 				}
 				out := append([]byte{}, data[:start]...)
 				out = append(out, identity...)
 				out = append(out, data[start+len(block):]...)
 				if err = p.putBytes(target, out, "Mods", false); err != nil {
-					return err
+					p.rollbackTo(cStart, cEmpty)
+					ui.Warn("Kept existing cache entry %s and removed stale %s: %v.", target, path, err)
+					if rerr := p.remove(path, "Mods"); rerr != nil {
+						ui.Warn("Could not remove stale cache file %s: %v.", path, rerr)
+					}
+					return nil
 				}
-				return p.remove(path, "Mods")
+				if err = p.remove(path, "Mods"); err != nil {
+					p.rollbackTo(cStart, cEmpty)
+					ui.Warn("Skipped stale cache file %s: %v.", path, err)
+				}
+				return nil
 			}
 		}
 		existing, err := migrationFileHash(target)
 		if err != nil {
-			return err
+			ui.Warn("Skipped cache entry %s: %v.", path, err)
+			return nil
 		}
 		h, err := migrationFileHash(path)
 		if err != nil {
-			return err
+			ui.Warn("Skipped cache entry %s: %v.", path, err)
+			return nil
 		}
 		if existing == "" {
 			key := strings.ToLower(target)
 			if previous, present := p.destinations[key]; present {
 				if p.Changes[previous].After == h {
-					return p.remove(path, "Mods")
+					if rerr := p.remove(path, "Mods"); rerr != nil {
+						ui.Warn("Could not remove duplicate cache entry %s: %v.", path, rerr)
+					}
+					return nil
 				}
-				return fmt.Errorf("two cache entries would use %s", target)
+				ui.Warn("Cache conflict for %s; keeping staged entry and removing stale %s.", target, path)
+				if rerr := p.remove(path, "Mods"); rerr != nil {
+					ui.Warn("Could not remove stale cache entry %s: %v.", path, rerr)
+				}
+				return nil
 			}
 			p.destinations[key] = len(p.Changes)
 			p.Changes = append(p.Changes, migrationChange{Path: target, After: h, Stage: "Mods", Move: path})
 			return nil
 		}
 		if existing != h {
-			if strings.HasSuffix(strings.ToLower(path), ".part") && strings.HasPrefix(strings.ToLower(filepath.ToSlash(rel)), "partial/") {
-				old, err := os.Stat(path)
-				if err != nil {
-					return err
-				}
-				cur, err := os.Stat(target)
-				if err != nil {
-					return err
-				}
-				shorter, longer := target, path
-				if old.Size() < cur.Size() {
-					shorter, longer = path, target
-				}
-				compatible, err := isFilePrefix(shorter, longer, min(old.Size(), cur.Size()))
-				if err != nil {
-					return err
-				}
-				if compatible {
-					if longer == path {
-						if err = p.put(target, path, "Mods", true); err != nil {
-							return err
-						}
+			slashRel := strings.ToLower(filepath.ToSlash(rel))
+			if strings.HasPrefix(slashRel, "files/") && strings.EqualFold(filepath.Base(path), h) {
+				if err = p.put(target, path, "Mods", true); err == nil {
+					if rerr := p.remove(path, "Mods"); rerr != nil {
+						ui.Warn("Could not remove migrated cache blob %s: %v.", path, rerr)
 					}
-					return p.remove(path, "Mods")
+					return nil
 				}
 			}
-			return fmt.Errorf("different cache entries at %s and %s; choose the one to keep before migrating", path, target)
+			if strings.HasSuffix(strings.ToLower(path), ".part") && strings.HasPrefix(slashRel, "partial/") {
+				old, err1 := os.Stat(path)
+				cur, err2 := os.Stat(target)
+				if err1 == nil && err2 == nil {
+					shorter, longer := target, path
+					if old.Size() < cur.Size() {
+						shorter, longer = path, target
+					}
+					if compatible, cerr := isFilePrefix(shorter, longer, min(old.Size(), cur.Size())); cerr == nil && compatible {
+						if longer == path {
+							if perr := p.put(target, path, "Mods", true); perr != nil {
+								ui.Warn("Could not update partial cache %s: %v; keeping existing entry.", target, perr)
+								return nil
+							}
+						}
+						if rerr := p.remove(path, "Mods"); rerr != nil {
+							ui.Warn("Could not remove stale partial cache %s: %v.", path, rerr)
+						}
+						return nil
+					}
+				}
+			}
+			ui.Warn("Cache entry %s differs from existing %s; keeping existing cache entry and removing stale copy.", path, target)
+			if rerr := p.remove(path, "Mods"); rerr != nil {
+				ui.Warn("Could not remove stale cache entry %s: %v.", path, rerr)
+			}
+			return nil
 		}
-		return p.remove(path, "Mods")
+		if err = p.remove(path, "Mods"); err != nil {
+			ui.Warn("Could not remove duplicate cache entry %s: %v.", path, err)
+		}
+		return nil
 	})
 }
 
@@ -657,13 +760,14 @@ func (p *migrationPlan) mods() error {
 	}
 	for _, name := range []string{"served", "content"} {
 		if err := p.moveCache(filepath.Join(mods, "."+name), filepath.Join(p.data, "cache", name)); err != nil {
-			return err
+			ui.Warn("Skipped cache relocation for .%s: %v.", name, err)
 		}
 	}
 	served := filepath.Join(p.data, "cache", "content", "served")
 	entries, err := os.ReadDir(served)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		ui.Warn("Could not read served cache %s: %v.", served, err)
+		entries = nil
 	}
 	for _, child := range entries {
 		if child.IsDir() {

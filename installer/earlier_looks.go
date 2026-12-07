@@ -63,8 +63,9 @@ func migrateEarlierLook(text string) ([]byte, error) {
 	if strings.Contains(text, "\r\n") {
 		eol = "\r\n"
 	}
-	lines := strings.Split(text, eol)
-	if earlierCompactLook.MatchString(text) {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	if earlierCompactLook.MatchString(normalized) {
 		depth, block := 0, false
 		for i, line := range lines {
 			if depth == 0 && !block {
@@ -72,10 +73,10 @@ func migrateEarlierLook(text string) ([]byte, error) {
 					// Current material fields start on their own line.
 					end := line[loc[1]:]
 					if earlierCompactEnd.MatchString(end) {
-						end = eol + end
+						end = "\n" + end
 					}
-					lines[i] = line[:loc[3]] + eol + line[loc[3]:loc[1]] + end
-					lines = strings.Split(strings.Join(lines, eol), eol)
+					lines[i] = line[:loc[3]] + "\n" + line[loc[3]:loc[1]] + end
+					lines = strings.Split(strings.Join(lines, "\n"), "\n")
 					break
 				}
 			}

@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -20,8 +19,8 @@ func TestMoveModCacheKeepsVerifiedMixedCaseUnit(t *testing.T) {
 	dest := filepath.Join(cache, "content", "units", unit)
 	writeF(t, filepath.Join(old, "Units", strings.ToUpper(unit)), body)
 	writeF(t, filepath.Join(dest, "prior"), "displaced directory")
-	if err := upgradeModLayout(data); err == nil || readF(t, filepath.Join(dest, "prior")) != "displaced directory" || readF(t, filepath.Join(old, "Units", strings.ToUpper(unit))) != body {
-		t.Fatal("mixed-case collision displaced a verified unit or folder")
+	if err := upgradeModLayout(data); err != nil || readF(t, filepath.Join(dest, "prior")) != "displaced directory" || readF(t, filepath.Join(old, "Units", strings.ToUpper(unit))) != body {
+		t.Fatalf("mixed-case collision displaced a verified unit or folder: %v", err)
 	}
 }
 
@@ -40,13 +39,10 @@ func TestCacheMoveRestoresDestinationWhenSourceBusy(t *testing.T) {
 	}
 	e := upgradeModLayout(data)
 	syscall.CloseHandle(h)
-	if e == nil || readF(t, dst) != "previous contents" || readF(t, src) != payload {
-		t.Fatal("a sharing violation displaced cache content")
+	if e == nil || readF(t, dst) != payload || readF(t, src) != payload {
+		t.Fatalf("a sharing violation lost verified cache content: err=%v dst=%q src=%q", e, readF(t, dst), readF(t, src))
 	}
-	if err := os.Rename(dst, dst+".mine"); err != nil {
-		t.Fatal(err)
-	}
-	if err := upgradeModLayout(data); err != nil || readF(t, dst) != payload {
+	if err := upgradeModLayout(data); err != nil || readF(t, dst) != payload || exists(src) {
 		t.Fatal("repair did not resume", err)
 	}
 }

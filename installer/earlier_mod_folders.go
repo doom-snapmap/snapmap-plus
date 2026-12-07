@@ -74,7 +74,11 @@ func earlierTreeHash(dir string) (string, error) {
 func earlierExtraFiles(src, dst string, consumed map[string]bool) error {
 	return filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			ui.Warn("Skipped unreadable extra file %s: %v.", p, err)
+			if e != nil && e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		rel, err := filepath.Rel(src, p)
 		if err != nil || rel == "." {
@@ -84,20 +88,29 @@ func earlierExtraFiles(src, dst string, consumed map[string]bool) error {
 			return nil
 		}
 		if !plainPath(p) {
-			return fmt.Errorf("cannot copy linked file %s", p)
+			ui.Warn("Skipped linked extra file %s.", p)
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		to := filepath.Join(dst, rel)
 		if e.IsDir() {
 			return nil
 		}
+		if isOSJunkFile(e.Name()) {
+			return nil
+		}
 		if !e.Type().IsRegular() {
-			return fmt.Errorf("unreadable file %s", p)
+			ui.Warn("Skipped non-regular extra file %s.", p)
+			return nil
 		}
 		if earlierPathExists(to) {
 			if identicalFiles(to, p) {
 				return nil
 			}
-			return fmt.Errorf("existing author file %s differs from the translated asset", rel)
+			ui.Warn("Extra file %s collides with translated asset; keeping translated asset.", rel)
+			return nil
 		}
 		if err := os.MkdirAll(filepath.Dir(to), 0755); err != nil {
 			return err
@@ -114,6 +127,10 @@ func (p *migrationPlan) previousTransactions() error {
 		return nil
 	}
 	if err != nil {
+		if p.Export == "" {
+			p.skipItem("mod-folders", root, err)
+			return nil
+		}
 		return err
 	}
 	for _, entry := range entries {
@@ -122,47 +139,58 @@ func (p *migrationPlan) previousTransactions() error {
 		if !entry.IsDir() || !plainPath(planFile) || !isRegular(planFile) {
 			continue
 		}
-		body, err := os.ReadFile(planFile)
-		if err != nil {
-			return err
-		}
-		var prior earlierModPlan
-		if json.Unmarshal(body, &prior) != nil || !filepath.IsLocal(prior.Source) || !filepath.IsLocal(prior.Destination) ||
-			!strings.HasPrefix(strings.ToLower(filepath.ToSlash(prior.Destination)), "mods/") || !pinHash(prior.Original) {
-			return fmt.Errorf("unrecognized earlier transaction at %s", folder)
-		}
-		source := filepath.Join(p.data, prior.Source)
-		dest := filepath.Join(p.data, prior.Destination)
-		if !under(filepath.Join(p.data, "mods"), source) && !under(filepath.Join(p.data, "overrides"), source) {
-			return fmt.Errorf("invalid original mod path %s", source)
-		}
-		original := filepath.Join(folder, "original")
-		if !earlierPathExists(original) {
-			continue
-		}
-		h, err := earlierTreeHash(original)
-		if err != nil || h != prior.Original {
-			return fmt.Errorf("the original mod in %s differs", folder)
-		}
-		if earlierPathExists(source) && !samePath(source, dest) {
-			return fmt.Errorf("another mod uses %s", source)
-		}
-		if isRegular(filepath.Join(dest, "mod.json")) {
-			continue
-		}
-		stage := filepath.Join(folder, "converted")
-		if !earlierPathExists(stage) {
-			if !isRegular(filepath.Join(dest, "mod.json")) {
-				return fmt.Errorf("incomplete earlier transaction at %s", folder)
+		start, startEmpty := len(p.Changes), len(p.Empty)
+		if err := p.previousTransaction(folder, planFile); err != nil {
+			p.rollbackTo(start, startEmpty)
+			if p.Export == "" {
+				p.skipItem(entry.Name(), folder, err)
+				continue
 			}
-			continue
-		}
-		start := len(p.Changes)
-		if err = p.transferTree(stage, dest, "Mods", false); err != nil {
 			return err
 		}
-		p.noteModChanges(dest, start)
 	}
+	return nil
+}
+
+func (p *migrationPlan) previousTransaction(folder, planFile string) error {
+	body, err := os.ReadFile(planFile)
+	if err != nil {
+		return err
+	}
+	var prior earlierModPlan
+	if json.Unmarshal(body, &prior) != nil || !filepath.IsLocal(prior.Source) || !filepath.IsLocal(prior.Destination) ||
+		!strings.HasPrefix(strings.ToLower(filepath.ToSlash(prior.Destination)), "mods/") || !pinHash(prior.Original) {
+		return fmt.Errorf("unrecognized earlier transaction at %s", folder)
+	}
+	source := filepath.Join(p.data, prior.Source)
+	dest := filepath.Join(p.data, prior.Destination)
+	if !under(filepath.Join(p.data, "mods"), source) && !under(filepath.Join(p.data, "overrides"), source) {
+		return fmt.Errorf("invalid original mod path %s", source)
+	}
+	original := filepath.Join(folder, "original")
+	if !earlierPathExists(original) {
+		return nil
+	}
+	h, err := earlierTreeHash(original)
+	if err != nil || h != prior.Original {
+		return fmt.Errorf("the original mod in %s differs", folder)
+	}
+	if earlierPathExists(source) && !samePath(source, dest) {
+		return fmt.Errorf("another mod uses %s", source)
+	}
+	if isRegular(filepath.Join(dest, "mod.json")) {
+		return nil
+	}
+	stage := filepath.Join(folder, "converted")
+	if !earlierPathExists(stage) {
+		ui.Warn("Skipped completed or abandoned earlier transaction at %s (no converted folder).", folder)
+		return nil
+	}
+	start := len(p.Changes)
+	if err = p.transferTree(stage, dest, "Mods", false); err != nil {
+		return err
+	}
+	p.noteModChanges(dest, start)
 	return nil
 }
 

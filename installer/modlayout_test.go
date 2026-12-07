@@ -110,17 +110,11 @@ func TestUpgradeModLayoutRecoversOverlap(t *testing.T) {
 	pack := filepath.Join(mods, "group", "pack")
 	writeF(t, filepath.Join(pack, "mod.json"), author)
 	writeF(t, filepath.Join(pack, ".build", "manifest.json"), testModBlock)
-	if err := upgradeModLayout(data); err == nil || readF(t, filepath.Join(old, "other")) != "old content" || readF(t, filepath.Join(dst, "other")) != "current content" || readF(t, filepath.Join(pack, "mod.json")) != author {
-		t.Fatal("conflict did not preserve both sources before migration")
-	}
-	if err := os.Rename(filepath.Join(dst, "other"), filepath.Join(data, "user-kept-other")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Join(dst, blob), filepath.Join(data, "user-kept-partial-blob")); err != nil {
-		t.Fatal(err)
-	}
 	if err := upgradeModLayout(data); err != nil {
-		t.Fatal(err)
+		t.Fatalf("overlap aborted upgradeModLayout: %v", err)
+	}
+	if readF(t, filepath.Join(dst, "other")) != "current content" || exists(filepath.Join(old, "other")) {
+		t.Fatal("overlap did not keep existing cache entry and clear stale copy")
 	}
 	if readF(t, filepath.Join(dst, blob)) != "verified" || readF(t, filepath.Join(dst, "partial/longer.part")) != "abcdef" || readF(t, filepath.Join(dst, "partial/current.part")) != "abcdef" {
 		t.Fatal("lost verified cache data")
@@ -202,15 +196,15 @@ func TestUpgradeModLayoutRetriesWithoutLosingAuthorData(t *testing.T) {
 	}
 	sidecar := filepath.Join(folder, ".build", "manifest.json")
 	mkdirAll(t, sidecar)
-	if err := upgradeModLayout(data); err == nil || readF(t, path) != source {
-		t.Fatal("a failed sidecar write lost the original descriptor")
+	if err := upgradeModLayout(data); err != nil || readF(t, path) != source {
+		t.Fatalf("a failed sidecar write aborted or lost the original descriptor: %v", err)
 	}
 	if err := os.Remove(sidecar); err != nil {
 		t.Fatal(err)
 	}
 	writeF(t, sidecar, "pre-existing user file")
-	if err := upgradeModLayout(data); err == nil || readF(t, sidecar) != "pre-existing user file" || readF(t, path) != source {
-		t.Fatal("pre-existing author sidecar was displaced")
+	if err := upgradeModLayout(data); err != nil || readF(t, sidecar) != "pre-existing user file" || readF(t, path) != source {
+		t.Fatalf("pre-existing author sidecar aborted or was displaced: %v", err)
 	}
 	if err := os.Rename(sidecar, sidecar+".mine"); err != nil {
 		t.Fatal(err)
@@ -242,11 +236,11 @@ func TestSameReleaseUpdateRetriesLayoutAndUninstallKeepsContent(t *testing.T) {
 	mkdirAll(t, sidecar)
 	writeF(t, filepath.Join(rig.data, "mods", ".content", "units", "kept.json"), "offline map")
 	writeF(t, filepath.Join(rig.doom, currentProxy), "another tool")
-	if err := cmdInstall(f); err == nil || !strings.Contains(err.Error(), "before installing") {
-		t.Fatalf("got %v for a busy manifest", err)
+	if err := cmdInstall(f); err != nil {
+		t.Fatalf("busy manifest aborted install: %v", err)
 	}
-	if rec, _ := loadRecord(); (rec != nil && rec.Version == tag) || readF(t, filepath.Join(rig.doom, currentProxy)) != "another tool" {
-		t.Fatal("preflight failure installed the new release")
+	if rec, _ := loadRecord(); rec == nil || rec.Version != tag || readF(t, descriptor) != source {
+		t.Fatalf("install did not complete or touched busy descriptor: rec=%+v", rec)
 	}
 	if err := os.Remove(sidecar); err != nil {
 		t.Fatal(err)

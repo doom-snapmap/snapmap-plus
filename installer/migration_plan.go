@@ -31,6 +31,27 @@ type migrationSkip struct {
 	Reason string `json:"reason"`
 }
 
+type authorFileEdit struct {
+	idx   int
+	after string
+	body  []byte
+}
+
+type migrationCheckpoint struct {
+	changes       int
+	empty         int
+	maps          int
+	prefabs       int
+	vanillaMaps   int
+	deferred      int
+	editorAuthors int
+	authorEdits   int
+	keepOverrides bool
+	keepRecovery  map[string]bool
+	converting    map[string]bool
+	usedRecovery  map[string]bool
+}
+
 type migrationPlan struct {
 	Roots                      []string
 	Doom                       string `json:",omitempty"`
@@ -45,6 +66,7 @@ type migrationPlan struct {
 	VanillaMaps                []string `json:",omitempty"`
 	modFolders                 map[string]migrationMod
 	editorAuthors              []string
+	authorEdits                []authorFileEdit
 	progress                   *migrationProgress
 	data, work                 string
 	skippedName                string
@@ -227,6 +249,53 @@ func retryMigrationAccess(run func() error) error {
 	}
 }
 
+func migrationFileHashRetry(path string) (string, error) {
+	var h string
+	err := retryMigrationAccess(func() error {
+		var e error
+		h, e = migrationFileHash(path)
+		return e
+	})
+	return h, err
+}
+
+func samePathSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !samePath(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func archiveStaleMigrationJournal(pending string) (string, error) {
+	stamp := time.Now().Format("20060102-150405")
+	parent := filepath.Dir(pending)
+	base := filepath.Base(pending)
+	dst := filepath.Join(parent, fmt.Sprintf("%s.stale-%s", base, stamp))
+	for i := 2; earlierPathExists(dst); i++ {
+		dst = filepath.Join(parent, fmt.Sprintf("%s.stale-%s-%d", base, stamp, i))
+	}
+	if err := retryMigrationAccess(func() error { return os.Rename(pending, dst) }); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+func cloneBoolMap(m map[string]bool) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 func copyMigrationFile(src, dst string, before string) error {
 	if !plainPath(src) || !plainPath(dst) {
 		return fmt.Errorf("linked migration path %s", dst)
@@ -234,19 +303,29 @@ func copyMigrationFile(src, dst string, before string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
-	input, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
 	out, err := os.CreateTemp(filepath.Dir(dst), ".snapmap-install-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(out.Name())
-	_, e := io.Copy(out, input)
-	err = errors.Join(e, out.Sync(), out.Close())
-	if err != nil {
+	outName := out.Name()
+	if err := out.Close(); err != nil {
+		_ = os.Remove(outName)
+		return err
+	}
+	defer os.Remove(outName)
+	if err := retryMigrationAccess(func() error {
+		input, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		staged, err := os.OpenFile(outName, os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			return err
+		}
+		_, e := io.Copy(staged, input)
+		return errors.Join(e, staged.Sync(), staged.Close())
+	}); err != nil {
 		return err
 	}
 	return retryMigrationAccess(func() error {
@@ -258,18 +337,80 @@ func copyMigrationFile(src, dst string, before string) error {
 			return fmt.Errorf("%s changed before replacement", dst)
 		}
 		if before == "" {
-			return publishNativeCopy(out.Name(), dst)
+			return publishNativeCopy(outName, dst)
 		}
-		err = os.Rename(out.Name(), dst)
+		err = os.Rename(outName, dst)
 		if err != nil && runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission) {
 			if info, statErr := os.Lstat(dst); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
 				if os.Chmod(dst, 0o644) == nil {
-					err = os.Rename(out.Name(), dst)
+					err = os.Rename(outName, dst)
 				}
 			}
 		}
 		return err
 	})
+}
+
+func (p *migrationPlan) snapshotAuthorFile(idx int) error {
+	if idx < 0 || idx >= len(p.Changes) {
+		return nil
+	}
+	c := p.Changes[idx]
+	if c.After == "" || c.Move != "" {
+		return nil
+	}
+	body, err := os.ReadFile(filepath.Join(p.work, fmt.Sprintf("new-%d", idx)))
+	if err != nil {
+		return err
+	}
+	p.authorEdits = append(p.authorEdits, authorFileEdit{idx: idx, after: c.After, body: body})
+	return nil
+}
+
+func (p *migrationPlan) checkpoint() migrationCheckpoint {
+	return migrationCheckpoint{
+		changes:       len(p.Changes),
+		empty:         len(p.Empty),
+		maps:          p.Maps,
+		prefabs:       p.Prefabs,
+		vanillaMaps:   len(p.VanillaMaps),
+		deferred:      len(p.Deferred),
+		editorAuthors: len(p.editorAuthors),
+		authorEdits:   len(p.authorEdits),
+		keepOverrides: p.keepOverrides,
+		keepRecovery:  cloneBoolMap(p.keepRecovery),
+		converting:    cloneBoolMap(p.converting),
+		usedRecovery:  cloneBoolMap(p.usedRecovery),
+	}
+}
+
+func (p *migrationPlan) rollback(cp migrationCheckpoint) {
+	for i := len(p.authorEdits) - 1; i >= cp.authorEdits; i-- {
+		edit := p.authorEdits[i]
+		if edit.idx < cp.changes && edit.idx < len(p.Changes) {
+			_ = writeAtomicFile(filepath.Join(p.work, fmt.Sprintf("new-%d", edit.idx)), edit.body)
+			p.Changes[edit.idx].After = edit.after
+		}
+	}
+	if len(p.authorEdits) > cp.authorEdits {
+		p.authorEdits = p.authorEdits[:cp.authorEdits]
+	}
+	p.rollbackTo(cp.changes, cp.empty)
+	p.Maps = cp.maps
+	p.Prefabs = cp.prefabs
+	if len(p.VanillaMaps) > cp.vanillaMaps {
+		p.VanillaMaps = p.VanillaMaps[:cp.vanillaMaps]
+	}
+	if len(p.Deferred) > cp.deferred {
+		p.Deferred = p.Deferred[:cp.deferred]
+	}
+	if len(p.editorAuthors) > cp.editorAuthors {
+		p.editorAuthors = p.editorAuthors[:cp.editorAuthors]
+	}
+	p.keepOverrides = cp.keepOverrides
+	p.keepRecovery = cp.keepRecovery
+	p.converting = cp.converting
+	p.usedRecovery = cp.usedRecovery
 }
 
 func (p *migrationPlan) rollbackTo(startChanges, startEmpty int) {
@@ -282,6 +423,13 @@ func (p *migrationPlan) rollbackTo(startChanges, startEmpty int) {
 	}
 	p.Changes = p.Changes[:startChanges]
 	p.Empty = p.Empty[:startEmpty]
+	kept := p.authorEdits[:0]
+	for _, edit := range p.authorEdits {
+		if edit.idx < startChanges {
+			kept = append(kept, edit)
+		}
+	}
+	p.authorEdits = kept
 }
 
 func (p *migrationPlan) skipItem(name, path string, err error) {
@@ -391,15 +539,12 @@ func (p *migrationPlan) persist() error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return err
 	}
-	scratch := os.TempDir()
-	if !strings.EqualFold(filepath.VolumeName(scratch), filepath.VolumeName(dest)) {
-		scratch = filepath.Join(filepath.Dir(p.data), "Temp")
-		if !plainPath(scratch) {
-			return fmt.Errorf("linked temporary directory %s", scratch)
-		}
-		if err := os.MkdirAll(scratch, 0700); err != nil {
-			return err
-		}
+	scratch := installerCacheDir(p.data)
+	if !plainPath(scratch) {
+		return fmt.Errorf("linked temporary directory %s", scratch)
+	}
+	if err := os.MkdirAll(scratch, 0700); err != nil {
+		return err
 	}
 	temp, err := os.MkdirTemp(scratch, "snapmap-content-preflight-*")
 	if err != nil {
@@ -586,7 +731,7 @@ func (p *migrationPlan) backupOriginals() error {
 	p.progress.step("Backing up pre-1.0 files")
 	for i, it := range items {
 		p.progress.position(i+1, len(items))
-		existing, err := migrationFileHash(it.dst)
+		existing, err := migrationFileHashRetry(it.dst)
 		if err != nil {
 			return err
 		}
@@ -596,7 +741,7 @@ func (p *migrationPlan) backupOriginals() error {
 		if existing != "" {
 			return fmt.Errorf("pre-1.0 backup %s already holds different content", it.dst)
 		}
-		current, err := migrationFileHash(it.src)
+		current, err := migrationFileHashRetry(it.src)
 		if err != nil {
 			return err
 		}
@@ -609,7 +754,7 @@ func (p *migrationPlan) backupOriginals() error {
 		if err := copyMigrationFile(it.src, it.dst, ""); err != nil {
 			return fmt.Errorf("could not back up %s: %w", it.src, err)
 		}
-		got, err := migrationFileHash(it.dst)
+		got, err := migrationFileHashRetry(it.dst)
 		if err != nil || got != it.before {
 			return fmt.Errorf("could not verify backup of %s", it.src)
 		}
@@ -637,7 +782,7 @@ func (p *migrationPlan) apply() error {
 			}
 			processed++
 			p.progress.position(processed, counts[stage])
-			current, err := migrationFileHash(c.Path)
+			current, err := migrationFileHashRetry(c.Path)
 			if err != nil {
 				return err
 			}
@@ -649,10 +794,10 @@ func (p *migrationPlan) apply() error {
 			}
 			if c.Move != "" {
 				if err = os.MkdirAll(filepath.Dir(c.Path), 0755); err == nil {
-					err = moveMigrationFile(c.Move, c.Path)
+					err = retryMigrationAccess(func() error { return moveMigrationFile(c.Move, c.Path) })
 				}
 			} else if c.After == "" {
-				err = removeMigrationFile(c.Path)
+				err = retryMigrationAccess(func() error { return removeMigrationFile(c.Path) })
 			} else {
 				err = copyMigrationFile(filepath.Join(p.work, fmt.Sprintf("new-%d", i)), c.Path, c.Before)
 			}
@@ -664,7 +809,7 @@ func (p *migrationPlan) apply() error {
 	p.progress.step("Verifying migrated files")
 	for i, c := range p.Changes {
 		p.progress.position(i+1, len(p.Changes))
-		h, err := migrationFileHash(c.Path)
+		h, err := migrationFileHashRetry(c.Path)
 		if err != nil || h != c.After {
 			return fmt.Errorf("could not verify %s", c.Path)
 		}
@@ -676,11 +821,12 @@ func (p *migrationPlan) apply() error {
 			continue
 		}
 		if err != nil {
-			return err
+			ui.Warn("Could not check empty directory %s: %v.", dir, err)
+			continue
 		}
 		if len(entries) == 0 {
-			if err = os.Remove(dir); err != nil {
-				return err
+			if err = retryMigrationAccess(func() error { return os.Remove(dir) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				ui.Warn("Could not remove empty directory %s: %v.", dir, err)
 			}
 		}
 	}
@@ -707,30 +853,45 @@ func (p *migrationPlan) finish() error {
 				continue
 			}
 			path := filepath.Join(p.work, fmt.Sprintf("%s-%d", x.prefix, i))
-			h, err := migrationFileHash(path)
+			h, err := migrationFileHashRetry(path)
 			if err != nil {
-				return err
+				ui.Warn("Could not check transaction file %s during cleanup: %v.", path, err)
+				continue
 			}
 			if h == "" {
 				continue
 			}
 			if h != x.hash {
-				return fmt.Errorf("transaction file %s was edited", path)
+				ui.Warn("Kept modified transaction file %s during cleanup.", path)
+				continue
 			}
-			if err = os.Remove(path); err != nil {
-				return err
+			if err = retryMigrationAccess(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				ui.Warn("Could not remove transaction file %s: %v.", path, err)
 			}
 		}
 	}
+	planFile := filepath.Join(p.work, "plan.json")
+	if err := retryMigrationAccess(func() error { return os.Remove(planFile) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	entries, err := os.ReadDir(p.work)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return err
+		ui.Warn("Could not check migration journal %s during cleanup: %v.", p.work, err)
+		return nil
 	}
-	if len(entries) != 1 || entries[0].Name() != "plan.json" {
-		return fmt.Errorf("unexpected file in migration journal %s", p.work)
+	if len(entries) > 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		ui.Warn("Left unexpected entry in migration journal %s: %s.", p.work, strings.Join(names, ", "))
+		return nil
 	}
-	if err = os.Remove(filepath.Join(p.work, "plan.json")); err != nil {
-		return err
+	if err = retryMigrationAccess(func() error { return os.Remove(p.work) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		ui.Warn("Could not remove empty migration journal %s: %v.", p.work, err)
 	}
-	return os.Remove(p.work)
+	return nil
 }

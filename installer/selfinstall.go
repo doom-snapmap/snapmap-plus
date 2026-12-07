@@ -49,8 +49,7 @@ func selfInstall(force bool) error {
 	}
 	if installed := copyVersionOf(target); installed != "" && !force {
 		if c, ok := compareVersions(version, installed); ok && c < 0 {
-			return fmt.Errorf("this snapmap-plus.exe is %s, older than the %s installed at %s -- run that one instead, "+
-				"or pass --force to replace it with this one. Nothing was changed", version, installed, target)
+			return fmt.Errorf("this snapmap-plus.exe is %s, older than the %s installed at %s -- keeping the newer copy (pass --force to replace it)", version, installed, target)
 		}
 	}
 	_, existed := os.Stat(target)

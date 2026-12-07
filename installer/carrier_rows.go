@@ -88,9 +88,12 @@ func rowUnits(row earlierObject) (map[string]string, error) {
 	if row[key] == nil {
 		key = "objects"
 	}
-	if raw := row[key]; raw != nil && string(raw) != "null" {
-		if json.Unmarshal(raw, &units) != nil || units == nil {
-			return nil, fmt.Errorf("invalid saved mod units")
+	if raw := row[key]; raw != nil {
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed != "null" && trimmed != "[]" {
+			if json.Unmarshal(raw, &units) != nil || units == nil {
+				return nil, fmt.Errorf("invalid saved mod units")
+			}
 		}
 	}
 	if raw := row["whole"]; raw != nil && row["units"] == nil {
@@ -226,26 +229,46 @@ func orderedRowJSON(row earlierObject) json.RawMessage {
 
 // Put every row of a block in the format 3 shape, its members in the product's order.
 func currentBlockRows(block earlierObject) error {
+	return currentBlockRowsMode(block, false)
+}
+
+func currentBlockRowsMode(block earlierObject, recoverable bool) error {
 	raw := block["mods"]
 	if raw == nil {
 		return nil
 	}
 	var rows []json.RawMessage
 	if err := json.Unmarshal(raw, &rows); err != nil {
+		if recoverable {
+			delete(block, "mods")
+			return nil
+		}
 		return err
 	}
-	for i, r := range rows {
+	out := make([]json.RawMessage, 0, len(rows))
+	for _, r := range rows {
 		var row earlierObject
 		if json.Unmarshal(r, &row) != nil || row == nil {
+			if recoverable {
+				continue
+			}
+			out = append(out, r)
+			continue
+		}
+		if row[dropRowSentinelKey] != nil {
+			out = append(out, r)
 			continue
 		}
 		next, err := currentRowShape(row)
 		if err != nil {
+			if recoverable {
+				continue
+			}
 			return err
 		}
-		rows[i] = orderedRowJSON(next)
+		out = append(out, orderedRowJSON(next))
 	}
-	block["mods"] = pinJSON(rows)
+	block["mods"] = pinJSON(out)
 	return nil
 }
 

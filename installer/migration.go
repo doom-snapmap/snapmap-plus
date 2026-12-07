@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -120,27 +119,73 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 		return nil, func() {}, fmt.Errorf("linked migration journal %s", pending)
 	}
 	if earlierPathExists(pending) && !emptyMigrationJournal(pending) {
+		archiveStale := func(reason string) error {
+			dst, err := archiveStaleMigrationJournal(pending)
+			if err != nil {
+				return fmt.Errorf("previous migration journal %s is stale (%s) and could not be archived: %w", pending, reason, err)
+			}
+			ui.Warn("Archived stale migration journal to %s (%s); planning a fresh migration.", dst, reason)
+			return nil
+		}
 		file := filepath.Join(pending, "plan.json")
 		if !plainPath(file) {
 			return nil, func() {}, fmt.Errorf("linked migration plan %s", file)
 		}
-		body, err := os.ReadFile(file)
-		if err != nil {
-			return nil, func() {}, fmt.Errorf("could not read the previous migration: %w", err)
+		body, readErr := os.ReadFile(file)
+		if readErr != nil {
+			if err := archiveStale(fmt.Sprintf("could not read plan.json: %v", readErr)); err != nil {
+				return nil, func() {}, err
+			}
+		} else {
+			var existing migrationPlan
+			if uerr := json.Unmarshal(body, &existing); uerr != nil {
+				if err := archiveStale(fmt.Sprintf("corrupt plan.json: %v", uerr)); err != nil {
+					return nil, func() {}, err
+				}
+			} else {
+				existing.data, existing.work = data, pending
+				existing.journalHash = journalHash(body)
+				if ierr := existing.inspect(true); ierr != nil {
+					if err := archiveStale(ierr.Error()); err != nil {
+						return nil, func() {}, err
+					}
+				} else {
+					sameExport := (existing.Export == "" && p.Export == "") || samePath(existing.Export, p.Export)
+					if !samePathSlice(existing.Roots, p.Roots) || !sameExport || existing.Scope != p.Scope {
+						return nil, func() {}, fmt.Errorf("another migration is pending; run its original command to finish")
+					}
+					return &existing, func() {}, nil
+				}
+			}
 		}
-		var existing migrationPlan
-		if json.Unmarshal(body, &existing) != nil || !slices.Equal(existing.Roots, p.Roots) || existing.Export != p.Export || existing.Scope != p.Scope {
-			return nil, func() {}, fmt.Errorf("another migration is pending; run its original command to finish")
-		}
-		existing.data, existing.work = data, pending
-		existing.journalHash = journalHash(body)
-		return &existing, func() {}, nil
 	}
-	tmp, err := os.MkdirTemp("", "snapmap-migration-*")
+	var tmpRoot string
+	usedCacheTmp := false
+	if !plainPath(os.TempDir()) {
+		tmpRoot = installerCacheDir(data)
+		if !plainPath(tmpRoot) {
+			return nil, func() {}, fmt.Errorf("linked temporary directory %s", tmpRoot)
+		}
+		if err := os.MkdirAll(tmpRoot, 0o700); err != nil {
+			return nil, func() {}, err
+		}
+		usedCacheTmp = true
+	}
+	tmp, err := os.MkdirTemp(tmpRoot, "snapmap-migration-*")
 	if err != nil {
+		if usedCacheTmp {
+			removeIfEmpty(tmpRoot)
+			removeIfEmpty(filepath.Join(data, "cache"))
+		}
 		return nil, func() {}, err
 	}
-	cleanup := func() { os.RemoveAll(tmp) }
+	cleanup := func() {
+		os.RemoveAll(tmp)
+		if usedCacheTmp {
+			removeIfEmpty(tmpRoot)
+			removeIfEmpty(filepath.Join(data, "cache"))
+		}
+	}
 	p.work = tmp
 	pins := newEarlierPins(data, doom, nil)
 	p.pins = pins
@@ -150,8 +195,10 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 	progress.step("Checking mod libraries and settings")
 	pins.placements, err = p.readPlacements()
 	if err != nil {
-		cleanup()
-		return nil, func() {}, err
+		ui.Warn("Could not read earlier placement inventory (%v); continuing without it.", err)
+		p.skipItem("earlier placement inventory", filepath.Join(data, "cache", "legacy-placements.json"), err)
+		pins.placements = &earlierPlacements{plan: p, owners: map[string]*earlierOwner{}, byName: map[string][]string{}, staged: map[string]string{}}
+		err = nil
 	}
 	defer pins.close()
 	pins.output = filepath.Join(tmp, "pins")
@@ -182,25 +229,52 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 		}
 	} else {
 		if scope.Mods {
-			if err = p.preferences(); err == nil {
-				err = p.mods()
+			cp := p.checkpoint()
+			if serr := p.preferences(); serr != nil {
+				p.rollback(cp)
+				p.keepOverrides = true
+				ui.Warn("Could not prepare settings migration (%v); continuing with remaining content.", serr)
+				p.skipItem("settings", filepath.Join(data, "config.json"), serr)
 			}
-			if err == nil {
-				err = p.pins.placements.save()
+			cp = p.checkpoint()
+			if serr := p.mods(); serr != nil {
+				p.rollback(cp)
+				ui.Warn("Could not prepare mod migration (%v); continuing with remaining content.", serr)
+				p.skipItem("mods", filepath.Join(data, "mods"), serr)
+			}
+			cp = p.checkpoint()
+			if serr := p.pins.placements.save(); serr != nil {
+				p.rollback(cp)
+				ui.Warn("Could not save earlier placement inventory (%v); continuing.", serr)
+				p.skipItem("earlier placement inventory", filepath.Join(data, "cache", "legacy-placements.json"), serr)
 			}
 		}
-		if err == nil && scope.anyDocuments() {
+		if scope.anyDocuments() {
 			progress.step("Checking maps, rawmaps and prefabs")
-			err = p.documents(pins)
+			cp := p.checkpoint()
+			if serr := p.documents(pins); serr != nil {
+				p.rollback(cp)
+				ui.Warn("Could not prepare maps, rawmaps and prefabs migration (%v); continuing with remaining content.", serr)
+				p.skipItem("maps, rawmaps and prefabs", data, serr)
+			}
 		}
-		if err == nil && scope.Maps && doom != "" {
+		if scope.Maps && doom != "" {
 			progress.step("Checking DOOM save slots")
-			err = p.native(pins)
+			cp := p.checkpoint()
+			if serr := p.native(pins); serr != nil {
+				p.rollback(cp)
+				ui.Warn("Could not check DOOM save slots (%v); continuing with remaining content.", serr)
+				p.skipItem("DOOM save slots", doom, serr)
+			}
 		}
 	}
 	if err == nil && explicit == "" && scope.all() {
 		progress.step("Checking earlier mod builds")
-		err = p.retireBuildHistory()
+		cp := p.checkpoint()
+		if serr := p.retireBuildHistory(); serr != nil {
+			p.rollback(cp)
+			ui.Warn("Could not retire earlier mod builds (%v); continuing.", serr)
+		}
 	}
 	if err == nil && earlierPathExists(pins.output) {
 		err = p.transferTree(pins.output, data, "Mods", false)
@@ -277,7 +351,12 @@ func (p *migrationPlan) preferences() error {
 		ui.Note("Loose overrides were left in place because overrides.user_enabled is off in config.json; enable it or move them into mods/ to use them.")
 	}
 	if adopted || !bytes.Equal(body, next) {
-		return p.putBytes(file, next, "Mods", !adopted)
+		if err := p.putBytes(file, next, "Mods", !adopted); err != nil {
+			p.keepOverrides = true
+			ui.Warn("Could not stage updated config.json; kept it and its loose overrides: %v.", err)
+			p.skipItem("config.json", file, err)
+			return nil
+		}
 	}
 	return nil
 }
@@ -431,6 +510,9 @@ func cmdMigrate(f flags, args []string) error {
 		} else if found, err := resolveDoom(""); err == nil {
 			doom = found
 		}
+	}
+	if doom == "" && scope.normalized().Maps {
+		ui.Warn("DOOM folder was not found -- skipping DOOM save slots and base overrides (pass --doom to include them).")
 	}
 	plan, done, err := preparePlayerMigrationWithScope(doom, data, "", scope)
 	defer done()

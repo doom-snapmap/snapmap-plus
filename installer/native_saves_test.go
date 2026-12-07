@@ -182,3 +182,31 @@ func TestNativeMapDirectoryMatchesItsOwnerRecord(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestNativeSaveSkipsMissingRootAndCorruptVanillaCache(t *testing.T) {
+	data := t.TempDir()
+	p := &migrationPlan{data: data, work: t.TempDir(), Roots: []string{data}, destinations: map[string]int{}}
+	pins := newEarlierPins(data, "", nil)
+	defer pins.close()
+	p.pins = pins
+
+	if err := p.nativeFrom("", pins); err != nil {
+		t.Fatalf("empty saveRoot returned fatal error: %v", err)
+	}
+	if len(p.Skipped) != 1 || p.Skipped[0].Name != "DOOM save slots" {
+		t.Fatalf("expected skipped DOOM save slots, got %+v", p.Skipped)
+	}
+
+	// Corrupt/unreadable vanilla slot record (a directory at the record path) must be a cache miss.
+	slot := filepath.Join(t.TempDir(), "701", "SNAPMAPS0123456789ABCDEF0123")
+	source := strings.Repeat("a", 64)
+	recPath, err := p.vanillaSlotFile(slot, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdirAll(t, recPath)
+	known, err := p.knownVanillaSlot(slot, source)
+	if err != nil || known {
+		t.Fatalf("unreadable vanilla slot record returned (%v, %v), want (false, nil)", known, err)
+	}
+}

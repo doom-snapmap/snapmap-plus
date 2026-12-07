@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,33 @@ var editorLocale = regexp.MustCompile(`^[a-z]{2,3}(-([A-Z]{2}|[0-9]{3}|[A-Z][a-z
 var editorLanguageCodes = map[string]string{
 	"english": "en", "french": "fr", "german": "de", "italian": "it", "spanish": "es", "latin_spanish": "es-419",
 	"portuguese": "pt", "polish": "pl", "russian": "ru", "japanese": "ja", "chinese": "zh-Hant",
+}
+
+func normalizeEditorLocale(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if normal, ok := editorLanguageCodes[strings.ToLower(s)]; ok {
+		return normal, true
+	}
+	s = strings.ReplaceAll(s, "_", "-")
+	parts := strings.Split(s, "-")
+	parts[0] = strings.ToLower(parts[0])
+	for i := 1; i < len(parts); i++ {
+		seg := parts[i]
+		switch len(seg) {
+		case 2:
+			parts[i] = strings.ToUpper(seg)
+		case 4:
+			parts[i] = strings.ToUpper(seg[:1]) + strings.ToLower(seg[1:])
+		}
+	}
+	code := strings.Join(parts, "-")
+	if !editorLocale.MatchString(code) || !filepath.IsLocal(code+".json") {
+		return "", false
+	}
+	return code, true
 }
 
 // A converted mod and loose overrides can both contribute to the same staged author file.
@@ -63,16 +91,19 @@ func editorWords(raw []byte) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var result map[string]string
-	if json.Unmarshal(body, &result) != nil || result == nil {
+	var words map[string]json.RawMessage
+	if json.Unmarshal(body, &words) != nil || words == nil {
 		return nil, fmt.Errorf("expected an object of translated strings")
 	}
-	var words map[string]json.RawMessage
-	_ = json.Unmarshal(body, &words)
-	for key, value := range words {
-		if len(value) == 0 || value[0] != '"' {
-			return nil, fmt.Errorf("expected text for %q", key)
+	result := make(map[string]string, len(words))
+	for _, key := range slices.Sorted(maps.Keys(words)) {
+		value := bytes.TrimSpace(words[key])
+		var text string
+		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &text) != nil {
+			ui.Warn("Skipped non-string catalog entry %q.", key)
+			continue
 		}
+		result[key] = text
 	}
 	return result, nil
 }
@@ -96,11 +127,12 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 		if field.name != "strings" {
 			continue
 		}
-		if _, err = editorJSON(raw); err != nil {
+		stringsRaw := body[field.value:field.end]
+		if _, err = editorJSON(stringsRaw); err != nil {
 			return err
 		}
 		var catalogs map[string]json.RawMessage
-		if json.Unmarshal(body[field.value:field.end], &catalogs) != nil || catalogs == nil {
+		if json.Unmarshal(stringsRaw, &catalogs) != nil || catalogs == nil {
 			return fmt.Errorf("expected language catalogs in mod.json strings")
 		}
 		locales := make([]string, 0, len(catalogs))
@@ -108,18 +140,36 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 			locales = append(locales, lang)
 		}
 		slices.Sort(locales)
+		mergedByCode := map[string]map[string]string{}
 		for _, lang := range locales {
 			words, err := editorWords(catalogs[lang])
 			if err != nil {
 				return fmt.Errorf("mod.json strings.%s: %w", lang, err)
 			}
-			code := lang
-			if normal, ok := editorLanguageCodes[strings.ToLower(lang)]; ok {
-				code = normal
-			}
-			if !editorLocale.MatchString(code) || !filepath.IsLocal(code+".json") {
+			code, ok := normalizeEditorLocale(lang)
+			if !ok {
 				return fmt.Errorf("cannot identify editor language %q in mod.json", lang)
 			}
+			if mergedByCode[code] == nil {
+				mergedByCode[code] = map[string]string{}
+			}
+			for _, key := range slices.Sorted(maps.Keys(words)) {
+				val := words[key]
+				if prev, exists := mergedByCode[code][key]; exists && prev != val {
+					ui.Warn("Duplicate language %q in mod.json strings disagrees on %q; keeping earlier value.", code, key)
+					continue
+				}
+				mergedByCode[code][key] = val
+			}
+		}
+		// Validate and prepare every catalog write before mutating any staged file.
+		type stagedCatalog struct {
+			target, current string
+			body            []byte
+		}
+		var pending []stagedCatalog
+		for _, code := range slices.Sorted(maps.Keys(mergedByCode)) {
+			words := mergedByCode[code]
 			target := filepath.Join(dir, "editor", "strings", code+".json")
 			current, err := p.plannedAuthorFile(target)
 			if err != nil {
@@ -132,10 +182,12 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 					return fmt.Errorf("%s: %w", target, err)
 				}
 				added := false
-				for key, value := range words {
+				for _, key := range slices.Sorted(maps.Keys(words)) {
+					value := words[key]
 					previous, ok := existing[key]
 					if ok && previous != value {
-						return fmt.Errorf("different translations for %q in mod.json and %s", key, target)
+						ui.Warn("Kept existing translation for %q in %s (differs from mod.json).", key, target)
+						continue
 					}
 					added = added || !ok
 					existing[key] = value
@@ -151,9 +203,7 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 			if err != nil {
 				return err
 			}
-			if err = p.updateAuthorFile(target, current, append(pretty, '\n')); err != nil {
-				return err
-			}
+			pending = append(pending, stagedCatalog{target: target, current: current, body: append(pretty, '\n')})
 		}
 		start, end := field.start, field.end
 		if i == 0 && len(fields) > 1 {
@@ -161,6 +211,11 @@ func (p *migrationPlan) editorCatalogs(dir string) error {
 		}
 		prefix := len(raw) - len(body)
 		next := append(slices.Clone(raw[:prefix+start]), body[end:]...)
+		for _, cat := range pending {
+			if err = p.updateAuthorFile(cat.target, cat.current, cat.body); err != nil {
+				return err
+			}
+		}
 		return p.updateAuthorFile(path, source, next)
 	}
 	return nil

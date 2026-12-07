@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,28 +305,33 @@ func migratingRelease(t *testing.T, tag string, prerelease bool) *mockRelease {
 func TestInstallDoesNotCommitMigrationBeforeSelfInstallAndSwap(t *testing.T) {
 	origConfig := `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"theme":"dark"}}`
 
-	t.Run("older_selfInstall_refusal_leaves_pre10_data_untouched", func(t *testing.T) {
+	t.Run("older_selfInstall_warns_keeps_newer_copy_and_installs", func(t *testing.T) {
 		r := newUpdateRig(t, "v1.0.0-beta.2")
 		m := newMockGitHub(t)
 		m.publish(migratingRelease(t, "v1.0.0-beta.2", true))
 		if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
 			t.Fatalf("seed install: %v", err)
 		}
+		stable := filepath.Join(r.data, selfExeAsset)
 		cfgPath := filepath.Join(r.data, "config.json")
 		writeF(t, cfgPath, origConfig)
 
-		// Run an older installer without --force: selfInstall refuses before migration commits.
+		// Run an older installer without --force: warns, keeps the newer stable copy, and still installs.
 		writeF(t, r.exe, string(installerBytes("v1.0.0-beta.1")))
 		version = "v1.0.0-beta.1"
-		err := cmdInstall(flags{yes: true, doom: r.doom})
-		if err == nil || !strings.Contains(err.Error(), "older than") {
-			t.Fatalf("expected older installer refusal, got %v", err)
+		warnOut := captureStderr(t, func() {
+			if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+				t.Fatalf("older installer aborted install: %v", err)
+			}
+		})
+		if !strings.Contains(warnOut, "older than") {
+			t.Fatalf("expected older installer warning, got %q", warnOut)
 		}
-		if got := readF(t, cfgPath); got != origConfig {
-			t.Fatalf("config.json was migrated despite selfInstall refusal:\n got: %s\nwant: %s", got, origConfig)
+		if readF(t, stable) != string(installerBytes("v1.0.0-beta.2")) || copyVersionOf(stable) != "v1.0.0-beta.2" {
+			t.Fatal("older installer overwrote the newer stable copy")
 		}
-		if exists(pre10BackupsDir(r.data)) || exists(migrationJournal(r.data)) {
-			t.Fatal("migration left backup or journal after selfInstall refusal")
+		if strings.Contains(readF(t, cfgPath), "mods.upload_confirmed") {
+			t.Fatalf("config.json did not migrate: %s", readF(t, cfgPath))
 		}
 	})
 
@@ -490,4 +496,150 @@ func TestReadOnlyFilesRemovedAcrossSwapRollbackUninstallLegacyAndSelfUpdate(t *t
 			t.Fatalf("leftover files beside replaced read-only exe: %v", entries)
 		}
 	})
+}
+
+func TestInstallResilientToMigrationFailuresAndDecline(t *testing.T) {
+	origConfig := `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"theme":"dark"}}`
+
+	t.Run("prepare_failure_warns_and_still_installs_dlls", func(t *testing.T) {
+		r := newUpdateRig(t, "v1.0.0")
+		m := newMockGitHub(t)
+		m.publish(migratingRelease(t, "v1.0.0", false))
+		// Seed a valid pending migration for a different scope so preparePlayerMigration returns an error.
+		cfgPath := filepath.Join(r.data, "config.json")
+		writeF(t, cfgPath, origConfig)
+		otherPlan, done, err := preparePlayerMigrationWithScope(r.doom, r.data, "", migrationScope{Mods: true})
+		defer done()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := otherPlan.persist(); err != nil {
+			t.Fatal(err)
+		}
+
+		warnOut := captureStderr(t, func() {
+			if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+				t.Fatalf("cmdInstall aborted on migration prepare failure: %v", err)
+			}
+		})
+		if !strings.Contains(warnOut, "snapmap-plus migrate") {
+			t.Fatalf("expected migrate guidance warning, got:\n%s", warnOut)
+		}
+		if rec, err := loadRecord(); err != nil || rec.Version != "v1.0.0" {
+			t.Fatalf("install record missing after prepare failure: %+v, %v", rec, err)
+		}
+		if readF(t, cfgPath) != origConfig {
+			t.Fatal("config.json changed despite skipped migration")
+		}
+	})
+
+	t.Run("decline_migration_can_still_install_without_migrating", func(t *testing.T) {
+		r := newUpdateRig(t, "v1.0.0")
+		m := newMockGitHub(t)
+		m.publish(migratingRelease(t, "v1.0.0", false))
+		cfgPath := filepath.Join(r.data, "config.json")
+		writeF(t, cfgPath, origConfig)
+
+		oldInput := confirmationInput
+		t.Cleanup(func() { confirmationInput = oldInput })
+		answers := []string{"n\n", "y\n"}
+		confirmationInput = func() io.ReadCloser {
+			if len(answers) == 0 {
+				return io.NopCloser(strings.NewReader("n\n"))
+			}
+			a := answers[0]
+			answers = answers[1:]
+			return io.NopCloser(strings.NewReader(a))
+		}
+
+		if err := cmdInstall(flags{doom: r.doom}); err != nil {
+			t.Fatalf("cmdInstall after declining migration and confirming install: %v", err)
+		}
+		if rec, err := loadRecord(); err != nil || rec.Version != "v1.0.0" {
+			t.Fatalf("Snapmap+ was not installed: %+v, %v", rec, err)
+		}
+		if readF(t, cfgPath) != origConfig {
+			t.Fatal("declined migration still modified config.json")
+		}
+	})
+
+	t.Run("commit_failure_still_registers_url_and_reports_install", func(t *testing.T) {
+		r := newUpdateRig(t, "v1.0.0")
+		m := newMockGitHub(t)
+		m.publish(migratingRelease(t, "v1.0.0", false))
+		cfgPath := filepath.Join(r.data, "config.json")
+		writeF(t, cfgPath, origConfig)
+
+		// Hold the migration lock so commit() fails after saveInstall succeeds.
+		unlock, err := lockMigration(r.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+
+		urlRegistered := false
+		savedReg := registerURLHandler
+		registerURLHandler = func(string) error { urlRegistered = true; return nil }
+		t.Cleanup(func() { registerURLHandler = savedReg })
+
+		var warnOut string
+		stdout := captureStdout(t, func() {
+			warnOut = captureStderr(t, func() {
+				if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+					t.Fatalf("cmdInstall failed after saveInstall when commit failed: %v", err)
+				}
+			})
+		})
+		if !urlRegistered {
+			t.Fatal("registerInstalledURLHandler did not run after commit failure")
+		}
+		if !strings.Contains(stdout, "Snapmap+ v1.0.0 installed.") {
+			t.Fatalf("missing install confirmation in stdout:\n%s", stdout)
+		}
+		if !strings.Contains(warnOut, "snapmap-plus migrate") {
+			t.Fatalf("missing migrate retry warning in stderr:\n%s", warnOut)
+		}
+	})
+}
+
+func TestUpdateFallsBackWhenRecordedDoomPathGone(t *testing.T) {
+	r := newUpdateRig(t, "v1.0.0")
+	stale := filepath.Join(r.tmp, "removed-DOOM")
+	if err := saveRecord(&installRecord{Version: "v0.9.0", DoomPath: stale, DoomBuild: build2024}); err != nil {
+		t.Fatal(err)
+	}
+	savedResolve := resolveDoomFn
+	resolveDoomFn = func(explicit string) (string, error) {
+		if explicit == "" {
+			return r.doom, nil
+		}
+		return resolveDoom(explicit)
+	}
+	t.Cleanup(func() { resolveDoomFn = savedResolve })
+
+	dist := synthDist(t, r.tmp, "fallback")
+	warnOut := captureStderr(t, func() {
+		if err := cmdUpdate(flags{yes: true, local: dist, noSelf: true}); err != nil {
+			t.Fatalf("cmdUpdate with stale DoomPath failed: %v", err)
+		}
+	})
+	if !strings.Contains(warnOut, "no longer available") {
+		t.Fatalf("expected stale path warning, got:\n%s", warnOut)
+	}
+	if rec, err := loadRecord(); err != nil || !samePath(rec.DoomPath, r.doom) {
+		t.Fatalf("install record did not update to fallback DOOM path: %+v, %v", rec, err)
+	}
+}
+
+func TestConvertAndDropRefuseWhenDoomRunning(t *testing.T) {
+	syntheticProcessGuard(t, true)
+	newDataDirs(t)
+	file := filepath.Join(t.TempDir(), "map.json")
+	writeF(t, file, `{}`)
+	if err := runCommand("convert", []string{file, "--yes"}, false); err == nil || !strings.Contains(err.Error(), "DOOM is running") {
+		t.Fatalf("convert did not refuse running DOOM: %v", err)
+	}
+	if err := runCommand(file, nil, false); err == nil || !strings.Contains(err.Error(), "DOOM is running") {
+		t.Fatalf("drag-and-drop convert did not refuse running DOOM: %v", err)
+	}
 }

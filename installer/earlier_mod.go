@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var earlierID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -82,6 +84,32 @@ func earlierDescriptor(src string) (map[string]any, string, error) {
 	return nil, "", nil
 }
 
+var earlierIDBadChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func sanitizeEarlierModID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if earlierID.MatchString(s) {
+		return s
+	}
+	s = earlierIDBadChars.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "._-")
+	if s == "" || !earlierID.MatchString(s) {
+		return "package-" + earlierSalt(raw)
+	}
+	return s
+}
+
+func isOSJunkFile(name string) bool {
+	switch strings.ToLower(name) {
+	case "thumbs.db", "desktop.ini", ".ds_store":
+		return true
+	}
+	return false
+}
+
 func earlierModIdentity(doc map[string]any) (string, string, error) {
 	id, _ := doc["id"].(string)
 	block, _ := doc["snapmap-plus"].(map[string]any)
@@ -90,10 +118,19 @@ func earlierModIdentity(doc map[string]any) (string, string, error) {
 		if !modSalt.MatchString(salt) {
 			return "", "", fmt.Errorf("invalid namespace %q", salt)
 		}
+		if strings.TrimSpace(id) != "" {
+			if !earlierID.MatchString(id) {
+				id = sanitizeEarlierModID(id)
+			}
+			return strings.ToLower(id), salt, nil
+		}
 		return salt, salt, nil
 	}
-	if !earlierID.MatchString(id) {
+	if strings.TrimSpace(id) == "" {
 		return "", "", fmt.Errorf("the earlier mod's original id is missing")
+	}
+	if !earlierID.MatchString(id) {
+		id = sanitizeEarlierModID(id)
 	}
 	return strings.ToLower(id), earlierSalt(id), nil
 }
@@ -110,8 +147,8 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 			defined[shortName(key)] = true
 		}
 	}
-	for _, raw := range langs {
-		table, ok := raw.(map[string]any)
+	for _, lang := range slices.Sorted(maps.Keys(langs)) {
+		table, ok := langs[lang].(map[string]any)
 		if !ok {
 			continue
 		}
@@ -121,6 +158,11 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
+			if strings.TrimSpace(key) == "" {
+				ui.Warn("Dropped empty string key in %s catalog.", lang)
+				delete(table, key)
+				continue
+			}
 			next := shortName(key)
 			if !earlierKey.MatchString(next) {
 				trimmed := strings.TrimSpace(next)
@@ -131,7 +173,9 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 				next = earlierBadKey.ReplaceAllString(next, "_")
 			}
 			if next == "" {
-				return fmt.Errorf("empty earlier string key")
+				ui.Warn("Dropped empty normalized string key %q in %s catalog.", key, lang)
+				delete(table, key)
+				continue
 			}
 			n.keys[key] = next
 			if key == next {
@@ -139,7 +183,7 @@ func earlierStringTables(doc map[string]any, n *earlierModNames) error {
 			}
 			if existing, ok := table[next]; ok {
 				if !reflect.DeepEqual(existing, table[key]) {
-					return fmt.Errorf("string keys %q and %q would coincide", key, next)
+					ui.Warn("String keys %q and %q coincide in %s catalog; keeping existing value for %q.", key, next, lang, next)
 				}
 				delete(table, key)
 				continue
@@ -160,10 +204,13 @@ func earlierEvent(s string) uint32 {
 func earlierBankEvents(b []byte, ids map[uint32]uint32) error {
 	for offset := 0; offset < len(b); {
 		if len(b)-offset < 8 {
+			if len(bytes.Trim(b[offset:], "\x00")) == 0 {
+				return nil
+			}
 			return fmt.Errorf("unreadable sound bank header")
 		}
 		length := int(binary.LittleEndian.Uint32(b[offset+4:]))
-		if length > len(b)-offset-8 {
+		if length < 0 || length > len(b)-offset-8 {
 			return fmt.Errorf("truncated sound bank")
 		}
 		end := offset + 8 + length
@@ -178,7 +225,7 @@ func earlierBankEvents(b []byte, ids map[uint32]uint32) error {
 					return fmt.Errorf("truncated HIRC entry")
 				}
 				size := int(binary.LittleEndian.Uint32(b[pos+1:]))
-				if size > end-pos-5 {
+				if size < 0 || size > end-pos-5 {
 					return fmt.Errorf("truncated HIRC object")
 				}
 				if b[pos] == 4 && size >= 4 {
@@ -195,46 +242,70 @@ func earlierBankEvents(b []byte, ids map[uint32]uint32) error {
 	return nil
 }
 
-func earlierBank(src []byte, n earlierModNames) ([]byte, error) {
+func earlierBankRewrite(src []byte, prefix string, sounds map[string]string) ([]byte, bool, error) {
 	forward, back := map[uint32]uint32{}, map[uint32]uint32{}
-	for _, s := range n.sounds {
+	for _, s := range sounds {
 		if !strings.HasPrefix(s, "sounds/") {
 			continue
 		}
 		leaf := path.Base(s)
-		a, b := earlierEvent(n.id+"_"+leaf), earlierEvent(leaf)
+		a, b := earlierEvent(prefix+"_"+leaf), earlierEvent(leaf)
 		forward[a] = b
 		back[b] = a
 	}
 	if len(forward) == 0 {
-		return src, nil
+		return src, false, nil
 	}
 	out := bytes.Clone(src)
 	if err := earlierBankEvents(out, forward); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if bytes.Equal(out, src) {
+		return src, false, nil
 	}
 	proof := bytes.Clone(out)
 	if err := earlierBankEvents(proof, back); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !bytes.Equal(proof, src) {
-		return nil, fmt.Errorf("sound bank events collide in the new namespace")
+		return nil, false, fmt.Errorf("sound bank events collide in the new namespace")
 	}
-	return out, nil
+	return out, true, nil
+}
+
+func earlierBank(src []byte, n earlierModNames) ([]byte, error) {
+	prefixes := []string{n.id}
+	if cooked := strings.ReplaceAll(n.id, "-", "_"); cooked != n.id {
+		prefixes = append(prefixes, cooked)
+	}
+	for _, prefix := range prefixes {
+		out, changed, err := earlierBankRewrite(src, prefix, n.sounds)
+		if err != nil {
+			ui.Warn("Could not rewrite sound bank (%v); preserving original bytes.", err)
+			return src, nil
+		}
+		if changed {
+			return out, nil
+		}
+	}
+	return src, nil
 }
 
 func earlierModJSONValue(v any, n earlierModNames) (any, error) {
 	switch a := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(a))
-		for k, v := range a {
+		for _, k := range slices.Sorted(maps.Keys(a)) {
 			key := n.authorText(k)
-			if _, exists := out[key]; exists {
-				return nil, fmt.Errorf("descriptor keys coincide at %q", key)
-			}
-			next, err := earlierModJSONValue(v, n)
+			next, err := earlierModJSONValue(a[k], n)
 			if err != nil {
 				return nil, err
+			}
+			if existing, exists := out[key]; exists {
+				if !reflect.DeepEqual(existing, next) {
+					ui.Warn("Descriptor keys coincide at %q; keeping first value.", key)
+				}
+				continue
 			}
 			out[key] = next
 		}
@@ -253,7 +324,7 @@ func earlierModJSONValue(v any, n earlierModNames) (any, error) {
 	return v, nil
 }
 
-func earlierSourceFiles(src, descriptor string, doc map[string]any, stock *earlierResourceRoot) (map[string]string, error) {
+func earlierSourceFiles(src, descriptor string, doc map[string]any, stock *earlierResourceRoot, consumed map[string]bool) (map[string]string, error) {
 	if descriptor == "package.json" {
 		files, err := earlierPackageFiles(src, doc, stock)
 		if err == nil && len(files) == 0 && doc["requirements"] == nil && doc["strings"] == nil && doc["hud"] == nil {
@@ -265,16 +336,34 @@ func earlierSourceFiles(src, descriptor string, doc map[string]any, stock *earli
 	assets := filepath.Join(src, "assets")
 	err := filepath.WalkDir(assets, func(file string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if file == assets {
+				return err
+			}
+			ui.Warn("Skipped unreadable asset %s: %v.", file, err)
+			if e != nil && e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !plainPath(file) {
-			return fmt.Errorf("linked mod asset %s", file)
+			ui.Warn("Skipped linked mod asset %s.", file)
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if e.IsDir() {
 			return nil
 		}
+		if isOSJunkFile(e.Name()) || strings.HasSuffix(strings.ToLower(e.Name()), ".materials.txt") {
+			if consumed != nil {
+				consumed[file] = true
+			}
+			return nil
+		}
 		if !e.Type().IsRegular() {
-			return fmt.Errorf("unreadable asset %s", file)
+			ui.Warn("Skipped non-regular asset %s.", file)
+			return nil
 		}
 		rel, err := filepath.Rel(assets, file)
 		if err != nil {
@@ -316,8 +405,10 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	if consumed != nil {
 		consumed[filepath.Join(src, descriptor)] = true
 	}
-	if descriptor == "package.json" && doc["id"] == nil {
-		doc["id"] = filepath.Base(src)
+	if descriptor == "package.json" {
+		if idStr, _ := doc["id"].(string); strings.TrimSpace(idStr) == "" {
+			doc["id"] = sanitizeEarlierModID(filepath.Base(src))
+		}
 	}
 	id, salt, err := earlierModIdentity(doc)
 	if err != nil {
@@ -325,29 +416,41 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	}
 	n := earlierModNames{id: id, salt: salt, files: map[string]string{}, sounds: map[string]string{}, keys: map[string]string{}, images: map[string]string{}, models: map[string]string{}}
 	stock := &earlierResourceRoot{doom: doom, work: filepath.Dir(dst)}
-	sourceFiles, err := earlierSourceFiles(src, descriptor, doc, stock)
+	sourceFiles, err := earlierSourceFiles(src, descriptor, doc, stock, consumed)
 	if err != nil && !(descriptor != "package.json" && os.IsNotExist(err) && len(recovered) != 0 && !earlierPathExists(filepath.Join(src, "assets"))) {
 		return "", err
 	}
 	if err = earlierStringTables(doc, &n); err != nil {
 		return "", err
 	}
-	type asset struct{ src, request, author, kind string }
+	type asset struct {
+		src, request, author, kind string
+		extra                      bool
+	}
 	var items []asset
 	used := map[string]bool{}
 	for _, files := range []map[string]string{sourceFiles, recovered} {
 		for _, rel := range slices.Sorted(maps.Keys(files)) {
 			author, err := earlierAuthorPath(id, rel)
+			extra := false
 			if err != nil {
-				return "", err
+				if errors.Is(err, errUntranslatableEarlierAsset) {
+					author = "extra/" + strings.ToLower(rel)
+					extra = true
+					ui.Warn("Preserving unrecognized asset %s under %s.", rel, author)
+				} else {
+					return "", err
+				}
 			}
-			items = append(items, asset{src: files[rel], request: rel, author: author})
+			items = append(items, asset{src: files[rel], request: rel, author: author, extra: extra})
 		}
 	}
 	if discover != nil {
 		var requests []string
 		for _, item := range items {
-			requests = append(requests, item.request)
+			if !item.extra {
+				requests = append(requests, item.request)
+			}
 		}
 		additions, err = discover(id, requests)
 		if err != nil {
@@ -357,9 +460,11 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	for i := range items {
 		item := &items[i]
 		request := strings.ToLower(item.request)
-		item.kind = additions.kinds[request]
-		if add, ok := additions.files[request]; ok {
-			item.author = add.file
+		if !item.extra {
+			item.kind = additions.kinds[request]
+			if add, ok := additions.files[request]; ok {
+				item.author = add.file
+			}
 		}
 		if !filepath.IsLocal(filepath.FromSlash(item.author)) || used[item.author] {
 			return "", fmt.Errorf("conflicting asset %s", item.request)
@@ -368,52 +473,75 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 		if consumed != nil {
 			consumed[item.src] = true
 		}
-		n.add(item.request, item.author)
+		if !item.extra {
+			n.add(item.request, item.author)
+		}
 	}
 	if err = os.Mkdir(dst, 0755); err != nil {
 		return "", err
 	}
+	cookedID := strings.ReplaceAll(id, "-", "_")
 	for _, item := range items {
 		b, err := os.ReadFile(item.src)
 		if err != nil {
 			return "", err
 		}
-		if item.kind != "" && !strings.HasSuffix(item.author, ".decl") {
-			if stock.verified[item.src] {
-				err = additions.retailOpaqueFile(b)
-			} else {
-				err = additions.opaqueFile(b)
-			}
-			if err != nil {
-				return "", fmt.Errorf("%s: %w", item.author, err)
-			}
-		}
-		switch {
-		case strings.HasSuffix(item.author, ".decl"):
-			text := n.authorText(string(b))
-			if item.kind != "" {
-				text, err = additions.decl(text, item.kind)
+		if !item.extra {
+			ext := strings.ToLower(path.Ext(item.author))
+			if item.kind != "" && ext != ".decl" && ext != ".bimage" && ext != ".bnk" {
+				if stock.verified[item.src] {
+					err = additions.retailOpaqueFile(b)
+				} else {
+					err = additions.opaqueFile(b)
+				}
 				if err != nil {
 					return "", fmt.Errorf("%s: %w", item.author, err)
 				}
 			}
-			b = []byte(text)
-			if strings.HasPrefix(item.author, "materials/") {
-				b, err = upgradeEarlierMaterial(b)
-				if err != nil {
-					return "", fmt.Errorf("%s: %w", item.author, err)
+			switch {
+			case ext == ".decl":
+				text := n.authorText(string(b))
+				if item.kind != "" {
+					text, err = additions.decl(text, item.kind)
+					if err != nil {
+						return "", fmt.Errorf("%s: %w", item.author, err)
+					}
+				}
+				b = []byte(text)
+				if strings.HasPrefix(item.author, "materials/") {
+					upgraded, uerr := upgradeEarlierMaterial(b)
+					if uerr != nil {
+						ui.Warn("Could not upgrade material %s: %v; keeping original bytes.", item.author, uerr)
+					} else {
+						b = upgraded
+					}
+				}
+			case ext == ".lua":
+				b = []byte(earlierLua(strings.ReplaceAll(n.stringReferences(string(b)), "mods/"+id+"/", "mods/"+salt+"/")))
+			case ext == ".bnk":
+				if strings.HasPrefix(item.author, "sounds/") {
+					rewritten, berr := earlierBank(b, n)
+					if berr != nil {
+						ui.Warn("Could not rewrite sound bank %s (%v); preserving original bytes.", item.author, berr)
+					} else {
+						b = rewritten
+					}
+				}
+			case ext == ".inc" || ext == ".txt" || ext == ".json" || ext == ".cfg":
+				if id != salt {
+					b = bytes.ReplaceAll(b, []byte("mods/"+id+"/"), []byte("mods/"+salt+"/"))
+					if cookedID != id {
+						b = bytes.ReplaceAll(b, []byte("mods/"+cookedID+"/"), []byte("mods/"+salt+"/"))
+					}
+				}
+			case id != salt && (bytes.Contains(b, []byte("mods/"+id+"/")) ||
+				bytes.Contains(b, []byte("mods/"+cookedID+"/"))):
+				if utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 {
+					ui.Warn("Non-decl text file %s references earlier namespace mods/%s/; preserving bytes.", item.author, id)
+				} else {
+					return "", fmt.Errorf("%s embeds its earlier namespace inside binary data", item.author)
 				}
 			}
-		case strings.HasSuffix(item.author, ".lua"):
-			b = []byte(earlierLua(strings.ReplaceAll(n.stringReferences(string(b)), "mods/"+id+"/", "mods/"+salt+"/")))
-		case strings.HasSuffix(item.author, ".bnk"):
-			b, err = earlierBank(b, n)
-			if err != nil {
-				return "", fmt.Errorf("%s: %w", item.author, err)
-			}
-		case id != salt && (bytes.Contains(b, []byte("mods/"+id+"/")) ||
-			bytes.Contains(b, []byte("mods/"+strings.ReplaceAll(id, "-", "_")+"/"))):
-			return "", fmt.Errorf("%s embeds its earlier namespace inside binary data", item.author)
 		}
 		filename := filepath.Join(dst, filepath.FromSlash(item.author))
 		if err = os.MkdirAll(filepath.Dir(filename), 0755); err != nil {
@@ -423,17 +551,13 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 			return "", err
 		}
 	}
-	if descriptor == "package.json" && doc["schema"] == "snapmap-plus.override-package.v1" {
+	var campaignCVars any
+	if block, ok := doc["snapmap-plus"].(map[string]any); ok {
+		campaignCVars = block["campaign_cvars"]
+	}
+	if descriptor == "package.json" {
 		delete(doc, "schema")
-		if inventory, ok := doc["contents"].(map[string]any); ok {
-			for file, value := range inventory {
-				h, ok := value.(string)
-				if !ok || !pinHash(h) || !pinRelative(file) {
-					return "", fmt.Errorf("invalid earlier package inventory for %s", file)
-				}
-			}
-			delete(doc, "contents")
-		}
+		delete(doc, "contents")
 		if _, ok := doc["restart_required"].(bool); ok {
 			delete(doc, "restart_required")
 		}
@@ -463,12 +587,17 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	}
 	if events, ok := doc["clip_events"]; ok {
 		if _, conflict := doc["animation_events"]; conflict {
-			return "", fmt.Errorf("the mod defines both clip_events and animation_events")
+			ui.Warn("Mod %s defines both clip_events and animation_events; keeping animation_events and dropping clip_events.", src)
+		} else {
+			doc["animation_events"] = events
 		}
-		doc["animation_events"] = events
 		delete(doc, "clip_events")
 	}
-	doc["snapmap-plus"] = map[string]any{"format": 2, "salt": salt}
+	identity := map[string]any{"format": 2, "salt": salt}
+	if campaignCVars != nil {
+		identity["campaign_cvars"] = campaignCVars
+	}
+	doc["snapmap-plus"] = identity
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", err

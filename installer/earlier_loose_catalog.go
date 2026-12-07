@@ -40,6 +40,7 @@ func earlierLooseCatalog(doom string, paths []string) (map[string][]string, erro
 			return nil, nil
 		}
 	}
+	loaded := false
 	for _, name := range []string{"gameresources.pindex", "snap_gameresources.pindex"} {
 		file := filepath.Join(doom, "base", name)
 		if !plainPath(file) {
@@ -47,12 +48,15 @@ func earlierLooseCatalog(doom string, paths []string) (map[string][]string, erro
 		}
 		err := findEarlierLooseRequests(file, selected)
 		if errors.Is(err, os.ErrNotExist) {
-			// A missing index could hide a second request using the same loose file.
-			return nil, nil
+			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("could not check loose overrides against %s: %w", file, err)
 		}
+		loaded = true
+	}
+	if !loaded {
+		return nil, nil
 	}
 	found := make(map[string][]string)
 	for key, requests := range selected {
@@ -77,7 +81,8 @@ func findEarlierLooseRequests(file string, selected map[string][]string) error {
 		key := strings.ToLower(earlierShadowPath(request))
 		if previous, wanted := selected[key]; wanted && pinRelative(request) {
 			if row.archive > 1 {
-				return fmt.Errorf("unknown archive selector for %s", request)
+				ui.Warn("Skipped loose catalog row for %s with unsupported archive selector %d.", request, row.archive)
+				return nil
 			}
 			selected[key] = append(previous, strings.ToLower(request))
 		}

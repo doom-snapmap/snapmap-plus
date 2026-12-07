@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -14,8 +16,9 @@ func TestConfirmationRequiresFreshY(t *testing.T) {
 		input string
 		want  bool
 	}{
-		{"y\n", true}, {"Y\r\n", true}, {"n\n", false}, {"\r\n", false},
-		{"maybe\nY\n", false}, {"yes\n", false}, {"y", false}, {"", false},
+		{"y\n", true}, {"Y\r\n", true}, {"yes\n", true}, {"YES\r\n", true},
+		{"y", true}, {"yes", true},
+		{"n\n", false}, {"\r\n", false}, {"maybe\nY\n", false}, {"", false},
 	} {
 		confirmationInput = func() io.ReadCloser { return io.NopCloser(strings.NewReader(tc.input)) }
 		if got := confirm(false, "Continue?"); got != tc.want {
@@ -103,5 +106,84 @@ func TestLegacyNeedsUpdate(t *testing.T) {
 		if got := legacyNeedsUpdate(c.b, c.v); got != c.want {
 			t.Errorf("legacyNeedsUpdate(%s, %s) = %v", c.b.build, c.v, got)
 		}
+	}
+}
+
+func TestHasPendingOrPre10Content(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+
+	t.Run("clean_is_false", func(t *testing.T) {
+		data := t.TempDir()
+		if hasPendingOrPre10Content("", data) {
+			t.Fatal("clean directory reported pending pre-1.0 content")
+		}
+	})
+	t.Run("pending_journal", func(t *testing.T) {
+		data := t.TempDir()
+		writeF(t, filepath.Join(migrationJournal(data), "plan.json"), `{}`)
+		if !hasPendingOrPre10Content("", data) {
+			t.Fatal("non-empty journal not detected")
+		}
+	})
+	t.Run("legacy_dirs_and_config_override", func(t *testing.T) {
+		for _, rel := range []string{
+			"overrides/a.decl",
+			"strings/en.json",
+			"mods/.content/u.json",
+			"mods/.served/bank.bnk",
+			"mods/.builds/old/mod.json",
+			"mods/pkg/package.json",
+			"mods/inline/mod.json",
+			"mods/assetsmod/assets/a.decl",
+			"rawmap.json",
+			"rawmap.zip",
+		} {
+			data := t.TempDir()
+			switch rel {
+			case "mods/inline/mod.json":
+				writeF(t, filepath.Join(data, rel), `{"snapmap-plus":`+testModBlock+`}`)
+			case "mods/assetsmod/assets/a.decl":
+				writeF(t, filepath.Join(data, "mods/assetsmod/mod.json"), `{"name":"x"}`)
+				writeF(t, filepath.Join(data, rel), "decl")
+			case "rawmap.json":
+				writeF(t, filepath.Join(data, rel), `{"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+			case "rawmap.zip":
+				migrationZip(t, filepath.Join(data, rel), `{"~type":"idSnapMap","snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+			default:
+				writeF(t, filepath.Join(data, rel), "data")
+			}
+			if !hasPendingOrPre10Content("", data) {
+				t.Errorf("%s was not detected as pre-1.0 content", rel)
+			}
+		}
+		// Disabled overrides should not trigger on loose overrides alone.
+		data := t.TempDir()
+		writeF(t, filepath.Join(data, "config.json"), `{"schema_version":1,"settings":{"overrides.user_enabled":false}}`)
+		writeF(t, filepath.Join(data, "overrides", "a.decl"), "decl")
+		if hasPendingOrPre10Content("", data) {
+			t.Fatal("disabled loose overrides falsely triggered pending migration")
+		}
+	})
+}
+
+func TestInteractiveMainOffersMigrateWhenUpToDateWithPre10Content(t *testing.T) {
+	r := newUpdateRig(t, "v1.0.0")
+	m := newMockGitHub(t)
+	m.publish(goodRelease(t, "v1.0.0", false))
+	if err := saveRecord(&installRecord{Version: "v1.0.0", DoomPath: r.doom, DoomBuild: build2024}); err != nil {
+		t.Fatal(err)
+	}
+	writeF(t, filepath.Join(r.data, "strings", "en.json"), `{"#str_a":"A"}`)
+
+	savedStdin := stdin
+	stdin = bufio.NewReader(strings.NewReader("quit\n"))
+	t.Cleanup(func() { stdin = savedStdin })
+
+	out := captureStdout(t, func() {
+		interactiveMain(true)
+	})
+	if !strings.Contains(out, "Earlier Snapmap+ content still needs migration. Press Enter to migrate now, or type a command.") {
+		t.Fatalf("expected interactive migrate offer, got:\n%s", out)
 	}
 }

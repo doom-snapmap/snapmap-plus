@@ -14,7 +14,13 @@ var earlierParticleKey = regexp.MustCompile(`(?im)^[ \t]*eternalparticle(?:fade|
 
 func earlierVector(text string) ([4]float64, error) {
 	var out [4]float64
-	fields := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("{}, \t", r) })
+	clean := strings.TrimSpace(text)
+	clean = strings.TrimRight(clean, "; \t")
+	clean = strings.Trim(clean, "\"'")
+	clean = strings.TrimSpace(clean)
+	clean = strings.TrimRight(clean, "; \t")
+	bracketed := strings.HasPrefix(clean, "{") || strings.HasPrefix(clean, "(")
+	fields := strings.FieldsFunc(clean, func(r rune) bool { return strings.ContainsRune("{}(),\"' \t", r) })
 	if len(fields) < 1 || len(fields) > 4 {
 		return out, fmt.Errorf("expected a vector of up to four numbers")
 	}
@@ -25,7 +31,7 @@ func earlierVector(text string) ([4]float64, error) {
 		}
 		out[i] = n
 	}
-	if len(fields) == 1 && !strings.HasPrefix(text, "{") {
+	if len(fields) == 1 && !bracketed {
 		out = [4]float64{out[0], out[0], out[0], out[0]}
 	}
 	return out, nil

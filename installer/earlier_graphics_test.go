@@ -103,3 +103,34 @@ func TestEarlierCompactLookHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlierLookMixedLineEndingsAndVectorPunctuation(t *testing.T) {
+	// Mixed CRLF and LF lines must parse cleanly without corrupting values.
+	mixed := "{\r\neternalparticle {1, 2, 1, 0};\neternalparticlefade (5, 1, 10, 0);\r\n}\n"
+	got, err := upgradeEarlierMaterial([]byte(mixed))
+	if err != nil {
+		t.Fatalf("mixed EOL material failed: %v", err)
+	}
+	s := string(got)
+	if !strings.Contains(s, "type\tparticle") || !strings.Contains(s, "glow\t2") || !strings.Contains(s, "softdistance\t10") {
+		t.Fatalf("unexpected mixed EOL output:\n%s", s)
+	}
+	if !strings.Contains(s, "\r\n") {
+		t.Fatalf("expected CRLF to be preserved:\n%q", s)
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want [4]float64
+	}{
+		{"{1, 2, 3, 4};", [4]float64{1, 2, 3, 4}},
+		{"(1, 2, 3);", [4]float64{1, 2, 3, 0}},
+		{`"2.5";`, [4]float64{2.5, 2.5, 2.5, 2.5}},
+		{`"{1, 2}"`, [4]float64{1, 2, 0, 0}},
+	} {
+		v, err := earlierVector(tc.in)
+		if err != nil || v != tc.want {
+			t.Errorf("earlierVector(%q) = (%v, %v), want %v", tc.in, v, err, tc.want)
+		}
+	}
+}

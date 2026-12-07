@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -99,6 +101,10 @@ func earlierOpaqueVariableSpans(view []byte) [][2]int {
 }
 
 func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedResolver, ids map[string]string, check earlierRowCheck) ([]byte, error) {
+	return earlierVariablesMode(src, root, resolve, ids, check, false)
+}
+
+func earlierVariablesMode(src []byte, root earlierObject, resolve earlierCarriedResolver, ids map[string]string, check earlierRowCheck, recoverable bool) ([]byte, error) {
 	raw := root["variables"]
 	if raw == nil || !strings.Contains(string(raw), "snapVarInfo_t") {
 		return src, nil
@@ -114,7 +120,10 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 	var block earlierObject
 	if b := root["snapmap-plus"]; b != nil {
 		if err := json.Unmarshal(b, &block); err != nil || block == nil {
-			return nil, fmt.Errorf("unreadable map member")
+			if !recoverable {
+				return nil, fmt.Errorf("unreadable map member")
+			}
+			block = earlierObject{"format": json.RawMessage("1")}
 		}
 	} else {
 		block = earlierObject{"format": json.RawMessage("1")}
@@ -123,6 +132,7 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 	mods := []json.RawMessage{}
 	sets := []*earlierNav{}
 	nav := map[string]*earlierNav{}
+	navBad := map[string]bool{}
 	carriers := map[string]*earlierCarrier{}
 	used := map[string]bool{}
 	old := make([]bool, len(rows))
@@ -130,6 +140,7 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 	found := false
 	manifestTotal := 0
 	manifestIndices := map[int]bool{}
+	manifestByIdx := map[int]json.RawMessage{}
 	for i, raw := range rows {
 		var row earlierVariable
 		if err := json.Unmarshal(raw, &row); err != nil || row.Info.Type != "snapVarInfo_t" {
@@ -138,18 +149,19 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 		}
 		name := row.Info.Name
 		stamp := earlierStampName.MatchString(name) && row.InitialValue == ""
-		if !historicalVariable(name, row.InitialValue) && !stamp {
+		protoVar := recoverable && (prototypeReference.MatchString(name) || prototypeBinding.MatchString(name))
+		recoverableRowShard := recoverable && earlierRowName.MatchString(name)
+		if !historicalVariable(name, row.InitialValue) && !stamp && !protoVar && !recoverableRowShard {
 			used[strings.ToLower(name)] = true
 			lastAuthor = i
 			continue
 		}
 		switch {
+		case protoVar:
+			// Strip unsupported prototype variables in recoverable map mode.
 		case name == "smp.render.v1" || name == "smp.bounds.v1":
 			key := strings.Split(name, ".")[1]
 			if block["settings"] == nil {
-				if prior, ok := settings[key]; ok && prior != row.InitialValue {
-					return nil, fmt.Errorf("conflicting earlier %s settings", key)
-				}
 				settings[key] = row.InitialValue
 			}
 		case stamp:
@@ -157,10 +169,25 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 		case strings.HasPrefix(name, "smpmod1."):
 			m := earlierRowName.FindStringSubmatch(name)
 			if m == nil {
+				if recoverable {
+					break
+				}
 				return nil, fmt.Errorf("invalid earlier mod row %s", name)
 			}
 			idx, _ := strconv.Atoi(m[1])
 			total, _ := strconv.Atoi(m[2])
+			if recoverable {
+				if total > 0 && idx < total && !manifestIndices[idx] {
+					var obj earlierObject
+					if json.Unmarshal([]byte(row.InitialValue), &obj) == nil && obj != nil {
+						manifestIndices[idx] = true
+						if block["mods"] == nil {
+							manifestByIdx[idx] = json.RawMessage(row.InitialValue)
+						}
+					}
+				}
+				break
+			}
 			if idx >= total || manifestIndices[idx] || manifestTotal != 0 && total != manifestTotal {
 				return nil, fmt.Errorf("invalid earlier mod row %s", name)
 			}
@@ -175,14 +202,24 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 			}
 			m := earlierNavName.FindStringSubmatch(name)
 			if m == nil || !strings.Contains(m[1], "/") || strings.Contains(m[1], "//") || strings.HasPrefix(m[1], "/") || strings.HasSuffix(m[1], "/") {
+				if recoverable {
+					break
+				}
 				return nil, fmt.Errorf("invalid earlier navigation %s", name)
 			}
+			key := m[1] + "\t" + m[2]
 			idx, _ := strconv.Atoi(m[3])
 			total, _ := strconv.Atoi(m[4])
-			if idx >= total || total > 2048 {
+			if total == 0 || idx >= total || total > 2048 {
+				if recoverable {
+					navBad[key] = true
+					break
+				}
 				return nil, fmt.Errorf("invalid navigation chunk count in %s", name)
 			}
-			key := m[1] + "\t" + m[2]
+			if navBad[key] {
+				break
+			}
 			s := nav[key]
 			if s == nil {
 				s = &earlierNav{Module: m[1], Class: m[2], Digest: m[5], Geom: m[6], Data: make([]string, total)}
@@ -190,12 +227,18 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 				sets = append(sets, s)
 			}
 			if len(s.Data) != total || s.Digest != m[5] || s.Geom != m[6] || s.Data[idx] != "" {
+				if recoverable {
+					navBad[key] = true
+					break
+				}
 				return nil, fmt.Errorf("conflicting navigation chunks for %s", m[1])
 			}
 			s.Data[idx] = row.InitialValue
 		case strings.HasPrefix(name, "smpkg."):
 			if err := addEarlierCarrier(carriers, name, row.InitialValue); err != nil {
-				return nil, err
+				if !recoverable {
+					return nil, err
+				}
 			}
 		}
 		old[i] = true
@@ -206,14 +249,21 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 	if !found {
 		return src, nil
 	}
-	if manifestTotal != len(manifestIndices) {
+	if recoverable {
+		for _, idx := range slices.Sorted(maps.Keys(manifestByIdx)) {
+			mods = append(mods, manifestByIdx[idx])
+		}
+	} else if manifestTotal != len(manifestIndices) {
 		return nil, fmt.Errorf("earlier mod manifest is missing %d of %d rows", manifestTotal-len(manifestIndices), manifestTotal)
 	}
 	var err error
 	if len(carriers) > 0 {
 		if existing := block["mods"]; existing != nil {
 			if err = json.Unmarshal(existing, &mods); err != nil {
-				return nil, err
+				if !recoverable {
+					return nil, err
+				}
+				mods = nil
 			}
 		}
 		// Verify pinned dependencies before extracting any embedded package from this map.
@@ -222,6 +272,9 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 			for _, raw := range mods {
 				var row earlierObject
 				if err = json.Unmarshal(raw, &row); err != nil {
+					if recoverable {
+						continue
+					}
 					return nil, err
 				}
 				pinned = append(pinned, row)
@@ -239,13 +292,22 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 		}
 		mods = append(mods, deliveryRows...)
 	}
+	validSets := make([]*earlierNav, 0, len(sets))
 	for _, set := range sets {
-		if err = set.check(); err != nil {
-			return nil, err
+		key := set.Module + "\t" + set.Class
+		if navBad[key] || set.check() != nil {
+			if recoverable {
+				continue
+			}
+			if err = set.check(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("conflicting navigation chunks for %s", set.Module)
 		}
+		validSets = append(validSets, set)
 	}
-	if len(sets) > 0 {
-		block["nav"], _ = json.Marshal(sets)
+	if len(validSets) > 0 {
+		block["nav"], _ = json.Marshal(validSets)
 	}
 	if len(mods) > 0 {
 		block["mods"], _ = json.Marshal(mods)
@@ -314,20 +376,22 @@ func earlierVariables(src []byte, root earlierObject, resolve earlierCarriedReso
 	}
 	if a := variables["allocCount"]; a != nil {
 		var counts []int
-		if err = json.Unmarshal(a, &counts); err != nil || len(counts) < 5 {
-			return nil, fmt.Errorf("unreadable variable counts")
-		}
-		counts[4] = lastAuthor + 1
-		raw, _ := json.Marshal(counts)
-		v, err = earlierSetMember(v, "allocCount", raw)
-		if err != nil {
-			return nil, err
+		if json.Unmarshal(a, &counts) == nil && len(counts) >= 5 {
+			counts[4] = lastAuthor + 1
+			raw, _ := json.Marshal(counts)
+			v, err = earlierSetMember(v, "allocCount", raw)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	out, err := earlierSetMember(src, "variables", v)
 	if err != nil {
 		return nil, err
 	}
-	root["snapmap-plus"], _ = json.Marshal(block)
-	return earlierSetMember(out, "snapmap-plus", root["snapmap-plus"])
+	if root["snapmap-plus"] != nil || len(block) > 1 {
+		root["snapmap-plus"], _ = json.Marshal(block)
+		return earlierSetMember(out, "snapmap-plus", root["snapmap-plus"])
+	}
+	return out, nil
 }

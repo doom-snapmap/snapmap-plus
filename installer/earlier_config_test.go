@@ -34,20 +34,23 @@ func TestMigratePlayerConfig(t *testing.T) {
 func TestConfigMigrationPreservesUnsupportedDocuments(t *testing.T) {
 	for _, tc := range []struct {
 		source  string
+		keep    bool
 		invalid bool
 	}{
-		{`{"schema_version":2,"settings":{"packages.embed_in_saved_maps":true}}`, false},
-		{`{"settings":{"packages.embed_in_saved_maps":true}}`, false},
-		{`{"schema_version":1,"settings":{"x":1,"x":2,"mods.upload_confirmed":true}}`, true},
-		{`{"schema_version":1,"settings":{},"settings":{}}`, true},
-		{`{"schema_version":1,"settings":[]}`, true}, {`{"x":1} trailing`, true},
-		{`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extra":[{"key":0,"key":1}]}}`, true},
-		{`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extra":` + strings.Repeat("[", 64) + "0" + strings.Repeat("]", 64) + "}}", true},
+		{`{"schema_version":2,"settings":{"packages.embed_in_saved_maps":true}}`, true, false},
+		{`{"settings":{"packages.embed_in_saved_maps":true}}`, true, false},
+		{`{"schema_version":1,"settings":{"x":1,"x":2,"mods.upload_confirmed":true}}`, false, false},
+		{`{"schema_version":1,"settings":{"x":1,"x":2,"overrides.user_enabled":false}}`, true, false},
+		{`{"schema_version":1,"settings":{},"settings":{}}`, false, false},
+		{`{"schema_version":1,"settings":[]}`, true, true},
+		{`{"x":1} trailing`, true, true},
+		{`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extra":[{"key":0,"key":1}]}}`, false, false},
+		{`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extra":` + strings.Repeat("[", 64) + "0" + strings.Repeat("]", 64) + "}}", false, false},
 	} {
 		data := []byte(tc.source)
 		got, keep, err := migratePlayerConfig(data, true)
-		if !bytes.Equal(data, got) || !keep || (err != nil) != tc.invalid {
-			t.Fatalf("%s: kept loose %v, err %v", data, keep, err)
+		if !bytes.Equal(data, got) || keep != tc.keep || (err != nil) != tc.invalid {
+			t.Fatalf("%s: kept loose %v (want %v), err %v (want invalid=%v)", data, keep, tc.keep, err, tc.invalid)
 		}
 	}
 }
@@ -73,8 +76,13 @@ func TestConfigMigrationMatchesNativeUnicodeStrings(t *testing.T) {
 	} {
 		input := []byte(`{"schema_version":1,"settings":{"mods.upload_confirmed":true,` + tail + `}}`)
 		got, keep, err := migratePlayerConfig(input, true)
-		if err == nil || !keep || !bytes.Equal(got, input) {
-			t.Errorf("did not preserve invalid config %s", input)
+		if err != nil || keep || !bytes.Equal(got, input) {
+			t.Errorf("did not preserve invalid surrogate config with lenient fallback %s: keep=%v err=%v", input, keep, err)
+		}
+		disabled := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":false,` + tail + `}}`)
+		got, keep, err = migratePlayerConfig(disabled, true)
+		if err != nil || !keep || !bytes.Equal(got, disabled) {
+			t.Errorf("did not respect disabled overrides.user_enabled in lenient fallback %s: keep=%v err=%v", disabled, keep, err)
 		}
 	}
 	for _, tail := range []string{`"ext":"\uD83D\uDE80"`, `"ext":"\\uD800"`, `"\u0000":"\ufffd"`} {
@@ -90,7 +98,7 @@ func TestConfigMigrationMatchesNativeUnicodeStrings(t *testing.T) {
 func TestUnpairedConfigProtectsLooseFilesWhileMigratingMap(t *testing.T) {
 	data := t.TempDir()
 	config := filepath.Join(data, "config.json")
-	body := `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"extension":"\uD800"}}`
+	body := `{"schema_version":1,"settings":{"mods.upload_confirmed":true,"overrides.user_enabled":false,"extension":"\uD800"}}`
 	writeF(t, config, body)
 	before, err := os.Stat(config)
 	if err != nil {
@@ -108,6 +116,32 @@ func TestUnpairedConfigProtectsLooseFilesWhileMigratingMap(t *testing.T) {
 		if err != nil || !info.ModTime().Equal(before.ModTime()) || readF(t, config) != body ||
 			readF(t, loose) != "held by existing settings" || !strings.Contains(readF(t, room), `"format":3`) {
 			t.Fatal("invalid config or its loose file changed, or the neighboring map was skipped")
+		}
+	}
+}
+
+func TestConfigMigrationLargeFileAndQuotedBooleans(t *testing.T) {
+	// Configs larger than 64 KiB (up to 1 MiB) are supported.
+	padding := strings.Repeat("a", 80*1024)
+	large := []byte(`{"schema_version":1,"settings":{"mods.upload_confirmed":true,"pad":"` + padding + `"}}`)
+	got, keep, err := migratePlayerConfig(large, true)
+	if err != nil || keep || bytes.Contains(got, []byte("mods.upload_confirmed")) {
+		t.Fatalf("large config failed: keep=%v err=%v", keep, err)
+	}
+
+	// Quoted "true" and "1" for overrides.user_enabled are recognized as enabled.
+	for _, enabled := range []string{`"true"`, `"1"`} {
+		in := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":` + enabled + `,"theme":"dark"}}`)
+		got, keep, err := migratePlayerConfig(in, true)
+		if err != nil || keep || bytes.Contains(got, []byte("overrides.user_enabled")) {
+			t.Fatalf("quoted %s was not treated as enabled: got=%s keep=%v err=%v", enabled, got, keep, err)
+		}
+	}
+	for _, disabled := range []string{`"false"`, `"0"`} {
+		in := []byte(`{"schema_version":1,"settings":{"overrides.user_enabled":` + disabled + `,"theme":"dark"}}`)
+		got, keep, err := migratePlayerConfig(in, true)
+		if err != nil || !keep || !bytes.Equal(got, in) {
+			t.Fatalf("quoted %s was not treated as disabled: got=%s keep=%v err=%v", disabled, got, keep, err)
 		}
 	}
 }

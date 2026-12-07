@@ -163,27 +163,20 @@ func olderArchive(file string, pins *earlierPins) (string, error) {
 		return "", nil
 	}
 	defer z.Close()
-	var docs [][]byte
-	var metadata []byte
-	for _, entry := range z.File {
-		n := strings.ToLower(entry.Name)
-		if strings.Contains(n, "/") || !strings.HasSuffix(n, ".json") {
-			continue
-		}
-		body, err := earlierEntry(entry)
-		if err != nil {
-			return "", err
-		}
-		if strings.HasSuffix(n, ".meta.json") {
-			metadata = body
-		} else {
-			docs = append(docs, body)
-		}
+	doc, side, _, err := earlierArchiveDocument(z)
+	if err != nil {
+		return "", nil
 	}
-	for _, doc := range docs {
-		if hasHistoricalEvidence(doc, metadata, pins) {
-			return exportStage(doc, metadata), nil
-		}
+	body, err := earlierEntry(doc)
+	if err != nil {
+		return "", nil
+	}
+	var metadata []byte
+	if side != nil {
+		metadata, _ = earlierEntry(side)
+	}
+	if hasHistoricalEvidence(body, metadata, pins) {
+		return exportStage(body, metadata), nil
 	}
 	return "", nil
 }
@@ -196,7 +189,6 @@ func (p *migrationPlan) keepMissingPins(path string, err error) bool {
 	switch {
 	case errors.As(err, &absent):
 		reason = absent
-		p.skippedMods = nil
 		for _, pin := range absent.items {
 			p.skippedMods = append(p.skippedMods, pin.mod)
 		}
@@ -300,6 +292,10 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			}
 		}
 		if !hasHistoricalEvidence(raw, side, pins) {
+			// Report corrupt JSON files in library folders instead of silently ignoring them.
+			if p.Export == "" && !json.Valid(earlierJSONText(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))) {
+				return fmt.Errorf("unreadable JSON document")
+			}
 			// Copy valid vanilla SnapMap prefabs and maps non-destructively from legacy homes.
 			if legacy && isSnapMapDocument(raw, stage) && !earlierPathExists(dst) {
 				if stage == "" {
@@ -366,7 +362,14 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 			if sub == "prefabs" {
 				stage = "Prefabs"
 			}
-			err := walkLibrary(root, func(file string, e fs.DirEntry, _ error) error {
+			err := walkLibrary(root, func(file string, e fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					p.skipItem(filepath.Base(file), file, walkErr)
+					if file != root && e != nil && e.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
 				if e.IsDir() {
 					if sub == "rawmaps" && samePath(file, filepath.Join(root, "Updated saves", ".local")) {
 						return filepath.SkipDir
@@ -379,7 +382,8 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				}
 				rel, err := filepath.Rel(home, file)
 				if err != nil {
-					return err
+					p.skipItem(filepath.Base(file), file, err)
+					return nil
 				}
 				start, startEmpty := len(p.Changes), len(p.Empty)
 				if err := p.document(file, filepath.Join(p.data, rel), stage, ext == ".zip", pins); err != nil {
@@ -389,7 +393,8 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				return nil
 			})
 			if err != nil {
-				return err
+				p.skipItem(sub, root, err)
+				continue
 			}
 		}
 		if scope.Rawmaps {

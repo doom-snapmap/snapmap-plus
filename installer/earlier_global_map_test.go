@@ -23,7 +23,8 @@ func TestEarlierSavedEntityStateUsesOnlyTypedReferences(t *testing.T) {
 		t.Fatalf("%s: %v", got, err)
 	}
 	ambiguous := bytes.Replace(src, []byte(`"label":`), []byte(`"unknown":`), 1)
-	if _, err = g.placedReferences(ambiguous); err == nil {
-		t.Fatal("accepted an untyped saved field that names the added resource")
+	wantAmbiguous := bytes.Replace(want, []byte(`"label":`), []byte(`"unknown":`), 1)
+	if got, err := g.placedReferences(ambiguous); err != nil || !bytes.Equal(got, wantAmbiguous) {
+		t.Fatalf("untyped saved field should be preserved untouched: %s: %v", got, err)
 	}
 }

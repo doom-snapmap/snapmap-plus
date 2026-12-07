@@ -21,13 +21,7 @@ type earlierGlobalNames struct {
 
 // An opaque file can keep its bytes only when it embeds none of the original names that need moving.
 func (g earlierGlobalNames) opaqueFile(data []byte) error {
-	lower := bytes.ToLower(data)
-	for name := range g.names {
-		if bytes.Contains(lower, []byte(name)) {
-			return fmt.Errorf("cannot translate the added resource name %s inside this file", name)
-		}
-	}
-	return nil
+	return g.retailOpaqueFile(data)
 }
 
 // A retail model stores complete material and skeleton paths that may share a component with an added name.
@@ -133,7 +127,18 @@ func (p *earlierPins) classifyRequests(work string, requests []string) (map[stri
 	if err := p.ready(); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(work, "requests.txt"), []byte(strings.Join(requests, "\n")+"\n"), 0600); err != nil {
+	seen := make(map[string]bool, len(requests))
+	unique := make([]string, 0, len(requests))
+	for _, r := range requests {
+		if !seen[r] {
+			seen[r] = true
+			unique = append(unique, r)
+		}
+	}
+	if len(unique) == 0 {
+		return map[string]bool{}, nil
+	}
+	if err := os.WriteFile(filepath.Join(work, "requests.txt"), []byte(strings.Join(unique, "\n")+"\n"), 0600); err != nil {
 		return nil, err
 	}
 	out, err := p.run(work, "classify=1")
@@ -143,12 +148,12 @@ func (p *earlierPins) classifyRequests(work string, requests []string) (map[stri
 	found := map[string]bool{}
 	for i, line := range strings.Split(strings.TrimRight(out, "\r\n"), "\n") {
 		v, name, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
-		if !ok || i >= len(requests) || name != requests[i] || (v != "0" && v != "1") {
+		if !ok || i >= len(unique) || name != unique[i] || (v != "0" && v != "1") {
 			return nil, fmt.Errorf("unreadable stock ownership result")
 		}
 		found[name] = v == "1"
 	}
-	if len(found) != len(requests) {
+	if len(found) != len(unique) {
 		return nil, fmt.Errorf("incomplete installed resource ownership check")
 	}
 	return found, nil
@@ -193,7 +198,10 @@ func (p *earlierPins) classifiedNames(id, build, work string, files []earlierPro
 		stem := name
 		engine := "mods/" + salt + "/" + name
 		switch {
-		case strings.HasPrefix(request, "generated/decls/") && kind != "sound" && kind != "renderprog":
+		case strings.HasPrefix(request, "generated/decls/") && (kind == "sound" || kind == "renderprog"):
+			ui.Warn("Keeping added global %s %s under native/%s.", kind, name, request)
+			continue
+		case strings.HasPrefix(request, "generated/decls/"):
 			expected = "generated/decls/" + kind + "/" + name + ".decl"
 			folder = earlierDecls[kind]
 			if folder == "" {
@@ -252,6 +260,25 @@ func (g earlierGlobalNames) at(name, kind string) (earlierGlobalName, string, bo
 	return f, suffix, ok
 }
 
+func (g earlierGlobalNames) singleMatch(name string) (earlierGlobalName, string, bool) {
+	n := strings.TrimPrefix(strings.ToLower(name), "native:")
+	if kinds := g.names[n]; len(kinds) == 1 {
+		for _, f := range kinds {
+			return f, "", true
+		}
+	}
+	switch ext := path.Ext(n); ext {
+	case ".tga", ".png", ".dds", ".jpg", ".jpeg", ".bimage":
+		base := strings.TrimSuffix(n, ext)
+		if kinds := g.names[base]; len(kinds) == 1 {
+			if f, ok := kinds["image"]; ok {
+				return f, ext, true
+			}
+		}
+	}
+	return earlierGlobalName{}, "", false
+}
+
 // Part of a declaration whose game type establishes the name's owner.
 func earlierReferenceKind(owner, key, container string) string {
 	switch strings.ToLower(key) {
@@ -269,12 +296,14 @@ func earlierReferenceKind(owner, key, container string) string {
 		}
 	case "inherit":
 		return owner
-	case "entitydef", "entitystatic", "entitypinata", "capdecl", "doordecl", "triggerdef":
+	case "entitydef", "entitystatic", "entitypinata", "capdecl", "doordecl", "triggerdef", "spawnentity", "spawnentitydef", "entitytospawn", "summonentitydef":
 		return "entitydef"
 	case "encountertospawn":
 		return "snapaiencounter"
-	case "previewimage", "material":
+	case "previewimage", "material", "decalmaterial", "materialname", "icon", "iconmaterial", "overlaymaterial", "crosshairmaterial", "beammaterial", "beam_material":
 		return "material"
+	case "skin", "skindecl":
+		return "skin"
 	case "rendermodelname":
 		return "md6def"
 	case "model":
@@ -283,16 +312,40 @@ func earlierReferenceKind(owner, key, container string) string {
 		}
 	case "rendermodeltouse":
 		return "model"
-	case "useablecomponentdecl", "inventoryitemdecl", "inventorydecl":
+	case "useablecomponentdecl", "inventoryitemdecl", "inventorydecl", "weapondecl", "weapon":
 		return "weapon"
+	case "damagedecl", "damage", "splashdamagedecl":
+		return "damage"
+	case "projectiledef", "projectiledecl", "projectile":
+		return "projectile"
+	case "soundshader", "sound", "soundevent", "startsound", "stopsound", "loopsound":
+		return "sound"
+	case "particledecl", "particle", "prt":
+		return "particle"
+	case "ribbondecl", "ribbon":
+		return "ribbon2"
+	case "impacteffect", "impacteffectdecl":
+		return "impacteffect"
+	case "behaviordecl", "aibehavior":
+		return "aibehavior"
+	case "fsmdecl", "fsm", "fsmmanager", "aifsmmanager":
+		return "aifsmmanager"
+	case "skeleton", "skeletondecl":
+		return "skeleton"
+	case "collisionmodel", "cm":
+		return "cm"
+	case "stageprogram", "ambientprogram", "renderprog", "program":
+		return "renderprog"
 	case "mesh":
 		if owner == "md6def" {
 			return "basemodel"
 		}
-	case "animwebdecl":
+	case "animwebdecl", "animweb", "animwebs":
 		return "animweb"
-	case "fxdecl":
+	case "fxdecl", "fx", "effectdecl":
 		return "fx"
+	case "albedomap", "emissivemap", "smoothnessmap", "normalmap", "maskmap", "specularmask", "heightmap", "detailmap", "glowmap", "glowmask", "flowmap", "noisemap", "ramptex", "cubemap", "lightfalloffimage", "layerblendmask", "eternalparticleemissivemap":
+		return "image"
 	case "transmap", "diffusemap", "bumpmap", "specularmap":
 		if owner == "material" {
 			return "image"
@@ -376,11 +429,22 @@ func (g earlierGlobalNames) decl(text, owner string) (string, error) {
 			out.WriteString(text[copied:start])
 			out.WriteString(f.reference + suffix)
 			copied = end
-		} else if kind == "" && g.names[strings.TrimPrefix(strings.ToLower(value), "native:")] != nil && (quoted || field != "") {
+		} else if kind == "" && (quoted || field != "") {
 			switch strings.ToLower(key) {
 			case "displayname", "name", "label", "description", "text":
 			default:
-				return "", fmt.Errorf("cannot establish the type of %s in %s", value, owner)
+				if f, suffix, ok := g.singleMatch(value); ok {
+					start, end := span[0], span[1]
+					if quoted {
+						start++
+						end--
+					}
+					out.WriteString(text[copied:start])
+					out.WriteString(f.reference + suffix)
+					copied = end
+				} else if g.names[strings.TrimPrefix(strings.ToLower(value), "native:")] != nil {
+					return "", fmt.Errorf("cannot establish the type of %s in %s", value, owner)
+				}
 			}
 		}
 		last, field = value, ""

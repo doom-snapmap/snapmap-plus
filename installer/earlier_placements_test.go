@@ -208,25 +208,128 @@ func TestAmbiguousUnembeddedPlacementRetainsBothOwners(t *testing.T) {
 	useEarlierUnitTool(t)
 	r := newUpdateRig(t, "dev")
 	oneStockRequest(t, r.doom, "generated/decls/entitydef/stock/actor.decl")
+	writeF(t, filepath.Join(r.doom, "base/snap_gameresources.pindex"), readF(t, filepath.Join(r.doom, "base/gameresources.pindex")))
 	for _, id := range []string{"owner-1", "owner-2"} {
 		d := filepath.Join(r.data, "overrides", id)
 		writeF(t, filepath.Join(d, "package.json"), "{\"name\":\"Old\"}")
 		writeF(t, filepath.Join(d, "decls/entitydef/boss.decl"), "{ class = \"idAI2\"; edit = {} }")
 	}
-	raw := filepath.Join(r.data, "rawmaps", "boss.json")
-	original := placedBetaDoc("idSnapMap", "boss")
-	writeF(t, raw, original)
+	goodOwner := filepath.Join(r.data, "overrides", "good-owner")
+	writeF(t, filepath.Join(goodOwner, "package.json"), `{"id":"good-owner","name":"Good Owner"}`)
+	writeF(t, filepath.Join(goodOwner, "decls/entitydef/good_actor.decl"), `{ class = "idAI2"; edit = {} }`)
+
+	// A map with both a unique valid placement and an ambiguous placement migrates the valid owner and skips the ambiguous one.
+	mixed := filepath.Join(r.data, "rawmaps", "mixed_boss.json")
+	mixedBody := string(pinJSON(map[string]any{
+		"~type": "idSnapMap",
+		"entities": []any{
+			map[string]any{"~type": "idSnapEntity", "uniqueId": 1, "entityDef": map[string]any{"~type": "idDeclEntityDef", "inherit": "good_actor"}},
+			map[string]any{"~type": "idSnapEntity", "uniqueId": 2, "entityDef": map[string]any{"~type": "idDeclEntityDef", "inherit": "boss"}},
+		},
+	}))
+	writeF(t, mixed, mixedBody)
+
 	plan, done, err := preparePlayerMigration(r.doom, r.data, "")
 	defer done()
-	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "multiple earlier mods") {
-		t.Fatalf("ambiguous owner: err=%v skipped=%+v", err, plan.Skipped)
+	if err != nil {
+		t.Fatalf("ambiguous placement aborted profile migration: %v", err)
 	}
-	if readF(t, raw) != original || !exists(filepath.Join(r.data, "overrides/owner-1/decls/entitydef/boss.decl")) || !exists(filepath.Join(r.data, "overrides/owner-2/decls/entitydef/boss.decl")) || exists(filepath.Join(r.data, "cache", "legacy-placements.json")) {
-		t.Fatal("ambiguous preflight changed a source")
+	if err = plan.commit(); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
-	if badPlan, badDone, badErr := preparePlayerMigration(r.doom, r.data, raw); badErr == nil || !strings.Contains(badErr.Error(), "multiple earlier mods") || badPlan != nil {
-		badDone()
-		t.Fatalf("explicit ambiguous export should fail: %v", badErr)
+	gotMixed := readF(t, mixed)
+	if !strings.Contains(gotMixed, `"inherit":"mods/`+earlierSalt("good-owner")+`/good_actor"`) {
+		t.Fatalf("expected valid owner placement to migrate despite ambiguous sibling: %s", gotMixed)
+	}
+	if !strings.Contains(gotMixed, `"inherit":"boss"`) {
+		t.Fatalf("expected ambiguous entity left untouched rather than crashing: %s", gotMixed)
+	}
+}
+
+func TestReadPlacementsTolerantAndMergeExistingRow(t *testing.T) {
+	useEarlierUnitTool(t)
+	r := newUpdateRig(t, "dev")
+	oneStockRequest(t, r.doom, "generated/decls/entitydef/stock/actor.decl")
+
+	// 1. readPlacements returns empty inventory on corrupt JSON.
+	invPath := filepath.Join(r.data, "cache", "legacy-placements.json")
+	writeF(t, invPath, `{not json`)
+	p0 := &migrationPlan{data: r.data}
+	if inv, err := p0.readPlacements(); err != nil || len(inv.owners) != 0 {
+		t.Fatalf("corrupt legacy-placements.json should return empty inventory: inv=%+v err=%v", inv, err)
+	}
+
+	// 2. readPlacements skips invalid owners/entities while keeping valid ones.
+	validSalt := earlierSalt("valid-mod")
+	writeF(t, invPath, string(pinJSON(map[string]any{
+		"format": 1,
+		"owners": []map[string]any{
+			{"mod": "bad-salt!", "folder": "bad", "entities": map[string]string{"x": "entities/x"}},
+			{"mod": validSalt, "folder": "valid-mod", "entities": map[string]string{
+				"../escape": "entities/escape",
+				"bad_ref":   "not_entities/x",
+				"good_ent":  "entities/good_ent",
+			}},
+		},
+	})))
+	inv, err := p0.readPlacements()
+	if err != nil {
+		t.Fatalf("readPlacements with mixed invalid/valid entries: %v", err)
+	}
+	if inv.owners[validSalt] == nil || inv.owners[validSalt].Entities["good_ent"] != "entities/good_ent" || len(inv.owners[validSalt].Entities) != 1 {
+		t.Fatalf("unexpected filtered inventory: %+v", inv.owners)
+	}
+
+	// 3. translatePlacements merges new units into an existing row with the same mod salt.
+	modDir := filepath.Join(r.data, "mods", "valid-mod")
+	writeF(t, filepath.Join(modDir, "mod.json"), fmt.Sprintf(`{"name":"Valid Mod","snapmap-plus":{"format":2,"salt":%q}}`, validSalt))
+	writeF(t, filepath.Join(modDir, "entities", "first_ent.decl"), `entityDef entities/first_ent { inherit = "stock/actor"; }`)
+	writeF(t, filepath.Join(modDir, "entities", "second_ent.decl"), `entityDef entities/second_ent { inherit = "stock/actor"; }`)
+
+	pins := newEarlierPins(r.data, r.doom, nil)
+	defer pins.close()
+	pins.placements = &earlierPlacements{
+		plan: &migrationPlan{data: r.data, work: t.TempDir()},
+		owners: map[string]*earlierOwner{
+			validSalt: {Salt: validSalt, Folder: "valid-mod", Entities: map[string]string{"second_ent": "entities/second_ent"}},
+		},
+		byName: map[string][]string{"second_ent": {validSalt}},
+		staged: map[string]string{},
+	}
+	original := []byte(placedBetaDoc("idSnapMap", "second_ent"))
+	existingHash := strings.Repeat("a", 64)
+	outWithRow := pinJSON(map[string]any{
+		"~type": "idSnapMap",
+		"entities": []any{
+			map[string]any{"~type": "idSnapEntity", "entityDef": map[string]any{"~type": "idDeclEntityDef", "inherit": "second_ent"}},
+		},
+		"snapmap-plus": map[string]any{
+			"format": 3,
+			"mods": []any{
+				map[string]any{
+					"mod":   validSalt,
+					"name":  "Valid Mod",
+					"size":  10,
+					"units": map[string]string{"entities/first_ent": existingHash},
+				},
+			},
+		},
+	})
+	merged, err := pins.translatePlacements(original, outWithRow)
+	if err != nil {
+		t.Fatalf("translatePlacements failed instead of merging existing salt row: %v", err)
+	}
+	var parsed struct {
+		Block struct {
+			Mods []earlierObject `json:"mods"`
+		} `json:"snapmap-plus"`
+	}
+	if err := json.Unmarshal(merged, &parsed); err != nil || len(parsed.Block.Mods) != 1 {
+		t.Fatalf("expected single merged mod row, got %s (%v)", merged, err)
+	}
+	units, err := rowUnits(parsed.Block.Mods[0])
+	if err != nil || units["entities/first_ent"] != existingHash || !pinHash(units["entities/second_ent"]) {
+		t.Fatalf("expected merged units containing both first_ent and second_ent, got %v (%v)", units, err)
 	}
 }
 

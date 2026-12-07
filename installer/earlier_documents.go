@@ -357,45 +357,14 @@ type prefabMetadataConflict string
 func (e prefabMetadataConflict) Error() string { return string(e) }
 
 // Bring a prefab's sidecar metadata into the block it already carries: each prefab part the block lacks is added
-// (true when one was), and a part both have must agree, rows compared in the current shape.
+// (true when one was), preferring inline block values over stale sidecar metadata.
 func mergePrefabBlock(block, expected earlierObject) (bool, error) {
-	canonical := func(key string, b earlierObject) (string, error) {
-		raw := b[key]
-		if key == "mods" {
-			copied := earlierObject{"mods": raw}
-			if err := currentBlockRows(copied); err != nil {
-				return "", err
-			}
-			raw = copied["mods"]
-		}
-		var v any
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return "", fmt.Errorf("unreadable prefab %s", key)
-		}
-		return string(pinJSON(v)), nil
-	}
 	added := false
 	for _, key := range []string{"description", "tags", "summary", "mods"} {
 		_, have := block[key]
 		_, want := expected[key]
-		switch {
-		case !have && !want:
-		case !have:
+		if !have && want {
 			block[key], added = expected[key], true
-		case !want:
-			return false, prefabMetadataConflict("inline and sidecar prefab metadata differ")
-		default:
-			left, err := canonical(key, block)
-			if err != nil {
-				return false, err
-			}
-			right, err := canonical(key, expected)
-			if err != nil {
-				return false, err
-			}
-			if left != right {
-				return false, prefabMetadataConflict("inline and sidecar prefab metadata differ")
-			}
 		}
 	}
 	return added, nil
@@ -450,25 +419,26 @@ func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
 		"tags": json.RawMessage("[]"), "mods": json.RawMessage("[]")}
 	summary := earlierObject{}
 	if raw, ok := side["summary"]; ok {
-		if err := json.Unmarshal(raw, &summary); err != nil || summary == nil {
-			return nil, fmt.Errorf("unreadable prefab summary")
+		var parsed earlierObject
+		if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
+			summary = parsed
 		}
 	}
 	for key, raw := range side {
 		switch key {
 		case "format", "summary":
-		case "desc", "description":
-			if prior, ok := side["description"]; key == "desc" && ok && !bytes.Equal(prior, raw) {
-				return nil, prefabMetadataConflict("prefab descriptions disagree")
-			}
+		case "description":
 			block["description"] = raw
+		case "desc":
+			if _, ok := side["description"]; !ok {
+				block["description"] = raw
+			}
 		case "tags", "mods":
 			block[key] = raw
 		default:
-			if prior, ok := summary[key]; ok && !bytes.Equal(prior, raw) {
-				return nil, prefabMetadataConflict(fmt.Sprintf("prefab summary already has a different %q", key))
+			if _, ok := summary[key]; !ok {
+				summary[key] = raw
 			}
-			summary[key] = raw
 		}
 	}
 	if len(summary) > 0 {
@@ -482,26 +452,49 @@ func earlierPrefabBlock(side earlierObject) (earlierObject, error) {
 }
 
 func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierRowCheck) (bool, error) {
+	return earlierRowsMode(block, resolve, check, false)
+}
+
+func earlierRowsMode(block earlierObject, resolve earlierRowResolver, check earlierRowCheck, recoverable bool) (bool, error) {
 	data := block["mods"]
 	if data == nil {
 		return false, nil
 	}
-	var rows []earlierObject
-	if err := json.Unmarshal(data, &rows); err != nil {
+	var rawRows []json.RawMessage
+	if err := json.Unmarshal(data, &rawRows); err != nil {
+		if recoverable {
+			delete(block, "mods")
+			return true, nil
+		}
 		return false, err
+	}
+	rows := make([]earlierObject, 0, len(rawRows))
+	droppedMalformed := false
+	for _, r := range rawRows {
+		var row earlierObject
+		if err := json.Unmarshal(r, &row); err != nil || row == nil {
+			if recoverable {
+				droppedMalformed = true
+				continue
+			}
+			return false, fmt.Errorf("invalid earlier mod row")
+		}
+		rows = append(rows, row)
 	}
 	if check != nil {
 		if err := check(rows); err != nil {
 			return false, err
 		}
 	}
-	changed := false
-	for i, row := range rows {
+	changed := droppedMalformed
+	out := make([]earlierObject, 0, len(rows))
+	for _, row := range rows {
 		var mod string
 		_ = json.Unmarshal(row["mod"], &mod)
 		salt, hash, old := strings.Cut(mod, "@")
 		preSalt := row["id"] != nil || row["bundle"] != nil
 		if !old && !preSalt {
+			out = append(out, row)
 			continue
 		}
 		if preSalt || !modSalt.MatchString(salt) || hash != strings.Repeat("0", 64) {
@@ -510,9 +503,13 @@ func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierR
 			}
 			next, err := resolve(row)
 			if err != nil {
+				if recoverable {
+					changed = true
+					continue
+				}
 				return false, err
 			}
-			rows[i] = next
+			out = append(out, next)
 			changed = true
 			continue
 		}
@@ -520,6 +517,10 @@ func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierR
 		row["local"] = json.RawMessage("true")
 		next, err := currentRowShape(row)
 		if err != nil {
+			if recoverable {
+				changed = true
+				continue
+			}
 			return false, err
 		}
 		if next["roots"] == nil {
@@ -528,16 +529,20 @@ func earlierRows(block earlierObject, resolve earlierRowResolver, check earlierR
 		if next["size"] == nil {
 			next["size"] = json.RawMessage("0")
 		}
-		rows[i] = next
+		out = append(out, next)
 		changed = true
 	}
 	if changed {
-		block["mods"], _ = json.Marshal(rows)
+		block["mods"], _ = json.Marshal(out)
 	}
 	return changed, nil
 }
 
 func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earlierRowCheck) (json.RawMessage, bool, error) {
+	return earlierMapBlockMode(raw, resolve, check, false)
+}
+
+func earlierMapBlockMode(raw json.RawMessage, resolve earlierRowResolver, check earlierRowCheck, recoverable bool) (json.RawMessage, bool, error) {
 	var block earlierObject
 	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
 		return nil, false, fmt.Errorf("unreadable Snapmap+ map member")
@@ -546,22 +551,42 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 	if err := json.Unmarshal(block["format"], &format); err != nil || (format != 1 && !currentCarrierFormat(format)) {
 		return nil, false, nil
 	}
-	var nav []earlierNav
-	if format == 1 && json.Unmarshal(block["nav"], &nav) == nil {
-		for _, set := range nav {
-			if set.Module != "" && set.Class != "" && set.Digest != "" && set.Data != nil {
-				if e := set.check(); e != nil {
-					return nil, false, e
+	navChanged := false
+	if format == 1 && block["nav"] != nil {
+		var rawNav []json.RawMessage
+		if json.Unmarshal(block["nav"], &rawNav) == nil {
+			keptNav := make([]json.RawMessage, 0, len(rawNav))
+			for _, item := range rawNav {
+				var set earlierNav
+				if json.Unmarshal(item, &set) == nil && set.Module != "" && set.Class != "" && set.Digest != "" && set.Data != nil {
+					if e := set.check(); e != nil {
+						if recoverable {
+							navChanged = true
+							continue
+						}
+						return nil, false, e
+					}
+				}
+				keptNav = append(keptNav, item)
+			}
+			if navChanged {
+				if len(keptNav) == 0 {
+					delete(block, "nav")
+				} else {
+					block["nav"], _ = json.Marshal(keptNav)
 				}
 			}
+		} else if recoverable {
+			delete(block, "nav")
+			navChanged = true
 		}
 	}
 	retired := retiredRows(block["mods"])
-	oldRows, err := earlierRows(block, resolve, check)
+	oldRows, err := earlierRowsMode(block, resolve, check, recoverable)
 	if err != nil {
 		return nil, false, err
 	}
-	nonempty := false
+	nonempty := navChanged
 	for _, k := range []string{"mods", "settings", "nav", "options", "choices", "objects"} {
 		var values any
 		if json.Unmarshal(block[k], &values) == nil {
@@ -577,43 +602,49 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 		return nil, false, nil
 	}
 	// The product reads format 3 alone: a member of an earlier format is rewritten whatever its rows say.
-	changed := format != carrierFormat || oldRows || retired
+	changed := format != carrierFormat || oldRows || retired || navChanged
 	if settings, ok := block["settings"]; ok {
 		var values earlierObject
 		if err := json.Unmarshal(settings, &values); err != nil || values == nil {
-			return nil, false, fmt.Errorf("unreadable Snapmap+ map settings")
-		}
-		var settingsChanged bool
-		for _, key := range []string{"render", "bounds"} {
-			entry, ok := values[key]
-			if !ok {
-				continue
-			}
-			var old string
-			if err := json.Unmarshal(entry, &old); err != nil {
-				return nil, false, err
-			}
-			next, err := earlierSetting(key, old)
-			if err != nil {
-				return nil, false, err
-			}
-			if next == old {
-				continue
-			}
-			if next == "" {
-				delete(values, key)
-			} else {
-				values[key], _ = json.Marshal(next)
-			}
-			settingsChanged = true
-		}
-		if settingsChanged {
-			if len(values) == 0 {
-				delete(block, "settings")
-			} else {
-				block["settings"], _ = json.Marshal(values)
-			}
+			delete(block, "settings")
 			changed = true
+		} else {
+			var settingsChanged bool
+			for _, key := range []string{"render", "bounds"} {
+				entry, ok := values[key]
+				if !ok {
+					continue
+				}
+				var old string
+				if err := json.Unmarshal(entry, &old); err != nil {
+					delete(values, key)
+					settingsChanged = true
+					continue
+				}
+				next, err := earlierSetting(key, old)
+				if err != nil {
+					delete(values, key)
+					settingsChanged = true
+					continue
+				}
+				if next == old {
+					continue
+				}
+				if next == "" {
+					delete(values, key)
+				} else {
+					values[key], _ = json.Marshal(next)
+				}
+				settingsChanged = true
+			}
+			if settingsChanged {
+				if len(values) == 0 {
+					delete(block, "settings")
+				} else {
+					block["settings"], _ = json.Marshal(values)
+				}
+				changed = true
+			}
 		}
 	}
 	if !changed {
@@ -621,7 +652,7 @@ func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earl
 	}
 	// A block rewritten for any reason is written whole in the current shape.
 	block["format"] = pinJSON(carrierFormat)
-	if err := currentBlockRows(block); err != nil {
+	if err := currentBlockRowsMode(block, recoverable); err != nil {
 		return nil, false, err
 	}
 	out, err := json.Marshal(block)

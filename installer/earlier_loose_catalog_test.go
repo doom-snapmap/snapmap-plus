@@ -45,13 +45,13 @@ func TestEarlierLooseCatalogResolvesPhysicalShadowPaths(t *testing.T) {
 func TestEarlierLooseCatalogDefersUnavailableOrRejectsBrokenIndexes(t *testing.T) {
 	doom := t.TempDir()
 	font := testResource{kind: "font", name: "courier", alias: "fonts/courier/64_df.dat", size: 100, stored: 45}
-	for _, rows := range [][]testResource{nil, {font}} {
-		if rows != nil {
-			writeResourceIndex(t, doom, rows...)
-		}
-		if got, err := earlierLooseCatalog(doom, []string{font.alias, "notes.txt"}); err != nil || len(got) != 0 {
-			t.Fatalf("incomplete game became authoritative: %v, %v", got, err)
-		}
+	if got, err := earlierLooseCatalog(doom, []string{font.alias, "notes.txt"}); err != nil || len(got) != 0 {
+		t.Fatalf("empty game returned matches: %v, %v", got, err)
+	}
+	writeResourceIndex(t, doom, font)
+	wantPartial := map[string][]string{font.alias: {font.alias}}
+	if got, err := earlierLooseCatalog(doom, []string{font.alias, "notes.txt"}); err != nil || !reflect.DeepEqual(got, wantPartial) {
+		t.Fatalf("partial index matches = %v, err = %v; want %v", got, err, wantPartial)
 	}
 	writeF(t, filepath.Join(doom, "base", "snap_gameresources.pindex"), "damaged")
 	if got, err := earlierLooseCatalog(doom, []string{font.alias}); err == nil || len(got) != 0 {

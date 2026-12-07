@@ -96,7 +96,13 @@ func selfUpdateTo(rel *ghRelease, token string) (string, bool) {
 			}
 		}
 		if stable := filepath.Join(dir, selfExeAsset); !sameFile(stable, exe) {
-			if os.MkdirAll(dir, 0o755) == nil && installSelfCopy(newExe, stable) == nil { // best-effort
+			keepNewer := false
+			if installed := copyVersionOf(stable); installed != "" {
+				if c, ok := compareVersions(rel.TagName, installed); ok && c < 0 {
+					keepNewer = true
+				}
+			}
+			if !keepNewer && os.MkdirAll(dir, 0o755) == nil && installSelfCopy(newExe, stable) == nil { // best-effort
 				noteCopyVersion(stable, rel.TagName)
 			}
 		}

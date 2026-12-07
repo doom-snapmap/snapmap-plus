@@ -241,16 +241,21 @@ func TestEarlierDocumentKeepsConflictsAndUnsupportedPins(t *testing.T) {
 	body := `{"~type":"idSnapEntityPrefab","snapmapPlus":{"format":1,"description":"edited inline","tags":[],"mods":[]}}`
 	writeF(t, p, body)
 	writeF(t, side, `{"desc":"edited separately"}`)
-	if err := convertEarlierData("", data); err != nil || readF(t, p) != body || !exists(side) {
-		t.Errorf("conflict: %v", err)
+	if err := convertEarlierData("", data); err != nil || exists(side) {
+		t.Errorf("inline prefab should win and retire stale sidecar: %v", err)
 	}
-	raw := filepath.Join(data, "rawmap.json")
+	migrated := readF(t, p)
+	if !strings.Contains(migrated, `"snapmap-plus"`) || !strings.Contains(migrated, `"description":"edited inline"`) || strings.Contains(migrated, "edited separately") {
+		t.Errorf("expected inline description to win over stale sidecar: %s", migrated)
+	}
+	rawData := t.TempDir()
+	raw := filepath.Join(rawData, "rawmap.json")
 	pinned := `{"snapmap-plus":{"format":1,"mods":[{"mod":"a1234567@` + strings.Repeat("f", 64) + `","size":1}]}}`
 	writeF(t, raw, pinned)
-	if err := convertWithConsent(data, raw, true); err == nil || readF(t, raw) != pinned {
+	if err := convertWithConsent(rawData, raw, true); err == nil || readF(t, raw) != pinned {
 		t.Errorf("missing pin: %v", err)
 	}
-	_, err := os.Stat(filepath.Join(data, "backups"))
+	_, err := os.Stat(filepath.Join(rawData, "backups"))
 	if !os.IsNotExist(err) {
 		t.Fatalf("unexpected backup for a refused change: %v", err)
 	}
@@ -387,5 +392,108 @@ func TestEarlierResolvedMapNamespaces(t *testing.T) {
 	out, changed, err := convertEarlierJSONWithRows(src, nil, resolve)
 	if err != nil || !changed || !bytes.Contains(out, []byte(`"mods/a1234567/npc"`)) || !bytes.Contains(out, []byte(`"maps/modules/mods/a1234567/room"`)) || !bytes.Contains(out, []byte(`"myothermods/alex.old/leave"`)) {
 		t.Fatalf("map namespace %s: %v", out, err)
+	}
+}
+
+func TestEarlierPrefabMetadataPrefersInlineAndDescription(t *testing.T) {
+	side := earlierObject{
+		"description": pinJSON("canonical description"),
+		"desc":        pinJSON("older desc"),
+		"summary":     pinJSON(map[string]any{"author": "canonical"}),
+		"author":      pinJSON("older"),
+		"extra":       pinJSON(42),
+		"tags":        pinJSON([]string{"side-tag"}),
+	}
+	block, err := earlierPrefabBlock(side)
+	if err != nil {
+		t.Fatalf("earlierPrefabBlock: %v", err)
+	}
+	if pinString(block, "description") != "canonical description" {
+		t.Fatalf("expected description to win over desc, got %s", block["description"])
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(block["summary"], &summary); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary["author"] != "canonical" || summary["extra"] != float64(42) {
+		t.Fatalf("unexpected merged summary: %+v", summary)
+	}
+	inline := earlierObject{
+		"description": pinJSON("inline wins"),
+		"mods":        json.RawMessage("[]"),
+	}
+	added, err := mergePrefabBlock(inline, block)
+	if err != nil || !added {
+		t.Fatalf("mergePrefabBlock: added=%v err=%v", added, err)
+	}
+	if pinString(inline, "description") != "inline wins" || string(inline["tags"]) != `["side-tag"]` {
+		t.Fatalf("unexpected merged inline block: %s", pinJSON(inline))
+	}
+}
+
+func TestTolerantSettingsAllocCountAndRowUnits(t *testing.T) {
+	variable := func(name, value string) map[string]any {
+		return map[string]any{"info": map[string]any{"name": name, "~type": "snapVarInfo_t"}, "initialValue": value, "~type": "snapVarString_t"}
+	}
+	// Duplicate smp.bounds.v1 (last-wins), out-of-range smp.render.v1 (dropped), and short allocCount (left untouched).
+	vars := map[string]any{
+		"allocCount": []int{1, 2},
+		"string": []any{
+			variable("smp.bounds.v1", "1;10000"),
+			variable("smp.bounds.v1", "1;32672"),
+			variable("smp.render.v1", "4;224"),
+		},
+	}
+	b, _ := json.Marshal(map[string]any{"~type": "idSnapMap", "entities": []any{}, "variables": vars})
+	out, changed, err := convertEarlierJSON(b, nil)
+	if err != nil || !changed {
+		t.Fatalf("convertEarlierJSON: changed=%v err=%v", changed, err)
+	}
+	if !bytes.Contains(out, []byte(`"bounds":"1;32671"`)) || bytes.Contains(out, []byte(`"render"`)) {
+		t.Fatalf("expected last-wins bounds and dropped out-of-range render: %s", out)
+	}
+	if !bytes.Contains(out, []byte(`"allocCount":[1,2]`)) {
+		t.Fatalf("expected short allocCount left untouched: %s", out)
+	}
+	for _, raw := range []string{" null ", " [] "} {
+		units, err := rowUnits(earlierObject{"units": json.RawMessage(raw)})
+		if err != nil || len(units) != 0 {
+			t.Fatalf("rowUnits(%q) = (%v, %v), want empty map", raw, units, err)
+		}
+	}
+}
+
+func TestKeepMissingPinsAccumulatesSkippedMods(t *testing.T) {
+	plan := &migrationPlan{needed: map[string]bool{}}
+	first := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.b", build: strings.Repeat("1", 64)}}}
+	second := &missingEarlierPins{items: []missingEarlierPin{{mod: "mod.a", build: strings.Repeat("2", 64)}, {mod: "mod.b", build: strings.Repeat("1", 64)}}}
+	if !plan.keepMissingPins("a.json", first) || !plan.keepMissingPins("b.json", second) {
+		t.Fatal("keepMissingPins declined missingEarlierPins")
+	}
+	if len(plan.skippedMods) != 2 || plan.skippedMods[0] != "mod.a" || plan.skippedMods[1] != "mod.b" {
+		t.Fatalf("expected deduplicated accumulated skippedMods [mod.a mod.b], got %v", plan.skippedMods)
+	}
+}
+
+func TestEarlierWrappedFilesSkipsBrokenComponent(t *testing.T) {
+	src := t.TempDir()
+	doom := t.TempDir()
+	oneStockRequest(t, doom, "generated/decls/entitydef/stock/actor.decl")
+	writeF(t, filepath.Join(src, "broken", "package.json"), `{corrupt`)
+	writeF(t, filepath.Join(src, "good", "package.json"), `{"schema":"snapmap-plus.override-package.v1"}`)
+	paths := []string{
+		"broken/assets/decls/entitydef/bad.decl",
+		"good/assets/decls/entitydef/custom.decl",
+	}
+	components := map[string]bool{"broken": true, "good": true}
+	targets, err := earlierWrappedFiles(src, paths, components, &earlierResourceRoot{doom: doom})
+	if err != nil {
+		t.Fatalf("earlierWrappedFiles aborted on broken component: %v", err)
+	}
+	if targets["good/assets/decls/entitydef/custom.decl"] != "generated/decls/entitydef/custom.decl" {
+		t.Fatalf("expected good component translated, got %v", targets)
+	}
+	if targets["broken/assets/decls/entitydef/bad.decl"] != "" {
+		t.Fatalf("expected broken component skipped, got %v", targets)
 	}
 }

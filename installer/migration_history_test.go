@@ -283,3 +283,89 @@ func TestHistoryNativeCopyChecksBothDestinationsAndSlot(t *testing.T) {
 	writeF(t, output, "changed")
 	assertKnown(slot, false)
 }
+
+func TestRetireRecoveryKeepsArchiveWhenSkippedNonEmpty(t *testing.T) {
+	useEarlierUnitTool(t)
+	data := t.TempDir()
+	snap, _ := frozenTiny(t, data)
+	_ = snap
+	canon := strings.ReplaceAll(readF(t, "testdata/earlier-tiny/bundle.canonical.json"), "alex.tiny", "alex.peer")
+	peerHash := fmt.Sprintf("%x", sha256.Sum256([]byte(canon)))
+	peer := tinyPin("mods/alex.peer/b")
+	peer["id"], peer["bundle"] = pinJSON("alex.peer"), pinJSON(peerHash)
+	mapFile := filepath.Join(data, "prefabs", "mixed.json")
+	first := string(pinJSON(map[string]any{"~type": "idSnapEntityPrefab", "snapmapPlus": map[string]any{"mods": []earlierObject{tinyPin("mods/alex.tiny/a"), peer}}}))
+	writeF(t, mapFile, first)
+	if err := convertEarlierData("", data); err != nil {
+		t.Fatal(err)
+	}
+	retryDir := filepath.Join(data, "cache", "migration-units")
+	entries, err := os.ReadDir(retryDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 recovery zip, got %v, %v", entries, err)
+	}
+	orphan := t.TempDir()
+	recZip := filepath.Join(orphan, "cache", "migration-units", entries[0].Name())
+	writeF(t, recZip, readF(t, filepath.Join(retryDir, entries[0].Name())))
+
+	p := &migrationPlan{
+		Roots:        []string{orphan},
+		data:         orphan,
+		work:         t.TempDir(),
+		destinations: map[string]int{},
+		Skipped:      []migrationSkip{{Name: "broken.json", Path: "broken.json", Reason: "read error"}},
+	}
+	p.pins = newEarlierPins(orphan, "", nil)
+	defer p.pins.close()
+	if err := p.retireRecovery(); err != nil {
+		t.Fatalf("retireRecovery: %v", err)
+	}
+	if len(p.Changes) != 0 {
+		t.Fatalf("retireRecovery scheduled deletion despite Skipped items: %+v", p.Changes)
+	}
+}
+
+func TestHistoryCacheMissesAndCompanionSkipsUnreadable(t *testing.T) {
+	useEarlierUnitTool(t)
+	data := t.TempDir()
+	_, _ = frozenTiny(t, data)
+	p := &migrationPlan{Roots: []string{data}, data: data, work: t.TempDir(), destinations: map[string]int{}}
+	pins := tinyResolver(t, data, nil)
+	defer pins.close()
+	p.pins = pins
+
+	// Corrupt retry zip in cache/migration-units -> restoreRetry returns cache miss (nil, nil).
+	row := tinyPin("mods/alex.tiny/a")
+	badZipBody := "not a zip"
+	badHash := sha256Hex([]byte(badZipBody))
+	writeF(t, filepath.Join(data, "cache", "migration-units", retryKey(row)+"-"+badHash+".zip"), badZipBody)
+	var added earlierGlobalNames
+	if got, err := pins.restoreRetry(row, &added); err != nil || got != nil {
+		t.Fatalf("corrupt retry zip returned (%v, %v), want (nil, nil)", got, err)
+	}
+
+	// Unreadable knownNativeCopy record -> cache miss (false, nil).
+	slot := filepath.Join(t.TempDir(), "slotA", "map.decl")
+	sourceHash := strings.Repeat("b", 64)
+	recPath, err := p.nativeCopyRecord(slot, sourceHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdirAll(t, recPath)
+	if known, err := p.knownNativeCopy(slot, sourceHash); err != nil || known {
+		t.Fatalf("unreadable native copy record returned (%v, %v), want (false, nil)", known, err)
+	}
+
+	// companion() skips past an unreadable directory at companionPath(dst, 0) and writes (updated 1).zip.
+	resolved, err := pins.row(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(data, "rawmaps", "demo.json")
+	mkdirAll(t, companionPath(dst, 0))
+	body := pinJSON(map[string]any{"~type": "idSnapMap", "snapmap-plus": map[string]any{"format": 3, "mods": []earlierObject{resolved}}})
+	gotZip, err := p.companion(dst, body, "Maps")
+	if err != nil || gotZip != companionPath(dst, 1) {
+		t.Fatalf("companion = (%q, %v), want %q", gotZip, err, companionPath(dst, 1))
+	}
+}

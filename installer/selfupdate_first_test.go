@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -100,6 +102,7 @@ func TestSelfUpdateFirstStaysPut(t *testing.T) {
 	check("help", []string{"--help"})
 	check("set-token", []string{"set-token", "x"})
 	check("uninstall", []string{"uninstall"})
+	check("status", []string{"status"})
 	check("offline install", []string{"install", "--local", r.tmp})
 	check("--no-self", []string{"update", "--no-self"})
 	t.Setenv(relaunchEnv, "1")
@@ -123,5 +126,57 @@ func TestSelfUpdateFirstWarnsWhenOffline(t *testing.T) {
 	})
 	if rec.calls != 0 || !strings.Contains(out, "couldn't check for a newer snapmap-plus.exe") {
 		t.Fatalf("calls=%d output:\n%s", rec.calls, out)
+	}
+}
+
+func TestSelfUpdateFirstPreservesPlainOnRelaunchFailure(t *testing.T) {
+	newUpdateRig(t, "v1.0.0-beta.1")
+	m := newMockGitHub(t)
+	m.publish(goodRelease(t, "v1.0.0-beta.2", true))
+	savedRelaunch := relaunchSelf
+	relaunchSelf = func(string, []string) (int, error) { return 1, errors.New("launch failed") }
+	t.Cleanup(func() { relaunchSelf = savedRelaunch })
+
+	savedPlain := ui.plain
+	t.Cleanup(func() { ui.setPlain(savedPlain) })
+	ui.setPlain(true)
+	captureStdout(t, func() {
+		captureStderr(t, func() {
+			relaunched, _, _ := selfUpdateFirst([]string{"--plain", "update"})
+			if relaunched {
+				t.Fatal("reported relaunched despite error")
+			}
+		})
+	})
+	if !ui.plain {
+		t.Fatal("relaunch failure reset --plain output mode")
+	}
+}
+
+func TestSelfUpdateToKeepsNewerStableCopy(t *testing.T) {
+	r := newUpdateRig(t, "v1.0.0-beta.1")
+	m := newMockGitHub(t)
+	relSpec := goodRelease(t, "v1.0.0-beta.2", true)
+	m.publish(relSpec)
+
+	stable := filepath.Join(r.data, selfExeAsset)
+	newerBytes := installerBytes("v1.0.0-beta.5")
+	srcNewer := filepath.Join(r.tmp, "newer.exe")
+	writeF(t, srcNewer, string(newerBytes))
+	if err := installSelfCopy(srcNewer, stable); err != nil {
+		t.Fatal(err)
+	}
+	noteCopyVersion(stable, "v1.0.0-beta.5")
+
+	rel := m.json(relSpec)
+	_, updated := selfUpdateTo(&rel, "")
+	if !updated {
+		t.Fatal("expected running exe to self-update to beta.2")
+	}
+	if readF(t, r.exe) != string(installerBytes("v1.0.0-beta.2")) {
+		t.Fatal("running exe was not updated")
+	}
+	if readF(t, stable) != string(newerBytes) || copyVersionOf(stable) != "v1.0.0-beta.5" {
+		t.Fatal("selfUpdateTo overwrote newer stable copy in LOCALAPPDATA")
 	}
 }

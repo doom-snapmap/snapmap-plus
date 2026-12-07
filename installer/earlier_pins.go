@@ -51,6 +51,7 @@ type earlierPins struct {
 	archive                *zip.Reader
 	entries                map[string]*zip.File
 	carried                map[string]*earlierBundle
+	badCarried             map[string]bool
 	candidates             map[string][]*earlierBundle
 	candidatesByID         map[string][]*earlierBundle
 	consumed               map[string]bool
@@ -58,15 +59,16 @@ type earlierPins struct {
 	observed               map[string]bool
 	indexed                bool
 	partialRecovery        bool
+	usedDiskFallback       bool
 	scanErr                error
 }
 
 func newEarlierPins(data, doom string, z *zip.Reader) *earlierPins {
 	return &earlierPins{
 		data: data, output: data, doom: doom, archive: z,
-		entries: map[string]*zip.File{}, carried: map[string]*earlierBundle{}, candidates: map[string][]*earlierBundle{},
-		candidatesByID: map[string][]*earlierBundle{},
-		consumed:       map[string]bool{}, content: map[string]string{}, observed: map[string]bool{}, blobs: map[string][]earlierBlobSource{},
+		entries: map[string]*zip.File{}, carried: map[string]*earlierBundle{}, badCarried: map[string]bool{},
+		candidates: map[string][]*earlierBundle{}, candidatesByID: map[string][]*earlierBundle{},
+		consumed: map[string]bool{}, content: map[string]string{}, observed: map[string]bool{}, blobs: map[string][]earlierBlobSource{},
 	}
 }
 func (p *earlierPins) close() {
@@ -279,15 +281,15 @@ func (p *earlierPins) find() error {
 		folders := map[string]bool{}
 		for _, f := range p.archive.File {
 			name := strings.ToLower(f.Name)
-			if f.FileInfo().IsDir() {
+			if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
 				continue
 			}
 			if p.entries[name] != nil {
-				return fmt.Errorf("duplicate ZIP entry %s", f.Name)
+				continue
 			}
 			p.entries[name] = f
-			if strings.HasPrefix(name, "mods/") && (!pinRelative(name) || !f.Mode().IsRegular()) {
-				return fmt.Errorf("invalid mod ZIP entry %s", name)
+			if strings.HasPrefix(name, "mods/") && !pinRelative(name) {
+				continue
 			}
 			if strings.HasPrefix(name, "mods/") && (path.Base(name) == "bundle.canonical.json" || path.Base(name) == "mod.json" ||
 				(path.Base(name) == "bundle.json" && strings.Count(name, "/") == 2)) {
@@ -297,7 +299,8 @@ func (p *earlierPins) find() error {
 		for folder := range folders {
 			b, err := p.inspect(folder, true)
 			if err != nil {
-				return fmt.Errorf("%s: %w", folder, err)
+				p.badCarried[folder] = true
+				continue
 			}
 			add(b)
 		}
@@ -310,12 +313,15 @@ func (p *earlierPins) find() error {
 		if !plainPath(root) {
 			continue
 		}
-		err := filepath.WalkDir(root, func(dir string, e fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(root, func(dir string, e fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			if err != nil {
-				return err
+				if dir != root && e != nil && e.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			if !e.IsDir() {
 				return nil
@@ -341,9 +347,6 @@ func (p *earlierPins) find() error {
 			}
 			return filepath.SkipDir
 		})
-		if err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -411,9 +414,27 @@ func (p *earlierPins) extract(b *earlierBundle, f earlierBlob, dst string) error
 	}
 	return fmt.Errorf("%s: %w", f.Path, first)
 }
-func (p *earlierPins) inUnconsumedCarried(name string) bool {
+func (p *earlierPins) markCarriedObserved(b *earlierBundle) {
+	p.consumed[b.folder] = true
+	expectedPaths := []string{"bundle.canonical.json", "bundle.json"}
+	if b.originalFile != "" {
+		expectedPaths = append(expectedPaths, b.originalFile)
+	}
+	if b.inline {
+		expectedPaths = []string{"mod.json", ".build/manifest.json"}
+	}
+	for _, f := range b.files {
+		if f.Stock == nil {
+			expectedPaths = append(expectedPaths, f.Path)
+		}
+	}
+	for _, rel := range expectedPaths {
+		p.observed[strings.ToLower(b.folder+"/"+rel)] = true
+	}
+}
+func (p *earlierPins) inConsumedCarried(name string) bool {
 	for folder := range p.carried {
-		if !p.consumed[folder] && strings.HasPrefix(name, folder+"/") {
+		if p.consumed[folder] && strings.HasPrefix(name, folder+"/") {
 			return true
 		}
 	}
@@ -423,42 +444,33 @@ func (p *earlierPins) addToArchive(out *zip.Writer, existing map[string]bool) er
 	if err := p.index(); err != nil {
 		return err
 	}
-	if !p.partialRecovery {
-		for folder := range p.carried {
-			if !p.consumed[folder] {
-				return fmt.Errorf("archive carries an unused mod build in %s", folder)
+	if !p.partialRecovery && !p.usedDiskFallback {
+		for name := range p.entries {
+			if (strings.HasPrefix(name, "mods/") || path.Base(name) == "bundle.canonical.json") && !p.observed[name] {
+				if p.inConsumedCarried(name) {
+					return fmt.Errorf("unconverted mod file in archive: %s", name)
+				}
 			}
 		}
 	}
-	for name := range p.entries {
-		if (strings.HasPrefix(name, "mods/") || path.Base(name) == "bundle.canonical.json") && !p.observed[name] {
-			if p.partialRecovery && p.inUnconsumedCarried(name) {
-				continue
+	if f := p.entries["export.json"]; f != nil && !p.partialRecovery && !p.usedDiskFallback && len(p.badCarried) == 0 {
+		if raw, err := earlierEntry(f); err == nil {
+			var index struct {
+				Bundles []struct {
+					Folder, Bundle, ID, Version string
+					Build                       int64
+				}
 			}
-			return fmt.Errorf("unconverted mod file in archive: %s", name)
-		}
-	}
-	if f := p.entries["export.json"]; f != nil {
-		raw, err := earlierEntry(f)
-		if err != nil {
-			return err
-		}
-		var index struct {
-			Bundles []struct {
-				Folder, Bundle, ID, Version string
-				Build                       int64
-			}
-		}
-		if err = json.Unmarshal(raw, &index); err != nil {
-			return err
-		}
-		for _, item := range index.Bundles {
-			b := p.carried[strings.ToLower(item.Folder)]
-			if b == nil || b.hash != item.Bundle || b.id != item.ID || b.version != item.Version || b.build != item.Build {
-				return fmt.Errorf("export index names unresolved build %s of %s", item.Bundle, item.ID)
-			}
-			if !p.consumed[b.folder] && !p.partialRecovery {
-				return fmt.Errorf("export index names unresolved build %s of %s", item.Bundle, item.ID)
+			if json.Unmarshal(raw, &index) == nil {
+				for _, item := range index.Bundles {
+					b := p.carried[strings.ToLower(item.Folder)]
+					if b == nil || !p.consumed[b.folder] {
+						continue
+					}
+					if b.hash != item.Bundle || b.id != item.ID || b.version != item.Version || b.build != item.Build {
+						return fmt.Errorf("export index names unresolved build %s of %s", item.Bundle, item.ID)
+					}
+				}
 			}
 		}
 	}
@@ -470,11 +482,9 @@ func (p *earlierPins) addToArchive(out *zip.Writer, existing map[string]bool) er
 	for _, name := range names {
 		file := p.content[name]
 		hash := strings.TrimSuffix(path.Base(name), ".json")
-		if p.entries[name] != nil && !existing[name] {
-			return fmt.Errorf("unexpected spelling or duplicate archive entry %s", name)
-		}
-		if existing[name] {
-			f := p.entries[name]
+		low := strings.ToLower(name)
+		if existing[low] || existing[name] {
+			f := p.entries[low]
 			if f == nil {
 				return fmt.Errorf("missing existing %s", name)
 			}

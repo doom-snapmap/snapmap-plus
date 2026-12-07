@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
-const maxConfigBytes = 64 * 1024
+const maxConfigBytes = 1 << 20
 
 // Match the runtime by rejecting lone UTF-16 surrogates before encoding/json replaces them.
 // The caller has already validated the JSON escape syntax.
@@ -103,20 +104,57 @@ func configMembers(data []byte) ([]configMember, error) {
 	return members, nil
 }
 
+func lenientKeepLoose(data []byte, hasLoose bool) (bool, bool) {
+	var doc struct {
+		Settings map[string]any `json:"settings"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil || doc.Settings == nil {
+		return hasLoose, false
+	}
+	if !hasLoose {
+		return false, true
+	}
+	raw, present := doc.Settings["overrides.user_enabled"]
+	if !present {
+		return false, true
+	}
+	switch v := raw.(type) {
+	case bool:
+		return !v, true
+	case float64:
+		return v != 1, true
+	case string:
+		s := strings.TrimSpace(v)
+		return s != "true" && s != "1", true
+	default:
+		return true, true
+	}
+}
+
 // The flag tells the installer to leave loose overrides in place.
 func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose bool, err error) {
 	data := bytes.TrimPrefix(input, []byte{0xef, 0xbb, 0xbf})
-	if len(input) > maxConfigBytes || !utf8.Valid(data) || !json.Valid(data) || !configSurrogatesValid(data) {
+	fallback := func(strictErr error) ([]byte, bool, error) {
+		if kl, ok := lenientKeepLoose(data, hasLoose); ok {
+			ui.Warn("Kept config.json untouched (%v); read overrides.user_enabled leniently.", strictErr)
+			return input, kl, nil
+		}
+		return input, hasLoose, strictErr
+	}
+	if len(input) > maxConfigBytes {
 		return input, hasLoose, fmt.Errorf("config.json could not be read as a supported preferences file")
+	}
+	if !utf8.Valid(data) || !json.Valid(data) || !configSurrogatesValid(data) {
+		return fallback(fmt.Errorf("config.json could not be read as a supported preferences file"))
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := checkConfigValue(decoder, 0); err != nil {
-		return input, hasLoose, err
+		return fallback(err)
 	}
 	root, err := configMembers(data)
 	if err != nil {
-		return input, hasLoose, err
+		return fallback(err)
 	}
 	supported := false
 	var prefs configMember
@@ -134,7 +172,7 @@ func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose 
 	settings := data[prefs.value:prefs.end]
 	fields, err := configMembers(settings)
 	if err != nil {
-		return input, hasLoose, err
+		return fallback(err)
 	}
 
 	var clean bytes.Buffer
@@ -146,7 +184,7 @@ func migratePlayerConfig(input []byte, hasLoose bool) (output []byte, keepLoose 
 		case "packages.embed_in_saved_maps", "mods.upload_confirmed":
 			continue
 		case "overrides.user_enabled":
-			value := string(settings[f.value:f.end])
+			value := strings.Trim(strings.TrimSpace(string(settings[f.value:f.end])), `"`)
 			keepLoose = hasLoose && value != "true" && value != "1"
 			if !keepLoose {
 				continue

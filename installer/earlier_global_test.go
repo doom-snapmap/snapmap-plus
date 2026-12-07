@@ -155,8 +155,8 @@ func TestEarlierAddedSkinnedMesh(t *testing.T) {
 	if add.engine != "md6/mods/"+earlierSalt(id)+"/old/port.md6mesh" {
 		t.Fatal(add)
 	}
-	if _, err := discovered.decl(`{ unknown = "`+name+`"; }`, "entitydef"); err == nil {
-		t.Fatal("an untyped field cannot establish which mesh to rename")
+	if got, err := discovered.decl(`{ unknown = "`+name+`"; }`, "entitydef"); err != nil || !strings.Contains(got, ref) {
+		t.Fatalf("unambiguous single-kind match did not resolve: got=%q err=%v", got, err)
 	}
 	f := earlierProvided{Request: strings.ToUpper(req)}
 	f.Provides.Type, f.Provides.Name = "baseModel", "md6/different.md6mesh"
@@ -229,5 +229,82 @@ func TestPrunedAuthorStock(t *testing.T) {
 	recovered, err = pins.prunedAuthorFiles(source, work, &b, missing)
 	if err != nil || len(recovered) != 0 {
 		t.Fatal("replaced a subsequent edit", err)
+	}
+}
+
+func TestEarlierGlobalResilience(t *testing.T) {
+	// 1. opaqueFile enforces token boundaries (no false positive on substring inside longer path).
+	var names earlierGlobalNames
+	if err := names.add(earlierGlobalName{kind: "material", name: "shared/icon", file: "materials/shared/icon.decl", reference: "materials/shared/icon"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := names.opaqueFile([]byte("\x00models/shared/icon/mesh\x00")); err != nil {
+		t.Fatalf("false positive on substring in opaqueFile: %v", err)
+	}
+	if err := names.opaqueFile([]byte("\x00shared/icon\x00")); err == nil {
+		t.Fatal("missed exact token in opaqueFile")
+	}
+
+	// 2. Expanded earlierReferenceKind covers common DOOM decl fields.
+	for _, tc := range []struct{ owner, key, want string }{
+		{"material", "albedoMap", "image"},
+		{"material", "emissiveMap", "image"},
+		{"material", "smoothnessMap", "image"},
+		{"material", "normalMap", "image"},
+		{"material", "maskMap", "image"},
+		{"entitydef", "decalMaterial", "material"},
+		{"entitydef", "skin", "skin"},
+		{"entitydef", "weaponDecl", "weapon"},
+		{"entitydef", "damageDecl", "damage"},
+		{"entitydef", "projectileDef", "projectile"},
+		{"entitydef", "soundShader", "sound"},
+		{"fx", "particleDecl", "particle"},
+		{"fx", "ribbonDecl", "ribbon2"},
+		{"entitydef", "impactEffect", "impacteffect"},
+		{"entitydef", "spawnEntity", "entitydef"},
+		{"entitydef", "behaviorDecl", "aibehavior"},
+		{"entitydef", "fsmDecl", "aifsmmanager"},
+		{"md6def", "skeleton", "skeleton"},
+		{"entitydef", "collisionModel", "cm"},
+		{"snapeditorentitydef", "icon", "material"},
+		{"material", "stageProgram", "renderprog"},
+		{"material", "ambientProgram", "renderprog"},
+		{"entitydef", "animWeb", "animweb"},
+		{"entitydef", "animWebs", "animweb"},
+	} {
+		if got := earlierReferenceKind(tc.owner, tc.key, ""); got != tc.want {
+			t.Errorf("earlierReferenceKind(%q, %q) = %q, want %q", tc.owner, tc.key, got, tc.want)
+		}
+	}
+
+	// 3. placedReferences leaves unrecognized fields untouched instead of aborting.
+	var g earlierGlobalNames
+	_ = g.add(earlierGlobalName{kind: "entitydef", name: "actor/own", file: "entities/actor/own.decl", reference: "entities/actor/own", engine: "mods/a1234567/actor/own"})
+	src := []byte(`{"entities":[{"entityDef":{"edit":{"unknownField":"actor/own","entityDef":"actor/own"}}}]}`)
+	got, err := g.placedReferences(src)
+	if err != nil {
+		t.Fatalf("placedReferences aborted on unrecognized field: %v", err)
+	}
+	if !strings.Contains(string(got), `"unknownField":"actor/own"`) || !strings.Contains(string(got), `"entityDef":"mods/a1234567/actor/own"`) {
+		t.Fatalf("unexpected placedReferences output: %s", got)
+	}
+
+	// 4. classifyRequests deduplicates duplicate requests and classifiedNames keeps global sound/renderprog under native/.
+	root := t.TempDir()
+	game := filepath.Join(root, "game")
+	oneStockRequest(t, game, "generated/decls/entitydef/stock/ok.decl")
+	p := tinyResolver(t, root, nil)
+	p.doom = game
+	found, err := p.classifyRequests(root, []string{"generated/decls/entitydef/stock/ok.decl", "generated/decls/entitydef/stock/ok.decl"})
+	if err != nil || !found["generated/decls/entitydef/stock/ok.decl"] {
+		t.Fatalf("classifyRequests failed on duplicate requests: found=%v err=%v", found, err)
+	}
+	snd := earlierProvided{Request: "generated/decls/sound/global/boom.decl"}
+	snd.Provides.Type, snd.Provides.Name = "sound", "global/boom"
+	prog := earlierProvided{Request: "generated/decls/renderprog/global/custom.decl"}
+	prog.Provides.Type, prog.Provides.Name = "renderprog", "global/custom"
+	res, err := p.classifiedNames("demo.id", "", root, []earlierProvided{snd, prog})
+	if err != nil || len(res.files) != 0 {
+		t.Fatalf("global sound/renderprog should stay under native/ without error: res=%+v err=%v", res, err)
 	}
 }

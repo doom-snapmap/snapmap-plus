@@ -111,3 +111,52 @@ func earlierPrototypeDependency(src []byte, root earlierObject) error {
 	}
 	return nil
 }
+
+// Collect prototype mod IDs (from smpref.*) and private smp/<hash> entity names so recoverable
+// map conversion can strip prototype content while preserving valid mods in the same map.
+func collectPrototypeOwnership(src []byte) (rows []earlierObject, roots []string, hasProto bool) {
+	var root earlierObject
+	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(src, []byte{0xef, 0xbb, 0xbf})), &root) != nil || root == nil {
+		return nil, nil, false
+	}
+	if earlierPrototypeDependency(src, root) != nil {
+		hasProto = true
+	}
+	var vars struct{ String []json.RawMessage }
+	if root["variables"] != nil && json.Unmarshal(root["variables"], &vars) == nil {
+		seenID := map[string]bool{}
+		for _, raw := range vars.String {
+			var row earlierVariable
+			if json.Unmarshal(raw, &row) != nil || row.Info.Type != "snapVarInfo_t" {
+				continue
+			}
+			if ref := prototypeReference.FindStringSubmatch(row.Info.Name); ref != nil {
+				hasProto = true
+				var spec struct {
+					ID, Name, SHA256 string
+					Packed           int64
+				}
+				if json.Unmarshal(prototypeBody(row.InitialValue, ref[1]), &spec) == nil && earlierID.MatchString(spec.ID) {
+					low := strings.ToLower(spec.ID)
+					if !seenID[low] {
+						seenID[low] = true
+						rows = append(rows, earlierObject{
+							"id":     pinJSON(spec.ID),
+							"bundle": pinJSON(strings.Repeat("0", 64)),
+						})
+					}
+				}
+			} else if prototypeBinding.MatchString(row.Info.Name) {
+				hasProto = true
+			}
+		}
+	}
+	_, names := earlierEntityPlacements(src, nil, true)
+	for _, name := range names {
+		if hash, ok := strings.CutPrefix(name, "smp/"); ok && pinHash(hash) {
+			hasProto = true
+			roots = append(roots, name)
+		}
+	}
+	return rows, roots, hasProto
+}

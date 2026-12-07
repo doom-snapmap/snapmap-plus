@@ -499,21 +499,13 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 		}
 	}
 	if b.inZIP {
-		p.consumed[b.folder] = true
-		expectedPaths := []string{"bundle.canonical.json", "bundle.json"}
-		if b.originalFile != "" {
-			expectedPaths = append(expectedPaths, b.originalFile)
-		}
-		if b.inline {
-			expectedPaths = []string{"mod.json", ".build/manifest.json"}
-		}
-		for _, f := range b.files {
-			if f.Stock == nil {
-				expectedPaths = append(expectedPaths, f.Path)
+		p.markCarriedObserved(b)
+	} else {
+		for _, cb := range p.carried {
+			if cb.hash == b.hash {
+				p.markCarriedObserved(cb)
+				p.usedDiskFallback = true
 			}
-		}
-		for _, rel := range expectedPaths {
-			p.observed[strings.ToLower(b.folder+"/"+rel)] = true
 		}
 	}
 	return next, origByTrans, inlineRenames, nil
@@ -741,24 +733,59 @@ func namespacedFallbackRoots(b *earlierBundle, id, salt string, names []string) 
 	return out, renames
 }
 
-func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlobalNames) (recoverableRowResult, error) {
-	if prior, err := p.restoreRetry(row, added); err != nil || prior != nil {
-		if err != nil {
-			return recoverableRowResult{}, err
+func cloneGlobalNames(g *earlierGlobalNames) earlierGlobalNames {
+	var out earlierGlobalNames
+	if g == nil {
+		return out
+	}
+	if g.files != nil {
+		out.files = make(map[string]earlierGlobalName, len(g.files))
+		for k, v := range g.files {
+			out.files[k] = v
 		}
-		res := recoverableRowResult{row: prior, salt: pinString(prior, "mod")}
-		if units, e := rowUnits(prior); e == nil {
-			for k := range units {
-				if !isNonObjectRoot(k) {
-					res.resolvedNames = append(res.resolvedNames, k)
+	}
+	if g.names != nil {
+		out.names = make(map[string]map[string]earlierGlobalName, len(g.names))
+		for k, inner := range g.names {
+			cp := make(map[string]earlierGlobalName, len(inner))
+			for ik, iv := range inner {
+				cp[ik] = iv
+			}
+			out.names[k] = cp
+		}
+	}
+	if g.kinds != nil {
+		out.kinds = make(map[string]string, len(g.kinds))
+		for k, v := range g.kinds {
+			out.kinds[k] = v
+		}
+	}
+	return out
+}
+
+func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlobalNames) (recoverableRowResult, error) {
+	if retryStage, stageErr := p.beginContentStage("retry-*"); stageErr == nil {
+		trialAdded := cloneGlobalNames(added)
+		prior, err := p.restoreRetry(row, &trialAdded)
+		if err == nil && prior != nil {
+			if err := retryStage.promote(); err == nil {
+				*added = trialAdded
+				res := recoverableRowResult{row: prior, salt: pinString(prior, "mod")}
+				if units, e := rowUnits(prior); e == nil {
+					for k := range units {
+						if !isNonObjectRoot(k) {
+							res.resolvedNames = append(res.resolvedNames, k)
+						}
+					}
 				}
+				return res, nil
 			}
 		}
-		return res, nil
+		retryStage.discard()
 	}
-	origID, _, salted := strings.Cut(pinString(row, "mod"), "@")
+	origID, origHash, salted := strings.Cut(pinString(row, "mod"), "@")
 	if !salted {
-		origID = pinString(row, "id")
+		origID, origHash = pinString(row, "id"), pinString(row, "bundle")
 	}
 	names, usesMap, err := rowRoots(row)
 	if err != nil {
@@ -784,40 +811,51 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 				}
 			}
 		}
+		trialAdded := cloneGlobalNames(added)
+		var collideErr error
 		for _, b := range p.candidates[pinString(row, "bundle")] {
 			if b.salt != salt {
 				continue
 			}
 			for _, f := range b.added.files {
-				if err := added.add(f); err != nil {
-					exactAttempt.discard()
-					return recoverableRowResult{}, err
+				if e := trialAdded.add(f); e != nil {
+					collideErr = e
+					break
 				}
 				res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 			}
+			if collideErr != nil {
+				break
+			}
 		}
-		if err := exactAttempt.promote(); err != nil {
-			return recoverableRowResult{}, err
+		if collideErr == nil {
+			if e := exactAttempt.promote(); e == nil {
+				*added = trialAdded
+				return res, nil
+			} else {
+				err = e
+			}
+		} else {
+			err = collideErr
 		}
-		return res, nil
 	}
 	exactAttempt.discard()
 	var missing *missingEarlierPins
 	if !errors.As(err, &missing) {
-		return recoverableRowResult{}, err
-	}
-	if missing.cause != nil && !errors.Is(missing.cause, os.ErrNotExist) && !errors.Is(missing.cause, errEarlierBlobMismatch) {
-		return recoverableRowResult{}, missing.cause
+		missing = &missingEarlierPins{
+			items: []missingEarlierPin{{mod: origID, build: origHash, reason: err.Error()}},
+			cause: err,
+		}
 	}
 	id, fallbacks, fbErr := p.fallbackCandidatesForRow(row)
 	if fbErr != nil {
-		return recoverableRowResult{}, fbErr
+		return recoverableRowResult{}, missing
 	}
 	requestedCount := uniqueObjectRootCount(names)
 	for _, b := range fallbacks {
 		attempt, stageErr := p.beginContentStage("fallback-*")
 		if stageErr != nil {
-			return recoverableRowResult{}, stageErr
+			continue
 		}
 		saltGuess := b.id
 		if !b.inline {
@@ -884,26 +922,35 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 				res.resolvedNames = append(res.resolvedNames, k)
 			}
 		}
+		trialAdded := cloneGlobalNames(added)
+		collide := false
 		for _, f := range b.added.files {
-			if err := added.add(f); err != nil {
-				attempt.discard()
-				return recoverableRowResult{}, err
+			if e := trialAdded.add(f); e != nil {
+				collide = true
+				break
 			}
 			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 		}
-		for _, f := range append(extraRenames, inlineRenames...) {
-			if trulyMissingSet[f.name] {
-				continue
+		if !collide {
+			for _, f := range append(extraRenames, inlineRenames...) {
+				if trulyMissingSet[f.name] {
+					continue
+				}
+				if e := trialAdded.add(f); e != nil {
+					collide = true
+					break
+				}
+				res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 			}
-			if err := added.add(f); err != nil {
-				attempt.discard()
-				return recoverableRowResult{}, err
-			}
-			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 		}
-		if err := attempt.promote(); err != nil {
-			return recoverableRowResult{}, err
+		if collide {
+			attempt.discard()
+			continue
 		}
+		if e := attempt.promote(); e != nil {
+			continue
+		}
+		*added = trialAdded
 		return res, nil
 	}
 	return recoverableRowResult{}, missing
@@ -973,6 +1020,7 @@ func copyEarlierPinTree(src, dst string) error {
 // placing no individual objects and no named rules. A name no unit has is recorded as unavailable.
 func (p *earlierPins) slice(work, salt, display string, names []string, usesMap bool, expected string) (earlierObject, error) {
 	var roots []string
+	var badRoots []string
 	seen := map[string]bool{mapRoot: true, supportRoot: true}
 	for _, name := range names {
 		if name == mapRoot {
@@ -983,12 +1031,14 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			continue
 		}
 		if strings.ContainsAny(name, "\r\n\t\x00") {
-			return nil, fmt.Errorf("invalid earlier object name %q", name)
+			seen[name] = true
+			badRoots = append(badRoots, name)
+			continue
 		}
 		seen[name] = true
 		roots = append(roots, name)
 	}
-	wholeMod := !usesMap && len(roots) == 0
+	wholeMod := !usesMap && len(roots) == 0 && len(badRoots) == 0
 	wantMap := usesMap || wholeMod
 	request := append(slices.Clone(roots), supportRoot)
 	if wantMap {
@@ -1043,7 +1093,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 		}
 	}
 	var selected []madeUnit
-	unavailable := []string{}
+	unavailable := append([]string{}, badRoots...)
 	for _, name := range roots {
 		if u, ok := found[name]; ok {
 			selected = append(selected, u)

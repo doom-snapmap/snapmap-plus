@@ -14,7 +14,6 @@ func vanillaObject(raw []byte, visit func(string, []byte) ([]byte, error)) ([]by
 		return nil, fmt.Errorf("expected a native object")
 	}
 	out := append([]byte{}, raw[:d.InputOffset()]...)
-	seen := map[string]bool{}
 	count := 0
 	changed := false
 	pos := int(d.InputOffset())
@@ -24,10 +23,6 @@ func vanillaObject(raw []byte, visit func(string, []byte) ([]byte, error)) ([]by
 			return nil, err
 		}
 		name := key.(string)
-		if seen[name] {
-			return nil, fmt.Errorf("duplicate native field %q", name)
-		}
-		seen[name] = true
 		var v json.RawMessage
 		if err := d.Decode(&v); err != nil {
 			return nil, err

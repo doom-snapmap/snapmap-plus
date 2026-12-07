@@ -24,12 +24,15 @@ func TestModCachePinnedFileTypeCollision(t *testing.T) {
 				victim = filepath.Join(victim, "kept")
 			}
 			writeF(t, victim, "existing conflicting data")
-			if err := upgradeModLayout(data); err == nil {
-				t.Fatal("conflicting file and directory must not be overwritten")
+			if err := upgradeModLayout(data); err != nil {
+				t.Fatalf("conflicting file and directory should be skipped without aborting: %v", err)
 			}
 			for k, w := range map[string]string{blob: payload, unit: manifest} {
-				if readF(t, filepath.Join(old, k)) != w {
-					t.Fatal("lost original cache content")
+				oldPath, dstPath := filepath.Join(old, k), filepath.Join(dst, k)
+				keptOld := exists(oldPath) && readF(t, oldPath) == w
+				movedDst := isRegular(dstPath) && readF(t, dstPath) == w
+				if !keptOld && !movedDst {
+					t.Fatalf("lost original cache content %s", k)
 				}
 			}
 			if readF(t, victim) != "existing conflicting data" || exists(filepath.Join(data, "backups")) {
@@ -49,7 +52,7 @@ func TestModCacheDigestDoesNotDisplaceACompositionDirectory(t *testing.T) {
 	dst := filepath.Join(data, "cache", rel)
 	writeF(t, src, payload)
 	writeF(t, filepath.Join(dst, "mod.json"), "existing composition")
-	if err := upgradeModLayout(data); err == nil || readF(t, src) != payload || readF(t, filepath.Join(dst, "mod.json")) != "existing composition" {
-		t.Fatal("a digest displaced unrelated composition data")
+	if err := upgradeModLayout(data); err != nil || readF(t, src) != payload || readF(t, filepath.Join(dst, "mod.json")) != "existing composition" {
+		t.Fatalf("a digest displaced unrelated composition data: %v", err)
 	}
 }

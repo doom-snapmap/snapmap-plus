@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 )
@@ -25,13 +28,47 @@ var relaunchSelf = func(exe string, args []string) (int, error) {
 }
 
 // selfUpdateSkipsCommand reports the commands that never need a current installer first: reading the
-// version or help, storing a token, following a website link, and removing the install (any installer removes what it placed).
+// version, status or help, storing a token, following a website link, and removing the install (any installer removes what it placed).
 func selfUpdateSkipsCommand(cmd string) bool {
 	switch cmd {
-	case "", "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall":
+	case "", "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall", "status":
 		return cmd != ""
 	}
 	return false
+}
+
+// fetchReleaseWith resolves a release using the provided HTTP client so pre-flight checks can
+// enforce a short timeout without blocking offline commands.
+func fetchReleaseWith(client *http.Client, f flags, token string) (*ghRelease, error) {
+	if f.release != "" {
+		var r ghRelease
+		if err := apiGetWith(client, releasesURL()+"/tags/"+url.PathEscape(f.release), token, &r); err != nil {
+			return nil, err
+		}
+		return &r, nil
+	}
+	var all []ghRelease
+	for page := 1; page <= releasePages; page++ {
+		var batch []ghRelease
+		if err := apiGetWith(client, fmt.Sprintf("%s?per_page=100&page=%d", releasesURL(), page), token, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < 100 {
+			break
+		}
+	}
+	published := all[:0]
+	for _, r := range all {
+		if !r.Draft {
+			published = append(published, r)
+		}
+	}
+	sortReleases(published)
+	if r := newestRelease(published, f.beta); r != nil {
+		return r, nil
+	}
+	return nil, fmt.Errorf("no Snapmap+ release has been published yet -- try again later")
 }
 
 // selfUpdateFirst runs before any other work: when the resolved release ships a newer snapmap-plus.exe,
@@ -44,7 +81,7 @@ func selfUpdateFirst(rawArgs []string) (relaunched bool, code int, checked bool)
 	if version == "" || version == "dev" {
 		return false, 0, false
 	}
-	args, _ := stripPlain(rawArgs)
+	args, plain := stripPlain(rawArgs)
 	cmd := ""
 	rest := args
 	if len(args) > 0 {
@@ -58,7 +95,7 @@ func selfUpdateFirst(rawArgs []string) (relaunched bool, code int, checked bool)
 		return false, 0, false
 	}
 	token := resolveToken(f)
-	rel, err := fetchRelease(f, token)
+	rel, err := fetchReleaseWith(noticeClient, f, token)
 	if err != nil {
 		ui.Warn("couldn't check for a newer snapmap-plus.exe: %v", err)
 		return false, 0, false
@@ -76,7 +113,7 @@ func selfUpdateFirst(rawArgs []string) (relaunched bool, code int, checked bool)
 	restoreConsole()
 	code, err = relaunchSelf(exe, rawArgs)
 	if err != nil {
-		setupOutput(false)
+		setupOutput(plain)
 		ui.Warn("the updated snapmap-plus.exe could not be started (%v); continuing with this one", err)
 		return false, 0, false
 	}

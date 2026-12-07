@@ -2,9 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
+	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -13,7 +17,7 @@ var stdin = bufio.NewReader(os.Stdin)
 
 // interactiveMain opens the no-argument prompt. Enter installs when absent or
 // updates when a newer release is known; named commands remain available.
-func interactiveMain() {
+func interactiveMain(installerChecked bool) {
 	ui.Section("snapmap-plus " + version + " (installer)")
 
 	rec, err := loadRecord()
@@ -49,8 +53,11 @@ func interactiveMain() {
 		ui.Note("Your DOOM is the %s, whose release is Snapmap+ %s; the install record says %s.",
 			label2018, legacyReleaseTag, installedVersion)
 		ui.Note("Press Enter to update now (this restores that release's files only), or type a command.")
-		commandLoop(enter)
+		commandLoop(enter, installerChecked)
 		return
+	}
+	if enter == "" && installed && hasPendingOrPre10Content(rec.DoomPath, appDataDir()) {
+		enter = "migrate"
 	}
 	switch enter {
 	case "install":
@@ -60,6 +67,12 @@ func interactiveMain() {
 		ui.Blank()
 		ui.Note("A new version of Snapmap+ is available: %s (you have %s).", latest, installedVersion)
 		ui.Note("Press Enter to update now, or type a command (help lists them).")
+	case "migrate":
+		if installed && latest != "" {
+			ui.OK("You're up to date.")
+		}
+		ui.Blank()
+		ui.Note("Earlier Snapmap+ content still needs migration. Press Enter to migrate now, or type a command.")
 	default:
 		if installed && latest != "" {
 			ui.OK("You're up to date.")
@@ -67,7 +80,95 @@ func interactiveMain() {
 		ui.Blank()
 		ui.Note("Type a command (help lists them), or quit to close.")
 	}
-	commandLoop(enter)
+	commandLoop(enter, installerChecked)
+}
+
+func dirHasEntries(dir string) bool {
+	if !plainPath(dir) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
+
+// hasPendingOrPre10Content performs a lightweight check for a pending migration journal or
+// pre-1.0 layout markers so an up-to-date install still offers migration on Enter.
+func hasPendingOrPre10Content(doom, data string) bool {
+	if data == "" || !plainPath(data) {
+		return false
+	}
+	pending := migrationJournal(data)
+	if plainPath(pending) && earlierPathExists(pending) && !emptyMigrationJournal(pending) {
+		return true
+	}
+	keepOverrides := false
+	if cfgPath := filepath.Join(data, "config.json"); plainPath(cfgPath) && isRegular(cfgPath) {
+		if raw, err := os.ReadFile(cfgPath); err == nil && len(raw) <= maxConfigBytes {
+			if next, keepLoose, err := migratePlayerConfig(raw, true); err == nil {
+				if !bytes.Equal(raw, next) {
+					return true
+				}
+				keepOverrides = keepLoose
+			}
+		}
+	}
+	errFound := errors.New("found")
+	homes := (&migrationPlan{data: data}).legacyHomes()
+	for _, home := range homes {
+		if !keepOverrides && (dirHasEntries(filepath.Join(home, "overrides")) || dirHasEntries(filepath.Join(home, "strings"))) {
+			return true
+		}
+		modsDir := filepath.Join(home, "mods")
+		for _, sub := range []string{".content", ".served", ".builds"} {
+			if dirHasEntries(filepath.Join(modsDir, sub)) {
+				return true
+			}
+		}
+		if plainPath(modsDir) {
+			err := walkLibrary(modsDir, func(dir string, e fs.DirEntry, _ error) error {
+				if !e.IsDir() || dir == modsDir {
+					return nil
+				}
+				if strings.HasPrefix(e.Name(), ".") || modWorkFolder.MatchString(e.Name()) ||
+					(filepath.Dir(dir) == modsDir && strings.EqualFold(e.Name(), "maps")) {
+					return filepath.SkipDir
+				}
+				if isRegular(filepath.Join(dir, "package.json")) {
+					return errFound
+				}
+				modJSON := filepath.Join(dir, "mod.json")
+				if isRegular(modJSON) {
+					if earlierPathExists(filepath.Join(dir, "assets")) {
+						return errFound
+					}
+					if raw, err := os.ReadFile(modJSON); err == nil {
+						if _, block, _ := inlineModBuild(raw); block != nil {
+							return errFound
+						}
+					}
+					return filepath.SkipDir
+				}
+				return nil
+			})
+			if errors.Is(err, errFound) {
+				return true
+			}
+		}
+		if rawmap := filepath.Join(home, "rawmap.json"); plainPath(rawmap) && isRegular(rawmap) {
+			if raw, err := os.ReadFile(rawmap); err == nil && documentEvidence(raw, nil) {
+				return true
+			}
+		}
+		if rawzip := filepath.Join(home, "rawmap.zip"); plainPath(rawzip) && isRegular(rawzip) {
+			if stage, err := olderArchive(rawzip, nil); err == nil && stage != "" {
+				return true
+			}
+		}
+	}
+	if !keepOverrides && doom != "" && dirHasEntries(filepath.Join(doom, "base", "overrides")) {
+		return true
+	}
+	return false
 }
 
 // enterDefault selects install, update (only to a newer version), or no action for a bare Enter.
@@ -89,7 +190,7 @@ func legacyNeedsUpdate(b doomBuild, installedVersion string) bool {
 
 // commandLoop reads and runs commands until quit / EOF. enterCmd is what the first bare Enter runs
 // (the pre-selected obvious action); after firing once, a bare Enter just re-prompts.
-func commandLoop(enterCmd string) {
+func commandLoop(enterCmd string, installerChecked bool) {
 	for {
 		ui.CommandPrompt("snapmap-plus>")
 		line, ok := readLineEOF()
@@ -109,7 +210,12 @@ func commandLoop(enterCmd string) {
 		if cmd == "quit" || cmd == "exit" || cmd == "q" {
 			return
 		}
-		if err := runCommand(cmd, fields[1:], false); err != nil {
+		checked := false
+		if cmd == "update" {
+			checked = installerChecked
+			installerChecked = false
+		}
+		if err := runCommand(cmd, fields[1:], checked); err != nil {
 			if errors.Is(err, errUnknownCommand) {
 				ui.Warn("Unknown command %q -- type help for the list, or quit to close.", cmd)
 				continue
@@ -192,5 +298,6 @@ func confirm(yes bool, prompt string) bool {
 	ui.Ask(prompt)
 	line, err := bufio.NewReader(input).ReadString('\n')
 	ui.Answered(err != nil)
-	return err == nil && strings.EqualFold(cleanLine(line), "y")
+	ans := cleanLine(line)
+	return (err == nil || errors.Is(err, io.EOF)) && (strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes"))
 }

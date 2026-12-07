@@ -47,15 +47,17 @@ func TestOlderInstallerKeepsANewerStableCopy(t *testing.T) {
 
 	writeF(t, r.exe, string(installerBytes("v1.0.0-beta.1")))
 	version = "v1.0.0-beta.1"
-	err := cmdInstall(flags{yes: true, doom: r.doom})
-	if err == nil || !strings.Contains(err.Error(), "v1.0.0-beta.1, older than the v1.0.0-beta.2") || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("older installer: %v", err)
+	if err := selfInstall(false); err == nil || !strings.Contains(err.Error(), "v1.0.0-beta.1, older than the v1.0.0-beta.2") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("older selfInstall: %v", err)
+	}
+	if err := cmdInstall(flags{yes: true, doom: r.doom}); err != nil {
+		t.Fatalf("older installer should warn, keep newer copy, and install: %v", err)
 	}
 	if readF(t, stable) != string(installerBytes("v1.0.0-beta.2")) {
 		t.Fatal("an older installer replaced the newer stable copy")
 	}
 	if rec, _ := loadRecord(); rec == nil || readF(t, filepath.Join(r.doom, "XINPUT1_4.dll")) != "backend-v1.0.0-beta.2" {
-		t.Fatal("the refused install changed the DOOM folder")
+		t.Fatal("the install changed the DOOM folder unexpectedly")
 	}
 
 	if err := cmdInstall(flags{yes: true, doom: r.doom, force: true}); err != nil {
