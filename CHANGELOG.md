@@ -3,22 +3,6 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
-## v1.0.0-beta.6 -- 2026-12-07 (beta)
-
-**Fix publishing, co-op lobbies, Workshop sync, and co-op Lua**
-
-Fixes post-publish and post-lobby crashes, false co-op lobby kicks, missing Toybox objects for newly subscribed Workshop mods, copied mod builds, custom weapon pickups on published maps, and co-op Lua scripting, while reusing local and Workshop mod files offline and speeding up uploads and downloads.
-
-### Improved
-- Map authors and Workshop subscribers reuse unchanged local mod files offline without redownloading, while map publishing and mod downloads deduplicate shared files and transfer in parallel.
-
-### Fixed
-- Publishing a modded map or returning from a co-op lobby no longer crashes when entering Play or the SnapMap editor or leaves the SnapMap menu erratic.
-- Joining a modded co-op lobby no longer drops progress packets or falsely removes Snapmap+ players, and leaving a lobby restores editor mod serving cleanly.
-- Newly subscribed Workshop mods appear in the Toybox right away while the SnapMap editor is open, and linked-account subscriptions sync automatically outside Play.
-- Copied mods resolve cooked model dependencies cleanly, and custom weapons placed on published maps can be picked up without republishing the map.
-- Co-op mod scripts track each player's own input, modifier keys, view kick, and weapon or pose animations independently without stopping client scripts.
-
 ## v1.0.0-beta.5 -- 2026-12-06 (beta)
 
 **Open upgraded modded My Maps saves directly from My Maps**
