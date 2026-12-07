@@ -129,7 +129,7 @@ static void write_modjson(const char *folder, const char *salt, const char *name
 
 /* A release on the stub store. */
 typedef struct srv_release { long long seq; char unit[65]; char *manifest; size_t len; unsigned long long bytes; } srv_release;
-static srv_release g_rel[8];
+static srv_release g_rel[16];
 static int g_nrel;
 
 /* Build the author's folder and hold its release on the store (its files under srv\<sha>). Returns its index. */
@@ -299,7 +299,7 @@ static int archive_reply(SOCKET s, int rel, const char *want)
 }
 
 static int g_browse_gets, g_detail_gets, g_media_posts, g_media_fail;
-static int g_account_forbid, g_sync_delay_ms;
+static int g_account_forbid, g_sync_delay_ms, g_fail_unit_503;
 static size_t g_media_len;
 static char g_browse_path[256], g_media_ct[128], g_release_body[2048], g_live_progress[512];
 
@@ -327,6 +327,7 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
         /* the unit's archive by ranges: unit.json first, stored */
         int i, a = 0, b = 0;
         const char *range = strstr(g_stub.head, "Range: bytes=");
+        if (g_fail_unit_503) { stub_json(s, 503, "{\"error\":\"unavailable\"}"); return 1; }
         for (i = 0; i < g_nrel; i++) if (!strncmp(path + 11, g_rel[i].unit, 64)) break;
         if (i < g_nrel && !range) return archive_reply(s, i, strstr(path, "?want="));
         if (i == g_nrel || !range || sscanf_s(range, "Range: bytes=%d-%d", &a, &b) != 2) { stub_json(s, 404, "{}"); return 1; }
@@ -352,6 +353,7 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
         char file[MAX_PATH * 2];
         unsigned char *p;
         size_t n = 0;
+        if (g_fail_unit_503) { stub_json(s, 503, "{\"error\":\"unavailable\"}"); return 1; }
         _snprintf_s(file, sizeof file, _TRUNCATE, "%s\\%.64s", g_srv, path + 11);
         if (!(p = read_all(file, &n))) { stub_json(s, 404, "{\"error\":\"not found\"}"); return 1; }
         g_blob_gets++;
@@ -1488,6 +1490,232 @@ static void test_regressions_and_progress(void)
     CHECK(sh_ws_unsubscribe(SALT) >= 0);
 }
 
+static void collect_active_folder(void *ctx, const char *id, const char *folder)
+{
+    char *out = (char *)ctx;
+    if (!strcmp(id, SALT) && out && folder) strcpy_s(out, MAX_PATH * 2, folder);
+}
+
+/* Rebuild `manifest` with its "files" array reversed (out-of-order paths) to exercise ws_source's sorted lookup. */
+static char *reverse_manifest_files(const char *manifest, size_t len, size_t *out_len)
+{
+    const char *key = "\"files\":[", *arr = strstr(manifest, key), *p, *end;
+    const char **starts = NULL, **ends = NULL;
+    size_t count = 0, cap = 0, prefix, suffix, total, i;
+    char *out, *w;
+    if (!arr) return NULL;
+    p = arr + strlen(key);
+    while (*p && *p != ']') {
+        int depth = 0, in_str = 0;
+        const char *item_start;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') p++;
+        if (*p == ']' || !*p) break;
+        item_start = p;
+        for (; *p; p++) {
+            if (in_str) { if (*p == '\\' && p[1]) p++; else if (*p == '"') in_str = 0; continue; }
+            if (*p == '"') in_str = 1;
+            else if (*p == '{' || *p == '[') depth++;
+            else if (*p == '}' || *p == ']') {
+                if (depth == 0) break;
+                depth--;
+                if (depth == 0 && *p == '}') { p++; break; }
+            } else if (*p == ',' && depth == 0) break;
+        }
+        if (count == cap) {
+            size_t ncap = cap ? cap * 2 : 64;
+            const char **ns = (const char **)realloc((void *)starts, ncap * sizeof *ns);
+            const char **ne = (const char **)realloc((void *)ends, ncap * sizeof *ne);
+            if (!ns || !ne) { free((void *)ns); free((void *)ne); if (!ns) free((void *)starts); if (!ne) free((void *)ends); return NULL; }
+            starts = ns; ends = ne; cap = ncap;
+        }
+        starts[count] = item_start;
+        ends[count] = p;
+        count++;
+    }
+    if (*p != ']' || count < 2) { free((void *)starts); free((void *)ends); return NULL; }
+    end = p;
+    prefix = (size_t)((arr + strlen(key)) - manifest);
+    suffix = len - (size_t)(end - manifest);
+    total = prefix + suffix + count;
+    for (i = 0; i < count; i++) total += (size_t)(ends[i] - starts[i]);
+    out = (char *)malloc(total + 1);
+    if (!out) { free((void *)starts); free((void *)ends); return NULL; }
+    w = out;
+    memcpy(w, manifest, prefix); w += prefix;
+    for (i = count; i > 0; i--) {
+        size_t n = (size_t)(ends[i - 1] - starts[i - 1]);
+        if (i < count) *w++ = ',';
+        memcpy(w, starts[i - 1], n); w += n;
+    }
+    memcpy(w, end, suffix); w += suffix;
+    *w = 0;
+    *out_len = (size_t)(w - out);
+    free((void *)starts);
+    free((void *)ends);
+    return out;
+}
+
+static void verify_release_files(int rel, int min_files)
+{
+    mpj *m = mpj_parse(g_rel[rel].manifest, g_rel[rel].len);
+    const mpj *files = m ? mpj_get(m, "files") : NULL;
+    char dir[MAX_PATH * 2];
+    int i, checked = 0;
+    CHECK(files && files->type == MPJ_ARR && files->n >= min_files);
+    CHECK(dir_of(rel, dir, sizeof dir));
+    for (i = 0; files && files->type == MPJ_ARR && i < files->n; i++) {
+        const mpj *fp = mpj_get(files->items[i], "path"), *sha = mpj_get(files->items[i], "sha256");
+        char full[MAX_PATH * 2], have[SH_MB_HASH_HEX + 1], *q;
+        unsigned long long sz = 0;
+        if (!fp || fp->type != MPJ_STR || !sha || sha->type != MPJ_STR) continue;
+        _snprintf_s(full, sizeof full, _TRUNCATE, "%s\\%s", dir, fp->text);
+        for (q = full; *q; q++) if (*q == '/') *q = '\\';
+        CHECK(sh_mb_sha256_file(full, &sz, have) && !strcmp(have, sha->text));
+        checked++;
+    }
+    CHECK(checked >= min_files);
+    mpj_free(m);
+}
+
+static void test_toybox_live_sync_and_materialize(void)
+{
+    sh_ws_sync_stats st;
+    char *t, *expected_dir, found_dir[MAX_PATH * 2];
+    int where = g_where, before_heads, r_big, r_oob, i;
+    printf("-- editor first-time promotion, active update deferral, linked-account poll, 503 retry, O(N log N) materialize\n");
+
+    /* 1. First-time subscription (active.seq == 0) promotes immediately in SH_WS_SAFE_EDITOR and fires g_rescans == 1 */
+    CHECK(sh_ws_unsubscribe(SALT) >= 0);
+    strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
+    sh_ws_reset();
+    g_where = SH_WS_SAFE_EDITOR;
+    g_head = 0;
+    g_rescans = 0;
+    CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(load() && !g_sub.active.seq && g_sub.staged.seq == 1);
+    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
+    CHECK(load() && g_sub.active.seq == 1 && !g_sub.staged.seq);
+    found_dir[0] = 0;
+    CHECK(sh_ws_each_active(collect_active_folder, found_dir) == 1);
+    expected_dir = sh_ws_release_dir(SALT, g_rel[0].unit);
+    CHECK(expected_dir && !_stricmp(found_dir, expected_dir));
+    free(expected_dir);
+    CHECK(sh_ws_poll() == 0);   /* g_sync_done cleared when nothing remained deferred */
+
+    /* 2. Existing active release update (active.seq == 1 -> release 2) STILL defers in SH_WS_SAFE_EDITOR and promotes on MENU */
+    g_head = 1;
+    g_rescans = 0;
+    t = notices(); free(t);
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(sh_ws_poll() == 0 && g_rescans == 0);
+    CHECK(load() && g_sub.active.seq == 1 && g_sub.staged.seq == 2);
+    t = notices();
+    CHECK(t && strstr(t, "Crates release 2 is ready. It is used when you return to the menus or restart DOOM."));
+    free(t);
+    g_where = SH_WS_SAFE_MENU;
+    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
+    CHECK(load() && g_sub.active.seq == 2 && g_sub.previous.seq == 1 && !g_sub.staged.seq);
+
+    /* 3. Linked-account periodic background sync picks up a new server-side subscription without restart */
+    CHECK(sh_ws_unsubscribe(SALT) == 1);
+    if (!sh_ws_linked()) {
+        sh_ws_link link;
+        char *why = NULL;
+        CHECK(sh_ws_link_start("Desktop PC", &link, NULL, &why) == 1 && !why);
+        CHECK(sh_ws_link_poll(&link, NULL, &why) == 1 && sh_ws_linked());
+        sh_ws_link_free(&link);
+    }
+    strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
+    g_head = 0;
+    g_where = SH_WS_SAFE_EDITOR;
+    CHECK(sync_on_lane());
+    (void)sh_ws_poll();
+    /* Server-side website subscribe arrives after baseline sync */
+    g_now += 1000;
+    _snprintf_s(g_account, sizeof g_account, _TRUNCATE,
+                "{\"subscriptions\":[{\"mod\":\"" SALT "\",\"state\":\"subscribed\",\"changed_at\":%lld}]}", g_now + 100);
+    before_heads = g_heads_requests;
+    g_rescans = 0;
+    /* Before 60 s cadence: no background poll */
+    g_now += 30000;
+    (void)sh_ws_poll();
+    CHECK(!sh_ws_sync_running() && g_heads_requests == before_heads);
+    /* Past 60 s cadence: background sync fetches account subscription, downloads release 1, and promotes in Editor */
+    g_now += 30000;
+    (void)sh_ws_poll();
+    CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 1);
+    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
+    CHECK(load() && g_sub.subscribed && g_sub.active.seq == 1 && !g_sub.staged.seq);
+    strcpy_s(g_account, sizeof g_account, "{\"subscriptions\":[]}");
+
+    /* 4. Transient HTTP 503 failure on ws_stage_head retries after exponential backoff (30 s -> 60 s) and activates */
+    CHECK(sh_ws_unsubscribe(SALT) == 1);
+    {
+        sh_cache_sweep_stats sw;
+        sh_cache_set_held_releases(NULL);
+        memset(&sw, 0, sizeof sw);
+        CHECK(sh_cache_sweep_kept(1, &sw));
+    }
+    CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
+    g_head = 0;
+    g_where = SH_WS_SAFE_EDITOR;
+    g_fail_unit_503 = 1;
+    g_rescans = 0;
+    CHECK(sync_now(&st) == MODNET_E_NET && !st.staged);
+    CHECK(load() && g_sub.subscribed && !g_sub.active.seq && !g_sub.staged.seq && g_sub.listing == SH_WS_LISTED);
+    before_heads = g_heads_requests;
+    /* Before 30 s first backoff: must not retry */
+    g_now += 29000;
+    (void)sh_ws_poll();
+    CHECK(!sh_ws_sync_running() && g_heads_requests == before_heads);
+    /* At 31 s: first retry runs and fails again (503), escalating backoff to 60 s */
+    g_now += 2000;
+    (void)sh_ws_poll();
+    CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 1);
+    CHECK(load() && !g_sub.active.seq && !g_sub.staged.seq);
+    /* Server recovers; before 60 s second backoff: must wait */
+    g_fail_unit_503 = 0;
+    g_now += 35000;
+    (void)sh_ws_poll();
+    CHECK(!sh_ws_sync_running() && g_heads_requests == before_heads + 1);
+    /* Past 60 s second backoff: retry succeeds and promotes immediately in Editor */
+    g_now += 26000;
+    (void)sh_ws_poll();
+    CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 2);
+    CHECK(sh_ws_poll() == 1 && g_rescans == 1);
+    CHECK(load() && g_sub.active.seq == 1 && !g_sub.staged.seq);
+    sh_cache_set_held_releases(sh_ws_held);
+
+    /* 5. Materialization ws_source parity across hundreds of files: both sorted (in-order) and reversed (out-of-order) */
+    for (i = 0; i < 80; i++) {
+        char name[16];
+        _snprintf_s(name, sizeof name, _TRUNCATE, "mat%03d", i);
+        add_object(g_author, SALT, name, NULL);
+    }
+    r_big = release_now();
+    CHECK(r_big > 0);
+    g_head = r_big;
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(folder_built(r_big));
+    verify_release_files(r_big, 250);
+    /* Build an out-of-order manifest (reversed files array) with a fresh unit hash and verify every file matches */
+    r_oob = g_nrel++;
+    memset(&g_rel[r_oob], 0, sizeof g_rel[r_oob]);
+    g_rel[r_oob].seq = r_oob + 1;
+    g_rel[r_oob].manifest = reverse_manifest_files(g_rel[r_big].manifest, g_rel[r_big].len, &g_rel[r_oob].len);
+    CHECK(g_rel[r_oob].manifest != NULL && g_rel[r_oob].len > 0);
+    sh_mb_sha256_hex(g_rel[r_oob].manifest, g_rel[r_oob].len, g_rel[r_oob].unit);
+    g_rel[r_oob].bytes = g_rel[r_big].bytes;
+    g_head = r_oob;
+    CHECK(sync_now(&st) == MODNET_OK && st.staged == 1);
+    CHECK(folder_built(r_oob));
+    verify_release_files(r_oob, 250);
+
+    CHECK(sh_ws_unsubscribe(SALT) >= 0);
+    g_where = where;
+}
+
 int main(void)
 {
     char url[64], cache[MAX_PATH * 2], saved[MAX_PATH * 2], played[MAX_PATH * 2];
@@ -1554,6 +1782,7 @@ int main(void)
     test_media_and_detail();
     test_outside_subscription();
     test_regressions_and_progress();
+    test_toybox_live_sync_and_materialize();
 
     g_stub.route = NULL;
     modnet_bg_cancel();

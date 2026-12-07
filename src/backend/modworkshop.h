@@ -54,8 +54,9 @@ void sh_ws_set_resolver(const sh_mb_resolver *resolver);
 /* The publishing key that signs account and Workshop requests: 1 with *out, 0 with *why (malloc'd). */
 typedef int (*sh_ws_signer_fn)(modnet_signer *out, char **why);
 void sh_ws_set_signer(sh_ws_signer_fn fn);
-/* Where the game is (main thread): SH_WS_SAFE_MENU when a release may swap now (the menus), SH_WS_SAFE_EDITOR when the
- * editor shows a map (a release is "ready", used at the next start), SH_WS_SAFE_NEVER in Play, a lobby or a match. */
+/* Where the game is (main thread): SH_WS_SAFE_MENU when any release may swap now (the menus), SH_WS_SAFE_EDITOR when
+ * the editor shows a map (first-time subscriptions activate now; updates to active mods wait for the menus),
+ * SH_WS_SAFE_NEVER in Play, a lobby or a match. */
 #define SH_WS_SAFE_NEVER  0
 #define SH_WS_SAFE_MENU   1
 #define SH_WS_SAFE_EDITOR 2

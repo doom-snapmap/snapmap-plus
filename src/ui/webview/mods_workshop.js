@@ -156,6 +156,7 @@ var modsWorkshop = (function () {
     var dlTimer = null;
     var syncTimer = null;
     var syncTicks = 0;
+    var syncWatchId = '';
     var fkCtx = '';
     var pending = null, queue = [];
 
@@ -921,24 +922,40 @@ var modsWorkshop = (function () {
     /* ---- This PC: flat body flow + centered code box + single hairline publishing key row */
     function stopPoll() { if (pollTimer !== null && env.cancel) env.cancel(pollTimer); pollTimer = null; }
     function stopDlPoll() { if (dlTimer !== null && env.cancel) env.cancel(dlTimer); dlTimer = null; }
-    function stopSyncPoll() { if (syncTimer !== null && env.cancel) env.cancel(syncTimer); syncTimer = null; syncTicks = 0; }
-    function startSyncPoll() {
+    function stopSyncPoll() { if (syncTimer !== null && env.cancel) env.cancel(syncTimer); syncTimer = null; syncTicks = 0; syncWatchId = ''; }
+    function startSyncPoll(maxTicks, watchId) {
       stopSyncPoll();
       if (!st.open || !env.every) return;
       syncTicks = 0;
+      syncWatchId = str(watchId);
+      var limit = maxTicks || 4;
       syncTimer = env.every(function () {
-        if (!st.open || ++syncTicks > 4) { stopSyncPoll(); return; }
+        if (!st.open || ++syncTicks > limit) { stopSyncPoll(); return; }
         if (!pending) send('list', [], true);
       }, 1500);
     }
     function syncDlPoll() {
       var downloading = st.open && st.list.subs.some(function (s) { return s.state === 'downloading'; });
-      if (!downloading) { stopDlPoll(); return; }
-      if (dlTimer === null && env.every) {
-        dlTimer = env.every(function () {
-          if (!st.open) { stopDlPoll(); return; }
-          if (!pending) send('list', [], true);
-        }, 2000);
+      var wasDownloading = dlTimer !== null;
+      if (downloading) {
+        stopSyncPoll();
+        if (dlTimer === null && env.every) {
+          dlTimer = env.every(function () {
+            if (!st.open) { stopDlPoll(); return; }
+            if (!pending) send('list', [], true);
+          }, 2000);
+        }
+        return;
+      }
+      stopDlPoll();
+      if (syncWatchId) {
+        var watched = subById(syncWatchId);
+        if (watched && watched.state !== 'waiting' && !(watched.state === 'ready' && !watched.release)) {
+          stopSyncPoll();
+        }
+      } else if (wasDownloading && st.open &&
+                 st.list.subs.some(function (s) { return s.state === 'ready' && !s.release && !s.ask; })) {
+        startSyncPoll(3);
       }
     }
     function startPoll(seconds) {
@@ -1458,6 +1475,12 @@ var modsWorkshop = (function () {
         if (ok) {
           refreshList();
           startSyncPoll();
+        }
+      }
+      else if (verb === 'subscribe') {
+        if (ok) {
+          var subId = str(r.m.arg).split('\t')[1] || '';
+          startSyncPoll(10, subId);
         }
       }
       else if (verb === 'linkStart') {

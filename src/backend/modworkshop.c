@@ -43,6 +43,32 @@ static SRWLOCK g_materialize_lock = SRWLOCK_INIT;
 static volatile LONG g_materialize_seq;
 static char *g_known;                            /* ",<id>,<id>,"; NULL before the first sync */
 static long long g_known_checked;
+static long long g_last_sync_ms;                 /* timestamp of last sync start or finish */
+static long long g_account_checked;              /* last time sh_ws_linked() was checked for periodic account poll */
+static long long g_retry_at_ms;                  /* earliest time a transient-failure retry may fire */
+static int g_retry_streak;                       /* consecutive transient sync failures (0 when healthy) */
+static int g_retry_needed;                       /* 1 when a transient sync failure awaits automatic retry */
+#define WS_KNOWN_CHECK_MS      15000LL           /* local record check for snapmapplus:// subscriptions */
+#define WS_ACCOUNT_POLL_MS     60000LL           /* periodic linked-account sync cadence outside Play */
+#define WS_RETRY_BASE_MS       30000LL           /* initial transient-failure retry backoff */
+#define WS_RETRY_MAX_MS       300000LL           /* capped exponential retry backoff (5 min) */
+
+static long long ws_retry_delay_ms(int streak)
+{
+    if (streak <= 1) return WS_RETRY_BASE_MS;
+    if (streak == 2) return 60000LL;
+    if (streak == 3) return 120000LL;
+    return WS_RETRY_MAX_MS;
+}
+
+static void ws_sync_reset_backoff(void)
+{
+    AcquireSRWLockExclusive(&g_known_lock);
+    g_retry_streak = 0;
+    g_retry_at_ms = 0;
+    g_retry_needed = 0;
+    ReleaseSRWLockExclusive(&g_known_lock);
+}
 /* The release the sync downloads (g_lock): its transfers' bytes, the finished ones in base. */
 static struct { int on; char id[SH_WS_ID_LEN + 1]; long long seq; unsigned long long base, cur, total; } g_dl;
 
@@ -161,6 +187,11 @@ void sh_ws_reset(void)
     free(g_known);
     g_known = NULL;
     g_known_checked = 0;
+    g_last_sync_ms = 0;
+    g_account_checked = 0;
+    g_retry_at_ms = 0;
+    g_retry_streak = 0;
+    g_retry_needed = 0;
     ReleaseSRWLockExclusive(&g_known_lock);
     InterlockedExchange(&g_sync_done, 0);
     InterlockedExchange(&g_sync_rescan, 0);
@@ -770,19 +801,72 @@ static int ws_built(const char *dir)
     return ok;
 }
 
-/* The release's files from the cache by their hashes (a materialize's source). */
-typedef struct ws_src { mpj *m; } ws_src;
+/* The release's files from the cache by their hashes (a materialize's source): sorted index with an O(1)
+ * sequential cursor and O(log N) bsearch fallback for out-of-order lookups. */
+typedef struct ws_src_entry {
+    const char *path;
+    const char *sha256;
+    int index;
+} ws_src_entry;
+
+typedef struct ws_src {
+    mpj *m;
+    ws_src_entry *entries;
+    size_t count;
+    size_t cursor;
+} ws_src;
+
+static int ws_src_cmp(const void *a, const void *b)
+{
+    const ws_src_entry *ea = (const ws_src_entry *)a, *eb = (const ws_src_entry *)b;
+    int d = strcmp(ea->path, eb->path);
+    return d ? d : (ea->index < eb->index ? -1 : (ea->index > eb->index ? 1 : 0));
+}
+
+static int ws_src_key_cmp(const void *key, const void *elem)
+{
+    return strcmp((const char *)key, ((const ws_src_entry *)elem)->path);
+}
+
+static int ws_src_init(ws_src *s, mpj *m)
+{
+    const mpj *files = m ? mpj_get(m, "files") : NULL;
+    int i;
+    s->m = m;
+    s->entries = NULL;
+    s->count = 0;
+    s->cursor = 0;
+    if (!files || files->type != MPJ_ARR || files->n <= 0) return 1;
+    s->entries = (ws_src_entry *)malloc((size_t)files->n * sizeof *s->entries);
+    if (!s->entries) return 0;
+    for (i = 0; i < files->n; i++) {
+        const mpj *p = mpj_get(files->items[i], "path"), *sha = mpj_get(files->items[i], "sha256");
+        if (p && p->type == MPJ_STR && sha && sha->type == MPJ_STR) {
+            s->entries[s->count].path = p->text;
+            s->entries[s->count].sha256 = sha->text;
+            s->entries[s->count].index = i;
+            s->count++;
+        }
+    }
+    if (s->count > 1) qsort(s->entries, s->count, sizeof *s->entries, ws_src_cmp);
+    return 1;
+}
 
 static char *ws_source(void *context, const char *path)
 {
     ws_src *s = (ws_src *)context;
-    const mpj *files = s->m ? mpj_get(s->m, "files") : NULL;
-    int i;
-    for (i = 0; files && files->type == MPJ_ARR && i < files->n; i++) {
-        const mpj *p = mpj_get(files->items[i], "path"), *sha = mpj_get(files->items[i], "sha256");
-        if (p && p->type == MPJ_STR && sha && sha->type == MPJ_STR && !strcmp(p->text, path)) return sh_cache_blob_path(sha->text);
+    const ws_src_entry *hit;
+    if (!s || !path || !s->entries || !s->count) return NULL;
+    if (s->cursor < s->count && !strcmp(s->entries[s->cursor].path, path)) {
+        const char *sha = s->entries[s->cursor].sha256;
+        s->cursor++;
+        return sh_cache_blob_path(sha);
     }
-    return NULL;
+    hit = (const ws_src_entry *)bsearch(path, s->entries, s->count, sizeof *s->entries, ws_src_key_cmp);
+    if (!hit) return NULL;
+    while (hit > s->entries && !strcmp(hit[-1].path, path)) hit--;
+    s->cursor = (size_t)(hit - s->entries) + 1;
+    return sh_cache_blob_path(hit->sha256);
 }
 
 static int ws_move_dir(const wchar_t *src, const wchar_t *dst, DWORD *err_out)
@@ -825,7 +909,7 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     src.m = mpj_parse(manifest, len);
     seq = InterlockedIncrement(&g_materialize_seq);
     tmp = sh_textf("%s.part-%lu-%lu-%ld", dir, GetCurrentProcessId(), GetCurrentThreadId(), (long)seq);
-    if (!src.m || !tmp) { if (why) *why = sh_text("out of memory"); goto done; }
+    if (!src.m || !tmp || !ws_src_init(&src, src.m)) { if (why) *why = sh_text("out of memory"); goto done; }
     AcquireSRWLockExclusive(&g_materialize_lock);
     if (ws_built(dir)) {
         ReleaseSRWLockExclusive(&g_materialize_lock);
@@ -856,6 +940,7 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     rc = 1;
 done:
     if (rc < 0 && tmp) ws_rmtree(tmp);
+    free(src.entries);
     mpj_free(src.m);
     free(manifest);
     free(tmp);
@@ -999,7 +1084,10 @@ int sh_ws_set_ask(const char *id, int ask)
 {
     ws_sub_ctx c = { id, NULL, 0, ask ? 1 : 0 };
     int r = sh_ws_id_valid(id) ? ws_edit(ws_ask_edit, &c) : -1;
-    if (r > 0 && !c.ask) InterlockedExchange(&g_sync_done, 1);
+    if (r > 0 && !c.ask) {
+        InterlockedExchange(&g_ready_said, 0);
+        InterlockedExchange(&g_sync_done, 1);
+    }
     return r;
 }
 
@@ -1484,6 +1572,11 @@ static void ws_set_linked(int linked)
     sh_mb_record_lock(mods);
     (void)sh_mb_record_put(mods, SH_WS_ACCOUNT, linked ? "{\"linked\":true}" : "{\"linked\":false}");
     sh_mb_record_unlock();
+    if (linked) {
+        AcquireSRWLockExclusive(&g_known_lock);
+        g_account_checked = 0;
+        ReleaseSRWLockExclusive(&g_known_lock);
+    }
 }
 
 void sh_ws_link_free(sh_ws_link *l)
@@ -1901,7 +1994,7 @@ static void ws_dl_progress(void *context, unsigned long long done, unsigned long
     if (outer && outer->progress) outer->progress(outer->context, done, total);
 }
 
-static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *io, sh_ws_sync_stats *st)
+static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *io, sh_ws_sync_stats *st, int *transient)
 {
     sh_cache_fetch_stats fs;
     ws_stage_ctx c;
@@ -1944,6 +2037,7 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
             st->removed++;
             return MODNET_E_BLOCKED;
         }
+        if (transient) *transient = 1;
         ws_logf("MODS: workshop: %s release %lld did not download (absence cause %d)", s->id, h->seq, cause);
         return MODNET_E_NET;
     }
@@ -1952,6 +2046,7 @@ static int ws_stage_head(const sh_ws_sub *s, const ws_head *h, const modnet_io *
     ws_logf("MODS: workshop: %s release %lld: %zu file(s) fetched (%s), %zu from local mods, %llu bytes", s->id, h->seq,
             fs.fetched, fs.archive ? "one archive" : "file by file", fs.imported, fs.bytes);
     if (ws_materialize(s->id, h->unit, &why) <= 0) {
+        if (transient) *transient = 1;
         ws_logf("MODS: workshop: %s release %lld could not be made: %s", s->id, h->seq, why ? why : "?");
         free(why);
         return MODNET_E_LOCAL;
@@ -2012,13 +2107,16 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
     sh_ws_list l;
     const char **ids = NULL;
     size_t i, n = 0, at;
-    int rc = MODNET_OK;
+    int rc = MODNET_OK, transient_fail = 0;
     if (!st) st = &local;
     memset(st, 0, sizeof *st);
     if (sh_ws_linked() || ws_link_recheck_needed()) {
         int a = ws_sync_account(io, st);
         if (a == MODNET_E_CANCELLED) return a;
-        if (a != MODNET_OK && rc == MODNET_OK) rc = a;
+        if (a != MODNET_OK) {
+            if (rc == MODNET_OK) rc = a;
+            if (modnet_transient(a)) transient_fail = 1;
+        }
     }
     if (sh_ws_read(&l) < 0) return MODNET_E_LOCAL;
     ids = (const char **)calloc(l.count + 1, sizeof *ids);
@@ -2029,7 +2127,12 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
         ws_heads_ctx hc;
         int h = ws_heads(ids + at, chunk, &heads, &count, io);
         at += chunk;
-        if (h != MODNET_OK) { if (rc == MODNET_OK) rc = h; ws_heads_free(heads, count); break; }
+        if (h != MODNET_OK) {
+            if (rc == MODNET_OK) rc = h;
+            if (modnet_transient(h)) transient_fail = 1;
+            ws_heads_free(heads, count);
+            break;
+        }
         st->heads += count;
         hc.heads = heads;
         hc.n = count;
@@ -2062,7 +2165,7 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
                 continue;
             }
             {
-                int one = ws_stage_head(s, hd, io, st);
+                int one = ws_stage_head(s, hd, io, st, &transient_fail);
                 sh_ws_list_free(&cur);
                 if (one == MODNET_E_CANCELLED) { rc = one; break; }
                 if (one != MODNET_OK && rc == MODNET_OK) rc = one;
@@ -2075,7 +2178,10 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
      * Re-read the record so a mod just marked removed or unsubscribed is never re-downloaded. */
     if (rc != MODNET_E_CANCELLED) {
         sh_ws_list fresh;
-        if (sh_ws_read(&fresh) > 0) {
+        char *synced_ids = NULL;
+        int have_fresh = sh_ws_read(&fresh) > 0;
+        if (have_fresh) {
+            size_t len = 1;
             for (i = 0; i < fresh.count; i++) {
                 const sh_ws_sub *s = &fresh.subs[i];
                 char *why = NULL;
@@ -2087,7 +2193,49 @@ int sh_ws_sync(const modnet_io *io, sh_ws_sync_stats *st)
                 }
                 free(why);
             }
+            /* Record exactly the subscriptions this sync processed that are still subscribed, so website-merged
+             * failures respect retry backoff while concurrent snapmapplus:// subscribes/unsubscribes stay visible. */
+            for (i = 0; i < n; i++) len += strlen(ids[i]) + 1;
+            if ((synced_ids = (char *)malloc(len + 1)) != NULL) {
+                char *p = synced_ids;
+                *p++ = ',';
+                for (i = 0; i < n; i++) {
+                    const sh_ws_sub *cur = sh_ws_find(&fresh, ids[i]);
+                    if (cur && cur->subscribed) {
+                        size_t idl = strlen(ids[i]);
+                        memcpy(p, ids[i], idl);
+                        p += idl;
+                        *p++ = ',';
+                    }
+                }
+                *p = 0;
+            }
             sh_ws_list_free(&fresh);
+        } else {
+            synced_ids = sh_text(",");
+        }
+        {
+            long long now = ws_now_ms();
+            AcquireSRWLockExclusive(&g_known_lock);
+            if (synced_ids) {
+                free(g_known);
+                g_known = synced_ids;
+            }
+            g_last_sync_ms = now;
+            if (transient_fail) {
+                g_retry_streak++;
+                g_retry_at_ms = now + ws_retry_delay_ms(g_retry_streak);
+                g_retry_needed = 1;
+            } else {
+                g_retry_streak = 0;
+                g_retry_at_ms = 0;
+                g_retry_needed = 0;
+            }
+            ReleaseSRWLockExclusive(&g_known_lock);
+        }
+        if (st->staged || st->removed || st->merged_in) {
+            InterlockedExchange(&g_ready_said, 0);
+            InterlockedExchange(&g_sync_done, 1);
         }
     }
     free((void *)ids);
@@ -2152,6 +2300,26 @@ static int ws_new_subscription(void)
     return fresh;
 }
 
+/* 1 when any subscribed mod is listed and compatible with this product, yet has neither an active nor a staged
+ * release (e.g. a transient download or materialization failure). */
+static int ws_has_unfetched_sub(void)
+{
+    sh_ws_list l;
+    size_t i;
+    int found = 0;
+    if (sh_ws_read(&l) <= 0) return 0;
+    for (i = 0; i < l.count; i++) {
+        const sh_ws_sub *s = &l.subs[i];
+        if (s->subscribed && !s->turn_off && !s->active.seq && !s->staged.seq &&
+            s->listing == SH_WS_LISTED && !s->product_min[0]) {
+            found = 1;
+            break;
+        }
+    }
+    sh_ws_list_free(&l);
+    return found;
+}
+
 int sh_ws_sync_start(void)
 {
     char *ids;
@@ -2159,12 +2327,14 @@ int sh_ws_sync_start(void)
         InterlockedExchange(&g_sync_again, 1);
         return 0;
     }
-    if ((ids = ws_subscribed_ids()) != NULL) {
-        AcquireSRWLockExclusive(&g_known_lock);
+    ids = ws_subscribed_ids();
+    AcquireSRWLockExclusive(&g_known_lock);
+    if (ids) {
         free(g_known);
         g_known = ids;
-        ReleaseSRWLockExclusive(&g_known_lock);
     }
+    g_last_sync_ms = ws_now_ms();
+    ReleaseSRWLockExclusive(&g_known_lock);
     if (!modnet_bg_submit("workshop sync", ws_sync_job, ws_sync_done, NULL)) {
         InterlockedExchange(&g_sync_running, 0);
         return 0;
@@ -2176,24 +2346,38 @@ int sh_ws_sync_running(void) { return InterlockedCompareExchange(&g_sync_running
 
 /* ------------------------------------------------------------------ safe swaps */
 
+typedef struct ws_poll_ctx {
+    int editor;
+    int say_ready;
+    int deferred;
+} ws_poll_ctx;
+
 static int ws_poll_edit(sh_ws_list *l, void *context)
 {
     size_t i;
-    int changed = 0, *editor = (int *)context;
+    int changed = 0;
+    ws_poll_ctx *c = (ws_poll_ctx *)context;
     for (i = 0; i < l->count; i++) {
         sh_ws_sub *s = &l->subs[i];
         char *dir;
         int built;
-        if (!*editor && ws_turn_off(s)) { changed++; continue; }
+        if (s->turn_off) {
+            if (c->editor) { c->deferred++; continue; }
+            if (ws_turn_off(s)) { changed++; continue; }
+        }
         if (!s->subscribed) continue;
         if (!s->staged.seq) continue;
         built = (dir = sh_ws_release_dir(s->id, s->staged.unit)) != NULL && ws_built(dir);
         free(dir);
         if (!ws_may_promote(s, built)) continue;
-        if (*editor) {
-            char *line = sh_textf("%s release %lld is ready. It is used the next time you start DOOM.", s->name, s->staged.seq);
-            ws_notice(line);
-            free(line);
+        if (c->editor && s->active.seq) {
+            c->deferred++;
+            if (c->say_ready) {
+                char *line = sh_textf("%s release %lld is ready. It is used when you return to the menus or restart DOOM.",
+                                      s->name, s->staged.seq);
+                ws_notice(line);
+                free(line);
+            }
             continue;
         }
         ws_promote(s);
@@ -2205,17 +2389,73 @@ static int ws_poll_edit(sh_ws_list *l, void *context)
 int sh_ws_poll(void)
 {
     int where, editor, r;
+    ws_poll_ctx pc;
     long long now = ws_now_ms();
-    /* every 15 s outside Play: a subscription recorded since the last sync (the website's link) is fetched now */
-    if (now - g_known_checked >= 15000 && !InterlockedCompareExchange(&g_sync_running, 0, 0)) {
-        int known;
-        g_known_checked = now;
+    if (!InterlockedCompareExchange(&g_sync_running, 0, 0)) {
+        int want_sync = 0;
+        const char *reason = NULL;
+        int known = 0, retry_needed = 0;
+        long long known_checked = 0, last_sync = 0, retry_at = 0, acct_checked = 0;
         AcquireSRWLockShared(&g_known_lock);
         known = g_known != NULL;
+        known_checked = g_known_checked;
+        last_sync = g_last_sync_ms;
+        retry_needed = g_retry_needed;
+        retry_at = g_retry_at_ms;
+        acct_checked = g_account_checked;
         ReleaseSRWLockShared(&g_known_lock);
-        if (known && g_safe && g_safe() != SH_WS_SAFE_NEVER && (ws_new_subscription() || (g_signer && ws_link_recheck_needed()))) {
-            ws_logf("MODS: workshop: refreshing subscriptions in the background");
-            (void)sh_ws_sync_start();
+        /* 1. Every 15 s outside Play: check local record for external snapmapplus:// links or key recheck. */
+        if (now - known_checked >= WS_KNOWN_CHECK_MS) {
+            AcquireSRWLockExclusive(&g_known_lock);
+            g_known_checked = now;
+            ReleaseSRWLockExclusive(&g_known_lock);
+            if (known && g_safe && g_safe() != SH_WS_SAFE_NEVER &&
+                (ws_new_subscription() || (g_signer && ws_link_recheck_needed()))) {
+                ws_sync_reset_backoff();
+                want_sync = 1;
+                reason = "refreshing subscriptions in the background";
+            }
+        }
+        /* 2. Transient failure retry (exponential backoff 30 s -> 60 s -> 120 s -> 300 s) outside Play. */
+        if (!want_sync && retry_needed && now >= retry_at && g_safe && g_safe() != SH_WS_SAFE_NEVER) {
+            if (ws_has_unfetched_sub() || sh_ws_linked()) {
+                want_sync = 1;
+                reason = "retrying Workshop sync after transient failure";
+            } else {
+                sh_ws_list tmp;
+                size_t i;
+                int any_sub = 0;
+                if (sh_ws_read(&tmp) > 0) {
+                    for (i = 0; i < tmp.count; i++) if (tmp.subs[i].subscribed) { any_sub = 1; break; }
+                    sh_ws_list_free(&tmp);
+                }
+                if (any_sub) {
+                    want_sync = 1;
+                    reason = "retrying Workshop sync after transient failure";
+                } else {
+                    ws_sync_reset_backoff();
+                }
+            }
+        }
+        /* 3. Periodic linked-account sync (every 60 s outside Play when healthy) picks up website subscriptions. */
+        if (!want_sync && !retry_needed && last_sync > 0 &&
+            now - last_sync >= WS_ACCOUNT_POLL_MS && now - acct_checked >= WS_ACCOUNT_POLL_MS &&
+            g_safe && g_safe() != SH_WS_SAFE_NEVER) {
+            AcquireSRWLockExclusive(&g_known_lock);
+            g_account_checked = now;
+            ReleaseSRWLockExclusive(&g_known_lock);
+            if (sh_ws_linked()) {
+                want_sync = 1;
+                reason = "checking linked account subscriptions in the background";
+            }
+        }
+        if (want_sync) {
+            ws_logf("MODS: workshop: %s", reason);
+            if (!sh_ws_sync_start() && retry_needed) {
+                AcquireSRWLockExclusive(&g_known_lock);
+                g_retry_at_ms = now + WS_RETRY_BASE_MS;
+                ReleaseSRWLockExclusive(&g_known_lock);
+            }
         }
     }
     if (!InterlockedCompareExchange(&g_sync_done, 0, 0)) return 0;
@@ -2223,13 +2463,21 @@ int sh_ws_poll(void)
     if (where == SH_WS_SAFE_NEVER) return 0;          /* Play, a lobby, a match: the swap waits */
     editor = where == SH_WS_SAFE_EDITOR;
     if (editor) {
-        /* the editor shows a map: the releases wait for the menus; "ready" is said once per sync */
+        /* First-time subscriptions (active.seq == 0) activate immediately in the editor; in-place updates
+         * (active.seq > 0) and takedowns wait for the menus, with "ready" said once per sync. */
         if (InterlockedExchange(&g_ready_said, 1)) return 0;
     } else {
         InterlockedExchange(&g_sync_done, 0);
         InterlockedExchange(&g_ready_said, 0);
     }
-    r = ws_edit(ws_poll_edit, &editor);
+    memset(&pc, 0, sizeof pc);
+    pc.editor = editor;
+    pc.say_ready = 1;
+    r = ws_edit(ws_poll_edit, &pc);
+    if (editor && r >= 0 && !pc.deferred && !InterlockedCompareExchange(&g_sync_rescan, 0, 0)) {
+        InterlockedExchange(&g_sync_done, 0);
+        InterlockedExchange(&g_ready_said, 0);
+    }
     {
         int need_rescan = r > 0 || (!editor && InterlockedExchange(&g_sync_rescan, 0) != 0);
         if (need_rescan) {
@@ -3150,7 +3398,8 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
     } else if (s->staged.seq) {
         st = "ready";
         out = s->ask ? sh_textf("%s release %lld is ready. Press Update now to use it.", s->name, s->staged.seq)
-                     : sh_textf("%s release %lld is ready. It is used the next time you start DOOM.", s->name, s->staged.seq);
+                     : sh_textf("%s release %lld is ready. It is used when you return to the menus or restart DOOM.",
+                                s->name, s->staged.seq);
     } else if (s->listing == SH_WS_UNPUBLISHED && s->active.seq) {
         st = "unpublished";
         out = sh_textf("%s is no longer on the Workshop. You keep release %lld.", s->name, s->active.seq);
@@ -3368,6 +3617,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         ws_put(&b, "}");
         ok = 1;
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "sync")) {
+        ws_sync_reset_backoff();
         (void)sh_ws_sync_start();
         ws_put(&b, ",\"syncing\":true");
         wsu_say(message, "Checking the Workshop for updates.");
@@ -3449,6 +3699,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             ReleaseSRWLockExclusive(&g_link_lock);
             ws_put(&b, ",\"linked\":true");
             wsu_say(message, "This computer is linked to your Workshop account.");
+            ws_sync_reset_backoff();
             (void)sh_ws_sync_start();
             ok = 1;
         } else if (r == 0) {
@@ -3496,6 +3747,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             wsu_say(message, "Snapmap+ could not write its record of your mods.");
         else {
             char *line;
+            ws_sync_reset_backoff();
             (void)sh_ws_sync_start();
             line = sh_textf("Subscribed to %s. It downloads in the background.", nf > 2 && f[2][0] ? f[2] : "the mod");
             wsu_say(message, line);

@@ -820,4 +820,44 @@ test('Check for updates button sends sync and refreshes list', () => {
   assert.equal(t.posts[t.posts.length - 1].arg, 'list', 'sync triggers follow-up list refresh');
 });
 
+test('Subscribe starts sync polling and transitions waiting -> downloading -> current live', () => {
+  const t = make();
+  answer(t, true, '', LIST);
+  t.ui.open('browse');
+  answer(t, true, '', LIST);
+  answer(t, true, '', {browse: {mods: [{id: 'waw2016p', name: 'WaW Weapons', summary: 'WW2 arsenal.', head_seq: 1, subscribers: 10}], cursor: ''}});
+  const row = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-mod ') >= 0)[0];
+  row.button('Subscribe').click();
+  assert.equal(t.posts[t.posts.length - 1].arg, 'subscribe\twaw2016p\tWaW Weapons');
+  const timersBefore = t.timers.length;
+  answer(t, true, 'Subscribed to WaW Weapons. It downloads in the background.');
+  /* subscribe ok starts sync poll (1500 ms) AND triggers immediate list refresh */
+  assert.equal(t.timers.length, timersBefore + 1, 'subscribe starts sync poll timer');
+  assert.equal(t.timers[timersBefore].ms, 1500);
+  assert.equal(t.posts[t.posts.length - 1].arg, 'list');
+  /* 1st list response: mod is still waiting -> sync poll stays active */
+  const waitingSub = {id: 'waw2016p', name: 'WaW Weapons', release: 0, staged: 0, previous: 0, size: 0, state: 'waiting',
+    sentence: 'WaW Weapons downloads the next time Snapmap+ reaches the Workshop.', ask: false, owned: false,
+    breaking: false, paused: false, canUpdate: false, canRollBack: false};
+  answer(t, true, '', Object.assign({}, LIST, {subs: [waitingSub]}));
+  assert.ok(t.timers[timersBefore].fn !== null, 'sync poll continues while newly subscribed mod is waiting');
+  /* sync poll tick requests list -> transitions to downloading (hands off to 2000 ms dlTimer) */
+  t.timers[timersBefore].fn();
+  assert.equal(t.posts[t.posts.length - 1].arg, 'list');
+  const dlSub = Object.assign({}, waitingSub, {state: 'downloading', sentence: 'Getting WaW Weapons release 1: 42 of 327 MB.'});
+  answer(t, true, '', Object.assign({}, LIST, {subs: [dlSub]}));
+  assert.equal(t.timers[timersBefore].fn, null, 'sync poll hands off once dlTimer takes over');
+  const dlIdx = t.timers.length - 1;
+  assert.equal(t.timers[dlIdx].ms, 2000);
+  /* dlTimer tick requests list -> transitions to current and stops polling */
+  t.timers[dlIdx].fn();
+  assert.equal(t.posts[t.posts.length - 1].arg, 'list');
+  const currentSub = Object.assign({}, waitingSub, {release: 1, size: 327 * 1024 * 1024, state: 'current',
+    sentence: 'WaW Weapons is up to date (release 1).'});
+  answer(t, true, '', Object.assign({}, LIST, {subs: [currentSub]}));
+  assert.equal(t.timers[dlIdx].fn, null, 'dlTimer stops once mod reaches current');
+  assert.equal(t.ui.state().list.subs[0].state, 'current');
+  assert.equal(t.ui.state().list.subs[0].release, 1);
+});
+
 console.log('mods_workshop_test: ' + passed + ' tests passed');
