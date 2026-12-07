@@ -3,6 +3,18 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.4 -- 2026-12-06 (beta)
+
+**Fix startup crash on Steam launches and finish per-item migration isolation**
+
+Fixes a startup crash on Steam launches where Snapmap+ could call itself in a loop while DOOM initialized controller support, fixes a Vulkan decal texture sampling bug, and finishes isolating individual broken files across the installer and pre-1.0 migrator so one bad mod, save, or setting never stops the rest of your library from upgrading.
+
+### Fixed
+- **Startup:** DOOM no longer crashes or hangs right after launch on Steam when controller polling starts, even when no controller is plugged in.
+- **Vulkan:** Fixed decal atlas texture filtering on Vulkan so decals sample their full mipmap range correctly.
+- **Installer:** Installing or updating no longer fails the entire run when an older config, cache file, mod folder, loose override, or native save is damaged or busy.
+- **Migration:** Maps with damaged embedded mods or missing pre-1.0 mod pieces isolate only the broken items so surviving mods, rooms, prefabs, and saves still upgrade cleanly.
+
 ## v1.0.0-beta.3 -- 2026-12-06 (beta)
 
 **Skip leftover override copies and isolate failing mods**
