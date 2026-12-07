@@ -3,6 +3,48 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.1 -- 2026-12-06 (beta)
+
+**Per-map mod sharing, Lua scripting, and Asset Workbench**
+
+Maps now share and automatically download only the exact mod pieces they use, keeping your own mods separate while unavailable objects open as labeled stand-ins. This beta also adds sandboxed Lua mod scripting, the Asset Workbench with Campaign asset previews, a node-based Timelines canvas, and Workshop mod browsing.
+
+### New
+- **Mods:** Maps and prefabs share and automatically download the exact mod pieces they use into a local cache instead of whole mod folders.
+- **Mods:** Missing or unavailable mod objects open as labeled stand-ins that keep their place and wires so the rest of the map still plays.
+- **Mods:** Maps on this computer in the Mods tab lets you inspect cached map content, clear played-map downloads, or copy a map's mod into your own mods.
+- **Workshop:** Browse, subscribe to, and inspect community mods with screenshot galleries directly in the Snapmap+ window.
+- **Workshop:** Back up and restore your publishing key with a passphrase under Workshop & Publishing in Settings to manage published maps on another computer.
+- **Scripting:** Mods can include sandboxed Lua scripts that run on the match host during Play for custom enemies, weapons, logic nodes, HUD text, and effects.
+- **Assets:** Preview materials, textures, animated 3D models, audio waveforms, particles, environments, and DOOM 2016 Campaign assets in the Asset Workbench, then apply, place, or export them.
+- **Timelines:** Wire, rewire, and disconnect timeline event calls on a new snap-grid node canvas with Auto-Layout, marquee selection, bulk time shifting, and local undo.
+- **Prefabs:** Module prefabs now render in 3D in the Prefabs tab with rooms, placed objects, and separate module and object budget details.
+- **Weapons:** Custom weapons appear on the SnapMap weapon wheel, support pickup animations and starting ammo options, and refill from SnapMap ammo crates, drops, and logic.
+- **Co-op:** Safe client-side scripts sync custom effects, animations, HUD text, and 3D audio across co-op players without letting clients change host gameplay.
+
+### Improved
+- **Mods:** Publishing uploads missing mod content once with live MB progress and multi-part support, pinning the published copy while My Maps follows your local folders.
+- **Mods:** Map Rules and Choices between mods pick which mod wins conflicting edits, while each map applies its own settings, weapon HUD rules, and sound banks.
+- **Mods:** Install mods from ZIP archives or folders, refresh mods in the background with plain error messages, and view script summaries and logs in the Mods tab.
+- **Assets:** Custom mod textures stream on Vulkan and OpenGL on any graphics card without changing game files, alongside custom particle physics, layered wounds, and character attachments.
+- **Editor:** Searchable Settings, collapsible module groups in Entities, custom demons in AI and encounter pickers, full keyboard navigation, and immediate Load Rawmap opening streamline map editing.
+- **Co-op:** Lobbies wait until every player finishes downloading the map's mod content, show per-player progress, and remove unmodded players before desyncs occur.
+- **Performance:** Cached mod scans, background ZIP and mod preparation, on-demand mod views, and sub-millisecond startup checks cut editor lag and load pauses.
+- **Installer:** Installing or updating upgrades earlier SnapHak and beta mods, maps, rawmaps, and prefabs with a summary, keeping surviving rooms and logic when old mods are missing.
+
+### Fixed
+- **Mods:** Installed mods no longer leak settings or replacements into maps that do not use them, and Toybox hover previews no longer add mod requirements.
+- **Mods:** Stalled mod downloads cancel and resume accurately, and modded rocks and props no longer turn into black boxes after playing a map without that mod.
+- **Mods:** Saving and publishing keep mod priority order, map-wide mods, and custom demon choices, while custom demon kills award proper Player Score.
+- **Editor:** Unreadable My Maps saves are backed up safely instead of being silently deleted, and missing mods show a plain notice instead of a damaged-save dialog.
+- **Editor:** Applying an asset or saving entity edits updates the viewport right away without resetting position, and navmesh builds time out with a reason instead of hanging.
+- **Assets:** Ported demons stay in sync with the player during long glory kills, dissolve hair on death, restore pain and turn animations, and stop layered wounds drawing black.
+- **Scripting:** Settings, overrides, and cheats changed by a script or mod restore cleanly on map exit or crash, and custom HUD overlays hide during pause and menus.
+- **Audio:** Sound previews restore your personal audio settings afterward, solo voice capture no longer stalls on Left Shift, and custom 2D audio plays reliably.
+- **Compatibility:** Mod paths and exports work with long Windows paths and non-Latin characters, controllers work on non-default drives, and map string commands are limited to verified Snapmap+ events.
+
+_Plus 407 smaller fixes and internal changes._
+
 ## v0.2.1-beta.26 -- 2026-11-10 (beta)
 
 **Mods keep their content loaded and load complete**
