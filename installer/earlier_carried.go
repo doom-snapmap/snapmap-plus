@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,8 @@ var earlierCarrierName = regexp.MustCompile(`^smpkg\.([a-zA-Z0-9_.-]+)\.([0-9]{1
 
 type earlierCarrier struct {
 	key, digest string
-	parts       []string
+	total       int
+	parts       map[int]string
 }
 
 func addEarlierCarrier(all map[string]*earlierCarrier, name, value string) error {
@@ -32,16 +34,16 @@ func addEarlierCarrier(all map[string]*earlierCarrier, name, value string) error
 	}
 	i, _ := strconv.Atoi(fields[2])
 	n, _ := strconv.Atoi(fields[3])
-	if n == 0 || n > 262144 || i >= n || value == "" {
+	if n == 0 || i >= n || value == "" {
 		return fmt.Errorf("invalid package chunk %s", name)
 	}
 	key := fields[1]
 	c := all[key]
 	if c == nil {
-		c = &earlierCarrier{key: key, digest: fields[4], parts: make([]string, n)}
+		c = &earlierCarrier{key: key, digest: fields[4], total: n, parts: map[int]string{}}
 		all[key] = c
 	}
-	if c.digest != fields[4] || len(c.parts) != n || c.parts[i] != "" {
+	if c.digest != fields[4] || c.total != n || c.parts[i] != "" {
 		return fmt.Errorf("conflicting chunks for package %s", key)
 	}
 	c.parts[i] = value
@@ -49,8 +51,9 @@ func addEarlierCarrier(all map[string]*earlierCarrier, name, value string) error
 }
 
 func (c *earlierCarrier) unpack(root string) error {
-	chunks := make([]io.Reader, len(c.parts))
-	for i, value := range c.parts {
+	chunks := make([]io.Reader, c.total)
+	for i := 0; i < c.total; i++ {
+		value := c.parts[i]
 		if value == "" {
 			return fmt.Errorf("missing chunk %d of %s", i, c.key)
 		}
@@ -73,14 +76,10 @@ func (c *earlierCarrier) unpack(root string) error {
 	if err != nil {
 		return err
 	}
-	if len(z.File) > 4096 {
-		return fmt.Errorf("embedded package exceeds the earlier file count limit")
-	}
 	base := filepath.Join(root, "source")
 	if err = os.Mkdir(base, 0755); err != nil {
 		return err
 	}
-	var total uint64
 	for _, entry := range z.File {
 		name := strings.TrimSuffix(entry.Name, "/")
 		if !pinRelative(name) || entry.Mode()&os.ModeSymlink != 0 {
@@ -90,10 +89,9 @@ func (c *earlierCarrier) unpack(root string) error {
 		if entry.FileInfo().IsDir() {
 			continue
 		}
-		if entry.UncompressedSize64 > 64<<20 || total+entry.UncompressedSize64 > 256<<20 {
-			return fmt.Errorf("embedded package exceeds its original file size limits")
+		if entry.UncompressedSize64 > math.MaxInt64-1 {
+			return fmt.Errorf("invalid package entry size for %q", name)
 		}
-		total += entry.UncompressedSize64
 		if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return err
 		}

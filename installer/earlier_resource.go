@@ -63,13 +63,9 @@ func visitEarlierResourceFile(file string, visit func(kind, name, provider []byt
 		return err
 	}
 	defer f.Close()
-	const maxIndex = 64 << 20
-	data, err := io.ReadAll(io.LimitReader(f, maxIndex+1))
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return err
-	}
-	if len(data) > maxIndex {
-		return errors.New("installed-game resource index exceeds the size limit")
 	}
 	return walkEarlierResourceIndex(data, visit)
 }
@@ -131,7 +127,7 @@ func earlierResourceRows(index []byte, wanted map[string]earlierResource) (map[s
 }
 
 func (s earlierResourceSlice) packed(base string) ([]byte, error) {
-	if s.archive > 1 || s.offset > 1<<63-1 || s.stored > 64<<20 || s.size > 64<<20 {
+	if s.archive > 1 || s.offset > 1<<63-1 {
 		return nil, errors.New("invalid installed-game resource extent")
 	}
 	if s.stored == 0 && s.size == 0 && s.offset == 0 {
@@ -169,12 +165,9 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 		return err
 	}
 	defer index.Close()
-	data, err := io.ReadAll(io.LimitReader(index, (64<<20)+1))
+	data, err := io.ReadAll(index)
 	if err != nil {
 		return err
-	}
-	if len(data) > 64<<20 {
-		return errors.New("installed-game resource index exceeds its earlier size limit")
 	}
 	found, err := earlierResourceRows(data, wanted)
 	if err != nil {
@@ -208,17 +201,12 @@ func (r *earlierResourceRoot) read(wanted map[string]earlierResource, files map[
 	if err != nil {
 		return err
 	}
-	var total uint64
 	for _, key := range slices.Sorted(maps.Keys(wanted)) {
 		rows := found[key]
 		if len(rows) == 0 {
 			return fmt.Errorf("installed game has no exact %s resource %q for %s", wanted[key].kind, wanted[key].name, key)
 		}
 		first := rows[0]
-		total += uint64(first.size)
-		if total > 256<<20 {
-			return errors.New("earlier package resources exceed the decoded byte limit")
-		}
 		stored, err := first.packed(base)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)

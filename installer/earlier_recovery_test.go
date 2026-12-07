@@ -778,7 +778,8 @@ func TestEarlierCarrierZipBombLimit(t *testing.T) {
 	c := &earlierCarrier{
 		key:    "bomb",
 		digest: hex.EncodeToString(sum[:8]),
-		parts:  []string{base64.StdEncoding.EncodeToString(zb)},
+		total:  1,
+		parts:  map[int]string{0: base64.StdEncoding.EncodeToString(zb)},
 	}
 	work := t.TempDir()
 	err = c.unpack(work)
@@ -788,6 +789,46 @@ func TestEarlierCarrierZipBombLimit(t *testing.T) {
 	info, statErr := os.Stat(filepath.Join(work, "source", "payload.txt"))
 	if statErr == nil && info.Size() > 17 {
 		t.Fatalf("unpack wrote %d bytes before stopping; expected <= 17", info.Size())
+	}
+}
+
+func TestEarlierCarrierAllowsLargeEmbeddedPackage(t *testing.T) {
+	// Embedded beta.6-beta.19 packages can hold compressible assets (e.g. .mega2)
+	// whose uncompressed size exceeds 64 MiB. Unpacking must not enforce artificial caps.
+	const largeSize = 65 << 20
+	var raw bytes.Buffer
+	zw := zip.NewWriter(&raw)
+	w, err := zw.Create("assets/large.mega2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for range 65 {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zb := raw.Bytes()
+	sum := sha256.Sum256(zb)
+	c := &earlierCarrier{
+		key:    "large",
+		digest: hex.EncodeToString(sum[:8]),
+		total:  1,
+		parts:  map[int]string{0: base64.StdEncoding.EncodeToString(zb)},
+	}
+	work := t.TempDir()
+	if err := c.unpack(work); err != nil {
+		t.Fatalf("unpack rejected legitimate >64 MiB embedded asset: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(work, "source", "assets", "large.mega2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != largeSize {
+		t.Fatalf("unpacked size = %d, want %d", info.Size(), largeSize)
 	}
 }
 

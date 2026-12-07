@@ -215,9 +215,6 @@ func earlierPackageFiles(src string, doc map[string]any, stock *earlierResourceR
 		providers[key] = item
 		missing[item.request] = item
 	}
-	if len(missing) > 4096 {
-		return nil, fmt.Errorf("package exceeds the earlier manifest resource limit")
-	}
 	if len(missing) == 0 {
 		return files, nil
 	}
