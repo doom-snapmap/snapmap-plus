@@ -234,6 +234,7 @@ func TestMigrationConsentAndRecovery(t *testing.T) {
 }
 
 func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) {
+	useEarlierUnitTool(t)
 	data := t.TempDir()
 	original := tinyFixture(t, data)
 	file := filepath.Join(data, "rawmap.json")
@@ -242,12 +243,19 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 	writeF(t, file, body)
 	plan, done, err := preparePlayerMigration("", data, "")
 	done()
-	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "missing 1 of 2") || readF(t, file) != body || exists(filepath.Join(data, "cache")) {
-		t.Fatalf("partial dependency preflight: err=%v skipped=%+v", err, plan.Skipped)
+	if err != nil || !plan.ready() || plan.Maps != 1 || readF(t, file) != body || exists(filepath.Join(data, "cache")) {
+		t.Fatalf("partial dependency preflight: err=%v ready=%v maps=%d skipped=%+v", err, plan != nil && plan.ready(), plan.Maps, plan.Skipped)
 	}
-	if badPlan, badDone, badErr := preparePlayerMigration("", data, file); badErr == nil || badPlan != nil || !strings.Contains(badErr.Error(), "missing 1 of 2") {
-		badDone()
-		t.Fatalf("explicit partial export should fail: %v", badErr)
+	if _, _, strictErr := convertEarlierJSON([]byte(body), nil); strictErr == nil || !strings.Contains(strictErr.Error(), "missing 1 of 2") {
+		t.Fatalf("strict partial conversion should fail: %v", strictErr)
+	}
+	if expPlan, expDone, expErr := preparePlayerMigration("", data, file); expErr != nil || !expPlan.ready() || expPlan.Maps != 1 || readF(t, file) != body {
+		if expDone != nil {
+			expDone()
+		}
+		t.Fatalf("recoverable export should keep surviving row: err=%v ready=%v", expErr, expPlan != nil && expPlan.ready())
+	} else {
+		expDone()
 	}
 	if err = os.Remove(file); err != nil {
 		t.Fatal(err)
@@ -278,12 +286,15 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 
 func TestMigrationDeclinesConflictingMyOverridesFolder(t *testing.T) {
 	useEarlierUnitTool(t)
+	doom := t.TempDir()
+	oneStockRequest(t, doom, "generated/decls/material/stock/wall.decl")
+	writeF(t, filepath.Join(doom, "base", "snap_gameresources.pindex"), readF(t, filepath.Join(doom, "base", "gameresources.pindex")))
 	data := t.TempDir()
 	current := filepath.Join(data, "mods", "my-overrides", "mod.json")
 	writeF(t, current, `{"name":"This is my own unrelated mod"}`)
 	loose := filepath.Join(data, "overrides", "generated", "decls", "material", "mine", "lamp.decl")
 	writeF(t, loose, "original")
-	p, done, err := preparePlayerMigration("", data, "")
+	p, done, err := preparePlayerMigration(doom, data, "")
 	defer done()
 	if err != nil || !p.ready() {
 		t.Fatalf("unrelated mod collides: err=%v ready=%v", err, p != nil && p.ready())

@@ -161,6 +161,9 @@ func TestEarlierCookedSpellingsAndBorrowedSound(t *testing.T) {
 
 func TestModLibraryResilience(t *testing.T) {
 	useEarlierUnitTool(t)
+	doom := t.TempDir()
+	oneStockRequest(t, doom, "generated/decls/entitydef/stock/actor.decl")
+	writeF(t, filepath.Join(doom, "base", "snap_gameresources.pindex"), readF(t, filepath.Join(doom, "base", "gameresources.pindex")))
 	data := t.TempDir()
 
 	// 1. ID-less package.json inside mods/ with spaces/parens folder name converts cleanly.
@@ -207,7 +210,7 @@ func TestModLibraryResilience(t *testing.T) {
 	abandonedPlan, _ := json.Marshal(earlierModPlan{filepath.Join("mods", "Abandoned"), filepath.Join("mods", "Abandoned"), abandonedHash})
 	writeF(t, filepath.Join(abandonedTx, "plan.json"), string(abandonedPlan))
 
-	plan, done, err := preparePlayerMigration("", data, "")
+	plan, done, err := preparePlayerMigration(doom, data, "")
 	if err != nil {
 		t.Fatalf("preparePlayerMigration aborted: %v", err)
 	}
