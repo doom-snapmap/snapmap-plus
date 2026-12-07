@@ -9,6 +9,8 @@
 #include "fly_to.h"
 #include "fly_to_math.h"
 #include "signatures.h"
+#include "host_image.h"
+#include "process_heap_scope.h"
 #include "backend_log.h"
 #include "snapmap_plus_iface.h"
 
@@ -48,8 +50,10 @@ typedef void (*set_state_fn)(void *editor, int state);
 
 enum { FLY_IDLE = 0, FLY_SWITCH, FLY_VERIFY, FLY_PLACE, FLY_SETTLE };
 
-static set_state_fn   g_set_state = NULL;
-static sh_iface      *g_iface     = NULL;
+static set_state_fn        g_set_state = NULL;
+static sh_process_heap_api g_heap;
+static int                 g_heap_ok   = 0;
+static sh_iface           *g_iface     = NULL;
 static volatile LONG  g_faulted   = 0;
 static volatile LONG  g_phase     = FLY_IDLE;
 static volatile LONG  g_id        = -1;
@@ -129,14 +133,24 @@ static int fly_read_target(unsigned char *ed, int id, sh_fly_vec3 *centre, float
 int sh_fly_to_install(const sig_result *results, size_t count)
 {
     size_t i;
+    g_set_state = NULL;
+    g_heap_ok = sh_process_heap_bind(&g_heap, results, count, sh_host_image_base());
     for (i = 0; i < count; i++) {
         if (results[i].name && !strcmp(results[i].name, "GridSetEditorState") && results[i].status == SIG_OK) {
             g_set_state = (set_state_fn)results[i].addr;
-            return 1;
+            break;
         }
     }
-    backend_log("FLY: GridSetEditorState unresolved; fly to entity works only from Object Mode");
-    return 0;
+    if (!g_set_state) {
+        backend_log("FLY: GridSetEditorState unresolved; fly to entity works only from Object Mode");
+        return 0;
+    }
+    if (!g_heap_ok) {
+        g_set_state = NULL;
+        backend_log("FLY: process heap scope unresolved; fly to entity works only from Object Mode");
+        return 0;
+    }
+    return 1;
 }
 
 int sh_fly_to_request(int id, sh_iface *iface)
@@ -173,12 +187,25 @@ void sh_fly_to_tick(void *editor)
                 /* fall through to PLACE this frame */
             } else if (state == 1) {
                 unsigned char *sel = *(unsigned char **)(ed + ED_SEL_OFF);
-                if (!g_set_state) { fly_fail("Press Tab to enter Object Mode first."); return; }
+                sh_process_heap_scope scope;
+                if (!g_set_state || !g_heap_ok) { fly_fail("Press Tab to enter Object Mode first."); return; }
                 if (*(int *)(ed + ED_MODULE_MODE_OFF + MM_IDLE_OFF) != 1) { fly_fail("Finish the Blueprint action first."); return; }
-                if (sel) *(int *)(sel + SEL_TAB_CLEAR_OFF) = 0;
-                *(int *)(ed + ED_MODULE_MODE_OFF + MM_IDLE_OFF) = 1;
-                *(int *)(ed + ED_MODULE_MODE_OFF + MM_ENTER_FLAG_OFF) = 1;
-                g_set_state(ed, 2);
+                if (!sh_process_heap_enter(&g_heap, &scope)) {
+                    backend_log("FLY: process heap scope unavailable; refusing GridSetEditorState");
+                    fly_fail("Press Tab to enter Object Mode first.");
+                    return;
+                }
+                __try {
+                    if (sel) *(int *)(sel + SEL_TAB_CLEAR_OFF) = 0;
+                    *(int *)(ed + ED_MODULE_MODE_OFF + MM_IDLE_OFF) = 1;
+                    *(int *)(ed + ED_MODULE_MODE_OFF + MM_ENTER_FLAG_OFF) = 1;
+                    g_set_state(ed, 2);
+                } __finally {
+                    if (!sh_process_heap_leave(&scope)) {
+                        InterlockedExchange(&g_faulted, 1);
+                        backend_log("FLY: process heap scope could not be restored; fly to entity retired");
+                    }
+                }
                 InterlockedExchange(&g_phase, FLY_VERIFY);
                 return;
             } else {

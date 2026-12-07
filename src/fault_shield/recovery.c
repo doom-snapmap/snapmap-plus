@@ -12,6 +12,7 @@
 #include "../backend/commands.h"
 #include "fault_record.h"
 #include "../backend/hook.h"
+#include "../backend/process_heap_scope.h"
 #include "recovery.h"
 #include "shield_sigs.h"
 
@@ -71,6 +72,26 @@ int recovery_redirected_this_frame(void)
 }
 static int g_state  = 0;            /* 1 = recover, 2 = wait-exit */
 static int g_frames = 0;
+static sh_process_heap_api g_heap;
+static int g_heap_bound  = 0;
+static int g_heap_warned = 0;
+
+/* Bind the process-heap API resolved during backend install so SetState never runs on the map heap. */
+void sh_recovery_set_process_heap(const sh_process_heap_api *api)
+{
+    if (api && api->get && api->push && api->pop) {
+        g_heap = *api;
+        g_heap_bound = 1;
+    } else {
+        memset(&g_heap, 0, sizeof g_heap);
+        g_heap_bound = 0;
+    }
+}
+
+/* idSnapEditorLocal::IsActive() reads +0x9 (written by editor_set_active only after OnActivate succeeds). */
+#ifndef ED_IS_ACTIVE
+#define ED_IS_ACTIVE 0x09u
+#endif
 
 /* No resolved singleton means no editor operations. */
 static uint8_t *editor(void) { return g_editor_at; }
@@ -84,14 +105,15 @@ static int in_editor(void)
 {
     uint8_t *ed = editor();
     if (!ed) return 0;
-    return *(void **)(ed + ED_MAP_PTR) != NULL
+    return *(volatile uint8_t *)(ed + ED_IS_ACTIVE) != 0
+        && *(void **)(ed + ED_MAP_PTR) != NULL
         && *(volatile int32_t *)(ed + ED_DEACT_REASON) == 0
         && *(volatile int32_t *)(ed + ED_STATE) != 0;
 }
 
 void recovery_arm(void)
 {
-    if (InterlockedExchange(&g_armed, 1) == 0) { g_state = 1; g_frames = 0; }
+    if (InterlockedExchange(&g_armed, 1) == 0) { g_state = 1; g_frames = 0; g_heap_warned = 0; }
 }
 
 /* Drive exit only with a live editor, RUNNING load state, and a menu screen, since StartMenu Begin
@@ -133,8 +155,31 @@ static void recovery_tick(void)
             void *ms = *(void **)(ed + ED_MENU_SCREEN);
             if (ms == NULL)
                 break;   /* the StartMenu Begin writes through this object -- wait until it exists */
-            if (ed_state() != EDITOR_STATE_STARTMENU)
-                SetState(ed, EDITOR_STATE_STARTMENU);
+            if (ed_state() != EDITOR_STATE_STARTMENU) {
+                sh_process_heap_scope scope;
+                int scoped = 0;
+                if (g_heap_bound) {
+                    if (!sh_process_heap_enter(&g_heap, &scope)) {
+                        if (!g_heap_warned) {
+                            shield_fault f = { "load", -1,
+                                "recovery: process heap scope unavailable -- SetState deferred", 0, 0 };
+                            shield_emit(&f);
+                            g_heap_warned = 1;
+                        }
+                        break;
+                    }
+                    scoped = 1;
+                }
+                __try {
+                    SetState(ed, EDITOR_STATE_STARTMENU);
+                } __finally {
+                    if (scoped && !sh_process_heap_leave(&scope)) {
+                        shield_fault f = { "load", -1,
+                            "recovery: process heap scope did not restore after SetState", 0, 0 };
+                        shield_emit(&f);
+                    }
+                }
+            }
             if (ed_state() == EDITOR_STATE_STARTMENU && *(volatile uint8_t *)(ed + ED_EXITING) == 0) {
                 *(volatile int32_t *)(ed + ED_EXIT_PENDING) = 1;
                 ms = *(void **)(ed + ED_MENU_SCREEN);   /* re-read: SetState can rebuild the screen */

@@ -132,7 +132,11 @@ static decl_src_rebuild_fn g_decl_rebuild = NULL;  /* +0x40 Save-to-Decl rebuild
 static get_decls_fn       g_get_decls     = NULL;  /* +0x110 enum-decls-of-resclass (GetDeclsOfType) */
 static const uint8_t     *g_cvarsys_slot  = NULL;  /* glb_resolve("cvar_system_slot"); NULL = unresolved */
 static void              *g_devlayer_cvar = NULL;  /* cached snapEdit_enableDevLayer idCVar* (lazy; dev-layer gate) */
+static sh_process_heap_api g_mods_heap;
 static volatile LONG  g_installed = 0;
+
+/* Fault Shield recovery uses the same bound process-heap API for SetState. */
+extern void sh_recovery_set_process_heap(const sh_process_heap_api *api);
 
 const uint8_t *sh_iface_engine_editor_base(void)
 {
@@ -899,6 +903,9 @@ static char *slot_get_inherit(sh_iface *self, int id)
 /* Construct title/text idStr objects, show the toast, then destroy both. */
 static void slot_toast(sh_iface *self, const char *title, const char *text)
 {
+    sh_process_heap_scope scope;
+    uint8_t tStr[IDSTR_SIZE], xStr[IDSTR_SIZE];
+    int built_title = 0, built_text = 0;
     (void)self;
     /* Log before editor guards so unavailable/short-lived toasts remain observable. */
     {
@@ -911,18 +918,34 @@ static void slot_toast(sh_iface *self, const char *title, const char *text)
     if (!ed) return;
     void *screen = NULL;
     if (!sh_read_ptr(ed + ED_SCREEN_OFF, &screen) || screen == NULL) return;
+    if (!sh_process_heap_enter(&g_mods_heap, &scope)) {
+        backend_log("TOAST: process heap scope unavailable; toast skipped");
+        return;
+    }
 
-    uint8_t tStr[IDSTR_SIZE], xStr[IDSTR_SIZE];
     memset(tStr, 0, sizeof tStr);
     memset(xStr, 0, sizeof xStr);
     __try {
-        g_idstr_ctor(tStr, title ? title : "");
-        g_idstr_ctor(xStr, text  ? text  : "");
-        g_toast(screen, tStr, xStr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    /* Destructors release heap storage and preserve inline buffers. */
-    __try { g_idstr_dtor(xStr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    __try { g_idstr_dtor(tStr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        __try {
+            g_idstr_ctor(tStr, title ? title : "");
+            built_title = 1;
+            g_idstr_ctor(xStr, text  ? text  : "");
+            built_text = 1;
+            g_toast(screen, tStr, xStr);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("TOAST: native toast call faulted");
+        }
+        /* Destructors release heap storage and preserve inline buffers. */
+        if (built_text) {
+            __try { g_idstr_dtor(xStr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+        if (built_title) {
+            __try { g_idstr_dtor(tStr); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("TOAST: process heap scope could not be restored");
+    }
 }
 
 
@@ -1461,7 +1484,6 @@ static int ie_mods_delete(const int *ids, int count)
 /* The idStr assignments that shift the tag list can reallocate an entry. The
  * list lives in the edit, which outlives Play, so they run on the process heap:
  * a console command's current heap is the map heap, which Play releases. */
-static sh_process_heap_api g_mods_heap;
 
 static int ie_mods_remove_tag(const char *tag)
 {
@@ -1610,7 +1632,8 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
         mods.map_json        = ie_mods_map_json;
         mods.map_info        = ie_mods_map_info;
         mods.delete_entities = ie_mods_delete;
-        (void)sh_process_heap_bind(&g_mods_heap, results, n, module_base); /* unbound: the tag edit refuses */
+        if (sh_process_heap_bind(&g_mods_heap, results, n, module_base))
+            sh_recovery_set_process_heap(&g_mods_heap); /* unbound: tag edits and toasts refuse */
         mods.remove_tag      = ie_mods_remove_tag;
         mods.busy            = ie_mods_busy;
         mods.toast           = ie_mods_toast;

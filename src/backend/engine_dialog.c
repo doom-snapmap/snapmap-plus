@@ -12,6 +12,7 @@
 #include "engine_dialog.h"
 #include "hook.h"
 #include "engine_globals.h"
+#include "process_heap_scope.h"
 
 /* Build 13954591 (Vulkan RVAs; the signatures carry both renderers'): AddDialog 0x102E4E0, AddDialogWrapper 0xFCC6A0,
  * ShowDialog 0x1034180, descriptor constructor 0x102DDF0, DialogAction 0x1031CB0. Manager queue at +0x900, count at
@@ -61,7 +62,9 @@ static ed_add_wrapper_fn  g_clear_wrapper;
 static ed_assign_cstr_fn  g_assign_cstr;
 static ed_action_fn       g_action_original;
 static void *const volatile *g_shell_slot;    /* the engine's idMenuShellLocal* slot */
-static int                g_installed;
+static sh_process_heap_api   g_heap;
+static int                   g_heap_bound;
+static int                   g_installed;
 
 /* The answer, as the engine reported it. -1 = no button dispatched yet. */
 static volatile LONG g_answer = -1;
@@ -113,7 +116,8 @@ static void *ed_find_descriptor(int gdm_id);
 /* Assigns the pending text to our queued descriptor. Returns 1 if the descriptor matched and its text was replaced. */
 static int ed_inject(void *descriptor)
 {
-    int id = 0;
+    sh_process_heap_scope scope;
+    int id = 0, scoped = 0, assigned = 0, restored = 1;
 
     if (!descriptor) return 0;
     if (InterlockedCompareExchange(&g_pending_id, 0, 0) < 0) return 0;
@@ -121,12 +125,35 @@ static int ed_inject(void *descriptor)
     if (id != (int)InterlockedCompareExchange(&g_pending_id, 0, 0)) return 0;
     if (!g_pending_key[0] || !g_assign_cstr) return 0;
 
-    __try {
-        g_assign_cstr((uint8_t *)descriptor + ED_DESC_TEXT, g_pending_key);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        backend_log("engine-dialog: assigning custom descriptor text raised an exception");
+    if (g_heap_bound) {
+        if (!sh_process_heap_enter(&g_heap, &scope)) {
+            backend_log("engine-dialog: process heap scope unavailable; custom descriptor text refused");
+            return 0;
+        }
+        scoped = 1;
+    }
+#ifndef SH_ENGINE_DIALOG_TESTING
+    else {
+        backend_log("engine-dialog: process heap API unbound; custom descriptor text refused");
         return 0;
     }
+#endif
+
+    __try {
+        __try {
+            g_assign_cstr((uint8_t *)descriptor + ED_DESC_TEXT, g_pending_key);
+            assigned = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("engine-dialog: assigning custom descriptor text raised an exception");
+            assigned = 0;
+        }
+    } __finally {
+        if (scoped && !sh_process_heap_leave(&scope)) {
+            backend_log("engine-dialog: process heap scope could not be restored after descriptor text write");
+            restored = 0;
+        }
+    }
+    if (!assigned || !restored) return 0;
     InterlockedExchange(&g_injected, 1);
     return 1;
 }
@@ -186,6 +213,8 @@ static int ed_remove_hooks(void)
     g_add_wrapper = NULL;
     g_clear_wrapper = NULL;
     g_assign_cstr = NULL;
+    memset(&g_heap, 0, sizeof g_heap);
+    g_heap_bound = 0;
     return 1;
 }
 
@@ -208,6 +237,13 @@ int sh_engine_dialog_install(const sig_result *results, size_t count,
                     "and the shell slot must all resolve");
         return 0;
     }
+    g_heap_bound = sh_process_heap_bind(&g_heap, results, count, module_base);
+#ifndef SH_ENGINE_DIALOG_TESTING
+    if (!g_heap_bound) {
+        backend_log("engine-dialog: off -- MemLocalGet, MemLocalPushHeap and MemLocalPopHeap must resolve");
+        return 0;
+    }
+#endif
     g_shell_slot = (void *const volatile *)shell_slot;
 
     g_add_wrapper = (ed_add_wrapper_fn)wrapper;
@@ -476,6 +512,8 @@ void sh_engine_dialog_test_reset(void)
     g_action_original = NULL;
     g_shell_slot = NULL;
     g_test_shell_cell = NULL;
+    memset(&g_heap, 0, sizeof g_heap);
+    g_heap_bound = 0;
     g_installed = 0;
     g_pending_key[0] = '\0';
     InterlockedExchange(&g_answer, -1);
