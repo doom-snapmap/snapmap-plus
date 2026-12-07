@@ -34,7 +34,7 @@
         { "type": "boolean", "name": "broken" },
         { "type": "string|nil", "name": "why", "doc": "the reason when the first value is false" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Removes one named constraint from an entity's ragdoll so the body comes apart there."
     },
     {

@@ -35,7 +35,7 @@ const sh_api_hook_info SH_SCRIPT_HOOKS[SH_SCRIPT_HOOK_COUNT] = {
     { "kill", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER },
     { "projectile_impact", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER },
     { "hud_paint", SH_API_COMPOSE_NOTIFY, SH_API_REALM_CLIENT },
-    { "player_input", SH_API_COMPOSE_FILTER, SH_API_REALM_SERVER },
+    { "player_input", SH_API_COMPOSE_FILTER, SH_API_REALM_SHARED },
     { "player_move", SH_API_COMPOSE_EXCLUSIVE, SH_API_REALM_SERVER },
     { "snapmap_action", SH_API_COMPOSE_FILTER, SH_API_REALM_SERVER },
     { "weapon_deploy", SH_API_COMPOSE_NOTIFY, SH_API_REALM_SERVER },

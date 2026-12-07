@@ -618,6 +618,7 @@ static void run_tick(void)
         g_frame++;
         dt = frame_seconds();
         __try {
+            sh_script_api_frame();
             sh_script_tick(g_time, dt);
         } __except (av_only(GetExceptionCode())) {
             hooks_log("Mod scripts stopped for this map after an internal fault in Snapmap+; the game goes on. "

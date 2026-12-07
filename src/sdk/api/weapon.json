@@ -24,7 +24,9 @@
         { "name": "movement_rate", "type": "number", "optional": true, "doc": "Normalized hip spread added per second at the player's reference run speed. Supply with movement_threshold to enable a shared movement and firing accumulator." },
         { "name": "movement_threshold", "type": "number", "optional": true, "doc": "Minimum horizontal speed as a fraction of reference run speed. Grounded forward or side input above this value builds spread. Releasing movement allows recovery." }
       ],
-      "returns": [{ "type": "boolean", "doc": "True when the spread response is available." }],
+      "returns": [
+        { "type": "boolean", "doc": "True when the spread response is available." }
+      ],
       "realm": "shared", "teardown": "entity", "since": 1,
       "doc": "Applies constant-rate hip spread recovery and stance-specific limits to this weapon. The declaration supplies the standing range, full recovery duration, bases and per-shot additions."
     },
@@ -201,7 +203,9 @@
         { "name": "enter_ms", "type": "integer", "doc": "Full aim-in time in milliseconds." },
         { "name": "exit_ms", "type": "integer", "doc": "Full aim-out time in milliseconds." }
       ],
-      "returns": [{ "type": "boolean", "doc": "True when the player's active zoom transition was available." }],
+      "returns": [
+        { "type": "boolean", "doc": "True when the player's active zoom transition was available." }
+      ],
       "realm": "client", "teardown": "entity", "since": 1,
       "doc": "Call each camera frame while your weapon is active to retime this player's field-of-view and hands transition. A partial reversal uses the fraction of travel remaining."
     },
@@ -258,7 +262,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the active weapon's animatedSpinnyThing state was updated." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel."
     },
     {

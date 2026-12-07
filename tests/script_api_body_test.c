@@ -415,7 +415,18 @@ int main(void)
     test_no_types();
     test_has_gore();
     test_ragdoll_gravity();
+    /* Client realm: break_constraint is client_callable for client ragdoll presentation,
+     * while ragdoll_gravity remains host-only. */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    run("api = 1\n"
+        "local b = ent(0)\n"
+        "local ok, why = b:break_constraint('CSHead_Head_Part01_Md')\n"
+        "assert(ok == true, tostring(why))\n"
+        "local ok2, err2 = pcall(function() return b:ragdoll_gravity(0.5) end)\n"
+        "assert(not ok2 and tostring(err2):find('\"ragdoll_gravity\" runs on the host; this peer is a client', 1, true))\n", 1);
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
     CHECK(sh_script_bytes_in_use() == 0);
     printf(g_fail ? "script_api_body_test: FAILED\n" : "script_api_body_test: ok\n");
     return g_fail;

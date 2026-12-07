@@ -48,7 +48,7 @@
         { "type": "boolean|nil", "name": "ok", "doc": "true when bound" },
         { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame."
     },
     {
@@ -58,7 +58,7 @@
         { "type": "boolean|nil", "name": "ok" },
         { "type": "string", "name": "why", "doc": "the reason when the first value is nil" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Ends the shared pose this entity owns and releases its render entities."
     }
   ]

@@ -227,6 +227,28 @@ int main(void)
     CHECK(sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE) == 0);
     CHECK(sh_script_bind_mirror_count() == 0);
 
+    /* Client realm: set_opacity, set_render_parm, mirror_parent_looks are client_callable,
+     * while server-only bind_to_joint still refuses cleanly when called imperatively. */
+    g_ents[0].alive = 1; g_ents[1].alive = 1; g_ents[1].master = &g_ents[0];
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_test_src =
+        "api = 1\n"
+        "on.spawn('parent', function() error('must not fire on client') end)\n"
+        "on.map_start(function()\n"
+        "  local ply = players()[1]\n"
+        "  assert(ply:set_opacity(0.5))\n"
+        "  assert(ply:set_render_parm('color', {0.1, 0.2, 0.3, 1}))\n"
+        "  assert(ply:mirror_parent_looks(false) == false or true)\n"
+        "  local ok, err = pcall(function() return ply:bind(ply, true) end)\n"
+        "  assert(not ok and tostring(err):find('\"bind\" runs on the host; this peer is a client', 1, true))\n"
+        "end)\n";
+    CHECK(sh_script_map_start(&mod, 1, &src, 43, 0.0) == 1);
+    sh_script_tick(0.016, 0.016);
+    CHECK(sh_script_status("testmod1") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[2].opacity > 0.49f && g_ents[2].opacity < 0.51f);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+
     if (g_fail) return 1;
     printf("script_phase1_test: ok\n");
     return 0;

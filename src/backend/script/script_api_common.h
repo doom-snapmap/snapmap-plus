@@ -166,6 +166,8 @@ typedef struct sh_script_engine {
     int      (*time_start_slowmo)(float scale, float ease_in_sec, float duration_sec, float ease_out_sec);
     int      (*time_exit_slowmo)(void);
     int      (*time_reset)(void);
+    /* This machine's locally controlled idPlayer* (sh_entity_local_player), or NULL when none is in the map. */
+    void    *(*local_player)(void);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for
@@ -286,6 +288,10 @@ void sh_script_api_push_vec(lua_State *L, const float v[3]);
 void sh_script_api_push_engine_entity(lua_State *L, void *ent);
 /* The handle for an engine entity (recording a reference when needed), or 0. */
 sh_script_handle sh_script_api_handle_of(void *ent);
+/* This machine's locally controlled idPlayer*, or NULL when unavailable; *out_supported is 1 when the engine
+ * table supplies local_player. */
+void *sh_script_api_local_player_ex(int *out_supported);
+void *sh_script_api_local_player(void);
 
 /* The entity's kind (SH_SCRIPT_KIND_*). */
 int sh_script_api_kind(void *ent);
@@ -303,6 +309,20 @@ typedef int (*sh_script_player_vel_set_fn)(void *player, const float vel[3]);
 void sh_script_api_set_player_velocity(sh_script_player_vel_get_fn get_fn, sh_script_player_vel_set_fn set_fn);
 int  sh_script_api_player_get_velocity(void *player, float out[3]);
 int  sh_script_api_player_set_velocity(void *player, const float vel[3]);
+
+/* Decoupled client -> host physical modifier key bridge (script_api_net supplies it when registered;
+ * script_api_player uses it so pure tests that omit script_api_net still link cleanly). */
+typedef int     (*sh_script_net_send_mods_fn)(uint8_t mod_mask);
+typedef uint8_t (*sh_script_net_peer_mods_fn)(int peer);
+typedef int     (*sh_script_net_player_peer_fn)(void *player);
+typedef void    (*sh_script_net_ensure_recv_fn)(void);
+void sh_script_api_set_net_input_mods(sh_script_net_send_mods_fn send_fn,
+                                      sh_script_net_peer_mods_fn peer_mods_fn,
+                                      sh_script_net_player_peer_fn player_peer_fn,
+                                      sh_script_net_ensure_recv_fn ensure_recv_fn);
+int  sh_script_api_net_send_input_mods(uint8_t mod_mask);
+int  sh_script_api_net_remote_input_mods(void *player, uint8_t *out_mask);
+void sh_script_api_net_ensure_recv(void);
 
 /* Run an event on an entity at once, with the result in *ret (may be NULL). 1 when the engine ran it (ret->type 0:
  * the receiver did not answer). */

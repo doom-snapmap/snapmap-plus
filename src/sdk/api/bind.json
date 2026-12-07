@@ -76,7 +76,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when applied" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Sets how see-through the entity is."
     },
     {
@@ -91,7 +91,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when applied" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Sets a shader parameter on the entity's render model."
     },
     {
@@ -102,7 +102,7 @@
       "returns": [
         { "type": "boolean", "doc": "true when the mirroring was set or cleared" }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights."
     }
   ]

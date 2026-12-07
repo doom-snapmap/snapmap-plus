@@ -1298,6 +1298,46 @@ static void test_spatial_queries(void)
     sh_script_api_set_engine(&k_engine);
 }
 
+static void test_client_pose_on_replicated_mod_entity(void)
+{
+    sh_script_engine test_engine = k_engine;
+    test_engine.joint_snapshot = f_joint_snapshot;
+    test_engine.pose_bind = f_pose_bind;
+    test_engine.pose_publish = f_pose_publish;
+    test_engine.pose_unbind = f_pose_unbind;
+    sh_script_api_set_engine(&test_engine);
+    native_binds = native_publishes = native_unbinds = 0;
+    memset(native_last_role_count, 0, sizeof native_last_role_count);
+    pose_tick = 88;
+
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    /* ent(3) is mods/apitest1/props/crate replicated from Host (owner_mod == -1, not locally spawned);
+     * ent(1) is stock ai/demon/imp and must still be refused as foreign. */
+    run("api = 1\n"
+        "on.spawn('ai/brute', function() error('server spawn hook must not run on client') end)\n"
+        "local rig = pose_program(nil, {'body'}, {1}, {{1}, {1}})\n"
+        "on.map_start(function()\n"
+        "  local host_ent = ent(0)\n"
+        "  local stock_ent = ent(1)\n"
+        "  local repl_mod_ent = ent(3)\n"
+        "  local denied, why = host_ent:bind_pose(rig, { stock_ent })\n"
+        "  print('cli_foreign', denied, why)\n"
+        "  local ok, bwhy = host_ent:bind_pose(rig, { repl_mod_ent })\n"
+        "  print('cli_bound', ok, bwhy)\n"
+        "  host_ent:unbind_pose()\n"
+        "  print('cli_unbound')\n"
+        "end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    CHECK(has(log_now(), "cli_foreign\tnil\tevery render entity must belong to this mod"));
+    CHECK(has(g_log, "cli_bound\ttrue"));
+    CHECK(has(g_log, "cli_unbound"));
+    CHECK(native_binds == 1 && native_publishes >= 2 && native_unbinds == 1);
+
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    sh_script_api_set_engine(&k_engine);
+}
+
 int main(void)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -1330,6 +1370,7 @@ int main(void)
     test_skel_joint_index();
     test_animation_sample();
     test_tint();
+    test_client_pose_on_replicated_mod_entity();
     sh_script_map_end();
     CHECK(sh_script_bytes_in_use() == 0);
     printf(g_fail ? "script_api_test: FAILED\n" : "script_api_test: ok\n");

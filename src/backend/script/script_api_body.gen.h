@@ -3,7 +3,7 @@
 static const sh_script_api_row k_api_body[] = {
     { "sync_partner", l_sync_partner, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
     { "wounds_open", l_wounds_open, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_NONE, 1, SH_API_NO_UPVALUE, 1 },
-    { "break_constraint", l_break_constraint, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 0 },
+    { "break_constraint", l_break_constraint, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 1 },
     { "ragdoll_gravity", l_ragdoll_gravity, SH_SCRIPT_API_METHOD, SH_API_KIND_ENTITY, SH_API_REALM_SERVER, SH_API_TEARDOWN_ENTITY, 1, SH_API_NO_UPVALUE, 0 },
 };
 #define K_API_BODY_COUNT (sizeof k_api_body / sizeof k_api_body[0])

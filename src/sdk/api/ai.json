@@ -363,7 +363,7 @@
         { "name": "target", "type": "entity" },
         { "name": "spline", "type": "table", "doc": "{ times = {0..1 rising}, values = {numbers}, roll = degrees from -360 to 360 (default 90, left) }, or knots { { t =, v = }, ... }." },
         { "name": "seconds", "type": "number", "doc": "How many seconds ahead to predict the target's position; 0 or more." },
-        { "name": "flags", "type": "string", "optional": true, "doc": "Only \"TF_NAV_GROUND\":   every point must stand on the ground." }
+        { "name": "flags", "type": "string", "optional": true, "doc": "Only \"TF_NAV_GROUND\":    every point must stand on the ground." }
       ],
       "returns": [
         { "type": "boolean|nil", "doc": "True when the curve is clear; false when blocked; nil when unknown." },
@@ -566,7 +566,7 @@
     {
       "name": "muzzle_on_target", "form": "method", "on": "ai", "c": "l_muzzle_on_target",
       "args": [
-        { "name": "test", "type": "string", "optional": true, "doc": "\"pull\" (default), \"firing\" or \"plain\":   which radius weight the game's muzzle test uses." },
+        { "name": "test", "type": "string", "optional": true, "doc": "\"pull\" (default), \"firing\" or \"plain\":    which radius weight the game's muzzle test uses." },
         { "name": "hand", "type": "string", "optional": true, "doc": "\"left\" or \"right\"; absent uses the demon's weapon hand." }
       ],
       "returns": [
@@ -591,7 +591,7 @@
     {
       "name": "hold", "form": "method", "on": "ai", "c": "l_hold",
       "args": [
-        { "name": "turn", "type": "string", "optional": true, "doc": "\"RELAXED\", \"COMBAT\" (default) or \"INCOVER\":   the turn type of the idle." }
+        { "name": "turn", "type": "string", "optional": true, "doc": "\"RELAXED\", \"COMBAT\" (default) or \"INCOVER\":    the turn type of the idle." }
       ],
       "returns": [
         { "type": "boolean|nil", "doc": "True when the demon will turn in place toward its aim focus; nil when it could not be taken over." },
@@ -669,7 +669,7 @@
         { "type": "boolean", "doc": "True when the hide list was set." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Hides the named meshes of a demon or gore entity when the game shows a gore wound."
     },
     {
@@ -682,7 +682,7 @@
         { "type": "boolean", "doc": "True when the effect was registered." },
         { "type": "string|nil", "doc": "Why not, when the first value is false." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Registers an effect that starts when a gore wound actually opens on a demon or gore entity."
     },
     {

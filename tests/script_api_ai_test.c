@@ -3338,6 +3338,37 @@ static void test_native_path_child(void)
     CHECK(!sh_ai_fsm_has_native_path((const uint8_t *)&alert, &fields));
 }
 
+static void test_client_realm_ai_presentation(void)
+{
+    const char *log;
+    printf("-- client realm: destructible + enemy.bind no-op cleanly; wound_hides & wound_effect run on client\n");
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_events[0] = 0;
+    CHECK(start(
+        "api = 1\n"
+        "assert(destructible('breakable/tyrant/chest', { pieces = { { preset = 1 } } }) == true)\n"
+        "require('enemy').bind('ai/brute', {\n"
+        "  bind = function(def) assert(destructible(def, { pieces = { { preset = 1 } } }) == true) end,\n"
+        "  spawn = function() error('server spawn must not fire on client') end,\n"
+        "  think = function() error('server think must not fire on client') end,\n"
+        "})\n"
+        "local d = ent(1)\n"
+        "assert(d:wound_hides('wounds/brute/chest', { 'body$2@chest' }) == true)\n"
+        "assert(d:wound_effect('wounds/brute/chest', 'FX_CINEMATIC_4') == true)\n"
+        "local ok, err = pcall(function() d:move_to({ x = 1, y = 2, z = 3 }) end)\n"
+        "assert(not ok and string.find(tostring(err), '\"move_to\" runs on the host; this peer is a client', 1, true))\n"
+        "print('client_ai_ok')\n"));
+    tick();
+    CHECK(sh_script_status("aaaaaaaa") == SH_SCRIPT_RUNNING);
+    log = log_of("aaaaaaaa");
+    CHECK(strstr(log, "client_ai_ok\n") != NULL);
+    CHECK(strstr(g_events, "destructible\n") == NULL);
+    CHECK(strstr(g_events, "wound_hides mods/aaaaaaaa/wounds/brute/chest: body$2@chest\n") != NULL);
+    CHECK(strstr(g_events, "wound_effect 1 mods/aaaaaaaa/wounds/brute/chest FX_CINEMATIC_4\n") != NULL);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 int main(int argc, char **argv)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
@@ -3397,6 +3428,7 @@ int main(int argc, char **argv)
     test_eternal_interrupts();
     test_destructible();
     test_wound_damage_counts();
+    test_client_realm_ai_presentation();
     files_clear();
     CHECK(sh_script_bytes_in_use() == 0);
     printf(g_fail ? "script_api_ai_test: FAILED\n" : "script_api_ai_test: ok\n");

@@ -84,6 +84,10 @@ typedef struct fake_ent {
     int   spin_calls;
     float last_spin_dps;
     float last_spin_target;
+    float water_level;
+    float vel[3];
+    float kick[4];
+    int   kick_active;
 } fake_ent;
 
 static fake_ent g_ents[4];
@@ -130,6 +134,52 @@ static int f_slots(void) { return 4; }
 static uint32_t f_slot_sid(int n) { return (n >= 0 && n < 4 && g_ents[n].alive) ? g_ents[n].id : SH_SCRIPT_SPAWN_ID_NONE; }
 static int f_origin(void *e, float out[3]) { memcpy(out, ((fake_ent *)e)->pos, 12); return 1; }
 static int f_game_time_ms(int *ms) { *ms = g_game_ms; return 1; }
+static void *g_fake_local_ply = NULL;
+static void *f_local_player(void) { return g_fake_local_ply; }
+static int g_fake_local_vk_mask = 0; /* bit 0: LSHIFT(0xA0), bit 1: SPACE(0x20) */
+static int p_key_down(int vk)
+{
+    if (vk == 0xA0 || vk == 0x10) return (g_fake_local_vk_mask & 1) != 0;
+    if (vk == 0x20) return (g_fake_local_vk_mask & 2) != 0;
+    return 0;
+}
+static int p_set_water_w(void *e, float w) { ((fake_ent *)e)->water_level = w; return 1; }
+static int p_get_water_w(void *e, float *w) { *w = ((fake_ent *)e)->water_level; return 1; }
+static int p_add_imp_w(void *e, const float v[3]) {
+    fake_ent *f = (fake_ent *)e;
+    f->vel[0] += v[0]; f->vel[1] += v[1]; f->vel[2] += v[2];
+    return 1;
+}
+static int p_get_ang_w(void *e, float o[3]) { o[0] = 0.0f; o[1] = 0.0f; o[2] = 0.0f; (void)e; return 1; }
+static int p_set_kick_w(void *e, int act, float p, float y, float r, float fov) {
+    fake_ent *f = (fake_ent *)e;
+    f->kick_active = act;
+    f->kick[0] = p; f->kick[1] = y; f->kick[2] = r; f->kick[3] = fov;
+    return 1;
+}
+static int p_get_kick_w(void *e, float out[4]) {
+    memcpy(out, ((fake_ent *)e)->kick, 16);
+    return 1;
+}
+static int p_on_ground_w(void *e, int *out) { (void)e; *out = 1; return 1; }
+static int p_crouch_w(void *e, int *out) { (void)e; *out = 0; return 1; }
+
+static uint8_t g_fake_sent_mod_pkts[16];
+static int     g_fake_nsent_mod_pkts = 0;
+static uint8_t g_fake_peer1_mods = 0;
+static int f_send_mods(uint8_t m)
+{
+    if (g_fake_nsent_mod_pkts < 16) g_fake_sent_mod_pkts[g_fake_nsent_mod_pkts++] = m;
+    return 1;
+}
+static uint8_t f_peer_mods(int peer) { return peer == 1 ? g_fake_peer1_mods : 0; }
+static int f_player_peer(void *ply)
+{
+    if (ply == &g_ents[0]) return -1;
+    if (ply == &g_ents[2]) return 1;
+    return -2;
+}
+static void f_ensure_recv(void) {}
 
 static int f_trace(const float from[3], const float to[3], uint32_t ignore_sid, sh_script_trace *out)
 {
@@ -473,6 +523,7 @@ static void init_fake_world(void)
     g_dmg_last_gore[0] = 0;
 
     /* Entity 0: player */
+    g_fake_local_ply = &g_ents[0];
     g_ents[0].id = 1;
     g_ents[0].alive = 1;
     g_ents[0].kind = SH_SCRIPT_KIND_PLAYER;
@@ -1003,7 +1054,7 @@ static const char *k_client_realm_weapon_script =
 
 static int l_fake_is_client_true(lua_State *L)
 {
-    lua_pushboolean(L, 1);
+    lua_pushboolean(L, sh_script_realm() == SH_API_REALM_CLIENT);
     return 1;
 }
 
@@ -2093,6 +2144,361 @@ static void test_level_stats_growth_and_emp_stun(sh_script_source *src)
     }
 }
 
+typedef struct test_weap_deploy_ctx {
+    sh_script_handle ply_h;
+    const char *wep1;
+    const char *wep2;
+} test_weap_deploy_ctx;
+
+static int push_test_deploy(lua_State *L, void *raw)
+{
+    test_weap_deploy_ctx *c = (test_weap_deploy_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    lua_pushstring(L, c->wep1 ? c->wep1 : "");
+    return 2;
+}
+
+static int push_test_holster(lua_State *L, void *raw)
+{
+    test_weap_deploy_ctx *c = (test_weap_deploy_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    lua_pushstring(L, c->wep1 ? c->wep1 : "");
+    lua_pushstring(L, c->wep2 ? c->wep2 : "");
+    return 3;
+}
+
+typedef struct test_move_ctx {
+    sh_script_handle ply_h;
+} test_move_ctx;
+
+static int push_test_move(lua_State *L, void *raw)
+{
+    test_move_ctx *c = (test_move_ctx *)raw;
+    sh_script_push_entity(L, c->ply_h);
+    lua_newtable(L);
+    lua_pushnumber(L, 0.016);
+    lua_setfield(L, -2, "dt");
+    return 2;
+}
+
+typedef struct test_bdmg_ctx {
+    sh_script_handle victim_h;
+    int cancelled;
+} test_bdmg_ctx;
+
+static int push_test_bdmg(lua_State *L, void *raw)
+{
+    test_bdmg_ctx *c = (test_bdmg_ctx *)raw;
+    sh_script_push_entity(L, c->victim_h);
+    lua_newtable(L);
+    return 2;
+}
+
+static int consume_test_bdmg(lua_State *L, int base, int nret, void *raw)
+{
+    if (nret > 0 && lua_type(L, base) == LUA_TBOOLEAN && !lua_toboolean(L, base)) {
+        ((test_bdmg_ctx *)raw)->cancelled = 1;
+        return 1;
+    }
+    return 0;
+}
+
+/* Test 9: Co-op cmd:key_held isolation + remote client modifier sync + client 1P APIs */
+static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "coop_kh", "Coop Key Held Test" };
+    sh_script_handle h_p1, h_p2;
+    int fwd = 0, right = 0, up = 0, inh = 0;
+    uint32_t btns = 0;
+
+    init_fake_world();
+    /* Make g_ents[2] Player 2 (remote co-op peer 1) */
+    g_ents[2].id = 3;
+    g_ents[2].alive = 1;
+    g_ents[2].kind = SH_SCRIPT_KIND_PLAYER;
+    g_ents[2].cls = "idPlayer";
+    strcpy_s(g_ents[2].weapon, sizeof g_ents[2].weapon, "weapon/player/heavy_cannon");
+
+    g_fake_local_ply = &g_ents[0];
+    sh_script_api_set_net_input_mods(f_send_mods, f_peer_mods, f_player_peer, f_ensure_recv);
+
+    /* 9a. Client-side edge-triggered modifier sync (sh_script_player_sync_client_mods) */
+    sh_script_player_reset();
+    g_fake_nsent_mod_pkts = 0;
+    g_fake_local_vk_mask = 0;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    sh_script_player_sync_client_mods();
+    CHECK(g_fake_nsent_mod_pkts == 0); /* 0 at map start when nothing held */
+    g_fake_local_vk_mask = 1; /* hold LSHIFT */
+    sh_script_player_sync_client_mods();
+    CHECK(g_fake_nsent_mod_pkts == 1 && g_fake_sent_mod_pkts[0] == 0x01u);
+    sh_script_player_sync_client_mods();
+    CHECK(g_fake_nsent_mod_pkts == 1); /* no duplicate send while held */
+    g_fake_local_vk_mask = 0; /* release LSHIFT */
+    sh_script_player_sync_client_mods();
+    CHECK(g_fake_nsent_mod_pkts == 2 && g_fake_sent_mod_pkts[1] == 0x00u);
+    sh_script_set_realm(SH_API_REALM_SERVER);
+
+    /* 9b. Host cmd:key_held isolation: Host holding SHIFT+SPACE must NEVER leak into Player 2,
+     * and Player 2's synced SHIFT mask must report true ONLY for Player 2! */
+    g_src =
+        "api = 1\n"
+        "p1_shift, p1_space = nil, nil\n"
+        "p2_shift, p2_lshift, p2_rshift, p2_space = nil, nil, nil, nil\n"
+        "on.player_input('kh_test', function(ply, cmd)\n"
+        "    if ply == local_player() then\n"
+        "        p1_shift = cmd:key_held('SHIFT')\n"
+        "        p1_space = cmd:key_held('SPACE')\n"
+        "    else\n"
+        "        p2_shift  = cmd:key_held('SHIFT')\n"
+        "        p2_lshift = cmd:key_held('LSHIFT')\n"
+        "        p2_rshift = cmd:key_held('RSHIFT')\n"
+        "        p2_space  = cmd:key_held('SPACE')\n"
+        "    end\n"
+        "end)\n"
+        "on.hud_paint('kh_hud', function(h)\n"
+        "    h.text(0, 0, string.format('p1=%s,%s p2=%s,%s,%s,%s',\n"
+        "        tostring(p1_shift), tostring(p1_space),\n"
+        "        tostring(p2_shift), tostring(p2_lshift), tostring(p2_rshift), tostring(p2_space)),\n"
+        "        {1,1,1,1}, 1, false)\n"
+        "end)\n";
+
+    CHECK(sh_script_map_start(&mod, 1, src, 901, 0.0) == 1);
+    h_p1 = sh_script_api_handle_of(&g_ents[0]);
+    h_p2 = sh_script_api_handle_of(&g_ents[2]);
+    CHECK(h_p1 != 0 && h_p2 != 0);
+
+    /* Case 1: Host holds physical SHIFT+SPACE, Peer 1 holds nothing (0x00) */
+    g_fake_local_vk_mask = 3;
+    g_fake_peer1_mods = 0x00u;
+    sh_script_player_dispatch_ucmd(h_p1, &fwd, &right, &up, &btns, &inh);
+    sh_script_player_dispatch_ucmd(h_p2, &fwd, &right, &up, &btns, &inh);
+    sh_script_tick(1.0, 0.016);
+    CHECK(find_hud_text("p1=true,true p2=false,false,false,false"));
+
+    /* Case 2: Host releases physical keys, Peer 1 holds LSHIFT (0x01) */
+    g_fake_local_vk_mask = 0;
+    g_fake_peer1_mods = 0x01u;
+    sh_script_player_dispatch_ucmd(h_p1, &fwd, &right, &up, &btns, &inh);
+    sh_script_player_dispatch_ucmd(h_p2, &fwd, &right, &up, &btns, &inh);
+    sh_script_tick(2.0, 0.016);
+    CHECK(find_hud_text("p1=false,false p2=true,true,false,false"));
+    sh_script_map_end();
+
+    /* 9c. Client realm: set_view_kick & weapon_spin_impulse succeed ONLY on local_player() (p2)
+     * and refuse/return false on remote Host player (p1)! */
+    g_fake_local_ply = &g_ents[2]; /* Client machine: p2 is local_player()! */
+    g_ents[0].spin_calls = 0; g_ents[2].spin_calls = 0;
+    g_ents[0].kick_active = 0; g_ents[2].kick_active = 0;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_src =
+        "api = 1\n"
+        "on.spawn('ai/imp', function() end)\n"
+        "on.weapon_holster('wh', function() end)\n"
+        "on.map_start(function()\n"
+        "    local ps = players()\n"
+        "    local p1, p2 = ps[1], ps[2]\n"
+        "    assert(local_player() == p2 and local_player() ~= p1)\n"
+        "    assert(p2:is_on_ground() == true and p2:is_crouching() == false)\n"
+        "    assert(p2:view_angles() ~= nil)\n"
+        "    assert(p1:set_view_kick(-2.5, 1.0) == false)\n"
+        "    assert(p2:set_view_kick(-2.5, 1.0) == true)\n"
+        "    local vk = p2:view_kick()\n"
+        "    assert(vk and math.abs(vk.pitch + 2.5) < 0.01)\n"
+        "    assert(p1:weapon_spin_impulse(360, 360) == false)\n"
+        "    assert(p2:weapon_spin_impulse(360, 360) == true)\n"
+        "    assert(p2:weapon_state() ~= nil)\n"
+        "end)\n";
+    CHECK(sh_script_map_start(&mod, 1, src, 902, 0.0) == 1);
+    sh_script_tick(1.0, 0.016);
+    CHECK(sh_script_status("coop_kh") == SH_SCRIPT_RUNNING);
+    CHECK(g_ents[0].kick_active == 0 && g_ents[2].kick_active == 1);
+    CHECK(g_ents[0].spin_calls == 0 && g_ents[2].spin_calls == 1);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_local_ply = &g_ents[0];
+}
+
+/* Test 10: 2-player co-op weapon.register & player.{water_volume,dodge} per-player state isolation */
+static void test_coop_two_player_weapon_and_player_sdk_isolation(const sh_script_source *src)
+{
+    sh_script_mod_desc mod = { "coop_sdk", "Coop SDK Isolation Test" };
+    sh_script_handle h_p1, h_p2;
+    uint32_t mh = 0, ms = 0, sph = 0, sps = 0;
+    int fwd = 0, right = 0, up = 0, inh = 0;
+    uint32_t btns = 0;
+    test_weap_deploy_ctx dctx;
+    test_move_ctx mctx;
+    test_bdmg_ctx bctx;
+
+    init_fake_world();
+    /* Player 1 (local Host HUD player) starts with stock shotgun; Player 2 starts with heavy_cannon */
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/shotgun");
+    g_ents[2].id = 3;
+    g_ents[2].alive = 1;
+    g_ents[2].kind = SH_SCRIPT_KIND_PLAYER;
+    g_ents[2].cls = "idPlayer";
+    strcpy_s(g_ents[2].weapon, sizeof g_ents[2].weapon, "weapon/player/heavy_cannon");
+    g_ents[2].nmeshes = 2;
+    g_ents[2].meshes[0].slot = SH_HANDS_SLOT_RIGHT; strcpy_s(g_ents[2].meshes[0].name, 64, "mod_missiles"); g_ents[2].meshes[0].visible = 1;
+    g_ents[2].meshes[1].slot = SH_HANDS_SLOT_RIGHT; strcpy_s(g_ents[2].meshes[1].name, 64, "mod_scope");    g_ents[2].meshes[1].visible = 0;
+    g_fake_local_ply = &g_ents[0];
+
+    g_src =
+        "api = 1\n"
+        "local weapon = require('weapon')\n"
+        "local player = require('player')\n"
+        "p1_shots, p2_shots = 0, 0\n"
+        "hc = weapon.register('weapon/player/heavy_cannon', {\n"
+        "    cooldown = 0.5,\n"
+        "    mod_swap_button = 'RELOAD',\n"
+        "    mod_swap_cooldown = 0.05,\n"
+        "    hide_stock_reticle = true,\n"
+        "    heat_per_shot = 0.6,\n"
+        "    heat_decay = 0.0,\n"
+        "    overheat_threshold = 1.0,\n"
+        "    overheat_cooldown = 5.0,\n"
+        "    mods = {\n"
+        "        {\n"
+        "            name = 'micro_missiles',\n"
+        "            decl = native('weapon/player/heavy_cannon'),\n"
+        "            submeshes = { mod_missiles = true, mod_scope = false },\n"
+        "            primary_fire = function(ply)\n"
+        "                if ply == local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
+        "                return false\n"
+        "            end,\n"
+        "            reticle = { gap = 8, length = 10 },\n"
+        "        },\n"
+        "        {\n"
+        "            name = 'precision_bolt',\n"
+        "            decl = native('weapon/player/heavy_cannon_pb'),\n"
+        "            submeshes = { mod_missiles = false, mod_scope = true },\n"
+        "            primary_fire = function(ply)\n"
+        "                if ply == local_player() then p1_shots = p1_shots + 1 else p2_shots = p2_shots + 1 end\n"
+        "                return false\n"
+        "            end,\n"
+        "            reticle = { gap = 4, length = 14 },\n"
+        "        },\n"
+        "    },\n"
+        "})\n"
+        "wv = player.water_volume({ mins = { -50, -50, -50 }, maxs = { 50, 50, 50 }, key = 'coop_wv' })\n"
+        "dg = player.dodge({ impulse = 10, lift = 2, iframes = 0.4, cooldown = 1.0, key = 'coop_dg' })\n"
+        "on.input('trigger_p1_dodge', function()\n"
+        "    local ps = players()\n"
+        "    assert(dg.trigger(ps[1], { 1, 0 }) == true)\n"
+        "    assert(dg.in_iframes(ps[1]) == true and dg.in_iframes(ps[2]) == false)\n"
+        "    assert(dg.trigger(ps[1], { 1, 0 }) == false)\n" /* P1 on cooldown */
+        "    assert(dg.trigger(ps[2], { 0, 1 }) == true)\n"  /* P2 independent cooldown! */
+        "    assert(dg.in_iframes(ps[2]) == true)\n"
+        "end)\n"
+        "on.hud_paint('coop_diag', function(h)\n"
+        "    local ps = players()\n"
+        "    h.text(0, 0, string.format('s1=%d s2=%d oh1=%s oh2=%s m1=%s m2=%s w1=%s w2=%s',\n"
+        "        p1_shots, p2_shots,\n"
+        "        tostring(hc:is_overheated(ps[1])), tostring(hc:is_overheated(ps[2])),\n"
+        "        tostring(hc:mod_name(ps[1])), tostring(hc:mod_name(ps[2])),\n"
+        "        tostring(wv.is_inside(ps[1])), tostring(wv.is_inside(ps[2]))),\n"
+        "        {1,1,1,1}, 1, false)\n"
+        "end)\n";
+
+    CHECK(sh_script_map_start(&mod, 1, src, 903, 0.0) == 1);
+    h_p1 = sh_script_api_handle_of(&g_ents[0]);
+    h_p2 = sh_script_api_handle_of(&g_ents[2]);
+    CHECK(h_p1 != 0 && h_p2 != 0);
+
+    /* 1. Player 2 deploys heavy_cannon while Player 1 holds stock shotgun:
+     *    Player 1's stock HUD reticle MUST NOT be hidden by Player 2! */
+    dctx.ply_h = h_p2; dctx.wep1 = "weapon/player/heavy_cannon"; dctx.wep2 = NULL;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_test_deploy, NULL, &dctx);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0u);
+    sh_script_tick(1.0, 0.016);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0u);
+
+    /* 2. Player 2 fires at t=1.0s (0.6 heat), blocked by cooldown at t=1.2s, fires at t=1.6s (1.2 -> OVERHEATED!).
+     *    Player 1 equips heavy_cannon at t=1.65s and MUST fire immediately with 0 heat and hide P1's stock reticle! */
+    g_game_ms = 1000; sh_script_tick(1.0, 0.016);
+    CHECK(sh_script_weapon_fire_check(h_p2, "weapon/player/heavy_cannon") == 0);
+    g_game_ms = 1200; sh_script_tick(1.2, 0.016);
+    CHECK(sh_script_weapon_fire_check(h_p2, "weapon/player/heavy_cannon") == 0); /* cooldown blocked for P2 */
+    g_game_ms = 1600; sh_script_tick(1.6, 0.016);
+    CHECK(sh_script_weapon_fire_check(h_p2, "weapon/player/heavy_cannon") == 0); /* P2 shot 2 -> overheated! */
+    g_game_ms = 2200; sh_script_tick(2.2, 0.016);
+    CHECK(sh_script_weapon_fire_check(h_p2, "weapon/player/heavy_cannon") == 0); /* P2 blocked by overheat */
+
+    strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon");
+    dctx.ply_h = h_p1; dctx.wep1 = "weapon/player/heavy_cannon"; dctx.wep2 = NULL;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_test_deploy, NULL, &dctx);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0x08u); /* P1 deployed -> stock reticle hidden! */
+
+    /* P2 holstering heavy_cannon for pistol MUST NOT unhide P1's stock reticle! */
+    dctx.ply_h = h_p2; dctx.wep1 = "weapon/player/heavy_cannon"; dctx.wep2 = "weapon/player/pistol";
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0x08u);
+
+    /* Re-equip heavy_cannon on P2 and fire once on P1 at t=2.25s (must succeed despite P2 overheat/cooldown!). */
+    dctx.ply_h = h_p2; dctx.wep1 = "weapon/player/heavy_cannon"; dctx.wep2 = NULL;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_DEPLOY, push_test_deploy, NULL, &dctx);
+    g_game_ms = 2250; sh_script_tick(2.25, 0.016);
+    CHECK(sh_script_weapon_fire_check(h_p1, "weapon/player/heavy_cannon") == 0);
+
+    /* 3. Independent prev_swap_down & active_mod_idx:
+     *    P1 presses and HOLDS RELOAD -> P1 swaps to precision_bolt while P2 stays on micro_missiles.
+     *    While P1 is STILL holding RELOAD, P2 presses RELOAD -> P2 ALSO gets a clean rising edge! */
+    g_game_ms = 3000; sh_script_tick(3.0, 0.016);
+    btns = sh_script_player_button_bit("RELOAD");
+    sh_script_player_dispatch_ucmd(h_p1, &fwd, &right, &up, &btns, &inh);
+    sh_script_tick(3.02, 0.016);
+    CHECK(find_hud_text("s1=1 s2=2 oh1=false oh2=true m1=precision_bolt m2=micro_missiles"));
+
+    g_game_ms = 3100; sh_script_tick(3.1, 0.016);
+    btns = sh_script_player_button_bit("RELOAD");
+    sh_script_player_dispatch_ucmd(h_p1, &fwd, &right, &up, &btns, &inh); /* P1 still holding -> stays precision_bolt */
+    btns = sh_script_player_button_bit("RELOAD");
+    sh_script_player_dispatch_ucmd(h_p2, &fwd, &right, &up, &btns, &inh); /* P2 rising edge -> swaps to precision_bolt! */
+
+    /* 4. Per-player water_volume isolation: P1 outside (x=200), P2 inside (0,0,0) */
+    g_ents[0].pos[0] = 200.0f; g_ents[0].pos[1] = 0.0f; g_ents[0].pos[2] = 0.0f;
+    g_ents[2].pos[0] = 0.0f;   g_ents[2].pos[1] = 0.0f; g_ents[2].pos[2] = 0.0f;
+    mctx.ply_h = h_p1; sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_MOVE, push_test_move, NULL, &mctx);
+    mctx.ply_h = h_p2; sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_MOVE, push_test_move, NULL, &mctx);
+    CHECK(g_ents[0].water_level == 0.0f && g_ents[2].water_level >= 0.45f);
+
+    sh_script_tick(3.2, 0.016);
+    CHECK(find_hud_text("m1=precision_bolt m2=precision_bolt w1=false w2=true"));
+
+    /* 5. Per-player dodge isolation (before_damage cancels for dodging player only until P2 also dodges) */
+    g_game_ms = 4000; sh_script_tick(4.0, 0.016);
+    sh_script_queue_post(0, SH_SCRIPT_EV_INPUT, h_p1, h_p1, 0, 0.0f, "trigger_p1_dodge", NULL);
+    sh_script_tick(4.02, 0.016);
+    CHECK(sh_script_status("coop_sdk") == SH_SCRIPT_RUNNING);
+    bctx.victim_h = h_p1; bctx.cancelled = 0;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_DAMAGE, push_test_bdmg, consume_test_bdmg, &bctx);
+    CHECK(bctx.cancelled == 1);
+    bctx.victim_h = h_p2; bctx.cancelled = 0;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_DAMAGE, push_test_bdmg, consume_test_bdmg, &bctx);
+    CHECK(bctx.cancelled == 1);
+
+    /* Advance past iframes (400ms) -> neither player cancels damage */
+    g_game_ms = 4600; sh_script_tick(4.6, 0.016);
+    bctx.victim_h = h_p1; bctx.cancelled = 0;
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_BEFORE_DAMAGE, push_test_bdmg, consume_test_bdmg, &bctx);
+    CHECK(bctx.cancelled == 0);
+
+    /* P1 holsters heavy_cannon -> stock reticle unhidden! */
+    dctx.ply_h = h_p1; dctx.wep1 = "weapon/player/heavy_cannon_pb"; dctx.wep2 = "weapon/player/shotgun";
+    sh_script_hook_dispatch(SH_SCRIPT_HOOK_WEAPON_HOLSTER, push_test_holster, NULL, &dctx);
+    sh_script_hud_stock_masks(&mh, &ms, &sph, &sps);
+    CHECK((mh & 0x08u) == 0u);
+
+    sh_script_map_end();
+    g_fake_local_ply = NULL;
+    sh_script_api_set_net_input_mods(NULL, NULL, NULL, NULL);
+}
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -2178,6 +2584,21 @@ int main(void)
     eng.game_time_ms = f_game_time_ms;
     eng.trace = f_trace;
     eng.event = f_event;
+    eng.local_player = f_local_player;
+
+    {
+        static sh_script_player_engine peng = {0};
+        peng.add_impulse = p_add_imp_w;
+        peng.get_water_level = p_get_water_w;
+        peng.set_water_level = p_set_water_w;
+        peng.get_view_angles = p_get_ang_w;
+        peng.is_on_ground = p_on_ground_w;
+        peng.is_crouching = p_crouch_w;
+        peng.set_view_kick = p_set_kick_w;
+        peng.get_view_kick = p_get_kick_w;
+        peng.key_down = p_key_down;
+        sh_script_player_set_engine(&peng);
+    }
 
     weng.active_weapon = w_active;
     weng.give_weapon = w_give;
@@ -2260,6 +2681,8 @@ int main(void)
     run_intro_override_and_give_opts_tests(&src);
     run_weapon_props_and_spin_tests(&src);
     test_level_stats_growth_and_emp_stun(&src);
+    test_coop_cmd_key_held_and_client_1p_apis(&src);
+    test_coop_two_player_weapon_and_player_sdk_isolation(&src);
 
     if (g_fail) return 1;
     printf("script_weapon_hands_test: ok\n");

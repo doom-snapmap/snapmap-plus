@@ -1941,7 +1941,7 @@ static void force_via_step(void)
 {
     int i;
     uint32_t frame;
-    if (!g_engine) return;
+    if (!g_engine || sh_script_realm() == SH_API_REALM_CLIENT) return;
     /* the frame count restarts with each map, which drops the per-demon records */
     frame = g_engine->frame();
     if (frame < g_seen_frame) {
@@ -2605,7 +2605,7 @@ int sh_script_ai_anim(void *ai, sh_script_handle h, const char *dest, const char
 static void anim_wait_step(void)
 {
     int i;
-    if (!g_engine) return;
+    if (!g_engine || sh_script_realm() == SH_API_REALM_CLIENT) return;
     for (i = 0; i < g_nrecs; i++) {
         ai_rec *r = g_recs[i];
         sh_ai_step_state st;
@@ -2627,9 +2627,14 @@ static float dd_field(lua_State *L, int idx, const char *key, float lo, float hi
 /* Register the per-piece impulses to apply when this entity breaks. */
 static int l_destructible(lua_State *L)
 {
-    const char *def = sh_script_check_name(L, 1, "destructible", 0, NULL);
+    const char *def;
     sh_ai_destruct_spec s;
     int i, n;
+    if (sh_script_realm() == SH_API_REALM_CLIENT) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    def = sh_script_check_name(L, 1, "destructible", 0, NULL);
     memset(&s, 0, sizeof s);
     if (lua_type(L, 2) != LUA_TTABLE)
         sh_script_refuse(L, "\"destructible\" needs a table describing the destructible, got %s",

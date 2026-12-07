@@ -870,7 +870,7 @@ static int on_entity(lua_State *L)
     _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_API_ENTITY_HOOKS[kind].name);
     call[sizeof call - 1] = 0;
     if (sh_script_realm() == SH_API_REALM_CLIENT)
-        return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", call);
+        return 0;
     full = sh_script_check_name(L, 1, call, 0, NULL);
     if (alias && strcmp(alias + 1, full))
         return sh_script_refuse(L, "This enemy binding belongs to a different entityDef");
@@ -910,11 +910,19 @@ static int on_entity(lua_State *L)
 static int on_enemy(lua_State *L)
 {
     shs_mod *m = shs_mod_of(L);
-    const char *full = sh_script_check_name(L, 1, "enemy.bind", 0, NULL);
-    const char *alias = lua_pushfstring(L, "\1%s", full);
-    char *behavior = !g_started && g_enemy_behavior ? g_enemy_behavior(m->salt, full) : NULL;
-    size_t n = strlen(m->salt);
+    const char *full;
+    const char *alias;
+    char *behavior;
+    size_t n;
     int i;
+    if (sh_script_realm() == SH_API_REALM_CLIENT) {
+        lua_getglobal(L, "on");
+        return 1;
+    }
+    full = sh_script_check_name(L, 1, "enemy.bind", 0, NULL);
+    alias = lua_pushfstring(L, "\1%s", full);
+    behavior = !g_started && g_enemy_behavior ? g_enemy_behavior(m->salt, full) : NULL;
+    n = strlen(m->salt);
     if (!behavior || _strnicmp(behavior, "mods/", 5) || _strnicmp(behavior + 5, m->salt, n) ||
         behavior[5 + n] != '/' || !behavior[6 + n]) {
         free(behavior);
@@ -974,7 +982,10 @@ static int on_input(lua_State *L)
 {
     const char *name;
     size_t n;
-    const char *s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
+    const char *s;
+    if (sh_script_realm() == SH_API_REALM_CLIENT)
+        return 0;
+    s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
     if (!s || !n)
         sh_script_refuse(L, "\"on.input\" needs the name of a Script node as its first value");
     if (lua_type(L, 2) != LUA_TFUNCTION)
@@ -1013,7 +1024,10 @@ static int on_signal(lua_State *L)
 {
     const char *name;
     size_t n = 0;
-    const char *s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
+    const char *s;
+    if (sh_script_realm() == SH_API_REALM_CLIENT)
+        return 0;
+    s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
     if (!s || !n)
         sh_script_refuse(L, "\"on.signal\" needs the name of a SnapMap event as its first value, such as \"ai_killed\"");
     if (lua_type(L, 2) != LUA_TFUNCTION)
@@ -1045,7 +1059,10 @@ static int fsm_register(lua_State *L)
     int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
     const char *call = k_fsm_kinds[kind];
     size_t n = 0, i;
-    const char *name = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
+    const char *name;
+    if (sh_script_realm() == SH_API_REALM_CLIENT)
+        return 0;
+    name = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
     if (!name || !n)
         sh_script_refuse(L, "\"fsm.%s\" needs the class name as its first value, such as \"ATRON_UseGrenades\"", call);
     for (i = 0; i < n; i++) {
@@ -1305,9 +1322,9 @@ static int on_hook_typed(lua_State *L)
 {
     int kind = (int)lua_tointeger(L, lua_upvalueindex(1));
     char call[48];
-    _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_SCRIPT_HOOKS[kind].name);
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
-        return sh_script_refuse(L, "\"%s\" runs on the host; this peer is a client", call);
+        return 0;
+    _snprintf_s(call, sizeof call, _TRUNCATE, "on.%s", SH_SCRIPT_HOOKS[kind].name);
     return hook_set(L, kind, 1, 2, call);
 }
 
@@ -1318,7 +1335,7 @@ static int on_hook_add(lua_State *L)
     if (kind < 0)
         sh_script_refuse(L, "\"on.add\" does not know a hook named \"%s\"", ev ? ev : "");
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
-        return sh_script_refuse(L, "\"on.%s\" runs on the host; this peer is a client", SH_SCRIPT_HOOKS[kind].name);
+        return 0;
     return hook_set(L, kind, 2, 3, "on.add");
 }
 
@@ -1335,17 +1352,18 @@ static int on_hook_unhook(lua_State *L)
         return 0;
     ev = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : NULL;
     if (g_event_unhook && ev && _stricmp(ev, "event") == 0) {
-        if (sh_script_realm() == SH_API_REALM_CLIENT)
-            return sh_script_refuse(L, "\"on.event\" runs on the host; this peer is a client");
-        if (!g_event_unhook(L, 2))
+        if (!g_event_unhook(L, 2)) {
+            if (sh_script_realm() == SH_API_REALM_CLIENT && lua_isnoneornil(L, 2))
+                return 0;
             sh_script_refuse(L, "\"on.unhook\" for \"event\" needs the handle returned by on.event");
+        }
         return 0;
     }
     kind = hook_kind_by_name(ev);
     if (kind < 0)
         sh_script_refuse(L, "\"on.unhook\" does not know a hook named \"%s\"", ev ? ev : "");
     if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind))
-        return sh_script_refuse(L, "\"on.%s\" runs on the host; this peer is a client", SH_SCRIPT_HOOKS[kind].name);
+        return 0;
     lua_pushnil(L);
     return hook_set(L, kind, 2, lua_gettop(L), "on.unhook");
 }
@@ -1721,13 +1739,32 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
 }
 
 /* Realm enforcement for co-op remote clients (M2 Client Presentation Realm):
- * allow client and shared rows plus server rows explicitly marked client_callable
- * in src/sdk/api/*.json; refuse all other server rows with one clear sentence. */
+ * allow client and shared rows, server rows explicitly marked client_callable
+ * in src/sdk/api/*.json, and load-time declarative binders (on.*, fsm.*,
+ * event_hook:remove, destructible) whose C implementations no-op cleanly in
+ * SH_API_REALM_CLIENT so shared mod scripts never terminate their client VM;
+ * refuse all imperative server-mutating rows with one clear sentence. */
+static int row_declarative_noop_in_client(const sh_script_api_row *row)
+{
+    if (!row) return 0;
+    if (row->form == SH_SCRIPT_API_FIELD) {
+        if (row->where == SH_API_NS_ON ||
+            row->where == SH_API_NS_FSM ||
+            row->where == SH_API_NS_EVENT_HOOK)
+            return 1;
+    }
+    if (row->form == SH_SCRIPT_API_GLOBAL && row->name &&
+        strcmp(row->name, "destructible") == 0)
+        return 1;
+    return 0;
+}
+
 static int row_allowed_in_client(const sh_script_api_row *row)
 {
     if (!row) return 0;
     if (row->realm != SH_API_REALM_SERVER) return 1;
-    return row->client_callable != 0;
+    if (row->client_callable != 0) return 1;
+    return row_declarative_noop_in_client(row);
 }
 
 static int realm_refuse_client(lua_State *L)

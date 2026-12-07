@@ -121,7 +121,20 @@ void *sh_script_api_entity(lua_State *L, int arg, const char *call, sh_script_ha
 
 int sh_script_api_owns(lua_State *L, sh_script_handle h)
 {
-    return h && sh_script_owns_entity(L, h);
+    if (!h) return 0;
+    if (sh_script_owns_entity(L, h)) return 1;
+    if (sh_script_realm() == SH_API_REALM_CLIENT && ENG(def_name)) {
+        void *ent = resolve_handle(h);
+        const char *salt = sh_script_salt(L);
+        char def[512];
+        size_t slen = salt ? strlen(salt) : 0;
+        if (ent && slen > 0 && g_engine.def_name(ent, def, sizeof def) &&
+            _strnicmp(def, "mods/", 5) == 0 &&
+            _strnicmp(def + 5, salt, slen) == 0 &&
+            def[5 + slen] == '/')
+            return 1;
+    }
+    return 0;
 }
 
 sh_script_handle sh_script_api_handle_of(void *ent)
@@ -140,6 +153,18 @@ void sh_script_api_push_engine_entity(lua_State *L, void *ent)
     sh_script_handle h = sh_script_api_handle_of(ent);
     if (h) sh_script_push_entity(L, h);
     else lua_pushnil(L);
+}
+
+void *sh_script_api_local_player_ex(int *out_supported)
+{
+    int sup = ENG(local_player) ? 1 : 0;
+    if (out_supported) *out_supported = sup;
+    return sup ? g_engine.local_player() : NULL;
+}
+
+void *sh_script_api_local_player(void)
+{
+    return ENG(local_player) ? g_engine.local_player() : NULL;
 }
 
 int sh_script_api_kind(void *ent)
@@ -192,6 +217,43 @@ int sh_script_api_player_get_velocity(void *player, float out[3])
 int sh_script_api_player_set_velocity(void *player, const float vel[3])
 {
     return (player && vel && g_player_vel_set) ? g_player_vel_set(player, vel) : 0;
+}
+
+static sh_script_net_send_mods_fn   g_net_send_mods;
+static sh_script_net_peer_mods_fn   g_net_peer_mods;
+static sh_script_net_player_peer_fn g_net_player_peer;
+static sh_script_net_ensure_recv_fn g_net_ensure_recv;
+
+void sh_script_api_set_net_input_mods(sh_script_net_send_mods_fn send_fn,
+                                      sh_script_net_peer_mods_fn peer_mods_fn,
+                                      sh_script_net_player_peer_fn player_peer_fn,
+                                      sh_script_net_ensure_recv_fn ensure_recv_fn)
+{
+    g_net_send_mods   = send_fn;
+    g_net_peer_mods   = peer_mods_fn;
+    g_net_player_peer = player_peer_fn;
+    g_net_ensure_recv = ensure_recv_fn;
+}
+
+int sh_script_api_net_send_input_mods(uint8_t mod_mask)
+{
+    return g_net_send_mods ? g_net_send_mods(mod_mask) : 0;
+}
+
+int sh_script_api_net_remote_input_mods(void *player, uint8_t *out_mask)
+{
+    int peer;
+    if (out_mask) *out_mask = 0;
+    if (!player || !g_net_player_peer || !g_net_peer_mods) return 0;
+    peer = g_net_player_peer(player);
+    if (peer < 0) return 0;
+    if (out_mask) *out_mask = g_net_peer_mods(peer);
+    return 1;
+}
+
+void sh_script_api_net_ensure_recv(void)
+{
+    if (g_net_ensure_recv) g_net_ensure_recv();
 }
 
 static const char *type_words(lua_State *L, int arg)
@@ -1674,7 +1736,8 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         NULL, /* Native joint events enqueue changes for a later animation frame. */
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
         e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds,
-        e_time_get_scale, e_time_set_scale, e_time_start_slowmo, e_time_exit_slowmo, e_time_reset
+        e_time_get_scale, e_time_set_scale, e_time_start_slowmo, e_time_exit_slowmo, e_time_reset,
+        sh_entity_local_player
     };
     sig_result own[API_SIG_ALL], lookup;
     int i;

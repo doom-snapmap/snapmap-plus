@@ -613,6 +613,14 @@ static int l_players(lua_State *L)
     return 1;
 }
 
+static int l_local_player(lua_State *L)
+{
+    void *lp = sh_script_api_local_player();
+    if (!lp || sh_script_api_kind(lp) != SH_SCRIPT_KIND_PLAYER) return nil1(L);
+    sh_script_api_push_engine_entity(L, lp);
+    return 1;
+}
+
 static sh_tint_table g_tint;
 
 /* tint(r, g, b, [seconds]) and glow(r, g, b, [seconds], [strength]): the entity's look (script_api_tint.h). Answers

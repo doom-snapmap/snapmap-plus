@@ -89,6 +89,8 @@ typedef struct sh_script_player_engine {
     int (*set_view_kick)(void *player, int active, float pitch, float yaw, float roll, float fov);
     int (*get_view_kick)(void *player, float out[4]);
     void (*reset_view_kick)(void);
+    /* Physical local keyboard query (1 when virtual key `vk` is held on the active foreground game window). */
+    int (*key_down)(int vk);
 } sh_script_player_engine;
 
 int sh_script_player_observe_move_command(void (*observer)(void *, int));
@@ -113,6 +115,8 @@ const char *sh_script_player_move_type_name(int id);
 /* Pure dispatch helper for on.player_input(player, cmd) (also used by FilterUserCmd detour). */
 void     sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, int *up,
                                         uint32_t *buttons, int *inhibited);
+/* Samples local physical modifier keys on a co-op client and sends an edge update to the host when changed. */
+void     sh_script_player_sync_client_mods(void);
 
 #ifndef SH_SCRIPT_PURE
 int sh_script_player_install(const uint8_t *module_base);

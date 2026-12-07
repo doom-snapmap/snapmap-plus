@@ -91,6 +91,15 @@
       "doc": "Returns a list of the players currently in the map."
     },
     {
+      "name": "local_player", "form": "global", "c": "l_local_player",
+      "args": [],
+      "returns": [
+        { "type": "player|nil", "doc": "this machine's player, or nil when none is in the map" }
+      ],
+      "realm": "shared", "teardown": "none", "since": 1,
+      "doc": "Returns this machine's local player, or nil when none is in the map."
+    },
+    {
       "name": "position", "form": "method", "on": "entity", "c": "l_pos",
       "args": [],
       "returns": [

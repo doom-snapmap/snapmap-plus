@@ -336,6 +336,7 @@ The calls on any entity: its position, facing, velocity, health, animation and l
 | `show_text(player, place, text [, colour [, seconds]])` | `boolean` | client | hud | Shows a line of text in one of three places on a player's screen, optionally for a number of seconds. |
 | `spawn(definition, position [, yaw])` | `entity\|nil` | server | entity | Spawns an entity from a definition at a position and facing, and returns it. |
 | `players()` | `player[]` | server | none | Returns a list of the players currently in the map. |
+| `local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
 | `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
 | `e:set_position(position)` |  | server | entity | Moves the entity to a position, keeping its facing. |
 | `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |
@@ -531,11 +532,11 @@ Player physics, movement mode, view angles and the input record that on.player_i
 | `cmd:clear_button(button)` |  | server | none | Releases the button in this frame's input. |
 | `cmd:clear(button)` |  | server | none | Releases the button in this frame's input; the short name of cmd:clear_button. |
 | `cmd:clear_move()` |  | server | none | Zeroes the forward, right and up movement in this frame's input. |
-| `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
+| `cmd:key_held(key)` | `boolean` | server | none | Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
-| `on.player_input(key, fn(player, cmd))` |  | filter | server | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
+| `on.player_input(key, fn(player, cmd))` |  | filter | shared | Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it. |
 | `on.player_move(key, fn(player, move))` | `boolean\|nil` true skips the game's own movement for this step and stops later handlers; anything else lets it run. | exclusive | server | Calls the handler before the game moves the player each step; returning true replaces that movement. |
 
 ### pose

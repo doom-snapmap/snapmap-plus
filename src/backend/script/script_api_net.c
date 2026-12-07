@@ -16,6 +16,7 @@
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../engine_globals.h"
+#include "../entity.h"
 #include "../hook.h"
 #endif
 
@@ -89,6 +90,8 @@ static net_tx_queue    g_tx[NET_TX_TARGETS];
 /* Received 0x32 bytes per sending peer in the current window. */
 static net_rate_bucket g_rx_rate[SH_NET_MAX_PEERS];
 static sh_net_product_fn g_product_fn;
+/* Remote client physical modifier key bitmask (SH_NET_MOD_*) synced per peer for cmd:key_held on the host. */
+static uint8_t         g_peer_input_mods[SH_NET_MAX_PEERS];
 
 /* Mod-scoped net.on / net.on_var listeners. */
 static net_listener   *g_listeners = NULL;
@@ -119,6 +122,7 @@ void sh_script_net_reset(void)
     }
     memset(g_tx, 0, sizeof g_tx);
     memset(g_rx_rate, 0, sizeof g_rx_rate);
+    memset(g_peer_input_mods, 0, sizeof g_peer_input_mods);
 
     free(g_listeners);
     g_listeners = NULL;
@@ -1544,6 +1548,8 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     return 1;
 }
 
+static int net_is_client_now(void);
+
 int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
 {
     const uint8_t *raw;
@@ -1568,6 +1574,15 @@ int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
             if (fn) fn(sender_peer, body, body_len);
             return 1;
         }
+    }
+    if (rem == 6u && raw[2] == SH_NET_CUSTOM_VERSION &&
+        raw[3] == SH_NET_SUBOP_INPUT_MODS && raw[4] == 0) {
+        if (sender_peer >= 0 && sender_peer < SH_NET_MAX_PEERS && !net_is_client_now()) {
+            AcquireSRWLockExclusive(&g_net_lock);
+            g_peer_input_mods[sender_peer] = (uint8_t)(raw[5] & SH_NET_MOD_ALL);
+            ReleaseSRWLockExclusive(&g_net_lock);
+        }
+        return 1;
     }
     (void)sh_script_net_receive_raw(sender_peer, raw, rem);
     return 1;
@@ -1597,6 +1612,50 @@ const uint8_t *sh_net_product_body(const uint8_t *pkt, size_t len, size_t *body_
 }
 
 void sh_script_net_set_product_receiver(sh_net_product_fn fn) { g_product_fn = fn; }
+
+static void net_ensure_recv_hook(void);
+static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
+
+int sh_script_net_send_input_mods(uint8_t mod_mask)
+{
+    uint8_t pkt[6];
+    if (!net_is_client_now()) return 0;
+    if (!g_ne || !g_ne->send_custom) return 0;
+    if (g_ne->is_multiplayer && !g_ne->is_multiplayer()) return 0;
+    net_ensure_recv_hook();
+    pkt[0] = SH_NET_CUSTOM_MAGIC_0;
+    pkt[1] = SH_NET_CUSTOM_MAGIC_1;
+    pkt[2] = SH_NET_CUSTOM_VERSION;
+    pkt[3] = SH_NET_SUBOP_INPUT_MODS;
+    pkt[4] = 0;
+    pkt[5] = (uint8_t)(mod_mask & SH_NET_MOD_ALL);
+    return net_send_custom_wire(pkt, sizeof pkt, 1, 0);
+}
+
+uint8_t sh_script_net_peer_input_mods(int peer)
+{
+    uint8_t mask = 0;
+    if (peer < 0 || peer >= SH_NET_MAX_PEERS) return 0;
+    AcquireSRWLockShared(&g_net_lock);
+    mask = g_peer_input_mods[peer];
+    ReleaseSRWLockShared(&g_net_lock);
+    return mask;
+}
+
+int sh_script_net_player_peer(void *player)
+{
+    uint16_t mask = 0;
+    int is_local = 0, peer = -2;
+    if (!player || !g_ne || !g_ne->player_target) return -2;
+    if (!g_ne->player_target(player, &mask, &is_local, &peer)) return -2;
+    if (is_local) return -1;
+    return (peer >= 0 && peer < SH_NET_MAX_PEERS) ? peer : -2;
+}
+
+void sh_script_net_ensure_recv(void)
+{
+    net_ensure_recv_hook();
+}
 
 static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask)
 {
@@ -1722,11 +1781,22 @@ static int l_net_local_peer(lua_State *L)
 static int l_net_player_peer(lua_State *L)
 {
     void *ent = sh_script_api_entity(L, 1, "net.player_peer", NULL);
-    int peer = -1;
+    uint16_t mask = 0;
+    int is_local = 0;
+    int peer = -2;
     if (!ent) { lua_pushnil(L); return 1; }
     if (sh_script_api_kind(ent) != SH_SCRIPT_KIND_PLAYER)
         sh_script_refuse(L, "\"net.player_peer\" requires a player handle");
-    if (!g_ne || !g_ne->player_target || !g_ne->player_target(ent, NULL, NULL, &peer)) {
+    if (!g_ne || !g_ne->player_target || !g_ne->player_target(ent, &mask, &is_local, &peer)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (is_local) {
+        int lp = (g_ne && g_ne->local_peer) ? g_ne->local_peer() : -1;
+        lua_pushinteger(L, (lua_Integer)lp);
+        return 1;
+    }
+    if (peer < 0) {
         lua_pushnil(L);
         return 1;
     }
@@ -2136,6 +2206,10 @@ void sh_script_net_register(void)
 {
     if (g_net_registered) return;
     g_net_registered = 1;
+    sh_script_api_set_net_input_mods(sh_script_net_send_input_mods,
+                                     sh_script_net_peer_input_mods,
+                                     sh_script_net_player_peer,
+                                     sh_script_net_ensure_recv);
     sh_script_api_add_rows(k_api_net, K_API_NET_COUNT);
     sh_script_api_add_opener(open_net);
     sh_script_api_add_closer(sh_script_net_reset);
@@ -2273,22 +2347,23 @@ static int eng_player_target(void *player, uint16_t *out_mask, int *out_is_local
 {
     uint16_t mask = 0;
     int is_local = 0;
-    int peer = -1;
+    int peer = -2;
     if (!player) return 0;
     __try {
         void **vt = *(void ***)player;
         if (vt) is_local = ((net_player_local_fn)vt[NET_PLAYER_IS_LOCAL_VOFF / sizeof(void *)])(player) != 0 ? 1 : 0;
+        if (!is_local && player == sh_entity_local_player()) is_local = 1;
         if (g_fn_player_peer_mask) mask = g_fn_player_peer_mask(player);
     } __except (av_only(GetExceptionCode())) {
         return 0;
     }
-    if (mask != 0) {
+    if (is_local) {
+        peer = -1;
+    } else if (mask != 0) {
         int b;
         for (b = 0; b < 16; b++) {
             if ((mask & (uint16_t)(1u << (unsigned)b)) != 0) { peer = b; break; }
         }
-    } else if (is_local) {
-        peer = -1;
     }
     if (out_mask) *out_mask = mask;
     if (out_is_local) *out_is_local = is_local;
@@ -2368,12 +2443,14 @@ int sh_script_net_current_sender(void **lobby)
     return t_sender_lobby ? t_sender_peer : -1;
 }
 
-/* A custom frame of the product's scope (0): handled whether or not a script runs. */
+/* A custom frame of scope 0 (product control or client modifier sync): handled whether or not a script runs. */
 static int msg_is_product(const sh_net_bitmsg *msg)
 {
     const uint8_t *raw = msg->read_data + msg->read_count + 1;
     size_t rem = (size_t)(msg->cur_size - msg->read_count - 1);
-    return sh_net_product_body(raw, rem, NULL) != NULL;
+    if (sh_net_product_body(raw, rem, NULL) != NULL) return 1;
+    return rem == 6u && raw[0] == SH_NET_CUSTOM_MAGIC_0 && raw[1] == SH_NET_CUSTOM_MAGIC_1 &&
+           raw[2] == SH_NET_CUSTOM_VERSION && raw[3] == SH_NET_SUBOP_INPUT_MODS && raw[4] == 0;
 }
 
 static void handle_reliable_detour(void *lobby, int peer, sh_net_bitmsg *msg)

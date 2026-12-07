@@ -110,6 +110,8 @@ static uint32_t f_slot_spawn_id(int idx)
     return SH_SCRIPT_SPAWN_ID_NONE;
 }
 static int f_difficulty(int *level) { if (level) *level = 2; return 1; }
+static void *g_fake_local_player_ent = NULL;
+static void *f_local_player(void) { return g_fake_local_player_ent; }
 
 static sh_script_engine g_fake_script_eng;
 
@@ -454,6 +456,8 @@ static void setup_fake_env(void)
     g_fake_script_eng.difficulty = f_difficulty;
     g_fake_script_eng.class_name = f_class_name;
     g_fake_script_eng.is_class = f_is_class;
+    g_fake_script_eng.local_player = f_local_player;
+    g_fake_local_player_ent = &g_ents[0];
 
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_set_engine(&g_fake_script_eng);
@@ -472,6 +476,7 @@ static void test_solo_and_coop_routing(void)
     g_fake_now_ms = 1000;
     sh_script_net_reset();
     clear_sends();
+    g_trace_buf[0] = 0;
 
     CHECK(run_lua(
         "api = 1\n"
@@ -494,6 +499,7 @@ static void test_solo_and_coop_routing(void)
     g_fake_now_ms = 2000;
     sh_script_net_reset();
     clear_sends();
+    g_trace_buf[0] = 0;
 
     CHECK(run_lua(
         "api = 1\n"
@@ -998,6 +1004,7 @@ static void test_m2_client_realm_enforcement(void)
     g_fake_now_ms = 30000;
     sh_script_net_reset();
     clear_sends();
+    g_trace_buf[0] = 0;
 
     CHECK(run_lua(
         "api = 1\n"
@@ -1025,7 +1032,7 @@ static void test_m2_client_realm_enforcement(void)
         "assert(difficulty() == 2)\n"
         "-- Client net.send rejects peer indices (must target host)\n"
         "assert(not pcall(net.send, 1, 'bad', 1))\n"
-        "-- Server mutations MUST fail with exact one-sentence realm error\n"
+        "-- Imperative server mutations MUST still fail with exact one-sentence realm error\n"
         "local function expect_host_only(name, fn)\n"
         "    local ok, err = pcall(fn)\n"
         "    assert(not ok, 'expected failure for ' .. name)\n"
@@ -1036,15 +1043,40 @@ static void test_m2_client_realm_enforcement(void)
         "expect_host_only('net.set_var', function() net.set_var('k', 1) end)\n"
         "expect_host_only('spawn', function() spawn('ai/imp', {x=0,y=0,z=0}) end)\n"
         "expect_host_only('set_position', function() ps[1]:set_position({x=1,y=2,z=3}) end)\n"
+        "expect_host_only('set_health', function() ps[1]:set_health(50) end)\n"
         "expect_host_only('time_scale', function() time_scale(0.5) end)\n"
-        "expect_host_only('on.spawn', function() on.spawn('ai/imp', function() end) end)\n"
-        "expect_host_only('on.before_damage', function() on.before_damage('bd', function() end) end)\n"
-        "expect_host_only('on.player_move', function() on.player_move('pm', function() end) end)\n"
-        "expect_host_only('on.before_damage', function() on.add('before_damage', 'bd2', function() end) end)\n"
-        "expect_host_only('on.input', function() on.input('node', function() end) end)\n"
-        "expect_host_only('on.signal', function() on.signal('ai_killed', function() end) end)\n"
-        "expect_host_only('fsm.condition', function() fsm.condition('C', function() return true end) end)\n"
+        "-- Load-time declarative & server hook registrations MUST no-op harmlessly without killing the client VM\n"
+        "on.spawn('ai/imp', function() error('server hook must never fire on client') end)\n"
+        "on.think('ai/imp', function() error('server hook must never fire on client') end)\n"
+        "on.before_damage('bd', function() error('server hook must never fire on client') end)\n"
+        "on.player_move('pm', function() error('server hook must never fire on client') end)\n"
+        "on.weapon_holster('wh', function() error('server hook must never fire on client') end)\n"
+        "on.weapon_deploy('wd', function() error('server hook must never fire on client') end)\n"
+        "on.weapon_fire('wf', function() error('server hook must never fire on client') end)\n"
+        "on.add('before_damage', 'bd2', function() end)\n"
+        "on.unhook('before_damage', 'bd2')\n"
+        "local eb = on.enemy('ai/imp')\n"
+        "assert(type(eb) == 'table')\n"
+        "eb.spawn('ai/imp', function() end)\n"
+        "local enemy_kit = require('enemy')\n"
+        "enemy_kit.bind('ai/imp', {\n"
+        "    bind = function(def) test_trace('EBIND:' .. tostring(def)) end,\n"
+        "    spawn = function() end, think = function() end, damage = function() end,\n"
+        "    death = function() end, remove = function() end, pain = function() end,\n"
+        "    projectile = function() end, frame = function() end,\n"
+        "})\n"
+        "on.input('node', function() end)\n"
+        "on.signal('ai_killed', function() end)\n"
+        "fsm.condition('C', function() return true end)\n"
+        "fsm.snippet('SN', function() end)\n"
+        "fsm.transition('TR', function() return false end)\n"
+        "fsm.state('ST', { enter = function() end, update = function() end, exit = function() end })\n"
     ));
+    CHECK(sh_script_status("nettest") == SH_SCRIPT_RUNNING);
+    CHECK(strstr(g_trace_buf, "EBIND:ai/imp|") != NULL);
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE));
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_MOVE));
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_HOLSTER));
     /* Client sent 2 custom 0x32 packets directly to host. */
     CHECK(g_ncustoms == 2);
     CHECK(g_customs[0].to_host == 1 && g_customs[1].to_host == 1);
@@ -1067,6 +1099,7 @@ static void test_per_peer_backpressure_and_teardown(void)
     g_fake_track = 1;
     sh_script_net_reset();
     clear_sends();
+    g_trace_buf[0] = 0;
 
     CHECK(run_lua(
         "api = 1\n"
@@ -1245,6 +1278,126 @@ static void test_product_frames(void)
     CHECK(g_product_calls == 1);
 }
 
+/* ---- 13. Co-op local_player() + net.player_peer client host-entity isolation + scope-0 modifier sync ---- */
+
+static void test_coop_local_player_and_input_mods(void)
+{
+    uint8_t wire[16];
+    uint8_t rmask = 0;
+    sh_net_bitmsg bmsg;
+
+    setup_fake_env();
+
+    /* 13a. Host realm: ps[1] is local host (-1), ps[2] is remote peer 1. */
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = -1;
+    g_ents[0].is_local = 1; g_ents[0].peer_index = -1;
+    g_ents[1].is_local = 0; g_ents[1].peer_index = 1;
+    g_fake_local_player_ent = &g_ents[0];
+    sh_script_net_reset();
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "local ps = players()\n"
+        "assert(#ps == 2)\n"
+        "assert(local_player() == ps[1])\n"
+        "assert(local_player() ~= ps[2])\n"
+        "assert(net.player_peer(ps[1]) == -1 and net.player_peer(ps[1]) == net.local_peer())\n"
+        "assert(net.player_peer(ps[2]) == 1 and net.player_peer(ps[2]) ~= net.local_peer())\n"
+    ));
+    sh_script_map_end();
+
+    /* 13b. Co-op Client realm: ps[1] is remote Host (mask=0, is_local=0, peer_index=-2),
+     * ps[2] is local Client player (is_local=1), and live DOOM's eng_local_peer() returns -1!
+     * Remote Host ps[1] MUST return nil (NEVER -1 / net.local_peer()), while ps[2] returns -1!
+     * Also verify client VM stays alive when top-level server hooks exist AND net.on fires! */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_fake_is_host = 0; g_fake_is_mp = 1; g_fake_peer_count = 2; g_fake_local_peer = -1;
+    g_ents[0].is_local = 0; g_ents[0].peer_index = -2;
+    g_ents[1].is_local = 1; g_ents[1].peer_index = -1;
+    g_fake_local_player_ent = &g_ents[1];
+    sh_script_net_reset();
+    clear_sends();
+    g_trace_buf[0] = 0;
+
+    CHECK(run_lua(
+        "api = 1\n"
+        "on.spawn('ai/imp', function() end)\n"
+        "on.weapon_holster('wh', function() return false end)\n"
+        "on.enemy('ai/imp').think('ai/imp', function() end)\n"
+        "fsm.state('S', { enter = function() end })\n"
+        "local ps = players()\n"
+        "assert(#ps == 2)\n"
+        "assert(local_player() == ps[2])\n"
+        "assert(local_player() ~= ps[1])\n"
+        "assert(net.player_peer(ps[1]) == nil)\n"
+        "assert(net.player_peer(ps[1]) ~= net.local_peer())\n"
+        "assert(net.player_peer(ps[2]) == net.local_peer())\n"
+        "net.on('hud_evt', function(peer, payload)\n"
+        "    test_trace('CLI_RX:' .. tostring(local_player() == ps[2]) .. ':' .. tostring(payload))\n"
+        "end)\n"
+    ));
+    CHECK(sh_script_status("nettest") == SH_SCRIPT_RUNNING);
+
+    /* Deliver a host->client net.on message to prove the surviving client VM dispatches callbacks! */
+    {
+        lua_State *tmp = luaL_newstate();
+        uint8_t pkt[128];
+        size_t plen = 0;
+        char err[64];
+        lua_pushstring(tmp, "alive");
+        CHECK(sh_net_custom_encode_lua(tmp, -1, SH_NET_SUBOP_MSG, "nettest", "hud_evt", pkt, sizeof pkt, &plen, err, sizeof err));
+        lua_close(tmp);
+        wire[0] = SH_NET_WIRE_CUSTOM;
+        memcpy(wire + 1, pkt, plen);
+        memset(&bmsg, 0, sizeof bmsg);
+        bmsg.read_data = wire; bmsg.cur_size = (int32_t)(plen + 1u);
+        CHECK(sh_script_net_handle_reliable_msg(0, &bmsg) == 1);
+        CHECK(!strcmp(g_trace_buf, "CLI_RX:true:alive|"));
+    }
+
+    /* When local_player has not spawned yet (NULL), local_player() returns nil cleanly. */
+    g_fake_local_player_ent = NULL;
+    CHECK(run_lua("api = 1\nassert(local_player() == nil)\n"));
+
+    /* 13c. Scope-0 SH_NET_SUBOP_INPUT_MODS client->host physical modifier wire sync. */
+    clear_sends();
+    sh_script_net_set_product_receiver(product_rx);
+    g_product_calls = 0;
+    CHECK(sh_script_net_send_input_mods(SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL) == 1);
+    CHECK(g_ncustoms == 1 && g_customs[0].to_host == 1 && g_customs[0].len == 6u);
+    CHECK(g_customs[0].pkt[0] == 'S' && g_customs[0].pkt[1] == 'H' &&
+          g_customs[0].pkt[2] == SH_NET_CUSTOM_VERSION &&
+          g_customs[0].pkt[3] == SH_NET_SUBOP_INPUT_MODS &&
+          g_customs[0].pkt[4] == 0 &&
+          g_customs[0].pkt[5] == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
+
+    /* Switch to Host realm and receive peer 1's modifier frame via HandleReliableMsg(0x32). */
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1; g_fake_is_mp = 1;
+    g_ents[0].is_local = 1; g_ents[0].peer_index = -1;
+    g_ents[1].is_local = 0; g_ents[1].peer_index = 1;
+    g_fake_local_player_ent = &g_ents[0];
+
+    wire[0] = SH_NET_WIRE_CUSTOM;
+    memcpy(wire + 1, g_customs[0].pkt, g_customs[0].len);
+    memset(&bmsg, 0, sizeof bmsg);
+    bmsg.read_data = wire; bmsg.cur_size = (int32_t)(g_customs[0].len + 1u);
+    CHECK(sh_script_net_handle_reliable_msg(1, &bmsg) == 1);
+    CHECK(bmsg.read_count == bmsg.cur_size);
+    CHECK(g_product_calls == 0); /* never collides with SH_NET_SUBOP_PRODUCT (modlobby.c) */
+    CHECK(sh_script_net_peer_input_mods(1) == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
+    CHECK(sh_script_net_peer_input_mods(0) == 0);
+    CHECK(sh_script_api_net_remote_input_mods(&g_ents[1], &rmask) == 1 &&
+          rmask == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
+    CHECK(sh_script_api_net_remote_input_mods(&g_ents[0], &rmask) == 0);
+
+    sh_script_net_set_product_receiver(NULL);
+    sh_script_net_reset();
+    CHECK(sh_script_net_peer_input_mods(1) == 0);
+}
+
 int main(void)
 {
     test_bitmsg_layout();
@@ -1259,6 +1412,7 @@ int main(void)
     test_per_peer_backpressure_and_teardown();
     test_receive_cap();
     test_product_frames();
+    test_coop_local_player_and_input_mods();
     if (g_fail) return 1;
     printf("script_net_test: ok\n");
     return 0;

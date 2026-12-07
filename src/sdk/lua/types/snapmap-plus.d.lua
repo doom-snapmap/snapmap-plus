@@ -989,7 +989,7 @@ function AI:path_points(target, with_length) end
 ---@param target Entity
 ---@param spline table { times = {0..1 rising}, values = {numbers}, roll = degrees from -360 to 360 (default 90, left) }, or knots { { t =, v = }, ... }.
 ---@param seconds number How many seconds ahead to predict the target's position; 0 or more.
----@param flags? string Only "TF_NAV_GROUND":   every point must stand on the ground.
+---@param flags? string Only "TF_NAV_GROUND":    every point must stand on the ground.
 ---@return boolean|nil # True when the curve is clear; false when blocked; nil when unknown.
 ---@return Vec3[] # The curve's points, returned only when the first value is true.
 function AI:spline_clear(target, spline, seconds, flags) end
@@ -1099,7 +1099,7 @@ function AI:release_trigger(hand) end
 
 ---Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read.
 ---Realm: server. Leaves behind: none.
----@param test? string "pull" (default), "firing" or "plain":   which radius weight the game's muzzle test uses.
+---@param test? string "pull" (default), "firing" or "plain":    which radius weight the game's muzzle test uses.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
 ---@return boolean|nil # True when the muzzle points at the aim focus; nil when the test cannot run.
 ---@return table # { focus_valid = boolean, point = vec3, radius = number, precision = string, require_muzzle = boolean (when known), tracking = boolean, body_rotation = boolean }: the focus state the test read.
@@ -1114,7 +1114,7 @@ function AI:focus(target, aim_point) end
 
 ---Ends the demon's move and holds it idle so its body turns toward the aim focus.
 ---Realm: server. Leaves behind: entity.
----@param turn? string "RELAXED", "COMBAT" (default) or "INCOVER":   the turn type of the idle.
+---@param turn? string "RELAXED", "COMBAT" (default) or "INCOVER":    the turn type of the idle.
 ---@return boolean|nil # True when the demon will turn in place toward its aim focus; nil when it could not be taken over.
 ---@return string|nil # The reason it will not turn, when the first value is false.
 function AI:hold(turn) end
@@ -1793,7 +1793,7 @@ function net.local_peer() end
 ---Returns the lobby peer index of a player handle.
 ---Realm: server. Leaves behind: none.
 ---@param player Player The player handle to query.
----@return integer|nil # Peer index (0..15) for a remote player, -1 for the local host player, or nil when unavailable.
+---@return integer|nil # Peer index (0..15) for a remote player, this machine's local peer index (-1) for the local player, or nil when unavailable.
 function net.player_peer(player) end
 
 ---Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers.
@@ -1995,10 +1995,10 @@ function UserCmd:clear(button) end
 ---Realm: server. Leaves behind: none.
 function UserCmd:clear_move() end
 
----Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets.
+---Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets.
 ---Realm: server. Leaves behind: none.
 ---@param key string A key name (SHIFT, LSHIFT, RSHIFT, CTRL, LCTRL, RCTRL, ALT, LALT, RALT, CAPS, SPACE, TAB, A..Z, 0..9; case does not matter).
----@return boolean # True when the named keyboard key is held on the active local game window; false otherwise.
+---@return boolean # True when the named keyboard key is held by that player (local keyboard for the local player; synced SHIFT, CTRL and ALT modifiers for remote co-op players).
 function UserCmd:key_held(key) end
 
 ---Registers the functions a script wants the game to call. Registrations are made while the script loads and last until the map ends.
@@ -2080,7 +2080,7 @@ function on.hud_paint(key, handler) end
 function on.node_input(node_type, input_pin, handler) end
 
 ---Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it.
----Realm: server. Handlers combine: filter.
+---Realm: shared. Handlers combine: filter.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
 ---@param handler fun(player: Player, cmd: UserCmd)
 function on.player_input(key, handler) end
@@ -2466,6 +2466,11 @@ function spawn(definition, position, yaw) end
 ---Realm: server. Leaves behind: none.
 ---@return Player[] # every player in the map
 function players() end
+
+---Returns this machine's local player, or nil when none is in the map.
+---Realm: shared. Leaves behind: none.
+---@return Player|nil # this machine's player, or nil when none is in the map
+function local_player() end
 
 ---Lists the kinds of value an engine event takes.
 ---Realm: server. Leaves behind: none.

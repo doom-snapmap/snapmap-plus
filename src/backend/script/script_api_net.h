@@ -31,6 +31,18 @@ struct lua_State;
 /* Scope 0 (salt length 0) is the product's own: control frames no mod can send or receive. */
 #define SH_NET_SUBOP_PRODUCT         0x10u
 #define SH_NET_PRODUCT_MAX_BODY      32u
+#define SH_NET_SUBOP_INPUT_MODS      0x11u  /* scope 0 client -> host physical modifier key bitmask (6 bytes) */
+
+#define SH_NET_MOD_LSHIFT            0x01u
+#define SH_NET_MOD_RSHIFT            0x02u
+#define SH_NET_MOD_LCTRL             0x04u
+#define SH_NET_MOD_RCTRL             0x08u
+#define SH_NET_MOD_LALT              0x10u
+#define SH_NET_MOD_RALT              0x20u
+#define SH_NET_MOD_SHIFT             (SH_NET_MOD_LSHIFT | SH_NET_MOD_RSHIFT)
+#define SH_NET_MOD_CTRL              (SH_NET_MOD_LCTRL  | SH_NET_MOD_RCTRL)
+#define SH_NET_MOD_ALT               (SH_NET_MOD_LALT   | SH_NET_MOD_RALT)
+#define SH_NET_MOD_ALL               0x3Fu
 
 #define SH_NET_MAX_CHANNEL_LEN       64u    /* channel / var key max length */
 #define SH_NET_MAX_SALT_LEN          16u    /* mod salt scope max length */
@@ -212,6 +224,12 @@ const uint8_t *sh_net_product_body(const uint8_t *pkt, size_t len, size_t *body_
 /* Where received product frames go (modlobby.c); NULL drops them. Runs inside the receive call. */
 typedef void (*sh_net_product_fn)(int sender_peer, const uint8_t *body, size_t len);
 void sh_script_net_set_product_receiver(sh_net_product_fn fn);
+
+/* Scope 0 client -> host physical modifier key bitmask (SHIFT/CTRL/ALT) for cmd:key_held on remote players. */
+int     sh_script_net_send_input_mods(uint8_t mod_mask);
+uint8_t sh_script_net_peer_input_mods(int peer);
+int     sh_script_net_player_peer(void *player);
+void    sh_script_net_ensure_recv(void);
 
 /* Clean C host-broadcast helpers usable from other backend subsystems and future Phase 6 lanes. */
 int sh_script_net_broadcast_message(uint16_t peer_mask, int also_local, const char *text, int32_t style);

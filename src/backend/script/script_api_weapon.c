@@ -1812,6 +1812,14 @@ static int l_weapon_spin_impulse(lua_State *L)
     float dps = (float)luaL_checknumber(L, 2);
     float target_delta = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (float)luaL_checknumber(L, 3) : 0.0f;
     int ok = 0;
+    if (sh_script_realm() == SH_API_REALM_CLIENT && ply) {
+        int has_lp = 0;
+        void *lp = sh_script_api_local_player_ex(&has_lp);
+        if (has_lp && (!lp || ply != lp)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
     if (ply && g_we && g_we->weapon_spin_impulse && isfinite(dps) && isfinite(target_delta)) {
         ok = g_we->weapon_spin_impulse(ply, dps, target_delta);
     }

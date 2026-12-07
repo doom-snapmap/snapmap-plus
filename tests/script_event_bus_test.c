@@ -711,6 +711,29 @@ static void test_microbenchmark(void)
     CHECK(bitmask_all_zero());
 }
 
+static void test_client_realm_event_noop(void)
+{
+    sh_script_mod_desc m = { "moda", "Mod A" };
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    g_src_a =
+        "api = 1\n"
+        "local h1 = on.event(nil, 'activate', function() error('must not fire on client') end)\n"
+        "local h2 = on.event('idPlayer', 'NoSuchEventOnClientAllowed', function() end)\n"
+        "assert(h1 ~= nil and h2 ~= nil)\n"
+        "h1:remove()\n"
+        "h1:remove()\n"
+        "on.unhook(h2)\n"
+        "on.unhook('event', h1)\n";
+    g_src_b = NULL;
+    CHECK(sh_script_map_start(&m, 1, &g_src, 1, 0.0) == 1);
+    CHECK(sh_script_status("moda") == SH_SCRIPT_RUNNING);
+    CHECK(!sh_script_event_bus_active());
+    CHECK(bitmask_all_zero());
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 int main(void)
 {
     sh_script_engine eng;
@@ -771,6 +794,7 @@ int main(void)
     test_main_thread_safety();
     test_map_end_teardown();
     test_microbenchmark();
+    test_client_realm_event_noop();
 
     if (g_fail) return 1;
     printf("script_event_bus_test: ok\n");

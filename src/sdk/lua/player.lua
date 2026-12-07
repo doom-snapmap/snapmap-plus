@@ -165,6 +165,19 @@ function M.third_person_camera(opts)
     }
 end
 
+local function resolve_query_player(ply)
+    if ply ~= nil then return ply end
+    if type(local_player) == "function" then
+        local lp = local_player()
+        if lp then return lp end
+    end
+    if type(players) == "function" then
+        local ps = players()
+        if ps and ps[1] then return ps[1] end
+    end
+    return nil
+end
+
 -- Native 3D swimming volume powered by idPhysics_Player::WaterMove.
 -- spec: { mins={x,y,z}, maxs={x,y,z}, key="water_1",
 --         on_enter=fn(ply), on_exit=fn(ply), surface_band=1.6 }
@@ -175,37 +188,53 @@ function M.water_volume(spec)
     local minx, miny, minz = vx(spec.mins), vy(spec.mins), vz(spec.mins)
     local maxx, maxy, maxz = vx(spec.maxs), vy(spec.maxs), vz(spec.maxs)
     local band = tonumber(spec.surface_band) or 1.6
-    local inside = false
+    local state = setmetatable({}, { __mode = "k" })
 
     on.player_move(key, function(ply)
+        if not ply then return end
         local pos = ply:position()
         if not pos then return end
         local px, py, pz = vx(pos), vy(pos), vz(pos)
         local in_xy = px >= minx and px <= maxx and py >= miny and py <= maxy
         local in_z  = pz >= minz and pz <= maxz
+        local was_in = (state[ply] == true)
         if in_xy and in_z then
             local depth = maxz - pz
             local frac = math.max(0.45, math.min(1.0, depth / band))
             ply:set_water_level(frac)
-            if not inside then
-                inside = true
+            if not was_in then
+                state[ply] = true
                 if spec.on_enter then spec.on_enter(ply) end
             end
-        elseif inside then
-            inside = false
+        elseif was_in then
+            state[ply] = false
             ply:set_water_level(0.0)
             if spec.on_exit then spec.on_exit(ply) end
         end
     end)
 
     return {
-        is_inside = function() return inside end,
+        is_inside = function(ply)
+            if ply ~= nil then return state[ply] == true end
+            local q = resolve_query_player(nil)
+            if q and state[q] == true then return true end
+            for _, v in pairs(state) do
+                if v == true then return true end
+            end
+            return false
+        end,
         remove = function()
             on.unhook("player_move", key)
-            local ps = players()
-            local ply = ps and ps[1]
-            if ply and inside then ply:set_water_level(0.0) end
-            inside = false
+            local ps = type(players) == "function" and players() or nil
+            if ps then
+                for i = 1, #ps do
+                    local ply = ps[i]
+                    if ply and state[ply] then
+                        ply:set_water_level(0.0)
+                    end
+                end
+            end
+            for k in pairs(state) do state[k] = nil end
         end,
     }
 end
@@ -219,20 +248,32 @@ function M.dodge(spec)
     local lift = tonumber(spec.lift) or 1.5
     local iframes = tonumber(spec.iframes) or 0.35
     local cooldown = tonumber(spec.cooldown) or 0.8
-    local last_dodge = -999
-    local iframe_until = -999
+    local state = setmetatable({}, { __mode = "k" })
+
+    local function pstate(ply)
+        local s = state[ply]
+        if not s then
+            s = { last_dodge = -999, iframe_until = -999 }
+            state[ply] = s
+        end
+        return s
+    end
 
     on.before_damage(key, function(victim)
-        if victim and victim:is_player() and now() <= iframe_until then
-            return false
+        if victim and victim:is_player() then
+            local s = state[victim]
+            if s and now() <= s.iframe_until then
+                return false
+            end
         end
     end)
 
     return {
         trigger = function(ply, dir_xy)
             if not ply then return false end
+            local s = pstate(ply)
             local t = now()
-            if (t - last_dodge) < cooldown then return false end
+            if (t - s.last_dodge) < cooldown then return false end
             local dx, dy = 0, 0
             if type(dir_xy) == "table" then
                 dx, dy = tonumber(vx(dir_xy)) or 0, tonumber(vy(dir_xy)) or 0
@@ -244,12 +285,26 @@ function M.dodge(spec)
             local len = math.sqrt(dx * dx + dy * dy)
             if len > 1e-4 then dx, dy = dx / len, dy / len end
             ply:add_impulse({ x = dx * impulse, y = dy * impulse, z = lift })
-            last_dodge = t
-            iframe_until = t + iframes
+            s.last_dodge = t
+            s.iframe_until = t + iframes
             return true
         end,
-        in_iframes = function() return now() <= iframe_until end,
-        remove = function() on.unhook("before_damage", key) end,
+        in_iframes = function(ply)
+            local q = resolve_query_player(ply)
+            local s = q and state[q] or nil
+            if s then return now() <= s.iframe_until end
+            if ply == nil then
+                local t = now()
+                for _, entry in pairs(state) do
+                    if t <= entry.iframe_until then return true end
+                end
+            end
+            return false
+        end,
+        remove = function()
+            on.unhook("before_damage", key)
+            for k in pairs(state) do state[k] = nil end
+        end,
     }
 end
 
@@ -666,6 +721,10 @@ function M.lock_on(ply, opts)
     if draw_marker then
         on.hud_paint(key, function(h)
             if removed or not locked or not h or not h.world_to_screen then return end
+            if type(local_player) == "function" then
+                local lp = local_player()
+                if lp and lp ~= ply then return end
+            end
             local tpos = read_pos(locked)
             if not tpos then return end
             local sx, sy, on_screen = h.world_to_screen({ x = tpos.x, y = tpos.y, z = tpos.z + target_z })

@@ -1120,10 +1120,14 @@ static const sh_node_prop_bag *get_or_build_props(sh_script_handle h,
 static int l_on_node_input(lua_State *L)
 {
     size_t tn = 0, pn = 0;
-    const char *target = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &tn) : NULL;
-    const char *pin    = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &pn) : NULL;
+    const char *target;
+    const char *pin;
     char *tdup, *pdup;
     uint32_t id;
+    if (sh_script_realm() == SH_API_REALM_CLIENT)
+        return 0;
+    target = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &tn) : NULL;
+    pin    = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &pn) : NULL;
     if (!target || !tn)
         return sh_script_refuse(L, "\"on.node_input\" needs a node type or name as its first argument, got %s",
                                 lua_isnoneornil(L, 1) ? "nothing" : (target ? "an empty name" : luaL_typename(L, 1)));

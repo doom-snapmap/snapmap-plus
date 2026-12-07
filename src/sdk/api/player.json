@@ -140,7 +140,7 @@
       "returns": [
         { "type": "boolean", "doc": "True when the weapon kick offset was accepted." }
       ],
-      "realm": "server", "teardown": "entity", "since": 1,
+      "realm": "server", "client_callable": true, "teardown": "entity", "since": 1,
       "doc": "Adds a per-tick offset into the player's native weapon kick component, moving camera, first-person viewmodel, and actual hitscan/projectile fire direction in unison without fighting mouse aim."
     },
     {
@@ -289,10 +289,10 @@
         { "name": "key", "type": "string", "doc": "A key name (SHIFT, LSHIFT, RSHIFT, CTRL, LCTRL, RCTRL, ALT, LALT, RALT, CAPS, SPACE, TAB, A..Z, 0..9; case does not matter)." }
       ],
       "returns": [
-        { "type": "boolean", "doc": "True when the named keyboard key is held on the active local game window; false otherwise." }
+        { "type": "boolean", "doc": "True when the named keyboard key is held by that player (local keyboard for the local player; synced SHIFT, CTRL and ALT modifiers for remote co-op players)." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
-      "doc": "Returns true while the named physical key is held on the local keyboard, allowing scripts to bind actions to keys outside stock SnapMap bindsets."
+      "doc": "Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets."
     },
     {
       "name": "player_input", "form": "hook", "bus": "engine",
@@ -305,7 +305,7 @@
         ],
         "returns": []
       },
-      "compose": "filter", "realm": "server", "teardown": "hooks", "since": 1,
+      "compose": "filter", "realm": "shared", "teardown": "hooks", "since": 1,
       "doc": "Calls the handler every frame with the player's input, after the game filled it and before it is used; the handler may change it."
     },
     {

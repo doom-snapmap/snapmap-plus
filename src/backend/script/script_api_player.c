@@ -12,6 +12,7 @@
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
 #include "../cheatkeep.h"
+#include "../entity.h"
 #include "../hook.h"
 #include "script_api_reflect.h"
 #endif
@@ -481,6 +482,14 @@ static int l_set_view_kick(lua_State *L)
         lua_pushboolean(L, 0);
         return 1;
     }
+    if (sh_script_realm() == SH_API_REALM_CLIENT) {
+        int has_lp = 0;
+        void *lp = sh_script_api_local_player_ex(&has_lp);
+        if (has_lp && (!lp || ply != lp)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
     {
         float fp = clamp_f(p, -89.0f, 89.0f);
         float fy = clamp_f(y, -89.0f, 89.0f);
@@ -850,30 +859,94 @@ static int cmd_clear_move(lua_State *L)
     return 0;
 }
 
+static int     g_mod_sync_init;
+static uint8_t g_last_sent_mod_mask;
+
+static int local_vk_down(int vk)
+{
+    if (!g_pe || !g_pe->key_down) return 0;
+    if (vk == 0x10) return (g_pe->key_down(0xA0) || g_pe->key_down(0xA1) || g_pe->key_down(0x10)) != 0;
+    if (vk == 0x11) return (g_pe->key_down(0xA2) || g_pe->key_down(0xA3) || g_pe->key_down(0x11)) != 0;
+    if (vk == 0x12) return (g_pe->key_down(0xA4) || g_pe->key_down(0xA5) || g_pe->key_down(0x12)) != 0;
+    return g_pe->key_down(vk) != 0;
+}
+
+static uint8_t sample_local_mod_mask(void)
+{
+    uint8_t m = 0;
+    if (!g_pe || !g_pe->key_down) return 0;
+    if (g_pe->key_down(0xA0) || (!g_pe->key_down(0xA1) && g_pe->key_down(0x10))) m |= 0x01u; /* LSHIFT */
+    if (g_pe->key_down(0xA1)) m |= 0x02u; /* RSHIFT */
+    if (g_pe->key_down(0xA2) || (!g_pe->key_down(0xA3) && g_pe->key_down(0x11))) m |= 0x04u; /* LCTRL */
+    if (g_pe->key_down(0xA3)) m |= 0x08u; /* RCTRL */
+    if (g_pe->key_down(0xA4) || (!g_pe->key_down(0xA5) && g_pe->key_down(0x12))) m |= 0x10u; /* LALT */
+    if (g_pe->key_down(0xA5)) m |= 0x20u; /* RALT */
+    return m;
+}
+
+static int mod_mask_matches_vk(uint8_t mask, int vk)
+{
+    switch (vk) {
+    case 0x10: return (mask & 0x03u) != 0; /* SHIFT */
+    case 0xA0: return (mask & 0x01u) != 0; /* LSHIFT */
+    case 0xA1: return (mask & 0x02u) != 0; /* RSHIFT */
+    case 0x11: return (mask & 0x0Cu) != 0; /* CTRL */
+    case 0xA2: return (mask & 0x04u) != 0; /* LCTRL */
+    case 0xA3: return (mask & 0x08u) != 0; /* RCTRL */
+    case 0x12: return (mask & 0x30u) != 0; /* ALT */
+    case 0xA4: return (mask & 0x10u) != 0; /* LALT */
+    case 0xA5: return (mask & 0x20u) != 0; /* RALT */
+    default:   return 0;
+    }
+}
+
+void sh_script_player_sync_client_mods(void)
+{
+    uint8_t mask;
+    if (sh_script_realm() != SH_API_REALM_CLIENT) return;
+    mask = sample_local_mod_mask();
+    if (!g_mod_sync_init) {
+        g_mod_sync_init = 1;
+        g_last_sent_mod_mask = mask;
+        if (mask == 0) return;
+    } else if (mask == g_last_sent_mod_mask) {
+        return;
+    }
+    if (sh_script_api_net_send_input_mods(mask))
+        g_last_sent_mod_mask = mask;
+}
+
 static int cmd_key_held(lua_State *L)
 {
     const char *name = luaL_checkstring(L, 2);
     int vk = sh_script_player_key_vk(name);
     int held = 0;
+    sh_script_handle ply_h = 0;
+    void *ply = NULL;
     if (!vk) sh_script_refuse(L, "\"cmd:key_held\" does not know key \"%s\"", name);
-#ifndef SH_SCRIPT_PURE
-    {
-        HWND fg = GetForegroundWindow();
-        DWORD pid = 0;
-        if (fg) GetWindowThreadProcessId(fg, &pid);
-        if (pid == GetCurrentProcessId()) {
-            if (vk == 0x10) {
-                held = ((GetAsyncKeyState(0xA0) | GetAsyncKeyState(0xA1) | GetAsyncKeyState(0x10)) & 0x8000) != 0;
-            } else if (vk == 0x11) {
-                held = ((GetAsyncKeyState(0xA2) | GetAsyncKeyState(0xA3) | GetAsyncKeyState(0x11)) & 0x8000) != 0;
-            } else if (vk == 0x12) {
-                held = ((GetAsyncKeyState(0xA4) | GetAsyncKeyState(0xA5) | GetAsyncKeyState(0x12)) & 0x8000) != 0;
-            } else {
-                held = (GetAsyncKeyState(vk) & 0x8000) != 0;
-            }
+    if (lua_getfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd_ply") == LUA_TNUMBER)
+        ply_h = (sh_script_handle)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    if (ply_h) ply = sh_script_handle_entity(ply_h);
+    if (ply) {
+        int has_lp = 0;
+        void *lp = sh_script_api_local_player_ex(&has_lp);
+        int is_local = 0;
+        if (has_lp) {
+            is_local = (lp != NULL && ply == lp);
+        } else {
+            uint8_t dummy = 0;
+            is_local = !sh_script_api_net_remote_input_mods(ply, &dummy);
+        }
+        if (is_local) {
+            held = local_vk_down(vk);
+        } else {
+            uint8_t rmask = 0;
+            sh_script_api_net_ensure_recv();
+            if (sh_script_api_net_remote_input_mods(ply, &rmask))
+                held = mod_mask_matches_vk(rmask, vk);
         }
     }
-#endif
     lua_pushboolean(L, held);
     return 1;
 }
@@ -937,6 +1010,8 @@ static int push_ucmd(lua_State *L, void *raw)
     /* Keep reference in registry slot so consume_ucmd reads mutations back even if handler returns nil */
     lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd");
+    lua_pushinteger(L, (lua_Integer)c->ply_h);
+    lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd_ply");
     return 2;
 }
 
@@ -952,6 +1027,8 @@ static int consume_ucmd(lua_State *L, int base, int nret, void *raw)
         lua_getfield(L, -1, "inhibited"); c->inhibited = lua_toboolean(L, -1); lua_pop(L, 1);
     }
     lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, "sh.player.cur_cmd_ply");
     return 0; /* run all input hooks in chain */
 }
 
@@ -962,6 +1039,8 @@ void sh_script_player_dispatch_ucmd(uint64_t ply_h, int *forward, int *right, in
     uint32_t raw_buttons, prev = 0u;
     player_input_slot *islot;
     if (!ply_h || !sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
+    if (sh_script_realm() != SH_API_REALM_CLIENT)
+        sh_script_api_net_ensure_recv();
     raw_buttons = buttons ? *buttons : 0u;
     islot = find_input_slot(input_key_for_handle(ply_h), 1);
     if (islot) {
@@ -1020,6 +1099,8 @@ void sh_script_player_reset(void)
     /* Clear all scripted 3P clip, root-motion, decoupled body-yaw, weapon-kick overrides,
      * and per-player button-edge state unconditionally on map end / script stop. */
     memset(g_input_slots, 0, sizeof g_input_slots);
+    g_mod_sync_init = 0;
+    g_last_sent_mod_mask = 0;
     sh_script_player_3p_reset();
     sh_script_player_kick_reset();
 }
@@ -1032,6 +1113,7 @@ void sh_script_player_register(void)
     g_player_registered = 1;
     sh_script_api_add_rows(k_api_player, K_API_PLAYER_COUNT);
     sh_script_api_add_closer(sh_script_player_reset);
+    sh_script_api_add_ticker(sh_script_player_sync_client_mods);
 }
 
 /* ============================================================ engine side */
@@ -1751,6 +1833,11 @@ static void detour_filter_ucmd(void *player, uint8_t *cmd)
     if (!cmd) return;
     if (g_move_command_observer) g_move_command_observer(player, !cmd[SH_UCMD_INHIBITED_OFF] &&
                          (cmd[SH_UCMD_FORWARD_OFF] || cmd[SH_UCMD_RIGHT_OFF]));
+    if (sh_script_realm() == SH_API_REALM_CLIENT) {
+        void *lp = sh_entity_local_player();
+        if (!lp || player != lp) return;
+        sh_script_player_sync_client_mods();
+    }
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_INPUT)) return;
     {
         sh_script_handle ply_h = handle_for_player(player);
@@ -1857,6 +1944,15 @@ static void want_move_hook(void)
     }
 }
 
+static int pe_key_down(int vk)
+{
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (pid != GetCurrentProcessId()) return 0;
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
 static const sh_script_player_engine k_player_engine = {
     pe_add_impulse, pe_set_velocity, pe_get_velocity,
     pe_set_gravity_vec, pe_set_gravity_scale, pe_get_gravity,
@@ -1866,7 +1962,8 @@ static const sh_script_player_engine k_player_engine = {
     pe_get_view_angles,
     pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
     pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p,
-    pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick
+    pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick,
+    pe_key_down
 };
 
 int sh_script_player_install(const uint8_t *module_base)

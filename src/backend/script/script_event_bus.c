@@ -626,6 +626,13 @@ static int l_on_event(lua_State *L)
     int32_t *pp;
     lua_State *main_L;
 
+    if (sh_script_realm() == SH_API_REALM_CLIENT) {
+        u = (evhook_ud *)lua_newuserdatauv(L, sizeof *u, 0);
+        u->id = 0;
+        luaL_setmetatable(L, SHS_MT_EVHOOK);
+        return 1;
+    }
+
     /* Arg 1: target (nil | Entity | string) */
     if (lua_isnil(L, 1)) {
         target_kind = EV_TARGET_ANY;

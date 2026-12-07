@@ -281,6 +281,15 @@ static void test_runtime_logic_node_lua(void)
     sh_script_map_close(1);
     sh_script_node_reset();
     CHECK(sh_script_node_input_listener_count() == 0);
+
+    /* Client realm: top-level on.node_input must no-op without stopping the client VM. */
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(sh_script_map_start(&mod, 1, &src, 1, 0.0) == 1);
+    CHECK(sh_script_status("abcd1234") == SH_SCRIPT_RUNNING);
+    CHECK(sh_script_node_input_listener_count() == 0);
+    sh_script_map_close(1);
+    sh_script_node_reset();
+    sh_script_set_realm(SH_API_REALM_SERVER);
     printf("[ok] runtime_logic_node_lua\n");
 }
 

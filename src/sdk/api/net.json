@@ -73,7 +73,7 @@
         { "name": "player", "type": "player", "doc": "The player handle to query." }
       ],
       "returns": [
-        { "type": "integer|nil", "doc": "Peer index (0..15) for a remote player, -1 for the local host player, or nil when unavailable." }
+        { "type": "integer|nil", "doc": "Peer index (0..15) for a remote player, this machine's local peer index (-1) for the local player, or nil when unavailable." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none", "since": 1,
       "doc": "Returns the lobby peer index of a player handle."

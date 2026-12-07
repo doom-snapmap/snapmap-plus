@@ -80,18 +80,21 @@ local function resolve_hud_player()
     if type(local_player) == "function" then
         local lp = local_player()
         if lp then return lp end
+        if is_client_realm() then return nil end
     end
     local ps = (type(players) == "function") and players() or nil
     if not ps or #ps == 0 then return nil end
-    if #ps > 1 and type(net) == "table" and type(net.local_peer) == "function" and type(net.player_peer) == "function" then
+    if type(net) == "table" and type(net.local_peer) == "function" and type(net.player_peer) == "function" then
         local lp_idx = net.local_peer()
         if lp_idx ~= nil then
             for i = 1, #ps do
                 local ok, peer = pcall(net.player_peer, ps[i])
-                if ok and peer == lp_idx then return ps[i] end
+                if ok and peer ~= nil and peer == lp_idx then return ps[i] end
             end
         end
+        if is_client_realm() then return nil end
     end
+    if is_client_realm() then return nil end
     return ps[1]
 end
 
@@ -192,10 +195,6 @@ function M.register(def_name, spec)
     assert(type(spec) == "table", "weapon.register needs a spec table")
 
     local key = "swep:" .. def_name
-    local last_primary = -999
-    local last_secondary = -999
-    local last_mod_swap = -999
-    local last_meter_time = nil
 
     local base_cooldown = tonumber(spec.cooldown) or 0
     local base_alt_cooldown = tonumber(spec.alt_cooldown) or base_cooldown
@@ -204,30 +203,67 @@ function M.register(def_name, spec)
     local swap_button = spec.mod_swap_button
     local swap_cooldown = tonumber(spec.mod_swap_cooldown) or 0.25
     local suppress_mod_swap = (spec.suppress_mod_swap ~= false)
-    local prev_swap_down = false
 
     local mods = (type(spec.mods) == "table" and #spec.mods > 0) and spec.mods or nil
-    local active_mod_idx = nil
+    local initial_mod_idx = nil
     if mods then
-        active_mod_idx = 1
+        initial_mod_idx = 1
         if type(spec.initial_mod) == "number" and spec.initial_mod >= 1 and spec.initial_mod <= #mods then
-            active_mod_idx = math.floor(spec.initial_mod)
+            initial_mod_idx = math.floor(spec.initial_mod)
         elseif type(spec.initial_mod) == "string" then
             for i = 1, #mods do
                 if mods[i].name == spec.initial_mod then
-                    active_mod_idx = i
+                    initial_mod_idx = i
                     break
                 end
             end
         end
     end
 
-    local heat = clamp01(tonumber(spec.initial_heat) or 0)
-    local charge = clamp01(tonumber(spec.initial_charge) or 0)
-    local overheated = false
-    local overheat_until = -999
+    local initial_heat = clamp01(tonumber(spec.initial_heat) or 0)
+    local initial_charge = clamp01(tonumber(spec.initial_charge) or 0)
     local hid_stock_reticle = false
-    local equipped_state = false
+
+    -- Weak-keyed per-player mutable state so co-op players never share cooldowns,
+    -- swap-button edges, active mod indices, heat/overheat, or charge meters.
+    local pstate = setmetatable({}, { __mode = "k" })
+    local fallback_player_key = {}
+
+    local function new_player_state()
+        return {
+            last_primary = -999,
+            last_secondary = -999,
+            last_mod_swap = -999,
+            last_meter_time = nil,
+            prev_swap_down = false,
+            active_mod_idx = initial_mod_idx,
+            heat = initial_heat,
+            charge = initial_charge,
+            overheated = false,
+            overheat_until = -999,
+            equipped_state = false,
+        }
+    end
+
+    local function state_of(ply)
+        local k = ply
+        if k == nil then
+            k = resolve_hud_player() or fallback_player_key
+        end
+        local s = pstate[k]
+        if not s then
+            s = new_player_state()
+            if k ~= fallback_player_key then
+                local fb = rawget(pstate, fallback_player_key)
+                if fb then
+                    for fk, fv in pairs(fb) do s[fk] = fv end
+                    pstate[fallback_player_key] = nil
+                end
+            end
+            pstate[k] = s
+        end
+        return s
+    end
 
     local has_any_reticle = (spec.reticle ~= nil and spec.reticle ~= false)
     if not has_any_reticle and mods then
@@ -241,9 +277,9 @@ function M.register(def_name, spec)
     local want_hide_stock = (spec.hide_stock_reticle == true) or
                             (spec.hide_stock_reticle == nil and has_any_reticle)
 
-    local function current_mod()
-        if not mods or not active_mod_idx then return nil end
-        return mods[active_mod_idx]
+    local function current_mod(s)
+        if not mods or not s or not s.active_mod_idx then return nil end
+        return mods[s.active_mod_idx]
     end
 
     local function matches_weapon(actual)
@@ -279,89 +315,94 @@ function M.register(def_name, spec)
         end
     end
 
-    local function advance_meters(dt, charging)
-        if not dt or dt <= 0 then return end
-        local mod = current_mod()
+    local function advance_meters(s, dt, charging)
+        if not s or not dt or dt <= 0 then return end
+        local mod = current_mod(s)
         local heat_decay = tonumber((mod and mod.heat_decay) or spec.heat_decay) or 0.35
         local charge_rate = tonumber((mod and mod.charge_rate) or spec.charge_rate) or 0
         local charge_decay = tonumber((mod and mod.charge_decay) or spec.charge_decay) or 0.6
 
-        if heat > 0 and heat_decay > 0 then
-            heat = clamp01(heat - heat_decay * dt)
+        if s.heat > 0 and heat_decay > 0 then
+            s.heat = clamp01(s.heat - heat_decay * dt)
         end
-        if overheated then
+        if s.overheated then
             local t = (type(now) == "function") and now() or 0
-            if t >= overheat_until and heat <= (tonumber(spec.overheat_recover) or 0.25) then
-                overheated = false
+            if t >= s.overheat_until and s.heat <= (tonumber(spec.overheat_recover) or 0.25) then
+                s.overheated = false
             end
         end
         if charging and charge_rate > 0 then
-            charge = clamp01(charge + charge_rate * dt)
-        elseif not charging and charge > 0 and charge_decay > 0 then
-            charge = clamp01(charge - charge_decay * dt)
+            s.charge = clamp01(s.charge + charge_rate * dt)
+        elseif not charging and s.charge > 0 and charge_decay > 0 then
+            s.charge = clamp01(s.charge - charge_decay * dt)
         end
     end
 
-    local function tick_meters_from_clock(charging)
-        if type(now) ~= "function" then return end
+    local function tick_meters_from_clock(s, charging)
+        if not s or type(now) ~= "function" then return end
         local t = now()
-        if last_meter_time == nil then
-            last_meter_time = t
+        if s.last_meter_time == nil then
+            s.last_meter_time = t
             return
         end
-        local dt = t - last_meter_time
-        last_meter_time = t
+        local dt = t - s.last_meter_time
+        s.last_meter_time = t
         if dt > 0 and dt < 2.0 then
-            advance_meters(dt, charging)
+            advance_meters(s, dt, charging)
         end
     end
 
     local handle = { name = def_name }
 
     local function add_heat_internal(ply, delta)
-        if not delta or delta == 0 then return heat end
-        heat = clamp01(heat + delta)
+        local s = state_of(ply)
+        if not delta or delta == 0 then return s.heat end
+        s.heat = clamp01(s.heat + delta)
         local thresh = tonumber(spec.overheat_threshold) or 1.0
-        if delta > 0 and heat >= thresh and not overheated then
-            overheated = true
+        if delta > 0 and s.heat >= thresh and not s.overheated then
+            s.overheated = true
             local t = (type(now) == "function") and now() or 0
-            overheat_until = t + (tonumber(spec.overheat_cooldown) or 1.5)
+            s.overheat_until = t + (tonumber(spec.overheat_cooldown) or 1.5)
             if type(spec.on_overheat) == "function" then
                 spec.on_overheat(ply, handle)
             end
         end
-        return heat
+        return s.heat
     end
 
-    function handle:mod() return current_mod() end
-    function handle:mod_index() return active_mod_idx end
-    function handle:mod_name()
-        local m = current_mod()
+    function handle:mod(ply) return current_mod(state_of(ply)) end
+    function handle:mod_index(ply) return state_of(ply).active_mod_idx end
+    function handle:mod_name(ply)
+        local m = current_mod(state_of(ply))
         return m and m.name or nil
     end
-    function handle:heat() return heat end
-    function handle:set_heat(v)
-        heat = clamp01(tonumber(v) or 0)
-        if heat <= 0 then overheated = false end
-        return heat
+    function handle:heat(ply) return state_of(ply).heat end
+    function handle:set_heat(v, ply)
+        local s = state_of(ply)
+        s.heat = clamp01(tonumber(v) or 0)
+        if s.heat <= 0 then s.overheated = false end
+        return s.heat
     end
     function handle:add_heat(dv, ply) return add_heat_internal(ply, tonumber(dv) or 0) end
-    function handle:is_overheated() return overheated end
-    function handle:charge() return charge end
-    function handle:set_charge(v)
-        charge = clamp01(tonumber(v) or 0)
-        return charge
+    function handle:is_overheated(ply) return state_of(ply).overheated end
+    function handle:charge(ply) return state_of(ply).charge end
+    function handle:set_charge(v, ply)
+        local s = state_of(ply)
+        s.charge = clamp01(tonumber(v) or 0)
+        return s.charge
     end
-    function handle:add_charge(dv)
-        charge = clamp01(charge + (tonumber(dv) or 0))
-        return charge
+    function handle:add_charge(dv, ply)
+        local s = state_of(ply)
+        s.charge = clamp01(s.charge + (tonumber(dv) or 0))
+        return s.charge
     end
-    function handle:update_meters(dt, charging) advance_meters(tonumber(dt) or 0, charging == true) end
-    function handle:cooldown_fraction()
-        local mod = current_mod()
+    function handle:update_meters(dt, charging, ply) advance_meters(state_of(ply), tonumber(dt) or 0, charging == true) end
+    function handle:cooldown_fraction(ply)
+        local s = state_of(ply)
+        local mod = current_mod(s)
         local cd = tonumber((mod and mod.cooldown) or base_cooldown) or 0
         if cd <= 0 or type(now) ~= "function" then return 1.0 end
-        return clamp01((now() - last_primary) / cd)
+        return clamp01((now() - s.last_primary) / cd)
     end
 
     function handle:set_mod(ply, target)
@@ -379,13 +420,14 @@ function M.register(def_name, spec)
         end
         if not idx or idx < 1 or idx > #mods then return false end
 
-        local old_mod = current_mod()
+        local s = state_of(ply)
+        local old_mod = current_mod(s)
         local new_mod = mods[idx]
         if old_mod and old_mod ~= new_mod and type(old_mod.on_exit) == "function" then
             old_mod.on_exit(ply, old_mod, handle)
         end
 
-        active_mod_idx = idx
+        s.active_mod_idx = idx
 
         local action = new_mod.hands_action
         if action == nil then action = spec.mod_swap_action end
@@ -432,13 +474,14 @@ function M.register(def_name, spec)
 
     function handle:next_mod(ply)
         if not mods or #mods == 0 then return nil end
-        local nxt = ((active_mod_idx or 0) % #mods) + 1
+        local s = state_of(ply)
+        local nxt = ((s.active_mod_idx or 0) % #mods) + 1
         handle:set_mod(ply, nxt)
-        return current_mod()
+        return current_mod(s)
     end
 
     function handle:damage_hit(ply, target, opts)
-        local mod = current_mod()
+        local mod = current_mod(state_of(ply))
         local merged = {}
         if type(opts) == "table" then
             for k, v in pairs(opts) do merged[k] = v end
@@ -492,19 +535,23 @@ function M.register(def_name, spec)
     local need_deploy = (not client_only) and ((spec.on_deploy ~= nil) or (mods ~= nil) or want_hide_stock)
     if need_deploy then
         on.weapon_deploy(key, function(ply, name)
+            local s = state_of(ply)
+            local is_hud_ply = (ply ~= nil and ply == resolve_hud_player())
             if matches_weapon(name) then
-                local was_equipped = equipped_state
-                equipped_state = true
-                sync_stock_reticle(true)
+                local was_equipped = s.equipped_state
+                s.equipped_state = true
+                if is_hud_ply then
+                    sync_stock_reticle(true)
+                end
                 -- Sync active mod index if a specific variant decl was deployed directly.
                 if mods then
                     for i = 1, #mods do
                         if mods[i].decl and matches_def(name, mods[i].decl) then
-                            active_mod_idx = i
+                            s.active_mod_idx = i
                             break
                         end
                     end
-                    local m = current_mod()
+                    local m = current_mod(s)
                     if m and m.submeshes then
                         apply_submeshes(ply, m.submeshes)
                     end
@@ -515,9 +562,11 @@ function M.register(def_name, spec)
                     spec.on_variant_deploy(ply, name, handle)
                 end
             else
-                if equipped_state then
-                    equipped_state = false
-                    sync_stock_reticle(false)
+                if s.equipped_state then
+                    s.equipped_state = false
+                    if is_hud_ply then
+                        sync_stock_reticle(false)
+                    end
                 end
             end
         end)
@@ -536,8 +585,11 @@ function M.register(def_name, spec)
                     res = spec.on_holster(ply, name, next_name, handle)
                 end
                 if res == false then return false end
-                equipped_state = false
-                sync_stock_reticle(false)
+                local s = state_of(ply)
+                s.equipped_state = false
+                if ply ~= nil and ply == resolve_hud_player() then
+                    sync_stock_reticle(false)
+                end
             end
         end)
     end
@@ -555,15 +607,16 @@ function M.register(def_name, spec)
     if has_primary then
         on.weapon_fire(key, function(ply, name, info)
             if not matches_weapon(name) then return end
-            tick_meters_from_clock(false)
-            if overheated then return false end
-            local mod = current_mod()
+            local s = state_of(ply)
+            tick_meters_from_clock(s, false)
+            if s.overheated then return false end
+            local mod = current_mod(s)
             local cd = tonumber((mod and mod.cooldown) or base_cooldown) or 0
             local t = (type(now) == "function") and now() or 0
-            if cd > 0 and (t - last_primary) < cd then
+            if cd > 0 and (t - s.last_primary) < cd then
                 return false
             end
-            last_primary = t
+            s.last_primary = t
             local hps = tonumber((mod and mod.heat_per_shot) or spec.heat_per_shot) or 0
             if hps > 0 then add_heat_internal(ply, hps) end
             local fn = (mod and mod.primary_fire) or spec.primary_fire
@@ -586,39 +639,40 @@ function M.register(def_name, spec)
     end
     if has_secondary then
         on.player_input(key .. ":alt", function(ply, cmd)
+            local s = state_of(ply)
             local active = ply:active_weapon()
             if not matches_weapon(active) then
-                prev_swap_down = false
+                s.prev_swap_down = false
                 return
             end
             local alt_down = cmd:held(alt_button)
-            tick_meters_from_clock(alt_down)
+            tick_meters_from_clock(s, alt_down)
 
             -- Rising-edge weapon-mod swap button
             if mods and swap_button ~= nil then
                 local swap_down = cmd:held(swap_button)
-                if swap_down and not prev_swap_down then
+                if swap_down and not s.prev_swap_down then
                     local t = (type(now) == "function") and now() or 0
-                    if swap_cooldown <= 0 or (t - last_mod_swap) >= swap_cooldown then
-                        last_mod_swap = t
+                    if swap_cooldown <= 0 or (t - s.last_mod_swap) >= swap_cooldown then
+                        s.last_mod_swap = t
                         handle:next_mod(ply)
                     end
                 end
-                prev_swap_down = swap_down
+                s.prev_swap_down = swap_down
                 if swap_down and suppress_mod_swap then
                     cmd:clear_button(swap_button)
                 end
             end
 
             -- Alt / secondary fire (mod-specific overrides base)
-            local mod = current_mod()
+            local mod = current_mod(s)
             local alt_fn = (mod and (mod.alt_fire or mod.secondary_fire)) or
                            spec.alt_fire or spec.secondary_fire
             if alt_fn and alt_down then
                 local acd = tonumber((mod and mod.alt_cooldown) or base_alt_cooldown) or 0
                 local t = (type(now) == "function") and now() or 0
-                if acd <= 0 or (t - last_secondary) >= acd then
-                    last_secondary = t
+                if acd <= 0 or (t - s.last_secondary) >= acd then
+                    s.last_secondary = t
                     alt_fn(ply, active, cmd, handle)
                 end
                 if spec.suppress_alt or (mod and mod.suppress_alt) then
@@ -634,29 +688,27 @@ function M.register(def_name, spec)
         on.hud_paint(key .. ":hud", function(hud)
             local ply = resolve_hud_player()
             if not ply then
-                if equipped_state then
-                    equipped_state = false
-                    sync_stock_reticle(false)
-                end
+                sync_stock_reticle(false)
                 return
             end
+            local s = state_of(ply)
             local active = ply:active_weapon()
             local is_eq = matches_weapon(active)
-            equipped_state = is_eq
+            s.equipped_state = is_eq
             sync_stock_reticle(is_eq)
             if not is_eq then return end
 
-            tick_meters_from_clock(false)
+            tick_meters_from_clock(s, false)
 
-            local mod = current_mod()
+            local mod = current_mod(s)
             local ctx = {
                 weapon = active,
                 mod = mod,
-                mod_index = active_mod_idx,
-                heat = heat,
-                charge = charge,
-                overheated = overheated,
-                cooldown = handle:cooldown_fraction(),
+                mod_index = s.active_mod_idx,
+                heat = s.heat,
+                charge = s.charge,
+                overheated = s.overheated,
+                cooldown = handle:cooldown_fraction(ply),
             }
 
             local ret = (mod and mod.reticle ~= nil) and mod.reticle or spec.reticle
@@ -673,7 +725,9 @@ function M.register(def_name, spec)
     end
 
     function handle:unregister()
-        equipped_state = false
+        for _, s in pairs(pstate) do
+            s.equipped_state = false
+        end
         sync_stock_reticle(false)
         if not client_only then
             on.unhook("weapon_deploy", key)
