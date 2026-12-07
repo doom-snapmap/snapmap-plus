@@ -242,8 +242,12 @@ func TestMigrationRequiresCompletePriorRowsAndExactExternalSource(t *testing.T) 
 	writeF(t, file, body)
 	plan, done, err := preparePlayerMigration("", data, "")
 	done()
-	if err == nil || plan != nil || !strings.Contains(err.Error(), "missing 1 of 2") || readF(t, file) != body || exists(filepath.Join(data, "cache")) {
-		t.Fatalf("partial dependency preflight: %v", err)
+	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "missing 1 of 2") || readF(t, file) != body || exists(filepath.Join(data, "cache")) {
+		t.Fatalf("partial dependency preflight: err=%v skipped=%+v", err, plan.Skipped)
+	}
+	if badPlan, badDone, badErr := preparePlayerMigration("", data, file); badErr == nil || badPlan != nil || !strings.Contains(badErr.Error(), "missing 1 of 2") {
+		badDone()
+		t.Fatalf("explicit partial export should fail: %v", badErr)
 	}
 	if err = os.Remove(file); err != nil {
 		t.Fatal(err)

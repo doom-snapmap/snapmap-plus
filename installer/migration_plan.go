@@ -25,13 +25,20 @@ type migrationChange struct {
 	Move   string `json:",omitempty"`
 }
 
+type migrationSkip struct {
+	Name   string `json:"name"`
+	Path   string `json:"path,omitempty"`
+	Reason string `json:"reason"`
+}
+
 type migrationPlan struct {
 	Roots                      []string
 	Doom                       string `json:",omitempty"`
 	Export                     string
-	Scope                      migrationScope `json:",omitempty"`
-	BackupDir                  string         `json:",omitempty"`
-	Deferred                   []string       `json:",omitempty"`
+	Scope                      migrationScope  `json:",omitempty"`
+	BackupDir                  string          `json:",omitempty"`
+	Deferred                   []string        `json:",omitempty"`
+	Skipped                    []migrationSkip `json:",omitempty"`
 	Changes                    []migrationChange
 	Empty                      []string
 	Maps, Prefabs              int      `json:",omitempty"`
@@ -265,22 +272,32 @@ func copyMigrationFile(src, dst string, before string) error {
 	})
 }
 
+func (p *migrationPlan) skipItem(name, path string, err error) {
+	if err == nil {
+		return
+	}
+	if strings.TrimSpace(name) == "" {
+		name = filepath.Base(path)
+	}
+	p.Skipped = append(p.Skipped, migrationSkip{Name: name, Path: path, Reason: err.Error()})
+}
+
 func (p *migrationPlan) reportDeferred() {
 	switch len(p.Deferred) {
 	case 0:
-		return
 	case 1:
 		if p.skippedName != "" && len(p.skippedMods) > 0 {
 			ui.Warn("Skipped %s. Its saved mod versions are unavailable.\nMissing versions: %s\nYou can continue. The original stays in place.", p.skippedName, strings.Join(p.skippedMods, ", "))
-			return
-		}
-		if p.skippedName != "" {
+		} else if p.skippedName != "" {
 			ui.Warn("Skipped %s. Its earlier mod record could not be identified.", p.skippedName)
-			return
+		} else {
+			ui.Warn("Kept one earlier item whose original files could not be verified.")
 		}
-		ui.Warn("Kept one earlier item whose original files could not be verified.")
 	default:
 		ui.Warn("Kept %d earlier items whose original files or mod records could not be verified.", len(p.Deferred))
+	}
+	for _, s := range p.Skipped {
+		ui.Warn("Skipped %s (%s). The original was left untouched.\n  Reason: %s", s.Name, s.Path, s.Reason)
 	}
 }
 

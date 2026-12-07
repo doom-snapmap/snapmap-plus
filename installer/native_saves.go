@@ -60,7 +60,11 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 				err = p.convertNativeSave(slotDir, title, pins)
 			}
 			if err != nil && !(pins != nil && pins.keepMissing != nil && pins.keepMissing(title, err)) {
-				failures = append(failures, fmt.Errorf("%s: %w", slotDir, err))
+				label := title
+				if label == "" {
+					label = name
+				}
+				p.skipItem(label, slotDir, err)
 			}
 		}
 	}

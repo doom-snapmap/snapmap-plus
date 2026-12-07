@@ -856,3 +856,31 @@ func TestCopyMigrationFileReplacesReadOnlyWindows(t *testing.T) {
 		t.Fatalf("expected replaced content, got %q", got)
 	}
 }
+
+func TestLibraryMigrationSkipsCorruptDocumentAndMigratesRest(t *testing.T) {
+	data := t.TempDir()
+	rawDir := filepath.Join(data, "rawmaps")
+	bad := filepath.Join(rawDir, "corrupt.json")
+	good := filepath.Join(rawDir, "good.json")
+	badBody := `{"~type":"idSnapMap","entities":[],"snapmap-plus":{"format":1,"mods":[{"id":"bad","bundle":"not-a-hash"}]}}`
+	writeF(t, bad, badBody)
+	writeF(t, good, `{"~type":"idSnapMap","entities":[],"snapmap-plus":{"format":1,"settings":{"bounds":"1;32671"}}}`)
+
+	plan, cleanup, err := preparePlayerMigration("", data, "")
+	defer cleanup()
+	if err != nil {
+		t.Fatalf("corrupt rawmap aborted entire migration: %v", err)
+	}
+	if len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Path, "corrupt.json") {
+		t.Fatalf("expected corrupt.json to be skipped, got %+v", plan.Skipped)
+	}
+	if err := plan.commit(); err != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if !strings.Contains(readF(t, good), `"format":3`) {
+		t.Fatalf("good.json was not migrated: %s", readF(t, good))
+	}
+	if readF(t, bad) != badBody {
+		t.Fatalf("corrupt.json was modified")
+	}
+}

@@ -283,3 +283,48 @@ func TestProjectVanillaMapInventoryAndEditDeclOverrides(t *testing.T) {
 		t.Fatalf("dropped sibling authored field: %s", out)
 	}
 }
+
+func TestProjectVanillaMapIndexedAnimWebsAndUnknownEditOverrides(t *testing.T) {
+	pins := vanillaTestPins(t,
+		testResource{"entityDef", "ai/monster/imp", "e1", 1, 1, 1, 0},
+		testResource{"animWeb", "animweb/characters/monsters/imp/imp", "aw1", 2, 1, 1, 0},
+	)
+	ent := map[string]any{
+		"~type": "idSnapEntity", "uniqueId": 58,
+		"entityDef": map[string]any{
+			"~type": "idDeclEntityDef", "inherit": "ai/monster/imp",
+			"state": map[string]any{"edit": map[string]any{
+				"aiConstants": map[string]any{
+					"animation": map[string]any{
+						"animWebs": map[string]any{
+							"animWebs[0]": "animweb/characters/monsters/imp/imp",
+							"animWebs[1]": "mods/missing_demons/animweb/custom_imp",
+						},
+					},
+				},
+				"obscureCustomDeclField": "mods/missing_demons/decls/custom_foo",
+				"health":                 250,
+			}},
+		},
+	}
+	root := map[string]any{
+		"~type": "idSnapMap",
+		"snapmap-plus": map[string]any{"format": 1, "mods": []any{
+			vanillaTestRow("missing_demons", "animweb/characters/monsters/imp/imp", "mods/missing_demons/animweb/custom_imp", "mods/missing_demons/decls/custom_foo"),
+		}},
+		"entities": []any{ent},
+	}
+	out, err := projectVanillaMap(pinJSON(root), pins)
+	if err != nil {
+		t.Fatalf("projectVanillaMap failed on indexed animWebs / unknown override: %v", err)
+	}
+	if !bytes.Contains(out, []byte(`"animweb/characters/monsters/imp/imp"`)) {
+		t.Fatalf("dropped stock animWebs[0] override: %s", out)
+	}
+	if bytes.Contains(out, []byte(`"mods/missing_demons/animweb/custom_imp"`)) || bytes.Contains(out, []byte(`"mods/missing_demons/decls/custom_foo"`)) {
+		t.Fatalf("kept unavailable mod override in edit: %s", out)
+	}
+	if !bytes.Contains(out, []byte(`"health":250`)) {
+		t.Fatalf("dropped sibling health edit: %s", out)
+	}
+}

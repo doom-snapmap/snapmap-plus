@@ -85,7 +85,7 @@ func preparePlayerMigrationWithScope(doom, data, explicit string, scope migratio
 		}
 		if !retry {
 			p.reportDeferred()
-			if !p.ready() && len(p.Deferred) == 0 {
+			if !p.ready() && len(p.Deferred) == 0 && len(p.Skipped) == 0 {
 				ui.OK("No earlier content needs migration.")
 			}
 			return p, cleanup, nil
@@ -317,6 +317,14 @@ func (p *migrationPlan) consent(yes bool) bool {
 	if len(p.VanillaMaps) > 0 {
 		ui.field("Make vanilla", strings.Join(p.VanillaMaps, "\n"), ansiYellow)
 		ui.Note("Earlier mod files are missing. These maps will lose their mod content and keep their stock content.")
+	}
+	if len(p.Skipped) > 0 {
+		names := make([]string, 0, len(p.Skipped))
+		for _, s := range p.Skipped {
+			names = append(names, s.Name)
+		}
+		ui.field("Skipped (untouched)", strings.Join(names, "\n"), ansiYellow)
+		ui.Note("These items could not be migrated and were left untouched; the rest will still migrate.")
 	}
 	if p.BackupDir != "" {
 		ui.PathField("Pre-1.0 backup", p.BackupDir)

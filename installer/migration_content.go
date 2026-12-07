@@ -381,7 +381,10 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				if err != nil {
 					return err
 				}
-				return p.document(file, filepath.Join(p.data, rel), stage, ext == ".zip", pins)
+				if err := p.document(file, filepath.Join(p.data, rel), stage, ext == ".zip", pins); err != nil {
+					p.skipItem(filepath.Base(file), file, err)
+				}
+				return nil
 			})
 			if err != nil {
 				return err
@@ -392,7 +395,7 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				src := filepath.Join(home, name)
 				if plainPath(src) && isRegular(src) {
 					if err := p.document(src, filepath.Join(p.data, name), "Maps", strings.HasSuffix(name, ".zip"), pins); err != nil {
-						return err
+						p.skipItem(name, src, err)
 					}
 				}
 			}

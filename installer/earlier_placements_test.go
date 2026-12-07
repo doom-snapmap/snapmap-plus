@@ -218,11 +218,15 @@ func TestAmbiguousUnembeddedPlacementRetainsBothOwners(t *testing.T) {
 	writeF(t, raw, original)
 	plan, done, err := preparePlayerMigration(r.doom, r.data, "")
 	defer done()
-	if err == nil || !strings.Contains(err.Error(), "multiple earlier mods") || plan != nil {
-		t.Fatalf("ambiguous owner: %v", err)
+	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "multiple earlier mods") {
+		t.Fatalf("ambiguous owner: err=%v skipped=%+v", err, plan.Skipped)
 	}
 	if readF(t, raw) != original || !exists(filepath.Join(r.data, "overrides/owner-1/decls/entitydef/boss.decl")) || !exists(filepath.Join(r.data, "overrides/owner-2/decls/entitydef/boss.decl")) || exists(filepath.Join(r.data, "cache", "legacy-placements.json")) {
 		t.Fatal("ambiguous preflight changed a source")
+	}
+	if badPlan, badDone, badErr := preparePlayerMigration(r.doom, r.data, raw); badErr == nil || !strings.Contains(badErr.Error(), "multiple earlier mods") || badPlan != nil {
+		badDone()
+		t.Fatalf("explicit ambiguous export should fail: %v", badErr)
 	}
 }
 

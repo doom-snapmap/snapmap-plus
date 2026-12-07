@@ -109,9 +109,24 @@ func TestNativeSaveScanAndConcurrentCopies(t *testing.T) {
 	writeF(t, bad, "unexpected data")
 	good := filepath.Join(root, "701", "SNAPMAPS0000000000000000face", "map.decl")
 	original := slotBody(t, good, `{"entities":[],"snapmap-plus":{"format":1,"settings":{"bounds":"1;32671"}}}`)
-	paths, err := applyNativeMaps(t, data, root)
-	if err == nil || len(paths) != 1 || !bytes.Equal(original, []byte(readF(t, good))) || readF(t, bad) != "unexpected data" {
-		t.Fatalf("recovery %v: %v", paths, err)
+	p := &migrationPlan{data: data, work: t.TempDir(), Roots: []string{data}, destinations: map[string]int{}}
+	pins := newEarlierPins(data, "", nil)
+	defer pins.close()
+	p.pins = pins
+	if err := p.nativeFrom(root, pins); err != nil {
+		t.Fatalf("corrupt slot aborted native migration: %v", err)
+	}
+	if len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0].Path, "SNAPMAPS00000000000000000bad") {
+		t.Fatalf("expected corrupt slot to be recorded as skipped, got %+v", p.Skipped)
+	}
+	if err := p.commit(); err != nil {
+		t.Fatalf("commit with skipped corrupt slot: %v", err)
+	}
+	if !bytes.Equal(original, []byte(readF(t, good))) || readF(t, bad) != "unexpected data" {
+		t.Fatalf("source slots modified")
+	}
+	if !exists(filepath.Join(data, "rawmaps", "Updated saves", "Map face.json")) {
+		t.Fatal("healthy slot did not migrate when another slot was corrupt")
 	}
 	dir := t.TempDir()
 	var wg sync.WaitGroup
