@@ -266,8 +266,9 @@ typedef struct pub_job {
     char **names;                        /* the row's name, else its salt (malloc'd, count of them) */
     volatile int cancel;
     volatile LONG done;
+    SRWLOCK progress_lock;               /* guards (current, progress_done, progress_total, ever_bytes) as one snapshot */
     volatile LONG current;               /* index being fetched */
-    volatile LONG64 progress_done, progress_total;
+    volatile LONG64 progress_done, progress_total, ever_bytes;
     int failed_index;                    /* -1 when every fetch returned 0 */
     int failed_code;
 } pub_job;
@@ -285,13 +286,29 @@ static void pub_job_free(pub_job *job)
     free(job);
 }
 
+static void pub_job_progress_read(pub_job *job, LONG *current, LONG64 *done, LONG64 *total, LONG64 *ever_bytes)
+{
+    AcquireSRWLockShared(&job->progress_lock);
+    if (current) *current = job->current;
+    if (done) *done = job->progress_done;
+    if (total) *total = job->progress_total;
+    if (ever_bytes) *ever_bytes = job->ever_bytes;
+    ReleaseSRWLockShared(&job->progress_lock);
+}
+
 static void pub_progress(void *ctx, unsigned long long done, unsigned long long total)
 {
     pub_job *job = g_running_job;
     (void)ctx;
     if (!job) return;
-    InterlockedExchange64(&job->progress_done, (LONG64)done);
-    InterlockedExchange64(&job->progress_total, (LONG64)total);
+    AcquireSRWLockExclusive(&job->progress_lock);
+    if (total > 0 && done > total) done = total;
+    if ((LONG64)total > job->progress_total) job->progress_total = (LONG64)total;
+    if ((LONG64)done > job->progress_done) job->progress_done = (LONG64)done;
+    if (job->progress_total > 0 && job->progress_done > job->progress_total)
+        job->progress_done = job->progress_total;
+    if (total > 0 || done > 0) job->ever_bytes = 1;
+    ReleaseSRWLockExclusive(&job->progress_lock);
 }
 
 /* The worker prepares the bytes and index; the main thread applies the map scope on resume. */
@@ -304,15 +321,21 @@ static void pub_job_main(void *context)
         sh_modmanifest_row row;
         int rc;
         if (job->cancel) { job->failed_index = (int)i; job->failed_code = -2; break; }
-        InterlockedExchange(&job->current, (LONG)i);
-        InterlockedExchange64(&job->progress_done, 0);
-        InterlockedExchange64(&job->progress_total, 0);
+        AcquireSRWLockExclusive(&job->progress_lock);
+        job->current = (LONG)i;
+        job->progress_done = 0;
+        job->progress_total = 0;
+        ReleaseSRWLockExclusive(&job->progress_lock);
         memset(&row, 0, sizeof row);
         strcpy_s(row.salt, sizeof row.salt, job->salts[i]);
         strcpy_s(row.build, sizeof row.build, job->hashes[i]);
         row.name = job->names[i];   /* borrowed: the row is not freed */
         rc = g_ops.fetch_for ? g_ops.fetch_for(g_ops.context, &row, pub_progress, &job->cancel) : -1;
         if (rc != 0) { job->failed_index = (int)i; job->failed_code = rc; break; }
+        AcquireSRWLockExclusive(&job->progress_lock);
+        if (job->progress_total > 0 && job->progress_done < job->progress_total)
+            job->progress_done = job->progress_total;
+        ReleaseSRWLockExclusive(&job->progress_lock);
     }
     if (!job->cancel && job->failed_index < 0 && g_ops.rescan) (void)g_ops.rescan(g_ops.context);
     g_running_job = NULL;
@@ -355,6 +378,7 @@ typedef struct pub_hold {
     int in_lobby;                        /* a joiner's units download while it stays in the lobby */
     int start_held;                      /* the lobby started the load before its content was here */
     int reported;                        /* the last state code sent to the host (modlobby.h), 0 none */
+    unsigned max_progress_code;          /* high-water mark for monotonic lobby progress codes */
     long long screen;                    /* the shell screen the play is held on (ops.screen, low half), 0 unknown */
 } pub_hold;
 
@@ -1079,19 +1103,23 @@ static char *pub_progress_text(const char *thing, const char *name, long current
     if (total > 0)
         return sh_textf("Getting this %s's mod content: %s (%ld of %u), %.0f of %.0f MB.", thing, name, current + 1,
                         (unsigned)count, done / 1048576.0, total / 1048576.0);
-    return sh_textf("Getting this %s's mod content: %s (%ld of %u), %.0f MB.", thing, name, current + 1, (unsigned)count,
-                    done / 1048576.0);
+    if (done > 0)
+        return sh_textf("Getting this %s's mod content: %s (%ld of %u), %.0f MB.", thing, name, current + 1, (unsigned)count,
+                        done / 1048576.0);
+    return sh_textf("Preparing this %s's mod content: %s (%ld of %u).", thing, name, current + 1, (unsigned)count);
 }
 
 /* The same progress for the game's progress widget, one short line: "Eternal Demons: 84 of 212 MB." for one mod, "Mod
  * content: 84 of 212 MB." for several, a long mod name cut with "..." so the line never wraps. */
 #define PUB_PROGRESS_LINE_CAP 38   /* characters the widget shows on one line at its font (39 measured, one spare) */
+#define PUB_PROGRESS_GRACE_MS 400ull
 static char *pub_progress_short(const char *name, size_t count, long long done, long long total)
 {
     char amount[48], label[PUB_PROGRESS_LINE_CAP + 1];
     size_t room;
     if (total > 0) _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %.0f of %.0f MB.", done / 1048576.0, total / 1048576.0);
-    else _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %.0f MB.", done / 1048576.0);
+    else if (done > 0) _snprintf_s(amount, sizeof amount, _TRUNCATE, ": %.0f MB.", done / 1048576.0);
+    else _snprintf_s(amount, sizeof amount, _TRUNCATE, ": preparing...");
     if (count != 1 || !name || !name[0]) name = "Mod content";
     room = strlen(amount) < PUB_PROGRESS_LINE_CAP - 4 ? PUB_PROGRESS_LINE_CAP - strlen(amount) : 4;
     if (strlen(name) <= room) strcpy_s(label, sizeof label, name);
@@ -1105,20 +1133,25 @@ static char *pub_progress_short(const char *name, size_t count, long long done, 
 }
 
 /* While a download runs the game's own progress line shows where it is: its text is replaced in place every
- * PUB_PROGRESS_MS and the console gets the whole sentence. Nothing is asked. */
+ * PUB_PROGRESS_MS and the console gets the whole sentence. During the first PUB_PROGRESS_GRACE_MS (~400 ms) while
+ * total_missing_bytes is still 0/unknown, suppress both the UI widget and SH_MODLOBBY_CODE_PROGRESS so Tier 0B / Tier 1
+ * 0-byte prepares resume silently without flashing "Mod content: 0 MB." */
 static void pub_progress_step(pub_hold *h, pub_job *job)
 {
     char *line, *shown;
     ULONGLONG now = GetTickCount64();
     if (!h->progress_shown || now - h->progress_at >= PUB_PROGRESS_MS) {
-        LONG current = InterlockedCompareExchange(&job->current, 0, 0);
-        long long done = InterlockedCompareExchange64(&job->progress_done, 0, 0);
-        long long total = InterlockedCompareExchange64(&job->progress_total, 0, 0);
+        LONG current = 0;
+        long long done = 0, total = 0, ever_bytes = 0;
+        pub_job_progress_read(job, &current, &done, &total, &ever_bytes);
+        if (!h->progress_shown && done <= 0 && total <= 0 && ever_bytes <= 0 &&
+            now >= h->fetch_at && now - h->fetch_at < PUB_PROGRESS_GRACE_MS)
+            return;
         h->progress_at = now;
         line = pub_progress_text(pub_thing(h->hook), job->names[current], current, job->count, done, total);
         shown = pub_progress_short(job->names[current], job->count, done, total);
         if (line && shown) {
-            if (h->progress_shown) pub_print(line);   /* the first line says only "0 MB" */
+            if (h->progress_shown && (total > 0 || done > 0)) pub_print(line);
             if (g_ops.progress && h->hook != SH_MODPUB_EDITOR_OPEN) g_ops.progress(g_ops.context, h->hook, h->owner, shown);
             h->progress_shown = 1;
         }
@@ -1126,9 +1159,23 @@ static void pub_progress_step(pub_hold *h, pub_job *job)
         free(shown);
         /* A joiner downloading in the lobby tells its host how far it is, over every row of the download. */
         if (h->in_lobby && job->count) {
-            unsigned long long part = total > 0 ? (unsigned long long)(done * 1000 / total) : 0;
-            pub_report(h, sh_modlobby_progress_code((unsigned long long)current * 1000 + (part > 1000 ? 1000 : part),
-                                                    (unsigned long long)job->count * 1000));
+            unsigned long long udone = done > 0 ? (unsigned long long)done : 0;
+            unsigned long long utotal = total > 0 ? (unsigned long long)total : 0;
+            unsigned long long part = 0;
+            unsigned code;
+            if (!h->reported) pub_report(h, SH_MODLOBBY_CODE_PROGRESS);
+            if (utotal > 0 || udone > 0) {
+                if (utotal > 0) {
+                    if (udone >= utotal) part = 1000ull;
+                    else if (udone <= (~0ull / 1000ull)) part = (udone * 1000ull) / utotal;
+                    else part = (unsigned long long)((double)udone * 1000.0 / (double)utotal);
+                }
+                code = sh_modlobby_progress_code((unsigned long long)current * 1000ull + (part > 1000ull ? 1000ull : part),
+                                                 (unsigned long long)job->count * 1000ull);
+                if (h->max_progress_code && code < h->max_progress_code) code = h->max_progress_code;
+                h->max_progress_code = code;
+                pub_report(h, code);
+            }
         }
     }
 }
@@ -1171,7 +1218,6 @@ static void pub_start_fetch(void)
         return;
     }
     h->waited = 0;
-    if (h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_PROGRESS);
     pub_logf("MODS: downloading %u mod(s) for '%s'", (unsigned)job->count, h->id && h->id[0] ? h->id : "local map");
 }
 
@@ -1314,6 +1360,11 @@ static void pub_finish(void)
 
     /* A joiner whose download failed tells its host before it leaves the lobby (pub_drop). */
     if (job->failed_index >= 0 && h->in_lobby) pub_report(h, SH_MODLOBBY_CODE_FAILED);
+    else if (h->in_lobby && !h->reported) {
+        LONG64 ever_bytes = 0;
+        pub_job_progress_read(job, NULL, NULL, NULL, &ever_bytes);
+        if (ever_bytes > 0) pub_report(h, SH_MODLOBBY_CODE_PROGRESS);
+    }
     if (job->failed_index >= 0) {
         /* What cannot be had stands in, so a fetch fails only when it was stopped or memory ran out. */
         char why[96];
@@ -1652,9 +1703,15 @@ static int pub_lobby_check(pub_hold *h)
 {
     int where;
     if (h->start_held) {
+        unsigned long long rem = h->missing_bytes;
+        if (h->job) {
+            LONG64 done = 0, total = 0;
+            pub_job_progress_read(h->job, NULL, &done, &total, NULL);
+            if (total > 0) rem = total > done ? (unsigned long long)(total - done) : 0;
+        }
         char *said = sh_textf("The host started the match before this map's mod content was here, so you left the lobby. "
                               "It keeps downloading (%.0f MB); join the lobby again when it is done.",
-                              (double)h->missing_bytes / (1024.0 * 1024.0));
+                              (double)rem / (1024.0 * 1024.0));
         h->in_lobby = 0;
         h->start_held = 0;
         pub_leave_lobby(h, h->hook, h->owner);

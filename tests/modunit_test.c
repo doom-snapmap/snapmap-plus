@@ -1570,6 +1570,311 @@ static void test_release(const char *top)
     sh_mb_free(&b);
 }
 
+static void put_be32_u(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+static void put_le32_u(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+    p[2] = (unsigned char)(v >> 16);
+    p[3] = (unsigned char)(v >> 24);
+}
+
+static void write_bin_file(const char *folder, const char *rel, const unsigned char *data, size_t len)
+{
+    char path[MAX_PATH * 2];
+    FILE *f = NULL;
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\%s", folder, rel);
+    mt_mkdirs_for(path);
+    if (!fopen_s(&f, path, "wb") && f) {
+        fwrite(data, 1, len, f);
+        fclose(f);
+    }
+}
+
+static void write_test_bmodel(const char *folder, const char *rel, const char *mat)
+{
+    unsigned char buf[512];
+    size_t ml = strlen(mat), at = 12;
+    memset(buf, 0, sizeof buf);
+    put_be32_u(buf + 0, 0x1a4c4d42u);
+    put_be32_u(buf + 8, 0u);
+    put_be32_u(buf + at, 1u); at += 4;
+    put_le32_u(buf + at, (uint32_t)ml); at += 4;
+    memcpy(buf + at, mat, ml); at += ml + 12;
+    write_bin_file(folder, rel, buf, at);
+}
+
+static void write_test_bmd6model(const char *folder, const char *rel, const char *skl, const char *mat)
+{
+    unsigned char buf[1024];
+    size_t sl = strlen(skl), ml = strlen(mat), at = 12;
+    memset(buf, 0, sizeof buf);
+    put_be32_u(buf + 0, 0x2b024d4du);
+    put_le32_u(buf + at, (uint32_t)sl); at += 4;
+    memcpy(buf + at, skl, sl); at += sl;
+    at += 25 + 4 + 2 + 24 + 4 + 36 + 4;
+    put_be32_u(buf + at, 1u); at += 4;
+    put_le32_u(buf + at, (uint32_t)ml); at += 4;
+    memcpy(buf + at, mat, ml); at += ml + 12;
+    put_be32_u(buf + at, 0x2b024d4du); at += 4;
+    write_bin_file(folder, rel, buf, at);
+}
+
+/* Remove `"hands_subwebs":[...]` (and its adjacent comma) from a canonical unit manifest JSON string. */
+static char *strip_hands_subwebs_key(const char *manifest, size_t *out_len)
+{
+    const char *key = "\"hands_subwebs\":[";
+    const char *at = strstr(manifest, key);
+    const char *end;
+    char *copy;
+    size_t head, tail_off, total;
+    if (!at) return NULL;
+    end = strchr(at + strlen(key), ']');
+    if (!end) return NULL;
+    end++; /* one past ']' */
+    head = (size_t)(at - manifest);
+    tail_off = (size_t)(end - manifest);
+    if (*end == ',') tail_off++;
+    else if (head > 0 && manifest[head - 1] == ',') head--;
+    total = head + (strlen(manifest) - tail_off);
+    copy = (char *)malloc(total + 1);
+    if (!copy) return NULL;
+    memcpy(copy, manifest, head);
+    memcpy(copy + head, manifest + tail_off, strlen(manifest) - tail_off + 1);
+    if (out_len) *out_len = total;
+    return copy;
+}
+
+static void add_waw_weapon(const char *folder, const char *wname)
+{
+    char rel[MAX_PATH], text[1024];
+    _snprintf_s(rel, sizeof rel, _TRUNCATE, "meshes\\%s\\view.md6.decl", wname);
+    mt_write(folder, rel, "{\n}\n");
+    _snprintf_s(rel, sizeof rel, _TRUNCATE, "decls\\hands_subweb\\waw_%s.decl", wname);
+    _snprintf_s(text, sizeof text, _TRUNCATE,
+                "{\n\tmodelInfos {\n\t\t\"player/fp_hands.md6\" \"\"\n\t\t\"meshes/%s/view.md6\" \"w\"\n\t}\n"
+                "\tsubWebs {\n\t\tsubWeb \"waw_%s\" {\n\t\t}\n\t}\n}\n", wname, wname);
+    mt_write(folder, rel, text);
+    _snprintf_s(rel, sizeof rel, _TRUNCATE, "decls\\weapon\\weapon\\player\\%s.decl", wname);
+    _snprintf_s(text, sizeof text, _TRUNCATE,
+                "{\n\tinherit = \"weapon/player/shotgun\";\n\tedit = {\n\t\tsubweb_normal = \"waw_%s\";\n\t}\n}\n",
+                wname);
+    mt_write(folder, rel, text);
+    _snprintf_s(rel, sizeof rel, _TRUNCATE, "entities\\%s_pickup.decl", wname);
+    _snprintf_s(text, sizeof text, _TRUNCATE,
+                "{\n\tinherit = \"snapmaps/weapons/shotgun\";\n\tedit = {\n"
+                "\t\tweaponDecl = \"decls/weapon/weapon/player/%s\";\n\t}\n}\n", wname);
+    mt_write(folder, rel, text);
+}
+
+/* Bug 2 tests:
+ * 1) Non-release units carrying decls/hands_subweb/*.decl emit only their kept entries in unit.mod.hands_subwebs;
+ *    units carrying none omit hands_subwebs; composing preserves registries.handsSubwebs and weapon needs.
+ * 2) Materialized Workshop release derives identical per-weapon unit hashes via sh_unit_of_many.
+ * 3) Zero-republish recovery: composing legacy unit manifests whose mod object omitted hands_subwebs automatically
+ *    recovers carried decls/hands_subweb/*.decl into mod.json and registries.handsSubwebs. */
+static void test_hands_subwebs_and_recovery(const char *top)
+{
+    char folder[MAX_PATH * 2], comp1[MAX_PATH * 2], comp2[MAX_PATH * 2], ws_dest[MAX_PATH * 2], mj_path[MAX_PATH * 2];
+    sh_mb_bundle b, out1, out2, ws_bundle;
+    sh_unit batch[3], rel, ws_batch[2];
+    sh_unit_env env = make_env();
+    const char *roots[3] = { "entities/ppsh41_pickup", "entities/bazooka_pickup", SH_UNIT_ROOT_SUPPORT };
+    const char *ws_roots[2] = { "entities/ppsh41_pickup", "entities/bazooka_pickup" };
+    const char *manifests[2];
+    size_t lens[2], mj_len = 0, leg0_len = 0, leg1_len = 0;
+    char *why = NULL, *leg0 = NULL, *leg1 = NULL, *mj_text = NULL;
+    src_ctx ctx;
+
+    memset(batch, 0, sizeof batch);
+    memset(ws_batch, 0, sizeof ws_batch);
+    memset(&rel, 0, sizeof rel);
+    memset(&ctx, 0, sizeof ctx);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\waw_hs_src", top);
+    _snprintf_s(comp1, sizeof comp1, _TRUNCATE, "%s\\waw_hs_comp_new", top);
+    _snprintf_s(comp2, sizeof comp2, _TRUNCATE, "%s\\waw_hs_comp_legacy", top);
+    _snprintf_s(ws_dest, sizeof ws_dest, _TRUNCATE, "%s\\waw_hs_ws\\" SALT "\\r-0123456789abcdef", top);
+
+    add_object(folder, "crate", 128, NULL);
+    add_waw_weapon(folder, "ppsh41");
+    add_waw_weapon(folder, "bazooka");
+    mt_write(folder, "mod.json",
+             "{\n  \"name\": \"World at War Weapons\",\n"
+             "  \"hands_subwebs\": [\n"
+             "    \"decls/hands_subweb/waw_ppsh41.decl\",\n"
+             "    \"decls/hands_subweb/waw_bazooka.decl\"\n"
+             "  ],\n"
+             "  \"strings\": { \"en\": { \"crate_name\": \"Crate\" } }\n}\n");
+
+    if (!build(folder, &b)) return;
+    CHECK(b.registries && strstr(b.registries, "\"handsSubwebs\""));
+
+    CHECK(sh_unit_of_many(&b, folder, roots, 3, &env, batch, &why));
+    if (why) { fprintf(stderr, "waw sh_unit_of_many: %s\n", why); free(why); why = NULL; }
+
+    /* Each weapon unit carries ONLY its own hands_subwebs entry; support omits hands_subwebs. */
+    CHECK(batch[0].manifest && strstr(batch[0].manifest, "\"hands_subwebs\":[\"decls/hands_subweb/waw_ppsh41.decl\"]"));
+    CHECK(batch[0].manifest && !strstr(batch[0].manifest, "waw_bazooka.decl"));
+    CHECK(batch[1].manifest && strstr(batch[1].manifest, "\"hands_subwebs\":[\"decls/hands_subweb/waw_bazooka.decl\"]"));
+    CHECK(batch[1].manifest && !strstr(batch[1].manifest, "waw_ppsh41.decl"));
+    CHECK(batch[2].manifest && !strstr(batch[2].manifest, "hands_subwebs"));
+
+    /* Composing the rule-25 weapon units preserves hands_subwebs and registries.handsSubwebs. */
+    ctx.folder = folder;
+    manifests[0] = batch[0].manifest; lens[0] = batch[0].manifest_len;
+    manifests[1] = batch[1].manifest; lens[1] = batch[1].manifest_len;
+    memset(&out1, 0, sizeof out1);
+    CHECK(sh_unit_compose(manifests, lens, 2, source_of, &ctx, SALT, "WaW Composed", &g_game, comp1, &out1, &why));
+    if (why) { fprintf(stderr, "waw compose new: %s\n", why); free(why); why = NULL; }
+    CHECK(out1.errors == 0 && out1.registries &&
+          strstr(out1.registries, "\"handsSubwebs\":") &&
+          strstr(out1.registries, "mods/" SALT "/hands_subweb/waw_ppsh41.decl") &&
+          strstr(out1.registries, "mods/" SALT "/hands_subweb/waw_bazooka.decl"));
+    sh_mb_free(&out1);
+
+    /* Zero-republish recovery: strip mod.hands_subwebs from both manifests to simulate pre-rule-25 published units. */
+    leg0 = batch[0].manifest ? strip_hands_subwebs_key(batch[0].manifest, &leg0_len) : NULL;
+    leg1 = batch[1].manifest ? strip_hands_subwebs_key(batch[1].manifest, &leg1_len) : NULL;
+    CHECK(leg0 && leg1 && !strstr(leg0, "hands_subwebs") && !strstr(leg1, "hands_subwebs"));
+    if (leg0 && leg1) {
+        manifests[0] = leg0; lens[0] = leg0_len;
+        manifests[1] = leg1; lens[1] = leg1_len;
+        memset(&out2, 0, sizeof out2);
+        CHECK(sh_unit_compose(manifests, lens, 2, source_of, &ctx, SALT, "WaW Legacy", &g_game, comp2, &out2, &why));
+        if (why) { fprintf(stderr, "waw compose legacy: %s\n", why); free(why); why = NULL; }
+        CHECK(out2.errors == 0 && out2.registries &&
+              strstr(out2.registries, "\"handsSubwebs\":") &&
+              strstr(out2.registries, "mods/" SALT "/hands_subweb/waw_bazooka.decl") &&
+              strstr(out2.registries, "mods/" SALT "/hands_subweb/waw_ppsh41.decl"));
+        _snprintf_s(mj_path, sizeof mj_path, _TRUNCATE, "%s\\mod.json", comp2);
+        mj_text = (char *)sh_mb_read_file(mj_path, 1u << 20, &mj_len);
+        CHECK(mj_text && strstr(mj_text, "\"hands_subwebs\":[\"decls/hands_subweb/waw_bazooka.decl\",\"decls/hands_subweb/waw_ppsh41.decl\"]"));
+        free(mj_text);
+        sh_mb_free(&out2);
+    }
+    free(leg0);
+    free(leg1);
+
+    /* Workshop materialized release derives identical unit hashes via sh_unit_of_many (Tier 0B invariant). */
+    CHECK(sh_unit_release(&b, folder, &env, &rel, &why));
+    free(why); why = NULL;
+    if (rel.manifest) {
+        mt_mkdirs_for(ws_dest);
+        memset(&ws_bundle, 0, sizeof ws_bundle);
+        CHECK(sh_unit_materialize_release(rel.manifest, rel.manifest_len, source_of, &ctx, &g_game, ws_dest, &ws_bundle, &why));
+        if (why) { fprintf(stderr, "waw ws materialize: %s\n", why); free(why); why = NULL; }
+        CHECK(sh_unit_of_many(&ws_bundle, ws_dest, ws_roots, 2, &env, ws_batch, &why));
+        if (why) { fprintf(stderr, "waw ws unit_of_many: %s\n", why); free(why); why = NULL; }
+        CHECK(!strcmp(ws_batch[0].hash, batch[0].hash) && !strcmp(ws_batch[1].hash, batch[1].hash));
+        sh_unit_free(&ws_batch[0]);
+        sh_unit_free(&ws_batch[1]);
+        sh_mb_free(&ws_bundle);
+    }
+    sh_unit_free(&rel);
+    sh_unit_free(&batch[0]);
+    sh_unit_free(&batch[1]);
+    sh_unit_free(&batch[2]);
+    sh_mb_free(&b);
+}
+
+/* Batch sh_unit_of_many parity with sh_unit_of (manifests, hashes, absent_root handling, count==0, error cleanup)
+ * AND unit closure parity on a (my copy) respelled .bmodel + .bmd6model mod. */
+static void test_unit_of_many_and_respelled(const char *top)
+{
+    char folder[MAX_PATH * 2], copy_dir[MAX_PATH * 2], *why = NULL;
+    sh_mb_bundle b, cb;
+    sh_unit_env env = make_env();
+    const char *roots[7] = {
+        "mods/" SALT "/crate",
+        "mods/" SALT "/missing_entity",
+        SH_UNIT_ROOT_SUPPORT,
+        SH_UNIT_ROOT_MAP,
+        "mods/" SALT "/barrel_row",
+        "rule/no-such-rule",
+        "asset/materials/crate_skin"
+    };
+    sh_unit many[7], single;
+    size_t i, k;
+
+    memset(many, 0, sizeof many);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\many_src", top);
+    write_pack(folder);
+    if (!build(folder, &b)) return;
+
+    /* count == 0 succeeds immediately */
+    CHECK(sh_unit_of_many(&b, folder, NULL, 0, &env, NULL, &why) && !why);
+
+    /* Mixed batch of present + absent roots matches individual sh_unit_of calls byte-for-byte. */
+    CHECK(sh_unit_of_many(&b, folder, roots, 7, &env, many, &why) && !why);
+    if (why) { fprintf(stderr, "many: %s\n", why); free(why); why = NULL; }
+    for (i = 0; i < 7; i++) {
+        int got = sh_unit_of(&b, folder, roots[i], &env, &single, &why);
+        free(why); why = NULL;
+        if (!got) {
+            CHECK(single.absent_root && many[i].absent_root && !many[i].manifest);
+        } else {
+            CHECK(!many[i].absent_root && many[i].kind == single.kind && many[i].empty == single.empty);
+            CHECK(many[i].root && single.root && !strcmp(many[i].root, single.root));
+            CHECK(!strcmp(many[i].hash, single.hash) && many[i].manifest_len == single.manifest_len);
+            CHECK(many[i].manifest && !memcmp(many[i].manifest, single.manifest, single.manifest_len));
+            CHECK(many[i].files == single.files && many[i].pointers == single.pointers && many[i].bytes == single.bytes);
+            CHECK(!strcmp(many[i].spelled, single.spelled));
+            for (k = 0; k < b.file_count; k++) CHECK(many[i].keep[k] == single.keep[k]);
+        }
+        sh_unit_free(&single);
+        sh_unit_free(&many[i]);
+    }
+
+    /* Modifying a kept file of a later root fails the batch cleanly and zeroes all outputs. */
+    Sleep(30);
+    put_binary(folder, "images\\barrel_d.bimage", NULL, 3000, 99);
+    CHECK(!sh_unit_of_many(&b, folder, roots, 7, &env, many, &why));
+    CHECK(why && strstr(why, "changed since the mod was built"));
+    free(why); why = NULL;
+    for (i = 0; i < 7; i++) CHECK(!many[i].manifest && !many[i].root && !many[i].keep && !many[i].absent_root);
+    sh_mb_free(&b);
+
+    /* Respelled (my copy) mod with cooked .bmodel + .bmd6model slices cleanly with all respelled dependencies kept. */
+    _snprintf_s(copy_dir, sizeof copy_dir, _TRUNCATE, "%s\\many_respelled", top);
+    mt_write(copy_dir, "mod.json", "{\"name\": \"WaW Copy\"}");
+    write_test_bmodel(copy_dir, "meshes\\bazooka\\pickup.bmodel",
+                      "mods/waw2016p/surfaces/pickup/mc_mtl_usa_bazooka");
+    write_test_bmd6model(copy_dir, "meshes\\bazooka\\view.bmd6model",
+                         "md6/mods/waw2016p/bazooka/view.md6skl",
+                         "mods/waw2016p/surfaces/gun/mtl_usa_bazooka_view");
+    put_binary(copy_dir, "meshes\\bazooka\\view.bmd6skl", NULL, 64, 1);
+    put_binary(copy_dir, "animations\\bazooka\\view.md6skl\\_default.bmd6anim", NULL, 64, 2);
+    mt_write(copy_dir, "meshes\\bazooka\\view.md6.decl",
+             "{\n\tinit {\n\t\tmesh \"meshes/bazooka/view.md6mesh\"\n\t}\n}\n");
+    mt_write(copy_dir, "materials\\surfaces\\pickup\\mc_mtl_usa_bazooka.decl", "{\n}\n");
+    mt_write(copy_dir, "materials\\surfaces\\gun\\mtl_usa_bazooka_view.decl", "{\n}\n");
+    mt_write(copy_dir, "entities\\bazooka.decl",
+             "{\n\tedit = {\n\t\trenderModelInfo = {\n\t\t\tmodel = \"meshes/bazooka/pickup.lwo\";\n\t\t}\n"
+             "\t\tdef = \"meshes/bazooka/view.md6\";\n\t}\n}\n");
+    memset(&cb, 0, sizeof cb);
+    CHECK(sh_mb_build(copy_dir, "copyslt1", &g_game, &cb) && !cb.errors);
+    if (!cb.errors) {
+        const char *croots[1] = { "entities/bazooka" };
+        sh_unit cu = {0};
+        CHECK(sh_unit_of_many(&cb, copy_dir, croots, 1, &env, &cu, &why) && !why);
+        if (why) { fprintf(stderr, "respelled unit_of_many: %s\n", why); free(why); why = NULL; }
+        CHECK(!strcmp(cu.spelled, "waw2016p"));
+        CHECK(kept(&cb, &cu, "materials/surfaces/pickup/mc_mtl_usa_bazooka.decl") == 1);
+        CHECK(kept(&cb, &cu, "materials/surfaces/gun/mtl_usa_bazooka_view.decl") == 1);
+        CHECK(kept(&cb, &cu, "meshes/bazooka/view.bmd6skl") == 1);
+        CHECK(kept(&cb, &cu, "animations/bazooka/view.md6skl/_default.bmd6anim") == 1);
+        sh_unit_free(&cu);
+    }
+    sh_mb_free(&cb);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -1595,6 +1900,8 @@ int main(void)
     test_release(top);
     test_store(top);
     test_refs_and_view(top);
+    test_hands_subwebs_and_recovery(top);
+    test_unit_of_many_and_respelled(top);
     mt_remove_tree(top);
     if (failures) {
         fprintf(stderr, "modunit_test: %d check(s) failed\n", failures);

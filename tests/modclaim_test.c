@@ -14,6 +14,8 @@
 #include <string.h>
 
 #include "modclaim.h"
+#include "modcache.h"
+#include "modzip.h"
 #include "modkey.h"
 #include "modbundle.h"
 #include "mp_json.h"
@@ -208,6 +210,87 @@ static int s_route(SOCKET s, const char *method, const char *path, const char *b
 }
 
 /* ------------------------------------------------------------ the record */
+
+static struct {
+    int batch_begin_404;
+    volatile LONG batch_begins, single_begins, archive_puts, completes, shared_entries_in_zips;
+    char h0[65], h1[65], h2[65];
+    char shared_sha[65], u0_sha[65], u1_sha[65];
+} g_bp;
+
+static int batch_publish_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
+{
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/units")) {
+        char out[512];
+        _snprintf_s(out, sizeof out, _TRUNCATE, "{\"%s\":\"missing\",\"%s\":\"missing\",\"%s\":\"missing\"}",
+                    g_bp.h0, g_bp.h1, g_bp.h2);
+        stub_json(s, 200, out);
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/units/begin")) {
+        char out[1536];
+        InterlockedIncrement(&g_bp.batch_begins);
+        if (g_bp.batch_begin_404) { stub_json(s, 404, "{\"error\":\"Not found\"}"); return 1; }
+        _snprintf_s(out, sizeof out, _TRUNCATE,
+                    "{\"units\":{"
+                    "\"%s\":{\"held\":false,\"missing\":[\"%s\",\"%s\"]},"
+                    "\"%s\":{\"held\":false,\"missing\":[\"%s\",\"%s\"]},"
+                    "\"%s\":{\"held\":false,\"missing\":[\"%s\"]}"
+                    "}}",
+                    g_bp.h0, g_bp.shared_sha, g_bp.u0_sha,
+                    g_bp.h1, g_bp.shared_sha, g_bp.u1_sha,
+                    g_bp.h2, g_bp.shared_sha);
+        stub_json(s, 200, out);
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/begin")) {
+        char out[512];
+        InterlockedIncrement(&g_bp.single_begins);
+        if (!strncmp(path + 11, g_bp.h0, 64))
+            _snprintf_s(out, sizeof out, _TRUNCATE, "{\"held\":false,\"missing\":[\"%s\",\"%s\"]}", g_bp.shared_sha, g_bp.u0_sha);
+        else if (!strncmp(path + 11, g_bp.h1, 64))
+            _snprintf_s(out, sizeof out, _TRUNCATE, "{\"held\":false,\"missing\":[\"%s\",\"%s\"]}", g_bp.shared_sha, g_bp.u1_sha);
+        else
+            _snprintf_s(out, sizeof out, _TRUNCATE, "{\"held\":false,\"missing\":[\"%s\"]}", g_bp.shared_sha);
+        stub_json(s, 200, out);
+        return 1;
+    }
+    if (!strcmp(method, "PUT") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/archive")) {
+        const char *h = g_stub.head;
+        size_t want = 0, got = len;
+        unsigned char *zbuf;
+        while (h && (h = strchr(h, '\n')) != NULL) {
+            h++;
+            if (!_strnicmp(h, "Content-Length:", 15)) { want = (size_t)strtoul(h + 15, NULL, 10); break; }
+        }
+        zbuf = want ? (unsigned char *)malloc(want) : NULL;
+        InterlockedIncrement(&g_bp.archive_puts);
+        if (zbuf) {
+            if (got) memcpy(zbuf, body, got > want ? want : got);
+            while (got < want) {
+                int rd = recv(s, (char *)zbuf + got, (int)(want - got), 0);
+                if (rd <= 0) break;
+                got += (size_t)rd;
+            }
+            /* Count ZIP local file header entries (PK\x03\x04) whose entry name is "images/shared.bimage". */
+            for (size_t z = 0; z + 50 <= got; z++) {
+                if (zbuf[z] == 0x50 && zbuf[z + 1] == 0x4b && zbuf[z + 2] == 0x03 && zbuf[z + 3] == 0x04 &&
+                    zbuf[z + 26] == 20 && zbuf[z + 27] == 0 && !memcmp(zbuf + z + 30, "images/shared.bimage", 20)) {
+                    InterlockedIncrement(&g_bp.shared_entries_in_zips);
+                }
+            }
+            free(zbuf);
+        }
+        stub_json(s, 200, "{\"held\":false}");
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/complete")) {
+        InterlockedIncrement(&g_bp.completes);
+        stub_json(s, 200, "{\"held\":true}");
+        return 1;
+    }
+    return 0;
+}
 
 static char g_top[MAX_PATH], g_root[MAX_PATH * 2];
 static int g_roots;
@@ -682,6 +765,93 @@ int main(void)
         CHECK(modclaim_queue("item52", NULL, 0));
         CHECK(str_is(MODCLAIM_PENDING_SECTION, ref, "do", "release"));
         free(why); why = NULL;
+    }
+
+    printf("-- POST /mods/units/begin batch planning, cross-unit missing-blob byte deduplication, 404 fallback, and deduplicated upload\n");
+    {
+        /* 3 units sharing one 32 KB blob B_SHARED; units 0 and 1 also carry unique 4 KB blobs B0 and B1, while unit 2
+         * carries ONLY B_SHARED (so after cross-unit dedup, unit 2 uploads 0 archives and completes directly). */
+        int (*prev_route)(SOCKET, const char *, const char *, const char *, size_t) = g_stub.route;
+        unsigned char *shared_bytes = (unsigned char *)malloc(32768);
+        unsigned char *b0_bytes = (unsigned char *)malloc(4096);
+        unsigned char *b1_bytes = (unsigned char *)malloc(4096);
+        char m0[1024], m1[1024], m2[1024], cmods[MAX_PATH * 2];
+        const char *u_list[3];
+        int damaged = 0;
+        modclaim_plan plan;
+
+        CHECK(shared_bytes && b0_bytes && b1_bytes);
+        memset(&g_bp, 0, sizeof g_bp);
+        memset(shared_bytes, 0xA5, 32768);
+        memset(b0_bytes, 0x11, 4096);
+        memset(b1_bytes, 0x22, 4096);
+        sh_mb_sha256_hex(shared_bytes, 32768, g_bp.shared_sha);
+        sh_mb_sha256_hex(b0_bytes, 4096, g_bp.u0_sha);
+        sh_mb_sha256_hex(b1_bytes, 4096, g_bp.u1_sha);
+
+        _snprintf_s(cmods, sizeof cmods, _TRUNCATE, "%s\\batch_claim_mods", g_top);
+        CreateDirectoryA(cmods, NULL);
+        sh_cache_set_mods_root(cmods);
+        modclaim_set_root(cmods);
+        CHECK(sh_cache_import_blob(g_bp.shared_sha, shared_bytes, 32768, &damaged) && !damaged);
+        CHECK(sh_cache_import_blob(g_bp.u0_sha, b0_bytes, 4096, &damaged) && !damaged);
+        CHECK(sh_cache_import_blob(g_bp.u1_sha, b1_bytes, 4096, &damaged) && !damaged);
+
+        _snprintf_s(m0, sizeof m0, _TRUNCATE,
+                    "{\"files\":[{\"path\":\"images/shared.bimage\",\"sha256\":\"%s\",\"size\":32768},"
+                    "{\"path\":\"images/u0.bimage\",\"sha256\":\"%s\",\"size\":4096}],\"format\":2,"
+                    "\"root\":{\"kind\":\"entity\",\"name\":\"entities/u0\"}}",
+                    g_bp.shared_sha, g_bp.u0_sha);
+        _snprintf_s(m1, sizeof m1, _TRUNCATE,
+                    "{\"files\":[{\"path\":\"images/shared.bimage\",\"sha256\":\"%s\",\"size\":32768},"
+                    "{\"path\":\"images/u1.bimage\",\"sha256\":\"%s\",\"size\":4096}],\"format\":2,"
+                    "\"root\":{\"kind\":\"entity\",\"name\":\"entities/u1\"}}",
+                    g_bp.shared_sha, g_bp.u1_sha);
+        _snprintf_s(m2, sizeof m2, _TRUNCATE,
+                    "{\"files\":[{\"path\":\"images/shared.bimage\",\"sha256\":\"%s\",\"size\":32768}],\"format\":2,"
+                    "\"root\":{\"kind\":\"entity\",\"name\":\"entities/u2\"}}",
+                    g_bp.shared_sha);
+        sh_mb_sha256_hex(m0, strlen(m0), g_bp.h0);
+        sh_mb_sha256_hex(m1, strlen(m1), g_bp.h1);
+        sh_mb_sha256_hex(m2, strlen(m2), g_bp.h2);
+        CHECK(sh_cache_put_manifest(g_bp.h0, m0, strlen(m0)));
+        CHECK(sh_cache_put_manifest(g_bp.h1, m1, strlen(m1)));
+        CHECK(sh_cache_put_manifest(g_bp.h2, m2, strlen(m2)));
+        u_list[0] = g_bp.h0;
+        u_list[1] = g_bp.h1;
+        u_list[2] = g_bp.h2;
+
+        g_stub.route = batch_publish_route;
+
+        /* 1. Batch POST /mods/units/begin + cross-unit missing-blob byte deduplication + upload skipping 2nd begin. */
+        CHECK(modclaim_plan_units(u_list, 3, &plan, NULL, &why) == MODNET_OK);
+        CHECK(g_bp.batch_begins == 1 && g_bp.single_begins == 0);
+        CHECK(plan.missing == 3 && plan.absent == 0 && plan.removed == 0);
+        /* Exact deduplicated missing bytes: 32768 + 4096 + 4096 = 40960 (NOT 3*32768 + 8192 = 106496!). */
+        CHECK(plan.missing_bytes == 40960ull);
+        CHECK(plan.bytes[0] == 36864ull && plan.bytes[1] == 4096ull && plan.bytes[2] == 0ull);
+        CHECK(modclaim_upload(&plan, NULL, &why) == MODNET_OK);
+        /* Upload skipped 2nd begin completely, uploaded 2 archives (units 0 & 1), sent shared.bimage ONCE, completed all 3! */
+        CHECK(g_bp.batch_begins == 1 && g_bp.single_begins == 0);
+        CHECK(g_bp.archive_puts == 2);
+        CHECK(g_bp.shared_entries_in_zips == 1);
+        CHECK(g_bp.completes == 3);
+        modclaim_plan_free(&plan);
+
+        /* 2. 404 fallback on POST /mods/units/begin -> 6-way parallel modnet_begin_unit with identical deduped bytes. */
+        g_bp.batch_begin_404 = 1;
+        g_bp.batch_begins = g_bp.single_begins = g_bp.archive_puts = g_bp.completes = g_bp.shared_entries_in_zips = 0;
+        CHECK(modclaim_plan_units(u_list, 3, &plan, NULL, &why) == MODNET_OK);
+        CHECK(g_bp.batch_begins == 1 && g_bp.single_begins == 3);
+        CHECK(plan.missing == 3 && plan.missing_bytes == 40960ull);
+        modclaim_plan_free(&plan);
+
+        free(why); why = NULL;
+        free(shared_bytes);
+        free(b0_bytes);
+        free(b1_bytes);
+        g_stub.route = prev_route;
+        sh_cache_set_mods_root(NULL);
     }
 
     g_stub.route = NULL;

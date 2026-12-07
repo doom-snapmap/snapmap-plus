@@ -1,5 +1,6 @@
 /* modcache.c -- see modcache.h. */
 #include <windows.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,10 +23,14 @@
 #include "grid_room.h"
 #include "backend_log.h"
 #include "saved_maps.h"
+#include "sha256.h"
 #include "../common/text.h"
 
 static SRWLOCK g_lock = SRWLOCK_INIT;     /* the rows, the notices, the local index, the settings */
-static SRWLOCK g_blob_fetch = SRWLOCK_INIT;   /* a file fetched alone: one at a time (sh_cache_prepare's threads) */
+static SRWLOCK g_blob_lock = SRWLOCK_INIT;   /* per-SHA in-flight blob table (no global serialization across distinct blobs) */
+static CONDITION_VARIABLE g_blob_cv = CONDITION_VARIABLE_INIT;
+static char (*g_blob_inflight)[SH_MB_HASH_HEX + 1];
+static size_t g_nblob_inflight;
 static SRWLOCK g_disk = SRWLOCK_INIT;     /* the cache's folders: a composition put in place, the sweep */
 static char *g_mods_root;                  /* override (tests, tools); NULL: the product's */
 static char *g_saved_dir, *g_published_dir;
@@ -37,6 +42,9 @@ static int (*g_rescan)(void);
 static sh_cache_library_fn g_library;
 static SRWLOCK g_library_lock = SRWLOCK_INIT;
 static const char *(*g_store_root)(void);
+static sh_unit_game_fn g_unit_game_fn;
+static void *g_unit_game_ctx;
+static unsigned long long g_parallel_archive_min_bytes = 32ull << 20;
 static __declspec(thread) int t_published_probe;
 
 typedef struct mc_inflight { char hash[SH_CACHE_HASH_HEX + 1]; unsigned refs; } mc_inflight;
@@ -132,6 +140,53 @@ void sh_cache_set_resolver(const sh_mb_resolver *resolver)
 }
 
 void sh_cache_published_probe(int on) { t_published_probe = on; }
+
+void sh_cache_set_unit_game(int (*fn)(void *context, const char *request, char sha256[SH_CACHE_HASH_HEX + 1],
+                                      char *source, size_t cap), void *context)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    g_unit_game_fn = fn;
+    g_unit_game_ctx = context;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+void sh_cache_set_parallel_archive_threshold(unsigned long long min_bytes)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    g_parallel_archive_min_bytes = min_bytes ? min_bytes : (32ull << 20);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+static unsigned long long mc_parallel_archive_min_bytes(void)
+{
+    unsigned long long v;
+    AcquireSRWLockShared(&g_lock);
+    v = g_parallel_archive_min_bytes;
+    ReleaseSRWLockShared(&g_lock);
+    return v ? v : (32ull << 20);
+}
+
+static int mc_unit_game_default(void *context, const char *request, char sha256[SH_MB_HASH_HEX + 1], char *source,
+                                size_t cap)
+{
+    unsigned long long size = 0;
+    int got;
+    (void)context;
+    if (sh_modprog_owns(request)) {
+        unsigned char *bytes = NULL;
+        size_t len = 0;
+        if (sh_modprog_read(request, &bytes, &len) != SH_MB_STOCK_OK || !bytes) return -1;
+        sh_mb_sha256_hex(bytes, len, sha256);
+        HeapFree(GetProcessHeap(), 0, bytes);
+        strcpy_s(source, cap, SH_MODPROG_CONTAINER);
+        return 1;
+    }
+    got = sh_mb_stock_identify(request, sha256, &size);
+    if (got == SH_MB_STOCK_ABSENT) return 0;
+    if (got != SH_MB_STOCK_OK) return -1;
+    if (!sh_mb_stock_container(request, sha256, source, cap)) strcpy_s(source, cap, "loose");
+    return 1;
+}
 
 void sh_cache_set_rescan(int (*rescan)(void)) { g_rescan = rescan; }
 void sh_cache_set_library(sh_cache_library_fn fn) { g_library = fn; }
@@ -322,6 +377,29 @@ static int mc_write(const char *path, const void *data, size_t len)
     return ok;
 }
 
+/* Atomic temp-write and rename without per-file FlushFileBuffers: used for content-addressed cache blobs, which are
+ * verified by SHA-256 on read and re-fetchable if a power loss ever tore an un-flushed write. */
+static int mc_write_fast(const char *path, const void *data, size_t len)
+{
+    char *tmp = sh_textf("%s.tmp-%lu", path, GetCurrentThreadId());
+    wchar_t *w = tmp ? sh_mb_wpath(tmp) : NULL;
+    HANDLE h;
+    DWORD put = 0;
+    int ok = 0;
+    if (w) {
+        h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            ok = len <= 0xFFFFFFFFu && WriteFile(h, data, (DWORD)len, &put, NULL) && put == (DWORD)len;
+            CloseHandle(h);
+        }
+    }
+    if (ok) ok = mc_move(tmp, path);
+    if (!ok && tmp) mc_delete(tmp);
+    free(w);
+    free(tmp);
+    return ok;
+}
+
 /* <cache>\<sub> (malloc'd). */
 static char *mc_path(const char *fmt, ...)
 {
@@ -435,6 +513,44 @@ int sh_cache_put_blob(const char *from, const char *sha, unsigned long long size
     return ok;
 }
 
+/* Verify in-memory `bytes` against (`sha`, `size`) once and write directly into files\<aa>\<sha>, avoiding a temp file
+ * flush + disk re-read + second SHA-256 pass during archive extraction. Returns 1 stored, 0 bad hash/size, -1 disk error. */
+static int mc_put_blob_bytes(const char *sha, unsigned long long size, const void *bytes, size_t len)
+{
+    char have[SH_MB_HASH_HEX + 1], *dir, *dest;
+    wchar_t *w;
+    int ok;
+    if (!mc_hex64(sha) || (unsigned long long)len != size) {
+        mc_logf("MODS: content: a downloaded file had size %zu (expected %llu for %.16s); it was discarded",
+                len, size, sha ? sha : "?");
+        return 0;
+    }
+    sh_mb_sha256_hex(bytes, len, have);
+    if (strcmp(have, sha)) {
+        mc_logf("MODS: content: a downloaded file was not the bytes its SHA-256 names (%.16s); it was discarded", sha);
+        return 0;
+    }
+    AcquireSRWLockShared(&g_disk);
+    dir = mc_path("files\\%.2s", sha);
+    dest = dir ? sh_textf("%s\\%s", dir, sha) : NULL;
+    ok = dest && mc_mkdirs(dir);
+    if (ok && mc_exists(dest, NULL)) {
+        unsigned long long got = 0;
+        if (!mc_exists(dest, &got) || got != size || !mc_blob_verified(dest, sha, size)) {
+            mc_logf("MODS: content: replacing corrupt cached file %.16s", sha);
+            mc_delete(dest);
+            ok = mc_write_fast(dest, bytes, len) || mc_blob_verified(dest, sha, size);
+        }
+    } else if (ok) {
+        ok = mc_write_fast(dest, bytes, len) || mc_blob_verified(dest, sha, size);
+    }
+    if (ok && (w = sh_mb_wpath(dest)) != NULL) { SetFileAttributesW(w, FILE_ATTRIBUTE_READONLY); free(w); }
+    ReleaseSRWLockShared(&g_disk);
+    free(dest);
+    free(dir);
+    return ok ? 1 : -1;
+}
+
 int sh_cache_import_blob(const char *sha, const void *bytes, size_t len, int *damaged)
 {
     char have[SH_MB_HASH_HEX + 1], *dir, *dest;
@@ -474,7 +590,7 @@ int sh_cache_put_manifest(const char *hash, const void *bytes, size_t len)
     AcquireSRWLockShared(&g_disk);
     dir = mc_path("units");
     path = mc_path("units\\%s.json", hash);
-    ok = dir && path && mc_mkdirs(dir) && (mc_exists(path, NULL) || mc_write(path, bytes, len));
+    ok = dir && path && mc_mkdirs(dir) && (mc_exists(path, NULL) || mc_write_fast(path, bytes, len));
     ReleaseSRWLockShared(&g_disk);
     free(dir);
     free(path);
@@ -608,15 +724,69 @@ static int mc_local_build_visit(const char *folder, void *context)
     return 0;
 }
 
-/* Every built mod folder under the mods root (including organizing subfolders; never a dot folder or mods\maps\):
- * its carried files, by SHA-256. Called with the lock held exclusively. */
+/* Derive the sibling workshop\ directory from `mods_root` without acquiring g_lock (matches sh_ws_root). */
+static char *mc_workshop_dir_from_mods(const char *mods_root)
+{
+    char *cache = mods_root ? sh_mod_cache_dir(mods_root) : NULL;
+    char *cut, *ws = NULL;
+    if (!cache) return NULL;
+    if ((cut = strrchr(cache, '\\')) != NULL) *cut = 0;
+    ws = sh_textf("%s\\workshop", cache);
+    free(cache);
+    return ws;
+}
+
+/* Visit active Workshop release folders (<data>\workshop\<id>\r-<unit16>\) as a read-only local fallback.
+ * Reads the "subscriptions" section of snapmap-plus.json when present so only active subscribed releases are indexed;
+ * falls back to walking workshop\ when no subscriptions section exists. Safe to call with g_lock held. */
+static void mc_walk_workshop_active(const char *mods_root, int (*visit)(const char *folder, void *ctx), void *ctx)
+{
+    char *ws = mc_workshop_dir_from_mods(mods_root);
+    char *json = NULL;
+    int rc;
+    if (!ws || !mc_dir_exists(ws)) { free(ws); return; }
+    rc = sh_mb_record_get(mods_root, "subscriptions", &json);
+    if (rc == 1 && json) {
+        mpj *doc = mpj_parse(json, strlen(json));
+        if (doc && doc->type == MPJ_OBJ) {
+            int i;
+            for (i = 0; i < doc->n; i++) {
+                const char *id = doc->keys[i];
+                const mpj *sub = doc->items[i];
+                const mpj *st = sub && sub->type == MPJ_OBJ ? mpj_get(sub, "state") : NULL;
+                const mpj *act = sub && sub->type == MPJ_OBJ ? mpj_get(sub, "active") : NULL;
+                const mpj *unit = act && act->type == MPJ_OBJ ? mpj_get(act, "unit") : NULL;
+                char *folder;
+                int stop = 0;
+                if (!id || !id[0] || !st || !mpj_str_is(st, "subscribed") || !unit || unit->type != MPJ_STR ||
+                    !mc_hex64(unit->text))
+                    continue;
+                folder = sh_textf("%s\\%s\\r-%.16s", ws, id, unit->text);
+                if (folder && mc_dir_exists(folder) && mc_has_descriptor(folder)) stop = visit(folder, ctx);
+                free(folder);
+                if (stop) break;
+            }
+        }
+        mpj_free(doc);
+        free(json);
+    } else if (rc == 0) {
+        mc_walk_mods(ws, 0, 0, visit, ctx);
+    }
+    free(ws);
+}
+
+/* Every built mod folder under the mods root (including organizing subfolders; never a dot folder or mods\maps\) plus
+ * active Workshop release folders as a read-only local fallback: their carried files, by SHA-256. Lock held exclusively. */
 static void mc_local_build_locked(void)
 {
     char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
     mc_local_build_ctx ctx = { 0 };
     g_local_ready = 1;
     GetSystemTimeAsFileTime(&g_local_built_at);
-    if (root) mc_walk_mods(root, 1, 0, mc_local_build_visit, &ctx);
+    if (root) {
+        mc_walk_mods(root, 1, 0, mc_local_build_visit, &ctx);
+        mc_walk_workshop_active(root, mc_local_build_visit, &ctx);
+    }
     if (g_nlocal) qsort(g_local, g_nlocal, sizeof *g_local, mc_local_cmp);
     free(root);
 }
@@ -659,7 +829,10 @@ static int mc_local_stale_locked(void)
 {
     char *root = g_mods_root ? sh_text(g_mods_root) : (g_store_root && g_store_root() ? sh_text(g_store_root()) : NULL);
     int stale = 0;
-    if (root) mc_walk_mods(root, 1, 0, mc_local_stale_visit, &stale);
+    if (root) {
+        mc_walk_mods(root, 1, 0, mc_local_stale_visit, &stale);
+        if (!stale) mc_walk_workshop_active(root, mc_local_stale_visit, &stale);
+    }
     free(root);
     return stale;
 }
@@ -1361,19 +1534,93 @@ char *sh_cache_take_notice(void)
     return out;
 }
 
-/* The source of a composition's files: path -> blob or local file. */
-typedef struct mc_src { mc_unit *units; size_t n; } mc_src;
+/* The source of a composition's files: O(1) open-addressing path -> blob or local file map (first unit wins). */
+typedef struct mc_src_slot {
+    const char *path;
+    const char *source;
+    size_t hash;
+} mc_src_slot;
 
-static char *mc_compose_source(void *context, const char *path)
+typedef struct mc_src {
+    mc_unit *units;
+    size_t n;
+    mc_src_slot *slots;
+    size_t cap;
+} mc_src;
+
+static size_t mc_path_hash(const char *s)
 {
-    const mc_src *s = (const mc_src *)context;
+    size_t h = (size_t)14695981039346656037ull;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * (size_t)1099511628211ull;
+    return h ? h : 1;
+}
+
+static void mc_src_init(mc_src *s, mc_unit *units, size_t n)
+{
+    size_t total = 0, cap = 64, mask, u, f;
+    memset(s, 0, sizeof *s);
+    s->units = units;
+    s->n = n;
+    for (u = 0; u < n; u++) if (units[u].state == 1) total += units[u].nfiles;
+    if (!total) return;
+    while (cap < total * 2) cap *= 2;
+    s->slots = (mc_src_slot *)calloc(cap, sizeof *s->slots);
+    if (!s->slots) return;
+    s->cap = cap;
+    mask = cap - 1;
+    for (u = 0; u < n; u++) {
+        if (units[u].state != 1) continue;
+        for (f = 0; f < units[u].nfiles; f++) {
+            const char *path = units[u].files[f].path;
+            size_t h, idx;
+            int exists = 0;
+            if (!path) continue;
+            h = mc_path_hash(path);
+            idx = h & mask;
+            while (s->slots[idx].path) {
+                if (s->slots[idx].hash == h && !strcmp(s->slots[idx].path, path)) { exists = 1; break; }
+                idx = (idx + 1) & mask;
+            }
+            if (!exists) {
+                s->slots[idx].path = path;
+                s->slots[idx].source = units[u].files[f].source;
+                s->slots[idx].hash = h;
+            }
+        }
+    }
+}
+
+static void mc_src_free(mc_src *s)
+{
+    free(s->slots);
+    s->slots = NULL;
+    s->cap = 0;
+}
+
+static const char *mc_src_peek(const mc_src *s, const char *path)
+{
     size_t u, f;
+    if (!s || !path) return NULL;
+    if (s->slots && s->cap) {
+        size_t h = mc_path_hash(path), mask = s->cap - 1, idx = h & mask;
+        while (s->slots[idx].path) {
+            if (s->slots[idx].hash == h && !strcmp(s->slots[idx].path, path)) return s->slots[idx].source;
+            idx = (idx + 1) & mask;
+        }
+        return NULL;
+    }
     for (u = 0; u < s->n; u++) {
         if (s->units[u].state != 1) continue;
         for (f = 0; f < s->units[u].nfiles; f++)
-            if (!strcmp(s->units[u].files[f].path, path)) return sh_text(s->units[u].files[f].source);
+            if (!strcmp(s->units[u].files[f].path, path)) return s->units[u].files[f].source;
     }
     return NULL;
+}
+
+static char *mc_compose_source(void *context, const char *path)
+{
+    const char *src = mc_src_peek((const mc_src *)context, path);
+    return src ? sh_text(src) : NULL;
 }
 
 static const char MC_ENTITY_STANDIN[] =
@@ -2059,16 +2306,53 @@ static void mc_generation(char out[33])
  * blob yet is copied into the blob store, from the local mod's file the unit was found in (`src`) or from `folder`
  * (a stand-in's text, a file only the folder has). No file of `folder` or of a mod is moved or changed. 1 written;
  * 0 with *why. */
+/* Single-pass streaming copy + SHA-256 verification (no FlushFileBuffers, no second disk read). */
+static int mc_copy_verify_to(const wchar_t *wf, const wchar_t *wt, const char *expect_sha,
+                             unsigned long long expect_size, unsigned char *buf, size_t buf_cap)
+{
+    HANDLE hf, ht;
+    sh_sha256 sha;
+    char got_sha[SH_MB_HASH_HEX + 1];
+    unsigned long long total = 0;
+    int ok = 1;
+    if (!wf || !wt || !mc_hex64(expect_sha) || !buf || !buf_cap) return 0;
+    hf = CreateFileW(wf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                     FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (hf == INVALID_HANDLE_VALUE) return 0;
+    ht = CreateFileW(wt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ht == INVALID_HANDLE_VALUE) { CloseHandle(hf); return 0; }
+    sh_sha256_init(&sha);
+    for (;;) {
+        DWORD rd = 0, wr = 0;
+        if (!ReadFile(hf, buf, (DWORD)buf_cap, &rd, NULL)) { ok = 0; break; }
+        if (!rd) break;
+        sh_sha256_update(&sha, buf, rd);
+        if (!WriteFile(ht, buf, rd, &wr, NULL) || wr != rd) { ok = 0; break; }
+        total += rd;
+        if (total > expect_size) { ok = 0; break; }
+    }
+    CloseHandle(ht);
+    CloseHandle(hf);
+    if (ok) {
+        sh_sha256_hex(&sha, got_sha, SH_MB_HASH_HEX);
+        ok = total == expect_size && !strcmp(got_sha, expect_sha);
+    }
+    if (!ok) mc_unlink_w(wt);
+    return ok;
+}
+
 static int mc_view_write(const char *chash, const char *generation, const char *folder, const sh_mb_bundle *b,
                          const mc_src *src, char **why)
 {
     sh_text_buf t = {0};
     char num[64], *path = NULL, *manifest = NULL;
-    unsigned char *modjson = NULL;
+    unsigned char *modjson = NULL, *copy_buf = NULL;
     size_t ml = 0, bl = 0, i;
     int ok = 0;
     sh_text_append_str(&t, "snapmap-plus view 1\n");
     if (folder && b) {
+        char *part_dir = NULL;
+        int part_ready = 0;
         path = sh_textf("%s\\mod.json", folder);
         modjson = path ? sh_mb_read_file(path, (size_t)1 << 28, &ml) : NULL;
         free(path);
@@ -2084,37 +2368,41 @@ static int mc_view_write(const char *chash, const char *generation, const char *
         sh_text_append_str(&t, "\n");
         for (i = 0; i < b->file_count; i++) {
             const sh_mb_file *f = &b->files[i];
-            char *blob, *source;
+            char *blob;
+            const char *source;
             int have;
             if (f->stock || f->absent || !f->path || !mc_hex64(f->blob)) continue;
             blob = mc_blob_sized_path(f->blob, f->size);
             have = blob != NULL;
             free(blob);
-            source = src ? mc_compose_source((void *)src, f->path) : NULL;
+            source = src ? mc_src_peek(src, f->path) : NULL;
             if (!have) {
                 /* A unit's file found in a local mod's folder, or a file only this folder has: a copy of its bytes
-                 * goes into the blob store, checked against the hash as it is stored. The file itself stays where
-                 * it is (a mod's file is its author's to change; a blob never changes). */
+                 * goes into the blob store, checked against the hash in a single streaming pass. */
                 char *from = source ? sh_text(source) : sh_textf("%s\\%s", folder, f->path), *p;
-                char *part = mc_path("partial"), *tmp = mc_path("partial\\%s.copy-%lu", f->blob, GetCurrentThreadId());
+                char *tmp = mc_path("partial\\%s.copy-%lu", f->blob, GetCurrentThreadId());
                 wchar_t *wf, *wt;
                 int put = 0;
+                if (!copy_buf) copy_buf = (unsigned char *)malloc(256u * 1024u);
+                if (!part_ready) {
+                    part_dir = mc_path("partial");
+                    part_ready = part_dir && mc_mkdirs(part_dir);
+                }
                 for (p = from; p && *p; p++) if (*p == '/') *p = '\\';
                 wf = from ? sh_mb_wpath(from) : NULL;
                 wt = tmp ? sh_mb_wpath(tmp) : NULL;
-                if (wf && wt && part && mc_mkdirs(part) && CopyFileW(wf, wt, FALSE)) {
-                    SetFileAttributesW(wt, FILE_ATTRIBUTE_NORMAL);
+                if (wf && wt && part_ready && copy_buf &&
+                    mc_copy_verify_to(wf, wt, f->blob, f->size, copy_buf, 256u * 1024u)) {
                     /* mc_view_write already holds g_disk shared; avoid recursive SRWLOCK acquire. */
-                    put = mc_put_blob_verify(tmp, f->blob, f->size) && mc_put_blob_locked(tmp, f->blob, f->size);
+                    put = mc_put_blob_locked(tmp, f->blob, f->size);
                 }
                 free(wf);
                 free(wt);
                 free(from);
-                free(part);
                 free(tmp);
                 if (!put) {
+                    free(part_dir);
                     if (why && !*why) *why = sh_textf("%s could not be kept in the content cache", f->path);
-                    free(source);
                     goto done;
                 }
             }
@@ -2124,13 +2412,14 @@ static int mc_view_write(const char *chash, const char *generation, const char *
                 sh_text_append_str(&t, f->blob);
                 sh_text_append_str(&t, "\n");
             }
-            free(source);
         }
+        free(part_dir);
     }
     path = mc_path("served\\%s.v-%s", chash, generation);
     ok = !t.oom && path && mc_write(path, t.p, t.n);
     if (!ok && why && !*why) *why = sh_text("the composition's view could not be written");
 done:
+    free(copy_buf);
     free(path);
     free(modjson);
     free(manifest);
@@ -2156,7 +2445,7 @@ static int mc_stock_entity(const mc_unit *u, const char *root)
 }
 
 static int mc_compose_once(const char *chash, const int *causes, int cause, char **why, int *built,
-                           enum mc_compose_mode mode, int *changed)
+                           enum mc_compose_mode mode, int *changed, mc_unit **preloaded_units, size_t preloaded_n)
 {
     mc_row snapshot;
     mc_unit *units = NULL;
@@ -2175,6 +2464,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     if (built) *built = 0;
     memset(&snapshot, 0, sizeof snapshot);
     memset(&out, 0, sizeof out);
+    memset(&src, 0, sizeof src);
     AcquireSRWLockShared(&g_lock);
     {
         const mc_row *r = mc_row_find_locked(chash);
@@ -2252,25 +2542,38 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
     }
 
     stock = !strcmp(snapshot.salt, SH_MODMANIFEST_STOCK_SALT);
-    units = snapshot.n ? (mc_unit *)calloc(snapshot.n, sizeof *units) : NULL;
-    manifests = snapshot.n ? (const char **)calloc(snapshot.n, sizeof *manifests) : NULL;
-    lens = snapshot.n ? (size_t *)calloc(snapshot.n, sizeof *lens) : NULL;
-    if (snapshot.n && (!units || !manifests || !lens)) { reason = sh_text("out of memory"); goto done; }
-    for (i = 0; i < snapshot.n; i++) {
-        /* The engine first reads published map metadata on its main thread. Its launch worker prepares the full
-         * row before Play; this probe only needs the same safe palette used by a player with an empty cache. */
-        if (mode == MC_PUBLISHED_PROBE && !had_complete) {
-            strcpy_s(units[i].hash, sizeof units[i].hash, snapshot.units[i]);
-            units[i].state = -1;
-        } else mc_unit_load(&units[i], snapshot.units[i]);
-        if (units[i].state == 1 && !mc_product_ok(&units[i])) units[i].state = -2;
-        /* A stock unit is DOOM's own files: one whose files differ on this computer stands in, the others play. */
-        if (units[i].state == 1 && stock && !mc_game_ok(&units[i])) units[i].state = -3;
-        if (units[i].state == 1) { manifests[nm] = units[i].bytes; lens[nm] = units[i].len; nm++; continue; }
-        complete = 0;
-        units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : units[i].state == -3 ? SH_CACHE_ABSENT_GAME :
-                         (causes && causes[i]) ? causes[i] : 0;
-        if (!units[i].root) units[i].root = sh_text(snapshot.roots[i]);
+    {
+        int reuse = preloaded_units && *preloaded_units && preloaded_n == snapshot.n &&
+                    !(mode == MC_PUBLISHED_PROBE && !had_complete);
+        for (i = 0; reuse && i < snapshot.n; i++)
+            if (strcmp((*preloaded_units)[i].hash, snapshot.units[i])) reuse = 0;
+        if (reuse) {
+            units = *preloaded_units;
+            *preloaded_units = NULL;
+        } else {
+            units = snapshot.n ? (mc_unit *)calloc(snapshot.n, sizeof *units) : NULL;
+        }
+        manifests = snapshot.n ? (const char **)calloc(snapshot.n, sizeof *manifests) : NULL;
+        lens = snapshot.n ? (size_t *)calloc(snapshot.n, sizeof *lens) : NULL;
+        if (snapshot.n && (!units || !manifests || !lens)) { reason = sh_text("out of memory"); goto done; }
+        for (i = 0; i < snapshot.n; i++) {
+            /* The engine first reads published map metadata on its main thread. Its launch worker prepares the full
+             * row before Play; this probe only needs the same safe palette used by a player with an empty cache. */
+            if (mode == MC_PUBLISHED_PROBE && !had_complete) {
+                strcpy_s(units[i].hash, sizeof units[i].hash, snapshot.units[i]);
+                units[i].state = -1;
+            } else if (!reuse) {
+                mc_unit_load(&units[i], snapshot.units[i]);
+            }
+            if (units[i].state == 1 && !mc_product_ok(&units[i])) units[i].state = -2;
+            /* A stock unit is DOOM's own files: one whose files differ on this computer stands in, the others play. */
+            if (units[i].state == 1 && stock && !mc_game_ok(&units[i])) units[i].state = -3;
+            if (units[i].state == 1) { manifests[nm] = units[i].bytes; lens[nm] = units[i].len; nm++; continue; }
+            complete = 0;
+            units[i].cause = units[i].state == -2 ? SH_CACHE_ABSENT_NEWER : units[i].state == -3 ? SH_CACHE_ABSENT_GAME :
+                             (causes && causes[i]) ? causes[i] : 0;
+            if (!units[i].root) units[i].root = sh_text(snapshot.roots[i]);
+        }
     }
     /* A row of no units (a local row whose folder is not here): every object the map places under its namespace
      * stands in. */
@@ -2399,8 +2702,7 @@ static int mc_compose_once(const char *chash, const int *causes, int cause, char
         resolver.stock = mc_stock_or_grid;
         resolver.stock_context = &inner;
     }
-    src.units = units;
-    src.n = snapshot.n;
+    mc_src_init(&src, units, snapshot.n);
     if (!sh_unit_compose_ex(manifests, lens, nm, mc_compose_source, &src, extras.v, extras.n, 1, snapshot.salt,
                             snapshot.name, &resolver, staging, &out, &reason)) {
         /* Evict any same-size corrupt cached blob so the next fetch or compose recovers instead of livelocking. */
@@ -2531,6 +2833,7 @@ done:
     if (!ok && reason) mc_logf("MODS: content: %s could not be composed: %s", snapshot.name ? snapshot.name : snapshot.salt, reason);
     if (why) *why = reason;
     else free(reason);
+    mc_src_free(&src);
     for (i = 0; units && i < snapshot.n; i++) mc_unit_free(&units[i]);
     free(units);
     free((void *)manifests);
@@ -2548,14 +2851,26 @@ done:
     return ok;
 }
 
-static int mc_compose(const char *chash, const int *causes, int cause, char **why, int *built, enum mc_compose_mode mode)
+static int mc_compose_with_units(const char *chash, const int *causes, int cause, char **why, int *built,
+                                 enum mc_compose_mode mode, mc_unit **preloaded_units, size_t preloaded_n)
 {
     int changed, ok;
     do {
         changed = 0;
-        ok = mc_compose_once(chash, causes, cause, why, built, mode, &changed);
+        ok = mc_compose_once(chash, causes, cause, why, built, mode, &changed, preloaded_units, preloaded_n);
     } while (changed);
+    if (preloaded_units && *preloaded_units) {
+        size_t i;
+        for (i = 0; i < preloaded_n; i++) mc_unit_free(&(*preloaded_units)[i]);
+        free(*preloaded_units);
+        *preloaded_units = NULL;
+    }
     return ok;
+}
+
+static int mc_compose(const char *chash, const int *causes, int cause, char **why, int *built, enum mc_compose_mode mode)
+{
+    return mc_compose_with_units(chash, causes, cause, why, built, mode, NULL, 0);
 }
 
 int sh_cache_compose_now(const char *chash, int cause, char **why)
@@ -2563,8 +2878,9 @@ int sh_cache_compose_now(const char *chash, int cause, char **why)
     return mc_compose(chash, NULL, cause ? cause : SH_CACHE_ABSENT_OFFLINE, why, NULL, MC_LOAD);
 }
 
-static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes);
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units);
 static int mc_row_snapshot_units(const char *chash, mc_row *snapshot);
+static void mc_row_snapshot_units_free(mc_row *snapshot);
 
 int sh_cache_prepare_prefab(const sh_modmanifest_list *rows, const modnet_io *io, char **why)
 {
@@ -2572,21 +2888,27 @@ int sh_cache_prepare_prefab(const sh_modmanifest_list *rows, const modnet_io *io
     if (why) *why = NULL;
     for (size_t i = 0; rows && i < rows->count && ok; i++) {
         mc_row snapshot;
+        mc_unit *preloaded = NULL;
+        size_t preloaded_n = 0;
         int built = 0, complete = 0, *causes = NULL;
         if (!(sh_cache_composed(rows->rows[i].build, &complete) && complete) && mc_row_snapshot_units(rows->rows[i].build, &snapshot)) {
             /* What is not here comes from the store by its hash, as for a map's row. */
             int code = MODNET_E_NOMEM;
+            preloaded_n = snapshot.n;
             causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
-            if (!snapshot.n || causes) code = mc_fetch_row(&snapshot, io, causes);
-            free(snapshot.units);
+            if (!snapshot.n || causes) code = mc_fetch_row(&snapshot, io, causes, &preloaded);
+            mc_row_snapshot_units_free(&snapshot);
             if (code != MODNET_OK) {
+                size_t u;
+                for (u = 0; preloaded && u < preloaded_n; u++) mc_unit_free(&preloaded[u]);
+                free(preloaded);
                 if (why) *why = sh_text(code == MODNET_E_CANCELLED ? "its download was cancelled" : "Snapmap+ ran out of memory");
                 free(causes);
                 ok = 0;
                 break;
             }
         }
-        ok = mc_compose(rows->rows[i].build, causes, 0, why, &built, MC_PREFAB);
+        ok = mc_compose_with_units(rows->rows[i].build, causes, 0, why, &built, MC_PREFAB, &preloaded, preloaded_n);
         free(causes);
         made |= built;
     }
@@ -2616,13 +2938,133 @@ int sh_cache_net_cause(int code)
 
 int sh_cache_net_retry_ms(int code, int attempt)
 {
-    if (attempt < 0 || attempt >= 4) return -1;
+    if (attempt < 0) return -1;
+    if (code == MODNET_E_PROTOCOL) {
+        if (attempt >= 3) return -1;
+        return 250 << attempt;   /* 250, 500, 1000 ms (truncated streams resumed from .part) */
+    }
+    if (attempt >= 4) return -1;
     switch (code) {
     case MODNET_E_NET: case MODNET_E_TIMEOUT: case MODNET_E_RATE: case MODNET_E_UNAVAILABLE:
         return 250 << attempt;   /* 250, 500, 1000, 2000 ms */
     default:
         return -1;
     }
+}
+
+static int mc_io_cancelled(const modnet_io *io)
+{
+    return io && io->cancel && InterlockedCompareExchange(io->cancel, 0, 0) != 0;
+}
+
+/* Sleep `ms` milliseconds, waking early if `io->cancel` is raised. Returns 1 when cancelled. */
+static int mc_retry_sleep(int ms, const modnet_io *io)
+{
+    int left = ms;
+    while (left > 0) {
+        DWORD step = left > 50 ? 50u : (DWORD)left;
+        if (mc_io_cancelled(io)) return 1;
+        Sleep(step);
+        left -= (int)step;
+    }
+    return mc_io_cancelled(io);
+}
+
+/* Per-SHA in-flight blob ownership: prevents duplicate concurrent downloads of the same blob without serializing
+ * unrelated blobs across threads. */
+static void mc_blob_claim(const char *sha)
+{
+    AcquireSRWLockExclusive(&g_blob_lock);
+    for (;;) {
+        size_t i;
+        int busy = 0;
+        for (i = 0; i < g_nblob_inflight; i++) {
+            if (!strcmp(g_blob_inflight[i], sha)) { busy = 1; break; }
+        }
+        if (!busy) {
+            char (*grown)[SH_MB_HASH_HEX + 1] = (char (*)[SH_MB_HASH_HEX + 1])realloc(
+                g_blob_inflight, (g_nblob_inflight + 1) * sizeof *grown);
+            if (grown) {
+                g_blob_inflight = grown;
+                strcpy_s(g_blob_inflight[g_nblob_inflight], sizeof g_blob_inflight[0], sha);
+                g_nblob_inflight++;
+            }
+            ReleaseSRWLockExclusive(&g_blob_lock);
+            return;
+        }
+        SleepConditionVariableSRW(&g_blob_cv, &g_blob_lock, INFINITE, 0);
+    }
+}
+
+static void mc_blob_unclaim(const char *sha)
+{
+    size_t i;
+    AcquireSRWLockExclusive(&g_blob_lock);
+    for (i = 0; i < g_nblob_inflight; i++) {
+        if (!strcmp(g_blob_inflight[i], sha)) {
+            if (i + 1 < g_nblob_inflight)
+                memcpy(g_blob_inflight[i], g_blob_inflight[g_nblob_inflight - 1], sizeof g_blob_inflight[0]);
+            g_nblob_inflight--;
+            break;
+        }
+    }
+    WakeAllConditionVariable(&g_blob_cv);
+    ReleaseSRWLockExclusive(&g_blob_lock);
+}
+
+/* Open-addressing hash set of 64-hex SHA-256 digests for O(1) cross-unit and intra-unit deduplication. */
+typedef struct mc_sha_set {
+    char (*slots)[SH_MB_HASH_HEX + 1];
+    size_t cap;   /* power of 2 */
+    size_t n;
+} mc_sha_set;
+
+static size_t mc_sha_hash(const char *sha)
+{
+    size_t h = 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        char c = sha[i];
+        unsigned v = (c >= '0' && c <= '9') ? (unsigned)(c - '0') : (unsigned)(c - 'a' + 10);
+        h = (h << 4) | v;
+    }
+    return h;
+}
+
+static void mc_sha_set_free(mc_sha_set *s)
+{
+    free(s->slots);
+    memset(s, 0, sizeof *s);
+}
+
+/* Insert `sha` into `s`. Returns 1 if newly inserted, 0 if already present, -1 on OOM. */
+static int mc_sha_set_add(mc_sha_set *s, const char *sha)
+{
+    size_t mask, idx;
+    if (!s->cap || (s->n + 1) * 10 >= s->cap * 7) {
+        size_t ncap = s->cap ? s->cap * 2 : 256, i;
+        char (*nslots)[SH_MB_HASH_HEX + 1] = (char (*)[SH_MB_HASH_HEX + 1])calloc(ncap, sizeof *nslots);
+        if (!nslots) return -1;
+        mask = ncap - 1;
+        for (i = 0; i < s->cap; i++) {
+            if (!s->slots[i][0]) continue;
+            idx = mc_sha_hash(s->slots[i]) & mask;
+            while (nslots[idx][0]) idx = (idx + 1) & mask;
+            memcpy(nslots[idx], s->slots[i], SH_MB_HASH_HEX + 1);
+        }
+        free(s->slots);
+        s->slots = nslots;
+        s->cap = ncap;
+    }
+    mask = s->cap - 1;
+    idx = mc_sha_hash(sha) & mask;
+    while (s->slots[idx][0]) {
+        if (!memcmp(s->slots[idx], sha, SH_MB_HASH_HEX)) return 0;
+        idx = (idx + 1) & mask;
+    }
+    memcpy(s->slots[idx], sha, SH_MB_HASH_HEX + 1);
+    s->n++;
+    return 1;
 }
 
 /* One blob into files\, resumed from partial\, checked; one retry after a bad download, and up to four after a
@@ -2641,7 +3083,7 @@ static int mc_fetch_blob(const char *sha, unsigned long long size, const modnet_
         if (code != MODNET_OK && (wait = sh_cache_net_retry_ms(code, net)) >= 0) {
             mc_logf("MODS: content: a unit's file %.16s stopped (%s); tried again in %d ms", sha,
                     r.message ? r.message : modnet_code_text(code), wait);
-            Sleep((DWORD)wait);
+            if (mc_retry_sleep(wait, io)) { cause = -1; break; }
             net++;
             tries--;   /* a network retry is not one of the bad-download tries */
             continue;
@@ -2665,30 +3107,40 @@ static int mc_fetch_blob(const char *sha, unsigned long long size, const modnet_
     return cause;
 }
 
-/* The archive of a held unit (one request): unit.json first, then the files this computer lacks (every file
- * when its manifest is not here or it lacks all, else those a mask names, bit i being the manifest's file i). A
- * transfer the network broke is resumed; the manifest is checked against the unit's hash and each file against
- * its SHA-256. 0, a cause, or -1 cancelled. */
-static int mc_fetch_archive(mc_unit *u, const char *hash, const modnet_io *io)
+/* The archive of a held unit (one request): unit.json first, then the requested files (either `want_mask`, or when
+ * `auto_mask` is set, the unique missing files of `u`, else every file). A transfer stopped by the network or a
+ * truncated stream is resumed from partial\; each extracted file is verified in memory and written once to files\.
+ * 0, a cause, or -1 cancelled. */
+static int mc_fetch_archive(mc_unit *u, const char *hash, const unsigned char *want_mask, size_t want_mask_len,
+                            int auto_mask, const modnet_io *io)
 {
-    unsigned char *mask = NULL;
-    size_t mask_len = 0, f, lacking = 0;
+    unsigned char *owned_mask = NULL;
+    const unsigned char *mask = want_mask;
+    size_t mask_len = want_mask ? want_mask_len : 0, f, lacking = 0;
     char *dir = mc_path("partial"), *part = NULL, *cause_text = NULL;
     unsigned long long have = 0, started = GetTickCount64();
     modnet_result r;
     sh_zip_reader z;
     size_t stored = 0;
     int code = MODNET_OK, cause = 0, net = 0;
-    if (u->state == 0 && u->nfiles) {
+    if (!mask && auto_mask && u->state == 0 && u->nfiles) {
+        mc_sha_set seen = { 0 };
         mask_len = (u->nfiles + 7) / 8;
-        if ((mask = (unsigned char *)calloc(mask_len, 1)) == NULL) { free(dir); return SH_CACHE_ABSENT_DISK; }
+        if ((owned_mask = (unsigned char *)calloc(mask_len, 1)) == NULL) { free(dir); return SH_CACHE_ABSENT_DISK; }
         for (f = 0; f < u->nfiles; f++) {
+            int added;
             char *src = mc_source_of(u->files[f].sha, u->files[f].size);
             if (src) { free(src); continue; }
-            mask[f >> 3] |= (unsigned char)(1u << (f & 7));
+            added = mc_sha_set_add(&seen, u->files[f].sha);
+            if (added < 0) { mc_sha_set_free(&seen); free(owned_mask); free(dir); return SH_CACHE_ABSENT_DISK; }
+            if (!added) continue;   /* duplicate SHA-256 within the same unit: request only once */
+            owned_mask[f >> 3] |= (unsigned char)(1u << (f & 7));
             lacking++;
         }
-        if (lacking == u->nfiles) { free(mask); mask = NULL; mask_len = 0; }   /* every file: no mask */
+        mc_sha_set_free(&seen);
+        if (lacking == 0) { free(owned_mask); free(dir); return 0; }
+        if (lacking == u->nfiles) { free(owned_mask); owned_mask = NULL; mask_len = 0; }   /* every file: no mask */
+        mask = owned_mask;
     }
     if (mask) {
         char msha[SH_MB_HASH_HEX + 1];
@@ -2703,7 +3155,7 @@ static int mc_fetch_archive(mc_unit *u, const char *hash, const modnet_io *io)
         if (code == MODNET_OK || (wait = sh_cache_net_retry_ms(code, net)) < 0) break;
         mc_logf("MODS: content: unit %.16s's archive stopped (%s); tried again in %d ms", hash,
                 r.message ? r.message : modnet_code_text(code), wait);
-        Sleep((DWORD)wait);
+        if (mc_retry_sleep(wait, io)) { code = MODNET_E_CANCELLED; break; }
         net++;
     }
     if (code == MODNET_E_CANCELLED) { cause = -1; goto done; }
@@ -2741,17 +3193,19 @@ static int mc_fetch_archive(mc_unit *u, const char *hash, const modnet_io *io)
         long idx;
         unsigned char *bytes;
         size_t len = 0;
-        char *tmp, *src = mc_source_of(u->files[f].sha, u->files[f].size);
+        int put;
+        char *src;
+        if (mask && (f >> 3) < mask_len && !(mask[f >> 3] & (unsigned char)(1u << (f & 7)))) continue;
+        src = mc_source_of(u->files[f].sha, u->files[f].size);
         if (src) { free(src); continue; }
         if ((idx = sh_zip_reader_find(&z, u->files[f].path)) < 0) continue;
         bytes = sh_zip_reader_read(&z, idx, (size_t)u->files[f].size + 1, &len, &cause_text);
         free(cause_text);
         cause_text = NULL;
         if (!bytes) continue;
-        tmp = mc_path("partial\\%s.%lu.part", u->files[f].sha, GetCurrentThreadId());
-        if (!tmp || !mc_write(tmp, bytes, len)) cause = SH_CACHE_ABSENT_DISK;
-        else if (sh_cache_put_blob(tmp, u->files[f].sha, u->files[f].size)) stored++;
-        free(tmp);
+        put = mc_put_blob_bytes(u->files[f].sha, u->files[f].size, bytes, len);
+        if (put < 0) cause = SH_CACHE_ABSENT_DISK;
+        else if (put > 0) stored++;
         free(bytes);
     }
     /* What one archive brought, so a live check reads the requests and the time a unit took. */
@@ -2763,7 +3217,7 @@ static int mc_fetch_archive(mc_unit *u, const char *hash, const modnet_io *io)
     sh_zip_reader_close(&z);
     mc_delete(part);
 done:
-    free(mask);
+    free(owned_mask);
     free(dir);
     free(part);
     return cause;
@@ -2866,23 +3320,236 @@ static int mc_import_local(const mc_file *f)
     return ok;
 }
 
+/* Phase A fallback + Stage B1/B2 concurrency: 6 parallel WinHTTP streams over HTTP/2 + 16 max conns/server. */
+#define MC_FETCH_AT_ONCE 6
+#define MC_ARCHIVE_SPLIT_WAYS 4
+
+typedef struct mc_fetch_work_item {
+    size_t ui;                        /* index in units/causes */
+    mc_unit *u;                       /* loaded manifest (state >= 0, read-only during Stage B1) */
+    const char *hash;                 /* 64-hex unit hash */
+    unsigned char *mask;              /* malloc'd ?want= bitmask, or NULL when requesting full archive */
+    size_t mask_len;
+    size_t count;
+    unsigned long long bytes;
+} mc_fetch_work_item;
+
+typedef struct mc_mask_bit {
+    size_t f;
+    unsigned long long size;
+} mc_mask_bit;
+
+static int mc_mask_bit_desc_cmp(const void *a, const void *b)
+{
+    const mc_mask_bit *x = (const mc_mask_bit *)a, *y = (const mc_mask_bit *)b;
+    if (x->size != y->size) return x->size > y->size ? -1 : 1;
+    return x->f < y->f ? -1 : (x->f > y->f ? 1 : 0);
+}
+
+/* Append 1 work item for (`ui`, `u`, `hash`, `mask`), or split into up to 4 disjoint byte-balanced ?want= items when
+ * `count > 16 && bytes >= par_thresh`. Takes ownership of `mask` (or frees it when split). Returns 1 ok, 0 OOM. */
+static int mc_append_unit_work(mc_fetch_work_item **items, size_t *nitems, size_t *cap, size_t ui, mc_unit *u,
+                               const char *hash, unsigned char *mask, size_t mask_len, size_t count,
+                               unsigned long long bytes, unsigned long long par_thresh)
+{
+    if (!count || !u) { free(mask); return 1; }
+    if (count > 16 && bytes >= par_thresh && mask && mask_len) {
+        mc_mask_bit *bits = (mc_mask_bit *)malloc(count * sizeof *bits);
+        unsigned char *sub_masks[MC_ARCHIVE_SPLIT_WAYS] = {0};
+        size_t sub_counts[MC_ARCHIVE_SPLIT_WAYS] = {0};
+        unsigned long long sub_bytes[MC_ARCHIVE_SPLIT_WAYS] = {0};
+        size_t nb = 0, f, p, ways = MC_ARCHIVE_SPLIT_WAYS;
+        if (!bits) { free(mask); return 0; }
+        for (f = 0; f < u->nfiles && nb < count; f++) {
+            if ((f >> 3) < mask_len && (mask[f >> 3] & (unsigned char)(1u << (f & 7)))) {
+                bits[nb].f = f;
+                bits[nb].size = u->files[f].size;
+                nb++;
+            }
+        }
+        free(mask);
+        if (nb < ways) ways = nb;
+        for (p = 0; p < ways; p++) {
+            sub_masks[p] = (unsigned char *)calloc(mask_len, 1);
+            if (!sub_masks[p]) {
+                size_t q;
+                for (q = 0; q < p; q++) free(sub_masks[q]);
+                free(bits);
+                return 0;
+            }
+        }
+        qsort(bits, nb, sizeof *bits, mc_mask_bit_desc_cmp);
+        for (f = 0; f < nb; f++) {
+            size_t best = 0;
+            for (p = 1; p < ways; p++) {
+                if (sub_bytes[p] < sub_bytes[best] ||
+                    (sub_bytes[p] == sub_bytes[best] && sub_counts[p] < sub_counts[best]))
+                    best = p;
+            }
+            sub_masks[best][bits[f].f >> 3] |= (unsigned char)(1u << (bits[f].f & 7));
+            sub_counts[best]++;
+            sub_bytes[best] += bits[f].size;
+        }
+        free(bits);
+        for (p = 0; p < ways; p++) {
+            if (!sub_counts[p]) { free(sub_masks[p]); continue; }
+            if (*nitems == *cap) {
+                size_t ncap = *cap ? *cap * 2 : 16;
+                mc_fetch_work_item *g = (mc_fetch_work_item *)realloc(*items, ncap * sizeof *g);
+                if (!g) {
+                    for (; p < ways; p++) free(sub_masks[p]);
+                    return 0;
+                }
+                *items = g;
+                *cap = ncap;
+            }
+            (*items)[*nitems].ui = ui;
+            (*items)[*nitems].u = u;
+            (*items)[*nitems].hash = hash;
+            (*items)[*nitems].mask = sub_masks[p];
+            (*items)[*nitems].mask_len = mask_len;
+            (*items)[*nitems].count = sub_counts[p];
+            (*items)[*nitems].bytes = sub_bytes[p];
+            (*nitems)++;
+        }
+        return 1;
+    }
+    if (*nitems == *cap) {
+        size_t ncap = *cap ? *cap * 2 : 16;
+        mc_fetch_work_item *g = (mc_fetch_work_item *)realloc(*items, ncap * sizeof *g);
+        if (!g) { free(mask); return 0; }
+        *items = g;
+        *cap = ncap;
+    }
+    if (count >= u->nfiles) {
+        /* Every file in the unit is unique & missing: omit ?want= so the full archive streams directly. */
+        free(mask);
+        mask = NULL;
+        mask_len = 0;
+    }
+    (*items)[*nitems].ui = ui;
+    (*items)[*nitems].u = u;
+    (*items)[*nitems].hash = hash;
+    (*items)[*nitems].mask = mask;
+    (*items)[*nitems].mask_len = mask_len;
+    (*items)[*nitems].count = count;
+    (*items)[*nitems].bytes = bytes;
+    (*nitems)++;
+    return 1;
+}
+
+/* Stage B1: parallel masked archive fetch for work items with assigned unique missing blobs.
+ * Progress is normalized per work item onto exact unique missing payload bytes (constant total), guaranteeing
+ * strict monotonicity and zero slot wrap for rows of any size (>16 units) and split large units. */
+typedef struct mc_fetch_pool {
+    const mc_fetch_work_item *work;
+    size_t nwork;
+    volatile LONG next;
+    int *causes;
+    const modnet_io *outer;
+    CRITICAL_SECTION lock;
+    unsigned long long *work_done;    /* size nwork: normalized bytes done for work[w] */
+    unsigned long long total_bytes;   /* exact sum of work[w].bytes across 0..nwork-1 */
+    unsigned long long base_done;     /* pre-existing bytes (0 for row prepare, pr.base for single-unit fetch) */
+    unsigned long long report_total;  /* outer total bytes (total_bytes for row prepare, pr.total for single-unit) */
+    unsigned long long high_done;     /* monotonic high-water mark */
+    volatile LONG cancelled;
+} mc_fetch_pool;
+
+typedef struct mc_fetch_slot { mc_fetch_pool *pool; size_t w; } mc_fetch_slot;
+
+static void mc_fetch_emit_locked(mc_fetch_pool *p)
+{
+    unsigned long long sum = 0, rep;
+    size_t w;
+    if (!p->total_bytes || !p->outer || !p->outer->progress) return;
+    for (w = 0; w < p->nwork; w++) sum += p->work_done[w];
+    if (sum > p->total_bytes) sum = p->total_bytes;
+    if (sum < p->high_done) sum = p->high_done;
+    else p->high_done = sum;
+    rep = p->base_done + sum;
+    if (p->report_total && rep > p->report_total) rep = p->report_total;
+    p->outer->progress(p->outer->context, rep, p->report_total ? p->report_total : p->total_bytes);
+}
+
+static void mc_fetch_progress(void *context, unsigned long long done, unsigned long long total)
+{
+    mc_fetch_slot *s = (mc_fetch_slot *)context;
+    mc_fetch_pool *p = s->pool;
+    unsigned long long weight = p->work[s->w].bytes, scaled = 0;
+    if (!weight) return;
+    if (total > 0) {
+        if (done >= total) scaled = weight;
+        else if (done <= (~0ull / weight)) scaled = (done * weight) / total;
+        else scaled = (unsigned long long)((double)done * (double)weight / (double)total);
+    } else {
+        scaled = done < weight ? done : weight;
+    }
+    EnterCriticalSection(&p->lock);
+    if (scaled > p->work_done[s->w]) {
+        p->work_done[s->w] = scaled;
+        mc_fetch_emit_locked(p);
+    }
+    LeaveCriticalSection(&p->lock);
+}
+
+static DWORD WINAPI mc_fetch_worker(LPVOID context)
+{
+    mc_fetch_pool *p = (mc_fetch_pool *)context;
+    for (;;) {
+        LONG w = InterlockedIncrement(&p->next) - 1;
+        const mc_fetch_work_item *it;
+        mc_fetch_slot slot;
+        modnet_io io;
+        int c;
+        if (w < 0 || (size_t)w >= p->nwork || InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
+        it = &p->work[w];
+        slot.pool = p;
+        slot.w = (size_t)w;
+        memset(&io, 0, sizeof io);
+        if (p->outer) io.cancel = p->outer->cancel;
+        io.progress = mc_fetch_progress;
+        io.context = &slot;
+        c = mc_fetch_archive(it->u, it->hash, it->mask, it->mask_len, 0, &io);
+        if (c < 0) { InterlockedExchange(&p->cancelled, 1); break; }
+        if (c) {
+            EnterCriticalSection(&p->lock);
+            if (!p->causes[it->ui]) p->causes[it->ui] = c;
+            LeaveCriticalSection(&p->lock);
+        } else {
+            EnterCriticalSection(&p->lock);
+            if (it->bytes > p->work_done[w]) {
+                p->work_done[w] = it->bytes;
+                mc_fetch_emit_locked(p);
+            }
+            LeaveCriticalSection(&p->lock);
+        }
+        if (InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
+    }
+    return 0;
+}
+
 int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_stats *st)
 {
     mc_unit u;
     mc_unit_progress pr;
     modnet_io one;
     size_t f, lacking = 0;
+    unsigned long long lacking_bytes = 0, par_thresh;
     int cause = 0;
     if (st) memset(st, 0, sizeof *st);
     if (!mc_hex64(hash)) return SH_CACHE_ABSENT_NOT_IN_STORE;
     sh_cache_hold_unit(hash);
     mc_unit_load(&u, hash);
     if (u.state == -1) {
-        /* The manifest first, by two ranges of the unit's archive: what follows asks only for what is not here. */
+        /* The manifest first (GET /manifest, falling back to two ranges of /archive). Metadata never reports as payload bytes. */
         char *m = NULL;
         size_t len = 0;
+        modnet_io meta_io = {0};
         modnet_result r;
-        int code = modnet_get_unit_manifest(hash, &m, &len, io, &r);
+        int code;
+        if (io) meta_io.cancel = io->cancel;
+        code = modnet_get_unit_manifest(hash, &m, &len, &meta_io, &r);
         if (code == MODNET_E_CANCELLED) { cause = -1; goto done; }
         if (code != MODNET_OK || !sh_cache_put_manifest(hash, m, len)) {
             if (code == MODNET_OK) code = MODNET_E_HASH;
@@ -2910,27 +3577,101 @@ int sh_cache_fetch_unit(const char *hash, const modnet_io *io, sh_cache_fetch_st
         lacking++;
     }
     if (st) st->lacking = lacking;
+    lacking_bytes = pr.total >= pr.base ? pr.total - pr.base : 0;
+    par_thresh = mc_parallel_archive_min_bytes();
     memset(&one, 0, sizeof one);
     if (io) one.cancel = io->cancel;
     one.progress = mc_unit_progress_fn;
     one.context = &pr;
-    if (lacking && lacking <= SH_CACHE_PER_BLOB_MAX) {
+    if (lacking > 16 && lacking_bytes >= par_thresh && u.nfiles) {
+        /* Large multi-file unit (e.g. Workshop subscribe >32 MiB & >16 files): split into 4 parallel ?want= archives. */
+        mc_sha_set seen = {0};
+        size_t mask_len = (u.nfiles + 7) / 8, unique_count = 0, nwork = 0, wcap = 0, w;
+        unsigned long long unique_bytes = 0;
+        unsigned char *base_mask = (unsigned char *)calloc(mask_len, 1);
+        mc_fetch_work_item *work = NULL;
+        int unit_cause = 0;
+        if (!base_mask) { cause = SH_CACHE_ABSENT_DISK; goto done; }
+        for (f = 0; f < u.nfiles; f++) {
+            char *have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
+            int added;
+            if (have) { free(have); continue; }
+            added = mc_sha_set_add(&seen, u.files[f].sha);
+            if (added < 0) { mc_sha_set_free(&seen); free(base_mask); cause = SH_CACHE_ABSENT_DISK; goto done; }
+            if (!added) continue;
+            base_mask[f >> 3] |= (unsigned char)(1u << (f & 7));
+            unique_count++;
+            unique_bytes += u.files[f].size;
+        }
+        mc_sha_set_free(&seen);
+        if (unique_count > 16 && unique_bytes >= par_thresh) {
+            if (!mc_append_unit_work(&work, &nwork, &wcap, 0, &u, hash, base_mask, mask_len, unique_count,
+                                     unique_bytes, par_thresh)) {
+                for (w = 0; w < nwork; w++) free(work[w].mask);
+                free(work);
+                cause = SH_CACHE_ABSENT_DISK;
+                goto done;
+            }
+            {
+                mc_fetch_pool pool;
+                HANDLE threads[MC_ARCHIVE_SPLIT_WAYS];
+                DWORD started = 0, t;
+                memset(&pool, 0, sizeof pool);
+                pool.work_done = (unsigned long long *)calloc(nwork, sizeof *pool.work_done);
+                if (!pool.work_done) {
+                    for (w = 0; w < nwork; w++) free(work[w].mask);
+                    free(work);
+                    cause = SH_CACHE_ABSENT_DISK;
+                    goto done;
+                }
+                pool.work = work;
+                pool.nwork = nwork;
+                pool.causes = &unit_cause;
+                pool.outer = io;
+                pool.total_bytes = unique_bytes;
+                pool.base_done = pr.base;
+                pool.report_total = pr.base + unique_bytes;
+                InitializeCriticalSection(&pool.lock);
+                if (io && io->progress && pool.report_total)
+                    io->progress(io->context, pr.base, pool.report_total);
+                for (t = 0; t < MC_ARCHIVE_SPLIT_WAYS && t < nwork; t++) {
+                    threads[started] = CreateThread(NULL, 0, mc_fetch_worker, &pool, 0, NULL);
+                    if (threads[started]) started++;
+                }
+                if (!started) (void)mc_fetch_worker(&pool);
+                else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+                for (t = 0; t < started; t++) CloseHandle(threads[t]);
+                DeleteCriticalSection(&pool.lock);
+                free(pool.work_done);
+                for (w = 0; w < nwork; w++) free(work[w].mask);
+                free(work);
+                if (pool.cancelled) { cause = -1; goto done; }
+                cause = unit_cause;
+                if (!cause && st) { st->archive = 1; st->fetched = lacking; st->bytes += lacking_bytes; }
+            }
+        } else {
+            free(base_mask);
+            if (lacking <= SH_CACHE_PER_BLOB_MAX) goto per_blob;
+            cause = mc_fetch_archive(&u, hash, NULL, 0, 1, &one);
+            if (!cause && st) { st->archive = 1; st->fetched = lacking; st->bytes += lacking_bytes; }
+        }
+    } else if (lacking && lacking <= SH_CACHE_PER_BLOB_MAX) {
+per_blob:
         /* A few files: each alone, resumed from partial\ and checked (the request a published map's row makes). */
         for (f = 0; f < u.nfiles && !cause; f++) {
             char *have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
             if (have) { free(have); continue; }
-            AcquireSRWLockExclusive(&g_blob_fetch);
+            mc_blob_claim(u.files[f].sha);
             have = mc_blob_sized_path(u.files[f].sha, u.files[f].size);
             cause = have ? 0 : mc_fetch_blob(u.files[f].sha, u.files[f].size, &one);
-            ReleaseSRWLockExclusive(&g_blob_fetch);
+            mc_blob_unclaim(u.files[f].sha);
             if (!have && !cause && st) { st->fetched++; st->bytes += u.files[f].size; }
             free(have);
             pr.base += u.files[f].size;
         }
     } else if (lacking) {
         /* Many files: one archive of those this computer lacks (a mask), resumed from partial\. */
-        unsigned long long lacking_bytes = pr.total >= pr.base ? pr.total - pr.base : 0;
-        cause = mc_fetch_archive(&u, hash, &one);
+        cause = mc_fetch_archive(&u, hash, NULL, 0, 1, &one);
         if (!cause && st) { st->archive = 1; st->fetched = lacking; st->bytes += lacking_bytes; }
     }
     /* Every file of the unit in files\, each checked as it arrived. */
@@ -2945,89 +3686,101 @@ done:
     return cause;
 }
 
-/* The held units of a row fetched on up to four threads: each takes the next unit, fetches its archive (and
- * alone any file the archive lacked) and records its cause. Progress is the sum of every transfer, reported to the
- * caller's callback under one lock. */
-#define MC_FETCH_AT_ONCE 4
-typedef struct mc_fetch_pool {
+typedef struct mc_manifest_pool {
     const char (*units)[SH_MB_HASH_HEX + 1];
-    const size_t *todo;
-    size_t ntodo;
-    volatile LONG next;
+    const size_t *need_ui;
+    size_t nneed_m;
+    mc_unit *all_units;
     int *causes;
     const modnet_io *outer;
-    CRITICAL_SECTION lock;
-    unsigned long long done[MC_FETCH_AT_ONCE * 4], total[MC_FETCH_AT_ONCE * 4];   /* per unit slot, mod the table */
+    volatile LONG next;
     volatile LONG cancelled;
-} mc_fetch_pool;
+} mc_manifest_pool;
 
-typedef struct mc_fetch_slot { mc_fetch_pool *pool; size_t slot; } mc_fetch_slot;
-
-static void mc_fetch_progress(void *context, unsigned long long done, unsigned long long total)
+static DWORD WINAPI mc_manifest_worker(LPVOID context)
 {
-    mc_fetch_slot *s = (mc_fetch_slot *)context;
-    mc_fetch_pool *p = s->pool;
-    unsigned long long sum = 0, all = 0;
-    size_t k;
-    EnterCriticalSection(&p->lock);
-    p->done[s->slot] = done;
-    if (total > p->total[s->slot]) p->total[s->slot] = total;
-    for (k = 0; k < sizeof p->done / sizeof p->done[0]; k++) { sum += p->done[k]; all += p->total[k]; }
-    if (p->outer && p->outer->progress) p->outer->progress(p->outer->context, sum, all);
-    LeaveCriticalSection(&p->lock);
-}
-
-static DWORD WINAPI mc_fetch_worker(LPVOID context)
-{
-    mc_fetch_pool *p = (mc_fetch_pool *)context;
+    mc_manifest_pool *p = (mc_manifest_pool *)context;
+    modnet_io meta_io;
+    memset(&meta_io, 0, sizeof meta_io);
+    if (p->outer) meta_io.cancel = p->outer->cancel;
     for (;;) {
-        LONG n = InterlockedIncrement(&p->next) - 1;
-        size_t i, f;
-        mc_unit u;
-        mc_fetch_slot slot;
-        modnet_io io;
-        int c;
-        if (n < 0 || (size_t)n >= p->ntodo || InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
-        i = p->todo[n];
-        slot.pool = p;
-        slot.slot = (size_t)n % (sizeof p->done / sizeof p->done[0]);
-        memset(&io, 0, sizeof io);
-        if (p->outer) io.cancel = p->outer->cancel;
-        io.progress = mc_fetch_progress;
-        io.context = &slot;
-        mc_unit_load(&u, p->units[i]);
-        /* Its manifest's checks first when it is here; else the archive brings it and they follow. */
-        if (u.state == -2) { p->causes[i] = SH_CACHE_ABSENT_NEWER; mc_unit_free(&u); continue; }
-        if (u.state >= 0 && !mc_product_ok(&u)) { p->causes[i] = SH_CACHE_ABSENT_NEWER; mc_unit_free(&u); continue; }
-        if (u.state >= 0 && !mc_game_ok(&u)) { p->causes[i] = SH_CACHE_ABSENT_GAME; mc_unit_free(&u); continue; }
-        if (u.state != 1) {
-            c = mc_fetch_archive(&u, p->units[i], &io);
-            if (c < 0) { InterlockedExchange(&p->cancelled, 1); mc_unit_free(&u); break; }
-            if (c) p->causes[i] = c;
-            else if (u.state == -2) p->causes[i] = SH_CACHE_ABSENT_NEWER;
-            else if (!mc_product_ok(&u)) p->causes[i] = SH_CACHE_ABSENT_NEWER;
-            else if (!mc_game_ok(&u)) p->causes[i] = SH_CACHE_ABSENT_GAME;
-            /* An entry the archive lacked or that did not check: fetched alone (a repair, a few files), one at a time
-             * across the threads, since two units may lack the same file. */
-            for (f = 0; !p->causes[i] && u.state >= 0 && f < u.nfiles; f++) {
-                char *src = mc_source_of(u.files[f].sha, u.files[f].size);
-                if (src) { free(src); continue; }
-                AcquireSRWLockExclusive(&g_blob_fetch);
-                src = mc_source_of(u.files[f].sha, u.files[f].size);
-                c = src ? 0 : mc_fetch_blob(u.files[f].sha, u.files[f].size, &io);
-                ReleaseSRWLockExclusive(&g_blob_fetch);
-                free(src);
-                if (c < 0) { InterlockedExchange(&p->cancelled, 1); break; }
-                if (c) p->causes[i] = c;
-            }
+        LONG j = InterlockedIncrement(&p->next) - 1;
+        size_t ui;
+        const char *hash;
+        char *m = NULL;
+        size_t mlen = 0;
+        modnet_result r;
+        int code, net = 0;
+        if (j < 0 || (size_t)j >= p->nneed_m || InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
+        ui = p->need_ui[j];
+        hash = p->units[ui];
+        for (;;) {
+            int wait;
+            code = modnet_get_unit_manifest(hash, &m, &mlen, &meta_io, &r);
+            if (code == MODNET_OK || (wait = sh_cache_net_retry_ms(code, net)) < 0) break;
+            mc_logf("MODS: content: unit %.16s's manifest stopped (%s); tried again in %d ms", hash,
+                    r.message ? r.message : modnet_code_text(code), wait);
+            if (mc_retry_sleep(wait, &meta_io)) { code = MODNET_E_CANCELLED; break; }
+            net++;
         }
-        mc_unit_free(&u);
-        if (InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
+        if (code == MODNET_E_CANCELLED) {
+            free(m);
+            InterlockedExchange(&p->cancelled, 1);
+            break;
+        }
+        if (code != MODNET_OK || !sh_cache_put_manifest(hash, m, mlen)) {
+            if (code == MODNET_OK) code = MODNET_E_HASH;
+            mc_logf("MODS: content: unit %.16s's manifest did not download (%s; HTTP %d)", hash,
+                    r.message ? r.message : modnet_code_text(code), r.status);
+            free(m);
+            p->causes[ui] = code == MODNET_E_HASH ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(code, &r);
+            continue;
+        }
+        free(m);
+        mc_unit_free(&p->all_units[ui]);
+        mc_unit_load(&p->all_units[ui], hash);
     }
     return 0;
 }
 
-/* The units and identity of the noted row `chash` (snapshot->units malloc'd; the caller frees it). 0 when no map
+/* Stage B2: deduplicated per-blob repair for any blob still missing after all masked archives finish. */
+typedef struct mc_repair_blob {
+    char sha[SH_MB_HASH_HEX + 1];
+    unsigned long long size;
+    int cause;
+} mc_repair_blob;
+
+typedef struct mc_repair_pool {
+    mc_repair_blob *items;
+    size_t nitems;
+    const modnet_io *outer;
+    volatile LONG next;
+    volatile LONG cancelled;
+} mc_repair_pool;
+
+static DWORD WINAPI mc_repair_worker(LPVOID context)
+{
+    mc_repair_pool *p = (mc_repair_pool *)context;
+    modnet_io bio;
+    memset(&bio, 0, sizeof bio);
+    if (p->outer) bio.cancel = p->outer->cancel;
+    for (;;) {
+        LONG j = InterlockedIncrement(&p->next) - 1;
+        char *src;
+        int c;
+        if (j < 0 || (size_t)j >= p->nitems || InterlockedCompareExchange(&p->cancelled, 0, 0)) break;
+        mc_blob_claim(p->items[j].sha);
+        src = mc_source_of(p->items[j].sha, p->items[j].size);
+        c = src ? 0 : mc_fetch_blob(p->items[j].sha, p->items[j].size, &bio);
+        mc_blob_unclaim(p->items[j].sha);
+        free(src);
+        if (c < 0) { InterlockedExchange(&p->cancelled, 1); break; }
+        p->items[j].cause = c;
+    }
+    return 0;
+}
+
+/* The units, roots and identity of the noted row `chash` (released with mc_row_snapshot_units_free). 0 when no map
  * or prefab noted the row. */
 static int mc_row_snapshot_units(const char *chash, mc_row *snapshot)
 {
@@ -3040,91 +3793,669 @@ static int mc_row_snapshot_units(const char *chash, mc_row *snapshot)
         if (row) {
             known = 1;
             snapshot->n = row->n;
-            snapshot->units = row->n ? calloc(row->n, sizeof *snapshot->units) : NULL;
-            for (i = 0; snapshot->units && i < row->n; i++)
-                strcpy_s(snapshot->units[i], sizeof snapshot->units[i], row->units[i]);
             strcpy_s(snapshot->chash, sizeof snapshot->chash, row->chash);
+            strcpy_s(snapshot->salt, sizeof snapshot->salt, row->salt);
+            snapshot->units = row->n ? calloc(row->n, sizeof *snapshot->units) : NULL;
+            snapshot->roots = row->n && row->roots ? (char **)calloc(row->n, sizeof *snapshot->roots) : NULL;
+            for (i = 0; snapshot->units && i < row->n; i++) {
+                strcpy_s(snapshot->units[i], sizeof snapshot->units[i], row->units[i]);
+                if (snapshot->roots && row->roots[i]) snapshot->roots[i] = sh_text(row->roots[i]);
+            }
         }
     }
     ReleaseSRWLockShared(&g_lock);
-    if (known && snapshot->n && !snapshot->units) { snapshot->n = 0; known = 0; }
+    if (known && snapshot->n && !snapshot->units) {
+        mc_row_snapshot_units_free(snapshot);
+        known = 0;
+    }
     return known;
 }
 
-/* The one fetch, for a map's row and a prefab's: ask the store about the row's units that are not here (held,
- * missing, removed), then download the held ones, four at a time. causes[i] (one per unit, zeroed by the caller)
- * gets the absence cause of each unit that stayed absent. MODNET_OK, or MODNET_E_CANCELLED or MODNET_E_NOMEM. */
-static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes)
+static void mc_row_snapshot_units_free(mc_row *snapshot)
 {
-    const char **want = NULL;
-    int *states = NULL, code = MODNET_OK, st;
-    size_t i, w = 0, nwant = 0, *todo = NULL, ntodo = 0;
-    modnet_result r;
-    if (!snapshot->n) return MODNET_OK;
-    for (i = 0; i < snapshot->n; i++) sh_cache_hold_unit(snapshot->units[i]);
-    want = (const char **)calloc(snapshot->n, sizeof *want);
-    states = (int *)calloc(snapshot->n, sizeof *states);
-    todo = (size_t *)calloc(snapshot->n, sizeof *todo);
-    if (!want || !states || !todo) { code = MODNET_E_NOMEM; goto done; }
-    for (i = 0; i < snapshot->n; i++)
-        if (sh_cache_unit_state(snapshot->units[i], NULL, NULL, NULL) != 1) want[nwant++] = snapshot->units[i];
-    if (!nwant) goto done;
-    st = modnet_unit_status(want, nwant, states, io, &r);
-    for (i = 0; i < snapshot->n; i++) {
-        int state;
-        if (w >= nwant || want[w] != snapshot->units[i]) continue;
-        state = states[w++];
-        if (st != MODNET_OK) {
-            causes[i] = st == MODNET_E_CANCELLED ? SH_CACHE_ABSENT_UNREACHABLE : mc_net_cause(st, &r);
-            mc_logf("MODS: content: the store's state of unit %.16s was not read (%s; HTTP %d)", snapshot->units[i],
-                    r.message ? r.message : modnet_code_text(st), r.status);
-            continue;
-        }
-        if (state == MODNET_UNIT_REMOVED) { causes[i] = SH_CACHE_ABSENT_REMOVED; continue; }
-        if (state == MODNET_UNIT_MISSING) {
-            /* Not in the store: what is here may still compose it (a local mod's files and the manifest). */
-            causes[i] = SH_CACHE_ABSENT_NOT_IN_STORE;
-            continue;
-        }
-        todo[ntodo++] = i;
+    size_t i;
+    if (!snapshot) return;
+    if (snapshot->roots) {
+        for (i = 0; i < snapshot->n; i++) free(snapshot->roots[i]);
+        free(snapshot->roots);
     }
-    if (ntodo) {
+    free(snapshot->units);
+    memset(snapshot, 0, sizeof *snapshot);
+}
+
+/* Tier 0B: discover locally installed built bundles matching `salt` (in mods\ and active workshop\ releases) and
+ * cryptographically derive missing unit manifests via sh_unit_of_many. Only manifests whose SHA-256 matches
+ * snapshot->units[ui] are persisted (via sh_cache_put_manifest without FlushFileBuffers); any mismatch cleanly leaves
+ * state == -1 to fall through to Tier 1. */
+typedef struct mc_salt_bundles {
+    const char *salt;
+    char **folders;
+    sh_mb_bundle *bundles;
+    size_t n, cap;
+} mc_salt_bundles;
+
+static int mc_salt_bundle_visit(const char *folder, void *context)
+{
+    mc_salt_bundles *sb = (mc_salt_bundles *)context;
+    sh_mb_bundle b;
+    size_t i;
+    for (i = 0; i < sb->n; i++) if (!_stricmp(sb->folders[i], folder)) return 0;
+    memset(&b, 0, sizeof b);
+    if (sh_mb_load_folder(folder, &b) && b.validated && !_stricmp(b.id, sb->salt)) {
+        if (sb->n == sb->cap) {
+            size_t ncap = sb->cap ? sb->cap * 2 : 4;
+            char **nf = (char **)realloc(sb->folders, ncap * sizeof *nf);
+            sh_mb_bundle *nb;
+            if (!nf) { sh_mb_free(&b); return 0; }
+            sb->folders = nf;
+            nb = (sh_mb_bundle *)realloc(sb->bundles, ncap * sizeof *nb);
+            if (!nb) { sh_mb_free(&b); return 0; }
+            sb->bundles = nb;
+            sb->cap = ncap;
+        }
+        sb->folders[sb->n] = sh_text(folder);
+        if (!sb->folders[sb->n]) { sh_mb_free(&b); return 0; }
+        sb->bundles[sb->n] = b;
+        sb->n++;
+        return 0;
+    }
+    sh_mb_free(&b);
+    return 0;
+}
+
+static void mc_tier0b_derive_local(const mc_row *snapshot, mc_unit *all_units, const modnet_io *io)
+{
+    mc_salt_bundles sb;
+    sh_unit_env env;
+    char *mods_root;
+    size_t *miss_ui = NULL;
+    const char **miss_roots = NULL;
+    sh_unit *derived = NULL;
+    size_t i, bi, nmiss = 0, derived_total = 0;
+    if (!snapshot || !snapshot->n || !snapshot->roots || !snapshot->salt[0] ||
+        !_stricmp(snapshot->salt, SH_MODMANIFEST_STOCK_SALT) || !_stricmp(snapshot->salt, SH_MODMANIFEST_PRODUCT))
+        return;
+    for (i = 0; i < snapshot->n; i++) if (all_units[i].state == -1 && snapshot->roots[i] && snapshot->roots[i][0]) nmiss++;
+    if (!nmiss) return;
+    mods_root = mc_mods_root();
+    if (!mods_root) return;
+    memset(&sb, 0, sizeof sb);
+    sb.salt = snapshot->salt;
+    mc_walk_mods(mods_root, 1, 0, mc_salt_bundle_visit, &sb);
+    mc_walk_workshop_active(mods_root, mc_salt_bundle_visit, &sb);
+    free(mods_root);
+    if (!sb.n) return;
+    AcquireSRWLockShared(&g_lock);
+    env.game = g_unit_game_fn ? g_unit_game_fn : mc_unit_game_default;
+    env.game_context = g_unit_game_fn ? g_unit_game_ctx : NULL;
+    ReleaseSRWLockShared(&g_lock);
+    miss_ui = (size_t *)malloc(snapshot->n * sizeof *miss_ui);
+    miss_roots = (const char **)malloc(snapshot->n * sizeof *miss_roots);
+    derived = (sh_unit *)malloc(snapshot->n * sizeof *derived);
+    if (miss_ui && miss_roots && derived) {
+        for (bi = 0; bi < sb.n && !mc_io_cancelled(io); bi++) {
+            char *why = NULL;
+            size_t j;
+            nmiss = 0;
+            for (i = 0; i < snapshot->n; i++) {
+                if (all_units[i].state == -1 && snapshot->roots[i] && snapshot->roots[i][0]) {
+                    miss_ui[nmiss] = i;
+                    miss_roots[nmiss] = snapshot->roots[i];
+                    nmiss++;
+                }
+            }
+            if (!nmiss) break;
+            memset(derived, 0, nmiss * sizeof *derived);
+            if (sh_unit_of_many(&sb.bundles[bi], sb.folders[bi], miss_roots, nmiss, &env, derived, &why)) {
+                for (j = 0; j < nmiss; j++) {
+                    size_t ui = miss_ui[j];
+                    if (!derived[j].absent_root && derived[j].manifest && derived[j].manifest_len > 0 &&
+                        !strcmp(derived[j].hash, snapshot->units[ui]) &&
+                        sh_cache_put_manifest(snapshot->units[ui], derived[j].manifest, derived[j].manifest_len)) {
+                        mc_unit_free(&all_units[ui]);
+                        mc_unit_load(&all_units[ui], snapshot->units[ui]);
+                        derived_total++;
+                    }
+                    sh_unit_free(&derived[j]);
+                }
+            } else if (nmiss > 1) {
+                /* One root's file on disk may have been edited since the last build: salvage clean roots individually. */
+                for (j = 0; j < nmiss && !mc_io_cancelled(io); j++) {
+                    size_t ui = miss_ui[j];
+                    sh_unit one_u = {0};
+                    char *one_why = NULL;
+                    if (sh_unit_of(&sb.bundles[bi], sb.folders[bi], miss_roots[j], &env, &one_u, &one_why) &&
+                        !one_u.absent_root && one_u.manifest && one_u.manifest_len > 0 &&
+                        !strcmp(one_u.hash, snapshot->units[ui]) &&
+                        sh_cache_put_manifest(snapshot->units[ui], one_u.manifest, one_u.manifest_len)) {
+                        mc_unit_free(&all_units[ui]);
+                        mc_unit_load(&all_units[ui], snapshot->units[ui]);
+                        derived_total++;
+                    }
+                    sh_unit_free(&one_u);
+                    free(one_why);
+                }
+            }
+            free(why);
+        }
+    }
+    if (derived_total)
+        mc_logf("MODS: content: derived %zu/%zu unit manifest(s) locally for %s (0 network)",
+                derived_total, snapshot->n, snapshot->salt);
+    free(miss_ui);
+    free((void *)miss_roots);
+    free(derived);
+    for (bi = 0; bi < sb.n; bi++) {
+        free(sb.folders[bi]);
+        sh_mb_free(&sb.bundles[bi]);
+    }
+    free(sb.folders);
+    free(sb.bundles);
+}
+
+/* Balanced cross-unit blob assignment entry for Phase B. */
+typedef struct mc_blob_carrier {
+    size_t ui;
+    size_t f;
+} mc_blob_carrier;
+
+typedef struct mc_unique_blob {
+    char sha[SH_MB_HASH_HEX + 1];
+    unsigned long long size;
+    mc_blob_carrier first;
+    mc_blob_carrier *more;
+    size_t ncarriers, more_cap;
+} mc_unique_blob;
+
+typedef struct mc_blob_map {
+    size_t *slots;   /* 0 = empty, else index + 1 into items */
+    size_t cap;
+    mc_unique_blob *items;
+    size_t n, items_cap;
+} mc_blob_map;
+
+static void mc_blob_map_free(mc_blob_map *m)
+{
+    size_t i;
+    for (i = 0; i < m->n; i++) free(m->items[i].more);
+    free(m->items);
+    free(m->slots);
+    memset(m, 0, sizeof *m);
+}
+
+static int mc_blob_map_add_carrier(mc_blob_map *m, const char *sha, unsigned long long size, size_t ui, size_t f)
+{
+    size_t mask, idx, k;
+    if (!m->cap || (m->n + 1) * 10 >= m->cap * 7) {
+        size_t ncap = m->cap ? m->cap * 2 : 256, i;
+        size_t *nslots = (size_t *)calloc(ncap, sizeof *nslots);
+        if (!nslots) return 0;
+        mask = ncap - 1;
+        for (i = 0; i < m->n; i++) {
+            idx = mc_sha_hash(m->items[i].sha) & mask;
+            while (nslots[idx]) idx = (idx + 1) & mask;
+            nslots[idx] = i + 1;
+        }
+        free(m->slots);
+        m->slots = nslots;
+        m->cap = ncap;
+    }
+    mask = m->cap - 1;
+    idx = mc_sha_hash(sha) & mask;
+    while (m->slots[idx]) {
+        mc_unique_blob *ub = &m->items[m->slots[idx] - 1];
+        if (!memcmp(ub->sha, sha, SH_MB_HASH_HEX)) {
+            /* Duplicate SHA within the same unit: keep only its first file index in that unit. */
+            if (ub->first.ui == ui) return 1;
+            for (k = 0; k < ub->ncarriers - 1; k++) if (ub->more[k].ui == ui) return 1;
+            if (ub->ncarriers - 1 == ub->more_cap) {
+                size_t ncap = ub->more_cap ? ub->more_cap * 2 : 4;
+                mc_blob_carrier *g = (mc_blob_carrier *)realloc(ub->more, ncap * sizeof *g);
+                if (!g) return 0;
+                ub->more = g;
+                ub->more_cap = ncap;
+            }
+            ub->more[ub->ncarriers - 1].ui = ui;
+            ub->more[ub->ncarriers - 1].f = f;
+            ub->ncarriers++;
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+    }
+    if (m->n == m->items_cap) {
+        size_t ncap = m->items_cap ? m->items_cap * 2 : 128;
+        mc_unique_blob *g = (mc_unique_blob *)realloc(m->items, ncap * sizeof *g);
+        if (!g) return 0;
+        m->items = g;
+        m->items_cap = ncap;
+    }
+    {
+        mc_unique_blob *ub = &m->items[m->n];
+        memset(ub, 0, sizeof *ub);
+        memcpy(ub->sha, sha, SH_MB_HASH_HEX + 1);
+        ub->size = size;
+        ub->first.ui = ui;
+        ub->first.f = f;
+        ub->ncarriers = 1;
+    }
+    m->n++;
+    m->slots[idx] = m->n;
+    return 1;
+}
+
+static int mc_shared_blob_desc_cmp(const void *a, const void *b)
+{
+    const mc_unique_blob *x = *(const mc_unique_blob *const *)a;
+    const mc_unique_blob *y = *(const mc_unique_blob *const *)b;
+    if (x->size != y->size) return x->size > y->size ? -1 : 1;
+    return strcmp(x->sha, y->sha);
+}
+
+/* Refresh missing file sources in `u` after Stage B1/B2 downloaded blobs into files\, avoiding a disk manifest reload. */
+static void mc_unit_refresh_sources(mc_unit *u)
+{
+    size_t f, nmiss = 0;
+    unsigned long long bmiss = 0;
+    if (!u || u->state != 0) return;
+    for (f = 0; f < u->nfiles; f++) {
+        mc_file *mf = &u->files[f];
+        if (!mf->source) {
+            mf->source = mc_blob_sized_path(mf->sha, mf->size);
+            mf->cached = mf->source != NULL;
+            if (!mf->cached) mf->source = mc_local_find(mf->sha, mf->size);
+        }
+        if (!mf->source) {
+            nmiss++;
+            bmiss += mf->size;
+        }
+    }
+    u->nmissing = nmiss;
+    u->bytes_missing = bmiss;
+    if (nmiss == 0) u->state = 1;
+}
+
+/* The one fetch, for a map's row and a prefab's:
+ *   0. Tier 0B (Offline Local Cryptographic Derivation): derive missing unit manifests from locally installed built
+ *      bundles matching snapshot->salt (mods\ + active workshop\ releases) via sh_unit_of_many; 0 network calls when
+ *      unchanged local/Workshop content satisfies the row.
+ *   1. Tier 1 (1-RTT Manifest Check): fetch any remaining missing manifests (state == -1) via batch
+ *      POST /mods/units/manifests (falling back to 6-way parallel modnet_get_unit_manifest), with no redundant
+ *      POST /mods/units preflight.
+ *   2. Phase B (Balanced global cross-unit blob dedup + 4-way large-unit split): assign exclusive blobs first, then
+ *      LPT-balance shared blobs across carrying units, split any >32 MiB & >16-file unit into 4 disjoint ?want=
+ *      sub-masks, and download across 6 parallel threads (Stage B1) + deduplicated per-blob repair (Stage B2).
+ *   3. Reuse loaded mc_unit array directly into mc_compose_with_units (1 manifest load per unit instead of 3). */
+static int mc_fetch_row(const mc_row *snapshot, const modnet_io *io, int *causes, mc_unit **out_units)
+{
+    const char **need_hashes = NULL;
+    size_t *need_ui = NULL, nneed_m = 0, ntodo = 0;
+    int code = MODNET_OK, stock;
+    size_t i, k;
+    mc_unit *all_units = NULL;
+    unsigned char **masks = NULL;
+    size_t *mask_lens = NULL, *assigned_count = NULL;
+    unsigned long long *assigned_bytes = NULL, total_missing_bytes = 0, par_thresh;
+    mc_blob_map bmap = {0};
+    const mc_unique_blob **shared = NULL;
+    size_t nshared = 0;
+    mc_fetch_work_item *work = NULL;
+    size_t nwork = 0, work_cap = 0;
+    mc_repair_blob *repairs = NULL;
+    size_t nrepairs = 0, repairs_cap = 0;
+    modnet_io meta_io;
+
+    if (out_units) *out_units = NULL;
+    if (!snapshot->n) return MODNET_OK;
+    memset(&meta_io, 0, sizeof meta_io);
+    if (io) meta_io.cancel = io->cancel;
+    for (i = 0; i < snapshot->n; i++) sh_cache_hold_unit(snapshot->units[i]);
+    all_units = (mc_unit *)calloc(snapshot->n, sizeof *all_units);
+    if (!all_units) { code = MODNET_E_NOMEM; goto done; }
+    for (i = 0; i < snapshot->n; i++) {
+        mc_unit_load(&all_units[i], snapshot->units[i]);
+        if (all_units[i].state != 1) ntodo++;
+    }
+    if (!ntodo) goto handoff;
+
+    /* ---- Tier 0B: offline local cryptographic derivation (0 HTTP calls for local mods & unchanged Workshop) ---- */
+    mc_tier0b_derive_local(snapshot, all_units, io);
+    if (mc_io_cancelled(io)) { code = MODNET_E_CANCELLED; goto done; }
+
+    ntodo = 0;
+    for (i = 0; i < snapshot->n; i++) if (all_units[i].state != 1) ntodo++;
+    if (!ntodo) goto handoff;
+
+    /* ---- Tier 1 / Phase A: 1-RTT manifest-first fetch (no redundant POST /mods/units preflight) ---- */
+    need_ui = (size_t *)calloc(snapshot->n, sizeof *need_ui);
+    need_hashes = (const char **)calloc(snapshot->n, sizeof *need_hashes);
+    if (!need_ui || !need_hashes) { code = MODNET_E_NOMEM; goto done; }
+    for (i = 0; i < snapshot->n; i++) {
+        if (all_units[i].state == -1) {
+            need_ui[nneed_m] = i;
+            need_hashes[nneed_m] = snapshot->units[i];
+            nneed_m++;
+        }
+    }
+    if (nneed_m) {
+        modnet_unit_manifest *batch_out = (modnet_unit_manifest *)calloc(nneed_m, sizeof *batch_out);
+        modnet_result mr;
+        int mcode = MODNET_E_NOMEM, mnet = 0, fallback = 0;
+        if (!batch_out) { code = MODNET_E_NOMEM; goto done; }
+        for (;;) {
+            int wait;
+            mcode = modnet_get_unit_manifests(need_hashes, nneed_m, batch_out, &meta_io, &mr);
+            if (mcode == MODNET_OK || mcode == MODNET_E_NOT_FOUND || mcode == MODNET_E_CANCELLED) break;
+            if ((wait = sh_cache_net_retry_ms(mcode, mnet)) < 0) break;
+            mc_logf("MODS: content: batch manifest fetch stopped (%s); tried again in %d ms",
+                    mr.message ? mr.message : modnet_code_text(mcode), wait);
+            if (mc_retry_sleep(wait, &meta_io)) { mcode = MODNET_E_CANCELLED; break; }
+            mnet++;
+        }
+        if (mcode == MODNET_E_CANCELLED) {
+            modnet_unit_manifests_free(batch_out, nneed_m);
+            free(batch_out);
+            code = MODNET_E_CANCELLED;
+            goto done;
+        }
+        if (mcode == MODNET_OK) {
+            for (k = 0; k < nneed_m; k++) {
+                size_t ui = need_ui[k];
+                const char *hash = snapshot->units[ui];
+                if (batch_out[k].state == MODNET_UNIT_REMOVED) {
+                    causes[ui] = SH_CACHE_ABSENT_REMOVED;
+                } else if (batch_out[k].state == MODNET_UNIT_MISSING) {
+                    causes[ui] = SH_CACHE_ABSENT_NOT_IN_STORE;
+                } else if (batch_out[k].state == MODNET_UNIT_HELD && batch_out[k].bytes) {
+                    if (!sh_cache_put_manifest(hash, batch_out[k].bytes, batch_out[k].len)) {
+                        causes[ui] = SH_CACHE_ABSENT_DISK;
+                    } else {
+                        mc_unit_free(&all_units[ui]);
+                        mc_unit_load(&all_units[ui], hash);
+                    }
+                } else {
+                    causes[ui] = SH_CACHE_ABSENT_UNREACHABLE;
+                }
+            }
+        } else if (mcode == MODNET_E_NOT_FOUND || mcode == MODNET_E_HASH || mcode == MODNET_E_PROTOCOL) {
+            /* Older Worker without POST /mods/units/manifests (404/405/501) or malformed/mismatched batch:
+             * fall back cleanly to 6-way parallel per-unit modnet_get_unit_manifest. */
+            fallback = 1;
+        } else {
+            int cause = mc_net_cause(mcode, &mr);
+            mc_logf("MODS: content: batch manifest fetch failed (%s; HTTP %d)",
+                    mr.message ? mr.message : modnet_code_text(mcode), mr.status);
+            for (k = 0; k < nneed_m; k++) causes[need_ui[k]] = cause;
+        }
+        modnet_unit_manifests_free(batch_out, nneed_m);
+        free(batch_out);
+
+        if (fallback) {
+            mc_manifest_pool mp;
+            HANDLE threads[MC_FETCH_AT_ONCE];
+            DWORD started = 0, t;
+            memset(&mp, 0, sizeof mp);
+            mp.units = (const char (*)[SH_MB_HASH_HEX + 1])snapshot->units;
+            mp.need_ui = need_ui;
+            mp.nneed_m = nneed_m;
+            mp.all_units = all_units;
+            mp.causes = causes;
+            mp.outer = io;
+            for (t = 0; t < MC_FETCH_AT_ONCE && t < nneed_m; t++) {
+                threads[started] = CreateThread(NULL, 0, mc_manifest_worker, &mp, 0, NULL);
+                if (threads[started]) started++;
+            }
+            if (!started) (void)mc_manifest_worker(&mp);
+            else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+            for (t = 0; t < started; t++) CloseHandle(threads[t]);
+            if (mp.cancelled) { code = MODNET_E_CANCELLED; goto done; }
+        }
+    }
+
+    /* Validate every incomplete unit's manifest identically to sh_cache_fetch_unit before downloading payload bytes. */
+    stock = !strcmp(snapshot->salt, SH_MODMANIFEST_STOCK_SALT);
+    for (i = 0; i < snapshot->n; i++) {
+        if (causes[i] || all_units[i].state == 1) continue;
+        if (all_units[i].state == -2 || (all_units[i].state >= 0 && !mc_product_ok(&all_units[i]))) {
+            causes[i] = SH_CACHE_ABSENT_NEWER;
+            continue;
+        }
+        if (all_units[i].state < 0) {
+            causes[i] = SH_CACHE_ABSENT_UNREACHABLE;
+            continue;
+        }
+        if ((stock || all_units[i].state == 0) && !mc_game_ok(&all_units[i])) {
+            causes[i] = SH_CACHE_ABSENT_GAME;
+            continue;
+        }
+    }
+
+    /* ---- Phase B: balanced global cross-unit blob deduplication across all incomplete units ---- */
+    for (i = 0; i < snapshot->n; i++) {
+        size_t f;
+        if (causes[i] || all_units[i].state != 0) continue;
+        for (f = 0; f < all_units[i].nfiles; f++) {
+            if (all_units[i].files[f].source) continue;
+            if (!mc_blob_map_add_carrier(&bmap, all_units[i].files[f].sha, all_units[i].files[f].size, i, f)) {
+                code = MODNET_E_NOMEM;
+                goto done;
+            }
+        }
+    }
+
+    if (bmap.n == 0) {
+        mc_logf("MODS: content: %zu unit(s) ready from local cache (0 missing bytes)", snapshot->n);
+        goto handoff;
+    }
+
+    masks = (unsigned char **)calloc(snapshot->n, sizeof *masks);
+    mask_lens = (size_t *)calloc(snapshot->n, sizeof *mask_lens);
+    assigned_count = (size_t *)calloc(snapshot->n, sizeof *assigned_count);
+    assigned_bytes = (unsigned long long *)calloc(snapshot->n, sizeof *assigned_bytes);
+    if (!masks || !mask_lens || !assigned_count || !assigned_bytes) { code = MODNET_E_NOMEM; goto done; }
+
+    /* Pass 1: assign exclusive blobs (carried by 1 unit) directly; collect shared blobs for LPT balancing. */
+    for (k = 0; k < bmap.n; k++) {
+        const mc_unique_blob *ub = &bmap.items[k];
+        total_missing_bytes += ub->size;
+        if (ub->ncarriers == 1) {
+            size_t ui = ub->first.ui, f = ub->first.f;
+            if (!masks[ui]) {
+                mask_lens[ui] = (all_units[ui].nfiles + 7) / 8;
+                masks[ui] = (unsigned char *)calloc(mask_lens[ui], 1);
+                if (!masks[ui]) { code = MODNET_E_NOMEM; goto done; }
+            }
+            masks[ui][f >> 3] |= (unsigned char)(1u << (f & 7));
+            assigned_count[ui]++;
+            assigned_bytes[ui] += ub->size;
+        } else {
+            nshared++;
+        }
+    }
+    if (nshared) {
+        size_t s = 0;
+        shared = (const mc_unique_blob **)malloc(nshared * sizeof *shared);
+        if (!shared) { code = MODNET_E_NOMEM; goto done; }
+        for (k = 0; k < bmap.n; k++) if (bmap.items[k].ncarriers > 1) shared[s++] = &bmap.items[k];
+        qsort((void *)shared, nshared, sizeof *shared, mc_shared_blob_desc_cmp);
+        for (s = 0; s < nshared; s++) {
+            const mc_unique_blob *ub = shared[s];
+            size_t best_ui = ub->first.ui, best_f = ub->first.f, c;
+            for (c = 0; c < ub->ncarriers - 1; c++) {
+                size_t cui = ub->more[c].ui;
+                if (assigned_bytes[cui] < assigned_bytes[best_ui] ||
+                    (assigned_bytes[cui] == assigned_bytes[best_ui] && assigned_count[cui] < assigned_count[best_ui])) {
+                    best_ui = cui;
+                    best_f = ub->more[c].f;
+                }
+            }
+            if (!masks[best_ui]) {
+                mask_lens[best_ui] = (all_units[best_ui].nfiles + 7) / 8;
+                masks[best_ui] = (unsigned char *)calloc(mask_lens[best_ui], 1);
+                if (!masks[best_ui]) { code = MODNET_E_NOMEM; goto done; }
+            }
+            masks[best_ui][best_f >> 3] |= (unsigned char)(1u << (best_f & 7));
+            assigned_count[best_ui]++;
+            assigned_bytes[best_ui] += ub->size;
+        }
+    }
+
+    par_thresh = mc_parallel_archive_min_bytes();
+    for (i = 0; i < snapshot->n; i++) {
+        unsigned char *m;
+        if (!assigned_count[i]) continue;
+        m = masks[i];
+        masks[i] = NULL;   /* ownership transfers to mc_append_unit_work */
+        if (!mc_append_unit_work(&work, &nwork, &work_cap, i, &all_units[i], snapshot->units[i], m, mask_lens[i],
+                                 assigned_count[i], assigned_bytes[i], par_thresh)) {
+            code = MODNET_E_NOMEM;
+            goto done;
+        }
+    }
+
+    /* ---- Stage B1 + Phase C: 6-way parallel masked archive fetch with monotonic row-wide progress ---- */
+    {
         mc_fetch_pool pool;
         HANDLE threads[MC_FETCH_AT_ONCE];
         DWORD started = 0, t;
         memset(&pool, 0, sizeof pool);
-        pool.units = (const char (*)[SH_MB_HASH_HEX + 1])snapshot->units;
-        pool.todo = todo;
-        pool.ntodo = ntodo;
+        pool.work_done = (unsigned long long *)calloc(nwork, sizeof *pool.work_done);
+        if (!pool.work_done) { code = MODNET_E_NOMEM; goto done; }
+        pool.work = work;
+        pool.nwork = nwork;
         pool.causes = causes;
         pool.outer = io;
+        pool.total_bytes = total_missing_bytes;
+        pool.base_done = 0;
+        pool.report_total = total_missing_bytes;
         InitializeCriticalSection(&pool.lock);
-        for (t = 0; t < MC_FETCH_AT_ONCE && t < ntodo; t++) {
+        if (io && io->progress && total_missing_bytes)
+            io->progress(io->context, 0, total_missing_bytes);
+        for (t = 0; t < MC_FETCH_AT_ONCE && t < nwork; t++) {
             threads[started] = CreateThread(NULL, 0, mc_fetch_worker, &pool, 0, NULL);
             if (threads[started]) started++;
         }
-        if (!started) (void)mc_fetch_worker(&pool);   /* no thread could start: this one fetches them */
+        if (!started) (void)mc_fetch_worker(&pool);
         else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
         for (t = 0; t < started; t++) CloseHandle(threads[t]);
         DeleteCriticalSection(&pool.lock);
-        if (pool.cancelled) code = MODNET_E_CANCELLED;
+        free(pool.work_done);
+        if (pool.cancelled) { code = MODNET_E_CANCELLED; goto done; }
     }
+
+    /* ---- Stage B2: deduplicated per-blob repair for any file still missing after masked archives finish ---- */
+    {
+        mc_sha_set repair_set = {0};
+        for (i = 0; i < snapshot->n; i++) {
+            size_t f;
+            if (causes[i] || all_units[i].state != 0) continue;
+            for (f = 0; f < all_units[i].nfiles; f++) {
+                char *src;
+                int added;
+                if (all_units[i].files[f].source) continue;
+                src = mc_source_of(all_units[i].files[f].sha, all_units[i].files[f].size);
+                if (src) {
+                    all_units[i].files[f].source = src;
+                    all_units[i].files[f].cached = 1;
+                    continue;
+                }
+                added = mc_sha_set_add(&repair_set, all_units[i].files[f].sha);
+                if (added < 0) { mc_sha_set_free(&repair_set); code = MODNET_E_NOMEM; goto done; }
+                if (!added) continue;
+                if (nrepairs == repairs_cap) {
+                    size_t ncap = repairs_cap ? repairs_cap * 2 : 32;
+                    mc_repair_blob *g = (mc_repair_blob *)realloc(repairs, ncap * sizeof *g);
+                    if (!g) { mc_sha_set_free(&repair_set); code = MODNET_E_NOMEM; goto done; }
+                    repairs = g;
+                    repairs_cap = ncap;
+                }
+                strcpy_s(repairs[nrepairs].sha, sizeof repairs[nrepairs].sha, all_units[i].files[f].sha);
+                repairs[nrepairs].size = all_units[i].files[f].size;
+                repairs[nrepairs].cause = 0;
+                nrepairs++;
+            }
+        }
+        mc_sha_set_free(&repair_set);
+    }
+    if (nrepairs) {
+        mc_repair_pool rp;
+        HANDLE threads[MC_FETCH_AT_ONCE];
+        DWORD started = 0, t;
+        memset(&rp, 0, sizeof rp);
+        rp.items = repairs;
+        rp.nitems = nrepairs;
+        rp.outer = io;
+        for (t = 0; t < MC_FETCH_AT_ONCE && t < nrepairs; t++) {
+            threads[started] = CreateThread(NULL, 0, mc_repair_worker, &rp, 0, NULL);
+            if (threads[started]) started++;
+        }
+        if (!started) (void)mc_repair_worker(&rp);
+        else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+        for (t = 0; t < started; t++) CloseHandle(threads[t]);
+        if (rp.cancelled) { code = MODNET_E_CANCELLED; goto done; }
+        /* Propagate any failed repair cause to every unit that still lacks that blob. */
+        for (i = 0; i < snapshot->n; i++) {
+            size_t f, j;
+            if (causes[i] || all_units[i].state != 0) continue;
+            for (f = 0; f < all_units[i].nfiles; f++) {
+                char *src;
+                if (all_units[i].files[f].source) continue;
+                src = mc_source_of(all_units[i].files[f].sha, all_units[i].files[f].size);
+                if (src) {
+                    all_units[i].files[f].source = src;
+                    all_units[i].files[f].cached = 1;
+                    continue;
+                }
+                causes[i] = SH_CACHE_ABSENT_UNREACHABLE;
+                for (j = 0; j < nrepairs; j++) {
+                    if (!strcmp(repairs[j].sha, all_units[i].files[f].sha) && repairs[j].cause) {
+                        causes[i] = repairs[j].cause;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+handoff:
+    for (i = 0; i < snapshot->n; i++) if (!causes[i]) mc_unit_refresh_sources(&all_units[i]);
+    if (out_units && code == MODNET_OK) {
+        *out_units = all_units;
+        all_units = NULL;
+    }
+
 done:
+    mc_blob_map_free(&bmap);
+    free((void *)shared);
+    free(repairs);
+    for (k = 0; k < nwork; k++) free(work[k].mask);
+    free(work);
+    if (masks) for (i = 0; i < snapshot->n; i++) free(masks[i]);
+    free(masks);
+    free(mask_lens);
+    free(assigned_count);
+    free(assigned_bytes);
+    if (all_units) {
+        for (i = 0; i < snapshot->n; i++) mc_unit_free(&all_units[i]);
+        free(all_units);
+    }
+    free(need_ui);
+    free((void *)need_hashes);
     for (i = 0; i < snapshot->n; i++) sh_cache_release_unit(snapshot->units[i]);
-    free((void *)want);
-    free(states);
-    free(todo);
     return code;
 }
 
 int sh_cache_prepare(const char *chash, const modnet_io *io)
 {
     mc_row snapshot;
+    mc_unit *preloaded = NULL;
+    size_t preloaded_n = 0;
     int *causes = NULL;
     int code = MODNET_OK, ok, check_modules = 0;
     char *why = NULL;
 
     if (!mc_row_snapshot_units(chash, &snapshot)) return -1;
+    preloaded_n = snapshot.n;
     AcquireSRWLockShared(&g_lock);
     {
         const mc_row *row = mc_row_find_locked(chash);
@@ -3138,13 +4469,18 @@ int sh_cache_prepare(const char *chash, const modnet_io *io)
     }
     causes = snapshot.n ? (int *)calloc(snapshot.n, sizeof *causes) : NULL;
     if (snapshot.n && !causes) { code = MODNET_E_NOMEM; goto done; }
-    if ((code = mc_fetch_row(&snapshot, io, causes)) != MODNET_OK) goto done;
-    ok = mc_compose(chash, causes, SH_CACHE_ABSENT_UNREACHABLE, &why, NULL, MC_LOAD);
+    if ((code = mc_fetch_row(&snapshot, io, causes, &preloaded)) != MODNET_OK) goto done;
+    ok = mc_compose_with_units(chash, causes, SH_CACHE_ABSENT_UNREACHABLE, &why, NULL, MC_LOAD, &preloaded, preloaded_n);
     if (!ok) { mc_logf("MODS: content: the map's row could not be composed: %s", why ? why : "?"); code = -1; }
 done:
+    if (preloaded) {
+        size_t i;
+        for (i = 0; i < preloaded_n; i++) mc_unit_free(&preloaded[i]);
+        free(preloaded);
+    }
     free(why);
     free(causes);
-    free(snapshot.units);
+    mc_row_snapshot_units_free(&snapshot);
     return code;
 }
 
@@ -3946,6 +5282,7 @@ int sh_cache_stage_copy(const char *chash, sh_cache_copy *out, char **why)
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
     memset(&built, 0, sizeof built);
+    memset(&src, 0, sizeof src);
     if (!out || !mc_hex64(chash)) { if (why) *why = sh_text("This map's mod could not be found on this computer."); return 0; }
     memset(&rep, 0, sizeof rep);
     rep.want = chash;
@@ -3994,8 +5331,7 @@ int sh_cache_stage_copy(const char *chash, sh_cache_copy *out, char **why)
     }
     memset(&resolver, 0, sizeof resolver);
     if (g_resolver_set) resolver = g_resolver;
-    src.units = units;
-    src.n = n;
+    mc_src_init(&src, units, n);
     /* Copies (link 0): the folder becomes the player's own, whose files they may edit; a hard link would edit the
      * cache's bytes. */
     if (!sh_unit_compose_ex(manifests, lens, n, mc_compose_source, &src, NULL, 0, 0, row->salt, out->name, &resolver,
@@ -4019,6 +5355,7 @@ int sh_cache_stage_copy(const char *chash, sh_cache_copy *out, char **why)
     }
     ok = 1;
 done:
+    mc_src_free(&src);
     sh_mb_free(&built);
     for (i = 0; units && i < n; i++) mc_unit_free(&units[i]);
     free(units);
@@ -4068,124 +5405,587 @@ static unsigned char *mc_read_all(const char *path, unsigned long long size, siz
     return sh_mb_read_file(path, (size_t)size + 1, len);
 }
 
-int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const modnet_io *io, sh_cache_upload_stats *stats,
-                          char **why)
+/* ---- Fast parallel unit archive packing & upload (in-memory stored ZIP + streaming SHA-256 + 4 pack workers) ---- */
+
+#define MC_PACK_TARGET_BYTES  (28ull * 1024ull * 1024ull)
+#define MC_PACK_THREADS       4
+
+static uint32_t g_mc_crc_table[256];
+static INIT_ONCE g_mc_crc_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK mc_crc_init(PINIT_ONCE once, PVOID p, PVOID *ctx)
+{
+    uint32_t i, k, c;
+    (void)once; (void)p; (void)ctx;
+    for (i = 0; i < 256; i++) {
+        c = i;
+        for (k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        g_mc_crc_table[i] = c;
+    }
+    return TRUE;
+}
+
+static uint32_t mc_crc32(const unsigned char *p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    size_t i;
+    InitOnceExecuteOnce(&g_mc_crc_once, mc_crc_init, NULL, NULL);
+    for (i = 0; i < n; i++) c = g_mc_crc_table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+static void mc_zput16(unsigned char *p, unsigned v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); }
+static void mc_zput32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
+}
+static int mc_zascii(const char *s)
+{
+    for (; *s; s++) if ((unsigned char)*s >= 0x80) return 0;
+    return 1;
+}
+
+typedef struct mc_pack_entry {
+    const mc_file *file;
+    char *src;
+} mc_pack_entry;
+
+typedef struct mc_pack_spec {
+    size_t start, count;
+    size_t zip_bytes;
+    unsigned long long payload_bytes;
+    unsigned long long done_bytes;
+} mc_pack_spec;
+
+/* Build one stored ZIP pack (`unit.json` + `entries[0..count-1]`) directly in memory while computing CRC-32 and
+ * whole-ZIP SHA-256 in-stream (zero temp files, zero FlushFileBuffers, zero disk re-read). */
+static unsigned char *mc_build_pack_zip(const char *manifest, size_t mlen, const mc_pack_entry *entries, size_t count,
+                                        size_t *out_len, char out_sha[MODNET_HASH_HEX + 1], char **why)
+{
+    size_t total = 22, cd_size = 0, off = 0, cd_off, i;
+    unsigned char *buf = NULL;
+    uint32_t *crcs = NULL, *offs = NULL;
+    unsigned *flags = NULL;
+    sh_sha256 sha;
+
+    *out_len = 0;
+    total += (30 + 9 + mlen) + (46 + 9);
+    cd_size += (46 + 9);
+    for (i = 0; i < count; i++) {
+        size_t nl = strlen(entries[i].file->path), sz = (size_t)entries[i].file->size;
+        if (!nl || nl > 65535 || entries[i].file->size >= 0xFFFFFFFFull) {
+            if (why && !*why) *why = sh_text("the upload could not be written");
+            return NULL;
+        }
+        total += (30 + nl + sz) + (46 + nl);
+        cd_size += (46 + nl);
+    }
+    buf = (unsigned char *)malloc(total);
+    crcs = (uint32_t *)malloc((count + 1) * sizeof *crcs);
+    offs = (uint32_t *)malloc((count + 1) * sizeof *offs);
+    flags = (unsigned *)malloc((count + 1) * sizeof *flags);
+    if (!buf || !crcs || !offs || !flags) {
+        free(buf); free(crcs); free(offs); free(flags);
+        if (why && !*why) *why = sh_text("out of memory");
+        return NULL;
+    }
+    sh_sha256_init(&sha);
+
+    /* Entry 0: unit.json */
+    offs[0] = 0;
+    flags[0] = 0;
+    crcs[0] = mc_crc32((const unsigned char *)manifest, mlen);
+    mc_zput32(buf + off, 0x04034b50u);
+    mc_zput16(buf + off + 4, 20);
+    mc_zput16(buf + off + 6, 0);
+    mc_zput16(buf + off + 8, 0);
+    mc_zput16(buf + off + 10, 0x0000u);
+    mc_zput16(buf + off + 12, 0x0021u);
+    mc_zput32(buf + off + 14, crcs[0]);
+    mc_zput32(buf + off + 18, (uint32_t)mlen);
+    mc_zput32(buf + off + 22, (uint32_t)mlen);
+    mc_zput16(buf + off + 26, 9);
+    mc_zput16(buf + off + 28, 0);
+    memcpy(buf + off + 30, "unit.json", 9);
+    memcpy(buf + off + 39, manifest, mlen);
+    sh_sha256_update(&sha, buf + off, 39 + mlen);
+    off += 39 + mlen;
+
+    /* Entries 1..count: read directly from disk into their slice in `buf`. */
+    for (i = 0; i < count; i++) {
+        const mc_file *f = entries[i].file;
+        size_t nl = strlen(f->path), sz = (size_t)f->size, got = 0, hdr_off = off, data_off = off + 30 + nl;
+        wchar_t *ws = sh_mb_wpath(entries[i].src);
+        HANDLE h = ws ? CreateFileW(ws, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                    OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL) : INVALID_HANDLE_VALUE;
+        free(ws);
+        if (h == INVALID_HANDLE_VALUE) {
+            free(buf); free(crcs); free(offs); free(flags);
+            if (why && !*why) *why = sh_textf("%s could not be read", f->path);
+            return NULL;
+        }
+        while (got < sz) {
+            DWORD want = (DWORD)((sz - got) > (1u << 22) ? (1u << 22) : (sz - got)), rd = 0;
+            if (!ReadFile(h, buf + data_off + got, want, &rd, NULL) || rd == 0) break;
+            got += rd;
+        }
+        if (got == sz) {
+            BYTE extra;
+            DWORD rd = 0;
+            if (ReadFile(h, &extra, 1, &rd, NULL) && rd > 0) got++;
+        }
+        CloseHandle(h);
+        if (got != sz) {
+            free(buf); free(crcs); free(offs); free(flags);
+            if (why && !*why) *why = sh_textf("%s could not be read", f->path);
+            return NULL;
+        }
+        offs[i + 1] = (uint32_t)hdr_off;
+        flags[i + 1] = mc_zascii(f->path) ? 0u : 0x0800u;
+        crcs[i + 1] = mc_crc32(buf + data_off, sz);
+        mc_zput32(buf + hdr_off, 0x04034b50u);
+        mc_zput16(buf + hdr_off + 4, 20);
+        mc_zput16(buf + hdr_off + 6, flags[i + 1]);
+        mc_zput16(buf + hdr_off + 8, 0);
+        mc_zput16(buf + hdr_off + 10, 0x0000u);
+        mc_zput16(buf + hdr_off + 12, 0x0021u);
+        mc_zput32(buf + hdr_off + 14, crcs[i + 1]);
+        mc_zput32(buf + hdr_off + 18, (uint32_t)sz);
+        mc_zput32(buf + hdr_off + 22, (uint32_t)sz);
+        mc_zput16(buf + hdr_off + 26, (unsigned)nl);
+        mc_zput16(buf + hdr_off + 28, 0);
+        memcpy(buf + hdr_off + 30, f->path, nl);
+        sh_sha256_update(&sha, buf + hdr_off, 30 + nl + sz);
+        off = data_off + sz;
+    }
+
+    /* Central directory + EOCD */
+    cd_off = off;
+    for (i = 0; i <= count; i++) {
+        const char *name = i == 0 ? "unit.json" : entries[i - 1].file->path;
+        size_t nl = i == 0 ? 9 : strlen(name);
+        uint32_t sz = (uint32_t)(i == 0 ? mlen : (size_t)entries[i - 1].file->size);
+        mc_zput32(buf + off, 0x02014b50u);
+        mc_zput16(buf + off + 4, 20);
+        mc_zput16(buf + off + 6, 20);
+        mc_zput16(buf + off + 8, flags[i]);
+        mc_zput16(buf + off + 10, 0);
+        mc_zput16(buf + off + 12, 0x0000u);
+        mc_zput16(buf + off + 14, 0x0021u);
+        mc_zput32(buf + off + 16, crcs[i]);
+        mc_zput32(buf + off + 20, sz);
+        mc_zput32(buf + off + 24, sz);
+        mc_zput16(buf + off + 28, (unsigned)nl);
+        mc_zput16(buf + off + 30, 0);
+        mc_zput16(buf + off + 32, 0);
+        mc_zput16(buf + off + 34, 0);
+        mc_zput16(buf + off + 36, 0);
+        mc_zput32(buf + off + 38, 0);
+        mc_zput32(buf + off + 42, offs[i]);
+        memcpy(buf + off + 46, name, nl);
+        off += 46 + nl;
+    }
+    mc_zput32(buf + off, 0x06054b50u);
+    mc_zput16(buf + off + 4, 0);
+    mc_zput16(buf + off + 6, 0);
+    mc_zput16(buf + off + 8, (unsigned)(count + 1));
+    mc_zput16(buf + off + 10, (unsigned)(count + 1));
+    mc_zput32(buf + off + 12, (uint32_t)cd_size);
+    mc_zput32(buf + off + 16, (uint32_t)cd_off);
+    mc_zput16(buf + off + 20, 0);
+    off += 22;
+    sh_sha256_update(&sha, buf + cd_off, cd_size + 22);
+    sh_sha256_hex(&sha, out_sha, MODNET_HASH_HEX);
+    free(crcs);
+    free(offs);
+    free(flags);
+    *out_len = off;
+    return buf;
+}
+
+typedef struct mc_pub_progress {
+    const modnet_io *outer;
+    CRITICAL_SECTION lock;
+    unsigned long long total_bytes;
+    unsigned long long base_done;
+    unsigned long long cur_blob_done;
+    unsigned long long high_done;
+    mc_pack_spec *packs;
+    size_t npacks;
+} mc_pub_progress;
+
+static void mc_pub_emit_locked(mc_pub_progress *p)
+{
+    unsigned long long sum = p->base_done + p->cur_blob_done;
+    size_t i;
+    if (!p->outer || !p->outer->progress || !p->total_bytes) return;
+    for (i = 0; i < p->npacks; i++) sum += p->packs[i].done_bytes;
+    if (sum > p->total_bytes) sum = p->total_bytes;
+    if (sum < p->high_done) sum = p->high_done;
+    else p->high_done = sum;
+    p->outer->progress(p->outer->context, sum, p->total_bytes);
+}
+
+typedef struct mc_pack_pool {
+    const char *hash;
+    const char *manifest;
+    size_t mlen;
+    const mc_pack_entry *entries;
+    mc_pack_spec *packs;
+    size_t npacks;
+    const modnet_signer *signer;
+    const modnet_io *outer;
+    mc_pub_progress *prog;
+    volatile LONG next;
+    volatile LONG stop;
+    CRITICAL_SECTION lock;
+    int err_code;
+    char *err_why;
+    unsigned requests, archives;
+    unsigned long long bytes_sent;
+} mc_pack_pool;
+
+typedef struct mc_pack_slot {
+    mc_pack_pool *pool;
+    size_t idx;
+} mc_pack_slot;
+
+static void mc_pack_progress_fn(void *context, unsigned long long done, unsigned long long total)
+{
+    mc_pack_slot *s = (mc_pack_slot *)context;
+    mc_pack_pool *pool = s->pool;
+    mc_pub_progress *prog = pool->prog;
+    unsigned long long weight = pool->packs[s->idx].payload_bytes, scaled = 0;
+    if (!prog || !weight) return;
+    if (total > 0) {
+        if (done >= total) scaled = weight;
+        else if (done <= (~0ull / weight)) scaled = (done * weight) / total;
+        else scaled = (unsigned long long)((double)done * (double)weight / (double)total);
+    } else {
+        scaled = done < weight ? done : weight;
+    }
+    EnterCriticalSection(&prog->lock);
+    if (scaled > prog->packs[s->idx].done_bytes) {
+        prog->packs[s->idx].done_bytes = scaled;
+        mc_pub_emit_locked(prog);
+    }
+    LeaveCriticalSection(&prog->lock);
+}
+
+static void mc_blob_pub_progress_fn(void *context, unsigned long long done, unsigned long long total)
+{
+    mc_pub_progress *prog = (mc_pub_progress *)context;
+    (void)total;
+    EnterCriticalSection(&prog->lock);
+    if (done > prog->cur_blob_done) {
+        prog->cur_blob_done = done;
+        mc_pub_emit_locked(prog);
+    }
+    LeaveCriticalSection(&prog->lock);
+}
+
+static DWORD WINAPI mc_pack_worker(LPVOID context)
+{
+    mc_pack_pool *p = (mc_pack_pool *)context;
+    for (;;) {
+        LONG idx = InterlockedIncrement(&p->next) - 1;
+        mc_pack_spec *sp;
+        char zip_sha[MODNET_HASH_HEX + 1], *local_why = NULL;
+        size_t zlen = 0;
+        unsigned char *zbuf;
+        mc_pack_slot slot;
+        modnet_io pio;
+        modnet_result pr;
+        int now = 0, code;
+        if (idx < 0 || (size_t)idx >= p->npacks || InterlockedCompareExchange(&p->stop, 0, 0)) break;
+        sp = &p->packs[idx];
+        zbuf = mc_build_pack_zip(p->manifest, p->mlen, p->entries + sp->start, sp->count, &zlen, zip_sha, &local_why);
+        if (!zbuf) {
+            EnterCriticalSection(&p->lock);
+            if (p->err_code == MODNET_OK) {
+                p->err_code = MODNET_E_ARG;
+                p->err_why = local_why;
+                local_why = NULL;
+            }
+            InterlockedExchange(&p->stop, 1);
+            LeaveCriticalSection(&p->lock);
+            free(local_why);
+            break;
+        }
+        free(local_why);
+        slot.pool = p;
+        slot.idx = (size_t)idx;
+        memset(&pio, 0, sizeof pio);
+        if (p->outer) pio.cancel = p->outer->cancel;
+        pio.progress = mc_pack_progress_fn;
+        pio.context = &slot;
+        memset(&pr, 0, sizeof pr);
+        code = modnet_put_unit_archive_bytes(p->hash, zbuf, zlen, zip_sha, p->signer, &now, &pio, &pr);
+        free(zbuf);
+        EnterCriticalSection(&p->lock);
+        p->requests += pr.requests;
+        p->bytes_sent += pr.sent;
+        if (code == MODNET_OK) {
+            p->archives++;
+        } else {
+            if (p->err_code == MODNET_OK) {
+                p->err_code = code;
+                p->err_why = sh_text(pr.message ? pr.message : modnet_code_text(code));
+            }
+            InterlockedExchange(&p->stop, 1);
+        }
+        LeaveCriticalSection(&p->lock);
+        if (code == MODNET_OK && p->prog) {
+            EnterCriticalSection(&p->prog->lock);
+            if (sp->payload_bytes > p->prog->packs[idx].done_bytes) {
+                p->prog->packs[idx].done_bytes = sp->payload_bytes;
+                mc_pub_emit_locked(p->prog);
+            }
+            LeaveCriticalSection(&p->prog->lock);
+        }
+    }
+    return 0;
+}
+
+int sh_cache_publish_unit_known(const char *hash, const char (*known_missing)[MODNET_HASH_HEX + 1], size_t nknown,
+                                int begun, const modnet_signer *signer, const modnet_io *io,
+                                sh_cache_upload_stats *stats, char **why)
 {
     mc_unit u;
-    char (*missing)[MODNET_HASH_HEX + 1] = NULL;
+    char (*owned_missing)[MODNET_HASH_HEX + 1] = NULL;
+    const char (*active_missing)[MODNET_HASH_HEX + 1] = NULL;
     size_t nmissing = 0, i, f;
-    int held = 0, code;
+    size_t *file_slots = NULL, file_cap = 0;
+    mc_sha_set seen_req = {0};
+    mc_pack_entry *pack_entries = NULL, *big_entries = NULL;
+    size_t npack_entries = 0, nbig_entries = 0;
+    mc_pack_spec *packs = NULL;
+    size_t npacks = 0;
+    unsigned long long total_payload_bytes = 0;
+    int held = 0, code = MODNET_OK;
     modnet_result r;
     sh_cache_upload_stats st;
-    char *dir = mc_path("partial");
+
     memset(&st, 0, sizeof st);
+    memset(&r, 0, sizeof r);
     if (why) *why = NULL;
     sh_cache_hold_unit(hash);
     mc_unit_load(&u, hash);
     if (u.state == -1 || u.state == -2) {
         sh_cache_release_unit(hash);
         mc_unit_free(&u);
-        free(dir);
         if (why) *why = sh_text("the unit's manifest is not here");
         return MODNET_E_ARG;
     }
-    code = modnet_begin_unit(hash, u.bytes, u.len, signer, &held, &missing, &nmissing, io, &r);
-    st.requests += r.requests;
-    if (code != MODNET_OK) goto done;
-    if (held) { st.held = 1; goto done; }
-    /* The blobs the store lacks: those larger than one request in parts, the rest in archives of at most one request,
-     * each with unit.json. Every file is read from here (the cache, or a local mod's file of that SHA-256). */
-    {
-        sh_zip_writer w;
-        char *zpath = NULL;
+    if (!begun) {
+        code = modnet_begin_unit(hash, u.bytes, u.len, signer, &held, &owned_missing, &nmissing, io, &r);
+        st.requests += r.requests;
+        if (code != MODNET_OK) goto done;
+        if (held) { st.held = 1; goto done; }
+        active_missing = (const char (*)[MODNET_HASH_HEX + 1])owned_missing;
+    } else {
+        active_missing = known_missing;
+        nmissing = nknown;
+    }
+
+    if (nmissing > 0) {
         unsigned long long base = 30ull + 9ull + (unsigned long long)u.len + 46ull + 9ull + 256ull;
-        unsigned long long in_zip = 0;
-        int open = 0;
-        memset(&w, 0, sizeof w);
-        w.h = INVALID_HANDLE_VALUE;
-        for (i = 0; i <= nmissing && code == MODNET_OK; i++) {
+        /* O(1) sha -> file_index+1 hash map over u.files (first occurrence wins). */
+        file_cap = 64;
+        while (file_cap < u.nfiles * 2 + 16) file_cap *= 2;
+        file_slots = (size_t *)calloc(file_cap, sizeof *file_slots);
+        pack_entries = (mc_pack_entry *)calloc(nmissing, sizeof *pack_entries);
+        big_entries = (mc_pack_entry *)calloc(nmissing, sizeof *big_entries);
+        if (!file_slots || !pack_entries || !big_entries) { code = MODNET_E_NOMEM; goto done; }
+        for (f = 0; f < u.nfiles; f++) {
+            size_t mask = file_cap - 1, idx = mc_sha_hash(u.files[f].sha) & mask;
+            while (file_slots[idx]) {
+                if (!memcmp(u.files[file_slots[idx] - 1].sha, u.files[f].sha, SH_MB_HASH_HEX)) break;
+                idx = (idx + 1) & mask;
+            }
+            if (!file_slots[idx]) file_slots[idx] = f + 1;
+        }
+        for (i = 0; i < nmissing; i++) {
             const mc_file *file = NULL;
             char *src = NULL;
-            unsigned long long entry = 0;
-            int flush = i == nmissing;
-            if (!flush) {
-                for (f = 0; f < u.nfiles && !file; f++) if (!strcmp(u.files[f].sha, missing[i])) file = &u.files[f];
-                if (!file || !(src = mc_source_of(file->sha, file->size))) {
-                    code = MODNET_E_ARG;
-                    if (why) *why = sh_textf("%s is not on this computer", file ? file->path : "a file of the unit");
-                    free(src);
-                    break;
+            unsigned long long entry;
+            int added = mc_sha_set_add(&seen_req, active_missing[i]);
+            if (added < 0) { code = MODNET_E_NOMEM; goto done; }
+            if (!added) continue;
+            {
+                size_t mask = file_cap - 1, idx = mc_sha_hash(active_missing[i]) & mask;
+                while (file_slots[idx]) {
+                    if (!memcmp(u.files[file_slots[idx] - 1].sha, active_missing[i], SH_MB_HASH_HEX)) {
+                        file = &u.files[file_slots[idx] - 1];
+                        break;
+                    }
+                    idx = (idx + 1) & mask;
                 }
-                entry = file->size + 76ull + 2ull * (unsigned long long)(file->path ? strlen(file->path) : 0) + 64ull;
-                if (base + entry > MODNET_ONE_REQUEST_MAX) {
-                    code = modnet_put_blob(file->sha, src, file->size, signer, io, &r);
-                    st.requests += r.requests;
-                    st.bytes_sent += r.sent;
-                    st.parts += r.parts;
-                    free(src);
-                    continue;
-                }
-                flush = open && (in_zip + entry > MODNET_ONE_REQUEST_MAX);
             }
-            if (flush && open) {
-                unsigned long long size = w.off;
-                int ok = sh_zip_writer_finish(&w), now = 0;
-                if (w.h != INVALID_HANDLE_VALUE) { size = w.off; FlushFileBuffers(w.h); CloseHandle(w.h); w.h = INVALID_HANDLE_VALUE; }
-                sh_zip_writer_free(&w);
-                open = 0;
-                if (!ok) { code = MODNET_E_ARG; if (why) *why = sh_text("the upload could not be written"); free(src); break; }
-                code = modnet_put_unit_archive(hash, zpath, size, signer, &now, io, &r);
+            if (!file || !(src = mc_source_of(file->sha, file->size))) {
+                code = MODNET_E_ARG;
+                if (why) *why = sh_textf("%s is not on this computer", file ? file->path : "a file of the unit");
+                free(src);
+                goto done;
+            }
+            total_payload_bytes += file->size;
+            entry = file->size + 76ull + 2ull * (unsigned long long)(file->path ? strlen(file->path) : 0) + 64ull;
+            if (base + entry > MODNET_ONE_REQUEST_MAX) {
+                big_entries[nbig_entries].file = file;
+                big_entries[nbig_entries].src = src;
+                nbig_entries++;
+            } else {
+                pack_entries[npack_entries].file = file;
+                pack_entries[npack_entries].src = src;
+                npack_entries++;
+            }
+        }
+
+        /* Partition pack_entries into ~28 MiB packs (up to MODNET_ONE_REQUEST_MAX for single >28 MiB files). */
+        if (npack_entries) {
+            unsigned long long in_zip = 0;
+            size_t cur_start = 0, cur_count = 0;
+            unsigned long long cur_payload = 0;
+            packs = (mc_pack_spec *)calloc(npack_entries, sizeof *packs);
+            if (!packs) { code = MODNET_E_NOMEM; goto done; }
+            for (i = 0; i < npack_entries; i++) {
+                const mc_file *file = pack_entries[i].file;
+                unsigned long long entry = file->size + 76ull + 2ull * (unsigned long long)strlen(file->path) + 64ull;
+                unsigned long long limit = cur_count > 0 && in_zip + entry > MC_PACK_TARGET_BYTES ? MC_PACK_TARGET_BYTES
+                                                                                                  : MODNET_ONE_REQUEST_MAX;
+                if (cur_count > 0 && in_zip + entry > limit) {
+                    packs[npacks].start = cur_start;
+                    packs[npacks].count = cur_count;
+                    packs[npacks].zip_bytes = (size_t)in_zip;
+                    packs[npacks].payload_bytes = cur_payload;
+                    npacks++;
+                    cur_start = i;
+                    cur_count = 0;
+                    cur_payload = 0;
+                    in_zip = 0;
+                }
+                if (cur_count == 0) in_zip = base;
+                in_zip += entry;
+                cur_payload += file->size;
+                cur_count++;
+            }
+            if (cur_count > 0) {
+                packs[npacks].start = cur_start;
+                packs[npacks].count = cur_count;
+                packs[npacks].zip_bytes = (size_t)in_zip;
+                packs[npacks].payload_bytes = cur_payload;
+                npacks++;
+            }
+        }
+
+        {
+            mc_pub_progress prog;
+            memset(&prog, 0, sizeof prog);
+            prog.outer = io;
+            prog.total_bytes = total_payload_bytes;
+            prog.packs = packs;
+            prog.npacks = npacks;
+            InitializeCriticalSection(&prog.lock);
+
+            /* Large (>95 MiB) blobs upload via 4-thread parallel multipart modnet_put_blob. */
+            for (i = 0; i < nbig_entries && code == MODNET_OK; i++) {
+                modnet_io bio;
+                memset(&bio, 0, sizeof bio);
+                if (io) bio.cancel = io->cancel;
+                bio.progress = mc_blob_pub_progress_fn;
+                bio.context = &prog;
+                EnterCriticalSection(&prog.lock);
+                prog.cur_blob_done = 0;
+                LeaveCriticalSection(&prog.lock);
+                code = modnet_put_blob(big_entries[i].file->sha, big_entries[i].src, big_entries[i].file->size,
+                                       signer, &bio, &r);
                 st.requests += r.requests;
                 st.bytes_sent += r.sent;
-                st.archives++;
-                mc_delete(zpath);
-                free(zpath);
-                zpath = NULL;
-                in_zip = 0;
-                if (code != MODNET_OK) { free(src); break; }
-            }
-            if (i == nmissing) { free(src); break; }
-            if (!open) {
-                wchar_t *wz;
-                zpath = sh_textf("%s\\%s.upload-%lu.zip", dir ? dir : ".", hash, GetCurrentThreadId());
-                wz = zpath && dir && mc_mkdirs(dir) ? sh_mb_wpath(zpath) : NULL;
-                if (!wz || !sh_zip_writer_open(&w, wz) || !sh_zip_writer_add(&w, "unit.json", u.bytes, u.len)) {
-                    free(wz);
-                    code = MODNET_E_ARG;
-                    if (why) *why = sh_text("the upload could not be written");
-                    free(src);
-                    break;
+                st.parts += r.parts;
+                if (code == MODNET_OK) {
+                    EnterCriticalSection(&prog.lock);
+                    prog.base_done += big_entries[i].file->size;
+                    prog.cur_blob_done = 0;
+                    mc_pub_emit_locked(&prog);
+                    LeaveCriticalSection(&prog.lock);
                 }
-                free(wz);
-                in_zip = base;
-                open = 1;
             }
-            {
-                size_t len = 0;
-                unsigned char *bytes = mc_read_all(src, file->size, &len);
-                if (!bytes || len != file->size || !sh_zip_writer_add(&w, file->path, bytes, len)) {
-                    code = MODNET_E_ARG;
-                    if (why) *why = sh_textf("%s could not be read", file->path);
+
+            /* Upload stored ZIP packs across up to 4 parallel pack worker threads. */
+            if (code == MODNET_OK && npacks > 0) {
+                mc_pack_pool pool;
+                HANDLE threads[MC_PACK_THREADS];
+                DWORD started = 0, t;
+                memset(&pool, 0, sizeof pool);
+                pool.hash = hash;
+                pool.manifest = u.bytes;
+                pool.mlen = u.len;
+                pool.entries = pack_entries;
+                pool.packs = packs;
+                pool.npacks = npacks;
+                pool.signer = signer;
+                pool.outer = io;
+                pool.prog = &prog;
+                InitializeCriticalSection(&pool.lock);
+                for (t = 0; t < MC_PACK_THREADS && t < npacks; t++) {
+                    threads[started] = CreateThread(NULL, 0, mc_pack_worker, &pool, 0, NULL);
+                    if (threads[started]) started++;
                 }
-                in_zip += entry;
-                free(bytes);
+                if (!started) (void)mc_pack_worker(&pool);
+                else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+                for (t = 0; t < started; t++) CloseHandle(threads[t]);
+                DeleteCriticalSection(&pool.lock);
+                st.requests += pool.requests;
+                st.bytes_sent += pool.bytes_sent;
+                st.archives += pool.archives;
+                if (pool.err_code != MODNET_OK) {
+                    code = pool.err_code;
+                    if (why && !*why && pool.err_why) { *why = pool.err_why; pool.err_why = NULL; }
+                }
+                free(pool.err_why);
             }
-            free(src);
+            DeleteCriticalSection(&prog.lock);
         }
-        if (open) { sh_zip_writer_free(&w); if (zpath) mc_delete(zpath); }
-        free(zpath);
     }
+
     if (code == MODNET_OK) {
         code = modnet_complete_unit(hash, signer, io, &r);
         st.requests += r.requests;
-        if (code == MODNET_OK) st.held = 1;
+        if (code == MODNET_OK) {
+            st.held = 1;
+        } else if (begun && (code == MODNET_E_NOT_FOUND || code == MODNET_E_CONFLICT)) {
+            /* Self-heal if the pre-begun pending record expired or a shared blob still needed re-upload. */
+            mc_sha_set_free(&seen_req);
+            free(file_slots);
+            for (i = 0; pack_entries && i < npack_entries; i++) free(pack_entries[i].src);
+            for (i = 0; big_entries && i < nbig_entries; i++) free(big_entries[i].src);
+            free(pack_entries);
+            free(big_entries);
+            free(packs);
+            free(owned_missing);
+            mc_unit_free(&u);
+            sh_cache_release_unit(hash);
+            return sh_cache_publish_unit_known(hash, NULL, 0, 0, signer, io, stats, why);
+        }
     }
 done:
     sh_cache_release_unit(hash);
     if (code != MODNET_OK && why && !*why) *why = sh_text(r.message ? r.message : modnet_code_text(code));
     if (stats) *stats = st;
-    free(missing);
+    mc_sha_set_free(&seen_req);
+    free(file_slots);
+    for (i = 0; pack_entries && i < npack_entries; i++) free(pack_entries[i].src);
+    for (i = 0; big_entries && i < nbig_entries; i++) free(big_entries[i].src);
+    free(pack_entries);
+    free(big_entries);
+    free(packs);
+    free(owned_missing);
     mc_unit_free(&u);
-    free(dir);
     return code;
+}
+
+int sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const modnet_io *io, sh_cache_upload_stats *stats,
+                          char **why)
+{
+    return sh_cache_publish_unit_known(hash, NULL, 0, 0, signer, io, stats, why);
 }

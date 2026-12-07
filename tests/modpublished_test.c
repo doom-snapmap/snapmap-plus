@@ -91,6 +91,8 @@ typedef struct fake {
     int served_scripts_calls;
     int prog_set;                    /* the fetch reports prog_done of prog_total bytes (else 1 of 2) */
     unsigned long long prog_done, prog_total;
+    int prog_seq_n;                  /* optional multi-sample sequence fed to progress() */
+    unsigned long long prog_seq_done[8], prog_seq_total[8];
     int progress_sent;               /* the worker reported its first progress */
     int progress_shows, progress_hides;   /* the progress line: text set, taken down */
     int progress_up;
@@ -286,7 +288,10 @@ static int f_fetch_for(void *c, const sh_modmanifest_row *row, sh_modpub_progres
     F.fetch_calls++;
     strcpy_s(F.fetch_salt, sizeof F.fetch_salt, row->salt);
     if (progress) {
-        if (F.prog_set) progress(NULL, F.prog_done, F.prog_total);
+        if (F.prog_seq_n > 0) {
+            for (int k = 0; k < F.prog_seq_n && k < 8; k++)
+                progress(NULL, F.prog_seq_done[k], F.prog_seq_total[k]);
+        } else if (F.prog_set) progress(NULL, F.prog_done, F.prog_total);
         else progress(NULL, 1, 2);
     }
     F.progress_sent = 1;
@@ -1572,6 +1577,8 @@ static void coop_lobby_joiner_downloads_in_the_lobby(void)
     F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
     join_pinned();
     tick(1);
+    wait_progress_sent();
+    tick(1);
     /* The joiner stays in the lobby, says nothing, and the host hears it is downloading. */
     CHECK(g_leaves == 0 && !sh_modpub_test_notice()[0]);
     CHECK(sent_code(SH_MODLOBBY_CODE_PROGRESS));
@@ -2253,6 +2260,94 @@ static void regression_lobby_rejoin_busy_and_shared_standin(void)
     }
 }
 
+static void progress_monotonic_and_remaining_bytes(void)
+{
+    printf("-- audit #129: monotonic progress clamping and accurate remaining-bytes start_held notice\n");
+    /* 1. Regressing progress callbacks never reduce reported done/total or lobby progress codes. */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    F.prog_seq_n = 4;
+    F.prog_seq_done[0] = 80ull << 20; F.prog_seq_total[0] = 100ull << 20;
+    F.prog_seq_done[1] = 30ull << 20; F.prog_seq_total[1] = 100ull << 20;   /* regressed done */
+    F.prog_seq_done[2] = 20ull << 20; F.prog_seq_total[2] = 50ull << 20;    /* regressed total */
+    F.prog_seq_done[3] = 150ull << 20; F.prog_seq_total[3] = 100ull << 20;  /* done > total: clamped */
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick(1);
+    wait_progress_sent();
+    tick(1);
+    CHECK(!strcmp(F.last_progress, "Eternal Demons: 100 of 100 MB."));
+    /* Verify every progress code emitted to the host is non-decreasing. */
+    {
+        unsigned prev = 0;
+        for (int k = 0; k < g_lobby.count; k++) {
+            unsigned c = g_lobby.codes[k];
+            if (c >= SH_MODLOBBY_CODE_PROGRESS && c <= SH_MODLOBBY_CODE_PROGRESS + 100) {
+                CHECK(c >= prev);
+                prev = c;
+            }
+        }
+        CHECK(prev == SH_MODLOBBY_CODE_PROGRESS + 100);
+    }
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* 2. start_held notice reports actual remaining bytes (total - done) instead of inflated static row->size. */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    F.prog_set = 1;
+    F.prog_done = 2ull << 20;
+    F.prog_total = 10ull << 20;   /* 8 MB remaining vs PINNED_MAP's static size */
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick(1);
+    wait_progress_sent();
+    CHECK(sh_modpub_joiner_start_held() == 1);
+    tick(1);
+    CHECK(g_leaves == 1 && sh_modpublished_holding());
+    CHECK(strstr(F.last_ask, "It keeps downloading (8 MB)") != NULL ||
+          strstr(sh_modpub_test_notice(), "It keeps downloading (8 MB)") != NULL);
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+
+    /* 3. Tier 0B / Tier 1 0-byte silent prepare (< 400 ms grace window): 0 progress widget flash and 0 CODE_PROGRESS. */
+    reset();
+    use_lobby();
+    F.prog_set = 1;
+    F.prog_done = 0;
+    F.prog_total = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick_until_idle();
+    CHECK(F.fetch_calls == 1 && F.resumes == 1 && F.progress_shows == 0);
+    CHECK(g_lobby.count == 1 && g_lobby.codes[0] == SH_MODLOBBY_CODE_HOLDS);
+
+    /* 4. Slow manifest check (> 400 ms with 0 bytes so far): shows ": preparing..." instead of ": 0 MB.". */
+    reset();
+    use_lobby();
+    F.fetch_gate = CreateEventA(NULL, TRUE, FALSE, NULL);
+    F.prog_set = 1;
+    F.prog_done = 0;
+    F.prog_total = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick(1);
+    wait_progress_sent();
+    tick(1);
+    CHECK(F.progress_shows == 0 && g_lobby.count == 0);   /* suppressed inside 400 ms grace window */
+    Sleep(450);
+    tick(1);
+    CHECK(F.progress_shows == 1 && !strcmp(F.last_progress, "Eternal Demons: preparing..."));
+    CHECK(sent_code(SH_MODLOBBY_CODE_PROGRESS));
+    SetEvent(F.fetch_gate);
+    tick_until_idle();
+    CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
+}
+
 int main(void)
 {
     classification();
@@ -2293,6 +2388,7 @@ int main(void)
     coop_lobby_map_is_modded();
     units_download_without_a_question();
     regression_lobby_rejoin_busy_and_shared_standin();
+    progress_monotonic_and_remaining_bytes();
     reset();
     sh_modpub_test_set_ops(NULL);
     printf("modpublished_test: %d checks, %d failed\n", g_checks, g_failed);

@@ -622,51 +622,228 @@ static int mc_wait(const modnet_result *r, int code, unsigned attempt, const mod
 
 void modclaim_plan_free(modclaim_plan *plan)
 {
+    size_t i;
     if (!plan) return;
+    if (plan->unit_missing) {
+        for (i = 0; i < plan->n; i++) free(plan->unit_missing[i]);
+        free(plan->unit_missing);
+    }
+    free(plan->unit_nmissing);
+    free(plan->unit_begun);
     free(plan->units);
     free(plan->state);
     free(plan->bytes);
     memset(plan, 0, sizeof *plan);
 }
 
-/* The bytes of a unit's files whose SHA-256 is among `missing`. */
-static unsigned long long mc_missing_bytes(const char *manifest, size_t len, const char (*missing)[MODNET_HASH_HEX + 1],
-                                           size_t nmissing)
+#define MC_CLAIM_PAR_THREADS 6
+
+typedef struct mc_claim_sha_set {
+    char (*slots)[MODNET_HASH_HEX + 1];
+    size_t cap;
+    size_t n;
+} mc_claim_sha_set;
+
+static size_t mc_claim_sha_hash(const char *sha)
+{
+    size_t h = 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        char c = sha[i];
+        unsigned v = (c >= '0' && c <= '9') ? (unsigned)(c - '0') : (unsigned)(c - 'a' + 10);
+        h = (h << 4) | v;
+    }
+    return h;
+}
+
+static void mc_claim_sha_set_free(mc_claim_sha_set *s)
+{
+    free(s->slots);
+    memset(s, 0, sizeof *s);
+}
+
+/* Insert `sha` into `s`: 1 newly added, 0 already present, -1 OOM. */
+static int mc_claim_sha_set_add(mc_claim_sha_set *s, const char *sha)
+{
+    size_t mask, idx;
+    if (!s->cap || (s->n + 1) * 10 >= s->cap * 7) {
+        size_t ncap = s->cap ? s->cap * 2 : 256, i;
+        char (*nslots)[MODNET_HASH_HEX + 1] = (char (*)[MODNET_HASH_HEX + 1])calloc(ncap, sizeof *nslots);
+        if (!nslots) return -1;
+        mask = ncap - 1;
+        for (i = 0; i < s->cap; i++) {
+            if (!s->slots[i][0]) continue;
+            idx = mc_claim_sha_hash(s->slots[i]) & mask;
+            while (nslots[idx][0]) idx = (idx + 1) & mask;
+            memcpy(nslots[idx], s->slots[i], MODNET_HASH_HEX + 1);
+        }
+        free(s->slots);
+        s->slots = nslots;
+        s->cap = ncap;
+    }
+    mask = s->cap - 1;
+    idx = mc_claim_sha_hash(sha) & mask;
+    while (s->slots[idx][0]) {
+        if (!memcmp(s->slots[idx], sha, MODNET_HASH_HEX)) return 0;
+        idx = (idx + 1) & mask;
+    }
+    memcpy(s->slots[idx], sha, MODNET_HASH_HEX + 1);
+    s->n++;
+    return 1;
+}
+
+typedef struct mc_file_size_slot {
+    char sha[MODNET_HASH_HEX + 1];
+    unsigned long long size;
+    int used;
+} mc_file_size_slot;
+
+/* Build an O(1) sha -> size lookup over one unit manifest's files[] array (first entry wins). */
+static mc_file_size_slot *mc_manifest_size_map(const char *manifest, size_t len, size_t *out_cap)
 {
     mpj *m = mpj_parse(manifest, len);
     const mpj *files = m ? mpj_get(m, "files") : NULL;
-    unsigned long long total = 0;
+    mc_file_size_slot *slots = NULL;
+    size_t cap = 16, mask;
     int i;
-    for (i = 0; files && files->type == MPJ_ARR && i < files->n; i++) {
-        const mpj *sha = mpj_get(files->items[i], "sha256"), *size = mpj_get(files->items[i], "size");
-        size_t k;
-        for (k = 0; sha && sha->type == MPJ_STR && k < nmissing; k++)
-            if (!strcmp(sha->text, missing[k])) { total += (unsigned long long)mpj_int(size); break; }
+    *out_cap = 0;
+    if (!files || files->type != MPJ_ARR || files->n <= 0) { mpj_free(m); return NULL; }
+    while (cap < (size_t)files->n * 2 + 8) cap *= 2;
+    slots = (mc_file_size_slot *)calloc(cap, sizeof *slots);
+    if (!slots) { mpj_free(m); return NULL; }
+    mask = cap - 1;
+    for (i = 0; i < files->n; i++) {
+        const mpj *sha = mpj_get(files->items[i], "sha256"), *sz = mpj_get(files->items[i], "size");
+        size_t idx;
+        if (!sha || sha->type != MPJ_STR || !modnet_valid_hash(sha->text) || !sz || !mpj_is_num(sz)) continue;
+        idx = mc_claim_sha_hash(sha->text) & mask;
+        while (slots[idx].used) {
+            if (!memcmp(slots[idx].sha, sha->text, MODNET_HASH_HEX)) break;
+            idx = (idx + 1) & mask;
+        }
+        if (!slots[idx].used) {
+            memcpy(slots[idx].sha, sha->text, MODNET_HASH_HEX + 1);
+            slots[idx].size = (unsigned long long)mpj_int(sz);
+            slots[idx].used = 1;
+        }
     }
     mpj_free(m);
-    return total;
+    *out_cap = cap;
+    return slots;
+}
+
+static unsigned long long mc_size_map_lookup(const mc_file_size_slot *slots, size_t cap, const char *sha)
+{
+    size_t mask, idx;
+    if (!slots || !cap) return 0;
+    mask = cap - 1;
+    idx = mc_claim_sha_hash(sha) & mask;
+    while (slots[idx].used) {
+        if (!memcmp(slots[idx].sha, sha, MODNET_HASH_HEX)) return slots[idx].size;
+        idx = (idx + 1) & mask;
+    }
+    return 0;
+}
+
+typedef struct mc_begin_pool {
+    const modnet_begin_item *items;
+    modnet_begin_unit_out *outs;
+    size_t n;
+    const modnet_signer *signer;
+    const modnet_io *io;
+    volatile LONG next;
+    volatile LONG stop;
+    CRITICAL_SECTION lock;
+    int err_code;
+    char *err_msg;
+} mc_begin_pool;
+
+static DWORD WINAPI mc_begin_worker(LPVOID context)
+{
+    mc_begin_pool *p = (mc_begin_pool *)context;
+    for (;;) {
+        LONG j = InterlockedIncrement(&p->next) - 1;
+        int held = 0, code;
+        char (*need)[MODNET_HASH_HEX + 1] = NULL;
+        size_t nneed = 0;
+        unsigned attempt = 0;
+        modnet_result pr;
+        if (j < 0 || (size_t)j >= p->n || InterlockedCompareExchange(&p->stop, 0, 0)) break;
+        do {
+            memset(&pr, 0, sizeof pr);
+            code = modnet_begin_unit(p->items[j].hash, p->items[j].manifest, p->items[j].len, p->signer, &held,
+                                     &need, &nneed, p->io, &pr);
+        } while (code != MODNET_OK && mc_wait(&pr, code, attempt++, p->io));
+        if (code == MODNET_E_BLOCKED) {
+            p->outs[j].removed = 1;
+            if (pr.message && pr.message[0]) p->outs[j].why = sh_text(pr.message);
+            free(need);
+            continue;
+        }
+        if (code != MODNET_OK) {
+            free(need);
+            EnterCriticalSection(&p->lock);
+            if (p->err_code == MODNET_OK) {
+                p->err_code = code;
+                p->err_msg = sh_text(pr.message ? pr.message : modnet_code_text(code));
+            }
+            InterlockedExchange(&p->stop, 1);
+            LeaveCriticalSection(&p->lock);
+            break;
+        }
+        p->outs[j].held = held;
+        p->outs[j].missing = need;
+        p->outs[j].nmissing = nneed;
+    }
+    return 0;
 }
 
 int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan, const modnet_io *io, char **why)
 {
     modnet_result r;
     modnet_signer signer;
-    int code, *states;
-    size_t i;
+    int code = MODNET_OK, *states = NULL;
+    size_t i, j, nbegin = 0, *begin_idx = NULL;
+    char **manifests = NULL;
+    modnet_begin_item *begin_items = NULL;
+    modnet_begin_unit_out *begin_outs = NULL;
+    mc_claim_sha_set seen_blobs = {0};
     unsigned attempt = 0;
+
     memset(plan, 0, sizeof *plan);
     if (!n) return MODNET_OK;
     plan->units = calloc(n, sizeof *plan->units);
     plan->state = (int *)calloc(n, sizeof *plan->state);
     plan->bytes = (unsigned long long *)calloc(n, sizeof *plan->bytes);
+    plan->unit_missing = (char (**)[MODNET_HASH_HEX + 1])calloc(n, sizeof *plan->unit_missing);
+    plan->unit_nmissing = (size_t *)calloc(n, sizeof *plan->unit_nmissing);
+    plan->unit_begun = (int *)calloc(n, sizeof *plan->unit_begun);
     states = (int *)calloc(n, sizeof *states);
-    if (!plan->units || !plan->state || !plan->bytes || !states) { free(states); modclaim_plan_free(plan); return MODNET_E_NOMEM; }
+    if (!plan->units || !plan->state || !plan->bytes || !plan->unit_missing || !plan->unit_nmissing ||
+        !plan->unit_begun || !states) {
+        free(states);
+        modclaim_plan_free(plan);
+        return MODNET_E_NOMEM;
+    }
     plan->n = n;
     for (i = 0; i < n; i++) strcpy_s(plan->units[i], MODNET_HASH_HEX + 1, units[i]);
     if (!modclaim_signer(&signer, NULL, why)) { free(states); modclaim_plan_free(plan); return MODNET_E_KEY; }
     do code = modnet_unit_status(units, n, states, io, &r);
     while (code != MODNET_OK && mc_wait(&r, code, attempt++, io));
-    if (code != MODNET_OK) { mc_why(why, "%s", r.message ? r.message : modnet_code_text(code)); free(states); modclaim_plan_free(plan); return code; }
+    if (code != MODNET_OK) {
+        mc_why(why, "%s", r.message ? r.message : modnet_code_text(code));
+        free(states);
+        modclaim_plan_free(plan);
+        return code;
+    }
+
+    begin_idx = (size_t *)calloc(n, sizeof *begin_idx);
+    manifests = (char **)calloc(n, sizeof *manifests);
+    begin_items = (modnet_begin_item *)calloc(n, sizeof *begin_items);
+    if (!begin_idx || !manifests || !begin_items) {
+        code = MODNET_E_NOMEM;
+        goto fail;
+    }
     for (i = 0; i < n; i++) {
         size_t missing = 0, mlen = 0;
         unsigned long long mbytes = 0;
@@ -681,36 +858,139 @@ int modclaim_plan_units(const char *const *units, size_t n, modclaim_plan *plan,
             plan->absent++;
             continue;
         }
-        {
-            int held = 0;
-            char (*need)[MODNET_HASH_HEX + 1] = NULL;
-            size_t nneed = 0;
-            attempt = 0;
-            do code = modnet_begin_unit(units[i], manifest, mlen, &signer, &held, &need, &nneed, io, &r);
-            while (code != MODNET_OK && mc_wait(&r, code, attempt++, io));
-            if (code == MODNET_E_BLOCKED) { plan->state[i] = MODCLAIM_REMOVED; plan->removed++; free(manifest); continue; }
-            if (code != MODNET_OK) {
-                mc_why(why, "%s", r.message ? r.message : modnet_code_text(code));
-                free(manifest);
-                free(states);
-                modclaim_plan_free(plan);
-                return code;
-            }
-            plan->state[i] = held ? MODCLAIM_HELD : MODCLAIM_MISSING;
-            if (!held) {
-                plan->bytes[i] = mc_missing_bytes(manifest, mlen, (const char (*)[MODNET_HASH_HEX + 1])need, nneed);
-                plan->missing_bytes += plan->bytes[i];
-                plan->missing++;
-            }
-            free(need);
-            free(manifest);
-        }
+        begin_idx[nbegin] = i;
+        manifests[nbegin] = manifest;
+        begin_items[nbegin].hash = units[i];
+        begin_items[nbegin].manifest = manifest;
+        begin_items[nbegin].len = mlen;
+        nbegin++;
     }
+
+    if (nbegin > 0) {
+        begin_outs = (modnet_begin_unit_out *)calloc(nbegin, sizeof *begin_outs);
+        if (!begin_outs) { code = MODNET_E_NOMEM; goto fail; }
+        attempt = 0;
+        do {
+            memset(&r, 0, sizeof r);
+            code = modnet_begin_units(begin_items, nbegin, &signer, begin_outs, io, &r);
+        } while (code != MODNET_OK && code != MODNET_E_NOT_FOUND && mc_wait(&r, code, attempt++, io));
+
+        if (code == MODNET_E_NOT_FOUND) {
+            /* Older store without POST /mods/units/begin: fall back to 6-way parallel modnet_begin_unit. */
+            mc_begin_pool pool;
+            HANDLE threads[MC_CLAIM_PAR_THREADS];
+            DWORD started = 0, t;
+            memset(&pool, 0, sizeof pool);
+            pool.items = begin_items;
+            pool.outs = begin_outs;
+            pool.n = nbegin;
+            pool.signer = &signer;
+            pool.io = io;
+            InitializeCriticalSection(&pool.lock);
+            for (t = 0; t < MC_CLAIM_PAR_THREADS && t < nbegin; t++) {
+                threads[started] = CreateThread(NULL, 0, mc_begin_worker, &pool, 0, NULL);
+                if (threads[started]) started++;
+            }
+            if (!started) (void)mc_begin_worker(&pool);
+            else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+            for (t = 0; t < started; t++) CloseHandle(threads[t]);
+            DeleteCriticalSection(&pool.lock);
+            code = pool.err_code;
+            if (code != MODNET_OK) {
+                mc_why(why, "%s", pool.err_msg ? pool.err_msg : modnet_code_text(code));
+                free(pool.err_msg);
+                goto fail;
+            }
+            free(pool.err_msg);
+        } else if (code != MODNET_OK) {
+            mc_why(why, "%s", r.message ? r.message : modnet_code_text(code));
+            goto fail;
+        }
+
+        /* O(1) cross-unit missing-blob deduplication across all begun units. */
+        for (j = 0; j < nbegin; j++) {
+            size_t ui = begin_idx[j];
+            if (begin_outs[j].removed) {
+                plan->state[ui] = MODCLAIM_REMOVED;
+                plan->removed++;
+                continue;
+            }
+            if (begin_outs[j].refused) {
+                mc_why(why, "%s", begin_outs[j].why ? begin_outs[j].why : "the mod store refused part of the mod content");
+                code = MODNET_E_ARG;
+                goto fail;
+            }
+            if (begin_outs[j].held) {
+                plan->state[ui] = MODCLAIM_HELD;
+                continue;
+            }
+            plan->state[ui] = MODCLAIM_MISSING;
+            plan->unit_begun[ui] = 1;
+            plan->missing++;
+            if (begin_outs[j].nmissing > 0) {
+                size_t scap = 0, m, ucount = 0;
+                mc_file_size_slot *smap = mc_manifest_size_map(begin_items[j].manifest, begin_items[j].len, &scap);
+                char (*ulist)[MODNET_HASH_HEX + 1] =
+                    (char (*)[MODNET_HASH_HEX + 1])calloc(begin_outs[j].nmissing, sizeof *ulist);
+                if (!ulist || (!smap && begin_items[j].len > 0 && strstr(begin_items[j].manifest, "\"sha256\""))) {
+                    free(smap);
+                    free(ulist);
+                    code = MODNET_E_NOMEM;
+                    goto fail;
+                }
+                for (m = 0; m < begin_outs[j].nmissing; m++) {
+                    const char *bsha = begin_outs[j].missing[m];
+                    int added = mc_claim_sha_set_add(&seen_blobs, bsha);
+                    if (added < 0) {
+                        free(smap);
+                        free(ulist);
+                        code = MODNET_E_NOMEM;
+                        goto fail;
+                    }
+                    if (!added) continue;   /* shared blob already assigned & counted on an earlier unit */
+                    memcpy(ulist[ucount], bsha, MODNET_HASH_HEX + 1);
+                    ucount++;
+                    plan->bytes[ui] += mc_size_map_lookup(smap, scap, bsha);
+                }
+                free(smap);
+                if (ucount > 0) {
+                    plan->unit_missing[ui] = ulist;
+                    plan->unit_nmissing[ui] = ucount;
+                    plan->missing_bytes += plan->bytes[ui];
+                } else {
+                    free(ulist);
+                }
+            }
+        }
+        modnet_begin_units_free(begin_outs, nbegin);
+        free(begin_outs);
+        begin_outs = NULL;
+    }
+
+    mc_claim_sha_set_free(&seen_blobs);
+    for (j = 0; j < nbegin; j++) free(manifests[j]);
+    free(manifests);
+    free(begin_items);
+    free(begin_idx);
     free(states);
     return MODNET_OK;
+
+fail:
+    if (begin_outs) {
+        modnet_begin_units_free(begin_outs, nbegin);
+        free(begin_outs);
+    }
+    mc_claim_sha_set_free(&seen_blobs);
+    if (manifests) for (j = 0; j < nbegin; j++) free(manifests[j]);
+    free(manifests);
+    free(begin_items);
+    free(begin_idx);
+    free(states);
+    modclaim_plan_free(plan);
+    return code;
 }
 
-/* The caller's progress across the plan: each request reports its own bytes; a request that starts again from zero
+/* The caller's progress across the plan: each unit reports its own monotonic bytes; a unit that starts again from zero
  * adds the last one's total to the base. */
 typedef struct mc_progress { const modnet_io *outer; unsigned long long base, last_done, last_total, total; } mc_progress;
 static void mc_progress_fn(void *context, unsigned long long done, unsigned long long total)
@@ -725,39 +1005,162 @@ static void mc_progress_fn(void *context, unsigned long long done, unsigned long
     }
 }
 
+typedef struct mc_complete_pool {
+    const modclaim_plan *plan;
+    const size_t *indices;
+    size_t n;
+    const modnet_signer *signer;
+    const modnet_io *io;
+    volatile LONG next;
+    volatile LONG stop;
+    CRITICAL_SECTION lock;
+    int err_code;
+    char *err_why;
+} mc_complete_pool;
+
+static DWORD WINAPI mc_complete_worker(LPVOID context)
+{
+    mc_complete_pool *p = (mc_complete_pool *)context;
+    for (;;) {
+        LONG j = InterlockedIncrement(&p->next) - 1;
+        size_t i;
+        unsigned attempt = 0;
+        int code;
+        modnet_result pr;
+        if (j < 0 || (size_t)j >= p->n || InterlockedCompareExchange(&p->stop, 0, 0)) break;
+        i = p->indices[j];
+        do {
+            memset(&pr, 0, sizeof pr);
+            code = modnet_complete_unit(p->plan->units[i], p->signer, p->io, &pr);
+        } while (code != MODNET_OK && code != MODNET_E_NOT_FOUND && code != MODNET_E_CONFLICT &&
+                 mc_wait(&pr, code, attempt++, p->io));
+        if (code == MODNET_E_NOT_FOUND || code == MODNET_E_CONFLICT) {
+            /* Self-heal if the pending unit record expired or needed a blob re-upload. */
+            char *local_why = NULL;
+            sh_cache_upload_stats st;
+            modnet_io silent_io = {0};
+            if (p->io) silent_io.cancel = p->io->cancel;
+            attempt = 0;
+            for (;;) {
+                memset(&st, 0, sizeof st);
+                memset(&pr, 0, sizeof pr);
+                free(local_why);
+                local_why = NULL;
+                code = sh_cache_publish_unit(p->plan->units[i], p->signer, &silent_io, &st, &local_why);
+                if (code == MODNET_OK || !mc_wait(&pr, code, attempt++, &silent_io)) break;
+            }
+            if (code != MODNET_OK) {
+                EnterCriticalSection(&p->lock);
+                if (p->err_code == MODNET_OK) {
+                    p->err_code = code;
+                    p->err_why = local_why;
+                    local_why = NULL;
+                }
+                InterlockedExchange(&p->stop, 1);
+                LeaveCriticalSection(&p->lock);
+            }
+            free(local_why);
+            continue;
+        }
+        if (code != MODNET_OK) {
+            EnterCriticalSection(&p->lock);
+            if (p->err_code == MODNET_OK) {
+                p->err_code = code;
+                p->err_why = sh_text(pr.message ? pr.message : modnet_code_text(code));
+            }
+            InterlockedExchange(&p->stop, 1);
+            LeaveCriticalSection(&p->lock);
+            break;
+        }
+        mc_logf("MODS: publish: unit %.16s finalized (shared blobs already held)", p->plan->units[i]);
+    }
+    return 0;
+}
+
 int modclaim_upload(const modclaim_plan *plan, const modnet_io *io, char **why)
 {
     modnet_signer signer;
     mc_progress prog;
     modnet_io mine;
-    size_t i;
+    const modnet_io *outer_io = io;
+    size_t i, *complete_only = NULL, ncomplete_only = 0;
+
     if (!modclaim_signer(&signer, NULL, why)) return MODNET_E_KEY;
+    if (!plan || !plan->n) return MODNET_OK;
     memset(&prog, 0, sizeof prog);
     memset(&mine, 0, sizeof mine);
-    prog.outer = io;
-    prog.total = plan ? plan->missing_bytes : 0;
-    if (io) mine.cancel = io->cancel;
+    prog.outer = outer_io;
+    prog.total = plan->missing_bytes;
+    if (outer_io) mine.cancel = outer_io->cancel;
     mine.progress = mc_progress_fn;
     mine.context = &prog;
-    io = &mine;
-    for (i = 0; plan && i < plan->n; i++) {
+
+    /* Phase 1: upload all units carrying unique missing blobs (or un-begun units), skipping redundant 2nd begin. */
+    for (i = 0; i < plan->n; i++) {
         sh_cache_upload_stats st;
         unsigned attempt = 0;
         int code;
+        int begun = plan->unit_begun && plan->unit_begun[i];
+        size_t nknown = (begun && plan->unit_nmissing) ? plan->unit_nmissing[i] : 0;
+        const char (*known)[MODNET_HASH_HEX + 1] =
+            (begun && plan->unit_missing && plan->unit_missing[i])
+                ? (const char (*)[MODNET_HASH_HEX + 1])plan->unit_missing[i] : NULL;
         if (plan->state[i] != MODCLAIM_MISSING) continue;
+        if (begun && nknown == 0) continue;   /* finalized in Phase 2 once shared blobs are stored */
         for (;;) {
             modnet_result r;
             memset(&st, 0, sizeof st);
             memset(&r, 0, sizeof r);
-            code = sh_cache_publish_unit(plan->units[i], &signer, io, &st, why);
-            if (code == MODNET_OK || !mc_wait(&r, code, attempt++, io)) break;
+            code = sh_cache_publish_unit_known(plan->units[i], known, nknown, begun, &signer, &mine, &st, why);
+            if (code == MODNET_OK || !mc_wait(&r, code, attempt++, &mine)) break;
         }
         if (code != MODNET_OK) return code;
-        prog.base += prog.last_total ? prog.last_total : prog.last_done;   /* the unit's last request is done */
+        prog.base += prog.last_total ? prog.last_total : prog.last_done;
         prog.last_done = prog.last_total = 0;
         mc_logf("MODS: publish: unit %.16s uploaded (%.1f MB in %u request(s))", plan->units[i],
                 (double)st.bytes_sent / 1048576.0, st.requests);
     }
+
+    /* Phase 2: finalize any remaining begun units whose blobs were 100% shared with Phase 1 units (6-way parallel). */
+    complete_only = (size_t *)calloc(plan->n, sizeof *complete_only);
+    if (!complete_only) return MODNET_E_NOMEM;
+    for (i = 0; i < plan->n; i++) {
+        if (plan->state[i] == MODCLAIM_MISSING && plan->unit_begun && plan->unit_begun[i] &&
+            (!plan->unit_nmissing || plan->unit_nmissing[i] == 0))
+            complete_only[ncomplete_only++] = i;
+    }
+    if (ncomplete_only > 0) {
+        mc_complete_pool cpool;
+        modnet_io cio = {0};
+        HANDLE threads[MC_CLAIM_PAR_THREADS];
+        DWORD started = 0, t;
+        int ccode;
+        if (outer_io) cio.cancel = outer_io->cancel;
+        memset(&cpool, 0, sizeof cpool);
+        cpool.plan = plan;
+        cpool.indices = complete_only;
+        cpool.n = ncomplete_only;
+        cpool.signer = &signer;
+        cpool.io = &cio;
+        InitializeCriticalSection(&cpool.lock);
+        for (t = 0; t < MC_CLAIM_PAR_THREADS && t < ncomplete_only; t++) {
+            threads[started] = CreateThread(NULL, 0, mc_complete_worker, &cpool, 0, NULL);
+            if (threads[started]) started++;
+        }
+        if (!started) (void)mc_complete_worker(&cpool);
+        else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+        for (t = 0; t < started; t++) CloseHandle(threads[t]);
+        DeleteCriticalSection(&cpool.lock);
+        ccode = cpool.err_code;
+        if (ccode != MODNET_OK) {
+            if (why) { free(*why); *why = cpool.err_why; cpool.err_why = NULL; }
+            free(cpool.err_why);
+            free(complete_only);
+            return ccode;
+        }
+        free(cpool.err_why);
+    }
+    free(complete_only);
     return MODNET_OK;
 }
 

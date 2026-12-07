@@ -47,7 +47,7 @@ enum { HOLD_IDLE = 0, HOLD_PREPARING, HOLD_RAISE, HOLD_ASKING, HOLD_UPLOADING, H
 /* CTX_KEEP: the map names mods but no unit of them can be claimed: the item's claim stays as it is. */
 enum { CTX_NONE = 0, CTX_ROWS, CTX_NO_ROWS, CTX_UNKNOWN, CTX_KEEP };
 enum { JOB_PREPARE = 1, JOB_UPLOAD, JOB_CLAIM, JOB_RELEASE, JOB_LAUNCH, JOB_FETCH, JOB_PROTECT, JOB_ABANDON,
-       JOB_RECONCILE };
+       JOB_RECONCILE, JOB_PRECOMPOSE };
 
 static sh_modpublish_ops g_ops;
 static int g_ops_set;
@@ -240,16 +240,19 @@ static char *mp_upload_text_locked(const char *text, size_t length, size_t *out_
     return out;
 }
 
+static void mp_precompose_published(const char *pinned_json, size_t pinned_len);
+
 char *sh_modpublish_cloud_text(const char *local_id, const char *text, size_t length, size_t *out_length)
 {
     char *out = NULL, other[MP_ID_CAP] = "";
-    size_t n = 0;
+    size_t n = 0, built_len = 0;
     if (out_length) *out_length = 0;
     if (!g_ops_set || !text || !length) return NULL;
     AcquireSRWLockExclusive(&g_upload_lock);
     if (mp_upload_live_locked() && g_upload.local[0] && local_id && !_stricmp(local_id, g_upload.local)) {
         size_t i;
-        out = mp_upload_text_locked(text, length, out_length);
+        out = mp_upload_text_locked(text, length, &built_len);
+        if (out_length) *out_length = built_len;
         for (i = 0; i < g_upload.rows.count; i++) n += g_upload.rows.rows[i].pinned != 0;   /* a local row is no pin */
         if (out) g_upload.served = 1;
     }
@@ -262,7 +265,10 @@ char *sh_modpublish_cloud_text(const char *local_id, const char *text, size_t le
     if (other[0])
         mp_logf("MODS: publish: the cloud save read slot '%s', not the published slot '%s'; it uploads as it is",
                 local_id ? local_id : "", other);
-    if (out) mp_logf("MODS: publish: the published copy carries %zu pinned row(s); the map's slot keeps its own rows", n);
+    if (out) {
+        mp_logf("MODS: publish: the published copy carries %zu pinned row(s); the map's slot keeps its own rows", n);
+        mp_precompose_published(out, built_len);
+    }
     return out;
 }
 
@@ -323,7 +329,10 @@ void sh_modpublish_save_seen(const char *text, size_t length)
     }
     if (upload) { text = upload; length = upload_length; }
     mp_save_seen_text(text, length, sequence);
-    if (upload) HeapFree(GetProcessHeap(), 0, upload);
+    if (upload) {
+        mp_precompose_published(upload, upload_length);
+        HeapFree(GetProcessHeap(), 0, upload);
+    }
 }
 
 static void mp_save_seen_text(const char *text, size_t length, unsigned long sequence)
@@ -713,6 +722,18 @@ static int mp_job_run(void *context, const modnet_io *io)
             if (rc == MODNET_E_CANCELLED) job->code = rc;
         }
         break;
+    case JOB_PRECOMPOSE:
+        /* Tier 0A: local-only pre-compose of the author's newly pinned rows (0 network calls). */
+        for (i = 0; i < job->nunits && job->code == MODNET_OK; i++) {
+            char *why = NULL;
+            if (io && io->cancel && InterlockedCompareExchange(io->cancel, 0, 0)) {
+                job->code = MODNET_E_CANCELLED;
+                break;
+            }
+            (void)sh_cache_compose_now(job->units[i], SH_CACHE_ABSENT_OFFLINE, &why);
+            free(why);
+        }
+        break;
     default:
         break;
     }
@@ -741,6 +762,7 @@ static const char *mp_job_name(int kind)
     case JOB_PROTECT: return "publish protection";
     case JOB_ABANDON: return "publish protection release";
     case JOB_RECONCILE: return "publish reconcile";
+    case JOB_PRECOMPOSE: return "publish pre-composition";
     default: return "publish";
     }
 }
@@ -756,7 +778,7 @@ static void mp_lane_done(void *context, int result)
 
 /* 1 when the job goes on the background lane: the launch claim retry and the prefetch of kept maps' content. They
  * never hold the foreground worker a map open or a publish needs, and every request they make waits while one runs. */
-static int mp_job_on_lane(int kind) { return kind == JOB_LAUNCH || kind == JOB_FETCH; }
+static int mp_job_on_lane(int kind) { return kind == JOB_LAUNCH || kind == JOB_FETCH || kind == JOB_PRECOMPOSE; }
 
 /* 1 started, 0 the worker is busy, -1 it could not start. */
 static int mp_job_start(mp_job *job)
@@ -783,6 +805,45 @@ static void mp_queue_push(mp_job *job)
     job->next = NULL;
     *link = job;
     ReleaseSRWLockExclusive(&g_queue_lock);
+}
+
+/* Tier 0A: asynchronously pre-compose complete pinned rows whose units are all locally present on the background lane
+ * so the author's own published map plays immediately with served\<build> complete (0 ms, 0 hold, 0 network calls). */
+static void mp_precompose_published(const char *pinned_json, size_t pinned_len)
+{
+    sh_modmanifest_list rows = {0}, ready = {0};
+    char (*want)[MODNET_HASH_HEX + 1] = NULL;
+    size_t i, k, n = 0;
+    mp_job *job;
+    if (!pinned_json || !pinned_len) return;
+    if (!sh_modmanifest_read(pinned_json, pinned_len, &rows, NULL) || !rows.count) {
+        sh_modmanifest_list_free(&rows);
+        return;
+    }
+    want = calloc(rows.count, sizeof *want);
+    if (want) {
+        for (i = 0; i < rows.count; i++) {
+            const sh_modmanifest_row *r = &rows.rows[i];
+            int complete = 0, all_here = 1;
+            if (!r->pinned || r->unavailable || !r->unit_count || !r->build[0]) continue;
+            if (sh_cache_composed(r->build, &complete) && complete) continue;
+            for (k = 0; k < r->unit_count && all_here; k++)
+                all_here = sh_cache_unit_state(r->units[k], NULL, NULL, NULL) == 1;
+            if (!all_here) continue;
+            if (!sh_modmanifest_list_add(&ready, r)) continue;
+            strcpy_s(want[n++], MODNET_HASH_HEX + 1, r->build);
+        }
+    }
+    if (n > 0) {
+        sh_cache_note_rows(&ready, NULL, 0);
+        if ((job = mp_job_new(JOB_PRECOMPOSE, NULL, (const char (*)[MODNET_HASH_HEX + 1])want, n)) != NULL) {
+            if (mp_job_start(job) < 0) mp_job_free(job);
+            else mp_queue_push(job);
+        }
+    }
+    free(want);
+    sh_modmanifest_list_free(&ready);
+    sh_modmanifest_list_free(&rows);
 }
 
 static int mp_queue_release(const char *ref, const char *why)
@@ -2630,6 +2691,7 @@ void sh_modpublish_test_set_cache_root(const char *root)
 #include "rawmap.h"
 #include "modscope.h"
 #include "editor_frame.h"   /* the slot read the cloud save makes */
+#include "process_heap_scope.h"
 
 #define ENG_EDITOR_IN_SESSION 0x8       /* byte: nonzero inside an editor session */
 #define ENG_EDITOR_EDIT       0x204C8   /* idSnapMapEdit*: null outside a session */
@@ -2723,6 +2785,7 @@ static struct {
     uint8_t *finish_relay;                       /* near page: mov r9,rsi (the MapProperties state); jmp detour */
     sh_patch_handle finish_patch;
     DWORD *main_thread;
+    sh_process_heap_api heap;
     volatile LONG ready;
 } g_eng;
 
@@ -2789,10 +2852,20 @@ static unsigned long long eng_editor_token(void *c, void *editor)
 
 static void eng_publish_fail(void *c, void *editor)
 {
+    sh_process_heap_scope scope;
     (void)c;
     if (!editor) return;
-    __try { g_eng.publish_fail(editor); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the engine's PublishFail faulted"); }
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; PublishFail skipped");
+        return;
+    }
+    __try {
+        __try { g_eng.publish_fail(editor); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the engine's PublishFail faulted"); }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after PublishFail");
+    }
 }
 
 static void eng_publish_start_detour(void *editor, unsigned char overwrite);
@@ -2801,13 +2874,23 @@ static void eng_publish_start_detour(void *editor, unsigned char overwrite);
  * search tag). */
 static void eng_start(void *c, void *editor, unsigned char overwrite)
 {
+    sh_process_heap_scope scope;
     (void)c;
-    __try { eng_publish_start_detour(editor, overwrite); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        char line[128];
-        _snprintf_s(line, sizeof line, _TRUNCATE, "MODS: publish: the resumed PublishStart raised %08lx",
-                    GetExceptionCode());
-        backend_log(line);
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; resumed PublishStart refused");
+        return;
+    }
+    __try {
+        __try { eng_publish_start_detour(editor, overwrite); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            char line[128];
+            _snprintf_s(line, sizeof line, _TRUNCATE, "MODS: publish: the resumed PublishStart raised %08lx",
+                        GetExceptionCode());
+            backend_log(line);
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after PublishStart");
     }
 }
 
@@ -2817,25 +2900,38 @@ static void eng_start(void *c, void *editor, unsigned char overwrite)
 static void eng_busy(void *c, void *editor, const char *text)
 {
     __declspec(align(16)) uint8_t title[ENG_IDSTR_SIZE], body[ENG_IDSTR_SIZE];
-    int built = 0;
+    sh_process_heap_scope scope;
+    int built_title = 0, built_body = 0;
     (void)c;
     if (!editor) return;
-    if (!text) {
-        if (!g_eng.busy_clear) return;
-        __try { g_eng.busy_clear(editor); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the pacifier clear faulted"); }
+    if (!text && !g_eng.busy_clear) return;
+    if (text && !g_eng.busy_show) return;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; pacifier update skipped");
         return;
     }
-    if (!g_eng.busy_show) return;
     __try {
-        g_eng.idstr_ctor(title, ENG_PACIFIER_TITLE);
-        g_eng.idstr_ctor(body, text);
-        built = 1;
-        g_eng.busy_show(editor, title, body);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the pacifier faulted"); }
-    if (built) {
-        __try { g_eng.idstr_dtor(body); g_eng.idstr_dtor(title); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
+        if (!text) {
+            __try { g_eng.busy_clear(editor); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the pacifier clear faulted"); }
+        } else {
+            __try {
+                g_eng.idstr_ctor(title, ENG_PACIFIER_TITLE);
+                built_title = 1;
+                g_eng.idstr_ctor(body, text);
+                built_body = 1;
+                g_eng.busy_show(editor, title, body);
+            } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the pacifier faulted"); }
+            if (built_body) {
+                __try { g_eng.idstr_dtor(body); } __except (EXCEPTION_EXECUTE_HANDLER) { }
+            }
+            if (built_title) {
+                __try { g_eng.idstr_dtor(title); } __except (EXCEPTION_EXECUTE_HANDLER) { }
+            }
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after pacifier update");
     }
 }
 
@@ -2850,21 +2946,35 @@ static int eng_placed_names(void *c, char ***names, size_t *count)
 static void eng_editor_notice(void *c, void *editor, const char *text)
 {
     __declspec(align(16)) uint8_t title[ENG_IDSTR_SIZE], body[ENG_IDSTR_SIZE];
+    sh_process_heap_scope scope;
     void *screen;
-    int built = 0;
+    int built_title = 0, built_body = 0;
     (void)c;
     if (!editor || !text) return;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; editor toast skipped");
+        return;
+    }
     __try {
-        screen = *(void **)((uint8_t *)editor + ENG_EDITOR_SCREEN);
-        if (!screen) return;
-        g_eng.idstr_ctor(title, ENG_FAIL_TITLE);
-        g_eng.idstr_ctor(body, text);
-        built = 1;
-        g_eng.toast(screen, title, body);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the editor toast faulted"); }
-    if (built) {
-        __try { g_eng.idstr_dtor(body); g_eng.idstr_dtor(title); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
+        __try {
+            screen = *(void **)((uint8_t *)editor + ENG_EDITOR_SCREEN);
+            if (screen) {
+                g_eng.idstr_ctor(title, ENG_FAIL_TITLE);
+                built_title = 1;
+                g_eng.idstr_ctor(body, text);
+                built_body = 1;
+                g_eng.toast(screen, title, body);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the editor toast faulted"); }
+        if (built_body) {
+            __try { g_eng.idstr_dtor(body); } __except (EXCEPTION_EXECUTE_HANDLER) { }
+        }
+        if (built_title) {
+            __try { g_eng.idstr_dtor(title); } __except (EXCEPTION_EXECUTE_HANDLER) { }
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after editor toast");
     }
 }
 
@@ -2874,36 +2984,55 @@ static void eng_editor_notice(void *c, void *editor, const char *text)
 static int eng_add_tag(void *c, void *model, const char *tag)
 {
     __declspec(align(16)) uint8_t text[ENG_IDSTR_SIZE];
+    sh_process_heap_scope scope;
     int built = 0, result = -1;
     (void)c;
     if (!model || !tag) return -1;
-    __try {
-        uint8_t *list = (uint8_t *)model + ENG_MODEL_TAGS;
-        int num, size;
-        num = *(int *)(list + 8);
-        size = *(int *)(list + 0xC);
-        if (num < 0 || size < num || num > ENG_TAGS_MAX || (num && !*(uint8_t **)list)) return -1;
-        for (int i = 0; i < num; i++) {
-            char have[64];
-            if (eng_string(*(uint8_t **)list + (size_t)i * ENG_TAG_STRIDE, have, sizeof have) && !_stricmp(have, tag))
-                return 0;
-        }
-        g_eng.idstr_ctor(text, tag);
-        built = 1;
-        if (num == size && !g_eng.tags_grow(list)) result = -1;
-        else if (*(int *)(list + 8) < *(int *)(list + 0xC) && *(uint8_t **)list) {
-            num = *(int *)(list + 8);
-            g_eng.idstr_assign(*(uint8_t **)list + (size_t)num * ENG_TAG_STRIDE, text);
-            *(int *)(list + 8) = num + 1;
-            result = 1;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        backend_log("MODS: publish: the tag list write faulted");
-        result = -1;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; tag add skipped");
+        return -1;
     }
-    if (built) {
-        __try { g_eng.idstr_dtor(text); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
+    __try {
+        __try {
+            uint8_t *list = (uint8_t *)model + ENG_MODEL_TAGS;
+            int num, size, found = 0;
+            num = *(int *)(list + 8);
+            size = *(int *)(list + 0xC);
+            if (num >= 0 && size >= num && num <= ENG_TAGS_MAX && (!num || *(uint8_t **)list)) {
+                for (int i = 0; i < num; i++) {
+                    char have[64];
+                    if (eng_string(*(uint8_t **)list + (size_t)i * ENG_TAG_STRIDE, have, sizeof have) && !_stricmp(have, tag)) {
+                        found = 1;
+                        break;
+                    }
+                }
+                if (found) {
+                    result = 0;
+                } else {
+                    g_eng.idstr_ctor(text, tag);
+                    built = 1;
+                    if (num == size && !g_eng.tags_grow(list)) result = -1;
+                    else if (*(int *)(list + 8) < *(int *)(list + 0xC) && *(uint8_t **)list) {
+                        num = *(int *)(list + 8);
+                        g_eng.idstr_assign(*(uint8_t **)list + (size_t)num * ENG_TAG_STRIDE, text);
+                        *(int *)(list + 8) = num + 1;
+                        result = 1;
+                    }
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("MODS: publish: the tag list write faulted");
+            result = -1;
+        }
+        if (built) {
+            __try { g_eng.idstr_dtor(text); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { }
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope)) {
+            backend_log("MODS: publish: process heap scope could not be restored after tag add");
+            result = -1;
+        }
     }
     return result;
 }
@@ -2914,25 +3043,41 @@ static int eng_add_tag(void *c, void *model, const char *tag)
 static int eng_list_tag(uint8_t *list, const char *tag, int remove)
 {
     char have[64];
-    int result = -1;
+    sh_process_heap_scope scope;
+    int scoped = 0, result = -1;
     if (remove && (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || !g_eng.idstr_assign)) return -1;
-    __try {
-        uint8_t *data = *(uint8_t **)list;
-        int num = *(int *)(list + 8), size = *(int *)(list + 0xC), at = -1, i;
-        if (num < 0 || size < num || num > ENG_TAGS_MAX || (num && !data)) return -1;
-        for (i = 0; i < num && at < 0; i++)
-            if (eng_string(data + (size_t)i * ENG_TAG_STRIDE, have, sizeof have) && !_stricmp(have, tag)) at = i;
-        if (at < 0) result = 0;
-        else if (!remove) result = 1;
-        else {
-            for (i = at; i < num - 1; i++)
-                g_eng.idstr_assign(data + (size_t)i * ENG_TAG_STRIDE, data + (size_t)(i + 1) * ENG_TAG_STRIDE);
-            *(int *)(list + 8) = num - 1;
-            result = 1;
+    if (remove) {
+        if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+            backend_log("MODS: publish: process heap scope unavailable; tag remove skipped");
+            return -1;
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        backend_log("MODS: a tag list could not be read or written");
-        result = -1;
+        scoped = 1;
+    }
+    __try {
+        __try {
+            uint8_t *data = *(uint8_t **)list;
+            int num = *(int *)(list + 8), size = *(int *)(list + 0xC), at = -1, i;
+            if (num >= 0 && size >= num && num <= ENG_TAGS_MAX && (!num || data)) {
+                for (i = 0; i < num && at < 0; i++)
+                    if (eng_string(data + (size_t)i * ENG_TAG_STRIDE, have, sizeof have) && !_stricmp(have, tag)) at = i;
+                if (at < 0) result = 0;
+                else if (!remove) result = 1;
+                else {
+                    for (i = at; i < num - 1; i++)
+                        g_eng.idstr_assign(data + (size_t)i * ENG_TAG_STRIDE, data + (size_t)(i + 1) * ENG_TAG_STRIDE);
+                    *(int *)(list + 8) = num - 1;
+                    result = 1;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("MODS: a tag list could not be read or written");
+            result = -1;
+        }
+    } __finally {
+        if (scoped && !sh_process_heap_leave(&scope)) {
+            backend_log("MODS: publish: process heap scope could not be restored after tag remove");
+            result = -1;
+        }
     }
     return result;
 }
@@ -2952,6 +3097,7 @@ static int eng_remove_tag(void *c, void *model, const char *tag)
 static int eng_description_notice(void *c, void *model)
 {
     __declspec(align(16)) uint8_t text[ENG_IDSTR_SIZE];
+    sh_process_heap_scope scope;
     char *have, *want;
     int built = 0, result = -1;
     (void)c;
@@ -2961,18 +3107,30 @@ static int eng_description_notice(void *c, void *model)
     want = sh_modpublish_with_notice(have);
     free(have);
     if (!want) return 0;
-    __try {
-        g_eng.idstr_ctor(text, want);
-        built = 1;
-        g_eng.idstr_assign((uint8_t *)model + ENG_MODEL_DESCRIPTION, text);
-        result = 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        backend_log("MODS: publish: the description write faulted");
-        result = -1;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; description write skipped");
+        free(want);
+        return -1;
     }
-    if (built) {
-        __try { g_eng.idstr_dtor(text); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
+    __try {
+        __try {
+            g_eng.idstr_ctor(text, want);
+            built = 1;
+            g_eng.idstr_assign((uint8_t *)model + ENG_MODEL_DESCRIPTION, text);
+            result = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("MODS: publish: the description write faulted");
+            result = -1;
+        }
+        if (built) {
+            __try { g_eng.idstr_dtor(text); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { }
+        }
+    } __finally {
+        if (!sh_process_heap_leave(&scope)) {
+            backend_log("MODS: publish: process heap scope could not be restored after description write");
+            result = -1;
+        }
     }
     free(want);
     return result;
@@ -3081,21 +3239,34 @@ static eng_profile_name_fn g_profile_name;
 static int eng_account_name(void *c, char *out, size_t cap)
 {
     __declspec(align(16)) uint8_t text[ENG_IDSTR_SIZE];
+    sh_process_heap_scope scope;
     int ok = 0, built = 0;
     (void)c;
     if (!out || !cap) return 0;
     out[0] = 0;
     if (!g_profile_name || !g_eng.idstr_ctor || !g_eng.idstr_dtor || !mp_on_main()) return 0;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; account name read skipped");
+        return 0;
+    }
     __try {
-        g_eng.idstr_ctor(text, "");
-        built = 1;
-        if (g_profile_name(text)) {
-            const char *data = *(const char *const *)(text + 0x10);   /* idStr data: inline buffer or heap */
-            if (data) strncpy_s(out, cap, data, _TRUNCATE);
+        __try {
+            g_eng.idstr_ctor(text, "");
+            built = 1;
+            if (g_profile_name(text)) {
+                const char *data = *(const char *const *)(text + 0x10);   /* idStr data: inline buffer or heap */
+                if (data) strncpy_s(out, cap, data, _TRUNCATE);
+            }
+            ok = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; out[0] = 0; }
+        if (built) { __try { g_eng.idstr_dtor(text); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+    } __finally {
+        if (!sh_process_heap_leave(&scope)) {
+            backend_log("MODS: publish: process heap scope could not be restored after account name read");
+            ok = 0;
+            out[0] = 0;
         }
-        ok = 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; out[0] = 0; }
-    if (built) { __try { g_eng.idstr_dtor(text); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+    }
     return ok;
 }
 
@@ -3137,30 +3308,45 @@ static int eng_finish_can_ask(void *c, void *editor)
 static int eng_finish_ask(void *c, void *editor, const char *title, const char *text, int yes_no)
 {
     __declspec(align(16)) uint8_t desc[ENG_DESC_SIZE];
+    sh_process_heap_scope scope;
     int built = 0, shown = 0;
     (void)c;
     if (!editor || !text || !g_eng.gdm_show) return 0;
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; editor dialog skipped");
+        return 0;
+    }
     memset(desc, 0, sizeof desc);
     __try {
-        uint8_t *screen = eng_screen(editor), *dialog;
-        if (!screen || !(dialog = *(uint8_t **)(screen + ENG_SCREEN_DIALOG))) return 0;
-        g_eng.idstr_ctor(desc, title ? title : ENG_FAIL_TITLE);
-        g_eng.idstr_ctor(desc + 0x30, text);
-        g_eng.idstr_ctor(desc + 0x60, yes_no ? "#str_online_yes" : "");
-        g_eng.idstr_ctor(desc + 0x90, yes_no ? "#str_online_no" : "");
-        built = 1;
-        *(int *)(desc + ENG_DESC_KIND) = yes_no ? 0 : 1;
-        dialog[ENG_DIALOG_ANSWERED] = 1;
-        g_eng.gdm_show(dialog, desc);
-        if (!dialog[ENG_DIALOG_ANSWERED]) {
-            *(volatile uint32_t *)(screen + ENG_SCREEN_MODAL) |= 1u;
-            shown = 1;
+        __try {
+            uint8_t *screen = eng_screen(editor), *dialog;
+            if (screen && (dialog = *(uint8_t **)(screen + ENG_SCREEN_DIALOG)) != NULL) {
+                g_eng.idstr_ctor(desc, title ? title : ENG_FAIL_TITLE);
+                built = 1;
+                g_eng.idstr_ctor(desc + 0x30, text);
+                built = 2;
+                g_eng.idstr_ctor(desc + 0x60, yes_no ? "#str_online_yes" : "");
+                built = 3;
+                g_eng.idstr_ctor(desc + 0x90, yes_no ? "#str_online_no" : "");
+                built = 4;
+                *(int *)(desc + ENG_DESC_KIND) = yes_no ? 0 : 1;
+                dialog[ENG_DIALOG_ANSWERED] = 1;
+                g_eng.gdm_show(dialog, desc);
+                if (!dialog[ENG_DIALOG_ANSWERED]) {
+                    *(volatile uint32_t *)(screen + ENG_SCREEN_MODAL) |= 1u;
+                    shown = 1;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the editor's dialog faulted"); shown = 0; }
+        if (built >= 4) { __try { g_eng.idstr_dtor(desc + 0x90); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
+        if (built >= 3) { __try { g_eng.idstr_dtor(desc + 0x60); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
+        if (built >= 2) { __try { g_eng.idstr_dtor(desc + 0x30); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
+        if (built >= 1) { __try { g_eng.idstr_dtor(desc); }        __except (EXCEPTION_EXECUTE_HANDLER) { } }
+    } __finally {
+        if (!sh_process_heap_leave(&scope)) {
+            backend_log("MODS: publish: process heap scope could not be restored after editor dialog");
+            shown = 0;
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the editor's dialog faulted"); shown = 0; }
-    if (built) {
-        __try { g_eng.idstr_dtor(desc + 0x90); g_eng.idstr_dtor(desc + 0x60); g_eng.idstr_dtor(desc + 0x30);
-                g_eng.idstr_dtor(desc); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
     if (!shown) backend_log("MODS: publish: the editor's dialog did not show");
     return shown;
@@ -3181,20 +3367,40 @@ static int eng_finish_poll(void *c, void *editor)
 
 static void eng_finish_close(void *c, void *editor)
 {
+    sh_process_heap_scope scope;
     (void)c;
     if (!editor || !g_eng.screens_close) return;
-    __try { g_eng.screens_close(editor); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the publish screens' close faulted"); }
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; publish screens close skipped");
+        return;
+    }
+    __try {
+        __try { g_eng.screens_close(editor); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the publish screens' close faulted"); }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after publish screens close");
+    }
 }
 
 /* idStructuredLogManager::CreateInfoLog(manager, "snapeditor.publish.success", its description): the structured info
  * log ("mp-cloud-gobbler") the frame writes after PublishStart, with the game's own strings. */
 static void eng_finish_done(void *c, void *editor)
 {
+    sh_process_heap_scope scope;
     (void)c; (void)editor;
     if (!g_eng.event_owner || !g_eng.event_log) return;
-    __try { g_eng.event_log(g_eng.event_owner(), g_eng.event_name, g_eng.event_desc); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the publish success event faulted"); }
+    if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+        backend_log("MODS: publish: process heap scope unavailable; publish success event skipped");
+        return;
+    }
+    __try {
+        __try { g_eng.event_log(g_eng.event_owner(), g_eng.event_name, g_eng.event_desc); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the publish success event faulted"); }
+    } __finally {
+        if (!sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after publish success event");
+    }
 }
 
 static void eng_finish_clear(void *c, void *editor)
@@ -3215,23 +3421,42 @@ static int eng_live(void);
 static void eng_cloud_read(const char *id, void *text, const void *caller)
 {
     __declspec(align(16)) uint8_t tmp[ENG_IDSTR_SIZE];
+    sh_process_heap_scope scope;
     char *now, *out;
     size_t length = 0;
+    int scoped = 0, built = 0;
     /* only the cloud-save request's read: the editor opening the map reads its slot as it is */
     if (!eng_live() || !g_eng.idstr_assign || !g_eng.cloud_read_ret || caller != g_eng.cloud_read_ret) return;
     if (!(now = eng_string_dup(text))) return;
     out = sh_modpublish_cloud_text(id, now, strlen(now), &length);
     free(now);
     if (!out) return;
+    if (mp_on_main()) {
+        if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
+            backend_log("MODS: publish: process heap scope unavailable; cloud copy text skipped");
+            HeapFree(GetProcessHeap(), 0, out);
+            return;
+        }
+        scoped = 1;
+    }
     /* the request's metadata read of this slot follows: its declChecksum becomes this text's, by the game's own hash */
     __try {
-        unsigned sum = g_eng.decl_hash(out, (long long)length);
-        g_eng.idstr_ctor(tmp, out);
-        g_eng.idstr_assign(text, tmp);
-        g_eng.idstr_dtor(tmp);
-        sh_modpublish_cloud_sum_note(id, sum);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        backend_log("MODS: publish: the cloud copy's text or checksum could not be set");
+        __try {
+            unsigned sum = g_eng.decl_hash(out, (long long)length);
+            g_eng.idstr_ctor(tmp, out);
+            built = 1;
+            g_eng.idstr_assign(text, tmp);
+            sh_modpublish_cloud_sum_note(id, sum);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            backend_log("MODS: publish: the cloud copy's text or checksum could not be set");
+        }
+        if (built) {
+            __try { g_eng.idstr_dtor(tmp); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { }
+        }
+    } __finally {
+        if (scoped && !sh_process_heap_leave(&scope))
+            backend_log("MODS: publish: process heap scope could not be restored after cloud copy text");
     }
     HeapFree(GetProcessHeap(), 0, out);
 }
@@ -3597,9 +3822,10 @@ static int eng_bind(const sig_result *results, size_t count, const uint8_t *base
     start = g_eng.site[ENG_PUBLISH_START];
     query = eng_site(results, count, base, "PublishedPrevQuery");
     thread = glb_resolve(base, "main_thread_id", NULL);
-    if (!fail || !ctor || !dtor || !start || !query || !thread) {
+    if (!fail || !ctor || !dtor || !start || !query || !thread ||
+        !sh_process_heap_bind(&g_eng.heap, results, count, base)) {
         backend_log("MODS: a publish helper (PublishFail, PublishStart, PublishedPrevQuery, IdStrCtor, IdStrDtor, "
-                    "main thread) did not resolve");
+                    "main thread, process heap) did not resolve");
         return 0;
     }
     sites.fail = fail; sites.copy = g_eng.site[ENG_MAPINFO_COPY]; sites.browser = g_eng.site[ENG_BROWSER_COPY];

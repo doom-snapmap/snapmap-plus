@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           24
+#define SH_MB_RULES           25
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -167,6 +167,7 @@ typedef struct sh_mb_bundle {
     /* builder: what this build learned of each file it read, for the next build of the folder (modbundle.c, "the
      * file cache"). sh_mb_write and sh_mb_write_failed save it beside the build; sh_mb_free frees it. */
     void *file_cache;
+    int from_unit;         /* builder: 1 when built as a unit composition (sh_mb_build_composition) */
 } sh_mb_bundle;
 
 /* The file cache. A build of a mod folder keeps what it learned of each file it read (its hash, what it names,

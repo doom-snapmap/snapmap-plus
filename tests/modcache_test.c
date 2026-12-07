@@ -344,6 +344,10 @@ static void test_net_retry(void)
     CHECK(sh_cache_net_retry_ms(MODNET_E_TIMEOUT, 1) == 500);
     CHECK(sh_cache_net_retry_ms(MODNET_E_RATE, 0) == 250);
     CHECK(sh_cache_net_retry_ms(MODNET_E_UNAVAILABLE, 2) == 1000);
+    CHECK(sh_cache_net_retry_ms(MODNET_E_PROTOCOL, 0) == 250);   /* truncated stream: up to 3 retries */
+    CHECK(sh_cache_net_retry_ms(MODNET_E_PROTOCOL, 1) == 500);
+    CHECK(sh_cache_net_retry_ms(MODNET_E_PROTOCOL, 2) == 1000);
+    CHECK(sh_cache_net_retry_ms(MODNET_E_PROTOCOL, 3) == -1);
     CHECK(sh_cache_net_retry_ms(MODNET_E_NOT_FOUND, 0) == -1);   /* an answer, not a failure */
     CHECK(sh_cache_net_retry_ms(MODNET_E_BLOCKED, 0) == -1);
     CHECK(sh_cache_net_retry_ms(MODNET_E_CANCELLED, 0) == -1);   /* the player said no */
@@ -2148,8 +2152,14 @@ static void test_local_content_report(const char *top)
 }
 
 
-/* ---- a mod store that answers: each unit's state, and a held unit's archive (unit.json, then its files) */
-typedef struct store_unit { char hash[SH_MB_HASH_HEX + 1]; const char *state; char zip[MAX_PATH * 2]; } store_unit;
+/* ---- a mod store that answers: each unit's state, batch manifests, and a held unit's archive (with Range) */
+typedef struct store_unit {
+    char hash[SH_MB_HASH_HEX + 1];
+    const char *state;
+    char zip[MAX_PATH * 2];
+    char *manifest;
+    size_t manifest_len;
+} store_unit;
 static store_unit g_store[4];
 static int g_store_n, g_store_asked, g_store_archives;
 static char g_store_log[1024];
@@ -2164,27 +2174,111 @@ static void store_note(const char *method, const char *path)
     strcat_s(g_store_log, sizeof g_store_log, shape);
 }
 
+static void store_appendf(sh_text_buf *b, const char *fmt, ...)
+{
+    va_list ap;
+    char *s;
+    va_start(ap, fmt);
+    s = sh_vtextf(fmt, ap);
+    va_end(ap);
+    if (s) { sh_text_append_str(b, s); free(s); }
+    else b->oom = 1;
+}
+
+static void store_append_json_str(sh_text_buf *b, const char *s, size_t len)
+{
+    size_t i;
+    sh_text_append(b, "\"", 1);
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') sh_text_append(b, "\\\"", 2);
+        else if (c == '\\') sh_text_append(b, "\\\\", 2);
+        else if (c == '\n') sh_text_append(b, "\\n", 2);
+        else if (c == '\r') sh_text_append(b, "\\r", 2);
+        else if (c == '\t') sh_text_append(b, "\\t", 2);
+        else if (c < 0x20) store_appendf(b, "\\u%04x", c);
+        else sh_text_append(b, (const char *)&c, 1);
+    }
+    sh_text_append(b, "\"", 1);
+}
+
 static int store_route(SOCKET s, const char *method, const char *path, const char *body, size_t body_len)
 {
-    char out[1024] = "{";
     size_t i;
     int k, n = 0;
-    if (strcmp(method, "POST") || strcmp(path, "/mods/units")) return 0;
-    store_note(method, path);
-    g_store_asked++;
-    for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
-        const char *state = "missing";
-        char hash[SH_MB_HASH_HEX + 1];
-        if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
-        memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
-        hash[SH_MB_HASH_HEX] = 0;
-        for (k = 0; k < g_store_n; k++) if (!strcmp(g_store[k].hash, hash)) state = g_store[k].state;
-        _snprintf_s(out + strlen(out), sizeof out - strlen(out), _TRUNCATE, "%s\"%s\":\"%s\"", n++ ? "," : "", hash, state);
-        i += SH_MB_HASH_HEX + 1;
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/mods/units") == 0) {
+        char out[1024] = "{";
+        store_note(method, path);
+        g_store_asked++;
+        for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
+            const char *state = "missing";
+            char hash[SH_MB_HASH_HEX + 1];
+            if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
+            memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
+            hash[SH_MB_HASH_HEX] = 0;
+            for (k = 0; k < g_store_n; k++) if (!strcmp(g_store[k].hash, hash)) state = g_store[k].state;
+            _snprintf_s(out + strlen(out), sizeof out - strlen(out), _TRUNCATE, "%s\"%s\":\"%s\"", n++ ? "," : "", hash, state);
+            i += SH_MB_HASH_HEX + 1;
+        }
+        strcat_s(out, sizeof out, "}");
+        stub_json(s, 200, out);
+        return 1;
     }
-    strcat_s(out, sizeof out, "}");
-    stub_json(s, 200, out);
-    return 1;
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/mods/units/manifests") == 0) {
+        sh_text_buf out = { 0 };
+        store_note(method, path);
+        g_store_asked++;
+        sh_text_append_str(&out, "{\"manifests\":{");
+        for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
+            const store_unit *hit = NULL;
+            char hash[SH_MB_HASH_HEX + 1];
+            if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
+            memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
+            hash[SH_MB_HASH_HEX] = 0;
+            for (k = 0; k < g_store_n; k++) if (!strcmp(g_store[k].hash, hash)) hit = &g_store[k];
+            store_appendf(&out, "%s\"%s\":{\"state\":\"%s\"", n++ ? "," : "", hash, hit ? hit->state : "missing");
+            if (hit && !strcmp(hit->state, "held") && hit->manifest) {
+                sh_text_append_str(&out, ",\"manifest\":");
+                store_append_json_str(&out, hit->manifest, hit->manifest_len);
+            }
+            sh_text_append_str(&out, "}");
+            i += SH_MB_HASH_HEX + 1;
+        }
+        sh_text_append_str(&out, "}}");
+        stub_json(s, 200, out.p ? out.p : "{\"manifests\":{}}");
+        free(out.p);
+        return 1;
+    }
+    return 0;
+}
+
+static void store_send_zip_ranged(SOCKET s, const char *head, const unsigned char *zip, size_t len)
+{
+    const char *rng = head ? strstr(head, "Range: bytes=") : NULL;
+    if (rng) {
+        unsigned long long a = 0, b = len ? len - 1 : 0;
+        const char *p = rng + 13;
+        char *end = NULL;
+        a = _strtoui64(p, &end, 10);
+        if (end && *end == '-') {
+            if (end[1] >= '0' && end[1] <= '9') b = _strtoui64(end + 1, NULL, 10);
+            if (a < len) {
+                char hdr[512];
+                size_t slice;
+                int hn;
+                if (b >= len) b = len - 1;
+                slice = (size_t)(b - a + 1);
+                hn = _snprintf_s(hdr, sizeof hdr, _TRUNCATE,
+                                 "HTTP/1.1 206 Partial Content\r\nContent-Type: application/zip\r\n"
+                                 "Content-Range: bytes %llu-%llu/%zu\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                                 a, b, len, slice);
+                send(s, hdr, hn, 0);
+                send(s, (const char *)(zip + a), (int)slice, 0);
+                return;
+            }
+        }
+    }
+    stub_send_ex(s, 200, "application/zip", zip, len, 0);
 }
 
 static void store_stream(SOCKET s, const char *head)
@@ -2200,11 +2294,18 @@ static void store_stream(SOCKET s, const char *head)
         zip = sh_mb_read_file(g_store[k].zip, 1u << 26, &len);
         if (!zip) break;
         g_store_archives++;
-        stub_send_ex(s, 200, "application/zip", zip, len, 0);   /* the whole archive, whatever range was asked */
+        store_send_zip_ranged(s, head, zip, len);
         free(zip);
         return;
     }
     stub_json(s, 404, "{\"error\":\"not found\"}");
+}
+
+static void store_clear(void)
+{
+    int k;
+    for (k = 0; k < g_store_n; k++) { free(g_store[k].manifest); g_store[k].manifest = NULL; }
+    g_store_n = 0;
 }
 
 /* Put `u` in the store as `state`: when held, its archive is written from the author's folder. */
@@ -2217,8 +2318,11 @@ static void store_put(const char *top, const sh_unit *u, const sh_mb_bundle *b, 
     int ok;
     CHECK(g_store_n < 4);
     if (g_store_n >= 4) return;
+    memset(su, 0, sizeof *su);
     strcpy_s(su->hash, sizeof su->hash, u->hash);
     su->state = state;
+    su->manifest = sh_textn(u->manifest, u->manifest_len);
+    su->manifest_len = u->manifest_len;
     _snprintf_s(su->zip, sizeof su->zip, _TRUNCATE, "%s\\store-%.16s.zip", top, u->hash);
     wide = sh_mb_wpath(su->zip);
     memset(&w, 0, sizeof w);
@@ -2292,7 +2396,7 @@ static void test_store_fetch(const char *top)
     free(why);
     why = NULL;
     CHECK(g_store_asked == 1 && g_store_archives == 1);
-    CHECK(!strcmp(g_store_log, "POST /mods/units;GET /mods/unit/<hash>/archive;"));
+    CHECK(!strcmp(g_store_log, "POST /mods/units/manifests;GET /mods/unit/<hash>/archive;"));
     CHECK(sh_cache_unit_state(crate.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_composed(prefab_row.build, &complete) && complete);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s", mt_composed(mods, prefab_row.build, "images\\crate_d.bimage"));
@@ -2373,6 +2477,7 @@ static void test_store_fetch(const char *top)
     CHECK(t && strstr(t, "the mod store could not be reached"));
     free(t);
     CHECK(modnet_set_base_url(NULL));
+    store_clear();
 
     sh_modmanifest_row_free(&prefab_row);
     sh_modmanifest_row_free(&map_row);
@@ -2815,12 +2920,748 @@ static void test_audit_regressions(const char *top)
     sh_cache_set_mods_root(NULL);
 }
 
+/* ---- Audit #129 tests: Workshop-to-map 0-byte dedup, cross-unit + intra-unit dedup, >16-unit monotonic progress,
+ * batch manifest 404 fallback, cancel+resume, and truncated-stream (MODNET_E_PROTOCOL) HTTP 206 retry ---- */
+
+#define DEDUP_NUNITS 24
+
+typedef struct dedup_file {
+    char *path;
+    char sha[SH_MB_HASH_HEX + 1];
+    unsigned char *bytes;
+    size_t len;
+} dedup_file;
+
+typedef struct dedup_unit {
+    char hash[SH_MB_HASH_HEX + 1];
+    char *manifest;
+    size_t manifest_len;
+    dedup_file *files;
+    size_t nfiles;
+    unsigned char *full_zip;
+    size_t full_zip_len;
+} dedup_unit;
+
+typedef struct dedup_sha_stat {
+    char sha[SH_MB_HASH_HEX + 1];
+    size_t size;
+    int served;
+} dedup_sha_stat;
+
+typedef struct dedup_store {
+    dedup_unit units[DEDUP_NUNITS + 4];
+    size_t nunits;
+    dedup_sha_stat *shas;
+    size_t nshas;
+    int fail_batch_status;        /* nonzero: return this status for POST /mods/units/manifests */
+    int truncate_next_archive;    /* >0: truncate next full archive response mid-stream once */
+    int cancel_after_archives;    /* >0: set *cancel_flag after serving this many non-range archives */
+    volatile long *cancel_flag;
+    int manifest_batch_reqs;
+    int last_manifest_batch_count;
+    int manifest_range_reqs;
+    int archive_reqs;
+    int blob_reqs;
+    int resumed_206_reqs;
+    unsigned long long unit0_archive_bytes;
+    unsigned long long wire_payload_bytes;
+    char tmp_dir[MAX_PATH * 2];
+} dedup_store;
+
+static dedup_store g_dstore;
+
+static int dedup_b64val(char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '-') return 62;
+    if (c == '_') return 63;
+    return -1;
+}
+
+static size_t dedup_decode_b64url(const char *s, unsigned char *out, size_t cap)
+{
+    size_t n = 0;
+    unsigned buf = 0;
+    int bits = 0;
+    for (; *s && *s != '&' && *s != ' '; s++) {
+        int v = dedup_b64val(*s);
+        if (v < 0) break;
+        buf = (buf << 6) | (unsigned)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n < cap) out[n++] = (unsigned char)((buf >> bits) & 0xffu);
+        }
+    }
+    return n;
+}
+
+static void dedup_record_sha(const char *sha, size_t size, int served_delta)
+{
+    size_t i;
+    for (i = 0; i < g_dstore.nshas; i++) {
+        if (!strcmp(g_dstore.shas[i].sha, sha)) {
+            g_dstore.shas[i].served += served_delta;
+            return;
+        }
+    }
+    {
+        dedup_sha_stat *g = (dedup_sha_stat *)realloc(g_dstore.shas, (g_dstore.nshas + 1) * sizeof *g);
+        if (!g) return;
+        g_dstore.shas = g;
+        strcpy_s(g_dstore.shas[g_dstore.nshas].sha, sizeof g_dstore.shas[0].sha, sha);
+        g_dstore.shas[g_dstore.nshas].size = size;
+        g_dstore.shas[g_dstore.nshas].served = served_delta;
+        g_dstore.nshas++;
+    }
+}
+
+static int dedup_sha_served(const char *sha)
+{
+    size_t i;
+    for (i = 0; i < g_dstore.nshas; i++)
+        if (!strcmp(g_dstore.shas[i].sha, sha)) return g_dstore.shas[i].served;
+    return 0;
+}
+
+static void dedup_reset_counters(void)
+{
+    size_t i;
+    for (i = 0; i < g_dstore.nshas; i++) g_dstore.shas[i].served = 0;
+    g_dstore.manifest_batch_reqs = 0;
+    g_dstore.last_manifest_batch_count = 0;
+    g_dstore.manifest_range_reqs = 0;
+    g_dstore.archive_reqs = 0;
+    g_dstore.blob_reqs = 0;
+    g_dstore.resumed_206_reqs = 0;
+    g_dstore.unit0_archive_bytes = 0;
+    g_dstore.wire_payload_bytes = 0;
+    g_dstore.fail_batch_status = 0;
+    g_dstore.truncate_next_archive = 0;
+    g_dstore.cancel_after_archives = 0;
+    g_dstore.cancel_flag = NULL;
+}
+
+static unsigned char *dedup_build_zip(const dedup_unit *u, const unsigned char *mask, size_t mask_len,
+                                      size_t *out_len, int count_wire)
+{
+    char path[MAX_PATH * 3];
+    wchar_t *w;
+    sh_zip_writer zw;
+    size_t f;
+    unsigned char *bytes = NULL;
+    int ok;
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\tmp-%.16s-%lu.zip", g_dstore.tmp_dir, u->hash, GetCurrentThreadId());
+    w = sh_mb_wpath(path);
+    memset(&zw, 0, sizeof zw);
+    ok = w && sh_zip_writer_open(&zw, w) && sh_zip_writer_add(&zw, "unit.json", u->manifest, u->manifest_len);
+    for (f = 0; ok && f < u->nfiles; f++) {
+        if (mask && ((f >> 3) >= mask_len || !(mask[f >> 3] & (unsigned char)(1u << (f & 7))))) continue;
+        ok = sh_zip_writer_add(&zw, u->files[f].path, u->files[f].bytes, u->files[f].len);
+        if (ok && count_wire) {
+            g_dstore.wire_payload_bytes += u->files[f].len;
+            dedup_record_sha(u->files[f].sha, u->files[f].len, 1);
+        }
+    }
+    ok = ok && sh_zip_writer_finish(&zw);
+    sh_zip_writer_free(&zw);
+    free(w);
+    if (ok) bytes = sh_mb_read_file(path, 1u << 26, out_len);
+    DeleteFileA(path);
+    return bytes;
+}
+
+static int dedup_route(SOCKET s, const char *method, const char *path, const char *body, size_t body_len)
+{
+    size_t i, k;
+    int n = 0;
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/units")) {
+        sh_text_buf out = { 0 };
+        sh_text_append_str(&out, "{");
+        for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
+            const char *state = "missing";
+            char hash[SH_MB_HASH_HEX + 1];
+            if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
+            memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
+            hash[SH_MB_HASH_HEX] = 0;
+            for (k = 0; k < g_dstore.nunits; k++) if (!strcmp(g_dstore.units[k].hash, hash)) state = "held";
+            store_appendf(&out, "%s\"%s\":\"%s\"", n++ ? "," : "", hash, state);
+            i += SH_MB_HASH_HEX + 1;
+        }
+        sh_text_append_str(&out, "}");
+        stub_json(s, 200, out.p ? out.p : "{}");
+        free(out.p);
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/units/manifests")) {
+        sh_text_buf out = { 0 };
+        g_dstore.manifest_batch_reqs++;
+        if (g_dstore.fail_batch_status) {
+            stub_json(s, g_dstore.fail_batch_status, "{\"error\":\"not implemented\"}");
+            return 1;
+        }
+        sh_text_append_str(&out, "{\"manifests\":{");
+        for (i = 0; i + SH_MB_HASH_HEX + 2 <= body_len; i++) {
+            const dedup_unit *hit = NULL;
+            char hash[SH_MB_HASH_HEX + 1];
+            if (body[i] != '"' || body[i + SH_MB_HASH_HEX + 1] != '"' || strspn(body + i + 1, "0123456789abcdef") < SH_MB_HASH_HEX) continue;
+            memcpy(hash, body + i + 1, SH_MB_HASH_HEX);
+            hash[SH_MB_HASH_HEX] = 0;
+            for (k = 0; k < g_dstore.nunits; k++) if (!strcmp(g_dstore.units[k].hash, hash)) hit = &g_dstore.units[k];
+            store_appendf(&out, "%s\"%s\":{\"state\":\"%s\"", n++ ? "," : "", hash, hit ? "held" : "missing");
+            if (hit) {
+                sh_text_append_str(&out, ",\"manifest\":");
+                store_append_json_str(&out, hit->manifest, hit->manifest_len);
+            }
+            sh_text_append_str(&out, "}");
+            i += SH_MB_HASH_HEX + 1;
+        }
+        sh_text_append_str(&out, "}}");
+        g_dstore.last_manifest_batch_count = n;
+        stub_json(s, 200, out.p ? out.p : "{\"manifests\":{}}");
+        free(out.p);
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/archive")) {
+        const dedup_unit *hit = NULL;
+        const char *qwant = strstr(path, "?want=");
+        const char *rng = g_stub.head ? strstr(g_stub.head, "Range: bytes=") : NULL;
+        int is_manifest_range = 0;
+        for (k = 0; k < g_dstore.nunits; k++)
+            if (!strncmp(path + 11, g_dstore.units[k].hash, SH_MB_HASH_HEX)) { hit = &g_dstore.units[k]; break; }
+        if (!hit) { stub_json(s, 404, "{\"error\":\"not found\"}"); return 1; }
+        /* A closed Range: bytes=A-B without ?want= is a manifest range read (modnet_get_unit_manifest). */
+        if (rng && !qwant) {
+            const char *dash = strchr(rng + 13, '-');
+            if (dash && dash[1] >= '0' && dash[1] <= '9') is_manifest_range = 1;
+        }
+        if (is_manifest_range) {
+            g_dstore.manifest_range_reqs++;
+            store_send_zip_ranged(s, g_stub.head, hit->full_zip, hit->full_zip_len);
+            return 1;
+        }
+        {
+            unsigned char mask_buf[256];
+            size_t mask_len = 0, zlen = 0;
+            unsigned char *zip;
+            int is_resume = rng != NULL;
+            if (qwant) mask_len = dedup_decode_b64url(qwant + 6, mask_buf, sizeof mask_buf);
+            /* Only count wire payload bytes on the initial (non-resumed) download of each archive. */
+            zip = dedup_build_zip(hit, qwant ? mask_buf : NULL, mask_len, &zlen, !is_resume);
+            if (!zip) { stub_json(s, 500, "{\"error\":\"zip\"}"); return 1; }
+            g_dstore.archive_reqs++;
+            if (!is_resume && hit == &g_dstore.units[0]) g_dstore.unit0_archive_bytes += zlen;
+            if (is_resume) g_dstore.resumed_206_reqs++;
+            if (!is_resume && g_dstore.truncate_next_archive > 0 && zlen > 64) {
+                char hdr[512];
+                size_t cut = zlen / 2;
+                int hn = _snprintf_s(hdr, sizeof hdr, _TRUNCATE,
+                                     "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+                                     "Content-Length: %zu\r\nConnection: close\r\n\r\n", zlen);
+                g_dstore.truncate_next_archive--;
+                send(s, hdr, hn, 0);
+                send(s, (const char *)zip, (int)cut, 0);
+                free(zip);
+                return 1;
+            }
+            store_send_zip_ranged(s, g_stub.head, zip, zlen);
+            free(zip);
+            if (g_dstore.cancel_after_archives > 0 && g_dstore.cancel_flag &&
+                g_dstore.archive_reqs >= g_dstore.cancel_after_archives) {
+                InterlockedExchange(g_dstore.cancel_flag, 1);
+            }
+            return 1;
+        }
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/mods/blob/", 11)) {
+        char sha[SH_MB_HASH_HEX + 1];
+        if (strlen(path + 11) >= SH_MB_HASH_HEX) {
+            memcpy(sha, path + 11, SH_MB_HASH_HEX);
+            sha[SH_MB_HASH_HEX] = 0;
+            g_dstore.blob_reqs++;
+            for (k = 0; k < g_dstore.nunits; k++) {
+                size_t f;
+                for (f = 0; f < g_dstore.units[k].nfiles; f++) {
+                    if (!strcmp(g_dstore.units[k].files[f].sha, sha)) {
+                        g_dstore.wire_payload_bytes += g_dstore.units[k].files[f].len;
+                        dedup_record_sha(sha, g_dstore.units[k].files[f].len, 1);
+                        stub_send_ex(s, 200, "application/octet-stream",
+                                     g_dstore.units[k].files[f].bytes, g_dstore.units[k].files[f].len, 0);
+                        return 1;
+                    }
+                }
+            }
+        }
+        stub_json(s, 404, "{\"error\":\"not found\"}");
+        return 1;
+    }
+    return 0;
+}
+
+static void dedup_store_free(void)
+{
+    size_t k, f;
+    for (k = 0; k < g_dstore.nunits; k++) {
+        free(g_dstore.units[k].manifest);
+        free(g_dstore.units[k].full_zip);
+        for (f = 0; f < g_dstore.units[k].nfiles; f++) {
+            free(g_dstore.units[k].files[f].path);
+            free(g_dstore.units[k].files[f].bytes);
+        }
+        free(g_dstore.units[k].files);
+    }
+    free(g_dstore.shas);
+    memset(&g_dstore, 0, sizeof g_dstore);
+}
+
+typedef struct prog_trace {
+    unsigned long long prev_done, prev_total;
+    unsigned prev_pct;
+    int samples, regressed_done, regressed_total, regressed_pct, exceeded_total;
+} prog_trace;
+
+static void trace_progress(void *ctx, unsigned long long done, unsigned long long total)
+{
+    prog_trace *t = (prog_trace *)ctx;
+    unsigned pct = total > 0 ? (unsigned)(done * 100ull / total) : 0;
+    if (total > 0 && done > total) t->exceeded_total = 1;
+    if (t->samples) {
+        if (done < t->prev_done) t->regressed_done = 1;
+        if (total < t->prev_total) t->regressed_total = 1;
+        if (pct < t->prev_pct) t->regressed_pct = 1;
+    }
+    t->prev_done = done;
+    t->prev_total = total;
+    t->prev_pct = pct;
+    t->samples++;
+}
+
+static void test_dedup_and_resilience(const char *top)
+{
+    char pack[MAX_PATH * 2], mods[MAX_PATH * 2], ws_root[MAX_PATH * 2], ws_rel[MAX_PATH * 3], url[64];
+    sh_mb_bundle b;
+    sh_unit rel_unit;
+    sh_unit map_units[DEDUP_NUNITS];
+    const char *roots[DEDUP_NUNITS], *hashes[DEDUP_NUNITS], *placed[DEDUP_NUNITS];
+    char placed_buf[DEDUP_NUNITS][64], obj_name[32];
+    sh_modmanifest_row row;
+    sh_modmanifest_list list;
+    modnet_io io;
+    size_t i, f;
+    unsigned long long unique_total_bytes = 0;
+    char shared_big_sha[SH_MB_HASH_HEX + 1] = "", dup_sha[SH_MB_HASH_HEX + 1] = "";
+    unsigned long long shared_big_size = 0;
+    int complete = 0;
+
+    printf("-- audit #129: Workshop-to-map 0-byte dedup, cross-unit dedup, >16-unit monotonic progress, 404 fallback, cancel+resume, truncated-stream retry\n");
+    memset(&g_dstore, 0, sizeof g_dstore);
+    memset(&rel_unit, 0, sizeof rel_unit);
+    memset(map_units, 0, sizeof map_units);
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\dedup\\author", top);
+    _snprintf_s(g_dstore.tmp_dir, sizeof g_dstore.tmp_dir, _TRUNCATE, "%s\\dedup\\tmp", top);
+    mt_mkdirs_for(g_dstore.tmp_dir);
+    CreateDirectoryA(g_dstore.tmp_dir, NULL);
+
+    /* Build a mod with 24 placed objects all referencing one large 64 KB shared blob, plus obj00 referencing two
+     * distinct paths with identical content (intra-unit duplicate SHA-256). */
+    mt_write(pack, "mod.json", "{\"name\":\"Dedup Pack\"}\n");
+    put_binary(pack, "images\\shared_big.bimage", NULL, 65536, 99);
+    put_binary(pack, "images\\dup_a.bimage", NULL, 4096, 77);
+    put_binary(pack, "images\\dup_b.bimage", NULL, 4096, 77);   /* exact same bytes/SHA-256 as dup_a */
+    for (i = 0; i < DEDUP_NUNITS; i++) {
+        char rel[MAX_PATH], text[1024], spell[128];
+        _snprintf_s(obj_name, sizeof obj_name, _TRUNCATE, "obj%02zu", i);
+        _snprintf_s(rel, sizeof rel, _TRUNCATE, "entities\\%s.decl", obj_name);
+        _snprintf_s(text, sizeof text, _TRUNCATE,
+                    "{\n\tinherit = \"snapmaps/props/crate\";\n\tedit = {\n\t\trenderModelInfo = {\n"
+                    "\t\t\tmodel = \"mods/" SALT "/models/%s.lwo\";\n\t\t}\n\t}\n}\n", obj_name);
+        mt_write(pack, rel, text);
+        _snprintf_s(rel, sizeof rel, _TRUNCATE, "meshes\\models\\%s.bmodel", obj_name);
+        _snprintf_s(spell, sizeof spell, _TRUNCATE, "mods/" SALT "/%s_skin", obj_name);
+        put_binary(pack, rel, spell, 1024 + i * 64, (unsigned)(i + 1));
+        _snprintf_s(rel, sizeof rel, _TRUNCATE, "materials\\%s_skin.decl", obj_name);
+        if (i == 0) {
+            _snprintf_s(text, sizeof text, _TRUNCATE,
+                        "{\ndiffusemap\t\"mods/" SALT "/shared_big.tga\"\n"
+                        "bumpmap\t\"mods/" SALT "/dup_a.tga\"\n"
+                        "specularmap\t\"mods/" SALT "/dup_b.tga\"\n}\n");
+        } else {
+            _snprintf_s(text, sizeof text, _TRUNCATE,
+                        "{\ndiffusemap\t\"mods/" SALT "/shared_big.tga\"\n"
+                        "bumpmap\t\"mods/" SALT "/%s_d.tga\"\n}\n", obj_name);
+            {
+                char irel[MAX_PATH];
+                _snprintf_s(irel, sizeof irel, _TRUNCATE, "images\\%s_d.bimage", obj_name);
+                put_binary(pack, irel, NULL, 2048 + i * 32, (unsigned)(i + 50));
+            }
+        }
+        mt_write(pack, rel, text);
+    }
+    if (!build(pack, &b)) return;
+    {
+        sh_unit_env env;
+        char *why = NULL;
+        memset(&env, 0, sizeof env);
+        env.game = game_where;
+        CHECK(sh_unit_release(&b, pack, &env, &rel_unit, &why));
+        free(why);
+    }
+    for (i = 0; i < b.file_count; i++) {
+        if (!b.files[i].path) continue;
+        if (!strcmp(b.files[i].path, "images/shared_big.bimage")) {
+            strcpy_s(shared_big_sha, sizeof shared_big_sha, b.files[i].blob);
+            shared_big_size = b.files[i].size;
+        } else if (!strcmp(b.files[i].path, "images/dup_a.bimage")) {
+            strcpy_s(dup_sha, sizeof dup_sha, b.files[i].blob);
+        }
+    }
+    CHECK(shared_big_sha[0] != 0 && dup_sha[0] != 0);
+
+    for (i = 0; i < DEDUP_NUNITS; i++) {
+        dedup_unit *du = &g_dstore.units[i];
+        mpj *doc;
+        const mpj *files;
+        int fi;
+        _snprintf_s(placed_buf[i], sizeof placed_buf[i], _TRUNCATE, "mods/" SALT "/obj%02zu", i);
+        placed[i] = placed_buf[i];
+        if (!unit(&b, pack, placed_buf[i], &map_units[i])) { sh_mb_free(&b); dedup_store_free(); return; }
+        roots[i] = map_units[i].root;
+        hashes[i] = map_units[i].hash;
+        strcpy_s(du->hash, sizeof du->hash, map_units[i].hash);
+        du->manifest = sh_textn(map_units[i].manifest, map_units[i].manifest_len);
+        du->manifest_len = map_units[i].manifest_len;
+        doc = mpj_parse(du->manifest, du->manifest_len);
+        files = doc ? mpj_get(doc, "files") : NULL;
+        CHECK(files && files->type == MPJ_ARR && files->n > 0);
+        du->nfiles = files ? (size_t)files->n : 0;
+        du->files = du->nfiles ? (dedup_file *)calloc(du->nfiles, sizeof *du->files) : NULL;
+        for (fi = 0; files && fi < files->n; fi++) {
+            const mpj *p = mpj_get(files->items[fi], "path"), *s = mpj_get(files->items[fi], "sha256");
+            char full[MAX_PATH * 3], *sl;
+            du->files[fi].path = sh_text(p->text);
+            strcpy_s(du->files[fi].sha, sizeof du->files[fi].sha, s->text);
+            _snprintf_s(full, sizeof full, _TRUNCATE, "%s\\%s", pack, p->text);
+            for (sl = full; *sl; sl++) if (*sl == '/') *sl = '\\';
+            du->files[fi].bytes = sh_mb_read_file(full, 1u << 24, &du->files[fi].len);
+            CHECK(du->files[fi].bytes != NULL);
+            dedup_record_sha(du->files[fi].sha, du->files[fi].len, 0);
+        }
+        mpj_free(doc);
+        du->full_zip = dedup_build_zip(du, NULL, 0, &du->full_zip_len, 0);
+        CHECK(du->full_zip != NULL);
+    }
+    g_dstore.nunits = DEDUP_NUNITS;
+    /* Also register the whole-mod Workshop release unit so sh_cache_fetch_unit can test 4-way parallel ?want= splits. */
+    {
+        dedup_unit *ru = &g_dstore.units[g_dstore.nunits++];
+        mpj *doc;
+        const mpj *files;
+        int fi;
+        strcpy_s(ru->hash, sizeof ru->hash, rel_unit.hash);
+        ru->manifest = sh_textn(rel_unit.manifest, rel_unit.manifest_len);
+        ru->manifest_len = rel_unit.manifest_len;
+        doc = mpj_parse(ru->manifest, ru->manifest_len);
+        files = doc ? mpj_get(doc, "files") : NULL;
+        CHECK(files && files->type == MPJ_ARR && files->n > 24);
+        ru->nfiles = files ? (size_t)files->n : 0;
+        ru->files = ru->nfiles ? (dedup_file *)calloc(ru->nfiles, sizeof *ru->files) : NULL;
+        for (fi = 0; files && fi < files->n; fi++) {
+            const mpj *p = mpj_get(files->items[fi], "path"), *s = mpj_get(files->items[fi], "sha256");
+            char full[MAX_PATH * 3], *sl;
+            ru->files[fi].path = sh_text(p->text);
+            strcpy_s(ru->files[fi].sha, sizeof ru->files[fi].sha, s->text);
+            _snprintf_s(full, sizeof full, _TRUNCATE, "%s\\%s", pack, p->text);
+            for (sl = full; *sl; sl++) if (*sl == '/') *sl = '\\';
+            ru->files[fi].bytes = sh_mb_read_file(full, 1u << 24, &ru->files[fi].len);
+            CHECK(ru->files[fi].bytes != NULL);
+            dedup_record_sha(ru->files[fi].sha, ru->files[fi].len, 0);
+        }
+        mpj_free(doc);
+        ru->full_zip = dedup_build_zip(ru, NULL, 0, &ru->full_zip_len, 0);
+        CHECK(ru->full_zip != NULL);
+    }
+    for (i = 0; i < g_dstore.nshas; i++) unique_total_bytes += g_dstore.shas[i].size;
+    CHECK(unique_total_bytes > 65536);
+
+    memset(&row, 0, sizeof row);
+    strcpy_s(row.salt, sizeof row.salt, SALT);
+    CHECK(sh_modmanifest_row_pin(&row, roots, hashes, DEDUP_NUNITS));
+    CHECK(sh_modmanifest_row_set_name(&row, "Dedup Pack"));
+
+    CHECK(stub_start() > 0);
+    g_stub.route = dedup_route;
+    g_stub.stream = NULL;
+    stub_url(url, sizeof url);
+    CHECK(modnet_set_base_url(url));
+    memset(&io, 0, sizeof io);
+
+    /* 1. Workshop-to-map 0-byte dedup (cached blobs from 1-unit Workshop release -> 0 archive/blob downloads on 24-unit map). */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\ws-cached\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_set_local(NULL, NULL);
+    download(&rel_unit, &b, pack, 1);   /* stage ONLY the 1 Workshop release unit + its blobs */
+    CHECK(sh_cache_unit_state(map_units[0].hash, NULL, NULL, NULL) == -1);
+    dedup_reset_counters();
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &row));
+    sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+    CHECK(sh_cache_prepare(row.build, &io) == 0);
+    CHECK(g_dstore.manifest_batch_reqs == 1);
+    CHECK(g_dstore.archive_reqs == 0 && g_dstore.blob_reqs == 0 && g_dstore.wire_payload_bytes == 0);
+    CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+    sh_modmanifest_list_free(&list);
+
+    /* 1b. Active workshop\ release folder read-only local fallback (empty cache\content\files\, blobs in workshop\<id>\r-<16hex>\). */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\ws-local\\mods", top);
+    _snprintf_s(ws_root, sizeof ws_root, _TRUNCATE, "%s\\dedup\\ws-local\\workshop", top);
+    _snprintf_s(ws_rel, sizeof ws_rel, _TRUNCATE, "%s\\" SALT "\\r-%.16s", ws_root, rel_unit.hash);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    mt_mkdirs_for(ws_rel);
+    {
+        sh_mb_bundle ws_b;
+        char *why = NULL, *sub_json, *found;
+        memset(&ws_b, 0, sizeof ws_b);
+        CHECK(sh_unit_materialize_release(rel_unit.manifest, rel_unit.manifest_len, folder_source, pack, &g_game, ws_rel, &ws_b, &why));
+        free(why);
+        sh_mb_free(&ws_b);
+        sub_json = sh_textf("{\"" SALT "\":{\"state\":\"subscribed\",\"active\":{\"seq\":1,\"unit\":\"%s\"}}}", rel_unit.hash);
+        CHECK(sub_json && sh_mb_record_put(mods, "subscriptions", sub_json));
+        free(sub_json);
+        sh_cache_set_mods_root(mods);
+        sh_cache_local_changed();
+        found = sh_cache_file_source(shared_big_sha, shared_big_size);
+        CHECK(found != NULL && strstr(found, "workshop\\" SALT "\\r-") != NULL);
+        free(found);
+        dedup_reset_counters();
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &row));
+        sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+        CHECK(sh_cache_prepare(row.build, &io) == 0);
+        CHECK(g_dstore.manifest_batch_reqs == 0 && g_dstore.archive_reqs == 0 && g_dstore.blob_reqs == 0 && g_dstore.wire_payload_bytes == 0);
+        CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+        sh_modmanifest_list_free(&list);
+    }
+
+    /* 2. Cross-unit + intra-unit blob dedup (cold cache) + >16-unit monotonic progress (24 units). */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\cold\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_local_changed();
+    dedup_reset_counters();
+    {
+        prog_trace pt;
+        memset(&pt, 0, sizeof pt);
+        io.progress = trace_progress;
+        io.context = &pt;
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &row));
+        sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+        CHECK(sh_cache_prepare(row.build, &io) == 0);
+        CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+        CHECK(g_dstore.manifest_batch_reqs == 1);
+        CHECK(dedup_sha_served(shared_big_sha) == 1);   /* shared across 24 units -> downloaded ONCE */
+        CHECK(dedup_sha_served(dup_sha) == 1);          /* duplicated at 2 paths in obj00 -> downloaded ONCE */
+        for (i = 0; i < g_dstore.nshas; i++) CHECK(g_dstore.shas[i].served == 1);
+        CHECK(g_dstore.wire_payload_bytes == unique_total_bytes);
+        /* Balanced LPT carrier assignment: 64 KB shared_big is NOT dumped onto unit 0 (which already carries 4 KB dup_a). */
+        CHECK(g_dstore.unit0_archive_bytes > 0 && g_dstore.unit0_archive_bytes < 20000ull);
+        CHECK(pt.samples > 1 && !pt.regressed_done && !pt.regressed_total && !pt.regressed_pct && !pt.exceeded_total);
+        CHECK(pt.prev_done == unique_total_bytes && pt.prev_total == unique_total_bytes);
+        sh_modmanifest_list_free(&list);
+        io.progress = NULL;
+        io.context = NULL;
+    }
+
+    /* 3. Backward compatibility fallback: POST /mods/units/manifests returns 404 -> parallel modnet_get_unit_manifest. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\fallback404\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_local_changed();
+    dedup_reset_counters();
+    g_dstore.fail_batch_status = 404;
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &row));
+    sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+    CHECK(sh_cache_prepare(row.build, &io) == 0);
+    CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+    CHECK(g_dstore.manifest_batch_reqs == 1 && g_dstore.manifest_range_reqs >= DEDUP_NUNITS * 2);
+    CHECK(dedup_sha_served(shared_big_sha) == 1 && dedup_sha_served(dup_sha) == 1);
+    CHECK(g_dstore.wire_payload_bytes == unique_total_bytes);
+    sh_modmanifest_list_free(&list);
+
+    /* 4. Cancel + resume: cancel mid-download -> manifests already persisted, resume skips committed manifests & blobs. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\cancel\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_local_changed();
+    dedup_reset_counters();
+    {
+        volatile long cancel = 0;
+        unsigned long long run1_bytes = 0, run2_bytes = 0;
+        g_dstore.cancel_after_archives = 6;
+        g_dstore.cancel_flag = &cancel;
+        io.cancel = &cancel;
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &row));
+        sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+        CHECK(sh_cache_prepare(row.build, &io) == MODNET_E_CANCELLED);
+        run1_bytes = g_dstore.wire_payload_bytes;
+        /* Phase A persisted every manifest before archive downloads began. */
+        for (i = 0; i < DEDUP_NUNITS; i++) CHECK(sh_cache_manifest_exists(map_units[i].hash) == 1);
+        /* Resume: 0 manifest requests and only remaining blobs downloaded. */
+        dedup_reset_counters();
+        cancel = 0;
+        CHECK(sh_cache_prepare(row.build, &io) == 0);
+        run2_bytes = g_dstore.wire_payload_bytes;
+        CHECK(g_dstore.manifest_batch_reqs == 0 && g_dstore.manifest_range_reqs == 0);
+        CHECK(run1_bytes > 0 && run2_bytes > 0 && run2_bytes < unique_total_bytes);
+        CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+        sh_modmanifest_list_free(&list);
+        io.cancel = NULL;
+    }
+
+    /* 5. Truncated stream (MODNET_E_PROTOCOL) retry + HTTP 206 resume recovery. */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\trunc\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_local_changed();
+    dedup_reset_counters();
+    {
+        sh_modmanifest_row one_row;
+        const char *one_roots[1] = { roots[0] }, *one_hashes[1] = { hashes[0] }, *one_placed[1] = { placed[0] };
+        memset(&one_row, 0, sizeof one_row);
+        strcpy_s(one_row.salt, sizeof one_row.salt, SALT);
+        CHECK(sh_modmanifest_row_pin(&one_row, one_roots, one_hashes, 1));
+        CHECK(sh_modmanifest_row_set_name(&one_row, "Dedup Pack"));
+        g_dstore.truncate_next_archive = 1;
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &one_row));
+        sh_cache_note_rows(&list, (char *const *)one_placed, 1);
+        CHECK(sh_cache_prepare(one_row.build, &io) == 0);
+        CHECK(g_dstore.resumed_206_reqs >= 1);
+        CHECK(sh_cache_composed(one_row.build, &complete) && complete == 1);
+        sh_modmanifest_list_free(&list);
+        sh_modmanifest_row_free(&one_row);
+    }
+
+    /* 6. Tier 0B offline local cryptographic derivation from author mods\ folder (even with unreachable HTTP store)
+     *    + fail-safe Tier 1 fallback when one local object drifted after publish! */
+    {
+        char author_mods[MAX_PATH * 2], author_mod_dir[MAX_PATH * 2];
+        sh_mb_bundle local_b;
+        char *why = NULL;
+        size_t u;
+        _snprintf_s(author_mods, sizeof author_mods, _TRUNCATE, "%s\\dedup\\tier0b\\mods", top);
+        _snprintf_s(author_mod_dir, sizeof author_mod_dir, _TRUNCATE, "%s\\dedup_pack", author_mods);
+        mt_mkdirs_for(author_mod_dir);
+        /* Materialize an identical built mod folder inside mods\dedup_pack using sh_unit_materialize_release. */
+        memset(&local_b, 0, sizeof local_b);
+        CHECK(sh_unit_materialize_release(rel_unit.manifest, rel_unit.manifest_len, folder_source, pack, &g_game,
+                                          author_mod_dir, &local_b, &why));
+        free(why); why = NULL;
+        sh_mb_free(&local_b);
+
+        /* 6a. Completely unreachable store (127.0.0.1:9): Tier 0B derives all 24 unit manifests locally (0 HTTP)! */
+        CHECK(modnet_set_base_url("http://127.0.0.1:9/"));
+        sh_cache_set_mods_root(author_mods);
+        sh_cache_local_changed();
+        dedup_reset_counters();
+        for (u = 0; u < DEDUP_NUNITS; u++) CHECK(sh_cache_unit_state(map_units[u].hash, NULL, NULL, NULL) == -1);
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &row));
+        sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+        CHECK(sh_cache_prepare(row.build, &io) == 0);
+        CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+        for (u = 0; u < DEDUP_NUNITS; u++) CHECK(sh_cache_unit_state(map_units[u].hash, NULL, NULL, NULL) == 1);
+        CHECK(g_dstore.manifest_batch_reqs == 0 && g_dstore.archive_reqs == 0 && g_dstore.blob_reqs == 0);
+        sh_modmanifest_list_free(&list);
+
+        /* 6b. Drift obj03 in a fresh mods\ folder: 23 unchanged units derive locally via Tier 0B, and ONLY the 1 drifted
+         *     unit (obj03) falls through to Tier 1 HTTP manifest fetch + 1 masked archive download! */
+        _snprintf_s(author_mods, sizeof author_mods, _TRUNCATE, "%s\\dedup\\tier0b-drift\\mods", top);
+        _snprintf_s(author_mod_dir, sizeof author_mod_dir, _TRUNCATE, "%s\\dedup_pack", author_mods);
+        mt_mkdirs_for(author_mod_dir);
+        memset(&local_b, 0, sizeof local_b);
+        CHECK(sh_unit_materialize_release(rel_unit.manifest, rel_unit.manifest_len, folder_source, pack, &g_game,
+                                          author_mod_dir, &local_b, &why));
+        free(why); why = NULL;
+        sh_mb_free(&local_b);
+        /* Edit obj03.decl on disk and rebuild + write manifest so obj03's local unit hash differs from row's pinned hash. */
+        mt_write(author_mod_dir, "entities\\obj03.decl",
+                 "{\n\tinherit = \"snapmaps/props/barrel\";\n\tedit = {\n\t\trenderModelInfo = {\n"
+                 "\t\t\tmodel = \"mods/" SALT "/models/obj03.lwo\";\n\t\t}\n\t}\n}\n");
+        CHECK(build(author_mod_dir, &local_b));
+        CHECK(sh_mb_write(&local_b, author_mod_dir, &why));
+        free(why); why = NULL;
+        sh_mb_free(&local_b);
+
+        CHECK(modnet_set_base_url(url));
+        sh_cache_set_mods_root(author_mods);
+        sh_cache_local_changed();
+        dedup_reset_counters();
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &row));
+        sh_cache_note_rows(&list, (char *const *)placed, DEDUP_NUNITS);
+        CHECK(sh_cache_prepare(row.build, &io) == 0);
+        CHECK(sh_cache_composed(row.build, &complete) && complete == 1);
+        /* 23 units derived locally (0 network); ONLY the 1 drifted unit (obj03) asked in POST /mods/units/manifests! */
+        CHECK(g_dstore.manifest_batch_reqs == 1 && g_dstore.last_manifest_batch_count == 1);
+        CHECK(g_dstore.archive_reqs == 1 && g_dstore.blob_reqs == 0);
+        sh_modmanifest_list_free(&list);
+    }
+
+    /* 7. 4-way parallel disjoint ?want= archive split for large single-unit sh_cache_fetch_unit (Workshop subscribe). */
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\dedup\\split4\\mods", top);
+    mt_mkdirs_for(mods);
+    CreateDirectoryA(mods, NULL);
+    sh_cache_set_mods_root(mods);
+    sh_cache_local_changed();
+    sh_cache_set_parallel_archive_threshold(1024);
+    dedup_reset_counters();
+    {
+        sh_cache_fetch_stats fst;
+        prog_trace pt;
+        memset(&fst, 0, sizeof fst);
+        memset(&pt, 0, sizeof pt);
+        io.progress = trace_progress;
+        io.context = &pt;
+        CHECK(sh_cache_fetch_unit(rel_unit.hash, &io, &fst) == 0);
+        io.progress = NULL;
+        io.context = NULL;
+        sh_cache_set_parallel_archive_threshold(0);
+        CHECK(fst.archive == 1 && g_dstore.archive_reqs == 4);
+        for (i = 0; i < g_dstore.nshas; i++) CHECK(g_dstore.shas[i].served == 1);
+        CHECK(sh_cache_unit_state(rel_unit.hash, NULL, NULL, NULL) == 1);
+        CHECK(!pt.regressed_done && !pt.regressed_total && !pt.exceeded_total);
+    }
+
+    stub_stop();
+    CHECK(modnet_set_base_url(NULL));
+    sh_cache_set_mods_root(NULL);
+    sh_modmanifest_row_free(&row);
+    sh_unit_free(&rel_unit);
+    for (i = 0; i < DEDUP_NUNITS; i++) sh_unit_free(&map_units[i]);
+    sh_mb_free(&b);
+    dedup_store_free();
+    (void)f;
+}
+
 int main(void)
 {
     char top[MAX_PATH];
     if (!mt_temp_dir("modcache", top, sizeof top)) { fprintf(stderr, "no temp folder\n"); return 1; }
     sh_mb_set_script_check(script_ok);
     sh_cache_set_resolver(&g_game);
+    sh_cache_set_unit_game(game_where, NULL);
     printf("-- composition hash\n");
     test_pointer_sources();
     test_net_retry();
@@ -2849,6 +3690,7 @@ int main(void)
         free(row);
     }
     test_audit_regressions(top);
+    test_dedup_and_resilience(top);
     (void)g_current_rows;
     mt_remove_tree(top);
     if (failures) { fprintf(stderr, "modcache_test: %d check(s) failed\n", failures); return 1; }

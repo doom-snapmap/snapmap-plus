@@ -40,9 +40,12 @@ typedef struct modclaim_plan {
     size_t n;
     char (*units)[MODNET_HASH_HEX + 1];
     int *state;                              /* MODCLAIM_*, per unit */
-    unsigned long long *bytes;               /* per missing unit: the bytes of the files the store lacks */
-    unsigned long long missing_bytes;        /* their sum: what the publish uploads */
+    unsigned long long *bytes;               /* per missing unit: unique missing bytes assigned to this unit */
+    unsigned long long missing_bytes;        /* deduplicated sum across all missing units: what the publish uploads */
     size_t missing, absent, removed;
+    char (**unit_missing)[MODNET_HASH_HEX + 1]; /* optional per-unit deduplicated missing blobs from begin */
+    size_t *unit_nmissing;                      /* optional per-unit deduplicated missing blob counts */
+    int *unit_begun;                            /* optional 1 per unit already begun during modclaim_plan_units */
 } modclaim_plan;
 void modclaim_plan_free(modclaim_plan *plan);
 

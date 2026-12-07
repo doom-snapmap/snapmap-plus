@@ -956,30 +956,51 @@ static void mb_link_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const ch
     mpj_free(arr);
 }
 
-/* registries "handsSubwebs": the author's "hands_subwebs" checked and recorded (hands_subweb.h). */
+/* registries "handsSubwebs": the author's "hands_subwebs" checked and recorded (hands_subweb.h).
+ * In a unit composition (b->from_unit) whose legacy unit manifests lacked mod.hands_subwebs, recover any carried
+ * handsSubweb fragments (sorted by f->path) so already-published maps compose without republishing. */
 static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, const mpj *extra, mb_buf *o, int *first)
 {
     const mpj *list = extra ? mpj_get(extra, "hands_subwebs") : NULL;
-    const char **paths;
+    const char **paths = NULL;
     char *json;
     int i, n = 0, oom = 0;
+    size_t fi;
     mb_ce_ctx c;
-    if (!list) return;
-    if (list->type != MPJ_ARR) {
-        mb_warn(b, "mod.json \"hands_subwebs\" is not a list, so it was ignored. Write it as a list of relative "
-                "paths inside this mod, like \"hands_subwebs\": [\"decls/hands_subweb/example.decl\"].");
-        return;
-    }
-    if (!list->n) return;
-    paths = (const char **)calloc((size_t)list->n, sizeof *paths);
-    if (!paths) { mb_error(b, "out of memory"); return; }
-    for (i = 0; i < list->n; i++) {
-        const mpj *e = list->items[i];
-        if (!e || e->type != MPJ_STR || !e->len || strlen(e->text) != e->len || strchr(e->text, '"')) {
-            mb_warn(b, "mod.json \"hands_subwebs\" entry %zu is not a path string, so it was ignored.", (size_t)i + 1);
-            continue;
+    if (!list && !b->from_unit) return;
+    if (list) {
+        if (list->type != MPJ_ARR) {
+            mb_warn(b, "mod.json \"hands_subwebs\" is not a list, so it was ignored. Write it as a list of relative "
+                    "paths inside this mod, like \"hands_subwebs\": [\"decls/hands_subweb/example.decl\"].");
+            return;
         }
-        paths[n++] = e->text;
+        if (!list->n) return;
+        paths = (const char **)calloc((size_t)list->n, sizeof *paths);
+        if (!paths) { mb_error(b, "out of memory"); return; }
+        for (i = 0; i < list->n; i++) {
+            const mpj *e = list->items[i];
+            if (!e || e->type != MPJ_STR || !e->len || strlen(e->text) != e->len || strchr(e->text, '"')) {
+                mb_warn(b, "mod.json \"hands_subwebs\" entry %zu is not a path string, so it was ignored.", (size_t)i + 1);
+                continue;
+            }
+            paths[n++] = e->text;
+        }
+    } else {
+        size_t count = 0;
+        for (fi = 0; fi < b->file_count; fi++) {
+            const sh_mb_file *f = &b->files[fi];
+            if (!f->stock && !f->absent && f->path && f->ptype && !strcmp(f->ptype, "handsSubweb")) count++;
+        }
+        if (!count) return;
+        if (count > (size_t)INT_MAX || !(paths = (const char **)calloc(count, sizeof *paths))) {
+            mb_error(b, "out of memory");
+            return;
+        }
+        for (fi = 0; fi < b->file_count; fi++) {
+            const sh_mb_file *f = &b->files[fi];
+            if (!f->stock && !f->absent && f->path && f->ptype && !strcmp(f->ptype, "handsSubweb"))
+                paths[n++] = f->path;
+        }
     }
     c.b = b;
     c.root = root;
@@ -1712,6 +1733,22 @@ static size_t mb_md6_material_table(const unsigned char *d, size_t len)
     return at;
 }
 
+/* Rewrite mods/<b->spelled>/ (and md6/mods/<b->spelled>/...) to mods/<b->id>/ when a copied mod's carried binaries
+ * spell an earlier salt (serving rewrites the served bytes length-for-length in modserve_scope.c ms_respelled). */
+static char *mb_respell_name(const sh_mb_bundle *b, const char *name, size_t len, size_t *out_len, int *oom)
+{
+    char *out = NULL;
+    size_t count;
+    if (out_len) *out_len = 0;
+    if (!b || !name || !len || !b->spelled[0] || !b->id[0] || !_stricmp(b->spelled, b->id)) return NULL;
+    count = sh_mb_rekey_text(name, len, b->spelled, b->id, &out, out_len);
+    if (count == (size_t)-1) {
+        if (oom) *oom = 1;
+        return NULL;
+    }
+    return out;
+}
+
 static void mb_model_materials(const unsigned char *data, size_t len, int skinned, mb_need_ctx *c)
 {
     size_t size, table, at;
@@ -1732,8 +1769,15 @@ static void mb_model_materials(const unsigned char *data, size_t len, int skinne
     if (at != len) return;
     at = table;
     for (i = 0; i < surfaces && !c->oom; i++) {
+        const char *raw;
+        char *respelled = NULL;
+        size_t rlen = 0;
         mb_model_string(data, len, &at, &size);
-        mb_optional_need(c, "material", (const char *)data + at - size, size);
+        raw = (const char *)data + at - size;
+        if (!c->file || !c->file->stock) respelled = mb_respell_name(c->bundle, raw, size, &rlen, &c->oom);
+        if (!c->oom)
+            mb_optional_need(c, "material", respelled ? respelled : raw, respelled ? rlen : size);
+        free(respelled);
         at += 12;
     }
 }
@@ -1860,6 +1904,12 @@ int mb_model_needs(sh_mb_bundle *b, size_t file, const sh_mb_resolver *r, const 
             if (heap) HeapFree(GetProcessHeap(), 0, bytes); else free(bytes);
         }
         if (!skl) continue;
+        if (own && !own->stock) {
+            int oom = 0;
+            char *respelled = mb_respell_name(b, skl, strlen(skl), NULL, &oom);
+            if (oom) { free(skl); return 0; }
+            if (respelled) { free(skl); skl = respelled; }
+        }
         if (!(clip = sh_textf("%s/_default.md6anim", skl))) { free(skl); return 0; }
         if (!mb_has_need(&b->files[file], "skeleton", skl) && mb_need_held(b, r, "skeleton", skl)) {
             if (!mb_add_need(&b->files[file], "skeleton", skl, strlen(skl))) ok = 0;

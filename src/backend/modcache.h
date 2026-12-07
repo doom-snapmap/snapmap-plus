@@ -44,6 +44,11 @@ void  sh_cache_set_mods_root(const char *mods_root);
 void  sh_cache_set_store_root(const char *(*fn)(void));
 void  sh_cache_set_resolver(const sh_mb_resolver *resolver);
 void  sh_cache_set_rescan(int (*rescan)(void));
+/* Optional game/product pointer resolver for offline local unit derivation (Tier 0B); NULL uses the default stock/modprog reader. */
+void  sh_cache_set_unit_game(int (*fn)(void *context, const char *request, char sha256[SH_CACHE_HASH_HEX + 1],
+                                       char *source, size_t cap), void *context);
+/* Threshold above which a single unit's >16 missing files split into 4 parallel masked archive fetches (0 restores 32 MiB). */
+void  sh_cache_set_parallel_archive_threshold(unsigned long long min_bytes);
 /* Scope the published metadata read on this thread; its launch worker prepares a new composition. */
 void sh_cache_published_probe(int on);
 
@@ -115,9 +120,9 @@ int   sh_cache_row_known(const char *chash);
 /* 1 when a unit's pointer from `source` (its "game" entry) is checked against this install's bytes before the unit
  * is used; 0 for the product's own container, whose files this product derives again where they serve. */
 int   sh_cache_pointer_checked(const char *source);
-/* A unit file's transfer that failed in the network (a reset connection, a timeout, the store busy: 429, 5xx)
- * is tried again, resumed from what arrived, after a pause that doubles: the milliseconds to wait before try
- * ATTEMPT + 1 (ATTEMPT counts from 0), or -1 when CODE is not such a failure or the tries are spent. */
+/* A unit file's transfer that failed in the network (a reset connection, a timeout, a truncated stream, or the store
+ * busy: 429, 5xx) is tried again, resumed from what arrived, after a pause that doubles: the milliseconds to wait
+ * before try ATTEMPT + 1 (ATTEMPT counts from 0), or -1 when CODE is not such a failure or the tries are spent. */
 int   sh_cache_net_retry_ms(int code, int attempt);
 /* 1 when the composition `chash` is on disk and complete (every unit present when it was made). */
 int   sh_cache_composed(const char *chash, int *complete);
@@ -261,5 +266,9 @@ typedef struct sh_cache_upload_stats {
  * verified by hash. MODNET_OK when the store holds it; else a MODNET_E_ code with *why. */
 int   sh_cache_publish_unit(const char *hash, const modnet_signer *signer, const modnet_io *io, sh_cache_upload_stats *stats,
                             char **why);
+/* Upload a unit whose missing blob set may already be known from a batch begin (`begun` = 1 skips calling begin again). */
+int   sh_cache_publish_unit_known(const char *hash, const char (*known_missing)[MODNET_HASH_HEX + 1], size_t nknown,
+                                  int begun, const modnet_signer *signer, const modnet_io *io,
+                                  sh_cache_upload_stats *stats, char **why);
 
 #endif /* SNAPMAP_PLUS_MODCACHE_H */

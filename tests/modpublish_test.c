@@ -1780,6 +1780,44 @@ int main(int argc, char **argv)
         set_ops();
     }
 
+    printf("-- Tier 0A: publishing a locally present pinned row pre-composes served\\<build> in the background (0 network)\n");
+    {
+        static const char u_manifest[] =
+            "{\"files\":[{\"path\":\"entities/prop.decl\","
+            "\"sha256\":\"%s\",\"size\":%u}],\"format\":2,"
+            "\"root\":{\"kind\":\"entity\",\"name\":\"entities/prop\"}}";
+        static const char decl_bytes[] = "{\n\tedit = {\n\t}\n}\n";
+        char dsha[65], um_buf[512], uhash[65], cmods[MAX_PATH * 2];
+        sh_modmanifest_row prow;
+        const char *proots[1] = { "entities/prop" }, *punits[1];
+        int damaged = 0, complete = 0;
+        _snprintf_s(cmods, sizeof cmods, _TRUNCATE, "%s\\precompose_mods", tmp);
+        CreateDirectoryA(cmods, NULL);
+        sh_cache_set_mods_root(cmods);
+        sh_mb_sha256_hex(decl_bytes, sizeof decl_bytes - 1, dsha);
+        _snprintf_s(um_buf, sizeof um_buf, _TRUNCATE, u_manifest, dsha, (unsigned)(sizeof decl_bytes - 1));
+        sh_mb_sha256_hex(um_buf, strlen(um_buf), uhash);
+        CHECK(sh_cache_import_blob(dsha, decl_bytes, sizeof decl_bytes - 1, &damaged) && !damaged);
+        CHECK(sh_cache_put_manifest(uhash, um_buf, strlen(um_buf)));
+        CHECK(sh_cache_unit_state(uhash, NULL, NULL, NULL) == 1);
+        punits[0] = uhash;
+        sh_modmanifest_list_free(&g_rows);
+        memset(&prow, 0, sizeof prow);
+        strcpy_s(prow.salt, sizeof prow.salt, "alexpink");
+        CHECK(sh_modmanifest_row_set_name(&prow, "Alex Props"));
+        CHECK(sh_modmanifest_row_pin(&prow, proots, punits, 1));
+        CHECK(!sh_cache_composed(prow.build, &complete));
+        CHECK(sh_modmanifest_list_add(&g_rows, &prow));
+        fc_set_unit(uhash, MODCLAIM_HELD, 0);
+        publish(1);
+        CHECK(engine_save() == 1);
+        CHECK(modnet_bg_wait(10000));
+        PUMP_UNTIL(idle_all());
+        CHECK(sh_cache_composed(prow.build, &complete) && complete == 1);
+        sh_modmanifest_row_free(&prow);
+        sh_cache_set_mods_root(NULL);
+    }
+
     sh_modmanifest_list_free(&g_rows);
     sh_modpublish_test_reset();
     sh_modpublish_test_set_ops(NULL);

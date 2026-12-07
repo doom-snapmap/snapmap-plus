@@ -1,5 +1,6 @@
 /* modpin.c -- pinning a map's local rows to units (modpin.h). */
 #include <windows.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,36 +435,68 @@ static int mpn_store(const sh_unit *u, const char *content_root)
     return ok;
 }
 
+typedef struct mpn_sha_slot {
+    uint64_t h;
+    char sha[SH_MB_HASH_HEX + 1];
+} mpn_sha_slot;
+
+static uint64_t mpn_hash_sha(const char *s)
+{
+    uint64_t h = 14695981039346656037ull;
+    size_t i;
+    for (i = 0; i < SH_MB_HASH_HEX; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ull;
+    }
+    return h ? h : 1;
+}
+
 /* The bytes the units carry, each file once (by its SHA-256): what the row costs a player. */
 static unsigned long long mpn_bytes(const sh_unit *units, size_t n)
 {
     unsigned long long total = 0;
-    char (*seen)[SH_MB_HASH_HEX + 1] = NULL;
-    size_t nseen = 0, cseen = 0, i;
+    mpn_sha_slot *slots = NULL;
+    size_t nseen = 0, cap = 0, i;
     int k;
     for (i = 0; i < n; i++) {
         mpj *m = mpj_parse(units[i].manifest, units[i].manifest_len);
         const mpj *files = m ? mpj_get(m, "files") : NULL;
         for (k = 0; files && files->type == MPJ_ARR && k < files->n; k++) {
             const mpj *sha = mpj_get(files->items[k], "sha256"), *size = mpj_get(files->items[k], "size");
-            size_t j;
+            uint64_t h;
+            size_t idx;
             int dup = 0;
             if (!sha || sha->type != MPJ_STR || strlen(sha->text) != SH_MB_HASH_HEX) continue;
-            for (j = 0; j < nseen && !dup; j++) dup = !strcmp(seen[j], sha->text);
-            if (dup) continue;
-            if (nseen == cseen) {
-                size_t c = cseen ? cseen * 2 : 256;
-                char (*g)[SH_MB_HASH_HEX + 1] = realloc(seen, c * sizeof *g);
-                if (!g) break;
-                seen = g;
-                cseen = c;
+            if ((nseen + 1) * 2 > cap) {
+                size_t ncap = cap ? cap * 2 : 512, j;
+                mpn_sha_slot *ns = (mpn_sha_slot *)calloc(ncap, sizeof *ns);
+                if (!ns) break;
+                for (j = 0; j < cap; j++) {
+                    size_t nidx;
+                    if (!slots[j].h) continue;
+                    for (nidx = (size_t)(slots[j].h & (ncap - 1)); ns[nidx].h; nidx = (nidx + 1) & (ncap - 1)) {}
+                    ns[nidx] = slots[j];
+                }
+                free(slots);
+                slots = ns;
+                cap = ncap;
             }
-            strcpy_s(seen[nseen++], SH_MB_HASH_HEX + 1, sha->text);
+            h = mpn_hash_sha(sha->text);
+            for (idx = (size_t)(h & (cap - 1)); slots[idx].h; idx = (idx + 1) & (cap - 1)) {
+                if (slots[idx].h == h && !memcmp(slots[idx].sha, sha->text, SH_MB_HASH_HEX)) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup) continue;
+            slots[idx].h = h;
+            memcpy(slots[idx].sha, sha->text, SH_MB_HASH_HEX + 1);
+            nseen++;
             total += (unsigned long long)mpj_int(size);
         }
         mpj_free(m);
     }
-    free(seen);
+    free(slots);
     return total;
 }
 
@@ -546,32 +579,109 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     hashes = (const char **)calloc(keep + cap + 1, sizeof *hashes);
     staged_missing = (const char **)calloc(cap + 1, sizeof *staged_missing);
     if (!all || !units || !roots || !hashes || !staged_missing) goto done;
-    for (i = 0; i < cap; i++) {
-        const char *name = all[i];
-        size_t k;
-        int dup = 0;
-        if (!name || !name[0]) continue;
-        if (!mpn_unit_of(&b, folder, name, &units[n], content_root, &why)) {
-            if (!units[n].absent_root)
-                mpn_logf("MODS: pin: %s of %s did not make a unit (%s)", name, b.name ? b.name : row->salt, why ? why : "?");
-            if (!publish && !units[n].absent_root) {
-                mpn_result(out, row, SH_MODPIN_UNPROVED, 0, 0, why);
-                state = SH_MODPIN_UNPROVED;
-                goto done;
+    {
+        sh_unit *pre = (sh_unit *)calloc(cap + 1, sizeof *pre);
+        unsigned char *pre_ok = (unsigned char *)calloc(cap + 1, 1);
+        const char **miss = (const char **)calloc(cap + 1, sizeof *miss);
+        size_t *miss_at = (size_t *)calloc(cap + 1, sizeof *miss_at);
+        size_t nmiss = 0, m;
+        int batched = 0;
+        if (pre && pre_ok && miss && miss_at) {
+            for (i = 0; i < cap; i++) {
+                const char *name = all[i];
+                char unit[SH_MB_HASH_HEX + 1], *mroot = NULL;
+                int empty = 0;
+                if (!name || !name[0]) continue;
+                if (mpn_memo_find(b.hash, name, unit, &mroot, &empty)) {
+                    size_t mlen = 0;
+                    char *manifest = NULL;
+                    if (content_root) {
+                        char *path = sh_textf("%s\\units\\%s.json", content_root, unit);
+                        manifest = path ? (char *)sh_mb_read_file(path, 1u << 30, &mlen) : NULL;
+                        free(path);
+                    } else manifest = sh_cache_manifest(unit, &mlen);
+                    if (manifest) {
+                        strcpy_s(pre[i].hash, sizeof pre[i].hash, unit);
+                        pre[i].root = mroot;
+                        pre[i].manifest = manifest;
+                        pre[i].manifest_len = mlen;
+                        pre[i].empty = empty;
+                        pre_ok[i] = 1;
+                        continue;
+                    }
+                    free(mroot);
+                }
+                miss[nmiss] = name;
+                miss_at[nmiss++] = i;
             }
-            staged_missing[nstaged_missing++] = name;
-            free(why);
-            why = NULL;
-            continue;
+            if (nmiss > 1) {
+                sh_unit *bout = (sh_unit *)calloc(nmiss, sizeof *bout);
+                sh_unit_env env;
+                env.game = g_game;
+                env.game_context = g_game_ctx;
+                if (bout && sh_unit_of_many(&b, folder, miss, nmiss, &env, bout, NULL)) {
+                    for (m = 0; m < nmiss; m++) {
+                        size_t at = miss_at[m];
+                        if (!bout[m].absent_root) {
+                            mpn_memo_put(&b, miss[m], &bout[m]);
+                            pre[at] = bout[m];
+                            memset(&bout[m], 0, sizeof bout[m]);
+                            pre_ok[at] = 1;
+                        } else {
+                            pre[at].absent_root = 1;
+                            pre_ok[at] = 2;
+                        }
+                    }
+                    batched = 1;
+                }
+                free(bout);
+            }
         }
-        /* An empty support unit stays out of a row that names something else; a rule the map turned on is named
-         * even when it gives the map nothing, so the row keeps saying it. */
-        if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty &&
-            (n || row->missing_count || nstaged_missing || i + 1 < cap))
-            dup = 1;
-        for (k = 0; k < n && !dup; k++) dup = !strcmp(units[k].hash, units[n].hash);
-        if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
-        n++;
+        free((void *)miss);
+        free(miss_at);
+        for (i = 0; i < cap; i++) {
+            const char *name = all[i];
+            size_t k;
+            int dup = 0, got = 0;
+            if (!name || !name[0]) continue;
+            if (pre_ok && pre_ok[i] == 1) {
+                units[n] = pre[i];
+                memset(&pre[i], 0, sizeof pre[i]);
+                got = 1;
+            } else if (batched && pre_ok && pre_ok[i] == 2) {
+                units[n].absent_root = 1;
+                got = 0;
+            } else {
+                got = mpn_unit_of(&b, folder, name, &units[n], content_root, &why);
+            }
+            if (!got) {
+                if (!units[n].absent_root)
+                    mpn_logf("MODS: pin: %s of %s did not make a unit (%s)", name, b.name ? b.name : row->salt, why ? why : "?");
+                if (!publish && !units[n].absent_root) {
+                    mpn_result(out, row, SH_MODPIN_UNPROVED, 0, 0, why);
+                    state = SH_MODPIN_UNPROVED;
+                    for (m = 0; pre && m < cap; m++) sh_unit_free(&pre[m]);
+                    free(pre);
+                    free(pre_ok);
+                    goto done;
+                }
+                staged_missing[nstaged_missing++] = name;
+                free(why);
+                why = NULL;
+                continue;
+            }
+            /* An empty support unit stays out of a row that names something else; a rule the map turned on is named
+             * even when it gives the map nothing, so the row keeps saying it. */
+            if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty &&
+                (n || row->missing_count || nstaged_missing || i + 1 < cap))
+                dup = 1;
+            for (k = 0; k < n && !dup; k++) dup = !strcmp(units[k].hash, units[n].hash);
+            if (dup) { sh_unit_free(&units[n]); memset(&units[n], 0, sizeof units[n]); continue; }
+            n++;
+        }
+        for (m = 0; pre && m < cap; m++) sh_unit_free(&pre[m]);
+        free(pre);
+        free(pre_ok);
     }
     for (i = 0; i < keep; i++) {
         roots[i] = row->roots[i];
@@ -667,6 +777,31 @@ int sh_modpin_row_differs(const sh_modmanifest_row *row)
         differs = mpn_unit_of(&b, folder, row->missing[k], &u, NULL, &why);
         sh_unit_free(&u);
         free(why);
+    }
+    if (!differs && row->unit_count > 1) {
+        const char **miss = (const char **)calloc(row->unit_count, sizeof *miss);
+        size_t nmiss = 0, m;
+        if (miss) {
+            for (k = 0; k < row->unit_count; k++) {
+                char unit[SH_MB_HASH_HEX + 1], *root = NULL;
+                if (row->roots[k] && mpn_memo_find(b.hash, row->roots[k], unit, &root, NULL)) free(root);
+                else if (row->roots[k]) miss[nmiss++] = row->roots[k];
+            }
+            if (nmiss > 1) {
+                sh_unit *bout = (sh_unit *)calloc(nmiss, sizeof *bout);
+                sh_unit_env env;
+                env.game = g_game;
+                env.game_context = g_game_ctx;
+                if (bout && sh_unit_of_many(&b, folder, miss, nmiss, &env, bout, NULL)) {
+                    for (m = 0; m < nmiss; m++) {
+                        if (!bout[m].absent_root) mpn_memo_put(&b, miss[m], &bout[m]);
+                        sh_unit_free(&bout[m]);
+                    }
+                }
+                free(bout);
+            }
+            free((void *)miss);
+        }
     }
     for (k = 0; k < row->unit_count && !differs; k++) {
         char unit[SH_MB_HASH_HEX + 1], *root = NULL, *why = NULL;

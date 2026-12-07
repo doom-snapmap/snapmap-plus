@@ -22,6 +22,24 @@
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #endif
+#ifndef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
+#define WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL 133
+#endif
+#ifndef WINHTTP_PROTOCOL_FLAG_HTTP2
+#define WINHTTP_PROTOCOL_FLAG_HTTP2 0x1
+#endif
+#ifndef WINHTTP_OPTION_DECOMPRESSION
+#define WINHTTP_OPTION_DECOMPRESSION 118
+#endif
+#ifndef WINHTTP_DECOMPRESSION_FLAG_GZIP
+#define WINHTTP_DECOMPRESSION_FLAG_GZIP 0x00000001
+#endif
+#ifndef WINHTTP_DECOMPRESSION_FLAG_DEFLATE
+#define WINHTTP_DECOMPRESSION_FLAG_DEFLATE 0x00000002
+#endif
+#ifndef WINHTTP_DECOMPRESSION_FLAG_ALL
+#define WINHTTP_DECOMPRESSION_FLAG_ALL (WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE)
+#endif
 
 /* The release tag the build stamps (build.ps1 -Version), "dev" for a local build; the store counts clients by it and
  * refuses retired ones. */
@@ -32,7 +50,9 @@
 #define MN_WIDEN(x)     MN_WIDEN2(x)
 #define MN_AGENT        L"snapmap-plus/" MN_WIDEN(SNAPMAP_PLUS_VERSION)
 #define MN_CHUNK        (256u * 1024u)
-#define MN_UPLOAD_CHUNK (64u * 1024u)
+#define MN_UPLOAD_CHUNK (512u * 1024u)
+#define MN_MAX_CONNS_PER_SERVER 16
+#define MN_BLOB_PART_THREADS    4
 #define MN_ERROR_BODY   (64u * 1024u)
 #define MN_SMALL_BODY   (64u * 1024u)
 #define MN_RESOLVE_MS   15000
@@ -337,6 +357,13 @@ static int mn_open_session_locked(int stream, char *why, size_t why_cap)
         protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
         WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof protocols);
     }
+    {
+        DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+        DWORD max_conns = MN_MAX_CONNS_PER_SERVER;
+        (void)WinHttpSetOption(session, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof http2);
+        (void)WinHttpSetOption(session, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &max_conns, sizeof max_conns);
+        (void)WinHttpSetOption(session, WINHTTP_OPTION_MAX_CONNS_PER_1_0_SERVER, &max_conns, sizeof max_conns);
+    }
     g_sessions[stream] = session;
     return 1;
 }
@@ -557,7 +584,7 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
     unsigned char *buf = NULL;
     size_t got = 0, cap = 0;
     unsigned long long declared = 0, cap_bytes, retained = 0, full = 0;
-    int code = MODNET_OK, have_declared = 0;
+    int code = MODNET_OK, have_declared = 0, decomp_on = 0;
     mn_stream download = {0}, *stream = q->sink ? &download : NULL;
 
     *resp = NULL;
@@ -589,6 +616,10 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof policy);
     features = WINHTTP_DISABLE_COOKIES;
     WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features);
+    if (!q->sink && (!q->headers || !wcsstr(q->headers, L"Range:"))) {
+        DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
+        decomp_on = WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof decomp) != 0;
+    }
     if (q->receive_ms) WinHttpSetTimeouts(req, MN_RESOLVE_MS, MN_CONNECT_MS, MN_SEND_MS, (int)q->receive_ms);
     if (q->content_type) {
         units = MultiByteToWideChar(CP_UTF8, 0, q->content_type, -1, NULL, 0);
@@ -683,6 +714,13 @@ static int mn_exchange(const mn_req *q, unsigned char **resp, size_t *resp_len, 
             wchar_t *end = NULL;
             declared = _wcstoui64(cl, &end, 10);
             have_declared = end && end != cl && *end == 0;
+        }
+        if (decomp_on && have_declared) {
+            wchar_t ce[32];
+            DWORD cen = sizeof ce;
+            if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_ENCODING, WINHTTP_HEADER_NAME_BY_INDEX, ce, &cen,
+                                    WINHTTP_NO_HEADER_INDEX) && ce[0])
+                have_declared = 0;
         }
     }
     if (q->length && have_declared) *q->length = declared;
@@ -956,13 +994,17 @@ static void mn_put(mn_buf *b, const char *s, size_t n)
 static void mn_puts(mn_buf *b, const char *s) { mn_put(b, s, strlen(s)); }
 
 /* A JSON string with '"', '\\' and control characters escaped. */
-static void mn_put_json_string(mn_buf *b, const char *s)
+static void mn_put_json_string_n(mn_buf *b, const char *s, size_t len)
 {
+    size_t i;
     mn_put(b, "\"", 1);
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
         if (c == '"') mn_put(b, "\\\"", 2);
         else if (c == '\\') mn_put(b, "\\\\", 2);
+        else if (c == '\n') mn_put(b, "\\n", 2);
+        else if (c == '\r') mn_put(b, "\\r", 2);
+        else if (c == '\t') mn_put(b, "\\t", 2);
         else if (c < 0x20) {
             char esc[8];
             _snprintf_s(esc, sizeof esc, _TRUNCATE, "\\u%04x", c);
@@ -970,6 +1012,27 @@ static void mn_put_json_string(mn_buf *b, const char *s)
         } else mn_put(b, (const char *)&c, 1);
     }
     mn_put(b, "\"", 1);
+}
+
+static void mn_put_json_string(mn_buf *b, const char *s)
+{
+    mn_put_json_string_n(b, s, strlen(s));
+}
+
+static char *mn_clean_ascii_str(const char *s)
+{
+    char *out;
+    size_t i, w = 0;
+    if (!s || !s[0]) return NULL;
+    out = (char *)malloc(strlen(s) + 1);
+    if (!out) return NULL;
+    for (i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 0x20 && c < 0x7f) out[w++] = (char)c;
+    }
+    out[w] = 0;
+    if (!w) { free(out); return NULL; }
+    return out;
 }
 
 typedef struct mn_hashset { char (*v)[MODNET_HASH_HEX + 1]; int n, cap; } mn_hashset;
@@ -1142,7 +1205,6 @@ static int mn_get_resumed(const char *route, const char *out_path, unsigned long
         q.range_total = &full;
         q.headers = range;
         code = mn_exchange(&q, &resp, &rlen, io, r);
-        if (code == MODNET_OK && !FlushFileBuffers(h)) code = mn_fail(r, MODNET_E_ARG, "the download cannot be written (error %lu)", GetLastError());
         CloseHandle(h);
         if (code == MODNET_OK && r->status == 206 && have + (r->received - before) < full) {
             /* The store returned only part of the requested suffix. */
@@ -1245,6 +1307,170 @@ int modnet_begin_unit(const char *hash, const char *manifest, size_t len, const 
     return mn_end(r, t0, code);
 }
 
+void modnet_begin_units_free(modnet_begin_unit_out *out, size_t n)
+{
+    size_t i;
+    if (!out) return;
+    for (i = 0; i < n; i++) {
+        free(out[i].missing);
+        free(out[i].why);
+    }
+    if (n) memset(out, 0, n * sizeof *out);
+}
+
+int modnet_begin_units(const modnet_begin_item *items, size_t n, const modnet_signer *signer,
+                       modnet_begin_unit_out *out, const modnet_io *io, modnet_result *r)
+{
+    modnet_result local;
+    double t0;
+    size_t at = 0, i;
+    int code = MODNET_OK;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (n && (!items || !out)) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    if (out && n) memset(out, 0, n * sizeof *out);
+    for (i = 0; i < n; i++) {
+        size_t mlen = items[i].manifest ? (items[i].len ? items[i].len : strlen(items[i].manifest)) : 0;
+        if (!modnet_valid_hash(items[i].hash) || !items[i].manifest || !mlen)
+            return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, "bad unit begin item"));
+    }
+    while (at < n && code == MODNET_OK) {
+        mn_buf body = {0};
+        size_t batch = 0;
+        char body_sha[MODNET_HASH_HEX + 1];
+        wchar_t *headers = NULL;
+        unsigned char *resp = NULL;
+        size_t rlen = 0;
+        mn_req q;
+        mn_puts(&body, "{\"units\":[");
+        while (at + batch < n && batch < MODNET_BEGIN_BATCH_MAX) {
+            const modnet_begin_item *it = &items[at + batch];
+            size_t mlen = it->len ? it->len : strlen(it->manifest);
+            /* Conservative escaped-JSON estimate; always allow at least 1 unit per request. */
+            size_t est = mlen + (mlen >> 2) + 128;
+            if (batch > 0 && body.n + est > MODNET_BEGIN_BATCH_BYTES) break;
+            if (batch > 0) mn_put(&body, ",", 1);
+            mn_puts(&body, "{\"hash\":\"");
+            mn_put(&body, it->hash, MODNET_HASH_HEX);
+            mn_puts(&body, "\",\"manifest\":");
+            mn_put_json_string_n(&body, it->manifest, mlen);
+            mn_put(&body, "}", 1);
+            batch++;
+            if (body.n >= MODNET_BEGIN_BATCH_BYTES) break;
+        }
+        mn_puts(&body, "]}");
+        if (body.bad) { free(body.p); code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
+        sh_mb_sha256_hex(body.p, body.n, body_sha);
+        if (!(headers = mn_sign(signer, "POST", "/mods/units/begin", body_sha, r))) {
+            free(body.p);
+            code = r->code ? r->code : MODNET_E_ARG;
+            break;
+        }
+        memset(&q, 0, sizeof q);
+        q.verb = L"POST";
+        q.route = "/mods/units/begin";
+        q.content_type = "application/json";
+        q.body = (const unsigned char *)body.p;
+        q.body_len = body.n;
+        q.headers = headers;
+        q.receive_ms = 60000;
+        q.max_response = 64ull << 20;
+        code = mn_exchange(&q, &resp, &rlen, io, r);
+        free(headers);
+        free(body.p);
+        if (code == MODNET_OK && (r->status == 404 || r->status == 405 || r->status == 501)) {
+            code = mn_fail(r, MODNET_E_NOT_FOUND, "batch begin route not available (HTTP %d)", r->status);
+        } else if (code == MODNET_OK && r->status != 200) {
+            code = mn_status_fail(r, resp, rlen, "begin");
+        } else if (code == MODNET_OK) {
+            mpj *root = mpj_parse_decoded((const char *)resp, rlen, 0);
+            const mpj *uobj = root && root->type == MPJ_OBJ ? mpj_get(root, "units") : NULL;
+            if (!uobj || uobj->type != MPJ_OBJ)
+                code = mn_fail(r, MODNET_E_PROTOCOL, "begin: the answer has no units object");
+            for (i = 0; code == MODNET_OK && i < batch; i++) {
+                const mpj *e = mpj_get(uobj, items[at + i].hash);
+                const mpj *hv, *rm, *rf, *wv;
+                if (!e || e->type != MPJ_OBJ) {
+                    code = mn_fail(r, MODNET_E_PROTOCOL, "begin: the answer leaves out a unit");
+                    break;
+                }
+                hv = mpj_get(e, "held");
+                rm = mpj_get(e, "removed");
+                rf = mpj_get(e, "refused");
+                wv = mpj_get(e, "why");
+                if (!wv || wv->type != MPJ_STR) wv = mpj_get(e, "error");
+                if (!wv || wv->type != MPJ_STR) wv = mpj_get(e, "message");
+                if (rm && rm->type == MPJ_BOOL && rm->b) {
+                    out[at + i].removed = 1;
+                    if (wv && wv->type == MPJ_STR) out[at + i].why = mn_clean_ascii_str(wv->text);
+                } else if (rf && rf->type == MPJ_BOOL && rf->b) {
+                    out[at + i].refused = 1;
+                    if (wv && wv->type == MPJ_STR) out[at + i].why = mn_clean_ascii_str(wv->text);
+                } else if (hv && hv->type == MPJ_BOOL && hv->b) {
+                    out[at + i].held = 1;
+                } else if (!mn_hash_list(e, "missing", &out[at + i].missing, &out[at + i].nmissing) ||
+                           !out[at + i].nmissing) {
+                    code = mn_fail(r, MODNET_E_PROTOCOL, "begin: a unit says neither held nor missing");
+                    break;
+                }
+            }
+            mpj_free(root);
+        }
+        free(resp);
+        at += batch;
+    }
+    if (code != MODNET_OK && out) modnet_begin_units_free(out, n);
+    return mn_end(r, t0, code);
+}
+
+int modnet_put_unit_archive_bytes(const char *hash, const void *bytes, size_t size, const char *sha256_hex,
+                                  const modnet_signer *signer, int *held, const modnet_io *io, modnet_result *r)
+{
+    modnet_result local;
+    char route[112], sha[MODNET_HASH_HEX + 1];
+    unsigned char *resp = NULL;
+    size_t rlen = 0;
+    wchar_t *headers;
+    mn_req q;
+    double t0;
+    int code;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (held) *held = 0;
+    if (!modnet_valid_hash(hash) || !bytes || !size || (unsigned long long)size > MODNET_ONE_REQUEST_MAX)
+        return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    if (sha256_hex) {
+        if (!modnet_valid_hash(sha256_hex)) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, "bad archive hash"));
+        memcpy(sha, sha256_hex, MODNET_HASH_HEX + 1);
+    } else {
+        sh_mb_sha256_hex(bytes, size, sha);
+    }
+    _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/unit/%s/archive", hash);
+    if (!(headers = mn_sign(signer, "PUT", route, sha, r))) return mn_end(r, t0, r->code ? r->code : MODNET_E_ARG);
+    memset(&q, 0, sizeof q);
+    q.verb = L"PUT";
+    q.route = route;
+    q.content_type = MODNET_ARCHIVE_TYPE;
+    q.body = (const unsigned char *)bytes;
+    q.body_len = size;
+    q.headers = headers;
+    q.receive_ms = MN_COMPLETE_MS;
+    q.progress_upload = 1;
+    q.max_response = MN_SMALL_BODY * 64;
+    code = mn_exchange(&q, &resp, &rlen, io, r);
+    free(headers);
+    if (code == MODNET_OK && r->status != 200 && r->status != 201) code = mn_status_fail(r, resp, rlen, "archive");
+    else if (code == MODNET_OK) {
+        mpj *root = mpj_parse((const char *)resp, rlen);
+        const mpj *hv = root && root->type == MPJ_OBJ ? mpj_get(root, "held") : NULL;
+        if (held) *held = hv && hv->type == MPJ_BOOL && hv->b;
+        r->created = r->status == 201;
+        mpj_free(root);
+    }
+    free(resp);
+    return mn_end(r, t0, code);
+}
+
 int modnet_put_unit_archive(const char *hash, const char *path, unsigned long long size, const modnet_signer *signer,
                             int *held, const modnet_io *io, modnet_result *r)
 {
@@ -1315,15 +1541,139 @@ static int mn_file_range_sha(HANDLE h, unsigned long long off, unsigned long lon
     return 1;
 }
 
+typedef struct mn_part_task {
+    unsigned long long part_num;
+    unsigned long long off, len;
+    char route[128];
+    wchar_t *extra;
+    unsigned long long done;
+} mn_part_task;
+
+typedef struct mn_part_pool {
+    const wchar_t *wpath;
+    mn_part_task *tasks;
+    size_t ntasks;
+    unsigned long long total_bytes;
+    unsigned long long high_done;
+    const modnet_io *outer;
+    CRITICAL_SECTION lock;
+    volatile LONG next;
+    volatile LONG stop;
+    int err_code;
+    int err_status;
+    int err_offline;
+    unsigned long long err_retry_ms, err_qused, err_qlimit;
+    char *err_msg;
+    unsigned long long sent, received;
+    unsigned requests, parts_sent;
+} mn_part_pool;
+
+typedef struct mn_part_slot {
+    mn_part_pool *pool;
+    size_t idx;
+} mn_part_slot;
+
+static void mn_part_progress(void *context, unsigned long long done, unsigned long long total)
+{
+    mn_part_slot *s = (mn_part_slot *)context;
+    mn_part_pool *p = s->pool;
+    unsigned long long sum = 0;
+    size_t i;
+    (void)total;
+    if (!p->outer || !p->outer->progress || !p->total_bytes) return;
+    EnterCriticalSection(&p->lock);
+    if (done > p->tasks[s->idx].len) done = p->tasks[s->idx].len;
+    if (done > p->tasks[s->idx].done) {
+        p->tasks[s->idx].done = done;
+        for (i = 0; i < p->ntasks; i++) sum += p->tasks[i].done;
+        if (sum > p->total_bytes) sum = p->total_bytes;
+        if (sum > p->high_done) p->high_done = sum;
+        else sum = p->high_done;
+        p->outer->progress(p->outer->context, sum, p->total_bytes);
+    }
+    LeaveCriticalSection(&p->lock);
+}
+
+static DWORD WINAPI mn_part_worker(LPVOID context)
+{
+    mn_part_pool *p = (mn_part_pool *)context;
+    HANDLE th = CreateFileW(p->wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (th == INVALID_HANDLE_VALUE) {
+        EnterCriticalSection(&p->lock);
+        if (p->err_code == MODNET_OK) {
+            p->err_code = MODNET_E_ARG;
+            p->err_msg = _strdup("the file cannot be opened");
+        }
+        InterlockedExchange(&p->stop, 1);
+        LeaveCriticalSection(&p->lock);
+        return 0;
+    }
+    for (;;) {
+        LONG idx = InterlockedIncrement(&p->next) - 1;
+        mn_part_task *task;
+        mn_part_slot slot;
+        modnet_io pio;
+        modnet_result pr;
+        mn_req q;
+        unsigned char *resp = NULL;
+        size_t rlen = 0;
+        int code;
+        if (idx < 0 || (size_t)idx >= p->ntasks || InterlockedCompareExchange(&p->stop, 0, 0)) break;
+        task = &p->tasks[idx];
+        slot.pool = p;
+        slot.idx = (size_t)idx;
+        memset(&pio, 0, sizeof pio);
+        if (p->outer) pio.cancel = p->outer->cancel;
+        pio.progress = mn_part_progress;
+        pio.context = &slot;
+        memset(&pr, 0, sizeof pr);
+        memset(&q, 0, sizeof q);
+        q.verb = L"PUT";
+        q.route = task->route;
+        q.content_type = "application/octet-stream";
+        q.body_file = th;
+        q.body_offset = task->off;
+        q.body_len = (size_t)task->len;
+        q.headers = task->extra;
+        q.max_response = MN_SMALL_BODY;
+        code = mn_exchange(&q, &resp, &rlen, &pio, &pr);
+        if (code == MODNET_OK && pr.status != 200) code = mn_status_fail(&pr, resp, rlen, "part");
+        free(resp);
+        EnterCriticalSection(&p->lock);
+        p->sent += pr.sent;
+        p->received += pr.received;
+        p->requests += pr.requests;
+        if (code == MODNET_OK) {
+            p->parts_sent++;
+            if (task->len > task->done) task->done = task->len;
+        } else {
+            if (p->err_code == MODNET_OK) {
+                p->err_code = code;
+                p->err_status = pr.status;
+                p->err_offline = pr.offline;
+                p->err_retry_ms = pr.retry_after_ms;
+                p->err_qused = pr.quota_used;
+                p->err_qlimit = pr.quota_limit;
+                p->err_msg = pr.message && pr.message[0] ? _strdup(pr.message) : NULL;
+            }
+            InterlockedExchange(&p->stop, 1);
+        }
+        LeaveCriticalSection(&p->lock);
+    }
+    CloseHandle(th);
+    return 0;
+}
+
 int modnet_put_blob(const char *sha, const char *path, unsigned long long size, const modnet_signer *signer,
                     const modnet_io *io, modnet_result *r)
 {
     modnet_result local;
     char route[128], body[64];
     unsigned char *resp = NULL;
-    size_t rlen = 0;
-    unsigned long long part_size = 0, parts = 0;
+    size_t rlen = 0, ntasks = 0, i;
+    unsigned long long part_size = 0, parts = 0, total_to_send = 0;
     unsigned char *have = NULL;
+    mn_part_task *tasks = NULL;
     wchar_t *wpath;
     HANDLE h;
     double t0;
@@ -1347,8 +1697,8 @@ int modnet_put_blob(const char *sha, const char *path, unsigned long long size, 
             parts = (unsigned long long)mpj_int(pn);
             have = calloc((size_t)parts + 1, 1);
             if (!have) code = mn_fail(r, MODNET_E_NOMEM, NULL);
-            for (int i = 0; have && hv && hv->type == MPJ_ARR && i < hv->n; i++) {
-                long long n = mpj_int(hv->items[i]);
+            for (int k = 0; have && hv && hv->type == MPJ_ARR && k < hv->n; k++) {
+                long long n = mpj_int(hv->items[k]);
                 if (n >= 1 && (unsigned long long)n <= parts) have[n] = 1;
             }
         }
@@ -1360,40 +1710,72 @@ int modnet_put_blob(const char *sha, const char *path, unsigned long long size, 
     wpath = sh_mb_wpath(path);
     h = wpath ? CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL)
               : INVALID_HANDLE_VALUE;
-    free(wpath);
-    if (h == INVALID_HANDLE_VALUE) { free(have); return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, "the file cannot be opened")); }
+    if (h == INVALID_HANDLE_VALUE) { free(wpath); free(have); return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, "the file cannot be opened")); }
+    tasks = (mn_part_task *)calloc((size_t)parts, sizeof *tasks);
+    if (!tasks) { CloseHandle(h); free(wpath); free(have); return mn_end(r, t0, mn_fail(r, MODNET_E_NOMEM, NULL)); }
+    /* Pre-hash and pre-sign every needed part in ascending order before parallel upload. */
     for (unsigned long long n = 1; code == MODNET_OK && n <= parts; n++) {
         unsigned long long off = (n - 1) * part_size, len = n < parts ? part_size : size - off;
-        wchar_t *extra;
-        mn_req q;
         char part_sha[MODNET_HASH_HEX + 1];
         wchar_t *sig;
         if (have[n]) continue;
-        _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/blob/%s/parts/%llu", sha, n);
-        /* Every part is signed over its own bytes, so the store meters it to the key that sent it. */
+        if (mn_cancelled(io)) { code = mn_fail(r, MODNET_E_CANCELLED, NULL); break; }
+        _snprintf_s(tasks[ntasks].route, sizeof tasks[ntasks].route, _TRUNCATE, "/mods/blob/%s/parts/%llu", sha, n);
         if (!mn_file_range_sha(h, off, len, part_sha)) { code = mn_fail(r, MODNET_E_ARG, "the file cannot be read"); break; }
-        if (!(sig = mn_sign(signer, "PUT", route, part_sha, r))) { code = r->code ? r->code : MODNET_E_ARG; break; }
-        extra = sh_wtextf(L"X-Blob-Size: %llu\r\n%s", size, sig);
+        if (!(sig = mn_sign(signer, "PUT", tasks[ntasks].route, part_sha, r))) { code = r->code ? r->code : MODNET_E_ARG; break; }
+        tasks[ntasks].extra = sh_wtextf(L"X-Blob-Size: %llu\r\n%s", size, sig);
         free(sig);
-        if (!extra) { code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
-        memset(&q, 0, sizeof q);
-        q.verb = L"PUT";
-        q.route = route;
-        q.content_type = "application/octet-stream";
-        q.body_file = h;
-        q.body_offset = off;
-        q.body_len = (size_t)len;
-        q.headers = extra;
-        q.max_response = MN_SMALL_BODY;
-        code = mn_exchange(&q, &resp, &rlen, io, r);
-        free(extra);
-        if (code == MODNET_OK && r->status != 200) code = mn_status_fail(r, resp, rlen, "part");
-        else if (code == MODNET_OK) r->parts++;
-        free(resp);
-        resp = NULL;
+        if (!tasks[ntasks].extra) { code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
+        tasks[ntasks].part_num = n;
+        tasks[ntasks].off = off;
+        tasks[ntasks].len = len;
+        total_to_send += len;
+        ntasks++;
     }
     CloseHandle(h);
     free(have);
+    if (code == MODNET_OK && ntasks > 0) {
+        mn_part_pool pool;
+        HANDLE threads[MN_BLOB_PART_THREADS];
+        DWORD started = 0, t, want_threads = 1;
+        if (ntasks > 1 && (total_to_send >= (1ull << 20) || ntasks >= MN_BLOB_PART_THREADS))
+            want_threads = ntasks < MN_BLOB_PART_THREADS ? (DWORD)ntasks : MN_BLOB_PART_THREADS;
+        memset(&pool, 0, sizeof pool);
+        pool.wpath = wpath;
+        pool.tasks = tasks;
+        pool.ntasks = ntasks;
+        pool.total_bytes = total_to_send;
+        pool.outer = io;
+        pool.err_code = MODNET_OK;
+        InitializeCriticalSection(&pool.lock);
+        if (want_threads > 1) {
+            for (t = 0; t < want_threads; t++) {
+                threads[started] = CreateThread(NULL, 0, mn_part_worker, &pool, 0, NULL);
+                if (threads[started]) started++;
+            }
+        }
+        if (!started) (void)mn_part_worker(&pool);
+        else WaitForMultipleObjects(started, threads, TRUE, INFINITE);
+        for (t = 0; t < started; t++) CloseHandle(threads[t]);
+        DeleteCriticalSection(&pool.lock);
+        r->sent += pool.sent;
+        r->received += pool.received;
+        r->requests += pool.requests;
+        r->parts += pool.parts_sent;
+        if (pool.err_code != MODNET_OK) {
+            code = pool.err_code;
+            if (pool.err_status) r->status = pool.err_status;
+            if (pool.err_offline) r->offline = 1;
+            if (pool.err_retry_ms) r->retry_after_ms = pool.err_retry_ms;
+            if (pool.err_qused) r->quota_used = pool.err_qused;
+            if (pool.err_qlimit) r->quota_limit = pool.err_qlimit;
+            if (pool.err_msg) mn_message(r, pool.err_msg);
+            else r->message = modnet_code_text(code);
+        }
+    }
+    for (i = 0; i < ntasks; i++) free(tasks[i].extra);
+    free(tasks);
+    free(wpath);
     if (code != MODNET_OK) return mn_end(r, t0, code);
     _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/blob/%s/complete", sha);
     code = mn_signed_post(route, body, strlen(body), signer, MN_COMPLETE_MS, &resp, &rlen, io, r);
@@ -1833,8 +2215,46 @@ int modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const mo
     if (out) *out = NULL;
     if (len) *len = 0;
     if (!modnet_valid_hash(hash) || !out || !len) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    /* Fast path: direct edge-cached GET /mods/unit/<hash>/manifest (1 request, gzip-eligible, 0 DO archive plan). */
+    {
+        mn_req mq;
+        _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/unit/%s/manifest", hash);
+        memset(&mq, 0, sizeof mq);
+        mq.verb = L"GET";
+        mq.route = route;
+        mq.max_response = 64ull << 20;
+        code = mn_exchange(&mq, &body, &bgot, io, r);
+        if (code != MODNET_OK) { free(body); return mn_end(r, t0, code); }
+        if (r->status == 200) {
+            if (!bgot) { free(body); return mn_end(r, t0, mn_fail(r, MODNET_E_PROTOCOL, "empty unit manifest")); }
+            sh_mb_sha256_hex(body, bgot, have);
+            if (strcmp(have, hash)) { free(body); return mn_end(r, t0, mn_fail(r, MODNET_E_HASH, NULL)); }
+            *out = (char *)body;
+            *len = bgot;
+            return mn_end(r, t0, MODNET_OK);
+        }
+        if (r->status == 404 || r->status == 405 || r->status == 501) {
+            /* If the Worker's manifest route explicitly reported the unit missing ("That unit is not in the mod store."),
+             * return 404 directly; otherwise (older store / test stub without /manifest route) fall back to 2-Range. */
+            char *err = r->status == 404 ? mn_error_text(body, bgot) : NULL;
+            int known_missing = err && strstr(err, "That unit is not in the mod store") != NULL;
+            free(err);
+            if (known_missing) {
+                code = mn_status_fail(r, body, bgot, "manifest");
+                free(body);
+                return mn_end(r, t0, code);
+            }
+            free(body);
+            body = NULL;
+            bgot = 0;
+        } else {
+            code = mn_status_fail(r, body, bgot, "manifest");
+            free(body);
+            return mn_end(r, t0, code);
+        }
+    }
     _snprintf_s(route, sizeof route, _TRUNCATE, "/mods/unit/%s/archive", hash);
-    /* The local header of the archive's first entry: 30 bytes and the name "unit.json"; its data follows, stored. */
+    /* Fallback: local header of the archive's first entry: 30 bytes and the name "unit.json"; its data follows, stored. */
     code = mn_archive_range(route, 0, 30 + 9, &head, &got, io, r);
     if (code != MODNET_OK) return mn_end(r, t0, code);
     if (got < 39 || mn_u32(head) != 0x04034b50ul || mn_u16(head + 8) != 0 || mn_u16(head + 26) != 9 ||
@@ -1854,6 +2274,113 @@ int modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const mo
     *out = (char *)body;
     *len = bgot;
     return mn_end(r, t0, MODNET_OK);
+}
+
+void modnet_unit_manifests_free(modnet_unit_manifest *items, size_t n)
+{
+    size_t i;
+    if (!items) return;
+    for (i = 0; i < n; i++) {
+        free(items[i].bytes);
+        items[i].bytes = NULL;
+        items[i].len = 0;
+        items[i].state = MODNET_UNIT_MISSING;
+    }
+}
+
+int modnet_get_unit_manifests(const char *const *hashes, size_t n, modnet_unit_manifest *out,
+                              const modnet_io *io, modnet_result *r)
+{
+    modnet_result local;
+    double t0;
+    size_t at = 0;
+    int code = MODNET_OK;
+    if (!r) r = &local;
+    mn_begin(r, &t0);
+    if (n && (!hashes || !out)) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
+    for (size_t i = 0; i < n; i++) {
+        out[i].state = MODNET_UNIT_MISSING;
+        out[i].bytes = NULL;
+        out[i].len = 0;
+        if (!modnet_valid_hash(hashes[i])) return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, "bad unit hash"));
+    }
+    while (at < n && code == MODNET_OK) {
+        size_t batch = n - at > MODNET_MANIFESTS_MAX ? MODNET_MANIFESTS_MAX : n - at, i;
+        mn_buf body = {0};
+        unsigned char *resp = NULL;
+        size_t rlen = 0;
+        mn_req q;
+        mn_puts(&body, "{\"units\":[");
+        for (i = 0; i < batch; i++) {
+            if (i) mn_puts(&body, ",");
+            mn_puts(&body, "\"");
+            mn_put(&body, hashes[at + i], MODNET_HASH_HEX);
+            mn_puts(&body, "\"");
+        }
+        mn_puts(&body, "]}");
+        if (body.bad) { free(body.p); code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
+        memset(&q, 0, sizeof q);
+        q.verb = L"POST";
+        q.route = "/mods/units/manifests";
+        q.content_type = "application/json";
+        q.body = (const unsigned char *)body.p;
+        q.body_len = body.n;
+        q.receive_ms = 60000;
+        q.max_response = 64ull << 20;
+        code = mn_exchange(&q, &resp, &rlen, io, r);
+        free(body.p);
+        if (code == MODNET_OK && (r->status == 404 || r->status == 405 || r->status == 501)) {
+            code = mn_fail(r, MODNET_E_NOT_FOUND, "batch manifests route not available (HTTP %d)", r->status);
+        } else if (code == MODNET_OK && r->status != 200) {
+            code = mn_status_fail(r, resp, rlen, "manifests");
+        } else if (code == MODNET_OK) {
+            mpj *root = mpj_parse_decoded((const char *)resp, rlen, 0);
+            const mpj *manifests = root && root->type == MPJ_OBJ ? mpj_get(root, "manifests") : NULL;
+            if (!manifests || manifests->type != MPJ_OBJ)
+                code = mn_fail(r, MODNET_E_PROTOCOL, "manifests: the answer has no manifests object");
+            for (i = 0; code == MODNET_OK && i < batch; i++) {
+                const mpj *entry = mpj_get(manifests, hashes[at + i]);
+                const mpj *st = entry && entry->type == MPJ_OBJ ? mpj_get(entry, "state") : NULL;
+                if (!st || st->type != MPJ_STR) {
+                    code = mn_fail(r, MODNET_E_PROTOCOL, "manifests: the answer leaves out a unit");
+                    break;
+                }
+                if (mpj_str_is(st, "held")) {
+                    const mpj *m = mpj_get(entry, "manifest");
+                    char have[MODNET_HASH_HEX + 1];
+                    char *copy;
+                    if (!m || m->type != MPJ_STR || !m->len) {
+                        code = mn_fail(r, MODNET_E_PROTOCOL, "manifests: a held unit carries no manifest");
+                        break;
+                    }
+                    sh_mb_sha256_hex(m->text, m->len, have);
+                    if (strcmp(have, hashes[at + i])) {
+                        code = mn_fail(r, MODNET_E_HASH, "manifests: a unit's manifest did not match its hash");
+                        break;
+                    }
+                    copy = (char *)malloc(m->len + 1);
+                    if (!copy) { code = mn_fail(r, MODNET_E_NOMEM, NULL); break; }
+                    memcpy(copy, m->text, m->len);
+                    copy[m->len] = 0;
+                    out[at + i].state = MODNET_UNIT_HELD;
+                    out[at + i].bytes = copy;
+                    out[at + i].len = m->len;
+                } else if (mpj_str_is(st, "removed")) {
+                    out[at + i].state = MODNET_UNIT_REMOVED;
+                } else if (mpj_str_is(st, "missing")) {
+                    out[at + i].state = MODNET_UNIT_MISSING;
+                } else {
+                    code = mn_fail(r, MODNET_E_PROTOCOL, "manifests: unexpected unit state");
+                    break;
+                }
+            }
+            mpj_free(root);
+        }
+        free(resp);
+        at += batch;
+    }
+    if (code != MODNET_OK && out) modnet_unit_manifests_free(out, n);
+    return mn_end(r, t0, code);
 }
 
 /* ------------------------------------------------------------ the background lane ---- */

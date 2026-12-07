@@ -142,6 +142,10 @@ typedef struct uw {
     size_t nkeys;
     uw_pair *reqs;         /* every file in the folder or pointed to, by request */
     size_t nreqs;
+    uw_pair *paths;        /* every non-absent file, by lower-cased '/' path */
+    size_t npaths;
+    uw_pair *pnames;       /* every file with a provides name, by lower-cased pname */
+    size_t npnames;
     uw_pair *fams;         /* board squares, by their family's key */
     size_t nfams;
     uw_pair *perms;        /* render program permutations, by their program's name (lower case) */
@@ -169,6 +173,8 @@ typedef struct uw {
     long current;          /* the file being visited, -1 while seeding */
     int registry;          /* tracing a DOOM file the mod changes: it names every object, and reaches none */
     int spelled;           /* a kept binary spells the build's "spelled" */
+    unsigned char *verified; /* batch walk: 1 when file i already passed uw_verify */
+    const mpj *mod_root;   /* batch walk: parsed mod.json root object */
     char *fail;
     int oom;
 } uw;
@@ -187,6 +193,8 @@ typedef struct ug {
     unsigned long long used;
     uw t;
     char **requests;               /* per file: its request (the index's keys outlive a bundle) */
+    char **paths;                  /* per file: its lower-cased '/' path */
+    char **pnames;                 /* per file: its lower-cased pname, or NULL */
     ur_file **refs;                /* per file, NULL until read; a file of pixels has none or its times alone */
     ur_file *loaded;               /* the records read from the cache file, inside `text` */
     size_t nloaded;
@@ -1441,14 +1449,17 @@ static int uw_verify(uw *w, size_t i)
     const sh_mb_file *f = &w->b->files[i];
     const ur_file *r = w->g->refs[i];
     unsigned long long size = 0, mtime = 0, ks = 0, km = 0;
-    int timed = uw_stat(w, f, &size, &mtime), known = 0;
+    int timed, known = 0;
     size_t len = 0;
     unsigned char *bytes;
     char sha[SH_MB_HASH_HEX + 1];
+    if (w->verified && w->verified[i]) return 1;
+    timed = uw_stat(w, f, &size, &mtime);
     if (r && r->mtime) { ks = r->size; km = r->mtime; known = 1; }
     else if (sh_mb_cache_time(w->b, i, &ks, &km)) known = 2;
     if (timed && known && size == f->size && ks == size && km == mtime) {
         if (known == 2) ug_time_note(w, i, size, mtime);
+        if (w->verified) w->verified[i] = 1;
         return 1;
     }
     if (!(bytes = uw_read(w, f, &len))) { uw_fail(w, "%s could not be read", f->path); return 0; }
@@ -1456,6 +1467,7 @@ static int uw_verify(uw *w, size_t i)
     free(bytes);
     if (len != f->size || strcmp(sha, f->blob) != 0) { uw_fail(w, "%s changed since the mod was built", f->path); return 0; }
     if (timed && size == len) ug_time_note(w, i, size, mtime);
+    if (w->verified) w->verified[i] = 1;
     return 1;
 }
 
@@ -1636,18 +1648,30 @@ static int uw_index(uw *w)
     size_t i;
     w->keys = (uw_pair *)calloc(b->file_count + 1, sizeof *w->keys);
     w->reqs = (uw_pair *)calloc(b->file_count + 1, sizeof *w->reqs);
+    w->paths = (uw_pair *)calloc(b->file_count + 1, sizeof *w->paths);
+    w->pnames = (uw_pair *)calloc(b->file_count + 1, sizeof *w->pnames);
     w->fams = (uw_pair *)calloc(b->file_count + 1, sizeof *w->fams);
     w->perms = (uw_pair *)calloc(b->file_count + 1, sizeof *w->perms);
     w->banks = (size_t *)calloc(b->file_count + 1, sizeof *w->banks);
     w->owned = (char **)calloc(b->file_count + 1, sizeof *w->owned);
     w->scripts = (uw_script *)calloc(b->file_count + 1, sizeof *w->scripts);
     w->enums = (uw_enum *)calloc(b->file_count + 1, sizeof *w->enums);
-    if (!w->keys || !w->reqs || !w->fams || !w->perms || !w->banks || !w->owned || !w->scripts || !w->enums) return 0;
+    if (!w->keys || !w->reqs || !w->paths || !w->pnames || !w->fams || !w->perms || !w->banks || !w->owned ||
+        !w->scripts || !w->enums)
+        return 0;
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         char *family = NULL, *program = NULL, *k, stem[SH_MB_BANK_STEM_MAX + 1];
         w->reqs[w->nreqs].key = w->g->requests[i];
         w->reqs[w->nreqs++].file = i;
+        if (f->path && !f->absent) {
+            w->paths[w->npaths].key = w->g->paths[i];
+            w->paths[w->npaths++].file = i;
+        }
+        if (w->g->pnames[i]) {
+            w->pnames[w->npnames].key = w->g->pnames[i];
+            w->pnames[w->npnames++].file = i;
+        }
         if (sh_mb_rp_permutation(f->request, &program, NULL) && program) {
             for (k = program; *k; k++) *k = (char)uw_lower((unsigned char)*k);
             w->perms[w->nperms].key = program;
@@ -1668,6 +1692,8 @@ static int uw_index(uw *w)
     }
     qsort(w->keys, w->nkeys, sizeof *w->keys, uw_pair_cmp);
     qsort(w->reqs, w->nreqs, sizeof *w->reqs, uw_pair_cmp);
+    qsort(w->paths, w->npaths, sizeof *w->paths, uw_pair_cmp);
+    qsort(w->pnames, w->npnames, sizeof *w->pnames, uw_pair_cmp);
     qsort(w->fams, w->nfams, sizeof *w->fams, uw_pair_cmp);
     qsort(w->perms, w->nperms, sizeof *w->perms, uw_pair_cmp);
     for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
@@ -1882,20 +1908,65 @@ static void ub_value(ub *o, const mpj *v)
     }
 }
 
+static int uw_same_rel(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        int ca = uw_lower((unsigned char)*a);
+        int cb = uw_lower((unsigned char)*b);
+        if (ca == '\\') ca = '/';
+        if (cb == '\\') cb = '/';
+        if (ca != cb) return 0;
+        if (!ca) return 1;
+    }
+}
+
 /* Whether an author name (a key or entry of mod.json) names one of the unit's kept files. */
 static int uw_names_kept(const uw *w, const char *body)
 {
-    size_t n = 0, i;
-    char *raw = ub_unescape(body ? body : "", &n), *engine;
+    size_t n = 0, at;
+    char *raw = ub_unescape(body ? body : "", &n), *engine, *target, *p;
     int hit = 0;
     if (!raw) return 0;
     engine = sh_ma_engine_name(w->salt, raw, n);
-    for (i = 0; i < w->b->file_count && !hit; i++) {
-        const sh_mb_file *f = &w->b->files[i];
-        if (!w->keep[i] || !f->pname) continue;
-        hit = !_stricmp(f->pname, engine ? engine : raw);
-    }
+    target = engine ? engine : raw;
+    for (p = target; *p; p++) *p = (char)uw_lower((unsigned char)*p);
+    for (at = uw_lower_bound(w->pnames, w->npnames, target);
+         at < w->npnames && !strcmp(w->pnames[at].key, target) && !hit; at++)
+        hit = w->keep[w->pnames[at].file] != 0;
     free(engine);
+    free(raw);
+    return hit;
+}
+
+/* Whether a mod.json relative path (such as a hands_subwebs entry) names one of the unit's kept files. */
+static int uw_path_kept(const uw *w, const char *body)
+{
+    size_t n = 0, at;
+    char *raw = ub_unescape(body ? body : "", &n), *p, *engine;
+    int hit = 0;
+    if (!raw) return 0;
+    for (p = raw; *p; p++) {
+        char c = (char)uw_lower((unsigned char)*p);
+        *p = c == '\\' ? '/' : c;
+    }
+    for (at = uw_lower_bound(w->paths, w->npaths, raw);
+         at < w->npaths && !strcmp(w->paths[at].key, raw) && !hit; at++)
+        hit = w->keep[w->paths[at].file] != 0;
+    if (!hit && (engine = sh_ma_engine_name(w->salt, raw, n)) != NULL) {
+        for (p = engine; *p; p++) {
+            char c = (char)uw_lower((unsigned char)*p);
+            *p = c == '\\' ? '/' : c;
+        }
+        for (at = uw_lower_bound(w->reqs, w->nreqs, engine);
+             at < w->nreqs && !strcmp(w->reqs[at].key, engine) && !hit; at++)
+            if (!w->b->files[w->reqs[at].file].absent) hit = w->keep[w->reqs[at].file] != 0;
+        free(engine);
+    }
+    if (!hit) {
+        for (at = uw_lower_bound(w->reqs, w->nreqs, raw);
+             at < w->nreqs && !strcmp(w->reqs[at].key, raw) && !hit; at++)
+            if (!w->b->files[w->reqs[at].file].absent) hit = w->keep[w->reqs[at].file] != 0;
+    }
     free(raw);
     return hit;
 }
@@ -1967,13 +2038,17 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     static const char *const presentation[] = { "name", "description", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
     char *text;
     size_t len = 0;
-    mpj *root, *share;
+    mpj *parsed = NULL, *share;
+    const mpj *root = w->mod_root;
     int i, k, j;
-    text = sh_mb_read_unit_source(w->b, w->folder, &len);
-    if (!text) { uw_fail(w, "mod.json could not be read", NULL); return; }
-    root = mpj_parse(text, len);
-    free(text);
-    if (!root || root->type != MPJ_OBJ) { mpj_free(root); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
+    if (!root) {
+        text = sh_mb_read_unit_source(w->b, w->folder, &len);
+        if (!text) { uw_fail(w, "mod.json could not be read", NULL); return; }
+        parsed = mpj_parse(text, len);
+        free(text);
+        if (!parsed || parsed->type != MPJ_OBJ) { mpj_free(parsed); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
+        root = parsed;
+    }
     share = mpj_new(MPJ_OBJ);
     if (share && kind == SH_UNIT_SUPPORT) uw_setting_defaults(w, share, root);
     /* A release carries the whole mod.json but the block Snapmap+ writes: its name, description, an author's
@@ -2020,6 +2095,13 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
                 if (v->items[k] && v->items[k]->type == MPJ_STR && uw_names_kept(w, v->items[k]->text) &&
                     !mpj_push(kept, mpj_clone(v->items[k])))
                     w->oom = 1;
+        } else if (!strcmp(key, "hands_subwebs") && v->type == MPJ_ARR) {
+            kept = mpj_new(MPJ_ARR);
+            for (k = 0; kept && k < v->n; k++)
+                if (v->items[k] && v->items[k]->type == MPJ_STR && uw_path_kept(w, v->items[k]->text) &&
+                    !mpj_push(kept, mpj_clone(v->items[k])))
+                    w->oom = 1;
+            if (kept && !kept->n) { mpj_free(kept); continue; }
         } else if (!strcmp(key, "requirements") && (kind == SH_UNIT_SUPPORT || kind == SH_UNIT_MAP)) {
             /* the mod's as a whole, by scope */
             int oom = 0;
@@ -2035,7 +2117,7 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     else ub_value(o, share);
     *empty = share && !share->n;
     mpj_free(share);
-    mpj_free(root);
+    mpj_free(parsed);
 }
 
 static int uw_ptr_cmp(const void *a, const void *b)
@@ -2321,6 +2403,7 @@ static unsigned long long ug_print(const sh_mb_bundle *b)
         flags[3] = (unsigned char)f->need_count;
         h = ug_mix(h, f->path ? f->path : "", f->path ? strlen(f->path) + 1 : 1);
         h = ug_mix(h, f->request ? f->request : "", f->request ? strlen(f->request) + 1 : 1);
+        h = ug_mix(h, f->pname ? f->pname : "", f->pname ? strlen(f->pname) + 1 : 1);
         h = ug_mix(h, f->blob, strlen(f->blob) + 1);
         h = ug_mix(h, flags, sizeof flags);
     }
@@ -2412,6 +2495,8 @@ static void ug_free(ug *g)
     for (i = 0; i < g->files; i++) {
         if (t->owned) free(t->owned[i]);
         if (g->requests) free(g->requests[i]);
+        if (g->paths) free(g->paths[i]);
+        if (g->pnames) free(g->pnames[i]);
         if (g->edges) { free(g->edges[i].to); free(g->edges[i].outside); }
         if (g->refs && g->refs[i]) {
             ur_file *r = g->refs[i];
@@ -2428,6 +2513,8 @@ static void ug_free(ug *g)
     free(t->enums);
     free(t->keys);
     free(t->reqs);
+    free(t->paths);
+    free(t->pnames);
     free(t->fams);
     free(t->perms);
     free(t->banks);
@@ -2437,6 +2524,8 @@ static void ug_free(ug *g)
     free(t->outside);
     free(t->fail);
     free(g->requests);
+    free(g->paths);
+    free(g->pnames);
     free(g->refs);
     free(g->loaded);
     free(g->text);
@@ -2470,13 +2559,29 @@ static ug *ug_new(const sh_mb_bundle *b, const char *folder, unsigned long long 
     strcpy_s(g->hash, sizeof g->hash, b->hash);
     g->folder = sh_text(folder);
     g->requests = (char **)calloc(b->file_count + 1, sizeof *g->requests);
+    g->paths = (char **)calloc(b->file_count + 1, sizeof *g->paths);
+    g->pnames = (char **)calloc(b->file_count + 1, sizeof *g->pnames);
     g->refs = (ur_file **)calloc(b->file_count + 1, sizeof *g->refs);
     g->edges = (ug_edges *)calloc(b->file_count + 1, sizeof *g->edges);
     t->keep = (unsigned char *)calloc(b->file_count + 1, 1);
     t->queue = (size_t *)calloc(b->file_count + 1, sizeof *t->queue);
     t->from = (long *)calloc(b->file_count + 1, sizeof *t->from);
-    ok = g->folder && g->requests && g->refs && g->edges && t->keep && t->queue && t->from;
-    for (i = 0; ok && i < b->file_count; i++) ok = (g->requests[i] = sh_text(b->files[i].request ? b->files[i].request : "")) != NULL;
+    ok = g->folder && g->requests && g->paths && g->pnames && g->refs && g->edges && t->keep && t->queue && t->from;
+    for (i = 0; ok && i < b->file_count; i++) {
+        char *p;
+        g->requests[i] = sh_text(b->files[i].request ? b->files[i].request : "");
+        g->paths[i] = sh_text(b->files[i].path ? b->files[i].path : "");
+        for (p = g->paths[i]; p && *p; p++) {
+            char c = (char)uw_lower((unsigned char)*p);
+            *p = c == '\\' ? '/' : c;
+        }
+        if (b->files[i].pname) {
+            g->pnames[i] = sh_text(b->files[i].pname);
+            for (p = g->pnames[i]; p && *p; p++) *p = (char)uw_lower((unsigned char)*p);
+            if (!g->pnames[i]) ok = 0;
+        }
+        if (!g->requests[i] || !g->paths[i]) ok = 0;
+    }
     if (ok) {
         ug_load(g);
         ok = uw_index(t);
@@ -2574,6 +2679,8 @@ static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_un
     t = &w->g->t;
     w->keys = t->keys; w->nkeys = t->nkeys;
     w->reqs = t->reqs; w->nreqs = t->nreqs;
+    w->paths = t->paths; w->npaths = t->npaths;
+    w->pnames = t->pnames; w->npnames = t->npnames;
     w->fams = t->fams; w->nfams = t->nfams;
     w->perms = t->perms; w->nperms = t->nperms;
     w->banks = t->banks; w->nbanks = t->nbanks;
@@ -2654,31 +2761,39 @@ static void uw_seed_unclaimed(uw *w)
     static const char *const maps[] = { "hud", "companions", "scenes", NULL };
     const unsigned char *claimed = NULL;
     char *text;
-    size_t len = 0, i;
-    mpj *root;
+    size_t len = 0, at;
+    mpj *parsed = NULL;
+    const mpj *root = w->mod_root;
     int m, k;
-    text = sh_mb_read_unit_source(w->b, w->folder, &len);
-    if (!text) return;   /* uw_mod_share reports a mod.json that does not read */
-    root = mpj_parse(text, len);
-    free(text);
+    if (!root) {
+        text = sh_mb_read_unit_source(w->b, w->folder, &len);
+        if (!text) return;   /* uw_mod_share reports a mod.json that does not read */
+        parsed = mpj_parse(text, len);
+        free(text);
+        root = parsed;
+    }
     for (m = 0; root && root->type == MPJ_OBJ && maps[m] && !w->fail && !w->oom; m++) {
         const mpj *v = mpj_get(root, maps[m]);
         for (k = 0; v && v->type == MPJ_OBJ && k < v->n && !w->fail && !w->oom; k++) {
             size_t n = 0;
-            char *raw = ub_unescape(v->keys[k], &n), *engine;
+            char *raw = ub_unescape(v->keys[k], &n), *engine, *target, *p;
             if (!raw) { w->oom = 1; break; }
             engine = sh_ma_engine_name(w->salt, raw, n);
-            for (i = 0; i < w->b->file_count; i++) {
-                const sh_mb_file *f = &w->b->files[i];
-                if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !f->pname || _stricmp(f->pname, engine ? engine : raw)) continue;
+            target = engine ? engine : raw;
+            for (p = target; *p; p++) *p = (char)uw_lower((unsigned char)*p);
+            for (at = uw_lower_bound(w->pnames, w->npnames, target);
+                 at < w->npnames && !strcmp(w->pnames[at].key, target); at++) {
+                size_t fi = w->pnames[at].file;
+                const sh_mb_file *f = &w->b->files[fi];
+                if (f->absent || f->cls == SH_MB_CLASS_EDITOR) continue;
                 if (!claimed && !(claimed = uw_claimed(w))) break;
-                if (!claimed[i]) uw_reach(w, i);
+                if (!claimed[fi]) uw_reach(w, fi);
             }
             free(engine);
             free(raw);
         }
     }
-    mpj_free(root);
+    mpj_free(parsed);
 }
 
 /* 1 when the edited copy at `request` (one of the build's "edits") makes an operation that travels with what a map
@@ -2862,6 +2977,108 @@ done:
         out->absent_root = absent;
     }
     uw_close(&w);
+    return ok;
+}
+
+int sh_unit_of_many(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
+                    const sh_unit_env *env, sh_unit *out, char **why)
+{
+    uw base;
+    unsigned char *verified = NULL;
+    mpj *mod_root = NULL;
+    int mod_loaded = 0, ok = 0;
+    char *fail = NULL;
+    size_t i, k;
+    if (why) *why = NULL;
+    if (out && count) memset(out, 0, count * sizeof *out);
+    if (!b || !folder || !env || !env->game || (count && (!roots || !out)) || !sh_salt_valid(b->id, strlen(b->id))) {
+        if (why) *why = sh_text("no mod or no name was given");
+        return 0;
+    }
+    if (!count) return 1;
+    for (i = 0; i < count; i++) {
+        if (!roots[i]) {
+            if (why) *why = sh_text("no mod or no name was given");
+            return 0;
+        }
+    }
+    if (!uw_open(&base, b, folder, env, NULL)) {
+        fail = base.fail;
+        base.fail = NULL;
+        goto done;
+    }
+    if (!(verified = (unsigned char *)calloc(b->file_count + 1, 1))) goto done;
+    for (i = 0; i < count; i++) {
+        uw w;
+        int absent = 0;
+        if (!uw_open(&w, b, folder, env, &base)) {
+            fail = w.fail;
+            w.fail = NULL;
+            uw_close(&w);
+            goto done;
+        }
+        w.full = 1;
+        w.verified = verified;
+        if (!mod_loaded && !strcmp(roots[i], SH_UNIT_ROOT_SUPPORT)) {
+            size_t mlen = 0;
+            char *mtext = sh_mb_read_unit_source(b, folder, &mlen);
+            if (mtext) {
+                mpj *parsed = mpj_parse(mtext, mlen);
+                free(mtext);
+                if (parsed && parsed->type == MPJ_OBJ) { mod_root = parsed; mod_loaded = 1; }
+                else mpj_free(parsed);
+            }
+        }
+        w.mod_root = mod_root;
+        if (!uw_seed(&w, roots[i], &out[i], &absent)) {
+            if (absent && !w.oom) {
+                sh_unit_free(&out[i]);
+                out[i].absent_root = 1;
+                uw_close(&w);
+                continue;
+            }
+            fail = w.fail;
+            w.fail = NULL;
+            uw_close(&w);
+            goto done;
+        }
+        if (!out[i].root) { uw_close(&w); goto done; }
+        uw_drain(&w);
+        if (w.fail || w.oom) { fail = w.fail; w.fail = NULL; uw_close(&w); goto done; }
+        uw_prove(&w);
+        if (w.fail) { fail = w.fail; w.fail = NULL; uw_close(&w); goto done; }
+        if (!mod_loaded) {
+            size_t mlen = 0;
+            char *mtext = sh_mb_read_unit_source(b, folder, &mlen);
+            if (mtext) {
+                mpj *parsed = mpj_parse(mtext, mlen);
+                free(mtext);
+                if (parsed && parsed->type == MPJ_OBJ) { mod_root = parsed; mod_loaded = 1; }
+                else mpj_free(parsed);
+            }
+            w.mod_root = mod_root;
+        }
+        uw_manifest(&w, &out[i]);
+        if (w.fail || w.oom) { fail = w.fail; w.fail = NULL; uw_close(&w); goto done; }
+        out[i].keep = w.keep;
+        out[i].from = w.from;
+        w.keep = NULL;
+        w.from = NULL;
+        uw_close(&w);
+    }
+    ok = 1;
+done:
+    if (!ok) {
+        for (k = 0; k < count; k++) sh_unit_free(&out[k]);
+        memset(out, 0, count * sizeof *out);
+        if (why) *why = fail ? fail : sh_text("out of memory");
+        else free(fail);
+    } else {
+        free(fail);
+    }
+    mpj_free(mod_root);
+    free(verified);
+    uw_close(&base);
     return ok;
 }
 
@@ -3431,6 +3648,130 @@ int sh_unit_materialize_release(const char *manifest, size_t len, sh_unit_source
     return ok;
 }
 
+typedef struct uw_staged_entry {
+    uint64_t h;
+    char *path;
+    char sha[SH_MB_HASH_HEX + 1];
+} uw_staged_entry;
+
+typedef struct uw_staged_map {
+    uw_staged_entry *slots;
+    size_t cap, count;
+} uw_staged_map;
+
+static uint64_t uw_hash_rel_ci(const char *s)
+{
+    uint64_t h = 14695981039346656037ull;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)uw_lower((unsigned char)*s);
+        if (c == '\\') c = '/';
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    return h ? h : 1;
+}
+
+static const uw_staged_entry *uw_staged_find(const uw_staged_map *m, const char *path)
+{
+    uint64_t h;
+    size_t mask, idx;
+    if (!m->cap) return NULL;
+    h = uw_hash_rel_ci(path);
+    mask = m->cap - 1;
+    for (idx = (size_t)(h & mask);; idx = (idx + 1) & mask) {
+        if (!m->slots[idx].h) return NULL;
+        if (m->slots[idx].h == h && uw_same_rel(m->slots[idx].path, path)) return &m->slots[idx];
+    }
+}
+
+static int uw_staged_put(uw_staged_map *m, const char *path, const char *sha)
+{
+    uint64_t h;
+    size_t mask, idx;
+    char *copy;
+    if ((m->count + 1) * 2 > m->cap) {
+        size_t ncap = m->cap ? m->cap * 2 : 256, i;
+        uw_staged_entry *ns = (uw_staged_entry *)calloc(ncap, sizeof *ns);
+        if (!ns) return 0;
+        for (i = 0; i < m->cap; i++) {
+            size_t nidx;
+            if (!m->slots[i].h) continue;
+            for (nidx = (size_t)(m->slots[i].h & (ncap - 1)); ns[nidx].h; nidx = (nidx + 1) & (ncap - 1)) {}
+            ns[nidx] = m->slots[i];
+        }
+        free(m->slots);
+        m->slots = ns;
+        m->cap = ncap;
+    }
+    if (!(copy = sh_text(path))) return 0;
+    h = uw_hash_rel_ci(path);
+    mask = m->cap - 1;
+    for (idx = (size_t)(h & mask); m->slots[idx].h; idx = (idx + 1) & mask) {
+        if (m->slots[idx].h == h && uw_same_rel(m->slots[idx].path, path)) {
+            free(copy);
+            return 1;
+        }
+    }
+    m->slots[idx].h = h;
+    m->slots[idx].path = copy;
+    if (sha && sha[0]) strcpy_s(m->slots[idx].sha, sizeof m->slots[idx].sha, sha);
+    else m->slots[idx].sha[0] = 0;
+    m->count++;
+    return 1;
+}
+
+static void uw_staged_free(uw_staged_map *m)
+{
+    size_t i;
+    for (i = 0; i < m->cap; i++) free(m->slots[i].path);
+    free(m->slots);
+    memset(m, 0, sizeof *m);
+}
+
+/* Zero-republish recovery for legacy unit manifests lacking mod.hands_subwebs: ensure every carried hands_subweb
+ * fragment staged across the composed units is listed in share.hands_subwebs (sorted deterministically by path). */
+static int uw_recover_hands_subwebs(mpj *share, const char *salt, const uw_expected_file *expected, size_t nexpected)
+{
+    const char **found = NULL;
+    size_t nfound = 0, i;
+    mpj *hs;
+    if (!share || !nexpected) return 1;
+    for (i = 0; i < nexpected; i++) {
+        char *req = NULL;
+        int is_hs = 0;
+        if (expected[i].path && sh_ma_request(salt, expected[i].path, &req, NULL) && req) {
+            size_t rl = strlen(req);
+            is_hs = !strncmp(req, "mods/", 5) && strstr(req, "/hands_subweb/") != NULL &&
+                    rl > 5 && !strcmp(req + rl - 5, ".decl");
+        }
+        free(req);
+        if (!is_hs) continue;
+        if (!found && !(found = (const char **)calloc(nexpected, sizeof *found))) return 0;
+        found[nfound++] = expected[i].path;
+    }
+    if (!nfound) return 1;
+    qsort((void *)found, nfound, sizeof *found, uw_str_cmp);
+    hs = mpj_get(share, "hands_subwebs");
+    if (!hs || hs->type != MPJ_ARR) {
+        mpj *arr = mpj_new(MPJ_ARR);
+        if (!arr || !mpj_set(share, "hands_subwebs", arr)) { free((void *)found); return 0; }
+        hs = arr;
+    }
+    for (i = 0; i < nfound; i++) {
+        int k, have = 0;
+        for (k = 0; k < hs->n && !have; k++) {
+            const mpj *e = hs->items[k];
+            size_t un = 0;
+            char *raw = e && e->type == MPJ_STR ? ub_unescape(e->text, &un) : NULL;
+            have = raw && uw_same_rel(raw, found[i]);
+            free(raw);
+        }
+        if (!have && !mpj_push(hs, mpj_new_str(found[i]))) { free((void *)found); return 0; }
+    }
+    free((void *)found);
+    return 1;
+}
+
 static int uw_compose(const char *const *manifests, const size_t *lens, size_t count, sh_unit_source_fn source,
                       void *source_context, const sh_unit_extra *extras, size_t extra_count, int link,
                       const char *salt, const char *name, const sh_mb_resolver *resolver, const char *dest,
@@ -3444,6 +3785,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     int ok = 0, made = 0, oom = 0;
     uw_expected_file *expected = NULL;
     size_t nexpected = 0;
+    uw_staged_map staged = {0};
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
     if ((count && (!manifests || !lens)) || (!count && !extra_count) || !source || !salt || !sh_salt_valid(salt, strlen(salt)) ||
@@ -3459,7 +3801,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     }
     made = 1;
     share = mpj_new(MPJ_OBJ);
-    for (u = 0; u < count && !reason; u++) {
+    for (u = 0; u < count && !reason && !oom; u++) {
         char hash[SH_MB_HASH_HEX + 1];
         mpj *m = mpj_parse(manifests[u], lens[u]);
         const mpj *files = m ? mpj_get(m, "files") : NULL, *mod = m ? mpj_get(m, "mod") : NULL;
@@ -3472,30 +3814,29 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
             expected = next;
         }
         if (mod && mod->type == MPJ_OBJ && share) uw_merge(share, mod, &oom);
-        for (i = 0; i < files->n && !reason; i++) {
+        for (i = 0; i < files->n && !reason && !oom; i++) {
             const mpj *p = mpj_get(files->items[i], "path"), *sha = mpj_get(files->items[i], "sha256");
-            char *from, *to, have[SH_MB_HASH_HEX + 1];
-            unsigned long long size = 0;
+            const uw_staged_entry *prior;
+            char *from, *to;
             wchar_t *wf, *wt, *slash;
             if (!p || p->type != MPJ_STR || !sha || sha->type != MPJ_STR || !uw_safe_rel_path(p->text)) {
                 sh_text_set(&reason, "unit %.16s names a file at no valid path", hash);
                 break;
             }
-            to = sh_textf("%s\\%s", dest, p->text);
-            if (!to) { oom = 1; break; }
-            for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
-            if (sh_mb_sha256_file(to, &size, have)) {
+            if ((prior = uw_staged_find(&staged, p->text)) != NULL) {
                 /* One file two units carry. With other bytes the first unit in object order keeps the path: one
                  * log line, no notice. */
-                if (strcmp(have, sha->text)) {
+                if (prior->sha[0] && strcmp(prior->sha, sha->text)) {
                     char *line = sh_textf("MODS: content: two objects of this mod carry %s with other bytes; the first "
                                           "object's file is kept", p->text);
                     backend_log(line ? line : "MODS: content: two objects of this mod carry one file with other bytes");
                     free(line);
                 }
-                free(to);
                 continue;
             }
+            to = sh_textf("%s\\%s", dest, p->text);
+            if (!to) { oom = 1; break; }
+            for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
             if (!(from = source(source_context, p->text))) { sh_text_set(&reason, "%s is not here", p->text); free(to); break; }
             wf = sh_mb_wpath(from);
             wt = sh_mb_wpath(to);
@@ -3509,7 +3850,11 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
                 if (strlen(sha->text) != SH_MB_HASH_HEX)
                     sh_text_set(&reason, "%s is not the unit's bytes", p->text);
                 else if (!(expected[nexpected].path = sh_text(p->text))) oom = 1;
-                else {
+                else if (!uw_staged_put(&staged, p->text, sha->text)) {
+                    free(expected[nexpected].path);
+                    expected[nexpected].path = NULL;
+                    oom = 1;
+                } else {
                     strcpy_s(expected[nexpected].sha, sizeof expected[nexpected].sha, sha->text);
                     nexpected++;
                 }
@@ -3521,25 +3866,25 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
         }
         /* DOOM's bytes where the mod's folder held them: read from the installed game, checked by their hash */
         files = m ? mpj_get(m, "game") : NULL;
-        for (i = 0; files && files->type == MPJ_ARR && i < files->n && !reason; i++) {
+        for (i = 0; files && files->type == MPJ_ARR && i < files->n && !reason && !oom; i++) {
             const mpj *at = mpj_get(files->items[i], "at"), *p = mpj_get(files->items[i], "path"),
                       *sha = mpj_get(files->items[i], "sha256");
             unsigned char *bytes = NULL;
             size_t blen = 0;
-            char *to, *cause = NULL, have[SH_MB_HASH_HEX + 1];
-            unsigned long long size = 0;
+            char *to, *cause = NULL;
             if (!at) continue;  /* A derived game reference has no file in the author's folder. */
             if (at->type != MPJ_STR || !p || p->type != MPJ_STR || !sha || sha->type != MPJ_STR ||
                 !uw_safe_rel_path(at->text)) {
                 sh_text_set(&reason, "unit %.16s names a file at no valid path", hash);
                 break;
             }
+            if (uw_staged_find(&staged, at->text)) continue;
             if (!(to = sh_textf("%s\\%s", dest, at->text))) { oom = 1; break; }
             for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
-            if (sh_mb_sha256_file(to, &size, have)) { free(to); continue; }
             if (sh_mb_stock_read(p->text, sha->text, &bytes, &blen, at->text, &cause) != SH_MB_STOCK_OK)
                 sh_text_set(&reason, "%s", cause ? cause : "the game's files cannot be read");
             else if (!uw_write(to, bytes, blen)) sh_text_set(&reason, "%s could not be written", at->text);
+            else if (!uw_staged_put(&staged, at->text, sha->text)) oom = 1;
             if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
             free(cause);
             free(to);
@@ -3548,20 +3893,24 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     }
     /* Files of no unit (stand-ins): written where no unit put a file. */
     for (u = 0; u < extra_count && !reason && !oom; u++) {
-        char *to, have[SH_MB_HASH_HEX + 1];
-        unsigned long long size = 0;
+        char *to;
         wchar_t *wt, *slash;
         if (!uw_safe_rel_path(extras[u].path)) { sh_text_set(&reason, "a stand-in names no valid path"); break; }
-        if (!(to = sh_textf("%s\\%s", dest, extras[u].path))) { oom = 1; break; }
-        for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
-        if (!sh_mb_sha256_file(to, &size, have)) {
+        if (!uw_staged_find(&staged, extras[u].path)) {
+            if (!(to = sh_textf("%s\\%s", dest, extras[u].path))) { oom = 1; break; }
+            for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
             if ((wt = sh_mb_wpath(to)) != NULL && (slash = wcsrchr(wt, L'\\')) != NULL) { *slash = 0; uw_mkdirs(wt); }
             free(wt);
             if (!uw_write(to, extras[u].text, extras[u].len)) sh_text_set(&reason, "%s could not be written", extras[u].path);
+            else if (!uw_staged_put(&staged, extras[u].path, NULL)) oom = 1;
+            free(to);
         }
-        free(to);
     }
     if (reason || oom || !share) goto done;
+    if (!release && !uw_recover_hands_subwebs(share, salt, expected, nexpected)) {
+        oom = 1;
+        goto done;
+    }
     /* A release keeps the name its mod.json gave it; a composition is named by its caller. */
     if ((!release || !mpj_get(share, "name")) && !mpj_set(share, "name", mpj_new_str(name && name[0] ? name : salt))) {
         oom = 1;
@@ -3625,6 +3974,7 @@ done:
     free(wdest);
     for (size_t i = 0; i < nexpected; i++) free(expected[i].path);
     free(expected);
+    uw_staged_free(&staged);
     return ok;
 }
 

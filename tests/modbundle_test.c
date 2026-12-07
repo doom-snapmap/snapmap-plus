@@ -2276,6 +2276,160 @@ static void test_registries(const char *fixture, const char *tmp)
     sh_mb_free(&b);
 }
 
+static void put_be32_at(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v >> 24);
+    p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);
+    p[3] = (unsigned char)v;
+}
+
+static void put_le32_at(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+    p[2] = (unsigned char)(v >> 16);
+    p[3] = (unsigned char)(v >> 24);
+}
+
+/* Minimal valid cooked static .bmodel carrying one material table entry. */
+static void write_cooked_bmodel(const char *folder, const char *rel, const char *mat)
+{
+    unsigned char buf[512];
+    size_t ml = strlen(mat), at = 0;
+    memset(buf, 0, sizeof buf);
+    put_be32_at(buf + 0, 0x1a4c4d42u); /* magic */
+    put_be32_at(buf + 8, 0u);          /* 0 geometry surface records */
+    at = 12;
+    put_be32_at(buf + at, 1u);         /* 1 material table entry */
+    at += 4;
+    put_le32_at(buf + at, (uint32_t)ml);
+    at += 4;
+    memcpy(buf + at, mat, ml);
+    at += ml;
+    at += 12;                          /* 12-byte surface material trailer */
+    rp_put(folder, rel, buf, at);
+}
+
+/* Minimal valid cooked skinned .bmd6model carrying a skeleton header and one material table entry. */
+static void write_cooked_bmd6model(const char *folder, const char *rel, const char *skl, const char *mat)
+{
+    unsigned char buf[1024];
+    size_t sl = strlen(skl), ml = strlen(mat), at = 0;
+    memset(buf, 0, sizeof buf);
+    put_be32_at(buf + 0, 0x2b024d4du); /* MM header */
+    at = 12;
+    put_le32_at(buf + at, (uint32_t)sl);
+    at += 4;
+    memcpy(buf + at, skl, sl);
+    at += sl;
+    at += 25;                          /* header skip */
+    put_le32_at(buf + at, 0u);         /* empty string */
+    at += 4;
+    at += 2;                           /* u16 count = 0 */
+    at += 24;                          /* skip 24 */
+    put_be32_at(buf + at, 0u);         /* joint string count = 0 */
+    at += 4;
+    at += 36;                          /* skip 36 */
+    put_be32_at(buf + at, 0u);         /* mesh block count = 0 */
+    at += 4;
+    put_be32_at(buf + at, 1u);         /* 1 material table entry */
+    at += 4;
+    put_le32_at(buf + at, (uint32_t)ml);
+    at += 4;
+    memcpy(buf + at, mat, ml);
+    at += ml;
+    at += 12;                          /* 12-byte surface material trailer */
+    put_be32_at(buf + at, 0x2b024d4du);/* trailing MM magic */
+    at += 4;
+    rp_put(folder, rel, buf, at);
+}
+
+static int hs_stock_exists(void *ctx, const char *req)
+{
+    (void)ctx;
+    return strstr(req, "mods/") ? 0 : 1;
+}
+
+/* Bug 1 & Bug 2 regression checks:
+ * 1) A copied mod (new salt != b.spelled) whose cooked .bmodel and .bmd6model binaries embed mods/<old_salt>/...
+ *    material and skeleton names builds with 0 errors and records material, skeleton, and default-clip anim needs
+ *    under mods/<new_salt>/... (both cold and from files.cache).
+ * 2) Zero-republish hands_subwebs recovery in sh_mb_build_composition when mod.json lacks "hands_subwebs", while
+ *    normal local authoring sh_mb_build stays strict. */
+static void test_respelled_models_and_hs_recovery(const char *tmp)
+{
+    static const sh_mb_resolver hs_resolver = { NULL, NULL, hs_stock_exists, NULL };
+    sh_mb_bundle b, cached;
+    const sh_mb_file *bmodel, *bmd6, *md6def, *weap;
+    char folder[MAX_PATH], comp[MAX_PATH], cause[512];
+    unsigned hits = 0, misses = 0;
+
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\waw_copy_respell", tmp);
+    mt_write(folder, "mod.json", "{\"name\": \"WaW Weapons (my copy)\"}");
+    write_cooked_bmodel(folder, "meshes\\bazooka\\pickup.bmodel",
+                        "mods/waw2016p/surfaces/pickup/mc_mtl_usa_bazooka");
+    write_cooked_bmd6model(folder, "meshes\\bazooka\\view.bmd6model",
+                           "md6/mods/waw2016p/bazooka/view.md6skl",
+                           "mods/waw2016p/surfaces/gun/mtl_usa_bazooka_view");
+    mt_write(folder, "meshes\\bazooka\\view.bmd6skl", "SKLBYTES");
+    mt_write(folder, "animations\\bazooka\\view.md6skl\\_default.bmd6anim", "ANIMBYTES");
+    mt_write(folder, "meshes\\bazooka\\view.md6.decl",
+             "{\r\n\tinit {\r\n\t\tmesh \"meshes/bazooka/view.md6mesh\"\r\n\t}\r\n}\r\n");
+    mt_write(folder, "materials\\surfaces\\pickup\\mc_mtl_usa_bazooka.decl", "{\r\n}\r\n");
+    mt_write(folder, "materials\\surfaces\\gun\\mtl_usa_bazooka_view.decl", "{\r\n}\r\n");
+    mt_write(folder, "entities\\bazooka_pickup.decl",
+             "{\r\n\tedit = {\r\n\t\trenderModelInfo = {\r\n\t\t\tmodel = \"meshes/bazooka/pickup.lwo\";\r\n\t\t}\r\n\t}\r\n}\r\n");
+
+    CHECK(sh_mb_build(folder, "copyslt1", &RESOLVER, &b));
+    if (b.errors) fprintf(stderr, "  waw_copy_respell refused: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.errors == 0 && b.needs.unresolved == 0);
+    CHECK(!strcmp(b.id, "copyslt1") && !strcmp(b.spelled, "waw2016p"));
+
+    bmodel = find_file(&b, "cooked/model/mods/copyslt1/bazooka/pickup.bmodel");
+    CHECK(bmodel && has_need(bmodel, "material", "mods/copyslt1/surfaces/pickup/mc_mtl_usa_bazooka"));
+    CHECK(bmodel && !has_need(bmodel, "material", "mods/waw2016p/surfaces/pickup/mc_mtl_usa_bazooka"));
+
+    bmd6 = find_file(&b, "generated/basemodel/md6/mods/copyslt1/bazooka/view.bmd6model");
+    CHECK(bmd6 && has_need(bmd6, "material", "mods/copyslt1/surfaces/gun/mtl_usa_bazooka_view"));
+    CHECK(bmd6 && !has_need(bmd6, "material", "mods/waw2016p/surfaces/gun/mtl_usa_bazooka_view"));
+
+    md6def = find_file(&b, "generated/decls/md6def/mods/copyslt1/bazooka/view.md6.decl");
+    CHECK(md6def && has_need(md6def, "baseModel", "md6/mods/copyslt1/bazooka/view.md6mesh"));
+    CHECK(md6def && has_need(md6def, "skeleton", "md6/mods/copyslt1/bazooka/view.md6skl"));
+    CHECK(md6def && has_need(md6def, "anim", "md6/mods/copyslt1/bazooka/view.md6skl/_default.md6anim"));
+
+    /* Save files.cache and verify a cached rebuild preserves identical respelled needs. */
+    CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+    CHECK(sh_mb_build(folder, NULL, &RESOLVER, &cached));
+    sh_mb_cache_stats(&cached, &hits, &misses);
+    CHECK(cached.errors == 0 && hits > 0 && same_report(&b, &cached));
+    sh_mb_free(&cached);
+    sh_mb_free(&b);
+
+    /* Direct sh_mb_build_composition recovery when mod.json omits "hands_subwebs", vs strict local sh_mb_build. */
+    _snprintf_s(comp, sizeof comp, _TRUNCATE, "%s\\waw_hs_comp", tmp);
+    mt_write(comp, "mod.json", "{\"name\": \"Legacy Composed\",\"snapmap-plus\":{\"format\":2,\"salt\":\"waw2016p\"}}");
+    mt_write(comp, "meshes\\ppsh\\view.md6.decl", "{\r\n}\r\n");
+    mt_write(comp, "decls\\hands_subweb\\waw_ppsh41.decl",
+             "{\r\n\tmodelInfos {\r\n\t\t\"player/fp_hands.md6\" \"\"\r\n\t\t\"meshes/ppsh/view.md6\" \"w\"\r\n\t}\r\n"
+             "\tsubWebs {\r\n\t\tsubWeb \"waw_ppsh41\" {\r\n\t\t}\r\n\t}\r\n}\r\n");
+    mt_write(comp, "decls\\weapon\\weapon\\player\\ppsh41.decl",
+             "{\r\n\tedit = {\r\n\t\tsubweb_normal = \"waw_ppsh41\";\r\n\t}\r\n}\r\n");
+
+    /* Authoring build (from_unit == 0) without hands_subwebs in mod.json keeps registries.handsSubwebs absent. */
+    CHECK(sh_mb_build(comp, "waw2016p", &hs_resolver, &b) && b.errors == 0);
+    CHECK(!b.registries || !strstr(b.registries, "\"handsSubwebs\""));
+    sh_mb_free(&b);
+
+    /* Unit composition build (from_unit == 1) auto-recovers carried handsSubweb fragments and weapon needs. */
+    CHECK(sh_mb_build_composition(comp, "waw2016p", &hs_resolver, &b) && b.errors == 0);
+    CHECK(b.registries && strstr(b.registries, "\"handsSubwebs\":[{\"request\":\"mods/waw2016p/hands_subweb/waw_ppsh41.decl\""));
+    weap = find_file(&b, "generated/decls/weapon/mods/waw2016p/weapon/player/ppsh41.decl");
+    CHECK(weap && has_need(weap, "handsSubweb", "mods/waw2016p/hands_subweb/waw_ppsh41.decl"));
+    sh_mb_free(&b);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -2305,6 +2459,7 @@ int main(int argc, char **argv)
     test_bare_hyphen(full, tmp);
     test_renderprogs(tmp);
     test_file_cache(full, tmp);
+    test_respelled_models_and_hs_recovery(tmp);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modbundle_test: %d failure(s)\n", failures); return 1; }
     printf("modbundle_test: hashes, canonical form, logical names, needs, %d refusal/acceptance cases, built, failed blocks, "

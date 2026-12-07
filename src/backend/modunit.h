@@ -100,6 +100,11 @@ typedef struct sh_unit {
  * exists; `empty` says it carries nothing. */
 int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
                 char **why);
+/* Compute `out[0..count-1]` for `roots[0..count-1]` over one shared graph of `b` in `folder`. Each `out[i]` matches
+ * sh_unit_of(b, folder, roots[i], env, &out[i], why); a root absent from `b` sets out[i].absent_root = 1 without
+ * failing the batch. Returns 1 on success (including count == 0), or 0 with *why on error (any partial out[] freed). */
+int  sh_unit_of_many(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
+                     const sh_unit_env *env, sh_unit *out, char **why);
 void sh_unit_free(sh_unit *u);
 
 /* The release unit of the built mod `b` in `folder`, as the Workshop publishes it: every file of the build (each

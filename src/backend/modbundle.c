@@ -1265,6 +1265,16 @@ static int mb_resolve_one(sh_mb_bundle *b, const mb_req_index *own, const sh_mb_
     int n = sh_mb_need_requests(need->type, need->name, cand, SH_MB_NEED_REQUESTS), i, unknown = 0, found = 0;
     if (n <= 0) return 0;
     for (i = 0; i < n && !found; i++) if (mb_req_has(own, cand[i])) { b->needs.local++; found = 1; }
+    if (!found && b && b->spelled[0] && b->id[0] && _stricmp(b->spelled, b->id) != 0) {
+        for (i = 0; i < n && !found; i++) {
+            char *alt = NULL;
+            if (sh_mb_rekey_path(cand[i], b->spelled, b->id, &alt) == 1 && alt) {
+                mb_lower(alt);
+                if (mb_req_has(own, alt)) { b->needs.local++; found = 1; }
+                free(alt);
+            }
+        }
+    }
     if (!found && r && r->installed)
         for (i = 0; i < n && !found; i++)
             if (r->installed(r->installed_context, cand[i]) == 1) { b->needs.installed++; found = 1; }
@@ -2316,6 +2326,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     }
     /* A mod folder's build keeps what it learns of each file for the next one (the file cache); a composition is
      * built once from files whose hashes its units name. */
+    out->from_unit = from_unit != 0;
     if (!from_unit) out->file_cache = calloc(1, sizeof(mb_cache));
     /* The rebuild rule's key, recorded in the block (failed or not). */
     if (!mb_tree_hash(folder, NULL, 0, out->tree, (mb_cache *)out->file_cache)) out->tree[0] = 0;

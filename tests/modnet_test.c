@@ -393,6 +393,51 @@ static int ws_route(SOCKET s, const char *method, const char *path, const char *
         stub_json(s, 201, "{\"ok\":true}");
         return 1;
     }
+    if (!strcmp(method, "PUT") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/archive")) {
+        int signed_ = g_stub.head && strstr(g_stub.head, "X-Publisher-Signature: ") != NULL;
+        const char *cl = g_stub.head ? strstr(g_stub.head, "Content-Length:") : NULL;
+        size_t want = cl ? (size_t)strtoul(cl + 15, NULL, 10) : 0, rem = want > len ? want - len : 0;
+        char sink[4096];
+        while (rem) {
+            int got = recv(s, sink, (int)(rem > sizeof sink ? sizeof sink : rem), 0);
+            if (got <= 0) break;
+            rem -= (size_t)got;
+        }
+        if (!signed_) { stub_json(s, 401, "{\"error\":\"unsigned archive\"}"); return 1; }
+        stub_json(s, 200, "{\"held\":true}");
+        return 1;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/mods/units/begin")) {
+        int signed_ = g_stub.head && strstr(g_stub.head, "X-Publisher-Signature: ");
+        if (!signed_ || !strstr(body, "\"units\":[")) { stub_json(s, 400, "{\"error\":\"bad batch begin\"}"); return 1; }
+        if (strstr(body, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) {
+            stub_json(s, 404, "{\"error\":\"Not found\"}");
+            return 1;
+        }
+        stub_json(s, 200,
+                  "{\"units\":{"
+                  "\"1111111111111111111111111111111111111111111111111111111111111111\":{\"held\":true,\"missing\":[]},"
+                  "\"2222222222222222222222222222222222222222222222222222222222222222\":{\"held\":false,\"missing\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]},"
+                  "\"3333333333333333333333333333333333333333333333333333333333333333\":{\"removed\":true,\"why\":\"taken down\"},"
+                  "\"4444444444444444444444444444444444444444444444444444444444444444\":{\"refused\":true,\"why\":\"bad manifest\"}"
+                  "}}");
+        return 1;
+    }
+    if (!strcmp(method, "GET") && !strncmp(path, "/mods/unit/", 11) && strstr(path, "/manifest")) {
+        static const char fast_manifest[] = "{\"files\":[],\"format\":2,\"fast\":1}";
+        char fhash[MODNET_HASH_HEX + 1];
+        sh_mb_sha256_hex(fast_manifest, sizeof fast_manifest - 1, fhash);
+        if (strncmp(path + 11, fhash, MODNET_HASH_HEX) == 0) {
+            stub_send_ex(s, 200, "application/json", fast_manifest, sizeof fast_manifest - 1, 0);
+            return 1;
+        }
+        if (strncmp(path + 11, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", MODNET_HASH_HEX) == 0) {
+            stub_send_ex(s, 200, "application/json", fast_manifest, sizeof fast_manifest - 1, 0);
+            return 1;
+        }
+        stub_json(s, 404, "{\"error\":\"That unit is not in the mod store.\"}");
+        return 1;
+    }
     if (!strcmp(method, "GET") && !strncmp(path, "/workshop/mods/", 15)) {
         stub_json(s, 200, "{\"id\":\"abcd1234\",\"name\":\"Demons\",\"state\":\"listed\"}");
         return 1;
@@ -478,9 +523,9 @@ static void test_workshop_transport(void)
     /* a > 64 KiB HTTP error response must parse cleanly without double-free */
     code = modnet_json("GET", "/workshop/big-error", NULL, 0, NULL, 5000, &resp, NULL, NULL, &r);
     CHECK(code == MODNET_E_CONFLICT && r.status == 409 && !resp && r.message && strstr(r.message, "large 409 body"));
-    /* modnet_post_bytes reports incremental upload byte progress across 64 KiB chunks */
+    /* modnet_post_bytes reports incremental upload byte progress across 512 KiB chunks */
     {
-        size_t mlen = 160000;
+        size_t mlen = 1200000;
         unsigned char *media = (unsigned char *)malloc(mlen);
         modnet_io mio = { NULL, progress, NULL };
         if (media) {
@@ -491,6 +536,67 @@ static void test_workshop_transport(void)
             CHECK(code == MODNET_OK && r.status == 201 && g_pr_calls >= 3 && g_pr_done == mlen && g_pr_total == mlen);
             free(resp); resp = NULL;
             free(media);
+        }
+    }
+    /* GET /mods/unit/<hash>/manifest fast path, hash verification, and 404 store-miss short-circuit */
+    {
+        static const char fast_manifest[] = "{\"files\":[],\"format\":2,\"fast\":1}";
+        char fhash[MODNET_HASH_HEX + 1], *m = NULL;
+        size_t mlen = 0, fn = sizeof fast_manifest - 1;
+        LONG before_reqs;
+        sh_mb_sha256_hex(fast_manifest, fn, fhash);
+        before_reqs = g_ws_requests;
+        code = modnet_get_unit_manifest(fhash, &m, &mlen, NULL, &r);
+        CHECK(code == MODNET_OK && m && mlen == fn && !memcmp(m, fast_manifest, fn));
+        CHECK(g_ws_requests == before_reqs + 1);   /* single GET /manifest, zero /archive Range fallback */
+        free(m); m = NULL;
+        /* mismatched manifest bytes from /manifest are rejected as MODNET_E_HASH */
+        code = modnet_get_unit_manifest("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", &m, &mlen, NULL, &r);
+        CHECK(code == MODNET_E_HASH && !m);
+        /* explicit store 404 ("That unit is not in the mod store.") short-circuits without hitting /archive */
+        before_reqs = g_ws_requests;
+        code = modnet_get_unit_manifest("dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", &m, &mlen, NULL, &r);
+        CHECK(code == MODNET_E_NOT_FOUND && !m && g_ws_requests == before_reqs + 1);
+    }
+    /* POST /mods/units/begin batch planning and 404 fallback detection */
+    {
+        modnet_begin_item bin[4] = {
+            { "1111111111111111111111111111111111111111111111111111111111111111", "{\"format\":2,\"files\":[]}" },
+            { "2222222222222222222222222222222222222222222222222222222222222222", "{\"format\":2,\"files\":[]}" },
+            { "3333333333333333333333333333333333333333333333333333333333333333", "{\"format\":2,\"files\":[]}" },
+            { "4444444444444444444444444444444444444444444444444444444444444444", "{\"format\":2,\"files\":[]}" }
+        };
+        modnet_begin_item unimp[1] = {
+            { "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "{\"format\":2,\"files\":[]}" }
+        };
+        modnet_begin_unit_out bout[4];
+        memset(bout, 0, sizeof bout);
+        code = modnet_begin_units(bin, 4, &signer, bout, NULL, &r);
+        CHECK(code == MODNET_OK);
+        CHECK(bout[0].held == 1 && bout[0].nmissing == 0 && !bout[0].removed && !bout[0].refused);
+        CHECK(bout[1].held == 0 && bout[1].nmissing == 1 &&
+              !strcmp(bout[1].missing[0], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        CHECK(bout[2].removed == 1 && bout[2].why && strstr(bout[2].why, "taken down"));
+        CHECK(bout[3].refused == 1 && bout[3].why && strstr(bout[3].why, "bad manifest"));
+        modnet_begin_units_free(bout, 4);
+        CHECK(modnet_begin_units(unimp, 1, &signer, bout, NULL, &r) == MODNET_E_NOT_FOUND);
+    }
+    /* PUT /mods/unit/<hash>/archive from in-memory buffer reports byte progress */
+    {
+        size_t zlen = 1100000;
+        unsigned char *zbuf = (unsigned char *)malloc(zlen);
+        char zsha[MODNET_HASH_HEX + 1];
+        int stored = 0;
+        modnet_io mio = { NULL, progress, NULL };
+        if (zbuf) {
+            memset(zbuf, 0x5A, zlen);
+            sh_mb_sha256_hex(zbuf, zlen, zsha);
+            g_pr_calls = 0;
+            g_pr_done = g_pr_total = 0;
+            code = modnet_put_unit_archive_bytes("2222222222222222222222222222222222222222222222222222222222222222",
+                                                 zbuf, zlen, zsha, &signer, &stored, &mio, &r);
+            CHECK(code == MODNET_OK && stored == 1 && g_pr_calls >= 3 && g_pr_done == zlen && g_pr_total == zlen);
+            free(zbuf);
         }
     }
     CHECK(modnet_json("PUT", "/workshop/heads", NULL, 0, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);

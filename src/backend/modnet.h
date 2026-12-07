@@ -145,10 +145,35 @@ int  modnet_get_unit_archive(const char *hash, const unsigned char *mask, size_t
 /* POST /mods/unit/<hash>/begin with the manifest: *held 1, or the blobs the store lacks in *missing (malloc'd). */
 int  modnet_begin_unit(const char *hash, const char *manifest, size_t len, const modnet_signer *signer, int *held,
                        char (**missing)[MODNET_HASH_HEX + 1], size_t *nmissing, const modnet_io *io, modnet_result *r);
+
+#define MODNET_BEGIN_BATCH_MAX   64
+#define MODNET_BEGIN_BATCH_BYTES (12ull * 1024u * 1024u)
+typedef struct modnet_begin_item {
+    const char *hash;
+    const char *manifest;
+    size_t len;
+} modnet_begin_item;
+typedef struct modnet_begin_unit_out {
+    int held;                     /* 1 when the store already holds every file of the unit */
+    int removed;                  /* 1 when moderation removed the unit */
+    int refused;                  /* 1 when the store refused the unit's manifest */
+    char (*missing)[MODNET_HASH_HEX + 1];
+    size_t nmissing;
+    char *why;                    /* malloc'd store reason when removed or refused, else NULL */
+} modnet_begin_unit_out;
+void modnet_begin_units_free(modnet_begin_unit_out *out, size_t n);
+/* POST /mods/units/begin (signed, chunked <= MODNET_BEGIN_BATCH_MAX units and <= MODNET_BEGIN_BATCH_BYTES per batch).
+ * Returns MODNET_E_NOT_FOUND when the store does not implement the route (HTTP 404, 405, or 501). */
+int  modnet_begin_units(const modnet_begin_item *items, size_t n, const modnet_signer *signer,
+                        modnet_begin_unit_out *out, const modnet_io *io, modnet_result *r);
+
 /* PUT /mods/unit/<hash>/archive: a ZIP (modzip.h) of unit.json and missing files, at most MODNET_ONE_REQUEST_MAX
  * bytes, signed over its SHA-256. *held 1 when the store now holds every file of the unit. */
 int  modnet_put_unit_archive(const char *hash, const char *path, unsigned long long size, const modnet_signer *signer,
                              int *held, const modnet_io *io, modnet_result *r);
+/* PUT /mods/unit/<hash>/archive from an in-memory archive buffer whose SHA-256 is `sha256_hex` (computed if NULL). */
+int  modnet_put_unit_archive_bytes(const char *hash, const void *bytes, size_t size, const char *sha256_hex,
+                                   const modnet_signer *signer, int *held, const modnet_io *io, modnet_result *r);
 /* One blob larger than one request, in parts: POST .../parts (signed), PUT .../parts/<n> for the parts the store
  * lacks (each signed over the SHA-256 of its own bytes), POST .../complete (signed); a later call resumes. */
 int  modnet_put_blob(const char *sha, const char *path, unsigned long long size, const modnet_signer *signer,
@@ -197,9 +222,23 @@ int  modnet_json(const char *method, const char *route, const char *body, size_t
 int  modnet_post_bytes(const char *route, const char *content_type, const void *body, size_t len,
                        const modnet_signer *signer, unsigned timeout_ms, char **resp, size_t *rlen,
                        const modnet_io *io, modnet_result *r);
-/* The manifest of a held unit without its files: the first entry of its archive (unit.json, stored), read with HTTP
- * Range requests, checked against `hash`. *out malloc'd. MODNET_E_HASH when the bytes are not the unit's. */
+/* The manifest of a held unit without its files: GET /mods/unit/<hash>/manifest first, falling back to HTTP Range
+ * reads of the first entry (unit.json, stored) of /mods/unit/<hash>/archive on 404/405/501, checked against `hash`.
+ * *out malloc'd. MODNET_E_HASH when the bytes are not the unit's. */
 int  modnet_get_unit_manifest(const char *hash, char **out, size_t *len, const modnet_io *io, modnet_result *r);
+
+#define MODNET_MANIFESTS_MAX 64   /* units one batch manifest request names */
+typedef struct modnet_unit_manifest {
+    int state;                    /* MODNET_UNIT_MISSING, MODNET_UNIT_HELD, MODNET_UNIT_REMOVED */
+    char *bytes;                  /* malloc'd exact canonical unit.json UTF-8 bytes when state == HELD; else NULL */
+    size_t len;                   /* byte length of bytes */
+} modnet_unit_manifest;
+void modnet_unit_manifests_free(modnet_unit_manifest *items, size_t n);
+/* POST /mods/units/manifests in batches of MODNET_MANIFESTS_MAX: each hash's state and, when held, exact canonical
+ * unit.json bytes verified against hashes[i]'s SHA-256. Returns MODNET_E_NOT_FOUND when the store does not implement
+ * the route (HTTP 404, 405, or 501), so callers can fall back to modnet_get_unit_manifest. */
+int  modnet_get_unit_manifests(const char *const *hashes, size_t n, modnet_unit_manifest *out,
+                               const modnet_io *io, modnet_result *r);
 
 /* A job body: runs on the worker thread with the io the helper owns (its
  * cancel flag and the progress callback given to modnet_job_start). Returns
