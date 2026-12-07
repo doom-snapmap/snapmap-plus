@@ -413,6 +413,29 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 	return nil
 }
 
+func (p *migrationPlan) isOwnUneditedNativeCopy(slot, sourceSHA, mapName, currentSHA string) bool {
+	if slot == "" || !pinHash(sourceSHA) || !pinHash(currentSHA) {
+		return false
+	}
+	if recFile, err := p.nativeCopyRecord(slot, sourceSHA); err == nil {
+		if raw, rerr := p.effectiveBytes(recFile); rerr == nil {
+			var rec migratedNative
+			if json.Unmarshal(raw, &rec) == nil && rec.Source == sourceSHA && strings.EqualFold(rec.Map, mapName) && rec.MapSHA == currentSHA {
+				return true
+			}
+		}
+	}
+	if locFile, err := p.vanillaSlotFile(slot, sourceSHA); err == nil {
+		if raw, rerr := p.effectiveBytes(locFile); rerr == nil {
+			var loc vanillaSlot
+			if json.Unmarshal(raw, &loc) == nil && loc.Source == sourceSHA && strings.EqualFold(loc.Map, mapName) && loc.SHA256 == currentSHA {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migratedDocument) error {
 	dir := filepath.Join(p.data, "rawmaps", "Updated saves")
 	hash := fmt.Sprintf("%x", sha256.Sum256(result.body))
@@ -422,9 +445,14 @@ func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migrate
 			name = fmt.Sprintf("%s (%d).json", title, index)
 		}
 		file := filepath.Join(dir, name)
-		if idx, ok := p.destinations[strings.ToLower(file)]; ok {
+		replaceExisting := false
+		if idx, ok := p.hasActiveStaged(file); ok {
 			if p.Changes[idx].After != hash {
-				continue
+				if p.isOwnUneditedNativeCopy(slot, sourceSHA, name, p.Changes[idx].After) {
+					replaceExisting = true
+				} else {
+					continue
+				}
 			}
 		} else if earlierPathExists(file) {
 			sum, err := migrationFileHash(file)
@@ -432,7 +460,11 @@ func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migrate
 				return err
 			}
 			if sum != hash {
-				continue
+				if p.isOwnUneditedNativeCopy(slot, sourceSHA, name, sum) {
+					replaceExisting = true
+				} else {
+					continue
+				}
 			}
 		}
 		start := len(p.Changes)
@@ -440,8 +472,14 @@ func (p *migrationPlan) nativeCopy(slot, sourceSHA, title string, result migrate
 		if err != nil {
 			return err
 		}
-		if err = p.putBytes(file, result.body, "Maps", false); err != nil {
-			return err
+		if replaceExisting {
+			if err = p.stageOrUpdateBytes(file, result.body, "Maps"); err != nil {
+				return err
+			}
+		} else {
+			if err = p.putBytes(file, result.body, "Maps", false); err != nil {
+				return err
+			}
 		}
 		if result.vanilla {
 			if err := p.writeLocalSlotRecord(slot, sourceSHA, name, hash); err != nil {

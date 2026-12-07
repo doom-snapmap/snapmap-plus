@@ -255,12 +255,15 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 		}
 		if scope.anyDocuments() {
 			progress.step("Checking maps, rawmaps and prefabs")
+			p.selfHealed = true
+			_ = p.restoreCacheFromArchives(pins)
 			cp := p.checkpoint()
 			if serr := p.documents(pins); serr != nil {
 				p.rollback(cp)
 				ui.Warn("Could not prepare maps, rawmaps and prefabs migration (%v); continuing with remaining content.", serr)
 				p.skipItem("maps, rawmaps and prefabs", data, serr)
 			}
+			_ = p.cleanSpuriousMigratedMaps(pins)
 		}
 		if scope.Maps && doom != "" {
 			progress.step("Checking DOOM save slots")

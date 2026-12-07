@@ -227,6 +227,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 	}
 
 	protoRows, protoRoots, hasProto := collectPrototypeOwnership(original)
+	mapCustom := collectMapCustomNames(original)
 	var added earlierGlobalNames
 	var unavailableRows []earlierObject
 	var missingRoots []string
@@ -236,7 +237,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 	hadModLoss := false
 
 	resolve := func(row earlierObject) (earlierObject, error) {
-		res, err := pins.resolveRowRecoverable(row, &added)
+		res, err := pins.resolveRowRecoverable(row, &added, mapCustom)
 		if err != nil {
 			hadModLoss = true
 			if san, extra := sanitizeUnavailableRow(row); san != nil || len(extra) > 0 {
@@ -245,6 +246,9 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 				}
 				missingRoots = append(missingRoots, extra...)
 			}
+			return earlierObject{dropRowSentinelKey: pinJSON(true)}, nil
+		}
+		if res.dropped {
 			return earlierObject{dropRowSentinelKey: pinJSON(true)}, nil
 		}
 		if res.fallback {
@@ -267,7 +271,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		return res.row, nil
 	}
 	carried := func(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string) ([]json.RawMessage, error) {
-		res, err := pins.pinEarlierDeliveriesRecoverable(root, deliveries, ids, &added)
+		res, err := pins.pinEarlierDeliveriesRecoverable(root, deliveries, ids, &added, mapCustom)
 		if err != nil {
 			return nil, err
 		}
@@ -337,11 +341,15 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 			}
 			if len(kept) != len(rows) {
 				block["mods"] = pinJSON(kept)
-				if err = currentBlockRowsMode(block, true); err != nil {
-					restore()
-					return nil, false, err
+				if len(kept) == 0 && !carrierBlockNonEmpty(block) && block["description"] == nil {
+					out, err = earlierDeleteMember(out, carrierKey)
+				} else {
+					if err = currentBlockRowsMode(block, true); err != nil {
+						restore()
+						return nil, false, err
+					}
+					out, err = earlierSetMember(out, carrierKey, pinJSON(block))
 				}
-				out, err = earlierSetMember(out, carrierKey, pinJSON(block))
 				if err != nil {
 					restore()
 					return nil, false, err
@@ -406,8 +414,55 @@ func convertPinnedDocument(original, side []byte, pins *earlierPins) ([]byte, bo
 	if pins == nil {
 		return convertEarlierJSON(original, side)
 	}
+	isMap := exportStage(original, side) == "Maps"
+	var mapCustom []string
+	if isMap {
+		mapCustom = collectMapCustomNames(original)
+	}
 	var added earlierGlobalNames
 	resolve := func(row earlierObject) (earlierObject, error) {
+		origID, _, salted := strings.Cut(pinString(row, "mod"), "@")
+		if !salted {
+			origID = pinString(row, "id")
+		}
+		names, usesMap, _ := rowRoots(row)
+		if isMap {
+			if retryStage, stageErr := pins.beginContentStage("retry-*"); stageErr == nil {
+				trialAdded := cloneGlobalNames(&added)
+				prior, err := pins.restoreRetry(row, &trialAdded)
+				if err != nil {
+					retryStage.discard()
+					return nil, err
+				}
+				if prior != nil {
+					if pins.isSpuriousPre10MapRow(pinString(prior, "mod"), origID, usesMap, names, nil, mapCustom, prior) {
+						retryStage.discard()
+						return nil, nil
+					}
+					if err := retryStage.promote(); err != nil {
+						return nil, err
+					}
+					added = trialAdded
+					return prior, nil
+				}
+				retryStage.discard()
+			}
+			next, dropped, err := pins.rowForMap(row, mapCustom)
+			if err != nil || dropped {
+				return nil, err
+			}
+			for _, b := range pins.candidates[pinString(row, "bundle")] {
+				if b.salt != pinString(next, "mod") {
+					continue
+				}
+				for _, f := range b.added.files {
+					if err := added.add(f); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return next, nil
+		}
 		if prior, err := pins.restoreRetry(row, &added); err != nil || prior != nil {
 			return prior, err
 		}
@@ -428,7 +483,7 @@ func convertPinnedDocument(original, side []byte, pins *earlierPins) ([]byte, bo
 		return next, nil
 	}
 	carried := func(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string) ([]json.RawMessage, error) {
-		return pins.pinEarlierDeliveries(root, deliveries, ids, &added)
+		return pins.pinEarlierDeliveries(root, deliveries, ids, &added, mapCustom)
 	}
 	var checked []earlierObject
 	check := func(rows []earlierObject) error {
@@ -467,8 +522,8 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 		convert := resolve
 		resolve = func(row earlierObject) (earlierObject, error) {
 			next, err := convert(row)
-			if err != nil {
-				return nil, err
+			if err != nil || next == nil {
+				return next, err
 			}
 			var id, salt string
 			_ = json.Unmarshal(row["id"], &id)
@@ -501,7 +556,11 @@ func convertEarlierMapContentMode(original, side []byte, resolve earlierRowResol
 			return nil, false, err
 		}
 		if changed {
-			out, err = earlierSetMember(out, "snapmap-plus", converted)
+			if converted == nil {
+				out, err = earlierDeleteMember(out, "snapmap-plus")
+			} else {
+				out, err = earlierSetMember(out, "snapmap-plus", converted)
+			}
 			if err != nil {
 				return nil, false, err
 			}

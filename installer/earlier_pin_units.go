@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -423,7 +424,7 @@ func (s *contentStage) promote() error {
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
-const modBuildRules = 24
+const modBuildRules = 26
 
 func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {
@@ -512,35 +513,54 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 }
 
 func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
+	next, _, err := p.rowMode(row, false, nil)
+	return next, err
+}
+
+func (p *earlierPins) rowForMap(row earlierObject, mapCustomNames []string) (earlierObject, bool, error) {
+	return p.rowMode(row, true, mapCustomNames)
+}
+
+func (p *earlierPins) rowMode(row earlierObject, dropSpurious bool, mapCustomNames []string) (earlierObject, bool, error) {
 	id, candidates, err := p.candidatesForRow(row)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	names, usesMap, err := rowRoots(row)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var last error
 	for _, b := range candidates {
 		attempt, stageErr := p.beginContentStage("row-*")
 		if stageErr != nil {
-			return nil, stageErr
+			return nil, false, stageErr
 		}
-		next, _, _, err := p.resolveBundleRow(row, id, b, names, usesMap)
+		next, origByTrans, _, err := p.resolveBundleRow(row, id, b, names, usesMap)
 		if err != nil {
 			attempt.discard()
 			last = err
 			continue
 		}
-		if err := attempt.promote(); err != nil {
-			return nil, err
+		if dropSpurious {
+			translated := make([]string, 0, len(origByTrans))
+			for t := range origByTrans {
+				translated = append(translated, t)
+			}
+			if p.isSpuriousPre10MapRow(pinString(next, "mod"), id, usesMap, names, translated, mapCustomNames, next) {
+				attempt.discard()
+				return nil, true, nil
+			}
 		}
-		return next, nil
+		if err := attempt.promote(); err != nil {
+			return nil, false, err
+		}
+		return next, false, nil
 	}
 	if last == nil {
 		last = fmt.Errorf("the original build files are unavailable")
 	}
-	return nil, &missingEarlierPins{items: []missingEarlierPin{{mod: id, build: candidates[0].hash, reason: last.Error()}}, cause: last}
+	return nil, false, &missingEarlierPins{items: []missingEarlierPin{{mod: id, build: candidates[0].hash, reason: last.Error()}}, cause: last}
 }
 
 func isHistoricalBundleFolder(folder string) bool {
@@ -605,6 +625,7 @@ func (p *earlierPins) fallbackCandidatesForRow(row earlierObject) (string, []*ea
 type recoverableRowResult struct {
 	row           earlierObject
 	fallback      bool
+	dropped       bool
 	origID        string
 	salt          string
 	resolvedNames []string
@@ -624,19 +645,376 @@ func uniqueObjectRootCount(names []string) int {
 	return count
 }
 
-func (p *earlierPins) unitManifestCovers(units map[string]string) map[string]bool {
-	covered := map[string]bool{}
-	for _, root := range []string{supportRoot, mapRoot} {
-		hash := units[root]
-		if !pinHash(hash) {
+func isCustomModObjectName(salt, oldID, name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || !strings.Contains(low, "mods/") {
+		return false
+	}
+	var ids []string
+	addID := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && !slices.Contains(ids, s) {
+			ids = append(ids, s)
+		}
+	}
+	addID(salt)
+	if oldID != "" {
+		addID(oldID)
+		addID(strings.ReplaceAll(oldID, "-", "_"))
+	}
+	for _, ns := range ids {
+		token := "mods/" + ns + "/"
+		for _, prefix := range []string{
+			"",
+			"maps/modules/",
+			"generated/maps/modules/",
+			"md6/",
+			"swf/",
+			"models/",
+		} {
+			p := prefix + token
+			if strings.HasPrefix(low, p) && len(low) > len(p) {
+				return true
+			}
+		}
+		if rest, ok := strings.CutPrefix(low, "maps/modules/palettes/"); ok {
+			if _, tail, ok := strings.Cut(rest, "/"); ok && strings.HasPrefix(tail, token) && len(tail) > len(token) {
+				return true
+			}
+		}
+		if strings.HasPrefix(low, "cooked/") || strings.HasPrefix(low, "generated/") {
+			if idx := strings.Index(low, "/"+token); idx >= 0 && len(low) > idx+1+len(token) {
+				return true
+			}
+		} else if idx := strings.Index(low, "/"+token); idx > 0 && len(low) > idx+1+len(token) {
+			before := low[:idx]
+			after := low[idx+1+len(token):]
+			if pinRelative(before) && isEarlierModelExt(path.Ext(after)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func collectMapCustomNames(src []byte) []string {
+	stripped := src
+	for _, key := range []string{carrierKey, carrierKeyEarlier} {
+		if next, err := earlierDeleteMember(stripped, key); err == nil {
+			stripped = next
+		}
+	}
+	view := earlierJSONText(stripped)
+	var skip [][2]int
+	if begin, end, _, err := earlierMemberSpan(view, "variables"); err == nil && begin != end {
+		if a, b, _, err := earlierMemberSpan(view[begin:end], "string"); err == nil && a != b {
+			base := begin + a
+			rows := view[base : begin+b]
+			if spans, err := earlierVariableSpans(rows); err == nil {
+				for _, s := range spans {
+					var row struct{ Info struct{ Name string } }
+					if json.Unmarshal(rows[s[0]:s[1]], &row) == nil {
+						lowName := strings.ToLower(row.Info.Name)
+						if strings.HasPrefix(lowName, "smpmod1.") || strings.HasPrefix(lowName, "smpkg.") ||
+							strings.HasPrefix(lowName, "smpbind.") || strings.HasPrefix(lowName, "smpref.") {
+							skip = append(skip, [2]int{base + s[0], base + s[1]})
+						}
+					}
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for at := 0; at < len(view); {
+		span := earlierJSONString.FindIndex(view[at:])
+		if span == nil {
+			break
+		}
+		span[0] += at
+		span[1] += at
+		at = span[1]
+		for len(skip) > 0 && skip[0][1] <= span[0] {
+			skip = skip[1:]
+		}
+		if len(skip) > 0 && span[0] >= skip[0][0] {
+			at = skip[0][1]
 			continue
 		}
-		file := p.content["units/"+hash+".json"]
-		if file == "" {
-			file = filepath.Join(p.output, "cache", "content", "units", hash+".json")
+		raw := stripped[span[0]:span[1]]
+		if !bytes.Contains(bytes.ToLower(raw), []byte("mods/")) {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			continue
+		}
+		low := strings.ToLower(strings.TrimSpace(s))
+		if low != "" && strings.Contains(low, "mods/") && !seen[low] {
+			seen[low] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (p *earlierPins) readUnitManifestFile(hash string, verifySHA bool) ([]byte, bool) {
+	if !pinHash(hash) {
+		return nil, false
+	}
+	var candidates []string
+	if f := p.content["units/"+hash+".json"]; f != "" {
+		candidates = append(candidates, f)
+	}
+	if p.output != "" {
+		candidates = append(candidates, filepath.Join(p.output, "cache", "content", "units", hash+".json"))
+	}
+	if p.data != "" {
+		candidates = append(candidates,
+			filepath.Join(p.data, "cache", "content", "units", hash+".json"),
+			filepath.Join(p.data, "mods", ".content", "units", hash+".json"),
+		)
+	}
+	for _, file := range candidates {
+		if !plainPath(file) || !isRegular(file) {
+			continue
 		}
 		raw, err := os.ReadFile(file)
-		if err != nil {
+		if err == nil && (!verifySHA || fmt.Sprintf("%x", sha256.Sum256(raw)) == hash) {
+			return raw, true
+		}
+	}
+	return nil, false
+}
+
+func (p *earlierPins) locateUnitManifest(hash string) ([]byte, bool) {
+	return p.readUnitManifestFile(hash, true)
+}
+
+func (p *earlierPins) allSelectedUnitsZeroFiles(units map[string]string) bool {
+	for root, hash := range units {
+		if strings.HasPrefix(root, ruleRootPrefix) {
+			return false
+		}
+		raw, ok := p.locateUnitManifest(hash)
+		if !ok {
+			return false
+		}
+		var u struct {
+			Files []json.RawMessage `json:"files"`
+			Game  []json.RawMessage `json:"game"`
+			Mod   map[string]any    `json:"mod"`
+		}
+		if json.Unmarshal(raw, &u) != nil || len(u.Files) > 0 {
+			return false
+		}
+		if root == mapRoot && len(u.Game) == 0 && len(u.Mod) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *earlierPins) isSpuriousPre10MapRow(salt, oldID string, usesMap bool, requestedNames, translatedNames, mapCustomNames []string, slicedRow earlierObject) bool {
+	if usesMap || slicedRow == nil {
+		return false
+	}
+	for _, n := range requestedNames {
+		if isRuleRoot(strings.ToLower(strings.TrimSpace(n))) || isCustomModObjectName(salt, oldID, n) {
+			return false
+		}
+	}
+	for _, n := range translatedNames {
+		if isRuleRoot(strings.ToLower(strings.TrimSpace(n))) || isCustomModObjectName(salt, oldID, n) {
+			return false
+		}
+	}
+	for _, n := range mapCustomNames {
+		if isCustomModObjectName(salt, oldID, n) {
+			return false
+		}
+	}
+	if slicedRow["roots"] != nil {
+		var roots []string
+		if json.Unmarshal(slicedRow["roots"], &roots) != nil || len(roots) > 0 {
+			return false
+		}
+	}
+	if slicedRow["unavailable"] != nil {
+		var unavail []string
+		if json.Unmarshal(slicedRow["unavailable"], &unavail) != nil {
+			return false
+		}
+		for _, u := range unavail {
+			low := strings.ToLower(strings.TrimSpace(u))
+			if low == "" || low == "*" || isRuleRoot(low) || isModNamespacePath(low) || isCustomModObjectName(salt, oldID, low) {
+				return false
+			}
+		}
+	}
+	units, err := rowUnits(slicedRow)
+	if err != nil {
+		return false
+	}
+	for root := range units {
+		if root != supportRoot && root != mapRoot {
+			return false
+		}
+	}
+	return p.allSelectedUnitsZeroFiles(units)
+}
+
+func addUnitCoveredAssetKind(covered map[string]bool, root, folder, ext, rest string) {
+	if rest == "" {
+		return
+	}
+	stem := strings.TrimSuffix(rest, ext)
+	covered[rest] = true
+	covered[stem] = true
+	covered[root+rest] = true
+	covered[folder+"/"+rest] = true
+	covered[folder+"/"+stem] = true
+	if root == "generated/swf/" {
+		covered["swf/"+rest] = true
+		covered["swf/"+stem] = true
+		if ext == ".bswf" {
+			covered[stem+".swf"] = true
+			covered["swf/"+stem+".swf"] = true
+			covered["movies/"+stem+".swf"] = true
+		}
+	}
+	if root == "cooked/model/" && ext == ".bmodel" {
+		for _, mext := range []string{".lwo", ".bmodel", ".ase", ".obj"} {
+			covered[stem+mext] = true
+			covered["meshes/"+stem+mext] = true
+			covered["models/"+stem+mext] = true
+		}
+	}
+	if ext == ".bimage" {
+		for _, iext := range []string{".tga", ".png", ".dds", ".bimage"} {
+			covered[stem+iext] = true
+		}
+		if base, _, hasDollar := strings.Cut(stem, "$"); hasDollar && base != "" {
+			covered[base] = true
+			covered[folder+"/"+base] = true
+			if root == "generated/swf/" {
+				covered["swf/"+base] = true
+			}
+			for _, iext := range []string{".tga", ".png", ".dds", ".bimage"} {
+				covered[base+iext] = true
+			}
+		}
+	}
+	switch root {
+	case "generated/basemodel/md6/", "generated/skeleton/md6/", "generated/model/md6/", "generated/cm/md6/", "cooked/anim/md6/":
+		covered["md6/"+rest] = true
+		covered["md6/"+stem] = true
+		switch ext {
+		case ".bmd6model":
+			covered[stem+".md6mesh"] = true
+			covered["md6/"+stem+".md6mesh"] = true
+		case ".bmd6skl":
+			covered[stem+".md6skl"] = true
+			covered["md6/"+stem+".md6skl"] = true
+		case ".bmd6anim":
+			covered[stem+".md6anim"] = true
+			covered["md6/"+stem+".md6anim"] = true
+		}
+	}
+}
+
+func addUnitCoveredPath(covered map[string]bool, rawPath string) {
+	s := strings.ToLower(strings.TrimSpace(rawPath))
+	s = strings.TrimPrefix(s, "native:")
+	s = strings.TrimPrefix(s, "native/")
+	if s == "" {
+		return
+	}
+	covered[s] = true
+	covered["native/"+s] = true
+	for _, declPrefix := range []string{"generated/decls/", "decls/"} {
+		if rest, ok := strings.CutPrefix(s, declPrefix); ok {
+			trimmed := strings.TrimSuffix(rest, ".decl")
+			if kind, name, ok := strings.Cut(trimmed, "/"); ok && name != "" {
+				covered[name] = true
+				covered["decls/"+kind+"/"+name] = true
+				covered["decls/"+kind+"/"+name+".decl"] = true
+				covered["generated/decls/"+kind+"/"+name+".decl"] = true
+				if folder := earlierDecls[kind]; folder != "" {
+					covered[folder+"/"+name] = true
+					covered[folder+"/"+name+".decl"] = true
+				}
+			}
+		}
+	}
+	for kind, folder := range earlierDecls {
+		if rest, ok := strings.CutPrefix(s, folder+"/"); ok && strings.HasSuffix(rest, ".decl") {
+			name := strings.TrimSuffix(rest, ".decl")
+			if name != "" {
+				covered[name] = true
+				covered[folder+"/"+name] = true
+				covered["decls/"+kind+"/"+name] = true
+				covered["decls/"+kind+"/"+name+".decl"] = true
+				covered["generated/decls/"+kind+"/"+name+".decl"] = true
+			}
+		}
+	}
+	for _, kind := range earlierAssetTypes {
+		if rest, ok := strings.CutPrefix(s, kind.root); ok && strings.HasSuffix(rest, kind.extension) {
+			addUnitCoveredAssetKind(covered, kind.root, kind.folder, kind.extension, rest)
+		}
+		if rest, ok := strings.CutPrefix(s, kind.folder+"/"); ok && strings.HasSuffix(rest, kind.extension) {
+			addUnitCoveredAssetKind(covered, kind.root, kind.folder, kind.extension, rest)
+		}
+	}
+	if rest, ok := strings.CutPrefix(s, "cooked/md6/"); ok && rest != "" {
+		ext := path.Ext(rest)
+		stem := strings.TrimSuffix(rest, ext)
+		covered[rest] = true
+		covered["md6/"+rest] = true
+		if stem != "" {
+			covered[stem] = true
+			covered["md6/"+stem] = true
+		}
+	}
+	for _, mapPrefix := range []string{"generated/maps/modules/", "maps/modules/", "map-modules/"} {
+		if rest, ok := strings.CutPrefix(s, mapPrefix); ok && rest != "" {
+			stem := strings.TrimSuffix(strings.TrimSuffix(rest, ".map"), ".decl")
+			covered[rest] = true
+			covered[stem] = true
+			for _, outPrefix := range []string{"maps/modules/", "generated/maps/modules/", "map-modules/"} {
+				covered[outPrefix+rest] = true
+				covered[outPrefix+stem] = true
+				covered[outPrefix+stem+".map"] = true
+				covered[outPrefix+stem+".decl"] = true
+			}
+		}
+	}
+	for _, mapPrefix := range []string{"generated/maps/", "maps/"} {
+		if rest, ok := strings.CutPrefix(s, mapPrefix); ok && rest != "" && !strings.HasPrefix(rest, "modules/") {
+			stem := strings.TrimSuffix(rest, ".map")
+			covered[rest] = true
+			covered[stem] = true
+			covered["maps/"+rest] = true
+			covered["maps/"+stem] = true
+			covered["maps/"+stem+".map"] = true
+			covered["generated/maps/"+stem+".map"] = true
+		}
+	}
+	if rest, ok := strings.CutPrefix(s, "sound/soundbanks/pc/"); ok && rest != "" {
+		stem := strings.TrimSuffix(rest, ".bnk")
+		covered[rest] = true
+		covered[stem] = true
+		covered["sounds/"+rest] = true
+		covered["sounds/"+stem] = true
+	}
+}
+
+func (p *earlierPins) unitManifestCovers(units map[string]string) map[string]bool {
+	covered := map[string]bool{}
+	for _, hash := range units {
+		raw, ok := p.readUnitManifestFile(hash, false)
+		if !ok {
 			continue
 		}
 		var u struct {
@@ -646,37 +1024,12 @@ func (p *earlierPins) unitManifestCovers(units map[string]string) map[string]boo
 		if json.Unmarshal(raw, &u) != nil {
 			continue
 		}
-		addPath := func(s string) {
-			s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "native/")
-			if s == "" {
-				return
-			}
-			covered[s] = true
-			if rest, ok := strings.CutPrefix(s, "generated/decls/"); ok && strings.HasSuffix(rest, ".decl") {
-				if _, name, ok := strings.Cut(strings.TrimSuffix(rest, ".decl"), "/"); ok && name != "" {
-					covered[name] = true
-				}
-			} else if rest, ok := strings.CutPrefix(s, "cooked/model/"); ok && strings.HasSuffix(rest, ".bmodel") {
-				stem := strings.TrimSuffix(rest, ".bmodel")
-				covered[stem] = true
-				covered[stem+".lwo"] = true
-				covered[stem+".bmodel"] = true
-				covered[stem+".ase"] = true
-				covered[stem+".obj"] = true
-			} else if rest, ok := strings.CutPrefix(s, "generated/image/"); ok && strings.HasSuffix(rest, ".bimage") {
-				stem := strings.TrimSuffix(rest, ".bimage")
-				covered[stem] = true
-				if base, _, hasDollar := strings.Cut(stem, "$"); hasDollar {
-					covered[base] = true
-				}
-			}
-		}
 		for _, f := range u.Files {
-			addPath(f.Path)
+			addUnitCoveredPath(covered, f.Path)
 		}
 		for _, g := range u.Game {
-			addPath(g.Path)
-			addPath(g.At)
+			addUnitCoveredPath(covered, g.Path)
+			addUnitCoveredPath(covered, g.At)
 		}
 	}
 	return covered
@@ -763,14 +1116,27 @@ func cloneGlobalNames(g *earlierGlobalNames) earlierGlobalNames {
 	return out
 }
 
-func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlobalNames) (recoverableRowResult, error) {
+func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlobalNames, mapCustomNames []string) (recoverableRowResult, error) {
+	origID, origHash, salted := strings.Cut(pinString(row, "mod"), "@")
+	if !salted {
+		origID, origHash = pinString(row, "id"), pinString(row, "bundle")
+	}
+	names, usesMap, err := rowRoots(row)
+	if err != nil {
+		return recoverableRowResult{}, err
+	}
 	if retryStage, stageErr := p.beginContentStage("retry-*"); stageErr == nil {
 		trialAdded := cloneGlobalNames(added)
 		prior, err := p.restoreRetry(row, &trialAdded)
 		if err == nil && prior != nil {
+			salt := pinString(prior, "mod")
+			if p.isSpuriousPre10MapRow(salt, origID, usesMap, names, nil, mapCustomNames, prior) {
+				retryStage.discard()
+				return recoverableRowResult{dropped: true}, nil
+			}
 			if err := retryStage.promote(); err == nil {
 				*added = trialAdded
-				res := recoverableRowResult{row: prior, salt: pinString(prior, "mod")}
+				res := recoverableRowResult{row: prior, origID: origID, salt: salt}
 				if units, e := rowUnits(prior); e == nil {
 					for k := range units {
 						if !isNonObjectRoot(k) {
@@ -783,19 +1149,15 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 		}
 		retryStage.discard()
 	}
-	origID, origHash, salted := strings.Cut(pinString(row, "mod"), "@")
-	if !salted {
-		origID, origHash = pinString(row, "id"), pinString(row, "bundle")
-	}
-	names, usesMap, err := rowRoots(row)
-	if err != nil {
-		return recoverableRowResult{}, err
-	}
 	exactAttempt, stageErr := p.beginContentStage("exact-*")
 	if stageErr != nil {
 		return recoverableRowResult{}, stageErr
 	}
-	next, err := p.row(row)
+	next, dropped, err := p.rowForMap(row, mapCustomNames)
+	if err == nil && dropped {
+		exactAttempt.discard()
+		return recoverableRowResult{dropped: true}, nil
+	}
 	if err == nil {
 		salt := pinString(next, "mod")
 		res := recoverableRowResult{row: next, origID: origID, salt: salt}
@@ -867,6 +1229,16 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 			attempt.discard()
 			continue
 		}
+		salt := pinString(candRow, "mod")
+		translated := make([]string, 0, len(origByTrans)+len(adjustedNames))
+		translated = append(translated, adjustedNames...)
+		for t := range origByTrans {
+			translated = append(translated, t)
+		}
+		if p.isSpuriousPre10MapRow(salt, id, usesMap, names, translated, mapCustomNames, candRow) {
+			attempt.discard()
+			return recoverableRowResult{dropped: true}, nil
+		}
 		// Map any adjusted names back to their original pre-salt names from the map row.
 		origByAdjusted := make(map[string]string, len(names))
 		for i, adj := range adjustedNames {
@@ -904,7 +1276,6 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 			continue
 		}
 		delete(candRow, "unavailable")
-		salt := pinString(candRow, "mod")
 		res := recoverableRowResult{
 			row:          candRow,
 			fallback:     true,

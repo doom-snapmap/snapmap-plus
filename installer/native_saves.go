@@ -20,6 +20,11 @@ import (
 
 // Read the local slots in each native account. Service caches may contain someone else's map or an old revision.
 func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
+	if !p.selfHealed && p.work != "" && p.Export == "" {
+		p.selfHealed = true
+		_ = p.restoreCacheFromArchives(pins)
+		_ = p.cleanSpuriousMigratedMaps(pins)
+	}
 	if saveRoot == "" || !plainPath(saveRoot) {
 		reason := fmt.Errorf("could not locate the native save folder")
 		if saveRoot != "" {
@@ -198,7 +203,7 @@ func (p *migrationPlan) writeLocalSlotRecord(slot, source, mapName, mapSHA strin
 		return err
 	}
 	body := pinJSON(vanillaSlot{Format: 1, Source: source, Map: mapName, SHA256: mapSHA})
-	return p.putBytes(record, body, "Maps", true)
+	return p.stageOrUpdateBytes(record, body, "Maps")
 }
 
 func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {
@@ -210,7 +215,7 @@ func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {
 		ui.Warn("Ignoring linked migrated map record %s.", file)
 		return false, nil
 	}
-	raw, err := os.ReadFile(file)
+	raw, err := p.effectiveBytes(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -225,12 +230,19 @@ func (p *migrationPlan) knownVanillaSlot(slot, source string) (bool, error) {
 		return false, nil
 	}
 	target := filepath.Join(p.data, "rawmaps", "Updated saves", record.Map)
-	hash, err := migrationFileHash(target)
+	hash, err := p.effectiveFileHash(target)
 	if err != nil {
 		ui.Warn("Ignoring unreadable migrated map %s: %v.", target, err)
 		return false, nil
 	}
-	return hash == record.SHA256, nil
+	if hash != record.SHA256 {
+		return false, nil
+	}
+	mapBody, err := p.effectiveBytes(target)
+	if err != nil {
+		return false, nil
+	}
+	return p.mapReferencesAllCachedUnits(mapBody, p.pins), nil
 }
 
 // Scan stock maps without allocating their uncompressed size.

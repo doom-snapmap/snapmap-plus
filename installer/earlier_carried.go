@@ -208,7 +208,7 @@ func (c *earlierCarrier) readSource(work string) (carriedMod, error) {
 }
 
 // Earlier saves could carry several deliveries of the same mod. Build their compatible source files together.
-func (p *earlierPins) pinEarlierDeliveries(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string, placed *earlierGlobalNames) ([]json.RawMessage, error) {
+func (p *earlierPins) pinEarlierDeliveries(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string, placed *earlierGlobalNames, mapCustomNames []string) ([]json.RawMessage, error) {
 	work, err := os.MkdirTemp("", "snapmap-plus-carried-*")
 	if err != nil {
 		return nil, err
@@ -246,11 +246,6 @@ func (p *earlierPins) pinEarlierDeliveries(root earlierObject, deliveries map[st
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range added.files {
-			if err := placed.add(f); err != nil {
-				return nil, err
-			}
-		}
 		joined := filepath.Join(work, salt)
 		for _, part := range parts {
 			folder := filepath.Join(filepath.Dir(part.source), "author")
@@ -263,8 +258,26 @@ func (p *earlierPins) pinEarlierDeliveries(root earlierObject, deliveries map[st
 			}
 		}
 		names := earlierPlacedNames(root, strings.ToLower(m.id), added)
+		attempt, stageErr := p.beginContentStage("carried-*")
+		if stageErr != nil {
+			return nil, stageErr
+		}
 		row, err := p.pinCarried(joined, m.id, m.display, names)
 		if err != nil {
+			attempt.discard()
+			return nil, err
+		}
+		if len(names) == 0 && p.isSpuriousPre10MapRow(salt, m.id, false, names, names, mapCustomNames, row) {
+			attempt.discard()
+			continue
+		}
+		for _, f := range added.files {
+			if err := placed.add(f); err != nil {
+				attempt.discard()
+				return nil, err
+			}
+		}
+		if err := attempt.promote(); err != nil {
 			return nil, err
 		}
 		if m.id != salt {
@@ -320,7 +333,7 @@ func carriedRequestNames(requests []string) []string {
 }
 
 // Recoverable per-delivery and per-mod-salt isolation for embedded smpkg.* packages.
-func (p *earlierPins) pinEarlierDeliveriesRecoverable(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string, placed *earlierGlobalNames) (carriedRecoveryResult, error) {
+func (p *earlierPins) pinEarlierDeliveriesRecoverable(root earlierObject, deliveries map[string]*earlierCarrier, ids map[string]string, placed *earlierGlobalNames, mapCustomNames []string) (carriedRecoveryResult, error) {
 	var res carriedRecoveryResult
 	work, err := os.MkdirTemp("", "snapmap-plus-carried-*")
 	if err != nil {
@@ -438,6 +451,10 @@ func (p *earlierPins) pinEarlierDeliveriesRecoverable(root earlierObject, delive
 		if err != nil {
 			attempt.discard()
 			dropMod()
+			continue
+		}
+		if len(names) == 0 && p.isSpuriousPre10MapRow(salt, m.id, false, names, names, mapCustomNames, row) {
+			attempt.discard()
 			continue
 		}
 		raw, err := json.Marshal(row)

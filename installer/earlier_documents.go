@@ -509,6 +509,10 @@ func earlierRowsMode(block earlierObject, resolve earlierRowResolver, check earl
 				}
 				return false, err
 			}
+			if next == nil {
+				changed = true
+				continue
+			}
 			out = append(out, next)
 			changed = true
 			continue
@@ -536,6 +540,25 @@ func earlierRowsMode(block earlierObject, resolve earlierRowResolver, check earl
 		block["mods"], _ = json.Marshal(out)
 	}
 	return changed, nil
+}
+
+func carrierBlockNonEmpty(block earlierObject) bool {
+	for _, k := range []string{"mods", "settings", "nav", "options", "choices", "objects"} {
+		var values any
+		if json.Unmarshal(block[k], &values) == nil {
+			switch v := values.(type) {
+			case []any:
+				if len(v) > 0 {
+					return true
+				}
+			case map[string]any:
+				if len(v) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func earlierMapBlock(raw json.RawMessage, resolve earlierRowResolver, check earlierRowCheck) (json.RawMessage, bool, error) {
@@ -586,19 +609,11 @@ func earlierMapBlockMode(raw json.RawMessage, resolve earlierRowResolver, check 
 	if err != nil {
 		return nil, false, err
 	}
-	nonempty := navChanged
-	for _, k := range []string{"mods", "settings", "nav", "options", "choices", "objects"} {
-		var values any
-		if json.Unmarshal(block[k], &values) == nil {
-			switch v := values.(type) {
-			case []any:
-				nonempty = nonempty || len(v) > 0
-			case map[string]any:
-				nonempty = nonempty || len(v) > 0
-			}
+	hasContent := carrierBlockNonEmpty(block)
+	if !hasContent && !navChanged {
+		if oldRows && block["description"] == nil {
+			return nil, true, nil
 		}
-	}
-	if !nonempty {
 		return nil, false, nil
 	}
 	// The product reads format 3 alone: a member of an earlier format is rewritten whatever its rows say.
@@ -649,6 +664,9 @@ func earlierMapBlockMode(raw json.RawMessage, resolve earlierRowResolver, check 
 	}
 	if !changed {
 		return nil, false, nil
+	}
+	if (oldRows || navChanged) && !carrierBlockNonEmpty(block) && block["description"] == nil {
+		return nil, true, nil
 	}
 	// A block rewritten for any reason is written whole in the current shape.
 	block["format"] = pinJSON(carrierFormat)

@@ -76,6 +76,7 @@ type migrationPlan struct {
 	pins                       *earlierPins
 	destinations               map[string]int
 	keepOverrides              bool
+	committed, selfHealed      bool
 	held, needed, converting   map[string]bool
 	usedRecovery, keepRecovery map[string]bool
 }
@@ -231,6 +232,111 @@ func (p *migrationPlan) remove(path, stage string) error {
 		return err
 	}
 	return p.record(path, before, "", "", stage)
+}
+
+func (p *migrationPlan) hasActiveStaged(path string) (int, bool) {
+	if p.committed || p.work == "" || p.destinations == nil {
+		return 0, false
+	}
+	idx, ok := p.destinations[strings.ToLower(filepath.Clean(path))]
+	if !ok || idx < 0 || idx >= len(p.Changes) {
+		return 0, false
+	}
+	return idx, true
+}
+
+func (p *migrationPlan) effectiveBytes(path string) ([]byte, error) {
+	path = filepath.Clean(path)
+	if idx, ok := p.hasActiveStaged(path); ok {
+		c := p.Changes[idx]
+		if c.After == "" {
+			return nil, fs.ErrNotExist
+		}
+		if c.Move != "" {
+			return os.ReadFile(c.Move)
+		}
+		return os.ReadFile(filepath.Join(p.work, fmt.Sprintf("new-%d", idx)))
+	}
+	if !plainPath(path) {
+		return nil, fmt.Errorf("linked content path %s", path)
+	}
+	stat, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !stat.Mode().IsRegular() {
+		return nil, fmt.Errorf("expected a regular file at %s", path)
+	}
+	return os.ReadFile(path)
+}
+
+func (p *migrationPlan) effectiveFileHash(path string) (string, error) {
+	path = filepath.Clean(path)
+	if idx, ok := p.hasActiveStaged(path); ok {
+		return p.Changes[idx].After, nil
+	}
+	return migrationFileHash(path)
+}
+
+func (p *migrationPlan) stageOrUpdateFile(path, source, stage string, replace bool) error {
+	path = filepath.Clean(path)
+	if idx, ok := p.hasActiveStaged(path); ok {
+		if !p.allows(path) || !plainPath(path) {
+			return fmt.Errorf("unsafe migration path %s", path)
+		}
+		next, err := migrationFileHash(source)
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			return fmt.Errorf("missing staged content %s", source)
+		}
+		if p.Changes[idx].After == next {
+			return nil
+		}
+		if err := p.snapshotAuthorFile(idx); err != nil {
+			return err
+		}
+		dst := filepath.Join(p.work, fmt.Sprintf("new-%d", idx))
+		if err := copyFile(source, dst); err != nil {
+			return err
+		}
+		h, err := fileSHA256(dst)
+		if err != nil || h != next {
+			return fmt.Errorf("content changed while preparing %s", path)
+		}
+		p.Changes[idx].After = next
+		p.Changes[idx].Move = ""
+		return nil
+	}
+	return p.put(path, source, stage, replace)
+}
+
+func (p *migrationPlan) stageOrUpdateBytes(path string, body []byte, stage string) error {
+	out, err := os.CreateTemp(p.work, "body-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	_, writeErr := out.Write(body)
+	if err = errors.Join(writeErr, out.Close()); err != nil {
+		return err
+	}
+	return p.stageOrUpdateFile(path, out.Name(), stage, true)
+}
+
+func (p *migrationPlan) stageRemoveFile(path, stage string) error {
+	path = filepath.Clean(path)
+	if idx, ok := p.hasActiveStaged(path); ok {
+		if err := p.snapshotAuthorFile(idx); err != nil {
+			return err
+		}
+		_ = os.Remove(filepath.Join(p.work, fmt.Sprintf("new-%d", idx)))
+		p.Changes[idx].After = ""
+		p.Changes[idx].Move = ""
+		return nil
+	}
+	return p.remove(path, stage)
 }
 
 func (p *migrationPlan) empty(dir string) {
@@ -894,5 +1000,6 @@ func (p *migrationPlan) finish() error {
 	if err = retryMigrationAccess(func() error { return os.Remove(p.work) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		ui.Warn("Could not remove empty migration journal %s: %v.", p.work, err)
 	}
+	p.committed = true
 	return nil
 }
