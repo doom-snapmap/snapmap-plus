@@ -19,6 +19,7 @@
 #include "map_settings.h"
 #include "config.h"
 #include "modsound.h"
+#include "modlobby.h"
 #include "script/script_runtime.h"
 #endif
 
@@ -227,6 +228,7 @@ static void ms_defaults(sh_modscope_engine *e)
     e->mark_modified = sh_editor_mark_modified;
     e->undo_pending = sh_editor_delete_native_pending;
     e->launch_preload = sh_modserve_launch_preload;
+    e->lobby_state = sh_modlobby_scope_state;
 #endif
 }
 
@@ -266,6 +268,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
         if (engine->script_log) g_engine.script_log = engine->script_log;
         if (engine->script_mods) g_engine.script_mods = engine->script_mods;
         if (engine->restart_banks) g_engine.restart_banks = engine->restart_banks;
+        if (engine->lobby_state) g_engine.lobby_state = engine->lobby_state;
     }
     g_engine_bound = 1;
     /* The map scope: what the open map lists, and the build a row using its mod map-wide names. */
@@ -394,10 +397,14 @@ void sh_modscope_poll_now(void) { g_poll_next = 0; }
  * load is not taken for the end of the Play. NONE -> LAUNCHED (the gate passed; its rows are declared) -> LOADING
  * (busy seen) -> PLAYING (the Play-begin gate ran: sh_modserve_play_begin asks ms_scope_source at AT_PLAY) -> RUNNING
  * (busy seen after the Play began) -> ENDED (the first idle poll after RUNNING: the tick clears the listing and the
- * rows, back to NONE). The editor's return ends a launch without the hub clear; a refused launch
+ * rows, back to NONE). A LAUNCHED or LOADING launch that was observed inside a game lobby (g_launch_lobby) and later
+ * settles idle outside any game lobby or match (kicked or left before Play began) also transitions to ENDED and clears
+ * back to NONE. The editor's return ends a launch without the hub clear; a refused launch
  * (sh_modscope_launch_refused) clears or restores at once. */
 enum { MS_LAUNCH_NONE, MS_LAUNCH_LAUNCHED, MS_LAUNCH_LOADING, MS_LAUNCH_PLAYING, MS_LAUNCH_RUNNING, MS_LAUNCH_ENDED };
+enum { MS_IDLE_NONE = 0, MS_IDLE_PLAY_ENDED = 1, MS_IDLE_LOBBY_EXIT = 2 };
 static volatile LONG g_launch;
+static volatile LONG g_launch_lobby;
 
 #if defined(SH_MODSCOPE_TESTING) || defined(SH_MODUI_TESTING)
 static const char *ms_launch_name(LONG state)
@@ -415,7 +422,25 @@ const char *sh_modscope_test_launch_state(void)
 {
     return ms_launch_name(InterlockedCompareExchange(&g_launch, 0, 0));
 }
+int sh_modscope_test_launch_lobby(void)
+{
+    return InterlockedCompareExchange(&g_launch_lobby, 0, 0) != 0;
+}
 #endif
+
+static int ms_lobby_state(void)
+{
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    return e->lobby_state ? e->lobby_state() : SH_MODSCOPE_LOBBY_UNKNOWN;
+}
+
+static void ms_launch_note_lobby(void)
+{
+    LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
+    if ((at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING) &&
+        ms_lobby_state() == SH_MODSCOPE_LOBBY_ACTIVE)
+        InterlockedExchange(&g_launch_lobby, 1);
+}
 
 /* The busy callback answered 1 (Play or a load) while a launch listing holds. */
 static void ms_launch_busy(void)
@@ -423,6 +448,7 @@ static void ms_launch_busy(void)
     LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
     if (at == MS_LAUNCH_LAUNCHED) InterlockedCompareExchange(&g_launch, MS_LAUNCH_LOADING, MS_LAUNCH_LAUNCHED);
     else if (at == MS_LAUNCH_PLAYING) InterlockedCompareExchange(&g_launch, MS_LAUNCH_RUNNING, MS_LAUNCH_PLAYING);
+    ms_launch_note_lobby();
 }
 
 /* The Play-begin gate ran: the launched map's Play is being built. */
@@ -430,15 +456,37 @@ static void ms_launch_play_begin(void)
 {
     LONG at = InterlockedCompareExchange(&g_launch, 0, 0);
     if ((at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING) &&
-        InterlockedCompareExchange(&g_launch, MS_LAUNCH_PLAYING, at) == at)
+        InterlockedCompareExchange(&g_launch, MS_LAUNCH_PLAYING, at) == at) {
+        InterlockedExchange(&g_launch_lobby, 0);
         ms_scope_log("scope: the launched map's Play began; its rows hold until that Play is over");
+    }
 }
 
-/* An idle poll away from the editor: 1 when the launched Play ran and is over (RUNNING becomes ENDED); any other
- * state is unchanged. */
+/* An idle poll away from the editor:
+ *   MS_IDLE_PLAY_ENDED when the launched Play ran and is over (RUNNING -> ENDED);
+ *   MS_IDLE_LOBBY_EXIT when a LAUNCHED/LOADING launch was seen inside a game lobby and the session has since
+ *                      settled outside any game lobby or match (kicked or left before Play began);
+ *   MS_IDLE_NONE otherwise (including the brief transition gap before entering a lobby, or a host migration). */
 static int ms_launch_idle(void)
 {
-    return InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, MS_LAUNCH_RUNNING) == MS_LAUNCH_RUNNING;
+    LONG at;
+    if (InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, MS_LAUNCH_RUNNING) == MS_LAUNCH_RUNNING) {
+        InterlockedExchange(&g_launch_lobby, 0);
+        return MS_IDLE_PLAY_ENDED;
+    }
+    at = InterlockedCompareExchange(&g_launch, 0, 0);
+    if (at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING) {
+        int ls = ms_lobby_state();
+        if (ls == SH_MODSCOPE_LOBBY_ACTIVE) {
+            InterlockedExchange(&g_launch_lobby, 1);
+        } else if (ls == SH_MODSCOPE_LOBBY_NONE && InterlockedCompareExchange(&g_launch_lobby, 0, 0)) {
+            if (InterlockedCompareExchange(&g_launch, MS_LAUNCH_ENDED, at) == at) {
+                InterlockedExchange(&g_launch_lobby, 0);
+                return MS_IDLE_LOBBY_EXIT;
+            }
+        }
+    }
+    return MS_IDLE_NONE;
 }
 
 /* The build the row resolver (sh_modserve_row_build) names for
@@ -821,6 +869,7 @@ int sh_modscope_launch(const char *why)
     }
     InterlockedExchange(&g_scope_editor, 0);
     InterlockedExchange(&g_launch, MS_LAUNCH_LAUNCHED);
+    InterlockedExchange(&g_launch_lobby, ms_lobby_state() == SH_MODSCOPE_LOBBY_ACTIVE ? 1 : 0);
     (void)sh_modmanifest_current(&rows);
     /* The rows alone: a launched map declares what it carries rows for. A local row of it serves its view. */
     g_views_play = 1;
@@ -857,6 +906,7 @@ int sh_modscope_launch_refused(const char *why)
     int editor, changed = 0, moved;
     if (!sh_modscope_on_main()) return 0;
     InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+    InterlockedExchange(&g_launch_lobby, 0);
     moved = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR &&
             sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0;
     if (!sh_modserve_scope_enabled()) {
@@ -929,24 +979,31 @@ static void ms_scope_tick(int editor_map)
                 ms_scope_log("scope: the editor left the map; its mods' rows, shadows and requirements are withdrawn");
                 (void)sh_modscope_apply("map exit");
             }
-        } else if (ms_launch_idle()) {
-            /* ENDED: the launched Play began, the game was busy with it, then idle, so that Play is over. An idle poll
-             * before it ran (the gap between the gate and the level load) does not end it. */
-            int cleared, moved;
-            InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
-            sh_modmanifest_current_close();
-            ms_settings_close();
-            cleared = ms_listing_set(NULL, NULL, 0, 0) > 0;
-            moved = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR &&
-                    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0;
-            if (cleared || moved) {
-                ms_scope_log("scope: the launched map's Play is over; nothing is declared at the hub");
-                (void)sh_modscope_apply("hub");
+        } else {
+            int ended = ms_launch_idle();
+            if (ended != MS_IDLE_NONE) {
+                /* ENDED: either the launched Play ran and is over, or the game left/was kicked from the lobby
+                 * before Play began. An idle poll before entering the lobby (or during a migration) does not end it. */
+                int cleared, moved, was_play;
+                InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+                InterlockedExchange(&g_launch_lobby, 0);
+                sh_modmanifest_current_close();
+                ms_settings_close();
+                cleared = ms_listing_set(NULL, NULL, 0, 0) > 0;
+                was_play = sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR;
+                moved = was_play && sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0;
+                if (ended == MS_IDLE_LOBBY_EXIT)
+                    ms_scope_log("scope: left the lobby before Play began; nothing is declared at the hub");
+                else if (cleared || moved)
+                    ms_scope_log("scope: the launched map's Play is over; nothing is declared at the hub");
+                if (cleared || moved)
+                    (void)sh_modscope_apply(ended == MS_IDLE_LOBBY_EXIT ? "lobby exit" : "hub");
             }
         }
         return;
     }
     InterlockedExchange(&g_launch, MS_LAUNCH_NONE);
+    InterlockedExchange(&g_launch_lobby, 0);
     InterlockedExchange(&g_scope_editor, 1);
     /* Back in the editor (after Play): undeclared bundles offer their names again. */
     if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR && sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR))
@@ -986,6 +1043,7 @@ int sh_modscope_poll_due(void)
      * land before the next frame's input can step the history back. */
     if (g_tick_hooks.urgent && g_tick_hooks.urgent()) return 1;
     if (!(sh_modserve_scope_enabled() && (InterlockedCompareExchange(&g_scope_owed, 0, 0) ||
+                                          InterlockedCompareExchange(&g_launch, 0, 0) != MS_LAUNCH_NONE ||
                                           sh_modserve_scope_map_open() || sh_modserve_scope_relevant())))
         return 0;
     now = GetTickCount64();

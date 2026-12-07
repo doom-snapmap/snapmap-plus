@@ -7,6 +7,11 @@
 
 #include "modlobby.h"
 
+uint64_t sh_modlobby_user_key(uint64_t raw)
+{
+    return raw & SH_MODLOBBY_USER_MASK;
+}
+
 unsigned sh_modlobby_progress_code(unsigned long long done, unsigned long long total)
 {
     /* In steps of 5 %: one message per step at most. */
@@ -49,6 +54,7 @@ static SRWLOCK g_table_lock = SRWLOCK_INIT;   /* noted on the network's thread o
 static size_t lb_row(uint64_t user)
 {
     size_t i;
+    user = sh_modlobby_user_key(user);
     for (i = 0; i < g_table_count && g_table[i].user != user; i++) {}
     if (i < g_table_count) return i;
     if (g_table_count < LB_MEMBERS) i = g_table_count++;
@@ -89,6 +95,7 @@ void sh_modlobby_note_protocol(uint64_t user, int protocol)
 int sh_modlobby_protocol_of(uint64_t user)
 {
     int protocol = -1;
+    user = sh_modlobby_user_key(user);
     AcquireSRWLockShared(&g_table_lock);
     for (size_t i = 0; i < g_table_count; i++) if (g_table[i].user == user) protocol = g_table[i].protocol;
     ReleaseSRWLockShared(&g_table_lock);
@@ -106,6 +113,7 @@ void sh_modlobby_forget(void)
 int sh_modlobby_state_of(uint64_t user, int *percent)
 {
     int state = SH_MODLOBBY_UNKNOWN;
+    user = sh_modlobby_user_key(user);
     if (percent) *percent = 0;
     AcquireSRWLockShared(&g_table_lock);
     for (size_t i = 0; i < g_table_count; i++)
@@ -123,7 +131,10 @@ void sh_modlobby_migration_begin(const uint64_t *users, size_t count, unsigned l
 {
     AcquireSRWLockExclusive(&g_table_lock);
     g_table_count = 0;
-    for (size_t i = 0; users && i < count; i++) g_table[lb_row(users[i])].carried = 1;
+    for (size_t i = 0; users && i < count; i++) {
+        uint64_t uid = sh_modlobby_user_key(users[i]);
+        if (uid) g_table[lb_row(uid)].carried = 1;
+    }
     g_migrated_at = now_ms ? now_ms : 1;
     ReleaseSRWLockExclusive(&g_table_lock);
 }
@@ -132,11 +143,14 @@ int sh_modlobby_verdict(const sh_modlobby_member *m, unsigned long long now_ms)
 {
     int state = SH_MODLOBBY_UNKNOWN, protocol = -1, carried = 0;
     unsigned long long migrated_at;
-    if (!m || !m->user) return SH_MODLOBBY_WAIT_MAP;
+    uint64_t user;
+    if (!m) return SH_MODLOBBY_WAIT_MAP;
+    user = sh_modlobby_user_key(m->user);
+    if (!user) return SH_MODLOBBY_WAIT_MAP;
     AcquireSRWLockShared(&g_table_lock);
     migrated_at = g_migrated_at;
     for (size_t i = 0; i < g_table_count; i++)
-        if (g_table[i].user == m->user) {
+        if (g_table[i].user == user) {
             state = g_table[i].state;
             protocol = g_table[i].protocol;
             carried = g_table[i].carried;
@@ -179,6 +193,7 @@ static struct { uint64_t user; unsigned long long at; int used, dropped; } g_rem
 int sh_modlobby_removal_begin(int peer, uint64_t user, unsigned long long now_ms)
 {
     if (peer < 0 || peer >= 16) return 0;
+    user = sh_modlobby_user_key(user);
     if (g_removal[peer].used && g_removal[peer].user == user) return 0;
     g_removal[peer].used = 1;
     g_removal[peer].user = user;
@@ -190,6 +205,7 @@ int sh_modlobby_removal_begin(int peer, uint64_t user, unsigned long long now_ms
 int sh_modlobby_removal_due(int peer, uint64_t user, int connected, unsigned long long now_ms)
 {
     if (peer < 0 || peer >= 16 || !g_removal[peer].used) return 0;
+    user = sh_modlobby_user_key(user);
     if (!connected || (user && user != g_removal[peer].user)) {
         memset(&g_removal[peer], 0, sizeof g_removal[peer]);
         return 0;
@@ -615,10 +631,30 @@ static int lb_session_state(void *lobby)
     __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
+int sh_modlobby_scope_state(void)
+{
+    void *lobby;
+    int state, peers = 0;
+    if (!InterlockedCompareExchange(&g_lb.ready, 0, 0)) return -1;
+    lobby = lb_game_lobby();
+    if (!lobby) return -1;
+    if (lb_in_match(lobby)) return 1;
+    __try {
+        int count = *(const int *)((const uint8_t *)lobby + LB_PEER_COUNT);
+        if (count > 0 && count <= 64) peers = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { peers = 0; }
+    if (peers) return 1;
+    state = lb_session_state(lobby);
+    if (state < 0) return -1;
+    if (state == 4 || state == 5 || state == 6) return 1;
+    if (state == 2 || state == 7) return 2;
+    return 0;
+}
+
 int sh_modlobby_in_lobby(void)
 {
     void *lobby;
-    int in = 0;
+    int in = 0, state;
     if (!InterlockedCompareExchange(&g_lb.ready, 0, 0)) return 0;
     lobby = lb_game_lobby();
     if (!lobby) return 0;
@@ -627,7 +663,9 @@ int sh_modlobby_in_lobby(void)
         int count = *(const int *)((const uint8_t *)lobby + LB_PEER_COUNT);
         in = count > 0 && count <= 64;
     } __except (EXCEPTION_EXECUTE_HANDLER) { in = 0; }
-    return in;
+    if (in) return 1;
+    state = lb_session_state(lobby);
+    return state == 4;
 }
 
 static int lb_peer_connected(void *lobby, int p)
@@ -643,7 +681,7 @@ static int lb_peer_connected(void *lobby, int p)
 
 static uint64_t lb_user_id_at(const uint8_t *p)
 {
-    return (uint64_t)*(const uint32_t *)p | ((uint64_t)p[4] << 32);
+    return sh_modlobby_user_key((uint64_t)*(const uint32_t *)p | ((uint64_t)p[4] << 32));
 }
 
 static uint64_t lb_user_id(const uint8_t *user)
@@ -653,6 +691,7 @@ static uint64_t lb_user_id(const uint8_t *user)
 
 static size_t lb_carried_add(uint64_t *out, size_t n, size_t cap, uint64_t id)
 {
+    id = sh_modlobby_user_key(id);
     if (!id || n >= cap) return n;
     for (size_t i = 0; i < n; i++) if (out[i] == id) return n;
     out[n++] = id;
@@ -662,6 +701,7 @@ static size_t lb_carried_add(uint64_t *out, size_t n, size_t cap, uint64_t id)
 /* The peer index of the lobby's user `id` (LU_PEER), -1 when the lobby has no such user. */
 static int lb_user_peer(void *lobby, uint64_t id)
 {
+    id = sh_modlobby_user_key(id);
     __try {
         const uint8_t *lb = (const uint8_t *)lobby;
         void *const *users = *(void *const *const *)(lb + LB_USERS);
@@ -837,20 +877,28 @@ static void lb_ready_detour(void *lobby, uint64_t user, int command)
         int protocol = -1, is_state = sh_modlobby_decode((unsigned)command, NULL, NULL);
         int is_protocol = sh_modlobby_decode_protocol((unsigned)command, &protocol);
         if (is_state || is_protocol) {
+            uint64_t uid = sh_modlobby_user_key(user);
             void *from_lobby = NULL;
             int sender = sh_script_net_current_sender(&from_lobby);
             int known = from_lobby != NULL;
-            int owner = lb_user_peer(lobby, user);
+            int owner = lb_user_peer(lobby, uid);
             if (known && from_lobby != lobby) owner = -2;   /* a code over another lobby names none of this one's users */
             if (!sh_modlobby_sender_owns(known, sender, owner)) {
-                lb_logf("MODS: lobby: ignored code 0x%02x for member %08x from peer %d (the member is peer %d's)",
-                        (unsigned)command, (unsigned)user, sender, owner);
+                if (user != uid)
+                    lb_logf("MODS: lobby: ignored code 0x%02x for member %010llx (raw %016llx) from peer %d "
+                            "(the member is peer %d's)",
+                            (unsigned)command, (unsigned long long)uid, (unsigned long long)user, sender, owner);
+                else
+                    lb_logf("MODS: lobby: ignored code 0x%02x for member %010llx from peer %d "
+                            "(the member is peer %d's)",
+                            (unsigned)command, (unsigned long long)uid, sender, owner);
             } else if (is_protocol) {
-                sh_modlobby_note_protocol(user, protocol);
-                lb_logf("MODS: lobby: member %08x runs co-op protocol %d", (unsigned)user, protocol);
+                sh_modlobby_note_protocol(uid, protocol);
+                lb_logf("MODS: lobby: member %010llx runs co-op protocol %d", (unsigned long long)uid, protocol);
             } else {
-                sh_modlobby_note(user, (unsigned)command);
-                lb_logf("MODS: lobby: member %08x reports content code 0x%02x", (unsigned)user, (unsigned)command);
+                sh_modlobby_note(uid, (unsigned)command);
+                lb_logf("MODS: lobby: member %010llx reports content code 0x%02x",
+                        (unsigned long long)uid, (unsigned)command);
             }
         }
     }

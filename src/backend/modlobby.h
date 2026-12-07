@@ -36,6 +36,11 @@ extern "C" {
 #define SH_MODLOBBY_KICK_GRACE_MS  5000ull   /* a kicked peer still connected after this is dropped */
 #define SH_MODLOBBY_REPLY_HOLD_MS  10000ull  /* how long a new host waits for a carried-over peer's answer */
 
+/* lobbyUserID_t is 5 bytes (uint32_t + uint8_t) passed by value in a 64-bit register whose upper 24 bits may hold
+ * uninitialized stack bytes when the engine reads a reliable message (idLobby::SetLobbyUserReady). */
+#define SH_MODLOBBY_USER_MASK 0x000000FFFFFFFFFFull
+uint64_t sh_modlobby_user_key(uint64_t raw);
+
 enum sh_modlobby_state {
     SH_MODLOBBY_UNKNOWN = 0,   /* no code from this member (no product, or nothing said yet) */
     SH_MODLOBBY_DOWNLOADING,
@@ -182,9 +187,12 @@ const char *sh_modlobby_check_sites(const sh_modlobby_sites *sites, sh_modlobby_
 int  sh_modlobby_install(const sig_result *results, size_t count, const uint8_t *module_base);
 /* Main-thread tick: the host's waiting line. */
 void sh_modlobby_poll(void);
-/* 1 while this computer is in a game lobby or its match (a peer is listed), 0 in the menus, the editor or solo
- * Play, or when the lobby's sites are not bound. Main thread. */
+/* 1 while this computer is in a game lobby or its match (a peer is listed or the session is in GAME_LOBBY),
+ * 0 in the menus, the editor or solo Play, or when the lobby's sites are not bound. Main thread. */
 int  sh_modlobby_in_lobby(void);
+/* Game-lobby state for modscope (matches SH_MODSCOPE_LOBBY_*): -1 unbound/unreadable, 0 settled outside any game
+ * lobby or match, 1 in a game lobby or match, 2 connecting/searching/busy transition. Main thread. */
+int  sh_modlobby_scope_state(void);
 #endif
 
 #ifdef SH_MODLOBBY_TESTING

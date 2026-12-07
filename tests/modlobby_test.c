@@ -323,6 +323,57 @@ static void in_match_and_jip(void)
     CHECK(!sh_modlobby_refuse_join(0, 6, 0));   /* a vanilla map: the engine's own rules */
 }
 
+static void user_key_masking(void)
+{
+    const uint64_t clean = 0x00000001be9536beULL;
+    const uint64_t dirty_proto = 0xFFFF0001be9536beULL;
+    const uint64_t dirty_state = 0x007FF601be9536beULL;
+    const uint64_t dirty_query = 0xABCDEF01be9536beULL;
+    const uint64_t dirty_zero  = 0x7FF61E0000000000ULL;
+    sh_modlobby_member m = { "Joiner", clean, 0, 0 };
+    sh_modlobby_member m_dirty = { "Joiner", dirty_query, 0, 0 };
+    sh_modlobby_member m_zero = { "Nobody", dirty_zero, 0, 1 };
+    int percent = -1;
+
+    printf("-- 40-bit lobbyUserID_t masking: dirty upper 24 bits match clean 40-bit member keys\n");
+    CHECK(sh_modlobby_user_key(0x7FF61E01be9536beULL) == clean);
+    CHECK(sh_modlobby_user_key(0x000000FFFFFFFFFFULL) == 0x000000FFFFFFFFFFULL);
+    CHECK(sh_modlobby_user_key(0xFFFFFFFFFFFFFFFFULL) == 0x000000FFFFFFFFFFULL);
+    CHECK(sh_modlobby_user_key(dirty_zero) == 0);
+
+    /* Regression: host receives reliable 0xB6 with uninitialized stack bytes in RDX[63:40];
+     * verdict looks up the clean 40-bit key from idLobbyUser and must admit, not kick. */
+    sh_modlobby_test_reset();
+    sh_modlobby_note_protocol(dirty_proto, SH_MODLOBBY_PROTOCOL);
+    sh_modlobby_note(dirty_state, SH_MODLOBBY_CODE_HOLDS);
+    CHECK(sh_modlobby_protocol_of(clean) == SH_MODLOBBY_PROTOCOL);
+    CHECK(sh_modlobby_protocol_of(dirty_query) == SH_MODLOBBY_PROTOCOL);
+    CHECK(sh_modlobby_state_of(clean, &percent) == SH_MODLOBBY_HOLDS && percent == 100);
+    CHECK(sh_modlobby_state_of(dirty_query, NULL) == SH_MODLOBBY_HOLDS);
+    CHECK(sh_modlobby_verdict(&m, 1000) == SH_MODLOBBY_ADMIT);
+    CHECK(sh_modlobby_verdict(&m_dirty, 1000) == SH_MODLOBBY_ADMIT);
+    CHECK(sh_modlobby_verdict(&m_zero, 1000) == SH_MODLOBBY_WAIT_MAP);
+
+    /* Host migration: dirty carried-over key matches clean member lookup and dirty reply. */
+    {
+        const uint64_t carried[2] = { 0xAA550001be9536beULL, dirty_zero };
+        sh_modlobby_migration_begin(carried, 2, 50000);
+        CHECK(sh_modlobby_verdict(&m, 51000) == SH_MODLOBBY_WAIT_REPLY);
+        sh_modlobby_note_protocol(0x11223301be9536beULL, SH_MODLOBBY_PROTOCOL);
+        sh_modlobby_note(0x44556601be9536beULL, SH_MODLOBBY_CODE_HOLDS);
+        CHECK(sh_modlobby_verdict(&m, 52000) == SH_MODLOBBY_ADMIT);
+    }
+
+    /* Removals: dirty upper bits deduplicate the same peer's kick and match on grace expiry. */
+    sh_modlobby_test_reset();
+    CHECK(sh_modlobby_removal_begin(2, 0xDEAD0001be9536beULL, 10000));
+    CHECK(!sh_modlobby_removal_begin(2, clean, 10250));
+    CHECK(sh_modlobby_removal_due(2, 0xBEEF0001be9536beULL, 1, 10000 + SH_MODLOBBY_KICK_GRACE_MS));
+    CHECK(sh_modlobby_removal_begin(3, 0x12340001be9536beULL, 20000));
+    CHECK(!sh_modlobby_removal_due(3, 0x12340001be9536bfULL, 1, 30000));
+    sh_modlobby_test_reset();
+}
+
 int main(void)
 {
     codes();
@@ -336,6 +387,7 @@ int main(void)
     migration();
     skew();
     in_match_and_jip();
+    user_key_masking();
     printf("modlobby_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

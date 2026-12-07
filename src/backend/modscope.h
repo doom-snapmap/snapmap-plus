@@ -45,6 +45,12 @@ typedef struct sh_modscope_map_info {
     char opened_from[260];
 } sh_modscope_map_info;
 
+/* Game-lobby state read by modscope (sh_modlobby_scope_state in the product). */
+#define SH_MODSCOPE_LOBBY_UNKNOWN    (-1)  /* unbound or unreadable */
+#define SH_MODSCOPE_LOBBY_NONE         0   /* settled outside any game lobby or match */
+#define SH_MODSCOPE_LOBBY_ACTIVE       1   /* inside a game lobby (host or peer) or its match */
+#define SH_MODSCOPE_LOBBY_TRANSITION   2   /* connecting, searching, or session-busy transition */
+
 /* Engine operations, bound by iface_engine.c and by fakes in tests. A NULL member takes the product default where
  * there is one (rescan, palette rebuild, stock reader; none in a SH_MODSCOPE_PURE / SH_MODUI_PURE build), else
  * the matching operation is omitted or refused. */
@@ -111,6 +117,9 @@ typedef struct sh_modscope_engine {
      * file name, owner salt) once each; returns the count. Any thread. */
     int (*restart_banks)(void (*fn)(void *context, const char *bank, const char *owner), void *context);
     void (*finish_prefab_actors)(const char *json, size_t len);
+    /* The game lobby's state (SH_MODSCOPE_LOBBY_*; sh_modlobby_scope_state in the product). Unbound: UNKNOWN.
+     * Main thread. */
+    int (*lobby_state)(void);
 } sh_modscope_engine;
 
 /* Case-insensitive deduplicated name set shared by modscope and modui. */
@@ -243,6 +252,8 @@ int  sh_modscope_scripted_maps_allowed(void);
 #if defined(SH_MODSCOPE_TESTING) || defined(SH_MODUI_TESTING)
 /* The hub launch state machine: "none", "launched", "loading", "playing", "running" or "ended". */
 const char *sh_modscope_test_launch_state(void);
+/* 1 when the current hub launch has been observed inside a game lobby. */
+int sh_modscope_test_launch_lobby(void);
 #endif
 
 #ifdef __cplusplus
