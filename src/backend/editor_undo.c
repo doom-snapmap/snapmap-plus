@@ -11,6 +11,7 @@
 #include "iface_engine.h"
 #include "process_heap_scope.h"
 #include "apply_engine.h"
+#include "editor_delete.h"
 #endif
 
 #define EU_MAP_OFF      0x204c8   /* editor -> idSnapMapEdit *, null outside a session */
@@ -218,5 +219,24 @@ int sh_editor_mark_modified(const char *label)
                 ok ? "the open map is marked modified, one undo step" : "FAILED; off for this session", label ? label : "Mods");
     backend_log(line);
     return ok ? 1 : -1;
+}
+
+#define EU_ENTITY_MODE_OFF     0x23618   /* 2 == EntityMode */
+#define EU_MODE_OBJ_OFF        0x22330   /* inline EntityMode object */
+#define EU_MODE_SEL_STATE_OFF  0x1ac     /* 1 == idle, 2 == selected */
+
+int sh_editor_commit_entity_edit(const char *label)
+{
+    uint8_t *ed = eu_editor_map_open();
+    int editor_state = 0, mode_state = 0, r;
+    if (!ed) return 0;
+    if (!sh_editor_delete_native_pending() &&
+        sh_read_i32(ed + EU_ENTITY_MODE_OFF, &editor_state) && editor_state == 2 &&
+        sh_read_i32(ed + EU_MODE_OBJ_OFF + EU_MODE_SEL_STATE_OFF, &mode_state) &&
+        (mode_state == 1 || mode_state == 2)) {
+        r = sh_editor_mark_modified(label && label[0] ? label : "Entity edit");
+        if (r > 0) return 1;
+    }
+    return sh_editor_mark_modified_no_undo();
 }
 #endif

@@ -94,9 +94,10 @@ static size_t strip_skip_space(const unsigned char *t, size_t n, size_t i)
             continue;
         }
         if (i + 1 < n && t[i] == '/' && t[i + 1] == '*') {
-            i += 2;
-            while (i + 1 < n && !(t[i] == '*' && t[i + 1] == '/')) i++;
-            i = (i + 1 < n) ? i + 2 : n;
+            size_t j = i + 2;
+            while (j + 1 < n && !(t[j] == '*' && t[j + 1] == '/')) j++;
+            if (j + 1 >= n) return i;
+            i = j + 2;
             continue;
         }
         return i;
@@ -105,7 +106,15 @@ static size_t strip_skip_space(const unsigned char *t, size_t n, size_t i)
 
 /* Parse statements until the closing brace (depth > 0) or the end (depth 0).
  * The list's first node index (-1 when empty) goes to *first. Returns 0 on a
- * malformed or truncated text. */
+ * malformed or truncated text.
+ *
+ * Accepts all DOOM 2016 entityDef dialects:
+ *   - Type-annotated and quoted keys ("idEntity" "" edit = { "bool" "" "noFlood" = true; },
+ *     "item[0]" = { ... }): one or more word or "quoted" tokens before '=' or '{', using
+ *     the last token (unquoted) as node->key.
+ *   - Reset-marked blocks (key = ! { ... }): skips optional '!' before '{'.
+ *   - Inline // and block comments inside scalar values outside quotes, trimmed from value_end.
+ *   - Optional outer { edit = { ... } } anonymous wrapper block at depth 0 (in strip_parse). */
 static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
                             size_t *pos, int depth, int *first)
 {
@@ -114,6 +123,11 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
     *first = -1;
     if (depth > 64) return 0;
     for (;;) {
+        const unsigned char *last_key = NULL;
+        size_t last_key_len = 0;
+        int tok_count = 0;
+        int had_eq = 0;
+
         i = strip_skip_space(t, n, i);
         if (i >= n) {
             if (depth > 0) return 0;              /* an unclosed block: truncated text */
@@ -125,45 +139,110 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
             break;
         }
         if (t[i] == ';') { i++; continue; }
-        size_t key_start = i;
-        while (i < n && !is_decl_space(t[i]) && t[i] != '=' && t[i] != '{' &&
-               t[i] != '}' && t[i] != ';' && t[i] != '"') i++;
-        if (i == key_start) return 0;
+
+        while (i < n && t[i] != '=' && t[i] != '{' && t[i] != '!') {
+            if (t[i] == '"') {
+                size_t q_start = ++i;
+                int closed = 0;
+                while (i < n) {
+                    if (t[i] == '\n' || t[i] == '\r') return 0;
+                    if (t[i] == '\\') {
+                        if (i + 1 >= n) return 0;
+                        i += 2;
+                        continue;
+                    }
+                    if (t[i] == '"') {
+                        last_key = t + q_start;
+                        last_key_len = i - q_start;
+                        i++;
+                        closed = 1;
+                        break;
+                    }
+                    i++;
+                }
+                if (!closed) return 0;
+                tok_count++;
+            } else {
+                size_t w_start = i;
+                while (i < n && !is_decl_space(t[i]) && t[i] != '=' && t[i] != '{' &&
+                       t[i] != '}' && t[i] != ';' && t[i] != '"' && t[i] != '!' &&
+                       !(i + 1 < n && t[i] == '/' && (t[i + 1] == '/' || t[i + 1] == '*'))) {
+                    i++;
+                }
+                if (i == w_start) return 0;
+                last_key = t + w_start;
+                last_key_len = i - w_start;
+                tok_count++;
+            }
+            i = strip_skip_space(t, n, i);
+        }
+        if (tok_count == 0 || last_key_len == 0 || i >= n) return 0;
         if (tree->count >= tree->capacity) return 0;
         int index = tree->count++;
         strip_node *node = &tree->nodes[index];
-        node->key = t + key_start;
-        node->key_length = i - key_start;
+        node->key = last_key;
+        node->key_length = last_key_len;
         node->value = NULL;
         node->value_length = 0;
         node->first_child = -1;
         node->next = -1;
         node->keep = 0;
-        i = strip_skip_space(t, n, i);
-        if (i < n && t[i] == '=') i = strip_skip_space(t, n, i + 1);
+
+        if (i < n && t[i] == '=') {
+            had_eq = 1;
+            i = strip_skip_space(t, n, i + 1);
+        }
+        if (i < n && t[i] == '!') {
+            size_t after_bang = strip_skip_space(t, n, i + 1);
+            if (after_bang < n && t[after_bang] == '{') i = after_bang;
+            else if (!had_eq) return 0;
+        }
         if (i < n && t[i] == '{') {
             int child;
             i++;
             if (!strip_parse_list(tree, t, n, &i, depth + 1, &child)) return 0;
             tree->nodes[index].first_child = child;
         } else {
+            if (!had_eq) return 0;
             size_t value_start = i;
+            size_t value_end = i;
             int quote = 0, paren = 0;
             while (i < n) {
                 unsigned char c = t[i];
                 if (quote) {
-                    if (c == '\\' && i + 1 < n) { i += 2; continue; }
+                    if (c == '\n' || c == '\r') return 0;
+                    if (c == '\\') {
+                        if (i + 1 >= n) return 0;
+                        i += 2;
+                        value_end = i;
+                        continue;
+                    }
                     if (c == '"') quote = 0;
-                } else if (c == '"') quote = 1;
-                else if (c == '(') paren++;
-                else if (c == ')') { if (paren > 0) paren--; }
-                else if (paren == 0 && (c == ';' || c == '}' || c == '{')) break;
+                    i++;
+                    value_end = i;
+                    continue;
+                }
+                if (c == '/' && i + 1 < n && t[i + 1] == '/') {
+                    i += 2;
+                    while (i < n && t[i] != '\n') i++;
+                    continue;
+                }
+                if (c == '/' && i + 1 < n && t[i + 1] == '*') {
+                    i += 2;
+                    while (i + 1 < n && !(t[i] == '*' && t[i + 1] == '/')) i++;
+                    if (i + 1 >= n) return 0;
+                    i += 2;
+                    continue;
+                }
+                if (c == '"') { quote = 1; i++; value_end = i; continue; }
+                if (c == '(') { paren++; i++; value_end = i; continue; }
+                if (c == ')') { if (paren > 0) paren--; i++; value_end = i; continue; }
+                if (paren == 0 && (c == ';' || c == '}' || c == '{')) break;
                 i++;
+                if (!is_decl_space(c)) value_end = i;
             }
             if (quote || paren) return 0;
             if (i < n && t[i] == '{') return 0;
-            size_t value_end = i;
-            while (value_end > value_start && is_decl_space(t[value_end - 1])) value_end--;
             if (value_end == value_start) return 0;
             tree->nodes[index].value = t + value_start;
             tree->nodes[index].value_length = value_end - value_start;
@@ -178,11 +257,18 @@ static int strip_parse_list(strip_tree *tree, const unsigned char *t, size_t n,
 
 static int strip_parse(strip_tree *tree, const unsigned char *t, size_t n, int *first)
 {
-    size_t pos = 0;
+    size_t pos = strip_skip_space(t, n, 0);
     tree->capacity = (int)(n / 2 + 2);
     tree->count = 0;
     tree->nodes = (strip_node *)malloc(sizeof(strip_node) * (size_t)tree->capacity);
     if (!tree->nodes) return 0;
+    if (pos < n && t[pos] == '{') {
+        pos++;
+        if (!strip_parse_list(tree, t, n, &pos, 1, first)) return 0;
+        pos = strip_skip_space(t, n, pos);
+        while (pos < n && t[pos] == ';') pos = strip_skip_space(t, n, pos + 1);
+        return pos == n;
+    }
     return strip_parse_list(tree, t, n, &pos, 0, first);
 }
 
@@ -262,7 +348,17 @@ int sh_decl_text_own_state(const unsigned char *prepared, size_t prepared_length
     if (inherited && inherited_length &&
         !strip_parse(&parent, inherited, inherited_length, &parent_first)) goto done;
     strip_mark(&own, own_first, &parent, parent_first);
-    own.nodes[own_first].keep = 1;                  /* the first statement is always written */
+    {
+        int keep_idx = own_first;
+        for (int k = own_first; k >= 0; k = own.nodes[k].next) {
+            if (!own.nodes[k].value &&
+                strip_same(own.nodes[k].key, own.nodes[k].key_length, (const unsigned char *)"edit", 4)) {
+                keep_idx = k;
+                break;
+            }
+        }
+        own.nodes[keep_idx].keep = 1;               /* top-level edit (or first statement) is always written */
+    }
     {
         strip_out o = { out, capacity, 0, 0 };
         out[0] = '\0';

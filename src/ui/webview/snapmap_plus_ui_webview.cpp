@@ -898,7 +898,9 @@ static void ui_exec_new_entity(const std::string &json_utf8, const std::string &
                 if (result == 1 && watched) {
                     g_new_entity_wait = true;
                     g_new_entity_wait_seq = watch.place_seq;
-                    g_new_entity_wait_deadline = GetTickCount64() + 2500;
+                    /* Allow cold first-time Campaign stock unit (zzstock0) composition on the main thread
+                     * before DOOM instantiates a large Campaign _world.bmodel or material entity. */
+                    g_new_entity_wait_deadline = GetTickCount64() + 10000;
                     g_new_entity_wait_label = label;
                 }
             }
@@ -1065,6 +1067,9 @@ static void ui_create_window()
     ui_logf("window created (hwnd=%lu)", (unsigned long)(uintptr_t)g_hwnd);
 }
 
+void ui_model_placement_info(const std::wstring &json);
+void ui_material_dims(const std::wstring &json);
+
 static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args)
 {
     if (!args) return S_OK;
@@ -1109,6 +1114,10 @@ static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventA
             sh_webview_json::get_string(json, L"kind", kind);
             ui_logp("page: a message with no \"cmd\" route was ignored (kind \"%.40ls\", %u characters)",
                     kind.c_str(), (unsigned)json.size());
+        } else if (cmd == L"modelPlacementInfo") {
+            ui_model_placement_info(json);
+        } else if (cmd == L"materialDims") {
+            ui_material_dims(json);
         } else {
             ui_dispatch_command(cmd, json);
         }

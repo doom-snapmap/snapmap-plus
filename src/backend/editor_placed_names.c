@@ -35,14 +35,21 @@ static int placed_copy(placed_text *text, const char *source)
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context)
 {
     const uint8_t *map = (const uint8_t *)sh_editor_committed_map(editor);
-    void *array = NULL, *modules = NULL;
-    uint32_t count = 0, id;
+    void *array = NULL, *modules = NULL, *live_map = NULL, *live_array = NULL;
+    uint32_t count = 0, live_count = 0, id;
     int read = 0, mod_count = 0, i;
     placed_text text = {0};
     if (!map || !emit || !sh_read_ptr(map + ARR_ENT_ARRAY_OFF, &array) ||
         !sh_read_u32(map + ARR_ENT_COUNT_OFF, &count) || count > ENT_COUNT_CAP || (count && !array) ||
         !sh_read_i32(map + LM_INSTANCES_CNT_OFF, &mod_count) || mod_count < 0 || mod_count > 8192 ||
         (mod_count && (!sh_read_ptr(map + LM_MODTABLE_OFF, &modules) || !modules))) return -1;
+    if (!editor || !sh_read_ptr(editor + ED_LIVE_MAP_OFF, &live_map) || live_map == map ||
+        !sh_read_ptr((const uint8_t *)live_map + ARR_ENT_ARRAY_OFF, &live_array) ||
+        !sh_read_u32((const uint8_t *)live_map + ARR_ENT_COUNT_OFF, &live_count) ||
+        live_count > ENT_COUNT_CAP || (live_count && !live_array)) {
+        live_array = NULL;
+        live_count = 0;
+    }
     for (i = 0; i < mod_count; i++) {
         const uint8_t *record = (const uint8_t *)modules + (size_t)i * MOD_STRIDE;
         const char *name;
@@ -60,6 +67,15 @@ int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void
         if (!ent) continue;
         if (!sh_read_ptr((const uint8_t *)ent + ENT_VALID_OFF, &valid)) goto failed;
         if (!valid) continue;
+        /* Copy-on-write deshare replaces a committed entity's holder in the live map before an undo step is pushed
+         * (or when ModuleMode cannot push one). Uncommitted Toybox previews allocate new or empty slots and stay out. */
+        if (live_array && id < live_count) {
+            void *lent = NULL, *lvalid = NULL;
+            if (sh_read_ptr((const uint8_t *)live_array + (size_t)id * sizeof lent, &lent) &&
+                lent && lent != ent &&
+                sh_read_ptr((const uint8_t *)lent + ENT_VALID_OFF, &lvalid) && lvalid)
+                ent = lent;
+        }
         if (!sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &def)) goto failed;
         if (!def) continue;
         if (!sh_read_ptr((const uint8_t *)def + DEFSUB_INHERIT_OFF, &inherit)) goto failed;

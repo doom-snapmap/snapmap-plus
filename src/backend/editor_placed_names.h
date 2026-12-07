@@ -3,6 +3,7 @@
 #include "modscope.h"
 
 /* idSnapMapEdit and its placed records, build 13954591 on both renderers. */
+#define ED_LIVE_MAP_OFF        0x204c8      /* editor+0x204c8 -> live idSnapMapEdit * */
 #define ARR_ENT_ARRAY_OFF      0x6a0        /* arrObj+0x6a0 -> entity-ptr array (8-byte entries) */
 #define ARR_ENT_COUNT_OFF      0x6a8        /* arrObj+0x6a8 -> entity count (u32) */
 #define LM_MODTABLE_OFF        0x750        /* loaded-map+0x750 -> module table (stride 0x98) */

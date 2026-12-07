@@ -21,6 +21,7 @@
 
 #include "asset_inspect.h"
 #include "asset_export.h"
+#include "asset_stage_model.h"
 #include "bcn.h"
 
 /* ---- Budgets ---- */
@@ -3466,11 +3467,291 @@ done:
     return ok ? 1 : skip ? -1 : 0;
 }
 
+/* ===================================================================================== fast bounds & placement */
+/* Scan cooked .lwo / .bmodel surface vertex positions in place without allocating mesh or index arrays,
+ * so even large _world.bmodel geometry resolves bounds with zero vertex-buffer allocations. */
+static int bmodel_bounds_only(const unsigned char *d, size_t n, float out_bounds[6])
+{
+    mr r = { d, n, 8 };
+    uint32_t surfaces = 0;
+    int have = 0;
+    if (n < 12 || memcmp(d + 1, "\x4c\x4d\x42", 3) != 0 || !mr_u32(&r, &surfaces)) return 0;
+    if (!surfaces || (d[0] != 0x1b && d[0] != 0x1a && d[0] != 0x19) || surfaces > MS_MAX_SURFACES) return 0;
+    const size_t hash_bytes = d[0] == 0x1b ? 4u : 0u;
+    for (uint32_t s = 0; s < surfaces; ++s) {
+        const unsigned char *mat, *p, *verts;
+        uint32_t ml = 0;
+        if (!mr_idstr(&r, &mat, &ml) || !mr_take(&r, hash_bytes, NULL) || !mr_take(&r, 12, &p)) return 0;
+        uint32_t patches = be32(p + 8);
+        if (patches > 10000u) return 0;
+        for (uint32_t i = 0; i < patches; ++i) {
+            const unsigned char *ps = NULL; uint32_t pl = 0;
+            if (!mr_idstr(&r, &ps, &pl)) return 0;
+        }
+        if (!mr_take(&r, 52, &p)) return 0;
+        uint32_t nv = be32(p), ni = be32(p + 4);
+        if (!nv || !ni || ni % 3u || nv > 65536u || ni > MS_MAX_INDICES ||
+            !mr_take(&r, (size_t)nv * 48u, &verts) || !mr_take(&r, (size_t)ni * 2u, NULL) || !mr_take(&r, 32, NULL))
+            return 0;
+        for (uint32_t i = 0; i < nv; ++i) {
+            const unsigned char *v = verts + (size_t)i * 48u;
+            float x = bef(v), y = bef(v + 4), z = bef(v + 8);
+            if (!finite3(x, y, z)) return 0;
+            if (!have) {
+                out_bounds[0] = out_bounds[3] = x;
+                out_bounds[1] = out_bounds[4] = y;
+                out_bounds[2] = out_bounds[5] = z;
+                have = 1;
+            } else {
+                if (x < out_bounds[0]) out_bounds[0] = x;
+                if (x > out_bounds[3]) out_bounds[3] = x;
+                if (y < out_bounds[1]) out_bounds[1] = y;
+                if (y > out_bounds[4]) out_bounds[4] = y;
+                if (z < out_bounds[2]) out_bounds[2] = z;
+                if (z > out_bounds[5]) out_bounds[5] = z;
+            }
+        }
+    }
+    return have;
+}
+
+static int bounds_valid6(const float b[6])
+{
+    for (int i = 0; i < 6; ++i) if (!isfinite(b[i])) return 0;
+    return b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5];
+}
+
+static int compute_model_bounds_uncached(const char *asset_name, float out_bounds[6], int depth)
+{
+    static const int k_kinds[] = { SH_ASSET_MODEL, SH_ASSET_BMODEL, SH_ASSET_MODULE };
+    sh_imgpreview_record rec;
+    unsigned char *b = NULL;
+    size_t n = 0;
+    ms_mesh m;
+    int ok = 0;
+
+    if (!asset_name || !asset_name[0] || depth > 2) return 0;
+    for (size_t ki = 0; ki < sizeof k_kinds / sizeof k_kinds[0]; ++ki) {
+        int kind = k_kinds[ki];
+        if (!sh_imgpreview_lookup(kind, asset_name, &rec)) continue;
+        if (!rec.usz || !rec.type || strcmp(rec.type, "_defaulted_") == 0) continue;
+        if (strcmp(rec.type, "md6Def") == 0) {
+            target t;
+            memset(&t, 0, sizeof t);
+            memset(&m, 0, sizeof m);
+            if (load_md6def(&t, rec.name) && t.mesh[0] &&
+                read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, t.mesh, SH_ASSETS_READ_MAX, NULL, &b, &n) &&
+                decode_md6mesh(b, n, &m, &t.def.hidden, 0, NULL, 0) == 1 && m.have_bounds &&
+                bounds_valid6(m.bounds)) {
+                memcpy(out_bounds, m.bounds, 6 * sizeof(float));
+                ok = 1;
+            }
+            free(b); b = NULL;
+            ms_free(&m);
+            target_free(&t);
+            if (ok) return 1;
+        } else if (strcmp(rec.type, "model") == 0 || strcmp(rec.type, "staticParticleModel") == 0 ||
+                   strcmp(rec.type, "discreteAnimation") == 0) {
+            size_t max_read = ends_with(rec.name, ".bmodel") ? MS_BMODEL_READ_MAX : SH_ASSETS_READ_MAX;
+            if (rec.usz <= max_read && read_kind(kind, rec.name, max_read, NULL, &b, &n)) {
+                if (n >= 4 && memcmp(b, "\x01\x4c\x4d\x50", 4) == 0) {
+                    memset(&m, 0, sizeof m);
+                    if (decode_particle(b, n, &m) == 1 && m.have_bounds && bounds_valid6(m.bounds)) {
+                        memcpy(out_bounds, m.bounds, 6 * sizeof(float));
+                        ok = 1;
+                    }
+                    ms_free(&m);
+                } else if (n >= 4 && memcmp(b, "\x02\x02\x4d\x44", 4) == 0) {
+                    memset(&m, 0, sizeof m);
+                    if (decode_dmodel(b, n, &m, NULL) == 1 && m.have_bounds && bounds_valid6(m.bounds)) {
+                        memcpy(out_bounds, m.bounds, 6 * sizeof(float));
+                        ok = 1;
+                    }
+                    ms_free(&m);
+                } else if (bmodel_bounds_only(b, n, out_bounds) && bounds_valid6(out_bounds)) {
+                    ok = 1;
+                }
+            }
+            free(b); b = NULL;
+            if (ok) return 1;
+        }
+    }
+
+    if (read_kind(SH_IMGPREVIEW_BASEMODEL_KIND, asset_name, SH_ASSETS_READ_MAX, NULL, &b, &n)) {
+        memset(&m, 0, sizeof m);
+        if (decode_md6mesh(b, n, &m, NULL, 0, NULL, 0) == 1 && m.have_bounds && bounds_valid6(m.bounds)) {
+            memcpy(out_bounds, m.bounds, 6 * sizeof(float));
+            ok = 1;
+        }
+        free(b); b = NULL;
+        ms_free(&m);
+        if (ok) return 1;
+    }
+
+    {
+        char *txt = NULL;
+        size_t len = 0;
+        char ref[MS_NAME] = "";
+        if (read_text(SH_ASSET_BREAKABLE, asset_name, &txt, &len, NULL)) {
+            decl_field(txt, len, "model", ref, sizeof ref);
+            free(txt);
+            if (ref[0] && _stricmp(ref, asset_name) != 0)
+                return compute_model_bounds_uncached(ref, out_bounds, depth + 1);
+        }
+    }
+    return 0;
+}
+
+#define MS_BOUNDS_CACHE_CAP 64u
+typedef struct bounds_cache_slot {
+    char name[MS_NAME];
+    float bounds[6];
+    int ok;
+    int used;
+} bounds_cache_slot;
+
+static SRWLOCK g_bounds_cache_lock = SRWLOCK_INIT;
+static bounds_cache_slot g_bounds_cache[MS_BOUNDS_CACHE_CAP];
+static unsigned g_bounds_cache_hand = 0;
+
+int sh_stage_model_bounds(const char *asset_name, float out_bounds[6])
+{
+    float local_b[6] = { 0 };
+    if (!asset_name || !asset_name[0] || !out_bounds || strlen(asset_name) >= MS_NAME) return 0;
+
+    AcquireSRWLockShared(&g_bounds_cache_lock);
+    for (unsigned i = 0; i < MS_BOUNDS_CACHE_CAP; ++i) {
+        const bounds_cache_slot *s = &g_bounds_cache[i];
+        if (s->used && _stricmp(s->name, asset_name) == 0) {
+            int hit_ok = s->ok;
+            if (hit_ok) memcpy(out_bounds, s->bounds, 6 * sizeof(float));
+            ReleaseSRWLockShared(&g_bounds_cache_lock);
+            return hit_ok;
+        }
+    }
+    ReleaseSRWLockShared(&g_bounds_cache_lock);
+
+    int ok = compute_model_bounds_uncached(asset_name, local_b, 0);
+
+    AcquireSRWLockExclusive(&g_bounds_cache_lock);
+    int present = 0;
+    for (unsigned i = 0; i < MS_BOUNDS_CACHE_CAP; ++i) {
+        if (g_bounds_cache[i].used && _stricmp(g_bounds_cache[i].name, asset_name) == 0) {
+            present = 1;
+            break;
+        }
+    }
+    if (!present) {
+        bounds_cache_slot *dst = &g_bounds_cache[g_bounds_cache_hand++ % MS_BOUNDS_CACHE_CAP];
+        strncpy_s(dst->name, sizeof dst->name, asset_name, _TRUNCATE);
+        if (ok) memcpy(dst->bounds, local_b, 6 * sizeof(float));
+        else memset(dst->bounds, 0, sizeof dst->bounds);
+        dst->ok = ok;
+        dst->used = 1;
+    }
+    ReleaseSRWLockExclusive(&g_bounds_cache_lock);
+
+    if (ok) memcpy(out_bounds, local_b, 6 * sizeof(float));
+    return ok;
+}
+
+int sh_stage_model_placement_info(const char *asset_name, char *clip_out, size_t clip_cap,
+                                  int *same_name_clip, float out_bounds[6])
+{
+    char clip_buf[MS_NAME] = "";
+    float b[6] = { 0 };
+    int has_clip = 0, has_bounds = 0;
+
+    if (clip_out && clip_cap) clip_out[0] = '\0';
+    if (same_name_clip) *same_name_clip = 0;
+    if (out_bounds) memset(out_bounds, 0, 6 * sizeof(float));
+    if (!asset_name || !asset_name[0]) return 0;
+
+    has_clip = find_collision(asset_name, clip_buf, sizeof clip_buf);
+    if (has_clip) {
+        if (clip_out && clip_cap) strncpy_s(clip_out, clip_cap, clip_buf, _TRUNCATE);
+        if (same_name_clip) *same_name_clip = (_stricmp(clip_buf, asset_name) == 0) ? 1 : 0;
+    }
+    if (out_bounds) {
+        has_bounds = sh_stage_model_bounds(asset_name, b);
+        if (has_bounds) memcpy(out_bounds, b, 6 * sizeof(float));
+    }
+    return (has_clip || has_bounds) ? 1 : 0;
+}
+
+static int model_placement_info(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    char clip[MS_NAME] = "";
+    float b[6] = { 0 };
+    int same_name = 0, has_clip = 0, has_bounds = 0;
+    if (!req || !req->name || !req->name[0])
+        return sh_asset_fail(why, why_cap, "Choose a model to inspect.");
+    (void)sh_stage_model_placement_info(req->name, clip, sizeof clip, &same_name, NULL);
+    has_clip = clip[0] != '\0';
+    has_bounds = sh_stage_model_bounds(req->name, b);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, req->name);
+    j_str(out, "clipModel", clip);
+    j_bool(out, "hasClip", has_clip);
+    j_bool(out, "sameNameClip", has_clip && same_name);
+    j_bool(out, "hasBounds", has_bounds);
+    if (has_bounds) j_nums(out, "bounds", b, 6);
+    sh_text_append(out, "}", 1);
+    return 1;
+}
+
+static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    char img[MS_NAME] = "";
+    unsigned char *txt = NULL, *bim = NULL;
+    size_t tl = 0, bl = 0;
+    sh_imgpreview_record rec;
+    unsigned w = 0, h = 0;
+
+    if (!req || !req->name || !req->name[0])
+        return sh_asset_fail(why, why_cap, "Choose a material to inspect.");
+    if (read_kind(SH_ASSET_MATERIAL, req->name, SH_ASSETS_DECL_MAX, &rec, &txt, &tl)) {
+        char pages_stem[MS_NAME] = "";
+        if (decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem) && g_pages_reader) {
+            sh_pages_info pinfo;
+            memset(&pinfo, 0, sizeof pinfo);
+            if (g_pages_reader(pages_stem, 0, NULL, 0, 1, NULL, &pinfo) >= 0 && pinfo.pages_wide > 0) {
+                w = pinfo.pages_wide * 128u;
+                h = pinfo.pages_wide * 128u;
+            }
+        }
+        if ((!w || !h) && !decl_image((const char *)txt, tl, img, sizeof img))
+            img[0] = '\0';
+    } else {
+        strncpy_s(img, sizeof img, req->name, _TRUNCATE);
+    }
+    if ((!w || !h) && img[0] &&
+        sh_imgpreview_lookup(SH_ASSET_IMAGE, img, &rec) &&
+        read_kind(SH_ASSET_IMAGE, rec.name, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
+        if (bl >= 0x40 && memcmp(bim + 4, "\x07MIB", 4) == 0 && be32(bim + 0x2A) == 0 && be32(bim + 0x2A + 4) == 0) {
+            unsigned bw = be32(bim + 0x2A + 8), bh = be32(bim + 0x2A + 12);
+            if (bw > 0 && bh > 0 && bw <= 16384u && bh <= 16384u) { w = bw; h = bh; }
+        }
+    }
+    free(txt);
+    free(bim);
+    if (!w || !h)
+        return sh_asset_fail(why, why_cap, "This material's dimensions could not be read.");
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, req->name);
+    j_int(out, "width", (long long)w);
+    j_int(out, "height", (long long)h);
+    sh_text_append(out, "}", 1);
+    return 1;
+}
+
 static const sh_asset_action g_model_actions[] = {
-    { "mesh",         model_mesh },
-    { "anims",        model_anims },
-    { "pose",         model_pose },
-    { "material_tex", model_material_tex },
+    { "mesh",           model_mesh },
+    { "anims",          model_anims },
+    { "pose",           model_pose },
+    { "material_tex",   model_material_tex },
+    { "placement_info", model_placement_info },
+    { "material_dims",  model_material_dims },
     { NULL, NULL }
 };
 

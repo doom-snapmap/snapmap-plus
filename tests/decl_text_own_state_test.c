@@ -1,6 +1,8 @@
-/* sh_decl_text_own_state: a placed entity's own decl text from its prepared
- * text and its inherit's. The Entities tab shows and saves this text, so an
- * inherited member must not come back as the entity's own. */
+/* sh_decl_text_own_state: compute a placed entity's own decl delta from its
+ * effective prepared text and its inherit's. The Entities tab displays the full
+ * effective text (defsub + 0x140), while every save/commit path strips unmodified
+ * inherited leaves through sh_decl_text_own_state so inherited defaults are never
+ * frozen onto the entity's own delta (defsub + 0x38). */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -104,9 +106,110 @@ int main(void)
     expect("edit = {\n    a = 1 ;\n    b = ( 1, 1, 1, 1 );\n}", NULL,
            "edit = {\n\ta = 1;\n\tb = ( 1, 1, 1, 1 );\n}");
 
+    /* Dialect 1: type-annotated and quoted keys ("idEntity" "" edit, "bool" "" "noFlood", "item[0]"). */
+    expect("\"idEntity\" \"\" edit = {\n"
+           "\t\"bool\" \"\" \"noFlood\" = true;\n"
+           "\t\"bool\" \"\" \"isSolid\" = false;\n"
+           "\t\"idList\" \"\" \"renderParms\" = {\n"
+           "\t\t\"int\" \"\" \"num\" = 2;\n"
+           "\t\t\"item[0]\" = {\n"
+           "\t\t\t\"decl\" \"\" \"parm\" = \"virtualmapping\";\n"
+           "\t\t}\n"
+           "\t\t\"item[1]\" = {\n"
+           "\t\t\t\"decl\" \"\" \"parm\" = \"ramp1\";\n"
+           "\t\t}\n"
+           "\t}\n"
+           "}",
+           "edit = {\n"
+           "\tnoFlood = true;\n"
+           "\tisSolid = true;\n"
+           "\trenderParms = {\n"
+           "\t\tnum = 1;\n"
+           "\t\titem[0] = {\n"
+           "\t\t\tparm = \"virtualmapping\";\n"
+           "\t\t}\n"
+           "\t}\n"
+           "}",
+           "edit = {\n"
+           "\tisSolid = false;\n"
+           "\trenderParms = {\n"
+           "\t\tnum = 2;\n"
+           "\t\titem[1] = {\n"
+           "\t\t\tparm = \"ramp1\";\n"
+           "\t\t}\n"
+           "\t}\n"
+           "}");
+
+    /* Dialect 2: reset-marked blocks (key = ! { ... }) parse cleanly and emit kept blocks as key = {. */
+    expect("edit = ! {\n"
+           "\trenderModelInfo = ! {\n"
+           "\t\tmodel = \"models/props/custom.lwo\";\n"
+           "\t\tcustomMaterial = \"material/snapmap/dynamic_block_textured\";\n"
+           "\t}\n"
+           "\tclipModelInfo = ! {\n"
+           "\t\ttype = \"CLIPMODEL_NONE\";\n"
+           "\t}\n"
+           "}",
+           "edit = {\n"
+           "\trenderModelInfo = ! {\n"
+           "\t\tcustomMaterial = \"material/snapmap/dynamic_block_textured\";\n"
+           "\t}\n"
+           "\tclipModelInfo = {\n"
+           "\t\ttype = \"CLIPMODEL_NONE\";\n"
+           "\t}\n"
+           "}",
+           "edit = {\n"
+           "\trenderModelInfo = {\n"
+           "\t\tmodel = \"models/props/custom.lwo\";\n"
+           "\t}\n"
+           "}");
+
+    /* Dialect 3: inline // and block comments inside scalar values (including ; { } " inside comments). */
+    expect("edit = {\n"
+           "\thealth = 100 /* inherited ; { } \"comment\" */ ;\n"
+           "\tarmor = 50 // custom armor ; } {\n"
+           "\t;\n"
+           "\tlabel = \"keep // literal /* text */\" /* trailing comment */ ;\n"
+           "\tcount = 7 // comment without semicolon before closing brace\n"
+           "}",
+           "edit = {\n"
+           "\thealth = 100;\n"
+           "\tarmor = 25;\n"
+           "}",
+           "edit = {\n"
+           "\tarmor = 50;\n"
+           "\tlabel = \"keep // literal /* text */\";\n"
+           "\tcount = 7;\n"
+           "}");
+
+    /* Dialect 4: optional outer { edit = { ... } } anonymous wrapper block at depth 0. */
+    expect("{\n"
+           "\tedit = {\n"
+           "\t\tnoFlood = true;\n"
+           "\t\tspawnPosition = {\n"
+           "\t\t\tx = 128;\n"
+           "\t\t}\n"
+           "\t}\n"
+           "}",
+           "{\n"
+           "\tinherit = \"func/blocking\";\n"
+           "\tclass = \"idVolume_Blocking\";\n"
+           "\tedit = {\n"
+           "\t\tnoFlood = true;\n"
+           "\t}\n"
+           "}",
+           "edit = {\n"
+           "\tspawnPosition = {\n"
+           "\t\tx = 128;\n"
+           "\t}\n"
+           "}");
+
     /* Truncated or malformed text, and a full output buffer, are refused. */
     assert(!own("edit = {\n\ta = 1;\n", NULL, small, sizeof small));
     assert(!own("edit = {\n\ta = \"x;\n}", NULL, small, sizeof small));
+    assert(!own("edit = {\n\t\"\" = 1;\n}", NULL, small, sizeof small));
+    assert(!own("edit = {\n\ta = 1 /* unclosed;\n}", NULL, small, sizeof small));
+    assert(!own("{ edit = {\n\ta = 1;\n} } trailing", NULL, small, sizeof small));
     assert(!own(ROCK_ENTITY, NULL, small, sizeof small));
     assert(!own("edit = {\n}", "edit = {", small, sizeof small));
 

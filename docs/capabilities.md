@@ -857,7 +857,7 @@ is read.
 | Images | The lower-level image records the materials sample. They preview directly through the same bounded BC1/BC3/BC7 container decoder used by non-atlased materials. |
 | Models | Props: `.lwo`, the `md6Def` set, and the `discreteAnimation` set &mdash; the last of these being the breakable/gib models that a `breakable` decl names, which are indexed under their own decl type and were invisible to a `model`-only catalog. |
 | **Modules** | The 232 `mega_blessed` palette modules &mdash; whole SnapMap rooms, placeable as a single entity that is both visible **and solid**. |
-| **Brush models** | Every other baked `.bmodel`: the individual wall, floor and detail pieces those modules are assembled from. Render-only. |
+| **Brush models** | Every other baked `.bmodel`, including Campaign, Multiplayer and Classic `_world.bmodel` geometry with inline surface and map megatexture materials. Placeable without collision or as a solid prop when paired `.bcm` collision exists. |
 | **Clip models** | The `cm` type (`.bcm` / `.lwo` / `.md6`) &mdash; collision shapes, appliable on their own. |
 | Sounds | The **union** of `sound` decls and Wwise events, deduplicated case-insensitively. Neither set contains the other, and the event-only half is ~2,600 names including the generic SnapMap VO, so a decl-only list is missing thousands of sounds a mapper can hear in the editor. Base-game-only sounds are offered too, and they work. Filed by **soundbank** rather than by name &mdash; see below. |
 | **Lights** | The light **materials**: the projection a light shines through, written as `lightMaterial`. Point vs spot is not the asset &mdash; it is which entity carries it, so it is the Create-as choice. |
@@ -884,8 +884,10 @@ The details card previews materials and images with their dimensions, offers Pla
 for sounds with their soundbank when known, and identifies geometry with paired collision.
 **Apply to selection** names the target and saves through Entity State. **Place in map**
 creates a one-entity prefab and requests the editor's paste action. It becomes the primary
-button when Apply is unavailable. Sounds offer three speaker choices and lights offer point
-or spot. A refused paste can leave the entity staged for Ctrl+V. **Copy & reference**
+button when Apply is unavailable. Materials offer an aspect-sized blocking volume or a projected
+decal, models and brush models offer no-collision or solid prop placement, sounds offer three
+speaker choices, and lights offer point or spot; placed assets size their editor selection
+hitbox to the visual model or volume. A refused paste can leave the entity staged for Ctrl+V. **Copy & reference**
 is available for every asset, including those used only in mods.
 
 **What may be applied is decided per target class**, in one place, and each carrier is gated to the

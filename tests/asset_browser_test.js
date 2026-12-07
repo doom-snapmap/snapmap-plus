@@ -860,5 +860,112 @@ press(modal, '[data-ab-pick]');
 assert.equal(pickedMat, 'textures/shop/floor');
 assert.equal(sandbox.assetModalOpen(), false);
 
+/* ---- Virtual Mapping dpApply: injects dynamic_block_textured when absent, preserves custom triplanar material. ---- */
+{
+  const rect = {w: 4096, h: 2048, x: 0, y: 0};
+  const onWorld = sandbox.dpApply('edit = {\n\trenderModelInfo = {\n\t\tmodel = "maps/game/sp/b2/_world.bmodel";\n\t}\n}\n',
+    'material', 'vm', 'textures/hell/rock', rect, null);
+  assert.match(onWorld, /customMaterial = "material\/snapmap\/dynamic_block_textured";/);
+  assert.match(onWorld, /parm = "virtualmapping";/);
+
+  const onCustom = sandbox.dpApply('edit = {\n\trenderModelInfo = {\n\t\tcustomMaterial = "mods/custom/triplanar";\n\t}\n}\n',
+    'material', 'vm', 'textures/hell/rock', rect, null);
+  assert.match(onCustom, /customMaterial = "mods\/custom\/triplanar";/);
+  assert(!/dynamic_block_textured/.test(onCustom));
+}
+
+/* ---- Placement: aspect-matched Blocking Volume, Projected Decal, accurate Prop/BModel/Module/Particle clipModelInfo. ---- */
+{
+  sandbox.editorSelCount = 0;
+  sandbox.abVtOnly = {'textures/vt_only/panel': 1};
+
+  /* Material with 2:1 dimensions via materialDimsResult -> Blocking volume 16 x 256 x 128 + Projected decal 256 x 128 x 16. */
+  drain();
+  inspect(tab, 'material', 'textures/banners/wide_2x1');
+  assert(drain().some(m => m.cmd === 'materialDims' && m.name === 'textures/banners/wide_2x1'));
+  sandbox.onMessage({kind:'materialDimsResult', name:'textures/banners/wide_2x1', ok:true, data:{width:512, height:256}});
+
+  tab.carrier = 'cm';
+  tab.variant = 'blocking';
+  drain();
+  sandbox.abNewEntity(tab);
+  let ne = drain().find(m => m.cmd === 'newEntity');
+  assert(ne, 'Blocking volume emitted newEntity');
+  let pf = JSON.parse(ne.json);
+  assert.equal(pf.entities[0].entityDef.className, 'idVolume_Blocking');
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.renderModelInfo.scale, {x: 16, y: 256, z: 128});
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo.size, {x: 16, y: 256, z: 128});
+
+  tab.variant = 'decal';
+  drain();
+  sandbox.abNewEntity(tab);
+  ne = drain().find(m => m.cmd === 'newEntity');
+  assert(ne, 'Projected decal emitted newEntity');
+  pf = JSON.parse(ne.json);
+  assert.equal(pf.entities[0].entityDef.className, 'idDynamicStampEntity_Coop');
+  assert.equal(pf.entities[0].entityDef.inherit, 'snapmaps/fx/decal_coop');
+  assert.equal(pf.entities[0].entityDef.state.edit.decalMaterial, 'textures/banners/wide_2x1');
+  assert.equal(pf.entities[0].entityDef.state.edit.depth, 16);
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.size, {x: 256, y: 128});
+
+  /* VT-only material disables Projected decal and falls back to Blocking volume. */
+  const vtOpts = sandbox.abNewOptions('material', 'textures/vt_only/panel');
+  assert.equal(vtOpts.find(o => o.id === 'decal').disabled, true);
+
+  /* Model: paired .bcm with different name writes clipModelName; sameNameClip omits it; nocollision writes CLIPMODEL_NONE. */
+  drain();
+  inspect(tab, 'model', 'models/props/statue.md6');
+  assert(drain().some(m => m.cmd === 'modelPlacementInfo' && m.name === 'models/props/statue.md6'));
+  sandbox.onMessage({kind:'modelPlacementInfoResult', name:'models/props/statue.md6', ok:true,
+    data:{hasClip:true, clipModel:'models/props/statue.bcm', sameNameClip:false, hasBounds:true, bounds:[-16,-16,0,16,16,64]}});
+
+  tab.variant = 'prop';
+  drain();
+  sandbox.abNewEntity(tab);
+  pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo, {clipModelName: 'models/props/statue.bcm'});
+
+  tab.variant = 'nocollision';
+  drain();
+  sandbox.abNewEntity(tab);
+  pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo, {type: 'CLIPMODEL_NONE'});
+
+  inspect(tab, 'model', 'models/props/crate_same.lwo');
+  sandbox.onMessage({kind:'modelPlacementInfoResult', name:'models/props/crate_same.lwo', ok:true,
+    data:{hasClip:true, clipModel:'models/props/crate_same.lwo', sameNameClip:true, hasBounds:true, bounds:[-16,-16,0,16,16,32]}});
+  tab.variant = 'prop';
+  drain();
+  sandbox.abNewEntity(tab);
+  pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+  assert.equal(pf.entities[0].entityDef.state.edit.clipModelInfo, undefined, 'sameNameClip keeps inherited CLIPMODEL_AUTO without clipModelName');
+
+  /* Brush model: geometry-only writes CLIPMODEL_NONE; Prop (solid) pairs .bcm or keeps CLIPMODEL_AUTO. */
+  inspect(tab, 'bmodel', 'maps/game/sp/b2/_world.bmodel');
+  tab.variant = 'prop';
+  drain();
+  sandbox.abNewEntity(tab);
+  pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo, {type: 'CLIPMODEL_NONE'});
+
+  sandbox.onMessage({kind:'modelPlacementInfoResult', name:'maps/game/sp/b2/_world.bmodel', ok:true,
+    data:{hasClip:true, clipModel:'maps/game/sp/b2/_world.bcm', sameNameClip:false, hasBounds:true, bounds:[-512,-512,0,512,512,256]}});
+  tab.variant = 'solid';
+  drain();
+  sandbox.abNewEntity(tab);
+  pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
+  assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo, {clipModelName: 'maps/game/sp/b2/_world.bcm'});
+
+  /* Module geometry-only writes CLIPMODEL_NONE; solid module writes _combo/world.bcm. */
+  const modBodyGeom = JSON.parse('{' + sandbox.neEditBody('module', 'm', modPath, null, {x:0, y:0, z:0}, null) + '}');
+  assert.deepEqual(modBodyGeom.clipModelInfo, {type: 'CLIPMODEL_NONE'});
+  const modBodySolid = JSON.parse('{' + sandbox.neEditBody('module', 'mod', modPath, null, {x:0, y:0, z:0}, null) + '}');
+  assert.deepEqual(modBodySolid.clipModelInfo, {clipModelName: 'maps/modules/hell/room/_combo/world.bcm'});
+
+  /* Particle emitter writes CLIPMODEL_NONE with 32x32x32 size. */
+  const prtBody = JSON.parse('{' + sandbox.neEditBody('particle', 'p', 'particles/fire/embers', null, {x:0, y:0, z:0}, null) + '}');
+  assert.deepEqual(prtBody.clipModelInfo, {type: 'CLIPMODEL_NONE', size: {x: 32, y: 32, z: 32}});
+}
+
 if (failures) process.exit(1);
 console.log('asset browser tests passed');

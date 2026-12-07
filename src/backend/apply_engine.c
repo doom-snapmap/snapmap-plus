@@ -32,7 +32,10 @@
 #include "rawmap.h"
 #include "editor_frame.h"
 #ifndef SH_APPLY_ENGINE_TESTING
+#include "asset_stage_model.h"
 #include "editor_undo.h"
+#include "modcache.h"
+#include "modmanifest.h"
 #include "modserve.h"
 #endif
 #include "nav_bake.h"
@@ -826,16 +829,39 @@ static int ae_commit_entity_text(int id, void *defsub, const char *text)
             void *clsPtr = *(void * const *)(tmpDef + TDEF_CLASS_OFF);
             void *inhPtr = *(void * const *)(tmpDef + TDEF_INHERIT_OFF);
             /* Source rebuild and string assignments run in process-heap scope, since the main-thread allocator
-             * otherwise inherits map lifetime; the push is balanced in __finally. */
+             * otherwise inherits map lifetime; the push is balanced in __finally.
+             * Assign non-empty class/inherit onto defsub first, then strip unmodified inherited leaves
+             * before DeclSourceRebuild so wire-target and entity_edit never freeze inherited defaults. */
             int commit_pushed = ae_push_heap_global();
+            char *own_copy = NULL;
             __try {
-
-            sh_apply_engine_note_edit();
-            g_decl_rebuild(defsub, (const char *)srcPtr, 1);
-            /* Empty class/inherit strings from deserialization never blank the live ones. */
-            if (clsPtr && *(const char *)clsPtr) g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, (const char *)clsPtr);
-            if (inhPtr && *(const char *)inhPtr) g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, (const char *)inhPtr);
+                sh_apply_engine_note_edit();
+                if (clsPtr && *(const char *)clsPtr)
+                    g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, (const char *)clsPtr);
+                if (inhPtr && *(const char *)inhPtr)
+                    g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, (const char *)inhPtr);
+#ifndef SH_APPLY_ENGINE_TESTING
+                if (srcPtr) {
+                    size_t src_len = strlen((const char *)srcPtr);
+                    size_t copy_cap = src_len * 2u + 64u;
+                    own_copy = (char *)malloc(copy_cap);
+                    if (own_copy) {
+                        memcpy(own_copy, srcPtr, src_len + 1u);
+                        if (copy_cap - 1u <= (size_t)INT_MAX)
+                            sh_iface_declsource_own_state(defsub, own_copy, (int)(copy_cap - 1u));
+                        else
+                            sh_iface_declsource_own_state(defsub, own_copy, (int)strlen(own_copy));
+                    }
+                }
+#endif
+                g_decl_rebuild(defsub, own_copy ? own_copy : (const char *)srcPtr, 1);
+                /* Empty class/inherit strings from deserialization never blank the live ones. */
+                if (clsPtr && *(const char *)clsPtr)
+                    g_idstr_assign((uint8_t *)defsub + DEFSUB_CLASS_OFF, (const char *)clsPtr);
+                if (inhPtr && *(const char *)inhPtr)
+                    g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, (const char *)inhPtr);
             } __finally {
+                free(own_copy);
                 if (commit_pushed) ae_pop_heap();
             }
 
@@ -954,6 +980,17 @@ static void ae_static_refusal_toast(void)
                            "Turning Static off would put the map over the editor's limits, so the edit was not applied.");
 }
 
+#ifndef SH_APPLY_ENGINE_TESTING
+static int g_batch_entity_edited;
+
+static void ae_commit_batch_entity_edits(void)
+{
+    if (!g_batch_entity_edited) return;
+    g_batch_entity_edited = 0;
+    (void)sh_editor_commit_entity_edit("Entity edit");
+}
+#endif
+
 /* Deserialize patched text into a temporary entity, commit it to the live
  * defsub, then mirror its isNetworkStatic into the counted byte. */
 static int ae_apply_one(int id, const char *patched_text)
@@ -1014,12 +1051,14 @@ static int ae_apply_one(int id, const char *patched_text)
      * bypassed the main-thread dispatch. */
     if (applied) {
 #ifndef SH_APPLY_ENGINE_TESTING
+        /* Activate any Campaign stock or mod unit newly referenced by the committed decl before
+         * GridRefreshEntityFromDef resolves DeclFind / FindModel on the live entity. */
+        (void)sh_modscope_refresh("entity edit");
         /* Rebuild live editor visuals (render model, material/VT, light, FX, bounds)
          * immediately from the updated defsub so Apply to selection does not need a map reload. */
         sh_apply_engine_refresh_entity(id);
-        /* Notify the native SnapMap editor that the open map now has unsaved edits so
-         * exiting the editor raises the native "Save Changes?" prompt. */
-        (void)sh_editor_mark_modified_no_undo();
+        /* Defer undo snapshot commit to the end of the batch so multi-entity applies push one step. */
+        g_batch_entity_edited = 1;
 #endif
         static volatile LONG s_commit_probe_done = 0;
         if (InterlockedExchange(&s_commit_probe_done, 1) == 0) {
@@ -1201,8 +1240,72 @@ static int ae_mkcmd_one(const char *prefab_text)
 #define AE_PASTE_STAGED  1
 #define AE_PASTE_ARMED   2
 
+#ifndef SH_APPLY_ENGINE_TESTING
+/* Compose, scope, and activate any Campaign stock unit (zzstock0) or installed mod unit
+ * referenced by prefab_text BEFORE DOOM deserializes and instantiates the entity, so
+ * _world.bmodel and Campaign materials never cache a defaulted magenta idMaterial on
+ * initial Place in map. Armed via sh_modserve_prefab_files so sh_modscope_prefab_finished
+ * cleanly reconciles map scope on placement or Esc cancel. */
+static void ae_prepare_paste_content(const char *prefab_text)
+{
+    sh_modmanifest_list rows;
+    char **pnames = NULL, **mnames = NULL;
+    size_t pcount = 0, mcount = 0, plen;
+    int failed = 0;
+    const char **all = NULL;
+
+    if (!prefab_text || !prefab_text[0]) return;
+    plen = strlen(prefab_text);
+    memset(&rows, 0, sizeof rows);
+    pcount = sh_modmanifest_placed_names(prefab_text, plen, &pnames, &failed);
+    if (failed || pcount == 0) {
+        sh_modmanifest_names_free(pnames, pcount);
+        return;
+    }
+    if (sh_modscope_placed_names(&mnames, &mcount) < 0) {
+        mnames = NULL;
+        mcount = 0;
+    }
+    all = (const char **)calloc(mcount + pcount, sizeof *all);
+    if (all) {
+        size_t i, total = 0;
+        for (i = 0; i < mcount; i++) all[total++] = mnames[i];
+        for (i = 0; i < pcount; i++) all[total++] = pnames[i];
+        if (sh_modmanifest_rows_for(all, total, &rows) >= 0 && rows.count > 0) {
+            char (*hashes)[65] = NULL;
+            int nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
+            if (nh > 0 && hashes) {
+                if (sh_modserve_scope_enabled()) {
+                    const char **hptrs = (const char **)calloc((size_t)nh, sizeof *hptrs);
+                    if (hptrs) {
+                        int hi, changed;
+                        for (hi = 0; hi < nh; hi++) hptrs[hi] = hashes[hi];
+                        changed = sh_modserve_scope_set(hptrs, nh, 1);
+                        sh_modserve_prefab_files((const char (*)[65])hashes, nh);
+                        if (changed > 0)
+                            (void)sh_modserve_scope_activate("place in map");
+                        free((void *)hptrs);
+                    }
+                } else {
+                    (void)sh_modmanifest_activate(&rows);
+                }
+            }
+            free(hashes);
+            sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);
+        }
+        sh_modmanifest_list_free(&rows);
+        free((void *)all);
+    }
+    sh_modmanifest_names_free(mnames, mcount);
+    sh_modmanifest_names_free(pnames, pcount);
+}
+#endif
+
 static int ae_mkcmd_instantiate(const char *prefab_text)
 {
+#ifndef SH_APPLY_ENGINE_TESTING
+    ae_prepare_paste_content(prefab_text);
+#endif
     g_place_why = "the editor could not read the prefab file (re-save it or pick another)";
     if (!ae_mkcmd_one(prefab_text)) return AE_PASTE_FAILED;
 
@@ -1409,6 +1512,9 @@ static void ae_sync_consume_and_run(void)
     int applied = 0;
     for (int i = 0; i < count; i++)
         if (items && ae_run_item(items[i].kind, items[i].id, items[i].text)) applied++;
+#ifndef SH_APPLY_ENGINE_TESTING
+    ae_commit_batch_entity_edits();
+#endif
     ae_toast_result(op, applied, count);
     if (items) { for (int i = 0; i < count; i++) free(items[i].text); free(items); }
 
@@ -1441,6 +1547,9 @@ static void __cdecl ae_clone_bss_apply_cmd(void)
         int applied = 0;
         for (int i = 0; i < count; i++)
             if (ae_run_item(items[i].kind, items[i].id, items[i].text)) applied++;
+#ifndef SH_APPLY_ENGINE_TESTING
+        ae_commit_batch_entity_edits();
+#endif
         ae_toast_result(op, applied, count);
 
 
@@ -2451,8 +2560,63 @@ static void ae_commit_edit_detour(void *editor, void *label)
 typedef void (*ae_apply_tree_fn)(void *entity, void *tree);
 static ae_apply_tree_fn g_apply_tree_tramp;
 
+static int ae_text_extract_rm_field(const char *text, int len, const char *field, char *out, size_t out_cap);
+
+#ifndef SH_APPLY_ENGINE_TESTING
+/* blocking_volume_model_inspector.decl lists exactly 216 entries: the 3 functional
+ * material/snapmap/ dressings and 213 textures/snapmaps/hotspots/ dressings. Any other
+ * customMaterial on idVolume_Blocking fails the native inspector's lookup on Populate
+ * (defaulting to index 0, entitybase_transparent) and would be clobbered on ObjectPropertiesApply
+ * when FUN_14122aee0 sets se+0x160 |= 0x800 before GridApplyEntityTree. */
+static int ae_is_listed_blocking_vol_material(const char *m)
+{
+    if (!m || !m[0]) return 1;
+    if (_stricmp(m, "material/snapmap/entitybase_transparent") == 0 ||
+        _stricmp(m, "material/snapmap/dynamic_block_solid") == 0 ||
+        _stricmp(m, "material/snapmap/dynamic_block_textured") == 0)
+        return 1;
+    return _strnicmp(m, "textures/snapmaps/hotspots/", 27) == 0;
+}
+
+static void ae_preserve_unlisted_blocking_vol_material(void *entity)
+{
+    const uint8_t *s = (const uint8_t *)entity;
+    void *defsub = NULL, *cur_mat = NULL;
+    const char *cls = NULL, *cur_mat_name = NULL, *text = NULL;
+    uint32_t dirty_flags = 0;
+    int tlen = 0;
+    char old_mat[512];
+
+    if (!s || ae_on_main_thread() != 1) return;
+    __try {
+        dirty_flags = *(const uint32_t *)(s + 0x160);
+        if ((dirty_flags & 0x800u) == 0) return;
+        defsub = *(void * const *)(s + ENT_CLONE_DEFSUB_OFF);
+        if (!defsub) return;
+        cls = *(const char * const *)((const uint8_t *)defsub + DEFSUB_CLASS_OFF);
+        if (!cls || strcmp(cls, "idVolume_Blocking") != 0) return;
+        cur_mat = *(void * const *)(s + 0x1e0);
+        if (!cur_mat) return;
+        cur_mat_name = *(const char * const *)((const uint8_t *)cur_mat + 8);
+        if (!cur_mat_name || _stricmp(cur_mat_name, "material/snapmap/entitybase_transparent") != 0)
+            return;
+        tlen = *(const int *)((const uint8_t *)defsub + 0x138);
+        text = *(const char * const *)((const uint8_t *)defsub + 0x140);
+        if (!text || tlen <= 0 || tlen >= AE_DECL_TEXT_CAP) return;
+        if (ae_text_extract_rm_field(text, tlen, "customMaterial", old_mat, sizeof old_mat) &&
+            old_mat[0] && !ae_is_listed_blocking_vol_material(old_mat)) {
+            void *keep = sh_modserve_engine_decl("material", old_mat);
+            if (keep) *(void **)((uint8_t *)entity + 0x1e0) = keep;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+#endif
+
 static void ae_apply_tree_detour(void *entity, void *tree)
 {
+#ifndef SH_APPLY_ENGINE_TESTING
+    ae_preserve_unlisted_blocking_vol_material(entity);
+#endif
     if (ae_block_is_volume((const uint8_t *)entity)) {
         ae_nav_mark_dirty(ae_block_uid((const uint8_t *)entity));
         InterlockedExchange(&g_nav_volume_property, 1);
@@ -2567,19 +2731,36 @@ void sh_apply_engine_nav_decl_rewritten(int id)
 #define AE_SE_MODEL_LEN_OFF       0x1a8
 #define AE_SE_MODEL_PTR_OFF       0x1b0
 #define AE_SE_CUSTOM_MAT_OFF      0x1e0
+#define AE_SE_SCALE_OFF           0x1e8
+#define AE_SE_CLIP_TYPE_PTR_OFF   0x268
+#define AE_SE_CLIP_SIZE_OFF       0x2b8
+#define AE_SEDEF_WORLD_OFF_OFF    0x230
+#define AE_SEDEF_MODEL_SCALE_OFF  0x28c
+#define AE_DEFSUB_OWN_PTR_OFF     0x38
+#define AE_DEFSUB_OWN_LEN_OFF     0x40
+#define AE_DEFSUB_OWN_BODY_OFF    0x100
 #define AE_DEFSUB_TEXT_LEN_OFF    0x138
 #define AE_DEFSUB_TEXT_PTR_OFF    0x140
 #define AE_MODEL_BOUNDS_OFF       0x48
+#define AE_PRT_DECL_BOUNDS_OFF    0x98
+#define AE_MD6_DECL_BOUNDS_OFF    0xa0
 #define AE_BOUNDS_MGR_LOAD_OFF    0x1b7
+#define AE_MAP_DIRTY_BITS_OFF     0x6d0
+#define AE_ED_RENDER_WORLD_OFF    0x170
+#define AE_SRW_SLOTS_PTR_OFF      0x60
+#define AE_SRW_SLOTS_NUM_OFF      0x68
+#define AE_SRW_SLOT_STRIDE        0x180
+#define AE_SRW_SLOT_RM_OFF        0x70
+#define AE_RM_CUSTOM_MAT_OFF      0x118
 
 static int ae_is_ident(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-/* Extract a top-level field value from any renderModelInfo { ... } block in decl text.
- * Skips comments and nested blocks. Returns 1 when found (writing a NUL-terminated value
- * into out), 0 when absent. */
+/* Extract a top-level field value from any renderModelInfo { ... } block in decl text
+ * (supporting both unquoted and quoted type-annotated keys). Skips comments and nested
+ * blocks. Returns 1 when found (writing a NUL-terminated value into out), 0 when absent. */
 static int ae_text_extract_rm_field(const char *text, int len, const char *field, char *out, size_t out_cap)
 {
     int i, flen;
@@ -2587,6 +2768,7 @@ static int ae_text_extract_rm_field(const char *text, int len, const char *field
     if (!text || len <= 0 || !field || !field[0]) return 0;
     flen = (int)strlen(field);
     for (i = 0; i < len; i++) {
+        int rm_end = -1;
         if (text[i] == '/' && i + 1 < len && text[i + 1] == '/') {
             while (i < len && text[i] != '\n') i++;
             continue;
@@ -2598,24 +2780,31 @@ static int ae_text_extract_rm_field(const char *text, int len, const char *field
             continue;
         }
         if (text[i] == '"') {
-            int esc = 0;
-            for (i++; i < len; i++) {
-                if (esc) esc = 0;
-                else if (text[i] == '\\') esc = 1;
-                else if (text[i] == '"') break;
+            if (i + 16 < len && memcmp(text + i + 1, "renderModelInfo\"", 16) == 0) {
+                rm_end = i + 17;
+            } else {
+                int esc = 0;
+                for (i++; i < len; i++) {
+                    if (esc) esc = 0;
+                    else if (text[i] == '\\') esc = 1;
+                    else if (text[i] == '"') break;
+                }
+                continue;
             }
-            continue;
+        } else if (i + 15 <= len && memcmp(text + i, "renderModelInfo", 15) == 0 &&
+                   (i == 0 || !ae_is_ident(text[i - 1])) &&
+                   (i + 15 >= len || !ae_is_ident(text[i + 15]))) {
+            rm_end = i + 15;
         }
-        if (i + 15 <= len && memcmp(text + i, "renderModelInfo", 15) == 0 &&
-            (i == 0 || !ae_is_ident(text[i - 1])) &&
-            (i + 15 >= len || !ae_is_ident(text[i + 15]))) {
-            int j = i + 15;
+        if (rm_end > 0) {
+            int j = rm_end;
             int depth = 1, in_str = 0, esc = 0;
             while (j < len && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n' ||
                                text[j] == '=' || text[j] == '!')) j++;
             if (j >= len || text[j] != '{') continue;
             for (j++; j < len && depth > 0; j++) {
                 char c = text[j];
+                int key_end = -1;
                 if (in_str) {
                     if (esc) esc = 0;
                     else if (c == '\\') esc = 1;
@@ -2632,13 +2821,29 @@ static int ae_text_extract_rm_field(const char *text, int len, const char *field
                     if (j + 1 < len) j++;
                     continue;
                 }
-                if (c == '"') { in_str = 1; continue; }
-                if (c == '{') { depth++; continue; }
-                if (c == '}') { depth--; continue; }
-                if (depth == 1 && j + flen <= len && memcmp(text + j, field, (size_t)flen) == 0 &&
-                    (j == 0 || !ae_is_ident(text[j - 1])) &&
-                    (j + flen >= len || !ae_is_ident(text[j + flen]))) {
-                    int k = j + flen;
+                if (c == '"') {
+                    if (depth == 1 && j + 1 + flen < len &&
+                        memcmp(text + j + 1, field, (size_t)flen) == 0 &&
+                        text[j + 1 + flen] == '"') {
+                        int probe = j + 2 + flen;
+                        while (probe < len && (text[probe] == ' ' || text[probe] == '\t')) probe++;
+                        if (probe < len && text[probe] == '=') key_end = j + 2 + flen;
+                    }
+                    if (key_end < 0) { in_str = 1; continue; }
+                } else if (c == '{') {
+                    depth++;
+                    continue;
+                } else if (c == '}') {
+                    depth--;
+                    continue;
+                } else if (depth == 1 && j + flen <= len &&
+                           memcmp(text + j, field, (size_t)flen) == 0 &&
+                           (j == 0 || !ae_is_ident(text[j - 1])) &&
+                           (j + flen >= len || !ae_is_ident(text[j + flen]))) {
+                    key_end = j + flen;
+                }
+                if (key_end > 0) {
+                    int k = key_end;
                     while (k < len && (text[k] == ' ' || text[k] == '\t')) k++;
                     if (k >= len || text[k] != '=') continue;
                     k++;
@@ -2681,44 +2886,163 @@ static int ae_text_extract_rm_field(const char *text, int len, const char *field
     return 0;
 }
 
+static int ae_raw_bounds_valid(const float b[6])
+{
+    if (!_finite(b[0]) || !_finite(b[1]) || !_finite(b[2]) ||
+        !_finite(b[3]) || !_finite(b[4]) || !_finite(b[5]))
+        return 0;
+    if (b[0] > b[3] || b[1] > b[4] || b[2] > b[5])
+        return 0;
+    return (b[3] - b[0]) > 0.01f || (b[4] - b[1]) > 0.01f || (b[5] - b[2]) > 0.01f;
+}
+
+static int ae_is_primitive_clip_type(const char *ct)
+{
+    if (!ct || !ct[0]) return 0;
+    return _stricmp(ct, "CLIPMODEL_BOX") == 0 ||
+           _stricmp(ct, "CLIPMODEL_CYLINDER") == 0 ||
+           _stricmp(ct, "CLIPMODEL_CONE") == 0 ||
+           _stricmp(ct, "CLIPMODEL_DODECAHEDRON") == 0;
+}
+
 static void ae_entity_bounds_detour(void *se, void *tree)
 {
     const uint8_t *s = (const uint8_t *)se;
-    void *defsub = NULL, *mgr = NULL, *model = NULL;
-    const char *text = NULL, *mname = NULL;
-    int tlen = 0;
-    char moverride[512], matname[512];
+    void *defsub = NULL;
+    const char *res_text = NULL, *own_base = NULL, *own_ptr = NULL, *mname = NULL;
+    int res_len = 0, own_total = 0, own_boff = 0, own_len = 0;
+    char own_model[512], res_model[512];
+#ifndef SH_APPLY_ENGINE_TESTING
+    char matname[512];
+#endif
     float b[6];
     if (g_entity_bounds_tramp) g_entity_bounds_tramp(se, tree);
     if (!s) return;
     if (!sh_read_ptr(s + ENT_CLONE_DEFSUB_OFF, &defsub) || !defsub) return;
-    if (!ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_TEXT_LEN_OFF, &tlen) ||
-        tlen <= 0 || tlen >= AE_DECL_TEXT_CAP) return;
-    if (!sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_TEXT_PTR_OFF, (void **)&text) || !text) return;
+    if (!ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_TEXT_LEN_OFF, &res_len) ||
+        res_len <= 0 || res_len >= AE_DECL_TEXT_CAP) return;
+    if (!sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_TEXT_PTR_OFF, (void **)&res_text) || !res_text) return;
+
+    own_model[0] = '\0';
+    res_model[0] = '\0';
     __try {
-        if (ae_text_extract_rm_field(text, tlen, "model", moverride, sizeof moverride) &&
-            moverride[0] && strcmp(moverride, "_empty") != 0) {
-            /* If the catalog decl's fixed editor-model slot hijacked se+0x1a0, restore the
-             * author's explicit renderModelInfo.model override so the 3D view renders it. */
-            if (g_idstr_cstr_assign) {
-                mname = *(const char * const *)(s + AE_SE_MODEL_PTR_OFF);
-                if (!mname || _stricmp(mname, moverride) != 0)
-                    g_idstr_cstr_assign((uint8_t *)se + AE_SE_MODEL_OFF, moverride);
-            }
-            if (g_render_model_mgr_slot) {
-                mgr = *g_render_model_mgr_slot;
-                if (mgr) {
-                    typedef void *(*find_model_fn)(void *, const char *, int);
-                    void **vt = *(void ***)mgr;
-                    find_model_fn find_fn = vt ? (find_model_fn)vt[2] : NULL;
-                    if (find_fn) model = find_fn(mgr, moverride, 0);
+        if (sh_read_ptr((const uint8_t *)defsub + AE_DEFSUB_OWN_PTR_OFF, (void **)&own_base) && own_base &&
+            ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_OWN_LEN_OFF, &own_total) &&
+            ae_read_u32_safe((const uint8_t *)defsub + AE_DEFSUB_OWN_BODY_OFF, &own_boff) &&
+            own_boff >= 0 && own_total >= own_boff && own_total < AE_DECL_TEXT_CAP) {
+            own_ptr = own_base + own_boff;
+            own_len = own_total - own_boff;
+            if (own_len > 0)
+                (void)ae_text_extract_rm_field(own_ptr, own_len, "model", own_model, sizeof own_model);
+        }
+        (void)ae_text_extract_rm_field(res_text, res_len, "model", res_model, sizeof res_model);
+
+        /* Only force-write se+0x1a0 when the entity's own delta explicitly overrides model,
+         * so stock editor gizmos at sedef+0x1e0 are never hijacked by inherited entityDef models. */
+        if (own_model[0] && _stricmp(own_model, "_empty") != 0 && g_idstr_cstr_assign) {
+            mname = *(const char * const *)(s + AE_SE_MODEL_PTR_OFF);
+            if (!mname || _stricmp(mname, own_model) != 0)
+                g_idstr_cstr_assign((uint8_t *)se + AE_SE_MODEL_OFF, own_model);
+        }
+
+        {
+            const char *moverride = own_model[0] ? own_model : res_model;
+            const char *clip_type = *(const char * const *)(s + AE_SE_CLIP_TYPE_PTR_OFF);
+            float cs[3];
+            int preserve_volume = 0;
+
+            memcpy(cs, s + AE_SE_CLIP_SIZE_OFF, sizeof cs);
+            if (!moverride[0] || _stricmp(moverride, "_empty") == 0) {
+                preserve_volume = 1;
+            } else if (!own_model[0]) {
+                if (_stricmp(moverride, "models/mapobjects/snapmaps/box_trigger.lwo") == 0 ||
+                    _stricmp(moverride, "models/mapobjects/snapmaps/cylinder_trigger.lwo") == 0 ||
+                    _stricmp(moverride, "_unitCube") == 0 ||
+                    (ae_is_primitive_clip_type(clip_type) &&
+                     _finite(cs[0]) && _finite(cs[1]) && _finite(cs[2]) &&
+                     cs[0] > 0.0f && cs[1] > 0.0f && cs[2] > 0.0f)) {
+                    preserve_volume = 1;
                 }
-                if (model) {
-                    memcpy(b, (const uint8_t *)model + AE_MODEL_BOUNDS_OFF, sizeof b);
-                    if (_finite(b[0]) && _finite(b[1]) && _finite(b[2]) &&
-                        _finite(b[3]) && _finite(b[4]) && _finite(b[5]) &&
-                        b[0] < b[3] && b[1] < b[4] && b[2] < b[5] &&
-                        (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]) > 0.0f) {
+            }
+
+            if (!preserve_volume) {
+                int have_bounds = 0;
+                size_t mlen = strlen(moverride);
+                int is_prt = (mlen > 4u && _stricmp(moverride + mlen - 4u, ".prt") == 0);
+
+                if (!is_prt && g_render_model_mgr_slot) {
+                    void *mgr = *g_render_model_mgr_slot;
+                    void *model = NULL;
+                    if (mgr) {
+                        typedef void *(*find_model_fn)(void *, const char *, int);
+                        void **vt = *(void ***)mgr;
+                        find_model_fn find_fn = vt ? (find_model_fn)vt[2] : NULL;
+                        if (find_fn) model = find_fn(mgr, moverride, 0);
+                    }
+                    if (model) {
+                        memcpy(b, (const uint8_t *)model + AE_MODEL_BOUNDS_OFF, sizeof b);
+                        if (ae_raw_bounds_valid(b)) have_bounds = 1;
+                    }
+                }
+#ifndef SH_APPLY_ENGINE_TESTING
+                if (!have_bounds && !is_prt && ae_on_main_thread() == 1) {
+                    void *md6 = sh_modserve_engine_decl("md6Def", moverride);
+                    if (md6) {
+                        memcpy(b, (const uint8_t *)md6 + AE_MD6_DECL_BOUNDS_OFF, sizeof b);
+                        if (ae_raw_bounds_valid(b)) have_bounds = 1;
+                    }
+                }
+                if (!have_bounds && is_prt && ae_on_main_thread() == 1) {
+                    char stem[512];
+                    size_t slen = mlen - 4u;
+                    if (slen > 0 && slen < sizeof stem) {
+                        memcpy(stem, moverride, slen);
+                        stem[slen] = '\0';
+                        void *prt = sh_modserve_engine_decl("particle", stem);
+                        if (prt) {
+                            memcpy(b, (const uint8_t *)prt + AE_PRT_DECL_BOUNDS_OFF, sizeof b);
+                            if (ae_raw_bounds_valid(b)) have_bounds = 1;
+                        }
+                    }
+                }
+                if (!have_bounds && !is_prt) {
+                    if (sh_stage_model_bounds(moverride, b) && ae_raw_bounds_valid(b))
+                        have_bounds = 1;
+                }
+#endif
+                if (have_bounds) {
+                    const uint8_t *sedef = *(const uint8_t * const *)s;
+                    float sc[3], msc[3] = { 1.0f, 1.0f, 1.0f }, off[3] = { 0.0f, 0.0f, 0.0f };
+                    int a, any_extent = 0, all_finite = 1;
+
+                    memcpy(sc, s + AE_SE_SCALE_OFF, sizeof sc);
+                    if (sedef) {
+                        memcpy(msc, sedef + AE_SEDEF_MODEL_SCALE_OFF, sizeof msc);
+                        memcpy(off, sedef + AE_SEDEF_WORLD_OFF_OFF, sizeof off);
+                    }
+                    for (a = 0; a < 3; a++) {
+                        float s_comp = (_finite(sc[a]) && sc[a] != 0.0f) ? sc[a] : 1.0f;
+                        float m_comp = (_finite(msc[a]) && msc[a] != 0.0f) ? msc[a] : 1.0f;
+                        float o_comp = _finite(off[a]) ? off[a] : 0.0f;
+                        float factor = s_comp * m_comp;
+                        float lo = b[a] * factor;
+                        float hi = b[a + 3] * factor;
+                        if (lo > hi) { float tmp = lo; lo = hi; hi = tmp; }
+                        lo += o_comp;
+                        hi += o_comp;
+                        if (!_finite(lo) || !_finite(hi)) { all_finite = 0; break; }
+                        if (hi - lo > 0.01f) any_extent = 1;
+                        b[a] = lo;
+                        b[a + 3] = hi;
+                    }
+                    if (all_finite && any_extent) {
+                        for (a = 0; a < 3; a++) {
+                            if (b[a + 3] - b[a] < 1.0f) {
+                                float mid = 0.5f * (b[a] + b[a + 3]);
+                                b[a] = mid - 0.5f;
+                                b[a + 3] = mid + 0.5f;
+                            }
+                        }
                         memcpy((uint8_t *)se + BODY_BOUNDS_OFF, b, sizeof b);
                     }
                 }
@@ -2729,7 +3053,7 @@ static void ae_entity_bounds_detour(void *se, void *tree)
          * Populate se+0x1e0 for any entity that sets customMaterial so both Custom Material and
          * Virtual Mapping apply live in the 3D viewport. */
         if (ae_on_main_thread() == 1) {
-            if (ae_text_extract_rm_field(text, tlen, "customMaterial", matname, sizeof matname) &&
+            if (ae_text_extract_rm_field(res_text, res_len, "customMaterial", matname, sizeof matname) &&
                 matname[0]) {
                 void *mat = sh_modserve_engine_decl("material", matname);
                 if (mat) *(void **)((uint8_t *)se + AE_SE_CUSTOM_MAT_OFF) = mat;
@@ -2774,9 +3098,39 @@ void sh_apply_engine_refresh_entity(int id)
     } __except (EXCEPTION_EXECUTE_HANDLER) { have_xform = 0; }
     r_pushed = ae_push_heap_global();
     __try {
+        const uint8_t *ed;
         g_refresh_entity_from_def(se, NULL);
         if (have_xform)
             memcpy(se + ENT_TRANSFORM_OFF, saved_xform, sizeof saved_xform);
+        ed = ae_editor_session();
+        if (ed && id >= 0 && (uint32_t)id < count) {
+            void *map_obj = NULL;
+            /* Set bit id in mapObj+0x6d0 (matching native GridEditEntity VK 0x11fbdc0 / GL 0x11fb060)
+             * so idSnapRenderWorld rebuilds slot+0x70 on stationary placed entities immediately. */
+            if (sh_read_ptr(ed + ED_MAP_OBJ_OFF, &map_obj) && map_obj) {
+                uint64_t *dirty_bits = NULL;
+                if (sh_read_ptr((const uint8_t *)map_obj + AE_MAP_DIRTY_BITS_OFF, (void **)&dirty_bits) &&
+                    dirty_bits) {
+                    uint32_t uid = (uint32_t)id;
+                    dirty_bits[uid >> 6] |= (1ULL << (uid & 63u));
+                }
+            }
+            /* When customMaterial was removed (M1 -> NULL), clear rm+0x118 on the entity's
+             * idSnapRenderWorld slot so backing surface materials restore on the next commit. */
+            if (*(void * const *)(se + AE_SE_CUSTOM_MAT_OFF) == NULL) {
+                uint8_t *slots = NULL;
+                int slot_count = 0;
+                if (sh_read_ptr(ed + AE_ED_RENDER_WORLD_OFF + AE_SRW_SLOTS_PTR_OFF, (void **)&slots) &&
+                    slots &&
+                    ae_read_u32_safe(ed + AE_ED_RENDER_WORLD_OFF + AE_SRW_SLOTS_NUM_OFF, &slot_count) &&
+                    id < slot_count) {
+                    uint8_t *slot = slots + (size_t)id * AE_SRW_SLOT_STRIDE;
+                    uint8_t *rm = *(uint8_t * const *)(slot + AE_SRW_SLOT_RM_OFF);
+                    if (rm && *(void * const *)(rm + AE_RM_CUSTOM_MAT_OFF) != NULL)
+                        *(void **)(rm + AE_RM_CUSTOM_MAT_OFF) = NULL;
+                }
+            }
+        }
         if (InterlockedExchange(&s_refresh_logged, 1) == 0)
             backend_log("APPLY refresh: live entity visual refresh active");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3252,6 +3606,9 @@ static int slot_apply_sync(sh_iface *self, const sh_apply_item *items, int count
     int applied = 0;
     for (int i = 0; i < count; i++)
         if (ae_run_item(items[i].kind, items[i].id, items[i].text)) applied++;
+#ifndef SH_APPLY_ENGINE_TESTING
+    ae_commit_batch_entity_edits();
+#endif
     ae_toast_result(op, applied, count);
     return applied;
 }

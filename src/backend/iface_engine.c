@@ -966,34 +966,68 @@ static char *slot_get_displayname(sh_iface *self, int id)
     return ie_owned_bytes(data, len);
 }
 
-/* Reduce the prepared text in buf (which merges the inherit chain in) to the entity's own state by dropping
- * members equal to the inherit's prepared text, so Save to Decl does not freeze inherited values. Any failure keeps buf. */
-void sh_iface_declsource_own_state(void *defsub, char *buf, int len)
+static void *g_prev_inherit_defsub = NULL;
+static char g_prev_inherit_name[256];
+
+static void ie_clear_prev_inherit(void)
 {
-    const char *inherit = NULL;
-    __try { inherit = *(const char * const *)((const uint8_t *)defsub + DEFSUB_INHERIT_OFF); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { inherit = NULL; }
-    char *name = ie_owned_cstr(inherit);
-    if (!name || !name[0]) { sh_iface_text_free(name); return; }
+    g_prev_inherit_defsub = NULL;
+    g_prev_inherit_name[0] = '\0';
+}
+
+static void ie_read_defsub_inherit(const void *defsub, char *out, size_t cap)
+{
+    const char *p = NULL;
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!defsub) return;
+    __try {
+        p = *(const char * const *)((const uint8_t *)defsub + DEFSUB_INHERIT_OFF);
+        if (p && p[0]) lstrcpynA(out, p, (int)cap);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out[0] = '\0';
+    }
+}
+
+static void ie_strip_against_inherit_name(const char *inh_name, char *buf, size_t cap)
+{
+    size_t len;
     size_t pcap = 4u * 1024u * 1024u;
-    char *parent = (char *)malloc(pcap);
-    char *own = (char *)malloc((size_t)len + 1u);
+    char *parent, *own;
+    if (!inh_name || !inh_name[0] || !buf || !buf[0]) return;
+    len = strlen(buf);
+    if (cap < len + 1u) cap = len + 1u;
+    parent = (char *)malloc(pcap);
+    own = (char *)malloc(cap);
     if (parent && own) {
-        size_t plen = sh_typeinfo_inherit_text(name, parent, pcap);
+        size_t plen = sh_typeinfo_inherit_text(inh_name, parent, pcap);
         size_t olen = 0;
         if (plen > 0 &&
-            sh_decl_text_own_state((const unsigned char *)buf, (size_t)len,
+            sh_decl_text_own_state((const unsigned char *)buf, len,
                                    (const unsigned char *)parent, plen,
-                                   own, (size_t)len + 1u, &olen))
+                                   own, cap, &olen))
             memcpy(buf, own, olen + 1u);
     }
     free(parent);
     free(own);
-    sh_iface_text_free(name);
 }
 
-/* The entity's own decl text, which Save to Decl writes back, whole. Owned;
- * NULL for an invalid id, "" for an entity without source text. */
+/* Reduce the prepared text in buf (which merges the inherit chain in) to the entity's own state by dropping
+ * members equal to the inherit's prepared text, so Save to Decl does not freeze inherited values. Any failure keeps buf. */
+void sh_iface_declsource_own_state(void *defsub, char *buf, int len)
+{
+    char inh[256];
+    size_t cap;
+    if (!defsub || !buf || len <= 0) return;
+    ie_read_defsub_inherit(defsub, inh, sizeof inh);
+    if (!inh[0]) return;
+    cap = (size_t)len + 1u;
+    ie_strip_against_inherit_name(inh, buf, cap);
+}
+
+/* The entity's full effective decl text (defsub + 0x140). Save paths strip unmodified
+ * inherited leaves before writing back to defsub + 0x38. Owned; NULL for an invalid id,
+ * "" for an entity without source text. */
 static char *slot_get_declsource(sh_iface *self, int id)
 {
     (void)self;
@@ -1001,12 +1035,10 @@ static char *slot_get_declsource(sh_iface *self, int id)
     if (!defsub) return NULL;
     int len = 0;
     void *data = NULL;
-    char *buf;
     if (!sh_read_i32((const uint8_t *)defsub + DEFSUB_SRC_LEN_OFF, &len) ||
         !sh_read_ptr((const uint8_t *)defsub + DEFSUB_SRC_PTR_OFF, &data) || data == NULL || len <= 0)
         return sh_iface_text("");
-    if ((buf = ie_owned_bytes(data, (size_t)len)) != NULL) sh_iface_declsource_own_state(defsub, buf, len);
-    return buf;
+    return ie_owned_bytes(data, (size_t)len);
 }
 
 
@@ -1064,15 +1096,27 @@ static void slot_set_classname(sh_iface *self, int id, const char *cstr)
 
 static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
 {
+    char old_inh[256];
+    int wrote = 0;
     (void)self;
     if (!g_idstr_assign || !cstr || !cstr[0]) return;
     if (!defsub_for_id(id)) return;
     if (!sh_iface_class_inherit_ok(id, NULL, cstr)) return;
     void *defsub = deshare_defsub_for_id(id);
     if (!defsub) return;
+    ie_read_defsub_inherit(defsub, old_inh, sizeof old_inh);
+    ie_clear_prev_inherit();
     sh_apply_engine_note_edit();
-    __try { g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, cstr); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try {
+        g_idstr_assign((uint8_t *)defsub + DEFSUB_INHERIT_OFF, cstr);
+        wrote = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        wrote = 0;
+    }
+    if (wrote && old_inh[0] && strcmp(old_inh, cstr) != 0) {
+        g_prev_inherit_defsub = defsub;
+        lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
+    }
     sh_apply_engine_refresh_entity(id);
 }
 
@@ -1080,6 +1124,7 @@ static void slot_set_inherit(sh_iface *self, int id, const char *cstr)
  * if either write faults. The caller rebuilds only after a complete success. */
 static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, const char *inh)
 {
+    char old_inh[256];
     (void)self;
     if (!g_idstr_assign) return 0;
     if (!defsub_for_id(id)) return 0;
@@ -1089,6 +1134,11 @@ static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, con
     if (!sh_iface_class_inherit_ok(id, c, h)) return 0;
     void *defsub = deshare_defsub_for_id(id);
     if (!defsub) return 0;
+    old_inh[0] = '\0';
+    if (h) {
+        ie_read_defsub_inherit(defsub, old_inh, sizeof old_inh);
+        ie_clear_prev_inherit();
+    }
     int result = sh_edit_pair_apply((uint8_t *)defsub + DEFSUB_CLASS_OFF,
                                     (uint8_t *)defsub + DEFSUB_INHERIT_OFF,
                                     c, h, g_idstr_assign);
@@ -1098,6 +1148,10 @@ static int slot_apply_class_inherit(sh_iface *self, int id, const char *cls, con
                    "Changing the class and inherit failed partway and could not be undone; check the entity "
                    "before editing it again.");
     } else if (result == 1) {
+        if (h && old_inh[0] && strcmp(old_inh, h) != 0) {
+            g_prev_inherit_defsub = defsub;
+            lstrcpynA(g_prev_inherit_name, old_inh, (int)sizeof g_prev_inherit_name);
+        }
         sh_apply_engine_refresh_entity(id);
     }
     return result;
@@ -1114,19 +1168,49 @@ static void slot_set_displayname(sh_iface *self, int id, const char *cstr)
     __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
-/* Rebuild canonical source headers from the current class/inherit and edit body. */
+/* Rebuild canonical source headers from the current class/inherit and own-state delta body. */
 static void slot_rebuild_declsource(sh_iface *self, int id, const char *cstr)
 {
+    sh_process_heap_scope scope;
+    size_t src_len, cap;
+    char *buf;
+    int heap_pushed;
     (void)self;
     if (!g_decl_rebuild || !cstr) return;
     void *defsub = deshare_defsub_for_id(id);
     if (!defsub) return;
+    src_len = strlen(cstr);
+    cap = src_len * 2u + 64u;
+    if (cap < 32u) cap = 32u;
+    buf = (char *)malloc(cap);
+    if (buf) {
+        memcpy(buf, cstr, src_len + 1u);
+        if (g_prev_inherit_defsub == defsub && g_prev_inherit_name[0]) {
+            ie_strip_against_inherit_name(g_prev_inherit_name, buf, cap);
+            ie_clear_prev_inherit();
+        }
+        if (cap - 1u <= (size_t)INT_MAX)
+            sh_iface_declsource_own_state(defsub, buf, (int)(cap - 1u));
+        else
+            sh_iface_declsource_own_state(defsub, buf, (int)strlen(buf));
+    } else if (g_prev_inherit_defsub == defsub) {
+        ie_clear_prev_inherit();
+    }
     sh_apply_engine_note_edit();
-    __try { g_decl_rebuild(defsub, cstr, 1); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    heap_pushed = sh_process_heap_enter(&g_mods_heap, &scope);
+    __try {
+        __try {
+            g_decl_rebuild(defsub, buf ? buf : cstr, 1);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } __finally {
+        if (heap_pushed && !sh_process_heap_leave(&scope))
+            backend_log("IFACE: process heap scope could not be restored");
+    }
+    free(buf);
+    (void)sh_editor_commit_entity_edit("Entity edit");
+    (void)sh_modscope_refresh("entity edit");
     sh_apply_engine_nav_decl_rewritten(id);
     sh_apply_engine_refresh_entity(id);
-    (void)sh_editor_mark_modified_no_undo();
 }
 
 /* Batch Delete through DOOM's Delete Selection. Main thread only. */

@@ -6,7 +6,8 @@
 #include "../src/backend/editor_undo.h"
 
 static const char *entity = "mods/s4msvbiz/interact_chaingun_pickup", *room = "mods/testroom/module", *fx = "mods/testfx/glow";
-static int entities, rooms, effects;
+static const char *world_model = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+static int entities, rooms, effects, worlds;
 
 static void collect(void *ctx, const char *s)
 {
@@ -14,6 +15,7 @@ static void collect(void *ctx, const char *s)
     entities += !strcmp(s, entity);
     rooms += !strcmp(s, room);
     effects += !strcmp(s, fx);
+    worlds += !strcmp(s, world_model);
 }
 
 int main(void)
@@ -59,9 +61,29 @@ int main(void)
     strcpy_s(long_decl + sizeof long_decl - 50, 50, "effect = \"mods/testfx/glow\";");
     *(const char **)(def + DECL_BLOB_B_OFF) = long_decl;
     assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 3 && rooms == 3 && effects == 2);
+    /* Copy-on-write deshare on a committed entity slot in the live map is visible immediately, while an uncommitted
+     * Toybox picker entity at a new live slot stays excluded. */
+    {
+        uint8_t live_copy[LM_INSTANCES_CNT_OFF + 8] = {0};
+        uint8_t deshared_ent[ENT_DEFSUB_OFF + 8] = {0}, deshared_def[DEFSUB_INHERIT_OFF + 8] = {0};
+        uint8_t preview_ent[ENT_DEFSUB_OFF + 8] = {0}, preview_def[DEFSUB_INHERIT_OFF + 8] = {0};
+        void *live_entities[] = { NULL, deshared_ent, preview_ent };
+        *(void **)(deshared_ent + ENT_VALID_OFF) = deshared_ent;
+        *(void **)(deshared_ent + ENT_DEFSUB_OFF) = deshared_def;
+        *(const char **)(deshared_def + DEFSUB_INHERIT_OFF) = entity;
+        *(const char **)(deshared_def + DECL_BLOB_B_OFF) = "model = \"maps/game/sp/intro/intro/_combo/_world.bmodel\";";
+        *(void **)(preview_ent + ENT_VALID_OFF) = preview_ent;
+        *(void **)(preview_ent + ENT_DEFSUB_OFF) = preview_def;
+        *(const char **)(preview_def + DEFSUB_INHERIT_OFF) = fx;
+        *(void **)(live_copy + ARR_ENT_ARRAY_OFF) = live_entities;
+        *(uint32_t *)(live_copy + ARR_ENT_COUNT_OFF) = 3;
+        *(void **)(editor + ED_LIVE_MAP_OFF) = live_copy;
+        assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 4 && rooms == 4 && effects == 2 && worlds == 1);
+        *(void **)(editor + ED_LIVE_MAP_OFF) = stock;
+    }
     record[0x30] = 0;
     *(void **)(ent + ENT_VALID_OFF) = NULL;
-    assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 3 && rooms == 3 && effects == 2);
+    assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 4 && rooms == 4 && effects == 2 && worlds == 1);
     *(void **)(ent + ENT_VALID_OFF) = ent;
     *(const char **)(def + DEFSUB_INHERIT_OFF) = (const char *)1;
     assert(sh_editor_placed_names(editor, collect, NULL) == -1);

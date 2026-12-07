@@ -218,8 +218,14 @@
     if (carrier === 'vm') {
       if (!rect) return null;
       var rm2 = dpEnsureBlock(s, open, close, 'renderModelInfo');
-      /* Preserve an existing entity's material. Only New Entity replaces the
-       * placeholder carrier on a new blocking volume. */
+      /* When renderModelInfo has no customMaterial yet (e.g. applying Virtual Mapping
+       * to a placed _world.bmodel or idProp_Coop prop), supply dynamic_block_textured
+       * while preserving any explicit custom triplanar material already present. */
+      if (!dpFindChild(rm2.text, rm2.open, rm2.close, 'customMaterial')) {
+        var withCm = dpSetScalar(rm2.text, rm2.open, rm2.close, 'customMaterial', '"' + VM_BLOCK_MATERIAL + '"');
+        var eCm = dpEditBlock(withCm);
+        rm2 = dpEnsureBlock(eCm.text, eCm.open, eCm.close, 'renderModelInfo');
+      }
       /* (w, h, x, y) / 245760 -- verified against a known atlas rect. */
       var v = '{ ' + [rect.w, rect.h, rect.x, rect.y]
               .map(function (n) { return String(n / 245760); }).join(', ') + ' }';
@@ -634,6 +640,9 @@
     if (!abVtOnly) return true;                    /* not fetched yet -- do not disable on a guess */
     return !abVtOnly[(name || '').toLowerCase()];
   }
+  function abIsVtOnly(name) {
+    return !abHasDecl(name);
+  }
   /* The same idea for Lights and Models: names that are only a lightatlas resource, and
    * staticParticleModel meshes. Both stay browsable and copyable; neither has a carrier. */
   var abQualifiers = {};               /* backend kind -> {lowercased name: 1}, null until fetched */
@@ -731,6 +740,56 @@
   /* Prefer baked dimensions, then cached runtime rectangles; unknown sizes use square tiling. */
   function abRectOf(name) {
     return abXplatOf(name) || abRectCache[(name || '').toLowerCase()] || null;
+  }
+
+  /* Material dimensions (from atlas rect or image/pages header) and model collision placement info,
+   * queried asynchronously on selection and cached per session for aspect-matched volumes/decals
+   * and accurate prop clip models. */
+  var abDimsCache = {};
+  var abPendingDims = {};
+  var abModelInfoCache = {};
+  var abPendingPlacement = {};
+
+  function abDimsOf(name) {
+    var r = abRectOf(name);
+    if (r && r.w > 0 && r.h > 0) return {w: r.w, h: r.h};
+    return abDimsCache[(name || '').toLowerCase()] || null;
+  }
+  function abModelPlacementOf(name) {
+    return abModelInfoCache[(name || '').toLowerCase()] || null;
+  }
+  function abMaterialAspectY(dims) {
+    var w = dims && dims.w > 0 ? dims.w : 0;
+    var h = dims && dims.h > 0 ? dims.h : 0;
+    return (w > 0 && h > 0) ? Math.max(16, Math.min(1024, Math.round(128.0 * w / h))) : 128.0;
+  }
+  function onMaterialDims(d) {
+    if (!d || !d.name) return;
+    var key = String(d.name).toLowerCase();
+    delete abPendingDims[key];
+    var w = d.data && typeof d.data.width === 'number' ? d.data.width : (typeof d.w === 'number' ? d.w : 0);
+    var h = d.data && typeof d.data.height === 'number' ? d.data.height : (typeof d.h === 'number' ? d.h : 0);
+    if (d.ok && w > 0 && h > 0) {
+      abDimsCache[key] = {w: w, h: h};
+      for (var i = 0; i < abMounts.length; i++)
+        if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
+    }
+  }
+  function onModelPlacementInfo(d) {
+    if (!d || !d.name) return;
+    var key = String(d.name).toLowerCase();
+    delete abPendingPlacement[key];
+    if (!d.ok || !d.data) return;
+    var info = d.data;
+    abModelInfoCache[key] = {
+      hasClip: !!info.hasClip,
+      clipModel: info.clipModel || '',
+      sameNameClip: !!info.sameNameClip,
+      hasBounds: !!info.hasBounds,
+      bounds: Array.isArray(info.bounds) ? info.bounds : null
+    };
+    for (var i = 0; i < abMounts.length; i++)
+      if (abMounts[i].sel === d.name) abRenderInsp(abMounts[i]);
   }
 
   /* Triplanar tiling uses ramp1 = 426 / texture repeat period in world units; the material default of one
@@ -1511,6 +1570,12 @@
       },
       refreshInspector: function(){ abRenderInsp(m); }
     });
+    var origWbDispatch = m.wb.dispatch;
+    m.wb.dispatch = function(msg) {
+      if (msg && msg.kind === 'modelPlacementInfoResult') { onModelPlacementInfo(msg); return; }
+      if (msg && msg.kind === 'materialDimsResult') { onMaterialDims(msg); return; }
+      origWbDispatch(msg);
+    };
     m.el('inspBtn').addEventListener('click', function(){ abSetInspectorOpen(m, !m.inspOpen, true); });
     var sp = m.el('inspSplit'), drag = null;
     sp.addEventListener('pointerdown', function(e){
@@ -1783,7 +1848,7 @@
       }
       abCloseCombos(null);
       var key = combo.getAttribute('data-ab');
-      if (key === 'newvariant') { m.variant = String(value); }
+      if (key === 'newvariant') { m.variant = String(value); abRenderInsp(m); }
       else if (key === 'moduleuse') {
         m.carrier = String(value);
         m.moduleCarrierPinned = true;
@@ -2541,8 +2606,10 @@
         + '<div class="ab-preview-note" data-ab="nothumb">Loading a preview...</div>'
         + '<span class="ab-dims" data-ab="dims"></span></div>';
     } else if (type === 'module' || type === 'bmodel' || type === 'clipmodel') {
+      var hasPair = (type === 'module' && abModuleClip(path)) ||
+                    (type === 'bmodel' && abModelPlacementOf(path) && abModelPlacementOf(path).hasClip);
       var note = type === 'clipmodel' ? 'An invisible shape that makes a model solid.'
-        : type === 'module' && abModuleClip(path) ? ''
+        : hasPair ? ''
         : 'Geometry only. This piece has no paired collision shape.';
       if (note) h += '<div class="ab-description">' + note + '</div>';
     } else if (type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path)) {
@@ -2654,8 +2721,9 @@
     var placeReason = abPlaceReason(m);
     var h = '<section class="ab-card ab-place"><h3>Place in map</h3>';
     if (newOpts.length > 1) {
-      var cur = newOpts.some(function(o){ return o.id === m.variant; }) ? m.variant : newOpts[0].id;
-      var items = newOpts.map(function(o){ return {value: o.id, label: o.label}; });
+      var fallbackOpt = newOpts.find(function(o){ return !o.disabled; }) || newOpts[0];
+      var cur = newOpts.some(function(o){ return !o.disabled && o.id === m.variant; }) ? m.variant : fallbackOpt.id;
+      var items = newOpts.map(function(o){ return {value: o.id, label: o.label, disabled: !!o.disabled}; });
       h += '<div class="ab-place-row"><span class="ab-place-label">Create as</span>'
         + abComboHtml('newvariant', items, cur, 'Create as') + '</div>';
     } else h += '<p class="ab-description">Creates a new ' + newOpts[0].label + ' using this asset.</p>';
@@ -2812,6 +2880,14 @@
     }
     if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
     abFetchQualifier(type);
+    if ((type === 'model' || type === 'bmodel') && !abQualified(AB_KIND_PARTMESH, path)) {
+      var pkey = String(path).toLowerCase();
+      if (!abModelPlacementOf(path) && !abPendingPlacement[pkey]) {
+        var pst = abStageSelection(m);
+        abPendingPlacement[pkey] = 1;
+        post({cmd:'modelPlacementInfo', name: path, assetKind: pst ? pst.assetKind : 2});
+      }
+    }
     if (!abPreviewable(m.type)) {
       abStatus(m, '');
       abPaintSelection(m); abRenderInsp(m);
@@ -2825,6 +2901,14 @@
     /* Fetch missing atlas dimensions for aspect-correct tiling; baked and cached
      * rectangles need no request. Unknown dimensions retain the square fallback. */
     if (m.type === 'material' && !abRectOf(path)) post({cmd:'materialRect', name: path});
+    if (m.type === 'material' && !abDimsOf(path)) {
+      var dkey = String(path).toLowerCase();
+      if (!abPendingDims[dkey]) {
+        var dst = abStageSelection(m);
+        abPendingDims[dkey] = 1;
+        post({cmd:'materialDims', name: path, assetKind: dst ? dst.assetKind : 0});
+      }
+    }
   }
 
   function onPreviewRequested(d) {
@@ -2958,13 +3042,19 @@
    * so New Entity picks the def and writes no flag of its own. */
   var AB_NEW = {
     material: [{id:'blocking', label:'Blocking volume',
-                inherit:'snapmaps/volume/blocking',        cls:'idVolume_Blocking'}],
-    model:    [{id:'prop',     label:'Prop',
+                inherit:'snapmaps/volume/blocking',        cls:'idVolume_Blocking'},
+               {id:'decal',    label:'Projected decal',
+                inherit:'snapmaps/fx/decal_coop',          cls:'idDynamicStampEntity_Coop'}],
+    model:    [{id:'prop',        label:'Prop',
+                inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'},
+               {id:'nocollision', label:'Prop (no collision)',
                 inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'}],
     /* A module uses prop geometry plus its paired collision file; the carrier chooses both. */
     module:   [{id:'prop',     label:'Module',
                 inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'}],
     bmodel:   [{id:'prop',     label:'Prop (geometry only)',
+                inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'},
+               {id:'solid',    label:'Prop (solid)',
                 inherit:'snapmaps/props/new/barrel01',     cls:'idProp_Coop'}],
     fx:       [{id:'fx',       label:'FX volume',
                 inherit:'snapmaps/hazards/windy_dust',     cls:'idVolume_ToggleableDamageOverTime'}],
@@ -2988,6 +3078,12 @@
   function abNewOptions(type, path) {
     if (path && ((type === 'light' && abQualified(AB_KIND_LIGHTATLAS, path))
               || (type === 'model' && abQualified(AB_KIND_PARTMESH, path)))) return null;
+    if (type === 'material') {
+      var vtOnly = !!(path && abIsVtOnly(path));
+      return AB_NEW.material.map(function(o){
+        return o.id === 'decal' ? Object.assign({}, o, {disabled: vtOnly}) : o;
+      });
+    }
     return AB_NEW[type] || null;
   }
 
@@ -3039,7 +3135,16 @@
     var I = '               ';
     var pos = I + '"spawnPosition" : { "x" : ' + neNum(cam.x) + ', "y" : ' + neNum(cam.y)
                 + ', "z" : ' + neNum(cam.z) + ' }';
+    var variant = (extra && extra.variant) || '';
     if (type === 'material') {
+      var dims = (extra && extra.dims) || rect || abDimsOf(name);
+      var spanY = abMaterialAspectY(dims);
+      if (variant === 'decal' || carrier === 'decal') {
+        return I + '"decalMaterial" : ' + neStr(name) + ',\n'
+             + I + '"depth" : 16.0,\n'
+             + I + '"size" : { "x" : ' + neNum(spanY) + ', "y" : 128.0 },\n' + pos;
+      }
+      var boxVec = '{ "x" : 16.0, "y" : ' + neNum(spanY) + ', "z" : 128.0 }';
       var inner;
       if (carrier === 'vm' && rect) {
         var v = '{ ' + [rect.w, rect.h, rect.x, rect.y]
@@ -3050,7 +3155,7 @@
         /* A new virtual-textured volume needs an explicit ramp instead of the stretched
          * carrier default. Bloom follows the caller's selected value. */
         var nePar = NE_BLOCKING_PARMS.concat([{parm:'virtualmapping', value:v}]);
-        var neXp  = abRectOf(name);
+        var neXp  = abRectOf(name) || rect;
         var neRamp = (extra && extra.ramp) ? extra.ramp : abRampValue(neXp, AB_RAMP_DEFAULT);
         nePar = nePar.concat([{parm:'ramp1', value: neRamp}]);
         if (!extra || extra.bloom)
@@ -3058,21 +3163,55 @@
                                  value: (extra && extra.bloom) ? extra.bloom
                                                                : abBloomValue(AB_BLOOM_DEFAULT)}]);
         inner = I + '   "customMaterial" : ' + neStr(VM_BLOCK_MATERIAL) + ',\n'
+              + I + '   "scale" : ' + boxVec + ',\n'
               + neParms(nePar, I + '   ');
       } else {
         /* By-name carrier. ramp1/bloommaskscale are inert here (only Virtual Mapping carries the triplanar
-         * program that reads them), so this stays a bare customMaterial write with no parms. */
-        inner = I + '   "customMaterial" : ' + neStr(name);
+         * program that reads them), so this stays customMaterial + aspect-matched scale. */
+        inner = I + '   "customMaterial" : ' + neStr(name) + ',\n'
+              + I + '   "scale" : ' + boxVec;
       }
-      return I + '"renderModelInfo" : {\n' + inner + '\n' + I + '},\n' + pos;
+      return I + '"renderModelInfo" : {\n' + inner + '\n' + I + '},\n'
+           + I + '"clipModelInfo" : {\n' + I + '   "size" : ' + boxVec + '\n' + I + '},\n' + pos;
     }
-    if (type === 'model' || type === 'bmodel')
-      return neModelInfo(name, extra && extra.look, I) + ',\n' + pos;
+    if (type === 'model') {
+      var modGeo = neModelInfo(name, extra && extra.look, I);
+      if (variant === 'nocollision' || carrier === 'nocollision') {
+        return modGeo + ',\n'
+             + I + '"clipModelInfo" : { "type" : "CLIPMODEL_NONE" },\n' + pos;
+      }
+      var mp = (extra && extra.placement) || abModelPlacementOf(name);
+      if (mp && mp.hasClip && mp.clipModel && !mp.sameNameClip) {
+        return modGeo + ',\n'
+             + I + '"clipModelInfo" : {\n'
+             + I + '   "clipModelName" : ' + neStr(mp.clipModel) + '\n'
+             + I + '},\n' + pos;
+      }
+      return modGeo + ',\n' + pos;
+    }
+    if (type === 'bmodel') {
+      var bmGeo = neModelInfo(name, extra && extra.look, I);
+      if (variant === 'solid' || carrier === 'solid') {
+        var bmp = (extra && extra.placement) || abModelPlacementOf(name);
+        if (bmp && bmp.hasClip && bmp.clipModel && !bmp.sameNameClip) {
+          return bmGeo + ',\n'
+               + I + '"clipModelInfo" : {\n'
+               + I + '   "clipModelName" : ' + neStr(bmp.clipModel) + '\n'
+               + I + '},\n' + pos;
+        }
+        return bmGeo + ',\n' + pos;
+      }
+      return bmGeo + ',\n'
+           + I + '"clipModelInfo" : { "type" : "CLIPMODEL_NONE" },\n' + pos;
+    }
     if (type === 'module') {
       var geo = neModelInfo(name, extra && extra.look, I);
       /* carrier 'm' is the geometry-only choice; 'mod' pairs the collision in. */
       var clip = (carrier === 'm') ? null : abModuleClip(name);
-      if (!clip) return geo + ',\n' + pos;
+      if (!clip) {
+        return geo + ',\n'
+             + I + '"clipModelInfo" : { "type" : "CLIPMODEL_NONE" },\n' + pos;
+      }
       /* No `type` line: the inherited CLIPMODEL_AUTO honours clipModelName, so naming the clip model is the
        * whole edit. */
       return geo + ',\n'
@@ -3088,8 +3227,10 @@
     if (type === 'sound') return I + '"sound" : ' + neStr(name) + ',\n' + pos;
     if (type === 'particle')
       /* Inheriting snapmaps/unknown means nothing comes for free, so this restates every field a
-       * real placed emitter carries -- including the four func/emitter would have supplied. */
+       * real placed emitter carries -- including the four func/emitter would have supplied, plus
+       * an explicit 32x32x32 CLIPMODEL_NONE box so native Properties never clamps (0,0,0) to 1x1x1. */
       return I + '"castShadows" : true,\n'
+           + I + '"clipModelInfo" : { "type" : "CLIPMODEL_NONE", "size" : { "x" : 32.0, "y" : 32.0, "z" : 32.0 } },\n'
            + I + '"dormancy" : { "delay" : 5, "distance" : 4096 },\n'
            + I + '"fadeIn" : 0,\n'
            + I + '"fadeOut" : 0,\n'
@@ -3209,9 +3350,13 @@
       return;
     }
     var sel = m.el('newvariant');
-    var opt = opts[0];
-    if (sel) for (var i = 0; i < opts.length; i++) if (opts[i].id === (sel.value || m.variant)) opt = opts[i];
-    if (m.type === 'material' && m.carrier === 'vm') {
+    var chosenId = (sel && sel.value) ? sel.value : m.variant;
+    var opt = opts.find(function(o){ return !o.disabled; }) || opts[0];
+    if (chosenId) {
+      for (var i = 0; i < opts.length; i++)
+        if (!opts[i].disabled && opts[i].id === chosenId) opt = opts[i];
+    }
+    if (m.type === 'material' && opt.id !== 'decal' && m.carrier === 'vm') {
       /* Same shortcut as abApply: a baked cross-platform entry already knows its rect. */
       var xpn = abRectOf(m.sel);
       if (xpn) { abNewEntityNow(m, opt, m.sel, {w: xpn.w, h: xpn.h, x: xpn.x, y: xpn.y}); return; }
@@ -3223,7 +3368,14 @@
   }
   function abNewEntityNow(m, opt, name, rect) {
     var look = abModelLook(m, name);
-    var body = neEditBody(m.type, m.carrier, name, rect, neCam(), look ? {look: look} : abVmExtra(m, name));
+    var extra = Object.assign({}, abVmExtra(m, name) || {});
+    if (look) extra.look = look;
+    if (opt && opt.id) extra.variant = opt.id;
+    var dims = rect || abDimsOf(name);
+    if (dims) extra.dims = dims;
+    var placement = abModelPlacementOf(name);
+    if (placement) extra.placement = placement;
+    var body = neEditBody(m.type, m.carrier, name, rect, neCam(), extra);
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than
      * arriving as a bare class name among however many others share that class. */
     var leaf = name.slice(name.lastIndexOf('/') + 1);

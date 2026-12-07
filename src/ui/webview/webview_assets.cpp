@@ -147,8 +147,15 @@ void ui_send_asset_list(int kind)
  * archive records, which can take a moment, so one worker thread runs them in arrival order and the think loop
  * posts each answer. The assets slot touches no engine state. At most ASSET_QUEUE_MAX wait; a newer request
  * supersedes the oldest waiting one, which is answered at once. */
+enum {
+    UI_ASSET_REPLY_WORKBENCH = 0,
+    UI_ASSET_REPLY_PLACEMENT = 1,
+    UI_ASSET_REPLY_MAT_DIMS  = 2
+};
+
 struct UiAssetJob {
     int id = 0, op = 0, kind = 0;
+    int custom_reply = UI_ASSET_REPLY_WORKBENCH;
     std::string name, stage, action, args;
     bool ok = false;
     std::string out;
@@ -166,6 +173,23 @@ static const wchar_t *ui_asset_op_name(int op)
 
 static void ui_post_asset_result(const UiAssetJob &job)
 {
+    if (job.custom_reply == UI_ASSET_REPLY_PLACEMENT || job.custom_reply == UI_ASSET_REPLY_MAT_DIMS) {
+        const wchar_t *kind_name = job.custom_reply == UI_ASSET_REPLY_PLACEMENT
+                                   ? L"modelPlacementInfoResult" : L"materialDimsResult";
+        std::wstring m = L"{\"kind\":\"";
+        m += kind_name;
+        m += L"\",\"name\":\"";
+        m += sh_webview_json::escape_wide(job.name.c_str());
+        if (job.ok && !job.out.empty()) {
+            m += L"\",\"ok\":true,\"data\":";
+            m += ui_widen(job.out.c_str());
+            m += L"}";
+        } else {
+            m += L"\",\"ok\":false}";
+        }
+        ui_post_json(m.c_str());
+        return;
+    }
     std::wstring m = L"{\"kind\":\"assetResult\",\"id\":";
     m += std::to_wstring(job.id);
     m += L",\"op\":\"";
@@ -214,23 +238,8 @@ static DWORD WINAPI asset_thread(LPVOID)
     }
 }
 
-void ui_asset_request(const std::wstring &json)
+static void ui_enqueue_asset_job(UiAssetJob job)
 {
-    UiAssetJob job;
-    std::wstring op, name, stage, action, args;
-    sh_webview_json::get_int(json, L"id", &job.id);
-    sh_webview_json::get_string(json, L"op", op);
-    job.op = op == L"declText" ? SH_ASSETS_DECL_TEXT : op == L"inspect" ? SH_ASSETS_INSPECT
-           : op == L"stages" ? SH_ASSETS_STAGES : 0;
-    sh_webview_json::get_int(json, L"assetKind", &job.kind);
-    sh_webview_json::get_string(json, L"name", name);
-    sh_webview_json::get_string(json, L"stage", stage);
-    sh_webview_json::get_string(json, L"action", action);
-    sh_webview_json::get_string(json, L"args", args);
-    job.name = sh_webview_json::to_utf8(name);
-    job.stage = sh_webview_json::to_utf8(stage);
-    job.action = sh_webview_json::to_utf8(action);
-    job.args = sh_webview_json::to_utf8(args);
     if (!job.op || !SH_IFACE_HAS_SLOT(g_iface, assets)) {
         job.out = job.op ? "This build of Snapmap+ cannot read assets here." : "This Workbench request is not supported.";
         ui_post_asset_result(job);
@@ -263,6 +272,73 @@ void ui_asset_request(const std::wstring &json)
         ReleaseSRWLockExclusive(&g_asset_lock);
         for (UiAssetJob &w : waiting) { w.ok = false; w.out = "Snapmap+ could not start reading this asset."; ui_post_asset_result(w); }
     }
+}
+
+void ui_asset_request(const std::wstring &json)
+{
+    UiAssetJob job;
+    std::wstring op, name, stage, action, args;
+    sh_webview_json::get_int(json, L"id", &job.id);
+    sh_webview_json::get_string(json, L"op", op);
+    job.op = op == L"declText" ? SH_ASSETS_DECL_TEXT : op == L"inspect" ? SH_ASSETS_INSPECT
+           : op == L"stages" ? SH_ASSETS_STAGES : 0;
+    sh_webview_json::get_int(json, L"assetKind", &job.kind);
+    sh_webview_json::get_string(json, L"name", name);
+    sh_webview_json::get_string(json, L"stage", stage);
+    sh_webview_json::get_string(json, L"action", action);
+    sh_webview_json::get_string(json, L"args", args);
+    job.name = sh_webview_json::to_utf8(name);
+    job.stage = sh_webview_json::to_utf8(stage);
+    job.action = sh_webview_json::to_utf8(action);
+    job.args = sh_webview_json::to_utf8(args);
+    ui_enqueue_asset_job(std::move(job));
+}
+
+void ui_model_placement_info(const std::wstring &json)
+{
+    UiAssetJob job;
+    std::wstring name;
+    job.op = SH_ASSETS_INSPECT;
+    job.custom_reply = UI_ASSET_REPLY_PLACEMENT;
+    job.kind = SH_ASSET_MODEL;
+    sh_webview_json::get_int(json, L"assetKind", &job.kind);
+    sh_webview_json::get_string(json, L"name", name);
+    job.name = sh_webview_json::to_utf8(name);
+    job.stage = "model";
+    job.action = "placement_info";
+    if (job.name.empty()) return;
+    ui_enqueue_asset_job(std::move(job));
+}
+
+void ui_material_dims(const std::wstring &json)
+{
+    std::wstring name;
+    int kind = SH_ASSET_MATERIAL;
+    sh_webview_json::get_int(json, L"assetKind", &kind);
+    sh_webview_json::get_string(json, L"name", name);
+    std::string n8 = sh_webview_json::to_utf8(name);
+    if (n8.empty()) return;
+    int r[4] = { 0, 0, 0, 0 };
+    if (g_iface && g_iface->vtbl && g_iface->vtbl->material_rect &&
+        g_iface->vtbl->material_rect(g_iface, n8.c_str(), r) && r[2] > 0 && r[3] > 0) {
+        std::wstring m = L"{\"kind\":\"materialDimsResult\",\"name\":\"";
+        m += sh_webview_json::escape_wide(n8.c_str());
+        m += L"\",\"ok\":true,\"data\":{\"width\":";
+        m += std::to_wstring(r[2]);
+        m += L",\"height\":";
+        m += std::to_wstring(r[3]);
+        m += L"}}";
+        ui_post_json(m.c_str());
+        return;
+    }
+    UiAssetJob job;
+    job.op = SH_ASSETS_INSPECT;
+    job.custom_reply = UI_ASSET_REPLY_MAT_DIMS;
+    job.kind = kind;
+    job.name = std::move(n8);
+    job.stage = "model";
+    job.action = "material_dims";
+    ui_enqueue_asset_job(std::move(job));
 }
 
 /* Finished Workbench requests, posted from the UI thread. */

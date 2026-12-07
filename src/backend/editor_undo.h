@@ -50,4 +50,9 @@ int sh_editor_mark_modified(const char *label);
  * in the map's text, map_render_editor.c), via vt+0x160(editor, 1). 1 marked, 0 no map, -1 unavailable. Main thread. */
 int sh_editor_mark_modified_no_undo(void);
 
+/* Commit a deshared Studio entity edit as one native undo step when EntityMode is idle or selected and no native
+ * delete/manipulation is active; otherwise fall back to sh_editor_mark_modified_no_undo so temporary previews are
+ * never snapshotted into undo history. Main thread. */
+int sh_editor_commit_entity_edit(const char *label);
+
 #endif /* BACKEND_EDITOR_UNDO_H */
