@@ -77,10 +77,10 @@ func TestEditorMigrationRejectsConflictingCatalogBeforeChangingSource(t *testing
 	const doc = `{"strings":{"en":{"a":"old"}},"name":"My mod"}`
 	writeF(t, file, doc)
 	writeF(t, filepath.Join(dir, "editor", "strings", "en.json"), `{"a":"new"}`)
-	_, done, err := preparePlayerMigration("", r.data, "")
+	plan, done, err := preparePlayerMigration("", r.data, "")
 	defer done()
-	if err == nil || !strings.Contains(err.Error(), "different translations") || readF(t, file) != doc {
-		t.Fatalf("conflicting catalog: %v", err)
+	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "different translations") || plan.ready() || readF(t, file) != doc {
+		t.Fatalf("conflicting catalog: err=%v skipped=%+v", err, plan.Skipped)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "editor", "imported-tiles.json")); !os.IsNotExist(err) {
 		t.Fatal(err)

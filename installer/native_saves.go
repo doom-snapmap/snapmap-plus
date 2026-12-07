@@ -54,12 +54,14 @@ func (p *migrationPlan) nativeFrom(saveRoot string, pins *earlierPins) error {
 			if !plainPath(slotDir) {
 				continue
 			}
+			start, startEmpty := len(p.Changes), len(p.Empty)
 			title, err := nativeSlotTitle(slotDir, id)
 			if err == nil && title != "" {
 				p.progress.detail(title)
 				err = p.convertNativeSave(slotDir, title, pins)
 			}
 			if err != nil && !(pins != nil && pins.keepMissing != nil && pins.keepMissing(title, err)) {
+				p.rollbackTo(start, startEmpty)
 				label := title
 				if label == "" {
 					label = name

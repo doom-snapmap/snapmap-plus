@@ -272,6 +272,18 @@ func copyMigrationFile(src, dst string, before string) error {
 	})
 }
 
+func (p *migrationPlan) rollbackTo(startChanges, startEmpty int) {
+	for i := startChanges; i < len(p.Changes); i++ {
+		c := p.Changes[i]
+		if c.After != "" && c.Move == "" {
+			_ = os.Remove(filepath.Join(p.work, fmt.Sprintf("new-%d", i)))
+		}
+		delete(p.destinations, strings.ToLower(c.Path))
+	}
+	p.Changes = p.Changes[:startChanges]
+	p.Empty = p.Empty[:startEmpty]
+}
+
 func (p *migrationPlan) skipItem(name, path string, err error) {
 	if err == nil {
 		return

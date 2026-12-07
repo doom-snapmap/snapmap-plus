@@ -90,7 +90,12 @@ func TestEarlierFolderKeepsIncompatibleBinary(t *testing.T) {
 	bin := filepath.Join(src, "assets/generated/image/mods/old.id/imp.bimage")
 	writeF(t, filepath.Join(src, "mod.json"), `{"id":"old.id"}`)
 	writeF(t, bin, "\x00mods/old.id/embedded")
-	if err := convertEarlierFolders(data); err == nil || !strings.Contains(err.Error(), "binary") {
+	plan, done, err := preparePlayerMigration("", data, "")
+	defer done()
+	if err != nil || len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0].Reason, "binary") {
+		t.Fatalf("expected incompatible binary mod to be skipped: err=%v skipped=%+v", err, plan.Skipped)
+	}
+	if err := plan.commit(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(bin); err != nil {

@@ -884,3 +884,42 @@ func TestLibraryMigrationSkipsCorruptDocumentAndMigratesRest(t *testing.T) {
 		t.Fatalf("corrupt.json was modified")
 	}
 }
+
+func TestLibraryMigrationSkipsDuplicateOverrideAndBrokenMod(t *testing.T) {
+	data := t.TempDir()
+	// Existing mod in mods\airlock plus a leftover beta.20-26 duplicate in overrides\airlock.
+	writeF(t, filepath.Join(data, "mods", "airlock", "mod.json"), `{"id":"airlock","name":"Airlock"}`)
+	writeF(t, filepath.Join(data, "mods", "airlock", "assets", "generated", "decls", "material", "mods", "airlock", "door.decl"), "{\n}\n")
+	writeF(t, filepath.Join(data, "overrides", "airlock", "package.json"), `{"id":"airlock","name":"Airlock Old"}`)
+	writeF(t, filepath.Join(data, "overrides", "airlock", "decls", "material", "door.decl"), "{\n}\n")
+	// A second valid mod that must still migrate even when overrides\airlock and mods\broken are present.
+	writeF(t, filepath.Join(data, "mods", "goodmod", "mod.json"), `{"id":"goodmod","name":"Good Mod"}`)
+	writeF(t, filepath.Join(data, "mods", "goodmod", "assets", "generated", "decls", "material", "mods", "goodmod", "mat.decl"), "{\n}\n")
+	// A broken mod folder with invalid JSON beside assets/.
+	writeF(t, filepath.Join(data, "mods", "broken", "mod.json"), `{not valid json`)
+	writeF(t, filepath.Join(data, "mods", "broken", "assets", "generated", "decls", "material", "mods", "broken", "x.decl"), "{\n}\n")
+
+	plan, cleanup, err := preparePlayerMigration("", data, "")
+	defer cleanup()
+	if err != nil {
+		t.Fatalf("duplicate override or broken mod aborted migration: %v", err)
+	}
+	if len(plan.Skipped) != 2 {
+		t.Fatalf("expected 2 skipped items (overrides\\airlock and mods\\broken), got %+v", plan.Skipped)
+	}
+	if err := plan.commit(); err != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if !exists(filepath.Join(data, "mods", "airlock", "materials", "door.decl")) {
+		t.Fatal("mods\\airlock did not migrate")
+	}
+	if !exists(filepath.Join(data, "mods", "goodmod", "materials", "mat.decl")) {
+		t.Fatal("mods\\goodmod did not migrate")
+	}
+	if readF(t, filepath.Join(data, "overrides", "airlock", "package.json")) != `{"id":"airlock","name":"Airlock Old"}` {
+		t.Fatal("skipped overrides\\airlock was modified")
+	}
+	if readF(t, filepath.Join(data, "mods", "broken", "mod.json")) != `{not valid json` {
+		t.Fatal("skipped mods\\broken was modified")
+	}
+}

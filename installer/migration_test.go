@@ -284,8 +284,8 @@ func TestMigrationDeclinesConflictingMyOverridesFolder(t *testing.T) {
 	writeF(t, loose, "original")
 	p, done, err := preparePlayerMigration("", data, "")
 	defer done()
-	if err == nil || p != nil || readF(t, loose) != "original" || readF(t, current) != `{"name":"This is my own unrelated mod"}` || exists(migrationJournal(data)) {
-		t.Fatalf("unrelated mod collides: %v", err)
+	if err != nil || len(p.Skipped) != 1 || p.ready() || readF(t, loose) != "original" || readF(t, current) != `{"name":"This is my own unrelated mod"}` || exists(migrationJournal(data)) {
+		t.Fatalf("unrelated mod collides: err=%v skipped=%+v", err, p.Skipped)
 	}
 }
 

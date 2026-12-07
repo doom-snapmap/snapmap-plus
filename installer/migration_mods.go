@@ -438,6 +438,10 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			if !earlierPathExists(filepath.Join(dir, "assets")) {
 				return filepath.SkipDir
 			}
+			if p.Export == "" {
+				p.skipItem(e.Name(), dir, err)
+				return filepath.SkipDir
+			}
 			return err
 		}
 		if doc == nil {
@@ -459,7 +463,7 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 			}
 			previous = recognized && (hasID || overrides)
 		}
-		start := len(p.Changes)
+		start, startEmpty := len(p.Changes), len(p.Empty)
 		target := dir
 		if previous {
 			rel, err := filepath.Rel(root, dir)
@@ -467,9 +471,18 @@ func (p *migrationPlan) modLibrary(root, destination string, overrides bool) err
 				return err
 			}
 			target = filepath.Join(destination, rel)
+			if overrides && !samePath(dir, target) && earlierPathExists(target) && p.Export == "" {
+				p.skipItem(e.Name(), dir, fmt.Errorf("already present in %s", target))
+				return filepath.SkipDir
+			}
 			if err = p.convertMod(dir, target, pruned); err != nil {
+				p.rollbackTo(start, startEmpty)
 				if errors.Is(err, errUntranslatableEarlierAsset) && p.Export == "" {
 					p.Deferred = append(p.Deferred, fmt.Sprintf("%s: %v", dir, err))
+					return filepath.SkipDir
+				}
+				if p.Export == "" {
+					p.skipItem(e.Name(), dir, err)
 					return filepath.SkipDir
 				}
 				return fmt.Errorf("%s: %w", dir, err)
@@ -602,8 +615,14 @@ func (p *migrationPlan) mods() error {
 			if err := p.modLibrary(filepath.Join(root, "overrides"), mods, true); err != nil {
 				return err
 			}
+			start, startEmpty := len(p.Changes), len(p.Empty)
 			if err := p.loose(root); err != nil {
-				return err
+				p.rollbackTo(start, startEmpty)
+				if p.Export == "" {
+					p.skipItem("loose overrides", filepath.Join(root, "overrides"), err)
+				} else {
+					return err
+				}
 			}
 		}
 		if !samePath(root, p.data) {
@@ -613,13 +632,25 @@ func (p *migrationPlan) mods() error {
 		}
 	}
 	if !p.keepOverrides && p.Doom != "" {
-		if err := p.looseAt(filepath.Join(p.Doom, "base", "overrides"), ""); err != nil {
-			return err
+		baseOverrides := filepath.Join(p.Doom, "base", "overrides")
+		start, startEmpty := len(p.Changes), len(p.Empty)
+		if err := p.looseAt(baseOverrides, ""); err != nil {
+			p.rollbackTo(start, startEmpty)
+			if p.Export == "" {
+				p.skipItem("DOOM base overrides", baseOverrides, err)
+			} else {
+				return err
+			}
 		}
 	}
 	for _, dir := range p.editorAuthors {
-		start := len(p.Changes)
+		start, startEmpty := len(p.Changes), len(p.Empty)
 		if err := p.editorCatalogs(dir); err != nil {
+			p.rollbackTo(start, startEmpty)
+			if p.Export == "" {
+				p.skipItem(filepath.Base(dir), dir, err)
+				continue
+			}
 			return fmt.Errorf("%s: %w", dir, err)
 		}
 		p.noteModChanges(dir, start)
@@ -636,7 +667,14 @@ func (p *migrationPlan) mods() error {
 	}
 	for _, child := range entries {
 		if child.IsDir() {
-			if err = p.splitAuthor(filepath.Join(served, child.Name())); err != nil {
+			childDir := filepath.Join(served, child.Name())
+			start, startEmpty := len(p.Changes), len(p.Empty)
+			if err = p.splitAuthor(childDir); err != nil {
+				p.rollbackTo(start, startEmpty)
+				if p.Export == "" {
+					p.skipItem(child.Name(), childDir, err)
+					continue
+				}
 				return err
 			}
 		}

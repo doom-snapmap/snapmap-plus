@@ -381,7 +381,9 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				if err != nil {
 					return err
 				}
+				start, startEmpty := len(p.Changes), len(p.Empty)
 				if err := p.document(file, filepath.Join(p.data, rel), stage, ext == ".zip", pins); err != nil {
+					p.rollbackTo(start, startEmpty)
 					p.skipItem(filepath.Base(file), file, err)
 				}
 				return nil
@@ -394,7 +396,9 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 			for _, name := range []string{"rawmap.json", "rawmap.zip"} {
 				src := filepath.Join(home, name)
 				if plainPath(src) && isRegular(src) {
+					start, startEmpty := len(p.Changes), len(p.Empty)
 					if err := p.document(src, filepath.Join(p.data, name), "Maps", strings.HasSuffix(name, ".zip"), pins); err != nil {
+						p.rollbackTo(start, startEmpty)
 						p.skipItem(name, src, err)
 					}
 				}
