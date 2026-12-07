@@ -27,11 +27,12 @@ var earlierDecls = map[string]string{"material": "materials", "fx": "effects", "
 
 // Only this mod's namespace is rewritten. The engine folded hyphens in cooked asset paths.
 func earlierOwnSpelling(id, name string) string {
-	if !strings.Contains(id, "-") {
+	low := strings.ToLower(id)
+	if !strings.Contains(low, "-") {
 		return name
 	}
-	cooked := "mods/" + strings.ReplaceAll(id, "-", "_") + "/"
-	raw := "mods/" + id + "/"
+	cooked := "mods/" + strings.ReplaceAll(low, "-", "_") + "/"
+	raw := "mods/" + low + "/"
 	if strings.HasPrefix(name, cooked) {
 		return raw + name[len(cooked):]
 	}
@@ -113,11 +114,18 @@ type earlierModNames struct {
 	sounds   map[string]string
 	keys     map[string]string
 	images   map[string]string
+	models   map[string]string
 }
 
 func (n earlierModNames) add(request, author string) {
-	if image, ok := strings.CutPrefix(earlierOwnSpelling(n.id, strings.ToLower(request)), "generated/image/"); ok && strings.HasPrefix(author, "images/") {
+	spelled := earlierOwnSpelling(n.id, strings.ToLower(request))
+	if image, ok := strings.CutPrefix(spelled, "generated/image/"); ok && strings.HasPrefix(author, "images/") {
 		n.images[strings.TrimSuffix(image, ".bimage")] = strings.TrimSuffix(author, ".bimage")
+	}
+	if model, ok := strings.CutPrefix(spelled, "cooked/model/"); ok && strings.HasSuffix(model, ".bmodel") && strings.HasPrefix(author, "meshes/") && strings.HasSuffix(author, ".bmodel") {
+		if n.models != nil {
+			n.models[strings.TrimSuffix(model, ".bmodel")] = strings.TrimSuffix(author, ".bmodel")
+		}
 	}
 	top, stem, _ := strings.Cut(author, "/")
 	if top == "decls" {
@@ -184,6 +192,11 @@ func (n earlierModNames) authorText(text string) string {
 		low := earlierOwnSpelling(n.id, strings.ToLower(token))
 		if image := n.images[strings.TrimSuffix(low, path.Ext(low))]; image != "" {
 			return image + path.Ext(low)
+		}
+		if ext := path.Ext(low); isEarlierModelExt(ext) {
+			if model := n.models[strings.TrimSuffix(low, ext)]; model != "" {
+				return model + ext
+			}
 		}
 		for _, r := range []struct{ prefix, author string }{{"md6/" + own, "animations/"}, {"swf/" + own, "movies/"}, {"maps/modules/" + own, "map-modules/"}, {own + "scripts/", "scripts/"}} {
 			if strings.HasPrefix(low, r.prefix) {

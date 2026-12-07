@@ -1,11 +1,18 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -323,3 +330,488 @@ func TestSupportUnitCoverageAndMidPathModelAuthorPath(t *testing.T) {
 	}
 }
 
+func TestMidPathModelDeclAndMapRewrite(t *testing.T) {
+	// 1. Decl text rewriting via translateEarlierMod: cooked/model/models/mods/urinal/... -> meshes/models/...
+	src := filepath.Join(t.TempDir(), "earlier-urinal")
+	dst := filepath.Join(t.TempDir(), "author-urinal")
+	writeF(t, filepath.Join(src, "mod.json"), `{"id":"urinal","name":"Urinal"}`)
+	writeF(t, filepath.Join(src, "assets", "cooked", "model", "models", "mods", "urinal", "mapobjects", "prop", "urinal.bmodel"), "BMODEL")
+	writeF(t, filepath.Join(src, "assets", "generated", "decls", "entitydef", "mods", "urinal", "urinal_prop.decl"),
+		"entityDef mods/urinal/urinal_prop {\n\tedit = {\n\t\trenderModelInfo = { model = \"models/mods/urinal/mapobjects/prop/urinal.lwo\"; alt = \"models/mods/urinal/mapobjects/prop/urinal.ase\"; obj = \"models/mods/urinal/mapobjects/prop/urinal.obj\"; bin = \"models/mods/urinal/mapobjects/prop/urinal.bmodel\"; }\n\t}\n}\n")
+	salt, err := translateEarlierMod(src, dst)
+	if err != nil {
+		t.Fatalf("translateEarlierMod: %v", err)
+	}
+	if got := readF(t, filepath.Join(dst, "meshes", "models", "mapobjects", "prop", "urinal.bmodel")); got != "BMODEL" {
+		t.Fatalf("unexpected moved bmodel: %q", got)
+	}
+	declBody := readF(t, filepath.Join(dst, "entities", "urinal_prop.decl"))
+	for _, want := range []string{
+		`"meshes/models/mapobjects/prop/urinal.lwo"`,
+		`"meshes/models/mapobjects/prop/urinal.ase"`,
+		`"meshes/models/mapobjects/prop/urinal.obj"`,
+		`"meshes/models/mapobjects/prop/urinal.bmodel"`,
+	} {
+		if !strings.Contains(declBody, want) {
+			t.Errorf("expected %s in translated decl, got:\n%s", want, declBody)
+		}
+	}
+
+	// 2. Map JSON reference rewriting: models/mods/<id>/... -> mods/<salt>/models/...
+	novaSalt := earlierSalt("modularconsole.nova")
+	mapJSON := []byte(`{"entities":[{"entityDef":{"inherit":"mods/urinal/urinal_prop","edit":{"renderModelInfo":{"model":"models/mods/urinal/mapobjects/prop/urinal.lwo"},"renderModelToUse":"models/snapmaps/mods/modularconsole.nova/props/new/console.bmodel"}}}],"instances":[{"moduleName":"maps/modules/mods/urinal/room"}]}`)
+	rewritten := earlierMapNamespaces(mapJSON, map[string]string{
+		"urinal":              salt,
+		"modularconsole.nova": novaSalt,
+	})
+	for _, want := range []string{
+		`"mods/` + salt + `/urinal_prop"`,
+		`"mods/` + salt + `/models/mapobjects/prop/urinal.lwo"`,
+		`"mods/` + novaSalt + `/models/snapmaps/props/new/console.bmodel"`,
+		`"maps/modules/mods/` + salt + `/room"`,
+	} {
+		if !bytes.Contains(rewritten, []byte(want)) {
+			t.Errorf("expected %s in rewritten map JSON, got:\n%s", want, rewritten)
+		}
+	}
+	if bytes.Contains(rewritten, []byte(`"models/mods/`+salt)) {
+		t.Fatalf("incorrectly kept models/ before mods/<salt>/: %s", rewritten)
+	}
+}
+
+func TestBareEntityFallbackToInlineModRewritesMapInherit(t *testing.T) {
+	data := t.TempDir()
+	doom := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
+	).doom
+	const oldID = "imp.pack"
+	salt := earlierSalt(oldID)
+
+	// Build an already-migrated inline format-2 mod under data/mods/imp-pack.
+	modDir := filepath.Join(data, "mods", "imp-pack")
+	writeF(t, filepath.Join(modDir, "mod.json"), fmt.Sprintf(`{"name":"Imp Pack","snapmap-plus":{"format":2,"salt":%q}}`, salt))
+	writeF(t, filepath.Join(modDir, "entities", "custom_imp.decl"), `entityDef entities/custom_imp { inherit = "snapmaps/props/stock_crate"; }`)
+
+	builder := tinyResolver(t, data, nil)
+	builder.doom = doom
+	if err := builder.ready(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := builder.run(modDir, "mod=.", "out=.test-build", "names=map"); err != nil {
+		t.Fatalf("build inline mod: %v\n%s", err, out)
+	}
+
+	p := tinyResolver(t, data, nil)
+	p.doom = doom
+	p.placements = &earlierPlacements{
+		plan: &migrationPlan{data: data, work: t.TempDir()},
+		owners: map[string]*earlierOwner{
+			salt: {
+				Salt:     salt,
+				Folder:   "imp-pack",
+				Entities: map[string]string{"custom_imp": "entities/custom_imp"},
+			},
+		},
+		byName: map[string][]string{"custom_imp": {salt}},
+		staged: map[string]string{},
+	}
+
+	row := earlierObject{
+		"id":      pinJSON(oldID),
+		"version": pinJSON("1.0.0"),
+		"build":   pinJSON(1),
+		"bundle":  pinJSON(strings.Repeat("9", 64)),
+		"names":   pinJSON([]string{"custom_imp"}),
+	}
+	raw := makeRecoveryMap(t, []earlierObject{row}, nil, []map[string]any{
+		recoverySnapEntity(1, "snapmaps/props/stock_crate"),
+		recoverySnapEntity(2, "custom_imp"),
+	}, nil)
+
+	res, err := p.migrateDocument(raw, nil, "Maps")
+	if err != nil {
+		t.Fatalf("migrateDocument: %v", err)
+	}
+	if !res.changed || res.vanilla {
+		t.Fatalf("expected modded recovery, got changed=%v vanilla=%v", res.changed, res.vanilla)
+	}
+	var out struct {
+		Block struct {
+			Mods []earlierObject `json:"mods"`
+		} `json:"snapmap-plus"`
+		Entities []struct {
+			EntityDef struct {
+				Inherit string `json:"inherit"`
+			} `json:"entityDef"`
+		} `json:"entities"`
+	}
+	if err := json.Unmarshal(res.body, &out); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, res.body)
+	}
+	wantInherit := "mods/" + salt + "/custom_imp"
+	if len(out.Entities) != 2 || out.Entities[1].EntityDef.Inherit != wantInherit {
+		t.Fatalf("expected bare entity inherit rewritten to %q, got %+v", wantInherit, out.Entities)
+	}
+	units, err := rowUnits(out.Block.Mods[0])
+	if err != nil || units["entities/custom_imp"] == "" {
+		t.Fatalf("expected entities/custom_imp unit in row, got %s (%v)", pinJSON(out.Block.Mods[0]), err)
+	}
+}
+
+func TestRejectedFallbackLeavesZeroStagedUnits(t *testing.T) {
+	data := t.TempDir()
+	doom := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
+	).doom
+	// Build 2 (tried first by fallbackCandidatesForRow because build 2 > build 1) has a non-empty
+	// support unit (overrides stock_crate) and an unrelated entity, so p.slice succeeds and writes
+	// units/blobs, then resolveRowRecoverable rejects it for 0 matching roots.
+	_ = makePreSaltBundle(t, filepath.Join(data, "mods", "doors-v2"), "doors", "2.0.0", 2, map[string]string{
+		"mods/doors/other_door":      `entityDef mods/doors/other_door { inherit = "snapmaps/props/stock_crate"; }`,
+		"snapmaps/props/stock_crate": `entityDef snapmaps/props/stock_crate { edit = { displayName = "v2 override"; } }`,
+	})
+	// Build 1 has the entity the map actually needs.
+	_ = makePreSaltBundle(t, filepath.Join(data, "mods", ".builds", "doors@1"), "doors", "1.0.0", 1, map[string]string{
+		"mods/doors/door_a": `entityDef mods/doors/door_a { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+
+	row := earlierObject{
+		"id":      pinJSON("doors"),
+		"version": pinJSON("0.9.0"),
+		"build":   pinJSON(1),
+		"bundle":  pinJSON(strings.Repeat("c", 64)),
+		"names":   pinJSON([]string{"mods/doors/door_a"}),
+	}
+	raw := makeRecoveryMap(t, []earlierObject{row}, nil, []map[string]any{
+		recoverySnapEntity(1, "mods/doors/door_a"),
+	}, nil)
+
+	p := tinyResolver(t, data, nil)
+	p.doom = doom
+	res, err := p.migrateDocument(raw, nil, "Maps")
+	if err != nil || res.vanilla {
+		t.Fatalf("migrateDocument failed: vanilla=%v err=%v", res.vanilla, err)
+	}
+
+	var out struct {
+		Block struct {
+			Mods []earlierObject `json:"mods"`
+		} `json:"snapmap-plus"`
+	}
+	if err := json.Unmarshal(res.body, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	wantFiles, err := p.unitFiles(out.Block.Mods)
+	if err != nil || len(wantFiles) == 0 {
+		t.Fatalf("unitFiles: %v (len=%d)", err, len(wantFiles))
+	}
+	if len(p.content) != len(wantFiles) {
+		t.Fatalf("rejected fallback leaked entries into p.content: got %d (%v), want %d (%v)", len(p.content), p.content, len(wantFiles), wantFiles)
+	}
+	for name := range p.content {
+		if wantFiles[name] == "" {
+			t.Errorf("unexpected leaked entry in p.content: %s", name)
+		}
+	}
+	// Verify cache/content on disk contains only the accepted build's unit and blob files.
+	diskCount := 0
+	cacheRoot := filepath.Join(data, "cache", "content")
+	err = filepath.WalkDir(cacheRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		diskCount++
+		rel, _ := filepath.Rel(cacheRoot, path)
+		slash := filepath.ToSlash(rel)
+		key := slash
+		if rest, ok := strings.CutPrefix(slash, "files/"); ok {
+			if _, hash, ok := strings.Cut(rest, "/"); ok {
+				key = "files/" + hash
+			}
+		}
+		if wantFiles[key] == "" {
+			t.Errorf("rejected fallback leaked file on disk: %s (key=%s)", path, key)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk cache/content: %v", err)
+	}
+	if diskCount != len(wantFiles) {
+		t.Fatalf("cache/content file count = %d, want %d", diskCount, len(wantFiles))
+	}
+}
+
+func TestRewriteArchiveIsolationAndPartialRecovery(t *testing.T) {
+	useEarlierUnitTool(t)
+	data := t.TempDir()
+	doom := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
+	).doom
+
+	// Stage two bundles on disk to obtain their exact canonical hashes, then pack them into a ZIP.
+	stageDir := t.TempDir()
+	keepDir := filepath.Join(stageDir, "keep")
+	keepHash := makePreSaltBundle(t, keepDir, "keep.mod", "1.0.0", 1, map[string]string{
+		"mods/keep.mod/crate": `entityDef mods/keep.mod/crate { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+	brokenDir := filepath.Join(stageDir, "broken")
+	brokenHash := makePreSaltBundle(t, brokenDir, "broken.mod", "1.0.0", 1, map[string]string{
+		"mods/broken.mod/ghost": `entityDef mods/broken.mod/ghost { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+
+	rows := []earlierObject{
+		{"id": pinJSON("keep.mod"), "version": pinJSON("1.0.0"), "build": pinJSON(1), "bundle": pinJSON(keepHash), "names": pinJSON([]string{"mods/keep.mod/crate"})},
+		{"id": pinJSON("broken.mod"), "version": pinJSON("1.0.0"), "build": pinJSON(1), "bundle": pinJSON(brokenHash), "names": pinJSON([]string{"mods/broken.mod/ghost"})},
+	}
+	mapBody := makeRecoveryMap(t, rows, nil, []map[string]any{
+		recoverySnapEntity(0, "snapmaps/props/stock_crate"),
+		recoverySnapEntity(1, "mods/keep.mod/crate"),
+		recoverySnapEntity(2, "mods/broken.mod/ghost"),
+	}, nil)
+
+	exportIndex := pinJSON(map[string]any{
+		"format": 1,
+		"bundles": []map[string]any{
+			{"folder": "mods/keep.mod@1.0.0+1", "bundle": keepHash, "id": "keep.mod", "version": "1.0.0", "build": 1},
+			{"folder": "mods/broken.mod@1.0.0+1", "bundle": brokenHash, "id": "broken.mod", "version": "1.0.0", "build": 1},
+		},
+	})
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	addEntry := func(name string, body []byte) {
+		t.Helper()
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addEntry("Room.json", mapBody)
+	addEntry("export.json", exportIndex)
+	addEntry("mods/keep.mod@1.0.0+1/bundle.canonical.json", []byte(readF(t, filepath.Join(keepDir, "bundle.canonical.json"))))
+	addEntry("mods/keep.mod@1.0.0+1/assets/generated/decls/entitydef/mods/keep.mod/crate.decl",
+		[]byte(readF(t, filepath.Join(keepDir, "assets", "generated", "decls", "entitydef", "mods", "keep.mod", "crate.decl"))))
+	// Carry broken.mod's canonical manifest with a corrupted asset blob so it fails verification.
+	addEntry("mods/broken.mod@1.0.0+1/bundle.canonical.json", []byte(readF(t, filepath.Join(brokenDir, "bundle.canonical.json"))))
+	addEntry("mods/broken.mod@1.0.0+1/assets/generated/decls/entitydef/mods/broken.mod/ghost.decl", []byte("corrupted bytes"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "partial.zip")
+	writeF(t, zipPath, zipBuf.String())
+
+	parentOut := filepath.Join(t.TempDir(), "parent-output")
+	parent := tinyResolver(t, data, nil)
+	parent.doom = doom
+	parent.output = parentOut
+
+	var rewritten bytes.Buffer
+	res, err := parent.rewriteArchive(zipPath, "Maps", &rewritten)
+	if err != nil {
+		t.Fatalf("rewriteArchive on partially recoverable export: %v", err)
+	}
+	if !res.changed || res.vanilla {
+		t.Fatalf("expected partial modded archive, got changed=%v vanilla=%v", res.changed, res.vanilla)
+	}
+	if exists(parentOut) {
+		t.Fatalf("rewriteArchive leaked files into parent.output: %s", parentOut)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(rewritten.Bytes()), int64(rewritten.Len()))
+	if err != nil {
+		t.Fatalf("open rewritten zip: %v", err)
+	}
+	hasUnit, hasFile, hasRoom := false, false, false
+	for _, f := range zr.File {
+		low := strings.ToLower(f.Name)
+		if strings.HasPrefix(low, "mods/") || low == "export.json" {
+			t.Errorf("rewritten archive kept legacy entry %s", f.Name)
+		}
+		if strings.HasPrefix(low, "units/") {
+			hasUnit = true
+		}
+		if strings.HasPrefix(low, "files/") {
+			hasFile = true
+		}
+		if f.Name == "Room.json" {
+			hasRoom = true
+			b, err := earlierEntry(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(b, []byte("mods/"+earlierSalt("keep.mod")+"/crate")) || bytes.Contains(b, []byte("broken.mod")) {
+				t.Fatalf("unexpected Room.json in partially recovered archive: %s", b)
+			}
+		}
+	}
+	if !hasRoom || !hasUnit || !hasFile {
+		t.Fatalf("rewritten archive missing expected entries: room=%v unit=%v file=%v", hasRoom, hasUnit, hasFile)
+	}
+
+	// Strict enforcement must remain intact when no partial recovery occurred (e.g. extra unverified file).
+	var strictBuf bytes.Buffer
+	sw := zip.NewWriter(&strictBuf)
+	strictMap := makeRecoveryMap(t, rows[:1], nil, []map[string]any{
+		recoverySnapEntity(1, "mods/keep.mod/crate"),
+	}, nil)
+	for name, body := range map[string][]byte{
+		"Room.json": strictMap,
+		"mods/keep.mod@1.0.0+1/bundle.canonical.json":                                     []byte(readF(t, filepath.Join(keepDir, "bundle.canonical.json"))),
+		"mods/keep.mod@1.0.0+1/assets/generated/decls/entitydef/mods/keep.mod/crate.decl": []byte(readF(t, filepath.Join(keepDir, "assets", "generated", "decls", "entitydef", "mods", "keep.mod", "crate.decl"))),
+		"mods/keep.mod@1.0.0+1/unverified.txt":                                            []byte("stray"),
+	} {
+		w, err := sw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	strictPath := filepath.Join(t.TempDir(), "strict.zip")
+	writeF(t, strictPath, strictBuf.String())
+	var discarded bytes.Buffer
+	if _, err := parent.rewriteArchive(strictPath, "Maps", &discarded); err == nil {
+		t.Fatal("strict archive with unverified file should still fail")
+	}
+	if exists(parentOut) {
+		t.Fatalf("failed rewriteArchive leaked files into parent.output: %s", parentOut)
+	}
+}
+
+func TestCaseInsensitiveAndHyphenFoldedNamespaceReplacement(t *testing.T) {
+	mixedSalt := earlierSalt("MyMod")
+	hyphenSalt := earlierSalt("my-mod")
+
+	// 1. earlierMapNamespaces handles mixed-case and hyphen-folded cooked paths.
+	src := []byte(`{"entities":[` +
+		`{"entityDef":{"inherit":"mods/MYMOD/crate","edit":{"renderModelInfo":{"model":"models/mods/MyMod/prop.lwo"}}}},` +
+		`{"entityDef":{"inherit":"mods/my_mod/door","edit":{"renderModelInfo":{"model":"models/mods/MY_MOD/door.bmodel"}}}}` +
+		`],"instances":[{"moduleName":"maps/modules/mods/my_mod/room"}],"note":"myothermods/my_mod/leave"}`)
+	got := earlierMapNamespaces(src, map[string]string{
+		"MyMod":  mixedSalt,
+		"my-mod": hyphenSalt,
+	})
+	for _, want := range []string{
+		`"mods/` + mixedSalt + `/crate"`,
+		`"mods/` + mixedSalt + `/models/prop.lwo"`,
+		`"mods/` + hyphenSalt + `/door"`,
+		`"mods/` + hyphenSalt + `/models/door.bmodel"`,
+		`"maps/modules/mods/` + hyphenSalt + `/room"`,
+		`"myothermods/my_mod/leave"`,
+	} {
+		if !bytes.Contains(got, []byte(want)) {
+			t.Errorf("expected %s in rewritten JSON, got:\n%s", want, got)
+		}
+	}
+
+	// 2. End-to-end pin resolution with mixed-case "MyMod" and hyphen-folded "mods/my_mod/...".
+	data := t.TempDir()
+	doom := vanillaTestPins(t,
+		testResource{"entityDef", "snapmaps/props/stock_crate", "s1", 1, 1, 1, 0},
+	).doom
+	mixedHash := makePreSaltBundle(t, filepath.Join(data, "mods", ".builds", "MyMod@1"), "MyMod", "1.0.0", 1, map[string]string{
+		"mods/mymod/crate": `entityDef mods/mymod/crate { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+	hyphenHash := makePreSaltBundle(t, filepath.Join(data, "mods", ".builds", "my-mod@1"), "my-mod", "1.0.0", 1, map[string]string{
+		"mods/my_mod/door": `entityDef mods/my_mod/door { inherit = "snapmaps/props/stock_crate"; }`,
+	})
+	p := tinyResolver(t, data, nil)
+	p.doom = doom
+
+	r1, err := p.row(earlierObject{
+		"id": pinJSON("MyMod"), "version": pinJSON("1.0.0"), "build": pinJSON(1),
+		"bundle": pinJSON(mixedHash), "names": pinJSON([]string{"mods/MYMOD/crate"}),
+	})
+	if err != nil {
+		t.Fatalf("resolve mixed-case MyMod row: %v", err)
+	}
+	if u, _ := rowUnits(r1); u["entities/crate"] == "" || r1["unavailable"] != nil {
+		t.Fatalf("expected entities/crate resolved for MyMod, got %s", pinJSON(r1))
+	}
+
+	r2, err := p.row(earlierObject{
+		"id": pinJSON("my-mod"), "version": pinJSON("1.0.0"), "build": pinJSON(1),
+		"bundle": pinJSON(hyphenHash), "names": pinJSON([]string{"mods/my_mod/door"}),
+	})
+	if err != nil {
+		t.Fatalf("resolve hyphen-folded my-mod row: %v", err)
+	}
+	if u, _ := rowUnits(r2); u["entities/door"] == "" || r2["unavailable"] != nil {
+		t.Fatalf("expected entities/door resolved for my-mod, got %s", pinJSON(r2))
+	}
+}
+
+func TestEarlierCarrierZipBombLimit(t *testing.T) {
+	// Build a valid ZIP whose deflate stream expands to 4096 bytes, then spoof its header
+	// UncompressedSize to 16 so unpack must stop at 17 bytes via io.LimitReader.
+	var raw bytes.Buffer
+	zw := zip.NewWriter(&raw)
+	w, err := zw.Create("payload.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("A"), 4096)
+	if _, err := w.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zb := raw.Bytes()
+	// Patch local file header uncompressed size (offset 22) and central directory uncompressed size.
+	binary.LittleEndian.PutUint32(zb[22:26], 16)
+	cd := bytes.Index(zb, []byte{'P', 'K', 1, 2})
+	if cd < 0 {
+		t.Fatal("missing central directory header")
+	}
+	binary.LittleEndian.PutUint32(zb[cd+24:cd+28], 16)
+
+	sum := sha256.Sum256(zb)
+	c := &earlierCarrier{
+		key:    "bomb",
+		digest: hex.EncodeToString(sum[:8]),
+		parts:  []string{base64.StdEncoding.EncodeToString(zb)},
+	}
+	work := t.TempDir()
+	err = c.unpack(work)
+	if err == nil {
+		t.Fatal("expected spoofed zip bomb entry to be rejected")
+	}
+	info, statErr := os.Stat(filepath.Join(work, "source", "payload.txt"))
+	if statErr == nil && info.Size() > 17 {
+		t.Fatalf("unpack wrote %d bytes before stopping; expected <= 17", info.Size())
+	}
+}
+
+func TestCopyMigrationFileReplacesReadOnlyWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows read-only replacement check")
+	}
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "target.json")
+	src := filepath.Join(dir, "staged.json")
+	writeF(t, dst, "old-content")
+	writeF(t, src, "new-content")
+	before, err := fileSHA256(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dst, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dst, 0o644) })
+	if err := copyMigrationFile(src, dst, before); err != nil {
+		t.Fatalf("copyMigrationFile on read-only destination: %v", err)
+	}
+	if got := readF(t, dst); got != "new-content" {
+		t.Fatalf("expected replaced content, got %q", got)
+	}
+}

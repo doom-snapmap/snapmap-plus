@@ -366,22 +366,77 @@ func (p *earlierPins) checkRows(rows []earlierObject) error {
 	return nil
 }
 
+type contentStage struct {
+	pins        *earlierPins
+	dir         string
+	origOutput  string
+	origContent map[string]string
+	closed      bool
+}
+
+func (p *earlierPins) beginContentStage(prefix string) (*contentStage, error) {
+	base := ""
+	if p.temp != "" {
+		base = p.temp
+	}
+	dir, err := os.MkdirTemp(base, prefix)
+	if err != nil {
+		return nil, err
+	}
+	s := &contentStage{
+		pins:        p,
+		dir:         dir,
+		origOutput:  p.output,
+		origContent: p.content,
+	}
+	p.output = dir
+	p.content = map[string]string{}
+	return s, nil
+}
+
+func (s *contentStage) discard() {
+	if s.closed {
+		return
+	}
+	s.closed = true
+	s.pins.output = s.origOutput
+	s.pins.content = s.origContent
+	_ = os.RemoveAll(s.dir)
+}
+
+func (s *contentStage) promote() error {
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	staged := s.pins.content
+	s.pins.output = s.origOutput
+	s.pins.content = s.origContent
+	defer os.RemoveAll(s.dir)
+	for name, src := range staged {
+		if err := s.pins.promoteStagedUnit(s.dir, name, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
 const modBuildRules = 24
 
-func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, error) {
+func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if b.staged == "" {
 		work, err := os.MkdirTemp(p.temp, "build-*")
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		salt, err := p.stage(b, work)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		b.staged, b.salt = work, salt
 		if b.inline && !b.assets && !b.upgraded && b.rules == modBuildRules {
@@ -397,14 +452,26 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 	}
 	translated := make([]string, len(names))
 	origByTrans := make(map[string]string, len(names))
+	var inlineRenames []earlierGlobalName
 	for i, s := range names {
-		t := strings.ReplaceAll(s, "mods/"+id+"/", "mods/"+salt+"/")
+		t := replaceEarlierNamespace(s, id, salt)
 		if f, _, ok := b.added.at(s, "entitydef"); ok {
 			t = f.engine
 		} else if b.inline && id != salt && p.placements != nil {
 			if o := p.placements.owners[salt]; o != nil {
-				if ref := o.Entities[strings.ToLower(s)]; ref != "" {
+				low := strings.ToLower(s)
+				if ref := o.Entities[low]; ref != "" {
 					t = "mods/" + salt + "/" + strings.TrimPrefix(ref, "entities/")
+					if !strings.EqualFold(s, t) && !strings.HasPrefix(low, "mods/") && !strings.Contains(low, "/mods/") {
+						inlineRenames = append(inlineRenames, earlierGlobalName{
+							kind:      "entitydef",
+							name:      low,
+							file:      ref + ".decl",
+							reference: ref,
+							engine:    t,
+							build:     b.hash,
+						})
+					}
 				}
 			}
 		}
@@ -413,16 +480,16 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 	}
 	next, err := p.slice(work, salt, display, translated, usesMap, b.built)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if b.built == "" {
 		raw, err := os.ReadFile(filepath.Join(work, "mod", ".build", "manifest.json"))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		var side earlierObject
 		if json.Unmarshal(raw, &side) != nil || !pinHash(pinString(side, "build")) {
-			return nil, nil, fmt.Errorf("unreadable generated build")
+			return nil, nil, nil, fmt.Errorf("unreadable generated build")
 		}
 		b.built = pinString(side, "build")
 	}
@@ -449,7 +516,7 @@ func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierB
 			p.observed[strings.ToLower(b.folder+"/"+rel)] = true
 		}
 	}
-	return next, origByTrans, nil
+	return next, origByTrans, inlineRenames, nil
 }
 
 func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
@@ -463,10 +530,18 @@ func (p *earlierPins) row(row earlierObject) (earlierObject, error) {
 	}
 	var last error
 	for _, b := range candidates {
-		next, _, err := p.resolveBundleRow(row, id, b, names, usesMap)
+		attempt, stageErr := p.beginContentStage("row-*")
+		if stageErr != nil {
+			return nil, stageErr
+		}
+		next, _, _, err := p.resolveBundleRow(row, id, b, names, usesMap)
 		if err != nil {
+			attempt.discard()
 			last = err
 			continue
+		}
+		if err := attempt.promote(); err != nil {
+			return nil, err
 		}
 		return next, nil
 	}
@@ -689,6 +764,10 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 	if err != nil {
 		return recoverableRowResult{}, err
 	}
+	exactAttempt, stageErr := p.beginContentStage("exact-*")
+	if stageErr != nil {
+		return recoverableRowResult{}, stageErr
+	}
 	next, err := p.row(row)
 	if err == nil {
 		salt := pinString(next, "mod")
@@ -711,13 +790,18 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 			}
 			for _, f := range b.added.files {
 				if err := added.add(f); err != nil {
+					exactAttempt.discard()
 					return recoverableRowResult{}, err
 				}
 				res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 			}
 		}
+		if err := exactAttempt.promote(); err != nil {
+			return recoverableRowResult{}, err
+		}
 		return res, nil
 	}
+	exactAttempt.discard()
 	var missing *missingEarlierPins
 	if !errors.As(err, &missing) {
 		return recoverableRowResult{}, err
@@ -731,13 +815,18 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 	}
 	requestedCount := uniqueObjectRootCount(names)
 	for _, b := range fallbacks {
+		attempt, stageErr := p.beginContentStage("fallback-*")
+		if stageErr != nil {
+			return recoverableRowResult{}, stageErr
+		}
 		saltGuess := b.id
 		if !b.inline {
 			saltGuess = earlierSalt(id)
 		}
 		adjustedNames, extraRenames := namespacedFallbackRoots(b, id, saltGuess, names)
-		candRow, origByTrans, e := p.resolveBundleRow(row, id, b, adjustedNames, usesMap)
+		candRow, origByTrans, inlineRenames, e := p.resolveBundleRow(row, id, b, adjustedNames, usesMap)
 		if e != nil {
+			attempt.discard()
 			continue
 		}
 		// Map any adjusted names back to their original pre-salt names from the map row.
@@ -773,6 +862,7 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 		}
 		resolvedObjCount := requestedCount - len(unavail)
 		if requestedCount > 0 && resolvedObjCount <= 0 && coveredCount == 0 && !usesMap {
+			attempt.discard()
 			continue
 		}
 		delete(candRow, "unavailable")
@@ -796,18 +886,23 @@ func (p *earlierPins) resolveRowRecoverable(row earlierObject, added *earlierGlo
 		}
 		for _, f := range b.added.files {
 			if err := added.add(f); err != nil {
+				attempt.discard()
 				return recoverableRowResult{}, err
 			}
 			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
 		}
-		for _, f := range extraRenames {
+		for _, f := range append(extraRenames, inlineRenames...) {
 			if trulyMissingSet[f.name] {
 				continue
 			}
 			if err := added.add(f); err != nil {
+				attempt.discard()
 				return recoverableRowResult{}, err
 			}
 			res.resolvedNames = append(res.resolvedNames, f.name, f.engine)
+		}
+		if err := attempt.promote(); err != nil {
+			return recoverableRowResult{}, err
 		}
 		return res, nil
 	}
@@ -839,7 +934,7 @@ func (p *earlierPins) pinCarried(folder, id, display string, names []string) (ea
 	}
 	roots := make([]string, len(names))
 	for i, s := range names {
-		roots[i] = strings.ReplaceAll(s, "mods/"+id+"/", "mods/"+salt+"/")
+		roots[i] = replaceEarlierNamespace(s, id, salt)
 	}
 	return p.slice(work, salt, display, roots, false, "")
 }

@@ -67,7 +67,7 @@ func (pins *earlierPins) migrateDocument(original, side []byte, stage string) (m
 }
 
 func convertEarlierPinnedJSON(original, side []byte, pins *earlierPins) ([]byte, bool, error) {
-	if pins == nil || pins.placements == nil || !under(pins.placements.plan.work, pins.output) {
+	if pins == nil || pins.placements == nil || pins.placements.plan == nil || !under(pins.placements.plan.work, pins.output) {
 		return convertPinnedDocument(original, side, pins)
 	}
 	// Stage each document separately so a failed conversion can discard its files.
@@ -124,7 +124,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 	if pins == nil {
 		return nil, false, nil
 	}
-	useStage := pins.placements != nil && under(pins.placements.plan.work, pins.output)
+	useStage := pins.placements != nil && pins.placements.plan != nil && under(pins.placements.plan.work, pins.output)
 	var stage string
 	var origOutput string
 	var origContent map[string]string
@@ -160,6 +160,7 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 	protectedNames := map[string]bool{}
 	protectedIDs := map[string]bool{}
 	resolvedAny := false
+	usedFallback := false
 
 	resolve := func(row earlierObject) (earlierObject, error) {
 		res, err := pins.resolveRowRecoverable(row, &added)
@@ -172,6 +173,9 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 			return nil, err
 		}
 		resolvedAny = true
+		if res.fallback {
+			usedFallback = true
+		}
 		if res.origID != "" {
 			low := strings.ToLower(res.origID)
 			protectedIDs[low] = true
@@ -290,6 +294,9 @@ func convertRecoverableMap(original, side []byte, pins *earlierPins) ([]byte, bo
 		if err := pins.promoteStagedUnit(stage, name, src); err != nil {
 			return nil, false, err
 		}
+	}
+	if len(unavailableRows) > 0 || usedFallback {
+		pins.partialRecovery = true
 	}
 	return next, true, nil
 }

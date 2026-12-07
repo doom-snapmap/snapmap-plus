@@ -122,7 +122,12 @@ func (parent *earlierPins) rewriteArchive(filename, stage string, dest io.Writer
 	}
 	pins := newEarlierPins(parent.data, parent.doom, &z.Reader)
 	defer pins.close()
-	pins.output, pins.libraries, pins.placements = parent.output, parent.libraries, parent.placements
+	archiveOut, err := os.MkdirTemp("", "snapmap-archive-pins-*")
+	if err != nil {
+		return migratedDocument{}, err
+	}
+	defer os.RemoveAll(archiveOut)
+	pins.output, pins.libraries, pins.placements, pins.tool = archiveOut, parent.libraries, parent.placements, parent.tool
 	result, err := pins.migrateDocument(body, metadata, stage)
 	carries := false
 	for _, f := range z.File {

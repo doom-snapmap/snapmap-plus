@@ -242,3 +242,38 @@ func TestAssetMatchesFile(t *testing.T) {
 		t.Error("wrong digest reported as matching")
 	}
 }
+
+func TestSelfUpdateToCaseInsensitiveAppDataDir(t *testing.T) {
+	_ = newUpdateRig(t, "v1.0.0-beta.1")
+	m := newMockGitHub(t)
+	relSpec := goodRelease(t, "v1.0.0-beta.2", true)
+	m.publish(relSpec)
+
+	dir := appDataDir()
+	stable := filepath.Join(dir, selfExeAsset)
+	writeF(t, stable, string(installerBytes("v1.0.0-beta.1")))
+
+	// Point executablePath at the same directory with flipped ASCII casing so a case-sensitive
+	// comparison against appDataDir() would fail while samePath succeeds.
+	parent := filepath.Dir(dir)
+	flippedDir := filepath.Join(parent, strings.ToUpper(filepath.Base(dir)))
+	if filepath.Clean(flippedDir) == filepath.Clean(dir) {
+		t.Fatalf("failed to construct case-flipped dir from %q", dir)
+	}
+	flippedExe := filepath.Join(flippedDir, selfExeAsset)
+	savedExe := executablePath
+	executablePath = func() (string, error) { return flippedExe, nil }
+	t.Cleanup(func() { executablePath = savedExe })
+
+	rel := m.json(relSpec)
+	_, updated := selfUpdateTo(&rel, "")
+	if !updated {
+		t.Fatal("expected selfUpdateTo to replace executable")
+	}
+	if got := readF(t, stable); got != string(installerBytes("v1.0.0-beta.2")) {
+		t.Fatalf("stable exe bytes not updated: %q", got)
+	}
+	if got := copyVersionOf(stable); got != "v1.0.0-beta.2" {
+		t.Fatalf("copyVersionOf(%q) = %q, want v1.0.0-beta.2", stable, got)
+	}
+}

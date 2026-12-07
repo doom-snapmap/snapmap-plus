@@ -253,7 +253,15 @@ func copyMigrationFile(src, dst string, before string) error {
 		if before == "" {
 			return publishNativeCopy(out.Name(), dst)
 		}
-		return os.Rename(out.Name(), dst)
+		err = os.Rename(out.Name(), dst)
+		if err != nil && runtime.GOOS == "windows" && errors.Is(err, fs.ErrPermission) {
+			if info, statErr := os.Lstat(dst); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
+				if os.Chmod(dst, 0o644) == nil {
+					err = os.Rename(out.Name(), dst)
+				}
+			}
+		}
+		return err
 	})
 }
 

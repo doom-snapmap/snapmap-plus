@@ -90,7 +90,7 @@ func selfUpdateTo(rel *ghRelease, token string) (string, bool) {
 	}
 	// Keep the stable %LOCALAPPDATA% copy current too, if we're running from somewhere else.
 	if dir := appDataDir(); dir != "" {
-		if filepath.Clean(filepath.Dir(exe)) == filepath.Clean(dir) {
+		if samePath(filepath.Dir(exe), dir) {
 			if installSelfCopy(exe, exe) == nil {
 				noteCopyVersion(exe, rel.TagName)
 			}

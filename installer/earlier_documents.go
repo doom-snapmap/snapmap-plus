@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,6 +17,90 @@ type earlierObject = map[string]json.RawMessage
 type earlierRowResolver func(earlierObject) (earlierObject, error)
 
 var earlierJSONString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+func isEarlierModelExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".lwo", ".ase", ".obj", ".bmodel":
+		return true
+	}
+	return false
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	changed := false
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+			changed = true
+		}
+	}
+	if !changed {
+		return s
+	}
+	return string(b)
+}
+
+func keepsBeforeModNamespace(before string) bool {
+	low := asciiLower(before)
+	switch {
+	case low == "md6" || strings.HasPrefix(low, "md6/"):
+		return true
+	case low == "swf" || strings.HasPrefix(low, "swf/"):
+		return true
+	case low == "maps/modules" || strings.HasPrefix(low, "maps/modules/"):
+		return true
+	case strings.HasPrefix(low, "cooked/") || strings.HasPrefix(low, "generated/"):
+		return true
+	}
+	return false
+}
+
+func replaceEarlierNamespace(name, id, salt string) string {
+	lowID := strings.ToLower(id)
+	if lowID == "" {
+		return name
+	}
+	prefixes := []string{"mods/" + lowID + "/"}
+	if strings.Contains(lowID, "-") {
+		prefixes = append(prefixes, "mods/"+strings.ReplaceAll(lowID, "-", "_")+"/")
+	}
+	for _, prefix := range prefixes {
+		for pos := 0; pos < len(name); {
+			hit := strings.Index(asciiLower(name[pos:]), prefix)
+			if hit < 0 {
+				break
+			}
+			start := pos + hit
+			if start > 0 && name[start-1] == '/' {
+				tokStart := start - 1
+				for tokStart > 0 && !strings.ContainsRune("=\"' \t\r\n;,", rune(name[tokStart-1])) {
+					tokStart--
+				}
+				tokEnd := start + len(prefix)
+				for tokEnd < len(name) && !strings.ContainsRune("\"' \t\r\n;,", rune(name[tokEnd])) {
+					tokEnd++
+				}
+				before := name[tokStart : start-1]
+				after := name[start+len(prefix) : tokEnd]
+				if before != "" && pinRelative(before) && !keepsBeforeModNamespace(before) && isEarlierModelExt(path.Ext(after)) {
+					repl := "mods/" + salt + "/" + before + "/" + after
+					name = name[:tokStart] + repl + name[tokEnd:]
+					pos = tokStart + len(repl)
+					continue
+				}
+			}
+			if start == 0 || strings.ContainsRune("/=\"' \t\r\n", rune(name[start-1])) {
+				repl := "mods/" + salt + "/"
+				name = name[:start] + repl + name[start+len(prefix):]
+				pos = start + len(repl)
+			} else {
+				pos = start + len(prefix)
+			}
+		}
+	}
+	return name
+}
 
 func earlierMapNamespaces(src []byte, ids map[string]string) []byte {
 	if len(ids) == 0 {
@@ -47,21 +134,8 @@ func earlierMapNamespaces(src []byte, ids map[string]string) []byte {
 			continue
 		}
 		before := name
-		for id, salt := range ids {
-			prefix := "mods/" + strings.ToLower(id) + "/"
-			for pos := 0; pos < len(name); {
-				hit := strings.Index(strings.ToLower(name[pos:]), prefix)
-				if hit < 0 {
-					break
-				}
-				start := pos + hit
-				if start == 0 || strings.ContainsRune("/=\"' \t\r\n", rune(name[start-1])) {
-					name = name[:start] + "mods/" + salt + "/" + name[start+len(prefix):]
-					pos = start + len(salt) + 6
-				} else {
-					pos = start + len(prefix)
-				}
-			}
+		for _, id := range slices.Sorted(maps.Keys(ids)) {
+			name = replaceEarlierNamespace(name, id, ids[id])
 		}
 		if name == before {
 			continue

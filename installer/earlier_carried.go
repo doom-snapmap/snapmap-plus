@@ -106,7 +106,7 @@ func (c *earlierCarrier) unpack(root string) error {
 			input.Close()
 			return err
 		}
-		written, err := io.Copy(out, input)
+		written, err := io.Copy(out, io.LimitReader(input, int64(entry.UncompressedSize64)+1))
 		closed := out.Close()
 		input.Close()
 		if err != nil {

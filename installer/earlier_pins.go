@@ -57,6 +57,7 @@ type earlierPins struct {
 	content                map[string]string
 	observed               map[string]bool
 	indexed                bool
+	partialRecovery        bool
 	scanErr                error
 }
 
@@ -65,7 +66,7 @@ func newEarlierPins(data, doom string, z *zip.Reader) *earlierPins {
 		data: data, output: data, doom: doom, archive: z,
 		entries: map[string]*zip.File{}, carried: map[string]*earlierBundle{}, candidates: map[string][]*earlierBundle{},
 		candidatesByID: map[string][]*earlierBundle{},
-		consumed: map[string]bool{}, content: map[string]string{}, observed: map[string]bool{}, blobs: map[string][]earlierBlobSource{},
+		consumed:       map[string]bool{}, content: map[string]string{}, observed: map[string]bool{}, blobs: map[string][]earlierBlobSource{},
 	}
 }
 func (p *earlierPins) close() {
@@ -410,17 +411,30 @@ func (p *earlierPins) extract(b *earlierBundle, f earlierBlob, dst string) error
 	}
 	return fmt.Errorf("%s: %w", f.Path, first)
 }
+func (p *earlierPins) inUnconsumedCarried(name string) bool {
+	for folder := range p.carried {
+		if !p.consumed[folder] && strings.HasPrefix(name, folder+"/") {
+			return true
+		}
+	}
+	return false
+}
 func (p *earlierPins) addToArchive(out *zip.Writer, existing map[string]bool) error {
 	if err := p.index(); err != nil {
 		return err
 	}
-	for folder := range p.carried {
-		if !p.consumed[folder] {
-			return fmt.Errorf("archive carries an unused mod build in %s", folder)
+	if !p.partialRecovery {
+		for folder := range p.carried {
+			if !p.consumed[folder] {
+				return fmt.Errorf("archive carries an unused mod build in %s", folder)
+			}
 		}
 	}
 	for name := range p.entries {
 		if (strings.HasPrefix(name, "mods/") || path.Base(name) == "bundle.canonical.json") && !p.observed[name] {
+			if p.partialRecovery && p.inUnconsumedCarried(name) {
+				continue
+			}
 			return fmt.Errorf("unconverted mod file in archive: %s", name)
 		}
 	}
@@ -440,7 +454,10 @@ func (p *earlierPins) addToArchive(out *zip.Writer, existing map[string]bool) er
 		}
 		for _, item := range index.Bundles {
 			b := p.carried[strings.ToLower(item.Folder)]
-			if b == nil || !p.consumed[b.folder] || b.hash != item.Bundle || b.id != item.ID || b.version != item.Version || b.build != item.Build {
+			if b == nil || b.hash != item.Bundle || b.id != item.ID || b.version != item.Version || b.build != item.Build {
+				return fmt.Errorf("export index names unresolved build %s of %s", item.Bundle, item.ID)
+			}
+			if !p.consumed[b.folder] && !p.partialRecovery {
 				return fmt.Errorf("export index names unresolved build %s of %s", item.Bundle, item.ID)
 			}
 		}

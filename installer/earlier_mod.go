@@ -323,7 +323,7 @@ func translateEarlierFiles(src, dst string, additions earlierGlobalNames, consum
 	if err != nil {
 		return "", err
 	}
-	n := earlierModNames{id: id, salt: salt, files: map[string]string{}, sounds: map[string]string{}, keys: map[string]string{}, images: map[string]string{}}
+	n := earlierModNames{id: id, salt: salt, files: map[string]string{}, sounds: map[string]string{}, keys: map[string]string{}, images: map[string]string{}, models: map[string]string{}}
 	stock := &earlierResourceRoot{doom: doom, work: filepath.Dir(dst)}
 	sourceFiles, err := earlierSourceFiles(src, descriptor, doc, stock)
 	if err != nil && !(descriptor != "package.json" && os.IsNotExist(err) && len(recovered) != 0 && !earlierPathExists(filepath.Join(src, "assets"))) {
