@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.6 -- 2026-12-07 (beta)
+
+**Fix co-op, publishing, migrated map caches, and asset edits**
+
+Fixes menu corruption after publishing or co-op, false lobby kicks, custom weapon pickups and co-op script controls, missing textures on placed world models, empty entity declarations, and false missing-mod notices on upgraded saves. Also activates new Workshop subscriptions live and speeds up mod transfers.
+
+### Improved
+- Subscribing to a Workshop mod adds its Toybox objects without reopening the editor, and publishing or joining matches reuses installed mods with faster parallel transfers.
+- Placed materials, models, and particles match their visual size for easy selection in the editor, with projected decal and solid or no-collision prop placement options.
+
+### Fixed
+- Finishing map publication or leaving a co-op lobby no longer corrupts SnapMap menus, and modded players are no longer falsely kicked when joining.
+- Published maps let players pick up custom weapons, copied mods build without missing-material errors, and co-op scripts keep each player's controls and weapon state separate.
+- Upgraded saves keep their cached mod content after startup and recover missing pieces from local backups, and mods without custom objects stop affecting unrelated maps.
+- Entity State shows the full declaration for unmodified objects, and placed Campaign or Multiplayer world models load their surface and megatexture materials instead of missing-texture colors.
+
+_Plus 2 smaller fixes and internal changes._
+
 ## v1.0.0-beta.5 -- 2026-12-06 (beta)
 
 **Open upgraded modded My Maps saves directly from My Maps**
