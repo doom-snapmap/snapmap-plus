@@ -1511,6 +1511,44 @@ static char *mb_image_variant(const char *list, const char *name, const char *su
     return variant;
 }
 
+/* A particle stage's static mesh (systemProperties.staticData "<name>.lwo"): "generated/<stem>.pmodel", where a
+ * basename (".pmodel" included) of 38 or more characters is split into 30-character components like SPIR-V stages. */
+static char *mb_pmodel_request(const char *name)
+{
+    const char *slash = strrchr(name, '/'), *base = slash ? slash + 1 : name, *dot = strrchr(base, '.');
+    const char *dollar = strchr(base, '$');
+    size_t dir_n = (size_t)(base - name), base_n = dot ? (size_t)(dot - base) : strlen(base);
+    size_t pos = 0, i;
+    char *out;
+    if (dollar && (size_t)(dollar - base) < base_n) base_n = (size_t)(dollar - base);
+    if (dir_n + base_n == 0) return NULL;
+    out = (char *)malloc(10 + dir_n + base_n + base_n / 30 + 7 + 1);
+    if (!out) return NULL;
+    memcpy(out, "generated/", 10);
+    pos = 10;
+    memcpy(out + pos, name, dir_n);
+    pos += dir_n;
+    if (base_n + 7 < 38) {
+        memcpy(out + pos, base, base_n);
+        pos += base_n;
+    } else {
+        for (i = 0; i < base_n; i++) {
+            if (i && i % 30 == 0) out[pos++] = '/';
+            out[pos++] = base[i];
+        }
+    }
+    memcpy(out + pos, ".pmodel", 8);
+    for (i = 0; out[i]; i++) {
+        char c = out[i];
+        int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '$' || c == '.' || c == '/' || c == '\\' || (c == ':' && i == 1);
+        c = keep ? c : '_';
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        out[i] = c;
+    }
+    return out;
+}
+
 static char *mb_own_name(const char *name)
 {
     char *out = mb_strdup(name);
@@ -1651,8 +1689,34 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
                                                                 : mb_binary_name("generated", "discreteanimation", name, "dmodel"));
         return k;
     }
-    if (mb_ieq_n(type, tl, "cm") && mb_starts(name, "generated/cm/") && mb_iends(name, nl, ".bcm")) {
-        mb_put_req(out, &k, max, mb_own_name(name));
+    if (mb_ieq_n(type, tl, "staticParticleModel")) {
+        if (mb_iends(name, nl, ".pmodel")) mb_put_req(out, &k, max, mb_own_name(name));
+        else if (mb_iends(name, nl, ".lwo") || mb_iends(name, nl, ".ase") || mb_iends(name, nl, ".ma") ||
+                 mb_iends(name, nl, ".obj") || mb_iends(name, nl, ".fbx"))
+            mb_put_req(out, &k, max, mb_pmodel_request(name));
+        return k;
+    }
+    if (mb_ieq_n(type, tl, "cm")) {
+        if (mb_iends(name, nl, ".bcm")) {
+            if (mb_starts(name, "generated/cm/") || mb_starts(name, "maps/"))
+                mb_put_req(out, &k, max, mb_own_name(name));
+            return k;
+        }
+        if (mb_iends(name, nl, ".bmodel")) {
+            if (mb_starts(name, "maps/")) {
+                char *req = sh_textf("%.*s.bcm", (int)(nl - 7), name);
+                if (req) mb_lower(req);
+                mb_put_req(out, &k, max, req);
+            } else if (nl > 13 && !_strnicmp(name, "cooked/model/", 13)) {
+                mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 13, "bcm"));
+            } else if (nl > 16 && !_strnicmp(name, "generated/model/", 16)) {
+                mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name + 16, "bcm"));
+            }
+            return k;
+        }
+        if (mb_iends(name, nl, ".lwo") || mb_iends(name, nl, ".ase") || mb_iends(name, nl, ".ma") ||
+            mb_iends(name, nl, ".obj") || mb_iends(name, nl, ".fbx"))
+            mb_put_req(out, &k, max, mb_binary_name("generated", "cm", name, "bcm"));
         return k;
     }
     if (mb_ieq_n(type, tl, "swf")) {
@@ -1853,31 +1917,39 @@ static const mb_ref_field MB_REF_FIELDS[] = {
 #include "mod_asset_fields.inc"
 };
 
-static const char *mb_reflected_field(const char *owner, const char *field, size_t len, int list)
+static int mb_ref_field_cmp(const char *owner, const char *field, size_t len, int list, const mb_ref_field *row)
 {
-    size_t lo = 0, hi = sizeof MB_REF_FIELDS / sizeof *MB_REF_FIELDS;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        const mb_ref_field *row = &MB_REF_FIELDS[mid];
-        int cmp = strcmp(owner, row->owner);
-        if (!cmp) {
-            size_t n = strlen(row->field);
-            cmp = _strnicmp(field, row->field, len < n ? len : n);
-            if (!cmp) cmp = len < n ? -1 : len > n ? 1 : list - row->list;
-        }
-        if (!cmp) return row->type;
-        if (cmp < 0) hi = mid;
-        else lo = mid + 1;
+    int cmp = strcmp(owner, row->owner);
+    if (!cmp) {
+        size_t n = strlen(row->field);
+        cmp = _strnicmp(field, row->field, len < n ? len : n);
+        if (!cmp) cmp = len < n ? -1 : len > n ? 1 : list - row->list;
     }
-    return NULL;
+    return cmp;
 }
 
-static const char *mb_asset_field(const mb_scan *sc, const char *key, size_t len)
+static size_t mb_reflected_span(const char *owner, const char *field, size_t len, int list, size_t *first)
 {
-    int list = len > 5 && mb_ieq_n(key, 5, "item[") && sc->depth > 0 && sc->depth <= MB_SCAN_DEPTH;
-    const char *type = list ? mb_reflected_field(sc->decl_type, sc->block[sc->depth-1], sc->block_n[sc->depth-1], 1)
-                            : mb_reflected_field(sc->decl_type, key, len, 0);
-    if (type) return type;
+    size_t total = sizeof MB_REF_FIELDS / sizeof *MB_REF_FIELDS, lo = 0, hi = total, end;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (mb_ref_field_cmp(owner, field, len, list, &MB_REF_FIELDS[mid]) <= 0) hi = mid;
+        else lo = mid + 1;
+    }
+    end = lo;
+    while (end < total && mb_ref_field_cmp(owner, field, len, list, &MB_REF_FIELDS[end]) == 0) end++;
+    if (first) *first = lo;
+    return end - lo;
+}
+
+static const char *mb_reflected_field(const char *owner, const char *field, size_t len, int list)
+{
+    size_t at = 0;
+    return mb_reflected_span(owner, field, len, list, &at) ? MB_REF_FIELDS[at].type : NULL;
+}
+
+static const char *mb_contextual_field(const mb_scan *sc, const char *key, size_t len)
+{
     if (sc->is_md6 && mb_ieq_n(key, len, "sound")) return "sound";
     if (sc->is_md6 && mb_ieq_n(key, len, "rumble")) return "rumble";
     if (sc->is_entitydef) {
@@ -1907,6 +1979,60 @@ static const char *mb_asset_field(const mb_scan *sc, const char *key, size_t len
             return "projectileImpactEffect";
     }
     return NULL;
+}
+
+static int mb_geometry_or_movie_ext(const char *v, size_t vn)
+{
+    static const char *const exts[] = {
+        ".md6", ".lwo", ".ase", ".ma", ".obj", ".fbx", ".bmodel", ".bcm",
+        ".md6mesh", ".md6skl", ".md6anim", ".dmodel", ".pmodel", ".swf", ".bswf", ".bimage", ".bnk", NULL
+    };
+    int i;
+    for (i = 0; exts[i]; i++) if (mb_iends(v, vn, exts[i])) return 1;
+    return 0;
+}
+
+static void mb_emit_typed_optional(const mb_scan *sc, const char *type, int ambiguous, const char *v, size_t vn)
+{
+    char probed[SH_MB_TYPE_CAP + 2];
+    const char *pass = type;
+    if (!strcmp(type, "anyModel")) {
+        if (mb_iends(v, vn, ".break")) { sc->optional(sc->ctx, "breakable", v, vn - 6); return; }
+        if (mb_iends(v, vn, ".md6")) type = "md6Def";
+        else if (mb_iends(v, vn, ".lwo") || mb_iends(v, vn, ".ase") || mb_iends(v, vn, ".ma") ||
+                 mb_iends(v, vn, ".obj") || mb_iends(v, vn, ".fbx") || mb_iends(v, vn, ".bmodel"))
+            type = "model";
+        else return;
+        pass = type;
+    } else if (strcmp(type, "md6Def") != 0 && strcmp(type, "model") != 0 && strcmp(type, "cm") != 0 &&
+               strcmp(type, "discreteAnimation") != 0 && strcmp(type, "staticParticleModel") != 0 &&
+               strcmp(type, "swf") != 0 && strcmp(type, "image") != 0 && mb_geometry_or_movie_ext(v, vn)) {
+        return;
+    }
+    if (ambiguous) {
+        _snprintf_s(probed, sizeof probed, _TRUNCATE, "?%s", type);
+        pass = probed;
+    }
+    sc->optional(sc->ctx, pass, v, vn);
+    if (!strcmp(type, "sound") && !mb_sdk_or_mod(v, vn))
+        sc->fn(sc->ctx, MB_SOUND_EVENT, v, vn);
+}
+
+static void mb_emit_asset_field(const mb_scan *sc, const char *key, size_t len, const char *v, size_t vn)
+{
+    int list = len > 5 && mb_ieq_n(key, 5, "item[") && sc->depth > 0 && sc->depth <= MB_SCAN_DEPTH;
+    size_t first = 0, i;
+    size_t count = list ? mb_reflected_span(sc->decl_type, sc->block[sc->depth-1], sc->block_n[sc->depth-1], 1, &first)
+                        : mb_reflected_span(sc->decl_type, key, len, 0, &first);
+    if (count) {
+        for (i = 0; i < count; i++)
+            mb_emit_typed_optional(sc, MB_REF_FIELDS[first + i].type, count > 1, v, vn);
+        return;
+    }
+    {
+        const char *ctx_type = mb_contextual_field(sc, key, len);
+        if (ctx_type) mb_emit_typed_optional(sc, ctx_type, 0, v, vn);
+    }
 }
 
 /* The native breakable grammar accepts unquoted paths, including Windows separators. */
@@ -2002,10 +2128,7 @@ static void mb_scan_value(mb_scan *sc, const mb_tok *key, const mb_tok *val)
             if (mb_ieq_n(k, kn, "clipModelName")) sc->clip_name = *val;
         }
     }
-    if (sc->optional) {
-        const char *type = mb_asset_field(sc, k, kn);
-        if (type) sc->optional(sc->ctx, type, v, vn);
-    }
+    if (sc->optional) mb_emit_asset_field(sc, k, kn, v, vn);
     if (sc->optional && sc->is_fx && parent && mb_ieq_n(parent, parent_n, "modelParms") &&
         mb_ieq_n(k, kn, "modelName") && !mb_iends(v, vn, ".md6")) {
         sc->optional(sc->ctx, "model", v, vn);
@@ -2161,13 +2284,8 @@ void mb_scan_refs(const char *decl_type, const unsigned char *text, size_t len, 
         if (!sc.clip_type.p || mb_ieq_n(sc.clip_type.p, sc.clip_type.n, "CLIPMODEL_RENDERMODEL"))
             model = sc.render_model;
         else if (mb_ieq_n(sc.clip_type.p, sc.clip_type.n, "CLIPMODEL_CUSTOM")) model = sc.clip_name;
-        if (model.n && !mb_iends(model.p, model.n, ".md6")) {
-            char *name = sh_textn(model.p, model.n);
-            char *request = name ? mb_binary_name("generated", "cm", name, "bcm") : NULL;
-            if (request) sc.optional(sc.ctx, "cm", request, strlen(request));
-            free(request);
-            free(name);
-        }
+        if (model.n && !mb_iends(model.p, model.n, ".md6"))
+            sc.optional(sc.ctx, "cm", model.p, model.n);
     }
 }
 

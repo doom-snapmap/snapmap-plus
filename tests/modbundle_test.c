@@ -2804,6 +2804,202 @@ static void test_world_bmodel_and_map_mega_materials(const char *tmp)
     free(perm_fspv_req);
 }
 
+static int rc_bank_need(const char *decl_name, char *bank, size_t cap)
+{
+    if (!strcmp(decl_name, "play_arcademine_idle")) {
+        strcpy_s(bank, cap, "amb_arcade_sp");
+        return 1;
+    }
+    if (!strcmp(decl_name, "play_arcademine_arm")) {
+        strcpy_s(bank, cap, "props_arcade_sp");
+        return 1;
+    }
+    return 0;
+}
+
+/* Exercises the full reflection-driven closure rules:
+ *   1. idProp2 polymorphic damageComponentDecl (propBreakable -> explodeDamage, smokeParticle -> .pmodel with
+ *      38+ char 30-byte leaf split), physicsAttributes (propAttribs), useableComponentDecl (propArcadeMode),
+ *      thinkComponentDecl (propCoopRotateBob), and attachments.item[0].renderModel (anyModel);
+ *   2. Reflected idSoundShader* fields (sound_loop, activationSound) recording MB_SOUND_EVENT so skipped
+ *      campaign Wwise .bnk banks load automatically;
+ *   3. Direct Asset-Browser static .lwo and maps/.../*.bmodel placement bringing sibling .bcm clip models,
+ *      inline Entity State component probes, and multi-type field spans (projectileDef -> projectile). */
+static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
+{
+    static const sh_mb_stock_ops rc_ops = { NULL, wm_match, wm_identify, wm_verify, wm_read, wm_container, wm_list };
+    static const sh_mb_resolver rc_resolver = { NULL, NULL, wm_stock_exists, NULL };
+    static const char mine_def[] =
+        "{\n"
+        "\tclass = \"idProp2\";\n"
+        "\tedit = {\n"
+        "\t\trenderModelInfo = { model = \"models/props/arcademine.lwo\"; }\n"
+        "\t\tphysicsAttributes = \"barrels_arcade\";\n"
+        "\t\tdamageComponentDecl = \"barrel/arcade_score_bonus\";\n"
+        "\t\tsound_loop = \"play_arcademine_idle\";\n"
+        "\t\tattachments = {\n"
+        "\t\t\tnum = 1;\n"
+        "\t\t\titem[0] = { renderModel = \"models/props/arcademine_cap.lwo\"; }\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+    static const char mine_breakable[] =
+        "{\n"
+        "\tedit = {\n"
+        "\t\texplodeDamage = \"damage/barrel/arcade_score_barrel\";\n"
+        "\t\tsmokeParticle = \"particles/arcade_smoke\";\n"
+        "\t\tactivationSound = \"play_arcademine_arm\";\n"
+        "\t}\n"
+        "}\n";
+    static const char mine_attribs[] = "{\n\tedit = { sound_bounce = \"play_arcademine_idle\"; }\n}\n";
+    static const char mine_damage[] = "{\n\tedit = { maxDamage = 200; }\n}\n";
+    static const char mine_particle[] =
+        "{\n"
+        "\tedit = {\n"
+        "\t\tstages = {\n"
+        "\t\t\titem[0] = {\n"
+        "\t\t\t\tsystemProperties = {\n"
+        "\t\t\t\t\tstaticData = \"models/effects/particles/orbital_portal_door_rectang_horizont_1_02_max.lwo\";\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n";
+    static const char pickup_def[] =
+        "{\n"
+        "\tclass = \"idProp2\";\n"
+        "\tedit = {\n"
+        "\t\tuseableComponentDecl = \"arcade_score_bonus\";\n"
+        "\t\tthinkComponentDecl = \"pickup_rotate_bob\";\n"
+        "\t}\n"
+        "}\n";
+    static const char arcade_use[] =
+        "{\n\tedit = { arcadeModeScoreBonusHazard = \"envhazard/barrels/arcade_score_bonus\"; }\n}\n";
+    static const char rotate_think[] = "{\n\tedit = {}\n}\n";
+    static const unsigned char stub_bin[] = "STUB-BINARY-PAYLOAD";
+    sh_mb_stock_ptr *ptrs = NULL;
+    size_t pcount = 0;
+    char *why = NULL;
+    char folder[MAX_PATH];
+    sh_mb_bundle b;
+
+    g_wm_count = 0;
+    wm_add_entry("generated/decls/entitydef/envhazard/barrels/arcade_score_bonus.decl",
+                 mine_def, sizeof mine_def - 1, "gameresources");
+    wm_add_entry("generated/decls/propbreakable/barrel/arcade_score_bonus.decl",
+                 mine_breakable, sizeof mine_breakable - 1, "gameresources");
+    wm_add_entry("generated/decls/propattribs/barrels_arcade.decl",
+                 mine_attribs, sizeof mine_attribs - 1, "gameresources");
+    wm_add_entry("generated/decls/damage/damage/barrel/arcade_score_barrel.decl",
+                 mine_damage, sizeof mine_damage - 1, "gameresources");
+    wm_add_entry("generated/decls/particle/particles/arcade_smoke.decl",
+                 mine_particle, sizeof mine_particle - 1, "gameresources");
+    wm_add_entry("generated/models/effects/particles/orbital_portal_door_rectang_ho/rizont_1_02_max.pmodel",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("cooked/model/models/props/arcademine.bmodel",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("generated/cm/models/props/arcademine.bcm",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("cooked/model/models/props/arcademine_cap.bmodel",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("generated/cm/models/props/arcademine_cap.bcm",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("generated/decls/entitydef/prop/pickup/arcade_score_bonus.decl",
+                 pickup_def, sizeof pickup_def - 1, "gameresources");
+    wm_add_entry("generated/decls/proparcademode/arcade_score_bonus.decl",
+                 arcade_use, sizeof arcade_use - 1, "gameresources");
+    wm_add_entry("generated/decls/propcooprotatebob/pickup_rotate_bob.decl",
+                 rotate_think, sizeof rotate_think - 1, "gameresources");
+    wm_add_entry("maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bmodel",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+    wm_add_entry("maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bcm",
+                 stub_bin, sizeof stub_bin - 1, "gameresources");
+
+    sh_mb_set_stock_ops(&rc_ops);
+
+    /* 1) Stock closure on prop/pickup/arcade_score_bonus pulls propArcadeMode, propCoopRotateBob, and the
+     *    linked envhazard/barrels/arcade_score_bonus chain (propBreakable, propAttribs, damage, particle,
+     *    30-char split .pmodel, attachment model, and .bcm collision meshes). */
+    CHECK(sh_mb_stock_closure("prop/pickup/arcade_score_bonus", &ptrs, &pcount, &why));
+    if (why) fprintf(stderr, "  arcade_score_bonus closure failed: %s\n", why);
+    CHECK(pcount == 13);
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/entitydef/prop/pickup/arcade_score_bonus.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/proparcademode/arcade_score_bonus.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/propcooprotatebob/pickup_rotate_bob.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/entitydef/envhazard/barrels/arcade_score_bonus.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/propbreakable/barrel/arcade_score_bonus.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/propattribs/barrels_arcade.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/damage/damage/barrel/arcade_score_barrel.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/particle/particles/arcade_smoke.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount,
+          "generated/models/effects/particles/orbital_portal_door_rectang_ho/rizont_1_02_max.pmodel"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "cooked/model/models/props/arcademine.bmodel"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/cm/models/props/arcademine.bcm"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "cooked/model/models/props/arcademine_cap.bmodel"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/cm/models/props/arcademine_cap.bcm"));
+    sh_mb_stock_ptrs_free(ptrs, pcount);
+    free(why);
+    why = NULL;
+
+    /* 2) Direct Asset-Browser static .lwo and maps/.../*.bmodel brush-model placement pull sibling .bcm files,
+     *    and inline Entity State component names resolve via mb_stock_probe_types. */
+    CHECK(sh_mb_stock_closure("models/props/arcademine.lwo", &ptrs, &pcount, &why));
+    CHECK(pcount == 2 &&
+          stock_ptrs_have(ptrs, pcount, "cooked/model/models/props/arcademine.bmodel") &&
+          stock_ptrs_have(ptrs, pcount, "generated/cm/models/props/arcademine.bcm"));
+    sh_mb_stock_ptrs_free(ptrs, pcount);
+    free(why);
+    why = NULL;
+
+    CHECK(sh_mb_stock_closure("maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bmodel", &ptrs, &pcount, &why));
+    CHECK(pcount == 2 &&
+          stock_ptrs_have(ptrs, pcount, "maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bmodel") &&
+          stock_ptrs_have(ptrs, pcount, "maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bcm"));
+    sh_mb_stock_ptrs_free(ptrs, pcount);
+    free(why);
+    why = NULL;
+
+    CHECK(sh_mb_stock_closure("barrel/arcade_score_bonus", &ptrs, &pcount, &why));
+    CHECK(pcount == 4 &&
+          stock_ptrs_have(ptrs, pcount, "generated/decls/propbreakable/barrel/arcade_score_bonus.decl") &&
+          stock_ptrs_have(ptrs, pcount, "generated/decls/damage/damage/barrel/arcade_score_barrel.decl") &&
+          stock_ptrs_have(ptrs, pcount, "generated/decls/particle/particles/arcade_smoke.decl"));
+    sh_mb_stock_ptrs_free(ptrs, pcount);
+    free(why);
+    why = NULL;
+
+    /* 3) Mod build inheriting envhazard/barrels/arcade_score_bonus + multi-type projectileDef -> projectile +
+     *    custom maps/.../*.bcm clipModelInfo: pulls campaign closure and auto-registers skipped Wwise banks
+     *    from sound_loop and activationSound. */
+    sh_mb_set_bank_need(rc_bank_need);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\rc_closure_mod", tmp);
+    mt_write(folder, "mod.json", "{\"name\": \"Reflected Closure Mod\"}");
+    mt_write(folder, "decls\\projectile\\bolt.decl", "{\n\tedit = {}\n}\n");
+    mt_write(folder, "entities\\custom_mine.decl",
+             "{\n"
+             "\tinherit = \"envhazard/barrels/arcade_score_bonus\";\n"
+             "\tedit = {\n"
+             "\t\tprojectileDef = \"mods/rcclos01/bolt\";\n"
+             "\t\tclipModelInfo = {\n"
+             "\t\t\ttype = \"CLIPMODEL_CUSTOM\";\n"
+             "\t\t\tclipModelName = \"maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bcm\";\n"
+             "\t\t}\n"
+             "\t}\n"
+             "}\n");
+    CHECK(sh_mb_build(folder, "rcclos01", &rc_resolver, &b));
+    if (b.errors) fprintf(stderr, "  rc_closure_mod refused: %s\n", sh_mb_first_cause(&b));
+    CHECK(b.errors == 0 && b.needs.unresolved == 0);
+    CHECK(find_file(&b, "generated/decls/propbreakable/barrel/arcade_score_bonus.decl") != NULL);
+    CHECK(find_file(&b, "generated/decls/propattribs/barrels_arcade.decl") != NULL);
+    CHECK(find_file(&b, "maps/game/mp/mp_basin/mp_basin/func_dynamic_1201.bcm") != NULL);
+    CHECK(b.registries && strstr(b.registries, "\"banks\":[\"amb_arcade_sp\",\"props_arcade_sp\"]") != NULL);
+    sh_mb_free(&b);
+
+    sh_mb_set_bank_need(NULL);
+    sh_mb_set_stock_ops(NULL);
+    g_wm_count = 0;
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -2835,6 +3031,7 @@ int main(int argc, char **argv)
     test_file_cache(full, tmp);
     test_respelled_models_and_hs_recovery(tmp);
     test_world_bmodel_and_map_mega_materials(tmp);
+    test_reflected_campaign_closure_and_sound_banks(tmp);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modbundle_test: %d failure(s)\n", failures); return 1; }
     printf("modbundle_test: hashes, canonical form, logical names, needs, %d refusal/acceptance cases, built, failed blocks, "

@@ -443,9 +443,10 @@ files to SnapMap and turns off the two settings that keep SnapMap from loading t
 
 The build's campaign closure decides it, the same walk that finds what a mod borrows from DOOM's files: a name is stock
 content when it reaches at least one file that only the campaign's archive holds, as any kind a map's entity can name
-(an entity, a material, a model, an animation, a particle, an effect, a sound, an image or a movie), together with
-every such file those files need in turn. A name SnapMap's own archive holds is not stock content, and neither is a
-name under `mods/`.
+(an entity, a material, a model and its collision mesh, an animation, a particle and its static mesh, an effect, a sound,
+an image, a movie, or a gameplay or prop component declaration), together with every such file and skipped campaign Wwise
+sound bank those files need in turn. A name SnapMap's own archive holds is not stock content, and neither is a name
+under `mods/`.
 
 - **Save.** The map's Snapmap+ entry says `"uses":["stock-content"]`. A save names no unit for it.
 - **Publish.** Each stock name gets one unit: no file, each DOOM file it reaches as a pointer by path and SHA-256 at its

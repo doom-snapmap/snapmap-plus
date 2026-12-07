@@ -526,7 +526,11 @@ void mb_need_cb(void *ctx, const char *type, const char *name, size_t n)
     mb_need_ctx *c = (mb_need_ctx *)ctx;
     if (type == MB_SOUND_EVENT) {
         sh_mb_file *f = c->file;
-        char **g = (char **)realloc(f->events, (f->event_count + 1) * sizeof *g);
+        size_t i;
+        char **g;
+        for (i = 0; i < f->event_count; i++)
+            if (strlen(f->events[i]) == n && _strnicmp(f->events[i], name, n) == 0) return;
+        g = (char **)realloc(f->events, (f->event_count + 1) * sizeof *g);
         if (!g || !(g[f->event_count] = mb_strndup(name, n))) { if (g) f->events = g; c->oom = 1; return; }
         f->events = g;
         f->event_count++;

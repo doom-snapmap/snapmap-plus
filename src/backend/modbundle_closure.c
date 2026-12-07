@@ -1634,25 +1634,35 @@ static void mb_optional_provider(mb_need_ctx *c, const char *type, const char *v
     sh_mb_requests_free(req, count);
 }
 
+typedef struct mb_poly_decl {
+    const char *family, *target;
+} mb_poly_decl;
+
+static const mb_poly_decl MB_POLY_DECLS[] = {
+#include "mod_poly_decls.inc"
+};
+
 void mb_optional_need(void *context, const char *type, const char *value, size_t len)
 {
     mb_need_ctx *c = (mb_need_ctx *)context;
     char *name = sh_textn(value, len);
-    size_t i;
+    int ambiguous = type[0] == '?';
+    size_t lo = 0, hi = sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS, i;
     if (!name) { c->oom = 1; return; }
-    if (!strcmp(type, "propUseComponent") || !strcmp(type, "propThinkComponent")) {
-        static const char *const use[] = {"propHealth", "propItem", "propUniversalAmmo", "propUseFreezeTag", "propUseSoulDrop"};
-        static const char *const think[] = {"propMoveable", "propThinkFreezeTag", "propThinkSoulDrop"};
-        int is_use = !strcmp(type, "propUseComponent");
-        const char *const *types = is_use ? use : think;
-        size_t count = is_use ? sizeof use / sizeof *use : sizeof think / sizeof *think;
-        for (i = 0; i < count; i++) mb_optional_provider(c, types[i], value, len, name, 0);
-    } else if (!strcmp(type, "inventory")) {
-        static const char *const inventory[] = { "weapon", "ammo", "inventory", "item" };
-        for (i = 0; i < sizeof inventory / sizeof *inventory; i++) mb_optional_provider(c, inventory[i], value, len, name, 0);
+    if (ambiguous) type++;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (strcmp(MB_POLY_DECLS[mid].family, type) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS && !strcmp(MB_POLY_DECLS[lo].family, type)) {
+        for (i = lo; i < sizeof MB_POLY_DECLS / sizeof *MB_POLY_DECLS && !strcmp(MB_POLY_DECLS[i].family, type); i++)
+            mb_optional_provider(c, MB_POLY_DECLS[i].target, value, len, name, 0);
     } else {
-        /* A breakable can still simulate without its optional effect. Follow the supplied provider when it exists. */
-        int required = !c->file || !c->file->ptype || strcmp(c->file->ptype, "breakable");
+        /* A breakable can still simulate without its optional effect, and a model can spawn without a separate
+         * cooked clip mesh. Follow the supplied provider when it exists. */
+        int required = !ambiguous && strcmp(type, "cm") != 0 &&
+                       (!c->file || !c->file->ptype || strcmp(c->file->ptype, "breakable"));
         mb_optional_provider(c, type, value, len, name, required);
     }
     free(name);
@@ -2326,6 +2336,17 @@ static void mb_closure_need(mb_closure *c, size_t file, size_t k)
                 free(atlas[0]);
             }
         }
+    } else if (strcmp(need.type, "model") == 0) {
+        /* A static or brush model placed directly without an entityDef still needs its cooked clip mesh. */
+        char *cm[SH_MB_NEED_REQUESTS];
+        int cn = sh_mb_need_requests("cm", need.name, cm, SH_MB_NEED_REQUESTS);
+        if (cn > 0) {
+            sh_mb_need cm_need;
+            cm_need.type = "cm";
+            cm_need.name = need.name;
+            (void)mb_closure_offer(c, file, &cm_need, cm, cn);
+            sh_mb_requests_free(cm, cn);
+        }
     } else if (!held && strcmp(need.type, "image") == 0) {
         /* No standalone image: a transparency or decal atlas of that name. */
         char *atlas[2];
@@ -2374,10 +2395,19 @@ static int mb_closure_walk(mb_closure *c, sh_mb_bundle *b, const sh_mb_resolver 
     return 1;
 }
 
-/* The probes of a name a map spells: every kind of DOOM file a map's entity can name (its inherit, and the values
- * the Assets tab writes: a material, a model, a sound, a particle system, an effect, a light's material). */
-static const char *const mb_stock_probe_types[] = { "entityDef", "material", "model", "md6Def", "discreteAnimation",
-                                                     "particle", "fx", "sound", "image", "swf", "env", NULL };
+/* The probes of a name a map spells: every kind of DOOM file a map's entity can name (its inherit, the values
+ * the Assets tab writes, and component or gameplay decl overrides written in Entity State). */
+static const char *const mb_stock_probe_types[] = {
+    "entityDef", "material", "model", "md6Def", "discreteAnimation", "staticParticleModel", "cm",
+    "particle", "fx", "sound", "image", "swf", "env", "animWeb", "breakable", "ribbon",
+    "damage", "projectile", "weapon", "ammo", "lootDrop", "articulatedFigure", "statusEffect",
+    "explosion", "ebolt", "flare", "table", "skins", "goreGraph", "gorewounds", "syncInteractions",
+    "propArcadeMode", "propAttribs", "propBecomeDemon", "propBecomeDemonThink", "propBillboard",
+    "propBreakable", "propCoopAmmo", "propCoopBackpack", "propCoopRotateBob", "propDamage",
+    "propHealth", "propIncomingDemon", "propItem", "propMoveable", "propStatusEffect",
+    "propThinkFreezeTag", "propThinkSoulDrop", "propUniversalAmmo", "propUseFreezeTag", "propUseSoulDrop",
+    NULL
+};
 
 void sh_mb_stock_ptrs_free(sh_mb_stock_ptr *p, size_t count)
 {
