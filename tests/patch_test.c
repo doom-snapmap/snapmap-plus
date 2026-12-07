@@ -15,6 +15,21 @@ static int failures;
 static volatile LONG g_spin_counter;
 static HANDLE g_worker;
 static int g_worker_suspended_during_write;
+static int g_in_quiesce_during_write;
+static volatile LONG g_veh_av_on_main;
+static volatile LONG g_veh_saw_quiesce;
+static DWORD g_main_tid;
+
+static LONG CALLBACK quiesce_test_veh(PEXCEPTION_POINTERS ep)
+{
+    if (GetCurrentThreadId() == g_main_tid &&
+        ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        InterlockedIncrement(&g_veh_av_on_main);
+        if (sh_patch_in_quiesce_thread())
+            InterlockedIncrement(&g_veh_saw_quiesce);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 static DWORD WINAPI busy_worker(LPVOID unused)
 {
@@ -26,6 +41,11 @@ static void observe_worker(void *target)
 {
     DWORD previous;
     (void)target;
+    g_in_quiesce_during_write = sh_patch_in_quiesce_thread();
+    __try {
+        *(volatile int *)0 = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
     previous = SuspendThread(g_worker);
     if (previous != (DWORD)-1) {
         ResumeThread(g_worker);
@@ -63,18 +83,29 @@ static void quiesced_writes(void)
     int32_t displacement;
     if (!page) { failures++; return; }
 
-    /* Another thread is suspended while the bytes are written. */
-    memcpy(page, "\xb8\x11\x00\x00\x00\xc3", 6);
-    g_worker = CreateThread(NULL, 0, busy_worker, NULL, 0, NULL);
-    Sleep(20);
-    sh_patch_test_observe_write(observe_worker);
-    CHECK(code_patch(page + 1, (const uint8_t *)"\x11\x00\x00\x00", (const uint8_t *)"\x22\x00\x00\x00",
-                     4, &handle) == B2_PATCH_OK);
-    sh_patch_test_observe_write(NULL);
-    CHECK(g_worker_suspended_during_write);
-    CHECK(code_unpatch(&handle) == B2_PATCH_OK);
-    TerminateThread(g_worker, 0);
-    CloseHandle(g_worker);
+    /* Another thread is suspended while the bytes are written, and the quiescing thread is published. */
+    g_main_tid = GetCurrentThreadId();
+    CHECK(!sh_patch_in_quiesce_thread());
+    {
+        PVOID veh = AddVectoredExceptionHandler(1, quiesce_test_veh);
+        g_veh_av_on_main = 0;
+        g_veh_saw_quiesce = 0;
+        memcpy(page, "\xb8\x11\x00\x00\x00\xc3", 6);
+        g_worker = CreateThread(NULL, 0, busy_worker, NULL, 0, NULL);
+        Sleep(20);
+        sh_patch_test_observe_write(observe_worker);
+        CHECK(code_patch(page + 1, (const uint8_t *)"\x11\x00\x00\x00", (const uint8_t *)"\x22\x00\x00\x00",
+                         4, &handle) == B2_PATCH_OK);
+        sh_patch_test_observe_write(NULL);
+        CHECK(g_worker_suspended_during_write);
+        CHECK(g_in_quiesce_during_write);
+        CHECK(g_veh_saw_quiesce > 0);
+        CHECK(!sh_patch_in_quiesce_thread());
+        CHECK(code_unpatch(&handle) == B2_PATCH_OK);
+        TerminateThread(g_worker, 0);
+        CloseHandle(g_worker);
+        if (veh) RemoveVectoredExceptionHandler(veh);
+    }
 
     /* A thread spinning inside the window blocks the write; nothing changes. */
     memcpy(page + 256, "\x90\x90\xeb\xfe\x90\x90\x90\x90", 8);
@@ -98,6 +129,37 @@ static void quiesced_writes(void)
     CHECK(!handle.live && page[512] == 0xe8);
     TerminateThread(spinner, 0);
     CloseHandle(spinner);
+
+    /* A thread whose RSP sits 16 bytes below a PAGE_NOACCESS page is inspected
+     * without faulting across the boundary, and a return address there still blocks. */
+    {
+        unsigned char *stack_pair = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        DWORD ignored_prot = 0;
+        if (!stack_pair) { failures++; }
+        else {
+            uintptr_t near_top = (uintptr_t)(stack_pair + 4096 - 16);
+            uintptr_t ret_in_win = (uintptr_t)(page + 517);
+            PVOID veh;
+            CHECK(VirtualProtect(stack_pair + 4096, 4096, PAGE_NOACCESS, &ignored_prot));
+            memcpy((void *)near_top, &ret_in_win, sizeof ret_in_win);
+            page[896] = 0x48; page[897] = 0xbc;
+            memcpy(page + 898, &near_top, sizeof near_top);
+            page[906] = 0xeb; page[907] = 0xfe;
+            FlushInstructionCache(GetCurrentProcess(), page, 4096);
+            spinner = start_at(page + 896);
+            g_veh_av_on_main = 0;
+            veh = AddVectoredExceptionHandler(1, quiesce_test_veh);
+            CHECK(code_patch(page + 512, NULL, (const uint8_t *)"\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3", 8,
+                             &handle) == B2_PATCH_FAIL_BUSY);
+            if (veh) RemoveVectoredExceptionHandler(veh);
+            CHECK(g_veh_av_on_main == 0);
+            CHECK(!sh_patch_in_quiesce_thread());
+            CHECK(!handle.live && page[512] == 0xe8);
+            TerminateThread(spinner, 0);
+            CloseHandle(spinner);
+            VirtualFree(stack_pair, 0, MEM_RELEASE);
+        }
+    }
 
     /* A thread at the window's first byte runs the new bytes: here a return that ends it. */
     memcpy(page + 768, "\xeb\xfe", 2);

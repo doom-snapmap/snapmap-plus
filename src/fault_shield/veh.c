@@ -9,6 +9,7 @@
 #include "engine_layout.h"
 #include "../backend/host_image.h"     /* the host image name for crash records */
 #include "../backend/engine_globals.h" /* locate DOOM's data globals by signing the code that computes them */
+#include "../backend/patch.h"          /* sh_patch_in_quiesce_thread */
 #include "fault_record.h"
 #include "crash_report.h"
 #include "recovery.h"
@@ -173,29 +174,33 @@ static int is_wild(void *addr)
  * match. UNW_FLAG_NHANDLER skips cleanup handlers, so frame temporaries can leak and the stack must be intact. */
 static int unwind_to_rva_range(CONTEXT *ctx, uintptr_t lo_rva, uintptr_t hi_rva, int maxframes)
 {
-    int i;
-    for (i = 0; i < maxframes; i++) {
-        if (rip_in_doom((void *)ctx->Rip)) {
-            uintptr_t r = (uintptr_t)ctx->Rip - (uintptr_t)g_doom_base;
-            if (r >= lo_rva && r < hi_rva) return 1;
-        }
-        {
-            DWORD64 imageBase = 0;
-            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry((DWORD64)ctx->Rip, &imageBase, NULL);
-            if (fn == NULL) {
-                /* frameless leaf: the return address sits at [RSP], no saved nonvolatiles. */
-                uintptr_t sp = (uintptr_t)ctx->Rsp;
-                if (sp == 0 || is_wild((void *)sp)) return 0;
-                ctx->Rip = *(uintptr_t *)sp;
-                ctx->Rsp = sp + 8;
-            } else {
-                PVOID  handlerData = NULL;
-                DWORD64 establisherFrame = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, (DWORD64)ctx->Rip, fn,
-                                 ctx, &handlerData, &establisherFrame, NULL);
+    __try {
+        int i;
+        for (i = 0; i < maxframes; i++) {
+            if (rip_in_doom((void *)ctx->Rip)) {
+                uintptr_t r = (uintptr_t)ctx->Rip - (uintptr_t)g_doom_base;
+                if (r >= lo_rva && r < hi_rva) return 1;
             }
+            {
+                DWORD64 imageBase = 0;
+                PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry((DWORD64)ctx->Rip, &imageBase, NULL);
+                if (fn == NULL) {
+                    /* frameless leaf: the return address sits at [RSP], no saved nonvolatiles. */
+                    uintptr_t sp = (uintptr_t)ctx->Rsp;
+                    if (sp == 0 || is_wild((void *)sp)) return 0;
+                    ctx->Rip = *(uintptr_t *)sp;
+                    ctx->Rsp = sp + 8;
+                } else {
+                    PVOID  handlerData = NULL;
+                    DWORD64 establisherFrame = 0;
+                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, (DWORD64)ctx->Rip, fn,
+                                     ctx, &handlerData, &establisherFrame, NULL);
+                }
+            }
+            if (ctx->Rip == 0) return 0;
         }
-        if (ctx->Rip == 0) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
     }
     return 0;
 }
@@ -271,6 +276,7 @@ static int writable_int(uintptr_t addr)
     DWORD wr = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     if (VirtualQuery((void *)addr, &mbi, sizeof mbi) == 0) return 0;
     if (mbi.State != MEM_COMMIT) return 0;
+    if (mbi.Protect & PAGE_GUARD) return 0;
     if ((mbi.Protect & wr) == 0) return 0;
     return 1;
 }
@@ -279,42 +285,46 @@ static int writable_int(uintptr_t addr)
  * bad value, R12 the source entity index) when the slot matches and is writable. Returns 1 after replacing it. */
 static int try_revert_csr_entry(const CONTEXT *ctx)
 {
-    uintptr_t rva, rbp, holder, colArr, entry_addr;
-    int64_t   loopidx;
-    int       bad_value, valid_value;
+    __try {
+        uintptr_t rva, rbp, holder, colArr, entry_addr;
+        int64_t   loopidx;
+        int       bad_value, valid_value;
 
-    if (!rip_in_doom((void *)ctx->Rip)) return 0;
-    rva = (uintptr_t)ctx->Rip - (uintptr_t)g_doom_base;
-    /* resolver range rides the sig-resolved entry; the frameless vis-leaf rides glb_resolve. Either one
-     * being unlocatable contributes an empty range rather than a guessed one. */
-    {
-        uintptr_t rlo = 0, rhi = 0;
-        int in_resolver = resolver_range(&rlo, &rhi) && rva >= rlo && rva < rhi;
-        if (!(in_resolver || in_vis_leaf(rva))) return 0;
+        if (!rip_in_doom((void *)ctx->Rip)) return 0;
+        rva = (uintptr_t)ctx->Rip - (uintptr_t)g_doom_base;
+        /* resolver range rides the sig-resolved entry; the frameless vis-leaf rides glb_resolve. Either one
+         * being unlocatable contributes an empty range rather than a guessed one. */
+        {
+            uintptr_t rlo = 0, rhi = 0;
+            int in_resolver = resolver_range(&rlo, &rhi) && rva >= rlo && rva < rhi;
+            if (!(in_resolver || in_vis_leaf(rva))) return 0;
+        }
+
+        rbp = (uintptr_t)ctx->Rbp;
+        if (rbp == 0) return 0;
+        if (is_wild((void *)(rbp - CSR_FRAME_COL_HOLDER))) return 0;
+        if (is_wild((void *)(rbp - CSR_FRAME_LOOPIDX)))    return 0;
+
+        holder = *(uintptr_t *)(rbp - CSR_FRAME_COL_HOLDER);     /* R15 = ET+0x5e0 */
+        if (holder == 0 || is_wild((void *)holder)) return 0;
+        colArr = *(uintptr_t *)holder;                           /* the column int array */
+        if (colArr == 0 || is_wild((void *)colArr)) return 0;
+
+        loopidx = *(int64_t *)(rbp - CSR_FRAME_LOOPIDX);
+        if (loopidx < 0 || loopidx > 0x7FFFFFF) return 0;        /* sane column-index bound */
+        entry_addr = colArr + (uintptr_t)loopidx * 4;
+        if (!writable_int(entry_addr)) return 0;
+
+        bad_value   = *(int *)entry_addr;
+        valid_value = (int)ctx->R12;                             /* the source entity index (in range) */
+        if (bad_value != (int)ctx->Rsi) return 0;                /* must match the faulting deref index */
+        if (bad_value == valid_value)   return 0;                /* already safe */
+
+        *(int *)entry_addr = valid_value;                        /* CLAMP -> next frame reads a valid index */
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
     }
-
-    rbp = (uintptr_t)ctx->Rbp;
-    if (rbp == 0) return 0;
-    if (is_wild((void *)(rbp - CSR_FRAME_COL_HOLDER))) return 0;
-    if (is_wild((void *)(rbp - CSR_FRAME_LOOPIDX)))    return 0;
-
-    holder = *(uintptr_t *)(rbp - CSR_FRAME_COL_HOLDER);     /* R15 = ET+0x5e0 */
-    if (holder == 0 || is_wild((void *)holder)) return 0;
-    colArr = *(uintptr_t *)holder;                           /* the column int array */
-    if (colArr == 0 || is_wild((void *)colArr)) return 0;
-
-    loopidx = *(int64_t *)(rbp - CSR_FRAME_LOOPIDX);
-    if (loopidx < 0 || loopidx > 0x7FFFFFF) return 0;        /* sane column-index bound */
-    entry_addr = colArr + (uintptr_t)loopidx * 4;
-    if (!writable_int(entry_addr)) return 0;
-
-    bad_value   = *(int *)entry_addr;
-    valid_value = (int)ctx->R12;                             /* the source entity index (in range) */
-    if (bad_value != (int)ctx->Rsi) return 0;                /* must match the faulting deref index */
-    if (bad_value == valid_value)   return 0;                /* already safe */
-
-    *(int *)entry_addr = valid_value;                        /* CLAMP -> next frame reads a valid index */
-    return 1;
 }
 
 /* Clear a dangling render-node reference only at the known frameless leaf.
@@ -470,11 +480,31 @@ static char g_offthread[320];
 
 static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva, void *fault_addr);
 
+typedef void (*shield_error6_fn)(const char *fmt, ...);
+static volatile LONG g_error6_returned = 0;
+
+/* Normal x64 frame with .pdata unwind info: gives Error(6) its own 32-byte home
+ * space so Error(6) spills never overwrite the faulting frame's stack. Takes no
+ * arguments and touches no non-volatile registers so it writes nothing into its
+ * caller's home space; the post-call interlock prevents tail-call elimination. */
+static __declspec(noinline) void shield_error6_trampoline(void)
+{
+    ((shield_error6_fn)(uintptr_t)g_eng.error6)(SHIELD_RECOVERED_TEXT);
+    InterlockedIncrement(&g_error6_returned);
+}
+
 static LONG CALLBACK shield_veh(PEXCEPTION_POINTERS ep)
 {
+    if (sh_patch_in_quiesce_thread())
+        return EXCEPTION_CONTINUE_SEARCH;
+
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
     DWORD code = er->ExceptionCode;
     void *rip  = (void *)ep->ContextRecord->Rip;
+
+    /* Never touch an exhausted stack with module_at() or shield_emit(). */
+    if (code == EXCEPTION_STACK_OVERFLOW)
+        return EXCEPTION_CONTINUE_SEARCH;
 
     /* First-chance logging is independent of recovery and guarded against bad reads. */
     if (is_crash_class(code) && InterlockedIncrement(&g_firstchance_seen) <= SHIELD_MAX_FIRSTCHANCE) {
@@ -788,10 +818,13 @@ static LONG redirect_to_error6(PEXCEPTION_POINTERS ep, DWORD code, uintptr_t rva
             *ep->ContextRecord = caller;
         }
         uintptr_t sp = ep->ContextRecord->Rsp - 8;
-        *(uintptr_t *)sp = (uintptr_t)ep->ContextRecord->Rip;
+        __try {
+            *(uintptr_t *)sp = (uintptr_t)ep->ContextRecord->Rip;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
         ep->ContextRecord->Rsp = sp;
-        ep->ContextRecord->Rcx = (uintptr_t)SHIELD_RECOVERED_TEXT;   /* Error(fmt) in rcx; no '%' */
-        ep->ContextRecord->Rip = error6;                             /* resume INTO Error(6) */
+        ep->ContextRecord->Rip = (DWORD64)(uintptr_t)&shield_error6_trampoline;
     }
     return EXCEPTION_CONTINUE_EXECUTION;
 }

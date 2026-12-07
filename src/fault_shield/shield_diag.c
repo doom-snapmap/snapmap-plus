@@ -11,6 +11,7 @@
 #include <dbghelp.h>
 #include "fault_shield.h"
 #include "../backend/host_image.h"
+#include "../backend/patch.h"
 #include "../common/profile_dir.h"
 #include "../common/wide_path.h"
 
@@ -268,6 +269,9 @@ static void log_fault_full(const char *tag, PEXCEPTION_POINTERS ep)
  * full capture if they reach this handler. Always continue exception search. */
 static LONG CALLBACK diag_veh(PEXCEPTION_POINTERS ep)
 {
+    if (sh_patch_in_quiesce_thread())
+        return EXCEPTION_CONTINUE_SEARCH;
+
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     void *rip  = (void *)ep->ContextRecord->Rip;
 

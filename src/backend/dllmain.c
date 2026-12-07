@@ -781,8 +781,12 @@ static DWORD WINAPI bootstrap_thread(LPVOID p)
 
     if (patching_ok) install_features(results, db);
     else {
+        sh_iface_engine_slots slots;
         sh_feature_off(SH_FEATURE_ALL, "the patch self-test failed, so no engine code was changed");
-        /* The window still opens, so the player can read why. */
+        /* Bind features_off before opening the window so the player can read why. */
+        memset(&slots, 0, sizeof slots);
+        slots.features_off = sh_feature_health_slot;
+        sh_iface_bind_engine_slots(&slots);
         sh_ui_bridge_install();
     }
 

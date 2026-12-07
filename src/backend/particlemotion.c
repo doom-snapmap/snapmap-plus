@@ -444,10 +444,14 @@ int sh_particlemotion_install(const sig_result *results, size_t count, const uin
     g_origin = (origin_fn)sig_pointer(own, 3, "ParticleOrigin");
     /* The context detour supplies the fx scale of a model-axes stage; without it such a stage draws at scale 1. */
     tramp = hook_prepare(sig_pointer(own, 3, "ParticleContext"), (void *)context_detour, CONTEXT_STOLEN);
-    if (tramp && hook_commit(tramp) == B2_PATCH_OK) {
+    if (tramp) {
         g_context = (context_fn)tramp;
+        if (hook_commit(tramp) != B2_PATCH_OK) {
+            if (hook_unpatch(tramp)) g_context = NULL;
+            pm_log("PARTICLES: the stage context builder could not be detoured (%s); a stage in its model's axes is "
+                   "drawn at scale 1", hook_last_failure());
+        }
     } else {
-        if (tramp) hook_unpatch(tramp);
         pm_log("PARTICLES: the stage context builder could not be detoured (%s); a stage in its model's axes is "
                "drawn at scale 1", hook_last_failure());
     }

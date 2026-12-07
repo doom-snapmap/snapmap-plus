@@ -66,6 +66,11 @@ int sh_patch_selftest(void);
 /* Human-readable name for a status (for logs). */
 const char *sh_patch_status_str(sh_patch_status s);
 
+/* 1 while the calling thread has other threads suspended inside a quiesced patch window.
+ * Vectored exception handlers check this first so a first-chance SEH fault on the quiescing
+ * thread never takes a lock (loader, heap, log) a suspended thread may hold. */
+int sh_patch_in_quiesce_thread(void);
+
 #ifdef SH_PATCH_TESTING
 /* Bit N fails the Nth protection or write operation; a failed write copies prefix bytes. */
 void sh_patch_test_faults(uint64_t protect_calls, uint64_t write_calls, size_t write_prefix);

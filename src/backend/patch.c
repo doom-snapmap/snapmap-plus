@@ -88,9 +88,16 @@ static int patch_write(uint8_t *target, const uint8_t *bytes, size_t size)
 #define QUIESCE_STACK_SLOTS  8
 
 static SRWLOCK g_quiesce_lock = SRWLOCK_INIT;
+static volatile LONG g_quiesce_tid = 0;
 static DWORD   g_thread_ids[QUIESCE_MAX_THREADS];
 static HANDLE  g_suspended[QUIESCE_MAX_THREADS];
 static int     g_suspended_count;
+
+int sh_patch_in_quiesce_thread(void)
+{
+    LONG tid = InterlockedCompareExchange(&g_quiesce_tid, 0, 0);
+    return tid != 0 && (DWORD)tid == GetCurrentThreadId();
+}
 
 static void resume_all(void)
 {
@@ -99,6 +106,7 @@ static void resume_all(void)
         CloseHandle(g_suspended[i]);
     }
     g_suspended_count = 0;
+    InterlockedExchange(&g_quiesce_tid, 0);
 }
 
 static int inside(uintptr_t value, uintptr_t start, size_t len)
@@ -106,18 +114,40 @@ static int inside(uintptr_t value, uintptr_t start, size_t len)
     return value > start && value < start + len;
 }
 
+static int region_readable(const MEMORY_BASIC_INFORMATION *mbi)
+{
+    DWORD protect;
+    if (mbi->State != MEM_COMMIT) return 0;
+    if (mbi->Protect & PAGE_GUARD) return 0;
+    protect = mbi->Protect & 0xFF;
+    return protect == PAGE_READONLY || protect == PAGE_READWRITE || protect == PAGE_WRITECOPY ||
+           protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
+}
+
 static int thread_in_window(HANDLE thread, uintptr_t start, size_t len)
 {
     CONTEXT context;
+    MEMORY_BASIC_INFORMATION mbi;
     uint64_t slots[QUIESCE_STACK_SLOTS];
+    uintptr_t rsp, region_end;
+    size_t avail, bytes, count;
     memset(&context, 0, sizeof context);
     context.ContextFlags = CONTEXT_CONTROL;
     /* GetThreadContext also waits for the suspension to take effect. */
     if (!GetThreadContext(thread, &context)) return 1;
     if (inside((uintptr_t)context.Rip, start, len)) return 1;
-    if (!sh_safe_read((const void *)(uintptr_t)context.Rsp, slots, sizeof slots))
+    rsp = (uintptr_t)context.Rsp;
+    if (VirtualQuery((const void *)rsp, &mbi, sizeof mbi) == 0 || !region_readable(&mbi))
         return 0;
-    for (int i = 0; i < QUIESCE_STACK_SLOTS; i++)
+    region_end = (uintptr_t)mbi.BaseAddress + (uintptr_t)mbi.RegionSize;
+    if (region_end <= rsp) return 0;
+    avail = (size_t)(region_end - rsp);
+    bytes = avail < sizeof slots ? avail : sizeof slots;
+    count = bytes / sizeof slots[0];
+    if (count == 0) return 0;
+    if (!sh_safe_read((const void *)rsp, slots, count * sizeof slots[0]))
+        return 0;
+    for (size_t i = 0; i < count; i++)
         if (inside((uintptr_t)slots[i], start, len)) return 1;
     return 0;
 }
@@ -150,6 +180,7 @@ static int quiesce(uintptr_t start, size_t len)
         int count = 0, busy = 0;
         if (!list_threads(&count)) return 0;
         g_suspended_count = 0;
+        InterlockedExchange(&g_quiesce_tid, (LONG)GetCurrentThreadId());
         for (int i = 0; i < count; i++) {
             HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE,
                                        g_thread_ids[i]);

@@ -916,8 +916,7 @@ int sh_timeline_tile_install(const sig_result *results, size_t count, const uint
         if (hook) {
             g_actor_admit = (unsigned char (*)(void *))hook;
             if (hook_commit(hook) != B2_PATCH_OK) {
-                (void)hook_unpatch(hook);
-                g_actor_admit = NULL;
+                if (hook_unpatch(hook)) g_actor_admit = NULL;
             }
         }
         if (!g_actor_admit) backend_log("direct actor: native palette admission check unavailable");
@@ -928,8 +927,7 @@ int sh_timeline_tile_install(const sig_result *results, size_t count, const uint
         if (hook) {
             g_picker_offers = (unsigned char (*)(void *))hook;
             if (sh_commit_detour(hook) != B2_PATCH_OK) {
-                (void)sh_uninstall_detour(hook);
-                g_picker_offers = NULL;
+                if (sh_uninstall_detour(hook)) g_picker_offers = NULL;
             }
         }
         if (!g_picker_offers) backend_log("direct actor: Add Object filtering unavailable");
@@ -946,12 +944,14 @@ int sh_timeline_tile_install(const sig_result *results, size_t count, const uint
             backend_log(target ? "TL tile: palette sort detour refused; palette sorts stay on the engine's heap"
                         : site ? "TL tile: the palette sort's prologue is not the known one; palette sorts stay on the engine's heap"
                                : "TL tile: palette sort signature refused; palette sorts stay on the engine's heap");
-        } else if (sh_commit_detour(st) != B2_PATCH_OK) {
-            (void)sh_uninstall_detour(st);
-            backend_log("TL tile: palette sort detour commit failed; palette sorts stay on the engine's heap");
         } else {
             g_sort_orig = (palette_sort_fn)st;
-            backend_log("TL tile: palette sort hook installed (every sort runs on process heap 0)");
+            if (sh_commit_detour(st) != B2_PATCH_OK) {
+                if (sh_uninstall_detour(st)) g_sort_orig = NULL;
+                backend_log("TL tile: palette sort detour commit failed; palette sorts stay on the engine's heap");
+            } else {
+                backend_log("TL tile: palette sort hook installed (every sort runs on process heap 0)");
+            }
         }
     }
     return 1;
