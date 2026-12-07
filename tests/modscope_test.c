@@ -19,6 +19,7 @@
 #include "../src/backend/modmanifest.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modlibrary.h"
+#include "../src/backend/modbundle.h"
 #include "mod_test_util.h"
 
 static int g_checks, g_failed;
@@ -335,6 +336,149 @@ static void unbound_lobby_state_holds(void)
     CHECK(!scope_has_fixture_bundle());
 }
 
+static const char *g_placed_items[4];
+static int g_placed_count;
+static int g_activate_count;
+static char g_last_activate[64];
+static int g_stock_unit_calls;
+static int g_stock_ready_calls;
+static char g_last_stock_chash[SH_MODMANIFEST_HASH_CAP];
+
+static int fake_placed_names(sh_modscope_name_fn fn, void *context)
+{
+    int i;
+    for (i = 0; i < g_placed_count; i++) fn(context, g_placed_items[i]);
+    return g_placed_count;
+}
+
+static int fake_scope_activate(const char *phase)
+{
+    g_activate_count++;
+    strncpy_s(g_last_activate, sizeof g_last_activate, phase ? phase : "", _TRUNCATE);
+    return 1;
+}
+
+static int fake_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    if (!name || _stricmp(name, "maps/game/sp/intro/intro/_combo/_world.bmodel") != 0) return 0;
+    g_stock_unit_calls++;
+    strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, "1111111111111111222222222222222233333333333333334444444444444444");
+    return 1;
+}
+
+static void fake_stock_ready(const sh_modmanifest_list *rows)
+{
+    static const char gen[] = "00000000000000000000000000000001";
+    char stage_dir[MAX_PATH * 2], served_dir[MAX_PATH * 2], rel[MAX_PATH], side_json[256];
+    char mod_path[MAX_PATH * 2], *man = NULL, *view = NULL, *why = NULL;
+    unsigned char *mod = NULL;
+    size_t mlen = 0, blen = 0;
+    sh_mb_bundle b;
+    if (!rows || !rows->count || !sh_modmanifest_row_is_stock(&rows->rows[0])) return;
+    g_stock_ready_calls++;
+    strcpy_s(g_last_stock_chash, sizeof g_last_stock_chash, rows->rows[0].build);
+    _snprintf_s(stage_dir, sizeof stage_dir, _TRUNCATE, "%s\\stock_stage", g_tmp);
+    mt_write(stage_dir, "mod.json",
+             "{\"name\":\"DOOM campaign content\","
+             "\"requirements\":{\"cvars\":{\"g_useResourceBlackList\":\"0\"}},"
+             "\"snapmap-plus\":{\"format\":2,\"salt\":\"zzstock0\"}}\n");
+    if (sh_mb_build(stage_dir, "zzstock0", NULL, &b)) {
+        (void)sh_mb_write(&b, stage_dir, &why);
+        free(why);
+    }
+    sh_mb_free(&b);
+    _snprintf_s(mod_path, sizeof mod_path, _TRUNCATE, "%s\\mod.json", stage_dir);
+    mod = sh_mb_read_file(mod_path, 1u << 20, &mlen);
+    man = sh_mb_read_manifest_file(stage_dir, &blen);
+    if (mod && man) {
+        size_t cap = mlen + blen + 128;
+        view = (char *)malloc(cap);
+        if (view) {
+            _snprintf_s(served_dir, sizeof served_dir, _TRUNCATE, "%s\\cache\\content\\served", g_tmp);
+            _snprintf_s(rel, sizeof rel, _TRUNCATE, "%s\\.keep", rows->rows[0].build);
+            mt_write(served_dir, rel, "");
+            mt_delete(served_dir, rel);
+            _snprintf_s(side_json, sizeof side_json, _TRUNCATE,
+                        "{\"virtual\":true,\"rules\":%d,\"generation\":\"%s\"}", SH_MB_RULES, gen);
+            _snprintf_s(rel, sizeof rel, _TRUNCATE, "%s.json", rows->rows[0].build);
+            mt_write(served_dir, rel, side_json);
+            _snprintf_s(view, cap, _TRUNCATE, "snapmap-plus view 1\nM %zu\n%.*s\nB %zu\n%.*s\n",
+                        mlen, (int)mlen, (const char *)mod, blen, (int)blen, man);
+            _snprintf_s(rel, sizeof rel, _TRUNCATE, "%s.v-%s", rows->rows[0].build, gen);
+            mt_write(served_dir, rel, view);
+        }
+    }
+    free(view);
+    free(man);
+    free(mod);
+    (void)sh_modserve_index_build(g_mods_root);
+}
+
+static int scope_has_hash(const char *want)
+{
+    char hashes[8][SH_MODMANIFEST_HASH_CAP];
+    int i, n = sh_modserve_scope_hashes(hashes, 8);
+    if (!want || !want[0]) return 0;
+    for (i = 0; i < n; i++)
+        if (!_stricmp(hashes[i], want)) return 1;
+    return 0;
+}
+
+static void editor_campaign_stock_placement_activates_scope(void)
+{
+    sh_modscope_engine e;
+    printf("-- live editor placement poll detects non-mods/ Campaign stock names and activates updated scope\n");
+    reset_state(1);
+    g_placed_count = 0;
+    g_activate_count = 0;
+    g_last_activate[0] = 0;
+    g_stock_unit_calls = 0;
+    g_stock_ready_calls = 0;
+    g_last_stock_chash[0] = 0;
+
+    memset(&e, 0, sizeof e);
+    e.on_main_thread = fake_on_main;
+    e.busy = fake_busy;
+    e.map_info = fake_map_info;
+    e.scope_apply = fake_scope_apply;
+    e.scope_activate = fake_scope_activate;
+    e.placed_names = fake_placed_names;
+    e.lobby_state = fake_lobby_state;
+    sh_modscope_bind(&e);
+    sh_modserve_scope_enable(1);
+    sh_modmanifest_set_stock(fake_stock_unit, fake_stock_ready);
+
+    /* Open an empty map in the editor: initial poll sees 0 placed names and records known = 1, last = 0. */
+    g_editor = 1;
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(sh_modserve_scope_map_open() == 1);
+    CHECK(g_activate_count == 0);
+    CHECK(g_stock_unit_calls == 0);
+
+    /* Mapper places a non-mods/ Campaign stock asset (_world.bmodel) and an unrelated vanilla prop. */
+    g_placed_items[0] = "snapmaps/props/barrel";
+    g_placed_items[1] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
+    g_placed_count = 2;
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_stock_unit_calls == 1);
+    CHECK(g_stock_ready_calls == 1);
+    CHECK(g_last_stock_chash[0] != 0 && scope_has_hash(g_last_stock_chash));
+    CHECK(g_activate_count == 1 && !strcmp(g_last_activate, "editor placement"));
+
+    /* Removing the Campaign stock asset from the open map withdraws the stock composition and reactivates scope. */
+    g_placed_count = 1;   /* only snapmaps/props/barrel remains */
+    Sleep(1050);
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(!scope_has_hash(g_last_stock_chash));
+    CHECK(g_activate_count == 2 && !strcmp(g_last_activate, "editor placement"));
+
+    /* Leave the editor cleanly so placement poll state resets. */
+    g_editor = 0;
+    (void)sh_modscope_poll_main(NULL);
+    sh_modmanifest_set_stock(NULL, NULL);
+}
+
 int main(void)
 {
     CHECK(setup_fixture_mod());
@@ -344,6 +488,7 @@ int main(void)
         loading_aborted_before_play();
         normal_play_lifecycle();
         unbound_lobby_state_holds();
+        editor_campaign_stock_placement_activates_scope();
     }
     if (g_tmp[0]) mt_remove_tree(g_tmp);
     printf("modscope_test: %d checks, %d failed\n", g_checks, g_failed);

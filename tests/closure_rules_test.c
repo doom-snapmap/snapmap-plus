@@ -29,7 +29,8 @@ static int game_exists(void *ctx, const char *request)
 {
     static const char *const held[] = {
         "generated/decls/entitydef/campaign/s3_boss.decl", "generated/decls/fx/fx/s3_boom.decl",
-        "generated/decls/damage/s3_claw.decl", "generated/decls/weapon/weapon/player/s3_cannon.decl", NULL };
+        "generated/decls/damage/s3_claw.decl", "generated/decls/weapon/weapon/player/s3_cannon.decl",
+        "maps/game/sp/intro/intro/s3_mega.decl", NULL };
     int i;
     (void)ctx;
     if (strstr(request, "mods/")) return 0;
@@ -257,6 +258,7 @@ static void test_build_feed(const char *top)
              "  spawn(native(\"campaign/s3_boss\"), e:origin())\n"
              "  spawn(native(\"campaign/s3_missing\"), e:origin())\n"
              "  local fx = native(\"fx/s3_boom\")\n"
+             "  local mega = native(\"maps/game/sp/intro/intro/s3_mega.decl\")\n"
              "  decl(\"damage\", native(\"s3_claw\"))\n"
              "  sound(e, native(\"play_s3_alarm\"))\n"
              "  audio.post_event(\"play_s3_alarm\")\n"
@@ -269,11 +271,12 @@ static void test_build_feed(const char *top)
     CHECK(f != NULL);
     CHECK(needs(f, "entityDef", "campaign/s3_boss"));
     CHECK(!needs(f, "entityDef", "campaign/s3_missing"));             /* a name DOOM lacks is the runtime's to refuse */
-    CHECK(needs(f, "fx", "fx/s3_boom") && f && f->need_count == 4);   /* with no type given: the type DOOM has it under */
+    CHECK(needs(f, "fx", "fx/s3_boom") && needs(f, "material", "maps/game/sp/intro/intro/s3_mega.decl") &&
+          f && f->need_count == 5);                                   /* with no type given: the type DOOM has it under */
     CHECK(needs(f, "damage", "s3_claw") && needs(f, "weapon", "weapon/player/s3_cannon"));
     CHECK(b.registries && strstr(b.registries, "\"banks\":[\"doom_alarms_sp\"]"));
     CHECK(b.scripts && strstr(b.scripts, "\"hooks\":[\"camera\",\"hud_paint\",\"weapon_fire\"]"));
-    CHECK(warned(&b, "scripts\\crate.lua line 10: uses() does nothing here"));
+    CHECK(warned(&b, "scripts\\crate.lua line 11: uses() does nothing here"));
     sh_mb_free(&b);
 }
 

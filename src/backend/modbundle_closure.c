@@ -427,7 +427,9 @@ void mb_check_renderprogs(sh_mb_bundle *b, const wchar_t *root)
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         if (!f->ptype || !f->pname) continue;
-        if (f->is_decl && (!strcmp(f->ptype, "material") || !strcmp(f->ptype, "material2"))) mb_rp_check_material(rp, f);
+        if ((f->is_decl || sh_mb_is_map_material_decl(f->request)) &&
+            (!strcmp(f->ptype, "material") || !strcmp(f->ptype, "material2")))
+            mb_rp_check_material(rp, f);
         if (mb_rp_relevant(f->request)) any = 1;
     }
     if (!any) { free(ctx.used); return; }
@@ -518,12 +520,13 @@ int sh_mb_text_same(const unsigned char *a, size_t an, const unsigned char *b, s
     }
 }
 
-/* Decl-grammar text: a decl under generated/decls/, a snapModule decl, or a render program's permutation
- * decl (generated/renderprogs/permutations/<program>_<mask>.decl), which the engine parses like its
- * program's decl. Its identity is its text and a copy at a game name is never a binary. */
+/* Decl-grammar text: a decl under generated/decls/, a snapModule decl, a raw .decl-suffixed map material,
+ * or a render program's permutation decl (generated/renderprogs/permutations/<program>_<mask>.decl), which
+ * the engine parses like its program's decl. Its identity is its text and a copy at a game name is never a binary. */
 int mb_decl_text(const sh_mb_file *f)
 {
-    return f->is_decl || f->is_module || sh_mb_rp_permutation(f->request, NULL, NULL);
+    return f->is_decl || f->is_module || sh_mb_is_map_material_decl(f->request) ||
+           sh_mb_rp_permutation(f->request, NULL, NULL);
 }
 
 /* A decl-grammar copy at a game name whose text is the game's but for line ends (an export that turned CRLF
@@ -1262,7 +1265,7 @@ void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absen
         char *json;
         free(f->edit);
         f->edit = NULL;
-        if (f->shadowed && !f->stock && !f->is_decl && !f->is_module && mb_decl_text(f)) {
+        if (f->shadowed && !f->stock && sh_mb_rp_permutation(f->request, NULL, NULL)) {
             /* modserve generates edited game files under generated/decls/
              * only (ms_registry_files): an edit here would build and never
              * apply. */
@@ -1677,9 +1680,13 @@ static size_t mb_static_material_table(const unsigned char *data, size_t len)
     for (i = 0; i < surfaces; i++) {
         uint32_t patches, verts, indices;
         if (!mb_model_string(data, len, &at, &size)) return 0;
-        if (magic == 0x1b4c4d42) at += 4;
-        if (at > len || len - at < 12) return 0;
+        if (magic == 0x1b4c4d42) {
+            if (len - at < 4) return 0;
+            at += 4;
+        }
+        if (len - at < 12) return 0;
         patches = mb_be32(data + at + 8); at += 12;
+        if (patches > (len - at) / 4) return 0;
         for (j = 0; j < patches; j++) if (!mb_model_string(data, len, &at, &size)) return 0;
         if (len - at < 52 || mb_be32(data + at + 8) != 0x1801f) return 0;
         verts = mb_be32(data + at); indices = mb_be32(data + at + 4); at += 52;
@@ -1749,10 +1756,76 @@ static char *mb_respell_name(const sh_mb_bundle *b, const char *name, size_t len
     return out;
 }
 
+typedef struct mb_mat_span {
+    const char *raw;
+    size_t len;
+    uint32_t hash;
+} mb_mat_span;
+
+typedef struct mb_mat_set {
+    mb_mat_span *items;
+    size_t count, cap;
+    size_t *slots;
+    size_t slot_cap;
+} mb_mat_set;
+
+static void mb_mat_set_free(mb_mat_set *s)
+{
+    free(s->items);
+    free(s->slots);
+    memset(s, 0, sizeof *s);
+}
+
+static int mb_mat_set_grow(mb_mat_set *s)
+{
+    size_t ncap = s->slot_cap ? s->slot_cap * 2 : 64, i;
+    size_t *nslots = (size_t *)calloc(ncap, sizeof *nslots);
+    if (!nslots) return 0;
+    for (i = 0; i < s->count; i++) {
+        size_t pos = (size_t)s->items[i].hash & (ncap - 1);
+        while (nslots[pos]) pos = (pos + 1) & (ncap - 1);
+        nslots[pos] = i + 1;
+    }
+    free(s->slots);
+    s->slots = nslots;
+    s->slot_cap = ncap;
+    return 1;
+}
+
+static int mb_mat_set_add(mb_mat_set *s, const char *raw, size_t len)
+{
+    uint32_t h = 2166136261u;
+    size_t i, pos;
+    if (!len || memchr(raw, 0, len)) return 1;
+    for (i = 0; i < len; i++) h = (h ^ (unsigned char)raw[i]) * 16777619u;
+    if (!s->slot_cap || (s->count + 1) * 2 > s->slot_cap) {
+        if (!mb_mat_set_grow(s)) return 0;
+    }
+    pos = (size_t)h & (s->slot_cap - 1);
+    while (s->slots[pos]) {
+        const mb_mat_span *cur = &s->items[s->slots[pos] - 1];
+        if (cur->hash == h && cur->len == len && memcmp(cur->raw, raw, len) == 0) return 1;
+        pos = (pos + 1) & (s->slot_cap - 1);
+    }
+    if (s->count == s->cap) {
+        size_t icap = s->cap ? s->cap * 2 : 32;
+        mb_mat_span *g = (mb_mat_span *)realloc(s->items, icap * sizeof *g);
+        if (!g) return 0;
+        s->items = g;
+        s->cap = icap;
+    }
+    s->items[s->count].raw = raw;
+    s->items[s->count].len = len;
+    s->items[s->count].hash = h;
+    s->slots[pos] = ++s->count;
+    return 1;
+}
+
 static void mb_model_materials(const unsigned char *data, size_t len, int skinned, mb_need_ctx *c)
 {
     size_t size, table, at;
-    uint32_t i, surfaces;
+    uint32_t i, remap;
+    mb_mat_set set = {0};
     if (skinned) {
         if (len < 8 || mb_be32(data+len-4) != 0x2b024d4d) return;
         len -= 4;
@@ -1760,26 +1833,48 @@ static void mb_model_materials(const unsigned char *data, size_t len, int skinne
     } else at = mb_static_material_table(data, len);
     if (!at || len-at < 4) return;
 
-    surfaces = mb_be32(data + at); at += 4; table = at;
-    for (i = 0; i < surfaces; i++) {
+    remap = mb_be32(data + at); at += 4; table = at;
+    if (remap > (len - at) / 16) return;
+    for (i = 0; i < remap; i++) {
         if (!mb_model_string(data, len, &at, &size) || !size || len - at < 12 ||
             memchr(data + at - size, 0, size)) return;
         at += 12;
     }
     if (at != len) return;
+
+    if (!skinned) {
+        uint32_t magic = mb_be32(data), surfaces = mb_be32(data + 8), j;
+        size_t pos = 12;
+        for (i = 0; i < surfaces && !c->oom; i++) {
+            uint32_t patches, verts, indices;
+            mb_model_string(data, len, &pos, &size);
+            if (!mb_mat_set_add(&set, (const char *)data + pos - size, size)) { c->oom = 1; break; }
+            if (magic == 0x1b4c4d42) pos += 4;
+            patches = mb_be32(data + pos + 8); pos += 12;
+            for (j = 0; j < patches; j++) {
+                mb_model_string(data, len, &pos, &size);
+                if (!mb_mat_set_add(&set, (const char *)data + pos - size, size)) { c->oom = 1; break; }
+            }
+            verts = mb_be32(data + pos); indices = mb_be32(data + pos + 4); pos += 52;
+            pos += (size_t)verts * 48 + (size_t)indices * 2 + 32;
+        }
+    }
     at = table;
-    for (i = 0; i < surfaces && !c->oom; i++) {
-        const char *raw;
-        char *respelled = NULL;
-        size_t rlen = 0;
+    for (i = 0; i < remap && !c->oom; i++) {
         mb_model_string(data, len, &at, &size);
-        raw = (const char *)data + at - size;
-        if (!c->file || !c->file->stock) respelled = mb_respell_name(c->bundle, raw, size, &rlen, &c->oom);
-        if (!c->oom)
-            mb_optional_need(c, "material", respelled ? respelled : raw, respelled ? rlen : size);
-        free(respelled);
+        if (!mb_mat_set_add(&set, (const char *)data + at - size, size)) { c->oom = 1; break; }
         at += 12;
     }
+    for (size = 0; size < set.count && !c->oom; size++) {
+        const char *raw = set.items[size].raw;
+        size_t n = set.items[size].len, rlen = 0;
+        char *respelled = NULL;
+        if (!c->file || !c->file->stock) respelled = mb_respell_name(c->bundle, raw, n, &rlen, &c->oom);
+        if (!c->oom)
+            mb_optional_need(c, "material", respelled ? respelled : raw, respelled ? rlen : n);
+        free(respelled);
+    }
+    mb_mat_set_free(&set);
 }
 
 int mb_cooked_material_needs(sh_mb_bundle *b, size_t i, const wchar_t *root)
@@ -1961,7 +2056,7 @@ static int mb_closure_add(mb_closure *c, size_t at, const char *request, const s
     f->absent = 1;
     f->closure = 1;
     f->is_decl = mb_starts(request, "generated/decls/");
-    if (f->is_decl) {
+    if (f->is_decl || sh_mb_is_map_material_decl(request)) {
         unsigned char *text = NULL;
         size_t len = 0;
         if (sh_mb_stock_read(request, sha, &text, &len, f->path, NULL) == SH_MB_STOCK_OK) {
@@ -2451,6 +2546,15 @@ static void mb_script_game_need(sh_mb_bundle *b, sh_mb_file *f, const sh_mb_reso
         for (i = 0; i < got && !held; i++) held = r->stock(r->stock_context, cand[i]) == 1;
         sh_mb_requests_free(cand, got);
         if (held && !mb_add_need(f, type, name, n)) mb_error(b, "out of memory");
+        return;
+    }
+    if (sh_mb_is_map_material_decl(name)) {
+        char *request = mb_strdup(name);
+        if (!request) { mb_error(b, "out of memory"); return; }
+        mb_lower(request);
+        if (r->stock(r->stock_context, request) == 1 && !mb_add_need(f, "material", name, n))
+            mb_error(b, "out of memory");
+        free(request);
         return;
     }
     for (k = 0; k < MB_DECL_TYPES_COUNT; k++) {

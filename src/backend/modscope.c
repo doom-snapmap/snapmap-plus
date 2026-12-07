@@ -1023,17 +1023,13 @@ typedef struct ms_placements {
 static void ms_placement_name(void *context, const char *name)
 {
     ms_placements *p = (ms_placements *)context;
-    const char *s;
     size_t before = p->names.count;
     sh_modscope_names_add(&p->names, name);
-    if (name)
-        for (s = name; *s; s++)
-            if (!_strnicmp(s, "mods/", 5)) {
-                unsigned long long key = (unsigned long long)sh_modscope_hash_ci(name) * 2654435761ull + 1;
-                p->references += key;
-                if (p->names.count != before) p->unique += key;
-                break;
-            }
+    if (name && name[0]) {
+        unsigned long long key = (unsigned long long)sh_modscope_hash_ci(name) * 2654435761ull + 1;
+        p->references += key;
+        if (p->names.count != before) p->unique += key;
+    }
 }
 
 int sh_modscope_poll_due(void)
@@ -1072,7 +1068,7 @@ int sh_modscope_poll_main(void *context)
     ms_scope_tick(1);
     {
         /* Native placement, deletion and undo change scope independently of saves and the Mods tab.
-         * Only a changed set of mod names needs its manifest closure and engine requirements applied. */
+         * Any changed set of placed names (mod or campaign stock) refreshes its manifest closure and engine requirements. */
         static ULONGLONG next;
         static const void *last_snapshot;
         static unsigned long last_revision;

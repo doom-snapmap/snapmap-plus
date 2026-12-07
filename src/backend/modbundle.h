@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           25
+#define SH_MB_RULES           26
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -565,6 +565,10 @@ int  sh_mb_product_hashed(const char *request);
  * request it needs (generated/decls/snapmoduleinfo/<path>.decl), malloc'd;
  * NULL when the request is not a module decl. */
 char *sh_mb_module_info_request(const char *request);
+
+/* 1 when `request` is a raw .decl-suffixed map material (maps/.../<name>.decl outside snapModule requests),
+ * which DOOM's DeclFind opens directly through idFileSystem without DeclRegisterFile or generated/decls/material/. */
+int  sh_mb_is_map_material_decl(const char *request);
 
 /* Editor-time content: a request the editor reads and the game never does at play (snapEditor* and
  * snapPropertyInspector* decl types, palette decls, editor movies). It is no dependency of a map (modserve.c's

@@ -1192,6 +1192,13 @@ static int mb_is_module_request(const char *r)
            mb_iends(r, n, ".decl");
 }
 
+int sh_mb_is_map_material_decl(const char *request)
+{
+    size_t n = request ? strlen(request) : 0;
+    return n > 10 && _strnicmp(request, "maps/", 5) == 0 && mb_iends(request, n, ".decl") &&
+           request[n - 6] != '/' && !mb_is_module_request(request);
+}
+
 char *sh_mb_module_info_request(const char *request)
 {
     char *out;
@@ -1440,6 +1447,8 @@ int sh_mb_logical_name(const char *r, char type[SH_MB_TYPE_CAP], char **name)
         return mb_copy_out(type, tcap, "swf", 3) && mb_name_out(name, r + 10, n - 10 - 5, ".swf");
     /* A SnapMap module decl is named by its own path, as a map's moduleName holds it. */
     if (mb_is_module_request(r)) return mb_copy_out(type, tcap, "snapModule", 10) && mb_name_out(name, r, n, "");
+    /* A raw .decl-suffixed map megatexture material is opened directly at its own path by DeclFind. */
+    if (sh_mb_is_map_material_decl(r)) return mb_copy_out(type, tcap, "material", 8) && mb_name_out(name, r, n, "");
     /* A permutation decl (generated/renderprogs/permutations/<program>_<mask>.decl) is named by its request
      * path, the string the permutation lookup passes to DeclFind (VK 0x141910010). It is never registered;
      * it is served when opened and checked with its program (mb_check_renderprogs). */
@@ -1659,6 +1668,10 @@ int sh_mb_need_requests(const char *type, const char *name, char *out[], int max
         return k;
     }
     if (sh_mb_decl_type(type, tl)) {
+        if (mb_iends(name, nl, ".decl")) {
+            mb_put_req(out, &k, max, mb_own_name(name));
+            return k;
+        }
         char *req = sh_textf("generated/decls/%s/%s.decl", type, name);
         if (req) mb_lower(req);
         mb_put_req(out, &k, max, req);

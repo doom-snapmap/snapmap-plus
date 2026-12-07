@@ -207,6 +207,19 @@ static void test_logical_names(void)
     ln("generated/anim/md6/mods/a/x.bmd6anim", "anim", "generated/anim/md6/mods/a/x.bmd6anim");
     ln("sound/soundbanks/mods/a/x.bnk", "file", "sound/soundbanks/mods/a/x.bnk");
     ln("maps/mods/a/info.json", "file", "maps/mods/a/info.json");
+    ln("maps/modules/mods/a/room.decl", "snapModule", "maps/modules/mods/a/room.decl");
+    ln("maps/game/sp/intro/intro/mega.decl", "material", "maps/game/sp/intro/intro/mega.decl");
+    ln("maps/game/sp/intro/intro/megafoliagetrans.decl", "material", "maps/game/sp/intro/intro/megafoliagetrans.decl");
+    ln("maps/modules/palettes/mega_blessed/mega.decl", "material", "maps/modules/palettes/mega_blessed/mega.decl");
+    CHECK(sh_mb_is_map_material_decl("maps/game/sp/intro/intro/mega.decl"));
+    CHECK(sh_mb_is_map_material_decl("MAPS/GAME/SP/INTRO/INTRO/MEGAFOLIAGETRANS.DECL"));
+    CHECK(sh_mb_is_map_material_decl("maps/modules/palettes/mega_blessed/mega.decl"));
+    CHECK(!sh_mb_is_map_material_decl("maps/modules/mods/a/room.decl"));
+    CHECK(!sh_mb_is_map_material_decl("maps/modules/sp_hub/room.decl"));
+    CHECK(!sh_mb_is_map_material_decl("generated/decls/material/maps/game/sp/intro/intro/mega.decl"));
+    CHECK(!sh_mb_is_map_material_decl("maps/.decl"));
+    CHECK(!sh_mb_is_map_material_decl("maps/a/.decl"));
+    CHECK(!sh_mb_is_map_material_decl(NULL));
     CHECK(!strcmp(sh_mb_decl_type("SnapEditorEntityDef", 19), "snapEditorEntityDef"));
     CHECK(sh_mb_decl_type("material2", 9) == NULL);   /* 13954591 ships "material" decls */
 }
@@ -243,6 +256,10 @@ static void test_need_requests(void)
     nr("model", "maps/modules/x/y.bmodel", 1, "maps/modules/x/y.bmodel", NULL);
     nr("md6Def", "mods/alexrimp/imp_copy.md6", 1, "generated/decls/md6def/mods/alexrimp/imp_copy.md6.decl", NULL);
     nr("renderProg", "skinvmtr", 1, "generated/decls/renderprog/skinvmtr.decl", NULL);
+    nr("material", "maps/game/sp/intro/intro/mega.decl", 1, "maps/game/sp/intro/intro/mega.decl", NULL);
+    nr("material", "MAPS/GAME/SP/INTRO/INTRO/MEGAFOLIAGETRANS.DECL", 1,
+       "maps/game/sp/intro/intro/megafoliagetrans.decl", NULL);
+    nr("material", "textures/rock", 1, "generated/decls/material/textures/rock.decl", NULL);
     nr("nosuchtype", "x", 0, NULL, NULL);
 }
 
@@ -2430,6 +2447,363 @@ static void test_respelled_models_and_hs_recovery(const char *tmp)
     sh_mb_free(&b);
 }
 
+typedef struct wm_entry {
+    const char *source;
+    const unsigned char *bytes;
+    size_t len;
+    const char *where;
+} wm_entry;
+
+static wm_entry g_wm_entries[32];
+static size_t g_wm_count;
+static unsigned g_wm_container_queries;
+
+static void wm_add_entry(const char *source, const void *bytes, size_t len, const char *where)
+{
+    if (g_wm_count >= sizeof g_wm_entries / sizeof g_wm_entries[0]) return;
+    g_wm_entries[g_wm_count].source = source;
+    g_wm_entries[g_wm_count].bytes = (const unsigned char *)bytes;
+    g_wm_entries[g_wm_count].len = len;
+    g_wm_entries[g_wm_count].where = where;
+    g_wm_count++;
+}
+
+static const wm_entry *wm_find(const char *source)
+{
+    size_t i;
+    for (i = 0; i < g_wm_count; i++)
+        if (!_stricmp(g_wm_entries[i].source, source)) return &g_wm_entries[i];
+    return NULL;
+}
+
+static int wm_same(const wm_entry *e, unsigned long long size, const char *sha)
+{
+    char h[65];
+    sh_mb_sha256_hex(e->bytes, e->len, h);
+    return e->len == size && !strcmp(h, sha);
+}
+
+static int wm_match(void *ctx, const char *request, unsigned long long size, const char *sha,
+                    const unsigned char *head, size_t head_len, char **source)
+{
+    const wm_entry *own = wm_find(request);
+    size_t i;
+    (void)ctx; (void)head; (void)head_len;
+    if (own && wm_same(own, size, sha)) { ho_set(source, own->source); return SH_MB_STOCK_OK; }
+    for (i = 0; i < g_wm_count; i++)
+        if (wm_same(&g_wm_entries[i], size, sha)) { ho_set(source, g_wm_entries[i].source); return SH_MB_STOCK_OK; }
+    return SH_MB_STOCK_ABSENT;
+}
+
+static int wm_identify(void *ctx, const char *source, char sha[65], unsigned long long *size)
+{
+    const wm_entry *e = wm_find(source);
+    (void)ctx;
+    if (!e) return SH_MB_STOCK_ABSENT;
+    sh_mb_sha256_hex(e->bytes, e->len, sha);
+    *size = e->len;
+    return SH_MB_STOCK_OK;
+}
+
+static int wm_verify(void *ctx, const char *source, const char *sha, unsigned long long *size)
+{
+    const wm_entry *e = wm_find(source);
+    char h[65];
+    (void)ctx;
+    if (!e) return SH_MB_STOCK_ABSENT;
+    sh_mb_sha256_hex(e->bytes, e->len, h);
+    if (strcmp(h, sha)) return SH_MB_STOCK_MISMATCH;
+    if (size) *size = e->len;
+    return SH_MB_STOCK_OK;
+}
+
+static int wm_read(void *ctx, const char *source, const char *sha, unsigned char **bytes, size_t *len)
+{
+    const wm_entry *e = wm_find(source);
+    unsigned long long size = 0;
+    int r = wm_verify(ctx, source, sha, &size);
+    if (r != SH_MB_STOCK_OK) return r;
+    *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)size + 1);
+    if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
+    memcpy(*bytes, e->bytes, (size_t)size);
+    *len = (size_t)size;
+    return SH_MB_STOCK_OK;
+}
+
+static int wm_container(void *ctx, const char *source, const char *sha, char *out, size_t cap)
+{
+    const wm_entry *e = wm_find(source);
+    (void)ctx; (void)sha;
+    g_wm_container_queries++;
+    if (!e) return SH_MB_STOCK_ABSENT;
+    strcpy_s(out, cap, e->where);
+    return SH_MB_STOCK_OK;
+}
+
+static int wm_list(void *ctx, const char *prefix, void (*fn)(void *fn_ctx, const char *path), void *fn_ctx)
+{
+    size_t i, pn = strlen(prefix);
+    (void)ctx;
+    for (i = 0; i < g_wm_count; i++)
+        if (!_strnicmp(g_wm_entries[i].source, prefix, pn)) fn(fn_ctx, g_wm_entries[i].source);
+    return SH_MB_STOCK_OK;
+}
+
+static int wm_stock_exists(void *ctx, const char *request)
+{
+    if (wm_find(request)) return 1;
+    return stock_exists(ctx, request);
+}
+
+/* Build a cooked static .bmodel (0x1a4c4d42 or 0x1b4c4d42) with inline surface materials, inline patch
+ * materials, and an optional trailing remap table (0 entries for *_world.bmodel). */
+static size_t build_inline_bmodel_bytes(unsigned char *buf, size_t cap, uint32_t magic,
+                                        const char *const *surf_mats, size_t nsurf,
+                                        const char *const *patch_mats, size_t npatch,
+                                        const char *const *remap_mats, size_t nremap)
+{
+    size_t at = 0, i, j;
+    memset(buf, 0, cap);
+    put_be32_at(buf + 0, magic);
+    put_be32_at(buf + 8, (uint32_t)nsurf);
+    at = 12;
+    for (i = 0; i < nsurf; i++) {
+        const char *m = surf_mats[i] ? surf_mats[i] : "";
+        size_t ml = strlen(m);
+        put_le32_at(buf + at, (uint32_t)ml); at += 4;
+        memcpy(buf + at, m, ml); at += ml;
+        if (magic == 0x1b4c4d42u) { put_be32_at(buf + at, 7u); at += 4; }
+        put_be32_at(buf + at + 8, (uint32_t)npatch); at += 12;
+        for (j = 0; j < npatch; j++) {
+            const char *pm = patch_mats[j] ? patch_mats[j] : "";
+            size_t pl = strlen(pm);
+            put_le32_at(buf + at, (uint32_t)pl); at += 4;
+            memcpy(buf + at, pm, pl); at += pl;
+        }
+        put_be32_at(buf + at + 0, 1u);         /* 1 vertex (48 bytes) */
+        put_be32_at(buf + at + 4, 3u);         /* 3 indices (6 bytes) */
+        put_be32_at(buf + at + 8, 0x1801fu);   /* vertex layout marker */
+        at += 52 + 48 + 6;
+        put_be32_at(buf + at + 28, magic);     /* surface trailer magic */
+        at += 32;
+    }
+    put_be32_at(buf + at, (uint32_t)nremap);
+    at += 4;
+    for (i = 0; i < nremap; i++) {
+        const char *rm = remap_mats[i];
+        size_t rl = strlen(rm);
+        put_le32_at(buf + at, (uint32_t)rl); at += 4;
+        memcpy(buf + at, rm, rl); at += rl;
+        at += 12;
+    }
+    return at;
+}
+
+static int stock_ptrs_have(const sh_mb_stock_ptr *ptrs, size_t count, const char *path)
+{
+    size_t i;
+    for (i = 0; i < count; i++)
+        if (ptrs[i].path && !strcmp(ptrs[i].path, path)) return 1;
+    return 0;
+}
+
+/* Exercises:
+ *   1. 0x1a4c4d42 and 0x1b4c4d42 .bmodels with 0 trailing remap entries, inline surface + patch materials,
+ *      salt respelling on carried binaries, and local O(1) deduplication across repeated surfaces;
+ *   2. Malformed/truncated .bmodels adding zero partial material needs;
+ *   3. Raw .decl-suffixed map megatexture materials (maps/game/.../mega.decl, megafoliagetrans.decl) keeping
+ *      f->is_decl == 0 while scanning their decl bodies to pull in Campaign-only renderProg
+ *      outsideUniqueTransFoliage and its Vulkan/OpenGL .bin, SPIR-V and permutation closure. */
+static void test_world_bmodel_and_map_mega_materials(const char *tmp)
+{
+    static const sh_mb_stock_ops wm_ops = { NULL, wm_match, wm_identify, wm_verify, wm_read, wm_container, wm_list };
+    static const sh_mb_resolver wm_resolver = { NULL, NULL, wm_stock_exists, NULL };
+    static const char mega_decl[] = "{\r\n\tdiffusemap\t_white\r\n}\r\n";
+    static const char mega_decl_lf[] = "{\n\tdiffusemap\t_white\n}\n";
+    static const char megatrans_decl[] = "{\r\n\ttransmap\t_white\r\n}\r\n";
+    static const char megafoliage_decl[] =
+        "{\r\n\tstageprogram\t\"outsideUniqueTransFoliage\"\r\n\ttransmap\t\"maps/intro/foliage.tga\"\r\n}\r\n";
+    static const unsigned char foliage_img[] = "FOLIAGE-BIMAGE-BYTES";
+    unsigned char world_bmodel[16384], local_bmodel[16384];
+    unsigned char prog_vk[2048], prog_gl[2048], prog_vs[64], prog_fs[64];
+    unsigned char perm_vk[2048], perm_gl[2048], perm_vs[64], perm_fs[64];
+    size_t world_len, local_len, prog_vk_n, prog_gl_n, prog_vs_n, prog_fs_n;
+    size_t perm_vk_n, perm_gl_n, perm_vs_n, perm_fs_n;
+    char *perm_vspv_req, *perm_fspv_req, *why = NULL;
+    const char *world_surfs[40];
+    const char *world_patches[2] = {
+        "maps/game/sp/intro/intro/megatrans.decl",
+        "maps/game/sp/intro/intro/megafoliagetrans.decl"
+    };
+    sh_mb_stock_ptr *ptrs = NULL;
+    size_t pcount = 0, i;
+    unsigned queries_before, queries_delta;
+    sh_mb_bundle b;
+    const sh_mb_file *f;
+    char folder[MAX_PATH];
+
+    g_wm_count = 0;
+    prog_vk_n = rp_bin(prog_vk, RP_DECL, 0, 0xB68800ADu);
+    prog_gl_n = rp_bin(prog_gl, RP_DECL, 0, 0xB68800ADu);
+    prog_vs_n = rp_spv(prog_vs, RP_VS, 4, 0, 0);
+    prog_fs_n = rp_spv(prog_fs, RP_FS, 4, 0, 0);
+    perm_vk_n = rp_bin(perm_vk, RP_PERM, 0, 0xB68800ADu);
+    perm_gl_n = rp_bin(perm_gl, RP_PERM, 0, 0xB68800ADu);
+    perm_vs_n = rp_spv(perm_vs, RP_VS, 4, 0, 0);
+    perm_fs_n = rp_spv(perm_fs, RP_FS, 4, 0, 0);
+
+    perm_vspv_req = sh_mb_spirv_request(
+        "generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001.decl", ".vspv");
+    perm_fspv_req = sh_mb_spirv_request(
+        "generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001.decl", ".fspv");
+    CHECK(perm_vspv_req && perm_fspv_req);
+
+    /* 40 surfaces repeating the same 2 inline materials + 2 inline patch materials, 0 trailing remap entries. */
+    for (i = 0; i < 40; i++)
+        world_surfs[i] = (i & 1) ? "maps/game/sp/intro/intro/megafoliagetrans.decl"
+                                 : "maps/game/sp/intro/intro/mega.decl";
+    world_len = build_inline_bmodel_bytes(world_bmodel, sizeof world_bmodel, 0x1b4c4d42u,
+                                          world_surfs, 40, world_patches, 2, NULL, 0);
+
+    wm_add_entry("maps/game/sp/intro/intro/_combo/_world.bmodel", world_bmodel, world_len, "gameresources");
+    wm_add_entry("maps/game/sp/intro/intro/mega.decl", mega_decl, sizeof mega_decl - 1, "gameresources");
+    wm_add_entry("maps/game/sp/intro/intro/megatrans.decl", megatrans_decl, sizeof megatrans_decl - 1, "gameresources");
+    wm_add_entry("maps/game/sp/intro/intro/megafoliagetrans.decl", megafoliage_decl, sizeof megafoliage_decl - 1,
+                 "gameresources");
+    wm_add_entry("generated/image/maps/intro/foliage.bimage", foliage_img, sizeof foliage_img - 1, "gameresources");
+    wm_add_entry("generated/decls/renderprog/outsideuniquetransfoliage.decl", RP_DECL, strlen(RP_DECL),
+                 "gameresources");
+    wm_add_entry("generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin", prog_vk, prog_vk_n,
+                 "gameresources");
+    wm_add_entry("generated/renderprogs/outsideuniquetransfoliage_pc.bin", prog_gl, prog_gl_n, "gameresources");
+    wm_add_entry("generated/spirv/outsideuniquetransfoliage.vspv", prog_vs, prog_vs_n, "gameresources");
+    wm_add_entry("generated/spirv/outsideuniquetransfoliage.fspv", prog_fs, prog_fs_n, "gameresources");
+    wm_add_entry("generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001.decl",
+                 RP_PERM, strlen(RP_PERM), "gameresources");
+    wm_add_entry("generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001_pc_vulkan.bin",
+                 perm_vk, perm_vk_n, "gameresources");
+    wm_add_entry("generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001_pc.bin",
+                 perm_gl, perm_gl_n, "gameresources");
+    wm_add_entry(perm_vspv_req, perm_vs, perm_vs_n, "gameresources");
+    wm_add_entry(perm_fspv_req, perm_fs, perm_fs_n, "gameresources");
+
+    sh_mb_set_stock_ops(&wm_ops);
+
+    /* 1) Stock closure on _world.bmodel: extracts inline surface & patch materials, follows raw .decl map
+     *    materials, and pulls in Campaign renderProg outsideUniqueTransFoliage + all Vulkan/OpenGL binaries. */
+    CHECK(sh_mb_stock_closure("maps/game/sp/intro/intro/_combo/_world.bmodel", &ptrs, &pcount, &why));
+    if (why) fprintf(stderr, "  world stock_closure failed: %s\n", why);
+    CHECK(pcount == 15);
+    CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/_combo/_world.bmodel"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/mega.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/megatrans.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "maps/game/sp/intro/intro/megafoliagetrans.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/image/maps/intro/foliage.bimage"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/renderprog/outsideuniquetransfoliage.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/renderprogs/outsideuniquetransfoliage_pc.bin"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/spirv/outsideuniquetransfoliage.vspv"));
+    CHECK(stock_ptrs_have(ptrs, pcount, "generated/spirv/outsideuniquetransfoliage.fspv"));
+    CHECK(stock_ptrs_have(ptrs, pcount,
+          "generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001.decl"));
+    CHECK(stock_ptrs_have(ptrs, pcount,
+          "generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001_pc_vulkan.bin"));
+    CHECK(stock_ptrs_have(ptrs, pcount,
+          "generated/renderprogs/permutations/outsideuniquetransfoliage_0000000000000001_pc.bin"));
+    CHECK(stock_ptrs_have(ptrs, pcount, perm_vspv_req));
+    CHECK(stock_ptrs_have(ptrs, pcount, perm_fspv_req));
+    sh_mb_stock_ptrs_free(ptrs, pcount);
+    free(why);
+
+    /* 2) Local deduplication + 0x1a4c4d42 inline surface & patch respelling + f->is_decl == 0 invariant:
+     *    32 surfaces repeating 3 distinct material strings (plus 1 patch material) must invoke container
+     *    lookup only once per unique material during model scanning, never 32+ times. */
+    {
+        const char *local_surfs[32];
+        const char *local_patches[1] = { "mods/waw2016p/surfaces/patch_trim" };
+        for (i = 0; i < 32; i++) {
+            local_surfs[i] = (i % 2 == 0) ? "maps/game/sp/intro/intro/megafoliagetrans.decl"
+                                          : "mods/waw2016p/surfaces/inline_wall";
+        }
+        local_len = build_inline_bmodel_bytes(local_bmodel, sizeof local_bmodel, 0x1a4c4d42u,
+                                              local_surfs, 32, local_patches, 1, NULL, 0);
+
+        _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\world_bmodel_mod", tmp);
+        mt_write(folder, "mod.json", "{\"name\": \"World BModel Test\"}");
+        rp_put(folder, "meshes\\chunk\\piece.bmodel", local_bmodel, local_len);
+        mt_write(folder, "materials\\surfaces\\inline_wall.decl", "{\r\n}\r\n");
+        mt_write(folder, "materials\\surfaces\\patch_trim.decl", "{\r\n}\r\n");
+        /* LF-normalized copy of mega.decl becomes a stock surface pointer (mb_decl_text), while an edited
+         * megatrans.decl becomes a direct idFileSystem shadow replacement without permutation-edit refusal. */
+        mt_write(folder, "native\\maps\\game\\sp\\intro\\intro\\mega.decl", mega_decl_lf);
+        mt_write(folder, "native\\maps\\game\\sp\\intro\\intro\\megatrans.decl",
+                 "{\r\n\ttransmap\t_black\r\n}\r\n");
+
+        queries_before = g_wm_container_queries;
+        CHECK(sh_mb_build(folder, "wldslt01", &wm_resolver, &b));
+        queries_delta = g_wm_container_queries - queries_before;
+        if (b.errors) fprintf(stderr, "  world_bmodel_mod refused: %s\n", sh_mb_first_cause(&b));
+        CHECK(b.errors == 0 && b.needs.unresolved == 0);
+        /* Without local dedup, 32 surfaces * (1 surf + 1 patch) = 64 optional-need probes alone; with dedup
+         * the entire build including campaign renderProg closure runs in well under 40 container queries. */
+        CHECK(queries_delta < 40);
+
+        f = find_file(&b, "cooked/model/mods/wldslt01/chunk/piece.bmodel");
+        CHECK(f && f->need_count == 3);
+        CHECK(f && has_need(f, "material", "mods/wldslt01/surfaces/inline_wall"));
+        CHECK(f && has_need(f, "material", "mods/wldslt01/surfaces/patch_trim"));
+        CHECK(f && has_need(f, "material", "maps/game/sp/intro/intro/megafoliagetrans.decl"));
+
+        /* Every maps/.../mega*.decl keeps f->is_decl == 0 (opened via idFileSystem, never DeclRegisterFile)
+         * while carrying ptype == "material" and scanned dependencies. */
+        f = find_file(&b, "maps/game/sp/intro/intro/megafoliagetrans.decl");
+        CHECK(f && !f->is_decl && f->stock && f->closure && !strcmp(f->ptype, "material") &&
+              !strcmp(f->pname, "maps/game/sp/intro/intro/megafoliagetrans.decl"));
+        CHECK(f && has_need(f, "renderProg", "outsideUniqueTransFoliage") &&
+              has_need(f, "image", "maps/intro/foliage.tga"));
+
+        f = find_file(&b, "maps/game/sp/intro/intro/mega.decl");
+        CHECK(f && !f->is_decl && f->stock && f->cls == SH_MB_CLASS_SURFACE && !strcmp(f->ptype, "material"));
+
+        f = find_file(&b, "maps/game/sp/intro/intro/megatrans.decl");
+        CHECK(f && !f->is_decl && !f->stock && f->shadowed && f->cls == SH_MB_CLASS_REPLACE && !f->edited &&
+              !strcmp(f->ptype, "material"));
+
+        CHECK(find_file(&b, "generated/decls/renderprog/outsideuniquetransfoliage.decl") != NULL);
+        CHECK(find_file(&b, "generated/renderprogs/outsideuniquetransfoliage_pc_vulkan.bin") != NULL);
+        CHECK(find_file(&b, perm_vspv_req) != NULL);
+        sh_mb_free(&b);
+    }
+
+    /* 3) Truncated or malformed .bmodels (truncated mid-surface, truncated remap table, or trailing garbage)
+     *    must reject the whole model cleanly and add zero partial material needs. */
+    {
+        char bad_folder[MAX_PATH];
+        unsigned char extra_byte[16384];
+        _snprintf_s(bad_folder, sizeof bad_folder, _TRUNCATE, "%s\\world_bmodel_bad", tmp);
+        mt_write(bad_folder, "mod.json", "{\"name\": \"Malformed BModel Test\"}");
+
+        /* Truncated before trailing remap count after valid first surface: must add 0 partial needs. */
+        rp_put(bad_folder, "meshes\\bad\\trunc.bmodel", world_bmodel, world_len - 5);
+        memcpy(extra_byte, world_bmodel, world_len);
+        extra_byte[world_len] = 0x7f;
+        rp_put(bad_folder, "meshes\\bad\\trailing.bmodel", extra_byte, world_len + 1);
+
+        CHECK(sh_mb_build(bad_folder, "wldbad01", &wm_resolver, &b) && b.errors == 0);
+        f = find_file(&b, "cooked/model/mods/wldbad01/bad/trunc.bmodel");
+        CHECK(f && f->need_count == 0);
+        f = find_file(&b, "cooked/model/mods/wldbad01/bad/trailing.bmodel");
+        CHECK(f && f->need_count == 0);
+        CHECK(!find_file(&b, "maps/game/sp/intro/intro/mega.decl"));
+        sh_mb_free(&b);
+    }
+
+    sh_mb_set_stock_ops(NULL);
+    g_wm_count = 0;
+    free(perm_vspv_req);
+    free(perm_fspv_req);
+}
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -2460,6 +2834,7 @@ int main(int argc, char **argv)
     test_renderprogs(tmp);
     test_file_cache(full, tmp);
     test_respelled_models_and_hs_recovery(tmp);
+    test_world_bmodel_and_map_mega_materials(tmp);
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "modbundle_test: %d failure(s)\n", failures); return 1; }
     printf("modbundle_test: hashes, canonical form, logical names, needs, %d refusal/acceptance cases, built, failed blocks, "

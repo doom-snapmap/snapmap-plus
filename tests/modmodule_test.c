@@ -178,7 +178,7 @@ static void test_names(void)
     /* The render model and the palette's own mega material are not modules. */
     CHECK(HO(name, sh_mb_logical_name(R_MODEL, type, HO_P(0))) && !strcmp(type, "model"));
     CHECK(HO(name, sh_mb_logical_name("maps/modules/palettes/mega_blessed/mega.decl", type, HO_P(0))) &&
-          !strcmp(type, "file"));
+          !strcmp(type, "material") && !strcmp(name, "maps/modules/palettes/mega_blessed/mega.decl"));
     CHECK(HO(name, sh_mb_logical_name(R_INFO, type, HO_P(0))) && !strcmp(type, "snapModuleInfo") &&
           !strcmp(name, "mods/" ID "/arena"));
     CHECK(HO(name, sh_mb_logical_name(R_MEGA, type, HO_P(0))) && !strcmp(type, "material") && !strcmp(name, S_MEGA));

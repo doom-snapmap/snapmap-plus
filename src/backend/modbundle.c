@@ -1695,7 +1695,8 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         full = sh_mb_payload_wpath(root, f->path);
         if (!full) { mb_error(b, "out of memory"); continue; }
 
-        if (known && (f->is_decl || f->is_module || (f->ptype && !strcmp(f->ptype, "handsSubweb"))
+        if (known && (f->is_decl || f->is_module || sh_mb_is_map_material_decl(f->request) ||
+                      (f->ptype && !strcmp(f->ptype, "handsSubweb"))
                       ? known->kind == 'd' && !mb_compiled_type(f->ptype)
                       : mb_ends(f->request, ".bnk") ? known->kind == 'k'
                       : known->kind == 'b' && sh_mb_script_request(f->request, NULL, NULL) <= 0)) {
@@ -1726,7 +1727,8 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
             cache->of[i] = known;
             cache->hit[i] = 1;
             cache->hits++;
-        } else if (f->is_decl || f->is_module || (f->ptype && !strcmp(f->ptype, "handsSubweb"))) {
+        } else if (f->is_decl || f->is_module || sh_mb_is_map_material_decl(f->request) ||
+                   (f->ptype && !strcmp(f->ptype, "handsSubweb"))) {
             size_t len = 0;
             unsigned char *text = mb_read_wfile(full, MB_ANY_SIZE, &len);
             if (!text) { mb_error(b, "cannot read %s", f->path); free(full); continue; }
