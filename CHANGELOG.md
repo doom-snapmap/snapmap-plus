@@ -3,6 +3,17 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.2 -- 2026-12-06 (beta)
+
+**Fix pre-1.0 map migration caps, overrides, and isolation**
+
+Removes artificial size and file-count limits when upgrading older maps with embedded mod packages, handles indexed entity property overrides during recovery, and isolates per-map failures so one unreadable save never blocks the rest of your library.
+
+### Fixed
+- Removed artificial file size, total size, and file count limits when unpacking older maps that carry embedded mod packages during migration.
+- Indexed entity overrides such as animWebs no longer stop migration when a map recovers without a missing mod.
+- One unreadable or damaged map save, rawmap, or prefab is now skipped with a warning instead of cancelling migration for the rest of your library.
+
 ## v1.0.0-beta.1 -- 2026-12-06 (beta)
 
 **Per-map mod sharing, Lua scripting, and Asset Workbench**
