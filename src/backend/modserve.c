@@ -1266,7 +1266,7 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
     const ms_index *x;
     char salt[SH_MODMANIFEST_SALT_CAP];
     const char *what = subject && subject[0] ? subject : "map", *title;
-    int i, declared, skipped = -1, absent = 0, res;
+    int i, declared, skipped = -1, serving = 0, absent = 0, res;
     size_t k;
     ms_text missing = { NULL, 0, 0, 0 };
     if (!row || !sh_salt_valid(row->salt, strlen(row->salt))) {
@@ -1281,7 +1281,7 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
     /* A folder of the salt that was skipped: the one at the row's hash, else,
      * when no folder of the salt serves at all, any. */
     if (declared < 0 && x) {
-        int at_hash = -1, any = -1, serving = 0;
+        int at_hash = -1, any = -1;
         for (i = 0; i < x->nbundles; ++i) {
             const ms_bundle *b = &x->bundles[i];
             if (!b->id || strcmp(b->id, salt)) continue;
@@ -1303,6 +1303,10 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
         if (skipped >= 0)
             ms_set_cause(cause, "This %s uses %s, which is installed but cannot be used: %s.", what, title,
                          x->bundles[skipped].cause ? x->bundles[skipped].cause : "its folder was skipped");
+        else if (row->pinned && serving && title[0])
+            ms_set_cause(cause, "This %s uses an earlier version of %s that is not on this computer.", what, title);
+        else if (row->pinned && serving)
+            ms_set_cause(cause, "This %s uses an earlier version of a mod that is not on this computer.", what);
         else if (title[0]) ms_set_cause(cause, "This %s uses %s, which is not installed.", what, title);
         else ms_set_cause(cause, "This %s uses a mod that is not installed.", what);
         sh_modserve_read_end();
@@ -1418,7 +1422,7 @@ static int ms_placed_bundles(const char *const *names, size_t count, sh_modserve
         ms_lower(lower);
         f = ms_scoped_or(x, ms_name_file(x, lower));
         free(lower);
-        if (f < 0 || ms_doom_shadow(&x->files[f])) continue;
+        if (f < 0 || ms_doom_shadow(&x->files[f]) || x->files[f].is_restore) continue;
         b = &x->bundles[x->files[f].bundle];
         if (visit) visit(context, b->id, b->hash, (unsigned long long)b->total, names[i]);
         if (!seen_file[f]) { seen_file[f] = 1; queue[nq++] = f; }

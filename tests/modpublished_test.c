@@ -2348,6 +2348,125 @@ static void progress_monotonic_and_remaining_bytes(void)
     CloseHandle(F.fetch_gate); F.fetch_gate = NULL;
 }
 
+static void stock_paths_unpublished_skip_and_honest_finish(void)
+{
+    static const char STOCK_UNAVAIL_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Industrial Props\",\"size\":0,"
+        "\"units\":{},\"unavailable\":[\"zion/objects/props_set/crates/ammo_crate_b.md6\","
+        "\"generated/swf/hud/compass.bswf\",\"decls/snapeditorentitydef/prop_crate.decl\"]}]}}";
+    static const char STOCK_LOCAL_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Industrial Props\",\"size\":0,"
+        "\"local\":true,\"roots\":[\"zion/objects/props_set/crates/ammo_crate_b.md6\"]}]}}";
+    static const char MOD_UNAVAIL_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Industrial Props\",\"size\":0,"
+        "\"units\":{},\"unavailable\":[\"mods/" SALT_A "/prop_crane\"]}]}}";
+    static const char MOD_MD6_UNAVAIL_MAP[] =
+        "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}"
+        ",\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT_A "\",\"name\":\"Spider Mastermind\",\"size\":0,"
+        "\"units\":{},\"unavailable\":[\"md6/mods/" SALT_A "/mastermind.md6\"]}]}}";
+
+    printf("-- Fix 4: stock paths in missing/roots never refuse offline launch, unpublished rows skip editor fetch, honest pub_finish\n");
+
+    /* 1a. Stock DOOM/campaign paths in row->missing never count as unplaceable custom mod objects on offline launch. */
+    reset();
+    use_units();
+    g_content.served = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, STOCK_UNAVAIL_MAP, MAP);
+    CHECK(sh_modpub_launch_gate(SH_MODPUB_OFFLINE_LAUNCH, MANAGER, MAP, NULL) == 1);
+    CHECK(F.launch_refused == 0 && F.drop_ui == 0);
+    CHECK(strstr(sh_modpub_test_notice(), "This map is playing without Industrial Props") != NULL);
+
+    /* 1b. Stock DOOM/campaign paths in a local row's roots[] also never count as unplaceable custom mod objects. */
+    reset();
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, STOCK_LOCAL_MAP, MAP);
+    CHECK(sh_modpub_launch_gate(SH_MODPUB_OFFLINE_LAUNCH, MANAGER, MAP, NULL) == 1);
+    CHECK(F.launch_refused == 0 && F.drop_ui == 0);
+    CHECK(strstr(sh_modpub_test_notice(), "This map is playing without Industrial Props") != NULL);
+
+    /* 1c. Actual custom mod object/md6 paths in row->missing DO count as placed objects and refuse when unserved. */
+    reset();
+    use_units();
+    g_content.served = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, MOD_UNAVAIL_MAP, MAP);
+    CHECK(sh_modpub_launch_gate(SH_MODPUB_OFFLINE_LAUNCH, MANAGER, MAP, NULL) == 0);
+    CHECK(F.launch_refused == 1 && !strcmp(sh_modpub_test_notice(), NO_STANDINS));
+
+    reset();
+    use_units();
+    g_content.served = 0;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, MOD_MD6_UNAVAIL_MAP, MAP);
+    CHECK(sh_modpub_launch_gate(SH_MODPUB_OFFLINE_LAUNCH, MANAGER, MAP, NULL) == 0);
+    CHECK(F.launch_refused == 1 && !strcmp(sh_modpub_test_notice(), NO_STANDINS));
+
+    /* 2a. pub_editor_fetch skips 0-unit unavailable rows (zero background store fetches). */
+    reset();
+    use_content();
+    g_content.armed = 1;
+    g_content.served = 1;
+    g_content.pending = 1;
+    parse(SH_MODPUB_PARSE_OTHER, MOD_UNAVAIL_MAP, MAP);
+    tick(1);
+    tick_until_idle();
+    tick(2);
+    CHECK(F.fetch_calls == 0 && F.asks == 1);
+
+    /* 2b. pub_editor_fetch skips rows whose absent causes are purely UNPUBLISHED (or REMOVED | UNPUBLISHED). */
+    reset();
+    use_content();
+    g_content.armed = 1;
+    g_content.served = 1;
+    g_content.pending = 1;
+    g_content.causes = 1u << SH_CACHE_ABSENT_UNPUBLISHED;
+    parse(SH_MODPUB_PARSE_OTHER, PINNED_MAP, MAP);
+    tick(1);
+    tick_until_idle();
+    tick(2);
+    CHECK(F.fetch_calls == 0 && F.asks == 1);
+
+    /* 2c. pub_editor_fetch STILL fetches when an OFFLINE unit accompanies an UNPUBLISHED cause. */
+    reset();
+    use_content();
+    g_content.armed = 1;
+    g_content.served = 1;
+    g_content.pending = 1;
+    g_content.causes = (1u << SH_CACHE_ABSENT_UNPUBLISHED) | (1u << SH_CACHE_ABSENT_OFFLINE);
+    parse(SH_MODPUB_PARSE_OTHER, PINNED_MAP, MAP);
+    tick(1);
+    tick_until_idle();
+    tick(2);
+    CHECK(F.fetch_calls == 1);
+
+    /* 3. pub_finish never says "was downloaded but cannot be used" when content was not downloaded (absent/unpublished). */
+    reset();
+    use_units();
+    g_content.absent_after_fetch = 1;
+    g_content.unserve_after_fetch = 1;
+    g_content.causes = 1u << SH_CACHE_ABSENT_NOT_IN_STORE;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick_until_idle();
+    tick(2);
+    CHECK(F.resumes == 0 && F.drop_ui == 1);
+    CHECK(strstr(F.last_ask, "was downloaded") == NULL);
+    CHECK(!strcmp(F.last_ask, "Eternal Demons is not on this computer or in the mod store. The map was not loaded."));
+
+    reset();
+    use_units();
+    g_content.absent_after_fetch = 1;
+    g_content.unserve_after_fetch = 1;
+    g_content.causes = 1u << SH_CACHE_ABSENT_REMOVED;
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_ON_SNAP_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
+    tick_until_idle();
+    tick(2);
+    CHECK(F.resumes == 0 && F.drop_ui == 1);
+    CHECK(strstr(F.last_ask, "was downloaded") == NULL);
+    CHECK(!strcmp(F.last_ask, "Eternal Demons was removed from the mod store. The map was not loaded."));
+}
+
 int main(void)
 {
     classification();
@@ -2389,6 +2508,7 @@ int main(void)
     units_download_without_a_question();
     regression_lobby_rejoin_busy_and_shared_standin();
     progress_monotonic_and_remaining_bytes();
+    stock_paths_unpublished_skip_and_honest_finish();
     reset();
     sh_modpub_test_set_ops(NULL);
     printf("modpublished_test: %d checks, %d failed\n", g_checks, g_failed);

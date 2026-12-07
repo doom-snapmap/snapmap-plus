@@ -5126,7 +5126,7 @@ static void test_additive_same_key(void)
     strcpy_s(row.build, sizeof row.build, h2);   /* the root holds this one, but a pinned row never resolves to it */
     CHECK(!sh_modserve_row_build(&row, &ref));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING);
-    CHECK(!strcmp(cause, "This map uses Fork, which is not installed."));
+    CHECK(!strcmp(cause, "This map uses an earlier version of Fork that is not on this computer."));
     strcpy_s(row.build, sizeof row.build, h3);
     CHECK(!sh_modserve_row_build(&row, &ref));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING);
@@ -5628,7 +5628,7 @@ static void test_salt_and_root(void)
     strcpy_s(row.build, sizeof row.build, hx);
     CHECK(!sh_modserve_row_build(&row, &ref));
     CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING &&
-          !strcmp(cause, "This map uses Doors Pack, which is not installed."));
+          !strcmp(cause, "This map uses an earlier version of Doors Pack that is not on this computer."));
     row.pinned = 0;
     /* The map's listing serves the composition of the declared build. */
     list[0] = hd;
@@ -5973,7 +5973,7 @@ static void test_row_served(void)
         row.pinned = 1;
         CHECK(!sh_modserve_row_build(&row, &ref));
         CHECK(HO(cause, sh_modserve_row_served(&row, HO_P(0))) == SH_MODSERVE_ROW_MISSING);
-        CHECK(!strcmp(cause, "This map uses Hell Guards, which is not installed."));
+        CHECK(!strcmp(cause, "This map uses an earlier version of Hell Guards that is not on this computer."));
         row.pinned = 0;
     }
 
@@ -7979,6 +7979,100 @@ static void test_audit_107_serving(void)
     sh_modserve_attrib_reset();
 }
 
+static void test_stock_restore_not_root_attributed(void)
+{
+    char top[MAX_PATH], root[MAX_PATH], *slash;
+    char h_props[65], h_swf[65], h_spider[65], h_missing[65];
+    char out[4][SH_MODSERVE_HASH_HEX + 1], cause[512];
+    dep_seen seen;
+    sh_modmanifest_row row;
+    static const char *const restores[] = {
+        "cooked/model/models/props/industrial/crate_a.bmodel",
+        "generated/decls/material/lights/industrial_glow.decl",
+        "generated/swf/hud/campaign_marquee.bswf",
+        "generated/decls/material/decals/blood_splat_sp.decl",
+        NULL
+    };
+    static const fx_file f_props[] = {
+        { "cooked/model/models/props/industrial/crate_a.bmodel", NULL, 0,
+          "model", "cooked/model/models/props/industrial/crate_a.bmodel", NULL, '1' },
+        { "generated/decls/material/lights/industrial_glow.decl", NULL, 0,
+          "material", "lights/industrial_glow", NULL, '2' },
+        { "generated/decls/entitydef/mods/n8wq03lp/prop_crane.decl", "{}", -1,
+          "entityDef", "mods/n8wq03lp/prop_crane",
+          "[{\"type\":\"model\",\"name\":\"cooked/model/models/props/industrial/crate_a.bmodel\"}]", '3' }
+    };
+    static const fx_file f_swf[] = {
+        { "generated/swf/hud/campaign_marquee.bswf", NULL, 0,
+          "swf", "generated/swf/hud/campaign_marquee.bswf", NULL, '4' }
+    };
+    static const fx_file f_spider[] = {
+        { "generated/decls/material/decals/blood_splat_sp.decl", NULL, 0,
+          "material", "decals/blood_splat_sp", NULL, '5' }
+    };
+    const char *vanilla[] = {
+        "models/props/industrial/crate_a.lwo",
+        "cooked/model/models/props/industrial/crate_a.bmodel",
+        "lights/industrial_glow",
+        "generated/swf/hud/campaign_marquee.bswf",
+        "decals/blood_splat_sp"
+    };
+    const char *custom[] = { "mods/n8wq03lp/prop_crane" };
+
+    printf("-- stock-restore surface pointers: never direct root attribution, honest earlier-version cause\n");
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\stock_restore_attrib\\mods", top);
+    remove_tree(root);
+    mkdirs(root);
+
+    hash64('a', h_props);
+    hash64('b', h_swf);
+    hash64('c', h_spider);
+    hash64('f', h_missing);
+
+    g_fx_restores = restores;
+    g_bundle_name = "Industrial Props";
+    make_bundle(root, "n8wq03lp", "n8wq03lp", 'a', NULL, f_props, _countof(f_props), NULL);
+    g_bundle_name = "SP SWF";
+    make_bundle(root, "k1c8k1hx", "k1c8k1hx", 'b', NULL, f_swf, _countof(f_swf), NULL);
+    g_bundle_name = "Spider Mastermind";
+    make_bundle(root, "lwh78lzd", "lwh78lzd", 'c', NULL, f_spider, _countof(f_spider), NULL);
+    g_bundle_name = NULL;
+    g_fx_restores = NULL;
+
+    CHECK(sh_modserve_index_build(root) == 3);
+
+    /* Directly placed stock/campaign names at DOOM's own paths never pull mods carrying is_restore pointers. */
+    CHECK(modserve_bundles_for_names(vanilla, _countof(vanilla), out, 4) == 0);
+    memset(&seen, 0, sizeof seen);
+    CHECK(modserve_bundles_for_names_visit(vanilla, _countof(vanilla), dep_visit, &seen) == 0 && seen.bundles == 0);
+    memset(&seen, 0, sizeof seen);
+    CHECK(modserve_roots_for_names_visit(vanilla, _countof(vanilla), dep_visit, &seen) == 0 && seen.bundles == 0);
+
+    /* Placing an actual custom mod entity still attributes its owning mod cleanly. */
+    CHECK(modserve_bundles_for_names(custom, 1, out, 4) == 1 && !strcmp(out[0], h_props));
+
+    /* Pinned row whose mod is installed locally at another version says "an earlier version ... not on this computer". */
+    memset(&row, 0, sizeof row);
+    strcpy_s(row.salt, sizeof row.salt, "n8wq03lp");
+    strcpy_s(row.build, sizeof row.build, h_missing);
+    row.name = (char *)"Industrial Props";
+    row.pinned = 1;
+    CHECK(HO(cause, sh_modserve_row_served_for(&row, "map", HO_P(0))) == SH_MODSERVE_ROW_MISSING);
+    CHECK(!strcmp(cause, "This map uses an earlier version of Industrial Props that is not on this computer."));
+
+    /* Pinned row whose mod is NOT installed locally still says "which is not installed." */
+    strcpy_s(row.salt, sizeof row.salt, "uninst00");
+    row.name = (char *)"Missing Pack";
+    CHECK(HO(cause, sh_modserve_row_served_for(&row, "map", HO_P(0))) == SH_MODSERVE_ROW_MISSING);
+    CHECK(!strcmp(cause, "This map uses Missing Pack, which is not installed."));
+
+    remove_tree(root);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -8066,6 +8160,7 @@ int main(void)
     test_plan_cycle();
     test_hands_subweb_modserve();
     test_audit_107_serving();
+    test_stock_restore_not_root_attributed();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

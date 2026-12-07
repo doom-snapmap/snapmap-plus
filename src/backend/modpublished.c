@@ -168,16 +168,41 @@ static int pub_row_served(const sh_modmanifest_row *row)
     return pub_row_state(row, NULL, NULL) == SH_MODPUB_ROW_SERVED;
 }
 
-/* 1 when the map places something of the row: a local row's placed names, a pinned row's object roots (with or
- * without a unit) or a placed module's record. A row that places nothing is a mod used map-wide. */
+static int pub_has_mods_segment(const char *r)
+{
+    const char *p;
+    if (!r) return 0;
+    if (!_strnicmp(r, "mods/", 5)) return 1;
+    for (p = r; *p; p++)
+        if (*p == '/' && !_strnicmp(p, "/mods/", 6)) return 1;
+    return 0;
+}
+
+static int pub_mod_placed_name(const char *r)
+{
+    if (!sh_unit_root_is_object(r)) return 0;
+    return pub_has_mods_segment(r) || !_strnicmp(r, "entities/", 9) || !_strnicmp(r, "map-modules/", 12);
+}
+
+static int pub_mod_object_root(const char *r)
+{
+    return pub_mod_placed_name(r) || (sh_unit_root_is_object(r) && !_strnicmp(r, "decls/snapeditorentitydef/", 26));
+}
+
+/* 1 when the map places something of the row: a local row's placed mod names, a pinned row's custom mod object roots
+ * (with or without a unit) or a placed module's record. Stock DOOM paths in `missing` or `names` never count as
+ * unplaceable custom mod objects. A row that places nothing is a mod used map-wide. */
 static int pub_row_places(const sh_modmanifest_row *row)
 {
     size_t k;
-    if (!row) return 0;
-    if (!row->pinned) return row->name_count > 0;
-    for (k = 0; k < row->missing_count; k++) if (sh_unit_root_is_object(row->missing[k])) return 1;
+    if (!row || !strcmp(row->salt, SH_MODMANIFEST_STOCK_SALT)) return 0;
+    if (!row->pinned) {
+        for (k = 0; k < row->name_count; k++) if (row->names && pub_mod_placed_name(row->names[k])) return 1;
+        return 0;
+    }
+    for (k = 0; k < row->missing_count; k++) if (row->missing && pub_mod_placed_name(row->missing[k])) return 1;
     if (row->modules && row->modules[0] && strcmp(row->modules, "[]")) return 1;
-    for (k = 0; k < row->unit_count; k++) if (row->roots && sh_unit_root_is_object(row->roots[k])) return 1;
+    for (k = 0; k < row->unit_count; k++) if (row->roots && pub_mod_object_root(row->roots[k])) return 1;
     return 0;
 }
 
@@ -1279,9 +1304,10 @@ static int pub_editor_fetch(void)
     for (size_t i = 0; i < now.count; i++) {
         unsigned mask = 0;
         if (!now.rows[i].pinned || g_ops.content_complete(g_ops.context, &now.rows[i])) continue;
-        /* what moderation removed is not asked for again: the store will not have it */
+        if (now.rows[i].unavailable && !now.rows[i].unit_count) continue;
+        /* what moderation removed or the author published without units is not asked for again */
         if (g_ops.content_causes && g_ops.content_causes(g_ops.context, &now.rows[i], &mask) &&
-            mask == (1u << SH_CACHE_ABSENT_REMOVED))
+            mask && !(mask & ~((1u << SH_CACHE_ABSENT_REMOVED) | (1u << SH_CACHE_ABSENT_UNPUBLISHED))))
             continue;
         if (!sh_modmanifest_list_add(&want, &now.rows[i])) break;
     }
@@ -1381,13 +1407,35 @@ static void pub_finish(void)
     if (h->in_lobby && !pub_joiner_content_whole(h)) return;
     for (size_t i = 0; i < h->missing_count; i++) {
         const sh_modmanifest_row *row = &h->rows.rows[h->missing[i]];
+        unsigned mask = 0;
+        int has_causes, downloaded;
+        const char *title;
         free(cause);
         cause = NULL;
         if (pub_row_state(row, pub_thing(h->hook), &cause) == SH_MODPUB_ROW_SERVED) continue;
-        line = sh_textf("%s was downloaded but cannot be used.%s%s %s",
-                        sh_modmanifest_row_name(row)[0] ? row->name : "The mod", cause && cause[0] ? " " : "",
-                        pub_s(cause), pub_not_done(h->hook));
-        pub_drop(line ? line : "A mod was downloaded but cannot be used.", "a fetched row is not served");
+        has_causes = row->pinned && g_ops.content_causes && g_ops.content_causes(g_ops.context, row, &mask);
+        downloaded = !row->pinned ? 1 :
+                     g_ops.content_complete ? g_ops.content_complete(g_ops.context, row) :
+                     !(row->unavailable || (has_causes && mask != 0));
+        title = sh_modmanifest_row_name(row)[0] ? row->name : "The mod";
+        if (downloaded) {
+            line = sh_textf("%s was downloaded but cannot be used.%s%s %s",
+                            title, cause && cause[0] ? " " : "", pub_s(cause), pub_not_done(h->hook));
+            pub_drop(line ? line : "A mod was downloaded but cannot be used.", "a fetched row is not served");
+        } else {
+            if (row->unavailable ||
+                (has_causes && (mask & ((1u << SH_CACHE_ABSENT_UNPUBLISHED) | (1u << SH_CACHE_ABSENT_NOT_IN_STORE)))))
+                line = sh_textf("%s is not on this computer or in the mod store. %s", title, pub_not_done(h->hook));
+            else if (has_causes && (mask & (1u << SH_CACHE_ABSENT_REMOVED)))
+                line = sh_textf("%s was removed from the mod store. %s", title, pub_not_done(h->hook));
+            else if (cause && cause[0])
+                line = sh_textf("%s %s", cause, pub_not_done(h->hook));
+            else
+                line = sh_textf("%s is not on this computer and could not be downloaded. %s", title,
+                                pub_not_done(h->hook));
+            pub_drop(line ? line : "A mod is not on this computer and could not be downloaded.",
+                     "a row whose content was not downloaded is not served");
+        }
         free(line);
         free(cause);
         return;

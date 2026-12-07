@@ -3655,6 +3655,376 @@ static void test_dedup_and_resilience(const char *top)
     (void)f;
 }
 
+typedef struct mig_report_ctx {
+    int lines;
+    int crate_rows, barrel_rows, support_rows;
+    char storage[256];
+} mig_report_ctx;
+
+static void mig_report_line(void *context, const char *line, const char *row)
+{
+    mig_report_ctx *c = (mig_report_ctx *)context;
+    if (!row) {
+        strcpy_s(c->storage, sizeof c->storage, line ? line : "");
+        return;
+    }
+    c->lines++;
+    if (line && strstr(line, "Pack Alpha")) c->crate_rows++;
+    if (line && strstr(line, "Pack Beta")) c->barrel_rows++;
+    if (line && strstr(line, "Pack Support")) c->support_rows++;
+}
+
+static void test_migration_sweep_recovery_and_empty_view(const char *top)
+{
+    char pack[MAX_PATH * 2], user_root[MAX_PATH * 2], mods[MAX_PATH * 2];
+    char saved[MAX_PATH * 2], played[MAX_PATH * 2], saves[MAX_PATH * 2];
+    char path[MAX_PATH * 3], zip_path[MAX_PATH * 3], err[128];
+    sh_mb_bundle b;
+    sh_unit u_crate = {0}, u_barrel = {0}, u_support = {0}, u_map = {0}, u_rule = {0}, u_orphan = {0};
+    sh_modmanifest_row r_crate = {0}, r_barrel = {0}, r_support = {0};
+    sh_modmanifest_list list = {0};
+    sh_cache_sweep_stats st;
+    const char *body = "{\"entities\":[]}";
+    char *map_json = NULL, *why = NULL;
+    size_t len = 0, i;
+    int complete = 0;
+
+    printf("-- migrated .local redirects & rawmaps/*.json kept by sweep/report, Tier 0B/0C recovery, minimal empty view\n");
+    _snprintf_s(pack, sizeof pack, _TRUNCATE, "%s\\mig-fix\\author", top);
+    _snprintf_s(user_root, sizeof user_root, _TRUNCATE, "%s\\mig-fix\\user", top);
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\mods", user_root);
+    _snprintf_s(saved, sizeof saved, _TRUNCATE, "%s\\mig-fix\\saved-maps", top);
+    _snprintf_s(played, sizeof played, _TRUNCATE, "%s\\mig-fix\\published-maps", top);
+    _snprintf_s(saves, sizeof saves, _TRUNCATE, "%s\\mig-fix\\steam-saves", top);
+
+    write_pack(pack);
+    mt_write(pack, "mod.json",
+             "{\n  \"name\": \"Migrated Pack\",\n"
+             "  \"requirements\": { \"cvars\": { \"g_fov\": \"95\" } },\n"
+             "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\" } }\n}\n");
+    mt_write(pack, "scripts\\global.lua", "return {}\n");
+    mt_write(pack, "rules\\hard\\rule.json", "{\"name\":\"Hard Mode\",\"description\":\"Tougher\"}\n");
+    mt_write(pack, "rules\\hard\\scripts\\hard.lua", "return {}\n");
+    if (!build(pack, &b)) return;
+
+    CHECK(unit(&b, pack, "entities/crate", &u_crate));
+    CHECK(unit(&b, pack, "entities/barrel", &u_barrel));
+    CHECK(unit(&b, pack, "support", &u_support));
+    CHECK(unit(&b, pack, "map", &u_map));
+    CHECK(unit(&b, pack, "rule/hard", &u_rule));
+
+    /* Build an extra unreferenced unit to prove sweep still prunes genuine orphans. */
+    {
+        char opack[MAX_PATH * 2];
+        sh_mb_bundle ob;
+        _snprintf_s(opack, sizeof opack, _TRUNCATE, "%s\\mig-fix\\orphan-author", top);
+        mt_write(opack, "mod.json", "{\"name\":\"Orphan\"}\n");
+        add_object(opack, "orphan_box", 128, 99);
+        CHECK(build(opack, &ob));
+        CHECK(unit(&ob, opack, "entities/orphan_box", &u_orphan));
+        mt_mkdirs_for(mods);
+        CreateDirectoryA(mods, NULL);
+        sh_cache_set_mods_root(mods);
+        sh_cache_set_local(NULL, NULL);
+        sh_cache_local_changed();
+        download(&u_orphan, &ob, opack, 1);
+        sh_mb_free(&ob);
+    }
+
+    download(&u_crate, &b, pack, 1);
+    download(&u_barrel, &b, pack, 1);
+    download(&u_support, &b, pack, 1);
+    download(&u_map, &b, pack, 1);
+    download(&u_rule, &b, pack, 1);
+
+    /* Create 3 distinct pinned rows referenced ONLY via migrated rawmaps / .local JSON files. */
+    {
+        const char *rc_roots[1] = { u_crate.root }, *rc_hashes[1] = { u_crate.hash };
+        const char *rb_roots[1] = { u_barrel.root }, *rb_hashes[1] = { u_barrel.hash };
+        const char *rs_roots[3] = { u_support.root, u_map.root, u_rule.root };
+        const char *rs_hashes[3] = { u_support.hash, u_map.hash, u_rule.hash };
+        const char *placed_crate[1] = { "mods/" SALT "/crate" };
+        const char *placed_barrel[1] = { "mods/" SALT "/barrel" };
+
+        strcpy_s(r_crate.salt, sizeof r_crate.salt, SALT);
+        CHECK(sh_modmanifest_row_pin(&r_crate, rc_roots, rc_hashes, 1));
+        CHECK(sh_modmanifest_row_set_name(&r_crate, "Pack Alpha"));
+
+        strcpy_s(r_barrel.salt, sizeof r_barrel.salt, SALT);
+        CHECK(sh_modmanifest_row_pin(&r_barrel, rb_roots, rb_hashes, 1));
+        CHECK(sh_modmanifest_row_set_name(&r_barrel, "Pack Beta"));
+
+        strcpy_s(r_support.salt, sizeof r_support.salt, SALT);
+        CHECK(sh_modmanifest_row_pin(&r_support, rs_roots, rs_hashes, 3));
+        CHECK(sh_modmanifest_row_set_name(&r_support, "Pack Support"));
+
+        load_rows(&r_crate, 1, placed_crate, 1);
+        load_rows(&r_barrel, 1, placed_barrel, 1);
+        load_rows(&r_support, 1, NULL, 0);
+        CHECK(sh_cache_composed(r_crate.build, &complete) && complete);
+        CHECK(sh_cache_composed(r_barrel.build, &complete) && complete);
+        CHECK(sh_cache_composed(r_support.build, &complete) && complete);
+    }
+
+    /* Untouched pre-1.0 Steam slot SNAPMAPS0/map.decl has NO snapmap-plus carrier; saved-maps & published-maps empty. */
+    CreateDirectoryA(saved, NULL);
+    CreateDirectoryA(played, NULL);
+    CreateDirectoryA(saves, NULL);
+    mt_write(saves, "SNAPMAPS0\\map.decl", "{\"entities\":[],\"instances\":[]}");
+    sh_cache_set_map_folders(saved, played);
+    sh_saved_maps_set_root(saves);
+    sh_modmanifest_reset();
+
+    /* 1a. Write rawmaps/Updated saves/Migrated Alpha.json + its 4-field .local pointer JSON + companion .zip + .git + .meta.json */
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &r_crate));
+    map_json = sh_modmanifest_write(body, strlen(body), &list, &len, err, sizeof err);
+    CHECK(map_json != NULL);
+    if (map_json) {
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\rawmaps\\Updated saves\\Migrated Alpha.json", user_root);
+        mt_mkdirs_for(path);
+        mt_put_file(path, map_json, len);
+        HeapFree(GetProcessHeap(), 0, map_json);
+    }
+    sh_modmanifest_list_free(&list);
+    mt_write(user_root, "rawmaps\\Updated saves\\.local\\76561198000000001\\0\\0123456789abcdef.json",
+             "{\n  \"format\": 1,\n  \"source\": \"C:\\\\saves\\\\SNAPMAPS0\\\\map.decl\",\n"
+             "  \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n"
+             "  \"map\": \"Migrated Alpha.json\"\n}\n");
+    mt_write(user_root, "rawmaps\\Updated saves\\Migrated Alpha.meta.json", "{\"note\":\"sidecar\"}");
+    mt_write(user_root, "rawmaps\\.git\\ignored.json", "not even valid json {{{");
+
+    /* 1b. Write maps/.local/<account>/<slot>/direct.json referencing r_barrel */
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &r_barrel));
+    map_json = sh_modmanifest_write(body, strlen(body), &list, &len, err, sizeof err);
+    CHECK(map_json != NULL);
+    if (map_json) {
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\maps\\.local\\76561198000000002\\1\\direct.json", user_root);
+        mt_mkdirs_for(path);
+        mt_put_file(path, map_json, len);
+        HeapFree(GetProcessHeap(), 0, map_json);
+    }
+    sh_modmanifest_list_free(&list);
+
+    /* 1c. Write loose rawmaps/work_with_comment.json (with UTF-8 BOM and // header comment) referencing r_support */
+    memset(&list, 0, sizeof list);
+    CHECK(sh_modmanifest_list_add(&list, &r_support));
+    map_json = sh_modmanifest_write(body, strlen(body), &list, &len, err, sizeof err);
+    CHECK(map_json != NULL);
+    if (map_json) {
+        sh_text_buf decorated = {0};
+        sh_text_append(&decorated, "\xef\xbb\xbf// migrated loose rawmap\n", 28);
+        sh_text_append(&decorated, map_json, len);
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\rawmaps\\work_with_comment.json", user_root);
+        mt_mkdirs_for(path);
+        mt_put_file(path, decorated.p, decorated.n);
+        free(decorated.p);
+        HeapFree(GetProcessHeap(), 0, map_json);
+    }
+    sh_modmanifest_list_free(&list);
+
+    /* 1d. Write companion rawmaps/Updated saves/Migrated Alpha.zip carrying all 5 units and their blobs */
+    _snprintf_s(zip_path, sizeof zip_path, _TRUNCATE, "%s\\rawmaps\\Updated saves\\Migrated Alpha.zip", user_root);
+    {
+        wchar_t *wz = sh_mb_wpath(zip_path);
+        sh_zip_writer zw = {0};
+        const sh_unit *all_u[5] = { &u_crate, &u_barrel, &u_support, &u_map, &u_rule };
+        int zok = wz && sh_zip_writer_open(&zw, wz);
+        for (i = 0; zok && i < 5; i++) {
+            char entry[128];
+            size_t k;
+            int dup = 0;
+            for (k = 0; k < i && !dup; k++) dup = !strcmp(all_u[k]->hash, all_u[i]->hash);
+            if (dup) continue;
+            _snprintf_s(entry, sizeof entry, _TRUNCATE, "units/%s.json", all_u[i]->hash);
+            zok = sh_zip_writer_add(&zw, entry, all_u[i]->manifest, all_u[i]->manifest_len);
+        }
+        for (i = 0; zok && i < b.file_count; i++) {
+            char fpath[MAX_PATH * 2], entry[128], *p;
+            size_t flen = 0, k;
+            int dup = 0;
+            unsigned char *fbytes;
+            if (b.files[i].stock || b.files[i].absent) continue;
+            for (k = 0; k < i && !dup; k++)
+                if (!b.files[k].stock && !b.files[k].absent && !strcmp(b.files[k].blob, b.files[i].blob)) dup = 1;
+            if (dup) continue;
+            _snprintf_s(fpath, sizeof fpath, _TRUNCATE, "%s\\%s", pack, b.files[i].path);
+            for (p = fpath; *p; p++) if (*p == '/') *p = '\\';
+            fbytes = sh_mb_read_file(fpath, 1u << 24, &flen);
+            _snprintf_s(entry, sizeof entry, _TRUNCATE, "files/%s", b.files[i].blob);
+            zok = fbytes && sh_zip_writer_add(&zw, entry, fbytes, flen);
+            free(fbytes);
+        }
+        CHECK(zok && sh_zip_writer_finish(&zw));
+        sh_zip_writer_free(&zw);
+        free(wz);
+    }
+
+    /* Boot sweep: must keep all 5 migrated units + all 3 compositions, prune ONLY u_orphan, with 0 unreadable! */
+    memset(&st, 0, sizeof st);
+    CHECK(sh_cache_sweep_kept(0, &st));
+    CHECK(st.unreadable == 0);
+    CHECK(st.units_removed == 1 && !sh_cache_manifest_exists(u_orphan.hash));
+    CHECK(st.units_kept == 5 && st.served_removed == 0 && st.blobs_removed > 0);
+    CHECK(sh_cache_unit_state(u_crate.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_unit_state(u_barrel.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
+    CHECK(sh_cache_composed(r_crate.build, &complete) && complete);
+    CHECK(sh_cache_composed(r_barrel.build, &complete) && complete);
+    CHECK(sh_cache_composed(r_support.build, &complete) && complete);
+
+    /* sh_cache_report & sh_cache_stage_copy see all 3 migrated maps without double-counting .local pointer JSON. */
+    {
+        mig_report_ctx rc = {0};
+        sh_cache_copy copy = {0};
+        CHECK(sh_cache_report(mig_report_line, &rc) >= 3);
+        CHECK(rc.crate_rows == 1 && rc.barrel_rows == 1 && rc.support_rows == 1);
+        CHECK(strstr(rc.storage, "for 3 maps.") != NULL);
+        CHECK(sh_cache_stage_copy(r_crate.build, &copy, &why) == 1);
+        free(why);
+        why = NULL;
+        sh_cache_copy_free(&copy);
+    }
+
+    /* 2a. Tier 0B derives support + map + rule/hard + object manifests offline from built mods\ folder (0 HTTP). */
+    {
+        char t0b_user[MAX_PATH * 2], t0b_mods[MAX_PATH * 2], t0b_mod_dir[MAX_PATH * 2];
+        sh_mb_bundle lb = {0};
+        modnet_io io = {0};
+        _snprintf_s(t0b_user, sizeof t0b_user, _TRUNCATE, "%s\\mig-fix\\tier0b-user", top);
+        _snprintf_s(t0b_mods, sizeof t0b_mods, _TRUNCATE, "%s\\mods", t0b_user);
+        _snprintf_s(t0b_mod_dir, sizeof t0b_mod_dir, _TRUNCATE, "%s\\migrated_pack", t0b_mods);
+        mt_mkdirs_for(t0b_mod_dir);
+        CHECK(mt_copy_tree(pack, t0b_mod_dir));
+        CHECK(build(t0b_mod_dir, &lb) && sh_mb_write(&lb, t0b_mod_dir, &why));
+        free(why);
+        why = NULL;
+        sh_mb_free(&lb);
+
+        CHECK(modnet_set_base_url("http://127.0.0.1:9/"));
+        sh_cache_set_mods_root(t0b_mods);
+        sh_cache_local_changed();
+        CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == -1);
+        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == -1);
+        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == -1);
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &r_support));
+        sh_cache_note_rows(&list, NULL, 0);
+        CHECK(sh_cache_prepare(r_support.build, &io) == 0);
+        CHECK(sh_cache_composed(r_support.build, &complete) && complete == 1);
+        CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
+        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
+        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
+        sh_modmanifest_list_free(&list);
+    }
+
+    /* 2b. Tier 0C archive self-healing: wipe cache\content completely, leave mods\ empty, keep HTTP unreachable,
+     *     and heal all units + blobs directly from rawmaps\Updated saves\Migrated Alpha.zip! */
+    {
+        modnet_io io = {0};
+        const char *placed_crate[1] = { "mods/" SALT "/crate" };
+        sh_cache_set_mods_root(mods);
+        sh_cache_local_changed();
+        mt_remove_tree(mt_cache_dir(mods));
+        CHECK(sh_cache_unit_state(u_crate.hash, NULL, NULL, NULL) == -1);
+        CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == -1);
+
+        CHECK(modnet_set_base_url("http://127.0.0.1:9/"));
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_list_add(&list, &r_crate));
+        CHECK(sh_modmanifest_list_add(&list, &r_support));
+        sh_cache_note_rows(&list, (char *const *)placed_crate, 1);
+        CHECK(sh_cache_prepare(r_crate.build, &io) == 0);
+        CHECK(sh_cache_prepare(r_support.build, &io) == 0);
+        CHECK(sh_cache_composed(r_crate.build, &complete) && complete == 1);
+        CHECK(sh_cache_composed(r_support.build, &complete) && complete == 1);
+        CHECK(sh_cache_unit_state(u_crate.hash, NULL, NULL, NULL) == 1);
+        CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
+        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
+        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
+        sh_modmanifest_list_free(&list);
+        CHECK(modnet_set_base_url(NULL));
+    }
+
+    /* 3. Fix 3: Empty stand-in composition (!nm && !extras.n) writes valid minimal M + B 0-file view with complete=0,
+     *    validates cleanly via sh_mb_load_folder, and auto-upgrades any legacy 20-byte bundle-less stub on disk. */
+    {
+        char ev_mods[MAX_PATH * 2];
+        sh_modmanifest_row r_unavail = {0}, r_sup_miss = {0};
+        const char *sup_roots[1] = { "support" };
+        const char *sup_hashes[1] = { "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" };
+        sh_mb_bundle loaded = {0};
+        sh_composition_view cv = {0};
+        unsigned mask = 0;
+
+        _snprintf_s(ev_mods, sizeof ev_mods, _TRUNCATE, "%s\\mig-fix\\empty-view\\mods", top);
+        mt_mkdirs_for(ev_mods);
+        CreateDirectoryA(ev_mods, NULL);
+        sh_cache_set_mods_root(ev_mods);
+        sh_cache_local_changed();
+
+        /* (i) Unavailable 0-unit migration row carrying a legacy stock path in missing[]. */
+        strcpy_s(r_unavail.salt, sizeof r_unavail.salt, "n8wq03lp");
+        CHECK(sh_modmanifest_row_add_missing(&r_unavail, "zion/objects/props_set/crates/ammo_crate_b.md6"));
+        CHECK(sh_modmanifest_row_pin(&r_unavail, NULL, NULL, 0));
+        CHECK(sh_modmanifest_row_set_name(&r_unavail, "Industrial \"Props\""));
+
+        /* (ii) Pinned support-only row whose unit is not on disk (0 placed objects -> !nm && !extras.n). */
+        strcpy_s(r_sup_miss.salt, sizeof r_sup_miss.salt, "k1c8k1hx");
+        CHECK(sh_modmanifest_row_pin(&r_sup_miss, sup_roots, sup_hashes, 1));
+        CHECK(sh_modmanifest_row_set_name(&r_sup_miss, "SP SWF"));
+
+        load_rows(&r_unavail, 1, NULL, 0);
+        load_rows(&r_sup_miss, 1, NULL, 0);
+
+        CHECK(sh_cache_composed(r_unavail.build, &complete) && complete == 0);
+        CHECK(sh_cache_absent_causes(r_unavail.build, &mask) && mask == (1u << SH_CACHE_ABSENT_UNPUBLISHED));
+        CHECK(sh_composition_view_read(mt_view(ev_mods, r_unavail.build), &cv) && cv.mod != NULL && cv.build != NULL);
+        sh_composition_view_free(&cv);
+        memset(&loaded, 0, sizeof loaded);
+        CHECK(sh_mb_load_folder(mt_composition(ev_mods, r_unavail.build), &loaded) &&
+              loaded.validated && loaded.file_count == 0 && !strcmp(loaded.id, "n8wq03lp"));
+        sh_mb_free(&loaded);
+
+        CHECK(sh_cache_composed(r_sup_miss.build, &complete) && complete == 0);
+        CHECK(sh_cache_absent_causes(r_sup_miss.build, &mask) && mask == (1u << SH_CACHE_ABSENT_OFFLINE));
+        CHECK(sh_composition_view_read(mt_view(ev_mods, r_sup_miss.build), &cv) && cv.mod != NULL && cv.build != NULL);
+        sh_composition_view_free(&cv);
+        memset(&loaded, 0, sizeof loaded);
+        CHECK(sh_mb_load_folder(mt_composition(ev_mods, r_sup_miss.build), &loaded) &&
+              loaded.validated && loaded.file_count == 0 && !strcmp(loaded.id, "k1c8k1hx"));
+        sh_mb_free(&loaded);
+
+        /* Overwrite view with legacy 20-byte bundle-less stub: next load auto-upgrades it to valid M + B view! */
+        mt_put_file(mt_view(ev_mods, r_sup_miss.build), "snapmap-plus view 1\n", 20);
+        CHECK(sh_composition_view_read(mt_view(ev_mods, r_sup_miss.build), &cv) && cv.mod == NULL && cv.build == NULL);
+        sh_composition_view_free(&cv);
+        load_rows(&r_sup_miss, 1, NULL, 0);
+        CHECK(sh_composition_view_read(mt_view(ev_mods, r_sup_miss.build), &cv) && cv.mod != NULL && cv.build != NULL);
+        sh_composition_view_free(&cv);
+
+        sh_modmanifest_row_free(&r_unavail);
+        sh_modmanifest_row_free(&r_sup_miss);
+    }
+
+    sh_saved_maps_set_root(NULL);
+    sh_cache_set_map_folders(NULL, NULL);
+    sh_cache_set_mods_root(NULL);
+    sh_modmanifest_row_free(&r_crate);
+    sh_modmanifest_row_free(&r_barrel);
+    sh_modmanifest_row_free(&r_support);
+    sh_unit_free(&u_crate);
+    sh_unit_free(&u_barrel);
+    sh_unit_free(&u_support);
+    sh_unit_free(&u_map);
+    sh_unit_free(&u_rule);
+    sh_unit_free(&u_orphan);
+    sh_mb_free(&b);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -3691,6 +4061,7 @@ int main(void)
     }
     test_audit_regressions(top);
     test_dedup_and_resilience(top);
+    test_migration_sweep_recovery_and_empty_view(top);
     (void)g_current_rows;
     mt_remove_tree(top);
     if (failures) { fprintf(stderr, "modcache_test: %d check(s) failed\n", failures); return 1; }
