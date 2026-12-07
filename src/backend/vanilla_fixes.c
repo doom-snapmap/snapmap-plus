@@ -959,7 +959,7 @@ static uint32_t *vf_atlas_ctor_detour(uint32_t *self, const char *name, uint32_t
         if (g_atlas_is_vulkan) {
             *(uint32_t *)(opts + 0x38) = 8u;
             *(uint32_t *)(opts + 0x3c) = flags;
-            *(uint32_t *)(opts + 0x54) = 0x41500000u; /* 13.0f */
+            *(uint32_t *)(opts + 0x5c) = 0x41500000u; /* 13.0f maxLod */
             if (p7 && g_lod_bias_ptr) *(float *)(opts + 0x60) = *g_lod_bias_ptr;
         } else {
             *(uint32_t *)(opts + 0x34) = 8u;

@@ -69,6 +69,8 @@ $null = Import-MsvcEnv $env:SNAPMAPPLUS_VCVARS_VER
 
 # name | sources (relative to tests\) | runtime arg
 $tests = @(
+    @{ name = "xinput_proxy_dll"; src = '..\src\backend\xinput_proxy.c'; libs = '/DEF:..\src\backend\xinput1_4.def'; dll = $true; out = 'xinput_proxy\XINPUT1_4.dll'; buildOnly = $true; arg = "" }
+    @{ name = "xinput_proxy_test"; src = 'xinput_proxy_test.c'; arg = (Join-Path $obj 'xinput_proxy\XINPUT1_4.dll') }
     @{ name = "raw_deflate_test"; src = 'raw_deflate_test.c ..\src\backend\raw_deflate.c'; arg = "" }
     @{ name = "editor_sheets_test"; src = 'editor_sheets_test.c ..\src\backend\editor_sheets.c ..\src\backend\decl_tree.c ..\src\backend\strkeys.c ..\src\backend\config_json.c'; arg = "" }
     @{ name = "editor_settings_test"; src = 'editor_settings_test.c ..\src\backend\editor_settings.c ..\src\backend\settings_tab.c ..\src\backend\strkeys.c ..\src\backend\config_json.c'; defs = '/DSH_SETTINGS_TAB_PURE'; arg = "" }
@@ -223,7 +225,6 @@ $tests = @(
     @{ name = "plain_reason_test"; src = 'plain_reason_test.c'; arg = "" }
     @{ name = "feature_health_test"; src = 'feature_health_test.c ..\src\backend\feature_health.c ..\src\common\snapmap_plus_iface.c'; defs = '/DSH_FEATURE_HEALTH_TESTING'; arg = "" }
     @{ name = "diag_status_test"; src = 'diag_status_test.c ..\src\backend\diag_status.c ..\src\backend\feature_health.c ..\src\common\snapmap_plus_iface.c'; defs = '/DSH_DIAG'; arg = (Join-Path $here '..\src\backend') }
-    @{ name = "xinput_proxy_test"; src = 'xinput_proxy_test.c ..\src\backend\xinput_proxy.c'; arg = "" }
     @{ name = "modzip_test"; src = 'modzip_test.c ..\src\backend\modzip.c ..\src\backend\raw_deflate.c'; arg = "" }
     @{ name = "modnet_test"; src = 'modnet_test.c ..\src\backend\modnet.c ..\src\backend\modzip.c ..\src\backend\raw_deflate.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\mp_json.c ..\src\backend\config.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\common\snapmap_plus_iface.c ..\src\backend\sha256.c'; libs = 'winhttp.lib ws2_32.lib shell32.lib ole32.lib'; arg = "" }
     @{ name = "modstock_test"; src = 'modstock_test.c ..\src\backend\modunit.c ..\src\backend\modstock.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modzip.c ..\src\backend\modnet.c ..\src\backend\modlibrary.c ..\src\backend\modserve.c ..\src\backend\modserve_index.c ..\src\backend\modserve_scope.c ..\src\backend\modserve_plan.c ..\src\backend\modregistry.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\raw_deflate.c ..\src\backend\mp_json.c ..\src\backend\config.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\common\snapmap_plus_iface.c ..\src\backend\sha256.c'; libs = 'winhttp.lib ws2_32.lib shell32.lib ole32.lib'; arg = "" }
@@ -473,7 +474,9 @@ if ($Skip.Count) {
 if ($Only.Count) {
     $unknown = @($Only | Where-Object { $_ -notin $tests.name })
     if ($unknown.Count) { throw "Unknown test selector(s): $($unknown -join ', '). Use complete names from this manifest, including _test." }
-    $tests = @($tests | Where-Object { $_.name -in $Only })
+    $selected = @($Only)
+    if ("xinput_proxy_test" -in $selected -and "xinput_proxy_dll" -notin $selected) { $selected += "xinput_proxy_dll" }
+    $tests = @($tests | Where-Object { $_.name -in $selected })
 }
 
 foreach ($test in $tests) {
@@ -534,7 +537,11 @@ foreach ($t in $tests) {
         foreach ($o in $bad) { Get-Content $units[$o].log | Write-Host }
         Write-Host "[FAIL] compile $($t.name)"; $fail++; $t.skip = $true; continue
     }
-    $exe = Join-Path $obj ($t.name + ".exe")
+    $outRel = if ($t.out) { $t.out } else { $t.name + ".exe" }
+    $exe = Join-Path $obj $outRel
+    $outParent = Split-Path -Parent $exe
+    if (-not (Test-Path $outParent)) { New-Item -ItemType Directory -Force $outParent | Out-Null }
+    $dllFlag = if ($t.dll) { " /LD" } else { "" }
     $reproCompile = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
     $linkArgs = @()
     if ($t.name -eq "unit_cli") { $linkArgs += "/Brepro" }
@@ -545,7 +552,7 @@ foreach ($t in $tests) {
     # 8,191-character line limit, and cmd then fails before the compiler writes a log.
     $rsp = Join-Path $obj ($t.name + ".objs.rsp")
     [System.IO.File]::WriteAllText($rsp, $objArgs)
-    $cmd = "cl /nologo /O2 /MT$reproCompile$($t.cxx) `"@$rsp`" /Fe:obj\$($t.name).exe$libs"
+    $cmd = "cl /nologo /O2 /MT$dllFlag$reproCompile$($t.cxx) `"@$rsp`" /Fe:obj\$outRel$libs"
     $record = Join-Path $obj ($t.name + ".link.txt")
     $want = Get-CbLinkRecord $cmd $t.objs
     if (-not (Test-Path $exe) -or -not (Test-Path $record) -or [System.IO.File]::ReadAllText($record) -ne $want) {

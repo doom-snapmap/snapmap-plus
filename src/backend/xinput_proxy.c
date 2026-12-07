@@ -1,18 +1,42 @@
-/* XInput proxy: the backend ships as XINPUT1_4.dll and forwards to the system DLL, loaded lazily with
- * LOAD_LIBRARY_SEARCH_SYSTEM32 so a forward never reaches this proxy. Export through xinput1_4.def
- * only (no __declspec(dllexport)): DOOM imports ordinals 2 and 3, and automatic numbering would corrupt memory. */
+/* XInput proxy: the backend ships as XINPUT1_4.dll and forwards to the system DLL, loaded lazily by
+ * full path from GetSystemDirectoryW so Windows never resolves the bare name back to this proxy.
+ * Export through xinput1_4.def only (no __declspec(dllexport)): DOOM imports ordinals 2 and 3, and
+ * automatic numbering would corrupt memory. */
 #include <windows.h>
+#include <wchar.h>
 
 #define ERR_DEV_NOT_CONNECTED 1167u   /* ERROR_DEVICE_NOT_CONNECTED -- benign "no controller" fallback */
 
-/* The system DLL, loaded once by name from the system directory only. A
- * module handle is pointer-sized, so concurrent first calls at worst load it
- * twice, which only raises its reference count. */
+/* Loads the real system XInput1_4.dll once by full path from System32. A bare name with
+ * LOAD_LIBRARY_SEARCH_SYSTEM32 resolves against already-loaded modules by basename first and would
+ * return this proxy itself, causing infinite recursion on the first XInput call. */
 static HMODULE real_module(void)
 {
-    static HMODULE module;
-    if (!module) module = LoadLibraryExW(L"XInput1_4.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    return module;
+    static HMODULE volatile module;
+    HMODULE loaded = module;
+    if (loaded) return loaded;
+    {
+        wchar_t path[MAX_PATH + 32];
+        HMODULE self = NULL;
+        UINT n = GetSystemDirectoryW(path, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) return NULL;
+        if (path[n - 1] != L'\\') path[n++] = L'\\';
+        if (wcscpy_s(path + n, (sizeof path / sizeof path[0]) - n, L"XInput1_4.dll") != 0)
+            return NULL;
+        loaded = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!loaded) return NULL;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCWSTR)&real_module, &self) && loaded == self) {
+            FreeLibrary(loaded);
+            return NULL;
+        }
+        if (InterlockedCompareExchangePointer((PVOID volatile *)&module, loaded, NULL) != NULL) {
+            FreeLibrary(loaded);
+            return module;
+        }
+    }
+    return loaded;
 }
 
 static FARPROC real_proc(const char *name)
